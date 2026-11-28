@@ -31,6 +31,7 @@
 	let confirmDeploy = false;
 	let deployCleanup = true;
 	let deployReview = true;
+	let deployReviewDefault = true;
 	let showDeployLog = false;
 	let timer: ReturnType<typeof setTimeout> | null = null;
 
@@ -125,7 +126,13 @@
 	const startDeploy = () =>
 		act(
 			'deploy',
-			() => deployTeamChanges(localStorage.token, teamId, deployCleanup, deployReview),
+			() =>
+				deployTeamChanges(
+					localStorage.token,
+					teamId,
+					deployCleanup,
+					deployReview === deployReviewDefault ? undefined : deployReview
+				),
 			'已启动推送部署流水线'
 		);
 
@@ -231,7 +238,11 @@
 							<span
 								class="rounded-full border border-sky-500/30 bg-sky-500/10 px-2 py-0.5 text-[11px] text-sky-700 dark:text-sky-300"
 								data-changes-auto-deploy-badge={data?.auto_deploy ? 'on' : 'off'}
-								>{data?.auto_deploy ? '代码改动完成后自动审查并部署' : '不自动部署，可手动推送'}</span
+								>{data?.auto_deploy
+									? deployProfile?.codex_review === false
+										? '代码改动完成后自动发布部署'
+										: '代码改动完成后自动审查并部署'
+									: '不自动部署，可手动推送'}</span
 							>
 						{/if}
 					</div>
@@ -327,7 +338,8 @@
 								disabled={!!busy || !!deployProfile?.blocked}
 								on:click={() => {
 									deployCleanup = deployProfile?.cleanup ?? true;
-									deployReview = deployProfile?.codex_review ?? true;
+									deployReviewDefault = deployProfile?.codex_review ?? true;
+									deployReview = deployReviewDefault;
 									confirmDeploy = true;
 								}}
 								data-changes-deploy

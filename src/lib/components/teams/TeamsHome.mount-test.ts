@@ -175,13 +175,37 @@ describe('TeamsHome attachments', () => {
 });
 
 describe('TeamsHome workflows', () => {
-	it('defaults to free-form auto mode, renders 3 starcore workflow cards (multi-model merged into /work), and sends workflow + runnerPrefs + workPreset', async () => {
+	it('defaults to free-form auto mode, renders 2 starcore workflow cards (dev_lite & dev_pipeline merged into /work), and sends workflow + runnerPrefs + workPreset', async () => {
 		const target = await mount();
 		await until(() => !!target.querySelector('[data-team-workflow]'));
 		expect(target.querySelector('[data-team-workflow]')!.getAttribute('data-team-workflow')).toBe('auto');
-		expect(target.querySelectorAll('[data-wf-mode]').length).toBe(3);
+		expect(target.querySelector('.tm-wf-grid')).toBeTruthy();
+		expect(target.querySelectorAll('[data-wf-mode]').length).toBe(2);
 		expect(target.querySelector('[data-wf-mode="dev_pipeline"]')).toBeFalsy();
+		expect(target.querySelector('[data-wf-mode="dev_lite"]')).toBeFalsy();
 		expect(target.querySelector('[data-auto-deploy]')).toBeFalsy();
+		expect(target.querySelector('[data-wf-mode="auto"]')!.textContent).toContain('仍先确认计划');
+
+		// Toggling auto-start updates the auto card hint; toggling back restores confirmation hint
+		(target.querySelector('[data-auto-start]') as any).click();
+		await until(() => target.querySelector('[data-wf-mode="auto"]')!.textContent!.includes('已开直接开始'));
+		(target.querySelector('[data-auto-start]') as any).click();
+		await until(() => target.querySelector('[data-wf-mode="auto"]')!.textContent!.includes('仍先确认计划'));
+
+		// Free-form auto keeps auto_start=false by default (auto-promotion never skips approval)
+		const box0 = target.querySelector('#team-goal') as any;
+		box0.value = '修一下 HaloWebUI 按钮样式';
+		box0.dispatchEvent(new (window as any).Event('input'));
+		await sleep(10);
+		target
+			.querySelector('form')!
+			.dispatchEvent(new (globalThis as any).Event('submit', { cancelable: true }));
+		await until(() => api.createTeam.mock.calls.length > 0);
+		const autoCall = api.createTeam.mock.calls[0];
+		expect(autoCall[5]).toBe(false);
+		expect(autoCall[9]).toBe('auto');
+		expect(autoCall[11]).toBe('');
+		api.createTeam.mockClear();
 
 		// Switch to unified /work: opens work preset bar and engine preferences
 		(target.querySelector('[data-wf-mode="work"]') as any).click();
@@ -194,6 +218,7 @@ describe('TeamsHome workflows', () => {
 				target.querySelector('[data-work-preset-bar]')!.getAttribute('data-selected-work-preset') ===
 				'deep'
 		);
+		expect(target.querySelector('[data-home-deploy-note]')!.textContent).toContain('Codex 2 轮审查');
 
 		const claudeSel = target.querySelector('[data-pref-claude]') as any;
 		claudeSel.value = 'cchclaude';

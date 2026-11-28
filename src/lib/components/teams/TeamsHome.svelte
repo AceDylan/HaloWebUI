@@ -77,7 +77,7 @@
 	// Where the team works: "" = the project the goal names (if any), "none" = a fresh directory,
 	// a path = that git repository (the team gets its own branch there).
 	let project = '';
-	// Collaboration workflow preset: free-form lead planning vs fast dev vs unified /work.
+	// Collaboration workflow preset: free-form lead planning vs unified /work.
 	let workflow: TeamWorkflow = 'auto';
 	let workPreset: WorkPreset = '';
 	// Optional explicit runner overrides per engine family (empty = auto family order).
@@ -105,15 +105,7 @@
 			badge: '默认',
 			tone: 'blue',
 			flow: '负责人智能拆解 · 多代理协作',
-			hint: '通用任务；若改仓库代码自动晋升快速研发并部署'
-		},
-		{
-			id: 'dev_lite',
-			title: '快速研发',
-			badge: '3 步闭环',
-			tone: 'cyan',
-			flow: '主控定接口 → Codex 后端 → 测试',
-			hint: '跳过双方案与设计稿 · 审查直合自动部署'
+			hint: '通用任务；若改仓库代码自动转 /work 快速并部署（仍先确认计划）'
 		},
 		{
 			id: 'work',
@@ -585,7 +577,7 @@
 
 			<!-- starcore workflow mode selector -->
 			<section class="tm-rise mb-3" style="--i:0.6" aria-label="协作流程模式" data-team-workflow={workflow}>
-				<div class="grid grid-cols-1 gap-2 sm:grid-cols-3">
+				<div class="tm-wf-grid">
 					{#each WORKFLOW_MODES as mode (mode.id)}
 						{@const active = workflow === mode.id}
 						<button
@@ -610,18 +602,6 @@
 												d="M8 8.3 5.7 6.5M12 8.3l2.3-1.8M10 12.6v2.1"
 												stroke="currentColor"
 												stroke-width="1.2"
-												stroke-linecap="round"
-											/>
-										</svg>
-									{:else if mode.id === 'dev_lite'}
-										<svg class="size-4" viewBox="0 0 20 20" fill="none">
-											<circle cx="3.8" cy="10" r="2" fill="currentColor" />
-											<circle cx="10" cy="10" r="2.2" stroke="currentColor" stroke-width="1.4" />
-											<circle cx="16.2" cy="10" r="2" fill="currentColor" />
-											<path
-												d="M5.8 10h2M12.2 10h2"
-												stroke="currentColor"
-												stroke-width="1.4"
 												stroke-linecap="round"
 											/>
 										</svg>
@@ -670,7 +650,11 @@
 								{/if}
 							</div>
 							<div class="text-[11.5px] font-medium text-gray-700 dark:text-gray-200">{mode.flow}</div>
-							<div class="text-[10.5px] leading-snug text-gray-500 dark:text-gray-400">{mode.hint}</div>
+							<div class="text-[10.5px] leading-snug text-gray-500 dark:text-gray-400">
+								{mode.id === 'auto' && autoStart
+									? '通用任务；若改仓库代码自动转 /work 快速并部署（已开直接开始）'
+									: mode.hint}
+							</div>
 						</button>
 					{/each}
 				</div>
@@ -1041,8 +1025,16 @@
 				</div>
 			{/if}
 
-			<p class="mt-2 px-1 text-[11px] text-gray-400 dark:text-gray-500">
-				涉及仓库代码变更时完成后自动审查、合并推送部署并清理分支；纯调研或零改动自动清理空分支。
+			<p class="mt-2 px-1 text-[11px] text-gray-400 dark:text-gray-500" data-home-deploy-note>
+				{#if workflow === 'auto'}
+					涉及仓库代码变更时自动切入 /work 快速（默认跳过交付前 Codex 审查，按「设置 → Hermes 模型」中快速精简配置），完成后自动合并推送部署并清理分支；纯调研或零改动自动清理空分支。
+				{:else if workPreset === 'deep'}
+					深度多模型档默认包含交付前 Codex 2 轮审查（可在「设置 → Hermes 模型」调整），完成后自动合并推送部署并清理分支。
+				{:else if workPreset === 'fast'}
+					快速精简档默认跳过交付前 Codex 审查（可在「设置 → Hermes 模型」调整），完成后自动合并推送部署并清理分支。
+				{:else}
+					默认工作流档默认跳过交付前 Codex 审查（可在「设置 → Hermes 模型」中按需开启），完成后自动合并推送部署并清理分支。
+				{/if}
 			</p>
 
 			{#if showRunners}

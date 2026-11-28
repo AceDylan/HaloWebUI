@@ -254,9 +254,16 @@ def test_card_text_includes_workflow_badge_when_not_auto(env):
     _, chain = _messages(t_pipe["chat_id"], "tc-wf")
     assert "多模型研发" in chain[1]["content"]
 
-    t_lite = client.post("/api/v1/teams/", json={"goal": "快速修个 bug", "workflow": "dev_lite"}).json()
-    _, chain_lite = _messages(t_lite["chat_id"], "tc-wf")
-    assert "快速研发" in chain_lite[1]["content"]
+    from open_webui.models.agent_teams import AgentTeamModel
+
+    assert client.post("/api/v1/teams/", json={"goal": "快速修个 bug", "workflow": "dev_lite"}).status_code == 422
+    legacy = AgentTeamModel(id="legacy-lite", user_id="tc-wf", title="旧快研", goal="修 bug",
+                            status="plan_ready", meta={"workflow": "dev_lite"}, created_at=0, updated_at=0)
+    assert "快速研发" in team_chats.card_text(legacy)
+
+    t_fast = client.post("/api/v1/teams/", json={"goal": "HaloWebUI 改文案", "workflow": "work", "work_preset": "fast"}).json()
+    _, chain_fast = _messages(t_fast["chat_id"], "tc-wf")
+    assert "快速精简" in chain_fast[1]["content"]
 
     t_work = client.post("/api/v1/teams/", json={"goal": "HaloWebUI 加个开关", "workflow": "work"}).json()
     _, chain_work = _messages(t_work["chat_id"], "tc-wf")

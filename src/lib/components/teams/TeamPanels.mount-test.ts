@@ -269,6 +269,50 @@ describe('PlanReview', () => {
 		expect(chip?.getAttribute('title')).toContain('几分钟出结果');
 	});
 
+	it('shows auto-promoted /work fast badge and skips release-review copy while waiting for approval', async () => {
+		const { default: PlanReview } = await import('./PlanReview.svelte');
+		const team = {
+			id: 'team-promo',
+			status: 'plan_ready',
+			plan: {
+				title: '工作：修复按钮',
+				workflow: 'work',
+				work_preset: 'fast',
+				promoted_from: 'auto',
+				codex_review: false,
+				repo_change: true,
+				project: { name: 'HaloWebUI', path: '/root/HaloWebUI', branch: 'main' },
+				members: [{ name: 'agy-planner', role: 'AGY 规划', executor: 'offiagy', runner: 'offiagy' }],
+				tasks: [{ key: 'T1', title: 'AGY 出规划', member: 'agy-planner', depends_on: [] }],
+				layers: [['T1']],
+				widest_layer: 1
+			}
+		};
+		await mount(PlanReview, { team });
+		expect(target.querySelector('[data-plan-workflow="work"]')?.textContent?.trim()).toBe(
+			'工作流 · 快速精简 · 自动晋升'
+		);
+		expect(target.querySelector('[data-plan-auto-deploy-note]')?.textContent?.trim()).toBe(
+			'有代码改动时完成后自动发布部署，无改动自动清理'
+		);
+		expect(target.textContent).toContain('批准并开始');
+
+		// Even when plan enables codex_review=true, repo deploy_profile.codex_review=false takes effect
+		await mount(PlanReview, {
+			team: {
+				...team,
+				plan: {
+					...team.plan,
+					codex_review: true,
+					project: { ...team.plan.project, deploy_profile: { codex_review: false } }
+				}
+			}
+		});
+		expect(target.querySelector('[data-plan-auto-deploy-note]')?.textContent?.trim()).toBe(
+			'有代码改动时完成后自动发布部署，无改动自动清理'
+		);
+	});
+
 	it("a Hermes member comes with the lead's model, which you can change and put back", async () => {
 		const { default: PlanReview } = await import('./PlanReview.svelte');
 		const models = [

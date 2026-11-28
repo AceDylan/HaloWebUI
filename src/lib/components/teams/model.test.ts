@@ -353,6 +353,7 @@ describe('workflowLabel', () => {
 		expect(workflowLabel('work')).toBe('工作流 · /work');
 		expect(workflowLabel('work', null, 'deep')).toBe('工作流 · 深度多模型');
 		expect(workflowLabel('work', null, 'fast')).toBe('工作流 · 快速精简');
+		expect(workflowLabel('work', 'auto', 'fast')).toBe('工作流 · 快速精简 · 自动晋升');
 		expect(workflowBadgeClass('work')).toContain('amber');
 	});
 });

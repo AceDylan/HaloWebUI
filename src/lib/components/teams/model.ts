@@ -903,20 +903,22 @@ export const workflowLabel = (
 	workflow: string | null | undefined,
 	promotedFrom?: string | null,
 	workPreset?: string | null
-): string =>
-	workflow === 'dev_pipeline'
-		? '多模型研发'
-		: workflow === 'dev_lite'
-			? promotedFrom === 'auto'
-				? '快速研发 · 自动晋升'
-				: '快速研发'
-			: workflow === 'work'
-				? workPreset === 'deep'
-					? '工作流 · 深度多模型'
-					: workPreset === 'fast'
-						? '工作流 · 快速精简'
-						: '工作流 · /work'
-				: '';
+): string => {
+	if (workflow === 'dev_pipeline') return '多模型研发';
+	if (workflow === 'dev_lite') {
+		return promotedFrom === 'auto' ? '快速研发 · 自动晋升' : '快速研发';
+	}
+	if (workflow === 'work') {
+		const base =
+			workPreset === 'deep'
+				? '工作流 · 深度多模型'
+				: workPreset === 'fast'
+					? '工作流 · 快速精简'
+					: '工作流 · /work';
+		return promotedFrom === 'auto' ? `${base} · 自动晋升` : base;
+	}
+	return '';
+};
 
 /** The badge's colors, matching the 协作台 mode cards (多模型 violet, 快速 cyan, 工作流 amber). */
 export const workflowBadgeClass = (workflow: string | null | undefined): string =>

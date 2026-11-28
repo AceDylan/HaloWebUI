@@ -273,6 +273,7 @@ def changes(team: dict) -> dict:
     """The 变更 view: branch, commits since the base, files (+/-), what is not committed yet,
     and the delivery/deploy status."""
     from . import deploy
+    from .workflow import skips_codex_review
 
     project = team.get("project") or {}
     workspace = team.get("workspace") or ""
@@ -281,7 +282,11 @@ def changes(team: dict) -> dict:
     info = {k: project.get(k) for k in ("path", "name", "base_branch", "base_sha", "branch", "merged_at",
                                          "merged_sha", "pushed", "discarded_at", "auto_cleaned", "shipped_cleaned")}
     deploy_state = project.get("deploy") if isinstance(project.get("deploy"), dict) else None
-    profile = deploy.public_profile(project.get("path"))
+    raw_profile = deploy.public_profile(project.get("path"))
+    profile = {
+        **raw_profile,
+        "codex_review": bool(raw_profile["codex_review"]) and not skips_codex_review(team.get("workflow"), team),
+    }
     auto_deploy = bool(team.get("auto_deploy"))
     if project.get("discarded_at") or not os.path.isdir(workspace):
         return {"project": info, "commits": [], "files": [], "pending": [], "available": False,

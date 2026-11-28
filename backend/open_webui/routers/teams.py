@@ -92,9 +92,9 @@ class CreateTeamForm(BaseModel):
     auto_start: bool = False
     # 「自动推送部署」: once a project team finishes and passes acceptance, merge → push → deploy → clean up.
     auto_deploy: bool = False
-    # Workflow template: "auto" (free-form) | "dev_pipeline" (reference multi-model) | "dev_lite" |
-    # "work" (``/work``: configurable modular pipeline with optional multi-model stages).
-    workflow: Literal["auto", "dev_pipeline", "dev_lite", "work"] = "auto"
+    # Workflow template: "auto" (free-form; git repo changes auto-promote to work/fast) |
+    # "work" (``/work``: configurable modular pipeline) | legacy "dev_pipeline".
+    workflow: Literal["auto", "dev_pipeline", "work"] = "auto"
     # Optional one-shot /work preset: "" (use settings) | "deep" (multi-model full) | "fast" (3-step).
     work_preset: Literal["", "deep", "fast"] = ""
     # Optional per-family explicit runner choices: {"claude": "cchclaude", "agy": "agy"}.
@@ -427,7 +427,20 @@ async def edit_plan(request: Request, team_id: str, form: PlanEditForm, user=Dep
             member["executor"] = pick.executor
             member["executor_source"] = pick.source
             if pick.source == "auto":
-                member["executor"] = member.get("recommended") or pick.executor
+                default_chain = member.get("default_chain")
+                if isinstance(default_chain, list) and default_chain:
+                    member["fallback_chain"] = list(default_chain)
+                    member["executor"] = default_chain[0]
+                else:
+                    member["executor"] = member.get("recommended") or pick.executor
+            else:
+                if (
+                    not member.get("default_chain")
+                    and isinstance(member.get("fallback_chain"), list)
+                    and member["fallback_chain"]
+                ):
+                    member["default_chain"] = list(member["fallback_chain"])
+                member.pop("fallback_chain", None)
         if pick is not None and (pick.model is not None or pick.model_source == "auto"):
             if pick.model_source == "auto":
                 recommended = member.get("model_recommended") or ""
@@ -940,8 +953,8 @@ class HermesCreateForm(BaseModel):
     origin: dict = Field(default_factory=dict)
     auto_start: bool = False
     auto_deploy: bool = False
-    # ``/team 多模型 …`` / ``/team 快速 …`` / ``/work …`` from Telegram / QQ: the same templates as the browser's.
-    workflow: Literal["auto", "dev_pipeline", "dev_lite", "work"] = "auto"
+    # ``/team …`` / ``/team 多模型 …`` / ``/work …`` from Telegram / QQ: the same templates as the browser's.
+    workflow: Literal["auto", "dev_pipeline", "work"] = "auto"
     work_preset: Literal["", "deep", "fast"] = ""
     # ``/work cchclaude …``: the runner the user named for its family (no fallback inside it).
     runner_prefs: dict[str, str] = Field(default_factory=dict)

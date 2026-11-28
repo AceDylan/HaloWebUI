@@ -657,7 +657,8 @@ describe('TeamChatCard (派发方式「协作台」 in a chat)', () => {
 				title: '多模型研发测试',
 				status: 'running',
 				phase: 'attention',
-				workflow: 'dev_lite',
+				workflow: 'work',
+				work_preset: 'fast',
 				promoted_from: 'auto',
 				member_count: 2,
 				task_count: 4
@@ -666,7 +667,8 @@ describe('TeamChatCard (派发方式「协作台」 in a chat)', () => {
 				team: {
 					phase: 'attention',
 					state: 'running',
-					workflow: 'dev_lite',
+					workflow: 'work',
+					work_preset: 'fast',
 					promoted_from: 'auto',
 					change: null,
 					deploy: {
@@ -699,7 +701,7 @@ describe('TeamChatCard (派发方式「协作台」 in a chat)', () => {
 		api.deployTeamChanges.mockResolvedValue({ deploy: { status: 'running' } });
 
 		await card({ teamId: 'team-wf' });
-		expect(text('[data-team-chat-workflow]')).toBe('快速研发 · 自动晋升');
+		expect(text('[data-team-chat-workflow]')).toBe('工作流 · 快速精简 · 自动晋升');
 		expect(target.querySelector('[data-team-chat-need="waiting_user"]').textContent).toContain(
 			'请从方案 A（星核三卡片）和方案 B 中拍板选择'
 		);

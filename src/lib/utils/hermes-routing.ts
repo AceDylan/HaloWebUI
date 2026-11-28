@@ -281,7 +281,7 @@ export const WORK_PRESET_INFO: Record<
 		command: '/work 快速',
 		label: '快速精简',
 		laneTitle: '快速 /work',
-		hint: '发 /work 快速 需求 时使用，适合轻量改动与小修小补，支持独立配置'
+		hint: '发 /work 快速 需求或自由协作改代码自动切入时使用，适合轻量改动与小修小补，支持独立配置'
 	}
 };
 

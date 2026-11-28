@@ -145,6 +145,7 @@ export type TeamPlan = {
 	workflow?: TeamWorkflow;
 	promoted_from?: string | null;
 	work_preset?: 'deep' | 'fast' | null;
+	codex_review?: boolean;
 	runner_prefs?: Record<string, string>;
 	/** Project teams: false = an analysis only, nothing to ship. */
 	repo_change?: boolean;

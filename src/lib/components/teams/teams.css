@@ -281,7 +281,17 @@
 	}
 }
 
-/* --- Starcore workflow selector cards (自由协作 / 快速研发 / 多模型研发) -------------------- */
+/* --- Starcore workflow selector cards (自由协作 / 工作流) ------------------------------------ */
+.tm-wf-grid {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: 0.5rem;
+}
+@media (min-width: 600px) {
+	.tm-wf-grid {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+}
 .tm-wf-card {
 	--wf-tone: var(--tm-accent);
 	position: relative;

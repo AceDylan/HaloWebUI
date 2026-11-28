@@ -488,6 +488,8 @@ def test_qq_work_deep_preset_passes_work_preset(remote, monkeypatch):
     _dispatch(remote.remote, _event("qqbot", QQ_USER, "/work 深度 anyclaude 给 HaloWebUI 加多模型开关"))
     assert created == [("给 HaloWebUI 加多模型开关", True, "work", {"claude": "anyclaude"}, "deep")]
     assert "深度多模型" in remote.sent[-1]["text"] and "Codex 2 轮审查" in remote.sent[-1]["text"]
+    usage = remote.remote.usage_text("qqbot", QQ_USER)
+    assert "/team 快速研发" not in usage and "自动转 /work 快速" in usage
 
 
 def test_qq_team_receives_deploy_notice_without_notifying_telegram(remote, monkeypatch):

@@ -260,12 +260,59 @@ describe('ChangesView', () => {
 		) as any;
 		confirm.click();
 		await sleep(20);
-		expect(api.deployTeamChanges).toHaveBeenCalledWith('tok', 'team-1', true, true);
+		expect(api.deployTeamChanges).toHaveBeenCalledWith('tok', 'team-1', true, undefined);
 		expect(target.querySelector('[data-deploy-status="succeeded"]')).toBeTruthy();
 		expect(target.querySelector('[data-changes-ci-link]').getAttribute('href')).toContain('/runs/123');
 		expect(target.querySelector('[data-changes-discarded]').textContent).toContain('已发布并清理分支');
 		target.querySelector('[data-deploy-log-toggle]').click();
 		await sleep(5);
 		expect(target.querySelector('[data-changes-deploy-log]').textContent).toContain('health=healthy');
+	});
+
+	it('respects codex_review=false from deploy_profile on retry and only sends override when toggled', async () => {
+		api.getTeamChanges.mockResolvedValue({
+			...CHANGES,
+			auto_deploy: true,
+			deploy_profile: {
+				configured: true,
+				label: 'HaloWebUI（GitHub CI 构建镜像 → 拉取部署）',
+				has_ci: true,
+				has_command: true,
+				cleanup: true,
+				codex_review: false
+			},
+			deploy: { status: 'failed', error: 'pull timeout', steps: [] }
+		});
+		api.deployTeamChanges.mockResolvedValue({ deploy: { status: 'running' } });
+		await mount({ teamId: 'team-fast', phase: 'completed' });
+
+		expect(target.querySelector('[data-changes-auto-deploy-badge]').textContent).toContain('完成后自动发布部署');
+		expect(target.querySelector('[data-changes-deploy-panel]').textContent).not.toContain('Codex 审查 →');
+
+		// Open confirm dialog: checkbox starts unchecked; confirming without toggling sends undefined
+		target.querySelector('[data-changes-deploy]').click();
+		await sleep(10);
+		const checkbox = document.querySelector('[data-deploy-review-checkbox]') as HTMLInputElement;
+		expect(checkbox.checked).toBe(false);
+		const confirm = Array.from(document.querySelectorAll('button')).find(
+			(b: any) => b.textContent.trim() === '开始推送部署'
+		) as any;
+		confirm.click();
+		await sleep(20);
+		expect(api.deployTeamChanges).toHaveBeenLastCalledWith('tok', 'team-fast', true, undefined);
+
+		// Open again and explicitly toggle review on: sends true override
+		target.querySelector('[data-changes-deploy]').click();
+		await sleep(10);
+		const checkbox2 = document.querySelector('[data-deploy-review-checkbox]') as HTMLInputElement;
+		checkbox2.checked = true;
+		checkbox2.dispatchEvent(new (window as any).Event('change', { bubbles: true }));
+		await sleep(5);
+		const confirm2 = Array.from(document.querySelectorAll('button')).find(
+			(b: any) => b.textContent.trim() === '开始推送部署'
+		) as any;
+		confirm2.click();
+		await sleep(20);
+		expect(api.deployTeamChanges).toHaveBeenLastCalledWith('tok', 'team-fast', true, true);
 	});
 });

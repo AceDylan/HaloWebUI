@@ -7,10 +7,10 @@ infrastructure:
     Claude 取舍改稿并定接口/派活单 → Codex 写成块后端交回执 → Claude 读改动写前端跑测试；
     完成后交付流水线自动执行 Codex 审查（最多 2 轮 + Claude 自动修复）→ 直接合并主分支推送
     → CI → 自动拉取更新部署 → 清理分支 → 核实线上。
-  - ``dev_lite``: 跳过双方案与设计稿的轻量研发模式（主控摸底定接口 → Codex 写后端 → Claude
-    读改动写前端跑测试 → 审查与上线）。
+  - ``dev_lite``: 兼容历史数据的旧轻量研发模式（已移除独立入口，自动切入改为走 ``work`` 快速档）。
   - ``work``: ``/work`` 配置的执行器依次规划 → 可选规划审阅 → 开发 → 审阅修复 → 发布。
-    交付流水线不再跑 Codex 审查（``skips_codex_review``）。
+    默认/快速档交付流水线不再跑 Codex 审查（``skips_codex_review``），除非对应档位开启了
+    ``codex_review``；自由协作在绑定 Git 项目且需要改代码时也会自动切入 ``work`` 的 ``fast`` 档。
   - ``auto``: 现有自由协作（负责人动态拆解，适合非代码任务或定制分工）。
 """
 
@@ -107,12 +107,99 @@ def wants_repo_change(parsed: dict, goal: str) -> bool:
     return bool(kinds & {"code", "codex", "ui", "complex"})
 
 
-def promotion_prefs(parsed: dict, prefs: dict[str, str], library: Optional[dict] = None) -> Optional[dict[str, str]]:
-    """The runners the dev_lite template should use for the lead's plan, or None when the template
-    cannot express what the user asked for (a runner named for a role it does not have, two runners
-    of one family, an image member, a preferred assistant): the lead's own plan is kept then."""
+_PLAN_ROLE_RE = re.compile(r"规划|方案|设计|调研|摸底|分析|架构|文档|plan|design|research", re.I)
+_REVIEW_ROLE_RE = re.compile(r"审阅|审查|复核|验收|测试|质检|review|audit|qa|test", re.I)
+_IMPL_ROLE_RE = re.compile(
+    r"开发|编码|实现|写前端|写后端|写代码|重构|修改|修\s*bug|dev|code|implement|frontend|backend",
+    re.I,
+)
+_UI_ROLE_RE = re.compile(r"前端|界面|页面|样式|交互|视觉|frontend|ui|ux|css|svelte", re.I)
+
+
+_CODE_REVIEW_PHRASE_RE = re.compile(r"code[-_\s]*review(?:er)?|代码审[查阅]", re.I)
+
+
+def _eligible_work_steps(
+    member: dict,
+    tasks: list[dict],
+    *,
+    has_plan_review: bool,
+    need_frontend: bool,
+) -> list[str]:
+    """Which active /work steps carry the responsibility *member* has in the lead's plan.
+    Returns an empty list when no active step matches (so promotion keeps the lead's plan)."""
+    kind = runners.normalize_kind(member.get("kind"))
+    name = str(member.get("name") or "")
+    role_head = f"{name} {member.get('role') or ''}"
+    role_head_for_impl = _CODE_REVIEW_PHRASE_RE.sub(" ", role_head)
+    member_tasks = [t for t in tasks if isinstance(t, dict) and str(t.get("member") or "") == name]
+    text = " ".join([
+        role_head,
+        str(member.get("focus") or ""),
+        *(str(t.get("title") or "") for t in member_tasks),
+        *(str(t.get("description") or "")[:200] for t in member_tasks),
+    ])
+    text_for_impl = _CODE_REVIEW_PHRASE_RE.sub(" ", text)
+    head_plan = bool(_PLAN_ROLE_RE.search(role_head))
+    head_review = bool(_REVIEW_ROLE_RE.search(role_head))
+    head_impl = bool(_IMPL_ROLE_RE.search(role_head_for_impl))
+    head_ui = bool(_UI_ROLE_RE.search(role_head))
+
+    # Plan-review responsibility (e.g. "规划审阅" / "只审查实施规划"): only matches when plan_review/dual_plan is active.
+    is_plan = bool(_PLAN_ROLE_RE.search(text))
+    is_review = bool(_REVIEW_ROLE_RE.search(text))
+    is_impl = bool(_IMPL_ROLE_RE.search(text_for_impl))
+    is_ui = kind == "ui" or bool(_UI_ROLE_RE.search(text))
+    if (head_plan and head_review and not head_impl and not head_ui) or (
+        is_plan and is_review and not is_impl and not is_ui
+    ):
+        return ["plan_review"] if has_plan_review else []
+
+    # Pure planning / research / writing role
+    if kind in ("research", "writing") or (head_plan and not head_impl and not head_review and not head_ui):
+        return ["plan", *(["plan_review"] if has_plan_review else [])]
+
+    # Pure code-review / QA role (must NOT also carry implementation/frontend coding duties like "前端开发与测试")
+    if head_review and not head_impl and not head_ui:
+        return ["review"]
+
+    # Implementation roles (frontend/UI vs general/backend coding) take priority over auxiliary "测试" mentions
+    if head_ui or (kind == "ui" and not head_review):
+        return ["frontend"] if need_frontend else ["dev"]
+    if head_impl:
+        return ["dev"]
+
+    if is_plan and not is_impl and not is_review:
+        return ["plan", *(["plan_review"] if has_plan_review else [])]
+    if is_review and not is_impl and not is_ui:
+        return ["review"]
+    if is_ui:
+        return ["frontend"] if need_frontend else ["dev"]
+    return ["dev"]
+
+
+def promotion_prefs(
+    parsed: dict,
+    prefs: dict[str, str],
+    library: Optional[dict] = None,
+    *,
+    goal: str = "",
+    feedback: str = "",
+    preset: str = "fast",
+) -> Optional[dict[str, str]]:
+    """The runners the promoted ``/work`` template (``fast`` preset) should use for the lead's plan,
+    or None when the template cannot preserve what the user asked for (a runner named for a role
+    whose active /work step uses a different family, two runners of one family, an image member,
+    or a preferred assistant): the lead's own plan is kept then."""
     if (library or {}).get("preferred"):
         return None
+    eff = effective_work_config(runners.work_config(), preset)
+    steps = eff["steps"]
+    goal_and_fb = user_goal(goal) + "\n" + (feedback or "")
+    backend_only = bool(_BACKEND_ONLY_RE.search(goal_and_fb))
+    has_plan_review = bool(eff["dual_plan"] or eff["plan_review"])
+    need_frontend = eff["split_dev"] and not backend_only
+    tasks = parsed.get("tasks") if isinstance(parsed.get("tasks"), list) else []
     named: dict[str, str] = {}
     for member in parsed.get("members") or []:
         if not isinstance(member, dict):
@@ -123,7 +210,15 @@ def promotion_prefs(parsed: dict, prefs: dict[str, str], library: Optional[dict]
         if not executor:
             continue
         family = runners.family_of(executor)
-        if family not in ("claude", "codex") or named.get(family, executor) != executor:
+        if family not in ("claude", "agy", "codex") or named.get(family, executor) != executor:
+            return None
+        eligible = _eligible_work_steps(member, tasks, has_plan_review=has_plan_review, need_frontend=need_frontend)
+        step_families = {
+            runners.family_of(steps[s]["runner"])
+            for s in eligible
+            if isinstance(steps.get(s), dict) and steps[s].get("runner")
+        }
+        if family not in step_families:
             return None
         named[family] = executor
     return {**prefs, **named}
@@ -195,11 +290,13 @@ def _member_spec(name: str, role: str, kind: str, focus: str, prefs: dict[str, s
 
 def _work_member_spec(name: str, role: str, kind: str, focus: str, step_cfg: dict, prefs: dict) -> dict:
     runner = step_cfg["runner"]
+    chain = [runner, *step_cfg["fallback"]]
     chosen = prefs.get(runners.family_of(runner))
     entry = {"name": name, "role": role, "kind": kind, "focus": focus, "assistant": None,
-             "executor": chosen or runner, "executor_source": "user" if chosen else "auto"}
+             "executor": chosen or runner, "executor_source": "user" if chosen else "auto",
+             "default_chain": chain}
     if not chosen:
-        entry["fallback_chain"] = [runner, *step_cfg["fallback"]]
+        entry["fallback_chain"] = list(chain)
     return entry
 
 
@@ -281,7 +378,10 @@ def build_pipeline_plan(
     wf = normalize_workflow(workflow)
     prefs = normalize_runner_prefs(runner_prefs)
     preset = normalize_work_preset(work_preset) if wf == "work" else ""
-    extra_feedback = f"\n\n用户补充意见：\n{feedback.strip()}" if feedback and feedback.strip() else ""
+    fb_text = (feedback or "").strip()
+    if len(fb_text) > 1200:
+        fb_text = "…" + fb_text[-1199:]
+    extra_feedback = f"\n\n用户补充意见：\n{fb_text}" if fb_text else ""
     input_note = (
         f"\n用户随目标附带了参考文件（在工作目录 {'.halo/inputs/' if project else 'inputs/'} 下）："
         + "、".join(inputs[:12])
@@ -600,10 +700,14 @@ def build_pipeline_plan(
             )
 
         preset_tag = f" · {WORK_PRESET_LABELS[preset]}" if preset else ""
-        summary = (
-            f"工作流（/work{preset_tag}）："
-            f"{work_flow(cfg, prefs, preset=preset, skip_design=skip_design, backend_only=backend_only)}。"
-        )
+        flow_text = work_flow(cfg, prefs, preset=preset, skip_design=skip_design, backend_only=backend_only)
+        if promoted_from == "auto":
+            summary = (
+                f"检测到需改动仓库代码，已自动切入工作流（/work{preset_tag}）并开启完成后自动部署："
+                f"{flow_text}。"
+            )
+        else:
+            summary = f"工作流（/work{preset_tag}）：{flow_text}。"
     elif wf == "dev_lite":
         members = [
             _member_spec("claude-lead", "Claude 主控", "code",

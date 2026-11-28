@@ -120,7 +120,10 @@ def build_messages(goal: str, workspace: str, feedback: str = "", previous: Opti
     if previous:
         extra += "\n上一版计划（用户要求修改）：\n" + json.dumps(_plan_for_lead(previous), ensure_ascii=False)[:6000] + "\n"
     if feedback:
-        extra += "\n用户对计划的修改意见：\n" + feedback.strip()[:2000] + "\n"
+        fb = feedback.strip()
+        if len(fb) > 2000:
+            fb = "…" + fb[-1999:]
+        extra += "\n用户对计划的修改意见：\n" + fb + "\n"
     project_text = ""
     if project and project.get("path"):
         from . import projects
@@ -412,7 +415,8 @@ def assign_runners(members: list[dict], availability: Optional[dict] = None) -> 
     for m in members:
         source = m.get("executor_source") if m.get("executor_source") in EXECUTOR_SOURCES else "auto"
         chain = m.get("fallback_chain") if runners.is_auto(source) and m["kind"] != "image" else None
-        default = chain[0] if chain else runners.kind_default(m["kind"])
+        default_chain = m.get("default_chain") if m["kind"] != "image" else None
+        default = (chain[0] if chain else (default_chain[0] if default_chain else runners.kind_default(m["kind"])))
         start = m.get("executor") if source in ("goal", "user", "decision") and m.get("executor") in EXECUTORS else default
         if m["kind"] == "image":  # gpt-image is a Hermes tool: no runner can draw for this member
             start, source = "hermes", "auto"
@@ -505,11 +509,22 @@ def validate_plan(raw: Any, *, parallel_cap: int = DEFAULT_PARALLEL_CAP,
         })
         if entry.get("assistant_preferred") and chosen:
             members[-1]["assistant_preferred"] = True
+        default_chain = entry.get("default_chain")
+        if not (isinstance(default_chain, list) and default_chain) and isinstance(entry.get("fallback_chain"), list) and entry["fallback_chain"]:
+            default_chain = entry["fallback_chain"]
+        if kind != "image" and isinstance(default_chain, list):
+            default_chain = list(dict.fromkeys(n for n in default_chain if isinstance(n, str) and n in EXECUTORS))
+            if default_chain:
+                members[-1]["default_chain"] = default_chain
+        else:
+            default_chain = None
         chain = entry.get("fallback_chain")
-        if source == "auto" and kind != "image" and isinstance(chain, list):
-            chain = list(dict.fromkeys(n for n in chain if isinstance(n, str) and n in EXECUTORS))
-            if chain:
-                members[-1].update(fallback_chain=chain, executor=chain[0])
+        if source == "auto" and kind != "image":
+            raw_chain = chain if isinstance(chain, list) and chain else default_chain
+            if isinstance(raw_chain, list):
+                cleaned_chain = list(dict.fromkeys(n for n in raw_chain if isinstance(n, str) and n in EXECUTORS))
+                if cleaned_chain:
+                    members[-1].update(fallback_chain=cleaned_chain, executor=cleaned_chain[0])
 
     tasks: list[dict] = []
     keys: set[str] = set()
@@ -578,7 +593,7 @@ def validate_plan(raw: Any, *, parallel_cap: int = DEFAULT_PARALLEL_CAP,
         assign_runners(members, availability)
     else:
         for m in members:
-            chain = m.get("fallback_chain")
+            chain = m.get("fallback_chain") or m.get("default_chain")
             m.setdefault("recommended", chain[0] if chain else runners.kind_default(m["kind"]))
             if not m["executor"]:
                 m["executor"] = m["recommended"]
@@ -626,6 +641,12 @@ def validate_plan(raw: Any, *, parallel_cap: int = DEFAULT_PARALLEL_CAP,
             plan["work_preset"] = preset
     if isinstance(raw.get("codex_review"), bool):
         plan["codex_review"] = raw["codex_review"]
+    if raw.get("stay_free") is True:
+        plan["stay_free"] = True
+    if isinstance(raw.get("feedback_history"), list):
+        history = [str(item).strip()[:1000] for item in raw["feedback_history"] if isinstance(item, str) and item.strip()]
+        if history:
+            plan["feedback_history"] = history[-10:]
     if isinstance(raw.get("repo_change"), bool) and isinstance(raw.get("project"), dict):
         plan["repo_change"] = raw["repo_change"]
     if isinstance(raw.get("runner_prefs"), dict):
@@ -726,19 +747,111 @@ def resolve_project(goal: str, choice: str) -> Optional[dict]:
     return {**described, "auto": True, "deploy_profile": deploy.public_profile(described["path"])} if described else None
 
 
+_CLAUSE_SPLIT_RE = re.compile(r"[\n，,。；;!！?？]+")
+_NEG_WORDS = r"(?:不要再用|不要再|不用再|不要用|不要使用|不再使用|不再用|不再走|不要|不用|不必|不需要|无需|不需|不走|不再|别再|别用|别走|别|并非|非)"
+_NEG_FREE_RE = re.compile(rf"{_NEG_WORDS}\s*(?:再)?\s*(?:继续|保持|走|用|切回|切到|停留在)?\s*自由协作", re.I)
+_NEG_WORK_RE = re.compile(
+    rf"{_NEG_WORDS}\s*(?:再)?\s*(?:改走|改用|切回|切到|切入|恢复|继续走|继续用|走|用)?\s*(?:快速研发|工作流|流水线|/?work(?![A-Za-z0-9_-]))|"
+    rf"(?:取消|退出)\s*(?:快速研发|工作流|流水线|/?work(?![A-Za-z0-9_-]))|"
+    rf"{_NEG_WORDS}\s*(?:再)?\s*(?:恢复)?(?:自动)?晋升|"
+    r"不(?:自动)?晋升",
+    re.I,
+)
+_REJOIN_WORK_RE = re.compile(
+    r"(?:改走|改用|切回|切到|切入|恢复|还是走|还是用|仍走|仍用|继续走|继续用)\s*/?work(?![A-Za-z0-9_-])|"
+    r"恢复(?:自动)?晋升",
+    re.I,
+)
+_CUSTOM_TEAM_RE = re.compile(
+    r"(?:加|增加|新增|补|删|去掉|移除|换|改|多加|少)[^，。；\n]{0,8}(?:成员|角色|代理|助手)|"
+    r"自定义分工|按我说的分工|拆成[^，。；\n]{0,8}(?:成员|角色|并行|任务)|"
+    r"(?:和|与|、)[^，。；\n]{0,6}并行|并行(?:开发|执行|处理|做)|"
+    r"(?:让|由|安排|派)\s*[A-Za-z0-9_\u4e00-\u9fff]{1,12}\s*(?:单独|独立|专门)",
+    re.I,
+)
+
+
+def _feedback_promotion_intent(feedback: str) -> str:
+    """Classify promotion intent per clause so negation in the same clause never flips the polarity.
+    Returns ``"stay_free"``, ``"rejoin"``, or ``""``."""
+    intent = ""
+    for raw_clause in _CLAUSE_SPLIT_RE.split(feedback or ""):
+        clause = raw_clause.strip()
+        if not clause:
+            continue
+        if _NEG_WORK_RE.search(clause):
+            intent = "stay_free"
+            continue
+        if "自由协作" in clause and not _NEG_FREE_RE.search(clause):
+            intent = "stay_free"
+            continue
+        if _REJOIN_WORK_RE.search(clause):
+            intent = "rejoin"
+    return intent
+
+
+def _parsed_has_parallel_tasks(parsed: dict, *, dual_plan: bool = False) -> bool:
+    tasks = [t for t in (parsed.get("tasks") or []) if isinstance(t, dict) and isinstance(t.get("key"), str) and t["key"].strip()]
+    if len(tasks) < 2:
+        return False
+    members_by_name = {
+        str(m.get("name") or "").strip().lower().replace("_", "-"): m
+        for m in (parsed.get("members") or [])
+        if isinstance(m, dict)
+    }
+    norm = []
+    by_key: dict[str, dict] = {}
+    for t in tasks:
+        key = t["key"].strip()
+        deps_raw = t.get("depends_on")
+        if isinstance(deps_raw, str):
+            deps = [deps_raw]
+        elif isinstance(deps_raw, list):
+            deps = [d for d in deps_raw if isinstance(d, str)]
+        else:
+            deps = []
+        entry = {"key": key, "depends_on": deps}
+        norm.append(entry)
+        by_key[key] = t
+    layers = layers_of(norm)
+    for layer in layers:
+        if len(layer) <= 1:
+            continue
+        if not dual_plan:
+            return True
+        # Even with dual_plan=True, /work never runs coding/implementation tasks in parallel.
+        for key in layer:
+            m = members_by_name.get(str(by_key[key].get("member") or "").strip().lower().replace("_", "-"))
+            if runners.normalize_kind((m or {}).get("kind")) in ("code", "codex", "ui", "complex"):
+                return True
+    return False
+
+
 def propose_plan(goal: str, workspace: str, *, feedback: str = "", previous: Optional[dict] = None,
                  parallel_cap: int = DEFAULT_PARALLEL_CAP, timeout: int = 150, lead_model: str = "",
                  project: Optional[dict] = None, team_id: str = "", inputs: Optional[list] = None,
                  library: Optional[dict] = None, workflow: str = "auto",
                  runner_prefs: Optional[dict[str, str]] = None, work_preset: str = "") -> dict:
-    """Ask the lead model for a plan, then validate it. An explicitly chosen ``dev_pipeline`` /
-    ``dev_lite`` is built from its template instead. A free-form (``auto``) goal on a git project the
-    lead judges to change the repository is promoted to the ``dev_lite`` template."""
+    """Ask the lead model for a plan, then validate it. An explicitly chosen ``work`` / ``dev_pipeline``
+    (or legacy ``dev_lite``) is built from its template instead. A free-form (``auto``) goal on a git
+    project the lead judges to change the repository is promoted to ``work`` (``fast`` preset)."""
     from . import progress, workflow as wf_mod
 
     previous = previous if isinstance(previous, dict) else None
     prev_promoted = bool(previous and previous.get("promoted_from") == "auto")
-    stay_free = bool(feedback and re.search(r"自由协作|不要晋升|不用快速研发", feedback))
+    prev_stay_free = bool(previous and previous.get("stay_free") is True)
+    intent = _feedback_promotion_intent(feedback)
+    rejoin_work = intent == "rejoin"
+    explicit_stay_free = intent == "stay_free"
+    custom_team_feedback = bool(feedback and prev_promoted and _CUSTOM_TEAM_RE.search(feedback) and not rejoin_work)
+    stay_free = explicit_stay_free or custom_team_feedback or (prev_stay_free and not rejoin_work)
+    prev_feedbacks = [
+        str(item).strip()
+        for item in ((previous or {}).get("feedback_history") or [])
+        if isinstance(item, str) and item.strip()
+    ]
+    all_feedbacks = ([*prev_feedbacks, feedback.strip()] if (feedback and feedback.strip()) else prev_feedbacks)[-10:]
+    combined_feedback = "\n".join(all_feedbacks)
     wf = wf_mod.normalize_workflow(workflow)
     if wf == "auto" and previous and not prev_promoted:
         wf = wf_mod.normalize_workflow(previous.get("workflow"))
@@ -758,9 +871,11 @@ def propose_plan(goal: str, workspace: str, *, feedback: str = "", previous: Opt
     if wf != "auto":
         progress.planning_step(team_id, "check", f"正在按「{wf_mod.WORKFLOW_LABELS[wf]}」生成多模型协作计划并检查执行器")
         raw = wf_mod.build_pipeline_plan(
-            goal, workflow=wf, project=project, feedback=feedback, runner_prefs=prefs, inputs=inputs,
+            goal, workflow=wf, project=project, feedback=combined_feedback, runner_prefs=prefs, inputs=inputs,
             lead_model={"model": lead_model, "requested": lead_model} if lead_model else None,
             work_preset=preset)
+        if all_feedbacks:
+            raw["feedback_history"] = all_feedbacks
         plan, errors = validate_plan(raw, parallel_cap=parallel_cap)
         if plan is None:
             return {"ok": False, "error": "研发流水线计划校验失败：" + "；".join(errors)}
@@ -772,7 +887,7 @@ def propose_plan(goal: str, workspace: str, *, feedback: str = "", previous: Opt
         workspace = project["path"] + "（团队分支的 worktree，批准时创建）"
     progress.planning_step(team_id, "prepare", "读目标，整理可选的成员模板、执行来源和模型" + (
         f"；在项目 {project.get('name') or project['path']} 里做" if project and project.get("path") else ""))
-    messages = build_messages(goal, workspace, feedback, previous, project, inputs, library)
+    messages = build_messages(goal, workspace, combined_feedback or feedback, previous, project, inputs, library)
     last_errors: list[str] = []
     for attempt in range(2):
         def on_route(route: dict, failures: list, attempt: int = attempt) -> None:
@@ -793,23 +908,35 @@ def propose_plan(goal: str, workspace: str, *, feedback: str = "", previous: Opt
             last_errors = ["负责人返回的不是 JSON"]
         else:
             parsed["lead_model"] = used
-            for key in ("workflow", "promoted_from", "project", "runner_prefs"):
+            for key in ("workflow", "promoted_from", "work_preset", "codex_review", "stay_free", "feedback_history", "project", "runner_prefs"):
                 parsed.pop(key, None)  # decided here, never by the lead's text
             if project:
                 parsed["project"] = project
                 parsed["repo_change"] = wf_mod.wants_repo_change(parsed, goal)
             from_template = False
-            if project and parsed["repo_change"] and not stay_free:
-                chosen = wf_mod.promotion_prefs(parsed, prefs, library)
-                if feedback and prev_promoted:
-                    # The user is adjusting a promoted plan: the lead's adjusted one, not the template again.
-                    parsed.update(workflow="dev_lite", promoted_from="auto")
+            if stay_free:
+                parsed["stay_free"] = True
+            elif project and parsed["repo_change"]:
+                eff_fast = wf_mod.effective_work_config(runners.work_config(), "fast")
+                parallel_custom = bool(
+                    feedback and prev_promoted and _parsed_has_parallel_tasks(parsed, dual_plan=bool(eff_fast["dual_plan"]))
+                )
+                chosen = (
+                    None
+                    if parallel_custom
+                    else wf_mod.promotion_prefs(parsed, prefs, library, goal=goal, feedback=combined_feedback)
+                )
+                if parallel_custom:
+                    parsed["stay_free"] = True
                 elif chosen is not None:
-                    progress.planning_step(team_id, "check", "要改仓库代码，自动晋升为「快速研发」，完成后自动审查并部署")
+                    ship_note = "完成后自动审查并部署" if eff_fast["codex_review"] else "完成后自动部署"
+                    progress.planning_step(team_id, "check", f"要改仓库代码，自动切入「/work 快速」，{ship_note}")
                     parsed = wf_mod.build_pipeline_plan(
-                        goal, workflow="dev_lite", project=project, feedback=feedback, runner_prefs=chosen,
-                        inputs=inputs, promoted_from="auto", lead_model=used)
+                        goal, workflow="work", work_preset="fast", project=project, feedback=combined_feedback,
+                        runner_prefs=chosen, inputs=inputs, promoted_from="auto", lead_model=used)
                     from_template = True
+            if all_feedbacks:
+                parsed["feedback_history"] = all_feedbacks
             if prefs:
                 parsed["runner_prefs"] = {**prefs, **(parsed.get("runner_prefs") or {})}
             parsed.setdefault("lead", {})

@@ -496,12 +496,12 @@ def test_halowebui_client_sends_key_and_owner_and_reads_errors(linked, monkeypat
         with pytest.raises(linked.link.HaloError) as err:
             linked.link.approve(OWNER, "abc")
         assert err.value.status == 409 and "已经批准过" in err.value.message
-        linked.link.create(OWNER, "目标", {"platform": "qqbot"}, True, "dev_lite")
+        linked.link.create(OWNER, "目标", {"platform": "qqbot"}, True, "work", work_preset="fast")
     finally:
         server.shutdown()
     assert seen[0][:3] == ("/api/v1/teams/hermes/teams", "k-test", OWNER)
     assert seen[0][3] == {"goal": "目标", "origin": {"platform": "telegram"}}
-    assert seen[2][3] == {"goal": "目标", "origin": {"platform": "qqbot"}, "auto_start": True, "workflow": "dev_lite"}
+    assert seen[2][3] == {"goal": "目标", "origin": {"platform": "qqbot"}, "auto_start": True, "workflow": "work", "work_preset": "fast"}
 
 
 def test_team_command_can_start_without_approval(linked, monkeypatch):
@@ -518,14 +518,17 @@ def test_team_command_picks_a_workflow(linked, monkeypatch):
     split = linked.telegram.split_team_args
     assert split("多模型 给 HaloWebUI 加按钮") == ("给 HaloWebUI 加按钮", False, "dev_pipeline")
     assert split("多模型研发：加按钮") == ("加按钮", False, "dev_pipeline")
-    assert split("直接 快速研发 修 bug") == ("修 bug", True, "dev_lite")
-    assert split("快速研发 直接 修 bug") == ("修 bug", True, "dev_lite")
+    # 「快速研发」 is no longer a standalone /team workflow selector; code-change goals auto-promote to /work 快速
+    assert split("直接 快速研发 修 bug") == ("快速研发 修 bug", True, "auto")
+    assert split("快速研发 修 bug") == ("快速研发 修 bug", False, "auto")
     assert split("！多模型 加按钮") == ("加按钮", True, "dev_pipeline")
     assert split("自由协作 分析一下") == ("分析一下", False, "auto")
     # 「快速」 alone, or a word without a separator after it, is part of the goal
     assert split("快速 看下日志") == ("快速 看下日志", False, "auto")
     assert split("多模型对比一下") == ("多模型对比一下", False, "auto")
     assert split("多模型 多模型研发 x") == ("多模型研发 x", False, "dev_pipeline")
+    assert "/team 快速研发" not in linked.telegram.USAGE
+    assert "自动转 /work 快速" in linked.telegram.USAGE
     calls = []
     monkeypatch.setattr(linked.link, "create", lambda owner, goal, origin, auto_start=False, workflow="auto":
                         calls.append((goal, auto_start, workflow)) or {"id": "11111111-2222-3333-4444-555555555555", "title": goal})

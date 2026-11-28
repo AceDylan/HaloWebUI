@@ -416,6 +416,8 @@ def test_telegram_team_can_pick_a_workflow(hermes, monkeypatch):
     assert "workflow" not in (AgentTeams.get(plain.json()["id"], "u1").meta or {})
     assert client.post("/api/v1/teams/hermes/teams", headers=h,
                        json={"goal": "x", "origin": origin, "workflow": "bogus"}).status_code == 422
+    assert client.post("/api/v1/teams/hermes/teams", headers=h,
+                       json={"goal": "x", "origin": origin, "workflow": "dev_lite"}).status_code == 422
     work = client.post("/api/v1/teams/hermes/teams", headers=h,
                        json={"goal": "给 HaloWebUI 加个按钮", "origin": origin, "workflow": "work", "auto_start": True,
                              "runner_prefs": {"claude": "cchclaude", "hermes": "x"}})
@@ -1546,7 +1548,7 @@ def test_dev_pipeline_workflow_runner_prefs_retry_switch_and_codex_review(hermes
     assert dep_call == {"cleanup": True, "codex_review": True}
 
 
-def test_promoted_from_and_result_settled_auto_deploy_grace_window(hermes):
+def test_promoted_from_and_result_settled_auto_deploy_grace_window(hermes, monkeypatch):
     import time as _time
 
     client = _client("u1")
@@ -1557,8 +1559,11 @@ def test_promoted_from_and_result_settled_auto_deploy_grace_window(hermes):
         "ok": True,
         "plan": {
             **PLAN,
-            "workflow": "dev_lite",
+            "members": [{**m, "runner": "hermes"} for m in PLAN["members"]],
+            "workflow": "work",
+            "work_preset": "fast",
             "promoted_from": "auto",
+            "codex_review": False,
             "repo_change": True,
             "project": {"name": "HaloWebUI", "path": "/root/HaloWebUI"},
         },
@@ -1566,9 +1571,88 @@ def test_promoted_from_and_result_settled_auto_deploy_grace_window(hermes):
     asyncio.run(teams_utils._plan_job(team, target, "", None))
     refreshed = AgentTeams.get(created["id"], "u1")
     pub = teams_utils.public_team(refreshed)
-    assert pub["workflow"] == "dev_lite"
+    # Auto-promotion into /work fast must NOT auto-start a team created without auto_start (even when runnable)
+    assert refreshed.status == "plan_ready"
+    assert not any(c[1] == "POST" and c[2] == "" for c in hermes.calls)
+    assert pub["auto_start"] is False
+    assert pub["workflow"] == "work"
+    assert pub["work_preset"] == "fast"
     assert pub["promoted_from"] == "auto"
     assert pub["auto_deploy"] is True
+    # When auto_start WAS explicitly requested, an auto-promoted /work fast plan still auto-starts
+    created_auto = client.post("/api/v1/teams/", json={"goal": "给 HaloWebUI 修复页面样式", "auto_start": True}).json()
+    team_auto = AgentTeams.get(created_auto["id"], "u1")
+    hermes.responses[("POST", "")] = {"board": "b-promo-auto", "created": True, "tasks": {}}
+    asyncio.run(teams_utils._plan_job(team_auto, target, "", None))
+    assert AgentTeams.get(created_auto["id"], "u1").status == "running"
+
+    # Replanning a promoted plan to a fresh directory passes project="none" to Hermes /plan
+    hermes.calls.clear()
+    replan_resp = client.post(f"/api/v1/teams/{created['id']}/replan", json={"feedback": "", "project": "none"})
+    assert replan_resp.status_code == 200
+    replanned_row = AgentTeams.get(created["id"], "u1")
+    assert (replanned_row.meta or {}).get("project") == "none"
+    asyncio.run(teams_utils._plan_job(replanned_row, target, "", refreshed.plan))
+    plan_call = next(c[3] for c in hermes.calls if c[1] == "POST" and c[2] == "/plan")
+    assert plan_call["project"] == "none" and plan_call["previous"]["promoted_from"] == "auto"
+
+    # Creation APIs reject legacy dev_lite for new teams
+    assert client.post("/api/v1/teams/", json={"goal": "修 bug", "workflow": "dev_lite"}).status_code == 422
+    hclient = _hermes_client(monkeypatch)
+    assert hclient.post("/api/v1/teams/hermes/teams",
+                        headers={"X-Hermes-Key": "k", "X-Halo-Owner": "u1"},
+                        json={"goal": "修 bug", "workflow": "dev_lite"}).status_code == 422
+
+    # Editing a /work plan member to manual and restoring auto preserves default_chain
+    edit_team = client.post("/api/v1/teams/", json={"goal": "改按钮"}).json()
+    AgentTeams.update(edit_team["id"], "u1", status="plan_ready", plan={
+        **PLAN,
+        "workflow": "work",
+        "work_preset": "fast",
+        "members": [{
+            **PLAN["members"][0],
+            "executor": "reclaude",
+            "executor_source": "auto",
+            "recommended": "reclaude",
+            "fallback_chain": ["reclaude", "hermes"],
+            "default_chain": ["reclaude", "hermes"],
+        }],
+        "tasks": [PLAN["tasks"][0]],
+    })
+    hermes.fail[("POST", "/plan/resolve")] = (502, "offline")
+    man = client.put(f"/api/v1/teams/{edit_team['id']}/plan",
+                     json={"members": [{"name": PLAN["members"][0]["name"], "executor": "codex", "source": "user"}]})
+    assert man.status_code == 200
+    m0 = man.json()["plan"]["members"][0]
+    assert m0["executor"] == "codex" and "fallback_chain" not in m0 and m0["default_chain"] == ["reclaude", "hermes"]
+    auto = client.put(f"/api/v1/teams/{edit_team['id']}/plan",
+                      json={"members": [{"name": PLAN["members"][0]["name"], "executor": "codex", "source": "auto"}]})
+    assert auto.status_code == 200
+    m1 = auto.json()["plan"]["members"][0]
+    assert m1["executor"] == "reclaude" and m1["fallback_chain"] == ["reclaude", "hermes"]
+
+    # Legacy /work plan without default_chain still backfills default_chain before popping fallback_chain
+    legacy_edit = client.post("/api/v1/teams/", json={"goal": "历史链恢复"}).json()
+    AgentTeams.update(legacy_edit["id"], "u1", status="plan_ready", plan={
+        **PLAN,
+        "workflow": "work",
+        "members": [{
+            **PLAN["members"][0],
+            "executor": "reclaude",
+            "executor_source": "auto",
+            "recommended": "reclaude",
+            "fallback_chain": ["reclaude", "hermes"],
+        }],
+        "tasks": [PLAN["tasks"][0]],
+    })
+    l_man = client.put(f"/api/v1/teams/{legacy_edit['id']}/plan",
+                       json={"members": [{"name": PLAN["members"][0]["name"], "executor": "codex", "source": "user"}]})
+    assert l_man.status_code == 200 and l_man.json()["plan"]["members"][0]["default_chain"] == ["reclaude", "hermes"]
+    l_auto = client.put(f"/api/v1/teams/{legacy_edit['id']}/plan",
+                        json={"members": [{"name": PLAN["members"][0]["name"], "executor": "codex", "source": "auto"}]})
+    assert l_auto.status_code == 200
+    assert l_auto.json()["plan"]["members"][0]["executor"] == "reclaude"
+    assert l_auto.json()["plan"]["members"][0]["fallback_chain"] == ["reclaude", "hermes"]
     # a template's division of work is not the decision model's to change; an analysis ships nothing
     assert teams_utils.ships_itself({**refreshed.plan, "repo_change": False}) is False
     assert teams_utils.ships_itself({**refreshed.plan, "repo_change": True}) is True

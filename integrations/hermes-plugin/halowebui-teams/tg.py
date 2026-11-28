@@ -406,10 +406,9 @@ async def _say(source: Any, text: str, buttons: Optional[list] = None, event: An
 
 USAGE = ("<b>协作台</b>\n"
          "/team 目标 —— 交给一个团队：负责人先做计划发给你，批准后成员分工执行，完成后把结论发回来。"
-         "默认自由协作，要改仓库时自动转快速研发。\n"
+         "默认自由协作，要改仓库时自动转 /work 快速（仍先发计划等你批准）。\n"
          "/team 直接 目标 —— 计划好就直接开始，不用批准。\n"
          "/team 多模型 目标 —— 多模型研发：Claude 和 AGY 各出方案，合成后问你拍板（回复那条问题消息），再设计、写后端和前端。\n"
-         "/team 快速研发 目标 —— 快速研发：摸底 → Codex 写后端 → Claude 写前端并测试。可以和「直接」叠着写。\n"
          "/team —— 最近的协作任务。\n"
          "/team 进度 [编号或 ID] —— 查看任务、验收与发布进度。\n"
          "/work 需求 —— 工作流：规划 → 开发 → 审阅修复 → 自动发布，执行器按 HaloWebUI 设置（/work help 看当前流程）。\n"
@@ -553,8 +552,8 @@ def _started_buttons(team_id: str) -> list:
 
 
 AUTO_START_WORDS = ("直接开始", "直接", "自动开始", "自动")
-# 「快速」 alone is not one: 「/team 快速 看下日志」 is a goal, not a request for the dev template.
-WORKFLOW_WORDS = (("多模型研发", "dev_pipeline"), ("多模型", "dev_pipeline"), ("快速研发", "dev_lite"),
+# 「快速」/「快速研发」 are not /team workflow selectors: code-change goals on git projects auto-promote to /work 快速.
+WORKFLOW_WORDS = (("多模型研发", "dev_pipeline"), ("多模型", "dev_pipeline"),
                   ("自由协作", "auto"))
 WORKFLOW_LABEL = {"dev_pipeline": "多模型研发", "dev_lite": "快速研发", "work": "工作流"}
 AUTO_START_SEPARATORS = " ：:，,\u3000"
@@ -574,7 +573,7 @@ def _leading_word(text: str, words) -> Optional[tuple[str, str]]:
 
 
 def split_team_args(args: str) -> tuple[str, bool, str]:
-    """``/team [直接] [多模型|快速研发|自由协作] <目标>`` in either order → (goal, auto_start, workflow).
+    """``/team [直接] [多模型|自由协作] <目标>`` in either order → (goal, auto_start, workflow).
     「直接」 (also ``自动 …`` or ``! …``): start as soon as the plan is ready. A word counts only with a
     separator after it, so a goal that merely begins with 「直接」 is a goal."""
     text = (args or "").strip()

@@ -151,7 +151,7 @@ WORK_PRESETS_META = (
     {"key": "deep", "preset": "deep", "command": "/work 深度", "label": "深度多模型",
      "hint": "发 /work 深度 需求 时使用，适合复杂或高风险需求，支持独立配置"},
     {"key": "fast", "preset": "fast", "command": "/work 快速", "label": "快速精简",
-     "hint": "发 /work 快速 需求 时使用，适合轻量改动与小修小补，支持独立配置"},
+     "hint": "发 /work 快速 需求或自由协作改代码自动切入时使用，适合轻量改动与小修小补，支持独立配置"},
 )
 
 

@@ -114,21 +114,30 @@ def _plan(pkg, goal, **kw):
 
 
 def test_repo_change_is_promoted_whatever_the_notes_say(pkg, availability, lead):
+    import halowebui_teams.workflow as wf
+
     lead.says(repo_change=True)
     plan = _plan(pkg, "修一下 HaloWebUI 下拉框错位" + NOTES)
-    assert (plan["workflow"], plan["promoted_from"], plan["repo_change"]) == ("dev_lite", "auto", True)
-    assert [m["name"] for m in plan["members"]] == ["claude-lead", "codex-dev"] and len(plan["tasks"]) == 3
+    assert (plan["workflow"], plan["work_preset"], plan["promoted_from"], plan["repo_change"]) == (
+        "work", "fast", "auto", True
+    )
+    assert plan["codex_review"] is False
+    assert wf.skips_codex_review("work", plan) is True
+    assert [m["name"] for m in plan["members"]] == ["agy-planner", "codex-dev", "claude-review"]
+    assert len(plan["tasks"]) == 3
+    assert "自动切入工作流（/work · 快速精简）" in plan["summary"]
     assert plan["lead_model"]["model"] == "gpt-chat"  # the model that judged it, not a placeholder
 
 
 def test_analysis_of_a_project_is_not_promoted_and_ships_nothing(pkg, availability, lead):
     lead.says(repo_change=False)
     plan = _plan(pkg, "hub书签服务的UI还有优化空间吗 给个策略")
-    assert "workflow" not in plan and "promoted_from" not in plan and plan["repo_change"] is False
+    assert "workflow" not in plan and "work_preset" not in plan and "promoted_from" not in plan
+    assert plan["repo_change"] is False
     # an explicit read-only goal wins over the lead
     lead.says(repo_change=True)
     plan = _plan(pkg, "看下 HaloWebUI 自动分流\n\n用户约束：只读任务。只查看和分析")
-    assert "workflow" not in plan and plan["repo_change"] is False
+    assert "workflow" not in plan and "work_preset" not in plan and plan["repo_change"] is False
     text = pkg.teams._workspace_text({"workspace": "/w", "repo_change": False,
                                       "project": {"name": "a", "path": "/a", "branch": "halo/x"}})
     assert "不要改动仓库里的任何文件" in text
@@ -136,24 +145,90 @@ def test_analysis_of_a_project_is_not_promoted_and_ships_nothing(pkg, availabili
 
 def test_lead_that_does_not_say_is_read_from_its_members(pkg, availability, lead):
     lead.says()
-    assert _plan(pkg, "给 HaloWebUI 加按钮")["workflow"] == "dev_lite"
+    promoted = _plan(pkg, "给 HaloWebUI 加按钮")
+    assert (promoted["workflow"], promoted["work_preset"], promoted["promoted_from"]) == ("work", "fast", "auto")
     lead.says(kind="research")
     assert _plan(pkg, "评估 HaloWebUI")["repo_change"] is False
     # without a project there is nothing to change
     lead.says(repo_change=True)
     plan = _plan(pkg, "写个脚本", project=None)
-    assert "workflow" not in plan and "repo_change" not in plan
+    assert "workflow" not in plan and "work_preset" not in plan and "repo_change" not in plan
 
 
-def test_runners_named_in_the_goal_survive_promotion(pkg, availability, lead):
+def test_runners_named_in_the_goal_survive_promotion(pkg, availability, lead, monkeypatch):
+    # Named runner matching its /work fast role carries into the promoted plan
+    lead.says(repo_change=True, executor="codex")
+    plan = _plan(pkg, "用 codex 修复 HaloWebUI 登录 bug")
+    by = {m["name"]: m["executor"] for m in plan["members"]}
+    assert (plan["workflow"], plan["work_preset"]) == ("work", "fast")
+    assert by == {"agy-planner": "offiagy", "codex-dev": "codex", "claude-review": "officlaude"}
+
+    lead.says(repo_change=True, name="reviewer", role="审阅", executor="reclaude")
+    lead.answer["tasks"][0]["member"] = "reviewer"
+    plan = _plan(pkg, "用 reclaude 审阅修复 HaloWebUI 改动")
+    by = {m["name"]: m["executor"] for m in plan["members"]}
+    assert (plan["workflow"], plan["work_preset"]) == ("work", "fast")
+    assert by["claude-review"] == "reclaude"
+
+    lead.says(repo_change=True, name="planner", role="规划", kind="research", executor="agy")
+    lead.answer["tasks"][0]["member"] = "planner"
+    plan = _plan(pkg, "用 agy 规划 HaloWebUI 首页改造")
+    by = {m["name"]: m["executor"] for m in plan["members"]}
+    assert (plan["workflow"], plan["work_preset"]) == ("work", "fast")
+    assert by["agy-planner"] == "agy"
+
+    # Named runner for coding whose family does NOT match /work fast dev step: lead's own plan stays
+    # (prevents misassigning "用 agy 修改首页" to read-only planning while codex edits code)
+    lead.says(repo_change=True, executor="agy")
+    plan = _plan(pkg, "用 agy 改 HaloWebUI 首页")
+    assert "workflow" not in plan and plan["members"][0]["executor"] == "agy" and plan["repo_change"] is True
+
+    lead.says(repo_change=True, executor="reclaude")
+    plan = _plan(pkg, "用 reclaude 修复 HaloWebUI 登录 bug")
+    assert "workflow" not in plan and plan["members"][0]["executor"] == "reclaude" and plan["repo_change"] is True
+
+    # When /work fast dev step IS configured to Claude family, naming reclaude for dev does promote
+    cfg = pkg.runners.work_config()
+    cfg["presets"]["fast"]["steps"]["dev"] = {"runner": "officlaude", "fallback": ["cchclaude"]}
+    monkeypatch.setattr(pkg.runners, "work_config", lambda: cfg)
     lead.says(repo_change=True, executor="reclaude")
     plan = _plan(pkg, "用 reclaude 修复 HaloWebUI 登录 bug")
     by = {m["name"]: m["executor"] for m in plan["members"]}
-    assert plan["workflow"] == "dev_lite" and by == {"claude-lead": "reclaude", "codex-dev": "codex"}
-    # a division of work the template does not have: the lead's own plan stays
-    lead.says(repo_change=True, executor="offiagy")
-    plan = _plan(pkg, "用 offiagy 改 HaloWebUI 首页")
-    assert "workflow" not in plan and plan["members"][0]["executor"] == "offiagy" and plan["repo_change"] is True
+    assert (plan["workflow"], plan["work_preset"]) == ("work", "fast")
+    assert by["codex-dev"] == "reclaude"
+
+    # Compound role "前端开发与测试" with split_dev=True (frontend=offiagy, review=officlaude):
+    # reclaude must NOT be misrouted to review while offiagy takes frontend development.
+    cfg_split = pkg.runners.work_config()
+    cfg_split["presets"]["fast"]["split_dev"] = True
+    monkeypatch.setattr(pkg.runners, "work_config", lambda: cfg_split)
+    lead.says(repo_change=True, name="fe-dev", role="前端开发与测试", kind="ui", executor="reclaude")
+    lead.answer["tasks"][0]["member"] = "fe-dev"
+    plan = _plan(pkg, "用 reclaude 做前端开发与测试")
+    assert "workflow" not in plan and plan["members"][0]["executor"] == "reclaude"
+
+    # Plan-review-only member when plan_review is disabled (even if ui_review is enabled) must NOT be mapped
+    cfg_ui_only = pkg.runners.work_config()
+    cfg_ui_only["presets"]["fast"]["plan_review"] = False
+    cfg_ui_only["presets"]["fast"]["dual_plan"] = False
+    cfg_ui_only["presets"]["fast"]["ui_review"] = True
+    monkeypatch.setattr(pkg.runners, "work_config", lambda: cfg_ui_only)
+    lead.says(repo_change=True, name="plan-audit", role="规划审查", focus="只审查实施规划", kind="code", executor="reclaude")
+    lead.answer["tasks"][0]["member"] = "plan-audit"
+    plan = _plan(pkg, "用 reclaude 只审查实施规划")
+    assert "workflow" not in plan and plan["members"][0]["executor"] == "reclaude"
+
+    # "code-reviewer" / "代码审查" must classify as review (not dev), so naming codex for review keeps lead's plan
+    lead.says(repo_change=True, name="code-reviewer", role="代码审查", kind="code", executor="codex")
+    lead.answer["tasks"][0]["member"] = "code-reviewer"
+    plan = _plan(pkg, "用 codex 做代码审查并修复问题")
+    assert "workflow" not in plan and plan["members"][0]["executor"] == "codex"
+
+    # Unsupported runner (hermes) or two different runners in the same family keep lead's own plan
+    lead.says(repo_change=True, executor="hermes")
+    plan = _plan(pkg, "用 hermes 改 HaloWebUI 首页")
+    assert "workflow" not in plan and plan["members"][0]["executor"] == "hermes" and plan["repo_change"] is True
+
     lead.says(repo_change=True)
     lead.answer["members"].append({"name": "dev2", "role": "后端", "kind": "code", "executor": "cchclaude"})
     lead.answer["members"][0]["executor"] = "reclaude"
@@ -162,22 +237,185 @@ def test_runners_named_in_the_goal_survive_promotion(pkg, availability, lead):
     assert "workflow" not in plan and [m["executor"] for m in plan["members"]] == ["reclaude", "cchclaude"]
 
 
-def test_replanning_a_promoted_plan_follows_the_feedback(pkg, availability, lead):
+def test_replanning_a_promoted_plan_follows_the_feedback(pkg, availability, lead, monkeypatch):
+    cfg = pkg.runners.work_config()
+    cfg["presets"]["fast"]["plan_review"] = True
+    cfg["presets"]["fast"]["plan_approval"] = True
+    cfg["presets"]["fast"]["steps"]["dev"] = {"runner": "codex", "fallback": ["officlaude"]}
+    monkeypatch.setattr(pkg.runners, "work_config", lambda: cfg)
+
     lead.says(repo_change=True)
     first = _plan(pkg, "修复 HaloWebUI 下拉框")
+    assert (first["workflow"], first["work_preset"], first["promoted_from"]) == ("work", "fast", "auto")
+    assert [t["member"] for t in first["tasks"]] == ["agy-planner", "plan-reviewer", "codex-dev", "claude-review"]
+    assert "拍板闸门" in first["tasks"][1]["description"]
+
+    # Requirement feedback preserves configured /work fast stages, approval gate, and fallback chains
+    lead.says(repo_change=True)
+    refined = _plan(pkg, "修复 HaloWebUI 下拉框", feedback="补充验收条件：兼容移动端", previous=first)
+    assert (refined["workflow"], refined["work_preset"], refined["promoted_from"]) == ("work", "fast", "auto")
+    assert [t["member"] for t in refined["tasks"]] == ["agy-planner", "plan-reviewer", "codex-dev", "claude-review"]
+    assert "拍板闸门" in refined["tasks"][1]["description"]
+    assert "补充验收条件：兼容移动端" in refined["tasks"][0]["description"]
+    assert {m["name"]: m["fallback_chain"] for m in refined["members"]}["codex-dev"] == ["codex", "officlaude"]
+    assert "agy-planner" in lead.prompts[-1][-1]["content"]  # the lead saw the plan it adjusts
+
+    # "不用 worktree" must NOT falsely match "不用 work" and exit /work fast
+    worktree_fb = _plan(pkg, "修复 HaloWebUI 下拉框", feedback="不用 worktree 里的旧截图，仍走 /work 快速", previous=first)
+    assert (worktree_fb["workflow"], worktree_fb["work_preset"], worktree_fb["promoted_from"]) == ("work", "fast", "auto")
+
+    # Custom team-structure feedback cleanly leaves /work fast (never mislabels a custom plan as work/fast)
     lead.says(repo_change=True)
     lead.answer["members"].append({"name": "qa", "role": "测试", "kind": "code"})
     lead.answer["tasks"].append({"key": "T2", "title": "测试", "description": "测", "member": "qa", "depends_on": ["T1"]})
-    again = _plan(pkg, "修复 HaloWebUI 下拉框", feedback="加一个测试成员", previous=first)
-    assert [m["name"] for m in again["members"]] == ["dev", "qa"]
-    assert (again["workflow"], again["promoted_from"]) == ("dev_lite", "auto")
-    assert "claude-lead" in lead.prompts[-1][-1]["content"]  # the lead saw the plan it adjusts
-    free = _plan(pkg, "修复 HaloWebUI 下拉框", feedback="不要用流水线，保持自由协作", previous=again)
-    assert "workflow" not in free and "promoted_from" not in free
-    # and the per-family choice made when the team was started is kept
-    first = _plan(pkg, "修复 HaloWebUI 下拉框", runner_prefs={"claude": "cchclaude"})
-    again = _plan(pkg, "修复 HaloWebUI 下拉框", feedback="加测试", previous=first, runner_prefs={})
-    assert again["runner_prefs"] == {"claude": "cchclaude"} and again["members"][0]["executor"] == "cchclaude"
+    custom = _plan(pkg, "修复 HaloWebUI 下拉框", feedback="加一个测试成员", previous=first)
+    assert [m["name"] for m in custom["members"]] == ["dev", "qa"]
+    assert "workflow" not in custom and "work_preset" not in custom and "promoted_from" not in custom
+    assert "codex_review" not in custom and custom["repo_change"] is True and custom["stay_free"] is True
+
+    # Explicit opt-out persists across subsequent plain feedback rounds and negated rejoin clauses
+    lead.says(repo_change=True)
+    free = _plan(pkg, "修复 HaloWebUI 下拉框", feedback="不用 /work，按原计划来", previous=first)
+    assert "workflow" not in free and "work_preset" not in free and "promoted_from" not in free
+    assert free["stay_free"] is True
+    still_free = _plan(pkg, "修复 HaloWebUI 下拉框", feedback="顺便补一条单测", previous=free)
+    assert "workflow" not in still_free and "work_preset" not in still_free and still_free["stay_free"] is True
+    neg_rejoin = _plan(pkg, "修复 HaloWebUI 下拉框", feedback="不要改走 /work，继续自由协作", previous=still_free)
+    assert "workflow" not in neg_rejoin and neg_rejoin["stay_free"] is True
+    rejoined = _plan(pkg, "修复 HaloWebUI 下拉框", feedback="还是改走 /work 快速", previous=neg_rejoin)
+    assert (rejoined["workflow"], rejoined["work_preset"], rejoined["promoted_from"]) == ("work", "fast", "auto")
+    assert "stay_free" not in rejoined
+    # Negated "无需自由协作" / "不需要继续自由协作" / "改走 /work，不要再继续自由协作" must NOT trigger stay_free
+    not_free = _plan(pkg, "修复 HaloWebUI 下拉框", feedback="无需自由协作，补一条单测", previous=first)
+    assert (not_free["workflow"], not_free["work_preset"], not_free["promoted_from"]) == ("work", "fast", "auto")
+    not_free_cont = _plan(pkg, "修复 HaloWebUI 下拉框", feedback="不需要继续自由协作，补一条单测", previous=first)
+    assert (not_free_cont["workflow"], not_free_cont["work_preset"]) == ("work", "fast")
+    rejoin_cont = _plan(pkg, "修复 HaloWebUI 下拉框", feedback="改走 /work，不要再继续自由协作", previous=still_free)
+    assert (rejoin_cont["workflow"], rejoin_cont["work_preset"]) == ("work", "fast")
+    assert "stay_free" not in rejoin_cont
+
+    # "由 QA 独立验收" exits /work; object-typed depends_on from model does not crash before validate_plan
+    lead.says(repo_change=True)
+    qa_plan = _plan(pkg, "改 HaloWebUI 设置页", feedback="开发完成后，由 QA 独立验收", previous=first)
+    assert "workflow" not in qa_plan and qa_plan["stay_free"] is True
+
+    # Two long feedback rounds still keep the latest round inside T1 description (not truncated away)
+    lead.says(repo_change=True)
+    long1 = _plan(pkg, "改 HaloWebUI 设置页", feedback="第一轮补充：" + "甲" * 950, previous=first)
+    long2 = _plan(pkg, "改 HaloWebUI 设置页", feedback="第二轮关键验收：MUST_KEEP_LATEST", previous=long1)
+    assert "MUST_KEEP_LATEST" in long2["tasks"][0]["description"]
+
+    # Consecutive replans preserve earlier constraints (e.g. backend-only) and parallel/QA custom topology exits /work
+    cfg_split = pkg.runners.work_config()
+    cfg_split["presets"]["fast"]["split_dev"] = True
+    monkeypatch.setattr(pkg.runners, "work_config", lambda: cfg_split)
+    lead.says(repo_change=True)
+    be_only = _plan(pkg, "改 HaloWebUI 设置页", feedback="纯后端，不改前端", previous=first)
+    assert (be_only["workflow"], be_only["work_preset"]) == ("work", "fast")
+    assert all(m["name"] != "frontend-dev" for m in be_only["members"])
+    be_round2 = _plan(pkg, "改 HaloWebUI 设置页", feedback="顺便补一条单测", previous=be_only)
+    assert all(m["name"] != "frontend-dev" for m in be_round2["members"])
+    assert "纯后端，不改前端" in be_round2["tasks"][0]["description"]
+    assert "顺便补一条单测" in be_round2["tasks"][0]["description"]
+
+    lead.answer = {
+        "title": "并行开发",
+        "summary": "前后端并行，QA 验收",
+        "repo_change": True,
+        "members": [
+            {"name": "be", "role": "后端", "kind": "codex"},
+            {"name": "fe", "role": "前端", "kind": "ui"},
+            {"name": "qa", "role": "QA 验收", "kind": "code"},
+        ],
+        "tasks": [
+            {"key": "T1", "title": "写后端", "description": "写后端", "member": "be", "depends_on": []},
+            {"key": "T2", "title": "写前端", "description": "写前端", "member": "fe", "depends_on": []},
+            {"key": "T3", "title": "QA 验收", "description": "验收", "member": "qa", "depends_on": ["T1", "T2"]},
+        ],
+    }
+    parallel_plan = _plan(pkg, "改 HaloWebUI 设置页", feedback="后端和前端并行，让 QA 单独验收", previous=first)
+    assert "workflow" not in parallel_plan and [m["name"] for m in parallel_plan["members"]] == ["be", "fe", "qa"]
+    assert parallel_plan["stay_free"] is True
+
+    # Switching a promoted plan to a fresh directory ("改在新目录重做计划") must not fail WORK_NEEDS_PROJECT
+    no_proj = _plan(pkg, "修复 HaloWebUI 下拉框", previous=first, project=None)
+    assert "workflow" not in no_proj and "work_preset" not in no_proj and "project" not in no_proj
+
+    # Per-family choice made when the team was started is kept across replan
+    lead.says(repo_change=True)
+    first_pref = _plan(pkg, "修复 HaloWebUI 下拉框", runner_prefs={"claude": "cchclaude"})
+    again_pref = _plan(pkg, "修复 HaloWebUI 下拉框", feedback="加一个测试成员", previous=first_pref, runner_prefs={})
+    assert again_pref["runner_prefs"] == {"claude": "cchclaude"} and again_pref["members"][0]["executor"] == "cchclaude"
+
+
+def test_work_edit_plan_restore_auto_keeps_custom_fast_chain(pkg, availability, lead, monkeypatch):
+    cfg = pkg.runners.work_config()
+    cfg["presets"]["fast"]["steps"]["dev"] = {"runner": "reclaude", "fallback": ["hermes"]}
+    monkeypatch.setattr(pkg.runners, "work_config", lambda: cfg)
+
+    lead.says(repo_change=True)
+    plan = _plan(pkg, "修改 HaloWebUI 按钮")
+    dev = next(m for m in plan["members"] if m["name"] == "codex-dev")
+    assert dev["executor"] == "reclaude" and dev["fallback_chain"] == ["reclaude", "hermes"]
+    assert dev["default_chain"] == ["reclaude", "hermes"]
+
+    # Manual override locks executor and removes fallback_chain, but retains default_chain + recommended
+    edited = {**plan, "members": [
+        {**m, "executor": "codex", "executor_source": "user"} if m["name"] == "codex-dev" else m
+        for m in plan["members"]
+    ]}
+    manual, errors = pkg.plan.validate_plan(edited)
+    assert not errors
+    dev_manual = next(m for m in manual["members"] if m["name"] == "codex-dev")
+    assert dev_manual["executor"] == "codex" and dev_manual["executor_source"] == "user"
+    assert "fallback_chain" not in dev_manual
+    assert dev_manual["default_chain"] == ["reclaude", "hermes"] and dev_manual["recommended"] == "reclaude"
+
+    # Restoring auto brings back the custom /work fast chain instead of falling back to kind default (codex)
+    restored_raw = {**manual, "members": [
+        {**m, "executor_source": "auto"} if m["name"] == "codex-dev" else m
+        for m in manual["members"]
+    ]}
+    restored, errors = pkg.plan.validate_plan(restored_raw)
+    assert not errors
+    dev_restored = next(m for m in restored["members"] if m["name"] == "codex-dev")
+    assert dev_restored["executor"] == "reclaude" and dev_restored["executor_source"] == "auto"
+    assert dev_restored["fallback_chain"] == ["reclaude", "hermes"]
+
+    # Legacy /work plan with only fallback_chain (no default_chain) also backfills default_chain on manual edit
+    legacy_raw = {**plan, "members": [
+        {k: v for k, v in m.items() if k != "default_chain"} for m in plan["members"]
+    ]}
+    legacy_manual, errors = pkg.plan.validate_plan({**legacy_raw, "members": [
+        {**m, "executor": "codex", "executor_source": "user"} if m["name"] == "codex-dev" else m
+        for m in legacy_raw["members"]
+    ]})
+    assert not errors
+    lm_dev = next(m for m in legacy_manual["members"] if m["name"] == "codex-dev")
+    assert lm_dev["default_chain"] == ["reclaude", "hermes"] and lm_dev["recommended"] == "reclaude"
+    legacy_auto, errors = pkg.plan.validate_plan({**legacy_manual, "members": [
+        {**m, "executor_source": "auto"} if m["name"] == "codex-dev" else m
+        for m in legacy_manual["members"]
+    ]})
+    assert not errors
+    la_dev = next(m for m in legacy_auto["members"] if m["name"] == "codex-dev")
+    assert la_dev["executor"] == "reclaude" and la_dev["fallback_chain"] == ["reclaude", "hermes"]
+
+
+def test_auto_promotion_respects_custom_work_fast_preset_config(pkg, availability, lead, monkeypatch):
+    import halowebui_teams.workflow as wf
+
+    cfg = pkg.runners.work_config()
+    cfg["presets"]["fast"]["plan_review"] = True
+    cfg["presets"]["fast"]["codex_review"] = True
+    monkeypatch.setattr(pkg.runners, "work_config", lambda: cfg)
+
+    lead.says(repo_change=True)
+    plan = _plan(pkg, "修改 HaloWebUI 权限逻辑")
+    assert (plan["workflow"], plan["work_preset"], plan["promoted_from"]) == ("work", "fast", "auto")
+    assert plan["codex_review"] is True
+    assert wf.skips_codex_review("work", plan) is False
+    assert [t["member"] for t in plan["tasks"]] == ["agy-planner", "plan-reviewer", "codex-dev", "claude-review"]
 
 
 def test_chosen_template_keeps_the_chosen_lead_model(pkg, availability):
@@ -225,9 +463,17 @@ def test_create_team_defaults_auto_deploy_for_project_and_exposes_promoted_from(
     )
     snap = pkg.teams.snapshot("team-promo-1")
     assert snap["team"]["auto_deploy"] is True
-    assert snap["team"]["workflow"] == "dev_lite"
+    assert snap["team"]["workflow"] == "work"
+    assert snap["team"]["work_preset"] == "fast"
     assert snap["team"]["promoted_from"] == "auto"
+    assert snap["team"]["codex_review"] is False
     raw_team = pkg.teams.read_team(out["board"])
+    import halowebui_teams.projects as projects
+    import halowebui_teams.workflow as wf
+
+    assert wf.skips_codex_review(raw_team["workflow"], raw_team) is True
+    # Team changes view must report effective codex_review=False for /work fast (not raw repo default True)
+    assert projects.changes(raw_team)["deploy_profile"]["codex_review"] is False
     ws_text = pkg.teams._workspace_text(raw_team)
     assert "不要自行调用外部 Codex / AGY / CCG" in ws_text
     assert "不要 git push" in ws_text

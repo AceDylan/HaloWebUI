@@ -125,6 +125,9 @@
 
 	type GeneratedImage = {
 		url: string;
+		// WxH the upstream really drew (routers/images.py reads it from the stored file);
+		// the cch gpt-image route keeps the ratio but not the requested pixels.
+		size?: string;
 	};
 
 	type ViewState = 'loading' | 'ready' | 'disabled' | 'denied' | 'error';
@@ -1264,7 +1267,7 @@
 			prompt: record.prompt,
 			negativePrompt: record.negativePrompt,
 			model: record.model,
-			size: record.size,
+			size: img.size || record.size,
 			createdAt: now
 		}));
 	};
@@ -2424,6 +2427,15 @@
 									</div>
 								{/if}
 
+								{#if usesOpenAIImageRoute && selectedAspectRatio}
+									<div class="text-2xs text-gray-500 dark:text-gray-400">
+										{$i18n.t(
+											'The {{ratio}} shape is also written into the prompt. Some routes keep only the shape and draw their own pixel count; results show the real size.',
+											{ ratio: selectedAspectRatio }
+										)}
+									</div>
+								{/if}
+
 								{#if selectedModelMeta?.size_mode === 'aspect_ratio' && selectedAspectRatio}
 									<div class="text-xs text-amber-600 dark:text-amber-400">
 										{$i18n.t(
@@ -2753,7 +2765,7 @@
 									<div
 										class="absolute inset-x-0 bottom-0 flex items-end justify-between gap-2 bg-gradient-to-t from-black/70 via-black/20 to-transparent p-3 text-white opacity-0 transition duration-200 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100"
 									>
-										<div class="text-xs font-medium">{activeSizeLabel}</div>
+										<div class="text-xs font-medium">{image.size || activeSizeLabel}</div>
 										<div class="flex items-center gap-1.5">
 											<button
 												type="button"

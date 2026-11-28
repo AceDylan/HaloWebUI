@@ -1352,6 +1352,7 @@
 	"Response stopped.": "响应已停止。",
 	"Upstream image generation completed but returned no images.": "图片服务已成功返回，但响应里没有实际图片数据。",
 	"This model only accepts aspect ratio requests. {{size}} will be sent as {{ratio}}, not as an exact pixel size.": "这个模型只接受画面比例请求。{{size}} 会按 {{ratio}} 发送，而不是精确像素尺寸。",
+	"The {{ratio}} shape is also written into the prompt. Some routes keep only the shape and draw their own pixel count; results show the real size.": "{{ratio}} 画幅也会写进提示词。部分线路只保留画幅、像素由线路决定，结果按实际像素显示。",
 	"Common causes": "这通常意味着",
 	"Possible causes": "可能原因",
 	"Raw error": "报错原文",

@@ -4372,6 +4372,56 @@ _GIF_PROMPT_SUFFIX = (
 )
 
 
+def _aspect_prompt_hint(size: Optional[str]) -> str:
+    """Names the requested shape in words for an exact WxH size.
+
+    The cch gpt-image route (ChatGPT Codex subscription) ignores `size`: it draws about
+    1.57 MP with the shape the prompt describes, so a 3072x2048 request came back
+    1536x1024 and a square one 1536x1024 too. Saying the shape in the prompt keeps the
+    ratio; upstreams that honour `size` get the same shape either way.
+    """
+    ratio = _size_to_aspect_ratio(size)
+    if not ratio:
+        return ""
+    width, height = map(int, _normalize_exact_image_size(size).split("x"))
+    if width == height:
+        shape = "square"
+    elif width > height:
+        shape = "landscape (wider than tall)"
+    else:
+        shape = "portrait (taller than wide)"
+    return f"\n\nCompose the picture as a {shape} image with a {ratio} aspect ratio."
+
+
+def _openai_image_prompt(prompt: str, size: Optional[str], output_format: Optional[str]) -> str:
+    return (
+        f"{prompt}{_aspect_prompt_hint(size)}"
+        f"{_GIF_PROMPT_SUFFIX if output_format else ''}"
+    )
+
+
+def _image_pixel_size(image_bytes: bytes) -> Optional[str]:
+    """WxH read from the stored bytes: what the upstream really drew, not what was asked."""
+    try:
+        from PIL import Image
+
+        with Image.open(io.BytesIO(image_bytes)) as image:
+            width, height = image.size
+        return f"{width}x{height}"
+    except Exception:
+        return None
+
+
+def _openai_image_result(
+    request, payload: dict, image_bytes: bytes, mime_type: str, user, usage
+) -> dict[str, Any]:
+    pixel_size = _image_pixel_size(image_bytes)
+    return {
+        "url": upload_image(request, payload, image_bytes, mime_type, user),
+        **({"size": pixel_size} if pixel_size else {}),
+        **({"usage": usage} if usage else {}),
+    }
+
 class GenerateImageForm(BaseModel):
     model: Optional[str] = None
     model_ref: Optional[dict[str, Any]] = None
@@ -6268,7 +6318,7 @@ async def _generate_via_openai_image_edits_endpoint(
         payload["size"] = size
     if output_format:
         payload["output_format"] = output_format
-        payload["prompt"] = f"{prompt}{_GIF_PROMPT_SUFFIX}"
+    payload["prompt"] = _openai_image_prompt(prompt, size, output_format)
     if background:
         payload["background"] = background
     if quality:
@@ -6352,10 +6402,7 @@ async def _generate_via_openai_image_edits_endpoint(
         _require_animated_gifs(images)
 
     return [
-        {
-            "url": upload_image(request, payload, output_image_bytes, mime_type, user),
-            **({"usage": usage} if usage else {}),
-        }
+        _openai_image_result(request, payload, output_image_bytes, mime_type, user, usage)
         for output_image_bytes, mime_type in images
     ]
 
@@ -6425,7 +6472,7 @@ async def _generate_via_openai_images_endpoint(
         payload["size"] = size
     if output_format:
         payload["output_format"] = output_format
-        payload["prompt"] = f"{prompt}{_GIF_PROMPT_SUFFIX}"
+    payload["prompt"] = _openai_image_prompt(prompt, size, output_format)
     if _openai_image_model_has_default_response_format(base_name):
         if stream_enabled:
             payload["stream"] = True
@@ -6506,10 +6553,7 @@ async def _generate_via_openai_images_endpoint(
         _require_animated_gifs(images)
 
     return [
-        {
-            "url": upload_image(request, payload, image_bytes, mime_type, user),
-            **({"usage": usage} if usage else {}),
-        }
+        _openai_image_result(request, payload, image_bytes, mime_type, user, usage)
         for image_bytes, mime_type in images
     ]
 

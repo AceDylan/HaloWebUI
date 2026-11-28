@@ -142,6 +142,19 @@ describe('Image studio run that outlives the page', () => {
 		expect(localStorage.getItem(PENDING_KEY)).toBeNull();
 	});
 
+	it('records the pixels the upstream really drew, not the size that was asked', async () => {
+		localStorage.setItem(PENDING_KEY, JSON.stringify(pendingRun(Date.now() - 50_000)));
+		images.imageGenerations.mockResolvedValue([
+			{ url: '/api/v1/files/new/content', size: '1254x1254' }
+		]);
+
+		await mount();
+		await until(() => upserted().length > 0);
+
+		const gallery = upserted().find((item: any) => item.kind === 'gallery');
+		expect(gallery.data).toMatchObject({ url: '/api/v1/files/new/content', size: '1254x1254' });
+	});
+
 	it('asks again when the connection is lost instead of failing', async () => {
 		localStorage.setItem(PENDING_KEY, JSON.stringify(pendingRun(Date.now())));
 		images.imageGenerations

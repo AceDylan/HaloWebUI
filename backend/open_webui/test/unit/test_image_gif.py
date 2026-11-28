@@ -152,3 +152,77 @@ def test_a_relay_answering_with_extra_images_yields_only_what_was_asked(upstream
         )
     )
     assert len(result) == 1 and len(upstream.uploads) == 1
+
+
+def _png_of(width: int, height: int) -> bytes:
+    out = io.BytesIO()
+    Image.new("RGB", (width, height), "red").save(out, format="PNG")
+    return out.getvalue()
+
+
+@pytest.mark.parametrize(
+    ("size", "words"),
+    [
+        ("3072x2048", ("landscape", "3:2")),
+        ("2048x3072", ("portrait", "2:3")),
+        ("2048x2048", ("square", "1:1")),
+        ("3840x2160", ("landscape", "16:9")),
+    ],
+)
+def test_an_exact_size_names_its_shape_in_the_prompt(upstream, size, words):
+    # The cch gpt-image route ignores `size` and draws the shape the prompt describes.
+    upstream.reply = _png()
+    asyncio.run(
+        images_router._generate_via_openai_images_endpoint(
+            _Request(), None, n=1, **{**COMMON, "size": size}
+        )
+    )
+    body = upstream.bodies[0]
+    assert body["size"] == size
+    assert body["prompt"].startswith("a waving cat\n\n")
+    assert all(word in body["prompt"] for word in words)
+
+
+def test_no_size_or_auto_leaves_the_prompt_alone(upstream):
+    upstream.reply = _png()
+    for size in (None, "auto"):
+        asyncio.run(
+            images_router._generate_via_openai_images_endpoint(
+                _Request(), None, n=1, **{**COMMON, "size": size}
+            )
+        )
+    assert [body["prompt"] for body in upstream.bodies] == ["a waving cat", "a waving cat"]
+
+
+def test_shape_and_gif_wording_both_reach_the_prompt(upstream):
+    asyncio.run(
+        images_router._generate_via_openai_images_endpoint(
+            _Request(), None, n=1, output_format="gif", **{**COMMON, "size": "1024x1536"}
+        )
+    )
+    prompt = upstream.bodies[0]["prompt"]
+    assert "portrait" in prompt and "2:3" in prompt and "animated GIF" in prompt
+
+
+def test_the_result_reports_the_pixels_actually_drawn(upstream):
+    upstream.reply = _png_of(48, 32)
+    result = asyncio.run(
+        images_router._generate_via_openai_images_endpoint(
+            _Request(), None, n=1, **{**COMMON, "size": "3072x2048"}
+        )
+    )
+    assert result[0]["size"] == "48x32"
+
+
+def test_edit_also_names_the_shape_and_reports_real_pixels(upstream, monkeypatch):
+    monkeypatch.setattr(images_router, "_resolve_image_edit_input", lambda *_: ("image/png", _png()))
+    upstream.reply = _png_of(20, 30)
+    result = asyncio.run(
+        images_router._generate_via_openai_image_edits_endpoint(
+            _Request(), None, image_url="/files/x/content", n=1, **{**COMMON, "size": "1024x1536"}
+        )
+    )
+    fields = upstream.bodies[0]
+    prompt = fields["prompt"] if isinstance(fields, dict) else dict(fields)["prompt"]
+    assert "portrait" in prompt and "2:3" in prompt
+    assert result[0]["size"] == "20x30"

@@ -260,44 +260,39 @@ def test_replanning_a_promoted_plan_follows_the_feedback(pkg, availability, lead
     assert {m["name"]: m["fallback_chain"] for m in refined["members"]}["codex-dev"] == ["codex", "officlaude"]
     assert "agy-planner" in lead.prompts[-1][-1]["content"]  # the lead saw the plan it adjusts
 
-    # "不用 worktree" must NOT falsely match "不用 work" and exit /work fast
-    worktree_fb = _plan(pkg, "修复 HaloWebUI 下拉框", feedback="不用 worktree 里的旧截图，仍走 /work 快速", previous=first)
-    assert (worktree_fb["workflow"], worktree_fb["work_preset"], worktree_fb["promoted_from"]) == ("work", "fast", "auto")
+    # Whether to leave /work is the lead's call from the feedback (no keyword list): it is asked, with
+    # the fallback of keeping the previous plan's way
+    ask = lead.prompts[-1][-1]["content"]
+    assert '"stay_free"' in ask and "就是这个工作流模板" in ask and "拿不准就写 false" in ask
+    lead.says(repo_change=True)
+    lead.answer["stay_free"] = False  # 「不需要工作流里的设计稿」 trims /work, it does not leave it
+    trimmed = _plan(pkg, "修复 HaloWebUI 下拉框", feedback="不需要工作流里的设计稿", previous=first)
+    assert (trimmed["workflow"], trimmed["work_preset"], trimmed["promoted_from"]) == ("work", "fast", "auto")
+    assert "stay_free" not in trimmed
 
-    # Custom team-structure feedback cleanly leaves /work fast (never mislabels a custom plan as work/fast)
+    # The user wants its own division of work: the lead's plan, kept on later rounds
     lead.says(repo_change=True)
     lead.answer["members"].append({"name": "qa", "role": "测试", "kind": "code"})
     lead.answer["tasks"].append({"key": "T2", "title": "测试", "description": "测", "member": "qa", "depends_on": ["T1"]})
+    lead.answer["stay_free"] = True
     custom = _plan(pkg, "修复 HaloWebUI 下拉框", feedback="加一个测试成员", previous=first)
     assert [m["name"] for m in custom["members"]] == ["dev", "qa"]
     assert "workflow" not in custom and "work_preset" not in custom and "promoted_from" not in custom
     assert "codex_review" not in custom and custom["repo_change"] is True and custom["stay_free"] is True
-
-    # Explicit opt-out persists across subsequent plain feedback rounds and negated rejoin clauses
+    lead.says(repo_change=True)  # says nothing about it: stays as it was
+    still_free = _plan(pkg, "修复 HaloWebUI 下拉框", feedback="顺便补一条单测", previous=custom)
+    assert "workflow" not in still_free and still_free["stay_free"] is True
+    assert "按用户要求用了你自己的分工" in lead.prompts[-1][-1]["content"] and "拿不准就写 true" in lead.prompts[-1][-1]["content"]
     lead.says(repo_change=True)
-    free = _plan(pkg, "修复 HaloWebUI 下拉框", feedback="不用 /work，按原计划来", previous=first)
-    assert "workflow" not in free and "work_preset" not in free and "promoted_from" not in free
-    assert free["stay_free"] is True
-    still_free = _plan(pkg, "修复 HaloWebUI 下拉框", feedback="顺便补一条单测", previous=free)
-    assert "workflow" not in still_free and "work_preset" not in still_free and still_free["stay_free"] is True
-    neg_rejoin = _plan(pkg, "修复 HaloWebUI 下拉框", feedback="不要改走 /work，继续自由协作", previous=still_free)
-    assert "workflow" not in neg_rejoin and neg_rejoin["stay_free"] is True
-    rejoined = _plan(pkg, "修复 HaloWebUI 下拉框", feedback="还是改走 /work 快速", previous=neg_rejoin)
+    lead.answer["stay_free"] = False
+    rejoined = _plan(pkg, "修复 HaloWebUI 下拉框", feedback="还是改走 /work 快速", previous=still_free)
     assert (rejoined["workflow"], rejoined["work_preset"], rejoined["promoted_from"]) == ("work", "fast", "auto")
     assert "stay_free" not in rejoined
-    # Negated "无需自由协作" / "不需要继续自由协作" / "改走 /work，不要再继续自由协作" must NOT trigger stay_free
-    not_free = _plan(pkg, "修复 HaloWebUI 下拉框", feedback="无需自由协作，补一条单测", previous=first)
-    assert (not_free["workflow"], not_free["work_preset"], not_free["promoted_from"]) == ("work", "fast", "auto")
-    not_free_cont = _plan(pkg, "修复 HaloWebUI 下拉框", feedback="不需要继续自由协作，补一条单测", previous=first)
-    assert (not_free_cont["workflow"], not_free_cont["work_preset"]) == ("work", "fast")
-    rejoin_cont = _plan(pkg, "修复 HaloWebUI 下拉框", feedback="改走 /work，不要再继续自由协作", previous=still_free)
-    assert (rejoin_cont["workflow"], rejoin_cont["work_preset"]) == ("work", "fast")
-    assert "stay_free" not in rejoin_cont
-
-    # "由 QA 独立验收" exits /work; object-typed depends_on from model does not crash before validate_plan
+    # a fresh plan (no feedback) is not asked, and a stay_free the lead writes on its own is ignored
     lead.says(repo_change=True)
-    qa_plan = _plan(pkg, "改 HaloWebUI 设置页", feedback="开发完成后，由 QA 独立验收", previous=first)
-    assert "workflow" not in qa_plan and qa_plan["stay_free"] is True
+    lead.answer["stay_free"] = True
+    fresh = _plan(pkg, "修复 HaloWebUI 下拉框")
+    assert fresh["workflow"] == "work" and '"stay_free"' not in lead.prompts[-1][-1]["content"]
 
     # Two long feedback rounds still keep the latest round inside T1 description (not truncated away)
     lead.says(repo_change=True)
@@ -305,7 +300,7 @@ def test_replanning_a_promoted_plan_follows_the_feedback(pkg, availability, lead
     long2 = _plan(pkg, "改 HaloWebUI 设置页", feedback="第二轮关键验收：MUST_KEEP_LATEST", previous=long1)
     assert "MUST_KEEP_LATEST" in long2["tasks"][0]["description"]
 
-    # Consecutive replans preserve earlier constraints (e.g. backend-only) and parallel/QA custom topology exits /work
+    # Consecutive replans preserve earlier constraints (e.g. backend-only)
     cfg_split = pkg.runners.work_config()
     cfg_split["presets"]["fast"]["split_dev"] = True
     monkeypatch.setattr(pkg.runners, "work_config", lambda: cfg_split)
@@ -318,25 +313,6 @@ def test_replanning_a_promoted_plan_follows_the_feedback(pkg, availability, lead
     assert "纯后端，不改前端" in be_round2["tasks"][0]["description"]
     assert "顺便补一条单测" in be_round2["tasks"][0]["description"]
 
-    lead.answer = {
-        "title": "并行开发",
-        "summary": "前后端并行，QA 验收",
-        "repo_change": True,
-        "members": [
-            {"name": "be", "role": "后端", "kind": "codex"},
-            {"name": "fe", "role": "前端", "kind": "ui"},
-            {"name": "qa", "role": "QA 验收", "kind": "code"},
-        ],
-        "tasks": [
-            {"key": "T1", "title": "写后端", "description": "写后端", "member": "be", "depends_on": []},
-            {"key": "T2", "title": "写前端", "description": "写前端", "member": "fe", "depends_on": []},
-            {"key": "T3", "title": "QA 验收", "description": "验收", "member": "qa", "depends_on": ["T1", "T2"]},
-        ],
-    }
-    parallel_plan = _plan(pkg, "改 HaloWebUI 设置页", feedback="后端和前端并行，让 QA 单独验收", previous=first)
-    assert "workflow" not in parallel_plan and [m["name"] for m in parallel_plan["members"]] == ["be", "fe", "qa"]
-    assert parallel_plan["stay_free"] is True
-
     # Switching a promoted plan to a fresh directory ("改在新目录重做计划") must not fail WORK_NEEDS_PROJECT
     no_proj = _plan(pkg, "修复 HaloWebUI 下拉框", previous=first, project=None)
     assert "workflow" not in no_proj and "work_preset" not in no_proj and "project" not in no_proj
@@ -344,6 +320,7 @@ def test_replanning_a_promoted_plan_follows_the_feedback(pkg, availability, lead
     # Per-family choice made when the team was started is kept across replan
     lead.says(repo_change=True)
     first_pref = _plan(pkg, "修复 HaloWebUI 下拉框", runner_prefs={"claude": "cchclaude"})
+    lead.answer["stay_free"] = True
     again_pref = _plan(pkg, "修复 HaloWebUI 下拉框", feedback="加一个测试成员", previous=first_pref, runner_prefs={})
     assert again_pref["runner_prefs"] == {"claude": "cchclaude"} and again_pref["members"][0]["executor"] == "cchclaude"
 

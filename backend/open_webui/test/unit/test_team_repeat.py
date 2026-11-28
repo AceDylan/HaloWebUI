@@ -112,6 +112,17 @@ def test_repeat_can_start_at_once(hermes):
     assert sent["team_id"] == team["id"] and sent["goal"] == source.goal
 
 
+def test_repeating_a_retired_quick_dev_team_plans_it_as_work_fast(hermes, monkeypatch):
+    planned = []
+    monkeypatch.setattr(team_repeat, "start_planning", lambda team, target, access=None: planned.append(team))
+    source = _source(project={"path": "/root/HaloWebUI"}, workflow="dev_lite")
+    team = _client("u1").post(f"/api/v1/teams/{source.id}/repeat", json={"auto_start": True}).json()
+    stored = AgentTeams.get(team["id"], "u1")
+    assert team["status"] == "planning" and not stored.plan  # planned afresh, not the old template
+    assert (stored.meta["workflow"], stored.meta["work_preset"]) == ("work", "fast") and stored.meta["auto_start"]
+    assert [t.id for t in planned] == [team["id"]] and not [c for c in hermes if c[1] == ""]
+
+
 def test_repeat_needs_a_plan_and_an_owner(hermes):
     planning = AgentTeams.insert("u1", "x", None, "x")
     assert _client("u1").post(f"/api/v1/teams/{planning.id}/repeat", json={}).status_code == 409

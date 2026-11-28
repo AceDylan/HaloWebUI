@@ -106,9 +106,29 @@ def system_prompt(library: Optional[dict] = None) -> str:
             .replace("{models}", models).replace("{assistant_rules}", rules).replace("{library}", shelf))
 
 
+# Asked when the user comments on a plan of a project that changes the repository: whether they want
+# the lead's own division of work (free-form) or the /work fast template the plan is promoted to. The
+# lead reads the feedback; no keyword list (「不需要工作流里的设计稿」 is a /work adjustment, not an exit).
+STAY_FREE_RULE = """
+这个项目要改仓库时，协作台会把计划自动切入「/work 快速」工作流（固定流程：规划 → 开发 → 审阅修复 → 完成后自动发布），不用你的分工。上一版计划{previous_kind}。
+请按用户的修改意见在 JSON 里加一个布尔键 "stay_free"：
+- 写 true：用户要你自己的分工——回到 / 保持自由协作、不要工作流、增删成员或角色、按他说的拆分并行、让某个成员单独负责某一步。
+- 写 false：用户只是调整工作流里的范围、步骤或细节（例如去掉设计稿、不要并行、先后端再前端、补验收条件、某一步换执行器），或要求改回 / 继续用工作流。
+- 拿不准就写 {default}（保持上一版的方式）。
+"""
+
+
+def stay_free_rule(previous_stay_free: bool) -> str:
+    return STAY_FREE_RULE.format(
+        previous_kind="按用户要求用了你自己的分工（自由协作）" if previous_stay_free else "就是这个工作流模板",
+        default="true" if previous_stay_free else "false")
+
+
 def build_messages(goal: str, workspace: str, feedback: str = "", previous: Optional[dict] = None,
                    project: Optional[dict] = None, inputs: Optional[list] = None,
-                   library: Optional[dict] = None) -> list:
+                   library: Optional[dict] = None, ask_stay_free: Optional[bool] = None) -> list:
+    """``ask_stay_free``: the plan being adjusted was promoted (False) or kept free on request (True):
+    the lead also says whether the user wants its own division of work (``stay_free``)."""
     extra = ""
     if inputs:
         from .teams import inputs_dir, safe_input_name
@@ -124,6 +144,8 @@ def build_messages(goal: str, workspace: str, feedback: str = "", previous: Opti
         if len(fb) > 2000:
             fb = "…" + fb[-1999:]
         extra += "\n用户对计划的修改意见：\n" + fb + "\n"
+        if ask_stay_free is not None:
+            extra += stay_free_rule(ask_stay_free)
     project_text = ""
     if project and project.get("path"):
         from . import projects
@@ -747,86 +769,6 @@ def resolve_project(goal: str, choice: str) -> Optional[dict]:
     return {**described, "auto": True, "deploy_profile": deploy.public_profile(described["path"])} if described else None
 
 
-_CLAUSE_SPLIT_RE = re.compile(r"[\n，,。；;!！?？]+")
-_NEG_WORDS = r"(?:不要再用|不要再|不用再|不要用|不要使用|不再使用|不再用|不再走|不要|不用|不必|不需要|无需|不需|不走|不再|别再|别用|别走|别|并非|非)"
-_NEG_FREE_RE = re.compile(rf"{_NEG_WORDS}\s*(?:再)?\s*(?:继续|保持|走|用|切回|切到|停留在)?\s*自由协作", re.I)
-_NEG_WORK_RE = re.compile(
-    rf"{_NEG_WORDS}\s*(?:再)?\s*(?:改走|改用|切回|切到|切入|恢复|继续走|继续用|走|用)?\s*(?:快速研发|工作流|流水线|/?work(?![A-Za-z0-9_-]))|"
-    rf"(?:取消|退出)\s*(?:快速研发|工作流|流水线|/?work(?![A-Za-z0-9_-]))|"
-    rf"{_NEG_WORDS}\s*(?:再)?\s*(?:恢复)?(?:自动)?晋升|"
-    r"不(?:自动)?晋升",
-    re.I,
-)
-_REJOIN_WORK_RE = re.compile(
-    r"(?:改走|改用|切回|切到|切入|恢复|还是走|还是用|仍走|仍用|继续走|继续用)\s*/?work(?![A-Za-z0-9_-])|"
-    r"恢复(?:自动)?晋升",
-    re.I,
-)
-_CUSTOM_TEAM_RE = re.compile(
-    r"(?:加|增加|新增|补|删|去掉|移除|换|改|多加|少)[^，。；\n]{0,8}(?:成员|角色|代理|助手)|"
-    r"自定义分工|按我说的分工|拆成[^，。；\n]{0,8}(?:成员|角色|并行|任务)|"
-    r"(?:和|与|、)[^，。；\n]{0,6}并行|并行(?:开发|执行|处理|做)|"
-    r"(?:让|由|安排|派)\s*[A-Za-z0-9_\u4e00-\u9fff]{1,12}\s*(?:单独|独立|专门)",
-    re.I,
-)
-
-
-def _feedback_promotion_intent(feedback: str) -> str:
-    """Classify promotion intent per clause so negation in the same clause never flips the polarity.
-    Returns ``"stay_free"``, ``"rejoin"``, or ``""``."""
-    intent = ""
-    for raw_clause in _CLAUSE_SPLIT_RE.split(feedback or ""):
-        clause = raw_clause.strip()
-        if not clause:
-            continue
-        if _NEG_WORK_RE.search(clause):
-            intent = "stay_free"
-            continue
-        if "自由协作" in clause and not _NEG_FREE_RE.search(clause):
-            intent = "stay_free"
-            continue
-        if _REJOIN_WORK_RE.search(clause):
-            intent = "rejoin"
-    return intent
-
-
-def _parsed_has_parallel_tasks(parsed: dict, *, dual_plan: bool = False) -> bool:
-    tasks = [t for t in (parsed.get("tasks") or []) if isinstance(t, dict) and isinstance(t.get("key"), str) and t["key"].strip()]
-    if len(tasks) < 2:
-        return False
-    members_by_name = {
-        str(m.get("name") or "").strip().lower().replace("_", "-"): m
-        for m in (parsed.get("members") or [])
-        if isinstance(m, dict)
-    }
-    norm = []
-    by_key: dict[str, dict] = {}
-    for t in tasks:
-        key = t["key"].strip()
-        deps_raw = t.get("depends_on")
-        if isinstance(deps_raw, str):
-            deps = [deps_raw]
-        elif isinstance(deps_raw, list):
-            deps = [d for d in deps_raw if isinstance(d, str)]
-        else:
-            deps = []
-        entry = {"key": key, "depends_on": deps}
-        norm.append(entry)
-        by_key[key] = t
-    layers = layers_of(norm)
-    for layer in layers:
-        if len(layer) <= 1:
-            continue
-        if not dual_plan:
-            return True
-        # Even with dual_plan=True, /work never runs coding/implementation tasks in parallel.
-        for key in layer:
-            m = members_by_name.get(str(by_key[key].get("member") or "").strip().lower().replace("_", "-"))
-            if runners.normalize_kind((m or {}).get("kind")) in ("code", "codex", "ui", "complex"):
-                return True
-    return False
-
-
 def propose_plan(goal: str, workspace: str, *, feedback: str = "", previous: Optional[dict] = None,
                  parallel_cap: int = DEFAULT_PARALLEL_CAP, timeout: int = 150, lead_model: str = "",
                  project: Optional[dict] = None, team_id: str = "", inputs: Optional[list] = None,
@@ -840,11 +782,8 @@ def propose_plan(goal: str, workspace: str, *, feedback: str = "", previous: Opt
     previous = previous if isinstance(previous, dict) else None
     prev_promoted = bool(previous and previous.get("promoted_from") == "auto")
     prev_stay_free = bool(previous and previous.get("stay_free") is True)
-    intent = _feedback_promotion_intent(feedback)
-    rejoin_work = intent == "rejoin"
-    explicit_stay_free = intent == "stay_free"
-    custom_team_feedback = bool(feedback and prev_promoted and _CUSTOM_TEAM_RE.search(feedback) and not rejoin_work)
-    stay_free = explicit_stay_free or custom_team_feedback or (prev_stay_free and not rejoin_work)
+    # The lead decides from the user's feedback whether to keep its own division of work (stay_free).
+    ask_stay_free = prev_stay_free if feedback and feedback.strip() and (prev_promoted or prev_stay_free) else None
     prev_feedbacks = [
         str(item).strip()
         for item in ((previous or {}).get("feedback_history") or [])
@@ -855,8 +794,6 @@ def propose_plan(goal: str, workspace: str, *, feedback: str = "", previous: Opt
     wf = wf_mod.normalize_workflow(workflow)
     if wf == "auto" and previous and not prev_promoted:
         wf = wf_mod.normalize_workflow(previous.get("workflow"))
-    if stay_free:
-        wf = "auto"
     prefs = wf_mod.normalize_runner_prefs(runner_prefs or (previous or {}).get("runner_prefs"))
     preset = wf_mod.normalize_work_preset(work_preset or (previous or {}).get("work_preset"))
 
@@ -887,7 +824,8 @@ def propose_plan(goal: str, workspace: str, *, feedback: str = "", previous: Opt
         workspace = project["path"] + "（团队分支的 worktree，批准时创建）"
     progress.planning_step(team_id, "prepare", "读目标，整理可选的成员模板、执行来源和模型" + (
         f"；在项目 {project.get('name') or project['path']} 里做" if project and project.get("path") else ""))
-    messages = build_messages(goal, workspace, combined_feedback or feedback, previous, project, inputs, library)
+    messages = build_messages(goal, workspace, combined_feedback or feedback, previous, project, inputs, library,
+                              ask_stay_free=ask_stay_free)
     last_errors: list[str] = []
     for attempt in range(2):
         def on_route(route: dict, failures: list, attempt: int = attempt) -> None:
@@ -908,6 +846,8 @@ def propose_plan(goal: str, workspace: str, *, feedback: str = "", previous: Opt
             last_errors = ["负责人返回的不是 JSON"]
         else:
             parsed["lead_model"] = used
+            said = parsed.get("stay_free")
+            stay_free = said if ask_stay_free is not None and isinstance(said, bool) else prev_stay_free
             for key in ("workflow", "promoted_from", "work_preset", "codex_review", "stay_free", "feedback_history", "project", "runner_prefs"):
                 parsed.pop(key, None)  # decided here, never by the lead's text
             if project:
@@ -918,17 +858,8 @@ def propose_plan(goal: str, workspace: str, *, feedback: str = "", previous: Opt
                 parsed["stay_free"] = True
             elif project and parsed["repo_change"]:
                 eff_fast = wf_mod.effective_work_config(runners.work_config(), "fast")
-                parallel_custom = bool(
-                    feedback and prev_promoted and _parsed_has_parallel_tasks(parsed, dual_plan=bool(eff_fast["dual_plan"]))
-                )
-                chosen = (
-                    None
-                    if parallel_custom
-                    else wf_mod.promotion_prefs(parsed, prefs, library, goal=goal, feedback=combined_feedback)
-                )
-                if parallel_custom:
-                    parsed["stay_free"] = True
-                elif chosen is not None:
+                chosen = wf_mod.promotion_prefs(parsed, prefs, library, goal=goal, feedback=combined_feedback)
+                if chosen is not None:
                     ship_note = "完成后自动审查并部署" if eff_fast["codex_review"] else "完成后自动部署"
                     progress.planning_step(team_id, "check", f"要改仓库代码，自动切入「/work 快速」，{ship_note}")
                     parsed = wf_mod.build_pipeline_plan(

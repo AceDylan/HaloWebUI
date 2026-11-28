@@ -31,6 +31,7 @@ from open_webui.utils.agent_teams import (
     TeamsError,
     auto_startable,
     hermes_target,
+    start_planning,
     start_team,
 )
 
@@ -55,7 +56,9 @@ def repeatable(team: AgentTeamModel) -> bool:
 
 async def repeat_team(request, user, source: AgentTeamModel, *, auto_start: bool,
                       schedule_id: Optional[str] = None) -> AgentTeamModel:
-    """A new team from ``source``: its own chat, the same plan, ready for approval (or started)."""
+    """A new team from ``source``: its own chat, the same plan, ready for approval (or started).
+    A team of the retired 「快速研发」 (``dev_lite``) is planned afresh as ``/work`` 快速 instead (its
+    template is gone); ``auto_start`` then starts it once that plan is ready."""
     from open_webui.utils import team_chats
 
     if not repeatable(source):
@@ -67,6 +70,12 @@ async def repeat_team(request, user, source: AgentTeamModel, *, auto_start: bool
         meta["schedule_id"] = schedule_id
     if auto_start:
         meta["auto_start"] = True
+    if meta.get("workflow") == "dev_lite" and meta.get("project"):
+        meta.update(workflow="work", work_preset="fast")
+        team = AgentTeams.insert(user.id, source.goal, None, source.title, meta=meta)
+        team = await team_chats.attach(request, user, team)
+        start_planning(team, target, access=AssistantAccess(request, user))
+        return team
     team = AgentTeams.insert(user.id, source.goal, None, source.title, meta=meta)
     team = AgentTeams.update(team.id, user.id, expect_status=("planning",), status="plan_ready",
                              plan=copy.deepcopy(source.plan), title=source.title) or team

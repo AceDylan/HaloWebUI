@@ -182,6 +182,20 @@ describe('ChangesView', () => {
 		);
 	});
 
+	it('offers recovery with the saved log even after the worktree was cleaned', async () => {
+		api.getTeamChanges.mockResolvedValue({
+			...CHANGES, available: false, commits: [], pending: [],
+			deploy: { status: 'interrupted', log: 'saved output' }
+		});
+		await mount({ teamId: 'team-1', phase: 'completed' });
+		expect(target.querySelector('[data-deploy-status="interrupted"]').textContent).toContain('已中断');
+		const resume = target.querySelector('[data-changes-deploy]');
+		expect(resume.textContent).toContain('恢复发布');
+		resume.click();
+		await sleep(10);
+		expect(api.deployTeamChanges).toHaveBeenCalled();
+	});
+
 	it('disables one-click deploy and says why when the deploy entry point is missing', async () => {
 		api.getTeamChanges.mockResolvedValue({
 			...CHANGES,

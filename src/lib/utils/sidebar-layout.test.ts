@@ -87,13 +87,13 @@ describe('sidebar-layout', () => {
 	});
 
 	describe('resolveSidebarLayout boundary thresholds', () => {
-		it('switches mode at 767/768 and 899/900', () => {
-			expect(MOBILE_BREAKPOINT).toBe(768);
+		it('switches mode at 599/600 and 899/900', () => {
+			expect(MOBILE_BREAKPOINT).toBe(600);
 			expect(FOLDABLE_MAX_WIDTH).toBe(900);
 
-			expect(resolveSidebarLayout({ width: 767, height: 900 }).mode).toBe('drawer');
-			expect(resolveSidebarLayout({ width: 768, height: 900 }).mode).toBe('foldable-rail');
-			expect(resolveSidebarLayout({ width: 768, height: 900 }).railDensity).toBe('compact');
+			expect(resolveSidebarLayout({ width: 599, height: 900 }).mode).toBe('drawer');
+			expect(resolveSidebarLayout({ width: 600, height: 900 }).mode).toBe('foldable-rail');
+			expect(resolveSidebarLayout({ width: 600, height: 900 }).railDensity).toBe('compact');
 
 			expect(resolveSidebarLayout({ width: 899, height: 900 })).toMatchObject({
 				mode: 'foldable-rail',

@@ -113,6 +113,28 @@ def test_create_team_is_idempotent_and_gates_dependencies(pkg, team_id, plan_dic
     assert snap["members"][0]["status"] == "done"
 
 
+def test_snapshot_recovers_committed_graph_before_task_map_was_published(pkg, team_id, plan_dict, monkeypatch):
+    slug = pkg.common.board_slug(team_id)
+    save = pkg.teams.update_team
+    def crash_after_graph(board, mutate):
+        if pkg.common.read_team(board):
+            raise RuntimeError("gateway stopped")
+        return save(board, mutate)
+    with monkeypatch.context() as patch:
+        patch.setattr(pkg.teams, "update_team", crash_after_graph)
+        with pytest.raises(RuntimeError, match="gateway stopped"):
+            _create(pkg, team_id, plan_dict)
+    assert not pkg.common.read_team(slug)["tasks"]
+    states, snap = _statuses(pkg, team_id)
+    keys = pkg.common.read_team(slug)["keys"]
+    assert states["T3"] == ("todo", "waiting_deps")
+    child = next(task for task in snap["tasks"] if task["key"] == "T3")
+    assert set(child["parents"]) == {keys["T1"], keys["T2"]}
+    with pkg.common.board_conn(slug) as conn:
+        assert conn.execute("SELECT count(*) FROM tasks").fetchone()[0] == 3
+    assert _create(pkg, team_id, plan_dict)["tasks"] == keys
+
+
 def test_timeline_fold_matches_live_rows_and_pages_without_duplicates(pkg, team_id, plan_dict):
     first = _create(pkg, team_id, plan_dict)
     kb = _kb()

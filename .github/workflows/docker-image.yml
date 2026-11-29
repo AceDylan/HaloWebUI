@@ -73,6 +73,12 @@ jobs:
             open_webui/test/unit/test_hermes_media.py \
             open_webui/test/unit/test_runner_notify_origin.py
 
+      - name: Release consistency regressions
+        run: |
+          python -m pytest -q scripts/tests/test_host_deploy.py
+          python -m pytest -q integrations/hermes-plugin/halowebui-teams/tests/test_deploy_recovery.py
+          python -m pytest -q backend/open_webui/test/unit/test_agent_teams.py -k 'refresh_and_auto_deploy or reconcile_fixes'
+
   build:
     needs: [frontend-test, backend-test]
     runs-on: ubuntu-latest
@@ -91,15 +97,28 @@ jobs:
           password: ${{ secrets.DOCKER_PASSWORD }}
 
       - name: Build and push Docker image
+        id: image
         uses: docker/build-push-action@v6
         with:
           context: .
           file: ./Dockerfile
           push: true
           tags: |
+            dylanha009/halowebui:${{ github.sha }}
             dylanha009/halowebui:custom
             dylanha009/halowebui:latest
           build-args: |
             BUILD_HASH=${{ github.sha }}
             INSTALL_PROFILE=local-rag
             INSTALL_AGY=true
+
+      - name: Record the published digest
+        env:
+          IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
+        run: printf '%s\n' "$IMAGE_DIGEST" > digest
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: image-${{ github.sha }}
+          path: digest
+          if-no-files-found: error

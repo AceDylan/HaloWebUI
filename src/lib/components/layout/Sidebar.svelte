@@ -142,7 +142,8 @@
 	const initialLayout = resolveSidebarLayout(initialViewport);
 
 	$: layout = resolveSidebarLayout({ width: viewportWidth, height: viewportHeight });
-	$: foldableOverlay = !$mobile && layout.mode === 'foldable-rail';
+	$: drawer = layout.mode === 'drawer';
+	$: foldableOverlay = layout.mode === 'foldable-rail';
 
 	$: iconButtonClass =
 		sidebarStyle === 'card'
@@ -210,13 +211,13 @@
 	const PEEK_OPEN_DELAY_MS = 220;
 	const PEEK_CLOSE_DELAY_MS = 160;
 	$: peekEnabled =
-		!$mobile && !foldableOverlay && !$showSidebar && ($settings?.sidebarPeekOnHover ?? true);
+		!drawer && !foldableOverlay && !$showSidebar && ($settings?.sidebarPeekOnHover ?? true);
 	$: if (!peekEnabled && peek) {
 		peek = false;
 	}
 	$: isFloatingPanel = peek || (foldableOverlay && $showSidebar);
 	// What the template renders: the full sidebar or the 60px rail.
-	$: expanded = $showSidebar || $mobile || peek;
+	$: expanded = $showSidebar || drawer || peek;
 	$: showSearchInput = !layout.compactExpanded || searchExpanded || search.trim().length > 0;
 	$: if (!expanded && searchExpanded && search.trim() === '') {
 		searchExpanded = false;
@@ -268,7 +269,7 @@
 	};
 
 	const closeIfFloating = () => {
-		if ($mobile || foldableOverlay) {
+		if (drawer || foldableOverlay) {
 			clearPeekTimer();
 			peek = false;
 			if ($showSidebar) {
@@ -525,13 +526,11 @@
 	};
 
 	const loadChatList = async () => {
-		// Reset pagination variables
-		tags.set(await getAllTags(localStorage.token));
-		pinnedChats.set(await getPinnedChatList(localStorage.token));
-		if (!search) {
-			await initFolders();
-		}
-
+		const metadata = Promise.allSettled([
+			getAllTags(localStorage.token).then((rows) => tags.set(rows)),
+			getPinnedChatList(localStorage.token).then((rows) => pinnedChats.set(rows)),
+			search ? Promise.resolve() : initFolders()
+		]);
 		currentChatPage.set(1);
 		allChatsLoaded = false;
 
@@ -550,6 +549,9 @@
 
 		// Enable pagination
 		scrollPaginationEnabled.set(true);
+		for (const result of await metadata) {
+			if (result.status === 'rejected') console.warn('Sidebar metadata unavailable', result.reason);
+		}
 	};
 
 	const loadMoreChats = async () => {
@@ -800,17 +802,17 @@
 		);
 
 		// Desktop (>= 900px) restores and persists localStorage.sidebar.
-		// Mobile (< 768px) and foldable-rail (768-899px) start collapsed and never
+		// Mobile (< 600px) and foldable-rail (600-899px) start collapsed and never
 		// overwrite the desktop preference, so switching back to desktop restores it.
 		applyViewport(true);
 
-		unsubscribeMobile = mobile.subscribe((value) => {
+		unsubscribeMobile = mobile.subscribe(() => {
 			const current = readViewport();
 			viewportWidth = current.width;
 			viewportHeight = current.height;
 			const currentLayout = resolveSidebarLayout(current);
 
-			if (value) {
+			if (currentLayout.mode === 'drawer') {
 				if ($showSidebar) {
 					showSidebar.set(false);
 				}
@@ -838,7 +840,7 @@
 			const navEl = document.getElementsByTagName('nav')[0];
 
 			if (navEl) {
-				if ($mobile) {
+				if (drawer) {
 					if (!value) {
 						navEl.style['-webkit-app-region'] = 'drag';
 					} else {
@@ -938,12 +940,12 @@
 <!-- svelte-ignore a11y-no-static-element-interactions -->
 
 <!-- 移动端 / 折叠屏浮层遮罩 -->
-{#if $showSidebar && ($mobile || foldableOverlay)}
+{#if $showSidebar && (drawer || foldableOverlay)}
 	<div
 		data-halo-sidebar-backdrop
 		class="{$isApp
 			? 'ml-[4.5rem] md:ml-0 '
-			: ''}fixed inset-0 z-40 w-full h-full flex justify-center overflow-hidden overscroll-contain {$mobile
+			: ''}fixed inset-0 z-40 w-full h-full flex justify-center overflow-hidden overscroll-contain {drawer
 			? 'md:hidden bg-black/60'
 			: 'bg-black/20'}"
 		on:click={() => {
@@ -959,31 +961,31 @@
 	aria-label={$i18n.t('Chat sidebar')}
 	class="h-screen max-h-[100dvh] select-none
 		{$isApp ? `ml-[4.5rem] md:ml-0 ` : ''}
-		shrink-0 {$mobile ? 'bg-gray-50' : 'bg-gray-50/80 backdrop-blur-xl'} border-r border-gray-200/50 dark:border-white/[0.08] text-gray-900 dark:text-gray-200
-		text-sm fixed md:relative z-50 top-0 left-0 {isFloatingPanel
+		shrink-0 {drawer ? 'bg-gray-50' : 'bg-gray-50/80 backdrop-blur-xl'} border-r border-gray-200/50 dark:border-white/[0.08] text-gray-900 dark:text-gray-200
+		text-sm fixed min-[600px]:relative z-50 top-0 left-0 {isFloatingPanel
 		? 'overflow-visible'
 		: 'overflow-hidden'} transform-gpu transition-[width,max-width,transform,visibility] duration-300 ease-in-out
-		will-change-transform {!$mobile
+		will-change-transform {!drawer
 		? $showSidebar && !foldableOverlay
 			? 'w-[260px] max-w-[260px] translate-x-0'
 			: 'w-[60px] max-w-[60px] translate-x-0'
 		: $showSidebar
 			? 'w-[260px] max-w-[260px] translate-x-0'
 			: 'w-[260px] max-w-[260px] -translate-x-full invisible'}"
-	style="will-change: {$mobile ? 'transform' : 'width, transform'};"
+	style="will-change: {drawer ? 'transform' : 'width, transform'};"
 	data-state={foldableOverlay && $showSidebar
 		? 'overlay'
 		: $showSidebar
 			? 'expanded'
 			: peek
 				? 'peek'
-				: $mobile
+				: drawer
 					? 'hidden'
 					: 'collapsed'}
 	data-sidebar-mode={layout.mode}
 	data-rail-density={layout.railDensity}
 	data-compact-expanded={layout.compactExpanded ? 'true' : 'false'}
-	data-halo-drawer={$mobile ? 'true' : undefined}
+	data-halo-drawer={drawer ? 'true' : undefined}
 	data-style={sidebarStyle}
 	on:pointerenter={onSidebarPointerEnter}
 	on:pointerleave={onSidebarPointerLeave}

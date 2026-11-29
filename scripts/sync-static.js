@@ -17,7 +17,8 @@ const shouldCopyFile = async (sourcePath, targetPath) => {
 			return true;
 		}
 
-		return sourceStat.mtimeMs > targetStat.mtimeMs + 1;
+		const [source, target] = await Promise.all([readFile(sourcePath), readFile(targetPath)]);
+		return !source.equals(target);
 	} catch {
 		return true;
 	}
@@ -30,7 +31,7 @@ const syncFile = async (sourcePath, targetPath) => {
 };
 
 const syncDir = async (sourceDir, targetDir, options = {}) => {
-	const { isRoot = false, skip = new Set() } = options;
+	const { isRoot = false, skip = new Set(), mirror = false } = options;
 	await mkdir(targetDir, { recursive: true });
 
 	const entries = await readdir(sourceDir, { withFileTypes: true });
@@ -43,7 +44,7 @@ const syncDir = async (sourceDir, targetDir, options = {}) => {
 		const targetPath = resolve(targetDir, entry.name);
 
 		if (entry.isDirectory()) {
-			await syncDir(sourcePath, targetPath);
+			await syncDir(sourcePath, targetPath, { mirror });
 			continue;
 		}
 
@@ -51,10 +52,18 @@ const syncDir = async (sourceDir, targetDir, options = {}) => {
 			await syncFile(sourcePath, targetPath);
 		}
 	}
+	if (mirror) {
+		const names = new Set(entries.map((entry) => entry.name));
+		for (const name of await readdir(targetDir)) {
+			if (!names.has(name)) await rm(resolve(targetDir, name), { recursive: true, force: true });
+		}
+	}
 };
 
 const syncStatic = async () => {
-	await syncDir(sourceRoot, targetRoot, { isRoot: true, skip: new Set(['static']) });
+	// The backend serves its tracked emoji and font collection standalone.
+	await syncDir(resolve(targetRoot, 'assets'), resolve(sourceRoot, 'assets'), { mirror: true });
+	await syncDir(sourceRoot, targetRoot, { isRoot: true, skip: new Set(['static', 'assets']) });
 	await syncDir(resolve(sourceRoot, 'static'), targetRoot);
 	if (!enablePyodide) {
 		await rm(resolve(targetRoot, 'pyodide'), { recursive: true, force: true });
@@ -158,10 +167,6 @@ try {
 	const modelIconsDir = resolve(sourceRoot, 'static/model-icons');
 	const manifestPath = resolve('src/lib/utils/model-icons.manifest.ts');
 	try {
-		// Mirror model-icons into backend static root so runtime URL `/static/model-icons/*` works
-		// even when running without a fresh `vite build` (e.g. backend-only/static hosting scenarios).
-		await syncDir(modelIconsDir, resolve(targetRoot, 'model-icons'));
-
 		const entries = await readdir(modelIconsDir, { withFileTypes: true });
 		const files = entries
 			.filter((e) => e.isFile() && !e.name.includes(':'))
@@ -191,8 +196,6 @@ try {
 	const connAvatarsDir = resolve(sourceRoot, 'static/connection-avatars');
 	const connManifestPath = resolve('src/lib/utils/connection-avatars.manifest.ts');
 	try {
-		await syncDir(connAvatarsDir, resolve(targetRoot, 'connection-avatars'));
-
 		const entries = await readdir(connAvatarsDir, { withFileTypes: true });
 		const files = entries
 			.filter((e) => e.isFile() && !e.name.includes(':'))

@@ -2,22 +2,12 @@ import { WEBUI_API_BASE_URL } from '$lib/constants';
 import { parseJsonResponse } from '../response';
 
 export const getNotes = async (token: string = '') => {
-	let error = null;
-	const res = await fetch(`${WEBUI_API_BASE_URL}/notes/`, {
-		method: 'GET',
-		headers: {
-			Accept: 'application/json',
-			'Content-Type': 'application/json',
-			authorization: `Bearer ${token}`
-		}
-	})
-		.then(parseJsonResponse)
-		.catch((err) => {
-			error = err.detail;
-			return null;
-		});
-	if (error) throw error;
-	return res;
+	const response = await fetch(`${WEBUI_API_BASE_URL}/notes/`, {
+		headers: { Accept: 'application/json', authorization: `Bearer ${token}` }
+	});
+	const rows = await parseJsonResponse(response);
+	if (!Array.isArray(rows)) throw new Error('笔记列表格式异常');
+	return rows;
 };
 
 export const getNoteById = async (token: string, noteId: string) => {

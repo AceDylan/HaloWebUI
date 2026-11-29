@@ -399,6 +399,8 @@
 								<span class="tm-shimmer text-sky-700 dark:text-sky-300">交付与部署中</span>
 							{:else if deploy.status === 'succeeded'}
 								<span class="text-emerald-700 dark:text-emerald-300">已自动合并推送并上线</span>
+							{:else if deploy.status === 'interrupted'}
+								<span class="text-amber-700 dark:text-amber-300">发布已中断</span>
 							{:else if deploy.status === 'skipped'}
 								<span class="text-amber-700 dark:text-amber-300">已暂停自动部署</span>
 							{:else}
@@ -417,13 +419,13 @@
 								data-team-chat-ci>CI ↗</a
 							>
 						{/if}
-						{#if deploy.status === 'failed' || deploy.status === 'skipped'}
+						{#if deploy.status === 'interrupted' || deploy.status === 'failed' || deploy.status === 'skipped'}
 							<button
 								type="button"
 								class="tm-btn-ghost {deploy.ci_url ? '' : 'ml-auto'} !px-2 !py-0.5 !text-[11px]"
 								disabled={redeploying}
 								on:click={redeploy}
-								data-team-chat-redeploy>{redeploying ? '启动中…' : '重试推送部署'}</button
+								data-team-chat-redeploy>{redeploying ? '启动中…' : deploy.status === 'interrupted' ? '核对并恢复发布' : '重试推送部署'}</button
 							>
 						{/if}
 					</div>

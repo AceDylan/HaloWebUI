@@ -298,17 +298,22 @@ def create_team(team_id: str, plan: dict, *, owner: str, chat_id: str = "", goal
     ``conclusion_template``: the one the result's picture is drawn in once it is written.
     ``member_assistants``: each member's assistant as HaloWebUI froze it at approval (see
     apply_member_assistants); the task bodies use these prompts."""
-    from .fallback import unavailable_prefix
     from .illustrate import clean_template
-    from .plan import task_model, validate_plan
+    from .plan import validate_plan
 
     slug = board_slug(team_id)
     with _lock:
         existing = read_team(slug)
         if existing and existing.get("team_id") != team_id:
             raise TeamError(409, "board already belongs to another team")
+        if existing and existing.get("owner") != str(owner):
+            raise TeamError(404, "team not found")
         if existing and existing.get("tasks"):
             return {"board": slug, "created": False, "tasks": existing.get("keys") or {}}
+        if existing and existing.get("startup_plan"):
+            keys = _finish_start(slug, existing, existing["startup_plan"])
+            nudge_dispatch(slug)
+            return {"board": slug, "created": False, "tasks": keys}
         checked, errors = validate_plan(plan)
         if checked is None:
             raise TeamError(400, "计划没有通过检查：" + "；".join(errors))
@@ -358,6 +363,7 @@ def create_team(team_id: str, plan: dict, *, owner: str, chat_id: str = "", goal
             "image_templates": template_names,
             "illustrate_template": clean_template(conclusion_template),
             "inputs": input_paths,
+            "startup_plan": checked,
             "state": "running",
             "created_at": now(),
             "approved_at": now(),
@@ -366,65 +372,7 @@ def create_team(team_id: str, plan: dict, *, owner: str, chat_id: str = "", goal
         }
         kb().create_board(slug, name=team_title, description=team["goal"][:200], default_workdir=workspace)
         update_team(slug, lambda rec: (rec.clear(), rec.update(team)))
-        members = {m["name"]: m for m in checked["members"]}
-        stamp = now()
-        keys: dict[str, str] = {}
-        task_map: dict[str, dict] = {}
-        order = [key for layer in checked["layers"] for key in layer]
-        by_key = {t["key"]: t for t in checked["tasks"]}
-        with board_conn(slug) as conn:
-            append_event(conn, TEAM_EVENT_TASK, "halo_team", {
-                "action": "approved", "by": str(owner), "title": team_title,
-                "members": [m["name"] for m in checked["members"]], "tasks": len(order),
-            })
-            for seq, key in enumerate(order, 1):
-                task = by_key[key]
-                member = members[task["member"]]
-                chosen = member["executor"]
-                # Where the member's chain stands now; with nothing available it stays on the chosen
-                # runner and the bridge blocks it with the reasons when it would start.
-                executor = member.get("runner") or chosen
-                chain = member.get("fallback_chain") if runners.is_auto(member.get("executor_source")) else None
-                # A native worker is claimable by Hermes as soon as the task exists.
-                native_down = (checked.get("workflow") == "work" and chain and executor == "hermes"
-                               and member["runner"] is None)
-                task_id = kb().create_task(
-                    conn,
-                    title=f"{key} {task['title']}",
-                    body=_task_body(team, task, member),
-                    assignee=EXECUTOR_ASSIGNEE[executor],
-                    created_by=f"halowebui:{owner}",
-                    workspace_kind="dir",
-                    workspace_path=workspace,
-                    tenant=team_id,
-                    parents=[keys[d] for d in task["depends_on"]],
-                    idempotency_key=f"{team_id}:{key}",
-                    max_runtime_seconds=NATIVE_MAX_RUNTIME if executor == "hermes" else None,
-                    board=slug,
-                    **({"initial_status": "blocked"} if native_down else {}),
-                    # the member's model, used whenever this task runs on Hermes (also after a fallback)
-                    **task_model(member),
-                )
-                keys[key] = task_id
-                trail = []
-                if executor != chosen:
-                    trail.append({"from": chosen, "to": executor, "reason": member.get("runner_note") or "", "at": stamp,
-                                  "phase": "plan"})
-                task_map[task_id] = {"key": key, "member": member["name"], "seq": seq, "executor": executor,
-                                     "chosen": chosen, "chosen_by": member.get("executor_source") or "auto",
-                                     "trail": trail, "depends_on": task["depends_on"]}
-                if chain:
-                    task_map[task_id]["chain"] = list(chain)
-                if trail:
-                    append_event(conn, task_id, "halo_runner", {
-                        "phase": "fallback", "runner": chosen, "to": executor, "reason": trail[0]["reason"],
-                        "text": f"{chosen} 现在不可用，改由 {executor} 执行（{trail[0]['reason'] or '原因未知'}）"})
-                elif native_down:
-                    reason = f"{unavailable_prefix(chosen, chain)}：{member['runner_note']}"
-                    trail.append({"from": chosen, "to": None, "reason": reason, "at": stamp, "phase": "plan"})
-                    append_event(conn, task_id, "halo_runner", {"phase": "unavailable", "runner": chosen,
-                                                               "reason": reason, "text": reason})
-        update_team(slug, lambda rec: rec.update({"tasks": task_map, "keys": keys}))
+        keys = _finish_start(slug, team, checked)
     nudge_dispatch(slug)
     try:  # a plan card in Telegram for this team is answered now, wherever it was approved
         from .tg import close_plan_cards
@@ -433,6 +381,81 @@ def create_team(team_id: str, plan: dict, *, owner: str, chat_id: str = "", goal
     except Exception:  # noqa: BLE001
         logger.debug("halowebui-teams: could not close the plan cards of %s", team_id, exc_info=True)
     return {"board": slug, "created": True, "tasks": keys}
+
+
+def _finish_start(slug: str, team: dict, checked: dict) -> dict:
+    """Publish the task map only after the complete dependency graph commits."""
+    from .fallback import unavailable_prefix
+    from .plan import task_model
+
+    owner, workspace, team_id, team_title = (team[k] for k in ("owner", "workspace", "team_id", "title"))
+    members = {m["name"]: m for m in checked["members"]}
+    stamp = now()
+    keys: dict[str, str] = {}
+    task_map: dict[str, dict] = {}
+    order = [key for layer in checked["layers"] for key in layer]
+    by_key = {t["key"]: t for t in checked["tasks"]}
+    with board_conn(slug) as conn, kb().write_txn(conn, allow_nested=True):
+        existing = {row[0]: row[1] for row in conn.execute(
+            "SELECT idempotency_key, id FROM tasks WHERE tenant = ?", (team_id,)
+        )}
+        if not existing:
+            append_event(conn, TEAM_EVENT_TASK, "halo_team", {
+                "action": "approved", "by": str(owner), "title": team_title,
+                "members": [m["name"] for m in checked["members"]], "tasks": len(order),
+            })
+        for seq, key in enumerate(order, 1):
+            task = by_key[key]
+            member = members[task["member"]]
+            chosen = member["executor"]
+            # Where the member's chain stands now; with nothing available it stays on the chosen
+            # runner and the bridge blocks it with the reasons when it would start.
+            executor = member.get("runner") or chosen
+            chain = member.get("fallback_chain") if runners.is_auto(member.get("executor_source")) else None
+            # A native worker is claimable by Hermes as soon as the task exists.
+            native_down = (checked.get("workflow") == "work" and chain and executor == "hermes"
+                           and member["runner"] is None)
+            prior = existing.get(f"{team_id}:{key}")
+            task_id = prior or kb().create_task(
+                conn,
+                title=f"{key} {task['title']}",
+                body=_task_body(team, task, member),
+                assignee=EXECUTOR_ASSIGNEE[executor],
+                created_by=f"halowebui:{owner}",
+                workspace_kind="dir",
+                workspace_path=workspace,
+                tenant=team_id,
+                parents=[keys[d] for d in task["depends_on"]],
+                idempotency_key=f"{team_id}:{key}",
+                max_runtime_seconds=NATIVE_MAX_RUNTIME if executor == "hermes" else None,
+                board=slug,
+                **({"initial_status": "blocked"} if native_down else {}),
+                # the member's model, used whenever this task runs on Hermes (also after a fallback)
+                **task_model(member),
+            )
+            keys[key] = task_id
+            trail = []
+            if executor != chosen:
+                trail.append({"from": chosen, "to": executor, "reason": member.get("runner_note") or "", "at": stamp,
+                              "phase": "plan"})
+            task_map[task_id] = {"key": key, "member": member["name"], "seq": seq, "executor": executor,
+                                 "chosen": chosen, "chosen_by": member.get("executor_source") or "auto",
+                                 "trail": trail, "depends_on": task["depends_on"]}
+            if chain:
+                task_map[task_id]["chain"] = list(chain)
+            if prior:
+                continue
+            if trail:
+                append_event(conn, task_id, "halo_runner", {
+                    "phase": "fallback", "runner": chosen, "to": executor, "reason": trail[0]["reason"],
+                    "text": f"{chosen} 现在不可用，改由 {executor} 执行（{trail[0]['reason'] or '原因未知'}）"})
+            elif native_down:
+                reason = f"{unavailable_prefix(chosen, chain)}：{member['runner_note']}"
+                trail.append({"from": chosen, "to": None, "reason": reason, "at": stamp, "phase": "plan"})
+                append_event(conn, task_id, "halo_runner", {"phase": "unavailable", "runner": chosen,
+                                                           "reason": reason, "text": reason})
+    update_team(slug, lambda rec: (rec.pop("startup_plan", None), rec.update({"tasks": task_map, "keys": keys})))
+    return keys
 
 
 # --- dispatch nudge ------------------------------------------------------------------------------
@@ -557,6 +580,15 @@ def _sub_status(task: Any, team: dict, last_event: Optional[dict], run_meta: dic
 
 def snapshot(team_id: str, owner: Optional[str] = None) -> dict:
     slug, team = _require_team(team_id, owner)
+    if not team.get("tasks"):
+        with _lock:
+            _, team = _require_team(team_id, owner)
+            if not team.get("tasks"):
+                if not team.get("startup_plan"):
+                    raise TeamError(425, "看板任务尚未就绪，请重新批准以补齐任务")
+                _finish_start(slug, team, team["startup_plan"])
+                team = read_team(slug)
+        nudge_dispatch(slug)
     task_map = team.get("tasks") or {}
     tasks_out = []
     counts: dict[str, int] = {}

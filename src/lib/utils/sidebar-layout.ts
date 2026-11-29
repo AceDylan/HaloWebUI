@@ -23,7 +23,7 @@ export type RectLike = {
 	height: number;
 };
 
-export const MOBILE_BREAKPOINT = 768;
+export const MOBILE_BREAKPOINT = 600;
 export const FOLDABLE_MAX_WIDTH = 900;
 export const COMPACT_HEIGHT_MAX = 860;
 export const TIGHT_HEIGHT_MAX = 620;

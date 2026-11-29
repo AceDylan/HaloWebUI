@@ -50,7 +50,7 @@
 		finished &&
 		!deployRunning &&
 		!!project?.base_branch &&
-		((!!data?.available && hasChanges) || (!!project?.merged_at && deploy?.status === 'failed'));
+		(deploy?.status === 'interrupted' || (!!data?.available && hasChanges) || (!!project?.merged_at && deploy?.status === 'failed'));
 
 	const load = async () => {
 		loading = true;
@@ -266,6 +266,8 @@
 								{#if deploy.seconds}
 									<span class="tm-num text-gray-400">用时 {elapsed(deploy.seconds)}</span>
 								{/if}
+							{:else if deploy.status === 'interrupted'}
+								<span class="text-amber-700 dark:text-amber-300">发布已中断</span>
 							{:else if deploy.status === 'skipped'}
 								<span class="font-medium text-amber-700 dark:text-amber-300">已跳过自动部署</span>
 							{:else if deploy.status === 'failed'}
@@ -337,6 +339,10 @@
 								class="tm-btn-primary !py-1.5 !text-xs"
 								disabled={!!busy || !!deployProfile?.blocked}
 								on:click={() => {
+									if (deploy?.status === 'interrupted') {
+										void startDeploy();
+										return;
+									}
 									deployCleanup = deployProfile?.cleanup ?? true;
 									deployReviewDefault = deployProfile?.codex_review ?? true;
 									deployReview = deployReviewDefault;
@@ -345,14 +351,14 @@
 								data-changes-deploy
 								>{busy === 'deploy'
 									? '启动中…'
-									: deploy?.status === 'failed'
+									: deploy?.status === 'interrupted' ? '核对并恢复发布' : deploy?.status === 'failed'
 										? '重试推送部署'
 										: '一键推送部署'}</button
 							>
 							<span class="text-[11px] text-gray-400">
 								{deployProfile?.codex_review ? 'Codex 审查 → ' : ''}合并到 {project.base_branch} → 推送{deployProfile?.has_ci ? ' → 等待 CI' : ''}{deployProfile?.has_command
 									? ' → 自动拉取部署'
-									: ''} → 清理分支{deployProfile?.has_verify ? ' → 核实线上' : ''}
+									: ''}{deployProfile?.has_verify ? ' → 核实线上' : ''} → 清理分支
 							</span>
 							{#if deployProfile?.blocked}
 								<p
@@ -532,9 +538,9 @@
 			到 <span class="font-mono text-gray-700 dark:text-gray-200">{project?.base_branch}</span> →
 			推送 origin{deployProfile?.has_ci ? ' → 等待 GitHub CI 通过' : ''}{deployProfile?.has_command
 				? ' → 自动拉取并更新部署'
-				: ''}{deployCleanup ? ' → 清理团队分支与 worktree（结论保留）' : ''}{deployProfile?.has_verify
+				: ''}{deployProfile?.has_verify
 				? ' → 核实线上状态'
-				: ''}。
+				: ''}{deployCleanup ? ' → 清理团队分支与 worktree（结论保留）' : ''}。
 		</p>
 		<label
 			class="inline-flex cursor-pointer select-none items-center gap-2 text-xs text-gray-700 dark:text-gray-200"

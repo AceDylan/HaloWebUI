@@ -1018,7 +1018,7 @@
 											? '已推送部署'
 											: deployBrief?.status === 'failed'
 												? '部署失败 · 查看'
-												: '变更与部署'}</button
+												: deployBrief?.status === 'interrupted' ? '部署中断 · 恢复' : '变更与部署'}</button
 								>
 							{/if}
 							<button type="button" class="tm-btn-primary !py-1.5 !text-xs" on:click={showConclusion}
@@ -1076,7 +1076,7 @@
 											? '失败'
 											: deployBrief.status === 'running'
 												? '进行中…'
-												: '未开始'}</span
+												: deployBrief.status === 'interrupted' ? '已中断' : '未开始'}</span
 								>
 							{/if}
 							{#if archive}

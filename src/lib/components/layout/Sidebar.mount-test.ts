@@ -185,6 +185,13 @@ afterEach(() => {
 });
 
 describe('Sidebar responsive layout (Fold6 / tablet / desktop)', () => {
+	it('keeps the rail in a 640px Hub window even when the chat uses its mobile controls', async () => {
+		const root = await mountSidebar({ width: 640, height: 835, isMobile: true });
+		const sidebar = root.querySelector('#sidebar')!;
+		expect(sidebar.getAttribute('data-sidebar-mode')).toBe('foldable-rail');
+		expect(sidebar.getAttribute('data-state')).toBe('collapsed');
+	});
+
 	it('starts as compact foldable-rail on Fold6 portrait (771x835) and landscape (835x771) without overwriting desktop preference, and opens as overlay with sibling backdrop', async () => {
 		localStorage.setItem('sidebar', 'true');
 		const root = await mountSidebar({ width: 771, height: 835 });

@@ -131,7 +131,7 @@ def test_builtin_profile_with_missing_entry_point_is_blocked_not_push_only(pkg, 
     script.write_text("#!/bin/sh\n")
     ready = deploy.profile_for(str(halo))
     assert not ready["blocked"] and "blocked" not in deploy.public_profile(str(halo))
-    assert ready["command"] == f"sh {script} {{short_sha}}"
+    assert ready["command"] == f"sh {script} {{sha}}"
 
     # Projects without a built-in recipe keep the plain push-only pipeline.
     plain = deploy.profile_for(str(_make_repo(tmp_path, "otherapp")))
@@ -194,14 +194,14 @@ def test_ci_failure_stops_before_deploy_and_keeps_branch_for_retry(pkg, team_id,
     monkeypatch.setattr(deploy, "_github_repo", lambda _p: "AceDylan/myapp")
 
     def fake_gh(args, *, cwd, timeout=30):
-        assert "--commit" not in args and "headSha" in " ".join(args)
+        assert args[0] == "api" and "head_sha=" in args[1]
         head = _git(repo, "rev-parse", "main")
-        out = json.dumps([
-            {"databaseId": 998, "headSha": "0" * 40, "status": "completed", "conclusion": "success",
-             "name": "Docker Image CI", "url": "https://github.com/AceDylan/myapp/actions/runs/998"},
-            {"databaseId": 999, "headSha": head, "status": "completed", "conclusion": "failure",
-             "name": "Docker Image CI", "url": "https://github.com/AceDylan/myapp/actions/runs/999"},
-        ])
+        out = json.dumps({"workflow_runs": [
+            {"id": 998, "head_sha": "0" * 40, "status": "completed", "conclusion": "success",
+             "name": "Docker Image CI", "html_url": "https://github.com/AceDylan/myapp/actions/runs/998"},
+            {"id": 999, "head_sha": head, "status": "completed", "conclusion": "failure",
+             "name": "Docker Image CI", "html_url": "https://github.com/AceDylan/myapp/actions/runs/999"},
+        ]})
         return subprocess.CompletedProcess(["gh", *args], 0, out, "")
 
     monkeypatch.setattr(deploy, "_run_gh", fake_gh)
@@ -401,7 +401,7 @@ def test_codex_review_fail_then_claude_fix_then_pass_and_verify(pkg, team_id, pl
     assert dep["status"] == "succeeded"
     assert review_calls == [(1, 2), (2, 2)]
     assert fix_calls == [("officlaude", 1)]
-    assert [s["key"] for s in dep["steps"]] == ["review", "merge", "push", "deploy", "cleanup", "verify"]
+    assert [s["key"] for s in dep["steps"]] == ["review", "merge", "push", "deploy", "verify", "cleanup"]
     assert all(s["status"] == "done" for s in dep["steps"])
     assert (repo / "app.py").read_text() == "print('v2-fixed')\n"
     assert verify_marker.read_text().strip().startswith("online-ok:")

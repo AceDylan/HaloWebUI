@@ -573,7 +573,7 @@ def test_release_defers_archive_and_notifies_with_terminal_evidence(
                    "verify_command": "verify", "restart_gateway_paths": [] if reload == "unchanged" else ["app.py"]}
         monkeypatch.setattr(projects, "merge", lambda *a: {"sha": "a" * 40})
         monkeypatch.setattr(projects, "push", lambda *a: None)
-        monkeypatch.setattr(deploy, "_wait_for_ci", lambda *a: ("https://example.test/ci", 123))
+        monkeypatch.setattr(deploy, "_wait_for_ci", lambda *a, **kw: ("https://example.test/ci", 123))
         monkeypatch.setattr(deploy, "_run_deploy_command", lambda *a: None)
         monkeypatch.setattr(projects, "discard", lambda *a, **kw: calls.append("cleanup"))
 
@@ -600,7 +600,7 @@ def test_release_defers_archive_and_notifies_with_terminal_evidence(
         monkeypatch.setattr(deploy, "_mark_attempt", tick_before_notice)
         monkeypatch.setattr(deploy, "_schedule_gateway_restart", restart)
         deploy._run_ship(slug, profile, "auto", cleanup=True)
-        prefix = ["cleanup", "verify"]
+        prefix = ["verify", "cleanup"] if terminal == "succeeded" else ["verify"]
         if deferred:
             prefix += ["notice", "restart"]
             if reload != "schedule_failed":

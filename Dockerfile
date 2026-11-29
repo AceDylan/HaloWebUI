@@ -47,6 +47,7 @@ RUN npm ci
 
 COPY src ./src
 COPY static ./static
+COPY backend/open_webui/static/assets ./backend/open_webui/static/assets
 COPY scripts ./scripts
 COPY CHANGELOG.md ./
 COPY postcss.config.js ./

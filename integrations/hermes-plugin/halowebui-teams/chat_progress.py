@@ -33,7 +33,7 @@ _TASK_STATES = {"done": ("✅", ""), "archived": ("✅", ""), "running": ("🔵"
                 "waiting_user": ("❓", "等你回复"), "quota_wait": ("⏸", "等待额度"), "failed": ("⚠️", "失败"),
                 "blocked": ("⚠️", "受阻"), "triage": ("⚠️", "需处理"), "stopped": ("⏹", "已停止")}
 _STEP_ICONS = {"done": "✓", "active": "●", "running": "●", "pending": "○", "failed": "✗", "skipped": "—"}
-_DEPLOY_LABELS = {"succeeded": "发布完成", "failed": "发布失败", "skipped": "已跳过发布"}
+_DEPLOY_LABELS = {"interrupted": "发布已中断，等待恢复", "succeeded": "发布完成", "failed": "发布失败", "skipped": "已跳过发布"}
 _SELECTOR = re.compile(r"([\w]+)(?:[\s:：]+([0-9a-f][0-9a-f-]*))?", re.IGNORECASE)
 _TAG = re.compile(r"</?[A-Za-z][\w-]*(?:\s+[^<>]*)?/?>")
 _DONE = ("done", "archived")
@@ -57,7 +57,7 @@ def expects_auto_deploy(board: dict) -> bool:
     acceptance = (board.get("conclusion") or {}).get("acceptance") or {}
     return bool(board.get("auto_deploy") and project.get("branch") and not project.get("discarded_at")
                 and acceptance.get("verdict") != "unmet"
-                and (project.get("deploy") or {}).get("status") not in DEPLOY_TERMINAL)
+                and (project.get("deploy") or {}).get("status") not in (*DEPLOY_TERMINAL, "interrupted"))
 
 
 def _make_view(team: dict, stage: dict, tasks: list[dict], *, status: str, board: Optional[dict] = None) -> dict:

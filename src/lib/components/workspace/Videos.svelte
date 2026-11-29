@@ -697,7 +697,7 @@
 			const finished = list.filter((t) => t.state === 'done' && tasks.some((o) => o.chatId === t.chatId && o.state !== 'done'));
 			tasks = focused ? [...list, focused] : list;
 			// a video that just came in belongs in the library too
-			if (finished.length && libraryLoaded) void loadFirst();
+			if (finished.length && libraryLoaded) void refreshCovers(true);
 			else if (libraryLoaded && list.some((t) => t.videos.some((v) => videos.some((o) => o.id === v.id && o.coverStatus !== v.coverStatus))))
 				void refreshCovers();
 		} catch (error) {
@@ -776,11 +776,16 @@
 
 	// 封面: a cover being drawn shows up on its own (the newest videos, the first page)
 	let coversTimer: ReturnType<typeof setTimeout> | null = null;
-	const refreshCovers = async () => {
+	const refreshCovers = async (includeNew = false) => {
+		const q = asked;
 		try {
-			const page = await getVideoPage(localStorage.token, { limit: PAGE, q: asked });
+			const page = await getVideoPage(localStorage.token, { limit: PAGE, q });
+			if (asked !== q || destroyed) return;
 			const fresh = new Map(page.items.map((v) => [v.id, v]));
-			videos = videos.map((v) => {
+			if (includeNew) {
+				if (!videos.some((v) => fresh.has(v.id))) next = page.next;
+				videos = [...page.items, ...videos.filter((v) => !fresh.has(v.id))];
+			} else videos = videos.map((v) => {
 				const f = fresh.get(v.id);
 				return f ? { ...v, cover: f.cover, coverStatus: f.coverStatus, coverError: f.coverError } : v;
 			});

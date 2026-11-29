@@ -131,7 +131,7 @@ def _deploy_expected(team: dict) -> bool:
 
 
 def waits_for_deploy(team: dict) -> bool:
-    if _deployment(team).get("status") == "running":
+    if _deployment(team).get("status") in ("running", "interrupted"):
         return True
     if not _deploy_expected(team) or not os.path.isdir(team.get("workspace") or ""):
         return False
@@ -557,7 +557,7 @@ class Archive:
             args.extend(("--manual", manual))
         for attempt in range(2):
             fresh = read_team(self.slug) or {}
-            if (not is_eligible(fresh) or _deployment(fresh).get("status") == "running"
+            if (not is_eligible(fresh) or _deployment(fresh).get("status") in ("running", "interrupted")
                     or version_key(fresh) != version_key(self.team)):
                 raise ArchiveError("团队结论或发布状态已变化，停止本轮归档")
             result = self.cli(action, *args, body=body)
@@ -773,7 +773,7 @@ def _needs_rejudge(team: dict, current: dict) -> bool:
 
 def _should_start(team: dict, *, force: bool = False) -> bool:
     entry = team.get("conclusion") or {}
-    if (not is_eligible(team) or _deployment(team).get("status") == "running"
+    if (not is_eligible(team) or _deployment(team).get("status") in ("running", "interrupted")
             or (entry.get("acceptance") or {}).get("status") == "checking"):
         return False
     current = entry.get("vault_archive") or {}

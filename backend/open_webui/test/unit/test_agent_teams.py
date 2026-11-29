@@ -294,7 +294,10 @@ def test_reconcile_fixes_rows_left_behind_by_a_restart(hermes):
 
     team_id = _ready_team(client, hermes)
     AgentTeams.update(team_id, "u1", status="starting")
-    hermes.responses[("GET", team_id)] = {"team": {"phase": "completed", "board": "halo-x"}, "tasks": []}
+    hermes.responses[("GET", team_id)] = {"team": {"phase": "running", "board": "halo-x"}, "tasks": []}
+    assert client.get(f"/api/v1/teams/{team_id}").json()["team"]["status"] == "starting"
+    hermes.responses[("GET", team_id)] = {"team": {"phase": "completed", "board": "halo-x"},
+                                          "tasks": [{"id": "t1", "status": "done"}]}
     data = client.get(f"/api/v1/teams/{team_id}").json()
     assert data["team"]["status"] == "running" and data["team"]["phase"] == "completed"
     assert data["team"]["finished_at"] and data["live"]["team"]["board"] == "halo-x"
@@ -1680,3 +1683,22 @@ def test_promoted_from_and_result_settled_auto_deploy_grace_window(hermes, monke
 
 
 
+
+
+@pytest.mark.parametrize("refresh_first", [True, False])
+def test_refresh_and_auto_deploy_keep_independent_fields(hermes, refresh_first):
+    client = _client("u1")
+    team_id = _ready_team(client, hermes)
+    stale = AgentTeams.update(team_id, "u1", status="running")
+    hermes.responses[("GET", team_id)] = {"team": {"phase": "completed", "conclusion": {"status": "ready"}},
+                                          "tasks": [{"id": "t1", "status": "done"}], "counts": {"done": 1}}
+    def refresh():
+        asyncio.run(teams_utils.reconcile(stale, teams_utils.HermesTarget("http://local", {}, "u1")))
+
+    def toggle():
+        assert client.post(f"/api/v1/teams/{team_id}/changes/auto-deploy", json={"enabled": True}).status_code == 200
+
+    for write in ((refresh, toggle) if refresh_first else (toggle, refresh)):
+        write()
+    meta = AgentTeams.get(team_id, "u1").meta
+    assert meta["auto_deploy"] is True and meta["progress"]["done"] == 1

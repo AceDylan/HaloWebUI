@@ -415,7 +415,7 @@
 
 	<!-- svelte-ignore a11y-no-static-element-interactions -->
 	<div
-		class="{menuFromClass} absolute {className === 'pr-2'
+		class="chat-actions {menuFromClass} absolute {className === 'pr-2'
 			? 'right-[8px]'
 			: 'right-0'} {menuOffsetClass} py-0.5 pr-0.5 mr-1.5 pl-5 bg-linear-to-l from-80%
 
@@ -571,3 +571,10 @@
 		{/if}
 	</div>
 </div>
+
+<style>
+	@media (hover: none) and (pointer: coarse) {
+		.chat-actions { visibility: visible; }
+		.chat-actions button { min-width: 32px; min-height: 32px; }
+	}
+</style>

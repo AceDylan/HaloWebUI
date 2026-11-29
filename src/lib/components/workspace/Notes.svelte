@@ -23,6 +23,8 @@
 	const i18n = getContext('i18n');
 
 	let loaded = false;
+	let loadError = '';
+	let loading = false;
 	let notes: any[] = [];
 	let filteredItems: any[] = [];
 	let query = '';
@@ -245,7 +247,17 @@
 		});
 
 	const loadNotes = async () => {
-		notes = (await getNotes(localStorage.token)) ?? [];
+		loading = true;
+		try {
+			notes = await getNotes(localStorage.token);
+			loadError = '';
+		} catch (err) {
+			const detail = err?.detail ?? err?.message;
+			loadError = typeof detail === 'string' ? detail : '请检查网络后重试';
+		} finally {
+			loading = false;
+			loaded = true;
+		}
 	};
 
 	const fetchFullNote = async (note: any) => {
@@ -534,7 +546,6 @@
 
 	onMount(async () => {
 		await loadNotes();
-		loaded = true;
 	});
 
 	onDestroy(() => {
@@ -586,6 +597,12 @@
 		</div>
 
 		<section class="min-w-0 space-y-2">
+			{#if loadError}
+				<div class="workspace-empty-state" role="alert">
+					<p>笔记加载失败 · {loadError}</p>
+					<button class="workspace-secondary-button" disabled={loading} on:click={loadNotes}>{loading ? '加载中…' : '重试'}</button>
+				</div>
+			{/if}
 			{#each filteredItems as note, i}
 				<div
 					class="flex justify-between items-start w-full px-3 py-3 my-1 rounded-xl hover:bg-gray-50 dark:hover:bg-gray-850 transition group cursor-pointer
@@ -670,6 +687,7 @@
 					</div>
 				</div>
 			{:else}
+				{#if !loadError}
 				<div class="workspace-empty-state">
 					<p class="text-sm text-gray-500 dark:text-gray-400">
 						{query
@@ -677,6 +695,7 @@
 							: $i18n.t('No notes yet. Create your first note to get started.')}
 					</p>
 				</div>
+				{/if}
 			{/each}
 		</section>
 	</div>

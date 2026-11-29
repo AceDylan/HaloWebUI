@@ -426,7 +426,7 @@ def _untracked_in_the_way(repo: str, base_branch: str, branch: str) -> list[str]
     return [path for path in added if path and path in untracked]
 
 
-def push(slug: str, team: dict, what: str) -> dict:
+def push(slug: str, team: dict, what: str, sha: Optional[str] = None) -> dict:
     """Push the team branch, or the base branch after a merge (explicit action)."""
     project = team.get("project") or {}
     repo, branch, base_branch = project.get("path"), project.get("branch"), project.get("base_branch")
@@ -443,7 +443,10 @@ def push(slug: str, team: dict, what: str) -> dict:
     workspace = team.get("workspace") or ""
     if what == "branch" and os.path.isdir(workspace):
         commit_all(workspace, f"[收尾] {team.get('title') or ''}")
-    result = git(repo, "push", "origin", f"refs/heads/{ref}:refs/heads/{ref}", timeout=PUSH_TIMEOUT)
+    if sha is not None and (what != "base" or not re.fullmatch("[0-9a-f]{40}", sha)):
+        raise ProjectError(409, "发布目标不是有效的完整合并 SHA")
+    source = sha or f"refs/heads/{ref}"
+    result = git(repo, "push", "origin", f"{source}:refs/heads/{ref}", timeout=PUSH_TIMEOUT)
     if result.returncode != 0:
         raise ProjectError(502, "推送失败：" + (result.stderr or result.stdout).strip()[-300:])
     from .common import update_team

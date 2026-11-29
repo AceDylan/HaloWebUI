@@ -21,8 +21,9 @@ from __future__ import annotations
 import os
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 
-from .common import board_conn, logger, now, read_team, team_boards, update_team
+from .common import board_conn, kb, logger, now, read_team, team_boards, update_team
 
 INTERVAL = float(os.environ.get("HALO_TEAMS_BRIDGE_INTERVAL", "8") or 8)
 _started = {"thread": None}
@@ -42,6 +43,40 @@ def _has_ready_native(slug: str) -> bool:
     return row is not None
 
 
+# A slow worktree must not block dispatch, notifications or other gateway plugins.
+_project_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="halo-project-check")
+_project_jobs = {}
+_cold_boards = {}
+
+
+def _check_project(slug: str) -> None:
+    from . import deploy, projects
+
+    try:
+        team = read_team(slug)
+        if not team:
+            return
+        _commit_finished(slug, team)
+        team = read_team(slug) or team
+        if (team["project"].get("deploy") or {}).get("status") not in ("running", "interrupted"):
+            projects.clean_if_empty(slug, team)
+        deploy.tick_board(slug, read_team(slug) or team)
+    except Exception:
+        logger.warning("halowebui-teams: project check failed for %s", slug, exc_info=True)
+
+
+def _cold(team: dict) -> bool:
+    entry = team.get("conclusion") or {}
+    return (team.get("state") in ("completed", "stopped")
+            and now() - max(team.get("completed_at") or 0, team.get("stopped_at") or 0,
+                            entry.get("generated_at") or 0) > REPORT_WINDOW
+            and (entry.get("vault_archive") or {}).get("status") not in ("pending", "running")
+            and entry.get("status") != "generating"
+            and (entry.get("acceptance") or {}).get("status") != "checking"
+            and (entry.get("illustration") or {}).get("status") != "generating"
+            and ((team.get("project") or {}).get("deploy") or {}).get("status") != "running")
+
+
 def tick() -> None:
     from .teams import nudge_dispatch
     from . import gallery, vault_archive
@@ -51,8 +86,17 @@ def tick() -> None:
     except Exception as exc:
         logger.warning("image gallery queue flush failed (%s)", type(exc).__name__)
 
-    for slug in team_boards():
+    slugs = set(team_boards())
+    for removed in _cold_boards.keys() - slugs:
+        del _cold_boards[removed]
+    for done in [slug for slug, job in _project_jobs.items() if job.done()]:
+        del _project_jobs[done]
+    for slug in sorted(slugs):
         try:
+            stamp = kb().board_metadata_path(slug).stat().st_mtime_ns
+            previous, until = _cold_boards.get(slug, (None, 0))
+            if previous == stamp and time.monotonic() < until:
+                continue
             team = read_team(slug)
             if not team:
                 continue
@@ -64,7 +108,6 @@ def tick() -> None:
                 logger.warning("halowebui-teams: runner tick failed for %s", slug, exc_info=True)
             if _active(slug) and _has_ready_native(slug):
                 nudge_dispatch(slug)
-            _commit_finished(slug, read_team(slug) or team)
             _catch_up_conclusion(slug, team)
             try:
                 from . import lead
@@ -82,20 +125,13 @@ def tick() -> None:
                 report_conclusion(slug, read_team(slug) or team)
             except Exception:
                 logger.warning("halowebui-teams: conclusion hand-over failed for %s", slug, exc_info=True)
-            if (team.get("project") or {}).get("branch"):
-                try:
-                    from . import projects
-
-                    projects.clean_if_empty(slug, read_team(slug) or team)  # nothing changed: no branch left behind
-                except Exception:
-                    logger.warning("halowebui-teams: empty-branch cleanup failed for %s", slug, exc_info=True)
-                try:
-                    from . import deploy
-
-                    deploy.tick_board(slug, read_team(slug) or team)  # auto-ship when auto_deploy is on
-                except Exception:
-                    logger.warning("halowebui-teams: auto-deploy tick failed for %s", slug, exc_info=True)
+            if (team.get("project") or {}).get("branch") and slug not in _project_jobs:
+                _project_jobs[slug] = _project_pool.submit(_check_project, slug)
             vault_archive.tick_board(slug, read_team(slug) or team)
+            if _cold(team):
+                _cold_boards[slug] = (stamp, time.monotonic() + 300)
+            else:
+                _cold_boards.pop(slug, None)
         except Exception:
             logger.warning("halowebui-teams: bridge tick failed for %s", slug, exc_info=True)
 

@@ -915,6 +915,15 @@
 	// "More" menu toggles this inline row instead.
 	let showStats = false;
 	let showMoreMenu = false;
+	let touchActions = false;
+	onMount(() => {
+		const query = window.matchMedia?.('(hover: none) and (pointer: coarse)');
+		if (!query) return;
+		const sync = () => (touchActions = query.matches);
+		sync();
+		query.addEventListener?.('change', sync);
+		return () => query.removeEventListener?.('change', sync);
+	});
 	// 并排对比: inline when this question has several versions (re-answers or edited
 	// questions), from 更多 whenever the chat has another answer to set it against.
 	let showCompare = false;
@@ -2303,7 +2312,7 @@
 								/>
 							</div>
 						{/if}
-						{#if $mobile && message.done}
+						{#if ($mobile || touchActions) && message.done}
 							<!-- Phone: copy + regenerate stay inline, everything else folds into "More". Always
 							     visible because touch has no hover. -->
 							<div

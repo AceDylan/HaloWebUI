@@ -6,13 +6,17 @@ is approved they live on its Hermes Kanban board (``board``), and HaloWebUI read
 Hermes' ``/v1/halo-teams`` API. This row is the ownership / chat link and the approval record.
 """
 
+import json
 import time
 import uuid
 from typing import Optional
 
 from open_webui.internal.db import Base, get_db
 from pydantic import BaseModel, ConfigDict
-from sqlalchemy import JSON, BigInteger, Column, Index, String, Text, and_, func, not_, or_
+from sqlalchemy import JSON, BigInteger, Column, Index, String, Text, and_, cast, func, not_, or_
+
+from sqlalchemy.dialects.postgresql import JSONB
+
 
 # planning → plan_ready | plan_failed → (approve) starting → running | start_failed; cancelled
 TEAM_STATUSES = ("planning", "plan_ready", "plan_failed", "starting", "start_failed", "running", "cancelled")
@@ -215,13 +219,23 @@ class AgentTeamsTable:
             return [AgentTeamModel.model_validate(row) for row in rows]
 
     def update(self, team_id: str, user_id: str, *, expect_status: Optional[tuple] = None,
-               **fields) -> Optional[AgentTeamModel]:
+               meta_patch: Optional[dict] = None, **fields) -> Optional[AgentTeamModel]:
         """Update the user's team; with ``expect_status`` only while its status is one of those
         (None when the team is gone or its status moved on — a concurrent click lost)."""
         with get_db() as db:
             query = db.query(AgentTeam).filter_by(id=team_id, user_id=user_id)
             if expect_status:
                 query = query.filter(AgentTeam.status.in_(list(expect_status)))
+            if meta_patch:
+                # SQLite and PostgreSQL both evaluate this expression on the locked current row.
+                base = func.coalesce(func.nullif(cast(AgentTeam.meta, Text), "null"), "{}")
+                if db.get_bind().dialect.name == "postgresql":
+                    fields["meta"] = cast(base, JSONB).op("||")(cast(json.dumps(meta_patch), JSONB))
+                else:
+                    args = []
+                    for key, value in meta_patch.items():
+                        args.extend([f'$.{key}', func.json(json.dumps(value))])
+                    fields["meta"] = func.json_set(base, *args)
             fields["updated_at"] = int(time.time())
             if query.update(fields, synchronize_session=False) != 1:
                 db.rollback()

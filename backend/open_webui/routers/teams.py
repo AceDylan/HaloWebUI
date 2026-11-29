@@ -403,7 +403,7 @@ def _replan(team, user, target, feedback: str, project: Optional[str] = None, ac
     previous = team.plan
     fields: dict = {}
     if project is not None:  # the user picked another place to work: the next plan uses it
-        fields["meta"] = {**(team.meta or {}), "project": project.strip() or "none"}
+        fields["meta_patch"] = {"project": project.strip() or "none"}
     updated = AgentTeams.update(team.id, user.id, expect_status=("plan_ready", "plan_failed", "start_failed"),
                                 status="planning", error=None, **fields)
     if updated is None:
@@ -899,9 +899,7 @@ async def set_auto_deploy(request: Request, team_id: str, form: AutoDeployForm, 
                               json_body={"enabled": form.enabled}, timeout=30)
         except TeamsError as exc:
             _raise(exc)
-    meta = dict(team.meta or {})
-    meta["auto_deploy"] = bool(form.enabled)
-    AgentTeams.update(team.id, user.id, meta=meta)
+    AgentTeams.update(team.id, user.id, meta_patch={"auto_deploy": bool(form.enabled)})
     return {"auto_deploy": bool(form.enabled)}
 
 

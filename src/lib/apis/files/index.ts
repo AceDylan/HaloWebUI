@@ -149,29 +149,6 @@ export const getReusableFile = async (
 		.catch(() => null);
 };
 
-export const uploadDir = async (token: string) => {
-	let error = null;
-
-	const res = await fetch(`${WEBUI_API_BASE_URL}/files/upload/dir`, {
-		method: 'POST',
-		headers: {
-			Accept: 'application/json',
-			authorization: `Bearer ${token}`
-		}
-	})
-		.then(parseJsonResponse)
-		.catch((err) => {
-			error = err.detail;
-			return null;
-		});
-
-	if (error) {
-		throw error;
-	}
-
-	return res;
-};
-
 export const getFiles = async (token: string = '') => {
 	let error = null;
 

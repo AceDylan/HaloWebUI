@@ -638,14 +638,19 @@ async def reconcile(team: AgentTeamModel, target: Optional[HermesTarget]) -> tup
     try:
         snap = await hermes_call(target, "GET", f"/{team.id}")
     except TeamsError as exc:
-        if team.status == "starting" and exc.status_code == 404 and now - team.updated_at > STARTING_STALE_SECONDS:
+        if team.status == "starting" and exc.status_code in (404, 425) and now - team.updated_at > STARTING_STALE_SECONDS:
             team = AgentTeams.update(team.id, team.user_id, expect_status=("starting",), status="start_failed",
-                                     error="启动没有完成（Hermes 上找不到这个团队），请重新批准") or team
+                                     error="启动没有完成，请重新批准以补齐团队任务") or team
         return team, None, exc.detail
     live = snap.get("team") if isinstance(snap, dict) else None
     phase = (live or {}).get("phase")
     fields: dict = {}
     if team.status == "starting":
+        if not (live or {}).get("board") or not (snap or {}).get("tasks"):
+            if now - team.updated_at > STARTING_STALE_SECONDS:
+                team = AgentTeams.update(team.id, team.user_id, expect_status=("starting",), status="start_failed",
+                                         error="看板任务尚未就绪，请重新批准以补齐团队任务") or team
+            return team, None, "看板任务尚未就绪"
         fields.update(status="running", board=(live or {}).get("board"), approved_at=team.approved_at or now, error=None)
     if phase and phase != team.phase:
         fields["phase"] = phase
@@ -654,18 +659,19 @@ async def reconcile(team: AgentTeamModel, target: Optional[HermesTarget]) -> tup
         elif phase not in ("completed", "stopped") and team.finished_at:
             fields["finished_at"] = None  # a finished team that got new work runs again
     progress = snapshot_progress(snap)
-    meta = dict(team.meta or {})
+    meta = team.meta or {}
+    patch = {}
     if progress is not None and progress != meta.get("progress"):
-        meta["progress"] = progress
+        patch["progress"] = progress
     # A finished team is "settled" once its result is written and checked: nothing more happens
     # on its own, so the list stops asking Hermes about it.
     settled = phase in ("completed", "stopped") and result_settled(live)
     if settled != bool(meta.get("settled")):
-        meta["settled"] = settled
-    if meta != (team.meta or {}):
-        fields["meta"] = meta
+        patch["settled"] = settled
+    if patch:
+        fields["meta_patch"] = patch
     if fields:
-        team = AgentTeams.update(team.id, team.user_id, **fields) or team
+        team = AgentTeams.update(team.id, team.user_id, expect_status=(team.status,), **fields) or team
     return team, snap, None
 
 

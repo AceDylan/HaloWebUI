@@ -39,3 +39,5 @@ _test
 backend/data/*
 backend/open_webui/static/pyodide
 static/pyodide
+
+static/assets

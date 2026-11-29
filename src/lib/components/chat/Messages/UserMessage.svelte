@@ -587,7 +587,7 @@
 					{/if}
 
 					<div
-						class="flex items-center gap-0.5 text-gray-600 dark:text-gray-300 px-1.5 h-[37px] rounded-xl invisible group-hover:visible opacity-0 group-hover:opacity-100 transition-all duration-300 bg-white/60 dark:bg-gray-800/60 backdrop-blur-xl shadow-sm border border-gray-200/50 dark:border-gray-700/50 w-fit {($settings?.chatBubble ??
+						class="user-actions flex items-center gap-0.5 text-gray-600 dark:text-gray-300 px-1.5 h-[37px] rounded-xl invisible group-hover:visible opacity-0 group-hover:opacity-100 transition-all duration-300 bg-white/60 dark:bg-gray-800/60 backdrop-blur-xl shadow-sm border border-gray-200/50 dark:border-gray-700/50 w-fit {($settings?.chatBubble ??
 						true)
 							? 'ml-auto'
 							: ''}"
@@ -801,3 +801,9 @@
 		</div>
 	</div>
 </div>
+
+<style>
+	@media (hover: none) and (pointer: coarse) {
+		.user-actions { visibility: visible; opacity: 1; }
+	}
+</style>

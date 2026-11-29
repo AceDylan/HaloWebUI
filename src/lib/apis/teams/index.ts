@@ -277,7 +277,7 @@ export type DeployStep = {
 };
 
 export type TeamDeployState = {
-	status: 'running' | 'succeeded' | 'failed' | 'skipped';
+	status: 'running' | 'interrupted' | 'succeeded' | 'failed' | 'skipped';
 	by?: 'auto' | 'user' | 'telegram' | string;
 	step?: string;
 	steps?: DeployStep[];

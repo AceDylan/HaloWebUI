@@ -23,11 +23,11 @@ import threading
 import time
 from pathlib import Path
 from typing import Any, Callable, Optional
+from urllib.parse import urlencode
 
 from . import projects, vault_archive
 from .common import TEAM_EVENT_TASK, append_event, board_conn, logger, now, read_team, redact, update_team
 
-STALE_RUNNING = 3600
 CI_POLL_INTERVAL = 15
 DEFAULT_CI_TIMEOUT = 1800
 DEFAULT_CMD_TIMEOUT = 600
@@ -78,7 +78,7 @@ def _builtin_profiles() -> list[tuple[Callable[[str], bool], Callable[[str], lis
                 "wait_ci": True,
                 "ci_workflow": "Docker Image CI",
                 "ci_timeout": 1800,
-                "command": f"sh {HALOWEBUI_DEPLOY_SCRIPT} {{short_sha}}",
+                "command": f"sh {HALOWEBUI_DEPLOY_SCRIPT} {{sha}}",
                 "verify_command": "test \"$(docker inspect -f '{{.State.Health.Status}}' halowebui 2>/dev/null)\" = healthy && curl -sf http://127.0.0.1:3000/health >/dev/null && echo 'HaloWebUI 线上健康检查通过'",
                 "timeout": 600,
                 "cleanup": True,
@@ -240,10 +240,10 @@ def _initial_steps(profile: dict, cleanup: bool, *, codex_review: bool = False) 
                       "status": "pending"})
     if profile["command"]:
         steps.append({"key": "deploy", "label": "拉取并部署", "status": "pending"})
-    if cleanup:
-        steps.append({"key": "cleanup", "label": "清理分支", "status": "pending"})
     if profile.get("verify_command"):
         steps.append({"key": "verify", "label": "核实线上", "status": "pending"})
+    if cleanup:
+        steps.append({"key": "cleanup", "label": "清理分支", "status": "pending"})
     return steps
 
 
@@ -301,12 +301,12 @@ def _run_gh(args: list[str], *, cwd: str, timeout: int = 30) -> subprocess.Compl
     return subprocess.run(["gh", *args], cwd=cwd, capture_output=True, text=True, timeout=timeout, env=env)
 
 
-def _wait_for_ci(slug: str, repo_path: str, sha: str, base_branch: str, profile: dict) -> tuple[str, Optional[int]]:
+def _wait_for_ci(slug: str, repo_path: str, sha: str, base_branch: str, profile: dict, *, resume=False) -> tuple[str, Optional[int]]:
     """Wait for the GitHub Actions run for *sha* (triggering ``gh_workflow`` first if configured)."""
     gh_repo = _github_repo(repo_path)
     if not gh_repo:
         raise projects.ProjectError(409, "origin 不是 GitHub 仓库，无法等待 GitHub Actions")
-    if profile["gh_workflow"]:
+    if profile["gh_workflow"] and not resume:
         trig = _run_gh(["workflow", "run", profile["gh_workflow"], "-R", gh_repo, "--ref", base_branch],
                        cwd=repo_path, timeout=45)
         if trig.returncode != 0:
@@ -320,27 +320,17 @@ def _wait_for_ci(slug: str, repo_path: str, sha: str, base_branch: str, profile:
     no_run_deadline = time.time() + 180
 
     while time.time() < deadline:
-        args = ["run", "list", "-R", gh_repo, "--limit", "20",
-                "--json", "databaseId,headSha,status,conclusion,name,url"]
-        if workflow_name:
-            args += ["--workflow", workflow_name]
-        res = _run_gh(args, cwd=repo_path, timeout=30)
+        query = urlencode({"head_sha": sha, "branch": base_branch, "per_page": 100})
+        res = _run_gh(["api", f"repos/{gh_repo}/actions/runs?{query}"], cwd=repo_path, timeout=30)
         if res.returncode != 0:
             raise projects.ProjectError(502, "查询 GitHub CI 状态失败：" + _clean_output(res.stderr or res.stdout, 300))
-        try:
-            runs = json.loads(res.stdout or "[]")
-        except ValueError:
-            runs = []
-        matched = None
-        if isinstance(runs, list) and runs:
-            sha_runs = [r for r in runs if str(r.get("headSha") or "").startswith(sha[:8])]
-            if workflow_name:
-                matched = next((r for r in sha_runs if r.get("name") == workflow_name), None)
-            if matched is None and sha_runs:
-                matched = sha_runs[0]
+        runs = json.loads(res.stdout).get("workflow_runs", [])
+        matched = next((r for r in runs if r.get("head_sha") == sha
+                        and (not workflow_name or r.get("name") == workflow_name)
+                        and (not profile["gh_workflow"] or r.get("event") == "workflow_dispatch")), None)
         if matched:
-            run_url = str(matched.get("url") or "")
-            run_id = matched.get("databaseId")
+            run_url = str(matched.get("html_url") or "")
+            run_id = matched.get("id")
             status = str(matched.get("status") or "")
             conclusion = str(matched.get("conclusion") or "")
             _update_deploy(slug, lambda d: d.update({"ci_url": run_url, "ci_run_id": run_id}))
@@ -422,6 +412,16 @@ def _run_deploy_command(slug: str, repo_path: str, sha: str, base_branch: str, b
 def _run_verify_command(slug: str, repo_path: str, sha: str, base_branch: str, branch: str, profile: dict) -> str:
     return _run_shell_step(slug, repo_path, profile["verify_command"], sha, base_branch, branch,
                            int(profile.get("verify_timeout") or DEFAULT_VERIFY_TIMEOUT), "线上核实")
+
+
+def _host_deploy(profile: dict) -> bool:
+    return profile["command"] in (f"sh {HALOWEBUI_DEPLOY_SCRIPT} {{sha}}",
+                                  f"sh {HALOWEBUI_DEPLOY_SCRIPT} {{short_sha}}")
+
+
+def _verify_host(slug: str, repo: str, sha: str, base: str, branch: str) -> None:
+    _run_shell_step(slug, repo, f"sh {HALOWEBUI_DEPLOY_SCRIPT} --verify {{sha}}", sha, base, branch,
+                    DEFAULT_VERIFY_TIMEOUT, "核对线上镜像")
 
 
 def _run_runner(spec: Any, argv: list[str], workspace: str, timeout: int) -> subprocess.CompletedProcess:
@@ -605,7 +605,63 @@ def _notify_finished(slug: str, *, defer_archive: bool = False) -> None:
         logger.warning("halowebui-teams: deploy notice failed for %s", slug, exc_info=True)
 
 
-def _run_ship(slug: str, profile: dict, by: str, cleanup: bool, codex_review: bool = False) -> None:
+def _confirm_remote(project: dict, entry: dict) -> str:
+    sha = entry.get("sha") or project.get("merged_sha") or ""
+    if not re.fullmatch(r"[0-9a-f]{40}", sha):
+        raise projects.ProjectError(409, "没有已核实的合并 SHA，请先核对审查及合并结果")
+    ref = "refs/heads/" + project["base_branch"]
+    result = projects.git(project["path"], "ls-remote", "--exit-code", "origin", ref, timeout=30)
+    if result.returncode or result.stdout.strip().split() != [sha, ref]:
+        raise projects.ProjectError(409, f"远端 {ref} 未确认指向 {sha[:8]}，请核对推送记录")
+    return sha
+
+
+def _merge_and_push(slug: str, team: dict, profile: dict, codex_review: bool) -> tuple[str, list]:
+    project = team["project"]
+    repo, branch, base_branch = (project[k] for k in ("path", "branch", "base_branch"))
+    workspace = team.get("workspace") or ""
+    # 0. Codex review loop (up to 2 rounds + Claude fix, optional)
+    if codex_review:
+        before_review = projects.changed_paths(team) or []
+        _update_deploy(slug, lambda d: d.update({"touched_files": before_review[:80]}))
+        info_pre = projects.changes(team)
+        if info_pre.get("merged"):
+            _set_step(slug, "review", "done", "分支已合并，跳过审查")
+        else:
+            review_detail = _run_codex_review(slug, team, workspace, base_branch, profile)
+            _set_step(slug, "review", "done", review_detail)
+            team = read_team(slug) or team
+
+    # Record touched paths before merge/cleanup so we know if plugin files changed.
+    touched = projects.changed_paths(team) or []
+    _update_deploy(slug, lambda d: d.update({"touched_files": touched[:80]}))
+
+    # 1. Merge
+    _set_step(slug, "merge", "running", f"合并 {branch} 到 {base_branch}")
+    info = projects.changes(team)
+    if info.get("merged"):
+        sha = project.get("merged_sha") or projects.git(repo, "rev-parse", base_branch, timeout=10).stdout.strip()
+        _set_step(slug, "merge", "done", f"已合并（{sha[:8]}）")
+    else:
+        merged = projects.merge(slug, team)
+        sha = merged.get("sha") or ""
+        _set_step(slug, "merge", "done", f"{merged.get('how') or 'merged'} · {sha[:8]}")
+    _update_deploy(slug, lambda d: d.update({"sha": sha}))
+
+    # 2. Push
+    team = read_team(slug) or team
+    _set_step(slug, "push", "running", f"推送 {base_branch} 到 origin")
+    pushed = (team.get("project") or {}).get("pushed") or {}
+    if pushed.get("base"):
+        _set_step(slug, "push", "done", f"{base_branch} 已推送")
+    else:
+        projects.push(slug, team, "base", sha)
+        _set_step(slug, "push", "done", f"已推送 {base_branch}")
+
+    return sha, touched
+
+
+def _run_ship(slug: str, profile: dict, by: str, cleanup: bool, codex_review: bool = False, resume: bool = False) -> None:
     started = now()
     need_gateway_restart = False
     defer_archive = False
@@ -617,79 +673,67 @@ def _run_ship(slug: str, profile: dict, by: str, cleanup: bool, codex_review: bo
         repo = project.get("path") or ""
         branch = project.get("branch") or ""
         base_branch = project.get("base_branch") or ""
-        workspace = team.get("workspace") or ""
-
-        # 0. Codex review loop (up to 2 rounds + Claude fix, optional)
-        if codex_review:
-            before_review = projects.changed_paths(team) or []
-            _update_deploy(slug, lambda d: d.update({"touched_files": before_review[:80]}))
-            info_pre = projects.changes(team)
-            if info_pre.get("merged"):
-                _set_step(slug, "review", "done", "分支已合并，跳过审查")
-            else:
-                review_detail = _run_codex_review(slug, team, workspace, base_branch, profile)
-                _set_step(slug, "review", "done", review_detail)
-                team = read_team(slug) or team
-
-        # Record touched paths before merge/cleanup so we know if plugin files changed.
-        touched = projects.changed_paths(team) or []
-        _update_deploy(slug, lambda d: d.update({"touched_files": touched[:80]}))
-
-        # 1. Merge
-        _set_step(slug, "merge", "running", f"合并 {branch} 到 {base_branch}")
-        info = projects.changes(team)
-        if info.get("merged"):
-            sha = project.get("merged_sha") or projects.git(repo, "rev-parse", base_branch, timeout=10).stdout.strip()
-            _set_step(slug, "merge", "done", f"已合并（{sha[:8]}）")
+        entry = project.get("deploy") or {}
+        if resume:
+            started = entry.get("started_at") or started
+            sha = _confirm_remote(project, entry)
+            _update_deploy(slug, lambda d: d.update(sha=sha))
+            touched = entry.get("touched_files") or []
+            _set_step(slug, "merge", "done", f"核对目标提交 {sha[:8]}")
+            _set_step(slug, "push", "done", f"origin/{base_branch} 已确认")
         else:
-            merged = projects.merge(slug, team)
-            sha = merged.get("sha") or ""
-            _set_step(slug, "merge", "done", f"{merged.get('how') or 'merged'} · {sha[:8]}")
-        _update_deploy(slug, lambda d: d.update({"sha": sha}))
-
-        # 2. Push
-        team = read_team(slug) or team
-        _set_step(slug, "push", "running", f"推送 {base_branch} 到 origin")
-        pushed = (team.get("project") or {}).get("pushed") or {}
-        if pushed.get("base"):
-            _set_step(slug, "push", "done", f"{base_branch} 已推送")
-        else:
-            projects.push(slug, team, "base")
-            _set_step(slug, "push", "done", f"已推送 {base_branch}")
+            sha, touched = _merge_and_push(slug, team, profile, codex_review)
 
         # 3. CI (optional)
         if profile["wait_ci"] or profile["gh_workflow"]:
             _set_step(slug, "ci", "running", "等待 GitHub Actions 完成")
-            ci_url, ci_run_id = _wait_for_ci(slug, repo, sha, base_branch, profile)
+            ci_url, ci_run_id = _wait_for_ci(slug, repo, sha, base_branch, profile, resume=resume)
             _set_step(slug, "ci", "done", f"CI 通过" + (f" (#{ci_run_id})" if ci_run_id else ""))
             if ci_url:
                 _update_deploy(slug, lambda d: d.update({"ci_url": ci_url, "ci_run_id": ci_run_id}))
 
         # 4. Deploy command (optional)
         if profile["command"]:
-            _set_step(slug, "deploy", "running", "正在执行部署命令")
-            _run_deploy_command(slug, repo, sha, base_branch, branch, profile)
+            deploy_step = next((s for s in entry.get("steps") or [] if s.get("key") == "deploy"), {})
+            previously_started = deploy_step.get("status") != "pending"
+            if resume and previously_started:
+                _set_step(slug, "deploy", "running", "核对目标镜像是否已上线")
+                if not _host_deploy(profile):
+                    raise projects.ProjectError(409, "部署命令已启动，需人工核对线上目标 SHA 后再清理")
+                _verify_host(slug, repo, sha, base_branch, branch)
+            else:
+                _set_step(slug, "deploy", "running", "正在执行部署命令")
+                _run_deploy_command(slug, repo, sha, base_branch, branch, profile)
             _set_step(slug, "deploy", "done", "部署完成")
 
         # The new plugin is live on disk from here, whatever the remaining steps say.
         need_gateway_restart = any(p.startswith(pref) for pref in profile.get("restart_gateway_paths") or [] for p in touched)
         defer_archive = need_gateway_restart and os.environ.get("HALO_TEAMS_NO_GATEWAY_RESTART") != "1"
 
-        # 5. Cleanup worktree & branch (optional)
+        # 5. Online verification (optional)
+        if profile.get("verify_command"):
+            _set_step(slug, "verify", "running", "正在核实线上状态")
+            if _host_deploy(profile):
+                _verify_host(slug, repo, sha, base_branch, branch)
+            _run_verify_command(slug, repo, sha, base_branch, branch, profile)
+            _set_step(slug, "verify", "done", "线上核实通过")
+
+        # 6. Cleanup worktree & branch (optional)
         if cleanup:
             team = read_team(slug) or team
             _set_step(slug, "cleanup", "running", f"清理 {branch} 分支与 worktree")
             if (team.get("project") or {}).get("discarded_at"):
                 _set_step(slug, "cleanup", "done", "分支已清理")
             else:
+                if resume:
+                    ws = team.get("workspace") or ""
+                    checked_out = projects.git(ws, "symbolic-ref", "--short", "HEAD", check=True).stdout.strip()
+                    dirty = projects.git(ws, "status", "--porcelain", "--", ".", *projects.JUNK, check=True)
+                    if (checked_out != branch or dirty.stdout.strip()
+                            or projects.git(ws, "merge-base", "--is-ancestor", "HEAD", sha).returncode):
+                        raise projects.ProjectError(409, "工作区有未发布的改动或分支已变化，保留现场")
                 projects.discard(slug, team, auto=False, shipped=True)
                 _set_step(slug, "cleanup", "done", "已清理工作区与分支")
-
-        # 6. Online verification (optional)
-        if profile.get("verify_command"):
-            _set_step(slug, "verify", "running", "正在核实线上状态")
-            _run_verify_command(slug, repo, sha, base_branch, branch, profile)
-            _set_step(slug, "verify", "done", "线上核实通过")
 
         finished = now()
         note = "检测到协作台插件改动，将在数秒后平滑重启 Hermes 网关加载新版插件" if defer_archive else ""
@@ -704,7 +748,11 @@ def _run_ship(slug: str, profile: dict, by: str, cleanup: bool, codex_review: bo
         _append_team_event(slug, "deploy_succeeded", sha=sha[:10], by=by, cleanup=cleanup)
         logger.info("halowebui-teams: %s shipped %s (%s)", slug, sha[:10], profile["label"])
     except projects.ProjectError as exc:
-        _fail_ship(slug, started, exc.message, by, defer_archive=defer_archive)
+        if resume:
+            message = exc.message
+            _update_deploy(slug, lambda d: d.update(status="interrupted", error=message))
+        else:
+            _fail_ship(slug, started, exc.message, by, defer_archive=defer_archive)
     except Exception as exc:  # noqa: BLE001
         logger.warning("halowebui-teams: ship failed for %s", slug, exc_info=True)
         _fail_ship(slug, started, f"发布异常：{type(exc).__name__}: {redact(exc, 240)}", by, defer_archive=defer_archive)
@@ -791,9 +839,13 @@ def start(slug: str, *, by: str = "user", cleanup: Optional[bool] = None, auto_k
         raise projects.ProjectError(409, "负责人正在写结论（要读工作区文件），写完后再推送部署并清理")
 
     with _lock:
-        current = project.get("deploy") if isinstance(project.get("deploy"), dict) else {}
-        if slug in _inflight or (current.get("status") == "running" and now() - int(current.get("started_at") or 0) < STALE_RUNNING):
+        current = ((read_team(slug) or {}).get("project") or {}).get("deploy") or {}
+        if slug in _inflight:
             return dict(current)
+        resume = current.get("status") in ("running", "interrupted")
+        if resume:
+            do_cleanup = bool(current.get("cleanup"))
+            do_review = bool(current.get("codex_review"))
         _inflight.add(slug)
 
     entry = {
@@ -816,15 +868,22 @@ def start(slug: str, *, by: str = "user", cleanup: Optional[bool] = None, auto_k
         "profile_label": profile["label"],
         **({"auto_key": auto_key} if auto_key else {}),
     }
-    _update_deploy(slug, lambda d: (d.clear(), d.update(entry)))
-    _append_team_event(slug, "deploy_started", by=by, profile=profile["label"])
-    thread = threading.Thread(
-        target=_run_ship,
-        args=(slug, profile, by, do_cleanup, do_review),
-        name=f"halo-deploy-{slug[-8:]}",
-        daemon=True,
-    )
-    thread.start()
+    if resume:
+        entry = {**current, "status": "running", "error": ""}
+    try:
+        _update_deploy(slug, lambda d: (d.clear(), d.update(entry)))
+        _append_team_event(slug, "deploy_resumed" if resume else "deploy_started", by=by, profile=profile["label"])
+        thread = threading.Thread(
+            target=_run_ship,
+            args=(slug, profile, by, do_cleanup, do_review, resume),
+            name=f"halo-deploy-{slug[-8:]}",
+            daemon=True,
+        )
+        thread.start()
+    except Exception:
+        with _lock:
+            _inflight.discard(slug)
+        raise
     return entry
 
 
@@ -855,6 +914,26 @@ def _skip_auto(slug: str, team: dict, profile: dict, auto_key: str, reason: str)
 
 def tick_board(slug: str, team: dict) -> bool:
     """Bridge loop hook: automatically ship a completed project team when ``auto_deploy`` is on."""
+    existing = (team.get("project") or {}).get("deploy") or {}
+    if existing.get("status") == "running":
+        orphan = None
+        with _lock:
+            if slug not in _inflight:
+                def mark(d: dict) -> None:
+                    if d.get("status") == "running":
+                        d.update(status="interrupted", error="发布执行进程已中断，请恢复以核对远端提交和线上状态")
+                orphan = _update_deploy(slug, mark)
+        if (orphan and orphan.get("status") == "interrupted" and orphan.get("by") == "auto"
+                and orphan.get("sha") and team.get("auto_deploy") and team.get("state") == "completed"):
+            try:
+                start(slug, by="auto")
+                return True
+            except projects.ProjectError as exc:
+                message = exc.message
+                _update_deploy(slug, lambda d: d.update(error=message))
+        return False
+    if existing.get("status") == "interrupted":
+        return False
     if team.get("state") != "completed" or not team.get("auto_deploy"):
         return False
     project = team.get("project") or {}
@@ -871,8 +950,7 @@ def tick_board(slug: str, team: dict) -> bool:
         return False
 
     auto_key = _attempt_key(team)
-    existing = project.get("deploy") if isinstance(project.get("deploy"), dict) else {}
-    if existing.get("status") == "running" or existing.get("auto_key") == auto_key:
+    if existing.get("auto_key") == auto_key:
         return False
 
     # Nothing changed at all? clean_if_empty handles it; never deploy an empty diff.

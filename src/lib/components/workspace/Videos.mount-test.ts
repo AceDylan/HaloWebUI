@@ -466,6 +466,28 @@ describe('Videos', () => {
 		expect(cards()).toEqual(['video_3', 'video_1']);
 	});
 
+	it('keeps later pages and their cursor when a task finishes', async () => {
+		api.getVideoTasks.mockResolvedValueOnce([videoTask()]).mockResolvedValue([videoTask({ state: 'done' })]);
+		api.getVideoPage
+			.mockResolvedValueOnce({ items: [video(3)], next: 'first' })
+			.mockResolvedValueOnce({ items: [video(2)], next: 'second' })
+			.mockResolvedValueOnce({ items: [video(4), video(3)], next: 'fresh' })
+			.mockResolvedValueOnce({ items: [video(1)], next: null });
+		const target = await mount();
+		target.querySelector('[data-video-tab="library"]').click();
+		await sleep(20);
+		target.querySelector('[data-load-more-button]').click();
+		await sleep(20);
+		Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+		document.dispatchEvent(new Event('visibilitychange'));
+		await sleep(30);
+		expect([...target.querySelectorAll('[data-video-card]')].map((el) => el.getAttribute('data-video-card')))
+			.toEqual(['video_4', 'video_3', 'video_2']);
+		target.querySelector('[data-load-more-button]').click();
+		await sleep(20);
+		expect(api.getVideoPage).toHaveBeenLastCalledWith(expect.anything(), { limit: 24, before: 'second', q: '' });
+	});
+
 	it('shows a video by its cover, plays it with the cover as poster and draws a new one', async () => {
 		api.getVideoPage.mockResolvedValue({
 			items: [

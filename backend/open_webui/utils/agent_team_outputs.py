@@ -218,8 +218,7 @@ def _generated_at(conclusion: dict) -> int:
 
 
 def _set_meta(team: AgentTeamModel, key: str, value: Any) -> Optional[AgentTeamModel]:
-    fresh = AgentTeams.get(team.id, team.user_id) or team
-    return AgentTeams.update(team.id, team.user_id, meta={**(fresh.meta or {}), key: value})
+    return AgentTeams.update(team.id, team.user_id, meta_patch={key: value})
 
 
 def _notify_error(exc) -> TeamsError:
@@ -443,9 +442,8 @@ async def follow_up(request, user, team: AgentTeamModel, target: HermesTarget) -
     chat_id = _new_chat(user.id, (team.title or "协作任务")[:60], model, notice_text(team, conclusion),
                         chat_content(team, conclusion, card_of(AgentTeams.get(team.id, team.user_id) or team, generated_at)),
                         source=NOTICE_SOURCE, run=run_id(team.id, generated_at))
-    fresh = AgentTeams.get(team.id, team.user_id) or team
     AgentTeams.update(team.id, team.user_id, chat_id=chat_id,
-                      meta={**(fresh.meta or {}), "chat_posted": {"generated_at": generated_at, "at": int(time.time())}})
+                      meta_patch={"chat_posted": {"generated_at": generated_at, "at": int(time.time())}})
     log.info("teams: opened chat %s to follow up on team %s", chat_id, team.id)
     return {"chat_id": chat_id, "created": True, "posted": True}
 

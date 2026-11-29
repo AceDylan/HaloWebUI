@@ -43,6 +43,13 @@ healthy() {
 up() {
     docker compose up -d --no-deps --no-build --pull never halowebui
 }
+# Only this repository's images: other services keep their own rollback images.
+# An older release is pulled again by its CI digest (AGENTS.md).
+prune_old() {
+    docker image ls --no-trunc --format '{{.ID}}' "$image" | sort -u | while read -r old; do
+        [ "$old" = "$1" ] || docker image rm -f "$old" >/dev/null 2>&1 || echo "kept $old (in use)" >&2
+    done
+}
 
 previous=$(docker container inspect --format '{{.Image}}' halowebui)
 old_sha=$(version container halowebui)
@@ -94,6 +101,7 @@ pin "$target"
 if up && healthy "$id" "$sha"; then
     trap - HUP INT TERM
     echo "health=healthy version=$sha digest=$digest"
+    prune_old "$id"
 else
     restore
 fi

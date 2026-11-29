@@ -48,6 +48,8 @@ case "$1 $2" in
     sha=$(echo "${5##*:}" | cut -c1-40)
     case "$4" in *Config.Env*) echo "WEBUI_BUILD_VERSION=${WRONG:-$sha}";; *) echo "$sha";; esac;;
 'image tag'|'pull -q') :;;
+'image ls') cat live; for extra in ${EXTRA_IMAGES:-}; do echo "$extra"; done;;
+'image rm') echo "$4" >> removed;;
 'compose up')
     ref=$(awk '/image:/ {print $2}' docker-compose.override.yaml)
     case "$ref" in *@sha256:*) sha=$(echo "${ref##*:}" | cut -c1-40);; *) sha=${ref##*rollback-};; esac
@@ -81,11 +83,19 @@ def test_wrong_image_never_switches(host, tmp_path):
     assert not (tmp_path / "switches").exists()
 
 
+def test_success_removes_every_other_halowebui_image(host, tmp_path):
+    (old, target, _), deploy = host
+    assert deploy(target, EXTRA_IMAGES=f"{old} old-image {old}").wait() == 0
+    assert (tmp_path / "live").read_text().strip() == target
+    assert sorted((tmp_path / "removed").read_text().split()) == sorted([old, "old-image"])
+
+
 def test_unhealthy_rolls_back(host, tmp_path):
     (old, target, _), deploy = host
-    assert deploy(target[:8], UNHEALTHY=target).wait() == 2
+    assert deploy(target[:8], UNHEALTHY=target, EXTRA_IMAGES=old).wait() == 2
     assert (tmp_path / "switches").read_text().splitlines() == [target, old]
     assert (tmp_path / "live").read_text().strip() == old
+    assert not (tmp_path / "removed").exists()
 
 
 def test_late_release_waits_and_is_already_live_in_the_newer_commit(host, tmp_path):

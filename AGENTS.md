@@ -19,7 +19,7 @@
    - `gh run watch -R AceDylan/HaloWebUI <RUN_ID> --exit-status --interval 15` 等待 CI 全绿；
    - 若本次修改了 `scripts/deploy.sh`，先将 CI 通过的同一提交中的脚本原子安装到宿主入口。执行 `sh /root/halowebui/deploy.sh <short_sha>` 按 CI digest 拉取，切换前核对完整 SHA，切换失败自动恢复原镜像，并核验 `health=healthy` 与 `WEBUI_BUILD_VERSION`（该脚本在 cold-archive 保护名单里；不要把部署入口放进 `/root/work/*`，那里超过 14 天未改会被冷归档删除）；
    - 核验 `/health` 与目标路由返回 HTTP 200 及容器内构建产物，清理本次临时产物并确保 `git status` 干净。
-   - `deploy.sh` 只前进不后退：目标已包含在更新的线上版本里时直接报告成功不切换，与线上无祖先关系的提交拒绝（exit 3）。它不清理旧镜像，磁盘紧张时只删不被容器使用的旧 `dylanha009/halowebui` 镜像，不要 `docker system prune -a`。
+   - `deploy.sh` 只前进不后退：目标已包含在更新的线上版本里时直接报告成功不切换，与线上无祖先关系的提交拒绝（exit 3）。部署成功后自动删除线上那份以外的所有 `dylanha009/halowebui` 镜像（含 `rollback-*`；切换失败时保留），不碰其他服务的镜像，所以不要用 `docker system prune -a`（会删掉 CPAMP 等固定的回滚镜像）。
    - **紧急回退到旧版本**：从旧提交 CI 的 `image-<完整sha>` artifact 取 digest（`gh run download <RUN_ID> -R AceDylan/HaloWebUI -n image-<sha>`），把 `/root/halowebui/docker-compose.override.yaml` 的 `image:` 改成 `dylanha009/halowebui@<digest>`（第一行管理标记保留），再 `docker compose up -d --no-deps --no-build halowebui` 并核验健康与 `WEBUI_BUILD_VERSION`；之后再用 `deploy.sh` 只能发布该旧版本的后续提交。
 
 ## 折叠屏 / 小平板（vivo X Fold6 内屏）适配

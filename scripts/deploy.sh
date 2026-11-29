@@ -46,6 +46,14 @@ up() {
 
 previous=$(docker container inspect --format '{{.Image}}' halowebui)
 old_sha=$(version container halowebui)
+# A newer live release already contains this commit: nothing to switch (and never go back).
+if [ -n "$old_sha" ] && [ "$old_sha" != "$sha" ] &&
+    git -C "$repo" merge-base --is-ancestor "$sha" "$old_sha" 2>/dev/null; then
+    healthy "$previous" "$old_sha" && curl -fsS http://127.0.0.1:3000/health >/dev/null ||
+        { echo "Live $old_sha (includes $sha) is not healthy" >&2; exit 1; }
+    echo "health=healthy version=$old_sha (includes $sha)"
+    exit 0
+fi
 [ -n "$old_sha" ] && git -C "$repo" merge-base --is-ancestor "$old_sha" "$sha" || {
     echo "Rejected stale or unrelated release: $sha (live $old_sha)" >&2
     exit 3

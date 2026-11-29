@@ -1,5 +1,6 @@
 """Gateway restart with a durable board and an empty process-local worker registry."""
 import copy
+import json
 import subprocess
 import time
 
@@ -7,18 +8,18 @@ import pytest
 
 from halowebui_teams import deploy
 
+SHA = "a" * 40
+NEWER = "c" * 40
 
-@pytest.mark.parametrize("remote_matches,live_matches", [(True, True), (False, False), (True, False)])
-def test_resume_observes_remote_ci_and_online_without_replaying(monkeypatch, remote_matches, live_matches):
-    sha = "a" * 40
+
+def _setup(monkeypatch, entry, *, remote, contains=True, live_matches=True, merged=None):
+    """``remote``: origin's head; ``contains``: whether it has SHA; ``merged``: what a replayed merge returns."""
     profile = deploy._normalize_profile({
         "command": f"sh {deploy.HALOWEBUI_DEPLOY_SCRIPT} {{sha}}",
         "wait_ci": True, "ci_workflow": "Docker Image CI", "cleanup": False,
     }, "test")
-    entry = {"status": "running", "step": "deploy", "sha": sha, "started_at": 123, "log": "old output",
-             "steps": [{"key": k, "status": "done" if k != "deploy" else "running"}
-                       for k in ("merge", "push", "ci", "deploy")]}
     board = {"project": {"deploy": entry, "path": "/test", "branch": "team", "base_branch": "main"}}
+    calls = {"deploy": 0, "merge": 0, "git": []}
     monkeypatch.setattr(deploy, "read_team", lambda slug: copy.deepcopy(board))
     monkeypatch.setattr(deploy, "update_team", lambda slug, mutate: (mutate(board), copy.deepcopy(board))[1])
     monkeypatch.setattr(deploy, "profile_for", lambda repo: profile)
@@ -27,31 +28,93 @@ def test_resume_observes_remote_ci_and_online_without_replaying(monkeypatch, rem
     monkeypatch.setattr(deploy, "_github_repo", lambda repo: "example/repo")
     monkeypatch.setattr(deploy, "CI_POLL_INTERVAL", 0)
     monkeypatch.setattr(deploy.vault_archive, "pre_mark", lambda *a, **kw: None)
+
     def git(repo, *args, **kwargs):
-        assert args == ("ls-remote", "--exit-code", "origin", "refs/heads/main")
-        return subprocess.CompletedProcess(args, 0, f"{sha if remote_matches else 'b'*40}\trefs/heads/main\n")
+        calls["git"].append(args[0])
+        if args[0] == "ls-remote":
+            assert args == ("ls-remote", "--exit-code", "origin", "refs/heads/main")
+            return subprocess.CompletedProcess(args, 0, f"{remote}\trefs/heads/main\n")
+        if args[0] in ("cat-file", "fetch"):
+            return subprocess.CompletedProcess(args, 0, "")
+        assert args[:2] == ("merge-base", "--is-ancestor")
+        return subprocess.CompletedProcess(args, 0 if contains else 1, "")
     monkeypatch.setattr(deploy.projects, "git", git)
+
+    def merge_and_push(slug, team, profile, codex_review):
+        calls["merge"] += 1
+        deploy._update_deploy(slug, lambda d: d.update(sha=merged))
+        return merged, []
+    monkeypatch.setattr(deploy, "_merge_and_push", merge_and_push)
     phases = []
+
     def gh(args, **kwargs):
-        import json
-        assert args[0] == "api" and sha in args[1]
+        assert args[0] == "api"
         status = "completed" if phases else "in_progress"
         phases.append(status)
+        target = entry.get("sha") or merged
         return subprocess.CompletedProcess(args, 0, json.dumps({"workflow_runs": [
-            {"head_sha": sha, "name": "Docker Image CI", "status": status, "conclusion": "success"}]}))
+            {"head_sha": target, "name": "Docker Image CI", "status": status, "conclusion": "success"}]}))
     monkeypatch.setattr(deploy, "_run_gh", gh)
+    live = {"ok": live_matches}
+
     def verify(slug, repo, target, base, branch):
-        assert target == sha
-        if not live_matches:
+        assert target == (entry.get("sha") or merged)
+        if not live["ok"]:
             raise deploy.projects.ProjectError(409, "线上镜像待核对")
     monkeypatch.setattr(deploy, "_verify_host", verify)
-    monkeypatch.setattr(deploy, "_run_deploy_command", lambda *args: pytest.fail("duplicate deployment"))
+
+    def run_deploy(*args):
+        calls["deploy"] += 1
+        live["ok"] = True
+    monkeypatch.setattr(deploy, "_run_deploy_command", run_deploy)
+    return board, calls, phases
+
+
+def _resume(board):
     deploy.tick_board("test", board)
-    assert entry["status"] == "interrupted"
+    assert board["project"]["deploy"]["status"] == "interrupted"
     deploy.start("test", codex_review=False)
     deadline = time.monotonic() + 3
     while "test" in deploy._inflight and time.monotonic() < deadline:
         time.sleep(.01)
-    assert entry["status"] == ("succeeded" if remote_matches and live_matches else "interrupted")
-    assert entry["log"] == "old output" and entry["started_at"] == 123
-    assert phases == (["in_progress", "completed"] if remote_matches else [])
+    return board["project"]["deploy"]
+
+
+def _steps(pairs):
+    return [{"key": k, "status": s} for k, s in pairs]
+
+
+@pytest.mark.parametrize("remote,live_matches,deploys", [
+    (SHA, True, 0),     # interrupted after the switch: only observed
+    (NEWER, True, 0),   # origin moved on after our push: containing the commit is enough
+    (SHA, False, 1),    # killed mid-switch: deploy.sh (safe to repeat) runs again
+])
+def test_resume_after_push_observes_and_repeats_only_the_host_deploy(monkeypatch, remote, live_matches, deploys):
+    entry = {"status": "running", "step": "deploy", "sha": SHA, "started_at": 123, "log": "old output",
+             "steps": _steps([("merge", "done"), ("push", "done"), ("ci", "done"), ("deploy", "running")])}
+    board, calls, phases = _setup(monkeypatch, entry, remote=remote, live_matches=live_matches)
+    dep = _resume(board)
+    assert dep["status"] == "succeeded" and dep["started_at"] == 123 and dep["log"] == "old output"
+    assert calls["merge"] == 0 and calls["deploy"] == deploys
+    assert phases == ["in_progress", "completed"]
+    assert ("merge-base" in calls["git"]) == (remote != SHA)
+
+
+def test_restart_during_review_merges_again_instead_of_sticking(monkeypatch):
+    entry = {"status": "running", "step": "review", "started_at": 123,
+             "steps": _steps([("review", "running"), ("merge", "pending"), ("push", "pending"),
+                              ("ci", "pending"), ("deploy", "pending")])}
+    board, calls, _ = _setup(monkeypatch, entry, remote=SHA, merged=SHA)
+    dep = _resume(board)
+    assert dep["status"] == "succeeded" and dep["sha"] == SHA
+    assert calls["merge"] == 1 and calls["deploy"] == 1
+
+
+def test_unrecoverable_resume_fails_so_retry_can_start_over(monkeypatch):
+    # origin no longer has the commit (rewritten): stop, but as an ordinary failure, not a dead end
+    entry = {"status": "running", "step": "ci", "sha": SHA, "started_at": 123,
+             "steps": _steps([("merge", "done"), ("push", "done"), ("ci", "running"), ("deploy", "pending")])}
+    board, calls, phases = _setup(monkeypatch, entry, remote=NEWER, contains=False, merged=SHA)
+    dep = _resume(board)
+    assert dep["status"] == "failed" and "不包含" in dep["error"]
+    assert calls["deploy"] == 0 and phases == []

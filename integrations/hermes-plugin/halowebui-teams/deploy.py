@@ -605,15 +605,19 @@ def _notify_finished(slug: str, *, defer_archive: bool = False) -> None:
         logger.warning("halowebui-teams: deploy notice failed for %s", slug, exc_info=True)
 
 
-def _confirm_remote(project: dict, entry: dict) -> str:
-    sha = entry.get("sha") or project.get("merged_sha") or ""
-    if not re.fullmatch(r"[0-9a-f]{40}", sha):
-        raise projects.ProjectError(409, "没有已核实的合并 SHA，请先核对审查及合并结果")
-    ref = "refs/heads/" + project["base_branch"]
-    result = projects.git(project["path"], "ls-remote", "--exit-code", "origin", ref, timeout=30)
-    if result.returncode or result.stdout.strip().split() != [sha, ref]:
-        raise projects.ProjectError(409, f"远端 {ref} 未确认指向 {sha[:8]}，请核对推送记录")
-    return sha
+def _remote_contains(project: dict, sha: str) -> bool:
+    """Whether origin's base branch has *sha* — it may have moved on since (another release landed)."""
+    repo, ref = project["path"], "refs/heads/" + project["base_branch"]
+    result = projects.git(repo, "ls-remote", "--exit-code", "origin", ref, timeout=30)
+    parts = result.stdout.strip().split()
+    if result.returncode or len(parts) != 2 or parts[1] != ref:
+        raise projects.ProjectError(502, f"读取远端 {ref} 失败：" + _clean_output(result.stderr or result.stdout, 200))
+    remote = parts[0]
+    if remote == sha:
+        return True
+    if projects.git(repo, "cat-file", "-e", f"{remote}^{{commit}}", timeout=10).returncode:
+        projects.git(repo, "fetch", "-q", "origin", ref, timeout=120)
+    return projects.git(repo, "merge-base", "--is-ancestor", sha, remote, timeout=30).returncode == 0
 
 
 def _merge_and_push(slug: str, team: dict, profile: dict, codex_review: bool) -> tuple[str, list]:
@@ -674,20 +678,26 @@ def _run_ship(slug: str, profile: dict, by: str, cleanup: bool, codex_review: bo
         branch = project.get("branch") or ""
         base_branch = project.get("base_branch") or ""
         entry = project.get("deploy") or {}
+        pushed_before = False
         if resume:
             started = entry.get("started_at") or started
-            sha = _confirm_remote(project, entry)
+            sha = entry.get("sha") or project.get("merged_sha") or ""
+            pushed_before = bool(re.fullmatch(r"[0-9a-f]{40}", sha)) and _remote_contains(project, sha)
+        if pushed_before:
             _update_deploy(slug, lambda d: d.update(sha=sha))
             touched = entry.get("touched_files") or []
             _set_step(slug, "merge", "done", f"核对目标提交 {sha[:8]}")
-            _set_step(slug, "push", "done", f"origin/{base_branch} 已确认")
+            _set_step(slug, "push", "done", f"origin/{base_branch} 已包含 {sha[:8]}")
         else:
+            # Fresh, or interrupted before the merge reached origin: merge and push skip what already happened.
             sha, touched = _merge_and_push(slug, team, profile, codex_review)
+            if resume and not _remote_contains(project, sha):
+                raise projects.ProjectError(409, f"origin/{base_branch} 不包含 {sha[:8]}，请核对推送记录")
 
         # 3. CI (optional)
         if profile["wait_ci"] or profile["gh_workflow"]:
             _set_step(slug, "ci", "running", "等待 GitHub Actions 完成")
-            ci_url, ci_run_id = _wait_for_ci(slug, repo, sha, base_branch, profile, resume=resume)
+            ci_url, ci_run_id = _wait_for_ci(slug, repo, sha, base_branch, profile, resume=pushed_before)
             _set_step(slug, "ci", "done", f"CI 通过" + (f" (#{ci_run_id})" if ci_run_id else ""))
             if ci_url:
                 _update_deploy(slug, lambda d: d.update({"ci_url": ci_url, "ci_run_id": ci_run_id}))
@@ -700,7 +710,13 @@ def _run_ship(slug: str, profile: dict, by: str, cleanup: bool, codex_review: bo
                 _set_step(slug, "deploy", "running", "核对目标镜像是否已上线")
                 if not _host_deploy(profile):
                     raise projects.ProjectError(409, "部署命令已启动，需人工核对线上目标 SHA 后再清理")
-                _verify_host(slug, repo, sha, base_branch, branch)
+                try:
+                    _verify_host(slug, repo, sha, base_branch, branch)
+                except projects.ProjectError:
+                    # deploy.sh is safe to repeat: it never goes back past the live release and
+                    # restores the previous image when the switch fails.
+                    _set_step(slug, "deploy", "running", "线上不是目标版本，重新执行部署脚本")
+                    _run_deploy_command(slug, repo, sha, base_branch, branch, profile)
             else:
                 _set_step(slug, "deploy", "running", "正在执行部署命令")
                 _run_deploy_command(slug, repo, sha, base_branch, branch, profile)
@@ -748,11 +764,8 @@ def _run_ship(slug: str, profile: dict, by: str, cleanup: bool, codex_review: bo
         _append_team_event(slug, "deploy_succeeded", sha=sha[:10], by=by, cleanup=cleanup)
         logger.info("halowebui-teams: %s shipped %s (%s)", slug, sha[:10], profile["label"])
     except projects.ProjectError as exc:
-        if resume:
-            message = exc.message
-            _update_deploy(slug, lambda d: d.update(status="interrupted", error=message))
-        else:
-            _fail_ship(slug, started, exc.message, by, defer_archive=defer_archive)
+        # A resume that cannot finish fails like any release, so 重试推送部署 can start over.
+        _fail_ship(slug, started, exc.message, by, defer_archive=defer_archive)
     except Exception as exc:  # noqa: BLE001
         logger.warning("halowebui-teams: ship failed for %s", slug, exc_info=True)
         _fail_ship(slug, started, f"发布异常：{type(exc).__name__}: {redact(exc, 240)}", by, defer_archive=defer_archive)

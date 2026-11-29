@@ -57,14 +57,20 @@ case "$1 $2" in
 *) exit 9;;
 esac
 """)
-    docker.chmod(0o755)
-    gh.chmod(0o755)
+    curl = tmp_path / "curl"
+    curl.write_text("#!/bin/sh\nexit 0\n")
+    for tool in (docker, gh, curl):
+        tool.chmod(0o755)
 
     def deploy(sha, **flags):
         env = {**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}",
                "HALO_SOURCE_DIR": str(tmp_path), "HALO_COMPOSE_DIR": str(tmp_path), **flags}
         return subprocess.Popen(["sh", str(SCRIPT), sha], cwd=tmp_path, env=env)
 
+    git("checkout", "-q", "--orphan", "side")
+    git("-c", "user.email=test@localhost", "-c", "user.name=test", "commit", "-q", "--allow-empty", "-m", "side")
+    unrelated = git("rev-parse", "HEAD")
+    deploy.unrelated = unrelated
     return commits, deploy
 
 
@@ -82,12 +88,20 @@ def test_unhealthy_rolls_back(host, tmp_path):
     assert (tmp_path / "live").read_text().strip() == old
 
 
-def test_late_release_waits_and_cannot_roll_back_newer_commit(host, tmp_path):
+def test_late_release_waits_and_is_already_live_in_the_newer_commit(host, tmp_path):
     (_, middle, newest), deploy = host
     first = deploy(newest, SWITCH_DELAY="0.4")
     deadline = time.monotonic() + 5
     while not (tmp_path / "switches").exists() and time.monotonic() < deadline:
         time.sleep(0.01)
     late = deploy(middle)
-    assert first.wait() == 0 and late.wait() == 3
+    assert first.wait() == 0 and late.wait() == 0
     assert (tmp_path / "switches").read_text().splitlines() == [newest]
+    assert (tmp_path / "live").read_text().strip() == newest
+
+
+def test_unrelated_release_is_rejected(host, tmp_path):
+    (old, _, _), deploy = host
+    assert deploy(deploy.unrelated).wait() == 3
+    assert (tmp_path / "live").read_text().strip() == old
+    assert not (tmp_path / "switches").exists()

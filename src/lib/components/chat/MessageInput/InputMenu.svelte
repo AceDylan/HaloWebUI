@@ -23,15 +23,11 @@
 		CircleHelp,
 		Users,
 		Wand2,
-		MessagesSquare,
 		Bot,
-		NotebookPen,
-		Image as ImageIcon,
-		Clapperboard
+		NotebookPen
 	} from 'lucide-svelte';
 	import GoogleDrive from '$lib/components/icons/GoogleDrive.svelte';
 	import OneDrive from '$lib/components/icons/OneDrive.svelte';
-	import SidebarModeIcon from '$lib/components/layout/Sidebar/SidebarModeIcon.svelte';
 
 	const i18n = getContext('i18n');
 	const tr = (zh: string, en: string, options: Record<string, any> = {}) =>
@@ -59,21 +55,11 @@
 	export let onResponseHtmlFormatChange: ((enabled: boolean) => void | Promise<void>) | null = null;
 
 	export let onClose: Function;
-	/** 「交给…」: hands the draft (and the conversation) to 自动分流 / 精答 / 讨论台 / 协作台 / 生图 / 视频. */
-	export let onHandoff:
-		| ((to: 'auto' | 'answer' | 'discuss' | 'teams' | 'studio' | 'video') => void)
-		| null = null;
-	/** One-line description of what will travel to the workbench (draft / attachments / turns). */
-	export let handoffSummary = '';
 	/** 「选择助手」: opens the assistant picker (the user's assistants and the templates); the pick
 	 * puts its prompt on the current model. Left out when not given. */
 	export let onSelectAssistant: (() => void) | null = null;
 	/** 引用笔记: starts a # in the input, which lists the Obsidian notes (admins). */
 	export let onReferenceNote: (() => void) | null = null;
-	$: teamsEnabled = !!$config?.features?.enable_agent_teams;
-	$: studioEnabled =
-		!!$config?.features?.enable_image_generation &&
-		($user?.role === 'admin' || !!$user?.permissions?.features?.image_generation);
 
 	let tools = {};
 	let skills = {};
@@ -619,97 +605,6 @@
 					</DropdownMenu.Item>
 				{/if}
 
-				{#if onHandoff}
-					<hr class="border-black/5 dark:border-white/5 my-1" />
-					<div
-						class="px-3 pt-1 pb-0.5 text-2xs font-medium text-gray-400 dark:text-gray-500"
-						data-halo-input-handoff-summary
-					>
-						{handoffSummary || tr('交给工作台（仅预填，不会立即开跑）', 'Hand to workbench (prefill only)')}
-					</div>
-					<DropdownMenu.Item
-						class="flex gap-2 items-center px-3 py-2 text-sm font-medium cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-800 rounded-xl"
-						data-halo-input-handoff="auto"
-						on:click={() => onHandoff?.('auto')}
-					>
-						<span class="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-cyan-500/12 text-cyan-700 dark:bg-cyan-400/15 dark:text-cyan-300">
-							<SidebarModeIcon mode="auto" className="size-4" />
-						</span>
-						<div class="min-w-0">
-							<div class="truncate">{tr('自动分流', 'Auto route')}</div>
-							<div class="truncate text-xs font-normal text-gray-500 dark:text-gray-400">{tr('按问题自动选择 Hermes、精答、讨论或协作', 'Auto-pick Hermes, answer, discussion, or team')}</div>
-						</div>
-					</DropdownMenu.Item>
-					<DropdownMenu.Item
-						class="flex gap-2 items-center px-3 py-2 text-sm font-medium cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-800 rounded-xl"
-						data-halo-input-handoff="answer"
-						on:click={() => onHandoff?.('answer')}
-					>
-						<span class="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-amber-500/12 text-amber-700 dark:bg-amber-400/15 dark:text-amber-300">
-							<SidebarModeIcon mode="answer" className="size-4" />
-						</span>
-						<div class="min-w-0">
-							<div class="truncate">{tr('精答', 'Precise answer')}</div>
-							<div class="truncate text-xs font-normal text-gray-500 dark:text-gray-400">{tr('按问题挑最合适的助手来答', 'The right assistant answers')}</div>
-						</div>
-					</DropdownMenu.Item>
-					<DropdownMenu.Item
-						class="flex gap-2 items-center px-3 py-2 text-sm font-medium cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-800 rounded-xl"
-						data-halo-input-handoff="discuss"
-						on:click={() => onHandoff?.('discuss')}
-					>
-						<span class="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-indigo-500/12 text-indigo-700 dark:bg-indigo-400/15 dark:text-indigo-300">
-							<MessagesSquare class="size-4" strokeWidth={2} />
-						</span>
-						<div class="min-w-0">
-							<div class="truncate">{tr('多模型讨论', 'Multi-model discussion')}</div>
-							<div class="truncate text-xs font-normal text-gray-500 dark:text-gray-400">{tr('几个模型讨论，主持人给结论', 'Several models, one conclusion')}</div>
-						</div>
-					</DropdownMenu.Item>
-					{#if teamsEnabled}
-						<DropdownMenu.Item
-							class="flex gap-2 items-center px-3 py-2 text-sm font-medium cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-800 rounded-xl"
-							data-halo-input-handoff="teams"
-							on:click={() => onHandoff?.('teams')}
-						>
-							<span class="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-blue-500/12 text-blue-700 dark:bg-blue-400/15 dark:text-blue-300">
-								<Users class="size-4" strokeWidth={2} />
-							</span>
-							<div class="min-w-0">
-								<div class="truncate">{tr('协作台', 'Team')}</div>
-								<div class="truncate text-xs font-normal text-gray-500 dark:text-gray-400">{tr('一支 AI 团队拆任务、并行完成', 'A team plans and does it')}</div>
-							</div>
-						</DropdownMenu.Item>
-					{/if}
-					{#if studioEnabled}
-						<DropdownMenu.Item
-							class="flex gap-2 items-center px-3 py-2 text-sm font-medium cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-800 rounded-xl"
-							data-halo-input-handoff="studio"
-							on:click={() => onHandoff?.('studio')}
-						>
-							<span class="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-rose-500/12 text-rose-700 dark:bg-rose-400/15 dark:text-rose-300">
-								<ImageIcon class="size-4" strokeWidth={2} />
-							</span>
-							<div class="min-w-0">
-								<div class="truncate">{tr('生图工作台', 'Image studio')}</div>
-								<div class="truncate text-xs font-normal text-gray-500 dark:text-gray-400">{tr('用这句话当提示词，图片作参考', 'Prompt and reference images')}</div>
-							</div>
-						</DropdownMenu.Item>
-					{/if}
-					<DropdownMenu.Item
-						class="flex gap-2 items-center px-3 py-2 text-sm font-medium cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-800 rounded-xl"
-						data-halo-input-handoff="video"
-						on:click={() => onHandoff?.('video')}
-					>
-						<span class="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-fuchsia-500/12 text-fuchsia-700 dark:bg-fuchsia-400/15 dark:text-fuchsia-300">
-							<Clapperboard class="size-4" strokeWidth={2} />
-						</span>
-						<div class="min-w-0">
-							<div class="truncate">{tr('视频工作台', 'Video studio')}</div>
-							<div class="truncate text-xs font-normal text-gray-500 dark:text-gray-400">{tr('交给 Hermes 或 runner 做成视频', 'Hermes or a runner makes the video')}</div>
-						</div>
-					</DropdownMenu.Item>
-				{/if}
 			</div>
 		</DropdownMenu.Content>
 	</div>

@@ -26,12 +26,8 @@
 		tools,
 		user as _user,
 		showControls,
-		TTSWorker,
-		chatId,
-		chatTitle
+		TTSWorker
 	} from '$lib/stores';
-	import { goto } from '$app/navigation';
-	import { chatHandoff, handOff, HANDOFF_PATH } from '$lib/utils/handoff';
 
 	import {
 		compressImage,
@@ -97,7 +93,6 @@
 		getSmartWebSearchRouteLabel
 	} from '$lib/utils/native-web-search';
 	import { translateWithDefault } from '$lib/i18n';
-	import { summarizeHandoff } from '$lib/utils/handoff-summary';
 	import { saveUserSettingsPatch } from '$lib/utils/user-settings';
 
 	import XMark from '../icons/XMark.svelte';
@@ -187,15 +182,6 @@
 	export let imageGenerationReferenceFiles: any[] = [];
 	export let onCancelImageGenerationReference: (() => void) | null = null;
 
-	// 「交给…」 in the + menu: the draft, its attachments and (in a chat with messages) the
-	// conversation go to 精答 / 讨论台 / 协作台 / the image studio, which show a way back here.
-	const handOffDraft = (to: 'auto' | 'answer' | 'discuss' | 'teams' | 'studio' | 'video') => {
-		handOff(
-			typeof sessionStorage === 'undefined' ? null : sessionStorage,
-			chatHandoff(to, { text: prompt, files, history, chatId: $chatId, title: $chatTitle })
-		);
-		goto(HANDOFF_PATH[to]);
-	};
 	// See ImageGenerationPanel's rememberedConfig.
 	export let rememberedImageConfig: ImageTemplateConfig | null = null;
 
@@ -1902,8 +1888,6 @@
 													console.error('OneDrive Error:', error);
 												}
 											}}
-											onHandoff={handOffDraft}
-											handoffSummary={summarizeHandoff({ text: prompt, files, history }).line}
 											onSelectAssistant={onActivateAssistant ? () => (showAssistantPicker = true) : null}
 											onReferenceNote={$_user?.role === 'admin'
 												? () => {

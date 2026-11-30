@@ -2,18 +2,13 @@
 	import { DropdownMenu } from 'bits-ui';
 	import { getContext } from 'svelte';
 
-	import { chatHandoff, handOff } from '$lib/utils/handoff';
-
 	import {
 		showOverview,
 		showControls,
 		showArtifacts,
 		mobile,
-		temporaryChatEnabled,
-		config
+		temporaryChatEnabled
 	} from '$lib/stores';
-	import { goto } from '$app/navigation';
-	import UsersSolid from '$lib/components/icons/UsersSolid.svelte';
 	import { flyAndScale } from '$lib/utils/transitions';
 
 	import Dropdown from '$lib/components/common/Dropdown.svelte';
@@ -143,30 +138,6 @@
 				<Cube className=" size-4" strokeWidth="1.5" />
 				<div class="flex items-center">{$i18n.t('Artifacts')}</div>
 			</DropdownMenu.Item>
-
-			{#if $config?.features?.enable_agent_teams && chat?.id && !String(chat.id).startsWith('local') && !$temporaryChatEnabled}
-				<DropdownMenu.Item
-					class="flex gap-2 items-center px-3 py-2 text-sm  cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-800 rounded-md"
-					id="chat-agent-teams-button"
-					on:click={() => {
-						onClose();
-						// the conversation goes along as the team's background, like the composer's 「+」 handoff
-						handOff(
-							typeof sessionStorage === 'undefined' ? null : sessionStorage,
-							chatHandoff('teams', {
-								text: '',
-								history: chat.chat?.history,
-								chatId: chat.id,
-								title: chat.chat?.title
-							})
-						);
-						goto(`/teams?chat=${encodeURIComponent(chat.id)}`);
-					}}
-				>
-					<UsersSolid className=" size-4" />
-					<div class="flex items-center">协作任务</div>
-				</DropdownMenu.Item>
-			{/if}
 
 			{#if !$temporaryChatEnabled}
 				<hr class="border-gray-100 dark:border-gray-850 my-0.5" />

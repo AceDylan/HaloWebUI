@@ -208,7 +208,7 @@ export const HANDOFF_PATH: Record<HandoffTarget, string> = {
 type ComposerFile = { id?: string | null; name?: string; type?: string; status?: string };
 
 /** The composer's uploaded attachments as handoff files (still-uploading ones stay behind). */
-export const composerFiles = (files: ComposerFile[] | null | undefined): HandoffFile[] =>
+const composerFiles = (files: ComposerFile[] | null | undefined): HandoffFile[] =>
 	(files ?? [])
 		.filter((f) => f && (f.status === undefined || f.status === 'uploaded') && f.id)
 		.map((f) => ({ id: String(f.id), name: f.name ?? '', type: f.type === 'image' ? 'image' : 'file' }));

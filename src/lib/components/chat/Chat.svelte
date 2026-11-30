@@ -85,7 +85,6 @@
 		type PersistedSelectionThreads
 	} from '$lib/utils/selection-threads';
 	import { refreshHermesActivitySoon } from '$lib/utils/hermes-activity';
-	import { summarizeHandoff } from '$lib/utils/handoff-summary';
 	import { sourcesHistoryNote } from '$lib/utils/citations';
 	import { getModelChatDisplayName } from '$lib/utils/model-display';
 	import { createComposerStatePersister } from '$lib/utils/composer-state-persist';
@@ -1217,13 +1216,6 @@
 			chatHandoff('discuss', { text: prompt, files, history, chatId: $chatId, title: $chatTitle, models: seatModels })
 		);
 		goto(HANDOFF_PATH.discuss);
-	};
-	const handOffToWorkbench = (to: 'auto' | 'answer' | 'discuss' | 'teams' | 'studio' | 'video') => {
-		handOff(
-			typeof sessionStorage === 'undefined' ? null : sessionStorage,
-			chatHandoff(to, { text: prompt, files, history, chatId: $chatId, title: $chatTitle })
-		);
-		goto(HANDOFF_PATH[to]);
 	};
 	let params = {};
 	// The frame and quality a new chat's image generation starts with (the last ones sent).
@@ -7549,9 +7541,6 @@
 					bind:multiModelDiscussionEnabled
 					maxDiscussionModels={MULTI_MODEL_DISCUSSION_MAX_MODELS}
 					onDiscuss={handOffToDiscussion}
-					onWorkbenchHandoff={handOffToWorkbench}
-					hasDraftOrContext={Boolean(prompt.trim() || files.length > 0 || history?.currentId)}
-					handoffSummary={summarizeHandoff({ text: prompt, files, history }).line}
 					shareEnabled={!!history.currentId}
 				/>
 

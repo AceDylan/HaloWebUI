@@ -98,8 +98,6 @@
 		Globe,
 		ArrowRight,
 		CircleAlert,
-		MessagesSquare,
-		Users,
 		Bookmark as BookmarkIcon,
 		Columns2,
 		ImagePlus
@@ -930,15 +928,16 @@
 	$: versionCount = message?.done ? branchAnswers(history, message.id).length : 0;
 	$: canCompare = versionCount > 1 || (showMoreMenu && chatAnswers(history).length > 1);
 
-	// This reply to 自动分流 / 精答 / 讨论台 / 协作台 / 视频工作台: its question again, with the
-	// conversation up to here as background and a way back to this chat.
-	const handOffReply = (to: 'auto' | 'answer' | 'discuss' | 'teams' | 'video') => {
+	// 做成视频: this reply's question again in the video studio (prefilled, not started), with
+	// the conversation up to here as background and a way back to this chat. Asking it another
+	// way (精答 / 讨论 / 协作) is the composer's 方式, which answers in this chat.
+	const handOffReplyToVideo = () => {
 		showMoreMenu = false;
 		handOff(
 			typeof sessionStorage === 'undefined' ? null : sessionStorage,
-			replyHandoff(to, { history, messageId: message.id, chatId, title: $chatTitle })
+			replyHandoff('video', { history, messageId: message.id, chatId, title: $chatTitle })
 		);
-		goto(HANDOFF_PATH[to]);
+		goto(HANDOFF_PATH.video);
 	};
 
 	const toggleStats = async () => {
@@ -2595,49 +2594,10 @@
 
 												{#if message?.parentId}
 													<hr class="border-black/5 dark:border-white/5 my-0.5" />
-													<div
-														class="px-3 pt-1 pb-0.5 text-2xs font-medium text-gray-400 dark:text-gray-500"
-													>
-														{tr('交给工作台（带本轮问题与前文，仅预填）', 'Hand off to workbench (prefill only)')}
-													</div>
-													<DropdownMenu.Item
-														class={menuItemClass}
-														data-halo-reply-handoff="auto"
-														on:click={() => handOffReply('auto')}
-													>
-														<SidebarModeIcon mode="auto" className="w-4 h-4 shrink-0 text-cyan-600 dark:text-cyan-400" />
-														<span>{tr('自动分流', 'Auto route')}</span>
-													</DropdownMenu.Item>
-													<DropdownMenu.Item
-														class={menuItemClass}
-														data-halo-reply-handoff="answer"
-														on:click={() => handOffReply('answer')}
-													>
-														<SidebarModeIcon mode="answer" className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400" />
-														<span>{tr('交给精答', 'Precise answer')}</span>
-													</DropdownMenu.Item>
-													<DropdownMenu.Item
-														class={menuItemClass}
-														data-halo-reply-handoff="discuss"
-														on:click={() => handOffReply('discuss')}
-													>
-														<MessagesSquare class="w-4 h-4 shrink-0 text-indigo-600 dark:text-indigo-400" strokeWidth={1.75} />
-														<span>{tr('让几个模型讨论', 'Discuss with several models')}</span>
-													</DropdownMenu.Item>
-													{#if $config?.features?.enable_agent_teams}
-														<DropdownMenu.Item
-															class={menuItemClass}
-															data-halo-reply-handoff="teams"
-															on:click={() => handOffReply('teams')}
-														>
-															<Users class="w-4 h-4 shrink-0 text-blue-600 dark:text-blue-400" strokeWidth={1.75} />
-															<span>{tr('交给协作台', 'Hand to a team')}</span>
-														</DropdownMenu.Item>
-													{/if}
 													<DropdownMenu.Item
 														class={menuItemClass}
 														data-halo-reply-handoff="video"
-														on:click={() => handOffReply('video')}
+														on:click={handOffReplyToVideo}
 													>
 														<SidebarModeIcon mode="video" className="w-4 h-4 shrink-0 text-fuchsia-600 dark:text-fuchsia-400" />
 														<span>{tr('做成视频', 'Make a video')}</span>
@@ -3214,49 +3174,10 @@
 
 													{#if message?.parentId}
 														<hr class="border-black/5 dark:border-white/5 my-0.5" />
-														<div
-															class="px-3 pt-1 pb-0.5 text-2xs font-medium text-gray-400 dark:text-gray-500"
-														>
-															{tr('交给工作台处理', 'Hand off to workbench')}
-														</div>
-														<DropdownMenu.Item
-															class={menuItemClass}
-															data-halo-reply-handoff="auto"
-															on:click={() => handOffReply('auto')}
-														>
-															<SidebarModeIcon mode="auto" className="w-4 h-4 shrink-0 text-cyan-600 dark:text-cyan-400" />
-															<span>{tr('自动分流', 'Auto route')}</span>
-														</DropdownMenu.Item>
-														<DropdownMenu.Item
-															class={menuItemClass}
-															data-halo-reply-handoff="answer"
-															on:click={() => handOffReply('answer')}
-														>
-															<SidebarModeIcon mode="answer" className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400" />
-															<span>{tr('交给精答', 'Precise answer')}</span>
-														</DropdownMenu.Item>
-														<DropdownMenu.Item
-															class={menuItemClass}
-															data-halo-reply-handoff="discuss"
-															on:click={() => handOffReply('discuss')}
-														>
-															<MessagesSquare class="w-4 h-4 shrink-0 text-indigo-600 dark:text-indigo-400" strokeWidth={1.75} />
-															<span>{tr('让几个模型讨论', 'Discuss with several models')}</span>
-														</DropdownMenu.Item>
-														{#if $config?.features?.enable_agent_teams}
-															<DropdownMenu.Item
-																class={menuItemClass}
-																data-halo-reply-handoff="teams"
-																on:click={() => handOffReply('teams')}
-															>
-																<Users class="w-4 h-4 shrink-0 text-blue-600 dark:text-blue-400" strokeWidth={1.75} />
-																<span>{tr('交给协作台', 'Hand to a team')}</span>
-															</DropdownMenu.Item>
-														{/if}
 														<DropdownMenu.Item
 															class={menuItemClass}
 															data-halo-reply-handoff="video"
-															on:click={() => handOffReply('video')}
+															on:click={handOffReplyToVideo}
 														>
 															<SidebarModeIcon mode="video" className="w-4 h-4 shrink-0 text-fuchsia-600 dark:text-fuchsia-400" />
 															<span>{tr('做成视频', 'Make a video')}</span>

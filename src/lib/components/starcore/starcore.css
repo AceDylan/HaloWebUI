@@ -1,0 +1,1047 @@
+/*
+ * 星核执行舱 (starcore): the parts of a run's console — sigil, energy rail, read-outs, wells — for
+ * every mode, on its page (variant page) and as its card in a chat (variant card). Scoped by an
+ * `sc-` prefix; the shell itself (.wb-shell, the hue tokens --sc-hue / --sc-hue-2) is in teams.css
+ * so cards not built from these components share it. Needs a [data-teams-ui] ancestor (tm- tokens).
+ *
+ * Motion budget: an entrance once, a change of state once (a rail segment fills, a scan line when
+ * the run is seen to finish). Ambient motion only for a fine pointer with motion allowed, and only
+ * transform / opacity; everywhere else the working parts are lit but still.
+ */
+
+/* --- type ------------------------------------------------------------------------------------ */
+.sc-mono {
+	font-family: var(--font-mono);
+	font-variant-numeric: tabular-nums;
+}
+
+/* --- the console ----------------------------------------------------------------------------- */
+.sc-console {
+	container: sc-console / inline-size;
+}
+.sc-console[data-sc-live] {
+	border-color: hsl(var(--sc-hue) / 0.42);
+	box-shadow:
+		var(--sc-panel-shadow),
+		0 0 0 1px hsl(var(--sc-hue) / 0.1),
+		0 0 36px -12px hsl(var(--sc-hue) / 0.5);
+}
+.sc-console[data-sc-tone='attention'] {
+	border-color: hsl(var(--tm-bad) / 0.3);
+}
+.sc-console[data-sc-variant='page'] {
+	border-radius: 1.25rem;
+	animation: sc-rise 0.5s var(--tm-ease) both;
+}
+@keyframes sc-rise {
+	from {
+		opacity: 0;
+		transform: translateY(6px);
+	}
+}
+
+/* the edge light of a working console: a comet along the top edge (fine pointer, sci-fi layer) */
+.sc-edge {
+	position: absolute;
+	top: -1px;
+	left: 1rem;
+	right: 1rem;
+	height: 2px;
+	overflow: hidden;
+	border-radius: 2px;
+	pointer-events: none;
+	opacity: 0;
+	z-index: 1;
+}
+.sc-edge > i {
+	position: absolute;
+	inset: 0 auto 0 0;
+	width: 30%;
+	background: linear-gradient(90deg, transparent, hsl(var(--sc-hue)), hsl(var(--sc-hue-2)), transparent);
+	transform: translateX(-100%);
+}
+@keyframes sc-comet {
+	to {
+		transform: translateX(340%);
+	}
+}
+
+/* the run seen finishing: one scan line down the console */
+.sc-scan {
+	position: absolute;
+	inset: 0;
+	overflow: hidden;
+	border-radius: inherit;
+	pointer-events: none;
+	z-index: 2;
+}
+.sc-scan > i {
+	position: absolute;
+	inset: 0 0 auto 0;
+	height: 46%;
+	background: linear-gradient(
+		to bottom,
+		transparent,
+		hsl(var(--sc-hue) / 0.07) 78%,
+		hsl(var(--sc-hue) / 0.55) 99%,
+		transparent
+	);
+	transform: translateY(-100%);
+	animation: sc-scan 0.7s cubic-bezier(0.45, 0, 0.25, 1) forwards;
+}
+@keyframes sc-scan {
+	to {
+		transform: translateY(230%);
+	}
+}
+
+/* head: sigil | eyebrow / title / facts | the way to the other entry */
+.sc-console .sc-head {
+	display: grid;
+	grid-template-columns: auto minmax(0, 1fr) auto;
+	grid-template-areas:
+		'sigil eyebrow aside'
+		'sigil main aside';
+	column-gap: 0.75rem;
+	row-gap: 0.15rem;
+	align-items: start;
+	padding: 0.8rem 1rem 0.75rem;
+}
+.sc-head-sigil {
+	grid-area: sigil;
+	align-self: center;
+	display: inline-flex;
+}
+.sc-eyebrow {
+	grid-area: eyebrow;
+	display: flex;
+	min-width: 0;
+	align-items: center;
+	gap: 0.4rem;
+	margin: 0;
+	overflow: hidden;
+	white-space: nowrap;
+	font-family: var(--font-mono);
+	font-size: 10px;
+	line-height: 1.4;
+	color: hsl(var(--tm-muted));
+}
+/* one line: a part after the code and id that does not fit wraps onto a second, hidden line
+   (separator and all) instead of being cut in half */
+.sc-eyebrow {
+	flex-wrap: wrap;
+	row-gap: 6px;
+	height: 16px;
+}
+.sc-eyebrow > * {
+	flex: none;
+}
+.sc-eyebrow .sc-part {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.4rem;
+}
+.sc-eyebrow .sc-code {
+	font-weight: 700;
+	letter-spacing: 0.2em;
+	text-transform: uppercase;
+	color: hsl(var(--sc-hue));
+}
+.sc-eyebrow .sc-id {
+	letter-spacing: 0.06em;
+	color: hsl(var(--sc-hue) / 0.8);
+}
+.sc-eyebrow .sc-sep {
+	opacity: 0.5;
+}
+.sc-eyebrow .sc-extra {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	font-family: var(--font-sans);
+	font-size: 11px;
+	letter-spacing: 0.02em;
+}
+.sc-head-main {
+	grid-area: main;
+	min-width: 0;
+}
+.sc-title-row {
+	display: flex;
+	min-width: 0;
+	align-items: center;
+	gap: 0.5rem;
+}
+.sc-title {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-size: 0.875rem;
+	font-weight: 600;
+	color: hsl(var(--tm-ink));
+}
+.sc-status {
+	flex: none;
+}
+.sc-aside {
+	grid-area: aside;
+	align-self: center;
+	display: flex;
+	align-items: center;
+	gap: 0.375rem;
+}
+/* a finished run's chip in its hue, not grey */
+.sc-status [data-status='done'] {
+	color: hsl(var(--sc-hue));
+	background: hsl(var(--sc-hue) / 0.1);
+	--tw-ring-color: hsl(var(--sc-hue) / 0.28);
+}
+@container sc-console (max-width: 29.99rem) {
+	.sc-console .sc-head {
+		grid-template-areas:
+			'sigil eyebrow aside'
+			'main main main';
+		row-gap: 0.55rem;
+		align-items: center;
+	}
+}
+
+/* the page's console: bigger sigil and title, more air */
+.sc-console[data-sc-variant='page'] .sc-head {
+	padding: 1.1rem 1.25rem 1rem;
+	column-gap: 1rem;
+	row-gap: 0.3rem;
+	border-bottom-color: transparent;
+}
+.sc-console[data-sc-variant='page'] .sc-head-sigil {
+	align-self: start;
+	margin-top: 0.1rem;
+}
+.sc-console[data-sc-variant='page'] .sc-title-row {
+	align-items: flex-start;
+	justify-content: space-between;
+	gap: 0.75rem;
+}
+.sc-console[data-sc-variant='page'] .sc-eyebrow {
+	font-size: 10.5px;
+}
+.sc-console[data-sc-variant='page'] .sc-status {
+	margin-top: 0.3rem;
+}
+@container sc-console (max-width: 29.99rem) {
+	.sc-console[data-sc-variant='page'] .sc-head {
+		padding: 0.9rem 1rem 0.75rem;
+	}
+	.sc-console[data-sc-variant='page'] .sc-head-sigil {
+		align-self: center;
+		margin-top: 0;
+	}
+	.sc-console[data-sc-variant='page'] .sc-title-row {
+		flex-wrap: wrap;
+	}
+	.sc-console[data-sc-variant='page'] .sc-status {
+		margin-top: 0;
+	}
+}
+
+.sc-stage {
+	display: flex;
+	flex-direction: column;
+	gap: 0.7rem;
+	padding: 0.8rem 1rem 0.9rem;
+}
+.sc-console[data-sc-variant='page'] .sc-stage {
+	gap: 0.85rem;
+	padding: 0.35rem 1.25rem 1.15rem;
+}
+.sc-console[data-sc-compact] .sc-stage {
+	padding-bottom: 0.8rem;
+}
+.sc-actions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: flex-end;
+	gap: 0.5rem;
+}
+/* the slot is there even when nothing in it applies */
+.sc-actions:not(:has(*)) {
+	display: none;
+}
+/* 停止: the one red control of a console */
+.sc-stop {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.375rem;
+}
+.sc-stop::before {
+	content: '';
+	width: 0.5rem;
+	height: 0.5rem;
+	border-radius: 1.5px;
+	background: currentColor;
+}
+
+/* --- the clamped question -------------------------------------------------------------------- */
+.sc-clamp {
+	display: -webkit-box;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: var(--sc-lines, 2);
+	line-clamp: var(--sc-lines, 2);
+	overflow: hidden;
+	overflow-wrap: anywhere;
+}
+.sc-clamp[data-open='true'] {
+	display: block;
+	-webkit-line-clamp: unset;
+	line-clamp: unset;
+}
+.sc-clamp-toggle {
+	margin-top: 0.15rem;
+	font-size: 11.5px;
+	color: hsl(var(--sc-hue));
+}
+.sc-clamp-toggle:hover {
+	text-decoration: underline;
+}
+
+/* --- the sigil: the mode's mark (hexagon) in a ring of ticks --------------------------------- */
+.sc-sigil {
+	position: relative;
+	display: inline-grid;
+	flex: none;
+	place-items: center;
+	width: var(--sc-size, 34px);
+	height: var(--sc-size, 34px);
+	color: hsl(var(--sc-hue));
+}
+.sc-sigil > svg {
+	position: absolute;
+	inset: 0;
+	width: 100%;
+	height: 100%;
+	overflow: visible;
+}
+.sc-sigil-ring {
+	fill: none;
+	stroke: hsl(var(--sc-hue) / 0.28);
+}
+.sc-sigil-ring .sc-arc {
+	stroke: hsl(var(--sc-hue) / 0.75);
+	opacity: 0;
+}
+.sc-sigil-hex path {
+	fill: hsl(var(--sc-hue) / 0.12);
+	stroke: hsl(var(--sc-hue) / 0.55);
+	stroke-width: 1.2;
+	stroke-linejoin: round;
+}
+.sc-sigil-icon {
+	position: relative;
+	width: 40%;
+	height: 40%;
+}
+.sc-sigil[data-state='live'] .sc-sigil-ring {
+	stroke: hsl(var(--sc-hue) / 0.5);
+}
+.sc-sigil[data-state='live'] .sc-sigil-ring .sc-arc {
+	opacity: 1;
+}
+.sc-sigil[data-state='live'] .sc-sigil-hex path {
+	fill: hsl(var(--sc-hue) / 0.18);
+	stroke: hsl(var(--sc-hue));
+}
+.sc-sigil[data-state='live'] {
+	filter: none;
+}
+.sc-sigil[data-state='live']::after {
+	/* a still halo behind it while it works (the ring turns only for a fine pointer) */
+	content: '';
+	position: absolute;
+	inset: 12%;
+	z-index: -1;
+	border-radius: 9999px;
+	box-shadow: 0 0 18px 2px hsl(var(--sc-hue) / 0.35);
+}
+.sc-sigil[data-state='done'] .sc-sigil-hex path {
+	fill: hsl(var(--sc-hue) / 0.16);
+	stroke: hsl(var(--sc-hue) / 0.8);
+}
+.sc-sigil[data-state='failed'] {
+	color: hsl(var(--tm-bad));
+}
+.sc-sigil[data-state='failed'] .sc-sigil-ring {
+	stroke: hsl(var(--tm-bad) / 0.3);
+}
+.sc-sigil[data-state='failed'] .sc-sigil-hex path {
+	fill: hsl(var(--tm-bad) / 0.1);
+	stroke: hsl(var(--tm-bad) / 0.6);
+}
+.sc-sigil[data-state='idle'] {
+	color: hsl(var(--sc-hue) / 0.75);
+}
+
+/* --- the energy rail ------------------------------------------------------------------------- */
+.sc-rail {
+	container: sc-rail / inline-size;
+	--sc-node: 16px;
+}
+.sc-rail[data-size='page'] {
+	--sc-node: 20px;
+}
+.sc-rail > ol.sc-rail-list {
+	display: flex;
+	align-items: center;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+.sc-rail-list > li.sc-step {
+	position: relative;
+	display: flex;
+	min-width: 0;
+	flex: 1 1 auto;
+	align-items: center;
+	gap: 0.4rem;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+.sc-rail-list > li.sc-step::marker {
+	content: none;
+}
+.sc-rail-list > li.sc-step:last-child {
+	flex: 0 0 auto;
+}
+
+/* nodes */
+.sc-node {
+	position: relative;
+	display: grid;
+	flex: none;
+	place-items: center;
+	width: var(--sc-node);
+	height: var(--sc-node);
+	border-radius: 9999px;
+	background: hsl(var(--tm-surface));
+	box-shadow: inset 0 0 0 1.5px hsl(var(--tm-line-strong));
+	color: hsl(var(--tm-muted));
+	transition:
+		background-color 0.35s var(--tm-ease),
+		box-shadow 0.35s var(--tm-ease);
+}
+.sc-node > svg {
+	width: 62%;
+	height: 62%;
+}
+.sc-step[data-state='done'] .sc-node {
+	background: hsl(var(--sc-hue));
+	box-shadow: inset 0 1px 0 hsl(0 0% 100% / 0.28);
+	color: hsl(var(--sc-on-hue));
+}
+.sc-step[data-state='active'] .sc-node {
+	background: hsl(var(--sc-hue) / 0.14);
+	box-shadow:
+		inset 0 0 0 1.5px hsl(var(--sc-hue)),
+		0 0 0 3px hsl(var(--sc-hue) / 0.14),
+		0 0 14px -1px hsl(var(--sc-hue) / 0.6);
+	color: hsl(var(--sc-hue));
+}
+.sc-node-core {
+	width: 38%;
+	height: 38%;
+	border-radius: 9999px;
+	background: currentColor;
+}
+/* the reactor's outer ring with a gap: turns for a fine pointer, still on touch */
+.sc-node-orbit {
+	position: absolute;
+	inset: -4px;
+	border-radius: 9999px;
+	border: 1.5px solid hsl(var(--sc-hue) / 0.75);
+	border-left-color: transparent;
+	border-bottom-color: transparent;
+}
+.sc-step[data-state='failed'] .sc-node {
+	background: hsl(var(--tm-bad));
+	box-shadow: none;
+	color: #fff;
+}
+.sc-step[data-state='stopped'] .sc-node {
+	background: hsl(var(--tm-warn));
+	box-shadow: none;
+	color: #fff;
+}
+.sc-node-pause {
+	width: 34%;
+	height: 34%;
+	border-radius: 1px;
+	background: currentColor;
+}
+.sc-step[data-state='skipped'] .sc-node {
+	background: transparent;
+	box-shadow: none;
+	border: 1.5px dashed hsl(var(--tm-line-strong));
+}
+.sc-node-dash {
+	width: 40%;
+	height: 1.5px;
+	border-radius: 1px;
+	background: hsl(var(--tm-line-strong));
+}
+
+/* labels */
+.sc-step-text {
+	display: inline-flex;
+	min-width: 0;
+	align-items: center;
+	gap: 0.375rem;
+}
+.sc-step-label {
+	white-space: nowrap;
+	font-size: 12px;
+	line-height: 1.3;
+	color: hsl(var(--tm-muted));
+}
+.sc-step[data-state='done'] .sc-step-label {
+	color: hsl(var(--tm-ink) / 0.82);
+}
+.sc-step[data-state='active'] .sc-step-label {
+	color: hsl(var(--tm-ink));
+	font-weight: 600;
+}
+.sc-step[data-state='failed'] .sc-step-label {
+	color: hsl(var(--tm-bad));
+	font-weight: 600;
+}
+.sc-step[data-state='stopped'] .sc-step-label {
+	color: hsl(var(--tm-warn));
+	font-weight: 600;
+}
+.sc-step[data-state='skipped'] .sc-step-label {
+	text-decoration: line-through;
+	text-decoration-color: hsl(var(--tm-line-strong));
+}
+.sc-step-note {
+	display: none;
+}
+
+/* a real count inside a step: segments (讨论 rounds), or done/total when there are many */
+.sc-meter {
+	display: inline-flex;
+	flex: none;
+	align-items: center;
+	gap: 2px;
+	padding: 2px;
+	border-radius: 4px;
+	box-shadow: inset 0 0 0 1px hsl(var(--tm-line-strong));
+}
+.sc-meter > i {
+	width: 7px;
+	height: 5px;
+	border-radius: 1.5px;
+	background: hsl(var(--tm-line));
+}
+.sc-meter > i[data-seg='on'] {
+	background: hsl(var(--sc-hue));
+}
+.sc-meter > i[data-seg='now'] {
+	background: hsl(var(--sc-hue) / 0.4);
+	box-shadow: 0 0 6px hsl(var(--sc-hue) / 0.6);
+}
+.sc-meter-text {
+	font-family: var(--font-mono);
+	font-size: 10.5px;
+	font-variant-numeric: tabular-nums;
+	color: hsl(var(--sc-hue));
+}
+
+/* links: a hairline that fills with the hue (left to right, once) when the step before is done */
+.sc-link {
+	position: relative;
+	flex: 1 1 auto;
+	min-width: 0.75rem;
+	height: 2px;
+	margin: 0 0.4rem 0 0.15rem;
+	overflow: hidden;
+	border-radius: 2px;
+	background: hsl(var(--tm-line-strong));
+}
+.sc-link-fill {
+	position: absolute;
+	inset: 0;
+	background: linear-gradient(90deg, hsl(var(--sc-hue)), hsl(var(--sc-hue-2)));
+	transform: scaleX(0);
+	transform-origin: left center;
+	transition: transform 0.5s var(--tm-ease);
+}
+.sc-link[data-lit] .sc-link-fill {
+	transform: scaleX(1);
+}
+.sc-link[data-charge] {
+	background: hsl(var(--sc-hue) / 0.2);
+}
+.sc-link-glint {
+	position: absolute;
+	inset: 0 auto 0 0;
+	width: 45%;
+	background: linear-gradient(90deg, transparent, hsl(var(--sc-hue) / 0.95), transparent);
+	transform: translateX(-100%);
+	opacity: 0;
+}
+
+/* page: one column per step, the label (and its note) under the node */
+.sc-rail[data-size='page'] > ol.sc-rail-list {
+	display: grid;
+	grid-template-columns: repeat(var(--sc-n, 3), minmax(0, 1fr));
+	align-items: start;
+}
+.sc-rail[data-size='page'] .sc-rail-list > li.sc-step {
+	display: grid;
+	grid-template-columns: auto minmax(0, 1fr);
+	grid-template-areas:
+		'node link'
+		'text text';
+	row-gap: 0.5rem;
+	align-items: center;
+}
+.sc-rail[data-size='page'] .sc-node {
+	grid-area: node;
+}
+.sc-rail[data-size='page'] .sc-link {
+	grid-area: link;
+	margin: 0 0.5rem;
+}
+.sc-rail[data-size='page'] .sc-step-text {
+	grid-area: text;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: 0.2rem;
+	padding-right: 0.75rem;
+}
+.sc-rail[data-size='page'] .sc-step-label {
+	font-size: 12.5px;
+	font-weight: 500;
+}
+.sc-rail[data-size='page'] .sc-step[data-state='active'] .sc-step-label {
+	font-weight: 600;
+}
+.sc-rail[data-size='page'] .sc-step-note {
+	display: block;
+	max-width: 100%;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-size: 11px;
+	color: hsl(var(--tm-muted));
+}
+
+/* the one-line summary of a narrow rail: where it is and what that step is called */
+.sc-rail-sum {
+	display: none;
+	min-width: 0;
+	flex-wrap: wrap;
+	align-items: baseline;
+	gap: 0.2rem 0.5rem;
+	margin: 0.55rem 0 0;
+	font-size: 12px;
+	line-height: 1.45;
+	color: hsl(var(--tm-ink));
+}
+.sc-pos {
+	font-family: var(--font-mono);
+	font-size: 10.5px;
+	font-weight: 600;
+	font-variant-numeric: tabular-nums;
+	letter-spacing: 0.06em;
+	color: hsl(var(--sc-hue));
+}
+.sc-rail[data-tone='attention'] .sc-pos {
+	color: hsl(var(--tm-bad));
+}
+.sc-rail[data-tone='paused'] .sc-pos {
+	color: hsl(var(--tm-warn));
+}
+.sc-sum-label {
+	font-weight: 600;
+}
+.sc-sum-state {
+	font-weight: 600;
+}
+.sc-rail[data-tone='attention'] .sc-sum-state {
+	color: hsl(var(--tm-bad));
+}
+.sc-rail[data-tone='paused'] .sc-sum-state {
+	color: hsl(var(--tm-warn));
+}
+.sc-sum-note,
+.sc-sum-steps {
+	min-width: 0;
+	color: hsl(var(--tm-muted));
+	overflow-wrap: anywhere;
+}
+.sc-sum-steps b {
+	font-weight: 500;
+	color: hsl(var(--tm-ink) / 0.82);
+}
+.sc-sum-sep {
+	margin: 0 0.35em;
+	opacity: 0.6;
+}
+
+/* Narrow rails draw the nodes only, with the summary line under them: the width a rail needs
+   grows with its steps, so the bands below go by the number of steps (data-n) as well. */
+@container sc-rail (max-width: 259.98px) {
+	.sc-rail > ol.sc-rail-list {
+		display: flex;
+	}
+	.sc-rail .sc-rail-list > li.sc-step {
+		display: flex;
+		gap: 0;
+	}
+	.sc-rail .sc-step-text {
+		display: none;
+	}
+	.sc-rail .sc-link {
+		margin: 0 0.3rem;
+	}
+	.sc-rail .sc-rail-sum {
+		display: flex;
+	}
+}
+@container sc-rail (max-width: 359.98px) {
+	.sc-rail:not([data-n='2'], [data-n='3']) > ol.sc-rail-list {
+		display: flex;
+	}
+	.sc-rail:not([data-n='2'], [data-n='3']) .sc-rail-list > li.sc-step {
+		display: flex;
+		gap: 0;
+	}
+	.sc-rail:not([data-n='2'], [data-n='3']) .sc-step-text {
+		display: none;
+	}
+	.sc-rail:not([data-n='2'], [data-n='3']) .sc-link {
+		margin: 0 0.3rem;
+	}
+	.sc-rail:not([data-n='2'], [data-n='3']) .sc-rail-sum {
+		display: flex;
+	}
+}
+@container sc-rail (max-width: 439.98px) {
+	.sc-rail:not([data-n='2'], [data-n='3'], [data-n='4']) > ol.sc-rail-list {
+		display: flex;
+	}
+	.sc-rail:not([data-n='2'], [data-n='3'], [data-n='4']) .sc-rail-list > li.sc-step {
+		display: flex;
+		gap: 0;
+	}
+	.sc-rail:not([data-n='2'], [data-n='3'], [data-n='4']) .sc-step-text {
+		display: none;
+	}
+	.sc-rail:not([data-n='2'], [data-n='3'], [data-n='4']) .sc-link {
+		margin: 0 0.3rem;
+	}
+	.sc-rail:not([data-n='2'], [data-n='3'], [data-n='4']) .sc-rail-sum {
+		display: flex;
+	}
+}
+@container sc-rail (max-width: 519.98px) {
+	.sc-rail:is([data-n='6'], [data-n='7'], [data-n='8']) > ol.sc-rail-list {
+		display: flex;
+	}
+	.sc-rail:is([data-n='6'], [data-n='7'], [data-n='8']) .sc-rail-list > li.sc-step {
+		display: flex;
+		gap: 0;
+	}
+	.sc-rail:is([data-n='6'], [data-n='7'], [data-n='8']) .sc-step-text {
+		display: none;
+	}
+	.sc-rail:is([data-n='6'], [data-n='7'], [data-n='8']) .sc-link {
+		margin: 0 0.3rem;
+	}
+	.sc-rail:is([data-n='6'], [data-n='7'], [data-n='8']) .sc-rail-sum {
+		display: flex;
+	}
+}
+@container sc-rail (max-width: 599.98px) {
+	.sc-rail:is([data-n='7'], [data-n='8']) > ol.sc-rail-list {
+		display: flex;
+	}
+	.sc-rail:is([data-n='7'], [data-n='8']) .sc-rail-list > li.sc-step {
+		display: flex;
+		gap: 0;
+	}
+	.sc-rail:is([data-n='7'], [data-n='8']) .sc-step-text {
+		display: none;
+	}
+	.sc-rail:is([data-n='7'], [data-n='8']) .sc-link {
+		margin: 0 0.3rem;
+	}
+	.sc-rail:is([data-n='7'], [data-n='8']) .sc-rail-sum {
+		display: flex;
+	}
+}
+@container sc-rail (max-width: 679.98px) {
+	.sc-rail[data-n='8'] > ol.sc-rail-list {
+		display: flex;
+	}
+	.sc-rail[data-n='8'] .sc-rail-list > li.sc-step {
+		display: flex;
+		gap: 0;
+	}
+	.sc-rail[data-n='8'] .sc-step-text {
+		display: none;
+	}
+	.sc-rail[data-n='8'] .sc-link {
+		margin: 0 0.3rem;
+	}
+	.sc-rail[data-n='8'] .sc-rail-sum {
+		display: flex;
+	}
+}
+/* folded (an earlier question on its page): the summary whatever the width */
+.sc-rail[data-dense] > ol.sc-rail-list {
+	display: flex;
+}
+.sc-rail[data-dense] .sc-rail-list > li.sc-step {
+	display: flex;
+	gap: 0;
+}
+.sc-rail[data-dense] .sc-step-text {
+	display: none;
+}
+.sc-rail[data-dense] .sc-link {
+	margin: 0 0.3rem;
+}
+.sc-rail[data-dense] .sc-rail-sum {
+	display: flex;
+}
+
+/* --- read-outs: one instrument band (wide) or two rows (narrow) ------------------------------ */
+.sc-tel {
+	container: sc-tel / inline-size;
+}
+.sc-tel-grid {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 1px;
+	margin: 0;
+	overflow: hidden;
+	border-radius: 0.8rem;
+	border: 1px solid hsl(var(--tm-line));
+	background: hsl(var(--tm-line));
+}
+.sc-cell {
+	position: relative;
+	display: flex;
+	min-width: 0;
+	flex: 1 0 auto;
+	flex-direction: column;
+	gap: 0.15rem;
+	padding: 0.45rem 0.75rem 0.5rem;
+	overflow: hidden;
+	background: hsl(var(--sc-well));
+}
+.sc-cell > dt {
+	display: flex;
+	align-items: center;
+	gap: 0.35rem;
+	white-space: nowrap;
+	font-size: 10px;
+	line-height: 1.25;
+	letter-spacing: 0.08em;
+	color: hsl(var(--tm-muted));
+}
+.sc-cell > dd {
+	margin: 0;
+	min-width: 0;
+	font-size: 12.5px;
+	line-height: 1.4;
+	color: hsl(var(--tm-ink));
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.sc-cell[data-num] > dd {
+	font-family: var(--font-mono);
+	font-size: 12px;
+	font-variant-numeric: tabular-nums;
+	letter-spacing: 0.01em;
+}
+.sc-cell[data-wide] {
+	flex: 100 1 13rem;
+}
+.sc-cell[data-wide] > dd {
+	white-space: normal;
+	overflow-wrap: anywhere;
+	display: -webkit-box;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 2;
+	line-clamp: 2;
+}
+/* why it stopped is read in full */
+.sc-cell[data-wide]:is([data-tone='attention'], [data-tone='paused']) > dd {
+	display: block;
+	-webkit-line-clamp: unset;
+	line-clamp: unset;
+}
+.sc-cell[data-tone='hue'] > dd {
+	color: hsl(var(--sc-hue));
+	font-weight: 600;
+}
+.sc-cell[data-tone='attention'] > dd {
+	color: hsl(var(--tm-bad));
+	font-weight: 600;
+}
+.sc-cell[data-tone='paused'] > dd {
+	color: hsl(var(--tm-warn));
+	font-weight: 600;
+}
+.sc-cell[data-tone='done'] > dd {
+	color: hsl(var(--tm-ink));
+	font-weight: 600;
+}
+/* the line being worked on: a light passes over its cell (fine pointer only) */
+.sc-cell[data-live]::after {
+	content: '';
+	position: absolute;
+	inset: 0 auto 0 0;
+	width: 35%;
+	background: linear-gradient(90deg, transparent, hsl(var(--sc-hue) / 0.1), transparent);
+	transform: translateX(-100%);
+	opacity: 0;
+	pointer-events: none;
+}
+@container sc-tel (max-width: 29.99rem) {
+	.sc-tel .sc-cell[data-wide] {
+		order: 9;
+		flex-basis: 100%;
+	}
+}
+
+/* the status lamp (≤ 8px): the only thing that may breathe on a touch screen */
+.sc-lamp {
+	display: inline-block;
+	flex: none;
+	width: 6px;
+	height: 6px;
+	border-radius: 9999px;
+	background: hsl(var(--tm-line-strong));
+}
+.sc-lamp[data-tone='moving'],
+.sc-lamp[data-tone='arriving'] {
+	background: hsl(var(--sc-hue));
+	box-shadow: 0 0 6px hsl(var(--sc-hue) / 0.8);
+}
+/* one lamp per console breathes: the stage's (opacity only) */
+.sc-tel .sc-lamp:is([data-tone='moving'], [data-tone='arriving']) {
+	animation: sc-lamp 2.2s ease-in-out infinite;
+}
+.sc-lamp[data-tone='done'] {
+	background: hsl(var(--sc-hue));
+}
+.sc-lamp[data-tone='attention'] {
+	background: hsl(var(--tm-bad));
+}
+.sc-lamp[data-tone='paused'],
+.sc-lamp[data-tone='waiting'] {
+	background: hsl(var(--tm-warn));
+}
+
+/* --- wells: recessed surfaces for streaming text, seats and logs ----------------------------- */
+.sc-well {
+	border-radius: 0.8rem;
+	background: hsl(var(--sc-well));
+	box-shadow:
+		inset 0 1px 2px hsl(222 40% 10% / 0.06),
+		inset 0 0 0 1px hsl(var(--tm-line));
+	padding: 0.55rem 0.75rem;
+}
+:is(.dark .sc-well) {
+	box-shadow:
+		inset 0 1px 3px hsl(0 0% 0% / 0.45),
+		inset 0 0 0 1px hsl(var(--tm-line));
+}
+.sc-caret {
+	display: inline-block;
+	width: 2px;
+	height: 0.95em;
+	margin-left: 2px;
+	vertical-align: -0.12em;
+	border-radius: 1px;
+	background: hsl(var(--sc-hue));
+}
+@keyframes sc-blink {
+	50% {
+		opacity: 0;
+	}
+}
+
+/* --- ambient motion: fine pointer, wide enough, motion allowed ------------------------------- */
+@keyframes sc-spin {
+	to {
+		transform: rotate(360deg);
+	}
+}
+@keyframes sc-sweep {
+	from {
+		transform: translateX(-100%);
+		opacity: 1;
+	}
+	to {
+		transform: translateX(300%);
+		opacity: 1;
+	}
+}
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) and (min-width: 768px) {
+	html.halo-scifi .sc-console[data-sc-live] .sc-edge {
+		opacity: 1;
+	}
+	html.halo-scifi .sc-console[data-sc-live] .sc-edge > i {
+		animation: sc-comet 2.8s cubic-bezier(0.45, 0, 0.25, 1) infinite;
+		will-change: transform;
+	}
+	html.halo-scifi .sc-sigil[data-state='live'] .sc-sigil-ring {
+		animation: sc-spin 14s linear infinite;
+		will-change: transform;
+	}
+	.sc-node-orbit {
+		animation: sc-spin 1.6s linear infinite;
+		will-change: transform;
+	}
+	.sc-link-glint {
+		animation: sc-sweep 1.8s cubic-bezier(0.45, 0, 0.25, 1) infinite;
+	}
+	.sc-cell[data-live]::after {
+		animation: sc-sweep 2.6s cubic-bezier(0.45, 0, 0.25, 1) infinite;
+	}
+	.sc-caret {
+		animation: sc-blink 1s steps(1, end) infinite;
+	}
+}
+/* the scan line and the console's entrance are sci-fi flourishes; neither when motion is reduced */
+.sc-scan {
+	display: none;
+}
+html.halo-scifi .sc-scan {
+	display: block;
+}
+/* on a touch screen the stage lamp is the one thing that breathes: the status chip's dot stays still */
+@media (max-width: 767px), (hover: none) and (pointer: coarse) {
+	.sc-status .tm-pulse-dot {
+		animation: none;
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	html.halo-scifi .sc-scan {
+		display: none;
+	}
+	.sc-console[data-sc-variant='page'],
+	.sc-lamp {
+		animation: none !important;
+	}
+	.sc-link-fill,
+	.sc-node {
+		transition: none;
+	}
+}

@@ -552,64 +552,90 @@
 	}
 }
 
-/* --- unified in-chat workbench card shell ---------------------------------------------------- */
+/* --- 星核执行舱 (starcore) shell: every run, on its page or as a card in a chat ---------------
+   One grammar, one hue per mode. The hue only marks the sigil, the rail's energy and the edge of
+   whatever is working; the rest stays neutral. Layers make the depth (page → glass panel with a
+   hairline, a top highlight and a long soft shadow → recessed wells); light is kept for "working".
+   The components (src/lib/components/starcore) add the rail, the read-outs and the motion. */
+:is([data-wb-kind], [data-sc-kind]) {
+	--sc-hue: var(--tm-accent);
+	--sc-hue-2: 262 72% 56%;
+	/* ink on a filled hue (a done node's tick) */
+	--sc-on-hue: 0 0% 100%;
+	--sc-well: 222 24% 96.6%;
+	--sc-panel-shadow: 0 1px 0 hsl(0 0% 100% / 0.9) inset, 0 1px 2px hsl(222 30% 20% / 0.05),
+		0 22px 48px -30px hsl(222 45% 25% / 0.36);
+}
+:is([data-wb-kind='answer'], [data-sc-kind='answer']) {
+	--sc-hue: 28 92% 46%;
+}
+:is([data-wb-kind='discuss'], [data-sc-kind='discuss']) {
+	--sc-hue: 250 78% 58%;
+}
+:is([data-wb-kind='team'], [data-sc-kind='team']) {
+	--sc-hue: 212 96% 50%;
+}
+:is([data-wb-kind='image'], [data-sc-kind='image']) {
+	--sc-hue: 186 88% 36%;
+}
+:is([data-wb-kind='video'], [data-sc-kind='video']) {
+	--sc-hue: 318 76% 50%;
+}
+:is([data-wb-kind='auto'], [data-sc-kind='auto']) {
+	--sc-hue: 168 76% 34%;
+}
+.dark :is([data-wb-kind], [data-sc-kind]) {
+	--sc-hue-2: 258 90% 76%;
+	--sc-on-hue: 230 40% 7%;
+	--sc-well: 230 34% 5.5%;
+	--sc-panel-shadow: 0 1px 0 hsl(0 0% 100% / 0.06) inset, 0 24px 60px -30px hsl(0 0% 0% / 0.9);
+}
+.dark :is([data-wb-kind='answer'], [data-sc-kind='answer']) {
+	--sc-hue: 32 100% 64%;
+}
+.dark :is([data-wb-kind='discuss'], [data-sc-kind='discuss']) {
+	--sc-hue: 250 96% 76%;
+}
+.dark :is([data-wb-kind='team'], [data-sc-kind='team']) {
+	--sc-hue: 205 100% 68%;
+}
+.dark :is([data-wb-kind='image'], [data-sc-kind='image']) {
+	--sc-hue: 187 100% 66%;
+}
+.dark :is([data-wb-kind='video'], [data-sc-kind='video']) {
+	--sc-hue: 318 92% 72%;
+}
+.dark :is([data-wb-kind='auto'], [data-sc-kind='auto']) {
+	--sc-hue: 165 84% 60%;
+}
+
 .wb-shell {
-	--wb-accent: var(--tm-accent);
+	--wb-accent: var(--sc-hue);
 	position: relative;
+	isolation: isolate;
 	border-radius: 1.125rem;
-	border: 1px solid hsl(var(--tm-line));
+	border: 1px solid hsl(var(--tm-line-strong));
 	background: hsl(var(--tm-surface));
-	box-shadow: var(--tm-shadow);
+	box-shadow: var(--sc-panel-shadow);
 	overflow: visible;
 	transition:
-		border-color 0.2s ease,
-		box-shadow 0.25s ease;
+		border-color 0.3s ease,
+		box-shadow 0.35s ease;
 }
 .wb-shell::before {
-	/* Subtle top hairline accent bar; overridden when .tm-live draws the animated sweep */
+	/* the hue's hairline of light along the top edge (static); .tm-live turns it into its sweep */
 	content: '';
 	position: absolute;
-	inset: 0 1.25rem auto 1.25rem;
-	height: 2px;
-	border-radius: 9999px;
+	inset: -1px 14% auto 14%;
+	height: 1px;
 	background: linear-gradient(
 		90deg,
 		transparent,
-		hsl(var(--wb-accent) / 0.55) 35%,
-		hsl(var(--wb-accent) / 0.28) 70%,
+		hsl(var(--wb-accent) / 0.75) 30%,
+		hsl(var(--sc-hue-2) / 0.55) 70%,
 		transparent
 	);
 	pointer-events: none;
-}
-.wb-shell[data-wb-kind='auto'] {
-	--wb-accent: 190 90% 44%;
-}
-.wb-shell[data-wb-kind='answer'] {
-	--wb-accent: 24 92% 52%;
-}
-.wb-shell[data-wb-kind='discuss'] {
-	--wb-accent: 245 80% 62%;
-}
-.wb-shell[data-wb-kind='team'] {
-	--wb-accent: 227 92% 57%;
-}
-.wb-shell[data-wb-kind='video'] {
-	--wb-accent: 292 78% 58%;
-}
-:is(.dark .wb-shell[data-wb-kind='auto']) {
-	--wb-accent: 190 92% 60%;
-}
-:is(.dark .wb-shell[data-wb-kind='answer']) {
-	--wb-accent: 28 96% 62%;
-}
-:is(.dark .wb-shell[data-wb-kind='discuss']) {
-	--wb-accent: 245 92% 74%;
-}
-:is(.dark .wb-shell[data-wb-kind='team']) {
-	--wb-accent: 222 100% 72%;
-}
-:is(.dark .wb-shell[data-wb-kind='video']) {
-	--wb-accent: 292 86% 72%;
 }
 .wb-shell.tm-live::before {
 	inset: -1px;
@@ -621,7 +647,7 @@
 		transparent 0turn,
 		transparent 0.62turn,
 		hsl(var(--wb-accent) / 0.9) 0.82turn,
-		hsl(var(--tm-accent-2)) 0.92turn,
+		hsl(var(--sc-hue-2)) 0.92turn,
 		transparent 1turn
 	);
 }
@@ -632,12 +658,9 @@
 	gap: 0.625rem;
 	padding: 0.75rem 1rem;
 	border-bottom: 1px solid hsl(var(--tm-line));
-	background: linear-gradient(
-		180deg,
-		hsl(var(--wb-accent) / 0.045),
-		hsl(var(--wb-accent) / 0.01) 75%,
-		transparent
-	);
+	background:
+		radial-gradient(120% 160% at 0% 0%, hsl(var(--wb-accent) / 0.09), transparent 55%),
+		linear-gradient(180deg, hsl(var(--wb-accent) / 0.035), transparent 80%);
 	border-top-left-radius: inherit;
 	border-top-right-radius: inherit;
 }
@@ -647,7 +670,7 @@
 .wb-shell-foot {
 	border-top: 1px solid hsl(var(--tm-line));
 	padding: 0.6rem 1rem;
-	background: hsl(var(--tm-surface-2) / 0.55);
+	background: hsl(var(--sc-well) / 0.65);
 	border-bottom-left-radius: inherit;
 	border-bottom-right-radius: inherit;
 }
@@ -659,42 +682,87 @@
 .wb-route-strip {
 	position: relative;
 	border-radius: 0.95rem;
-	border: 1px solid hsl(190 90% 44% / 0.22);
-	background: linear-gradient(
-		135deg,
-		hsl(190 90% 46% / 0.06),
-		hsl(var(--tm-surface-2) / 0.85) 60%
-	);
+	border: 1px solid hsl(168 76% 34% / 0.24);
+	background: linear-gradient(135deg, hsl(168 76% 34% / 0.07), hsl(var(--tm-surface-2) / 0.85) 60%);
 	padding: 0.55rem 0.85rem;
 }
 :is(.dark .wb-route-strip) {
-	border-color: hsl(190 92% 60% / 0.2);
-	background: linear-gradient(
-		135deg,
-		hsl(190 92% 60% / 0.08),
-		hsl(var(--tm-surface-2) / 0.7) 65%
-	);
+	border-color: hsl(165 84% 60% / 0.2);
+	background: linear-gradient(135deg, hsl(165 84% 60% / 0.08), hsl(var(--tm-surface-2) / 0.7) 65%);
 }
 .wb-route-connector {
 	margin-left: 1.35rem;
 	height: 0.55rem;
 	width: 1.5px;
-	background: linear-gradient(180deg, hsl(190 90% 48% / 0.45), hsl(var(--tm-line-strong)));
+	background: linear-gradient(180deg, hsl(168 76% 40% / 0.5), hsl(var(--tm-line-strong)));
 }
-:global(html.halo-scifi) .wb-shell {
-	background: rgb(255 255 255 / 0.78);
-	backdrop-filter: blur(12px) saturate(1.25);
-	-webkit-backdrop-filter: blur(12px) saturate(1.25);
-	border-color: rgb(8 145 178 / 0.16);
+/* the sci-fi layer: instrument glass with viewfinder corners (static) */
+html.halo-scifi .wb-shell {
+	background: linear-gradient(180deg, hsl(0 0% 100% / 0.94), hsl(200 40% 99% / 0.88));
 }
-:global(html.halo-scifi.dark) .wb-shell {
-	background: rgb(9 13 28 / 0.72);
-	border-color: rgb(94 231 255 / 0.15);
-	box-shadow:
-		inset 0 1px 0 rgb(255 255 255 / 0.04),
-		0 16px 38px -22px rgb(0 0 0 / 0.85);
+html.halo-scifi.dark .wb-shell {
+	background: linear-gradient(180deg, hsl(228 40% 9.5% / 0.94), hsl(230 42% 7% / 0.9));
 }
-:global(html.halo-scifi.dark) .wb-route-strip {
-	border-color: rgb(94 231 255 / 0.22);
-	background: linear-gradient(135deg, rgb(94 231 255 / 0.09), rgb(9 13 28 / 0.7) 65%);
+html.halo-scifi .wb-shell::after {
+	content: '';
+	position: absolute;
+	inset: 0;
+	border-radius: inherit;
+	pointer-events: none;
+	--sc-corner: hsl(var(--wb-accent) / 0.5);
+	background-image:
+		linear-gradient(var(--sc-corner) 0 0), linear-gradient(var(--sc-corner) 0 0),
+		linear-gradient(var(--sc-corner) 0 0), linear-gradient(var(--sc-corner) 0 0),
+		linear-gradient(var(--sc-corner) 0 0), linear-gradient(var(--sc-corner) 0 0),
+		linear-gradient(var(--sc-corner) 0 0), linear-gradient(var(--sc-corner) 0 0);
+	background-repeat: no-repeat;
+	background-position:
+		left 7px top 7px,
+		left 7px top 7px,
+		right 7px top 7px,
+		right 7px top 7px,
+		left 7px bottom 7px,
+		left 7px bottom 7px,
+		right 7px bottom 7px,
+		right 7px bottom 7px;
+	background-size:
+		9px 1px,
+		1px 9px,
+		9px 1px,
+		1px 9px,
+		9px 1px,
+		1px 9px,
+		9px 1px,
+		1px 9px;
+}
+html.halo-scifi.dark .wb-route-strip {
+	border-color: hsl(165 84% 60% / 0.24);
+	background: linear-gradient(135deg, hsl(165 84% 60% / 0.1), rgb(9 13 28 / 0.7) 65%);
+}
+
+/* Ambient motion is for a fine pointer only: on touch screens (Fold6 inner screen included, though
+   it lays out like a desktop), narrow windows and reduced motion a working card stays lit but
+   still — an infinite repaint there makes the Hub around the app flicker. One small status lamp
+   may breathe (opacity only), and not even that when motion is reduced. */
+@keyframes sc-lamp {
+	50% {
+		opacity: 0.4;
+	}
+}
+@media (prefers-reduced-motion: reduce), (max-width: 767px), (hover: none) and (pointer: coarse) {
+	.wb-shell.tm-live::before {
+		animation: none;
+	}
+	.tm-pulse-dot::after {
+		animation: none;
+		opacity: 0;
+	}
+	.tm-pulse-dot {
+		animation: sc-lamp 2.2s ease-in-out infinite;
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	.tm-pulse-dot {
+		animation: none;
+	}
 }

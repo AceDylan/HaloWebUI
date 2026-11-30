@@ -103,7 +103,7 @@
 		<div class="wb-route-strip" data-auto-strip>
 			<div class="flex items-start gap-2.5">
 				<span
-					class="mt-0.5 grid size-6 shrink-0 place-items-center rounded-lg bg-cyan-500/12 text-cyan-700 dark:bg-cyan-400/15 dark:text-cyan-300"
+					class="mt-0.5 grid size-6 shrink-0 place-items-center rounded-lg bg-teal-500/12 text-teal-700 dark:bg-teal-400/15 dark:text-teal-300"
 					aria-hidden="true"
 				>
 					<SidebarModeIcon mode={toHermes ? 'hermes' : 'auto'} className="size-3.5" />
@@ -133,6 +133,20 @@
 								data-auto-routing-model
 								>· 由 {routingModelName} 判断{row?.decision?.used ? '（辅助决策）' : ''}</span
 							>{/if}
+						<!-- on the title row, so the reason below keeps the card's whole width on a phone -->
+						<span class="ml-auto flex shrink-0 items-center gap-1.5">
+							{#if hermesElsewhere && row?.href}<a
+									href={row.href}
+									class="tm-btn-ghost shrink-0 !px-2 !py-1 !text-[11px]"
+									data-auto-open-hermes
+									title="打开 Hermes 回答的对话">打开对话 →</a
+								>{/if}
+							<a
+								href={`/auto?request=${encodeURIComponent(id)}`}
+								class="tm-btn-ghost shrink-0 !px-2 !py-1 !text-[11px]"
+								title="在自动分流工作台查看这次分流">分流记录 ↗</a
+							>
+						</span>
 					</div>
 					{#if row?.reason}
 						<p
@@ -159,17 +173,6 @@
 							辅助决策 {row.decision.name} 没用上（{row.decision.reason || '调用失败'}），按原来的方式选择
 						</p>{/if}
 				</div>
-				{#if hermesElsewhere && row?.href}<a
-						href={row.href}
-						class="tm-btn-ghost shrink-0 !px-2 !py-1 !text-[11px]"
-						data-auto-open-hermes
-						title="打开 Hermes 回答的对话">打开对话 →</a
-					>{/if}
-				<a
-					href={`/auto?request=${encodeURIComponent(id)}`}
-					class="tm-btn-ghost shrink-0 !px-2 !py-1 !text-[11px]"
-					title="在自动分流工作台查看这次分流">分流记录 ↗</a
-				>
 			</div>
 			{#if error || row?.error}<p
 					role="alert"

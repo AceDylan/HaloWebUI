@@ -750,8 +750,23 @@ html.halo-scifi.dark .wb-route-strip {
 	}
 }
 @media (prefers-reduced-motion: reduce), (max-width: 767px), (hover: none) and (pointer: coarse) {
+	/* whatever works (list rows, board nodes, cards): a still ring in the accent, its soft glow
+	   (.tm-live::after) kept — not the sweep that repaints every frame */
+	.tm-live::before {
+		animation: none;
+		background: linear-gradient(135deg, hsl(var(--tm-accent) / 0.75), hsl(var(--tm-accent-2) / 0.5));
+	}
 	.wb-shell.tm-live::before {
 		animation: none;
+		background: linear-gradient(135deg, hsl(var(--wb-accent) / 0.75), hsl(var(--sc-hue-2) / 0.5));
+	}
+	/* text being worked on stays plain */
+	.tm-shimmer {
+		animation: none;
+		background: none;
+		-webkit-background-clip: border-box;
+		background-clip: border-box;
+		-webkit-text-fill-color: currentColor;
 	}
 	.tm-pulse-dot::after {
 		animation: none;

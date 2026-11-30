@@ -32,6 +32,13 @@
 	/** Extra attributes on the list itself. */
 	export let listAttrs: Record<string, string | boolean | undefined> = {};
 
+	// The width a labelled rail needs (CJK about 12px a character at 12px, Latin about 7, plus
+	// the node, the gaps and the shortest hairline): the container-query bands go by this, as a
+	// number of "typical" steps, so long labels (交给 officlaude) fold earlier than short ones.
+	const labelWidth = (text: string) =>
+		[...text].reduce((w, ch) => w + (/[\u2E80-\u9FFF\uF900-\uFAFF\uFF00-\uFFEF]/.test(ch) ? 12 : 6.8), 0);
+	$: needed = steps.reduce((sum, s) => sum + labelWidth(s.label) + 44 + (s.meter ? 44 : 0), 0);
+	$: band = Math.max(1, Math.min(8, Math.max(steps.length, Math.ceil(needed / 92))));
 	$: current = currentStep(steps);
 	$: position = stepPosition(steps);
 	$: through = allThrough(steps);
@@ -67,7 +74,7 @@
 <div
 	class="sc-rail"
 	data-size={size}
-	data-n={Math.max(1, Math.min(steps.length, 8))}
+	data-n={band}
 	data-tone={tone}
 	data-sc-kind={kind || undefined}
 	data-dense={dense || undefined}

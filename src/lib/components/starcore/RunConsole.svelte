@@ -35,6 +35,10 @@
 	/** Folded: the head and the rail's one-line summary only. */
 	export let compact = false;
 	export let sigilState: 'idle' | 'live' | 'done' | 'failed' | null = null;
+	/** The rail as its one-line summary whatever the width (a finished image reply). */
+	export let dense = false;
+	/** Let the status (and badges) wrap under a long title instead of squeezing it. */
+	export let wrapTitle = false;
 	let className = '';
 	export { className as class };
 
@@ -85,7 +89,7 @@
 				>{/each}
 		</p>
 		<div class="sc-head-main">
-			<div class="sc-title-row">
+			<div class="sc-title-row" data-wrap={wrapTitle || undefined}>
 				<slot name="title"><span class="sc-title" title={title}>{title}</span></slot>
 				{#if $$slots.status}<span class="sc-status"><slot name="status" /></span>{/if}
 			</div>
@@ -96,7 +100,7 @@
 	{#if steps.length || telemetry.length || $$slots.default || $$slots.actions}
 		<div class="sc-stage" data-tone={tone} data-live={live ? 'true' : undefined} {...stageAttrs}>
 			{#if steps.length}
-				<RunRail {steps} {tone} {kind} size={variant} label={railLabel} hook={railHook} listAttrs={railAttrs} dense={compact} />
+				<RunRail {steps} {tone} {kind} size={variant} label={railLabel} hook={railHook} listAttrs={railAttrs} dense={compact || dense} />
 			{/if}
 			{#if !compact}
 				{#if telemetry.length}<RunTelemetry items={telemetry} />{/if}

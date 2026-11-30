@@ -21,20 +21,22 @@
 </script>
 
 {#if row}
+	<!-- wide: label · reason · link on one line; narrow (a phone, a split screen): the reason
+	     drops under the label and the link under it, on the right, instead of three thin columns -->
 	<aside
-		class="mb-3 flex items-start gap-3 rounded-xl border border-cyan-500/20 bg-cyan-500/5 px-4 py-2.5 text-sm"
+		class="mb-3 flex flex-wrap items-start gap-x-3 gap-y-1.5 rounded-xl border border-teal-500/20 bg-teal-500/5 px-4 py-2.5 text-sm"
 		data-auto-notice
 	>
 		<span
-			class="mt-0.5 shrink-0 rounded-full bg-cyan-500/10 px-2 py-0.5 text-[11px] font-medium text-cyan-700 dark:text-cyan-300"
+			class="mt-0.5 shrink-0 rounded-full bg-teal-500/10 px-2 py-0.5 text-[11px] font-medium text-teal-700 dark:text-teal-300"
 			>{row.degraded ? '临时改用' : '自动 →'}
 			{MODE_LABEL[mode]}{row.read_only ? '（只读）' : ''}</span
 		>
-		<p class="min-w-0 flex-1 text-xs leading-5 text-gray-600 dark:text-gray-300">
+		<p class="min-w-0 flex-1 basis-[15rem] text-xs leading-5 text-gray-600 dark:text-gray-300">
 			{row.reason || '按问题选择了这种处理方式'}
 		</p>
 		{#if back}<a
-				class="shrink-0 text-xs font-medium text-cyan-700 hover:underline dark:text-cyan-300"
+				class="ml-auto shrink-0 text-xs font-medium text-teal-700 hover:underline dark:text-teal-300"
 				href={back.href}
 				data-auto-notice-back>{back.label} →</a
 			>{/if}

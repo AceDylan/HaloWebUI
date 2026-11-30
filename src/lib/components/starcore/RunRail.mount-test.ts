@@ -108,4 +108,15 @@ describe('RunRail', () => {
 		// nothing started yet: not "step 1"
 		expect(text('[data-sc-rail-summary]')).toBe('00/01 作答');
 	});
+
+	it('long labels fold the rail earlier: its band counts their width, not only the steps', async () => {
+		await mount({
+			steps: [
+				{ key: 'hand', label: '交给 officlaude', state: 'done' },
+				{ key: 'make', label: 'officlaude 制作', state: 'active' },
+				{ key: 'video', label: '成片入库', state: 'pending' }
+			]
+		});
+		expect(Number(target.querySelector('.sc-rail').getAttribute('data-n'))).toBeGreaterThan(3);
+	});
 });

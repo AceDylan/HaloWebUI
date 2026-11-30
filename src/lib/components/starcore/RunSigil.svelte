@@ -25,6 +25,7 @@
 
 <span class="sc-sigil" data-sc-kind={kind} data-state={state} style="--sc-size: {size}px" aria-hidden="true" data-sc-sigil>
 	<svg class="sc-sigil-ring" viewBox="0 0 40 40">
+		<circle class="sc-plate" cx="20" cy="20" r="19.5" />
 		<circle cx="20" cy="20" r="18.5" stroke-width="2" stroke-dasharray="0.9 2.73" />
 		<circle class="sc-arc" cx="20" cy="20" r="18.5" stroke-width="1.3" stroke-dasharray="19 97.2" stroke-linecap="round" />
 	</svg>

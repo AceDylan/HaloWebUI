@@ -1055,8 +1055,18 @@ html.halo-scifi .workbench-pane-head {
 /* ------------------------------------------------------------------ calm when asked */
 
 /* touch screens and narrow windows: the 讨论台's scan bands and the glint on every round head would
-   repaint all the time (the Fold6 inner screen is a touch screen with a desktop layout) */
+   repaint all the time (the Fold6 inner screen is a touch screen with a desktop layout); whatever
+   works keeps a still spectrum ring instead of the sweep (teams.css does the same without the
+   sci-fi layer) */
 @media (max-width: 767px), (hover: none) and (pointer: coarse) {
+	html.halo-scifi [data-teams-ui] .tm-live::before {
+		background: linear-gradient(135deg, var(--scifi-cyan), var(--scifi-violet) 60%, var(--scifi-magenta));
+		opacity: 0.75;
+	}
+	html.halo-scifi [data-halo-mode] .workspace-empty-state > div:first-child::after,
+	html.halo-scifi [data-image-studio-results] .workspace-empty-state > div:first-child::after {
+		animation: none;
+	}
 	html.halo-scifi .dc-turn[data-state='streaming']::after {
 		display: none;
 	}

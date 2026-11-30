@@ -413,7 +413,7 @@ describe('DiscussRoom', () => {
 		stores.config.set({ hermes_agent_model_ids: ['hermes-agent'], features: { enable_agent_teams: true } } as any);
 		const target = await mount();
 		await until(() => !!target.querySelector('[data-discuss-next]'));
-		expect(target.querySelector('[data-discuss-next]')!.textContent).toContain('继续对话');
+		expect(target.querySelector('[data-discuss-next]')!.textContent).toContain('带去新对话');
 		expect(target.querySelector('[data-discuss-hermes]')).toBeTruthy();
 
 		(target.querySelector('[data-discuss-to-chat]') as any).click();

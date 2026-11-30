@@ -202,9 +202,9 @@
 					<SidebarModeIcon mode="discuss" className="size-4" />
 				</span>
 				<span class="min-w-0 flex-1">
-					<span class="block text-sm font-medium text-gray-900 dark:text-gray-100">让几个模型讨论</span>
+					<span class="block text-sm font-medium text-gray-900 dark:text-gray-100">带去讨论</span>
 					<span class="mt-0.5 block text-xs leading-relaxed text-gray-500 dark:text-gray-400">
-						在讨论台请几个模型挑错、补漏，主持人给结论；这份结果作为背景
+						跳到讨论台，只预填问题、这份结果作背景；你确认后几个模型才开始挑错、补漏，主持人给结论
 					</span>
 				</span>
 			</button>

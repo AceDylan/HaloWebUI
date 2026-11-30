@@ -257,8 +257,8 @@
 		showHermes = true;
 	};
 	$: teamsEnabled = !!$config?.features?.enable_agent_teams;
-	// 「继续对话」: a new chat with the conclusion in its composer (not sent), and a way back here
-	// in what it says. 「交给协作台」: a team goal with the conclusion as background.
+	// 「带去新对话」: a new chat with the conclusion in its composer (not sent), and a way back here
+	// in what it says. 「带去协作」: a team goal with the conclusion as background (not started).
 	const continueInChat = () => {
 		if (!last) return;
 		handOff(typeof sessionStorage === 'undefined' ? null : sessionStorage, {
@@ -282,8 +282,8 @@
 	$: studioAllowed =
 		!!$config?.features?.enable_image_generation &&
 		($user?.role === 'admin' || !!($user as any)?.permissions?.features?.image_generation);
-	// 「交给精答深挖」: the question again, answered by the best-suited assistant with the
-	// conclusion as background. 「画成图」: the image studio with the conclusion as its brief.
+	// 「带去精答深挖」: the question again, for the best-suited assistant with the conclusion as
+	// background. 「带去生图」: the image studio with the conclusion as its brief. All only prefill.
 	const toAnswer = () => {
 		if (!last) return;
 		handOff(typeof sessionStorage === 'undefined' ? null : sessionStorage, {

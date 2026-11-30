@@ -219,16 +219,16 @@
 				<div class="mt-4 flex flex-wrap items-center gap-1.5 border-t border-gray-100 pt-3 dark:border-gray-800/70" data-discuss-next>
 					<span class="mr-0.5 text-[11px] text-gray-400">接下来</span>
 					{#if next.chat}
-						<button type="button" class="dc-chip" on:click={next.chat} data-discuss-to-chat title="新对话里接着聊，结论放进输入框">继续对话</button>
+						<button type="button" class="dc-chip" on:click={next.chat} data-discuss-to-chat title="跳到新对话，只把结论放进输入框，不会自动发送">带去新对话</button>
 					{/if}
 					{#if next.answer}
-						<button type="button" class="dc-chip" on:click={next.answer} data-discuss-to-answer title="最合适的助手带着结论把这个问题答细">交给精答深挖</button>
+						<button type="button" class="dc-chip" on:click={next.answer} data-discuss-to-answer title="跳到精答页，只预填问题（结论作背景），你确认后才开始">带去精答深挖</button>
 					{/if}
 					{#if next.team}
-						<button type="button" class="dc-chip" on:click={next.team} data-discuss-to-team title="一支 AI 团队按结论去做">交给协作</button>
+						<button type="button" class="dc-chip" on:click={next.team} data-discuss-to-team title="跳到协作台，只预填目标（结论作背景），你确认后才开始">带去协作</button>
 					{/if}
 					{#if next.studio}
-						<button type="button" class="dc-chip" on:click={next.studio} data-discuss-to-studio title="生图工作台：把结论画成一张图">画成图</button>
+						<button type="button" class="dc-chip" on:click={next.studio} data-discuss-to-studio title="跳到生图工作台，只预填画面说明，你确认后才生成">带去生图</button>
 					{/if}
 					{#if next.hermes}
 						<button type="button" class="dc-chip" on:click={next.hermes} data-discuss-hermes title="Hermes 联网核查结论里的说法">交给 Hermes 核查</button>

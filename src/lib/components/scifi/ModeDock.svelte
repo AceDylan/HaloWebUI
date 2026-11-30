@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
-	import { config, user } from '$lib/stores';
+	import { config, user, workActivity } from '$lib/stores';
 	import { handOff, HANDOFF_PATH } from '$lib/utils/handoff';
 	import SidebarModeIcon from '$lib/components/layout/Sidebar/SidebarModeIcon.svelte';
 	import { carries, MODE_LABEL, modeDraft, modeLive, type ModeKey } from './mode-relay';
@@ -10,6 +10,9 @@
 	 * in lit, a live count where work is under way. Switching while you are writing takes what you
 	 * wrote along (and the background it came with), so the same question can be asked another
 	 * way without typing it again. With nothing written it is a plain link.
+	 *
+	 * 自动 (/auto) has no station of its own any more (the composer's 方式 picks it): it shows only
+	 * on that page, which the address and the routing records still open.
 	 */
 	export let current: ModeKey;
 
@@ -19,7 +22,12 @@
 	$: stations = (
 		[
 			{ key: 'chat', label: '对话', hint: '和一个模型直接聊', show: true },
-			{ key: 'auto', label: '自动', hint: '按问题选择 Hermes、精答、讨论或协作', show: true },
+			{
+				key: 'auto',
+				label: '自动',
+				hint: '按问题选择 Hermes、精答、讨论或协作',
+				show: current === 'auto'
+			},
 			{ key: 'answer', label: '精答', hint: '按问题挑最合适的助手来答', show: true },
 			{ key: 'discuss', label: '讨论', hint: '几个模型讨论，主持人给结论', show: true },
 			{
@@ -37,6 +45,17 @@
 			{ key: 'video', label: '视频', hint: 'Hermes 或 runner 做视频、视频库', show: true }
 		] as { key: ModeKey; label: string; hint: string; show: boolean }[]
 	).filter((s) => s.show);
+
+	// 精答 and 讨论 under way, from the app's activity poll (the 运行中 list reads the same rows);
+	// 协作 is counted by the sidebar's 协作 badge (setModeLive).
+	$: working = ($workActivity ?? []).reduce(
+		(counts, row) => {
+			if (row.kind === 'answer') counts.answer += 1;
+			else if (row.kind === 'discuss') counts.discuss += 1;
+			return counts;
+		},
+		{ answer: 0, discuss: 0 } as Record<string, number>
+	);
 
 	$: draft = $modeDraft?.mode === current ? $modeDraft : null;
 	$: carrying = carries(draft);
@@ -80,7 +99,7 @@
 >
 	<div class="halo-dock__rail">
 		{#each stations as s (s.key)}
-			{@const live = s.key === current ? 0 : ($modeLive[s.key] ?? 0)}
+			{@const live = s.key === current ? 0 : Math.max($modeLive[s.key] ?? 0, working[s.key] ?? 0)}
 			<a
 				href={s.key === 'chat' ? '/?fresh-chat=true' : HANDOFF_PATH[s.key]}
 				class="halo-dock__station"

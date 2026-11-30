@@ -47,7 +47,7 @@ beforeEach(async () => {
 	hermesApi.searchHermesSessions.mockResolvedValue([]);
 	hermesApi.importHermesSession.mockReset();
 	(globalThis as any).localStorage.token = 'tok';
-	stores.config.set({ features: { enable_agent_teams: true } });
+	stores.config.set({ features: { enable_agent_teams: true, enable_image_generation: true } });
 	stores.user.set({ id: 'u1', role: 'admin' });
 	stores.chats.set([
 		{ id: 'c1', title: '部署 HaloWebUI', kind: null },
@@ -92,8 +92,18 @@ const ids = () =>
 
 describe('CommandPalette', () => {
 	it('lists the places and recent chats, and Enter opens the one picked', async () => {
-		expect(ids().slice(0, 3)).toEqual(['go:new', 'go:auto', 'go:answer']);
-		expect(ids()).toContain('go:schedules');
+		expect(ids().slice(0, 9)).toEqual([
+			'go:new',
+			'go:answer',
+			'go:discuss',
+			'go:teams',
+			'go:gallery',
+			'go:videos',
+			'go:assistants',
+			'go:prompts',
+			'go:schedules'
+		]);
+		expect(ids()).not.toContain('go:auto');
 		expect(ids()).toContain('chat:d1');
 		await key('ArrowUp'); // wraps to the last item: the oldest recent chat
 		await key('Enter');
@@ -203,5 +213,18 @@ describe('CommandPalette', () => {
 		await key('Enter');
 		const { get } = await import('svelte/store');
 		expect(get(stores.showTaskInbox)).toBe(true);
+	});
+
+	it('opens 图库 and the 精答 records from the palette', async () => {
+		await type('图库');
+		expect(ids()[0]).toBe('go:gallery');
+		await key('Enter');
+		expect(nav.goto).toHaveBeenCalledWith('/workspace/images?tab=gallery');
+
+		stores.showCommandPalette.set(true);
+		await until(() => !!target.querySelector('[data-command-palette-input]'));
+		await type('精答记录');
+		await key('Enter');
+		expect(nav.goto).toHaveBeenCalledWith('/answer');
 	});
 });

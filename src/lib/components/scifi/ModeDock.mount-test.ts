@@ -23,6 +23,7 @@ beforeEach(() => {
 	sessionStorage.removeItem('halo.handoff');
 	relay.modeDraft.set(null);
 	relay.modeLive.set({ chat: 0, answer: 0, discuss: 0, teams: 0, studio: 0, video: 0 } as any);
+	stores.workActivity.set([]);
 	stores.config.set({
 		features: { enable_agent_teams: true, enable_image_generation: true }
 	} as any);
@@ -56,7 +57,6 @@ describe('ModeDock', () => {
 		const stations = [...target.querySelectorAll('[data-halo-dock-station]')];
 		expect(stations.map((el: any) => el.getAttribute('data-halo-dock-station'))).toEqual([
 			'chat',
-			'auto',
 			'answer',
 			'discuss',
 			'teams',
@@ -88,7 +88,19 @@ describe('ModeDock', () => {
 			[...target.querySelectorAll('[data-halo-dock-station]')].map((el: any) =>
 				el.getAttribute('data-halo-dock-station')
 			)
-		).toEqual(['chat', 'auto', 'answer', 'discuss', 'video']);
+		).toEqual(['chat', 'answer', 'discuss', 'video']);
+	});
+
+	it('shows 自动 only on its own page (no way there from the other modes)', async () => {
+		const target = await mount({ current: 'auto' });
+		expect(
+			[...target.querySelectorAll('[data-halo-dock-station]')].map((el: any) =>
+				el.getAttribute('data-halo-dock-station')
+			)
+		).toEqual(['chat', 'auto', 'answer', 'discuss', 'teams', 'studio', 'video']);
+		expect(
+			target.querySelector('[aria-current="page"]')?.getAttribute('data-halo-dock-station')
+		).toBe('auto');
 	});
 
 	it('with nothing written is a plain link: no handoff', async () => {
@@ -146,5 +158,27 @@ describe('ModeDock', () => {
 		expect(target.querySelector('[data-halo-dock-live="teams"]')?.textContent).toBe('2');
 		// the page you are on shows its own list
 		expect(target.querySelector('[data-halo-dock-live="answer"]')).toBeFalsy();
+	});
+
+	it('counts 精答 and 讨论 under way from the activity poll', async () => {
+		const row = (kind: string, id: string) => ({
+			kind,
+			id,
+			chat_id: id,
+			title: null,
+			href: `/${kind}/${id}`,
+			started_at: 1,
+			state: 'running'
+		});
+		stores.workActivity.set([
+			row('discuss', 'd1'),
+			row('discuss', 'd2'),
+			row('answer', 'a1'),
+			row('chat', 'c1')
+		]);
+		const target = await mount({ current: 'teams' });
+		expect(target.querySelector('[data-halo-dock-live="discuss"]')?.textContent).toBe('2');
+		expect(target.querySelector('[data-halo-dock-live="answer"]')?.textContent).toBe('1');
+		expect(target.querySelector('[data-halo-dock-live="chat"]')).toBeFalsy();
 	});
 });

@@ -23,7 +23,7 @@
 	 */
 	import { afterUpdate, onDestroy, onMount, tick } from 'svelte';
 	import { toast } from 'svelte-sonner';
-	import { replaceState } from '$app/navigation';
+	import { afterNavigate, replaceState } from '$app/navigation';
 
 	import { config, models } from '$lib/stores';
 	import { WEBUI_API_BASE_URL } from '$lib/constants';
@@ -924,6 +924,13 @@
 		else url.searchParams.delete('tab');
 		replaceState(`${url.pathname}${url.search}`, {});
 	};
+
+	// The sidebar's 视频库 followed while this page is open: SvelteKit keeps the page, so onMount
+	// does not read the address again.
+	afterNavigate(({ from, to }) => {
+		if (!from || !to || from.url.pathname !== to.url.pathname) return;
+		tab = to.url.searchParams.get('tab') === 'library' ? 'library' : 'workbench';
+	});
 
 	onMount(async () => {
 		try {

@@ -27,14 +27,15 @@
 		type PaletteItem,
 		type PaletteRemoteSession
 	} from '$lib/utils/command-palette';
-	import { autoDestination, libraryDestinations, modeDestinations } from '$lib/utils/destinations';
+	import { paletteDestinations } from '$lib/utils/destinations';
 	import { snippetParts } from '$lib/utils/search-snippet';
 	import SidebarModeIcon from './Sidebar/SidebarModeIcon.svelte';
 
 	/**
-	 * ⌘K / Ctrl+K: one box to go anywhere — a mode or a library page, any chat (full-text, archived
-	 * ones too, opening at the message the words are in), unimported Telegram/QQ/CLI Hermes sessions
-	 * (imported on select), or a new chat on some model. Arrow keys and Enter, or tap; Esc closes.
+	 * ⌘K / Ctrl+K: one box to go anywhere — 协作, a library page, the records of 精答 / 讨论, any chat
+	 * (full-text, archived ones too, opening at the message the words are in), unimported
+	 * Telegram/QQ/CLI Hermes sessions (imported on select), or a new chat on some model. Arrow keys
+	 * and Enter, or tap; Esc closes.
 	 */
 
 	let query = '';
@@ -90,7 +91,7 @@
 
 	$: items = paletteItems({
 		query,
-		destinations: [autoDestination, ...modeDestinations($config, $user), ...libraryDestinations($user)],
+		destinations: paletteDestinations($config, $user),
 		admin: $user?.role === 'admin',
 		recent: Array.isArray($chats) ? ($chats as PaletteChat[]) : [],
 		hits,

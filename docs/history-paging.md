@@ -12,7 +12,7 @@
   - 协作：标题和目标，外加「全部 / 进行中 / 待批准 / 已完成 / 已结束」。每个筛选旁的数字由服务器一次分组统计得出，也是全部历史的数；
   - 图库：提示词、模型、标签（不搜图片地址）；「收藏」只看收藏的图片。
 - **进行中的刷新只读第一页**：精答 / 讨论有进行中的每 4 秒、协作每 15 秒，只重读第一页，并到已经读出来的列表上（往下翻过的几页保留）。
-- **侧栏小圆点**：精答、讨论只读「进行中」的那几条（服务器直接从内存里取，不扫历史）；协作只读在干活、等批准，以及最近两小时有变化的团队。
+- **侧栏「协作」的数字**：只读在干活、等批准，以及最近两小时有变化的团队。精答、讨论的侧栏入口和小圆点 2026-11-30 起去掉了：进行中的精答 / 讨论在「运行中」里，模式页切换条上的数字也读「运行中」那份轮询（`workActivity`）。
 - **以前的协作任务补对话**：不再依赖读到哪一页，每次读列表时按「还没有对话的团队」单独查一次（没有就是一次很小的带索引查询）。
 - **模板**仍然整份读：数量少，输入框的生图快捷指令也要用。
 
@@ -30,4 +30,4 @@
 ## 代码
 
 - 后端：`models/chats.py` 的 `page_chats_with_meta_key` / `count_chats_with_meta_key`（精答、讨论的对话按页读，只读行不读对话内容；搜索同时匹配 JSON 里的 `\uXXXX` 转义写法），`models/agent_teams.py` 的 `page_for_user` / `counts_for_user` / `list_current_for_user` / `list_without_chat`，`models/image_studio.py` 的 `page_items`。
-- 前端：`utils/paged.ts`（游标、追加下一页、把刷新的第一页并进已读列表）、`common/LoadMore.svelte`，以及 `AnswerHome`、`DiscussHome`、`TeamsHome`、`workspace/Images.svelte` 和三个侧栏徽标。
+- 前端：`utils/paged.ts`（游标、追加下一页、把刷新的第一页并进已读列表）、`common/LoadMore.svelte`，以及 `AnswerHome`、`DiscussHome`、`TeamsHome`、`workspace/Images.svelte` 和侧栏的 `TeamsBadge`。

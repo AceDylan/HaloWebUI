@@ -1,6 +1,11 @@
-// The places the sidebar leads to besides the chat list — the chat's modes (精答 / 讨论 / 协作 /
-// 生图 / 视频) and the libraries (助手 / 提示词 / 定时) — with who may see them. The sidebar rows and the
-// ⌘K command palette both list these, so a page added here shows up in both.
+// The places the sidebar leads to besides the chat list, with who may see them: 协作 (its own
+// page: teams run for a while and wait for approvals) and the library (图库 / 视频库 / 助手 /
+// 提示词 / 定时). 精答, 讨论 and 协作 are asked for from the composer's 方式; the ⌘K command palette
+// also reaches their records (精答记录 / 讨论记录). The sidebar rows and ⌘K both list these, so a
+// page added here shows up in both.
+//
+// /auto (自动分流工作台) and the studios' workbench tabs have no entry of their own any more: the
+// address still opens them, and records link there.
 
 export type Destination = {
 	key: string;
@@ -11,71 +16,53 @@ export type Destination = {
 	match: string[];
 };
 
-export const autoDestination: Destination = { key: 'auto', href: '/auto', label: '自动分流工作台', title: '自动分流工作台：按问题选择 Hermes、精答、讨论或协作', match: ['/auto'] };
-
 type UserLike = { role?: string; permissions?: any } | null | undefined;
 type ConfigLike = { features?: Record<string, any> } | null | undefined;
 
-export const modeDestinations = (config: ConfigLike, user: UserLike): Destination[] => {
-	const admin = user?.role === 'admin';
-	const studio =
-		!!config?.features?.enable_image_generation &&
-		(admin || !!user?.permissions?.features?.image_generation);
-	return [
-		{
-			key: 'answer',
-			href: '/answer',
-			label: '精答',
-			title: '精答：按问题挑选、升级或新建最合适的助手来回答',
-			match: ['/answer'],
-			show: true
-		},
-		{
-			key: 'discuss',
-			href: '/discuss',
-			label: '讨论',
-			title: '讨论台：几个模型讨论，主持人给结论',
-			match: ['/discuss'],
-			show: true
-		},
-		{
-			key: 'teams',
-			href: '/teams',
-			label: '协作',
-			title: '协作台：一支 AI 团队拆任务、并行完成',
-			match: ['/teams'],
-			show: !!config?.features?.enable_agent_teams
-		},
-		{
-			key: 'studio',
-			href: '/workspace/images?tab=workbench',
-			label: '生图',
-			title: '生图工作台：提示词、参考图、图库',
-			match: ['/workspace/images'],
-			show: studio
-		},
-		{
-			key: 'video',
-			href: '/workspace/videos',
-			label: '视频',
-			title: '视频工作台：交给 Hermes 或 runner 制作视频，视频库收着它们做过的视频',
-			match: ['/workspace/videos'],
-			show: true
-		}
-	]
-		.filter((d) => d.show)
-		.map(({ show: _show, ...d }) => d);
-};
+const shown = (list: (Destination & { show: unknown })[]): Destination[] =>
+	list.filter((d) => !!d.show).map(({ show: _show, ...d }) => d);
 
-export const libraryDestinations = (user: UserLike): Destination[] => {
+/** 协作 (协作台): next to 新对话, when agent teams are on. */
+export const teamsDestination = (config: ConfigLike): Destination | null =>
+	config?.features?.enable_agent_teams
+		? {
+				key: 'teams',
+				href: '/teams',
+				label: '协作',
+				title: '协作台：一支 AI 团队拆任务、并行完成，计划等你批准',
+				match: ['/teams']
+			}
+		: null;
+
+/** The library row: what was made (图库 / 视频库) and what is kept for reuse (助手 / 提示词 / 定时). */
+export const libraryDestinations = (config: ConfigLike, user: UserLike): Destination[] => {
 	const admin = user?.role === 'admin';
 	const perms = user?.permissions?.workspace ?? {};
-	return [
+	const images =
+		!!config?.features?.enable_image_generation &&
+		(admin || !!user?.permissions?.features?.image_generation);
+	return shown([
+		{
+			key: 'gallery',
+			href: '/workspace/images?tab=gallery',
+			label: '图库',
+			title: '图库：对话和生图工作台画过的图',
+			match: ['/workspace/images'],
+			show: images
+		},
+		{
+			key: 'videos',
+			href: '/workspace/videos?tab=library',
+			label: '视频库',
+			title: '视频库：Hermes 和 runner 做过的视频',
+			match: ['/workspace/videos'],
+			show: true
+		},
 		{
 			key: 'assistants',
 			href: admin || perms.models ? '/workspace/models' : '/workspace/assistants',
 			label: '助手',
-			title: '助手：我的助手和内置模板，精答、讨论台、协作台都从这里挑',
+			title: '助手：我的助手和内置模板，精答、讨论、协作都从这里挑',
 			match: ['/workspace/models', '/workspace/assistants'],
 			show: admin || perms.models || perms.knowledge || perms.prompts || perms.tools
 		},
@@ -95,9 +82,30 @@ export const libraryDestinations = (user: UserLike): Destination[] => {
 			match: ['/workspace/schedules'],
 			show: admin
 		}
-	]
-		.filter((d) => !!d.show)
-		.map(({ show: _show, ...d }) => d);
+	]);
+};
+
+/** ⌘K: every page above, and the records of 精答 / 讨论 (asked for from the composer). */
+export const paletteDestinations = (config: ConfigLike, user: UserLike): Destination[] => {
+	const teams = teamsDestination(config);
+	return [
+		{
+			key: 'answer',
+			href: '/answer',
+			label: '精答记录',
+			title: '精答记录：问过的问题、挑中的助手和回答',
+			match: ['/answer']
+		},
+		{
+			key: 'discuss',
+			href: '/discuss',
+			label: '讨论记录',
+			title: '讨论记录：讨论过的问题、各家发言和结论',
+			match: ['/discuss']
+		},
+		...(teams ? [teams] : []),
+		...libraryDestinations(config, user)
+	];
 };
 
 export const isAt = (destination: Destination, path: string) =>

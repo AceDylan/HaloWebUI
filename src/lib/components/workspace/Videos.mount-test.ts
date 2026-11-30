@@ -6,7 +6,7 @@ import { installDominoDom } from '$lib/test-support/domino-dom';
 
 installDominoDom('http://localhost/workspace/videos');
 
-const nav = vi.hoisted(() => ({ goto: vi.fn(), replaceState: vi.fn() }));
+const nav = vi.hoisted(() => ({ goto: vi.fn(), replaceState: vi.fn(), afterNavigate: vi.fn() }));
 vi.mock('$app/navigation', () => nav);
 vi.mock('$app/stores', async () => {
 	const { writable } = await import('svelte/store');

@@ -121,7 +121,7 @@
 	import LoadMore from '$lib/components/common/LoadMore.svelte';
 	import { warp } from '$lib/components/scifi/scifi';
 	import { clearModeDraft, setModeDraft } from '$lib/components/scifi/mode-relay';
-	import { goto, replaceState } from '$app/navigation';
+	import { afterNavigate, goto, replaceState } from '$app/navigation';
 
 	type GeneratedImage = {
 		url: string;
@@ -1810,6 +1810,21 @@
 				.map((id) => ({ id, name: 'reference', type: 'image' as const }))
 		})
 	);
+
+	// A link with ?tab= followed while this page is open (the sidebar's 图库 from the workbench):
+	// SvelteKit keeps the page, so onMount does not read the address again.
+	afterNavigate(({ from, to }) => {
+		if (!from || !to || from.url.pathname !== to.url.pathname) return;
+		const requested = to.url.searchParams.get('tab');
+		if (
+			requested === 'workbench' ||
+			requested === 'prompts' ||
+			requested === 'gallery' ||
+			requested === 'history'
+		) {
+			activeTab = requested;
+		}
+	});
 
 	onMount(async () => {
 		warp(520);

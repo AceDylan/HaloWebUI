@@ -46,9 +46,20 @@
 - 协作台的 Telegram 通知（成员提问、任务失败、完成）由 Hermes 发，以前只有协作台工作台页开着时才不发。现在对话里的团队卡片在屏幕上（页面没切到后台）时，每 12 秒告诉 Hermes「在看」（它的判断窗口是 25 秒），一直到团队完成后 15 分钟（完成通知要等结论和验收）。
 - 生图：生图工作台和对话里的生图本来就不会单独推 Telegram；对话里的生图回复和其他回复一样，只在没开网页时走离开推送。
 
+## 侧栏入口
+
+发起只走输入框的「方式」，侧栏只留需要独立页面的入口（目的地清单在 `utils/destinations.ts`，⌘K 也用它）：
+
+- 展开：第一行「新对话」+「协作」（`Sidebar/SidebarTeamsLink.svelte`，带 `TeamsBadge` 的进行中数字 / 待批准紫点；没开协作台时新对话占满整行）。第二行是资料库（`Sidebar/SidebarLibrary.svelte`），五格等宽磁贴：图库（`/workspace/images?tab=gallery`，要能生图）、视频库（`/workspace/videos?tab=library`）、助手、提示词、定时（管理员）；少几格时其余等分。
+- 收起：新对话、搜索（⌘K）、分隔、协作、资料库（一个按钮，点开弹出上面五项）、历史、运行中。
+- 去掉了：自动分流工作台的链接，精答 / 讨论 / 生图 / 视频四个磁贴，以及精答、讨论的角标（进行中的都在「运行中」里）。精答、讨论的记录从输入框「方式」各行的「记录」或 ⌘K（精答记录 / 讨论记录）进去；生图、视频页里的「工作台」标签还在，页面里照常切换。`/auto` 地址仍可打开。
+- ⌘K 列：精答记录、讨论记录、协作、图库、视频库、助手、提示词、定时，外加原有的任务收件箱、收藏、已归档、设置。
+
 ## 侧栏历史的标记
 
 - 历史列表、文件夹（对话分组）里的对话、置顶对话、搜索结果都带同一个 `kind`，名字后面标「精答 / 讨论 / 协作 / 生图」。以前文件夹和置顶列表没有带，归进文件夹的协作对话就看不到「协作」。
+- **按类型筛选**：历史列表上方一排 chip：全部 · 精答 · 讨论 · 协作（开了协作台才有）· 生图 · 视频（`data-sidebar-kind-filter`，每个 chip `data-sidebar-kind-chip="all|answer|discuss|team|image|video"`，选中的 `aria-pressed="true"`）。选了某一类，列表由服务器筛：`GET /api/v1/chats/?kind=answer|discuss|team|image|video`（可和 `page` 一起用），跨分组、含置顶，不含归档和派发出去的精答 / 讨论自己的对话，按更新时间倒序照常分页；筛选时分组区、置顶区、助手、运行中都不显示，和搜索结果一样平铺。口径和行上的标记相同（`chat_kinds.KIND_GROUPS`，同一套优先级，一个对话只算一类）：精答 = `answer` / `answer_dispatch` / `auto_answer`，讨论 = `discuss` / `discuss_dispatch` / `auto_discuss`，协作 = `team` / `auto_team`，生图 = `image`，视频 = `video`。没有这一类时列表里写一句怎么会出现（`data-sidebar-kind-empty`）。
+- 有搜索词、或在看某个助手的对话时，筛选条隐藏、不生效（那两种列表各有自己的范围）；清空搜索 / 离开助手后回到原来选的那一类。筛选只记在内存里（`utils/chat-kind.ts` 的 `chatListKind`；`getChatList` 不指定 `kind` 时跟随它，所以新建、改名、删除、socket 事件刷新列表后仍是筛选后的），刷新页面回到「全部」。「对话历史」弹窗始终列全部。
 - 交给精答、讨论、协作台后，回复写好时再发一次 `chat:title`，侧栏马上重读列表，新对话的名字和标记一起出来。
 - 这个改动之前派发出去的精答 / 讨论（历史里多出来的那一条）：列表第一次读取时补上标记（每个用户每个进程一次，`mode_dispatch.backfill`），来源对话已经删掉的不动，仍留在历史里。
 
@@ -64,7 +75,7 @@
 
 ## 代码
 
-- 历史：`models/chats.py` 的 `DISPATCHED_FROM_META_KEY` / `_not_dispatched`（列表、文件夹、搜索）、`utils/chat_kinds.py`（`answer_dispatch` / `discuss_dispatch`）、`routers/folders.py`（文件夹里的对话带 `kind`）、`ChatItem.svelte`。
+- 历史：`models/chats.py` 的 `DISPATCHED_FROM_META_KEY` / `_not_dispatched`（列表、文件夹、搜索）和 `get_chat_title_id_list_by_user_id(chat_ids=, include_pinned=)`（筛选：id 每 500 个一批查，SQLite 一条语句的变量有上限）、`utils/chat_kinds.py`（`answer_dispatch` / `discuss_dispatch`；`KIND_GROUPS`、`chat_ids_of_kind` 给筛选用）、`routers/chats.py` 的 `GET /api/v1/chats/?kind=`、`routers/folders.py`（文件夹里的对话带 `kind`）、`ChatItem.svelte`、`Sidebar.svelte`（筛选条）。测试 `test_chat_list_kind_filter.py`、`Sidebar.mount-test.ts`。
 - 后端：`utils/hermes_agent.py` 的 `_mode_dispatch`（`team` → `agent_team_dispatch.run_team_dispatch`，`answer` / `discuss` → `utils/mode_dispatch.run_mode_dispatch`）；非 Hermes 模型走 `utils/mode_dispatch.run_chat_mode_dispatch`（`main.py` 的 `chat_completion`，在 `process_chat_payload` 之前）；`routers/answers.py` 的 `open_for_chat`、`routers/discussions.py` 的 `open_for_chat` / `dispatch_setup`；两边的 `_after_done` 在有 `origin` 时调用 `mode_dispatch.report_back_later`。对话前文的切分和协作台共用 `agent_team_dispatch.split_conversation`。
 - 前端：`MessageInput/ModePicker.svelte`（方式）、`MessageInput/HermesRunOptions.svelte`（谁来执行）、`MessageInput/composer-panel.ts`（两个弹窗共用的定位）、`utils/hermes.ts`（`isModeDispatch`、`isPortableModeDispatch`、`modeOptionsForMessage` / `modeOptionsForRequest`、`dispatchForModel`、`describeModeNotice`、`/命令` 规则、回复头部）、`Messages/ModeDispatchCard.svelte`、`Messages/HermesRunNotice.svelte`、`Chat.svelte`（`mode_dispatch` 事件）。
 - 测试：`test_answer_desk.py`、`test_discussions_router.py`、`test_chat_kinds.py`、`test_hermes_agent_payload.py`、`test_chat_mode_dispatch.py`、`hermes.test.ts`、`Chat.composerMode.test.ts`、`ModePicker.mount-test.ts`、`HermesRunOptions.mount-test.ts`、`ModeDispatchCard.mount-test.ts`。

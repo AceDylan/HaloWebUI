@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { paletteItems } from './command-palette';
-import { libraryDestinations, modeDestinations } from './destinations';
+import { paletteDestinations } from './destinations';
 
 const admin = { role: 'admin' };
-const destinations = [
-	...modeDestinations({ features: { enable_agent_teams: true } }, admin),
-	...libraryDestinations(admin)
-];
+const destinations = paletteDestinations(
+	{ features: { enable_agent_teams: true, enable_image_generation: true } },
+	admin
+);
 const recent = [
 	{ id: 'c1', title: '部署 HaloWebUI', kind: null },
 	{ id: 'd1', title: '选数据库', kind: 'discuss' }
@@ -22,7 +22,14 @@ describe('paletteItems', () => {
 	it('lists every place and the recent chats before anything is typed', () => {
 		const items = paletteItems({ ...base, query: '' });
 		const labels = items.filter((i) => i.section === '跳转').map((i) => i.label);
-		expect(labels).toEqual(['新对话', '精答', '讨论', '协作', '视频', '助手', '提示词', '定时', '任务收件箱', '收藏', '已归档的对话', '设置', '管理后台']);
+		expect(labels).toEqual(['新对话', '精答记录', '讨论记录', '协作', '图库', '视频库', '助手', '提示词', '定时', '任务收件箱', '收藏', '已归档的对话', '设置', '管理后台']);
+		const hrefs = Object.fromEntries(items.map((i) => [i.label, i.href]));
+		expect(hrefs['精答记录']).toBe('/answer');
+		expect(hrefs['讨论记录']).toBe('/discuss');
+		expect(hrefs['图库']).toBe('/workspace/images?tab=gallery');
+		expect(hrefs['视频库']).toBe('/workspace/videos?tab=library');
+		// 自动分流工作台 has no entry any more (the address still opens it)
+		expect(items.some((i) => i.href?.startsWith('/auto'))).toBe(false);
 		expect(items.filter((i) => i.section === '对话').map((i) => i.href)).toEqual(['/c/c1', '/discuss/d1']);
 		expect(items.some((i) => i.section === '用模型开新对话')).toBe(false);
 	});
@@ -75,13 +82,15 @@ describe('paletteItems', () => {
 		const items = paletteItems({
 			...base,
 			admin: false,
-			destinations: [...modeDestinations({ features: {} }, user), ...libraryDestinations(user)],
+			destinations: paletteDestinations({ features: {} }, user),
 			query: ''
 		});
 		const labels = items.filter((i) => i.section === '跳转').map((i) => i.label);
 		expect(labels).not.toContain('定时');
 		expect(labels).not.toContain('管理后台');
 		expect(labels).not.toContain('协作');
+		expect(labels).not.toContain('图库');
 		expect(labels).toContain('提示词');
+		expect(labels).toContain('精答记录');
 	});
 });

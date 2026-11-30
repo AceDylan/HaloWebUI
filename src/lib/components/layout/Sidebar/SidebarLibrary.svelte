@@ -2,26 +2,29 @@
 	import { onDestroy, tick } from 'svelte';
 	import { afterNavigate } from '$app/navigation';
 	import { page } from '$app/stores';
-	import { user } from '$lib/stores';
+	import { config, user } from '$lib/stores';
 	import Tooltip from '$lib/components/common/Tooltip.svelte';
 	import SidebarModeIcon from './SidebarModeIcon.svelte';
 	import { isAt, libraryDestinations, type Destination } from '$lib/utils/destinations';
 	import { computeSidePopoverPosition } from '$lib/utils/sidebar-layout';
 
 	/**
-	 * What used to be the workspace, now that the image studio is a mode of its own: 助手 (my
-	 * assistants | built-in templates), 提示词 and (admins) 定时 — Hermes' scheduled jobs — side by
-	 * side under the modes in the open sidebar, or collapsed into one popover trigger in the rail.
+	 * 资料库: what was made — 图库 (the image studio's gallery tab), 视频库 (the video studio's
+	 * library tab) — and what is kept for reuse — 助手 (my assistants | built-in templates), 提示词,
+	 * (admins) 定时, Hermes' scheduled jobs. A row of equal tiles in the open sidebar, one popover
+	 * trigger in the rail.
 	 */
 	export let compact = false;
 	export let dense = false;
-	export let actionItemClass = '';
 	export let iconButtonClass = '';
 	export let onNavigate: () => void = () => {};
 	export let onOpen: () => void = () => {};
 
 	$: path = $page?.url?.pathname ?? '';
-	$: links = libraryDestinations($user).map((link) => ({ ...link, active: isAt(link, path) }));
+	$: links = libraryDestinations($config, $user).map((link) => ({
+		...link,
+		active: isAt(link, path)
+	}));
 	$: anyActive = links.some((link) => link.active);
 
 	let popoverOpen = false;
@@ -167,7 +170,7 @@
 			</a>
 		</Tooltip>
 	{:else if links.length > 1}
-		<Tooltip content={`工具库（${links.map((l) => l.label).join(' / ')}）`}>
+		<Tooltip content={`资料库（${links.map((l) => l.label).join(' / ')}）`}>
 			<button
 				bind:this={triggerEl}
 				type="button"
@@ -175,7 +178,7 @@
 				aria-haspopup="menu"
 				aria-expanded={popoverOpen}
 				aria-current={anyActive ? 'page' : undefined}
-				aria-label={`工具库（${links.map((l) => l.label).join('、')}）`}
+				aria-label={`资料库（${links.map((l) => l.label).join('、')}）`}
 				data-sidebar-library-trigger
 				on:click={togglePopover}
 			>
@@ -203,13 +206,13 @@
 				use:portalToBody
 				bind:this={popoverEl}
 				role="menu"
-				aria-label="工具库"
+				aria-label="资料库"
 				data-sidebar-library-popover
 				class="halo-rail-popover fixed z-[70] w-[216px] rounded-2xl p-1.5"
 				style="left: {popoverLeft}px; top: {popoverTop}px;"
 			>
 				<div class="px-2.5 pt-1 pb-1 text-[11px] font-medium text-gray-400 dark:text-gray-500">
-					工具库
+					资料库
 				</div>
 				<div class="flex flex-col gap-0.5">
 					{#each links as link (link.key)}
@@ -247,15 +250,22 @@
 		{/if}
 	{/if}
 {:else if links.length}
+	<!-- Equal tiles, icon over label: five fit a 260px sidebar without wrapping (fewer share the row). -->
 	<div
-		class="grid gap-1 px-2 text-gray-700 dark:text-gray-200"
+		class="{dense ? 'mb-1' : 'mb-1.5'} grid gap-1 px-2 text-gray-700 dark:text-gray-200"
 		style="grid-template-columns: repeat({links.length}, minmax(0, 1fr))"
+		role="group"
+		aria-label="资料库"
 		data-sidebar-library-row
+		data-dense={dense ? 'true' : undefined}
 	>
 		{#each links as link (link.key)}
 			<a
-				class="{actionItemClass} halo-library-chip min-w-0"
-				class:halo-library-chip--dense={dense}
+				class="halo-mode-tile relative flex min-w-0 flex-col items-center rounded-xl border border-transparent px-0.5 font-medium transition hover:bg-gray-100/90 dark:hover:bg-gray-850 {dense
+					? 'gap-0.5 pt-1.5 pb-1 text-[11px] leading-tight'
+					: 'gap-1 pt-2 pb-1.5 text-[11.5px]'}"
+				class:is-active={link.active}
+				data-accent={link.key}
 				href={link.href}
 				title={link.title}
 				aria-current={link.active ? 'page' : undefined}
@@ -263,30 +273,55 @@
 				on:click={onNavigate}
 				data-sidebar-library={link.key}
 			>
-				<SidebarModeIcon mode={link.key} />
-				<span class="truncate">{link.label}</span>
+				<SidebarModeIcon
+					mode={link.key}
+					className="halo-mode-tile__icon {dense ? 'size-4' : 'size-[17px]'}"
+				/>
+				<span class="max-w-full truncate whitespace-nowrap" data-sidebar-library-label
+					>{link.label}</span
+				>
 			</a>
 		{/each}
 	</div>
 {/if}
 
 <style>
-	/* Three to a row in a ~240px sidebar: the full-width row's padding, gap and 18px icon left
-	   「提示词」 room for one character, so the chips centre a smaller icon and drop the slack. */
-	.halo-library-chip {
-		justify-content: center;
-		gap: 0.375rem;
-		padding: 0.4375rem 0.375rem;
-		font-size: 0.8125rem;
-		font-weight: 500;
+	.halo-mode-tile {
+		--tile-hue: 215;
 	}
-	.halo-library-chip--dense {
-		gap: 0.3125rem;
-		padding: 0.3125rem 0.375rem;
-		font-size: 0.78125rem;
+	.halo-mode-tile[data-accent='gallery'] {
+		--tile-hue: 342;
 	}
-	.halo-library-chip :global(svg) {
-		width: 1rem;
-		height: 1rem;
+	.halo-mode-tile[data-accent='videos'] {
+		--tile-hue: 288;
+	}
+	.halo-mode-tile[data-accent='assistants'] {
+		--tile-hue: 168;
+	}
+	.halo-mode-tile[data-accent='schedules'] {
+		--tile-hue: 32;
+	}
+	.halo-mode-tile:hover :global(.halo-mode-tile__icon),
+	.halo-mode-tile.is-active :global(.halo-mode-tile__icon) {
+		color: hsl(var(--tile-hue) 78% 46%);
+	}
+	:global(.dark) .halo-mode-tile:hover :global(.halo-mode-tile__icon),
+	:global(.dark) .halo-mode-tile.is-active :global(.halo-mode-tile__icon) {
+		color: hsl(var(--tile-hue) 88% 72%);
+	}
+	.halo-mode-tile.is-active {
+		background: hsl(var(--tile-hue) 85% 56% / 0.1);
+		border-color: hsl(var(--tile-hue) 80% 52% / 0.22);
+	}
+	:global(.dark) .halo-mode-tile.is-active {
+		background: hsl(var(--tile-hue) 85% 60% / 0.14);
+		border-color: hsl(var(--tile-hue) 85% 68% / 0.24);
+	}
+	/* touch: a taller target; the tiles stay one row */
+	@media (pointer: coarse) {
+		.halo-mode-tile {
+			padding-top: 0.5rem;
+			padding-bottom: 0.4375rem;
+		}
 	}
 </style>

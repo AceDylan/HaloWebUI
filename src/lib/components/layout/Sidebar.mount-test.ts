@@ -104,6 +104,8 @@ vi.mock('$lib/services/models', () => ({
 const sleep = (ms = 30) => new Promise((resolve) => setTimeout(resolve, ms));
 
 let stores: any;
+let chatsApi: any;
+let chatKind: any;
 let Sidebar: any;
 let app: any = null;
 let target: HTMLElement | null = null;
@@ -118,13 +120,17 @@ const mountSidebar = async ({
 	height,
 	isMobile = width < 768,
 	role = 'admin',
-	models = [] as any[]
+	models = [] as any[],
+	features = {} as Record<string, boolean>,
+	permissions = undefined as any
 }: {
 	width: number;
 	height: number;
 	isMobile?: boolean;
 	role?: string;
 	models?: any[];
+	features?: Record<string, boolean>;
+	permissions?: any;
 }) => {
 	setViewport(width, height);
 	stores.mobile.set(isMobile);
@@ -133,13 +139,15 @@ const mountSidebar = async ({
 		name: 'Admin',
 		email: 'admin@example.com',
 		role,
-		profile_image_url: ''
+		profile_image_url: '',
+		...(permissions ? { permissions } : {})
 	});
 	stores.config.set({
 		features: {
 			enable_agent_teams: true,
 			enable_image_generation: true,
-			enable_channels: false
+			enable_channels: false,
+			...features
 		}
 	});
 	stores.models.set(models);
@@ -166,6 +174,8 @@ const mountSidebar = async ({
 
 beforeAll(async () => {
 	stores = await import('$lib/stores');
+	chatsApi = await import('$lib/apis/chats');
+	chatKind = await import('$lib/utils/chat-kind');
 	Sidebar = (await import('./Sidebar.svelte')).default;
 }, 120_000);
 
@@ -174,6 +184,9 @@ beforeEach(() => {
 	(localStorage as any).token = 'test-token';
 	nav.goto.mockReset();
 	nav.afterNavigate.mockReset();
+	chatKind.chatListKind.set(null);
+	chatsApi.getChatList.mockClear();
+	chatsApi.getPinnedChatList.mockResolvedValue([]);
 });
 
 afterEach(() => {
@@ -306,11 +319,14 @@ describe('Sidebar responsive layout (Fold6 / tablet / desktop)', () => {
 
 		expect(sidebar.getAttribute('data-state')).toBe('overlay');
 
-		// Primary action row has both New Chat and inline Auto Workbench pill
+		// Primary action row has both New Chat and the inline 协作 pill
 		const primaryRow = sidebar.querySelector('[data-sidebar-primary-actions]') as HTMLElement;
 		expect(primaryRow).toBeTruthy();
 		expect(primaryRow.querySelector('#sidebar-new-chat-button')).toBeTruthy();
-		expect(primaryRow.querySelector('[data-sidebar-auto-inline]')).toBeTruthy();
+		expect(primaryRow.querySelector('[data-sidebar-teams-inline]')).toBeTruthy();
+		expect(sidebar.querySelector('[data-sidebar-library-row]')?.getAttribute('data-dense')).toBe(
+			'true'
+		);
 
 		// Search input hidden by default in compactExpanded; clicking toggle opens it
 		expect(sidebar.querySelector('#chat-search')).toBeFalsy();
@@ -383,5 +399,213 @@ describe('Sidebar responsive layout (Fold6 / tablet / desktop)', () => {
 		expect(get(stores.showSidebar)).toBe(false);
 		expect(sidebar.getAttribute('data-state')).toBe('collapsed');
 		expect(localStorage.getItem('sidebar')).toBe('true');
+	});
+});
+
+const keysOf = (root: ParentNode, selector: string, attr: string) =>
+	Array.from(root.querySelectorAll(selector)).map((el) => (el as HTMLElement).getAttribute(attr));
+
+describe('Sidebar entries: 新对话 + 协作, the library, nothing for the modes started from the composer', () => {
+	it('lays out the open sidebar: 协作 beside 新对话, one library row of five, no 自动 / 精答 / 讨论 / 生图 / 视频 tiles', async () => {
+		const root = await mountSidebar({ width: 1440, height: 900 });
+		const sidebar = root.querySelector('#sidebar') as HTMLElement;
+
+		const primaryRow = sidebar.querySelector('[data-sidebar-primary-actions]') as HTMLElement;
+		const teams = primaryRow.querySelector('[data-sidebar-teams-inline]') as HTMLAnchorElement;
+		expect(teams.getAttribute('href')).toBe('/teams');
+		expect(teams.textContent).toContain('协作');
+
+		const row = sidebar.querySelector('[data-sidebar-library-row]') as HTMLElement;
+		expect(keysOf(row, '[data-sidebar-library]', 'data-sidebar-library')).toEqual([
+			'gallery',
+			'videos',
+			'assistants',
+			'prompts',
+			'schedules'
+		]);
+		// equal columns: five share the 260px row without wrapping
+		expect(row.getAttribute('style')).toContain('repeat(5, minmax(0, 1fr))');
+		const href = (key: string) =>
+			row.querySelector(`[data-sidebar-library="${key}"]`)?.getAttribute('href');
+		expect(href('gallery')).toBe('/workspace/images?tab=gallery');
+		expect(href('videos')).toBe('/workspace/videos?tab=library');
+		expect(
+			Array.from(row.querySelectorAll('[data-sidebar-library-label]')).map((el) =>
+				el.textContent?.trim()
+			)
+		).toEqual(['图库', '视频库', '助手', '提示词', '定时']);
+
+		// nothing leads to /auto, and the mode tiles are gone
+		expect(sidebar.querySelector('a[href^="/auto"]')).toBeFalsy();
+		expect(sidebar.querySelector('a[href="/answer"]')).toBeFalsy();
+		expect(sidebar.querySelector('a[href="/discuss"]')).toBeFalsy();
+		expect(sidebar.querySelector('[data-sidebar-modes]')).toBeFalsy();
+	});
+
+	it('lays out the rail: 新对话, 搜索, divider, 协作, 资料库 (a menu of five), 历史, 运行中', async () => {
+		const root = await mountSidebar({ width: 1440, height: 900 });
+		const sidebar = root.querySelector('#sidebar') as HTMLElement;
+		(sidebar.querySelector('#sidebar-collapse-button') as HTMLButtonElement).click();
+		await sleep(30);
+		expect(sidebar.getAttribute('data-state')).toBe('collapsed');
+
+		const order = Array.from(
+			sidebar.querySelectorAll(
+				'#sidebar-new-chat-button, [data-sidebar-command-palette], .halo-rail-divider, [data-sidebar-teams], [data-sidebar-library-trigger], button[aria-label="Chat History"], [data-halo-task-inbox-rail], [data-halo-hermes-runs-rail]'
+			)
+		).map((el: any) =>
+			el.id === 'sidebar-new-chat-button'
+				? 'new'
+				: el.hasAttribute('data-sidebar-command-palette')
+					? 'search'
+					: el.classList.contains('halo-rail-divider')
+						? 'divider'
+						: el.hasAttribute('data-sidebar-teams')
+							? 'teams'
+							: el.hasAttribute('data-sidebar-library-trigger')
+								? 'library'
+								: el.getAttribute('aria-label') === 'Chat History'
+									? 'history'
+									: 'running'
+		);
+		expect(order).toEqual(['new', 'search', 'divider', 'teams', 'library', 'history', 'running']);
+		expect(sidebar.querySelector('a[href^="/auto"]')).toBeFalsy();
+
+		(sidebar.querySelector('[data-sidebar-library-trigger]') as HTMLButtonElement).click();
+		await sleep(30);
+		const popover = document.querySelector('[data-sidebar-library-popover]') as HTMLElement;
+		expect(popover).toBeTruthy();
+		expect(popover.getAttribute('aria-label')).toBe('资料库');
+		expect(keysOf(popover, '[data-sidebar-library]', 'data-sidebar-library')).toEqual([
+			'gallery',
+			'videos',
+			'assistants',
+			'prompts',
+			'schedules'
+		]);
+	});
+
+	it('gives 新对话 the whole row without 协作, and follows what the account may open', async () => {
+		const root = await mountSidebar({
+			width: 1440,
+			height: 900,
+			role: 'user',
+			features: { enable_agent_teams: false },
+			permissions: { workspace: {}, features: { image_generation: false } }
+		});
+		const sidebar = root.querySelector('#sidebar') as HTMLElement;
+		const primaryRow = sidebar.querySelector('[data-sidebar-primary-actions]') as HTMLElement;
+		expect(primaryRow.querySelector('[data-sidebar-teams]')).toBeFalsy();
+		expect(primaryRow.querySelector('#sidebar-new-chat-button')?.className).toContain('flex-1');
+		expect(
+			keysOf(sidebar, '[data-sidebar-library-row] [data-sidebar-library]', 'data-sidebar-library')
+		).toEqual(['videos']);
+		// no 协作 chip either
+		expect(keysOf(sidebar, '[data-sidebar-kind-chip]', 'data-sidebar-kind-chip')).toEqual([
+			'all',
+			'answer',
+			'discuss',
+			'image',
+			'video'
+		]);
+	});
+});
+
+describe('Sidebar history filter (全部 · 精答 · 讨论 · 协作 · 生图 · 视频)', () => {
+	const chip = (root: ParentNode, key: string) =>
+		root.querySelector(`[data-sidebar-kind-chip="${key}"]`) as HTMLButtonElement;
+	const lastListCall = () => chatsApi.getChatList.mock.calls.at(-1);
+
+	it('asks the server for one kind across folders and pinned chats, and back to everything', async () => {
+		chatsApi.getPinnedChatList.mockResolvedValue([
+			{ id: 'p1', title: '置顶的对话', updated_at: 1, time_range: 'Today' }
+		]);
+		const root = await mountSidebar({ width: 1440, height: 900 });
+		const sidebar = root.querySelector('#sidebar') as HTMLElement;
+
+		expect(keysOf(sidebar, '[data-sidebar-kind-chip]', 'data-sidebar-kind-chip')).toEqual([
+			'all',
+			'answer',
+			'discuss',
+			'team',
+			'image',
+			'video'
+		]);
+		expect(chip(sidebar, 'all').getAttribute('aria-pressed')).toBe('true');
+		expect(lastListCall()).toEqual(['test-token', 1, { includeFolders: true, kind: null }]);
+		expect(sidebar.textContent).toContain('Chat Folders');
+		expect(sidebar.textContent).toContain('置顶的对话');
+
+		chatsApi.getChatList.mockClear();
+		chatsApi.getChatList.mockResolvedValueOnce([
+			{
+				id: 'a1',
+				title: '精答过的问题',
+				kind: 'answer_dispatch',
+				updated_at: 1,
+				time_range: 'Today'
+			}
+		]);
+		chip(sidebar, 'answer').click();
+		await sleep(40);
+
+		expect(lastListCall()).toEqual(['test-token', 1, { includeFolders: true, kind: 'answer' }]);
+		expect(chip(sidebar, 'answer').getAttribute('aria-pressed')).toBe('true');
+		expect(chip(sidebar, 'all').getAttribute('aria-pressed')).toBe('false');
+		expect(get(chatKind.chatListKind)).toBe('answer');
+		// a flat list, like search results: no folders or pinned sections
+		expect(sidebar.textContent).not.toContain('Chat Folders');
+		expect(sidebar.textContent).not.toContain('置顶的对话');
+		expect(sidebar.textContent).toContain('精答过的问题');
+
+		// a refresh of the list (new chat, rename, socket event) keeps the filter
+		stores.chatListRefreshRevision.update((n: number) => n + 1);
+		await sleep(40);
+		expect(lastListCall()).toEqual(['test-token', 1, { includeFolders: true, kind: 'answer' }]);
+
+		chip(sidebar, 'all').click();
+		await sleep(40);
+		expect(lastListCall()).toEqual(['test-token', 1, { includeFolders: true, kind: null }]);
+		expect(sidebar.textContent).toContain('Chat Folders');
+	});
+
+	it('says how a kind shows up when there is none yet', async () => {
+		const root = await mountSidebar({ width: 1440, height: 900 });
+		const sidebar = root.querySelector('#sidebar') as HTMLElement;
+		chatsApi.getChatList.mockResolvedValueOnce([]);
+		chip(sidebar, 'discuss').click();
+		await sleep(40);
+		expect(sidebar.querySelector('[data-sidebar-kind-empty]')?.textContent?.trim()).toBe(
+			'还没有讨论对话。在输入框的「方式」里选讨论就会出现在这里'
+		);
+	});
+
+	it('steps aside for a search and comes back with the same filter', async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		try {
+			const root = await mountSidebar({ width: 1440, height: 900 });
+			const sidebar = root.querySelector('#sidebar') as HTMLElement;
+			chip(sidebar, 'image').click();
+			await sleep(40);
+			expect(lastListCall()?.[2]).toEqual({ includeFolders: true, kind: 'image' });
+
+			const input = sidebar.querySelector('#chat-search input') as HTMLInputElement;
+			input.value = '海报';
+			input.dispatchEvent(new (window as any).Event('input', { bubbles: true }));
+			await sleep(40);
+			expect(sidebar.querySelector('[data-sidebar-kind-filter]')).toBeFalsy();
+			vi.advanceTimersByTime(1100);
+			await sleep(40);
+			expect(chatsApi.getChatListBySearchText).toHaveBeenCalledWith('test-token', '海报');
+
+			chatsApi.getChatList.mockClear();
+			input.value = '';
+			input.dispatchEvent(new (window as any).Event('input', { bubbles: true }));
+			await sleep(40);
+			expect(chip(sidebar, 'image').getAttribute('aria-pressed')).toBe('true');
+			expect(lastListCall()?.[2]).toEqual({ includeFolders: true, kind: 'image' });
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 });

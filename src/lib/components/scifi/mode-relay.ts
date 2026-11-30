@@ -58,7 +58,10 @@ export const clearModeDraft = (mode: ModeKey) => {
 export const carries = (draft: ModeDraft | null | undefined): boolean =>
 	!!draft && (!!draft.text.trim() || draft.files.length > 0);
 
-/** Work under way in each mode (filled by the sidebar's badges, which already follow it). */
+/**
+ * Work under way in each mode: 协作 from the sidebar's 协作 badge, which already follows it
+ * (ModeDock counts 精答 / 讨论 from the activity poll itself).
+ */
 export const modeLive = writable<Record<ModeKey, number>>({
 	auto: 0,
 	chat: 0,

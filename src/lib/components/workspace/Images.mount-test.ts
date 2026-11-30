@@ -22,7 +22,7 @@ const studio = vi.hoisted(() => ({
 }));
 vi.mock('$lib/apis/image-studio', () => studio);
 vi.mock('$lib/utils/reliable-upload', () => ({ uploadFileReliably: vi.fn() }));
-vi.mock('$app/navigation', () => ({ goto: vi.fn(), replaceState: vi.fn() }));
+vi.mock('$app/navigation', () => ({ goto: vi.fn(), replaceState: vi.fn(), afterNavigate: vi.fn() }));
 const toasts = vi.hoisted(() => ({
 	success: vi.fn(),
 	error: vi.fn(),

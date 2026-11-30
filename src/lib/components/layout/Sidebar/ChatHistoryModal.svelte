@@ -29,12 +29,14 @@
 	let searchDebounceTimeout: ReturnType<typeof setTimeout> | null = null;
 
 	// History means everything: chats inside folders are listed too, with the
-	// folder name next to them.
+	// folder name next to them, whatever kind the sidebar's list is filtered to.
 	const fetchChatPage = async (targetPage: number) => {
 		const query = searchValue.trim();
 		return query
 			? await getChatListBySearchText(localStorage.token, query, targetPage).catch(() => [])
-			: await getChatList(localStorage.token, targetPage, { includeFolders: true }).catch(() => []);
+			: await getChatList(localStorage.token, targetPage, { includeFolders: true, kind: null }).catch(
+					() => []
+				);
 	};
 
 	const folderNameOf = (folderId: string | null | undefined): string | null => {

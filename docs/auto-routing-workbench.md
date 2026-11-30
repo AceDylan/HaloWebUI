@@ -1,6 +1,6 @@
 # 自动分流工作台
 
-`/auto` 是独立入口，侧栏位于「新对话」下方，独占一行；精答、讨论、协作、生图保留原来的模式行。顶部模式切换条和命令面板也可进入。切换入口时携带已上传附件、草稿和背景。
+`/auto` 页面还在，地址可以直接打开，对话里自动分流卡片的「分流记录 ↗」也链到这里；但 2026-11-30 起不再有导航入口：侧栏和命令面板都不列它，其他模式页顶部的切换条也不显示「自动」（只在 /auto 页自己那里显示）。发起自动分流用输入框的「方式 → 自动」（只对 Hermes）。在 /auto 页切到别的模式时仍携带已上传附件、草稿和背景。
 
 ## 什么时候交给谁
 
@@ -59,7 +59,7 @@
 - 前端 `AutoDispatchCard.mount-test.ts`：失败请求在卡片里换模式重试并跟随新回执；「已阻塞」「临时改用」「协作台（只读）」三种显示。
 - 分流规则回放：`/root/work/halo-auto-routing/replay.py`（在一次性容器里用线上 gpt-chat 对比新旧提示词，17 条历史分流 + 连续追问/只读/执行边界用例）。
 - 相关后端回归：`test_answer_desk.py`、`test_discussions_router.py`、`test_hermes_agent_payload.py`。
-- 前端 `AutoHome.mount-test.ts` 和 `AutoWorkbenchLink.mount-test.ts`：独立入口、附件和背景、跳转、网络重试、取消；相关导航与派发组件测试。
+- 前端 `AutoHome.mount-test.ts`：附件和背景、跳转、网络重试、取消；相关派发组件测试。侧栏入口 `AutoWorkbenchLink`（及其 mount-test）已在 2026-11-30 随入口删除。
 - 新增后端测试使用 `python -m pytest -p no:cacheprovider -q open_webui/test/unit/test_auto_routing.py` 执行；前端现有 CI 单元及组件测试自动覆盖新增测试。自动分流、共享标题、模式标识和生图记录已定向验证；保留原有 GitHub Actions 工作流，完整构建仅在 Actions 执行。
 
 ## 发布与回滚

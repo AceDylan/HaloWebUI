@@ -82,9 +82,9 @@
 	import Search from '../icons/Search.svelte';
 	import FolderIcon from '../icons/Folder.svelte';
 	import FolderOpen from '../icons/FolderOpen.svelte';
-	import SidebarModes from './Sidebar/SidebarModes.svelte';
-	import AutoWorkbenchLink from './Sidebar/AutoWorkbenchLink.svelte';
+	import SidebarTeamsLink from './Sidebar/SidebarTeamsLink.svelte';
 	import SidebarLibrary from './Sidebar/SidebarLibrary.svelte';
+	import { CHAT_LIST_KINDS, chatListKind, type ChatListKind } from '$lib/utils/chat-kind';
 
 	type SidebarStyle = 'flat' | 'card';
 	type SidebarFolder = {
@@ -306,9 +306,29 @@
 		return getFolderColor(folderId, folders).dot;
 	};
 
+	// The history's type filter (精答 / 讨论 / 协作 / 生图 / 视频, chips above the list): the server
+	// lists one kind across folders and pinned chats (GET /chats/?kind=), so the folders and pinned
+	// sections step aside as they do for a search. A search or an assistant's chats are lists of
+	// their own: the chips are hidden and the filter waits until they are gone. Memory only.
+	$: kindChips = CHAT_LIST_KINDS.filter(
+		(chip) => chip.key !== 'team' || !!$config?.features?.enable_agent_teams
+	);
+	$: showKindChips = !search && !$selectedAssistantScene;
+	$: listKind = showKindChips ? $chatListKind : null;
+	// a flat list of results: no channels, assistants, folders, running or pinned sections
+	$: flatList = !!search || !!listKind;
+	$: kindEmptyText = CHAT_LIST_KINDS.find((chip) => chip.key === listKind)?.empty ?? '';
+	// (the chats store is typed for its empty start)
+	$: listedCount = (($chats as unknown as unknown[] | null) ?? []).length;
+	$: if ($config && $chatListKind && !kindChips.some((chip) => chip.key === $chatListKind)) {
+		void pickListKind(null);
+	}
+
 	// Pagination variables
 	let chatListLoading = false;
 	let allChatsLoaded = false;
+	// Bumped whenever the list starts over: a page asked for before that is dropped.
+	let listGeneration = 0;
 	let assistantScenes = [];
 	let folders: Record<string, SidebarFolder> = {};
 	let folderOptions: SidebarFolderOption[] = [];
@@ -368,7 +388,7 @@
 		closeIfFloating();
 	};
 
-	// Going to one of the chat's modes (讨论台 / 协作台 / 生图工作台) or to 助手 / 提示词 leaves the open chat.
+	// Going to 协作台 or to the library (图库 / 视频库 / 助手 / 提示词 / 定时) leaves the open chat.
 	const leaveChatForMode = () => {
 		selectedChatId = null;
 		chatId.set('');
@@ -526,6 +546,7 @@
 	};
 
 	const loadChatList = async () => {
+		listGeneration += 1;
 		const metadata = Promise.allSettled([
 			getAllTags(localStorage.token).then((rows) => tags.set(rows)),
 			getPinnedChatList(localStorage.token).then((rows) => pinnedChats.set(rows)),
@@ -541,7 +562,8 @@
 			nextChats = await getChatListBySearchText(localStorage.token, search, $currentChatPage);
 		} else {
 			nextChats = await getChatList(localStorage.token, $currentChatPage, {
-				includeFolders: showAllChats
+				includeFolders: showAllChats,
+				kind: $chatListKind
 			});
 		}
 
@@ -556,6 +578,7 @@
 
 	const loadMoreChats = async () => {
 		chatListLoading = true;
+		const generation = listGeneration;
 
 		currentChatPage.set($currentChatPage + 1);
 
@@ -571,8 +594,15 @@
 			newChatList = await getChatListBySearchText(localStorage.token, search, $currentChatPage);
 		} else {
 			newChatList = await getChatList(localStorage.token, $currentChatPage, {
-				includeFolders: showAllChats
+				includeFolders: showAllChats,
+				kind: $chatListKind
 			});
+		}
+
+		// the list started over meanwhile (another filter): this page belongs to the old one
+		if (generation !== listGeneration) {
+			chatListLoading = false;
+			return;
 		}
 
 		// once the bottom of the list has been reached (no results) there is no need to continue querying
@@ -599,6 +629,11 @@
 			return chat.assistant_id === $selectedAssistantScene.id;
 		}
 
+		// A filtered list is read again from the server: the chat may not be of that kind.
+		if ($chatListKind) {
+			return false;
+		}
+
 		// The ungrouped-only view does not list a chat that sits in a folder.
 		if (!showAllChats && chat.folder_id) {
 			return false;
@@ -621,6 +656,16 @@
 		requestAnimationFrame(() => {
 			sidebarScrollContainerElement?.scrollTo({ top: 0, behavior: 'auto' });
 		});
+	};
+
+	const pickListKind = async (kind: ChatListKind | null) => {
+		if (($chatListKind ?? null) === kind) return;
+		chatListKind.set(kind);
+		listGeneration += 1;
+		allChatsLoaded = false;
+		chats.set(null);
+		sidebarScrollContainerElement?.scrollTo?.({ top: 0, behavior: 'auto' });
+		await initChatList();
 	};
 
 	const searchDebounceHandler = async () => {
@@ -1130,7 +1175,7 @@
 		</div>
 
 		{#if expanded}
-			<!-- 主动作双联行：新对话 + 自动分流并排 -->
+			<!-- 主动作双联行：新对话 + 协作并排（没开协作台时新对话占满整行） -->
 			<div
 				class="shrink-0 flex items-center gap-1.5 text-gray-700 dark:text-gray-200 px-2 {layout.compactExpanded
 					? 'mt-1 mb-1'
@@ -1153,23 +1198,13 @@
 						<span class="halo-kbd" aria-hidden="true">{shortcutModifier}⇧O</span>
 					{/if}
 				</a>
-				<AutoWorkbenchLink
-					inline
+				<SidebarTeamsLink
 					buttonClass={sidebarStyle === 'card' ? 'rounded-2xl' : ''}
 					onNavigate={leaveChatForMode}
 				/>
 			</div>
-			<!-- 对话的几种模式：精答 / 讨论 / 协作 / 生图 / 视频 -->
-			<SidebarModes dense={layout.compactExpanded} onNavigate={leaveChatForMode} />
-		{/if}
-
-		{#if expanded}
-			<!-- 助手 / 提示词 / 定时 -->
-			<SidebarLibrary
-				{actionItemClass}
-				dense={layout.compactExpanded}
-				onNavigate={leaveChatForMode}
-			/>
+			<!-- 资料库：图库 / 视频库 / 助手 / 提示词 / 定时。精答、讨论、协作从输入框的「方式」发起。 -->
+			<SidebarLibrary dense={layout.compactExpanded} onNavigate={leaveChatForMode} />
 		{/if}
 
 		{#if !expanded}
@@ -1214,10 +1249,7 @@
 
 				<div class="halo-rail-divider" aria-hidden="true" />
 
-				<AutoWorkbenchLink compact buttonClass={iconButtonClass} onNavigate={leaveChatForMode} />
-				<SidebarModes compact {iconButtonClass} onNavigate={leaveChatForMode} />
-
-				<div class="halo-rail-divider" aria-hidden="true" />
+				<SidebarTeamsLink compact buttonClass={iconButtonClass} onNavigate={leaveChatForMode} />
 
 				<SidebarLibrary
 					compact
@@ -1276,6 +1308,35 @@
 			</div>
 		{/if}
 
+		{#if expanded && showKindChips}
+			<!-- 按类型筛选历史：全部 · 精答 · 讨论 · 协作 · 生图 · 视频。窄时横向滚动；筛选时列表跨分组、含置顶。 -->
+			<div
+				class="shrink-0 flex items-center gap-1 overflow-x-auto scrollbar-hidden px-2 {layout.compactExpanded
+					? 'pt-0.5 pb-1'
+					: 'pt-1 pb-1.5'} {$temporaryChatEnabled ? 'pointer-events-none opacity-20' : ''}"
+				role="group"
+				aria-label="按类型筛选对话"
+				data-sidebar-kind-filter
+			>
+				{#each [{ key: null, label: '全部' }, ...kindChips] as chip (chip.key ?? 'all')}
+					{@const active = ($chatListKind ?? null) === chip.key}
+					<button
+						type="button"
+						class="halo-kind-chip grow shrink-0 whitespace-nowrap rounded-full px-1.5 text-center text-xs font-medium leading-5 transition {active
+							? 'bg-[var(--sidebar-active-bg)] text-[var(--sidebar-active-fg)] ring-1 ring-inset ring-gray-300/80 dark:ring-white/15'
+							: 'text-gray-500 hover:bg-[var(--sb-row-hover)] hover:text-gray-900 dark:text-gray-400 dark:hover:text-white'}"
+						aria-pressed={active}
+						on:click={() => {
+							void pickListKind(chip.key);
+						}}
+						data-sidebar-kind-chip={chip.key ?? 'all'}
+					>
+						{chip.label}
+					</button>
+				{/each}
+			</div>
+		{/if}
+
 		{#if expanded}
 			<div
 				bind:this={sidebarScrollContainerElement}
@@ -1283,7 +1344,7 @@
 					? 'opacity-20'
 					: ''}"
 			>
-				{#if $config?.features?.enable_channels && ($user?.role === 'admin' || $channels.length > 0) && !search}
+				{#if $config?.features?.enable_channels && ($user?.role === 'admin' || $channels.length > 0) && !flatList}
 					<Folder
 						className="px-2 mt-0.5"
 						name={$i18n.t('Channels')}
@@ -1313,7 +1374,7 @@
 				<!-- Only shown once an assistant exists: an empty placeholder here pushed
 				     the chat list below the first screen. Assistants are created from
 				     助手 (/workspace/models). -->
-				{#if !search && assistantScenes.length > 0}
+				{#if !flatList && assistantScenes.length > 0}
 					<Folder
 						className="px-2 mt-0.5"
 						name={$i18n.t('Assistants')}
@@ -1358,7 +1419,7 @@
 					</Folder>
 				{/if}
 
-				{#if !search}
+				{#if !flatList}
 					<Folder
 						className="px-2 mt-0.5"
 						name={$i18n.t('Chat Folders')}
@@ -1397,18 +1458,18 @@
 					</Folder>
 				{/if}
 
-				{#if !search && !$selectedAssistantScene}
+				{#if !flatList && !$selectedAssistantScene}
 					<ActiveHermesRuns />
 				{/if}
 
 				<Folder
-					collapsible={!search}
+					collapsible={!flatList}
 					className="px-2 mt-0.5"
 					name={$i18n.t('Chats')}
 					dragAndDrop={false}
 				>
 					<svelte:fragment slot="actions">
-						{#if !$selectedAssistantScene}
+						{#if !$selectedAssistantScene && !listKind}
 							<Tooltip
 								content={$i18n.t(
 									showAllChats
@@ -1441,7 +1502,7 @@
 						<div class="absolute z-40 w-full h-full flex justify-center"></div>
 					{/if}
 
-					{#if !search && !$selectedAssistantScene && $pinnedChats.length > 0}
+					{#if !flatList && !$selectedAssistantScene && $pinnedChats.length > 0}
 						<div class="flex flex-col space-y-1 rounded-xl">
 							<Folder
 								className=""
@@ -1558,6 +1619,13 @@
 								{#if search && $chats.length === 0}
 									<div class="px-3 py-2 text-xs text-gray-500 dark:text-gray-400">
 										{$i18n.t('No chats found')}
+									</div>
+								{:else if listKind && listedCount === 0}
+									<div
+										class="px-3 py-2 text-xs leading-5 text-gray-500 dark:text-gray-400"
+										data-sidebar-kind-empty
+									>
+										{kindEmptyText}
 									</div>
 								{/if}
 
@@ -1715,3 +1783,15 @@
 		{/if}
 	</div>
 </div>
+
+<style>
+	/* the history's type chips: a taller target on touch screens (Fold6's inner screen is one) */
+	.halo-kind-chip {
+		padding-block: 0.125rem;
+	}
+	@media (pointer: coarse) {
+		.halo-kind-chip {
+			padding-block: 0.3125rem;
+		}
+	}
+</style>

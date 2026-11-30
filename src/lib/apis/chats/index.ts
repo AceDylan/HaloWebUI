@@ -1,5 +1,7 @@
+import { get } from 'svelte/store';
 import { WEBUI_API_BASE_URL } from '$lib/constants';
 import { getTimeRange } from '$lib/utils';
+import { chatListKind, type ChatListKind } from '$lib/utils/chat-kind';
 import { parseJsonResponse } from '../response';
 import { fetchRidingRestart } from '$lib/apis/restart-retry';
 
@@ -125,7 +127,7 @@ export const includeFolderChatsInList = (): boolean =>
 export const getChatList = async (
 	token: string = '',
 	page: number | null = null,
-	options: { includeFolders?: boolean } = {}
+	options: { includeFolders?: boolean; kind?: ChatListKind | null } = {}
 ) => {
 	let error = null;
 	const searchParams = new URLSearchParams();
@@ -138,6 +140,12 @@ export const getChatList = async (
 	// refresh of the shared chat list (import, delete, rename) matches it.
 	if (options.includeFolders ?? includeFolderChatsInList()) {
 		searchParams.append('include_folders', 'true');
+	}
+	// One kind of work only (精答 / 讨论 / 协作 / 生图 / 视频, across folders and pinned chats).
+	// Follows the sidebar's filter chip the same way; `kind: null` asks for everything.
+	const kind = options.kind === undefined ? get(chatListKind) : options.kind;
+	if (kind) {
+		searchParams.append('kind', kind);
 	}
 
 	const res = await fetch(`${WEBUI_API_BASE_URL}/chats/?${searchParams.toString()}`, {

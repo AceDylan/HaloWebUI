@@ -1,5 +1,6 @@
 // What kind of work a chat in a list is (backend utils/chat_kinds.py), how it is marked, and
 // where it opens: a 讨论台 discussion opens in 讨论台, everything else as a chat.
+import { writable } from 'svelte/store';
 
 export const CHAT_KIND_LABEL: Record<string, string> = {
 	auto: '自动',
@@ -31,3 +32,46 @@ export const CHAT_KIND_TITLE: Record<string, string> = {
 
 export const chatHref = (id: string, kind?: string | null) =>
 	kind === 'discuss' ? `/discuss/${id}` : `/c/${id}`;
+
+/**
+ * The history's type filter (GET /api/v1/chats/?kind=). The server picks the chats by the marks
+ * above (backend chat_kinds.KIND_GROUPS): 精答 = answer / answer_dispatch / auto_answer, 讨论 =
+ * discuss / discuss_dispatch / auto_discuss, 协作 = team / auto_team, 生图 = image, 视频 = video.
+ */
+export type ChatListKind = 'answer' | 'discuss' | 'team' | 'image' | 'video';
+
+/** The filter chips above the history, in order, with what an empty list says. */
+export const CHAT_LIST_KINDS: { key: ChatListKind; label: string; empty: string }[] = [
+	{
+		key: 'answer',
+		label: '精答',
+		empty: '还没有精答对话。在输入框的「方式」里选精答就会出现在这里'
+	},
+	{
+		key: 'discuss',
+		label: '讨论',
+		empty: '还没有讨论对话。在输入框的「方式」里选讨论就会出现在这里'
+	},
+	{
+		key: 'team',
+		label: '协作',
+		empty: '还没有协作对话。在输入框的「方式」里选协作就会出现在这里'
+	},
+	{
+		key: 'image',
+		label: '生图',
+		empty: '还没有生图对话。在对话里让模型画图就会出现在这里'
+	},
+	{
+		key: 'video',
+		label: '视频',
+		empty: '还没有视频对话。在视频工作台做一个视频就会出现在这里'
+	}
+];
+
+/**
+ * The chip picked above the sidebar's history, null for 全部. Memory only: a reload shows
+ * everything again. getChatList follows it unless told otherwise, so every refresh of the shared
+ * list (a new chat, a rename, a delete) keeps the filter.
+ */
+export const chatListKind = writable<ChatListKind | null>(null);

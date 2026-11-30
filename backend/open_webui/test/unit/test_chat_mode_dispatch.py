@@ -1,0 +1,270 @@
+"""方式 (精答 / 讨论 / 协作) with a model other than Hermes.
+
+The composer's 方式 picker works with every model now: a message sent with ``hermes_options.dispatch``
+``answer`` / ``discuss`` / ``team`` to an ordinary model is handed over in main.py's chat completion
+before anything runs for a model turn, as Hermes models hand it over in run_hermes_agent. 自动 and
+the runners stay Hermes'. The last tests run the real ``chat_completion`` body out of main.py (its
+import tree starts the whole app) with the services around it faked.
+"""
+
+import ast
+import asyncio
+import pathlib
+from types import SimpleNamespace
+
+import pytest
+
+from open_webui.utils import agent_team_dispatch, hermes_agent, mode_dispatch
+
+USER = SimpleNamespace(id="u-1", role="admin", email="u@example.com", name="U")
+META = {"session_id": "sock-1", "chat_id": "chat-1", "message_id": "m-1"}
+GPT = {"id": "gpt-chat", "name": "gpt-chat"}
+
+
+def _form(dispatch, text="租房押金多久退？", model="gpt-chat", **extra):
+    return {
+        "model": model,
+        "messages": [{"role": "user", "content": text}],
+        "hermes_options": {"dispatch": dispatch},
+        **extra,
+    }
+
+
+@pytest.fixture
+def handed(monkeypatch):
+    """Fakes for the two hand-overs: records (kind, form_data, metadata, model_id)."""
+    calls = []
+
+    async def fake_mode(request, form_data, user, metadata, model_id, kind):
+        calls.append((kind, form_data, metadata, model_id))
+        return {"status": True, "task_id": f"{kind}-task"}
+
+    async def fake_team(request, form_data, user, metadata, model_id):
+        calls.append(("team", form_data, metadata, model_id))
+        return {"status": True, "task_id": "team-task"}
+
+    monkeypatch.setattr(mode_dispatch, "run_mode_dispatch", fake_mode)
+    monkeypatch.setattr(agent_team_dispatch, "run_team_dispatch", fake_team)
+    return calls
+
+
+@pytest.mark.parametrize("kind", ["answer", "discuss", "team"])
+def test_any_model_hands_answer_discuss_and_team_over(handed, kind):
+    out = asyncio.run(mode_dispatch.run_chat_mode_dispatch(None, _form(kind), USER, dict(META), GPT))
+    assert out == {"status": True, "task_id": f"{kind}-task"}
+    assert [(k, m["chat_id"], model_id) for k, _f, m, model_id in handed] == [(kind, "chat-1", "gpt-chat")]
+
+
+@pytest.mark.parametrize("dispatch", ["auto", "reclaude", "codex", "officlaude", "hermes", "", "nonsense"])
+def test_auto_runners_and_anything_else_stay_an_ordinary_turn(handed, dispatch):
+    # 自动 may answer with Hermes itself, the runners are Hermes': not for other models
+    out = asyncio.run(mode_dispatch.run_chat_mode_dispatch(None, _form(dispatch), USER, dict(META), GPT))
+    assert out is None
+    assert handed == []
+    assert mode_dispatch.chat_mode_for_model(_form(dispatch), GPT) is None
+
+
+def test_no_hermes_options_is_an_ordinary_turn(handed):
+    form = {"model": "gpt-chat", "messages": [{"role": "user", "content": "hi"}]}
+    assert asyncio.run(mode_dispatch.run_chat_mode_dispatch(None, form, USER, dict(META), GPT)) is None
+    assert mode_dispatch.chat_mode_for_model({**form, "hermes_options": "answer"}, GPT) is None
+    assert handed == []
+
+
+def test_a_message_that_starts_with_a_command_is_not_handed_over(handed):
+    for text in ("/model gpt-5", "  /reclaude 修一下登录", [{"type": "text", "text": "/work 做个页面"}]):
+        assert asyncio.run(
+            mode_dispatch.run_chat_mode_dispatch(None, _form("answer", text), USER, dict(META), GPT)
+        ) is None
+    assert handed == []
+    # a path is not a command
+    assert mode_dispatch.chat_mode_for_model(_form("discuss", "/root/app/x.txt 是什么"), GPT) == "discuss"
+
+
+def test_hermes_models_are_left_to_run_hermes_agent(handed):
+    # the chosen model (resolved or as sent, prefixed or not) is Hermes: nothing happens here
+    for model, sent in (
+        ({"id": "hermes-agent"}, "hermes-agent"),
+        ({"id": "relay.hermes-agent", "original_id": "hermes-agent"}, "relay.hermes-agent"),
+        (GPT, "hermes-agent"),
+    ):
+        form = _form("answer", model=sent)
+        assert mode_dispatch.chat_mode_for_model(form, model) is None
+        assert asyncio.run(mode_dispatch.run_chat_mode_dispatch(None, form, USER, dict(META), model)) is None
+    assert handed == []
+
+
+def test_hermes_still_hands_over_in_its_own_path(handed, monkeypatch):
+    # run_hermes_agent's behaviour is unchanged: 精答 / 协作 from a Hermes model go the same way
+    monkeypatch.setattr(
+        hermes_agent, "_resolve_hermes_connection", lambda *_args: ("http://hermes.test/v1", "", "hermes-agent")
+    )
+    for kind in ("answer", "team"):
+        out = asyncio.run(
+            hermes_agent.run_hermes_agent(None, _form(kind, model="hermes-agent"), USER, dict(META),
+                                          {"id": "hermes-agent"}, [])
+        )
+        assert out == {"status": True, "task_id": f"{kind}-task"}
+    assert [k for k, *_rest in handed] == ["answer", "team"]
+
+
+def test_no_chat_message_to_answer_into_is_an_ordinary_turn(handed):
+    for missing in ("session_id", "chat_id", "message_id"):
+        metadata = {**META, missing: None}
+        assert asyncio.run(mode_dispatch.run_chat_mode_dispatch(None, _form("answer"), USER, metadata, GPT)) is None
+    assert handed == []
+
+
+def test_the_run_reads_earlier_replies_without_their_visual_cards(handed):
+    card = "```html\n<div>" + "x" * 4000 + "</div>\n```"
+    form = _form("discuss")
+    form["messages"] = [
+        {"role": "user", "content": "先说说方案"},
+        {"role": "assistant", "content": "方案是这样的，分三步走，先做调研再做设计最后上线，每一步都要验收。" * 3 + "\n\n" + card},
+        {"role": "user", "content": "那讨论一下利弊"},
+    ]
+    asyncio.run(mode_dispatch.run_chat_mode_dispatch(None, form, USER, dict(META), GPT))
+    (_kind, sent, _meta, _model_id), = handed
+    assert "x" * 100 not in sent["messages"][1]["content"]
+    assert sent["messages"][2]["content"] == "那讨论一下利弊"
+
+
+# --- main.py's chat_completion -----------------------------------------------------------------------
+
+
+def _chat_completion(namespace: dict):
+    """The real chat_completion out of main.py, its globals taken from ``namespace``."""
+    path = pathlib.Path(__file__).resolve().parents[2] / "main.py"
+    tree = ast.parse(path.read_text())
+    node = next(n for n in tree.body if isinstance(n, ast.AsyncFunctionDef) and n.name == "chat_completion")
+    node.decorator_list = []
+    module = ast.Module(body=[node], type_ignores=[])
+    exec(compile(module, str(path), "exec"), namespace)
+    return namespace["chat_completion"]
+
+
+def _app(monkeypatch, model):
+    """chat_completion with the services around it faked; records what ran."""
+    ran = []
+
+    async def body():
+        return b"{}"
+
+    async def get_all_models(_request, user=None):
+        ran.append("models")
+
+    async def process_chat_payload(request, form_data, user, metadata, model, tasks=None):
+        ran.append("process_chat_payload")
+        return form_data, metadata, []
+
+    async def chat_completion_handler(request, form_data, user):
+        ran.append(("model_turn", form_data.get("model")))
+        return {"choices": []}
+
+    async def process_chat_response(request, response, form_data, user, metadata, model, events, tasks):
+        ran.append("process_chat_response")
+        return {"response": response}
+
+    async def discussion_completion(*_args, **_kwargs):
+        ran.append("discussion")
+        return {"discussion": True}
+
+    def unexpected(*_args, **_kwargs):
+        raise AssertionError("not expected on this path")
+
+    namespace = {
+        "Request": object,
+        "Depends": lambda dependency: None,
+        "get_verified_user": None,
+        "get_all_models": get_all_models,
+        "resolve_model_from_lookup": lambda _models, _aliases, _model_id: model,
+        "Models": SimpleNamespace(get_model_by_id=lambda _id: None),
+        "_apply_connection_owner_for_model": lambda *_args: None,
+        "BYPASS_MODEL_ACCESS_CONTROL": True,
+        "check_model_access": unexpected,
+        "get_user_native_tools_config_override": lambda _user: {},
+        "get_user_native_tools_config": lambda _request, _user: {},
+        "normalize_tool_calling_mode": lambda value: value,
+        "TOOL_CALLING_MODE_KEY": "tool_calling_mode",
+        "TOOL_CALLING_MODE_NATIVE": "native",
+        "TOOL_CALLING_MODE_OFF": "off",
+        "run_chat_mode_dispatch": mode_dispatch.run_chat_mode_dispatch,
+        "apply_html_visual_prompt_overlay": lambda form_data, _metadata: form_data,
+        "process_chat_payload": process_chat_payload,
+        "process_chat_response": process_chat_response,
+        "is_multi_model_discussion_enabled": lambda discussion: bool(discussion),
+        "generate_multi_model_discussion_completion": discussion_completion,
+        "get_event_emitter": lambda _metadata: None,
+        "is_hermes_agent_model": hermes_agent.is_hermes_agent_model,
+        "run_hermes_agent": unexpected,
+        "chat_completion_handler": chat_completion_handler,
+        "Chats": SimpleNamespace(upsert_message_to_chat_by_id_and_message_id=unexpected),
+    }
+    request = SimpleNamespace(body=body, state=SimpleNamespace(MODELS={}, MODELS_AMBIGUOUS=set()))
+    return _chat_completion(namespace), request, ran
+
+
+def _request_form(dispatch, **extra):
+    return {
+        **_form(dispatch, **extra),
+        "chat_id": "chat-1",
+        "id": "m-1",
+        "session_id": "sock-1",
+        "files": [],
+        "features": {"web_search": True, "image_generation": True},
+    }
+
+
+@pytest.mark.parametrize("kind", ["answer", "discuss", "team"])
+def test_chat_completion_hands_over_before_any_model_turn(handed, monkeypatch, kind):
+    chat_completion, request, ran = _app(monkeypatch, GPT)
+    out = asyncio.run(chat_completion(request, _request_form(kind), USER))
+    assert out == {"status": True, "task_id": f"{kind}-task"}
+    # no web search / knowledge / image step (process_chat_payload), no model turn
+    assert ran == ["models"]
+    (_kind, form, metadata, model_id), = handed
+    assert (metadata["chat_id"], metadata["message_id"], metadata["session_id"]) == ("chat-1", "m-1", "sock-1")
+    assert model_id == "gpt-chat"
+
+
+def test_chat_completion_with_a_discussion_too_follows_the_mode(handed, monkeypatch):
+    chat_completion, request, ran = _app(monkeypatch, GPT)
+    form = _request_form("discuss", discussion={"enabled": True, "models": ["gpt-chat", "claude-chat"]})
+    out = asyncio.run(chat_completion(request, form, USER))
+    assert out == {"status": True, "task_id": "discuss-task"}
+    assert "discussion" not in ran and ran == ["models"]
+
+
+@pytest.mark.parametrize("dispatch", ["auto", "codex", ""])
+def test_chat_completion_answers_auto_and_runners_as_an_ordinary_turn(handed, monkeypatch, dispatch):
+    chat_completion, request, ran = _app(monkeypatch, GPT)
+    out = asyncio.run(chat_completion(request, _request_form(dispatch), USER))
+    assert out == {"response": {"choices": []}}
+    assert ran == ["models", "process_chat_payload", ("model_turn", "gpt-chat"), "process_chat_response"]
+    assert handed == []
+
+
+def test_chat_completion_answers_a_command_as_typed(handed, monkeypatch):
+    chat_completion, request, ran = _app(monkeypatch, GPT)
+    out = asyncio.run(chat_completion(request, _request_form("answer", text="/model 换一个"), USER))
+    assert out == {"response": {"choices": []}}
+    assert ("model_turn", "gpt-chat") in ran
+    assert handed == []
+
+
+def test_chat_completion_leaves_hermes_to_its_own_path(handed, monkeypatch):
+    hermes = {"id": "hermes-agent"}
+    chat_completion, request, ran = _app(monkeypatch, hermes)
+    calls = []
+
+    async def run_hermes_agent(request, form_data, user, metadata, model, events, tasks):
+        calls.append(form_data["hermes_options"])
+        return {"status": True, "task_id": "hermes-task"}
+
+    chat_completion.__globals__["run_hermes_agent"] = run_hermes_agent
+    out = asyncio.run(chat_completion(request, _request_form("answer", model="hermes-agent"), USER))
+    assert out == {"status": True, "task_id": "hermes-task"}
+    # as before: the payload is processed, then run_hermes_agent decides (it hands 精答 over itself)
+    assert ran == ["models", "process_chat_payload"]
+    assert calls == [{"dispatch": "answer"}]
+    assert handed == []

@@ -546,6 +546,7 @@ from open_webui.utils.hermes_agent import (
 from open_webui.utils.html_visual_prompt import (
     apply_html_visual_prompt_overlay,
 )
+from open_webui.utils.mode_dispatch import run_chat_mode_dispatch
 from open_webui.utils.middleware import (
     build_native_file_input_retry_notification,
     clear_native_file_input_remote_cache,
@@ -1800,6 +1801,17 @@ async def chat_completion(
 
         request.state.metadata = metadata
         form_data["metadata"] = metadata
+
+        # 方式 精答 / 讨论 / 协作 picked in the composer for a model other than Hermes: the message
+        # is handed over before anything runs for a model turn (web search, knowledge, image
+        # generation, a multi-model discussion), and the reply is the run's card. Hermes models
+        # hand over in run_hermes_agent, which also knows 自动 and the runners.
+        mode_response = await run_chat_mode_dispatch(
+            request, form_data, user, metadata, model
+        )
+        if mode_response is not None:
+            return mode_response
+
         # The HTML card is made on request after the answer (「生成 HTML 卡片」,
         # utils/message_card.py); only the prompt overlay is applied up front.
         form_data = apply_html_visual_prompt_overlay(form_data, metadata)

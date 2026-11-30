@@ -221,6 +221,54 @@ async def run_mode_dispatch(request, form_data: dict, user, metadata: dict, mode
     return {"status": True, "task_id": task_id}
 
 
+# --- 方式 with any model --------------------------------------------------------------------------
+
+# The composer's 方式 (ModePicker) that work with every model: they ask the message another way and
+# never run the model picked. 自动 may answer with Hermes itself, so it stays with Hermes models
+# (run_hermes_agent), as the runners do.
+ANY_MODEL_DISPATCHES = ("answer", "discuss", "team")
+
+
+def chat_mode_for_model(form_data: Any, model: Any) -> Optional[str]:
+    """``"answer"`` / ``"discuss"`` / ``"team"`` when a message to a model other than Hermes was
+    sent with that 方式 (``hermes_options.dispatch``; a message that starts with a command of its own
+    is not handed over — the same rule as with Hermes). None for a Hermes model, which hands over in
+    run_hermes_agent, and for anything else (no 方式, 自动, a runner): an ordinary turn."""
+    from open_webui.utils.hermes_agent import _mode_dispatch, is_hermes_agent_model
+
+    if not isinstance(form_data, dict):
+        return None
+    if is_hermes_agent_model(model) or is_hermes_agent_model(form_data.get("model")):
+        return None
+    mode = _mode_dispatch(form_data)
+    return mode if mode in ANY_MODEL_DISPATCHES else None
+
+
+async def run_chat_mode_dispatch(request, form_data: dict, user, metadata: dict, model: Any) -> Optional[dict]:
+    """The chat completion of a model other than Hermes, before anything runs for a model turn (web
+    search, knowledge, image generation, a multi-model discussion — the 方式 wins over that too): a
+    message sent with 精答 / 讨论 / 协作 is handed over as from Hermes, the reply finishes at once
+    and carries ``mode_dispatch`` / ``team_dispatch`` for its live card. Returns what the request
+    returns (``{"status", "task_id"}``), or None for an ordinary turn — also when the request has no
+    chat message to answer into (no socket, chat or message id), as run_hermes_agent does."""
+    mode = chat_mode_for_model(form_data, model)
+    if mode is None:
+        return None
+    if not (metadata.get("session_id") and metadata.get("chat_id") and metadata.get("message_id")):
+        return None
+    from open_webui.utils.html_visual_prompt import compact_html_cards_in_history
+
+    # what the run reads of the conversation: earlier replies without their visual cards, as a
+    # model turn reads it (process_chat_payload)
+    form_data["messages"] = compact_html_cards_in_history(form_data.get("messages"))
+    model_id = form_data.get("model")
+    if mode == "team":
+        from open_webui.utils.agent_team_dispatch import run_team_dispatch
+
+        return await run_team_dispatch(request, form_data, user, metadata, model_id)
+    return await run_mode_dispatch(request, form_data, user, metadata, model_id, mode)
+
+
 # --- the result, back into the chat -----------------------------------------------------------------
 
 def _quote(text: Any, limit: int = 60) -> str:

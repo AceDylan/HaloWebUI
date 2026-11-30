@@ -53,7 +53,7 @@
 		const text = NEWS[state];
 		if (!text) return;
 		if (location.pathname.startsWith(`/teams/${team.id}`)) return;
-		const title = `协作台 · ${team.title}`;
+		const title = `协作 · ${team.title}`;
 		const href =
 			state === 'running:completed' ? `/teams/${team.id}/conclusion` : `/teams/${team.id}`;
 		if ($isLastActiveTab && ($settings?.notificationEnabled ?? false)) {
@@ -121,7 +121,7 @@
 			class="absolute right-1 top-1 size-2 rounded-full ring-2 ring-white dark:ring-gray-900 {active
 				? 'teams-badge-live bg-sky-500'
 				: 'bg-violet-500'}"
-			aria-label={active ? `${active} 个协作任务进行中` : `${review} 个计划等你批准`}
+			aria-label={active ? `${active} 个协作进行中` : `${review} 个计划等你批准`}
 			data-teams-badge
 		/>
 	{/if}
@@ -137,7 +137,7 @@
 		{#if active}
 			<span
 				class="inline-flex items-center gap-1 rounded-full bg-sky-500/10 px-1.5 py-px text-[11px] font-semibold tabular-nums text-sky-700 dark:text-sky-300"
-				title="{active} 个协作任务进行中"
+				title="{active} 个协作进行中"
 				><span
 					class="teams-badge-live size-1.5 rounded-full bg-sky-500"
 					aria-hidden="true"

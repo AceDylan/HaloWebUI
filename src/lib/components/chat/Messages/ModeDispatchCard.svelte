@@ -73,6 +73,8 @@
 	let destroyed = false;
 	let clock = Date.now();
 
+	// the kind's name in the header and status (精答 / 讨论), and the page it opens (精答 / 讨论台)
+	$: kindLabel = kind === 'answer' ? '精答' : '讨论';
 	$: label = kind === 'answer' ? '精答' : '讨论台';
 	$: href = `/${kind}/${chatId}`;
 	$: status = (kind === 'answer' ? run?.status : ask?.status) ?? '';
@@ -100,7 +102,7 @@
 		? '配图中'
 		: (kind === 'answer'
 			? ANSWER_STATUS[status as keyof typeof ANSWER_STATUS]
-			: DISCUSS_STATUS[status as keyof typeof DISCUSS_STATUS]) ?? label;
+			: DISCUSS_STATUS[status as keyof typeof DISCUSS_STATUS]) ?? kindLabel;
 	$: question = (kind === 'answer' ? run?.question : ask?.question) ?? '';
 	$: startedAt = (kind === 'answer' ? run?.startedAt : ask?.startedAt) ?? 0;
 	$: endedAt = (kind === 'answer' ? run?.endedAt : ask?.endedAt) ?? 0;
@@ -186,7 +188,7 @@
 	$: facts = (
 		kind === 'answer'
 			? [
-					label,
+					kindLabel,
 					assistant
 						? `${assistant.emoji ?? ''}${assistant.name}`
 						: run
@@ -195,7 +197,7 @@
 					sources ? `${sources} 个来源` : ''
 				]
 			: [
-					label,
+					kindLabel,
 					ask ? modeSpec(ask.mode).label : '',
 					seats.length ? `${seats.length} 个模型` : '',
 					ask?.rounds ? `${ask.rounds} 轮` : '',
@@ -488,7 +490,7 @@
 					<div class="flex min-w-0 items-center gap-2">
 						<span
 							class="truncate text-sm font-semibold text-gray-900 dark:text-gray-100"
-							title={question}>{question || label}</span
+							title={question}>{question || kindLabel}</span
 						>
 						{#if status}<span class="shrink-0"
 								><StatusChip status={done && !drawing && !resultId ? 'waiting_deps' : chip} label={done && !drawing ? (resultId ? '已完成 · 已送达' : '已完成 · 待送达') : chipLabel} size="sm" /></span

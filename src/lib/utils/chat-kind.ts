@@ -17,17 +17,17 @@ export const CHAT_KIND_LABEL: Record<string, string> = {
 };
 
 export const CHAT_KIND_TITLE: Record<string, string> = {
-	auto: '自动选择处理方式',
-	auto_answer: '自动分流至精答',
-	auto_discuss: '自动分流至多模型讨论',
-	auto_team: '自动分流至协作台',
+	auto: '自动：按问题选择处理方式',
+	auto_answer: '自动 · 精答：按问题自动选了精答',
+	auto_discuss: '自动 · 讨论：按问题自动选了讨论',
+	auto_team: '自动 · 协作：按问题自动选了协作',
 	answer: '精答：由挑选出的助手回答，可以接着追问',
-	discuss: '讨论台里的多模型讨论',
-	team: '协作台任务的对话：目标、团队进度和发回的结果',
-	image: '这个对话里生成过图片',
-	video: '视频工作台发起的对话，或交付过视频的对话',
-	answer_dispatch: '交给精答的对话：精答的进度和发回的回答',
-	discuss_dispatch: '交给讨论台的对话：讨论的进度和发回的结论'
+	discuss: '讨论：几个模型讨论，主持人给结论',
+	team: '协作：目标、团队进度和发回的结果',
+	image: '生图：这个对话里生成过图片',
+	video: '视频：视频工作台发起的对话，或交付过视频的对话',
+	answer_dispatch: '精答：交给精答的对话，进度和回答会发回这里',
+	discuss_dispatch: '讨论：交给讨论的对话，进度和结论会发回这里'
 };
 
 export const chatHref = (id: string, kind?: string | null) =>

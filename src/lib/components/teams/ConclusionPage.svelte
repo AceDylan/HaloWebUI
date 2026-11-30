@@ -119,7 +119,7 @@
 				{#if team}
 					<div class="mb-6 sm:mb-8 {tocVisible ? 'lg:ml-[15rem]' : ''}">
 						<div class="text-xs text-gray-500">
-							协作任务 · {PHASE_LABEL[phase] ?? phase}{total
+							协作 · {PHASE_LABEL[phase] ?? phase}{total
 								? ` · ${done}/${total} 个任务完成`
 								: ''}
 						</div>

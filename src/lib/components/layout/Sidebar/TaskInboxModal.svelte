@@ -36,11 +36,11 @@
 	const KIND_LABEL: Record<string, string> = {
 		hermes: 'Hermes',
 		runner: '后台执行',
-		team: '协作台',
+		team: '协作',
 		answer: '精答',
-		discuss: '讨论台',
+		discuss: '讨论',
 		video: '视频',
-		auto: '自动分流',
+		auto: '自动',
 		chat: '对话',
 		image: '生图',
 		session: '会话'

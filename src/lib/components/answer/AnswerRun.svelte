@@ -547,10 +547,10 @@
 						>
 					</a>
 					<button type="button" class="dc-chip" on:click={() => toMode('discuss')} title="让几个模型就这个问题再讨论，这次回答作背景" data-answer-to-discuss
-						>多模型讨论</button
+						>交给讨论</button
 					>
 					{#if teamsEnabled}
-						<button type="button" class="dc-chip" on:click={() => toMode('teams')} title="交给协作台按这个回答去做" data-answer-to-teams>交给协作台</button>
+						<button type="button" class="dc-chip" on:click={() => toMode('teams')} title="一支 AI 团队按这个回答去做" data-answer-to-teams>交给协作</button>
 					{/if}
 					{#if studioAllowed}
 						<button type="button" class="dc-chip" on:click={() => toMode('studio')} title="生图工作台：为这个回答画一张说明图" data-answer-to-studio

@@ -548,7 +548,7 @@ describe('接着上次: a follow-up goes back to the run whose report ends the c
 		expect(findHermesContinuation(stored)).toBeNull();
 		const notice = parseHermesRunNotice(stored.messages.notice)!;
 		expect(describeTeamNotice(notice, stored.messages.notice.content)).toEqual({
-			headline: '🤝 协作任务「看板调研」已完成 · 负责人的结论',
+			headline: '🤝 协作「看板调研」已完成 · 负责人的结论',
 			teamId: 'abc-123'
 		});
 		const runner = parseHermesRunNotice(chat().messages.notice)!;

@@ -554,7 +554,7 @@ export const describeTeamNotice = (
 	const match = text.match(/「(.+?)」(已完成|已停止)/);
 	const teamId = notice.runId.match(/^team:([^:]+):/)?.[1] ?? '';
 	return {
-		headline: match ? `🤝 协作任务「${match[1]}」${match[2]} · 负责人的结论` : '🤝 协作任务的结论',
+		headline: match ? `🤝 协作「${match[1]}」${match[2]} · 负责人的结论` : '🤝 协作的结论',
 		teamId
 	};
 };

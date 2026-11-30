@@ -481,7 +481,7 @@
 							<option value="auto">自动选择</option><option value="hermes">Hermes</option><option
 								value="answer">精答</option
 							><option value="discuss">讨论</option
-							>{#if teamsEnabled}<option value="team">协作台</option>{/if}
+							>{#if teamsEnabled}<option value="team">协作</option>{/if}
 						</select></label
 					>
 					{#if webEnabled}<button
@@ -606,7 +606,7 @@
 				>
 					<div class="flex flex-wrap items-center justify-between gap-2">
 						<strong class="text-sm font-semibold text-gray-900 dark:text-gray-100"
-							>{active.mode ? `自动分流 → ${routeTarget(active)}` : '正在选择处理方式'}</strong
+							>{active.mode ? `自动 → ${routeTarget(active)}` : '正在选择处理方式'}</strong
 						><span class="flex items-center gap-2"
 							>{#if active.degraded}<span
 									class="rounded-full bg-amber-500/10 px-2 py-0.5 text-xs text-amber-700 dark:text-amber-400"

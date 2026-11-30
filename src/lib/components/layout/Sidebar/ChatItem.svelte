@@ -372,7 +372,7 @@
 				{:else if teamState === 'review' || teamState === 'attention'}
 					<div
 						class="flex-shrink-0 self-center ml-1"
-						title={teamState === 'review' ? '协作任务的计划等你批准' : '协作任务有事需要你处理'}
+						title={teamState === 'review' ? '协作：计划等你批准' : '协作：有事需要你处理'}
 						data-halo-chat-state="team-{teamState}"
 					>
 						<span class="relative inline-flex rounded-full h-2 w-2 bg-violet-500"></span>
@@ -380,7 +380,7 @@
 				{:else if teamState === 'running'}
 					<div
 						class="flex-shrink-0 self-center ml-1"
-						title="协作任务进行中"
+						title="协作：进行中"
 						data-halo-chat-state="team-running"
 					>
 						<span class="relative flex h-2 w-2">

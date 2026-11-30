@@ -90,7 +90,7 @@ describe('AssistantVersionsModal', () => {
 		const rows = Array.from(doc.querySelectorAll('[data-version]')) as any[];
 		expect(rows.map((el) => el.getAttribute('data-version'))).toEqual(['2', '1']);
 		// v2 was made by the discussion run that changed v1; v1 by 精答 when it was created
-		expect(rows[0].textContent).toContain('讨论台');
+		expect(rows[0].textContent).toContain('讨论');
 		expect(rows[0].textContent).toContain('加了规则');
 		expect(rows[1].textContent).toContain('创建');
 		expect(doc.querySelector('a[href="/discuss/c9"]')).toBeTruthy();

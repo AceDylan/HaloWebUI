@@ -225,7 +225,7 @@
 						<button type="button" class="dc-chip" on:click={next.answer} data-discuss-to-answer title="最合适的助手带着结论把这个问题答细">交给精答深挖</button>
 					{/if}
 					{#if next.team}
-						<button type="button" class="dc-chip" on:click={next.team} data-discuss-to-team title="一支 AI 团队按结论去做">交给协作台</button>
+						<button type="button" class="dc-chip" on:click={next.team} data-discuss-to-team title="一支 AI 团队按结论去做">交给协作</button>
 					{/if}
 					{#if next.studio}
 						<button type="button" class="dc-chip" on:click={next.studio} data-discuss-to-studio title="生图工作台：把结论画成一张图">画成图</button>

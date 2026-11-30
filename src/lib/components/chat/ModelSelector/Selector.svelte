@@ -1382,7 +1382,7 @@
 							><path d="M14 9a2 2 0 0 1-2 2H6l-4 4V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2z" /><path d="M18 9h2a2 2 0 0 1 2 2v11l-4-4h-6a2 2 0 0 1-2-2v-1" /></svg
 						>
 						<span class="min-w-0 flex-1">
-							多模型讨论
+							讨论
 							<span class="block text-xs font-normal text-gray-500 dark:text-gray-400">
 								{picked.length === 1 ? '已勾 1 个，再勾一个就去讨论台' : '勾选两个以上模型，到讨论台一起讨论'}
 							</span>

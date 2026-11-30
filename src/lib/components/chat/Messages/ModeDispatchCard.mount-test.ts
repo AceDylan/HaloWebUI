@@ -275,7 +275,7 @@ describe('ModeDispatchCard', () => {
 		});
 		await mount({ kind: 'discuss', chatId: 'room-1', history: { messages: {} } });
 		await until(() => state() === 'running', 'the discussion');
-		expect(text('[data-mode-dispatch-facts]')).toBe('讨论台 · 圆桌讨论 · 2 个模型 · 2 轮');
+		expect(text('[data-mode-dispatch-facts]')).toBe('讨论 · 圆桌讨论 · 2 个模型 · 2 轮');
 		expect(text('[data-answer-attribution]')).toContain('主持 · c');
 		expect(text('[data-answer-attribution]')).not.toContain('结论 · c');
 		expect(text('[data-answer-attribution]')).toContain('未使用本机取证');

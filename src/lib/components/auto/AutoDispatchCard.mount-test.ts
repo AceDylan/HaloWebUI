@@ -90,7 +90,7 @@ describe('AutoDispatchCard', () => {
 			})
 		);
 		app = new Card({ target, props: { id: 'r2', history: { messages: {} } } });
-		await until(() => (target.textContent ?? '').includes('协作台（只读）'));
+		await until(() => (target.textContent ?? '').includes('协作（只读）'));
 		expect(target.querySelector('[data-auto-degraded]')).toBeFalsy();
 		app.$destroy();
 		target.innerHTML = '';
@@ -143,7 +143,7 @@ describe('AutoDispatchCard', () => {
 		);
 		app = new Card({ target, props: { id: 'r4', history: { messages: {} } } });
 		await until(() => !!target.querySelector('[data-auto-strip]'));
-		expect(target.querySelector('[data-auto-strip]')?.textContent).toContain('自动分流 → 精答');
+		expect(target.querySelector('[data-auto-strip]')?.textContent).toContain('自动 → 精答');
 		expect(target.querySelector('[data-mode-dispatch-card="answer"]')).toBeTruthy();
 	});
 
@@ -167,7 +167,7 @@ describe('AutoDispatchCard', () => {
 		app = new Card({ target, props: { id: 'r5', history: { messages: {} } } });
 		await until(() => !!target.querySelector('[data-auto-strip]'));
 		const strip = target.querySelector('[data-auto-strip]')?.textContent ?? '';
-		expect(strip).toContain('自动分流 → Hermes');
+		expect(strip).toContain('自动 → Hermes');
 		expect(strip).toContain('已交给Hermes');
 		expect(target.querySelector('.wb-route-connector')).toBeFalsy();
 		expect(target.querySelector('[data-mode-dispatch-card]')).toBeFalsy();

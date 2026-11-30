@@ -33,8 +33,8 @@
 	$: knownTitles = new Map(
 		[...($pinnedChats ?? []), ...($chats ?? [])].map((chat: any) => [chat.id, chat.title])
 	);
-	// Every other mode at work (a chat replying, 精答, 讨论台, 协作台, 自动分流, 生图), each row
-	// marked with its mode; amber when it waits for you (a plan to approve, a member's question).
+	// Every other mode at work (a chat replying, 精答, 讨论, 协作, 自动, 生图, 视频), each row marked
+	// with its mode; amber when it waits for you (a plan to approve, a member's question).
 	$: work = $hermesActivityRows.work;
 	const WORK_LABEL: Record<string, string> = {
 		chat: '对话',
@@ -43,7 +43,7 @@
 		answer: '精答',
 		discuss: '讨论',
 		team: '协作',
-		auto: '自动分流'
+		auto: '自动'
 	};
 	$: workCurrent = (row: { chat_id: string | null; id: string }) =>
 		!!$chatId && (row.chat_id === $chatId || row.id === $chatId);

@@ -170,7 +170,7 @@
 	$: teamUpcoming = teamSchedules
 		.filter((item) => item.enabled && item.next_run_at)
 		.map((item) => ({
-			name: `协作台 · ${item.team.title}`,
+			name: `协作 · ${item.team.title}`,
 			next_run_at: iso(item.next_run_at),
 			last_run_at: iso(item.last_run_at),
 			schedule: null
@@ -833,7 +833,7 @@
 
 	{#if teamSchedules.length}
 		<section class="space-y-3" data-team-schedules>
-			<div class="sch-eyebrow">协作台定时</div>
+			<div class="sch-eyebrow">协作定时</div>
 			<div class="grid gap-3 lg:grid-cols-2">
 				{#each teamSchedules as item (item.team_id)}
 					{@const state = item.enabled ? 'scheduled' : 'paused'}

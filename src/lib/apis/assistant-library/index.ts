@@ -152,7 +152,7 @@ export const refreshPin = (token: string, chatId: string, id: string) =>
 export const sourceLabel = (source: string | null | undefined): string => {
 	const value = String(source ?? 'manual');
 	if (value.startsWith('builtin:')) return '内置派生';
-	return { manual: '手动', answer: '精答', team: '协作台', discuss: '讨论台' }[value] ?? '手动';
+	return { manual: '手动', answer: '精答', team: '协作', discuss: '讨论' }[value] ?? '手动';
 };
 
 /** Label of what a workbench did with a unit's assistant. */

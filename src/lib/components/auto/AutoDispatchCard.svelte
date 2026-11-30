@@ -111,7 +111,7 @@
 				<div class="min-w-0 flex-1">
 					<div class="flex flex-wrap items-center gap-1.5 text-xs">
 						<strong class="font-semibold text-gray-900 dark:text-gray-100"
-							>自动分流{row?.mode ? ` → ${routeTarget(row)}` : ''}</strong
+							>自动{row?.mode ? ` → ${routeTarget(row)}` : ''}</strong
 						>
 						<span
 							class="rounded-full bg-cyan-500/10 px-2 py-0.5 text-[11px] font-medium text-cyan-700 dark:text-cyan-300"
@@ -194,7 +194,7 @@
 				<div class="min-w-0 flex-1">
 					<div class="flex flex-wrap items-center gap-2">
 						<strong class="text-sm font-semibold text-gray-900 dark:text-gray-100"
-							>自动分流{row?.mode ? ` → ${routeTarget(row)}` : ''}</strong
+							>自动{row?.mode ? ` → ${routeTarget(row)}` : ''}</strong
 						><span
 							class="rounded-full px-2 py-0.5 text-xs font-medium {failed
 								? 'bg-red-500/10 text-red-600 dark:text-red-400'

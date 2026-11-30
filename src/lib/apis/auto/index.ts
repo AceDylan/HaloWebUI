@@ -88,7 +88,7 @@ export const MODE_LABEL: Record<AutoMode, string> = {
 	hermes: 'Hermes',
 	answer: '精答',
 	discuss: '讨论',
-	team: '协作台'
+	team: '协作'
 };
 /**
  * When each one is the right choice (backend utils/auto_routing.py GUIDE says the same to the

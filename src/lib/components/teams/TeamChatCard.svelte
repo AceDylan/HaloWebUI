@@ -143,7 +143,7 @@
 						? 'stopped'
 						: 'running';
 	$: chipLabel =
-		key === 'done' ? '已完成' : (stage?.label ?? PHASE_LABEL[team?.status ?? ''] ?? '协作台');
+		key === 'done' ? '已完成' : (stage?.label ?? PHASE_LABEL[team?.status ?? ''] ?? '协作');
 	// the decisions are made in the card; the 协作台 link is for the details
 	$: action = key === 'approval' ? '细看计划' : '在协作台看';
 	$: roster = team?.roster ?? [];
@@ -338,7 +338,7 @@
 								{/each}
 							</span>
 						{/if}
-						<span class="truncate">协作台 · {facts.join(' · ')}</span>
+						<span class="truncate">协作 · {facts.join(' · ')}</span>
 					</div>
 				</div>
 				<a href="/teams/{teamId}" class="tm-btn-ghost shrink-0 !text-xs" data-team-chat-open

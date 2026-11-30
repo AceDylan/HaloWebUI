@@ -12,6 +12,7 @@ import type {
 	ModeIllustration,
 	TurnStatus
 } from '$lib/apis/discussions';
+import { settleSteps, workedSeconds, type RunStep, type Span } from '$lib/components/starcore/run-model';
 
 /** 讨论台: the formats, the seat colours and the reducer for the live events. */
 
@@ -282,6 +283,203 @@ export const turnStatusText = (
 	if (turn.status === 'stopped') return '已停止';
 	return '';
 };
+
+// -------------------------------------------------------------------------------------------
+// The steps of one question (the starcore rail, on its page and on its card in a chat)
+
+const partFinished = (s: string | undefined) => s === 'done' || s === 'empty' || s === 'error' || s === 'skipped';
+
+/** Rounds whose every seat has spoken (or could not): the 讨论 step's real count. */
+export const roundsSpoken = (ask: DiscussAsk): number =>
+	roundsOf(ask).filter(({ turns }) => turns.length > 0 && turns.every((t) => t.status === 'done' || t.status === 'error')).length;
+
+/**
+ * 主持人安排 → 匹配助手 → 本机取证 → 查资料 → 讨论 (its rounds counted) → 写结论 → 配图, each only when
+ * the question has it. A question that ended without a conclusion is marked where it ended.
+ */
+export const runStepsOf = (ask: DiscussAsk, nowSeconds: number = Date.now() / 1000): RunStep[] => {
+	const steps: RunStep[] = [];
+	const live = isLive(ask.status);
+	// the table has had its say once the moderator took up the conclusion (written, writing, or
+	// it broke off): 「用已有发言写结论」 ends the talk early, with the rounds it had
+	const concluded = ask.conclusion?.status;
+	const talked =
+		ask.status === 'concluding' ||
+		ask.status === 'done' ||
+		concluded === 'done' ||
+		concluded === 'streaming' ||
+		concluded === 'error' ||
+		concluded === 'stopped';
+	const planning = ask.planning?.status;
+	if (ask.planning) {
+		steps.push({
+			key: 'plan',
+			label: '安排',
+			state:
+				planning === 'running' || (planning === 'waiting' && live && !ask.seats.length)
+					? 'active'
+					: planning === 'stopped'
+						? 'stopped'
+						: planning === 'waiting' && !talked
+							? 'pending'
+							: 'done',
+			...(planning === 'error' ? { note: '用了默认安排' } : {})
+		});
+	}
+	const matching = ask.matching?.status;
+	if (ask.matching) {
+		steps.push({
+			key: 'match',
+			label: '匹配助手',
+			state: matching === 'running' ? 'active' : matching === 'stopped' ? 'stopped' : matching === 'waiting' && !talked ? 'pending' : 'done',
+			...(matching === 'error' ? { note: '没匹配上，用通用角色' } : {})
+		});
+	}
+	const inspect = ask.localInspect?.status;
+	if (ask.localInspect) {
+		steps.push({
+			key: 'inspect',
+			label: '本机取证',
+			state:
+				inspect === 'running'
+					? 'active'
+					: inspect === 'skipped'
+						? 'skipped'
+						: inspect === 'stopped' && !talked
+							? 'stopped'
+							: partFinished(inspect) || talked
+								? 'done'
+								: 'pending',
+			...(inspect === 'done'
+				? { note: `${ask.localInspect.sources?.length || 0} 项` }
+				: inspect === 'empty'
+					? { note: '无补充' }
+					: inspect === 'error'
+						? { note: '未取成' }
+						: {})
+		});
+	}
+	const research = ask.research?.status;
+	const sources = ask.research?.sources?.length ?? 0;
+	if (ask.research) {
+		steps.push({
+			key: 'research',
+			label: '查资料',
+			state:
+				research === 'running'
+					? 'active'
+					: research === 'skipped'
+						? 'skipped'
+						: research === 'stopped' && !talked
+							? 'stopped'
+							: partFinished(research) || talked
+								? 'done'
+								: 'pending',
+			...(sources
+				? { note: `${sources} 个来源` }
+				: research === 'empty'
+					? { note: '没查到' }
+					: research === 'error'
+						? { note: '没查成' }
+						: research === 'skipped'
+							? { note: '不需要' }
+							: {})
+		});
+	}
+	const before = steps.some((s) => s.state === 'active');
+	const total = Math.max(0, ask.rounds || 0);
+	// rounds every seat has spoken in, as counted from the turns (a talk cut short shows fewer)
+	const spoken = Math.min(roundsSpoken(ask), total);
+	const round = Math.min(ask.round || 0, total);
+	steps.push({
+		key: 'talk',
+		label: '讨论',
+		state: talked ? 'done' : ask.status === 'running' && !before ? 'active' : 'pending',
+		...(total
+			? { meter: { done: spoken, total, ...(round && !talked && ask.status === 'running' && !before ? { current: round } : {}) } }
+			: {}),
+		...(total
+			? {
+					note: talked
+						? `${spoken} 轮`
+						: round && ask.status === 'running' && !before
+							? `第 ${round}/${total} 轮`
+							: spoken
+								? `说完 ${spoken}/${total} 轮`
+								: `共 ${total} 轮`
+				}
+			: {})
+	});
+	steps.push({
+		key: 'conclude',
+		label: '写结论',
+		state: ask.conclusion?.status === 'done' || ask.status === 'done' ? 'done' : ask.status === 'concluding' ? 'active' : 'pending',
+		...(ask.conclusion?.standIn ? { note: `${ask.conclusion.name} 代写` } : {})
+	});
+	const picture = ask.status === 'done' ? pictureState(ask.illustration, nowSeconds) : null;
+	if (picture) {
+		steps.push({
+			key: 'picture',
+			label: '配图',
+			state: picture === 'generating' ? 'active' : picture === 'ready' ? 'done' : 'failed',
+			...(picture === 'failed' ? { note: '没画成，只发回文字' } : picture === 'generating' ? { note: pictureStep(ask.illustration) } : {})
+		});
+	}
+	return !live && ask.status !== 'done' ? settleSteps(steps, ask.status === 'error' ? 'failed' : 'stopped') : steps;
+};
+
+/** The parts of a question that carry their own times, for how long it actually worked. */
+export const askSpans = (ask: DiscussAsk): Span[] => [
+	{ from: ask.planning?.startedAt, to: ask.planning?.endedAt },
+	{ from: ask.matching?.startedAt, to: ask.matching?.endedAt },
+	{ from: ask.localInspect?.startedAt, to: ask.localInspect?.endedAt },
+	{ from: ask.research?.startedAt, to: ask.research?.endedAt },
+	// 补查 between rounds (the backend times each one)
+	...(ask.research?.lookups ?? []).map((l: any) => ({ from: l?.startedAt, to: l?.endedAt })),
+	...(ask.turns ?? []).map((t) => ({ from: t.startedAt, to: t.endedAt })),
+	{ from: ask.conclusion?.startedAt, to: ask.conclusion?.endedAt },
+	{ from: ask.signoff?.startedAt, to: ask.signoff?.endedAt }
+];
+
+/** Seconds a question worked: its page and its card show the same figure (see answerWorked). */
+export const askWorked = (ask: DiscussAsk | null | undefined, nowSeconds: number = Date.now() / 1000): number | null =>
+	ask
+		? workedSeconds(askSpans(ask), {
+				live: isLive(ask.status),
+				nowMs: nowSeconds * 1000,
+				fallback: { from: ask.startedAt, to: ask.endedAt }
+			})
+		: null;
+
+/** Who is speaking now (seat labels). */
+export const speakersOf = (ask: DiscussAsk | null | undefined): string[] =>
+	(ask?.turns ?? [])
+		.filter((t) => t.status === 'streaming' || (t.status === 'waiting' && t.startedAt))
+		.map((t) => ask!.seats.find((s) => s.id === t.seat)?.label ?? '')
+		.filter(Boolean);
+
+/** What the question is doing right now, in one line (both entries show this). */
+export const askActivity = (ask: DiscussAsk | null | undefined): string => {
+	if (!ask) return '';
+	if (ask.status === 'concluding')
+		return ask.signoff?.status === 'running' ? '参与者在复核结论' : `${ask.conclusion?.name ?? '主持人'} 在写结论`;
+	if (ask.status === 'running') {
+		if (ask.planning?.status === 'running') return `主持人 ${ask.moderator?.name ?? ''} 在安排讨论方式和席位`;
+		if (ask.matching?.status === 'running') return '在给每个席位匹配助手';
+		if (ask.localInspect?.status === 'running') return '在本机只读取证';
+		if (ask.research?.status === 'running') return '在网上查资料，查完放上讨论桌';
+		const speaking = speakersOf(ask);
+		if (speaking.length) return `${speaking.join('、')} 在发言`;
+		return ask.round ? `第 ${ask.round}/${ask.rounds} 轮` : '准备开始';
+	}
+	if (ask.status === 'done')
+		return `${ask.seats.length} 个模型讨论了 ${ask.rounds} 轮，${ask.conclusion?.name ?? '主持人'} 写好了结论`;
+	return '';
+};
+
+/** The button that picks a stopped / failed / cut-off question up again. */
+export const resumeLabel = (status: string | null | undefined) =>
+	status === 'stopped' ? '从停下的地方继续' : status === 'interrupted' ? '从中断处继续' : '从出错处继续';
 
 // -------------------------------------------------------------------------------------------
 // Live events: { kind: 'state' | 'delta' | 'turn' | 'end' | 'meta', askId, v, ... }

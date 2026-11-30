@@ -25,34 +25,51 @@
 	} from '$lib/apis/discussions';
 	import StatusChip from '$lib/components/teams/StatusChip.svelte';
 	import { elapsed, now } from '$lib/components/teams/clock';
-	import AssistantAvatar from '$lib/components/answer/AssistantAvatar.svelte';
 	import SeatAvatar from '$lib/components/discuss/SeatAvatar.svelte';
-	import { actionSentence, STATUS_LABEL as ANSWER_STATUS } from '$lib/components/answer/model';
+	import RunConsole from '$lib/components/starcore/RunConsole.svelte';
+	import RunSigil from '$lib/components/starcore/RunSigil.svelte';
 	import {
+		currentStep,
+		reportStep,
+		shortId,
+		type RunStep,
+		type RunTone,
+		type TelemetryItem
+	} from '$lib/components/starcore/run-model';
+	import {
+		answerActivity,
+		answerWorked,
+		retryLabel,
+		runStepsOf as answerSteps,
+		STATUS_LABEL as ANSWER_STATUS
+	} from '$lib/components/answer/model';
+	import {
+		askActivity,
+		askWorked,
 		modeSpec,
 		pictureElapsed,
 		pictureState,
 		pictureStep,
+		resumeLabel,
+		runStepsOf as askSteps,
 		seatHue,
 		turnStatusText,
 		STATUS_LABEL as DISCUSS_STATUS
 	} from '$lib/components/discuss/model';
 
 	/**
-	 * 派发方式「精答」/「讨论」 in the chat it was sent from, in the 协作台 card's language: who
-	 * answers or sits at the table, then one card with the steps (a halo on it while it works),
-	 * what is happening right now and for how long — the answer as it streams, who is speaking —
-	 * and once the answer / the conclusion is written, the way to it in this chat (it comes back
-	 * as its own reply). Stopping it, and picking it up again where it stopped, happen right here.
+	 * 派发方式「精答」/「讨论」 in the chat it was sent from: the run's 星核执行舱 (RunConsole), the same
+	 * steps, read-outs and controls as on its page — who answers or sits at the table, the steps
+	 * ending with the result back in this chat, what is happening right now and for how long, the
+	 * answer as it streams, who is speaking — and once the answer / the conclusion is written, the
+	 * way to it in this chat (it comes back as its own reply). Stopping it, and picking it up again
+	 * where it stopped, happen right here.
 	 */
 	export let kind: 'answer' | 'discuss';
 	/** The run's own chat (/answer/<id>, /discuss/<id>). */
 	export let chatId: string;
 	/** The chat around the card: whether the result is already in it, and where. */
 	export let history: { messages?: Record<string, any> } | null = null;
-
-	type StepState = 'done' | 'active' | 'pending' | 'failed';
-	type Step = { key: string; label: string; state: StepState; note?: string };
 
 	const POLL_MS = { answer: 2500, discuss: 4000 };
 	const POLL_HIDDEN_MS = 30000;
@@ -104,7 +121,6 @@
 			? ANSWER_STATUS[status as keyof typeof ANSWER_STATUS]
 			: DISCUSS_STATUS[status as keyof typeof DISCUSS_STATUS]) ?? kindLabel;
 	$: question = (kind === 'answer' ? run?.question : ask?.question) ?? '';
-	$: startedAt = (kind === 'answer' ? run?.startedAt : ask?.startedAt) ?? 0;
 	$: endedAt = (kind === 'answer' ? run?.endedAt : ask?.endedAt) ?? 0;
 
 	// 精答: the assistant once the dispatcher picked it, and a glimpse of its answer as it streams
@@ -114,28 +130,9 @@
 		return text.length > 160 ? `…${text.slice(-160)}` : text;
 	})();
 	$: sources = (kind === 'answer' ? run?.research : ask?.research)?.sources?.length ?? 0;
-	$: answerLine = !run
-		? ''
-		: run.status === 'routing'
-			? `${run.planner?.name ?? '调度器'} 在从助手库挑最合适的助手`
-			: run.status === 'researching'
-				? `${assistant?.name ?? '助手'} 在网上查资料`
-				: run.status === 'answering'
-					? run.answer?.retry
-						? `${run.answer.retry.reason}，稍后重试`
-						: run.answer?.thinking && !run.answer?.content
-							? `${assistant?.name ?? '助手'} 在思考`
-							: `${assistant?.name ?? '助手'} 在回答`
-					: assistant
-						? actionSentence(assistant.action, assistant.name)
-						: '';
 
 	// 讨论: the table, the round and who is speaking
 	$: seats = ask?.seats ?? [];
-	$: speaking = (ask?.turns ?? [])
-		.filter((t) => t.status === 'streaming' || (t.status === 'waiting' && t.startedAt))
-		.map((t) => seats.find((s) => s.id === t.seat)?.label ?? '')
-		.filter(Boolean);
 	const lastTurn = (a: DiscussAsk | null, seatId: string) =>
 		[...(a?.turns ?? [])].reverse().find((t) => t.seat === seatId) ?? null;
 	$: seatState = (seatId: string) => {
@@ -160,29 +157,23 @@
 				: ask?.conclusion?.status === 'error'
 					? 'error'
 					: 'waiting';
-	$: discussLine = !ask
-		? ''
-		: ask.status === 'concluding'
-			? `${ask.conclusion?.name ?? '主持人'} 在写结论`
-			: ask.status === 'running'
-				? ask.matching?.status === 'running'
-					? '在给每个席位匹配助手'
-					: ask.research?.status === 'running'
-						? '在网上查资料，查完放上讨论桌'
-						: speaking.length
-							? `${speaking.join('、')} 在发言`
-							: ask.round
-								? `第 ${ask.round}/${ask.rounds} 轮`
-								: '准备开始'
-				: ask.status === 'done'
-					? `${seats.length} 个模型讨论了 ${ask.rounds} 轮，${ask.conclusion?.name ?? '主持人'} 写好了结论`
-					: '';
 	$: failure = (kind === 'answer' ? run?.error : ask?.error) ?? '';
 	// stopped or failed: why, in place of what it was doing
 	$: pictureLine = drawing
 		? `正在配图 · ${picture?.template ? `「${picture.template}」· ` : ''}${pictureStep(picture)}，画好后连图一起发回`
 		: '';
-	$: nowLine = ended ? failure || chipLabel : drawing ? pictureLine : kind === 'answer' ? answerLine : discussLine;
+	// what it is doing: the same sentence its page shows
+	$: activity = kind === 'answer' ? answerActivity(run) : askActivity(ask);
+	// ended: why (an error), or where it stopped — the same words its page uses
+	$: nowLine = ended
+		? status === 'error'
+			? failure || chipLabel
+			: status === 'interrupted'
+				? `服务重启打断了这次${kind === 'answer' ? '回答' : '讨论'}`
+				: `停在「${currentStep(steps)?.label ?? kindLabel}」`
+		: drawing
+			? pictureLine
+			: activity;
 
 	// what the header says under the question
 	$: facts = (
@@ -228,111 +219,26 @@
 	$: reportFrom = picture?.endedAt || endedAt;
 	$: arriving = done && !drawing && !resultId && reportFrom > 0 && clock - reportFrom < ARRIVING_MS;
 
-	// The steps, ending with the result back in this chat. A run that stopped or failed marks the
-	// step it stopped at.
-	const settle = (steps: Step[], stoppedAt: boolean): Step[] => {
-		if (!stoppedAt) return steps;
-		let marked = false;
-		return steps.map((step) => {
-			if (step.state === 'done') return step;
-			if (!marked) {
-				marked = true;
-				return { ...step, state: 'failed' };
-			}
-			return { ...step, state: 'pending' };
-		});
-	};
-	const partDone = (s: string | undefined) => s === 'done' || s === 'empty' || s === 'error' || s === 'skipped';
-	$: answerSteps = ((): Step[] => {
-		if (!run) return [];
-		const steps: Step[] = [
-			{
-				key: 'pick',
-				label: '挑助手',
-				state: assistant ? 'done' : run.status === 'routing' ? 'active' : 'pending',
-				note: assistant ? actionSentence(assistant.action, assistant.name) : ''
-			}
-		];
-		if (run.plan?.webSearch || run.research) {
-			steps.push({
-				key: 'research',
-				label: '查资料',
-				state: partDone(run.research?.status)
+	// The steps — the same ones its page shows (answer/model, discuss/model runStepsOf) — ending
+	// with the result back in this chat.
+	$: baseSteps =
+		kind === 'answer' ? (run ? answerSteps(run, $now) : []) : ask ? askSteps(ask, $now) : [];
+	$: steps = baseSteps.length
+		? [...baseSteps, reportStep({ delivered: !!resultId, ready: done && !drawing })]
+		: ([] as RunStep[]);
+	$: tone = (
+		live || drawing
+			? 'moving'
+			: done
+				? resultId
 					? 'done'
-					: run.status === 'researching'
-						? 'active'
-						: 'pending',
-				note: sources ? `${sources} 个来源` : run.research?.status === 'empty' ? '没查到' : run.research?.status === 'skipped' ? '不需要' : ''
-			});
-		}
-		steps.push({
-			key: 'answer',
-			label: '作答',
-			state: run.answer?.status === 'done' ? 'done' : run.status === 'answering' ? 'active' : 'pending'
-		});
-		return steps;
-	})();
-	$: discussSteps = ((): Step[] => {
-		if (!ask) return [];
-		const steps: Step[] = [];
-		const matching = ask.matching?.status;
-		const research = ask.research?.status;
-		const talked = ask.status === 'concluding' || ask.status === 'done' || ask.conclusion?.status === 'done';
-		if (ask.matching) {
-			steps.push({
-				key: 'match',
-				label: '匹配助手',
-				state: matching === 'running' ? 'active' : matching === 'waiting' && !talked ? 'pending' : 'done'
-			});
-		}
-		if (ask.research) {
-			steps.push({
-				key: 'research',
-				label: '查资料',
-				state: research === 'running' ? 'active' : partDone(research) || talked ? 'done' : 'pending',
-				note: sources ? `${sources} 个来源` : ''
-			});
-		}
-		const before = steps.some((s) => s.state === 'active');
-		const round = Math.min(ask.round || 0, ask.rounds || 0);
-		steps.push({
-			key: 'talk',
-			label: ask.rounds ? `讨论 ${talked ? ask.rounds : round}/${ask.rounds}` : '讨论',
-			state: talked ? 'done' : ask.status === 'running' && !before ? 'active' : 'pending'
-		});
-		steps.push({
-			key: 'conclude',
-			label: '写结论',
-			state:
-				ask.conclusion?.status === 'done' || ask.status === 'done'
-					? 'done'
-					: ask.status === 'concluding'
-						? 'active'
-						: 'pending'
-		});
-		return steps;
-	})();
-	$: pictureStepItem = pictureNow
-		? [
-				{
-					key: 'picture',
-					label: '配图',
-					state: (drawing ? 'active' : pictureNow === 'failed' ? 'failed' : 'done') as StepState,
-					note: pictureNow === 'failed' ? '没画成，只发回文字' : ''
-				}
-			]
-		: [];
-	$: steps = [
-		...settle(kind === 'answer' ? answerSteps : discussSteps, ended),
-		...pictureStepItem,
-		{
-			key: 'report',
-			label: '发回对话',
-			state: (resultId ? 'done' : done && !drawing ? 'active' : 'pending') as StepState
-		}
-	];
-	$: activeStep = steps.find((s) => s.state === 'active' || s.state === 'failed') ?? null;
-	$: tone = live || drawing ? 'moving' : done ? (resultId ? 'done' : 'arriving') : 'ended';
+					: 'arriving'
+				: status === 'error'
+					? 'attention'
+					: ended
+						? 'paused'
+						: 'waiting'
+	) as RunTone;
 	$: stageLabel = drawing
 		? '配图中'
 		: done
@@ -343,9 +249,42 @@
 					: '已写好'
 			: ended
 				? chipLabel
-				: (activeStep?.label ?? chipLabel);
-	$: spent = drawing ? pictureElapsed(picture, $now) : live && startedAt ? $now - startedAt / 1000 : null;
-	$: took = !live && startedAt && endedAt && endedAt > startedAt ? (endedAt - startedAt) / 1000 : null;
+				: (currentStep(steps)?.label ?? chipLabel);
+	// how long it worked: the parts' own times, so a run picked up again later does not count
+	// the hours it sat stopped (its page shows the same figure)
+	$: worked = kind === 'answer' ? answerWorked(run, $now) : askWorked(ask, $now);
+	$: spent = drawing ? pictureElapsed(picture, $now) : live ? worked : null;
+	$: took = !live && !drawing ? worked : null;
+	$: telemetry = [
+		{
+			key: 'stage',
+			label: '阶段',
+			value: stageLabel,
+			lamp: tone,
+			tone: tone === 'attention' ? 'attention' : tone === 'paused' ? 'paused' : 'hue',
+			valueAttrs: { 'data-mode-dispatch-stage-label': true }
+		},
+		{
+			key: 'now',
+			label: live || drawing ? '当前动作' : done ? '完成' : status === 'error' ? '原因' : '状态',
+			value: nowLine,
+			wide: true,
+			live: live || drawing,
+			...(ended ? { tone: status === 'error' ? 'attention' : 'paused' } : {}),
+			valueAttrs: { 'data-mode-dispatch-line': true }
+		},
+		...(spent !== null || took !== null
+			? [
+					{
+						key: 'clock',
+						label: spent !== null ? (drawing ? '配图已用' : '已用') : '用时',
+						value: elapsed(spent ?? took ?? 0),
+						num: true,
+						attrs: { 'data-mode-dispatch-clock': true }
+					}
+				]
+			: [])
+	] as TelemetryItem[];
 
 	const jump = () => {
         if (resultId && $currentChatId) {
@@ -373,6 +312,8 @@
 
 	$: spoke = (ask?.turns ?? []).some((t) => t.status === 'done');
 	$: canResume = ended && (kind === 'answer' || lastAsk);
+	// the same words as the page's own button
+	$: resumeText = kind === 'answer' ? retryLabel(run) : resumeLabel(status);
 	const act = async (what: 'stop' | 'resume' | 'conclude') => {
 		if (acting) return;
 		acting = what;
@@ -455,233 +396,138 @@
 			class="tm-card-quiet flex items-center gap-2.5 px-3.5 py-2.5 text-xs text-gray-500 dark:text-gray-400"
 			data-mode-dispatch-gone
 		>
-			<span class="md-tile size-[22px] text-[11px]" data-kind={kind} aria-hidden="true"
-				>{kind === 'answer' ? '🎯' : '💬'}</span
-			>
+			<RunSigil {kind} size={24} />
 			这个{kind === 'answer' ? '精答' : '讨论'}已经删除了；对话和发回来的结果都还在。
 		</div>
 	{:else}
-		<div class="wb-shell {live || drawing ? 'tm-live' : ''}" data-wb-kind={kind}>
-			<div class="wb-shell-head">
-				{#if kind === 'answer' && assistant}
-					<AssistantAvatar
-						id={assistant.id}
-						name={assistant.name}
-						emoji={assistant.emoji ?? ''}
-						size={28}
-						state={live
-							? run?.answer?.thinking
-								? 'thinking'
-								: run?.status === 'answering'
-									? 'streaming'
-									: 'waiting'
-							: done
-								? 'done'
-								: 'idle'}
-					/>
+		<RunConsole
+			{kind}
+			variant="card"
+			code={shortId(chatId)}
+			title={question || kindLabel}
+			{steps}
+			{tone}
+			telemetry={status ? telemetry : []}
+			live={live || drawing}
+			railLabel="{label}的进度"
+			stageAttrs={{ 'data-mode-dispatch-stage': true, 'aria-label': `${label}的进度` }}
+		>
+			<svelte:fragment slot="status">
+				{#if status}<StatusChip
+						status={done && !drawing && !resultId ? 'waiting_deps' : chip}
+						label={done && !drawing ? (resultId ? '已完成 · 已送达' : '已完成 · 待送达') : chipLabel}
+						size="sm"
+					/>{/if}
+			</svelte:fragment>
+			<svelte:fragment slot="facts">
+				<div
+					class="mt-0.5 flex min-w-0 items-center gap-1.5 text-[11px] text-gray-500 dark:text-gray-400"
+					data-mode-dispatch-facts
+				>
+					{#if kind === 'discuss' && seats.length}
+						<span class="flex shrink-0 -space-x-1" aria-hidden="true">
+							{#each seats.slice(0, 5) as seat, i (seat.id)}
+								<SeatAvatar model={seat.model} name={seat.label} hue={seatHue(i)} state={seatState(seat.id)} size={14} />
+							{/each}
+						</span>
+					{/if}
+					<span class="truncate">{facts.join(' · ')}</span>
+				</div>
+				<AnswerAttribution {run} {ask} />
+			</svelte:fragment>
+			<a slot="aside" {href} class="tm-btn-ghost shrink-0 !text-xs" data-mode-dispatch-open
+				>{live ? `在${label}看` : `打开${label}`} ↗</a
+			>
+
+			{#if !status}
+				{#if error}
+					<p class="text-xs text-amber-700 dark:text-amber-300">读不到{label}的进度：{error}</p>
 				{:else}
-					<span
-						class="md-tile size-[32px] text-[15px] {live ? 'tm-live' : ''}"
-						data-kind={kind}
-						aria-hidden="true">{kind === 'answer' ? '🎯' : '💬'}</span
+					<div class="sc-well h-14 animate-pulse" aria-busy="true" />
+				{/if}
+			{/if}
+
+			{#if kind === 'answer' && live && answerTail}
+				<div class="sc-well text-xs leading-relaxed text-gray-600 dark:text-gray-300" data-mode-dispatch-preview>
+					<!-- the newest words stay in view: three lines kept from the bottom up -->
+					<div class="md-tail"><p>{answerTail}<span class="sc-caret" aria-hidden="true" /></p></div>
+				</div>
+			{/if}
+
+			{#if kind === 'discuss' && seats.length && !done}
+				<ul class="sc-well md-seats flex list-none flex-wrap gap-1.5" data-mode-dispatch-seats>
+					{#each seats as seat, i (seat.id)}
+						{@const state = seatState(seat.id)}
+						<li
+							class="md-seat inline-flex max-w-full items-center gap-1.5 rounded-full px-2 py-[3px] text-[11px]"
+							data-state={state}
+							style="--seat-hue: {seatHue(i)}"
+						>
+							<span class="md-seat-dot size-1.5 shrink-0 rounded-full" aria-hidden="true" />
+							<span class="truncate font-medium text-gray-700 dark:text-gray-200">{seat.label}</span>
+							{#if seatText(seat.id)}<span class="shrink-0 text-gray-500 dark:text-gray-400">{seatText(seat.id)}</span>{/if}
+						</li>
+					{/each}
+					{#if ask?.conclusion?.name || ask?.moderator?.name}
+						<li
+							class="md-seat inline-flex max-w-full items-center gap-1.5 rounded-full px-2 py-[3px] text-[11px]"
+							data-state={moderatorState}
+							data-moderator
+							style="--seat-hue: 250"
+						>
+							<span class="md-seat-dot size-1.5 shrink-0 rounded-full" aria-hidden="true" />
+							<span class="truncate font-medium text-gray-700 dark:text-gray-200"
+								>{ask?.conclusion?.name || ask?.moderator?.name}</span
+							>
+							<span class="shrink-0 text-gray-500 dark:text-gray-400"
+								>{moderatorState === 'streaming' || moderatorState === 'thinking' ? '在写结论' : '主持'}</span
+							>
+						</li>
+					{/if}
+				</ul>
+			{/if}
+
+			<svelte:fragment slot="actions">
+				{#if live && !drawing}
+					<button
+						type="button"
+						class="tm-btn-ghost tm-btn-danger sc-stop !px-2.5 !py-1 !text-xs"
+						disabled={!!acting}
+						on:click={() => act('stop')}
+						data-mode-dispatch-stop>{acting === 'stop' ? '停止中…' : '停止'}</button
 					>
 				{/if}
-				<div class="min-w-0 flex-1">
-					<div class="flex min-w-0 items-center gap-2">
-						<span
-							class="truncate text-sm font-semibold text-gray-900 dark:text-gray-100"
-							title={question}>{question || kindLabel}</span
-						>
-						{#if status}<span class="shrink-0"
-								><StatusChip status={done && !drawing && !resultId ? 'waiting_deps' : chip} label={done && !drawing ? (resultId ? '已完成 · 已送达' : '已完成 · 待送达') : chipLabel} size="sm" /></span
-							>{/if}
-					</div>
+				{#if ended}
 					<div
-						class="mt-0.5 flex min-w-0 items-center gap-1.5 text-[11px] text-gray-500 dark:text-gray-400"
-						data-mode-dispatch-facts
+						class="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-2 text-xs text-gray-500 dark:text-gray-400"
+						data-mode-dispatch-failure
 					>
-						{#if kind === 'discuss' && seats.length}
-							<span class="flex shrink-0 -space-x-1" aria-hidden="true">
-								{#each seats.slice(0, 5) as seat, i (seat.id)}
-									<SeatAvatar
-										model={seat.model}
-										name={seat.label}
-										hue={seatHue(i)}
-										state={seatState(seat.id)}
-										size={14}
-									/>
-								{/each}
-							</span>
-						{/if}
-						<span class="truncate">{facts.join(' · ')}</span>
-					</div>
-					<AnswerAttribution {run} {ask} />
-				</div>
-				<a {href} class="tm-btn-ghost shrink-0 !text-xs" data-mode-dispatch-open
-					>{live ? `在${label}看` : `打开${label}`} ↗</a
-				>
-			</div>
-
-			{#if status}
-				<section
-					class="md-stage wb-shell-body {live || drawing ? 'tm-live md-stage-embedded' : 'md-stage-embedded'}"
-					data-tone={tone}
-					data-mode-dispatch-stage
-					aria-label="{label}的进度"
-				>
-					<ol class="md-rail mb-2.5 flex list-none items-center p-0" aria-label="步骤">
-						{#each steps as step, i (step.key)}
-							<li
-								class="md-step flex shrink-0 items-center gap-1.5"
-								data-step={step.key}
-								data-state={step.state}
-								title={step.note || null}
-								aria-current={step.state === 'active' ? 'step' : undefined}
-							>
-								<span class="md-dot grid size-[18px] place-items-center rounded-full" aria-hidden="true">
-									{#if step.state === 'done'}
-										<svg class="size-2.5" viewBox="0 0 12 12" fill="none"
-											><path
-												d="m2.5 6.3 2.2 2.2 4.8-5"
-												stroke="currentColor"
-												stroke-width="1.8"
-												stroke-linecap="round"
-												stroke-linejoin="round"
-											/></svg
-										>
-									{:else if step.state === 'failed'}
-										<svg class="size-2.5" viewBox="0 0 12 12" fill="none"
-											><path
-												d="m3.5 3.5 5 5m0-5-5 5"
-												stroke="currentColor"
-												stroke-width="1.8"
-												stroke-linecap="round"
-											/></svg
-										>
-									{:else}
-										<span class="md-core size-1.5 rounded-full" />
-									{/if}
-								</span>
-								<span class="md-label whitespace-nowrap text-xs">{step.label}</span>
-							</li>
-							{#if i < steps.length - 1}
-								<li
-									class="md-bar mx-1.5 h-px min-w-3 flex-1"
-									data-state={step.state === 'done' ? 'done' : 'pending'}
-									aria-hidden="true"
-								/>
-							{/if}
-						{/each}
-					</ol>
-
-					<div class="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-						<span class="md-kind shrink-0 text-xs font-semibold" data-mode-dispatch-stage-label
-							>{stageLabel}</span
-						>
-						<p
-							class="min-w-0 flex-1 basis-48 break-words text-sm text-gray-800 dark:text-gray-100"
-							data-mode-dispatch-line
-						>
-							<span class={live || drawing ? 'tm-shimmer' : ''}>{nowLine}</span>
-						</p>
-						{#if spent !== null || took !== null}
-							<span
-								class="tm-num shrink-0 text-xs text-gray-500 dark:text-gray-400"
-								data-mode-dispatch-clock
-								>{spent !== null ? `${drawing ? '配图' : ''}已用 ${elapsed(spent)}` : `用时 ${elapsed(took ?? 0)}`}</span
-							>
-						{/if}
-					</div>
-
-					{#if kind === 'answer' && live && answerTail}
-						<div
-							class="md-preview mt-2.5 rounded-xl px-3 py-2 text-xs leading-relaxed text-gray-600 dark:text-gray-300"
-							data-mode-dispatch-preview
-						>
-							<!-- the newest words stay in view: three lines kept from the bottom up -->
-							<div class="md-tail"><p>{answerTail}<span class="md-caret" aria-hidden="true" /></p></div>
-						</div>
-					{/if}
-
-					{#if kind === 'discuss' && seats.length && !done}
-						<ul class="mt-2.5 flex list-none flex-wrap gap-1.5 p-0" data-mode-dispatch-seats>
-							{#each seats as seat, i (seat.id)}
-								{@const state = seatState(seat.id)}
-								<li
-									class="md-seat inline-flex max-w-full items-center gap-1.5 rounded-full px-2 py-[3px] text-[11px]"
-									data-state={state}
-									style="--seat-hue: {seatHue(i)}"
-								>
-									<span class="md-seat-dot size-1.5 shrink-0 rounded-full" aria-hidden="true" />
-									<span class="truncate font-medium text-gray-700 dark:text-gray-200">{seat.label}</span>
-									{#if seatText(seat.id)}<span class="shrink-0 text-gray-500 dark:text-gray-400"
-											>{seatText(seat.id)}</span
-										>{/if}
-								</li>
-							{/each}
-							{#if ask?.conclusion?.name || ask?.moderator?.name}
-								<li
-									class="md-seat inline-flex max-w-full items-center gap-1.5 rounded-full px-2 py-[3px] text-[11px]"
-									data-state={moderatorState}
-									data-moderator
-									style="--seat-hue: 250"
-								>
-									<span class="md-seat-dot size-1.5 shrink-0 rounded-full" aria-hidden="true" />
-									<span class="truncate font-medium text-gray-700 dark:text-gray-200"
-										>{ask?.conclusion?.name || ask?.moderator?.name}</span
-									>
-									<span class="shrink-0 text-gray-500 dark:text-gray-400"
-										>{moderatorState === 'streaming' || moderatorState === 'thinking'
-											? '在写结论'
-											: '主持'}</span
-									>
-								</li>
-							{/if}
-						</ul>
-					{/if}
-
-					{#if live && !drawing}
-						<div class="mt-2.5 flex justify-end">
-							<button
-								type="button"
-								class="tm-btn-ghost tm-btn-danger !px-2 !py-0.5 !text-[11px]"
-								disabled={!!acting}
-								on:click={() => act('stop')}
-								data-mode-dispatch-stop>{acting === 'stop' ? '停止中…' : '停止'}</button
-							>
-						</div>
-					{/if}
-					{#if ended}
-						<div
-							class="mt-2.5 flex flex-wrap items-center gap-2 text-xs text-gray-500 dark:text-gray-400"
-							data-mode-dispatch-failure
-						>
-							{#if canResume}
+						{#if canResume}
+							<span class="min-w-0 flex-1 basis-40">结果照样发回这个对话。</span>
+							{#if kind === 'discuss' && spoke}
 								<button
 									type="button"
-									class="tm-btn-primary !px-2.5 !py-1 !text-xs"
+									class="tm-btn-ghost !px-2.5 !py-1 !text-xs"
 									disabled={!!acting}
-									on:click={() => act('resume')}
-									data-mode-dispatch-resume
-									>{acting === 'resume' ? '处理中…' : '从停下的地方继续'}</button
+									on:click={() => act('conclude')}
+									data-mode-dispatch-conclude>{acting === 'conclude' ? '处理中…' : '用已有发言写结论'}</button
 								>
-								{#if kind === 'discuss' && spoke}
-									<button
-										type="button"
-										class="tm-btn-ghost !text-xs"
-										disabled={!!acting}
-										on:click={() => act('conclude')}
-										data-mode-dispatch-conclude
-										>{acting === 'conclude' ? '处理中…' : '用已有发言写结论'}</button
-									>
-								{/if}
-								<span class="min-w-0 flex-1">结果照样发回这个对话。</span>
-							{:else}
-								<span>讨论台里后来又问了别的问题，到讨论台接着处理。</span>
 							{/if}
-						</div>
-					{/if}
-				</section>
+							<button
+								type="button"
+								class="tm-btn-primary !px-2.5 !py-1 !text-xs"
+								disabled={!!acting}
+								on:click={() => act('resume')}
+								data-mode-dispatch-resume>{acting === 'resume' ? '处理中…' : resumeText}</button
+							>
+						{:else}
+							<span>讨论台里后来又问了别的问题，到讨论台接着处理。</span>
+						{/if}
+					</div>
+				{/if}
+			</svelte:fragment>
+
+			<svelte:fragment slot="foot">
 				{#if done}
 					<div
 						class="wb-shell-foot flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-gray-600 dark:text-gray-300"
@@ -691,145 +537,45 @@
 							>{kind === 'answer' ? '回答已写好' : '结论已写好'}</span
 						>
 						{#if drawing}
-							<span class="min-w-0 flex-1 tm-shimmer" data-mode-dispatch-drawing
-								>还在配图，画好后连图一起发回这个对话…</span
+							<span class="flex min-w-0 flex-1 items-center gap-1.5" data-mode-dispatch-drawing
+								><i class="sc-lamp" data-tone="moving" aria-hidden="true" />还在配图，画好后连图一起发回这个对话…</span
 							>
 						{:else if resultId}
 							<span class="min-w-0 flex-1">已发回这个对话，可以接着追问。</span>
 							<button
 								type="button"
-								class="tm-btn-ghost !px-2.5 !py-1 !text-xs !text-sky-700 dark:!text-sky-300"
+								class="tm-btn-ghost md-jump !px-2.5 !py-1 !text-xs"
 								on:click={jump}
 								data-mode-dispatch-jump>看结果 ↓</button
 							>
 						{:else if arriving}
-							<span class="min-w-0 flex-1 tm-shimmer" data-mode-dispatch-arriving
-								>结果已生成，正在同步到对话…</span
+							<span class="flex min-w-0 flex-1 items-center gap-1.5" data-mode-dispatch-arriving
+								><i class="sc-lamp" data-tone="arriving" aria-hidden="true" />结果已生成，正在同步到对话…</span
 							>
 						{:else}
 							<span class="min-w-0 flex-1">结果已生成，正在等待同步到对话。</span>
 							<button
 								type="button"
-								class="tm-btn-ghost !px-2.5 !py-1 !text-xs !text-sky-700 disabled:opacity-60 dark:!text-sky-300"
+								class="tm-btn-ghost md-jump !px-2.5 !py-1 !text-xs disabled:opacity-60"
 								disabled={bringing}
 								on:click={bring}
-								data-mode-dispatch-bring
-								>{bringing ? '正在同步…' : '重新同步结果'}</button
+								data-mode-dispatch-bring>{bringing ? '正在同步…' : '重新同步结果'}</button
 							>
 						{/if}
 					</div>
 				{/if}
-			{:else if error}
-				<div class="wb-shell-body text-xs text-amber-700 dark:text-amber-300">
-					读不到{label}的进度：{error}
-				</div>
-			{:else}
-				<div class="wb-shell-body">
-					<div class="h-14 animate-pulse rounded-xl bg-gray-100 dark:bg-white/[0.04]" aria-busy="true" />
-				</div>
-			{/if}
-			{#if status && error}
-				<div class="wb-shell-foot text-xs text-amber-700 dark:text-amber-300">
-					读不到{label}的最新进度：{error}
-				</div>
-			{/if}
-		</div>
+				{#if status && error}
+					<div class="wb-shell-foot text-xs text-amber-700 dark:text-amber-300">
+						读不到{label}的最新进度：{error}
+					</div>
+				{/if}
+			</svelte:fragment>
+		</RunConsole>
 	{/if}
 </div>
 
 <style>
-	/* the mode's mark where no face stands for it yet: 🎯 精答, 💬 讨论 */
-	.md-tile {
-		display: inline-grid;
-		place-items: center;
-		flex: none;
-		border-radius: 9999px;
-		background: linear-gradient(
-			135deg,
-			hsl(var(--md-hue) 90% 60% / 0.16),
-			hsl(var(--md-hue-2) 90% 55% / 0.1)
-		);
-		box-shadow: inset 0 0 0 1px hsl(var(--md-hue) 80% 55% / 0.22);
-	}
-	.md-tile[data-kind='answer'] {
-		--md-hue: 24;
-		--md-hue-2: 350;
-	}
-	.md-tile[data-kind='discuss'] {
-		--md-hue: 226;
-		--md-hue-2: 268;
-	}
-
-	.md-stage {
-		--md-tone: var(--tm-accent);
-	}
-	.md-stage[data-tone='done'] {
-		--md-tone: var(--tm-done);
-	}
-	.md-stage[data-tone='arriving'] {
-		--md-tone: var(--tm-ok);
-	}
-	.md-stage[data-tone='ended'] {
-		--md-tone: var(--tm-warn);
-	}
-	/* Wherever it sits (a chat reply's Markdown styles too): steps are not a numbered list. */
-	.md-stage :global(li) {
-		list-style: none;
-	}
-	.md-stage li::marker {
-		content: none;
-	}
-	.md-kind {
-		color: hsl(var(--md-tone));
-	}
-	.md-dot {
-		border: 1.5px solid hsl(var(--tm-line-strong));
-		color: hsl(var(--tm-muted));
-	}
-	.md-step[data-state='done'] .md-dot {
-		border-color: transparent;
-		background: hsl(var(--tm-done));
-		color: white;
-	}
-	.md-step[data-state='active'] .md-dot {
-		border-color: hsl(var(--md-tone));
-		color: hsl(var(--md-tone));
-	}
-	.md-step[data-state='active'] .md-core {
-		background: currentColor;
-	}
-	.md-stage[data-tone='moving'] .md-step[data-state='active'] .md-core,
-	.md-stage[data-tone='arriving'] .md-step[data-state='active'] .md-core {
-		animation: md-beat 1.6s var(--tm-ease) infinite;
-	}
-	.md-step[data-state='failed'] .md-dot {
-		border-color: transparent;
-		background: hsl(var(--tm-warn));
-		color: white;
-	}
-	.md-label {
-		color: hsl(var(--tm-muted));
-	}
-	.md-step[data-state='active'] .md-label,
-	.md-step[data-state='failed'] .md-label {
-		color: hsl(var(--tm-ink));
-		font-weight: 600;
-	}
-	.md-step[data-state='done'] .md-label {
-		color: hsl(var(--tm-ink) / 0.75);
-	}
-	.md-bar {
-		background: hsl(var(--tm-line-strong));
-	}
-	.md-bar[data-state='done'] {
-		background: hsl(var(--tm-done) / 0.6);
-	}
-
-	/* the answer as it streams: a quiet well with a caret at the end */
-	.md-preview {
-		background: hsl(var(--tm-surface-2));
-		border: 1px solid hsl(var(--tm-line));
-	}
+	/* the answer as it streams: the newest three lines, kept from the bottom up */
 	.md-tail {
 		display: flex;
 		flex-direction: column;
@@ -837,21 +583,22 @@
 		max-height: calc(3 * 1.625em);
 		overflow: hidden;
 	}
-	.md-caret {
-		display: inline-block;
-		width: 2px;
-		height: 0.95em;
-		margin-left: 2px;
-		vertical-align: -0.12em;
-		border-radius: 1px;
-		background: hsl(var(--tm-accent));
-		animation: md-blink 1s steps(2, start) infinite;
+	.md-tail p {
+		margin: 0;
+	}
+	.md-seats {
+		margin: 0;
 	}
 
 	/* who sits at the table and what each is doing */
 	.md-seat {
-		background: hsl(var(--tm-surface-2));
+		margin: 0;
+		background: hsl(var(--tm-surface));
 		border: 1px solid hsl(var(--tm-line));
+		list-style: none;
+	}
+	.md-seat::marker {
+		content: none;
 	}
 	.md-seat-dot {
 		background: hsl(var(--tm-line-strong));
@@ -867,37 +614,18 @@
 	.md-seat[data-state='streaming'] .md-seat-dot,
 	.md-seat[data-state='thinking'] .md-seat-dot {
 		background: hsl(var(--seat-hue) 85% 58%);
-		animation: md-beat 1.6s var(--tm-ease) infinite;
+		box-shadow: 0 0 6px hsl(var(--seat-hue) 85% 58% / 0.8);
 	}
 	.md-seat[data-state='error'] .md-seat-dot {
 		background: hsl(var(--tm-bad));
 	}
-
-	@keyframes md-beat {
-		50% {
-			transform: scale(1.7);
-			opacity: 0.55;
-		}
+	.md-jump {
+		color: hsl(var(--sc-hue));
+		border-color: hsl(var(--sc-hue) / 0.3);
 	}
-	@keyframes md-blink {
-		to {
-			visibility: hidden;
-		}
-	}
-	@media (max-width: 480px) {
-		.md-step:not([data-state='active']):not([data-state='failed']) .md-label {
-			display: none;
-		}
-	}
-	.md-stage-embedded.tm-live::before,
-	.md-stage-embedded.tm-live::after {
-		display: none;
-	}
-	@media (prefers-reduced-motion: reduce) {
-		.md-core,
-		.md-seat-dot,
-		.md-caret {
-			animation: none !important;
-		}
+	.md-jump:hover {
+		color: hsl(var(--sc-hue));
+		border-color: hsl(var(--sc-hue) / 0.55);
+		background: hsl(var(--sc-hue) / 0.06);
 	}
 </style>

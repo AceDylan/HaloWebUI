@@ -1,6 +1,7 @@
 // 精答工作台: labels, the stages a run goes through, and live socket events applied to a run.
 import type { AnswerPart, AnswerRun, AnswerStatus, AssistantAction } from '$lib/apis/answers';
 import { pictureElapsed, pictureState, pictureStep } from '$lib/components/discuss/model';
+import { settleSteps, workedSeconds, type RunStep, type RunStepState, type Span } from '$lib/components/starcore/run-model';
 
 export const STATUS_LABEL: Record<AnswerStatus, string> = {
 	routing: '挑选助手',
@@ -154,6 +155,87 @@ export const stagesOf = (run: AnswerRun, nowSeconds: number = Date.now() / 1000)
 	}
 	return stages;
 };
+
+const STEP_STATE: Record<StageState, RunStepState> = {
+	waiting: 'pending',
+	active: 'active',
+	done: 'done',
+	error: 'failed',
+	stopped: 'stopped',
+	skipped: 'skipped'
+};
+// the step each working status is at, for the moment between two steps when none says so yet
+const STATUS_STEP: Partial<Record<AnswerStatus, Stage['key']>> = {
+	routing: 'route',
+	inspecting: 'inspect',
+	researching: 'research',
+	answering: 'answer'
+};
+
+/**
+ * The steps of a run as both its page and its card in a chat show them (the starcore rail):
+ * stagesOf in the shared vocabulary. A step marked skipped only because the run ended before it
+ * reads as not reached; a run that ended without an answer is marked where it ended.
+ */
+export const runStepsOf = (run: AnswerRun, nowSeconds: number = Date.now() / 1000): RunStep[] => {
+	const live = isLive(run.status);
+	// skipped as in "not needed" (the step said so itself), not "the run ended first"
+	const notNeeded = (key: Stage['key']) =>
+		(key === 'inspect' && run.localInspect?.status === 'skipped') || (key === 'research' && run.research?.status === 'skipped');
+	let steps: RunStep[] = stagesOf(run, nowSeconds).map((s) => ({
+		key: s.key,
+		label: s.label,
+		state: s.state === 'skipped' && !notNeeded(s.key) ? 'pending' : STEP_STATE[s.state],
+		...(s.note ? { note: s.note } : {})
+	}));
+	if (live && !steps.some((s) => s.state === 'active')) {
+		const key = STATUS_STEP[run.status];
+		steps = steps.map((s) => (s.key === key && s.state === 'pending' ? { ...s, state: 'active' } : s));
+	}
+	if (!live && run.status !== 'done') steps = settleSteps(steps, run.status === 'error' ? 'failed' : 'stopped');
+	return steps;
+};
+
+/** The parts of a run that carry their own times, for how long it actually worked. */
+export const answerSpans = (run: AnswerRun): Span[] => [
+	{ from: run.plan?.startedAt, to: run.plan?.endedAt },
+	{ from: run.localInspect?.startedAt, to: run.localInspect?.endedAt },
+	{ from: run.research?.startedAt, to: run.research?.endedAt },
+	{ from: run.answer?.startedAt, to: run.answer?.endedAt }
+];
+
+/**
+ * Seconds the run worked (its page and its card show the same figure). Not endedAt − startedAt:
+ * a run answered again later (重试) keeps its first start, so that would count the days between.
+ */
+export const answerWorked = (run: AnswerRun | null | undefined, nowSeconds: number = Date.now() / 1000): number | null =>
+	run
+		? workedSeconds(answerSpans(run), {
+				live: isLive(run.status),
+				nowMs: nowSeconds * 1000,
+				fallback: { from: run.startedAt, to: run.endedAt }
+			})
+		: null;
+
+/** What the run is doing right now, in one line (both entries show this). */
+export const answerActivity = (run: AnswerRun | null | undefined): string => {
+	if (!run) return '';
+	const assistant = run.assistant;
+	if (run.status === 'routing') return `${run.planner?.name ?? '调度器'} 在从助手库挑最合适的助手`;
+	if (run.status === 'inspecting') return `${assistant?.name ?? '助手'} 在本机只读取证`;
+	if (run.status === 'researching') return `${assistant?.name ?? '助手'} 在网上查资料`;
+	if (run.status === 'answering')
+		return run.answer?.retry
+			? `${run.answer.retry.reason}，稍后重试`
+			: run.answer?.thinking && !run.answer?.content
+				? `${assistant?.name ?? '助手'} 在思考`
+				: `${assistant?.name ?? '助手'} 在回答`;
+	return assistant ? actionSentence(assistant.action, assistant.name) : '';
+};
+
+/** The button that answers a stopped / failed run again. */
+export const retryLabel = (run: AnswerRun | null | undefined) =>
+	run?.assistant && run.plan?.status === 'done' ? `让「${run.assistant.name}」重新回答` : '重新开始';
 
 export type AnswerEvent = {
 	kind: 'state' | 'delta' | 'answer' | 'end' | 'meta';

@@ -12,7 +12,8 @@ const api = vi.hoisted(() => ({
 	revertAnswerUpgrade: vi.fn(),
 	deleteAnswer: vi.fn(),
 	makeAnswerCard: vi.fn(),
-	makeAnswerPicture: vi.fn()
+	makeAnswerPicture: vi.fn(),
+	reportBackAnswer: vi.fn()
 }));
 vi.mock('$lib/apis/answers', () => api);
 const service = vi.hoisted(() => ({ refreshModels: vi.fn(async () => []) }));
@@ -139,6 +140,36 @@ describe('AnswerRun', () => {
 		emit({ kind: 'delivery' });
 		await until(() => text(target, '[data-answer-status]').includes('已送达'));
 	});
+
+	it('a dispatched answer: the same steps as its card, ending with the result back in its chat', async () => {
+		const done = created({
+			status: 'done',
+			origin: { chatId: 'source', messageId: 'r1' },
+			answer: { status: 'done', content: '要写清。', startedAt: 1000, endedAt: 9000 }
+		});
+		api.getAnswer.mockResolvedValue(detail(done, { running: false }));
+		api.reportBackAnswer.mockResolvedValue({ chat_id: 'source', posted: true, duplicate: false, message_id: 'delivered' });
+		const target = await mount();
+		await until(() => !!target.querySelector('[data-answer-console]'));
+		const steps = () =>
+			[...target.querySelectorAll('[data-answer-stage]')].map((li: any) => `${li.getAttribute('data-answer-stage')}:${li.getAttribute('data-state')}`);
+		expect(steps()).toEqual(['route:done', 'assistant:done', 'answer:done', 'report:active']);
+		expect(text(target, '[data-sc-eyebrow]')).toContain('ANSWER · #chat1');
+		// how long it worked, from its parts' own times
+		expect(text(target, '[data-answer-clock]').trim()).toBe('用时 8s');
+		// it did not arrive by itself: put it there from here, then open it there
+		(target.querySelector('[data-answer-bring]') as any).click();
+		await until(() => api.reportBackAnswer.mock.calls.length === 1);
+		expect(api.reportBackAnswer.mock.calls[0][1]).toBe('chat1');
+		api.getAnswer.mockResolvedValue(detail(done, { running: false, report: { run_id: done.id, message_id: 'delivered', chat_id: 'source' } }));
+		emit({ kind: 'delivery' });
+		await until(() => !!target.querySelector('[data-answer-open-result]'));
+		expect(steps().at(-1)).toBe('report:done');
+		(target.querySelector('[data-answer-open-result]') as any).click();
+		expect(nav.goto).toHaveBeenLastCalledWith('/c/source');
+		expect(await new Promise((r) => stores.pendingMessageReveal.subscribe(r)())).toEqual({ chatId: 'source', messageId: 'delivered' });
+		stores.pendingMessageReveal.set(null);
+	}, 90000);
 
 	it('shows the attachments kept with the question', async () => {
 		api.getAnswer.mockResolvedValue(
@@ -289,7 +320,8 @@ describe('AnswerRun', () => {
 		api.retryAnswer.mockResolvedValue(detail(created()));
 		const target = await mount();
 		await until(() => !!target.querySelector('[data-answer-failure="error"]'));
-		expect(text(target, '[data-answer-failure]')).toContain('429 rate limited');
+		// why it ended: the console's read-out, as on its card in a chat
+		expect(text(target, '[data-answer-now]')).toContain('429 rate limited');
 		const retry = target.querySelector('[data-answer-retry]') as any;
 		expect(retry.textContent).toContain('让「合同审查」重新回答');
 		retry.click();

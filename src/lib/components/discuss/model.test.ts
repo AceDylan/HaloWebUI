@@ -20,7 +20,12 @@ import {
 	signoffText,
 	adaptText,
 	tokens,
-	turnStatusText
+	turnStatusText,
+	askActivity,
+	askWorked,
+	resumeLabel,
+	roundsSpoken,
+	runStepsOf
 } from './model';
 
 const ask = (over: Partial<DiscussAsk> = {}): DiscussAsk => ({
@@ -265,5 +270,73 @@ describe('参与者复核 and adaptive rounds', () => {
 		expect(adaptText(null)).toBe('');
 		expect(adaptText({ kind: 'early', round: 2, planned: 3 })).toBe('第 2 轮大家都表示同意，提前收尾（原定 3 轮）');
 		expect(adaptText({ kind: 'extra', round: 3, planned: 2 })).toBe('第 2 轮仍有人反对，自动加了第 3 轮');
+	});
+});
+
+describe('runStepsOf (the starcore rail, page and card alike)', () => {
+	const key = (a: DiscussAsk, now?: number) => runStepsOf(a, now).map((s) => `${s.key}:${s.state}`);
+
+	it('talks with its rounds counted from the turns, then concludes', () => {
+		const going = ask();
+		expect(key(going)).toEqual(['talk:active', 'conclude:pending']);
+		const talk = runStepsOf(going).find((s) => s.key === 'talk')!;
+		expect(talk.meter).toEqual({ done: 0, total: 2, current: 1 });
+		expect(talk.note).toBe('第 1/2 轮');
+		expect(askActivity(going)).toBe('b、a 在发言');
+		const spoken = ask({
+			round: 2,
+			turns: [
+				{ id: 'r1-s1', round: 1, seat: 's1', status: 'done', content: 'x' },
+				{ id: 'r1-s2', round: 1, seat: 's2', status: 'error', content: '' },
+				{ id: 'r2-s1', round: 2, seat: 's1', status: 'streaming', content: '' }
+			]
+		});
+		expect(roundsSpoken(spoken)).toBe(1);
+		expect(runStepsOf(spoken).find((s) => s.key === 'talk')!.meter).toEqual({ done: 1, total: 2, current: 2 });
+		// stopped mid-round: what was spoken, nothing at work
+		expect(runStepsOf({ ...spoken, status: 'stopped' }).find((s) => s.key === 'talk')!.meter).toEqual({ done: 1, total: 2 });
+	});
+
+	it('shows matching and the notes only when the question has them, and the picture once concluded', () => {
+		const matching = ask({ matching: { status: 'running' }, research: { status: 'waiting', queries: [], sources: [] }, turns: [], round: 0 });
+		expect(key(matching)).toEqual(['match:active', 'research:pending', 'talk:pending', 'conclude:pending']);
+		expect(askActivity(matching)).toBe('在给每个席位匹配助手');
+		const now = 1_000_000;
+		const drawing = ask({
+			status: 'done',
+			matching: { status: 'done' },
+			conclusion: { status: 'done', content: '结论', model: 'c', name: 'c' },
+			illustration: { status: 'generating', step: 'draw', startedAt: (now - 5) * 1000 }
+		});
+		expect(key(drawing, now)).toEqual(['match:done', 'talk:done', 'conclude:done', 'picture:active']);
+	});
+
+	it('marks where a question ended: the talk when it stopped mid-round, the conclusion when that failed', () => {
+		const stopped = ask({ status: 'stopped', turns: [{ id: 'r1-s1', round: 1, seat: 's1', status: 'done', content: 'x' }] });
+		expect(key(stopped)).toEqual(['talk:stopped', 'conclude:pending']);
+		expect(resumeLabel('stopped')).toBe('从停下的地方继续');
+		const failed = ask({
+			status: 'error',
+			turns: [{ id: 'r1-s1', round: 1, seat: 's1', status: 'done', content: 'x' }],
+			conclusion: { status: 'error', content: '', model: 'c', name: 'c', error: 'boom' }
+		});
+		expect(key(failed)).toEqual(['talk:done', 'conclude:failed']);
+		expect(resumeLabel('error')).toBe('从出错处继续');
+	});
+
+	it('counts the time the question worked, not the hours before 再讨论一轮', () => {
+		const hours = 5 * 3600_000;
+		const more = ask({
+			status: 'done',
+			startedAt: 1_000,
+			endedAt: hours + 40_000,
+			turns: [
+				{ id: 'r1-s1', round: 1, seat: 's1', status: 'done', content: 'x', startedAt: 1_000, endedAt: 21_000 },
+				{ id: 'r1-s2', round: 1, seat: 's2', status: 'done', content: 'y', startedAt: 1_000, endedAt: 11_000 },
+				{ id: 'r2-s1', round: 2, seat: 's1', status: 'done', content: 'z', startedAt: hours, endedAt: hours + 30_000 }
+			],
+			conclusion: { status: 'done', content: '结论', model: 'c', name: 'c', startedAt: hours + 30_000, endedAt: hours + 40_000 }
+		});
+		expect(askWorked(more)).toBe(60);
 	});
 });

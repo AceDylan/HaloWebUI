@@ -77,7 +77,12 @@ describe('ModeDispatchCard', () => {
 		const responses = [
 			{
 				id: 'run-1',
-				run: run({ status: 'routing', assistant: null, answer: { status: 'waiting', content: '' } })
+				run: run({
+					status: 'routing',
+					plan: { status: 'running', startedAt: Date.now() },
+					assistant: null,
+					answer: { status: 'waiting', content: '' }
+				})
 			},
 			{ id: 'run-1', run: run() },
 			{
@@ -95,14 +100,19 @@ describe('ModeDispatchCard', () => {
 		await mount({ kind: 'answer', chatId: 'run-1', history });
 		await until(() => state() === 'routing', 'the dispatcher at work');
 		expect(text('[data-mode-dispatch-line]')).toContain('gpt-chat 在从助手库挑最合适的助手');
-		// one card with the steps, a halo on it while it works
+		// one card with the steps its page shows too (then the result back in this chat), lit
+		// while it works
 		const steps = () =>
 			[...target.querySelectorAll('[data-step]')].map(
 				(li: any) => `${li.getAttribute('data-step')}:${li.getAttribute('data-state')}`
 			);
-		expect(steps()).toEqual(['pick:active', 'answer:pending', 'report:pending']);
-		expect(target.querySelector('[data-mode-dispatch-stage]').className).toContain('tm-live');
-		expect(text('[data-mode-dispatch-stage-label]')).toBe('挑助手');
+		expect(steps()).toEqual(['route:active', 'assistant:pending', 'answer:pending', 'report:pending']);
+		expect(target.querySelector('[data-mode-dispatch-stage]').getAttribute('data-live')).toBe('true');
+		expect(target.querySelector('[data-step="route"]').getAttribute('aria-current')).toBe('step');
+		expect(text('[data-mode-dispatch-stage-label]')).toBe('理解问题');
+		// the mode's mark and its eyebrow, not an emoji
+		expect(text('[data-sc-eyebrow]')).toBe('ANSWER · #run1');
+		expect(target.querySelector('[data-sc-sigil]').getAttribute('data-state')).toBe('live');
 		expect(text('[data-mode-dispatch-clock]')).toMatch(/^已用 \d+s$/);
 		expect(target.querySelector('[data-mode-dispatch-open]').getAttribute('href')).toBe(
 			'/answer/run-1'
@@ -113,7 +123,7 @@ describe('ModeDispatchCard', () => {
 		expect(text('[data-mode-dispatch-line]')).toContain('合同审查 在回答');
 		expect(text('[data-mode-dispatch-preview]')).toContain('一般在退租后 30 天内');
 		expect(text('[data-mode-dispatch-facts]')).toBe('精答 · ⚖️合同审查');
-		expect(steps()).toEqual(['pick:done', 'answer:active', 'report:pending']);
+		expect(steps()).toEqual(['route:done', 'assistant:done', 'answer:active', 'report:pending']);
 
 		await until(() => state() === 'done', 'the answer written');
 		// just finished: on its way into the chat
@@ -135,8 +145,8 @@ describe('ModeDispatchCard', () => {
 		expect(text('[data-status="done"]')).toBe('已完成 · 已送达');
 		expect(text('[data-mode-dispatch-done]')).toContain('已发回这个对话');
 		expect(text('[data-mode-dispatch-line]')).toContain('新建了「合同审查」');
-		expect(steps()).toEqual(['pick:done', 'answer:done', 'report:done']);
-		expect(target.querySelector('[data-mode-dispatch-stage]').className).not.toContain('tm-live');
+		expect(steps()).toEqual(['route:done', 'assistant:done', 'answer:done', 'report:done']);
+		expect(target.querySelector('[data-mode-dispatch-stage]').getAttribute('data-live')).toBeNull();
 		expect(text('[data-mode-dispatch-stage-label]')).toBe('已发回');
 		expect(text('[data-mode-dispatch-clock]')).toBe('用时 42s');
 	});
@@ -167,18 +177,18 @@ describe('ModeDispatchCard', () => {
 				(li: any) => `${li.getAttribute('data-step')}:${li.getAttribute('data-state')}`
 			);
 		// not finished yet: a halo, 配图中, and the report waits for the picture
-		expect(steps()).toEqual(['pick:done', 'answer:done', 'picture:active', 'report:pending']);
+		expect(steps()).toEqual(['route:done', 'assistant:done', 'answer:done', 'picture:active', 'report:pending']);
 		expect(text('[data-mode-dispatch-stage-label]')).toBe('配图中');
 		expect(text('[data-mode-dispatch-line]')).toContain('正在配图 · 「手绘万能图」· 在画图');
 		expect(text('[data-mode-dispatch-clock]')).toMatch(/^配图已用 1\ds$/);
-		expect(target.querySelector('[data-mode-dispatch-stage]').className).toContain('tm-live');
+		expect(target.querySelector('[data-mode-dispatch-stage]').getAttribute('data-live')).toBe('true');
 		expect(target.querySelector('[data-mode-dispatch-drawing]')).toBeTruthy();
 		expect(target.querySelector('[data-mode-dispatch-bring]')).toBeFalsy();
-		expect(text('[data-mode-dispatch-card] .shrink-0')).toContain('配图中');
+		expect(text('[data-mode-dispatch-card] .sc-status')).toContain('配图中');
 
 		// drawn: on its way into the chat, counted from the picture (the text ended 30s ago)
 		await until(() => steps().includes('picture:done'), 'the picture drawn');
-		expect(steps()).toEqual(['pick:done', 'answer:done', 'picture:done', 'report:active']);
+		expect(steps()).toEqual(['route:done', 'assistant:done', 'answer:done', 'picture:done', 'report:active']);
 		expect(text('[data-mode-dispatch-stage-label]')).toBe('发回中');
 		expect(text('[data-mode-dispatch-done]')).toContain('结果已生成，正在同步到对话');
 	}, 30000);
@@ -219,10 +229,12 @@ describe('ModeDispatchCard', () => {
 			[...target.querySelectorAll('[data-step]')].map(
 				(li: any) => `${li.getAttribute('data-step')}:${li.getAttribute('data-state')}`
 			)
-		).toEqual(['pick:done', 'research:done', 'answer:failed', 'report:pending']);
+		).toEqual(['route:done', 'assistant:done', 'research:done', 'answer:failed', 'report:pending']);
 		expect(text('[data-mode-dispatch-line]')).toBe('上游超时');
 		expect(text('[data-mode-dispatch-stage-label]')).toBe('出错');
 		expect(text('[data-mode-dispatch-failure]')).toContain('结果照样发回这个对话');
+		// the same words as the page's button
+		expect(text('[data-mode-dispatch-resume]')).toBe('让「合同审查」重新回答');
 		expect(text('[data-mode-dispatch-open]')).toBe('打开精答 ↗');
 		expect(text('[data-mode-dispatch-facts]')).toBe('精答 · ⚖️合同审查 · 1 个来源');
 		expect(target.querySelector('[data-mode-dispatch-done]')).toBeFalsy();
@@ -285,7 +297,10 @@ describe('ModeDispatchCard', () => {
 				(li: any) => `${li.getAttribute('data-step')}:${li.getAttribute('data-state')}`
 			)
 		).toEqual(['talk:active', 'conclude:pending', 'report:pending']);
-		expect(text('[data-step="talk"]')).toBe('讨论 1/2');
+		// the talk with its rounds as a real count (none spoken through yet, round 1 of 2 going)
+		expect(text('[data-step="talk"] [data-step-label]')).toBe('讨论');
+		expect(target.querySelector('[data-step="talk"] [data-step-meter]').getAttribute('data-step-meter')).toBe('0/2');
+		expect(target.querySelector('[data-step="talk"]').getAttribute('title')).toContain('第 1/2 轮');
 		// each seat and what it is doing, the moderator last
 		expect(
 			[...target.querySelectorAll('[data-mode-dispatch-seats] li')].map((li: any) => [

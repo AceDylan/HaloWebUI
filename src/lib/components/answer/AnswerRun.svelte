@@ -10,23 +10,52 @@
 	import '$lib/components/teams/teams.css';
 	import '$lib/components/discuss/discuss.css';
 	import './answer.css';
-	import { chatId as currentChatId, config, mobile, models, showSidebar, socket, user, WEBUI_NAME } from '$lib/stores';
-	import { deleteAnswer, getAnswer, makeAnswerCard, makeAnswerPicture, retryAnswer, revertAnswerUpgrade, stopAnswer, type AnswerDetail, type AnswerRun } from '$lib/apis/answers';
+	import { chatId as currentChatId, config, mobile, models, pendingMessageReveal, showSidebar, socket, user, WEBUI_NAME } from '$lib/stores';
+	import {
+		deleteAnswer,
+		getAnswer,
+		makeAnswerCard,
+		makeAnswerPicture,
+		reportBackAnswer,
+		retryAnswer,
+		revertAnswerUpgrade,
+		stopAnswer,
+		type AnswerDetail,
+		type AnswerRun
+	} from '$lib/apis/answers';
 	import { refreshModels } from '$lib/services/models';
 	import { copyToClipboard } from '$lib/utils';
 	import { handOff, HANDOFF_PATH } from '$lib/utils/handoff';
 	import ConfirmDialog from '$lib/components/common/ConfirmDialog.svelte';
 	import MenuLines from '$lib/components/icons/MenuLines.svelte';
-	import { now, timeAgo } from '$lib/components/teams/clock';
+	import { elapsed, now, timeAgo } from '$lib/components/teams/clock';
+	import StatusChip from '$lib/components/teams/StatusChip.svelte';
+	import RunConsole from '$lib/components/starcore/RunConsole.svelte';
+	import ClampText from '$lib/components/starcore/ClampText.svelte';
+	import { trackHeight } from '$lib/components/starcore/track-height';
+	import { currentStep, reportStep, shortId, type RunTone, type TelemetryItem } from '$lib/components/starcore/run-model';
 	import ResearchPanel from '$lib/components/discuss/ResearchPanel.svelte';
 	import VaultNotesPanel from '$lib/components/discuss/VaultNotesPanel.svelte';
 	import LocalInspectPanel from '$lib/components/discuss/LocalInspectPanel.svelte';
 	import ConclusionPicture from '$lib/components/discuss/ConclusionPicture.svelte';
 	import ConclusionBody from '$lib/components/discuss/ConclusionBody.svelte';
 	import FinishChips from '$lib/components/discuss/FinishChips.svelte';
-	import { cardDesigning, linkCitations, modelById, retryText, seconds, tokens } from '$lib/components/discuss/model';
+	import { cardDesigning, linkCitations, modelById, pictureStep, retryText, seconds, tokens } from '$lib/components/discuss/model';
 	import AssistantAvatar from './AssistantAvatar.svelte';
-	import { ACTION_LABEL, actionSentence, answerContext, applyEvent, isDrawing, isLive, stagesOf, STATUS_LABEL, type AnswerEvent } from './model';
+	import {
+		ACTION_LABEL,
+		actionSentence,
+		answerActivity,
+		answerContext,
+		answerWorked,
+		applyEvent,
+		isDrawing,
+		isLive,
+		retryLabel,
+		runStepsOf,
+		STATUS_LABEL,
+		type AnswerEvent
+	} from './model';
 
 	/** One 精答: the dispatcher picking (or writing) an assistant, then its answer, streaming. */
 	export let chatId: string;
@@ -42,6 +71,8 @@
 	let pollTimer: ReturnType<typeof setInterval> | null = null;
 	let boundSocket: any = null;
 	let modelsRefreshedFor = '';
+	// the floating dock's height: the scroller keeps that much room under the last lines
+	let dockHeight = 0;
 
 	$: delivered = Boolean(run?.origin?.chatId && run.status === 'done' && detail?.report?.run_id === run.id && detail.report?.message_id);
 	$: awaitingDelivery = Boolean(run?.origin?.chatId && run.status === 'done' && !delivered);
@@ -49,9 +80,105 @@
 
 	$: title = detail?.title ?? '精答';
 	$: liveNow = !!run && isLive(run.status);
-	$: stages = run ? stagesOf(run, $now) : [];
 	// answered, the picture still being drawn (结论配图): not quite finished yet
 	$: drawing = isDrawing(run, $now);
+	// the run's 星核执行舱: the same steps, read-outs and controls as its card in a chat; sent from
+	// a chat, it ends with the result back in that chat, as the card does
+	$: steps = run
+		? [
+				...runStepsOf(run, $now),
+				...(run.origin?.chatId ? [reportStep({ delivered, ready: run.status === 'done' && !drawing })] : [])
+			]
+		: [];
+	$: ended = !!run && !liveNow && run.status !== 'done';
+	// the result going back to the chat it came from: on its way for a while after it was written
+	$: reportFrom = run?.illustration?.endedAt || run?.endedAt || 0;
+	$: arriving = awaitingDelivery && !drawing && reportFrom > 0 && $now * 1000 - reportFrom < 45000;
+	$: tone = (
+		liveNow || drawing
+			? 'moving'
+			: run?.status === 'done'
+				? awaitingDelivery
+					? 'arriving'
+					: 'done'
+				: run?.status === 'error'
+					? 'attention'
+					: ended
+						? 'paused'
+						: 'waiting'
+	) as RunTone;
+	$: statusText = run ? (drawing ? '已答完 · 配图中' : deliveryLabel || STATUS_LABEL[run.status] || run.status) : '';
+	$: chipStatus = liveNow || drawing ? 'running' : awaitingDelivery ? 'waiting_deps' : run?.status === 'done' ? 'done' : run?.status === 'error' ? 'failed' : 'stopped';
+	$: stageLabel = !run
+		? ''
+		: drawing
+			? '配图中'
+			: run.status === 'done'
+				? run.origin?.chatId
+					? delivered
+						? '已发回'
+						: arriving
+							? '发回中'
+							: '待发回'
+					: '已答完'
+				: liveNow
+					? (currentStep(steps)?.label ?? STATUS_LABEL[run.status])
+					: STATUS_LABEL[run.status] || run.status;
+	$: nowLine = !run
+		? ''
+		: ended
+			? run.status === 'error'
+				? run.error || '出错'
+				: run.status === 'interrupted'
+					? '服务重启打断了这次回答'
+					: `停在「${currentStep(steps)?.label ?? '精答'}」`
+			: drawing
+				? `正在配图 · ${run.illustration?.template ? `「${run.illustration.template}」· ` : ''}${pictureStep(run.illustration)}`
+				: answerActivity(run);
+	// how long it worked: its parts' own times (a run answered again later keeps its first start;
+	// the card in its chat shows this same figure)
+	$: worked = answerWorked(run, $now);
+	$: decider = run?.plan?.decider ?? null;
+	$: telemetry = (
+		run
+			? [
+					{
+						key: 'stage',
+						label: '阶段',
+						value: stageLabel,
+						lamp: tone,
+						tone: tone === 'attention' ? 'attention' : tone === 'paused' ? 'paused' : 'hue'
+					},
+					{
+						key: 'now',
+						label: liveNow || drawing ? '当前动作' : run.status === 'done' ? '完成' : run.status === 'error' ? '原因' : '状态',
+						value: nowLine,
+						wide: true,
+						live: liveNow || drawing,
+						...(ended ? { tone: tone === 'attention' ? 'attention' : 'paused' } : {}),
+						valueAttrs: { 'data-answer-now': true }
+					},
+					{ key: 'planner', label: '调度', value: run.planner?.name ?? '' },
+					...(decider
+						? [
+								{
+									key: 'decider',
+									label: '辅助决策',
+									value: `${decider.name}${decider.fallback ? '（未采用）' : ''}`,
+									title: decider.fallback ? `没用上：${decider.reason ?? ''}` : '',
+									attrs: { 'data-decision-note': true, 'data-fallback': decider.fallback ? 'true' : 'false' }
+								}
+							]
+						: []),
+					{ key: 'assistant', label: '助手', value: assistant?.name ?? '' },
+					{ key: 'sources', label: '来源', value: sources.length ? String(sources.length) : '', num: true },
+					...(worked !== null
+						? [{ key: 'clock', label: liveNow ? '已用' : '用时', value: elapsed(worked), num: true, attrs: { 'data-answer-clock': true } }]
+						: []),
+					{ key: 'tokens', label: 'tokens', value: tokens(answer?.usage?.total_tokens), num: true }
+				]
+			: []
+	) as TelemetryItem[];
 	$: assistant = run?.assistant ?? null;
 	$: answer = run?.answer ?? null;
 	$: sources = run?.research?.status === 'done' ? run.research.sources : [];
@@ -148,6 +275,27 @@
 		}
 	};
 	const stop = () => act(() => stopAnswer(localStorage.token, chatId), '已停止');
+	// 「看结果」: the reply it became in the chat it was sent from
+	const openResult = () => {
+		const origin = run?.origin?.chatId;
+		if (!origin) return;
+		if (detail?.report?.message_id) pendingMessageReveal.set({ chatId: origin, messageId: detail.report.message_id });
+		goto(`/c/${origin}`);
+	};
+	// 「重新同步结果」: it did not make it into that chat by itself (the chat stayed busy, a restart)
+	let bringing = false;
+	const bring = async () => {
+		if (bringing) return;
+		bringing = true;
+		try {
+			await reportBackAnswer(localStorage.token, chatId);
+			await load();
+		} catch (e: any) {
+			toast.error(e?.message || '同步失败');
+		} finally {
+			bringing = false;
+		}
+	};
 	const retry = () => act(() => retryAnswer(localStorage.token, chatId));
 	const revert = () => act(() => revertAnswerUpgrade(localStorage.token, chatId), `已撤销对「${assistant?.name}」的升级`);
 	// 「生成 HTML 卡片」 / 「生成配图」: only when asked for; the run's state events carry them on
@@ -219,18 +367,6 @@
 		<a href="/answer" class="halo-crumb shrink-0 px-1 hover:text-gray-900 dark:hover:text-white">精答</a>
 		<span class="shrink-0 text-gray-300 dark:text-gray-700" aria-hidden="true">/</span>
 		<span class="min-w-0 truncate text-sm font-medium text-gray-800 dark:text-gray-100" data-answer-title>{title}</span>
-		{#if run}
-			<span
-				class="ml-1 shrink-0 rounded-full px-2 py-0.5 text-[11px] {liveNow || drawing
-					? 'bg-blue-500/10 text-blue-600 dark:text-blue-300'
-					: awaitingDelivery
-						? 'bg-amber-500/10 text-amber-700 dark:text-amber-300'
-						: run.status === 'error'
-							? 'bg-red-500/10 text-red-600 dark:text-red-300'
-							: 'bg-gray-500/10 text-gray-500 dark:text-gray-400'}"
-				data-answer-status={drawing ? 'drawing' : run.status}>{drawing ? '已答完 · 配图中' : (deliveryLabel || STATUS_LABEL[run.status] || run.status)}</span
-			>
-		{/if}
 		<div class="relative ml-auto shrink-0">
 			<button
 				type="button"
@@ -268,7 +404,7 @@
 		</div>
 	</nav>
 
-	<div class="tm-scroll flex-1 overflow-y-auto px-4 pb-40">
+	<div class="tm-scroll flex-1 overflow-y-auto px-4" style="padding-bottom: {Math.max(96, dockHeight + 24)}px">
 		<div class="mx-auto flex max-w-3xl flex-col gap-6 pt-4 sm:pt-8">
 			{#if loadError}
 				<div class="flex flex-col items-center gap-3 py-24 text-center">
@@ -283,89 +419,133 @@
 				</div>
 			{:else}
 				<AutoRouteNotice mode="answer" targetId={chatId} />
-				<header class="tm-rise flex flex-col gap-3">
-					<div class="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-gray-400 dark:text-gray-500">
-						<span class="tm-eyebrow">问题</span>
-						<span aria-hidden="true">·</span>
-						<span>调度 {run.planner.name}</span>
-						{#if run.plan?.decider}
-							<span aria-hidden="true">·</span>
-							<span data-decision-note data-fallback={run.plan.decider.fallback ? 'true' : 'false'}
-								title={run.plan.decider.fallback ? `没用上：${run.plan.decider.reason ?? ''}` : ''}
-								>辅助决策 {run.plan.decider.name}{run.plan.decider.fallback ? '（未采用）' : ''}</span
+				<RunConsole
+					kind="answer"
+					variant="page"
+					code={shortId(chatId)}
+					eyebrow={[timeAgo(Math.floor(run.startedAt / 1000), $now)]}
+					{steps}
+					{tone}
+					{telemetry}
+					live={liveNow || drawing}
+					railLabel="精答的进度"
+					railHook="data-answer-stage"
+					railAttrs={{ 'data-answer-stages': true }}
+					data-answer-console
+				>
+					<svelte:fragment slot="title">
+						<div class="min-w-0 flex-1">
+							<ClampText
+								text={run.question}
+								lines={2}
+								class="dc-question whitespace-pre-wrap text-[19px] font-semibold leading-snug text-gray-950 sm:text-[22px] dark:text-white"
+								data-answer-question
+							/>
+						</div>
+					</svelte:fragment>
+					<span slot="status" data-answer-status={drawing ? 'drawing' : run.status}
+						><StatusChip status={chipStatus} label={statusText} size="sm" /></span
+					>
+					<svelte:fragment slot="facts">
+						{#if run.context?.text || run.origin?.chatId || run.files?.length}
+					<div class="mt-2 flex flex-col gap-2">
+						{#if run.context?.text}
+							<details class="dc-context text-xs text-gray-500 dark:text-gray-400" data-answer-context>
+								<summary class="inline-flex cursor-pointer items-center gap-1 rounded-full hover:text-gray-800 dark:hover:text-gray-200">
+									背景：{run.context.title ? `对话「${run.context.title}」` : '之前的对话'}
+								</summary>
+								<div class="sc-well mt-1.5 max-h-48 overflow-y-auto whitespace-pre-wrap leading-relaxed">{run.context.text}</div>
+								{#if run.context.chatId}
+									<a href="/c/{run.context.chatId}" class="mt-1 inline-block hover:underline">回到那个对话 →</a>
+								{/if}
+							</details>
+						{:else if run.origin?.chatId}
+							<a href="/c/{run.origin.chatId}" class="dc-context w-fit text-xs text-gray-500 hover:underline dark:text-gray-400" data-answer-origin
+								>从对话里交来的，答完会发回去 · 回到那个对话 →</a
 							>
 						{/if}
-						<span aria-hidden="true">·</span>
-						<span>{timeAgo(Math.floor(run.startedAt / 1000), $now)}</span>
+						{#if run.files?.length}
+							<div class="flex flex-wrap items-center gap-2" data-answer-files>
+								{#each run.files as f (f.id)}
+									{#if f.type === 'image'}
+										<a href="{WEBUI_API_BASE_URL}/files/{f.id}/content" target="_blank" rel="noopener noreferrer" title={f.name}
+											><img
+												src="{WEBUI_API_BASE_URL}/files/{f.id}/content"
+												alt={f.name}
+												loading="lazy"
+												class="size-14 rounded-xl object-cover ring-1 ring-gray-200/70 dark:ring-white/10"
+											/></a
+										>
+									{:else}
+										<a href="{WEBUI_API_BASE_URL}/files/{f.id}/content" target="_blank" rel="noopener noreferrer" class="dc-chip max-w-[16rem]" title={f.name}
+											><svg class="size-3.5 shrink-0" viewBox="0 0 16 16" fill="none" aria-hidden="true"
+												><path d="M4 1.8h5l3 3v9.4H4z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" /><path
+													d="M9 1.8v3h3"
+													stroke="currentColor"
+													stroke-width="1.2"
+													stroke-linejoin="round"
+												/></svg
+											><span class="truncate">{f.name}</span></a
+										>
+									{/if}
+								{/each}
+							</div>
+						{/if}
 					</div>
-					<p class="dc-question text-[19px] font-semibold leading-snug whitespace-pre-wrap text-gray-950 sm:text-[22px] dark:text-white" data-answer-question>
-						{run.question}
-					</p>
-					{#if run.context?.text}
-						<details class="dc-context text-xs text-gray-500 dark:text-gray-400" data-answer-context>
-							<summary class="inline-flex cursor-pointer items-center gap-1 rounded-full hover:text-gray-800 dark:hover:text-gray-200">
-								背景：{run.context.title ? `对话「${run.context.title}」` : '之前的对话'}
-							</summary>
-							<div class="mt-1.5 max-h-48 overflow-y-auto whitespace-pre-wrap rounded-xl bg-gray-500/5 px-3 py-2 leading-relaxed">{run.context.text}</div>
-							{#if run.context.chatId}
-								<a href="/c/{run.context.chatId}" class="mt-1 inline-block hover:underline">回到那个对话 →</a>
-							{/if}
-						</details>
-					{:else if run.origin?.chatId}
-						<a href="/c/{run.origin.chatId}" class="dc-context text-xs text-gray-500 hover:underline dark:text-gray-400" data-answer-origin
-							>从对话里交来的，答完会发回去 · 回到那个对话 →</a
-						>
-					{/if}
-					{#if run.files?.length}
-						<div class="flex flex-wrap items-center gap-2" data-answer-files>
-							{#each run.files as f (f.id)}
-								{#if f.type === 'image'}
-									<a href="{WEBUI_API_BASE_URL}/files/{f.id}/content" target="_blank" rel="noopener noreferrer" title={f.name}
-										><img
-											src="{WEBUI_API_BASE_URL}/files/{f.id}/content"
-											alt={f.name}
-											loading="lazy"
-											class="size-14 rounded-xl object-cover ring-1 ring-gray-200/70 dark:ring-white/10"
-										/></a
+						{/if}
+					</svelte:fragment>
+
+					<!-- the run's controls, where its card in a chat has them -->
+					<svelte:fragment slot="actions">
+						{#if liveNow}
+							<button type="button" class="tm-btn-ghost tm-btn-danger sc-stop" disabled={busy} on:click={stop} data-answer-stop>停止</button>
+						{:else if ended}
+							<!-- why it ended is the read-out above (as on its card); here, picking it up -->
+							<div
+								class="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-2 text-xs text-gray-500 dark:text-gray-400"
+								data-answer-failure={run.status}
+							>
+								<span class="min-w-0 flex-1 basis-40"
+									>{run.origin?.chatId ? '接着答完，结果照样发回原对话。' : '可以用同一个助手接着答。'}</span
+								>
+								{#if canRetry}
+									<button type="button" class="tm-btn-primary shrink-0 !px-3 !py-1.5 !text-xs" disabled={busy} on:click={retry} data-answer-retry>
+										{retryLabel(run)}
+									</button>
+								{/if}
+							</div>
+						{:else if run.status === 'done' && run.origin?.chatId}
+							<div
+								class="flex min-w-0 flex-1 flex-wrap items-center gap-2 text-xs text-gray-600 dark:text-gray-300"
+								data-answer-delivery={delivered ? 'done' : drawing ? 'drawing' : arriving ? 'arriving' : 'waiting'}
+							>
+								{#if drawing}
+									<span class="flex min-w-0 flex-1 items-center gap-1.5"
+										><i class="sc-lamp" data-tone="moving" aria-hidden="true" />还在配图，画好后连图一起发回原对话…</span
+									>
+								{:else if delivered}
+									<span class="min-w-0 flex-1">已发回原对话，可以在那里接着追问。</span>
+									<button type="button" class="tm-btn-ghost ad-jump !px-2.5 !py-1 !text-xs" on:click={openResult} data-answer-open-result
+										>到原对话看结果 →</button
+									>
+								{:else if arriving}
+									<span class="flex min-w-0 flex-1 items-center gap-1.5"
+										><i class="sc-lamp" data-tone="arriving" aria-hidden="true" />结果已生成，正在同步到原对话…</span
 									>
 								{:else}
-									<a href="{WEBUI_API_BASE_URL}/files/{f.id}/content" target="_blank" rel="noopener noreferrer" class="dc-chip max-w-[16rem]" title={f.name}
-										><svg class="size-3.5 shrink-0" viewBox="0 0 16 16" fill="none" aria-hidden="true"
-											><path d="M4 1.8h5l3 3v9.4H4z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" /><path
-												d="M9 1.8v3h3"
-												stroke="currentColor"
-												stroke-width="1.2"
-												stroke-linejoin="round"
-											/></svg
-										><span class="truncate">{f.name}</span></a
+									<span class="min-w-0 flex-1">结果已生成，还没同步到原对话。</span>
+									<button
+										type="button"
+										class="tm-btn-ghost ad-jump !px-2.5 !py-1 !text-xs disabled:opacity-60"
+										disabled={bringing}
+										on:click={bring}
+										data-answer-bring>{bringing ? '正在同步…' : '重新同步结果'}</button
 									>
 								{/if}
-							{/each}
-						</div>
-					{/if}
-				</header>
-
-				<ol class="ad-pipe tm-rise" style="--i:1; --ad-steps: {stages.length}" aria-label="进度" data-answer-stages>
-					{#each stages as s (s.key)}
-						<li class="ad-step" data-state={s.state} data-answer-stage={s.key}>
-							<span class="ad-dot" aria-hidden="true">
-								{#if s.state === 'done'}
-									<svg class="size-3" viewBox="0 0 16 16" fill="none"
-										><path d="m3.5 8.5 3 3 6-7" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg
-									>
-								{:else if s.state === 'error'}
-									<span class="text-[11px] font-bold">!</span>
-								{:else if s.state === 'active'}
-									<span class="size-1.5 rounded-full bg-current" />
-								{/if}
-							</span>
-							<span class="ad-step-label truncate text-[12.5px] font-medium text-gray-800 dark:text-gray-100">{s.label}</span>
-							{#if s.note}
-								<span class="-mt-1 truncate text-[11px] text-gray-400 dark:text-gray-500" title={s.note}>{s.note}</span>
-							{/if}
-						</li>
-					{/each}
-				</ol>
+							</div>
+						{/if}
+					</svelte:fragment>
+				</RunConsole>
 
 				{#if assistant}
 					<section class="ad-assistant flex flex-col gap-3 p-4 pl-5" data-action={assistant.action} data-answer-assistant={assistant.action}>
@@ -459,7 +639,7 @@
 										· {run.status === 'inspecting' ? '等本机只读取证完成' : run.status === 'researching' ? '等资料查完' : '准备中'}
 									{:else if answerState === 'done'}
 										{[
-											took !== null ? `用时 ${took}s` : '',
+											took !== null ? `作答用时 ${took}s` : '',
 											answer?.usage?.total_tokens ? `${tokens(answer.usage.total_tokens)} tokens` : '',
 											drawing ? '正在配图…' : '',
 											cardDesigning(run.card, $now) ? '正在排版卡片…' : ''
@@ -511,35 +691,14 @@
 					</section>
 				{/if}
 
-				{#if (run.status === 'error' && run.error) || run.status === 'interrupted' || run.status === 'stopped'}
-					<div
-						class="flex flex-wrap items-center gap-2 rounded-xl px-3 py-2 text-xs {run.status === 'error'
-							? 'bg-red-500/5 text-red-700 dark:text-red-300'
-							: 'bg-amber-500/5 text-amber-700 dark:text-amber-300'}"
-						data-answer-failure={run.status}
-					>
-						<p class="min-w-0 flex-1">
-							{run.status === 'error' ? `出错：${run.error}` : run.status === 'interrupted' ? '服务重启打断了这次回答。' : '已停止。'}
-						</p>
-						{#if canRetry}
-							<button type="button" class="dc-chip shrink-0 !text-current" disabled={busy} on:click={retry} data-answer-retry>
-								{assistant && run.plan.status === 'done' ? `让「${assistant.name}」重新回答` : '重新开始'}
-							</button>
-						{/if}
-					</div>
-				{/if}
 			{/if}
 		</div>
 	</div>
 
-	{#if run}
-		<div class="dc-dock-wrap pointer-events-none absolute inset-x-0 bottom-0 px-3 pb-3 sm:px-6 sm:pb-5" data-answer-dock>
+	{#if run?.status === 'done'}
+		<div class="dc-dock-wrap pointer-events-none absolute inset-x-0 bottom-0 px-3 pb-3 sm:px-6 sm:pb-5" data-answer-dock use:trackHeight={(h) => (dockHeight = h)}>
 			<div class="pointer-events-auto mx-auto flex max-w-3xl flex-wrap items-center justify-center gap-2">
-				{#if liveNow}
-					<button type="button" class="tm-btn-ghost" disabled={busy} on:click={stop} data-answer-stop
-						><span class="size-2.5 rounded-[2px] bg-current" aria-hidden="true" />停止</button
-					>
-				{:else if run.status === 'done'}
+				{#if run.status === 'done'}
 					<a class="tm-btn-primary" href="/c/{chatId}" data-answer-followup transition:fade={{ duration: 150 }}>
 						{detail?.followups ? `回到对话（已追问 ${detail.followups} 次）` : '到对话里继续追问'}
 						<svg class="size-3.5" viewBox="0 0 16 16" fill="none" aria-hidden="true"

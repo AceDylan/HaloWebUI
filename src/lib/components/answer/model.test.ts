@@ -1,7 +1,18 @@
 import { describe, expect, it } from 'vitest';
 
 import type { AnswerRun } from '$lib/apis/answers';
-import { actionSentence, answerContext, applyEvent, isDrawing, isLive, stagesOf } from './model';
+import {
+	actionSentence,
+	answerActivity,
+	answerContext,
+	answerWorked,
+	applyEvent,
+	isDrawing,
+	isLive,
+	retryLabel,
+	runStepsOf,
+	stagesOf
+} from './model';
 import { pictureError, pictureState, PICTURE_STALE_SECONDS } from '$lib/components/discuss/model';
 
 const run = (over: Partial<AnswerRun> = {}): AnswerRun => ({
@@ -130,5 +141,71 @@ describe('结论配图 in the steps', () => {
 		expect(pictureError(stale.illustration, now)).toBe('配图被中断（服务重启）');
 		expect(isDrawing(stale, now)).toBe(false);
 		expect(stagesOf(stale, now).at(-1)).toMatchObject({ key: 'picture', state: 'error' });
+	});
+});
+
+describe('runStepsOf (the starcore rail, page and card alike)', () => {
+	const key = (r: AnswerRun, now?: number) => runStepsOf(r, now).map((s) => `${s.key}:${s.state}`);
+
+	it('speaks the shared vocabulary: waiting is pending, an error is failed', () => {
+		expect(key(run())).toEqual(['route:active', 'assistant:pending', 'answer:pending']);
+		const failed = run({
+			status: 'error',
+			plan: { status: 'error', action: 'direct' },
+			assistant: { id: 'p', name: 'gpt-chat', action: 'direct', saved: true },
+			answer: { status: 'error', content: '', startedAt: 2, error: 'boom' }
+		});
+		expect(key(failed)).toEqual(['route:failed', 'assistant:done', 'answer:failed']);
+	});
+
+	it('marks where a stopped run ended; the steps after it read as not reached, not skipped', () => {
+		const stopped = run({
+			status: 'stopped',
+			plan: { status: 'done', action: 'use', webSearch: true },
+			assistant: { id: 'a1', name: '合同审查', action: 'use', saved: true },
+			research: null
+		});
+		expect(key(stopped)).toEqual(['route:done', 'assistant:done', 'research:stopped', 'answer:pending']);
+		// a step that said it was not needed stays skipped
+		const notNeeded = run({
+			status: 'error',
+			plan: { status: 'done', action: 'use', webSearch: true },
+			assistant: { id: 'a1', name: '合同审查', action: 'use', saved: true },
+			research: { status: 'skipped', queries: [], sources: [] }
+		});
+		expect(key(notNeeded)).toEqual(['route:done', 'assistant:done', 'research:skipped', 'answer:failed']);
+	});
+
+	it('between two steps, the one its status names is at work', () => {
+		const answering = run({
+			status: 'answering',
+			plan: { status: 'done', action: 'use' },
+			assistant: { id: 'a1', name: '合同审查', action: 'use', saved: true },
+			answer: { status: 'waiting', content: '' }
+		});
+		expect(key(answering)).toEqual(['route:done', 'assistant:done', 'answer:active']);
+		expect(answerActivity(answering)).toBe('合同审查 在回答');
+		expect(answerActivity(run())).toBe('gpt-chat 在从助手库挑最合适的助手');
+		expect(retryLabel(answering)).toBe('让「合同审查」重新回答');
+		expect(retryLabel(run({ status: 'stopped' }))).toBe('重新开始');
+	});
+});
+
+describe('answerWorked', () => {
+	it('is the time the parts took, not the days a run waited before it was answered again', () => {
+		// 理解问题 on 11-26, 重试 on 11-28: the run keeps its first start
+		const day = 24 * 3600_000;
+		const retried = run({
+			status: 'done',
+			startedAt: 1_000,
+			endedAt: 2 * day + 28_000,
+			plan: { status: 'done', startedAt: 1_000, endedAt: 12_000 },
+			answer: { status: 'done', content: '答', startedAt: 2 * day + 1_000, endedAt: 2 * day + 28_000 }
+		});
+		expect(answerWorked(retried)).toBe(38);
+		// older records without part times: the run's own start and end
+		expect(answerWorked(run({ status: 'done', plan: { status: 'done' }, startedAt: 1_000, endedAt: 43_000 }))).toBe(42);
+		// at work: the open part runs to now
+		expect(answerWorked(run({ plan: { status: 'running', startedAt: 1_000 } }), 31)).toBe(30);
 	});
 });

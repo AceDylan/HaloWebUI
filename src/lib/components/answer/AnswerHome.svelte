@@ -364,7 +364,7 @@
 	});
 </script>
 
-<div class="tm-ambient relative flex h-screen max-h-[100dvh] w-full flex-col" data-teams-ui data-discuss-ui data-answer-ui data-answer-home>
+<div class="tm-ambient relative flex h-screen max-h-[100dvh] w-full flex-col" data-teams-ui data-discuss-ui data-answer-ui data-answer-home data-sc-kind="answer">
 	<nav class="halo-mode-nav flex flex-nowrap items-center gap-2 px-3 py-2">
 		<div class="{$mobile ? '' : 'hidden'} flex flex-none items-center">
 			<button class="rounded-xl p-1.5 hover:bg-gray-100 dark:hover:bg-gray-850" on:click={() => showSidebar.set(!$showSidebar)} aria-label="切换侧栏"

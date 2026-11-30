@@ -1016,10 +1016,10 @@
 		if (music?.url.startsWith('blob:')) URL.revokeObjectURL(music.url);
 	});
 
-	const chip =
-		'rounded-full border px-2.5 py-1 text-xs font-medium transition disabled:opacity-50 border-gray-200/70 bg-white/80 text-gray-600 hover:border-gray-300 hover:text-gray-900 dark:border-gray-700/60 dark:bg-white/[0.03] dark:text-gray-300 dark:hover:border-gray-600 dark:hover:text-white';
-	const chipOn =
-		'rounded-full border px-2.5 py-1 text-xs font-medium transition border-gray-900 bg-gray-900 text-white dark:border-white dark:bg-white dark:text-gray-900';
+	// option pills: the same selected-state language as every mode page (starcore.css: the mode's
+	// hue lit — an edge, a faint tint from below and a line along the bottom)
+	const chip = 'sc-opt';
+	const chipOn = 'sc-opt is-on';
 </script>
 
 {#if origin}
@@ -1050,7 +1050,7 @@
 					role="radio"
 					aria-checked={settings.kind === k.key}
 					class="min-w-0 rounded-xl border px-3 py-2 text-left transition {settings.kind === k.key
-						? 'border-gray-900 bg-gray-900 text-white shadow-sm dark:border-white dark:bg-white dark:text-gray-900'
+						? 'sc-lit'
 						: 'border-gray-200/70 bg-white/70 text-gray-700 hover:border-gray-300 dark:border-gray-700/60 dark:bg-white/[0.03] dark:text-gray-200 dark:hover:border-gray-600'}"
 					on:click={() => setKind(k.key)}
 					data-video-kind={k.key}
@@ -1068,7 +1068,7 @@
 		<div class="mb-4 glass-item p-3 space-y-2" data-video-douyin-templates>
 			<div class="flex flex-wrap items-center justify-between gap-2">
 				<div class="flex items-center gap-2">
-					<span class="inline-flex items-center rounded-full bg-indigo-500/15 px-2 py-0.5 text-[11px] font-semibold text-indigo-600 dark:text-indigo-300">多风格动画</span>
+					<span class="sc-lit-badge inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-semibold">多风格动画</span>
 					<span class="text-xs font-semibold text-gray-900 dark:text-gray-100">一键动画配方</span>
 				</div>
 				<span class="text-[11px] text-gray-500 dark:text-gray-400">拒绝纯文字动效 · 配好贴合字幕的动画画风、分屏 JIZURA 与 9:16 抖音优化</span>
@@ -1079,7 +1079,7 @@
 					<button
 						type="button"
 						class="min-w-0 rounded-xl border px-2.5 py-2 text-left transition {active
-							? 'border-indigo-500 bg-indigo-50/90 text-gray-900 ring-1 ring-indigo-500/30 dark:border-indigo-400 dark:bg-indigo-950/35 dark:text-white'
+							? 'sc-lit'
 							: 'border-gray-200/70 bg-white/75 text-gray-700 hover:border-gray-300 hover:bg-white dark:border-gray-700/60 dark:bg-white/[0.03] dark:text-gray-200 dark:hover:border-gray-500'}"
 						aria-pressed={active}
 						on:click={() => applyTemplate(tpl)}
@@ -1088,7 +1088,7 @@
 						<div class="flex items-center justify-between gap-1">
 							<span class="truncate text-xs font-semibold">{tpl.label}</span>
 							<span class="shrink-0 rounded-full px-1.5 py-0.5 text-[9.5px] font-medium {active
-								? 'bg-indigo-600 text-white'
+								? 'sc-lit-badge'
 								: 'bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-300'}">{tpl.badge}</span>
 						</div>
 						<div class="mt-0.5 truncate text-[10.5px] text-gray-500 dark:text-gray-400">{tpl.sub}</div>
@@ -1170,7 +1170,7 @@
 						{#if activeTemplate}
 							<button
 								type="button"
-								class="rounded-full border border-rose-200 bg-rose-50/70 px-2.5 py-0.5 text-rose-700 transition hover:bg-rose-100 dark:border-rose-800/60 dark:bg-rose-950/30 dark:text-rose-300 dark:hover:bg-rose-950/60"
+								class="sc-opt"
 								on:click={() => fillSample(activeTemplate.sample)}
 							>填入「{activeTemplate.label}」示例</button>
 						{/if}
@@ -1396,23 +1396,23 @@
 					<span class="rounded-full bg-gray-100 px-2 py-0.5 font-medium text-gray-700 dark:bg-gray-800 dark:text-gray-200">{settings.frame}</span>
 					{#if !isMv}
 						<span class="rounded-full bg-gray-100 px-2 py-0.5 font-medium text-gray-700 dark:bg-gray-800 dark:text-gray-200">{lengthSummary}</span>
-						<span class="rounded-full bg-indigo-500/12 px-2 py-0.5 font-medium text-indigo-700 dark:text-indigo-300">{recipe.label} · {resolvedStyleLabel}</span>
+						<span class="sc-lit-badge rounded-full px-2 py-0.5 font-medium">{recipe.label} · {resolvedStyleLabel}</span>
 						{#if settings.recipe !== 'footage' && settings.creative && settings.creative !== 'auto'}
-							<span class="rounded-full bg-amber-500/12 px-2 py-0.5 font-medium text-amber-700 dark:text-amber-300">编排 · {activeCreative.label}</span>
+							<span class="sc-lit-badge rounded-full px-2 py-0.5 font-medium">编排 · {activeCreative.label}</span>
 						{/if}
 						{#if settings.recipe === 'split-jizura' || (settings.recipe !== 'footage' && settings.jizuraAccent)}
-							<span class="rounded-full bg-violet-500/12 px-2 py-0.5 font-medium text-violet-700 dark:text-violet-300">
+							<span class="sc-lit-badge rounded-full px-2 py-0.5 font-medium">
 								JIZURA · {settings.recipe === 'split-jizura' ? (resolvedSplitDir === 'tb' ? '上下分屏' : '左右分屏') : activeMvTheme.label}
 							</span>
 						{/if}
 						{#if settings.douyin}
-							<span class="rounded-full bg-rose-500/12 px-2 py-0.5 font-medium text-rose-700 dark:text-rose-300">抖音动画 · {activeHook.label}</span>
+							<span class="sc-lit-badge rounded-full px-2 py-0.5 font-medium">抖音动画 · {activeHook.label}</span>
 						{/if}
-						<span class="rounded-full bg-emerald-500/12 px-2 py-0.5 font-medium text-emerald-700 dark:text-emerald-300">{activePace.label}</span>
+						<span class="sc-lit-badge rounded-full px-2 py-0.5 font-medium">{activePace.label}</span>
 						<span class="rounded-full bg-gray-100 px-2 py-0.5 text-gray-600 dark:bg-gray-800 dark:text-gray-300">{activeVoiceLabel}</span>
 					{:else}
-						<span class="rounded-full bg-indigo-500/12 px-2 py-0.5 font-medium text-indigo-700 dark:text-indigo-300">{activeMvVisual.label}</span>
-						<span class="rounded-full bg-violet-500/12 px-2 py-0.5 font-medium text-violet-700 dark:text-violet-300">{resolvedStyleLabel} × JIZURA({activeMvTheme.label})</span>
+						<span class="sc-lit-badge rounded-full px-2 py-0.5 font-medium">{activeMvVisual.label}</span>
+						<span class="sc-lit-badge rounded-full px-2 py-0.5 font-medium">{resolvedStyleLabel} × JIZURA({activeMvTheme.label})</span>
 					{/if}
 					<span class="rounded-full bg-gray-100 px-2 py-0.5 text-gray-600 dark:bg-gray-800 dark:text-gray-300">{maker.label} · {place.label}</span>
 				</div>
@@ -1511,15 +1511,13 @@
 			<!-- Card 1: Douyin Viral Engine + Core Output Spec -->
 			<div class="glass-item p-4 space-y-3.5">
 				{#if !isMv}
-					<div class="space-y-2 rounded-xl border p-3 transition {settings.douyin
-						? 'border-rose-300/70 bg-rose-50/40 dark:border-rose-500/35 dark:bg-rose-950/20'
-						: 'border-gray-200/70 bg-gray-50/40 dark:border-gray-700/60 dark:bg-white/[0.02]'}" data-video-douyin-panel>
+					<div class="sc-panel space-y-2 p-3 {settings.douyin ? 'is-on' : ''}" data-video-douyin-panel>
 						<div class="flex items-center justify-between gap-2">
 							<div class="min-w-0">
 								<div class="flex items-center gap-1.5 text-sm font-semibold text-gray-900 dark:text-gray-100">
 									<span>抖音爆款优化</span>
 									{#if settings.douyin && settings.frame === '9:16'}
-										<span class="rounded-full bg-rose-500/15 px-1.5 py-0.5 text-[10px] font-medium text-rose-600 dark:text-rose-300">9:16 安全区已保护</span>
+										<span class="sc-lit-badge rounded-full px-1.5 py-0.5 text-[10px] font-medium">9:16 安全区已保护</span>
 									{/if}
 								</div>
 								<p class="text-[11px] text-gray-500 dark:text-gray-400">
@@ -1532,12 +1530,13 @@
 								type="button"
 								role="switch"
 								aria-checked={settings.douyin}
-								class="shrink-0 rounded-full border px-3 py-1 text-xs font-semibold transition {settings.douyin
-									? 'border-rose-600 bg-rose-600 text-white dark:border-rose-500 dark:bg-rose-500'
-									: 'border-gray-300 bg-white text-gray-600 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-300'}"
+								class="sc-switch"
 								on:click={() => (settings = { ...settings, douyin: !settings.douyin })}
 								data-video-douyin-toggle
-							>{settings.douyin ? '已开启' : '未开启'}</button>
+								><span class="sc-switch-track" aria-hidden="true"><span class="sc-switch-thumb" /></span><span class="sc-switch-label"
+									>{settings.douyin ? '已开启' : '未开启'}</span
+								></button
+							>
 						</div>
 
 						{#if settings.douyin}
@@ -1651,7 +1650,7 @@
 								<button
 									type="button"
 									class="rounded-xl border px-3 py-2 text-left transition {settings.mvVisual === v.key
-										? 'border-gray-900 bg-gray-900 text-white dark:border-white dark:bg-white dark:text-gray-900'
+										? 'sc-lit'
 										: 'border-gray-200/70 bg-white/70 text-gray-700 hover:border-gray-300 dark:border-gray-700/60 dark:bg-white/[0.03] dark:text-gray-200 dark:hover:border-gray-600'}"
 									aria-pressed={settings.mvVisual === v.key}
 									on:click={() => (settings = { ...settings, mvVisual: v.key })}
@@ -1661,8 +1660,8 @@
 										<span class="text-xs font-semibold sm:text-sm">{v.label}</span>
 										{#if v.tag}
 											<span class="shrink-0 rounded-full px-1.5 py-0.5 text-[9.5px] font-medium {settings.mvVisual === v.key
-												? 'bg-white/20 text-white dark:bg-gray-900/15 dark:text-gray-900'
-												: 'bg-indigo-500/12 text-indigo-600 dark:text-indigo-300'}">{v.tag}</span>
+												? 'sc-lit-badge'
+												: 'bg-gray-500/10 text-gray-600 dark:text-gray-300'}">{v.tag}</span>
 										{/if}
 									</div>
 									<div class="mt-0.5 text-[11px] opacity-75">{v.sub}</div>
@@ -1685,10 +1684,10 @@
 						onChange={(style, customStyle) => (settings = { ...settings, style, customStyle })}
 					/>
 
-					<div class="space-y-3 rounded-xl border border-violet-200/70 bg-violet-50/35 p-3 dark:border-violet-500/30 dark:bg-violet-950/20" data-video-mv-themes>
+					<div class="sc-panel space-y-3 p-3" data-video-mv-themes>
 						<div class="flex flex-wrap items-center justify-between gap-2">
 							<div class="text-sm font-semibold text-gray-900 dark:text-gray-100">PC JIZURA 动效风格</div>
-							<span class="text-[11px] text-violet-700 dark:text-violet-300">
+							<span class="text-[11px] text-gray-500 dark:text-gray-400">
 								{settings.mvVisual === 'animated' ? '用于片头/间奏/高潮动效联动' : '用于动效半屏（27 种风格）'}
 							</span>
 						</div>
@@ -1699,7 +1698,7 @@
 									<button
 										type="button"
 										class="rounded-xl border px-2.5 py-1.5 text-left transition {settings.mvTheme === t.key
-											? 'border-gray-900 bg-gray-900 text-white dark:border-white dark:bg-white dark:text-gray-900'
+											? 'sc-lit'
 											: 'border-gray-200/70 bg-white/80 text-gray-700 hover:border-gray-300 dark:border-gray-700/60 dark:bg-white/[0.03] dark:text-gray-200 dark:hover:border-gray-600'}"
 										aria-pressed={settings.mvTheme === t.key}
 										on:click={() => (settings = { ...settings, mvTheme: t.key })}
@@ -1740,7 +1739,7 @@
 								<button
 									type="button"
 									class="rounded-xl border px-2.5 py-2 text-left transition {settings.recipe === r.key
-										? 'border-gray-900 bg-gray-900 text-white dark:border-white dark:bg-white dark:text-gray-900'
+										? 'sc-lit'
 										: 'border-gray-200/70 bg-white/70 text-gray-700 hover:border-gray-300 dark:border-gray-700/60 dark:bg-white/[0.03] dark:text-gray-200 dark:hover:border-gray-600'}"
 									aria-pressed={settings.recipe === r.key}
 									on:click={() => (settings = { ...settings, recipe: r.key })}
@@ -1777,10 +1776,10 @@
 					{/if}
 
 					{#if settings.recipe === 'split-jizura'}
-						<div class="space-y-3 rounded-xl border border-violet-200/70 bg-violet-50/35 p-3 dark:border-violet-500/30 dark:bg-violet-950/20" data-video-jizura-panel>
+						<div class="sc-panel space-y-3 p-3" data-video-jizura-panel>
 							<div class="flex flex-wrap items-center justify-between gap-2">
 								<span class="text-xs font-semibold text-gray-900 dark:text-gray-100">分屏布局与 PC JIZURA 动效</span>
-								<span class="text-[11px] text-violet-700 dark:text-violet-300">一半卡通动画 + 一半 JIZURA</span>
+								<span class="text-[11px] text-gray-500 dark:text-gray-400">一半卡通动画 + 一半 JIZURA</span>
 							</div>
 							<div class="space-y-1.5">
 								<div class="text-[11px] font-medium text-gray-600 dark:text-gray-300">分屏方向</div>
@@ -1843,12 +1842,13 @@
 									type="button"
 									role="switch"
 									aria-checked={settings.jizuraAccent}
-									class="shrink-0 rounded-full border px-2.5 py-1 text-xs font-medium transition {settings.jizuraAccent
-										? 'border-violet-600 bg-violet-600 text-white dark:border-violet-500 dark:bg-violet-500'
-										: 'border-gray-300 bg-white text-gray-600 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-300'}"
+									class="sc-switch"
 									on:click={() => (settings = { ...settings, jizuraAccent: !settings.jizuraAccent })}
 									data-video-jizura-accent
-								>{settings.jizuraAccent ? '已开启' : '未开启'}</button>
+									><span class="sc-switch-track" aria-hidden="true"><span class="sc-switch-thumb" /></span><span class="sc-switch-label"
+										>{settings.jizuraAccent ? '已开启' : '未开启'}</span
+									></button
+								>
 							</div>
 							{#if settings.jizuraAccent}
 								<div class="flex flex-wrap gap-1.5 pt-0.5">
@@ -1937,7 +1937,7 @@
 							<button
 								type="button"
 								class="min-w-0 rounded-xl border px-2 py-1.5 text-left transition {settings.maker === m.key
-									? 'border-gray-900 bg-gray-900 text-white dark:border-white dark:bg-white dark:text-gray-900'
+									? 'sc-lit'
 									: 'border-gray-200/70 bg-white/70 text-gray-700 hover:border-gray-300 dark:border-gray-700/60 dark:bg-white/[0.03] dark:text-gray-200 dark:hover:border-gray-600'}"
 								aria-pressed={settings.maker === m.key}
 								on:click={() => (settings = { ...settings, maker: m.key })}
@@ -1962,7 +1962,7 @@
 							<button
 								type="button"
 								class="min-w-0 rounded-xl border px-2.5 py-1.5 text-left transition {settings.place === p.key
-									? 'border-gray-900 bg-gray-900 text-white dark:border-white dark:bg-white dark:text-gray-900'
+									? 'sc-lit'
 									: 'border-gray-200/70 bg-white/70 text-gray-700 hover:border-gray-300 dark:border-gray-700/60 dark:bg-white/[0.03] dark:text-gray-200 dark:hover:border-gray-600'}"
 								aria-pressed={settings.place === p.key}
 								on:click={() => (settings = { ...settings, place: p.key })}

@@ -347,6 +347,7 @@
 	data-teams-ui
 	data-discuss-ui
 	data-auto-home
+	data-sc-kind="auto"
 >
 	<nav class="halo-mode-nav flex flex-nowrap items-center gap-2 px-3 py-2">
 		{#if $mobile}<button

@@ -1094,6 +1094,158 @@
 	}
 }
 
+/* --- 当前能力色相点亮: one selected-state language for options, cards and switches ---------- */
+.sc-opt {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.3rem;
+	border-radius: 9999px;
+	border: 1px solid rgb(15 23 42 / 0.12);
+	background: rgb(255 255 255 / 0.8);
+	padding: 0.25rem 0.625rem;
+	font-size: 12px;
+	font-weight: 500;
+	line-height: 1.3;
+	color: rgb(71 85 105);
+	transition:
+		color 0.15s ease,
+		border-color 0.15s ease,
+		background 0.2s ease,
+		box-shadow 0.2s ease;
+}
+:is(.dark .sc-opt) {
+	border-color: rgb(255 255 255 / 0.1);
+	background: rgb(255 255 255 / 0.03);
+	color: rgb(203 213 225);
+}
+.sc-opt:hover:not(:disabled) {
+	border-color: hsl(var(--sc-hue, 212 96% 50%) / 0.45);
+	color: rgb(15 23 42);
+}
+:is(.dark .sc-opt:hover:not(:disabled)) {
+	color: #fff;
+}
+.sc-opt:disabled {
+	opacity: 0.5;
+	cursor: not-allowed;
+}
+/* lit: an edge in the hue, a faint tint from below, a line along the bottom (no glow) */
+.sc-opt.is-on,
+.sc-lit {
+	color: rgb(15 23 42);
+	border-color: hsl(var(--sc-hue, 212 96% 50%) / 0.6);
+	background: linear-gradient(to top, hsl(var(--sc-hue, 212 96% 50%) / 0.16), hsl(var(--sc-hue, 212 96% 50%) / 0.03) 85%),
+		rgb(255 255 255 / 0.9);
+	box-shadow:
+		inset 0 -1.5px 0 hsl(var(--sc-hue, 212 96% 50%)),
+		0 0 0 1px hsl(var(--sc-hue, 212 96% 50%) / 0.12);
+}
+:is(.dark .sc-opt.is-on),
+:is(.dark .sc-lit) {
+	color: #fff;
+	background: linear-gradient(to top, hsl(var(--sc-hue, 205 100% 68%) / 0.2), hsl(var(--sc-hue, 205 100% 68%) / 0.03) 85%);
+}
+.sc-lit-badge {
+	color: hsl(var(--sc-hue, 212 96% 50%));
+	background: hsl(var(--sc-hue, 212 96% 50%) / 0.12);
+}
+:is(.sc-opt, .sc-lit, .sc-switch):focus-visible {
+	outline: 2px solid hsl(var(--sc-hue, 212 96% 50%));
+	outline-offset: 2px;
+}
+/* a settings panel: neutral; lit by the hue while what it holds is on */
+.sc-panel {
+	border-radius: 0.8rem;
+	border: 1px solid rgb(15 23 42 / 0.1);
+	background: rgb(248 250 252 / 0.5);
+	transition:
+		border-color 0.2s ease,
+		background 0.2s ease;
+}
+:is(.dark .sc-panel) {
+	border-color: rgb(255 255 255 / 0.08);
+	background: rgb(255 255 255 / 0.02);
+}
+.sc-panel.is-on {
+	border-color: hsl(var(--sc-hue, 212 96% 50%) / 0.35);
+	background: linear-gradient(to top, hsl(var(--sc-hue, 212 96% 50%) / 0.07), transparent 70%);
+}
+/* a switch the way systems draw one: a track and a thumb, its state said in words too */
+.sc-switch {
+	display: inline-flex;
+	flex: none;
+	align-items: center;
+	gap: 0.45rem;
+	border-radius: 9999px;
+	padding: 0.15rem 0.2rem;
+	font-size: 12px;
+	font-weight: 600;
+	color: rgb(100 116 139);
+}
+.sc-switch-track {
+	position: relative;
+	width: 2rem;
+	height: 1.15rem;
+	border-radius: 9999px;
+	background: rgb(15 23 42 / 0.16);
+	box-shadow: inset 0 0 0 1px rgb(15 23 42 / 0.08);
+	transition: background 0.2s ease;
+}
+:is(.dark .sc-switch-track) {
+	background: rgb(255 255 255 / 0.14);
+}
+.sc-switch-thumb {
+	position: absolute;
+	top: 0.15rem;
+	left: 0.15rem;
+	width: 0.85rem;
+	height: 0.85rem;
+	border-radius: 9999px;
+	background: #fff;
+	box-shadow: 0 1px 2px rgb(0 0 0 / 0.3);
+	transition: transform 0.2s var(--tm-ease, ease);
+}
+.sc-switch[aria-checked='true'] {
+	color: rgb(15 23 42);
+}
+:is(.dark .sc-switch[aria-checked='true']) {
+	color: #fff;
+}
+.sc-switch[aria-checked='true'] .sc-switch-track {
+	background: hsl(var(--sc-hue, 212 96% 50%));
+}
+.sc-switch[aria-checked='true'] .sc-switch-thumb {
+	transform: translateX(0.85rem);
+}
+@media (prefers-reduced-motion: reduce) {
+	.sc-switch-track,
+	.sc-switch-thumb {
+		transition: none;
+	}
+}
+
+/* the primary button before it can be pressed: clearly not ready — an edge in the hue, muted text,
+   not a muddy faded gradient (every mode page, with or without the sci-fi layer) */
+html :is([data-teams-ui] .tm-btn-primary, [data-halo-mode] .workspace-primary-button):disabled:disabled,
+html.halo-scifi :is([data-teams-ui] .tm-btn-primary, [data-halo-mode] .workspace-primary-button):disabled:disabled {
+	opacity: 1;
+	filter: none;
+	cursor: not-allowed;
+	color: rgb(100 116 139);
+	text-shadow: none;
+	background: hsl(var(--sc-hue, 212 96% 50%) / 0.05);
+	box-shadow: inset 0 0 0 1px hsl(var(--sc-hue, 212 96% 50%) / 0.4);
+}
+html.dark :is([data-teams-ui] .tm-btn-primary, [data-halo-mode] .workspace-primary-button):disabled:disabled,
+html.halo-scifi.dark :is([data-teams-ui] .tm-btn-primary, [data-halo-mode] .workspace-primary-button):disabled:disabled {
+	color: rgb(148 163 184);
+	background: hsl(var(--sc-hue, 205 100% 68%) / 0.06);
+	box-shadow: inset 0 0 0 1px hsl(var(--sc-hue, 205 100% 68%) / 0.4);
+}
+html.halo-scifi :is([data-teams-ui] .tm-btn-primary, [data-halo-mode] .workspace-primary-button):disabled::after {
+	display: none;
+}
+
 /* --- render slots (渲染舱): the studio's results and an image reply's pictures ---------------- */
 .sc-bay {
 	display: grid;

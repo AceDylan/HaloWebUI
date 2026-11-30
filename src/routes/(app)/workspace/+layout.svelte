@@ -108,6 +108,7 @@
 			class="pb-1 px-[18px] flex-1 max-h-full overflow-y-auto"
 			id="workspace-container"
 			data-halo-mode={studio ? 'images' : videoStudio ? 'videos' : undefined}
+			data-sc-kind={studio ? 'image' : videoStudio ? 'video' : undefined}
 		>
 			<div class="max-w-6xl mx-auto flex min-h-full flex-col gap-4 pb-4">
 				{#if studio}

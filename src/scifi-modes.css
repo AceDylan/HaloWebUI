@@ -606,17 +606,17 @@ html.halo-scifi:not(.dark) [data-halo-mode] .glass-item {
 }
 
 /* the selected tab / filter: lit from below */
+/* selected: the mode's hue lit (starcore's .sc-lit language: edge, tint from below, bottom line) —
+   the page sets data-sc-kind; cyan where none is set */
 html.halo-scifi
 	:is(
 		[data-teams-ui] .tm-segment > button[aria-selected='true'],
 		[data-teams-ui] .tm-segment > button[aria-checked='true'],
 		[data-halo-mode] .halo-seg > .tab-button.active
 	) {
-	color: var(--scifi-cyan);
-	background: linear-gradient(to top, rgb(94 231 255 / 0.14), transparent 70%);
-	box-shadow:
-		inset 0 -1.5px 0 var(--scifi-cyan),
-		0 6px 18px -10px var(--scifi-glow);
+	color: hsl(var(--sc-hue, 189 100% 68%));
+	background: linear-gradient(to top, hsl(var(--sc-hue, 189 100% 68%) / 0.16), transparent 70%);
+	box-shadow: inset 0 -1.5px 0 hsl(var(--sc-hue, 189 100% 68%));
 }
 html.halo-scifi:not(.dark)
 	:is(
@@ -624,13 +624,14 @@ html.halo-scifi:not(.dark)
 		[data-teams-ui] .tm-segment > button[aria-checked='true'],
 		[data-halo-mode] .halo-seg > .tab-button.active
 	) {
-	background: linear-gradient(to top, rgb(8 145 178 / 0.1), rgb(255 255 255 / 0.9) 70%);
+	background: linear-gradient(to top, hsl(var(--sc-hue, 192 88% 36%) / 0.12), rgb(255 255 255 / 0.9) 70%);
 }
 html.halo-scifi [data-discuss-ui] .dc-chip:is([aria-pressed='true'], [data-on='true']),
 html.halo-scifi [data-answer-ui] .ad-lib-chip[aria-pressed='true'],
 html.halo-scifi [data-teams-ui] .pill-on {
-	border-color: hsl(var(--tm-accent) / 0.55);
-	box-shadow: 0 0 16px -4px hsl(var(--tm-accent) / 0.6);
+	border-color: hsl(var(--sc-hue, var(--tm-accent)) / 0.6);
+	background: linear-gradient(to top, hsl(var(--sc-hue, var(--tm-accent)) / 0.16), transparent 85%);
+	box-shadow: inset 0 -1.5px 0 hsl(var(--sc-hue, var(--tm-accent)));
 }
 html.halo-scifi.dark [data-answer-ui] .ad-lib-chip {
 	background: rgb(9 13 28 / 0.65);

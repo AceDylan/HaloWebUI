@@ -491,7 +491,7 @@
 	});
 </script>
 
-<div class="tm-ambient relative flex h-screen max-h-[100dvh] w-full flex-col" data-teams-ui data-discuss-ui data-discuss-home>
+<div class="tm-ambient relative flex h-screen max-h-[100dvh] w-full flex-col" data-sc-kind="discuss" data-teams-ui data-discuss-ui data-discuss-home>
 	<nav class="halo-mode-nav flex flex-nowrap items-center gap-2 px-3 py-2">
 		<div class="{$mobile ? '' : 'hidden'} flex flex-none items-center">
 			<button

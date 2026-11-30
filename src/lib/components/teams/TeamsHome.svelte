@@ -524,6 +524,7 @@
 	class="tm-ambient relative flex h-screen max-h-[100dvh] w-full flex-col"
 	data-teams-home
 	data-teams-ui
+	data-sc-kind="team"
 >
 	<nav class="halo-mode-nav flex flex-nowrap items-center gap-2 px-3 py-2">
 		<div class="{$mobile ? '' : 'hidden'} flex flex-none items-center">

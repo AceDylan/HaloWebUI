@@ -153,79 +153,84 @@ describe('HermesRunOptions', () => {
 		const hint = panel.querySelector('[data-halo-hermes-dispatch-hint]');
 		expect(hint.textContent).toContain('交给 Codex 在后台独占执行');
 		expect(hint.textContent).toContain('只对下一条消息生效');
-		expect(panel.textContent).toContain(
-			'派发给 reclaude/cchclaude/anyclaude/officlaude/codex/agy/offiagy 时它们用自己的模型'
-		);
+		expect(panel.textContent).toContain('交给官方 Claude、codex、offiagy 等执行者时它们用自己的模型');
 	});
 
-	it('offers cchclaude next to reclaude, three choices to a row', async () => {
-		const panel: any = await mount({ dispatch: 'cchclaude' });
-		const choices = Array.from(panel.querySelectorAll('[data-halo-hermes-dispatch]')).map(
-			(el: any) => el.getAttribute('data-halo-hermes-dispatch')
-		);
-		expect(choices).toEqual([
+	it('is about who does it: 直接 and the three runners used most first, two to a row', async () => {
+		const panel: any = await mount();
+		const choices = () =>
+			Array.from(panel.querySelectorAll('[data-halo-hermes-dispatch]')).map((el: any) =>
+				el.getAttribute('data-halo-hermes-dispatch')
+			);
+		expect(panel.textContent).toContain('谁来执行');
+		expect(choices()).toEqual(['direct', 'officlaude', 'codex', 'offiagy']);
+		expect(panel.querySelector('[role="radiogroup"]').className).toContain('grid-cols-2');
+		// the 方式 live in the composer's own picker now
+		for (const mode of ['auto', 'answer', 'discuss', 'team']) {
+			expect(panel.querySelector(`[data-halo-hermes-dispatch="${mode}"]`)).toBeFalsy();
+		}
+		const more = panel.querySelector('[data-halo-hermes-more]') as any;
+		expect(more.getAttribute('aria-expanded')).toBe('false');
+		more.click();
+		await waitFor(() => choices().length === 8, 'the other runners');
+		expect(choices()).toEqual([
 			'direct',
+			'officlaude',
+			'codex',
+			'offiagy',
 			'reclaude',
 			'cchclaude',
 			'anyclaude',
-			'officlaude',
-			'codex',
-			'agy',
-			'offiagy',
-			'auto',
-			'answer',
-			'discuss',
-			'team'
+			'agy'
 		]);
+	});
+
+	it('opens 更多 while one of its runners is picked', async () => {
+		const panel: any = await mount({ dispatch: 'cchclaude' });
 		const cch = panel.querySelector('[data-halo-hermes-dispatch="cchclaude"]') as any;
 		expect(cch.getAttribute('aria-checked')).toBe('true');
+		expect(panel.querySelector('[data-halo-hermes-more]')).toBeFalsy();
 		expect(panel.querySelector('[data-halo-hermes-dispatch-hint]').textContent).toContain(
 			'交给 Claude Code（自己的 cch 中转）在后台独占执行'
 		);
-		expect(panel.querySelector('[role="radiogroup"]').className).toContain('grid-cols-3');
 		expect(
 			(target.querySelector('[data-halo-hermes-options-summary]') as any)?.textContent
 		).toContain('cchclaude');
 	});
 
-	it('offers 精答, 讨论 and 协作台 on a row of their own: asked another way, the result comes back', async () => {
-		const panel: any = await mount({ dispatch: 'team' });
-		const choice = (name: string) =>
-			panel.querySelector(`[data-halo-hermes-dispatch="${name}"]`) as any;
-		const hint = () => panel.querySelector('[data-halo-hermes-dispatch-hint]').textContent;
+	it('with a 方式 picked, no runner applies; picking one takes the 方式 off', async () => {
+		const panel: any = await mount({ dispatch: 'answer' });
+		const button = target.querySelector('[data-halo-hermes-options] > button') as any;
 		const summary = () =>
 			(target.querySelector('[data-halo-hermes-options-summary]') as any)?.textContent ?? '';
-		expect(panel.querySelector('[data-halo-hermes-modes-label]').textContent).toContain(
-			'换一种方式问'
+		expect(button.hasAttribute('data-halo-hermes-options-muted')).toBe(true);
+		expect(summary()).toContain('不适用');
+		expect(panel.querySelector('[data-halo-hermes-mode-note]').textContent).toContain(
+			'下一条消息用「精答」方式，不经过 Hermes'
 		);
-		expect(choice('team').getAttribute('aria-checked')).toBe('true');
-		expect(choice('team').className).not.toContain('col-span-3');
-		expect(choice('team').textContent).toContain('协作台');
-		expect(hint()).toContain('完整结果发回这里');
-		// the model picked for Hermes does not take part in this message
+		expect(panel.querySelectorAll('[role="radio"][aria-checked="true"]')).toHaveLength(0);
 		expect(panel.querySelector('[data-halo-hermes-model-note]').textContent).toContain(
-			'这条消息交给协作台，不经过 Hermes'
+			'这条消息用「精答」，不经过 Hermes 的模型'
 		);
 
-		choice('answer').click();
-		await waitFor(() => choice('answer').getAttribute('aria-checked') === 'true', '精答 picked');
-		expect(choice('team').getAttribute('aria-checked')).toBe('false');
-		expect(choice('answer').textContent).toContain('精答');
-		expect(hint()).toContain('调度器从助手库挑最合适的助手');
-		expect(hint()).toContain('答完发回这里');
-		expect(hint()).toContain('消息自己以 /命令 开头时以消息为准');
-		expect(summary()).toContain('精答');
-
-		choice('discuss').click();
-		await waitFor(() => choice('discuss').getAttribute('aria-checked') === 'true', '讨论 picked');
-		expect(hint()).toContain('几个模型按你上次的设置讨论');
-		expect(summary()).toContain('讨论');
-
-		choice('direct').click();
-		await waitFor(() => choice('direct').getAttribute('aria-checked') === 'true', 'back to 直接');
-		expect(panel.querySelector('[data-halo-hermes-model-note]').textContent).toContain(
-			'派发给 reclaude/cchclaude/anyclaude/officlaude/codex/agy/offiagy 时它们用自己的模型'
+		(panel.querySelector('[data-halo-hermes-dispatch="codex"]') as any).click();
+		await waitFor(
+			() =>
+				panel.querySelector('[data-halo-hermes-dispatch="codex"]').getAttribute('aria-checked') ===
+				'true',
+			'codex picked'
 		);
+		expect(app.$$.ctx[app.$$.props.options].dispatch).toBe('codex');
+		expect(button.hasAttribute('data-halo-hermes-options-muted')).toBe(false);
+		expect(summary()).toContain('codex');
+		expect(panel.querySelector('[data-halo-hermes-mode-note]')).toBeFalsy();
+	});
+
+	it('with 自动 picked, says Hermes decides', async () => {
+		await mount({ dispatch: 'auto' });
+		expect(
+			(target.querySelector('[data-halo-hermes-options-summary]') as any)?.textContent
+		).toContain('自动决定');
 	});
 
 	it('selects official Claude with its own runner id', async () => {
@@ -301,9 +306,6 @@ describe('HermesRunOptions', () => {
 			)
 		).toBe('true');
 		expect(Boolean(target.querySelector('[data-halo-hermes-options-summary]'))).toBe(false);
-		const autoChoice = panel.querySelector('[data-halo-hermes-dispatch="auto"]') as any;
-		expect(autoChoice.getAttribute('aria-checked')).toBe('false');
-		expect(autoChoice.getAttribute('title')).not.toContain('新对话默认用它');
 	});
 
 	describe('placement', () => {

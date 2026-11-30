@@ -31,6 +31,7 @@
 		describeHermesReply,
 		describeTeamNotice,
 		isHermesAgentModelId,
+		isPortableModeDispatch,
 		parseHermesRunNotice,
 		splitRunReport,
 		splitTeamReport
@@ -253,12 +254,17 @@
 	// "codex · claude-chat": which runner and model a hermes reply came from.
 	// The run details come from the backend (hermes' actual model when it
 	// reports one), the choices from the message the reply answers.
+	// Any other model's reply to a message sent with 方式 精答 / 讨论 / 协作 says so the same way.
+	$: sentHermesOptions =
+		(history.messages?.[message?.parentId as string] as any)?.hermesOptions ?? null;
 	$: hermesReplyLabel = isAgentReply
 		? describeHermesReply(
 				((message as any)?.hermesRun ?? (message as any)?.hermes_run ?? null) as any,
-				(history.messages?.[message?.parentId as string] as any)?.hermesOptions ?? null
+				sentHermesOptions
 			)
-		: null;
+		: isPortableModeDispatch(sentHermesOptions?.dispatch)
+			? describeHermesReply(null, { dispatch: sentHermesOptions.dispatch })
+			: null;
 	const tr = (key: string, defaultValue: string, options: Record<string, any> = {}) =>
 		translateWithDefault($i18n, key, defaultValue, options);
 

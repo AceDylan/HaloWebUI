@@ -132,6 +132,11 @@ export type HermesApprovalRequest = {
  * the message goes back to that run ("接着上次", see findHermesContinuation),
  * otherwise to hermes; `'hermes'` is hermes even then. A sent message records
  * what that resolved to: a runner plus `continue_run` for a follow-up.
+ *
+ * `dispatch` is shared by the composer's two controls: 方式 (ModePicker: 精答 / 讨论 / 协作 /
+ * 自动, for every model) and 谁来执行 (HermesRunOptions: Hermes itself or a runner). One value,
+ * so picking one clears the other. With a model other than Hermes only 精答 / 讨论 / 协作 are
+ * sent (modeOptionsForMessage).
  */
 export type HermesRunOptions = {
 	dispatch:
@@ -161,8 +166,8 @@ export const EMPTY_HERMES_RUN_OPTIONS: HermesRunOptions = {
 };
 
 /**
- * A new chat defaults to direct Hermes (empty dispatch). Users can still pick 自动分流 or any
- * other 派发方式 for a message when needed.
+ * A new chat defaults to direct Hermes (empty dispatch). Users can still pick 自动 or another
+ * 方式 / 执行者 for a message when needed.
  */
 export const NEW_CHAT_HERMES_RUN_OPTIONS: HermesRunOptions = {
 	...EMPTY_HERMES_RUN_OPTIONS
@@ -179,15 +184,23 @@ const HERMES_RUNNERS = new Set([
 	'agy',
 	'offiagy'
 ]);
-// The message goes to another mode instead of a Hermes run: 'answer' a 精答 run, 'discuss' a
-// 讨论台 discussion (mode_dispatch in the backend), 'team' a 协作台 team (agent_team_dispatch).
-// The result comes back into the chat.
+// The composer's 方式 (ModePicker): the message goes to another mode instead of a Hermes run —
+// 'answer' a 精答 run, 'discuss' a discussion (mode_dispatch in the backend), 'team' a team
+// (agent_team_dispatch), 'auto' lets Hermes pick. The result comes back into the chat.
 const MODE_DISPATCHES = new Set(['auto', 'answer', 'discuss', 'team']);
+// The 方式 any model takes (main.py hands them over before a model turn); 自动 may answer with
+// Hermes itself, so it is offered with Hermes only, as the runners are.
+const PORTABLE_MODE_DISPATCHES = new Set(['answer', 'discuss', 'team']);
 const HERMES_DISPATCHES = new Set([...HERMES_RUNNERS, ...MODE_DISPATCHES, 'hermes']);
 
-/** True for a dispatch that hands the message to 精答 / 讨论台 / 协作台 (no Hermes run). */
+/** True for a dispatch that hands the message to 精答 / 讨论 / 协作 / 自动 (no Hermes run). */
 export const isModeDispatch = (dispatch: unknown): dispatch is 'auto' | 'answer' | 'discuss' | 'team' =>
 	MODE_DISPATCHES.has(String(dispatch ?? ''));
+
+/** True for 精答 / 讨论 / 协作: the 方式 that work with every model, not only Hermes. */
+export const isPortableModeDispatch = (
+	dispatch: unknown
+): dispatch is 'answer' | 'discuss' | 'team' => PORTABLE_MODE_DISPATCHES.has(String(dispatch ?? ''));
 // A run id as the runners name them: "20260927-005655-f2dd355f", an answer round "…-a1".
 const RUNNER_RUN_ID_RE = /^\d{8}-\d{6}-[0-9a-f]{6,32}(?:-a\d+)*$/;
 // "/reclaude …", "/model": a typed command wins over the panel ("/root/x" is a path).
@@ -294,6 +307,37 @@ export const hermesOptionsForMessage = (
 	return picked;
 };
 
+/**
+ * What a message to a model other than Hermes carries: 精答 / 讨论 / 协作 as the dispatch alone
+ * (no runner, no 自动, no Hermes model), null for anything else. A command typed into the
+ * message wins, as it does with Hermes.
+ */
+export const modeOptionsForMessage = (
+	options: HermesRunOptions | null | undefined,
+	prompt: unknown = ''
+): HermesRunOptions | null => {
+	const { dispatch } = normalizeHermesRunOptions(options);
+	if (!isPortableModeDispatch(dispatch) || SLASH_COMMAND_RE.test(String(prompt ?? ''))) return null;
+	return { ...EMPTY_HERMES_RUN_OPTIONS, dispatch };
+};
+
+/** The request body's hermes_options for a model other than Hermes: `{dispatch}` or null. */
+export const modeOptionsForRequest = (
+	options: unknown
+): { dispatch: 'answer' | 'discuss' | 'team' } | null => {
+	const { dispatch } = normalizeHermesRunOptions(options);
+	return isPortableModeDispatch(dispatch) ? { dispatch } : null;
+};
+
+/**
+ * The composer's dispatch once the model changes: off Hermes, a runner, 自动 and "Hermes 自己"
+ * ('hermes') no longer apply and it goes back to 直接; 精答 / 讨论 / 协作 stay.
+ */
+export const dispatchForModel = (
+	dispatch: HermesRunOptions['dispatch'],
+	hermes: boolean
+): HermesRunOptions['dispatch'] => (hermes || isPortableModeDispatch(dispatch) ? dispatch : '');
+
 /** What the chat remembers between messages: the model, never a dispatch. */
 export const hermesOptionsToKeep = (value: unknown): HermesRunOptions => {
 	const { continue_run: _sent, ...kept } = normalizeHermesRunOptions(value);
@@ -348,18 +392,24 @@ const DISPATCH_LABELS: Record<string, string> = {
 	codex: 'codex',
 	agy: 'agy',
 	offiagy: 'offiagy',
-	auto: '自动分流',
+	auto: '自动',
 	answer: '精答',
 	discuss: '讨论',
-	team: '协作台'
+	team: '协作'
 };
 
-// What a reply handed to another mode says it was (no Hermes model took part).
+/** "官方 Claude", "精答", "协作": a dispatch's name as the composer shows it. */
+export const dispatchLabel = (dispatch: unknown): string => {
+	const value = String(dispatch ?? '');
+	return DISPATCH_LABELS[value] ?? value;
+};
+
+// What a reply handed to another mode says it was (the model picked did not answer it).
 const MODE_DISPATCH_LINES: Record<string, string> = {
-	auto: '自动选择 Hermes、精答、讨论或协作台：日常和本机小事由 Hermes 直接回答，其余交给对应工作台，结果发回这个对话',
-	answer: '交给精答：调度器挑最合适的助手来回答，答完发回这个对话（没有经过 Hermes 的模型）',
-	discuss: '交给讨论台：几个模型讨论，主持人写的结论发回这个对话（没有经过 Hermes 的模型）',
-	team: '交给协作台的团队：负责人做计划、成员分工执行，结果会发回这个对话（没有经过模型）'
+	auto: '自动选择方式：日常和本机小事由 Hermes 直接回答，其余交给精答、讨论或协作，结果发回这个对话',
+	answer: '用精答：调度器挑最合适的助手来回答，答完发回这个对话（没有经过所选模型）',
+	discuss: '用讨论：几个模型讨论，主持人写的结论发回这个对话（没有经过所选模型）',
+	team: '用协作：负责人做计划、成员分工执行，结果会发回这个对话（没有经过所选模型）'
 };
 
 /**

@@ -1,7 +1,10 @@
 <script lang="ts">
 	import HermesRunOptions from './MessageInput/HermesRunOptions.svelte';
+	import ModePicker from './MessageInput/ModePicker.svelte';
 	import {
 		EMPTY_HERMES_RUN_OPTIONS,
+		dispatchLabel,
+		isModeDispatch,
 		type HermesContinuation,
 		type HermesRunOptions as HermesRunOptionsValue
 	} from '$lib/utils/hermes';
@@ -117,7 +120,10 @@
 	// instead of queueing a new turn, and the placeholder says so.
 	export let steerable = false;
 	export let showHermesOptions = false;
+	// 方式 (ModePicker) and, with Hermes, 谁来执行 (HermesRunOptions) share its `dispatch`.
 	export let hermesOptions: HermesRunOptionsValue = { ...EMPTY_HERMES_RUN_OPTIONS };
+	/** Why no 方式 can be picked now (Chat.svelte: temporary chat, models side by side). */
+	export let modeBlockedReason = '';
 	// The run whose report ends the chat: "直接" goes back to it ("接着上次").
 	export let hermesContinuation: HermesContinuation | null = null;
 	// A hermes run that has been going for a while is expensive to lose: the
@@ -249,12 +255,21 @@
 	// Attachments cannot go into a running task: with files the button queues
 	// the message for after the reply, and says so.
 	$: steerNow = steerable && files.length === 0 && !hasActiveImageGenerationReference;
+	// The input says how the next message will be answered when a 方式 is picked.
+	const MODE_PLACEHOLDERS: Record<string, string> = {
+		answer: '用精答回答：挑最合适的助手…',
+		discuss: '让几个模型讨论这个问题…',
+		team: '交给团队协作：拆任务、分工完成…',
+		auto: '按问题自动选方式…'
+	};
 	$: effectivePlaceholder = awaitingApproval
 		? $i18n.t('Task paused for approval · answer the dialog to continue')
 		: steerable && isResponding
 			? $i18n.t('Task running · what you type is injected as guidance')
-			: showHermesOptions && hermesOptions?.dispatch && hermesOptions.dispatch !== 'hermes'
-				? `将交给 ${hermesOptions.dispatch} 执行…`
+			: isModeDispatch(hermesOptions?.dispatch)
+				? MODE_PLACEHOLDERS[hermesOptions.dispatch]
+				: showHermesOptions && hermesOptions?.dispatch && hermesOptions.dispatch !== 'hermes'
+				? `将交给 ${dispatchLabel(hermesOptions.dispatch)} 执行…`
 				: showHermesOptions && !hermesOptions?.dispatch && hermesContinuation
 					? `将交回 ${hermesContinuation.runner} 上次的任务继续…`
 				: placeholder
@@ -2112,6 +2127,11 @@
 												{/if}
 											{/if}
 
+											<ModePicker
+												bind:options={hermesOptions}
+												hermes={showHermesOptions}
+												blockedReason={modeBlockedReason}
+											/>
 											{#if showHermesOptions}
 												<HermesRunOptions
 													bind:options={hermesOptions}

@@ -3,23 +3,26 @@
 
 	import { getHermesModelOptions, type HermesModelOptions } from '$lib/apis/hermes';
 	import { user } from '$lib/stores';
-	import SidebarModeIcon from '$lib/components/layout/Sidebar/SidebarModeIcon.svelte';
 	import {
 		EMPTY_HERMES_RUN_OPTIONS,
+		dispatchLabel,
 		isModeDispatch,
 		normalizeHermesRunOptions,
 		type HermesContinuation,
 		type HermesRunOptions
 	} from '$lib/utils/hermes';
+	import { composerPanelStyle, listenViewport, portal } from './composer-panel';
 
 	const i18n: any = getContext('i18n');
 
-	// How the next hermes run starts. "派发方式" puts /reclaude, /cchclaude, /anyclaude, /officlaude, /codex, /agy or /offiagy
-	// in front of the next message only (left on, every later "进度怎么样？"
-	// started another run), or hands it to 精答 / 讨论台 / 协作台 instead of a run (the result
-	// comes back into the chat); right after a runner's report the next message
-	// goes back to that run unless "直接" is picked; the model overrides
-	// hermes' configured default for this chat. The thinking level is HaloWebUI's: hermes'
+	// 谁来执行: who does the next message Hermes gets. "直接" is Hermes itself; a runner puts
+	// /officlaude, /codex, /offiagy, /reclaude, /cchclaude, /anyclaude or /agy in front of the
+	// next message only (left on, every later "进度怎么样？" started another run); right after a
+	// runner's report the next message goes back to that run unless "直接" is picked. How the
+	// message is answered (精答 / 讨论 / 协作 / 自动) is the composer's 方式 (ModePicker): it is
+	// the same `dispatch`, so a runner picked here takes 方式 back to 直接, and while a 方式 is
+	// picked no runner is (the button reads 不适用). The model overrides hermes' configured
+	// default for this chat. The thinking level is HaloWebUI's: hermes'
 	// halowebui-reasoning-sync plugin applies the admin default, and the
 	// backend passes the chat's own along.
 	export let options: HermesRunOptions = { ...EMPTY_HERMES_RUN_OPTIONS };
@@ -29,16 +32,33 @@
 	// answers ('hermes'), a runner starts a new task.
 	export let continuation: HermesContinuation | null = null;
 
-	// label + a few words on each choice (sub) so the grid says who does the work without
-	// hovering; hint is the full sentence under the grid for the one picked. The runners do the
-	// message in Hermes' place; the modes ask it another way and send the result back here.
-	const RUNNERS: {
+	type Runner = {
 		value: HermesRunOptions['dispatch'];
 		label: string;
 		sub: string;
 		hint: string;
-	}[] = [
+	};
+	// label + a few words on each choice (sub) so the list says who does the work without
+	// hovering; hint is the full sentence under it for the one picked. Most runs go to three
+	// runners (the 30 days to 2026-11-30: 官方 Claude 168, codex 119, offiagy 85 — 93%): they sit
+	// next to 直接, the others under 更多 (open while one of them is picked).
+	const RUNNERS: Runner[] = [
 		{ value: '', label: '直接', sub: 'Hermes 回答', hint: 'Hermes 自己做' },
+		{
+			value: 'officlaude',
+			label: '官方 Claude',
+			sub: 'Claude · 官网订阅',
+			hint: '交给官方 Claude（claude.ai 订阅 OAuth 账号）在后台独占执行；需本人登录，额度用尽后手动续跑'
+		},
+		{ value: 'codex', label: 'codex', sub: 'OpenAI Codex', hint: '交给 Codex 在后台独占执行' },
+		{
+			value: 'offiagy',
+			label: 'offiagy',
+			sub: 'AGY · Google 官方登录',
+			hint: '交给 AGY（Google 账号官方登录，不走网关）在后台独占执行；需本人登录，登录失效后手动续跑'
+		}
+	];
+	const MORE_RUNNERS: Runner[] = [
 		{
 			value: 'reclaude',
 			label: 'reclaude',
@@ -57,123 +77,61 @@
 			sub: 'Claude · 免费较慢',
 			hint: '交给 Claude Code（anyrouter 免费服务，较慢，失败会自动重试）在后台独占执行'
 		},
-		{
-			value: 'officlaude',
-			label: '官方 Claude',
-			sub: 'Claude · 官网订阅',
-			hint: '交给官方 Claude（claude.ai 订阅 OAuth 账号）在后台独占执行；需本人登录，额度用尽后手动续跑'
-		},
-		{ value: 'codex', label: 'codex', sub: 'OpenAI Codex', hint: '交给 Codex 在后台独占执行' },
-		{ value: 'agy', label: 'agy', sub: 'Gemini · 快', hint: '交给 AGY 在后台独占执行' },
-		{
-			value: 'offiagy',
-			label: 'offiagy',
-			sub: 'AGY · Google 官方登录',
-			hint: '交给 AGY（Google 账号官方登录，不走网关）在后台独占执行；需本人登录，登录失效后手动续跑'
-		}
+		{ value: 'agy', label: 'agy', sub: 'Gemini · 快', hint: '交给 AGY 在后台独占执行' }
 	];
-	const MODES: typeof RUNNERS = [
-		{
-			value: 'auto',
-			label: '自动分流',
-			sub: '按问题选 Hermes 或工作台',
-			hint: '自动选择：日常对话和本机小事（看状态、查日志、跑命令、提醒、生图）→ Hermes 直接回答；知识与表达 → 精答；多方案取舍 → 讨论；要拆计划分工的大活 → 协作台（先出计划等你批准）。结果都回到这里'
-		},
-		{
-			value: 'answer',
-			label: '精答',
-			sub: '挑最合适的助手答',
-			hint: '交给精答：调度器从助手库挑最合适的助手（没有就现写一个）来回答，对话前文作背景，答完发回这里'
-		},
-		{
-			value: 'discuss',
-			label: '讨论',
-			sub: '几个模型讨论',
-			hint: '交给讨论台：几个模型按你上次的设置讨论（附件放上讨论桌），主持人写的结论发回这里'
-		},
-		{
-			value: 'team',
-			label: '协作台',
-			sub: '团队分工做',
-			hint: '交给一支团队：负责人拆任务、成员并行（含生图），进度在对话里实时显示，完整结果发回这里'
-		}
-	];
-	const DISPATCHES = [...RUNNERS, ...MODES];
+	const ALL_RUNNERS = [...RUNNERS, ...MORE_RUNNERS];
 
 	let open = false;
+	let showMore = false;
 	let root: HTMLDivElement;
 	let button: HTMLButtonElement;
 	let panel: HTMLDivElement;
-	// The composer sits under the message list's stacking context (the list
-	// covered a panel positioned inside it): the panel lives on <body>, placed
-	// next to the button.
 	let panelStyle = '';
-	const PANEL_WIDTH = 288;
-	const GAP = 8;
-
-	const portal = (node: HTMLElement) => {
-		document.body.appendChild(node);
-		return {
-			destroy() {
-				node.remove();
-			}
-		};
-	};
-
+	// On a phone the choices need the width: at 288px "reclaude" broke mid-word into "reclaud / e".
 	const placePanel = () => {
-		if (!button || typeof window === 'undefined') return;
-		const rect = button.getBoundingClientRect();
-		// What is on screen: on a phone the keyboard and the browser bars take part of the window.
-		const view = window.visualViewport;
-		const viewTop = view?.offsetTop ?? 0;
-		const viewLeft = view?.offsetLeft ?? 0;
-		const viewWidth = view?.width ?? window.innerWidth;
-		const viewHeight = view?.height ?? window.innerHeight;
-		// On a phone the dispatch choices need the width: at 288px "reclaude" broke
-		// mid-word into "reclaud / e". The choices sit three to a row.
-		const width = viewWidth < 640 ? viewWidth - GAP * 2 : PANEL_WIDTH;
-		const left = Math.max(viewLeft + GAP, Math.min(rect.left, viewLeft + viewWidth - width - GAP));
-		// Above the button unless it only fits below (a new chat's composer mid-screen), and never
-		// taller than the room on that side: on a phone the panel always opened upward and its top,
-		// the 派发给谁 choices, went past the top of the screen. What does not fit scrolls.
-		const above = rect.top - viewTop - GAP * 2;
-		const below = viewTop + viewHeight - rect.bottom - GAP * 2;
-		const needed = panel?.scrollHeight ?? 0;
-		const up = above >= needed || above >= below;
-		const place = up
-			? `top: ${Math.round(rect.top - GAP)}px; transform: translateY(-100%);`
-			: `top: ${Math.round(rect.bottom + GAP)}px;`;
 		panelStyle =
-			`position: fixed; left: ${Math.round(left)}px; ${place} ` +
-			`max-height: ${Math.max(0, Math.round(up ? above : below))}px; ` +
-			`width: ${Math.round(width)}px; z-index: 9999;`;
+			composerPanelStyle(button, panel, { width: 288, fullWidthBelow: 640 }) ?? panelStyle;
 	};
 	let modelOptions: HermesModelOptions | null = null;
 	let modelOptionsError = '';
 	let loadingModels = false;
 
 	$: current = normalizeHermesRunOptions(options);
+	// A 方式 is picked for the next message (ModePicker): no runner does it.
+	$: modeActive = isModeDispatch(current.dispatch);
+	$: modeLabel = modeActive ? dispatchLabel(current.dispatch) : '';
 	$: continuationLabel =
-		DISPATCHES.find((item) => item.value === continuation?.runner)?.label ?? continuation?.runner;
+		ALL_RUNNERS.find((item) => item.value === continuation?.runner)?.label ?? continuation?.runner;
 	$: continuing = Boolean(continuation) && current.dispatch === '';
 	$: direct = current.dispatch === 'hermes' || (!continuation && current.dispatch === '');
+	$: moreShown = showMore || MORE_RUNNERS.some((item) => item.value === current.dispatch);
 	// On the button: what differs from the default ("直接" only when it
-	// overrides going back to the run).
-	$: dispatchLabel = continuing
-		? `接着 ${continuationLabel}`
-		: direct
-			? current.dispatch === 'hermes' && continuation
-				? '直接'
-				: ''
-			: (DISPATCHES.find((item) => item.value === current.dispatch)?.label ?? '');
-	$: summary = [dispatchLabel, current.model ? current.model : ''].filter(Boolean).join(' · ');
-	$: dispatchHint = continuing
-		? `${continuation?.status === 'question' ? `${continuationLabel} 在等你决定：回答` : '消息'}交回 ${continuationLabel} 运行 ${continuation?.runId} 的原会话继续，它记得之前读过、做过的。只对下一条消息生效；选「直接」改由 Hermes 回答`
-		: direct
-			? continuation
-				? 'Hermes 自己回答，不交回上次的任务'
-				: '消息直接交给 Hermes'
-			: `${DISPATCHES.find((item) => item.value === current.dispatch)?.hint ?? ''}。只对下一条消息生效，发送后回到「直接」；消息自己以 /命令 开头时以消息为准，交给 Hermes`;
+	// overrides going back to the run); with a 方式 picked, that no runner applies.
+	$: runnerLabel = modeActive
+		? current.dispatch === 'auto'
+			? '自动决定'
+			: '不适用'
+		: continuing
+			? `接着 ${continuationLabel}`
+			: direct
+				? current.dispatch === 'hermes' && continuation
+					? '直接'
+					: ''
+				: (ALL_RUNNERS.find((item) => item.value === current.dispatch)?.label ?? '');
+	$: summary = [runnerLabel, current.model && !modeActive ? current.model : '']
+		.filter(Boolean)
+		.join(' · ');
+	$: dispatchHint = modeActive
+		? current.dispatch === 'auto'
+			? '下一条消息用「自动」方式：Hermes 按问题决定自己回答，还是交给精答、讨论或协作。在这里选执行者会取消「自动」'
+			: `下一条消息用「${modeLabel}」方式，不经过 Hermes。在这里选执行者会取消「${modeLabel}」`
+		: continuing
+			? `${continuation?.status === 'question' ? `${continuationLabel} 在等你决定：回答` : '消息'}交回 ${continuationLabel} 运行 ${continuation?.runId} 的原会话继续，它记得之前读过、做过的。只对下一条消息生效；选「直接」改由 Hermes 回答`
+			: direct
+				? continuation
+					? 'Hermes 自己回答，不交回上次的任务'
+					: '消息直接交给 Hermes'
+				: `${ALL_RUNNERS.find((item) => item.value === current.dispatch)?.hint ?? ''}。只对下一条消息生效，发送后回到「直接」；消息自己以 /命令 开头时以消息为准，交给 Hermes`;
 	$: modelValue = current.model ? `${current.provider}\u0000${current.model}` : '';
 	const OAUTH_PROVIDER_LABELS: Record<string, string> = {
 		'openai-codex': 'ChatGPT / Codex（已登录）',
@@ -265,24 +223,14 @@
 		}
 	};
 	// Placed again once drawn (its height picks the side), then keyboard users land in the
-	// panel, on the current choice.
+	// panel, on the current choice (the first one while a 方式 leaves none picked).
 	const focusCurrentChoice = async () => {
 		await tick();
 		placePanel();
-		const selected = panel?.querySelector<HTMLElement>('[role="radio"][aria-checked="true"]');
+		const selected =
+			panel?.querySelector<HTMLElement>('[role="radio"][aria-checked="true"]') ??
+			panel?.querySelector<HTMLElement>('[role="radio"]');
 		selected?.focus();
-	};
-	// The phone keyboard opening or closing moves the button without resizing the window.
-	const listenViewport = (on: boolean) => {
-		const view = window.visualViewport;
-		if (!view) return;
-		if (on) {
-			view.addEventListener('resize', placePanel);
-			view.addEventListener('scroll', placePanel);
-		} else {
-			view.removeEventListener('resize', placePanel);
-			view.removeEventListener('scroll', placePanel);
-		}
 	};
 	$: if (typeof window !== 'undefined') {
 		if (open) {
@@ -290,14 +238,14 @@
 			window.addEventListener('pointerdown', onWindowPointer, true);
 			window.addEventListener('keydown', onWindowKey, true);
 			window.addEventListener('resize', placePanel);
-			listenViewport(true);
+			listenViewport(true, placePanel);
 			void loadModels();
 			void focusCurrentChoice();
 		} else {
 			window.removeEventListener('pointerdown', onWindowPointer, true);
 			window.removeEventListener('keydown', onWindowKey, true);
 			window.removeEventListener('resize', placePanel);
-			listenViewport(false);
+			listenViewport(false, placePanel);
 		}
 	}
 	onDestroy(() => {
@@ -305,7 +253,7 @@
 		window.removeEventListener('pointerdown', onWindowPointer, true);
 		window.removeEventListener('keydown', onWindowKey, true);
 		window.removeEventListener('resize', placePanel);
-		listenViewport(false);
+		listenViewport(false, placePanel);
 	});
 </script>
 
@@ -313,12 +261,16 @@
 	<button
 		bind:this={button}
 		type="button"
-		class="flex h-8 max-w-[14rem] items-center gap-1 whitespace-nowrap rounded-full border px-2.5 text-xs font-medium transition {summary
-			? 'border-primary-200 bg-primary-50 text-primary-700 dark:border-primary-800/60 dark:bg-primary-900/30 dark:text-primary-200'
-			: 'border-gray-200 text-gray-600 hover:bg-gray-100 dark:border-gray-700 dark:text-gray-300 dark:hover:bg-gray-800'}"
+		class="flex h-8 max-w-[14rem] items-center gap-1 whitespace-nowrap rounded-full border px-2.5 text-xs font-medium transition {modeActive
+			? 'border-dashed border-gray-300 text-gray-400 hover:bg-gray-100 dark:border-gray-700 dark:text-gray-500 dark:hover:bg-gray-800'
+			: summary
+				? 'border-primary-200 bg-primary-50 text-primary-700 dark:border-primary-800/60 dark:bg-primary-900/30 dark:text-primary-200'
+				: 'border-gray-200 text-gray-600 hover:bg-gray-100 dark:border-gray-700 dark:text-gray-300 dark:hover:bg-gray-800'}"
 		aria-haspopup="dialog"
 		aria-expanded={open}
 		aria-label={$i18n.t('Hermes options')}
+		title={modeActive ? dispatchHint : undefined}
+		data-halo-hermes-options-muted={modeActive ? '' : undefined}
 		{disabled}
 		on:click={() => {
 			open = !open;
@@ -340,8 +292,16 @@
 			role="dialog"
 			aria-label={$i18n.t('Hermes options')}
 		>
-			<div class="halo-dispatch__label mb-2">派发给谁</div>
-			<div class="grid grid-cols-3 gap-1.5" role="radiogroup" aria-label="派发方式">
+			<div class="halo-dispatch__label mb-2">谁来执行</div>
+			{#if modeActive}
+				<div
+					class="mb-2 rounded-xl bg-gray-100 px-2.5 py-1.5 text-2xs leading-relaxed text-gray-600 dark:bg-white/5 dark:text-gray-300"
+					data-halo-hermes-mode-note
+				>
+					{dispatchHint}
+				</div>
+			{/if}
+			<div class="grid grid-cols-2 gap-1.5" role="radiogroup" aria-label="谁来执行">
 				{#if continuation}
 					<button
 						type="button"
@@ -349,7 +309,7 @@
 						aria-checked={continuing}
 						title="交回 {continuationLabel} 运行 {continuation.runId} 的原会话"
 						data-halo-hermes-dispatch="continue"
-						class="halo-dispatch__choice col-span-3 {continuing ? 'is-on' : ''}"
+						class="halo-dispatch__choice col-span-2 {continuing ? 'is-on' : ''}"
 						on:click={() => update({ dispatch: '' })}
 					>
 						<span class="halo-dispatch__name">接着上次 · {continuationLabel}</span>
@@ -360,7 +320,7 @@
 						>
 					</button>
 				{/if}
-				{#each RUNNERS as item}
+				{#each moreShown ? ALL_RUNNERS : RUNNERS as item (item.value)}
 					{@const checked = item.value ? current.dispatch === item.value : direct}
 					<button
 						type="button"
@@ -375,35 +335,28 @@
 						<span class="halo-dispatch__sub">{item.sub}</span>
 					</button>
 				{/each}
-				<div class="halo-dispatch__label col-span-3 mt-1.5" data-halo-hermes-modes-label>
-					换一种方式问 · 结果发回这里
+			</div>
+			{#if !MORE_RUNNERS.some((item) => item.value === current.dispatch)}
+				<button
+					type="button"
+					class="mt-1.5 w-full rounded-lg px-2 py-1 text-left text-2xs text-gray-500 hover:bg-gray-100 hover:text-gray-700 dark:text-gray-400 dark:hover:bg-white/5 dark:hover:text-gray-200"
+					aria-expanded={moreShown}
+					data-halo-hermes-more
+					on:click={() => {
+						showMore = !showMore;
+					}}
+				>
+					{moreShown ? '收起' : '更多：reclaude · cchclaude · anyclaude · agy'}
+				</button>
+			{/if}
+			{#if !modeActive}
+				<div
+					class="mt-2 text-2xs leading-relaxed text-gray-500 dark:text-gray-400"
+					data-halo-hermes-dispatch-hint
+				>
+					{dispatchHint}
 				</div>
-				{#each MODES as item}
-					{@const checked = current.dispatch === item.value}
-					{@const modeIcon = item.value === 'team' ? 'teams' : item.value}
-					<button
-						type="button"
-						role="radio"
-						aria-checked={checked}
-						title={item.hint}
-						data-halo-hermes-dispatch={item.value}
-						class="halo-dispatch__choice {item.value === 'auto' ? 'col-span-3' : ''} {checked ? 'is-on' : ''}"
-						on:click={() => update({ dispatch: item.value })}
-					>
-						<span class="halo-dispatch__name inline-flex items-center gap-1">
-							<SidebarModeIcon mode={modeIcon} className="size-3 shrink-0 opacity-80" />
-							<span>{item.label}</span>
-						</span>
-						<span class="halo-dispatch__sub">{item.sub}</span>
-					</button>
-				{/each}
-			</div>
-			<div
-				class="mt-2 text-2xs leading-relaxed text-gray-500 dark:text-gray-400"
-				data-halo-hermes-dispatch-hint
-			>
-				{dispatchHint}
-			</div>
+			{/if}
 
 			<label class="mt-3 block">
 				<span class="halo-dispatch__label mb-1.5 block">Hermes 用的模型</span>
@@ -440,10 +393,12 @@
 				</select>
 			</label>
 			<div class="mt-1 text-2xs text-gray-400 dark:text-gray-500" data-halo-hermes-model-note>
-				{#if isModeDispatch(current.dispatch)}
-					这条消息交给{DISPATCHES.find((item) => item.value === current.dispatch)?.label}，不经过 Hermes 的模型；之后的消息照常用它
+				{#if current.dispatch === 'auto'}
+					「自动」交给 Hermes 自己回答时用它
+				{:else if modeActive}
+					这条消息用「{modeLabel}」，不经过 Hermes 的模型；之后的消息照常用它
 				{:else}
-					只管 Hermes 自己这一轮；派发给 reclaude/cchclaude/anyclaude/officlaude/codex/agy/offiagy 时它们用自己的模型
+					只管 Hermes 自己这一轮；交给官方 Claude、codex、offiagy 等执行者时它们用自己的模型
 				{/if}
 			</div>
 			{#if loadingModels}

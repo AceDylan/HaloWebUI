@@ -179,6 +179,7 @@
 	import {
 		EMPTY_HERMES_RUN_OPTIONS,
 		NEW_CHAT_HERMES_RUN_OPTIONS,
+		dispatchForModel,
 		findHermesContinuation,
 		hermesDispatchToRestore,
 		hermesOptionsForMessage,
@@ -189,6 +190,9 @@
 		isHermesAgentModel,
 		isHermesAgentModelId,
 		isHermesRunSteerable,
+		isModeDispatch,
+		modeOptionsForMessage,
+		modeOptionsForRequest,
 		type HermesApprovalRequest,
 		type HermesRunOptions
 	} from '$lib/utils/hermes';
@@ -1267,6 +1271,23 @@
 		selectedModels?.[0],
 		$config?.hermes_agent_model_ids
 	);
+	// 方式 (精答 / 讨论 / 协作 / 自动, the composer's ModePicker) sends the result back into this
+	// chat, so a temporary chat has nowhere to put it; and models answering side by side would
+	// each hand the message over once.
+	$: modeBlockedReason = $temporaryChatEnabled
+		? '临时对话不保存，结果没处发回；关掉临时对话后可以用精答、讨论或协作'
+		: (selectedModels ?? []).filter((id) => `${id ?? ''}`.trim()).length > 1
+			? '并排多个模型时只能直接回答'
+			: '';
+	// What the panel's dispatch still means after the model or the chat changed: off Hermes a
+	// runner, 自动 or "Hermes 自己" goes back to 直接 (only 精答 / 讨论 / 协作 work with every
+	// model), and a 方式 that cannot be used now does too.
+	$: {
+		const kept = modeBlockedReason && isModeDispatch(hermesOptions.dispatch)
+			? ''
+			: dispatchForModel(hermesOptions.dispatch, showHermesOptions);
+		if (kept !== hermesOptions.dispatch) hermesOptions = { ...hermesOptions, dispatch: kept };
+	}
 	// 收藏: which replies of the chat on screen are kept (the marks on them).
 	let bookmarkIdsFor: string | null = null;
 	const loadChatBookmarkIds = async (id: string) => {
@@ -1359,14 +1380,21 @@
 		document.getElementById('chat-input')?.focus();
 	};
 
-	// What a message about to be sent carries (null when no hermes model is
-	// selected). A dispatch covers this one message: "进度怎么样？" in a chat
-	// left on reclaude started another reclaude run with that as its task.
+	// What a message about to be sent carries. A dispatch covers this one message: "进度怎么样？"
+	// in a chat left on reclaude started another reclaude run with that as its task. Another
+	// model than Hermes takes 精答 / 讨论 / 协作 only, as the dispatch alone (null otherwise):
+	// no runner, no 自动, no run to go back to.
 	const takeHermesOptionsForMessage = (
 		userPrompt: unknown = '',
 		parentId: string | null = history?.currentId ?? null
 	): HermesRunOptions | null => {
-		if (!showHermesOptions) return null;
+		if (!showHermesOptions) {
+			const sentMode = modeBlockedReason ? null : modeOptionsForMessage(hermesOptions, userPrompt);
+			if (hermesOptions.dispatch) {
+				hermesOptions = hermesOptionsToKeep(hermesOptions);
+			}
+			return sentMode;
+		}
 		const sent = hermesOptionsForMessage(
 			hermesOptions,
 			findHermesContinuation({ currentId: parentId, messages: history?.messages }),
@@ -6505,6 +6533,9 @@
 			getModelRequestId(model),
 			$config?.hermes_agent_model_ids
 		);
+		const requestHermesOptions = hermesRequest
+			? hermesRunOptionsForRequest(replyHermesOptions)
+			: modeOptionsForRequest(replyHermesOptions);
 
 		messages = messages
 			.map((message, idx, arr) => {
@@ -6575,10 +6606,9 @@
 				model: getModelRequestId(model),
 				messages: messages,
 				...(options.discussion ? { discussion: options.discussion } : {}),
-				...(isHermesAgentModelId(getModelRequestId(model), $config?.hermes_agent_model_ids) &&
-				hermesRunOptionsForRequest(replyHermesOptions)
-					? { hermes_options: hermesRunOptionsForRequest(replyHermesOptions) }
-					: {}),
+				// Hermes gets every choice; any other model only 精答 / 讨论 / 协作 (main.py hands
+				// the message over instead of a model turn).
+				...(requestHermesOptions ? { hermes_options: requestHermesOptions } : {}),
 				params: {
 					...$settings?.params,
 					...params,
@@ -7649,6 +7679,7 @@
 								awaitingApproval={hermesRunAwaitingApproval}
 								{showHermesOptions}
 								bind:hermesOptions
+								{modeBlockedReason}
 								{hermesContinuation}
 								stopConfirmAfterSeconds={hermesRunActive ? 30 : null}
 								runStartedAt={history?.currentId
@@ -7711,6 +7742,7 @@
 								bind:maxThinkingTokens
 								{showHermesOptions}
 								bind:hermesOptions
+								{modeBlockedReason}
 								{activeAssistant}
 								onSelectModel={(selectionId) => (selectedModels = [selectionId])}
 								onActivateAssistant={activateAssistant}

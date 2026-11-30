@@ -1,10 +1,17 @@
-# 派发给谁：精答 · 讨论 · 协作台
+# 方式：精答 · 讨论 · 协作 · 自动
 
-Hermes 对话里输入框旁的「Hermes」按钮打开「派发给谁」。上面几排是**谁来做**：直接（Hermes 自己）、reclaude、cchclaude、anyclaude、官方 Claude（officlaude）、codex、agy；下面一排是**换一种方式问**：精答、讨论、协作台——这条消息不走 Hermes，交给对应的模式，结果发回这个对话。
+输入框底部工具行有两个控件，共用同一个 `hermes_options.dispatch`（互斥：选了方式就没有执行者，选了执行者方式回到「直接」）：
 
-「换一种方式问」最上面是**自动分流**：按问题在 Hermes、精答、讨论、协作台里选一个（什么时候交给谁见 [auto-routing-workbench.md](auto-routing-workbench.md#什么时候交给谁)），选中 Hermes 时同一条回复直接变成 Hermes 的回答。新对话默认「直接」交给 Hermes，需要时可手动选择自动分流。
+- **方式**（`MessageInput/ModePicker.svelte`，所有模型都有）：直接（当前模型回答；Hermes 下是「Hermes 回答」）、精答、讨论、协作（开了协作台才有）、自动（只在选的是 Hermes 时有）。选了精答 / 讨论 / 协作，这条消息不经过所选模型，交给对应的模式，结果发回这个对话。每项旁边的「记录」去 `/answer`、`/discuss`、`/teams` 看历史和设置。临时对话、并排多个模型时不能选（面板里写明原因）。
+- **谁来执行**（`MessageInput/HermesRunOptions.svelte`，只在 Hermes 下）：直接（Hermes 自己）、官方 Claude（officlaude）、codex、offiagy 排在前面，reclaude、cchclaude、anyclaude、agy 收在「更多」里（选中其中之一时自动展开）。选了某个方式时按钮变灰并写「不适用」（自动时写「自动决定」）。
 
-都只对下一条消息生效，发出后回到「直接」；消息自己以 `/命令` 开头时以消息为准，交给 Hermes（对 runner 一直如此，现在对精答、讨论、协作台也一样）。选了这三种时，「Hermes 用的模型」那一行会写明这条消息不经过 Hermes 的模型。
+**自动**：按问题在 Hermes、精答、讨论、协作里选一个（什么时候交给谁见 [auto-routing-workbench.md](auto-routing-workbench.md#什么时候交给谁)），选中 Hermes 时同一条回复直接变成 Hermes 的回答。它可能由 Hermes 自己回答，所以只对 Hermes 开放，和 runner 一样。新对话默认「直接」。
+
+都只对下一条消息生效，发出后回到「直接」；消息自己以 `/命令` 开头时以消息为准（Hermes 下交给 Hermes，其他模型照常回答）。
+
+**非 Hermes 模型**：请求只带 `hermes_options: {dispatch}`（不带 model / provider / continue_run，绝不带 runner 或 `auto`）。`main.py` 的 `/api/chat/completions` 在 `process_chat_payload` 之前调用 `mode_dispatch.run_chat_mode_dispatch`，所以不会先做联网搜索、知识库检索、生图；同时开了多模型讨论（`discussion`）也以方式为准。返回值、`chat:completion` 结束事件和卡片字段（`mode_dispatch` / `team_dispatch`）与 Hermes 路径一致。从 Hermes 切到其他模型时，已选的执行者或「自动」回到「直接」。
+
+以前对话页还有 4 处「交给工作台」跳转（顶栏「工作台」、新对话输入框下的快捷入口、`+` 菜单、回答的「更多」菜单），只预填不开跑，和这里同名不同行为，已经删掉；回答「更多」里只留「做成视频」（跳到视频工作台预填）。
 
 ## 精答
 
@@ -49,9 +56,8 @@ Hermes 对话里输入框旁的「Hermes」按钮打开「派发给谁」。上�
 
 - 与精答、讨论共用附件 ID 收集：当前文档及请求历史中的用户图片均经归属校验后转换为 Hermes 主机原文件路径；不依赖文档是否已提取正文。
 
-- 和精答、讨论排在同一排，三格等宽，副标题改短。
 - 消息以 `/命令` 开头时不再建团队，交给 Hermes（提示里一直这么写，以前没做到）。
-- 回复头部只写「协作台」，不再带上给 Hermes 选的模型（团队用不到它），也不再有「模型只管 Hermes 这一轮」这行。
+- 回复头部只写「协作」，不再带上给 Hermes 选的模型（团队用不到它），也不再有「模型只管 Hermes 这一轮」这行。
 - 临时对话不能交给协作台（结果没处发回）。
 - 卡片文字和协作台其他地方建的卡片用同一份（`team_chats.card_text`）。
 - 对话里的团队卡片：阶段在动时每 5 秒读一次；一分钟没变化改为 10 秒，五分钟没变化改为 20 秒，一有变化回到 5 秒；切回页面立即读。
@@ -59,8 +65,8 @@ Hermes 对话里输入框旁的「Hermes」按钮打开「派发给谁」。上�
 ## 代码
 
 - 历史：`models/chats.py` 的 `DISPATCHED_FROM_META_KEY` / `_not_dispatched`（列表、文件夹、搜索）、`utils/chat_kinds.py`（`answer_dispatch` / `discuss_dispatch`）、`routers/folders.py`（文件夹里的对话带 `kind`）、`ChatItem.svelte`。
-- 后端：`utils/hermes_agent.py` 的 `_mode_dispatch`（`team` → `agent_team_dispatch.run_team_dispatch`，`answer` / `discuss` → `utils/mode_dispatch.run_mode_dispatch`）；`routers/answers.py` 的 `open_for_chat`、`routers/discussions.py` 的 `open_for_chat` / `dispatch_setup`；两边的 `_after_done` 在有 `origin` 时调用 `mode_dispatch.report_back_later`。对话前文的切分和协作台共用 `agent_team_dispatch.split_conversation`。
-- 前端：`MessageInput/HermesRunOptions.svelte`（弹窗）、`utils/hermes.ts`（`isModeDispatch`、`describeModeNotice`、`/命令` 规则、回复头部）、`Messages/ModeDispatchCard.svelte`、`Messages/HermesRunNotice.svelte`、`Chat.svelte`（`mode_dispatch` 事件）。
-- 测试：`test_answer_desk.py`、`test_discussions_router.py`、`test_chat_kinds.py`、`test_hermes_agent_payload.py`、`hermes.test.ts`、`HermesRunOptions.mount-test.ts`、`ModeDispatchCard.mount-test.ts`。
+- 后端：`utils/hermes_agent.py` 的 `_mode_dispatch`（`team` → `agent_team_dispatch.run_team_dispatch`，`answer` / `discuss` → `utils/mode_dispatch.run_mode_dispatch`）；非 Hermes 模型走 `utils/mode_dispatch.run_chat_mode_dispatch`（`main.py` 的 `chat_completion`，在 `process_chat_payload` 之前）；`routers/answers.py` 的 `open_for_chat`、`routers/discussions.py` 的 `open_for_chat` / `dispatch_setup`；两边的 `_after_done` 在有 `origin` 时调用 `mode_dispatch.report_back_later`。对话前文的切分和协作台共用 `agent_team_dispatch.split_conversation`。
+- 前端：`MessageInput/ModePicker.svelte`（方式）、`MessageInput/HermesRunOptions.svelte`（谁来执行）、`MessageInput/composer-panel.ts`（两个弹窗共用的定位）、`utils/hermes.ts`（`isModeDispatch`、`isPortableModeDispatch`、`modeOptionsForMessage` / `modeOptionsForRequest`、`dispatchForModel`、`describeModeNotice`、`/命令` 规则、回复头部）、`Messages/ModeDispatchCard.svelte`、`Messages/HermesRunNotice.svelte`、`Chat.svelte`（`mode_dispatch` 事件）。
+- 测试：`test_answer_desk.py`、`test_discussions_router.py`、`test_chat_kinds.py`、`test_hermes_agent_payload.py`、`test_chat_mode_dispatch.py`、`hermes.test.ts`、`Chat.composerMode.test.ts`、`ModePicker.mount-test.ts`、`HermesRunOptions.mount-test.ts`、`ModeDispatchCard.mount-test.ts`。
 
 新增「官方 Claude」（officlaude）：仅用户点名或手动选择时，通过 /officlaude 使用 claude.ai 订阅 OAuth；默认路由和回退链不变。未登录或额度用尽不自动重试/等待，用户处理后用 answer 继续。快速派发同时发送 dispatch.runner=officlaude 和 /officlaude 开头的正文。

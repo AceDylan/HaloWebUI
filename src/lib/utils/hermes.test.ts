@@ -14,6 +14,11 @@ import {
 	describeModeNotice,
 	describeTeamNotice,
 	isModeDispatch,
+	isPortableModeDispatch,
+	dispatchForModel,
+	dispatchLabel,
+	modeOptionsForMessage,
+	modeOptionsForRequest,
 	findHermesContinuation,
 	hermesDispatchToRestore,
 	hermesOptionsForMessage,
@@ -190,7 +195,7 @@ describe('hermes run options', () => {
 		});
 		expect(hermesOptionsToKeep({ dispatch: 'team', model: 'gpt-chat' }).dispatch).toBe('');
 		const reply = describeHermesReply(null, { dispatch: 'team' });
-		expect(reply?.label).toContain('协作台');
+		expect(reply?.label).toBe('协作');
 		expect(reply?.title).toContain('结果会发回这个对话');
 	});
 
@@ -246,8 +251,18 @@ describe('hermes run options', () => {
 			'讨论'
 		);
 		const team = describeHermesReply(null, { dispatch: 'team', model: 'gpt-chat' });
-		expect(team?.label).toBe('协作台');
+		expect(team?.label).toBe('协作');
 		expect(team?.title).not.toContain('runner');
+		expect(describeHermesReply(null, { dispatch: 'auto' })?.label).toBe('自动');
+	});
+
+	it('names every dispatch the way the composer does', () => {
+		expect(dispatchLabel('auto')).toBe('自动');
+		expect(dispatchLabel('team')).toBe('协作');
+		expect(dispatchLabel('answer')).toBe('精答');
+		expect(dispatchLabel('discuss')).toBe('讨论');
+		expect(dispatchLabel('officlaude')).toBe('官方 Claude');
+		expect(dispatchLabel('codex')).toBe('codex');
 	});
 
 	it('sends nothing when every choice is the default', () => {
@@ -728,5 +743,61 @@ describe('a new chat defaults to direct Hermes', () => {
 		expect(hermesOptionsForMessage(autoOptions, null, '/reclaude 修 bug').dispatch).toBe('');
 		expect(hermesOptionsToKeep(autoOptions).dispatch).toBe('');
 		expect(hermesRunOptionsForRequest(autoOptions)).toEqual({ dispatch: 'auto' });
+	});
+});
+
+describe('方式 with a model other than Hermes', () => {
+	const options = (dispatch: string, model = 'gpt-chat') =>
+		({ dispatch, model, provider: model ? 'custom' : '' }) as any;
+
+	it('only 精答, 讨论 and 协作 work with every model; 自动 and the runners stay Hermes\'', () => {
+		for (const dispatch of ['answer', 'discuss', 'team']) {
+			expect(isPortableModeDispatch(dispatch)).toBe(true);
+		}
+		for (const dispatch of ['auto', 'hermes', 'reclaude', 'codex', 'officlaude', '', undefined]) {
+			expect(isPortableModeDispatch(dispatch)).toBe(false);
+		}
+	});
+
+	it('a message carries the 方式 alone: no Hermes model, no runner, no 自动', () => {
+		expect(modeOptionsForMessage(options('answer'), '租房押金多久退')).toEqual({
+			dispatch: 'answer',
+			model: '',
+			provider: ''
+		});
+		expect(modeOptionsForMessage(options('team'), 'x')?.dispatch).toBe('team');
+		for (const dispatch of ['auto', 'codex', 'hermes', '']) {
+			expect(modeOptionsForMessage(options(dispatch), 'x')).toBeNull();
+		}
+		expect(modeOptionsForMessage(null, 'x')).toBeNull();
+	});
+
+	it('a command typed into the message wins, a path does not', () => {
+		expect(modeOptionsForMessage(options('discuss'), '/model gpt-5')).toBeNull();
+		expect(modeOptionsForMessage(options('discuss'), '  /work 做个页面')).toBeNull();
+		expect(modeOptionsForMessage(options('discuss'), '/root/app/x.txt 是什么')?.dispatch).toBe(
+			'discuss'
+		);
+	});
+
+	it('the request body gets {dispatch} only, and nothing for anything else', () => {
+		expect(modeOptionsForRequest(options('discuss'))).toEqual({ dispatch: 'discuss' });
+		expect(
+			modeOptionsForRequest({ dispatch: 'team', continue_run: '20260930-112556-677bec3c' })
+		).toEqual({ dispatch: 'team' });
+		expect(modeOptionsForRequest(options('codex'))).toBeNull();
+		expect(modeOptionsForRequest(options('auto'))).toBeNull();
+		expect(modeOptionsForRequest(null)).toBeNull();
+	});
+
+	it('switching away from Hermes takes a runner, 自动 and "Hermes 自己" back to 直接', () => {
+		for (const dispatch of ['reclaude', 'codex', 'offiagy', 'auto', 'hermes'] as const) {
+			expect(dispatchForModel(dispatch, false)).toBe('');
+			expect(dispatchForModel(dispatch, true)).toBe(dispatch);
+		}
+		for (const dispatch of ['answer', 'discuss', 'team', ''] as const) {
+			expect(dispatchForModel(dispatch, false)).toBe(dispatch);
+			expect(dispatchForModel(dispatch, true)).toBe(dispatch);
+		}
 	});
 });

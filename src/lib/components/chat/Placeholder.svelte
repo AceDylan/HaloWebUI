@@ -112,10 +112,11 @@
 
 	export let reasoningEffort: string | null = null;
 	export let maxThinkingTokens: number | null = null;
-	// A new chat with hermes offers its options before the first message,
-	// which is when 派发方式 and the model matter.
+	// A new chat offers 方式 (and, with hermes, its options) before the first message,
+	// which is when 方式 / 谁来执行 and the model matter.
 	export let showHermesOptions = false;
 	export let hermesOptions: HermesRunOptions = { ...EMPTY_HERMES_RUN_OPTIONS };
+	export let modeBlockedReason = '';
 
 	export let toolServers = [];
 
@@ -468,6 +469,7 @@
 					bind:maxThinkingTokens
 					{showHermesOptions}
 					bind:hermesOptions
+					{modeBlockedReason}
 					{onChange}
 					{onDeactivateAssistant}
 					{onActivateAssistant}

@@ -17,6 +17,9 @@
 	} from '$lib/apis/teams';
 	import LeadDesk from './LeadDesk.svelte';
 	import StageRail from './StageRail.svelte';
+	import RunConsole from '$lib/components/starcore/RunConsole.svelte';
+	import RunRail from '$lib/components/starcore/RunRail.svelte';
+	import { settleSteps, shortId, type RunStep, type RunTone } from '$lib/components/starcore/run-model';
 	import StatusChip from './StatusChip.svelte';
 	import TeamChatActions from './TeamChatActions.svelte';
 	import TeamAvatar from './TeamAvatar.svelte';
@@ -208,8 +211,53 @@
 		}
 	};
 
-	const stepIcon = (status: string) =>
-		({ done: '✓', running: '…', failed: '✕', skipped: '–', pending: '·' })[status] ?? '·';
+	// the console's tone: the same reading of the stage as its rail (StageRail)
+	$: tone = (
+		key === 'attention'
+			? 'attention'
+			: key === 'paused'
+				? 'paused'
+				: key === 'done'
+					? 'done'
+					: ENDED.has(key)
+						? 'ended'
+						: key === 'approval'
+							? 'waiting'
+							: 'moving'
+	) as RunTone;
+	$: sigil = (
+		key === 'done' ? 'done' : ['plan_failed', 'start_failed'].includes(key) ? 'failed' : shellMoving ? 'live' : 'idle'
+	) as 'idle' | 'live' | 'done' | 'failed';
+
+	// 交付与部署: the pipeline's own steps as the server reports them, a second, smaller rail; a
+	// pipeline that failed or was cut off is marked where.
+	const DEPLOY_STATE: Record<string, RunStep['state']> = {
+		done: 'done',
+		running: 'active',
+		failed: 'failed',
+		skipped: 'skipped',
+		pending: 'pending'
+	};
+	$: deploySteps = ((): RunStep[] => {
+		const list: RunStep[] = (deploy?.steps ?? []).map((s) => ({
+			key: s.key,
+			label: s.label,
+			state: DEPLOY_STATE[s.status] ?? 'pending',
+			...(s.detail ? { note: s.detail } : {})
+		}));
+		if (deploy?.status === 'failed') return settleSteps(list, 'failed');
+		if (deploy?.status === 'interrupted') return settleSteps(list, 'stopped');
+		return list;
+	})();
+	$: deployTone = (
+		deploy?.status === 'running'
+			? 'moving'
+			: deploy?.status === 'succeeded'
+				? 'done'
+				: deploy?.status === 'failed'
+					? 'attention'
+					: 'paused'
+	) as RunTone;
 
 	const load = async () => {
 		try {
@@ -298,105 +346,62 @@
 			这个协作任务已经在协作台删除了；对话和发回来的结果都还在。
 		</div>
 	{:else}
-		<div class="wb-shell {shellMoving ? 'tm-live' : ''}" data-wb-kind="team">
-			<div class="wb-shell-head">
-				<TeamAvatar
-					kind="lead"
-					status={settled
-						? key === 'done'
-							? 'done'
-							: 'idle'
-						: key === 'approval'
-							? 'waiting_user'
-							: 'running'}
-					size={30}
-				/>
-				<div class="min-w-0 flex-1">
-					<div class="flex min-w-0 flex-wrap items-center gap-1.5">
-						<span class="truncate text-sm font-semibold text-gray-900 dark:text-gray-100"
-							>{team?.title ?? '协作任务'}</span
+		<RunConsole
+			kind="team"
+			variant="card"
+			code={shortId(teamId)}
+			title={team?.title ?? '协作任务'}
+			{tone}
+			live={shellMoving}
+			sigilState={sigil}
+			wrapTitle
+			stageAttrs={{ 'aria-label': '协作任务的进度' }}
+		>
+			<svelte:fragment slot="status">
+				<span class="flex items-center gap-1.5">
+					{#if workflowText}
+						<span
+							class="shrink-0 rounded-full px-2 py-[2px] text-[10.5px] font-medium leading-none {workflowBadgeClass(
+								workflow
+							)}"
+							data-team-chat-workflow={workflow}>{workflowText}</span
 						>
-						{#if workflowText}
-							<span
-								class="shrink-0 rounded-full px-2 py-[2px] text-[10.5px] font-medium leading-none {workflowBadgeClass(
-									workflow
-								)}"
-								data-team-chat-workflow={workflow}>{workflowText}</span
-							>
-						{/if}
-						{#if team}<span class="shrink-0"
-								><StatusChip status={chip} label={chipLabel} size="sm" /></span
-							>{/if}
-					</div>
-					<div class="mt-0.5 flex min-w-0 items-center gap-1.5 text-[11px] text-gray-500 dark:text-gray-400">
-						{#if roster.length}
-							<span class="flex shrink-0 -space-x-1" aria-hidden="true">
-								{#each roster.slice(0, 5) as m}
-									<span class="stack" title="{m.name} · {m.role}"
-										><TeamAvatar kind={avatarKind(m)} size={16} /></span
-									>
-								{/each}
-							</span>
-						{/if}
-						<span class="truncate">协作 · {facts.join(' · ')}</span>
-					</div>
-				</div>
-				<a href="/teams/{teamId}" class="tm-btn-ghost shrink-0 !text-xs" data-team-chat-open
-					>{action} ↗</a
-				>
+					{/if}
+					{#if team}<StatusChip status={chip} label={chipLabel} size="sm" />{/if}
+				</span>
+			</svelte:fragment>
+			<div slot="facts" class="mt-0.5 flex min-w-0 items-center gap-1.5 text-[11px] text-gray-500 dark:text-gray-400">
+				{#if roster.length}
+					<span class="flex shrink-0 -space-x-1" aria-hidden="true">
+						{#each roster.slice(0, 5) as m}
+							<span class="stack" title="{m.name} · {m.role}"><TeamAvatar kind={avatarKind(m)} size={16} /></span>
+						{/each}
+					</span>
+				{/if}
+				<span class="truncate">协作 · {facts.join(' · ')}</span>
 			</div>
+			<a slot="aside" href="/teams/{teamId}" class="tm-btn-ghost shrink-0 !text-xs" data-team-chat-open>{action} ↗</a>
 
-			{#if key === 'done'}
-				<div class="wb-shell-body flex flex-col gap-2.5" data-team-chat-done>
-					<div
-						class="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-gray-600 dark:text-gray-300"
-					>
-						<span class="font-medium text-gray-900 dark:text-gray-100">完整结果已整理好</span>
-						{#if resultId}
-							<span class="min-w-0 flex-1">已发回这个对话，可以接着追问。</span>
-							<button
-								type="button"
-								class="tm-btn-ghost !px-2.5 !py-1 !text-xs !text-sky-700 dark:!text-sky-300"
-								on:click={jump}
-								data-team-chat-jump>看结果 ↓</button
-							>
-						{:else}
-							<span class="min-w-0 flex-1">结果已生成，正在等待同步到对话。</span>
-							<button
-								type="button"
-								class="tm-btn-ghost !px-2.5 !py-1 !text-xs !text-sky-700 disabled:opacity-60 dark:!text-sky-300"
-								disabled={bringing}
-								on:click={bring}
-								data-team-chat-bring>{bringing ? '正在同步…' : '重新同步结果'}</button
-							>
-						{/if}
-					</div>
-					<TeamResultBar {teamId} team={false} />
-				</div>
-			{:else if stage}
+			{#if stage}
 				<StageRail {stage} embedded />
 				{#if ENDED.has(key) && team?.error}
-					<div class="px-4 pb-3 text-xs text-gray-500 dark:text-gray-400">{team.error}</div>
+					<p class="text-xs text-gray-500 dark:text-gray-400">{team.error}</p>
 				{/if}
 			{:else if error}
-				<div class="wb-shell-body text-xs text-amber-700 dark:text-amber-300">
-					读不到团队的进度：{error}
-				</div>
+				<p class="text-xs text-amber-700 dark:text-amber-300">读不到团队的进度：{error}</p>
 			{:else}
-				<div class="wb-shell-body">
-					<div class="h-14 animate-pulse rounded-xl bg-gray-100 dark:bg-white/[0.04]" aria-busy="true" />
-				</div>
+				<div class="sc-well h-14 animate-pulse" aria-busy="true" />
 			{/if}
 
 			{#if deploy}
-				<div
-					class="wb-shell-section flex flex-col gap-1.5 text-xs"
-					data-team-chat-deploy={deploy.status}
-				>
+				<div class="tm-deploy sc-well flex flex-col gap-2 text-xs" data-team-chat-deploy={deploy.status}>
 					<div class="flex flex-wrap items-center gap-x-2 gap-y-1">
-						<span class="font-medium text-gray-800 dark:text-gray-100">
+						<span class="tm-deploy-eyebrow">交付与部署</span>
+						<span class="flex items-center gap-1.5 font-medium">
 							{#if deploy.status === 'running'}
-								<span class="tm-shimmer text-sky-700 dark:text-sky-300">交付与部署中</span>
+								<i class="sc-lamp" data-tone="moving" aria-hidden="true" /><span class="text-gray-800 dark:text-gray-100"
+									>交付与部署中</span
+								>
 							{:else if deploy.status === 'succeeded'}
 								<span class="text-emerald-700 dark:text-emerald-300">已自动合并推送并上线</span>
 							{:else if deploy.status === 'interrupted'}
@@ -415,7 +420,7 @@
 								href={deploy.ci_url}
 								target="_blank"
 								rel="noopener noreferrer"
-								class="ml-auto text-[11px] text-sky-700 hover:underline dark:text-sky-300"
+								class="tm-deploy-link ml-auto text-[11px] hover:underline"
 								data-team-chat-ci>CI ↗</a
 							>
 						{/if}
@@ -425,26 +430,13 @@
 								class="tm-btn-ghost {deploy.ci_url ? '' : 'ml-auto'} !px-2 !py-0.5 !text-[11px]"
 								disabled={redeploying}
 								on:click={redeploy}
-								data-team-chat-redeploy>{redeploying ? '启动中…' : deploy.status === 'interrupted' ? '核对并恢复发布' : '重试推送部署'}</button
+								data-team-chat-redeploy
+								>{redeploying ? '启动中…' : deploy.status === 'interrupted' ? '核对并恢复发布' : '重试推送部署'}</button
 							>
 						{/if}
 					</div>
-					{#if deploy.steps?.length}
-						<div class="flex flex-wrap gap-1.5 text-[11px]">
-							{#each deploy.steps as s (s.key)}
-								<span
-									class="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 {s.status === 'done'
-										? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-										: s.status === 'running'
-											? 'bg-sky-500/12 font-medium text-sky-700 dark:text-sky-300'
-											: s.status === 'failed'
-												? 'bg-red-500/10 text-red-700 dark:text-red-300'
-												: 'bg-gray-500/[0.06] text-gray-400'}"
-									title={s.detail || s.label}
-									><span class="font-mono">{stepIcon(s.status)}</span><span>{s.label}</span></span
-								>
-							{/each}
-						</div>
+					{#if deploySteps.length}
+						<RunRail steps={deploySteps} tone={deployTone} kind="team" label="交付与部署的步骤" />
 					{/if}
 					{#if deploy.error}
 						<p class="text-[11px] leading-relaxed text-red-700 dark:text-red-300">{deploy.error}</p>
@@ -452,30 +444,56 @@
 				</div>
 			{/if}
 
-			{#if team && key !== 'done' && hasActions}
-				<div class="wb-shell-section flex flex-col gap-2">
-					<TeamChatActions {teamId} {team} {live} stageKey={key} on:changed={leadChanged} />
-				</div>
-			{/if}
+			<svelte:fragment slot="foot">
+				{#if key === 'done'}
+					<div class="wb-shell-foot flex flex-col gap-2.5" data-team-chat-done>
+						<div class="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-gray-600 dark:text-gray-300">
+							<span class="font-medium text-gray-900 dark:text-gray-100">完整结果已整理好</span>
+							{#if resultId}
+								<span class="min-w-0 flex-1">已发回这个对话，可以接着追问。</span>
+								<button type="button" class="tm-btn-ghost tm-jump !px-2.5 !py-1 !text-xs" on:click={jump} data-team-chat-jump
+									>看结果 ↓</button
+								>
+							{:else}
+								<span class="min-w-0 flex-1">结果已生成，正在等待同步到对话。</span>
+								<button
+									type="button"
+									class="tm-btn-ghost tm-jump !px-2.5 !py-1 !text-xs disabled:opacity-60"
+									disabled={bringing}
+									on:click={bring}
+									data-team-chat-bring>{bringing ? '正在同步…' : '重新同步结果'}</button
+								>
+							{/if}
+						</div>
+						<TeamResultBar {teamId} team={false} />
+					</div>
+				{/if}
 
-			{#if showLead || canTalk}
-				<div class="wb-shell-foot">
-					{#if showLead}
-						<LeadDesk {teamId} change={leadChange} phase={livePhase} on:changed={leadChanged} />
-					{:else if canTalk}
-						<button
-							type="button"
-							class="inline-flex items-center gap-1.5 text-xs font-medium text-gray-600 transition hover:text-gray-950 dark:text-gray-300 dark:hover:text-white"
-							on:click={() => (leadOpen = true)}
-							data-team-chat-talk
-						>
-							<span class="size-1.5 rounded-full bg-sky-500" aria-hidden="true" />
-							{livePhase === 'completed' ? '还要补什么？对负责人说 →' : '追加或调整？对负责人说 →'}
-						</button>
-					{/if}
-				</div>
-			{/if}
-		</div>
+				{#if team && key !== 'done' && hasActions}
+					<div class="wb-shell-section flex flex-col gap-2">
+						<TeamChatActions {teamId} {team} {live} stageKey={key} on:changed={leadChanged} />
+					</div>
+				{/if}
+
+				{#if showLead || canTalk}
+					<div class="wb-shell-foot">
+						{#if showLead}
+							<LeadDesk {teamId} change={leadChange} phase={livePhase} on:changed={leadChanged} />
+						{:else if canTalk}
+							<button
+								type="button"
+								class="inline-flex items-center gap-1.5 text-xs font-medium text-gray-600 transition hover:text-gray-950 dark:text-gray-300 dark:hover:text-white"
+								on:click={() => (leadOpen = true)}
+								data-team-chat-talk
+							>
+								<span class="tm-talk-dot size-1.5 rounded-full" aria-hidden="true" />
+								{livePhase === 'completed' ? '还要补什么？对负责人说 →' : '追加或调整？对负责人说 →'}
+							</button>
+						{/if}
+					</div>
+				{/if}
+			</svelte:fragment>
+		</RunConsole>
 	{/if}
 </div>
 
@@ -483,5 +501,37 @@
 	.stack {
 		border-radius: 9999px;
 		box-shadow: 0 0 0 1.5px hsl(var(--tm-surface));
+	}
+	/* 交付与部署: a recessed panel with its own, smaller rail */
+	.tm-deploy {
+		--sc-node: 13px;
+	}
+	.tm-deploy :global(.sc-rail) {
+		--sc-node: 13px;
+	}
+	.tm-deploy :global(.sc-step-label) {
+		font-size: 11px;
+	}
+	.tm-deploy-eyebrow {
+		font-family: var(--font-mono);
+		font-size: 10px;
+		font-weight: 600;
+		letter-spacing: 0.14em;
+		color: hsl(var(--sc-hue));
+	}
+	.tm-deploy-link,
+	.tm-jump {
+		color: hsl(var(--sc-hue));
+	}
+	.tm-jump {
+		border-color: hsl(var(--sc-hue) / 0.3);
+	}
+	.tm-jump:hover {
+		color: hsl(var(--sc-hue));
+		border-color: hsl(var(--sc-hue) / 0.55);
+		background: hsl(var(--sc-hue) / 0.06);
+	}
+	.tm-talk-dot {
+		background: hsl(var(--sc-hue));
 	}
 </style>

@@ -76,7 +76,10 @@ describe('StageRail', () => {
 		expect(target.querySelector('[data-step="plan"]').getAttribute('aria-current')).toBe('step');
 		expect(target.querySelector('[data-step="run"]').getAttribute('data-state')).toBe('pending');
 		expect(text('[data-stage-now]')).toContain('gpt-chat');
-		expect(text('[data-stage-clock]')).toMatch(/^已用 1\ds · 预计还要约 1 分钟$/);
+		// time spent and about how long is left: two read-outs now
+		expect(text('[data-stage-clock]')).toMatch(/^已用 1\ds$/);
+		expect(text('[data-stage-eta]')).toBe('还要约 1 分钟');
+		expect(text('[data-cell="eta"]')).toBe('预计 还要约 1 分钟');
 		expect(text('[data-stage-basis]')).toContain('本机最近 10 次');
 	});
 
@@ -99,8 +102,11 @@ describe('StageRail', () => {
 				]
 			}
 		});
-		expect(text('[data-step="run"]')).toContain('执行1/4');
-		expect(text('[data-stage-eta]')).toBe('预计还要约 7–10 分钟');
+		// the tasks done as a real count on the 执行 step and as a read-out
+		expect(text('[data-step="run"] [data-step-label]')).toBe('执行');
+		expect(target.querySelector('[data-step="run"] [data-step-meter]').getAttribute('data-step-meter')).toBe('1/4');
+		expect(text('[data-cell="tasks"]')).toBe('任务 1/4');
+		expect(text('[data-stage-eta]')).toBe('还要约 7–10 分钟');
 		const lines = target.querySelectorAll('[data-stage-lines] li');
 		expect(lines.length).toBe(2);
 		expect(lines[0].textContent).toContain('搜索 · 看板工具');
@@ -141,6 +147,16 @@ describe('StageRail', () => {
 		expect(target.querySelector('[data-stage]').getAttribute('data-tone')).toBe('attention');
 		expect(text('[data-stage-now]')).toContain('停下来问你');
 		expect(target.querySelector('[data-stage-clock]')).toBeFalsy();
+	});
+
+	it('a stopped team shows the step it stopped at, not a step at work', async () => {
+		await mount({
+			stage: { key: 'stopped', label: '已停止', now: '你停下了团队', at: nowTs(), steps: steps(2), done: 2, total: 5 }
+		});
+		expect(target.querySelector('[data-stage]').getAttribute('data-tone')).toBe('ended');
+		expect(target.querySelector('[data-step="run"]').getAttribute('data-state')).toBe('stopped');
+		expect(target.querySelector('[data-step="plan"]').getAttribute('data-state')).toBe('done');
+		expect(target.querySelector('[data-stage]').classList.contains('tm-live')).toBe(false);
 	});
 
 	it('writing the result past its usual time says so instead of counting below zero', async () => {
@@ -719,6 +735,12 @@ describe('TeamChatCard (派发方式「协作台」 in a chat)', () => {
 		const dep = target.querySelector('[data-team-chat-deploy]');
 		expect(dep.getAttribute('data-team-chat-deploy')).toBe('failed');
 		expect(dep.textContent).toContain('docker pull timeout');
+		// the pipeline's own steps as a second, smaller rail: only what the server reported
+		expect(
+			[...dep.querySelectorAll('[data-step]')].map((li: any) => `${li.getAttribute('data-step')}:${li.getAttribute('data-state')}`)
+		).toEqual(['merge:done', 'deploy:failed']);
+		// the card is the team's console: its sigil and eyebrow, not an avatar
+		expect(text('[data-sc-eyebrow]')).toBe('TEAM · #teamwf');
 		expect(target.querySelector('[data-team-chat-ci]').getAttribute('href')).toContain('/runs/999');
 		(target.querySelector('[data-team-chat-redeploy]') as any).click();
 		await sleep(20);

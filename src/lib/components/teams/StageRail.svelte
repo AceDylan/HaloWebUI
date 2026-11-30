@@ -1,17 +1,23 @@
 <script lang="ts">
+	import './teams.css';
+	import '$lib/components/starcore/starcore.css';
 	import type { TeamStage } from '$lib/apis/teams';
+	import RunRail from '$lib/components/starcore/RunRail.svelte';
+	import RunTelemetry from '$lib/components/starcore/RunTelemetry.svelte';
+	import { settleSteps, type RunStep, type RunTone, type TelemetryItem } from '$lib/components/starcore/run-model';
 	import { elapsed, now } from './clock';
 	import { STAGE_MOVING, STAGE_STEPS, etaSentence, formatEta } from './model';
 
 	/**
 	 * 阶段条: where the team is (计划 → 批准 → 执行 → 整理结果 → 验收), what is happening right now,
 	 * how long this stage has taken and about how long is left — the same for every status, so the
-	 * user never waits without knowing why.
+	 * user never waits without knowing why. Drawn with the starcore rail and read-outs (the team's
+	 * hue), every figure straight from the stage the server computed.
 	 */
 	export let stage: TeamStage | null = null;
 	/** Hide the five steps (a page that shows them elsewhere). */
 	export let steps = true;
-	/** Inside an enclosing workbench card shell (TeamChatCard): omit outer card chrome. */
+	/** Inside an enclosing console (TeamChatCard): no card chrome of its own. */
 	export let embedded = false;
 
 	$: moving = !!stage && STAGE_MOVING.has(stage.key);
@@ -19,7 +25,7 @@
 	$: spent = moving && stage?.started_at ? $now - stage.started_at : null;
 	$: etaText = moving ? etaSentence(stage?.eta, stage?.at, $now) : '';
 	$: lines = stage?.running ?? [];
-	$: tone =
+	$: tone = (
 		stage?.key === 'attention'
 			? 'attention'
 			: stage?.key === 'paused'
@@ -30,84 +36,91 @@
 						? 'ended'
 						: stage?.key === 'approval'
 							? 'waiting'
-							: 'moving';
+							: 'moving'
+	) as RunTone;
 	$: after = stage?.key === 'approval' ? stage.after_approval : null;
+
+	// The five steps as the server says; a team that ended (or paused) shows where — the step it
+	// was at is not "at work" any more.
+	$: railSteps = ((): RunStep[] => {
+		if (!stage?.steps?.length) return [];
+		const list: RunStep[] = STAGE_STEPS.map((step) => ({
+			key: step.key,
+			label: step.label,
+			state: stepState.get(step.key) ?? 'pending',
+			...(step.key === 'run' && stage?.total ? { meter: { done: stage.done ?? 0, total: stage.total } } : {})
+		}));
+		if (tone === 'paused') return list.map((s) => (s.state === 'active' ? { ...s, state: 'stopped' } : s));
+		if (tone === 'ended')
+			return settleSteps(list, stage.key === 'plan_failed' || stage.key === 'start_failed' ? 'failed' : 'stopped');
+		return list;
+	})();
+
+	$: telemetry = (
+		stage
+			? [
+					{
+						key: 'stage',
+						label: '阶段',
+						value: stage.label ?? '',
+						lamp: tone,
+						tone: tone === 'moving' || tone === 'done' ? 'hue' : tone === 'paused' || tone === 'waiting' ? 'paused' : undefined,
+						valueAttrs: { 'data-stage-label': true }
+					},
+					{
+						key: 'now',
+						label: moving ? '当前动作' : tone === 'done' ? '完成' : '状态',
+						value: stage.now ?? '',
+						wide: true,
+						live: moving,
+						valueAttrs: { 'data-stage-now': true }
+					},
+					...(stage.total ? [{ key: 'tasks', label: '任务', value: `${stage.done ?? 0}/${stage.total}`, num: true }] : []),
+					...(spent !== null
+						? [{ key: 'spent', label: '已用', value: elapsed(spent), num: true, attrs: { 'data-stage-clock': true } }]
+						: []),
+					...(etaText
+						? [
+								{
+									key: 'eta',
+									label: '预计',
+									value: etaText.replace(/^预计/, ''),
+									title: stage.eta?.basis ?? '',
+									valueAttrs: { 'data-stage-eta': true }
+								}
+							]
+						: []),
+					...(after
+						? [
+								{
+									key: 'after',
+									label: '批准后预计',
+									value: `${formatEta(after.seconds, after.high)} 出结果`,
+									title: after.basis ?? '',
+									attrs: { 'data-stage-clock': true },
+									valueAttrs: { 'data-stage-eta': true }
+								}
+							]
+						: [])
+				]
+			: []
+	) as TelemetryItem[];
 </script>
 
 {#if stage}
 	<section
-		class="stage {embedded ? 'wb-shell-body stage-embedded' : 'tm-card px-4 py-3'} {moving ? 'tm-live' : ''}"
+		class="stage {embedded ? 'stage-embedded' : 'tm-card stage-card'} {moving ? 'tm-live' : ''}"
 		data-stage={stage.key}
 		data-tone={tone}
+		data-sc-kind="team"
 		aria-label="当前阶段"
 	>
-		{#if steps && stage.steps?.length}
-			<ol class="rail mb-2.5 flex list-none items-center p-0" aria-label="阶段">
-				{#each STAGE_STEPS as step, i (step.key)}
-					{@const state = stepState.get(step.key) ?? 'pending'}
-					<li
-						class="step flex shrink-0 items-center gap-1.5"
-						data-step={step.key}
-						data-state={state}
-						aria-current={state === 'active' ? 'step' : undefined}
-					>
-						<span class="dot grid size-[18px] place-items-center rounded-full" aria-hidden="true">
-							{#if state === 'done'}
-								<svg class="size-2.5" viewBox="0 0 12 12" fill="none"
-									><path
-										d="m2.5 6.3 2.2 2.2 4.8-5"
-										stroke="currentColor"
-										stroke-width="1.8"
-										stroke-linecap="round"
-										stroke-linejoin="round"
-									/></svg
-								>
-							{:else}
-								<span class="core size-1.5 rounded-full" />
-							{/if}
-						</span>
-						<span class="label whitespace-nowrap text-xs"
-							>{step.label}{#if step.key === 'run' && stage.total}<span
-									class="tm-num ml-1 font-normal opacity-70">{stage.done ?? 0}/{stage.total}</span
-								>{/if}</span
-						>
-					</li>
-					{#if i < STAGE_STEPS.length - 1}
-						<li
-							class="bar mx-1.5 h-px min-w-3 flex-1"
-							data-state={state === 'done' ? 'done' : 'pending'}
-							aria-hidden="true"
-						/>
-					{/if}
-				{/each}
-			</ol>
+		{#if steps && railSteps.length}
+			<RunRail steps={railSteps} {tone} kind="team" label="阶段" />
 		{/if}
-		<div class="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-			<span class="kind shrink-0 text-xs font-semibold" data-stage-label>{stage.label ?? ''}</span>
-			<p
-				class="min-w-0 flex-1 basis-60 break-words text-sm text-gray-800 dark:text-gray-100"
-				data-stage-now
-			>
-				<span class={moving ? 'tm-shimmer' : ''}>{stage.now ?? ''}</span>
-			</p>
-			{#if spent !== null || etaText || after}
-				<span
-					class="tm-num shrink-0 text-xs text-gray-500 dark:text-gray-400"
-					title={stage.eta?.basis ?? after?.basis ?? ''}
-					data-stage-clock
-				>
-					{#if spent !== null}已用 {elapsed(spent)}{/if}{#if spent !== null && etaText}{' · '}{/if}{#if etaText}<b
-							class="font-semibold text-gray-800 dark:text-gray-100"
-							data-stage-eta>{etaText}</b
-						>{/if}{#if after}批准后预计 <b
-							class="font-semibold text-gray-800 dark:text-gray-100"
-							data-stage-eta>{formatEta(after.seconds, after.high)}</b
-						> 出结果{/if}
-				</span>
-			{/if}
-		</div>
+		<RunTelemetry items={telemetry} label="当前阶段" />
 		{#if lines.length > 1}
-			<ul class="mt-2 flex list-none flex-col gap-1 p-0" aria-label="正在执行的成员" data-stage-lines>
+			<ul class="sc-well stage-lines flex list-none flex-col gap-1" aria-label="正在执行的成员" data-stage-lines>
 				{#each lines as l (l.key)}
 					<li class="flex min-w-0 items-center gap-2 font-mono text-[11px]">
 						<span class="shrink-0 font-semibold text-gray-400">#{l.key}</span>
@@ -127,11 +140,11 @@
 			</ul>
 		{/if}
 		{#if moving && stage.eta?.basis}
-			<p class="mt-1.5 text-[11px] text-gray-400 dark:text-gray-500" data-stage-basis>
+			<p class="text-[11px] text-gray-400 dark:text-gray-500" data-stage-basis>
 				{stage.eta.basis}{stage.key === 'running' ? '（含整理结果和验收）' : ''}
 			</p>
 		{:else if after?.basis}
-			<p class="mt-1.5 text-[11px] text-gray-400 dark:text-gray-500" data-stage-basis>
+			<p class="text-[11px] text-gray-400 dark:text-gray-500" data-stage-basis>
 				{after.basis}（含整理结果和验收）
 			</p>
 		{/if}
@@ -140,85 +153,37 @@
 
 <style>
 	.stage {
-		--stage-tone: var(--tm-accent);
+		display: flex;
+		flex-direction: column;
+		gap: 0.7rem;
 	}
+	.stage-card {
+		padding: 0.85rem 1rem 0.9rem;
+	}
+	/* inside a console the console's own edge says it is working */
 	.stage-embedded.tm-live::before,
 	.stage-embedded.tm-live::after {
 		display: none;
 	}
-	/* Wherever it sits (a chat reply's Markdown styles too): steps are not a numbered list. */
-	.stage :global(li) {
+	.stage-lines {
+		margin: 0;
+	}
+	.stage-lines > li {
+		margin: 0;
 		list-style: none;
 	}
-	.stage li::marker {
+	.stage-lines > li::marker {
 		content: none;
 	}
-	.stage[data-tone='attention'] {
-		--stage-tone: var(--tm-violet);
-	}
-	.stage[data-tone='paused'],
-	.stage[data-tone='waiting'] {
-		--stage-tone: var(--tm-warn);
-	}
-	.stage[data-tone='done'] {
-		--stage-tone: var(--tm-done);
-	}
-	.stage[data-tone='ended'] {
-		--stage-tone: var(--tm-muted);
-	}
-	.kind {
-		color: hsl(var(--stage-tone));
-	}
-	.dot {
-		border: 1.5px solid hsl(var(--tm-line-strong));
-		color: hsl(var(--tm-muted));
-	}
-	.step[data-state='done'] .dot {
-		border-color: transparent;
-		background: hsl(var(--tm-done));
-		color: white;
-	}
-	.step[data-state='active'] .dot {
-		border-color: hsl(var(--stage-tone));
-		color: hsl(var(--stage-tone));
-	}
-	.step[data-state='active'] .core {
-		background: currentColor;
-	}
-	.stage[data-tone='moving'] .step[data-state='active'] .core,
-	.stage[data-tone='attention'] .step[data-state='active'] .core {
-		animation: stage-beat 1.6s var(--tm-ease) infinite;
-	}
-	.label {
-		color: hsl(var(--tm-muted));
-	}
-	.step[data-state='active'] .label {
-		color: hsl(var(--tm-ink));
+	/* 需要你处理 is a question from the team, not an error: the 协作台's violet, as before */
+	.stage[data-tone='attention'] :global(.sc-cell[data-cell='stage'] > dd) {
+		color: hsl(var(--tm-violet));
 		font-weight: 600;
 	}
-	.step[data-state='done'] .label {
-		color: hsl(var(--tm-ink) / 0.75);
+	.stage[data-tone='attention'] :global(.sc-lamp) {
+		background: hsl(var(--tm-violet));
 	}
-	.bar {
-		background: hsl(var(--tm-line-strong));
-	}
-	.bar[data-state='done'] {
-		background: hsl(var(--tm-done) / 0.6);
-	}
-	@keyframes stage-beat {
-		50% {
-			transform: scale(1.7);
-			opacity: 0.55;
-		}
-	}
-	@media (max-width: 480px) {
-		.step:not([data-state='active']) .label {
-			display: none;
-		}
-	}
-	@media (prefers-reduced-motion: reduce) {
-		.stage .core {
-			animation: none !important;
-		}
+	.stage[data-tone='attention'] :global(.sc-pos) {
+		color: hsl(var(--tm-violet));
 	}
 </style>

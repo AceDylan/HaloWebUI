@@ -826,7 +826,8 @@ describe('Videos 制作任务', () => {
 		expect(api.stopVideoTask).toHaveBeenCalledWith('token', 'run1');
 		const stopped = target.querySelector('[data-video-task="run1"]');
 		expect(stopped.getAttribute('data-video-task-state')).toBe('stopped');
-		expect(stopped.querySelector('[data-step="make"]').getAttribute('data-state')).toBe('failed');
+		// stopped where it was: the step says stopped (not failed)
+		expect(stopped.querySelector('[data-step="make"]').getAttribute('data-state')).toBe('stopped');
 		expect(historyToggle.textContent).toContain('（2）');
 		historyToggle.click();
 		await sleep(10);

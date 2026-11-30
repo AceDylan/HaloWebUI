@@ -1,3 +1,8 @@
+<script context="module" lang="ts">
+	// one question at a time, whichever avatar menu (sidebar, page top) asks it
+	let bookmarksQuestion: Promise<void> | null = null;
+</script>
+
 <script lang="ts">
 	import { DropdownMenu } from 'bits-ui';
 	import { createEventDispatcher, getContext } from 'svelte';
@@ -8,6 +13,7 @@
 	import {
 		activeUserIds,
 		USAGE_POOL,
+		bookmarksState,
 		mobile,
 		showBookmarks,
 		showHermesSessions,
@@ -18,6 +24,7 @@
 	import { fade } from 'svelte/transition';
 	import Tooltip from '$lib/components/common/Tooltip.svelte';
 	import { userSignOut } from '$lib/apis/auths';
+	import { getBookmarks } from '$lib/apis/bookmarks';
 	import ConfirmDialog from '$lib/components/common/ConfirmDialog.svelte';
 
 	const i18n = getContext('i18n');
@@ -29,6 +36,29 @@
 	const dispatch = createEventDispatcher();
 
 	let showSignOutConfirm = false;
+
+	// 收藏 is listed once there is something in it: asked the first time a menu opens (the list is
+	// small), and again after a reply was dropped from it.
+	const askBookmarks = () => {
+		if (bookmarksQuestion) return bookmarksQuestion;
+		bookmarksQuestion = getBookmarks(localStorage.token)
+			.then((list) => {
+				const next = Array.isArray(list) && list.length > 0 ? 'some' : 'none';
+				// kept or dropped meanwhile: that is newer than this answer
+				bookmarksState.update((state) => (state === 'unknown' ? next : state));
+			})
+			.catch(() => {
+				// stays unknown: asked again when a menu opens
+			})
+			.finally(() => {
+				bookmarksQuestion = null;
+			});
+		return bookmarksQuestion;
+	};
+
+	$: if (show && $bookmarksState === 'unknown' && typeof localStorage !== 'undefined') {
+		void askBookmarks();
+	}
 
 	const signOut = async () => {
 		await userSignOut();
@@ -114,24 +144,27 @@
 				<div class=" self-center truncate">{$i18n.t('Archived Chats')}</div>
 			</button>
 
-			<!-- 收藏: the dialog lives in the sidebar, which every page under (app) mounts. -->
-			<button
-				class="flex rounded-md py-2 px-3 w-full hover:bg-gray-50 dark:hover:bg-gray-800 transition"
-				data-halo-user-menu-item="bookmarks"
-				on:click={() => {
-					showBookmarks.set(true);
-					show = false;
+			<!-- 收藏: the dialog lives in the sidebar, which every page under (app) mounts. Only with
+			     something in it. -->
+			{#if $bookmarksState === 'some'}
+				<button
+					class="flex rounded-md py-2 px-3 w-full hover:bg-gray-50 dark:hover:bg-gray-800 transition"
+					data-halo-user-menu-item="bookmarks"
+					on:click={() => {
+						showBookmarks.set(true);
+						show = false;
 
-					if ($mobile) {
-						showSidebar.set(false);
-					}
-				}}
-			>
-				<div class=" self-center mr-3">
-					<BookmarkIcon class="size-5" strokeWidth={1.5} />
-				</div>
-				<div class=" self-center truncate">收藏</div>
-			</button>
+						if ($mobile) {
+							showSidebar.set(false);
+						}
+					}}
+				>
+					<div class=" self-center mr-3">
+						<BookmarkIcon class="size-5" strokeWidth={1.5} />
+					</div>
+					<div class=" self-center truncate">收藏</div>
+				</button>
+			{/if}
 
 			<!-- Continuing a Telegram / QQ / CLI session here is rare: it lives in
 			     this menu rather than as a top-level sidebar entry. Every avatar menu

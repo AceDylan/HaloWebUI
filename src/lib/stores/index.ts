@@ -189,6 +189,10 @@ export const chatBookmarkIds: Writable<{ chatId: string; ids: Set<string> }> = w
 	ids: new Set()
 });
 export const showBookmarks = writable(false);
+// Whether there is anything under 收藏: the avatar menu lists 收藏 only when there is ('unknown'
+// until the menu asks, as it opens). Keeping a reply makes it 'some'; dropping one makes it
+// 'unknown' again (asked next time), and the 收藏 dialog says 'none' when its list runs out.
+export const bookmarksState: Writable<'unknown' | 'some' | 'none'> = writable('unknown');
 // ⌘K / Ctrl+K: places, chats and models in one search (layout/CommandPalette.svelte)
 export const showCommandPalette = writable(false);
 export const showArtifacts = writable(false);

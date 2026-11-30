@@ -9,6 +9,8 @@ installDominoDom('http://localhost/');
 
 vi.mock('$app/navigation', () => ({ goto: vi.fn(async () => {}) }));
 vi.mock('$lib/apis/auths', () => ({ userSignOut: vi.fn(async () => {}) }));
+const bookmarksApi = vi.hoisted(() => ({ getBookmarks: vi.fn(async () => [] as any[]) }));
+vi.mock('$lib/apis/bookmarks', () => bookmarksApi);
 // bits-ui's floating and focus machinery needs a real layout engine; the menu's
 // own items are what is under test.
 vi.mock('bits-ui', async () => {
@@ -30,7 +32,23 @@ describe('UserMenu', () => {
 	beforeEach(() => {
 		target = document.createElement('div');
 		document.body.appendChild(target);
+		(localStorage as any).token = 'tok';
+		bookmarksApi.getBookmarks.mockReset();
+		bookmarksApi.getBookmarks.mockResolvedValue([]);
 	});
+
+	const mountMenu = async (props: Record<string, unknown> = { show: true, role: 'admin' }) => {
+		const { default: UserMenu } = await import('./UserMenu.svelte');
+		component = new UserMenu({
+			target,
+			props,
+			context: new Map([['i18n', writable({ t: (key: string) => key })]])
+		});
+		await settle();
+	};
+	// (domino answers a miss with undefined)
+	const bookmarksItem = () =>
+		document.querySelector('[data-halo-user-menu-item="bookmarks"]') ?? null;
 
 	afterEach(() => {
 		component?.$destroy();
@@ -62,5 +80,58 @@ describe('UserMenu', () => {
 
 		expect(get(stores.showHermesSessions)).toBe(true);
 		expect(get(stores.showSidebar)).toBe(false);
+	});
+
+	it('lists 收藏 only once there is something in it, asking when the menu opens', async () => {
+		const stores = await import('$lib/stores');
+		stores.bookmarksState.set('unknown');
+		await mountMenu({ show: false, role: 'admin' });
+		expect(bookmarksApi.getBookmarks).not.toHaveBeenCalled(); // closed: not asked
+
+		component!.$destroy();
+		component = null;
+		await mountMenu();
+		expect(bookmarksApi.getBookmarks).toHaveBeenCalledWith('tok');
+		expect(get(stores.bookmarksState)).toBe('none');
+		expect(bookmarksItem()).toBeNull();
+
+		// a reply kept elsewhere (ResponseMessage): listed at once, nothing asked
+		bookmarksApi.getBookmarks.mockClear();
+		stores.bookmarksState.set('some');
+		await settle();
+		expect(bookmarksItem()).not.toBeNull();
+		expect(bookmarksApi.getBookmarks).not.toHaveBeenCalled();
+	});
+
+	it('opens 收藏 from the menu when there are kept replies', async () => {
+		const stores = await import('$lib/stores');
+		stores.bookmarksState.set('unknown');
+		stores.showBookmarks.set(false);
+		stores.mobile.set(false);
+		bookmarksApi.getBookmarks.mockResolvedValue([{ id: 'b1' }]);
+		await mountMenu();
+		expect(get(stores.bookmarksState)).toBe('some');
+
+		const item = bookmarksItem() as HTMLElement | null;
+		expect(item).not.toBeNull();
+		item!.dispatchEvent(new Event('click', { bubbles: true }));
+		await settle();
+		expect(get(stores.showBookmarks)).toBe(true);
+	});
+
+	it('asks again after a failed answer, and not at all once it knows there are none', async () => {
+		const stores = await import('$lib/stores');
+		stores.bookmarksState.set('none');
+		await mountMenu();
+		expect(bookmarksApi.getBookmarks).not.toHaveBeenCalled();
+		expect(bookmarksItem()).toBeNull();
+
+		component!.$destroy();
+		component = null;
+		stores.bookmarksState.set('unknown');
+		bookmarksApi.getBookmarks.mockRejectedValueOnce('offline');
+		await mountMenu();
+		expect(get(stores.bookmarksState)).toBe('unknown');
+		expect(bookmarksItem()).toBeNull();
 	});
 });

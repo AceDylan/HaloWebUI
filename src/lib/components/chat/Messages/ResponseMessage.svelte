@@ -21,6 +21,7 @@
 		chatTitle,
 		user,
 		chatBookmarkIds,
+		bookmarksState,
 		temporaryChatEnabled
 	} from '$lib/stores';
 	import { addBookmark, removeBookmarkByMessage } from '$lib/apis/bookmarks';
@@ -982,9 +983,11 @@
 		try {
 			if (next) {
 				await addBookmark(localStorage.token, chatId, message.id);
+				bookmarksState.set('some');
 				toast.success('已收藏，在用户菜单的「收藏」里找到它');
 			} else {
 				await removeBookmarkByMessage(localStorage.token, chatId, message.id);
+				bookmarksState.set('unknown'); // the user menu asks again whether any is left
 				toast.success('已取消收藏');
 			}
 		} catch (error) {

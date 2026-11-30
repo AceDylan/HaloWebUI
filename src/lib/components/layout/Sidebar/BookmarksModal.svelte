@@ -5,7 +5,13 @@
 	import { toast } from 'svelte-sonner';
 
 	import { getBookmarks, removeBookmark, type MessageBookmark } from '$lib/apis/bookmarks';
-	import { chatBookmarkIds, mobile, pendingMessageReveal, showSidebar } from '$lib/stores';
+	import {
+		bookmarksState,
+		chatBookmarkIds,
+		mobile,
+		pendingMessageReveal,
+		showSidebar
+	} from '$lib/stores';
 	import { snippetParts } from '$lib/utils/search-snippet';
 	import Modal from '$lib/components/common/Modal.svelte';
 	import Spinner from '$lib/components/common/Spinner.svelte';
@@ -25,6 +31,7 @@
 		error = '';
 		try {
 			bookmarks = await getBookmarks(localStorage.token);
+			bookmarksState.set((bookmarks ?? []).length > 0 ? 'some' : 'none');
 		} catch (e) {
 			bookmarks = [];
 			error = typeof e === 'string' && e ? e : '收藏没有加载出来';
@@ -57,6 +64,8 @@
 		try {
 			await removeBookmark(localStorage.token, bookmark.id);
 			bookmarks = (bookmarks ?? []).filter((item) => item.id !== bookmark.id);
+			// the last one gone: 收藏 leaves the user menu
+			if (bookmarks.length === 0) bookmarksState.set('none');
 			chatBookmarkIds.update((state) => {
 				if (state.chatId !== bookmark.chat_id) return state;
 				const ids = new Set(state.ids);

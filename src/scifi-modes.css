@@ -954,6 +954,11 @@ html.halo-scifi .workbench-pane-head {
    works keeps a still spectrum ring instead of the sweep (teams.css does the same without the
    sci-fi layer) */
 @media (max-width: 767px), (hover: none) and (pointer: coarse) {
+	/* a touch tablet wide enough to show the emblem: it stands still */
+	.halo-emblem,
+	.halo-emblem * {
+		animation: none !important;
+	}
 	html.halo-scifi [data-teams-ui] .tm-live::before {
 		background: linear-gradient(135deg, var(--scifi-cyan), var(--scifi-violet) 60%, var(--scifi-magenta));
 		opacity: 0.75;

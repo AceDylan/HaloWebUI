@@ -28,9 +28,8 @@
 	import ConfirmDialog from '$lib/components/common/ConfirmDialog.svelte';
 	import UploadProgress from '$lib/components/common/UploadProgress.svelte';
 	import MenuLines from '$lib/components/icons/MenuLines.svelte';
-	import ModeEmblem from '$lib/components/scifi/ModeEmblem.svelte';
 	import ModeDock from '$lib/components/scifi/ModeDock.svelte';
-	import ModeFlow from '$lib/components/scifi/ModeFlow.svelte';
+	import ModeHero from '$lib/components/starcore/ModeHero.svelte';
 	import { clearModeDraft, setModeDraft } from '$lib/components/scifi/mode-relay';
 	import { warp } from '$lib/components/scifi/scifi';
 	import { now, timeAgo } from '$lib/components/teams/clock';
@@ -493,7 +492,7 @@
 </script>
 
 <div class="tm-ambient relative flex h-screen max-h-[100dvh] w-full flex-col" data-teams-ui data-discuss-ui data-discuss-home>
-	<nav class="halo-mode-nav flex flex-wrap items-center gap-2 px-3 py-2">
+	<nav class="halo-mode-nav flex flex-nowrap items-center gap-2 px-3 py-2">
 		<div class="{$mobile ? '' : 'hidden'} flex flex-none items-center">
 			<button
 				class="rounded-xl p-1.5 hover:bg-gray-100 dark:hover:bg-gray-850"
@@ -509,27 +508,23 @@
 	</nav>
 
 	<div class="tm-scroll flex-1 overflow-y-auto px-4 pb-16">
-		<div class="mx-auto flex max-w-3xl flex-col pt-3 sm:pt-7">
-			<header class="halo-mode-hero tm-rise relative mb-4 flex flex-col gap-2.5">
-				<ModeEmblem mode="discuss" stats={[{ k: 'SESSIONS', v: total ?? items.length }, { k: 'LIVE', v: liveCount }]} />
-				<div class="flex items-center gap-2">
-					<span class="tm-eyebrow halo-mode-eyebrow">Halo Roundtable</span>
-					<span class="h-3 w-px bg-gray-300 dark:bg-gray-700" aria-hidden="true" />
-					<span class="text-xs text-gray-500 dark:text-gray-400">多模型讨论</span>
-				</div>
-				<h2 class="halo-mode-title tm-display text-[26px] font-semibold leading-[1.15] text-gray-950 sm:text-[32px] dark:text-white">
-					让几个模型把问题讨论透
-				</h2>
-				<ModeFlow
-					label="讨论怎么进行"
-					steps={smart
-						? ['主持人读题', '安排方式、轮数与席位', '各自发言、互相交锋', '主持人给结论']
-						: ['选 2–5 个席位', '同一轮各自发言', '互相补充、交锋', '主持人给结论']}
-				/>
-				<p class="hidden max-w-xl text-xs leading-relaxed text-gray-500 sm:block dark:text-gray-400">
-					主持人按题自动编排模式、轮数与席位，也可切到「自己安排」手动配席；结束后汇总共识与分歧。
-				</p>
-			</header>
+		<div class="mx-auto flex max-w-5xl flex-col pt-3 sm:pt-7">
+			<ModeHero
+				mode="discuss"
+				kind="discuss"
+				code="Halo Roundtable"
+				tagline="多模型讨论"
+				title="让几个模型把问题讨论透"
+				flowLabel="讨论怎么进行"
+				steps={smart
+					? ['主持人读题', '安排方式、轮数与席位', '各自发言、互相交锋', '主持人给结论']
+					: ['选 2–5 个席位', '同一轮各自发言', '互相补充、交锋', '主持人给结论']}
+				description="主持人按题自动编排模式、轮数与席位，也可切到「自己安排」手动配席；结束后汇总共识与分歧。"
+				stats={[
+					{ key: 'sessions', label: '讨论记录', value: String(total ?? items.length), num: true },
+					{ key: 'live', label: '进行中', value: String(liveCount), num: true, ...(liveCount ? { lamp: 'moving' } : {}) }
+				]}
+			/>
 
 			<form
 				class="tm-rise composer tm-card relative flex flex-col"

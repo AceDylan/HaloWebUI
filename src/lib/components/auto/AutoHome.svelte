@@ -21,9 +21,8 @@
 	import { takeHandoff, type HandoffOrigin } from '$lib/utils/handoff';
 	import { setModeDraft, clearModeDraft } from '$lib/components/scifi/mode-relay';
 	import { warp } from '$lib/components/scifi/scifi';
-	import ModeEmblem from '$lib/components/scifi/ModeEmblem.svelte';
-	import ModeFlow from '$lib/components/scifi/ModeFlow.svelte';
 	import ModeDock from '$lib/components/scifi/ModeDock.svelte';
+	import ModeHero from '$lib/components/starcore/ModeHero.svelte';
 	import SidebarModeIcon from '$lib/components/layout/Sidebar/SidebarModeIcon.svelte';
 	import MenuLines from '$lib/components/icons/MenuLines.svelte';
 	import HandoffBack from '$lib/components/common/HandoffBack.svelte';
@@ -349,7 +348,7 @@
 	data-discuss-ui
 	data-auto-home
 >
-	<nav class="halo-mode-nav flex flex-wrap items-center gap-2 px-3 py-2">
+	<nav class="halo-mode-nav flex flex-nowrap items-center gap-2 px-3 py-2">
 		{#if $mobile}<button
 				class="rounded-xl p-1.5 hover:bg-gray-100 dark:hover:bg-gray-850"
 				aria-label="打开侧栏"
@@ -360,28 +359,18 @@
 		{#if origin}<HandoffBack {origin} />{/if}
 	</nav>
 	<div class="tm-scroll flex-1 overflow-y-auto px-4 pb-16">
-		<div class="mx-auto flex max-w-3xl flex-col pt-3 sm:pt-7">
-			<header class="halo-mode-hero tm-rise relative mb-4 flex flex-col gap-2.5">
-				<ModeEmblem mode="auto" stats={[{ k: 'ROUTES', v: teamsEnabled ? 4 : 3 }]} />
-				<div class="flex items-center gap-2">
-					<span class="tm-eyebrow halo-mode-eyebrow">Halo Auto</span><span
-						class="h-3 w-px bg-gray-300 dark:bg-gray-700"
-						aria-hidden="true"
-					/><span class="text-xs text-gray-500 dark:text-gray-400">按目标智能分流</span>
-				</div>
-				<h2
-					class="halo-mode-title tm-display text-[26px] font-semibold leading-[1.15] text-gray-950 sm:text-[32px] dark:text-white"
-				>
-					一个入口，找到合适的解法
-				</h2>
-				<ModeFlow
-					label="自动分流怎么处理"
-					steps={['理解目标与约束', 'Hermes · 精答 · 讨论 · 协作', '查看结果，接着追问']}
-				/>
-				<p class="hidden max-w-xl text-xs leading-relaxed text-gray-500 sm:block dark:text-gray-400">
-					日常和本机小事交给 Hermes 直接做；知识与表达交给精答；多方权衡展开讨论；要拆计划分工的大活交给协作台，依据与进度全程可查。
-				</p>
-			</header>
+		<div class="mx-auto flex max-w-5xl flex-col pt-3 sm:pt-7">
+			<ModeHero
+				mode="auto"
+				kind="auto"
+				code="Halo Auto"
+				tagline="按目标智能分流"
+				title="一个入口，找到合适的解法"
+				flowLabel="自动分流怎么处理"
+				steps={['理解目标与约束', 'Hermes · 精答 · 讨论 · 协作', '查看结果，接着追问']}
+				description="日常和本机小事交给 Hermes 直接做；知识与表达交给精答；多方权衡展开讨论；要拆计划分工的大活交给协作台，依据与进度全程可查。"
+				stats={[{ key: 'routes', label: '可分流方式', value: String(teamsEnabled ? 4 : 3), num: true }]}
+			/>
 			<form
 				class="tm-rise composer tm-card relative flex flex-col"
 				style="--i:1"

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
+	import { onMount, tick } from 'svelte';
 	import { config, user, workActivity } from '$lib/stores';
 	import { handOff, HANDOFF_PATH } from '$lib/utils/handoff';
 	import SidebarModeIcon from '$lib/components/layout/Sidebar/SidebarModeIcon.svelte';
@@ -15,6 +16,16 @@
 	 * on that page, which the address and the routing records still open.
 	 */
 	export let current: ModeKey;
+
+	// A phone's top bar is narrower than the dock: it scrolls sideways (fading at the edge with
+	// more behind it), and opens with the current station in view.
+	let rail: HTMLDivElement;
+	onMount(async () => {
+		await tick();
+		const here = rail?.querySelector<HTMLElement>('.is-current');
+		if (!rail || !here || typeof here.offsetLeft !== 'number' || rail.scrollWidth <= rail.clientWidth) return;
+		rail.scrollLeft = Math.max(0, here.offsetLeft - (rail.clientWidth - here.offsetWidth) / 2);
+	});
 
 	$: studioAllowed =
 		!!$config?.features?.enable_image_generation &&
@@ -97,7 +108,7 @@
 	data-halo-dock={current}
 	data-carrying={carrying ? '' : undefined}
 >
-	<div class="halo-dock__rail">
+	<div class="halo-dock__rail" bind:this={rail} data-halo-dock-rail>
 		{#each stations as s (s.key)}
 			{@const live = s.key === current ? 0 : Math.max($modeLive[s.key] ?? 0, working[s.key] ?? 0)}
 			<a
@@ -131,6 +142,7 @@
 <style>
 	.halo-dock {
 		display: flex;
+		flex: 0 1 auto;
 		align-items: center;
 		gap: 0.6rem;
 		min-width: 0;
@@ -152,6 +164,46 @@
 	}
 	.halo-dock__rail::-webkit-scrollbar {
 		display: none;
+	}
+	/* the edge with more behind it fades (scroll-driven: a rail that fits has no fade) */
+	@supports (animation-timeline: scroll()) {
+		.halo-dock__rail {
+			mask-image: linear-gradient(
+				90deg,
+				transparent,
+				#000 var(--halo-dock-fade-l),
+				#000 calc(100% - var(--halo-dock-fade-r)),
+				transparent
+			);
+			animation: halo-dock-fade linear both;
+			animation-timeline: scroll(self inline);
+		}
+	}
+	@property --halo-dock-fade-l {
+		syntax: '<length>';
+		inherits: false;
+		initial-value: 0px;
+	}
+	@property --halo-dock-fade-r {
+		syntax: '<length>';
+		inherits: false;
+		initial-value: 0px;
+	}
+	@keyframes halo-dock-fade {
+		0% {
+			--halo-dock-fade-l: 0px;
+			--halo-dock-fade-r: 28px;
+		}
+		8% {
+			--halo-dock-fade-l: 20px;
+		}
+		92% {
+			--halo-dock-fade-r: 28px;
+		}
+		100% {
+			--halo-dock-fade-l: 20px;
+			--halo-dock-fade-r: 0px;
+		}
 	}
 	:global(.dark) .halo-dock__rail {
 		background: rgb(10 14 28 / 0.6);

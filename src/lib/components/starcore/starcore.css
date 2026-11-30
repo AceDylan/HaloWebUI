@@ -991,6 +991,109 @@
 	}
 }
 
+/* --- the mode page head (ModeHero): the same for all five pages ---------------------------- */
+.sc-hero-wrap {
+	container: sc-hero / inline-size;
+}
+.sc-hero {
+	position: relative;
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	column-gap: 1.75rem;
+	margin-bottom: 1.1rem;
+}
+.sc-hero-main {
+	display: flex;
+	min-width: 0;
+	flex-direction: column;
+	gap: 0.65rem;
+}
+.sc-hero-eyebrow {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.35rem 0.5rem;
+}
+.sc-hero-sep {
+	width: 1px;
+	height: 0.75rem;
+	background: hsl(var(--tm-line-strong));
+}
+.sc-hero-tagline {
+	font-size: 12px;
+	color: hsl(var(--tm-muted));
+}
+.sc-hero-title {
+	margin: 0;
+	font-size: 26px;
+	font-weight: 600;
+	line-height: 1.15;
+	color: hsl(var(--tm-ink));
+}
+@media (min-width: 640px) {
+	.sc-hero-title {
+		font-size: 32px;
+	}
+}
+.sc-hero-desc {
+	display: none;
+	max-width: 42rem;
+	margin: 0;
+	font-size: 12.5px;
+	line-height: 1.65;
+	color: hsl(var(--tm-muted));
+}
+@media (min-width: 640px) {
+	.sc-hero-desc {
+		display: block;
+	}
+}
+/* a swiped flow fades at the edge that has more behind it (scroll-driven; teams.css tm-fade-x) */
+@supports (animation-timeline: scroll()) {
+	.sc-hero-flow > ol {
+		mask-image: linear-gradient(
+			90deg,
+			transparent,
+			#000 var(--tm-fade-l),
+			#000 calc(100% - var(--tm-fade-r)),
+			transparent
+		);
+		animation: tm-fade-x linear both;
+		animation-timeline: scroll(self inline);
+	}
+}
+/* the read-outs: as wide as their figures, not the whole head */
+.sc-hero-stats .sc-tel-grid {
+	display: inline-flex;
+	max-width: 100%;
+}
+.sc-hero-stats .sc-cell {
+	flex: 0 1 auto;
+	padding: 0.35rem 0.8rem 0.4rem;
+}
+/* the emblem: its own column, in the flow — a wide screen, a wide head, the sci-fi layer */
+.sc-hero-emblem {
+	display: none;
+}
+.sc-hero .sc-hero-emblem .halo-emblem {
+	position: relative;
+	inset: auto;
+	z-index: auto;
+	width: 150px;
+	display: block;
+}
+@media (min-width: 1180px) {
+	@container sc-hero (min-width: 46rem) {
+		html.halo-scifi .sc-hero {
+			grid-template-columns: minmax(0, 1fr) 150px;
+		}
+		html.halo-scifi .sc-hero-emblem {
+			display: block;
+			align-self: start;
+		}
+	}
+}
+
 /* --- render slots (渲染舱): the studio's results and an image reply's pictures ---------------- */
 .sc-bay {
 	display: grid;

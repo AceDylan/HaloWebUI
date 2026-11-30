@@ -29,9 +29,8 @@
 	import { appendPage, cursorAfter, mergeHead } from '$lib/utils/paged';
 	import ConfirmDialog from '$lib/components/common/ConfirmDialog.svelte';
 	import MenuLines from '$lib/components/icons/MenuLines.svelte';
-	import ModeEmblem from '$lib/components/scifi/ModeEmblem.svelte';
 	import ModeDock from '$lib/components/scifi/ModeDock.svelte';
-	import ModeFlow from '$lib/components/scifi/ModeFlow.svelte';
+	import ModeHero from '$lib/components/starcore/ModeHero.svelte';
 	import { clearModeDraft, setModeDraft } from '$lib/components/scifi/mode-relay';
 	import { warp } from '$lib/components/scifi/scifi';
 	import { now, timeAgo } from '$lib/components/teams/clock';
@@ -366,7 +365,7 @@
 </script>
 
 <div class="tm-ambient relative flex h-screen max-h-[100dvh] w-full flex-col" data-teams-ui data-discuss-ui data-answer-ui data-answer-home>
-	<nav class="halo-mode-nav flex flex-wrap items-center gap-2 px-3 py-2">
+	<nav class="halo-mode-nav flex flex-nowrap items-center gap-2 px-3 py-2">
 		<div class="{$mobile ? '' : 'hidden'} flex flex-none items-center">
 			<button class="rounded-xl p-1.5 hover:bg-gray-100 dark:hover:bg-gray-850" on:click={() => showSidebar.set(!$showSidebar)} aria-label="切换侧栏"
 				><MenuLines /></button
@@ -380,28 +379,22 @@
 	</nav>
 
 	<div class="tm-scroll flex-1 overflow-y-auto px-4 pb-16">
-		<div class="mx-auto flex max-w-3xl flex-col pt-3 sm:pt-7">
-			<header class="halo-mode-hero tm-rise relative mb-4 flex flex-col gap-2.5">
-				<ModeEmblem
-					mode="answer"
-					stats={[
-						{ k: 'ASSISTANTS', v: library.length },
-						{ k: 'ANSWERS', v: total ?? items.length }
-					]}
-				/>
-				<div class="flex items-center gap-2">
-					<span class="tm-eyebrow halo-mode-eyebrow">Halo Precision</span>
-					<span class="h-3 w-px bg-gray-300 dark:bg-gray-700" aria-hidden="true" />
-					<span class="text-xs text-gray-500 dark:text-gray-400">按问题挑助手</span>
-				</div>
-				<h2 class="halo-mode-title tm-display text-[26px] font-semibold leading-[1.15] text-gray-950 sm:text-[32px] dark:text-white">
-					每个问题，交给最合适的助手
-				</h2>
-				<ModeFlow label="精答怎么答" steps={['读你的助手库', '选用 · 升级 · 新建', '按需联网查资料', '作答，成为一个对话']} />
-				<p class="hidden max-w-xl text-xs leading-relaxed text-gray-500 sm:block dark:text-gray-400">
-					优先复用或升级已有专家助手，缺位时自动新建；答完即沉淀为普通对话，支持持续追问。
-				</p>
-			</header>
+		<div class="mx-auto flex max-w-5xl flex-col pt-3 sm:pt-7">
+			<ModeHero
+				mode="answer"
+				kind="answer"
+				code="Halo Precision"
+				tagline="按问题挑助手"
+				title="每个问题，交给最合适的助手"
+				flowLabel="精答怎么答"
+				steps={['读你的助手库', '选用 · 升级 · 新建', '按需联网查资料', '作答，成为一个对话']}
+				description="优先复用或升级已有专家助手，缺位时自动新建；答完即沉淀为普通对话，支持持续追问。"
+				stats={[
+					{ key: 'library', label: '助手库', value: String(library.length), num: true },
+					{ key: 'answers', label: '精答记录', value: String(total ?? items.length), num: true },
+					{ key: 'live', label: '进行中', value: String(liveCount), num: true, ...(liveCount ? { lamp: 'moving' } : {}) }
+				]}
+			/>
 
 			<form
 				class="tm-rise composer tm-card relative flex flex-col"

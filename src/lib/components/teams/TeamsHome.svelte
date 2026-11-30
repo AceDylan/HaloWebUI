@@ -20,9 +20,8 @@
 	} from '$lib/apis/teams';
 	import ConfirmDialog from '$lib/components/common/ConfirmDialog.svelte';
 	import MenuLines from '$lib/components/icons/MenuLines.svelte';
-	import ModeEmblem from '$lib/components/scifi/ModeEmblem.svelte';
 	import ModeDock from '$lib/components/scifi/ModeDock.svelte';
-	import ModeFlow from '$lib/components/scifi/ModeFlow.svelte';
+	import ModeHero from '$lib/components/starcore/ModeHero.svelte';
 	import { clearModeDraft, setModeDraft } from '$lib/components/scifi/mode-relay';
 	import { warp } from '$lib/components/scifi/scifi';
 	import RunnerStatus from './RunnerStatus.svelte';
@@ -526,7 +525,7 @@
 	data-teams-home
 	data-teams-ui
 >
-	<nav class="halo-mode-nav flex flex-wrap items-center gap-2 px-3 py-2">
+	<nav class="halo-mode-nav flex flex-nowrap items-center gap-2 px-3 py-2">
 		<div class="{$mobile ? '' : 'hidden'} flex flex-none items-center">
 			<button
 				class="rounded-xl p-1.5 hover:bg-gray-100 dark:hover:bg-gray-850"
@@ -548,32 +547,31 @@
 	</nav>
 
 	<div class="tm-scroll flex-1 overflow-y-auto px-4 pb-16">
-		<div class="mx-auto flex max-w-3xl flex-col pt-3 sm:pt-7">
+		<div class="mx-auto flex max-w-5xl flex-col pt-3 sm:pt-7">
 			<!-- hero -->
-			<header class="halo-mode-hero tm-rise relative mb-4 flex flex-col gap-2.5">
-				<ModeEmblem mode="teams" stats={[{ k: 'MISSIONS', v: counts.all ?? teams.length }, { k: 'ACTIVE', v: activeCount }]} />
-				<div class="flex flex-wrap items-center gap-2">
-					<span class="tm-eyebrow halo-mode-eyebrow">Halo Teams</span>
-					<span class="h-3 w-px bg-gray-300 dark:bg-gray-700" aria-hidden="true" />
-					<span class="text-xs text-gray-500 dark:text-gray-400">多代理协作</span>
-					<span
-						class="inline-flex items-center gap-1 rounded-full border border-cyan-500/20 bg-cyan-500/[0.06] px-2 py-0.5 text-[10.5px] text-gray-500 dark:border-cyan-400/20 dark:text-gray-400"
-						title="不在电脑前也行：在 Telegram 给 Hermes 发 /team 目标 即可发起，计划、成员提问和结论都会推送到 Telegram"
-						data-teams-tg-hint
-					>
-						TG <code class="font-mono text-[10.5px] text-cyan-700 dark:text-cyan-300">/team 目标</code>
-					</span>
-				</div>
-				<h2
-					class="halo-mode-title tm-display text-[26px] font-semibold leading-[1.15] text-gray-950 sm:text-[32px] dark:text-white"
+			<ModeHero
+				mode="teams"
+				kind="team"
+				code="Halo Teams"
+				tagline="多代理协作"
+				title="把目标交给一支 AI 团队"
+				flowLabel="协作怎么进行"
+				steps={['写下目标', '负责人拆计划', '你批准', '成员并行执行', '交付完整结果']}
+				description="负责人拆解依赖、调度多代理并行执行；默认先出计划等你批准，交付完整报告、代码与文件。"
+				stats={[
+					{ key: 'missions', label: '协作任务', value: String(counts.all ?? teams.length), num: true },
+					{ key: 'active', label: '进行中', value: String(activeCount), num: true, ...(activeCount ? { lamp: 'moving' } : {}) }
+				]}
+			>
+				<span
+					slot="eyebrow"
+					class="inline-flex items-center gap-1 rounded-full border border-cyan-500/20 bg-cyan-500/[0.06] px-2 py-0.5 text-[10.5px] text-gray-500 dark:border-cyan-400/20 dark:text-gray-400"
+					title="不在电脑前也行：在 Telegram 给 Hermes 发 /team 目标 即可发起，计划、成员提问和结论都会推送到 Telegram"
+					data-teams-tg-hint
 				>
-					把目标交给一支 AI 团队
-				</h2>
-				<ModeFlow label="协作怎么进行" steps={['写下目标', '负责人拆计划', '你批准', '成员并行执行', '交付完整结果']} />
-				<p class="hidden max-w-xl text-xs leading-relaxed text-gray-500 sm:block dark:text-gray-400">
-					负责人拆解依赖、调度多代理并行执行；默认先出计划等你批准，交付完整报告、代码与文件。
-				</p>
-			</header>
+					TG <code class="font-mono text-[10.5px] text-cyan-700 dark:text-cyan-300">/team 目标</code>
+				</span>
+			</ModeHero>
 
 			<!-- starcore workflow mode selector -->
 			<section class="tm-rise mb-3" style="--i:0.6" aria-label="协作流程模式" data-team-workflow={workflow}>

@@ -7,9 +7,8 @@
 
 	import MenuLines from '$lib/components/icons/MenuLines.svelte';
 	import WorkspaceHero from '$lib/components/workspace/shell/WorkspaceHero.svelte';
-	import ModeEmblem from '$lib/components/scifi/ModeEmblem.svelte';
 	import ModeDock from '$lib/components/scifi/ModeDock.svelte';
-	import ModeFlow from '$lib/components/scifi/ModeFlow.svelte';
+	import ModeHero from '$lib/components/starcore/ModeHero.svelte';
 	import { getActiveWorkspaceTab } from '$lib/components/workspace/shell/meta';
 
 	const i18n: Writable<any> = getContext('i18n');
@@ -112,30 +111,33 @@
 		>
 			<div class="max-w-6xl mx-auto flex min-h-full flex-col gap-4 pb-4">
 				{#if studio}
-					<header class="halo-mode-hero relative flex flex-col gap-2 pt-2 sm:pt-5" data-studio-hero>
-						<ModeEmblem mode="images" stats={[{ k: 'RENDER', v: 'READY' }]} />
-						<div class="flex items-center gap-2">
-							<span class="halo-mode-eyebrow text-[11px] font-semibold uppercase tracking-[0.08em] text-gray-500 dark:text-gray-400">Halo Studio</span>
-							<span class="h-3 w-px bg-gray-300 dark:bg-gray-700" aria-hidden="true" />
-							<span class="text-xs text-gray-500 dark:text-gray-400">生图工作台</span>
-						</div>
-						<h2 class="halo-mode-title font-display text-[24px] font-semibold leading-[1.15] text-gray-950 sm:text-[30px] dark:text-white">把想法画出来</h2>
-						<ModeFlow label="生图怎么进行" steps={['写提示词', '加参考图 · 套模板', '渲染', '进图库，随时再改']} />
-					</header>
+					<div class="pt-1 sm:pt-4">
+						<ModeHero
+							mode="images"
+							kind="image"
+							code="Halo Studio"
+							tagline="生图工作台"
+							title="把想法画出来"
+							flowLabel="生图怎么进行"
+							steps={['写提示词', '加参考图 · 套模板', '渲染', '进图库，随时再改']}
+							data-studio-hero
+						/>
+					</div>
 				{:else if videoStudio}
-					<header class="halo-mode-hero relative flex flex-col gap-2 pt-2 sm:pt-5" data-studio-hero data-video-hero>
-						<ModeEmblem mode="videos" stats={[{ k: 'REEL', v: 'READY' }]} />
-						<div class="flex items-center gap-2">
-							<span class="halo-mode-eyebrow text-[11px] font-semibold uppercase tracking-[0.08em] text-gray-500 dark:text-gray-400">Halo Studio</span>
-							<span class="h-3 w-px bg-gray-300 dark:bg-gray-700" aria-hidden="true" />
-							<span class="text-xs text-gray-500 dark:text-gray-400">视频</span>
-						</div>
-						<h2 class="halo-mode-title font-display text-[26px] font-semibold leading-[1.15] text-gray-950 sm:text-[32px] dark:text-white">把想法做成片</h2>
-						<ModeFlow label="视频怎么做" steps={['写想法 · 加素材', '选做法和执行者', 'Hermes / runner 制作', '进视频库，随时回看']} />
-						<p class="hidden max-w-2xl text-sm leading-relaxed text-gray-500 sm:block dark:text-gray-400">
-							写下想要的视频、附上图片或素材，交给 Hermes 或 runner 用代码做成片：动态图形、画面运镜、配音字幕。对话和 runner 交付的视频都会自动进视频库。
-						</p>
-					</header>
+					<div class="pt-1 sm:pt-4">
+						<ModeHero
+							mode="videos"
+							kind="video"
+							code="Halo Studio"
+							tagline="视频"
+							title="把想法做成片"
+							flowLabel="视频怎么做"
+							steps={['写想法 · 加素材', '选做法和执行者', 'Hermes / runner 制作', '进视频库，随时回看']}
+							description="写下想要的视频、附上图片或素材，交给 Hermes 或 runner 用代码做成片：动态图形、画面运镜、配音字幕。对话和 runner 交付的视频都会自动进视频库。"
+							data-studio-hero
+							data-video-hero
+						/>
+					</div>
 				{:else}
 					<WorkspaceHero {activeTab} />
 				{/if}

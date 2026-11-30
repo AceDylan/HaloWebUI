@@ -7,7 +7,7 @@
 
 	import '$lib/components/teams/teams.css';
 	import './discuss.css';
-	import { chatId as currentChatId, config, mobile, models, showSidebar, socket, user, WEBUI_NAME } from '$lib/stores';
+	import { chatId as currentChatId, config, mobile, models, pendingMessageReveal, showSidebar, socket, user, WEBUI_NAME } from '$lib/stores';
 	import {
 		askDiscussion,
 		concludeDiscussion,
@@ -15,6 +15,7 @@
 		deleteDiscussion,
 		getDiscussion,
 		interjectDiscussion,
+		reportBackDiscussion,
 		resumeDiscussion,
 		retryDiscussionTurn,
 		stopDiscussion,
@@ -30,7 +31,12 @@
 	import { handOff, HANDOFF_PATH } from '$lib/utils/handoff';
 	import ConfirmDialog from '$lib/components/common/ConfirmDialog.svelte';
 	import MenuLines from '$lib/components/icons/MenuLines.svelte';
-	import { now, timeAgo } from '$lib/components/teams/clock';
+	import { elapsed, now, timeAgo } from '$lib/components/teams/clock';
+	import StatusChip from '$lib/components/teams/StatusChip.svelte';
+	import RunConsole from '$lib/components/starcore/RunConsole.svelte';
+	import ClampText from '$lib/components/starcore/ClampText.svelte';
+	import { trackHeight } from '$lib/components/starcore/track-height';
+	import { currentStep, reportStep, shortId, type RunStep, type RunTone, type TelemetryItem } from '$lib/components/starcore/run-model';
 	import ConclusionCard from './ConclusionCard.svelte';
 	import ResearchPanel from './ResearchPanel.svelte';
 	import VaultNotesPanel from './VaultNotesPanel.svelte';
@@ -40,6 +46,8 @@
 	import TurnCard from './TurnCard.svelte';
 	import {
 		applyEvent,
+		askActivity,
+		askWorked,
 		discussionMarkdown,
 		adaptText,
 		hermesHandoffPrompt,
@@ -47,10 +55,14 @@
 		modelRef,
 		modeSpec,
 		pictureState,
+		pictureStep,
+		resumeLabel as resumeText,
 		roundsOf,
+		runStepsOf,
 		seatHue,
 		seatIndex,
 		STATUS_LABEL,
+		tokens,
 		type DiscussEvent
 	} from './model';
 
@@ -73,6 +85,8 @@
 	let pollTimer: ReturnType<typeof setInterval> | null = null;
 	let boundSocket: any = null;
 	let inputEl: HTMLTextAreaElement;
+	// the floating dock's height: the scroller keeps that much room under the last lines
+	let dockHeight = 0;
 
 	$: title = discussion?.title ?? '讨论';
 	$: last = asks[asks.length - 1] ?? null;
@@ -90,11 +104,117 @@
 	$: canContinue = settled && hasSpoken && last?.mode !== 'review';
 	// a question that failed, was stopped or cut off picks up where it was
 	$: canResume = settled && ['error', 'stopped', 'interrupted'].includes(last?.status ?? '');
-	$: resumeLabel = last?.status === 'stopped' ? '从停下的地方继续' : last?.status === 'interrupted' ? '从中断处继续' : '从出错处继续';
+	$: resumeLabel = resumeText(last?.status);
 	$: hermes = (($models ?? []) as any[]).find((m) => isHermesAgentModel(m, $config?.hermes_agent_model_ids));
 	$: canHandOff = !!hermes && last?.conclusion?.status === 'done';
 
 	const cols = (n: number, w: number) => (w >= 1280 ? (n === 4 ? 2 : Math.min(n, 3)) : Math.min(n, 2));
+
+	// ---- each question's 星核执行舱 (the same steps, read-outs and controls as its card in a chat) --
+
+	const drawingOf = (ask: DiscussAsk, at: number) => ask.status === 'done' && pictureState(ask.illustration, at) === 'generating';
+	// the result of a question sent from a chat going back there (the report is about the last one)
+	$: reportFrom = last?.illustration?.endedAt || last?.endedAt || 0;
+	$: arriving = awaitingDelivery && !drawing && reportFrom > 0 && $now * 1000 - reportFrom < 45000;
+	$: stepsOf = (ask: DiscussAsk, isLast: boolean, at: number): RunStep[] => [
+		...runStepsOf(ask, at),
+		...(isLast && ask.origin?.chatId ? [reportStep({ delivered, ready: ask.status === 'done' && !drawingOf(ask, at) })] : [])
+	];
+	$: toneOf = (ask: DiscussAsk, isLast: boolean, at: number): RunTone =>
+		isLive(ask.status) || drawingOf(ask, at)
+			? 'moving'
+			: ask.status === 'done'
+				? isLast && awaitingDelivery
+					? 'arriving'
+					: 'done'
+				: ask.status === 'error'
+					? 'attention'
+					: 'paused';
+	$: chipOf = (ask: DiscussAsk, isLast: boolean, at: number) =>
+		isLive(ask.status) || drawingOf(ask, at)
+			? 'running'
+			: ask.status === 'done'
+				? isLast && awaitingDelivery
+					? 'waiting_deps'
+					: 'done'
+				: ask.status === 'error'
+					? 'failed'
+					: 'stopped';
+	$: statusOf = (ask: DiscussAsk, isLast: boolean, at: number) =>
+		drawingOf(ask, at) ? '已有结论 · 配图中' : (isLast && deliveryLabel) || STATUS_LABEL[ask.status] || ask.status;
+	$: telemetryOf = (ask: DiscussAsk, isLast: boolean, steps: RunStep[], at: number): TelemetryItem[] => {
+		const working = isLive(ask.status);
+		const drawn = drawingOf(ask, at);
+		const tone = toneOf(ask, isLast, at);
+		const stage = drawn
+			? '配图中'
+			: ask.status === 'done'
+				? isLast && ask.origin?.chatId
+					? delivered
+						? '已发回'
+						: arriving
+							? '发回中'
+							: '待发回'
+					: '已有结论'
+				: working
+					? (currentStep(steps)?.label ?? STATUS_LABEL[ask.status])
+					: STATUS_LABEL[ask.status] || ask.status;
+		const line =
+			!working && ask.status !== 'done'
+				? ask.status === 'error'
+					? ask.error || '主持人没有写出结论'
+					: ask.status === 'interrupted'
+						? '服务重启打断了这次讨论'
+						: `停在「${currentStep(steps)?.label ?? '讨论'}」`
+				: drawn
+					? `正在配图 · ${ask.illustration?.template ? `「${ask.illustration.template}」· ` : ''}${pictureStep(ask.illustration)}`
+					: askActivity(ask);
+		const worked = askWorked(ask, at);
+		const sources = ask.research?.sources?.length ?? 0;
+		return [
+			{ key: 'stage', label: '阶段', value: stage, lamp: tone, tone: tone === 'attention' ? 'attention' : tone === 'paused' ? 'paused' : 'hue' },
+			{
+				key: 'now',
+				label: working || drawn ? '当前动作' : ask.status === 'done' ? '完成' : ask.status === 'error' ? '原因' : '状态',
+				value: line,
+				wide: true,
+				live: working || drawn,
+				...(tone === 'attention' || tone === 'paused' ? { tone } : {}),
+				valueAttrs: { 'data-discuss-now': true }
+			},
+			{ key: 'mode', label: '方式', value: ask.planning && !ask.seats.length ? '主持人安排中' : modeSpec(ask.mode).label },
+			{ key: 'moderator', label: '主持', value: ask.moderator?.name ?? '' },
+			{ key: 'seats', label: '席位', value: ask.seats.length ? String(ask.seats.length) : '', num: true },
+			{
+				key: 'rounds',
+				label: '轮次',
+				value: ask.rounds ? (working && ask.round ? `${Math.min(ask.round, ask.rounds)}/${ask.rounds}` : String(ask.rounds)) : '',
+				num: true
+			},
+			{ key: 'sources', label: '来源', value: sources ? String(sources) : '', num: true },
+			...(worked !== null
+				? [{ key: 'clock', label: working ? '已用' : '用时', value: elapsed(worked), num: true, attrs: { 'data-discuss-clock': true } }]
+				: []),
+			{ key: 'tokens', label: 'tokens', value: tokens(ask.usage?.total_tokens), num: true }
+		];
+	};
+
+	// Earlier questions keep their console folded to the rail's one line until asked for; the
+	// page stays where it was when one opens or closes.
+	let openedConsoles = new Set<string>();
+	const keepPlace = async (anchor: EventTarget | null, change: () => void) => {
+		const el = anchor && typeof (anchor as HTMLElement).getBoundingClientRect === 'function' ? (anchor as HTMLElement) : null;
+		const before = el?.getBoundingClientRect?.().top;
+		change();
+		await tick();
+		const after = el?.isConnected ? el.getBoundingClientRect?.().top : undefined;
+		if (scroller && typeof before === 'number' && typeof after === 'number') scroller.scrollTop += after - before;
+	};
+	const toggleConsole = (id: string, e: Event) =>
+		keepPlace(e.currentTarget, () => {
+			openedConsoles.has(id) ? openedConsoles.delete(id) : openedConsoles.add(id);
+			openedConsoles = openedConsoles;
+		});
 
 	// ---- data ---------------------------------------------------------------------------------
 
@@ -204,13 +324,35 @@
 	};
 
 	const stop = () => run(() => stopDiscussion(localStorage.token, chatId), '已停止');
+	// 「看结果」: the reply the conclusion became in the chat it was sent from
+	const openResult = () => {
+		const origin = last?.origin?.chatId;
+		if (!origin) return;
+		if (discussion?.report?.message_id) pendingMessageReveal.set({ chatId: origin, messageId: discussion.report.message_id });
+		goto(`/c/${origin}`);
+	};
+	// 「重新同步结果」: it did not make it into that chat by itself (the chat stayed busy, a restart)
+	let bringing = false;
+	const bring = async () => {
+		if (bringing) return;
+		bringing = true;
+		try {
+			await reportBackDiscussion(localStorage.token, chatId);
+			await load();
+		} catch (e: any) {
+			toast.error(e?.message || '同步失败');
+		} finally {
+			bringing = false;
+		}
+	};
 	let retrying = '';
 	// Earlier questions show their question and conclusion; their turns fold away until asked for.
 	let openedAsks = new Set<string>();
-	const toggleAsk = (id: string) => {
-		openedAsks.has(id) ? openedAsks.delete(id) : openedAsks.add(id);
-		openedAsks = openedAsks;
-	};
+	const toggleAsk = (id: string, e?: Event) =>
+		keepPlace(e?.currentTarget ?? null, () => {
+			openedAsks.has(id) ? openedAsks.delete(id) : openedAsks.add(id);
+			openedAsks = openedAsks;
+		});
 	const retry = async (turnId: string) => {
 		retrying = turnId;
 		await run(() => retryDiscussionTurn(localStorage.token, chatId, turnId));
@@ -373,18 +515,6 @@
 		<a href="/discuss" class="halo-crumb shrink-0 px-1 hover:text-gray-900 dark:hover:text-white">讨论台</a>
 		<span class="shrink-0 text-gray-300 dark:text-gray-700" aria-hidden="true">/</span>
 		<span class="min-w-0 truncate text-sm font-medium text-gray-800 dark:text-gray-100" data-discuss-title>{title}</span>
-		{#if last}
-			<span
-				class="ml-1 shrink-0 rounded-full px-2 py-0.5 text-[11px] {liveNow || drawing
-					? 'bg-blue-500/10 text-blue-600 dark:text-blue-300'
-					: awaitingDelivery
-						? 'bg-amber-500/10 text-amber-700 dark:text-amber-300'
-						: last.status === 'error'
-							? 'bg-red-500/10 text-red-600 dark:text-red-300'
-							: 'bg-gray-500/10 text-gray-500 dark:text-gray-400'}"
-				data-discuss-status={drawing ? 'drawing' : last.status}>{drawing ? '已有结论 · 配图中' : (deliveryLabel || STATUS_LABEL[last.status] || last.status)}</span
-			>
-		{/if}
 		<div class="relative ml-auto shrink-0">
 			<button
 				type="button"
@@ -420,7 +550,7 @@
 		</div>
 	</nav>
 
-	<div bind:this={scroller} class="tm-scroll flex-1 overflow-y-auto px-4 pb-48" on:scroll={onScroll}>
+	<div bind:this={scroller} class="tm-scroll flex-1 overflow-y-auto px-4" style="padding-bottom: {Math.max(192, dockHeight + 24)}px" on:scroll={onScroll}>
 		<div class="mx-auto flex max-w-5xl flex-col gap-12 pt-4 sm:pt-8">
 			{#if loadError}
 				<div class="flex flex-col items-center gap-3 py-24 text-center">
@@ -441,84 +571,188 @@
 					{@const spec = modeSpec(ask.mode)}
 					{@const rounds = roundsOf(ask)}
 					{@const maxRound = rounds.length ? rounds[rounds.length - 1].round : 0}
+					{@const isLast = ai === asks.length - 1}
+					{@const folded = !isLast && !openedConsoles.has(ask.id)}
+					{@const askSteps = stepsOf(ask, isLast, $now)}
 					<section class="flex flex-col gap-5" data-discuss-ask={ask.id} in:fade={{ duration: 200 }}>
-						<header class="flex flex-col gap-3">
-							<div class="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-gray-400 dark:text-gray-500">
-								<span class="tm-eyebrow">{ai === 0 ? '问题' : `追问 ${ai}`}</span>
-								<span aria-hidden="true">·</span>
-								<span>{ask.planning && !ask.seats.length ? '主持人安排中' : spec.label}</span>
-								<span aria-hidden="true">·</span>
-								<span>主持人 {ask.moderator.name}</span>
-								<span aria-hidden="true">·</span>
-								<span>{timeAgo(Math.floor(ask.startedAt / 1000), $now)}</span>
-							</div>
-							<p class="dc-question text-[19px] font-semibold leading-snug whitespace-pre-wrap text-gray-950 sm:text-[22px] dark:text-white" data-discuss-question>
-								{ask.question}
-							</p>
-							{#if ask.files?.length}
-								<div class="flex flex-wrap items-center gap-2" data-discuss-files>
-									{#each ask.files as f (f.id)}
-										{#if f.type === 'image'}
-											<a href="{WEBUI_API_BASE_URL}/files/{f.id}/content" target="_blank" rel="noopener noreferrer" title={f.name}
-												><img
-													src="{WEBUI_API_BASE_URL}/files/{f.id}/content"
-													alt={f.name}
-													loading="lazy"
-													class="size-14 rounded-xl object-cover ring-1 ring-gray-200/70 dark:ring-white/10"
-												/></a
-											>
-										{:else}
-											<a href="{WEBUI_API_BASE_URL}/files/{f.id}/content" target="_blank" rel="noopener noreferrer" class="dc-chip max-w-[16rem]" title={f.name}
-												><svg class="size-3.5 shrink-0" viewBox="0 0 16 16" fill="none" aria-hidden="true"
-													><path d="M4 1.8h5l3 3v9.4H4z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" /><path d="M9 1.8v3h3" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" /></svg
-												><span class="truncate">{f.name}</span></a
+						<RunConsole
+							kind="discuss"
+							variant="page"
+							code={shortId(chatId)}
+							eyebrow={[ai === 0 ? '问题' : `追问 ${ai}`, timeAgo(Math.floor(ask.startedAt / 1000), $now)]}
+							steps={askSteps}
+							tone={toneOf(ask, isLast, $now)}
+							telemetry={telemetryOf(ask, isLast, askSteps, $now)}
+							live={isLive(ask.status) || drawingOf(ask, $now)}
+							compact={folded}
+							railLabel={ai === 0 ? '讨论的进度' : `追问 ${ai} 的进度`}
+							data-discuss-console={ask.id}
+						>
+							<svelte:fragment slot="title">
+								<div class="min-w-0 flex-1">
+									<ClampText
+										text={ask.question}
+										lines={2}
+										class="dc-question whitespace-pre-wrap text-[19px] font-semibold leading-snug text-gray-950 sm:text-[22px] dark:text-white"
+										data-discuss-question
+									/>
+								</div>
+							</svelte:fragment>
+							<svelte:fragment slot="status">
+								{#if isLast}
+									<span data-discuss-status={drawing ? 'drawing' : ask.status}
+										><StatusChip status={chipOf(ask, isLast, $now)} label={statusOf(ask, isLast, $now)} size="sm" /></span
+									>
+								{:else}
+									<StatusChip status={chipOf(ask, isLast, $now)} label={statusOf(ask, isLast, $now)} size="sm" />
+								{/if}
+							</svelte:fragment>
+							<svelte:fragment slot="facts">
+								{#if !folded && (ask.files?.length || ask.context?.text || ask.origin?.chatId)}
+									<div class="mt-2 flex flex-col gap-2">
+										{#if ask.files?.length}
+											<div class="flex flex-wrap items-center gap-2" data-discuss-files>
+												{#each ask.files as f (f.id)}
+													{#if f.type === 'image'}
+														<a href="{WEBUI_API_BASE_URL}/files/{f.id}/content" target="_blank" rel="noopener noreferrer" title={f.name}
+															><img
+																src="{WEBUI_API_BASE_URL}/files/{f.id}/content"
+																alt={f.name}
+																loading="lazy"
+																class="size-14 rounded-xl object-cover ring-1 ring-gray-200/70 dark:ring-white/10"
+															/></a
+														>
+													{:else}
+														<a href="{WEBUI_API_BASE_URL}/files/{f.id}/content" target="_blank" rel="noopener noreferrer" class="dc-chip max-w-[16rem]" title={f.name}
+															><svg class="size-3.5 shrink-0" viewBox="0 0 16 16" fill="none" aria-hidden="true"
+																><path d="M4 1.8h5l3 3v9.4H4z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" /><path d="M9 1.8v3h3" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" /></svg
+															><span class="truncate">{f.name}</span></a
+														>
+													{/if}
+												{/each}
+											</div>
+										{/if}
+										{#if ask.context?.text}
+											<details class="dc-context text-xs text-gray-500 dark:text-gray-400" data-discuss-context>
+												<summary class="inline-flex cursor-pointer items-center gap-1 rounded-full hover:text-gray-800 dark:hover:text-gray-200">
+													<svg class="size-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"
+														><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" /></svg
+													>
+													背景：{ask.context.title ? `对话「${ask.context.title}」` : '之前的对话'}
+												</summary>
+												<div class="sc-well mt-1.5 max-h-48 overflow-y-auto whitespace-pre-wrap leading-relaxed">{ask.context.text}</div>
+												{#if ask.context.chatId}
+													<a href="/c/{ask.context.chatId}" class="mt-1 inline-block hover:underline" data-discuss-context-link>回到那个对话 →</a>
+												{/if}
+											</details>
+										{:else if ask.origin?.chatId}
+											<a href="/c/{ask.origin.chatId}" class="dc-context w-fit text-xs text-gray-500 hover:underline dark:text-gray-400" data-discuss-origin
+												>从对话里交来的，结论会发回去 · 回到那个对话 →</a
 											>
 										{/if}
+									</div>
+								{/if}
+							</svelte:fragment>
+							<svelte:fragment slot="aside">
+								{#if !isLast}
+									<button
+										type="button"
+										class="tm-btn-ghost !text-xs"
+										aria-expanded={!folded}
+										on:click={(e) => toggleConsole(ask.id, e)}
+										data-discuss-console-toggle={ask.id}>{folded ? '展开详情' : '收起详情'}</button
+									>
+								{/if}
+							</svelte:fragment>
+
+							{#if ask.seats.length}
+								<div class="sc-well flex flex-wrap gap-1.5" data-discuss-seats>
+									{#each ask.seats as seat, si (seat.id)}
+										{@const speaking = ask.turns.find((t) => t.seat === seat.id && t.status === 'streaming')}
+										{@const latest = [...ask.turns].reverse().find((t) => t.seat === seat.id)}
+										<span class="dc-chip !bg-transparent !py-1 !pl-1" data-discuss-seat-chip={seat.id}>
+											<SeatAvatar
+												model={seat.model}
+												name={seat.label}
+												hue={seatHue(si)}
+												state={speaking ? (speaking.thinking && !speaking.content ? 'thinking' : 'streaming') : latest?.status === 'error' ? 'error' : latest ? 'done' : 'waiting'}
+												size={18}
+											/>
+											<span class="font-medium text-gray-800 dark:text-gray-100">{seat.label}</span>
+											{#if seat.role && !seat.label.includes(seat.role)}
+												<span style="color: hsl({seatHue(si)} 70% 52%)">{seat.role}</span>
+											{/if}
+											{#if seat.assistant_choice?.name && seat.assistant_choice.action !== 'generic'}
+												<span class="text-gray-500 dark:text-gray-400">· {seat.assistant_choice.name}</span>
+											{/if}
+										</span>
 									{/each}
 								</div>
 							{/if}
-							{#if ask.context?.text}
-								<details class="dc-context text-xs text-gray-500 dark:text-gray-400" data-discuss-context>
-									<summary class="inline-flex cursor-pointer items-center gap-1 rounded-full hover:text-gray-800 dark:hover:text-gray-200">
-										<svg class="size-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"
-											><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" /></svg
+
+							<!-- the question's controls, where its card in a chat has them -->
+							<svelte:fragment slot="actions">
+								{#if isLast && liveNow}
+									<button type="button" class="tm-btn-ghost tm-btn-danger sc-stop" disabled={busy} on:click={stop} data-discuss-console-stop>停止</button>
+								{:else if ask.status === 'error' || ask.status === 'interrupted' || ask.status === 'stopped'}
+									<!-- why it ended is the read-out above (as on its card); here, picking it up -->
+									<div
+										class="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-2 text-xs text-gray-500 dark:text-gray-400"
+										data-discuss-failure={ask.status}
+									>
+										<span class="min-w-0 flex-1 basis-40"
+											>{!isLast
+												? '后来又问了别的问题；要接着处理，在最新的问题上操作。'
+												: ask.origin?.chatId
+													? '接着讨论完，结论照样发回原对话。'
+													: '可以从停下的地方接着讨论，或用已有发言写结论。'}</span
 										>
-										背景：{ask.context.title ? `对话「${ask.context.title}」` : '之前的对话'}
-									</summary>
-									<div class="mt-1.5 max-h-48 overflow-y-auto whitespace-pre-wrap rounded-xl bg-gray-500/5 px-3 py-2 leading-relaxed">{ask.context.text}</div>
-									{#if ask.context.chatId}
-										<a href="/c/{ask.context.chatId}" class="mt-1 inline-block hover:underline" data-discuss-context-link>回到那个对话 →</a>
-									{/if}
-								</details>
-							{:else if ask.origin?.chatId}
-								<a href="/c/{ask.origin.chatId}" class="dc-context text-xs text-gray-500 hover:underline dark:text-gray-400" data-discuss-origin
-									>从对话里交来的，结论会发回去 · 回到那个对话 →</a
-								>
-							{/if}
-							<div class="flex flex-wrap gap-1.5">
-								{#each ask.seats as seat, si (seat.id)}
-									{@const speaking = ask.turns.find((t) => t.seat === seat.id && t.status === 'streaming')}
-									{@const latest = [...ask.turns].reverse().find((t) => t.seat === seat.id)}
-									<span class="dc-chip !py-1 !pl-1" data-discuss-seat-chip={seat.id}>
-										<SeatAvatar
-											model={seat.model}
-											name={seat.label}
-											hue={seatHue(si)}
-											state={speaking ? (speaking.thinking && !speaking.content ? 'thinking' : 'streaming') : latest?.status === 'error' ? 'error' : latest ? 'done' : 'waiting'}
-											size={18}
-										/>
-										<span class="font-medium text-gray-800 dark:text-gray-100">{seat.label}</span>
-										{#if seat.role && !seat.label.includes(seat.role)}
-											<span style="color: hsl({seatHue(si)} 70% 52%)">{seat.role}</span>
+										{#if isLast && canConclude}
+											<button type="button" class="tm-btn-ghost shrink-0 !text-xs" disabled={busy} on:click={conclude} data-discuss-conclude-inline>
+												用已有发言写结论
+											</button>
 										{/if}
-										{#if seat.assistant_choice?.name && seat.assistant_choice.action !== 'generic'}
-											<span class="text-gray-500 dark:text-gray-400">· {seat.assistant_choice.name}</span>
+										{#if isLast && canResume}
+											<button type="button" class="tm-btn-primary shrink-0 !px-3 !py-1.5 !text-xs" disabled={busy} on:click={resume} data-discuss-resume-inline>
+												{resumeLabel}
+											</button>
 										{/if}
-									</span>
-								{/each}
-							</div>
-							<SeatAssistants {ask} undoable={ai === asks.length - 1 && !liveNow} {busy} on:undo={(e) => undoAssistant(e.detail)} />
-						</header>
+									</div>
+								{:else if isLast && ask.status === 'done' && ask.origin?.chatId}
+									<div
+										class="flex min-w-0 flex-1 flex-wrap items-center gap-2 text-xs text-gray-600 dark:text-gray-300"
+										data-discuss-delivery={delivered ? 'done' : drawing ? 'drawing' : arriving ? 'arriving' : 'waiting'}
+									>
+										{#if drawing}
+											<span class="flex min-w-0 flex-1 items-center gap-1.5"
+												><i class="sc-lamp" data-tone="moving" aria-hidden="true" />还在配图，画好后连图一起发回原对话…</span
+											>
+										{:else if delivered}
+											<span class="min-w-0 flex-1">结论已发回原对话，可以在那里接着追问。</span>
+											<button type="button" class="tm-btn-ghost dc-jump !px-2.5 !py-1 !text-xs" on:click={openResult} data-discuss-open-result
+												>到原对话看结果 →</button
+											>
+										{:else if arriving}
+											<span class="flex min-w-0 flex-1 items-center gap-1.5"
+												><i class="sc-lamp" data-tone="arriving" aria-hidden="true" />结论已写好，正在同步到原对话…</span
+											>
+										{:else}
+											<span class="min-w-0 flex-1">结论已写好，还没同步到原对话。</span>
+											<button
+												type="button"
+												class="tm-btn-ghost dc-jump !px-2.5 !py-1 !text-xs disabled:opacity-60"
+												disabled={bringing}
+												on:click={bring}
+												data-discuss-bring>{bringing ? '正在同步…' : '重新同步结果'}</button
+											>
+										{/if}
+									</div>
+								{/if}
+							</svelte:fragment>
+						</RunConsole>
+						{#if !folded}
+							<SeatAssistants {ask} undoable={isLast && !liveNow} {busy} on:undo={(e) => undoAssistant(e.detail)} />
+						{/if}
 
 						<VaultNotesPanel notes={ask.notes ?? []} />
 						<LocalInspectPanel inspect={ask.localInspect} />
@@ -530,14 +764,14 @@
 							<button
 								type="button"
 								class="dc-chip w-fit"
-								on:click={() => toggleAsk(ask.id)}
+								on:click={(e) => toggleAsk(ask.id, e)}
 								data-discuss-unfold={ask.id}
 							>
 								展开 {rounds.length} 轮 · {ask.turns.length} 段发言
 							</button>
 						{:else}
 						{#if ai < asks.length - 1}
-							<button type="button" class="dc-chip w-fit" on:click={() => toggleAsk(ask.id)}>收起发言</button>
+							<button type="button" class="dc-chip w-fit" on:click={(e) => toggleAsk(ask.id, e)}>收起发言</button>
 						{/if}
 						{#each rounds as { round, turns } (round)}
 							{@const doneCount = turns.filter((t) => t.status === 'done').length}
@@ -604,25 +838,6 @@
 							{busy}
 						/>
 
-						{#if (ask.error && ask.status === 'error') || ask.status === 'interrupted'}
-							<div
-								class="flex flex-wrap items-center gap-2 rounded-xl px-3 py-2 text-xs {ask.status === 'error'
-									? 'bg-red-500/5 text-red-700 dark:text-red-300'
-									: 'bg-amber-500/5 text-amber-700 dark:text-amber-300'}"
-								data-discuss-failure={ask.status}
-							>
-								<p class="min-w-0 flex-1">
-									{ask.status === 'error'
-										? `出错：${ask.error}`
-										: '服务重启打断了这次讨论。'}
-								</p>
-								{#if ask === last && canResume}
-									<button type="button" class="dc-chip shrink-0 !text-current" disabled={busy} on:click={resume} data-discuss-resume-inline>
-										{resumeLabel}
-									</button>
-								{/if}
-							</div>
-						{/if}
 					</section>
 				{/each}
 			{/if}
@@ -630,7 +845,7 @@
 	</div>
 
 	{#if discussion}
-		<div class="dc-dock-wrap pointer-events-none absolute inset-x-0 bottom-0 px-3 pb-3 sm:px-6 sm:pb-5" data-discuss-dock>
+		<div class="dc-dock-wrap pointer-events-none absolute inset-x-0 bottom-0 px-3 pb-3 sm:px-6 sm:pb-5" data-discuss-dock use:trackHeight={(h) => (dockHeight = h)}>
 			<div class="pointer-events-auto mx-auto flex max-w-3xl flex-col gap-2">
 				{#if settled && (canResume || canConclude || canContinue)}
 					<div class="flex flex-wrap justify-center gap-1.5" transition:fade={{ duration: 150 }}>

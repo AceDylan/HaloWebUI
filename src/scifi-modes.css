@@ -1054,6 +1054,17 @@ html.halo-scifi .workbench-pane-head {
 
 /* ------------------------------------------------------------------ calm when asked */
 
+/* touch screens and narrow windows: the 讨论台's scan bands and the glint on every round head would
+   repaint all the time (the Fold6 inner screen is a touch screen with a desktop layout) */
+@media (max-width: 767px), (hover: none) and (pointer: coarse) {
+	html.halo-scifi .dc-turn[data-state='streaming']::after {
+		display: none;
+	}
+	html.halo-scifi .dc-round-head::after {
+		animation: none;
+	}
+}
+
 @media (prefers-reduced-motion: reduce) {
 	html.halo-scifi .halo-mode-eyebrow::before,
 	html.halo-scifi .halo-mode-hero::after,

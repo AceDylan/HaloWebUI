@@ -15,7 +15,8 @@ const api = vi.hoisted(() => ({
 	continueDiscussion: vi.fn(),
 	retryDiscussionTurn: vi.fn(),
 	resumeDiscussion: vi.fn(),
-	deleteDiscussion: vi.fn()
+	deleteDiscussion: vi.fn(),
+	reportBackDiscussion: vi.fn()
 }));
 vi.mock('$lib/apis/discussions', () => api);
 const nav = vi.hoisted(() => ({ goto: vi.fn() }));
@@ -398,6 +399,49 @@ describe('DiscussRoom', () => {
 		expect(api.askDiscussion.mock.calls[0].slice(1, 3)).toEqual(['chat1', '那备份呢？']);
 		expect(target.textContent).toContain('追问 1');
 	}, 90000);
+	it('each question has its console: earlier ones folded to the rail, the latest with its controls', async () => {
+		const first = {
+			...runningAsk(),
+			id: 'ask0',
+			status: 'done',
+			turns: runningAsk().turns.map((t) => ({ ...t, status: 'done', content: `${t.seat} 说完了` })),
+			conclusion: { status: 'done', model: 'm-b', name: 'claude-chat', content: '## 结论\n用 Postgres。' }
+		};
+		const second = { ...runningAsk(), id: 'ask1', question: '那备份呢？' };
+		api.getDiscussion.mockResolvedValue({ ...discussion(second), asks: [first, second] });
+		const halted = {
+			...second,
+			status: 'stopped',
+			turns: [
+				{ id: 'r1-s1', round: 1, seat: 's1', status: 'done', content: '先做全量备份' },
+				{ id: 'r1-s2', round: 1, seat: 's2', status: 'stopped', content: '半' }
+			]
+		};
+		api.stopDiscussion.mockResolvedValue({ ...discussion(halted), asks: [first, halted] });
+		const target = await mount();
+		await until(() => target.querySelectorAll('[data-discuss-console]').length === 2);
+		const older = target.querySelector('[data-discuss-console="ask0"]')!;
+		const latest = target.querySelector('[data-discuss-console="ask1"]')!;
+		// the earlier question: its head and the rail's summary, unfolded on request
+		expect(older.getAttribute('data-sc-compact')).toBe('true');
+		expect(older.querySelector('[data-cell]')).toBeFalsy();
+		expect(older.querySelector('[data-discuss-seat-chip]')).toBeFalsy();
+		expect(older.querySelector('[data-discuss-status]')).toBeFalsy();
+		(older.querySelector('[data-discuss-console-toggle]') as any).click();
+		await until(() => !older.getAttribute('data-sc-compact'));
+		expect(older.querySelector('[data-discuss-seat-chip="s1"]')).toBeTruthy();
+		// the latest: the rail the page did not have, its status, and stop where its card has it
+		expect(latest.querySelector('[data-step="talk"]')!.getAttribute('data-state')).toBe('active');
+		expect(latest.querySelector('[data-discuss-status]')!.getAttribute('data-discuss-status')).toBe('running');
+		expect((latest.querySelector('[data-discuss-now]')!.textContent ?? '').trim()).toBe('gpt-chat、claude-chat 在发言');
+		expect(latest.querySelector('[data-sc-eyebrow]')!.textContent).toContain('追问 1');
+		(latest.querySelector('[data-discuss-console-stop]') as any).click();
+		await until(() => api.stopDiscussion.mock.calls.length === 1);
+		await until(() => !!latest.querySelector('[data-discuss-conclude-inline]'));
+		expect(latest.querySelector('[data-step="talk"]')!.getAttribute('data-state')).toBe('stopped');
+		expect(latest.querySelector('[data-discuss-resume-inline]')!.textContent).toContain('从停下的地方继续');
+	}, 90000);
+
 	it('carries the conclusion on: into a new chat (not sent) or to a team with it as background', async () => {
 		const ask = runningAsk();
 		Object.assign(ask, {
@@ -491,7 +535,9 @@ describe('DiscussRoom', () => {
 		const third = await mount();
 		await until(() => !!third.querySelector('[data-discuss-resume]'));
 		expect(third.querySelector('[data-discuss-resume]')!.textContent).toContain('从出错处继续');
-		expect(third.querySelector('[data-discuss-failure="error"]')!.textContent).toContain('exceeded token rate limit');
+		expect(third.querySelector('[data-discuss-failure="error"]')).toBeTruthy();
+		// why it ended: the console's read-out, as on its card in a chat
+		expect(third.querySelector('[data-discuss-now]')!.textContent).toContain('exceeded token rate limit');
 		expect(third.querySelector('[data-discuss-rewrite]')).toBeTruthy();
 		expect(third.querySelector('[data-discuss-conclusion="error"] .dc-skeleton')).toBeFalsy();
 		(third.querySelector('[data-discuss-resume-inline]') as any).click();

@@ -373,7 +373,21 @@ button.dc-chip:disabled {
 	box-shadow: 0 0 0 2px hsl(var(--tm-accent) / 0.35);
 }
 
-@media (prefers-reduced-motion: reduce) {
+/* the way to the reply a conclusion became in the chat it was sent from */
+.dc-jump {
+	color: hsl(var(--sc-hue, var(--tm-accent)));
+	border-color: hsl(var(--sc-hue, var(--tm-accent)) / 0.3);
+}
+.dc-jump:hover {
+	color: hsl(var(--sc-hue, var(--tm-accent)));
+	border-color: hsl(var(--sc-hue, var(--tm-accent)) / 0.55);
+	background: hsl(var(--sc-hue, var(--tm-accent)) / 0.06);
+}
+
+/* Touch screens (the Fold6 inner screen lays out like a desktop but is one), narrow windows and
+   reduced motion: a speaking seat, a streaming turn and the conclusion being written stay lit
+   where the sweep stopped instead of repainting every frame. */
+@media (prefers-reduced-motion: reduce), (max-width: 767px), (hover: none) and (pointer: coarse) {
 	.dc-ring[data-state='streaming'],
 	.dc-ring[data-state='thinking'],
 	.dc-turn[data-state='streaming']::before,

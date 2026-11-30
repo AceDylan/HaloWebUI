@@ -79,13 +79,49 @@
 	left: 1.25rem;
 	right: 1.25rem;
 }
-/* a row's one line of facts (who, how many, when): small mono, muted */
+/* a list row: who (avatar / seats) | title, a line of preview, a line of facts | status and actions.
+   Under 640px the status and actions go under the title, so the title keeps the row's width */
+.sc-row {
+	display: flex;
+	align-items: center;
+	gap: 0.75rem;
+}
+.sc-row-end {
+	display: flex;
+	flex: none;
+	align-items: center;
+	gap: 0.5rem;
+}
+@media (max-width: 639px) {
+	.sc-row {
+		display: grid;
+		grid-template-columns: auto minmax(0, 1fr);
+		column-gap: 0.75rem;
+		row-gap: 0.4rem;
+		align-items: start;
+	}
+	.sc-row > .sc-row-end {
+		grid-column: 2;
+		justify-content: space-between;
+	}
+}
+/* a row's one line of facts (who, how many, when): small mono, muted, one line — what does not
+   fit is cut, not wrapped */
 .sc-row-meta {
 	font-family: var(--font-mono);
 	font-size: 11px;
 	font-variant-numeric: tabular-nums;
 	letter-spacing: 0.01em;
 	color: hsl(var(--tm-muted));
+	white-space: nowrap;
+	overflow: hidden;
+}
+.sc-row-meta > * {
+	flex-shrink: 0;
+}
+.sc-row-meta > .truncate {
+	flex-shrink: 1;
+	min-width: 0;
 }
 /* a row's own actions: quiet until the row is pointed at or focused; on touch always at full */
 .sc-row-act {

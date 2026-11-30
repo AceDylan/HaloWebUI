@@ -870,7 +870,7 @@
 						{#each shown as d (d.id)}
 							{@const live = isLive(d.status) || d.running}
 							{@const drawing = !live && d.status === 'done' && pictureState(d.picture, $now) === 'generating'}
-							<li class="group tm-card tm-hover relative flex items-center gap-3 px-4 py-3 {live ? 'sc-row-live' : ''}" data-discuss-row={d.id}>
+							<li class="sc-row group tm-card tm-hover relative px-4 py-3 {live ? 'sc-row-live' : ''}" data-discuss-row={d.id}>
 								{#if live}<span class="sc-edge" aria-hidden="true"><i /></span>{/if}
 								<div class="flex shrink-0 -space-x-2">
 									{#each (d.seats ?? []).slice(0, 4) as seat, i}
@@ -893,6 +893,7 @@
 										<span>{timeAgo(d.updated_at, $now)}</span>
 									</div>
 								</a>
+								<span class="sc-row-end">
 								<span
 									class="relative shrink-0 rounded-full px-2 py-0.5 text-[11px] {live || drawing
 										? 'sc-lit-badge'
@@ -911,6 +912,7 @@
 										><path d="M3 4.5h10M6.5 4.5V3h3v1.5M5 4.5l.5 8.5h5l.5-8.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" /></svg
 									></button
 								>
+								</span>
 							</li>
 						{/each}
 					</ul>

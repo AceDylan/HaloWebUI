@@ -759,7 +759,7 @@
 						{#each shown as d (d.id)}
 							{@const live = isLive(d.status) || d.running}
 							{@const drawing = !live && d.status === 'done' && pictureState(d.picture, $now) === 'generating'}
-							<li class="group tm-card tm-hover relative flex items-center gap-3 px-4 py-3 {live ? 'sc-row-live' : ''}" data-answer-row={d.id}>
+							<li class="sc-row group tm-card tm-hover relative px-4 py-3 {live ? 'sc-row-live' : ''}" data-answer-row={d.id}>
 								{#if live}<span class="sc-edge" aria-hidden="true"><i /></span>{/if}
 								<AssistantAvatar
 									id={d.assistant?.id ?? ''}
@@ -780,6 +780,7 @@
 										<span class="shrink-0">{timeAgo(d.updated_at, $now)}</span>
 									</div>
 								</a>
+								<span class="sc-row-end">
 								<span
 									class="relative shrink-0 rounded-full px-2 py-0.5 text-[11px] {live || drawing
 										? 'sc-lit-badge'
@@ -803,6 +804,7 @@
 										/></svg
 									></button
 								>
+								</span>
 							</li>
 						{/each}
 					</ul>

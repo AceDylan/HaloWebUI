@@ -807,113 +807,8 @@ html.halo-scifi [data-completed-banner] {
 		0 0 70px -30px var(--scifi-glow);
 }
 
-/* 生图: the result frame is a projection chamber while it renders … */
-html.halo-scifi [data-image-studio-results] .shimmer {
-	/* its text shimmer paints the text with the box's background: the chamber needs that
-	   background, so the read-out goes back to plain text */
-	overflow: hidden;
-	-webkit-background-clip: border-box;
-	background-clip: border-box;
-	-webkit-text-fill-color: currentColor;
-	animation: none;
-}
-html.halo-scifi [data-image-studio-results] .shimmer::before {
-	content: '';
-	position: absolute;
-	inset: 0;
-	pointer-events: none;
-	background:
-		repeating-radial-gradient(circle at 50% 50%, transparent 0 26px, rgb(94 231 255 / 0.14) 26px 27px),
-		linear-gradient(to right, var(--scifi-line) 1px, transparent 1px) 0 0 / 28px 28px,
-		linear-gradient(to bottom, var(--scifi-line) 1px, transparent 1px) 0 0 / 28px 28px;
-	-webkit-mask-image: radial-gradient(circle at 50% 50%, #000 20%, transparent 72%);
-	mask-image: radial-gradient(circle at 50% 50%, #000 20%, transparent 72%);
-	animation: sf-chamber 3.2s ease-in-out infinite;
-}
-@keyframes sf-chamber {
-	50% {
-		opacity: 0.55;
-		transform: scale(1.06);
-	}
-}
-html.halo-scifi [data-image-studio-results] .shimmer::after {
-	content: '';
-	position: absolute;
-	left: 0;
-	right: 0;
-	top: 0;
-	height: 40%;
-	pointer-events: none;
-	background: linear-gradient(
-		to bottom,
-		transparent,
-		rgb(94 231 255 / 0.1) 75%,
-		rgb(94 231 255 / 0.65) 98%,
-		rgb(255 255 255 / 0.9) 99%,
-		transparent
-	);
-	animation: sf-band 1.9s cubic-bezier(0.6, 0, 0.4, 1) infinite;
-}
-html.halo-scifi:not(.dark) [data-image-studio-results] .shimmer::after {
-	background: linear-gradient(to bottom, transparent, rgb(8 145 178 / 0.08) 75%, rgb(8 145 178 / 0.55) 99%, transparent);
-}
-html.halo-scifi [data-image-studio-wait] {
-	z-index: 1;
-}
-html.halo-scifi [data-image-studio-wait]::before {
-	content: 'RENDERING';
-	margin-bottom: 0.35rem;
-	padding-left: 0.42em;
-	font-family: var(--font-mono);
-	font-size: 10px;
-	font-weight: 700;
-	letter-spacing: 0.42em;
-	color: var(--scifi-cyan);
-	-webkit-text-fill-color: var(--scifi-cyan);
-	text-shadow: 0 0 10px var(--scifi-glow);
-	animation: sf-glow 1.6s ease-in-out infinite;
-}
-
-/* … and what it made develops from a scan line */
-html.halo-scifi [data-image-studio-results] .result-card img {
-	animation: sf-develop 1.15s var(--sf-ease) backwards;
-}
-html.halo-scifi [data-image-studio-results] .result-card > div::after {
-	content: '';
-	position: absolute;
-	inset: 0;
-	pointer-events: none;
-	background: linear-gradient(90deg, transparent, var(--scifi-cyan) 20%, #fff 50%, var(--scifi-violet) 80%, transparent)
-		0 0 / 100% 2px no-repeat;
-	filter: drop-shadow(0 0 6px var(--scifi-cyan));
-	animation: sf-develop-line 1.15s var(--sf-ease) both;
-}
-@keyframes sf-develop {
-	from {
-		clip-path: inset(0 0 100% 0);
-		filter: brightness(1.9) saturate(0) blur(3px);
-	}
-	60% {
-		filter: brightness(1.2) saturate(0.8) blur(0);
-	}
-	to {
-		clip-path: inset(0 0 0 0);
-		filter: none;
-	}
-}
-@keyframes sf-develop-line {
-	from {
-		background-position: 0 0;
-		opacity: 1;
-	}
-	90% {
-		opacity: 1;
-	}
-	to {
-		background-position: 0 100%;
-		opacity: 0;
-	}
-}
+/* 生图: the render chamber, its slots and their develop-once are the starcore console's
+   (src/lib/components/starcore: RenderSlot / RenderBay, starcore.css), shared with image replies */
 html.halo-scifi [data-halo-mode] .glass-item.group:hover {
 	border-color: rgb(94 231 255 / 0.45);
 	box-shadow:
@@ -1083,11 +978,6 @@ html.halo-scifi .workbench-pane-head {
 	html.halo-scifi .dc-turn,
 	html.halo-scifi .dc-turn::after,
 	html.halo-scifi .dc-round-head::after,
-	html.halo-scifi [data-image-studio-results] .shimmer::before,
-	html.halo-scifi [data-image-studio-results] .shimmer::after,
-	html.halo-scifi [data-image-studio-wait]::before,
-	html.halo-scifi [data-image-studio-results] .result-card img,
-	html.halo-scifi [data-image-studio-results] .result-card > div::after,
 	html.halo-scifi [data-image-studio-results] .workspace-empty-state > div:first-child::after {
 		animation: none !important;
 	}
@@ -1097,8 +987,7 @@ html.halo-scifi .workbench-pane-head {
 	html.halo-scifi [data-swimlane-tree] .head-radar {
 		filter: none;
 	}
-	html.halo-scifi .halo-mode-hero::after,
-	html.halo-scifi [data-image-studio-results] .result-card > div::after {
+	html.halo-scifi .halo-mode-hero::after {
 		display: none;
 	}
 }

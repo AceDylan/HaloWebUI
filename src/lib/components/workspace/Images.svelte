@@ -122,6 +122,12 @@
 	import { warp } from '$lib/components/scifi/scifi';
 	import { clearModeDraft, setModeDraft } from '$lib/components/scifi/mode-relay';
 	import { afterNavigate, goto, replaceState } from '$app/navigation';
+	import { translateWithDefault } from '$lib/i18n';
+	import RunConsole from '$lib/components/starcore/RunConsole.svelte';
+	import RenderBay from '$lib/components/starcore/RenderBay.svelte';
+	import StatusChip from '$lib/components/teams/StatusChip.svelte';
+	import { shortId, type RunStep, type RunTone, type TelemetryItem } from '$lib/components/starcore/run-model';
+	import { classifyImageGenerationError, imageGenerationErrorHint } from '$lib/utils/image-generation-errors';
 
 	type GeneratedImage = {
 		url: string;
@@ -296,6 +302,28 @@
 	let historyLoadingMore = false;
 
 	let generatedImages: GeneratedImage[] = [];
+	// 渲染舱 (the right-hand results): the last run as it really went — what was asked (model,
+	// size, how many), whether it used the enhanced prompt, rendering → drawn or failed (one
+	// request returns every picture at once), then saved to the gallery (its own request).
+	type RunView = {
+		id: string;
+		model: string;
+		size: string;
+		ratio: number;
+		count: number;
+		enhanced: boolean;
+		references: boolean;
+		startedAt: number;
+		endedAt: number | null;
+		render: 'active' | 'done' | 'failed';
+		save: 'pending' | 'active' | 'done' | 'failed';
+		error: string;
+		hint: string;
+	};
+	let runView: RunView | null = null;
+	let lastRun: PendingImageRun<ImageGenerationRequest, RunRecord> | null = null;
+	// pictures that arrived while this page waited for them: they develop once
+	let freshResults = false;
 	let lastPrompt = '';
 	let generationStartedAt = 0;
 	// While a run is out: the seconds waited, and how long the last finished run of
@@ -1346,10 +1374,11 @@
 		);
 		galleryImages = [...galleryEntries, ...galleryImages];
 		generationHistory = [historyEntry, ...generationHistory].slice(0, IMAGE_STUDIO_HISTORY_LIMIT);
-        void persistStudioItems([
+        const saving = persistStudioItems([
             ...toImageStudioItemForms('gallery', galleryEntries),
             ...toImageStudioItemForms('history', [historyEntry])
-        ]).then(async (saved) => {
+        ]);
+        void saving.then(async (saved) => {
             if (!saved || status !== 'success') return;
             try {
                 const result = await titleImageStudioItems(localStorage.token, [historyEntry.id, ...galleryEntries.map((img) => img.id)]);
@@ -1358,6 +1387,7 @@
                 generationHistory = generationHistory.map((item) => ids.has(item.id) ? { ...item, title: result.title } : item);
             } catch { /* The image and prompt are already saved; naming is best effort. */ }
         });
+        return saving;
 	};
 
 	const toggleFavorite = async (id: string) => {
@@ -1734,9 +1764,46 @@
 	// Sends one run and records how it ended. A lost connection is asked again
 	// with the same id (the server joins it to the run already going); a page
 	// reloaded mid-run calls this again from onMount with the saved run.
+	const ratioOf = (payload: ImageGenerationRequest): number => {
+		const size = String(payload.size ?? '').match(/^(\d+)\s*[x×*]\s*(\d+)$/i);
+		if (size && +size[2]) return +size[1] / +size[2];
+		const aspect = String(payload.aspect_ratio ?? '').match(/^(\d+(?:\.\d+)?)\s*[:：/]\s*(\d+(?:\.\d+)?)$/);
+		if (aspect && +aspect[2]) return +aspect[1] / +aspect[2];
+		return 1;
+	};
+	const trText = (zh: string, en: string) => translateWithDefault($i18n, zh, en);
+	const failRun = (run: StudioRun, text: string) => {
+		if (runView?.id !== run.id) return;
+		runView = {
+			...runView,
+			render: 'failed',
+			endedAt: Date.now(),
+			error: text,
+			hint: imageGenerationErrorHint(classifyImageGenerationError(text), runView.references, trText)
+		};
+	};
+
 	const runGeneration = async (run: StudioRun) => {
 		loading = true;
 		generatedImages = [];
+		lastRun = run;
+		freshResults = false;
+		runView = {
+			id: run.id,
+			model: run.record.model || String(run.payload.model ?? ''),
+			size: run.record.size || String(run.payload.size ?? run.payload.aspect_ratio ?? ''),
+			ratio: ratioOf(run.payload),
+			count: Math.max(1, Number(run.payload.n) || 1),
+			// 增强: the prompt sent is the one the enhancement wrote
+			enhanced: !!prepared && prepared.result.idea.trim() === run.record.prompt.trim(),
+			references: Boolean(run.payload.image_url || run.payload.image_urls?.length),
+			startedAt: run.startedAt,
+			endedAt: null,
+			render: 'active',
+			save: 'pending',
+			error: '',
+			hint: ''
+		};
 		lastPrompt = run.record.prompt;
 		generationStartedAt = run.startedAt;
 		elapsedSeconds = Math.floor((Date.now() - generationStartedAt) / 1000);
@@ -1752,13 +1819,18 @@
 
 			if (response?.length) {
 				generatedImages = response;
-				recordGeneration(run.record, 'success', response);
+				freshResults = true;
+				if (runView?.id === run.id) runView = { ...runView, render: 'done', endedAt: Date.now(), save: 'active' };
+				void recordGeneration(run.record, 'success', response).then((saved) => {
+					if (runView?.id === run.id) runView = { ...runView, save: saved ? 'done' : 'failed' };
+				});
 				await tick();
 				resultsSectionElement?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 			} else {
 				toast.error(
 					$i18n.t('Model returned an empty response. Try resending or switching models.')
 				);
+				failRun(run, $i18n.t('Model returned an empty response. Try resending or switching models.'));
 				recordGeneration(run.record, 'failed', undefined, 'Empty response');
 			}
 		} catch (error) {
@@ -1769,6 +1841,7 @@
 						? 'This image workspace was saved in an older version with only the model name. Multiple connections now share that model. Please reselect the correct image model with its connection suffix.'
 						: 'The saved image model connection is no longer available. Please reselect the correct image model with its connection suffix.'
 				);
+				failRun(run, resolutionDetail.message || formatError(error));
 				recordGeneration(
 					run.record,
 					'failed',
@@ -1789,6 +1862,7 @@
 			} else {
 				toast.error(formatError(error));
 			}
+			failRun(run, formatError(error));
 			recordGeneration(run.record, 'failed', undefined, formatError(error));
 		} finally {
 			clearPendingImageRun(localStorage, run.id);
@@ -1796,6 +1870,129 @@
 			stopElapsedTimer();
 		}
 	};
+
+	// 重试 from the chamber: the same request again (a new run id), or without its reference
+	// images — what the chat's failed image offers too
+	const retryRun = async (withoutReferences = false) => {
+		if (!lastRun || loading) return;
+		const id = newImageRunId();
+		const payload: ImageGenerationRequest = { ...lastRun.payload, client_request_id: id };
+		let record = lastRun.record;
+		if (withoutReferences) {
+			delete payload.image_url;
+			delete payload.image_urls;
+			record = { ...record, parameters: { ...record.parameters, references: undefined } };
+		}
+		const run: StudioRun = { id, startedAt: Date.now(), payload, record };
+		savePendingImageRun(localStorage, run);
+		await runGeneration(run);
+	};
+
+	// the chamber's rail and read-outs: only the stages this run really has
+	$: chamberSteps = (
+		runView
+			? [
+					...(runView.enhanced ? [{ key: 'enhance', label: '增强提示词', state: 'done' }] : []),
+					{ key: 'submit', label: '提交', state: 'done' },
+					{
+						key: 'render',
+						label: '渲染',
+						state: runView.render === 'active' ? 'active' : runView.render === 'done' ? 'done' : 'failed',
+						...(runView.count > 1
+							? { meter: { done: runView.render === 'done' ? generatedImages.length : 0, total: runView.count } }
+							: {})
+					},
+					{
+						key: 'save',
+						label: '入图库',
+						state: runView.save === 'done' ? 'done' : runView.save === 'active' ? 'active' : runView.save === 'failed' ? 'failed' : 'pending'
+					}
+				]
+			: []
+	) as RunStep[];
+	$: chamberLive = !!runView && (runView.render === 'active' || runView.save === 'active');
+	$: chamberTone = (
+		!runView
+			? 'waiting'
+			: chamberLive
+				? 'moving'
+				: runView.render === 'failed' || runView.save === 'failed'
+					? 'attention'
+					: 'done'
+	) as RunTone;
+	$: chamberSeconds = runView
+		? runView.render === 'active'
+			? elapsedSeconds
+			: runView.endedAt
+				? Math.max(0, Math.round((runView.endedAt - runView.startedAt) / 1000))
+				: null
+		: null;
+	$: chamberTelemetry = (
+		runView
+			? [
+					{
+						key: 'stage',
+						label: '阶段',
+						value:
+							runView.render === 'active'
+								? '渲染中'
+								: runView.render === 'failed'
+									? '失败'
+									: runView.save === 'active'
+										? '入图库中'
+										: runView.save === 'failed'
+											? '没存进图库'
+											: '已入图库',
+						lamp: chamberTone,
+						tone: chamberTone === 'attention' ? 'attention' : 'hue'
+					},
+					{
+						key: 'now',
+						label: runView.render === 'active' ? '当前动作' : runView.render === 'failed' ? '原因' : '完成',
+						value:
+							runView.render === 'active'
+								? `在等 ${runView.model || '模型'} 出图`
+								: runView.render === 'failed'
+									? runView.error
+									: `出了 ${generatedImages.length} 张${runView.save === 'done' ? '，已存进图库' : ''}`,
+						wide: true,
+						live: runView.render === 'active',
+						...(runView.render === 'failed' ? { tone: 'attention' } : {}),
+						valueAttrs: { 'data-image-studio-now': true }
+					},
+					...(chamberSeconds !== null
+						? [
+								{
+									key: 'clock',
+									label: runView.render === 'active' ? '已等' : '用时',
+									value: `${chamberSeconds}s`,
+									num: true,
+									attrs: { 'data-image-studio-clock': true }
+								}
+							]
+						: []),
+					...(runView.render === 'active' && lastRunSeconds > 0
+						? [{ key: 'last', label: '上次用时', value: `${lastRunSeconds}s`, num: true }]
+						: []),
+					{ key: 'size', label: '尺寸', value: runView.size, num: true },
+					{
+						key: 'count',
+						label: '张数',
+						value: runView.render === 'done' ? `${generatedImages.length}/${runView.count}` : String(runView.count),
+						num: true
+					}
+				]
+			: []
+	) as TelemetryItem[];
+	$: chamberItems = runView
+		? runView.render === 'done'
+			? generatedImages.map((image) => ({ state: 'ready' as const, image }))
+			: Array.from({ length: runView.count }, (_, i) =>
+					runView?.render === 'failed'
+						? { state: 'failed' as const, error: i === 0 ? runView.error : '', hint: i === 0 ? runView.hint : '' }
+						: { state: 'rendering' as const }
+				)
+		: [];
 
 	let studioOrigin: HandoffOrigin | null = null;
 	// the dock (workspace layout) takes the prompt, and the reference images that are files on
@@ -2714,131 +2911,143 @@
 
 			<section
 				bind:this={resultsSectionElement}
-				class="order-2 space-y-3 lg:sticky lg:top-4"
+				class="order-2 lg:sticky lg:top-4"
 				data-image-studio-results
+				data-teams-ui
+				data-image-studio-run={runView ? (chamberLive ? 'rendering' : runView.render === 'failed' ? 'failed' : 'done') : 'idle'}
 			>
-				<div class="flex items-center justify-between">
-					<div class="min-w-0 flex-1">
-						<div class="text-sm font-semibold text-gray-900 dark:text-gray-100">
-							{$i18n.t('Recent Result')}
-						</div>
-						{#if lastPrompt}
-							<div class="mt-0.5 text-xs text-gray-500 dark:text-gray-400 truncate">
-								{lastPrompt}
-							</div>
+				<!-- 渲染舱: the last run as its console — the same render slots as an image reply in a chat -->
+				<RunConsole
+					kind="image"
+					variant="card"
+					code={runView ? shortId(runView.id) : ''}
+					eyebrow={runView ? [runView.model, runView.size, `${runView.count} 张`] : []}
+					title={lastPrompt || $i18n.t('Recent Result')}
+					steps={chamberSteps}
+					tone={chamberTone}
+					telemetry={chamberTelemetry}
+					live={chamberLive}
+					railLabel="生图的进度"
+					sigilState={runView ? null : 'idle'}
+				>
+					<svelte:fragment slot="status">
+						{#if runView}
+							<StatusChip
+								status={chamberLive ? 'running' : runView.render === 'failed' ? 'failed' : 'done'}
+								label={runView.render === 'active'
+									? '渲染中'
+									: runView.render === 'failed'
+										? '失败'
+										: chamberLive
+											? '入图库中'
+											: '已完成'}
+								size="sm"
+							/>
 						{/if}
-					</div>
-					{#if lastPrompt}
-						<button type="button" class="workspace-icon-button" on:click={copyPromptHandler}>
-							<Clipboard className="size-3.5" />
-							<span class="text-xs">{$i18n.t('Copy prompt')}</span>
-						</button>
-					{/if}
-				</div>
+					</svelte:fragment>
+					<svelte:fragment slot="aside">
+						{#if lastPrompt}
+							<button type="button" class="tm-btn-ghost shrink-0 !text-xs" on:click={copyPromptHandler}>
+								<Clipboard className="size-3.5" />
+								<span>{$i18n.t('Copy prompt')}</span>
+							</button>
+						{/if}
+					</svelte:fragment>
 
-				{#if loading}
-					<div class="grid gap-3 sm:grid-cols-2">
-						<div class="shimmer relative h-56 rounded-xl glass-item">
-							<div
-								class="absolute inset-0 flex flex-col items-center justify-center gap-1 text-center"
-								data-image-studio-wait
-							>
-								<div class="text-sm font-medium tabular-nums text-gray-700 dark:text-gray-200">
-									{$i18n.t('Waited {{seconds}}s', { seconds: elapsedSeconds })}
-								</div>
-								{#if lastRunSeconds > 0}
-									<div class="text-xs tabular-nums text-gray-500 dark:text-gray-400">
-										{$i18n.t('Last run took {{seconds}}s', { seconds: lastRunSeconds })}
+					{#if runView}
+						<RenderBay
+							items={chamberItems}
+							ratio={runView.ratio}
+							waited={runView.render === 'active' ? elapsedSeconds : null}
+							develop={freshResults}
+							label={$i18n.t('Recent Result')}
+						>
+							<svelte:fragment slot="cell" let:item let:index>
+								<button
+									type="button"
+									class="block size-full cursor-zoom-in"
+									aria-label={$i18n.t('Open preview')}
+									on:click={() => openPreview(item.image, index)}
+									><img src={item.image.url} alt={`${$i18n.t('Generated image')} ${index + 1}`} loading="lazy" /></button
+								>
+							</svelte:fragment>
+							<svelte:fragment slot="actions" let:item let:index>
+								<span class="sc-slot-pill pointer-events-none !bg-black/45 font-mono !text-[10.5px]" data-meta>{item.image.size || runView.size}</span>
+								<button
+									type="button"
+									class="sc-slot-pill"
+									data-image-result-reference
+									on:click|stopPropagation={() => {
+										addReferenceUrl(item.image.url);
+										toast.success($i18n.t('Use as reference'));
+									}}
+									title={$i18n.t('Use as reference')}>作参考图</button
+								>
+								<button
+									type="button"
+									class="sc-slot-pill"
+									data-icon
+									on:click|stopPropagation={() => openPreview(item.image, index)}
+									aria-label={$i18n.t('Open preview')}
+									title={$i18n.t('Open preview')}><ArrowsPointingOut className="size-4" /></button
+								>
+								<button
+									type="button"
+									class="sc-slot-pill"
+									data-icon
+									data-image-result-chat
+									on:click|stopPropagation={() => void sendImageToChat(item.image.url)}
+									aria-label={$i18n.t('Send to chat')}
+									title={$i18n.t('Send to chat')}><ChatBubble className="size-4" /></button
+								>
+								<button
+									type="button"
+									class="sc-slot-pill"
+									data-icon
+									data-image-result-download
+									on:click|stopPropagation={() => downloadImage(item.image.url, index)}
+									aria-label={$i18n.t('Save image')}
+									title={$i18n.t('Save image')}><ArrowDownTray className="size-4" /></button
+								>
+							</svelte:fragment>
+							<svelte:fragment slot="retry" let:index>
+								{#if index === 0 && lastRun}
+									<div class="flex flex-wrap gap-1.5">
+										<button
+											type="button"
+											class="tm-btn-ghost !px-2.5 !py-1 !text-xs"
+											disabled={loading}
+											data-image-studio-retry
+											on:click={() => void retryRun()}>重试</button
+										>
+										{#if runView?.references}
+											<button
+												type="button"
+												class="tm-btn-ghost !px-2.5 !py-1 !text-xs"
+												disabled={loading}
+												data-image-studio-retry-without-references
+												on:click={() => void retryRun(true)}>不带参考图重试</button
+											>
+										{/if}
 									</div>
 								{/if}
+							</svelte:fragment>
+						</RenderBay>
+					{:else}
+						<!-- nothing yet: the empty viewfinder, waiting -->
+						<div class="workspace-empty-state">
+							<div class="flex size-14 mx-auto items-center justify-center rounded-2xl bg-gray-100 text-gray-400 dark:bg-gray-800 dark:text-gray-500">
+								<PhotoSolid className="size-7" />
+							</div>
+							<div class="mt-4 text-base font-semibold text-gray-900 dark:text-gray-100">
+								{$i18n.t('Your images will appear here after generation.')}
+							</div>
+							<div class="mt-2 max-w-sm mx-auto text-sm leading-6 text-gray-500 dark:text-gray-400">
+								{$i18n.t('Start with a strong subject, then add lighting, composition, materials, and mood for better results.')}
 							</div>
 						</div>
-					</div>
-				{:else if generatedImages.length > 0}
-					<div class="grid gap-3 sm:grid-cols-2">
-						{#each generatedImages as image, index}
-							<div
-								role="button"
-								tabindex="0"
-								class="result-card glass-item group overflow-hidden cursor-pointer p-1.5"
-								style={`animation-delay: ${index * 60}ms;`}
-								on:click={() => openPreview(image, index)}
-								on:keydown={(event) => {
-									if (event.key === 'Enter' || event.key === ' ') {
-										event.preventDefault();
-										openPreview(image, index);
-									}
-								}}
-							>
-								<div class="relative overflow-hidden rounded-lg bg-gray-100 dark:bg-gray-950">
-									<img
-										src={image.url}
-										alt={`${$i18n.t('Generated image')} ${index + 1}`}
-										class="max-h-[22rem] min-h-[12rem] w-full object-cover transition duration-500 group-hover:scale-[1.02]"
-										loading="lazy"
-									/>
-									<div
-										class="absolute inset-x-0 bottom-0 flex items-end justify-between gap-2 bg-gradient-to-t from-black/70 via-black/20 to-transparent p-3 text-white opacity-0 transition duration-200 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100"
-									>
-										<div class="text-xs font-medium">{image.size || activeSizeLabel}</div>
-										<div class="flex items-center gap-1.5">
-											<button
-												type="button"
-												class="rounded-xl bg-white/15 px-2.5 py-1.5 text-[11px] font-medium backdrop-blur transition hover:bg-white/25"
-												data-image-result-reference
-												on:click|stopPropagation={() => {
-													addReferenceUrl(image.url);
-													toast.success($i18n.t('Use as reference'));
-												}}
-												title={$i18n.t('Use as reference')}
-											>
-												作参考图
-											</button>
-											<button
-												type="button"
-												class="rounded-xl bg-white/15 p-2 backdrop-blur transition hover:bg-white/25"
-												on:click|stopPropagation={() => openPreview(image, index)}
-												aria-label={$i18n.t('Open preview')}
-											>
-												<ArrowsPointingOut className="size-4" />
-											</button>
-											<button
-												type="button"
-												class="rounded-xl bg-white/15 p-2 backdrop-blur transition hover:bg-white/25"
-												data-image-result-chat
-												on:click|stopPropagation={() => void sendImageToChat(image.url)}
-												aria-label={$i18n.t('Send to chat')}
-												title={$i18n.t('Send to chat')}
-											>
-												<ChatBubble className="size-4" />
-											</button>
-											<button
-												type="button"
-												class="rounded-xl bg-white/15 p-2 backdrop-blur transition hover:bg-white/25"
-												on:click|stopPropagation={() => downloadImage(image.url, index)}
-												aria-label={$i18n.t('Save image')}
-											>
-												<ArrowDownTray className="size-4" />
-											</button>
-										</div>
-									</div>
-								</div>
-							</div>
-						{/each}
-					</div>
-				{:else}
-					<div class="workspace-empty-state">
-						<div class="flex size-14 mx-auto items-center justify-center rounded-2xl bg-gray-100 text-gray-400 dark:bg-gray-800 dark:text-gray-500">
-							<PhotoSolid className="size-7" />
-						</div>
-						<div class="mt-4 text-base font-semibold text-gray-900 dark:text-gray-100">
-							{$i18n.t('Your images will appear here after generation.')}
-						</div>
-						<div class="mt-2 max-w-sm mx-auto text-sm leading-6 text-gray-500 dark:text-gray-400">
-							{$i18n.t('Start with a strong subject, then add lighting, composition, materials, and mood for better results.')}
-						</div>
-					</div>
-				{/if}
+					{/if}
+				</RunConsole>
 			</section>
 		</form>
 	{:else if activeTab === 'prompts'}
@@ -3103,17 +3312,24 @@
 						{#each sortedGalleryImages as image (image.id)}
 							<div class="glass-item p-1.5 group">
 								<div class="relative overflow-hidden rounded-lg bg-gray-100 dark:bg-gray-950">
-									<img
-										src={image.url}
-										alt={image.title || image.prompt}
-										class="w-full h-48 object-cover transition duration-500 group-hover:scale-[1.02] cursor-pointer"
-										loading="lazy"
+									<!-- a button: the preview opens from a keyboard and a touch screen too -->
+									<button
+										type="button"
+										class="block w-full cursor-zoom-in"
+										aria-label={$i18n.t('Open preview')}
+										data-image-gallery-preview={image.id}
 										on:click={() => {
 											previewSrc = image.url;
 											previewAlt = image.prompt;
 											previewOpen = true;
 										}}
-									/>
+										><img
+											src={image.url}
+											alt={image.title || image.prompt}
+											class="w-full h-48 object-cover transition duration-500 group-hover:scale-[1.02]"
+											loading="lazy"
+										/></button
+									>
 									<div class="absolute top-2 right-2 flex gap-1.5">
 										<button
 											type="button"
@@ -3314,16 +3530,17 @@
 										{#if item.status === 'success' && item.images}
 											<div class="flex gap-2 mt-2">
 												{#each item.images.slice(0, 4) as imageUrl}
-													<img
-														src={imageUrl}
-														alt=""
-														class="size-16 rounded-lg object-cover cursor-pointer hover:opacity-80 transition"
+													<button
+														type="button"
+														class="shrink-0 rounded-lg cursor-zoom-in"
+														aria-label={$i18n.t('Open preview')}
 														on:click={() => {
 															previewSrc = imageUrl;
 															previewAlt = item.prompt;
 															previewOpen = true;
 														}}
-													/>
+														><img src={imageUrl} alt="" class="size-16 rounded-lg object-cover transition hover:opacity-80" /></button
+													>
 												{/each}
 											</div>
 										{/if}

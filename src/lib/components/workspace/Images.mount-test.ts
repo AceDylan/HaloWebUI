@@ -192,6 +192,51 @@ describe('Image studio run that outlives the page', () => {
 		expect(upserted().filter((item: any) => item.kind === 'history')).toHaveLength(1);
 	});
 
+	it('the render chamber: one slot per picture asked for, the real stages, then the pictures', async () => {
+		const run = pendingRun(Date.now());
+		localStorage.setItem(PENDING_KEY, JSON.stringify({ ...run, payload: { ...run.payload, n: 2 } }));
+		let finish: (value: unknown) => void = () => {};
+		images.imageGenerations.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)));
+		const target = await mount();
+		await until(() => target.querySelector('[data-image-studio-run]')?.getAttribute('data-image-studio-run') === 'rendering');
+		const steps = () =>
+			[...target.querySelectorAll('[data-image-studio-results] [data-step]')].map(
+				(li: any) => `${li.getAttribute('data-step')}:${li.getAttribute('data-state')}`
+			);
+		// submitted, drawing (one request returns every picture), the gallery still to come
+		expect(steps()).toEqual(['submit:done', 'render:active', 'save:pending']);
+		const slots = () => [...target.querySelectorAll('[data-render-slot]')].map((el: any) => el.getAttribute('data-state'));
+		expect(slots()).toEqual(['rendering', 'rendering']);
+		expect(target.querySelector('[data-sc-eyebrow]').textContent).toContain('gpt-image');
+		expect(target.querySelector('[data-image-studio-clock]').textContent).toMatch(/已等 \d+s/);
+
+		finish([{ url: '/api/v1/files/a/content' }, { url: '/api/v1/files/b/content' }]);
+		await until(() => target.querySelector('[data-image-studio-run]')?.getAttribute('data-image-studio-run') === 'done');
+		expect(slots()).toEqual(['ready', 'ready']);
+		expect(steps()).toEqual(['submit:done', 'render:done', 'save:done']);
+		// its actions sit in the slot's action bar (always shown on a touch screen)
+		expect(target.querySelectorAll('[data-render-slot-actions] [data-image-result-reference]')).toHaveLength(2);
+		expect(target.querySelector('[data-image-studio-clock]').textContent).toMatch(/用时 \d+s/);
+	});
+
+	it('a failed run says why in its slots and is tried again from there, also without the references', async () => {
+		localStorage.setItem(PENDING_KEY, JSON.stringify(pendingRun(Date.now())));
+		images.imageGenerations.mockRejectedValueOnce('429 Too Many Requests').mockResolvedValueOnce([{ url: '/api/v1/files/c/content' }]);
+		const target = await mount();
+		await until(() => target.querySelector('[data-image-studio-run]')?.getAttribute('data-image-studio-run') === 'failed');
+		expect(target.querySelector('[data-render-slot]').getAttribute('data-state')).toBe('failed');
+		expect(target.querySelector('[data-render-slot-error]').textContent).toContain('429');
+		expect(target.querySelector('[data-render-slot]').textContent).toContain('请求太频繁');
+		expect(target.querySelector('[data-image-studio-retry-without-references]')).toBeTruthy();
+		target.querySelector('[data-image-studio-retry-without-references]').click();
+		await until(() => images.imageGenerations.mock.calls.length === 2);
+		const again = images.imageGenerations.mock.calls[1][1];
+		expect(again.prompt).toBe('第二世界海报');
+		expect(again.client_request_id).not.toBe('run-1');
+		expect(again.image_url).toBeUndefined();
+		await until(() => target.querySelector('[data-image-studio-run]')?.getAttribute('data-image-studio-run') === 'done');
+	});
+
 	it('leaves an expired run alone', async () => {
 		localStorage.setItem(PENDING_KEY, JSON.stringify(pendingRun(Date.now() - 31 * 60 * 1000)));
 		await mount();

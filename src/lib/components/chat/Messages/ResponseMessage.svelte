@@ -64,9 +64,11 @@
 	import ImageHandoffActions from './ImageHandoffActions.svelte';
 	import {
 		classifyImageGenerationError,
+		imageGenerationErrorHint,
 		imageRequestHadReferences,
 		type ImageGenerationErrorKind
 	} from '$lib/utils/image-generation-errors';
+	import ImageGenerationRun from './ImageGenerationRun.svelte';
 	import { goto } from '$app/navigation';
 	import {
 		imageFileIdFromUrl,
@@ -99,7 +101,6 @@
 		Lightbulb,
 		Globe,
 		ArrowRight,
-		CircleAlert,
 		Bookmark as BookmarkIcon,
 		Columns2,
 		ImagePlus
@@ -606,37 +607,8 @@
 				imageRetryWithoutReferences
 			)
 		: '';
-	const imageGenerationFailureHintText = (
-		kind: ImageGenerationErrorKind | null,
-		hadReferences: boolean
-	) => {
-		switch (kind) {
-			case 'moderation':
-				return tr('内容审核没通过，换个说法再试。', 'Blocked by content moderation; try rewording.');
-			case 'quota':
-				return tr('生图通道额度不足，稍后再试。', 'The image channel is out of quota; try later.');
-			case 'rate_limit':
-				return tr('请求太频繁，等一会儿再试。', 'Too many requests; wait a moment.');
-			case 'timeout':
-				return tr('等太久超时了，再试一次通常就好。', 'It timed out; another try usually works.');
-			case 'reference':
-				return tr(
-					'参考图没被接受（格式或尺寸），可以不带参考图重试，或换一张。',
-					'The reference image was not accepted; retry without it or use another.'
-				);
-			case 'relay_hidden':
-				return hadReferences
-					? tr(
-							'中转站没给出具体原因。带参考图改图时最常见，可以先不带参考图重试。',
-							'The relay hid the cause. This is most common when editing; try without the reference image.'
-						)
-					: tr('中转站没给出具体原因，可以再试一次。', 'The relay hid the cause; try again.');
-			default:
-				return hadReferences
-					? tr('也可以不带参考图重试。', 'You can also retry without the reference image.')
-					: '';
-		}
-	};
+	const imageGenerationFailureHintText = (kind: ImageGenerationErrorKind | null, hadReferences: boolean) =>
+		imageGenerationErrorHint(kind, hadReferences, tr);
 	$: otherVisibleMessageFiles = showImageGenerationResultGrid
 		? visibleMessageFiles.filter(isSeparateAttachmentWhenImageGenerationGridShown)
 		: visibleMessageFiles.filter((file) => !isImageGenerationResultFile(file));
@@ -1879,125 +1851,69 @@
 						{/if}
 
 						{#if showImageGenerationResultGrid}
-							<div
-								class="my-2 grid w-full gap-2"
-								style={imageGenerationGridStyle(imageGenerationResultSlotCount)}
-								aria-label={tr('图片生成结果', 'Image generation results')}
+							<!-- the image studio's render slots (starcore RenderBay), in the image's console when the
+							     reply carries the task's own statuses -->
+							<ImageGenerationRun
+								items={imageGenerationResultSlots.map((file) =>
+									file?.type === 'image' && file.url
+										? { state: 'ready', file }
+										: file
+											? { state: 'failed', file, error: imageGenerationErrorText(file) }
+											: { state: 'rendering' }
+								)}
+								statuses={messageImageGenerationStatuses}
+								live={!message?.done}
+								messageId={message?.id ?? ''}
+								prompt={imagePrompt}
+								startedAt={message?.timestamp ?? null}
+								label={tr('图片生成结果', 'Image generation results')}
 							>
-									{#each imageGenerationResultSlots as file, index}
-										{@const naturalImage =
-											imageGenerationResultSlotCount === 1 &&
-											file?.type === 'image' &&
-											Boolean(file.url)}
-										<!-- A single picture keeps its own proportions (no crop, no letterbox);
-										     several pictures share fixed 4:5 cells so the grid stays even. -->
-										<div
-											class="min-w-0 overflow-hidden rounded-lg border border-gray-200 bg-white shadow-sm dark:border-gray-700 dark:bg-gray-900 {naturalImage
-												? 'w-fit max-w-full'
-												: ''}"
-											data-halo-image-natural={naturalImage ? 'true' : undefined}
-										>
-											<div
-												class="halo-image-card relative {naturalImage
-													? ''
-													: imageGenerationResultSlotCount === 1 && file && !(file.type === 'image' && file.url)
-														? 'min-h-36'
-														: 'aspect-[4/5]'} bg-gray-100 dark:bg-gray-950"
-											>
-												{#if file?.type === 'image' && file.url}
-													<Image
-														src={file.url}
-														alt={`${tr('第 {{index}} 张', 'Image {{index}}', {
-															index: imageGenerationSlotNumber(file, index)
-														})}`}
-														className="{naturalImage
-															? 'block max-w-full'
-															: 'h-full w-full'} outline-hidden focus:outline-hidden"
-														imageClassName={naturalImage
-															? 'block h-auto max-h-[32rem] w-auto max-w-full !my-0'
-															: 'h-full w-full object-contain'}
-														previewActions={generatedImagePreviewActions(file)}
-													/>
-													{#if canHandOffImage(file.url)}
-														<ImageHandoffActions url={file.url} name={file.name ?? ''} prompt={imagePrompt} />
-													{/if}
-												{:else if file}
-													<div
-														class="flex h-full min-h-36 w-full flex-col justify-between gap-3 bg-red-50 p-3 text-red-800 dark:bg-red-950/30 dark:text-red-200"
+								<svelte:fragment slot="cell" let:item let:index>
+									<Image
+										src={item.file.url}
+										alt={`${tr('第 {{index}} 张', 'Image {{index}}', {
+											index: imageGenerationSlotNumber(item.file, index)
+										})}`}
+										className="outline-hidden focus:outline-hidden"
+										imageClassName="!my-0"
+										previewActions={generatedImagePreviewActions(item.file)}
+									/>
+								</svelte:fragment>
+								<svelte:fragment slot="actions" let:item>
+									{#if canHandOffImage(item.file?.url)}
+										<ImageHandoffActions bare url={item.file.url} name={item.file.name ?? ''} prompt={imagePrompt} />
+									{/if}
+								</svelte:fragment>
+								<svelte:fragment slot="footer">
+									{#if imageGenerationFailedFile && message?.done && !readOnly}
+										<div class="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs" data-image-retry-row>
+											{#if imageGenerationFailureHint}
+												<span class="text-gray-600 dark:text-gray-300">{imageGenerationFailureHint}</span>
+											{/if}
+											<div class="flex flex-wrap items-center gap-1.5">
+												<button
+													type="button"
+													class="rounded-lg border border-gray-200 px-2.5 py-1 font-medium text-gray-700 transition hover:bg-gray-50 dark:border-gray-700 dark:text-gray-200 dark:hover:bg-gray-850"
+													data-image-retry
+													on:click={() => regenerateResponse(message)}
+												>
+													{tr('重试', 'Retry')}
+												</button>
+												{#if imageRetryWithoutReferences}
+													<button
+														type="button"
+														class="rounded-lg border border-gray-200 px-2.5 py-1 font-medium text-gray-700 transition hover:bg-gray-50 dark:border-gray-700 dark:text-gray-200 dark:hover:bg-gray-850"
+														data-image-retry-without-references
+														on:click={() => regenerateResponse(message, { withoutImageReferences: true })}
 													>
-													<div class="flex items-center gap-2 text-sm font-medium">
-														<CircleAlert className="size-4 shrink-0" strokeWidth="1.9" />
-														<span>{tr('生成失败', 'Failed')}</span>
-													</div>
-													<div class="min-h-0 overflow-y-auto text-xs leading-5 break-words">
-														{imageGenerationErrorText(file)}
-													</div>
-													<div class="text-2xs text-red-600/80 dark:text-red-300/80">
-														{tr('第 {{index}} 张', 'Image {{index}}', {
-															index: imageGenerationSlotNumber(file, index)
-															})}
-														</div>
-													</div>
-												{:else}
-													<div
-														class="image-generation-placeholder relative h-full w-full overflow-hidden bg-gray-50 dark:bg-gray-900"
-													>
-														<div class="absolute inset-0 image-generation-sweep" />
-														<div
-															class="absolute inset-0 flex flex-col items-center justify-center gap-3 px-3 text-center"
-														>
-															<div
-																class="flex size-10 items-center justify-center rounded-lg border border-gray-200 bg-white text-gray-500 shadow-sm dark:border-gray-700 dark:bg-gray-850 dark:text-gray-300"
-															>
-																<Sparkles className="size-5" strokeWidth="1.8" />
-															</div>
-															<div class="space-y-1">
-																<div class="text-sm font-medium text-gray-700 dark:text-gray-200">
-																	{tr('图片正在生成', 'Generating image')}
-																</div>
-																<div class="text-xs text-gray-500 dark:text-gray-400">
-																	{tr('第 {{index}} 张', 'Image {{index}}', {
-																		index: index + 1
-																	})}
-																</div>
-															</div>
-														</div>
-													</div>
+														{tr('不带参考图重试', 'Retry without the reference image')}
+													</button>
 												{/if}
 											</div>
 										</div>
-								{/each}
-							</div>
-							{#if imageGenerationFailedFile && message?.done && !readOnly}
-								<div
-									class="-mt-1 mb-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs"
-									data-image-retry-row
-								>
-									{#if imageGenerationFailureHint}
-										<span class="text-gray-600 dark:text-gray-300">{imageGenerationFailureHint}</span>
 									{/if}
-									<div class="flex flex-wrap items-center gap-1.5">
-										<button
-											type="button"
-											class="rounded-lg border border-gray-200 px-2.5 py-1 font-medium text-gray-700 transition hover:bg-gray-50 dark:border-gray-700 dark:text-gray-200 dark:hover:bg-gray-850"
-											data-image-retry
-											on:click={() => regenerateResponse(message)}
-										>
-											{tr('重试', 'Retry')}
-										</button>
-										{#if imageRetryWithoutReferences}
-											<button
-												type="button"
-												class="rounded-lg border border-gray-200 px-2.5 py-1 font-medium text-gray-700 transition hover:bg-gray-50 dark:border-gray-700 dark:text-gray-200 dark:hover:bg-gray-850"
-												data-image-retry-without-references
-												on:click={() => regenerateResponse(message, { withoutImageReferences: true })}
-											>
-												{tr('不带参考图重试', 'Retry without the reference image')}
-											</button>
-										{/if}
-									</div>
-								</div>
-							{/if}
+								</svelte:fragment>
+							</ImageGenerationRun>
 						{/if}
 
 						{#if otherVisibleMessageFiles.filter((f) => f.type === 'image').length > 0}
@@ -2136,37 +2052,15 @@
 										{/if}
 
 										{#if showImageGenerationPlaceholder}
-											<div
-												class="my-2 grid w-full select-none gap-2"
-												style={imageGenerationGridStyle(pendingImageGenerationSlotCount)}
-												aria-live="polite"
-											>
-												{#each pendingImageGenerationSlots as slotIndex}
-													<div
-														class="image-generation-placeholder relative aspect-[4/5] overflow-hidden rounded-lg border border-gray-200/80 bg-gray-50 dark:border-gray-700/70 dark:bg-gray-900"
-													>
-														<div class="absolute inset-0 image-generation-sweep" />
-														<div
-															class="absolute inset-0 flex flex-col items-center justify-center gap-3 px-3 text-center"
-														>
-															<div
-																class="flex size-10 items-center justify-center rounded-lg border border-gray-200 bg-white text-gray-500 shadow-sm dark:border-gray-700 dark:bg-gray-850 dark:text-gray-300"
-															>
-																<Sparkles className="size-5" strokeWidth="1.8" />
-															</div>
-															<div class="space-y-1">
-																<div class="text-sm font-medium text-gray-700 dark:text-gray-200">
-																	{tr('图片正在生成', 'Generating image')}
-																</div>
-																<div class="text-xs text-gray-500 dark:text-gray-400">
-																	{tr('第 {{index}} 张', 'Image {{index}}', {
-																		index: slotIndex + 1
-																	})}
-																</div>
-															</div>
-														</div>
-													</div>
-												{/each}
+											<div class="select-none" aria-live="polite">
+												<ImageGenerationRun
+													items={pendingImageGenerationSlots.map(() => ({ state: 'rendering' }))}
+													statuses={messageImageGenerationStatuses}
+													live
+													messageId={message?.id ?? ''}
+													prompt={imagePrompt}
+													startedAt={message?.timestamp ?? null}
+												/>
 											</div>
 										{:else if showInitialThinkingIndicator}
 											<!-- Keep the waiting indicator visible even before backend status steps arrive -->
@@ -3333,42 +3227,6 @@
 
 	.buttons button:hover::after {
 		opacity: 0.04;
-	}
-
-	.image-generation-placeholder::before {
-		content: '';
-		position: absolute;
-		inset: 0;
-		background-image: linear-gradient(rgba(148, 163, 184, 0.12) 1px, transparent 1px),
-			linear-gradient(90deg, rgba(148, 163, 184, 0.12) 1px, transparent 1px);
-		background-size: 24px 24px;
-		mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.75), rgba(0, 0, 0, 0.08));
-	}
-
-	.image-generation-sweep {
-		background: linear-gradient(
-			110deg,
-			transparent 0%,
-			rgba(255, 255, 255, 0.72) 45%,
-			transparent 70%
-		);
-		animation: image-generation-sweep 1.9s ease-in-out infinite;
-		transform: translateX(-120%);
-	}
-
-	:global(.dark) .image-generation-sweep {
-		background: linear-gradient(
-			110deg,
-			transparent 0%,
-			rgba(148, 163, 184, 0.16) 45%,
-			transparent 70%
-		);
-	}
-
-	@keyframes image-generation-sweep {
-		to {
-			transform: translateX(120%);
-		}
 	}
 
 	.toolbar-appear {

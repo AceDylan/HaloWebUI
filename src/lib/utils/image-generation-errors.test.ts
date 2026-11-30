@@ -63,3 +63,16 @@ describe('imageRequestHadReferences', () => {
 		expect(imageRequestHadReferences({ u: { parentId: 'u' } }, 'u')).toBe(false);
 	});
 });
+
+describe('imageGenerationErrorHint', () => {
+	const zh = (text: string) => text;
+	it('says what to try, the same in the studio and in a chat', async () => {
+		const { imageGenerationErrorHint, classifyImageGenerationError } = await import('./image-generation-errors');
+		expect(imageGenerationErrorHint(classifyImageGenerationError('429 Too Many Requests'), false, zh)).toBe(
+			'请求太频繁，等一会儿再试。'
+		);
+		expect(imageGenerationErrorHint('relay_hidden', true, zh)).toContain('不带参考图重试');
+		expect(imageGenerationErrorHint(null, false, zh)).toBe('');
+		expect(imageGenerationErrorHint(null, true, (_zh, en) => en)).toBe('You can also retry without the reference image.');
+	});
+});

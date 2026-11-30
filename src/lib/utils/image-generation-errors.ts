@@ -78,3 +78,38 @@ export const imageRequestHadReferences = (
 	}
 	return false;
 };
+
+/**
+ * What to tell a person next to a failed picture: what the error likely means and what to try.
+ * The image studio and an image reply in a chat say the same; `tr(zh, en)` translates.
+ */
+export const imageGenerationErrorHint = (
+	kind: ImageGenerationErrorKind | null,
+	hadReferences: boolean,
+	tr: (zh: string, en: string) => string
+): string => {
+	switch (kind) {
+		case 'moderation':
+			return tr('内容审核没通过，换个说法再试。', 'Blocked by content moderation; try rewording.');
+		case 'quota':
+			return tr('生图通道额度不足，稍后再试。', 'The image channel is out of quota; try later.');
+		case 'rate_limit':
+			return tr('请求太频繁，等一会儿再试。', 'Too many requests; wait a moment.');
+		case 'timeout':
+			return tr('等太久超时了，再试一次通常就好。', 'It timed out; another try usually works.');
+		case 'reference':
+			return tr(
+				'参考图没被接受（格式或尺寸），可以不带参考图重试，或换一张。',
+				'The reference image was not accepted; retry without it or use another.'
+			);
+		case 'relay_hidden':
+			return hadReferences
+				? tr(
+						'中转站没给出具体原因。带参考图改图时最常见，可以先不带参考图重试。',
+						'The relay hid the cause. This is most common when editing; try without the reference image.'
+					)
+				: tr('中转站没给出具体原因，可以再试一次。', 'The relay hid the cause; try again.');
+		default:
+			return hadReferences ? tr('也可以不带参考图重试。', 'You can also retry without the reference image.') : '';
+	}
+};

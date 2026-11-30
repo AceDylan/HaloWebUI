@@ -1,13 +1,16 @@
 <script lang="ts">
-	// "改这张" and "工作台" on an image in a reply. The parent is a `.halo-image-card`
-	// (the buttons show on its hover / focus, always on touch screens).
+	// "改这张", "工作台" and "下载" on an image in a reply. The parent is a `.halo-image-card`
+	// (the buttons show on its hover / focus, always on touch screens), or — `bare` — a starcore
+	// render slot, whose action bar places and shows them (the same as the image studio's).
 	import { getContext } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import { goto } from '$app/navigation';
 	import { translateWithDefault } from '$lib/i18n';
 	import PencilSquare from '$lib/components/icons/PencilSquare.svelte';
 	import Photo from '$lib/components/icons/Photo.svelte';
+	import ArrowDownTray from '$lib/components/icons/ArrowDownTray.svelte';
 	import { requestChatImageEdit, studioUrlForImage } from '$lib/utils/image-handoff';
+	import { downloadImageFile } from '$lib/utils/image-download';
 
 	const i18n = getContext('i18n');
 
@@ -15,6 +18,8 @@
 	export let name = '';
 	// The message the reply answers: the studio fills it in as the prompt.
 	export let prompt = '';
+	/** Inside a render slot's action bar: no placement or hover rules of its own. */
+	export let bare = false;
 
 	const tr = (key: string, defaultValue: string) => translateWithDefault($i18n, key, defaultValue);
 
@@ -24,9 +29,11 @@
 		}
 	};
 	const openInStudio = () => void goto(studioUrlForImage(url, prompt));
+	const download = () =>
+		void downloadImageFile(url, name).catch(() => toast.error(tr('下载失败', 'Download failed')));
 </script>
 
-<div class="halo-image-actions absolute right-2 bottom-2 flex gap-1.5" data-image-actions>
+<div class="{bare ? 'flex flex-wrap justify-end' : 'halo-image-actions absolute right-2 bottom-2 flex'} gap-1.5" data-image-actions>
 	<button
 		type="button"
 		class="flex items-center gap-1 rounded-full border border-white/15 bg-black/60 px-2.5 py-1 text-xs font-medium text-white shadow-sm backdrop-blur-md transition hover:border-white/30 hover:bg-black/80 active:scale-95"
@@ -46,6 +53,16 @@
 	>
 		<Photo className="size-3.5" strokeWidth="2" />
 		{tr('工作台', 'Studio')}
+	</button>
+	<button
+		type="button"
+		class="flex items-center rounded-full border border-white/15 bg-black/60 p-1.5 text-white shadow-sm backdrop-blur-md transition hover:border-white/30 hover:bg-black/80 active:scale-95"
+		data-image-action="download"
+		title={tr('下载', 'Download')}
+		aria-label={tr('下载', 'Download')}
+		on:click|stopPropagation={download}
+	>
+		<ArrowDownTray className="size-3.5" strokeWidth="2" />
 	</button>
 </div>
 

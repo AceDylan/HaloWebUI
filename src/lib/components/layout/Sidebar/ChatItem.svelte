@@ -285,7 +285,7 @@
 		</div>
 	{:else}
 		<a
-			class="{itemShellClass} {itemStateClass} whitespace-nowrap text-ellipsis {snippetLayoutClass}"
+			class="chat-item-link {itemShellClass} {itemStateClass} whitespace-nowrap text-ellipsis {snippetLayoutClass}"
 			href={chatHref(id, kind)}
 			on:click={() => {
 				dispatch('select');
@@ -576,5 +576,7 @@
 	@media (hover: none) and (pointer: coarse) {
 		.chat-actions { visibility: visible; }
 		.chat-actions button { min-width: 32px; min-height: 32px; }
+		/* the ••• button stays on screen here: keep the title and its marks (协作, 自动 · 精答) clear of it */
+		.chat-item-link { padding-inline-end: 2.5rem; }
 	}
 </style>

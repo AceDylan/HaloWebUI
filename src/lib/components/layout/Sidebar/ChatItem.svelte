@@ -576,7 +576,10 @@
 	@media (hover: none) and (pointer: coarse) {
 		.chat-actions { visibility: visible; }
 		.chat-actions button { min-width: 32px; min-height: 32px; }
-		/* the ••• button stays on screen here: keep the title and its marks (协作, 自动 · 精答) clear of it */
-		.chat-item-link { padding-inline-end: 2.5rem; }
+		/* the ••• button stays on screen here: keep the title and its marks (协作, 自动 · 精答) clear of
+		   the whole action box, not only the button. From the link's right edge the box takes
+		   mr-1.5 (6px) + pr-0.5 (2px) + the button's laid-out width (32px less its negative margins:
+		   24px, or 16px with $mobile's -m-2) + the pl-5 fade (20px, mostly opaque) = 52px / 44px. */
+		.chat-item-link { padding-inline-end: 3.5rem; }
 	}
 </style>

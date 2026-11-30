@@ -42,6 +42,9 @@ AUTO_ARCHIVE_META_KEY = "auto_archive"
 # team's chat does; the run's own chat is listed on the 精答 / 讨论台 pages only.
 DISPATCHED_FROM_META_KEY = "dispatched_from"
 DEFAULT_CHAT_TITLE = "New Chat"
+# chat ids per ``IN (...)`` when a list is limited to given chats: SQLite before 3.32 takes at most
+# 999 bound variables a statement
+CHAT_ID_CHUNK = 500
 
 
 def _not_dispatched(query):
@@ -1250,19 +1253,31 @@ class ChatTable:
         include_folders: bool = False,
         skip: Optional[int] = None,
         limit: Optional[int] = None,
+        chat_ids: Optional[list[str]] = None,
+        include_pinned: bool = False,
     ) -> list[ChatTitleIdResponse]:
+        """The sidebar's history, newest first. ``chat_ids`` keeps only those chats (the type
+        filter, utils/chat_kinds.chat_ids_of_kind; an empty list lists nothing): they are read
+        CHAT_ID_CHUNK at a time, since SQLite caps the variables of one statement, and ordered and
+        sliced here. ``include_pinned`` also lists pinned chats (the plain list leaves them to its
+        own section)."""
+        ids = None if chat_ids is None else [i for i in dict.fromkeys(chat_ids) if i]
+        if ids is not None and not ids:
+            return []
+
         with get_db() as db:
-            query = _not_dispatched(db.query(Chat).filter_by(user_id=user_id))
 
-            if not include_folders:
-                query = query.filter_by(folder_id=None)
+            def base():
+                query = _not_dispatched(db.query(Chat).filter_by(user_id=user_id))
+                if not include_folders:
+                    query = query.filter_by(folder_id=None)
+                if not include_pinned:
+                    query = query.filter(or_(Chat.pinned == False, Chat.pinned == None))
+                if not include_archived:
+                    query = query.filter_by(archived=False)
+                return query
 
-            query = query.filter(or_(Chat.pinned == False, Chat.pinned == None))
-
-            if not include_archived:
-                query = query.filter_by(archived=False)
-
-            query = query.order_by(Chat.updated_at.desc()).with_entities(
+            columns = (
                 Chat.id,
                 Chat.title,
                 Chat.updated_at,
@@ -1271,12 +1286,24 @@ class ChatTable:
                 Chat.assistant_id,
             )
 
-            if skip:
-                query = query.offset(skip)
-            if limit:
-                query = query.limit(limit)
+            if ids is not None:
+                all_chats = []
+                for start in range(0, len(ids), CHAT_ID_CHUNK):
+                    chunk = ids[start : start + CHAT_ID_CHUNK]
+                    all_chats += base().filter(Chat.id.in_(chunk)).with_entities(*columns).all()
+                # newest first, ties by id: the same order on every page
+                all_chats.sort(key=lambda chat: (chat[2] or 0, chat[0]), reverse=True)
+                start = skip or 0
+                all_chats = all_chats[start : start + limit] if limit else all_chats[start:]
+            else:
+                query = base().order_by(Chat.updated_at.desc()).with_entities(*columns)
 
-            all_chats = query.all()
+                if skip:
+                    query = query.offset(skip)
+                if limit:
+                    query = query.limit(limit)
+
+                all_chats = query.all()
 
             # result has to be destrctured from sqlalchemy `row` and mapped to a dict since the `ChatModel`is not the returned dataclass.
             return [

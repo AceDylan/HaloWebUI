@@ -337,28 +337,39 @@ async def get_session_user_chat_list(
     user=Depends(get_verified_user),
     page: Optional[int] = None,
     include_folders: bool = False,
+    kind: Optional[Literal["answer", "discuss", "team", "image", "video"]] = None,
 ):
     """The sidebar list. ``include_folders`` also returns the chats that sit
     in a folder (each row carries ``folder_id``) for the "all chats" view;
-    the default keeps the classic ungrouped-only list."""
+    the default keeps the classic ungrouped-only list.
+
+    ``kind`` is the history's type filter (精答 / 讨论 / 协作 / 生图 / 视频,
+    utils/chat_kinds.KIND_GROUPS): only chats whose mark is of that kind, from
+    every folder and the pinned ones too, still without archived chats and the
+    runs' own chats; same order and pages."""
+    from open_webui.utils.chat_kinds import chat_ids_of_kind
     from open_webui.utils.mode_dispatch import backfill
 
     # 精答 / 讨论 runs sent from a chat before those were marked leave the list (once per user)
     backfill(user.id)
+    filtered = kind is not None
+    options = {
+        "include_folders": include_folders or filtered,
+        "include_pinned": filtered,
+        "chat_ids": chat_ids_of_kind(user.id, kind) if filtered else None,
+    }
     if page is not None:
         limit = 60
         skip = (page - 1) * limit
 
         return with_kinds(
             user.id,
-            Chats.get_chat_title_id_list_by_user_id(
-                user.id, include_folders=include_folders, skip=skip, limit=limit
-            ),
+            Chats.get_chat_title_id_list_by_user_id(user.id, skip=skip, limit=limit, **options),
         )
     else:
         return with_kinds(
             user.id,
-            Chats.get_chat_title_id_list_by_user_id(user.id, include_folders=include_folders),
+            Chats.get_chat_title_id_list_by_user_id(user.id, **options),
         )
 
 

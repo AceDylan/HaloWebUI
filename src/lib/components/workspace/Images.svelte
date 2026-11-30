@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { afterUpdate, getContext, onDestroy, onMount, tick } from 'svelte';
+	import '$lib/components/starcore/starcore.css';
 	import { toast } from 'svelte-sonner';
 
 	import {
@@ -279,8 +280,8 @@
 	$: if (studioDataLoaded) {
 		imageStudioTemplates.set(savedTemplates);
 	}
-	const activeTagChipClass =
-		'border-gray-900 bg-gray-900 text-white dark:border-gray-100 dark:bg-gray-100 dark:text-gray-900';
+	// selected: the studio's hue lit (starcore.css .sc-lit), the same language as every mode page
+	const activeTagChipClass = 'sc-lit';
 	const idleTagChipClass =
 		'border-gray-200 bg-white text-gray-600 hover:bg-gray-100 dark:border-gray-700 dark:bg-gray-900/60 dark:text-gray-300 dark:hover:bg-gray-800';
 
@@ -2190,8 +2191,11 @@
 	{/if}
 	<!-- 标签页导航 + 模型选择同一行，首屏直接把提示词与预览区拉高 -->
 	<div class="mb-4 flex flex-wrap items-center justify-between gap-3">
-		<div class="halo-seg flex w-fit max-w-full items-center overflow-x-auto scrollbar-hidden">
+		<div class="halo-seg tm-fade-x flex w-fit max-w-full items-center overflow-x-auto scrollbar-hidden" role="tablist" aria-label="生图工作台分区">
 			<button
+				type="button"
+				role="tab"
+				aria-selected={activeTab === 'workbench'}
 				class="tab-button {activeTab === 'workbench' ? 'active' : ''}"
 				on:click={() => (activeTab = 'workbench')}
 			>
@@ -2199,6 +2203,9 @@
 				<span>{$i18n.t('Workbench')}</span>
 			</button>
 			<button
+				type="button"
+				role="tab"
+				aria-selected={activeTab === 'prompts'}
 				class="tab-button {activeTab === 'prompts' ? 'active' : ''}"
 				on:click={() => (activeTab = 'prompts')}
 			>
@@ -2206,6 +2213,9 @@
 				<span>{$i18n.t('Prompt Management')}</span>
 			</button>
 			<button
+				type="button"
+				role="tab"
+				aria-selected={activeTab === 'gallery'}
 				class="tab-button {activeTab === 'gallery' ? 'active' : ''}"
 				on:click={() => (activeTab = 'gallery')}
 			>
@@ -2213,6 +2223,9 @@
 				<span>{$i18n.t('Gallery')}</span>
 			</button>
 			<button
+				type="button"
+				role="tab"
+				aria-selected={activeTab === 'history'}
 				class="tab-button {activeTab === 'history' ? 'active' : ''}"
 				on:click={() => (activeTab = 'history')}
 			>
@@ -2347,7 +2360,7 @@
 
 					{#if quickTemplates.length > 0}
 						<div
-							class="-mx-1 flex gap-1.5 overflow-x-auto px-1 pb-0.5 scrollbar-hidden"
+							class="tm-fade-x -mx-1 flex gap-1.5 overflow-x-auto px-1 pb-0.5 scrollbar-hidden"
 							data-image-studio-quick-templates
 						>
 							{#each quickTemplates as template (template.id)}

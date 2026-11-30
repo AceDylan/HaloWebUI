@@ -74,13 +74,14 @@
 	<div class="relative flex flex-col w-full h-screen max-h-[100dvh] max-w-full">
 		<nav
 			data-halo-layer="0"
-			class="px-2.5 pt-1 pb-1.5 drag-region {modePage ? 'halo-mode-nav' : 'md:backdrop-blur-xl'}"
+			class="drag-region {modePage ? 'halo-mode-nav px-3 py-2' : 'px-2.5 pt-1 pb-1.5 md:backdrop-blur-xl'}"
 		>
-			<div class="flex items-center gap-1 {modePage ? 'pt-1' : ''}">
+			<!-- 生图 / 视频: the same bar as 精答 / 讨论台 / 协作台 (menu, then the dock on one row) -->
+			<div class="flex flex-nowrap items-center {modePage ? 'gap-2' : 'gap-1'}">
 				<div class="{$mobile ? '' : 'hidden'} self-center flex flex-none items-center">
 					<button
 						id="sidebar-toggle-button"
-						class="cursor-pointer halo-icon-btn !p-1.5"
+						class="cursor-pointer {modePage ? 'rounded-xl p-1.5 hover:bg-gray-100 dark:hover:bg-gray-850' : 'halo-icon-btn !p-1.5'}"
 						on:click={() => {
 							showSidebar.set(!$showSidebar);
 						}}

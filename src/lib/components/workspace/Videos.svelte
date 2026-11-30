@@ -22,6 +22,7 @@
 	 * to read the result first.
 	 */
 	import { afterUpdate, onDestroy, onMount, tick } from 'svelte';
+	import '$lib/components/starcore/starcore.css';
 	import { toast } from 'svelte-sonner';
 	import { afterNavigate, replaceState } from '$app/navigation';
 

@@ -13,6 +13,7 @@ import {
 	isRunnerExecutor,
 	latestActivity,
 	layoutTasks,
+	listTitle,
 	memberStatus,
 	mergeEvents,
 	openParents,
@@ -355,5 +356,23 @@ describe('workflowLabel', () => {
 		expect(workflowLabel('work', null, 'fast')).toBe('工作流 · 快速精简');
 		expect(workflowLabel('work', 'auto', 'fast')).toBe('工作流 · 快速精简 · 自动晋升');
 		expect(workflowBadgeClass('work')).toContain('amber');
+	});
+});
+
+describe('listTitle', () => {
+	it('carries a default (cut) title on with the goal, after its label if any', () => {
+		const goal = 'xfold6内屏的时候halowebui的侧边栏太长导致需要上下滑动  能否为我的侧边栏重新排版设计并优化';
+		expect(listTitle('工作：xfold6内屏的时候halowebui的…', goal)).toBe(
+			'工作：xfold6内屏的时候halowebui的侧边栏太长导致需要上下滑动 能否为我的侧边栏重新排版设计并优化'
+		);
+		expect(listTitle('xfold6内屏的时候halowebui的…', goal)).toBe(
+			'xfold6内屏的时候halowebui的侧边栏太长导致需要上下滑动 能否为我的侧边栏重新排版设计并优化'
+		);
+	});
+	it('keeps a title of its own, and one the goal does not continue', () => {
+		expect(listTitle('书签Hub侧栏优化', '把书签 Hub 的侧栏改一改')).toBe('书签Hub侧栏优化');
+		expect(listTitle('别的标题…', '完全不同的目标文字很长很长很长')).toBe('别的标题…');
+		expect(listTitle('标题…', null)).toBe('标题…');
+		expect(listTitle(null, 'goal')).toBe('');
 	});
 });

@@ -35,7 +35,7 @@
 	import LoadMore from '$lib/components/common/LoadMore.svelte';
 	import { appendPage, cursorAfter, mergeHead } from '$lib/utils/paged';
 	import { now, timeAgo } from './clock';
-	import { avatarKind, etaSentence, formatEta, PHASE_LABEL, runnerLabel } from './model';
+	import { avatarKind, etaSentence, formatEta, listTitle, PHASE_LABEL, runnerLabel } from './model';
 
 	// Stages a list row describes in words (what happens now, how long is left) instead of its facts.
 	const LIST_STAGES = new Set([
@@ -643,7 +643,7 @@
 								>
 								{#if active}
 									<span
-										class="tm-wf-dot tm-pulse-dot ml-auto size-1.5 shrink-0 rounded-full"
+										class="tm-wf-dot ml-auto size-1.5 shrink-0 rounded-full"
 										aria-hidden="true"
 									/>
 								{/if}
@@ -1225,6 +1225,7 @@
 							{@const running = bucket === 'active' ? (p?.running ?? 0) : 0}
 							{@const attention = bucket === 'active' ? (p?.attention ?? 0) : 0}
 							{@const live = bucket === 'active' && s !== 'paused'}
+							{@const fullTitle = listTitle(team.title, team.goal)}
 							<li
 								class="row group tm-card tm-hover tm-rise relative flex items-center gap-3 px-4 py-3 max-sm:flex-wrap max-sm:gap-y-2 {live
 									? 'sc-row-live'
@@ -1258,7 +1259,8 @@
 									<div class="flex min-w-0 items-center gap-2">
 										<span
 											class="min-w-0 truncate text-sm font-medium text-gray-900 dark:text-gray-100"
-											>{team.title}</span
+											title={fullTitle !== team.title ? fullTitle : undefined}
+											data-team-title>{fullTitle}</span
 										>
 									</div>
 									{#if team.stage && LIST_STAGES.has(team.stage.key)}

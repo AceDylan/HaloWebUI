@@ -121,7 +121,9 @@
 			display: none;
 		}
 	}
-	@media (prefers-reduced-motion: reduce) {
+	/* touch, a narrow window or reduced motion: the chain stands still (the Fold6 inner screen is a
+	   touch screen with a desktop layout) */
+	@media (prefers-reduced-motion: reduce), (max-width: 767px), (hover: none) and (pointer: coarse) {
 		:global(html.halo-scifi) .halo-flow__step::before {
 			animation: none;
 		}

@@ -895,7 +895,7 @@
 								</a>
 								<span
 									class="relative shrink-0 rounded-full px-2 py-0.5 text-[11px] {live || drawing
-										? 'bg-blue-500/10 text-blue-600 dark:text-blue-300'
+										? 'sc-lit-badge'
 										: d.status === 'error'
 											? 'bg-red-500/10 text-red-600 dark:text-red-300'
 											: 'bg-gray-500/10 text-gray-500 dark:text-gray-400'}"

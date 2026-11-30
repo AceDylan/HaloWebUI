@@ -147,7 +147,12 @@ html.halo-scifi .halo-mode-hero::after {
 	z-index: 20;
 	backdrop-filter: blur(14px) saturate(1.3);
 	-webkit-backdrop-filter: blur(14px) saturate(1.3);
-	background: linear-gradient(to bottom, hsl(var(--tm-page, 0 0% 100%) / 0.88), hsl(var(--tm-page, 0 0% 100%) / 0.65));
+	/* the page's own surface (light or dark), glassy: also outside [data-teams-ui] (生图 / 视频) */
+	background: linear-gradient(
+		to bottom,
+		color-mix(in srgb, var(--surface-base, #fff) 88%, transparent),
+		color-mix(in srgb, var(--surface-base, #fff) 65%, transparent)
+	);
 }
 html.halo-scifi .halo-mode-nav {
 	background: linear-gradient(to bottom, rgb(248 250 254 / 0.86), rgb(248 250 254 / 0.56));

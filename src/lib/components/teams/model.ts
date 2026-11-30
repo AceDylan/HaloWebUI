@@ -790,6 +790,23 @@ export const formatStamp = (ts: number | null | undefined) => {
 			});
 };
 
+/**
+ * The title a list row shows. A default title is the goal's first 28 characters and "…"
+ * (agent_teams.default_title), sometimes after a short label (工作：): the row has room for more,
+ * so it carries on with the goal and lets the row's width cut it. Any other title is kept.
+ */
+export const listTitle = (title: string | null | undefined, goal: string | null | undefined): string => {
+	const t = title ?? '';
+	if (!t.endsWith('…') || !goal) return t;
+	const flat = goal.split(/\s+/).join(' ').trim();
+	const stem = t.slice(0, -1);
+	for (let i = 0; i <= Math.min(8, stem.length - 1); i++) {
+		const tail = stem.slice(i);
+		if (flat.length > tail.length && flat.startsWith(tail)) return (stem.slice(0, i) + flat).slice(0, 200);
+	}
+	return t;
+};
+
 /** A runner's display name ("Hermes" for the native agent, the command name otherwise). */
 export const runnerLabel = (name: string | null | undefined) =>
 	name === 'hermes' ? 'Hermes' : name === 'officlaude' ? '官方 Claude' : (name ?? '');

@@ -62,18 +62,21 @@ export const paletteItems = ({
 	recent,
 	hits,
 	remoteSessions = null,
-	models
+	models,
+	bookmarks = true
 }: {
 	query: string;
 	destinations: Destination[];
 	admin: boolean;
-	/** the sidebar's list, newest first: shown before anything is typed */
+	/** the recent chats (all kinds), newest first: shown before anything is typed */
 	recent: PaletteChat[];
 	/** the server's search hits for the query (null while they load) */
 	hits: PaletteChat[] | null;
 	/** unimported Telegram / QQ / CLI sessions matching the query */
 	remoteSessions?: PaletteRemoteSession[] | null;
 	models: PaletteModel[];
+	/** whether anything is kept under 收藏 (it is listed only then, as in the avatar menu) */
+	bookmarks?: boolean;
 }): PaletteItem[] => {
 	const q = fold(query);
 	const places: (PaletteItem & { keywords?: string })[] = [
@@ -94,7 +97,17 @@ export const paletteItems = ({
 			open: 'inbox',
 			keywords: 'inbox tasks running renwu shoujianxiang 任务 收件箱 运行中 待办'
 		},
-		{ id: 'go:bookmarks', section: '跳转', label: '收藏', open: 'bookmarks', keywords: 'bookmarks' },
+		...(bookmarks
+			? [
+					{
+						id: 'go:bookmarks',
+						section: '跳转' as const,
+						label: '收藏',
+						open: 'bookmarks' as const,
+						keywords: 'bookmarks'
+					}
+				]
+			: []),
 		{ id: 'go:archived', section: '跳转', label: '已归档的对话', open: 'archived', keywords: 'archived' },
 		{ id: 'go:settings', section: '跳转', label: '设置', href: '/settings/interface', keywords: 'settings' },
 		...(admin

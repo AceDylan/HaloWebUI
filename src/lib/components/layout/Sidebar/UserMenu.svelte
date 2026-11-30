@@ -1,8 +1,3 @@
-<script context="module" lang="ts">
-	// one question at a time, whichever avatar menu (sidebar, page top) asks it
-	let bookmarksQuestion: Promise<void> | null = null;
-</script>
-
 <script lang="ts">
 	import { DropdownMenu } from 'bits-ui';
 	import { createEventDispatcher, getContext } from 'svelte';
@@ -24,7 +19,7 @@
 	import { fade } from 'svelte/transition';
 	import Tooltip from '$lib/components/common/Tooltip.svelte';
 	import { userSignOut } from '$lib/apis/auths';
-	import { getBookmarks } from '$lib/apis/bookmarks';
+	import { askBookmarks } from '$lib/utils/bookmark-presence';
 	import ConfirmDialog from '$lib/components/common/ConfirmDialog.svelte';
 
 	const i18n = getContext('i18n');
@@ -37,25 +32,8 @@
 
 	let showSignOutConfirm = false;
 
-	// 收藏 is listed once there is something in it: asked the first time a menu opens (the list is
-	// small), and again after a reply was dropped from it.
-	const askBookmarks = () => {
-		if (bookmarksQuestion) return bookmarksQuestion;
-		bookmarksQuestion = getBookmarks(localStorage.token)
-			.then((list) => {
-				const next = Array.isArray(list) && list.length > 0 ? 'some' : 'none';
-				// kept or dropped meanwhile: that is newer than this answer
-				bookmarksState.update((state) => (state === 'unknown' ? next : state));
-			})
-			.catch(() => {
-				// stays unknown: asked again when a menu opens
-			})
-			.finally(() => {
-				bookmarksQuestion = null;
-			});
-		return bookmarksQuestion;
-	};
-
+	// 收藏 is listed once there is something in it: asked the first time a menu opens, and again
+	// after a reply was dropped from it.
 	$: if (show && $bookmarksState === 'unknown' && typeof localStorage !== 'undefined') {
 		void askBookmarks();
 	}

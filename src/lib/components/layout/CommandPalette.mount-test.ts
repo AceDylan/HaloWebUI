@@ -17,6 +17,8 @@ const hermesApi = vi.hoisted(() => ({
 	importHermesSession: vi.fn()
 }));
 vi.mock('$lib/apis/hermes', () => hermesApi);
+const bookmarksApi = vi.hoisted(() => ({ getBookmarks: vi.fn(async () => [] as any[]) }));
+vi.mock('$lib/apis/bookmarks', () => bookmarksApi);
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const until = async (check: () => boolean, ms = 10000) => {
@@ -28,12 +30,14 @@ const until = async (check: () => boolean, ms = 10000) => {
 };
 
 let stores: any;
+let chatKind: any;
 let Palette: any;
 let app: any;
 let target: any;
 
 beforeAll(async () => {
 	stores = await import('$lib/stores');
+	chatKind = await import('$lib/utils/chat-kind');
 	Palette = (await import('./CommandPalette.svelte')).default;
 }, 120_000);
 
@@ -46,6 +50,10 @@ beforeEach(async () => {
 	hermesApi.searchHermesSessions.mockReset();
 	hermesApi.searchHermesSessions.mockResolvedValue([]);
 	hermesApi.importHermesSession.mockReset();
+	bookmarksApi.getBookmarks.mockReset();
+	bookmarksApi.getBookmarks.mockResolvedValue([]);
+	stores.bookmarksState.set('some');
+	chatKind.chatListKind.set(null);
 	(globalThis as any).localStorage.token = 'tok';
 	stores.config.set({ features: { enable_agent_teams: true, enable_image_generation: true } });
 	stores.user.set({ id: 'u1', role: 'admin' });
@@ -66,6 +74,7 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
+	chatKind.chatListKind.set(null);
 	stores.showCommandPalette.set(false);
 	app?.$destroy();
 	target?.remove();
@@ -226,5 +235,47 @@ describe('CommandPalette', () => {
 		await type('精答记录');
 		await key('Enter');
 		expect(nav.goto).toHaveBeenCalledWith('/answer');
+	});
+
+	const reopen = async () => {
+		stores.showCommandPalette.set(false);
+		await sleep(10);
+		stores.showCommandPalette.set(true);
+		await until(() => !!target.querySelector('[data-command-palette-input]'));
+	};
+
+	it('lists all the recent chats while the sidebar shows one kind only', async () => {
+		chatKind.chatListKind.set('answer');
+		stores.chats.set([{ id: 'a1', title: '精答过的问题', kind: 'answer_dispatch' }]);
+		chatsApi.getChatList.mockResolvedValue([
+			{ id: 'c1', title: '部署 HaloWebUI', kind: null },
+			{ id: 'a1', title: '精答过的问题', kind: 'answer_dispatch' },
+			{ id: 'v1', title: '做个片头', kind: 'video' }
+		]);
+		await reopen();
+		await until(() => ids().includes('chat:v1'));
+		expect(chatsApi.getChatList).toHaveBeenCalledWith('tok', 1, { kind: null });
+		expect(ids().filter((id) => id.startsWith('chat:'))).toEqual(['chat:c1', 'chat:a1', 'chat:v1']);
+
+		// without a filter the sidebar's own list is the recent one: nothing asked
+		chatKind.chatListKind.set(null);
+		chatsApi.getChatList.mockClear();
+		await reopen();
+		expect(ids()).toContain('chat:a1');
+		expect(ids()).not.toContain('chat:v1');
+		expect(chatsApi.getChatList).not.toHaveBeenCalled();
+	});
+
+	it('lists 收藏 only with something kept, asking when it opens if unknown', async () => {
+		stores.bookmarksState.set('none');
+		await reopen();
+		expect(ids()).not.toContain('go:bookmarks');
+		expect(bookmarksApi.getBookmarks).not.toHaveBeenCalled();
+
+		stores.bookmarksState.set('unknown');
+		bookmarksApi.getBookmarks.mockResolvedValue([{ id: 'b1' }]);
+		await reopen();
+		await until(() => ids().includes('go:bookmarks'));
+		expect(bookmarksApi.getBookmarks).toHaveBeenCalledWith('tok');
 	});
 });

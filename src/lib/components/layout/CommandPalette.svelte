@@ -6,6 +6,7 @@
 	import { getChatList, getChatListBySearchText } from '$lib/apis/chats';
 	import { importHermesSession, searchHermesSessions } from '$lib/apis/hermes';
 	import {
+		bookmarksState,
 		chats,
 		config,
 		currentChatPage,
@@ -19,7 +20,8 @@
 		showTaskInbox,
 		user
 	} from '$lib/stores';
-	import { CHAT_KIND_LABEL } from '$lib/utils/chat-kind';
+	import { CHAT_KIND_LABEL, chatListKind } from '$lib/utils/chat-kind';
+	import { askBookmarks } from '$lib/utils/bookmark-presence';
 	import {
 		paletteItems,
 		REMOTE_SOURCE_LABEL,
@@ -47,8 +49,22 @@
 	let searchTimer: ReturnType<typeof setTimeout> | null = null;
 	let searchSeq = 0;
 	let listEl: HTMLElement | null = null;
+	// the recent chats when the sidebar's list shows one kind only (精答 / 讨论 …): ⌘K lists all
+	let allRecent: PaletteChat[] | null = null;
+	let recentSeq = 0;
 
 	const close = () => showCommandPalette.set(false);
+
+	const loadAllRecent = () => {
+		const seq = ++recentSeq;
+		allRecent = null;
+		if (!$chatListKind) return;
+		getChatList(localStorage.token, 1, { kind: null })
+			.then((list) => {
+				if (seq === recentSeq && Array.isArray(list)) allRecent = list;
+			})
+			.catch(() => {});
+	};
 
 	$: if ($showCommandPalette) void opened();
 	const opened = async () => {
@@ -57,9 +73,18 @@
 		remoteSessions = null;
 		importingSessionId = null;
 		index = 0;
+		loadAllRecent();
+		// 收藏 is listed only with something in it, as in the avatar menu
+		if ($bookmarksState === 'unknown') void askBookmarks();
 		await tick();
 		input?.focus();
 	};
+
+	$: recent = $chatListKind
+		? (allRecent ?? [])
+		: Array.isArray($chats)
+			? ($chats as PaletteChat[])
+			: [];
 
 	const cancelSearch = () => {
 		searchSeq += 1;
@@ -93,10 +118,11 @@
 		query,
 		destinations: paletteDestinations($config, $user),
 		admin: $user?.role === 'admin',
-		recent: Array.isArray($chats) ? ($chats as PaletteChat[]) : [],
+		recent,
 		hits,
 		remoteSessions,
-		models: ($models ?? []) as any[]
+		models: ($models ?? []) as any[],
+		bookmarks: $bookmarksState === 'some'
 	});
 	$: if (index >= items.length) index = Math.max(0, items.length - 1);
 

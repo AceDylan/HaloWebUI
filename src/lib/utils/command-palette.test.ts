@@ -93,4 +93,14 @@ describe('paletteItems', () => {
 		expect(labels).toContain('提示词');
 		expect(labels).toContain('精答记录');
 	});
+
+	it('lists 收藏 only when something is kept', () => {
+		const labels = (bookmarks: boolean) =>
+			paletteItems({ ...base, query: '', bookmarks })
+				.filter((i) => i.section === '跳转')
+				.map((i) => i.label);
+		expect(labels(true)).toContain('收藏');
+		expect(labels(false)).not.toContain('收藏');
+		expect(labels(false)).toContain('已归档的对话');
+	});
 });

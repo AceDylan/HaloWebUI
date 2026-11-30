@@ -272,28 +272,13 @@ html.halo-scifi.dark .halo-wb-opt[aria-checked='true'] {
 		0 0 18px -5px hsl(var(--sc-hue, 189 100% 68%) / 0.55);
 }
 
-/* the emblem: the reactor's outer halo with the mode drawn inside */
+/* the emblem: the reactor's outer halo with the mode drawn inside. It stands in the mode head's
+   own column (starcore.css .sc-hero-emblem decides when it shows: wide screen, sci-fi layer) */
 .halo-emblem {
-	position: absolute;
-	top: -1.6rem;
-	right: -2.25rem;
-	z-index: -1;
-	width: 164px;
+	display: block;
+	width: 150px;
 	pointer-events: none;
 	animation: sf-emblem-in 1.1s 0.1s cubic-bezier(0.16, 1, 0.3, 1) both;
-}
-[data-studio-hero] .halo-emblem {
-	right: 1rem;
-	top: 0;
-	width: 150px;
-}
-:root:not(.halo-scifi) .halo-emblem {
-	display: none;
-}
-@media (max-width: 1179px) {
-	.halo-emblem {
-		display: none;
-	}
 }
 @keyframes sf-emblem-in {
 	from {
@@ -962,9 +947,10 @@ html.halo-scifi .workbench-pane-head {
    works keeps a still spectrum ring instead of the sweep (teams.css does the same without the
    sci-fi layer) */
 @media (max-width: 767px), (hover: none) and (pointer: coarse) {
-	/* a touch tablet wide enough to show the emblem: it stands still */
+	/* a touch tablet wide enough to show the emblem: it stands still, and so does the eyebrow's dot */
 	.halo-emblem,
-	.halo-emblem * {
+	.halo-emblem *,
+	html.halo-scifi .halo-mode-eyebrow::before {
 		animation: none !important;
 	}
 	html.halo-scifi [data-teams-ui] .tm-live::before {

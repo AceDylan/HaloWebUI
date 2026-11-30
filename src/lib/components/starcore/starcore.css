@@ -1111,13 +1111,6 @@
 .sc-hero-emblem {
 	display: none;
 }
-.sc-hero .sc-hero-emblem .halo-emblem {
-	position: relative;
-	inset: auto;
-	z-index: auto;
-	width: 150px;
-	display: block;
-}
 @media (min-width: 1180px) {
 	@container sc-hero (min-width: 46rem) {
 		html.halo-scifi .sc-hero {
@@ -1180,6 +1173,15 @@
 :is(.dark .sc-lit) {
 	color: #fff;
 	background: linear-gradient(to top, hsl(var(--sc-hue, 205 100% 68%) / 0.2), hsl(var(--sc-hue, 205 100% 68%) / 0.03) 85%);
+}
+/* the selected segment / tab with the sci-fi layer off: the raised surface it always had, lit by the
+   hue's line along the bottom (scifi-modes.css lights it fully when the layer is on) */
+[data-teams-ui] .tm-segment > button:is([aria-selected='true'], [aria-checked='true']),
+[data-halo-mode] .halo-seg > .tab-button.active {
+	box-shadow:
+		inset 0 -1.5px 0 hsl(var(--sc-hue, 212 96% 50%)),
+		0 0 0 1px hsl(var(--sc-hue, 212 96% 50%) / 0.22),
+		0 1px 2px hsl(222 30% 10% / 0.08);
 }
 .sc-lit-badge {
 	color: hsl(var(--sc-hue, 212 96% 50%));

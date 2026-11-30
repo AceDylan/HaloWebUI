@@ -9,7 +9,7 @@ const nav = vi.hoisted(() => ({ goto: vi.fn(async () => {}) }));
 vi.mock('$app/navigation', () => nav);
 const chatsApi = vi.hoisted(() => ({
 	getChatListBySearchText: vi.fn(),
-	getChatList: vi.fn(async () => [])
+	getChatList: vi.fn(async () => [] as any[])
 }));
 vi.mock('$lib/apis/chats', () => chatsApi);
 const hermesApi = vi.hoisted(() => ({

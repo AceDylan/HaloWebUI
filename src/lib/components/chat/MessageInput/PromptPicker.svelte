@@ -165,7 +165,8 @@
 		{:else}
 			<Sparkles className="size-3.5 shrink-0" strokeWidth="2" />
 		{/if}
-		<span>{$i18n.t(title)}</span>
+		<!-- Phones keep icon and count on the composer's one tool row; the name stays for screen readers. -->
+		<span class="max-[600px]:sr-only">{$i18n.t(title)}</span>
 		{#if (imageMode ? $imageStudioTemplates : $prompts) !== null}
 			<span class="rounded-full bg-gray-100 px-1.5 tabular-nums dark:bg-gray-800">
 				{templates.length}

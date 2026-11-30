@@ -65,6 +65,42 @@
 		transform: translateX(340%);
 	}
 }
+/* a list row whose run is under way (the five homes): the console's lit edge and glow, its comet
+   with the console's (fine pointer, sci-fi layer); on touch / reduced motion it stays still */
+.tm-card.sc-row-live {
+	position: relative;
+	border-color: hsl(var(--sc-hue, var(--tm-accent)) / 0.42);
+	box-shadow:
+		var(--tm-shadow),
+		0 0 0 1px hsl(var(--sc-hue, var(--tm-accent)) / 0.1),
+		0 10px 34px -14px hsl(var(--sc-hue, var(--tm-accent)) / 0.5);
+}
+.sc-row-live > .sc-edge {
+	left: 1.25rem;
+	right: 1.25rem;
+}
+/* a row's one line of facts (who, how many, when): small mono, muted */
+.sc-row-meta {
+	font-family: var(--font-mono);
+	font-size: 11px;
+	font-variant-numeric: tabular-nums;
+	letter-spacing: 0.01em;
+	color: hsl(var(--tm-muted));
+}
+/* a row's own actions: quiet until the row is pointed at or focused; on touch always at full */
+.sc-row-act {
+	opacity: 0.6;
+	transition: opacity 0.2s ease;
+}
+.group:hover .sc-row-act,
+.group:focus-within .sc-row-act {
+	opacity: 1;
+}
+@media (hover: none), (max-width: 639px) {
+	.sc-row-act {
+		opacity: 1;
+	}
+}
 
 /* the run seen finishing: one scan line down the console */
 .sc-scan {
@@ -1503,10 +1539,10 @@ html.halo-scifi :is([data-teams-ui] .tm-btn-primary, [data-halo-mode] .workspace
 	}
 }
 @media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) and (min-width: 768px) {
-	html.halo-scifi .sc-console[data-sc-live] .sc-edge {
+	html.halo-scifi :is(.sc-console[data-sc-live], .sc-row-live) .sc-edge {
 		opacity: 1;
 	}
-	html.halo-scifi .sc-console[data-sc-live] .sc-edge > i {
+	html.halo-scifi :is(.sc-console[data-sc-live], .sc-row-live) .sc-edge > i {
 		animation: sc-comet 2.8s cubic-bezier(0.45, 0, 0.25, 1) infinite;
 		will-change: transform;
 	}

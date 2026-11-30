@@ -154,6 +154,42 @@ describe('AnswerHome', () => {
 		expect(target.querySelector('[data-answer-row="old"]')).toBeFalsy();
 	});
 
+	it('filters by state on the server: 进行中 asks for the live runs, and those rows wear the edge light', async () => {
+		const run = (id: string, status: string) => ({
+			id,
+			title: `问题 ${id}`,
+			updated_at: 100,
+			created_at: 1,
+			folder_id: null,
+			archived: false,
+			running: status === 'answering',
+			status,
+			question: `问题 ${id}`,
+			preview: '',
+			assistant: null
+		});
+		api.listAnswers.mockImplementation(async (_token: string, opts: any) =>
+			opts?.status === 'live'
+				? { items: [run('going', 'answering')], next: null, total: 1, live: 1 }
+				: { items: [run('going', 'answering'), run('over', 'done')], next: null, total: 2, live: 1 }
+		);
+		const target = await mount();
+		await until(() => !!target.querySelector('[data-answer-row="over"]'));
+		const tabs = [...target.querySelectorAll('[data-answer-filter]')] as any[];
+		expect(tabs.map((t) => t.getAttribute('role'))).toEqual(['tab', 'tab', 'tab']);
+		expect(tabs[0].getAttribute('aria-selected')).toBe('true');
+		const going = target.querySelector('[data-answer-row="going"]')!;
+		expect(going.classList.contains('sc-row-live')).toBe(true);
+		expect(going.querySelector('.sc-edge')).toBeTruthy();
+		expect(target.querySelector('[data-answer-row="over"]')!.classList.contains('sc-row-live')).toBe(false);
+
+		(target.querySelector('[data-answer-filter="live"]') as any).click();
+		await until(() => !target.querySelector('[data-answer-row="over"]'));
+		expect(api.listAnswers.mock.calls.at(-1)[1]).toMatchObject({ status: 'live', q: '' });
+		expect(target.querySelector('[data-answer-filter="live"]')!.getAttribute('aria-selected')).toBe('true');
+		expect(target.querySelector('[data-answer-row="going"]')).toBeTruthy();
+	});
+
 	it('uploads dropped files with a progress ring and sends their ids', async () => {
 		let release: (v: any) => void = () => {};
 		files.uploadFileReliably.mockImplementation((_t: string, file: File, opts: any) => {

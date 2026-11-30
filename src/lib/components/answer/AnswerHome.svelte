@@ -123,6 +123,8 @@
 	let total: number | null = null;
 	let liveTotal = 0;
 	let searched = '';
+	let filtered: 'all' | 'live' | 'ended' = 'all';
+	let filter: 'all' | 'live' | 'ended' = 'all';
 	let searchTimer: ReturnType<typeof setTimeout> | null = null;
 	let library: LibraryAssistant[] = [];
 	let mayCreate = true;
@@ -142,11 +144,21 @@
 	$: canLocalInspect = $user?.role === 'admin';
 	$: shownAssistants = showAllAssistants ? library : library.slice(0, 10);
 	$: shown = items;
+	const FILTERS = [
+		{ value: 'all', label: '全部' },
+		{ value: 'live', label: '进行中' },
+		{ value: 'ended', label: '已结束' }
+	] as const;
 	$: liveCount = Math.max(liveTotal, items.filter((d) => isLive(d.status) || d.running).length);
 	// answered, the picture still being drawn: the list keeps refreshing until it is in
 	$: drawingCount = items.filter((d) => d.status === 'done' && pictureState(d.picture, $now) === 'generating').length;
 	const keyOf = (d: AnswerSummary): [number, string] => [d.updated_at, d.id];
-	// searched on the server (the whole history, not just the pages read), a moment after typing
+	// a filter at once, a search a moment after typing: both on the server (the whole history,
+	// not just the pages read)
+	$: if (filter !== filtered) {
+		filtered = filter;
+		load(true);
+	}
 	$: if (query.trim() !== searched) {
 		if (searchTimer) clearTimeout(searchTimer);
 		const wanted = query.trim();
@@ -279,12 +291,19 @@
 	};
 
 	// the first page: afresh (a new search), or folded into the pages already read (a live refresh)
+	const statusOf = (f: typeof filter) => (f === 'all' ? undefined : f);
 	const load = async (afresh = false) => {
 		const q = searched;
+		const f = filtered;
 		try {
 			const fresh = afresh || !loaded;
-			const page = await listAnswers(localStorage.token, { limit: PAGE, q, ...(fresh ? {} : { count: false }) });
-			if (q !== searched) return; // a newer search went out meanwhile
+			const page = await listAnswers(localStorage.token, {
+				limit: PAGE,
+				q,
+				status: statusOf(f),
+				...(fresh ? {} : { count: false })
+			});
+			if (q !== searched || f !== filtered) return; // a newer one went out meanwhile
 			if (fresh) {
 				items = page.items;
 				more = !!page.next;
@@ -305,9 +324,15 @@
 		if (loadingMore || !more || !last) return;
 		loadingMore = true;
 		const q = searched;
+		const f = filtered;
 		try {
-			const page = await listAnswers(localStorage.token, { limit: PAGE, q, before: cursorAfter(keyOf(last)) });
-			if (q !== searched) return;
+			const page = await listAnswers(localStorage.token, {
+				limit: PAGE,
+				q,
+				status: statusOf(f),
+				before: cursorAfter(keyOf(last))
+			});
+			if (q !== searched || f !== filtered) return;
 			items = appendPage(items, page.items, (d) => d.id);
 			more = !!page.next;
 		} catch (e: any) {
@@ -681,10 +706,9 @@
 			</section>
 
 			<section class="tm-rise mt-8" style="--i:4" aria-label="我的精答">
-				<div class="mb-3 flex flex-wrap items-center gap-3">
+				<div class="mb-2 flex flex-wrap items-center gap-x-3 gap-y-2">
 					<h3 class="tm-display text-base font-semibold text-gray-900 dark:text-gray-50">我的精答</h3>
 					<span class="tm-num text-xs text-gray-400">{total ?? items.length}</span>
-					{#if liveCount}<span class="rounded-full bg-cyan-500/12 px-2 py-0.5 text-[11px] font-medium text-cyan-700 dark:text-cyan-300">{liveCount} 个进行中</span>{/if}
 					<label class="halo-wb-search ml-auto w-full sm:w-56">
 						<svg class="size-3.5 shrink-0 text-gray-400" viewBox="0 0 16 16" fill="none" aria-hidden="true"
 							><circle cx="7" cy="7" r="4.5" stroke="currentColor" stroke-width="1.5" /><path
@@ -702,6 +726,21 @@
 						/>
 					</label>
 				</div>
+				<div class="tm-scroll tm-fade-x mb-3 overflow-x-auto pb-1">
+					<div class="tm-segment" role="tablist" aria-label="按状态筛选">
+						{#each FILTERS as f}
+							<button
+								type="button"
+								role="tab"
+								aria-selected={filter === f.value}
+								class="whitespace-nowrap"
+								on:click={() => (filter = f.value)}
+								data-answer-filter={f.value}
+								>{f.label}{#if f.value === 'live' && liveCount}<span class="tm-num ml-1 opacity-60">{liveCount}</span>{/if}</button
+							>
+						{/each}
+					</div>
+				</div>
 
 				{#if !loaded}
 					<div class="flex flex-col gap-2">
@@ -713,14 +752,15 @@
 					<p class="text-sm text-red-600 dark:text-red-300">{loadError}</p>
 				{:else if !shown.length}
 					<div class="flex flex-col items-center gap-2 py-12 text-center text-sm text-gray-400 dark:text-gray-500">
-						{searched ? '没有符合条件的精答' : '还没有精答。写下一个问题试试。'}
+						{searched || filtered !== 'all' ? '没有符合条件的精答' : '还没有精答。写下一个问题试试。'}
 					</div>
 				{:else}
 					<ul class="flex flex-col gap-2" data-answer-list>
 						{#each shown as d (d.id)}
 							{@const live = isLive(d.status) || d.running}
 							{@const drawing = !live && d.status === 'done' && pictureState(d.picture, $now) === 'generating'}
-							<li class="group tm-card tm-hover relative flex items-center gap-3 px-4 py-3 {live ? 'tm-live' : ''}" data-answer-row={d.id}>
+							<li class="group tm-card tm-hover relative flex items-center gap-3 px-4 py-3 {live ? 'sc-row-live' : ''}" data-answer-row={d.id}>
+								{#if live}<span class="sc-edge" aria-hidden="true"><i /></span>{/if}
 								<AssistantAvatar
 									id={d.assistant?.id ?? ''}
 									name={d.assistant?.name ?? '精答'}
@@ -731,7 +771,7 @@
 								<a href="/answer/{d.id}" class="min-w-0 flex-1 after:absolute after:inset-0" data-sveltekit-preload-data="off">
 									<div class="truncate text-[14px] font-medium text-gray-900 dark:text-gray-100">{d.title}</div>
 									<div class="mt-0.5 truncate text-xs text-gray-500 dark:text-gray-400">{d.preview || d.question}</div>
-									<div class="mt-1 flex items-center gap-1.5 text-[11px] text-gray-400 dark:text-gray-500">
+									<div class="sc-row-meta mt-1 flex min-w-0 items-center gap-1.5">
 										{#if d.assistant}
 											<span class="truncate">{ACTION_LABEL[d.assistant.action] ?? ''} · {d.assistant.name}</span>
 											<span aria-hidden="true">·</span>
@@ -750,7 +790,7 @@
 								>
 								<button
 									type="button"
-									class="relative shrink-0 rounded-lg p-1.5 text-gray-400 opacity-60 hover:bg-red-500/10 hover:text-red-600 group-hover:opacity-100 max-sm:opacity-100"
+									class="sc-row-act relative shrink-0 rounded-lg p-1.5 text-gray-400 hover:bg-red-500/10 hover:text-red-600"
 									aria-label="删除「{d.title}」"
 									on:click={() => askDelete(d)}
 									><svg class="size-3.5" viewBox="0 0 16 16" fill="none" aria-hidden="true"

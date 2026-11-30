@@ -817,17 +817,10 @@
 			</section>
 
 			<section class="tm-rise mt-8" style="--i:3" aria-label="我的讨论">
-				<div class="mb-3 flex flex-wrap items-center gap-x-3 gap-y-2">
+				<div class="mb-2 flex flex-wrap items-center gap-x-3 gap-y-2">
 					<h3 class="tm-display text-base font-semibold text-gray-900 dark:text-gray-50">我的讨论</h3>
 					<span class="tm-num text-xs text-gray-400">{total ?? items.length}</span>
-					<div class="tm-segment w-fit" role="tablist">
-						{#each FILTERS as f}
-							<button type="button" role="tab" aria-selected={filter === f.value} on:click={() => (filter = f.value)}
-								>{f.label}{#if f.value === 'live' && liveCount}<span class="tm-num ml-1 opacity-60">{liveCount}</span>{/if}</button
-							>
-						{/each}
-					</div>
-					<label class="halo-wb-search ml-auto w-full sm:w-52">
+					<label class="halo-wb-search ml-auto w-full sm:w-56">
 						<svg class="size-3.5 shrink-0 text-gray-400" viewBox="0 0 16 16" fill="none" aria-hidden="true"
 							><circle cx="7" cy="7" r="4.5" stroke="currentColor" stroke-width="1.5" /><path
 								d="m10.5 10.5 3 3"
@@ -843,6 +836,21 @@
 							class="w-full min-w-0 bg-transparent text-xs outline-none placeholder:text-gray-400"
 						/>
 					</label>
+				</div>
+				<div class="tm-scroll tm-fade-x mb-3 overflow-x-auto pb-1">
+					<div class="tm-segment" role="tablist" aria-label="按状态筛选">
+						{#each FILTERS as f}
+							<button
+								type="button"
+								role="tab"
+								aria-selected={filter === f.value}
+								class="whitespace-nowrap"
+								on:click={() => (filter = f.value)}
+								data-discuss-filter={f.value}
+								>{f.label}{#if f.value === 'live' && liveCount}<span class="tm-num ml-1 opacity-60">{liveCount}</span>{/if}</button
+							>
+						{/each}
+					</div>
 				</div>
 
 				{#if !loaded}
@@ -862,7 +870,8 @@
 						{#each shown as d (d.id)}
 							{@const live = isLive(d.status) || d.running}
 							{@const drawing = !live && d.status === 'done' && pictureState(d.picture, $now) === 'generating'}
-							<li class="group tm-card tm-hover relative flex items-center gap-3 px-4 py-3 {live ? 'tm-live' : ''}" data-discuss-row={d.id}>
+							<li class="group tm-card tm-hover relative flex items-center gap-3 px-4 py-3 {live ? 'sc-row-live' : ''}" data-discuss-row={d.id}>
+								{#if live}<span class="sc-edge" aria-hidden="true"><i /></span>{/if}
 								<div class="flex shrink-0 -space-x-2">
 									{#each (d.seats ?? []).slice(0, 4) as seat, i}
 										<SeatAvatar model={seat.model} name={seat.label} hue={seatHue(i)} state={live ? 'streaming' : 'idle'} size={22} />
@@ -875,7 +884,7 @@
 									<div class="mt-0.5 truncate text-xs text-gray-500 dark:text-gray-400">
 										{d.preview || d.question}
 									</div>
-									<div class="mt-1 flex items-center gap-1.5 text-[11px] text-gray-400 dark:text-gray-500">
+									<div class="sc-row-meta mt-1 flex min-w-0 items-center gap-1.5">
 										<span>{modeSpec(d.mode).label}</span>
 										<span aria-hidden="true">·</span>
 										<span>{d.seats?.length ?? 0} 位</span>
@@ -895,7 +904,7 @@
 								>
 								<button
 									type="button"
-									class="relative shrink-0 rounded-lg p-1.5 text-gray-400 opacity-60 hover:bg-red-500/10 hover:text-red-600 group-hover:opacity-100 max-sm:opacity-100"
+									class="sc-row-act relative shrink-0 rounded-lg p-1.5 text-gray-400 hover:bg-red-500/10 hover:text-red-600"
 									aria-label="删除「{d.title}」"
 									on:click={() => askDelete(d)}
 									><svg class="size-3.5" viewBox="0 0 16 16" fill="none" aria-hidden="true"

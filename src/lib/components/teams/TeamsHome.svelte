@@ -1224,18 +1224,36 @@
 							{@const done = s === 'completed' ? total : (p?.done ?? 0)}
 							{@const running = bucket === 'active' ? (p?.running ?? 0) : 0}
 							{@const attention = bucket === 'active' ? (p?.attention ?? 0) : 0}
+							{@const live = bucket === 'active' && s !== 'paused'}
 							<li
-								class="row tm-card tm-hover tm-rise relative flex items-center gap-3 px-4 py-3 {bucket ===
-									'active' && s !== 'paused'
-									? 'tm-live'
+								class="row group tm-card tm-hover tm-rise relative flex items-center gap-3 px-4 py-3 max-sm:flex-wrap max-sm:gap-y-2 {live
+									? 'sc-row-live'
 									: ''}"
 								style="--i:{Math.min(i, 8)}"
 								data-team-row={team.id}
 								data-bucket={bucket}
 							>
+								{#if live}<span class="sc-edge" aria-hidden="true"><i /></span>{/if}
+								<!-- who works on it: the lead, and (wide) the members after it -->
+								<span class="flex shrink-0 items-center -space-x-1.5 md:w-[5.5rem]" aria-hidden="true" data-team-roster>
+									<span class="stack"><TeamAvatar kind="lead" size={22} /></span>
+									{#if team.roster?.length}
+										<span class="hidden items-center -space-x-1.5 md:flex">
+											{#each team.roster.slice(0, 3) as m}
+												<span class="stack"><TeamAvatar kind={avatarKind(m)} size={22} /></span>
+											{/each}
+											{#if team.roster.length > 3}
+												<span
+													class="stack tm-num grid size-[22px] place-items-center rounded-full bg-gray-100 text-[10px] text-gray-500 dark:bg-gray-800"
+													>+{team.roster.length - 3}</span
+												>
+											{/if}
+										</span>
+									{/if}
+								</span>
 								<a
 									href="/teams/{team.id}"
-									class="min-w-0 flex-1 after:absolute after:inset-0 after:rounded-[1.125rem] focus:outline-none focus-visible:after:ring-2 focus-visible:after:ring-sky-400"
+									class="min-w-0 flex-1 after:absolute after:inset-0 after:rounded-[1.125rem] focus:outline-none focus-visible:after:ring-2 focus-visible:after:ring-sky-400 max-sm:basis-[calc(100%-2.125rem)]"
 								>
 									<div class="flex min-w-0 items-center gap-2">
 										<span
@@ -1251,10 +1269,7 @@
 													? `批准后${formatEta(st.after_approval, st.after_approval_high)}出结果`
 													: ''
 												: etaSentence({ seconds: st.eta, high: st.eta_high, overtime: st.overtime }, st.at, $now)}
-										<div
-											class="mt-1 flex min-w-0 items-center gap-1.5 text-xs text-gray-500 dark:text-gray-400"
-											data-team-stage={st.key}
-										>
+										<div class="sc-row-meta mt-1 flex min-w-0 items-center gap-1.5" data-team-stage={st.key}>
 											<span class="stage-label shrink-0 font-medium" data-tone={st.key}>{st.label ?? ''}</span>
 											{#if st.now}
 												<span aria-hidden="true">·</span>
@@ -1266,10 +1281,8 @@
 											{/if}
 										</div>
 									{:else}
-									<div
-									class="mt-1 flex min-w-0 items-center gap-1.5 truncate text-xs text-gray-500 dark:text-gray-400"
-									>
-									<span class="shrink-0">{timeAgo(team.updated_at, $now)}</span>
+										<div class="sc-row-meta mt-1 flex min-w-0 items-center gap-1.5 truncate">
+											<span class="shrink-0">{timeAgo(team.updated_at, $now)}</span>
 										{#if team.origin === 'telegram'}
 											<span aria-hidden="true">·</span>
 											<span
@@ -1284,31 +1297,12 @@
 										{/if}
 										{#if team.executors?.length}
 											<span aria-hidden="true">·</span>
-											<span class="truncate font-mono text-[11px]"
-												>{team.executors.map(runnerLabel).join(' + ')}</span
-												>
-												{/if}
-												</div>
-												{/if}
-												</a>
-								<span
-									class="hidden w-[7.5rem] shrink-0 items-center justify-end -space-x-1.5 md:flex"
-									aria-hidden="true"
-								>
-									{#if team.roster?.length}
-										<span class="stack"><TeamAvatar kind="lead" size={22} /></span>
-										{#each team.roster.slice(0, 4) as m}
-											<span class="stack"><TeamAvatar kind={avatarKind(m)} size={22} /></span>
-										{/each}
-										{#if team.roster.length > 4}
-											<span
-												class="stack tm-num grid size-[22px] place-items-center rounded-full bg-gray-100 text-[10px] text-gray-500 dark:bg-gray-800"
-												>+{team.roster.length - 4}</span
-											>
+											<span class="truncate">{team.executors.map(runnerLabel).join(' + ')}</span>
 										{/if}
-									{/if}
-								</span>
-								<span class="hidden w-20 shrink-0 sm:block">
+									</div>
+								{/if}
+								</a>
+								<span class="hidden w-16 shrink-0 sm:block lg:w-20">
 									{#if total && (bucket === 'active' || bucket === 'done' || s === 'stopped')}
 										<span
 											class="flex flex-col gap-1"
@@ -1343,11 +1337,11 @@
 										</span>
 									{/if}
 								</span>
-								<span class="flex shrink-0 justify-end sm:w-[6.5rem]">
+								<span class="flex shrink-0 justify-end max-sm:ml-[2.125rem] sm:min-w-[5.5rem]">
 									<StatusChip status={chipOf(s)} label={PHASE_LABEL[s] ?? s} />
 								</span>
 								<span
-									class="actions relative z-10 flex shrink-0 items-center justify-end gap-0.5 sm:w-[7.5rem]"
+									class="actions relative z-10 flex shrink-0 items-center justify-end gap-0.5 max-sm:ml-auto"
 								>
 									{#if s === 'completed' || s === 'stopped'}
 										<a
@@ -1462,29 +1456,30 @@
 	:global(.dark) .stage-label[data-tone='paused'] {
 		color: hsl(var(--tm-warn));
 	}
-	/* Tasks running now: a blue segment with light flowing through it. */
+	/* Tasks running now: a blue segment with light flowing through it (a moving layer: transform only) */
 	.bar-run {
-		background:
-			linear-gradient(90deg, transparent 0%, hsl(0 0% 100% / 0.55) 50%, transparent 100%) 0 0 / 200%
-				100%,
-			rgb(14 165 233);
+		position: relative;
+		overflow: hidden;
+		background: rgb(14 165 233);
+	}
+	.bar-run::after {
+		content: '';
+		position: absolute;
+		inset: 0;
+		background: linear-gradient(90deg, transparent, hsl(0 0% 100% / 0.55), transparent);
+		transform: translateX(-100%);
 		animation: bar-run 1.6s linear infinite;
 	}
 	@keyframes bar-run {
-		from {
-			background-position:
-				150% 0,
-				0 0;
-		}
 		to {
-			background-position:
-				-50% 0,
-				0 0;
+			transform: translateX(100%);
 		}
 	}
-	@media (prefers-reduced-motion: reduce) {
-		.bar-run {
+	/* still on touch, a narrow screen or with motion reduced: lit, not flowing */
+	@media (prefers-reduced-motion: reduce), (max-width: 767px), (hover: none) and (pointer: coarse) {
+		.bar-run::after {
 			animation: none;
+			opacity: 0;
 		}
 	}
 	.composer {

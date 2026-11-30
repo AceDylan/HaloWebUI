@@ -590,10 +590,11 @@
 			</details>
 			{#if error}<p role="alert" class="mt-4 text-sm text-red-500">{error}</p>{/if}
 			{#if active}<section
-					class="tm-card mt-5 p-5 {routePending(active) ? 'tm-live' : ''}"
+					class="tm-card relative mt-5 p-5 {routePending(active) ? 'sc-row-live' : ''}"
 					aria-live="polite"
 					data-auto-active
 				>
+					{#if routePending(active)}<span class="sc-edge" aria-hidden="true"><i /></span>{/if}
 					<div class="flex flex-wrap items-center justify-between gap-2">
 						<strong class="text-sm font-semibold text-gray-900 dark:text-gray-100"
 							>{active.mode ? `自动 → ${routeTarget(active)}` : '正在选择处理方式'}</strong
@@ -749,9 +750,10 @@
 							row.status === 'dispatched' ? (row.target_status ?? '') : row.status
 						)}
 						<li
-							class="tm-card tm-hover relative {live ? 'tm-live' : ''}"
+							class="tm-card tm-hover relative {live ? 'sc-row-live' : ''}"
 							data-auto-row={row.id}
 						>
+							{#if live}<span class="sc-edge" aria-hidden="true"><i /></span>{/if}
 							<a
 								href={row.target_status === 'deleted'
 									? `/auto?request=${row.id}`

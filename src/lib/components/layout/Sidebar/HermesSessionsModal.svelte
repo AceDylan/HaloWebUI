@@ -172,7 +172,7 @@
 			const result = await importHermesSession(localStorage.token, session.id);
 			// `updated`: an imported chat nobody continued here, rebuilt from the
 			// session's transcript (open tabs of it reload on chat:reload).
-			if (result?.created || (result as { updated?: boolean } | null)?.updated) {
+			if (result?.created || (result && 'updated' in result && result.updated)) {
 				dispatch('change');
 			}
 			show = false;

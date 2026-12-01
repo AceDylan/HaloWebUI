@@ -69,6 +69,11 @@ HTML_PREVIEW_CONTENT_SECURITY_POLICY = "; ".join(
         "font-src data:",
         "media-src data: blob:",
         "worker-src blob:",
+        # Scripts run, but in an opaque origin: no access to this site's cookies,
+        # storage or pages, also when the file is opened in a tab of its own.
+        # The chat already frames these with sandbox="allow-scripts" and never
+        # reaches into them, so nothing that worked depends on being same-origin.
+        "sandbox allow-scripts",
     ]
 )
 

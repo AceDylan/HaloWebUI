@@ -9,8 +9,65 @@ from typing import Dict
 class SecurityHeadersMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next):
         response = await call_next(request)
-        response.headers.update(set_security_headers())
+        apply_security_headers(response.headers, set_security_headers())
         return response
+
+
+def _csp_directives(policy: str) -> list[tuple[str, str]]:
+    """``[(name, value)]`` of a Content-Security-Policy, in order."""
+    directives = []
+    for part in (policy or "").split(";"):
+        part = part.strip()
+        if not part:
+            continue
+        name, _, value = part.partition(" ")
+        directives.append((name.lower(), value.strip()))
+    return directives
+
+
+def merge_content_security_policy(own: str, default: str) -> str:
+    """The response's own policy with the site-wide one folded in.
+
+    Every directive the response set stays as it is — a strict policy (an HTML
+    file preview, a proxied team file) must not be swapped for the site-wide
+    ``frame-ancestors`` line. ``frame-ancestors`` is the exception: its sources
+    are joined, so a page that may be framed by itself can still be framed when
+    HaloWebUI itself sits in the Bookmark Hub (frame-ancestors checks every
+    ancestor). A response that says ``'none'`` stays unframeable. Directives
+    only the site-wide policy has are added."""
+    own_directives = _csp_directives(own)
+    default_directives = dict(_csp_directives(default))
+    merged = []
+    seen = set()
+    for name, value in own_directives:
+        if name in seen:
+            continue  # the first occurrence is the one browsers apply
+        seen.add(name)
+        if name == "frame-ancestors" and name in default_directives:
+            sources = value.split()
+            if "'none'" not in sources:
+                for source in default_directives[name].split():
+                    if source != "'none'" and source not in sources:
+                        sources.append(source)
+                value = " ".join(sources)
+        merged.append(f"{name} {value}".strip())
+    for name, value in default_directives.items():
+        if name not in seen:
+            merged.append(f"{name} {value}".strip())
+    return "; ".join(merged)
+
+
+def apply_security_headers(headers, defaults: Dict[str, str]) -> None:
+    """Add the site-wide headers to a response without overriding the ones it set.
+
+    A header the response already carries is kept; Content-Security-Policy is
+    merged (merge_content_security_policy)."""
+    for name, value in defaults.items():
+        existing = headers.get(name)
+        if existing is None:
+            headers[name] = value
+        elif name.lower() == "content-security-policy":
+            headers[name] = merge_content_security_policy(existing, value)
 
 
 def set_security_headers() -> Dict[str, str]:

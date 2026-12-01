@@ -1223,6 +1223,172 @@ def _get_tool_call_result(
     return False, None, None
 
 
+def _tool_calls_display_with_results(tool_calls: list, results: list) -> str:
+    """The <details> markup of a tool_calls block that has its results (the chat's tool cards)."""
+    tool_calls_display_content = ""
+    for tool_index, tool_call in enumerate(tool_calls):
+        tool_call_id = tool_call.get("id", "")
+        tool_name = tool_call.get("function", {}).get("name", "")
+        tool_arguments = tool_call.get("function", {}).get("arguments", "")
+
+        (
+            tool_result_found,
+            tool_result,
+            tool_result_files,
+        ) = _get_tool_call_result(
+            results,
+            tool_call_id,
+            fallback_index=tool_index,
+        )
+
+        if tool_result_found:
+            tool_calls_display_content = f'{tool_calls_display_content}\n<details type="tool_calls" done="true" id="{tool_call_id}" name="{tool_name}" arguments="{html.escape(json.dumps(tool_arguments))}" result="{html.escape(json.dumps(tool_result))}" files="{html.escape(json.dumps(tool_result_files)) if tool_result_files else ""}">\n<summary>Tool Executed</summary>\n</details>\n'
+        else:
+            tool_calls_display_content = f'{tool_calls_display_content}\n<details type="tool_calls" done="false" id="{tool_call_id}" name="{tool_name}" arguments="{html.escape(json.dumps(tool_arguments))}">\n<summary>Executing...</summary>\n</details>'
+    return tool_calls_display_content
+
+
+def _cached_tool_calls_display(block: dict, cache: Optional[dict]) -> str:
+    """_tool_calls_display_with_results, remembered per finished block.
+
+    A streamed reply re-serializes every content block for each snapshot it pushes; a
+    finished tool batch (results in) does not change any more, but escaping its results
+    (a page of search hits, a file listing) every time was most of the cost. The entry
+    holds the block itself, so a recycled id() never matches, and the identity and
+    length of its tool call and result lists, so a block whose lists are swapped or
+    extended is rendered again."""
+    tool_calls = block.get("content", [])
+    results = block.get("results", [])
+    if cache is None:
+        return _tool_calls_display_with_results(tool_calls, results)
+    key = (id(tool_calls), len(tool_calls), id(results), len(results))
+    entry = cache.get(id(block))
+    if entry is not None and entry[0] is block and entry[1] == key:
+        return entry[2]
+    rendered = _tool_calls_display_with_results(tool_calls, results)
+    cache[id(block)] = (block, key, rendered)
+    return rendered
+
+
+# Ordinary (non-Hermes) streamed replies push the whole reply so far to the page as a
+# cumulative snapshot. Doing that for every delta re-serialized every content block per
+# token: the cost grew with the square of the reply's length. Snapshots now go out at most
+# this often; the first one, a new content block, tool-call / usage / finish / error events
+# and the end of the stream go out at once, so nothing waits on the interval except
+# intermediate text. Hermes runs have their own 0.15 s flush (utils/hermes_agent.py).
+STREAM_SNAPSHOT_INTERVAL_SECONDS = 0.15
+
+
+class StreamSnapshotThrottle:
+    """Coalesces the cumulative content snapshots of one streamed model call.
+
+    ``build()`` returns the snapshot to push (``{"content": ..., "files"?: ...}``), computed
+    when it is sent, so a coalesced push always carries everything received so far;
+    ``save(content)`` stores it (ENABLE_REALTIME_CHAT_SAVE); ``emit(data)`` sends one
+    ``chat:completion`` payload. Pushes are serialized by a lock, so a timed flush and the
+    stream loop can never send an older snapshot after a newer one."""
+
+    def __init__(self, *, emit, build, save, interval: Optional[float] = None):
+        self._emit = emit
+        self._build = build
+        self._save = save
+        self.interval = STREAM_SNAPSHOT_INTERVAL_SECONDS if interval is None else interval
+        self._lock = asyncio.Lock()
+        self._last_sent: Optional[float] = None
+        self._last_key: Any = None
+        self._pending = False
+        self._pending_save = False
+        self._timer: Optional[asyncio.Task] = None
+
+    async def send(
+        self,
+        data: dict,
+        *,
+        snapshot: bool = False,
+        throttle: bool = False,
+        save: bool = False,
+        key: Any = None,
+    ) -> None:
+        """Push ``data``; with ``snapshot`` the current snapshot is merged into it.
+
+        ``throttle``: this push only refreshes the snapshot and may be coalesced with
+        the next one (``key`` differing from the last pushed snapshot's — a new content
+        block — sends it at once). Anything else goes out at once, preceded by a
+        coalesced snapshot that is still waiting."""
+        async with self._lock:
+            now = time.monotonic()
+            if (
+                snapshot
+                and throttle
+                and self._last_sent is not None
+                and key == self._last_key
+                and now - self._last_sent < self.interval
+            ):
+                self._pending = True
+                self._pending_save = self._pending_save or save
+                self._arm(self.interval - (now - self._last_sent))
+                return
+            if snapshot:
+                current = self._build()
+                if save or self._pending_save:
+                    self._save(current.get("content", ""))
+                data = {**data, **current}
+                self._sent(now, key)
+            elif self._pending:
+                await self._flush_locked()
+            await self._emit(data)
+
+    async def flush(self) -> None:
+        """Send a coalesced snapshot that is still waiting."""
+        async with self._lock:
+            if self._pending:
+                await self._flush_locked()
+
+    async def close(self) -> None:
+        """End of the stream: what is waiting goes out, the timer stops."""
+        try:
+            await self.flush()
+        finally:
+            self.cancel()
+
+    def cancel(self) -> None:
+        if self._timer is not None and not self._timer.done():
+            self._timer.cancel()
+        self._timer = None
+
+    async def _flush_locked(self) -> None:
+        current = self._build()
+        if self._pending_save:
+            self._save(current.get("content", ""))
+        self._sent(time.monotonic(), self._last_key)
+        await self._emit(dict(current))
+
+    def _sent(self, now: float, key: Any) -> None:
+        self._last_sent = now
+        self._last_key = key
+        self._pending = False
+        self._pending_save = False
+
+    def _arm(self, delay: float) -> None:
+        if self._timer is not None and not self._timer.done():
+            return
+        self._timer = asyncio.create_task(self._fire(max(0.0, delay)))
+
+    async def _fire(self, delay: float) -> None:
+        try:
+            await asyncio.sleep(delay)
+            async with self._lock:
+                # From here on a new coalesced push arms a timer of its own.
+                if self._timer is asyncio.current_task():
+                    self._timer = None
+                if self._pending:
+                    await self._flush_locked()
+        except asyncio.CancelledError:
+            pass
+        except Exception:
+            log.exception("stream snapshot flush failed")
+
+
 def _has_nonempty_text_content(content_blocks: Any) -> bool:
     if not isinstance(content_blocks, list):
         return False
@@ -6555,6 +6721,9 @@ async def process_chat_response(
 
         # Handle as a background task
         async def post_response_handler(response, events):
+            # Finished tool batches render the same every time (_cached_tool_calls_display).
+            tool_display_cache: dict[int, tuple] = {}
+
             def serialize_content_blocks(
                 content_blocks, raw=False, include_reasoning=True
             ):
@@ -6576,32 +6745,9 @@ async def process_chat_response(
                         results = block.get("results", [])
 
                         if results:
-
-                            tool_calls_display_content = ""
-                            for tool_index, tool_call in enumerate(tool_calls):
-
-                                tool_call_id = tool_call.get("id", "")
-                                tool_name = tool_call.get("function", {}).get(
-                                    "name", ""
-                                )
-                                tool_arguments = tool_call.get("function", {}).get(
-                                    "arguments", ""
-                                )
-
-                                (
-                                    tool_result_found,
-                                    tool_result,
-                                    tool_result_files,
-                                ) = _get_tool_call_result(
-                                    results,
-                                    tool_call_id,
-                                    fallback_index=tool_index,
-                                )
-
-                                if tool_result_found:
-                                    tool_calls_display_content = f'{tool_calls_display_content}\n<details type="tool_calls" done="true" id="{tool_call_id}" name="{tool_name}" arguments="{html.escape(json.dumps(tool_arguments))}" result="{html.escape(json.dumps(tool_result))}" files="{html.escape(json.dumps(tool_result_files)) if tool_result_files else ""}">\n<summary>Tool Executed</summary>\n</details>\n'
-                                else:
-                                    tool_calls_display_content = f'{tool_calls_display_content}\n<details type="tool_calls" done="false" id="{tool_call_id}" name="{tool_name}" arguments="{html.escape(json.dumps(tool_arguments))}">\n<summary>Executing...</summary>\n</details>'
+                            tool_calls_display_content = _cached_tool_calls_display(
+                                block, tool_display_cache
+                            )
 
                             if not raw:
                                 content = f"{content}\n{tool_calls_display_content}\n\n"
@@ -7148,7 +7294,7 @@ async def process_chat_response(
                 _stream_non_sse_error_lines: list[str] = []
                 stream_started_at = time.time()
 
-                async def stream_body_handler(response):
+                async def stream_body_handler_impl(response, snapshot_throttle):
                     nonlocal content
                     nonlocal content_blocks
                     nonlocal message_files
@@ -7324,21 +7470,16 @@ async def process_chat_response(
                                     error = data.get("error", {})
                                     if error:
                                         _stream_api_error = error
-                                        await event_emitter(
+                                        # a coalesced snapshot still waiting goes first
+                                        await snapshot_throttle.send(
                                             {
-                                                "type": "chat:completion",
-                                                "data": {
-                                                    "error": error,
-                                                },
+                                                "error": error,
                                             }
                                         )
                                     if _raw_usage:
-                                        await event_emitter(
+                                        await snapshot_throttle.send(
                                             {
-                                                "type": "chat:completion",
-                                                "data": {
-                                                    "usage": accumulated_usage,
-                                                },
+                                                "usage": accumulated_usage,
                                             }
                                         )
                                     continue
@@ -7601,6 +7742,7 @@ async def process_chat_response(
                                 if streamed_files:
                                     await emit_new_message_files(streamed_files)
 
+                                push_snapshot = False
                                 reasoning_content = extract_reasoning_content(delta)
                                 if not reasoning_content and isinstance(choice, dict):
                                     reasoning_content = extract_reasoning_content(
@@ -7648,16 +7790,10 @@ async def process_chat_response(
 
                                     reasoning_block["content"] += reasoning_content
 
-                                    data = {
-                                        "content": serialize_content_blocks(
-                                            content_blocks
-                                        ),
-                                        **(
-                                            {"files": message_files}
-                                            if message_files
-                                            else {}
-                                        ),
-                                    }
+                                    # The cumulative snapshot (content + files) is
+                                    # merged in when it is sent (snapshot_throttle).
+                                    data = {}
+                                    push_snapshot = True
 
                                 if (
                                     streamed_files
@@ -7730,28 +7866,28 @@ async def process_chat_response(
                                             )
                                         )
 
-                                    if ENABLE_REALTIME_CHAT_SAVE:
-                                        # Save message in the database
-                                        upsert_response_message(
-                                            {
-                                                "content": serialize_content_blocks(
-                                                    content_blocks
-                                                ),
-                                            },
-                                        )
                                     # A cumulative snapshot also heals missed deltas on
                                     # reconnect and while another device loads this turn.
-                                    data = {
-                                        **data,
-                                        "content": serialize_content_blocks(content_blocks),
-                                        **({"files": message_files} if message_files else {}),
-                                    }
+                                    # It is merged in (and, with ENABLE_REALTIME_CHAT_SAVE,
+                                    # saved) when it is sent.
+                                    push_snapshot = True
 
-                                await event_emitter(
-                                    {
-                                        "type": "chat:completion",
-                                        "data": data,
-                                    }
+                                # Only a delta that merely extends the text or the thinking
+                                # may wait for the next snapshot; a tool call, usage, the
+                                # finish reason or a citation goes out at once.
+                                await snapshot_throttle.send(
+                                    data,
+                                    snapshot=push_snapshot,
+                                    throttle=push_snapshot
+                                    and not delta_tool_calls
+                                    and not _raw_usage
+                                    and not _evt_finish_reason
+                                    and not annotations,
+                                    save=bool(value) and ENABLE_REALTIME_CHAT_SAVE,
+                                    key=(
+                                        len(content_blocks),
+                                        content_blocks[-1]["type"] if content_blocks else "",
+                                    ),
                                 )
                         except Exception as e:
                             done = "data: [DONE]" in line
@@ -7789,6 +7925,9 @@ async def process_chat_response(
                                     ),
                                 )
                                 continue
+
+                    # What arrived last is on the page before anything else happens.
+                    await snapshot_throttle.close()
 
                     if pending_stream_images:
                         log.warning(
@@ -7917,6 +8056,33 @@ async def process_chat_response(
 
                     if response.background:
                         await response.background()
+
+                async def stream_body_handler(response):
+                    snapshot_throttle = StreamSnapshotThrottle(
+                        emit=lambda payload: event_emitter(
+                            {"type": "chat:completion", "data": payload}
+                        ),
+                        build=lambda: {
+                            "content": serialize_content_blocks(content_blocks),
+                            **({"files": message_files} if message_files else {}),
+                        },
+                        save=lambda serialized: upsert_response_message(
+                            {"content": serialized}
+                        ),
+                    )
+                    try:
+                        await stream_body_handler_impl(response, snapshot_throttle)
+                    except asyncio.CancelledError:
+                        # Stopped: the stop handler writes the reply; nothing more is sent.
+                        snapshot_throttle.cancel()
+                        raise
+                    except BaseException:
+                        # An error: what arrived before it is shown first.
+                        try:
+                            await snapshot_throttle.close()
+                        except Exception:
+                            snapshot_throttle.cancel()
+                        raise
 
                 await stream_body_handler(response)
 

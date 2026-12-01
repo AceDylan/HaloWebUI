@@ -71,6 +71,7 @@ from open_webui.utils.auth import (
     session_needs_renewal,
 )
 from open_webui.utils.session_revocation import revoke_session, revoke_user_sessions
+from open_webui.utils import login_throttle
 from open_webui.utils.webhook import post_webhook
 from open_webui.utils.access_control import get_permissions
 from open_webui.utils.hub_embed import SESSION_EXPIRY_CLAIM, presented_session_expiry
@@ -127,6 +128,32 @@ def _issue_session(request: Request, response: Response, user) -> tuple[str, int
     )
     _set_session_cookie(response, token, expires_at)
     return token, expires_at
+
+
+def _throttle_keys(request: Request, account: Optional[str]) -> list[str]:
+    client_ip = request.client.host if request.client else None
+    return login_throttle.throttle_keys(client_ip, account)
+
+
+def _refuse_if_throttled(keys: list[str]) -> None:
+    wait = login_throttle.retry_after(keys)
+    if wait:
+        raise HTTPException(
+            status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=f"登录失败次数过多，请 {max(1, (wait + 59) // 60)} 分钟后再试。",
+            headers={"Retry-After": str(wait)},
+        )
+
+
+def _count_failed_sign_in(request: Request, keys: list[str], account: Optional[str]) -> None:
+    locked = login_throttle.record_failure(keys)
+    if locked:
+        log.warning(
+            "sign-in locked for %ss after repeated failures (client %s, account %s)",
+            locked,
+            request.client.host if request.client else "?",
+            account,
+        )
 
 
 @router.get("/", response_model=SessionUserResponse)
@@ -225,7 +252,12 @@ async def update_password(
         )
 
     if session_user:
+        # The current password is the same secret a sign-in guesses.
+        keys = _throttle_keys(request, session_user.email)
+        _refuse_if_throttled(keys)
         user = Auths.authenticate_user(session_user.email, form_data.password)
+        if not user:
+            _count_failed_sign_in(request, keys, session_user.email)
 
         if user:
             hashed = get_password_hash(form_data.new_password)
@@ -249,6 +281,20 @@ async def update_password(
 ############################
 @router.post("/ldap", response_model=SessionUserResponse)
 async def ldap_auth(request: Request, response: Response, form_data: LdapForm):
+    # Same guessing throttle as the password sign-in (utils/login_throttle.py).
+    keys = _throttle_keys(request, f"ldap:{form_data.user}")
+    _refuse_if_throttled(keys)
+    try:
+        result = await _ldap_auth(request, response, form_data)
+    except HTTPException as e:
+        if e.status_code in (400, 401, 403):
+            _count_failed_sign_in(request, keys, f"ldap:{form_data.user}")
+        raise
+    login_throttle.record_success(keys)
+    return result
+
+
+async def _ldap_auth(request: Request, response: Response, form_data: LdapForm):
     ENABLE_LDAP = request.app.state.config.ENABLE_LDAP
     LDAP_SERVER_LABEL = request.app.state.config.LDAP_SERVER_LABEL
     LDAP_SERVER_HOST = request.app.state.config.LDAP_SERVER_HOST
@@ -502,7 +548,13 @@ async def signin(request: Request, response: Response, form_data: SigninForm):
                 "admin",
             )
     else:
+        keys = _throttle_keys(request, form_data.email)
+        _refuse_if_throttled(keys)
         user = Auths.authenticate_user(form_data.email.lower(), form_data.password)
+        if user:
+            login_throttle.record_success(keys)
+        else:
+            _count_failed_sign_in(request, keys, form_data.email.lower())
 
     if user:
         token, expires_at = _issue_session(request, response, user)

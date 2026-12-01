@@ -82,7 +82,11 @@ def serve(
         open_webui.main.app,
         host=host,
         port=port,
-        forwarded_allow_ips="*",
+        # Proxy headers only from loopback / private peers (as backend/start.sh).
+        forwarded_allow_ips=os.environ.get(
+            "FORWARDED_ALLOW_IPS",
+            "127.0.0.1,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7",
+        ),
         workers=UVICORN_WORKERS,
     )
 

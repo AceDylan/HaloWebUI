@@ -201,6 +201,13 @@
 	import { MODELS_ERROR_TOAST_ID, describeModelsError, ensureModels } from '$lib/services/models';
 	import { takeLandingPrompt } from '$lib/utils/chat-landing';
 	import { chatHandoff, handOff, HANDOFF_PATH, takeHandoff } from '$lib/utils/handoff';
+	import {
+		cleanUpPerChatOnce,
+		createDebouncedStore,
+		readStored,
+		removeStored,
+		writeStored
+	} from '$lib/utils/storage';
 
 	import Banner from '../common/Banner.svelte';
 	import { captureFirstMessage } from '$lib/utils/transitions/scene';
@@ -1867,7 +1874,7 @@
 		scopedKey: string,
 		legacyKey?: string | null
 	): { value: string | null; usedLegacy: boolean } => {
-		const scopedValue = storage.getItem(scopedKey);
+		const scopedValue = readStored(scopedKey, storage);
 		if (scopedValue !== null) {
 			return { value: scopedValue, usedLegacy: false };
 		}
@@ -1876,7 +1883,7 @@
 			return { value: null, usedLegacy: false };
 		}
 
-		const legacyValue = storage.getItem(legacyKey);
+		const legacyValue = readStored(legacyKey, storage);
 		return { value: legacyValue, usedLegacy: legacyValue !== null };
 	};
 
@@ -1890,9 +1897,9 @@
 			return;
 		}
 
-		storage.setItem(scopedKey, value);
+		writeStored(scopedKey, value, storage);
 		if (legacyKey && legacyKey !== scopedKey) {
-			storage.removeItem(legacyKey);
+			removeStored(legacyKey, storage);
 		}
 	};
 
@@ -2238,7 +2245,21 @@
 		return true;
 	};
 
+	// Drafts and composer state per chat (lib/utils/storage.ts): writes never throw (they run
+	// inside `$:` statements), skip what is already stored, and the draft waits for a pause in
+	// typing; it is flushed before it is read and whenever the page is hidden or Chat goes.
+	const chatInputStore = createDebouncedStore({ delayMs: 400 });
+	const chatSessionStore = createDebouncedStore({ delayMs: 0 });
+	const flushStoredComposer = () => {
+		chatInputStore.flush();
+		chatSessionStore.flush();
+	};
+	const flushStoredComposerWhenHidden = () => {
+		if (document.visibilityState === 'hidden') flushStoredComposer();
+	};
+
 	const readChatInputState = (id: string | null | undefined = $chatId || chatIdProp) => {
+		chatInputStore.flush();
 		const scopedKey = getChatInputStateKey(id);
 		const legacyKey = getLegacyChatInputStateKey(id);
 		const { value, usedLegacy } = readStorageItem(localStorage, scopedKey, legacyKey);
@@ -2258,18 +2279,18 @@
 		const scopedKey = getChatInputStateKey(id);
 		const legacyKey = getLegacyChatInputStateKey(id);
 		const serialized = JSON.stringify(input);
-		localStorage.setItem(scopedKey, serialized);
+		chatInputStore.set(scopedKey, serialized);
 		if (legacyKey !== scopedKey) {
-			localStorage.removeItem(legacyKey);
+			chatInputStore.remove(legacyKey);
 		}
 	};
 
 	const removeChatInputState = (id: string | null | undefined = $chatId || chatIdProp) => {
 		const scopedKey = getChatInputStateKey(id);
 		const legacyKey = getLegacyChatInputStateKey(id);
-		localStorage.removeItem(scopedKey);
+		chatInputStore.remove(scopedKey);
 		if (legacyKey !== scopedKey) {
-			localStorage.removeItem(legacyKey);
+			chatInputStore.remove(legacyKey);
 		}
 	};
 
@@ -2334,9 +2355,10 @@
 	const persistChatSessionState = (id: string | null | undefined = $chatId) => {
 		const scopedKey = getChatSessionStateKey(id);
 		const legacyKey = getLegacyChatSessionStateKey(id);
-		localStorage.setItem(scopedKey, JSON.stringify(buildLocalChatSessionState()));
+		chatSessionStore.set(scopedKey, JSON.stringify(buildLocalChatSessionState()));
+		chatSessionStore.flush();
 		if (legacyKey !== scopedKey) {
-			localStorage.removeItem(legacyKey);
+			chatSessionStore.remove(legacyKey);
 		}
 	};
 
@@ -2354,6 +2376,12 @@
 
 		composerStatePersister.schedule(id, buildComposerStatePayload());
 	};
+
+	const sameIds = (a: unknown, b: unknown) =>
+		Array.isArray(a) &&
+		Array.isArray(b) &&
+		a.length === b.length &&
+		a.every((value, index) => value === b[index]);
 
 	const handleMessageInputChange = (input) => {
 		const newRE = normalizeReasoningEffortValue(input.reasoningEffort ?? null);
@@ -2381,13 +2409,17 @@
 		);
 		webSearchMode = nextWebSearchState.mode;
 		webSearchModeSource = nextWebSearchState.source;
-		selectedToolIds = Array.isArray(input.selectedToolIds)
+		// A new array on every keystroke re-ran the composer persistence below (one more
+		// storage write per key): keep the old one when the ids are the same.
+		const nextToolIds = Array.isArray(input.selectedToolIds)
 			? input.selectedToolIds.map((id) => String(id ?? '').trim()).filter(Boolean)
 			: selectedToolIds;
+		if (!sameIds(nextToolIds, selectedToolIds)) selectedToolIds = nextToolIds;
 		toolSelectionTouched = Boolean(input.toolSelectionTouched ?? toolSelectionTouched);
-		selectedSkillIds = Array.isArray(input.selectedSkillIds)
+		const nextSkillIds = Array.isArray(input.selectedSkillIds)
 			? input.selectedSkillIds.map((id) => String(id ?? '').trim()).filter(Boolean)
 			: selectedSkillIds;
+		if (!sameIds(nextSkillIds, selectedSkillIds)) selectedSkillIds = nextSkillIds;
 		skillSelectionTouched = Boolean(input.skillSelectionTouched ?? skillSelectionTouched);
 		reasoningEffort = newRE;
 		maxThinkingTokens = newMT;
@@ -2409,9 +2441,9 @@
 	const removeChatSessionState = (id: string | null | undefined = $chatId || chatIdProp) => {
 		const scopedKey = getChatSessionStateKey(id);
 		const legacyKey = getLegacyChatSessionStateKey(id);
-		localStorage.removeItem(scopedKey);
+		chatSessionStore.remove(scopedKey);
 		if (legacyKey !== scopedKey) {
-			localStorage.removeItem(legacyKey);
+			chatSessionStore.remove(legacyKey);
 		}
 	};
 
@@ -2438,13 +2470,16 @@
 			return;
 		}
 
-		const state = localStorage.getItem(fromKey);
+		chatSessionStore.flush();
+		const state = readStored(fromKey);
 		if (!state) {
 			return;
 		}
 
-		localStorage.setItem(toKey, state);
-		localStorage.removeItem(fromKey);
+		writeStored(toKey, state);
+		removeStored(fromKey);
+		chatSessionStore.forget(fromKey);
+		chatSessionStore.forget(toKey);
 	};
 
 	const setSelectionThreadsState = (nextState: PersistedSelectionThreads) => {
@@ -3553,6 +3588,9 @@
 	};
 
 	onMount(async () => {
+		cleanUpPerChatOnce();
+		window.addEventListener('pagehide', flushStoredComposer);
+		document.addEventListener('visibilitychange', flushStoredComposerWhenHidden);
 		window.addEventListener('message', onMessageHandler);
 		window.addEventListener('chat:set-input', onSetInputHandler as EventListener);
 		window.addEventListener(CHAT_EDIT_IMAGE_EVENT, onEditImageHandler as EventListener);
@@ -3692,6 +3730,9 @@
 		overviewPinnedMessageId = null;
 		overviewNavigationInFlight = false;
 		overviewFocusedMessageId.set(null);
+		flushStoredComposer();
+		window.removeEventListener('pagehide', flushStoredComposer);
+		document.removeEventListener('visibilitychange', flushStoredComposerWhenHidden);
 		window.removeEventListener('message', onMessageHandler);
 		window.removeEventListener('chat:set-input', onSetInputHandler as EventListener);
 		window.removeEventListener(CHAT_EDIT_IMAGE_EVENT, onEditImageHandler as EventListener);

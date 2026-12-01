@@ -422,6 +422,15 @@ class PersistentConfig(Generic[T]):
         if self.config_value is not None and ENABLE_PERSISTENT_CONFIG:
             log.info(f"'{env_name}' loaded from the latest database entry")
             self.value = self.config_value
+            if env_name in os.environ and self.env_value != self.config_value:
+                # The trap: the variable is set (compose, .env) but the value saved from
+                # the admin settings wins, so changing the variable seems to do nothing.
+                # Names only: the values can be keys.
+                log.warning(
+                    f"'{env_name}' is set in the environment, but the value saved in the "
+                    "database differs and is the one used (ENABLE_PERSISTENT_CONFIG); "
+                    "change it in the admin settings, or unset the variable"
+                )
         else:
             self.value = env_value
 
@@ -447,7 +456,8 @@ class PersistentConfig(Generic[T]):
         new_value = get_config_value(self.config_path)
         if new_value is not None:
             self.value = new_value
-            log.info(f"Updated {self.env_name} to new value {self.value}")
+            # not the value: many of these are API keys
+            log.info(f"Updated {self.env_name} from the database")
 
     def save(self):
         log.info(f"Saving '{self.env_name}' to the database")

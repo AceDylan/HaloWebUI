@@ -9,6 +9,7 @@
 	import { formatError } from '$lib/utils/format-error';
 	import { knowledge, user } from '$lib/stores';
 	import InlineDirtyActions from '$lib/components/admin/Settings/InlineDirtyActions.svelte';
+	import Spinner from '$lib/components/common/Spinner.svelte';
 	import { cloneSettingsSnapshot, isSettingsSnapshotEqual } from '$lib/utils/settings-dirty';
 	import AccessControl from '../common/AccessControl.svelte';
 
@@ -137,7 +138,7 @@
 		<div class=" w-full flex flex-col justify-center">
 			<div class="mb-3 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
 			{#if showIntro}
-				<div class=" text-2xl font-medium font-primary mb-2.5">
+				<div class="text-2xl font-semibold font-display tracking-tight mb-2.5">
 					{$i18n.t('Create a knowledge base')}
 				</div>
 			{:else}
@@ -153,13 +154,13 @@
 				/>
 			</div>
 
-			<div class="w-full flex flex-col gap-2.5">
+			<div class="glass-item w-full flex flex-col gap-3 p-4">
 				<div class="w-full">
-					<div class=" text-sm mb-2">{$i18n.t('What are you working on?')}</div>
+					<div class="text-sm font-medium mb-1.5">{$i18n.t('What are you working on?')}</div>
 
 					<div class="w-full mt-1">
 						<input
-							class="w-full rounded-lg py-2 px-4 text-sm bg-gray-50 dark:text-gray-300 dark:bg-gray-850 outline-hidden"
+							class="glass-input w-full px-3.5 py-2 text-sm"
 							type="text"
 							bind:value={name}
 							placeholder={$i18n.t('Name your knowledge base')}
@@ -169,11 +170,11 @@
 				</div>
 
 				<div>
-					<div class="text-sm mb-2">{$i18n.t('What are you trying to achieve?')}</div>
+					<div class="text-sm font-medium mb-1.5">{$i18n.t('What are you trying to achieve?')}</div>
 
 					<div class=" w-full mt-1">
 						<textarea
-							class="w-full resize-none rounded-lg py-2 px-4 text-sm bg-gray-50 dark:text-gray-300 dark:bg-gray-850 outline-hidden"
+							class="glass-input w-full resize-none px-3.5 py-2 text-sm"
 							rows="4"
 							bind:value={description}
 							placeholder={$i18n.t('Describe your knowledge base and objectives')}
@@ -185,7 +186,7 @@
 		</div>
 
 		<div class="mt-2">
-			<div class="px-3 py-2 bg-gray-50 dark:bg-gray-950 rounded-lg">
+			<div class="glass-item p-4">
 					<AccessControl
 						bind:accessControl
 						accessRoles={['read', 'write']}
@@ -197,41 +198,10 @@
 
 		<div class="flex justify-end mt-2">
 			<div>
-				<button
-					class=" text-sm px-4 py-2 transition rounded-lg {loading
-						? ' cursor-not-allowed bg-gray-100 dark:bg-gray-800'
-						: ' bg-gray-50 hover:bg-gray-100 dark:bg-gray-850 dark:hover:bg-gray-800'} flex items-center"
-					type="submit"
-					disabled={loading}
-				>
-					<div class=" self-center font-medium">{$i18n.t('Create Knowledge')}</div>
-
+				<button class="halo-button halo-button--primary" type="submit" disabled={loading}>
+					{$i18n.t('Create Knowledge')}
 					{#if loading}
-						<div class="ml-1.5 self-center">
-							<svg
-								class=" w-4 h-4"
-								viewBox="0 0 24 24"
-								fill="currentColor"
-								xmlns="http://www.w3.org/2000/svg"
-								><style>
-									.spinner_ajPY {
-										transform-origin: center;
-										animation: spinner_AtaB 0.75s infinite linear;
-									}
-									@keyframes spinner_AtaB {
-										100% {
-											transform: rotate(360deg);
-										}
-									}
-								</style><path
-									d="M12,1A11,11,0,1,0,23,12,11,11,0,0,0,12,1Zm0,19a8,8,0,1,1,8-8A8,8,0,0,1,12,20Z"
-									opacity=".25"
-								/><path
-									d="M10.14,1.16a11,11,0,0,0-9,8.92A1.59,1.59,0,0,0,2.46,12,1.52,1.52,0,0,0,4.11,10.7a8,8,0,0,1,6.66-6.61A1.42,1.42,0,0,0,12,2.69h0A1.57,1.57,0,0,0,10.14,1.16Z"
-									class="spinner_ajPY"
-								/></svg
-							>
-						</div>
+						<Spinner className="size-4" />
 					{/if}
 				</button>
 			</div>

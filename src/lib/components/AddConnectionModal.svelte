@@ -1678,54 +1678,60 @@
 
 	<Modal size="sm" bind:show dismissible={false}>
 	<div class="select-text flex flex-col max-h-[calc(100dvh-4rem)] overflow-hidden">
-		<div class="flex items-center justify-between dark:text-gray-100 px-5 pt-4 pb-3">
-			<div class="flex items-center gap-3">
-				<h1 class="text-lg font-medium font-primary">
+		<!-- Halo dialog header; the title stays on one line and the status chips wrap under it -->
+		<div class="halo-dialog-header pb-3">
+			<div class="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-2">
+				<h2 class="halo-dialog-header__title whitespace-nowrap">
 					{#if edit}
 						{$i18n.t('Edit Connection')}
 					{:else}
 						{$i18n.t('Add Connection')}
 					{/if}
-				</h1>
-				<!-- 启用开关移到标题旁边 -->
-				<div
-					class="flex items-center gap-2 px-2.5 py-1 rounded-full {enable
-						? 'bg-emerald-50 dark:bg-emerald-900/30'
-						: 'bg-gray-100 dark:bg-gray-800'}"
-				>
-					<span
-						class="text-xs font-medium {enable
-							? 'text-emerald-600 dark:text-emerald-400'
-							: 'text-gray-500'}">{enable ? $i18n.t('Enabled') : $i18n.t('Disabled')}</span
-					>
-					<Switch bind:state={enable} />
-				</div>
-				<!-- Responses API 状态指示器 -->
-				{#if !ollama && !gemini && !grok && !anthropic && !direct && !azure && !isForceMode}
+				</h2>
+				<div class="flex flex-wrap items-center gap-2">
+					<!-- 启用开关移到标题旁边 -->
 					<div
-						class="flex items-center gap-1.5 px-2.5 py-1 rounded-full {useResponsesApi
-							? 'bg-blue-50 dark:bg-blue-900/30'
+						class="flex shrink-0 items-center gap-2 px-2.5 py-1 rounded-full {enable
+							? 'bg-emerald-50 dark:bg-emerald-900/30'
 							: 'bg-gray-100 dark:bg-gray-800'}"
 					>
 						<span
-							class="text-xs font-medium {useResponsesApi
-								? 'text-blue-600 dark:text-blue-400'
-								: 'text-gray-500'}"
+							class="whitespace-nowrap text-xs font-medium {enable
+								? 'text-emerald-600 dark:text-emerald-400'
+								: 'text-gray-500'}">{enable ? $i18n.t('Enabled') : $i18n.t('Disabled')}</span
 						>
-							Responses API {useResponsesApi ? $i18n.t('Enabled') : $i18n.t('Disabled')}
-						</span>
+						<Switch bind:state={enable} />
 					</div>
-				{/if}
+					<!-- Responses API 状态指示器 -->
+					{#if !ollama && !gemini && !grok && !anthropic && !direct && !azure && !isForceMode}
+						<div
+							class="flex shrink-0 items-center gap-1.5 px-2.5 py-1 rounded-full {useResponsesApi
+								? 'bg-blue-50 dark:bg-blue-900/30'
+								: 'bg-gray-100 dark:bg-gray-800'}"
+						>
+							<span
+								class="whitespace-nowrap text-xs font-medium {useResponsesApi
+									? 'text-blue-600 dark:text-blue-400'
+									: 'text-gray-500'}"
+							>
+								Responses API {useResponsesApi ? $i18n.t('Enabled') : $i18n.t('Disabled')}
+							</span>
+						</div>
+					{/if}
+				</div>
 			</div>
-			<button
-				class="self-center p-1 hover:bg-gray-100 dark:hover:bg-gray-800 rounded-lg transition"
-				aria-label={$i18n.t('Close modal')}
-				on:click={() => {
-					show = false;
-				}}
-			>
-				<XMark className={'size-5'} />
-			</button>
+			<div class="halo-dialog-header__actions">
+				<button
+					type="button"
+					class="halo-dialog-header__close halo-tap-target"
+					aria-label={$i18n.t('Close modal')}
+					on:click={() => {
+						show = false;
+					}}
+				>
+					<XMark className="size-4" strokeWidth="2" />
+				</button>
+			</div>
 		</div>
 
 		<div class="flex flex-col w-full px-4 pb-4 dark:text-gray-200 flex-1 min-h-0 overflow-hidden">
@@ -1949,7 +1955,7 @@
 					<!-- 模型管理 -->
 					<CollapsibleSection title={$i18n.t('Model Management')} bind:open={modelManagementOpen}>
 						<div class="flex flex-col gap-3">
-							<div class="flex items-center justify-between">
+							<div class="flex flex-wrap items-center justify-between gap-2">
 								<div class="text-sm">
 									{#if modelIds.length > 0}
 										<span class="text-gray-700 dark:text-gray-300"
@@ -1961,7 +1967,7 @@
 										>
 									{/if}
 								</div>
-								<div class="flex items-center gap-2">
+								<div class="flex flex-wrap items-center gap-2">
 									{#if !direct}
 										<Tooltip
 											content={modelIds.length === 0
@@ -1970,7 +1976,7 @@
 										>
 											<button
 												type="button"
-												class="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700 rounded-lg transition disabled:opacity-50 disabled:cursor-not-allowed"
+												class="halo-button halo-button--secondary halo-button--sm"
 												on:click={runBatchHealthCheck}
 												disabled={batchHealthChecking || modelIds.length === 0}
 											>
@@ -1988,7 +1994,7 @@
 									{/if}
 									<button
 										type="button"
-										class="px-3 py-1.5 text-sm font-medium bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700 rounded-lg transition"
+										class="halo-button halo-button--secondary halo-button--sm"
 										on:click={() => (showModelSelector = true)}
 									>
 										{$i18n.t('Manage Models')}

@@ -168,9 +168,9 @@
 									<div class=" text-xs text-gray-500">{$i18n.t('URL')}</div>
 								</div>
 
-								<div class="flex flex-1 items-center">
+								<div class="flex flex-1 items-center gap-1.5">
 									<input
-										class="w-full flex-1 text-sm bg-transparent placeholder:text-gray-300 dark:placeholder:text-gray-700 outline-hidden"
+										class="glass-input w-full flex-1 px-3 py-1.5 text-sm"
 										type="text"
 										bind:value={url}
 										placeholder={$i18n.t('API Base URL')}
@@ -209,10 +209,10 @@
 									</Tooltip>
 								</div>
 
-								<div class="flex-1 flex items-center">
-									<div class="text-sm">/</div>
+								<div class="flex-1 flex items-center gap-1.5 mt-2">
+									<div class="text-sm text-gray-500">/</div>
 									<input
-										class="w-full text-sm bg-transparent placeholder:text-gray-300 dark:placeholder:text-gray-700 outline-hidden"
+										class="glass-input w-full px-3 py-1.5 text-sm"
 										type="text"
 										bind:value={path}
 										placeholder={$i18n.t('openapi.json Path')}
@@ -248,7 +248,7 @@
 									<div class="flex flex-1 items-center">
 										{#if auth_type === 'bearer'}
 											<SensitiveInput
-												className="w-full text-sm bg-transparent placeholder:text-gray-300 dark:placeholder:text-gray-700 outline-hidden"
+												outerClassName="glass-input flex flex-1 items-center px-3 py-1.5"
 												bind:value={key}
 												placeholder={$i18n.t('API Key')}
 												required={false}
@@ -267,7 +267,7 @@
 							<hr class=" border-gray-100 dark:border-gray-700/10 my-2.5 w-full" />
 
 							<div class="my-2 -mx-2">
-								<div class="px-3 py-2 bg-gray-50 dark:bg-gray-950 rounded-lg">
+								<div class="glass-item px-3 py-2">
 									<AccessControl bind:accessControl />
 								</div>
 							</div>
@@ -277,7 +277,7 @@
 					<div class="flex justify-end pt-3 text-sm font-medium gap-1.5">
 						{#if edit}
 							<button
-								class="px-3.5 py-1.5 text-sm font-medium dark:bg-black dark:hover:bg-gray-900 dark:text-white bg-white text-black hover:bg-gray-100 transition rounded-full flex flex-row space-x-1 items-center"
+								class="halo-button halo-button--secondary"
 								type="button"
 								on:click={() => {
 									onDelete();

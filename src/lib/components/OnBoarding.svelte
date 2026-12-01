@@ -1,70 +1,44 @@
 <script>
-	import { getContext, onMount } from 'svelte';
+	import { getContext } from 'svelte';
 	const i18n = getContext('i18n');
 
-	import { WEBUI_BASE_URL } from '$lib/constants';
+	import { WEBUI_NAME } from '$lib/stores';
 
 	import Marquee from './common/Marquee.svelte';
-	import SlideShow from './common/SlideShow.svelte';
+	import HaloConstellation from './common/HaloConstellation.svelte';
+	import StarField from './scifi/StarField.svelte';
 	import ArrowRightCircle from './icons/ArrowRightCircle.svelte';
 
 	export let show = true;
 	export let getStartedHandler = () => {};
-
-	function setLogoImage() {
-		const logo = document.getElementById('logo');
-
-		if (logo) {
-			const isDarkMode = document.documentElement.classList.contains('dark');
-
-			if (isDarkMode) {
-				const darkImage = new Image();
-				darkImage.src = '/static/favicon-dark.png';
-
-				darkImage.onload = () => {
-					logo.src = '/static/favicon-dark.png';
-					logo.style.filter = ''; // Ensure no inversion is applied if splash-dark.png exists
-				};
-
-				darkImage.onerror = () => {
-					logo.style.filter = 'invert(1)'; // Invert image if splash-dark.png is missing
-				};
-			}
-		}
-	}
-
-	$: if (show) {
-		setLogoImage();
-	}
 </script>
 
 {#if show}
-	<div class="w-full h-screen max-h-[100dvh] text-white relative">
-		<div class="fixed m-10 z-50">
-			<div class="flex space-x-2">
-				<div class=" self-center">
-					<img
-						id="logo"
-						crossorigin="anonymous"
-						src="{WEBUI_BASE_URL}/static/favicon.png"
-						class=" w-6 rounded-full"
-						alt="logo"
-					/>
-				</div>
-			</div>
+	<!-- First run (no account yet): the sign-in page's starfield and constellation, not a photo
+	     slideshow. Fixed above the sign-in page (itself fixed, which used to hide this screen and with
+	     it the only way to the admin sign-up). Always night, so its controls take the dark look. -->
+	<div
+		class="dark halo-auth__stage text-white"
+		style="position: fixed; inset: 0; z-index: 50; margin: 0; border-radius: 0; box-shadow: none"
+	>
+		<div class="halo-auth__stars" aria-hidden="true"><StarField tone="dark" /></div>
+		<div class="halo-auth__scene" aria-hidden="true"><HaloConstellation /></div>
+
+		<div class="fixed m-8 sm:m-10 z-50 flex items-center gap-2.5">
+			<svg class="halo-mark text-white" viewBox="0 0 120 120" aria-hidden="true">
+				<path class="halo-mark__ring" d="M60 17 A43 43 0 1 1 17 60" />
+				<circle class="halo-mark__core" cx="60" cy="60" r="13" />
+			</svg>
+			<span class="halo-wordmark" style="color: oklch(0.97 0.005 268)">{$WEBUI_NAME}</span>
 		</div>
 
-		<SlideShow duration={5000} />
-
 		<div
-			class="w-full h-full absolute top-0 left-0 bg-linear-to-t from-20% from-black to-transparent"
+			class="w-full h-full absolute top-0 left-0 bg-linear-to-t from-15% from-black/80 to-transparent to-60% pointer-events-none"
 		></div>
 
-		<div class="w-full h-full absolute top-0 left-0 backdrop-blur-xs bg-black/50"></div>
-
-		<div class="relative bg-transparent w-full min-h-screen flex z-10">
-			<div class="flex flex-col justify-end w-full items-center pb-10 text-center">
-				<div class="text-5xl lg:text-7xl font-secondary">
+		<div class="relative bg-transparent w-full h-full flex z-10">
+			<div class="flex flex-col justify-end w-full items-center pb-12 px-6 text-center">
+				<div class="text-4xl sm:text-5xl lg:text-7xl font-display font-semibold tracking-tight">
 					<Marquee
 						duration={5000}
 						words={[
@@ -81,25 +55,23 @@
 						]}
 					/>
 
-					<div class="mt-0.5">{$i18n.t(`wherever you are`)}</div>
+					<div class="mt-0.5 text-white/70">{$i18n.t(`wherever you are`)}</div>
 				</div>
 
 				<div class="flex justify-center mt-8">
-					<div class="flex flex-col justify-center items-center">
-						<button
-							class="relative z-20 flex p-1 rounded-full bg-white/5 hover:bg-white/10 transition font-medium text-sm"
-							on:click={() => {
-								getStartedHandler();
-							}}
-						>
-							<ArrowRightCircle className="size-6" />
-						</button>
-						<div class="mt-1.5 font-primary text-base font-medium">{$i18n.t(`Get started`)}</div>
-					</div>
+					<button
+						type="button"
+						class="halo-button halo-button--primary relative z-20"
+						style="height: 2.75rem; padding: 0 1.25rem"
+						on:click={() => {
+							getStartedHandler();
+						}}
+					>
+						{$i18n.t(`Get started`)}
+						<ArrowRightCircle className="size-5" />
+					</button>
 				</div>
 			</div>
-
-			<!-- <div class="absolute bottom-12 left-0 right-0 w-full"></div> -->
 		</div>
 	</div>
 {/if}

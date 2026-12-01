@@ -76,14 +76,16 @@
 			: [])
 	];
 
+	// Until onMount has normalized it, accessControl can be a bare {} (AddServerModal starts
+	// there): read it null-safe, since a throw here stops every later update on the page.
 	$: accessGroups =
 		accessControl !== null
-			? groups.filter((group) => accessControl.read.group_ids.includes(group.id))
+			? groups.filter((group) => accessControl?.read?.group_ids?.includes(group.id))
 			: [];
 
 	$: accessUsers =
 		accessControl !== null
-			? (users ?? []).filter((user) => accessControl.read.user_ids.includes(user.id))
+			? (users ?? []).filter((user) => accessControl?.read?.user_ids?.includes(user.id))
 			: [];
 
 	const onSelectGroup = () => {
@@ -227,7 +229,7 @@
 										options={[
 											{ value: '', label: $i18n.t('Select a group') },
 											...groups
-												.filter((group) => !accessControl.read.group_ids.includes(group.id))
+												.filter((group) => !accessControl?.read?.group_ids?.includes(group.id))
 												.map((group) => ({
 													value: group.id,
 													label: group.name
@@ -303,7 +305,7 @@
 										options={[
 											{ value: '', label: $i18n.t('Select a user') },
 											...(users ?? [])
-												.filter((user) => !accessControl.read.user_ids.includes(user.id))
+												.filter((user) => !accessControl?.read?.user_ids?.includes(user.id))
 												.map((user) => ({
 													value: user.id,
 													label: `${user.name} (${user.email})`

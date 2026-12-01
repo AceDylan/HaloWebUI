@@ -727,7 +727,7 @@
 						<div class="w-full">
 							<input
 								type="text"
-								class="text-left w-full font-semibold text-2xl font-primary bg-transparent outline-hidden"
+								class="text-left w-full font-semibold text-2xl font-display tracking-tight bg-transparent outline-hidden"
 								bind:value={knowledge.name}
 								placeholder="Knowledge Name"
 								on:input={() => {
@@ -738,7 +738,7 @@
 
 							<div class="self-center shrink-0">
 								<button
-									class="bg-gray-50 hover:bg-gray-100 disabled:hover:bg-gray-50 text-black dark:bg-gray-850 dark:hover:bg-gray-800 dark:disabled:hover:bg-gray-850 dark:text-white transition px-2 py-1 rounded-full flex gap-1 items-center disabled:opacity-60 disabled:cursor-not-allowed"
+									class="halo-button halo-button--secondary halo-button--sm"
 									type="button"
 									disabled={!canManageAcl}
 									on:click={() => {
@@ -747,10 +747,7 @@
 									}}
 								>
 									<LockClosed strokeWidth="2.5" className="size-3.5" />
-
-									<div class="text-sm font-medium shrink-0">
-										{$i18n.t('Access')}
-									</div>
+									<span>{$i18n.t('Access')}</span>
 								</button>
 							</div>
 					</div>
@@ -801,7 +798,7 @@
 
 								<div>
 									<button
-										class="self-center w-fit text-sm py-1 px-2.5 dark:text-gray-300 dark:hover:text-white hover:bg-black/5 dark:hover:bg-white/5 rounded-lg"
+										class="halo-button halo-button--primary halo-button--sm"
 										on:click={() => {
 											updateFileContentHandler();
 										}}
@@ -826,7 +823,7 @@
 						</div>
 					{:else}
 						<div class="h-full flex w-full">
-							<div class="m-auto text-xs text-center text-gray-200 dark:text-gray-700">
+							<div class="m-auto text-xs text-center text-gray-400 dark:text-gray-500">
 								{$i18n.t('Drag and drop a file to upload or select a file to view')}
 							</div>
 						</div>
@@ -859,7 +856,7 @@
 
 								<div>
 									<button
-										class="self-center w-fit text-sm py-1 px-2.5 dark:text-gray-300 dark:hover:text-white hover:bg-black/5 dark:hover:bg-white/5 rounded-lg"
+										class="halo-button halo-button--primary halo-button--sm"
 										on:click={() => {
 											updateFileContentHandler();
 										}}
@@ -890,11 +887,8 @@
 				class="{largeScreen ? 'shrink-0 w-72 max-w-72' : 'flex-1'}
 			flex
 			py-2
-			rounded-2xl
-			border
-			border-gray-50
-			h-full
-			dark:border-gray-850"
+			glass-item
+			h-full"
 			>
 				<div class=" flex flex-col w-full space-x-2 rounded-lg h-full">
 					<div class="w-full h-full flex flex-col">

@@ -320,7 +320,7 @@ class Tools:
 
 							<div class="self-center shrink-0">
 								<button
-									class="bg-gray-50 hover:bg-gray-100 disabled:hover:bg-gray-50 text-black dark:bg-gray-850 dark:hover:bg-gray-800 dark:disabled:hover:bg-gray-850 dark:text-white transition px-2 py-1 rounded-full flex gap-1 items-center disabled:opacity-60 disabled:cursor-not-allowed"
+									class="halo-button halo-button--secondary halo-button--sm"
 									type="button"
 									disabled={!canManageAcl}
 									on:click={() => {
@@ -329,10 +329,7 @@ class Tools:
 									}}
 								>
 									<LockClosed strokeWidth="2.5" className="size-3.5" />
-
-									<div class="text-sm font-medium shrink-0">
-										{$i18n.t('Access')}
-									</div>
+									<span>{$i18n.t('Access')}</span>
 								</button>
 							</div>
 						</div>

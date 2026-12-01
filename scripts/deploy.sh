@@ -105,7 +105,9 @@ dst.close()
 print(row[0] if row else "")' "$db_in_container" "${db_in_container%/*}/.deploy-snapshot.tmp") ||
         { rm -f "$datadir/.deploy-snapshot.tmp"; echo "Database snapshot failed" >&2; return 1; }
     snapshot="$snapdir/webui-$old_sha.db"
-    mv "$datadir/.deploy-snapshot.tmp" "$snapshot.tmp" && mv "$snapshot.tmp" "$snapshot" &&
+    # The whole database, password hashes included: owner only.
+    chmod 600 "$datadir/.deploy-snapshot.tmp" &&
+        mv "$datadir/.deploy-snapshot.tmp" "$snapshot.tmp" && mv "$snapshot.tmp" "$snapshot" &&
         printf '%s\n' "$snapshot_version" > "$snapdir/webui-$old_sha.alembic" ||
         { rm -f "$datadir/.deploy-snapshot.tmp" "$snapshot.tmp"; echo "Could not store the snapshot" >&2; return 1; }
     echo "database snapshot: $snapshot (schema $snapshot_version)"

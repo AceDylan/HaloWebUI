@@ -181,6 +181,7 @@ def test_success_snapshots_the_database_and_keeps_only_that_snapshot(host, tmp_p
     # taken before the switch: the old schema, without what the new release wrote
     assert _db(tmp_path, f"backups/db/webui-{old}.db") == ("old_rev", ["before-deploy"])
     assert (snapdir / f"webui-{old}.alembic").read_text().strip() == "old_rev"
+    assert ((snapdir / f"webui-{old}.db").stat().st_mode & 0o777) == 0o600
     assert _db(tmp_path) == ("new_rev", ["before-deploy", "during-deploy"])
     assert not (tmp_path / "data" / ".deploy-snapshot.tmp").exists()
 

@@ -62,6 +62,26 @@ def _set_cached_user(user_id: str, user):
             del _user_cache[k]
 
 
+# "Last active" is shown in minutes; writing it on every authenticated request was a
+# user-row UPDATE per request (a page load is dozens). At most one per user a minute.
+LAST_ACTIVE_WRITE_INTERVAL_SECONDS = 60
+_last_active_written: dict[str, float] = {}
+
+
+def should_record_last_active(user_id: str, now: Optional[float] = None) -> bool:
+    """True when ``user_id``'s last-active time is due a write (and counts it as written)."""
+    now = time.monotonic() if now is None else now
+    last = _last_active_written.get(user_id)
+    if last is not None and now - last < LAST_ACTIVE_WRITE_INTERVAL_SECONDS:
+        return False
+    _last_active_written[user_id] = now
+    if len(_last_active_written) > 10000:
+        cutoff = now - LAST_ACTIVE_WRITE_INTERVAL_SECONDS
+        for key in [k for k, v in _last_active_written.items() if v < cutoff]:
+            _last_active_written.pop(key, None)
+    return True
+
+
 def invalidate_cached_user(user_id: Optional[str] = None):
     if user_id:
         _user_cache.pop(user_id, None)
@@ -374,7 +394,7 @@ def get_current_user(
 
         # Refresh the user's last active timestamp asynchronously
         # to prevent blocking the request
-        if background_tasks:
+        if background_tasks and should_record_last_active(user.id):
             background_tasks.add_task(Users.update_user_last_active_by_id, user.id)
 
         # One-time/conditional migration for per-user external connections.
@@ -396,7 +416,7 @@ def get_current_user_by_api_key(api_key: str):
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail=ERROR_MESSAGES.INVALID_TOKEN,
         )
-    else:
+    elif should_record_last_active(user.id):
         Users.update_user_last_active_by_id(user.id)
 
     return user

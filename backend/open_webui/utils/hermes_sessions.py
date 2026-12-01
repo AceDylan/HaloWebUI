@@ -9,6 +9,7 @@ here is there when the session is picked up from Telegram again.
 """
 
 import asyncio
+import hashlib
 import json
 import logging
 import re
@@ -18,10 +19,11 @@ from typing import Any, Optional
 
 import aiohttp
 from fastapi import HTTPException
+from sqlalchemy.orm.attributes import flag_modified
 
 from open_webui.env import AIOHTTP_CLIENT_SESSION_SSL, SRC_LOG_LEVELS
 from open_webui.internal.db import get_db
-from open_webui.models.chats import ChatModel, Chats
+from open_webui.models.chats import Chat, ChatModel, Chats
 from open_webui.utils.hermes_agent import (
     _resolve_hermes_connection,
     _serialize_blocks,
@@ -48,6 +50,22 @@ IMPORT_MESSAGE_LIMIT = 500
 TOOL_PREVIEW_MAX_CHARS = 200
 HERMES_SESSION_META_KEY = "hermes_session"
 SESSION_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$")
+
+# A background runner's completion notice as a Telegram / QQ session records it
+# (integrations/hermes-runner/reclaude-notify.py, build_session_notice): a user-role
+# row whose first line is the notice, then a "（下面的报告已由 runner 直接发给用户…）"
+# line for the model, a blank line, and the report the runner already sent to the
+# chat. The older follow-up form (build_prompt) has instruction lines and no report;
+# hermes' own reply under it is the report then.
+RUN_NOTICE_RE = re.compile(r"^\s*\[后台任务完成通知\]\s*(\S+)\s+运行\s+(\S+)\s+已结束")
+# The report's own cut ("…（后面还有约 N 字，完整结果在 <result.md>，需要时让 Hermes 读取）",
+# build_digest): Telegram gets at most 6000 characters of result.md.
+TRUNCATED_REPORT_RE = re.compile(
+    r"\n\n…（后面还有约 \d+ 字，完整结果在 (/[^\s，]+/result\.md)，需要时让 Hermes 读取）"
+)
+FULL_REPORT_MAX_BYTES = 1024 * 1024
+FULL_REPORT_TIMEOUT_SECONDS = 15
+QUOTA_FOOTER_MARKERS = ("reclaude 额度", "官方 Claude 额度", "offiagy 额度")
 
 
 class HermesSessionsError(Exception):
@@ -437,6 +455,29 @@ def _tool_block(index: int, call: dict) -> str:
     )
 
 
+def split_run_notice(text: str) -> Optional[dict]:
+    """A runner's completion notice row, split into what the chat shows.
+
+    ``{"notice": first line, "agent", "run_id", "report"}``; ``report`` is the
+    text after the first blank line (the runner's report, already sent to the
+    person) and empty for the older form whose extra lines only instruct the
+    model. None for any other text.
+    """
+    match = RUN_NOTICE_RE.match(text or "")
+    if not match:
+        return None
+    first, _, rest = (text or "").strip().partition("\n")
+    # The lines up to the first blank one tell hermes what to do with the
+    # report ("不要再转述…完整结果见 …"); they are not for the person.
+    _instructions, sep, report = rest.partition("\n\n")
+    return {
+        "notice": first.strip(),
+        "agent": match.group(1),
+        "run_id": match.group(2),
+        "report": report.strip() if sep else "",
+    }
+
+
 def fold_transcript(messages: list[dict]) -> list[dict]:
     """One chat turn per user message.
 
@@ -444,6 +485,14 @@ def fold_transcript(messages: list[dict]) -> list[dict]:
     user message followed by a single assistant message, so assistant text and
     tool calls are appended to the current turn in order; tool results and
     system rows are dropped (live runs show tool cards as "Tool Executed" too).
+
+    A runner's completion notice (see :data:`RUN_NOTICE_RE`) becomes the notice
+    line plus the report as its reply, the way a report delivered to this web
+    chat is stored (hermes_notify.append_report_turn): the turn carries
+    ``notice`` ({"source", "run_id"}) for the user message's ``hermes_notice``.
+    A turn may end up with no reply at all (a question the session never
+    answered); build_chat_payload leaves its user message as the leaf instead
+    of inventing an empty reply.
     """
     turns: list[dict] = []
     current: Optional[dict] = None
@@ -451,14 +500,27 @@ def fold_transcript(messages: list[dict]) -> list[dict]:
     for message in messages:
         if not isinstance(message, dict):
             continue
+        # Compaction scaffolding hermes blanks out for clients.
+        if message.get("display_kind") == "hidden":
+            continue
         role = message.get("role")
         if role == "user":
+            text = _text(message.get("content"))
+            notice = split_run_notice(text)
             current = {
-                "user": _text(message.get("content")),
+                "user": notice["notice"] if notice else text,
                 "assistant": [],
                 "timestamp": _timestamp(message),
                 "completed_at": None,
             }
+            if notice:
+                current["notice"] = {
+                    "source": f"{notice['agent']}-runner"[:64],
+                    "run_id": notice["run_id"][:128],
+                }
+                if notice["report"]:
+                    current["assistant"].append(notice["report"])
+                    current["completed_at"] = current["timestamp"]
             turns.append(current)
         elif role == "assistant":
             if current is None:
@@ -480,30 +542,51 @@ def fold_transcript(messages: list[dict]) -> list[dict]:
 
 
 def build_chat_payload(session: dict, turns: list[dict], model: dict) -> dict:
-    """The chat JSON the web client would have produced for these turns."""
+    """The chat JSON the web client would have produced for these turns.
+
+    Never an assistant message without content: the page shows a finished
+    empty reply as "the model returned an empty response". A turn with no
+    reply leaves its user message as the next node's parent (or the leaf),
+    marked ``done`` so the composer does not take it for a reply still
+    streaming (Chat.svelte's ``messages.at(-1).done != true`` check) and
+    queue the next message behind it forever.
+    """
     model_id = model["id"]
     model_name = model.get("name") or model_id
     messages: dict[str, dict] = {}
     order: list[str] = []
     parent_id: Optional[str] = None
+
+    def add(message: dict) -> None:
+        nonlocal parent_id
+        message["parentId"] = parent_id
+        message["childrenIds"] = []
+        if parent_id is not None:
+            messages[parent_id]["childrenIds"].append(message["id"])
+        messages[message["id"]] = message
+        order.append(message["id"])
+        parent_id = message["id"]
+
     for turn in turns:
-        user_id = str(uuid.uuid4())
-        assistant_id = str(uuid.uuid4())
-        messages[user_id] = {
-            "id": user_id,
-            "parentId": parent_id,
-            "childrenIds": [assistant_id],
+        reply = "\n\n".join(part for part in turn["assistant"] if part).strip()
+        user = {
+            "id": str(uuid.uuid4()),
             "role": "user",
             "content": turn["user"],
             "timestamp": turn["timestamp"],
             "models": [model_id],
         }
+        if turn.get("notice"):
+            user["hermes_notice"] = dict(turn["notice"])
+        if not reply:
+            user["done"] = True
+        add(user)
+        if not reply:
+            continue
         assistant = {
-            "id": assistant_id,
-            "parentId": user_id,
-            "childrenIds": [],
+            "id": str(uuid.uuid4()),
             "role": "assistant",
-            "content": "\n\n".join(turn["assistant"]),
+            "content": reply,
             "model": model_id,
             "modelName": model_name,
             "modelIdx": 0,
@@ -514,16 +597,15 @@ def build_chat_payload(session: dict, turns: list[dict], model: dict) -> dict:
             assistant["completedAt"] = turn["completed_at"]
         if model.get("model_ref") is not None:
             assistant["model_ref"] = model["model_ref"]
-        messages[assistant_id] = assistant
-        if parent_id is not None:
-            messages[parent_id]["childrenIds"].append(user_id)
-        parent_id = assistant_id
-        order.extend([user_id, assistant_id])
+        add(assistant)
 
     title = (session.get("title") or "").strip()
-    if not title and turns:
-        first_line = turns[0]["user"].strip().splitlines()
-        title = first_line[0][:60] if first_line else ""
+    if not title:
+        for turn in turns:
+            if turn.get("notice") or not turn["user"].strip():
+                continue
+            title = turn["user"].strip().splitlines()[0][:60]
+            break
     return {
         "id": session["id"],
         "title": title or "Hermes session",
@@ -553,19 +635,240 @@ def _insert_chat_with_id(user_id: str, chat_id: str, payload: dict, meta: dict) 
         return ChatModel.model_validate(row)
 
 
+def _digest(value: Any) -> str:
+    return hashlib.sha256(
+        json.dumps(value, ensure_ascii=False, sort_keys=True, default=str).encode("utf-8")
+    ).hexdigest()
+
+
+def history_fingerprint(chat: Optional[dict]) -> str:
+    """What the person can change in a chat: its messages' ids, roles and text.
+
+    Other per-message fields (status history, a rendered card, a read mark)
+    are written by the page as it shows the chat and say nothing about the
+    chat having been continued.
+    """
+    history = (chat or {}).get("history") if isinstance(chat, dict) else None
+    messages = history.get("messages") if isinstance(history, dict) else None
+    items = sorted(
+        (str(message_id), message.get("role"), message.get("content"))
+        for message_id, message in (messages or {}).items()
+        if isinstance(message, dict)
+    ) if isinstance(messages, dict) else []
+    return _digest(items)
+
+
+def imported_chat_untouched(chat: Optional[dict], meta: Optional[dict]) -> bool:
+    """True when an imported chat is still exactly what the import wrote.
+
+    A chat continued here (a message sent, a reply regenerated, an answer
+    edited, a runner report delivered) is the person's own from then on and
+    a new import must not replace it. Imports since this check record the
+    fingerprint of what they wrote; earlier ones always wrote exactly two
+    messages per imported turn, so for those the message count is the
+    evidence (an in-place edit of one of those messages is the case it
+    cannot see).
+    """
+    entry = (meta or {}).get(HERMES_SESSION_META_KEY) if isinstance(meta, dict) else None
+    if not isinstance(entry, dict):
+        return False
+    recorded = entry.get("history_fingerprint")
+    if recorded:
+        return history_fingerprint(chat) == recorded
+    history = (chat or {}).get("history") if isinstance(chat, dict) else None
+    messages = history.get("messages") if isinstance(history, dict) else None
+    turns = entry.get("imported_turns")
+    if not isinstance(messages, dict) or not isinstance(turns, int) or turns <= 0:
+        return False
+    return len(messages) == 2 * turns and not any(
+        isinstance(message, dict) and message.get("hermes_notice")
+        for message in messages.values()
+    )
+
+
+def _strip_result_header(body: str, agent: str, run_id: str) -> str:
+    """result.md without the runner's own header (reclaude-notify.py's
+    _strip_result_header): the report's first two lines already say it."""
+    lines = body.splitlines()
+    if not lines or not re.match(
+        rf"#\s+{re.escape(agent)}\s+run\s+{re.escape(run_id)}\s*$", lines[0].strip()
+    ):
+        return body
+    for index, line in enumerate(lines[1:], start=1):
+        if line.strip() == "---":
+            return "\n".join(lines[index + 1 :]).strip()
+        if line.strip() and not line.lstrip().startswith("- "):
+            break
+    return body
+
+
+def _report_body(result_md: str, agent: str, run_id: str) -> str:
+    """result.md as build_digest puts it under the report's header lines."""
+    body = _strip_result_header(result_md.strip(), agent, run_id)
+    head, _, last = body.rpartition("\n")
+    if any(marker in last for marker in QUOTA_FOOTER_MARKERS):
+        body = re.sub(r"\n+-{3,}\s*$", "", head.rstrip()).rstrip()
+    return body
+
+
+def expand_truncated_report(report: str, result_md: str, agent: str, run_id: str) -> Optional[str]:
+    """The report with its cut body replaced by the whole of result.md.
+
+    None when the report was not cut, or when result.md does not continue the
+    excerpt the report holds (a different file, a rewritten body) — then the
+    report stays as Telegram got it.
+    """
+    match = TRUNCATED_REPORT_RE.search(report or "")
+    if not match:
+        return None
+    start = report.find("\n\n")
+    if start < 0 or start >= match.start():
+        return None
+    excerpt = report[start + 2 : match.start()].rstrip()
+    body = _report_body(result_md or "", agent, run_id)
+    if not excerpt or not body.startswith(excerpt) or len(body) <= len(excerpt):
+        return None
+    return report[: start + 2] + body + report[match.end() :]
+
+
+async def _fetch_result_md(root: str, headers: dict, path: str) -> Optional[str]:
+    """result.md through hermes' GET /v1/media (the endpoint HaloWebUI already
+    reads a report's MEDIA files from); None when hermes refuses or is away."""
+    timeout = aiohttp.ClientTimeout(total=FULL_REPORT_TIMEOUT_SECONDS)
+    try:
+        async with aiohttp.ClientSession(trust_env=True, timeout=timeout) as session:
+            async with session.get(
+                f"{root}/v1/media",
+                params={"path": path},
+                headers=headers,
+                ssl=AIOHTTP_CLIENT_SESSION_SSL,
+            ) as resp:
+                if resp.status != 200:
+                    return None
+                data = await resp.content.read(FULL_REPORT_MAX_BYTES + 1)
+                if len(data) > FULL_REPORT_MAX_BYTES:
+                    return None
+                return data.decode("utf-8", errors="replace")
+    except Exception as e:
+        log.info("hermes session import: full report %s not read: %s", path, e)
+        return None
+
+
+async def complete_truncated_reports(turns: list[dict], root: str, headers: dict) -> None:
+    """Telegram gets a runner report cut at 6000 characters; the chat shows the
+    whole result.md when hermes can hand it over, the cut report otherwise."""
+    for turn in turns:
+        notice = turn.get("notice")
+        if not notice or not turn["assistant"]:
+            continue
+        report = turn["assistant"][0]
+        match = TRUNCATED_REPORT_RE.search(report)
+        if not match:
+            continue
+        path = match.group(1)
+        run_id = notice.get("run_id") or ""
+        # Only the run's own result.md, never a path the text merely names.
+        if not run_id or f"/{run_id}/" not in path or ".." in path:
+            continue
+        result_md = await _fetch_result_md(root, headers, path)
+        if not result_md:
+            continue
+        agent = (notice.get("source") or "").removesuffix("-runner")
+        expanded = expand_truncated_report(report, result_md, agent, run_id)
+        if expanded:
+            turn["assistant"][0] = expanded
+
+
+def _import_meta_entry(session_id: str, session: dict, turns: list[dict], payload: dict) -> dict:
+    return {
+        "session_id": session_id,
+        "source": session.get("source"),
+        "imported_at": int(time.time()),
+        "imported_turns": len(turns),
+        # Without the times: a row hermes stored without one is stamped "now".
+        "transcript_fingerprint": _digest(
+            [
+                {k: v for k, v in turn.items() if k not in ("timestamp", "completed_at")}
+                for turn in turns
+            ]
+        ),
+        "history_fingerprint": history_fingerprint(payload),
+    }
+
+
+def _replace_imported_chat(
+    user_id: str, chat_id: str, payload: dict, entry: dict
+) -> Optional[ChatModel]:
+    """Swap an untouched imported chat's messages for a fresh import.
+
+    The check is repeated under the row lock, so a message sent from the page
+    between reading the chat and writing it wins over the import. The title,
+    folder, pins, tags and composer settings stay; None when the chat is gone
+    or was continued meanwhile.
+    """
+    with get_db() as db:
+        row = (
+            db.query(Chat)
+            .filter(Chat.id == chat_id, Chat.user_id == user_id)
+            .with_for_update()
+            .first()
+        )
+        if row is None or not imported_chat_untouched(row.chat, row.meta):
+            return None
+        chat = dict(row.chat or {})
+        chat.pop("messages", None)
+        chat["history"] = payload["history"]
+        chat["models"] = payload["models"]
+        chat["title"] = row.title or chat.get("title") or payload["title"]
+        row.chat = chat
+        flag_modified(row, "chat")
+        meta = dict(row.meta) if isinstance(row.meta, dict) else {}
+        meta[HERMES_SESSION_META_KEY] = entry
+        row.meta = meta
+        flag_modified(row, "meta")
+        row.updated_at = Chats._next_user_chat_timestamp(db, user_id)
+        db.commit()
+        db.refresh(row)
+        return ChatModel.model_validate(row)
+
+
+async def _announce_reimport(user_id: str, chat_id: str) -> None:
+    """Tell open tabs of the chat to reload it (Chat.svelte: chat:reload)."""
+    try:
+        from open_webui.socket.main import get_event_emitter
+
+        emitter = get_event_emitter(
+            {"user_id": user_id, "chat_id": chat_id, "message_id": ""}, update_db=False
+        )
+        await emitter(
+            {"type": "chat:reload", "data": {"reason": "hermes_import", "source": "hermes_import"}}
+        )
+    except Exception as e:  # the chat is saved; it shows on the next open
+        log.info("hermes session re-import: reload event for %s failed: %s", chat_id, e)
+
+
 async def import_session(
     request, user, *, session_id: str, model_id: Optional[str] = None
 ) -> dict:
+    """Import a hermes session as the chat with the session's id.
+
+    Importing again refreshes the chat from hermes' transcript (turns said on
+    Telegram since, or what an earlier import got wrong) as long as nobody
+    continued the chat here (:func:`imported_chat_untouched`); a continued
+    chat is left as it is.
+    """
     validate_session_id(session_id)
     existing = Chats.get_chat_by_id_and_user_id(session_id, user.id)
-    if existing is not None:
-        return {
-            "chat_id": existing.id,
-            "title": existing.title,
-            "created": False,
-            "imported_turns": 0,
-        }
-    if Chats.get_chat_by_id(session_id) is not None:
+    unchanged = {
+        "chat_id": existing.id if existing else session_id,
+        "title": existing.title if existing else "",
+        "created": False,
+        "updated": False,
+        "imported_turns": 0,
+    }
+    if existing is not None and not imported_chat_untouched(existing.chat, existing.meta):
+        return unchanged
+    if existing is None and Chats.get_chat_by_id(session_id) is not None:
         raise HermesSessionsError(409, "this hermes session is already another user's chat")
 
     model = await resolve_hermes_model(request, user, model_id)
@@ -587,26 +890,46 @@ async def import_session(
     )
     turns = fold_transcript(page.get("data") or [])
     if not turns:
+        if existing is not None:
+            return unchanged
         raise HermesSessionsError(422, "hermes session has no conversation to import")
+    await complete_truncated_reports(turns, root, headers)
 
     payload = build_chat_payload({**session, "id": session_id}, turns, model)
-    meta = {
-        HERMES_SESSION_META_KEY: {
-            "session_id": session_id,
-            "source": session.get("source"),
-            "imported_at": int(time.time()),
+    entry = _import_meta_entry(session_id, session, turns, payload)
+
+    if existing is not None:
+        previous = (existing.meta or {}).get(HERMES_SESSION_META_KEY) or {}
+        if previous.get("transcript_fingerprint") == entry["transcript_fingerprint"]:
+            return unchanged  # nothing new in hermes since the last import
+        chat = _replace_imported_chat(user.id, session_id, payload, entry)
+        if chat is None:
+            return unchanged
+        await _announce_reimport(user.id, session_id)
+        log.info(
+            f"re-imported hermes {source} session {session_id} for user {user.id} "
+            f"({len(turns)} turns)"
+        )
+        return {
+            "chat_id": chat.id,
+            "title": chat.title,
+            "created": False,
+            "updated": True,
             "imported_turns": len(turns),
         }
-    }
-    chat = _insert_chat_with_id(user.id, session_id, payload, meta)
+
+    chat = _insert_chat_with_id(
+        user.id, session_id, payload, {HERMES_SESSION_META_KEY: entry}
+    )
     log.info(
-        f"imported hermes {session.get('source')} session {session_id} "
+        f"imported hermes {source} session {session_id} "
         f"as chat for user {user.id} ({len(turns)} turns)"
     )
     return {
         "chat_id": chat.id,
         "title": chat.title,
         "created": True,
+        "updated": False,
         "imported_turns": len(turns),
     }
 

@@ -364,4 +364,30 @@ describe('HermesSessionsModal: each surface is read one page at a time', () => {
 		expect(api.getHermesSessions.mock.calls.at(-1)[2]).toMatchObject({ offset: 0 });
 		expect(byText('button', 'Load more')).toBeUndefined();
 	});
+
+	it('refreshes the history when importing again rebuilt the chat, not when it changed nothing', async () => {
+		const { goto } = await import('$app/navigation');
+		for (const [answer, expected] of [
+			[{ created: false, updated: true }, 1],
+			[{ created: false, updated: false }, 0]
+		] as const) {
+			api.importHermesSession.mockImplementation(async (_token: string, id: string) => ({
+				chat_id: id,
+				title: id,
+				imported_turns: 3,
+				...answer
+			}));
+			(goto as any).mockClear();
+			await openModal();
+			const changes = vi.fn();
+			app.$on('change', changes);
+			(rows()[0] as any).click();
+			await waitFor(() => (goto as any).mock.calls.length > 0, 'navigation to the chat');
+			expect((goto as any).mock.calls[0][0]).toBe('/c/telegram-0');
+			expect(changes).toHaveBeenCalledTimes(expected);
+			app.$destroy();
+			target.remove();
+			app = null;
+		}
+	});
 });

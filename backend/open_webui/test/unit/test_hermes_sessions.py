@@ -534,3 +534,381 @@ def test_an_older_hermes_says_it_cannot_stop_runners(monkeypatch):
         asyncio.run(sessions.stop_background_runner(None, SimpleNamespace(id="u1"), rid))
     assert error.value.status_code == 501 and "重启网关" in error.value.detail
     assert progress.get_runner_progress(rid) is not None
+
+
+# ------------------------------------------------- runner notices on import
+
+RUN_ID = "20261201-124338-db684bc0"
+NOTICE_LINE = (
+    f"[后台任务完成通知] reclaude 运行 {RUN_ID} 已结束，状态：success，"
+    "Claude 会话：3934b840-a8bf-476a-b4c9-a89d1760b88d。"
+)
+REPORT = (
+    f"✅ reclaude 运行 {RUN_ID} · 已完成\n"
+    "claude-fable-5-2 · $37.15 · 37 轮 · 23 分 4 秒\n\n"
+    "# HaloWebUI 全面梳理\n\n正文……\n\n"
+    "↩️ 要接着做：引用回复这条报告写新要求，回到同一个会话（不经过模型）。"
+)
+
+
+def _session_notice(report=REPORT):
+    # reclaude-notify.py build_session_notice, as runner-deliver.py mirrors it
+    return (
+        f"{NOTICE_LINE}\n"
+        f"（下面的报告已由 runner 直接发给用户，不要再转述；用户接着问时以它为准，"
+        f"完整结果见 /root/.hermes/reclaude-runs/{RUN_ID}/result.md。）\n\n" + report
+    )
+
+
+def _runner_transcript():
+    return [
+        {"role": "user", "content": "/reclaude 梳理 halowebui", "timestamp": 100.0},
+        {"role": "assistant", "content": "已交给 reclaude 在后台做。", "timestamp": 100.0},
+        {"role": "user", "content": _session_notice(), "timestamp": 200.0},
+    ]
+
+
+def _walk(payload):
+    messages = payload["history"]["messages"]
+    chain, current = [], messages[payload["history"]["currentId"]]
+    while current is not None:
+        chain.append(current)
+        current = messages.get(current["parentId"]) if current["parentId"] else None
+    return list(reversed(chain))
+
+
+def _no_empty_finished_replies(payload):
+    for message in payload["history"]["messages"].values():
+        if message["role"] == "assistant":
+            assert message["content"].strip(), message
+
+
+def test_split_run_notice_keeps_the_first_line_and_the_report():
+    split = hs_split(_session_notice())
+    assert split["notice"] == NOTICE_LINE
+    assert split["agent"] == "reclaude" and split["run_id"] == RUN_ID
+    assert split["report"] == REPORT
+    assert "不要再转述" not in split["report"]
+    # the older follow-up form: instructions only, the model's reply is the report
+    older = hs_split(NOTICE_LINE + "\n请用 read_file 读取 /x/result.md，如实转述给我。")
+    assert older["notice"] == NOTICE_LINE and older["report"] == ""
+    assert hs_split("后台任务完成通知是什么？") is None
+
+
+def hs_split(text):
+    from open_webui.utils.hermes_sessions import split_run_notice
+
+    return split_run_notice(text)
+
+
+def test_a_runner_notice_imports_as_the_notice_line_and_the_report_reply():
+    turns = fold_transcript(_runner_transcript())
+    payload = build_chat_payload({"id": "s", "title": ""}, turns, {"id": "hermes"})
+
+    chain = _walk(payload)
+    assert [m["role"] for m in chain] == ["user", "assistant", "user", "assistant"]
+    notice, report = chain[2], chain[3]
+    # what the web chat stores for a report it receives (hermes_notify.append_report_turn)
+    assert notice["content"] == NOTICE_LINE
+    assert notice["hermes_notice"] == {"source": "reclaude-runner", "run_id": RUN_ID}
+    assert report["content"] == REPORT and report["done"] is True
+    assert report["completedAt"] == 200
+    assert payload["history"]["currentId"] == report["id"]
+    _no_empty_finished_replies(payload)
+    # the title comes from what the person said, not from the notice
+    assert payload["title"] == "/reclaude 梳理 halowebui"
+
+
+def test_a_notice_hermes_answered_keeps_the_answer_under_the_report():
+    transcript = _runner_transcript() + [
+        {"role": "assistant", "content": "补充：已归档。", "timestamp": 201.0}
+    ]
+    chain = _walk(build_chat_payload({"id": "s"}, fold_transcript(transcript), {"id": "m"}))
+    assert chain[-1]["content"] == REPORT + "\n\n补充：已归档。"
+
+
+def test_an_unanswered_question_is_the_leaf_and_never_an_empty_reply():
+    transcript = _runner_transcript() + [
+        {"role": "user", "content": "按你推荐修复", "timestamp": 300.0},
+    ]
+    payload = build_chat_payload({"id": "s"}, fold_transcript(transcript), {"id": "m"})
+
+    _no_empty_finished_replies(payload)
+    leaf = payload["history"]["messages"][payload["history"]["currentId"]]
+    assert leaf["role"] == "user" and leaf["content"] == "按你推荐修复"
+    # Chat.svelte holds a new message while messages.at(-1).done != true
+    assert leaf["done"] is True and leaf["childrenIds"] == []
+    assert payload["history"]["messages"][leaf["parentId"]]["role"] == "assistant"
+
+
+def test_two_questions_in_a_row_chain_without_an_empty_reply_between():
+    payload = build_chat_payload(
+        {"id": "s"},
+        fold_transcript(
+            [
+                {"role": "user", "content": "第一问", "timestamp": 1},
+                {"role": "user", "content": "第二问", "timestamp": 2},
+                {"role": "assistant", "content": "答", "timestamp": 3},
+            ]
+        ),
+        {"id": "m"},
+    )
+    assert [m["content"] for m in _walk(payload)] == ["第一问", "第二问", "答"]
+    _no_empty_finished_replies(payload)
+
+
+def test_hidden_compaction_rows_are_not_imported():
+    turns = fold_transcript(
+        [
+            {"role": "user", "content": "hi", "timestamp": 1},
+            {"role": "user", "content": "", "display_kind": "hidden", "timestamp": 2},
+            {"role": "assistant", "content": "hello", "timestamp": 3},
+        ]
+    )
+    assert [(t["user"], t["assistant"]) for t in turns] == [("hi", ["hello"])]
+
+
+def test_a_cut_report_is_completed_from_result_md_when_hermes_has_it():
+    from open_webui.utils.hermes_sessions import expand_truncated_report
+
+    path = f"/root/.hermes/reclaude-runs/{RUN_ID}/result.md"
+    full_body = "# 标题\n\n" + "长正文" * 50
+    cut = (
+        f"✅ reclaude 运行 {RUN_ID} · 已完成\nclaude · 3 轮\n\n"
+        + full_body[:40].rstrip()
+        + f"\n\n…（后面还有约 {len(full_body) - 40} 字，完整结果在 {path}，需要时让 Hermes 读取）"
+        + "\n\n↩️ 要接着做：引用回复这条报告写新要求。\n\n**reclaude 额度** 5h 10%"
+    )
+    result_md = (
+        f"# reclaude run {RUN_ID}\n- status: success\n- turns: 3\n---\n"
+        + full_body
+        + "\n\n---\n**reclaude 额度** 5h 10%"
+    )
+    expanded = expand_truncated_report(cut, result_md, "reclaude", RUN_ID)
+    assert expanded is not None
+    assert full_body in expanded and "后面还有约" not in expanded
+    assert expanded.startswith(f"✅ reclaude 运行 {RUN_ID} · 已完成\nclaude · 3 轮\n\n# 标题")
+    assert expanded.endswith("↩️ 要接着做：引用回复这条报告写新要求。\n\n**reclaude 额度** 5h 10%")
+    # a result.md that does not continue the excerpt leaves the report as it was
+    assert expand_truncated_report(cut, "something else", "reclaude", RUN_ID) is None
+    assert expand_truncated_report(REPORT, result_md, "reclaude", RUN_ID) is None
+
+
+def test_import_completes_a_cut_report_through_hermes_media(monkeypatch):
+    import open_webui.utils.hermes_sessions as hs
+
+    path = f"/root/.hermes/reclaude-runs/{RUN_ID}/result.md"
+    body = "全文" * 100
+    cut = (
+        f"✅ reclaude 运行 {RUN_ID} · 已完成\n\n{body[:20]}"
+        f"\n\n…（后面还有约 180 字，完整结果在 {path}，需要时让 Hermes 读取）"
+    )
+    fetched = []
+
+    async def fake_fetch(root, headers, wanted):
+        fetched.append(wanted)
+        return body
+
+    monkeypatch.setattr(hs, "_fetch_result_md", fake_fetch)
+    turns = fold_transcript([{"role": "user", "content": _session_notice(cut), "timestamp": 5}])
+    asyncio.run(hs.complete_truncated_reports(turns, "http://hermes", {}))
+    assert fetched == [path]
+    assert turns[0]["assistant"] == [f"✅ reclaude 运行 {RUN_ID} · 已完成\n\n{body}"]
+
+    # hermes cannot hand it over: the cut report stays
+    async def refused(root, headers, wanted):
+        return None
+
+    monkeypatch.setattr(hs, "_fetch_result_md", refused)
+    turns = fold_transcript([{"role": "user", "content": _session_notice(cut), "timestamp": 5}])
+    asyncio.run(hs.complete_truncated_reports(turns, "http://hermes", {}))
+    assert turns[0]["assistant"] == [cut]
+
+
+# ------------------------------------------------------------ re-import
+
+
+def _legacy_import(session_id):
+    """The chat an import before this fix wrote: two messages a turn, the last reply empty."""
+    model = {"id": "hermes"}
+    messages, parent, order = {}, None, []
+    for user_text, reply in (("/reclaude 梳理", "已交给 reclaude。"), (_session_notice(), "")):
+        u, a = f"u{len(order)}", f"a{len(order)}"
+        messages[u] = {"id": u, "parentId": parent, "childrenIds": [a], "role": "user",
+                       "content": user_text, "timestamp": 1, "models": ["hermes"]}
+        messages[a] = {"id": a, "parentId": u, "childrenIds": [], "role": "assistant",
+                       "content": reply, "model": model["id"], "timestamp": 1, "done": True}
+        if parent:
+            messages[parent]["childrenIds"].append(u)
+        parent = a
+        order += [u, a]
+    chat = {"id": session_id, "title": "/reclaude 梳理", "history": {"messages": messages, "currentId": parent},
+            "composer_state": {"web_search_mode": "off"}}
+    meta = {"hermes_session": {"session_id": session_id, "source": "telegram",
+                               "imported_at": 1, "imported_turns": 2}}
+    return chat, meta
+
+
+@pytest.fixture
+def chat_db(monkeypatch, tmp_path):
+    """A private SQLite database with the chat table, for the import's own writes."""
+    from contextlib import contextmanager
+
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+
+    import open_webui.utils.hermes_sessions as hs
+    from open_webui.models.chats import Chat
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'chats.db'}")
+    Chat.__table__.create(engine)
+    Session = sessionmaker(bind=engine, expire_on_commit=False)
+
+    @contextmanager
+    def get_db():
+        db = Session()
+        try:
+            yield db
+        finally:
+            db.close()
+
+    monkeypatch.setattr(hs, "get_db", get_db)
+
+    def get_by_user(chat_id, user_id):
+        with get_db() as db:
+            row = db.query(Chat).filter_by(id=chat_id, user_id=user_id).first()
+            return hs.ChatModel.model_validate(row) if row else None
+
+    def get_any(chat_id):
+        with get_db() as db:
+            row = db.query(Chat).filter_by(id=chat_id).first()
+            return hs.ChatModel.model_validate(row) if row else None
+
+    monkeypatch.setattr(hs.Chats, "get_chat_by_id_and_user_id", get_by_user)
+    monkeypatch.setattr(hs.Chats, "get_chat_by_id", get_any)
+    monkeypatch.setattr(hs.Chats, "_next_user_chat_timestamp", lambda db, user_id: 5000)
+
+    def seed(chat_id, chat, meta, user_id="u1"):
+        with get_db() as db:
+            db.add(Chat(id=chat_id, user_id=user_id, title=chat["title"], chat=chat, meta=meta,
+                        created_at=10, updated_at=10, archived=False, pinned=False))
+            db.commit()
+
+    return SimpleNamespace(get_db=get_db, get=get_by_user, seed=seed)
+
+
+def _hermes_world(monkeypatch, transcript):
+    import open_webui.utils.hermes_sessions as hs
+
+    async def fake_get_json(url, headers, params=None):
+        if url.endswith("/messages"):
+            return {"object": "list", "data": transcript}
+        return {"object": "hermes.session", "session": {"id": "x", "source": "telegram"}}
+
+    async def fake_resolve(request, user, model_id=None):
+        return {"id": "hermes", "name": "hermes-agent"}
+
+    async def no_reload(user_id, chat_id):
+        return None
+
+    monkeypatch.setattr(hs, "_get_json", fake_get_json)
+    monkeypatch.setattr(hs, "resolve_hermes_model", fake_resolve)
+    monkeypatch.setattr(hs, "_connection", lambda request, user, model: ("http://hermes", {}))
+    monkeypatch.setattr(hs, "_announce_reimport", no_reload)
+    return hs
+
+
+def test_reimport_rebuilds_an_imported_chat_nobody_continued(monkeypatch, chat_db):
+    sid = "20261201_124211_38fd0830"
+    chat, meta = _legacy_import(sid)
+    chat_db.seed(sid, chat, meta)
+    transcript = _runner_transcript() + [
+        {"role": "user", "content": "按你推荐修复", "timestamp": 300.0},
+        {"role": "assistant", "content": "已交回 reclaude 接着做。", "timestamp": 300.0},
+    ]
+    hs = _hermes_world(monkeypatch, transcript)
+
+    result = asyncio.run(hs.import_session(None, SimpleNamespace(id="u1"), session_id=sid))
+
+    assert result["created"] is False and result["updated"] is True
+    assert result["imported_turns"] == 3
+    stored = chat_db.get(sid, "u1")
+    payload = {"history": stored.chat["history"]}
+    _no_empty_finished_replies(payload)
+    chain = _walk(payload)
+    assert [m["content"] for m in chain] == [
+        "/reclaude 梳理 halowebui", "已交给 reclaude 在后台做。", NOTICE_LINE, REPORT,
+        "按你推荐修复", "已交回 reclaude 接着做。",
+    ]
+    # what the person set on the chat stays
+    assert stored.title == "/reclaude 梳理"
+    assert stored.chat["composer_state"] == {"web_search_mode": "off"}
+    entry = stored.meta["hermes_session"]
+    assert entry["imported_turns"] == 3 and entry["history_fingerprint"]
+    assert stored.updated_at == 5000
+
+    # nothing new in hermes: the next import leaves the chat alone
+    again = asyncio.run(hs.import_session(None, SimpleNamespace(id="u1"), session_id=sid))
+    assert again["updated"] is False
+    assert chat_db.get(sid, "u1").chat["history"] == stored.chat["history"]
+
+
+def test_reimport_leaves_a_chat_continued_here_alone(monkeypatch, chat_db):
+    sid = "20260905_134700_30ad265c"
+    chat, meta = _legacy_import(sid)
+    messages = chat["history"]["messages"]
+    leaf = chat["history"]["currentId"]
+    messages["web-u"] = {"id": "web-u", "parentId": leaf, "childrenIds": ["web-a"], "role": "user",
+                         "content": "网页里接着问", "timestamp": 2}
+    messages["web-a"] = {"id": "web-a", "parentId": "web-u", "childrenIds": [], "role": "assistant",
+                         "content": "网页里的回答", "timestamp": 3, "done": True}
+    messages[leaf]["childrenIds"] = ["web-u"]
+    chat["history"]["currentId"] = "web-a"
+    chat_db.seed(sid, chat, meta)
+    fetched = []
+
+    hs = _hermes_world(monkeypatch, _runner_transcript())
+    original_get_json = hs._get_json
+
+    async def counting_get_json(url, headers, params=None):
+        fetched.append(url)
+        return await original_get_json(url, headers, params)
+
+    monkeypatch.setattr(hs, "_get_json", counting_get_json)
+
+    result = asyncio.run(hs.import_session(None, SimpleNamespace(id="u1"), session_id=sid))
+
+    assert result == {"chat_id": sid, "title": "/reclaude 梳理", "created": False,
+                      "updated": False, "imported_turns": 0}
+    assert fetched == []
+    assert chat_db.get(sid, "u1").chat["history"] == chat["history"]
+
+
+def test_a_chat_imported_now_and_continued_later_is_left_alone(monkeypatch, chat_db):
+    import open_webui.utils.hermes_sessions as hs
+
+    sid = "20261201_000000_aaaaaaaa"
+    hs = _hermes_world(monkeypatch, _runner_transcript())
+    inserted = {}
+
+    def fake_insert(user_id, chat_id, payload, meta):
+        chat_db.seed(chat_id, payload, meta, user_id=user_id)
+        inserted.update(payload=payload, meta=meta)
+        return SimpleNamespace(id=chat_id, title=payload["title"])
+
+    monkeypatch.setattr(hs, "_insert_chat_with_id", fake_insert)
+    first = asyncio.run(hs.import_session(None, SimpleNamespace(id="u1"), session_id=sid))
+    assert first["created"] is True and first["updated"] is False
+    stored = chat_db.get(sid, "u1")
+    assert hs.imported_chat_untouched(stored.chat, stored.meta)
+
+    # the page writes its own per-message fields: still untouched
+    chat = dict(stored.chat)
+    leaf = chat["history"]["currentId"]
+    chat["history"]["messages"][leaf]["statusHistory"] = [{"done": True}]
+    assert hs.imported_chat_untouched(chat, stored.meta)
+    # an answer edited in place: continued
+    chat["history"]["messages"][leaf]["content"] = "改过的回答"
+    assert not hs.imported_chat_untouched(chat, stored.meta)
+    # not an import at all
+    assert not hs.imported_chat_untouched(chat, {})

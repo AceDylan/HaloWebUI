@@ -9,7 +9,8 @@ from redis import asyncio as aioredis
 
 from open_webui.models.users import Users, UserNameResponse
 from open_webui.models.channels import Channels
-from open_webui.models.chats import Chats
+from open_webui.models.chats import Chats, chat_write_lock
+from open_webui.utils.chat_db import run_chat_db
 from open_webui.utils.redis import (
     get_sentinels_from_env,
     get_sentinel_url_from_env,
@@ -435,6 +436,45 @@ def _merge_message_files(existing, incoming) -> list[dict]:
     return merged
 
 
+_PERSISTED_EVENT_TYPES = {"status", "message", "replace", "files", "chat:message:files"}
+
+
+def _persist_chat_event(request_info: dict, event_data: dict) -> None:
+    """Store what a chat event changes in its message (runs on the chat-write pool).
+
+    The read and the write of an appended message or merged file list happen under
+    the chat's write lock, so they stay one step against every other writer."""
+    chat_id = request_info["chat_id"]
+    message_id = request_info["message_id"]
+    event_type = event_data.get("type")
+    data = event_data.get("data", {}) or {}
+    with chat_write_lock(chat_id):
+        if event_type == "status":
+            Chats.add_message_status_to_chat_by_id_and_message_id(chat_id, message_id, data)
+
+        if event_type == "message":
+            message = Chats.get_message_by_id_and_message_id(chat_id, message_id)
+            if message:
+                content = message.get("content", "")
+                content += data.get("content", "")
+                Chats.upsert_message_to_chat_by_id_and_message_id(
+                    chat_id, message_id, {"content": content}
+                )
+
+        if event_type == "replace":
+            Chats.upsert_message_to_chat_by_id_and_message_id(
+                chat_id, message_id, {"content": data.get("content", "")}
+            )
+
+        if event_type in {"files", "chat:message:files"}:
+            message = Chats.get_message_by_id_and_message_id(chat_id, message_id) or {}
+            merged_files = _merge_message_files(message.get("files"), data.get("files", []))
+            if merged_files:
+                Chats.upsert_message_to_chat_by_id_and_message_id(
+                    chat_id, message_id, {"files": merged_files}
+                )
+
+
 def get_event_emitter(request_info, update_db=True):
     async def __event_emitter__(event_data):
         user_id = request_info["user_id"]
@@ -450,65 +490,10 @@ def get_event_emitter(request_info, update_db=True):
             )
         )
 
-        if update_db:
-            if "type" in event_data and event_data["type"] == "status":
-                Chats.add_message_status_to_chat_by_id_and_message_id(
-                    request_info["chat_id"],
-                    request_info["message_id"],
-                    event_data.get("data", {}),
-                )
-
-            if "type" in event_data and event_data["type"] == "message":
-                message = Chats.get_message_by_id_and_message_id(
-                    request_info["chat_id"],
-                    request_info["message_id"],
-                )
-
-                if message:
-                    content = message.get("content", "")
-                    content += event_data.get("data", {}).get("content", "")
-
-                    Chats.upsert_message_to_chat_by_id_and_message_id(
-                        request_info["chat_id"],
-                        request_info["message_id"],
-                        {
-                            "content": content,
-                        },
-                    )
-
-            if "type" in event_data and event_data["type"] == "replace":
-                content = event_data.get("data", {}).get("content", "")
-
-                Chats.upsert_message_to_chat_by_id_and_message_id(
-                    request_info["chat_id"],
-                    request_info["message_id"],
-                    {
-                        "content": content,
-                    },
-                )
-
-            if "type" in event_data and event_data["type"] in {
-                "files",
-                "chat:message:files",
-            }:
-                message = Chats.get_message_by_id_and_message_id(
-                    request_info["chat_id"],
-                    request_info["message_id"],
-                ) or {}
-
-                merged_files = _merge_message_files(
-                    message.get("files"),
-                    event_data.get("data", {}).get("files", []),
-                )
-
-                if merged_files:
-                    Chats.upsert_message_to_chat_by_id_and_message_id(
-                        request_info["chat_id"],
-                        request_info["message_id"],
-                        {
-                            "files": merged_files,
-                        },
-                    )
+        if update_db and event_data.get("type") in _PERSISTED_EVENT_TYPES:
+            # On the chat-write pool, so a status burst from a tool run does not
+            # stall the event loop; awaited, so this caller's writes keep their order.
+            await run_chat_db(_persist_chat_event, request_info, event_data)
 
         event_id = str(uuid.uuid4())
         for session_id in session_ids:

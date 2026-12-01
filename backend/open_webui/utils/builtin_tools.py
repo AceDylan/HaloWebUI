@@ -42,6 +42,7 @@ from open_webui.routers.images import (
     load_b64_image_data,
     load_url_image_data,
     upload_image,
+    upload_image_async,
 )
 from open_webui.routers.retrieval import search_web as _search_web
 from open_webui.utils.access_control import has_access, has_permission
@@ -829,7 +830,7 @@ def get_builtin_tools(
                     if not loaded:
                         continue
                     img_data, content_type = loaded
-                    url = upload_image(request, data, img_data, content_type, user)
+                    url = await upload_image_async(request, data, img_data, content_type, user)
                     images.append({"url": url})
                 return images
 
@@ -933,7 +934,7 @@ def get_builtin_tools(
                             continue
                         img_data, content_type = loaded
 
-                    url = upload_image(request, data, img_data, content_type, user)
+                    url = await upload_image_async(request, data, img_data, content_type, user)
                     images.append({"url": url})
                 return images
 
@@ -983,7 +984,7 @@ def get_builtin_tools(
                     if not loaded:
                         continue
                     img_data, content_type = loaded
-                    url = upload_image(request, data, img_data, content_type, user)
+                    url = await upload_image_async(request, data, img_data, content_type, user)
                     images.append({"url": url})
                 return images
 

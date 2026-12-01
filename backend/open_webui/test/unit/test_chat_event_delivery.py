@@ -6,6 +6,7 @@ extract only its public emitter and file merge helper for this transport test.
 
 import ast
 import asyncio
+import contextlib
 import copy
 import json
 import pathlib
@@ -26,8 +27,14 @@ def test_events_are_persisted_before_broadcast_and_sent_once_per_device(event_ty
     functions = [
         node
         for node in source.body
-        if isinstance(node, ast.FunctionDef)
-        and node.name in {"get_event_emitter", "_merge_message_files"}
+        if (
+            isinstance(node, ast.FunctionDef)
+            and node.name in {"get_event_emitter", "_merge_message_files", "_persist_chat_event"}
+        )
+        or (
+            isinstance(node, ast.Assign)
+            and any(getattr(t, "id", "") == "_PERSISTED_EVENT_TYPES" for t in node.targets)
+        )
     ]
     saved = {"content": "old", "files": []}
     emitted = []
@@ -47,9 +54,14 @@ def test_events_are_persisted_before_broadcast_and_sent_once_per_device(event_ty
             assert saved["content"] == ("oldnew" if event_type == "message" else "new")
         emitted.append((to, event))
 
+    async def run_chat_db(fn, *args, **kwargs):
+        return fn(*args, **kwargs)
+
     namespace = {
         "json": json,
         "uuid": uuid,
+        "run_chat_db": run_chat_db,
+        "chat_write_lock": lambda _chat_id: contextlib.nullcontext(),
         "USER_POOL": {
             "owner": ["device-A", "device-A", "device-B"],
             "other": ["device-C"],

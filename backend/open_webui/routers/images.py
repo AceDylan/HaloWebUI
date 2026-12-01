@@ -4599,6 +4599,23 @@ def upload_image(request, image_metadata, image_data, content_type, user):
     return url
 
 
+async def upload_image_async(request, image_metadata, image_data, content_type, user):
+    """upload_image off the event loop: the PNG -> WebP pass (~0.25 s for a 1024x1024
+    picture), the file write and the database row would otherwise stall every other
+    request and stream while it runs."""
+    return await asyncio.to_thread(
+        upload_image, request, image_metadata, image_data, content_type, user
+    )
+
+
+async def _openai_image_result_async(
+    request, payload: dict, image_bytes: bytes, mime_type: str, user, usage
+) -> dict[str, Any]:
+    return await asyncio.to_thread(
+        _openai_image_result, request, payload, image_bytes, mime_type, user, usage
+    )
+
+
 def _normalize_exact_image_size(value: Optional[str]) -> Optional[str]:
     normalized = str(value or "").strip().lower()
     if not normalized or normalized == "auto":
@@ -6420,7 +6437,9 @@ async def _generate_via_openai_image_edits_endpoint(
         _require_animated_gifs(images)
 
     return [
-        _openai_image_result(request, payload, output_image_bytes, mime_type, user, usage)
+        await _openai_image_result_async(
+            request, payload, output_image_bytes, mime_type, user, usage
+        )
         for output_image_bytes, mime_type in images
     ]
 
@@ -6573,7 +6592,7 @@ async def _generate_via_openai_images_endpoint(
         _require_animated_gifs(images)
 
     return [
-        _openai_image_result(request, payload, image_bytes, mime_type, user, usage)
+        await _openai_image_result_async(request, payload, image_bytes, mime_type, user, usage)
         for image_bytes, mime_type in images
     ]
 
@@ -6694,7 +6713,7 @@ async def _generate_via_xai_images(
 
     return [
         {
-            "url": upload_image(request, payload, image_bytes, mime_type, user),
+            "url": await upload_image_async(request, payload, image_bytes, mime_type, user),
         }
         for image_bytes, mime_type in images
     ]
@@ -7285,7 +7304,9 @@ async def _generate_via_openai_chat_image(
 
     return [
         {
-            "url": upload_image(request, upload_metadata, image_bytes, mime_type, user),
+            "url": await upload_image_async(
+                request, upload_metadata, image_bytes, mime_type, user
+            ),
             **({"usage": usage} if usage else {}),
         }
         for image_bytes, mime_type in images
@@ -7383,7 +7404,7 @@ async def _generate_via_gemini_predict(
 
     return [
         {
-            "url": upload_image(request, payload, image_bytes, mime_type, user),
+            "url": await upload_image_async(request, payload, image_bytes, mime_type, user),
         }
         for image_bytes, mime_type in images
     ]
@@ -7511,7 +7532,7 @@ async def _generate_via_gemini_generate_content(
 
     return [
         {
-            "url": upload_image(request, payload, image_bytes, mime_type, user),
+            "url": await upload_image_async(request, payload, image_bytes, mime_type, user),
         }
         for image_bytes, mime_type in images
     ]
@@ -8384,7 +8405,9 @@ async def _image_generations(request: Request, form_data: GenerateImageForm, use
                         "Authorization": f"Bearer {request.app.state.config.COMFYUI_API_KEY}"
                     }
 
-                loaded_image = load_url_image_data(
+                # a blocking HTTP request: off the event loop too
+                loaded_image = await asyncio.to_thread(
+                    load_url_image_data,
                     image["url"],
                     headers,
                     allowed_base_urls=[request.app.state.config.COMFYUI_BASE_URL],
@@ -8395,7 +8418,7 @@ async def _image_generations(request: Request, form_data: GenerateImageForm, use
                         detail="Failed to load generated image from ComfyUI output URL.",
                     )
                 image_data, content_type = loaded_image
-                url = upload_image(
+                url = await upload_image_async(
                     request,
                     form_data.model_dump(exclude_none=True),
                     image_data,
@@ -8446,7 +8469,7 @@ async def _image_generations(request: Request, form_data: GenerateImageForm, use
 
             for image in res["images"]:
                 image_data, content_type = load_b64_image_data(image)
-                url = upload_image(
+                url = await upload_image_async(
                     request,
                     {**data, "info": res["info"]},
                     image_data,

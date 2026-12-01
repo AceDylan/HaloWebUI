@@ -317,7 +317,7 @@ def _remove_file(file_id: Optional[str]) -> None:
 async def draw_cover(request, user, video: dict) -> dict:
     """The cover of a library video (its data); ``{"url", "fileId", "model"}``. A video whose
     frame 0 already is its cover (cover art in the MP4) gets that frame, without drawing."""
-    from open_webui.routers.images import upload_image
+    from open_webui.routers.images import upload_image_async
     from open_webui.utils.chat_image_refs import extract_chat_image_file_id
 
     path = _local_path(str(video.get("fileId") or ""))
@@ -328,7 +328,7 @@ async def draw_cover(request, user, video: dict) -> dict:
         frame, width, height = await asyncio.to_thread(first_frame, path)
         title = cover_title(str(video.get("name") or ""), _chat_title(video.get("chatId")))
         cover, model = await draw_from_frame(request, user, frame, width, height, title)
-    url = upload_image(request, {"video_cover": video.get("id"), "chat_id": video.get("chatId")}, cover, "image/jpeg", user)
+    url = await upload_image_async(request, {"video_cover": video.get("id"), "chat_id": video.get("chatId")}, cover, "image/jpeg", user)
     return {"url": url, "fileId": extract_chat_image_file_id(url) or "", "model": model}
 
 

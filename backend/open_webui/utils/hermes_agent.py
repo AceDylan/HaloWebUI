@@ -49,6 +49,7 @@ from open_webui.env import (
     WEBSOCKET_EVENT_CALLER_TIMEOUT,
 )
 from open_webui.models.chats import Chats
+from open_webui.utils.chat_db import run_chat_db
 from open_webui.socket.main import (
     SESSION_POOL,
     USER_POOL,
@@ -2159,7 +2160,14 @@ async def run_hermes_agent(request, form_data, user, metadata, model, events, ta
             guard_stopped=True,
         )
 
-    upsert_response_message({"model": model_id})
+    async def save_response_message(message: dict):
+        """upsert_response_message on the chat-write pool (utils/chat_db.py): rewriting a
+        long chat's JSON no longer stalls the event loop. Awaited, so the run's writes
+        land in order; the cancel / shutdown paths keep the direct call (no later
+        writes of this run can follow them)."""
+        return await run_chat_db(upsert_response_message, message)
+
+    await save_response_message({"model": model_id})
 
     async def _emit_completion(data: dict):
         await event_emitter({"type": "chat:completion", "data": data})
@@ -2460,7 +2468,7 @@ async def run_hermes_agent(request, form_data, user, metadata, model, events, ta
             except Exception as e:
                 log.debug(f"hermes run-state emit failed: {e}")
             try:
-                upsert_response_message({"hermes_run": run_state})
+                await save_response_message({"hermes_run": run_state})
             except Exception as e:
                 log.debug(f"hermes run-state persist failed: {e}")
             # The reply is done with the plain answer; its HTML card is made only
@@ -2495,7 +2503,7 @@ async def run_hermes_agent(request, form_data, user, metadata, model, events, ta
                 mark_unread(metadata["chat_id"], user.id)
             saved = None
             try:
-                saved = upsert_response_message(
+                saved = await save_response_message(
                     {
                         "content": content,
                         "done": True,
@@ -2631,7 +2639,7 @@ async def run_hermes_agent(request, form_data, user, metadata, model, events, ta
         try:
             for event in events or []:
                 await _emit_completion(event)
-                upsert_response_message({**event})
+                await save_response_message({**event})
 
             # 视频工作台「开始制作」: the brief's enhancement finishes here first
             run_payload = await _studio_prep_brief(run_payload, metadata, user, _emit_status)

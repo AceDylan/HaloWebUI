@@ -1,7 +1,11 @@
+import functools
 import logging
 import json
+import threading
 import time
 import uuid
+import weakref
+from contextlib import contextmanager
 from copy import deepcopy
 from typing import Any, Optional
 
@@ -491,6 +495,49 @@ def _preserve_completed_assistant_messages(
     return incoming_chat
 
 
+class _ChatLock:
+    __slots__ = ("lock", "__weakref__")
+
+    def __init__(self):
+        self.lock = threading.RLock()
+
+
+_chat_locks: "weakref.WeakValueDictionary[str, _ChatLock]" = weakref.WeakValueDictionary()
+_chat_locks_guard = threading.Lock()
+
+
+@contextmanager
+def chat_write_lock(chat_id: Optional[str]):
+    """Holds one chat's read-merge-write for this process.
+
+    update_chat_by_id reads the row, merges the change into it and writes it back.
+    Writes used to run one at a time on the event loop; with some of them on worker
+    threads (socket events, Hermes replies), two could read the same row and the
+    later write would drop the earlier one's change. Re-entrant: upsert_message
+    holds it around its own read and the update it calls."""
+    if not chat_id:
+        yield
+        return
+    with _chat_locks_guard:
+        holder = _chat_locks.get(chat_id)
+        if holder is None:
+            holder = _ChatLock()
+            _chat_locks[chat_id] = holder
+    with holder.lock:
+        yield
+
+
+def _one_writer_per_chat(method):
+    """Run a ChatTable method that rewrites a chat's JSON under chat_write_lock(id)."""
+
+    @functools.wraps(method)
+    def wrapper(self, id, *args, **kwargs):
+        with chat_write_lock(id):
+            return method(self, id, *args, **kwargs)
+
+    return wrapper
+
+
 class ChatTable:
     def _next_user_chat_timestamp(self, db, user_id: str) -> int:
         now = int(time.time())
@@ -635,6 +682,7 @@ class ChatTable:
 
             return [ChatModel.model_validate(row) for row in rows]
 
+    @_one_writer_per_chat
     def update_chat_by_id(
         self,
         id: str,
@@ -734,6 +782,7 @@ class ChatTable:
             id, next_chat, update_title=False, base_chat=chat_dict, touch=False
         )
 
+    @_one_writer_per_chat
     def update_chat_title_by_id(
         self,
         id: str,
@@ -861,6 +910,7 @@ class ChatTable:
 
         return chat.chat.get("history", {}).get("messages", {}).get(message_id, {})
 
+    @_one_writer_per_chat
     def upsert_message_to_chat_by_id_and_message_id(
         self,
         id: str,
@@ -944,6 +994,7 @@ class ChatTable:
 
         return result
 
+    @_one_writer_per_chat
     def add_message_status_to_chat_by_id_and_message_id(
         self, id: str, message_id: str, status: dict
     ) -> Optional[ChatModel]:

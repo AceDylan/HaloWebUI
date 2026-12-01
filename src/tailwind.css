@@ -2,6 +2,14 @@
 
 @config '../tailwind.config.js';
 
+/* Width steps (AGENTS.md): fold = folding phone open / small tablet (600), tab = tablet / compact
+   desktop (900), desk = full desktop (1200). Tailwind's sm/md/lg/xl stay as they are. */
+@theme {
+	--breakpoint-fold: 37.5rem;
+	--breakpoint-tab: 56.25rem;
+	--breakpoint-desk: 75rem;
+}
+
 /*
   The default border color has changed to `currentColor` in Tailwind CSS v4,
   so we've added these compatibility styles to make sure everything still

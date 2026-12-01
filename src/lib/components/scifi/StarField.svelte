@@ -21,7 +21,7 @@
 		const ctx = canvas?.getContext?.('2d');
 		if (!ctx) return;
 		const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
-		const fine = window.matchMedia('(pointer: fine) and (min-width: 769px)');
+		const fine = window.matchMedia('(pointer: fine) and (min-width: 768px)');
 		const phone = !fine.matches;
 		const TINTS = ['#ffffff', '#bfe9ff', '#9fd8ff', '#d7c8ff', '#ffe6c4'];
 

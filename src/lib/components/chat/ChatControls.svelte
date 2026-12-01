@@ -15,6 +15,7 @@
 	import CallOverlay from './MessageInput/CallOverlay.svelte';
 	import Drawer from '../common/Drawer.svelte';
 	import { lazy } from '$lib/utils/lazy-load';
+	import { MOBILE_BREAKPOINT } from '$lib/utils/sidebar-layout';
 	// the conversation map (and @xyflow/svelte) loads when it is opened
 	const overviewPanel = lazy(() => import('./OverviewPanel.svelte'), { feedback: true });
 	let Overview: any = overviewPanel.loaded;
@@ -49,8 +50,10 @@
 	type ViewportMode = 'mobile' | 'tablet' | 'desktop';
 	type DesktopPaneMode = 'standard' | 'immersive';
 
+	// Side by side needs the chat's 680px plus the panel's 340px, so the desktop pane starts at
+	// 1024; the right-hand drawer starts where the app's foldable layout does (sidebar-layout.ts).
 	const DESKTOP_BREAKPOINT = 1024;
-	const TABLET_BREAKPOINT = 768;
+	const TABLET_BREAKPOINT = MOBILE_BREAKPOINT;
 	const DESKTOP_MIN_WIDTH = 340;
 	const DESKTOP_STANDARD_DEFAULT_WIDTH = 400;
 	const DESKTOP_STANDARD_MIN_MAIN_WIDTH = 680;

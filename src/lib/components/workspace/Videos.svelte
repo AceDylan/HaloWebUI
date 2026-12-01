@@ -1100,7 +1100,7 @@
 	{/if}
 
 	<form
-		class="flex flex-col gap-4 lg:grid lg:grid-cols-[minmax(0,1.08fr)_minmax(0,1fr)] lg:items-start"
+		class="flex flex-col gap-4 fold:grid fold:grid-cols-[minmax(0,1.08fr)_minmax(0,1fr)] fold:items-start"
 		on:submit|preventDefault={start}
 		data-video-workbench
 	>

@@ -46,6 +46,7 @@
 	import ChevronLeft from '$lib/components/icons/ChevronLeft.svelte';
 	import LockClosed from '$lib/components/icons/LockClosed.svelte';
 	import AccessControlModal from '../common/AccessControlModal.svelte';
+	import { FOLDABLE_MAX_WIDTH } from '$lib/utils/sidebar-layout';
 
 	let largeScreen = true;
 
@@ -568,8 +569,8 @@
 	};
 
 	onMount(async () => {
-		// listen to resize 1024px
-		mediaQuery = window.matchMedia('(min-width: 1024px)');
+		// files beside the editor from the desktop width (sidebar-layout.ts: 900)
+		mediaQuery = window.matchMedia(`(min-width: ${FOLDABLE_MAX_WIDTH}px)`);
 
 		mediaQuery.addEventListener('change', handleMediaQuery);
 		handleMediaQuery(mediaQuery);

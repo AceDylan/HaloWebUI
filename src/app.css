@@ -677,7 +677,7 @@ textarea::placeholder {
 }
 
 /* 移动端响应式 */
-@media (max-width: 768px) {
+@media (max-width: 767px) {
 	.chat-message-image,
 	.markdown-prose img.chat-message-image {
 		max-width: 340px !important;
@@ -699,7 +699,7 @@ textarea::placeholder {
 	object-fit: contain;
 }
 
-@media (max-width: 768px) {
+@media (max-width: 767px) {
 	.markdown-prose img {
 		max-width: 320px !important;
 		max-height: 400px !important;

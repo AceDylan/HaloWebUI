@@ -2345,12 +2345,12 @@
 			     column with the result right under the prompt (the left column's wrapper is
 			     display:contents there, so `order` interleaves its cards with the result). -->
 			<form
-				class="flex flex-col gap-4 lg:grid lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] lg:items-start"
+				class="flex flex-col gap-4 fold:grid fold:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] fold:items-start"
 				on:submit|preventDefault={submitHandler}
 			>
 			<!-- The cards sit on the page: no extra section card around them (it made four
 			     nested boxes under the workspace header). -->
-			<section class="contents lg:flex lg:flex-col lg:gap-4">
+			<section class="contents fold:flex fold:flex-col fold:gap-4">
 				<!-- svelte-ignore a11y-no-static-element-interactions -->
 				<div
 					class="glass-item relative order-1 p-4 space-y-3"
@@ -2962,7 +2962,7 @@
 
 			<section
 				bind:this={resultsSectionElement}
-				class="order-2 lg:sticky lg:top-4"
+				class="order-2 fold:sticky fold:top-4"
 				data-image-studio-results
 				data-teams-ui
 				data-image-studio-run={runView ? (chamberLive ? 'rendering' : runView.render === 'failed' ? 'failed' : 'done') : 'idle'}

@@ -33,7 +33,7 @@
 				ctx!.bezierCurveTo(a.x, (a.y + b.y) / 2, b.x, (a.y + b.y) / 2, b.x, b.y);
 				ctx!.stroke();
 			}
-			if (window.matchMedia('(min-width: 769px) and (pointer: fine)').matches) {
+			if (window.matchMedia('(min-width: 768px) and (pointer: fine)').matches) {
 				const glow = ctx!.createRadialGradient(w / 2, h / 2, 1, w / 2, h / 2, w * 0.16);
 				glow.addColorStop(0, 'rgba(147,166,225,.2)');
 				glow.addColorStop(1, 'rgba(147,166,225,0)');

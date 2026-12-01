@@ -3291,7 +3291,7 @@ html.halo-scifi.dark .halo-page-notice {
 @keyframes halo-auth-push { to { opacity: 0; transform: scale(1.08); transform-origin: 35% 42%; } }
 @keyframes halo-auth-arrive { from { opacity: 0; transform: scale(.98); } to { opacity: 1; transform: none; } }
 .motion-paused *, .motion-paused *::before, .motion-paused *::after { animation-play-state: paused !important; }
-@media (max-width: 768px), (pointer: coarse) { .tm-edge-glow { display: none; } .halo-auth__scene { --s: min(28rem, 45vh, 90vw); transform: translate(-50%,-50%); } [data-team-board] .svelte-flow__controls { backdrop-filter: none !important; } }
+@media (max-width: 767px), (pointer: coarse) { .tm-edge-glow { display: none; } .halo-auth__scene { --s: min(28rem, 45vh, 90vw); transform: translate(-50%,-50%); } [data-team-board] .svelte-flow__controls { backdrop-filter: none !important; } }
 @media (prefers-reduced-motion: reduce) {
   .halo-enter > :first-child, [data-studio-hero], .halo-crumb, [data-team-inspector] { animation: halo-vt-in 120ms ease-out both; transform: none !important; }
   ::view-transition-new(halo-main), ::view-transition-old(halo-main) { animation: none !important; }

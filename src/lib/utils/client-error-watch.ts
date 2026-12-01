@@ -8,7 +8,7 @@
  * no component on the page updates, which is the "nothing is broken but nothing moves" state.
  * Running the pending update once more (svelte/internal `flush`) clears that mark, so the rest
  * of the page carries on; the component that threw stays as it was, which is what the notice
- * says. Not reported to the server yet (a later batch).
+ * says. Errors that get a notice are also reported to the server (client-error-report.ts).
  */
 // Svelte 4's own update loop (the compiled components import it from here too).
 import { flush } from 'svelte/internal';
@@ -19,8 +19,20 @@ import {
 	type ClientErrorInput
 } from './client-errors';
 import { pageNotices } from './page-notices';
+import { WEBUI_API_BASE_URL, WEBUI_BUILD_HASH } from '$lib/constants';
+import {
+	buildClientErrorReport,
+	createClientErrorReporter,
+	postClientError
+} from './client-error-report';
 
 const gate = createNoticeGate();
+// what gets a notice also goes to the server (client-error-report.ts: deduped, rate-limited, silent)
+const report = createClientErrorReporter({
+	send: postClientError(WEBUI_API_BASE_URL, () =>
+		typeof localStorage === 'undefined' ? null : localStorage.token
+	)
+});
 let installed = false;
 let leaving = false;
 let resumeQueued = false;
@@ -52,7 +64,22 @@ const queueResume = () => {
 function note(input: ClientErrorInput) {
 	if (leaving) return;
 	const kind = classifyClientError(input, typeof location === 'undefined' ? '' : location.origin);
-	if (kind !== 'ignore' && gate.admit(kind, clientErrorSignature(input))) {
+	if (kind === 'ignore') return;
+	const signature = clientErrorSignature(input);
+	if (kind === 'error') {
+		try {
+			report(
+				signature,
+				buildClientErrorReport(input, {
+					route: typeof location === 'undefined' ? '' : location.pathname,
+					version: WEBUI_BUILD_HASH
+				})
+			);
+		} catch {
+			// reporting must never become the next error
+		}
+	}
+	if (gate.admit(kind, signature)) {
 		pageNotices().show(kind);
 	}
 }

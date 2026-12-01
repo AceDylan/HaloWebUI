@@ -1278,6 +1278,11 @@ def _cached_tool_calls_display(block: dict, cache: Optional[dict]) -> str:
 # intermediate text. Hermes runs have their own 0.15 s flush (utils/hermes_agent.py).
 STREAM_SNAPSHOT_INTERVAL_SECONDS = 0.15
 
+# A reply cut off by a service restart (a deployment), shown under what was written.
+SHUTDOWN_INTERRUPTED_NOTICE = (
+    "服务重启（发布新版本）中断了这次回复，上面是已经生成的部分。可以发一句“继续”让模型接着写。"
+)
+
 
 class StreamSnapshotThrottle:
     """Coalesces the cumulative content snapshots of one streamed model call.
@@ -10686,6 +10691,41 @@ async def process_chat_response(
                         request, user, metadata, tasks, event_emitter
                     )
             except asyncio.CancelledError:
+                from open_webui.utils.hermes_agent import is_shutting_down
+
+                if is_shutting_down():
+                    # The service is restarting (a deployment), not the person pressing
+                    # stop: keep what was written and say why it ends here, in the error
+                    # line the page already shows under a reply. No task-cancelled event:
+                    # the page would mark it as stopped by the person.
+                    log.warning(
+                        "reply interrupted by shutdown chat=%s message=%s (%d chars kept)",
+                        metadata.get("chat_id"),
+                        metadata.get("message_id"),
+                        len(content or ""),
+                    )
+                    _cancel_payload = {
+                        "done": True,
+                        "completedAt": int(time.time()),
+                        "content": serialize_content_blocks(content_blocks),
+                        "error": {"content": SHUTDOWN_INTERRUPTED_NOTICE},
+                        **({"files": message_files} if message_files else {}),
+                    }
+                    if accumulated_usage:
+                        _cancel_payload["usage"] = accumulated_usage
+                    try:
+                        upsert_response_message(_cancel_payload)
+                    except Exception as e:
+                        log.warning(f"Failed to persist the interrupted reply: {e}")
+                    try:
+                        await asyncio.wait_for(
+                            event_emitter({"type": "chat:completion", "data": _cancel_payload}),
+                            timeout=2,
+                        )
+                    except BaseException:
+                        pass  # the sockets may already be gone; the reply is saved
+                    raise
+
                 log.warning("Task was cancelled!")
                 await event_emitter({"type": "task-cancelled"})
 
@@ -10759,6 +10799,8 @@ async def process_chat_response(
             post_response_handler(response, events),
             id=metadata["chat_id"],
             owner_id=getattr(user, "id", None),
+            # a deployment saves what was written so far (main.py lifespan)
+            stop_on_shutdown=True,
         )
         return {"status": True, "task_id": task_id}
 

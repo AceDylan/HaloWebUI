@@ -711,6 +711,19 @@ async def lifespan(app: FastAPI):
     # not a user stopping it: hermes must keep working.
     begin_shutdown()
 
+    # Ordinary replies still streaming: stop them now, while the database and sockets
+    # are up, so each saves what it wrote and says the restart cut it off (not a
+    # stop by the person). Bounded: uvicorn's graceful timeout (backend/start.sh)
+    # plus this stay inside the container's stop_grace_period.
+    try:
+        from open_webui.tasks import stop_tasks_for_shutdown
+
+        stopped = await stop_tasks_for_shutdown(timeout=8)
+        if stopped:
+            log.info("shutdown: %d streaming reply(s) saved as interrupted", stopped)
+    except Exception as e:
+        log.error(f"Error stopping replies at shutdown: {e}")
+
     # Graceful shutdown: wrap each step so one failure doesn't block others
     try:
         await shutdown_haloclaw(app)

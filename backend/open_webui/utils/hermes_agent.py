@@ -1701,6 +1701,11 @@ def begin_shutdown() -> None:
     _SHUTTING_DOWN = True
 
 
+def is_shutting_down() -> bool:
+    """True once the app's shutdown began: a cancelled task is the process going away."""
+    return _SHUTTING_DOWN
+
+
 def _inflight_path() -> str:
     return os.path.join(str(DATA_DIR), INFLIGHT_RUNS_FILE)
 

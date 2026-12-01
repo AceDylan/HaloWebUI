@@ -24,12 +24,22 @@ def cleanup_task(task_id: str, id=None):
             chat_tasks.pop(id, None)
 
 
-def create_task(coroutine, id=None, *, blocks_completion: bool = True, owner_id=None, kind=None):
+def create_task(
+    coroutine,
+    id=None,
+    *,
+    blocks_completion: bool = True,
+    owner_id=None,
+    kind=None,
+    stop_on_shutdown: bool = False,
+):
     """
     Create a new asyncio task and add it to the global task dictionary.
     `owner_id` is the user whose request it serves (see task_owner_id).
     `kind` says what runs (None: a chat reply; "image", "hermes", "answer", "discuss",
     "dispatch"), so 运行中 can list the chats replying right now (utils/work_activity.py).
+    `stop_on_shutdown`: cancelled by stop_tasks_for_shutdown while the app can still
+    save what it produced (an ordinary streamed reply).
     """
     task_id = str(uuid4())  # Generate a unique ID for the task
     task = asyncio.create_task(coroutine)  # Create the task
@@ -43,6 +53,7 @@ def create_task(coroutine, id=None, *, blocks_completion: bool = True, owner_id=
         "owner_id": owner_id,
         "kind": kind,
         "started_at": time.time(),
+        "stop_on_shutdown": stop_on_shutdown,
     }
 
     # If an ID is provided, associate the task with that ID
@@ -134,3 +145,20 @@ async def stop_task(task_id: str):
         return {"status": True, "message": f"Task {task_id} successfully stopped."}
 
     return {"status": False, "message": f"Failed to stop task {task_id}."}
+
+
+async def stop_tasks_for_shutdown(timeout: float = 8.0) -> int:
+    """Cancel the tasks created with ``stop_on_shutdown`` and wait up to ``timeout``
+    seconds for them to save their state. Called from the app's shutdown, after the
+    shutdown flag is set (utils/hermes_agent.begin_shutdown), so a task can tell this
+    from a person pressing stop. Returns how many were still running."""
+    running = [
+        task
+        for task_id, task in list(tasks.items())
+        if (task_metadata.get(task_id) or {}).get("stop_on_shutdown") and not task.done()
+    ]
+    for task in running:
+        task.cancel()
+    if running:
+        await asyncio.wait(running, timeout=timeout)
+    return len(running)

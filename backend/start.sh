@@ -63,6 +63,12 @@ fi
 # (sign-in throttling, logs). uvicorn >= 0.30 takes CIDR ranges here.
 FORWARDED_ALLOW_IPS="${FORWARDED_ALLOW_IPS:-127.0.0.1,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7}"
 
+# On SIGTERM uvicorn waits this long for open connections (socket.io stays open) before
+# the app's own shutdown runs, which saves replies still streaming (main.py lifespan, up
+# to 8 s more). Both together stay under the container's stop_grace_period (30 s in
+# docker-compose.yaml); without a limit the wait ran into the SIGKILL.
+GRACEFUL_SHUTDOWN_SECONDS="${UVICORN_TIMEOUT_GRACEFUL_SHUTDOWN:-15}"
+
 # Check if SPACE_ID is set, if so, configure for space
 if [ -n "$SPACE_ID" ]; then
   echo "Configuring for HuggingFace Space deployment"
@@ -87,4 +93,4 @@ if [ -n "$SPACE_ID" ]; then
   export WEBUI_URL=${SPACE_HOST}
 fi
 
-WEBUI_SECRET_KEY="$WEBUI_SECRET_KEY" exec "$PYTHON_BIN" -m uvicorn open_webui.main:app --host "$HOST" --port "$PORT" --forwarded-allow-ips "$FORWARDED_ALLOW_IPS" --workers "${UVICORN_WORKERS:-1}"
+WEBUI_SECRET_KEY="$WEBUI_SECRET_KEY" exec "$PYTHON_BIN" -m uvicorn open_webui.main:app --host "$HOST" --port "$PORT" --forwarded-allow-ips "$FORWARDED_ALLOW_IPS" --timeout-graceful-shutdown "$GRACEFUL_SHUTDOWN_SECONDS" --workers "${UVICORN_WORKERS:-1}"

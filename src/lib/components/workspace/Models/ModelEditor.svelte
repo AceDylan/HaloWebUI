@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { guardUnsavedChanges } from '$lib/utils/unsaved-guard';
 	import { onMount, getContext, tick } from 'svelte';
 	import {
 		models,
@@ -337,6 +338,8 @@
 	let initialSnapshot: ReturnType<typeof buildSnapshot> | null = null;
 	let snapshot: ReturnType<typeof buildSnapshot> | null = null;
 	let dirty = false;
+	// leaving with unsaved changes asks first (not while a save is navigating away)
+	guardUnsavedChanges(() => dirty && !loading);
 
 	$: {
 		name;

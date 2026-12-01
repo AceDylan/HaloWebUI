@@ -1,4 +1,5 @@
 <script>
+	import { guardUnsavedChanges } from '$lib/utils/unsaved-guard';
 	import { goto } from '$app/navigation';
 	import { getContext, onMount, tick } from 'svelte';
 	const i18n = getContext('i18n');
@@ -36,6 +37,8 @@
 	let initialSnapshot = null;
 	let snapshot = null;
 	let dirty = false;
+	// leaving with unsaved changes asks first (not while a save is navigating away)
+	guardUnsavedChanges(() => dirty && !loading);
 
 	const buildSnapshot = () => ({
 		name,

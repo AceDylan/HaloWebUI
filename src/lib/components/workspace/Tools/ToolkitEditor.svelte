@@ -1,4 +1,5 @@
 <script>
+	import { guardUnsavedChanges } from '$lib/utils/unsaved-guard';
 	import { getContext, onMount, tick } from 'svelte';
 	import { toast } from 'svelte-sonner';
 
@@ -43,6 +44,8 @@
 	let initialSnapshot = null;
 	let snapshot = null;
 	let dirty = false;
+	// leaving with unsaved changes asks first (not while a save is navigating away)
+	guardUnsavedChanges(() => dirty && !loading);
 
 	$: canManageAcl = !edit || $user?.role === 'admin' || ownerId === $user?.id;
 

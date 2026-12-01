@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { guardUnsavedChanges } from '$lib/utils/unsaved-guard';
 	import { onMount, tick, getContext } from 'svelte';
 
 	import Textarea from '$lib/components/common/Textarea.svelte';
@@ -45,6 +46,8 @@
 	let initialSnapshot = null;
 	let snapshot = null;
 	let dirty = false;
+	// leaving with unsaved changes asks first (not while a save is navigating away)
+	guardUnsavedChanges(() => dirty && !loading);
 	let syncCommandWithName = true;
 	$: canManageAcl = !edit || $user?.role === 'admin' || prompt?.user_id === $user?.id;
 

@@ -55,7 +55,7 @@ const makeSessions = (source: string, count: number) =>
 
 let store: Record<string, ReturnType<typeof makeSessions>> = {};
 
-const rows = () => Array.from(document.body.querySelectorAll('button[type="button"]'));
+const rows = () => Array.from(document.body.querySelectorAll('button[type="button"]:not(.halo-dialog-header__close)'));
 const rowTitles = () => rows().map((row: any) => row.querySelector('div > div').textContent.trim());
 const byText = (selector: string, text: string) =>
 	Array.from(document.body.querySelectorAll(selector)).find(

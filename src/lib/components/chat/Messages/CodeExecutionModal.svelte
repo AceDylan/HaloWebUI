@@ -1,4 +1,5 @@
 <script lang="ts">
+	import HaloDialogHeader from '$lib/components/common/HaloDialogHeader.svelte';
 	import { getContext } from 'svelte';
 	import CodeBlock from './CodeBlock.svelte';
 	import Modal from '$lib/components/common/Modal.svelte';
@@ -12,9 +13,11 @@
 
 <Modal size="lg" bind:show>
 	<div>
-		<div class="flex justify-between dark:text-gray-300 px-5 pt-4 pb-2">
-			<div class="text-lg font-medium self-center flex flex-col gap-0.5 capitalize">
-				{#if codeExecution?.result}
+		<HaloDialogHeader onClose={() => {
+					show = false;
+					codeExecution = null;
+				}}>
+			{#if codeExecution?.result}
 					<div>
 						{#if codeExecution.result?.error}
 							<Badge type="error" content="error" />
@@ -41,26 +44,7 @@
 						{/if}
 					</div>
 				</div>
-			</div>
-			<button
-				class="self-center"
-				on:click={() => {
-					show = false;
-					codeExecution = null;
-				}}
-			>
-				<svg
-					xmlns="http://www.w3.org/2000/svg"
-					viewBox="0 0 20 20"
-					fill="currentColor"
-					class="w-5 h-5"
-				>
-					<path
-						d="M6.28 5.22a.75.75 0 00-1.06 1.06L8.94 10l-3.72 3.72a.75.75 0 101.06 1.06L10 11.06l3.72 3.72a.75.75 0 101.06-1.06L11.06 10l3.72-3.72a.75.75 0 00-1.06-1.06L10 8.94 6.28 5.22z"
-					/>
-				</svg>
-			</button>
-		</div>
+		</HaloDialogHeader>
 
 		<div class="flex flex-col md:flex-row w-full px-4 pb-5">
 			<div

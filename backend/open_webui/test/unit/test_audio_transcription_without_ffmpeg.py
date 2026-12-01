@@ -45,7 +45,8 @@ def test_openai_stt_without_ffmpeg_uploads_the_recording_as_is(tmp_path, monkeyp
         def json(self):
             return {"text": "帮我查一下明天的天气。😊"}
 
-    def fake_post(url, headers, files, data, verify):
+    def fake_post(url, headers, files, data, verify, timeout=None):
+        sent["timeout"] = timeout
         sent["url"] = url
         sent["name"] = files["file"][0]
         sent["data"] = data

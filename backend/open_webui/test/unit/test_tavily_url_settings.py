@@ -119,7 +119,7 @@ def test_tavily_loader_appends_extract_endpoint(monkeypatch):
                 "failed_results": [],
             }
 
-    def fake_post(url, headers, json):
+    def fake_post(url, headers, json, timeout=None):
         captured["url"] = url
         captured["headers"] = headers
         captured["json"] = json

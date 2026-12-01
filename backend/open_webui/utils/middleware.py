@@ -1284,6 +1284,31 @@ SHUTDOWN_INTERRUPTED_NOTICE = (
 )
 
 
+async def _release_upstream_stream(response) -> None:
+    """Close what a streamed upstream reply holds when it is not read to the end.
+
+    The provider routes hand the aiohttp response and session to the
+    StreamingResponse's BackgroundTask, which the stream loop runs only after the
+    last line. A stop or an error skipped it and left the session open until it
+    was garbage collected ("Unclosed client session" / "Unclosed connector").
+    Generator-backed streams (Anthropic, Gemini) are closed so their own
+    ``async with`` sessions exit now."""
+    background = getattr(response, "background", None)
+    if background is not None:
+        response.background = None
+        try:
+            await background()
+        except BaseException as e:  # noqa: BLE001 -- best effort, never mask the cause
+            log.debug("upstream stream release failed: %s", e)
+    iterator = getattr(response, "body_iterator", None)
+    aclose = getattr(iterator, "aclose", None)
+    if aclose is not None:
+        try:
+            await aclose()
+        except BaseException as e:  # noqa: BLE001
+            log.debug("upstream stream close failed: %s", e)
+
+
 class StreamSnapshotThrottle:
     """Coalesces the cumulative content snapshots of one streamed model call.
 
@@ -8060,7 +8085,9 @@ async def process_chat_response(
                         tool_call_batch_repairs.append(stream_tool_repairs)
 
                     if response.background:
-                        await response.background()
+                        # once: post_response_handler's own end runs it again otherwise
+                        background, response.background = response.background, None
+                        await background()
 
                 async def stream_body_handler(response):
                     snapshot_throttle = StreamSnapshotThrottle(
@@ -8080,6 +8107,7 @@ async def process_chat_response(
                     except asyncio.CancelledError:
                         # Stopped: the stop handler writes the reply; nothing more is sent.
                         snapshot_throttle.cancel()
+                        await _release_upstream_stream(response)
                         raise
                     except BaseException:
                         # An error: what arrived before it is shown first.
@@ -8087,6 +8115,7 @@ async def process_chat_response(
                             await snapshot_throttle.close()
                         except Exception:
                             snapshot_throttle.cancel()
+                        await _release_upstream_stream(response)
                         raise
 
                 await stream_body_handler(response)

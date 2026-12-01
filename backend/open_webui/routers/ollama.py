@@ -143,6 +143,7 @@ async def send_post_request(
 ):
 
     r = None
+    session = None
     try:
         session = aiohttp.ClientSession(
             trust_env=True, timeout=chat_client_timeout(stream)
@@ -188,9 +189,13 @@ async def send_post_request(
             return res
 
     except Exception as e:
+        detail = await _read_ollama_aiohttp_error_detail(r, e)
+        # The streamed path hands the session to its BackgroundTask; an error before
+        # that left it open ("Unclosed client session" when it was collected).
+        await cleanup_response(r, session)
         raise HTTPException(
             status_code=r.status if r else 500,
-            detail=await _read_ollama_aiohttp_error_detail(r, e),
+            detail=detail,
         )
 
 

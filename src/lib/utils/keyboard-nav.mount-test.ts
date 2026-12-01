@@ -5,7 +5,7 @@ installDominoDom('http://localhost/');
 const { installKeyboardNavFlag } = await import('./keyboard-nav');
 
 const fire = (type: string, extra: Record<string, unknown> = {}) =>
-	document.dispatchEvent(Object.assign(new (window as any).Event(type), extra));
+	document.dispatchEvent(Object.assign(new (window as unknown as { Event: typeof Event }).Event(type), extra));
 
 describe('keyboard navigation flag', () => {
 	it('is set by Tab, cleared by a pointer press, and removed with its listeners', () => {

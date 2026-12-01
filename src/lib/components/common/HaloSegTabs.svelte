@@ -4,6 +4,7 @@
 	 * url-tab.ts): reload, Back and reopening the page keep the tab. `value` follows the address
 	 * (bind it). Each tab's content (an icon before the label) can come from the slot (`let:tab`).
 	 */
+	/* eslint-disable no-undef -- T is the generics="T" parameter, which ESLint does not see */
 	import { goto } from '$app/navigation';
 	import { page } from '$app/stores';
 	import { tabFromUrl, urlForTab } from '$lib/utils/url-tab';

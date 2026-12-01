@@ -222,8 +222,6 @@
 				<!-- 助手网格 -->
 				<div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
 					{#each filteredAgents as agent}
-						<!-- svelte-ignore a11y-click-events-have-key-events -->
-						<!-- svelte-ignore a11y-no-static-element-interactions -->
 						<div
 							class="glass-item group relative p-4 transition cursor-pointer"
 							role="button"

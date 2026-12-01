@@ -32,7 +32,7 @@ describe('formatError', () => {
 		expect(formatError(undefined, '保存失败')).toBe('保存失败');
 		expect(formatError(null)).toBe('出错了，请稍后再试');
 		expect(formatError('')).toBe('出错了，请稍后再试');
-		const cyclic: any = { a: {} };
+		const cyclic: { a: { self?: unknown } } = { a: {} };
 		cyclic.a.self = cyclic;
 		expect(formatError(cyclic)).toBe('出错了，请稍后再试');
 		expect(formatError({ detail: 'x'.repeat(1000) }).length).toBe(400);

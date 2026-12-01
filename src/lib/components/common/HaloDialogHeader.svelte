@@ -4,9 +4,10 @@
 	 * under it, actions (slot "actions") and the close key. Styles: halo.css "Halo dialog header".
 	 */
 	import { getContext } from 'svelte';
+	import type { Writable } from 'svelte/store';
 	import XMark from '$lib/components/icons/XMark.svelte';
 
-	const i18n: any = getContext('i18n');
+	const i18n = getContext<Writable<{ t: (key: string) => string }> | undefined>('i18n');
 
 	export let subtitle = '';
 	export let onClose: (() => void) | null = null;

@@ -34,7 +34,7 @@ const frameLines = (stack: string) =>
 		.split('\n')
 		.map((line) => line.trim())
 		// "at fn (url:1:2)" (Chrome) or "fn@url:1:2" (Firefox / Safari): code locations only
-		.filter((line) => /^at\s/.test(line) || /^[\w$.<>\[\]/ ]*@/.test(line))
+		.filter((line) => /^at\s/.test(line) || /^[\w$.<>[\]/ ]*@/.test(line))
 		.slice(0, MAX_FRAMES)
 		.map((line) => line.replace(/(https?:\/\/[^\s?#)]+)[?#][^\s:)]*/g, '$1'));
 

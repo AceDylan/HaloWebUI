@@ -1,6 +1,7 @@
 // Mounts the admin analytics page. Stats are keyed by the selection id the
 // chat stored ("modelref::…"), while $models ids are "<conn>.<model>"; the
 // models tab must still name each model and not flag live ones as deleted.
+import type { Writable } from 'svelte/store';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { installDominoDom } from '$lib/test-support/domino-dom';
 
@@ -18,7 +19,7 @@ const stat = (model: string, message_count: number) => ({
 });
 
 // The tab strip keeps the tab in the address (?tab=): goto moves this page store along.
-const nav = vi.hoisted(() => ({ page: null as any }));
+const nav = vi.hoisted(() => ({ page: null as unknown as Writable<{ url: URL }> }));
 vi.mock('$app/stores', async () => {
 	const { writable } = await import('svelte/store');
 	nav.page = writable({ url: new URL('http://localhost/settings/analytics') });
@@ -117,6 +118,6 @@ describe('Analytics', () => {
 		expect(gone).toContain('Deleted');
 		expect(text.join(' ')).not.toContain('modelref::');
 		const { get } = await import('svelte/store');
-		expect(get(nav.page as any).url.search).toBe('?tab=models');
+		expect(get(nav.page).url.search).toBe('?tab=models');
 	});
 });

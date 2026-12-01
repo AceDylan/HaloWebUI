@@ -73,7 +73,7 @@ describe('client error report', () => {
 				headers: expect.objectContaining({ Authorization: 'Bearer t0k' })
 			})
 		);
-		expect(JSON.parse((fetchMock.mock.calls[0] as any)[1].body)).toEqual(r);
+		expect(JSON.parse((fetchMock.mock.calls[0] as unknown as [string, { body: string }])[1].body)).toEqual(r);
 		await postClientError('/api/v1', () => null)(r);
 		expect(fetchMock).toHaveBeenCalledTimes(1);
 		fetchMock.mockRejectedValueOnce(new TypeError('Failed to fetch'));

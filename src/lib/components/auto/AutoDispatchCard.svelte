@@ -51,7 +51,6 @@
 	const modeIcon = (mode: AutoMode) => (mode === 'team' ? 'teams' : mode);
 	let retrying = '';
 	$: canRetry = !!row && RETRYABLE.has(row.status);
-	$: failed = !!row && !row.blocked && (row.status === 'error' || row.status === 'interrupted');
 	$: pending = !row || routePending(row);
 	// Handed to Hermes: its answer is this reply itself (or a chat of its own, from a retry
 	// elsewhere): the strip says so and links there when it is another chat.

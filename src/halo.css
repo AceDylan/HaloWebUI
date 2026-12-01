@@ -2110,6 +2110,40 @@ body:has(#chat-input:focus) .halo-orb__arc {
 		backdrop-filter: none;
 	}
 }
+/* Nor behind each of your messages and each tool card (backdrop-blur-xl in their markup): every
+   one of them re-blurred the stream as it scrolled. Same tint as the glass over the page, mixed
+   solid (a hint of see-through stays for the sci-fi starfield). The desktop keeps the glass. */
+@media (max-width: 767px), (pointer: coarse) {
+	[data-halo-user-bubble],
+	.activity-card {
+		-webkit-backdrop-filter: none;
+		backdrop-filter: none;
+	}
+	[data-halo-user-bubble] {
+		background-color: color-mix(
+			in oklab,
+			color-mix(in oklab, var(--color-gray-100) 60%, var(--surface-base)) 92%,
+			transparent
+		);
+	}
+	.dark [data-halo-user-bubble] {
+		background-color: color-mix(
+			in oklab,
+			color-mix(in oklab, var(--color-gray-800) 50%, var(--surface-base)) 90%,
+			transparent
+		);
+	}
+	.activity-card {
+		background-color: color-mix(in oklab, color-mix(in oklab, #fff 65%, var(--surface-base)) 92%, transparent);
+	}
+	.dark .activity-card {
+		background-color: color-mix(
+			in oklab,
+			color-mix(in oklab, var(--color-gray-850) 45%, var(--surface-base)) 90%,
+			transparent
+		);
+	}
+}
 .halo-modal {
 	box-shadow:
 		0 0 0 1px var(--surface-border),
@@ -2867,7 +2901,9 @@ html.halo-scifi.dark .halo-page-notice {
 
 /* ---------------------------------------------------------------- working indicators */
 
-/* a small halo turning: "the assistant is working" */
+/* a small halo turning: "the assistant is working". It is round, so turning the whole of it is
+   the same picture as turning its gradient, and a transform runs on the compositor: it keeps
+   turning on a phone too (motion-gate.css), without a repaint per frame. */
 .halo-spinner {
 	position: relative;
 	display: inline-block;
@@ -2876,7 +2912,6 @@ html.halo-scifi.dark .halo-page-notice {
 	flex-shrink: 0;
 	border-radius: 9999px;
 	background: conic-gradient(
-		from var(--halo-angle),
 		transparent 0 35%,
 		var(--halo-ion) 62%,
 		var(--halo-violet) 84%,
@@ -2884,7 +2919,12 @@ html.halo-scifi.dark .halo-page-notice {
 	);
 	-webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 1.5px));
 	mask: radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 1.5px));
-	animation: halo-spin 0.9s linear infinite;
+	animation: halo-spinner-turn 0.9s linear infinite;
+}
+@keyframes halo-spinner-turn {
+	to {
+		transform: rotate(360deg);
+	}
 }
 
 /* text that is still happening: a band of light passes along it */

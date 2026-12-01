@@ -248,4 +248,15 @@
 			animation: none !important;
 		}
 	}
+	/* both rings re-paint every frame (a conic gradient turned through an @property angle, a
+	   box-shadow): on touch screens and in narrow windows they stand, the asking one lit */
+	@media (prefers-reduced-motion: reduce), (max-width: 767px), (hover: none) and (pointer: coarse) {
+		[data-ring='ask'] .tm-avatar-ring,
+		[data-ring='run'] .tm-avatar-ring {
+			animation: none;
+		}
+		[data-ring='ask'] .tm-avatar-ring {
+			box-shadow: 0 0 0 3px hsl(262 83% 62% / 0.18);
+		}
+	}
 </style>

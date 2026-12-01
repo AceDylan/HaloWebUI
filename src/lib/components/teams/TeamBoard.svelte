@@ -230,7 +230,9 @@
 			stroke-dashoffset: -24;
 		}
 	}
-	@media (prefers-reduced-motion: reduce) {
+	/* Touch screens and narrow windows as well (AGENTS.md): the running edge's dashes stand
+	   still, and the pulse riding along it (SVG animateMotion, re-drawn every frame) goes. */
+	@media (prefers-reduced-motion: reduce), (max-width: 767px), (hover: none) and (pointer: coarse) {
 		.board :global(.tm-edge-run) {
 			animation: none;
 		}

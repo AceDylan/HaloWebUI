@@ -1416,6 +1416,14 @@
 			animation: none !important;
 		}
 	}
+	/* the orbit is a conic gradient turned through an @property angle, re-painted every frame:
+	   it stands on touch screens and in narrow windows too (the beam's pulse is a transform and
+	   keeps running) */
+	@media (prefers-reduced-motion: reduce), (max-width: 767px), (hover: none) and (pointer: coarse) {
+		:global(html.halo-scifi) .hr-core:not(.hr-follow) .hr-orbit {
+			animation: none;
+		}
+	}
 
 	/* ---- cards ---- */
 	.hr-card-head {

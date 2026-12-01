@@ -1404,4 +1404,12 @@
 			animation: none !important;
 		}
 	}
+	/* the running dot's ping is a box-shadow re-painted every frame: on touch screens and in
+	   narrow windows it keeps a still ring */
+	@media (prefers-reduced-motion: reduce), (max-width: 767px), (hover: none) and (pointer: coarse) {
+		.sch-state[data-tone='running'] .sch-state-dot {
+			animation: none;
+			box-shadow: 0 0 0 2.5px color-mix(in oklab, currentColor 28%, transparent);
+		}
+	}
 </style>

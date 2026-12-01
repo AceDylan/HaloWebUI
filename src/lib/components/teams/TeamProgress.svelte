@@ -197,9 +197,11 @@
 			background-position: -200% 0;
 		}
 	}
-	@media (prefers-reduced-motion: reduce) {
+	/* the sheen re-paints every frame: still on touch screens and narrow windows too */
+	@media (prefers-reduced-motion: reduce), (max-width: 767px), (hover: none) and (pointer: coarse) {
 		:global(.team-progress-live) {
 			animation: none;
+			background-image: none;
 		}
 	}
 </style>

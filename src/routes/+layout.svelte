@@ -37,6 +37,8 @@
 	import '../scifi-modes.css';
 	import '../scifi-cinema.css';
 	import '../halo-orbit.css';
+	// last: it stops endless repainting animations of the sheets above on touch screens
+	import '../motion-gate.css';
 
 	import 'tippy.js/dist/tippy.css';
 

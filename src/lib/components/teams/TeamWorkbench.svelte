@@ -1935,7 +1935,7 @@
 			transform: none;
 		}
 	}
-	@media (hover: none) and (pointer: coarse) {
+	@media (prefers-reduced-motion: reduce), (max-width: 767px), (hover: none) and (pointer: coarse) {
 		.connector-path,
 		.hud-chip[data-tone='busy']::before {
 			animation: none;

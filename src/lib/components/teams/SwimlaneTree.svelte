@@ -1097,7 +1097,8 @@
 			display: none;
 		}
 		.lane-status::after,
-		.head-radar {
+		.head-radar,
+		.rail-scan {
 			animation: none;
 		}
 		.node-enter {

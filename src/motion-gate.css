@@ -1,0 +1,87 @@
+/* ================================================================ still where it repaints
+   Endless animations that the browser has to paint again every frame — a conic gradient turned
+   through an @property angle, a moving background-position, a pulsing box-shadow, an SVG
+   stroke-dashoffset, a drop-shadow — stop on touch screens, in narrow windows and when motion is
+   reduced (AGENTS.md: on the Fold6 those repaints made the Bookmark Hub around this app flicker).
+   They keep their look standing still. What moves on the compositor (transform, opacity) and
+   one-off transitions stay.
+
+   One list for the global stylesheets (app.css, halo.css, scifi.css, halo-orbit.css); component
+   <style> blocks and teams.css / discuss.css / starcore.css gate their own the same way.
+   Imported last (routes/+layout.svelte) and !important: the rules it stops sit under prefixes
+   like html.halo-scifi.dark. Checked by motion-gate.test.ts, which also fails on a new endless
+   repainting animation that is not gated. */
+
+@media (prefers-reduced-motion: reduce), (max-width: 767px), (hover: none) and (pointer: coarse) {
+	/* a reply being written: the composer's edge, the avatar's ring and its glow in the dark, the
+	   thinking line (they breathe instead, below) */
+	.halo-composer[data-halo-live]::after,
+	.halo-avatar[data-halo-live]::before,
+	.halo-avatar[data-halo-live]::after,
+	html.halo-scifi.dark .halo-avatar[data-halo-live],
+	.halo-shimmer,
+	/* a tool at work (tool cards, the reply's status lines) */
+	.shimmer,
+	/* a settings section with unsaved changes: the red edge stays, it stops pulsing */
+	.glass-section-dirty,
+	/* the new-chat orbit: the light on the ring, the current down the links (ModelOrbit.svelte
+	   stops the turning too; picking a model still flies) */
+	.halo-orbit__current,
+	.halo-orbit__flow,
+	/* small turning halos */
+	.halo-ring.is-live::before,
+	.group:hover .halo-theme-mini__orb,
+	/* the opening titles' floor (two seconds at most, never in the Hub) */
+	.halo-boot__grid {
+		animation: none !important;
+	}
+
+	/* the composer's edge stands lit all round instead of a streak running round it */
+	.halo-composer[data-halo-live]::after {
+		background: linear-gradient(
+			100deg,
+			color-mix(in oklab, var(--halo-ion) 70%, transparent),
+			var(--halo-violet) 55%,
+			var(--halo-solar)
+		);
+		opacity: 0.9;
+	}
+	/* the avatar's ring: whole, the spectrum standing (its bright head was the moving part) */
+	.halo-avatar[data-halo-live]::after {
+		background: var(--halo-spectrum);
+	}
+	/* text at work: one plain colour instead of a band of light running along it */
+	.halo-shimmer,
+	.dark .halo-shimmer,
+	.shimmer,
+	.dark .shimmer {
+		background: none;
+		-webkit-text-fill-color: currentColor;
+	}
+	/* the orbit's light: still dashes along the ring */
+	.halo-orbit__current {
+		stroke-dasharray: 0.6 2.4;
+		opacity: 0.55;
+	}
+}
+
+/* Unless motion is reduced, what is live still shows it: it breathes (opacity only, which the
+   compositor animates without painting). */
+@media (prefers-reduced-motion: no-preference) and (max-width: 767px),
+	(prefers-reduced-motion: no-preference) and (hover: none) and (pointer: coarse) {
+	.halo-composer[data-halo-live]::after,
+	.halo-avatar[data-halo-live]::after,
+	.halo-shimmer,
+	.shimmer {
+		animation: halo-live-breathe 2.2s ease-in-out infinite !important;
+	}
+}
+@keyframes halo-live-breathe {
+	0%,
+	100% {
+		opacity: 1;
+	}
+	50% {
+		opacity: 0.35;
+	}
+}

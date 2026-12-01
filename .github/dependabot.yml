@@ -1,26 +1,11 @@
+# Only the GitHub Actions the workflows use, once a month, against main (the branch
+# that exists). npm / pip version bumps are left out on purpose: for a one-person
+# repository they are noise; known vulnerabilities in dependencies still raise
+# Dependabot alerts (repository setting "vulnerability alerts").
 version: 2
 updates:
-  - package-ecosystem: uv
-    directory: '/'
-    schedule:
-      interval: monthly
-    target-branch: 'dev'
-
-  - package-ecosystem: pip
-    directory: '/backend'
-    schedule:
-      interval: monthly
-    target-branch: 'dev'
-
-  - package-ecosystem: npm
-    directory: '/'
-    schedule:
-      interval: monthly
-    target-branch: 'dev'
-
   - package-ecosystem: 'github-actions'
     directory: '/'
     schedule:
-      # Check for updates to GitHub Actions every week
       interval: monthly
-    target-branch: 'dev'
+    target-branch: 'main'

@@ -13,7 +13,7 @@ export const createStreamingLexer = <T>({
 	now = () => Date.now(),
 	timers = {
 		setTimeout: (cb: () => void, ms: number) => setTimeout(cb, ms) as unknown,
-		clearTimeout: (handle: unknown) => clearTimeout(handle as any)
+		clearTimeout: (handle: unknown) => clearTimeout(handle as ReturnType<typeof setTimeout>)
 	}
 }: {
 	lex: (value: string) => T;

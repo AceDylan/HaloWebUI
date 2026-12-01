@@ -13,9 +13,10 @@
  *  request did not get an answer at all (offline, network error). */
 export type SessionCheckResult = { status: number; token?: string | null } | null;
 
+type Handle = ReturnType<typeof setTimeout>;
 type Timers = {
-	setTimeout: (callback: () => void, ms: number) => unknown;
-	clearTimeout: (handle: any) => void;
+	setTimeout: (callback: () => void, ms: number) => Handle;
+	clearTimeout: (handle: Handle) => void;
 };
 
 export const SESSION_CHECK_EVERY_MS = 3 * 60 * 60 * 1000;
@@ -53,7 +54,7 @@ export const createSessionRenewal = ({
 	timers?: Timers;
 }) => {
 	let running = false;
-	let timer: unknown = null;
+	let timer: Handle | null = null;
 	let lastCheckAt = 0;
 	let inFlight: Promise<void> | null = null;
 

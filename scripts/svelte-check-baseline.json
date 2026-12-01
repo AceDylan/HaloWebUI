@@ -1,0 +1,5 @@
+{
+	"errors": 6096,
+	"note": "svelte-check errors this project carries (scripts/svelte-check-baseline.mjs). Lower it when you fix some; never raise it to make a change pass.",
+	"recordedAt": "2026-12-01"
+}

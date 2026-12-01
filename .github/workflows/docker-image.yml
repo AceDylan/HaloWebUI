@@ -43,41 +43,31 @@ jobs:
           cache-dependency-path: backend/requirements/base.txt
 
       - name: Install dependencies
-        run: pip install -r backend/requirements/base.txt pytest==8.3.5
+        run: pip install -r backend/requirements/base.txt pytest==8.3.5 ruff==0.16.7
 
-      # Chat storage, titles, archive and upload diagnostics: pure unit tests on
-      # an in-memory/temporary SQLite database, no network or model services.
-      - name: Targeted backend tests
+      # Code that cannot run (syntax errors, undefined names); config in pyproject.toml.
+      - name: Static check (ruff, minimum gate)
+        run: ruff check backend scripts integrations
+
+      # The whole backend unit suite, on a temporary SQLite database. Tests listed in
+      # backend/open_webui/test/known_failures.txt (each with its reason) are deselected
+      # by conftest.py, so any new failure fails the build.
+      - name: Backend unit tests
         working-directory: backend
         env:
           DATA_DIR: ${{ runner.temp }}/halowebui-data
           DATABASE_URL: sqlite:///${{ runner.temp }}/halowebui-data/webui.db
           WEBUI_SECRET_KEY: ci-only
+          ENABLE_OPENAI_API: "false"
+          GLOBAL_LOG_LEVEL: WARNING
         run: |
           mkdir -p "$DATA_DIR"
-          python -m pytest -p no:cacheprovider -q \
-            open_webui/test/unit/test_chat_composer_state.py \
-            open_webui/test/unit/test_chat_snapshot_storage.py \
-            open_webui/test/unit/test_chat_snapshot.py \
-            open_webui/test/unit/test_chat_title_update.py \
-            open_webui/test/unit/test_chat_title_refresh.py \
-            open_webui/test/unit/test_chat_auto_archive.py \
-            open_webui/test/unit/test_chat_search_archived.py \
-            open_webui/test/unit/test_archived_chat_paging.py \
-            open_webui/test/unit/test_chat_branch_files.py \
-            open_webui/test/unit/test_file_upload_diagnostics.py \
-            open_webui/test/unit/test_folder_instructions.py \
-            open_webui/test/unit/test_chat_search_snippet.py \
-            open_webui/test/unit/test_chat_handoff.py \
-            open_webui/test/unit/test_message_bookmarks.py \
-            open_webui/test/unit/test_hermes_media.py \
-            open_webui/test/unit/test_runner_notify_origin.py
+          python -m pytest -p no:cacheprovider -q open_webui/test/unit
 
       - name: Release consistency regressions
         run: |
           python -m pytest -q scripts/tests/test_host_deploy.py
           python -m pytest -q integrations/hermes-plugin/halowebui-teams/tests/test_deploy_recovery.py
-          python -m pytest -q backend/open_webui/test/unit/test_agent_teams.py -k 'refresh_and_auto_deploy or reconcile_fixes'
 
   build:
     needs: [frontend-test, backend-test]

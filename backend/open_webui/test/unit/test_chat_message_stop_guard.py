@@ -31,7 +31,7 @@ def _chat_table_with_message(monkeypatch, message):
     monkeypatch.setattr(
         table,
         "update_chat_by_id",
-        lambda _chat_id, chat: setattr(chat_row, "chat", chat) or chat_row,
+        lambda _chat_id, chat, **_kwargs: setattr(chat_row, "chat", chat) or chat_row,
     )
     monkeypatch.setattr(
         chats_mod.ChatMessages, "upsert_message", lambda **_kwargs: None

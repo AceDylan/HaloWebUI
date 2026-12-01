@@ -133,8 +133,9 @@ def test_image_generation_title_falls_back_to_user_prompt_when_title_task_fails(
         middleware, "get_event_emitter", lambda _metadata: fake_event_emitter
     )
     monkeypatch.setattr(middleware, "get_event_call", lambda _metadata: None)
+    # removed from middleware (away pushes now go through utils.presence); harmless if absent
     monkeypatch.setattr(
-        middleware, "get_active_status_by_user_id", lambda _user_id: True
+        middleware, "get_active_status_by_user_id", lambda _user_id: True, raising=False
     )
     monkeypatch.setattr(
         middleware.Chats, "get_messages_by_chat_id", lambda _chat_id: message_map
@@ -232,8 +233,9 @@ def test_image_generation_title_skips_model_call_and_uses_fallback(monkeypatch):
         middleware, "get_event_emitter", lambda _metadata: fake_event_emitter
     )
     monkeypatch.setattr(middleware, "get_event_call", lambda _metadata: None)
+    # removed from middleware (away pushes now go through utils.presence); harmless if absent
     monkeypatch.setattr(
-        middleware, "get_active_status_by_user_id", lambda _user_id: True
+        middleware, "get_active_status_by_user_id", lambda _user_id: True, raising=False
     )
     monkeypatch.setattr(
         middleware.Chats, "get_messages_by_chat_id", lambda _chat_id: message_map

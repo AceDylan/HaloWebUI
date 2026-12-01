@@ -105,6 +105,8 @@ def test_tavily_loader_appends_extract_endpoint(monkeypatch):
     captured = {}
 
     class DummyResponse:
+        status_code = 200  # the loader checks it before reading the body
+
         def raise_for_status(self):
             return None
 

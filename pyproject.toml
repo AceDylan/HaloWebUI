@@ -190,3 +190,12 @@ skip = '.git*,*.svg,package-lock.json,i18n,*.lock,*.css,*-bundle.js,locales,exam
 check-hidden = true
 # ignore-regex = ''
 ignore-words-list = 'ans'
+
+[tool.ruff]
+# The minimum gate CI runs (`ruff check backend scripts integrations`): code that cannot
+# run — syntax errors, undefined names, misused comparisons. Not a style check.
+extend-exclude = ["node_modules", ".svelte-kit", "build", "backend/open_webui/static"]
+
+[tool.ruff.lint]
+select = ["E9", "F63", "F7", "F82"]
+

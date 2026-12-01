@@ -893,7 +893,10 @@ def test_saving_the_conclusion_to_the_knowledge_base(hermes, monkeypatch):
 # --- stage: where the team is, what happens now, how long it may still take ----------------------
 
 def test_every_stage_says_where_the_team_is_and_how_long_it_may_take(hermes):
-    client = _client("u1")
+    # Its own user: the list refreshes at most LIST_REFRESH_LIMIT teams at work, and in a
+    # full run "u1" already has more than that from other tests in the shared database.
+    owner = "u-stage-list"
+    client = _client(owner)
     team_id = client.post("/api/v1/teams/", json={"goal": "调研三个看板工具"}).json()["id"]
 
     def listed():
@@ -918,7 +921,7 @@ def test_every_stage_says_where_the_team_is_and_how_long_it_may_take(hermes):
     hermes.fail.clear()
 
     # plan ready: waiting for you, and how long it takes once approved
-    AgentTeams.update(team_id, "u1", status="plan_ready",
+    AgentTeams.update(team_id, owner, status="plan_ready",
                       plan={**PLAN, "estimate": {"seconds": 540, "high": 760, "basis": "按本机最近 8 次 hermes 调研任务的用时估算"}})
     stage = client.get(f"/api/v1/teams/{team_id}").json()["stage"]
     assert stage["key"] == "approval" and stage["after_approval"]["seconds"] == 540
@@ -926,7 +929,7 @@ def test_every_stage_says_where_the_team_is_and_how_long_it_may_take(hermes):
     assert listed()["stage"]["after_approval"] == 540 and listed()["stage"]["after_approval_high"] == 760
 
     # running: Hermes' own stage, stamped with the snapshot's time so the page can count down
-    AgentTeams.update(team_id, "u1", status="running", phase="running")
+    AgentTeams.update(team_id, owner, status="running", phase="running")
     hermes.responses[("GET", team_id)] = {
         "team": {"phase": "running", "stage": {"key": "running", "label": "成员执行中", "now": "#T1 researcher：搜索 · 看板工具",
                                                "eta": {"seconds": 300, "high": 420, "basis": "按…"}}},
@@ -942,7 +945,7 @@ def test_every_stage_says_where_the_team_is_and_how_long_it_may_take(hermes):
                  "stage": {"key": "concluding", "label": "整理完整结果", "now": "负责人在整合",
                            "eta": {"seconds": 30, "high": 50}}},
         "tasks": [], "generated_at": 1790000100}
-    AgentTeams.update(team_id, "u1", phase="completed", finished_at=int(time.time()))
+    AgentTeams.update(team_id, owner, phase="completed", finished_at=int(time.time()))
     assert listed()["stage"]["key"] == "concluding" and listed()["stage"]["key"] == "concluding"
     hermes.responses[("GET", team_id)] = {
         "team": {"phase": "completed", "conclusion": {"status": "ready", "acceptance": {"status": "ready"}},

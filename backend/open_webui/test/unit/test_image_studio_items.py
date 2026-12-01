@@ -61,6 +61,11 @@ def test_migration_created_the_table_with_composite_key():
 
 
 def test_upsert_list_delete_and_clear_are_scoped_to_the_user():
+    # In a full run open_webui is already imported with the shared test database
+    # (not this module's temp one), and test_hermes_image_gallery files a picture
+    # for "bob" there: start both users from nothing.
+    for user_id in ("alice", "bob"):
+        ImageStudioItems.delete_items_by_user_id(user_id)
     alice = _client("alice")
     bob = _client("bob")
 

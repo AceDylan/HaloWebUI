@@ -784,7 +784,9 @@ def test_image_settings_source_does_not_inherit_global_openai_auth_config_when_k
 
     assert source is not None
     assert source["key"] == "image-key"
-    assert source["api_config"] == {}
+    # nothing of the global connection's auth config (auth_type, force_mode) is
+    # inherited; the normalized key-pool default (utils/api_key_pool.py) is its own
+    assert set(source["api_config"]) <= {"api_key_pool"}
 
 
 def test_image_runtime_shared_source_keeps_image_force_mode_while_merging_global_config():
@@ -907,7 +909,9 @@ def test_image_settings_source_normalizes_legacy_openai_base_url_without_v1():
 
     assert source is not None
     assert source["base_url"] == "https://api.example.com/v1"
-    assert source["api_config"] == {}
+    # nothing of the global connection's auth config (auth_type, force_mode) is
+    # inherited; the normalized key-pool default (utils/api_key_pool.py) is its own
+    assert set(source["api_config"]) <= {"api_key_pool"}
 
 
 def test_sync_image_provider_config_state_persists_normalized_legacy_urls():

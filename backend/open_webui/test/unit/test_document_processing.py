@@ -71,7 +71,10 @@ def _build_request(*, document_provider: str, content_extraction_engine: str):
         MISTRAL_OCR_API_KEY="secret",
         PDF_LOADING_MODE="page",
     )
-    return SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(config=config)))
+    # request.state: the loader reads the signed-in user from it
+    return SimpleNamespace(
+        app=SimpleNamespace(state=SimpleNamespace(config=config)), state=SimpleNamespace()
+    )
 
 
 def test_open_mineru_unsupported_text_file_uses_strict_local_fallback(monkeypatch):

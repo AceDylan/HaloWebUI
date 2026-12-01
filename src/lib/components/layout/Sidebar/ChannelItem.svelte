@@ -8,7 +8,8 @@
 	import { updateChannelById } from '$lib/apis/channels';
 
 	import Cog6 from '$lib/components/icons/Cog6.svelte';
-	import ChannelModal from './ChannelModal.svelte';
+	import LazyModal from '$lib/components/common/LazyModal.svelte';
+	import { lazy } from '$lib/utils/lazy-load';
 
 	export let onUpdate: Function = () => {};
 
@@ -16,11 +17,14 @@
 	export let channel;
 
 	let showEditChannelModal = false;
+	// the channel dialog loads when it is opened (lazy-load.ts)
+	const channelModal = lazy(() => import('./ChannelModal.svelte'), { feedback: true });
 
 	let itemElement;
 </script>
 
-<ChannelModal
+<LazyModal
+	modal={channelModal}
 	bind:show={showEditChannelModal}
 	{channel}
 	edit={true}

@@ -9,6 +9,7 @@ import { saveUserSettingsPatch } from '$lib/utils/user-settings';
 import {
 	FEATURED_ASSISTANT_IDS,
 	FEATURED_STORAGE_KEY,
+	loadBuiltinAssistants,
 	readLegacyFeaturedAssistantIds
 } from '$lib/utils/chat-assistants';
 
@@ -92,6 +93,8 @@ let migration: Promise<string[]> | null = null;
 /** The current favourites, moving the old localStorage list to the server the first time. */
 export const ensureFavoriteRefs = async (): Promise<string[]> => {
 	const saved = (get(settings) as any)?.[FAVORITES_SETTINGS_KEY];
+	// the old list is checked against the templates before it is saved
+	if (!Array.isArray(saved)) await loadBuiltinAssistants().catch(() => null);
 	const { refs, migrated } = migrateFavoriteRefs(saved, readLegacyFeaturedAssistantIds());
 	if (!migrated) return refs;
 	if (!migration) {

@@ -2,7 +2,6 @@ import { WEBUI_API_BASE_URL, WEBUI_BASE_URL } from '$lib/constants';
 import { convertOpenApiToToolPayload } from '$lib/utils';
 import { applyModelIcons } from '$lib/utils/model-icons';
 
-import { parse } from 'yaml';
 import { toast } from 'svelte-sonner';
 import { parseJsonResponse, parseTextResponse } from './response';
 
@@ -187,6 +186,8 @@ export const getToolServerData = async (token: string, url: string) => {
 			// Check if URL ends with .yaml or .yml to determine format
 			if (url.toLowerCase().endsWith('.yaml') || url.toLowerCase().endsWith('.yml')) {
 				const text = await parseTextResponse(res);
+				// the YAML parser (~100 KB) only for tool servers that publish YAML
+				const { parse } = await import('yaml');
 				return parse(text);
 			} else {
 				return parseJsonResponse(res);

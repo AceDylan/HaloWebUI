@@ -41,7 +41,8 @@
 	import ChevronUp from '../icons/ChevronUp.svelte';
 	import ChevronDown from '../icons/ChevronDown.svelte';
 	import Spinner from './Spinner.svelte';
-	import Markdown from '../chat/Messages/Markdown.svelte';
+	// loads with the first tool call or error that needs it (not with the sidebar's folders)
+	import Markdown from './LazyMarkdown.svelte';
 	import {
 		formatToolDuration,
 		getToolCallOutcome,

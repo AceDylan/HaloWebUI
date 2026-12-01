@@ -24,7 +24,9 @@
 	import {
 		type ChatAssistantSnapshot,
 		MAX_FEATURED_ASSISTANTS,
+		builtinAssistants,
 		findBuiltinAssistant,
+		loadBuiltinAssistants,
 		libraryEntryToSnapshot,
 		readLegacyFeaturedAssistantIds,
 		toChatAssistantSnapshot
@@ -55,7 +57,7 @@
 	import type { WebSearchMode, WebSearchModeSource } from '$lib/utils/web-search-mode';
 	import EyeSlash from '$lib/components/icons/EyeSlash.svelte';
 	import MessageInput from './MessageInput.svelte';
-	import AssistantPickerModal from './AssistantPickerModal.svelte';
+	import { lazy, reportLoadFailure } from '$lib/utils/lazy-load';
 	import AssistantSceneTitle from './Placeholder/AssistantSceneTitle.svelte';
 	import AssistantScenePlaceholder from './Placeholder/AssistantScenePlaceholder.svelte';
 	import ModelOrbit from './Placeholder/ModelOrbit.svelte';
@@ -127,6 +129,15 @@
 	$: greeting = $i18n.t(greetingKey, { name: $user?.name });
 	let editMode = false;
 	let showPickerModal = false;
+	// the picker carries the 1.6 MB template list: it loads when first opened
+	const assistantPicker = lazy(() => import('./AssistantPickerModal.svelte'), { feedback: true });
+	let AssistantPicker: any = assistantPicker.loaded;
+	$: if (showPickerModal && !AssistantPicker) {
+		void assistantPicker.load().then((component) => {
+			if (component) AssistantPicker = component;
+			else showPickerModal = false;
+		});
+	}
 	let dragSourceIdx: number | null = null;
 	let dropTargetIdx: number | null = null;
 	let isMobileSortingMode = false;
@@ -165,15 +176,33 @@
 		void loadLibrary();
 	}
 
-	const resolveFavorite = (ref: string, snapshots: Record<string, ChatAssistantSnapshot>) =>
+	// Templates among the favourites come from the built-in list, which loads after the page
+	// (chat-assistants.ts); until it is here their cards keep their place.
+	let templatesFailed = false;
+	$: needsTemplates = favoriteRefs
+		.slice(0, MAX_FEATURED_ASSISTANTS)
+		.some((ref) => ref.startsWith('builtin:'));
+	$: if (needsTemplates && !$builtinAssistants && !templatesFailed) {
+		loadBuiltinAssistants().catch((error) => {
+			templatesFailed = true;
+			reportLoadFailure(error, { quiet: true });
+		});
+	}
+	$: templatesPending = needsTemplates && !$builtinAssistants && !templatesFailed;
+
+	const resolveFavorite = (
+		ref: string,
+		snapshots: Record<string, ChatAssistantSnapshot>,
+		templates: Array<Record<string, unknown>> | null
+	) =>
 		ref.startsWith('builtin:')
-			? toChatAssistantSnapshot(findBuiltinAssistant(ref))
+			? toChatAssistantSnapshot(findBuiltinAssistant(ref, templates))
 			: (snapshots[ref] ?? null);
 
 	type FeaturedItem = { ref: string; assistant: ChatAssistantSnapshot };
 	let featuredItems: FeaturedItem[] = [];
 	$: featuredItems = favoriteRefs
-		.map((ref) => ({ ref, assistant: resolveFavorite(ref, modelSnapshots) }))
+		.map((ref) => ({ ref, assistant: resolveFavorite(ref, modelSnapshots, $builtinAssistants) }))
 		.filter((item): item is FeaturedItem => Boolean(item.assistant))
 		.slice(0, MAX_FEATURED_ASSISTANTS);
 	$: featuredRefs = featuredItems.map((item) => item.ref);
@@ -601,6 +630,15 @@
 						</div>
 					{/each}
 
+					{#if templatesPending}
+						{#each Array(Math.max(0, Math.min(MAX_FEATURED_ASSISTANTS, favoriteRefs.length) - featuredItems.length)) as _}
+							<div
+								class="min-h-[76px] rounded-2xl border border-gray-200/70 bg-gray-50/90 dark:border-gray-700/60 dark:bg-gray-900/50"
+								aria-hidden="true"
+								data-featured-pending
+							></div>
+						{/each}
+					{/if}
 					{#if editMode && featuredItems.length < MAX_FEATURED_ASSISTANTS}
 						<button
 							class="flex min-h-[104px] items-center justify-center rounded-2xl border border-dashed border-gray-300/80 bg-transparent text-gray-400 transition hover:border-primary-300 hover:text-primary-500 dark:border-gray-700/80 dark:text-gray-500 dark:hover:border-primary-700 dark:hover:text-primary-400"
@@ -620,7 +658,7 @@
 					{/if}
 				</div>
 
-				{#if !editMode && featuredItems.length === 0}
+				{#if !editMode && featuredItems.length === 0 && !templatesPending}
 					<div class="mt-2 rounded-2xl border border-dashed border-gray-200/80 px-4 py-8 text-center text-sm text-gray-400 dark:border-gray-700/70 dark:text-gray-500">
 						{tr(
 							'暂无精选助手，点击右上角“管理”即可添加',
@@ -675,7 +713,9 @@
 	{/if}
 </div>
 
-<AssistantPickerModal
+{#if AssistantPicker}
+<svelte:component
+	this={AssistantPicker}
 	bind:show={showPickerModal}
 	excludeIds={favoriteRefs}
 	on:select={(e) => {
@@ -690,3 +730,4 @@
 		addFeaturedAssistant(picked.ref);
 	}}
 />
+{/if}

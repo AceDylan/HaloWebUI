@@ -5,6 +5,9 @@ installDominoDom();
 
 const { tick } = await import('svelte');
 const { default: KatexHtml } = await import('./KatexHtml.svelte');
+// KaTeX loads with the first formula on a page (katex-loader.ts; that wait has its own test):
+// these check what it renders once it is here.
+await (await import('$lib/utils/katex-loader')).loadKatex();
 
 let app: InstanceType<typeof KatexHtml> | null = null;
 let target: HTMLDivElement | null = null;

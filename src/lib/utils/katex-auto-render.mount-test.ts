@@ -7,6 +7,7 @@ installDominoDom('http://localhost/');
 vi.mock('katex/dist/katex.min.css', () => ({}));
 
 const render = async (html: string) => {
+	await (await import('./katex-loader')).loadKatex();
 	const { renderKatexInHtml } = await import('./katex-auto-render');
 	const node = document.createElement('div');
 	node.innerHTML = html;

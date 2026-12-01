@@ -57,13 +57,7 @@
 		resolveSidebarLayout
 	} from '$lib/utils/sidebar-layout';
 
-	import ArchivedChatsModal from './Sidebar/ArchivedChatsModal.svelte';
-	import HermesSessionsModal from './Sidebar/HermesSessionsModal.svelte';
-	import TaskInboxModal from './Sidebar/TaskInboxModal.svelte';
 	import OfficialQuotasButton from './Sidebar/OfficialQuotasButton.svelte';
-	import OfficialQuotasModal from './Sidebar/OfficialQuotasModal.svelte';
-	import ChatHistoryModal from './Sidebar/ChatHistoryModal.svelte';
-	import BookmarksModal from './Sidebar/BookmarksModal.svelte';
 	import UserMenu from './Sidebar/UserMenu.svelte';
 	import ChatItem from './Sidebar/ChatItem.svelte';
 	import Spinner from '../common/Spinner.svelte';
@@ -75,7 +69,6 @@
 	import Folders from './Sidebar/Folders.svelte';
 	import ActiveHermesRuns from './Sidebar/ActiveHermesRuns.svelte';
 	import { getChannels, createNewChannel } from '$lib/apis/channels';
-	import ChannelModal from './Sidebar/ChannelModal.svelte';
 	import ChannelItem from './Sidebar/ChannelItem.svelte';
 	import ChatBubblePlus from '../icons/ChatBubblePlus.svelte';
 	import ChatBubbles from '../icons/ChatBubbles.svelte';
@@ -85,6 +78,19 @@
 	import SidebarTeamsLink from './Sidebar/SidebarTeamsLink.svelte';
 	import SidebarLibrary from './Sidebar/SidebarLibrary.svelte';
 	import { CHAT_LIST_KINDS, chatListKind, type ChatListKind } from '$lib/utils/chat-kind';
+	import LazyModal from '$lib/components/common/LazyModal.svelte';
+	import { lazy } from '$lib/utils/lazy-load';
+
+	// The sidebar's dialogs load when first opened (lazy-load.ts), not with every page.
+	const dialogs = {
+		archived: lazy(() => import('./Sidebar/ArchivedChatsModal.svelte'), { feedback: true }),
+		hermesSessions: lazy(() => import('./Sidebar/HermesSessionsModal.svelte'), { feedback: true }),
+		taskInbox: lazy(() => import('./Sidebar/TaskInboxModal.svelte'), { feedback: true }),
+		quotas: lazy(() => import('./Sidebar/OfficialQuotasModal.svelte'), { feedback: true }),
+		history: lazy(() => import('./Sidebar/ChatHistoryModal.svelte'), { feedback: true }),
+		bookmarks: lazy(() => import('./Sidebar/BookmarksModal.svelte'), { feedback: true }),
+		channel: lazy(() => import('./Sidebar/ChannelModal.svelte'), { feedback: true })
+	};
 
 	type SidebarStyle = 'flat' | 'card';
 	type SidebarFolder = {
@@ -936,34 +942,38 @@
 	});
 </script>
 
-<HermesSessionsModal
+<LazyModal
+	modal={dialogs.hermesSessions}
 	bind:show={$showHermesSessions}
 	on:change={async () => {
 		await initChatList();
 	}}
 />
 
-<TaskInboxModal
+<LazyModal
+	modal={dialogs.taskInbox}
 	bind:show={$showTaskInbox}
 	on:change={async () => {
 		await initChatList();
 	}}
 />
 
-<OfficialQuotasModal bind:show={$showOfficialQuotas} />
+<LazyModal modal={dialogs.quotas} bind:show={$showOfficialQuotas} />
 
-<ArchivedChatsModal
+<LazyModal
+	modal={dialogs.archived}
 	bind:show={$showArchivedChats}
 	on:change={async () => {
 		await initChatList();
 	}}
 />
 
-<ChatHistoryModal bind:show={showChatHistoryModal} />
+<LazyModal modal={dialogs.history} bind:show={showChatHistoryModal} />
 
-<BookmarksModal bind:show={$showBookmarks} />
+<LazyModal modal={dialogs.bookmarks} bind:show={$showBookmarks} />
 
-<ChannelModal
+<LazyModal
+	modal={dialogs.channel}
 	bind:show={showCreateChannel}
 	onSubmit={async ({ name, access_control }) => {
 		const res = await createNewChannel(localStorage.token, {

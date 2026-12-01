@@ -1,8 +1,5 @@
-import renderMathInElement from 'katex/contrib/auto-render';
-import 'katex/contrib/mhchem';
-import 'katex/dist/katex.min.css';
-
 import { KATEX_STRICT } from '$lib/utils/katex-options';
+import { autoRenderNow, loadKatex } from '$lib/utils/katex-loader';
 import { opensInlineDollarMath } from '$lib/utils/marked/katex-extension';
 
 // Keep the delimiter set in sync with src/lib/utils/marked/katex-extension.ts so that
@@ -79,9 +76,12 @@ const restoreLiteralDollars = (node: HTMLElement) => {
 	}
 };
 
+/** Renders the LaTeX in `node` (KaTeX must be loaded: katex-loader.ts; without it, nothing). */
 export function renderKatexInHtml(node: HTMLElement): void {
 	if (!node) return;
 	if (!DELIMITER_PROBE.test(node.textContent ?? '')) return;
+	const renderMathInElement = autoRenderNow();
+	if (!renderMathInElement) return;
 	let shielded = false;
 	try {
 		shielded = shieldLiteralDollars(node).length > 0;
@@ -90,7 +90,7 @@ export function renderKatexInHtml(node: HTMLElement): void {
 				delimiters: DELIMITERS,
 				throwOnError: false,
 				strict: KATEX_STRICT,
-				ignoredTags: IGNORED_TAGS
+				ignoredTags: IGNORED_TAGS as Array<keyof HTMLElementTagNameMap>
 			});
 		}
 	} catch {
@@ -121,6 +121,16 @@ export function katexAutoRender(node: HTMLElement, html?: unknown) {
 		if (next === rendered) return;
 		rendered = next;
 		node.innerHTML = next;
+		if (!autoRenderNow() && DELIMITER_PROBE.test(node.textContent ?? '')) {
+			// the first formula on the page: render once KaTeX is here, if this is still the markup
+			void loadKatex().then(
+				() => {
+					if (rendered === next) renderKatexInHtml(node);
+				},
+				() => {}
+			);
+			return;
+		}
 		renderKatexInHtml(node);
 	};
 

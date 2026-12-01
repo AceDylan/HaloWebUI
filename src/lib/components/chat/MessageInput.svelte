@@ -11,8 +11,6 @@
 	import type { Writable } from 'svelte/store';
 	import { toast } from 'svelte-sonner';
 	import { v4 as uuidv4 } from 'uuid';
-	import { createPicker, getAuthToken } from '$lib/utils/google-drive-picker';
-	import { pickAndDownloadFile } from '$lib/utils/onedrive-file-picker';
 	import { isVideoFile, videoContactSheet } from '$lib/utils/video-contact-sheet';
 
 	import { onMount, tick, getContext, createEventDispatcher, onDestroy, afterUpdate } from 'svelte';
@@ -63,7 +61,7 @@
 	import { WEBUI_BASE_URL, WEBUI_API_BASE_URL, PASTED_TEXT_CHARACTER_LIMIT } from '$lib/constants';
 
 	import InputMenu from './MessageInput/InputMenu.svelte';
-	import AssistantPickerModal from './AssistantPickerModal.svelte';
+	import { lazy } from '$lib/utils/lazy-load';
 	import FilesOverlay from './MessageInput/FilesOverlay.svelte';
 	import Commands from './MessageInput/Commands.svelte';
 	import QuickCommands from './MessageInput/QuickCommands.svelte';
@@ -169,6 +167,24 @@
 	 * offers 「选择助手」 only when it is given. */
 	export let onActivateAssistant: ((assistant: ChatAssistantSnapshot) => void) | null = null;
 	let showAssistantPicker = false;
+	// The drive pickers (MSAL alone is about 1 MB) load when one is chosen in the + menu.
+	const googleDrivePicker = lazy(
+		() => import('$lib/utils/google-drive-picker').then((module) => ({ default: module })),
+		{ feedback: true }
+	);
+	const oneDrivePicker = lazy(
+		() => import('$lib/utils/onedrive-file-picker').then((module) => ({ default: module })),
+		{ feedback: true }
+	);
+	// the picker carries the 1.6 MB template list: it loads when first opened
+	const assistantPicker = lazy(() => import('./AssistantPickerModal.svelte'), { feedback: true });
+	let AssistantPicker: any = assistantPicker.loaded;
+	$: if (showAssistantPicker && !AssistantPicker) {
+		void assistantPicker.load().then((component) => {
+			if (component) AssistantPicker = component;
+			else showAssistantPicker = false;
+		});
+	}
 
 	let selectedModelIds = [];
 	$: selectedModelIds =
@@ -1870,7 +1886,9 @@
 											}}
 											uploadGoogleDriveHandler={async () => {
 												try {
-													const fileData = await createPicker();
+													const picker = await googleDrivePicker.load();
+													if (!picker) return;
+													const fileData = await picker.createPicker();
 													if (fileData) {
 														const file = new File([fileData.blob], fileData.name, {
 															type: fileData.blob.type
@@ -1890,7 +1908,9 @@
 											}}
 											uploadOneDriveHandler={async () => {
 												try {
-													const fileData = await pickAndDownloadFile();
+													const picker = await oneDrivePicker.load();
+													if (!picker) return;
+													const fileData = await picker.pickAndDownloadFile();
 													if (fileData) {
 														const file = new File([fileData.blob], fileData.name, {
 															type: fileData.blob.type || 'application/octet-stream'
@@ -2296,8 +2316,9 @@
 	</div>
 {/if}
 
-{#if onActivateAssistant}
-	<AssistantPickerModal
+{#if onActivateAssistant && AssistantPicker}
+	<svelte:component
+		this={AssistantPicker}
 		bind:show={showAssistantPicker}
 		mode="activate"
 		on:select={(e) => onActivateAssistant?.(e.detail)}

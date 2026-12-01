@@ -1,14 +1,12 @@
 <script lang="ts">
 	import { getContext, onMount } from 'svelte';
 	import { toast } from 'svelte-sonner';
-	import katex from 'katex';
-	import 'katex/contrib/mhchem';
-	import 'katex/dist/katex.min.css';
 	import { Copy } from 'lucide-svelte';
 
 	import { copyToClipboard } from '$lib/utils';
 	import { ensureKatexCopyTextEnabled, getKatexCopyText } from '$lib/utils/katex-copy';
 	import { KATEX_STRICT } from '$lib/utils/katex-options';
+	import { katexNow, katexReady, loadKatex } from '$lib/utils/katex-loader';
 	import { settings } from '$lib/stores';
 
 	const i18n = getContext('i18n');
@@ -31,7 +29,18 @@
 		}
 	};
 
+	// KaTeX loads with the first formula on the page (katex-loader.ts); until then the formula
+	// shows its TeX source, after it the same markup as always.
+	$: rendered = $katexReady
+		? katexNow()!.renderToString(content, {
+				displayMode,
+				throwOnError: false,
+				strict: KATEX_STRICT
+			})
+		: null;
+
 	onMount(() => {
+		if (!katexNow()) void loadKatex().catch(() => {});
 		void ensureKatexCopyTextEnabled();
 	});
 </script>
@@ -50,11 +59,11 @@
 			</button>
 		{/if}
 
-		{@html katex.renderToString(content, {
-			displayMode,
-			throwOnError: false,
-			strict: KATEX_STRICT
-		})}
+		{#if rendered !== null}
+			{@html rendered}
+		{:else}
+			<span class="katex-pending">{source ?? content}</span>
+		{/if}
 	</div>
 {:else}
 	<span class="katex-copy-container katex-copy-container-inline group">
@@ -70,11 +79,11 @@
 			</button>
 		{/if}
 
-		{@html katex.renderToString(content, {
-			displayMode,
-			throwOnError: false,
-			strict: KATEX_STRICT
-		})}
+		{#if rendered !== null}
+			{@html rendered}
+		{:else}
+			<span class="katex-pending">{source ?? content}</span>
+		{/if}
 	</span>
 {/if}
 
@@ -82,6 +91,14 @@
 	.katex-copy-container {
 		position: relative;
 		max-width: 100%;
+	}
+
+	/* the TeX source for the moment KaTeX takes to load */
+	.katex-pending {
+		font-family: var(--font-mono, ui-monospace, monospace);
+		font-size: 0.92em;
+		opacity: 0.7;
+		white-space: pre-wrap;
 	}
 
 	.katex-copy-container-inline {

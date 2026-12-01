@@ -42,7 +42,10 @@
 	} from '$lib/stores';
 
 	import Sidebar from '$lib/components/layout/Sidebar.svelte';
-	import ChangelogModal from '$lib/components/ChangelogModal.svelte';
+	import LazyModal from '$lib/components/common/LazyModal.svelte';
+	import { lazy } from '$lib/utils/lazy-load';
+	// what's new (with its confetti) loads when it is shown
+	const changelogModal = lazy(() => import('$lib/components/ChangelogModal.svelte'));
 	import CommandPalette from '$lib/components/layout/CommandPalette.svelte';
 	import AccountPending from '$lib/components/layout/Overlay/AccountPending.svelte';
 	import UpdateInfoToast from '$lib/components/layout/UpdateInfoToast.svelte';
@@ -423,7 +426,7 @@
 	});
 </script>
 
-<ChangelogModal bind:show={$showChangelog} />
+<LazyModal modal={changelogModal} bind:show={$showChangelog} />
 <CommandPalette />
 
 {#if version && compareVersion(version.latest, version.current) && ($settings?.showUpdateToast ?? true)}

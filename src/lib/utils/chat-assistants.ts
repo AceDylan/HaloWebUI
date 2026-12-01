@@ -1,4 +1,4 @@
-import agentsData from '$lib/data/agents-zh.json';
+import { writable } from 'svelte/store';
 
 export type ChatAssistantSnapshot = {
 	id: string;
@@ -19,11 +19,31 @@ export const FEATURED_ASSISTANT_IDS = ['1', '15', '14', '10', '11', '9'] as cons
 const normalizeString = (value: unknown) =>
 	typeof value === 'string' && value.trim() !== '' ? value.trim() : null;
 
-const VALID_ASSISTANT_IDS = new Set(
-	(agentsData as Array<Record<string, unknown>>)
-		.map((agent) => normalizeString(agent.id))
-		.filter(Boolean)
-);
+// The built-in templates (agents-zh.json, 1.6 MB) load when something needs them, not with the
+// page: the chat page only shows the few on its favourites row.
+type BuiltinAssistant = Record<string, unknown>;
+let builtins: BuiltinAssistant[] | null = null;
+let builtinsLoading: Promise<BuiltinAssistant[]> | null = null;
+/** The built-in templates once loaded (null before): pages re-render when they arrive. */
+export const builtinAssistants = writable<BuiltinAssistant[] | null>(null);
+
+export const loadBuiltinAssistants = (): Promise<BuiltinAssistant[]> =>
+	(builtinsLoading ??= import('$lib/data/agents-zh.json')
+		.then((module) => {
+			builtins = module.default as BuiltinAssistant[];
+			builtinAssistants.set(builtins);
+			return builtins;
+		})
+		.catch((error) => {
+			builtinsLoading = null;
+			throw error;
+		}));
+
+/** The ids of the built-in templates, or null while they are not loaded. */
+const builtinIds = (): Set<string> | null =>
+	builtins
+		? new Set(builtins.map((agent) => normalizeString(agent.id)).filter(Boolean) as string[])
+		: null;
 
 const decodeTokenUserId = (token: unknown): string | null => {
 	if (typeof token !== 'string') {
@@ -60,7 +80,7 @@ const getAssistantStorageUserScope = () => {
 
 const buildFeaturedStorageKey = () => `${FEATURED_STORAGE_KEY}::${getAssistantStorageUserScope()}`;
 
-const normalizeFeaturedAssistantIds = (value: unknown): string[] => {
+const normalizeFeaturedAssistantIds = (value: unknown, validIds: Set<string> | null): string[] => {
 	if (!Array.isArray(value)) {
 		return [];
 	}
@@ -70,7 +90,7 @@ const normalizeFeaturedAssistantIds = (value: unknown): string[] => {
 
 	for (const item of value) {
 		const id = normalizeString(item);
-		if (!id || !VALID_ASSISTANT_IDS.has(id) || seen.has(id)) {
+		if (!id || (validIds && !validIds.has(id)) || seen.has(id)) {
 			continue;
 		}
 		seen.add(id);
@@ -84,8 +104,11 @@ const normalizeFeaturedAssistantIds = (value: unknown): string[] => {
 };
 
 /** The featured ids this browser stored before favourites moved to the server, or null when it
- * never stored any (then the defaults apply). Read once, for the migration. */
-export const readLegacyFeaturedAssistantIds = (): string[] | null => {
+ * never stored any (then the defaults apply). Read once, for the migration. Ids of templates that
+ * no longer exist are dropped once the templates are loaded (loadBuiltinAssistants). */
+export const readLegacyFeaturedAssistantIds = (
+	validIds: Set<string> | null = builtinIds()
+): string[] | null => {
 	if (typeof localStorage === 'undefined') {
 		return null;
 	}
@@ -96,7 +119,7 @@ export const readLegacyFeaturedAssistantIds = (): string[] | null => {
 		if (!rawValue) {
 			return null;
 		}
-		return normalizeFeaturedAssistantIds(JSON.parse(rawValue));
+		return normalizeFeaturedAssistantIds(JSON.parse(rawValue), validIds);
 	} catch {
 		return null;
 	}
@@ -126,14 +149,14 @@ export const toChatAssistantSnapshot = (
 	};
 };
 
-/** A built-in template by id (`'15'` or `'builtin:15'`). */
-export const findBuiltinAssistant = (id: string): Record<string, unknown> | null => {
+/** A built-in template by id (`'15'` or `'builtin:15'`), from `list` (the loaded templates by
+ * default; null until loadBuiltinAssistants has brought them). */
+export const findBuiltinAssistant = (
+	id: string,
+	list: BuiltinAssistant[] | null = builtins
+): Record<string, unknown> | null => {
 	const key = String(id ?? '').replace(/^builtin:/, '');
-	return (
-		((agentsData as Array<Record<string, unknown>>).find((agent) => agent.id === key) as
-			| Record<string, unknown>
-			| undefined) ?? null
-	);
+	return list?.find((agent) => agent.id === key) ?? null;
 };
 
 /** A user assistant from the library (GET /api/v1/assistant-library) as a chat assistant: its

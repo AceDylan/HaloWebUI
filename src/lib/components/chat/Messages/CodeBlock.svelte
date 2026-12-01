@@ -1,3 +1,11 @@
+<script context="module" lang="ts">
+	import { lazy } from '$lib/utils/lazy-load';
+
+	// CodeMirror (the editor that shows every code block) loads with the first code block on the
+	// page, not with the chat; until then the block shows its code as plain text.
+	const codeEditor = lazy(() => import('$lib/components/common/CodeEditor.svelte'));
+</script>
+
 <script lang="ts">
 	import { v4 as uuidv4 } from 'uuid';
 
@@ -6,7 +14,6 @@
 	import type { i18n as i18nType } from 'i18next';
 	import { copyToClipboard } from '$lib/utils';
 
-	import CodeEditor from '$lib/components/common/CodeEditor.svelte';
 	import SvgPanZoom from '$lib/components/common/SVGPanZoom.svelte';
 	import {
 		Check,
@@ -121,6 +128,8 @@
 	let pyodideConsentPackages: string[] = [];
 
 	const MAX_COLLAPSED_HEIGHT = 350;
+	let CodeEditor: any = codeEditor.loaded;
+	if (!CodeEditor) void codeEditor.load().then((component) => component && (CodeEditor = component));
 	let codeWrapperEl: HTMLDivElement = null as unknown as HTMLDivElement;
 	let codeNaturalHeight = collapsed ? MAX_COLLAPSED_HEIGHT + 1 : 0;
 	$: needsCollapse = codeNaturalHeight > MAX_COLLAPSED_HEIGHT;
@@ -750,7 +759,18 @@
 						: ''} font-mono"
 				style={sourceIsCollapsed ? `max-height: ${MAX_COLLAPSED_HEIGHT}px; overflow-y: auto;` : ''}
 			>
-				<CodeEditor value={code} {id} {lang} onSave={saveCode} onChange={updateEditorCode} />
+				{#if CodeEditor}
+					<svelte:component
+						this={CodeEditor}
+						value={code}
+						{id}
+						{lang}
+						onSave={saveCode}
+						onChange={updateEditorCode}
+					/>
+				{:else}
+					<pre class="halo-code-pending">{code}</pre>
+				{/if}
 			</div>
 
 			{#if needsCollapse}
@@ -881,3 +901,15 @@
 		{/if}
 	</div>
 </div>
+
+<style>
+	/* the code as plain text for the moment CodeMirror takes to load */
+	.halo-code-pending {
+		margin: 0;
+		padding: 0.75rem 1rem;
+		overflow-x: auto;
+		font-size: 0.8125rem;
+		line-height: 1.5;
+		white-space: pre;
+	}
+</style>

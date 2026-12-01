@@ -21,3 +21,6 @@ declare module 'sortablejs' {
 declare module 'svelte/internal' {
 	export function flush(): void;
 }
+
+// KaTeX's \ce / \pu macros: loaded for their side effect (katex-loader.ts).
+declare module 'katex/contrib/mhchem';

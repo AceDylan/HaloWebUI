@@ -1,5 +1,4 @@
 <script lang="ts">
-	import { SvelteFlowProvider } from '@xyflow/svelte';
 	import { Pane, PaneResizer } from 'paneforge';
 
 	import { onDestroy, onMount, tick } from 'svelte';
@@ -15,7 +14,16 @@
 	import Controls from './Controls/Controls.svelte';
 	import CallOverlay from './MessageInput/CallOverlay.svelte';
 	import Drawer from '../common/Drawer.svelte';
-	import Overview from './Overview.svelte';
+	import { lazy } from '$lib/utils/lazy-load';
+	// the conversation map (and @xyflow/svelte) loads when it is opened
+	const overviewPanel = lazy(() => import('./OverviewPanel.svelte'), { feedback: true });
+	let Overview: any = overviewPanel.loaded;
+	$: if ($showOverview && !Overview) {
+		void overviewPanel.load().then((component) => {
+			if (component) Overview = component;
+			else showOverview.set(false);
+		});
+	}
 	import EllipsisVertical from '../icons/EllipsisVertical.svelte';
 	import Artifacts from './Artifacts.svelte';
 
@@ -340,7 +348,6 @@
 			: 'h-[100dvh] w-full bg-gray-50 dark:bg-gray-900 dark:text-gray-100';
 </script>
 
-<SvelteFlowProvider>
 	{#if viewportMode !== 'desktop'}
 		{#if $showControls}
 			<Drawer
@@ -374,7 +381,9 @@
 					{:else if $showArtifacts}
 						<Artifacts {history} />
 					{:else if $showOverview}
-						<Overview
+						{#if Overview}
+						<svelte:component
+							this={Overview}
 							{history}
 							on:nodeclick={(e) => {
 								showMessage(e.detail.node.data.message, { source: 'overview' });
@@ -383,6 +392,7 @@
 								showControls.set(false);
 							}}
 						/>
+						{/if}
 					{:else}
 						<Controls
 							on:close={() => {
@@ -464,7 +474,9 @@
 							{:else if $showArtifacts}
 								<Artifacts {history} overlay={dragged} />
 							{:else if $showOverview}
-								<Overview
+								{#if Overview}
+								<svelte:component
+									this={Overview}
 									{history}
 									on:nodeclick={(e) => {
 										if (e.detail.node.data.message.favorite) {
@@ -479,6 +491,7 @@
 										showControls.set(false);
 									}}
 								/>
+								{/if}
 							{:else}
 								<Controls
 									on:close={() => {
@@ -498,4 +511,4 @@
 			</Pane>
 		{/key}
 	{/if}
-</SvelteFlowProvider>
+

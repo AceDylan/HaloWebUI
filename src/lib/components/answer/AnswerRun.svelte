@@ -696,7 +696,7 @@
 	</div>
 
 	{#if run?.status === 'done'}
-		<div class="dc-dock-wrap pointer-events-none absolute inset-x-0 bottom-0 px-3 pb-3 sm:px-6 sm:pb-5" data-answer-dock use:trackHeight={(h) => (dockHeight = h)}>
+		<div class="dc-dock-wrap pointer-events-none absolute inset-x-0 bottom-0 px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6 sm:pb-[max(1.25rem,env(safe-area-inset-bottom))]" data-answer-dock use:trackHeight={(h) => (dockHeight = h)}>
 			<div class="pointer-events-auto mx-auto flex max-w-3xl flex-wrap items-center justify-center gap-2">
 				{#if run.status === 'done'}
 					<a class="tm-btn-primary" href="/c/{chatId}" data-answer-followup transition:fade={{ duration: 150 }}>

@@ -154,6 +154,30 @@ body {
 	outline-offset: 2px;
 }
 
+/* Actions that only appear on hover (remove an attachment, a tag, note and table actions…) have
+   no hover on a touch screen: marked .halo-touch-reveal, they stay visible there. */
+@media (hover: none) {
+	.halo-touch-reveal {
+		visibility: visible !important;
+		opacity: 1 !important;
+	}
+}
+
+/* Small icon keys (a 16px ×, an 18px switch) get a 40px tap area on touch screens without
+   changing how they look: an invisible ::after around them. */
+/* (the key itself must be positioned: these are absolute already, or add `relative`) */
+@media (pointer: coarse) {
+	.halo-tap-target::after {
+		content: '';
+		position: absolute;
+		left: 50%;
+		top: 50%;
+		width: max(100%, 40px);
+		height: max(100%, 40px);
+		transform: translate(-50%, -50%);
+	}
+}
+
 /* Fields that turned their outline off and have no focus style of their own (~170): reached with
    the keyboard, they show where the focus is. Only while the keyboard is in use
    (html[data-keyboard-nav], utils/keyboard-nav.ts): text fields match :focus-visible on any

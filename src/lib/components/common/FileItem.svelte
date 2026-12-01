@@ -61,11 +61,22 @@
 	<FileItemModal bind:show={showModal} bind:item {edit} />
 {/if}
 
-<button
+<!-- A div acting as the button: the remove (×) key inside it is a button of its own, and a
+     button inside a button is not valid HTML (browsers split them apart). -->
+<div
 	class="relative group p-1.5 {className} flex items-center gap-1 {resolvedColorClassName} {small
 		? 'rounded-xl'
-		: 'rounded-2xl'} text-left"
-	type="button"
+		: 'rounded-2xl'} text-left cursor-pointer"
+	role="button"
+	tabindex="0"
+	data-file-item
+	on:keydown={(event) => {
+		if (event.target !== event.currentTarget) return;
+		if (event.key === 'Enter' || event.key === ' ') {
+			event.preventDefault();
+			event.currentTarget.click();
+		}
+	}}
 	on:click={async () => {
 		if (uploading) {
 			return;
@@ -196,7 +207,7 @@
 	{#if dismissible}
 		<div class=" absolute -top-1 -right-1">
 			<button
-				class="bg-gray-900/70 dark:bg-gray-700/90 text-white border border-white/20 dark:border-gray-500/30 rounded-full group-hover:visible invisible transition backdrop-blur-sm"
+				class="bg-gray-900/70 dark:bg-gray-700/90 text-white border border-white/20 dark:border-gray-500/30 rounded-full group-hover:visible invisible halo-touch-reveal transition backdrop-blur-sm"
 				type="button"
 				on:click|stopPropagation={() => {
 					dispatch('dismiss');
@@ -224,4 +235,4 @@
 			</button> -->
 		</div>
 	{/if}
-</button>
+</div>

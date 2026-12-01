@@ -27,7 +27,7 @@
 		($settings?.highContrastMode ?? false)
 			? 'focus-visible:outline focus-visible:outline-2 focus-visible:outline-gray-800 focus-visible:dark:outline-gray-200 focus-visible:outline-offset-2'
 			: 'focus-visible:ring-2 focus-visible:ring-primary-300/50 focus-visible:ring-offset-2 dark:focus-visible:ring-primary-500/50 dark:focus-visible:ring-offset-gray-900';
-	$: compactRootClass = `flex h-[1.125rem] min-h-[1.125rem] w-8 shrink-0 items-center rounded-full px-1 mx-[1px] transition-all duration-200 ${
+	$: compactRootClass = `halo-tap-target relative flex h-[1.125rem] min-h-[1.125rem] w-8 shrink-0 items-center rounded-full px-1 mx-[1px] transition-all duration-200 ${
 		disabled ? 'cursor-not-allowed opacity-50' : 'cursor-pointer'
 	} ${focusClass} ${state ? enabledTrackClass : compactOffTrackClass} ${className}`;
 	$: labeledRootClass = `halo-switch-field ${className}`;

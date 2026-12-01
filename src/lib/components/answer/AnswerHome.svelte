@@ -475,11 +475,17 @@
 									</span>
 								{/if}
 								{#if a.error}
-									<span class="absolute inset-x-0 -bottom-4 truncate text-2xs text-red-500" title={a.error}>{a.error}</span>
+									<!-- the whole reason is a tap away on a touch screen (no hover title there) -->
+									<button
+										type="button"
+										class="absolute inset-x-0 -bottom-4 truncate text-left text-2xs text-red-500"
+										title={a.error}
+										on:click={() => toast.error(a.error)}>{a.error}</button
+									>
 								{/if}
 								<button
 									type="button"
-									class="absolute -top-1.5 -right-1.5 grid size-4 place-items-center rounded-full bg-gray-900 text-2xs text-white ring-2 ring-white dark:bg-gray-100 dark:text-gray-900 dark:ring-gray-900"
+									class="halo-tap-target absolute -top-1.5 -right-1.5 grid size-4 place-items-center rounded-full bg-gray-900 text-2xs text-white ring-2 ring-white dark:bg-gray-100 dark:text-gray-900 dark:ring-gray-900"
 									aria-label="去掉 {a.name}"
 									on:click={() => detach(a.key)}>×</button
 								>
@@ -505,7 +511,7 @@
 							<span class="tm-num shrink-0 text-gray-400">{background.length} 字</span>
 							<button
 								type="button"
-								class="absolute right-1 top-1/2 grid size-4 -translate-y-1/2 place-items-center rounded-full text-gray-400 hover:bg-gray-500/15 hover:text-gray-700 dark:hover:text-gray-200"
+								class="halo-tap-target absolute right-1 top-1/2 grid size-4 -translate-y-1/2 place-items-center rounded-full text-gray-400 hover:bg-gray-500/15 hover:text-gray-700 dark:hover:text-gray-200"
 								aria-label="不带对话背景"
 								on:click={() => (background = '')}
 								data-answer-context-remove>×</button

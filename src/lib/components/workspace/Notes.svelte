@@ -656,7 +656,7 @@
 						</div>
 					</div>
 
-					<div class="flex gap-1 items-center opacity-0 group-hover:opacity-100 transition ml-2">
+					<div class="flex gap-1 items-center opacity-0 group-hover:opacity-100 halo-touch-reveal transition ml-2">
 						<Tooltip content={$i18n.t('Copy')}>
 							<button
 								class="p-1.5 rounded-lg hover:bg-gray-200 dark:hover:bg-gray-700 text-gray-500 transition"

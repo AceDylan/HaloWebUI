@@ -810,7 +810,7 @@
 											</div>
 											<div class=" absolute -top-1 -right-1">
 												<button
-													class=" bg-white text-black border border-white rounded-full group-hover:visible invisible transition"
+													class=" bg-white text-black border border-white rounded-full group-hover:visible invisible halo-touch-reveal transition"
 													type="button"
 													on:click={async () => {
 														await removeInputFile(fileIdx);

@@ -429,7 +429,7 @@
 											<button
 									aria-label={$i18n.t('Remove')}
 												type="button"
-												class="absolute -top-1.5 -right-1.5 bg-gray-900/75 dark:bg-gray-700/90 text-white border border-white/20 dark:border-gray-500/30 rounded-full p-px opacity-0 group-hover:opacity-100 transition"
+												class="absolute -top-1.5 -right-1.5 halo-touch-reveal bg-gray-900/75 dark:bg-gray-700/90 text-white border border-white/20 dark:border-gray-500/30 rounded-full p-px opacity-0 group-hover:opacity-100 transition"
 												on:click={() => {
 													removeEditedFile(fileIdx);
 												}}

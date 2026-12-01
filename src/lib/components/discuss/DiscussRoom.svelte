@@ -845,7 +845,7 @@
 	</div>
 
 	{#if discussion}
-		<div class="dc-dock-wrap pointer-events-none absolute inset-x-0 bottom-0 px-3 pb-3 sm:px-6 sm:pb-5" data-discuss-dock use:trackHeight={(h) => (dockHeight = h)}>
+		<div class="dc-dock-wrap pointer-events-none absolute inset-x-0 bottom-0 px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6 sm:pb-[max(1.25rem,env(safe-area-inset-bottom))]" data-discuss-dock use:trackHeight={(h) => (dockHeight = h)}>
 			<div class="pointer-events-auto mx-auto flex max-w-3xl flex-col gap-2">
 				{#if settled && (canResume || canConclude || canContinue)}
 					<div class="flex flex-wrap justify-center gap-1.5" transition:fade={{ duration: 150 }}>

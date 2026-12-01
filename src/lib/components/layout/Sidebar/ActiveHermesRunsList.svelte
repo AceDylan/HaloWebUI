@@ -161,7 +161,7 @@
 			armed === run.run_id ||
 			stopping === run.run_id
 				? ''
-				: 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100'}"
+				: 'opacity-0 group-hover:opacity-100 halo-touch-reveal focus-visible:opacity-100'}"
 			disabled={stopping === run.run_id}
 			data-halo-hermes-background-stop={run.run_id}
 			aria-label={armed === run.run_id ? `确认停止 ${run.agent}` : `停止 ${run.agent}`}

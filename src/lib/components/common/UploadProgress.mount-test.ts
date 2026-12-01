@@ -108,7 +108,7 @@ describe('FileItem after a failed upload', () => {
 		let retried = 0;
 		app.$on('retry', () => retried++);
 		expect(target.querySelector('[data-upload-retry]')?.textContent).toContain('Tap to retry');
-		(target.querySelector('button') as any).click();
+		(target.querySelector('[data-file-item]') as any).click();
 		expect(retried).toBe(1);
 	});
 

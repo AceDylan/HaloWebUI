@@ -255,7 +255,7 @@
 								<button
 									class="p-1.5 rounded-lg transition {favoriteRefs.includes(builtinRef(agent.id))
 										? 'text-amber-500 dark:text-amber-400'
-										: 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100 bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700'}"
+										: 'opacity-0 group-hover:opacity-100 halo-touch-reveal focus-visible:opacity-100 bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700'}"
 									on:click|stopPropagation={() => toggleFavoriteHandler(agent)}
 									aria-pressed={favoriteRefs.includes(builtinRef(agent.id))}
 									aria-label={favoriteRefs.includes(builtinRef(agent.id)) ? tr('取消收藏', 'Unfavourite') : tr('收藏', 'Favourite')}
@@ -265,14 +265,14 @@
 									<Star className="size-4 {favoriteRefs.includes(builtinRef(agent.id)) ? 'fill-current' : ''}" strokeWidth="1.8" />
 								</button>
 								<button
-									class="p-1.5 rounded-lg bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700 transition opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
+									class="p-1.5 rounded-lg bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700 transition opacity-0 group-hover:opacity-100 halo-touch-reveal focus-visible:opacity-100"
 									on:click|stopPropagation={() => startChat(agent)}
 									title={$i18n.t('Start Chat')}
 								>
 									<ChatBubbleOval className="size-4" strokeWidth="2.3" />
 								</button>
 								<button
-									class="p-1.5 rounded-lg bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700 transition opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
+									class="p-1.5 rounded-lg bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700 transition opacity-0 group-hover:opacity-100 halo-touch-reveal focus-visible:opacity-100"
 									on:click|stopPropagation={() => addAssistant(agent)}
 									title={$i18n.t('Add to workspace')}
 								>

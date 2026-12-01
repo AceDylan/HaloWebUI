@@ -16,7 +16,7 @@
 			<div class=" text-[0.7rem] font-medium self-center line-clamp-1 w-fit">
 				{tag.name}
 			</div>
-			<div class="absolute invisible right-0.5 group-hover/tags:visible transition">
+			<div class="absolute invisible right-0.5 group-hover/tags:visible halo-touch-reveal transition">
 				<button
 					class="rounded-full border bg-white dark:bg-gray-700 h-full flex self-center cursor-pointer"
 					on:click={() => {

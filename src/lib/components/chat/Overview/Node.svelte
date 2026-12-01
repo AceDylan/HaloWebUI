@@ -97,7 +97,7 @@
 						<div class="flex-1"></div>
 
 						<button
-							class={data?.message?.favorite ? '' : 'invisible group-hover:visible'}
+							class={data?.message?.favorite ? '' : 'invisible group-hover:visible halo-touch-reveal'}
 							on:click={() => {
 								data.message.favorite = !(data?.message?.favorite ?? false);
 							}}

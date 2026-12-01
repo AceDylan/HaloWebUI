@@ -84,7 +84,7 @@
 
 	{#if $user?.role === 'admin'}
 		<button
-			class="absolute z-10 right-2 invisible group-hover:visible self-center flex items-center dark:text-gray-300"
+			class="absolute z-10 right-2 invisible group-hover:visible halo-touch-reveal self-center flex items-center dark:text-gray-300"
 			on:click={(e) => {
 				e.stopPropagation();
 				showEditChannelModal = true;

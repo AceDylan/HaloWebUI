@@ -368,7 +368,7 @@
 					</table>
 				</div>
 
-				<div class=" absolute top-1 right-1.5 z-20 invisible group-hover:visible">
+				<div class=" absolute top-1 right-1.5 z-20 invisible group-hover:visible halo-touch-reveal">
 					<Tooltip content={$i18n.t('Export to CSV')}>
 						<button
 							class="p-1 rounded-lg bg-transparent transition"

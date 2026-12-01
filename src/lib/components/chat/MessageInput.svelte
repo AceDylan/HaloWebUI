@@ -1436,7 +1436,7 @@
 													</div>
 													<div class=" absolute -top-1.5 -right-1.5">
 														<button
-															class="bg-gray-900/70 dark:bg-gray-700/90 text-white border border-white/20 dark:border-gray-500/30 rounded-full group-hover:visible invisible transition backdrop-blur-sm p-px"
+															class="bg-gray-900/70 dark:bg-gray-700/90 text-white border border-white/20 dark:border-gray-500/30 rounded-full group-hover:visible invisible halo-touch-reveal transition backdrop-blur-sm p-px"
 															type="button"
 															on:click={async () => {
 																await removeInputFile(fileIdx);

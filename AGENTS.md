@@ -12,12 +12,12 @@
    - 前端单测：`npx vitest run <受影响的 .test.ts>`
    - 前端组件挂载测试：`npx vitest run --config vitest.dom-mount.config.ts <受影响的 .mount-test.ts>`
    - 类型检查：`npx svelte-check --tsconfig ./tsconfig.json --threshold error`（仅在需要时）
-   - 后端单测：使用隔离临时目录 / 隔离容器跑受影响的 `pytest` 文件，禁止直连生产数据库。
+   - 后端单测：使用隔离临时目录 / 隔离容器跑受影响的 `pytest` 文件，禁止直连生产数据库。CI 跑后端全量单测（`backend/open_webui/test/unit`，pytest 8.3.5）和 `ruff check backend scripts integrations`（只查语法错误与未定义名，配置在 `pyproject.toml`）；已知失败写在 `backend/open_webui/test/known_failures.txt`（每条带原因，由 `test/conftest.py` 取消选择），修好就删掉那一行，新增失败会让 CI 挂。
    - 若确实需要发布前完整试编且家里电脑在线（`pc status` 为 `ready`），通过 `pc-repo` 分流到 PC，不在本机跑。
 2. **构建镜像**：推送到 `origin/main`，由 GitHub Actions `Docker Image CI`（`.github/workflows/docker-image.yml`）自动执行测试并构建推送完整提交 SHA、`custom` 和 `latest` 标签，并上传该提交的镜像 digest。
 3. **部署上线**（仅在用户明确要求「按发布流程做」或明确授权部署时）：
    - `gh run watch -R AceDylan/HaloWebUI <RUN_ID> --exit-status --interval 15` 等待 CI 全绿；
-   - 若本次修改了 `scripts/deploy.sh`，先将 CI 通过的同一提交中的脚本原子安装到宿主入口。执行 `sh /root/halowebui/deploy.sh <short_sha>` 按 CI digest 拉取，切换前核对完整 SHA，切换失败自动恢复原镜像，并核验 `health=healthy` 与 `WEBUI_BUILD_VERSION`（该脚本在 cold-archive 保护名单里；不要把部署入口放进 `/root/work/*`，那里超过 14 天未改会被冷归档删除）；
+   - 若本次修改了 `scripts/deploy.sh`，先将 CI 通过的同一提交中的脚本原子安装到宿主入口。执行 `sh /root/halowebui/deploy.sh <short_sha>` 按 CI digest 拉取，切换前核对完整 SHA，切换失败自动恢复原镜像，并核验 `health=healthy`、`WEBUI_BUILD_VERSION` 与 `/health/ready` 的 `database` 为 `ok`（就绪检查也报告 Hermes，但 Hermes 不通不算部署失败；该脚本在 cold-archive 保护名单里；不要把部署入口放进 `/root/work/*`，那里超过 14 天未改会被冷归档删除）；
    - 核验 `/health` 与目标路由返回 HTTP 200 及容器内构建产物，清理本次临时产物并确保 `git status` 干净。
    - `deploy.sh` 只前进不后退：目标已包含在更新的线上版本里时直接报告成功不切换，与线上无祖先关系的提交拒绝（exit 3）。部署成功后自动删除线上那份以外的所有 `dylanha009/halowebui` 镜像（含 `rollback-*`；切换失败时保留），不碰其他服务的镜像，所以不要用 `docker system prune -a`（会删掉 CPAMP 等固定的回滚镜像）。
    - **切换前数据库快照**：`deploy.sh` 在切换前用线上容器自己的 Python 做 SQLite 在线备份（`sqlite3.Connection.backup`，带 `quick_check`），存到 `/root/halowebui/backups/db/webui-<旧版本完整sha>.db`，当时的 alembic 版本写在同名 `.alembic` 文件。先检查数据卷与 `backups/db` 所在磁盘的剩余空间（至少库大小 ×2 + 200 MB），不够或快照失败就不切换（exit 5）。成功部署后 `backups/db` 只保留这一份快照，更旧的快照和 `failed-*` 一并删掉。

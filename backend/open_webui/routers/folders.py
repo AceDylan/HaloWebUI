@@ -44,10 +44,11 @@ router = APIRouter()
 @router.get("/", response_model=list[FolderModel])
 async def get_folders(user=Depends(get_verified_user)):
     folders = Folders.get_folders_by_user_id(user.id)
-    chats_by_folder = {
-        folder.id: Chats.get_chats_by_folder_id_and_user_id(folder.id, user.id)
-        for folder in folders
-    }
+    # One query for every folder's list rows (it used to be one query per folder, each
+    # reading the whole JSON of every chat in it).
+    chats_by_folder = Chats.get_folder_chat_lists_by_user_id(
+        [folder.id for folder in folders], user.id
+    )
     # the sidebar marks a chat in a folder as it does in the list (精答, 讨论, 协作, 生图)
     kinds = chat_kinds(
         user.id, [chat.id for chats in chats_by_folder.values() for chat in chats]
@@ -65,7 +66,7 @@ async def get_folders(user=Depends(get_verified_user)):
                         "assistant_id": chat.assistant_id,
                         "kind": kinds.get(chat.id),
                     }
-                    for chat in chats_by_folder[folder.id]
+                    for chat in chats_by_folder.get(folder.id, [])
                 ]
             },
         }

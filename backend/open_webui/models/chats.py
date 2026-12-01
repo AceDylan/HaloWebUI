@@ -295,6 +295,26 @@ class ChatResponse(BaseModel):
     kind: Optional[str] = None
 
 
+class ChatListItemResponse(BaseModel):
+    """A chat as the sidebar lists it (pinned, folders): no history, no meta.
+
+    The pinned list used to answer ChatResponse, the whole chat JSON of every pinned
+    chat; the sidebar reads id, title, folder_id, assistant_id, updated_at (its time
+    group) and kind. The other light columns stay so nothing that read them breaks."""
+
+    id: str
+    user_id: str
+    title: str
+    updated_at: int
+    created_at: int
+    share_id: Optional[str] = None
+    archived: bool = False
+    pinned: Optional[bool] = False
+    folder_id: Optional[str] = None
+    assistant_id: Optional[str] = None
+    kind: Optional[str] = None
+
+
 class ChatTitleIdResponse(BaseModel):
     id: str
     title: str
@@ -1662,6 +1682,61 @@ class ChatTable:
                 .order_by(Chat.updated_at.desc())
             )
             return [ChatModel.model_validate(chat) for chat in all_chats]
+
+    _LIST_ITEM_COLUMNS = (
+        "id",
+        "user_id",
+        "title",
+        "updated_at",
+        "created_at",
+        "share_id",
+        "archived",
+        "pinned",
+        "folder_id",
+        "assistant_id",
+    )
+
+    def _list_item(self, row) -> ChatListItemResponse:
+        values = dict(zip(self._LIST_ITEM_COLUMNS, row))
+        values["archived"] = bool(values.get("archived"))
+        values["title"] = values.get("title") or ""
+        return ChatListItemResponse(**values)
+
+    def get_pinned_chat_list_by_user_id(self, user_id: str) -> list[ChatListItemResponse]:
+        """The pinned chats as list rows, newest first (one query, no chat JSON)."""
+        with get_db() as db:
+            rows = (
+                db.query(*(getattr(Chat, column) for column in self._LIST_ITEM_COLUMNS))
+                .filter_by(user_id=user_id, pinned=True, archived=False)
+                .order_by(Chat.updated_at.desc())
+                .all()
+            )
+            return [self._list_item(row) for row in rows]
+
+    def get_folder_chat_lists_by_user_id(
+        self, folder_ids: list[str], user_id: str
+    ) -> dict[str, list[ChatListItemResponse]]:
+        """``{folder_id: [list rows]}`` for the given folders, newest first: the same chats
+        get_chats_by_folder_id_and_user_id finds per folder (not pinned, not archived, not a
+        dispatched run's chat), read in one query per CHAT_ID_CHUNK folders without the
+        chat JSON."""
+        folder_ids = [folder_id for folder_id in dict.fromkeys(folder_ids or []) if folder_id]
+        lists: dict[str, list[ChatListItemResponse]] = {folder_id: [] for folder_id in folder_ids}
+        if not folder_ids:
+            return lists
+        with get_db() as db:
+            for start in range(0, len(folder_ids), CHAT_ID_CHUNK):
+                chunk = folder_ids[start : start + CHAT_ID_CHUNK]
+                query = _not_dispatched(
+                    db.query(*(getattr(Chat, column) for column in self._LIST_ITEM_COLUMNS))
+                    .filter(Chat.folder_id.in_(chunk), Chat.user_id == user_id)
+                )
+                query = query.filter(or_(Chat.pinned == False, Chat.pinned == None))
+                query = query.filter(Chat.archived == False)
+                for row in query.order_by(Chat.updated_at.desc()).all():
+                    item = self._list_item(row)
+                    lists.setdefault(item.folder_id, []).append(item)
+        return lists
 
     def get_pinned_chats_by_user_id(self, user_id: str) -> list[ChatModel]:
         with get_db() as db:

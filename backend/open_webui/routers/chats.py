@@ -14,6 +14,7 @@ from open_webui.models.chats import (
     ChatForm,
     ChatComposerStateForm,
     ChatImportForm,
+    ChatListItemResponse,
     ChatResponse,
     ChatTitleForm,
     Chats,
@@ -707,9 +708,10 @@ async def get_chat_list_by_assistant_id(
 ############################
 
 
-@router.get("/pinned", response_model=list[ChatResponse])
+@router.get("/pinned", response_model=list[ChatListItemResponse])
 async def get_user_pinned_chats(user=Depends(get_verified_user)):
-    return with_kinds(user.id, _chat_response_list(Chats.get_pinned_chats_by_user_id(user.id)))
+    # list rows (ChatListItemResponse), not every pinned chat's whole history
+    return with_kinds(user.id, Chats.get_pinned_chat_list_by_user_id(user.id))
 
 
 ############################

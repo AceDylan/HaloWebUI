@@ -59,13 +59,18 @@ from open_webui.utils.misc import parse_duration, validate_email_format
 from open_webui.utils.encryption import decrypt_token
 from open_webui.utils.auth import (
     create_api_key,
+    create_session_token,
     create_token,
     decode_token,
     get_admin_user,
     get_verified_user,
     get_current_user,
     get_password_hash,
+    normalize_jwt_expires_in,
+    presented_token,
+    session_needs_renewal,
 )
+from open_webui.utils.session_revocation import revoke_session, revoke_user_sessions
 from open_webui.utils.webhook import post_webhook
 from open_webui.utils.access_control import get_permissions
 from open_webui.utils.hub_embed import SESSION_EXPIRY_CLAIM, presented_session_expiry
@@ -99,58 +104,66 @@ class SessionUserResponse(Token, UserResponse):
 def _presented_token_payload(request: Request) -> Optional[dict]:
     """Decoded JWT this request authenticated with (header first, then cookie),
     mirroring get_current_user. None for API keys and anything undecodable."""
-    authorization = request.headers.get("Authorization", "")
-    scheme, _, credentials = authorization.partition(" ")
-    token = credentials.strip() if scheme.lower() == "bearer" else ""
-    if not token:
-        token = request.cookies.get("token", "")
-    if not token or token.startswith("sk-"):
-        return None
-    return decode_token(token)
+    token = presented_token(request)
+    return decode_token(token) if token else None
+
+
+def _set_session_cookie(response: Response, token: str, expires_at: int) -> None:
+    response.set_cookie(
+        key="token",
+        value=token,
+        expires=datetime.datetime.fromtimestamp(expires_at, datetime.timezone.utc),
+        httponly=True,  # Ensures the cookie is not accessible via JavaScript
+        samesite=WEBUI_AUTH_COOKIE_SAME_SITE,
+        secure=WEBUI_AUTH_COOKIE_SECURE,
+    )
+
+
+def _issue_session(request: Request, response: Response, user) -> tuple[str, int]:
+    """A new sign-in session for ``user``: its token, set as the cookie too."""
+    token, expires_at = create_session_token(
+        data={"id": user.id},
+        expires_delta=parse_duration(request.app.state.config.JWT_EXPIRES_IN),
+    )
+    _set_session_cookie(response, token, expires_at)
+    return token, expires_at
 
 
 @router.get("/", response_model=SessionUserResponse)
 async def get_session_user(
     request: Request, response: Response, user=Depends(get_current_user)
 ):
-    expires_delta = parse_duration(request.app.state.config.JWT_EXPIRES_IN)
-    expires_at = None
-    if expires_delta:
-        expires_at = int(time.time()) + int(expires_delta.total_seconds())
+    # The page asks this on every load and keeps the token it answers with.
+    # Sliding expiry: a session token with more than half its life left is
+    # handed back as it is; an older one is renewed for the same session (same
+    # "sid", so signing out still ends it). Anything else (an API key, a token
+    # self-signed by a host script, one from before sessions expired) gets a new
+    # session.
+    token = presented_token(request)
+    payload = decode_token(token) if token else None
+    if payload is not None and str(payload.get("id")) != str(user.id):
+        payload = None
 
-    token_data = {"id": user.id}
-
-    # This endpoint re-issues the token on every page load. A session that was
-    # opened with a Bookmark Hub ticket is deliberately short: renew it with
-    # the expiry it was issued with, not with a fresh full-length one.
-    hub_expires_at = presented_session_expiry(_presented_token_payload(request))
-    if hub_expires_at:
-        expires_at = hub_expires_at
-        expires_delta = datetime.timedelta(
-            seconds=max(1, hub_expires_at - int(time.time()))
+    # A session opened with a Bookmark Hub ticket is deliberately short: it
+    # keeps the expiry it was issued with, never a fresh full-length one.
+    hub_expires_at = presented_session_expiry(payload)
+    is_session = payload is not None and payload.get("hws") is not None
+    if is_session and (hub_expires_at or not session_needs_renewal(payload)):
+        expires_at = int(payload["exp"])
+    else:
+        token_data = {"id": user.id}
+        if is_session and payload.get("sid"):
+            token_data["sid"] = payload["sid"]
+        if hub_expires_at:
+            token_data[SESSION_EXPIRY_CLAIM] = hub_expires_at
+        token, expires_at = create_session_token(
+            data=token_data,
+            expires_delta=parse_duration(request.app.state.config.JWT_EXPIRES_IN),
+            # never past the Hub session's own end (a minute when that has passed)
+            expires_at=max(hub_expires_at, int(time.time()) + 60) if hub_expires_at else None,
         )
-        token_data[SESSION_EXPIRY_CLAIM] = hub_expires_at
 
-    token = create_token(
-        data=token_data,
-        expires_delta=expires_delta,
-    )
-
-    datetime_expires_at = (
-        datetime.datetime.fromtimestamp(expires_at, datetime.timezone.utc)
-        if expires_at
-        else None
-    )
-
-    # Set the cookie token
-    response.set_cookie(
-        key="token",
-        value=token,
-        expires=datetime_expires_at,
-        httponly=True,  # Ensures the cookie is not accessible via JavaScript
-        samesite=WEBUI_AUTH_COOKIE_SAME_SITE,
-        secure=WEBUI_AUTH_COOKIE_SECURE,
-    )
+    _set_session_cookie(response, token, expires_at)
 
     user_permissions = get_permissions(
         user.id, request.app.state.config.USER_PERMISSIONS
@@ -198,7 +211,9 @@ async def update_profile(
 
 @router.post("/update/password", response_model=bool)
 async def update_password(
-    form_data: UpdatePasswordForm, session_user=Depends(get_current_user)
+    request: Request,
+    form_data: UpdatePasswordForm,
+    session_user=Depends(get_current_user),
 ):
     if WEBUI_AUTH_TRUSTED_EMAIL_HEADER:
         raise HTTPException(400, detail=ERROR_MESSAGES.ACTION_PROHIBITED)
@@ -214,7 +229,15 @@ async def update_password(
 
         if user:
             hashed = get_password_hash(form_data.new_password)
-            return Auths.update_user_password_by_id(user.id, hashed)
+            updated = Auths.update_user_password_by_id(user.id, hashed)
+            if updated:
+                # Every other sign-in of this account ends; the one the password
+                # was changed from stays (its page keeps working).
+                current = _presented_token_payload(request) or {}
+                keep_sid = current.get("sid") if current.get("hws") is not None else None
+                revoke_user_sessions(user.id, keep_sid=keep_sid)
+                log.info("password changed for user %s: other sessions signed out", user.id)
+            return updated
         else:
             raise HTTPException(400, detail=ERROR_MESSAGES.INVALID_PASSWORD)
     else:
@@ -411,19 +434,7 @@ async def ldap_auth(request: Request, response: Response, form_data: LdapForm):
                     log.warning(f"LDAP group sync error (non-fatal): {e}")
 
             if user:
-                token = create_token(
-                    data={"id": user.id},
-                    expires_delta=parse_duration(
-                        request.app.state.config.JWT_EXPIRES_IN
-                    ),
-                )
-
-                # Set the cookie token
-                response.set_cookie(
-                    key="token",
-                    value=token,
-                    httponly=True,  # Ensures the cookie is not accessible via JavaScript
-                )
+                token, expires_at = _issue_session(request, response, user)
 
                 user_permissions = get_permissions(
                     user.id, request.app.state.config.USER_PERMISSIONS
@@ -432,6 +443,7 @@ async def ldap_auth(request: Request, response: Response, form_data: LdapForm):
                 return {
                     "token": token,
                     "token_type": "Bearer",
+                    "expires_at": expires_at,
                     "id": user.id,
                     "email": user.email,
                     "name": user.name,
@@ -493,32 +505,7 @@ async def signin(request: Request, response: Response, form_data: SigninForm):
         user = Auths.authenticate_user(form_data.email.lower(), form_data.password)
 
     if user:
-
-        expires_delta = parse_duration(request.app.state.config.JWT_EXPIRES_IN)
-        expires_at = None
-        if expires_delta:
-            expires_at = int(time.time()) + int(expires_delta.total_seconds())
-
-        token = create_token(
-            data={"id": user.id},
-            expires_delta=expires_delta,
-        )
-
-        datetime_expires_at = (
-            datetime.datetime.fromtimestamp(expires_at, datetime.timezone.utc)
-            if expires_at
-            else None
-        )
-
-        # Set the cookie token
-        response.set_cookie(
-            key="token",
-            value=token,
-            expires=datetime_expires_at,
-            httponly=True,  # Ensures the cookie is not accessible via JavaScript
-            samesite=WEBUI_AUTH_COOKIE_SAME_SITE,
-            secure=WEBUI_AUTH_COOKIE_SECURE,
-        )
+        token, expires_at = _issue_session(request, response, user)
 
         user_permissions = get_permissions(
             user.id, request.app.state.config.USER_PERMISSIONS
@@ -599,31 +586,7 @@ async def signup(request: Request, response: Response, form_data: SignupForm):
             )
 
             if user:
-                expires_delta = parse_duration(request.app.state.config.JWT_EXPIRES_IN)
-                expires_at = None
-                if expires_delta:
-                    expires_at = int(time.time()) + int(expires_delta.total_seconds())
-
-                token = create_token(
-                    data={"id": user.id},
-                    expires_delta=expires_delta,
-                )
-
-                datetime_expires_at = (
-                    datetime.datetime.fromtimestamp(expires_at, datetime.timezone.utc)
-                    if expires_at
-                    else None
-                )
-
-                # Set the cookie token
-                response.set_cookie(
-                    key="token",
-                    value=token,
-                    expires=datetime_expires_at,
-                    httponly=True,  # Ensures the cookie is not accessible via JavaScript
-                    samesite=WEBUI_AUTH_COOKIE_SAME_SITE,
-                    secure=WEBUI_AUTH_COOKIE_SECURE,
-                )
+                token, expires_at = _issue_session(request, response, user)
 
                 if request.app.state.config.WEBHOOK_URL:
                     post_webhook(
@@ -659,8 +622,30 @@ async def signup(request: Request, response: Response, form_data: SignupForm):
             raise HTTPException(500, detail="An internal error occurred during signup.")
 
 
+def _end_presented_sessions(request: Request) -> None:
+    """Sign out the session(s) this request carries (header and cookie): every
+    token of that sign-in stops working, here and on whoever copied it."""
+    authorization = request.headers.get("Authorization", "")
+    scheme, _, credentials = authorization.partition(" ")
+    candidates = {
+        credentials.strip() if scheme.lower() == "bearer" else "",
+        request.cookies.get("token", "") or "",
+    }
+    for token in candidates:
+        if not token or token.startswith("sk-"):
+            continue
+        payload = decode_token(token)
+        if payload and payload.get("sid") and payload.get("hws") is not None:
+            try:
+                revoke_session(payload["sid"], int(payload.get("exp") or 0))
+                log.info("signed out session %s of user %s", payload["sid"], payload.get("id"))
+            except Exception:
+                log.exception("could not record the sign-out of user %s", payload.get("id"))
+
+
 @router.get("/signout")
 async def signout(request: Request, response: Response):
+    _end_presented_sessions(request)
     response.delete_cookie("token")
 
     if ENABLE_OAUTH_SIGNUP.value:
@@ -1007,7 +992,10 @@ async def update_admin_config(
 
     # Check if the input string matches the pattern
     if re.match(pattern, form_data.JWT_EXPIRES_IN):
-        request.app.state.config.JWT_EXPIRES_IN = form_data.JWT_EXPIRES_IN
+        # "-1"/"0" used to mean a session that never ends; sessions always end now.
+        request.app.state.config.JWT_EXPIRES_IN = normalize_jwt_expires_in(
+            form_data.JWT_EXPIRES_IN
+        )
 
     request.app.state.config.ENABLE_COMMUNITY_SHARING = (
         form_data.ENABLE_COMMUNITY_SHARING

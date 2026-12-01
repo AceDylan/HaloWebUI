@@ -499,8 +499,13 @@ async def update_user_by_id(
 
         if form_data.password:
             hashed = get_password_hash(form_data.password)
-            log.debug(f"hashed: {hashed}")
-            Auths.update_user_password_by_id(user_id, hashed)
+            if Auths.update_user_password_by_id(user_id, hashed):
+                # An administrator set a new password: every sign-in of that
+                # account ends (the administrator's own included when it is theirs).
+                from open_webui.utils.session_revocation import revoke_user_sessions
+
+                revoke_user_sessions(user_id)
+                log.info("password of user %s set by an administrator: sessions signed out", user_id)
 
         Auths.update_email_by_id(user_id, form_data.email.lower())
         update_data = {

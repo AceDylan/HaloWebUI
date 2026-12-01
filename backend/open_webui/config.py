@@ -542,8 +542,9 @@ API_KEY_ALLOWED_ENDPOINTS = PersistentConfig(
 )
 
 
+# Sign-in sessions end: "-1"/"0" (never) are read as 30 days (utils/auth.py).
 JWT_EXPIRES_IN = PersistentConfig(
-    "JWT_EXPIRES_IN", "auth.jwt_expiry", os.environ.get("JWT_EXPIRES_IN", "-1")
+    "JWT_EXPIRES_IN", "auth.jwt_expiry", os.environ.get("JWT_EXPIRES_IN", "30d")
 )
 
 ####################################

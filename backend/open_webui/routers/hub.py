@@ -25,7 +25,7 @@ from open_webui.env import (
 )
 from open_webui.models.users import Users
 from open_webui.utils import hub_embed
-from open_webui.utils.auth import create_token
+from open_webui.utils.auth import create_session_token
 
 log = logging.getLogger(__name__)
 log.setLevel(SRC_LOG_LEVELS.get("MAIN", logging.INFO))
@@ -122,9 +122,9 @@ async def hub_session(request: Request, response: Response, form_data: TicketFor
 
     ttl = hub_embed.session_ttl_seconds()
     expires_at = int(time.time()) + ttl
-    token = create_token(
+    token, expires_at = create_session_token(
         data={"id": user.id, hub_embed.SESSION_EXPIRY_CLAIM: expires_at},
-        expires_delta=datetime.timedelta(seconds=ttl),
+        expires_at=expires_at,
     )
     response.set_cookie(
         key="token",

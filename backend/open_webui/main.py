@@ -564,6 +564,7 @@ from open_webui.utils.auth import (
     decode_token,
     get_admin_user,
     get_verified_user,
+    normalize_jwt_expires_in,
 )
 from open_webui.utils.oauth import OAuthManager
 from open_webui.utils.security_headers import SecurityHeadersMiddleware
@@ -927,6 +928,15 @@ app.state.config.ENABLE_API_KEY_ENDPOINT_RESTRICTIONS = (
 app.state.config.API_KEY_ALLOWED_ENDPOINTS = API_KEY_ALLOWED_ENDPOINTS
 
 app.state.config.JWT_EXPIRES_IN = JWT_EXPIRES_IN
+# Stored "-1" (sessions that never end, the old default) is shown and kept as the
+# lifetime new sessions really get; utils/auth.py reads "-1" that way regardless.
+if app.state.config.JWT_EXPIRES_IN != normalize_jwt_expires_in(app.state.config.JWT_EXPIRES_IN):
+    log.info(
+        "JWT_EXPIRES_IN %r means sessions never end; storing %r",
+        app.state.config.JWT_EXPIRES_IN,
+        normalize_jwt_expires_in(app.state.config.JWT_EXPIRES_IN),
+    )
+    app.state.config.JWT_EXPIRES_IN = normalize_jwt_expires_in(app.state.config.JWT_EXPIRES_IN)
 
 app.state.config.SHOW_ADMIN_DETAILS = SHOW_ADMIN_DETAILS
 app.state.config.ADMIN_EMAIL = ADMIN_EMAIL

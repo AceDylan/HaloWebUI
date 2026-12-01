@@ -148,28 +148,144 @@ def get_password_hash(password):
     return pwd_context.hash(password)
 
 
-def create_token(data: dict, expires_delta: Union[timedelta, None] = None) -> str:
+# Sign-in sessions (see utils/session_revocation.py for signing out).
+#
+# Every token this server issues is a session token: it carries SESSION_TOKEN_CLAIM,
+# a session id ("sid", the same for every renewal of one sign-in), a unique "jti",
+# "iat" and always an "exp" — JWT_EXPIRES_IN, where "-1"/"0" (never) now means
+# DEFAULT_SESSION_LIFETIME. Such a token is refused once its session was signed
+# out, or when it was issued before its user's password change.
+#
+# A token without SESSION_TOKEN_CLAIM was not issued by this code. It is either
+# signed by a holder of WEBUI_SECRET_KEY on this host — the Hermes scripts
+# sync-halowebui-user-agents.py ({id, jti, iat}) and halowebui-model-profiles.py
+# ({id, jti, iat, exp +30 min}) mint one right before their requests — or a
+# session token issued before this change, most of them without any expiry. The
+# claims cannot tell the two apart; their age can: such a token is accepted only
+# while its "iat" is at most SERVICE_TOKEN_MAX_AGE_SECONDS old. The scripts keep
+# working unchanged, and the old never-expiring sessions stop working (everyone
+# signs in once). Self-signed tokens are outside revocation: whoever can mint one
+# holds the signing key, and revoking them would not stop that.
+SESSION_TOKEN_CLAIM = "hws"
+SESSION_TOKEN_VERSION = 1
+DEFAULT_SESSION_LIFETIME = timedelta(days=30)
+SERVICE_TOKEN_MAX_AGE_SECONDS = 3600
+TOKEN_CLOCK_SKEW_SECONDS = 300
+
+
+def session_lifetime(expires_delta: Union[timedelta, None]) -> timedelta:
+    """The lifetime of a new session token: the configured one, or the default
+    when the configuration says "never" ("-1"/"0" parse to None)."""
+    if expires_delta is None or expires_delta.total_seconds() <= 0:
+        return DEFAULT_SESSION_LIFETIME
+    return expires_delta
+
+
+def normalize_jwt_expires_in(value: Optional[str]) -> str:
+    """JWT_EXPIRES_IN as stored: "-1"/"0"/empty (a session that never ends)
+    become the default lifetime, which is what new tokens get anyway."""
+    text = str(value or "").strip()
+    if text in ("", "-1", "0"):
+        return f"{DEFAULT_SESSION_LIFETIME.days}d"
+    return text
+
+
+def create_session_token(
+    data: dict,
+    expires_delta: Union[timedelta, None] = None,
+    *,
+    expires_at: Optional[int] = None,
+) -> tuple[str, int]:
+    """A session token for ``data["id"]`` (see the notes above) and its expiry
+    (epoch seconds). ``data["sid"]``: the session it renews; a new one otherwise.
+    ``expires_at``: a fixed expiry instead of a lifetime (a Hub session)."""
     payload = data.copy()
-
-    if expires_delta:
-        expire = datetime.now(UTC) + expires_delta
-        payload.update({"exp": expire})
-
-    # Add a unique session ID (jti) for multi-device session tracking
+    now = int(time.time())
+    if expires_at is None or expires_at <= now:
+        expires_at = now + int(session_lifetime(expires_delta).total_seconds())
+    payload["exp"] = expires_at
+    payload[SESSION_TOKEN_CLAIM] = SESSION_TOKEN_VERSION
+    if not payload.get("sid"):
+        payload["sid"] = str(uuid.uuid4())
+    # Unique per token (multi-device session tracking).
     if "jti" not in payload:
         payload["jti"] = str(uuid.uuid4())
-    payload["iat"] = datetime.now(UTC)
+    payload["iat"] = now
 
-    encoded_jwt = jwt.encode(payload, SESSION_SECRET, algorithm=ALGORITHM)
-    return encoded_jwt
+    return jwt.encode(payload, SESSION_SECRET, algorithm=ALGORITHM), expires_at
+
+
+def create_token(data: dict, expires_delta: Union[timedelta, None] = None) -> str:
+    return create_session_token(data, expires_delta)[0]
+
+
+def presented_token(request: Request) -> Optional[str]:
+    """The sign-in token a request carries, as get_current_user picks it: the
+    Authorization header first, then the cookie. None for an API key."""
+    authorization = request.headers.get("Authorization", "")
+    scheme, _, credentials = authorization.partition(" ")
+    token = credentials.strip() if scheme.lower() == "bearer" else ""
+    if not token:
+        token = request.cookies.get("token", "") or ""
+    if not token or token.startswith("sk-"):
+        return None
+    return token
+
+
+def session_needs_renewal(payload: Optional[dict], now: Optional[float] = None) -> bool:
+    """True unless ``payload`` is a session token with more than half its life left."""
+    if not payload or payload.get(SESSION_TOKEN_CLAIM) is None:
+        return True
+    now = time.time() if now is None else now
+    exp, iat = payload.get("exp"), payload.get("iat")
+    if not isinstance(exp, (int, float)) or not isinstance(iat, (int, float)) or exp <= iat:
+        return True
+    return exp - now < (exp - iat) / 2
+
+
+def token_rejection(payload: dict, now: Optional[float] = None) -> Optional[str]:
+    """Why a correctly signed, unexpired token is not accepted; None when it is."""
+    from open_webui.utils.session_revocation import is_session_revoked, user_rule
+
+    now = time.time() if now is None else now
+    iat = payload.get("iat")
+    if isinstance(iat, bool) or not isinstance(iat, (int, float)):
+        return "no issue time"
+    if iat > now + TOKEN_CLOCK_SKEW_SECONDS:
+        return "issued in the future"
+    if payload.get(SESSION_TOKEN_CLAIM) is None:
+        if iat < now - SERVICE_TOKEN_MAX_AGE_SECONDS:
+            return "token from before session expiry (sign in again)"
+        return None
+    if "exp" not in payload:
+        return "session token without expiry"
+    sid = payload.get("sid")
+    if is_session_revoked(sid):
+        return "signed out"
+    rule = user_rule(payload.get("id"))
+    if rule and iat < rule.get("before", 0) and (not sid or sid != rule.get("keep_sid")):
+        return "issued before the password change"
+    return None
 
 
 def decode_token(token: str) -> Optional[dict]:
+    """The claims of a token this request may use, or None.
+
+    Every reader of a sign-in token goes through here (HTTP, socket.io, the
+    terminal websocket), so a revoked or outdated token is refused everywhere."""
     try:
         decoded = jwt.decode(token, SESSION_SECRET, algorithms=[ALGORITHM])
-        return decoded
     except Exception:
         return None
+    try:
+        reason = token_rejection(decoded)
+    except Exception:
+        log.exception("session token check failed")
+        return None
+    if reason:
+        log.debug("token for user %s refused: %s", decoded.get("id"), reason)
+        return None
+    return decoded
 
 
 def extract_token_from_auth_header(auth_header: str):

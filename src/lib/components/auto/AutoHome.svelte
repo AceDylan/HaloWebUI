@@ -504,7 +504,7 @@
 					{/if}
 					<div class="ml-auto flex items-center gap-2">
 						<kbd
-							class="hidden rounded-md px-1.5 py-0.5 font-mono text-[11px] text-gray-400 sm:inline-block"
+							class="hidden rounded-md px-1.5 py-0.5 font-mono text-2xs text-gray-400 sm:inline-block"
 							>{isMac ? '⌘' : 'Ctrl'} ↵</kbd
 						>
 						<button
@@ -652,8 +652,8 @@
 									title={q.text}
 								>
 									<span class="flex w-full items-center justify-between gap-2">
-										<span class="text-[13px] font-medium text-gray-900 dark:text-gray-100">{q.title}</span>
-										<span class="shrink-0 rounded-full bg-cyan-500/10 px-1.5 py-0.5 text-[10px] font-medium text-cyan-700 dark:text-cyan-300">{q.badge}</span>
+										<span class="text-xsm font-medium text-gray-900 dark:text-gray-100">{q.title}</span>
+										<span class="shrink-0 rounded-full bg-cyan-500/10 px-1.5 py-0.5 text-2xs font-medium text-cyan-700 dark:text-cyan-300">{q.badge}</span>
 									</span>
 									<span class="text-[11.5px] text-gray-500 dark:text-gray-400">{q.hint}</span>
 								</button>
@@ -672,8 +672,8 @@
 									><SidebarModeIcon mode={m === 'team' ? 'teams' : m} className="size-3.5" /></span
 								>
 								<span class="min-w-0">
-									<span class="block text-[13px] font-medium text-gray-900 dark:text-gray-100"
-										>{MODE_LABEL[m]}<span class="ml-1.5 text-[11px] font-normal text-gray-500 dark:text-gray-400"
+									<span class="block text-xsm font-medium text-gray-900 dark:text-gray-100"
+										>{MODE_LABEL[m]}<span class="ml-1.5 text-2xs font-normal text-gray-500 dark:text-gray-400"
 											>{MODE_GUIDE[m].how}</span
 										></span
 									>
@@ -777,7 +777,7 @@
 									></span
 								>
 								<span
-									class="shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-medium {modeTone(row.mode)}"
+									class="shrink-0 rounded-full px-2.5 py-0.5 text-2xs font-medium {modeTone(row.mode)}"
 									>{row.mode ? MODE_LABEL[row.mode] : '分流中'}</span
 								>
 								<span

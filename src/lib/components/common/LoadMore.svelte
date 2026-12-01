@@ -43,7 +43,7 @@
 		>
 	</div>
 {:else if shown >= 20}
-	<div class="py-3 text-center text-[11px] text-gray-400 dark:text-gray-500" data-load-more-end>
+	<div class="py-3 text-center text-2xs text-gray-400 dark:text-gray-500" data-load-more-end>
 		已经到底了{total !== null ? ` · 共 ${total} 条` : ''}
 	</div>
 {/if}

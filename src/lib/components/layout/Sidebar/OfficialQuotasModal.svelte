@@ -274,7 +274,7 @@
 							</div>
 						</div>
 					{/each}
-					<p class="pt-0.5 text-center text-[11px] text-gray-400 dark:text-gray-500">
+					<p class="pt-0.5 text-center text-2xs text-gray-400 dark:text-gray-500">
 						正在并行查询 3 个官方账号，offiagy 可能需要 10–15 秒…
 					</p>
 				</div>
@@ -360,27 +360,27 @@
 									</h3>
 									{#if quota.plan}
 										<span
-											class="rounded-full border border-emerald-500/25 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-semibold leading-none text-emerald-700 dark:border-emerald-400/25 dark:bg-emerald-400/15 dark:text-emerald-300"
+											class="rounded-full border border-emerald-500/25 bg-emerald-500/10 px-1.5 py-0.5 text-2xs font-semibold leading-none text-emerald-700 dark:border-emerald-400/25 dark:bg-emerald-400/15 dark:text-emerald-300"
 										>
 											{quota.plan}
 										</span>
 									{/if}
 									{#if quota.banked_resets && quota.banked_resets > 0}
 										<span
-											class="rounded-full bg-cyan-500/10 px-1.5 py-0.5 text-[10px] font-medium leading-none tabular-nums text-cyan-700 dark:bg-cyan-400/15 dark:text-cyan-300"
+											class="rounded-full bg-cyan-500/10 px-1.5 py-0.5 text-2xs font-medium leading-none tabular-nums text-cyan-700 dark:bg-cyan-400/15 dark:text-cyan-300"
 											data-halo-quota-banked-resets
 										>
 											备用重置 {quota.banked_resets} 次
 										</span>
 									{/if}
 								</div>
-								<div class="mt-0.5 pl-3.5 font-mono text-[11px] text-gray-400 dark:text-gray-500">
+								<div class="mt-0.5 pl-3.5 font-mono text-2xs text-gray-400 dark:text-gray-500">
 									{meta.subtitle}
 								</div>
 							</div>
 
 							<span
-								class="shrink-0 pt-0.5 text-[11px] tabular-nums text-gray-400 dark:text-gray-500"
+								class="shrink-0 pt-0.5 text-2xs tabular-nums text-gray-400 dark:text-gray-500"
 							>
 								查询于 {formatQuotaShortTime(quota.checked_at, { withSeconds: true })}
 							</span>
@@ -404,25 +404,25 @@
 									>
 										<div class="flex items-baseline justify-between gap-2">
 											<div class="flex min-w-0 items-center gap-1.5">
-												<span class="truncate text-[13px] font-medium text-gray-700 dark:text-gray-200">
+												<span class="truncate text-xsm font-medium text-gray-700 dark:text-gray-200">
 													{quotaWindow.label}
 												</span>
 												{#if metrics.level === 'empty'}
 													<span
-														class="shrink-0 rounded-full bg-red-500/15 px-1.5 py-0.5 text-[10px] font-semibold leading-none text-red-700 dark:bg-red-400/20 dark:text-red-300"
+														class="shrink-0 rounded-full bg-red-500/15 px-1.5 py-0.5 text-2xs font-semibold leading-none text-red-700 dark:bg-red-400/20 dark:text-red-300"
 													>
 														已用完
 													</span>
 												{:else if metrics.level === 'low'}
 													<span
-														class="shrink-0 rounded-full bg-orange-500/15 px-1.5 py-0.5 text-[10px] font-semibold leading-none text-orange-700 dark:bg-orange-400/20 dark:text-orange-300"
+														class="shrink-0 rounded-full bg-orange-500/15 px-1.5 py-0.5 text-2xs font-semibold leading-none text-orange-700 dark:bg-orange-400/20 dark:text-orange-300"
 													>
 														额度紧张
 													</span>
 												{/if}
 											</div>
 											<span
-												class="font-display shrink-0 text-[13px] font-semibold tabular-nums {percentTextClass(
+												class="font-display shrink-0 text-xsm font-semibold tabular-nums {percentTextClass(
 													metrics.level,
 													meta.theme
 												)}"
@@ -445,7 +445,7 @@
 										</div>
 
 										<div
-											class="mt-1.5 flex items-center justify-between gap-2 text-[11px] tabular-nums text-gray-400 dark:text-gray-500"
+											class="mt-1.5 flex items-center justify-between gap-2 text-2xs tabular-nums text-gray-400 dark:text-gray-500"
 										>
 											<span class="truncate">
 												{#if quotaWindow.resets_at}
@@ -492,9 +492,9 @@
 		<div
 			class="flex items-center justify-between gap-3 border-t border-gray-100 bg-gray-50/60 px-4 py-2.5 dark:border-white/[0.07] dark:bg-white/[0.02]"
 		>
-			<div class="min-w-0 text-[11px] leading-snug text-gray-400 dark:text-gray-500">
+			<div class="min-w-0 text-2xs leading-snug text-gray-400 dark:text-gray-500">
 				<div>只读查询 · 不消耗额度</div>
-				<div class="truncate text-[10px] opacity-85">1 分钟内重复刷新会返回同一份结果</div>
+				<div class="truncate text-2xs opacity-85">1 分钟内重复刷新会返回同一份结果</div>
 			</div>
 			<button
 				type="button"

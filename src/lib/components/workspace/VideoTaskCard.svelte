@@ -94,7 +94,7 @@
 		stageAttrs={{ 'aria-label': '视频任务的进度' }}
 	>
 		<span slot="status"><StatusChip status={VIDEO_CHIP[task.state]} label={VIDEO_STATE_LABEL[task.state]} size="sm" /></span>
-		<div slot="facts" class="mt-0.5 truncate text-[11px] text-gray-500 dark:text-gray-400" data-video-task-facts>
+		<div slot="facts" class="mt-0.5 truncate text-2xs text-gray-500 dark:text-gray-400" data-video-task-facts>
 			{facts.join(' · ')}
 		</div>
 		<svelte:fragment slot="aside">
@@ -117,7 +117,7 @@
 			{:else if where === 'studio'}
 				<button
 					type="button"
-					class="rounded-lg px-1 text-[11px] text-gray-400 transition hover:text-red-600 disabled:opacity-60 dark:hover:text-red-400"
+					class="rounded-lg px-1 text-2xs text-gray-400 transition hover:text-red-600 disabled:opacity-60 dark:hover:text-red-400"
 					disabled={deleting}
 					title="删除这个任务的对话和它做出的视频文件，释放空间"
 					on:click={() => dispatch('delete', task)}
@@ -168,16 +168,16 @@
 								<a
 									href={task.videos[0].cover}
 									download="{task.videos[0].title || 'video'}-封面.jpg"
-									class="tm-btn-ghost shrink-0 !px-2 !py-0.5 !text-[11px]"
+									class="tm-btn-ghost shrink-0 !px-2 !py-0.5 !text-2xs"
 									data-video-task-cover>封面</a
 								>
 							{/if}
 							{#if task.videos.length === 1}
-								<a href={task.videos[0].url} download={task.videos[0].name} class="tm-btn-ghost shrink-0 !px-2 !py-0.5 !text-[11px]"
+								<a href={task.videos[0].url} download={task.videos[0].name} class="tm-btn-ghost shrink-0 !px-2 !py-0.5 !text-2xs"
 									>下载</a
 								>
 							{/if}
-							<a href="/workspace/videos?tab=library" class="tm-btn-ghost vt-jump shrink-0 !px-2 !py-0.5 !text-[11px]">视频库 ↗</a>
+							<a href="/workspace/videos?tab=library" class="tm-btn-ghost vt-jump shrink-0 !px-2 !py-0.5 !text-2xs">视频库 ↗</a>
 						</div>
 					{/if}
 				</div>
@@ -190,7 +190,7 @@
 							<code class="sc-well min-w-0 flex-1 truncate !rounded-md !px-1.5 !py-0.5" title={path}>{path}</code>
 							<button
 								type="button"
-								class="tm-btn-ghost shrink-0 !px-2 !py-0.5 !text-[11px]"
+								class="tm-btn-ghost shrink-0 !px-2 !py-0.5 !text-2xs"
 								on:click={async () => {
 									if (await copyToClipboard(path)) toast.success('已复制路径');
 								}}

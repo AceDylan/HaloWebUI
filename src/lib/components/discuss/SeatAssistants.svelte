@@ -66,7 +66,7 @@
 					<span class="font-medium" style="color: hsl({seatHue(si)} 70% 50%)">{seat.label}</span>
 					{#if choice && choice.action !== 'generic'}
 						<span class="text-gray-800 dark:text-gray-100">{choice.emoji || '✦'} {choice.name}</span>
-						<span class="rounded-full bg-gray-500/10 px-1.5 py-px text-[10px] text-gray-500 dark:text-gray-400" data-discuss-choice-action
+						<span class="rounded-full bg-gray-500/10 px-1.5 py-px text-2xs text-gray-500 dark:text-gray-400" data-discuss-choice-action
 							>{choiceLabel(choice.action)}{choice.version ? ` · v${choice.version}` : ''}{choice.reverted ? ' · 已撤销' : ''}</span
 						>
 					{:else if matching?.status === 'waiting' || matching?.status === 'running'}
@@ -99,7 +99,7 @@
 				{/if}
 				{#if open === seat.id && choice?.system}
 					<pre
-						class="mt-1.5 max-h-56 overflow-y-auto whitespace-pre-wrap rounded-lg bg-gray-500/5 px-2 py-1.5 font-sans text-[11px] leading-relaxed text-gray-700 dark:text-gray-300"
+						class="mt-1.5 max-h-56 overflow-y-auto whitespace-pre-wrap rounded-lg bg-gray-500/5 px-2 py-1.5 font-sans text-2xs leading-relaxed text-gray-700 dark:text-gray-300"
 						transition:slide={{ duration: 140 }}>{choice.system}</pre>
 				{/if}
 			</div>

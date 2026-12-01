@@ -114,13 +114,13 @@
 							>自动{row?.mode ? ` → ${routeTarget(row)}` : ''}</strong
 						>
 						<span
-							class="rounded-full bg-cyan-500/10 px-2 py-0.5 text-[11px] font-medium text-cyan-700 dark:text-cyan-300"
+							class="rounded-full bg-cyan-500/10 px-2 py-0.5 text-2xs font-medium text-cyan-700 dark:text-cyan-300"
 							>{row?.status === 'dispatched'
 								? `已交给${routeTarget(row) || '工作台'}`
 								: routeStatus(row)}</span
 						>
 						{#if row?.degraded}<span
-								class="rounded-full bg-amber-500/12 px-2 py-0.5 text-[11px] font-medium text-amber-700 dark:text-amber-300"
+								class="rounded-full bg-amber-500/12 px-2 py-0.5 text-2xs font-medium text-amber-700 dark:text-amber-300"
 								data-auto-degraded
 								title={row.degraded === 'auto'
 									? '判断模型暂不可用，已按规则自动研判'
@@ -128,7 +128,7 @@
 								>{row.degraded === 'auto' ? '规则研判' : '临时改用'}</span
 							>{/if}
 						{#if row?.routing_model}<span
-								class="truncate text-[11px] text-gray-400 dark:text-gray-500"
+								class="truncate text-2xs text-gray-400 dark:text-gray-500"
 								title={routingModelName}
 								data-auto-routing-model
 								>· 由 {routingModelName} 判断{row?.decision?.used ? '（辅助决策）' : ''}</span
@@ -137,13 +137,13 @@
 						<span class="ml-auto flex shrink-0 items-center gap-1.5">
 							{#if hermesElsewhere && row?.href}<a
 									href={row.href}
-									class="tm-btn-ghost shrink-0 !px-2 !py-1 !text-[11px]"
+									class="tm-btn-ghost shrink-0 !px-2 !py-1 !text-2xs"
 									data-auto-open-hermes
 									title="打开 Hermes 回答的对话">打开对话 →</a
 								>{/if}
 							<a
 								href={`/auto?request=${encodeURIComponent(id)}`}
-								class="tm-btn-ghost shrink-0 !px-2 !py-1 !text-[11px]"
+								class="tm-btn-ghost shrink-0 !px-2 !py-1 !text-2xs"
 								title="在自动分流工作台查看这次分流">分流记录 ↗</a
 							>
 						</span>
@@ -159,14 +159,14 @@
 						{#if longReason}
 							<button
 								type="button"
-								class="mt-0.5 text-[11px] font-medium text-cyan-700 hover:underline dark:text-cyan-300"
+								class="mt-0.5 text-2xs font-medium text-cyan-700 hover:underline dark:text-cyan-300"
 								on:click={() => (reasonExpanded = !reasonExpanded)}
 								>{reasonExpanded ? '收起依据' : '展开分流依据'}</button
 							>
 						{/if}
 					{/if}
 					{#if row?.decision?.fallback}<p
-							class="mt-0.5 text-[11px] text-amber-600 dark:text-amber-400"
+							class="mt-0.5 text-2xs text-amber-600 dark:text-amber-400"
 							data-decision-note
 							data-fallback="true"
 						>
@@ -218,13 +218,13 @@
 								>{row.degraded === 'auto' ? '规则研判' : '临时改用'}</span
 							>{/if}
 						{#if routingElapsed !== null}
-							<span class="tm-num text-[11px] text-gray-400 dark:text-gray-500"
+							<span class="tm-num text-2xs text-gray-400 dark:text-gray-500"
 								>已用 {elapsed(routingElapsed)}</span
 							>
 						{/if}
 					</div>
 					{#if row?.routing_model}<p
-							class="mt-0.5 truncate text-[11px] text-gray-500 dark:text-gray-400"
+							class="mt-0.5 truncate text-2xs text-gray-500 dark:text-gray-400"
 							title={routingModelName}
 							data-auto-routing-model
 						>
@@ -246,7 +246,7 @@
 					{row?.reason || '正在理解目标、附件和约束，选择合适的处理方式…'}
 				</p>
 				{#if row?.decision?.fallback}<p
-						class="text-[11px] text-amber-600 dark:text-amber-400"
+						class="text-2xs text-amber-600 dark:text-amber-400"
 						data-decision-note
 						data-fallback="true"
 					>

@@ -687,7 +687,7 @@
 		{/if}
 		{#if team?.origin === 'telegram'}
 			<span
-				class="shrink-0 rounded-full border border-sky-200 px-2 py-0.5 text-[11px] text-sky-700 max-sm:hidden dark:border-sky-800 dark:text-sky-300"
+				class="shrink-0 rounded-full border border-sky-200 px-2 py-0.5 text-2xs text-sky-700 max-sm:hidden dark:border-sky-800 dark:text-sky-300"
 				title="在 Telegram 用 /team 发起：成员提问、失败和完成会推送到 Telegram（你正在看这个页面时不推）"
 				data-team-origin="telegram">Telegram</span
 			>
@@ -1273,7 +1273,7 @@
 									<li>
 										<div class="mb-1.5 flex items-center gap-2 text-xs text-gray-500">
 											<span
-												class="tm-num grid size-5 place-items-center rounded-full border text-[10px] font-semibold tm-hairline"
+												class="tm-num grid size-5 place-items-center rounded-full border text-2xs font-semibold tm-hairline"
 												>{depth + 1}</span
 											>
 											第 {depth + 1} 步{layer.length > 1 ? ` · ${layer.length} 个并行` : ''}
@@ -1314,7 +1314,7 @@
 														{:else if toneOf(s?.sub_status) === 'run'}
 															{@const act = activity.get(t.member)}
 															<div
-																class="mt-1 flex min-w-0 items-center gap-1.5 font-mono text-[11px]"
+																class="mt-1 flex min-w-0 items-center gap-1.5 font-mono text-2xs"
 																data-task-activity
 															>
 																<span class="shrink-0 text-sky-500" aria-hidden="true">›</span>
@@ -1330,7 +1330,7 @@
 																{/if}
 															</div>
 														{:else if s?.status === 'done' && !replay && t.started_at && t.completed_at}
-															<div class="tm-num mt-0.5 text-[11px] text-gray-400">
+															<div class="tm-num mt-0.5 text-2xs text-gray-400">
 																用时 {elapsed(t.completed_at - t.started_at)}
 															</div>
 														{/if}
@@ -1566,7 +1566,7 @@
 								on:select={(e) => selectTask(e.detail)}
 							/>
 							<div
-								class="flex flex-wrap items-center gap-x-4 gap-y-1 px-1 text-[11px] text-gray-500"
+								class="flex flex-wrap items-center gap-x-4 gap-y-1 px-1 text-2xs text-gray-500"
 								aria-label="图例"
 							>
 								<span class="flex items-center gap-1.5"

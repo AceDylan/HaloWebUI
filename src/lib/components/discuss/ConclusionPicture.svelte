@@ -28,7 +28,7 @@
 			/></svg
 		>
 		<div class="min-w-0 flex-1 text-xs text-gray-500 dark:text-gray-400">
-			<span class="tm-shimmer text-[13px] font-medium text-gray-800 dark:text-gray-100">正在配图</span>
+			<span class="tm-shimmer text-xsm font-medium text-gray-800 dark:text-gray-100">正在配图</span>
 			<span>
 				· {illustration?.template ? `「${illustration.template}」· ` : ''}{pictureStep(illustration)}{elapsed
 					? ` · 已 ${elapsed}s`
@@ -48,7 +48,7 @@
 		>
 			<img {src} {alt} class="w-full object-contain" loading="lazy" draggable="false" />
 		</button>
-		<figcaption class="mt-1.5 text-[11px] text-gray-400 dark:text-gray-500">
+		<figcaption class="mt-1.5 text-2xs text-gray-400 dark:text-gray-500">
 			配图：{illustration.template ?? '模板'}{illustration.model ? ` · ${illustration.model}` : ''} · 已存进<a
 				href="/workspace/images?tab=gallery"
 				class="underline-offset-2 hover:text-gray-700 hover:underline dark:hover:text-gray-200">生图图库</a
@@ -56,7 +56,7 @@
 		</figcaption>
 	</figure>
 {:else if status === 'failed'}
-	<p class="mb-2 text-[11px] text-gray-400 dark:text-gray-500" title={pictureError(illustration, $now)} data-mode-picture="failed">
+	<p class="mb-2 text-2xs text-gray-400 dark:text-gray-500" title={pictureError(illustration, $now)} data-mode-picture="failed">
 		配图没画成：{pictureError(illustration, $now)}
 	</p>
 {/if}

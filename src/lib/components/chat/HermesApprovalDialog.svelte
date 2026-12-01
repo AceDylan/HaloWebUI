@@ -184,7 +184,7 @@
 				{#if request?.command}
 					<pre
 						data-halo-hermes-approval-command
-						class="mt-3 max-h-56 overflow-auto rounded-xl border border-gray-200/70 bg-gray-50 px-3.5 py-3 font-mono text-[13px] leading-5 text-gray-800 whitespace-pre-wrap break-all dark:border-gray-800 dark:bg-gray-900 dark:text-gray-200">{request.command}</pre>
+						class="mt-3 max-h-56 overflow-auto rounded-xl border border-gray-200/70 bg-gray-50 px-3.5 py-3 font-mono text-xsm leading-5 text-gray-800 whitespace-pre-wrap break-all dark:border-gray-800 dark:bg-gray-900 dark:text-gray-200">{request.command}</pre>
 				{/if}
 
 				<div class="mt-5 grid gap-2 sm:grid-cols-[auto_1fr] sm:items-center">

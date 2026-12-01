@@ -59,7 +59,7 @@
 
 		<div class="min-w-0 flex-1">
 			<div
-				class="line-clamp-1 text-[13px] font-medium leading-5 text-gray-700 dark:text-gray-200 {busy
+				class="line-clamp-1 text-xsm font-medium leading-5 text-gray-700 dark:text-gray-200 {busy
 					? 'shimmer'
 					: ''}"
 			>

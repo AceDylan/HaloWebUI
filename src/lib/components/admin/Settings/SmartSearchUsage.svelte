@@ -116,9 +116,9 @@
 							<td class="py-0.5 pr-2">
 								<div class="whitespace-nowrap">{PROVIDER_NAMES[provider] ?? provider}</div>
 								{#if FREE_PROVIDERS.has(provider)}
-									<div class="text-[11px] leading-tight text-gray-400">{tr('免费', 'free')}</div>
+									<div class="text-2xs leading-tight text-gray-400">{tr('免费', 'free')}</div>
 								{:else if entry.paid_unit}
-									<div class="text-[11px] leading-tight text-gray-400">{entry.paid_unit}</div>
+									<div class="text-2xs leading-tight text-gray-400">{entry.paid_unit}</div>
 								{/if}
 							</td>
 							<td class="whitespace-nowrap px-1.5 py-0.5 text-right">{entry.today?.calls ?? 0}</td>

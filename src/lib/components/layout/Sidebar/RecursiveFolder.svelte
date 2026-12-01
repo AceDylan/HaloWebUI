@@ -283,10 +283,10 @@
 									edit = false;
 								}
 							}}
-							class="h-full w-full bg-transparent text-[13px] font-semibold text-gray-800 outline-hidden dark:text-gray-100"
+							class="h-full w-full bg-transparent text-xsm font-semibold text-gray-800 outline-hidden dark:text-gray-100"
 						/>
 					{:else}
-						<div class="line-clamp-1 text-[13px] font-medium leading-5">
+						<div class="line-clamp-1 text-xsm font-medium leading-5">
 							{folder.name}
 						</div>
 					{/if}

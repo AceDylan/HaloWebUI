@@ -132,7 +132,7 @@
 							<span class="min-w-0 flex-1 text-[12.5px] text-gray-700 dark:text-gray-200"
 								>{ev.text ?? ''}</span
 							>
-							<time class="tm-num shrink-0 text-[11px] text-gray-400">{formatClock(ev.ts)}</time>
+							<time class="tm-num shrink-0 text-2xs text-gray-400">{formatClock(ev.ts)}</time>
 						</div>
 					{:else if ev.type === 'tool' || ev.type === 'subagent'}
 						<div class="flex min-w-0 items-baseline gap-1.5 text-gray-400 dark:text-gray-500">
@@ -155,11 +155,11 @@
 									on:click={() => dispatch('task', ev.task_id)}>#{ev.key}</button
 								>
 							{/if}
-							<time class="tm-num ml-auto shrink-0 text-[11px]">{formatClock(ev.ts)}</time>
+							<time class="tm-num ml-auto shrink-0 text-2xs">{formatClock(ev.ts)}</time>
 						</div>
 						{#if ev.text}
 							<div
-								class="mt-0.5 line-clamp-2 whitespace-pre-wrap break-words font-mono text-[11px] text-gray-500 dark:text-gray-400"
+								class="mt-0.5 line-clamp-2 whitespace-pre-wrap break-words font-mono text-2xs text-gray-500 dark:text-gray-400"
 							>
 								{ev.text}
 							</div>
@@ -192,7 +192,7 @@
 								>
 							{:else if ev.type === 'runner'}
 								<span
-									class="rounded-md bg-orange-500/10 px-1.5 py-px font-mono text-[11px] text-orange-700 dark:text-orange-300"
+									class="rounded-md bg-orange-500/10 px-1.5 py-px font-mono text-2xs text-orange-700 dark:text-orange-300"
 									>{ev.data?.runner ?? 'runner'}</span
 								>
 								<span class="font-medium text-orange-700 dark:text-orange-300"
@@ -211,7 +211,7 @@
 							{#if ev.sub_status && (ev.type === 'status' || ev.type === 'attempt')}
 								<StatusChip status={ev.sub_status} />
 							{/if}
-							<time class="tm-num ml-auto shrink-0 text-[11px]">{formatClock(ev.ts)}</time>
+							<time class="tm-num ml-auto shrink-0 text-2xs">{formatClock(ev.ts)}</time>
 						</div>
 						{#if ev.text}
 							<div
@@ -233,7 +233,7 @@
 									{#if plain.length > 160 || plain.split('\n').length > 4}
 										<button
 											type="button"
-											class="mt-1 block text-[11px] font-medium text-sky-700 hover:underline dark:text-sky-300"
+											class="mt-1 block text-2xs font-medium text-sky-700 hover:underline dark:text-sky-300"
 											on:click={() => toggle(ev.id)}
 											>{expanded.has(ev.id) ? '收起' : '展开全文'}</button
 										>

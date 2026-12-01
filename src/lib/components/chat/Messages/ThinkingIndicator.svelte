@@ -266,7 +266,7 @@
 			<!-- Step label and timer -->
 			<div class="flex items-center gap-2 pb-2.5 min-h-[20px]">
 				<span
-					class="text-[13px] leading-[18px] transition-colors duration-200
+					class="text-xsm leading-[18px] transition-colors duration-200
 						{getLabelClass(step)}"
 				>
 					{step.label}

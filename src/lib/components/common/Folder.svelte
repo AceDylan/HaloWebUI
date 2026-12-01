@@ -153,7 +153,7 @@
 					</div>
 					{#if !open && typeof count === 'number' && count > 0}
 						<span
-							class="translate-y-[0.5px] text-[10px] font-normal text-gray-400 dark:text-gray-500 tabular-nums"
+							class="translate-y-[0.5px] text-2xs font-normal text-gray-400 dark:text-gray-500 tabular-nums"
 							data-folder-count
 						>
 							{count}

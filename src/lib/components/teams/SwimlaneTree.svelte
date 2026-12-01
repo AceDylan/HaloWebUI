@@ -289,7 +289,7 @@
 				>
 					<span class="flex max-w-full items-center gap-1.5">
 						<span class="lane-status" data-tone={tone} aria-hidden="true" />
-						<span class="truncate text-[11px] font-semibold">{lane.name}</span>
+						<span class="truncate text-2xs font-semibold">{lane.name}</span>
 					</span>
 					<span class="lane-count tm-num">
 						{#if meta?.runner}
@@ -757,7 +757,7 @@
 	.hud-badge {
 		border-radius: 5px;
 		padding: 1px 5px;
-		font-size: 10px;
+		font-size: 0.625rem;
 		font-weight: 650;
 		background: hsl(var(--tm-accent) / 0.09);
 		color: hsl(var(--tm-accent));
@@ -806,7 +806,7 @@
 		);
 	}
 	.lane-count {
-		font-size: 10px;
+		font-size: 0.625rem;
 		line-height: 1;
 		color: hsl(var(--tm-muted));
 	}
@@ -1077,7 +1077,7 @@
 	}
 	.hud-meta,
 	.legend {
-		font-size: 10px;
+		font-size: 0.625rem;
 		color: hsl(var(--tm-muted));
 	}
 	.hud-file {

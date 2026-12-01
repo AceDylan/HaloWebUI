@@ -321,7 +321,7 @@
 								style="width:{Math.round((progress.done / progress.total) * 100)}%"
 							/>
 						</div>
-						<div class="mt-1 text-[11px] tabular-nums text-gray-400">
+						<div class="mt-1 text-2xs tabular-nums text-gray-400">
 							已完成 {progress.done}/{progress.total} 个任务
 						</div>
 					</div>
@@ -518,7 +518,7 @@
 				{#if tocVisible}
 					<nav class="hidden lg:block" aria-label="结论目录">
 						<div class="sticky top-4 max-h-[calc(100dvh-6rem)] overflow-y-auto pr-2">
-							<div class="mb-2 text-[11px] font-medium uppercase tracking-wider text-gray-400">
+							<div class="mb-2 text-2xs font-medium uppercase tracking-wider text-gray-400">
 								目录
 							</div>
 							<ol class="tm-hairline flex flex-col gap-0.5 border-l">
@@ -526,7 +526,7 @@
 									<li>
 										<button
 											type="button"
-											class="-ml-px block w-full border-l-2 py-1 pr-1 text-left text-[13px] leading-snug transition
+											class="-ml-px block w-full border-l-2 py-1 pr-1 text-left text-xsm leading-snug transition
 											{activeHeading === h.id
 												? 'border-sky-500 font-medium text-gray-900 dark:border-sky-400 dark:text-gray-100'
 												: 'border-transparent text-gray-500 hover:text-gray-900 dark:hover:text-gray-200'}"
@@ -551,7 +551,7 @@
 									<li style="padding-left:{(h.depth - tocMin) * 0.75}rem">
 										<button
 											type="button"
-											class="py-0.5 text-left text-[13px] text-gray-600 dark:text-gray-300"
+											class="py-0.5 text-left text-xsm text-gray-600 dark:text-gray-300"
 											on:click={() => jump(h.id)}>{h.text}</button
 										>
 									</li>
@@ -634,7 +634,7 @@
 										loading="lazy"
 										class="aspect-[4/3] w-full object-cover transition duration-300 group-hover:scale-[1.02]"
 									/>
-									<div class="truncate px-2 py-1.5 text-[11px] text-gray-500" title={f.path}>
+									<div class="truncate px-2 py-1.5 text-2xs text-gray-500" title={f.path}>
 										{f.path}
 									</div>
 								</a>
@@ -653,7 +653,7 @@
 									class="flex items-center gap-3 px-3 py-2 text-xs transition hover:bg-gray-500/[0.06]"
 								>
 									<span
-										class="ext grid size-7 shrink-0 place-items-center rounded-lg font-mono text-[9px] uppercase"
+										class="ext grid size-7 shrink-0 place-items-center rounded-lg font-mono text-2xs uppercase"
 										aria-hidden="true">{(f.path.split('.').pop() ?? '').slice(0, 4)}</span
 									>
 									<span
@@ -661,7 +661,7 @@
 										title={f.path}>{f.path}</span
 									>
 									{#if included.has(f.path)}<span
-											class="shrink-0 rounded-full bg-gray-500/10 px-1.5 py-0.5 text-[10px] text-gray-600 dark:text-gray-300"
+											class="shrink-0 rounded-full bg-gray-500/10 px-1.5 py-0.5 text-2xs text-gray-600 dark:text-gray-300"
 											title="这个文件的全文已经放在上面的结果里"
 											data-file-included>全文在上面</span
 										>{/if}
@@ -670,7 +670,7 @@
 							</li>
 						{/each}
 					</ul>
-					{#if others.length > 60}<div class="mt-1 text-[11px] text-gray-400">
+					{#if others.length > 60}<div class="mt-1 text-2xs text-gray-400">
 							还有 {others.length - 60} 个文件没有列出
 						</div>{/if}
 				{/if}

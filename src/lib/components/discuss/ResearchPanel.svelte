@@ -83,7 +83,7 @@
 		</p>
 	{/if}
 	{#each research.lookups ?? [] as lookup (lookup.round)}
-		<p class="flex flex-wrap items-center gap-1.5 text-[11px] text-gray-400 dark:text-gray-500" data-discuss-lookup={lookup.status}>
+		<p class="flex flex-wrap items-center gap-1.5 text-2xs text-gray-400 dark:text-gray-500" data-discuss-lookup={lookup.status}>
 			{#if lookup.status === 'running'}
 				<span class="size-2.5 shrink-0 animate-spin rounded-full border-2 border-current border-r-transparent" aria-hidden="true" />
 			{/if}

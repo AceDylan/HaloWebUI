@@ -145,12 +145,12 @@
 
 		<div class="px-5 pb-5">
 			{#if conclusion.standIn}
-				<p class="mb-1.5 text-[11px] text-amber-600 dark:text-amber-300" title={conclusion.standIn.error ?? ''} data-discuss-stand-in>
+				<p class="mb-1.5 text-2xs text-amber-600 dark:text-amber-300" title={conclusion.standIn.error ?? ''} data-discuss-stand-in>
 					主持人 {conclusion.standIn.for} 暂时写不了（{conclusion.standIn.reason}），由 {conclusion.name} 代写
 				</p>
 			{/if}
 			{#if conclusion.imagesDropped}
-				<p class="mb-1.5 text-[11px] text-amber-600 dark:text-amber-300" data-discuss-images-dropped>主持人没能看图，按文字总结</p>
+				<p class="mb-1.5 text-2xs text-amber-600 dark:text-amber-300" data-discuss-images-dropped>主持人没能看图，按文字总结</p>
 			{/if}
 			{#if state === 'error' && rewrite}
 				<button type="button" class="dc-chip mb-2" disabled={busy} on:click={rewrite} data-discuss-rewrite>重写结论</button>
@@ -205,7 +205,7 @@
 			{/if}
 
 			{#if sources.length && state === 'done'}
-				<div class="mt-4 flex flex-wrap items-center gap-1.5 text-[11px] text-gray-400" data-discuss-conclusion-sources>
+				<div class="mt-4 flex flex-wrap items-center gap-1.5 text-2xs text-gray-400" data-discuss-conclusion-sources>
 					<span>来源</span>
 					{#each sources as source (source.n)}
 						<a href={source.url} target="_blank" rel="noopener noreferrer" class="dc-chip !py-0.5 max-w-[14rem] truncate" title={source.title}
@@ -217,7 +217,7 @@
 
 			{#if next && state === 'done'}
 				<div class="mt-4 flex flex-wrap items-center gap-1.5 border-t border-gray-100 pt-3 dark:border-gray-800/70" data-discuss-next>
-					<span class="mr-0.5 text-[11px] text-gray-400">接下来</span>
+					<span class="mr-0.5 text-2xs text-gray-400">接下来</span>
 					{#if next.chat}
 						<button type="button" class="dc-chip" on:click={next.chat} data-discuss-to-chat title="跳到新对话，只把结论放进输入框，不会自动发送">带去新对话</button>
 					{/if}

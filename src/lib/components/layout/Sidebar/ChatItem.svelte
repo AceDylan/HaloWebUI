@@ -88,10 +88,10 @@
 
 	$: itemShellClass =
 		isFolderVariant
-			? 'w-full flex justify-between rounded-md border border-transparent px-2.5 py-1.5 text-[13px] transition-colors duration-150'
+			? 'w-full flex justify-between rounded-md border border-transparent px-2.5 py-1.5 text-xsm transition-colors duration-150'
 			: uiStyle === 'card'
 			? 'w-full flex justify-between rounded-xl border border-transparent px-3 py-2 transition-colors duration-150'
-			: 'w-full flex justify-between rounded-[0.625rem] px-2.5 py-[7px] text-[13px] transition-colors duration-150';
+			: 'w-full flex justify-between rounded-[0.625rem] px-2.5 py-[7px] text-xsm transition-colors duration-150';
 
 	$: itemStateClass =
 		isFolderVariant

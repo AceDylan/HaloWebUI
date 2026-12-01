@@ -504,7 +504,7 @@
 						status={diagnosis.status === 'thinking' ? 'running' : null}
 					/>
 					<span class="font-semibold text-gray-900 dark:text-gray-50">负责人诊断</span>
-					{#if diagnosis.model}<span class="ml-auto font-mono text-[11px] text-gray-400"
+					{#if diagnosis.model}<span class="ml-auto font-mono text-2xs text-gray-400"
 							>{diagnosis.model}</span
 						>{/if}
 				</div>
@@ -651,14 +651,14 @@
 													: elapsed($now - attempt.started_at)}</span
 											>
 										{/if}
-										<span class="tm-num ml-auto text-[11px] text-gray-400"
+										<span class="tm-num ml-auto text-2xs text-gray-400"
 											>{formatClock(attempt.started_at)}{attempt.ended_at
 												? ` – ${formatClock(attempt.ended_at)}`
 												: ''}</span
 										>
 									</div>
 									{#if attempt.runner_run_id}
-										<div class="mt-0.5 break-all font-mono text-[11px] text-gray-500">
+										<div class="mt-0.5 break-all font-mono text-2xs text-gray-500">
 											{attempt.runner ?? task.executor} run {attempt.runner_run_id}{attempt.parent_runner_run_id
 												? `（接续 ${attempt.parent_runner_run_id}）`
 												: ''}
@@ -707,7 +707,7 @@
 						{#if logText.note}<div class="text-xs text-gray-400">{logText.note}</div>{/if}
 						<pre
 							bind:this={logEl}
-							class="tm-scroll mt-1 max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-xl bg-[#0b0d13] p-3 text-[11px] leading-snug text-gray-100 ring-1 ring-white/10">{logText.text ||
+							class="tm-scroll mt-1 max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-xl bg-[#0b0d13] p-3 text-2xs leading-snug text-gray-100 ring-1 ring-white/10">{logText.text ||
 								'（空）'}</pre>
 					{:else}
 						<button
@@ -737,7 +737,7 @@
 								{#if ev.sub_status && (ev.type === 'status' || ev.type === 'attempt')}
 									<StatusChip status={ev.sub_status} />
 								{/if}
-								<time class="tm-num ml-auto shrink-0 text-[11px] text-gray-400"
+								<time class="tm-num ml-auto shrink-0 text-2xs text-gray-400"
 									>{formatClock(ev.ts)}</time
 								>
 							</div>
@@ -776,7 +776,7 @@
 						class="tm-btn-primary !py-1.5 !text-xs"
 						disabled={sending || !note.trim()}>{sending ? '发送中…' : '发送'}</button
 					>
-					<span class="text-[11px] text-gray-400">Ctrl+Enter 发送 · 只发给这个任务的成员</span>
+					<span class="text-2xs text-gray-400">Ctrl+Enter 发送 · 只发给这个任务的成员</span>
 				</div>
 				{#if lastExpect}<div class="text-xs text-violet-700 dark:text-violet-300">
 						已排队：{lastExpect}
@@ -797,17 +797,17 @@
 							>{member.assistant.emoji ?? ''} {member.assistant.name}</span
 						>
 						{#if member.assistant.version && member.assistant.action !== 'template'}
-							<span class="tm-num text-[11px] text-gray-400">第 {member.assistant.version} 版</span>
+							<span class="tm-num text-2xs text-gray-400">第 {member.assistant.version} 版</span>
 						{/if}
 						<AssistantChoiceTag action={choice?.action ?? member.assistant.action} />
 						{#if choice?.reverted}
-							<span class="text-[11px] text-gray-400">已撤销升级</span>
+							<span class="text-2xs text-gray-400">已撤销升级</span>
 						{/if}
 					</span>
 				{:else if choice?.action === 'generic' || member.assistant_note}
 					<span class="flex flex-wrap items-center gap-1.5">
 						<AssistantChoiceTag action="generic" />
-						<span class="text-[11px] text-amber-700 dark:text-amber-300"
+						<span class="text-2xs text-amber-700 dark:text-amber-300"
 							>{choice?.note || member.assistant_note}</span
 						>
 					</span>
@@ -815,14 +815,14 @@
 					<span class="text-gray-500">自定义角色（没有合适的助手）</span>
 				{/if}
 				{#if member.assistant && (choice?.reason || choice?.note)}
-					<span class="text-[11px] leading-relaxed text-gray-500"
+					<span class="text-2xs leading-relaxed text-gray-500"
 						>{choice?.reason ?? ''}{#if choice?.note}<span class="text-amber-700 dark:text-amber-300"
 								>{choice?.reason ? ' · ' : ''}{choice?.note}</span
 							>{/if}</span
 					>
 				{/if}
 				{#if choice?.action === 'update'}
-					<span class="flex flex-wrap items-center gap-2 text-[11px]">
+					<span class="flex flex-wrap items-center gap-2 text-2xs">
 						{#if choice.change}<span class="text-violet-700 dark:text-violet-300"
 								>这次升级：{choice.change}</span
 							>{/if}
@@ -848,7 +848,7 @@
 					</span>
 					{#if showSystem && choice.system}
 						<pre
-							class="tm-scroll max-h-48 overflow-y-auto whitespace-pre-wrap break-words rounded-lg border tm-hairline px-2 py-1.5 font-sans text-[11px] leading-relaxed text-gray-600 dark:text-gray-300">{choice.system}</pre>
+							class="tm-scroll max-h-48 overflow-y-auto whitespace-pre-wrap break-words rounded-lg border tm-hairline px-2 py-1.5 font-sans text-2xs leading-relaxed text-gray-600 dark:text-gray-300">{choice.system}</pre>
 					{/if}
 				{/if}
 			</dd>
@@ -923,7 +923,7 @@
 			{#if memberTools.length === 0}
 				<div class="mt-1 text-xs text-gray-400">还没有工具记录</div>
 			{:else}
-				<ol class="trail relative mt-2 text-[11px]">
+				<ol class="trail relative mt-2 text-2xs">
 					{#each memberTools as ev (ev.id)}
 						<li class="relative pb-1.5 pl-5 last:pb-0">
 							<span

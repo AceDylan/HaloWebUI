@@ -122,11 +122,11 @@
 					<span class="max-w-[6rem] truncate" style="color: hsl({seatHue(i)} 70% 50%)">{role}</span>
 				{/if}
 				{#if assistOf(seat) === 'pick'}
-					<span class="max-w-[7rem] truncate text-[11px] text-gray-500 dark:text-gray-400" data-discuss-seat-assistant
+					<span class="max-w-[7rem] truncate text-2xs text-gray-500 dark:text-gray-400" data-discuss-seat-assistant
 						>· {seat.assistantName || '指定助手'}</span
 					>
 				{:else if assistOf(seat) === 'auto'}
-					<span class="text-[11px] text-gray-400 dark:text-gray-500" data-discuss-seat-assistant>· 自动匹配</span>
+					<span class="text-2xs text-gray-400 dark:text-gray-500" data-discuss-seat-assistant>· 自动匹配</span>
 				{/if}
 			</button>
 		{/each}
@@ -147,7 +147,7 @@
 				添加席位
 			</button>
 		{/if}
-		<span class="text-[11px] text-gray-400 dark:text-gray-500">{seats.length}/{MAX_SEATS} 位</span>
+		<span class="text-2xs text-gray-400 dark:text-gray-500">{seats.length}/{MAX_SEATS} 位</span>
 	</div>
 
 	{#if adding}
@@ -205,7 +205,7 @@
 				{#each presets as preset}
 					<button
 						type="button"
-						class="dc-chip !px-2 !py-0.5 !text-[11px]"
+						class="dc-chip !px-2 !py-0.5 !text-2xs"
 						aria-pressed={seats[i].role === preset}
 						on:click={() => setRole(i, seats[i].role === preset ? '' : preset)}>{preset}</button
 					>
@@ -213,14 +213,14 @@
 			</div>
 			<div class="flex flex-col gap-1.5 border-t border-gray-500/10 pt-2" data-discuss-seat-assist>
 				{#if assistOf(seats[i]) === 'self'}
-					<span class="text-[11px] text-gray-500 dark:text-gray-400">这个模型本身就是助手，按它自己的设定发言</span>
+					<span class="text-2xs text-gray-500 dark:text-gray-400">这个模型本身就是助手，按它自己的设定发言</span>
 				{:else}
 					<div class="flex flex-wrap items-center gap-1.5 text-xs text-gray-500 dark:text-gray-400">
 						助手
 						{#each [['auto', '自动匹配'], ['pick', '指定助手'], ['generic', '通用角色']] as [value, label]}
 							<button
 								type="button"
-								class="dc-chip !px-2 !py-0.5 !text-[11px]"
+								class="dc-chip !px-2 !py-0.5 !text-2xs"
 								aria-pressed={assistOf(seats[i]) === value || (value === 'pick' && seats[i].assist === 'pick')}
 								disabled={value === 'auto' && !autoMatch}
 								title={value === 'auto' && !autoMatch ? '先打开「自动匹配助手」' : ''}
@@ -244,7 +244,7 @@
 							{#each libraryHits as a (a.ref)}
 								<button
 									type="button"
-									class="dc-chip !px-2 !py-0.5 !text-[11px]"
+									class="dc-chip !px-2 !py-0.5 !text-2xs"
 									aria-pressed={seats[i].assistant === a.ref}
 									title={a.description}
 									on:click={() => pick(i, a.ref, a.name)}
@@ -254,7 +254,7 @@
 							{#each templateHits as t (t.ref)}
 								<button
 									type="button"
-									class="dc-chip !px-2 !py-0.5 !text-[11px]"
+									class="dc-chip !px-2 !py-0.5 !text-2xs"
 									aria-pressed={seats[i].assistant === t.ref}
 									title={t.description}
 									on:click={() => pick(i, t.ref, t.name)}
@@ -262,7 +262,7 @@
 								>
 							{/each}
 							{#if !libraryHits.length && !templateHits.length}
-								<span class="px-1 text-[11px] text-gray-500">{q ? '没找到，换个词试试' : '还没有自己的助手，输入关键词搜索内置模板'}</span>
+								<span class="px-1 text-2xs text-gray-500">{q ? '没找到，换个词试试' : '还没有自己的助手，输入关键词搜索内置模板'}</span>
 							{/if}
 						</div>
 					{/if}

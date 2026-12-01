@@ -494,7 +494,7 @@
 							<svelte:component this={card.icon} className="size-[18px]" />
 						</div>
 						<div class="font-display text-2xl font-semibold tracking-tight tabular-nums text-gray-900 dark:text-gray-100">{card.value}</div>
-						<div class="text-[13px] text-gray-400 dark:text-gray-500 mt-0.5">{card.label}</div>
+						<div class="text-xsm text-gray-400 dark:text-gray-500 mt-0.5">{card.label}</div>
 					</div>
 				{/each}
 			</div>
@@ -502,7 +502,7 @@
 			<!-- Daily Activity -->
 			{#if dailyStats.length > 0}
 				<div class="relative">
-					<h3 class="text-[13px] font-medium text-gray-500 dark:text-gray-400 mb-3">{$i18n.t('Daily Activity')}</h3>
+					<h3 class="text-xsm font-medium text-gray-500 dark:text-gray-400 mb-3">{$i18n.t('Daily Activity')}</h3>
 					<div class="relative">
 						<div class="relative flex items-end {barGapClass(dailyStats.length, 'gap-1')} h-36 rounded-2xl p-3 pb-1 bg-white/70 dark:bg-gray-900/60 border border-gray-100/90 dark:border-gray-800/70 shadow-sm shadow-gray-900/[0.04] dark:shadow-black/30">
 							<!-- Scale: the tallest bar and half of it, so heights read as numbers. -->
@@ -562,7 +562,7 @@
 
 			<!-- Token Breakdown -->
 			<div>
-				<h3 class="text-[13px] font-medium text-gray-500 dark:text-gray-400 mb-3">{$i18n.t('Token Breakdown')}</h3>
+				<h3 class="text-xsm font-medium text-gray-500 dark:text-gray-400 mb-3">{$i18n.t('Token Breakdown')}</h3>
 				<div class="p-5 rounded-2xl bg-white/70 dark:bg-gray-900/60 border border-gray-100/90 dark:border-gray-800/70 shadow-sm shadow-gray-900/[0.04] dark:shadow-black/30">
 					{#if totalTokens > 0}
 						<div class="h-2.5 rounded-full overflow-hidden flex mb-4 bg-gray-100 dark:bg-zinc-800">
@@ -581,7 +581,7 @@
 							<div class="w-2.5 h-2.5 rounded-full bg-gray-800 dark:bg-gray-200 shrink-0"></div>
 							<div>
 								<div class="text-base font-semibold tracking-tight text-gray-900 dark:text-gray-100">{formatNumber(totalPromptTokens)}</div>
-								<div class="text-[13px] text-gray-400 dark:text-gray-500">
+								<div class="text-xsm text-gray-400 dark:text-gray-500">
 									{$i18n.t('Prompt Tokens')}
 									{totalTokens > 0
 										? `(${Math.round((totalPromptTokens / totalTokens) * 100)}%)`
@@ -593,7 +593,7 @@
 							<div class="w-2.5 h-2.5 rounded-full bg-amber-400 dark:bg-amber-500 shrink-0"></div>
 							<div>
 								<div class="text-base font-semibold tracking-tight text-gray-900 dark:text-gray-100">{formatNumber(totalCompletionTokens)}</div>
-								<div class="text-[13px] text-gray-400 dark:text-gray-500">
+								<div class="text-xsm text-gray-400 dark:text-gray-500">
 									{$i18n.t('Completion Tokens')}
 									{totalTokens > 0
 										? `(${Math.round((totalCompletionTokens / totalTokens) * 100)}%)`

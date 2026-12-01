@@ -193,7 +193,7 @@
 	<!-- Group header keeps the existing multi-tool summary while matching activity cards. -->
 	<button
 		type="button"
-		class="flex min-h-10 w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-[13px] font-medium
+		class="flex min-h-10 w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-xsm font-medium
 			transition-colors hover:bg-gray-50/80 dark:hover:bg-gray-800/45
 			{someExecuting ? 'text-gray-500 dark:text-gray-400' : 'text-gray-600 dark:text-gray-300'}"
 		on:click={toggleGroup}
@@ -209,7 +209,7 @@
 		</div>
 
 		<div class="min-w-0 flex-1">
-			<div class="line-clamp-1 text-[13px] font-medium leading-5 {someExecuting ? 'shimmer' : ''}">
+			<div class="line-clamp-1 text-xsm font-medium leading-5 {someExecuting ? 'shimmer' : ''}">
 				{#if someExecuting}
 					{$i18n.t('Running step {{STEP}}', { STEP: runningIndex + 1 })}
 				{:else}

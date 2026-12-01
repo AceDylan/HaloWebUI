@@ -211,7 +211,7 @@
 				class="halo-rail-popover fixed z-[70] w-[216px] rounded-2xl p-1.5"
 				style="left: {popoverLeft}px; top: {popoverTop}px;"
 			>
-				<div class="px-2.5 pt-1 pb-1 text-[11px] font-medium text-gray-400 dark:text-gray-500">
+				<div class="px-2.5 pt-1 pb-1 text-2xs font-medium text-gray-400 dark:text-gray-500">
 					资料库
 				</div>
 				<div class="flex flex-col gap-0.5">
@@ -234,12 +234,12 @@
 							</span>
 							<span class="min-w-0 flex-1">
 								<span
-									class="block text-[13px] font-medium leading-tight text-gray-800 dark:text-gray-100"
+									class="block text-xsm font-medium leading-tight text-gray-800 dark:text-gray-100"
 									data-sidebar-library-label
 								>
 									{link.label}
 								</span>
-								<span class="mt-0.5 block truncate text-[11px] text-gray-500 dark:text-gray-400">
+								<span class="mt-0.5 block truncate text-2xs text-gray-500 dark:text-gray-400">
 									{shortSubtitle(link)}
 								</span>
 							</span>
@@ -262,7 +262,7 @@
 		{#each links as link (link.key)}
 			<a
 				class="halo-mode-tile relative flex min-w-0 flex-col items-center rounded-xl border border-transparent px-0.5 font-medium transition hover:bg-gray-100/90 dark:hover:bg-gray-850 {dense
-					? 'gap-0.5 pt-1.5 pb-1 text-[11px] leading-tight'
+					? 'gap-0.5 pt-1.5 pb-1 text-2xs leading-tight'
 					: 'gap-1 pt-2 pb-1.5 text-[11.5px]'}"
 				class:is-active={link.active}
 				data-accent={link.key}

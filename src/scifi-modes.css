@@ -85,7 +85,7 @@ html.halo-scifi .halo-mode-eyebrow {
 	align-items: center;
 	gap: 0.55rem;
 	font-family: var(--font-mono);
-	font-size: 10.5px;
+	font-size: 0.65625rem;
 	font-weight: 600;
 	letter-spacing: 0.24em;
 	text-transform: uppercase;
@@ -495,7 +495,7 @@ html.halo-scifi.dark .halo-wb-opt[aria-checked='true'] {
 	gap: 0.1rem 0.9rem;
 	margin-top: 0.35rem;
 	font-family: var(--font-mono);
-	font-size: 9px;
+	font-size: 0.625rem;
 	letter-spacing: 0.14em;
 	white-space: nowrap;
 	color: var(--scifi-cyan);

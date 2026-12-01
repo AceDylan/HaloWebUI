@@ -81,13 +81,13 @@
 		</div>
 
 		{#if err.body}
-			<p class="mt-2 text-[13px] leading-relaxed text-red-700 dark:text-red-300 whitespace-pre-line">
+			<p class="mt-2 text-xsm leading-relaxed text-red-700 dark:text-red-300 whitespace-pre-line">
 				{err.body}
 			</p>
 		{/if}
 
 		{#if err.suggestion}
-			<p class="mt-2 text-[13px] text-red-600 dark:text-red-300">
+			<p class="mt-2 text-xsm text-red-600 dark:text-red-300">
 				{$i18n.t(err.suggestion)}
 			</p>
 		{/if}
@@ -100,7 +100,7 @@
 				on:click={() => (reasonsExpanded = !reasonsExpanded)}
 			>
 				<span
-					class="text-[13px] text-red-500 dark:text-red-400/70
+					class="text-xsm text-red-500 dark:text-red-400/70
 					group-hover:text-red-600 dark:group-hover:text-red-300
 					transition-colors duration-150"
 				>
@@ -115,7 +115,7 @@
 				<div transition:slide={{ duration: 200, easing: quintOut, axis: 'y' }}>
 					<ul class="mt-1.5 ml-0.5 space-y-1">
 						{#each err.reasons as reason}
-							<li class="flex items-center gap-1.5 text-[13px] text-red-600 dark:text-red-300">
+							<li class="flex items-center gap-1.5 text-xsm text-red-600 dark:text-red-300">
 								<span
 									class="inline-block size-1 rounded-full bg-red-400 dark:bg-red-500 flex-shrink-0"
 								/>
@@ -135,7 +135,7 @@
 				on:click={() => (rawExpanded = !rawExpanded)}
 			>
 				<span
-					class="text-[13px] text-red-500 dark:text-red-400/70
+					class="text-xsm text-red-500 dark:text-red-400/70
 					group-hover:text-red-600 dark:group-hover:text-red-300
 					transition-colors duration-150"
 				>

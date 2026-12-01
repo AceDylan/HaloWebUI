@@ -28,7 +28,7 @@
 		data-auto-notice
 	>
 		<span
-			class="mt-0.5 shrink-0 rounded-full bg-teal-500/10 px-2 py-0.5 text-[11px] font-medium text-teal-700 dark:text-teal-300"
+			class="mt-0.5 shrink-0 rounded-full bg-teal-500/10 px-2 py-0.5 text-2xs font-medium text-teal-700 dark:text-teal-300"
 			>{row.degraded ? '临时改用' : '自动 →'}
 			{MODE_LABEL[mode]}{row.read_only ? '（只读）' : ''}</span
 		>

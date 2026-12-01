@@ -234,7 +234,7 @@
 				{#each members as m (m.name)}
 					{@const runner = memberRunner(m)}
 					<li
-						class="inline-flex max-w-full items-center gap-1.5 rounded-full bg-gray-500/[0.07] px-2 py-[3px] text-[11px]"
+						class="inline-flex max-w-full items-center gap-1.5 rounded-full bg-gray-500/[0.07] px-2 py-[3px] text-2xs"
 						title={m.focus || m.role}
 					>
 						<TeamAvatar kind={avatarKind(m)} size={14} />
@@ -254,13 +254,13 @@
 				{/each}
 			</ul>
 		{/if}
-		<p class="text-[11px] text-gray-500 dark:text-gray-400">
+		<p class="text-2xs text-gray-500 dark:text-gray-400">
 			{members.length} 位成员 · {plan.tasks?.length ?? 0} 个任务{plan.project?.name
 				? ` · 在 ${plan.project.name} 里做`
 				: ''}。批准后成员才开始工作，会消耗模型额度；执行者和模型可以在这里换，细看每个任务到协作台。
 		</p>
 		{#if blocked}
-			<p class="text-[11px] text-amber-700 dark:text-amber-300" data-team-chat-plan-blocked>
+			<p class="text-2xs text-amber-700 dark:text-amber-300" data-team-chat-plan-blocked>
 				{blocked} 位成员现在没有可用的执行来源，批准时会再检查一次；也可以点「换执行者/模型」给它换一个。
 			</p>
 		{/if}
@@ -305,9 +305,9 @@
 		{#if adjusting}
 			<div class="tm-hairline flex flex-col gap-2 border-t pt-2.5" data-team-chat-adjust>
 				{#if metaState === 'loading'}
-					<p class="text-[11px] text-gray-500 dark:text-gray-400">正在查看哪些执行者和模型能用…</p>
+					<p class="text-2xs text-gray-500 dark:text-gray-400">正在查看哪些执行者和模型能用…</p>
 				{:else if metaState === 'error'}
-					<p class="text-[11px] text-amber-700 dark:text-amber-300" data-team-chat-adjust-error>
+					<p class="text-2xs text-amber-700 dark:text-amber-300" data-team-chat-adjust-error>
 						没读到可用的执行者和模型：{metaError}
 						<button
 							type="button"
@@ -325,7 +325,7 @@
 							<div class="flex min-w-0 items-center gap-1.5 text-xs">
 								<TeamAvatar kind={avatarKind(m)} size={14} />
 								<span class="truncate font-medium text-gray-800 dark:text-gray-100">{m.name}</span>
-								<span class="truncate text-[11px] text-gray-400">{m.role}</span>
+								<span class="truncate text-2xs text-gray-400">{m.role}</span>
 							</div>
 							<div class="flex min-w-0 flex-wrap items-center gap-1.5 pl-5">
 								<select
@@ -366,7 +366,7 @@
 								{#if m.model_source === 'user' && m.model_recommended && m.model_recommended !== m.model}
 									<button
 										type="button"
-										class="shrink-0 rounded-md px-1.5 py-0.5 text-[11px] text-sky-700 transition hover:bg-sky-50 disabled:opacity-50 dark:text-sky-300 dark:hover:bg-sky-950/40"
+										class="shrink-0 rounded-md px-1.5 py-0.5 text-2xs text-sky-700 transition hover:bg-sky-50 disabled:opacity-50 dark:text-sky-300 dark:hover:bg-sky-950/40"
 										disabled={!!busy}
 										title="用负责人推荐的 {m.model_recommended}"
 										on:click={() => setModel(m, '')}
@@ -375,7 +375,7 @@
 								{:else if m.executor_source === 'user'}
 									<button
 										type="button"
-										class="shrink-0 rounded-md px-1.5 py-0.5 text-[11px] text-sky-700 transition hover:bg-sky-50 disabled:opacity-50 dark:text-sky-300 dark:hover:bg-sky-950/40"
+										class="shrink-0 rounded-md px-1.5 py-0.5 text-2xs text-sky-700 transition hover:bg-sky-50 disabled:opacity-50 dark:text-sky-300 dark:hover:bg-sky-950/40"
 										disabled={!!busy}
 										title="按任务类型重新自动选择执行者"
 										on:click={() => setRunner(m, m.executor, 'auto')}
@@ -384,13 +384,13 @@
 								{/if}
 							</div>
 							{#if runner.actual === null}
-								<p class="pl-5 text-[11px] text-red-700 dark:text-red-300">
+								<p class="pl-5 text-2xs text-red-700 dark:text-red-300">
 									{runnerLabel(runner.chosen)} 之后的执行来源都不可用{runner.reason
 										? `：${runner.reason}`
 										: ''}
 								</p>
 							{:else if runner.changed}
-								<p class="pl-5 text-[11px] text-amber-800 dark:text-amber-200">
+								<p class="pl-5 text-2xs text-amber-800 dark:text-amber-200">
 									实际将由 {runnerLabel(runner.actual)} 执行{runner.reason ? ` · ${runner.reason}` : ''}
 								</p>
 							{/if}
@@ -398,7 +398,7 @@
 					{/each}
 					</ul>
 				{/key}
-				<p class="text-[11px] text-gray-400">
+				<p class="text-2xs text-gray-400">
 					改完立即生效，批准时按这里的选择开始；手动指定后不可用不会自动顺延，会停下让你选择。
 				</p>
 			</div>
@@ -443,7 +443,7 @@
 {:else if team.status === 'planning'}
 	<button
 		type="button"
-		class="self-start rounded-lg px-1 text-[11px] text-gray-400 transition hover:text-red-600 disabled:opacity-60 dark:hover:text-red-400"
+		class="self-start rounded-lg px-1 text-2xs text-gray-400 transition hover:text-red-600 disabled:opacity-60 dark:hover:text-red-400"
 		disabled={!!busy}
 		on:click={cancel}
 		data-team-chat-cancel>{busy === 'cancel' ? '取消中…' : '不用了，取消这个协作'}</button
@@ -532,7 +532,7 @@
 								{#if switchRunners[task.id]}
 									<button
 										type="button"
-										class="tm-btn-primary !px-2 !py-1 !text-[11px]"
+										class="tm-btn-primary !px-2 !py-1 !text-2xs"
 										disabled={!!busy}
 										on:click={() => switchRunners[task.id] && retry(task, switchRunners[task.id])}
 										data-team-chat-switch-apply={task.id}
@@ -554,7 +554,7 @@
 	{#if stageKey !== 'done'}
 		<button
 			type="button"
-			class="self-start rounded-lg px-1 text-[11px] transition disabled:opacity-60 {stopArmed
+			class="self-start rounded-lg px-1 text-2xs transition disabled:opacity-60 {stopArmed
 				? 'font-medium text-red-600 dark:text-red-400'
 				: 'text-gray-400 hover:text-red-600 dark:hover:text-red-400'}"
 			disabled={busy === 'stop'}

@@ -413,7 +413,7 @@
 					{/if}
 					{#if models[selectedModelIdx]?.name && !(hasOrbit && orbitShowsSelected)}
 						<div
-							class="halo-rise mt-2.5 flex min-w-0 max-w-full items-center justify-center gap-2 px-4 text-[13px] text-gray-500 dark:text-gray-400"
+							class="halo-rise mt-2.5 flex min-w-0 max-w-full items-center justify-center gap-2 px-4 text-xsm text-gray-500 dark:text-gray-400"
 							style="--i: 2"
 						>
 							<span class="halo-presence" aria-hidden="true"></span>

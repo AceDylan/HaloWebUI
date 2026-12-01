@@ -69,7 +69,10 @@ export default {
 			fontSize: {
 				// Smallest step of the type scale (11px). Replaces the ad-hoc text-[10px]/[11px]
 				// values so captions, badges and meta rows share one size.
-				'2xs': '0.6875rem'
+				'2xs': '0.6875rem',
+				// 13px, between xs (12) and sm (14): dense UI text that used text-[13px] (which did not
+				// follow Settings → Interface → UI scale; rem does).
+				xsm: '0.8125rem'
 			},
 			typography: {
 				DEFAULT: {

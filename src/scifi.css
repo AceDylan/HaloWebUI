@@ -243,7 +243,7 @@ html:not(.dark) .halo-reactor__sweep {
 .halo-reactor__hud {
 	position: absolute;
 	font-family: var(--font-mono);
-	font-size: 9.5px;
+	font-size: 0.625rem;
 	line-height: 1.5;
 	letter-spacing: 0.16em;
 	color: var(--scifi-cyan);
@@ -729,7 +729,7 @@ html.halo-scifi .halo-modal {
 .halo-boot__skip {
 	position: absolute;
 	bottom: 1.5rem;
-	font-size: 10px;
+	font-size: 0.625rem;
 	letter-spacing: 0.3em;
 	color: rgb(191 246 255 / 0.4);
 }

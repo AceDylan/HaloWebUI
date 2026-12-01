@@ -187,7 +187,7 @@
 		{@const isOffiagy = quota.runner === 'offiagy'}
 		<section class="{card} p-4" data-halo-runner-quota={quota.runner ?? 'officlaude'}>
 			<div class="flex flex-wrap items-baseline justify-between gap-2">
-				<h3 class="text-[13px] font-medium text-gray-500 dark:text-gray-400">
+				<h3 class="text-xsm font-medium text-gray-500 dark:text-gray-400">
 					{quotaTitle(quota)}
 				</h3>
 				<div class="flex items-center gap-2 text-2xs tabular-nums text-gray-400 dark:text-gray-500">
@@ -217,7 +217,7 @@
 							<span class="flex min-w-0 items-center gap-1.5 text-gray-700 dark:text-gray-200">
 								<span class="truncate font-medium">{window.label}</span>
 								{#if isPrimary}
-									<span class="shrink-0 rounded-full bg-cyan-500/15 px-1.5 py-0.5 text-[10px] font-medium text-cyan-700 dark:bg-cyan-400/15 dark:text-cyan-300"
+									<span class="shrink-0 rounded-full bg-cyan-500/15 px-1.5 py-0.5 text-2xs font-medium text-cyan-700 dark:bg-cyan-400/15 dark:text-cyan-300"
 										>主要</span
 									>
 								{/if}
@@ -290,7 +290,7 @@
 					>
 						{item.value}
 					</div>
-					<div class="mt-0.5 text-[13px] text-gray-400 dark:text-gray-500">{item.label}</div>
+					<div class="mt-0.5 text-xsm text-gray-400 dark:text-gray-500">{item.label}</div>
 				</div>
 			{/each}
 		</div>
@@ -310,7 +310,7 @@
 
 		<section aria-label="每日 API 折算费用">
 			<div class="mb-3 flex items-center justify-between">
-				<h3 class="text-[13px] font-medium text-gray-500 dark:text-gray-400">每日 API 折算费用</h3>
+				<h3 class="text-xsm font-medium text-gray-500 dark:text-gray-400">每日 API 折算费用</h3>
 				<button
 					type="button"
 					class="text-xs text-gray-400 transition-colors hover:text-gray-700 dark:text-gray-500 dark:hover:text-gray-200"
@@ -409,7 +409,7 @@
 			{#each groups as group}
 				<section class="{card} overflow-hidden">
 					<h3
-						class="border-b border-gray-100 px-4 py-3 text-[13px] font-medium text-gray-500 dark:border-white/[0.06] dark:text-gray-400"
+						class="border-b border-gray-100 px-4 py-3 text-xsm font-medium text-gray-500 dark:border-white/[0.06] dark:text-gray-400"
 					>
 						{group.title}
 					</h3>
@@ -480,7 +480,7 @@
 			<div
 				class="flex items-center justify-between border-b border-gray-100 px-4 py-3 dark:border-white/[0.06]"
 			>
-				<h3 class="text-[13px] font-medium text-gray-500 dark:text-gray-400">每次运行</h3>
+				<h3 class="text-xsm font-medium text-gray-500 dark:text-gray-400">每次运行</h3>
 				<span class="workspace-count-pill !py-0.5 !text-xs">{filtered.length}</span>
 			</div>
 			<div class="overflow-x-auto">

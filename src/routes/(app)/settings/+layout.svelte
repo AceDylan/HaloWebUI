@@ -115,7 +115,7 @@
 
 	// Unselected items were gray-400 on white (about 2.1:1); gray-600 reads.
 	const navLinkClass = (active: boolean) =>
-		`px-2.5 py-1.5 min-w-fit rounded-[0.625rem] flex-1 lg:flex-none flex items-center text-[13px] transition-colors ${
+		`px-2.5 py-1.5 min-w-fit rounded-[0.625rem] flex-1 lg:flex-none flex items-center text-xsm transition-colors ${
 			active
 				? 'bg-[var(--sidebar-active-bg)] text-gray-950 dark:text-white'
 				: 'text-gray-600 dark:text-gray-400 hover:bg-gray-900/[0.04] hover:text-gray-900 dark:hover:bg-white/[0.05] dark:hover:text-white'
@@ -205,7 +205,7 @@
 						>
 							{#each interfaceTabs as tab (tab.key)}
 								<a
-									class="rounded-md px-2 py-1 text-[13px] transition {activeInterfaceTab === tab.key
+									class="rounded-md px-2 py-1 text-xsm transition {activeInterfaceTab === tab.key
 										? 'bg-[var(--sidebar-active-bg)] text-[var(--sidebar-active-fg)] font-medium'
 										: 'text-gray-600 hover:bg-gray-100 hover:text-gray-800 dark:text-gray-400 dark:hover:bg-gray-850 dark:hover:text-gray-100'}"
 									href={interfaceTabHref(tab.key)}

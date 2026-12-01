@@ -280,7 +280,7 @@ html:not(.dark) .halo-orbit [data-accent='claude'] {
 	box-sizing: border-box;
 	padding-inline: 8px;
 	font-family: var(--font-mono);
-	font-size: 9.5px;
+	font-size: 0.625rem;
 	line-height: 1.55;
 	letter-spacing: 0.16em;
 	color: var(--scifi-cyan);
@@ -344,7 +344,7 @@ html:not(.dark) .halo-orbit [data-accent='claude'] {
 	border-bottom: 0;
 }
 .halo-orbit.is-compact .halo-orbit__hud {
-	font-size: 8px;
+	font-size: 0.625rem;
 	letter-spacing: 0.12em;
 }
 .halo-orbit.is-compact .halo-orbit__hud--tl,

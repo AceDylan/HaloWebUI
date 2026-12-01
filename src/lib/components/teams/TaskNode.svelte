@@ -39,7 +39,7 @@
 >
 	<div class="flex min-w-0 items-center gap-1.5">
 		<span
-			class="shrink-0 font-mono text-[11px] font-semibold tracking-wide text-gray-400 dark:text-gray-500"
+			class="shrink-0 font-mono text-2xs font-semibold tracking-wide text-gray-400 dark:text-gray-500"
 			>#{data?.key}</span
 		>
 		<span class="min-w-0 shrink"
@@ -55,12 +55,12 @@
 		<span class="ml-auto shrink-0"><StatusChip status={data?.sub_status} /></span>
 	</div>
 	<div
-		class="mt-1 line-clamp-2 text-[13px] font-semibold leading-snug text-gray-900 dark:text-gray-50"
+		class="mt-1 line-clamp-2 text-xsm font-semibold leading-snug text-gray-900 dark:text-gray-50"
 	>
 		{data?.title}
 	</div>
 	<div
-		class="mt-auto flex min-w-0 items-center gap-1.5 text-[11px] text-gray-500 dark:text-gray-400"
+		class="mt-auto flex min-w-0 items-center gap-1.5 text-2xs text-gray-500 dark:text-gray-400"
 	>
 		<TeamAvatar kind={data?.avatar} size={18} />
 		<span class="min-w-0 truncate">{data?.member}</span>

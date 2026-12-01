@@ -62,7 +62,7 @@
 	}
 	.halo-flow__n {
 		font-family: var(--font-mono);
-		font-size: 9.5px;
+		font-size: 0.625rem;
 		font-weight: 600;
 		letter-spacing: 0.06em;
 		color: rgb(148 163 184);

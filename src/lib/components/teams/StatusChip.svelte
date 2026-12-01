@@ -12,7 +12,7 @@
 <span
 	class="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2 py-[3px] font-medium leading-none ring-1 ring-inset {size ===
 	'xs'
-		? 'text-[11px]'
+		? 'text-2xs'
 		: 'text-xs'} {TONE_CHIP[tone]}"
 	data-status={status}
 >

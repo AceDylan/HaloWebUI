@@ -86,7 +86,7 @@
 			role="group"
 			aria-label="按成员筛选"
 		>
-			<span class="shrink-0 text-[11px] font-medium text-gray-400 dark:text-gray-500">角色</span>
+			<span class="shrink-0 text-2xs font-medium text-gray-400 dark:text-gray-500">角色</span>
 			<button
 				type="button"
 				class="pill {memberFilter === null ? 'is-active' : ''}"
@@ -128,7 +128,7 @@
 							>{m.assistant?.emoji ? `${m.assistant.emoji} ` : ''}{m.name}</span
 						>
 						{#if m.currentKey}
-							<span class="font-mono text-[10px] opacity-65">#{m.currentKey}</span>
+							<span class="font-mono text-2xs opacity-65">#{m.currentKey}</span>
 						{/if}
 					</button>
 					<button
@@ -192,12 +192,12 @@
 				<span class="tm-num font-semibold text-gray-900 dark:text-gray-100"
 					>{counts.done}/{counts.total}</span
 				>
-				<span class="tm-num text-[11px] opacity-75">{percent}%</span>
+				<span class="tm-num text-2xs opacity-75">{percent}%</span>
 				{#if took !== null}
-					<span class="tm-num text-[11px] opacity-75">· {elapsed(took)}</span>
+					<span class="tm-num text-2xs opacity-75">· {elapsed(took)}</span>
 				{/if}
 				{#if fallbacks > 0}
-					<span class="text-[11px] text-amber-600 dark:text-amber-300">· 改派 {fallbacks}</span>
+					<span class="text-2xs text-amber-600 dark:text-amber-300">· 改派 {fallbacks}</span>
 				{/if}
 			</div>
 
@@ -277,7 +277,7 @@
 				role="group"
 				aria-label="按阶段筛选"
 			>
-				<span class="shrink-0 text-[11px] font-medium text-gray-400 dark:text-gray-500">阶段</span>
+				<span class="shrink-0 text-2xs font-medium text-gray-400 dark:text-gray-500">阶段</span>
 				<button
 					type="button"
 					class="pill pill-sm {stageFilter === null ? 'is-active' : ''}"
@@ -304,7 +304,7 @@
 							aria-hidden="true"
 						/>
 						<span class="max-w-[10rem] truncate">{seg.shortLabel}</span>
-						<span class="tm-num text-[10px] opacity-65">{seg.done}/{seg.total}</span>
+						<span class="tm-num text-2xs opacity-65">{seg.done}/{seg.total}</span>
 					</button>
 				{/each}
 			</div>

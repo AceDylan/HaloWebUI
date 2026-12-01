@@ -387,7 +387,7 @@ body {
 }
 
 .workspace-count-pill {
-	@apply inline-flex w-fit self-start items-center gap-1.5 rounded-full bg-gray-900/[0.05] px-3 py-1 text-[13px] font-medium tabular-nums text-gray-700 dark:bg-white/[0.06] dark:text-gray-300;
+	@apply inline-flex w-fit self-start items-center gap-1.5 rounded-full bg-gray-900/[0.05] px-3 py-1 text-xsm font-medium tabular-nums text-gray-700 dark:bg-white/[0.06] dark:text-gray-300;
 }
 
 .workspace-search {

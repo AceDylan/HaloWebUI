@@ -113,7 +113,7 @@
 						{#if change.via === 'telegram'}<span class="text-sky-600 dark:text-sky-300"
 								>· 来自 Telegram</span
 							>{/if}
-						{#if change.model}<span class="ml-auto font-mono text-[11px] text-gray-400"
+						{#if change.model}<span class="ml-auto font-mono text-2xs text-gray-400"
 								>{change.model}</span
 							>{/if}
 					</div>
@@ -125,7 +125,7 @@
 					</p>
 
 					{#if status === 'failed'}
-						<p class="mt-2 text-[13px] text-red-700 dark:text-red-300" role="alert">
+						<p class="mt-2 text-xsm text-red-700 dark:text-red-300" role="alert">
 							{change.error ?? '原因未知'}
 						</p>
 					{:else if proposal}
@@ -212,7 +212,7 @@
 									on:click={() => decide('discard')}
 									data-change-discard>放弃</button
 								>
-								<span class="text-[11px] text-gray-400">想再改？直接在下面接着说</span>
+								<span class="text-2xs text-gray-400">想再改？直接在下面接着说</span>
 							{:else}
 								<button
 									type="button"

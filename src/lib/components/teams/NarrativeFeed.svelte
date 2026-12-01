@@ -335,7 +335,7 @@
 					type="button"
 					role="radio"
 					aria-checked={category === opt.value}
-					class="!inline-flex items-center gap-1 !px-2 !py-0.5 !text-[11px]"
+					class="!inline-flex items-center gap-1 !px-2 !py-0.5 !text-2xs"
 					on:click={() => (category = opt.value)}
 				>
 					<svg width="11" height="11" viewBox="0 0 16 16" fill="none" aria-hidden="true">
@@ -359,7 +359,7 @@
 			{#if memberFilter || stageFilter || category !== 'all'}
 				<button
 					type="button"
-					class="rounded-full bg-sky-500/10 px-2 py-0.5 text-[11px] font-medium text-sky-700 hover:bg-sky-500/15 dark:text-sky-300"
+					class="rounded-full bg-sky-500/10 px-2 py-0.5 text-2xs font-medium text-sky-700 hover:bg-sky-500/15 dark:text-sky-300"
 					on:click={() => {
 						category = 'all';
 						dispatch('clearFilters');
@@ -372,7 +372,7 @@
 			{#if stages.length > 1}
 				<button
 					type="button"
-					class="tm-btn-ghost !px-2 !py-0.5 !text-[11px]"
+					class="tm-btn-ghost !px-2 !py-0.5 !text-2xs"
 					on:click={() => setStagesCollapsed(collapsedStages.size === 0)}
 					title="把之前的阶段折叠成一行摘要，只展开最新阶段"
 					data-stages-toggle
@@ -382,7 +382,7 @@
 			{/if}
 			<button
 				type="button"
-				class="tm-btn-ghost !px-2 !py-0.5 !text-[11px]"
+				class="tm-btn-ghost !px-2 !py-0.5 !text-2xs"
 				on:click={() => setAllToolsExpanded(!hasExpandedTools)}
 				title="一键展开或折叠所有工具步骤组"
 			>
@@ -390,7 +390,7 @@
 			</button>
 			<button
 				type="button"
-				class="tm-btn-ghost !px-2 !py-0.5 !text-[11px]"
+				class="tm-btn-ghost !px-2 !py-0.5 !text-2xs"
 				on:click={() => (order = order === 'asc' ? 'desc' : 'asc')}
 				title="切换时间排序"
 				data-order-toggle
@@ -556,7 +556,7 @@
 									<span class="block break-words text-xs font-semibold" title={item.title}
 										>{item.title}</span
 									>
-									<span class="block truncate text-[11px] text-gray-500 dark:text-gray-400"
+									<span class="block truncate text-2xs text-gray-500 dark:text-gray-400"
 										>{item.member ?? '系统'}</span
 									>
 								</span>
@@ -655,11 +655,11 @@
 									{/if}
 									{#if item.runnerMeta && item.kind !== 'runner'}
 										<span
-											class="font-mono text-[10px] text-gray-500 dark:text-gray-400"
+											class="font-mono text-2xs text-gray-500 dark:text-gray-400"
 											class:sha-chip={item.stageId === 'deploy'}>{item.runnerMeta}</span
 										>
 									{/if}
-									<time class="tm-num ml-auto shrink-0 text-[11px] text-gray-400">
+									<time class="tm-num ml-auto shrink-0 text-2xs text-gray-400">
 										{formatClock(item.ts)}
 									</time>
 								</div>
@@ -708,7 +708,7 @@
 									{#if longBody}
 										<button
 											type="button"
-											class="mt-1 text-[11px] font-medium text-sky-600 hover:underline dark:text-sky-300"
+											class="mt-1 text-2xs font-medium text-sky-600 hover:underline dark:text-sky-300"
 											on:click|stopPropagation={() => toggleBody(item.id)}
 										>
 											{isBodyOpen ? '收起' : '展开全文'}
@@ -772,7 +772,7 @@
 									>
 										<button
 											type="button"
-											class="tm-btn-ghost !py-0.5 !text-[11px]"
+											class="tm-btn-ghost !py-0.5 !text-2xs"
 											disabled={taskBusy}
 											on:click={() => retryInline(item)}
 										>
@@ -780,7 +780,7 @@
 										</button>
 										<button
 											type="button"
-											class="tm-btn-ghost !py-0.5 !text-[11px]"
+											class="tm-btn-ghost !py-0.5 !text-2xs"
 											on:click={() => item.taskId && dispatch('selectTask', item.taskId)}
 										>
 											查看日志 / 换执行源

@@ -84,7 +84,7 @@
 					>
 					<span class="tm-num text-sm text-gray-400">/ {counts.total}</span>
 				</div>
-				<span class="text-[11px] text-gray-500 dark:text-gray-400">个任务完成 · {percent}%</span>
+				<span class="text-2xs text-gray-500 dark:text-gray-400">个任务完成 · {percent}%</span>
 			</div>
 		</div>
 		<ul

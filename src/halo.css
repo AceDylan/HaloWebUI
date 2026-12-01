@@ -1443,7 +1443,7 @@ body:has(#chat-input:focus) .halo-orb__arc {
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
-	font-size: 10.5px;
+	font-size: 0.65625rem;
 	color: var(--color-gray-500);
 }
 .halo-dispatch__select {

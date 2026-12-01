@@ -88,7 +88,7 @@
 					{lead.role}{lead.note ? ` · ${lead.note}` : ''}
 				</div>
 				{#if lead.model}
-					<div class="truncate font-mono text-[11px] text-gray-400">{lead.model}</div>
+					<div class="truncate font-mono text-2xs text-gray-400">{lead.model}</div>
 				{/if}
 			</div>
 		</div>
@@ -140,7 +140,7 @@
 						{/if}
 						{#if member.activity}
 							<div
-								class="activity mt-1 flex min-w-0 items-center gap-1.5 font-mono text-[11px]"
+								class="activity mt-1 flex min-w-0 items-center gap-1.5 font-mono text-2xs"
 								title={member.activity.text}
 								data-member-activity
 							>

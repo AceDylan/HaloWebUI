@@ -59,7 +59,7 @@
 
 	<div class="flex-1 min-w-0">
 		{#if title}
-			<div class="text-[13px] font-medium mb-0.5 line-clamp-1 capitalize text-gray-900 dark:text-gray-100">{title}</div>
+			<div class="text-xsm font-medium mb-0.5 line-clamp-1 capitalize text-gray-900 dark:text-gray-100">{title}</div>
 		{/if}
 
 		<div class="line-clamp-2 text-xs text-gray-500 dark:text-gray-400 font-normal leading-relaxed">

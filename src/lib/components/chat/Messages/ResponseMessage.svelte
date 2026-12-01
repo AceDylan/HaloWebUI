@@ -2073,7 +2073,7 @@
 										{#if message.content === '' && message.done && !renderableMessageError && !hasVisibleMessageFiles}
 											{#if message.stopped || message.stoppedByUser}
 												<div
-													class="status-description flex items-center gap-1.5 py-1 text-[13px] leading-5 text-gray-600 dark:text-gray-400"
+													class="status-description flex items-center gap-1.5 py-1 text-xsm leading-5 text-gray-600 dark:text-gray-400"
 												>
 													{$i18n.t('Response stopped.')}
 												</div>
@@ -2157,7 +2157,7 @@
 
 										{#if showContinuationIndicator}
 											<div
-												class="status-description flex items-center gap-1.5 py-1 text-[13px] leading-5 text-gray-600 dark:text-gray-400"
+												class="status-description flex items-center gap-1.5 py-1 text-xsm leading-5 text-gray-600 dark:text-gray-400"
 											>
 												<Spinner className="size-3.5" />
 												<span class="shimmer">

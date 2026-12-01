@@ -194,7 +194,7 @@
 	overflow: hidden;
 	white-space: nowrap;
 	font-family: var(--font-mono);
-	font-size: 10px;
+	font-size: 0.625rem;
 	line-height: 1.4;
 	color: hsl(var(--tm-muted));
 }
@@ -304,7 +304,7 @@
 	gap: 0.75rem;
 }
 .sc-console[data-sc-variant='page'] .sc-eyebrow {
-	font-size: 10.5px;
+	font-size: 0.65625rem;
 }
 .sc-console[data-sc-variant='page'] .sc-status {
 	margin-top: 0.3rem;
@@ -637,7 +637,7 @@
 }
 .sc-meter-text {
 	font-family: var(--font-mono);
-	font-size: 10.5px;
+	font-size: 0.65625rem;
 	font-variant-numeric: tabular-nums;
 	color: hsl(var(--sc-hue));
 }
@@ -736,7 +736,7 @@
 }
 .sc-pos {
 	font-family: var(--font-mono);
-	font-size: 10.5px;
+	font-size: 0.65625rem;
 	font-weight: 600;
 	font-variant-numeric: tabular-nums;
 	letter-spacing: 0.06em;
@@ -933,7 +933,7 @@
 	align-items: center;
 	gap: 0.35rem;
 	white-space: nowrap;
-	font-size: 10px;
+	font-size: 0.625rem;
 	line-height: 1.25;
 	letter-spacing: 0.08em;
 	color: hsl(var(--tm-muted));
@@ -1425,7 +1425,7 @@ html.halo-scifi :is([data-teams-ui] .tm-btn-primary, [data-halo-mode] .workspace
 }
 .sc-slot-hud {
 	font-family: var(--font-mono);
-	font-size: 9.5px;
+	font-size: 0.625rem;
 	font-weight: 700;
 	letter-spacing: 0.4em;
 	padding-left: 0.4em;

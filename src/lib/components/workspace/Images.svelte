@@ -2507,7 +2507,7 @@
 
 					<!-- 参数摘要 + 生成按钮同行：一目了然确认规格后直接触发 -->
 					<div class="flex flex-wrap items-center justify-between gap-2 border-t border-gray-200/50 pt-3 dark:border-white/[0.06]">
-						<div class="flex flex-wrap items-center gap-1.5 text-[11px] text-gray-500 dark:text-gray-400">
+						<div class="flex flex-wrap items-center gap-1.5 text-2xs text-gray-500 dark:text-gray-400">
 							<span
 								class="rounded-full bg-gray-100/80 px-2 py-0.5 dark:bg-white/[0.05]"
 								class:font-mono={usesNativeAspectRatioControls || usingCustomSize}
@@ -2533,7 +2533,7 @@
 									{referenceImages.length} 张参考图
 								</span>
 							{/if}
-							<kbd class="hidden rounded-md px-1.5 py-0.5 font-mono text-[10.5px] text-gray-400 sm:inline-block">Ctrl/⌘ ↵</kbd>
+							<kbd class="hidden rounded-md px-1.5 py-0.5 font-mono text-2xs text-gray-400 sm:inline-block">Ctrl/⌘ ↵</kbd>
 						</div>
 						<button
 							type="submit"
@@ -2647,7 +2647,7 @@
 										>
 											<span>{trText(option.labelZh, option.labelEn)}</span>
 											{#if option.ratio}
-												<span class="font-mono text-[11px] opacity-75">{option.ratio}</span>
+												<span class="font-mono text-2xs opacity-75">{option.ratio}</span>
 											{/if}
 										</button>
 									{/each}
@@ -3023,7 +3023,7 @@
 								>
 							</svelte:fragment>
 							<svelte:fragment slot="actions" let:item let:index>
-								<span class="sc-slot-pill pointer-events-none !bg-black/45 font-mono !text-[10.5px]" data-meta>{item.image.size || runView.size}</span>
+								<span class="sc-slot-pill pointer-events-none !bg-black/45 font-mono !text-2xs" data-meta>{item.image.size || runView.size}</span>
 								<button
 									type="button"
 									class="sc-slot-pill"

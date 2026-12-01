@@ -267,7 +267,7 @@
 		padding: 0 0.25rem;
 		border-radius: 9999px;
 		font-family: var(--font-mono);
-		font-size: 10px;
+		font-size: 0.625rem;
 		font-weight: 600;
 		color: #fff;
 		background: rgb(14 165 233);
@@ -277,7 +277,7 @@
 		display: none;
 		flex: none;
 		font-family: var(--font-mono);
-		font-size: 10.5px;
+		font-size: 0.65625rem;
 		letter-spacing: 0.04em;
 		color: rgb(8 145 178);
 		white-space: nowrap;

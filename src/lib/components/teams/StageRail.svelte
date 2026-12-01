@@ -122,7 +122,7 @@
 		{#if lines.length > 1}
 			<ul class="sc-well stage-lines flex list-none flex-col gap-1" aria-label="正在执行的成员" data-stage-lines>
 				{#each lines as l (l.key)}
-					<li class="flex min-w-0 items-center gap-2 font-mono text-[11px]">
+					<li class="flex min-w-0 items-center gap-2 font-mono text-2xs">
 						<span class="shrink-0 font-semibold text-gray-400">#{l.key}</span>
 						<span class="shrink-0 text-gray-500">{l.member}</span>
 						<span class="min-w-0 flex-1 truncate text-gray-700 dark:text-gray-200">{l.text}</span>
@@ -140,11 +140,11 @@
 			</ul>
 		{/if}
 		{#if moving && stage.eta?.basis}
-			<p class="text-[11px] text-gray-400 dark:text-gray-500" data-stage-basis>
+			<p class="text-2xs text-gray-400 dark:text-gray-500" data-stage-basis>
 				{stage.eta.basis}{stage.key === 'running' ? '（含整理结果和验收）' : ''}
 			</p>
 		{:else if after?.basis}
-			<p class="text-[11px] text-gray-400 dark:text-gray-500" data-stage-basis>
+			<p class="text-2xs text-gray-400 dark:text-gray-500" data-stage-basis>
 				{after.basis}（含整理结果和验收）
 			</p>
 		{/if}

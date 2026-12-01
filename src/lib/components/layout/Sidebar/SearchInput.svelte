@@ -25,7 +25,7 @@
 	$: inputClass =
 		uiStyle === 'card'
 			? 'w-full rounded-r-2xl py-2 pl-2 pr-2 text-sm bg-transparent dark:text-gray-200 outline-hidden placeholder-gray-500 dark:placeholder-gray-500'
-			: 'w-full rounded-r-lg py-[7px] pl-2 pr-2 text-[13px] bg-transparent text-gray-900 dark:text-gray-100 outline-hidden placeholder-gray-500 dark:placeholder-gray-500';
+			: 'w-full rounded-r-lg py-[7px] pl-2 pr-2 text-xsm bg-transparent text-gray-900 dark:text-gray-100 outline-hidden placeholder-gray-500 dark:placeholder-gray-500';
 
 	let selectedIdx = 0;
 

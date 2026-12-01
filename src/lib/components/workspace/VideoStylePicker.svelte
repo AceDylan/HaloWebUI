@@ -45,7 +45,7 @@
 <fieldset {disabled} class="min-w-0 space-y-3" data-video-styles>
 	<div class="flex flex-wrap items-center justify-between gap-2">
 		<legend class="text-sm font-semibold text-gray-900 dark:text-gray-100">{title}</legend>
-		<div class="inline-flex rounded-full border border-gray-200/80 bg-gray-50/80 p-0.5 text-[11px] dark:border-gray-700/70 dark:bg-gray-900/60" role="group" aria-label="风格分类" data-video-style-filter>
+		<div class="inline-flex rounded-full border border-gray-200/80 bg-gray-50/80 p-0.5 text-2xs dark:border-gray-700/70 dark:bg-gray-900/60" role="group" aria-label="风格分类" data-video-style-filter>
 			<button
 				type="button"
 				class="rounded-full px-2.5 py-0.5 font-medium transition {category === 'all'
@@ -86,7 +86,7 @@
 				>{mode.label}</button
 			>
 		{/each}
-		<span class="text-[11px] text-gray-500 dark:text-gray-400">
+		<span class="text-2xs text-gray-500 dark:text-gray-400">
 			{mvMode
 				? '决定 MV 卡通/动画画面的美术风格（绝不做纯文字）'
 				: '每幕做贴合字幕的动画场景，不做纯文字黑屏'}
@@ -153,18 +153,18 @@
 						class="aspect-video w-full object-cover"
 					/>
 					{#if autoKey === preset.key}
-						<span class="absolute left-1.5 top-1.5 rounded-full bg-indigo-600/95 px-1.5 py-0.5 text-[10px] font-medium text-white shadow-sm">自动</span>
+						<span class="absolute left-1.5 top-1.5 rounded-full bg-indigo-600/95 px-1.5 py-0.5 text-2xs font-medium text-white shadow-sm">自动</span>
 					{:else if isAnime}
-						<span class="absolute left-1.5 top-1.5 rounded-full bg-violet-600/90 px-1.5 py-0.5 text-[10px] font-medium text-white shadow-sm">动画</span>
+						<span class="absolute left-1.5 top-1.5 rounded-full bg-violet-600/90 px-1.5 py-0.5 text-2xs font-medium text-white shadow-sm">动画</span>
 					{/if}
 					{#if isVertical}
-						<span class="absolute right-1.5 top-1.5 rounded bg-black/65 px-1 py-0.5 text-[9.5px] font-medium text-white/95 backdrop-blur-sm">9:16</span>
+						<span class="absolute right-1.5 top-1.5 rounded bg-black/65 px-1 py-0.5 text-2xs font-medium text-white/95 backdrop-blur-sm">9:16</span>
 					{/if}
 				</div>
 				<div class="mt-1.5 truncate px-0.5 text-xs font-semibold text-gray-900 dark:text-gray-100">
 					{preset.label}
 				</div>
-				<div class="truncate px-0.5 text-[10.5px] text-gray-500 dark:text-gray-400">{preset.sub}</div>
+				<div class="truncate px-0.5 text-2xs text-gray-500 dark:text-gray-400">{preset.sub}</div>
 			</button>
 		{/each}
 	</div>
@@ -195,9 +195,9 @@
 				<div class="min-w-0 flex-1 space-y-1.5">
 					<div class="flex flex-wrap items-center gap-1.5">
 						<span class="text-xs font-semibold text-gray-900 dark:text-gray-100">{shown.label}</span>
-						<span class="text-[11px] text-gray-500 dark:text-gray-400">· {shown.en}</span>
+						<span class="text-2xs text-gray-500 dark:text-gray-400">· {shown.en}</span>
 						{#if 'douyin' in shown && shown.douyin}
-							<span class="rounded-full bg-indigo-500/15 px-1.5 py-0.5 text-[10px] font-medium text-indigo-600 dark:text-indigo-300">动画推荐</span>
+							<span class="rounded-full bg-indigo-500/15 px-1.5 py-0.5 text-2xs font-medium text-indigo-600 dark:text-indigo-300">动画推荐</span>
 						{/if}
 					</div>
 					<dl class="space-y-1 text-xs leading-relaxed text-gray-600 dark:text-gray-300">
@@ -217,15 +217,15 @@
 						{/if}
 					</dl>
 					{#if !mvMode && recipe === 'footage'}
-						<p class="text-[11px] text-gray-500">
+						<p class="text-2xs text-gray-500">
 							素材精剪保留原素材主体，只把该风格用在卡通贴纸、动态转场与包装上。
 						</p>
 					{:else if !mvMode && recipe === 'story'}
-						<p class="text-[11px] text-amber-700 dark:text-amber-300">
+						<p class="text-2xs text-amber-700 dark:text-amber-300">
 							绘本动画用统一画风分镜叠动态光影、天气与视差；要角色关节连续动画可选「剧情动画」。
 						</p>
 					{/if}
-					<p class="text-[10.5px] leading-relaxed text-gray-500 dark:text-gray-400">
+					<p class="text-2xs leading-relaxed text-gray-500 dark:text-gray-400">
 						{#if shown.source === 'mg-styles-15'}
 							样片来自 <a
 								class="underline"
@@ -255,7 +255,7 @@
 			placeholder="例如：夏日薄荷蓝与暖橙光影，主角戴眼镜；留空沿用所选画风"
 			class="w-full rounded-lg border border-gray-200/80 bg-transparent px-3 py-1.5 text-xs dark:border-gray-700"
 		/>
-		<p class="text-[10.5px] text-gray-500 dark:text-gray-400">
+		<p class="text-2xs text-gray-500 dark:text-gray-400">
 			外观偏好不改变动画技法、做法、音乐、时长或配音。
 		</p>
 	</div>

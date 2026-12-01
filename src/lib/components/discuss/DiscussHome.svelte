@@ -580,11 +580,11 @@
 									</span>
 								{/if}
 								{#if a.error}
-									<span class="absolute inset-x-0 -bottom-4 truncate text-[10px] text-red-500" title={a.error}>{a.error}</span>
+									<span class="absolute inset-x-0 -bottom-4 truncate text-2xs text-red-500" title={a.error}>{a.error}</span>
 								{/if}
 								<button
 									type="button"
-									class="absolute -top-1.5 -right-1.5 grid size-4 place-items-center rounded-full bg-gray-900 text-[10px] text-white ring-2 ring-white dark:bg-gray-100 dark:text-gray-900 dark:ring-gray-900"
+									class="absolute -top-1.5 -right-1.5 grid size-4 place-items-center rounded-full bg-gray-900 text-2xs text-white ring-2 ring-white dark:bg-gray-100 dark:text-gray-900 dark:ring-gray-900"
 									aria-label="去掉 {a.name}"
 									on:click={() => detach(a.key)}>×</button
 								>
@@ -643,7 +643,7 @@
 									data-discuss-mode={m.value}>{m.label}</button
 								>
 							{/each}
-							<span class="hidden shrink-0 pl-1 text-[11px] text-gray-400 sm:inline dark:text-gray-500">{spec.hint}</span>
+							<span class="hidden shrink-0 pl-1 text-2xs text-gray-400 sm:inline dark:text-gray-500">{spec.hint}</span>
 						</div>
 
 						<SeatPicker bind:seats {choices} mode={spec} {autoMatch} {library} />
@@ -696,7 +696,7 @@
 							</select>
 						</label>
 						{#if moderatorSeated}
-							<span class="text-[11px] text-amber-600 dark:text-amber-300" data-discuss-moderator-seated
+							<span class="text-2xs text-amber-600 dark:text-amber-300" data-discuss-moderator-seated
 								>主持人也在席位上，总结时可能偏向自己的发言</span
 							>
 						{/if}
@@ -774,7 +774,7 @@
 							>
 						{/if}
 						<div class="ml-auto flex items-center gap-2">
-							<kbd class="hidden rounded-md px-1.5 py-0.5 font-mono text-[11px] text-gray-400 sm:inline-block">{isMac ? '⌘' : 'Ctrl'} ↵</kbd>
+							<kbd class="hidden rounded-md px-1.5 py-0.5 font-mono text-2xs text-gray-400 sm:inline-block">{isMac ? '⌘' : 'Ctrl'} ↵</kbd>
 							<button type="submit" class="tm-btn-primary" disabled={!canStart} data-discuss-start>
 								{#if creating}
 									<span class="size-3.5 animate-spin rounded-full border-2 border-current border-r-transparent" aria-hidden="true" />开始中…
@@ -789,7 +789,7 @@
 					</div>
 				</div>
 			</form>
-			<p class="mt-2 px-1 text-[11px] leading-relaxed text-gray-400 dark:text-gray-500">
+			<p class="mt-2 px-1 text-2xs leading-relaxed text-gray-400 dark:text-gray-500">
 				{#if smart}
 					主持人按问题复杂度动态定 2–5 席与轮数；结论完成后可一键「交给 Hermes」核查或执行。
 				{:else}
@@ -808,7 +808,7 @@
 								on:click={() => useQuick(q)}
 								title={q.text}
 							>
-								<span class="text-[13px] font-medium text-gray-900 dark:text-gray-100">{q.title}</span>
+								<span class="text-xsm font-medium text-gray-900 dark:text-gray-100">{q.title}</span>
 								<span class="text-[11.5px] text-gray-500 dark:text-gray-400">{modeSpec(q.mode).label} · {modeSpec(q.mode).hint}</span>
 							</button>
 						</li>
@@ -895,7 +895,7 @@
 								</a>
 								<span class="sc-row-end">
 								<span
-									class="relative shrink-0 rounded-full px-2 py-0.5 text-[11px] {live || drawing
+									class="relative shrink-0 rounded-full px-2 py-0.5 text-2xs {live || drawing
 										? 'sc-lit-badge'
 										: d.status === 'error'
 											? 'bg-red-500/10 text-red-600 dark:text-red-300'

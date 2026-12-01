@@ -159,7 +159,7 @@
 					<div class="max-h-[62vh] overflow-y-auto px-4 py-3">
 						{#if answer}
 							<div
-								class="mb-3 rounded-xl bg-gray-50 px-3 py-2 text-[13px] text-gray-600 dark:bg-white/[0.03] dark:text-gray-300 {promptsDiffer
+								class="mb-3 rounded-xl bg-gray-50 px-3 py-2 text-xsm text-gray-600 dark:bg-white/[0.03] dark:text-gray-300 {promptsDiffer
 									? 'border-l-2 border-[var(--halo-ion)]'
 									: ''}"
 								data-halo-compare-prompt

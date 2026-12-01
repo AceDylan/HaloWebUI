@@ -101,18 +101,18 @@
 		<SeatAvatar model={seat?.model ?? ''} name={seat?.label ?? ''} {hue} state={ringState} size={24} />
 		<div class="min-w-0 flex-1">
 			<div class="flex min-w-0 items-center gap-1.5">
-				<span class="truncate text-[13px] font-semibold text-gray-900 dark:text-gray-100"
+				<span class="truncate text-xsm font-semibold text-gray-900 dark:text-gray-100"
 					>{seat?.label ?? turn.seat}</span
 				>
 				{#if showRole}
 					<span
-						class="dc-seat-color shrink-0 rounded-full px-1.5 py-px text-[10.5px] font-medium"
+						class="dc-seat-color shrink-0 rounded-full px-1.5 py-px text-2xs font-medium"
 						style="background: hsl({hue} 85% 58% / 0.1)">{seat?.role}</span
 					>
 				{/if}
 				{#if turn.stance && turn.status === 'done'}
 					<span
-						class="shrink-0 rounded-full bg-gray-500/10 px-1.5 py-px text-[10.5px] font-medium {turn.stance.kind === 'disagree'
+						class="shrink-0 rounded-full bg-gray-500/10 px-1.5 py-px text-2xs font-medium {turn.stance.kind === 'disagree'
 							? 'text-red-600 dark:text-red-300'
 							: turn.stance.kind === 'partial'
 								? 'text-amber-600 dark:text-amber-300'
@@ -123,7 +123,7 @@
 				{/if}
 			</div>
 		</div>
-		<span class="shrink-0 text-[11px] text-gray-400 tabular-nums dark:text-gray-500">
+		<span class="shrink-0 text-2xs text-gray-400 tabular-nums dark:text-gray-500">
 			{#if statusText}
 				{statusText}
 			{:else}
@@ -141,10 +141,10 @@
 	>
 		<div bind:this={inner}>
 		{#if turn.imagesDropped}
-			<p class="mb-1.5 text-[11px] text-amber-600 dark:text-amber-300" data-discuss-images-dropped>这个模型没能看图，按文字讨论</p>
+			<p class="mb-1.5 text-2xs text-amber-600 dark:text-amber-300" data-discuss-images-dropped>这个模型没能看图，按文字讨论</p>
 		{/if}
 		{#if turn.retry && turn.status === 'waiting'}
-			<p class="mb-1.5 text-[11px] leading-relaxed text-amber-600 dark:text-amber-300" title={turn.retry.error ?? ''} data-discuss-retry-wait={turn.id}>
+			<p class="mb-1.5 text-2xs leading-relaxed text-amber-600 dark:text-amber-300" title={turn.retry.error ?? ''} data-discuss-retry-wait={turn.id}>
 				{statusText}，会自动接着说
 			</p>
 		{/if}
@@ -166,7 +166,7 @@
 		{:else}
 			<ReportMarkdown id="dc-{turn.id}" content={rendered} />
 			{#if turn.lookup?.query}
-				<p class="mt-1.5 text-[11px] text-gray-400 dark:text-gray-500" data-discuss-turn-lookup={turn.lookup.status ?? 'waiting'}>
+				<p class="mt-1.5 text-2xs text-gray-400 dark:text-gray-500" data-discuss-turn-lookup={turn.lookup.status ?? 'waiting'}>
 					申请补查：{turn.lookup.query}{turn.lookup.status === 'done'
 						? ` · 新增 ${turn.lookup.added ?? 0} 个来源`
 						: turn.lookup.status === 'running'
@@ -179,9 +179,9 @@
 				</p>
 			{/if}
 			{#if turn.status === 'stopped'}
-				<p class="mt-1 text-[11px] text-gray-400">（被停止，发言不完整）</p>
+				<p class="mt-1 text-2xs text-gray-400">（被停止，发言不完整）</p>
 			{:else if turn.status === 'error'}
-				<p class="mt-1 text-[11px] text-red-600 dark:text-red-300">（中途出错：{turn.error}）</p>
+				<p class="mt-1 text-2xs text-red-600 dark:text-red-300">（中途出错：{turn.error}）</p>
 			{/if}
 			{#if canRetry && (turn.status === 'stopped' || turn.status === 'error')}
 				<button type="button" class="dc-chip mt-2" disabled={retrying} on:click={() => dispatch('retry', turn.id)} data-discuss-retry={turn.id}

@@ -1057,7 +1057,7 @@
 					data-video-kind={k.key}
 				>
 					<div class="truncate text-xs font-semibold sm:text-sm">{k.label}</div>
-					<div class="truncate text-[10.5px] opacity-70">{k.sub}</div>
+					<div class="truncate text-2xs opacity-70">{k.sub}</div>
 				</button>
 			{/each}
 		</div>
@@ -1069,10 +1069,10 @@
 		<div class="mb-4 glass-item p-3 space-y-2" data-video-douyin-templates>
 			<div class="flex flex-wrap items-center justify-between gap-2">
 				<div class="flex items-center gap-2">
-					<span class="sc-lit-badge inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-semibold">多风格动画</span>
+					<span class="sc-lit-badge inline-flex items-center rounded-full px-2 py-0.5 text-2xs font-semibold">多风格动画</span>
 					<span class="text-xs font-semibold text-gray-900 dark:text-gray-100">一键动画配方</span>
 				</div>
-				<span class="text-[11px] text-gray-500 dark:text-gray-400">拒绝纯文字动效 · 配好贴合字幕的动画画风、分屏 JIZURA 与 9:16 抖音优化</span>
+				<span class="text-2xs text-gray-500 dark:text-gray-400">拒绝纯文字动效 · 配好贴合字幕的动画画风、分屏 JIZURA 与 9:16 抖音优化</span>
 			</div>
 			<div class="grid grid-cols-2 gap-1.5 sm:grid-cols-3 lg:grid-cols-6">
 				{#each DOUYIN_TEMPLATES as tpl (tpl.key)}
@@ -1088,11 +1088,11 @@
 					>
 						<div class="flex items-center justify-between gap-1">
 							<span class="truncate text-xs font-semibold">{tpl.label}</span>
-							<span class="shrink-0 rounded-full px-1.5 py-0.5 text-[9.5px] font-medium {active
+							<span class="shrink-0 rounded-full px-1.5 py-0.5 text-2xs font-medium {active
 								? 'sc-lit-badge'
 								: 'bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-300'}">{tpl.badge}</span>
 						</div>
-						<div class="mt-0.5 truncate text-[10.5px] text-gray-500 dark:text-gray-400">{tpl.sub}</div>
+						<div class="mt-0.5 truncate text-2xs text-gray-500 dark:text-gray-400">{tpl.sub}</div>
 					</button>
 				{/each}
 			</div>
@@ -1166,7 +1166,7 @@
 				/>
 
 				{#if !isMv && !idea.trim()}
-					<div class="flex flex-wrap items-center gap-1.5 text-[11px]" data-video-idea-starters>
+					<div class="flex flex-wrap items-center gap-1.5 text-2xs" data-video-idea-starters>
 						<span class="text-gray-400 dark:text-gray-500">灵感示例：</span>
 						{#if activeTemplate}
 							<button
@@ -1226,8 +1226,8 @@
 								<img src={item.preview} alt={item.name} class="size-14 rounded-xl object-cover ring-1 ring-gray-200/70 dark:ring-white/10" />
 							{:else}
 								<div class="flex h-14 w-24 flex-col items-center justify-center gap-0.5 rounded-xl bg-gray-100 px-1.5 text-gray-500 ring-1 ring-gray-200/70 dark:bg-gray-800 dark:text-gray-400 dark:ring-white/10">
-									<span class="text-[10px] font-semibold uppercase tracking-wide">{item.kind === 'video' ? '视频' : item.kind === 'audio' ? '音频' : '文件'}</span>
-									<span class="w-full truncate text-center text-[10px]">{item.name}</span>
+									<span class="text-2xs font-semibold uppercase tracking-wide">{item.kind === 'video' ? '视频' : item.kind === 'audio' ? '音频' : '文件'}</span>
+									<span class="w-full truncate text-center text-2xs">{item.name}</span>
 								</div>
 							{/if}
 							{#if item.uploading}
@@ -1393,7 +1393,7 @@
 
 			<!-- Launch bar with live summary pills -->
 			<div class="glass-item p-3.5 space-y-2.5" data-video-launch>
-				<div class="flex flex-wrap items-center gap-1.5 text-[11px]">
+				<div class="flex flex-wrap items-center gap-1.5 text-2xs">
 					<span class="rounded-full bg-gray-100 px-2 py-0.5 font-medium text-gray-700 dark:bg-gray-800 dark:text-gray-200">{settings.frame}</span>
 					{#if !isMv}
 						<span class="rounded-full bg-gray-100 px-2 py-0.5 font-medium text-gray-700 dark:bg-gray-800 dark:text-gray-200">{lengthSummary}</span>
@@ -1518,10 +1518,10 @@
 								<div class="flex items-center gap-1.5 text-sm font-semibold text-gray-900 dark:text-gray-100">
 									<span>抖音爆款优化</span>
 									{#if settings.douyin && settings.frame === '9:16'}
-										<span class="sc-lit-badge rounded-full px-1.5 py-0.5 text-[10px] font-medium">9:16 安全区已保护</span>
+										<span class="sc-lit-badge rounded-full px-1.5 py-0.5 text-2xs font-medium">9:16 安全区已保护</span>
 									{/if}
 								</div>
-								<p class="text-[11px] text-gray-500 dark:text-gray-400">
+								<p class="text-2xs text-gray-500 dark:text-gray-400">
 									{settings.douyin
 										? '0.5 秒双钩子 · 1.5–3 秒快切 · 内容塞满无冷场 · 9:16 安全区 · 有字幕不堆文字动效'
 										: '已关闭：按所选节奏制作多风格动画'}
@@ -1542,7 +1542,7 @@
 
 						{#if settings.douyin}
 							<div class="space-y-1.5 pt-1">
-								<div class="text-[11px] font-medium text-gray-600 dark:text-gray-300">前 3 秒开场钩子</div>
+								<div class="text-2xs font-medium text-gray-600 dark:text-gray-300">前 3 秒开场钩子</div>
 								<div class="flex flex-wrap gap-1.5" data-video-hooks>
 									{#each VIDEO_HOOKS as h (h.key)}
 										<button
@@ -1555,7 +1555,7 @@
 										>{h.label}</button>
 									{/each}
 								</div>
-								<p class="text-[11px] leading-relaxed text-gray-500 dark:text-gray-400">{activeHook.sub} · {activeHook.guide}</p>
+								<p class="text-2xs leading-relaxed text-gray-500 dark:text-gray-400">{activeHook.sub} · {activeHook.guide}</p>
 							</div>
 						{/if}
 					</div>
@@ -1563,7 +1563,7 @@
 					<div class="space-y-1.5" data-video-paces>
 						<div class="flex flex-wrap items-center justify-between gap-2">
 							<span class="text-xs font-medium text-gray-500 dark:text-gray-400">节奏与内容密度</span>
-							<span class="text-[11px] text-gray-500 dark:text-gray-400">{activePace.sub}</span>
+							<span class="text-2xs text-gray-500 dark:text-gray-400">{activePace.sub}</span>
 						</div>
 						<div class="flex flex-wrap gap-1.5">
 							{#each VIDEO_PACES as p (p.key)}
@@ -1631,7 +1631,7 @@
 							<button type="button" class={!settings.subtitles ? chipOn : chip} on:click={() => (settings = { ...settings, subtitles: false })} data-video-subtitles="off">不要字幕</button>
 						</div>
 						{#if settings.subtitles}
-							<p class="text-[10.5px] leading-relaxed text-gray-500 dark:text-gray-400">已有字幕：画面专注贴合字幕的动画演绎，不堆砌文字动效</p>
+							<p class="text-2xs leading-relaxed text-gray-500 dark:text-gray-400">已有字幕：画面专注贴合字幕的动画演绎，不堆砌文字动效</p>
 						{/if}
 					</div>
 					{/if}
@@ -1644,7 +1644,7 @@
 					<div class="space-y-2" data-video-mv-visuals>
 						<div class="flex items-center justify-between gap-2">
 							<div class="text-sm font-semibold text-gray-900 dark:text-gray-100">MV 布局形式</div>
-							<span class="text-[11px] text-gray-500 dark:text-gray-400">拒绝纯文字 PV · 卡通动画与动效结合</span>
+							<span class="text-2xs text-gray-500 dark:text-gray-400">拒绝纯文字 PV · 卡通动画与动效结合</span>
 						</div>
 						<div class="grid gap-2 sm:grid-cols-3 lg:grid-cols-1 xl:grid-cols-3">
 							{#each MV_VISUALS as v (v.key)}
@@ -1660,12 +1660,12 @@
 									<div class="flex items-center justify-between gap-1">
 										<span class="text-xs font-semibold sm:text-sm">{v.label}</span>
 										{#if v.tag}
-											<span class="shrink-0 rounded-full px-1.5 py-0.5 text-[9.5px] font-medium {settings.mvVisual === v.key
+											<span class="shrink-0 rounded-full px-1.5 py-0.5 text-2xs font-medium {settings.mvVisual === v.key
 												? 'sc-lit-badge'
 												: 'bg-gray-500/10 text-gray-600 dark:text-gray-300'}">{v.tag}</span>
 										{/if}
 									</div>
-									<div class="mt-0.5 text-[11px] opacity-75">{v.sub}</div>
+									<div class="mt-0.5 text-2xs opacity-75">{v.sub}</div>
 								</button>
 							{/each}
 						</div>
@@ -1688,12 +1688,12 @@
 					<div class="sc-panel space-y-3 p-3" data-video-mv-themes>
 						<div class="flex flex-wrap items-center justify-between gap-2">
 							<div class="text-sm font-semibold text-gray-900 dark:text-gray-100">PC JIZURA 动效风格</div>
-							<span class="text-[11px] text-gray-500 dark:text-gray-400">
+							<span class="text-2xs text-gray-500 dark:text-gray-400">
 								{settings.mvVisual === 'animated' ? '用于片头/间奏/高潮动效联动' : '用于动效半屏（27 种风格）'}
 							</span>
 						</div>
 						<div class="space-y-1.5">
-							<div class="text-[11px] font-medium text-gray-600 dark:text-gray-300">动效基调（--theme）</div>
+							<div class="text-2xs font-medium text-gray-600 dark:text-gray-300">动效基调（--theme）</div>
 							<div class="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
 								{#each MV_THEMES as t (t.key)}
 									<button
@@ -1706,13 +1706,13 @@
 										data-video-mv-theme={t.key}
 									>
 										<div class="text-xs font-semibold">{t.label}</div>
-										<div class="truncate text-[10px] opacity-70">{t.sub}</div>
+										<div class="truncate text-2xs opacity-70">{t.sub}</div>
 									</button>
 								{/each}
 							</div>
 						</div>
 						<div class="space-y-1.5" data-video-jizura-styles>
-							<div class="text-[11px] font-medium text-gray-600 dark:text-gray-300">JIZURA 视觉皮肤（--style，可选）</div>
+							<div class="text-2xs font-medium text-gray-600 dark:text-gray-300">JIZURA 视觉皮肤（--style，可选）</div>
 							<div class="flex flex-wrap gap-1.5">
 								{#each JIZURA_STYLES as js (js.key)}
 									<button
@@ -1725,7 +1725,7 @@
 									>{js.label}</button>
 								{/each}
 							</div>
-							<p class="text-[11px] leading-relaxed text-gray-500 dark:text-gray-400">
+							<p class="text-2xs leading-relaxed text-gray-500 dark:text-gray-400">
 								{activeJizuraStyle.sub}；{settings.mvVisual === 'animated'
 									? '全屏动画为主，高潮和间奏可融合家里电脑 JIZURA 动效'
 									: '一半贴歌词卡通动画（Remotion），一半 PC JIZURA 动效层（PC 关机自动回落 Remotion 同等动效）'}，不配音、不另加生硬字幕条，封面在第 0 帧。
@@ -1747,7 +1747,7 @@
 									data-video-recipe={r.key}
 								>
 									<div class="text-xs font-semibold sm:text-sm">{r.label}</div>
-									<div class="truncate text-[10.5px] opacity-70">{r.sub}</div>
+									<div class="truncate text-2xs opacity-70">{r.sub}</div>
 								</button>
 							{/each}
 						</div>
@@ -1758,7 +1758,7 @@
 						<div class="space-y-1.5" data-video-creatives>
 							<div class="flex flex-wrap items-center justify-between gap-2">
 								<span class="text-xs font-medium text-gray-600 dark:text-gray-300">动画编排手法</span>
-								<span class="text-[11px] text-gray-500 dark:text-gray-400">决定视觉隐喻、节奏反差与创意转场</span>
+								<span class="text-2xs text-gray-500 dark:text-gray-400">决定视觉隐喻、节奏反差与创意转场</span>
 							</div>
 							<div class="flex flex-wrap gap-1.5">
 								{#each VIDEO_CREATIVES as c (c.key)}
@@ -1772,7 +1772,7 @@
 									>{c.label}</button>
 								{/each}
 							</div>
-							<p class="text-[11px] leading-relaxed text-gray-500 dark:text-gray-400">{activeCreative.sub} · {activeCreative.short}</p>
+							<p class="text-2xs leading-relaxed text-gray-500 dark:text-gray-400">{activeCreative.sub} · {activeCreative.short}</p>
 						</div>
 					{/if}
 
@@ -1780,10 +1780,10 @@
 						<div class="sc-panel space-y-3 p-3" data-video-jizura-panel>
 							<div class="flex flex-wrap items-center justify-between gap-2">
 								<span class="text-xs font-semibold text-gray-900 dark:text-gray-100">分屏布局与 PC JIZURA 动效</span>
-								<span class="text-[11px] text-gray-500 dark:text-gray-400">一半卡通动画 + 一半 JIZURA</span>
+								<span class="text-2xs text-gray-500 dark:text-gray-400">一半卡通动画 + 一半 JIZURA</span>
 							</div>
 							<div class="space-y-1.5">
-								<div class="text-[11px] font-medium text-gray-600 dark:text-gray-300">分屏方向</div>
+								<div class="text-2xs font-medium text-gray-600 dark:text-gray-300">分屏方向</div>
 								<div class="flex flex-wrap gap-1.5" data-video-split-layouts>
 									{#each SPLIT_LAYOUTS as l (l.key)}
 										<button
@@ -1798,7 +1798,7 @@
 								</div>
 							</div>
 							<div class="space-y-1.5">
-								<div class="text-[11px] font-medium text-gray-600 dark:text-gray-300">JIZURA 动效基调</div>
+								<div class="text-2xs font-medium text-gray-600 dark:text-gray-300">JIZURA 动效基调</div>
 								<div class="flex flex-wrap gap-1.5">
 									{#each MV_THEMES as t (t.key)}
 										<button
@@ -1813,7 +1813,7 @@
 								</div>
 							</div>
 							<div class="space-y-1.5" data-video-jizura-styles>
-								<div class="text-[11px] font-medium text-gray-600 dark:text-gray-300">JIZURA 视觉皮肤</div>
+								<div class="text-2xs font-medium text-gray-600 dark:text-gray-300">JIZURA 视觉皮肤</div>
 								<div class="flex flex-wrap gap-1.5">
 									{#each JIZURA_STYLES as js (js.key)}
 										<button
@@ -1833,7 +1833,7 @@
 							<div class="flex items-center justify-between gap-2">
 								<div class="min-w-0">
 									<div class="text-xs font-semibold text-gray-900 dark:text-gray-100">PC JIZURA 动效加持</div>
-									<p class="text-[11px] text-gray-500 dark:text-gray-400">
+									<p class="text-2xs text-gray-500 dark:text-gray-400">
 										{settings.jizuraAccent
 											? '片头转场与高潮可融合家里电脑 JIZURA（27 种风格），主体保持全动画'
 											: '仅使用 Remotion 动画渲染'}
@@ -1890,7 +1890,7 @@
 					{#if pc}
 						<button
 							type="button"
-							class="flex min-w-0 items-center gap-1.5 rounded-full px-1.5 py-0.5 text-[11px] text-gray-500 transition hover:bg-gray-100 hover:text-gray-800 disabled:opacity-60 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-gray-200"
+							class="flex min-w-0 items-center gap-1.5 rounded-full px-1.5 py-0.5 text-2xs text-gray-500 transition hover:bg-gray-100 hover:text-gray-800 disabled:opacity-60 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-gray-200"
 							title={pc.checkedAt ? `${new Date(pc.checkedAt).toLocaleString()} 检测；点击刷新状态` : '点击刷新家里电脑状态'}
 							disabled={pcRefreshing}
 							on:click={() => void refreshPcStatus(true)}
@@ -1923,7 +1923,7 @@
 								需要时先精答 / 讨论
 							</button>
 						</div>
-						<p class="text-[11px] leading-relaxed text-gray-500 dark:text-gray-400">
+						<p class="text-2xs leading-relaxed text-gray-500 dark:text-gray-400">
 							gpt-chat 以动画导演视角构思视觉隐喻、变速节奏与创意转场，需要时自动联网查证并拆好分镜；点完开始制作即可离开。{prepOptions.enhance
 								? ''
 								: '已关自动增强：可点需求框右上「增强」先预览改写。'}
@@ -1945,11 +1945,11 @@
 								data-video-maker={m.key || 'hermes'}
 							>
 								<div class="truncate text-xs font-semibold">{m.label}</div>
-								<div class="truncate text-[10px] opacity-70">{m.sub}</div>
+								<div class="truncate text-2xs opacity-70">{m.sub}</div>
 							</button>
 						{/each}
 					</div>
-					<p class="text-[11px] leading-relaxed text-gray-500 dark:text-gray-400">
+					<p class="text-2xs leading-relaxed text-gray-500 dark:text-gray-400">
 						{settings.maker
 							? `消息前加 /${settings.maker}，由 ${maker.label} 在后台独占制作，做完把成片和报告发回对话。`
 							: 'Hermes 自己用视频技能制作，过程和成片都在对话里。'}
@@ -1970,11 +1970,11 @@
 								data-video-place={p.key}
 							>
 								<div class="truncate text-xs font-semibold">{p.label}</div>
-								<div class="truncate text-[10.5px] opacity-70">{p.sub}</div>
+								<div class="truncate text-2xs opacity-70">{p.sub}</div>
 							</button>
 						{/each}
 					</div>
-					<p class="text-[11px] leading-relaxed text-gray-500 dark:text-gray-400">
+					<p class="text-2xs leading-relaxed text-gray-500 dark:text-gray-400">
 						{settings.place === 'pc'
 							? pc?.state === 'on-wsl-hung'
 								? '家里电脑已开机但 WSL 无响应：将自动改在服务器渲染（渲染后可用 pc-video sync-to-pc 传到电脑 D 盘；需在电脑上运行 wsl --shutdown 或重启恢复 WSL）。'
@@ -2026,12 +2026,12 @@
 								/>
 							{/if}
 							{#if video.coverStatus === 'generating'}
-								<span class="absolute bottom-2 left-2 rounded-full bg-black/55 px-2 py-0.5 text-[10.5px] text-white backdrop-blur" data-video-cover-drawing={video.id}>封面生成中…</span>
+								<span class="absolute bottom-2 left-2 rounded-full bg-black/55 px-2 py-0.5 text-2xs text-white backdrop-blur" data-video-cover-drawing={video.id}>封面生成中…</span>
 							{/if}
 							<span class="absolute inset-0 grid place-items-center bg-black/10 transition group-hover:bg-black/25">
 								<span class="grid size-10 place-items-center rounded-full bg-white/90 text-gray-900 shadow-lg transition group-hover:scale-105">▶</span>
 							</span>
-							<span class="absolute left-2 top-2 rounded-full bg-black/55 px-2 py-0.5 text-[10.5px] font-medium text-white backdrop-blur">
+							<span class="absolute left-2 top-2 rounded-full bg-black/55 px-2 py-0.5 text-2xs font-medium text-white backdrop-blur">
 								{makerLabel(video)}
 							</span>
 						</button>

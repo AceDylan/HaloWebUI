@@ -26,7 +26,7 @@
 <span
 	class="inline-flex min-w-0 max-w-full items-center gap-1 rounded-md px-1.5 py-[1px] font-mono leading-5 {size ===
 	'xs'
-		? 'text-[10.5px]'
+		? 'text-2xs'
 		: 'text-xs'} {moved
 		? 'bg-amber-50 text-amber-800 ring-1 ring-inset ring-amber-200/80 dark:bg-amber-950/40 dark:text-amber-200 dark:ring-amber-800/70'
 		: 'bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-300'}"

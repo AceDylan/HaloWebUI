@@ -435,7 +435,7 @@
 									</button>
 
 									{#if $config?.features.enable_signup && !($config?.onboarding ?? false)}
-										<div class="mt-5 text-[13px] text-center text-gray-500 dark:text-gray-400">
+										<div class="mt-5 text-xsm text-center text-gray-500 dark:text-gray-400">
 											{mode === 'signin'
 												? $i18n.t("Don't have an account?")
 												: $i18n.t('Already have an account?')}

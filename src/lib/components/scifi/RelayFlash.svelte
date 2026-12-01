@@ -168,7 +168,7 @@
 	}
 	.halo-relay__k {
 		font-family: var(--font-mono);
-		font-size: 10px;
+		font-size: 0.625rem;
 		font-weight: 700;
 		letter-spacing: 0.3em;
 		color: #0891b2;
@@ -190,7 +190,7 @@
 		overflow: hidden;
 		text-overflow: ellipsis;
 		font-family: var(--font-mono);
-		font-size: 10.5px;
+		font-size: 0.65625rem;
 		opacity: 0.7;
 	}
 	@media (prefers-reduced-motion: reduce) {

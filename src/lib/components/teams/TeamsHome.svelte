@@ -566,11 +566,11 @@
 			>
 				<span
 					slot="eyebrow"
-					class="inline-flex items-center gap-1 rounded-full border border-cyan-500/20 bg-cyan-500/[0.06] px-2 py-0.5 text-[10.5px] text-gray-500 dark:border-cyan-400/20 dark:text-gray-400"
+					class="inline-flex items-center gap-1 rounded-full border border-cyan-500/20 bg-cyan-500/[0.06] px-2 py-0.5 text-2xs text-gray-500 dark:border-cyan-400/20 dark:text-gray-400"
 					title="不在电脑前也行：在 Telegram 给 Hermes 发 /team 目标 即可发起，计划、成员提问和结论都会推送到 Telegram"
 					data-teams-tg-hint
 				>
-					TG <code class="font-mono text-[10.5px] text-cyan-700 dark:text-cyan-300">/team 目标</code>
+					TG <code class="font-mono text-2xs text-cyan-700 dark:text-cyan-300">/team 目标</code>
 				</span>
 			</ModeHero>
 
@@ -638,7 +638,7 @@
 								<span class="tm-display text-[13.5px] font-semibold text-gray-900 dark:text-gray-50"
 									>{mode.title}</span
 								>
-								<span class="tm-wf-badge rounded-full px-1.5 py-[1px] text-[10px] font-medium"
+								<span class="tm-wf-badge rounded-full px-1.5 py-[1px] text-2xs font-medium"
 									>{mode.badge}</span
 								>
 								{#if active}
@@ -649,7 +649,7 @@
 								{/if}
 							</div>
 							<div class="text-[11.5px] font-medium text-gray-700 dark:text-gray-200">{mode.flow}</div>
-							<div class="text-[10.5px] leading-snug text-gray-500 dark:text-gray-400">
+							<div class="text-2xs leading-snug text-gray-500 dark:text-gray-400">
 								{mode.id === 'auto' && autoStart
 									? '通用任务；若改仓库代码自动转 /work 快速并部署（已开直接开始）'
 									: mode.hint}
@@ -925,7 +925,7 @@
 					{/if}
 					<div class="ml-auto flex shrink-0 items-center gap-2">
 						<kbd
-							class="hidden rounded-md px-1.5 py-0.5 font-mono text-[11px] text-gray-400 sm:inline-block"
+							class="hidden rounded-md px-1.5 py-0.5 font-mono text-2xs text-gray-400 sm:inline-block"
 							title="快捷键提交">{isMac ? '⌘' : 'Ctrl'} ↵</kbd
 						>
 						<button
@@ -980,7 +980,7 @@
 							>
 						{/each}
 					</div>
-					<span class="text-[11px] text-gray-500 dark:text-gray-400">
+					<span class="text-2xs text-gray-500 dark:text-gray-400">
 						{WORK_PRESET_OPTIONS.find((item) => item.id === workPreset)?.hint}
 					</span>
 				</div>
@@ -1020,11 +1020,11 @@
 							{/each}
 						</select>
 					</label>
-					<span class="text-[11px] text-gray-400">所有 runner 使用默认模型配置 · 手动指定不可用不自动顺延</span>
+					<span class="text-2xs text-gray-400">所有 runner 使用默认模型配置 · 手动指定不可用不自动顺延</span>
 				</div>
 			{/if}
 
-			<p class="mt-2 px-1 text-[11px] text-gray-400 dark:text-gray-500" data-home-deploy-note>
+			<p class="mt-2 px-1 text-2xs text-gray-400 dark:text-gray-500" data-home-deploy-note>
 				{#if workflow === 'auto'}
 					涉及仓库代码变更时自动切入 /work 快速（默认跳过交付前 Codex 审查，按「设置 → Hermes 模型」中快速精简配置），完成后自动合并推送部署并清理分支；纯调研或零改动自动清理空分支。
 				{:else if workPreset === 'deep'}
@@ -1091,10 +1091,10 @@
 									</svg>
 								</span>
 								<span class="flex flex-col gap-0.5">
-									<span class="text-[13px] font-medium text-gray-800 dark:text-gray-100"
+									<span class="text-xsm font-medium text-gray-800 dark:text-gray-100"
 										>{q.title}</span
 									>
-									<span class="text-[11px] leading-snug text-gray-500 dark:text-gray-400"
+									<span class="text-2xs leading-snug text-gray-500 dark:text-gray-400"
 										>{q.desc}</span
 									>
 								</span>
@@ -1197,11 +1197,11 @@
 							{#each [['描述目标', '在上面写下要完成的事，或点一个快速开始'], ['批准计划', '负责人给出成员分工和任务依赖，你可以改执行来源或要求重做'], ['收结论', '成员并行执行、自动兜底，完成后负责人交付完整结果']] as [title, text], i}
 								<li class="flex gap-3">
 									<span
-										class="tm-num grid size-6 shrink-0 place-items-center rounded-full border text-[11px] font-semibold text-gray-500 tm-hairline"
+										class="tm-num grid size-6 shrink-0 place-items-center rounded-full border text-2xs font-semibold text-gray-500 tm-hairline"
 										>{i + 1}</span
 									>
 									<div>
-										<div class="text-[13px] font-medium text-gray-800 dark:text-gray-100">
+										<div class="text-xsm font-medium text-gray-800 dark:text-gray-100">
 											{title}
 										</div>
 										<div class="text-xs leading-relaxed text-gray-500 dark:text-gray-400">
@@ -1245,7 +1245,7 @@
 											{/each}
 											{#if team.roster.length > 3}
 												<span
-													class="stack tm-num grid size-[22px] place-items-center rounded-full bg-gray-100 text-[10px] text-gray-500 dark:bg-gray-800"
+													class="stack tm-num grid size-[22px] place-items-center rounded-full bg-gray-100 text-2xs text-gray-500 dark:bg-gray-800"
 													>+{team.roster.length - 3}</span
 												>
 											{/if}
@@ -1313,7 +1313,7 @@
 												: ''}{attention ? `，${attention} 个需要你处理` : ''}"
 											data-team-bar
 										>
-											<span class="tm-num text-right text-[11px] text-gray-500"
+											<span class="tm-num text-right text-2xs text-gray-500"
 												>{done}<span class="opacity-50">/{total}</span></span
 											>
 											<span

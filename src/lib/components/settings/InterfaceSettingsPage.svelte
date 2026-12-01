@@ -135,7 +135,7 @@
 						type="button"
 						role="tab"
 						aria-selected={selectedTab === tab.key}
-						class="flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-3 py-1.5 text-[13px] font-medium transition {selectedTab ===
+						class="flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-3 py-1.5 text-xsm font-medium transition {selectedTab ===
 						tab.key
 							? 'border-transparent bg-[var(--sidebar-active-bg)] text-[var(--sidebar-active-fg)]'
 							: 'border-gray-200/80 bg-white/70 text-gray-500 hover:text-gray-800 dark:border-gray-700/70 dark:bg-gray-900/50 dark:text-gray-400 dark:hover:text-gray-100'}"

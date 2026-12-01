@@ -361,7 +361,7 @@
 				<span class="flex items-center gap-1.5">
 					{#if workflowText}
 						<span
-							class="shrink-0 rounded-full px-2 py-[2px] text-[10.5px] font-medium leading-none {workflowBadgeClass(
+							class="shrink-0 rounded-full px-2 py-[2px] text-2xs font-medium leading-none {workflowBadgeClass(
 								workflow
 							)}"
 							data-team-chat-workflow={workflow}>{workflowText}</span
@@ -370,7 +370,7 @@
 					{#if team}<StatusChip status={chip} label={chipLabel} size="sm" />{/if}
 				</span>
 			</svelte:fragment>
-			<div slot="facts" class="mt-0.5 flex min-w-0 items-center gap-1.5 text-[11px] text-gray-500 dark:text-gray-400">
+			<div slot="facts" class="mt-0.5 flex min-w-0 items-center gap-1.5 text-2xs text-gray-500 dark:text-gray-400">
 				{#if roster.length}
 					<span class="flex shrink-0 -space-x-1" aria-hidden="true">
 						{#each roster.slice(0, 5) as m}
@@ -413,21 +413,21 @@
 							{/if}
 						</span>
 						{#if deploy.sha}
-							<span class="font-mono text-[11px] text-gray-400">{deploy.sha.slice(0, 8)}</span>
+							<span class="font-mono text-2xs text-gray-400">{deploy.sha.slice(0, 8)}</span>
 						{/if}
 						{#if deploy.ci_url}
 							<a
 								href={deploy.ci_url}
 								target="_blank"
 								rel="noopener noreferrer"
-								class="tm-deploy-link ml-auto text-[11px] hover:underline"
+								class="tm-deploy-link ml-auto text-2xs hover:underline"
 								data-team-chat-ci>CI ↗</a
 							>
 						{/if}
 						{#if deploy.status === 'interrupted' || deploy.status === 'failed' || deploy.status === 'skipped'}
 							<button
 								type="button"
-								class="tm-btn-ghost {deploy.ci_url ? '' : 'ml-auto'} !px-2 !py-0.5 !text-[11px]"
+								class="tm-btn-ghost {deploy.ci_url ? '' : 'ml-auto'} !px-2 !py-0.5 !text-2xs"
 								disabled={redeploying}
 								on:click={redeploy}
 								data-team-chat-redeploy
@@ -439,7 +439,7 @@
 						<RunRail steps={deploySteps} tone={deployTone} kind="team" label="交付与部署的步骤" />
 					{/if}
 					{#if deploy.error}
-						<p class="text-[11px] leading-relaxed text-red-700 dark:text-red-300">{deploy.error}</p>
+						<p class="text-2xs leading-relaxed text-red-700 dark:text-red-300">{deploy.error}</p>
 					{/if}
 				</div>
 			{/if}
@@ -514,7 +514,7 @@
 	}
 	.tm-deploy-eyebrow {
 		font-family: var(--font-mono);
-		font-size: 10px;
+		font-size: 0.625rem;
 		font-weight: 600;
 		letter-spacing: 0.14em;
 		color: hsl(var(--sc-hue));

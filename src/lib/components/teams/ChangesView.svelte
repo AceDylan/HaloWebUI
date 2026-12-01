@@ -175,7 +175,7 @@
 		<div class="text-sm text-gray-500">这个团队不是在项目里做的，没有代码改动可看。</div>
 	{:else}
 		<section class="tm-card flex flex-col gap-3 px-4 py-3.5">
-			<div class="flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px]">
+			<div class="flex flex-wrap items-center gap-x-2 gap-y-1 text-xsm">
 				<span class="font-semibold text-gray-900 dark:text-gray-50">{project.name}</span>
 				<span class="font-mono text-xs text-gray-500">{project.branch}</span>
 				<span class="text-xs text-gray-400"
@@ -183,25 +183,25 @@
 				>
 				{#if merged}
 					<span
-						class="rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300"
+						class="rounded-full bg-emerald-50 px-2 py-0.5 text-2xs text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300"
 						data-changes-merged>已合并到 {project.base_branch}</span
 					>
 				{/if}
 				{#if pushedBranch}
 					<span
-						class="rounded-full bg-sky-50 px-2 py-0.5 text-[11px] text-sky-700 dark:bg-sky-950 dark:text-sky-300"
+						class="rounded-full bg-sky-50 px-2 py-0.5 text-2xs text-sky-700 dark:bg-sky-950 dark:text-sky-300"
 						>分支已推送</span
 					>
 				{/if}
 				{#if pushedBase}
 					<span
-						class="rounded-full bg-sky-50 px-2 py-0.5 text-[11px] text-sky-700 dark:bg-sky-950 dark:text-sky-300"
+						class="rounded-full bg-sky-50 px-2 py-0.5 text-2xs text-sky-700 dark:bg-sky-950 dark:text-sky-300"
 						>{project.base_branch} 已推送</span
 					>
 				{/if}
 				{#if project.discarded_at}
 					<span
-						class="rounded-full bg-gray-100 px-2 py-0.5 text-[11px] text-gray-500 dark:bg-gray-800"
+						class="rounded-full bg-gray-100 px-2 py-0.5 text-2xs text-gray-500 dark:bg-gray-800"
 						data-changes-discarded
 						>{project.auto_cleaned
 							? '没有改动，分支已自动清理'
@@ -236,7 +236,7 @@
 						{/if}
 						{#if !project.discarded_at}
 							<span
-								class="rounded-full border border-sky-500/30 bg-sky-500/10 px-2 py-0.5 text-[11px] text-sky-700 dark:text-sky-300"
+								class="rounded-full border border-sky-500/30 bg-sky-500/10 px-2 py-0.5 text-2xs text-sky-700 dark:text-sky-300"
 								data-changes-auto-deploy-badge={data?.auto_deploy ? 'on' : 'off'}
 								>{data?.auto_deploy
 									? deployProfile?.codex_review === false
@@ -261,7 +261,7 @@
 									>推送与部署已完成</span
 								>
 								{#if deploy.sha}
-									<span class="font-mono text-[11px] text-gray-500">{deploy.sha.slice(0, 8)}</span>
+									<span class="font-mono text-2xs text-gray-500">{deploy.sha.slice(0, 8)}</span>
 								{/if}
 								{#if deploy.seconds}
 									<span class="tm-num text-gray-400">用时 {elapsed(deploy.seconds)}</span>
@@ -294,7 +294,7 @@
 										<span class="w-3 shrink-0 text-center font-mono">{stepIcon(s.status)}</span>
 										<span class="shrink-0">{s.label}</span>
 										{#if s.detail}
-											<span class="min-w-0 truncate text-[11px] opacity-80" title={s.detail}
+											<span class="min-w-0 truncate text-2xs opacity-80" title={s.detail}
 												>{s.detail}</span
 											>
 										{/if}
@@ -313,19 +313,19 @@
 							</div>
 						{/if}
 						{#if deploy.note}
-							<p class="text-[11px] text-sky-700 dark:text-sky-300">{deploy.note}</p>
+							<p class="text-2xs text-sky-700 dark:text-sky-300">{deploy.note}</p>
 						{/if}
 						{#if deploy.log}
 							<div>
 								<button
 									type="button"
-									class="text-[11px] text-sky-700 hover:underline dark:text-sky-300"
+									class="text-2xs text-sky-700 hover:underline dark:text-sky-300"
 									on:click={() => (showDeployLog = !showDeployLog)}
 									data-deploy-log-toggle>{showDeployLog ? '收起部署输出' : '查看部署输出'}</button
 								>
 								{#if showDeployLog}
 									<pre
-										class="tm-scroll mt-1.5 max-h-56 overflow-auto rounded-lg border bg-black/[0.03] p-2 font-mono text-[11px] leading-relaxed text-gray-700 tm-hairline dark:bg-white/[0.03] dark:text-gray-300"
+										class="tm-scroll mt-1.5 max-h-56 overflow-auto rounded-lg border bg-black/[0.03] p-2 font-mono text-2xs leading-relaxed text-gray-700 tm-hairline dark:bg-white/[0.03] dark:text-gray-300"
 										data-changes-deploy-log>{deploy.log}</pre>
 								{/if}
 							</div>
@@ -355,14 +355,14 @@
 										? '重试推送部署'
 										: '一键推送部署'}</button
 							>
-							<span class="text-[11px] text-gray-400">
+							<span class="text-2xs text-gray-400">
 								{deployProfile?.codex_review ? 'Codex 审查 → ' : ''}合并到 {project.base_branch} → 推送{deployProfile?.has_ci ? ' → 等待 CI' : ''}{deployProfile?.has_command
 									? ' → 自动拉取部署'
 									: ''}{deployProfile?.has_verify ? ' → 核实线上' : ''} → 清理分支
 							</span>
 							{#if deployProfile?.blocked}
 								<p
-									class="w-full text-[11px] text-amber-700 dark:text-amber-300"
+									class="w-full text-2xs text-amber-700 dark:text-amber-300"
 									data-changes-deploy-blocked
 								>
 									{deployProfile.blocked}
@@ -456,10 +456,10 @@
 				<div class="tm-eyebrow mb-2">提交</div>
 				<ol class="flex flex-col gap-1.5" data-changes-commits>
 					{#each commits as c (c.sha)}
-						<li class="flex min-w-0 items-center gap-2 text-[13px]">
+						<li class="flex min-w-0 items-center gap-2 text-xsm">
 							{#if c.task_key}
 								<span
-									class="tm-num shrink-0 rounded-md border px-1.5 text-[11px] text-gray-500 tm-hairline"
+									class="tm-num shrink-0 rounded-md border px-1.5 text-2xs text-gray-500 tm-hairline"
 									>{c.task_key}</span
 								>
 							{/if}
@@ -468,8 +468,8 @@
 								title={c.subject}>{c.subject.replace(/^\[[^\]]+\]\s*/, '')}</span
 							>
 							{#if c.member}<span class="shrink-0 text-xs text-gray-500">{c.member}</span>{/if}
-							<span class="shrink-0 font-mono text-[11px] text-gray-400">{c.sha.slice(0, 7)}</span>
-							<span class="shrink-0 text-[11px] text-gray-400">{timeAgo(c.at, $now)}</span>
+							<span class="shrink-0 font-mono text-2xs text-gray-400">{c.sha.slice(0, 7)}</span>
+							<span class="shrink-0 text-2xs text-gray-400">{timeAgo(c.at, $now)}</span>
 						</li>
 					{/each}
 				</ol>
@@ -487,7 +487,7 @@
 							<li class="tm-card-quiet overflow-hidden">
 								<button
 									type="button"
-									class="flex w-full min-w-0 items-center gap-2 px-3 py-2 text-left text-[13px]"
+									class="flex w-full min-w-0 items-center gap-2 px-3 py-2 text-left text-xsm"
 									aria-expanded={!!open[f.path]}
 									on:click={() => toggle(f.path)}
 									data-changes-file={f.path}
@@ -497,7 +497,7 @@
 										>{f.path}</span
 									>
 									{#if f.binary}
-										<span class="shrink-0 text-[11px] text-gray-400">二进制</span>
+										<span class="shrink-0 text-2xs text-gray-400">二进制</span>
 									{:else}
 										<span class="tm-num shrink-0 text-xs text-emerald-700 dark:text-emerald-300"
 											>+{f.added}</span
@@ -506,7 +506,7 @@
 											>−{f.removed}</span
 										>
 									{/if}
-									{#if loadingDiff[f.path]}<span class="tm-shimmer shrink-0 text-[11px]">…</span
+									{#if loadingDiff[f.path]}<span class="tm-shimmer shrink-0 text-2xs">…</span
 										>{/if}
 								</button>
 								{#if open[f.path]}

@@ -421,7 +421,7 @@
 			</svelte:fragment>
 			<svelte:fragment slot="facts">
 				<div
-					class="mt-0.5 flex min-w-0 items-center gap-1.5 text-[11px] text-gray-500 dark:text-gray-400"
+					class="mt-0.5 flex min-w-0 items-center gap-1.5 text-2xs text-gray-500 dark:text-gray-400"
 					data-mode-dispatch-facts
 				>
 					{#if kind === 'discuss' && seats.length}
@@ -459,7 +459,7 @@
 					{#each seats as seat, i (seat.id)}
 						{@const state = seatState(seat.id)}
 						<li
-							class="md-seat inline-flex max-w-full items-center gap-1.5 rounded-full px-2 py-[3px] text-[11px]"
+							class="md-seat inline-flex max-w-full items-center gap-1.5 rounded-full px-2 py-[3px] text-2xs"
 							data-state={state}
 							style="--seat-hue: {seatHue(i)}"
 						>
@@ -470,7 +470,7 @@
 					{/each}
 					{#if ask?.conclusion?.name || ask?.moderator?.name}
 						<li
-							class="md-seat inline-flex max-w-full items-center gap-1.5 rounded-full px-2 py-[3px] text-[11px]"
+							class="md-seat inline-flex max-w-full items-center gap-1.5 rounded-full px-2 py-[3px] text-2xs"
 							data-state={moderatorState}
 							data-moderator
 							style="--seat-hue: 250"

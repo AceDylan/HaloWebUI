@@ -131,7 +131,7 @@
 					</svg>
 				</span>
 
-				<span class="min-w-0 flex-1 truncate text-[13px] font-medium text-gray-800 dark:text-gray-100">
+				<span class="min-w-0 flex-1 truncate text-xsm font-medium text-gray-800 dark:text-gray-100">
 					官方额度
 				</span>
 

@@ -779,7 +779,7 @@
 								<div class="dc-round-head">
 									<span class="tm-eyebrow">第 {round} 轮</span>
 									<span class="text-xs text-gray-600 dark:text-gray-300">{spec.roundName(round, ask.rounds)}</span>
-									<span class="tm-num text-[11px] text-gray-400">{doneCount}/{turns.length}</span>
+									<span class="tm-num text-2xs text-gray-400">{doneCount}/{turns.length}</span>
 								</div>
 								<div class="dc-round-grid" style="--dc-cols: {cols(turns.length, width)}">
 									{#each turns as turn (turn.id)}
@@ -797,7 +797,7 @@
 								</div>
 								{#each ask.interjections.filter((x) => x.afterRound === round) as note}
 									<div class="flex justify-end">
-										<p class="max-w-[85%] rounded-2xl rounded-br-md bg-gray-900 px-3.5 py-2 text-[13px] text-white dark:bg-gray-100 dark:text-gray-900">
+										<p class="max-w-[85%] rounded-2xl rounded-br-md bg-gray-900 px-3.5 py-2 text-xsm text-white dark:bg-gray-100 dark:text-gray-900">
 											<span class="mr-1 opacity-60">你插话</span>{note.text}
 										</p>
 									</div>
@@ -922,7 +922,7 @@
 			<textarea
 				bind:value={hermesPrompt}
 				rows="10"
-				class="tm-scroll w-full resize-y rounded-xl border border-gray-200/70 bg-transparent p-3 text-[13px] leading-relaxed text-gray-800 outline-none focus:border-blue-400/60 dark:border-gray-700/60 dark:text-gray-100"
+				class="tm-scroll w-full resize-y rounded-xl border border-gray-200/70 bg-transparent p-3 text-xsm leading-relaxed text-gray-800 outline-none focus:border-blue-400/60 dark:border-gray-700/60 dark:text-gray-100"
 			/>
 			<div class="flex justify-end gap-2">
 				<button type="button" class="tm-btn-ghost" on:click={() => (showHermes = false)}>取消</button>

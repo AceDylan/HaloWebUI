@@ -211,7 +211,7 @@
 								{/if}
 								{#if folderNameOf(chat.folder_id)}
 									<span
-										class="max-w-[8rem] shrink-0 truncate rounded-md bg-gray-200/70 px-1.5 py-0.5 text-[10px] leading-none text-gray-500 dark:bg-gray-800/80 dark:text-gray-400"
+										class="max-w-[8rem] shrink-0 truncate rounded-md bg-gray-200/70 px-1.5 py-0.5 text-2xs leading-none text-gray-500 dark:bg-gray-800/80 dark:text-gray-400"
 										title={folderNameOf(chat.folder_id)}
 									>
 										{folderNameOf(chat.folder_id)}

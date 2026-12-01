@@ -475,11 +475,11 @@
 									</span>
 								{/if}
 								{#if a.error}
-									<span class="absolute inset-x-0 -bottom-4 truncate text-[10px] text-red-500" title={a.error}>{a.error}</span>
+									<span class="absolute inset-x-0 -bottom-4 truncate text-2xs text-red-500" title={a.error}>{a.error}</span>
 								{/if}
 								<button
 									type="button"
-									class="absolute -top-1.5 -right-1.5 grid size-4 place-items-center rounded-full bg-gray-900 text-[10px] text-white ring-2 ring-white dark:bg-gray-100 dark:text-gray-900 dark:ring-gray-900"
+									class="absolute -top-1.5 -right-1.5 grid size-4 place-items-center rounded-full bg-gray-900 text-2xs text-white ring-2 ring-white dark:bg-gray-100 dark:text-gray-900 dark:ring-gray-900"
 									aria-label="去掉 {a.name}"
 									on:click={() => detach(a.key)}>×</button
 								>
@@ -618,7 +618,7 @@
 						>
 					{/if}
 					<div class="ml-auto flex items-center gap-2">
-						<kbd class="hidden rounded-md px-1.5 py-0.5 font-mono text-[11px] text-gray-400 sm:inline-block">{isMac ? '⌘' : 'Ctrl'} ↵</kbd>
+						<kbd class="hidden rounded-md px-1.5 py-0.5 font-mono text-2xs text-gray-400 sm:inline-block">{isMac ? '⌘' : 'Ctrl'} ↵</kbd>
 						<button
 							type="submit"
 							class="tm-btn-primary"
@@ -638,7 +638,7 @@
 				</div>
 			</form>
 			<p
-				class="mt-2 px-1 text-[11px] leading-relaxed text-gray-400 dark:text-gray-500"
+				class="mt-2 px-1 text-2xs leading-relaxed text-gray-400 dark:text-gray-500"
 				title={mayCreate
 					? '新建和升级的助手会保存到侧栏「助手」里（标签「精答」）；新建的默认不出现在模型菜单，讨论台、协作台也能自动选到它。每次升级都留版本，可以撤销。'
 					: ''}
@@ -651,11 +651,11 @@
 			<section class="tm-rise mt-5" style="--i:2" aria-label="助手库" data-answer-library>
 				<div class="mb-2 flex items-center gap-2">
 					<span class="tm-eyebrow">助手库</span>
-					<span class="tm-num text-[11px] text-gray-400">{library.length}</span>
+					<span class="tm-num text-2xs text-gray-400">{library.length}</span>
 					{#if library.length && !chosen}
-						<span class="hidden text-[11px] text-gray-400 sm:inline">· 点选可指定作答助手</span>
+						<span class="hidden text-2xs text-gray-400 sm:inline">· 点选可指定作答助手</span>
 					{/if}
-					<a href="/workspace/models" class="ml-auto text-[11px] text-gray-400 hover:text-gray-700 dark:hover:text-gray-200">管理助手 →</a>
+					<a href="/workspace/models" class="ml-auto text-2xs text-gray-400 hover:text-gray-700 dark:hover:text-gray-200">管理助手 →</a>
 				</div>
 				{#if library.length}
 					<div class="flex flex-wrap gap-1.5">
@@ -670,7 +670,7 @@
 							>
 								<AssistantAvatar id={a.id} name={a.name} emoji={a.emoji} size={20} />
 								<span class="truncate text-gray-800 dark:text-gray-100">{a.name}</span>
-								{#if a.source && a.source !== 'manual'}<span class="shrink-0 text-[10px] text-gray-400">{sourceLabel(a.source)}</span>{/if}
+								{#if a.source && a.source !== 'manual'}<span class="shrink-0 text-2xs text-gray-400">{sourceLabel(a.source)}</span>{/if}
 							</button>
 						{/each}
 						{#if library.length > 10}
@@ -697,7 +697,7 @@
 								on:click={() => useQuick(q)}
 								title={q.text}
 							>
-								<span class="text-[13px] font-medium text-gray-900 dark:text-gray-100">{q.title}</span>
+								<span class="text-xsm font-medium text-gray-900 dark:text-gray-100">{q.title}</span>
 								<span class="text-[11.5px] text-gray-500 dark:text-gray-400">{q.hint}</span>
 							</button>
 						</li>
@@ -782,7 +782,7 @@
 								</a>
 								<span class="sc-row-end">
 								<span
-									class="relative shrink-0 rounded-full px-2 py-0.5 text-[11px] {live || drawing
+									class="relative shrink-0 rounded-full px-2 py-0.5 text-2xs {live || drawing
 										? 'sc-lit-badge'
 										: d.status === 'error'
 											? 'bg-red-500/10 text-red-600 dark:text-red-300'

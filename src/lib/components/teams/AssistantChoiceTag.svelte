@@ -19,7 +19,7 @@
 
 {#if label}
 	<span
-		class="whitespace-nowrap rounded-md px-1.5 py-0.5 text-[11px] leading-none ring-1 ring-inset {TONE[key] ??
+		class="whitespace-nowrap rounded-md px-1.5 py-0.5 text-2xs leading-none ring-1 ring-inset {TONE[key] ??
 			TONE.template}"
 		data-assistant-action={key}>{label}</span
 	>

@@ -136,7 +136,7 @@
 		{/if}
 		{#if active}
 			<span
-				class="inline-flex items-center gap-1 rounded-full bg-sky-500/10 px-1.5 py-px text-[11px] font-semibold tabular-nums text-sky-700 dark:text-sky-300"
+				class="inline-flex items-center gap-1 rounded-full bg-sky-500/10 px-1.5 py-px text-2xs font-semibold tabular-nums text-sky-700 dark:text-sky-300"
 				title="{active} 个协作进行中"
 				><span
 					class="teams-badge-live size-1.5 rounded-full bg-sky-500"

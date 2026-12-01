@@ -131,25 +131,25 @@
 					/>
 					{#if plan.workflow === 'dev_pipeline'}
 						<span
-							class="whitespace-nowrap rounded-full bg-violet-500/10 px-2 py-[3px] text-[11px] font-medium leading-none text-violet-700 ring-1 ring-inset ring-violet-500/25 dark:text-violet-300"
+							class="whitespace-nowrap rounded-full bg-violet-500/10 px-2 py-[3px] text-2xs font-medium leading-none text-violet-700 ring-1 ring-inset ring-violet-500/25 dark:text-violet-300"
 							data-plan-workflow="dev_pipeline">多模型研发</span
 						>
 					{:else if plan.workflow === 'dev_lite'}
 						<span
-							class="whitespace-nowrap rounded-full bg-cyan-500/10 px-2 py-[3px] text-[11px] font-medium leading-none text-cyan-700 ring-1 ring-inset ring-cyan-500/25 dark:text-cyan-300"
+							class="whitespace-nowrap rounded-full bg-cyan-500/10 px-2 py-[3px] text-2xs font-medium leading-none text-cyan-700 ring-1 ring-inset ring-cyan-500/25 dark:text-cyan-300"
 							data-plan-workflow="dev_lite"
 							>{plan.promoted_from === 'auto' ? '快速研发 · 自动晋升' : '快速研发'}</span
 						>
 					{:else if plan.workflow === 'work'}
 						<span
-							class="whitespace-nowrap rounded-full bg-amber-500/10 px-2 py-[3px] text-[11px] font-medium leading-none text-amber-700 ring-1 ring-inset ring-amber-500/25 dark:text-amber-300"
+							class="whitespace-nowrap rounded-full bg-amber-500/10 px-2 py-[3px] text-2xs font-medium leading-none text-amber-700 ring-1 ring-inset ring-amber-500/25 dark:text-amber-300"
 							data-plan-workflow="work"
 							>{workflowLabel(plan.workflow, plan.promoted_from, plan.work_preset)}</span
 						>
 					{/if}
 					{#if plan.effort === 'quick'}
 						<span
-							class="whitespace-nowrap rounded-full px-2 py-[3px] text-[11px] font-medium leading-none text-gray-600 ring-1 ring-inset ring-gray-200 dark:text-gray-300 dark:ring-gray-700"
+							class="whitespace-nowrap rounded-full px-2 py-[3px] text-2xs font-medium leading-none text-gray-600 ring-1 ring-inset ring-gray-200 dark:text-gray-300 dark:ring-gray-700"
 							title="简单问题：一个成员直接查清作答，几分钟出结果"
 							data-plan-effort="quick">快答</span
 						>
@@ -176,7 +176,7 @@
 		</section>
 
 		<section
-			class="tm-card-quiet flex flex-col gap-1.5 px-4 py-3 text-[13px] text-gray-700 dark:text-gray-200"
+			class="tm-card-quiet flex flex-col gap-1.5 px-4 py-3 text-xsm text-gray-700 dark:text-gray-200"
 			data-plan-project={plan.project?.path ?? 'none'}
 		>
 			<div class="flex flex-wrap items-center gap-x-2 gap-y-1.5">
@@ -202,7 +202,7 @@
 					>
 					{#if plan.project.auto}
 						<span
-							class="rounded-full bg-sky-50 px-2 py-0.5 text-[11px] text-sky-700 dark:bg-sky-950 dark:text-sky-300"
+							class="rounded-full bg-sky-50 px-2 py-0.5 text-2xs text-sky-700 dark:bg-sky-950 dark:text-sky-300"
 							>目标里点名了它</span
 						>
 					{/if}
@@ -261,7 +261,7 @@
 						>
 					</span>
 					<span
-						class="ml-auto rounded-full bg-sky-500/10 px-2 py-0.5 text-[11px] text-sky-700 ring-1 ring-inset ring-sky-500/20 dark:text-sky-300"
+						class="ml-auto rounded-full bg-sky-500/10 px-2 py-0.5 text-2xs text-sky-700 ring-1 ring-inset ring-sky-500/20 dark:text-sky-300"
 						data-plan-auto-deploy-note
 						>{plan.repo_change === false
 							? '只做分析，不改仓库、不部署'
@@ -367,7 +367,7 @@
 										>{member.role}</span
 									>
 								</div>
-								<div class="mt-1 flex flex-wrap items-center gap-1.5 text-[11px]">
+								<div class="mt-1 flex flex-wrap items-center gap-1.5 text-2xs">
 									{#if member.assistant}
 										<span
 											class="inline-flex max-w-full items-center gap-1 rounded-md bg-orange-500/10 px-1.5 py-0.5 text-orange-800 ring-1 ring-inset ring-orange-500/20 dark:text-orange-200"
@@ -412,7 +412,7 @@
 									{@const note = applied?.[member.name]?.note || a.note}
 									{@const proposal = a.proposal ? proposals.get(a.proposal) : undefined}
 									{#if a.reason || note || proposal}
-										<div class="mt-1 text-[11px] leading-relaxed text-gray-500" data-assistant-why>
+										<div class="mt-1 text-2xs leading-relaxed text-gray-500" data-assistant-why>
 											{#if a.reason}<span>{a.reason}</span>{/if}
 											{#if note}<span class="text-amber-700 dark:text-amber-300">{note}</span>{/if}
 											{#if proposal}
@@ -434,12 +434,12 @@
 										{#if proposal && openPrompt === member.name}
 											<div class="prompt-box mt-1.5 rounded-lg px-2.5 py-2" data-assistant-prompt>
 												{#if proposal.change}
-													<div class="mb-1 text-[11px] text-violet-700 dark:text-violet-300">
+													<div class="mb-1 text-2xs text-violet-700 dark:text-violet-300">
 														{proposal.ref ? '这次升级' : '能做什么'}：{proposal.change}
 													</div>
 												{/if}
 												<pre
-													class="tm-scroll max-h-48 overflow-y-auto whitespace-pre-wrap break-words font-sans text-[11px] leading-relaxed text-gray-600 dark:text-gray-300">{proposal.system_prompt}</pre>
+													class="tm-scroll max-h-48 overflow-y-auto whitespace-pre-wrap break-words font-sans text-2xs leading-relaxed text-gray-600 dark:text-gray-300">{proposal.system_prompt}</pre>
 											</div>
 										{/if}
 									{/if}
@@ -474,13 +474,13 @@
 										>
 									{/each}
 								</select>
-								<span class="min-w-0 truncate text-[11px] text-gray-400"
+								<span class="min-w-0 truncate text-2xs text-gray-400"
 									>{member.kind === 'image' ? '用 gpt-image 生图，只能由 Hermes 执行' : sourceText(member)}</span
 								>
 								{#if member.executor_source === 'user' && editable}
 									<button
 										type="button"
-										class="ml-auto shrink-0 rounded-md px-1.5 py-0.5 text-[11px] text-sky-700 transition hover:bg-sky-50 disabled:opacity-50 dark:text-sky-300 dark:hover:bg-sky-950/40"
+										class="ml-auto shrink-0 rounded-md px-1.5 py-0.5 text-2xs text-sky-700 transition hover:bg-sky-50 disabled:opacity-50 dark:text-sky-300 dark:hover:bg-sky-950/40"
 										disabled={busy}
 										on:click={() =>
 											dispatch('executor', {
@@ -494,21 +494,21 @@
 							</div>
 							{#if d.actual === null}
 								<div
-									class="mt-1.5 text-[11px] leading-relaxed text-red-700 dark:text-red-300"
+									class="mt-1.5 text-2xs leading-relaxed text-red-700 dark:text-red-300"
 									role="alert"
 								>
 									{runnerLabel(d.chosen)} 之后的执行来源都不可用：{d.reason}
 								</div>
 							{:else if d.changed}
 								<div
-									class="mt-1.5 text-[11px] leading-relaxed text-amber-800 dark:text-amber-200"
+									class="mt-1.5 text-2xs leading-relaxed text-amber-800 dark:text-amber-200"
 									data-runner-fallback
 								>
 									实际将由 <b class="font-mono">{runnerLabel(d.actual)}</b> 执行 · {d.reason ||
 										`${runnerLabel(d.chosen)} 现在不可用`}
 								</div>
 							{:else if runnersBy.get(d.chosen)?.available}
-								<div class="mt-1.5 text-[11px] text-emerald-700 dark:text-emerald-300">
+								<div class="mt-1.5 text-2xs text-emerald-700 dark:text-emerald-300">
 									{runnerLabel(d.chosen)} 可用
 								</div>
 							{/if}
@@ -548,13 +548,13 @@
 											>{member.model}</span
 										>
 									{/if}
-									<span class="min-w-0 truncate text-[11px] text-gray-400"
+									<span class="min-w-0 truncate text-2xs text-gray-400"
 										>{modelSourceText(member)}</span
 									>
 									{#if member.model_source === 'user' && editable && member.model_recommended && member.model_recommended !== member.model}
 										<button
 											type="button"
-											class="ml-auto shrink-0 rounded-md px-1.5 py-0.5 text-[11px] text-sky-700 transition hover:bg-sky-50 disabled:opacity-50 dark:text-sky-300 dark:hover:bg-sky-950/40"
+											class="ml-auto shrink-0 rounded-md px-1.5 py-0.5 text-2xs text-sky-700 transition hover:bg-sky-50 disabled:opacity-50 dark:text-sky-300 dark:hover:bg-sky-950/40"
 											disabled={busy}
 											on:click={() =>
 												dispatch('model', { name: member.name, model: '', source: 'auto' })}
@@ -564,7 +564,7 @@
 									{/if}
 								</div>
 								{#if modelHint(member.model)}
-									<div class="mt-1 text-[11px] leading-relaxed text-gray-400">
+									<div class="mt-1 text-2xs leading-relaxed text-gray-400">
 										{modelHint(member.model)}
 									</div>
 								{/if}
@@ -573,7 +573,7 @@
 					</li>
 				{/each}
 			</ul>
-			<p class="mt-2 text-[11px] leading-relaxed text-gray-400">
+			<p class="mt-2 text-2xs leading-relaxed text-gray-400">
 				自动模式按引擎家族顺序选择（Claude：官方 Claude → cchclaude → anyclaude → reclaude；Codex：codex；AGY：offiagy → agy），不跨家族乱滑；你手动指定的执行来源不可用时不会自动顺延，会停下来等你选择。
 			</p>
 		</section>
@@ -592,7 +592,7 @@
 					<li class="step relative pl-9">
 						<div class="mb-2 flex items-center gap-2 text-xs text-gray-500">
 							<span
-								class="step-node tm-num absolute left-0 top-0 grid size-6 place-items-center rounded-full text-[11px] font-semibold"
+								class="step-node tm-num absolute left-0 top-0 grid size-6 place-items-center rounded-full text-2xs font-semibold"
 								>{depth + 1}</span
 							>
 							第 {depth + 1} 步{layer.length > 1 ? ` · ${layer.length} 个任务可并行` : ''}

@@ -56,7 +56,7 @@
 					{#if sources.length}
 						<ul class="flex flex-wrap gap-1.5">
 							{#each sources as source (source.kind + ':' + source.path)}
-								<li class="rounded-md bg-gray-500/10 px-2 py-0.5 font-mono text-[11px] text-gray-600 dark:text-gray-300">
+								<li class="rounded-md bg-gray-500/10 px-2 py-0.5 font-mono text-2xs text-gray-600 dark:text-gray-300">
 									<span class="mr-1 text-gray-400">{kindLabel(source.kind)}</span>{source.path}
 								</li>
 							{/each}

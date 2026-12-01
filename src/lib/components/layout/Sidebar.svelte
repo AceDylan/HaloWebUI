@@ -1419,7 +1419,7 @@
 										draggable="false"
 									/>
 									<div class="min-w-0 flex-1">
-										<div class="line-clamp-1 text-[13px] font-medium leading-5">
+										<div class="line-clamp-1 text-xsm font-medium leading-5">
 											{getModelDisplayParts(assistant).base}
 										</div>
 									</div>
@@ -1705,7 +1705,7 @@
 									</div>
 									<div class="flex-1 text-left min-w-0">
 										<div
-											class="text-[13px] font-medium text-gray-800 dark:text-gray-100 truncate leading-tight"
+											class="text-xsm font-medium text-gray-800 dark:text-gray-100 truncate leading-tight"
 										>
 											{$user?.name}
 										</div>

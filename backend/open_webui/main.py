@@ -734,7 +734,13 @@ app = FastAPI(
 
 @app.exception_handler(RequestValidationError)
 async def log_request_validation_error(request: Request, exc: RequestValidationError):
-    errors = exc.errors()
+    # Without "input": the rejected value can be a password or a whole message.
+    errors = [
+        {key: value for key, value in error.items() if key != "input"}
+        if isinstance(error, dict)
+        else error
+        for error in exc.errors()
+    ]
     first_error = errors[0] if errors else {}
     log.warning(
         "Request validation failed: %s %s first_error=%s errors=%s",

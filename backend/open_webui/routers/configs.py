@@ -579,6 +579,9 @@ async def set_native_tools_config(
 
     payload = form_data.model_dump()
     payload[TOOL_CALLING_MODE_KEY] = mode
+    if getattr(user, "role", None) != "admin":
+        # The terminal tool runs commands on the host: not a user's own setting.
+        payload["ENABLE_TERMINAL_TOOL"] = False
     payload["MAX_TOOL_CALL_ROUNDS"] = normalize_max_tool_call_rounds(
         payload.get("MAX_TOOL_CALL_ROUNDS"),
         default=MAX_TOOL_CALL_ROUNDS_DEFAULT,

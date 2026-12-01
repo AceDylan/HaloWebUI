@@ -2736,21 +2736,23 @@ async def generate_chat_completion(
                             else:
                                 _safe_hdrs[k] = v
                         log.info(f"[ANTHROPIC DEBUG] POST {actual_url} headers={_safe_hdrs}")
-                        # Dump full payload body (redact long message content)
-                        _dump = dict(attempt_payload)
-                        _dump_msgs = []
-                        for _m in _dump.get("messages", []):
-                            _mc = _m.get("content")
-                            if isinstance(_mc, str) and len(_mc) > 200:
-                                _mc = _mc[:200] + "...(truncated)"
-                            elif isinstance(_mc, list):
-                                _mc = [
-                                    {**b, "text": b["text"][:200] + "...(truncated)"} if isinstance(b, dict) and isinstance(b.get("text"), str) and len(b.get("text", "")) > 200 else b
-                                    for b in _mc
-                                ]
-                            _dump_msgs.append({**_m, "content": _mc})
-                        _dump["messages"] = _dump_msgs
-                        log.info(f"[ANTHROPIC DEBUG] FULL BODY: {json.dumps(_dump, ensure_ascii=False, default=str)}")
+                        # Dump full payload body (redact long message content). Debug
+                        # only: it carries the conversation and the system prompt.
+                        if log.isEnabledFor(logging.DEBUG):
+                            _dump = dict(attempt_payload)
+                            _dump_msgs = []
+                            for _m in _dump.get("messages", []):
+                                _mc = _m.get("content")
+                                if isinstance(_mc, str) and len(_mc) > 200:
+                                    _mc = _mc[:200] + "...(truncated)"
+                                elif isinstance(_mc, list):
+                                    _mc = [
+                                        {**b, "text": b["text"][:200] + "...(truncated)"} if isinstance(b, dict) and isinstance(b.get("text"), str) and len(b.get("text", "")) > 200 else b
+                                        for b in _mc
+                                    ]
+                                _dump_msgs.append({**_m, "content": _mc})
+                            _dump["messages"] = _dump_msgs
+                            log.debug(f"[ANTHROPIC DEBUG] FULL BODY: {json.dumps(_dump, ensure_ascii=False, default=str)}")
 
                         async with _post_preserve_method(session, actual_url, json_data=attempt_payload, headers=headers) as response:
                             log.info(f"[ANTHROPIC DEBUG] response status={response.status}")
@@ -2796,7 +2798,7 @@ async def generate_chat_completion(
                                 if not chunk_str:
                                     continue
                                 if not _first_chunk_logged:
-                                    log.info(f"[ANTHROPIC DEBUG] first chunk: {chunk_str[:500]}")
+                                    log.debug(f"[ANTHROPIC DEBUG] first chunk: {chunk_str[:500]}")
                                     _first_chunk_logged = True
                                 buf += chunk_str
 

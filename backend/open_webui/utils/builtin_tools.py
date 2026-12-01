@@ -1456,9 +1456,12 @@ def get_builtin_tools(
     # -------------------------
     # Terminal tool
     # -------------------------
+    # A shell on the host: administrators only, whatever a user's own tool
+    # settings say (POST /configs/native_tools refuses to switch it on for others).
     if (
         bool((native_cfg or {}).get("ENABLE_TERMINAL_TOOL", False))
         and ENABLE_TERMINAL.value
+        and getattr(user, "role", None) == "admin"
     ):
 
         def _terminal_env_desc() -> str:

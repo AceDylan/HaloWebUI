@@ -906,6 +906,17 @@ async def set_auto_deploy(request: Request, team_id: str, form: AutoDeployForm, 
 _PASS_HEADERS = ("Content-Type", "Content-Disposition", "Cache-Control", "Content-Security-Policy")
 
 
+def _safe_workspace_path(path: str) -> bool:
+    """A relative path inside the team's workspace. quote() leaves "/" and "." alone
+    and the HTTP client normalises "..", so "../../x" or "/x" would leave the
+    /v1/halo-teams/<id>/files/ prefix on the Hermes side: refused here."""
+    if not path or len(path) > 1000 or "\x00" in path or "\\" in path:
+        return False
+    if path.startswith("/"):
+        return False
+    return all(segment not in ("..", ".") for segment in path.split("/"))
+
+
 @router.get("/{team_id}/files/{path:path}", dependencies=[Depends(_enabled)])
 async def get_file(request: Request, team_id: str, path: str, user=Depends(get_verified_user)):
     """A file from the team's workspace (images in the conclusion load through here with the
@@ -915,7 +926,7 @@ async def get_file(request: Request, team_id: str, path: str, user=Depends(get_v
     from fastapi.responses import Response
 
     team, target = await _running_target(request, team_id, user)
-    if not path or len(path) > 1000 or "\x00" in path:
+    if not _safe_workspace_path(path):
         raise HTTPException(status_code=404, detail="文件不存在")
     try:
         data, headers = await hermes_file(target, f"/{team.id}/files/{quote(path)}")

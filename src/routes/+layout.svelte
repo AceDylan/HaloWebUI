@@ -1,7 +1,7 @@
 <script>
 	import { io } from 'socket.io-client';
 
-	import { onMount, tick, setContext } from 'svelte';
+	import { onDestroy, onMount, tick, setContext } from 'svelte';
 	import {
 		config,
 		user,
@@ -652,6 +652,9 @@
 		}
 	};
 
+	let teardownLayout = null;
+	onDestroy(() => teardownLayout?.());
+
 	onMount(async () => {
 		initScrollbarAutohide();
 
@@ -842,7 +845,8 @@
 		document.getElementById('splash-screen')?.remove();
 		loaded = true;
 
-		return () => {
+		// (an async onMount's returned function is ignored by Svelte: onDestroy calls this)
+		teardownLayout = () => {
 			cleanupPWA?.();
 			unsubscribeUser?.();
 			unsubscribeUser = null;

@@ -595,6 +595,11 @@
 	// fresh=true 刚清掉的会话状态又捡回来;地址上若还留着 ?q=,同一个问题就发两遍、建两个对话。
 	let clearingChatIdForNewChat = false;
 	let selectedAssistantSceneUnsubscriber: Unsubscriber | undefined;
+	let showControlsUnsubscriber: Unsubscriber | undefined;
+	// `/` ↔ `/c/<id>` destroys this component and builds a new one; anything the async onMount
+	// still sets up after that must be undone at once, or the old instance (history and all)
+	// stays reachable for as long as the tab is open (the Hub hides its frame, never closes it).
+	let chatDestroyed = false;
 
 	let selectedModels = [''];
 	let atSelectedModel: Model | undefined;
@@ -3586,7 +3591,8 @@
 			webSearchSelectionSyncReady = true;
 		}
 
-		showControls.subscribe(async (value) => {
+		showControlsUnsubscriber?.();
+		showControlsUnsubscriber = showControls.subscribe(async (value) => {
 			if (controlPane && !$mobile) {
 				try {
 					if (value) {
@@ -3624,7 +3630,13 @@
 		const chatInput = document.getElementById('chat-input');
 		chatInput?.focus();
 
-		chats.subscribe(() => {});
+		if (chatDestroyed) {
+			// destroyed while the mount above was still waiting (temporary chat → goto('/'))
+			showControlsUnsubscriber?.();
+			selectedAssistantSceneUnsubscriber?.();
+			chatIdUnsubscriber?.();
+			return;
+		}
 
 		if ($models.length === 0) {
 			void ensureModels(localStorage.token, { reason: 'chat' }).catch((error) => {
@@ -3636,6 +3648,7 @@
 
 		// Restore follow mode when the bottom sentinel becomes visible again.
 		await tick();
+		if (chatDestroyed) return;
 		if (scrollSentinel && messagesContainerElement) {
 			scrollObserver = new IntersectionObserver(
 				([entry]) => {
@@ -3658,12 +3671,14 @@
 	});
 
 	onDestroy(() => {
+		chatDestroyed = true;
 		activeChatLoadToken++;
 		composerStateSyncReady = false;
 		liveChatSync.dispose();
 		cleanupLiveChatSync?.();
 		chatIdUnsubscriber?.();
 		selectedAssistantSceneUnsubscriber?.();
+		showControlsUnsubscriber?.();
 		clearMessageOutlineHideTimer();
 		messageOutlineVisibleStore.set(false);
 		if (selectionThreadsPersistTimeout) {
@@ -6249,13 +6264,16 @@
 
 			const chatEventEmitter = await getChatEventEmitter(getModelRequestId(finalModel), _chatId);
 
-			resetAutoScrollLock();
-			scrollToBottom();
-			await sendPromptSocket(requestHistory, finalModel, responseMessageId, _chatId, {
-				discussion: buildDiscussionRequestPayload(discussionParticipantIds)
-			});
-
-			if (chatEventEmitter) clearInterval(chatEventEmitter);
+			// a failed send must not leave the once-a-second usage ping running for good
+			try {
+				resetAutoScrollLock();
+				scrollToBottom();
+				await sendPromptSocket(requestHistory, finalModel, responseMessageId, _chatId, {
+					discussion: buildDiscussionRequestPayload(discussionParticipantIds)
+				});
+			} finally {
+				if (chatEventEmitter) clearInterval(chatEventEmitter);
+			}
 
 			currentChatPage.set(1);
 			chats.set(await getChatList(localStorage.token, $currentChatPage));
@@ -6371,11 +6389,13 @@
 
 					const chatEventEmitter = await getChatEventEmitter(getModelRequestId(model), _chatId);
 
-					resetAutoScrollLock();
-					scrollToBottom();
-					await sendPromptSocket(requestHistory, model, responseMessageId, _chatId);
-
-					if (chatEventEmitter) clearInterval(chatEventEmitter);
+					try {
+						resetAutoScrollLock();
+						scrollToBottom();
+						await sendPromptSocket(requestHistory, model, responseMessageId, _chatId);
+					} finally {
+						if (chatEventEmitter) clearInterval(chatEventEmitter);
+					}
 				} else {
 					toast.error($i18n.t(`Model {{modelId}} not found`, { modelId }));
 				}

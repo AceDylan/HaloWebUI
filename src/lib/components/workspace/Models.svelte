@@ -8,6 +8,7 @@
 	const { saveAs } = fileSaver;
 
 	import { onMount, getContext, tick } from 'svelte';
+	import { trackShiftKey } from '$lib/utils/shift-key';
 	import { goto } from '$app/navigation';
 	const i18n = getContext('i18n');
 
@@ -283,33 +284,10 @@
 		group_ids = groups.map((group) => group.id);
 
 		loaded = true;
-
-		const onKeyDown = (event) => {
-			if (event.key === 'Shift') {
-				shiftKey = true;
-			}
-		};
-
-		const onKeyUp = (event) => {
-			if (event.key === 'Shift') {
-				shiftKey = false;
-			}
-		};
-
-		const onBlur = () => {
-			shiftKey = false;
-		};
-
-		window.addEventListener('keydown', onKeyDown);
-		window.addEventListener('keyup', onKeyUp);
-		window.addEventListener('blur', onBlur);
-
-		return () => {
-			window.removeEventListener('keydown', onKeyDown);
-			window.removeEventListener('keyup', onKeyUp);
-			window.removeEventListener('blur', onBlur);
-		};
 	});
+
+	// Shift held: delete without asking (synchronous, so the listeners go with the page)
+	onMount(() => trackShiftKey((down) => (shiftKey = down)));
 </script>
 
 <svelte:head>

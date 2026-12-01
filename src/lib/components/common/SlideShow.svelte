@@ -11,9 +11,10 @@
 	let selectedImageIdx = 0;
 
 	onMount(() => {
-		setInterval(() => {
+		const timer = setInterval(() => {
 			selectedImageIdx = (selectedImageIdx + 1) % (imageUrls.length - 1);
 		}, duration);
+		return () => clearInterval(timer);
 	});
 </script>
 

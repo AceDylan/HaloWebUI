@@ -29,6 +29,8 @@
 	export let imageGenerationEnabled = false;
 
 	let wakeLock = null;
+	let onWakeLockVisibility: (() => Promise<void>) | null = null;
+	let overlayDestroyed = false;
 
 	let model = null;
 
@@ -658,14 +660,21 @@
 
 		if ('wakeLock' in navigator) {
 			await setWakeLock();
+			if (overlayDestroyed) {
+				void wakeLock?.release?.();
+				return;
+			}
 
-			document.addEventListener('visibilitychange', async () => {
-				// Re-request the wake lock if the document becomes visible
+			// Re-request the wake lock if the document becomes visible
+			onWakeLockVisibility = async () => {
 				if (wakeLock !== null && document.visibilityState === 'visible') {
 					await setWakeLock();
 				}
-			});
+			};
+			document.addEventListener('visibilitychange', onWakeLockVisibility);
 		}
+		// closed while the wake lock was being asked for: start nothing
+		if (overlayDestroyed) return;
 
 		model = findModelByIdentity($models, modelId);
 
@@ -674,27 +683,19 @@
 		eventTarget.addEventListener('chat:start', chatStartHandler);
 		eventTarget.addEventListener('chat', chatEventHandler);
 		eventTarget.addEventListener('chat:finish', chatFinishHandler);
-
-		return async () => {
-			await stopAllAudio();
-
-			stopAudioStream();
-
-			eventTarget.removeEventListener('chat:start', chatStartHandler);
-			eventTarget.removeEventListener('chat', chatEventHandler);
-			eventTarget.removeEventListener('chat:finish', chatFinishHandler);
-
-			audioAbortController.abort();
-			await tick();
-
-			await stopAllAudio();
-
-			await stopRecordingCallback(false);
-			await stopCamera();
-		};
+		// (an async onMount's returned cleanup is ignored by Svelte: onDestroy below undoes all this)
 	});
 
 	onDestroy(async () => {
+		overlayDestroyed = true;
+		if (onWakeLockVisibility) document.removeEventListener('visibilitychange', onWakeLockVisibility);
+		eventTarget.removeEventListener('chat:start', chatStartHandler);
+		eventTarget.removeEventListener('chat', chatEventHandler);
+		eventTarget.removeEventListener('chat:finish', chatFinishHandler);
+		// the screen may sleep again once the call is closed
+		void wakeLock?.release?.().catch?.(() => {});
+		wakeLock = null;
+
 		await stopAllAudio();
 		await stopRecordingCallback(false);
 		await stopCamera();

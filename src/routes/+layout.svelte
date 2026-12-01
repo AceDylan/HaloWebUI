@@ -26,7 +26,8 @@
 	import { Toaster, toast } from 'svelte-sonner';
 
 	import { executeToolServer, getBackendConfig } from '$lib/apis';
-	import { getSessionUser } from '$lib/apis/auths';
+	import { checkSessionToken, getSessionUser } from '$lib/apis/auths';
+	import { createSessionRenewal } from '$lib/utils/session-renewal';
 	import { isPublicSharePath } from '$lib/utils/public-share';
 	import { APP_NAME } from '$lib/constants';
 
@@ -130,6 +131,24 @@
 	const handleSocketConnectError = (err) => {
 		console.log('connect_error', err);
 	};
+
+	// A tab open for weeks stays signed in (session-renewal.ts): the session check every few
+	// hours and when the page comes back, its renewed token kept; only a definite 401 signs out.
+	const sessionRenewal = createSessionRenewal({
+		check: checkSessionToken,
+		getToken: () => localStorage.token,
+		onToken: (token) => {
+			localStorage.token = token;
+			user.update((value) => (value ? { ...value, token } : value));
+		},
+		onUnauthorized: () => {
+			localStorage.removeItem('token');
+			const here = `${window.location.pathname}${window.location.search}`;
+			// framed by the Bookmark Hub: it signs this tab in again (see hub-embed)
+			requestHubReauth(null, window.location.pathname);
+			window.location.replace(`/auth?redirect=${encodeURIComponent(here)}`);
+		}
+	});
 
 	// 「重连中」 under the top bar while the socket stays down (connection-watch.ts decides when).
 	const connectionWatch = createConnectionWatch({
@@ -695,6 +714,7 @@
 			document.documentElement.classList.toggle('motion-paused', document.hidden);
 			connectionWatch.visible(!document.hidden);
 			if (document.visibilityState === 'visible') {
+				sessionRenewal.visible();
 				isLastActiveTab.set(true); // This tab is now the active tab
 				bc.postMessage('active'); // Notify other tabs that this tab is active
 			}
@@ -743,7 +763,9 @@
 		unsubscribeUser = user.subscribe((value) => {
 			if (value) {
 				attachSocketEventHandlers(currentSocket);
+				sessionRenewal.start();
 			} else {
+				sessionRenewal.stop();
 				currentSocket?.off('chat-events', chatEventHandler);
 				currentSocket?.off('channel-events', channelEventHandler);
 			}
@@ -855,6 +877,7 @@
 			bc.close();
 			teardownSocket(currentSocket);
 			connectionWatch.dispose();
+			sessionRenewal.stop();
 			window.removeEventListener('resize', onResize);
 			window.removeEventListener('message', onHubTheme);
 		};

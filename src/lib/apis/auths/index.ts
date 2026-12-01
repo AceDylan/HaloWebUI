@@ -99,6 +99,25 @@ export const getSessionUser = async (token: string) => {
 	return res;
 };
 
+/** The session check for session-renewal.ts: the status and the token handed back (renewed once
+ *  the old one is past half its life), or null when there was no answer at all. Never throws. */
+export const checkSessionToken = async (
+	token: string
+): Promise<{ status: number; token?: string | null } | null> => {
+	try {
+		const res = await fetch(`${WEBUI_API_BASE_URL}/auths/`, {
+			method: 'GET',
+			headers: { Authorization: `Bearer ${token}` },
+			credentials: 'include'
+		});
+		if (!res.ok) return { status: res.status };
+		const body = await res.json().catch(() => null);
+		return { status: res.status, token: typeof body?.token === 'string' ? body.token : null };
+	} catch {
+		return null;
+	}
+};
+
 export const ldapUserSignIn = async (user: string, password: string) => {
 	let error = null;
 

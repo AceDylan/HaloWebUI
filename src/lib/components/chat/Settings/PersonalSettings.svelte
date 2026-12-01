@@ -1,6 +1,5 @@
 <script lang="ts">
 	import { toast } from 'svelte-sonner';
-	import { formatError } from '$lib/utils/format-error';
 	import { onMount, getContext, tick } from 'svelte';
 	import { slide } from 'svelte/transition';
 	import { quintOut } from 'svelte/easing';
@@ -463,7 +462,7 @@
 							</div>
 						</div>
 						<div class="flex justify-end">
-							<button class="px-4 py-2 text-sm font-medium bg-gray-900 text-white dark:bg-white dark:text-gray-900 rounded-lg hover:opacity-90 transition active:scale-[0.98]" type="button" on:click={updatePasswordHandler}>
+							<button class="halo-button halo-button--primary" type="button" on:click={updatePasswordHandler}>
 								{$i18n.t('Confirm')}
 							</button>
 						</div>

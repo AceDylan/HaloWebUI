@@ -4549,46 +4549,26 @@ def _is_allowed_internal_url(
 def load_url_image_data(
     url, headers=None, allowed_base_urls: Optional[list[str]] = None
 ):
+    """(bytes, content type) of the image at ``url``, or None.
+
+    ``headers`` (a provider's or ComfyUI's key) go only to the origins in
+    ``allowed_base_urls`` — the admin-configured base URLs — and those origins
+    may be internal. Any other URL is fetched without credentials and only when
+    its host resolves to public addresses (utils/safe_image_fetch.py)."""
+    from open_webui.utils.safe_image_fetch import UnsafeImageUrl, fetch_image
+
     try:
-        # Basic SSRF protection: reject private/internal URLs
-        from urllib.parse import urlparse
-        import ipaddress
-
-        parsed = urlparse(url)
-        hostname = parsed.hostname or ""
-        allow_internal = _is_allowed_internal_url(url, allowed_base_urls)
-
-        if not allow_internal and (
-            hostname in ("localhost", "127.0.0.1", "::1", "0.0.0.0")
-            or hostname.endswith(".local")
-        ):
-            log.warning(f"Blocked SSRF attempt to internal URL: {hostname}")
-            return None
-        try:
-            ip = ipaddress.ip_address(hostname)
-            if not allow_internal and (
-                ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved
-            ):
-                log.warning(f"Blocked SSRF attempt to private IP: {ip}")
-                return None
-        except ValueError:
-            pass  # hostname is not an IP literal, OK
-
-        if headers:
-            r = requests.get(url, headers=headers, timeout=15)
-        else:
-            r = requests.get(url, timeout=15)
-
-        r.raise_for_status()
-        if r.headers["content-type"].split("/")[0] == "image":
-            mime_type = r.headers["content-type"]
-            return r.content, mime_type
-        else:
-            log.error("Url does not point to an image.")
-            return None
-
+        data, mime_type = fetch_image(
+            str(url or "").strip(),
+            headers=headers,
+            trusted_origins=allowed_base_urls or (),
+        )
+        return data, mime_type
+    except UnsafeImageUrl as e:
+        log.warning("image URL refused (%s): %s", e, str(url)[:200])
+        return None
     except Exception as e:
-        log.exception(f"Error saving image: {e}")
+        log.exception(f"Error loading image from URL: {e}")
         return None
 
 
@@ -6047,16 +6027,10 @@ def _resolve_image_edit_input(
         mime_type, data = resolved
         return mime_type, data
 
-    token_obj = getattr(getattr(request, "state", None), "token", None)
-    session_token = getattr(token_obj, "credentials", None) if token_obj else None
-    auth_headers = (
-        {"Authorization": f"Bearer {session_token}"} if session_token else None
-    )
-    loaded = load_url_image_data(
-        str(image_url).strip(),
-        auth_headers,
-        allowed_base_urls=[str(request.base_url).rstrip("/")],
-    )
+    # Not one of this site's files (those were read above, with the owner
+    # check): an outside address, fetched without the person's session token.
+    # request.base_url comes from the Host header, so it vouches for nothing.
+    loaded = load_url_image_data(str(image_url).strip())
     if not loaded:
         return None
     return loaded[1], loaded[0]

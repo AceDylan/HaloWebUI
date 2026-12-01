@@ -724,35 +724,37 @@ def get_builtin_tools(
             if not prompt or not str(prompt).strip():
                 raise ValueError("prompt is required")
 
-            def absolutize(url: str) -> str:
-                u = str(url or "").strip()
-                if not u:
-                    return u
-                if u.startswith("/"):
-                    return str(request.base_url).rstrip("/") + u
-                return u
+            def load_input(url: str) -> Optional[tuple[bytes, str]]:
+                """A file of this site (/api/v1/files/<id>/content, a data: URL) is
+                read directly, with the owner check; anything else is an outside
+                address, fetched without the person's session token (the model
+                chooses this URL: it must never carry the sign-in elsewhere)."""
+                from open_webui.utils.chat_image_refs import resolve_chat_image_url_to_bytes
 
-            token_obj = getattr(getattr(request, "state", None), "token", None)
-            session_token = getattr(token_obj, "credentials", None) if token_obj else None
-            auth_headers = (
-                {"Authorization": f"Bearer {session_token}"} if session_token else None
-            )
+                resolved = resolve_chat_image_url_to_bytes(
+                    url,
+                    user_id=getattr(user, "id", None),
+                    is_admin=getattr(user, "role", "") == "admin",
+                )
+                if resolved:
+                    mime_type, data = resolved
+                    return data, mime_type
+                return load_url_image_data(str(url or "").strip())
 
-            resolved_image_url = absolutize(image_url)
-            resolved_mask_url = absolutize(mask_url) if mask_url else None
-
-            image_loaded = await asyncio.to_thread(
-                load_url_image_data, resolved_image_url, auth_headers
-            )
+            try:
+                image_loaded = await asyncio.to_thread(load_input, image_url)
+            except FileNotFoundError:
+                image_loaded = None
             if not image_loaded:
                 raise ValueError("Failed to load image from image_url")
             image_bytes, image_mime = image_loaded
 
             mask_bytes = None
-            if resolved_mask_url:
-                mask_loaded = await asyncio.to_thread(
-                    load_url_image_data, resolved_mask_url, auth_headers
-                )
+            if mask_url:
+                try:
+                    mask_loaded = await asyncio.to_thread(load_input, mask_url)
+                except FileNotFoundError:
+                    mask_loaded = None
                 if not mask_loaded:
                     raise ValueError("Failed to load mask from mask_url")
                 mask_bytes, _mask_mime = mask_loaded
@@ -918,7 +920,10 @@ def get_builtin_tools(
                 images: List[dict] = []
                 for image in res.get("data", []) or []:
                     if image_url := image.get("url", None):
-                        loaded = load_url_image_data(image_url, headers)
+                        # the provider's key only to the provider's own origin
+                        loaded = load_url_image_data(
+                            image_url, headers, allowed_base_urls=[base_url]
+                        )
                         if not loaded:
                             continue
                         img_data, content_type = loaded

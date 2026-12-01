@@ -75,6 +75,16 @@
 	export let grow = false;
 
 	export let disabled = false;
+
+	// The header opens with a pointer (pointerup) and, as a button, with Enter or Space; keys typed
+	// in the content below it (inside the same element when `grow`) do not toggle it.
+	const toggleFromKeyboard = (event: KeyboardEvent) => {
+		if (event.target !== event.currentTarget || disabled) return;
+		if (event.key === 'Enter' || event.key === ' ') {
+			event.preventDefault();
+			open = !open;
+		}
+	};
 	export let hide = false;
 	// The reply around this block has stopped streaming: a tool call still
 	// marked running never reported back and shows as interrupted.
@@ -329,11 +339,16 @@
 				: attributes?.type === 'warning'
 					? 'w-full rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-amber-800 dark:border-amber-800/50 dark:bg-amber-900/20 dark:text-amber-200'
 					: ''}"
+			role="button"
+			tabindex={disabled ? -1 : 0}
+			aria-expanded={open}
+			aria-disabled={disabled}
 			on:pointerup={() => {
 				if (!disabled) {
 					open = !open;
 				}
 			}}
+			on:keydown={toggleFromKeyboard}
 		>
 			<div
 				class=" w-full font-medium flex items-center justify-between gap-2 {attributes?.done &&
@@ -415,11 +430,16 @@
 		<!-- svelte-ignore a11y-click-events-have-key-events -->
 		<div
 			class="{buttonClassName} cursor-pointer"
+			role="button"
+			tabindex={disabled ? -1 : 0}
+			aria-expanded={open}
+			aria-disabled={disabled}
 			on:pointerup={() => {
 				if (!disabled) {
 					open = !open;
 				}
 			}}
+			on:keydown={toggleFromKeyboard}
 		>
 			<div>
 				<div class="flex items-start justify-between">

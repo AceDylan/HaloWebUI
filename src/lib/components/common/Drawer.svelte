@@ -3,6 +3,7 @@
 	import { fly } from 'svelte/transition';
 	import { isApp } from '$lib/stores';
 	import { lockBodyScroll, unlockBodyScroll } from '$lib/utils/body-scroll-lock';
+	import { rememberFocus, trapTab } from '$lib/utils/focus-trap';
 
 	const dispatch = createEventDispatcher();
 
@@ -22,7 +23,13 @@
 		if (event.key === 'Escape' && isTopModal()) {
 			show = false;
 		}
+		if (event.key === 'Tab' && modalElement && isTopModal()) {
+			trapTab(event, modalElement);
+		}
 	};
+
+	// Focus moves into the drawer while it is open and back where it was when it closes.
+	let restoreFocus: ((dialog?: HTMLElement | null) => void) | null = null;
 
 	const isTopModal = () => {
 		const modals = document.getElementsByClassName('modal');
@@ -32,10 +39,16 @@
 	const attachDrawer = () => {
 		if (!modalElement || isAttached) return;
 
+		restoreFocus = rememberFocus();
 		document.body.appendChild(modalElement);
 		window.addEventListener('keydown', handleKeyDown);
 		lockBodyScroll();
 		isAttached = true;
+		requestAnimationFrame(() => {
+			if (isAttached && modalElement && !modalElement.contains(document.activeElement)) {
+				modalElement.focus({ preventScroll: true });
+			}
+		});
 	};
 
 	const detachDrawer = () => {
@@ -43,6 +56,9 @@
 
 		dispatch('close');
 		window.removeEventListener('keydown', handleKeyDown);
+		const element = modalElement;
+		const restore = restoreFocus;
+		restoreFocus = null;
 
 		if (document.body.contains(modalElement)) {
 			document.body.removeChild(modalElement);
@@ -50,6 +66,7 @@
 
 		unlockBodyScroll();
 		isAttached = false;
+		restore?.(element);
 	};
 
 	$: if (show && modalElement) {
@@ -69,7 +86,10 @@
 
 <div
 	bind:this={modalElement}
-	class="modal fixed right-0 {$isApp
+	role="dialog"
+	aria-modal="true"
+	tabindex="-1"
+	class="modal outline-none fixed right-0 {$isApp
 		? ' ml-[4.5rem] max-w-[calc(100%-4.5rem)]'
 		: ''} left-0 top-0 bg-black/60 w-full h-screen max-h-[100dvh] flex {placement ===
 		'right'

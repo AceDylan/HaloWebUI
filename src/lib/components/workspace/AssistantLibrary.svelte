@@ -226,7 +226,16 @@
 						<!-- svelte-ignore a11y-no-static-element-interactions -->
 						<div
 							class="glass-item group relative p-4 transition cursor-pointer"
+							role="button"
+							tabindex="0"
 							on:click={() => openDetail(agent)}
+							on:keydown={(event) => {
+								if (event.target !== event.currentTarget) return;
+								if (event.key === 'Enter' || event.key === ' ') {
+									event.preventDefault();
+									openDetail(agent);
+								}
+							}}
 						>
 							<div class="flex items-start gap-3">
 								<div

@@ -4,6 +4,7 @@
 
 	import { flyAndScale } from '$lib/utils/transitions';
 	import { lockBodyScroll, unlockBodyScroll } from '$lib/utils/body-scroll-lock';
+	import { trapTab } from '$lib/utils/focus-trap';
 	export let show = true;
 	export let size = 'md';
 	export let containerClassName = 'p-3';
@@ -124,8 +125,11 @@
 
 	const handleKeyDown = (event: KeyboardEvent) => {
 		if (event.key === 'Escape' && isTopModal() && dismissible) {
-			console.log('Escape');
 			show = false;
+		}
+		// Tab and Shift+Tab stay inside the dialog on top
+		if (event.key === 'Tab' && modalElement && isTopModal()) {
+			trapTab(event, modalElement);
 		}
 	};
 

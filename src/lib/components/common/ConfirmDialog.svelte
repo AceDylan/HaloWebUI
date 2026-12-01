@@ -10,6 +10,7 @@
 	import { flyAndScale } from '$lib/utils/transitions';
 	import { marked } from 'marked';
 	import { lockBodyScroll, unlockBodyScroll } from '$lib/utils/body-scroll-lock';
+	import { rememberFocus, trapTab } from '$lib/utils/focus-trap';
 
 	export let title = '';
 	export let message = '';
@@ -34,6 +35,8 @@
 
 	export let show = false;
 
+	const titleId = `confirm-dialog-${Math.random().toString(36).slice(2, 9)}`;
+
 	$: if (show) {
 		init();
 	}
@@ -47,6 +50,10 @@
 	};
 
 	const handleKeyDown = (event: KeyboardEvent) => {
+		if (event.key === 'Tab' && modalElement) {
+			trapTab(event, modalElement);
+			return;
+		}
 		if (event.key === 'Escape') {
 			if (cancelDisabled) return;
 			show = false;
@@ -83,19 +90,31 @@
 		mounted = true;
 	});
 
+	// Focus moves into the dialog while it is open and back where it was when it closes.
+	let restoreFocus: ((dialog?: HTMLElement | null) => void) | null = null;
+
 	const attachDialog = () => {
 		if (!modalElement || isAttached) return;
 
+		restoreFocus = rememberFocus();
 		document.body.appendChild(modalElement);
 		window.addEventListener('keydown', handleKeyDown);
 		lockBodyScroll();
 		isAttached = true;
+		requestAnimationFrame(() => {
+			if (!isAttached || !modalElement || modalElement.contains(document.activeElement)) return;
+			const field = modalElement.querySelector<HTMLElement>('textarea, input');
+			(field ?? modalElement).focus({ preventScroll: true });
+		});
 	};
 
 	const detachDialog = () => {
 		if (!modalElement || !isAttached) return;
 
 		window.removeEventListener('keydown', handleKeyDown);
+		const element = modalElement;
+		const restore = restoreFocus;
+		restoreFocus = null;
 
 		if (document.body.contains(modalElement)) {
 			document.body.removeChild(modalElement);
@@ -103,6 +122,7 @@
 
 		unlockBodyScroll();
 		isAttached = false;
+		restore?.(element);
 	};
 
 	$: if (mounted) {
@@ -124,7 +144,11 @@
 	<!-- svelte-ignore a11y-no-static-element-interactions -->
 	<div
 		bind:this={modalElement}
-		class=" fixed top-0 right-0 left-0 bottom-0 bg-black/60 w-full h-screen max-h-[100dvh] flex justify-center z-99999999 overflow-hidden overscroll-contain"
+		role="dialog"
+		aria-modal="true"
+		aria-labelledby={titleId}
+		tabindex="-1"
+		class=" fixed top-0 right-0 left-0 bottom-0 bg-black/60 w-full h-screen max-h-[100dvh] flex justify-center z-99999999 overflow-hidden overscroll-contain outline-none"
 		in:fade={{ duration: 10 }}
 		on:mousedown={() => {
 			if (cancelDisabled) return;
@@ -140,7 +164,7 @@
 			}}
 		>
 			<div class="px-[1.75rem] py-6 flex flex-col">
-				<div class=" text-lg font-medium dark:text-gray-200 mb-2.5">
+				<div id={titleId} class=" text-lg font-medium dark:text-gray-200 mb-2.5">
 					{#if title !== ''}
 						{title}
 					{:else}

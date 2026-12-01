@@ -154,6 +154,18 @@ body {
 	outline-offset: 2px;
 }
 
+/* Fields that turned their outline off and have no focus style of their own (~170): reached with
+   the keyboard, they show where the focus is. Only while the keyboard is in use
+   (html[data-keyboard-nav], utils/keyboard-nav.ts): text fields match :focus-visible on any
+   focus, and mouse / touch users keep the look they have. */
+html[data-keyboard-nav]
+	:is(input, textarea, select, [contenteditable='true']):focus:not([class*='focus:']):not(
+		[class*='focus-visible:']
+	):not([class*='focus-within:']) {
+	outline: 2px solid color-mix(in oklab, var(--color-primary-500) 70%, transparent);
+	outline-offset: 1px;
+}
+
 .font-display {
 	font-family: var(--font-display);
 	letter-spacing: -0.022em;

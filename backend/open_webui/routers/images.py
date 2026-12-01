@@ -4372,18 +4372,51 @@ _GIF_PROMPT_SUFFIX = (
 )
 
 
-def _aspect_prompt_hint(size: Optional[str]) -> str:
-    """Names the requested shape in words for an exact WxH size.
+# Longest side over shortest side an OpenAI-route aspect ratio may ask for (21:9 is 2.33).
+_OPENAI_ASPECT_RATIO_MAX_ELONGATION = 4
+_OPENAI_ASPECT_RATIO_RE = re.compile(
+    r"^\s*(\d{1,4}(?:\.\d{1,3})?)\s*:\s*(\d{1,4}(?:\.\d{1,3})?)\s*$"
+)
+
+
+def _parse_openai_aspect_ratio(value: Optional[str]) -> Optional[str]:
+    """A `W:H` asked of an OpenAI images route, which has no such field: it is only said in
+    the prompt. Positive whole or decimal numbers (9:16, 2.39:1), at most 4:1 either way;
+    whole numbers are reduced (18:32 -> 9:16). Gemini and Grok keep their own lists."""
+    match = _OPENAI_ASPECT_RATIO_RE.match(str(value or ""))
+    if not match:
+        return None
+    width, height = float(match.group(1)), float(match.group(2))
+    if width <= 0 or height <= 0:
+        return None
+    if max(width, height) / min(width, height) > _OPENAI_ASPECT_RATIO_MAX_ELONGATION:
+        return None
+    if width.is_integer() and height.is_integer():
+        import math
+
+        divisor = math.gcd(int(width), int(height))
+        return f"{int(width) // divisor}:{int(height) // divisor}"
+    return f"{width:g}:{height:g}"
+
+
+def _aspect_prompt_hint(size: Optional[str], aspect_ratio: Optional[str] = None) -> str:
+    """Names the requested shape in words: an exact WxH size's, else an asked `W:H`.
 
     The cch gpt-image route (ChatGPT Codex subscription) ignores `size`: it draws about
     1.57 MP with the shape the prompt describes, so a 3072x2048 request came back
     1536x1024 and a square one 1536x1024 too. Saying the shape in the prompt keeps the
-    ratio; upstreams that honour `size` get the same shape either way.
+    ratio; upstreams that honour `size` get the same shape either way. A ratio without a
+    size (故事版 9:16, 宽屏 16:9) is only said in words, and nothing at all is said when
+    neither is asked: the description decides the shape.
     """
     ratio = _size_to_aspect_ratio(size)
-    if not ratio:
-        return ""
-    width, height = map(int, _normalize_exact_image_size(size).split("x"))
+    if ratio:
+        width, height = map(float, _normalize_exact_image_size(size).split("x"))
+    else:
+        ratio = _parse_openai_aspect_ratio(aspect_ratio)
+        if not ratio:
+            return ""
+        width, height = map(float, ratio.split(":"))
     if width == height:
         shape = "square"
     elif width > height:
@@ -4393,9 +4426,14 @@ def _aspect_prompt_hint(size: Optional[str]) -> str:
     return f"\n\nCompose the picture as a {shape} image with a {ratio} aspect ratio."
 
 
-def _openai_image_prompt(prompt: str, size: Optional[str], output_format: Optional[str]) -> str:
+def _openai_image_prompt(
+    prompt: str,
+    size: Optional[str],
+    output_format: Optional[str],
+    aspect_ratio: Optional[str] = None,
+) -> str:
     return (
-        f"{prompt}{_aspect_prompt_hint(size)}"
+        f"{prompt}{_aspect_prompt_hint(size, aspect_ratio)}"
         f"{_GIF_PROMPT_SUFFIX if output_format else ''}"
     )
 
@@ -6209,6 +6247,7 @@ async def _generate_via_openai_image_edits_endpoint(
     ] = None,
     quality: Optional[str] = None,
     output_format: Optional[str] = None,
+    aspect_ratio: Optional[str] = None,
 ) -> list[dict[str, str]]:
     reference_image_urls = _normalize_reference_image_urls(image_url, image_urls)
     if not reference_image_urls:
@@ -6235,6 +6274,7 @@ async def _generate_via_openai_image_edits_endpoint(
                 source=source,
                 quality=quality,
                 output_format=output_format,
+                aspect_ratio=aspect_ratio,
             )
 
         return await _run_openai_image_split_batch(
@@ -6318,7 +6358,7 @@ async def _generate_via_openai_image_edits_endpoint(
         payload["size"] = size
     if output_format:
         payload["output_format"] = output_format
-    payload["prompt"] = _openai_image_prompt(prompt, size, output_format)
+    payload["prompt"] = _openai_image_prompt(prompt, size, output_format, aspect_ratio)
     if background:
         payload["background"] = background
     if quality:
@@ -6423,6 +6463,7 @@ async def _generate_via_openai_images_endpoint(
     ] = None,
     quality: Optional[str] = None,
     output_format: Optional[str] = None,
+    aspect_ratio: Optional[str] = None,
 ) -> list[dict[str, str]]:
     requested_n = max(1, int(n or 1))
     if requested_n > 1:
@@ -6440,6 +6481,7 @@ async def _generate_via_openai_images_endpoint(
                 source=source,
                 quality=quality,
                 output_format=output_format,
+                aspect_ratio=aspect_ratio,
             )
 
         return await _run_openai_image_split_batch(
@@ -6472,7 +6514,7 @@ async def _generate_via_openai_images_endpoint(
         payload["size"] = size
     if output_format:
         payload["output_format"] = output_format
-    payload["prompt"] = _openai_image_prompt(prompt, size, output_format)
+    payload["prompt"] = _openai_image_prompt(prompt, size, output_format, aspect_ratio)
     if _openai_image_model_has_default_response_format(base_name):
         if stream_enabled:
             payload["stream"] = True
@@ -7938,10 +7980,17 @@ async def _image_generations(request: Request, form_data: GenerateImageForm, use
                 output_format = "gif"
                 background = None
                 openai_request_size = "auto"
+            # No exact size but a shape asked for (故事版 9:16, 宽屏 16:9): it goes into the
+            # prompt in words. Never for a GIF, whose shape the model picks.
+            openai_aspect_ratio = (
+                _parse_openai_aspect_ratio(form_data.aspect_ratio)
+                if not effective_size and not output_format
+                else None
+            )
 
             try:
                 log.info(
-                    f"image_generation user_id={user.id} engine=openai credential_source={source.get('effective_source') or credential_source} connection_index={source.get('connection_index') if source.get('connection_index') is not None else ''} model={selected_model or ''} generation_mode={generation_mode} image_route={openai_image_route} chat_generation={'yes' if form_data.chat_generation else 'no'} reference_input={'yes' if reference_image_urls else 'no'} reference_input_count={len(reference_image_urls)} size={(openai_request_size or 'auto')} quality={(quality or 'auto')} n={requested_n} steps={(form_data.steps if form_data.steps is not None else '')}"
+                    f"image_generation user_id={user.id} engine=openai credential_source={source.get('effective_source') or credential_source} connection_index={source.get('connection_index') if source.get('connection_index') is not None else ''} model={selected_model or ''} generation_mode={generation_mode} image_route={openai_image_route} chat_generation={'yes' if form_data.chat_generation else 'no'} reference_input={'yes' if reference_image_urls else 'no'} reference_input_count={len(reference_image_urls)} size={(openai_request_size or 'auto')} aspect_ratio={openai_aspect_ratio or ''} quality={(quality or 'auto')} n={requested_n} steps={(form_data.steps if form_data.steps is not None else '')}"
                 )
             except Exception:
                 pass
@@ -8003,6 +8052,7 @@ async def _image_generations(request: Request, form_data: GenerateImageForm, use
                     partial_image_callback=partial_image_callback,
                     quality=quality,
                     output_format=output_format,
+                    aspect_ratio=openai_aspect_ratio,
                 )
 
             if reference_image_urls:
@@ -8024,6 +8074,7 @@ async def _image_generations(request: Request, form_data: GenerateImageForm, use
                 partial_image_callback=partial_image_callback,
                 quality=quality,
                 output_format=output_format,
+                aspect_ratio=openai_aspect_ratio,
             )
 
         elif selected_engine == "gemini":

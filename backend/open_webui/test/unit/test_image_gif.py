@@ -226,3 +226,204 @@ def test_edit_also_names_the_shape_and_reports_real_pixels(upstream, monkeypatch
     prompt = fields["prompt"] if isinstance(fields, dict) else dict(fields)["prompt"]
     assert "portrait" in prompt and "2:3" in prompt
     assert result[0]["size"] == "20x30"
+
+
+def _prompt_of(body) -> str:
+    return body["prompt"] if isinstance(body, dict) else dict(body)["prompt"]
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("9:16", "9:16"),
+        (" 16 : 9 ", "16:9"),
+        ("18:32", "9:16"),
+        ("2.39:1", "2.39:1"),
+        ("4:1", "4:1"),
+        ("0:1", None),
+        ("16:0", None),
+        ("-9:16", None),
+        ("16x9", None),
+        ("wide", None),
+        ("100:1", None),
+        ("", None),
+        (None, None),
+    ],
+)
+def test_an_openai_aspect_ratio_is_read_leniently_but_safely(value, expected):
+    assert images_router._parse_openai_aspect_ratio(value) == expected
+
+
+@pytest.mark.parametrize(
+    ("ratio", "shape"),
+    [("16:9", "landscape (wider than tall)"), ("9:16", "portrait (taller than wide)")],
+)
+def test_a_ratio_without_a_size_is_said_in_the_prompt_and_no_size_is_sent(upstream, ratio, shape):
+    # 故事版 / 宽屏 on gpt-image: no pixel preset, the shape is only said in words.
+    upstream.reply = _png()
+    asyncio.run(
+        images_router._generate_via_openai_images_endpoint(
+            _Request(), None, n=1, aspect_ratio=ratio, **{**COMMON, "size": None}
+        )
+    )
+    body = upstream.bodies[0]
+    assert "size" not in body
+    assert body["prompt"] == (
+        f"a waving cat\n\nCompose the picture as a {shape} image with a {ratio} aspect ratio."
+    )
+
+
+def test_an_exact_size_wins_over_a_ratio(upstream):
+    upstream.reply = _png()
+    asyncio.run(
+        images_router._generate_via_openai_images_endpoint(
+            _Request(), None, n=1, aspect_ratio="16:9", **{**COMMON, "size": "1024x1024"}
+        )
+    )
+    body = upstream.bodies[0]
+    assert body["size"] == "1024x1024"
+    assert "square" in body["prompt"] and "1:1" in body["prompt"] and "16:9" not in body["prompt"]
+
+
+def test_a_batch_keeps_the_ratio_in_every_request(upstream):
+    upstream.reply = _png()
+    asyncio.run(
+        images_router._generate_via_openai_images_endpoint(
+            _Request(), None, n=2, aspect_ratio="9:16", **{**COMMON, "size": None}
+        )
+    )
+    assert len(upstream.bodies) == 2
+    assert all("9:16" in body["prompt"] and "size" not in body for body in upstream.bodies)
+
+
+def test_edit_says_the_ratio_without_a_size(upstream, monkeypatch):
+    monkeypatch.setattr(images_router, "_resolve_image_edit_input", lambda *_: ("image/png", _png()))
+    upstream.reply = _png_of(30, 20)
+    asyncio.run(
+        images_router._generate_via_openai_image_edits_endpoint(
+            _Request(),
+            None,
+            image_url="/files/x/content",
+            n=1,
+            aspect_ratio="16:9",
+            **{**COMMON, "size": None},
+        )
+    )
+    fields = upstream.bodies[0]
+    assert "size" not in (fields if isinstance(fields, dict) else dict(fields))
+    prompt = _prompt_of(fields)
+    assert prompt.startswith("a waving cat\n\n") and "landscape" in prompt and "16:9" in prompt
+
+
+def test_an_edit_with_neither_size_nor_ratio_leaves_the_prompt_alone(upstream, monkeypatch):
+    # Measured 2026-11-30 on the cch gpt-image route: with no size and no shape in the prompt
+    # it keeps the reference's shape (683x1024 in, 1025x1535 out; 1024x683 in, 1535x1024 out),
+    # so nothing is added for it.
+    monkeypatch.setattr(images_router, "_resolve_image_edit_input", lambda *_: ("image/png", _png_of(20, 30)))
+    upstream.reply = _png()
+    asyncio.run(
+        images_router._generate_via_openai_image_edits_endpoint(
+            _Request(), None, image_url="/files/x/content", n=1, **{**COMMON, "size": None}
+        )
+    )
+    fields = upstream.bodies[0]
+    assert "size" not in (fields if isinstance(fields, dict) else dict(fields))
+    assert _prompt_of(fields) == "a waving cat"
+
+
+# The route itself: which size and ratio reach the OpenAI images helpers.
+_GPT_IMAGE_META = {
+    "id": "gpt-image",
+    "name": "gpt-image",
+    "generation_mode": "openai_images",
+    "size_mode": "exact",
+    "supports_quality": True,
+    "supports_background": True,
+    "supports_batch": True,
+    "default_image_route": "generations",
+    "reference_image_default_route": "edits",
+    "supported_image_routes": ["generations", "chat", "edits"],
+}
+
+
+@pytest.fixture
+def route(monkeypatch):
+    calls: list = []
+    source = {"base_url": "https://relay.example/v1", "key": "k", "api_config": {}}
+
+    async def discover(*_args, **_kwargs):
+        return [dict(_GPT_IMAGE_META)]
+
+    async def generations(_request, _user, **kwargs):
+        calls.append(("generations", kwargs))
+        return [{"url": "/files/out/content"}]
+
+    async def edits(_request, _user, **kwargs):
+        calls.append(("edits", kwargs))
+        return [{"url": "/files/out/content"}]
+
+    monkeypatch.setattr(
+        images_router, "_select_runtime_image_provider_source_from_ref", lambda *a, **k: source
+    )
+    monkeypatch.setattr(images_router, "_discover_image_models_for_source", discover)
+    monkeypatch.setattr(images_router, "_apply_image_model_regex_filter", lambda _r, models: models)
+    monkeypatch.setattr(images_router, "_get_capability_overrides", lambda _r: {})
+    monkeypatch.setattr(images_router, "_generate_via_openai_images_endpoint", generations)
+    monkeypatch.setattr(images_router, "_generate_via_openai_image_edits_endpoint", edits)
+
+    from types import SimpleNamespace
+
+    config = SimpleNamespace(ENABLE_IMAGE_GENERATION=True, IMAGE_GENERATION_ENGINE="openai")
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(config=config)), state=SimpleNamespace())
+    user = SimpleNamespace(id="u1", role="admin")
+
+    def run(**form):
+        calls.clear()
+        asyncio.run(
+            images_router._image_generations(
+                request,
+                images_router.GenerateImageForm(
+                    prompt="a waving cat", model="gpt-image", model_ref={"provider": "openai"}, **form
+                ),
+                user,
+            )
+        )
+        assert len(calls) == 1
+        return calls[0]
+
+    return run
+
+
+def test_route_sends_a_ratio_without_a_size_to_the_images_helper(route):
+    name, kwargs = route(aspect_ratio="16:9")
+    assert name == "generations"
+    assert kwargs["size"] is None and kwargs["aspect_ratio"] == "16:9"
+
+
+def test_route_auto_sends_neither_size_nor_ratio(route):
+    for form in ({}, {"size": "auto"}):
+        name, kwargs = route(**form)
+        assert name == "generations"
+        assert kwargs["size"] is None and kwargs["aspect_ratio"] is None
+
+
+def test_route_an_exact_size_keeps_the_ratio_out(route):
+    _name, kwargs = route(size="1024x1536", aspect_ratio="16:9")
+    assert kwargs["size"] == "1024x1536" and kwargs["aspect_ratio"] is None
+
+
+def test_route_a_gif_never_takes_the_ratio(route):
+    _name, kwargs = route(aspect_ratio="16:9", output_format="gif")
+    assert kwargs["size"] == "auto" and kwargs["aspect_ratio"] is None
+    assert kwargs["output_format"] == "gif"
+
+
+def test_route_an_edit_takes_the_ratio_too(route):
+    name, kwargs = route(aspect_ratio="9:16", image_url="data:image/png;base64,AAAA")
+    assert name == "edits"
+    assert kwargs["size"] is None and kwargs["aspect_ratio"] == "9:16"
+
+
+def test_route_an_unreadable_ratio_is_dropped(route):
+    _name, kwargs = route(aspect_ratio="1000:1")
+    assert kwargs["size"] is None and kwargs["aspect_ratio"] is None

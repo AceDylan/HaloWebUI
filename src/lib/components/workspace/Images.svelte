@@ -44,12 +44,18 @@
 		GROK_IMAGE_RESOLUTION_OPTIONS
 	} from '$lib/utils/image-generation';
 	import {
-		CUSTOM_SIZE_OPTION_VALUE,
+		IMAGE_FRAME_CUSTOM,
+		IMAGE_FRAME_PRESETS,
 		WORKSPACE_IMAGE_SIZE_PRESETS,
 		extractImageConstraintFromError,
 		formatPixelCount,
+		getImageFramePreset,
 		getRecommendedImageSizes,
+		imageFrameFromSettings,
+		imageFrameRequest,
+		isImageFrameChoice,
 		parseImageSize,
+		type ImageFrameChoice,
 		type LearnedImageConstraint
 	} from '$lib/utils/workspace-image-generation';
 	import {
@@ -139,12 +145,6 @@
 
 	type ViewState = 'loading' | 'ready' | 'disabled' | 'denied' | 'error';
 
-	type SizeOption = {
-		value: string;
-		ratio: string;
-		label: string;
-	};
-
 	type TabKey = 'workbench' | 'prompts' | 'gallery' | 'history';
 
 	type ImageGenerationTemplate = ImageTemplate;
@@ -154,9 +154,11 @@
 		model?: string;
 		credential_source?: string;
 		connection_index?: number | null;
-		presetSize?: string;
+		// 画幅 the user last picked by hand (auto when never). The pixel presets of older builds
+		// (presetSize / useCustomSize) are not read: the studio starts on 自动.
+		frame?: string;
+		// the last custom WxH typed, offered again when 自定义 is picked
 		customSize?: string;
-		useCustomSize?: boolean;
 		aspect_ratio?: string;
 		resolution?: string;
 		steps?: number;
@@ -188,16 +190,6 @@
 		'oversaturated'
 	];
 
-	const curatedSizeOptions: SizeOption[] = [
-		{ value: '1024x1024', ratio: '1:1', label: '1024x1024' },
-		{ value: '1024x1536', ratio: '2:3', label: '1024x1536' },
-		{ value: '1536x1024', ratio: '3:2', label: '1536x1024' },
-		{ value: '1536x1536', ratio: '1:1', label: '1536x1536' },
-		{ value: '2048x2048', ratio: '1:1', label: '2048x2048' },
-		{ value: '2048x3072', ratio: '2:3', label: '2048x3072' },
-		{ value: '3072x2048', ratio: '3:2', label: '3072x2048' }
-	];
-
 	let loaded = false;
 	let loading = false;
 	let preferencesReady = false;
@@ -213,9 +205,15 @@
 	let prompt = '';
 	let selectedModel = '';
 	let selectedModelRawId = '';
-	let selectedPresetSize = WORKSPACE_IMAGE_SIZE_PRESETS[0];
-	let usingCustomSize = false;
+	// 画幅 (utils/workspace-image-generation.ts), for the models without their own ratio list:
+	// `frame` is the one in use; `preferredFrame` the one picked by hand, the only one remembered.
+	// A template's frame or a past run's applies to this visit only, and a template's goes back
+	// to the user's own when the template is let go.
+	let frame: ImageFrameChoice = 'auto';
+	let preferredFrame: ImageFrameChoice = 'auto';
+	let frameFromTemplate = false;
 	let customSizeInput = '';
+	let preferredCustomSize = '';
 	let selectedAspectRatioOption = '1:1';
 	let selectedResolution = '1k';
 	let steps = 0;
@@ -544,6 +542,17 @@
 		getModelChatDisplayName(model as { id?: string; name?: string; connection_name?: string } | null) ||
 		`${model?.name ?? model?.id ?? ''}`.trim();
 
+	// 「自动」「竖版 2:3」, or the custom WxH
+	const imageFrameLabel = (choice: ImageFrameChoice, customSize: string, i18nInstance: any) => {
+		if (choice === IMAGE_FRAME_CUSTOM) {
+			return `${customSize ?? ''}`.trim() || translateWithDefault(i18nInstance, '自定义', 'Custom');
+		}
+		const preset = getImageFramePreset(choice);
+		if (!preset) return '';
+		const name = translateWithDefault(i18nInstance, preset.labelZh, preset.labelEn);
+		return preset.ratio ? `${name} ${preset.ratio}` : name;
+	};
+
 	const loadWorkspacePrefs = () => {
 		try {
 			const raw = localStorage.getItem(WORKSPACE_IMAGE_PREFS_KEY);
@@ -552,13 +561,15 @@
 			const prefs = JSON.parse(raw) as WorkspaceImagePrefs;
 			selectedModel = `${prefs?.selectionKey ?? prefs?.model ?? ''}`.trim();
 			selectedModelRawId = `${prefs?.model ?? ''}`.trim();
-			selectedPresetSize = curatedSizeOptions.some(
-				(option) => option.value === `${prefs?.presetSize ?? ''}`.trim()
-			)
-				? (`${prefs?.presetSize}`.trim() as (typeof WORKSPACE_IMAGE_SIZE_PRESETS)[number])
-				: WORKSPACE_IMAGE_SIZE_PRESETS[0];
-			customSizeInput = `${prefs?.customSize ?? ''}`.trim();
-			usingCustomSize = Boolean(prefs?.useCustomSize && customSizeInput);
+			preferredCustomSize = parseImageSize(prefs?.customSize)?.value ?? '';
+			const savedFrame = `${prefs?.frame ?? ''}`.trim();
+			preferredFrame =
+				isImageFrameChoice(savedFrame) &&
+				(savedFrame !== IMAGE_FRAME_CUSTOM || Boolean(preferredCustomSize))
+					? savedFrame
+					: 'auto';
+			frame = preferredFrame;
+			customSizeInput = preferredCustomSize;
 			selectedAspectRatioOption = `${prefs?.aspect_ratio ?? '1:1'}`.trim() || '1:1';
 			selectedResolution = `${prefs?.resolution ?? '1k'}`.trim().toLowerCase() || '1k';
 
@@ -613,15 +624,6 @@
 		label: option.label
 	}));
 
-	$: sizeOptions = [
-		...curatedSizeOptions,
-		{
-			value: CUSTOM_SIZE_OPTION_VALUE,
-			ratio: $i18n.t('Custom'),
-			label: $i18n.t('Custom size')
-		}
-	];
-
 	$: selectedModelLabel =
 		modelOptions.find((option) => option.value === selectedModel)?.label ?? selectedModel;
 	$: selectedModelMeta =
@@ -655,13 +657,17 @@
 		background = 'opaque';
 	}
 	$: showsQualityControl = Boolean(selectedModelMeta?.supports_quality);
-	$: activeSize = usingCustomSize ? `${customSizeInput ?? ''}`.trim() : selectedPresetSize;
-	$: activeSizeLabel =
-		usingCustomSize && activeSize ? activeSize : usingCustomSize ? $i18n.t('Custom size') : selectedPresetSize;
+	$: usingCustomSize = frame === IMAGE_FRAME_CUSTOM;
+	// what the frame asks for: a standard size (方形 / 竖版 / 横版, or the custom WxH), an aspect
+	// ratio alone (故事版 / 宽屏), or nothing (自动: the description decides)
+	$: frameRequest = imageFrameRequest(frame, customSizeInput);
+	$: activeSize = frameRequest.size ?? '';
 	$: activeSizeParsed = parseImageSize(activeSize);
-	$: selectedAspectRatio = activeSizeParsed?.aspectRatio ?? null;
+	$: frameRatio = usingCustomSize
+		? (activeSizeParsed?.aspectRatio ?? null)
+		: (getImageFramePreset(frame)?.ratio ?? null);
+	$: frameLabel = imageFrameLabel(frame, customSizeInput, $i18n);
 	$: currentConstraint = selectedModel ? learnedConstraints[selectedModel] ?? null : null;
-	$: sizeSelectValue = usingCustomSize ? CUSTOM_SIZE_OPTION_VALUE : selectedPresetSize;
 	$: recommendedSizes = getRecommendedImageSizes(activeSize, {
 		minPixels: currentConstraint?.minPixels,
 		limit: 3
@@ -670,8 +676,9 @@
 		selectedModelRawId = selectedModelMeta.id;
 	}
 
+	// only a custom size is checked: the frames ask for standard sizes or none at all
 	$: sizeValidation = (() => {
-		if (usesNativeAspectRatioControls) {
+		if (usesNativeAspectRatioControls || !usingCustomSize) {
 			return null;
 		}
 
@@ -745,9 +752,8 @@
 				credential_source: selectedModelMeta?.source ?? '',
 				connection_index: selectedModelMeta?.connection_index ?? null,
 				model_ref: selectedModelMeta?.model_ref ?? null,
-				presetSize: selectedPresetSize,
-				customSize: customSizeInput,
-				useCustomSize: usingCustomSize,
+				frame: preferredFrame,
+				customSize: preferredCustomSize,
 				aspect_ratio: selectedAspectRatioOption,
 				resolution: selectedResolution,
 				steps,
@@ -1001,8 +1007,13 @@
 		prompt: prompt.trim() || undefined,
 		negativePrompt: negativePrompt.trim() || undefined,
 		model: selectedModel || selectedModelRawId || undefined,
-		size: activeSize || undefined,
-		aspectRatio: selectedAspectRatioOption || undefined,
+		// 自动 carries no frame; 故事版 / 宽屏 only their ratio; a custom size only its pixels
+		size: usesNativeAspectRatioControls ? undefined : activeSize || undefined,
+		aspectRatio: usesNativeAspectRatioControls
+			? selectedAspectRatioOption || undefined
+			: usingCustomSize
+				? undefined
+				: frameRatio || undefined,
 		resolution: selectedResolution || undefined,
 		steps: steps > 0 ? steps : undefined,
 		numberOfImages: numberOfImages !== '1' ? numberOfImages : undefined,
@@ -1118,15 +1129,11 @@
 			negativePrompt = config.negativePrompt;
 			showNegativePrompt = true;
 		}
-		if (config.size) {
-			const matchedPreset = curatedSizeOptions.find((opt) => opt.value === config.size);
-			if (matchedPreset) {
-				selectedPresetSize = config.size;
-				usingCustomSize = false;
-			} else {
-				customSizeInput = config.size;
-				usingCustomSize = true;
-			}
+		const templateFrame = imageFrameFromSettings(config.size, config.aspectRatio);
+		if (templateFrame) {
+			if (templateFrame.customSize) customSizeInput = templateFrame.customSize;
+			frame = templateFrame.frame;
+			frameFromTemplate = true;
 		}
 		if (config.aspectRatio) selectedAspectRatioOption = config.aspectRatio;
 		if (config.resolution) selectedResolution = config.resolution;
@@ -1273,11 +1280,14 @@
 		prompt: lastPrompt,
 		negativePrompt: negativePrompt.trim() || undefined,
 		model: selectedModelLabel,
-		size: activeSizeLabel,
+		// what the chamber shows as asked (「自动」「竖版 2:3」); the pictures carry their real pixels
+		size: usesNativeAspectRatioControls ? selectedAspectRatioOption : frameLabel,
 		parameters: {
 			modelId: selectedModel || undefined,
-			size: usesNativeAspectRatioControls ? undefined : activeSize || undefined,
-			aspectRatio: usesNativeAspectRatioControls ? selectedAspectRatioOption : undefined,
+			size: usesNativeAspectRatioControls ? undefined : frameRequest.size,
+			aspectRatio: usesNativeAspectRatioControls
+				? selectedAspectRatioOption
+				: frameRequest.aspect_ratio,
 			resolution: showsResolutionControl ? selectedResolution : undefined,
 			quality: showsQualityControl ? quality : undefined,
 			steps: showsStepsControl ? steps : undefined,
@@ -1296,7 +1306,7 @@
 			prompt: record.prompt,
 			negativePrompt: record.negativePrompt,
 			model: record.model,
-			size: img.size || record.size,
+			size: img.size || record.parameters?.size || record.size,
 			createdAt: now
 		}));
 	};
@@ -1331,15 +1341,16 @@
 		if (params.modelId && modelOptions.some((option) => option.value === params.modelId)) {
 			selectedModel = params.modelId;
 		}
-		const size = `${params.size ?? ''}`.trim();
-		if (/^\d+x\d+$/i.test(size)) {
-			if (curatedSizeOptions.some((option) => option.value === size)) {
-				selectedPresetSize = size;
-				usingCustomSize = false;
-			} else {
-				customSizeInput = size;
-				usingCustomSize = true;
-			}
+		// its frame for this visit (not remembered); a run that asked for neither size nor ratio was 自动
+		const pastFrame: ReturnType<typeof imageFrameFromSettings> =
+			imageFrameFromSettings(params.size, params.aspectRatio) ??
+			(`${params.size ?? ''}`.trim() || `${params.aspectRatio ?? ''}`.trim()
+				? null
+				: { frame: 'auto' });
+		if (pastFrame) {
+			if (pastFrame.customSize) customSizeInput = pastFrame.customSize;
+			frame = pastFrame.frame;
+			frameFromTemplate = false;
 		}
 		if (params.aspectRatio) selectedAspectRatioOption = params.aspectRatio;
 		if (params.resolution) selectedResolution = params.resolution;
@@ -1682,27 +1693,38 @@
 		});
 	};
 
-	const handleSizeSelect = (nextValue: string) => {
-		if (nextValue === CUSTOM_SIZE_OPTION_VALUE) {
-			usingCustomSize = true;
-			customSizeInput = customSizeInput.trim() || selectedPresetSize;
-			return;
+	// A frame picked by hand: in use from now on and remembered for the next visit.
+	const pickFrame = (next: ImageFrameChoice) => {
+		if (next === IMAGE_FRAME_CUSTOM) {
+			customSizeInput =
+				customSizeInput.trim() || preferredCustomSize || activeSize || WORKSPACE_IMAGE_SIZE_PRESETS[0];
+			preferredCustomSize = parseImageSize(customSizeInput)?.value ?? preferredCustomSize;
 		}
-
-		usingCustomSize = false;
-		selectedPresetSize = nextValue;
+		frame = next;
+		preferredFrame = next;
+		frameFromTemplate = false;
 	};
 
-	const restorePresetSize = () => {
-		usingCustomSize = false;
-		customSizeInput = '';
+	const typeCustomSize = () => {
+		const typed = parseImageSize(customSizeInput)?.value;
+		if (typed) preferredCustomSize = typed;
+		preferredFrame = IMAGE_FRAME_CUSTOM;
+		frameFromTemplate = false;
 	};
 
 	const applyRecommendedSize = (size: string) => {
-		selectedPresetSize = size;
-		usingCustomSize = false;
-		customSizeInput = '';
+		const picked = imageFrameFromSettings(size, null);
+		if (!picked) return;
+		if (picked.customSize) customSizeInput = picked.customSize;
+		pickFrame(picked.frame);
 	};
+
+	// A template let go (cleared, deleted): the frame it brought gives way to the user's own.
+	$: if (!loadedTemplateId && frameFromTemplate) {
+		frame = preferredFrame;
+		customSizeInput = preferredCustomSize;
+		frameFromTemplate = false;
+	}
 
 	const submitHandler = async () => {
 		const trimmedPrompt = prompt.trim();
@@ -1736,8 +1758,10 @@
 					: {}),
 				model: selectedModel || selectedModelMeta?.id || selectedModelRawId || undefined,
 				model_ref: selectedModelMeta?.model_ref ?? undefined,
-				size: usesNativeAspectRatioControls ? undefined : activeSize || undefined,
-				aspect_ratio: usesNativeAspectRatioControls ? selectedAspectRatioOption : undefined,
+				size: usesNativeAspectRatioControls ? undefined : frameRequest.size,
+				aspect_ratio: usesNativeAspectRatioControls
+					? selectedAspectRatioOption
+					: frameRequest.aspect_ratio,
 				resolution: showsResolutionControl ? selectedResolution : undefined,
 				steps: showsStepsControl && steps > 0 ? steps : undefined,
 				n: parseInt(numberOfImages) || 1,
@@ -1770,6 +1794,8 @@
 		if (size && +size[2]) return +size[1] / +size[2];
 		const aspect = String(payload.aspect_ratio ?? '').match(/^(\d+(?:\.\d+)?)\s*[:：/]\s*(\d+(?:\.\d+)?)$/);
 		if (aspect && +aspect[2]) return +aspect[1] / +aspect[2];
+		// 自动: the shape is not known until the picture is there. A square place sits halfway
+		// between a portrait and a landscape answer; the pictures then take their real shape.
 		return 1;
 	};
 	const trText = (zh: string, en: string) => translateWithDefault($i18n, zh, en);
@@ -1821,7 +1847,16 @@
 			if (response?.length) {
 				generatedImages = response;
 				freshResults = true;
-				if (runView?.id === run.id) runView = { ...runView, render: 'done', endedAt: Date.now(), save: 'active' };
+				// the slots of a batch keep one shape: the one really drawn
+				const drawn = parseImageSize(response[0]?.size);
+				if (runView?.id === run.id)
+					runView = {
+						...runView,
+						render: 'done',
+						endedAt: Date.now(),
+						save: 'active',
+						...(drawn ? { ratio: drawn.aspectValue } : {})
+					};
 				void recordGeneration(run.record, 'success', response).then((saved) => {
 					if (runView?.id === run.id) runView = { ...runView, save: saved ? 'done' : 'failed' };
 				});
@@ -1975,7 +2010,7 @@
 					...(runView.render === 'active' && lastRunSeconds > 0
 						? [{ key: 'last', label: '上次用时', value: `${lastRunSeconds}s`, num: true }]
 						: []),
-					{ key: 'size', label: '尺寸', value: runView.size, num: true },
+					{ key: 'size', label: '画幅', value: runView.size, num: true },
 					{
 						key: 'count',
 						label: '张数',
@@ -2124,7 +2159,15 @@
 		if (preparing || !original) return;
 		const settings = [
 			selectedModelMeta?.name || selectedModelRawId ? `- 模型：${selectedModelMeta?.name || selectedModelRawId}` : '',
-			activeSize ? `- 尺寸：${activeSize}` : '',
+			usesNativeAspectRatioControls
+				? `- 画幅：${selectedAspectRatioOption}`
+				: usingCustomSize
+					? activeSize
+						? `- 尺寸：${activeSize}`
+						: ''
+					: frame !== 'auto'
+						? `- 画幅：${frameLabel}`
+						: '',
 			referenceImages.length ? `- 参考图：${referenceImages.length} 张（在参考图上修改）` : '',
 			loadedTemplate ? `- 用了模板：${loadedTemplate.name}` : ''
 		]
@@ -2465,8 +2508,12 @@
 					<!-- 参数摘要 + 生成按钮同行：一目了然确认规格后直接触发 -->
 					<div class="flex flex-wrap items-center justify-between gap-2 border-t border-gray-200/50 pt-3 dark:border-white/[0.06]">
 						<div class="flex flex-wrap items-center gap-1.5 text-[11px] text-gray-500 dark:text-gray-400">
-							<span class="rounded-full bg-gray-100/80 px-2 py-0.5 font-mono dark:bg-white/[0.05]">
-								{usesNativeAspectRatioControls ? selectedAspectRatioOption : activeSizeLabel}
+							<span
+								class="rounded-full bg-gray-100/80 px-2 py-0.5 dark:bg-white/[0.05]"
+								class:font-mono={usesNativeAspectRatioControls || usingCustomSize}
+								data-image-studio-frame-summary
+							>
+								{usesNativeAspectRatioControls ? selectedAspectRatioOption : frameLabel}
 							</span>
 							{#if showsResolutionControl}
 								<span class="rounded-full bg-gray-100/80 px-2 py-0.5 font-mono uppercase dark:bg-white/[0.05]">
@@ -2579,44 +2626,38 @@
 								</div>
 							</div>
 						{:else}
-							<div class="space-y-1.5 sm:col-span-2">
-								<div class="flex items-center justify-between gap-2">
-									<div class="text-xs font-medium text-gray-500 dark:text-gray-400">
-										{$i18n.t('Size')}
-									</div>
-									<div class="w-44">
-										<HaloSelect
-											value={sizeSelectValue}
-											options={sizeOptions.map((option) => ({
-												value: option.value,
-												label:
-													option.value === CUSTOM_SIZE_OPTION_VALUE
-														? option.label
-														: `${option.ratio} · ${option.label}`
-											}))}
-											className="w-full text-xs"
-											on:change={(event) => handleSizeSelect(event.detail.value)}
-										/>
-									</div>
+							<!-- 画幅: the same frames as the chat's image panel; 自动 asks for none -->
+							<div class="space-y-1.5 sm:col-span-2" data-image-studio-frame>
+								<div class="text-xs font-medium text-gray-500 dark:text-gray-400">
+									{trText('画幅', 'Frame')}
 								</div>
-								<div class="flex flex-wrap gap-1.5">
-									{#each curatedSizeOptions as option (option.value)}
+								<div class="flex flex-wrap gap-1.5" role="radiogroup" aria-label={trText('画幅', 'Frame')}>
+									<!-- a ratio without a standard size (故事版 / 宽屏) is only said in an OpenAI route's prompt -->
+									{#each IMAGE_FRAME_PRESETS as option (option.id)}
+										{@const usable = !option.ratio || Boolean(option.size) || usesOpenAIImageRoute}
 										<button
 											type="button"
-											aria-pressed={!usingCustomSize && selectedPresetSize === option.value}
-											class="halo-wb-opt"
-											title={`${option.ratio} · ${option.label}`}
-											on:click={() => handleSizeSelect(option.value)}
+											role="radio"
+											aria-checked={frame === option.id}
+											class="halo-wb-opt disabled:cursor-not-allowed disabled:opacity-40"
+											disabled={!usable}
+											title={usable ? null : trText('当前模型不支持这个比例。', 'The current model does not support this ratio.')}
+											data-image-frame={option.id}
+											on:click={() => pickFrame(option.id)}
 										>
-											<span class="font-mono text-[11px]">{option.ratio}</span>
-											<span class="text-[11px] opacity-75">{option.value}</span>
+											<span>{trText(option.labelZh, option.labelEn)}</span>
+											{#if option.ratio}
+												<span class="font-mono text-[11px] opacity-75">{option.ratio}</span>
+											{/if}
 										</button>
 									{/each}
 									<button
 										type="button"
-										aria-pressed={usingCustomSize}
+										role="radio"
+										aria-checked={usingCustomSize}
 										class="halo-wb-opt"
-										on:click={() => handleSizeSelect(CUSTOM_SIZE_OPTION_VALUE)}
+										data-image-frame={IMAGE_FRAME_CUSTOM}
+										on:click={() => pickFrame(IMAGE_FRAME_CUSTOM)}
 									>
 										{$i18n.t('Custom')}
 									</button>
@@ -2631,13 +2672,14 @@
 											<button
 												type="button"
 												class="text-xs font-medium text-gray-500 transition hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200"
-												on:click={restorePresetSize}
+												on:click={() => pickFrame('auto')}
 											>
-												{$i18n.t('Restore preset')}
+												{trText('改回自动', 'Back to auto')}
 											</button>
 										</div>
 										<input
 											bind:value={customSizeInput}
+											on:input={typeCustomSize}
 											placeholder="1344x768"
 											class="w-full rounded-xl border border-gray-200/80 bg-white px-3 py-2 text-sm text-gray-800 outline-none transition focus:border-gray-300 dark:border-gray-700/60 dark:bg-gray-950/70 dark:text-gray-100 dark:focus:border-gray-600"
 										/>
@@ -2652,21 +2694,17 @@
 									</div>
 								{/if}
 
-								{#if usesOpenAIImageRoute && selectedAspectRatio}
-									<div class="text-2xs text-gray-500 dark:text-gray-400">
-										{$i18n.t(
-											'The {{ratio}} shape is also written into the prompt. Some routes keep only the shape and draw their own pixel count; results show the real size.',
-											{ ratio: selectedAspectRatio }
-										)}
-									</div>
-								{/if}
-
-								{#if selectedModelMeta?.size_mode === 'aspect_ratio' && selectedAspectRatio}
-									<div class="text-xs text-amber-600 dark:text-amber-400">
-										{$i18n.t(
-											'This model only accepts aspect ratio requests. {{size}} will be sent as {{ratio}}, not as an exact pixel size.',
-											{ size: activeSizeLabel, ratio: selectedAspectRatio }
-										)}
+								{#if usesOpenAIImageRoute && (frame === 'auto' || frameRatio)}
+									<div class="text-2xs text-gray-500 dark:text-gray-400" data-image-studio-frame-note>
+										{frame === 'auto'
+											? trText(
+													'画幅由模型按描述决定，结果显示真实像素。',
+													'The model picks the frame from your description; results show the real pixels.'
+												)
+											: $i18n.t(
+													'The {{ratio}} shape is also written into the prompt. Some routes keep only the shape and draw their own pixel count; results show the real size.',
+													{ ratio: frameRatio }
+												)}
 									</div>
 								{/if}
 

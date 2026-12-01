@@ -123,3 +123,46 @@ describe('a new chat starts with the last frame and quality', () => {
 		expect(remembered()).toBeNull();
 	});
 });
+
+describe('frames without a standard size on gpt-image', () => {
+	const frameButton = (label: string) =>
+		Array.from(document.body.querySelectorAll('button') as ArrayLike<HTMLButtonElement>).find(
+			(button) => button.textContent?.replace(/\s+/g, ' ').trim().startsWith(label)
+		) as HTMLButtonElement | undefined;
+
+	it('故事版 and 宽屏 go as an aspect ratio alone; the prompt says the shape', async () => {
+		await mount([gptImage], { size: '1024x1536' });
+		app.$set({ open: true });
+		await settle();
+		const wide = frameButton('Wide');
+		expect(wide?.disabled).toBe(false);
+		wide?.click();
+		await settle();
+		expect(options()).toMatchObject({ aspect_ratio: '16:9', size: null });
+
+		frameButton('Story')?.click();
+		await settle();
+		expect(options()).toMatchObject({ aspect_ratio: '9:16', size: null });
+
+		frameButton('Portrait')?.click();
+		await settle();
+		expect(options()).toMatchObject({ size: '1024x1536', aspect_ratio: null });
+	});
+
+	it('takes a template or a remembered frame that only has a ratio, if it is one of the frames', async () => {
+		await mount([gptImage]);
+		app.$set({ pendingTemplateConfig: { prompt: 'p', aspectRatio: '16:9' } });
+		await settle();
+		expect(options()).toMatchObject({ aspect_ratio: '16:9', size: null });
+		expect(toast.success).toHaveBeenCalledTimes(1);
+
+		app.$set({ imageGenerationOptions: {}, pendingTemplateConfig: { prompt: 'p', aspectRatio: '4:3' } });
+		await settle();
+		expect(options().aspect_ratio).toBeUndefined();
+		expect(pending()).toBeNull();
+
+		app.$set({ rememberedConfig: { aspectRatio: '9:16' } });
+		await settle();
+		expect(options()).toMatchObject({ aspect_ratio: '9:16', size: null });
+	});
+});

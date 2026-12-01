@@ -296,3 +296,196 @@ describe('Image studio 提示词增强', () => {
 		expect(box.value).toBe('猫');
 	});
 });
+
+describe('Image studio 画幅 (frame)', () => {
+	const PREFS_KEY = 'workspace:image-studio:prefs:v1';
+	const prefs = () => JSON.parse(localStorage.getItem(PREFS_KEY) ?? '{}');
+	const pressed = (target: any) =>
+		[...target.querySelectorAll('[data-image-frame]')]
+			.filter((el: any) => el.getAttribute('aria-checked') === 'true')
+			.map((el: any) => el.getAttribute('data-image-frame'));
+	const ready = async () => {
+		const target: any = await mount();
+		await until(() => !!target.querySelector('textarea') && images.getImageGenerationModels.mock.calls.length > 0);
+		await sleep(50);
+		// domino has no caret API; loading a template puts the caret at the end
+		const box = target.querySelector('textarea');
+		if (typeof box.setSelectionRange !== 'function') box.setSelectionRange = () => {};
+		return target;
+	};
+	const generate = async (target: any, text = '一只橘猫') => {
+		const box = target.querySelector('textarea');
+		box.value = text;
+		box.dispatchEvent(new Event('input'));
+		await sleep(20);
+		const calls = images.imageGenerations.mock.calls.length;
+		target.querySelector('form').dispatchEvent(new Event('submit', { cancelable: true }));
+		await until(() => images.imageGenerations.mock.calls.length === calls + 1);
+		return images.imageGenerations.mock.calls[calls][1];
+	};
+	const pick = async (target: any, frame: string) => {
+		target.querySelector(`[data-image-frame="${frame}"]`).click();
+		await sleep(20);
+	};
+
+	beforeEach(() => {
+		images.imageGenerations.mockResolvedValue([{ url: '/api/v1/files/f/content', size: '1536x1024' }]);
+	});
+
+	it('starts on 自动 and asks for neither a size nor a ratio', async () => {
+		const target = await ready();
+		const payload = await generate(target);
+		expect(payload.size).toBeUndefined();
+		expect(payload.aspect_ratio).toBeUndefined();
+		expect(pressed(target)).toEqual(['auto']);
+		expect(target.querySelector('[data-image-studio-frame-summary]').textContent.trim()).toBe('自动');
+		expect(target.querySelector('[data-image-studio-frame-note]').textContent).toContain('画幅由模型按描述决定');
+	});
+
+	it('forgets the pixel preset an older build saved', async () => {
+		localStorage.setItem(
+			PREFS_KEY,
+			JSON.stringify({ presetSize: '1024x1536', useCustomSize: true, customSize: '1344x768' })
+		);
+		const target = await ready();
+		const payload = await generate(target);
+		expect(payload.size).toBeUndefined();
+		expect(pressed(target)).toEqual(['auto']);
+		expect(target.querySelector('[data-image-studio-frame-summary]').textContent.trim()).toBe('自动');
+		expect(prefs()).toMatchObject({ frame: 'auto' });
+		expect(prefs().presetSize).toBeUndefined();
+	});
+
+	it('宽屏 asks for 16:9 without a size, 竖版 for 1024x1536, and the pick is remembered', async () => {
+		const target = await ready();
+		await pick(target, 'wide');
+		expect(pressed(target)).toEqual(['wide']);
+		let payload = await generate(target);
+		expect(payload.size).toBeUndefined();
+		expect(payload.aspect_ratio).toBe('16:9');
+		expect(prefs()).toMatchObject({ frame: 'wide' });
+
+		await pick(target, 'portrait');
+		payload = await generate(target);
+		expect(payload.size).toBe('1024x1536');
+		expect(payload.aspect_ratio).toBeUndefined();
+		expect(target.querySelector('[data-image-studio-frame-summary]').textContent.trim()).toBe('竖版 2:3');
+
+		app.$destroy();
+		document.body.innerHTML = '';
+		const again = await ready();
+		expect(pressed(again)).toEqual(['portrait']);
+	});
+
+	it('the chamber says the frame asked for and each picture its real pixels', async () => {
+		const target = await ready();
+		await generate(target);
+		await until(() => target.querySelector('[data-image-studio-run]')?.getAttribute('data-image-studio-run') === 'done');
+		expect(target.querySelector('[data-sc-eyebrow]').textContent).toContain('自动');
+		expect(target.querySelector('[data-render-slot-actions] [data-meta]').textContent).toBe('1536x1024');
+		const history = upserted().find((item: any) => item.kind === 'history');
+		expect(history.data.parameters.size).toBeUndefined();
+		expect(history.data.parameters.aspectRatio).toBeUndefined();
+	});
+
+	it("a template's frame applies now, is not remembered, and gives way when the template is let go", async () => {
+		studio.getImageStudioItems.mockResolvedValue([
+			{
+				id: 'tpl-1',
+				kind: 'template',
+				data: {
+					id: 'tpl-1',
+					name: '竖版海报',
+					tags: [],
+					createdAt: 1,
+					updatedAt: 1,
+					config: { prompt: '海报：', size: '1024x1536', aspectRatio: '2:3' }
+				}
+			},
+			{
+				id: 'tpl-2',
+				kind: 'template',
+				data: {
+					id: 'tpl-2',
+					name: '宽屏封面',
+					tags: [],
+					createdAt: 2,
+					updatedAt: 2,
+					config: { prompt: '封面：', aspectRatio: '16:9' }
+				}
+			}
+		]);
+		const target = await ready();
+		await until(() => !!target.querySelector('[data-image-studio-template="tpl-1"]'));
+		target.querySelector('[data-image-studio-template="tpl-1"]').click();
+		await sleep(30);
+		expect(pressed(target)).toEqual(['portrait']);
+		expect(prefs().frame).toBe('auto');
+
+		target.querySelector('[data-image-studio-template="tpl-2"]').click();
+		await sleep(30);
+		expect(pressed(target)).toEqual(['wide']);
+		const payload = await generate(target, '封面：秋天的山');
+		expect(payload.aspect_ratio).toBe('16:9');
+		expect(payload.size).toBeUndefined();
+		expect(prefs().frame).toBe('auto');
+
+		target.querySelector('[data-image-studio-clear-prompt]').click();
+		await sleep(30);
+		expect(pressed(target)).toEqual(['auto']);
+	});
+
+	it('a frame picked by hand stays when the template is let go', async () => {
+		studio.getImageStudioItems.mockResolvedValue([
+			{
+				id: 'tpl-1',
+				kind: 'template',
+				data: {
+					id: 'tpl-1',
+					name: '竖版海报',
+					tags: [],
+					createdAt: 1,
+					updatedAt: 1,
+					config: { prompt: '海报：', size: '1024x1536', aspectRatio: '2:3' }
+				}
+			}
+		]);
+		const target = await ready();
+		await until(() => !!target.querySelector('[data-image-studio-template="tpl-1"]'));
+		target.querySelector('[data-image-studio-template="tpl-1"]').click();
+		await sleep(30);
+		await pick(target, 'square');
+		target.querySelector('[data-image-studio-clear-prompt]').click();
+		await sleep(30);
+		expect(pressed(target)).toEqual(['square']);
+		expect(prefs().frame).toBe('square');
+	});
+
+	it('a template saved on 自动 carries no frame; one saved on 故事版 only its ratio', async () => {
+		const target = await ready();
+		const box = target.querySelector('textarea');
+		box.value = '赛博城市';
+		box.dispatchEvent(new Event('input'));
+		await sleep(20);
+		const save = async () => {
+			const nameBox = () => target.querySelector('input[placeholder="Template name"]');
+			if (!nameBox()) target.querySelector('[data-image-studio-save-toggle]').click();
+			await sleep(20);
+			const name = nameBox();
+			name.value = `模板${Math.random()}`;
+			name.dispatchEvent(new Event('input'));
+			await sleep(20);
+			const calls = studio.upsertImageStudioItems.mock.calls.length;
+			target.querySelector('[data-halo-template-save-new]').click();
+			await until(() => studio.upsertImageStudioItems.mock.calls.length === calls + 1);
+			return studio.upsertImageStudioItems.mock.calls[calls][1][0].data.config;
+		};
+		let config = await save();
+		expect(config.size).toBeUndefined();
+		expect(config.aspectRatio).toBeUndefined();
+		await pick(target, 'story');
+		config = await save();
+		expect(config.size).toBeUndefined();
+		expect(config.aspectRatio).toBe('9:16');
+	});
+});

@@ -34,6 +34,11 @@
 		type ImageTemplateChatCapabilities,
 		type ImageTemplateConfig
 	} from '$lib/utils/image-templates';
+	import {
+		IMAGE_FRAME_PRESETS,
+		isImageFrameRatio,
+		type ImageFramePreset
+	} from '$lib/utils/workspace-image-generation';
 
 	import Switch from '$lib/components/common/Switch.svelte';
 	import Tooltip from '$lib/components/common/Tooltip.svelte';
@@ -67,14 +72,7 @@
 		image_route_mode?: string | null;
 	};
 
-	type RatioPreset = {
-		id: string;
-		labelZh: string;
-		labelEn: string;
-		ratio: string | null;
-		size: string | null;
-		preview: string;
-	};
+	type RatioPreset = ImageFramePreset;
 
 	type PromptPreset = {
 		id: string;
@@ -116,56 +114,8 @@
 	let customHasImageFields = false;
 	let customLoadedKey = '';
 
-	const ratioPresets: RatioPreset[] = [
-		{
-			id: 'auto',
-			labelZh: '自动',
-			labelEn: 'Auto',
-			ratio: null,
-			size: null,
-			preview: 'aspect-[4/3]'
-		},
-		{
-			id: 'square',
-			labelZh: '方形',
-			labelEn: 'Square',
-			ratio: '1:1',
-			size: '1024x1024',
-			preview: 'aspect-square'
-		},
-		{
-			id: 'portrait',
-			labelZh: '竖版',
-			labelEn: 'Portrait',
-			ratio: '2:3',
-			size: '1024x1536',
-			preview: 'aspect-[2/3]'
-		},
-		{
-			id: 'story',
-			labelZh: '故事版',
-			labelEn: 'Story',
-			ratio: '9:16',
-			size: null,
-			preview: 'aspect-[9/16]'
-		},
-		{
-			id: 'landscape',
-			labelZh: '横版',
-			labelEn: 'Landscape',
-			ratio: '3:2',
-			size: '1536x1024',
-			preview: 'aspect-[3/2]'
-		},
-		{
-			id: 'wide',
-			labelZh: '宽屏',
-			labelEn: 'Wide',
-			ratio: '16:9',
-			size: null,
-			preview: 'aspect-[16/9]'
-		}
-	];
+	// the same frames as the image studio's (utils/workspace-image-generation.ts)
+	const ratioPresets: readonly RatioPreset[] = IMAGE_FRAME_PRESETS;
 
 	const stylePresets: PromptPreset[] = [
 		{
@@ -568,6 +518,11 @@
 
 		if (canUseExactSizeControl && preset.size) {
 			setOption({ size: preset.size, aspect_ratio: null });
+			return;
+		}
+
+		if (canUseFrameRatioInPrompt) {
+			setOption({ aspect_ratio: preset.ratio, size: null });
 		}
 	};
 
@@ -738,6 +693,10 @@
 			(builtinEngine === 'openai' &&
 				builtinModelMeta?.size_mode === 'exact' &&
 				openAIRouteUsesExactSize));
+	// gpt-image on an images route: a frame without a standard size (故事版 9:16, 宽屏 16:9) goes as
+	// aspect_ratio alone and routers/images.py says it in the prompt (the cch route draws the shape
+	// the prompt describes and ignores size anyway).
+	$: canUseFrameRatioInPrompt = canUseExactSizeControl && hasBuiltinImage;
 	$: supportsBatch = !hasBuiltinImage || builtinModelMeta?.supports_batch !== false;
 	$: canUseBatch = imageGenerationEnabled && !loading && supportsBatch;
 	$: canUseBackground =
@@ -761,7 +720,9 @@
 	$: if (pendingTemplateConfig && imageGenerationEnabled && !loading && builtinReady) {
 		applyTemplateSettings(pendingTemplateConfig, {
 			exactSize: canUseExactSizeControl,
-			aspectRatio: canUseAspectRatioControl,
+			aspectRatio:
+				canUseAspectRatioControl ||
+				(canUseFrameRatioInPrompt && isImageFrameRatio(pendingTemplateConfig.aspectRatio)),
 			quality: canUseOpenAIQuality,
 			background: canUseBackground,
 			batch: canUseBatch
@@ -770,7 +731,9 @@
 	$: if (rememberedConfig && !pendingTemplateConfig && imageGenerationEnabled && !loading && builtinReady) {
 		applyRememberedSettings(rememberedConfig, {
 			exactSize: canUseExactSizeControl,
-			aspectRatio: canUseAspectRatioControl,
+			aspectRatio:
+				canUseAspectRatioControl ||
+				(canUseFrameRatioInPrompt && isImageFrameRatio(rememberedConfig.aspectRatio)),
 			quality: canUseOpenAIQuality,
 			background: false,
 			batch: false
@@ -993,7 +956,8 @@
 							{@const usable =
 								!preset.ratio ||
 								canUseAspectRatioControl ||
-								(canUseExactSizeControl && Boolean(preset.size))}
+								(canUseExactSizeControl && Boolean(preset.size)) ||
+								canUseFrameRatioInPrompt}
 							<button
 								type="button"
 								disabled={!usable}

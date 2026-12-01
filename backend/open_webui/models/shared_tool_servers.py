@@ -92,6 +92,7 @@ class SharedToolServerTable:
                 result = db.get(SharedToolServer, id)
                 return SharedToolServerModel.model_validate(result) if result else None
         except Exception:
+            log.exception("SharedToolServerTable.get_shared_tool_server_by_id failed (id=%s)", id)
             return None
 
     def get_shared_tool_servers_by_ids(
@@ -157,6 +158,7 @@ class SharedToolServerTable:
                     SharedToolServerModel.model_validate(result) for result in results
                 ]
         except Exception:
+            log.exception("SharedToolServerTable.get_shared_tool_servers_by_owner_user_id failed (owner_user_id=%s)", owner_user_id)
             return []
 
     def update_shared_tool_server_by_id(
@@ -180,6 +182,7 @@ class SharedToolServerTable:
                 db.commit()
                 return True
         except Exception:
+            log.exception("SharedToolServerTable.delete_shared_tool_server_by_id failed (id=%s)", id)
             return False
 
     def delete_shared_tool_servers_by_ids(self, ids: list[str]) -> bool:

@@ -7,6 +7,7 @@ existing browser data can be uploaded as-is and the UI keeps working unchanged.
 """
 
 import json
+import logging
 import math
 import time
 from typing import Literal, Optional
@@ -15,6 +16,8 @@ from open_webui.internal.db import Base, get_db
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import JSON, BigInteger, Column, Index, Integer, String, Text, and_, cast, or_
 from sqlalchemy.exc import IntegrityError
+
+log = logging.getLogger(__name__)
 
 # "video": the video library (utils/video_library.py), which shares this table and its paging.
 ImageStudioKind = Literal["template", "gallery", "history", "video"]
@@ -313,6 +316,7 @@ class ImageStudioItemsTable:
                 db.commit()
                 return True
         except Exception:
+            log.exception("ImageStudioItemsTable.delete_items_by_user_id_and_kind failed (user_id=%s, kind=%s)", user_id, kind)
             return False
 
     def delete_items_by_user_id(self, user_id: str) -> bool:
@@ -322,6 +326,7 @@ class ImageStudioItemsTable:
                 db.commit()
                 return True
         except Exception:
+            log.exception("ImageStudioItemsTable.delete_items_by_user_id failed (user_id=%s)", user_id)
             return False
 
 
@@ -429,6 +434,7 @@ class ImageStudioMigrationsTable:
                 db.commit()
                 return True
         except Exception:
+            log.exception("ImageStudioMigrationsTable.delete_by_user_id failed (user_id=%s)", user_id)
             return False
 
 

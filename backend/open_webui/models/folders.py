@@ -111,6 +111,7 @@ class FolderTable:
 
                 return FolderModel.model_validate(folder)
         except Exception:
+            log.exception("FolderTable.get_folder_by_id_and_user_id failed (id=%s, user_id=%s)", id, user_id)
             return None
 
     def get_children_folders_by_id_and_user_id(
@@ -135,6 +136,7 @@ class FolderTable:
                 get_children(folder)
                 return folders
         except Exception:
+            log.exception("FolderTable.get_children_folders_by_id_and_user_id failed (id=%s, user_id=%s)", id, user_id)
             return None
 
     def get_folders_by_user_id(self, user_id: str) -> list[FolderModel]:

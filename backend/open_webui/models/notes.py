@@ -1,3 +1,4 @@
+import logging
 import time
 import uuid
 from typing import Optional
@@ -6,6 +7,8 @@ from open_webui.internal.db import Base, get_db
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import BigInteger, Boolean, Column, String, Text
 from sqlalchemy import JSON, Index, func
+
+log = logging.getLogger(__name__)
 
 
 ####################
@@ -83,6 +86,7 @@ class NotesTable:
                 note = db.get(Note, id)
                 return NoteModel.model_validate(note) if note else None
             except Exception:
+                log.exception("NotesTable.get_note_by_id failed (id=%s)", id)
                 return None
 
     def get_notes(self) -> list[NoteModel]:
@@ -159,6 +163,7 @@ class NotesTable:
                 db.commit()
                 return True
             except Exception:
+                log.exception("NotesTable.delete_note_by_id failed (id=%s)", id)
                 return False
 
     def delete_note_by_id_and_user_id(self, id: str, user_id: str) -> bool:
@@ -168,6 +173,7 @@ class NotesTable:
                 db.commit()
                 return True
             except Exception:
+                log.exception("NotesTable.delete_note_by_id_and_user_id failed (id=%s, user_id=%s)", id, user_id)
                 return False
 
     def delete_notes_by_user_id(self, user_id: str) -> bool:
@@ -177,6 +183,7 @@ class NotesTable:
                 db.commit()
                 return True
             except Exception:
+                log.exception("NotesTable.delete_notes_by_user_id failed (user_id=%s)", user_id)
                 return False
 
 

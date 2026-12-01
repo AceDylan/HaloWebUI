@@ -210,8 +210,11 @@ class ModelsTable:
         try:
             with get_db() as db:
                 model = db.get(Model, id)
+                if model is None:
+                    return None
                 return ModelModel.model_validate(model)
         except Exception:
+            log.exception("ModelsTable.get_model_by_id failed (id=%s)", id)
             return None
 
     def toggle_model_by_id(self, id: str) -> Optional[ModelModel]:
@@ -229,6 +232,7 @@ class ModelsTable:
 
                 return self.get_model_by_id(id)
             except Exception:
+                log.exception("ModelsTable.toggle_model_by_id failed (id=%s)", id)
                 return None
 
     def update_model_by_id(self, id: str, model: ModelForm) -> Optional[ModelModel]:
@@ -257,6 +261,7 @@ class ModelsTable:
 
                 return True
         except Exception:
+            log.exception("ModelsTable.delete_model_by_id failed (id=%s)", id)
             return False
 
     def delete_all_models(self) -> bool:
@@ -267,6 +272,7 @@ class ModelsTable:
 
                 return True
         except Exception:
+            log.exception("ModelsTable.delete_all_models failed")
             return False
 
     def bulk_upsert_base_models(self, user_id: str, items: list[dict], patch: dict) -> dict:

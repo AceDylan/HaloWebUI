@@ -141,6 +141,7 @@ class AuthsTable:
                 else:
                     return None
         except Exception:
+            log.exception("AuthsTable.authenticate_user failed")
             return None
 
     def authenticate_user_by_api_key(self, api_key: str) -> Optional[UserModel]:
@@ -153,6 +154,7 @@ class AuthsTable:
             user = Users.get_user_by_api_key(api_key)
             return user if user else None
         except Exception:
+            log.exception("AuthsTable.authenticate_user_by_api_key failed")
             return False
 
     def authenticate_user_by_trusted_header(self, email: str) -> Optional[UserModel]:
@@ -164,6 +166,7 @@ class AuthsTable:
                     user = Users.get_user_by_id(auth.id)
                     return user
         except Exception:
+            log.exception("AuthsTable.authenticate_user_by_trusted_header failed")
             return None
 
     def update_user_password_by_id(self, id: str, new_password: str) -> bool:
@@ -175,6 +178,7 @@ class AuthsTable:
                 db.commit()
                 return True if result == 1 else False
         except Exception:
+            log.exception("AuthsTable.update_user_password_by_id failed (id=%s)", id)
             return False
 
     def update_email_by_id(self, id: str, email: str) -> bool:
@@ -184,6 +188,7 @@ class AuthsTable:
                 db.commit()
                 return True if result == 1 else False
         except Exception:
+            log.exception("AuthsTable.update_email_by_id failed (id=%s)", id)
             return False
 
     def delete_auth_by_id(self, id: str) -> bool:
@@ -200,6 +205,7 @@ class AuthsTable:
                 else:
                     return False
         except Exception:
+            log.exception("AuthsTable.delete_auth_by_id failed (id=%s)", id)
             return False
 
 

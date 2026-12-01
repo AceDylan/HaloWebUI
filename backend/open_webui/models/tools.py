@@ -143,8 +143,11 @@ class ToolsTable:
         try:
             with get_db() as db:
                 tool = db.get(Tool, id)
+                if tool is None:
+                    return None
                 return ToolModel.model_validate(tool)
         except Exception:
+            log.exception("ToolsTable.get_tool_by_id failed (id=%s)", id)
             return None
 
     def get_tools(self) -> list[ToolUserModel]:
@@ -237,6 +240,7 @@ class ToolsTable:
                 db.commit()
                 return self.get_tool_by_id(id)
         except Exception:
+            log.exception("ToolsTable.update_tool_valves_by_id failed (id=%s)", id)
             return None
 
     def get_user_valves_by_id_and_user_id(
@@ -296,6 +300,7 @@ class ToolsTable:
                 db.refresh(tool)
                 return ToolModel.model_validate(tool)
         except Exception:
+            log.exception("ToolsTable.update_tool_by_id failed (id=%s)", id)
             return None
 
     def delete_tool_by_id(self, id: str) -> bool:
@@ -306,6 +311,7 @@ class ToolsTable:
 
                 return True
         except Exception:
+            log.exception("ToolsTable.delete_tool_by_id failed (id=%s)", id)
             return False
 
     def delete_tools_by_user_id(self, user_id: str) -> bool:
@@ -315,6 +321,7 @@ class ToolsTable:
                 db.commit()
                 return True
         except Exception:
+            log.exception("ToolsTable.delete_tools_by_user_id failed (user_id=%s)", user_id)
             return False
 
 

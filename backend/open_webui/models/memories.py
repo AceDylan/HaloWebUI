@@ -1,3 +1,4 @@
+import logging
 import time
 import uuid
 from typing import Optional
@@ -5,6 +6,8 @@ from typing import Optional
 from open_webui.internal.db import Base, get_db
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import BigInteger, Column, String, Text, Index
+
+log = logging.getLogger(__name__)
 
 ####################
 # Memory DB Schema
@@ -81,6 +84,7 @@ class MemoriesTable:
                 db.commit()
                 return self.get_memory_by_id(id)
             except Exception:
+                log.exception("MemoriesTable.update_memory_by_id_and_user_id failed (id=%s, user_id=%s)", id, user_id)
                 return None
 
     def get_memories(self) -> list[MemoryModel]:
@@ -89,6 +93,7 @@ class MemoriesTable:
                 memories = db.query(Memory).all()
                 return [MemoryModel.model_validate(memory) for memory in memories]
             except Exception:
+                log.exception("MemoriesTable.get_memories failed")
                 return None
 
     def get_memories_by_user_id(self, user_id: str) -> list[MemoryModel]:
@@ -97,6 +102,7 @@ class MemoriesTable:
                 memories = db.query(Memory).filter_by(user_id=user_id).all()
                 return [MemoryModel.model_validate(memory) for memory in memories]
             except Exception:
+                log.exception("MemoriesTable.get_memories_by_user_id failed (user_id=%s)", user_id)
                 return None
 
     def user_has_memories(self, user_id: str) -> bool:
@@ -108,14 +114,18 @@ class MemoriesTable:
                     db.query(Memory.id).filter_by(user_id=user_id).first() is not None
                 )
             except Exception:
+                log.exception("MemoriesTable.user_has_memories failed (user_id=%s)", user_id)
                 return True
 
     def get_memory_by_id(self, id: str) -> Optional[MemoryModel]:
         with get_db() as db:
             try:
                 memory = db.get(Memory, id)
+                if memory is None:
+                    return None
                 return MemoryModel.model_validate(memory)
             except Exception:
+                log.exception("MemoriesTable.get_memory_by_id failed (id=%s)", id)
                 return None
 
     def delete_memory_by_id(self, id: str) -> bool:
@@ -127,6 +137,7 @@ class MemoriesTable:
                 return True
 
             except Exception:
+                log.exception("MemoriesTable.delete_memory_by_id failed (id=%s)", id)
                 return False
 
     def delete_memories_by_user_id(self, user_id: str) -> bool:
@@ -137,6 +148,7 @@ class MemoriesTable:
 
                 return True
             except Exception:
+                log.exception("MemoriesTable.delete_memories_by_user_id failed (user_id=%s)", user_id)
                 return False
 
     def delete_memory_by_id_and_user_id(self, id: str, user_id: str) -> bool:
@@ -147,6 +159,7 @@ class MemoriesTable:
 
                 return True
             except Exception:
+                log.exception("MemoriesTable.delete_memory_by_id_and_user_id failed (id=%s, user_id=%s)", id, user_id)
                 return False
 
 

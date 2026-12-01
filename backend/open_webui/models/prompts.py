@@ -180,6 +180,7 @@ class PromptsTable:
             except Exception:
                 return "INT" in str(column_info["type"]).upper()
         except Exception:
+            log.exception("PromptsTable._uses_legacy_integer_id failed")
             return False
 
     def _coerce_prompt_id(self, db, prompt_id: str):
@@ -247,6 +248,7 @@ class PromptsTable:
                     return self._to_prompt_model(prompt)
                 return None
         except Exception:
+            log.exception("PromptsTable.get_prompt_by_id failed (prompt_id=%s)", prompt_id)
             return None
 
     def get_prompt_by_command(self, command: str) -> Optional[PromptModel]:
@@ -260,6 +262,7 @@ class PromptsTable:
                     return self._to_prompt_model(prompt)
                 return None
         except Exception:
+            log.exception("PromptsTable.get_prompt_by_command failed (command=%s)", command)
             return None
 
     def get_prompts(self) -> list[PromptUserResponse]:
@@ -356,6 +359,7 @@ class PromptsTable:
                 db.commit()
                 return self._to_prompt_model(prompt)
         except Exception:
+            log.exception("PromptsTable.update_prompt_by_id failed (prompt_id=%s)", prompt_id)
             return None
 
     def update_prompt_by_command(
@@ -393,6 +397,7 @@ class PromptsTable:
                 db.commit()
                 return self._to_prompt_model(prompt)
         except Exception:
+            log.exception("PromptsTable.update_prompt_by_command failed (command=%s)", command)
             return None
 
     def update_prompt_meta_by_id(
@@ -417,6 +422,7 @@ class PromptsTable:
                 db.commit()
                 return self._to_prompt_model(prompt)
         except Exception:
+            log.exception("PromptsTable.update_prompt_meta_by_id failed (prompt_id=%s)", prompt_id)
             return None
 
     def toggle_prompt_by_id(
@@ -436,6 +442,7 @@ class PromptsTable:
                 db.commit()
                 return self._to_prompt_model(prompt)
         except Exception:
+            log.exception("PromptsTable.toggle_prompt_by_id failed (prompt_id=%s)", prompt_id)
             return None
 
     def toggle_prompt_by_command(
@@ -455,6 +462,7 @@ class PromptsTable:
                 db.commit()
                 return self._to_prompt_model(prompt)
         except Exception:
+            log.exception("PromptsTable.toggle_prompt_by_command failed (command=%s)", command)
             return None
 
     def delete_prompt_by_id(self, prompt_id: str) -> bool:
@@ -464,6 +472,7 @@ class PromptsTable:
                 db.commit()
                 return True
         except Exception:
+            log.exception("PromptsTable.delete_prompt_by_id failed (prompt_id=%s)", prompt_id)
             return False
 
     def delete_prompt_by_command(self, command: str) -> bool:
@@ -476,6 +485,7 @@ class PromptsTable:
                 db.commit()
                 return True
         except Exception:
+            log.exception("PromptsTable.delete_prompt_by_command failed (command=%s)", command)
             return False
 
     def delete_prompts_by_user_id(self, user_id: str) -> bool:
@@ -485,6 +495,7 @@ class PromptsTable:
                 db.commit()
                 return True
         except Exception:
+            log.exception("PromptsTable.delete_prompts_by_user_id failed (user_id=%s)", user_id)
             return False
 
 

@@ -113,6 +113,7 @@ class GroupTable:
                     return None
 
             except Exception:
+                log.exception("GroupTable.insert_new_group failed (user_id=%s)", user_id)
                 return None
 
     def get_groups(self) -> list[GroupModel]:
@@ -143,6 +144,7 @@ class GroupTable:
                 group = db.query(Group).filter_by(id=id).first()
                 return GroupModel.model_validate(group) if group else None
         except Exception:
+            log.exception("GroupTable.get_group_by_id failed (id=%s)", id)
             return None
 
     def get_group_user_ids_by_id(self, id: str) -> Optional[str]:
@@ -176,6 +178,7 @@ class GroupTable:
                 db.commit()
                 return True
         except Exception:
+            log.exception("GroupTable.delete_group_by_id failed (id=%s)", id)
             return False
 
     def delete_all_groups(self) -> bool:
@@ -186,6 +189,7 @@ class GroupTable:
 
                 return True
             except Exception:
+                log.exception("GroupTable.delete_all_groups failed")
                 return False
 
     def remove_user_from_all_groups(self, user_id: str) -> bool:
@@ -205,6 +209,7 @@ class GroupTable:
 
                 return True
             except Exception:
+                log.exception("GroupTable.remove_user_from_all_groups failed (user_id=%s)", user_id)
                 return False
 
 

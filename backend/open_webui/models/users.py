@@ -197,8 +197,11 @@ class UsersTable:
         try:
             with get_db() as db:
                 user = db.query(User).filter_by(id=id).first()
+                if user is None:
+                    return None
                 return UserModel.model_validate(user)
         except Exception:
+            log.exception("UsersTable.get_user_by_id failed (id=%s)", id)
             return None
 
     def get_users_map_by_ids(self, ids: list[str]) -> dict[str, UserModel]:
@@ -210,30 +213,40 @@ class UsersTable:
                 users = db.query(User).filter(User.id.in_(ids)).all()
                 return {u.id: UserModel.model_validate(u) for u in users}
         except Exception:
+            log.exception("UsersTable.get_users_map_by_ids failed")
             return {}
 
     def get_user_by_api_key(self, api_key: str) -> Optional[UserModel]:
         try:
             with get_db() as db:
                 user = db.query(User).filter_by(api_key=api_key).first()
+                if user is None:
+                    return None
                 return UserModel.model_validate(user)
         except Exception:
+            log.exception("UsersTable.get_user_by_api_key failed")
             return None
 
     def get_user_by_email(self, email: str) -> Optional[UserModel]:
         try:
             with get_db() as db:
                 user = db.query(User).filter_by(email=email).first()
+                if user is None:
+                    return None
                 return UserModel.model_validate(user)
         except Exception:
+            log.exception("UsersTable.get_user_by_email failed")
             return None
 
     def get_user_by_oauth_sub(self, sub: str) -> Optional[UserModel]:
         try:
             with get_db() as db:
                 user = db.query(User).filter_by(oauth_sub=sub).first()
+                if user is None:
+                    return None
                 return UserModel.model_validate(user)
         except Exception:
+            log.exception("UsersTable.get_user_by_oauth_sub failed")
             return None
 
     def get_users(
@@ -265,14 +278,19 @@ class UsersTable:
         try:
             with get_db() as db:
                 user = db.query(User).order_by(User.created_at).first()
+                if user is None:
+                    return None
                 return UserModel.model_validate(user)
         except Exception:
+            log.exception("UsersTable.get_first_user failed")
             return None
 
     def get_user_webhook_url_by_id(self, id: str) -> Optional[str]:
         try:
             with get_db() as db:
                 user = db.query(User).filter_by(id=id).first()
+                if user is None:
+                    return None
 
                 if user.settings is None:
                     return None
@@ -283,6 +301,7 @@ class UsersTable:
                         .get("webhook_url", None)
                     )
         except Exception:
+            log.exception("UsersTable.get_user_webhook_url_by_id failed (id=%s)", id)
             return None
 
     def update_user_role_by_id(self, id: str, role: str) -> Optional[UserModel]:
@@ -291,8 +310,11 @@ class UsersTable:
                 db.query(User).filter_by(id=id).update({"role": role})
                 db.commit()
                 user = db.query(User).filter_by(id=id).first()
+                if user is None:
+                    return None
                 return UserModel.model_validate(user)
         except Exception:
+            log.exception("UsersTable.update_user_role_by_id failed (id=%s)", id)
             return None
 
     def update_user_profile_image_url_by_id(
@@ -306,8 +328,11 @@ class UsersTable:
                 db.commit()
 
                 user = db.query(User).filter_by(id=id).first()
+                if user is None:
+                    return None
                 return UserModel.model_validate(user)
         except Exception:
+            log.exception("UsersTable.update_user_profile_image_url_by_id failed (id=%s)", id)
             return None
 
     def update_user_last_active_by_id(self, id: str) -> Optional[UserModel]:
@@ -319,8 +344,11 @@ class UsersTable:
                 db.commit()
 
                 user = db.query(User).filter_by(id=id).first()
+                if user is None:
+                    return None
                 return UserModel.model_validate(user)
         except Exception:
+            log.exception("UsersTable.update_user_last_active_by_id failed (id=%s)", id)
             return None
 
     def update_user_oauth_sub_by_id(
@@ -332,8 +360,11 @@ class UsersTable:
                 db.commit()
 
                 user = db.query(User).filter_by(id=id).first()
+                if user is None:
+                    return None
                 return UserModel.model_validate(user)
         except Exception:
+            log.exception("UsersTable.update_user_oauth_sub_by_id failed (id=%s)", id)
             return None
 
     def update_user_by_id(self, id: str, updated: dict) -> Optional[UserModel]:
@@ -411,6 +442,7 @@ class UsersTable:
         except UserSettingsRevisionConflict:
             raise
         except Exception:
+            log.exception("UsersTable.patch_user_settings_by_id failed (id=%s)", id)
             return None
 
     def delete_user_by_id(self, id: str) -> bool:
@@ -460,6 +492,7 @@ class UsersTable:
 
             return True
         except Exception:
+            log.exception("UsersTable.delete_user_by_id failed (id=%s)", id)
             return False
 
     def update_user_api_key_by_id(self, id: str, api_key: str) -> str:
@@ -469,14 +502,18 @@ class UsersTable:
                 db.commit()
                 return True if result == 1 else False
         except Exception:
+            log.exception("UsersTable.update_user_api_key_by_id failed (id=%s)", id)
             return False
 
     def get_user_api_key_by_id(self, id: str) -> Optional[str]:
         try:
             with get_db() as db:
                 user = db.query(User).filter_by(id=id).first()
+                if user is None:
+                    return None
                 return user.api_key
         except Exception:
+            log.exception("UsersTable.get_user_api_key_by_id failed (id=%s)", id)
             return None
 
     def get_valid_user_ids(self, user_ids: list[str]) -> list[str]:

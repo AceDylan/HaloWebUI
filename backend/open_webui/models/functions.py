@@ -122,8 +122,11 @@ class FunctionsTable:
         try:
             with get_db() as db:
                 function = db.get(Function, id)
+                if function is None:
+                    return None
                 return FunctionModel.model_validate(function)
         except Exception:
+            log.exception("FunctionsTable.get_function_by_id failed (id=%s)", id)
             return None
 
     def get_functions(self, active_only=False) -> list[FunctionModel]:
@@ -223,12 +226,15 @@ class FunctionsTable:
         with get_db() as db:
             try:
                 function = db.get(Function, id)
+                if function is None:
+                    return None
                 function.valves = valves
                 function.updated_at = int(time.time())
                 db.commit()
                 db.refresh(function)
                 return self.get_function_by_id(id)
             except Exception:
+                log.exception("FunctionsTable.update_function_valves_by_id failed (id=%s)", id)
                 return None
 
     def get_user_valves_by_id_and_user_id(
@@ -288,6 +294,7 @@ class FunctionsTable:
                 db.commit()
                 return self.get_function_by_id(id)
             except Exception:
+                log.exception("FunctionsTable.update_function_by_id failed (id=%s)", id)
                 return None
 
     def deactivate_all_functions(self) -> Optional[bool]:
@@ -302,6 +309,7 @@ class FunctionsTable:
                 db.commit()
                 return True
             except Exception:
+                log.exception("FunctionsTable.deactivate_all_functions failed")
                 return None
 
     def delete_function_by_id(self, id: str) -> bool:
@@ -312,6 +320,7 @@ class FunctionsTable:
 
                 return True
             except Exception:
+                log.exception("FunctionsTable.delete_function_by_id failed (id=%s)", id)
                 return False
 
     def delete_functions_by_user_id(self, user_id: str) -> bool:
@@ -321,6 +330,7 @@ class FunctionsTable:
                 db.commit()
                 return True
             except Exception:
+                log.exception("FunctionsTable.delete_functions_by_user_id failed (user_id=%s)", user_id)
                 return False
 
 

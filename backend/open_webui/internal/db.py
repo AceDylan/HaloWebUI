@@ -99,8 +99,26 @@ handle_peewee_migration(DATABASE_URL)
 
 
 SQLALCHEMY_DATABASE_URL = DATABASE_URL
+
+
+def _sqlite_busy_timeout_seconds() -> float:
+    """How long a SQLite write waits for another writer before "database is locked".
+
+    pysqlite's default is 5 s, and a reply finishing while a long write holds the
+    lock (an import, a vacuum, a big chat save) failed with it and was lost."""
+    import os
+
+    try:
+        value = float(os.environ.get("DATABASE_SQLITE_BUSY_TIMEOUT", "15"))
+    except ValueError:
+        value = 15.0
+    return value if value > 0 else 15.0
+
+
+SQLITE_BUSY_TIMEOUT_SECONDS = _sqlite_busy_timeout_seconds()
+
 if "sqlite" in SQLALCHEMY_DATABASE_URL:
-    connect_args = {"check_same_thread": False}
+    connect_args = {"check_same_thread": False, "timeout": SQLITE_BUSY_TIMEOUT_SECONDS}
 
     # SQLCipher support: swap driver if encryption key is provided
     if DATABASE_ENCRYPTION_KEY and "sqlite:///" in SQLALCHEMY_DATABASE_URL:
@@ -122,6 +140,8 @@ if "sqlite" in SQLALCHEMY_DATABASE_URL:
     @event.listens_for(engine, "connect")
     def _set_sqlite_pragmas(dbapi_conn, connection_record):
         cursor = dbapi_conn.cursor()
+        # Also for SQLCipher, whose connect_args carry no timeout.
+        cursor.execute(f"PRAGMA busy_timeout={int(SQLITE_BUSY_TIMEOUT_SECONDS * 1000)}")
         if not DATABASE_ENCRYPTION_KEY:
             cursor.execute("PRAGMA journal_mode=WAL")
         cursor.execute("PRAGMA synchronous=NORMAL")

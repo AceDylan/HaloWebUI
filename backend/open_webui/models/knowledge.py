@@ -126,6 +126,7 @@ class KnowledgeTable:
                 else:
                     return None
             except Exception:
+                log.exception("KnowledgeTable.insert_new_knowledge failed (user_id=%s)", user_id)
                 return None
 
     def get_knowledge_bases(
@@ -171,6 +172,7 @@ class KnowledgeTable:
                 knowledge = db.query(Knowledge).filter_by(id=id).first()
                 return KnowledgeModel.model_validate(knowledge) if knowledge else None
         except Exception:
+            log.exception("KnowledgeTable.get_knowledge_by_id failed (id=%s)", id)
             return None
 
     def update_knowledge_by_id(
@@ -216,6 +218,7 @@ class KnowledgeTable:
                 db.commit()
                 return True
         except Exception:
+            log.exception("KnowledgeTable.delete_knowledge_by_id failed (id=%s)", id)
             return False
 
     def delete_knowledge_by_user_id(self, user_id: str) -> bool:
@@ -225,6 +228,7 @@ class KnowledgeTable:
                 db.commit()
                 return True
         except Exception:
+            log.exception("KnowledgeTable.delete_knowledge_by_user_id failed (user_id=%s)", user_id)
             return False
 
     def delete_all_knowledge(self) -> bool:
@@ -235,6 +239,7 @@ class KnowledgeTable:
 
                 return True
             except Exception:
+                log.exception("KnowledgeTable.delete_all_knowledge failed")
                 return False
 
 

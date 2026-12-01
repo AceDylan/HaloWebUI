@@ -679,6 +679,7 @@ class ChatTable:
 
                 return ChatModel.model_validate(chat_item)
         except Exception:
+            log.exception("ChatTable.update_chat_by_id failed (id=%s)", id)
             return None
 
     def update_chat_composer_state_by_id(
@@ -787,6 +788,7 @@ class ChatTable:
 
                 return ChatModel.model_validate(chat_item)
         except Exception:
+            log.exception("ChatTable.update_chat_title_by_id failed (id=%s)", id)
             return None
 
     def update_chat_tags_by_id(
@@ -981,6 +983,8 @@ class ChatTable:
         try:
             with get_db() as db:
                 chat = db.get(Chat, chat_id)
+                if chat is None:
+                    return None
                 shared_chat = (
                     db.query(Chat).filter_by(user_id=f"shared-{chat_id}").first()
                 )
@@ -999,6 +1003,7 @@ class ChatTable:
 
                 return ChatModel.model_validate(shared_chat)
         except Exception:
+            log.exception("ChatTable.update_shared_chat_by_chat_id failed (chat_id=%s)", chat_id)
             return None
 
     def delete_shared_chat_by_chat_id(self, chat_id: str) -> bool:
@@ -1009,6 +1014,7 @@ class ChatTable:
 
                 return True
         except Exception:
+            log.exception("ChatTable.delete_shared_chat_by_chat_id failed (chat_id=%s)", chat_id)
             return False
 
     def update_chat_share_id_by_id(
@@ -1017,35 +1023,44 @@ class ChatTable:
         try:
             with get_db() as db:
                 chat = db.get(Chat, id)
+                if chat is None:
+                    return None
                 chat.share_id = share_id
                 db.commit()
                 db.refresh(chat)
                 return ChatModel.model_validate(chat)
         except Exception:
+            log.exception("ChatTable.update_chat_share_id_by_id failed (id=%s, share_id=%s)", id, share_id)
             return None
 
     def toggle_chat_pinned_by_id(self, id: str) -> Optional[ChatModel]:
         try:
             with get_db() as db:
                 chat = db.get(Chat, id)
+                if chat is None:
+                    return None
                 chat.pinned = not chat.pinned
                 chat.updated_at = self._next_user_chat_timestamp(db, chat.user_id)
                 db.commit()
                 db.refresh(chat)
                 return ChatModel.model_validate(chat)
         except Exception:
+            log.exception("ChatTable.toggle_chat_pinned_by_id failed (id=%s)", id)
             return None
 
     def toggle_chat_archive_by_id(self, id: str) -> Optional[ChatModel]:
         try:
             with get_db() as db:
                 chat = db.get(Chat, id)
+                if chat is None:
+                    return None
                 chat.archived = not chat.archived
                 chat.updated_at = self._next_user_chat_timestamp(db, chat.user_id)
                 db.commit()
                 db.refresh(chat)
                 return ChatModel.model_validate(chat)
         except Exception:
+            log.exception("ChatTable.toggle_chat_archive_by_id failed (id=%s)", id)
             return None
 
     def archive_all_chats_by_user_id(self, user_id: str) -> bool:
@@ -1055,6 +1070,7 @@ class ChatTable:
                 db.commit()
                 return True
         except Exception:
+            log.exception("ChatTable.archive_all_chats_by_user_id failed (user_id=%s)", user_id)
             return False
 
     def get_inactive_chats_by_user_id(
@@ -1380,14 +1396,18 @@ class ChatTable:
                 )
                 return {row[0] for row in rows}
         except Exception:
+            log.exception("ChatTable.get_existing_chat_ids_by_user_id failed (user_id=%s)", user_id)
             return set()
 
     def get_chat_by_id(self, id: str) -> Optional[ChatModel]:
         try:
             with get_db() as db:
                 chat = db.get(Chat, id)
+                if chat is None:
+                    return None
                 return ChatModel.model_validate(chat)
         except Exception:
+            log.exception("ChatTable.get_chat_by_id failed (id=%s)", id)
             return None
 
     def get_chat_by_share_id(self, id: str) -> Optional[ChatModel]:
@@ -1410,14 +1430,18 @@ class ChatTable:
                 else:
                     return None
         except Exception:
+            log.exception("ChatTable.get_chat_by_share_id failed (id=%s)", id)
             return None
 
     def get_chat_by_id_and_user_id(self, id: str, user_id: str) -> Optional[ChatModel]:
         try:
             with get_db() as db:
                 chat = db.query(Chat).filter_by(id=id, user_id=user_id).first()
+                if chat is None:
+                    return None
                 return ChatModel.model_validate(chat)
         except Exception:
+            log.exception("ChatTable.get_chat_by_id_and_user_id failed (id=%s, user_id=%s)", id, user_id)
             return None
 
     def get_chat_meta_by_id_and_user_id(self, id: str, user_id: str) -> Optional[dict]:
@@ -1426,6 +1450,7 @@ class ChatTable:
                 row = db.query(Chat.meta).filter_by(id=id, user_id=user_id).first()
                 return row[0] if row else None
         except Exception:
+            log.exception("ChatTable.get_chat_meta_by_id_and_user_id failed (id=%s, user_id=%s)", id, user_id)
             return None
 
     def set_chat_meta_value_by_id(self, id: str, key: str, value: Any) -> bool:
@@ -1908,6 +1933,7 @@ class ChatTable:
                 db.refresh(chat)
                 return ChatModel.model_validate(chat)
         except Exception:
+            log.exception("ChatTable.update_chat_folder_id_by_id_and_user_id failed (id=%s, user_id=%s, folder_id=%s)", id, user_id, folder_id)
             return None
 
     def update_chat_folder_assignment_by_id_and_user_id(
@@ -2005,6 +2031,7 @@ class ChatTable:
                     .count()
                 )
         except Exception:
+            log.exception("ChatTable.count_chats_by_folder_id_and_user_id failed (folder_id=%s, user_id=%s)", folder_id, user_id)
             return 0
 
     def get_chat_tags_by_id_and_user_id(self, id: str, user_id: str) -> list[TagModel]:
@@ -2054,6 +2081,8 @@ class ChatTable:
         try:
             with get_db() as db:
                 chat = db.get(Chat, id)
+                if chat is None:
+                    return None
 
                 tag_id = tag.id
                 if tag_id not in chat.meta.get("tags", []):
@@ -2066,6 +2095,7 @@ class ChatTable:
                 db.refresh(chat)
                 return ChatModel.model_validate(chat)
         except Exception:
+            log.exception("ChatTable.add_chat_tag_by_id_and_user_id_and_tag_name failed (id=%s, user_id=%s, tag_name=%s)", id, user_id, tag_name)
             return None
 
     def count_chats_by_tag_name_and_user_id(self, tag_name: str, user_id: str) -> int:
@@ -2110,6 +2140,8 @@ class ChatTable:
         try:
             with get_db() as db:
                 chat = db.get(Chat, id)
+                if chat is None:
+                    return False
                 tags = chat.meta.get("tags", [])
                 tag_id = tag_name.replace(" ", "_").lower()
 
@@ -2121,12 +2153,15 @@ class ChatTable:
                 db.commit()
                 return True
         except Exception:
+            log.exception("ChatTable.delete_tag_by_id_and_user_id_and_tag_name failed (id=%s, user_id=%s, tag_name=%s)", id, user_id, tag_name)
             return False
 
     def delete_all_tags_by_id_and_user_id(self, id: str, user_id: str) -> bool:
         try:
             with get_db() as db:
                 chat = db.get(Chat, id)
+                if chat is None:
+                    return False
                 chat.meta = {
                     **chat.meta,
                     "tags": [],
@@ -2135,6 +2170,7 @@ class ChatTable:
 
                 return True
         except Exception:
+            log.exception("ChatTable.delete_all_tags_by_id_and_user_id failed (id=%s, user_id=%s)", id, user_id)
             return False
 
     def delete_chat_by_id(self, id: str) -> bool:
@@ -2148,6 +2184,7 @@ class ChatTable:
 
                 return True and self.delete_shared_chat_by_chat_id(id)
         except Exception:
+            log.exception("ChatTable.delete_chat_by_id failed (id=%s)", id)
             return False
 
     def delete_chat_by_id_and_user_id(self, id: str, user_id: str) -> bool:
@@ -2161,6 +2198,7 @@ class ChatTable:
 
                 return True and self.delete_shared_chat_by_chat_id(id)
         except Exception:
+            log.exception("ChatTable.delete_chat_by_id_and_user_id failed (id=%s, user_id=%s)", id, user_id)
             return False
 
     def delete_chats_by_user_id(self, user_id: str) -> bool:
@@ -2176,6 +2214,7 @@ class ChatTable:
 
                 return True
         except Exception:
+            log.exception("ChatTable.delete_chats_by_user_id failed (user_id=%s)", user_id)
             return False
 
     def delete_chats_by_user_id_and_folder_id(
@@ -2200,6 +2239,7 @@ class ChatTable:
 
                 return True
         except Exception:
+            log.exception("ChatTable.delete_chats_by_user_id_and_folder_id failed (user_id=%s, folder_id=%s)", user_id, folder_id)
             return False
 
     def move_chats_by_user_id_and_folder_id(
@@ -2213,6 +2253,7 @@ class ChatTable:
                 db.commit()
                 return True
         except Exception:
+            log.exception("ChatTable.move_chats_by_user_id_and_folder_id failed (user_id=%s, folder_id=%s, new_folder_id=%s)", user_id, folder_id, new_folder_id)
             return False
 
     def delete_shared_chats_by_user_id(self, user_id: str) -> bool:
@@ -2226,6 +2267,7 @@ class ChatTable:
 
                 return True
         except Exception:
+            log.exception("ChatTable.delete_shared_chats_by_user_id failed (user_id=%s)", user_id)
             return False
 
 
@@ -2422,6 +2464,7 @@ class ChatMessageTable:
                 db.commit()
                 return True
         except Exception:
+            log.exception("ChatMessageTable.delete_messages_by_chat_id failed (chat_id=%s)", chat_id)
             return False
 
     def delete_messages_by_user_id(self, user_id: str) -> bool:
@@ -2431,6 +2474,7 @@ class ChatMessageTable:
                 db.commit()
                 return True
         except Exception:
+            log.exception("ChatMessageTable.delete_messages_by_user_id failed (user_id=%s)", user_id)
             return False
 
 

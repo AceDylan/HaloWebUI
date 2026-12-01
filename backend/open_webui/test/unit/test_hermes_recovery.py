@@ -419,7 +419,8 @@ class _Session:
         return _Response(payload=body, status=code)
 
 
-def _run(monkeypatch, hermes, content="hi", form_extra=None):
+def _run(monkeypatch, hermes, content="hi", form_extra=None, saved=True):
+    """``saved``: what the chat write answers (a chat when stored, None when not)."""
     emitted, upserts, created = [], [], {}
 
     async def event_emitter(event):
@@ -445,10 +446,15 @@ def _run(monkeypatch, hermes, content="hi", form_extra=None):
     monkeypatch.setattr(hermes_agent, "create_task", create_task)
     monkeypatch.setattr(hermes_agent.aiohttp, "ClientSession", hermes.session)
     monkeypatch.setattr(hermes_agent.Chats, "get_chat_title_by_id", lambda _chat_id: "Chat")
+
+    def upsert(chat_id, message_id, payload, **kwargs):
+        upserts.append(payload)
+        if callable(saved):
+            return saved(payload)
+        return SimpleNamespace(id=chat_id) if saved else None
+
     monkeypatch.setattr(
-        hermes_agent.Chats,
-        "upsert_message_to_chat_by_id_and_message_id",
-        lambda chat_id, message_id, payload, **kwargs: upserts.append(payload),
+        hermes_agent.Chats, "upsert_message_to_chat_by_id_and_message_id", upsert
     )
     monkeypatch.setattr(middleware, "background_tasks_handler", background_tasks_handler)
     metadata = {
@@ -506,6 +512,43 @@ def test_a_dropped_stream_waits_for_the_run_and_keeps_the_answer(monkeypatch):
     assert hermes_agent.RECOVERY_MESSAGES["waiting"] in descriptions
     assert hermes.posts[0][1]["headers"]["Idempotency-Key"].startswith("halowebui-assistant-1-")
     # The run is no longer owed to the chat once the reply is closed.
+    assert hermes_agent._load_inflight() == {}
+
+
+def test_a_reply_that_was_not_saved_stays_owed_to_the_next_start(monkeypatch, caplog):
+    hermes = _Hermes(events=[{"event": "run.completed", "output": "完成。"}])
+
+    def refused(payload):
+        # the run-state write goes through; the reply itself is refused
+        return None if payload.get("done") else SimpleNamespace(id="chat-1")
+
+    with caplog.at_level("ERROR", logger=hermes_agent.log.name):
+        final, _emitted, upserts = _run(monkeypatch, hermes, saved=refused)
+
+    assert final["done"] is True and upserts[-1]["done"] is True
+    # kept, so resume_inflight_runs picks the run up again after a restart
+    assert hermes_agent._load_inflight()["chat-1"]["run_id"] == "run-1"
+    assert "NOT saved" in caplog.text and "chat-1" in caplog.text
+
+
+def test_a_reply_whose_write_raised_stays_owed_to_the_next_start(monkeypatch, caplog):
+    hermes = _Hermes(events=[{"event": "run.completed", "output": "完成。"}])
+
+    def broken(payload):
+        if payload.get("done"):
+            raise RuntimeError("database is locked")
+        return SimpleNamespace(id="chat-1")
+
+    with caplog.at_level("ERROR", logger=hermes_agent.log.name):
+        _run(monkeypatch, hermes, saved=broken)
+
+    assert hermes_agent._load_inflight()["chat-1"]["run_id"] == "run-1"
+    assert "database is locked" in caplog.text
+
+
+def test_a_saved_reply_is_no_longer_owed(monkeypatch):
+    hermes = _Hermes(events=[{"event": "run.completed", "output": "完成。"}])
+    _run(monkeypatch, hermes)
     assert hermes_agent._load_inflight() == {}
 
 

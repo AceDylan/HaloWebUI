@@ -2441,7 +2441,9 @@ async def run_hermes_agent(request, form_data, user, metadata, model, events, ta
             finalized = True
             _cancel_pending_flush()
             _unregister_run(metadata["chat_id"], run_id)
-            _forget_inflight(metadata["chat_id"], run_id)
+            # The in-flight record is dropped only once the reply is saved (below),
+            # as _recover_inflight_run does: when the write fails, the record lets
+            # the next start fetch the outcome from hermes and save it then.
             _settle_unfinished_tools(
                 blocks,
                 interrupted=bool(error) or not successful,
@@ -2491,8 +2493,9 @@ async def run_hermes_agent(request, form_data, user, metadata, model, events, ta
             temporary = is_temporary_chat_id(metadata["chat_id"])
             if not temporary:
                 mark_unread(metadata["chat_id"], user.id)
+            saved = None
             try:
-                upsert_response_message(
+                saved = upsert_response_message(
                     {
                         "content": content,
                         "done": True,
@@ -2502,8 +2505,24 @@ async def run_hermes_agent(request, form_data, user, metadata, model, events, ta
                         **({"error": {"content": error}} if error else {}),
                     }
                 )
-            except Exception as e:
-                log.warning(f"hermes completion persist failed: {e}")
+            except Exception:
+                log.exception(
+                    "hermes completion persist raised chat=%s message=%s run=%s",
+                    metadata["chat_id"], metadata["message_id"], run_id,
+                )
+            if saved is not None or temporary:
+                # A temporary chat is never stored (and has no in-flight record).
+                _forget_inflight(metadata["chat_id"], run_id)
+            else:
+                # Not saved (the database refused, or the chat is gone): the reply
+                # lives only in the open tabs now. Keep the in-flight record so the
+                # next start recovers it from hermes; that path drops the record
+                # whatever happens, so this cannot loop.
+                log.error(
+                    "hermes reply NOT saved chat=%s message=%s run=%s (%d chars); "
+                    "in-flight record kept for recovery on restart",
+                    metadata["chat_id"], metadata["message_id"], run_id, len(content or ""),
+                )
             try:
                 await _emit_completion(data)
             except Exception as e:
@@ -3089,12 +3108,18 @@ async def _recover_inflight_run(app, chat_id: str, record: dict) -> None:
         **({"usage": usage} if usage else {}),
         **({"error": {"content": error}} if error else {}),
     }
+    saved = None
     try:
-        Chats.upsert_message_to_chat_by_id_and_message_id(
+        saved = Chats.upsert_message_to_chat_by_id_and_message_id(
             chat_id, message_id, update, guard_stopped=True, set_current=False
         )
-    except Exception as e:
-        log.warning(f"hermes recovered reply persist failed: {e}")
+    except Exception:
+        log.exception(f"hermes recovered reply persist raised chat={chat_id} run={run_id}")
+    if saved is None:
+        # Dropped all the same: one recovery per run, never a loop across restarts.
+        log.error(
+            f"hermes recovered reply NOT saved chat={chat_id} message={message_id} run={run_id}"
+        )
     _forget_inflight(chat_id, run_id)
     mark_unread(chat_id, user.id)
     title = Chats.get_chat_title_by_id(chat_id)

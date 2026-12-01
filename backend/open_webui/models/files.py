@@ -138,14 +138,19 @@ class FilesTable:
         with get_db() as db:
             try:
                 file = db.get(File, id)
+                if file is None:
+                    return None
                 return FileModel.model_validate(file)
             except Exception:
+                log.exception("FilesTable.get_file_by_id failed (id=%s)", id)
                 return None
 
     def get_file_metadata_by_id(self, id: str) -> Optional[FileMetadataResponse]:
         with get_db() as db:
             try:
                 file = db.get(File, id)
+                if file is None:
+                    return None
                 return FileMetadataResponse(
                     id=file.id,
                     meta=file.meta,
@@ -153,6 +158,7 @@ class FilesTable:
                     updated_at=file.updated_at,
                 )
             except Exception:
+                log.exception("FilesTable.get_file_metadata_by_id failed (id=%s)", id)
                 return None
 
     def get_files(self) -> list[FileModel]:
@@ -251,40 +257,49 @@ class FilesTable:
                 file = db.query(File).filter_by(user_id=user_id, hash=hash).first()
                 return FileModel.model_validate(file) if file else None
             except Exception:
+                log.exception("FilesTable.get_file_by_hash_and_user_id failed (user_id=%s)", user_id)
                 return None
 
     def update_file_hash_by_id(self, id: str, hash: str) -> Optional[FileModel]:
         with get_db() as db:
             try:
                 file = db.query(File).filter_by(id=id).first()
+                if file is None:
+                    return None
                 file.hash = hash
                 db.commit()
 
                 return FileModel.model_validate(file)
             except Exception:
+                log.exception("FilesTable.update_file_hash_by_id failed (id=%s)", id)
                 return None
 
     def update_file_data_by_id(self, id: str, data: dict) -> Optional[FileModel]:
         with get_db() as db:
             try:
                 file = db.query(File).filter_by(id=id).first()
+                if file is None:
+                    return None
                 file.data = {**(file.data if file.data else {}), **data}
                 db.commit()
                 return FileModel.model_validate(file)
             except Exception as e:
-
+                log.exception("FilesTable.update_file_data_by_id failed (id=%s)", id)
                 return None
 
     def update_file_metadata_by_id(self, id: str, meta: dict) -> Optional[FileModel]:
         with get_db() as db:
             try:
                 file = db.query(File).filter_by(id=id).first()
+                if file is None:
+                    return None
                 merged = {**(file.meta if file.meta else {}), **meta}
                 # Sanitize: roundtrip through JSON to catch non-serializable values
                 file.meta = json.loads(json.dumps(merged, default=str))
                 db.commit()
                 return FileModel.model_validate(file)
             except Exception:
+                log.exception("FilesTable.update_file_metadata_by_id failed (id=%s)", id)
                 return None
 
     def update_file_access_control_by_id(
@@ -293,6 +308,8 @@ class FilesTable:
         with get_db() as db:
             try:
                 file = db.query(File).filter_by(id=id).first()
+                if file is None:
+                    return None
                 file.access_control = (
                     json.loads(json.dumps(access_control, default=str))
                     if access_control is not None
@@ -301,6 +318,7 @@ class FilesTable:
                 db.commit()
                 return FileModel.model_validate(file)
             except Exception:
+                log.exception("FilesTable.update_file_access_control_by_id failed (id=%s)", id)
                 return None
 
     def delete_file_by_id(self, id: str) -> bool:
@@ -311,6 +329,7 @@ class FilesTable:
 
                 return True
             except Exception:
+                log.exception("FilesTable.delete_file_by_id failed (id=%s)", id)
                 return False
 
     def delete_all_files(self) -> bool:
@@ -321,6 +340,7 @@ class FilesTable:
 
                 return True
             except Exception:
+                log.exception("FilesTable.delete_all_files failed")
                 return False
 
     def delete_files_by_user_id(self, user_id: str) -> bool:
@@ -330,6 +350,7 @@ class FilesTable:
                 db.commit()
                 return True
             except Exception:
+                log.exception("FilesTable.delete_files_by_user_id failed (user_id=%s)", user_id)
                 return False
 
 

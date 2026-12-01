@@ -1,3 +1,4 @@
+import logging
 import json
 import time
 import uuid
@@ -11,6 +12,8 @@ from pydantic import BaseModel, ConfigDict
 from sqlalchemy import BigInteger, Boolean, Column, String, Text, JSON
 from sqlalchemy import or_, func, select, and_, text
 from sqlalchemy.sql import exists
+
+log = logging.getLogger(__name__)
 
 ####################
 # Message DB Schema
@@ -293,6 +296,7 @@ class MessageTable:
                 db.commit()
                 return True
             except Exception:
+                log.exception("MessageTable.delete_messages_by_user_id failed (user_id=%s)", user_id)
                 return False
 
 

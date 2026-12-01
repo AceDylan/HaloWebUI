@@ -71,8 +71,11 @@ class TagTable:
             id = name.replace(" ", "_").lower()
             with get_db() as db:
                 tag = db.query(Tag).filter_by(id=id, user_id=user_id).first()
+                if tag is None:
+                    return None
                 return TagModel.model_validate(tag)
         except Exception:
+            log.exception("TagTable.get_tag_by_name_and_user_id failed (name=%s, user_id=%s)", name, user_id)
             return None
 
     def get_tags_by_user_id(self, user_id: str) -> list[TagModel]:

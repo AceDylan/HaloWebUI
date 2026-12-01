@@ -201,9 +201,11 @@ def _run_hermes_terminal_events(monkeypatch, terminal_events):
     monkeypatch.setattr(
         hermes_agent.Chats,
         "upsert_message_to_chat_by_id_and_message_id",
+        # a stored chat, as the real write answers (None would keep the run owed)
         lambda chat_id, message_id, payload, **kwargs: upserts.append(
             (chat_id, message_id, payload, kwargs)
-        ),
+        )
+        or SimpleNamespace(id=chat_id),
     )
     monkeypatch.setattr(
         middleware, "background_tasks_handler", background_tasks_handler

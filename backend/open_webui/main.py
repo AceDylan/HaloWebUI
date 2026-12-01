@@ -2652,8 +2652,8 @@ async def get_manifest_json():
         "description": "Halo WebUI - AI Chat Interface",
         "start_url": "/",
         "display": "standalone",
-        "background_color": "#171717",
-        "theme_color": "#171717",
+        "background_color": "#0a0b10",
+        "theme_color": "#0a0b10",
         "orientation": "natural",
         "share_target": {
             "action": "/",

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { toast } from 'svelte-sonner';
+	import { formatError } from '$lib/utils/format-error';
 	import dayjs from 'dayjs';
 
 	import { createEventDispatcher } from 'svelte';
@@ -1278,7 +1279,7 @@
 						})
 						.catch((error) => {
 							console.error(error);
-							toast.error(`${error}`);
+							toast.error(formatError(error));
 
 							speaking = false;
 							loadingSpeech = false;
@@ -1308,7 +1309,7 @@
 					const res = await synthesizeOpenAISpeech(localStorage.token, openaiVoice, sentence).catch(
 						(error) => {
 							console.error(error);
-							toast.error(`${error}`);
+							toast.error(formatError(error));
 
 							speaking = false;
 							loadingSpeech = false;

@@ -11,6 +11,7 @@
 	} from '$lib/apis/analytics';
 	import { getUsers } from '$lib/apis/users';
 	import { toast } from 'svelte-sonner';
+	import { formatError } from '$lib/utils/format-error';
 	import RunnerUsage from './RunnerUsage.svelte';
 
 	import ChatBubbleOvalEllipsis from '../icons/ChatBubbleOvalEllipsis.svelte';
@@ -300,7 +301,7 @@
 			selectedModelIds = [];
 			await loadData();
 		} catch (err) {
-			toast.error(`${err}`);
+			toast.error(formatError(err));
 			throw err;
 		} finally {
 			cleanupBusy = false;
@@ -329,7 +330,7 @@
 			selectedModelIds = [];
 		} catch (err) {
 			if (requestId !== loadDataRequestId) return;
-			toast.error(`${err}`);
+			toast.error(formatError(err));
 		}
 	};
 
@@ -908,8 +909,9 @@
 			<!-- ===== USERS TAB ===== -->
 		{:else if activeTab === 'users'}
 			<div>
-				<div class="rounded-2xl border border-gray-100/90 dark:border-gray-800/70 overflow-hidden bg-white/70 dark:bg-gray-900/60 shadow-sm shadow-gray-900/[0.04] dark:shadow-black/30">
-					<table class="w-full text-sm">
+				<!-- scrolls sideways on a narrow screen instead of cutting the columns off -->
+				<div class="rounded-2xl border border-gray-100/90 dark:border-gray-800/70 overflow-x-auto bg-white/70 dark:bg-gray-900/60 shadow-sm shadow-gray-900/[0.04] dark:shadow-black/30">
+					<table class="w-full min-w-[36rem] text-sm">
 						<thead>
 							<tr class="border-b border-gray-100 dark:border-white/[0.06] bg-gray-50/80 dark:bg-gray-850/50">
 								<th

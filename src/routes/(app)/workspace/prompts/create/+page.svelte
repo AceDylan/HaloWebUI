@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { toast } from 'svelte-sonner';
+	import { formatError } from '$lib/utils/format-error';
 	import { goto } from '$app/navigation';
 	import { prompts, user } from '$lib/stores';
 	import { onMount, tick, getContext } from 'svelte';
@@ -27,7 +28,7 @@
 			: createPrivateAccessControl();
 	const onSubmit = async (_prompt) => {
 		const prompt = await createNewPrompt(localStorage.token, _prompt).catch((error) => {
-			toast.error(`${error}`);
+			toast.error(formatError(error));
 			return null;
 		});
 

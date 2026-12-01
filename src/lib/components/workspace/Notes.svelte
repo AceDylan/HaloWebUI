@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { toast } from 'svelte-sonner';
+	import { formatError } from '$lib/utils/format-error';
 	import { onMount, onDestroy, getContext } from 'svelte';
 	import { user, models, socket } from '$lib/stores';
 	import {
@@ -295,7 +296,7 @@
 			showEditor = true;
 			joinNoteRoom(fullNote.id);
 		} catch (err) {
-			toast.error(`${err}`);
+			toast.error(formatError(err));
 		} finally {
 			openingNoteId = '';
 		}
@@ -323,7 +324,7 @@
 			closeEditor();
 			await loadNotes();
 		} catch (err) {
-			toast.error(`${err}`);
+			toast.error(formatError(err));
 		}
 	};
 
@@ -345,7 +346,7 @@
 			toast.success($i18n.t('Note deleted'));
 			await loadNotes();
 		} catch (err) {
-			toast.error(`${err}`);
+			toast.error(formatError(err));
 		}
 	};
 

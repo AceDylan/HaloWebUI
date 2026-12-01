@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { toast } from 'svelte-sonner';
+	import { formatError } from '$lib/utils/format-error';
 	import dayjs from 'dayjs';
 	import { createEventDispatcher } from 'svelte';
 	import { getContext, onMount } from 'svelte';
@@ -56,7 +57,7 @@
 
 	const submitHandler = async () => {
 		const res = await updateUserById(localStorage.token, selectedUser.id, _user).catch((error) => {
-			toast.error(`${error}`);
+			toast.error(formatError(error));
 		});
 
 		if (res) {

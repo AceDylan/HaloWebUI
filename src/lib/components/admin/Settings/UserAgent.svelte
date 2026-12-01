@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { toast } from 'svelte-sonner';
+	import { formatError } from '$lib/utils/format-error';
 	import { onMount, getContext } from 'svelte';
 
 	import { getUserAgentConfig, setUserAgentConfig } from '$lib/apis/configs';
@@ -47,7 +48,7 @@
 		try {
 			config = await getUserAgentConfig(localStorage.token);
 		} catch (error) {
-			toast.error(`${error}`);
+			toast.error(formatError(error));
 		}
 		loading = false;
 	});
@@ -63,7 +64,7 @@
 				await saveHandler();
 			}
 		} catch (error) {
-			toast.error(`${error}`);
+			toast.error(formatError(error));
 		}
 		isSaving = false;
 	};

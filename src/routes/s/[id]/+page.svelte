@@ -15,6 +15,7 @@
 
 	import { getUserById, getUserSettings } from '$lib/apis/users';
 	import { toast } from 'svelte-sonner';
+	import { formatError } from '$lib/utils/format-error';
 	import localizedFormat from 'dayjs/plugin/localizedFormat';
 	import { ensureModels } from '$lib/services/models';
 	import { applyUserSettingsSnapshot } from '$lib/utils/user-settings';
@@ -137,7 +138,7 @@
 		if (!chat) return;
 
 		const res = await cloneSharedChatById(localStorage.token, chat.id).catch((error) => {
-			toast.error(`${error}`);
+			toast.error(formatError(error));
 			return null;
 		});
 

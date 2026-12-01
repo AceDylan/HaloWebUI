@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { toast } from 'svelte-sonner';
+	import { formatError } from '$lib/utils/format-error';
 	import { createEventDispatcher, onMount, getContext, tick } from 'svelte';
 	import { slide } from 'svelte/transition';
 	import { quintOut } from 'svelte/easing';
@@ -144,7 +145,7 @@
 				}, 100);
 			} else {
 				const res = await _getVoices(localStorage.token).catch((e) => {
-					toast.error(`${e}`);
+					toast.error(formatError(e));
 				});
 
 				if (res) {
@@ -407,7 +408,7 @@
 
 					await getVoices();
 				} catch (e) {
-					toast.error(`${e}`);
+					toast.error(formatError(e));
 				} finally {
 					TTSModelLoading = false;
 				}

@@ -5,6 +5,7 @@
 
 	import { createNewKnowledge, getKnowledgeBases } from '$lib/apis/knowledge';
 	import { toast } from 'svelte-sonner';
+	import { formatError } from '$lib/utils/format-error';
 	import { knowledge, user } from '$lib/stores';
 	import InlineDirtyActions from '$lib/components/admin/Settings/InlineDirtyActions.svelte';
 	import { cloneSettingsSnapshot, isSettingsSnapshotEqual } from '$lib/utils/settings-dirty';
@@ -71,7 +72,7 @@
 			description,
 			accessControl
 		).catch((e) => {
-			toast.error(`${e}`);
+			toast.error(formatError(e));
 		});
 
 		if (res) {

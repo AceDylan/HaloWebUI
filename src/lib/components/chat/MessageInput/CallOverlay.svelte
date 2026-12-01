@@ -13,6 +13,7 @@
 	import { findModelByIdentity } from '$lib/utils/model-identity';
 
 	import { toast } from 'svelte-sonner';
+	import { formatError } from '$lib/utils/format-error';
 
 	import Tooltip from '$lib/components/common/Tooltip.svelte';
 	import VideoInputMenu from './CallOverlay/VideoInputMenu.svelte';
@@ -174,7 +175,7 @@
 		const file = blobToFile(audioBlob, 'recording.wav');
 
 		const res = await transcribeAudio(localStorage.token, file).catch((error) => {
-			toast.error(`${error}`);
+			toast.error(formatError(error));
 			return null;
 		});
 
@@ -498,7 +499,7 @@
 						})
 						.catch((error) => {
 							console.error(error);
-							toast.error(`${error}`);
+							toast.error(formatError(error));
 						});
 
 					if (blob) {

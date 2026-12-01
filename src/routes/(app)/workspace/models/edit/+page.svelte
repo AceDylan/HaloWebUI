@@ -1,5 +1,6 @@
 <script>
 	import { toast } from 'svelte-sonner';
+	import { formatError } from '$lib/utils/format-error';
 	import { goto } from '$app/navigation';
 
 	import { onMount, getContext } from 'svelte';
@@ -33,7 +34,7 @@
 
 	const onSubmit = async (modelInfo) => {
 		const res = await updateModelById(localStorage.token, modelInfo.id, modelInfo).catch((error) => {
-			toast.error(`${error}`);
+			toast.error(formatError(error));
 			return null;
 		});
 

@@ -1,7 +1,10 @@
 <script lang="ts">
+	import StatusChip from '$lib/components/teams/StatusChip.svelte';
+	import { inboxChipStatus } from '$lib/utils/status-chip-map';
 	import { createEventDispatcher, getContext, onDestroy } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { toast } from 'svelte-sonner';
+	import { formatError } from '$lib/utils/format-error';
 	import dayjs from 'dayjs';
 	import relativeTime from 'dayjs/plugin/relativeTime';
 
@@ -147,20 +150,6 @@
 		return 'bg-emerald-500/75';
 	};
 
-	const statusPillClass = (item: TaskInboxItem) => {
-		if (item.bucket === 'attention')
-			return 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300';
-		if (item.bucket === 'running')
-			return 'bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300';
-		if (item.unread)
-			return 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300';
-		if (item.status === 'failed')
-			return 'bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300';
-		if (item.status === 'stopped')
-			return 'bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-300';
-		return 'bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-300';
-	};
-
 	const openItem = async (item: TaskInboxItem) => {
 		if (importingId) return;
 		if (item.href) {
@@ -178,7 +167,7 @@
 				if ($mobile) showSidebar.set(false);
 				await goto(`/c/${result.chat_id}`);
 			} catch (e) {
-				toast.error(`${e}`);
+				toast.error(formatError(e));
 			} finally {
 				importingId = null;
 			}
@@ -434,13 +423,9 @@
 												{SOURCE_LABEL[item.source] ?? item.source}
 											</span>
 										{/if}
-										<span
-											class="shrink-0 rounded-full px-1.5 py-0.5 text-2xs font-medium {statusPillClass(
-												item
-											)}"
+										<span class="shrink-0"
+											><StatusChip status={inboxChipStatus(item)} label={item.status_label} /></span
 										>
-											{item.status_label}
-										</span>
 									</div>
 
 									<div

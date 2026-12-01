@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { toast } from 'svelte-sonner';
+	import { formatError } from '$lib/utils/format-error';
 	import fileSaver from 'file-saver';
 	import { onMount, getContext, createEventDispatcher } from 'svelte';
 	import type { Writable } from 'svelte/store';
@@ -696,7 +697,7 @@
 			showSharedToolAccessModal = false;
 			toast.success('共享设置已保存');
 		} catch (error) {
-			toast.error(`${error}`);
+			toast.error(formatError(error));
 		} finally {
 			sharedToolModalSaving = false;
 		}
@@ -718,7 +719,7 @@
 			showSharedToolAccessModal = false;
 			toast.success('共享已关闭');
 		} catch (error) {
-			toast.error(`${error}`);
+			toast.error(formatError(error));
 		} finally {
 			sharedToolModalSaving = false;
 		}

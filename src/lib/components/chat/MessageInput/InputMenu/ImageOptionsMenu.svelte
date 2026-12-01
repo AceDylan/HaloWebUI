@@ -2,6 +2,7 @@
 	import { DropdownMenu } from 'bits-ui';
 	import { createEventDispatcher, getContext } from 'svelte';
 	import { toast } from 'svelte-sonner';
+	import { formatError } from '$lib/utils/format-error';
 	import { flyAndScale } from '$lib/utils/transitions';
 	import { translateWithDefault } from '$lib/i18n';
 
@@ -261,7 +262,7 @@
 			);
 			customValves = res ?? nextValves;
 		} catch (error) {
-			toast.error(`${error}`);
+			toast.error(formatError(error));
 		}
 	};
 

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { toast } from 'svelte-sonner';
+	import { formatError } from '$lib/utils/format-error';
 	import { createEventDispatcher, tick, getContext, onMount, onDestroy } from 'svelte';
 	import { config, settings } from '$lib/stores';
 	import { blobToFile, calculateSHA256, extractCurlyBraceWords } from '$lib/utils';
@@ -139,7 +140,7 @@
 
 		const res = await transcribeAudio(localStorage.token, file, sttLanguage || undefined).catch(
 			(error) => {
-				toast.error(`${error}`);
+				toast.error(formatError(error));
 				return null;
 			}
 		);

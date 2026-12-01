@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { toast } from 'svelte-sonner';
+	import { formatError } from '$lib/utils/format-error';
 
 	import dayjs from 'dayjs';
 	import relativeTime from 'dayjs/plugin/relativeTime';
@@ -105,7 +106,7 @@
 
 					const res = deleteMessage(localStorage.token, message.channel_id, message.id).catch(
 						(error) => {
-							toast.error(`${error}`);
+							toast.error(formatError(error));
 							return null;
 						}
 					);
@@ -121,7 +122,7 @@
 					const res = updateMessage(localStorage.token, message.channel_id, message.id, {
 						content: content
 					}).catch((error) => {
-						toast.error(`${error}`);
+						toast.error(formatError(error));
 						return null;
 					});
 				}}
@@ -157,7 +158,7 @@
 							message.id,
 							name
 						).catch((error) => {
-							toast.error(`${error}`);
+							toast.error(formatError(error));
 							return null;
 						});
 					} else {
@@ -183,7 +184,7 @@
 
 						const res = addReaction(localStorage.token, message.channel_id, message.id, name).catch(
 							(error) => {
-								toast.error(`${error}`);
+								toast.error(formatError(error));
 								return null;
 							}
 						);

@@ -1,7 +1,9 @@
 <script lang="ts">
+	import LoadFailed from '$lib/components/common/LoadFailed.svelte';
 	import { marked } from 'marked';
 
 	import { toast } from 'svelte-sonner';
+	import { formatError } from '$lib/utils/format-error';
 	import Sortable from 'sortablejs';
 
 	import fileSaver from 'file-saver';
@@ -153,7 +155,7 @@
 
 	const deleteModelHandler = async (model) => {
 		const res = await deleteModelById(localStorage.token, model.id).catch((e) => {
-			toast.error(`${e}`);
+			toast.error(formatError(e));
 			return null;
 		});
 
@@ -202,7 +204,7 @@
 		console.log(info);
 
 		const res = await updateModelById(localStorage.token, info.id, info).catch((e) => {
-			toast.error(`${e}`);
+			toast.error(formatError(e));
 			return null;
 		});
 
@@ -278,13 +280,21 @@
 		saveAs(blob, `${model.id}-${Date.now()}.json`);
 	};
 
-	onMount(async () => {
-		models = await getWorkspaceModels(localStorage.token);
-		let groups = await getGroups(localStorage.token);
-		group_ids = groups.map((group) => group.id);
+	// A failed load says so and offers to retry instead of a spinner that never ends.
+	let loadError = '';
+	const load = async () => {
+		loadError = '';
+		try {
+			models = await getWorkspaceModels(localStorage.token);
+			let groups = await getGroups(localStorage.token);
+			group_ids = groups.map((group) => group.id);
 
-		loaded = true;
-	});
+			loaded = true;
+		} catch (error) {
+			loadError = formatError(error);
+		}
+	};
+	onMount(load);
 
 	// Shift held: delete without asking (synchronous, so the listeners go with the page)
 	onMount(() => trackShiftKey((down) => (shiftKey = down)));
@@ -740,6 +750,8 @@
 			}}
 		/>
 	{/if}
+{:else if loadError}
+	<LoadFailed message={loadError} onRetry={load} />
 {:else}
 	<div class="w-full h-full flex justify-center items-center">
 		<Spinner />

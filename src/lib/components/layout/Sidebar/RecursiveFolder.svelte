@@ -3,6 +3,7 @@
 	import fileSaver from 'file-saver';
 	import { getContext, createEventDispatcher, onMount, onDestroy, tick } from 'svelte';
 	import { toast } from 'svelte-sonner';
+	import { formatError } from '$lib/utils/format-error';
 
 	import {
 		deleteFolderById,
@@ -98,7 +99,7 @@
 
 	const deleteHandler = async () => {
 		const res = await deleteFolderById(localStorage.token, folderId).catch((error) => {
-			toast.error(`${error}`);
+			toast.error(formatError(error));
 			return null;
 		});
 
@@ -124,7 +125,7 @@
 		folders[folderId].name = name;
 
 		const res = await updateFolderNameById(localStorage.token, folderId, name).catch((error) => {
-			toast.error(`${error}`);
+			toast.error(formatError(error));
 			folders[folderId].name = currentName;
 			return null;
 		});
@@ -142,7 +143,7 @@
 		}
 		const res = await updateFolderIsExpandedById(localStorage.token, folderId, expanded).catch(
 			(error) => {
-				toast.error(`${error}`);
+				toast.error(formatError(error));
 				return null;
 			}
 		);
@@ -173,7 +174,7 @@
 
 	const exportHandler = async () => {
 		const chats = await getChatsByFolderId(localStorage.token, folderId).catch((error) => {
-			toast.error(`${error}`);
+			toast.error(formatError(error));
 			return null;
 		});
 		if (!chats) {

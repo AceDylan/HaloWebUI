@@ -37,6 +37,7 @@
 	} from '$lib/stores';
 	import { executeCode } from '$lib/apis/utils';
 	import { toast } from 'svelte-sonner';
+	import { formatError } from '$lib/utils/format-error';
 	import {
 		approvePyodideConsent,
 		canUsePyodideRuntime,
@@ -345,7 +346,7 @@
 
 		if (currentConfig?.code?.engine === 'jupyter') {
 			const output = await executeCode(localStorage.token, code).catch((error) => {
-				toast.error(`${error}`);
+				toast.error(formatError(error));
 				return null;
 			});
 

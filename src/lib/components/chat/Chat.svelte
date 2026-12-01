@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { v4 as uuidv4 } from 'uuid';
 	import { toast } from 'svelte-sonner';
+	import { formatError } from '$lib/utils/format-error';
 	import { PaneGroup, Pane, PaneResizer } from 'paneforge';
 
 	import { getContext, onDestroy, onMount, setContext, tick } from 'svelte';
@@ -4025,7 +4026,7 @@
 		} catch (e) {
 			// Remove the failed doc from the files array
 			files = files.filter((f) => f.name !== url);
-			toast.error(`${e}`);
+			toast.error(formatError(e));
 		}
 	};
 
@@ -6331,7 +6332,7 @@
 			let userContext = null;
 			if ($settings?.memory ?? false) {
 				const res = await queryMemory(localStorage.token, prompt).catch((error) => {
-					toast.error(`${error}`);
+					toast.error(formatError(error));
 					return null;
 				});
 				if (res) {
@@ -6456,7 +6457,7 @@
 					if ($settings?.memory ?? false) {
 						if (userContext === null) {
 							const res = await queryMemory(localStorage.token, prompt).catch((error) => {
-								toast.error(`${error}`);
+								toast.error(formatError(error));
 								return null;
 							});
 							if (res) {
@@ -6843,7 +6844,7 @@
 			} else if (stoppedResponseMessageIds.has(responseMessageId) || isResponseStopped(responseMessage)) {
 				if (res.task_id) {
 					await stopTask(localStorage.token, res.task_id).catch((error) => {
-						toast.error(`${error}`);
+						toast.error(formatError(error));
 						return null;
 					});
 				}
@@ -7237,7 +7238,7 @@
 		for (const taskId of currentTaskIds) {
 			if (taskId) {
 				const res = await stopTask(localStorage.token, taskId).catch((error) => {
-					toast.error(`${error}`);
+					toast.error(formatError(error));
 					return null;
 				});
 			}

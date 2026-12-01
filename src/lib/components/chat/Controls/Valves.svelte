@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { toast } from 'svelte-sonner';
+	import { formatError } from '$lib/utils/format-error';
 
 	import { config, functions, models, settings, tools, user } from '$lib/stores';
 	import { createEventDispatcher, onMount, getContext, tick } from 'svelte';
@@ -107,7 +108,7 @@
 			if (tab === 'tools') {
 				const res = await updateToolUserValvesById(localStorage.token, selectedId, valves).catch(
 					(error) => {
-						toast.error(`${error}`);
+						toast.error(formatError(error));
 						return null;
 					}
 				);
@@ -122,7 +123,7 @@
 					selectedId,
 					valves
 				).catch((error) => {
-					toast.error(`${error}`);
+					toast.error(formatError(error));
 					return null;
 				});
 

@@ -1,5 +1,7 @@
 <script lang="ts">
+	import LoadFailed from '$lib/components/common/LoadFailed.svelte';
 	import { toast } from 'svelte-sonner';
+	import { formatError } from '$lib/utils/format-error';
 	import fileSaver from 'file-saver';
 	const { saveAs } = fileSaver;
 
@@ -129,10 +131,18 @@
 		await init();
 	};
 
-	onMount(async () => {
-		await init();
-		loaded = true;
-	});
+	// A failed load says so and offers to retry instead of a spinner that never ends.
+	let loadError = '';
+	const load = async () => {
+		loadError = '';
+		try {
+			await init();
+			loaded = true;
+		} catch (error) {
+			loadError = formatError(error);
+		}
+	};
+	onMount(load);
 </script>
 
 <svelte:head>
@@ -446,7 +456,7 @@
 							name: prompt.name || prompt.title || '',
 							content: prompt.content
 						}).catch((error) => {
-							toast.error(`${error}`);
+							toast.error(formatError(error));
 							return null;
 						});
 					}
@@ -490,6 +500,8 @@
 			</section>
 		{/if}
 	</div>
+{:else if loadError}
+	<LoadFailed message={loadError} onRetry={load} />
 {:else}
 	<div class="w-full h-full flex justify-center items-center">
 		<Spinner />

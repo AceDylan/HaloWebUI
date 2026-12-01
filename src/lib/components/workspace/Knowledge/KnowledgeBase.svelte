@@ -2,6 +2,7 @@
 	import type { Writable } from 'svelte/store';
 	import Fuse from 'fuse.js';
 	import { toast } from 'svelte-sonner';
+	import { formatError } from '$lib/utils/format-error';
 	import { v4 as uuidv4 } from 'uuid';
 	import { PaneGroup, Pane, PaneResizer } from 'paneforge';
 
@@ -403,7 +404,7 @@
 	const syncDirectoryHandler = async () => {
 		if ((knowledge?.files ?? []).length > 0) {
 			const res = await resetKnowledgeById(localStorage.token, id).catch((e) => {
-				toast.error(`${e}`);
+				toast.error(formatError(e));
 			});
 
 			if (res) {
@@ -472,7 +473,7 @@
 			}
 		} catch (e) {
 			console.error('Error in deleteFileHandler:', e);
-			toast.error(`${e}`);
+			toast.error(formatError(e));
 		}
 	};
 
@@ -481,7 +482,7 @@
 		const content = selectedFile.data.content;
 
 		const res = updateFileDataContentById(localStorage.token, fileId, content).catch((e) => {
-			toast.error(`${e}`);
+			toast.error(formatError(e));
 		});
 
 		const updatedKnowledge = await updateFileFromKnowledgeById(
@@ -489,7 +490,7 @@
 			id,
 			fileId
 		).catch((e) => {
-			toast.error(`${e}`);
+			toast.error(formatError(e));
 		});
 
 		if (res && updatedKnowledge) {
@@ -516,7 +517,7 @@
 				description: knowledge.description,
 				access_control: knowledge.access_control
 			}).catch((e) => {
-				toast.error(`${e}`);
+				toast.error(formatError(e));
 			});
 
 			if (res) {
@@ -608,7 +609,7 @@
 		id = $page.params.id;
 
 		const res = await getKnowledgeById(localStorage.token, id).catch((e) => {
-			toast.error(`${e}`);
+			toast.error(formatError(e));
 			return null;
 		});
 

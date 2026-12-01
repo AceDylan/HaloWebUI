@@ -4,6 +4,7 @@
 	import { slide } from 'svelte/transition';
 	import { quintOut } from 'svelte/easing';
 	import { toast } from 'svelte-sonner';
+	import { formatError } from '$lib/utils/format-error';
 
 	// @ts-ignore
 	import { v4 as uuidv4 } from 'uuid';
@@ -639,7 +640,7 @@
 		archiveInactiveBusy = true;
 		const preview = await archiveInactiveChats(localStorage.token, { days, dryRun: true }).catch(
 			(error) => {
-				toast.error(`${error}`);
+				toast.error(formatError(error));
 				return null;
 			}
 		);
@@ -658,7 +659,7 @@
 		const days = normalizeArchiveDays(chatAutoArchiveDays);
 		archiveInactiveBusy = true;
 		const result = await archiveInactiveChats(localStorage.token, { days }).catch((error) => {
-			toast.error(`${error}`);
+			toast.error(formatError(error));
 			return null;
 		});
 		archiveInactiveBusy = false;
@@ -671,7 +672,7 @@
 		if (archiveInactiveBusy) return;
 		archiveInactiveBusy = true;
 		const result = await restoreAutoArchivedChats(localStorage.token).catch((error) => {
-			toast.error(`${error}`);
+			toast.error(formatError(error));
 			return null;
 		});
 		archiveInactiveBusy = false;

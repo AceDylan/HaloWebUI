@@ -4,6 +4,7 @@
 	import localizedFormat from 'dayjs/plugin/localizedFormat';
 	import { getContext } from 'svelte';
 	import { toast } from 'svelte-sonner';
+	import { formatError } from '$lib/utils/format-error';
 
 	import { config, user } from '$lib/stores';
 	import { deleteUserById, exportUsersCsv, getUsers, updateUserRole } from '$lib/apis/users';
@@ -55,7 +56,7 @@
 
 	const updateRoleHandler = async (id: string, role: string) => {
 		const res = await updateUserRole(localStorage.token, id, role).catch((error) => {
-			toast.error(`${error}`);
+			toast.error(formatError(error));
 			return null;
 		});
 
@@ -66,7 +67,7 @@
 
 	const deleteUserHandler = async (id: string) => {
 		const res = await deleteUserById(localStorage.token, id).catch((error) => {
-			toast.error(`${error}`);
+			toast.error(formatError(error));
 			return null;
 		});
 
@@ -273,7 +274,7 @@
 								await exportUsersCsv(localStorage.token);
 								toast.success($i18n.t('Users exported successfully'));
 							} catch (err) {
-								toast.error(`${err}`);
+								toast.error(formatError(err));
 							}
 						}}
 					>

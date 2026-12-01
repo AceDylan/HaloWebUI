@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { toast } from 'svelte-sonner';
+	import { formatError } from '$lib/utils/format-error';
 	import { createEventDispatcher, onMount, getContext, tick } from 'svelte';
 	import { slide } from 'svelte/transition';
 	import { quintOut } from 'svelte/easing';
@@ -284,7 +285,7 @@
 				localStorage.token,
 				$config?.features?.enable_direct_connections && ($settings?.directConnections ?? null)
 			).catch((e) => {
-				toast.error(`${e}`);
+				toast.error(formatError(e));
 			});
 
 			if (res) {
@@ -309,7 +310,7 @@
 			voices = MIMO_TTS_VOICES as any;
 		} else {
 			const res = await _getVoices(localStorage.token).catch((e) => {
-				toast.error(`${e}`);
+				toast.error(formatError(e));
 			});
 
 			if (res) {

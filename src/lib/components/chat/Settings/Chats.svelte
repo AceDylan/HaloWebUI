@@ -19,6 +19,7 @@
 	import { onMount, getContext } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { toast } from 'svelte-sonner';
+	import { formatError } from '$lib/utils/format-error';
 	import ArchivedChatsModal from '$lib/components/layout/Sidebar/ArchivedChatsModal.svelte';
 	import ChevronDown from '$lib/components/icons/ChevronDown.svelte';
 	import { revealExpandedSection } from '$lib/utils/expanded-section-scroll';
@@ -101,7 +102,7 @@
 	const archiveAllChatsHandler = async () => {
 		await goto('/');
 		await archiveAllChats(localStorage.token).catch((error) => {
-			toast.error(`${error}`);
+			toast.error(formatError(error));
 		});
 
 		currentChatPage.set(1);
@@ -112,7 +113,7 @@
 	const deleteAllChatsHandler = async () => {
 		await goto('/');
 		await deleteAllChats(localStorage.token).catch((error) => {
-			toast.error(`${error}`);
+			toast.error(formatError(error));
 		});
 
 		currentChatPage.set(1);

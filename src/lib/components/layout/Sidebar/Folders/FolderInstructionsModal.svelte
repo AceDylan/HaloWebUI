@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { getContext, createEventDispatcher } from 'svelte';
 	import { toast } from 'svelte-sonner';
+	import { formatError } from '$lib/utils/format-error';
 
 	import { updateFolderSystemPromptById } from '$lib/apis/folders';
 	import { translateWithDefault } from '$lib/i18n';
@@ -42,7 +43,7 @@
 			folderId,
 			value === '' ? null : value
 		).catch((error) => {
-			toast.error(`${error}`);
+			toast.error(formatError(error));
 			return null;
 		});
 		saving = false;

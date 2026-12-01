@@ -1,6 +1,7 @@
 <script lang="ts">
 	import type { Writable } from 'svelte/store';
 	import { toast } from 'svelte-sonner';
+	import { formatError } from '$lib/utils/format-error';
 
 	import { onMount, onDestroy, getContext, createEventDispatcher, tick } from 'svelte';
 
@@ -839,7 +840,7 @@
 				version: AzureOpenAIVersion
 			}
 		}).catch(async (error) => {
-			toast.error(`${error}`);
+			toast.error(formatError(error));
 			await setEmbeddingConfig();
 			return null;
 		});
@@ -883,7 +884,7 @@
 				key: rerankingApiKey
 			}
 		}).catch(async (error) => {
-			toast.error(`${error}`);
+			toast.error(formatError(error));
 			await setRerankingConfig();
 			return null;
 		});
@@ -1094,7 +1095,7 @@
 				MINERU_PARAMS: parseJsonConfig(RAGConfig.MINERU_PARAMS)
 			});
 		} catch (error) {
-			toast.error(`${error}`);
+			toast.error(formatError(error));
 			return;
 		}
 		await tick();
@@ -1166,7 +1167,7 @@
 	bind:show={showResetUploadDirConfirm}
 	on:confirm={async () => {
 		const res = await deleteAllFiles(localStorage.token).catch((error) => {
-			toast.error(`${error}`);
+			toast.error(formatError(error));
 			return null;
 		});
 
@@ -1180,7 +1181,7 @@
 	bind:show={showResetConfirm}
 	on:confirm={() => {
 		const res = resetVectorDB(localStorage.token).catch((error) => {
-			toast.error(`${error}`);
+			toast.error(formatError(error));
 			return null;
 		});
 
@@ -1194,7 +1195,7 @@
 	bind:show={showReindexConfirm}
 	on:confirm={async () => {
 		const res = await reindexKnowledgeFiles(localStorage.token).catch((error) => {
-			toast.error(`${error}`);
+			toast.error(formatError(error));
 			return null;
 		});
 

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import LoadFailed from '$lib/components/common/LoadFailed.svelte';
 	import Fuse from 'fuse.js';
 
 	import dayjs from 'dayjs';
@@ -6,6 +7,7 @@
 	dayjs.extend(relativeTime);
 
 	import { toast } from 'svelte-sonner';
+	import { formatError } from '$lib/utils/format-error';
 	import { onMount, getContext } from 'svelte';
 	const i18n = getContext('i18n');
 
@@ -63,7 +65,7 @@
 
 	const deleteHandler = async (item) => {
 		const res = await deleteKnowledgeById(localStorage.token, item.id).catch((e) => {
-			toast.error(`${e}`);
+			toast.error(formatError(e));
 		});
 
 		if (res) {
@@ -78,14 +80,22 @@
 			await exportKnowledgeById(localStorage.token, item.id, item.name);
 			toast.success($i18n.t('Knowledge exported successfully.'));
 		} catch (e) {
-			toast.error(`${e}`);
+			toast.error(formatError(e));
 		}
 	};
 
-	onMount(async () => {
-		knowledgeBases = await getKnowledgeBaseList(localStorage.token);
-		loaded = true;
-	});
+	// A failed load says so and offers to retry instead of a spinner that never ends.
+	let loadError = '';
+	const load = async () => {
+		loadError = '';
+		try {
+			knowledgeBases = await getKnowledgeBaseList(localStorage.token);
+			loaded = true;
+		} catch (error) {
+			loadError = formatError(error);
+		}
+	};
+	onMount(load);
 </script>
 
 <svelte:head>
@@ -308,6 +318,8 @@
 			ⓘ {$i18n.t("Use '#' in the prompt input to load and include your knowledge.")}
 		</p>
 	</div>
+{:else if loadError}
+	<LoadFailed message={loadError} onRetry={load} />
 {:else}
 	<div class="w-full h-full flex justify-center items-center">
 		<Spinner />

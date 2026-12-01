@@ -2,6 +2,7 @@
 	import { getContext, onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { toast } from 'svelte-sonner';
+	import { formatError } from '$lib/utils/format-error';
 
 	import { user } from '$lib/stores';
 	import { createNewGroup, getGroups } from '$lib/apis/groups';
@@ -84,7 +85,7 @@
 
 	const addGroupHandler = async (group: any) => {
 		const res = await createNewGroup(localStorage.token, group).catch((error) => {
-			toast.error(`${error}`);
+			toast.error(formatError(error));
 			return null;
 		});
 
@@ -97,7 +98,7 @@
 	const updateDefaultPermissionsHandler = async (group: any) => {
 		const res = await updateUserDefaultPermissions(localStorage.token, group.permissions).catch(
 			(error) => {
-				toast.error(`${error}`);
+				toast.error(formatError(error));
 				return null;
 			}
 		);

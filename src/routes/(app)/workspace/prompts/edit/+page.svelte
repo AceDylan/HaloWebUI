@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { toast } from 'svelte-sonner';
+	import { formatError } from '$lib/utils/format-error';
 	import { goto } from '$app/navigation';
 	import { prompts } from '$lib/stores';
 	import { onMount, tick, getContext } from 'svelte';
@@ -17,7 +18,7 @@
 
 	const onSubmit = async (_prompt) => {
 		const result = await updatePromptById(localStorage.token, promptId, _prompt).catch((error) => {
-			toast.error(`${error}`);
+			toast.error(formatError(error));
 			return null;
 		});
 
@@ -33,7 +34,7 @@
 		if (id) {
 			promptId = id;
 			const _prompt = await getPromptById(localStorage.token, id).catch((error) => {
-				toast.error(`${error}`);
+				toast.error(formatError(error));
 				return null;
 			});
 

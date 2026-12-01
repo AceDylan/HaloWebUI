@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { CHAT_KIND_LABEL, CHAT_KIND_TITLE, chatHref } from '$lib/utils/chat-kind';
 	import { toast } from 'svelte-sonner';
+	import { formatError } from '$lib/utils/format-error';
 	import { goto } from '$app/navigation';
 	import { getContext, createEventDispatcher, tick } from 'svelte';
 	const i18n = getContext('i18n');
@@ -152,7 +153,7 @@
 		} else {
 			const updatedChat = await updateChatTitleById(localStorage.token, id, requestedTitle).catch(
 				(error) => {
-					toast.error(`${error}`);
+					toast.error(formatError(error));
 					return null;
 				}
 			);
@@ -188,7 +189,7 @@
 				TITLE: title
 			})
 		).catch((error) => {
-			toast.error(`${error}`);
+			toast.error(formatError(error));
 			return null;
 		});
 
@@ -203,7 +204,7 @@
 
 	const deleteChatHandler = async (id) => {
 		const res = await deleteChatById(localStorage.token, id).catch((error) => {
-			toast.error(`${error}`);
+			toast.error(formatError(error));
 			return null;
 		});
 

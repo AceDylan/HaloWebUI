@@ -1,6 +1,7 @@
 <script>
 	import { v4 as uuidv4 } from 'uuid';
 	import { toast } from 'svelte-sonner';
+	import { formatError } from '$lib/utils/format-error';
 	import { goto } from '$app/navigation';
 	import { models } from '$lib/stores';
 
@@ -38,7 +39,7 @@
 				},
 				params: { ...modelInfo.params }
 			}).catch((error) => {
-				toast.error(`${error}`);
+				toast.error(formatError(error));
 				return null;
 			});
 

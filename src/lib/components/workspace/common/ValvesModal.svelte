@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { toast } from 'svelte-sonner';
+	import { formatError } from '$lib/utils/format-error';
 	import { createEventDispatcher } from 'svelte';
 	import { getContext } from 'svelte';
 	import type { Writable } from 'svelte/store';
@@ -50,11 +51,11 @@
 
 			if (type === 'tool') {
 				res = await updateToolValvesById(localStorage.token, id, valves).catch((error) => {
-					toast.error(`${error}`);
+					toast.error(formatError(error));
 				});
 			} else if (type === 'function') {
 				res = await updateFunctionValvesById(localStorage.token, id, valves).catch((error) => {
-					toast.error(`${error}`);
+					toast.error(formatError(error));
 				});
 			}
 

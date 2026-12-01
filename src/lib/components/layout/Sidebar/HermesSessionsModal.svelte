@@ -2,6 +2,7 @@
 	import { createEventDispatcher, getContext } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { toast } from 'svelte-sonner';
+	import { formatError } from '$lib/utils/format-error';
 	import dayjs from 'dayjs';
 	import relativeTime from 'dayjs/plugin/relativeTime';
 
@@ -98,7 +99,7 @@
 			if (append) {
 				// Keep the rows already on screen; only the next page failed.
 				hasMore = true;
-				toast.error(`${e}`);
+				toast.error(formatError(e));
 			} else {
 				sessions = [];
 				hasMore = false;
@@ -181,7 +182,7 @@
 			}
 			await goto(`/c/${result.chat_id}`);
 		} catch (e) {
-			toast.error(`${e}`);
+			toast.error(formatError(e));
 		} finally {
 			importing = null;
 		}

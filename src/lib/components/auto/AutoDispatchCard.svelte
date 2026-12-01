@@ -1,4 +1,6 @@
 <script lang="ts">
+	import StatusChip from '$lib/components/teams/StatusChip.svelte';
+	import { autoRouteChipStatus } from '$lib/utils/status-chip-map';
 	import { onMount, onDestroy } from 'svelte';
 	import { models } from '$lib/stores';
 	import { getModelBaseName } from '$lib/utils/model-display';
@@ -113,12 +115,12 @@
 						<strong class="font-semibold text-gray-900 dark:text-gray-100"
 							>自动{row?.mode ? ` → ${routeTarget(row)}` : ''}</strong
 						>
-						<span
-							class="rounded-full bg-cyan-500/10 px-2 py-0.5 text-2xs font-medium text-cyan-700 dark:text-cyan-300"
-							>{row?.status === 'dispatched'
+						<StatusChip
+							status={autoRouteChipStatus(row)}
+							label={row?.status === 'dispatched'
 								? `已交给${routeTarget(row) || '工作台'}`
-								: routeStatus(row)}</span
-						>
+								: routeStatus(row)}
+						/>
 						{#if row?.degraded}<span
 								class="rounded-full bg-amber-500/12 px-2 py-0.5 text-2xs font-medium text-amber-700 dark:text-amber-300"
 								data-auto-degraded
@@ -198,18 +200,15 @@
 					<div class="flex flex-wrap items-center gap-2">
 						<strong class="text-sm font-semibold text-gray-900 dark:text-gray-100"
 							>自动{row?.mode ? ` → ${routeTarget(row)}` : ''}</strong
-						><span
-							class="rounded-full px-2 py-0.5 text-xs font-medium {failed
-								? 'bg-red-500/10 text-red-600 dark:text-red-400'
-								: row?.blocked
-									? 'bg-amber-500/12 text-amber-700 dark:text-amber-400'
-									: 'bg-cyan-500/10 text-cyan-700 dark:text-cyan-300'}"
-							>{row
+						><StatusChip
+							size="sm"
+							status={autoRouteChipStatus(row)}
+							label={row
 								? row.status === 'dispatched'
 									? `已交给${routeTarget(row) || '工作台'}`
 									: routeStatus(row)
-								: '正在连接'}</span
-						>{#if row?.degraded}<span
+								: '正在连接'}
+						/>{#if row?.degraded}<span
 								class="rounded-full bg-amber-500/12 px-2 py-0.5 text-xs font-medium text-amber-700 dark:text-amber-400"
 								data-auto-degraded
 								title={row.degraded === 'auto'

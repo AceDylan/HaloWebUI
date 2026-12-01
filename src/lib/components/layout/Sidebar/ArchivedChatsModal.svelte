@@ -2,6 +2,7 @@
 	import fileSaver from 'file-saver';
 	const { saveAs } = fileSaver;
 	import { toast } from 'svelte-sonner';
+	import { formatError } from '$lib/utils/format-error';
 	import dayjs from 'dayjs';
 	import { getContext, createEventDispatcher, onDestroy } from 'svelte';
 	import localizedFormat from 'dayjs/plugin/localizedFormat';
@@ -120,7 +121,7 @@
 		try {
 			await archiveChatById(localStorage.token, chatId);
 		} catch (error) {
-			toast.error(`${error}`);
+			toast.error(formatError(error));
 		}
 
 		await reloadCurrentPage();
@@ -131,7 +132,7 @@
 		try {
 			await deleteChatById(localStorage.token, chatId);
 		} catch (error) {
-			toast.error(`${error}`);
+			toast.error(formatError(error));
 		}
 
 		await reloadCurrentPage();
@@ -139,7 +140,7 @@
 
 	const exportChatsHandler = async () => {
 		const chats = await getAllArchivedChats(localStorage.token).catch((error) => {
-			toast.error(`${error}`);
+			toast.error(formatError(error));
 			return null;
 		});
 
@@ -179,7 +180,7 @@
 				}
 			}
 		} catch (error) {
-			toast.error(`${error}`);
+			toast.error(formatError(error));
 		}
 
 		unarchivingAll = false;

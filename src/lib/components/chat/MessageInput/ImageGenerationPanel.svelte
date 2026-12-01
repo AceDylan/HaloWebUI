@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { getContext, tick } from 'svelte';
 	import { toast } from 'svelte-sonner';
+	import { formatError } from '$lib/utils/format-error';
 
 	import { translateWithDefault } from '$lib/i18n';
 	import type { Model } from '$lib/stores';
@@ -396,7 +397,7 @@
 			);
 			customValves = res ?? nextValves;
 		} catch (error) {
-			toast.error(`${error}`);
+			toast.error(formatError(error));
 		}
 	};
 

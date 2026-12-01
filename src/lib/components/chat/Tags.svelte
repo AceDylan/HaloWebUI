@@ -21,6 +21,7 @@
 
 	import Tags from '../common/Tags.svelte';
 	import { toast } from 'svelte-sonner';
+	import { formatError } from '$lib/utils/format-error';
 
 	export let chatId = '';
 	let tags = [];
@@ -33,7 +34,7 @@
 
 	const addTag = async (tagName) => {
 		const res = await addTagById(localStorage.token, chatId, tagName).catch(async (error) => {
-			toast.error(`${error}`);
+			toast.error(formatError(error));
 			return null;
 		});
 		if (!res) {

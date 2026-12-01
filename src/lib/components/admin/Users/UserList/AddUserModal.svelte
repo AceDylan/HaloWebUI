@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { toast } from 'svelte-sonner';
+	import { formatError } from '$lib/utils/format-error';
 	import { createEventDispatcher } from 'svelte';
 	import { onMount, getContext } from 'svelte';
 	import { addUser } from '$lib/apis/auths';
@@ -50,7 +51,7 @@
 				_user.password,
 				_user.role
 			).catch((error) => {
-				toast.error(`${error}`);
+				toast.error(formatError(error));
 			});
 
 			if (res) {

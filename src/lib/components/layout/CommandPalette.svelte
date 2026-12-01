@@ -2,6 +2,7 @@
 	import { tick, onDestroy } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { toast } from 'svelte-sonner';
+	import { formatError } from '$lib/utils/format-error';
 
 	import { getChatList, getChatListBySearchText } from '$lib/apis/chats';
 	import { importHermesSession, searchHermesSessions } from '$lib/apis/hermes';
@@ -144,7 +145,7 @@
 				if ($mobile) showSidebar.set(false);
 				await goto(`/c/${result.chat_id}`);
 			} catch (e) {
-				toast.error(`${e}`);
+				toast.error(formatError(e));
 			} finally {
 				importingSessionId = null;
 			}

@@ -2,6 +2,7 @@
 	import type { Writable } from 'svelte/store';
 	import { browser } from '$app/environment';
 	import { toast } from 'svelte-sonner';
+	import { formatError } from '$lib/utils/format-error';
 	import { afterNavigate, goto } from '$app/navigation';
 	import { page } from '$app/stores';
 	import {
@@ -457,7 +458,7 @@
 
 	const initFolders = async () => {
 		const folderList = await getFolders(localStorage.token).catch((error) => {
-			toast.error(`${error}`);
+			toast.error(formatError(error));
 			return [];
 		});
 
@@ -514,7 +515,7 @@
 		}
 
 		const res = await createNewFolder(localStorage.token, name).catch((error) => {
-			toast.error(`${error}`);
+			toast.error(formatError(error));
 			return null;
 		});
 
@@ -980,7 +981,7 @@
 			name: name,
 			access_control: access_control
 		}).catch((error) => {
-			toast.error(`${error}`);
+			toast.error(formatError(error));
 			return null;
 		});
 

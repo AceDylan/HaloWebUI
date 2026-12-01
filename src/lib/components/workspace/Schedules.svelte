@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onDestroy, onMount } from 'svelte';
 	import { toast } from 'svelte-sonner';
+	import { formatError } from '$lib/utils/format-error';
 	import { FileText, Pause, Pencil, Play, Plus, Trash2, X } from 'lucide-svelte';
 
 	import {
@@ -231,7 +232,7 @@
 			);
 			await load();
 		} catch (e) {
-			toast.error(`${e}`);
+			toast.error(formatError(e));
 		} finally {
 			const { [job.id]: _done, ...rest } = busy;
 			busy = rest;
@@ -319,7 +320,7 @@
 			draft = null;
 			await load();
 		} catch (e) {
-			toast.error(`${e}`);
+			toast.error(formatError(e));
 		} finally {
 			saving = false;
 		}
@@ -333,7 +334,7 @@
 			toast.success(`已删除「${job.name}」`);
 			await load();
 		} catch (e) {
-			toast.error(`${e}`);
+			toast.error(formatError(e));
 		} finally {
 			deleting = null;
 		}

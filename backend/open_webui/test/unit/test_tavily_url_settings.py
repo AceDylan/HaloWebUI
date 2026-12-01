@@ -80,9 +80,10 @@ def test_search_tavily_force_mode_uses_exact_url(monkeypatch):
         def json(self):
             return {"results": []}
 
-    def fake_post(url, json):
+    def fake_post(url, json, timeout=None):
         captured["url"] = url
         captured["json"] = json
+        captured["timeout"] = timeout
         return DummyResponse()
 
     monkeypatch.setattr("open_webui.retrieval.web.tavily.requests.post", fake_post)
@@ -97,6 +98,7 @@ def test_search_tavily_force_mode_uses_exact_url(monkeypatch):
 
     assert captured["url"] == "https://proxy.example.com/custom/search"
     assert captured["json"]["api_key"] == "secret"
+    assert captured["timeout"] == (10, 30)
 
 
 def test_tavily_loader_appends_extract_endpoint(monkeypatch):

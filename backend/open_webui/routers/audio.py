@@ -58,6 +58,7 @@ from open_webui.utils.optional_dependencies import (
     OptionalDependencyError,
     require_module,
 )
+from open_webui.utils.upstream_timeouts import chat_client_timeout
 
 
 router = APIRouter()
@@ -458,7 +459,7 @@ async def speech(request: Request, user=Depends(get_verified_user)):
         payload["model"] = request.app.state.config.TTS_MODEL
 
         try:
-            timeout = aiohttp.ClientTimeout(total=AIOHTTP_CLIENT_TIMEOUT)
+            timeout = chat_client_timeout(False)
             async with aiohttp.ClientSession(
                 timeout=timeout, trust_env=True
             ) as session:
@@ -523,7 +524,7 @@ async def speech(request: Request, user=Depends(get_verified_user)):
                 request.app.state.config.TTS_MODEL,
                 request.app.state.config.TTS_VOICE,
             )
-            timeout = aiohttp.ClientTimeout(total=AIOHTTP_CLIENT_TIMEOUT)
+            timeout = chat_client_timeout(False)
             async with aiohttp.ClientSession(
                 timeout=timeout, trust_env=True
             ) as session:
@@ -581,7 +582,7 @@ async def speech(request: Request, user=Depends(get_verified_user)):
             )
 
         try:
-            timeout = aiohttp.ClientTimeout(total=AIOHTTP_CLIENT_TIMEOUT)
+            timeout = chat_client_timeout(False)
             async with aiohttp.ClientSession(
                 timeout=timeout, trust_env=True
             ) as session:
@@ -642,7 +643,7 @@ async def speech(request: Request, user=Depends(get_verified_user)):
             data = f"""<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" xml:lang="{locale}">
                 <voice name="{language}">{payload["input"]}</voice>
             </speak>"""
-            timeout = aiohttp.ClientTimeout(total=AIOHTTP_CLIENT_TIMEOUT)
+            timeout = chat_client_timeout(False)
             async with aiohttp.ClientSession(
                 timeout=timeout, trust_env=True
             ) as session:
@@ -801,6 +802,7 @@ def transcribe(request: Request, file_path, language: str = ""):
                     files={"file": (upload_name, audio_file)},
                     data=form_data_fields,
                     verify=REQUESTS_VERIFY,
+                    timeout=(10, 600),
                 )
 
             r.raise_for_status()
@@ -859,6 +861,7 @@ def transcribe(request: Request, file_path, language: str = ""):
                 params=params,
                 data=file_data,
                 verify=REQUESTS_VERIFY,
+                timeout=(10, 600),
             )
             r.raise_for_status()
             response_data = r.json()
@@ -961,6 +964,7 @@ def transcribe(request: Request, file_path, language: str = ""):
                         "Ocp-Apim-Subscription-Key": api_key,
                     },
                     verify=REQUESTS_VERIFY,
+                    timeout=(10, 600),
                 )
 
             r.raise_for_status()
@@ -1101,6 +1105,7 @@ def get_available_models(request: Request) -> list[dict]:
                 response = requests.get(
                     f"{request.app.state.config.TTS_OPENAI_API_BASE_URL}/audio/models",
                     verify=REQUESTS_VERIFY,
+                    timeout=(10, 600),
                 )
                 response.raise_for_status()
                 data = response.json()
@@ -1151,6 +1156,7 @@ def get_available_voices(request) -> dict:
                 response = requests.get(
                     f"{request.app.state.config.TTS_OPENAI_API_BASE_URL}/audio/voices",
                     verify=REQUESTS_VERIFY,
+                    timeout=(10, 600),
                 )
                 response.raise_for_status()
                 data = response.json()
@@ -1195,6 +1201,7 @@ def get_available_voices(request) -> dict:
                 url,
                 headers=headers,
                 verify=REQUESTS_VERIFY,
+                timeout=(10, 600),
             )
             response.raise_for_status()
             voices = response.json()
@@ -1230,6 +1237,7 @@ def get_elevenlabs_voices(api_key: str) -> dict:
                 "Content-Type": "application/json",
             },
             verify=REQUESTS_VERIFY,
+            timeout=(10, 600),
         )
         response.raise_for_status()
         voices_data = response.json()

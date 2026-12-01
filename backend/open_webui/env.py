@@ -447,6 +447,29 @@ else:
     except Exception:
         AIOHTTP_CLIENT_TIMEOUT = 300
 
+
+def _positive_seconds(name: str, default: float) -> float:
+    try:
+        value = float(os.environ.get(name, "") or default)
+    except ValueError:
+        return default
+    return value if value > 0 else default
+
+
+# Used while AIOHTTP_CLIENT_TIMEOUT is unset (utils/upstream_timeouts.py): no limit on
+# how long a reply takes, but a provider that does not answer the connection, or
+# goes silent mid-reply, no longer holds the request (and the chat) forever.
+AIOHTTP_CLIENT_TIMEOUT_CONNECT = _positive_seconds("AIOHTTP_CLIENT_TIMEOUT_CONNECT", 30)
+# Longest silence inside a streamed reply. Reasoning models can think for minutes
+# before the first token, so this is generous.
+AIOHTTP_CLIENT_TIMEOUT_SOCK_READ = _positive_seconds("AIOHTTP_CLIENT_TIMEOUT_SOCK_READ", 300)
+# A non-streamed reply sends nothing until it is complete.
+AIOHTTP_CLIENT_TIMEOUT_NON_STREAM_READ = _positive_seconds(
+    "AIOHTTP_CLIENT_TIMEOUT_NON_STREAM_READ", 900
+)
+# gpt-image and the like: one request can render for several minutes.
+IMAGE_GENERATION_READ_TIMEOUT = _positive_seconds("IMAGE_GENERATION_READ_TIMEOUT", 600)
+
 AIOHTTP_CLIENT_TIMEOUT_MODEL_LIST = os.environ.get(
     "AIOHTTP_CLIENT_TIMEOUT_MODEL_LIST",
     os.environ.get("AIOHTTP_CLIENT_TIMEOUT_OPENAI_MODEL_LIST", "10"),

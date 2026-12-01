@@ -64,7 +64,7 @@ class ExternalDocumentLoader(BaseLoader):
             request_url = _build_legacy_process_url(url)
 
         try:
-            response = requests.put(request_url, data=data, headers=headers)
+            response = requests.put(request_url, data=data, headers=headers, timeout=(10, 600))
         except Exception as exc:
             log.error(f"Error connecting to endpoint: {exc}")
             raise Exception(f"Error connecting to endpoint: {exc}") from exc

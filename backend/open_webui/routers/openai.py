@@ -97,6 +97,7 @@ from open_webui.utils.codex_emulation import (
     is_codex_emulation_target,
 )
 from open_webui.utils import system_one
+from open_webui.utils.upstream_timeouts import chat_client_timeout
 
 
 log = logging.getLogger(__name__)
@@ -1920,6 +1921,7 @@ async def speech(request: Request, user=Depends(get_verified_user)):
                 },
                 stream=True,
                 verify=REQUESTS_VERIFY,
+                timeout=(10, 600),
             )
 
             r.raise_for_status()
@@ -3160,7 +3162,9 @@ async def generate_chat_completion(
     try:
         session = aiohttp.ClientSession(
             trust_env=True,
-            timeout=aiohttp.ClientTimeout(total=AIOHTTP_CLIENT_TIMEOUT),
+            timeout=chat_client_timeout(
+                bool(payload_dict.get("stream")) if isinstance(payload_dict, dict) else True
+            ),
         )
 
         async def _send_current_request(*, retry_reason: Optional[str] = None):

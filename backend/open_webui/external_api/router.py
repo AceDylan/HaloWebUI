@@ -30,6 +30,7 @@ from open_webui.routers import openai as openai_router
 from open_webui.utils.auth import get_admin_user, get_http_authorization_cred
 from open_webui.utils.model_identity import get_model_aliases, get_model_selection_id
 from open_webui.utils.models import get_all_models
+from open_webui.utils.upstream_timeouts import chat_client_timeout
 
 log = logging.getLogger(__name__)
 log.setLevel(SRC_LOG_LEVELS["OPENAI"])
@@ -603,7 +604,7 @@ async def gateway_openai_responses(request: Request, form_data: dict):
 
         async with aiohttp.ClientSession(
             trust_env=True,
-            timeout=aiohttp.ClientTimeout(total=AIOHTTP_CLIENT_TIMEOUT),
+            timeout=chat_client_timeout(bool(payload.get("stream"))),
         ) as session:
             async with session.post(
                 request_url,

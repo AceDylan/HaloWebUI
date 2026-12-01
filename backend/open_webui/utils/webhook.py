@@ -170,13 +170,13 @@ def post_webhook(
             payload = {**event_data}
 
         log.debug(f"payload: {payload}")
-        r = requests.post(url, json=payload)
+        r = requests.post(url, json=payload, timeout=(10, 30))
         r.raise_for_status()
         log.debug(f"r.text: {r.text}")
         if telegram is not None:
             # the rest of a long push, in order, as messages of their own
             for chunk in chunks[1:]:
-                requests.post(url, json={**payload, "text": chunk}).raise_for_status()
+                requests.post(url, json={**payload, "text": chunk}, timeout=(10, 30)).raise_for_status()
         if telegram is not None and media:
             _send_telegram_media(url, payload["chat_id"], payload.get("message_thread_id"), media)
         return True

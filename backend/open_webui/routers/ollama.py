@@ -68,6 +68,7 @@ from open_webui.env import (
     BYPASS_MODEL_ACCESS_CONTROL,
 )
 from open_webui.constants import ERROR_MESSAGES
+from open_webui.utils.upstream_timeouts import chat_client_timeout
 
 log = logging.getLogger(__name__)
 log.setLevel(SRC_LOG_LEVELS["OLLAMA"])
@@ -144,7 +145,7 @@ async def send_post_request(
     r = None
     try:
         session = aiohttp.ClientSession(
-            trust_env=True, timeout=aiohttp.ClientTimeout(total=AIOHTTP_CLIENT_TIMEOUT)
+            trust_env=True, timeout=chat_client_timeout(stream)
         )
 
         r = await session.post(
@@ -869,6 +870,7 @@ async def get_ollama_tags(
                         else {}
                     ),
                 },
+                timeout=(10, 600),
             )
             r.raise_for_status()
 
@@ -948,7 +950,7 @@ async def get_ollama_versions(request: Request, url_idx: Optional[int] = None, u
 
             r = None
             try:
-                r = requests.request(method="GET", url=f"{url}/api/version")
+                r = requests.request(method="GET", url=f"{url}/api/version", timeout=(10, 600))
                 r.raise_for_status()
 
                 return r.json()
@@ -1141,6 +1143,7 @@ async def copy_model(
                 ),
             },
             data=form_data.model_dump_json(exclude_none=True).encode(),
+            timeout=(10, 600),
         )
         r.raise_for_status()
 
@@ -1206,6 +1209,7 @@ async def delete_model(
                     else {}
                 ),
             },
+            timeout=(10, 600),
         )
         r.raise_for_status()
 
@@ -1266,6 +1270,7 @@ async def show_model_info(
                 ),
             },
             data=form_data.model_dump_json(exclude_none=True).encode(),
+            timeout=(10, 600),
         )
         r.raise_for_status()
 
@@ -1345,6 +1350,7 @@ async def embed(
                 ),
             },
             data=form_data.model_dump_json(exclude_none=True).encode(),
+            timeout=(10, 600),
         )
         r.raise_for_status()
 
@@ -1424,6 +1430,7 @@ async def embeddings(
                 ),
             },
             data=form_data.model_dump_json(exclude_none=True).encode(),
+            timeout=(10, 600),
         )
         r.raise_for_status()
 
@@ -1872,6 +1879,7 @@ async def get_openai_models(
                 method="GET",
                 url=f"{url.rstrip('/')}/api/tags",
                 headers={**({"Authorization": f"Bearer {key}"} if key else {})},
+                timeout=(10, 600),
             )
             r.raise_for_status()
 
@@ -1967,7 +1975,7 @@ async def download_file_stream(
                     file.seek(0)
 
                     url = f"{ollama_url}/api/blobs/sha256:{hashed}"
-                    response = requests.post(url, data=file)
+                    response = requests.post(url, data=file, timeout=(10, 600))
 
                     if response.ok:
                         res = {
@@ -2064,7 +2072,7 @@ async def upload_model(
             # --- P3: Upload to ollama /api/blobs ---
             with open(file_path, "rb") as f:
                 url = f"{ollama_url}/api/blobs/sha256:{file_hash}"
-                response = requests.post(url, data=f)
+                response = requests.post(url, data=f, timeout=(10, 600))
 
             if response.ok:
                 log.info(f"Uploaded to /api/blobs")  # DEBUG
@@ -2088,6 +2096,7 @@ async def upload_model(
                     url=f"{ollama_url}/api/create",
                     headers={"Content-Type": "application/json"},
                     data=json.dumps(create_payload),
+                    timeout=(10, 600),
                 )
 
                 if create_resp.ok:

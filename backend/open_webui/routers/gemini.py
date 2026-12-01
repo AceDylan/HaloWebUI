@@ -67,6 +67,7 @@ from open_webui.utils.api_key_pool import (
     normalize_indexed_api_key_pools,
     should_retry_api_key,
 )
+from open_webui.utils.upstream_timeouts import chat_client_timeout
 
 
 log = logging.getLogger(__name__)
@@ -2363,7 +2364,7 @@ async def generate_chat_completion(
     if stream:
 
         async def stream_generator():
-            timeout = aiohttp.ClientTimeout(total=300)
+            timeout = chat_client_timeout(True)
             decoder = codecs.getincrementaldecoder("utf-8")()
             buf = ""
             stream_id = f"chatcmpl-gemini-{uuid.uuid4().hex}"
@@ -2582,7 +2583,7 @@ async def generate_chat_completion(
 
     # Non-streaming response
     try:
-        timeout = aiohttp.ClientTimeout(total=300)
+        timeout = chat_client_timeout(False)
         async with aiohttp.ClientSession(timeout=timeout, trust_env=True) as session:
             response = None
             last_status = None

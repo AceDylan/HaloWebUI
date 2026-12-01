@@ -38,7 +38,7 @@ def search_jina(
     payload = {"q": query, "count": count if count <= 10 else 10}
 
     url = str(URL(jina_search_endpoint))
-    response = requests.post(url, headers=headers, json=payload)
+    response = requests.post(url, headers=headers, json=payload, timeout=(10, 30))
     response.raise_for_status()
     data = response.json()
 

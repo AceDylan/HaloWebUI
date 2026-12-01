@@ -2573,7 +2573,7 @@ async def oauth_callback(provider: str, request: Request, response: Response):
 @app.get("/manifest.json")
 async def get_manifest_json():
     if app.state.EXTERNAL_PWA_MANIFEST_URL:
-        return requests.get(app.state.EXTERNAL_PWA_MANIFEST_URL).json()
+        return requests.get(app.state.EXTERNAL_PWA_MANIFEST_URL, timeout=(10, 30)).json()
 
     manifest_candidates = [
         BASE_DIR / "static" / "manifest.json",

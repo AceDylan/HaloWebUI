@@ -67,6 +67,7 @@ from open_webui.utils.images.comfyui import (
     ComfyUIWorkflow,
     comfyui_generate_image,
 )
+from open_webui.utils.upstream_timeouts import image_httpx_timeout
 from pydantic import BaseModel
 
 log = logging.getLogger(__name__)
@@ -4143,6 +4144,7 @@ async def verify_url(request: Request, user=Depends(get_admin_user)):
                 url=f"{request.app.state.config.AUTOMATIC1111_BASE_URL}/sdapi/v1/options",
                 headers={"authorization": get_automatic1111_api_auth(request)},
                 verify=REQUESTS_VERIFY,
+                timeout=(10, 600),
             )
             r.raise_for_status()
             return True
@@ -4161,6 +4163,7 @@ async def verify_url(request: Request, user=Depends(get_admin_user)):
                 url=f"{request.app.state.config.COMFYUI_BASE_URL}/object_info",
                 headers=headers,
                 verify=REQUESTS_VERIFY,
+                timeout=(10, 600),
             )
             r.raise_for_status()
             return True
@@ -4233,6 +4236,7 @@ def set_image_model(request: Request, model: str):
             url=f"{request.app.state.config.AUTOMATIC1111_BASE_URL}/sdapi/v1/options",
             headers={"authorization": api_auth},
             verify=REQUESTS_VERIFY,
+            timeout=(10, 600),
         )
         options = r.json()
         if model != options["sd_model_checkpoint"]:
@@ -4242,6 +4246,7 @@ def set_image_model(request: Request, model: str):
                 json=options,
                 headers={"authorization": api_auth},
                 verify=REQUESTS_VERIFY,
+                timeout=(10, 600),
             )
     return request.app.state.config.IMAGE_GENERATION_MODEL
 
@@ -5546,6 +5551,7 @@ def _post_json_with_attempts(
                 json=payload,
                 headers=headers,
                 verify=REQUESTS_VERIFY,
+                timeout=(10, 600),
             )
         except Exception as error:
             last_error = error
@@ -5718,9 +5724,7 @@ async def _send_openai_image_request(
     )
     started_at = time.monotonic()
     try:
-        timeout = (
-            None if AIOHTTP_CLIENT_TIMEOUT is None else float(AIOHTTP_CLIENT_TIMEOUT)
-        )
+        timeout = image_httpx_timeout()
         async with httpx.AsyncClient(
             timeout=timeout,
             trust_env=True,
@@ -6868,9 +6872,7 @@ async def _generate_via_openai_chat_image(
         pass
 
     try:
-        timeout = (
-            None if AIOHTTP_CLIENT_TIMEOUT is None else float(AIOHTTP_CLIENT_TIMEOUT)
-        )
+        timeout = image_httpx_timeout()
         key_attempts = _get_image_source_key_attempts("openai", source)
         async with httpx.AsyncClient(
             timeout=timeout,

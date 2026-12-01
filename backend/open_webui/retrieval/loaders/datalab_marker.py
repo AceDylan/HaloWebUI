@@ -91,6 +91,7 @@ class DatalabMarkerLoader:
                     data=form_data,
                     files=files,
                     headers=headers,
+                    timeout=(10, 600),
                 )
                 response.raise_for_status()
                 result = response.json()
@@ -126,7 +127,7 @@ class DatalabMarkerLoader:
             for _ in range(300):
                 time.sleep(2)
                 try:
-                    poll_response = requests.get(check_url, headers=headers)
+                    poll_response = requests.get(check_url, headers=headers, timeout=(10, 600))
                     poll_response.raise_for_status()
                     poll_result = poll_response.json()
                 except (requests.HTTPError, ValueError) as exc:

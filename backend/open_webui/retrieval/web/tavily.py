@@ -99,7 +99,7 @@ def search_tavily(
         force_mode=force_mode,
     )
     data = {"query": query, "api_key": api_key}
-    response = requests.post(url, json=data)
+    response = requests.post(url, json=data, timeout=(10, 30))
     response.raise_for_status()
 
     json_response = response.json()

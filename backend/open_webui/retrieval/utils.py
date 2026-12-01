@@ -927,6 +927,7 @@ def generate_azure_openai_batch_embeddings(
             request_url,
             headers=headers,
             json=json_data,
+            timeout=(10, 300),
         )
         if response.status_code == 429:
             retry = float(response.headers.get("Retry-After", "1"))

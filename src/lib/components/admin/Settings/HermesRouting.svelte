@@ -1472,13 +1472,6 @@
 		padding: 0.3rem 0.5rem;
 		font-size: 0.78rem;
 	}
-	:global(.dark) .hr-select {
-		color-scheme: dark;
-	}
-	:global(.dark) .hr-select option {
-		background-color: #0f172a;
-		color: #e2e8f0;
-	}
 	.hr-tag-warn {
 		color: rgb(217 119 6);
 		background: rgb(217 119 6 / 0.14);
@@ -1528,13 +1521,6 @@
 		width: min(100%, 14rem);
 		padding: 0.2rem 0.45rem;
 		font-size: 0.74rem;
-	}
-	:global(.dark) .hr-override-select {
-		color-scheme: dark;
-	}
-	:global(.dark) .hr-override-select option {
-		background-color: #0f172a;
-		color: #e2e8f0;
 	}
 	.hr-num {
 		width: 5.5rem;

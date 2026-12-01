@@ -40,6 +40,13 @@
 	--color-primary-900: oklch(0.32 0.12 266);
 	--color-primary-950: oklch(0.24 0.08 266);
 
+	/* Status colours for new code (success / warning / error / info). Existing components keep
+	   their own; moving them over is not planned (no site-wide token migration). */
+	--halo-success: oklch(0.6 0.15 155);
+	--halo-warn: oklch(0.7 0.16 70);
+	--halo-danger: oklch(0.58 0.21 25);
+	--halo-info: var(--color-primary-500);
+
 	/* Tailwind's own blue is used all over the app for "active / info" — make it the same ion
 	   blue so there is one blue, not two. */
 	--color-blue-50: var(--color-primary-50);
@@ -96,6 +103,11 @@
 }
 
 .dark {
+	--halo-success: oklch(0.74 0.15 155);
+	--halo-warn: oklch(0.8 0.15 75);
+	--halo-danger: oklch(0.7 0.18 25);
+	--halo-info: var(--color-primary-400);
+
 	--surface-base: oklch(0.155 0.011 268);
 	--surface-raised: oklch(0.178 0.012 268);
 	--surface-overlay: oklch(0.21 0.013 268);
@@ -1455,7 +1467,9 @@ body:has(#chat-input:focus) .halo-orb__arc {
 }
 
 /* Formatted replies (responseHtmlFormat): the card palette follows the ink/ion tokens.
-   Hex on purpose — ContentRenderer copies these as literal colours into pasted HTML. */
+   Hex on purpose — ContentRenderer copies these as literal colours into pasted HTML. The one
+   definition: HALO_RF_LIGHT_THEME / HALO_RF_DARK_THEME in utils/response-html-format.ts hold the
+   same values (response-html-format.palette.test.ts keeps them in step). */
 :root {
 	--halo-rf-bg: #f9fafc;
 	--halo-rf-surface: #ffffff;
@@ -1473,6 +1487,10 @@ body:has(#chat-input:focus) .halo-orb__arc {
 	--halo-rf-shadow-md: 0 8px 24px -6px rgba(19, 22, 29, 0.1);
 	--halo-rf-shadow-lg: 0 24px 48px -12px rgba(19, 22, 29, 0.18);
 	--halo-rf-heading-glow: 0 6px 16px rgba(44, 86, 241, 0.18);
+	--halo-rf-accent: #f59e0b;
+	--halo-rf-accent-soft: #fffbeb;
+	--halo-rf-success: #16a34a;
+	--halo-rf-danger: #dc2626;
 }
 .dark {
 	--halo-rf-bg: #0f1117;
@@ -1487,6 +1505,14 @@ body:has(#chat-input:focus) .halo-orb__arc {
 	--halo-rf-border-subtle: #262931;
 	--halo-rf-code-bg: #06070c;
 	--halo-rf-code-text: #e5e8ed;
+	--halo-rf-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.35), 0 2px 4px -2px rgba(0, 0, 0, 0.3);
+	--halo-rf-shadow-md: 0 8px 24px rgba(0, 0, 0, 0.3);
+	--halo-rf-shadow-lg: 0 12px 28px rgba(0, 0, 0, 0.45);
+	--halo-rf-heading-glow: 0 6px 16px rgba(127, 176, 255, 0.25);
+	--halo-rf-accent: #fbbf24;
+	--halo-rf-accent-soft: rgba(251, 191, 36, 0.12);
+	--halo-rf-success: #4ade80;
+	--halo-rf-danger: #f87171;
 }
 
 /* Formatted replies, on the page only (inline styles stay for the copied HTML, hence !important):

@@ -494,8 +494,9 @@ html.halo-scifi [data-halo-main] a.rounded-full.border:hover {
 html.halo-scifi ::selection {
 	background: rgb(94 231 255 / 0.3);
 }
-html.halo-scifi.dark * {
-	scrollbar-color: rgb(94 231 255 / 0.22) transparent;
+/* a scrolled box's bar glows faint cyan; idle it stays out of sight like everywhere (app.css) */
+html.halo-scifi.dark [data-scrollbars='visible'] {
+	scrollbar-color: rgb(94 231 255 / 0.32) transparent;
 }
 
 /* dialogs: a hairline of light and HUD corners */

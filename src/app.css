@@ -1,24 +1,5 @@
 @reference "./tailwind.css";
 
-/* =========================================
-   DESIGN SYSTEM - HSL VARIABLES
-   ========================================= */
-@theme {
-	--color-primary-50: hsl(215 100% 97%);
-	--color-primary-100: hsl(215 100% 94%);
-	--color-primary-200: hsl(215 100% 89%);
-	--color-primary-300: hsl(215 100% 81%);
-	--color-primary-400: hsl(215 100% 70%);
-	--color-primary-500: hsl(215 100% 50%);
-	/* Core Brand Color */
-	--color-primary-600: hsl(215 100% 45%);
-	--color-primary-700: hsl(215 100% 35%);
-	--color-primary-800: hsl(215 90% 30%);
-	--color-primary-900: hsl(215 85% 20%);
-	--color-surface-glass: rgba(255, 255, 255, 0.75);
-	--color-surface-glass-dark: rgba(10, 10, 15, 0.65);
-}
-
 :root {
 	/* Updated from Interface > UI Scale */
 	--app-text-scale: 1;
@@ -36,79 +17,10 @@
 	--font-mono: 'JetBrains Mono', 'Fira Code', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas,
 		'Liberation Mono', 'Courier New', monospace;
 
-	/* Surface elevation (light). base = page, raised = sidebar/input, overlay = cards/popovers */
-	--surface-base: #ffffff;
-	--surface-raised: #f7f7f8;
-	--surface-overlay: #ffffff;
-	--surface-border: rgb(0 0 0 / 0.08);
-
-	/* Sidebar active row (opaque so the hover menu gradient can cover the title) */
-	--sidebar-active-bg: hsl(215 100% 96%);
-	--sidebar-active-fg: hsl(215 90% 28%);
-
-	/* Response HTML format (responseHtmlFormat) palette. The renderer writes inline styles that
-	   reference these; ContentRenderer resolves them to literal colors when HTML is copied. */
-	--halo-rf-bg: #f8fafc;
-	--halo-rf-surface: #ffffff;
-	--halo-rf-panel: #f1f5f9;
-	--halo-rf-text: #0f172a;
-	--halo-rf-muted: #64748b;
-	--halo-rf-primary: #2563eb;
-	--halo-rf-primary-light: #60a5fa;
-	--halo-rf-primary-soft: #eff6ff;
-	--halo-rf-accent: #f59e0b;
-	--halo-rf-accent-soft: #fffbeb;
-	--halo-rf-success: #16a34a;
-	--halo-rf-danger: #dc2626;
-	--halo-rf-border: #cbd5e1;
-	--halo-rf-border-subtle: #e2e8f0;
-	--halo-rf-code-bg: #0f172a;
-	--halo-rf-code-text: #e2e8f0;
-	--halo-rf-shadow: 0 4px 6px -1px rgba(15, 23, 42, 0.06), 0 2px 4px -2px rgba(15, 23, 42, 0.06);
-	--halo-rf-shadow-lg: 0 12px 28px rgba(15, 23, 42, 0.12);
-	--halo-rf-shadow-md: 0 8px 24px rgba(15, 23, 42, 0.05);
-	--halo-rf-heading-glow: 0 6px 16px rgba(37, 99, 235, 0.2);
-
-	/* New Design Tokens */
-	--glass-border: 0 0% 100% / 0.2;
-	--glass-shadow: 0 4px 30px rgba(0, 0, 0, 0.1);
-
-	/* Scrollbar refinement */
-	--sb-size: 8px;
-	/* Slimmer */
-	--sb-padding: 2px;
+	/* Surfaces, the sidebar's active row and the formatted-reply (--halo-rf-*) palette live in
+	   halo.css (they used to be defined here too and were always overridden there). */
 }
 
-.dark {
-	--surface-base: #0e0f14;
-	--surface-raised: #15161c;
-	--surface-overlay: #1c1d24;
-	--surface-border: rgb(255 255 255 / 0.08);
-
-	--sidebar-active-bg: hsl(215 55% 18%);
-	--sidebar-active-fg: hsl(215 100% 86%);
-
-	--halo-rf-bg: #15161c;
-	--halo-rf-surface: #1c1d24;
-	--halo-rf-panel: #262833;
-	--halo-rf-text: #e6e8ee;
-	--halo-rf-muted: #9aa3b2;
-	--halo-rf-primary: #7fb0ff;
-	--halo-rf-primary-light: #a7c8ff;
-	--halo-rf-primary-soft: rgba(96, 165, 250, 0.12);
-	--halo-rf-accent: #fbbf24;
-	--halo-rf-accent-soft: rgba(251, 191, 36, 0.12);
-	--halo-rf-success: #4ade80;
-	--halo-rf-danger: #f87171;
-	--halo-rf-border: #3a3d4a;
-	--halo-rf-border-subtle: #2c2f3a;
-	--halo-rf-code-bg: #0b0d14;
-	--halo-rf-code-text: #e2e8f0;
-	--halo-rf-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.35), 0 2px 4px -2px rgba(0, 0, 0, 0.3);
-	--halo-rf-shadow-lg: 0 12px 28px rgba(0, 0, 0, 0.45);
-	--halo-rf-shadow-md: 0 8px 24px rgba(0, 0, 0, 0.3);
-	--halo-rf-heading-glow: 0 6px 16px rgba(127, 176, 255, 0.25);
-}
 
 /* Variable fonts: declare the weight range, otherwise browsers treat the file as 400 only and
    synthesize (smear) every medium/semibold/bold run. */
@@ -869,30 +781,11 @@ li p {
 	display: inline;
 }
 
-/* Scrollbars (global auto-hide, show on hover/scroll) */
+/* Scrollbars (global auto-hide, show on hover/scroll): the thumb's colour and how strong it is
+   while shown (the rest of the old ::-webkit-scrollbar tokens went with that block) */
 :root {
-	--sb-size: 6px;
-	--sb-padding: 1px;
-	/* inner padding via transparent border */
-	--sb-min-thumb: 32px;
-
 	--sb-thumb-rgb: 156 163 175;
-	/* gray-400 */
-	--sb-thumb-hover-rgb: 107 114 128;
-	/* gray-500 */
-	--sb-track-rgb: 156 163 175;
-	/* gray-400 */
-
-	--sb-thumb-alpha-idle: 0;
 	--sb-thumb-alpha-visible: 0.38;
-	--sb-thumb-alpha-hover: 0.55;
-	--sb-thumb-alpha-active: 0.75;
-
-	--sb-track-alpha-idle: 0;
-	--sb-track-alpha-visible: 0.04;
-
-	--sb-transition-in: 120ms ease-out;
-	--sb-transition-out: 280ms ease-in;
 }
 
 html {
@@ -900,63 +793,15 @@ html {
 }
 
 .dark {
-	--sb-thumb-rgb: 160 170 185;
 	/* lighter blue-gray for better visibility on dark bg */
-	--sb-thumb-hover-rgb: 190 200 210;
-	/* brighter hover */
-	--sb-track-rgb: 120 130 145;
-	/* subtle track */
-
+	--sb-thumb-rgb: 160 170 185;
 	--sb-thumb-alpha-visible: 0.35;
-	--sb-track-alpha-visible: 0.05;
 }
 
-/* WebKit (Chrome/Edge/Safari) - overlay scrollbar */
-*::-webkit-scrollbar {
-	width: var(--sb-size);
-	height: var(--sb-size);
-}
-
-*::-webkit-scrollbar-track {
-	background: transparent;
-	border-radius: 9999px;
-}
-
-*::-webkit-scrollbar-thumb {
-	background-color: rgb(var(--sb-thumb-rgb) / var(--sb-thumb-alpha-idle));
-	border-radius: 9999px;
-	border: var(--sb-padding) solid transparent;
-	background-clip: content-box;
-	min-height: var(--sb-min-thumb);
-	min-width: var(--sb-min-thumb);
-	transition: background-color var(--sb-transition-out);
-}
-
-/* Visible state: on scroll (JS) or on hover over scrollable area (JS) */
-[data-scrollbars='visible']::-webkit-scrollbar-track {
-	background: rgb(var(--sb-track-rgb) / var(--sb-track-alpha-visible));
-	transition: background var(--sb-transition-in);
-}
-
-[data-scrollbars='visible']::-webkit-scrollbar-thumb {
-	background-color: rgb(var(--sb-thumb-rgb) / var(--sb-thumb-alpha-visible));
-	transition: background-color var(--sb-transition-in);
-}
-
-/* Hover/active on the scrollbar thumb itself */
-[data-scrollbars='visible']::-webkit-scrollbar-thumb:hover {
-	background-color: rgb(var(--sb-thumb-hover-rgb) / var(--sb-thumb-alpha-hover));
-}
-
-[data-scrollbars='visible']::-webkit-scrollbar-thumb:active {
-	background-color: rgb(var(--sb-thumb-hover-rgb) / var(--sb-thumb-alpha-active));
-}
-
-*::-webkit-scrollbar-corner {
-	background: transparent;
-}
-
-/* Firefox */
+/* Scrollbars: thin and out of sight until a box is scrolled or pointed at (utils/scrollbars.ts
+   sets data-scrollbars="visible" for a moment). One mechanism: the standard properties. Chrome
+   121+ ignores ::-webkit-scrollbar styling wherever scrollbar-width / -color are set (they are
+   on every element here), so the old ::-webkit-scrollbar block did nothing and is gone. */
 * {
 	scrollbar-width: thin;
 	scrollbar-color: transparent transparent;
@@ -965,6 +810,19 @@ html {
 [data-scrollbars='visible'] {
 	scrollbar-color: rgb(var(--sb-thumb-rgb) / var(--sb-thumb-alpha-visible))
 		transparent;
+}
+
+/* Scrolls, never shows a bar (chip rows, tab strips). Used all over, never defined until now. */
+.scrollbar-hidden {
+	scrollbar-width: none;
+}
+.scrollbar-hidden::-webkit-scrollbar {
+	display: none;
+}
+
+/* Native controls (select popups, checkboxes, range, date inputs) follow the dark theme. */
+html.dark {
+	color-scheme: dark;
 }
 
 select {

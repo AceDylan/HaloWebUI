@@ -41,32 +41,57 @@ type ParsedBlock =
 type StructuredDetailType = 'reasoning' | 'tool_calls' | 'code_interpreter';
 
 /**
- * Light palette of the formatted response. The rendered HTML never embeds these literals;
- * it references `var(--halo-rf-<name>)` so the same fragment follows the app theme (the dark
- * values live in app.css). `resolveHaloThemeVars` swaps the references back to literal colors
- * when the HTML leaves the page (clipboard), so the copy still renders on its own.
+ * The formatted response's palette, light and dark: the same values halo.css defines as
+ * `--halo-rf-<name>` (response-html-format.palette.test.ts keeps the two in step). The rendered
+ * HTML never embeds these literals; it references `var(--halo-rf-<name>)` so the same fragment
+ * follows the app theme. `resolveHaloThemeVars` swaps the references back to literal colors when
+ * the HTML leaves the page (clipboard), so the copy still renders on its own and matches the
+ * screen; the light palette is the fallback when the page has no value.
  */
 export const HALO_RF_LIGHT_THEME: Record<string, string> = {
-	bg: '#f8fafc',
+	bg: '#f9fafc',
 	surface: '#ffffff',
-	panel: '#f1f5f9',
-	text: '#0f172a',
-	muted: '#64748b',
-	primary: '#2563eb',
-	'primary-light': '#60a5fa',
-	'primary-soft': '#eff6ff',
+	panel: '#f1f3f6',
+	text: '#13161d',
+	muted: '#686d79',
+	primary: '#2c56f1',
+	'primary-light': '#6c98ff',
+	'primary-soft': '#eff5ff',
+	border: '#d1d3da',
+	'border-subtle': '#e5e7ec',
+	'code-bg': '#0f1118',
+	'code-text': '#e5e8ed',
+	shadow: '0 1px 2px rgba(19, 22, 29, 0.05), 0 1px 1px rgba(19, 22, 29, 0.03)',
+	'shadow-md': '0 8px 24px -6px rgba(19, 22, 29, 0.1)',
+	'shadow-lg': '0 24px 48px -12px rgba(19, 22, 29, 0.18)',
+	'heading-glow': '0 6px 16px rgba(44, 86, 241, 0.18)',
 	accent: '#f59e0b',
 	'accent-soft': '#fffbeb',
 	success: '#16a34a',
-	danger: '#dc2626',
-	border: '#cbd5e1',
-	'border-subtle': '#e2e8f0',
-	'code-bg': '#0f172a',
-	'code-text': '#e2e8f0',
-	shadow: '0 4px 6px -1px rgba(15, 23, 42, 0.06), 0 2px 4px -2px rgba(15, 23, 42, 0.06)',
-	'shadow-lg': '0 12px 28px rgba(15, 23, 42, 0.12)',
-	'shadow-md': '0 8px 24px rgba(15, 23, 42, 0.05)',
-	'heading-glow': '0 6px 16px rgba(37, 99, 235, 0.2)'
+	danger: '#dc2626'
+};
+
+export const HALO_RF_DARK_THEME: Record<string, string> = {
+	bg: '#0f1117',
+	surface: '#16181e',
+	panel: '#1e2129',
+	text: '#e6e8ec',
+	muted: '#9a9ea9',
+	primary: '#81a7ff',
+	'primary-light': '#acc7ff',
+	'primary-soft': 'rgba(108, 152, 255, 0.12)',
+	border: '#32353e',
+	'border-subtle': '#262931',
+	'code-bg': '#06070c',
+	'code-text': '#e5e8ed',
+	shadow: '0 4px 6px -1px rgba(0, 0, 0, 0.35), 0 2px 4px -2px rgba(0, 0, 0, 0.3)',
+	'shadow-md': '0 8px 24px rgba(0, 0, 0, 0.3)',
+	'shadow-lg': '0 12px 28px rgba(0, 0, 0, 0.45)',
+	'heading-glow': '0 6px 16px rgba(127, 176, 255, 0.25)',
+	accent: '#fbbf24',
+	'accent-soft': 'rgba(251, 191, 36, 0.12)',
+	success: '#4ade80',
+	danger: '#f87171'
 };
 
 const HALO_RF_VAR_PREFIX = '--halo-rf-';

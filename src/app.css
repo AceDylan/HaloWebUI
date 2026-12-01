@@ -1026,13 +1026,14 @@ select:focus {
 	/* Fallback color */
 }
 
-:global(.dark) .shimmer {
+/* Plain CSS, not a Svelte <style>: `:global(.dark)` here was an invalid selector, so the
+   browser dropped the whole rule and dark mode ran the light gradient. */
+.dark .shimmer {
 	background: linear-gradient(90deg, #818286 25%, #eae5e5 50%, #818286 75%);
 	background-size: 200% 100%;
 	background-clip: text;
 	-webkit-background-clip: text;
 	-webkit-text-fill-color: transparent;
-	animation: shimmer 4s linear infinite;
 	color: #a1a3a7;
 	/* Darker fallback color for dark mode */
 }

@@ -51,6 +51,95 @@ prune_old() {
     done
 }
 
+# Database snapshot (SQLite in the open-webui volume). A new image upgrades the schema
+# when it starts (alembic); the previous image refuses a schema version it does not
+# know, so a rollback has to bring the database back too — but only when this
+# deployment changed that version: otherwise the rollback keeps what was written.
+# backups/db/ keeps one snapshot (webui-<sha it was taken from>.db + .alembic) and,
+# after a restore, the database the failed release left (failed-*, for inspection);
+# the next successful deployment removes both kinds of older files.
+snapdir=backups/db
+db_in_container=/app/backend/data/webui.db
+datadir=
+snapshot=
+snapshot_version=
+# Prints the schema version of a stopped / host-side database.
+db_version() {
+    python3 -c 'import sqlite3, sys
+db = sqlite3.connect(sys.argv[1], timeout=30)
+row = db.execute("select version_num from alembic_version").fetchone()
+db.close()
+print(row[0] if row else "")' "$1"
+}
+kib() { df -Pk "$1" | awk 'NR == 2 {print $4}'; }
+take_snapshot() {
+    datadir=$(docker container inspect --format \
+        '{{range .Mounts}}{{if eq .Destination "/app/backend/data"}}{{.Source}}{{end}}{{end}}' halowebui)
+    [ -n "$datadir" ] && [ -f "$datadir/webui.db" ] ||
+        { echo "Database not found on the host (data volume: ${datadir:-none})" >&2; return 1; }
+    command -v python3 >/dev/null || { echo "python3 is needed for the database snapshot" >&2; return 1; }
+    # Called as `take_snapshot || ...`, where set -e does not apply: every step checks itself.
+    mkdir -p "$snapdir" || return 1
+    rm -f "$datadir/.deploy-snapshot.tmp" || return 1
+    size=0
+    for part in "$datadir/webui.db" "$datadir/webui.db-wal"; do
+        [ -f "$part" ] && size=$((size + $(stat -c %s "$part") / 1024 + 1))
+    done
+    # Room for the snapshot and, if it comes to that, a restored copy, plus 200 MB.
+    need=$((size * 2 + 204800))
+    for dir in "$datadir" "$snapdir"; do
+        free=$(kib "$dir")
+        [ "$free" -ge "$need" ] ||
+            { echo "Not enough disk for the database snapshot in $dir: ${free} KiB free, ${need} KiB needed" >&2; return 1; }
+    done
+    # SQLite's online backup, run by the live container's own Python: a consistent
+    # copy while it keeps writing (a plain cp of a WAL database is not).
+    snapshot_version=$(docker exec halowebui python3 -c 'import sqlite3, sys
+src = sqlite3.connect(sys.argv[1], timeout=30)
+dst = sqlite3.connect(sys.argv[2])
+src.backup(dst)
+src.close()
+assert dst.execute("pragma quick_check").fetchone()[0] == "ok", "snapshot check failed"
+row = dst.execute("select version_num from alembic_version").fetchone()
+dst.close()
+print(row[0] if row else "")' "$db_in_container" "${db_in_container%/*}/.deploy-snapshot.tmp") ||
+        { rm -f "$datadir/.deploy-snapshot.tmp"; echo "Database snapshot failed" >&2; return 1; }
+    snapshot="$snapdir/webui-$old_sha.db"
+    mv "$datadir/.deploy-snapshot.tmp" "$snapshot.tmp" && mv "$snapshot.tmp" "$snapshot" &&
+        printf '%s\n' "$snapshot_version" > "$snapdir/webui-$old_sha.alembic" ||
+        { rm -f "$datadir/.deploy-snapshot.tmp" "$snapshot.tmp"; echo "Could not store the snapshot" >&2; return 1; }
+    echo "database snapshot: $snapshot (schema $snapshot_version)"
+}
+# Container stopped. Back to the snapshot when the failed release moved the schema.
+restore_db() {
+    [ -n "$snapshot" ] && [ -f "$snapshot" ] || return 0
+    current=$(db_version "$datadir/webui.db") || current=unreadable
+    if [ "$current" = "$snapshot_version" ]; then
+        echo "database schema unchanged ($current): kept as it is" >&2
+        return 0
+    fi
+    stamp=$(date -u +%Y%m%d-%H%M%S)
+    failed="$snapdir/failed-$sha-$stamp.db"
+    cp "$snapshot" "$datadir/.deploy-restore.tmp" || { rm -f "$datadir/.deploy-restore.tmp"; return 1; }
+    # Same owner and mode as the file it replaces (the app runs as another user).
+    chown --reference="$datadir/webui.db" "$datadir/.deploy-restore.tmp" 2>/dev/null || true
+    chmod --reference="$datadir/webui.db" "$datadir/.deploy-restore.tmp" || return 1
+    for suffix in "" -wal -shm; do
+        if [ -e "$datadir/webui.db$suffix" ]; then mv "$datadir/webui.db$suffix" "$failed$suffix" || return 1; fi
+    done
+    mv "$datadir/.deploy-restore.tmp" "$datadir/webui.db" || return 1
+    echo "database restored to $snapshot_version (was $current); failed copy: $failed" >&2
+}
+# After a successful deployment: only this deployment's snapshot stays.
+prune_snapshots() {
+    [ -d "$snapdir" ] || return 0
+    for old in "$snapdir"/webui-*.db "$snapdir"/webui-*.alembic "$snapdir"/failed-*; do
+        [ -e "$old" ] || continue
+        case "$old" in "$snapdir/webui-$old_sha.db"|"$snapdir/webui-$old_sha.alembic") continue;; esac
+        rm -f "$old"
+    done
+}
+
 previous=$(docker container inspect --format '{{.Image}}' halowebui)
 old_sha=$(version container halowebui)
 # A newer live release already contains this commit: nothing to switch (and never go back).
@@ -88,6 +177,8 @@ old_ref=$(docker container inspect --format '{{.Config.Image}}' halowebui)
 case "$old_ref" in "$image"@sha256:*) rollback="$old_ref";; esac
 restore() {
     trap - HUP INT TERM
+    docker compose stop halowebui >/dev/null 2>&1 || docker stop halowebui >/dev/null 2>&1 || true
+    restore_db || echo "DATABASE RESTORE FAILED: the snapshot is $snapshot" >&2
     pin "$rollback"
     if up && healthy "$previous" "$old_sha"; then
         echo "Rollback healthy: $old_sha" >&2
@@ -96,12 +187,14 @@ restore() {
     echo "ROLLBACK FAILED for $old_sha ($previous)" >&2
     exit 4
 }
+take_snapshot || { echo "Deployment stopped before switching: no database snapshot" >&2; exit 5; }
 trap restore HUP INT TERM
 pin "$target"
 if up && healthy "$id" "$sha"; then
     trap - HUP INT TERM
     echo "health=healthy version=$sha digest=$digest"
     prune_old "$id"
+    prune_snapshots
 else
     restore
 fi

@@ -20,7 +20,9 @@
    - 若本次修改了 `scripts/deploy.sh`，先将 CI 通过的同一提交中的脚本原子安装到宿主入口。执行 `sh /root/halowebui/deploy.sh <short_sha>` 按 CI digest 拉取，切换前核对完整 SHA，切换失败自动恢复原镜像，并核验 `health=healthy` 与 `WEBUI_BUILD_VERSION`（该脚本在 cold-archive 保护名单里；不要把部署入口放进 `/root/work/*`，那里超过 14 天未改会被冷归档删除）；
    - 核验 `/health` 与目标路由返回 HTTP 200 及容器内构建产物，清理本次临时产物并确保 `git status` 干净。
    - `deploy.sh` 只前进不后退：目标已包含在更新的线上版本里时直接报告成功不切换，与线上无祖先关系的提交拒绝（exit 3）。部署成功后自动删除线上那份以外的所有 `dylanha009/halowebui` 镜像（含 `rollback-*`；切换失败时保留），不碰其他服务的镜像，所以不要用 `docker system prune -a`（会删掉 CPAMP 等固定的回滚镜像）。
-   - **紧急回退到旧版本**：从旧提交 CI 的 `image-<完整sha>` artifact 取 digest（`gh run download <RUN_ID> -R AceDylan/HaloWebUI -n image-<sha>`），把 `/root/halowebui/docker-compose.override.yaml` 的 `image:` 改成 `dylanha009/halowebui@<digest>`（第一行管理标记保留），再 `docker compose up -d --no-deps --no-build halowebui` 并核验健康与 `WEBUI_BUILD_VERSION`；之后再用 `deploy.sh` 只能发布该旧版本的后续提交。
+   - **切换前数据库快照**：`deploy.sh` 在切换前用线上容器自己的 Python 做 SQLite 在线备份（`sqlite3.Connection.backup`，带 `quick_check`），存到 `/root/halowebui/backups/db/webui-<旧版本完整sha>.db`，当时的 alembic 版本写在同名 `.alembic` 文件。先检查数据卷与 `backups/db` 所在磁盘的剩余空间（至少库大小 ×2 + 200 MB），不够或快照失败就不切换（exit 5）。成功部署后 `backups/db` 只保留这一份快照，更旧的快照和 `failed-*` 一并删掉。
+   - **切换失败的回滚**：先停容器；只有库的 alembic 版本在这次部署中变了（新镜像已迁移，旧镜像会拒绝启动）才还原快照——失败现场的库连同 `-wal`/`-shm` 另存为 `backups/db/failed-<目标sha>-<UTC时间>.db*`（下次成功部署时清掉），快照按原文件的属主和权限放回；版本没变就保留现库，不丢部署窗口内写入的对话。然后切回旧镜像并核验健康（exit 2；回滚失败 exit 4）。
+   - **紧急回退到旧版本**：从旧提交 CI 的 `image-<完整sha>` artifact 取 digest（`gh run download <RUN_ID> -R AceDylan/HaloWebUI -n image-<sha>`），把 `/root/halowebui/docker-compose.override.yaml` 的 `image:` 改成 `dylanha009/halowebui@<digest>`（第一行管理标记保留），再 `docker compose up -d --no-deps --no-build halowebui` 并核验健康与 `WEBUI_BUILD_VERSION`；之后再用 `deploy.sh` 只能发布该旧版本的后续提交。若回退跨过了数据库迁移（`.alembic` 里的版本与现库 `select version_num from alembic_version` 不同，旧镜像日志报找不到 revision），先 `docker compose stop halowebui`，把 `/var/lib/docker/volumes/open-webui/_data/webui.db`（及 `-wal`/`-shm`）挪到 `backups/db/` 另存，再把 `backups/db/webui-<sha>.db` 拷回该位置（`chown --reference`/`chmod --reference` 对齐原文件），然后再启动旧镜像；这会丢掉快照之后的写入。
 
 ## 折叠屏 / 小平板（vivo X Fold6 内屏）适配
 

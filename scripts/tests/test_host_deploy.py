@@ -1,6 +1,7 @@
 """Exercise the installed shell entry point with real Git, flock and simulated Docker/CI."""
 import os
 from pathlib import Path
+import sqlite3
 import subprocess
 import time
 
@@ -21,6 +22,17 @@ def host(tmp_path):
         git("-c", "user.email=test@localhost", "-c", "user.name=test", "commit", "-q", "--allow-empty", "-m", str(n))
         commits.append(git("rev-parse", "HEAD"))
     (tmp_path / "live").write_text(commits[0])
+    # The open-webui volume as the host sees it: a SQLite database at the old schema.
+    data = tmp_path / "data"
+    data.mkdir()
+    db = sqlite3.connect(data / "webui.db")
+    db.execute("create table alembic_version (version_num varchar(32) not null)")
+    db.execute("insert into alembic_version values ('old_rev')")
+    db.execute("create table chat (id text)")
+    db.execute("insert into chat values ('before-deploy')")
+    db.commit()
+    db.close()
+    (data / "webui.db").chmod(0o640)
     gh = tmp_path / "gh"
     gh.write_text("""#!/bin/sh
 set -eu
@@ -35,15 +47,31 @@ fi
     docker.write_text("""#!/bin/sh
 set -eu
 live=$(cat live)
+sql() { python3 -c 'import sqlite3, sys
+db = sqlite3.connect(sys.argv[1]); db.execute(sys.argv[2]); db.commit(); db.close()' data/webui.db "$1"; }
+if [ "$1" = exec ]; then
+    # docker exec halowebui python3 -c CODE <container paths>: run it here, paths mapped.
+    shift 2
+    [ "${SNAPSHOT_FAILS:-}" = 1 ] && exit 1
+    cmd=$1; shift
+    for arg do
+        shift
+        case "$arg" in /app/backend/data*) arg="$PWD/data${arg#/app/backend/data}";; esac
+        set -- "$@" "$arg"
+    done
+    exec "$cmd" "$@"
+fi
 case "$1 $2" in
 'container inspect')
     case "$4" in
         *Config.Env*) echo "WEBUI_BUILD_VERSION=$live";;
-        *Health*) if [ "$live" = "${UNHEALTHY:-none}" ]; then echo unhealthy; else echo healthy; fi;;
+        *Health*) if [ -e refused ] || [ "$live" = "${UNHEALTHY:-none}" ]; then echo unhealthy; else echo healthy; fi;;
+        *Mounts*) echo "$PWD/data";;
         *Config.Image*) echo test:old;;
         *Image*) echo "$live";;
         *) exit 8;;
     esac;;
+'compose stop') echo stopped >> stops;;
 'image inspect')
     sha=$(echo "${5##*:}" | cut -c1-40)
     case "$4" in *Config.Env*) echo "WEBUI_BUILD_VERSION=${WRONG:-$sha}";; *) echo "$sha";; esac;;
@@ -55,13 +83,27 @@ case "$1 $2" in
     case "$ref" in *@sha256:*) sha=$(echo "${ref##*:}" | cut -c1-40);; *) sha=${ref##*rollback-};; esac
     echo "$sha" >> switches
     sleep "${SWITCH_DELAY:-0}"
+    case "$ref" in
+    *@sha256:*)
+        # the new release: writes a chat, and migrates when MIGRATE is set
+        sql "insert into chat values ('during-deploy')"
+        if [ -n "${MIGRATE:-}" ]; then sql "update alembic_version set version_num = 'new_rev'"; fi;;
+    *)
+        # the previous release refuses a schema it does not know (as alembic does)
+        rm -f refused
+        version=$(python3 -c 'import sqlite3; print(sqlite3.connect("data/webui.db").execute("select version_num from alembic_version").fetchone()[0])')
+        [ "$version" = old_rev ] || touch refused;;
+    esac
     echo "$sha" > live;;
 *) exit 9;;
 esac
 """)
     curl = tmp_path / "curl"
     curl.write_text("#!/bin/sh\nexit 0\n")
-    for tool in (docker, gh, curl):
+    df = tmp_path / "df"
+    df.write_text("#!/bin/sh\necho 'Filesystem 1024-blocks Used Available Capacity Mounted'\n"
+                  "echo \"/dev/x 100 0 ${DF_AVAIL:-999999999} 1% /\"\n")
+    for tool in (docker, gh, curl, df):
         tool.chmod(0o755)
 
     def deploy(sha, **flags):
@@ -115,3 +157,66 @@ def test_unrelated_release_is_rejected(host, tmp_path):
     assert deploy(deploy.unrelated).wait() == 3
     assert (tmp_path / "live").read_text().strip() == old
     assert not (tmp_path / "switches").exists()
+
+
+def _db(tmp_path, path="data/webui.db"):
+    db = sqlite3.connect(tmp_path / path)
+    try:
+        version = db.execute("select version_num from alembic_version").fetchone()[0]
+        chats = sorted(row[0] for row in db.execute("select id from chat"))
+    finally:
+        db.close()
+    return version, chats
+
+
+def test_success_snapshots_the_database_and_keeps_only_that_snapshot(host, tmp_path):
+    (old, target, _), deploy = host
+    snapdir = tmp_path / "backups" / "db"
+    snapdir.mkdir(parents=True)
+    for stale in ("webui-0000000.db", "webui-0000000.alembic", "failed-x-20260101-000000.db",
+                  "failed-x-20260101-000000.db-wal"):
+        (snapdir / stale).write_text("old")
+    assert deploy(target, MIGRATE="1").wait() == 0
+    assert sorted(p.name for p in snapdir.iterdir()) == [f"webui-{old}.alembic", f"webui-{old}.db"]
+    # taken before the switch: the old schema, without what the new release wrote
+    assert _db(tmp_path, f"backups/db/webui-{old}.db") == ("old_rev", ["before-deploy"])
+    assert (snapdir / f"webui-{old}.alembic").read_text().strip() == "old_rev"
+    assert _db(tmp_path) == ("new_rev", ["before-deploy", "during-deploy"])
+    assert not (tmp_path / "data" / ".deploy-snapshot.tmp").exists()
+
+
+def test_a_failed_release_that_migrated_is_rolled_back_with_the_snapshot(host, tmp_path):
+    (old, target, _), deploy = host
+    assert deploy(target, MIGRATE="1", UNHEALTHY=target).wait() == 2
+    assert (tmp_path / "switches").read_text().splitlines() == [target, old]
+    assert (tmp_path / "stops").read_text().split() == ["stopped"]  # restored while stopped
+    assert _db(tmp_path) == ("old_rev", ["before-deploy"])
+    assert ((tmp_path / "data" / "webui.db").stat().st_mode & 0o777) == 0o640
+    assert not (tmp_path / "refused").exists()  # the old release accepted it
+    failed = sorted((tmp_path / "backups" / "db").glob(f"failed-{target}-*.db"))
+    assert len(failed) == 1 and _db(tmp_path, failed[0].relative_to(tmp_path)) == (
+        "new_rev", ["before-deploy", "during-deploy"])
+    assert not (tmp_path / "removed").exists()
+
+
+def test_a_failed_release_that_did_not_migrate_keeps_what_was_written(host, tmp_path):
+    (old, target, _), deploy = host
+    assert deploy(target, UNHEALTHY=target).wait() == 2
+    assert _db(tmp_path) == ("old_rev", ["before-deploy", "during-deploy"])
+    assert not list((tmp_path / "backups" / "db").glob("failed-*"))
+    assert (tmp_path / "live").read_text().strip() == old
+
+
+def test_too_little_disk_stops_before_anything_switches(host, tmp_path):
+    (old, target, _), deploy = host
+    assert deploy(target, DF_AVAIL="1000").wait() == 5
+    assert not (tmp_path / "switches").exists()
+    assert (tmp_path / "live").read_text().strip() == old
+    assert not list((tmp_path / "backups" / "db").glob("webui-*"))
+
+
+def test_a_failed_snapshot_stops_before_anything_switches(host, tmp_path):
+    (old, target, _), deploy = host
+    assert deploy(target, SNAPSHOT_FAILS="1").wait() == 5
+    assert not (tmp_path / "switches").exists()
+    assert (tmp_path / "live").read_text().strip() == old

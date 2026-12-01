@@ -12,6 +12,9 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
+        with:
+          # lint:changed compares with the push's previous commit, so it needs the history.
+          fetch-depth: 0
 
       - name: Set up Node
         uses: actions/setup-node@v4
@@ -27,6 +30,28 @@ jobs:
 
       - name: Component mount tests
         run: npm run test:frontend:mount
+
+      # The old type errors are counted, not fixed: more than scripts/svelte-check-baseline.json fails.
+      - name: Type check (svelte-check against the baseline)
+        run: npm run check:baseline
+
+      # ESLint on the files this push changed; only problems they did not have before fail.
+      # The base is the push's previous commit; a new branch or a force push has none that is
+      # usable (all zeros, or no longer fetched), so it falls back to HEAD~1.
+      - name: Lint what this push changed
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if [ -n "${BEFORE//0/}" ] && git cat-file -e "${BEFORE}^{commit}" 2>/dev/null; then
+            base="$BEFORE"
+          elif git rev-parse -q --verify 'HEAD~1^{commit}' >/dev/null; then
+            echo "lint:changed: the push's previous commit (${BEFORE:-none}) is not available; comparing with HEAD~1."
+            base="HEAD~1"
+          else
+            echo "lint:changed: no earlier commit to compare with; skipped."
+            exit 0
+          fi
+          npm run lint:changed -- --base "$base"
 
   backend-test:
     runs-on: ubuntu-latest

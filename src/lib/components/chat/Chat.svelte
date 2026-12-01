@@ -3240,13 +3240,62 @@
 		history = history;
 	};
 
-	const commitHistoryMessage = (message: any) => {
+	// A streaming reply arrives one socket event per token, and every commit re-rendered the
+	// whole visible conversation. The message objects are still updated per event (the text,
+	// the spoken sentences); only telling Svelte is collected, once per animation frame (or
+	// 100 ms: frames stop while the page is hidden). A commit that is not `streaming` (the end
+	// of a reply, an error, files, a stop) goes at once and takes the collected ones with it;
+	// switching chats and leaving flush too.
+	const pendingHistoryCommits = new Map<string, any>();
+	let historyCommitFrame = 0;
+	let historyCommitTimer: ReturnType<typeof setTimeout> | null = null;
+
+	const flushHistoryCommits = () => {
+		if (historyCommitFrame && typeof cancelAnimationFrame === 'function') {
+			cancelAnimationFrame(historyCommitFrame);
+		}
+		if (historyCommitTimer) clearTimeout(historyCommitTimer);
+		historyCommitFrame = 0;
+		historyCommitTimer = null;
+		if (pendingHistoryCommits.size === 0) return;
+		const pending = [...pendingHistoryCommits.values()];
+		pendingHistoryCommits.clear();
+		let committed = false;
+		for (const message of pending) {
+			if (message?.id && history.messages[message.id]) {
+				history.messages[message.id] = message;
+				committed = true;
+			}
+		}
+		if (!committed) return;
+		notifyHistoryUpdated();
+		if (shouldAutoScrollOnStreaming()) {
+			scrollToBottom();
+		}
+	};
+
+	const scheduleHistoryCommit = (message: any) => {
+		pendingHistoryCommits.set(message.id, message);
+		if (!historyCommitFrame && typeof requestAnimationFrame === 'function') {
+			historyCommitFrame = requestAnimationFrame(flushHistoryCommits);
+		}
+		historyCommitTimer ??= setTimeout(flushHistoryCommits, 100);
+	};
+
+	const commitHistoryMessage = (message: any, { streaming = false } = {}) => {
 		if (!message?.id || !history.messages[message.id]) {
 			return message;
 		}
 
+		if (streaming) {
+			scheduleHistoryCommit(message);
+			return message;
+		}
+
+		pendingHistoryCommits.delete(message.id);
 		history.messages[message.id] = message;
 		notifyHistoryUpdated();
+		flushHistoryCommits();
 		return message;
 	};
 
@@ -3492,7 +3541,9 @@
 				}
 
 				if (shouldCommitMessage) {
-					commitHistoryMessage(message);
+					commitHistoryMessage(message, {
+						streaming: type === 'chat:message:delta' || type === 'message'
+					});
 				}
 			}
 		}
@@ -3710,6 +3761,7 @@
 
 	onDestroy(() => {
 		chatDestroyed = true;
+		flushHistoryCommits();
 		activeChatLoadToken++;
 		composerStateSyncReady = false;
 		liveChatSync.dispose();
@@ -3998,6 +4050,7 @@
 	//////////////////////////
 
 	const initNewChat = async (options: { fresh?: boolean } = {}) => {
+		flushHistoryCommits();
 		const fresh = options.fresh ?? false;
 		const inheritNewChatState = !fresh && getNewChatStateInheritanceEnabled();
 		// 作废所有在途的对话加载:在 /c/X 上开新对话时,浅路由不改 chatIdProp(仍为 X),
@@ -4462,6 +4515,7 @@
 	}
 
 	const loadChat = async (targetChatId: string = chatIdProp, loadToken: number = activeChatLoadToken) => {
+		flushHistoryCommits();
 		const navigationId = targetChatId;
 		// stale 判定:loadToken 失效说明本次加载已被更新的请求或"新对话"(initNewChat 会作废 token)取代。
 		// 不能仅靠 navigationId !== chatIdProp —— 在 /c/X 浅路由开新对话时 chatIdProp 仍为 X,该判定会漏判,
@@ -4733,11 +4787,7 @@
 		}
 
 		emitLatestMessageSentence(message);
-		history.messages[message.id] = message;
-
-		if (shouldAutoScrollOnStreaming()) {
-			scrollToBottom();
-		}
+		// shown with the caller's commit (collected per frame while streaming, scrolled there)
 	};
 
 	const createResponseAnimationController = (message): ResponseAnimationController => ({
@@ -5669,7 +5719,8 @@
 			message.mode_dispatch = { kind: mode_dispatch.kind, chat_id: String(mode_dispatch.chat_id) };
 		}
 
-		commitHistoryMessage(message);
+		// tokens collect for a frame; the end of the reply and an error go at once
+		commitHistoryMessage(message, { streaming: !done && !error });
 
 		if (done) {
 			const shouldFinalize = ownedResponseMessageIds.delete(message.id);
@@ -7177,6 +7228,7 @@
 	};
 
 	const stopResponse = async () => {
+		flushHistoryCommits();
 		const currentTaskIds = Array.isArray(taskIds) ? [...taskIds] : [];
 
 		await markResponseMessagesStopped();

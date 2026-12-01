@@ -19,6 +19,7 @@
 
 	import MarkdownTokens from './Markdown/MarkdownTokens.svelte';
 	import { createSmoothStreamContentController } from './streaming/smoothStreamContent';
+	import { createStreamingLexer } from './streaming/streaming-lex';
 
 	const dispatch = createEventDispatcher();
 
@@ -165,12 +166,23 @@
 		renderedContent = processedContent;
 	}
 
+	// While a reply streams, the whole text is parsed again at most every STREAM_LEX_MS (it grows
+	// by a token a time, and each parse is the full text); the latest text is always the one
+	// parsed, and the moment the stream ends it is parsed at once (streaming-lex.ts).
+	const lexer = createStreamingLexer({
+		lex: (value) => (value ? markdownParser.lexer(value) : []),
+		onTokens: (next) => {
+			tokens = next;
+		}
+	});
 	$: {
 		const nextLexedContent = renderTransitionMode !== 'none' ? renderedContent : processedContent;
 
 		if (nextLexedContent !== lastLexedContent) {
 			lastLexedContent = nextLexedContent;
-			tokens = nextLexedContent ? markdownParser.lexer(nextLexedContent) : [];
+			lexer.push(nextLexedContent, streaming);
+		} else if (!streaming) {
+			lexer.settle();
 		}
 	}
 
@@ -184,6 +196,7 @@
 			clearTimeout(delayedAnimatedTimer);
 		}
 		smoothStreamController.destroy();
+		lexer.destroy();
 	});
 </script>
 

@@ -102,6 +102,12 @@
 	--font-display: 'Mona Sans', var(--font-sans);
 }
 
+/* Light theme only: gray-500 (secondary text, ~1200 uses) was 3.1:1 on the page; L 0.555 makes
+   it 4.7:1 on the page, 4.4:1 on the sidebar. The dark theme keeps the step above. */
+html:not(.dark) {
+	--color-gray-500: oklch(0.555 0.017 268);
+}
+
 .dark {
 	--halo-success: oklch(0.74 0.15 155);
 	--halo-warn: oklch(0.8 0.15 75);

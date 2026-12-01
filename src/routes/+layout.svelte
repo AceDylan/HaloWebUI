@@ -42,6 +42,8 @@
 
 	import { WEBUI_BASE_URL, WEBUI_HOSTNAME } from '$lib/constants';
 	import { checkForNewBuild } from '$lib/utils/build-update';
+	import { CLIENT_DISCONNECT, createConnectionWatch } from '$lib/utils/connection-watch';
+	import { pageNotices } from '$lib/utils/page-notices';
 	import i18n, { initI18n, getLanguages, changeLanguage } from '$lib/i18n';
 	import { bestMatchingLanguage } from '$lib/utils';
 	import {
@@ -127,6 +129,11 @@
 		console.log('connect_error', err);
 	};
 
+	// 「重连中」 under the top bar while the socket stays down (connection-watch.ts decides when).
+	const connectionWatch = createConnectionWatch({
+		onChange: (reconnecting) => pageNotices().setReconnecting(reconnecting)
+	});
+
 	// The first connect of a page load happens while the sidebar is loading its
 	// list anyway; refreshing it again doubled every sidebar request on load. A
 	// first connect that comes late (the socket could not connect at first)
@@ -137,6 +144,7 @@
 
 	const handleSocketConnect = () => {
 		console.log('connected', currentSocket?.id);
+		connectionWatch.connected();
 		// A reconnect (network blip, backend restart, phone back from the background)
 		// gets a fresh server-side session that knows nothing about this user until
 		// it is told; re-join so presence and channel rooms follow the tab.
@@ -151,13 +159,9 @@
 		socketConnectedOnce = true;
 	};
 
-	const announceNewBuild = () => {
-		toast.info('HaloWebUI 已更新，刷新后可用新版本', {
-			id: 'halo-new-build',
-			duration: Infinity,
-			action: { label: '刷新', onClick: () => window.location.reload() }
-		});
-	};
+	// The same notice a chunk lost to the deploy brings up (hooks.client.ts); its 「刷新」 keeps a
+	// draft in the composer from going with the reload.
+	const announceNewBuild = () => pageNotices().show('update');
 
 	const handleSocketReconnectAttempt = (attempt) => {
 		console.log('reconnect_attempt', attempt);
@@ -169,6 +173,7 @@
 
 	const handleSocketDisconnect = (reason, details) => {
 		console.log(`Socket ${currentSocket?.id} disconnected due to ${reason}`);
+		connectionWatch.disconnected(reason);
 		if (details) {
 			console.log('Additional details:', details);
 		}
@@ -217,6 +222,7 @@
 
 		detachSocketEventHandlers(socketInstance);
 		socketInstance.disconnect();
+		connectionWatch.disconnected(CLIENT_DISCONNECT);
 
 		if (currentSocket === socketInstance) {
 			currentSocket = null;
@@ -272,6 +278,7 @@
 
 		currentSocket = _socket;
 		socket.set(_socket);
+		connectionWatch.started();
 
 		_socket.on('connect_error', handleSocketConnectError);
 		_socket.on('connect', handleSocketConnect);
@@ -681,6 +688,7 @@
 		// Set yourself as the last active tab when this tab is focused
 		const handleVisibilityChange = () => {
 			document.documentElement.classList.toggle('motion-paused', document.hidden);
+			connectionWatch.visible(!document.hidden);
 			if (document.visibilityState === 'visible') {
 				isLastActiveTab.set(true); // This tab is now the active tab
 				bc.postMessage('active'); // Notify other tabs that this tab is active
@@ -704,6 +712,9 @@
 			const next = acceptHubTheme(event, $config?.hub_origin);
 			if (next) followHubTheme(next, normalizeTheme(localStorage.theme));
 			if (acceptHubEnter(event, $config?.hub_origin) && !document.hidden) {
+				// The Hub hides this frame without hiding the page: back on screen, the socket
+				// gets its moment to reconnect before 「重连中」 shows.
+				connectionWatch.shown();
 				const shell = document.querySelector('[data-halo-main]');
 				if (shell) { shell.classList.remove('halo-enter'); void shell.getBoundingClientRect(); shell.classList.add('halo-enter'); }
 			}
@@ -837,6 +848,7 @@
 			bc.onmessage = null;
 			bc.close();
 			teardownSocket(currentSocket);
+			connectionWatch.dispose();
 			window.removeEventListener('resize', onResize);
 			window.removeEventListener('message', onHubTheme);
 		};

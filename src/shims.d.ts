@@ -16,3 +16,8 @@ declare module 'sortablejs' {
 	const Sortable: any;
 	export default Sortable;
 }
+
+// Svelte 4 ships its runtime internals untyped; client-error-watch.ts runs the update loop.
+declare module 'svelte/internal' {
+	export function flush(): void;
+}

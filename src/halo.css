@@ -2185,6 +2185,153 @@ body:has(#chat-input:focus) .halo-orb__arc {
 		0 24px 48px -12px oklch(0 0 0 / 0.65);
 }
 
+/* ---------------------------------------------------------------- page notices
+   lib/utils/page-notices.ts: 「重连中」 while the socket stays down, and one notice for an
+   uncaught error or a new version, with 「刷新」. Fixed under the top bar, centred: clear of the
+   composer and of the top bar's buttons; taps go through around them. Solid (no blur): it may
+   sit over a page that is still streaming. Under modals (z 9999), over the top bar (z 40). */
+.halo-page-notices {
+	position: fixed;
+	z-index: 60;
+	top: calc(env(safe-area-inset-top, 0px) + 3.25rem);
+	left: 50%;
+	transform: translateX(-50%);
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 0.375rem;
+	width: max-content;
+	max-width: calc(100vw - 1.5rem);
+	pointer-events: none;
+}
+.halo-page-notice {
+	pointer-events: auto;
+	display: flex;
+	align-items: center;
+	gap: 0.5rem;
+	max-width: min(28rem, calc(100vw - 1.5rem));
+	padding: 0.3125rem 0.3125rem 0.3125rem 0.75rem;
+	border-radius: 0.875rem;
+	font-size: 0.8125rem;
+	line-height: 1.35;
+	color: var(--color-gray-700);
+	background: var(--surface-overlay);
+	box-shadow:
+		0 0 0 1px var(--surface-border),
+		var(--shadow-md);
+	animation: halo-page-notice-in var(--dur-std, 240ms) cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+.dark .halo-page-notice {
+	color: var(--color-gray-200);
+	box-shadow:
+		0 0 0 1px oklch(1 0 0 / 0.08),
+		inset 0 1px 0 oklch(1 0 0 / 0.05),
+		var(--shadow-md);
+}
+html.halo-scifi.dark .halo-page-notice {
+	box-shadow:
+		0 0 0 1px rgb(94 231 255 / 0.2),
+		inset 0 1px 0 rgb(255 255 255 / 0.05),
+		0 0 28px -10px var(--scifi-glow),
+		var(--shadow-md);
+}
+/* the link mark: a small pill, nothing to tap */
+.halo-page-notice--link {
+	pointer-events: none;
+	gap: 0.4rem;
+	padding: 0.25rem 0.75rem 0.25rem 0.625rem;
+	border-radius: 9999px;
+	font-size: 0.75rem;
+	color: var(--color-gray-600);
+}
+.dark .halo-page-notice--link {
+	color: var(--color-gray-300);
+}
+.halo-page-notice__dot {
+	flex: none;
+	width: 0.4375rem;
+	height: 0.4375rem;
+	border-radius: 9999px;
+	background: oklch(0.77 0.16 70);
+}
+.halo-page-notice[data-kind='error'] .halo-page-notice__dot {
+	background: oklch(0.64 0.21 18);
+}
+.halo-page-notice[data-kind='update'] .halo-page-notice__dot {
+	background: var(--color-primary-500);
+}
+/* opacity only: no repaint, also on a phone */
+.halo-page-notice--link .halo-page-notice__dot {
+	animation: halo-page-notice-breathe 1.6s ease-in-out infinite;
+}
+.halo-page-notice__text {
+	flex: 1 1 auto;
+	min-width: 0;
+	margin: 0;
+	overflow-wrap: anywhere;
+}
+.halo-page-notice__action,
+.halo-page-notice__close {
+	flex: none;
+	display: inline-grid;
+	place-items: center;
+	height: 2rem;
+	border-radius: 0.625rem;
+	transition: background-color var(--dur-fast, 120ms) ease;
+}
+.halo-page-notice__action {
+	padding: 0 0.75rem;
+	font-size: 0.75rem;
+	font-weight: 600;
+	white-space: nowrap;
+	color: var(--color-gray-50);
+	background: var(--color-gray-900);
+}
+.dark .halo-page-notice__action {
+	color: var(--color-gray-950);
+	background: var(--color-gray-50);
+}
+.halo-page-notice__close {
+	width: 2rem;
+	margin-left: -0.25rem;
+	color: var(--color-gray-500);
+}
+.halo-page-notice__close:hover {
+	color: var(--color-gray-900);
+	background: oklch(0.5 0.02 268 / 0.09);
+}
+.dark .halo-page-notice__close:hover {
+	color: var(--color-gray-50);
+	background: oklch(1 0 0 / 0.07);
+}
+/* fingers: bigger keys */
+@media (pointer: coarse) {
+	.halo-page-notice__action,
+	.halo-page-notice__close {
+		height: 2.5rem;
+	}
+	.halo-page-notice__close {
+		width: 2.5rem;
+	}
+}
+@keyframes halo-page-notice-in {
+	from {
+		opacity: 0;
+		transform: translateY(-6px);
+	}
+}
+@keyframes halo-page-notice-breathe {
+	50% {
+		opacity: 0.3;
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	.halo-page-notice,
+	.halo-page-notice__dot {
+		animation: none !important;
+	}
+}
+
 /* Table heads in lists (archived chats…): small mono caps on a hairline, like the sidebar's
    date labels. */
 .halo-table-head {

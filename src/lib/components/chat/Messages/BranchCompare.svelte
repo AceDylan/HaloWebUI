@@ -82,8 +82,6 @@
 		{ side: 'left', mark: 'A' },
 		{ side: 'right', mark: 'B' }
 	];
-	const segButton = (on: boolean) =>
-		`flex items-center gap-1.5 font-medium transition-all ${on ? 'bg-white text-gray-900 shadow-[0_1px_3px_rgba(15,23,42,0.08)] dark:bg-gray-800 dark:text-white' : 'text-gray-500 hover:text-gray-800 dark:text-gray-400 dark:hover:text-gray-200'}`;
 	const panel =
 		'flex min-w-0 flex-col overflow-hidden rounded-2xl border border-gray-100/90 bg-white/70 shadow-sm shadow-gray-900/[0.04] dark:border-gray-800/70 dark:bg-gray-900/60 dark:shadow-black/30';
 </script>
@@ -107,19 +105,21 @@
 
 		{#if branches.length > 1 && allAnswers.length > branches.length}
 			<div class="px-5 pb-3">
-				<div class="halo-seg inline-flex" role="group" aria-label="对比范围">
+				<div class="halo-seg halo-seg-tabs inline-flex" role="group" aria-label="对比范围">
 					<button
 						type="button"
-						class={segButton(!includeAll)}
+						class="flex items-center"
 						aria-pressed={!includeAll}
+						data-active={!includeAll ? '' : undefined}
 						data-compare-scope="branch"
 						on:click={() => setScope(false)}
 						>这个问题的版本 <span class="tabular-nums text-gray-400">{branches.length}</span></button
 					>
 					<button
 						type="button"
-						class={segButton(includeAll)}
+						class="flex items-center"
 						aria-pressed={includeAll}
+						data-active={includeAll ? '' : undefined}
 						data-compare-scope="all"
 						on:click={() => setScope(true)}
 						>整个对话 <span class="tabular-nums text-gray-400">{allAnswers.length}</span></button

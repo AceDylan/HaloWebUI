@@ -17,7 +17,16 @@ const stat = (model: string, message_count: number) => ({
 	total_tokens: 11
 });
 
-vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
+// The tab strip keeps the tab in the address (?tab=): goto moves this page store along.
+const nav = vi.hoisted(() => ({ page: null as any }));
+vi.mock('$app/stores', async () => {
+	const { writable } = await import('svelte/store');
+	nav.page = writable({ url: new URL('http://localhost/settings/analytics') });
+	return { page: nav.page };
+});
+vi.mock('$app/navigation', () => ({
+	goto: vi.fn(async (href: string) => nav.page.set({ url: new URL(href, 'http://localhost') }))
+}));
 vi.mock('$lib/services/models', () => ({ ensureModels: vi.fn(async () => []) }));
 vi.mock('$lib/apis/users', () => ({ getUsers: vi.fn(async () => []) }));
 vi.mock('$lib/apis/analytics', () => ({
@@ -94,6 +103,7 @@ describe('Analytics', () => {
 			b.textContent.includes('模型')
 		) as any;
 		modelsTab.click();
+		await waitFor(() => modelsTab.getAttribute('aria-selected') === 'true');
 
 		const rows = await waitFor(() => {
 			const found = Array.from(target.querySelectorAll('tbody tr')) as any[];
@@ -106,5 +116,7 @@ describe('Analytics', () => {
 		expect(live).not.toContain('Deleted');
 		expect(gone).toContain('Deleted');
 		expect(text.join(' ')).not.toContain('modelref::');
+		const { get } = await import('svelte/store');
+		expect(get(nav.page as any).url.search).toBe('?tab=models');
 	});
 });

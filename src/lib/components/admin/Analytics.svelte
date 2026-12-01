@@ -1,4 +1,5 @@
 <script lang="ts">
+	import HaloSegTabs from '$lib/components/common/HaloSegTabs.svelte';
 	import type { Writable } from 'svelte/store';
 	import { onMount, getContext } from 'svelte';
 	import { user, models } from '$lib/stores';
@@ -223,6 +224,14 @@
 		modelDailyStats = [];
 		hoveredModelDay = null;
 	};
+
+	// What the tab strip's buttons did on a switch, now that the tab can also come from ?tab=:
+	// leaving the models tab ends its selection mode; background tasks keep 90 days at most.
+	$: if (activeTab !== 'models') exitSelectionMode();
+	$: if (activeTab === 'runners' && days > 90) {
+		days = 90;
+		void loadData(90);
+	}
 
 	const exitSelectionMode = () => {
 		selectionMode = false;
@@ -454,24 +463,25 @@
 					</div>
 
 					<!-- Tab pill bar -->
-					<div class="halo-seg inline-flex max-w-full flex-wrap items-center gap-1.5 self-start rounded-xl bg-gray-100/70 p-1 shadow-[inset_0_1px_0_rgba(255,255,255,0.65)] dark:bg-gray-850/80 dark:shadow-none @[64rem]:flex-nowrap @[64rem]:shrink-0">
-						<button type="button" class={`flex shrink-0 items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition-all ${activeTab === 'overview' ? 'bg-white text-gray-900 shadow-[0_1px_3px_rgba(15,23,42,0.08)] dark:bg-gray-800 dark:text-white' : 'text-gray-500 hover:bg-white/50 hover:text-gray-800 dark:text-gray-400 dark:hover:bg-gray-800/50 dark:hover:text-gray-200'}`} on:click={() => { exitSelectionMode(); activeTab = 'overview'; }}>
-							<ChartBar className="size-4" />
-							<span>{tr('总览', 'Overview')}</span>
-						</button>
-						<button type="button" class={`flex shrink-0 items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition-all ${activeTab === 'models' ? 'bg-white text-gray-900 shadow-[0_1px_3px_rgba(15,23,42,0.08)] dark:bg-gray-800 dark:text-white' : 'text-gray-500 hover:bg-white/50 hover:text-gray-800 dark:text-gray-400 dark:hover:bg-gray-800/50 dark:hover:text-gray-200'}`} on:click={() => { activeTab = 'models'; }}>
-							<Cube className="size-4" />
-							<span>{tr('模型', 'Models')}</span>
-						</button>
-						<button type="button" class={`flex shrink-0 items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition-all ${activeTab === 'users' ? 'bg-white text-gray-900 shadow-[0_1px_3px_rgba(15,23,42,0.08)] dark:bg-gray-800 dark:text-white' : 'text-gray-500 hover:bg-white/50 hover:text-gray-800 dark:text-gray-400 dark:hover:bg-gray-800/50 dark:hover:text-gray-200'}`} on:click={() => { exitSelectionMode(); activeTab = 'users'; }}>
-							<UsersSolid className="size-4" />
-							<span>{tr('用户', 'Users')}</span>
-						</button>
-						<button type="button" class={`flex shrink-0 items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition-all ${activeTab === 'runners' ? 'bg-white text-gray-900 shadow-[0_1px_3px_rgba(15,23,42,0.08)] dark:bg-gray-800 dark:text-white' : 'text-gray-500 hover:bg-white/50 hover:text-gray-800 dark:text-gray-400 dark:hover:bg-gray-800/50 dark:hover:text-gray-200'}`} on:click={() => { exitSelectionMode(); if (days > 90) { days = 90; void loadData(90); } activeTab = 'runners'; }}>
-							<CommandLine className="size-4" />
-							<span>{tr('后台任务', 'Background tasks')}</span>
-						</button>
-					</div>
+					<HaloSegTabs
+						tabs={['overview', 'models', 'users', 'runners'].map((id) => ({ id, label: id }))}
+						bind:value={activeTab}
+						let:tab
+					>
+						{#if tab.id === 'overview'}
+							<span class="flex min-w-0 items-center gap-2"><ChartBar className="size-4" />
+							<span>{tr('总览', 'Overview')}</span></span>
+						{:else if tab.id === 'models'}
+							<span class="flex min-w-0 items-center gap-2"><Cube className="size-4" />
+							<span>{tr('模型', 'Models')}</span></span>
+						{:else if tab.id === 'users'}
+							<span class="flex min-w-0 items-center gap-2"><UsersSolid className="size-4" />
+							<span>{tr('用户', 'Users')}</span></span>
+						{:else if tab.id === 'runners'}
+							<span class="flex min-w-0 items-center gap-2"><CommandLine className="size-4" />
+							<span>{tr('后台任务', 'Background tasks')}</span></span>
+						{/if}
+					</HaloSegTabs>
 				</div>
 			</div>
 		</section>

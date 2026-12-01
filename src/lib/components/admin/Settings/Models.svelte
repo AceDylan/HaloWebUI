@@ -1,4 +1,5 @@
 <script lang="ts">
+	import HaloSegTabs from '$lib/components/common/HaloSegTabs.svelte';
 	import { marked } from 'marked';
 	import fileSaver from 'file-saver';
 	const { saveAs } = fileSaver;
@@ -1101,18 +1102,9 @@
 									</div>
 								</div>
 							</div>
-							<div
-								class="halo-seg inline-flex max-w-full flex-wrap items-center gap-1.5 self-start rounded-xl bg-gray-100/70 p-1 shadow-[inset_0_1px_0_rgba(255,255,255,0.65)] dark:bg-gray-850/80 dark:shadow-none @[64rem]:flex-nowrap @[64rem]:shrink-0"
-							>
-								{#each visibleTabs as tab}
-									<button
-										type="button"
-										class={`flex min-w-0 items-center justify-start gap-2 whitespace-nowrap rounded-lg px-4 py-2 text-sm font-medium transition-all ${selectedTab === tab ? 'bg-white text-gray-900 shadow-[0_1px_3px_rgba(15,23,42,0.08)] dark:bg-gray-800 dark:text-white' : 'text-gray-500 hover:bg-white/50 hover:text-gray-800 dark:text-gray-400 dark:hover:bg-gray-800/50 dark:hover:text-gray-200'}`}
-										on:click={() => {
-											selectedTab = tab;
-										}}
-									>
-										{#if tab === 'all'}
+							<HaloSegTabs tabs={visibleTabs.map((id) => ({ id, label: id }))} bind:value={selectedTab} let:tab={segTab}>
+								{@const tab = segTab.id}
+								<span class="flex min-w-0 items-center gap-2">{#if tab === 'all'}
 											<svg
 												xmlns="http://www.w3.org/2000/svg"
 												fill="none"
@@ -1203,10 +1195,8 @@
 												/>
 											</svg>
 										{/if}
-										<span class="min-w-0 truncate">{$i18n.t(tabMeta[tab].label)}</span>
-									</button>
-								{/each}
-							</div>
+										<span class="min-w-0 truncate">{$i18n.t(tabMeta[tab].label)}</span></span>
+							</HaloSegTabs>
 						</div>
 					</div>
 				</section>

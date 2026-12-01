@@ -1075,8 +1075,12 @@ html:not(.dark) .halo-orbit__badge {
 	font-size: max(8.5px, calc(10px * var(--unit)));
 }
 /* ---------------------------------------------------------------- phones
-   All the motion stays; what goes are the glow filters and the frosted labels, which make
-   Chrome on Android re-render big layers every frame. */
+   On touch screens, in narrow windows and with reduced motion the orbit holds still: the
+   ring's light and the links' current stand as still dashes (motion-gate.css) and the ring
+   stops turning (ModelOrbit.svelte); what moves on the compositor (the floating spheres, the
+   motes) stays, and so do the one-off moves: the entrance and the swap when a model is picked.
+   Below, for touch screens and narrow windows: no glow filters and no frosted labels, which
+   make Chrome on Android re-render big layers every frame. */
 
 @media (max-width: 767px), (pointer: coarse) {
 	.halo-orbit__current,

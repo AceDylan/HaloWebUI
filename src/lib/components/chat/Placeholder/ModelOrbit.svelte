@@ -1,8 +1,9 @@
 <script lang="ts">
 	/**
 	 * The landing page's centred core and full ring of evenly spaced holographic models.
-	 * Nodes, links and docks circle clockwise in 90 seconds, pausing on hover, focus or a swap;
-	 * reduced motion keeps the initial angles. Labels stay below nodes, the greeting below
+	 * Nodes, links and docks circle clockwise in 90 seconds on a fine-pointer desktop, pausing on
+	 * hover, focus or a swap; touch screens, narrow windows and reduced motion hold the ring
+	 * still (reduced motion at the initial angles). Labels stay below nodes, the greeting below
 	 * the stage in normal flow. One tap picks the model for the new chat (the menu top left
 	 * stays the full list) and the two trade places on screen: the picked node locks on, flies
 	 * an arc into the core on a beam while the stars jump, the core flashes and rings out, and
@@ -123,25 +124,23 @@
 	let reduce =
 		typeof window !== 'undefined' && !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 	const reducedMotion = () => reduce;
+	// Touch screens and narrow windows hold the ring still as well (AGENTS.md: re-placing every
+	// node and link each frame repaints the stage, and on the Fold6 the Hub around it flickered);
+	// motion-gate.css stops its light. A pick still flies unless motion is reduced.
+	const STILL_QUERY =
+		'(prefers-reduced-motion: reduce), (max-width: 767px), (hover: none) and (pointer: coarse)';
 	let flying = false;
 	let swapVersion = 0;
 	const flights = new Set<Animation>();
 
 	onMount(() => {
 		const media = window.matchMedia?.('(prefers-reduced-motion: reduce)');
-		const motionChanged = () => {
-			reduce = !!media?.matches;
-			if (reduce) {
-				spin = 0;
-				flights.forEach((run) => run.cancel());
-			}
-		};
-		motionChanged();
-		media?.addEventListener('change', motionChanged);
+		const stillMedia = window.matchMedia?.(STILL_QUERY);
+		let still = true;
 		let raf = 0;
 		let last: number | null = null;
 		const advance = (now: number) => {
-			if (reduce || hovered || hot || flying || !w || !h) {
+			if (hovered || hot || flying || !w || !h) {
 				last = null;
 			} else {
 				// Discard hidden-tab time rather than catching up on a suspended orbit.
@@ -150,10 +149,32 @@
 			}
 			raf = requestAnimationFrame(advance);
 		};
-		raf = requestAnimationFrame(advance);
+		// No frame loop at all while the ring stands.
+		const loop = () => {
+			if (still) {
+				cancelAnimationFrame(raf);
+				raf = 0;
+				last = null;
+			} else if (!raf) {
+				raf = requestAnimationFrame(advance);
+			}
+		};
+		const motionChanged = () => {
+			reduce = !!media?.matches;
+			still = reduce || !!stillMedia?.matches;
+			if (reduce) {
+				spin = 0;
+				flights.forEach((run) => run.cancel());
+			}
+			loop();
+		};
+		motionChanged();
+		media?.addEventListener('change', motionChanged);
+		if (stillMedia !== media) stillMedia?.addEventListener('change', motionChanged);
 		return () => {
 			cancelAnimationFrame(raf);
 			media?.removeEventListener('change', motionChanged);
+			if (stillMedia !== media) stillMedia?.removeEventListener('change', motionChanged);
 			swapVersion += 1;
 			flights.forEach((run) => run.cancel());
 		};

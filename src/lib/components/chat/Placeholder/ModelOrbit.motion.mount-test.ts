@@ -206,6 +206,55 @@ describe('ModelOrbit motion', () => {
 		expect(flights).toHaveLength(0);
 	});
 
+	it('holds the ring still with no frame loop on a touch screen, yet a pick still flies', async () => {
+		const touchListeners = new Set<() => void>();
+		const touch = {
+			matches: true,
+			addEventListener: (_: string, listener: () => void) => touchListeners.add(listener),
+			removeEventListener: (_: string, listener: () => void) => touchListeners.delete(listener)
+		};
+		const queries: string[] = [];
+		(window.matchMedia as any).mockImplementation((query: string) => {
+			queries.push(query);
+			return query.includes('(hover: none) and (pointer: coarse)') ? touch : media;
+		});
+		await mount();
+		expect(queries).toContain(
+			'(prefers-reduced-motion: reduce), (max-width: 767px), (hover: none) and (pointer: coarse)'
+		);
+		expect(frames.size).toBe(0);
+		const initial = position();
+		await advance();
+		await advance(5000);
+		expect(position()).toBe(initial);
+		expect(frames.size).toBe(0);
+
+		// a wide window with a mouse (the preference changed): the ring turns again
+		touch.matches = false;
+		touchListeners.forEach((listener) => listener());
+		expect(frames.size).toBe(1);
+		await advance();
+		await advance();
+		expect(position()).not.toBe(initial);
+		// and back to touch: the loop stops where it is, no jump
+		touch.matches = true;
+		touchListeners.forEach((listener) => listener());
+		await flush();
+		expect(frames.size).toBe(0);
+		const stopped = position();
+		await advance(5000);
+		expect(position()).toBe(stopped);
+
+		// one-off moves stay: the picked model still flies into the core
+		app.$set({ selected: models[1] });
+		await flush();
+		expect(flights).toHaveLength(2);
+
+		app.$destroy();
+		app = null;
+		expect(touchListeners.size).toBe(0);
+	});
+
 	it('keeps the greeting outside the toolbar and Home returns focus to the core', async () => {
 		await mount();
 		const stage = target.querySelector('[role="toolbar"]')!;

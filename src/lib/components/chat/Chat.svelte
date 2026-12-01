@@ -147,6 +147,23 @@
 		normalizeInputFileForMessage,
 		sanitizeImageFileRef
 	} from '$lib/utils/chat-message-files';
+	import {
+		MODEL_CONNECTION_AMBIGUOUS_CODE,
+		getChatModelSelectionHints,
+		getMessageModelIndex,
+		getModelDefaultReasoningEffort,
+		getModelRequestId,
+		getModelResolutionDetail,
+		getUniqueModelIds,
+		isBlockingModelResolution,
+		normalizeReasoningEffortValue,
+		normalizeThinkingTokenValue
+	} from '$lib/utils/chat-model-request';
+	import {
+		arraysEqual,
+		extractSkillIdsFromText,
+		stripSkillTagsFromText
+	} from '$lib/utils/chat-skill-tags';
 	import { countUserTurns, shouldRequestTitleGeneration } from '$lib/utils/chat-title-generation';
 	import { serializeHtmlVisualMode } from '$lib/utils/html-visual-mode';
 
@@ -503,32 +520,6 @@
 	const getModelById = (id: string): Model | undefined => modelsMap.get(id);
 	const getCanonicalModelId = (id: string): string =>
 		resolveModelSelectionId($models, id, { preserveAmbiguous: true });
-	const getModelRequestId = (model: Model): string => getModelSelectionId(model) || model.id;
-	const MODEL_CONNECTION_AMBIGUOUS_CODE = 'model_connection_ambiguous';
-	const MODEL_CONNECTION_STALE_CODE = 'model_connection_stale';
-	const getModelResolutionDetail = (error: unknown) => {
-		if (!error || typeof error !== 'object') return null;
-
-		const detail =
-			'detail' in error && error.detail && typeof error.detail === 'object' ? error.detail : error;
-		if (!detail || typeof detail !== 'object') return null;
-		const payload = detail as Record<string, unknown>;
-
-		const code = typeof payload.code === 'string' ? payload.code : '';
-		if (code !== MODEL_CONNECTION_AMBIGUOUS_CODE && code !== MODEL_CONNECTION_STALE_CODE) {
-			return null;
-		}
-
-		return {
-			code,
-			message: typeof payload.message === 'string' ? payload.message : '',
-			requestedModelId:
-				typeof payload.requested_model_id === 'string' ? payload.requested_model_id : '',
-			candidates: Array.isArray(payload.candidates)
-				? payload.candidates.map((candidate) => `${candidate ?? ''}`.trim()).filter(Boolean)
-				: []
-		};
-	};
 	const openModelSelector = async (index = 0, searchValue = '') => {
 		const button = document.getElementById(`model-selector-${index}-button`) as HTMLButtonElement | null;
 		if (!button) return;
@@ -577,8 +568,6 @@
 
 		await openModelSelector(selectorIndex, rawModelId);
 	};
-	const isBlockingModelResolution = (resolution: ChatModelResolution | null | undefined) =>
-		resolution?.status === 'stale' || resolution?.status === 'ambiguous';
 	const promptModelResolution = async (
 		resolution: ChatModelResolution,
 		index = 0
@@ -621,12 +610,6 @@
 			message.model_ref = modelRef;
 		}
 	};
-	const getMessageModelIndex = (message: any, fallback = 0) =>
-		typeof message?.modelIdx === 'number'
-			? message.modelIdx
-			: Number.isInteger(Number(message?.modelIdx))
-				? Number(message.modelIdx)
-				: fallback;
 	const resolveMessageModelForAction = (message: any, index = 0) => {
 		const messageResolution = resolveMessageModel(message);
 		if (messageResolution.status === 'resolved') return messageResolution;
@@ -642,10 +625,6 @@
 
 		return messageResolution;
 	};
-	const getChatModelSelectionHints = (chatContent: any) =>
-		Array.isArray(chatContent?.model_selection_hints)
-			? chatContent.model_selection_hints
-			: [];
 	const buildPersistedModelSelectionHints = (modelIds: string[] = selectedModels) =>
 		modelIds.map((modelId) => {
 			const model = getModelById(modelId);
@@ -730,18 +709,6 @@
 		const configured = filterVisibleSkillIds(model?.info?.meta?.skillIds ?? []);
 		return configured.length > 0 ? configured : getVisibleSkillIds();
 	};
-	const arraysEqual = (left: string[] = [], right: string[] = []) =>
-		left.length === right.length && left.every((value, index) => value === right[index]);
-	const extractSkillIdsFromText = (text: string) => {
-		const matches = [...String(text ?? '').matchAll(/<\$([\w.\-:/]+)(?:\|[^>]+)?>/g)];
-		return Array.from(
-			new Set(matches.map((match) => String(match?.[1] ?? '').trim()).filter(Boolean))
-		);
-	};
-	const stripSkillTagsFromText = (text: string) =>
-		String(text ?? '')
-			.replace(/<\$([\w.\-:/]+)(?:\|[^>]+)?>\s*/g, '')
-			.trim();
 	const collectRequestSkillIds = (messages: any[] = []) => {
 		// 未手动调整：默认启用全部已安装技能（或模型配置的技能集）；
 		// 已手动调整：尊重用户对当前对话的实际勾选（含「全部取消」=空集）。
@@ -775,29 +742,8 @@
 		return Array.from(ids);
 	};
 
-	const normalizeReasoningEffortValue = (value: unknown): string | null => {
-		if (value === null || value === undefined) {
-			return null;
-		}
-
-		const normalized = String(value).trim().toLowerCase();
-		return normalized === '' ? null : normalized;
-	};
-
-	const normalizeThinkingTokenValue = (value: unknown): number | null => {
-		if (value === null || value === undefined || value === '') {
-			return null;
-		}
-
-		const parsed = Number(value);
-		return Number.isFinite(parsed) ? Math.trunc(parsed) : null;
-	};
-
 	const getResolvedSelectedModelIds = () =>
 		selectedModelIds.filter((id): id is string => typeof id === 'string' && id.trim() !== '');
-
-	const getUniqueModelIds = (ids: string[] = []) =>
-		Array.from(new Set(ids.map((id) => `${id ?? ''}`.trim()).filter(Boolean)));
 
 	const getDiscussionParticipantIds = (ids: string[] = getResolvedSelectedModelIds()) =>
 		getUniqueModelIds(ids).slice(0, MULTI_MODEL_DISCUSSION_MAX_MODELS);
@@ -865,9 +811,6 @@
 
 	const isImageGenerationActiveForRequest = () =>
 		imageGenerationEnabled || Boolean(getSingleSelectedDedicatedImageModel());
-
-	const getModelDefaultReasoningEffort = (model: Model | null | undefined): string | null =>
-		normalizeReasoningEffortValue((model as any)?.info?.params?.reasoning_effort ?? null);
 
 	const getResolvedSelectedWebSearchModels = (): Model[] => {
 		const ids = getResolvedSelectedModelIds();

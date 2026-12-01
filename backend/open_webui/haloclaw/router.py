@@ -1,4 +1,5 @@
 import asyncio
+import hmac
 import json
 import logging
 from typing import Literal, Optional
@@ -486,11 +487,42 @@ async def feishu_webhook_callback(gateway_id: str, request: Request):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Gateway not found")
 
     config = gateway.config or {}
-    body = await request.json()
+    raw_body = await request.body()
+    try:
+        body = json.loads(raw_body or b"{}")
+    except ValueError:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid body")
+    verification_token = str(config.get("verification_token", "") or "")
+    encrypt_key = str(config.get("encrypt_key", "") or "")
+
+    # Nothing to prove a request came from Feishu: refuse rather than let anyone who
+    # learns the gateway id drive the bot.
+    if not verification_token and not encrypt_key:
+        log.warning(
+            f"HaloClaw Feishu [{gateway_id}]: neither verification_token nor encrypt_key is set; request refused"
+        )
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Gateway not verifiable")
+
+    from open_webui.haloclaw.crypto import feishu_check_signature
+
+    # With an encrypt key Feishu signs every request and encrypts every event.
+    if encrypt_key:
+        signature = request.headers.get("X-Lark-Signature", "")
+        if signature and not feishu_check_signature(
+            request.headers.get("X-Lark-Request-Timestamp", ""),
+            request.headers.get("X-Lark-Request-Nonce", ""),
+            encrypt_key,
+            raw_body,
+            signature,
+        ):
+            log.warning(f"HaloClaw Feishu [{gateway_id}]: signature invalid")
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Invalid signature")
+        if "encrypt" not in body:
+            log.warning(f"HaloClaw Feishu [{gateway_id}]: unencrypted event refused (encrypt_key is set)")
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Event must be encrypted")
 
     # Step 1: Decrypt if encrypted
     if "encrypt" in body:
-        encrypt_key = config.get("encrypt_key", "")
         if not encrypt_key:
             log.error(f"HaloClaw Feishu [{gateway_id}]: encrypted event but no encrypt_key")
             return JSONResponse(content={})
@@ -506,15 +538,17 @@ async def feishu_webhook_callback(gateway_id: str, request: Request):
 
     # Step 2: Handle URL verification challenge
     if body.get("type") == "url_verification":
-        verification_token = config.get("verification_token", "")
-        if body.get("token") != verification_token:
+        if verification_token and not hmac.compare_digest(
+            str(body.get("token") or ""), verification_token
+        ):
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Invalid token")
         return JSONResponse(content={"challenge": body.get("challenge", "")})
 
     # Step 3: Verify event token (v2.0 schema)
     header = body.get("header", {})
-    verification_token = config.get("verification_token", "")
-    if verification_token and header.get("token") != verification_token:
+    if verification_token and not hmac.compare_digest(
+        str((header or {}).get("token") or ""), verification_token
+    ):
         log.warning(f"HaloClaw Feishu [{gateway_id}]: event token mismatch")
         return JSONResponse(content={})
 

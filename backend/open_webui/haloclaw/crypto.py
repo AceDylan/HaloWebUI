@@ -2,6 +2,7 @@
 
 import base64
 import hashlib
+import hmac
 import struct
 from typing import Optional
 
@@ -12,7 +13,16 @@ def wechat_work_check_signature(
     """Verify WeChat Work callback signature using SHA1."""
     parts = sorted([token, timestamp, nonce, encrypt_data])
     raw = "".join(parts).encode("utf-8")
-    return hashlib.sha1(raw).hexdigest() == msg_signature
+    # constant time: a byte-by-byte == leaks how much of a guess was right
+    return hmac.compare_digest(hashlib.sha1(raw).hexdigest(), str(msg_signature or ""))
+
+
+def feishu_check_signature(
+    timestamp: str, nonce: str, encrypt_key: str, body: bytes, signature: str
+) -> bool:
+    """Feishu's X-Lark-Signature: sha256(timestamp + nonce + encrypt_key + raw body)."""
+    raw = (str(timestamp or "") + str(nonce or "") + str(encrypt_key or "")).encode("utf-8") + body
+    return hmac.compare_digest(hashlib.sha256(raw).hexdigest(), str(signature or ""))
 
 
 def wechat_work_decrypt(ciphertext_b64: str, encoding_aes_key: str) -> tuple[str, str]:

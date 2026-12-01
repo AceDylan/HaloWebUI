@@ -1714,6 +1714,24 @@ async def chat_completion(
     form_data: dict,
     user=Depends(get_verified_user),
 ):
+    # The reply is written into this chat and, for Hermes, the chat id is the Hermes
+    # session it continues: only the chat's owner may name it. Checked before anything
+    # else, since the error path below writes into the chat given here. Temporary chats
+    # ("local", "local:…") are never stored and use no session of their own.
+    _requested_chat_id = form_data.get("chat_id")
+    if _requested_chat_id and not (
+        str(_requested_chat_id) == "local" or str(_requested_chat_id).startswith("local:")
+    ):
+        _owner_id = Chats.get_chat_owner_id(str(_requested_chat_id))
+        if _owner_id != user.id:
+            log.warning(
+                "chat completion refused: user %s named chat %s (%s)",
+                user.id,
+                _requested_chat_id,
+                "no such chat" if _owner_id is None else "another user's chat",
+            )
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Chat not found")
+
     original_request_body = await request.body()
     model_item = form_data.pop("model_item", {})
     tasks = form_data.pop("background_tasks", None)
@@ -2794,7 +2812,29 @@ async def healthcheck_ready():
 
 
 app.mount("/static", StaticFilesWithCache(directory=STATIC_DIR), name="static")
-app.mount("/cache", StaticFiles(directory=CACHE_DIR), name="cache")
+
+
+# /cache was a public static mount: voice recordings sent for transcription, TTS audio,
+# skill sources, video thumbnails, code-interpreter output pictures. Now a signed-in
+# user is needed; the page loads these same-origin (<img>, <audio>, fetch), which sends
+# the session cookie, so nothing it shows changes. HTML / SVG / XML go out as downloads.
+@app.get("/cache/{path:path}")
+async def serve_cache_file(path: str, user=Depends(get_verified_user)):
+    import mimetypes
+    from pathlib import Path as _Path
+
+    from open_webui.utils.safe_download import download_headers
+
+    root = _Path(CACHE_DIR).resolve()
+    target = (root / path).resolve()
+    if root not in target.parents or not target.is_file():
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
+    content_type = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
+    return FileResponse(
+        target,
+        media_type=content_type,
+        headers={**download_headers(target.name, content_type), "Cache-Control": "private, max-age=3600"},
+    )
 
 
 def swagger_ui_html(*args, **kwargs):

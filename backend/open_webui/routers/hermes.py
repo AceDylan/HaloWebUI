@@ -397,6 +397,18 @@ async def test_notification_webhook(
         raise HTTPException(status_code=400, detail="no webhook url")
     if not url.lower().startswith(("http://", "https://")):
         raise HTTPException(status_code=400, detail="webhook url must start with http(s)://")
+    if getattr(user, "role", None) != "admin":
+        # Any signed-in user can make the server POST here and learn whether it
+        # answered: not to this host's or the private network's own services.
+        # An administrator's webhook may well be one of those.
+        from open_webui.utils.safe_image_fetch import UnsafeImageUrl, assert_public_url
+
+        try:
+            await asyncio.to_thread(assert_public_url, url)
+        except UnsafeImageUrl:
+            raise HTTPException(
+                status_code=400, detail="webhook url must point to a public address"
+            )
     name = getattr(request.app.state, "WEBUI_NAME", "HaloWebUI")
     delivered = await asyncio.to_thread(
         post_webhook,

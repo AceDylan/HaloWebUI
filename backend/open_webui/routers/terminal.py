@@ -543,11 +543,14 @@ async def read_file_raw(
 
     try:
         data = target.read_bytes()
+        # HTML / SVG / XML as a download: opened inline they run as a page of this site.
+        from open_webui.utils.safe_download import download_headers
+
         return Response(
             content=data,
             media_type=content_type,
             headers={
-                "Content-Disposition": f'inline; filename="{target.name}"',
+                **download_headers(target.name, content_type),
                 "Cache-Control": "no-cache",
             },
         )

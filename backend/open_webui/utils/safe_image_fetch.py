@@ -1,4 +1,5 @@
-"""Fetch an image from a URL someone else chose (a model's tool call, a provider's answer).
+"""Fetch from a URL someone else chose (a model's tool call, a provider's answer, a skill
+link a user pasted): the outbound request rules shared by every such caller.
 
 - Credentials are sent only to the origins the caller vouches for
   (``trusted_origins``: an admin-configured provider or ComfyUI base URL) —
@@ -19,7 +20,7 @@ choose, so it is no evidence of where a URL points.
 import ipaddress
 import logging
 import socket
-from typing import Iterable, Optional
+from typing import Callable, Iterable, Optional
 from urllib.parse import urljoin, urlsplit
 
 import certifi
@@ -126,13 +127,30 @@ def _request_once(url: str, headers: dict, *, allow_internal: bool):
     return response, pool
 
 
-def fetch_image(
+def assert_public_url(url: str, *, trusted_origins: Iterable[str] = ()) -> None:
+    """Raise UnsafeImageUrl unless ``url`` is http(s) and its host resolves to public
+    addresses only (or it is one of ``trusted_origins``). For callers that send the
+    request themselves (a webhook test); fetch_url checks this on every hop."""
+    origin = url_origin(url)
+    if origin is None:
+        raise UnsafeImageUrl("only http(s) URLs can be used")
+    trusted = {o for o in (url_origin(base) for base in trusted_origins) if o}
+    if origin not in trusted:
+        resolve_address(origin[1], origin[2])
+
+
+def fetch_url(
     url: str,
     *,
     headers: Optional[dict] = None,
     trusted_origins: Iterable[str] = (),
+    max_bytes: int,
+    accept: Optional[Callable[[str], bool]] = None,
 ) -> tuple[bytes, str]:
-    """(bytes, content type) of the image at ``url``; raises on anything unsafe or not an image."""
+    """(body, content type) of ``url`` under the rules in the module docstring.
+
+    ``max_bytes``: the body is cut off (UnsafeImageUrl) past this; ``accept(content_type)``:
+    refuse other content types."""
     trusted = {origin for origin in (url_origin(base) for base in trusted_origins) if origin}
     current = str(url or "").strip()
     for _hop in range(MAX_REDIRECTS + 1):
@@ -152,16 +170,39 @@ def fetch_image(
             if response.status >= 400:
                 raise UnsafeImageUrl(f"HTTP {response.status}")
             content_type = (response.headers.get("Content-Type") or "").split(";")[0].strip()
-            if not content_type.lower().startswith("image/"):
-                raise UnsafeImageUrl(f"not an image ({content_type or 'no content type'})")
+            if accept is not None and not accept(content_type.lower()):
+                raise UnsafeImageUrl(f"unexpected content type ({content_type or 'none'})")
             length = response.headers.get("Content-Length")
-            if length and length.isdigit() and int(length) > MAX_IMAGE_BYTES:
-                raise UnsafeImageUrl("image too large")
-            data = response.read(MAX_IMAGE_BYTES + 1, decode_content=True)
-            if len(data) > MAX_IMAGE_BYTES:
-                raise UnsafeImageUrl("image too large")
+            if length and length.isdigit() and int(length) > max_bytes:
+                raise UnsafeImageUrl("response too large")
+            data = response.read(max_bytes + 1, decode_content=True)
+            if len(data) > max_bytes:
+                raise UnsafeImageUrl("response too large")
             return data, content_type
         finally:
             response.release_conn()
             pool.close()
     raise UnsafeImageUrl("too many redirects")
+
+
+def fetch_image(
+    url: str,
+    *,
+    headers: Optional[dict] = None,
+    trusted_origins: Iterable[str] = (),
+) -> tuple[bytes, str]:
+    """(bytes, content type) of the image at ``url``; raises on anything unsafe or not an image."""
+    try:
+        return fetch_url(
+            url,
+            headers=headers,
+            trusted_origins=trusted_origins,
+            max_bytes=MAX_IMAGE_BYTES,
+            accept=lambda content_type: content_type.startswith("image/"),
+        )
+    except UnsafeImageUrl as e:
+        if "content type" in str(e):
+            raise UnsafeImageUrl(f"not an image ({e})") from None
+        if "too large" in str(e):
+            raise UnsafeImageUrl("image too large") from None
+        raise

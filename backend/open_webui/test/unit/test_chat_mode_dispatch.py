@@ -198,7 +198,11 @@ def _app(monkeypatch, model):
         "is_hermes_agent_model": hermes_agent.is_hermes_agent_model,
         "run_hermes_agent": unexpected,
         "chat_completion_handler": chat_completion_handler,
-        "Chats": SimpleNamespace(upsert_message_to_chat_by_id_and_message_id=unexpected),
+        # chat_completion first checks the named chat is the caller's own
+        "Chats": SimpleNamespace(
+            upsert_message_to_chat_by_id_and_message_id=unexpected,
+            get_chat_owner_id=lambda _chat_id: USER.id,
+        ),
     }
     request = SimpleNamespace(body=body, state=SimpleNamespace(MODELS={}, MODELS_AMBIGUOUS=set()))
     return _chat_completion(namespace), request, ran

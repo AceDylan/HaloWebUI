@@ -1445,6 +1445,16 @@ class ChatTable:
             )
             return [ChatModel.model_validate(chat) for chat in all_chats]
 
+    def get_chat_owner_id(self, id: str) -> Optional[str]:
+        """The user a chat belongs to (an id-only read), None when there is no such chat."""
+        try:
+            with get_db() as db:
+                row = db.query(Chat.user_id).filter(Chat.id == id).first()
+                return row[0] if row else None
+        except Exception:
+            log.exception("ChatTable.get_chat_owner_id failed (id=%s)", id)
+            return None
+
     def get_existing_chat_ids_by_user_id(
         self, ids: list[str], user_id: str
     ) -> set[str]:

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import io
 import re
@@ -13,6 +14,7 @@ import yaml
 
 from open_webui.utils.skill_runtime import (
     SKILL_ARCHIVE_MAX_BYTES,
+    SKILL_SOURCE_MAX_BYTES,
     build_skill_runtime_metadata,
 )
 
@@ -183,6 +185,27 @@ def parse_skill_markdown(
     )
 
 
+SKILL_ARCHIVE_MAX_ENTRIES = 5000
+SKILL_MARKDOWN_MAX_BYTES = 2 * 1024 * 1024
+_ZIP_READ_CHUNK = 1024 * 1024
+
+
+def _read_member(zip_file: zipfile.ZipFile, info: zipfile.ZipInfo, budget: list) -> bytes:
+    """One archive member, inflated in chunks against what is left of ``budget[0]``
+    (bytes); a member that inflates past it stops the import (a ZIP bomb)."""
+    chunks = []
+    with zip_file.open(info) as member:
+        while True:
+            chunk = member.read(_ZIP_READ_CHUNK)
+            if not chunk:
+                break
+            budget[0] -= len(chunk)
+            if budget[0] < 0:
+                raise SkillImportError("Skill package exceeds the 200MB extracted source limit.")
+            chunks.append(chunk)
+    return b"".join(chunks)
+
+
 def parse_skill_zip(
     buffer: bytes,
     *,
@@ -202,6 +225,16 @@ def parse_skill_zip(
 
     with zip_file:
         file_infos = [info for info in zip_file.infolist() if not info.is_dir()]
+        if len(file_infos) > SKILL_ARCHIVE_MAX_ENTRIES:
+            raise SkillImportError(
+                f"Skill archive has too many files (more than {SKILL_ARCHIVE_MAX_ENTRIES})."
+            )
+        # Declared sizes first (cheap); _read_member then holds every member to what
+        # it really inflates to, so a header that lies cannot get past the budget.
+        if sum(max(0, info.file_size) for info in file_infos) > SKILL_SOURCE_MAX_BYTES:
+            raise SkillImportError("Skill package exceeds the 200MB extracted source limit.")
+        budget = [SKILL_SOURCE_MAX_BYTES]
+        info_by_name = {info.filename: info for info in file_infos}
         normalized_paths = _strip_common_root_prefix([info.filename for info in file_infos])
         normalized_map = {relative: original for relative, original in normalized_paths}
 
@@ -227,7 +260,9 @@ def parse_skill_zip(
         skill_dir = target_path.rsplit("/", 1)[0] if "/" in target_path else ""
         skill_original_path = normalized_map[target_path]
         try:
-            raw_text = zip_file.read(skill_original_path).decode("utf-8")
+            raw_text = _read_member(
+                zip_file, info_by_name[skill_original_path], budget
+            ).decode("utf-8")
         except UnicodeDecodeError as exc:
             raise SkillImportError("SKILL.md must be UTF-8 encoded.") from exc
 
@@ -250,7 +285,7 @@ def parse_skill_zip(
                 continue
 
             package_files.append(relative_path)
-            file_bytes = zip_file.read(original_path)
+            file_bytes = _read_member(zip_file, info_by_name[original_path], budget)
             package_entries[relative_path] = file_bytes
             content_hash.update(relative_path.encode("utf-8"))
             content_hash.update(b"\0")
@@ -276,28 +311,29 @@ def _normalize_source_url(url: str) -> str:
     return parsed._replace(fragment="").geturl()
 
 
-async def _fetch_text(url: str) -> str:
+async def _fetch_safely(url: str, max_bytes: int, what: str) -> bytes:
+    """``url`` through the shared outbound rules (utils/safe_image_fetch.fetch_url): public
+    addresses only, every redirect checked, the body capped. A user pastes this URL, and
+    the import used to fetch anything — this server's own internal services included — and
+    show what came back."""
+    from open_webui.utils.safe_image_fetch import UnsafeImageUrl, fetch_url
+
     try:
-        timeout = aiohttp.ClientTimeout(total=30)
-        async with aiohttp.ClientSession(timeout=timeout) as session:
-            async with session.get(url) as response:
-                if response.status != 200:
-                    raise SkillImportError(f"Failed to fetch SKILL.md ({response.status}).")
-                return await response.text()
-    except aiohttp.ClientError as exc:
-        raise SkillImportError(f"Failed to fetch SKILL.md: {exc}") from exc
+        data, _content_type = await asyncio.to_thread(fetch_url, url, max_bytes=max_bytes)
+        return data
+    except UnsafeImageUrl as exc:
+        raise SkillImportError(f"Failed to fetch {what}: {exc}") from exc
+    except Exception as exc:
+        raise SkillImportError(f"Failed to fetch {what}: {exc}") from exc
+
+
+async def _fetch_text(url: str) -> str:
+    data = await _fetch_safely(url, SKILL_MARKDOWN_MAX_BYTES, "SKILL.md")
+    return data.decode("utf-8", errors="replace")
 
 
 async def _fetch_bytes(url: str) -> bytes:
-    try:
-        timeout = aiohttp.ClientTimeout(total=60)
-        async with aiohttp.ClientSession(timeout=timeout) as session:
-            async with session.get(url) as response:
-                if response.status != 200:
-                    raise SkillImportError(f"Failed to fetch ZIP package ({response.status}).")
-                return await response.read()
-    except aiohttp.ClientError as exc:
-        raise SkillImportError(f"Failed to fetch ZIP package: {exc}") from exc
+    return await _fetch_safely(url, SKILL_ARCHIVE_MAX_BYTES, "ZIP package")
 
 
 def _parse_github_url(url: str) -> tuple[str, str, Optional[str], Optional[str], Optional[str]]:

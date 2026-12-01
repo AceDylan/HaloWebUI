@@ -15,10 +15,8 @@ dayjs.extend(localizedFormat);
 import { WEBUI_BASE_URL } from '$lib/constants';
 import { TTS_RESPONSE_SPLIT } from '$lib/types';
 
-import { marked } from 'marked';
-import markedExtension from '$lib/utils/marked/extension';
-import markedKatexExtension from '$lib/utils/marked/katex-extension';
-// highlight.js loaded dynamically in copyToClipboard() to reduce initial bundle
+import { buildFormattedCopyHtml } from '$lib/utils/formatted-copy';
+// (formatted copy: formatted-copy.ts; it no longer loads highlight.js)
 
 //////////////////////////
 // Helper functions
@@ -387,68 +385,9 @@ export const formatDate = (inputDate) => {
 
 export const copyToClipboard = async (text, formatted = false) => {
 	if (formatted) {
-		const { default: hljs } = await import('highlight.js');
-		const options = {
-			throwOnError: false,
-			highlight: function (code, lang) {
-				const language = hljs.getLanguage(lang) ? lang : 'plaintext';
-				return hljs.highlight(code, { language }).value;
-			}
-		};
-		marked.use(markedKatexExtension(options));
-		marked.use(markedExtension(options));
-
-		const htmlContent = marked.parse(text);
-
-		// Add basic styling to make the content look better when pasted
-		const styledHtml = `
-			<div>
-				<style>
-					pre {
-						background-color: #f6f8fa;
-						border-radius: 6px;
-						padding: 16px;
-						overflow: auto;
-					}
-					code {
-						font-family: 'JetBrains Mono', 'Fira Code', 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace;
-						font-size: 14px;
-					}
-					.hljs-keyword { color: #d73a49; }
-					.hljs-string { color: #032f62; }
-					.hljs-comment { color: #6a737d; }
-					.hljs-function { color: #6f42c1; }
-					.hljs-number { color: #005cc5; }
-					.hljs-operator { color: #d73a49; }
-					.hljs-class { color: #6f42c1; }
-					.hljs-title { color: #6f42c1; }
-					.hljs-params { color: #24292e; }
-					.hljs-built_in { color: #005cc5; }
-					blockquote {
-						border-left: 4px solid #dfe2e5;
-						padding-left: 16px;
-						color: #6a737d;
-						margin-left: 0;
-						margin-right: 0;
-					}
-					table {
-						border-collapse: collapse;
-						width: 100%;
-						margin-bottom: 16px;
-					}
-					table, th, td {
-						border: 1px solid #dfe2e5;
-					}
-					th, td {
-						padding: 8px 12px;
-					}
-					th {
-						background-color: #f6f8fa;
-					}
-				</style>
-				${htmlContent}
-			</div>
-		`;
+		// its own marked (formatted-copy.ts): the global one is shared by the reply renderer's
+		// nested parsing and must not gain these extensions
+		const styledHtml = buildFormattedCopyHtml(text);
 
 		// Create a blob with HTML content
 		const blob = new Blob([styledHtml], { type: 'text/html' });

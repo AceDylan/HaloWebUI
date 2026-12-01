@@ -14,7 +14,7 @@
 	{#each files as file}
 		<div class="mt-1 px-2">
 			<FileItem
-				className="w-full"
+				className="w-full pr-6"
 				colorClassName="{selectedFileId === file.id
 					? ' bg-gray-50 dark:bg-gray-850'
 					: 'bg-transparent'} hover:bg-gray-50 dark:hover:bg-gray-850 transition"

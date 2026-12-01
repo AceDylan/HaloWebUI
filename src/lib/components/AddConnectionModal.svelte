@@ -1919,7 +1919,7 @@
 											</div>
 											<button
 												type="button"
-												class="shrink-0 rounded-lg bg-gray-900 px-3 py-1.5 text-sm font-medium text-white transition hover:bg-gray-700 dark:bg-white dark:text-gray-900 dark:hover:bg-gray-100"
+												class="halo-button halo-button--primary shrink-0"
 												on:click={() => {
 													showApiKeyPoolModal = true;
 												}}
@@ -2517,7 +2517,7 @@
 
 					<button
 						type="submit"
-						class="px-4 py-2 text-sm font-medium bg-black dark:bg-white text-white dark:text-black hover:bg-gray-800 dark:hover:bg-gray-100 rounded-xl transition flex items-center gap-2"
+						class="halo-button halo-button--primary flex items-center gap-2"
 						disabled={loading}
 					>
 						{$i18n.t('Save')}

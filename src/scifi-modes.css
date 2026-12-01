@@ -644,7 +644,7 @@ html.halo-scifi.dark [data-answer-ui] .ad-lib-chip[aria-pressed='true'] {
 
 /* ------------------------------------------------------------------ the energy button */
 
-html.halo-scifi :is([data-teams-ui] .tm-btn-primary, [data-halo-mode] .workspace-primary-button) {
+html.halo-scifi :is([data-teams-ui] .tm-btn-primary, .workspace-primary-button, .halo-button--primary) {
 	position: relative;
 	overflow: hidden;
 	isolation: isolate;
@@ -656,7 +656,7 @@ html.halo-scifi :is([data-teams-ui] .tm-btn-primary, [data-halo-mode] .workspace
 		0 8px 26px -10px rgb(79 70 229 / 0.65);
 	text-shadow: 0 1px 0 rgb(0 0 0 / 0.15);
 }
-html.halo-scifi.dark :is([data-teams-ui] .tm-btn-primary, [data-halo-mode] .workspace-primary-button) {
+html.halo-scifi.dark :is([data-teams-ui] .tm-btn-primary, .workspace-primary-button, .halo-button--primary) {
 	color: #03111a;
 	background: linear-gradient(100deg, #5ee7ff, #8ea2ff 55%, #c18bff);
 	box-shadow:
@@ -665,7 +665,7 @@ html.halo-scifi.dark :is([data-teams-ui] .tm-btn-primary, [data-halo-mode] .work
 		0 0 28px -6px rgb(94 231 255 / 0.55);
 	text-shadow: none;
 }
-html.halo-scifi :is([data-teams-ui] .tm-btn-primary, [data-halo-mode] .workspace-primary-button)::after {
+html.halo-scifi :is([data-teams-ui] .tm-btn-primary, .workspace-primary-button, .halo-button--primary)::after {
 	content: '';
 	position: absolute;
 	inset: 0;
@@ -675,17 +675,17 @@ html.halo-scifi :is([data-teams-ui] .tm-btn-primary, [data-halo-mode] .workspace
 	transition: transform 0.7s var(--sf-ease);
 }
 html.halo-scifi
-	:is([data-teams-ui] .tm-btn-primary, [data-halo-mode] .workspace-primary-button):hover:not(:disabled)::after {
+	:is([data-teams-ui] .tm-btn-primary, .workspace-primary-button, .halo-button--primary):hover:not(:disabled)::after {
 	transform: translateX(120%);
 }
 html.halo-scifi
-	:is([data-teams-ui] .tm-btn-primary, [data-halo-mode] .workspace-primary-button):hover:not(:disabled) {
+	:is([data-teams-ui] .tm-btn-primary, .workspace-primary-button, .halo-button--primary):hover:not(:disabled) {
 	box-shadow:
 		inset 0 1px 0 rgb(255 255 255 / 0.5),
 		0 0 0 1px var(--scifi-cyan),
 		0 0 36px -4px var(--scifi-glow);
 }
-html.halo-scifi :is([data-teams-ui] .tm-btn-primary, [data-halo-mode] .workspace-primary-button):disabled {
+html.halo-scifi :is([data-teams-ui] .tm-btn-primary, .workspace-primary-button, .halo-button--primary):disabled {
 	opacity: 0.4;
 	filter: saturate(0.4);
 	box-shadow: none;

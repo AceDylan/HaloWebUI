@@ -1127,7 +1127,7 @@
 												</button>
 											{:else}
 												<button
-													class="inline-flex items-center gap-2 rounded-lg bg-gray-900 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-black disabled:cursor-not-allowed disabled:opacity-60 dark:bg-white dark:text-gray-900 dark:hover:bg-gray-100"
+													class="halo-button halo-button--primary halo-button--sm inline-flex items-center gap-2"
 													on:click={() => installCatalogSkill(entry)}
 													disabled={installingCatalogSkillId === entry.id}
 												>
@@ -1269,7 +1269,7 @@
 						</div>
 						<div class="mt-4 flex flex-wrap items-center gap-2">
 							<button
-								class="inline-flex items-center gap-2 rounded-lg bg-gray-900 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-black dark:bg-white dark:text-gray-900 dark:hover:bg-gray-100"
+								class="halo-button halo-button--primary halo-button--sm inline-flex items-center gap-2"
 								on:click={() => openImportModal('url')}
 							>
 								<Link className="size-3.5" />
@@ -1375,7 +1375,7 @@
 					</div>
 					<div class="mt-4 flex flex-wrap items-center gap-2">
 						<button
-							class="inline-flex items-center gap-2 rounded-lg bg-gray-900 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-black dark:bg-white dark:text-gray-900 dark:hover:bg-gray-100"
+							class="halo-button halo-button--primary halo-button--sm inline-flex items-center gap-2"
 							on:click={triggerZipImport}
 						>
 							<DocumentArrowUpSolid className="size-3.5" />
@@ -1435,7 +1435,7 @@
 				{$i18n.t('Cancel')}
 			</button>
 			<button
-				class="inline-flex items-center gap-2 rounded-lg bg-gray-900 px-4 py-2.5 text-sm font-medium text-white transition hover:bg-gray-800 disabled:cursor-not-allowed disabled:opacity-60 dark:bg-white dark:text-gray-900 dark:hover:bg-gray-100"
+				class="halo-button halo-button--primary inline-flex items-center gap-2"
 				on:click={handleImport}
 				disabled={importLoading}
 			>
@@ -1657,7 +1657,7 @@
 					{$i18n.t('Cancel')}
 				</button>
 				<button
-					class="rounded-lg bg-gray-900 px-4 py-2.5 text-sm font-medium text-white transition hover:bg-gray-800 dark:bg-white dark:text-gray-900 dark:hover:bg-gray-100"
+					class="halo-button halo-button--primary"
 					on:click={saveSkill}
 				>
 					{$i18n.t('Save')}

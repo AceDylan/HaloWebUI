@@ -310,7 +310,7 @@
 					</div>
 					<button
 						type="button"
-						class="inline-flex items-center gap-1.5 rounded-xl bg-gray-900 px-3.5 py-1.5 text-xs font-medium text-white transition hover:bg-gray-800 disabled:opacity-50 dark:bg-gray-100 dark:text-gray-900 dark:hover:bg-white"
+						class="halo-button halo-button--primary halo-button--sm inline-flex items-center gap-1.5"
 						disabled={loading}
 						on:click={() => void load()}
 					>

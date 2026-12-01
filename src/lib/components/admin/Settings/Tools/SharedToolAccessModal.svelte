@@ -96,7 +96,7 @@
 			{/if}
 
 			<button
-				class="rounded-lg bg-gray-900 px-4 py-2 text-sm font-medium text-white transition hover:opacity-90 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 dark:bg-white dark:text-gray-900"
+				class="halo-button halo-button--primary"
 				type="button"
 				disabled={saving}
 				on:click={handleSubmit}

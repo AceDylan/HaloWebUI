@@ -726,7 +726,7 @@
 				</button>
 				<button
 					type="button"
-					class="px-4 py-2 text-sm font-medium bg-black dark:bg-white text-white dark:text-black hover:bg-gray-800 dark:hover:bg-gray-100 rounded-full transition"
+					class="halo-button halo-button--primary"
 					on:click={confirm}
 				>
 					{$i18n.t('Confirm')}

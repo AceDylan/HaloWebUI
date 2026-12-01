@@ -212,7 +212,7 @@
 
 				<button
 					type="button"
-					class="inline-flex shrink-0 items-center gap-2 rounded-xl bg-gray-900 px-4 py-2.5 text-sm font-medium text-white transition hover:bg-gray-800 dark:bg-white dark:text-gray-900 dark:hover:bg-gray-100"
+					class="halo-button halo-button--primary inline-flex shrink-0 items-center gap-2"
 					on:click={() => {
 						showCreateGroupModal = true;
 					}}

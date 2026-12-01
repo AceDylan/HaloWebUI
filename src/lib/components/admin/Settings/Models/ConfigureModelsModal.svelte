@@ -198,7 +198,7 @@
 					</Tooltip>
 
 					<button
-						class="px-4 py-1.5 text-xs font-medium bg-black hover:bg-gray-900 text-white dark:bg-white dark:text-black dark:hover:bg-gray-100 transition rounded-lg flex items-center gap-1.5 {loading
+						class="halo-button halo-button--primary halo-button--sm flex items-center gap-1.5 {loading
 							? ' cursor-not-allowed'
 							: ''}"
 						type="submit"

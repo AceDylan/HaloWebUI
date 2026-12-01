@@ -167,7 +167,7 @@
 
 			<div class="flex justify-end mt-5">
 				<button
-					class="inline-flex items-center gap-2 rounded-xl bg-gray-900 px-4 py-2.5 text-sm font-medium text-white transition hover:bg-gray-800 dark:bg-white dark:text-gray-900 dark:hover:bg-gray-100"
+					class="halo-button halo-button--primary inline-flex items-center gap-2"
 					type="submit"
 				>
 					{$i18n.t('Save')}

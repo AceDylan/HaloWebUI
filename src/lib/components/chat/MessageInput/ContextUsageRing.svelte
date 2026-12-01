@@ -86,7 +86,7 @@
 			{#if canHandoff}
 				<button
 					type="button"
-					class="mt-3 flex w-full items-center justify-center gap-1.5 rounded-lg bg-gray-900 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-gray-800 disabled:opacity-60 dark:bg-white dark:text-gray-900 dark:hover:bg-gray-100"
+					class="halo-button halo-button--primary halo-button--sm mt-3 flex w-full items-center justify-center gap-1.5"
 					disabled={handingOff}
 					data-halo-context-handoff
 					on:click={() => {

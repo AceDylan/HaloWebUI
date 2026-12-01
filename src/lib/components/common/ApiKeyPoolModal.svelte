@@ -476,7 +476,7 @@
 									{/if}
 									<button
 										type="button"
-										class="rounded-lg bg-gray-900 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-gray-800 disabled:cursor-not-allowed disabled:opacity-40 dark:bg-white dark:text-black dark:hover:bg-gray-100"
+										class="halo-button halo-button--primary halo-button--sm"
 										disabled={!bulkKeyParseResult.keys.length}
 										on:click={importBulkKeys}
 									>
@@ -552,7 +552,7 @@
 		<div class="flex justify-end gap-2 border-t border-gray-100 px-5 py-3 dark:border-gray-800">
 			<button
 				type="button"
-				class="rounded-lg bg-black px-4 py-2 text-sm font-medium text-white transition hover:bg-gray-800 dark:bg-white dark:text-black dark:hover:bg-gray-100"
+				class="halo-button halo-button--primary"
 				on:click={() => {
 					commitRetryText();
 					show = false;

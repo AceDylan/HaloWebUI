@@ -1062,7 +1062,7 @@
 			</p>
 			<button
 				type="button"
-				class="px-4 py-2 text-sm font-medium bg-gray-900 text-white dark:bg-white dark:text-gray-900 rounded-xl transition hover:opacity-90 active:scale-[0.98]"
+				class="halo-button halo-button--primary"
 				on:click={loadConfig}
 			>
 				{$i18n.t('Retry')}

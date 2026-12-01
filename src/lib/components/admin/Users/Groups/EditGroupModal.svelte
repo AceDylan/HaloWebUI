@@ -212,7 +212,7 @@
 						{/if}
 
 						<button
-							class="px-4 py-2 text-sm font-medium bg-gray-900 text-white dark:bg-white dark:text-gray-900 rounded-lg hover:opacity-90 transition active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50"
+							class="halo-button halo-button--primary disabled:cursor-not-allowed disabled:opacity-50"
 							type="submit"
 							disabled={loading}
 						>

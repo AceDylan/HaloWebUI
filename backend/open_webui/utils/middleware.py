@@ -7483,7 +7483,7 @@ async def process_chat_response(
                                     or _stream_data_count % 20 == 0
                                     or _evt_finish_reason
                                 ):
-                                    log.info(
+                                    log.debug(
                                         "[STREAM EVT #%d] finish_reason=%s has_content=%s has_reasoning=%s "
                                         "has_tools=%s has_usage=%s accumulated_len=%d snippet=%s",
                                         _stream_data_count,
@@ -8023,7 +8023,7 @@ async def process_chat_response(
                     # Log content tail for debugging truncation
                     if content:
                         _tail = content[-100:] if len(content) > 100 else content
-                        log.info("[STREAM CONTENT TAIL] ...%s", repr(_tail))
+                        log.debug("[STREAM CONTENT TAIL] ...%s", repr(_tail))
 
                     if _stream_finish_reason and _stream_finish_reason not in (
                         "stop",

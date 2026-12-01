@@ -479,6 +479,7 @@ from open_webui.config import (
     reset_config,
 )
 from open_webui.env import (
+    AIOHTTP_CLIENT_SESSION_SSL,
     AUDIT_EXCLUDED_PATHS,
     AUDIT_LOG_LEVEL,
     BASE_DIR,
@@ -568,6 +569,7 @@ from open_webui.utils.auth import (
 )
 from open_webui.utils.oauth import OAuthManager
 from open_webui.utils.security_headers import SecurityHeadersMiddleware
+from open_webui.utils.log_context import RequestIdMiddleware
 from open_webui.utils import hub_embed
 
 from open_webui.tasks import (
@@ -1827,6 +1829,10 @@ async def chat_completion(
             "direct": model_item.get("direct", False),
             **({"function_calling": "native"} if function_calling_native else {}),
         }
+        # every log line of this request (and of the reply task it starts) names the chat
+        from open_webui.utils.log_context import bind_chat as bind_log_chat
+
+        bind_log_chat(metadata.get("chat_id"))
 
         request.state.metadata = metadata
         form_data["metadata"] = metadata
@@ -2577,6 +2583,9 @@ app.add_middleware(
     https_only=WEBUI_SESSION_COOKIE_SECURE,
 )
 
+# Outermost: every request gets an id (X-Request-ID), carried into its log lines.
+app.add_middleware(RequestIdMiddleware)
+
 
 @app.get("/oauth/{provider}/login")
 async def oauth_login(provider: str, request: Request):
@@ -2709,6 +2718,79 @@ async def healthcheck():
 async def healthcheck_with_db():
     Session.execute(text("SELECT 1;")).all()
     return {"status": True}
+
+
+# /health stays a liveness check (Docker's HEALTHCHECK): it must not depend on Hermes,
+# or a Hermes restart would mark HaloWebUI unhealthy too. /health/ready reports what a
+# deployment and a person debugging want to know: the database answers, and whether
+# Hermes does (reported, never making the answer fail).
+READY_HERMES_CACHE_SECONDS = 5
+_ready_hermes_cache: dict = {"at": 0.0, "result": None}
+
+
+def _hermes_health_url() -> Optional[str]:
+    """HERMES_HEALTH_URL, else /health on the origin of HERMES_AGENT_BASE_URL, else of the
+    first global OpenAI-compatible connection (here the Hermes gateway)."""
+    explicit = os.environ.get("HERMES_HEALTH_URL", "").strip()
+    if explicit:
+        return explicit
+    from urllib.parse import urlsplit
+
+    from open_webui.utils.hermes_agent import HERMES_AGENT_BASE_URL
+
+    candidates = [HERMES_AGENT_BASE_URL] + list(
+        getattr(app.state.config, "OPENAI_API_BASE_URLS", None) or []
+    )
+    for candidate in candidates:
+        parts = urlsplit(str(candidate or "").strip())
+        if parts.scheme in ("http", "https") and parts.netloc:
+            return f"{parts.scheme}://{parts.netloc}/health"
+    return None
+
+
+def _database_ping() -> None:
+    with engine.connect() as connection:
+        connection.execute(text("SELECT 1"))
+
+
+async def _hermes_ready() -> dict:
+    now = time.monotonic()
+    cached = _ready_hermes_cache.get("result")
+    if cached is not None and now - _ready_hermes_cache["at"] < READY_HERMES_CACHE_SECONDS:
+        return cached
+    url = _hermes_health_url()
+    if not url:
+        result = {"hermes": "not_configured"}
+    else:
+        started = time.monotonic()
+        try:
+            async with aiohttp.ClientSession(
+                trust_env=True, timeout=aiohttp.ClientTimeout(total=3)
+            ) as session:
+                async with session.get(url, ssl=AIOHTTP_CLIENT_SESSION_SSL) as response:
+                    ok = response.status < 400
+        except Exception:
+            ok = False
+        result = {
+            "hermes": "ok" if ok else "error",
+            "hermes_ms": int((time.monotonic() - started) * 1000),
+        }
+    _ready_hermes_cache.update(at=now, result=result)
+    return result
+
+
+@app.get("/health/ready")
+async def healthcheck_ready():
+    """``{"status", "database": "ok"|"error", "hermes": "ok"|"error"|"not_configured"}``;
+    HTTP 503 when the database does not answer (Hermes never fails it)."""
+    try:
+        await asyncio.wait_for(asyncio.to_thread(_database_ping), timeout=10)
+        database = "ok"
+    except Exception as e:
+        log.error("readiness: database check failed: %s", e)
+        database = "error"
+    body = {"status": database == "ok", "database": database, **(await _hermes_ready())}
+    return JSONResponse(body, status_code=200 if database == "ok" else 503)
 
 
 app.mount("/static", StaticFilesWithCache(directory=STATIC_DIR), name="static")

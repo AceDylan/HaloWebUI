@@ -50,6 +50,7 @@ from open_webui.env import (
 )
 from open_webui.models.chats import Chats
 from open_webui.utils.chat_db import run_chat_db
+from open_webui.utils.log_context import bind_chat as bind_log_chat, bind_run as bind_log_run
 from open_webui.socket.main import (
     SESSION_POOL,
     USER_POOL,
@@ -2335,6 +2336,8 @@ async def run_hermes_agent(request, form_data, user, metadata, model, events, ta
         blocks = []
         run_id = None
         finalized = False
+        handler_started_at = time.monotonic()
+        bind_log_chat(metadata.get("chat_id"))
         # How the run actually went (model used, fallback, fast dispatch);
         # recorded on the reply next to what was asked for.
         runtime: dict = {}
@@ -2452,6 +2455,19 @@ async def run_hermes_agent(request, form_data, user, metadata, model, events, ta
             if finalized:
                 return
             finalized = True
+            mapped_for_log = _map_usage(usage) or {}
+            log.info(
+                "hermes run finished chat=%s run=%s model=%s dispatch=%s took=%.1fs outcome=%s "
+                "tokens_in=%s tokens_out=%s",
+                metadata.get("chat_id"),
+                run_id,
+                runtime.get("model") or model_id,
+                runtime.get("dispatch") or "",
+                time.monotonic() - handler_started_at,
+                "error" if error else ("completed" if successful else "ended"),
+                mapped_for_log.get("prompt_tokens", "-"),
+                mapped_for_log.get("completion_tokens", "-"),
+            )
             _cancel_pending_flush()
             _unregister_run(metadata["chat_id"], run_id)
             # The in-flight record is dropped only once the reply is saved (below),
@@ -2710,6 +2726,13 @@ async def run_hermes_agent(request, form_data, user, metadata, model, events, ta
                 if not run_id:
                     await _finalize(error="Hermes 没有返回任务 ID，任务可能没有启动")
                     return
+                bind_log_run(run_id)
+                log.info(
+                    "hermes run started chat=%s run=%s model=%s",
+                    metadata.get("chat_id"),
+                    run_id,
+                    model_id,
+                )
                 run_started_at = time.time()
                 _register_run(
                     metadata["chat_id"],
@@ -2906,7 +2929,9 @@ async def run_hermes_agent(request, form_data, user, metadata, model, events, ta
                 pass
             raise
         except Exception as e:
-            log.exception("hermes agent run failed")
+            log.exception(
+                "hermes agent run failed chat=%s run=%s", metadata.get("chat_id"), run_id
+            )
             await _finalize(error=_describe_run_error(e, base_url))
         finally:
             _cancel_pending_flush()

@@ -2,7 +2,7 @@ import logging
 import markdown
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Optional
 
 from open_webui.models.chats import ChatTitleMessagesForm
 from open_webui.config import DATA_DIR, ENABLE_ADMIN_EXPORT
@@ -18,7 +18,7 @@ from fastapi import (
     UploadFile,
     status,
 )
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
 from starlette.responses import FileResponse
 
@@ -62,6 +62,73 @@ log = logging.getLogger(__name__)
 log.setLevel(SRC_LOG_LEVELS["MAIN"])
 
 router = APIRouter()
+
+
+############################
+# Client error reports
+############################
+
+# Uncaught errors of the page (window.onerror / unhandledrejection), so they show up in
+# the server log next to the requests around them. Messages and stack lines only: no
+# input the person typed, no query strings. Bounded per user.
+CLIENT_ERROR_MESSAGE_MAX = 500
+CLIENT_ERROR_STACK_LINES = 15
+CLIENT_ERROR_STACK_LINE_MAX = 300
+CLIENT_ERROR_LIMIT_PER_MINUTE = 20
+_client_error_counts: dict[str, list[float]] = {}
+
+
+class ClientErrorForm(BaseModel):
+    message: str = Field(default="", max_length=4000)
+    stack: str = Field(default="", max_length=20000)
+    route: str = Field(default="", max_length=2000)
+    version: str = Field(default="", max_length=100)
+    kind: str = Field(default="error", max_length=40)
+
+
+def _client_error_allowed(user_id: str, now: Optional[float] = None) -> bool:
+    now = time.time() if now is None else now
+    recent = [t for t in _client_error_counts.get(user_id, []) if now - t < 60]
+    if len(recent) >= CLIENT_ERROR_LIMIT_PER_MINUTE:
+        _client_error_counts[user_id] = recent
+        return False
+    recent.append(now)
+    _client_error_counts[user_id] = recent
+    if len(_client_error_counts) > 1000:
+        for key in [k for k, v in _client_error_counts.items() if not v or now - v[-1] > 60]:
+            _client_error_counts.pop(key, None)
+    return True
+
+
+def _one_line(value: str, limit: int) -> str:
+    text = " ".join(str(value or "").split())
+    return text[:limit] + ("…" if len(text) > limit else "")
+
+
+@router.post("/client-error")
+async def report_client_error(form_data: ClientErrorForm, user=Depends(get_verified_user)):
+    """``{"message", "stack"?, "route"?, "version"?, "kind"?}`` -> one WARNING log line.
+
+    ``route`` is reduced to its path (no query string, no fragment); the stack to its first
+    CLIENT_ERROR_STACK_LINES lines. 429 past CLIENT_ERROR_LIMIT_PER_MINUTE a minute."""
+    if not _client_error_allowed(user.id):
+        raise HTTPException(status_code=429, detail="too many error reports")
+    route = str(form_data.route or "").split("?", 1)[0].split("#", 1)[0]
+    stack_lines = [
+        _one_line(line, CLIENT_ERROR_STACK_LINE_MAX)
+        for line in str(form_data.stack or "").splitlines()
+        if line.strip()
+    ][:CLIENT_ERROR_STACK_LINES]
+    log.warning(
+        "client error user=%s kind=%s route=%s version=%s message=%s stack=%s",
+        user.id,
+        _one_line(form_data.kind, 40),
+        _one_line(route, 200),
+        _one_line(form_data.version, 64),
+        _one_line(form_data.message, CLIENT_ERROR_MESSAGE_MAX),
+        " | ".join(stack_lines),
+    )
+    return {"ok": True}
 
 
 def _get_black_module():

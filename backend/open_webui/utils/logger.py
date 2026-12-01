@@ -26,14 +26,30 @@ def stdout_format(record: "Record") -> str:
     Returns:
     str: A formatted log string intended for stdout.
     """
-    record["extra"]["extra_json"] = json.dumps(record["extra"])
+    extra = {
+        key: value
+        for key, value in record["extra"].items()
+        if key not in ("extra_json", "log_ctx")
+    }
+    record["extra"]["extra_json"] = json.dumps(extra, default=str)
+    record["extra"].setdefault("log_ctx", "")
     return (
         "<green>{time:YYYY-MM-DD HH:mm:ss.SSS}</green> | "
         "<level>{level: <8}</level> | "
         "<cyan>{name}</cyan>:<cyan>{function}</cyan>:<cyan>{line}</cyan> - "
-        "<level>{message}</level> - {extra[extra_json]}"
+        "{extra[log_ctx]}<level>{message}</level> - {extra[extra_json]}"
         "\n{exception}"
     )
+
+
+def _add_log_context(record: "Record") -> None:
+    """Request / chat / Hermes run ids of the current context (utils/log_context.py)."""
+    try:
+        from open_webui.utils.log_context import log_context_prefix
+
+        record["extra"]["log_ctx"] = log_context_prefix()
+    except Exception:  # noqa: BLE001 -- a log line must never fail
+        record["extra"]["log_ctx"] = ""
 
 
 class InterceptHandler(logging.Handler):
@@ -104,6 +120,7 @@ def start_logger():
     enable_audit_logging (bool): Determines whether audit-specific log entries should be recorded to file.
     """
     logger.remove()
+    logger.configure(patcher=_add_log_context)
 
     logger.add(
         sys.stdout,

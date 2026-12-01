@@ -3,6 +3,7 @@ import io
 import html
 import itertools
 import json
+import logging
 from types import SimpleNamespace
 
 import pytest
@@ -550,6 +551,31 @@ def test_a_saved_reply_is_no_longer_owed(monkeypatch):
     hermes = _Hermes(events=[{"event": "run.completed", "output": "完成。"}])
     _run(monkeypatch, hermes)
     assert hermes_agent._load_inflight() == {}
+
+
+def test_a_run_logs_its_start_and_its_end_with_the_chat_and_run(monkeypatch):
+    lines = []
+
+    class Collect(logging.Handler):
+        def emit(self, record):
+            lines.append(record.getMessage())
+
+    handler = Collect(level=logging.INFO)
+    hermes_agent.log.addHandler(handler)
+    previous = hermes_agent.log.level
+    hermes_agent.log.setLevel(logging.INFO)
+    try:
+        hermes = _Hermes(events=[{"event": "run.completed", "output": "完成。",
+                                  "usage": {"input_tokens": 12, "output_tokens": 34}}])
+        _run(monkeypatch, hermes)
+    finally:
+        hermes_agent.log.removeHandler(handler)
+        hermes_agent.log.setLevel(previous)
+    started = [l for l in lines if l.startswith("hermes run started")]
+    finished = [l for l in lines if l.startswith("hermes run finished")]
+    assert started == ["hermes run started chat=chat-1 run=run-1 model=hermes-agent"]
+    assert len(finished) == 1 and "chat=chat-1 run=run-1" in finished[0]
+    assert "outcome=completed" in finished[0] and "tokens_in=12 tokens_out=34" in finished[0]
 
 
 def test_a_connection_error_mid_stream_is_not_the_end_of_the_run(monkeypatch):

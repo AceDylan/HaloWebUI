@@ -43,6 +43,18 @@ healthy() {
 up() {
     docker compose up -d --no-deps --no-build --pull never halowebui
 }
+# The new release answers its readiness check with a working database (/health/ready;
+# Hermes is reported there but deliberately not required: a Hermes restart is not a
+# reason to roll HaloWebUI back).
+database_ready() {
+    for i in $(seq 1 "${HALO_READY_TRIES:-12}"); do
+        curl -fsS --max-time 10 http://127.0.0.1:3000/health/ready 2>/dev/null |
+            grep -q '"database": *"ok"' && return 0
+        sleep "${HALO_READY_WAIT:-5}"
+    done
+    echo "database not ready after the switch" >&2
+    return 1
+}
 # Only this repository's images: other services keep their own rollback images.
 # An older release is pulled again by its CI digest (AGENTS.md).
 prune_old() {
@@ -192,7 +204,7 @@ restore() {
 take_snapshot || { echo "Deployment stopped before switching: no database snapshot" >&2; exit 5; }
 trap restore HUP INT TERM
 pin "$target"
-if up && healthy "$id" "$sha"; then
+if up && healthy "$id" "$sha" && database_ready; then
     trap - HUP INT TERM
     echo "health=healthy version=$sha digest=$digest"
     prune_old "$id"

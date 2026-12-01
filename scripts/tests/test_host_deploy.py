@@ -99,7 +99,10 @@ case "$1 $2" in
 esac
 """)
     curl = tmp_path / "curl"
-    curl.write_text("#!/bin/sh\nexit 0\n")
+    # /health/ready answers like the app; READY_DB=error plays a release whose database fails
+    curl.write_text("#!/bin/sh\ncase \"$*\" in *health/ready*) "
+                    "echo '{\"status\":true,\"database\":\"'\"${READY_DB:-ok}\"'\",\"hermes\":\"error\"}';; esac\n"
+                    "exit 0\n")
     df = tmp_path / "df"
     df.write_text("#!/bin/sh\necho 'Filesystem 1024-blocks Used Available Capacity Mounted'\n"
                   "echo \"/dev/x 100 0 ${DF_AVAIL:-999999999} 1% /\"\n")
@@ -221,3 +224,13 @@ def test_a_failed_snapshot_stops_before_anything_switches(host, tmp_path):
     assert deploy(target, SNAPSHOT_FAILS="1").wait() == 5
     assert not (tmp_path / "switches").exists()
     assert (tmp_path / "live").read_text().strip() == old
+
+
+def test_a_release_whose_database_is_not_ready_is_rolled_back(host, tmp_path):
+    (old, target, _), deploy = host
+    # Hermes "error" in the readiness answer never matters; the database does.
+    proc = deploy(target, READY_DB="error", HALO_READY_TRIES="2", HALO_READY_WAIT="0")
+    assert proc.wait(timeout=120) == 2
+    assert (tmp_path / "switches").read_text().splitlines() == [target, old]
+    assert (tmp_path / "live").read_text().strip() == old
+

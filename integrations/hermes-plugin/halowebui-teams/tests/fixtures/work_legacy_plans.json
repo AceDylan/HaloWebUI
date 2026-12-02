@@ -1,0 +1,1871 @@
+{
+ "combo|000000|backend|cch": {
+  "plan": "821197154fe205e87c44",
+  "summary": "ff14946499f4d4e293a4"
+ },
+ "combo|000000|backend|none": {
+  "plan": "372862a1f6d76008a658",
+  "summary": "e84a878b2861ee17d98c"
+ },
+ "combo|000000|fullstack|cch": {
+  "plan": "2bf4dfb7b248dbc54cfc",
+  "summary": "ff14946499f4d4e293a4"
+ },
+ "combo|000000|fullstack|none": {
+  "plan": "e69a362c2ace02678e23",
+  "summary": "e84a878b2861ee17d98c"
+ },
+ "combo|000000|nodesign|cch": {
+  "plan": "8fa449ff5080195a0f65",
+  "summary": "ff14946499f4d4e293a4"
+ },
+ "combo|000000|nodesign|none": {
+  "plan": "4c5016241f9bf30c195e",
+  "summary": "e84a878b2861ee17d98c"
+ },
+ "combo|000001|backend|cch": {
+  "plan": "c716ceddd4936735c79b",
+  "summary": "0e331c836628b6d2748b"
+ },
+ "combo|000001|backend|none": {
+  "plan": "fc1a254f5a608c6d22b9",
+  "summary": "2e020c6b55a8938e658a"
+ },
+ "combo|000001|fullstack|cch": {
+  "plan": "197d5ad7dcd5bee70a34",
+  "summary": "0e331c836628b6d2748b"
+ },
+ "combo|000001|fullstack|none": {
+  "plan": "fb001deb5295563d07a5",
+  "summary": "2e020c6b55a8938e658a"
+ },
+ "combo|000001|nodesign|cch": {
+  "plan": "685e37259ac07796e69b",
+  "summary": "0e331c836628b6d2748b"
+ },
+ "combo|000001|nodesign|none": {
+  "plan": "5ad7c82c77b15782574f",
+  "summary": "2e020c6b55a8938e658a"
+ },
+ "combo|000010|backend|cch": {
+  "plan": "40cd388f9b0c1a77cabd",
+  "summary": "fcc49a31beafe3b187b3"
+ },
+ "combo|000010|backend|none": {
+  "plan": "ee939972463767546cd3",
+  "summary": "f9484f2460c7805ac6da"
+ },
+ "combo|000010|fullstack|cch": {
+  "plan": "b3415bb4027a58b8bcac",
+  "summary": "fee0304b9f6b21381e68"
+ },
+ "combo|000010|fullstack|none": {
+  "plan": "8869df064e4810bec3d6",
+  "summary": "fe7e990fe400c128776f"
+ },
+ "combo|000010|nodesign|cch": {
+  "plan": "613fe4edaaa0d5db6710",
+  "summary": "fee0304b9f6b21381e68"
+ },
+ "combo|000010|nodesign|none": {
+  "plan": "438eef45267e6c82bbe3",
+  "summary": "fe7e990fe400c128776f"
+ },
+ "combo|000011|backend|cch": {
+  "plan": "610f183a75f3d9209aab",
+  "summary": "5f80d6799bb5b662cac5"
+ },
+ "combo|000011|backend|none": {
+  "plan": "d61f0ae1ef0b252e6c4e",
+  "summary": "2fb904cfef2fe58c4a49"
+ },
+ "combo|000011|fullstack|cch": {
+  "plan": "a9b2e387593e7b79235d",
+  "summary": "7d232e528655c1550de7"
+ },
+ "combo|000011|fullstack|none": {
+  "plan": "0bdf4d5135a4f8fab236",
+  "summary": "00006c0a4fa4a5e1ee6d"
+ },
+ "combo|000011|nodesign|cch": {
+  "plan": "0997a3a70e45961ee8cb",
+  "summary": "7d232e528655c1550de7"
+ },
+ "combo|000011|nodesign|none": {
+  "plan": "686ad404ef7c3a0601f9",
+  "summary": "00006c0a4fa4a5e1ee6d"
+ },
+ "combo|000100|backend|cch": {
+  "plan": "821197154fe205e87c44",
+  "summary": "ff14946499f4d4e293a4"
+ },
+ "combo|000100|backend|none": {
+  "plan": "372862a1f6d76008a658",
+  "summary": "e84a878b2861ee17d98c"
+ },
+ "combo|000100|fullstack|cch": {
+  "plan": "03aa7e49a75419ab4e42",
+  "summary": "50bf6b0112e68737852a"
+ },
+ "combo|000100|fullstack|none": {
+  "plan": "609ed8d47104712c4c50",
+  "summary": "5fe8ab8eb2e0e736c27d"
+ },
+ "combo|000100|nodesign|cch": {
+  "plan": "8fa449ff5080195a0f65",
+  "summary": "ff14946499f4d4e293a4"
+ },
+ "combo|000100|nodesign|none": {
+  "plan": "4c5016241f9bf30c195e",
+  "summary": "e84a878b2861ee17d98c"
+ },
+ "combo|000101|backend|cch": {
+  "plan": "c716ceddd4936735c79b",
+  "summary": "0e331c836628b6d2748b"
+ },
+ "combo|000101|backend|none": {
+  "plan": "fc1a254f5a608c6d22b9",
+  "summary": "2e020c6b55a8938e658a"
+ },
+ "combo|000101|fullstack|cch": {
+  "plan": "ecc08de06f5d19206e40",
+  "summary": "2a5cf38c2c46a84a010e"
+ },
+ "combo|000101|fullstack|none": {
+  "plan": "fe61c910f117f463ab1a",
+  "summary": "031eecb3eb91e4f1069e"
+ },
+ "combo|000101|nodesign|cch": {
+  "plan": "685e37259ac07796e69b",
+  "summary": "0e331c836628b6d2748b"
+ },
+ "combo|000101|nodesign|none": {
+  "plan": "5ad7c82c77b15782574f",
+  "summary": "2e020c6b55a8938e658a"
+ },
+ "combo|000110|backend|cch": {
+  "plan": "40cd388f9b0c1a77cabd",
+  "summary": "fcc49a31beafe3b187b3"
+ },
+ "combo|000110|backend|none": {
+  "plan": "ee939972463767546cd3",
+  "summary": "f9484f2460c7805ac6da"
+ },
+ "combo|000110|fullstack|cch": {
+  "plan": "35b39b96abd1c5080cf4",
+  "summary": "275a7fc2fcd84a8919e3"
+ },
+ "combo|000110|fullstack|none": {
+  "plan": "0d055664de664d3061d7",
+  "summary": "c4dbdf317acd3d6becd5"
+ },
+ "combo|000110|nodesign|cch": {
+  "plan": "613fe4edaaa0d5db6710",
+  "summary": "fee0304b9f6b21381e68"
+ },
+ "combo|000110|nodesign|none": {
+  "plan": "438eef45267e6c82bbe3",
+  "summary": "fe7e990fe400c128776f"
+ },
+ "combo|000111|backend|cch": {
+  "plan": "610f183a75f3d9209aab",
+  "summary": "5f80d6799bb5b662cac5"
+ },
+ "combo|000111|backend|none": {
+  "plan": "d61f0ae1ef0b252e6c4e",
+  "summary": "2fb904cfef2fe58c4a49"
+ },
+ "combo|000111|fullstack|cch": {
+  "plan": "7c3624f959929a06ed40",
+  "summary": "78cdb74931d6a0c4631f"
+ },
+ "combo|000111|fullstack|none": {
+  "plan": "6e68118dd634dca2b61a",
+  "summary": "857dafdaac77a61e1f32"
+ },
+ "combo|000111|nodesign|cch": {
+  "plan": "0997a3a70e45961ee8cb",
+  "summary": "7d232e528655c1550de7"
+ },
+ "combo|000111|nodesign|none": {
+  "plan": "686ad404ef7c3a0601f9",
+  "summary": "00006c0a4fa4a5e1ee6d"
+ },
+ "combo|001000|backend|cch": {
+  "plan": "b64d99af1a1ef661c0ac",
+  "summary": "ded36bc07ef4f578aad9"
+ },
+ "combo|001000|backend|none": {
+  "plan": "08a36ebdebe89e4a949f",
+  "summary": "9a0c058b5c2a4aed4d60"
+ },
+ "combo|001000|fullstack|cch": {
+  "plan": "e344be05ab86857b2e08",
+  "summary": "ded36bc07ef4f578aad9"
+ },
+ "combo|001000|fullstack|none": {
+  "plan": "8f11e29772e7cd4289df",
+  "summary": "9a0c058b5c2a4aed4d60"
+ },
+ "combo|001000|nodesign|cch": {
+  "plan": "1d5ffd4a4a01bd5eaf4c",
+  "summary": "ded36bc07ef4f578aad9"
+ },
+ "combo|001000|nodesign|none": {
+  "plan": "59eadae2f8dd2905fa3b",
+  "summary": "9a0c058b5c2a4aed4d60"
+ },
+ "combo|001001|backend|cch": {
+  "plan": "a247d959c1cb1f716f53",
+  "summary": "f03df642fa258e0e2ca6"
+ },
+ "combo|001001|backend|none": {
+  "plan": "6b39fdef6c34df2cae8a",
+  "summary": "1a807c5ebf2e3a13a042"
+ },
+ "combo|001001|fullstack|cch": {
+  "plan": "0d58726d7d938fe41a7c",
+  "summary": "f03df642fa258e0e2ca6"
+ },
+ "combo|001001|fullstack|none": {
+  "plan": "5ecb07dea2c0331f6d7b",
+  "summary": "1a807c5ebf2e3a13a042"
+ },
+ "combo|001001|nodesign|cch": {
+  "plan": "d51b79cb6f390c4397a6",
+  "summary": "f03df642fa258e0e2ca6"
+ },
+ "combo|001001|nodesign|none": {
+  "plan": "fcf0b2c800db3568781c",
+  "summary": "1a807c5ebf2e3a13a042"
+ },
+ "combo|001010|backend|cch": {
+  "plan": "4e107cf7588f06d885d4",
+  "summary": "0ef64d8ef2d64327880e"
+ },
+ "combo|001010|backend|none": {
+  "plan": "086092b5173ddab9ef59",
+  "summary": "da4e1084ab5536bb9c8b"
+ },
+ "combo|001010|fullstack|cch": {
+  "plan": "522e510e6ba336afa4a1",
+  "summary": "5358ede30927ca9aa953"
+ },
+ "combo|001010|fullstack|none": {
+  "plan": "6f050a8ae81a1a93f9c4",
+  "summary": "0d832b17b677bba97475"
+ },
+ "combo|001010|nodesign|cch": {
+  "plan": "81485f03b3647b6c71bb",
+  "summary": "5358ede30927ca9aa953"
+ },
+ "combo|001010|nodesign|none": {
+  "plan": "6fc12d348cce7b6ad1cd",
+  "summary": "0d832b17b677bba97475"
+ },
+ "combo|001011|backend|cch": {
+  "plan": "011a00288e1cb1008c83",
+  "summary": "d961771515dae8d68c12"
+ },
+ "combo|001011|backend|none": {
+  "plan": "1d2f91e38ce52ae39690",
+  "summary": "8f36073783526ec84e6c"
+ },
+ "combo|001011|fullstack|cch": {
+  "plan": "4370a066e48313e9e226",
+  "summary": "3e56b39e7e0865bb7a9e"
+ },
+ "combo|001011|fullstack|none": {
+  "plan": "4e217dc21b7156589210",
+  "summary": "13c0a36694bd3dc6e982"
+ },
+ "combo|001011|nodesign|cch": {
+  "plan": "d49d28e473b11626f9ba",
+  "summary": "3e56b39e7e0865bb7a9e"
+ },
+ "combo|001011|nodesign|none": {
+  "plan": "6f1e8a7ac6608c781b0b",
+  "summary": "13c0a36694bd3dc6e982"
+ },
+ "combo|001100|backend|cch": {
+  "plan": "b64d99af1a1ef661c0ac",
+  "summary": "ded36bc07ef4f578aad9"
+ },
+ "combo|001100|backend|none": {
+  "plan": "08a36ebdebe89e4a949f",
+  "summary": "9a0c058b5c2a4aed4d60"
+ },
+ "combo|001100|fullstack|cch": {
+  "plan": "e2b6ef0789b3b1554265",
+  "summary": "9d56adb4f0e63f535ea0"
+ },
+ "combo|001100|fullstack|none": {
+  "plan": "8670b890c1bae5d69901",
+  "summary": "3135d0d374365805787a"
+ },
+ "combo|001100|nodesign|cch": {
+  "plan": "1d5ffd4a4a01bd5eaf4c",
+  "summary": "ded36bc07ef4f578aad9"
+ },
+ "combo|001100|nodesign|none": {
+  "plan": "59eadae2f8dd2905fa3b",
+  "summary": "9a0c058b5c2a4aed4d60"
+ },
+ "combo|001101|backend|cch": {
+  "plan": "a247d959c1cb1f716f53",
+  "summary": "f03df642fa258e0e2ca6"
+ },
+ "combo|001101|backend|none": {
+  "plan": "6b39fdef6c34df2cae8a",
+  "summary": "1a807c5ebf2e3a13a042"
+ },
+ "combo|001101|fullstack|cch": {
+  "plan": "74148ecc56f524a19cdf",
+  "summary": "78205da9c9fb716d366a"
+ },
+ "combo|001101|fullstack|none": {
+  "plan": "b393185c91a5423c9a05",
+  "summary": "0b58f2364ba46f271ecb"
+ },
+ "combo|001101|nodesign|cch": {
+  "plan": "d51b79cb6f390c4397a6",
+  "summary": "f03df642fa258e0e2ca6"
+ },
+ "combo|001101|nodesign|none": {
+  "plan": "fcf0b2c800db3568781c",
+  "summary": "1a807c5ebf2e3a13a042"
+ },
+ "combo|001110|backend|cch": {
+  "plan": "4e107cf7588f06d885d4",
+  "summary": "0ef64d8ef2d64327880e"
+ },
+ "combo|001110|backend|none": {
+  "plan": "086092b5173ddab9ef59",
+  "summary": "da4e1084ab5536bb9c8b"
+ },
+ "combo|001110|fullstack|cch": {
+  "plan": "f5bc08e0e59750e345f0",
+  "summary": "13099fcb57949c6885bd"
+ },
+ "combo|001110|fullstack|none": {
+  "plan": "f375baf67bd303453b99",
+  "summary": "a4a1034fd0ac7dcd08a4"
+ },
+ "combo|001110|nodesign|cch": {
+  "plan": "81485f03b3647b6c71bb",
+  "summary": "5358ede30927ca9aa953"
+ },
+ "combo|001110|nodesign|none": {
+  "plan": "6fc12d348cce7b6ad1cd",
+  "summary": "0d832b17b677bba97475"
+ },
+ "combo|001111|backend|cch": {
+  "plan": "011a00288e1cb1008c83",
+  "summary": "d961771515dae8d68c12"
+ },
+ "combo|001111|backend|none": {
+  "plan": "1d2f91e38ce52ae39690",
+  "summary": "8f36073783526ec84e6c"
+ },
+ "combo|001111|fullstack|cch": {
+  "plan": "694369bee46905e23a85",
+  "summary": "a428ca506fd86508067c"
+ },
+ "combo|001111|fullstack|none": {
+  "plan": "7c8a867a790b070f7d7b",
+  "summary": "1fb6892e188aa97e8dda"
+ },
+ "combo|001111|nodesign|cch": {
+  "plan": "d49d28e473b11626f9ba",
+  "summary": "3e56b39e7e0865bb7a9e"
+ },
+ "combo|001111|nodesign|none": {
+  "plan": "6f1e8a7ac6608c781b0b",
+  "summary": "13c0a36694bd3dc6e982"
+ },
+ "combo|010000|backend|cch": {
+  "plan": "0e6984637de9c4df87f9",
+  "summary": "e405753b8fcce3a544d8"
+ },
+ "combo|010000|backend|none": {
+  "plan": "2285906b89706a2972bf",
+  "summary": "645dbb3dd995da189bb6"
+ },
+ "combo|010000|fullstack|cch": {
+  "plan": "6601cb0e2721a9cb7db9",
+  "summary": "e405753b8fcce3a544d8"
+ },
+ "combo|010000|fullstack|none": {
+  "plan": "0bfc3482026bcadf551b",
+  "summary": "645dbb3dd995da189bb6"
+ },
+ "combo|010000|nodesign|cch": {
+  "plan": "09a948e3c5e67a1be791",
+  "summary": "e405753b8fcce3a544d8"
+ },
+ "combo|010000|nodesign|none": {
+  "plan": "e10e846f93c002677085",
+  "summary": "645dbb3dd995da189bb6"
+ },
+ "combo|010001|backend|cch": {
+  "plan": "d332bb5c8b6fa020aabb",
+  "summary": "51740511eea57088166d"
+ },
+ "combo|010001|backend|none": {
+  "plan": "86368f759208f2ca301a",
+  "summary": "6ef220344ab5e460324d"
+ },
+ "combo|010001|fullstack|cch": {
+  "plan": "8cd0f0eb33c5a185f7e6",
+  "summary": "51740511eea57088166d"
+ },
+ "combo|010001|fullstack|none": {
+  "plan": "5ec9e6c0d1f1ba8ec475",
+  "summary": "6ef220344ab5e460324d"
+ },
+ "combo|010001|nodesign|cch": {
+  "plan": "69947e5ef92912159a78",
+  "summary": "51740511eea57088166d"
+ },
+ "combo|010001|nodesign|none": {
+  "plan": "e09b2836bd437490ae6b",
+  "summary": "6ef220344ab5e460324d"
+ },
+ "combo|010010|backend|cch": {
+  "plan": "b717b2bfeb849e6362b2",
+  "summary": "babbb39f0eb096d4c155"
+ },
+ "combo|010010|backend|none": {
+  "plan": "2a1b5ee226a9265eb471",
+  "summary": "f11c23cf24d6b664dd6c"
+ },
+ "combo|010010|fullstack|cch": {
+  "plan": "e4aa3b02cc14381bc367",
+  "summary": "83c5a7c0d88f960cf439"
+ },
+ "combo|010010|fullstack|none": {
+  "plan": "63b577c7ab0456220977",
+  "summary": "ad086ca5695ca99d61bd"
+ },
+ "combo|010010|nodesign|cch": {
+  "plan": "96b45fb6e3a38626c3c2",
+  "summary": "83c5a7c0d88f960cf439"
+ },
+ "combo|010010|nodesign|none": {
+  "plan": "9c5ecbe55d24d82f0577",
+  "summary": "ad086ca5695ca99d61bd"
+ },
+ "combo|010011|backend|cch": {
+  "plan": "5a16602cebf83b828c9a",
+  "summary": "865bc6ad32849e385980"
+ },
+ "combo|010011|backend|none": {
+  "plan": "e3febfcb7f077d96bdeb",
+  "summary": "f0ed0ccef7440a359ece"
+ },
+ "combo|010011|fullstack|cch": {
+  "plan": "5b63f0ecfe586e071242",
+  "summary": "f59be387384ad1e6f2d3"
+ },
+ "combo|010011|fullstack|none": {
+  "plan": "bbd288339ea2688dbfd7",
+  "summary": "80bd65b04ff3eea2eb9d"
+ },
+ "combo|010011|nodesign|cch": {
+  "plan": "50f2c9e06efd37c011e4",
+  "summary": "f59be387384ad1e6f2d3"
+ },
+ "combo|010011|nodesign|none": {
+  "plan": "b9c3c18e0dfd35f1b2b0",
+  "summary": "80bd65b04ff3eea2eb9d"
+ },
+ "combo|010100|backend|cch": {
+  "plan": "0e6984637de9c4df87f9",
+  "summary": "e405753b8fcce3a544d8"
+ },
+ "combo|010100|backend|none": {
+  "plan": "2285906b89706a2972bf",
+  "summary": "645dbb3dd995da189bb6"
+ },
+ "combo|010100|fullstack|cch": {
+  "plan": "4ea74ccb454e878606e5",
+  "summary": "98b838fde3d4e0c0737f"
+ },
+ "combo|010100|fullstack|none": {
+  "plan": "28df0bea2b477c11610c",
+  "summary": "1cc084a9c285d638bae7"
+ },
+ "combo|010100|nodesign|cch": {
+  "plan": "09a948e3c5e67a1be791",
+  "summary": "e405753b8fcce3a544d8"
+ },
+ "combo|010100|nodesign|none": {
+  "plan": "e10e846f93c002677085",
+  "summary": "645dbb3dd995da189bb6"
+ },
+ "combo|010101|backend|cch": {
+  "plan": "d332bb5c8b6fa020aabb",
+  "summary": "51740511eea57088166d"
+ },
+ "combo|010101|backend|none": {
+  "plan": "86368f759208f2ca301a",
+  "summary": "6ef220344ab5e460324d"
+ },
+ "combo|010101|fullstack|cch": {
+  "plan": "a95c324f74551e982750",
+  "summary": "8ff28fa2195d592b012d"
+ },
+ "combo|010101|fullstack|none": {
+  "plan": "abbf547b5f263422fee1",
+  "summary": "b4038362f10143ecbef5"
+ },
+ "combo|010101|nodesign|cch": {
+  "plan": "69947e5ef92912159a78",
+  "summary": "51740511eea57088166d"
+ },
+ "combo|010101|nodesign|none": {
+  "plan": "e09b2836bd437490ae6b",
+  "summary": "6ef220344ab5e460324d"
+ },
+ "combo|010110|backend|cch": {
+  "plan": "b717b2bfeb849e6362b2",
+  "summary": "babbb39f0eb096d4c155"
+ },
+ "combo|010110|backend|none": {
+  "plan": "2a1b5ee226a9265eb471",
+  "summary": "f11c23cf24d6b664dd6c"
+ },
+ "combo|010110|fullstack|cch": {
+  "plan": "05aba916969db10453da",
+  "summary": "4d2e01f1106bdada4817"
+ },
+ "combo|010110|fullstack|none": {
+  "plan": "3f4e3be1d29fc79a1687",
+  "summary": "0d70a078130d569a901e"
+ },
+ "combo|010110|nodesign|cch": {
+  "plan": "96b45fb6e3a38626c3c2",
+  "summary": "83c5a7c0d88f960cf439"
+ },
+ "combo|010110|nodesign|none": {
+  "plan": "9c5ecbe55d24d82f0577",
+  "summary": "ad086ca5695ca99d61bd"
+ },
+ "combo|010111|backend|cch": {
+  "plan": "5a16602cebf83b828c9a",
+  "summary": "865bc6ad32849e385980"
+ },
+ "combo|010111|backend|none": {
+  "plan": "e3febfcb7f077d96bdeb",
+  "summary": "f0ed0ccef7440a359ece"
+ },
+ "combo|010111|fullstack|cch": {
+  "plan": "a48ec4ee0eb73ba04841",
+  "summary": "73c89fbd967a8955e2cc"
+ },
+ "combo|010111|fullstack|none": {
+  "plan": "f76191250410059a9cc6",
+  "summary": "facb63e72bd599e8a4af"
+ },
+ "combo|010111|nodesign|cch": {
+  "plan": "50f2c9e06efd37c011e4",
+  "summary": "f59be387384ad1e6f2d3"
+ },
+ "combo|010111|nodesign|none": {
+  "plan": "b9c3c18e0dfd35f1b2b0",
+  "summary": "80bd65b04ff3eea2eb9d"
+ },
+ "combo|011000|backend|cch": {
+  "plan": "424524d1cd2603a0828c",
+  "summary": "549bc2d0863c1670b4f3"
+ },
+ "combo|011000|backend|none": {
+  "plan": "46bc11e58914d2009a1f",
+  "summary": "1f0cef0ccf264f18854a"
+ },
+ "combo|011000|fullstack|cch": {
+  "plan": "fb43845f366ddca803aa",
+  "summary": "549bc2d0863c1670b4f3"
+ },
+ "combo|011000|fullstack|none": {
+  "plan": "fd0564c47f6bb77d7415",
+  "summary": "1f0cef0ccf264f18854a"
+ },
+ "combo|011000|nodesign|cch": {
+  "plan": "bf61ecc24e1be2fb23fd",
+  "summary": "549bc2d0863c1670b4f3"
+ },
+ "combo|011000|nodesign|none": {
+  "plan": "e5220794409e01ae2265",
+  "summary": "1f0cef0ccf264f18854a"
+ },
+ "combo|011001|backend|cch": {
+  "plan": "cdd879290f0117394ca2",
+  "summary": "ca963bc681258fbd64d3"
+ },
+ "combo|011001|backend|none": {
+  "plan": "bfcbbffc1d1daefa6938",
+  "summary": "61cc0980ce12e002077f"
+ },
+ "combo|011001|fullstack|cch": {
+  "plan": "0a0ca7a27503c4e427d1",
+  "summary": "ca963bc681258fbd64d3"
+ },
+ "combo|011001|fullstack|none": {
+  "plan": "b6db84d916f45fa9203f",
+  "summary": "61cc0980ce12e002077f"
+ },
+ "combo|011001|nodesign|cch": {
+  "plan": "2e42c90f2e9dbd4a7309",
+  "summary": "ca963bc681258fbd64d3"
+ },
+ "combo|011001|nodesign|none": {
+  "plan": "870d2e5d901511d95d87",
+  "summary": "61cc0980ce12e002077f"
+ },
+ "combo|011010|backend|cch": {
+  "plan": "123cac68354cc057becd",
+  "summary": "da3e7c29850968c9042d"
+ },
+ "combo|011010|backend|none": {
+  "plan": "19abf5a72ceced6e08cc",
+  "summary": "420d801beab19c5636e6"
+ },
+ "combo|011010|fullstack|cch": {
+  "plan": "974aff66511b352daa20",
+  "summary": "1e28b54e7500fae2f36a"
+ },
+ "combo|011010|fullstack|none": {
+  "plan": "947015a86b15a00fb1b7",
+  "summary": "bb5a5923128dbd887848"
+ },
+ "combo|011010|nodesign|cch": {
+  "plan": "83a74c2f4ff806feca4b",
+  "summary": "1e28b54e7500fae2f36a"
+ },
+ "combo|011010|nodesign|none": {
+  "plan": "dee5157b6104bce5eac8",
+  "summary": "bb5a5923128dbd887848"
+ },
+ "combo|011011|backend|cch": {
+  "plan": "1ff0bbb2664711599622",
+  "summary": "a539ee574b6f2bfeb9b6"
+ },
+ "combo|011011|backend|none": {
+  "plan": "14ce24280b4eecf2be29",
+  "summary": "8cc5363a22e99da04520"
+ },
+ "combo|011011|fullstack|cch": {
+  "plan": "c460aa290a6b4b21db59",
+  "summary": "0440c150279dbcfe127a"
+ },
+ "combo|011011|fullstack|none": {
+  "plan": "2e570ae03a901d0017eb",
+  "summary": "a94b28632f9c7be48678"
+ },
+ "combo|011011|nodesign|cch": {
+  "plan": "fac0d83dae3ed7041240",
+  "summary": "0440c150279dbcfe127a"
+ },
+ "combo|011011|nodesign|none": {
+  "plan": "f3e854e91da506141544",
+  "summary": "a94b28632f9c7be48678"
+ },
+ "combo|011100|backend|cch": {
+  "plan": "424524d1cd2603a0828c",
+  "summary": "549bc2d0863c1670b4f3"
+ },
+ "combo|011100|backend|none": {
+  "plan": "46bc11e58914d2009a1f",
+  "summary": "1f0cef0ccf264f18854a"
+ },
+ "combo|011100|fullstack|cch": {
+  "plan": "32c995b7387bfbcf1b89",
+  "summary": "35c97c3f43ff1e5b1aca"
+ },
+ "combo|011100|fullstack|none": {
+  "plan": "71d1afc94a4f8b5fd8e2",
+  "summary": "e3dfbb71603cfd3b6f16"
+ },
+ "combo|011100|nodesign|cch": {
+  "plan": "bf61ecc24e1be2fb23fd",
+  "summary": "549bc2d0863c1670b4f3"
+ },
+ "combo|011100|nodesign|none": {
+  "plan": "e5220794409e01ae2265",
+  "summary": "1f0cef0ccf264f18854a"
+ },
+ "combo|011101|backend|cch": {
+  "plan": "cdd879290f0117394ca2",
+  "summary": "ca963bc681258fbd64d3"
+ },
+ "combo|011101|backend|none": {
+  "plan": "bfcbbffc1d1daefa6938",
+  "summary": "61cc0980ce12e002077f"
+ },
+ "combo|011101|fullstack|cch": {
+  "plan": "b2eb70aed0c7519359d8",
+  "summary": "e3fc9e9661b7b49f7fa3"
+ },
+ "combo|011101|fullstack|none": {
+  "plan": "6de33e808a6009090e44",
+  "summary": "4e0d150b5510779e9a0d"
+ },
+ "combo|011101|nodesign|cch": {
+  "plan": "2e42c90f2e9dbd4a7309",
+  "summary": "ca963bc681258fbd64d3"
+ },
+ "combo|011101|nodesign|none": {
+  "plan": "870d2e5d901511d95d87",
+  "summary": "61cc0980ce12e002077f"
+ },
+ "combo|011110|backend|cch": {
+  "plan": "123cac68354cc057becd",
+  "summary": "da3e7c29850968c9042d"
+ },
+ "combo|011110|backend|none": {
+  "plan": "19abf5a72ceced6e08cc",
+  "summary": "420d801beab19c5636e6"
+ },
+ "combo|011110|fullstack|cch": {
+  "plan": "d34f79aa293d4c5cd13b",
+  "summary": "23759b3c711804fba620"
+ },
+ "combo|011110|fullstack|none": {
+  "plan": "8354c758b5c1e006ec17",
+  "summary": "a999dc4e4b8e79eebe23"
+ },
+ "combo|011110|nodesign|cch": {
+  "plan": "83a74c2f4ff806feca4b",
+  "summary": "1e28b54e7500fae2f36a"
+ },
+ "combo|011110|nodesign|none": {
+  "plan": "dee5157b6104bce5eac8",
+  "summary": "bb5a5923128dbd887848"
+ },
+ "combo|011111|backend|cch": {
+  "plan": "1ff0bbb2664711599622",
+  "summary": "a539ee574b6f2bfeb9b6"
+ },
+ "combo|011111|backend|none": {
+  "plan": "14ce24280b4eecf2be29",
+  "summary": "8cc5363a22e99da04520"
+ },
+ "combo|011111|fullstack|cch": {
+  "plan": "369b5681bf05e588f69a",
+  "summary": "6badc3b472492111ecef"
+ },
+ "combo|011111|fullstack|none": {
+  "plan": "981b63a90f40a6ca0923",
+  "summary": "052626d5e6d402820dba"
+ },
+ "combo|011111|nodesign|cch": {
+  "plan": "fac0d83dae3ed7041240",
+  "summary": "0440c150279dbcfe127a"
+ },
+ "combo|011111|nodesign|none": {
+  "plan": "f3e854e91da506141544",
+  "summary": "a94b28632f9c7be48678"
+ },
+ "combo|100000|backend|cch": {
+  "plan": "55e87c54f26e09cf2660",
+  "summary": "1a1cec3c6642bbf660da"
+ },
+ "combo|100000|backend|none": {
+  "plan": "a0571ba1d7429f6bcc2a",
+  "summary": "13a9d0c051ec12855018"
+ },
+ "combo|100000|fullstack|cch": {
+  "plan": "2ccac6f5825ad19080aa",
+  "summary": "1a1cec3c6642bbf660da"
+ },
+ "combo|100000|fullstack|none": {
+  "plan": "7212c0d0dee27160ae86",
+  "summary": "13a9d0c051ec12855018"
+ },
+ "combo|100000|nodesign|cch": {
+  "plan": "7afe4ae9f223dd9d7956",
+  "summary": "1a1cec3c6642bbf660da"
+ },
+ "combo|100000|nodesign|none": {
+  "plan": "6fb03a63860c9fa293e0",
+  "summary": "13a9d0c051ec12855018"
+ },
+ "combo|100001|backend|cch": {
+  "plan": "551dfbafb7e5d27d901b",
+  "summary": "5b8397efcab6d32d5072"
+ },
+ "combo|100001|backend|none": {
+  "plan": "ac2dbc587059392ec195",
+  "summary": "dc8e496bb137f982015f"
+ },
+ "combo|100001|fullstack|cch": {
+  "plan": "0e4dd23b8c4b4376f2bf",
+  "summary": "5b8397efcab6d32d5072"
+ },
+ "combo|100001|fullstack|none": {
+  "plan": "014387c276d551ccda41",
+  "summary": "dc8e496bb137f982015f"
+ },
+ "combo|100001|nodesign|cch": {
+  "plan": "541c31c4de7fee97a358",
+  "summary": "5b8397efcab6d32d5072"
+ },
+ "combo|100001|nodesign|none": {
+  "plan": "55cfb6580190f52b4b8e",
+  "summary": "dc8e496bb137f982015f"
+ },
+ "combo|100010|backend|cch": {
+  "plan": "0b780ac147c6107be1e3",
+  "summary": "6c31d67978e72687d5f7"
+ },
+ "combo|100010|backend|none": {
+  "plan": "bd11d5fd70da86835ac7",
+  "summary": "9963ef96ce20bdf4cde1"
+ },
+ "combo|100010|fullstack|cch": {
+  "plan": "d0a66638b1636a45924b",
+  "summary": "0cc477655bd5c6dde617"
+ },
+ "combo|100010|fullstack|none": {
+  "plan": "4880c8f23876bce53672",
+  "summary": "7d0e2a24941860feecdc"
+ },
+ "combo|100010|nodesign|cch": {
+  "plan": "6cb96fdde84daaabb105",
+  "summary": "0cc477655bd5c6dde617"
+ },
+ "combo|100010|nodesign|none": {
+  "plan": "e750dd7a0a1303aa0f8f",
+  "summary": "7d0e2a24941860feecdc"
+ },
+ "combo|100011|backend|cch": {
+  "plan": "7ec98e7aba267b512aca",
+  "summary": "113ab4ab12b55b576741"
+ },
+ "combo|100011|backend|none": {
+  "plan": "7433b180a590e78b7868",
+  "summary": "51afe323ee898d17eff4"
+ },
+ "combo|100011|fullstack|cch": {
+  "plan": "cc2a2dda54fb22018eca",
+  "summary": "b027c50b0c79d274c9d7"
+ },
+ "combo|100011|fullstack|none": {
+  "plan": "944064f6b1b2964443e2",
+  "summary": "2aab23e441d88c8e330a"
+ },
+ "combo|100011|nodesign|cch": {
+  "plan": "4d39832cf25a0e763c0a",
+  "summary": "b027c50b0c79d274c9d7"
+ },
+ "combo|100011|nodesign|none": {
+  "plan": "b2601400e06da2406525",
+  "summary": "2aab23e441d88c8e330a"
+ },
+ "combo|100100|backend|cch": {
+  "plan": "55e87c54f26e09cf2660",
+  "summary": "1a1cec3c6642bbf660da"
+ },
+ "combo|100100|backend|none": {
+  "plan": "a0571ba1d7429f6bcc2a",
+  "summary": "13a9d0c051ec12855018"
+ },
+ "combo|100100|fullstack|cch": {
+  "plan": "16ee9b215b8d37c88443",
+  "summary": "81485da00de1ccaf2bb5"
+ },
+ "combo|100100|fullstack|none": {
+  "plan": "b7711ea84d1cff0bda15",
+  "summary": "43b84e3fe56ea8dabc4c"
+ },
+ "combo|100100|nodesign|cch": {
+  "plan": "7afe4ae9f223dd9d7956",
+  "summary": "1a1cec3c6642bbf660da"
+ },
+ "combo|100100|nodesign|none": {
+  "plan": "6fb03a63860c9fa293e0",
+  "summary": "13a9d0c051ec12855018"
+ },
+ "combo|100101|backend|cch": {
+  "plan": "551dfbafb7e5d27d901b",
+  "summary": "5b8397efcab6d32d5072"
+ },
+ "combo|100101|backend|none": {
+  "plan": "ac2dbc587059392ec195",
+  "summary": "dc8e496bb137f982015f"
+ },
+ "combo|100101|fullstack|cch": {
+  "plan": "ff45df2bbb065bf2cd60",
+  "summary": "3131d7cd077ac5c9dbe1"
+ },
+ "combo|100101|fullstack|none": {
+  "plan": "f1783e7b3948bbfdea1a",
+  "summary": "5bb4f01e79ece030b1ee"
+ },
+ "combo|100101|nodesign|cch": {
+  "plan": "541c31c4de7fee97a358",
+  "summary": "5b8397efcab6d32d5072"
+ },
+ "combo|100101|nodesign|none": {
+  "plan": "55cfb6580190f52b4b8e",
+  "summary": "dc8e496bb137f982015f"
+ },
+ "combo|100110|backend|cch": {
+  "plan": "0b780ac147c6107be1e3",
+  "summary": "6c31d67978e72687d5f7"
+ },
+ "combo|100110|backend|none": {
+  "plan": "bd11d5fd70da86835ac7",
+  "summary": "9963ef96ce20bdf4cde1"
+ },
+ "combo|100110|fullstack|cch": {
+  "plan": "cdf3832a6ac75901faf7",
+  "summary": "663863d1b1e97b473028"
+ },
+ "combo|100110|fullstack|none": {
+  "plan": "7faee1760e8d15aea95f",
+  "summary": "388b61f80e0cd43205ec"
+ },
+ "combo|100110|nodesign|cch": {
+  "plan": "6cb96fdde84daaabb105",
+  "summary": "0cc477655bd5c6dde617"
+ },
+ "combo|100110|nodesign|none": {
+  "plan": "e750dd7a0a1303aa0f8f",
+  "summary": "7d0e2a24941860feecdc"
+ },
+ "combo|100111|backend|cch": {
+  "plan": "7ec98e7aba267b512aca",
+  "summary": "113ab4ab12b55b576741"
+ },
+ "combo|100111|backend|none": {
+  "plan": "7433b180a590e78b7868",
+  "summary": "51afe323ee898d17eff4"
+ },
+ "combo|100111|fullstack|cch": {
+  "plan": "f2cdf0cddd6e63d2fd64",
+  "summary": "03a6fb52086bdb416c5d"
+ },
+ "combo|100111|fullstack|none": {
+  "plan": "49fcf6e90868f707171c",
+  "summary": "c36648fdb04e6c974953"
+ },
+ "combo|100111|nodesign|cch": {
+  "plan": "4d39832cf25a0e763c0a",
+  "summary": "b027c50b0c79d274c9d7"
+ },
+ "combo|100111|nodesign|none": {
+  "plan": "b2601400e06da2406525",
+  "summary": "2aab23e441d88c8e330a"
+ },
+ "combo|101000|backend|cch": {
+  "plan": "d9ac98407583e694cd63",
+  "summary": "e8b0a1ddef9960e2babc"
+ },
+ "combo|101000|backend|none": {
+  "plan": "ec1bbdbc7bc690e2e3ed",
+  "summary": "93bcac0bc9afd1f600de"
+ },
+ "combo|101000|fullstack|cch": {
+  "plan": "3047c282621bc81dcbcb",
+  "summary": "e8b0a1ddef9960e2babc"
+ },
+ "combo|101000|fullstack|none": {
+  "plan": "f8af62d40f83ae2fcf66",
+  "summary": "93bcac0bc9afd1f600de"
+ },
+ "combo|101000|nodesign|cch": {
+  "plan": "940aaa045a8ad381be19",
+  "summary": "e8b0a1ddef9960e2babc"
+ },
+ "combo|101000|nodesign|none": {
+  "plan": "a37b5b7cd531082374c1",
+  "summary": "93bcac0bc9afd1f600de"
+ },
+ "combo|101001|backend|cch": {
+  "plan": "dadcd8785ba0bb611202",
+  "summary": "a0bf1ecedd8c68e59472"
+ },
+ "combo|101001|backend|none": {
+  "plan": "63a6c4f2f2d3a25f6a83",
+  "summary": "6640731b4fe3fb6f9a42"
+ },
+ "combo|101001|fullstack|cch": {
+  "plan": "8a4a4c216fbd41412cba",
+  "summary": "a0bf1ecedd8c68e59472"
+ },
+ "combo|101001|fullstack|none": {
+  "plan": "7e72cce184474b3b2dd9",
+  "summary": "6640731b4fe3fb6f9a42"
+ },
+ "combo|101001|nodesign|cch": {
+  "plan": "69c2ae561a68656c1632",
+  "summary": "a0bf1ecedd8c68e59472"
+ },
+ "combo|101001|nodesign|none": {
+  "plan": "0eb1d3a80a4eefe30254",
+  "summary": "6640731b4fe3fb6f9a42"
+ },
+ "combo|101010|backend|cch": {
+  "plan": "654cda0bcb5d49d61983",
+  "summary": "eefec157a28081cd048a"
+ },
+ "combo|101010|backend|none": {
+  "plan": "050286ad0a00226357e3",
+  "summary": "52dd10af0963aab95d05"
+ },
+ "combo|101010|fullstack|cch": {
+  "plan": "757d36a91577c94fd43f",
+  "summary": "e20d685aa328df86a26b"
+ },
+ "combo|101010|fullstack|none": {
+  "plan": "b3035727d081e779aa0f",
+  "summary": "1ad2850b8ec4eb17d673"
+ },
+ "combo|101010|nodesign|cch": {
+  "plan": "10ee3593d51e44bd1e4e",
+  "summary": "e20d685aa328df86a26b"
+ },
+ "combo|101010|nodesign|none": {
+  "plan": "571cee314b0743763f18",
+  "summary": "1ad2850b8ec4eb17d673"
+ },
+ "combo|101011|backend|cch": {
+  "plan": "f540a25ccd90a59fc900",
+  "summary": "6b89208e03147fa57022"
+ },
+ "combo|101011|backend|none": {
+  "plan": "c7ab392220b69714c595",
+  "summary": "80d6e1b502f317477e96"
+ },
+ "combo|101011|fullstack|cch": {
+  "plan": "45247a261dc5c9f1e1d6",
+  "summary": "e38e8bd02e8bb430371c"
+ },
+ "combo|101011|fullstack|none": {
+  "plan": "7c80cc75105d48c9e7b9",
+  "summary": "462e710ed5dff4670e54"
+ },
+ "combo|101011|nodesign|cch": {
+  "plan": "8350ea78e2f745b6a6a0",
+  "summary": "e38e8bd02e8bb430371c"
+ },
+ "combo|101011|nodesign|none": {
+  "plan": "99457c09c972db2cbc27",
+  "summary": "462e710ed5dff4670e54"
+ },
+ "combo|101100|backend|cch": {
+  "plan": "d9ac98407583e694cd63",
+  "summary": "e8b0a1ddef9960e2babc"
+ },
+ "combo|101100|backend|none": {
+  "plan": "ec1bbdbc7bc690e2e3ed",
+  "summary": "93bcac0bc9afd1f600de"
+ },
+ "combo|101100|fullstack|cch": {
+  "plan": "fe2ac0e8f7933ff89a8b",
+  "summary": "b590bb7f1b5e92b5f6dd"
+ },
+ "combo|101100|fullstack|none": {
+  "plan": "689f754639902489b69d",
+  "summary": "1fb5d33a51cd0bd73f87"
+ },
+ "combo|101100|nodesign|cch": {
+  "plan": "940aaa045a8ad381be19",
+  "summary": "e8b0a1ddef9960e2babc"
+ },
+ "combo|101100|nodesign|none": {
+  "plan": "a37b5b7cd531082374c1",
+  "summary": "93bcac0bc9afd1f600de"
+ },
+ "combo|101101|backend|cch": {
+  "plan": "dadcd8785ba0bb611202",
+  "summary": "a0bf1ecedd8c68e59472"
+ },
+ "combo|101101|backend|none": {
+  "plan": "63a6c4f2f2d3a25f6a83",
+  "summary": "6640731b4fe3fb6f9a42"
+ },
+ "combo|101101|fullstack|cch": {
+  "plan": "28dd7de5c6bba18f1b52",
+  "summary": "6c8eb3598f53a63a26ff"
+ },
+ "combo|101101|fullstack|none": {
+  "plan": "3bbda203b8b7586e9126",
+  "summary": "c28d6c34879af51fe664"
+ },
+ "combo|101101|nodesign|cch": {
+  "plan": "69c2ae561a68656c1632",
+  "summary": "a0bf1ecedd8c68e59472"
+ },
+ "combo|101101|nodesign|none": {
+  "plan": "0eb1d3a80a4eefe30254",
+  "summary": "6640731b4fe3fb6f9a42"
+ },
+ "combo|101110|backend|cch": {
+  "plan": "654cda0bcb5d49d61983",
+  "summary": "eefec157a28081cd048a"
+ },
+ "combo|101110|backend|none": {
+  "plan": "050286ad0a00226357e3",
+  "summary": "52dd10af0963aab95d05"
+ },
+ "combo|101110|fullstack|cch": {
+  "plan": "4dc60da11733e60889ca",
+  "summary": "b685838cc5deb28f3c5d"
+ },
+ "combo|101110|fullstack|none": {
+  "plan": "f8a6af585cb88531e7ba",
+  "summary": "d0640a2c8c3fa4b8defa"
+ },
+ "combo|101110|nodesign|cch": {
+  "plan": "10ee3593d51e44bd1e4e",
+  "summary": "e20d685aa328df86a26b"
+ },
+ "combo|101110|nodesign|none": {
+  "plan": "571cee314b0743763f18",
+  "summary": "1ad2850b8ec4eb17d673"
+ },
+ "combo|101111|backend|cch": {
+  "plan": "f540a25ccd90a59fc900",
+  "summary": "6b89208e03147fa57022"
+ },
+ "combo|101111|backend|none": {
+  "plan": "c7ab392220b69714c595",
+  "summary": "80d6e1b502f317477e96"
+ },
+ "combo|101111|fullstack|cch": {
+  "plan": "ea628f5c39c203f8dfff",
+  "summary": "cbd75b68ed8a6071f707"
+ },
+ "combo|101111|fullstack|none": {
+  "plan": "2333b0b1dfa6bd9bc71c",
+  "summary": "65e4ed706d753e4230d2"
+ },
+ "combo|101111|nodesign|cch": {
+  "plan": "8350ea78e2f745b6a6a0",
+  "summary": "e38e8bd02e8bb430371c"
+ },
+ "combo|101111|nodesign|none": {
+  "plan": "99457c09c972db2cbc27",
+  "summary": "462e710ed5dff4670e54"
+ },
+ "combo|110000|backend|cch": {
+  "plan": "0e6984637de9c4df87f9",
+  "summary": "e405753b8fcce3a544d8"
+ },
+ "combo|110000|backend|none": {
+  "plan": "2285906b89706a2972bf",
+  "summary": "645dbb3dd995da189bb6"
+ },
+ "combo|110000|fullstack|cch": {
+  "plan": "6601cb0e2721a9cb7db9",
+  "summary": "e405753b8fcce3a544d8"
+ },
+ "combo|110000|fullstack|none": {
+  "plan": "0bfc3482026bcadf551b",
+  "summary": "645dbb3dd995da189bb6"
+ },
+ "combo|110000|nodesign|cch": {
+  "plan": "09a948e3c5e67a1be791",
+  "summary": "e405753b8fcce3a544d8"
+ },
+ "combo|110000|nodesign|none": {
+  "plan": "e10e846f93c002677085",
+  "summary": "645dbb3dd995da189bb6"
+ },
+ "combo|110001|backend|cch": {
+  "plan": "d332bb5c8b6fa020aabb",
+  "summary": "51740511eea57088166d"
+ },
+ "combo|110001|backend|none": {
+  "plan": "86368f759208f2ca301a",
+  "summary": "6ef220344ab5e460324d"
+ },
+ "combo|110001|fullstack|cch": {
+  "plan": "8cd0f0eb33c5a185f7e6",
+  "summary": "51740511eea57088166d"
+ },
+ "combo|110001|fullstack|none": {
+  "plan": "5ec9e6c0d1f1ba8ec475",
+  "summary": "6ef220344ab5e460324d"
+ },
+ "combo|110001|nodesign|cch": {
+  "plan": "69947e5ef92912159a78",
+  "summary": "51740511eea57088166d"
+ },
+ "combo|110001|nodesign|none": {
+  "plan": "e09b2836bd437490ae6b",
+  "summary": "6ef220344ab5e460324d"
+ },
+ "combo|110010|backend|cch": {
+  "plan": "b717b2bfeb849e6362b2",
+  "summary": "babbb39f0eb096d4c155"
+ },
+ "combo|110010|backend|none": {
+  "plan": "2a1b5ee226a9265eb471",
+  "summary": "f11c23cf24d6b664dd6c"
+ },
+ "combo|110010|fullstack|cch": {
+  "plan": "e4aa3b02cc14381bc367",
+  "summary": "83c5a7c0d88f960cf439"
+ },
+ "combo|110010|fullstack|none": {
+  "plan": "63b577c7ab0456220977",
+  "summary": "ad086ca5695ca99d61bd"
+ },
+ "combo|110010|nodesign|cch": {
+  "plan": "96b45fb6e3a38626c3c2",
+  "summary": "83c5a7c0d88f960cf439"
+ },
+ "combo|110010|nodesign|none": {
+  "plan": "9c5ecbe55d24d82f0577",
+  "summary": "ad086ca5695ca99d61bd"
+ },
+ "combo|110011|backend|cch": {
+  "plan": "5a16602cebf83b828c9a",
+  "summary": "865bc6ad32849e385980"
+ },
+ "combo|110011|backend|none": {
+  "plan": "e3febfcb7f077d96bdeb",
+  "summary": "f0ed0ccef7440a359ece"
+ },
+ "combo|110011|fullstack|cch": {
+  "plan": "5b63f0ecfe586e071242",
+  "summary": "f59be387384ad1e6f2d3"
+ },
+ "combo|110011|fullstack|none": {
+  "plan": "bbd288339ea2688dbfd7",
+  "summary": "80bd65b04ff3eea2eb9d"
+ },
+ "combo|110011|nodesign|cch": {
+  "plan": "50f2c9e06efd37c011e4",
+  "summary": "f59be387384ad1e6f2d3"
+ },
+ "combo|110011|nodesign|none": {
+  "plan": "b9c3c18e0dfd35f1b2b0",
+  "summary": "80bd65b04ff3eea2eb9d"
+ },
+ "combo|110100|backend|cch": {
+  "plan": "0e6984637de9c4df87f9",
+  "summary": "e405753b8fcce3a544d8"
+ },
+ "combo|110100|backend|none": {
+  "plan": "2285906b89706a2972bf",
+  "summary": "645dbb3dd995da189bb6"
+ },
+ "combo|110100|fullstack|cch": {
+  "plan": "4ea74ccb454e878606e5",
+  "summary": "98b838fde3d4e0c0737f"
+ },
+ "combo|110100|fullstack|none": {
+  "plan": "28df0bea2b477c11610c",
+  "summary": "1cc084a9c285d638bae7"
+ },
+ "combo|110100|nodesign|cch": {
+  "plan": "09a948e3c5e67a1be791",
+  "summary": "e405753b8fcce3a544d8"
+ },
+ "combo|110100|nodesign|none": {
+  "plan": "e10e846f93c002677085",
+  "summary": "645dbb3dd995da189bb6"
+ },
+ "combo|110101|backend|cch": {
+  "plan": "d332bb5c8b6fa020aabb",
+  "summary": "51740511eea57088166d"
+ },
+ "combo|110101|backend|none": {
+  "plan": "86368f759208f2ca301a",
+  "summary": "6ef220344ab5e460324d"
+ },
+ "combo|110101|fullstack|cch": {
+  "plan": "a95c324f74551e982750",
+  "summary": "8ff28fa2195d592b012d"
+ },
+ "combo|110101|fullstack|none": {
+  "plan": "abbf547b5f263422fee1",
+  "summary": "b4038362f10143ecbef5"
+ },
+ "combo|110101|nodesign|cch": {
+  "plan": "69947e5ef92912159a78",
+  "summary": "51740511eea57088166d"
+ },
+ "combo|110101|nodesign|none": {
+  "plan": "e09b2836bd437490ae6b",
+  "summary": "6ef220344ab5e460324d"
+ },
+ "combo|110110|backend|cch": {
+  "plan": "b717b2bfeb849e6362b2",
+  "summary": "babbb39f0eb096d4c155"
+ },
+ "combo|110110|backend|none": {
+  "plan": "2a1b5ee226a9265eb471",
+  "summary": "f11c23cf24d6b664dd6c"
+ },
+ "combo|110110|fullstack|cch": {
+  "plan": "05aba916969db10453da",
+  "summary": "4d2e01f1106bdada4817"
+ },
+ "combo|110110|fullstack|none": {
+  "plan": "3f4e3be1d29fc79a1687",
+  "summary": "0d70a078130d569a901e"
+ },
+ "combo|110110|nodesign|cch": {
+  "plan": "96b45fb6e3a38626c3c2",
+  "summary": "83c5a7c0d88f960cf439"
+ },
+ "combo|110110|nodesign|none": {
+  "plan": "9c5ecbe55d24d82f0577",
+  "summary": "ad086ca5695ca99d61bd"
+ },
+ "combo|110111|backend|cch": {
+  "plan": "5a16602cebf83b828c9a",
+  "summary": "865bc6ad32849e385980"
+ },
+ "combo|110111|backend|none": {
+  "plan": "e3febfcb7f077d96bdeb",
+  "summary": "f0ed0ccef7440a359ece"
+ },
+ "combo|110111|fullstack|cch": {
+  "plan": "a48ec4ee0eb73ba04841",
+  "summary": "73c89fbd967a8955e2cc"
+ },
+ "combo|110111|fullstack|none": {
+  "plan": "f76191250410059a9cc6",
+  "summary": "facb63e72bd599e8a4af"
+ },
+ "combo|110111|nodesign|cch": {
+  "plan": "50f2c9e06efd37c011e4",
+  "summary": "f59be387384ad1e6f2d3"
+ },
+ "combo|110111|nodesign|none": {
+  "plan": "b9c3c18e0dfd35f1b2b0",
+  "summary": "80bd65b04ff3eea2eb9d"
+ },
+ "combo|111000|backend|cch": {
+  "plan": "424524d1cd2603a0828c",
+  "summary": "549bc2d0863c1670b4f3"
+ },
+ "combo|111000|backend|none": {
+  "plan": "46bc11e58914d2009a1f",
+  "summary": "1f0cef0ccf264f18854a"
+ },
+ "combo|111000|fullstack|cch": {
+  "plan": "fb43845f366ddca803aa",
+  "summary": "549bc2d0863c1670b4f3"
+ },
+ "combo|111000|fullstack|none": {
+  "plan": "fd0564c47f6bb77d7415",
+  "summary": "1f0cef0ccf264f18854a"
+ },
+ "combo|111000|nodesign|cch": {
+  "plan": "bf61ecc24e1be2fb23fd",
+  "summary": "549bc2d0863c1670b4f3"
+ },
+ "combo|111000|nodesign|none": {
+  "plan": "e5220794409e01ae2265",
+  "summary": "1f0cef0ccf264f18854a"
+ },
+ "combo|111001|backend|cch": {
+  "plan": "cdd879290f0117394ca2",
+  "summary": "ca963bc681258fbd64d3"
+ },
+ "combo|111001|backend|none": {
+  "plan": "bfcbbffc1d1daefa6938",
+  "summary": "61cc0980ce12e002077f"
+ },
+ "combo|111001|fullstack|cch": {
+  "plan": "0a0ca7a27503c4e427d1",
+  "summary": "ca963bc681258fbd64d3"
+ },
+ "combo|111001|fullstack|none": {
+  "plan": "b6db84d916f45fa9203f",
+  "summary": "61cc0980ce12e002077f"
+ },
+ "combo|111001|nodesign|cch": {
+  "plan": "2e42c90f2e9dbd4a7309",
+  "summary": "ca963bc681258fbd64d3"
+ },
+ "combo|111001|nodesign|none": {
+  "plan": "870d2e5d901511d95d87",
+  "summary": "61cc0980ce12e002077f"
+ },
+ "combo|111010|backend|cch": {
+  "plan": "123cac68354cc057becd",
+  "summary": "da3e7c29850968c9042d"
+ },
+ "combo|111010|backend|none": {
+  "plan": "19abf5a72ceced6e08cc",
+  "summary": "420d801beab19c5636e6"
+ },
+ "combo|111010|fullstack|cch": {
+  "plan": "974aff66511b352daa20",
+  "summary": "1e28b54e7500fae2f36a"
+ },
+ "combo|111010|fullstack|none": {
+  "plan": "947015a86b15a00fb1b7",
+  "summary": "bb5a5923128dbd887848"
+ },
+ "combo|111010|nodesign|cch": {
+  "plan": "83a74c2f4ff806feca4b",
+  "summary": "1e28b54e7500fae2f36a"
+ },
+ "combo|111010|nodesign|none": {
+  "plan": "dee5157b6104bce5eac8",
+  "summary": "bb5a5923128dbd887848"
+ },
+ "combo|111011|backend|cch": {
+  "plan": "1ff0bbb2664711599622",
+  "summary": "a539ee574b6f2bfeb9b6"
+ },
+ "combo|111011|backend|none": {
+  "plan": "14ce24280b4eecf2be29",
+  "summary": "8cc5363a22e99da04520"
+ },
+ "combo|111011|fullstack|cch": {
+  "plan": "c460aa290a6b4b21db59",
+  "summary": "0440c150279dbcfe127a"
+ },
+ "combo|111011|fullstack|none": {
+  "plan": "2e570ae03a901d0017eb",
+  "summary": "a94b28632f9c7be48678"
+ },
+ "combo|111011|nodesign|cch": {
+  "plan": "fac0d83dae3ed7041240",
+  "summary": "0440c150279dbcfe127a"
+ },
+ "combo|111011|nodesign|none": {
+  "plan": "f3e854e91da506141544",
+  "summary": "a94b28632f9c7be48678"
+ },
+ "combo|111100|backend|cch": {
+  "plan": "424524d1cd2603a0828c",
+  "summary": "549bc2d0863c1670b4f3"
+ },
+ "combo|111100|backend|none": {
+  "plan": "46bc11e58914d2009a1f",
+  "summary": "1f0cef0ccf264f18854a"
+ },
+ "combo|111100|fullstack|cch": {
+  "plan": "32c995b7387bfbcf1b89",
+  "summary": "35c97c3f43ff1e5b1aca"
+ },
+ "combo|111100|fullstack|none": {
+  "plan": "71d1afc94a4f8b5fd8e2",
+  "summary": "e3dfbb71603cfd3b6f16"
+ },
+ "combo|111100|nodesign|cch": {
+  "plan": "bf61ecc24e1be2fb23fd",
+  "summary": "549bc2d0863c1670b4f3"
+ },
+ "combo|111100|nodesign|none": {
+  "plan": "e5220794409e01ae2265",
+  "summary": "1f0cef0ccf264f18854a"
+ },
+ "combo|111101|backend|cch": {
+  "plan": "cdd879290f0117394ca2",
+  "summary": "ca963bc681258fbd64d3"
+ },
+ "combo|111101|backend|none": {
+  "plan": "bfcbbffc1d1daefa6938",
+  "summary": "61cc0980ce12e002077f"
+ },
+ "combo|111101|fullstack|cch": {
+  "plan": "b2eb70aed0c7519359d8",
+  "summary": "e3fc9e9661b7b49f7fa3"
+ },
+ "combo|111101|fullstack|none": {
+  "plan": "6de33e808a6009090e44",
+  "summary": "4e0d150b5510779e9a0d"
+ },
+ "combo|111101|nodesign|cch": {
+  "plan": "2e42c90f2e9dbd4a7309",
+  "summary": "ca963bc681258fbd64d3"
+ },
+ "combo|111101|nodesign|none": {
+  "plan": "870d2e5d901511d95d87",
+  "summary": "61cc0980ce12e002077f"
+ },
+ "combo|111110|backend|cch": {
+  "plan": "123cac68354cc057becd",
+  "summary": "da3e7c29850968c9042d"
+ },
+ "combo|111110|backend|none": {
+  "plan": "19abf5a72ceced6e08cc",
+  "summary": "420d801beab19c5636e6"
+ },
+ "combo|111110|fullstack|cch": {
+  "plan": "d34f79aa293d4c5cd13b",
+  "summary": "23759b3c711804fba620"
+ },
+ "combo|111110|fullstack|none": {
+  "plan": "8354c758b5c1e006ec17",
+  "summary": "a999dc4e4b8e79eebe23"
+ },
+ "combo|111110|nodesign|cch": {
+  "plan": "83a74c2f4ff806feca4b",
+  "summary": "1e28b54e7500fae2f36a"
+ },
+ "combo|111110|nodesign|none": {
+  "plan": "dee5157b6104bce5eac8",
+  "summary": "bb5a5923128dbd887848"
+ },
+ "combo|111111|backend|cch": {
+  "plan": "1ff0bbb2664711599622",
+  "summary": "a539ee574b6f2bfeb9b6"
+ },
+ "combo|111111|backend|none": {
+  "plan": "14ce24280b4eecf2be29",
+  "summary": "8cc5363a22e99da04520"
+ },
+ "combo|111111|fullstack|cch": {
+  "plan": "369b5681bf05e588f69a",
+  "summary": "6badc3b472492111ecef"
+ },
+ "combo|111111|fullstack|none": {
+  "plan": "981b63a90f40a6ca0923",
+  "summary": "052626d5e6d402820dba"
+ },
+ "combo|111111|nodesign|cch": {
+  "plan": "fac0d83dae3ed7041240",
+  "summary": "0440c150279dbcfe127a"
+ },
+ "combo|111111|nodesign|none": {
+  "plan": "f3e854e91da506141544",
+  "summary": "a94b28632f9c7be48678"
+ },
+ "default|deep|backend|agy+codex": {
+  "plan": "0d3f14a06ad2dc082d8d",
+  "summary": "002094b1bab2a9f72b7d"
+ },
+ "default|deep|backend|cch": {
+  "plan": "f47f03ac1ae382959f9e",
+  "summary": "7298193ab4a7000cb404"
+ },
+ "default|deep|backend|none": {
+  "plan": "f4b4aeef9e267797452f",
+  "summary": "d87f9e2d4d80737b3eb4"
+ },
+ "default|deep|fullstack|agy+codex": {
+  "plan": "a1ee7fdcd47eb064402e",
+  "summary": "0c4bccadb45e531da5b1"
+ },
+ "default|deep|fullstack|cch": {
+  "plan": "8b8fe3754dc77f973829",
+  "summary": "e277381eec430f676071"
+ },
+ "default|deep|fullstack|none": {
+  "plan": "d303331884f7cb51958d",
+  "summary": "2093b4f904f884cf6c1c",
+  "summary_text": "工作流（/work · 深度多模型）：officlaude（不行依次换 cchclaude、anyclaude、reclaude） 摸底 → officlaude（不行依次换 cchclaude、anyclaude、reclaude） & offiagy（不行换 agy） 双方案 → officlaude（不行依次换 cchclaude、anyclaude、reclaude） 对比合成并拍板 → officlaude（不行依次换 cchclaude、anyclaude、reclaude） 出设计稿 → offiagy（不行换 agy） 审交互 → officlaude（不行依次换 cchclaude、anyclaude、reclaude） 定稿 → Codex 写后端 → offiagy（不行换 agy） 写前端 → officlaude（不行依次换 cchclaude、anyclaude、reclaude） 审阅修复 → Codex 2 轮审查 → 提交推送部署清理。"
+ },
+ "default|deep|nodesign|agy+codex": {
+  "plan": "6267c769e93a5e3829ae",
+  "summary": "a8b1b7dfccbfd2113c68"
+ },
+ "default|deep|nodesign|cch": {
+  "plan": "f2b25c7ba5a351de91a4",
+  "summary": "f8f8c37fbb6a54464fd6"
+ },
+ "default|deep|nodesign|none": {
+  "plan": "ce2bd031182f62f41948",
+  "summary": "83a5607777774707f46d"
+ },
+ "default|default|backend|agy+codex": {
+  "plan": "39024abb5719b907fb4e",
+  "summary": "06ca6f73ba9ae089c2a0"
+ },
+ "default|default|backend|cch": {
+  "plan": "2c6a8090780ad511a1eb",
+  "summary": "6c31d67978e72687d5f7"
+ },
+ "default|default|backend|none": {
+  "plan": "75a046220a6906d26224",
+  "summary": "21040fb07b98a788417c"
+ },
+ "default|default|fullstack|agy+codex": {
+  "plan": "bf30b1faaecd0d7590cb",
+  "summary": "123fba3a4317f10e8b2b"
+ },
+ "default|default|fullstack|cch": {
+  "plan": "79a553b15a335a102517",
+  "summary": "0cc477655bd5c6dde617"
+ },
+ "default|default|fullstack|none": {
+  "plan": "ed5467c984caea4791ff",
+  "summary": "58c693aef9543a816837",
+  "summary_text": "工作流（/work）：offiagy（不行换 agy） 出规划 → officlaude（不行依次换 cchclaude、anyclaude、reclaude） 审阅规划 → Codex 写后端 → offiagy（不行换 agy） 写前端 → officlaude（不行依次换 cchclaude、anyclaude、reclaude） 审阅修复 → 提交推送部署清理。"
+ },
+ "default|default|nodesign|agy+codex": {
+  "plan": "259626f151047f3d77d8",
+  "summary": "123fba3a4317f10e8b2b"
+ },
+ "default|default|nodesign|cch": {
+  "plan": "981d58fa7ae38d834acd",
+  "summary": "0cc477655bd5c6dde617"
+ },
+ "default|default|nodesign|none": {
+  "plan": "41a2e74d3fa4bbc7d146",
+  "summary": "58c693aef9543a816837"
+ },
+ "default|fast|backend|agy+codex": {
+  "plan": "017174abe891f7459cad",
+  "summary": "8558b4924463c9b90c7c"
+ },
+ "default|fast|backend|cch": {
+  "plan": "ff1f60b138602f55588e",
+  "summary": "fa0400524ba3fce1e75d"
+ },
+ "default|fast|backend|none": {
+  "plan": "92de06adc209d803a904",
+  "summary": "947e727f4e0e22f98dda"
+ },
+ "default|fast|fullstack|agy+codex": {
+  "plan": "99ec0de397b3a9c3356e",
+  "summary": "8558b4924463c9b90c7c"
+ },
+ "default|fast|fullstack|cch": {
+  "plan": "f76dfffbab97ea40ffc6",
+  "summary": "fa0400524ba3fce1e75d"
+ },
+ "default|fast|fullstack|none": {
+  "plan": "26a28178034ad9f5d3e8",
+  "summary": "947e727f4e0e22f98dda",
+  "summary_text": "工作流（/work · 快速精简）：offiagy（不行换 agy） 出规划 → Codex 开发 → officlaude（不行依次换 cchclaude、anyclaude、reclaude） 审阅修复 → 提交推送部署清理。"
+ },
+ "default|fast|nodesign|agy+codex": {
+  "plan": "22f02852a58a7fd667d8",
+  "summary": "8558b4924463c9b90c7c"
+ },
+ "default|fast|nodesign|cch": {
+  "plan": "cda8c7c0c369a264e646",
+  "summary": "fa0400524ba3fce1e75d"
+ },
+ "default|fast|nodesign|none": {
+  "plan": "ea83fe0780238e794c00",
+  "summary": "947e727f4e0e22f98dda"
+ },
+ "live|deep|backend|agy+codex": {
+  "plan": "9cbf6f998d0a0808e976",
+  "summary": "c18b90dafc08feccde9f"
+ },
+ "live|deep|backend|cch": {
+  "plan": "cc6118976be64701bef8",
+  "summary": "7298193ab4a7000cb404"
+ },
+ "live|deep|backend|none": {
+  "plan": "7d7bb0af20fec6dfa407",
+  "summary": "c327ad0daa3a472c160f"
+ },
+ "live|deep|fullstack|agy+codex": {
+  "plan": "f6ab0d9a3e10c1a3d864",
+  "summary": "ede5aedfdcc6b6f48e7f"
+ },
+ "live|deep|fullstack|cch": {
+  "plan": "52c446595271220c36c6",
+  "summary": "e277381eec430f676071"
+ },
+ "live|deep|fullstack|none": {
+  "plan": "3571fa102cbdbef6783a",
+  "summary": "922b6c5caba6dd92f1b5",
+  "summary_text": "工作流（/work · 深度多模型）：officlaude（不行依次换 anyclaude、reclaude、cchclaude） 摸底 → officlaude（不行依次换 anyclaude、reclaude、cchclaude） & offiagy（不行换 agy） 双方案 → officlaude（不行依次换 anyclaude、reclaude、cchclaude） 对比合成并拍板 → officlaude（不行依次换 anyclaude、reclaude、cchclaude） 出设计稿 → offiagy（不行换 agy） 审交互 → officlaude（不行依次换 anyclaude、reclaude、cchclaude） 定稿 → Codex 写后端 → offiagy（不行换 agy） 写前端 → officlaude（不行依次换 anyclaude、reclaude、cchclaude） 审阅修复 → Codex 2 轮审查 → 提交推送部署清理。"
+ },
+ "live|deep|nodesign|agy+codex": {
+  "plan": "635aea37ab70dfe7196b",
+  "summary": "653010982fc5548f1996"
+ },
+ "live|deep|nodesign|cch": {
+  "plan": "676071b6477ca6762df5",
+  "summary": "f8f8c37fbb6a54464fd6"
+ },
+ "live|deep|nodesign|none": {
+  "plan": "cf58b29f5c16c760c4eb",
+  "summary": "e5b2c4a03866913241f8"
+ },
+ "live|default|backend|agy+codex": {
+  "plan": "ea34614f52aef64b916a",
+  "summary": "22142c88cff4bca371c9"
+ },
+ "live|default|backend|cch": {
+  "plan": "0b780ac147c6107be1e3",
+  "summary": "6c31d67978e72687d5f7"
+ },
+ "live|default|backend|none": {
+  "plan": "bd11d5fd70da86835ac7",
+  "summary": "9963ef96ce20bdf4cde1"
+ },
+ "live|default|fullstack|agy+codex": {
+  "plan": "8bf76a1980b022360304",
+  "summary": "ac836a208f4b0f96bfe6"
+ },
+ "live|default|fullstack|cch": {
+  "plan": "d0a66638b1636a45924b",
+  "summary": "0cc477655bd5c6dde617"
+ },
+ "live|default|fullstack|none": {
+  "plan": "4880c8f23876bce53672",
+  "summary": "7d0e2a24941860feecdc",
+  "summary_text": "工作流（/work）：offiagy（不行换 agy） 出规划 → officlaude（不行依次换 anyclaude、reclaude、cchclaude） 审阅规划 → Codex 写后端 → offiagy（不行换 agy） 写前端 → officlaude（不行依次换 anyclaude、reclaude、cchclaude） 审阅修复 → 提交推送部署清理。"
+ },
+ "live|default|nodesign|agy+codex": {
+  "plan": "cf21a3ac3427e40e44af",
+  "summary": "ac836a208f4b0f96bfe6"
+ },
+ "live|default|nodesign|cch": {
+  "plan": "6cb96fdde84daaabb105",
+  "summary": "0cc477655bd5c6dde617"
+ },
+ "live|default|nodesign|none": {
+  "plan": "e750dd7a0a1303aa0f8f",
+  "summary": "7d0e2a24941860feecdc"
+ },
+ "live|fast|backend|agy+codex": {
+  "plan": "3f86dd4e03e7775d35e7",
+  "summary": "2d0f52208c780fedbe0a"
+ },
+ "live|fast|backend|cch": {
+  "plan": "8d60dce02b8888b68e62",
+  "summary": "d17d3aee3a2c208a700f"
+ },
+ "live|fast|backend|none": {
+  "plan": "738ef2076bef92cc5d4e",
+  "summary": "dd52f7c1ca911676b80c"
+ },
+ "live|fast|fullstack|agy+codex": {
+  "plan": "02546b50e53eb82bf1e9",
+  "summary": "626fcca0a7719e1badeb"
+ },
+ "live|fast|fullstack|cch": {
+  "plan": "01a436fbb1b8f77437b2",
+  "summary": "c1fc93b0ffcd81595c40"
+ },
+ "live|fast|fullstack|none": {
+  "plan": "4c00e2f6ddd5986b264b",
+  "summary": "9276ec1cc910e9d19b91",
+  "summary_text": "工作流（/work · 快速精简）：offiagy（不行换 agy） 出规划 → Codex 写后端 → offiagy（不行换 agy） 写前端 → officlaude（不行依次换 anyclaude、reclaude、cchclaude） 审阅修复 → 提交推送部署清理。"
+ },
+ "live|fast|nodesign|agy+codex": {
+  "plan": "0a07d7e9e8a261b4c871",
+  "summary": "626fcca0a7719e1badeb"
+ },
+ "live|fast|nodesign|cch": {
+  "plan": "1227f3516f6267419874",
+  "summary": "c1fc93b0ffcd81595c40"
+ },
+ "live|fast|nodesign|none": {
+  "plan": "b6c8e7301e6b54916ca3",
+  "summary": "9276ec1cc910e9d19b91"
+ },
+ "mixed|deep|backend|agy+codex": {
+  "plan": "952b147dc19713411926",
+  "summary": "bc3851549ec980a64721"
+ },
+ "mixed|deep|backend|cch": {
+  "plan": "84238202be151f657460",
+  "summary": "5ff877dc5c1037747c41"
+ },
+ "mixed|deep|backend|none": {
+  "plan": "4f972f5b5a1477562e95",
+  "summary": "2951015bd5ecf24de630"
+ },
+ "mixed|deep|fullstack|agy+codex": {
+  "plan": "f5b82df8098f8ab7ad95",
+  "summary": "9dbda1590cf1a5398372"
+ },
+ "mixed|deep|fullstack|cch": {
+  "plan": "7dbadd7964a1f4633c2d",
+  "summary": "41232ea99e09518988e3"
+ },
+ "mixed|deep|fullstack|none": {
+  "plan": "107e37b2ba8ebba79857",
+  "summary": "9384d25ebe2631903655",
+  "summary_text": "工作流（/work · 深度多模型）：reclaude（不行换 officlaude） 摸底 → reclaude（不行换 officlaude） & agy 双方案 → reclaude（不行换 officlaude） 对比合成并拍板 → Codex（不行换 hermes） 写后端 → offiagy 写前端 → anyclaude 审阅修复 → 提交推送部署清理。"
+ },
+ "mixed|deep|nodesign|agy+codex": {
+  "plan": "011f1fbc7f202c21ba8d",
+  "summary": "9dbda1590cf1a5398372"
+ },
+ "mixed|deep|nodesign|cch": {
+  "plan": "2aa4b9fce54a6500f147",
+  "summary": "41232ea99e09518988e3"
+ },
+ "mixed|deep|nodesign|none": {
+  "plan": "ec77e5fe69116838e1f5",
+  "summary": "9384d25ebe2631903655"
+ },
+ "mixed|default|backend|agy+codex": {
+  "plan": "39b349efc27cabe427ce",
+  "summary": "7a7e8a8d4e225fcb7c00"
+ },
+ "mixed|default|backend|cch": {
+  "plan": "27e54af044bef2c93215",
+  "summary": "1fbb5b30ae0085f00120"
+ },
+ "mixed|default|backend|none": {
+  "plan": "a250a29c6d57d01dfa5a",
+  "summary": "f9784131b0e54efbfe34"
+ },
+ "mixed|default|fullstack|agy+codex": {
+  "plan": "5bbcdd166fe4aab9e57e",
+  "summary": "9b434491a13b7d908b47"
+ },
+ "mixed|default|fullstack|cch": {
+  "plan": "5c0ff28bf6f2b76e5100",
+  "summary": "18dc917598cbe903157c"
+ },
+ "mixed|default|fullstack|none": {
+  "plan": "29aae09e33ce007b2f85",
+  "summary": "7ce2a9c444623bdb9f31",
+  "summary_text": "工作流（/work）：cchclaude 摸底 → cchclaude & officlaude（不行换 codex） 双方案 → cchclaude 对比合成 → cchclaude 出设计稿 → officlaude（不行换 codex） 审交互 → cchclaude 定稿 → Hermes 写后端 → agy（不行依次换 offiagy、reclaude） 写前端 → Codex（不行换 anyclaude） 审阅修复 → Codex 2 轮审查 → 提交推送部署清理。"
+ },
+ "mixed|default|nodesign|agy+codex": {
+  "plan": "995db0fc1f057cba6126",
+  "summary": "a1c092e13fdad17b55d1"
+ },
+ "mixed|default|nodesign|cch": {
+  "plan": "6886e31c4b01b046caf8",
+  "summary": "778d4a9998d0049f839b"
+ },
+ "mixed|default|nodesign|none": {
+  "plan": "373dd847f5acf3de136d",
+  "summary": "221a3e5242cdcef822b9"
+ },
+ "mixed|fast|backend|agy+codex": {
+  "plan": "1be990271d7c27f0444c",
+  "summary": "9f57f313fa245569b7ea"
+ },
+ "mixed|fast|backend|cch": {
+  "plan": "8e0e37b1b398fcc522dc",
+  "summary": "4b5087740521e52f17a8"
+ },
+ "mixed|fast|backend|none": {
+  "plan": "a318908193627e5cfb03",
+  "summary": "897fd59450ef7206871e"
+ },
+ "mixed|fast|fullstack|agy+codex": {
+  "plan": "43d39417b66c4fc1a443",
+  "summary": "9f57f313fa245569b7ea"
+ },
+ "mixed|fast|fullstack|cch": {
+  "plan": "cdb734d0627e9c0c016c",
+  "summary": "4b5087740521e52f17a8"
+ },
+ "mixed|fast|fullstack|none": {
+  "plan": "f65924f98e0f5f026fc3",
+  "summary": "897fd59450ef7206871e",
+  "summary_text": "工作流（/work · 快速精简）：officlaude（不行换 codex） 出规划 → Hermes 开发 → Codex（不行换 anyclaude） 审阅修复 → 提交推送部署清理。"
+ },
+ "mixed|fast|nodesign|agy+codex": {
+  "plan": "a49f8a2765b0941ca31b",
+  "summary": "9f57f313fa245569b7ea"
+ },
+ "mixed|fast|nodesign|cch": {
+  "plan": "c6e6d6b8ba38ee02cc93",
+  "summary": "4b5087740521e52f17a8"
+ },
+ "mixed|fast|nodesign|none": {
+  "plan": "84fbff6f6fe139ec1a41",
+  "summary": "897fd59450ef7206871e"
+ }
+}

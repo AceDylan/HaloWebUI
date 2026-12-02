@@ -301,8 +301,9 @@
 
 	function invalidateOutputs(id: string) {
 		outputRequests.delete(id);
-		const { [id]: _old, ...rest } = outputs;
-		outputs = rest;
+		const remaining = { ...outputs };
+		delete remaining[id];
+		outputs = remaining;
 		if (open[id]) void refreshOutputs(id);
 	}
 

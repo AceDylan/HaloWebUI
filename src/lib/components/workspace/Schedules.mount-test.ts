@@ -214,7 +214,7 @@ describe('Schedules', () => {
 
 describe('Hermes skills, limits and outputs', () => {
 	const submit = () => target.querySelector('[data-schedule-form]').dispatchEvent(
-		new (window as any).Event('submit', { cancelable: true })
+		new Event('submit', { cancelable: true })
 	);
 	it('creates with skills and repeat, including manual entry when discovery is unavailable', async () => {
 		api.getHermesSkills.mockRejectedValue('旧版网关');

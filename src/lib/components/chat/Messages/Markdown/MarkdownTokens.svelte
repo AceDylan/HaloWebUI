@@ -25,6 +25,7 @@
 	import { settings } from '$lib/stores';
 	import { isSvgMarkup, promoteSvgMarkupTokens } from './svgMarkupTokens';
 	import { getHeadingAnchorId } from '$lib/utils/headings';
+	import { isSourceListToken } from '$lib/utils/source-list';
 	import { rewriteDataUrlDownloadLinks } from '$lib/utils/download-links';
 	import { lazyVideoHtml } from '$lib/utils/lazy-video';
 	import KatexHtml from './KatexHtml.svelte';
@@ -403,7 +404,13 @@
 			{/if}
 		{:else if token.type === 'list'}
 			{#if token.ordered}
-				<ol start={token.start || 1} dir="auto">
+				<!-- a list of sources (every item one link) is drawn as source strips by the sci-fi
+				     layer; marked once the reply is complete, so a list being written never re-lays out -->
+				<ol
+					start={token.start || 1}
+					dir="auto"
+					data-halo-sources={!streaming && isSourceListToken(token) ? '' : undefined}
+				>
 					{#each token.items ?? [] as item, itemIdx}
 						<li class="text-start">
 							{#if item?.task}

@@ -29,6 +29,7 @@ const GLOBAL_ORDER = [
 	'scifi.css',
 	'scifi-modes.css',
 	'scifi-cinema.css',
+	'scifi-instruments.css',
 	'halo-orbit.css',
 	'motion-gate.css'
 ];

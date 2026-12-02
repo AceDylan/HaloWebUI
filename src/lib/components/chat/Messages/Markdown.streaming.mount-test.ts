@@ -77,4 +77,18 @@ describe('Markdown while streaming', () => {
 		await sleep(80);
 		expect(streamed.target.textContent).toContain('后半句');
 	});
+
+	it('marks a list of sources only once the reply is complete', async () => {
+		const SOURCES =
+			'**资料来源**\n\n1. [第一篇](https://a.example)\n2. [第二篇](https://b.example)\n\n另外：\n\n1. 普通一项\n';
+		const streamed = mount({ content: SOURCES, streaming: true });
+		await sleep(80);
+		expect(streamed.target.querySelector('ol[data-halo-sources]')).toBeFalsy();
+		streamed.app.$set({ streaming: false });
+		await sleep(1);
+		const marked = streamed.target.querySelectorAll('ol[data-halo-sources]');
+		expect(marked).toHaveLength(1);
+		expect(marked[0].querySelectorAll('li > a')).toHaveLength(2);
+		expect(streamed.target.querySelectorAll('ol')).toHaveLength(2);
+	});
 });

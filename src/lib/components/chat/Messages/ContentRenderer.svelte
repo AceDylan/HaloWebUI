@@ -1496,7 +1496,10 @@
 </div>
 
 {#if needsTruncation && !isExpanded}
-	<div class="relative -mt-20 pt-20 bg-gradient-to-t from-white dark:from-gray-900 to-transparent">
+	<div
+		class="relative -mt-20 pt-20 bg-gradient-to-t from-white dark:from-gray-900 to-transparent"
+		data-halo-show-more
+	>
 		<div class="flex justify-center py-2">
 			<button
 				class="px-4 py-1.5 text-xs font-medium text-gray-600 dark:text-gray-300

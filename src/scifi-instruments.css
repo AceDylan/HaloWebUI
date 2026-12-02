@@ -1,0 +1,493 @@
+/* =====================================================================================
+   Halo sci-fi layer, part four: the instruments. Same switch as scifi.css, scifi-modes.css
+   and scifi-cinema.css (html.halo-scifi; switching it off is the plain look again). The
+   pieces that still looked like the stock app get the star-core grammar the mode pages
+   already speak — instrument glass (a lit top edge and two viewfinder corners, drawn as
+   background layers), cyan for what you can follow, violet for what is quoted or counted:
+   - the reply: its plate, links, inline code, list marks, quotes, tables, rules, sources,
+     the action row under it;
+   Everything here stands still: reading text never moves, and the reply's plate is drawn
+   with a border and background layers only (no backdrop blur, no outer glow: every reply
+   on a long chat paints it, and content-visibility clips what reaches past the message).
+   The heavy colours are dark only; light gets a restrained version.
+   ===================================================================================== */
+
+/* ------------------------------------------------------------------ the reply's plate
+   The formatted reply (responseHtmlFormat) is a card with inline styles (they are kept for
+   copied HTML, hence !important here, as in halo.css). Its grey plate becomes instrument
+   glass: a deep blue the stars show through, the lit edge and corners of .halo-modal. */
+
+html.halo-scifi [data-halo-response-card] [data-halo-response-html-format='inline'] {
+	border-color: rgb(8 145 178 / 0.18) !important;
+	background:
+		linear-gradient(
+				90deg,
+				transparent 6%,
+				rgb(8 145 178 / 0.5) 32%,
+				rgb(124 58 237 / 0.35) 64%,
+				transparent 94%
+			)
+			0 0 / 100% 1px no-repeat,
+		linear-gradient(var(--sf-corner) 0 0) left 10px top 10px / 12px 1px no-repeat,
+		linear-gradient(var(--sf-corner) 0 0) left 10px top 10px / 1px 12px no-repeat,
+		linear-gradient(var(--sf-corner) 0 0) right 10px bottom 10px / 12px 1px no-repeat,
+		linear-gradient(var(--sf-corner) 0 0) right 10px bottom 10px / 1px 12px no-repeat,
+		radial-gradient(90% 60% at 0% 0%, rgb(8 145 178 / 0.05), transparent 70%),
+		rgb(255 255 255 / 0.88) !important;
+	box-shadow:
+		inset 0 1px 0 rgb(255 255 255 / 0.9),
+		0 1px 2px rgb(8 145 178 / 0.06) !important;
+}
+html.halo-scifi.dark [data-halo-response-card] [data-halo-response-html-format='inline'] {
+	border-color: rgb(94 231 255 / 0.14) !important;
+	background:
+		linear-gradient(
+				90deg,
+				transparent 6%,
+				rgb(94 231 255 / 0.55) 32%,
+				rgb(167 139 250 / 0.42) 64%,
+				transparent 94%
+			)
+			0 0 / 100% 1px no-repeat,
+		linear-gradient(var(--sf-corner) 0 0) left 10px top 10px / 12px 1px no-repeat,
+		linear-gradient(var(--sf-corner) 0 0) left 10px top 10px / 1px 12px no-repeat,
+		linear-gradient(var(--sf-corner) 0 0) right 10px bottom 10px / 12px 1px no-repeat,
+		linear-gradient(var(--sf-corner) 0 0) right 10px bottom 10px / 1px 12px no-repeat,
+		radial-gradient(80% 55% at 0% 0%, rgb(94 231 255 / 0.07), transparent 70%),
+		radial-gradient(70% 55% at 100% 100%, rgb(167 139 250 / 0.06), transparent 70%),
+		rgb(9 13 28 / 0.72) !important;
+	box-shadow:
+		inset 0 1px 0 rgb(255 255 255 / 0.04),
+		inset 0 0 0 1px rgb(94 231 255 / 0.025) !important;
+}
+/* the plate's own surface is the glass above */
+html.halo-scifi
+	[data-halo-response-card]
+	[data-halo-response-html-format='inline']
+	> div:first-child {
+	background: transparent !important;
+}
+
+/* ------------------------------------------------------------------ reading: links and code
+   Both renderings (plain markdown and the formatted card). Cyan for what you can follow, with
+   a hairline under it rather than the stock bright blue underline; violet once hovered. */
+
+html.halo-scifi
+	[data-halo-response-card]
+	.markdown-prose
+	a:where(:not([class~='not-prose'] *):not([download]):not([data-hub-note])) {
+	color: #0e7490 !important;
+	text-decoration-line: underline !important;
+	text-decoration-color: rgb(8 145 178 / 0.35) !important;
+	text-decoration-thickness: 1px !important;
+	text-underline-offset: 3px !important;
+	transition:
+		color 0.15s ease,
+		text-decoration-color 0.15s ease;
+}
+html.halo-scifi
+	[data-halo-response-card]
+	.markdown-prose
+	a:where(:not([class~='not-prose'] *):not([download]):not([data-hub-note])):hover {
+	color: #6d28d9 !important;
+	text-decoration-color: rgb(124 58 237 / 0.6) !important;
+}
+html.halo-scifi.dark
+	[data-halo-response-card]
+	.markdown-prose
+	a:where(:not([class~='not-prose'] *):not([download]):not([data-hub-note])) {
+	color: #67e8f9 !important;
+	text-decoration-color: rgb(94 231 255 / 0.32) !important;
+}
+html.halo-scifi.dark
+	[data-halo-response-card]
+	.markdown-prose
+	a:where(:not([class~='not-prose'] *):not([download]):not([data-hub-note])):hover {
+	color: #c4b5fd !important;
+	text-decoration-color: rgb(167 139 250 / 0.7) !important;
+}
+
+/* inline code: a small lit chip instead of the grey (or red) one */
+html.halo-scifi
+	[data-halo-response-card]
+	:is(.codespan, [data-halo-response-html-format] :not(pre) > code) {
+	color: #155e75 !important;
+	background: rgb(8 145 178 / 0.07) !important;
+	box-shadow: inset 0 0 0 1px rgb(8 145 178 / 0.16);
+	border-radius: 6px !important;
+}
+html.halo-scifi.dark
+	[data-halo-response-card]
+	:is(.codespan, [data-halo-response-html-format] :not(pre) > code) {
+	color: #a5f3fc !important;
+	background: rgb(94 231 255 / 0.075) !important;
+	box-shadow: inset 0 0 0 1px rgb(94 231 255 / 0.16);
+}
+
+/* ------------------------------------------------------------------ reading: lists, quotes, rules */
+
+/* list marks: a cyan chevron for bullets (a violet square one level down), violet mono numerals */
+html.halo-scifi [data-halo-response-card] .markdown-prose ul:not(.contains-task-list) > li {
+	list-style-type: disclosure-closed;
+}
+html.halo-scifi
+	[data-halo-response-card]
+	.markdown-prose
+	:is(ul, ol)
+	ul:not(.contains-task-list)
+	> li {
+	list-style-type: square;
+}
+html.halo-scifi [data-halo-response-card] .markdown-prose ul > li::marker {
+	color: var(--scifi-cyan);
+	font-size: 0.8em;
+}
+html.halo-scifi [data-halo-response-card] .markdown-prose :is(ul, ol) ul > li::marker {
+	color: var(--scifi-violet);
+}
+html.halo-scifi [data-halo-response-card] .markdown-prose ol > li::marker {
+	color: var(--scifi-violet);
+	font-family: var(--font-mono);
+	font-size: 0.85em;
+	font-weight: 600;
+}
+/* the formatted card draws its own marks: the same chevron, the same numerals */
+html.halo-scifi [data-halo-response-html-format] ul > li > span:first-child:empty {
+	width: 5px !important;
+	height: 7px !important;
+	margin: 10px 5px 0 6px !important;
+	border-radius: 0 !important;
+	background: var(--scifi-cyan) !important;
+	clip-path: polygon(0 0, 100% 50%, 0 100%);
+	opacity: 1;
+}
+html.halo-scifi [data-halo-response-html-format] ol > li > span:first-child {
+	color: var(--scifi-violet) !important;
+	font-weight: 600 !important;
+}
+
+/* quotes: a violet edge on a faint violet wash */
+html.halo-scifi [data-halo-response-card] .markdown-prose blockquote:not([data-halo-block] *) {
+	border-inline-start-color: rgb(124 58 237 / 0.55);
+	background: linear-gradient(90deg, rgb(124 58 237 / 0.06), transparent 75%);
+	border-radius: 0 8px 8px 0;
+	padding-block: 0.3rem;
+}
+html.halo-scifi.dark [data-halo-response-card] .markdown-prose blockquote:not([data-halo-block] *) {
+	border-inline-start-color: rgb(167 139 250 / 0.65);
+	background: linear-gradient(90deg, rgb(167 139 250 / 0.09), transparent 75%);
+}
+html.halo-scifi [data-halo-block='quote'] {
+	border-color: rgb(124 58 237 / 0.16) !important;
+	border-left-color: var(--scifi-violet) !important;
+	background: linear-gradient(
+		90deg,
+		rgb(124 58 237 / 0.07),
+		rgb(8 145 178 / 0.02) 70%,
+		transparent
+	) !important;
+}
+html.halo-scifi.dark [data-halo-block='quote'] {
+	border-color: rgb(167 139 250 / 0.16) !important;
+	border-left-color: var(--scifi-violet) !important;
+	background: linear-gradient(
+		90deg,
+		rgb(167 139 250 / 0.1),
+		rgb(94 231 255 / 0.025) 70%,
+		transparent
+	) !important;
+}
+
+/* rules: a hairline that is lit in the middle */
+html.halo-scifi [data-halo-response-card] .markdown-prose hr,
+html.halo-scifi [data-halo-block='divider'] {
+	height: 1px;
+	border: 0 !important;
+	background: linear-gradient(
+		90deg,
+		transparent,
+		rgb(8 145 178 / 0.4) 30%,
+		rgb(124 58 237 / 0.3) 70%,
+		transparent
+	) !important;
+}
+html.halo-scifi.dark [data-halo-response-card] .markdown-prose hr,
+html.halo-scifi.dark [data-halo-block='divider'] {
+	background: linear-gradient(
+		90deg,
+		transparent,
+		rgb(94 231 255 / 0.4) 30%,
+		rgb(167 139 250 / 0.32) 70%,
+		transparent
+	) !important;
+}
+
+/* the formatted card's headings: their bar is the cyan → violet beam, the rule under them tinted */
+html.halo-scifi [data-halo-response-html-format] div > span:first-child:has(+ :is(h2, h3, h4, h5)) {
+	background: linear-gradient(180deg, var(--scifi-cyan), var(--scifi-violet)) !important;
+}
+html.halo-scifi.dark
+	[data-halo-response-html-format]
+	div
+	> span:first-child:has(+ :is(h2, h3, h4, h5)) {
+	box-shadow: 0 0 8px -1px rgb(94 231 255 / 0.6) !important;
+}
+html.halo-scifi [data-halo-response-html-format] div:has(> span:first-child + :is(h2, h3, h4, h5)) {
+	border-bottom-color: rgb(8 145 178 / 0.14) !important;
+}
+html.halo-scifi.dark
+	[data-halo-response-html-format]
+	div:has(> span:first-child + :is(h2, h3, h4, h5)) {
+	border-bottom-color: rgb(94 231 255 / 0.12) !important;
+}
+
+/* the conclusion keeps its spectrum edge; its plate joins the glass */
+html.halo-scifi.dark [data-halo-block='highlight'] {
+	background:
+		linear-gradient(180deg, var(--halo-ion), var(--halo-violet) 62%, var(--halo-solar)) left / 3px
+			100% no-repeat,
+		linear-gradient(90deg, rgb(94 231 255 / 0.07), rgb(167 139 250 / 0.03) 80%) !important;
+	border-color: rgb(94 231 255 / 0.12) !important;
+}
+/* thinking and tool steps: the same quiet rows, on the glass instead of grey */
+html.halo-scifi.dark :is([data-halo-block='activity'], [data-halo-block='activity-group']) {
+	background: rgb(94 231 255 / 0.03) !important;
+	border-color: rgb(94 231 255 / 0.1) !important;
+}
+html.halo-scifi.dark [data-halo-block='activity-group'] > summary + div > details {
+	background: rgb(4 7 16 / 0.35) !important;
+	border-color: rgb(94 231 255 / 0.08) !important;
+}
+html.halo-scifi.dark [data-halo-activity-type='reasoning'] > summary + div {
+	border-left-color: rgb(167 139 250 / 0.3);
+}
+
+/* ------------------------------------------------------------------ reading: tables
+   A cyan-lit head row and hairlines; the row under the pointer is marked by a light bar. */
+
+html.halo-scifi [data-halo-response-card] .markdown-prose table:not([data-halo-block] *) thead {
+	background: rgb(8 145 178 / 0.06);
+}
+html.halo-scifi
+	[data-halo-response-card]
+	.markdown-prose
+	table:not([data-halo-block] *)
+	:is(th, td) {
+	border-color: rgb(8 145 178 / 0.12);
+}
+html.halo-scifi [data-halo-response-card] .markdown-prose table:not([data-halo-block] *) th {
+	color: #155e75;
+}
+html.halo-scifi.dark
+	[data-halo-response-card]
+	.markdown-prose
+	table:not([data-halo-block] *)
+	thead {
+	background: rgb(94 231 255 / 0.07);
+}
+html.halo-scifi.dark
+	[data-halo-response-card]
+	.markdown-prose
+	table:not([data-halo-block] *)
+	:is(th, td) {
+	border-color: rgb(94 231 255 / 0.1);
+}
+html.halo-scifi.dark [data-halo-response-card] .markdown-prose table:not([data-halo-block] *) th {
+	color: #a5f3fc;
+}
+html.halo-scifi.dark
+	[data-halo-response-card]
+	.markdown-prose
+	table:not([data-halo-block] *)
+	tbody
+	> tr {
+	background-color: rgb(9 13 28 / 0.45);
+}
+
+html.halo-scifi [data-halo-block='table'] {
+	border-color: rgb(8 145 178 / 0.16) !important;
+}
+html.halo-scifi [data-halo-block='table'] th {
+	background: rgb(8 145 178 / 0.07) !important;
+	color: #155e75 !important;
+	border-color: rgb(8 145 178 / 0.16) !important;
+}
+html.halo-scifi [data-halo-block='table'] td {
+	border-color: rgb(8 145 178 / 0.1) !important;
+}
+html.halo-scifi.dark [data-halo-block='table'] {
+	background: rgb(4 7 16 / 0.3) !important;
+	border-color: rgb(94 231 255 / 0.14) !important;
+}
+html.halo-scifi.dark [data-halo-block='table'] th {
+	background: rgb(94 231 255 / 0.07) !important;
+	color: #a5f3fc !important;
+	border-color: rgb(94 231 255 / 0.14) !important;
+}
+html.halo-scifi.dark [data-halo-block='table'] td {
+	border-color: rgb(94 231 255 / 0.08) !important;
+}
+html.halo-scifi
+	[data-halo-response-card]
+	:is(.markdown-prose table:not([data-halo-block] *), [data-halo-block='table'])
+	tbody
+	> tr:hover {
+	background-color: rgb(8 145 178 / 0.05);
+	box-shadow: inset 2px 0 0 var(--scifi-cyan);
+}
+html.halo-scifi.dark
+	[data-halo-response-card]
+	:is(.markdown-prose table:not([data-halo-block] *), [data-halo-block='table'])
+	tbody
+	> tr:hover {
+	background-color: rgb(94 231 255 / 0.05);
+}
+
+/* ------------------------------------------------------------------ reading: a list of sources
+   An ordered list whose every item is one link (the 资料来源 a search reply ends with) reads as
+   a stack of numbered source strips: the number in a small mono tag, the title in cyan without
+   the underline, the whole strip a target, lit when pointed at. Shape only: the reply's text is
+   not touched: both renderings mark the shape (data-halo-sources, utils/source-list.ts). */
+
+html.halo-scifi [data-halo-response-card] .markdown-prose ol[data-halo-sources],
+html.halo-scifi [data-halo-response-html-format] ol[data-halo-sources] {
+	display: grid !important;
+	gap: 0.375rem;
+	padding-inline-start: 0 !important;
+	list-style: none !important;
+}
+html.halo-scifi [data-halo-response-card] .markdown-prose ol[data-halo-sources] > li,
+html.halo-scifi [data-halo-response-html-format] ol[data-halo-sources] > li {
+	position: relative;
+	margin: 0 !important;
+	padding: 0.4rem 0.75rem 0.4rem 2.9rem !important;
+	border-radius: 8px;
+	border: 1px solid rgb(8 145 178 / 0.16);
+	background: linear-gradient(90deg, rgb(8 145 178 / 0.06), transparent 70%);
+	line-height: 1.55 !important;
+	transition:
+		border-color 0.15s ease,
+		background-color 0.15s ease,
+		box-shadow 0.15s ease;
+}
+/* the number: its own tag (the plain list counts with the list's own counter, so start= holds;
+   the card already prints its number in a span) */
+html.halo-scifi
+	[data-halo-response-card]
+	.markdown-prose
+	ol[data-halo-sources]:not([data-halo-response-html-format] *)
+	> li::before,
+html.halo-scifi [data-halo-response-html-format] ol[data-halo-sources] > li > span:first-child {
+	position: absolute;
+	left: 0.5rem;
+	top: 0.5rem;
+	min-width: 1.75rem !important;
+	width: auto !important;
+	height: auto !important;
+	margin: 0 !important;
+	padding: 0.05rem 0.3rem;
+	display: block !important;
+	border: 0 !important;
+	border-radius: 4px !important;
+	background: rgb(8 145 178 / 0.1) !important;
+	color: #155e75 !important;
+	font-family: var(--font-mono);
+	font-size: 0.6875rem !important;
+	font-weight: 600 !important;
+	line-height: 1.6 !important;
+	letter-spacing: 0.04em;
+	text-align: center;
+	font-variant-numeric: tabular-nums;
+	pointer-events: none;
+}
+html.halo-scifi
+	[data-halo-response-card]
+	.markdown-prose
+	ol[data-halo-sources]:not([data-halo-response-html-format] *)
+	> li::before {
+	content: counter(list-item, decimal-leading-zero);
+}
+html.halo-scifi [data-halo-response-card] .markdown-prose ol[data-halo-sources] > li a,
+html.halo-scifi [data-halo-response-html-format] ol[data-halo-sources] > li > span:last-child > a {
+	text-decoration: none !important;
+	font-weight: 550 !important;
+}
+/* the whole strip is the link's target */
+html.halo-scifi [data-halo-response-card] .markdown-prose ol[data-halo-sources] > li a::after,
+html.halo-scifi
+	[data-halo-response-html-format]
+	ol[data-halo-sources]
+	> li
+	> span:last-child
+	> a::after {
+	content: '';
+	position: absolute;
+	inset: 0;
+	border-radius: inherit;
+}
+html.halo-scifi [data-halo-response-card] .markdown-prose ol[data-halo-sources] > li:hover,
+html.halo-scifi [data-halo-response-html-format] ol[data-halo-sources] > li:hover {
+	border-color: rgb(8 145 178 / 0.4);
+	box-shadow: inset 2px 0 0 var(--scifi-cyan);
+}
+html.halo-scifi.dark [data-halo-response-card] .markdown-prose ol[data-halo-sources] > li,
+html.halo-scifi.dark [data-halo-response-html-format] ol[data-halo-sources] > li {
+	border-color: rgb(94 231 255 / 0.13);
+	background: linear-gradient(90deg, rgb(94 231 255 / 0.06), rgb(9 13 28 / 0.3) 70%);
+}
+html.halo-scifi.dark
+	[data-halo-response-card]
+	.markdown-prose
+	ol[data-halo-sources]:not([data-halo-response-html-format] *)
+	> li::before,
+html.halo-scifi.dark
+	[data-halo-response-html-format]
+	ol[data-halo-sources]
+	> li
+	> span:first-child {
+	background: rgb(94 231 255 / 0.1) !important;
+	color: #a5f3fc !important;
+	box-shadow: inset 0 0 0 1px rgb(94 231 255 / 0.2);
+}
+html.halo-scifi.dark [data-halo-response-card] .markdown-prose ol[data-halo-sources] > li:hover,
+html.halo-scifi.dark [data-halo-response-html-format] ol[data-halo-sources] > li:hover {
+	border-color: rgb(94 231 255 / 0.38);
+	background: linear-gradient(90deg, rgb(94 231 255 / 0.11), rgb(9 13 28 / 0.3) 70%);
+}
+
+/* ------------------------------------------------------------------ the action row under a reply
+   Copy, regenerate and the rest light up cyan under the pointer (and while pressed on touch). */
+
+html.halo-scifi [id^='message-'] .buttons :is(button, a):is(:hover, :active, :focus-visible) {
+	color: #0e7490;
+	background-color: rgb(8 145 178 / 0.08);
+}
+html.halo-scifi.dark [id^='message-'] .buttons :is(button, a):is(:hover, :active, :focus-visible) {
+	color: var(--scifi-cyan);
+	background-color: rgb(94 231 255 / 0.09);
+	box-shadow: inset 0 0 0 1px rgb(94 231 255 / 0.18);
+}
+html.halo-scifi.dark [id^='message-'] .buttons :is(button, a):hover svg {
+	filter: drop-shadow(0 0 4px rgb(94 231 255 / 0.65));
+}
+
+/* a long reply folded: the fade melts into the stage instead of a grey band, the key is a HUD tag */
+html.halo-scifi [data-halo-show-more] {
+	background-image: linear-gradient(to top, var(--sf-fill) 18%, transparent);
+}
+html.halo-scifi [data-halo-show-more] button {
+	font-family: var(--font-mono);
+	letter-spacing: 0.06em;
+	color: #0e7490;
+	background: rgb(255 255 255 / 0.9);
+	border-color: rgb(8 145 178 / 0.3);
+}
+html.halo-scifi.dark [data-halo-show-more] button {
+	color: var(--scifi-cyan);
+	background: rgb(9 13 28 / 0.9);
+	border-color: rgb(94 231 255 / 0.32);
+	box-shadow: 0 0 18px -6px var(--scifi-glow);
+}
+html.halo-scifi [data-halo-show-more] button:hover {
+	border-color: var(--scifi-cyan);
+}

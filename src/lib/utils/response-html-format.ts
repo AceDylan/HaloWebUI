@@ -3,6 +3,7 @@ import { decode } from 'html-entities';
 import { getDataUrlDownloadName } from './download-links';
 import { storedFileId, videoThumbUrl } from './lazy-video';
 import { resolveSafeMarkdownUrl } from './html-safety';
+import { isSourceListText } from './source-list';
 import { hubNoteUrl, splitVaultNotePaths, vaultNotePath } from './hub-embed';
 import {
 	formatToolDuration,
@@ -1250,7 +1251,7 @@ const renderBlock = (block: ParsedBlock, blockId: string) => {
 				})
 				.join('');
 
-			return renderFlowBlock(tag, items, {
+			const list = renderFlowBlock(tag, items, {
 				margin: 0,
 				padding: 0,
 				'list-style': 'none',
@@ -1258,6 +1259,10 @@ const renderBlock = (block: ParsedBlock, blockId: string) => {
 				'font-size': '14.5px',
 				'line-height': 1.78
 			});
+			// a list of sources (every item one link): marked for the sci-fi layer's source strips
+			return block.ordered && isSourceListText(block.items)
+				? list.replace(/^<ol /, '<ol data-halo-sources="" ')
+				: list;
 		}
 
 		case 'code': {

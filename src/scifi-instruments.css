@@ -1237,6 +1237,14 @@ html.halo-scifi [data-halo-table] thead th {
 html.halo-scifi.dark [data-halo-table] thead th {
 	color: rgb(165 243 252 / 0.78);
 }
+/* sortable heads (users) are buttons with grey text of their own: they take the head's */
+html.halo-scifi [data-halo-table] thead th > button {
+	color: inherit;
+	font-weight: inherit;
+}
+html.halo-scifi [data-halo-table] thead th > button:hover {
+	color: var(--scifi-cyan);
+}
 html.halo-scifi [data-halo-table] thead :is(th, tr) {
 	border-color: rgb(8 145 178 / 0.18);
 }

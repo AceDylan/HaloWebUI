@@ -933,18 +933,22 @@
 								AGY（offiagy），不行再换网关上的 agy（Hermes 的 gemini-chat）。
 							</div>
 						</div>
-						<button type="button" class="halo-wb-opt" on:click={openRunnerCheck}>去检测执行器</button>
-						{#if agyPrefs}
-							<button
-								type="button"
-								class="halo-wb-opt hr-nowrap"
-								disabled={agyRefreshing}
-								title="立即从 offiagy models 重新拉取最新模型列表"
-								on:click={refreshAgyModels}
+						<div class="flex flex-wrap justify-end gap-2">
+							<button type="button" class="halo-wb-opt hr-nowrap" on:click={openRunnerCheck}
+								>去检测执行器</button
 							>
-								{agyRefreshing ? '刷新中…' : '刷新模型'}
-							</button>
-						{/if}
+							{#if agyPrefs}
+								<button
+									type="button"
+									class="halo-wb-opt hr-nowrap"
+									disabled={agyRefreshing}
+									title="立即从 offiagy models 重新拉取最新模型列表"
+									on:click={refreshAgyModels}
+								>
+									{agyRefreshing ? '刷新中…' : '刷新模型'}
+								</button>
+							{/if}
+						</div>
 					</div>
 					{#if !agyPrefs || !agyDraft}
 						{#if agyError}

@@ -562,7 +562,7 @@
 					</label>
 					{#if draft.script}
 						<div class="sch-note">
-							运行脚本 <code class="font-mono">{draft.script}</code>。
+							运行脚本 <code class="font-mono">{draft.script}</code>，不经过模型；这里只改名称、时间、次数和发送位置。
 						</div>
 					{:else}
 						<label class="block space-y-1.5">

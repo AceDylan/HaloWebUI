@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
 	checkLabels,
 	formatCheckLabel,
+	formatCheckStatus,
 	formatPlatformLabel,
 	summarizeChecks,
 	filterToolsets,
@@ -19,6 +20,9 @@ describe('Hermes diagnostics', () => {
 		]);
 		expect(formatCheckLabel('session_store')).toBe('会话存储');
 		expect(formatCheckLabel('plugin')).toBe('plugin');
+		expect(['ok', 'degraded', 'unavailable', 'retrying', undefined, 'odd'].map(formatCheckStatus)).toEqual(
+			['正常', '降级', '不可用', '重试中', '未报告', 'odd']
+		);
 	});
 
 	it('counts missing or retrying checks as not ready', () => {

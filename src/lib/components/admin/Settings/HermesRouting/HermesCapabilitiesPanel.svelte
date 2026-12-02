@@ -11,6 +11,7 @@
 	} from '$lib/apis/hermes';
 	import {
 		checkLabels,
+		formatCheckStatus,
 		filterSkills,
 		filterToolsets,
 		skillCategories,
@@ -93,9 +94,7 @@
 			<ul class="tiles">
 				{#each Object.entries(checkLabels) as [key, label]}
 					<li class="tile" class:text-rose-500={status.checks[key]?.status !== 'ok'}>
-						{label} · {status.checks[key]?.status === 'ok'
-							? '正常'
-							: (status.checks[key]?.status ?? '未报告')}
+						{label} · {formatCheckStatus(status.checks[key]?.status)}
 					</li>
 				{/each}
 			</ul>

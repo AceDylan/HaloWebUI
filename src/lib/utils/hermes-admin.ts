@@ -14,8 +14,17 @@ export const checkLabels: Record<string, string> = {
 	gateway: '网关进程',
 	background_queues: '后台队列'
 };
+const checkStates: Record<string, string> = {
+	ok: '正常',
+	degraded: '降级',
+	unavailable: '不可用',
+	retrying: '重试中',
+	unknown: '未知'
+};
 export const formatPlatformLabel = (id: string) => platforms[id] ?? id;
 export const formatCheckLabel = (key: string) => checkLabels[key] ?? key;
+export const formatCheckStatus = (status?: string) =>
+	status ? (checkStates[status] ?? status) : '未报告';
 
 export const summarizeChecks = (checks: Record<string, HermesStatusCheck>) => {
 	const keys = Object.keys(checkLabels);

@@ -27,7 +27,7 @@
 	} from '$lib/apis/hermes';
 	import { getHaloClawConfig } from '$lib/apis/haloclaw';
 	import Spinner from '$lib/components/common/Spinner.svelte';
-	import { RefreshCw } from 'lucide-svelte';
+	import RefreshCw from 'lucide-svelte/icons/refresh-cw';
 	import ModelPicker from './HermesRouting/ModelPicker.svelte';
 	import ChainEditor from './HermesRouting/ChainEditor.svelte';
 	import { formatError } from '$lib/utils/format-error';

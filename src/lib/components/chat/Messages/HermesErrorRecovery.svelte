@@ -22,7 +22,8 @@
 	// again with another of Hermes' models — the composer's model choice (hermes_options
 	// model / provider), read from GET /hermes/model-options like the composer's panel.
 	import { onDestroy, tick } from 'svelte';
-	import { Play, Shuffle } from 'lucide-svelte';
+	import Play from 'lucide-svelte/icons/play';
+	import Shuffle from 'lucide-svelte/icons/shuffle';
 
 	import { getHermesModelOptions, type HermesModelOptions } from '$lib/apis/hermes';
 	import Spinner from '$lib/components/common/Spinner.svelte';

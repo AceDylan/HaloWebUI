@@ -457,43 +457,15 @@ export type HermesStatusSnapshot = {
 };
 
 export type HermesInstalledSkill = { name: string; description: string; category: string };
-export type HermesToolset = {
-	name: string;
-	label: string;
-	description: string;
-	enabled: boolean;
-	configured: boolean;
-	tools: string[];
-};
-export type HermesToolsetsResponse = { platform: string; toolsets: HermesToolset[] };
-export type HermesRunnerCheckItem = {
-	name: string;
-	label: string;
-	engine: string;
-	family: string;
-	available: boolean;
-	state: string;
-	reason: string;
-	resume_at: string | null;
-	checked_at: number | null;
-	layers: { layer: string; ok: boolean; detail: string }[];
-};
-export type HermesRunnersCheckResponse = { runners: HermesRunnerCheckItem[] };
 
-const adminCall = async <T>(token: string, path: string, body?: unknown): Promise<T> => {
-	const res = await fetch(`${WEBUI_API_BASE_URL}/hermes/${path}`, {
-		headers: jsonHeaders(token),
-		...(body === undefined ? {} : { method: 'POST', body: JSON.stringify(body) })
-	});
+const adminCall = async <T>(token: string, path: string): Promise<T> => {
+	const res = await fetch(`${WEBUI_API_BASE_URL}/hermes/${path}`, { headers: jsonHeaders(token) });
 	if (!res.ok) throw await detailOf(res);
 	return res.json();
 };
 export const getHermesStatus = (token: string) => adminCall<HermesStatusSnapshot>(token, 'status');
 export const getHermesSkills = async (token: string) =>
 	(await adminCall<{ skills: HermesInstalledSkill[] }>(token, 'skills')).skills;
-export const getHermesToolsets = (token: string) => adminCall<HermesToolsetsResponse>(token, 'toolsets');
-export const checkHermesRunners = (token: string, names?: string[]) =>
-	adminCall<HermesRunnersCheckResponse>(token, 'runners/check', { names });
 
 // ---- 定时任务 (hermes cron jobs; admin only) ----
 

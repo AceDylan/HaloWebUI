@@ -243,8 +243,7 @@ def test_diagnostic_endpoints_require_admin(monkeypatch):
     app = FastAPI()
     app.include_router(hermes_router.router)
     account = SimpleNamespace(id="u", role="user")
-    cases = [("GET", "/status", "get_status"), ("GET", "/skills", "list_skills"),
-             ("GET", "/toolsets", "list_toolsets"), ("POST", "/runners/check", "check_runners")]
+    cases = [("GET", "/status", "get_status"), ("GET", "/skills", "list_skills")]
     with TestClient(app) as client:
         for method, path, fn in cases:
             upstream = AsyncMock(return_value={"result": fn})
@@ -258,6 +257,10 @@ def test_diagnostic_endpoints_require_admin(monkeypatch):
             account.role = "admin"
             assert client.request(method, path).json() == {"result": fn}
             upstream.assert_awaited_once()
+        # the capability tab's endpoints were removed
+        app.dependency_overrides[get_current_user] = lambda: account
+        assert client.get("/toolsets").status_code in (404, 405)
+        assert client.post("/runners/check").status_code in (404, 405)
 
 
 def test_job_skill_validation_and_explicit_repeat_updates(monkeypatch):

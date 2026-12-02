@@ -131,9 +131,6 @@ const workResponse = (config = workDefaults()): HermesWorkConfigResponse => ({
 
 const api = vi.hoisted(() => ({
 	getHermesStatus: vi.fn(),
-	getHermesSkills: vi.fn(),
-	getHermesToolsets: vi.fn(),
-	checkHermesRunners: vi.fn(),
 	getHermesAgyPrefs: vi.fn(),
 	saveHermesAgyPrefs: vi.fn(),
 	getHermesRouting: vi.fn(),
@@ -163,13 +160,13 @@ const waitFor = async <T>(fn: () => T, what: string): Promise<NonNullable<T>> =>
 let app: any;
 let target: any;
 
-const mount = async () => {
+const mount = async (until = '[data-lane="chat"]') => {
 	(globalThis as any).localStorage.token = 'tok';
 	const { default: Page } = await import('./HermesRouting.svelte');
 	target = document.createElement('div');
 	document.body.appendChild(target);
 	app = new Page({ target });
-	await waitFor(() => target.querySelector('[data-lane="chat"]'), 'the lanes');
+	await waitFor(() => target.querySelector(until), until);
 	return target;
 };
 const text = (el: any) => (el?.textContent ?? '').replace(/\s+/g, ' ').trim();
@@ -190,18 +187,21 @@ const toggleWorkReview = (root: HTMLElement, checked: boolean) => {
 
 beforeEach(() => {
 	api.getHermesStatus.mockResolvedValue({
-		version: '0.21.2', status: 'ok', active_agents: 2, gateway_state: 'running',
-		platforms: [{ id: 'telegram', state: 'connected' }],
-		checks: Object.fromEntries(['state_db', 'session_store', 'config', 'model', 'disk', 'gateway', 'background_queues']
-			.map((key) => [key, { status: 'ok' }]))
+		version: '0.21.2',
+		status: 'ok',
+		active_agents: 2,
+		gateway_state: 'running',
+		platforms: [
+			{ id: 'api_server', state: 'connected', error: null },
+			{ id: 'telegram', state: 'connected', error: null },
+			{ id: 'qqbot', state: 'disconnected', error: '平台连接异常' }
+		],
+		checks: Object.fromEntries(
+			['state_db', 'session_store', 'config', 'model', 'disk', 'gateway', 'background_queues'].map(
+				(key) => [key, { status: 'ok' }]
+			)
+		)
 	});
-	api.getHermesToolsets.mockResolvedValue({ toolsets: [
-		{ name: 'web', label: 'Web', tools: ['fetch_page'], description: 'Browse', enabled: true, configured: true },
-		{ name: 'shell', label: 'Terminal', tools: [], description: 'Local', enabled: false, configured: false }
-	] });
-	api.getHermesSkills.mockResolvedValue([{ name: 'notes', description: 'take notes', category: 'office' }]);
-	api.checkHermesRunners.mockResolvedValue({ runners: [{ name: 'codex', label: 'Codex', available: true,
-		reason: '凭据就绪', layers: [{ layer: 'account', ok: true, detail: '已登录' }] }] });
 	api.getHermesRouting.mockResolvedValue(snapshot());
 	api.getHermesAgyPrefs.mockResolvedValue(agyPrefs());
 	api.getHermesWorkConfig.mockResolvedValue(workResponse());
@@ -650,48 +650,67 @@ describe('Hermes 模型 settings', () => {
 	});
 });
 
-describe('Hermes 诊断视图', () => {
-	it('loads catalogs on demand, filters, checks runners, and keeps pending routing edits', async () => {
+describe('Hermes 网关状态（页头）', () => {
+	const gatewayRow = (root: HTMLElement) => root.querySelector<HTMLElement>('[data-hermes-gateway]')!;
+
+	it('shows one row of chips in the head: online, version, each messaging platform', async () => {
 		const root = await mount();
-		const bar = root.querySelector('[aria-label="Hermes 运行态"]');
-		expect(text(bar)).toContain('Hermes 0.21.2');
-		expect(text(bar)).toContain('Telegram · 已连接');
-		expect(text(bar)).toContain('就绪 7/7');
-		expect(Array.from<HTMLAnchorElement>(bar.querySelectorAll('a')).map((a) => a.getAttribute('href')))
-			.toEqual(['/workspace/schedules', '/settings/analytics', '/settings/haloclaw', '/teams']);
-		expect(api.getHermesSkills).not.toHaveBeenCalled();
-		expect(api.getHermesToolsets).not.toHaveBeenCalled();
-		pill(root, 'main', 'gpt-chat').click();
-		root.querySelector('#hermes-tab-capabilities').click();
-		const panel = root.querySelector('#hermes-panel-capabilities');
-		await waitFor(() => text(panel).includes('fetch_page'), 'tool catalog');
-		expect(text(panel)).toContain('notes');
-		expect(text(panel)).toContain('状态库');
-		const search = panel.querySelector('[aria-label="搜索工具集"]');
-		search.value = 'FETCH';
-		search.dispatchEvent(new Event('input'));
-		await waitFor(() => !text(panel).includes('Terminal'), 'tool filter');
-		expect(text(panel)).toContain('fetch_page');
-		expect(api.checkHermesRunners).not.toHaveBeenCalled();
-		Array.from<HTMLButtonElement>(panel.querySelectorAll('button')).find((b) => text(b) === '检测执行器')!.click();
-		await waitFor(() => text(panel).includes('凭据就绪'), 'runner report');
-		expect(text(panel)).toContain('已登录');
-		expect(root.querySelector('.hr-save').disabled).toBe(false);
-		root.querySelector('#hermes-tab-routing').click();
-		await waitFor(() => pill(root, 'main', 'gpt-chat').getAttribute('aria-checked') === 'true', 'pending draft');
-		root.querySelector('#hermes-tab-capabilities').click();
-		await sleep(10);
-		expect(api.getHermesSkills).toHaveBeenCalledTimes(1);
-		expect(api.getHermesToolsets).toHaveBeenCalledTimes(1);
+		const row = gatewayRow(root);
+		await waitFor(() => text(row).includes('网关在线'), 'gateway state');
+		expect(row.closest('.halo-settings-head')).toBeTruthy();
+		expect(text(row)).toContain('Hermes 0.21.2');
+		expect(row.querySelector('[data-platform="telegram"]')!.getAttribute('data-tone')).toBe('ok');
+		expect(text(row.querySelector('[data-platform="qqbot"]'))).toBe('QQ 已断开');
+		// the web's own gateway is not a chip; no tabs, panels or shortcut links any more
+		expect(row.querySelector('[data-platform="api_server"]')).toBeFalsy();
+		expect(root.querySelector('[role="tablist"]')).toBeFalsy();
+		expect(root.querySelectorAll('a[href="/teams"]')).toHaveLength(0);
+		expect(text(root)).not.toContain('去检测执行器');
 	});
-	it('retries a failed health request independently of the routing draft', async () => {
+
+	it('names the readiness checks that fail when the gateway is degraded', async () => {
+		api.getHermesStatus.mockResolvedValueOnce({
+			version: '0.21.2',
+			status: 'degraded',
+			gateway_state: 'running',
+			platforms: [],
+			checks: { disk: { status: 'degraded' }, state_db: { status: 'ok' }, config: { status: 'unavailable' } }
+		});
+		const root = await mount();
+		const row = gatewayRow(root);
+		await waitFor(() => text(row).includes('网关降级'), 'degraded state');
+		expect(text(row)).toContain('未就绪 · 配置文件、磁盘空间');
+	});
+
+	it('reads 网关连不上 with a retry that works without touching the routing draft', async () => {
 		api.getHermesStatus.mockRejectedValueOnce('网关超时');
 		const root = await mount();
-		const bar = root.querySelector('[aria-label="Hermes 运行态"]');
-		expect(text(bar)).toContain('网关超时');
+		const row = gatewayRow(root);
+		await waitFor(() => text(row).includes('网关连不上'), 'down state');
+		// the routing loaded and stays editable
 		pill(root, 'main', 'gpt-chat').click();
-		Array.from<HTMLButtonElement>(bar.querySelectorAll('button')).find((b) => text(b) === '重试')!.click();
-		await waitFor(() => text(bar).includes('就绪 7/7'), 'retried snapshot');
+		await waitFor(() => !root.querySelector('.hr-save').disabled, 'dirty draft');
+		row.querySelector<HTMLButtonElement>('[data-hermes-gateway-retry]')!.click();
+		await waitFor(() => text(row).includes('网关在线'), 'retried snapshot');
 		expect(root.querySelector('.hr-save').disabled).toBe(false);
+		expect(pill(root, 'main', 'gpt-chat').getAttribute('aria-checked')).toBe('true');
+	});
+
+	it('keeps the head (title, gateway row) when the routing cannot be read', async () => {
+		api.getHermesRouting.mockRejectedValueOnce('boom');
+		const root = await mount('[data-hermes-routing-error]');
+		expect(text(root.querySelector('.halo-settings-head'))).toContain('Hermes 模型');
+		await waitFor(() => text(gatewayRow(root)).includes('网关在线'), 'gateway state');
+		expect(root.querySelector('.hr-bar')).toBeFalsy();
+	});
+
+	it('刷新配置 reads the gateway state again', async () => {
+		const root = await mount();
+		await waitFor(() => text(gatewayRow(root)).includes('网关在线'), 'gateway state');
+		expect(api.getHermesStatus).toHaveBeenCalledTimes(1);
+		Array.from<HTMLButtonElement>(root.querySelectorAll('.halo-settings-head button'))
+			.find((b) => text(b) === '刷新配置')!
+			.click();
+		await waitFor(() => api.getHermesStatus.mock.calls.length === 2, 'second status read');
 	});
 });

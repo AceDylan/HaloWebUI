@@ -67,7 +67,7 @@ def test_status_only_exposes_public_readiness_fields(gateway):
     assert "/private" not in str(snapshot) and "pid" not in snapshot
 
 
-def test_catalogs_read_native_data_and_drop_unexpected_fields(gateway):
+def test_skills_read_native_data_and_drop_unexpected_fields(gateway):
     resp, request = gateway
     resp.json.return_value = {
         "data": [None, {"name": 42}, {"name": "notes", "path": "/private"}]
@@ -76,73 +76,16 @@ def test_catalogs_read_native_data_and_drop_unexpected_fields(gateway):
         "skills": [{"name": "notes", "description": "", "category": ""}]
     }
     assert request.call_args.args == ("GET", "http://hermes.test/v1/skills")
-    resp.json.return_value = {
-        "platform": "api_server",
-        "data": [
-            {
-                "name": "web",
-                "enabled": True,
-                "configured": False,
-                "tools": [123, "search"],
-                "env": "private",
-            },
-        ],
-    }
-    assert asyncio.run(admin.list_toolsets(None, None)) == {
-        "platform": "api_server",
-        "toolsets": [
-            {
-                "name": "web",
-                "description": "",
-                "label": "",
-                "enabled": True,
-                "configured": False,
-                "tools": ["search"],
-            }
-        ],
-    }
-    assert request.call_args.args == ("GET", "http://hermes.test/v1/toolsets")
     resp.json.return_value = {}
     with pytest.raises(HermesSessionsError) as error:
         asyncio.run(admin.list_skills(None, None))
     assert error.value.status_code == 502
 
 
-def test_runner_names_and_layer_allowlist(gateway):
-    resp, request = gateway
-    for invalid in (["x"] * 17, ["x/y"], ["x" * 33]):
-        with pytest.raises(HermesSessionsError) as error:
-            asyncio.run(admin.check_runners(None, None, invalid))
-        assert error.value.status_code == 400
-    request.assert_not_called()
-    resp.json.return_value = {
-        "runners": [
-            None,
-            {
-                "name": "codex",
-                "available": True,
-                "engine": "Codex",
-                "state": "ok",
-                "private": 1,
-                "layers": [
-                    None,
-                    {"layer": "account", "ok": True, "detail": "ready", "private": 1},
-                ],
-            },
-        ]
-    }
-    for names in (None, [], ["codex"]):
-        result = asyncio.run(admin.check_runners(None, None, names))
-        assert request.call_args.args == (
-            "POST",
-            "http://hermes.test/v1/halo-teams/runners/check",
-        )
-        assert request.call_args.kwargs["json"] == {"names": names or []}
-        assert result["runners"][0]["available"]
-        assert result["runners"][0]["layers"] == [
-            {"layer": "account", "ok": True, "detail": "ready"}
-        ]
-        assert "private" not in str(result)
+def test_the_catalog_and_runner_check_calls_are_gone():
+    # The capability tab was dropped (2026-12-02): only status and skills remain.
+    for name in ("list_toolsets", "check_runners", "normalize_toolsets", "normalize_runner_checks"):
+        assert not hasattr(admin, name)
 
 
 @pytest.mark.parametrize(

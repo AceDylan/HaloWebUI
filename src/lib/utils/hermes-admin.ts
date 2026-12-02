@@ -1,4 +1,4 @@
-import type { HermesInstalledSkill, HermesStatusCheck, HermesToolset } from '$lib/apis/hermes';
+import type { HermesStatusCheck, HermesStatusSnapshot } from '$lib/apis/hermes';
 
 const platforms: Record<string, string> = {
 	api_server: 'API 网关',
@@ -14,42 +14,94 @@ export const checkLabels: Record<string, string> = {
 	gateway: '网关进程',
 	background_queues: '后台队列'
 };
-const checkStates: Record<string, string> = {
-	ok: '正常',
-	degraded: '降级',
-	unavailable: '不可用',
-	retrying: '重试中',
+const platformStates: Record<string, string> = {
+	connected: '已连接',
+	running: '已连接',
+	ok: '已连接',
+	connecting: '连接中',
+	retrying: '重连中',
+	disconnected: '已断开',
+	fatal: '连接失败',
+	paused: '已暂停',
 	unknown: '未知'
 };
+const gatewayStates: Record<string, string> = {
+	starting: '启动中',
+	draining: '排空中',
+	stopping: '停止中',
+	stopped: '已停止',
+	degraded: '降级',
+	startup_failed: '启动失败'
+};
+const CONNECTED = new Set(['connected', 'running', 'ok']);
+const RECONNECTING = new Set(['connecting', 'retrying']);
+
 export const formatPlatformLabel = (id: string) => platforms[id] ?? id;
 export const formatCheckLabel = (key: string) => checkLabels[key] ?? key;
-export const formatCheckStatus = (status?: string) =>
-	status ? (checkStates[status] ?? status) : '未报告';
 
-export const summarizeChecks = (checks: Record<string, HermesStatusCheck>) => {
-	const keys = Object.keys(checkLabels);
-	const degradedKeys = keys.filter((key) => checks[key]?.status !== 'ok');
-	return { total: keys.length, okCount: keys.length - degradedKeys.length, degradedKeys };
+/** The readiness checks hermes reported as not ok, known ones first and in their order. */
+export const failedChecks = (checks: Record<string, HermesStatusCheck> | null | undefined) => {
+	const reported = Object.entries(checks ?? {}).filter(([, check]) => check?.status !== 'ok');
+	const order = Object.keys(checkLabels);
+	const rank = (key: string) => (order.includes(key) ? order.indexOf(key) : order.length);
+	return reported.map(([key]) => key).sort((a, b) => rank(a) - rank(b));
 };
 
-export type ToolsetFilter = 'all' | 'enabled' | 'disabled' | 'unconfigured';
-const matches = (query: string, values: string[]) => {
-	const needle = query.trim().toLowerCase();
-	return values.some((value) => value.toLowerCase().includes(needle));
+export type GatewayPlatform = {
+	id: string;
+	label: string;
+	/** ok: connected; warn: (re)connecting; down: disconnected, failed or paused */
+	tone: 'ok' | 'warn' | 'down';
+	state: string;
+	error: string | null;
 };
-export const filterToolsets = (items: HermesToolset[], filter: ToolsetFilter, query: string) =>
-	items.filter(
-		(item) =>
-			(filter === 'all' ||
-				(filter === 'enabled' && item.enabled) ||
-				(filter === 'disabled' && !item.enabled) ||
-				(filter === 'unconfigured' && !item.configured)) &&
-			matches(query, [item.name, item.label, item.description, ...item.tools])
-	);
-export const filterSkills = (items: HermesInstalledSkill[], category: string, query: string) =>
-	items.filter(
-		(item) =>
-			(!category || item.category === category) && matches(query, [item.name, item.description])
-	);
-export const skillCategories = (items: HermesInstalledSkill[]) =>
-	[...new Set(items.map((item) => item.category).filter(Boolean))].sort();
+export type GatewaySummary = {
+	tone: 'ok' | 'warn';
+	label: string;
+	version: string;
+	/** The gateway's own state when it is not simply running (启动中, 排空中…). */
+	gatewayState: string;
+	/** Readiness checks that are not ok, in Chinese. */
+	notReady: string[];
+	platforms: GatewayPlatform[];
+};
+
+/**
+ * The head of 「Hermes 模型」 in one line: online or degraded, the version, each messaging
+ * platform's connection, and (when degraded) which readiness checks failed. The web's own
+ * api_server is left out: the page could not have read the status without it.
+ */
+export const summarizeGateway = (status: HermesStatusSnapshot): GatewaySummary => {
+	const notReady = failedChecks(status.checks).map(formatCheckLabel);
+	const gatewayState =
+		status.gateway_state && status.gateway_state !== 'running' && status.gateway_state !== 'unknown'
+			? (gatewayStates[status.gateway_state] ?? status.gateway_state)
+			: '';
+	// An older gateway that reports no readiness at all reads as online, not as degraded.
+	const healthy = status.status !== 'degraded' && !gatewayState && !notReady.length;
+	const list = (status.platforms ?? [])
+		.map((platform) => {
+			const base = platform.id.split(':').pop() ?? platform.id;
+			return { platform, base };
+		})
+		.filter(({ base }) => base !== 'api_server')
+		.map(({ platform, base }) => ({
+			id: platform.id,
+			label: formatPlatformLabel(base),
+			tone: CONNECTED.has(platform.state)
+				? ('ok' as const)
+				: RECONNECTING.has(platform.state)
+					? ('warn' as const)
+					: ('down' as const),
+			state: platformStates[platform.state] ?? platform.state,
+			error: platform.error ?? null
+		}));
+	return {
+		tone: healthy ? 'ok' : 'warn',
+		label: healthy ? '网关在线' : '网关降级',
+		version: status.version ? status.version.replace(/^v/, '') : '',
+		gatewayState,
+		notReady,
+		platforms: list
+	};
+};

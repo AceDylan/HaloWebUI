@@ -23,7 +23,6 @@ CHECKS = (
     "background_queues",
 )
 COUNTS = ("active_api_runs", "process_completions", "active_delegations")
-RUNNER_NAME = re.compile(r"[a-z0-9_-]{1,32}")
 
 
 async def _admin_call(request, user, method, path, *, json=None, timeout=30):
@@ -178,52 +177,6 @@ def normalize_skills(body):
     ]
 
 
-def normalize_toolsets(body):
-    toolsets = []
-    for row in _named_rows(body, "data"):
-        tools = row.get("tools")
-        toolsets.append(
-            {
-                **{k: _text(row.get(k)) for k in ("name", "label", "description")},
-                "enabled": row.get("enabled") is True,
-                "configured": row.get("configured") is True,
-                "tools": [s for s in tools if _text(s)]
-                if isinstance(tools, list)
-                else [],
-            }
-        )
-    return {"platform": _text(body.get("platform")), "toolsets": toolsets}
-
-
-def normalize_runner_checks(body):
-    runners = []
-    for row in _named_rows(body, "runners"):
-        layers = row.get("layers")
-        runners.append(
-            {
-                **{
-                    k: _text(row.get(k))
-                    for k in ("name", "label", "engine", "family", "state", "reason")
-                },
-                "available": row.get("available") is True,
-                "checked_at": _count(row.get("checked_at")),
-                "resume_at": _text(row.get("resume_at")) or None,
-                "layers": [
-                    {
-                        "layer": _text(layer.get("layer")),
-                        "ok": layer.get("ok") is True,
-                        "detail": _text(layer.get("detail")),
-                    }
-                    for layer in layers
-                    if isinstance(layer, dict) and _text(layer.get("layer"))
-                ]
-                if isinstance(layers, list)
-                else [],
-            }
-        )
-    return runners
-
-
 async def get_status(request, user):
     return normalize_status(await _admin_call(request, user, "GET", "/health/detailed"))
 
@@ -234,25 +187,3 @@ async def list_skills(request, user):
             await _admin_call(request, user, "GET", "/v1/skills")
         )
     }
-
-
-async def list_toolsets(request, user):
-    return normalize_toolsets(await _admin_call(request, user, "GET", "/v1/toolsets"))
-
-
-async def check_runners(request, user, names=None):
-    if names is not None and (
-        not isinstance(names, list)
-        or len(names) > 16
-        or any(not isinstance(n, str) or not RUNNER_NAME.fullmatch(n) for n in names)
-    ):
-        raise HermesSessionsError(400, "执行器名称无效")
-    body = await _admin_call(
-        request,
-        user,
-        "POST",
-        "/v1/halo-teams/runners/check",
-        json={"names": names or []},
-        timeout=45,
-    )
-    return {"runners": normalize_runner_checks(body)}

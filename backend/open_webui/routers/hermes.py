@@ -455,10 +455,6 @@ def _job_error(e: HermesSessionsError):
     return HTTPException(status_code=e.status_code, detail=e.detail)
 
 
-class HermesRunnerCheckForm(BaseModel):
-    names: Optional[list[str]] = Field(default=None, max_length=16)
-
-
 @router.get("/status")
 async def hermes_status(request: Request, user=Depends(get_admin_user)):
     try:
@@ -471,24 +467,6 @@ async def hermes_status(request: Request, user=Depends(get_admin_user)):
 async def hermes_skills(request: Request, user=Depends(get_admin_user)):
     try:
         return await hermes_admin.list_skills(request, user)
-    except HermesSessionsError as e:
-        raise _job_error(e)
-
-
-@router.get("/toolsets")
-async def hermes_toolsets(request: Request, user=Depends(get_admin_user)):
-    try:
-        return await hermes_admin.list_toolsets(request, user)
-    except HermesSessionsError as e:
-        raise _job_error(e)
-
-
-@router.post("/runners/check")
-async def check_hermes_runners(
-    request: Request, form_data: Optional[HermesRunnerCheckForm] = None, user=Depends(get_admin_user)
-):
-    try:
-        return await hermes_admin.check_runners(request, user, form_data.names if form_data else None)
     except HermesSessionsError as e:
         raise _job_error(e)
 

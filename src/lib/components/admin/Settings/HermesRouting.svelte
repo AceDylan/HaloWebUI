@@ -5,7 +5,7 @@
 	// follow the same routing. A save applies from the next message, no restart.
 	// 「AGY 优先」 rides along: the HTML card's offiagy model (a HaloWebUI setting), where team UI
 	// tasks start and offiagy's model (hermes' halo-teams-runners.json); one save bar for all.
-	import { onMount, tick } from 'svelte';
+	import { onMount } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import {
 		getHermesStatus,
@@ -27,11 +27,11 @@
 	} from '$lib/apis/hermes';
 	import { getHaloClawConfig } from '$lib/apis/haloclaw';
 	import Spinner from '$lib/components/common/Spinner.svelte';
+	import { RefreshCw } from 'lucide-svelte';
 	import ModelPicker from './HermesRouting/ModelPicker.svelte';
 	import ChainEditor from './HermesRouting/ChainEditor.svelte';
-	import HermesStatusBar from './HermesRouting/HermesStatusBar.svelte';
-	import HermesCapabilitiesPanel from './HermesRouting/HermesCapabilitiesPanel.svelte';
 	import { formatError } from '$lib/utils/format-error';
+	import { summarizeGateway } from '$lib/utils/hermes-admin';
 	import WorkWorkflowCard from './HermesRouting/WorkWorkflowCard.svelte';
 	import {
 		API_MODE_LABELS,
@@ -62,37 +62,18 @@
 		type AgyDraft
 	} from '$lib/utils/hermes-routing';
 
-	type View = 'routing' | 'capabilities';
-	let view: View = 'routing';
-	let capabilitiesVisited = false;
+	// The gateway's state rides in the head as one row of chips; reading it never holds up
+	// (or fails) the routing below.
 	let status: HermesStatusSnapshot | null = null;
 	let statusLoading = false;
 	let statusError = '';
 
-	function selectView(next: View) {
-		view = next;
-		if (next === 'capabilities') capabilitiesVisited = true;
-	}
-	async function openRunnerCheck() {
-		selectView('capabilities');
-		await tick();
-		document.getElementById('hermes-check-runners')?.focus();
-	}
-	async function tabKey(event: KeyboardEvent) {
-		if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
-		event.preventDefault();
-		const next = event.key === 'Home' ? 'routing' : event.key === 'End' ? 'capabilities' :
-			view === 'routing' ? 'capabilities' : 'routing';
-		selectView(next);
-		await tick();
-		document.getElementById(`hermes-tab-${next}`)?.focus();
-	}
 	async function loadStatus() {
 		if (statusLoading) return;
 		statusLoading = true;
-		statusError = '';
 		try {
 			status = await getHermesStatus(localStorage.token);
+			statusError = '';
 		} catch (e) {
 			statusError = formatError(e);
 		} finally {
@@ -270,6 +251,7 @@
 		return () => clearTimeout(confirmTimer);
 	});
 
+	$: gateway = status ? summarizeGateway(status) : null;
 	$: models = snap?.models ?? [];
 	$: customModels = models.filter((m) => m.auth_kind !== 'oauth');
 	$: oauthModels = models.filter((m) => m.auth_kind === 'oauth');
@@ -604,46 +586,69 @@
 						Hermes 用哪个模型回答、失败了换谁、子代理和后台小任务用谁。和
 						Telegram、命令行是同一份配置，保存后下一条消息起生效，不用重启。对话里单独选过模型的不受影响。
 					</p>
+					<!-- the gateway in one row: state, version, each messaging platform -->
+					<div class="hr-gw mt-2.5" role="status" aria-label="Hermes 网关状态" data-hermes-gateway>
+						{#if statusError}
+							<span class="hr-gw-core" data-tone="down" title={statusError}>
+								<span class="hr-gw-pulse" aria-hidden="true"></span>网关连不上
+							</span>
+							<button
+								type="button"
+								class="hr-mini-btn hr-gw-retry"
+								disabled={statusLoading}
+								on:click={loadStatus}
+								data-hermes-gateway-retry
+							>
+								<RefreshCw class="size-3" strokeWidth={2.25} aria-hidden="true" />
+								<span>{statusLoading ? '重试中…' : '重试'}</span>
+							</button>
+						{:else if gateway}
+							<span class="hr-gw-core" data-tone={gateway.tone}>
+								<span class="hr-gw-pulse" aria-hidden="true"></span>{gateway.label}
+							</span>
+							{#if gateway.version}
+								<span class="hr-gw-chip hr-gw-version" title="Hermes 版本">Hermes {gateway.version}</span>
+							{/if}
+							{#if gateway.gatewayState}
+								<span class="hr-gw-chip" data-tone="warn">{gateway.gatewayState}</span>
+							{/if}
+							{#if gateway.notReady.length}
+								<span class="hr-gw-chip hr-gw-wrap" data-tone="warn" title="就绪检查没通过的项">
+									未就绪 · {gateway.notReady.join('、')}
+								</span>
+							{/if}
+							{#each gateway.platforms as platform (platform.id)}
+								<span
+									class="hr-gw-chip"
+									data-tone={platform.tone}
+									data-platform={platform.id}
+									title="{platform.label}{platform.state}{platform.error ? `：${platform.error}` : ''}"
+								>
+									<span class="hr-gw-led" aria-hidden="true"></span>{platform.label}
+									{#if platform.tone !== 'ok'}<span class="hr-gw-sub">{platform.state}</span>{/if}
+								</span>
+							{/each}
+						{:else}
+							<span class="hr-gw-core" data-tone="idle">
+								<span class="hr-gw-pulse" aria-hidden="true"></span>读取网关状态…
+							</span>
+						{/if}
+					</div>
 				</div>
 				<button
 					type="button"
 					class="halo-wb-opt hr-nowrap"
 					disabled={refreshing || saving || dirty}
-					title={dirty ? '请先保存或放弃当前改动' : '重新读取最新配置'}
+					title={dirty ? '请先保存或放弃当前改动' : '重新读取最新配置和网关状态'}
 					on:click={reloadAll}
 				>
 					{refreshing ? '刷新中…' : '刷新配置'}
 				</button>
 			</div>
-		</section>
-		<HermesStatusBar {status} loading={statusLoading} error={statusError} onRefresh={loadStatus} onOpenCapabilities={() => selectView('capabilities')} />
-		<div class="mb-3 flex flex-wrap gap-2" role="tablist" aria-label="Hermes 设置">
-			{#each ['routing', 'capabilities'] as id}
-				<button type="button" role="tab" id="hermes-tab-{id}" aria-controls="hermes-panel-{id}"
-					aria-selected={view === id} tabindex={view === id ? 0 : -1} class="halo-wb-opt"
-					class:font-bold={view === id} class:underline={view === id}
-					on:keydown={tabKey} on:click={() => selectView(id === 'routing' ? 'routing' : 'capabilities')}>
-					{id === 'routing' ? '模型与工作流' : '运行态与能力'}
-				</button>
-			{/each}
-		</div>
-		<div id="hermes-panel-capabilities" role="tabpanel" aria-labelledby="hermes-tab-capabilities" hidden={view !== 'capabilities'}>
-			{#if capabilitiesVisited}
-				<HermesCapabilitiesPanel {status} {statusLoading} {statusError} onRefreshStatus={loadStatus} />
-			{/if}
-		</div>
-		<div id="hermes-panel-routing" role="tabpanel" aria-labelledby="hermes-tab-routing" hidden={view !== 'routing'}>
-		{#if loading}
-			<div class="flex h-full items-center justify-center"><Spinner /></div>
-		{:else if loadError || !snap || !draft}
-			<section class="halo-settings-head glass-section p-5">
-				<p class="mt-2 text-xs text-rose-500">读取失败：{loadError}</p>
-				<button type="button" class="halo-wb-opt mt-3" on:click={() => load()}>重试</button>
-			</section>
-		{:else}
-			<section class="glass-section p-4 mb-3">
+
+			{#if !loading && !loadError && snap && draft}
 				<!-- the star-core: every lane at a glance, reflecting unsaved edits -->
-				<div class="hr-lanes">
+				<div class="hr-lanes mt-4">
 					{#each lanes(draft, agyDraft, uiChain, workDraft) as lane (lane.key)}
 						<div class="hr-lane" data-lane={lane.key}>
 							<span class="hr-lane-title">{lane.title}</span>
@@ -697,8 +702,17 @@
 						未保存：{changeLines.length} 处改动，上面是改完后的样子
 					</div>
 				{/if}
-			</section>
+			{/if}
+		</section>
 
+		{#if loading}
+			<div class="flex items-center justify-center py-10"><Spinner /></div>
+		{:else if loadError || !snap || !draft}
+			<section class="glass-section p-5" data-hermes-routing-error>
+				<p class="text-xs text-rose-500">读取失败：{loadError}</p>
+				<button type="button" class="halo-wb-opt mt-3" on:click={() => load()}>重试</button>
+			</section>
+		{:else}
 			<div class="space-y-3 pb-4">
 				<!-- the model array -->
 				<section class="glass-item hr-card px-4 py-3" data-section="models">
@@ -933,22 +947,17 @@
 								AGY（offiagy），不行再换网关上的 agy（Hermes 的 gemini-chat）。
 							</div>
 						</div>
-						<div class="flex flex-wrap justify-end gap-2">
-							<button type="button" class="halo-wb-opt hr-nowrap" on:click={openRunnerCheck}
-								>去检测执行器</button
+						{#if agyPrefs}
+							<button
+								type="button"
+								class="halo-wb-opt hr-nowrap"
+								disabled={agyRefreshing}
+								title="立即从 offiagy models 重新拉取最新模型列表"
+								on:click={refreshAgyModels}
 							>
-							{#if agyPrefs}
-								<button
-									type="button"
-									class="halo-wb-opt hr-nowrap"
-									disabled={agyRefreshing}
-									title="立即从 offiagy models 重新拉取最新模型列表"
-									on:click={refreshAgyModels}
-								>
-									{agyRefreshing ? '刷新中…' : '刷新模型'}
-								</button>
-							{/if}
-						</div>
+								{agyRefreshing ? '刷新中…' : '刷新模型'}
+							</button>
+						{/if}
 					</div>
 					{#if !agyPrefs || !agyDraft}
 						{#if agyError}
@@ -1233,10 +1242,9 @@
 				</section>
 			</div>
 		{/if}
-		</div>
 	</div>
 
-	{#if snap && draft && (view === 'routing' || dirty || conflict)}
+	{#if snap && draft}
 		<div class="hr-bar" class:hr-bar-dirty={dirty || conflict}>
 			<div class="hr-bar-text">
 				{#if conflict}
@@ -1393,6 +1401,137 @@
 		color: rgb(217 119 6);
 	}
 
+	/* ---- the gateway row in the head: a breathing state core, then small chips ---- */
+	.hr-gw {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.35rem;
+		min-height: 1.6rem;
+	}
+	.hr-gw-core,
+	.hr-gw-chip {
+		--hr-tone: rgb(100 116 139);
+		display: inline-flex;
+		align-items: center;
+		white-space: nowrap;
+		max-width: 100%;
+	}
+	.hr-gw-core {
+		gap: 0.45rem;
+		border-radius: 999px;
+		border: 1px solid color-mix(in srgb, var(--hr-tone) 35%, transparent);
+		background: color-mix(in srgb, var(--hr-tone) 10%, transparent);
+		padding: 0.16rem 0.6rem 0.16rem 0.5rem;
+		font-size: 0.7rem;
+		font-weight: 600;
+		letter-spacing: 0.04em;
+		color: var(--hr-tone);
+	}
+	.hr-gw-chip {
+		gap: 0.3rem;
+		border-radius: 0.45rem;
+		padding: 0.08rem 0.42rem;
+		font-size: 0.66rem;
+		color: rgb(71 85 105);
+		background: rgb(100 116 139 / 0.1);
+	}
+	.hr-gw-wrap {
+		white-space: normal;
+	}
+	:global(.dark) .hr-gw-chip {
+		color: rgb(203 213 225);
+		background: rgb(255 255 255 / 0.06);
+	}
+	.hr-gw > [data-tone='ok'] {
+		--hr-tone: #059669;
+	}
+	.hr-gw > [data-tone='warn'] {
+		--hr-tone: #d97706;
+	}
+	.hr-gw > [data-tone='down'] {
+		--hr-tone: #e11d48;
+	}
+	:global(.dark) .hr-gw > [data-tone='ok'] {
+		--hr-tone: #34d399;
+	}
+	:global(.dark) .hr-gw > [data-tone='warn'] {
+		--hr-tone: #fbbf24;
+	}
+	:global(.dark) .hr-gw > [data-tone='down'] {
+		--hr-tone: #fb7185;
+	}
+	.hr-gw-chip[data-tone='warn'],
+	.hr-gw-chip[data-tone='down'] {
+		color: var(--hr-tone);
+		background: color-mix(in srgb, var(--hr-tone) 13%, transparent);
+	}
+	.hr-gw-version {
+		font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+		letter-spacing: 0.02em;
+	}
+	.hr-gw-sub {
+		opacity: 0.8;
+	}
+	.hr-gw-led,
+	.hr-gw-pulse {
+		position: relative;
+		flex: none;
+		border-radius: 999px;
+		background: var(--hr-tone);
+	}
+	.hr-gw-led {
+		width: 0.38rem;
+		height: 0.38rem;
+	}
+	.hr-gw-pulse {
+		width: 0.45rem;
+		height: 0.45rem;
+		box-shadow: 0 0 0 2px color-mix(in srgb, var(--hr-tone) 22%, transparent);
+	}
+	/* the breath: a ring that swells and fades (transform + opacity only) */
+	.hr-gw-core:not([data-tone='idle']) .hr-gw-pulse::after {
+		content: '';
+		position: absolute;
+		inset: -0.2rem;
+		border-radius: inherit;
+		border: 1px solid var(--hr-tone);
+		animation: hr-gw-breathe 2.4s ease-out infinite;
+	}
+	@keyframes hr-gw-breathe {
+		from {
+			transform: scale(0.6);
+			opacity: 0.9;
+		}
+		to {
+			transform: scale(1.9);
+			opacity: 0;
+		}
+	}
+	:global(html.halo-scifi.dark) .hr-gw-core {
+		background: radial-gradient(
+			120% 160% at 0% 50%,
+			color-mix(in srgb, var(--hr-tone) 20%, transparent),
+			rgb(9 13 28 / 0.6) 75%
+		);
+		box-shadow: 0 0 14px -6px var(--hr-tone);
+	}
+	:global(html.halo-scifi.dark) .hr-gw-led,
+	:global(html.halo-scifi.dark) .hr-gw-pulse {
+		box-shadow: 0 0 6px var(--hr-tone);
+	}
+	.hr-gw-retry {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.25rem;
+	}
+	@media (pointer: coarse) {
+		.hr-gw-retry {
+			min-height: 2.25rem;
+			padding: 0 0.75rem;
+		}
+	}
+
 	/* star-core: the primary is a reactor core with a spinning orbit, beams carry a pulse */
 	:global(html.halo-scifi) .hr-core:not(.hr-follow) {
 		border-color: var(--scifi-cyan);
@@ -1480,7 +1619,8 @@
 	@media (prefers-reduced-motion: reduce), (max-width: 767px), (hover: none) and (pointer: coarse) {
 		:global(html.halo-scifi) .hr-core:not(.hr-follow) .hr-orbit,
 		:global(html.halo-scifi.dark) .hr-beam:not(.hr-beam-off)::before,
-		.hr-probe[data-state='run'] {
+		.hr-probe[data-state='run'],
+		.hr-gw-core:not([data-tone='idle']) .hr-gw-pulse::after {
 			animation: none !important;
 		}
 		:global(html.halo-scifi.dark) .hr-beam:not(.hr-beam-off)::before { display: none; }

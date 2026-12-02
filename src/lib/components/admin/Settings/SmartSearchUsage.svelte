@@ -100,7 +100,7 @@
 		<div class="text-xs text-gray-500">{tr('还没有搜索记录。', 'No searches recorded yet.')}</div>
 	{:else if rows.length > 0}
 		<div class="overflow-x-auto">
-			<table class="w-full text-xs tabular-nums">
+			<table class="w-full text-xs tabular-nums" data-halo-table="compact">
 				<thead class="whitespace-nowrap text-gray-400">
 					<tr>
 						<th class="py-1 pr-2 text-left font-normal">{tr('来源', 'Source')}</th>

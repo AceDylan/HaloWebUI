@@ -381,7 +381,7 @@
 			</div>
 			{#if showDailyTable}
 				<div class="{card} mt-3 max-h-64 overflow-auto">
-					<table class="w-full whitespace-nowrap text-sm">
+					<table class="w-full whitespace-nowrap text-sm" data-halo-table>
 						<thead class="sticky top-0 bg-gray-50/95 dark:bg-gray-850/95">
 							<tr>
 								<th class="{th} text-left">日期</th>
@@ -414,7 +414,7 @@
 						{group.title}
 					</h3>
 					<div class="overflow-x-auto">
-						<table class="w-full whitespace-nowrap text-sm">
+						<table class="w-full whitespace-nowrap text-sm" data-halo-table>
 							<thead class="bg-gray-50/80 dark:bg-gray-850/50">
 								<tr>
 									<th class="{th} text-left">名称</th>
@@ -484,7 +484,7 @@
 				<span class="workspace-count-pill !py-0.5 !text-xs">{filtered.length}</span>
 			</div>
 			<div class="overflow-x-auto">
-				<table class="w-full text-sm" data-halo-runner-rows>
+				<table class="w-full text-sm" data-halo-runner-rows data-halo-table>
 					<thead class="bg-gray-50/80 dark:bg-gray-850/50">
 						<tr>
 							<th class="{th} text-left">任务</th>

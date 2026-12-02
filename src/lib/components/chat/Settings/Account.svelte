@@ -12,6 +12,9 @@
 	import Groups from '$lib/components/admin/Users/Groups.svelte';
 	import UsersSolid from '$lib/components/icons/UsersSolid.svelte';
 	import WrenchSolid from '$lib/components/icons/WrenchSolid.svelte';
+	import Bolt from '$lib/components/icons/Bolt.svelte';
+	import ChartBar from '$lib/components/icons/ChartBar.svelte';
+	import LockClosed from '$lib/components/icons/LockClosed.svelte';
 
 	const i18n = getContext('i18n');
 
@@ -62,15 +65,15 @@
 	$: heroStats =
 		selectedTab === 'groups'
 			? [
-					{ label: $i18n.t('Groups'), value: groupCount },
-					{ label: $i18n.t('Users'), value: totalUsers },
-					{ label: $i18n.t('Permissions'), value: permissionCount }
+					{ label: $i18n.t('Groups'), value: groupCount, icon: WrenchSolid },
+					{ label: $i18n.t('Users'), value: totalUsers, icon: UsersSolid },
+					{ label: $i18n.t('Permissions'), value: permissionCount, icon: LockClosed }
 				]
 			: selectedTab === 'users'
 				? [
-						{ label: $i18n.t('Users'), value: totalUsers },
-						{ label: $i18n.t('Active in 30 days'), value: activeUsers },
-						{ label: $i18n.t('Seat usage'), value: seatLabel, attention: seatLimit !== null && totalUsers > seatLimit }
+						{ label: $i18n.t('Users'), value: totalUsers, icon: UsersSolid },
+						{ label: $i18n.t('Active in 30 days'), value: activeUsers, icon: Bolt },
+						{ label: $i18n.t('Seat usage'), value: seatLabel, icon: ChartBar, attention: seatLimit !== null && totalUsers > seatLimit }
 					]
 				: [];
 
@@ -169,12 +172,17 @@
 								<div class="grid grid-cols-2 gap-3 sm:grid-cols-3">
 									{#each heroStats as stat}
 										<div
-											class={`glass-item p-4 flex flex-col justify-center ${
+											class={`glass-item relative p-4 flex flex-col justify-center ${
 												stat.attention
 													? '!border-red-200 !bg-red-50/90 dark:!border-red-900/60 dark:!bg-red-950/30'
 													: ''
 											}`}
+											data-halo-stat
 										>
+											<!-- the sci-fi layer's icon tile (scifi-instruments.css); not drawn without it -->
+											<span class="halo-stat__icon" aria-hidden="true">
+												<svelte:component this={stat.icon} className="size-4" />
+											</span>
 											<div class="text-xs font-medium text-gray-500 dark:text-gray-400">
 												{stat.label}
 											</div>

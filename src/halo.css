@@ -2845,7 +2845,8 @@ html.halo-scifi.dark .halo-page-notice {
 }
 /* the sci-fi layer's stage and HUD line (scifi-instruments.css); off without it */
 .halo-lost__stage,
-.halo-lost__hud {
+.halo-lost__hud,
+.halo-stat__icon {
 	display: none;
 }
 .halo-lost__code {

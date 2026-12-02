@@ -17,6 +17,8 @@
      on there from the remembered switch (scifi.ts SCIFI_KEY);
    - the workspace lists: prompt, tool, function and assistant cards ([data-halo-card]) with a
      still edge light and corners (empty lists: scifi/StarcoreEmpty.svelte);
+   - the data pages: analytics bars and token segments in the layer's colours, the user stat
+     cards with icon tiles, the users / search usage / runner usage tables as instruments;
    Everything here stands still: reading text never moves, and the reply's plate is drawn
    with a border and background layers only (no backdrop blur, no outer glow: every reply
    on a long chat paints it, and content-visibility clips what reaches past the message).
@@ -1113,7 +1115,7 @@ html.halo-scifi .halo-auth .halo-btn-secondary:hover {
    along the top and two corner marks, drawn as background images over the card's own colour
    (nothing moves; opening one still locks on with light, scifi-cinema.css). */
 
-html.halo-scifi [data-halo-card] {
+html.halo-scifi :is([data-halo-card], [data-halo-stat]) {
 	border-color: rgb(8 145 178 / 0.16);
 	background-image: linear-gradient(
 			90deg,
@@ -1138,7 +1140,7 @@ html.halo-scifi [data-halo-card] {
 		1px 9px;
 	background-repeat: no-repeat;
 }
-html.halo-scifi.dark [data-halo-card] {
+html.halo-scifi.dark :is([data-halo-card], [data-halo-stat]) {
 	border-color: rgb(94 231 255 / 0.12);
 	background-image: linear-gradient(
 			90deg,
@@ -1152,4 +1154,111 @@ html.halo-scifi.dark [data-halo-card] {
 }
 html.halo-scifi [data-halo-card]:hover {
 	border-color: rgb(8 145 178 / 0.4);
+}
+
+/* ------------------------------------------------------------------ data pages
+   Analytics (admin/Analytics.svelte): each day's bar is a beam, violet at the foot to cyan
+   with a lit top; the token split is two segments, prompt cyan and completion violet, with a
+   hairline between them. The values, the axes and the tooltips are untouched. */
+
+html.halo-scifi [data-halo-bar] {
+	background: linear-gradient(to top, rgb(124 58 237 / 0.55), rgb(8 145 178 / 0.85));
+	box-shadow: inset 0 2px 0 rgb(8 145 178);
+}
+html.halo-scifi [data-halo-bar]:hover {
+	background: linear-gradient(to top, rgb(124 58 237 / 0.8), #0891b2);
+}
+html.halo-scifi.dark [data-halo-bar] {
+	background: linear-gradient(to top, rgb(167 139 250 / 0.35), rgb(94 231 255 / 0.7));
+	box-shadow:
+		inset 0 2px 0 #cffafe,
+		0 -2px 10px -4px rgb(94 231 255 / 0.7);
+}
+html.halo-scifi.dark [data-halo-bar]:hover {
+	background: linear-gradient(to top, rgb(167 139 250 / 0.6), #5ee7ff);
+}
+html.halo-scifi [data-halo-token='prompt'] {
+	background: linear-gradient(90deg, #0e7490, #0891b2);
+}
+html.halo-scifi [data-halo-token='completion'] {
+	background: linear-gradient(90deg, #7c3aed, #a855f7);
+}
+html.halo-scifi.dark [data-halo-token='prompt'] {
+	background: linear-gradient(90deg, #22d3ee, #5ee7ff);
+}
+html.halo-scifi.dark [data-halo-token='completion'] {
+	background: linear-gradient(90deg, #a78bfa, #c4b5fd);
+}
+/* the bar's segments (not the legend dots) meet at a dark hairline */
+html.halo-scifi [data-halo-token='completion'].h-full {
+	box-shadow: inset 2px 0 0 var(--sf-fill);
+}
+html.halo-scifi.dark [data-halo-token].h-full {
+	filter: drop-shadow(0 0 4px rgb(94 231 255 / 0.35));
+}
+
+/* user management's stat cards: the cards' edge light and corners (above) and an icon tile */
+html.halo-scifi .halo-stat__icon {
+	position: absolute;
+	top: 0.8rem;
+	right: 0.8rem;
+	display: grid;
+	place-items: center;
+	width: 1.9rem;
+	height: 1.9rem;
+	border-radius: 0.55rem;
+	color: #0e7490;
+	background: rgb(8 145 178 / 0.08);
+	box-shadow: inset 0 0 0 1px rgb(8 145 178 / 0.22);
+}
+html.halo-scifi.dark .halo-stat__icon {
+	color: var(--scifi-cyan);
+	background: rgb(94 231 255 / 0.07);
+	box-shadow:
+		inset 0 0 0 1px rgb(94 231 255 / 0.24),
+		0 0 14px -6px var(--scifi-glow);
+}
+
+/* tables as instruments (users, search usage, runner usage): small mono heads in cyan on a
+   tinted strip, and the row under the pointer lit with a bar at its start */
+html.halo-scifi [data-halo-table] thead {
+	background: rgb(240 249 252 / 0.96);
+}
+html.halo-scifi.dark [data-halo-table] thead {
+	background: rgb(10 15 32 / 0.96);
+}
+html.halo-scifi [data-halo-table] thead th {
+	font-family: var(--font-mono);
+	font-size: 0.6875rem;
+	font-weight: 500;
+	letter-spacing: 0.08em;
+	color: #0e7490;
+}
+html.halo-scifi.dark [data-halo-table] thead th {
+	color: rgb(165 243 252 / 0.78);
+}
+html.halo-scifi [data-halo-table] thead :is(th, tr) {
+	border-color: rgb(8 145 178 / 0.18);
+}
+html.halo-scifi.dark [data-halo-table] thead :is(th, tr) {
+	border-color: rgb(94 231 255 / 0.14);
+}
+html.halo-scifi [data-halo-table] tbody tr {
+	border-color: rgb(8 145 178 / 0.1);
+}
+html.halo-scifi.dark [data-halo-table] tbody tr {
+	border-color: rgb(94 231 255 / 0.07);
+}
+html.halo-scifi [data-halo-table] tbody tr:hover {
+	background-color: rgb(8 145 178 / 0.05);
+}
+html.halo-scifi.dark [data-halo-table] tbody tr:hover {
+	background-color: rgb(94 231 255 / 0.045);
+}
+html.halo-scifi [data-halo-table] tbody tr:hover > :first-child {
+	box-shadow: inset 2px 0 0 var(--scifi-cyan);
+}
+/* a compact table with no inset of its own (search usage) gets room for that bar */
+html.halo-scifi [data-halo-table='compact'] :is(th, td):first-child {
+	padding-left: 0.5rem;
 }

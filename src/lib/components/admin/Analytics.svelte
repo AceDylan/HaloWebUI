@@ -529,6 +529,7 @@
 								<div
 									class="relative flex-1 bg-blue-300 dark:bg-blue-500/70 rounded-t min-h-[2px] transition-all duration-200 hover:bg-blue-500 dark:hover:bg-blue-400 cursor-pointer"
 									style="height: {(day.message_count / maxDailyCount) * 100}%"
+									data-halo-bar
 									role="img"
 									aria-label={`${day.date}: ${$i18n.t('Messages')} ${day.message_count}`}
 									on:mouseenter={() => {
@@ -580,16 +581,18 @@
 							<div
 								class="h-full bg-gray-800 dark:bg-gray-200 transition-all duration-300"
 								style="width: {(totalPromptTokens / totalTokens) * 100}%"
+								data-halo-token="prompt"
 							></div>
 							<div
 								class="h-full bg-amber-400 dark:bg-amber-500 transition-all duration-300"
 								style="width: {(totalCompletionTokens / totalTokens) * 100}%"
+								data-halo-token="completion"
 							></div>
 						</div>
 					{/if}
 					<div class="grid grid-cols-2 gap-4">
 						<div class="flex items-center gap-3">
-							<div class="w-2.5 h-2.5 rounded-full bg-gray-800 dark:bg-gray-200 shrink-0"></div>
+							<div class="w-2.5 h-2.5 rounded-full bg-gray-800 dark:bg-gray-200 shrink-0" data-halo-token="prompt"></div>
 							<div>
 								<div class="text-base font-semibold tracking-tight text-gray-900 dark:text-gray-100">{formatNumber(totalPromptTokens)}</div>
 								<div class="text-xsm text-gray-400 dark:text-gray-500">
@@ -601,7 +604,7 @@
 							</div>
 						</div>
 						<div class="flex items-center gap-3">
-							<div class="w-2.5 h-2.5 rounded-full bg-amber-400 dark:bg-amber-500 shrink-0"></div>
+							<div class="w-2.5 h-2.5 rounded-full bg-amber-400 dark:bg-amber-500 shrink-0" data-halo-token="completion"></div>
 							<div>
 								<div class="text-base font-semibold tracking-tight text-gray-900 dark:text-gray-100">{formatNumber(totalCompletionTokens)}</div>
 								<div class="text-xsm text-gray-400 dark:text-gray-500">
@@ -847,6 +850,7 @@
 															<div
 																class="flex-1 bg-violet-200/80 dark:bg-violet-800/40 rounded-t-sm min-h-[2px] transition-all duration-200 hover:bg-violet-500 dark:hover:bg-violet-400 cursor-pointer"
 																style="height: {(day.message_count / maxModelDailyCount) * 100}%"
+																data-halo-bar
 																on:mouseenter={() => {
 																	hoveredModelDay = {
 																		date: day.date,
@@ -888,9 +892,11 @@
 														<div
 															class="h-full bg-zinc-800 dark:bg-zinc-200"
 															style="width: {(stat.total_prompt_tokens / stat.total_tokens) * 100}%"
+															data-halo-token="prompt"
 														></div>
 														<div
 															class="h-full bg-zinc-400 dark:bg-zinc-500"
+															data-halo-token="completion"
 															style="width: {(stat.total_completion_tokens / stat.total_tokens) *
 																100}%"
 														></div>

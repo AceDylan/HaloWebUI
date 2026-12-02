@@ -2085,6 +2085,7 @@ class ChatTable:
         last_status: Optional[str] = None,
         retry_failed: bool = False,
         expected_evaluations: Optional[int] = None,
+        on_import: bool = False,
     ) -> Optional[ChatModel]:
         """Persist one automatic folder evaluation.
 
@@ -2094,6 +2095,8 @@ class ChatTable:
         classifications spend the successful-evaluation budget; failures remain retryable.
         Completion recovery may retry the same failed message, but must still
         match the attempt counter it read before calling the model.
+        ``on_import``: the evaluation a Hermes session import asked for
+        (folder_assignment.can_auto_assign_folder).
         Returns None when nothing was written."""
         try:
             with get_db() as db:
@@ -2121,7 +2124,7 @@ class ChatTable:
                     return None
                 if last_user_message_count is not None and not can_auto_assign_folder(
                     chat.folder_id, meta, last_user_message_count, last_message_id,
-                    retry_failed=retry_failed,
+                    retry_failed=retry_failed, on_import=on_import,
                 ):
                     return None
                 if last_message_id and not is_message_on_current_branch(

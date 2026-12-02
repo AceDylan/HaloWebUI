@@ -134,6 +134,7 @@ def make_deps(
         last_user_message_count=None,
         last_message_id=None,
         last_status=None,
+        **guards,
     ):
         chat = state["chat"]
         meta = dict(chat.meta or {})
@@ -161,6 +162,7 @@ def make_deps(
                 "folder_id": folder_id,
                 "apply_folder": apply_folder,
                 "evaluations": evaluations,
+                "guards": guards,
             }
         )
         return chat
@@ -774,6 +776,101 @@ def test_chat_of_another_user_is_not_touched():
 
     assert _run(deps).status == "missing"
     assert state["calls"] == [] and state["commits"] == []
+
+
+####################
+# Hermes session import (on_import)
+####################
+
+
+def _run_import(deps, *, count=4, message_id="leaf"):
+    return asyncio.run(
+        fa.assign_chat_folder(
+            chat_id="chat-1",
+            user_id="user-1",
+            model_id="hermes",
+            messages=[{"role": "user", "content": "hermes gateway 起不来"}],
+            user_message_count=count,
+            message_id=message_id,
+            title="Telegram 会话",
+            deps=deps,
+            require_external_task_model=True,
+            on_import=True,
+        )
+    )
+
+
+@pytest.mark.parametrize("count", [2, 4, 5, 7, 14])
+def test_an_import_is_an_evaluation_point_whatever_its_turn_count(count):
+    assert fa.can_auto_assign_folder(None, {}, count, "leaf") is False
+    assert fa.can_auto_assign_folder(None, {}, count, "leaf", on_import=True) is True
+
+
+def test_an_import_keeps_every_other_rule():
+    manual_out = {"folder_assignment": {"source": "manual", "folder_id": None}}
+    manual_in = {"folder_assignment": {"source": "manual", "folder_id": "f-1"}}
+    assert not fa.can_auto_assign_folder(None, manual_out, 4, "leaf", on_import=True)
+    assert not fa.can_auto_assign_folder("f-1", manual_in, 4, "leaf", on_import=True)
+    assert not fa.can_auto_assign_folder("f-1", {}, 4, "leaf", on_import=True)  # legacy folder: manual
+    assert not fa.can_auto_assign_folder(None, {"folder_assignment": {"source": "x"}}, 4, "leaf", on_import=True)
+    spent = {"folder_assignment": {"source": "auto", "evaluations": 3, "successful_evaluations": 3,
+                                   "last_user_message_count": 2, "last_message_id": "old", "last_status": "no_match"}}
+    assert not fa.can_auto_assign_folder(None, spent, 4, "leaf", on_import=True)
+    done = {"folder_assignment": {"source": "auto", "evaluations": 1, "successful_evaluations": 1,
+                                  "last_user_message_count": 4, "last_message_id": "leaf", "last_status": "assigned"}}
+    assert not fa.can_auto_assign_folder("f-1", done, 4, "leaf", on_import=True)  # the same import again
+    assert not fa.can_auto_assign_folder("f-1", done, 3, "other", on_import=True)  # stale
+    # re-imported with new turns: may be corrected within the budget, as at a milestone
+    assert fa.can_auto_assign_folder("f-1", done, 5, "new-leaf", on_import=True)
+    assert not fa.can_auto_assign_folder("f-1", done, 5, "new-leaf")
+    failed = {"folder_assignment": {"source": "auto", "evaluations": 1, "successful_evaluations": 0,
+                                    "last_user_message_count": 4, "last_message_id": "leaf", "last_status": "timeout"}}
+    assert fa.can_auto_assign_folder(None, failed, 4, "leaf", on_import=True)
+    assert not fa.can_auto_assign_folder(None, failed, 4, "leaf")
+
+
+def test_never_sorted_means_outside_folders_without_a_valid_classification():
+    assert fa.never_sorted_into_folder(None, {}) and fa.never_sorted_into_folder(None, None)
+    assert not fa.never_sorted_into_folder("f-1", {})
+    assert not fa.never_sorted_into_folder(None, {"folder_assignment": {"source": "manual", "folder_id": None}})
+    assert not fa.never_sorted_into_folder(None, {"folder_assignment": {
+        "source": "auto", "evaluations": 1, "successful_evaluations": 1, "last_status": "no_match"}})
+    assert fa.never_sorted_into_folder(None, {"folder_assignment": {
+        "source": "auto", "evaluations": 2, "successful_evaluations": 0, "last_status": "timeout"}})
+
+
+def test_an_import_sorts_at_any_turn_count_without_touching_the_presets():
+    deps, state = make_deps(chat=_chat(), folders=_preset_folders(), model_answer='{"folder": "图片生成"}')
+
+    result = _run_import(deps, count=4)
+
+    assert result.status == "assigned" and state["chat"].folder_id == "f-4"
+    assert state["calls"][0]["require_external_task_model"] is True
+    assert state["commits"][0]["guards"] == {"expected_evaluations": 0, "on_import": True}
+    assert state["info"] == {} and state["inserted"] == []
+    assignment = state["chat"].meta["folder_assignment"]
+    assert assignment["source"] == "auto" and assignment["last_user_message_count"] == 4
+
+
+def test_an_import_never_creates_folders_and_records_nothing_without_any():
+    deps, state = make_deps(chat=_chat(), folders=[], model_answer='{"folder": "图片生成"}')
+
+    assert _run_import(deps).status == "no_candidates"
+    assert state["inserted"] == [] and state["calls"] == [] and state["commits"] == []
+    assert state["info"] == {} and state["chat"].meta == {}
+
+
+def test_import_commit_loses_to_an_evaluation_that_landed_meanwhile(monkeypatch):
+    table = chats_mod.ChatTable()
+    row = _chat(meta={"folder_assignment": {"source": "auto", "evaluations": 1, "successful_evaluations": 1,
+                                            "last_status": "no_match", "last_user_message_count": 6,
+                                            "last_message_id": "web-6"}})
+    db = _install_db(monkeypatch, row)
+    before = dict(row.meta["folder_assignment"])
+    assert table.update_chat_folder_assignment_by_id_and_user_id(
+        "chat-1", "user-1", "f-1", apply_folder=True, evaluations=1, last_user_message_count=4,
+        last_message_id="leaf", last_status="assigned", on_import=True, expected_evaluations=0) is None
+    assert row.folder_id is None and row.meta["folder_assignment"] == before and db.commits == 0
 
 
 ####################

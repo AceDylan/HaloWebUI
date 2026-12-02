@@ -125,10 +125,14 @@ async def auto_folder(
     title: Optional[str],
     label: str = "chat",
     retry_failed: bool = False,
+    on_import: bool = False,
+    require_external_task_model: bool = False,
 ) -> Optional[str]:
     """The folder an ordinary chat would be sorted into at this point (the same milestones and
     rules); returns the chat's folder id afterwards. Never raises: a failed assignment leaves the
-    chat where it is."""
+    chat where it is. ``on_import``: right after a Hermes session import instead of at a milestone;
+    ``require_external_task_model``: only an external text task model may classify (a Hermes or
+    image chat's own model must not be asked)."""
     from open_webui.routers.tasks import generate_folder_assignment
     from open_webui.utils.folder_assignment import assign_chat_folder, build_default_deps
 
@@ -151,6 +155,8 @@ async def auto_folder(
             title=title,
             deps=build_default_deps(call_model),
             retry_failed=retry_failed,
+            on_import=on_import,
+            require_external_task_model=require_external_task_model,
         )
         log.info("%s %s folder assignment: %s %r", label, chat.id, result.status, result.folder_name)
         if result.changed:

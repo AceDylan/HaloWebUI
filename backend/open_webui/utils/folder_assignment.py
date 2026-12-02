@@ -26,6 +26,10 @@ Rules (kept deliberately small and testable):
   cannot create folders. Sub-folders are not candidates in this first version.
 * The six default folders are created once per user, the first time the
   feature runs for a user who has no folders at all. Deleting them is final.
+* Importing a Hermes session (``on_import``, utils/hermes_sessions.py) is an
+  evaluation point of its own, whatever turn count the session has; every
+  other rule stays. An import never creates folders and, without any,
+  records nothing.
 
 Everything that touches the database or the model goes through
 :class:`FolderAssignmentDeps`, so the orchestration can be unit-tested with
@@ -159,10 +163,15 @@ def can_auto_assign_folder(
     message_id: Optional[str] = None,
     *,
     retry_failed: bool = False,
+    on_import: bool = False,
 ) -> bool:
     """Allow milestones, new-turn/branch retries, or one explicit completion recovery.
 
     Ordinary duplicate callbacks still skip the same message after a failure.
+    ``on_import``: an import is the evaluation point instead of a milestone;
+    the rest applies unchanged (manual wins, a legacy folder counts as
+    manual, the budget, no stale turn count, the same message only again
+    after a failed attempt).
     """
     if isinstance(user_message_count, bool) or not isinstance(user_message_count, int) or user_message_count < 1:
         return False
@@ -170,12 +179,13 @@ def can_auto_assign_folder(
     source = assignment.get("source")
 
     retry = assignment.get("last_status") in RETRYABLE_STATUSES
-    if not retry and not is_folder_assignment_milestone(
+    if not on_import and not retry and not is_folder_assignment_milestone(
         user_message_count
     ) and not missed_folder_assignment_milestone(
         assignment.get("last_user_message_count"), user_message_count
     ):
         return False
+    retry_failed = retry_failed or on_import
 
     if source == "manual":
         return False
@@ -204,6 +214,22 @@ def can_auto_assign_folder(
                 return False
 
     return True
+
+
+def never_sorted_into_folder(folder_id: Optional[str], meta: Optional[dict]) -> bool:
+    """Outside every folder and never sorted: no marker at all, or only failed
+    automatic attempts. A chat put in or taken out of a folder by hand, or
+    one a valid classification has seen, is not."""
+    if folder_id:
+        return False
+    assignment = get_folder_assignment_metadata(meta)
+    if not assignment:
+        return True
+    return (
+        assignment.get("source") == "auto"
+        and assignment.get("last_status") in RETRYABLE_STATUSES
+        and get_successful_evaluation_count(meta) == 0
+    )
 
 
 ####################
@@ -523,8 +549,10 @@ async def assign_chat_folder(
     deps: FolderAssignmentDeps,
     require_external_task_model: bool = False,
     retry_failed: bool = False,
+    on_import: bool = False,
 ) -> FolderAssignmentResult:
-    """Evaluate one chat at one milestone. Never raises for model problems;
+    """Evaluate one chat at one milestone (or, ``on_import``, right after a
+    Hermes session import). Never raises for model problems;
     every failure path records the attempt and leaves the chat where it is.
     Failed attempts do not consume the three valid-classification evaluations."""
     if not deps.enabled:
@@ -537,7 +565,7 @@ async def assign_chat_folder(
     meta = _get(chat, "meta")
     current_folder_id = _get(chat, "folder_id")
     if not can_auto_assign_folder(current_folder_id, meta, user_message_count, message_id,
-                                  retry_failed=retry_failed):
+                                  retry_failed=retry_failed, on_import=on_import):
         return FolderAssignmentResult("ineligible")
     if message_id and not is_message_on_current_branch(
         (_get(chat, "chat") or {}).get("history"), message_id
@@ -545,12 +573,19 @@ async def assign_chat_folder(
         return FolderAssignmentResult("ineligible")
 
     presets_created = 0
-    try:
-        presets_created = await ensure_default_folders(user_id, deps)
-    except Exception as e:
-        log.warning(f"folder auto assignment: preset initialisation failed: {e}")
+    if not on_import:  # an import only ever uses the folders the person has
+        try:
+            presets_created = await ensure_default_folders(user_id, deps)
+        except Exception as e:
+            log.warning(f"folder auto assignment: preset initialisation failed: {e}")
 
     evaluations = get_evaluation_count(meta) + 1
+    # A recovery or an import writes only if nobody evaluated the chat meanwhile.
+    guarded = {"expected_evaluations": get_evaluation_count(meta)} if retry_failed or on_import else {}
+    if retry_failed:
+        guarded["retry_failed"] = True
+    if on_import:
+        guarded["on_import"] = True
 
     def record(
         status: str, choice: Optional[dict] = None, *, apply: bool = False, detail: str = ""
@@ -564,8 +599,7 @@ async def assign_chat_folder(
             last_user_message_count=user_message_count,
             last_message_id=message_id,
             last_status=status,
-            **({"retry_failed": True, "expected_evaluations": get_evaluation_count(meta)}
-               if retry_failed else {}),
+            **guarded,
         )
         if updated is None:
             return FolderAssignmentResult(
@@ -583,7 +617,8 @@ async def assign_chat_folder(
 
     candidates = build_folder_candidates(deps.get_folders(user_id))
     if not candidates:
-        return record("no_candidates")
+        # An import leaves no trace: the next import may sort it once there are folders.
+        return FolderAssignmentResult("no_candidates") if on_import else record("no_candidates")
 
     payload = {
         "model": model_id,

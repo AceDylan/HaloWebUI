@@ -856,7 +856,20 @@ async def import_session(
     Telegram since, or what an earlier import got wrong) as long as nobody
     continued the chat here (:func:`imported_chat_untouched`); a continued
     chat is left as it is.
+
+    Then the chat is sorted into one of the person's folders in the
+    background (:func:`schedule_import_folder`); the answer does not wait.
     """
+    result = await _import_session(request, user, session_id=session_id, model_id=model_id)
+    schedule_import_folder(
+        request, user, result["chat_id"], refreshed=bool(result["created"] or result["updated"])
+    )
+    return result
+
+
+async def _import_session(
+    request, user, *, session_id: str, model_id: Optional[str] = None
+) -> dict:
     validate_session_id(session_id)
     existing = Chats.get_chat_by_id_and_user_id(session_id, user.id)
     unchanged = {
@@ -932,6 +945,113 @@ async def import_session(
         "updated": False,
         "imported_turns": len(turns),
     }
+
+
+# ------------------------------------------------------------ folder (对话分组)
+
+# What the folder classifier reads of an imported chat: the opening exchange and
+# the latest messages, each cut to the part about the person's questions
+# (mode_chats.relevant_excerpt) — a runner report can run to tens of thousands
+# of characters. Within format_chat_history's 8 messages and 3000 characters, so
+# the opening question is never what falls off.
+FOLDER_EXCERPT_MESSAGES = 8
+FOLDER_EXCERPT_CHARS = {"user": 300, "assistant": 400}
+_DETAILS_BLOCK_RE = re.compile(r"<details\b[^>]*>.*?</details>", re.S | re.I)
+_import_folder_tasks: dict[str, asyncio.Task] = {}
+
+
+def folder_inputs(chat: Optional[dict]) -> tuple[list[dict], int, Optional[str]]:
+    """``(messages, user_message_count, leaf id)`` of a chat for the folder classifier.
+
+    Counted like an ordinary chat's background tasks (every user message on
+    the branch), so the milestones of a chat continued here go on from there.
+    """
+    from open_webui.utils.misc import get_message_list
+    from open_webui.utils.mode_chats import relevant_excerpt, search_terms
+
+    history = chat.get("history") if isinstance(chat, dict) else None
+    history = history if isinstance(history, dict) else {}
+    leaf = history.get("currentId")
+    messages = history.get("messages")
+    path = (get_message_list(messages, leaf) if isinstance(messages, dict) and leaf else None) or []
+    branch = [
+        message for message in path
+        if isinstance(message, dict) and message.get("role") in FOLDER_EXCERPT_CHARS
+    ]
+    count = sum(1 for message in branch if message["role"] == "user")
+    terms = search_terms(
+        *(_text(m.get("content")) for m in branch if m["role"] == "user" and not m.get("hermes_notice"))
+    )
+    excerpts = []
+    for message in branch[:2] + branch[2:][-(FOLDER_EXCERPT_MESSAGES - 2):]:
+        text = _DETAILS_BLOCK_RE.sub("", _text(message.get("content")))  # tool cards
+        text = relevant_excerpt(text, terms, FOLDER_EXCERPT_CHARS[message["role"]])
+        if text:
+            excerpts.append({"role": message["role"], "content": text})
+    return excerpts, count, leaf
+
+
+def schedule_import_folder(request, user, chat_id: str, *, refreshed: bool) -> Optional[asyncio.Task]:
+    """Sort an imported chat into one of the person's folders in the background,
+    on the ordinary chat's rules (utils/folder_assignment.py, ``on_import``).
+
+    ``refreshed``: this import wrote the chat (new, or re-imported with new
+    turns). Otherwise only a chat never sorted is (an import from before this
+    existed, or one continued here): never_sorted_into_folder. One task per
+    chat at a time, referenced until it ends.
+    """
+    config = getattr(getattr(getattr(request, "app", None), "state", None), "config", None)
+    if not getattr(config, "ENABLE_FOLDER_AUTO_ASSIGNMENT", False):
+        return None
+    if chat_id in _import_folder_tasks:
+        log.info("imported chat %s: folder assignment already running", chat_id)
+        return None
+    task = asyncio.create_task(_sort_imported_chat(request, user, chat_id, refreshed=refreshed))
+    _import_folder_tasks[chat_id] = task
+    task.add_done_callback(lambda _task: _import_folder_tasks.pop(chat_id, None))
+    return task
+
+
+async def _sort_imported_chat(request, user, chat_id: str, *, refreshed: bool) -> None:
+    from open_webui.models.folders import Folders
+    from open_webui.routers.tasks import external_task_model_problem
+    from open_webui.utils.folder_assignment import build_folder_candidates, never_sorted_into_folder
+    from open_webui.utils.mode_chats import auto_folder
+    from open_webui.utils.team_chats import emit_chat_event
+
+    try:
+        chat = Chats.get_chat_by_id_and_user_id(chat_id, user.id)
+        if chat is None or chat.archived or not isinstance(
+            (chat.meta or {}).get(HERMES_SESSION_META_KEY), dict
+        ):
+            return
+        if not refreshed and not never_sorted_into_folder(chat.folder_id, chat.meta):
+            return
+        if not build_folder_candidates(Folders.get_folders_by_user_id(user.id)):
+            log.info("imported chat %s: no folders to sort it into", chat_id)
+            return
+        messages, count, leaf = folder_inputs(chat.chat)
+        models = (chat.chat or {}).get("models") or []
+        model_id = str(models[0] or "") if models else ""
+        if not messages or not model_id:
+            return
+        # The chat's model is a Hermes agent: asking it would start a run. Only an
+        # external text task model classifies; without one, nothing is recorded.
+        problem = await external_task_model_problem(request, user, model_id)
+        if problem:
+            log.info("imported chat %s: not sorted into a folder: %s", chat_id, problem)
+            return
+        folder_id = await auto_folder(
+            request, user, chat, messages=messages, model_id=model_id, message_id=leaf,
+            user_message_count=count, title=chat.title, label="imported chat",
+            on_import=True, require_external_task_model=True,
+        )
+        if folder_id != chat.folder_id:
+            # The sidebar reloads its chats and folders on chat:title (+layout.svelte).
+            title = Chats.get_chat_title_by_id(chat_id) or chat.title
+            await emit_chat_event(user.id, chat_id, "chat:title", title)
+    except Exception:
+        log.exception("imported chat %s: folder assignment failed", chat_id)
 
 
 # ------------------------------------------------------------ model options

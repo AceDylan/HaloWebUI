@@ -126,24 +126,51 @@ def _external_task_model_guard(
     if not form_data.get("require_external_task_model"):
         return None
 
-    configured_external = (request.app.state.config.TASK_MODEL_EXTERNAL or "").strip()
-    if not configured_external or task_model_id == model_id:
+    problem = _external_task_model_problem(request, models, model_id, task_model_id)
+    if problem:
         return JSONResponse(
             status_code=status.HTTP_400_BAD_REQUEST,
-            content={
-                "detail": "External task model required for this session",
-                "skipped": True,
-            },
-        )
-    if is_dedicated_image_generation_model(models.get(task_model_id)):
-        return JSONResponse(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            content={
-                "detail": "External task model resolves to an image model",
-                "skipped": True,
-            },
+            content={"detail": problem, "skipped": True},
         )
     return None
+
+
+def _external_task_model_problem(
+    request: Request, models: dict, model_id: str, task_model_id: str
+) -> Optional[str]:
+    """Why ``task_model_id`` cannot stand in for the chat model ``model_id``
+    (None: it can). A Hermes agent is no task model either: asking it would
+    start an agent run."""
+    from open_webui.utils.hermes_agent import is_hermes_agent_model
+
+    configured_external = (request.app.state.config.TASK_MODEL_EXTERNAL or "").strip()
+    if not configured_external or task_model_id == model_id:
+        return "External task model required for this session"
+    if is_dedicated_image_generation_model(models.get(task_model_id)):
+        return "External task model resolves to an image model"
+    if is_hermes_agent_model(models.get(task_model_id) or task_model_id):
+        return "External task model resolves to a Hermes agent"
+    return None
+
+
+async def external_task_model_problem(request: Request, user, model_id: str) -> Optional[str]:
+    """Why a background task for a chat on ``model_id`` (a Hermes agent, an
+    image model) has no external task model to run on; None when it has one.
+    Lets a caller skip before recording anything; the endpoints still guard
+    the same with ``require_external_task_model``."""
+    models = await _get_request_models(request, user)
+    try:
+        model_id = _resolve_task_model_id(request, models, model_id)
+    except HTTPException:
+        return f"model {model_id!r} is not available"
+    task_model_id = get_task_model_id(
+        model_id,
+        request.app.state.config.TASK_MODEL,
+        request.app.state.config.TASK_MODEL_EXTERNAL,
+        models,
+        _get_ambiguous_model_aliases(request),
+    )
+    return _external_task_model_problem(request, models, model_id, task_model_id)
 
 
 ##################################

@@ -2230,6 +2230,9 @@ html.halo-scifi.dark .halo-seg-tabs > button[data-active] {
 	gap: 0.375rem;
 }
 .halo-dialog-header__close {
+	/* Holds its .halo-tap-target ::after: unpositioned, that 40px tap area took the size of the
+	   dialog's positioned ancestor, and on a touch screen every tap in the dialog closed it. */
+	position: relative;
 	display: grid;
 	place-items: center;
 	width: 2rem;

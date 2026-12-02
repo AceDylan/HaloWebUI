@@ -198,19 +198,22 @@
 
 		<div class="flex flex-col w-full px-5 pb-4 dark:text-gray-200">
 			<div class="flex items-center gap-1 mt-1">
-				{#each SOURCES as item}
-					<button
-						class="rounded-full px-3 py-1 text-xs font-medium transition {source === item.id
-							? 'bg-[var(--sidebar-active-bg)] text-[var(--sidebar-active-fg)]'
-							: 'bg-gray-100 text-gray-600 hover:bg-gray-200 dark:bg-gray-850 dark:text-gray-300 dark:hover:bg-gray-800'}"
-						aria-pressed={source === item.id}
-						on:click={() => {
-							source = item.id;
-						}}
-					>
-						{item.label}
-					</button>
-				{/each}
+				<!-- The selected source is the raised segment (it used to be the one pill
+				     without a fill, which read as the unselected one). -->
+				<div class="halo-seg halo-seg-tabs inline-flex" role="group" aria-label="会话来源">
+					{#each SOURCES as item}
+						<button
+							class="flex items-center"
+							aria-pressed={source === item.id}
+							data-active={source === item.id ? '' : undefined}
+							on:click={() => {
+								source = item.id;
+							}}
+						>
+							{item.label}
+						</button>
+					{/each}
+				</div>
 				<div class="flex-1"></div>
 				<button
 					class="rounded-full px-2 py-1 text-xs text-gray-500 hover:bg-gray-100 dark:hover:bg-gray-850"
@@ -271,12 +274,14 @@
 								<div
 									class="mt-0.5 flex items-center gap-2 text-xs text-gray-600 dark:text-gray-400"
 								>
-									<span>💬 {session.message_count}</span>
+									<!-- On a phone the preview takes what is left; the count and the
+									     time never wrap a character per line. -->
+									<span class="shrink-0 whitespace-nowrap">💬 {session.message_count}</span>
 									{#if when(session.last_active)}
-										<span>· {when(session.last_active)}</span>
+										<span class="shrink-0 whitespace-nowrap">· {when(session.last_active)}</span>
 									{/if}
 									{#if session.title && session.preview}
-										<span class="truncate">· {session.preview}</span>
+										<span class="min-w-0 truncate">· {session.preview}</span>
 									{/if}
 								</div>
 							</div>

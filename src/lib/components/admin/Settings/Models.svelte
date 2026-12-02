@@ -42,7 +42,6 @@
 
 	import ModelEditor from '$lib/components/workspace/Models/ModelEditor.svelte';
 	import ConfigureModelsModal from './Models/ConfigureModelsModal.svelte';
-	import ManageModelsModal from './Models/ManageModelsModal.svelte';
 	import ModelMenu from '$lib/components/admin/Settings/Models/ModelMenu.svelte';
 	import { toast } from 'svelte-sonner';
 
@@ -96,7 +95,6 @@
 	let selectedModelId: string | null = null;
 
 	let showConfigModal = false;
-	let showManageModal = false;
 	let listLoading = false;
 	let refreshingModels = false;
 	let hasLoadedList = false;
@@ -981,7 +979,6 @@
 </svelte:head>
 
 <ConfigureModelsModal bind:show={showConfigModal} initHandler={init} />
-<ManageModelsModal bind:show={showManageModal} />
 
 <div class="max-w-6xl mx-auto w-full h-full">
 	{#if selectedModelId === null}

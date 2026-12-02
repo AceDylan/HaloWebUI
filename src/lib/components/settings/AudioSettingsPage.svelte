@@ -157,11 +157,6 @@
 				<PersonalAudioSettingsForm
 					bind:this={personalAudioForm}
 					{saveSettings}
-					embedded={true}
-					showSubmit={false}
-					showScopeBadges={false}
-					visualVariant="flat"
-					defaultExpandedSections={{ stt: true, tts: true, voice: true }}
 					on:dirtyChange={(event) => {
 						personalDirty = !!event.detail?.value;
 					}}
@@ -171,13 +166,6 @@
 			<section class="p-5 space-y-3 transition-all duration-300 {globalDirty ? 'glass-section glass-section-dirty' : 'glass-section'}">
 				<GlobalAudioSettingsForm
 					bind:this={globalAudioForm}
-					saveHandler={() => {}}
-					embedded={true}
-					showSubmit={false}
-					showScopeBadges={false}
-					visualVariant="flat"
-					defaultExpandedSections={{ stt: true, tts: true, advanced: true }}
-					autoPersistOnEngineChange={false}
 					on:dirtyChange={(event) => {
 						globalDirty = !!event.detail?.value;
 					}}

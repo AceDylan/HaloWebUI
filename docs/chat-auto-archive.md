@@ -2,7 +2,7 @@
 
 每个账号自己在「设置 → 界面 → 对话功能 → 归档」（路由 `/settings/interface?tab=chat`）里打开「自动归档不活跃对话」并填写天数（默认 30 天），然后点右上角「保存」。没打开的账号完全不受影响；服务端没有全局开关会替所有人归档。
 
-前端入口在 `src/lib/components/settings/InterfacePreferences.svelte`（`chat` 分区，随该分区的「保存 / 重置」一起提交 `settings.ui.chatAutoArchive`）。`src/lib/components/chat/Settings/Interface.svelte` 是没有被任何路由挂载的旧组件，不要往那里加设置项。
+前端入口在 `src/lib/components/settings/InterfacePreferences.svelte`（`chat` 分区，随该分区的「保存 / 重置」一起提交 `settings.ui.chatAutoArchive`）。
 
 代码入口：`backend/open_webui/utils/chat_auto_archive.py`（策略、扫描、恢复）、`backend/open_webui/routers/chats.py` 的 `POST /api/v1/chats/archive/inactive` 与 `POST /api/v1/chats/archive/inactive/restore`、`backend/open_webui/main.py` 的 lifespan 里启动的 `periodic_chat_auto_archive`。
 

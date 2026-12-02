@@ -73,7 +73,6 @@
 		dataManagement: false,
 		account: false,
 		users: false,
-		functions: false,
 		models: false,
 		documents: false,
 		webSearch: false,
@@ -97,11 +96,10 @@
 			interface: path.startsWith('/settings/interface'),
 			connections: path.startsWith('/settings/connections'),
 			tools: path.startsWith('/settings/tools'),
-			audio: path.startsWith('/settings/audio') || path.startsWith('/settings/system-audio'),
+			audio: path.startsWith('/settings/audio'),
 			dataManagement: path.startsWith('/settings/chats'),
 			account: path.startsWith('/settings/account') && !onAdminAccountTab,
 			users: onAdminAccountTab,
-			functions: path.startsWith('/settings/functions'),
 			models: path.startsWith('/settings/models'),
 			documents: path.startsWith('/settings/documents'),
 			webSearch: path.startsWith('/settings/web-search'),
@@ -148,8 +146,7 @@
 		['images', 'Images'],
 		['analytics', 'Analytics'],
 		['haloclaw', 'HaloClaw'],
-		['hermes', 'Hermes 模型'],
-		['functions', 'Functions']
+		['hermes', 'Hermes 模型']
 	];
 	$: activeSectionTitleKey = sectionTitleKeys.find(([key]) => activeLinks[key])?.[1] ?? '';
 	$: activeSectionTitle = activeSectionTitleKey ? $i18n.t(activeSectionTitleKey) : '';

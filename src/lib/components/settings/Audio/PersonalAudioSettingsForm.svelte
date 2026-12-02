@@ -2,23 +2,19 @@
 	import { toast } from 'svelte-sonner';
 	import { formatError } from '$lib/utils/format-error';
 	import { createEventDispatcher, onMount, getContext, tick } from 'svelte';
-	import { slide } from 'svelte/transition';
-	import { quintOut } from 'svelte/easing';
 
-	import { user, settings, config, models } from '$lib/stores';
+	import { user, settings, config } from '$lib/stores';
 	import { getVoices as _getVoices } from '$lib/apis/audio';
 	import {
 		approveKokoroConsent,
 		hasKokoroConsent,
 		KOKORO_MODEL_DOWNLOAD_MB
 	} from '$lib/utils/browser-ai-assets';
-	import { revealExpandedSection } from '$lib/utils/expanded-section-scroll';
 	import { translateWithDefault } from '$lib/i18n';
 
 	import Switch from '$lib/components/common/Switch.svelte';
 	import Spinner from '$lib/components/common/Spinner.svelte';
 	import HaloSelect from '$lib/components/common/HaloSelect.svelte';
-	import ChevronDown from '$lib/components/icons/ChevronDown.svelte';
 	import { cloneSettingsSnapshot, isSettingsSnapshotEqual } from '$lib/utils/settings-dirty';
 	const dispatch = createEventDispatcher();
 
@@ -28,13 +24,6 @@
 		translateWithDefault($i18n, key, defaultValue, options);
 
 	export let saveSettings: Function;
-	export let embedded = false;
-	export let showSubmit = true;
-	export let showScopeBadges = false;
-	export let scopeLabel = '';
-	export let scopeBadgeClass = 'bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-300';
-	export let visualVariant: 'default' | 'document-card' | 'flat' = 'default';
-	export let defaultExpandedSections = { stt: true, tts: true, voice: true };
 
 	// Audio
 	let speechAutoSend = false;
@@ -90,10 +79,6 @@
 	const speedOptions = [2, 1.75, 1.5, 1.25, 1, 0.75, 0.5];
 	let canUseSTT = false;
 	let canUseTTS = false;
-	let expandedSections = { stt: true, tts: true, voice: true };
-	let sectionEl_stt: HTMLElement;
-	let sectionEl_tts: HTMLElement;
-	let sectionEl_voice: HTMLElement;
 	let initialSnapshot = null;
 	let KokoroTTSClass = null;
 	let kokoroConsentAccepted = false;
@@ -101,17 +86,6 @@
 
 	export let isDirty = false;
 	let lastDirtyState: boolean | null = null;
-
-	$: isDocumentCard = visualVariant === 'document-card';
-	$: isFlat = visualVariant === 'flat';
-
-	const toggleSection = async (section: 'stt' | 'tts' | 'voice') => {
-		expandedSections[section] = !expandedSections[section];
-		if (expandedSections[section]) {
-			const el = { stt: sectionEl_stt, tts: sectionEl_tts, voice: sectionEl_voice }[section];
-			await revealExpandedSection(el);
-		}
-	};
 
 	$: canUseSTT = $user?.role === 'admin' || ($user?.permissions?.chat?.stt ?? true);
 	$: canUseTTS = $user?.role === 'admin' || ($user?.permissions?.chat?.tts ?? true);
@@ -154,14 +128,6 @@
 				}
 			}
 		}
-	};
-
-	const toggleResponseAutoPlayback = async () => {
-		responseAutoPlayback = !responseAutoPlayback;
-	};
-
-	const toggleSpeechAutoSend = async () => {
-		speechAutoSend = !speechAutoSend;
 	};
 
 	const buildUserPatch = () => {
@@ -319,21 +285,8 @@
 		dispatch('dirtyChange', { value: isDirty });
 	}
 
-	const onSubmitHandler = async () => {
-		if (!showSubmit) {
-			return;
-		}
-
-		await saveUserAudioSettings();
-	};
-
 	onMount(async () => {
 		kokoroConsentAccepted = hasKokoroConsent();
-		expandedSections = {
-			stt: defaultExpandedSections?.stt ?? true,
-			tts: defaultExpandedSections?.tts ?? true,
-			voice: defaultExpandedSections?.voice ?? true
-		};
 
 		playbackRate = String($settings.audio?.tts?.playbackRate ?? 1);
 		speechAutoSend = $settings.speechAutoSend ?? false;
@@ -454,201 +407,143 @@
 	};
 </script>
 
-{#if isFlat}
-	<!-- ====== Flat variant: glass-items directly, no wrapper cards/folding ====== -->
-	<div class="space-y-3">
-		{#if canUseSTT}
-			<div class="text-sm font-medium text-gray-500 dark:text-gray-400 pl-1">
-				{$i18n.t('STT Settings')}
-			</div>
+<div class="space-y-3">
+	{#if canUseSTT}
+		<div class="text-sm font-medium text-gray-500 dark:text-gray-400 pl-1">
+			{$i18n.t('STT Settings')}
+		</div>
 
-			{#if $config.audio.stt.engine !== 'web'}
-				<div class="glass-item px-4 py-3">
-					<div class="flex items-center justify-between">
-						<div class="text-sm font-medium">{$i18n.t('Speech-to-Text Engine')}</div>
-						<HaloSelect
-							className="w-fit"
-							bind:value={STTEngine}
-							placeholder={$i18n.t('Select an engine')}
-							options={[
-								{ value: '', label: $i18n.t('Default') },
-								{ value: 'web', label: $i18n.t('Web API') }
-							]}
-						/>
-					</div>
-				</div>
-			{/if}
-
+		{#if $config.audio.stt.engine !== 'web'}
 			<div class="glass-item px-4 py-3">
 				<div class="flex items-center justify-between">
-					<div class="text-sm font-medium">{$i18n.t('STT Language')}</div>
+					<div class="text-sm font-medium">{$i18n.t('Speech-to-Text Engine')}</div>
 					<HaloSelect
 						className="w-fit"
-						bind:value={STTLanguage}
-						options={sttLanguageOptions}
-					/>
-				</div>
-			</div>
-
-			<div class="flex items-center justify-between glass-item px-4 py-3">
-				<div class="text-sm font-medium">
-					{$i18n.t('Instant Auto-Send After Voice Transcription')}
-				</div>
-				<Switch bind:state={speechAutoSend} />
-			</div>
-		{/if}
-
-		{#if canUseTTS}
-			<div class="text-sm font-medium text-gray-500 dark:text-gray-400 pl-1">
-				{$i18n.t('TTS Settings')}
-			</div>
-
-			<div class="glass-item px-4 py-3">
-				<div class="flex items-center justify-between">
-					<div class="text-sm font-medium">{$i18n.t('Text-to-Speech Engine')}</div>
-					<HaloSelect
-						className="w-fit"
-						bind:value={TTSEngine}
+						bind:value={STTEngine}
 						placeholder={$i18n.t('Select an engine')}
 						options={[
 							{ value: '', label: $i18n.t('Default') },
-							{ value: 'browser-kokoro', label: $i18n.t('Kokoro.js (Browser)') }
+							{ value: 'web', label: $i18n.t('Web API') }
 						]}
 					/>
 				</div>
 			</div>
+		{/if}
 
-			{#if TTSEngine === 'browser-kokoro' && !kokoroConsentAccepted}
-				<div class="glass-item px-4 py-3 border border-amber-200/70 bg-amber-50/80 dark:border-amber-900/60 dark:bg-amber-950/20">
-					<div class="text-sm font-medium text-amber-800 dark:text-amber-200">
-						首次启用需要下载浏览器端语音模型
-					</div>
-					<div class="mt-1 text-xs leading-relaxed text-amber-700 dark:text-amber-300">
-						将下载约 {KOKORO_MODEL_DOWNLOAD_MB} MB 模型资源，仅对当前浏览器生效，下载完成后会缓存，后续一般不需要重复下载。
-					</div>
-					<div class="mt-3 flex gap-2">
-						<button
-							class="rounded-lg bg-gray-900 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-gray-800 dark:bg-gray-50 dark:text-gray-900 dark:hover:bg-white"
-							type="button"
-							on:click={async () => {
-								approveKokoroConsent();
-								kokoroConsentAccepted = true;
-								await loadKokoro();
-							}}
-						>
-							下载并启用
-						</button>
-						<button
-							class="rounded-lg px-3 py-1.5 text-xs font-medium text-gray-700 transition hover:bg-amber-100/70 dark:text-gray-200 dark:hover:bg-amber-900/30"
-							type="button"
-							on:click={() => {
-								TTSEngine = lastNonKokoroEngine;
-							}}
-						>
-							暂不
-						</button>
-					</div>
-				</div>
-			{/if}
-
-			{#if TTSEngine === 'browser-kokoro' && kokoroConsentAccepted}
-				<div class="glass-item px-4 py-3">
-					<div class="flex items-center justify-between">
-						<div class="text-sm font-medium">{$i18n.t('Kokoro.js Dtype')}</div>
-						<HaloSelect
-							className="w-fit"
-							bind:value={TTSEngineConfig.dtype}
-							placeholder="Select dtype"
-							options={[
-								{ value: 'fp32', label: 'fp32' },
-								{ value: 'fp16', label: 'fp16' },
-								{ value: 'q8', label: 'q8' },
-								{ value: 'q4', label: 'q4' }
-							]}
-						/>
-					</div>
-				</div>
-			{/if}
-
-			<div class="flex items-center justify-between glass-item px-4 py-3">
-				<div class="text-sm font-medium">{$i18n.t('Auto-playback response')}</div>
-				<Switch bind:state={responseAutoPlayback} />
+		<div class="glass-item px-4 py-3">
+			<div class="flex items-center justify-between">
+				<div class="text-sm font-medium">{$i18n.t('STT Language')}</div>
+				<HaloSelect
+					className="w-fit"
+					bind:value={STTLanguage}
+					options={sttLanguageOptions}
+				/>
 			</div>
+		</div>
 
+		<div class="flex items-center justify-between glass-item px-4 py-3">
+			<div class="text-sm font-medium">
+				{$i18n.t('Instant Auto-Send After Voice Transcription')}
+			</div>
+			<Switch bind:state={speechAutoSend} />
+		</div>
+	{/if}
+
+	{#if canUseTTS}
+		<div class="text-sm font-medium text-gray-500 dark:text-gray-400 pl-1">
+			{$i18n.t('TTS Settings')}
+		</div>
+
+		<div class="glass-item px-4 py-3">
+			<div class="flex items-center justify-between">
+				<div class="text-sm font-medium">{$i18n.t('Text-to-Speech Engine')}</div>
+				<HaloSelect
+					className="w-fit"
+					bind:value={TTSEngine}
+					placeholder={$i18n.t('Select an engine')}
+					options={[
+						{ value: '', label: $i18n.t('Default') },
+						{ value: 'browser-kokoro', label: $i18n.t('Kokoro.js (Browser)') }
+					]}
+				/>
+			</div>
+		</div>
+
+		{#if TTSEngine === 'browser-kokoro' && !kokoroConsentAccepted}
+			<div class="glass-item px-4 py-3 border border-amber-200/70 bg-amber-50/80 dark:border-amber-900/60 dark:bg-amber-950/20">
+				<div class="text-sm font-medium text-amber-800 dark:text-amber-200">
+					首次启用需要下载浏览器端语音模型
+				</div>
+				<div class="mt-1 text-xs leading-relaxed text-amber-700 dark:text-amber-300">
+					将下载约 {KOKORO_MODEL_DOWNLOAD_MB} MB 模型资源，仅对当前浏览器生效，下载完成后会缓存，后续一般不需要重复下载。
+				</div>
+				<div class="mt-3 flex gap-2">
+					<button
+						class="rounded-lg bg-gray-900 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-gray-800 dark:bg-gray-50 dark:text-gray-900 dark:hover:bg-white"
+						type="button"
+						on:click={async () => {
+							approveKokoroConsent();
+							kokoroConsentAccepted = true;
+							await loadKokoro();
+						}}
+					>
+						下载并启用
+					</button>
+					<button
+						class="rounded-lg px-3 py-1.5 text-xs font-medium text-gray-700 transition hover:bg-amber-100/70 dark:text-gray-200 dark:hover:bg-amber-900/30"
+						type="button"
+						on:click={() => {
+							TTSEngine = lastNonKokoroEngine;
+						}}
+					>
+						暂不
+					</button>
+				</div>
+			</div>
+		{/if}
+
+		{#if TTSEngine === 'browser-kokoro' && kokoroConsentAccepted}
 			<div class="glass-item px-4 py-3">
 				<div class="flex items-center justify-between">
-					<div class="text-sm font-medium">{$i18n.t('Speech Playback Speed')}</div>
+					<div class="text-sm font-medium">{$i18n.t('Kokoro.js Dtype')}</div>
 					<HaloSelect
 						className="w-fit"
-						bind:value={playbackRate}
-						options={speedOptions.map((s) => ({ value: String(s), label: `${s}x` }))}
+						bind:value={TTSEngineConfig.dtype}
+						placeholder="Select dtype"
+						options={[
+							{ value: 'fp32', label: 'fp32' },
+							{ value: 'fp16', label: 'fp16' },
+							{ value: 'q8', label: 'q8' },
+							{ value: 'q4', label: 'q4' }
+						]}
 					/>
 				</div>
 			</div>
+		{/if}
 
-			<!-- Voice Selection -->
-			<div class="text-sm font-medium text-gray-500 dark:text-gray-400 pl-1">
-				{$i18n.t('Set Voice')}
+		<div class="flex items-center justify-between glass-item px-4 py-3">
+			<div class="text-sm font-medium">{$i18n.t('Auto-playback response')}</div>
+			<Switch bind:state={responseAutoPlayback} />
+		</div>
+
+		<div class="glass-item px-4 py-3">
+			<div class="flex items-center justify-between">
+				<div class="text-sm font-medium">{$i18n.t('Speech Playback Speed')}</div>
+				<HaloSelect
+					className="w-fit"
+					bind:value={playbackRate}
+					options={speedOptions.map((s) => ({ value: String(s), label: `${s}x` }))}
+				/>
 			</div>
+		</div>
 
-			{#if TTSEngine === 'browser-kokoro' && kokoroConsentAccepted}
-				{#if TTSModel}
-					<div class="glass-item p-4">
-						<div class="text-xs font-medium text-gray-500 dark:text-gray-400 mb-1.5">
-							{$i18n.t('Voice')}
-						</div>
-						<input
-							list="voice-list"
-							class="w-full py-2 px-3 text-sm dark:text-gray-300 glass-input"
-							bind:value={voice}
-							placeholder={$i18n.t('Select a voice')}
-						/>
-						<datalist id="voice-list">
-							{#each voices as v}
-								<option value={v.id}>{v.name}</option>
-							{/each}
-						</datalist>
-					</div>
-				{:else}
-					<div class="glass-item p-4">
-						<div class="flex gap-2 items-center mb-1.5">
-							<Spinner className="size-4" />
-							<div class="text-sm font-medium shimmer">
-								{$i18n.t('Loading Kokoro.js...')}
-								{TTSModelProgress && TTSModelProgress.status === 'progress'
-									? `(${Math.round(TTSModelProgress.progress * 10) / 10}%)`
-									: ''}
-							</div>
-						</div>
-						<div class="text-xs text-gray-400 dark:text-gray-500">
-							{$i18n.t('Please do not close the settings page while loading the model.')}
-						</div>
-					</div>
-				{/if}
-			{:else if $config.audio.tts.engine === ''}
-				<div class="glass-item p-4">
-					<div class="text-xs font-medium text-gray-500 dark:text-gray-400 mb-1.5">
-						{$i18n.t('Voice')}
-					</div>
-					<div class="w-full max-w-[15rem]">
-						<HaloSelect
-							className="w-full"
-							bind:value={voice}
-							options={[
-								{ value: '', label: $i18n.t('Default') },
-								...voices
-									.filter((v) => nonLocalVoices || v.localService === true)
-									.map((v) => ({ value: v.name, label: v.name }))
-							]}
-						/>
-					</div>
-				</div>
+		<!-- Voice Selection -->
+		<div class="text-sm font-medium text-gray-500 dark:text-gray-400 pl-1">
+			{$i18n.t('Set Voice')}
+		</div>
 
-				<div class="flex items-center justify-between glass-item px-4 py-3">
-					<div class="text-sm font-medium">{$i18n.t('Allow non-local voices')}</div>
-					<Switch bind:state={nonLocalVoices} />
-				</div>
-			{:else if $config.audio.tts.engine !== ''}
+		{#if TTSEngine === 'browser-kokoro' && kokoroConsentAccepted}
+			{#if TTSModel}
 				<div class="glass-item p-4">
 					<div class="text-xs font-medium text-gray-500 dark:text-gray-400 mb-1.5">
 						{$i18n.t('Voice')}
@@ -665,487 +560,62 @@
 						{/each}
 					</datalist>
 				</div>
-			{/if}
-		{/if}
-	</div>
-{:else}
-	<!-- ====== Default / Document-Card variant ====== -->
-	<form
-		class={`flex flex-col space-y-3 text-sm max-w-6xl mx-auto w-full ${embedded ? '' : 'h-full justify-between'}`}
-		on:submit|preventDefault={onSubmitHandler}
-	>
-		<div class={`space-y-3 ${embedded ? '' : 'overflow-y-auto max-h-[28rem] lg:max-h-full'}`}>
-			{#if canUseSTT}
-				<div
-					bind:this={sectionEl_stt}
-					class={`scroll-mt-2 ${
-						isDocumentCard
-							? 'rounded-xl border border-gray-200 dark:border-gray-800 overflow-hidden'
-							: ''
-					}`}
-				>
-					{#if isDocumentCard}
-						<button
-							type="button"
-							class="w-full flex items-center justify-between px-4 py-3 text-left"
-							on:click={() => toggleSection('stt')}
-						>
-							<div class="mb-0 text-sm font-medium flex items-center gap-2">
-								<span>{$i18n.t('STT Settings')}</span>
-								{#if showScopeBadges && scopeLabel}
-									<span class={`px-1.5 py-0.5 rounded-md text-2xs font-medium ${scopeBadgeClass}`}
-										>{scopeLabel}</span
-									>
-								{/if}
-							</div>
-
-							<div
-								class="transform transition-transform duration-200 {expandedSections.stt
-									? 'rotate-180'
-									: ''}"
-							>
-								<ChevronDown className="size-4 text-gray-400" />
-							</div>
-						</button>
-					{/if}
-
-					{#if !isDocumentCard || expandedSections.stt}
-						<div
-							class={isDocumentCard ? 'px-4 pb-4 border-t border-gray-100 dark:border-gray-800' : ''}
-							transition:slide={{ duration: 180, easing: quintOut }}
-						>
-							{#if !isDocumentCard}
-								<div class="mb-1 text-sm font-medium flex items-center gap-2">
-									<span>{$i18n.t('STT Settings')}</span>
-									{#if showScopeBadges && scopeLabel}
-										<span
-											class={`px-1.5 py-0.5 rounded-md text-2xs font-medium ${scopeBadgeClass}`}
-											>{scopeLabel}</span
-										>
-									{/if}
-								</div>
-							{/if}
-
-							{#if $config.audio.stt.engine !== 'web'}
-								<div class="flex w-full items-center justify-between gap-3 py-1">
-									<div class="min-w-0 pr-3 text-xs font-medium">
-										{$i18n.t('Speech-to-Text Engine')}
-									</div>
-									<div class="relative flex shrink-0 items-center max-w-full">
-										<HaloSelect
-											className="w-fit text-xs text-right"
-											bind:value={STTEngine}
-											placeholder={$i18n.t('Select an engine')}
-											options={[
-												{ value: '', label: $i18n.t('Default') },
-												{ value: 'web', label: $i18n.t('Web API') }
-											]}
-										/>
-									</div>
-								</div>
-							{/if}
-
-							<div class="flex w-full items-center justify-between gap-3 py-1">
-								<div class="min-w-0 pr-3 text-xs font-medium">{$i18n.t('STT Language')}</div>
-								<div class="relative flex shrink-0 items-center max-w-full">
-									<HaloSelect
-										className="w-fit text-xs text-right"
-										bind:value={STTLanguage}
-										options={sttLanguageOptions}
-									/>
-								</div>
-							</div>
-
-							<div class="py-0.5 flex w-full justify-between">
-								<div class="self-center text-xs font-medium">
-									{$i18n.t('Instant Auto-Send After Voice Transcription')}
-								</div>
-
-								<button
-									class="p-1 px-3 text-xs flex rounded-sm transition"
-									on:click={() => {
-										toggleSpeechAutoSend();
-									}}
-									type="button"
-								>
-									{#if speechAutoSend === true}
-										<span class="ml-2 self-center">{$i18n.t('On')}</span>
-									{:else}
-										<span class="ml-2 self-center">{$i18n.t('Off')}</span>
-									{/if}
-								</button>
-							</div>
-						</div>
-					{/if}
-				</div>
-			{/if}
-
-			{#if canUseTTS}
-				<div
-					bind:this={sectionEl_tts}
-					class={`scroll-mt-2 ${
-						isDocumentCard
-							? 'rounded-xl border border-gray-200 dark:border-gray-800 overflow-hidden'
-							: ''
-					}`}
-				>
-					{#if isDocumentCard}
-						<button
-							type="button"
-							class="w-full flex items-center justify-between px-4 py-3 text-left"
-							on:click={() => toggleSection('tts')}
-						>
-							<div class="mb-0 text-sm font-medium flex items-center gap-2">
-								<span>{$i18n.t('TTS Settings')}</span>
-								{#if showScopeBadges && scopeLabel}
-									<span class={`px-1.5 py-0.5 rounded-md text-2xs font-medium ${scopeBadgeClass}`}
-										>{scopeLabel}</span
-									>
-								{/if}
-							</div>
-
-							<div
-								class="transform transition-transform duration-200 {expandedSections.tts
-									? 'rotate-180'
-									: ''}"
-							>
-								<ChevronDown className="size-4 text-gray-400" />
-							</div>
-						</button>
-					{/if}
-
-					{#if !isDocumentCard || expandedSections.tts}
-						<div
-							class={isDocumentCard ? 'px-4 pb-4 border-t border-gray-100 dark:border-gray-800' : ''}
-							transition:slide={{ duration: 180, easing: quintOut }}
-						>
-							{#if !isDocumentCard}
-								<div class="mb-1 text-sm font-medium flex items-center gap-2">
-									<span>{$i18n.t('TTS Settings')}</span>
-									{#if showScopeBadges && scopeLabel}
-										<span
-											class={`px-1.5 py-0.5 rounded-md text-2xs font-medium ${scopeBadgeClass}`}
-											>{scopeLabel}</span
-										>
-									{/if}
-								</div>
-							{/if}
-
-							<div class="flex w-full items-center justify-between gap-3 py-1">
-								<div class="min-w-0 pr-3 text-xs font-medium">{$i18n.t('Text-to-Speech Engine')}</div>
-
-								<div class="relative flex shrink-0 items-center max-w-full">
-									<HaloSelect
-										className="w-fit text-xs text-right"
-										bind:value={TTSEngine}
-										placeholder={$i18n.t('Select an engine')}
-										options={[
-											{ value: '', label: $i18n.t('Default') },
-											{ value: 'browser-kokoro', label: $i18n.t('Kokoro.js (Browser)') }
-										]}
-									/>
-								</div>
-							</div>
-
-							{#if TTSEngine === 'browser-kokoro' && !kokoroConsentAccepted}
-								<div class="rounded-xl border border-amber-200/70 bg-amber-50/80 px-3 py-3 text-xs leading-relaxed text-amber-700 dark:border-amber-900/60 dark:bg-amber-950/20 dark:text-amber-300">
-									<div class="font-medium text-amber-800 dark:text-amber-200">
-										首次启用需要下载浏览器端语音模型
-									</div>
-									<div class="mt-1">
-										将下载约 {KOKORO_MODEL_DOWNLOAD_MB} MB 模型资源，仅对当前浏览器生效，下载完成后会缓存，后续一般不需要重复下载。
-									</div>
-									<div class="mt-3 flex gap-2">
-										<button
-											class="rounded-lg bg-gray-900 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-gray-800 dark:bg-gray-50 dark:text-gray-900 dark:hover:bg-white"
-											type="button"
-											on:click={async () => {
-												approveKokoroConsent();
-												kokoroConsentAccepted = true;
-												await loadKokoro();
-											}}
-										>
-											下载并启用
-										</button>
-										<button
-											class="rounded-lg px-3 py-1.5 text-xs font-medium text-gray-700 transition hover:bg-amber-100/70 dark:text-gray-200 dark:hover:bg-amber-900/30"
-											type="button"
-											on:click={() => {
-												TTSEngine = lastNonKokoroEngine;
-											}}
-										>
-											暂不
-										</button>
-									</div>
-								</div>
-							{/if}
-
-							{#if TTSEngine === 'browser-kokoro' && kokoroConsentAccepted}
-								<div class="flex w-full items-center justify-between gap-3 py-1">
-									<div class="min-w-0 pr-3 text-xs font-medium">{$i18n.t('Kokoro.js Dtype')}</div>
-
-									<div class="relative flex shrink-0 items-center max-w-full">
-										<HaloSelect
-											className="w-fit text-xs text-right"
-											bind:value={TTSEngineConfig.dtype}
-											placeholder="Select dtype"
-											options={[
-												{ value: 'fp32', label: 'fp32' },
-												{ value: 'fp16', label: 'fp16' },
-												{ value: 'q8', label: 'q8' },
-												{ value: 'q4', label: 'q4' }
-											]}
-										/>
-									</div>
-								</div>
-							{/if}
-
-							<div class="py-0.5 flex w-full justify-between">
-								<div class="self-center text-xs font-medium">
-									{$i18n.t('Auto-playback response')}
-								</div>
-
-								<button
-									class="p-1 px-3 text-xs flex rounded-sm transition"
-									on:click={() => {
-										toggleResponseAutoPlayback();
-									}}
-									type="button"
-								>
-									{#if responseAutoPlayback === true}
-										<span class="ml-2 self-center">{$i18n.t('On')}</span>
-									{:else}
-										<span class="ml-2 self-center">{$i18n.t('Off')}</span>
-									{/if}
-								</button>
-							</div>
-
-							<div class="flex w-full items-center justify-between gap-3 py-1">
-								<div class="min-w-0 pr-3 text-xs font-medium">{$i18n.t('Speech Playback Speed')}</div>
-
-								<div class="relative flex shrink-0 items-center max-w-full">
-									<HaloSelect
-										className="w-fit text-xs text-right"
-										bind:value={playbackRate}
-										options={speedOptions.map((s) => ({ value: String(s), label: `${s}x` }))}
-									/>
-								</div>
-							</div>
-						</div>
-					{/if}
-				</div>
-
-				<hr class="border-gray-100 dark:border-gray-850" />
-
-				<div
-					bind:this={sectionEl_voice}
-					class={`scroll-mt-2 ${
-						isDocumentCard
-							? 'rounded-xl border border-gray-200 dark:border-gray-800 overflow-hidden'
-							: ''
-					}`}
-				>
-					{#if isDocumentCard}
-						<button
-							type="button"
-							class="w-full flex items-center justify-between px-4 py-3 text-left"
-							on:click={() => toggleSection('voice')}
-						>
-							<div class="mb-0 text-sm font-medium flex items-center gap-2">
-								<span>{$i18n.t('Set Voice')}</span>
-								{#if showScopeBadges && scopeLabel}
-									<span class={`px-1.5 py-0.5 rounded-md text-2xs font-medium ${scopeBadgeClass}`}
-										>{scopeLabel}</span
-									>
-								{/if}
-							</div>
-
-							<div
-								class="transform transition-transform duration-200 {expandedSections.voice
-									? 'rotate-180'
-									: ''}"
-							>
-								<ChevronDown className="size-4 text-gray-400" />
-							</div>
-						</button>
-					{/if}
-
-					{#if !isDocumentCard || expandedSections.voice}
-						<div
-							class={isDocumentCard ? 'px-4 pb-4 border-t border-gray-100 dark:border-gray-800' : ''}
-							transition:slide={{ duration: 180, easing: quintOut }}
-						>
-							{#if TTSEngine === 'browser-kokoro' && kokoroConsentAccepted}
-								{#if TTSModel}
-									<div>
-										{#if !isDocumentCard}
-											<div class="mb-2.5 text-sm font-medium flex items-center gap-2">
-												<span>{$i18n.t('Set Voice')}</span>
-												{#if showScopeBadges && scopeLabel}
-													<span
-														class={`px-1.5 py-0.5 rounded-md text-2xs font-medium ${scopeBadgeClass}`}
-														>{scopeLabel}</span
-													>
-												{/if}
-											</div>
-										{/if}
-										<div class="flex w-full">
-											<div class="flex-1">
-												<input
-													list="voice-list"
-													class="w-full text-sm bg-white dark:text-gray-300 dark:bg-gray-850 outline-hidden"
-													bind:value={voice}
-													placeholder="Select a voice"
-												/>
-
-												<datalist id="voice-list">
-													{#each voices as voice}
-														<option value={voice.id}>{voice.name}</option>
-													{/each}
-												</datalist>
-											</div>
-										</div>
-									</div>
-								{:else}
-									<div>
-										<div class="mb-2.5 text-sm font-medium flex gap-2 items-center">
-											<Spinner className="size-4" />
-
-											<div class="text-sm font-medium shimmer">
-												{$i18n.t('Loading Kokoro.js...')}
-												{TTSModelProgress && TTSModelProgress.status === 'progress'
-													? `(${Math.round(TTSModelProgress.progress * 10) / 10}%)`
-													: ''}
-											</div>
-										</div>
-
-										<div class="text-xs text-gray-500">
-											{$i18n.t('Please do not close the settings page while loading the model.')}
-										</div>
-									</div>
-								{/if}
-							{:else if $config.audio.tts.engine === ''}
-								<div>
-									{#if !isDocumentCard}
-										<div class="mb-2.5 text-sm font-medium flex items-center gap-2">
-											<span>{$i18n.t('Set Voice')}</span>
-											{#if showScopeBadges && scopeLabel}
-												<span
-													class={`px-1.5 py-0.5 rounded-md text-2xs font-medium ${scopeBadgeClass}`}
-													>{scopeLabel}</span
-												>
-											{/if}
-										</div>
-									{/if}
-									<div class="flex w-full">
-										<div class="w-full max-w-[15rem]">
-											<HaloSelect
-												className="w-full"
-												bind:value={voice}
-												options={[
-													{ value: '', label: $i18n.t('Default') },
-													...voices
-														.filter((v) => nonLocalVoices || v.localService === true)
-														.map((v) => ({ value: v.name, label: v.name }))
-												]}
-											/>
-										</div>
-									</div>
-									<div class="flex items-center justify-between my-1.5">
-										<div class="text-xs">
-											{$i18n.t('Allow non-local voices')}
-										</div>
-
-										<div class="mt-1">
-											<Switch bind:state={nonLocalVoices} />
-										</div>
-									</div>
-								</div>
-							{:else if $config.audio.tts.engine !== ''}
-								<div>
-									{#if !isDocumentCard}
-										<div class="mb-2.5 text-sm font-medium flex items-center gap-2">
-											<span>{$i18n.t('Set Voice')}</span>
-											{#if showScopeBadges && scopeLabel}
-												<span
-													class={`px-1.5 py-0.5 rounded-md text-2xs font-medium ${scopeBadgeClass}`}
-													>{scopeLabel}</span
-												>
-											{/if}
-										</div>
-									{/if}
-									<div class="flex w-full">
-										<div class="flex-1">
-											<input
-												list="voice-list"
-												class="w-full text-sm bg-white dark:text-gray-300 dark:bg-gray-850 outline-hidden"
-												bind:value={voice}
-												placeholder="Select a voice"
-											/>
-
-											<datalist id="voice-list">
-												{#each voices as voice}
-													<option value={voice.id}>{voice.name}</option>
-												{/each}
-											</datalist>
-										</div>
-									</div>
-								</div>
-							{/if}
-						</div>
-					{/if}
-				</div>
-
-				{#if voices.length > 0 && $models.length > 0}
-					<hr class="border-gray-100 dark:border-gray-850" />
-
-					<div>
-						<div class="mb-2 text-sm font-medium">{$i18n.t('Per-Model Voice Override')}</div>
-						<div class="text-xs text-gray-500 dark:text-gray-400 mb-2">
-							{$i18n.t(
-								'Set a different voice for specific models. Leave empty to use the default voice.'
-							)}
-						</div>
-						<div class="space-y-2 max-h-48 overflow-y-auto">
-							{#each $models as model}
-								<div class="flex items-center gap-2">
-									<div class="text-xs font-medium w-1/3 truncate" title={model.name ?? model.id}>
-										{model.name ?? model.id}
-									</div>
-									<div class="flex-1">
-										<input
-											list="model-voice-list-{model.id}"
-											class="w-full text-xs bg-white dark:text-gray-300 dark:bg-gray-850 outline-hidden rounded px-2 py-1 border border-gray-200 dark:border-gray-700"
-											value={modelVoices[model.id] ?? ''}
-											placeholder={$i18n.t('Default')}
-											on:change={(e) => {
-												modelVoices[model.id] = e.target.value;
-												modelVoices = modelVoices;
-											}}
-										/>
-										<datalist id="model-voice-list-{model.id}">
-											{#each voices as v}
-												<option value={v.id ?? v.name}>{v.name ?? v.id}</option>
-											{/each}
-										</datalist>
-									</div>
-								</div>
-							{/each}
+			{:else}
+				<div class="glass-item p-4">
+					<div class="flex gap-2 items-center mb-1.5">
+						<Spinner className="size-4" />
+						<div class="text-sm font-medium shimmer">
+							{$i18n.t('Loading Kokoro.js...')}
+							{TTSModelProgress && TTSModelProgress.status === 'progress'
+								? `(${Math.round(TTSModelProgress.progress * 10) / 10}%)`
+								: ''}
 						</div>
 					</div>
-				{/if}
+					<div class="text-xs text-gray-400 dark:text-gray-500">
+						{$i18n.t('Please do not close the settings page while loading the model.')}
+					</div>
+				</div>
 			{/if}
-		</div>
+		{:else if $config.audio.tts.engine === ''}
+			<div class="glass-item p-4">
+				<div class="text-xs font-medium text-gray-500 dark:text-gray-400 mb-1.5">
+					{$i18n.t('Voice')}
+				</div>
+				<div class="w-full max-w-[15rem]">
+					<HaloSelect
+						className="w-full"
+						bind:value={voice}
+						options={[
+							{ value: '', label: $i18n.t('Default') },
+							...voices
+								.filter((v) => nonLocalVoices || v.localService === true)
+								.map((v) => ({ value: v.name, label: v.name }))
+						]}
+					/>
+				</div>
+			</div>
 
-		{#if showSubmit}
-			<div class="flex justify-end text-sm font-medium">
-				<button
-					class="halo-button halo-button--primary"
-					type="submit"
-				>
-					{$i18n.t('Save')}
-				</button>
+			<div class="flex items-center justify-between glass-item px-4 py-3">
+				<div class="text-sm font-medium">{$i18n.t('Allow non-local voices')}</div>
+				<Switch bind:state={nonLocalVoices} />
+			</div>
+		{:else if $config.audio.tts.engine !== ''}
+			<div class="glass-item p-4">
+				<div class="text-xs font-medium text-gray-500 dark:text-gray-400 mb-1.5">
+					{$i18n.t('Voice')}
+				</div>
+				<input
+					list="voice-list"
+					class="w-full py-2 px-3 text-sm dark:text-gray-300 glass-input"
+					bind:value={voice}
+					placeholder={$i18n.t('Select a voice')}
+				/>
+				<datalist id="voice-list">
+					{#each voices as v}
+						<option value={v.id}>{v.name}</option>
+					{/each}
+				</datalist>
 			</div>
 		{/if}
-	</form>
-{/if}
+	{/if}
+</div>

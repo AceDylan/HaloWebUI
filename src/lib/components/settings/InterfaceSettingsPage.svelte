@@ -158,7 +158,6 @@
 				<InterfacePreferences
 					bind:this={preferencesForm}
 					{saveSettings}
-					embedded={true}
 					activeSection={selectedTab}
 					on:sectionDirtyChange={(event) => {
 						sectionDirty = event.detail?.sections ?? {};
@@ -178,7 +177,6 @@
 			<section class="p-5 space-y-3 transition-all duration-300 {tasksDirty ? 'glass-section glass-section-dirty' : 'glass-section'}">
 				<AdminInterface
 					bind:this={adminForm}
-					embedded={true}
 					on:dirtyChange={(event) => {
 						tasksDirty = !!event.detail?.value;
 					}}

@@ -19,8 +19,6 @@
 	} from '$lib/apis/retrieval';
 
 	import { reindexKnowledgeFiles } from '$lib/apis/knowledge';
-	import { deleteAllFiles } from '$lib/apis/files';
-	import ResetUploadDirConfirmDialog from '$lib/components/common/ConfirmDialog.svelte';
 	import ResetVectorDBConfirmDialog from '$lib/components/common/ConfirmDialog.svelte';
 	import ReindexKnowledgeFilesConfirmDialog from '$lib/components/common/ConfirmDialog.svelte';
 	import SensitiveInput from '$lib/components/common/SensitiveInput.svelte';
@@ -66,7 +64,7 @@
 		},
 		danger: {
 			label: tr('危险区域', 'Danger Zone'),
-			description: tr('重置上传目录、向量存储和重建知识库索引。', 'Reset upload directories, vector storage, and rebuild knowledge indexes.'),
+			description: tr('清空向量存储、重建知识库索引。', 'Reset vector storage and rebuild knowledge indexes.'),
 			badgeColor: 'bg-red-50 dark:bg-red-950/30',
 			iconColor: 'text-red-500 dark:text-red-400'
 		}
@@ -87,7 +85,6 @@
 	let saving = false;
 
 	let showResetConfirm = false;
-	let showResetUploadDirConfirm = false;
 	let showReindexConfirm = false;
 
 	let embeddingEngine = '';
@@ -615,8 +612,6 @@
 				CHUNK_MIN_SIZE: RAGConfig?.CHUNK_MIN_SIZE,
 				FILE_MAX_SIZE: RAGConfig?.FILE_MAX_SIZE,
 				FILE_MAX_COUNT: RAGConfig?.FILE_MAX_COUNT,
-				FILE_IMAGE_COMPRESSION_WIDTH: RAGConfig?.FILE_IMAGE_COMPRESSION_WIDTH,
-				FILE_IMAGE_COMPRESSION_HEIGHT: RAGConfig?.FILE_IMAGE_COMPRESSION_HEIGHT,
 				ALLOWED_FILE_EXTENSIONS: RAGConfig?.ALLOWED_FILE_EXTENSIONS,
 				ENABLE_GOOGLE_DRIVE_INTEGRATION: RAGConfig?.ENABLE_GOOGLE_DRIVE_INTEGRATION,
 				ENABLE_ONEDRIVE_INTEGRATION: RAGConfig?.ENABLE_ONEDRIVE_INTEGRATION
@@ -1164,19 +1159,6 @@
 	});
 </script>
 
-<ResetUploadDirConfirmDialog
-	bind:show={showResetUploadDirConfirm}
-	on:confirm={async () => {
-		const res = await deleteAllFiles(localStorage.token).catch((error) => {
-			toast.error(formatError(error));
-			return null;
-		});
-
-		if (res) {
-			toast.success($i18n.t('Success'));
-		}
-	}}
-/>
 
 <ResetVectorDBConfirmDialog
 	bind:show={showResetConfirm}
@@ -1883,32 +1865,6 @@
 										/>
 									</Tooltip>
 								</div>
-								<div>
-									<div class="mb-1.5 text-xs font-medium text-gray-500 dark:text-gray-400">
-										{tr('图片压缩宽度', 'Image Compression Width')}
-									</div>
-									<input
-										class="glass-input w-full px-3 py-2 text-sm dark:text-gray-300"
-										type="number"
-										placeholder={tr('留空表示不限制', 'Leave empty for no limit')}
-										bind:value={RAGConfig.FILE_IMAGE_COMPRESSION_WIDTH}
-										autocomplete="off"
-										min="0"
-									/>
-								</div>
-								<div>
-									<div class="mb-1.5 text-xs font-medium text-gray-500 dark:text-gray-400">
-										{tr('图片压缩高度', 'Image Compression Height')}
-									</div>
-									<input
-										class="glass-input w-full px-3 py-2 text-sm dark:text-gray-300"
-										type="number"
-										placeholder={tr('留空表示不限制', 'Leave empty for no limit')}
-										bind:value={RAGConfig.FILE_IMAGE_COMPRESSION_HEIGHT}
-										autocomplete="off"
-										min="0"
-									/>
-								</div>
 							</div>
 						</div>
 					</div>
@@ -2506,29 +2462,9 @@
 							<div class="min-w-0">
 								<div class="text-sm font-medium text-red-700 dark:text-red-300">{$i18n.t('Danger Zone')}</div>
 								<p class="mt-1 text-xs leading-5 text-red-600/85 dark:text-red-300/80">
-									{$i18n.t('These actions affect uploaded files, vector storage, and knowledge indexing. Please confirm carefully before proceeding.')}
+									{tr('这些操作会清空向量存储或重建知识库索引，执行前请确认。', 'These actions clear vector storage or rebuild knowledge indexes. Confirm before running them.')}
 								</p>
 							</div>
-						</div>
-					</div>
-
-					<div class="glass-item p-5">
-						<div class="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
-							<div class="min-w-0">
-								<div class="text-sm font-medium">{$i18n.t('Reset Upload Directory')}</div>
-								<p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
-									{$i18n.t('Delete all uploaded document files from the server storage directory.')}
-								</p>
-							</div>
-							<button
-								class="rounded-lg bg-red-50 px-3.5 py-1.5 text-xs font-medium text-red-600 transition hover:bg-red-100 dark:bg-red-950/30 dark:text-red-400 dark:hover:bg-red-900/40"
-								type="button"
-								on:click={() => {
-									showResetUploadDirConfirm = true;
-								}}
-							>
-								{$i18n.t('Reset')}
-							</button>
 						</div>
 					</div>
 

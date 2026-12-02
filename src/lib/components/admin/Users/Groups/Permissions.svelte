@@ -27,6 +27,7 @@
 			edit: true,
 			stt: true,
 			tts: true,
+			// No switch: calls have no entry in the chat, but the stored value is saved back unchanged.
 			call: true,
 			multiple_models: true,
 			temporary: true,
@@ -171,10 +172,6 @@
 			<div class="glass-item px-4 py-3 flex items-center justify-between">
 				<div class="text-sm font-medium text-gray-700 dark:text-gray-300">{$i18n.t('Allow Text to Speech')}</div>
 				<Switch bind:state={permissions.chat.tts} />
-			</div>
-			<div class="glass-item px-4 py-3 flex items-center justify-between">
-				<div class="text-sm font-medium text-gray-700 dark:text-gray-300">{$i18n.t('Allow Call')}</div>
-				<Switch bind:state={permissions.chat.call} />
 			</div>
 			<div class="glass-item px-4 py-3 flex items-center justify-between">
 				<div class="text-sm font-medium text-gray-700 dark:text-gray-300">{$i18n.t('Allow Multiple Models in Chat')}</div>

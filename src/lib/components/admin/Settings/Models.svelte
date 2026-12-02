@@ -222,9 +222,14 @@
 		return counts;
 	})();
 
+	// Grok, Ollama and "other" get a tab only while there are models for them.
+	const TABS_SHOWN_WHEN_USED: ProviderTab[] = ['grok', 'ollama', 'other'];
 	$: visibleTabs = (
 		['all', 'openai', 'gemini', 'grok', 'anthropic', 'ollama', 'other'] as ProviderTab[]
-	).filter((t) => t !== 'other' || tabCounts.other > 0);
+	).filter((t) => !TABS_SHOWN_WHEN_USED.includes(t) || tabCounts[t] > 0);
+	$: if (hasLoadedList && !visibleTabs.includes(selectedTab)) {
+		selectedTab = 'all';
+	}
 
 	$: if (selectedTab !== prevTab) {
 		prevTab = selectedTab;

@@ -1,7 +1,20 @@
-<script lang="ts">
-	import { getContext, onDestroy, tick } from 'svelte';
-
+<script context="module" lang="ts">
 	import { getHermesModelOptions, type HermesModelOptions } from '$lib/apis/hermes';
+
+	// Read once for every composer on the page: the chip names the default model, so a chat
+	// switch shows it at once instead of "Hermes" and then the name. Read again on a mount
+	// after a while (an admin may have changed the default in 设置 → Hermes).
+	const MODEL_OPTIONS_FRESH_MS = 30_000;
+	let sharedModelOptions: { value: HermesModelOptions; at: number } | null = null;
+	/** Tests: forget the shared model list. */
+	export const forgetHermesModelOptions = () => {
+		sharedModelOptions = null;
+	};
+</script>
+
+<script lang="ts">
+	import { getContext, onDestroy, onMount, tick } from 'svelte';
+
 	import { user } from '$lib/stores';
 	import { hermesHealth, hermesHealthTitle } from '$lib/stores/hermes-health';
 	import {
@@ -93,7 +106,7 @@
 		panelStyle =
 			composerPanelStyle(button, panel, { width: 288, fullWidthBelow: 640 }) ?? panelStyle;
 	};
-	let modelOptions: HermesModelOptions | null = null;
+	let modelOptions: HermesModelOptions | null = sharedModelOptions?.value ?? null;
 	let modelOptionsError = '';
 	let loadingModels = false;
 
@@ -119,9 +132,17 @@
 					? '直接'
 					: ''
 				: (ALL_RUNNERS.find((item) => item.value === current.dispatch)?.label ?? '');
-	$: summary = [runnerLabel, current.model && !modeActive ? current.model : '']
-		.filter(Boolean)
-		.join(' · ');
+	// Something differs from the default: the chip is highlighted and 恢复默认 is offered.
+	$: customized = Boolean(runnerLabel) || Boolean(current.model && !modeActive);
+	// Hermes itself answers the next message: the chip says with which model (the chat's own,
+	// else hermes' default) and at which thinking level, "Hermes · gpt-chat · 高". A runner
+	// or a 方式 keeps its own words; the model shows there only when the chat picked one.
+	$: hermesAnswers = direct && !modeActive;
+	$: chipModel = hermesAnswers
+		? current.model || modelOptions?.model || ''
+		: current.model && !modeActive
+			? current.model
+			: '';
 	// The gateway's health: a red dot when it cannot be reached, an amber one when degraded,
 	// nothing otherwise. Subscribing here is what polls it, so it is read only while a chat on
 	// Hermes shows this chip (hermes-health.ts).
@@ -195,6 +216,18 @@
 		max: '最大'
 	};
 	$: effortLabel = EFFORT_LABELS[modelOptions?.reasoning_effort ?? ''] ?? '';
+	// One character for a phone's chip, where the model name gets the room.
+	const EFFORT_MARKS: Record<string, string> = {
+		none: '关',
+		low: '低',
+		medium: '中',
+		high: '高',
+		xhigh: '超',
+		max: '满'
+	};
+	$: chipEffort = hermesAnswers ? effortLabel : '';
+	$: chipEffortMark = EFFORT_MARKS[modelOptions?.reasoning_effort ?? ''] ?? '';
+	$: chipTitle = chipEffort ? `Hermes 用 ${chipModel || '默认模型'}，思考强度${chipEffort}` : '';
 	// A model chosen earlier that the list no longer offers stays visible.
 	$: pinnedMissing =
 		Boolean(current.model) && !allModelChoices.some((item) => item.value === modelValue);
@@ -203,19 +236,25 @@
 		options = normalizeHermesRunOptions({ ...current, ...patch });
 	};
 
-	const loadModels = async () => {
-		if (modelOptions || loadingModels) return;
+	const loadModels = async (refresh = false) => {
+		if ((modelOptions && !refresh) || loadingModels) return;
 		loadingModels = true;
 		modelOptionsError = '';
 		try {
 			modelOptions = await getHermesModelOptions(localStorage.token);
+			sharedModelOptions = { value: modelOptions, at: Date.now() };
 		} catch (error) {
 			console.warn('hermes model options', error);
-			modelOptionsError = '没能读取 Hermes 的模型列表，可以先用默认模型';
+			if (!modelOptions) modelOptionsError = '没能读取 Hermes 的模型列表，可以先用默认模型';
 		} finally {
 			loadingModels = false;
 		}
 	};
+	onMount(() => {
+		if (!sharedModelOptions || Date.now() - sharedModelOptions.at > MODEL_OPTIONS_FRESH_MS) {
+			void loadModels(true);
+		}
+	});
 
 	const onWindowPointer = (event: PointerEvent) => {
 		const target = event.target as Node;
@@ -267,9 +306,9 @@
 	<button
 		bind:this={button}
 		type="button"
-		class="flex h-8 max-w-[14rem] items-center gap-1 whitespace-nowrap rounded-full border px-2.5 text-xs font-medium transition {modeActive
+		class="flex h-8 max-w-[14rem] max-[599px]:max-w-[10rem] items-center gap-1 whitespace-nowrap rounded-full border px-2.5 text-xs font-medium transition {modeActive
 			? 'border-dashed border-gray-300 text-gray-400 hover:bg-gray-100 dark:border-gray-700 dark:text-gray-500 dark:hover:bg-gray-800'
-			: summary
+			: customized
 				? 'border-primary-200 bg-primary-50 text-primary-700 dark:border-primary-800/60 dark:bg-primary-900/30 dark:text-primary-200'
 				: 'border-gray-200 text-gray-600 hover:bg-gray-100 dark:border-gray-700 dark:text-gray-300 dark:hover:bg-gray-800'}"
 		aria-haspopup="dialog"
@@ -277,7 +316,8 @@
 		aria-label={healthTitle
 			? `${$i18n.t('Hermes options')}（${healthTitle}）`
 			: $i18n.t('Hermes options')}
-		title={[healthTitle, modeActive ? dispatchHint : ''].filter(Boolean).join('\n') || undefined}
+		title={[healthTitle, modeActive ? dispatchHint : chipTitle].filter(Boolean).join('\n') ||
+			undefined}
 		data-halo-hermes-options-muted={modeActive ? '' : undefined}
 		{disabled}
 		on:click={() => {
@@ -294,8 +334,17 @@
 			></span>
 		{/if}
 		<span class="shrink-0">Hermes</span>
-		{#if summary}
-			<span class="truncate" data-halo-hermes-options-summary>· {summary}</span>
+		{#if runnerLabel}
+			<span class="min-w-0 truncate" data-halo-hermes-options-summary>· {runnerLabel}</span>
+		{/if}
+		{#if chipModel}
+			<span class="min-w-0 truncate" data-halo-hermes-chip-model>· {chipModel}</span>
+		{/if}
+		{#if chipEffort}
+			<span class="shrink-0 max-[599px]:hidden" data-halo-hermes-chip-effort>· {chipEffort}</span>
+			<span class="hermes-effort-mark shrink-0" data-halo-hermes-chip-effort-mark aria-hidden="true"
+				>{chipEffortMark || chipEffort}</span
+			>
 		{/if}
 	</button>
 
@@ -418,7 +467,7 @@
 					只管 Hermes 自己这一轮；交给官方 Claude、codex、offiagy 等执行者时它们用自己的模型
 				{/if}
 			</div>
-			{#if loadingModels}
+			{#if loadingModels && !modelOptions}
 				<div class="mt-1 text-2xs text-gray-400">正在读取 Hermes 的模型列表…</div>
 			{:else if modelOptionsError}
 				<div class="mt-1 text-2xs text-amber-600 dark:text-amber-400">{modelOptionsError}</div>
@@ -437,7 +486,7 @@
 							}}>默认模型和兜底</a
 						>{/if}</span
 				>
-				{#if summary}
+				{#if customized}
 					<button
 						type="button"
 						class="shrink-0 whitespace-nowrap rounded px-1.5 py-0.5 text-gray-500 hover:bg-gray-100 hover:text-gray-700 dark:hover:bg-gray-800 dark:hover:text-gray-200"
@@ -465,3 +514,25 @@
 		</div>
 	{/if}
 </div>
+
+<style>
+	/* A phone's chip: the thinking level as one character in a small inset tile, so the
+	   model name keeps the room. Wider composers spell it out (· 高). */
+	.hermes-effort-mark {
+		display: inline-grid;
+		place-items: center;
+		min-width: 1rem;
+		height: 1rem;
+		padding: 0 0.2rem;
+		border-radius: 0.3rem;
+		font-size: 0.625rem;
+		line-height: 1;
+		background: color-mix(in srgb, currentColor 12%, transparent);
+		box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 22%, transparent);
+	}
+	@media (min-width: 600px) {
+		.hermes-effort-mark {
+			display: none;
+		}
+	}
+</style>

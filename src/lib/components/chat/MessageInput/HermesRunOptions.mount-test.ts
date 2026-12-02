@@ -66,12 +66,14 @@ beforeEach(() => {
 	(globalThis as any).localStorage.token = 'tok';
 });
 
-afterEach(() => {
+afterEach(async () => {
 	app?.$destroy();
 	target?.remove();
 	document.body.querySelector('[data-halo-hermes-options-panel]')?.remove();
 	app = null;
 	vi.clearAllMocks();
+	// each test reads its own model list
+	(await import('./HermesRunOptions.svelte')).forgetHermesModelOptions();
 });
 
 describe('HermesRunOptions', () => {
@@ -332,6 +334,82 @@ describe('HermesRunOptions', () => {
 			)
 		).toBe('true');
 		expect(Boolean(target.querySelector('[data-halo-hermes-options-summary]'))).toBe(false);
+		// no runner word: the chip just names the model Hermes answers with
+		expect(target.querySelector('[data-halo-hermes-chip-model]').textContent).toContain('gpt-chat');
+	});
+
+	describe('the chip names the model and thinking level Hermes answers with', () => {
+		beforeEach(() => {
+			api.getHermesModelOptions.mockResolvedValue({
+				model: 'gpt-chat',
+				provider: 'custom:relay',
+				providers: [
+					{ slug: 'custom:relay', name: 'relay', current: true, models: ['gpt-chat'] },
+					{
+						slug: 'custom:deepseek-chat',
+						name: 'deepseek-chat',
+						current: false,
+						models: ['deepseek-chat']
+					}
+				],
+				reasoning_effort: 'xhigh'
+			});
+		});
+		const chip = () => target.querySelector('[data-halo-hermes-options] > button') as HTMLElement;
+		const chipText = () => (chip().textContent ?? '').replace(/\s+/g, '');
+		const place = async (options: Record<string, string> = {}) => {
+			const { writable } = await import('svelte/store');
+			const { default: HermesRunOptions } = await import('./HermesRunOptions.svelte');
+			target = document.createElement('div');
+			document.body.appendChild(target);
+			app = new HermesRunOptions({
+				target,
+				props: { options: { dispatch: '', model: '', provider: '', ...options } },
+				context: new Map<string, unknown>([['i18n', writable({ t: (key: string) => key })]])
+			});
+		};
+
+		it('reads "Hermes · default model · level" without opening the panel', async () => {
+			await place();
+			await waitFor(() => chip().querySelector('[data-halo-hermes-chip-effort]'), 'the level');
+			expect(api.getHermesModelOptions).toHaveBeenCalledTimes(1);
+			expect(chip().querySelector('[data-halo-hermes-chip-model]')!.textContent).toBe('· gpt-chat');
+			expect(chip().querySelector('[data-halo-hermes-chip-effort]')!.textContent).toBe('· 超高');
+			// a phone's chip: one character for the level, the model name keeps the room
+			const mark = chip().querySelector('[data-halo-hermes-chip-effort-mark]')!;
+			expect(mark.textContent).toBe('超');
+			expect(
+				chip().querySelector('[data-halo-hermes-chip-effort]')!.getAttribute('class')
+			).toContain('max-[599px]:hidden');
+			expect(chip().getAttribute('title')).toBe('Hermes 用 gpt-chat，思考强度超高');
+			// the default is not a change: not highlighted
+			expect(chip().getAttribute('class')).not.toContain('bg-primary-50');
+		});
+
+		it('a model the chat picked takes the place of the default and is highlighted', async () => {
+			await place({ model: 'deepseek-chat', provider: 'custom:deepseek-chat' });
+			await waitFor(() => chip().querySelector('[data-halo-hermes-chip-effort]'), 'the level');
+			expect(chipText()).toBe('Hermes·deepseek-chat·超高超');
+			expect(chip().getAttribute('class')).toContain('bg-primary-50');
+		});
+
+		it('a runner keeps its own words: no thinking level, the model only when picked', async () => {
+			await place({ dispatch: 'codex' });
+			await waitFor(() => api.getHermesModelOptions.mock.calls.length > 0, 'the list read');
+			await sleep(20);
+			expect(chipText()).toBe('Hermes·codex');
+			expect(chip().querySelector('[data-halo-hermes-chip-effort]')).toBeFalsy();
+		});
+
+		it('a second composer shows the name at once from the list already read', async () => {
+			await place();
+			await waitFor(() => chip().querySelector('[data-halo-hermes-chip-model]'), 'the model');
+			app.$destroy();
+			target.remove();
+			await place();
+			expect(chip().querySelector('[data-halo-hermes-chip-model]')!.textContent).toBe('· gpt-chat');
+			expect(api.getHermesModelOptions).toHaveBeenCalledTimes(1);
+		});
 	});
 
 	describe('placement', () => {

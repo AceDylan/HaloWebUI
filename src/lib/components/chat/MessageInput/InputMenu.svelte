@@ -412,7 +412,10 @@
 									</span>
 									<div class="truncate">{$i18n.t('Web Search')}</div>
 								</div>
-								<div class="shrink-0 text-xs text-gray-500 dark:text-gray-400">
+								<div
+									class="shrink-0 text-xs text-gray-500 dark:text-gray-400"
+									data-halo-state={webSearchMode === 'off' ? 'off' : 'on'}
+								>
 									{currentWebSearchModeLabel}
 								</div>
 							</DropdownMenu.SubTrigger>
@@ -479,7 +482,10 @@
 								</span>
 								<div class="truncate">{tr('图片生成', 'Image Generation')}</div>
 							</div>
-							<div class="shrink-0 text-xs text-gray-500 dark:text-gray-400">
+							<div
+								class="shrink-0 text-xs text-gray-500 dark:text-gray-400"
+								data-halo-state={imageGenerationEnabled ? 'on' : 'off'}
+							>
 								{imageGenerationEnabled ? tr('已开启', 'On') : tr('未开启', 'Off')}
 							</div>
 						</button>

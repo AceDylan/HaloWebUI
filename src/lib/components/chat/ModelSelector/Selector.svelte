@@ -929,6 +929,7 @@
 										selectedConnectionType === ''
 											? ''
 											: 'text-gray-500 hover:text-gray-700 dark:hover:text-white'} capitalize"
+										aria-pressed={selectedTag === '' && selectedConnectionType === ''}
 										on:click={() => {
 											selectedConnectionType = '';
 											selectedTag = '';
@@ -944,6 +945,7 @@
 										class="min-w-fit outline-none p-1.5 {selectedConnectionType === 'ollama'
 											? ''
 											: 'text-gray-500 hover:text-gray-700 dark:hover:text-white'} capitalize"
+										aria-pressed={selectedConnectionType === 'ollama'}
 										on:click={() => {
 											selectedTag = '';
 											selectedConnectionType = 'ollama';
@@ -956,6 +958,7 @@
 										class="min-w-fit outline-none p-1.5 {selectedConnectionType === 'openai'
 											? ''
 											: 'text-gray-500 hover:text-gray-700 dark:hover:text-white'} capitalize"
+										aria-pressed={selectedConnectionType === 'openai'}
 										on:click={() => {
 											selectedTag = '';
 											selectedConnectionType = 'openai';
@@ -977,6 +980,7 @@
 															? ''
 															: 'text-gray-500 hover:text-gray-700 dark:hover:text-white'
 													}`}"
+											aria-pressed={tagSortMode ? undefined : selectedTag === tag}
 											on:click={() => {
 												if (tagSortMode) return;
 												selectedConnectionType = '';

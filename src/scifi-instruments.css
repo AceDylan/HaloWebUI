@@ -6,6 +6,9 @@
    background layers), cyan for what you can follow, violet for what is quoted or counted:
    - the reply: its plate, links, inline code, list marks, quotes, tables, rules, sources,
      the action row under it;
+   - menus (every bits-ui dropdown, the model picker, the command palette, the composer's +
+     menu, the account menu): the dialogs' glass, the current row a cyan light bar, states
+     as small tags, the picker's ticks lit;
    Everything here stands still: reading text never moves, and the reply's plate is drawn
    with a border and background layers only (no backdrop blur, no outer glow: every reply
    on a long chat paints it, and content-visibility clips what reaches past the message).
@@ -490,4 +493,233 @@ html.halo-scifi.dark [data-halo-show-more] button {
 }
 html.halo-scifi [data-halo-show-more] button:hover {
 	border-color: var(--scifi-cyan);
+}
+
+/* ------------------------------------------------------------------ menus
+   Every bits-ui menu, the model picker included, and the command palette: the dialogs' glass
+   (a lit top edge, two corners) on a deep navy. The panel colour is the menu's own
+   --surface-overlay, so the model picker's sticky tag row stays the same colour. The row that
+   is current — highlighted by the keyboard or the pointer, the picker's arrow row, the
+   palette's selection — is lit from its left edge; plain hover only tints. */
+
+html.halo-scifi :is([data-menu-content], [data-menu-sub-content], [data-command-palette-panel]) {
+	--surface-overlay: #fbfdff;
+	background-color: var(--surface-overlay) !important;
+	background-image: linear-gradient(
+			90deg,
+			transparent 8%,
+			rgb(8 145 178 / 0.5) 35%,
+			rgb(124 58 237 / 0.35) 65%,
+			transparent 92%
+		),
+		linear-gradient(var(--sf-corner) 0 0), linear-gradient(var(--sf-corner) 0 0),
+		linear-gradient(var(--sf-corner) 0 0), linear-gradient(var(--sf-corner) 0 0);
+	background-repeat: no-repeat;
+	background-position:
+		0 0,
+		left 7px top 7px,
+		left 7px top 7px,
+		right 7px bottom 7px,
+		right 7px bottom 7px;
+	background-size:
+		100% 1px,
+		9px 1px,
+		1px 9px,
+		9px 1px,
+		1px 9px;
+	border-color: rgb(8 145 178 / 0.2) !important;
+	box-shadow:
+		0 0 0 1px rgb(8 145 178 / 0.14),
+		0 18px 50px -18px rgb(8 145 178 / 0.3),
+		var(--shadow-lg);
+}
+html.halo-scifi.dark
+	:is([data-menu-content], [data-menu-sub-content], [data-command-palette-panel]) {
+	--surface-overlay: #0a0f20;
+	/* flat under the edge and corners, so opaque parts inside (the picker's sticky tag row) match */
+	background-image: linear-gradient(
+			90deg,
+			transparent 8%,
+			rgb(94 231 255 / 0.6) 35%,
+			rgb(167 139 250 / 0.45) 65%,
+			transparent 92%
+		),
+		linear-gradient(var(--sf-corner) 0 0), linear-gradient(var(--sf-corner) 0 0),
+		linear-gradient(var(--sf-corner) 0 0), linear-gradient(var(--sf-corner) 0 0);
+	border-color: rgb(94 231 255 / 0.18) !important;
+	box-shadow:
+		0 0 0 1px rgb(94 231 255 / 0.16),
+		inset 0 1px 0 rgb(255 255 255 / 0.04),
+		0 0 46px -14px var(--scifi-glow),
+		0 30px 80px -30px rgb(167 139 250 / 0.35),
+		var(--shadow-lg);
+}
+html.halo-scifi :is([data-menu-content], [data-menu-sub-content]) :is(hr, [data-menu-separator]) {
+	border-color: rgb(8 145 178 / 0.12);
+}
+html.halo-scifi.dark
+	:is([data-menu-content], [data-menu-sub-content])
+	:is(hr, [data-menu-separator]) {
+	border-color: rgb(94 231 255 / 0.1);
+}
+
+/* plain hover: a cyan tint */
+html.halo-scifi
+	:is([data-menu-content], [data-menu-sub-content])
+	:is(button, a, [role='menuitem']):hover {
+	background-color: rgb(8 145 178 / 0.07);
+}
+html.halo-scifi.dark
+	:is([data-menu-content], [data-menu-sub-content])
+	:is(button, a, [role='menuitem']):hover {
+	background-color: rgb(94 231 255 / 0.07);
+}
+
+/* the current row: lit from its left edge (keyboard and pointer alike; never only on hover) */
+html.halo-scifi
+	:is(
+		[data-menu-item][data-highlighted],
+		[data-menu-sub-trigger][data-highlighted],
+		[data-menu-sub-trigger][data-state='open'],
+		[data-menu-content] button[aria-label='model-item'][data-arrow-selected='true'],
+		[data-command-palette-panel] [role='option'][aria-selected='true']
+	) {
+	background: linear-gradient(90deg, rgb(8 145 178 / 0.13), rgb(8 145 178 / 0.03) 75%) !important;
+	box-shadow: inset 2px 0 0 var(--scifi-cyan);
+}
+html.halo-scifi.dark
+	:is(
+		[data-menu-item][data-highlighted],
+		[data-menu-sub-trigger][data-highlighted],
+		[data-menu-sub-trigger][data-state='open'],
+		[data-menu-content] button[aria-label='model-item'][data-arrow-selected='true'],
+		[data-command-palette-panel] [role='option'][aria-selected='true']
+	) {
+	background: linear-gradient(90deg, rgb(94 231 255 / 0.16), rgb(94 231 255 / 0.04) 75%) !important;
+	box-shadow:
+		inset 2px 0 0 var(--scifi-cyan),
+		inset 10px 0 14px -10px rgb(94 231 255 / 0.5);
+}
+/* keyboard focus inside a menu: the same light, plus a ring so it never reads weaker */
+html.halo-scifi
+	:is([data-menu-content], [data-menu-sub-content], [data-command-palette-panel])
+	:focus-visible:not(input, textarea) {
+	outline: 1.5px solid var(--scifi-cyan);
+	outline-offset: -1.5px;
+}
+
+/* the model picker: the list's "more below" fade in the panel's own colour, tag tabs underlined
+   when current, the discussion ticks lit */
+html.halo-scifi [data-halo-model-list-more] {
+	background-image: linear-gradient(to top, var(--surface-overlay), transparent);
+}
+html.halo-scifi [data-halo-model-list] button[aria-pressed='true'] {
+	color: #0e7490;
+	box-shadow: inset 0 -1.5px 0 var(--scifi-cyan);
+}
+html.halo-scifi.dark [data-halo-model-list] button[aria-pressed='true'] {
+	color: var(--scifi-cyan);
+	text-shadow: 0 0 10px var(--scifi-glow);
+}
+html.halo-scifi [data-halo-model-pick] {
+	border-radius: 4px;
+	border-color: rgb(8 145 178 / 0.45);
+	background: rgb(8 145 178 / 0.04);
+}
+html.halo-scifi.dark [data-halo-model-pick] {
+	border-color: rgb(94 231 255 / 0.38);
+	background: rgb(94 231 255 / 0.04);
+}
+html.halo-scifi [data-halo-model-pick]:hover {
+	border-color: var(--scifi-cyan);
+}
+html.halo-scifi [data-halo-model-pick][aria-checked='true'] {
+	border-color: transparent;
+	color: #fff;
+	background: linear-gradient(135deg, #0891b2, #7c3aed);
+	box-shadow: 0 0 0 1px rgb(8 145 178 / 0.4);
+}
+html.halo-scifi.dark [data-halo-model-pick][aria-checked='true'] {
+	color: #03111a;
+	background: linear-gradient(135deg, #5ee7ff, #a78bfa);
+	box-shadow:
+		0 0 0 1px rgb(94 231 255 / 0.5),
+		0 0 12px -2px var(--scifi-glow);
+}
+
+/* a state next to a menu row (联网搜索 未开启, 图片生成 已开启): a small status tag */
+html.halo-scifi [data-halo-state] {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.3rem;
+	padding: 0.0625rem 0.4rem;
+	border-radius: 4px;
+	font-family: var(--font-mono);
+	font-size: 0.65625rem;
+	font-weight: 600;
+	letter-spacing: 0.04em;
+	line-height: 1.5;
+	box-shadow: inset 0 0 0 1px currentColor;
+}
+html.halo-scifi [data-halo-state]::before {
+	content: '';
+	width: 5px;
+	height: 5px;
+	border-radius: 1px;
+	background: currentColor;
+	opacity: 0.85;
+}
+html.halo-scifi [data-halo-state='off'] {
+	color: rgb(100 116 139 / 0.95);
+	box-shadow: inset 0 0 0 1px rgb(100 116 139 / 0.35);
+}
+html.halo-scifi.dark [data-halo-state='off'] {
+	color: rgb(148 163 184 / 0.85);
+	box-shadow: inset 0 0 0 1px rgb(148 163 184 / 0.28);
+}
+html.halo-scifi [data-halo-state='on'] {
+	color: #0e7490;
+	background: rgb(8 145 178 / 0.08);
+	box-shadow: inset 0 0 0 1px rgb(8 145 178 / 0.4);
+}
+html.halo-scifi.dark [data-halo-state='on'] {
+	color: var(--scifi-cyan);
+	background: rgb(94 231 255 / 0.08);
+	box-shadow:
+		inset 0 0 0 1px rgb(94 231 255 / 0.4),
+		0 0 10px -3px var(--scifi-glow);
+}
+
+/* the command palette: a HUD read-out — section names and key hints in small mono caps */
+html.halo-scifi [data-command-palette-panel] > div:first-child {
+	border-bottom-color: rgb(8 145 178 / 0.14);
+}
+html.halo-scifi.dark [data-command-palette-panel] > div:first-child {
+	border-bottom-color: rgb(94 231 255 / 0.12);
+	background: linear-gradient(180deg, rgb(94 231 255 / 0.05), transparent);
+}
+html.halo-scifi [data-command-palette-panel] > div:first-child > svg {
+	color: var(--scifi-cyan);
+}
+html.halo-scifi :is([data-command-palette-section], [data-command-palette-keys]) {
+	font-family: var(--font-mono);
+	letter-spacing: 0.14em;
+	text-transform: uppercase;
+	color: #0e7490;
+}
+html.halo-scifi.dark :is([data-command-palette-section], [data-command-palette-keys]) {
+	color: rgb(94 231 255 / 0.75);
+}
+html.halo-scifi [data-command-palette-keys] {
+	letter-spacing: 0.06em;
+	border-top-color: rgb(8 145 178 / 0.12) !important;
+}
+html.halo-scifi.dark [data-command-palette-keys] {
+	border-top-color: rgb(94 231 255 / 0.1) !important;
+}
+html.halo-scifi
+	[data-command-palette-panel]
+	[role='option'][aria-selected='true']
+	> span:first-child {
+	color: var(--scifi-cyan);
 }

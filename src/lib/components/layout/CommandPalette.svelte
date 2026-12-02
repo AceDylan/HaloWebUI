@@ -199,6 +199,7 @@
 			role="dialog"
 			aria-modal="true"
 			aria-label="命令面板"
+			data-command-palette-panel
 		>
 			<div class="flex items-center gap-2 border-b border-gray-100 px-4 py-3 dark:border-gray-800">
 				<svg class="size-4 shrink-0 text-gray-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"
@@ -228,7 +229,11 @@
 			>
 				{#each items as item, i (item.id)}
 					{#if i === 0 || items[i - 1].section !== item.section}
-						<li class="px-2 pt-2 pb-1 text-2xs font-medium text-gray-400" role="presentation">
+						<li
+							class="px-2 pt-2 pb-1 text-2xs font-medium text-gray-400"
+							role="presentation"
+							data-command-palette-section
+						>
 							{item.section}{item.section === '对话' && query.trim() && hits === null ? ' · 搜索中…' : ''}
 						</li>
 					{/if}
@@ -287,7 +292,10 @@
 					</li>
 				{/each}
 			</ul>
-			<div class="hidden items-center gap-3 border-t border-gray-100 px-4 py-2 text-2xs text-gray-400 sm:flex dark:border-gray-800">
+			<div
+				class="hidden items-center gap-3 border-t border-gray-100 px-4 py-2 text-2xs text-gray-400 sm:flex dark:border-gray-800"
+				data-command-palette-keys
+			>
 				<span>↑↓ 选择</span><span>Enter 打开</span><span>Esc 关闭</span>
 			</div>
 		</div>

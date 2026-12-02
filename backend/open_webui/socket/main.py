@@ -96,6 +96,12 @@ if WEBSOCKET_MANAGER == "redis":
         redis_sentinels=redis_sentinels,
         cluster_mode=REDIS_CLUSTER_MODE,
     )
+    TAB_VISIBILITY = RedisDict(
+        f"{REDIS_KEY_PREFIX}tab_visibility",
+        redis_url=WEBSOCKET_REDIS_URL,
+        redis_sentinels=redis_sentinels,
+        cluster_mode=REDIS_CLUSTER_MODE,
+    )
 
     clean_up_lock = RedisLock(
         redis_url=WEBSOCKET_REDIS_URL,
@@ -111,7 +117,58 @@ else:
     SESSION_POOL = {}
     USER_POOL = {}
     USAGE_POOL = {}
+    TAB_VISIBILITY = {}
     aquire_func = release_func = renew_func = lambda: True
+
+
+# TAB_VISIBILITY: socket id -> {"visible": bool, "since": epoch seconds of the
+# last change}, as the tab reported it (document.visibilityState) in its
+# handshake and on every visibilitychange. utils/presence.py reads it to tell a
+# desktop tab left open in a background window from one in front of someone; a
+# socket without a record has never reported and counts as visible there.
+# A client may claim any hidden duration; a day already reads as "away".
+MAX_REPORTED_HIDDEN_SECONDS = 24 * 3600
+
+
+def record_tab_visibility(sid, report) -> None:
+    """Store a tab's visibility report: {"visible": bool, "hidden_ms": int}.
+
+    ``hidden_ms`` is how long the page has been hidden by the browser's clock, so
+    a hidden tab that reconnects (server restart, network blip) keeps the time it
+    went away instead of starting over. Anything malformed is ignored."""
+    if not sid or not isinstance(report, dict):
+        return
+    visible = report.get("visible")
+    if not isinstance(visible, bool):
+        return
+    now = time.time()
+    since = now
+    if not visible:
+        try:
+            hidden_seconds = float(report.get("hidden_ms") or 0) / 1000.0
+        except (TypeError, ValueError):
+            hidden_seconds = 0.0
+        if hidden_seconds != hidden_seconds:  # NaN
+            hidden_seconds = 0.0
+        since = now - min(max(hidden_seconds, 0.0), MAX_REPORTED_HIDDEN_SECONDS)
+    try:
+        TAB_VISIBILITY[sid] = {"visible": visible, "since": since}
+    except Exception as e:
+        log.debug(f"tab visibility not recorded for {sid}: {e}")
+
+
+def forget_tab_visibility(sid) -> None:
+    try:
+        del TAB_VISIBILITY[sid]
+    except KeyError:
+        pass
+    except Exception as e:
+        log.debug(f"tab visibility not cleared for {sid}: {e}")
+
+
+def get_tab_visibility(sid):
+    """The tab's last visibility report, or None when it never sent one."""
+    return TAB_VISIBILITY.get(sid)
 
 
 async def periodic_usage_pool_cleanup():
@@ -186,6 +243,10 @@ async def usage(sid, data):
 @sio.event
 async def connect(sid, environ, auth):
     user = None
+    # Before the socket is registered: presence must never see this tab
+    # counted but not yet reported (it would read as visible for a moment).
+    if isinstance(auth, dict):
+        record_tab_visibility(sid, auth.get("visibility"))
     if auth and "token" in auth:
         data = decode_token(auth["token"])
 
@@ -235,6 +296,13 @@ async def user_join(sid, data):
 
     await sio.emit("user-list", {"user_ids": list(USER_POOL.keys())})
     return {"id": user.id, "name": user.name}
+
+
+@sio.on("presence:visibility")
+async def presence_visibility(sid, data):
+    # Any socket, registered or not: presence also counts the tab that sent a
+    # request by its session id (see utils/presence.py).
+    record_tab_visibility(sid, data)
 
 
 @sio.on("join-channels")
@@ -393,6 +461,7 @@ async def note_typing(sid, data):
 
 @sio.event
 async def disconnect(sid):
+    forget_tab_visibility(sid)
     if sid in SESSION_POOL:
         user = SESSION_POOL[sid]
         del SESSION_POOL[sid]
@@ -556,3 +625,8 @@ def get_active_status_by_user_id(user_id):
     if user_id in USER_POOL:
         return True
     return False
+
+
+def get_session_ids_by_user_id(user_id) -> list:
+    """The user's registered sockets (one per tab, possibly listed twice)."""
+    return list(USER_POOL.get(user_id, []) or [])

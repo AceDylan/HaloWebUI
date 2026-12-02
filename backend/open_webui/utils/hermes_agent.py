@@ -9,9 +9,10 @@ Routes chats for configured model IDs through hermes's /v1/runs API (instead of
 - command approval requests pop the hermes approval dialog in every live tab
   of the user (socket "hermes:approval" call, answered with once / session /
   always / deny) and the choice is posted back to hermes via
-  POST /v1/runs/{run_id}/approval; with no tab connected (see utils/presence.py:
-  registered socket or the requesting tab, after a short grace for a
-  reconnect) the request is pushed to the user's notification webhook.
+  POST /v1/runs/{run_id}/approval; when nobody can see the page (see
+  utils/presence.py: no tab on screen, after a short grace for a reconnect)
+  or it is still unanswered after CHAT_WEBHOOK_APPROVAL_FORCE_SECONDS, the
+  request is pushed to the user's notification webhook, once.
 
 Configuration (environment variables):
 
@@ -76,7 +77,9 @@ from open_webui.utils.html_visual_prompt import (
 )
 from open_webui.utils.model_identity import parse_selection_id
 from open_webui.utils.presence import (
+    APPROVAL_WEBHOOK_FORCE_SECONDS,
     APPROVAL_WEBHOOK_GRACE_SECONDS,
+    schedule_approval_webhook,
     schedule_away_webhook,
 )
 
@@ -875,9 +878,9 @@ def _schedule_completion_webhook(request, user, metadata, title, content):
     hermes runs return from main.chat_completion before process_chat_response,
     so the completion webhook that lives there never fires for them - and hermes
     turns are exactly the long ones the user walks away from. Presence decides
-    (a registered socket, or the requesting tab still connected, with a grace
-    window for a reconnect); the push runs in the background so it never delays
-    the completion event or the title/tags bookkeeping.
+    (a tab of the user on screen, or hidden only a moment ago; a grace window
+    for a reconnect); the push runs in the background so it never delays the
+    completion event or the title/tags bookkeeping.
     """
     try:
         summary = _webhook_summary(content)
@@ -901,39 +904,85 @@ def _schedule_completion_webhook(request, user, metadata, title, content):
         log.warning(f"hermes completion webhook failed: {e}")
 
 
+def _approval_pending(chat_id, run_id, request_id) -> bool:
+    """Whether the run in *chat_id* still waits on this approval.
+
+    _request_approval puts the approval on the run's registry entry while it
+    asks (the sidebar's "awaiting approval" reads the same field) and takes it
+    off when the approval is answered, auto-denied, or the run is stopped
+    (its finally); the entry itself goes when the run ends."""
+    entry = _ACTIVE_RUNS.get(chat_id)
+    if entry is None or not run_id or entry.get("run_id") != run_id:
+        return False
+    approval = entry.get("approval")
+    return isinstance(approval, dict) and approval.get("request_id") == request_id
+
+
 def _schedule_approval_webhook(request, user, metadata, approval: dict):
     """Push a pending command approval to the user's notification webhook when
-    no tab can show the dialog.
+    nobody can see the page, or when it is still unanswered after
+    APPROVAL_WEBHOOK_FORCE_SECONDS whoever is looking - once.
 
-    Approvals auto-deny after HERMES_AGENT_APPROVAL_TIMEOUT. With no tab
-    connected nothing else tells the person a run is waiting on them, and
-    hermes runs are exactly the ones they walk away from. The grace here is
-    short: it only rides out a reconnecting tab, the rest of the timeout
-    belongs to the person."""
+    Approvals auto-deny after HERMES_AGENT_APPROVAL_TIMEOUT. A tab left open on
+    a desktop nobody sits at still holds its socket, so presence alone can miss
+    the person being gone; someone actually watching answers within a minute,
+    so an approval that waits longer goes out anyway. The away grace is short:
+    it only rides out a reconnecting tab, the rest of the timeout belongs to
+    the person. The text says how long is left when it is sent."""
     try:
-        title = Chats.get_chat_title_by_id(metadata["chat_id"]) or ""
-        chat_url = f"{request.app.state.config.WEBUI_URL}/c/{metadata['chat_id']}"
-        lines = [f"⏳ {APPROVAL_TITLE}", f"{title} - {chat_url}" if title else chat_url, ""]
-        if approval.get("description"):
-            lines.append(str(approval["description"]))
-        if approval.get("command"):
-            lines.append(f"命令: {approval['command']}")
-        lines.append(f"{int(approval.get('timeout') or 0)} 秒内未处理将自动拒绝")
-        message = "\n".join(lines)
-        if len(message) > WEBHOOK_CONTENT_MAX_CHARS:
-            message = message[:WEBHOOK_CONTENT_MAX_CHARS].rstrip() + "\u2026"
-        schedule_away_webhook(
-            user_id=user.id,
-            session_id=metadata.get("session_id"),
-            name=request.app.state.WEBUI_NAME,
-            message=message,
-            event_data={
+        chat_id = metadata["chat_id"]
+        run_id = approval.get("run_id")
+        request_id = approval.get("request_id")
+        timeout = max(0.0, float(approval.get("timeout") or 0))
+        requested_at = float(approval.get("requested_at") or time.time())
+        deadline = requested_at + timeout
+        title = Chats.get_chat_title_by_id(chat_id) or ""
+        chat_url = f"{request.app.state.config.WEBUI_URL}/c/{chat_id}"
+
+        def compose():
+            remaining = max(0, int(deadline - time.time()))
+            lines = [f"⏳ {APPROVAL_TITLE}", f"{title} - {chat_url}" if title else chat_url, ""]
+            if approval.get("description"):
+                lines.append(str(approval["description"]))
+            if approval.get("command"):
+                lines.append(f"命令: {approval['command']}")
+            lines.append(f"{remaining} 秒内未处理将自动拒绝")
+            message = "\n".join(lines)
+            if len(message) > WEBHOOK_CONTENT_MAX_CHARS:
+                message = message[:WEBHOOK_CONTENT_MAX_CHARS].rstrip() + "\u2026"
+            return message, {
                 "action": "approval",
                 "message": message,
                 "title": title,
                 "url": chat_url,
-            },
+            }
+
+        if _approval_pending(chat_id, run_id, request_id):
+            def still_pending():
+                return _approval_pending(chat_id, run_id, request_id)
+
+            # Before the auto-deny, with time left to act on the push.
+            force_at = float(APPROVAL_WEBHOOK_FORCE_SECONDS)
+            if timeout:
+                force_at = min(force_at, timeout / 2)
+            force_after = max(0.0, requested_at + force_at - time.time())
+        else:
+            # Not on the run registry, so an answer cannot be seen: push only
+            # when nobody is there, never "overdue", and stop at the deadline.
+            def still_pending():
+                return time.time() < deadline
+
+            force_after = None
+
+        schedule_approval_webhook(
+            user_id=user.id,
+            session_id=metadata.get("session_id"),
+            name=request.app.state.WEBUI_NAME,
+            compose=compose,
+            still_pending=still_pending,
             grace_seconds=APPROVAL_WEBHOOK_GRACE_SECONDS,
+            force_after_seconds=force_after,
+            once_key=f"{run_id}:{request_id}" if run_id and request_id else None,
             log_tag="hermes approval",
         )
     except Exception as e:

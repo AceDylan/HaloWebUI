@@ -66,6 +66,7 @@
 	import { getFaviconWithDot, tabActivity } from '$lib/utils/tab-activity';
 	import { applyHermesChatEvent } from '$lib/utils/hermes-activity';
 	import { getNotificationPreview } from '$lib/utils/notification-preview';
+	import { createTabVisibility } from '$lib/utils/tab-visibility';
 	import {
 		acceptHubTheme,
 		acceptHubEnter,
@@ -150,6 +151,10 @@
 			window.location.replace(`/auth?redirect=${encodeURIComponent(here)}`);
 		}
 	});
+
+	// Whether the page is on screen, for the server's "is anyone looking" (tab-visibility.ts):
+	// a desktop tab left open in a background window must not hold back the webhook push.
+	const tabVisibility = createTabVisibility();
 
 	// 「重连中」 under the top bar while the socket stays down (connection-watch.ts decides when).
 	const connectionWatch = createConnectionWatch({
@@ -295,7 +300,12 @@
 			// again after a re-login, and the backend then serves the tab without
 			// knowing whose it is (no browser-side effect, but "no tab is open"
 			// notifications would go out while this tab shows the reply).
-			auth: (cb) => cb(localStorage.token ? { token: localStorage.token } : {})
+			// The visibility rides along, so the server knows it before counting the tab.
+			auth: (cb) =>
+				cb({
+					...(localStorage.token ? { token: localStorage.token } : {}),
+					visibility: tabVisibility.report()
+				})
 		});
 
 		currentSocket = _socket;
@@ -714,6 +724,10 @@
 		const handleVisibilityChange = () => {
 			document.documentElement.classList.toggle('motion-paused', document.hidden);
 			connectionWatch.visible(!document.hidden);
+			// Only on a live socket: a buffered report would replay stale after a reconnect,
+			// whose handshake already carries the current state.
+			const visibility = tabVisibility.report();
+			if (currentSocket?.connected) currentSocket.emit('presence:visibility', visibility);
 			if (document.visibilityState === 'visible') {
 				sessionRenewal.visible();
 				isLastActiveTab.set(true); // This tab is now the active tab

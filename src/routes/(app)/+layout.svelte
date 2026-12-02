@@ -57,6 +57,7 @@
 	import {
 		applyScifi,
 		isSectionJump,
+		rememberedScifi,
 		scifiEnabled,
 		shouldBoot,
 		trackSpotlight,
@@ -136,9 +137,12 @@
 	};
 
 	// Sci-fi layer (scifi.css): one class on <html>, the starfield in the panel, the opening
-	// titles (at most every 6 hours) once the app is loaded.
-	$: scifiOn = scifiEnabled($settings);
-	$: applyScifi(scifiOn);
+	// titles (at most every 6 hours) once the app is loaded. Until the user's settings arrive
+	// it stays as app.html's boot script put it (the switch remembered from last time), so a
+	// layer turned off does not flash on; once they arrive they decide, and are remembered.
+	let settingsKnown = false;
+	$: scifiOn = settingsKnown ? scifiEnabled($settings) : rememberedScifi();
+	$: applyScifi(scifiOn, settingsKnown);
 	// mode-page panels: a light that follows the mouse (scifi-modes.css)
 	let stopSpotlight: (() => void) | null = null;
 	const setSpotlight = (on: boolean) => {
@@ -178,6 +182,7 @@
 
 			if (userSettings) {
 				applyUserSettingsSnapshot(userSettings, {});
+				settingsKnown = true;
 			} else {
 				settings.set({});
 				settingsRevision.set(0);

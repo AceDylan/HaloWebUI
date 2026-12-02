@@ -4,6 +4,8 @@
 	import { page } from '$app/stores';
 	import { WEBUI_NAME } from '$lib/stores';
 	import { isFramed } from '$lib/utils/hub-embed';
+	import HaloButton from '$lib/components/common/HaloButton.svelte';
+	import StarcoreStage from '$lib/components/scifi/StarcoreStage.svelte';
 
 	// The root layout provides i18n; fall back to English if the boundary renders before it.
 	const i18n = getContext<any>('i18n') ?? writable<any>(null);
@@ -16,6 +18,9 @@
 	const framed = typeof window !== 'undefined' && isFramed();
 
 	$: notFound = $page.status === 404;
+	// Under the sci-fi layer (app.html's boot script puts it on from the remembered switch):
+	// the star core's stage around the mark and a HUD line in place of the bare code.
+	$: signal = `${notFound ? 'SIGNAL LOST' : 'SIGNAL FAULT'} · ${$page.status}`;
 	$: title = notFound ? t('Page not found', 'Page not found') : $page.error?.message || '';
 </script>
 
@@ -28,10 +33,12 @@
 >
 	<div class="w-full max-w-md text-center" role="alert">
 		<div class="halo-lost__mark" aria-hidden="true">
+			<StarcoreStage className="halo-lost__stage" />
 			<span class="halo-lost__orbit"></span>
 			<span class="halo-lost__ring"></span>
 			<span class="halo-lost__planet"></span>
 		</div>
+		<div class="halo-lost__hud" aria-hidden="true"><i></i>{signal}</div>
 		<div class="halo-lost__code">{$page.status}</div>
 		<h1 class="halo-lost__title font-display">{title}</h1>
 		<p class="mt-2 text-sm text-gray-500 dark:text-gray-400">
@@ -48,13 +55,17 @@
 			{/if}
 		</p>
 		<div class="mt-7 flex flex-wrap items-center justify-center gap-2">
-			<a href="/" class="workspace-primary-button">
+			<a
+				href="/"
+				class="halo-button halo-button--primary halo-button--md"
+				data-halo-button="primary"
+			>
 				{t('Back to home', 'Back to home')}
 			</a>
 			{#if !framed}
-				<button type="button" class="workspace-secondary-button" on:click={() => history.back()}>
+				<HaloButton variant="secondary" on:click={() => history.back()}>
 					{t('Go back', 'Go back')}
-				</button>
+				</HaloButton>
 			{/if}
 		</div>
 	</div>

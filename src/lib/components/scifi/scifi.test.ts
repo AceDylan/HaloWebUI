@@ -1,8 +1,12 @@
+import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+	applyScifi,
 	BOOT_EVERY_MS,
 	BOOT_KEY,
 	isSectionJump,
+	rememberedScifi,
+	SCIFI_KEY,
 	scifiEnabled,
 	shouldBoot,
 	markBooted,
@@ -21,6 +25,101 @@ describe('sci-fi layer switch', () => {
 		expect(scifiEnabled(null)).toBe(true);
 		expect(scifiEnabled({})).toBe(true);
 		expect(scifiEnabled({ scifiEffects: false })).toBe(false);
+	});
+
+	const classes = () => {
+		const set = new Set<string>();
+		vi.stubGlobal('document', {
+			documentElement: {
+				classList: { toggle: (c: string, on: boolean) => void (on ? set.add(c) : set.delete(c)) }
+			}
+		});
+		return set;
+	};
+
+	it('is remembered for the next boot once the settings are known', () => {
+		const local = storage();
+		vi.stubGlobal('localStorage', local);
+		const html = classes();
+		applyScifi(false, false);
+		expect(html.has('halo-scifi')).toBe(false);
+		expect(local.getItem(SCIFI_KEY)).toBeNull();
+		applyScifi(false);
+		expect(local.getItem(SCIFI_KEY)).toBe('0');
+		expect(rememberedScifi()).toBe(false);
+		applyScifi(true);
+		expect(html.has('halo-scifi')).toBe(true);
+		expect(local.getItem(SCIFI_KEY)).toBe('1');
+		expect(rememberedScifi()).toBe(true);
+	});
+
+	it('counts as on with no record or no storage', () => {
+		vi.stubGlobal('localStorage', storage());
+		expect(rememberedScifi()).toBe(true);
+		vi.stubGlobal('localStorage', {
+			getItem: () => {
+				throw new Error('denied');
+			},
+			setItem: () => {
+				throw new Error('denied');
+			}
+		});
+		expect(rememberedScifi()).toBe(true);
+		const html = classes();
+		expect(() => applyScifi(true)).not.toThrow();
+		expect(html.has('halo-scifi')).toBe(true);
+	});
+});
+
+describe("app.html's boot script for the layer", () => {
+	// The inline script that puts the class on before the splash paints.
+	const html = readFileSync(new URL('../../../app.html', import.meta.url), 'utf8');
+	const start = html.indexOf('// The sci-fi layer before anything paints');
+	const source = html.slice(start, html.indexOf('</script>', start));
+
+	const boot = ({ stored = null as string | null, framed = false, denied = false } = {}) => {
+		const classes = new Set<string>();
+		const win: any = {};
+		win.parent = framed ? {} : win;
+		const env = {
+			window: win,
+			document: { documentElement: { classList: { add: (c: string) => classes.add(c) } } },
+			localStorage: {
+				getItem: (k: string) => {
+					if (denied) throw new Error('denied');
+					return k === SCIFI_KEY ? stored : null;
+				}
+			}
+		};
+		new Function(...Object.keys(env), source)(...Object.values(env));
+		return [...classes];
+	};
+
+	it('reads the key scifi.ts remembers', () => {
+		expect(source).toContain(`'${SCIFI_KEY}'`);
+	});
+
+	it('puts the layer on unless it was turned off', () => {
+		expect(boot()).toEqual(['halo-scifi']);
+		expect(boot({ stored: '1' })).toEqual(['halo-scifi']);
+		expect(boot({ stored: '0' })).toEqual([]);
+		expect(boot({ denied: true })).toEqual(['halo-scifi']);
+	});
+
+	it("keeps the splash to the mark in the Hub's frame", () => {
+		expect(boot({ framed: true })).toEqual(['halo-scifi', 'halo-framed']);
+		expect(boot({ framed: true, stored: '0' })).toEqual(['halo-framed']);
+	});
+
+	it('draws the stage only under the layer, and nothing on it moves', () => {
+		const style = html.slice(html.lastIndexOf('<style'));
+		expect(style).toMatch(/#halo-splash-stage,\s*#halo-splash-hud\s*\{\s*display: none;/);
+		expect(style).toContain('html.halo-scifi:not(.halo-framed) #halo-splash-stage {');
+		const stage = style.slice(
+			style.indexOf('#halo-splash-stage,'),
+			style.indexOf('#halo-splash-hud i')
+		);
+		expect(stage).not.toMatch(/animation|transition/);
 	});
 });
 

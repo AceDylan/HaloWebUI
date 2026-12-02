@@ -6,13 +6,36 @@
 
 export const WARP_EVENT = 'halo:warp';
 export const BOOT_KEY = 'halo.scifi.boot';
+/** The switch as last applied, '1' or '0': app.html's boot script reads it to put the class
+ *  on before anything paints, so the splash, the sign-in page and the error page (drawn before
+ *  the settings arrive, or without them) follow it. No record means on, as in the settings. */
+export const SCIFI_KEY = 'halo.scifi.on';
 
 export const scifiEnabled = (settings: { scifiEffects?: boolean } | null | undefined): boolean =>
 	settings?.scifiEffects ?? true;
 
-export const applyScifi = (on: boolean) => {
+/** What app.html's boot script decided (the remembered switch). */
+export const rememberedScifi = (): boolean => {
+	try {
+		return localStorage.getItem(SCIFI_KEY) !== '0';
+	} catch {
+		return true;
+	}
+};
+
+/** Puts the class on or off and, once the user's settings are known (`remember`), keeps the
+ *  choice for the next boot. */
+export const applyScifi = (on: boolean, remember = true) => {
 	if (typeof document === 'undefined') return;
 	document.documentElement.classList.toggle('halo-scifi', on);
+	if (!remember) return;
+	try {
+		if (localStorage.getItem(SCIFI_KEY) !== (on ? '1' : '0')) {
+			localStorage.setItem(SCIFI_KEY, on ? '1' : '0');
+		}
+	} catch {
+		/* private mode: the boot screens just stay on the default */
+	}
 };
 
 /** Stars streak for a moment (new chat, sign-in, end of the boot sequence). */

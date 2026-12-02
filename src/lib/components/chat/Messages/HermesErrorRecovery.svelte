@@ -27,6 +27,7 @@
 
 	import { getHermesModelOptions, type HermesModelOptions } from '$lib/apis/hermes';
 	import Spinner from '$lib/components/common/Spinner.svelte';
+	import { hermesModelChoices } from '$lib/utils/hermes-model-choices';
 	import { composerPanelStyle, listenViewport, portal } from '../MessageInput/composer-panel';
 
 	/** The model the failed reply ran with ('' when it was hermes' default). */
@@ -34,7 +35,8 @@
 	export let onContinue: () => void = () => {};
 	export let onRetryWithModel: (choice: HermesModelChoice) => void = () => {};
 
-	type Choice = HermesModelChoice & { key: string; label: string; sub: string; used: boolean };
+	type Choice = HermesModelChoice & { key: string; label: string; note: string; used: boolean };
+	type Section = { key: string; label: string; wide: boolean; items: Choice[] };
 
 	let open = false;
 	let busy = false;
@@ -45,35 +47,52 @@
 	let loading = false;
 	let loadError = '';
 
-	// The default first (model '' = hermes' configured one, as in the composer), then every
-	// other model each provider offers.
-	$: choices = ((): Choice[] => {
+	// The default first (model '' = hermes' configured one, as in the composer), then the
+	// gateway's own models and each logged-in account's, two to a row under their names
+	// (utils/hermes-model-choices.ts, as the composer's panel groups them).
+	$: sections = ((): Section[] => {
 		if (!options) return [];
-		const used = usedModel || options.model;
-		const list: Choice[] = [
+		const defaultModel = options.model;
+		const used = usedModel || defaultModel;
+		const { flat, groups } = hermesModelChoices(options);
+		const choice = (item: { value: string; model: string; slug: string }): Choice => {
+			const isUsed = item.model === used && item.model !== defaultModel;
+			return {
+				key: item.value,
+				model: item.model,
+				provider: item.slug,
+				label: item.model,
+				note: isUsed ? '这次用的' : '',
+				used: isUsed
+			};
+		};
+		const defaultUsed = !usedModel || usedModel === defaultModel;
+		return [
 			{
 				key: 'default',
-				model: '',
-				provider: '',
-				label: options.model ? `默认（${options.model}）` : '默认',
-				sub: 'Hermes 配置的默认模型',
-				used: !usedModel || usedModel === options.model
-			}
+				label: '',
+				wide: true,
+				items: [
+					{
+						key: 'default',
+						model: '',
+						provider: '',
+						label: defaultModel ? `默认（${defaultModel}）` : '默认',
+						note: defaultUsed ? 'Hermes 配置的默认模型 · 这次用的' : 'Hermes 配置的默认模型',
+						used: defaultUsed
+					}
+				]
+			},
+			...(flat.length
+				? [{ key: 'gateway', label: '网关模型', wide: false, items: flat.map(choice) }]
+				: []),
+			...groups.map((group) => ({
+				key: `group:${group.slug}`,
+				label: group.label,
+				wide: false,
+				items: group.items.map(choice)
+			}))
 		];
-		for (const provider of options.providers ?? []) {
-			for (const model of provider.models ?? []) {
-				if (provider.current && model === options.model) continue;
-				list.push({
-					key: `${provider.slug}\u0000${model}`,
-					model,
-					provider: provider.slug,
-					label: model,
-					sub: provider.name || provider.slug,
-					used: model === used && model !== options.model
-				});
-			}
-		}
-		return list;
 	})();
 
 	const load = async () => {
@@ -94,7 +113,7 @@
 
 	const placePanel = () => {
 		panelStyle =
-			composerPanelStyle(button, panel, { width: 280, fullWidthBelow: 600 }) ?? panelStyle;
+			composerPanelStyle(button, panel, { width: 320, fullWidthBelow: 600 }) ?? panelStyle;
 	};
 	const close = () => {
 		open = false;
@@ -208,22 +227,29 @@
 				>
 			</div>
 		{:else}
-			<div class="grid gap-1.5">
-				{#each choices as choice (choice.key)}
-					<button
-						type="button"
-						class="halo-dispatch__choice hermes-recovery__choice {choice.used ? 'is-used' : ''}"
-						data-hermes-recovery-model={choice.key}
-						title={choice.used ? '这次出错时用的就是它' : `用 ${choice.label} 重新回答`}
-						on:click={() => retryWith(choice)}
-					>
-						<span class="halo-dispatch__name">{choice.label}</span>
-						<span class="halo-dispatch__sub"
-							>{choice.used ? `${choice.sub} · 这次用的` : choice.sub}</span
+			{#each sections as section (section.key)}
+				{#if section.label}
+					<div class="halo-dispatch__label mb-1.5 mt-3" data-hermes-recovery-group>
+						{section.label}
+					</div>
+				{/if}
+				<div class="grid gap-1.5 {section.wide ? '' : 'grid-cols-2'}">
+					{#each section.items as choice (choice.key)}
+						<button
+							type="button"
+							class="halo-dispatch__choice hermes-recovery__choice {choice.used ? 'is-used' : ''}"
+							data-hermes-recovery-model={choice.key}
+							title={choice.used ? '这次出错时用的就是它' : `用 ${choice.label} 重新回答`}
+							on:click={() => retryWith(choice)}
 						>
-					</button>
-				{/each}
-			</div>
+							<span class="halo-dispatch__name">{choice.label}</span>
+							{#if choice.note}
+								<span class="halo-dispatch__sub">{choice.note}</span>
+							{/if}
+						</button>
+					{/each}
+				</div>
+			{/each}
 		{/if}
 	</div>
 {/if}

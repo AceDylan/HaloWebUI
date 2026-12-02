@@ -17,6 +17,7 @@
 
 	import { user } from '$lib/stores';
 	import { hermesHealth, hermesHealthTitle } from '$lib/stores/hermes-health';
+	import { hermesModelChoices } from '$lib/utils/hermes-model-choices';
 	import {
 		EMPTY_HERMES_RUN_OPTIONS,
 		dispatchLabel,
@@ -160,46 +161,10 @@
 					: '消息直接交给 Hermes'
 				: `${ALL_RUNNERS.find((item) => item.value === current.dispatch)?.hint ?? ''}。只对下一条消息生效，发送后回到「直接」；消息自己以 /命令 开头时以消息为准，交给 Hermes`;
 	$: modelValue = current.model ? `${current.provider}\u0000${current.model}` : '';
-	const OAUTH_PROVIDER_LABELS: Record<string, string> = {
-		'openai-codex': 'ChatGPT / Codex（已登录）',
-		nous: 'Nous Portal（已登录）',
-		'qwen-oauth': 'Qwen（已登录）',
-		'minimax-oauth': 'MiniMax（已登录）',
-		'xai-oauth': 'xAI Grok（已登录）'
-	};
-	const isGroupedProvider = (provider: { slug: string; models: string[] }) =>
-		provider.slug in OAUTH_PROVIDER_LABELS || provider.models.length > 1;
-	const providerGroupLabel = (provider: { slug: string; name: string }) =>
-		OAUTH_PROVIDER_LABELS[provider.slug] ?? provider.name;
-
 	// Flat choices (one per gateway custom_provider entry) and grouped choices (logged-in
 	// OAuth accounts with multiple models such as openai-codex), excluding the default model
-	// which the top "默认" option already stands for.
-	$: flatModelChoices = (modelOptions?.providers ?? [])
-		.filter((provider) => !isGroupedProvider(provider))
-		.flatMap((provider) =>
-			provider.models
-				.filter((model) => !(provider.current && model === modelOptions?.model))
-				.map((model) => ({
-					value: `${provider.slug}\u0000${model}`,
-					label: model,
-					provider: provider.name
-				}))
-		);
-	$: groupedModelChoices = (modelOptions?.providers ?? [])
-		.filter((provider) => isGroupedProvider(provider))
-		.map((provider) => ({
-			slug: provider.slug,
-			label: providerGroupLabel(provider),
-			items: provider.models
-				.filter((model) => !(provider.current && model === modelOptions?.model))
-				.map((model) => ({
-					value: `${provider.slug}\u0000${model}`,
-					label: model,
-					provider: provider.name
-				}))
-		}))
-		.filter((group) => group.items.length > 0);
+	// which the top "默认" option already stands for (utils/hermes-model-choices.ts).
+	$: ({ flat: flatModelChoices, groups: groupedModelChoices } = hermesModelChoices(modelOptions));
 	$: allModelChoices = [
 		...flatModelChoices,
 		...groupedModelChoices.flatMap((group) => group.items)
@@ -302,11 +267,15 @@
 	});
 </script>
 
-<div class="relative" bind:this={root} data-halo-hermes-options>
+<div
+	class="relative min-w-0 max-w-[14rem] max-[599px]:max-w-[10rem]"
+	bind:this={root}
+	data-halo-hermes-options
+>
 	<button
 		bind:this={button}
 		type="button"
-		class="flex h-8 max-w-[14rem] max-[599px]:max-w-[10rem] items-center gap-1 whitespace-nowrap rounded-full border px-2.5 text-xs font-medium transition {modeActive
+		class="flex h-8 max-w-full items-center gap-1 whitespace-nowrap rounded-full border px-2.5 text-xs max-[599px]:px-2 font-medium transition {modeActive
 			? 'border-dashed border-gray-300 text-gray-400 hover:bg-gray-100 dark:border-gray-700 dark:text-gray-500 dark:hover:bg-gray-800'
 			: customized
 				? 'border-primary-200 bg-primary-50 text-primary-700 dark:border-primary-800/60 dark:bg-primary-900/30 dark:text-primary-200'
@@ -333,12 +302,30 @@
 				aria-hidden="true"
 			></span>
 		{/if}
-		<span class="shrink-0">Hermes</span>
+		<span class="hermes-chip-name shrink-0">Hermes</span>
+		<!-- a phone's chip: the model name gets the room (Hermes' mark only when no model shows) -->
+		{#if !chipModel}<svg
+				class="hermes-chip-glyph"
+				viewBox="0 0 24 24"
+				fill="none"
+				stroke="currentColor"
+				stroke-width="1.7"
+				aria-hidden="true"
+			>
+				<circle cx="12" cy="12" r="2.4" />
+				<ellipse cx="12" cy="12" rx="9" ry="3.6" />
+				<ellipse cx="12" cy="12" rx="9" ry="3.6" transform="rotate(60 12 12)" />
+				<ellipse cx="12" cy="12" rx="9" ry="3.6" transform="rotate(-60 12 12)" />
+			</svg>{/if}
 		{#if runnerLabel}
-			<span class="min-w-0 truncate" data-halo-hermes-options-summary>· {runnerLabel}</span>
+			<span class="hermes-chip-part min-w-0 truncate" data-halo-hermes-options-summary
+				><span class="hermes-chip-sep">· </span>{runnerLabel}</span
+			>
 		{/if}
 		{#if chipModel}
-			<span class="min-w-0 truncate" data-halo-hermes-chip-model>· {chipModel}</span>
+			<span class="hermes-chip-part min-w-0 truncate" data-halo-hermes-chip-model
+				><span class="hermes-chip-sep">· </span>{chipModel}</span
+			>
 		{/if}
 		{#if chipEffort}
 			<span class="shrink-0 max-[599px]:hidden" data-halo-hermes-chip-effort>· {chipEffort}</span>
@@ -516,6 +503,24 @@
 </div>
 
 <style>
+	.hermes-chip-glyph {
+		display: none;
+		flex: none;
+		width: 0.875rem;
+		height: 0.875rem;
+	}
+	@media (max-width: 599px) {
+		.hermes-chip-name {
+			display: none;
+		}
+		.hermes-chip-glyph {
+			display: block;
+		}
+		.hermes-chip-name + .hermes-chip-part > .hermes-chip-sep,
+		.hermes-chip-glyph + .hermes-chip-part > .hermes-chip-sep {
+			display: none;
+		}
+	}
 	/* A phone's chip: the thinking level as one character in a small inset tile, so the
 	   model name keeps the room. Wider composers spell it out (· 高). */
 	.hermes-effort-mark {

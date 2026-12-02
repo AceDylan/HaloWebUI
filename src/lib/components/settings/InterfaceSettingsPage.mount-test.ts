@@ -173,6 +173,7 @@ describe('/settings/interface: auto-archive and sidebar hover controls are mount
 		await pressSave();
 		const patch = saveSettings.mock.calls.at(-1)[0];
 		expect(patch.chatAutoArchive).toEqual({ enabled: true, days: 45 });
+		expect(patch.models).toEqual([]); // the default model picker sits on this tab and saves with it
 		expect(patch.sidebarPeekOnHover).toBeUndefined(); // layout keys are not touched by a chat save
 		expect(
 			stores.settings && (await import('svelte/store')).get(stores.settings).chatAutoArchive
@@ -268,6 +269,25 @@ describe('/settings/interface: auto-archive and sidebar hover controls are mount
 		const patch = saveSettings.mock.calls.at(-1)[0];
 		expect(patch.sidebarPeekOnHover).toBe(false);
 		expect(patch.chatAutoArchive).toBeUndefined();
+		expect(patch.models).toBeUndefined();
+	});
+
+	it('old ?tab=advanced links open Layout, which now holds the haptic feedback switch', async () => {
+		await goto('/settings/interface?tab=chat');
+		await waitFor(() => target.querySelector('#chat-auto-archive-days'), 'chat tab');
+		await goto('/settings/interface?tab=advanced');
+		const row = await waitFor(
+			() => rowOf(target, 'Haptic Feedback (Only available on Android)'),
+			'haptic switch on the layout tab'
+		);
+		expect(rowOf(target, 'Expand collapsed sidebar on hover')).not.toBeNull();
+		await sleep(500); // see mountPage: baseline-sync window
+		saveSettings.mockClear();
+		const toggle = row.querySelector('button[role="switch"]');
+		click(toggle);
+		await waitFor(() => toggle.getAttribute('aria-checked') === 'true', 'haptics on');
+		await pressSave();
+		expect(saveSettings.mock.calls.at(-1)![0].hapticFeedback).toBe(true);
 	});
 });
 

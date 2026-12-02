@@ -35,7 +35,6 @@
 	const editableTaskConfigFields = [
 		'TASK_MODEL_EXTERNAL',
 		'TITLE_GENERATION_PROMPT_TEMPLATE',
-		'TAGS_GENERATION_PROMPT_TEMPLATE',
 		'QUERY_GENERATION_PROMPT_TEMPLATE',
 		'TOOLS_FUNCTION_CALLING_PROMPT_TEMPLATE'
 	] as const;
@@ -196,20 +195,6 @@
 					<div class="text-xs font-medium text-gray-500 dark:text-gray-400 mb-1.5">{$i18n.t('Title Generation Prompt')}</div>
 					<Textarea
 						bind:value={taskConfig.TITLE_GENERATION_PROMPT_TEMPLATE}
-						placeholder={$i18n.t(
-							'Leave empty to use the default prompt, or enter a custom prompt'
-						)}
-					/>
-				</div>
-			</div>
-
-			<!-- Tags Generation -->
-			<div class="glass-item p-4">
-				<div class="text-sm font-medium mb-3">{$i18n.t('Tags Generation')}</div>
-				<div>
-					<div class="text-xs font-medium text-gray-500 dark:text-gray-400 mb-1.5">{$i18n.t('Tags Generation Prompt')}</div>
-					<Textarea
-						bind:value={taskConfig.TAGS_GENERATION_PROMPT_TEMPLATE}
 						placeholder={$i18n.t(
 							'Leave empty to use the default prompt, or enter a custom prompt'
 						)}

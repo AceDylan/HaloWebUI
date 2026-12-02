@@ -4,20 +4,8 @@
 	import { toast } from 'svelte-sonner';
 	import { formatError } from '$lib/utils/format-error';
 
-	// @ts-ignore
-	import { v4 as uuidv4 } from 'uuid';
-
 	import { chatListRefreshRevision, config, models, settings, theme, user } from '$lib/stores';
-	import { banners as _banners } from '$lib/stores';
 	import type { UserSettingsContext } from '$lib/types/user-settings';
-	import type { Banner } from '$lib/types';
-	import { getBackendConfig, getTaskConfig, updateTaskConfig } from '$lib/apis';
-	import {
-		getBanners,
-		setBanners,
-		setDefaultPromptSuggestions,
-		type PromptSuggestion
-	} from '$lib/apis/configs';
 	import { updateUserInfo } from '$lib/apis/users';
 	import { archiveInactiveChats, restoreAutoArchivedChats } from '$lib/apis/chats';
 	import { getUserPosition } from '$lib/utils';
@@ -77,7 +65,7 @@
 
 	export let saveSettings: Function;
 
-	type SectionKey = 'appearance' | 'layout' | 'chat' | 'input' | 'advanced';
+	type SectionKey = 'appearance' | 'layout' | 'chat' | 'input';
 
 	// The section to render; the page shell picks it from ?tab= and owns the header.
 	export let activeSection: SectionKey;
@@ -86,11 +74,6 @@
 	type ImageCompressionPreset = 'auto' | 'standard' | 'medium' | 'small' | 'custom';
 	type BuiltInImageCompressionPreset = Exclude<ImageCompressionPreset, 'custom'>;
 	type ImageCompressionSize = { width: string; height: string };
-	type TaskConfig = {
-		ENABLE_AUTOCOMPLETE_GENERATION?: boolean;
-		AUTOCOMPLETE_GENERATION_INPUT_MAX_LENGTH?: number;
-		[key: string]: unknown;
-	};
 
 	let loading = true;
 	let modelsLoading = false;
@@ -112,7 +95,6 @@
 	let languages: Awaited<ReturnType<typeof getLanguages>> = [];
 	let lang = '';
 	let mermaidTheme: MermaidThemeId = DEFAULT_MERMAID_THEME;
-	let notificationEnabled = false;
 
 	// UI
 	let backgroundImageUrl: string | null = null;
@@ -126,7 +108,6 @@
 	let sidebarPeekOnHover = true;
 	// Sci-fi layer: starfield, reactor, neon, opening titles (components/scifi, scifi.css).
 	let scifiEffects = true;
-	let chatDirection: 'LTR' | 'RTL' | 'auto' = 'auto';
 	let showUsername = false;
 	let showFeaturedAssistantsOnHome = true;
 	// New-chat orbit: models shown, core included (Placeholder/ModelOrbit.svelte).
@@ -173,14 +154,11 @@
 	let transitionMode: ChatTransitionMode = DEFAULT_CHAT_TRANSITION_MODE;
 	let enableAutoScrollOnStreaming = true;
 	let autoGenerationRequestWarning = '';
-	let insertSuggestionPrompt = false;
 	let keepFollowUpPrompts = false;
 	let insertFollowUpPrompt = false;
 	let regenerateMenu = true;
 	let renderMarkdownInPreviews = true;
 	let displayMultiModelResponsesInTabs = false;
-	let multiModelDiscussionRounds = 2;
-	let stylizedPdfExport = true;
 	let showFloatingActionButtons = true;
 	let floatingActionButtons: Array<{
 		id: string;
@@ -188,26 +166,6 @@
 		input: boolean;
 		prompt: string;
 	}> | null = null;
-	const MULTI_MODEL_DISCUSSION_MIN_ROUNDS = 1;
-	const MULTI_MODEL_DISCUSSION_MAX_ROUNDS = 5;
-	const MULTI_MODEL_DISCUSSION_DEFAULT_ROUNDS = 2;
-
-	const normalizeMultiModelDiscussionRounds = (value: unknown) => {
-		const parsed = Number(value ?? MULTI_MODEL_DISCUSSION_DEFAULT_ROUNDS);
-		if (!Number.isFinite(parsed)) {
-			return MULTI_MODEL_DISCUSSION_DEFAULT_ROUNDS;
-		}
-
-		return Math.max(
-			MULTI_MODEL_DISCUSSION_MIN_ROUNDS,
-			Math.min(Math.trunc(parsed), MULTI_MODEL_DISCUSSION_MAX_ROUNDS)
-		);
-	};
-
-	const handleMultiModelDiscussionRoundsChange = (event: Event) => {
-		const target = event.currentTarget as HTMLSelectElement | null;
-		multiModelDiscussionRounds = normalizeMultiModelDiscussionRounds(target?.value);
-	};
 
 	$: autoGenerationRequestWarning = tr(
 		'开启后，每次对话除了生成回答，还可能额外发起一次模型请求。若这三项都开启，单次提问可能在短时间内连续触发 3-4 次请求，容易命中模型服务或上游中转站的 RPM / 频率限制，严重时可能被临时封禁。',
@@ -216,10 +174,6 @@
 
 	// Input
 	let richTextInput = true;
-	let promptAutocomplete = false;
-	// Admin-level autocomplete config (only loaded for admins)
-	let enableAutocompleteGeneration = false;
-	let autocompleteGenerationInputMaxLength: number = -1;
 	let showFormattingToolbar = false;
 	let insertPromptAsRichText = false;
 	let ctrlEnterToSend = false;
@@ -227,25 +181,16 @@
 	let largeTextAsFile = false;
 	let globalSystemPrompt = '';
 
-	// Privacy / advanced
+	// Location / haptics (shown under layout)
 	let userLocation = false;
-
-	// Voice / haptics
-	let showEmojiInCall = false;
-	let voiceInterruption = false;
 	let hapticFeedback = false;
 
 	// Files
 	let imageCompression = false;
 	let imageCompressionSize: ImageCompressionSize = { width: '', height: '' };
-	let imageCompressionInChannels = true;
 	let imageCompressionPreset: ImageCompressionPreset = 'custom';
 
-	// Admin-only: Banners & Prompt Suggestions (moved from tasks tab)
-	let banners: Banner[] = [];
-	let promptSuggestions: PromptSuggestion[] = [];
-
-	type PreferenceSectionKey = 'appearance' | 'layout' | 'input' | 'chat' | 'advanced';
+	type PreferenceSectionKey = 'appearance' | 'layout' | 'input' | 'chat';
 	type SectionDirtyState = Record<PreferenceSectionKey, boolean>;
 
 	type SectionSnapshot = {
@@ -260,7 +205,6 @@
 			enableAutoScrollOnStreaming: boolean;
 		};
 		layout: {
-			defaultModelId: string;
 			showChatTitleInTab: boolean;
 			showFeaturedAssistantsOnHome: boolean;
 			modelOrbitCount: number;
@@ -270,24 +214,20 @@
 			widescreenMode: boolean;
 			sidebarPeekOnHover: boolean;
 			scifiEffects: boolean;
-			chatDirection: 'LTR' | 'RTL' | 'auto';
-			notificationEnabled: boolean;
 			notificationSound: boolean;
-			banners: Banner[];
+			userLocation: boolean;
+			hapticFeedback: boolean;
 		};
 		input: {
 			richTextInput: boolean;
-			promptAutocomplete: boolean;
-			enableAutocompleteGeneration: boolean;
-			autocompleteGenerationInputMaxLength: number;
 			showFormattingToolbar: boolean;
 			insertPromptAsRichText: boolean;
 			largeTextAsFile: boolean;
 			ctrlEnterToSend: boolean;
 			globalSystemPrompt: string;
-			promptSuggestions: any[];
 		};
 		chat: {
+			defaultModelId: string;
 			titleAutoGenerate: boolean;
 			autoTags: boolean;
 			chatAutoArchiveEnabled: boolean;
@@ -312,14 +252,11 @@
 			showFormulaQuickCopyButton: boolean;
 			copyFormatted: boolean;
 			expandDetails: boolean;
-			insertSuggestionPrompt: boolean;
 			keepFollowUpPrompts: boolean;
 			insertFollowUpPrompt: boolean;
 			regenerateMenu: boolean;
 			renderMarkdownInPreviews: boolean;
 			displayMultiModelResponsesInTabs: boolean;
-			multiModelDiscussionRounds: number;
-			stylizedPdfExport: boolean;
 			showFloatingActionButtons: boolean;
 			floatingActionButtons: Array<{
 				id: string;
@@ -327,18 +264,11 @@
 				input: boolean;
 				prompt: string;
 			}> | null;
-			showEmojiInCall: boolean;
-			voiceInterruption: boolean;
 			imageCompression: boolean;
 			imageCompressionSize: {
 				width: string;
 				height: string;
 			};
-			imageCompressionInChannels: boolean;
-		};
-		advanced: {
-			userLocation: boolean;
-			hapticFeedback: boolean;
 		};
 	};
 
@@ -347,14 +277,12 @@
 	let layoutSaving = false;
 	let inputSaving = false;
 	let chatSaving = false;
-	let advancedSaving = false;
 	let sectionSnapshot: SectionSnapshot;
 	let dirtySections: SectionDirtyState = {
 		appearance: false,
 		layout: false,
 		input: false,
-		chat: false,
-		advanced: false
+		chat: false
 	};
 	let initialSectionSnapshot: SectionSnapshot | null = null;
 	let autoSyncSectionBaseline = false;
@@ -598,10 +526,6 @@
 		floatingActionButtons = cloneSettingsSnapshot(floatingActionButtons);
 	};
 
-	const touchBanners = () => {
-		banners = cloneSettingsSnapshot(banners);
-	};
-
 	const normalizeArchiveDays = (value: unknown): number => {
 		const days = Math.floor(Number(value));
 		if (!Number.isFinite(days) || days < 1) {
@@ -681,7 +605,6 @@
 			enableAutoScrollOnStreaming
 		},
 		layout: {
-			defaultModelId: resolveDefaultModelId(defaultModelId),
 			showChatTitleInTab,
 			showFeaturedAssistantsOnHome,
 			modelOrbitCount: modelDeckSize(modelOrbitCount),
@@ -691,24 +614,20 @@
 			widescreenMode,
 			sidebarPeekOnHover,
 			scifiEffects,
-			chatDirection,
-			notificationEnabled,
 			notificationSound,
-			banners
+			userLocation,
+			hapticFeedback
 		},
 		input: {
 			richTextInput,
-			promptAutocomplete,
-			enableAutocompleteGeneration,
-			autocompleteGenerationInputMaxLength,
 			showFormattingToolbar,
 			insertPromptAsRichText,
 			largeTextAsFile,
 			ctrlEnterToSend,
-			globalSystemPrompt,
-			promptSuggestions
+			globalSystemPrompt
 		},
 		chat: {
+			defaultModelId: resolveDefaultModelId(defaultModelId),
 			titleAutoGenerate,
 			autoTags,
 			chatAutoArchiveEnabled,
@@ -733,25 +652,15 @@
 			showFormulaQuickCopyButton,
 			copyFormatted,
 			expandDetails,
-			insertSuggestionPrompt,
 			keepFollowUpPrompts,
 			insertFollowUpPrompt,
 			regenerateMenu,
 			renderMarkdownInPreviews,
 			displayMultiModelResponsesInTabs,
-			multiModelDiscussionRounds: normalizeMultiModelDiscussionRounds(multiModelDiscussionRounds),
-			stylizedPdfExport,
 			showFloatingActionButtons,
 			floatingActionButtons,
-			showEmojiInCall,
-			voiceInterruption,
 			imageCompression,
-			imageCompressionSize: normalizeImageCompressionSize(imageCompressionSize),
-			imageCompressionInChannels
-		},
-		advanced: {
-			userLocation,
-			hapticFeedback
+			imageCompressionSize: normalizeImageCompressionSize(imageCompressionSize)
 		}
 	});
 
@@ -767,7 +676,6 @@
 	};
 
 	const applyLayoutSnapshot = (snapshot: SectionSnapshot['layout']) => {
-		defaultModelId = resolveDefaultModelId(snapshot.defaultModelId);
 		showChatTitleInTab = snapshot.showChatTitleInTab;
 		showFeaturedAssistantsOnHome = snapshot.showFeaturedAssistantsOnHome;
 		modelOrbitCount = modelDeckSize(snapshot.modelOrbitCount);
@@ -777,26 +685,22 @@
 		widescreenMode = snapshot.widescreenMode;
 		sidebarPeekOnHover = snapshot.sidebarPeekOnHover ?? true;
 		scifiEffects = snapshot.scifiEffects ?? true;
-		chatDirection = snapshot.chatDirection;
-		notificationEnabled = snapshot.notificationEnabled;
 		notificationSound = snapshot.notificationSound;
-		banners = snapshot.banners;
+		userLocation = snapshot.userLocation;
+		hapticFeedback = snapshot.hapticFeedback;
 	};
 
 	const applyInputSnapshot = (snapshot: SectionSnapshot['input']) => {
 		richTextInput = snapshot.richTextInput;
-		promptAutocomplete = snapshot.promptAutocomplete;
-		enableAutocompleteGeneration = snapshot.enableAutocompleteGeneration;
-		autocompleteGenerationInputMaxLength = snapshot.autocompleteGenerationInputMaxLength;
 		showFormattingToolbar = snapshot.showFormattingToolbar;
 		insertPromptAsRichText = snapshot.insertPromptAsRichText;
 		largeTextAsFile = snapshot.largeTextAsFile;
 		ctrlEnterToSend = snapshot.ctrlEnterToSend;
 		globalSystemPrompt = snapshot.globalSystemPrompt;
-		promptSuggestions = snapshot.promptSuggestions;
 	};
 
 	const applyChatSnapshot = (snapshot: SectionSnapshot['chat']) => {
+		defaultModelId = resolveDefaultModelId(snapshot.defaultModelId);
 		titleAutoGenerate = snapshot.titleAutoGenerate;
 		autoTags = snapshot.autoTags;
 		chatAutoArchiveEnabled = snapshot.chatAutoArchiveEnabled ?? false;
@@ -821,28 +725,15 @@
 		showFormulaQuickCopyButton = snapshot.showFormulaQuickCopyButton;
 		copyFormatted = snapshot.copyFormatted;
 		expandDetails = snapshot.expandDetails;
-		insertSuggestionPrompt = snapshot.insertSuggestionPrompt;
 		keepFollowUpPrompts = snapshot.keepFollowUpPrompts;
 		insertFollowUpPrompt = snapshot.insertFollowUpPrompt;
 		regenerateMenu = snapshot.regenerateMenu;
 		renderMarkdownInPreviews = snapshot.renderMarkdownInPreviews;
 		displayMultiModelResponsesInTabs = snapshot.displayMultiModelResponsesInTabs;
-		multiModelDiscussionRounds = normalizeMultiModelDiscussionRounds(
-			snapshot.multiModelDiscussionRounds
-		);
-		stylizedPdfExport = snapshot.stylizedPdfExport;
 		showFloatingActionButtons = snapshot.showFloatingActionButtons;
 		floatingActionButtons = cloneSettingsSnapshot(snapshot.floatingActionButtons);
-		showEmojiInCall = snapshot.showEmojiInCall;
-		voiceInterruption = snapshot.voiceInterruption;
 		imageCompression = snapshot.imageCompression;
 		imageCompressionSize = cloneSettingsSnapshot(snapshot.imageCompressionSize);
-		imageCompressionInChannels = snapshot.imageCompressionInChannels;
-	};
-
-	const applyAdvancedSnapshot = (snapshot: SectionSnapshot['advanced']) => {
-		userLocation = snapshot.userLocation;
-		hapticFeedback = snapshot.hapticFeedback;
 	};
 
 	$: {
@@ -862,20 +753,13 @@
 		widescreenMode;
 		sidebarPeekOnHover;
 		scifiEffects;
-		chatDirection;
-		notificationEnabled;
 		notificationSound;
-		banners;
 		richTextInput;
-		promptAutocomplete;
-		enableAutocompleteGeneration;
-		autocompleteGenerationInputMaxLength;
 		showFormattingToolbar;
 		insertPromptAsRichText;
 		largeTextAsFile;
 		ctrlEnterToSend;
 		globalSystemPrompt;
-		promptSuggestions;
 		titleAutoGenerate;
 		autoTags;
 		chatAutoArchiveEnabled;
@@ -902,22 +786,16 @@
 		showFormulaQuickCopyButton;
 		copyFormatted;
 		expandDetails;
-		insertSuggestionPrompt;
 		keepFollowUpPrompts;
 		insertFollowUpPrompt;
 		regenerateMenu;
 		renderMarkdownInPreviews;
 		displayMultiModelResponsesInTabs;
-		multiModelDiscussionRounds;
-		stylizedPdfExport;
 		showFloatingActionButtons;
 		floatingActionButtons;
-		showEmojiInCall;
-		voiceInterruption;
 		hapticFeedback;
 		imageCompression;
 		imageCompressionSize;
-		imageCompressionInChannels;
 		userLocation;
 		sectionSnapshot = buildSectionSnapshot();
 	}
@@ -936,18 +814,13 @@
 				),
 				layout: !isSettingsSnapshotEqual(sectionSnapshot.layout, initialSectionSnapshot.layout),
 				input: !isSettingsSnapshotEqual(sectionSnapshot.input, initialSectionSnapshot.input),
-				chat: !isSettingsSnapshotEqual(sectionSnapshot.chat, initialSectionSnapshot.chat),
-				advanced: !isSettingsSnapshotEqual(
-					sectionSnapshot.advanced,
-					initialSectionSnapshot.advanced
-				)
+				chat: !isSettingsSnapshotEqual(sectionSnapshot.chat, initialSectionSnapshot.chat)
 			}
 		: {
 				appearance: false,
 				layout: false,
 				input: false,
-				chat: false,
-				advanced: false
+				chat: false
 			};
 
 	// Per-section dirty change dispatch for parent page shell
@@ -967,7 +840,6 @@
 			case 'layout': return layoutSaving;
 			case 'input': return inputSaving;
 			case 'chat': return chatSaving;
-			case 'advanced': return advancedSaving;
 		}
 	};
 
@@ -978,7 +850,6 @@
 			case 'layout': return saveLayoutChanges();
 			case 'input': return saveInputChanges();
 			case 'chat': return saveChatChanges();
-			case 'advanced': return saveAdvancedChanges();
 		}
 	};
 
@@ -988,7 +859,6 @@
 			case 'layout': return resetLayoutChanges();
 			case 'input': return resetInputChanges();
 			case 'chat': return resetChatChanges();
-			case 'advanced': return resetAdvancedChanges();
 		}
 	};
 
@@ -997,7 +867,6 @@
 		if (dirtySections.layout) await saveLayoutChanges();
 		if (dirtySections.input) await saveInputChanges();
 		if (dirtySections.chat) await saveChatChanges();
-		if (dirtySections.advanced) await saveAdvancedChanges();
 	};
 
 	export const reset = async () => {
@@ -1005,7 +874,6 @@
 		resetLayoutChanges();
 		resetInputChanges();
 		resetChatChanges();
-		resetAdvancedChanges();
 	};
 
 	const syncSectionBaseline = () => {
@@ -1033,29 +901,6 @@
 			autoSyncSectionBaseline = false;
 			sectionBaselineSyncTimeout = null;
 		}, SECTION_BASELINE_SYNC_WINDOW_MS);
-	};
-
-	const ensureNotificationPermission = async () => {
-		if (!notificationEnabled || typeof Notification === 'undefined') {
-			return true;
-		}
-
-		if (Notification.permission === 'granted') {
-			return true;
-		}
-
-		const permission = await Notification.requestPermission();
-		if (permission === 'granted') {
-			return true;
-		}
-
-		notificationEnabled = false;
-		toast.error(
-			$i18n.t(
-				'Response notifications cannot be activated as the website permissions have been denied. Please visit your browser settings to grant the necessary access.'
-			)
-		);
-		return false;
 	};
 
 	const syncUserLocationPreference = async () => {
@@ -1107,11 +952,9 @@
 
 		layoutSaving = true;
 		try {
-			await ensureNotificationPermission();
-			const resolvedDefaultModelId = resolveDefaultModelId(defaultModelId);
+			await syncUserLocationPreference();
 
 			const payload: Record<string, any> = {
-				models: resolvedDefaultModelId ? [resolvedDefaultModelId] : [],
 				showChatTitleInTab,
 				showFeaturedAssistantsOnHome,
 				modelOrbitCount: modelDeckSize(modelOrbitCount),
@@ -1119,19 +962,14 @@
 				chatBubble,
 				showUsername,
 				widescreenMode,
-				chatDirection,
-				notificationEnabled,
 				notificationSound,
 				sidebarPeekOnHover,
-				scifiEffects
+				scifiEffects,
+				userLocation,
+				hapticFeedback
 			};
 
 			await saveSettings(payload);
-			// Admin: save banners
-			if ($user?.role === 'admin') {
-				const savedBanners = (await setBanners(localStorage.token, banners)) as Banner[];
-				_banners.set(savedBanners);
-			}
 			await tick();
 			startSectionBaselineSync();
 			updateSectionBaseline('layout');
@@ -1148,25 +986,12 @@
 		try {
 			await saveSettings({
 				richTextInput,
-				promptAutocomplete,
 				showFormattingToolbar,
 				insertPromptAsRichText,
 				largeTextAsFile,
 				ctrlEnterToSend,
 				system: globalSystemPrompt.trim() ? globalSystemPrompt : ''
 			});
-			// Admin: save autocomplete generation task config
-			if ($user?.role === 'admin') {
-				const currentTaskConfig = (await getTaskConfig(localStorage.token)) as TaskConfig;
-				await updateTaskConfig(localStorage.token, {
-					...currentTaskConfig,
-					ENABLE_AUTOCOMPLETE_GENERATION: enableAutocompleteGeneration,
-					AUTOCOMPLETE_GENERATION_INPUT_MAX_LENGTH: autocompleteGenerationInputMaxLength
-				});
-				await config.set((await getBackendConfig()) as Parameters<typeof config.set>[0]);
-				// Admin: save default prompt suggestions
-				await setDefaultPromptSuggestions(localStorage.token, promptSuggestions);
-			}
 			await tick();
 			startSectionBaselineSync();
 			updateSectionBaseline('input');
@@ -1182,7 +1007,9 @@
 		chatSaving = true;
 		try {
 			chatAutoArchiveDays = normalizeArchiveDays(chatAutoArchiveDays);
+			const resolvedDefaultModelId = resolveDefaultModelId(defaultModelId);
 			await saveSettings({
+				models: resolvedDefaultModelId ? [resolvedDefaultModelId] : [],
 				title: {
 					...($settings?.title ?? {}),
 					auto: titleAutoGenerate
@@ -1212,21 +1039,15 @@
 				copyFormatted,
 				copyFormattedUserSet: true,
 				expandDetails,
-				insertSuggestionPrompt,
 				keepFollowUpPrompts,
 				insertFollowUpPrompt,
 				regenerateMenu,
 				renderMarkdownInPreviews,
 				displayMultiModelResponsesInTabs,
-				multiModelDiscussionRounds: normalizeMultiModelDiscussionRounds(multiModelDiscussionRounds),
-				stylizedPdfExport,
 				showFloatingActionButtons,
 				floatingActionButtons,
-				voiceInterruption,
-				showEmojiInCall,
 				imageCompression,
-				imageCompressionSize: normalizeImageCompressionSize(imageCompressionSize),
-				imageCompressionInChannels
+				imageCompressionSize: normalizeImageCompressionSize(imageCompressionSize)
 			});
 			await tick();
 			startSectionBaselineSync();
@@ -1234,25 +1055,6 @@
 			dispatch('save');
 		} finally {
 			chatSaving = false;
-		}
-	};
-
-	const saveAdvancedChanges = async () => {
-		if (advancedSaving) return;
-
-		advancedSaving = true;
-		try {
-			await syncUserLocationPreference();
-			await saveSettings({
-				userLocation,
-				hapticFeedback
-			});
-			await tick();
-			startSectionBaselineSync();
-			updateSectionBaseline('advanced');
-			dispatch('save');
-		} finally {
-			advancedSaving = false;
 		}
 	};
 
@@ -1274,11 +1076,6 @@
 	const resetChatChanges = () => {
 		if (!initialSectionSnapshot) return;
 		applyChatSnapshot(cloneSettingsSnapshot(initialSectionSnapshot.chat));
-	};
-
-	const resetAdvancedChanges = () => {
-		if (!initialSectionSnapshot) return;
-		applyAdvancedSnapshot(cloneSettingsSnapshot(initialSectionSnapshot.advanced));
 	};
 
 	$: if (($models?.length ?? 0) > 0 && defaultModelId) {
@@ -1310,22 +1107,6 @@
 			return [];
 		});
 
-		const adminTaskConfigPromise =
-			$user?.role === 'admin'
-				? getTaskConfig(localStorage.token).catch((error) => {
-						console.error('Failed to load task config', error);
-						return null;
-					})
-				: Promise.resolve(null);
-
-		const adminBannersPromise =
-			$user?.role === 'admin'
-				? getBanners(localStorage.token).catch((error) => {
-						console.error('Failed to load banners', error);
-						return [];
-					})
-				: Promise.resolve([]);
-
 		// Appearance
 		selectedTheme = normalizeTheme(localStorage.theme);
 		if (localStorage.theme !== selectedTheme) {
@@ -1338,7 +1119,6 @@
 		);
 		lang = $i18n.language;
 		mermaidTheme = normalizeMermaidTheme($settings?.mermaidTheme ?? DEFAULT_MERMAID_THEME);
-		notificationEnabled = $settings?.notificationEnabled ?? false;
 
 		titleAutoGenerate = $settings?.title?.auto ?? true;
 		autoTags = $settings?.autoTags ?? true;
@@ -1363,16 +1143,11 @@
 		newChatInheritsPreviousState = $settings?.newChatInheritsPreviousState ?? false;
 		transitionMode = resolveChatTransitionMode($settings);
 		enableAutoScrollOnStreaming = $settings?.enableAutoScrollOnStreaming ?? true;
-		insertSuggestionPrompt = $settings?.insertSuggestionPrompt ?? false;
 		keepFollowUpPrompts = $settings?.keepFollowUpPrompts ?? false;
 		insertFollowUpPrompt = $settings?.insertFollowUpPrompt ?? false;
 		regenerateMenu = $settings?.regenerateMenu ?? true;
 		renderMarkdownInPreviews = $settings?.renderMarkdownInPreviews ?? true;
 		displayMultiModelResponsesInTabs = $settings?.displayMultiModelResponsesInTabs ?? false;
-		multiModelDiscussionRounds = normalizeMultiModelDiscussionRounds(
-			$settings?.multiModelDiscussionRounds
-		);
-		stylizedPdfExport = $settings?.stylizedPdfExport ?? true;
 		showFloatingActionButtons = $settings?.showFloatingActionButtons ?? true;
 		floatingActionButtons = $settings?.floatingActionButtons ?? null;
 
@@ -1380,18 +1155,7 @@
 		showFeaturedAssistantsOnHome = $settings?.showFeaturedAssistantsOnHome ?? true;
 		modelOrbitCount = modelDeckSize($settings?.modelOrbitCount);
 
-		showEmojiInCall = $settings?.showEmojiInCall ?? false;
-		voiceInterruption = $settings?.voiceInterruption ?? false;
-
 		richTextInput = $settings?.richTextInput ?? true;
-		promptAutocomplete = $settings?.promptAutocomplete ?? false;
-		// Admin: load autocomplete generation task config
-		const adminTaskConfig = (await adminTaskConfigPromise) as TaskConfig | null;
-		if (adminTaskConfig) {
-			enableAutocompleteGeneration = adminTaskConfig.ENABLE_AUTOCOMPLETE_GENERATION ?? false;
-			autocompleteGenerationInputMaxLength =
-				adminTaskConfig.AUTOCOMPLETE_GENERATION_INPUT_MAX_LENGTH ?? -1;
-		}
 		showFormattingToolbar = $settings?.showFormattingToolbar ?? false;
 		insertPromptAsRichText = $settings?.insertPromptAsRichText ?? false;
 		largeTextAsFile = $settings?.largeTextAsFile ?? false;
@@ -1412,7 +1176,6 @@
 		sidebarPeekOnHover = $settings?.sidebarPeekOnHover ?? true;
 		scifiEffects = $settings?.scifiEffects ?? true;
 		scrollOnBranchChange = $settings?.scrollOnBranchChange ?? true;
-		chatDirection = $settings?.chatDirection ?? 'auto';
 		userLocation = $settings?.userLocation ?? false;
 
 		notificationSound = $settings?.notificationSound ?? true;
@@ -1424,18 +1187,11 @@
 
 		imageCompression = $settings?.imageCompression ?? false;
 		imageCompressionSize = normalizeImageCompressionSize($settings?.imageCompressionSize);
-		imageCompressionInChannels = $settings?.imageCompressionInChannels ?? true;
 		imageCompressionPreset = detectPreset(imageCompressionSize);
 
 		defaultModelId = getEffectiveDefaultModelId();
 
 		backgroundImageUrl = $settings?.backgroundImageUrl ?? null;
-
-		// Admin: load banners and prompt suggestions
-		if ($user?.role === 'admin') {
-			banners = await adminBannersPromise;
-			promptSuggestions = $config?.default_prompt_suggestions ?? [];
-		}
 
 		await tick();
 		startSectionBaselineSync();
@@ -1749,27 +1505,6 @@
 
 				<div class="flex items-center justify-between glass-item px-4 py-3">
 					<div class="text-sm font-medium">
-						{$i18n.t('Chat direction')}
-					</div>
-					<HaloSelect
-						bind:value={chatDirection}
-						options={[
-							{ value: 'auto', label: $i18n.t('Auto') },
-							{ value: 'LTR', label: $i18n.t('LTR') },
-							{ value: 'RTL', label: $i18n.t('RTL') }
-						]}
-					/>
-				</div>
-
-				<div class="flex items-center justify-between glass-item px-4 py-3">
-					<div class="text-sm font-medium">
-						{$i18n.t('Notifications')}
-					</div>
-					<Switch bind:state={notificationEnabled} />
-				</div>
-
-				<div class="flex items-center justify-between glass-item px-4 py-3">
-					<div class="text-sm font-medium">
 						{$i18n.t('Widescreen Mode')}
 					</div>
 					<Switch
@@ -1847,105 +1582,19 @@
 					/>
 				</div>
 
-				{#if $user?.role === 'admin'}
-					<!-- Banners -->
-					<div class="glass-item p-4">
-						<div class="flex w-full justify-between items-center mb-3">
-							<div class="text-sm font-medium">{$i18n.t('Banners')}</div>
-							<button
-								class="p-1.5 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-800 transition"
-								type="button"
-								aria-label={$i18n.t('Add Banner')}
-								on:click={() => {
-									if (banners.length === 0 || banners.at(-1)?.content !== '') {
-										banners = [
-											...banners,
-											{
-												id: uuidv4(),
-												type: '',
-												title: '',
-												content: '',
-												dismissible: true,
-												timestamp: Math.floor(Date.now() / 1000)
-											}
-										];
-									}
-								}}
-							>
-								<svg
-									xmlns="http://www.w3.org/2000/svg"
-									viewBox="0 0 20 20"
-									fill="currentColor"
-									class="w-4 h-4"
-								>
-									<path
-										d="M10.75 4.75a.75.75 0 00-1.5 0v4.5h-4.5a.75.75 0 000 1.5h4.5v4.5a.75.75 0 001.5 0v-4.5h4.5a.75.75 0 000-1.5h-4.5v-4.5z"
-									/>
-								</svg>
-							</button>
-						</div>
-
-						<div class="flex flex-col space-y-2">
-							{#each banners as banner, bannerIdx}
-								<div class="flex justify-between items-center">
-									<div
-										class="flex flex-row flex-1 border rounded-lg border-gray-200 dark:border-gray-700 overflow-hidden"
-									>
-										<HaloSelect
-											bind:value={banner.type}
-											on:change={touchBanners}
-											options={[
-												{ value: 'info', label: $i18n.t('Info') },
-												{ value: 'warning', label: $i18n.t('Warning') },
-												{ value: 'error', label: $i18n.t('Error') },
-												{ value: 'success', label: $i18n.t('Success') }
-											]}
-											placeholder={$i18n.t('Type')}
-											className="w-fit capitalize rounded-l-lg text-xs"
-										/>
-
-										<input
-											class="flex-1 py-2 px-3 text-xs bg-transparent outline-hidden"
-											placeholder={$i18n.t('Content')}
-											bind:value={banner.content}
-											on:input={touchBanners}
-										/>
-
-										<div class="flex items-center px-2">
-											<Tooltip
-												content={$i18n.t('Dismissible')}
-												className="flex h-fit items-center"
-											>
-												<Switch bind:state={banner.dismissible} on:change={touchBanners} />
-											</Tooltip>
-										</div>
-									</div>
-
-									<button
-										class="p-2 ml-2 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-800 transition"
-										type="button"
-										on:click={() => {
-											banners.splice(bannerIdx, 1);
-											banners = banners;
-										}}
-									>
-										<svg
-											xmlns="http://www.w3.org/2000/svg"
-											viewBox="0 0 20 20"
-											fill="currentColor"
-											class="w-4 h-4"
-										>
-											<path
-												d="M6.28 5.22a.75.75 0 00-1.06 1.06L8.94 10l-3.72 3.72a.75.75 0 101.06 1.06L10 11.06l3.72 3.72a.75.75 0 101.06-1.06L11.06 10l3.72-3.72a.75.75 0 00-1.06-1.06L10 8.94 6.28 5.22z"
-											/>
-										</svg>
-									</button>
-								</div>
-							{/each}
-						</div>
+				<div class="flex items-center justify-between glass-item px-4 py-3">
+					<div class="text-sm font-medium">
+						{$i18n.t('Allow User Location')}
 					</div>
-				{/if}
+					<Switch bind:state={userLocation} />
+				</div>
 
+				<div class="flex items-center justify-between glass-item px-4 py-3">
+					<div class="text-sm font-medium">
+						{$i18n.t('Haptic Feedback')} ({$i18n.t('Only available on Android')})
+					</div>
+					<Switch bind:state={hapticFeedback} />
+				</div>
 			</div>
 			</div>
 		{:else if activeSection === 'input'}
@@ -1968,44 +1617,6 @@
 							bind:state={richTextInput}
 						/>
 					</div>
-					{#if $user?.role === 'admin'}
-						<div class="glass-item px-4 py-3 space-y-3">
-							<div class="flex items-center justify-between">
-								<div class="text-sm font-medium">
-									{$i18n.t('Autocomplete Generation')}
-								</div>
-								<Tooltip content={$i18n.t('Enable autocomplete generation for chat messages')}>
-									<Switch
-										bind:state={enableAutocompleteGeneration}
-									/>
-								</Tooltip>
-							</div>
-							{#if enableAutocompleteGeneration}
-								<div>
-									<div class="text-xs font-medium text-gray-500 dark:text-gray-400 mb-1.5">
-										{$i18n.t('Autocomplete Generation Input Max Length')}
-									</div>
-									<input
-										class="w-full py-2 px-3 text-sm dark:text-gray-300 glass-input"
-										bind:value={autocompleteGenerationInputMaxLength}
-										placeholder={$i18n.t(
-											'-1 for no limit, or a positive integer for a specific limit'
-										)}
-									/>
-								</div>
-							{/if}
-						</div>
-					{/if}
-					{#if $config?.features?.enable_autocomplete_generation || ($user?.role === 'admin' && enableAutocompleteGeneration)}
-						<div class="flex items-center justify-between glass-item px-4 py-3">
-							<div class="text-sm font-medium">
-								{$i18n.t('Prompt Autocompletion')}
-							</div>
-							<Switch
-								bind:state={promptAutocomplete}
-							/>
-						</div>
-					{/if}
 					{#if richTextInput}
 						<div class="flex items-center justify-between glass-item px-4 py-3">
 							<div class="text-sm font-medium">
@@ -2046,99 +1657,6 @@
 						/>
 					</div>
 				</div>
-
-				{#if $user?.role === 'admin'}
-					<!-- Default Prompt Suggestions -->
-					<div class="glass-item p-4">
-						<div class="flex w-full justify-between items-center mb-3">
-							<div class="text-sm font-medium">{$i18n.t('Default Prompt Suggestions')}</div>
-							<button
-								class="p-1.5 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-800 transition"
-								type="button"
-								on:click={() => {
-									if (
-										promptSuggestions.length === 0 ||
-										promptSuggestions.at(-1)?.content !== ''
-									) {
-										promptSuggestions = [
-											...promptSuggestions,
-											{ content: '', title: ['', ''] }
-										];
-									}
-								}}
-							>
-								<svg
-									xmlns="http://www.w3.org/2000/svg"
-									viewBox="0 0 20 20"
-									fill="currentColor"
-									class="w-4 h-4"
-								>
-									<path
-										d="M10.75 4.75a.75.75 0 00-1.5 0v4.5h-4.5a.75.75 0 000 1.5h4.5v4.5a.75.75 0 001.5 0v-4.5h4.5a.75.75 0 000-1.5h-4.5v-4.5z"
-									/>
-								</svg>
-							</button>
-						</div>
-
-						<div class="flex flex-col space-y-2">
-							{#each promptSuggestions as prompt, promptIdx}
-								<div
-									class="flex border border-gray-200 dark:border-gray-700 rounded-lg overflow-hidden"
-								>
-									<div class="flex flex-col flex-1">
-										<div class="flex border-b border-gray-200 dark:border-gray-700">
-											<input
-												class="flex-1 px-3 py-2 text-xs bg-transparent outline-hidden border-r border-gray-200 dark:border-gray-700"
-												placeholder={$i18n.t('Title (e.g. Tell me a fun fact)')}
-												bind:value={prompt.title[0]}
-											/>
-											<input
-												class="flex-1 px-3 py-2 text-xs bg-transparent outline-hidden"
-												placeholder={$i18n.t('Subtitle (e.g. about the Roman Empire)')}
-												bind:value={prompt.title[1]}
-											/>
-										</div>
-										<textarea
-											class="px-3 py-2 text-xs w-full bg-transparent outline-hidden resize-none"
-											placeholder={$i18n.t(
-												'Prompt (e.g. Tell me a fun fact about the Roman Empire)'
-											)}
-											rows="2"
-											bind:value={prompt.content}
-										/>
-									</div>
-									<button
-										class="px-3 flex items-center hover:bg-gray-100 dark:hover:bg-gray-800 transition"
-										type="button"
-										on:click={() => {
-											promptSuggestions.splice(promptIdx, 1);
-											promptSuggestions = promptSuggestions;
-										}}
-									>
-										<svg
-											xmlns="http://www.w3.org/2000/svg"
-											viewBox="0 0 20 20"
-											fill="currentColor"
-											class="w-4 h-4"
-										>
-											<path
-												d="M6.28 5.22a.75.75 0 00-1.06 1.06L8.94 10l-3.72 3.72a.75.75 0 101.06 1.06L10 11.06l3.72 3.72a.75.75 0 101.06-1.06L11.06 10l3.72-3.72a.75.75 0 00-1.06-1.06L10 8.94 6.28 5.22z"
-											/>
-										</svg>
-									</button>
-								</div>
-							{/each}
-						</div>
-
-						{#if promptSuggestions.length > 0}
-							<div class="text-xs text-gray-500 mt-3">
-								{$i18n.t(
-									'Adjusting these settings will apply changes universally to all users.'
-								)}
-							</div>
-						{/if}
-					</div>
-				{/if}
 
 				<div class="glass-item p-4">
 					<div class="flex items-start gap-3">
@@ -2477,22 +1995,6 @@
 							bind:state={displayMultiModelResponsesInTabs}
 						/>
 					</div>
-					<a
-						href="/discuss"
-						class="flex items-center justify-between gap-3 glass-item px-4 py-3 transition hover:opacity-90"
-						data-settings-discuss-link
-					>
-						<div class="min-w-0">
-							<div class="text-sm font-medium">{tr('多模型讨论', 'Multi-model discussion')}</div>
-							<div class="mt-0.5 text-xs text-gray-500 dark:text-gray-400">
-								{tr(
-									'已移到「讨论台」：选模型、方式和轮数，主持人给出结论。',
-									'Moved to the Discussion room: pick models, a format and rounds; a moderator concludes.'
-								)}
-							</div>
-						</div>
-						<span class="shrink-0 text-xs text-gray-500 dark:text-gray-400">{tr('打开', 'Open')} →</span>
-					</a>
 					<div class="flex items-center justify-between glass-item px-4 py-3">
 						<div class="text-sm font-medium">
 							{$i18n.t('Scroll to bottom when switching between branches')}
@@ -2561,14 +2063,6 @@
 						</div>
 						<Switch
 							bind:state={responseAutoCopy}
-						/>
-					</div>
-					<div class="flex items-center justify-between glass-item px-4 py-3">
-						<div class="text-sm font-medium">
-							{$i18n.t('Insert Suggestion Prompt to Input')}
-						</div>
-						<Switch
-							bind:state={insertSuggestionPrompt}
 						/>
 					</div>
 					<div class="flex items-center justify-between glass-item px-4 py-3">
@@ -2783,27 +2277,11 @@
 					</div>
 				</div>
 
-				<!-- Sub-group E: Voice & Media -->
+				<!-- Sub-group E: Images -->
 				<div class="text-sm font-medium text-gray-500 dark:text-gray-400 pl-1 mt-3">
-					{$i18n.t('Voice & Media')}
+					{tr('图片', 'Images')}
 				</div>
 				<div class="space-y-2">
-					<div class="flex items-center justify-between glass-item px-4 py-3">
-						<div class="text-sm font-medium">
-							{$i18n.t('Allow Voice Interruption in Call')}
-						</div>
-						<Switch
-							bind:state={voiceInterruption}
-						/>
-					</div>
-					<div class="flex items-center justify-between glass-item px-4 py-3">
-						<div class="text-sm font-medium">
-							{$i18n.t('Display Emoji in Call')}
-						</div>
-						<Switch
-							bind:state={showEmojiInCall}
-						/>
-					</div>
 					<div class="flex items-center justify-between glass-item px-4 py-3">
 						<div class="text-sm font-medium">
 							{$i18n.t('Image Compression')}
@@ -2873,44 +2351,7 @@
 								</div>
 							</div>
 						{/if}
-
-						<div class="flex items-center justify-between glass-item px-4 py-3">
-							<div class="text-sm font-medium">
-								{$i18n.t('Compress Images in Channels')}
-							</div>
-							<Switch
-								bind:state={imageCompressionInChannels}
-							/>
-						</div>
 					{/if}
-				</div>
-			</div>
-		{:else if activeSection === 'advanced'}
-			<InlineDirtyActions
-				dirty={dirtySections.advanced}
-				saving={advancedSaving}
-				saveAsSubmit={false}
-				on:reset={resetAdvancedChanges}
-				on:save={saveAdvancedChanges}
-			/>
-			<div
-				class="space-y-3"
-			>
-				<div class="space-y-2">
-					<div class="flex items-center justify-between glass-item px-4 py-3">
-						<div class="text-sm font-medium">
-							{$i18n.t('Allow User Location')}
-						</div>
-						<Switch bind:state={userLocation} />
-					</div>
-					<div class="flex items-center justify-between glass-item px-4 py-3">
-						<div class="text-sm font-medium">
-							{$i18n.t('Haptic Feedback')} ({$i18n.t('Only available on Android')})
-						</div>
-						<Switch
-							bind:state={hapticFeedback}
-						/>
-					</div>
 				</div>
 			</div>
 		{/if}

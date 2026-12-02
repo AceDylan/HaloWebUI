@@ -39,7 +39,7 @@
 		},
 		global: {
 			label: 'Global Settings',
-			description: 'Admin can edit personal preferences and global audio policy on this page.',
+			description: '所有账号共用的语音识别和朗读服务，上传音频转写也用它',
 			badgeColor: 'bg-amber-50 dark:bg-amber-950/30',
 			iconColor: 'text-amber-500 dark:text-amber-400'
 		}

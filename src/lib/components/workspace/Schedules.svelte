@@ -8,6 +8,8 @@
 		createHermesJob,
 		deleteHermesJob,
 		getHermesJobOutputs,
+		getHermesSkills,
+		type HermesInstalledSkill,
 		hermesJobAction,
 		listHermesJobs,
 		updateHermesJob,
@@ -62,18 +64,61 @@
 		prompt: string;
 		deliver: string;
 		script: string | null;
+		skills: string[];
+		repeat: number | undefined;
+		originalLimit: number | null;
+		originalSkills: string[];
 		form: ScheduleForm;
 	};
 	let draft: Draft | null = null;
 	let saving = false;
+	let installedSkills: HermesInstalledSkill[] | null = null;
+	let skillsLoading = false;
+	let skillError = false;
+	let manualSkills = '';
+	const outputRequests = new Map<string, symbol>();
 
+	async function loadSkills() {
+		if (installedSkills || skillsLoading) return;
+		skillsLoading = true;
+		skillError = false;
+		try {
+			installedSkills = await getHermesSkills(localStorage.token);
+		} catch {
+			skillError = true;
+		} finally {
+			skillsLoading = false;
+		}
+	}
+	function addSkills(names: string[]) {
+		if (!draft) return;
+		const skills = [...new Set([...draft.skills, ...names.map((s) => s.trim()).filter(Boolean)])];
+		if (skills.length > 20 || skills.some((s) => s.length > 100)) {
+			toast.error('最多挂载 20 个技能，每个名称最多 100 个字符');
+			return false;
+		}
+		draft.skills = skills;
+		return true;
+	}
+
+	let listRequest = 0;
 	const load = async () => {
+		const request = ++listRequest;
 		void loadTeamSchedules();
 		try {
-			jobs = await listHermesJobs(localStorage.token);
+			const next = await listHermesJobs(localStorage.token);
+			if (request !== listRequest) return;
+			const previous = new Map(jobs?.map((job) => [job.id, job]));
+			jobs = next;
+			for (const job of next) {
+				const prior = previous.get(job.id);
+				if (prior && job.id in outputs && (job.last_run_at !== prior.last_run_at ||
+					job.latest_execution?.finished_at !== prior.latest_execution?.finished_at)) invalidateOutputs(job.id);
+			}
 			loadError = '';
 		} catch (e) {
-			loadError = `${e}`;
+			if (request !== listRequest) return;
+			loadError = formatError(e);
 			jobs = jobs ?? [];
 		}
 	};
@@ -223,6 +268,7 @@
 		busy = { ...busy, [job.id]: action };
 		try {
 			await hermesJobAction(localStorage.token, job.id, action);
+			if (action === 'run') invalidateOutputs(job.id);
 			toast.success(
 				action === 'run'
 					? `「${job.name}」已开始运行，结果按设置发送`
@@ -239,16 +285,33 @@
 		}
 	};
 
-	const toggleOutputs = async (job: HermesJob) => {
-		open = { ...open, [job.id]: !open[job.id] };
-		if (!open[job.id] || Array.isArray(outputs[job.id])) return;
-		outputs = { ...outputs, [job.id]: 'loading' };
+	async function refreshOutputs(id: string) {
+		const request = Symbol();
+		outputRequests.set(id, request);
+		outputs = { ...outputs, [id]: 'loading' };
 		try {
-			outputs = { ...outputs, [job.id]: await getHermesJobOutputs(localStorage.token, job.id, 3) };
+			const result = await getHermesJobOutputs(localStorage.token, id, 3);
+			if (outputRequests.get(id) === request) outputs = { ...outputs, [id]: result };
 		} catch (e) {
-			outputs = { ...outputs, [job.id]: `${e}` };
+			if (outputRequests.get(id) === request) outputs = { ...outputs, [id]: formatError(e) };
+		} finally {
+			if (outputRequests.get(id) === request) outputRequests.delete(id);
 		}
-	};
+	}
+
+	function invalidateOutputs(id: string) {
+		outputRequests.delete(id);
+		const { [id]: _old, ...rest } = outputs;
+		outputs = rest;
+		if (open[id]) void refreshOutputs(id);
+	}
+
+	function toggleOutputs(job: HermesJob) {
+		open = { ...open, [job.id]: !open[job.id] };
+		if (open[job.id] && !Array.isArray(outputs[job.id]) && !outputRequests.has(job.id)) {
+			void refreshOutputs(job.id);
+		}
+	}
 
 	const outputTime = (name: string) => {
 		const match = /^(\d{4})-(\d{2})-(\d{2})_(\d{2})-(\d{2})/.exec(name);
@@ -256,23 +319,35 @@
 	};
 
 	const startNew = () => {
+		void loadSkills();
+		manualSkills = '';
 		draft = {
 			id: null,
 			name: '',
 			prompt: '',
 			deliver: deliverOptions[0] ?? 'local',
 			script: null,
+			skills: [],
+			originalSkills: [],
+			repeat: undefined,
+			originalLimit: null,
 			form: defaultScheduleForm()
 		};
 	};
 
 	const startEdit = (job: HermesJob) => {
+		if (!(job.no_agent && job.script)) void loadSkills();
+		manualSkills = '';
 		draft = {
 			id: job.id,
 			name: job.name,
 			prompt: job.prompt ?? '',
 			deliver: job.deliver || 'local',
 			script: job.no_agent ? job.script : null,
+			skills: [...(job.skills ?? [])],
+			originalSkills: job.skills ?? [],
+			repeat: job.repeat?.times ?? undefined,
+			originalLimit: job.repeat?.times ?? null,
 			form: scheduleFormOf(job.schedule)
 		};
 	};
@@ -300,7 +375,10 @@
 		if (!draft || saving) return;
 		const name = draft.name.trim();
 		if (!name) return toast.error('起个名字');
-		if (!draft.script && !draft.prompt.trim()) return toast.error('写下到时候要 Hermes 做什么');
+		if (!draft.script && manualSkills.trim() && !addSkills(manualSkills.split(/[,，]/))) return;
+		if (!draft.script && !draft.prompt.trim() && !draft.skills.length) return toast.error('写下任务内容或挂载技能');
+		if (draft.repeat != null && (!Number.isInteger(draft.repeat) || draft.repeat < 1 || draft.repeat > 10000))
+			return toast.error('最多运行次数必须是 1 至 10000 的整数');
 		if (!built || 'error' in built) return toast.error(built && 'error' in built ? built.error : '时间不对');
 		saving = true;
 		try {
@@ -308,7 +386,10 @@
 				name,
 				schedule: built.schedule,
 				deliver: draft.deliver,
-				...(draft.script ? {} : { prompt: draft.prompt.trim() })
+				...(draft.script ? {} : { prompt: draft.prompt.trim() }),
+				...(!draft.script && JSON.stringify(draft.skills) !== JSON.stringify(draft.originalSkills)
+					? { skills: draft.skills } : {}),
+				...((draft.repeat ?? null) !== draft.originalLimit ? { repeat: draft.repeat ?? null } : {})
 			};
 			if (draft.id) {
 				await updateHermesJob(localStorage.token, draft.id, fields);
@@ -467,7 +548,7 @@
 					<X class="size-4" strokeWidth={2} />
 				</button>
 			</div>
-			<div class="grid gap-5 md:grid-cols-2">
+			<div class="sch-grid grid gap-5">
 				<div class="space-y-3">
 					<label class="block space-y-1.5">
 						<span class="sch-label">名称</span>
@@ -481,7 +562,7 @@
 					</label>
 					{#if draft.script}
 						<div class="sch-note">
-							运行脚本 <code class="font-mono">{draft.script}</code>，不经过模型；这里只改名称、时间和发送位置。
+							运行脚本 <code class="font-mono">{draft.script}</code>。
 						</div>
 					{:else}
 						<label class="block space-y-1.5">
@@ -494,6 +575,30 @@
 								data-schedule-prompt
 							/>
 						</label>
+						<label class="block space-y-1.5">
+							<span class="sch-label">挂载技能（可选）</span>
+							<select class="halo-input w-full" aria-label="选择已安装技能" disabled={!installedSkills?.length}
+								on:change={(event) => {
+									addSkills([event.currentTarget.value]);
+									event.currentTarget.selectedIndex = 0;
+								}}>
+								<option value="">{skillsLoading ? '读取技能中…' : '选择已安装技能'}</option>
+								{#each installedSkills ?? [] as skill}
+									<option value={skill.name} disabled={draft.skills.includes(skill.name)}>{skill.name}</option>
+								{/each}
+							</select>
+						</label>
+						{#if skillError}
+							<label class="block"><span class="sch-label">未能读取技能，可手动输入（多个用逗号分隔）</span>
+								<input class="halo-input w-full" bind:value={manualSkills} aria-label="手动输入技能" />
+							</label>
+						{/if}
+						<div class="flex flex-wrap gap-1">
+							{#each draft.skills as name}
+								<button type="button" class="sch-action break-all" aria-label={`移除技能 ${name}`}
+									on:click={() => draft && (draft.skills = draft.skills.filter((s) => s !== name))}>{name} ×</button>
+							{/each}
+						</div>
 					{/if}
 				</div>
 				<div class="space-y-3">
@@ -589,6 +694,11 @@
 							{/if}
 						</div>
 					</div>
+					<label class="block space-y-1.5">
+						<span class="sch-label">最多运行次数（可选）</span>
+						<input class="halo-input w-full" type="number" min="1" max="10000" step="1" placeholder="不限"
+							bind:value={draft.repeat} data-schedule-repeat />
+					</label>
 					<div class="space-y-1.5" data-schedule-deliver>
 						<span class="sch-label">结果</span>
 						<HaloSelect
@@ -631,14 +741,14 @@
 				</p>
 			</div>
 		{/if}
-		<div class="grid gap-3 lg:grid-cols-2">
+		<div class="sch-grid grid gap-3">
 			{#each [...active, ...(showEnded ? ended : [])] as job (job.id)}
 				{@const failed = isFailed(job)}
 				{@const state = isRunning(job) ? 'running' : isPaused(job) ? 'paused' : job.state}
 				{@const dial = dialText(scheduleText(job.schedule, job.schedule_display ?? ''))}
 				{@const progress = isEnded(job) || isPaused(job) ? null : cycleProgress(job, now)}
 				<article
-					class="sch-panel sch-card"
+					class="sch-panel sch-card min-w-0"
 					class:is-ended={isEnded(job)}
 					class:is-failed={failed}
 					data-schedule-job={job.id}
@@ -711,7 +821,7 @@
 									<span class={failed ? 'text-red-600 dark:text-red-400' : 'text-gray-400'}>
 										{failed ? '· 失败' : '· 成功'}
 									</span>
-									{#if job.repeat?.completed}
+									{#if job.repeat?.completed && !job.repeat.times}
 										<span class="text-gray-400"> · 共 {job.repeat.completed} 次</span>
 									{/if}
 								{:else}
@@ -719,6 +829,21 @@
 								{/if}
 							</dd>
 						</div>
+						{#if (job.failure_streak ?? 0) > 1}
+							<div class="text-rose-500"><dt>异常</dt><dd>连续失败 {job.failure_streak} 次</dd></div>
+						{/if}
+						{#if job.repeat?.times}
+							<div><dt>次数</dt><dd>已运行 {job.repeat.completed ?? 0} / {job.repeat.times} 次</dd></div>
+						{/if}
+						{#if job.model}
+							<div class="is-wide"><dt>模型</dt><dd>{job.model}</dd></div>
+						{/if}
+						{#if job.skills?.length}
+							<div class="is-wide"><dt>技能</dt><dd class="flex flex-wrap gap-1">
+								{#each job.skills.slice(0, 4) as skill}<span class="rounded border px-1">{skill}</span>{/each}
+								{#if job.skills.length > 4}<span>+{job.skills.length - 4}</span>{/if}
+							</dd></div>
+						{/if}
 						{#if failed && (job.last_error || job.last_delivery_error)}
 							<div class="is-wide">
 								<dt>原因</dt>
@@ -797,6 +922,7 @@
 					{#if open[job.id]}
 						{@const out = outputs[job.id]}
 						<div class="border-t border-[var(--surface-border)] pt-2" data-schedule-output-list>
+							<button type="button" class="sch-action mb-2" disabled={out === 'loading'} on:click={() => refreshOutputs(job.id)}>刷新产出</button>
 							{#if out === 'loading'}
 								<Spinner className="size-4" />
 							{:else if typeof out === 'string'}
@@ -835,10 +961,10 @@
 	{#if teamSchedules.length}
 		<section class="space-y-3" data-team-schedules>
 			<div class="sch-eyebrow">协作定时</div>
-			<div class="grid gap-3 lg:grid-cols-2">
+			<div class="sch-grid grid gap-3">
 				{#each teamSchedules as item (item.team_id)}
 					{@const state = item.enabled ? 'scheduled' : 'paused'}
-					<article class="sch-panel sch-card" class:is-failed={!!item.last_error} data-team-schedule={item.team_id}>
+					<article class="sch-panel sch-card min-w-0" class:is-failed={!!item.last_error} data-team-schedule={item.team_id}>
 						<div class="flex items-start gap-2">
 							<a
 								href="/teams/{item.team_id}"
@@ -1397,19 +1523,17 @@
 			display: none;
 		}
 	}
-	@media (prefers-reduced-motion: reduce) {
-		.sch-hero-orbit::after,
-		.sch-hero-core,
-		.sch-ring-spin,
-		.sch-state-dot {
-			animation: none !important;
-		}
+	.sch { container-type: inline-size; }
+	.sch-card { overflow-wrap: anywhere; }
+	@container (min-width: 600px) {
+		.sch-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 	}
-	/* the running dot's ping is a box-shadow re-painted every frame: on touch screens and in
-	   narrow windows it keeps a still ring */
 	@media (prefers-reduced-motion: reduce), (max-width: 767px), (hover: none) and (pointer: coarse) {
-		.sch-state[data-tone='running'] .sch-state-dot {
+		.sch-hero-orbit::after, .sch-hero-core, .sch-ring-spin, .sch-state[data-tone='running'] .sch-state-dot {
 			animation: none;
+		}
+		.sch-ring-fill { filter: none; }
+		.sch-state[data-tone='running'] .sch-state-dot {
 			box-shadow: 0 0 0 2.5px color-mix(in oklab, currentColor 28%, transparent);
 		}
 	}

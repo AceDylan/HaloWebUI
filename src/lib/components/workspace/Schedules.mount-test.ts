@@ -7,6 +7,7 @@ installDominoDom('http://localhost/workspace/schedules');
 
 const api = vi.hoisted(() => ({
 	listHermesJobs: vi.fn(),
+	getHermesSkills: vi.fn(),
 	createHermesJob: vi.fn(),
 	updateHermesJob: vi.fn(),
 	deleteHermesJob: vi.fn(),
@@ -94,6 +95,7 @@ beforeEach(() => {
 	Object.values(api).forEach((fn: any) => fn.mockReset());
 	toast.success.mockReset();
 	toast.error.mockReset();
+	api.getHermesSkills.mockResolvedValue([{ name: 'notes', category: 'office', description: '' }]);
 	api.listHermesJobs.mockResolvedValue(JOBS.map((job) => ({ ...job })));
 	(globalThis as any).localStorage.token = 'tok';
 });
@@ -208,4 +210,80 @@ describe('Schedules', () => {
 		await until(() => !!target.querySelector('[data-schedule-error]'));
 		expect(target.querySelector('[data-schedule-error]').textContent).toContain('还不支持');
 	});
+});
+
+describe('Hermes skills, limits and outputs', () => {
+	const submit = () => target.querySelector('[data-schedule-form]').dispatchEvent(
+		new (window as any).Event('submit', { cancelable: true })
+	);
+	it('creates with skills and repeat, including manual entry when discovery is unavailable', async () => {
+		api.getHermesSkills.mockRejectedValue('旧版网关');
+		await mount();
+		expect(api.getHermesSkills).not.toHaveBeenCalled();
+		target.querySelector('[data-schedule-new]').click();
+		await until(() => !!target.querySelector('[aria-label="手动输入技能"]'));
+		setValue(target.querySelector('[data-schedule-name]'), '早报');
+		setValue(target.querySelector('[data-schedule-prompt]'), '汇总');
+		setValue(target.querySelector('[aria-label="手动输入技能"]'), 'notes， ops,notes');
+		setValue(target.querySelector('[data-schedule-repeat]'), '5');
+		submit();
+		await until(() => api.createHermesJob.mock.calls.length === 1);
+		expect(api.createHermesJob.mock.calls[0][1]).toMatchObject({ skills: ['notes', 'ops'], repeat: 5 });
+	});
+	it('preserves unlisted skills, adds installed ones and clears the previous limit', async () => {
+		const job = { ...JOBS[1], model: 'example-model', skills: ['old', 'a', 'b', 'c', 'd'], failure_streak: 3,
+			repeat: { times: 6, completed: 2 } };
+		api.listHermesJobs.mockResolvedValue([job]);
+		await mount();
+		const row = card(job.id);
+		for (const field of ['example-model', 'old', '+1', '连续失败 3 次', '已运行 2 / 6 次'])
+			expect(row.textContent).toContain(field);
+		row.querySelector('[data-schedule-edit]').click();
+		await until(() => !!target.querySelector('option[value="notes"]'));
+		expect(target.querySelector('[data-schedule-repeat]').value).toBe('6');
+		const select = target.querySelector('[aria-label="选择已安装技能"]');
+		select.value = 'notes';
+		select.dispatchEvent(new Event('change'));
+		target.querySelector('[aria-label="移除技能 a"]').click();
+		setValue(target.querySelector('[data-schedule-repeat]'), '');
+		submit();
+		await until(() => api.updateHermesJob.mock.calls.length === 1);
+		expect(api.updateHermesJob.mock.calls[0][2]).toMatchObject({ skills: ['old', 'b', 'c', 'd', 'notes'], repeat: null });
+	});
+	it.each([true, false])('invalidates run outputs when the panel is open=%s', async (keepOpen) => {
+		const output = (name: string) => [{ name, content: name, truncated: false, size: 4 }];
+		api.getHermesJobOutputs.mockResolvedValueOnce(output('first')).mockResolvedValueOnce(output('second'))
+			.mockResolvedValueOnce(output('third'));
+		await mount();
+		const row = card(JOBS[0].id);
+		const toggle = row.querySelector('[data-schedule-outputs]');
+		toggle.click();
+		await until(() => row.textContent.includes('first'));
+		if (!keepOpen) toggle.click();
+		row.querySelector('[data-schedule-run]').click();
+		await until(() => toast.success.mock.calls.length === 1);
+		if (!keepOpen) {
+			expect(api.getHermesJobOutputs).toHaveBeenCalledTimes(1);
+			toggle.click();
+		}
+		await until(() => row.textContent.includes('second'));
+		row.querySelector('[data-schedule-output-list] button').click();
+		await until(() => row.textContent.includes('third'));
+		expect(api.getHermesJobOutputs).toHaveBeenCalledTimes(3);
+	});
+});
+
+it('keeps the refreshed output when a pre-run request finishes later', async () => {
+	let release!: (output: unknown[]) => void;
+	api.getHermesJobOutputs.mockImplementationOnce(() => new Promise((resolve) => { release = resolve; }))
+		.mockResolvedValueOnce([{ name: 'new result', content: '', truncated: false, size: 0 }]);
+	await mount();
+	const row = card(JOBS[0].id);
+	row.querySelector('[data-schedule-outputs]').click();
+	await until(() => api.getHermesJobOutputs.mock.calls.length === 1);
+	row.querySelector('[data-schedule-run]').click();
+	await until(() => row.textContent.includes('new result'));
+	release([]);
+	await sleep(10);
+	expect(row.textContent).toContain('new result');
 });

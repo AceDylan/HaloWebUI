@@ -365,3 +365,12 @@ def test_official_quotas_reports_missing_gateway_configuration(monkeypatch):
     assert error.value.status_code == 502
     assert error.value.detail == "连不上 Hermes：未配置可用的 Hermes 网关"
     assert calls == []
+
+
+def test_job_skills_and_repeat_pass_through(monkeypatch):
+    fields = {"skills": ["notes"], "repeat": 3}
+    calls = _world(monkeypatch, (200, {"job": {**JOB, "skills": ["notes"], "repeat": {"times": 3, "completed": 1}}}))
+    job = asyncio.run(hermes_jobs.create_job(None, USER, fields))
+    assert job["skills"] == ["notes"] and job["repeat"] == {"times": 3, "completed": 1}
+    asyncio.run(hermes_jobs.update_job(None, USER, JOB["id"], {"skills": [], "repeat": None}))
+    assert [call[2] for call in calls] == [fields, {"skills": [], "repeat": None}]

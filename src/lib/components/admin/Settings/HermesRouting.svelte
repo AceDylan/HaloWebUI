@@ -5,9 +5,11 @@
 	// follow the same routing. A save applies from the next message, no restart.
 	// 「AGY 优先」 rides along: the HTML card's offiagy model (a HaloWebUI setting), where team UI
 	// tasks start and offiagy's model (hermes' halo-teams-runners.json); one save bar for all.
-	import { onMount } from 'svelte';
+	import { onMount, tick } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import {
+		getHermesStatus,
+		type HermesStatusSnapshot,
 		getHermesAgyPrefs,
 		getHermesRouting,
 		getHermesWorkConfig,
@@ -27,6 +29,9 @@
 	import Spinner from '$lib/components/common/Spinner.svelte';
 	import ModelPicker from './HermesRouting/ModelPicker.svelte';
 	import ChainEditor from './HermesRouting/ChainEditor.svelte';
+	import HermesStatusBar from './HermesRouting/HermesStatusBar.svelte';
+	import HermesCapabilitiesPanel from './HermesRouting/HermesCapabilitiesPanel.svelte';
+	import { formatError } from '$lib/utils/format-error';
 	import WorkWorkflowCard from './HermesRouting/WorkWorkflowCard.svelte';
 	import {
 		API_MODE_LABELS,
@@ -56,6 +61,44 @@
 		workFlowSummary,
 		type AgyDraft
 	} from '$lib/utils/hermes-routing';
+
+	type View = 'routing' | 'capabilities';
+	let view: View = 'routing';
+	let capabilitiesVisited = false;
+	let status: HermesStatusSnapshot | null = null;
+	let statusLoading = false;
+	let statusError = '';
+
+	function selectView(next: View) {
+		view = next;
+		if (next === 'capabilities') capabilitiesVisited = true;
+	}
+	async function openRunnerCheck() {
+		selectView('capabilities');
+		await tick();
+		document.getElementById('hermes-check-runners')?.focus();
+	}
+	async function tabKey(event: KeyboardEvent) {
+		if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+		event.preventDefault();
+		const next = event.key === 'Home' ? 'routing' : event.key === 'End' ? 'capabilities' :
+			view === 'routing' ? 'capabilities' : 'routing';
+		selectView(next);
+		await tick();
+		document.getElementById(`hermes-tab-${next}`)?.focus();
+	}
+	async function loadStatus() {
+		if (statusLoading) return;
+		statusLoading = true;
+		statusError = '';
+		try {
+			status = await getHermesStatus(localStorage.token);
+		} catch (e) {
+			statusError = formatError(e);
+		} finally {
+			statusLoading = false;
+		}
+	}
 
 	let loading = true;
 	let refreshing = false;
@@ -202,11 +245,12 @@
 	const reloadAll = async () => {
 		if (refreshing) return;
 		refreshing = true;
-		await Promise.all([load({ refresh: true }), loadAgy(), loadWork()]);
+		await Promise.all([load({ refresh: true }), loadAgy(), loadWork(), loadStatus()]);
 		refreshing = false;
 	};
 
 	onMount(() => {
+		void loadStatus();
 		load();
 		loadAgy();
 		loadWork();
@@ -533,56 +577,73 @@
 
 <div class="hr-page flex flex-col h-full text-sm" data-halo-mode="hermes" data-hermes-routing>
 	<div class="overflow-y-scroll scrollbar-hidden h-full min-h-0">
+		<section class="halo-settings-head glass-section p-5 mb-4">
+			<div class="flex flex-wrap items-start gap-3">
+				<div class="glass-icon-badge">
+					<svg
+						viewBox="0 0 24 24"
+						fill="none"
+						stroke="currentColor"
+						stroke-width="1.5"
+						class="size-[18px]"
+						aria-hidden="true"
+					>
+						<circle cx="12" cy="12" r="3.2" />
+						<ellipse cx="12" cy="12" rx="9" ry="3.6" />
+						<ellipse cx="12" cy="12" rx="9" ry="3.6" transform="rotate(60 12 12)" />
+						<ellipse cx="12" cy="12" rx="9" ry="3.6" transform="rotate(-60 12 12)" />
+					</svg>
+				</div>
+				<div class="min-w-0 flex-1">
+					<div
+						class="halo-settings-title text-base font-semibold text-gray-800 dark:text-gray-100"
+					>
+						Hermes 模型
+					</div>
+					<p class="halo-settings-desc mt-1 text-xs text-gray-500 dark:text-gray-400">
+						Hermes 用哪个模型回答、失败了换谁、子代理和后台小任务用谁。和
+						Telegram、命令行是同一份配置，保存后下一条消息起生效，不用重启。对话里单独选过模型的不受影响。
+					</p>
+				</div>
+				<button
+					type="button"
+					class="halo-wb-opt hr-nowrap"
+					disabled={refreshing || saving || dirty}
+					title={dirty ? '请先保存或放弃当前改动' : '重新读取最新配置'}
+					on:click={reloadAll}
+				>
+					{refreshing ? '刷新中…' : '刷新配置'}
+				</button>
+			</div>
+		</section>
+		<HermesStatusBar {status} loading={statusLoading} error={statusError} onRefresh={loadStatus} onOpenCapabilities={() => selectView('capabilities')} />
+		<div class="mb-3 flex flex-wrap gap-2" role="tablist" aria-label="Hermes 设置">
+			{#each ['routing', 'capabilities'] as id}
+				<button type="button" role="tab" id="hermes-tab-{id}" aria-controls="hermes-panel-{id}"
+					aria-selected={view === id} tabindex={view === id ? 0 : -1} class="halo-wb-opt"
+					class:font-bold={view === id} class:underline={view === id}
+					on:keydown={tabKey} on:click={() => selectView(id === 'routing' ? 'routing' : 'capabilities')}>
+					{id === 'routing' ? '模型与工作流' : '运行态与能力'}
+				</button>
+			{/each}
+		</div>
+		<div id="hermes-panel-capabilities" role="tabpanel" aria-labelledby="hermes-tab-capabilities" hidden={view !== 'capabilities'}>
+			{#if capabilitiesVisited}
+				<HermesCapabilitiesPanel {status} {statusLoading} {statusError} onRefreshStatus={loadStatus} />
+			{/if}
+		</div>
+		<div id="hermes-panel-routing" role="tabpanel" aria-labelledby="hermes-tab-routing" hidden={view !== 'routing'}>
 		{#if loading}
 			<div class="flex h-full items-center justify-center"><Spinner /></div>
 		{:else if loadError || !snap || !draft}
 			<section class="halo-settings-head glass-section p-5">
-				<div class="halo-settings-title text-base font-semibold">Hermes 模型</div>
 				<p class="mt-2 text-xs text-rose-500">读取失败：{loadError}</p>
-				<button type="button" class="halo-wb-opt mt-3" on:click={load}>重试</button>
+				<button type="button" class="halo-wb-opt mt-3" on:click={() => load()}>重试</button>
 			</section>
 		{:else}
-			<section class="halo-settings-head glass-section p-5 mb-4">
-				<div class="flex flex-wrap items-start gap-3">
-					<div class="glass-icon-badge">
-						<svg
-							viewBox="0 0 24 24"
-							fill="none"
-							stroke="currentColor"
-							stroke-width="1.5"
-							class="size-[18px]"
-							aria-hidden="true"
-						>
-							<circle cx="12" cy="12" r="3.2" />
-							<ellipse cx="12" cy="12" rx="9" ry="3.6" />
-							<ellipse cx="12" cy="12" rx="9" ry="3.6" transform="rotate(60 12 12)" />
-							<ellipse cx="12" cy="12" rx="9" ry="3.6" transform="rotate(-60 12 12)" />
-						</svg>
-					</div>
-					<div class="min-w-0 flex-1">
-						<div
-							class="halo-settings-title text-base font-semibold text-gray-800 dark:text-gray-100"
-						>
-							Hermes 模型
-						</div>
-						<p class="halo-settings-desc mt-1 text-xs text-gray-500 dark:text-gray-400">
-							Hermes 用哪个模型回答、失败了换谁、子代理和后台小任务用谁。和
-							Telegram、命令行是同一份配置，保存后下一条消息起生效，不用重启。对话里单独选过模型的不受影响。
-						</p>
-					</div>
-					<button
-						type="button"
-						class="halo-wb-opt hr-nowrap"
-						disabled={refreshing || saving || dirty}
-						title={dirty ? '请先保存或放弃当前改动' : '重新读取最新配置'}
-						on:click={reloadAll}
-					>
-						{refreshing ? '刷新中…' : '刷新配置'}
-					</button>
-				</div>
-
+			<section class="glass-section p-4 mb-3">
 				<!-- the star-core: every lane at a glance, reflecting unsaved edits -->
-				<div class="hr-lanes mt-4">
+				<div class="hr-lanes">
 					{#each lanes(draft, agyDraft, uiChain, workDraft) as lane (lane.key)}
 						<div class="hr-lane" data-lane={lane.key}>
 							<span class="hr-lane-title">{lane.title}</span>
@@ -872,6 +933,7 @@
 								AGY（offiagy），不行再换网关上的 agy（Hermes 的 gemini-chat）。
 							</div>
 						</div>
+						<button type="button" class="halo-wb-opt" on:click={openRunnerCheck}>去检测执行器</button>
 						{#if agyPrefs}
 							<button
 								type="button"
@@ -1167,9 +1229,10 @@
 				</section>
 			</div>
 		{/if}
+		</div>
 	</div>
 
-	{#if snap && draft}
+	{#if snap && draft && (view === 'routing' || dirty || conflict)}
 		<div class="hr-bar" class:hr-bar-dirty={dirty || conflict}>
 			<div class="hr-bar-text">
 				{#if conflict}
@@ -1410,19 +1473,13 @@
 			opacity: 0;
 		}
 	}
-	@media (prefers-reduced-motion: reduce) {
-		:global(html.halo-scifi) .hr-core .hr-orbit,
-		:global(html.halo-scifi.dark) .hr-beam::before {
+	@media (prefers-reduced-motion: reduce), (max-width: 767px), (hover: none) and (pointer: coarse) {
+		:global(html.halo-scifi) .hr-core:not(.hr-follow) .hr-orbit,
+		:global(html.halo-scifi.dark) .hr-beam:not(.hr-beam-off)::before,
+		.hr-probe[data-state='run'] {
 			animation: none !important;
 		}
-	}
-	/* the orbit is a conic gradient turned through an @property angle, re-painted every frame:
-	   it stands on touch screens and in narrow windows too (the beam's pulse is a transform and
-	   keeps running) */
-	@media (prefers-reduced-motion: reduce), (max-width: 767px), (hover: none) and (pointer: coarse) {
-		:global(html.halo-scifi) .hr-core:not(.hr-follow) .hr-orbit {
-			animation: none;
-		}
+		:global(html.halo-scifi.dark) .hr-beam:not(.hr-beam-off)::before { display: none; }
 	}
 
 	/* ---- cards ---- */
@@ -1682,6 +1739,7 @@
 
 	/* ---- the save bar ---- */
 	.hr-bar {
+		flex-wrap: wrap;
 		display: flex;
 		align-items: center;
 		gap: 0.5rem;
@@ -1725,5 +1783,8 @@
 		.hr-bar-list {
 			display: none;
 		}
+	}
+	@media (min-width: 600px) and (max-width: 899px) {
+		.hr-aux-row { grid-template-columns: minmax(8.5rem, 11rem) minmax(0, 1fr); }
 	}
 </style>

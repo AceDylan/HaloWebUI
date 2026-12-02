@@ -130,6 +130,10 @@ const workResponse = (config = workDefaults()): HermesWorkConfigResponse => ({
 });
 
 const api = vi.hoisted(() => ({
+	getHermesStatus: vi.fn(),
+	getHermesSkills: vi.fn(),
+	getHermesToolsets: vi.fn(),
+	checkHermesRunners: vi.fn(),
 	getHermesAgyPrefs: vi.fn(),
 	saveHermesAgyPrefs: vi.fn(),
 	getHermesRouting: vi.fn(),
@@ -185,6 +189,19 @@ const toggleWorkReview = (root: HTMLElement, checked: boolean) => {
 };
 
 beforeEach(() => {
+	api.getHermesStatus.mockResolvedValue({
+		version: '0.21.2', status: 'ok', active_agents: 2, gateway_state: 'running',
+		platforms: [{ id: 'telegram', state: 'connected' }],
+		checks: Object.fromEntries(['state_db', 'session_store', 'config', 'model', 'disk', 'gateway', 'background_queues']
+			.map((key) => [key, { status: 'ok' }]))
+	});
+	api.getHermesToolsets.mockResolvedValue({ toolsets: [
+		{ name: 'web', label: 'Web', tools: ['fetch_page'], description: 'Browse', enabled: true, configured: true },
+		{ name: 'shell', label: 'Terminal', tools: [], description: 'Local', enabled: false, configured: false }
+	] });
+	api.getHermesSkills.mockResolvedValue([{ name: 'notes', description: 'take notes', category: 'office' }]);
+	api.checkHermesRunners.mockResolvedValue({ runners: [{ name: 'codex', label: 'Codex', available: true,
+		reason: '凭据就绪', layers: [{ layer: 'account', ok: true, detail: '已登录' }] }] });
 	api.getHermesRouting.mockResolvedValue(snapshot());
 	api.getHermesAgyPrefs.mockResolvedValue(agyPrefs());
 	api.getHermesWorkConfig.mockResolvedValue(workResponse());
@@ -630,5 +647,51 @@ describe('Hermes 模型 settings', () => {
 		const [, sent] = api.saveHermesRouting.mock.calls[0];
 		expect(sent.main).toBe('openai-codex:gpt-6.2-sol');
 		expect(sent.reasoning_effort).toBe('xhigh');
+	});
+});
+
+describe('Hermes 诊断视图', () => {
+	it('loads catalogs on demand, filters, checks runners, and keeps pending routing edits', async () => {
+		const root = await mount();
+		const bar = root.querySelector('[aria-label="Hermes 运行态"]');
+		expect(text(bar)).toContain('Hermes 0.21.2');
+		expect(text(bar)).toContain('Telegram · 已连接');
+		expect(text(bar)).toContain('就绪 7/7');
+		expect(Array.from<HTMLAnchorElement>(bar.querySelectorAll('a')).map((a) => a.getAttribute('href')))
+			.toEqual(['/workspace/schedules', '/settings/analytics', '/settings/haloclaw', '/teams']);
+		expect(api.getHermesSkills).not.toHaveBeenCalled();
+		expect(api.getHermesToolsets).not.toHaveBeenCalled();
+		pill(root, 'main', 'gpt-chat').click();
+		root.querySelector('#hermes-tab-capabilities').click();
+		const panel = root.querySelector('#hermes-panel-capabilities');
+		await waitFor(() => text(panel).includes('fetch_page'), 'tool catalog');
+		expect(text(panel)).toContain('notes');
+		expect(text(panel)).toContain('状态库');
+		const search = panel.querySelector('[aria-label="搜索工具集"]');
+		search.value = 'FETCH';
+		search.dispatchEvent(new Event('input'));
+		await waitFor(() => !text(panel).includes('Terminal'), 'tool filter');
+		expect(text(panel)).toContain('fetch_page');
+		expect(api.checkHermesRunners).not.toHaveBeenCalled();
+		Array.from<HTMLButtonElement>(panel.querySelectorAll('button')).find((b) => text(b) === '检测执行器')!.click();
+		await waitFor(() => text(panel).includes('凭据就绪'), 'runner report');
+		expect(text(panel)).toContain('已登录');
+		expect(root.querySelector('.hr-save').disabled).toBe(false);
+		root.querySelector('#hermes-tab-routing').click();
+		await waitFor(() => pill(root, 'main', 'gpt-chat').getAttribute('aria-checked') === 'true', 'pending draft');
+		root.querySelector('#hermes-tab-capabilities').click();
+		await sleep(10);
+		expect(api.getHermesSkills).toHaveBeenCalledTimes(1);
+		expect(api.getHermesToolsets).toHaveBeenCalledTimes(1);
+	});
+	it('retries a failed health request independently of the routing draft', async () => {
+		api.getHermesStatus.mockRejectedValueOnce('网关超时');
+		const root = await mount();
+		const bar = root.querySelector('[aria-label="Hermes 运行态"]');
+		expect(text(bar)).toContain('网关超时');
+		pill(root, 'main', 'gpt-chat').click();
+		Array.from<HTMLButtonElement>(bar.querySelectorAll('button')).find((b) => text(b) === '重试')!.click();
+		await waitFor(() => text(bar).includes('就绪 7/7'), 'retried snapshot');
+		expect(root.querySelector('.hr-save').disabled).toBe(false);
 	});
 });

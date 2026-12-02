@@ -435,6 +435,66 @@ export const getHermesModelOptions = async (token: string): Promise<HermesModelO
 	return res.json();
 };
 
+export type HermesStatusCheck = {
+	status: string;
+	active_api_runs?: number;
+	process_completions?: number;
+	active_delegations?: number;
+};
+
+export type HermesPlatformStatus = { id: string; state: string; error: string | null };
+export type HermesStatusSnapshot = {
+	status: string;
+	version: string | null;
+	gateway_state: string;
+	gateway_busy: boolean;
+	gateway_drainable: boolean;
+	active_agents: number | null;
+	exit_reason: string | null;
+	updated_at: string | null;
+	platforms: HermesPlatformStatus[];
+	checks: Record<string, HermesStatusCheck>;
+};
+
+export type HermesInstalledSkill = { name: string; description: string; category: string };
+export type HermesToolset = {
+	name: string;
+	label: string;
+	description: string;
+	enabled: boolean;
+	configured: boolean;
+	tools: string[];
+};
+export type HermesToolsetsResponse = { platform: string; toolsets: HermesToolset[] };
+export type HermesRunnerCheckItem = {
+	name: string;
+	label: string;
+	engine: string;
+	family: string;
+	available: boolean;
+	state: string;
+	reason: string;
+	resume_at: string | null;
+	checked_at: number | null;
+	layers: { layer: string; ok: boolean; detail: string }[];
+};
+export type HermesRunnersCheckResponse = { runners: HermesRunnerCheckItem[] };
+
+const adminCall = async <T>(token: string, path: string, body?: unknown): Promise<T> => {
+	const res = await fetch(`${WEBUI_API_BASE_URL}/hermes/${path}`, {
+		headers: jsonHeaders(token),
+		...(body === undefined ? {} : { method: 'POST', body: JSON.stringify(body) })
+	});
+	if (!res.ok) throw await detailOf(res);
+	return res.json();
+};
+export const getHermesStatus = (token: string) => adminCall<HermesStatusSnapshot>(token, 'status');
+export const getHermesSkills = async (token: string) =>
+	(await adminCall<{ skills: HermesInstalledSkill[] }>(token, 'skills')).skills;
+export const getHermesToolsets = (token: string) => adminCall<HermesToolsetsResponse>(token, 'toolsets');
+export const checkHermesRunners = (token: string, names?: string[]) =>
+	adminCall<HermesRunnersCheckResponse>(token, 'runners/check', { names });
+
 // ---- 定时任务 (hermes cron jobs; admin only) ----
 
 export type HermesJobSchedule = {
@@ -453,6 +513,8 @@ export type HermesJob = {
 	script: string | null;
 	no_agent: boolean;
 	skills: string[] | null;
+	model?: string | null;
+	provider?: string | null;
 	schedule: HermesJobSchedule;
 	schedule_display: string | null;
 	repeat: { times: number | null; completed: number } | null;
@@ -486,7 +548,8 @@ export type HermesJobFields = {
 	schedule: string;
 	prompt?: string;
 	deliver?: string;
-	repeat?: number;
+	skills?: string[];
+	repeat?: number | null;
 };
 
 const jobsCall = async <T>(

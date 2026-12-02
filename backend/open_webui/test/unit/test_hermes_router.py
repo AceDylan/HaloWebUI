@@ -231,3 +231,57 @@ def test_model_options_say_which_thinking_level_every_hermes_request_gets(monkey
         "providers": [],
         "reasoning_effort": "high",
     }
+
+
+def test_diagnostic_endpoints_require_admin(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from open_webui.utils.auth import get_current_user
+
+    app = FastAPI()
+    app.include_router(hermes_router.router)
+    account = SimpleNamespace(id="u", role="user")
+    cases = [("GET", "/status", "get_status"), ("GET", "/skills", "list_skills"),
+             ("GET", "/toolsets", "list_toolsets"), ("POST", "/runners/check", "check_runners")]
+    with TestClient(app) as client:
+        for method, path, fn in cases:
+            upstream = AsyncMock(return_value={"result": fn})
+            monkeypatch.setattr(hermes_router.hermes_admin, fn, upstream)
+            app.dependency_overrides.clear()
+            assert client.request(method, path).status_code in (401, 403)
+            app.dependency_overrides[get_current_user] = lambda: account
+            account.role = "user"
+            assert client.request(method, path).status_code in (401, 403)
+            upstream.assert_not_awaited()
+            account.role = "admin"
+            assert client.request(method, path).json() == {"result": fn}
+            upstream.assert_awaited_once()
+
+
+def test_job_skill_validation_and_explicit_repeat_updates(monkeypatch):
+    from unittest.mock import AsyncMock
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from open_webui.utils.auth import get_admin_user
+
+    app = FastAPI()
+    app.include_router(hermes_router.router)
+    app.dependency_overrides[get_admin_user] = lambda: object()
+    create, update = AsyncMock(return_value={}), AsyncMock(return_value={})
+    monkeypatch.setattr(hermes_router.hermes_jobs, "create_job", create)
+    monkeypatch.setattr(hermes_router.hermes_jobs, "update_job", update)
+    with TestClient(app) as client:
+        fields = {"name": "job", "schedule": "every 1h", "skills": [" one ", "", "two", "one"], "repeat": 5}
+        assert client.post("/jobs", json=fields).status_code == 200
+        assert create.call_args.args[-1]["skills"] == ["one", "two"]
+        assert create.call_args.args[-1]["repeat"] == 5
+        for data, expected in [({"skills": [" two ", "two"], "repeat": 3}, {"skills": ["two"], "repeat": 3}),
+                               ({"skills": [], "repeat": None}, {"skills": [], "repeat": None}),
+                               ({"name": "job"}, {"name": "job"})]:
+            assert client.patch("/jobs/aaaaaaaaaaaa", json=data).status_code == 200
+            assert update.call_args.args[-1] == expected
+        for invalid in ({"skills": ["x"] * 21}, {"skills": ["x" * 101]}, {"repeat": 0}, {"repeat": 10001}):
+            assert client.patch("/jobs/aaaaaaaaaaaa", json=invalid).status_code == 422
+            assert client.post("/jobs", json={**fields, **invalid}).status_code == 422

@@ -47,7 +47,7 @@ from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.security import HTTPAuthorizationCredentials
-from pydantic import BaseModel, Field, StrictBool
+from pydantic import BaseModel, Field, StrictBool, field_validator
 
 from open_webui.env import SRC_LOG_LEVELS
 from open_webui.models.users import Users
@@ -73,7 +73,7 @@ from open_webui.utils.hermes_sessions import (
     stop_background_runner,
     validate_session_id,
 )
-from open_webui.utils import hermes_jobs, hermes_routing
+from open_webui.utils import hermes_admin, hermes_jobs, hermes_routing
 from open_webui.utils.task_inbox import (
     DEFAULT_DAYS as INBOX_DEFAULT_DAYS,
     MAX_DAYS as INBOX_MAX_DAYS,
@@ -422,15 +422,29 @@ async def test_notification_webhook(
     return {"status": bool(delivered)}
 
 
-class HermesJobForm(BaseModel):
+class HermesJobOptions(BaseModel):
+    skills: Optional[list[str]] = Field(default=None, max_length=20)
+    repeat: Optional[int] = Field(default=None, ge=1, le=10000)
+
+    @field_validator("skills")
+    @classmethod
+    def clean_skills(cls, skills):
+        if skills is None:
+            return None
+        names = list(dict.fromkeys(s.strip() for s in skills if s.strip()))
+        if any(len(name) > 100 for name in names):
+            raise ValueError("技能名称最多 100 个字符")
+        return names
+
+
+class HermesJobForm(HermesJobOptions):
     name: str = Field(min_length=1, max_length=200)
     schedule: str = Field(min_length=1, max_length=200)
     prompt: str = Field(default="", max_length=5000)
     deliver: str = Field(default="local", max_length=200)
-    repeat: Optional[int] = Field(default=None, ge=1, le=10000)
 
 
-class HermesJobUpdateForm(BaseModel):
+class HermesJobUpdateForm(HermesJobOptions):
     name: Optional[str] = Field(default=None, min_length=1, max_length=200)
     schedule: Optional[str] = Field(default=None, min_length=1, max_length=200)
     prompt: Optional[str] = Field(default=None, max_length=5000)
@@ -439,6 +453,44 @@ class HermesJobUpdateForm(BaseModel):
 
 def _job_error(e: HermesSessionsError):
     return HTTPException(status_code=e.status_code, detail=e.detail)
+
+
+class HermesRunnerCheckForm(BaseModel):
+    names: Optional[list[str]] = Field(default=None, max_length=16)
+
+
+@router.get("/status")
+async def hermes_status(request: Request, user=Depends(get_admin_user)):
+    try:
+        return await hermes_admin.get_status(request, user)
+    except HermesSessionsError as e:
+        raise _job_error(e)
+
+
+@router.get("/skills")
+async def hermes_skills(request: Request, user=Depends(get_admin_user)):
+    try:
+        return await hermes_admin.list_skills(request, user)
+    except HermesSessionsError as e:
+        raise _job_error(e)
+
+
+@router.get("/toolsets")
+async def hermes_toolsets(request: Request, user=Depends(get_admin_user)):
+    try:
+        return await hermes_admin.list_toolsets(request, user)
+    except HermesSessionsError as e:
+        raise _job_error(e)
+
+
+@router.post("/runners/check")
+async def check_hermes_runners(
+    request: Request, form_data: Optional[HermesRunnerCheckForm] = None, user=Depends(get_admin_user)
+):
+    try:
+        return await hermes_admin.check_runners(request, user, form_data.names if form_data else None)
+    except HermesSessionsError as e:
+        raise _job_error(e)
 
 
 @router.get("/jobs")
@@ -452,6 +504,8 @@ async def list_hermes_jobs(request: Request, user=Depends(get_admin_user)):
 @router.post("/jobs")
 async def create_hermes_job(request: Request, form_data: HermesJobForm, user=Depends(get_admin_user)):
     fields = form_data.model_dump(exclude_none=True)
+    if not fields.get("skills"):
+        fields.pop("skills", None)
     fields["name"] = fields["name"].strip()
     fields["schedule"] = fields["schedule"].strip()
     try:
@@ -465,6 +519,8 @@ async def update_hermes_job(
     request: Request, job_id: str, form_data: HermesJobUpdateForm, user=Depends(get_admin_user)
 ):
     fields = form_data.model_dump(exclude_none=True)
+    if "repeat" in form_data.model_fields_set:
+        fields["repeat"] = form_data.repeat  # explicit null clears the limit
     if not fields:
         raise HTTPException(status_code=400, detail="nothing to change")
     try:

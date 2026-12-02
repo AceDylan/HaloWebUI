@@ -5,6 +5,9 @@
 	import { formatError } from '$lib/utils/format-error';
 
 	import { onMount, onDestroy, getContext, createEventDispatcher, tick } from 'svelte';
+	import { goto } from '$app/navigation';
+	import { page } from '$app/stores';
+	import { urlForTab } from '$lib/utils/url-tab';
 
 	const dispatch = createEventDispatcher();
 
@@ -38,6 +41,7 @@
 	type DocumentTab = 'general' | 'embedding' | 'retrieval' | 'danger';
 
 	let selectedTab: DocumentTab = 'general';
+	let loaded = false;
 
 	let tabMeta: Record<
 		DocumentTab,
@@ -46,7 +50,7 @@
 	$: tabMeta = {
 		general: {
 			label: tr('文档处理', 'Document Processing'),
-			description: tr('内容提取引擎、文本分割、文件限制与云存储集成。', 'Content extraction engines, text splitting, file limits, and cloud storage integrations.'),
+			description: tr('内容提取引擎、文本分割、文件限制与 RAG 提示词。', 'Content extraction engines, text splitting, file limits, and RAG prompts.'),
 			badgeColor: 'bg-gray-50 dark:bg-gray-950/30',
 			iconColor: 'text-gray-500 dark:text-gray-400'
 		},
@@ -58,7 +62,7 @@
 		},
 		retrieval: {
 			label: tr('检索设置', 'Retrieval Settings'),
-			description: tr('全文模式、混合搜索、重排序和 RAG 模板。', 'Full-context mode, hybrid search, reranking, and RAG templates.'),
+			description: tr('全文模式、混合搜索与重排序。', 'Full-context mode, hybrid search, and reranking.'),
 			badgeColor: 'bg-cyan-50 dark:bg-cyan-950/30',
 			iconColor: 'text-cyan-500 dark:text-cyan-400'
 		},
@@ -71,7 +75,25 @@
 	};
 
 	$: activeTabMeta = tabMeta[selectedTab];
-	$: visibleTabs = ['general', 'embedding', 'retrieval', 'danger'] as const;
+	// 嵌入模型 and 检索设置 only matter in retrieval mode; the mode picked on the page counts
+	// before it is saved. Until the settings arrive the page cannot tell, so they wait.
+	const RETRIEVAL_ONLY_TABS: DocumentTab[] = ['embedding', 'retrieval'];
+	$: showRetrievalTabs = loaded && RAGConfig.FILE_PROCESSING_DEFAULT_MODE === 'retrieval';
+	$: visibleTabs = showRetrievalTabs
+		? (['general', 'embedding', 'retrieval', 'danger'] as DocumentTab[])
+		: (['general', 'danger'] as DocumentTab[]);
+	// ?tab=embedding|retrieval outside retrieval mode opens 文档处理 (the tab strip falls back to
+	// the first tab); drop it from the address too, or picking retrieval later would jump there.
+	$: if (loaded && !showRetrievalTabs) {
+		const wanted = $page.url.searchParams.get('tab') as DocumentTab | null;
+		if (wanted && RETRIEVAL_ONLY_TABS.includes(wanted)) {
+			void goto(urlForTab($page.url, 'general', visibleTabs), {
+				replaceState: true,
+				noScroll: true,
+				keepFocus: true
+			});
+		}
+	}
 	$: currentTabDirty = selectedTab === 'danger' ? false : (dirtySections[selectedTab] ?? false);
 
 	const resetCurrentTab = () => {
@@ -614,7 +636,9 @@
 				FILE_MAX_COUNT: RAGConfig?.FILE_MAX_COUNT,
 				ALLOWED_FILE_EXTENSIONS: RAGConfig?.ALLOWED_FILE_EXTENSIONS,
 				ENABLE_GOOGLE_DRIVE_INTEGRATION: RAGConfig?.ENABLE_GOOGLE_DRIVE_INTEGRATION,
-				ENABLE_ONEDRIVE_INTEGRATION: RAGConfig?.ENABLE_ONEDRIVE_INTEGRATION
+				ENABLE_ONEDRIVE_INTEGRATION: RAGConfig?.ENABLE_ONEDRIVE_INTEGRATION,
+				RAG_SYSTEM_CONTEXT: RAGConfig?.RAG_SYSTEM_CONTEXT,
+				RAG_TEMPLATE: RAGConfig?.RAG_TEMPLATE
 			},
 			embedding: {
 				embeddingEngine,
@@ -638,8 +662,6 @@
 				TOP_K_RERANKER: RAGConfig?.TOP_K_RERANKER,
 				RAG_HYBRID_SEARCH_BM25_WEIGHT: RAGConfig?.RAG_HYBRID_SEARCH_BM25_WEIGHT,
 			RELEVANCE_THRESHOLD: RAGConfig?.RELEVANCE_THRESHOLD,
-			RAG_SYSTEM_CONTEXT: RAGConfig?.RAG_SYSTEM_CONTEXT,
-			RAG_TEMPLATE: RAGConfig?.RAG_TEMPLATE,
 			rerankingModel,
 			rerankingEngine,
 			rerankingApiUrl,
@@ -1146,6 +1168,7 @@
 		selectedExtractionEngine = deriveExtractionEngine(RAGConfig);
 		isBm25WeightCustom = (RAGConfig?.RAG_HYBRID_SEARCH_BM25_WEIGHT ?? 0.5) !== 0.5;
 		runtimeCapabilities = ragRes?.capabilities ?? runtimeCapabilities;
+		loaded = true;
 		await tick();
 		await tick();
 		startBaselineSync();
@@ -1337,6 +1360,14 @@
 									)}
 								{/if}
 							</div>
+							{#if RAGConfig.FILE_PROCESSING_DEFAULT_MODE !== 'retrieval'}
+								<div class="mt-1 text-xs text-gray-400 dark:text-gray-500" data-retrieval-tabs-hint>
+									{tr(
+										'选「检索模式」后会出现「嵌入模型」和「检索设置」两个标签。',
+										'Choose Retrieval Mode to show the Embedding Models and Retrieval Settings tabs.'
+									)}
+								</div>
+							{/if}
 						</div>
 
 						<div class="glass-item p-5">
@@ -1867,6 +1898,67 @@
 								</div>
 							</div>
 						</div>
+
+						<div class="glass-item p-5" data-rag-prompt>
+							<div class="mb-1 text-xs font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400">
+								{tr('RAG 提示词', 'RAG Prompt')}
+							</div>
+							<div class="mb-3 text-xs text-gray-400 dark:text-gray-500">
+								{tr(
+									'文件内容或搜索结果交给模型时套用，三种文件处理模式都会用到。',
+									'Wraps file content and search results for the model in every file processing mode.'
+								)}
+							</div>
+							<!-- This is the default tab, so the boxes mount before the config arrives;
+							     Textarea sizes itself on mount only, so mount them again once it has. -->
+							{#key loaded}
+								<div class="space-y-4">
+									<div>
+										<div class="mb-1.5 text-xs font-medium text-gray-500 dark:text-gray-400">
+											{tr('RAG 系统上下文', 'RAG System Context')}
+										</div>
+										<Tooltip
+											content={tr(
+												'固定追加在 RAG 上下文前的系统指令，可提升 KV Cache 复用稳定性。',
+												'A fixed system instruction prepended to the RAG context can improve KV cache reuse stability.'
+											)}
+											placement="top-start"
+											className="w-full"
+										>
+											<Textarea
+												bind:value={RAGConfig.RAG_SYSTEM_CONTEXT}
+												placeholder={tr(
+													'留空表示不使用固定系统前缀；也可以填写面向 RAG 查询的系统指令',
+													'Leave empty to disable the fixed system prefix, or enter a system instruction for RAG queries'
+												)}
+											/>
+										</Tooltip>
+									</div>
+
+									<div class="border-t border-gray-100/60 pt-4 dark:border-gray-800/40">
+										<div class="mb-1.5 text-xs font-medium text-gray-500 dark:text-gray-400">
+											{tr('RAG 提示模板', 'RAG Prompt Template')}
+										</div>
+										<Tooltip
+											content={tr(
+												'留空时使用默认提示词，也可以在这里填写自定义模板。',
+												'Leave empty to use the default prompt, or enter a custom template here.'
+											)}
+											placement="top-start"
+											className="w-full"
+										>
+											<Textarea
+												bind:value={RAGConfig.RAG_TEMPLATE}
+												placeholder={tr(
+													'留空表示使用默认提示词；也可以填写自定义模板',
+													'Leave empty to use the default prompt, or enter a custom template'
+												)}
+											/>
+										</Tooltip>
+									</div>
+								</div>
+							{/key}
+						</div>
 					</div>
 				</section>
 			{:else if selectedTab === 'embedding'}
@@ -1876,14 +1968,6 @@
 						: 'glass-section'}"
 				>
 					<div class="space-y-3">
-						{#if RAGConfig.FILE_PROCESSING_DEFAULT_MODE !== 'retrieval'}
-							<div class="glass-item border border-amber-200/70 bg-amber-50/80 p-4 text-xs leading-6 text-amber-700 dark:border-amber-900/60 dark:bg-amber-950/20 dark:text-amber-300">
-								{tr(
-									'当前默认文件处理模式不是“检索模式”。这里的嵌入设置仍会影响手动按检索模式处理的文件，以及后续重建索引时的行为，但不会作用于默认按“完整上下文”或“原生文件”保存的上传。',
-									'The current default file processing mode is not "Retrieval Mode". These embedding settings still affect files manually processed in retrieval mode and future index rebuilds, but they do not apply to uploads stored by default in "Full Context Mode" or "Native File Mode".'
-								)}
-							</div>
-						{/if}
 						<div class="glass-item p-5">
 							<div class="flex items-center justify-between gap-4">
 								<div class="text-sm font-medium">{tr('嵌入引擎', 'Embedding Engine')}</div>
@@ -2151,14 +2235,6 @@
 						: 'glass-section'}"
 				>
 					<div class="space-y-3">
-						{#if RAGConfig.FILE_PROCESSING_DEFAULT_MODE !== 'retrieval'}
-							<div class="glass-item border border-sky-200/70 bg-sky-50/80 p-4 text-xs leading-6 text-sky-700 dark:border-sky-900/60 dark:bg-sky-950/20 dark:text-sky-300">
-								{tr(
-									'当前默认文件处理模式不是“检索模式”。这里的召回、混合搜索和重排设置主要影响已建立索引的知识库内容，以及后续改为检索模式处理的文件。',
-									'The current default file processing mode is not "Retrieval Mode". These recall, hybrid search, and reranking settings mainly affect indexed knowledge content and files processed in retrieval mode later.'
-								)}
-							</div>
-						{/if}
 						<div class="glass-item p-5">
 							<div class="flex items-center justify-between gap-4">
 								<div class="text-sm font-medium">{tr('全文模式', 'Full Context Mode')}</div>
@@ -2400,54 +2476,6 @@
 								</div>
 							</div>
 						{/if}
-
-						<div class="glass-item p-5">
-							<div class="space-y-4">
-								<div>
-									<div class="mb-1.5 text-xs font-medium text-gray-500 dark:text-gray-400">
-										{tr('RAG 系统上下文', 'RAG System Context')}
-									</div>
-									<Tooltip
-										content={tr(
-											'固定追加在 RAG 上下文前的系统指令，可提升 KV Cache 复用稳定性。',
-											'A fixed system instruction prepended to the RAG context can improve KV cache reuse stability.'
-										)}
-										placement="top-start"
-										className="w-full"
-									>
-										<Textarea
-											bind:value={RAGConfig.RAG_SYSTEM_CONTEXT}
-											placeholder={tr(
-												'留空表示不使用固定系统前缀；也可以填写面向 RAG 查询的系统指令',
-												'Leave empty to disable the fixed system prefix, or enter a system instruction for RAG queries'
-											)}
-										/>
-									</Tooltip>
-								</div>
-
-								<div class="border-t border-gray-100/60 pt-4 dark:border-gray-800/40">
-									<div class="mb-1.5 text-xs font-medium text-gray-500 dark:text-gray-400">
-										{tr('RAG 提示模板', 'RAG Prompt Template')}
-									</div>
-									<Tooltip
-										content={tr(
-											'留空时使用默认提示词，也可以在这里填写自定义模板。',
-											'Leave empty to use the default prompt, or enter a custom template here.'
-										)}
-										placement="top-start"
-										className="w-full"
-									>
-										<Textarea
-											bind:value={RAGConfig.RAG_TEMPLATE}
-											placeholder={tr(
-												'留空表示使用默认提示词；也可以填写自定义模板',
-												'Leave empty to use the default prompt, or enter a custom template'
-											)}
-										/>
-									</Tooltip>
-								</div>
-							</div>
-						</div>
 					</div>
 				</section>
 			{:else if selectedTab === 'danger'}

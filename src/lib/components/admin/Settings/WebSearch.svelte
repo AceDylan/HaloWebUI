@@ -77,71 +77,51 @@
 
 	$: activeTabMeta = tabMeta[selectedTab];
 
-	let webSearchEngines = [
-		'searxng',
-		'google_pse',
-		'brave',
-		'kagi',
-		'mojeek',
-		'bocha',
-		'serpstack',
-		'serper',
-		'serply',
-		'searchapi',
-		'serpapi',
-		'duckduckgo',
-		'smart_search',
-		'tavily',
-		'jina',
-		'bing',
-		'exa',
-		'perplexity',
-		'grok',
-		'sougou'
-	];
-	let webLoaderEngines = ['playwright', 'firecrawl', 'tavily'];
+	// The engines in use (the backend still knows the others; their stored settings stay as they are).
 	const WEB_SEARCH_ENGINE_LABELS: Record<string, string> = {
-		searxng: 'SearXNG',
-		google_pse: 'Google PSE',
-		brave: 'Brave',
-		kagi: 'Kagi',
-		mojeek: 'Mojeek',
-		bocha: 'Bocha',
-		serpstack: 'Serpstack',
-		serper: 'Serper',
-		serply: 'Serply',
-		searchapi: 'SearchApi',
-		serpapi: 'SerpApi',
-		duckduckgo: 'DuckDuckGo',
 		smart_search: 'Smart Search (CLI)',
 		tavily: 'Tavily',
-		jina: 'Jina',
-		bing: 'Bing',
 		exa: 'Exa',
-		perplexity: 'Perplexity',
-		grok: 'Grok',
-		sougou: 'Sougou'
+		grok: 'Grok'
 	};
+	const WEB_SEARCH_ENGINES = Object.keys(WEB_SEARCH_ENGINE_LABELS);
+	let webLoaderEngines = ['playwright', 'firecrawl', 'tavily'];
 	const WEB_LOADER_ENGINE_LABELS: Record<string, string> = {
 		playwright: 'Playwright',
 		firecrawl: 'Firecrawl',
 		tavily: 'Tavily'
 	};
 
-	const getWebSearchEngineLabel = (engine: string) => WEB_SEARCH_ENGINE_LABELS[engine] ?? engine;
 	const getWebLoaderEngineLabel = (engine: string) => WEB_LOADER_ENGINE_LABELS[engine] ?? engine;
 
-	$: webSearchEngineOptions = webSearchEngines.map((engine) => ({
-		value: engine,
-		label: getWebSearchEngineLabel(engine)
-	}));
+	// An engine saved before this page dropped it still shows (by its id), so the select is not
+	// blank and can be moved off it until the change is saved.
+	let savedWebSearchEngine = '';
+	$: retiredWebSearchEngine =
+		[savedWebSearchEngine, String(webConfig?.WEB_SEARCH_ENGINE ?? '')].find(
+			(engine) => engine && !WEB_SEARCH_ENGINES.includes(engine)
+		) ?? '';
+	$: webSearchEngineOptions = [
+		...WEB_SEARCH_ENGINES.map((engine) => ({
+			value: engine,
+			label: WEB_SEARCH_ENGINE_LABELS[engine]
+		})),
+		...(retiredWebSearchEngine
+			? [
+					{
+						value: retiredWebSearchEngine,
+						label: retiredWebSearchEngine,
+						description: tr(
+							'此页不再提供这个引擎的设置，请换成上面的引擎。',
+							'This page no longer offers settings for this engine; switch to one above.'
+						),
+						descriptionTone: 'warning' as const
+					}
+				]
+			: [])
+	];
 	$: currentWebSearchEngineOption =
 		webSearchEngineOptions.find((option) => option.value === webConfig?.WEB_SEARCH_ENGINE) ?? null;
-	$: ddgsBackendOptions = [
-		{ value: 'lite', label: $i18n.t('Lite') },
-		{ value: 'api', label: 'API' },
-		{ value: 'html', label: 'HTML' }
-	];
 	$: grokApiModeOptions = [
 		{ value: 'chat_completions', label: 'Chat Completions' },
 		{ value: 'responses', label: 'Responses API' }
@@ -542,38 +522,15 @@
 				ENABLE_NATIVE_WEB_SEARCH: webConfig.ENABLE_NATIVE_WEB_SEARCH,
 				DEFAULT_WEB_SEARCH_MODE: webConfig.DEFAULT_WEB_SEARCH_MODE,
 				WEB_SEARCH_ENGINE: webConfig.WEB_SEARCH_ENGINE,
-				SEARXNG_QUERY_URL: webConfig.SEARXNG_QUERY_URL,
-				GOOGLE_PSE_API_KEY: webConfig.GOOGLE_PSE_API_KEY,
-				GOOGLE_PSE_ENGINE_ID: webConfig.GOOGLE_PSE_ENGINE_ID,
-				BRAVE_SEARCH_API_KEY: webConfig.BRAVE_SEARCH_API_KEY,
-				KAGI_SEARCH_API_KEY: webConfig.KAGI_SEARCH_API_KEY,
-				MOJEEK_SEARCH_API_KEY: webConfig.MOJEEK_SEARCH_API_KEY,
-				BOCHA_SEARCH_API_KEY: webConfig.BOCHA_SEARCH_API_KEY,
-				SERPSTACK_API_KEY: webConfig.SERPSTACK_API_KEY,
-				SERPSTACK_HTTPS: webConfig.SERPSTACK_HTTPS,
-				SERPER_API_KEY: webConfig.SERPER_API_KEY,
-				SERPLY_API_KEY: webConfig.SERPLY_API_KEY,
-				DDGS_BACKEND: webConfig.DDGS_BACKEND,
 				TAVILY_API_KEY: webConfig.TAVILY_API_KEY,
 				TAVILY_SEARCH_API_BASE_URL: webConfig.TAVILY_SEARCH_API_BASE_URL,
 				TAVILY_SEARCH_API_FORCE_MODE: webConfig.TAVILY_SEARCH_API_FORCE_MODE,
 				TAVILY_SEARCH_API_BASE_URL_INPUT: tavilySearchBaseUrlInput,
-				SEARCHAPI_API_KEY: webConfig.SEARCHAPI_API_KEY,
-				SEARCHAPI_ENGINE: webConfig.SEARCHAPI_ENGINE,
-				SERPAPI_API_KEY: webConfig.SERPAPI_API_KEY,
-				SERPAPI_ENGINE: webConfig.SERPAPI_ENGINE,
-				JINA_API_KEY: webConfig.JINA_API_KEY,
-				JINA_API_BASE_URL: webConfig.JINA_API_BASE_URL,
-				BING_SEARCH_V7_ENDPOINT: webConfig.BING_SEARCH_V7_ENDPOINT,
-				BING_SEARCH_V7_SUBSCRIPTION_KEY: webConfig.BING_SEARCH_V7_SUBSCRIPTION_KEY,
 				EXA_API_KEY: webConfig.EXA_API_KEY,
-				PERPLEXITY_API_KEY: webConfig.PERPLEXITY_API_KEY,
 				GROK_API_KEY: webConfig.GROK_API_KEY,
 				GROK_API_BASE_URL: webConfig.GROK_API_BASE_URL,
 				GROK_API_MODEL: webConfig.GROK_API_MODEL,
 				GROK_API_MODE: webConfig.GROK_API_MODE,
-				SOUGOU_API_SID: webConfig.SOUGOU_API_SID,
-				SOUGOU_API_SK: webConfig.SOUGOU_API_SK,
 				WEB_SEARCH_RESULT_COUNT: webConfig.WEB_SEARCH_RESULT_COUNT,
 				WEB_SEARCH_CONCURRENT_REQUESTS: webConfig.WEB_SEARCH_CONCURRENT_REQUESTS,
 				WEB_SEARCH_DOMAIN_FILTER_LIST: webConfig.WEB_SEARCH_DOMAIN_FILTER_LIST,
@@ -808,6 +765,7 @@
 			// 导致加载后被误判为脏（或永远无法触发保存按钮）。
 			if (webConfig) {
 				initialSnapshot = cloneSettingsSnapshot(buildSnapshot());
+				savedWebSearchEngine = String(webConfig.WEB_SEARCH_ENGINE ?? '');
 			}
 		} catch (error) {
 			console.error('Failed to load web config', error);
@@ -883,6 +841,7 @@
 
 			syncLocalWebConfigFromPayload(payloadWeb);
 			initialSnapshot = cloneSettingsSnapshot(buildSnapshot());
+			savedWebSearchEngine = String(payloadWeb.WEB_SEARCH_ENGINE ?? '');
 		} catch (error) {
 			console.error('Failed to update web search config', error);
 			toast.error(formatValidationError(error) ?? $i18n.t('Failed to update settings'));
@@ -1325,108 +1284,6 @@
 											{tr('需在后端运行环境安装并配置 smart-search CLI。', 'Install and configure smart-search CLI in the backend environment.')}
 										</div>
 										<SmartSearchUsage />
-									{:else if webConfig.WEB_SEARCH_ENGINE === 'searxng'}
-										<div class="space-y-1.5">
-											<div class="text-xs font-medium text-gray-500 dark:text-gray-400">{$i18n.t('SearXNG Query URL')}</div>
-											<input
-												class="w-full py-2 px-3 text-sm dark:text-gray-300 glass-input"
-												type="text"
-												placeholder={$i18n.t('Enter SearXNG Query URL')}
-												bind:value={webConfig.SEARXNG_QUERY_URL}
-												autocomplete="off"
-											/>
-											<div class="text-xs text-gray-400 dark:text-gray-500">
-												{$i18n.t('Example: http://searxng:8080/search?q=<query>')}
-											</div>
-										</div>
-									{:else if webConfig.WEB_SEARCH_ENGINE === 'google_pse'}
-										<div class="grid grid-cols-1 md:grid-cols-2 gap-3">
-											<div class="space-y-1.5">
-												<div class="text-xs font-medium text-gray-500 dark:text-gray-400">{$i18n.t('Google PSE API Key')}</div>
-												<SensitiveInput
-													placeholder={$i18n.t('Enter Google PSE API Key')}
-													bind:value={webConfig.GOOGLE_PSE_API_KEY}
-												/>
-											</div>
-											<div class="space-y-1.5">
-												<div class="text-xs font-medium text-gray-500 dark:text-gray-400">{$i18n.t('Google PSE Engine ID')}</div>
-												<SensitiveInput
-													placeholder={$i18n.t('Enter Google PSE Engine ID')}
-													bind:value={webConfig.GOOGLE_PSE_ENGINE_ID}
-												/>
-											</div>
-										</div>
-									{:else if webConfig.WEB_SEARCH_ENGINE === 'brave'}
-										<div class="space-y-1.5">
-											<div class="text-xs font-medium text-gray-500 dark:text-gray-400">{$i18n.t('Brave Search API Key')}</div>
-											<SensitiveInput
-												placeholder={$i18n.t('Enter Brave Search API Key')}
-												bind:value={webConfig.BRAVE_SEARCH_API_KEY}
-											/>
-										</div>
-									{:else if webConfig.WEB_SEARCH_ENGINE === 'kagi'}
-										<div class="space-y-1.5">
-											<div class="text-xs font-medium text-gray-500 dark:text-gray-400">{$i18n.t('Kagi Search API Key')}</div>
-											<SensitiveInput
-												placeholder={$i18n.t('Enter Kagi Search API Key')}
-												bind:value={webConfig.KAGI_SEARCH_API_KEY}
-											/>
-										</div>
-									{:else if webConfig.WEB_SEARCH_ENGINE === 'mojeek'}
-										<div class="space-y-1.5">
-											<div class="text-xs font-medium text-gray-500 dark:text-gray-400">{$i18n.t('Mojeek Search API Key')}</div>
-											<SensitiveInput
-												placeholder={$i18n.t('Enter Mojeek Search API Key')}
-												bind:value={webConfig.MOJEEK_SEARCH_API_KEY}
-											/>
-										</div>
-									{:else if webConfig.WEB_SEARCH_ENGINE === 'bocha'}
-										<div class="space-y-1.5">
-											<div class="text-xs font-medium text-gray-500 dark:text-gray-400">{$i18n.t('Bocha Search API Key')}</div>
-											<SensitiveInput
-												placeholder={$i18n.t('Enter Bocha Search API Key')}
-												bind:value={webConfig.BOCHA_SEARCH_API_KEY}
-											/>
-										</div>
-									{:else if webConfig.WEB_SEARCH_ENGINE === 'serpstack'}
-										<div class="grid grid-cols-1 md:grid-cols-2 gap-3">
-											<div class="space-y-1.5">
-												<div class="text-xs font-medium text-gray-500 dark:text-gray-400">{$i18n.t('Serpstack API Key')}</div>
-												<SensitiveInput
-													placeholder={$i18n.t('Enter Serpstack API Key')}
-													bind:value={webConfig.SERPSTACK_API_KEY}
-												/>
-											</div>
-											<div class="flex items-center justify-between rounded-lg border border-gray-200/60 dark:border-gray-700/40 bg-gray-100/70 dark:bg-gray-800/60 px-3 py-2.5">
-												<div class="text-sm font-medium text-gray-700 dark:text-gray-200">{$i18n.t('Use HTTPS')}</div>
-												<Switch bind:state={webConfig.SERPSTACK_HTTPS} />
-											</div>
-										</div>
-									{:else if webConfig.WEB_SEARCH_ENGINE === 'serper'}
-										<div class="space-y-1.5">
-											<div class="text-xs font-medium text-gray-500 dark:text-gray-400">{$i18n.t('Serper API Key')}</div>
-											<SensitiveInput
-												placeholder={$i18n.t('Enter Serper API Key')}
-												bind:value={webConfig.SERPER_API_KEY}
-											/>
-										</div>
-									{:else if webConfig.WEB_SEARCH_ENGINE === 'serply'}
-										<div class="space-y-1.5">
-											<div class="text-xs font-medium text-gray-500 dark:text-gray-400">{$i18n.t('Serply API Key')}</div>
-											<SensitiveInput
-												placeholder={$i18n.t('Enter Serply API Key')}
-												bind:value={webConfig.SERPLY_API_KEY}
-											/>
-										</div>
-									{:else if webConfig.WEB_SEARCH_ENGINE === 'duckduckgo'}
-										<div class="space-y-1.5">
-											<div class="text-xs font-medium text-gray-500 dark:text-gray-400">{$i18n.t('DuckDuckGo Backend')}</div>
-											<HaloSelect
-												bind:value={webConfig.DDGS_BACKEND}
-												options={ddgsBackendOptions}
-												className="w-full"
-											/>
-										</div>
 									{:else if webConfig.WEB_SEARCH_ENGINE === 'tavily'}
 										<div class="space-y-3">
 											<div class="space-y-1.5">
@@ -1483,100 +1340,12 @@
 												/>
 											</div>
 										</div>
-									{:else if webConfig.WEB_SEARCH_ENGINE === 'searchapi'}
-										<div class="grid grid-cols-1 md:grid-cols-2 gap-3">
-											<div class="space-y-1.5">
-												<div class="text-xs font-medium text-gray-500 dark:text-gray-400">{$i18n.t('SearchApi API Key')}</div>
-												<SensitiveInput
-													placeholder={$i18n.t('Enter SearchApi API Key')}
-													bind:value={webConfig.SEARCHAPI_API_KEY}
-												/>
-											</div>
-											<div class="space-y-1.5">
-												<div class="text-xs font-medium text-gray-500 dark:text-gray-400">{$i18n.t('SearchApi Engine')}</div>
-												<input
-													class="w-full py-2 px-3 text-sm dark:text-gray-300 glass-input"
-													type="text"
-													placeholder={$i18n.t('Enter SearchApi Engine')}
-													bind:value={webConfig.SEARCHAPI_ENGINE}
-													autocomplete="off"
-												/>
-											</div>
-										</div>
-									{:else if webConfig.WEB_SEARCH_ENGINE === 'serpapi'}
-										<div class="grid grid-cols-1 md:grid-cols-2 gap-3">
-											<div class="space-y-1.5">
-												<div class="text-xs font-medium text-gray-500 dark:text-gray-400">{$i18n.t('SerpApi API Key')}</div>
-												<SensitiveInput
-													placeholder={$i18n.t('Enter SerpApi API Key')}
-													bind:value={webConfig.SERPAPI_API_KEY}
-												/>
-											</div>
-											<div class="space-y-1.5">
-												<div class="text-xs font-medium text-gray-500 dark:text-gray-400">{$i18n.t('SerpApi Engine')}</div>
-												<input
-													class="w-full py-2 px-3 text-sm dark:text-gray-300 glass-input"
-													type="text"
-													placeholder={$i18n.t('Enter SerpApi Engine')}
-													bind:value={webConfig.SERPAPI_ENGINE}
-													autocomplete="off"
-												/>
-											</div>
-										</div>
-									{:else if webConfig.WEB_SEARCH_ENGINE === 'jina'}
-										<div class="grid grid-cols-1 md:grid-cols-2 gap-3">
-											<div class="space-y-1.5">
-												<div class="text-xs font-medium text-gray-500 dark:text-gray-400">{$i18n.t('Jina API Key')}</div>
-												<SensitiveInput
-													placeholder={$i18n.t('Enter Jina API Key')}
-													bind:value={webConfig.JINA_API_KEY}
-												/>
-											</div>
-											<div class="space-y-1.5">
-												<div class="text-xs font-medium text-gray-500 dark:text-gray-400">{$i18n.t('Jina API Base URL')}</div>
-												<input
-													class="w-full py-2 px-3 text-sm dark:text-gray-300 glass-input"
-													type="text"
-													placeholder="https://s.jina.ai/"
-													bind:value={webConfig.JINA_API_BASE_URL}
-													autocomplete="off"
-												/>
-											</div>
-										</div>
-									{:else if webConfig.WEB_SEARCH_ENGINE === 'bing'}
-										<div class="grid grid-cols-1 md:grid-cols-2 gap-3">
-											<div class="space-y-1.5">
-												<div class="text-xs font-medium text-gray-500 dark:text-gray-400">{$i18n.t('Bing Search V7 Endpoint')}</div>
-												<input
-													class="w-full py-2 px-3 text-sm dark:text-gray-300 glass-input"
-													type="text"
-													placeholder={$i18n.t('Enter Bing Search V7 Endpoint')}
-													bind:value={webConfig.BING_SEARCH_V7_ENDPOINT}
-													autocomplete="off"
-												/>
-											</div>
-											<div class="space-y-1.5">
-												<div class="text-xs font-medium text-gray-500 dark:text-gray-400">{$i18n.t('Bing Search V7 Subscription Key')}</div>
-												<SensitiveInput
-													placeholder={$i18n.t('Enter Bing Search V7 Subscription Key')}
-													bind:value={webConfig.BING_SEARCH_V7_SUBSCRIPTION_KEY}
-												/>
-											</div>
-										</div>
 									{:else if webConfig.WEB_SEARCH_ENGINE === 'exa'}
 										<div class="space-y-1.5">
 											<div class="text-xs font-medium text-gray-500 dark:text-gray-400">{$i18n.t('Exa API Key')}</div>
 											<SensitiveInput
 												placeholder={$i18n.t('Enter Exa API Key')}
 												bind:value={webConfig.EXA_API_KEY}
-											/>
-										</div>
-									{:else if webConfig.WEB_SEARCH_ENGINE === 'perplexity'}
-										<div class="space-y-1.5">
-											<div class="text-xs font-medium text-gray-500 dark:text-gray-400">{$i18n.t('Perplexity API Key')}</div>
-											<SensitiveInput
-												placeholder={$i18n.t('Enter Perplexity API Key')}
-												bind:value={webConfig.PERPLEXITY_API_KEY}
 											/>
 										</div>
 									{:else if webConfig.WEB_SEARCH_ENGINE === 'grok'}
@@ -1619,22 +1388,12 @@
 												/>
 											</div>
 										</div>
-									{:else if webConfig.WEB_SEARCH_ENGINE === 'sougou'}
-										<div class="grid grid-cols-1 md:grid-cols-2 gap-3">
-											<div class="space-y-1.5">
-												<div class="text-xs font-medium text-gray-500 dark:text-gray-400">{$i18n.t('Sougou Search API sID')}</div>
-												<SensitiveInput
-													placeholder={$i18n.t('Enter Sougou Search API sID')}
-													bind:value={webConfig.SOUGOU_API_SID}
-												/>
-											</div>
-											<div class="space-y-1.5">
-												<div class="text-xs font-medium text-gray-500 dark:text-gray-400">{$i18n.t('Sougou Search API SK')}</div>
-												<SensitiveInput
-													placeholder={$i18n.t('Enter Sougou Search API SK')}
-													bind:value={webConfig.SOUGOU_API_SK}
-												/>
-											</div>
+									{:else if webConfig.WEB_SEARCH_ENGINE}
+										<div class="text-xs text-amber-600 dark:text-amber-400" data-retired-engine>
+											{tr(
+												'这个引擎的设置已不在此页提供，已存的设置保持不变；换成上面的引擎再保存即可。',
+												'This engine is no longer configured on this page; its stored settings stay as they are. Switch to an engine above and save.'
+											)}
 										</div>
 									{:else}
 										<div class="text-sm text-gray-500 dark:text-gray-400">

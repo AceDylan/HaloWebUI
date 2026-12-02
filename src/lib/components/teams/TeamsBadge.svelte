@@ -14,6 +14,7 @@
 	import { APP_NAME, WEBUI_BASE_URL } from '$lib/constants';
 	import { isLastActiveTab, settings } from '$lib/stores';
 	import NotificationToast from '$lib/components/NotificationToast.svelte';
+	import { notify } from '$lib/utils/notify';
 	import { setModeLive } from '$lib/components/scifi/mode-relay';
 	import { chatStatesOf, teamChatStates } from './live';
 
@@ -57,14 +58,12 @@
 		const href =
 			state === 'running:completed' ? `/teams/${team.id}/conclusion` : `/teams/${team.id}`;
 		if ($isLastActiveTab && ($settings?.notificationEnabled ?? false)) {
-			try {
-				new Notification(`${title} | ${APP_NAME}`, {
-					body: text,
-					icon: `${WEBUI_BASE_URL}/static/favicon.png`
-				});
-			} catch {
-				/* notifications unavailable */
-			}
+			void notify(`${title} | ${APP_NAME}`, {
+				body: text,
+				icon: `${WEBUI_BASE_URL}/static/favicon.png`,
+				tag: `team:${team.id}`,
+				url: href
+			});
 		}
 		toast.custom(NotificationToast, {
 			componentProps: { onClick: () => goto(href), content: text, title },

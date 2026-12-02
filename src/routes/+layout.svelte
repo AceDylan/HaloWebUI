@@ -67,6 +67,7 @@
 	import { applyHermesChatEvent } from '$lib/utils/hermes-activity';
 	import { getNotificationPreview } from '$lib/utils/notification-preview';
 	import { createTabVisibility } from '$lib/utils/tab-visibility';
+	import { listenForNotificationClicks, notify } from '$lib/utils/notify';
 	import {
 		acceptHubTheme,
 		acceptHubEnter,
@@ -542,9 +543,11 @@
 
 					if ($isLastActiveTab) {
 						if ($settings?.notificationEnabled ?? false) {
-							new Notification(`${title} | ${APP_NAME}`, {
+							void notify(`${title} | ${APP_NAME}`, {
 								body: preview,
-								icon: `${WEBUI_BASE_URL}/static/favicon.png`
+								icon: `${WEBUI_BASE_URL}/static/favicon.png`,
+								tag: `chat:${event.chat_id}`,
+								url: `/c/${event.chat_id}`
 							});
 						}
 					}
@@ -581,9 +584,11 @@
 					: $i18n.t('Open the chat to allow or deny the command.');
 
 				if ($isLastActiveTab && ($settings?.notificationEnabled ?? false)) {
-					new Notification(`${title} | ${APP_NAME}`, {
+					void notify(`${title} | ${APP_NAME}`, {
 						body,
-						icon: `${WEBUI_BASE_URL}/static/favicon.png`
+						icon: `${WEBUI_BASE_URL}/static/favicon.png`,
+						tag: `hermes-approval:${event.chat_id}`,
+						url: `/c/${event.chat_id}`
 					});
 				}
 
@@ -660,9 +665,11 @@
 			if (type === 'message') {
 				if ($isLastActiveTab) {
 					if ($settings?.notificationEnabled ?? false) {
-						new Notification(`${data?.user?.name} (#${event?.channel?.name}) | ${APP_NAME}`, {
+						void notify(`${data?.user?.name} (#${event?.channel?.name}) | ${APP_NAME}`, {
 							body: data?.content,
-							icon: data?.user?.profile_image_url ?? `${WEBUI_BASE_URL}/static/favicon.png`
+							icon: data?.user?.profile_image_url ?? `${WEBUI_BASE_URL}/static/favicon.png`,
+							tag: `channel:${event.channel_id}`,
+							url: `/channels/${event.channel_id}`
 						});
 					}
 				}
@@ -687,6 +694,8 @@
 
 	onMount(async () => {
 		initScrollbarAutohide();
+		// A notification clicked (static/sw.js focused this tab): open its chat in-app.
+		const stopNotificationClicks = listenForNotificationClicks((path) => void goto(path));
 
 		const cleanupPWA = await initPWAInstallSupport();
 
@@ -726,8 +735,9 @@
 			connectionWatch.visible(!document.hidden);
 			// Only on a live socket: a buffered report would replay stale after a reconnect,
 			// whose handshake already carries the current state.
+			// ($socket: the same instance as currentSocket, typed.)
 			const visibility = tabVisibility.report();
-			if (currentSocket?.connected) currentSocket.emit('presence:visibility', visibility);
+			if ($socket?.connected) $socket.emit('presence:visibility', visibility);
 			if (document.visibilityState === 'visible') {
 				sessionRenewal.visible();
 				isLastActiveTab.set(true); // This tab is now the active tab
@@ -884,6 +894,7 @@
 
 		// (an async onMount's returned function is ignored by Svelte: onDestroy calls this)
 		teardownLayout = () => {
+			stopNotificationClicks();
 			cleanupPWA?.();
 			unsubscribeUser?.();
 			unsubscribeUser = null;

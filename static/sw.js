@@ -186,3 +186,70 @@ self.addEventListener('fetch', (event) => {
 		event.respondWith(handleAssetRequest(event, request));
 	}
 });
+
+// Notifications are shown through this worker (src/lib/utils/notify.ts): Android Chrome
+// has no `new Notification()`. A click focuses a HaloWebUI tab already open and asks it to
+// open the notification's page in-app (no reload), or opens a new tab when none is open.
+const NOTIFICATION_CLICK_MESSAGE = 'halo:notification-click';
+
+const notificationTarget = (data) => {
+	try {
+		const target = new URL((data && data.url) || '/', self.location.origin);
+		if (target.origin === self.location.origin) {
+			return target;
+		}
+	} catch (error) {
+		// a malformed url opens the start page
+	}
+	return new URL('/', self.location.origin);
+};
+
+const openNotificationTarget = async (target) => {
+	const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+	// A tab of its own, not HaloWebUI framed in the Hub: a frame cannot be brought forward.
+	const tabs = windows.filter((client) => client.frameType !== 'nested');
+	const path = `${target.pathname}${target.search}${target.hash}`;
+	const onTarget = (client) => {
+		try {
+			const url = new URL(client.url);
+			return `${url.pathname}${url.search}${url.hash}` === path;
+		} catch (error) {
+			return false;
+		}
+	};
+	const client =
+		tabs.find(onTarget) ||
+		tabs.find((tab) => tab.focused) ||
+		tabs.find((tab) => tab.visibilityState === 'visible') ||
+		tabs[0];
+	if (!client) {
+		await self.clients.openWindow(target.href);
+		return;
+	}
+	let focused = client;
+	try {
+		focused = (await client.focus()) || client;
+	} catch (error) {
+		// focusing needs the click's user activation; the page is still told below
+	}
+	if (onTarget(focused)) {
+		return;
+	}
+	try {
+		focused.postMessage({ type: NOTIFICATION_CLICK_MESSAGE, url: path });
+	} catch (error) {
+		if (typeof focused.navigate === 'function') {
+			await focused.navigate(target.href);
+		}
+	}
+};
+
+self.addEventListener('notificationclick', (event) => {
+	event.notification.close();
+	const target = notificationTarget(event.notification.data);
+	event.waitUntil(
+		openNotificationTarget(target)
+			.catch(() => self.clients.openWindow(target.href))
+			.catch(() => {})
+	);
+});

@@ -24,12 +24,9 @@ const snapshot = (over: Partial<HermesStatusSnapshot> = {}): HermesStatusSnapsho
 
 describe('Hermes gateway summary', () => {
 	it('labels known platforms and checks and keeps unknown identifiers readable', () => {
-		expect(['telegram', 'qqbot', 'api_server', 'matrix'].map(formatPlatformLabel)).toEqual([
-			'Telegram',
-			'QQ',
-			'API 网关',
-			'matrix'
-		]);
+		expect(
+			['telegram', 'qqbot', 'feishu', 'api_server', 'matrix'].map(formatPlatformLabel)
+		).toEqual(['Telegram', 'QQ', '飞书', 'API 网关', 'matrix']);
 		expect(formatCheckLabel('session_store')).toBe('会话存储');
 		expect(formatCheckLabel('plugin')).toBe('plugin');
 	});
@@ -58,7 +55,12 @@ describe('Hermes gateway summary', () => {
 				]
 			})
 		);
-		expect(summary).toMatchObject({ tone: 'ok', label: '网关在线', version: '0.21.2', notReady: [] });
+		expect(summary).toMatchObject({
+			tone: 'ok',
+			label: '网关在线',
+			version: '0.21.2',
+			notReady: []
+		});
 		expect(summary.platforms.map((p) => [p.label, p.tone, p.state])).toEqual([
 			['Telegram', 'ok', '已连接'],
 			['QQ', 'warn', '重连中'],

@@ -560,7 +560,7 @@
 <div class="hr-page flex flex-col h-full text-sm" data-halo-mode="hermes" data-hermes-routing>
 	<div class="overflow-y-scroll scrollbar-hidden h-full min-h-0">
 		<section class="halo-settings-head glass-section p-5 mb-4">
-			<div class="flex flex-wrap items-start gap-3">
+			<div class="hr-head">
 				<div class="glass-icon-badge">
 					<svg
 						viewBox="0 0 24 24"
@@ -576,13 +576,23 @@
 						<ellipse cx="12" cy="12" rx="9" ry="3.6" transform="rotate(-60 12 12)" />
 					</svg>
 				</div>
-				<div class="min-w-0 flex-1">
-					<div
-						class="halo-settings-title text-base font-semibold text-gray-800 dark:text-gray-100"
-					>
-						Hermes 模型
-					</div>
-					<p class="halo-settings-desc mt-1 text-xs text-gray-500 dark:text-gray-400">
+				<div
+					class="hr-head-title halo-settings-title text-base font-semibold text-gray-800 dark:text-gray-100"
+				>
+					Hermes 模型
+				</div>
+				<button
+					type="button"
+					class="hr-head-action halo-wb-opt hr-nowrap"
+					disabled={refreshing || saving || dirty}
+					title={dirty ? '请先保存或放弃当前改动' : '重新读取最新配置和网关状态'}
+					on:click={reloadAll}
+				>
+					{refreshing ? '刷新中…' : '刷新配置'}
+				</button>
+				<!-- under the title; on a phone across the whole head, not in a column beside the icon -->
+				<div class="hr-head-body">
+					<p class="halo-settings-desc text-xs text-gray-500 dark:text-gray-400">
 						Hermes 用哪个模型回答、失败了换谁、子代理和后台小任务用谁。和
 						Telegram、命令行是同一份配置，保存后下一条消息起生效，不用重启。对话里单独选过模型的不受影响。
 					</p>
@@ -635,15 +645,6 @@
 						{/if}
 					</div>
 				</div>
-				<button
-					type="button"
-					class="halo-wb-opt hr-nowrap"
-					disabled={refreshing || saving || dirty}
-					title={dirty ? '请先保存或放弃当前改动' : '重新读取最新配置和网关状态'}
-					on:click={reloadAll}
-				>
-					{refreshing ? '刷新中…' : '刷新配置'}
-				</button>
 			</div>
 
 			{#if !loading && !loadError && snap && draft}
@@ -1399,6 +1400,29 @@
 	.hr-unsaved {
 		font-size: 0.72rem;
 		color: rgb(217 119 6);
+	}
+
+	/* ---- the head: icon, title and 刷新配置 in a row; the words and the gateway row under the
+	   title, across the whole head on a phone ---- */
+	.hr-head {
+		display: grid;
+		grid-template-columns: auto minmax(0, 1fr) auto;
+		align-items: center;
+		column-gap: 0.75rem;
+	}
+	.hr-head-title {
+		min-width: 0;
+	}
+	.hr-head-body {
+		grid-column: 2 / -1;
+		min-width: 0;
+		margin-top: 0.25rem;
+	}
+	@media (max-width: 599px) {
+		.hr-head-body {
+			grid-column: 1 / -1;
+			margin-top: 0.75rem;
+		}
 	}
 
 	/* ---- the gateway row in the head: a breathing state core, then small chips ---- */

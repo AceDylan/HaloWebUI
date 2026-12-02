@@ -3,7 +3,16 @@ import type { HermesStatusCheck, HermesStatusSnapshot } from '$lib/apis/hermes';
 const platforms: Record<string, string> = {
 	api_server: 'API 网关',
 	qqbot: 'QQ',
-	telegram: 'Telegram'
+	telegram: 'Telegram',
+	feishu: '飞书',
+	weixin: '微信',
+	wecom: '企业微信',
+	dingtalk: '钉钉',
+	yuanbao: '元宝',
+	discord: 'Discord',
+	slack: 'Slack',
+	whatsapp: 'WhatsApp',
+	signal: 'Signal'
 };
 export const checkLabels: Record<string, string> = {
 	state_db: '状态库',

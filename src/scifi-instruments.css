@@ -13,8 +13,8 @@
      HaloSelect and the shared .glass-input / .halo-input fields on the glass's hairline,
      focus in cyan;
    - the screens before the app: the error page on the star core's stage (the splash's, drawn
-     in app.html). app.html's boot script puts the class on there from the remembered switch
-     (scifi.ts SCIFI_KEY);
+     in app.html), the sign-in form on a glass console. app.html's boot script puts the class
+     on there from the remembered switch (scifi.ts SCIFI_KEY);
    Everything here stands still: reading text never moves, and the reply's plate is drawn
    with a border and background layers only (no backdrop blur, no outer glow: every reply
    on a long chat paints it, and content-visibility clips what reaches past the message).
@@ -996,4 +996,112 @@ html.halo-scifi .halo-lost__title {
 }
 html.halo-scifi.dark .halo-lost__title {
 	background-image: linear-gradient(100deg, #f5feff, #a5f3fc 40%, #5ee7ff 62%, #c4b5fd);
+}
+
+/* ------------------------------------------------------------------ sign-in
+   auth/+page.svelte: the stage on the left stays as it is; the form sits on a glass console
+   (the edge light and corners of the run consoles), the fields light cyan on focus (form
+   controls above), the submit is the energy button (scifi-modes.css). Phones: the console
+   fills the space under the stage instead of leaving it blank. */
+
+html.halo-scifi .halo-auth__panel {
+	background: radial-gradient(ellipse 60% 45% at 50% 52%, rgb(8 145 178 / 0.07), transparent 72%);
+}
+html.halo-scifi.dark .halo-auth__panel {
+	background: radial-gradient(ellipse 60% 45% at 50% 52%, rgb(94 231 255 / 0.07), transparent 72%),
+		radial-gradient(ellipse 85% 60% at 60% 70%, rgb(124 58 237 / 0.07), transparent 75%), #070a16;
+}
+html.halo-scifi .halo-auth__body {
+	max-width: 25.5rem;
+	padding: 1.75rem 1.75rem 1.6rem;
+	border: 1px solid rgb(8 145 178 / 0.2);
+	border-radius: 1rem;
+	background:
+		linear-gradient(
+				90deg,
+				transparent 6%,
+				rgb(8 145 178 / 0.55) 32%,
+				rgb(124 58 237 / 0.4) 64%,
+				transparent 94%
+			)
+			0 0 / 100% 1px no-repeat,
+		linear-gradient(var(--sf-corner) 0 0) left 10px top 10px / 14px 1px no-repeat,
+		linear-gradient(var(--sf-corner) 0 0) left 10px top 10px / 1px 14px no-repeat,
+		linear-gradient(var(--sf-corner) 0 0) right 10px bottom 10px / 14px 1px no-repeat,
+		linear-gradient(var(--sf-corner) 0 0) right 10px bottom 10px / 1px 14px no-repeat,
+		rgb(255 255 255 / 0.9);
+	box-shadow:
+		inset 0 1px 0 rgb(255 255 255 / 0.9),
+		0 0 0 1px rgb(8 145 178 / 0.04),
+		0 24px 60px -30px rgb(8 145 178 / 0.4);
+}
+html.halo-scifi.dark .halo-auth__body {
+	border-color: rgb(94 231 255 / 0.16);
+	background:
+		linear-gradient(
+				90deg,
+				transparent 6%,
+				rgb(94 231 255 / 0.6) 32%,
+				rgb(167 139 250 / 0.45) 64%,
+				transparent 94%
+			)
+			0 0 / 100% 1px no-repeat,
+		linear-gradient(var(--sf-corner) 0 0) left 10px top 10px / 14px 1px no-repeat,
+		linear-gradient(var(--sf-corner) 0 0) left 10px top 10px / 1px 14px no-repeat,
+		linear-gradient(var(--sf-corner) 0 0) right 10px bottom 10px / 14px 1px no-repeat,
+		linear-gradient(var(--sf-corner) 0 0) right 10px bottom 10px / 1px 14px no-repeat,
+		radial-gradient(80% 55% at 0% 0%, rgb(94 231 255 / 0.07), transparent 70%),
+		radial-gradient(70% 55% at 100% 100%, rgb(167 139 250 / 0.06), transparent 70%),
+		rgb(9 13 28 / 0.8);
+	box-shadow:
+		inset 0 1px 0 rgb(255 255 255 / 0.04),
+		0 0 0 1px rgb(94 231 255 / 0.04),
+		0 30px 80px -34px rgb(94 231 255 / 0.32);
+}
+html.halo-scifi .halo-auth__title {
+	width: fit-content;
+	background: linear-gradient(100deg, #155e75, #0891b2 45%, #6d28d9);
+	-webkit-background-clip: text;
+	background-clip: text;
+	color: transparent;
+}
+html.halo-scifi.dark .halo-auth__title {
+	background-image: linear-gradient(100deg, #f5feff, #a5f3fc 40%, #5ee7ff 62%, #c4b5fd);
+}
+html.halo-scifi .halo-auth .halo-label {
+	font-family: var(--font-mono);
+	font-size: 0.6875rem;
+	letter-spacing: 0.12em;
+	text-transform: uppercase;
+	color: #0e7490;
+}
+html.halo-scifi.dark .halo-auth .halo-label {
+	color: rgb(165 243 252 / 0.8);
+}
+html.halo-scifi .halo-auth .halo-btn-secondary {
+	border-color: rgb(8 145 178 / 0.25);
+}
+html.halo-scifi.dark .halo-auth .halo-btn-secondary {
+	border-color: rgb(94 231 255 / 0.2);
+	background-color: rgb(94 231 255 / 0.03);
+}
+html.halo-scifi .halo-auth .halo-btn-secondary:hover {
+	border-color: var(--scifi-cyan);
+	box-shadow: 0 0 18px -8px var(--scifi-glow);
+}
+@media (max-width: 1023px) {
+	html.halo-scifi .halo-auth {
+		grid-template-rows: minmax(13rem, 34dvh) 1fr;
+	}
+	html.halo-scifi .halo-auth__panel {
+		padding-top: 1.25rem;
+	}
+	html.halo-scifi .halo-auth__body {
+		margin: auto;
+	}
+}
+@media (max-width: 599px) {
+	html.halo-scifi .halo-auth__body {
+		padding: 1.4rem 1.25rem 1.3rem;
+	}
 }

@@ -43,8 +43,6 @@
 	let maxHistory = 20;
 	let rateLimit = 10;
 	let defaultReasoningEffort = 'xhigh';
-	// 空字符串表示「默认（不启用预算）」=> null
-	let defaultThinkingBudget: string = '';
 	let anthropicEffortPassthrough = true;
 
 	// Same words as the chat's thinking slider and the Hermes options panel.
@@ -56,23 +54,6 @@
 		{ value: 'xhigh', label: translateWithDefault($i18n, '超高', 'XHigh') },
 		{ value: 'max', label: translateWithDefault($i18n, '最大', 'Max') }
 	];
-
-	// 预算输入框（字符串）<-> 后端值（number|null）互转
-	const thinkingBudgetToString = (value: unknown): string => {
-		if (value === null || value === undefined || value === '') {
-			return '';
-		}
-		const parsed = Number(value);
-		return Number.isFinite(parsed) ? String(parsed) : '';
-	};
-	const thinkingBudgetToPayload = (value: string): number | null => {
-		const trimmed = String(value ?? '').trim();
-		if (trimmed === '') {
-			return null;
-		}
-		const parsed = Number(trimmed);
-		return Number.isFinite(parsed) ? Math.trunc(parsed) : null;
-	};
 	let ready = false;
 
 	let showGatewayModal = false;
@@ -140,7 +121,6 @@
 		max_history: normalizeMainNumber(maxHistory, 20),
 		rate_limit: normalizeMainNumber(rateLimit, 10),
 		default_reasoning_effort: defaultReasoningEffort,
-		default_max_thinking_tokens: thinkingBudgetToPayload(defaultThinkingBudget),
 		anthropic_effort_passthrough: Boolean(anthropicEffortPassthrough)
 	});
 
@@ -209,7 +189,6 @@
 		maxHistory = Number(loadedConfig?.max_history ?? 20);
 		rateLimit = Number(loadedConfig?.rate_limit ?? 10);
 		defaultReasoningEffort = loadedConfig?.default_reasoning_effort ?? 'xhigh';
-		defaultThinkingBudget = thinkingBudgetToString(loadedConfig?.default_max_thinking_tokens);
 		anthropicEffortPassthrough = loadedConfig?.anthropic_effort_passthrough ?? true;
 		gateways = cloneSettingsSnapshot(loadedGateways ?? []);
 		ready = true;
@@ -220,13 +199,13 @@
 	async function saveMainChanges() {
 		mainSaving = true;
 		try {
+			// No default_max_thinking_tokens: the backend leaves a budget it is not sent as it is.
 			const res = await updateHaloClawConfig(localStorage.token, {
 				enabled: haloclawEnabled,
 				default_model: resolveModelId(defaultModel),
 				max_history: Number(maxHistory),
 				rate_limit: Number(rateLimit),
 				default_reasoning_effort: defaultReasoningEffort,
-				default_max_thinking_tokens: thinkingBudgetToPayload(defaultThinkingBudget),
 				anthropic_effort_passthrough: Boolean(anthropicEffortPassthrough)
 			});
 
@@ -235,7 +214,6 @@
 			maxHistory = Number(res?.max_history ?? maxHistory);
 			rateLimit = Number(res?.rate_limit ?? rateLimit);
 			defaultReasoningEffort = res?.default_reasoning_effort ?? defaultReasoningEffort;
-			defaultThinkingBudget = thinkingBudgetToString(res?.default_max_thinking_tokens);
 			anthropicEffortPassthrough = res?.anthropic_effort_passthrough ?? anthropicEffortPassthrough;
 			syncMainBaseline();
 			await saveHandler?.();
@@ -255,7 +233,6 @@
 		maxHistory = Number(next.max_history ?? 20);
 		rateLimit = Number(next.rate_limit ?? 10);
 		defaultReasoningEffort = next.default_reasoning_effort ?? 'xhigh';
-		defaultThinkingBudget = thinkingBudgetToString(next.default_max_thinking_tokens);
 		anthropicEffortPassthrough = next.anthropic_effort_passthrough ?? true;
 		syncMainDirty();
 	};
@@ -466,15 +443,17 @@
 					{#if expandedSections.main}
 						<div transition:slide={{ duration: 200, easing: quintOut }} class="space-y-3">
 							<div class="grid grid-cols-1 md:grid-cols-2 gap-3">
-								<!-- Default Model -->
+								<!-- Default Model: a row of its own, so the five settings pair up
+								     (history | rate limit, reasoning effort | effort passthrough). -->
 								<div
-									class="glass-item px-4 py-3"
+									class="glass-item px-4 py-3 md:col-span-2"
 								>
 									<div class="flex items-center justify-between">
 										<div class="text-sm font-medium">{$i18n.t('Default Model')}</div>
 										<div class="w-[12rem]">
 											<HaloSelect
 												bind:value={defaultModel}
+												className="w-full"
 												on:change={syncMainDirty}
 												searchEnabled={true}
 												placeholder={$i18n.t('Select a model')}
@@ -538,28 +517,6 @@
 											<option value={effort.value}>{effort.label}</option>
 										{/each}
 									</select>
-								</div>
-
-								<!-- Default Thinking Budget -->
-								<div class="flex items-center justify-between glass-item px-4 py-3">
-									<Tooltip
-										content={$i18n.t(
-											'Default thinking token budget (overrides effort when set). Leave empty to use effort.'
-										)}
-									>
-										<div class="text-sm font-medium">
-											{$i18n.t('Default Thinking Budget (Tokens)')}
-										</div>
-									</Tooltip>
-									<input
-										class="w-24 text-sm bg-transparent outline-hidden text-right"
-										type="number"
-										min="0"
-										step="1024"
-										placeholder={$i18n.t('Default')}
-										bind:value={defaultThinkingBudget}
-										on:input={syncMainDirty}
-									/>
 								</div>
 
 								<!-- Anthropic Effort Passthrough (R4) -->

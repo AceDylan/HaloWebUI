@@ -10,6 +10,7 @@ import {
 	isHermesRunSteerable,
 	normalizeHermesRunOptions,
 	describeHermesReply,
+	describeHermesInternalNotice,
 	describeHermesRunNotice,
 	describeModeNotice,
 	describeTeamNotice,
@@ -412,6 +413,24 @@ describe('runner completion notices', () => {
 		expect(describeHermesRunNotice(notice, '<div>card</div>')).toBe(
 			'❌ reclaude 没有正常完成（error）'
 		);
+	});
+
+	it("names Hermes' own notices from an imported session, whatever the reply says", () => {
+		const delegation = parseHermesRunNotice({
+			role: 'user',
+			content: '[ASYNC DELEGATION BATCH COMPLETE — deleg_d2df0e09]',
+			hermes_notice: { source: 'hermes-delegation', run_id: 'deleg_d2df0e09' }
+		})!;
+		expect(delegation.runId).toBe('deleg_d2df0e09');
+		expect(
+			describeHermesRunNotice(delegation, '✅ reclaude 运行 deleg_d2df0e09 · 已完成\n\n正文')
+		).toBe('🧩 后台委派已完成');
+		const process = { ...delegation, agent: 'hermes-process', runId: 'proc_1ab3' };
+		expect(describeHermesRunNotice(process)).toBe('⚙️ 后台进程有结果');
+		const system = { ...delegation, agent: 'hermes-system', runId: '' };
+		expect(describeHermesRunNotice(system)).toBe('🔔 Hermes 系统提示');
+		// a runner's notice is not one of them
+		expect(describeHermesInternalNotice({ ...delegation, agent: 'reclaude' })).toBeNull();
 	});
 
 	it("leaves the person's own messages alone", () => {

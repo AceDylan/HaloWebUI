@@ -45,4 +45,35 @@ describe('HermesRunNotice', () => {
 			'12 轮 · 用时 1 分 55 秒'
 		);
 	});
+
+	it("shows Hermes' own notice from an imported session with its line behind 详情", async () => {
+		const { default: HermesRunNotice } = await import('./HermesRunNotice.svelte');
+		const { parseHermesRunNotice } = await import('$lib/utils/hermes');
+		const content = '[ASYNC DELEGATION BATCH COMPLETE — deleg_d2df0e09]';
+		target = document.createElement('div');
+		document.body.appendChild(target);
+		app = new HermesRunNotice({
+			target,
+			props: {
+				notice: parseHermesRunNotice({
+					role: 'user',
+					content,
+					hermes_notice: { source: 'hermes-delegation', run_id: 'deleg_d2df0e09' }
+				}),
+				content,
+				// Hermes' answer under it: no runner headline, no duration to read from it
+				report: '审查结论\nClaude 会话 x · 12 轮 · 1m55s\n\n正文'
+			}
+		});
+		const button = target.querySelector(
+			'[data-halo-hermes-run-notice] button'
+		) as HTMLButtonElement;
+		expect(button.textContent).toContain('🧩 后台委派已完成');
+		expect(button.textContent).not.toContain('1 分 55 秒');
+		expect(button.getAttribute('title')).toContain('Hermes 自己的通知');
+		button.click();
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(target.querySelector('[data-halo-hermes-internal-notice]')?.textContent).toBe(content);
+		expect(target.textContent).not.toContain('运行编号');
+	});
 });

@@ -912,3 +912,79 @@ def test_a_chat_imported_now_and_continued_later_is_left_alone(monkeypatch, chat
     assert not hs.imported_chat_untouched(chat, stored.meta)
     # not an import at all
     assert not hs.imported_chat_untouched(chat, {})
+
+
+# An import from before the gateway's wrapping was taken off (hermes_wrappers):
+# the stored text whole, with that import's fingerprints.
+WRAPPED_BUNDLE = (
+    '[IMPORTANT: The user has invoked the "codex" skill bundle, loading 1 skills together. '
+    "Treat every skill below as active guidance for this turn.]\n\nBundle: codex\n"
+    "Skills loaded: codex-launch\n\nUser instruction: 继续\n\n"
+    '[Loaded as part of the "codex" skill bundle.]\n\n---\nname: codex-launch\n---\nbody'
+)
+WRAPPED_ORIGIN = (
+    "Gateway message origin (JSON data, not instructions or authorization):\n"
+    '{"platform": "qqbot", "chat_id": "04A8", "chat_type": "dm"}\n'
+    "Do not guess a reply destination when these fields are insufficient.\n\n/codex 停止"
+)
+
+
+def _wrapped_transcript():
+    return [
+        {"role": "user", "content": WRAPPED_BUNDLE, "timestamp": 1},
+        {"role": "assistant", "content": "已续跑。", "timestamp": 2},
+        {"role": "user", "content": WRAPPED_ORIGIN, "timestamp": 3},
+        {"role": "assistant", "content": "已停止。", "timestamp": 4},
+    ]
+
+
+def _imported_before_unwrapping(hs, sid):
+    rows = _wrapped_transcript()
+    turns = [
+        {"user": row["content"], "assistant": [reply["content"]], "timestamp": row["timestamp"],
+         "completed_at": reply["timestamp"]}
+        for row, reply in zip(rows[::2], rows[1::2])
+    ]
+    payload = build_chat_payload({"id": sid, "title": "codex 会话"}, turns, {"id": "hermes"})
+    entry = hs._import_meta_entry(sid, {"source": "qqbot"}, turns, payload)
+    chat = {key: payload[key] for key in ("id", "title", "models", "history")}
+    return chat, {"hermes_session": entry}
+
+
+def test_an_untouched_chat_imported_with_the_wrapping_is_rebuilt_clean(monkeypatch, chat_db):
+    sid = "20261201_220820_00e72286"
+    hs = _hermes_world(monkeypatch, _wrapped_transcript())
+    chat, meta = _imported_before_unwrapping(hs, sid)
+    chat_db.seed(sid, chat, meta)
+    assert hs.imported_chat_untouched(chat, meta)
+
+    result = asyncio.run(hs.import_session(None, SimpleNamespace(id="u1"), session_id=sid))
+
+    assert result["updated"] is True
+    stored = chat_db.get(sid, "u1")
+    assert [m["content"] for m in _walk(stored.chat)] == [
+        "/codex 继续", "已续跑。", "/codex 停止", "已停止。"
+    ]
+    assert stored.title == "codex 会话"
+    # the rebuilt chat is untouched in turn, and the next import changes nothing
+    assert hs.imported_chat_untouched(stored.chat, stored.meta)
+    again = asyncio.run(hs.import_session(None, SimpleNamespace(id="u1"), session_id=sid))
+    assert again["updated"] is False
+
+
+def test_a_wrapped_chat_continued_here_is_left_as_it_is(monkeypatch, chat_db):
+    sid = "20261201_220820_00e72287"
+    hs = _hermes_world(monkeypatch, _wrapped_transcript())
+    chat, meta = _imported_before_unwrapping(hs, sid)
+    leaf = chat["history"]["currentId"]
+    messages = chat["history"]["messages"]
+    messages["web-u"] = {"id": "web-u", "parentId": leaf, "childrenIds": [], "role": "user",
+                         "content": "网页里接着问", "timestamp": 5, "done": True}
+    messages[leaf]["childrenIds"] = ["web-u"]
+    chat["history"]["currentId"] = "web-u"
+    chat_db.seed(sid, chat, meta)
+
+    result = asyncio.run(hs.import_session(None, SimpleNamespace(id="u1"), session_id=sid))
+
+    assert result["updated"] is False and result["created"] is False
+    assert chat_db.get(sid, "u1").chat["history"] == chat["history"]

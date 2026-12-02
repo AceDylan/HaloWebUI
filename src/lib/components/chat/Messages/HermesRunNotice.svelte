@@ -1,5 +1,6 @@
 <script lang="ts">
 	import {
+		describeHermesInternalNotice,
 		describeHermesRunNotice,
 		describeModeNotice,
 		describeTeamNotice,
@@ -29,11 +30,15 @@
 	$: team = describeTeamNotice(notice, content);
 	// A 精答 answer / a discussion's conclusion sent back to the chat it was dispatched from.
 	$: mode = team ? null : describeModeNotice(notice, content);
+	// Hermes' own notice in an imported Telegram / QQ session; the reply under it is Hermes'.
+	$: internal = describeHermesInternalNotice(notice);
 	$: headline = team
 		? team.headline
 		: mode
 			? `${mode.headline} · 已送达`
-			: [describeHermesRunNotice(notice, report), duration].filter(Boolean).join(' · ');
+			: internal
+				? internal
+				: [describeHermesRunNotice(notice, report), duration].filter(Boolean).join(' · ');
 </script>
 
 <div class="flex w-full flex-col items-center py-1" data-halo-hermes-run-notice>
@@ -45,7 +50,9 @@
 			? '协作任务的结论（由协作台发来，不是你发的消息）'
 			: mode
 				? `${mode.label}的结果（发回这个对话，不是你发的消息）`
-				: '后台任务完成通知（由 runner 发送，不是你发的消息）'}
+				: internal
+					? 'Hermes 自己的通知（不是你发的消息）'
+					: '后台任务完成通知（由 runner 发送，不是你发的消息）'}
 		on:click={() => {
 			open = !open;
 		}}
@@ -67,6 +74,8 @@
 						data-halo-mode-notice-link>在{mode.label}打开 →</a
 					>
 				{/if}
+			{:else if internal}
+				<div class="whitespace-pre-wrap break-all" data-halo-hermes-internal-notice>{content}</div>
 			{:else if team}
 				<div class="whitespace-pre-wrap break-all">{content}</div>
 				{#if team.teamId}
@@ -84,12 +93,12 @@
 					<div class="break-all">运行编号：<span class="font-mono">{notice.runId}</span></div>
 				{/if}
 			{/if}
-			{#if !team && !mode && notice.sessionId}
+			{#if !team && !mode && !internal && notice.sessionId}
 				<div class="break-all">
 					{notice.sessionLabel || '会话'}：<span class="font-mono">{notice.sessionId}</span>
 				</div>
 			{/if}
-			{#if !team && !mode && !notice.runId && !notice.sessionId}
+			{#if !team && !mode && !internal && !notice.runId && !notice.sessionId}
 				<div class="whitespace-pre-wrap break-all">{content}</div>
 			{/if}
 		</div>

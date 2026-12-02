@@ -29,6 +29,13 @@ from open_webui.utils.hermes_agent import (
     _serialize_blocks,
     is_hermes_agent_model,
 )
+from open_webui.utils.hermes_wrappers import (
+    REPLY_QUOTE_PREFIX,
+    clean_session_preview,
+    internal_notice,
+    is_continuation_nudge,
+    unwrap_user_text,
+)
 
 log = logging.getLogger(__name__)
 log.setLevel(SRC_LOG_LEVELS.get("MAIN", logging.INFO))
@@ -241,7 +248,7 @@ async def list_sessions(
             "id": item["id"],
             "source": item.get("source") or source,
             "title": (item.get("title") or "").strip(),
-            "preview": (item.get("preview") or "").strip(),
+            "preview": clean_session_preview(item.get("preview") or ""),
             "message_count": item.get("message_count") or 0,
             "started_at": item.get("started_at"),
             "last_active": item.get("last_active"),
@@ -321,7 +328,7 @@ async def _fetch_search_pool(request, user, model_id: Optional[str] = None) -> l
                     "id": sid,
                     "source": item.get("source") or src,
                     "title": (item.get("title") or "").strip(),
-                    "preview": (item.get("preview") or "").strip(),
+                    "preview": clean_session_preview(item.get("preview") or ""),
                     "message_count": item.get("message_count") or 0,
                     "started_at": item.get("started_at"),
                     "last_active": item.get("last_active"),
@@ -493,6 +500,13 @@ def fold_transcript(messages: list[dict]) -> list[dict]:
     A turn may end up with no reply at all (a question the session never
     answered); build_chat_payload leaves its user message as the leaf instead
     of inventing an empty reply.
+
+    What the gateway wrapped around a message (a skill bundle, the origin
+    block, image and file notes, the knowledge-base recall list) is taken off
+    (hermes_wrappers.unwrap_user_text); hermes' own notices (a background
+    delegation or process reporting back) become notice lines with no report
+    of their own; the agent loop's re-prompts are no turn, the reply after one
+    stays in the turn it continues.
     """
     turns: list[dict] = []
     current: Optional[dict] = None
@@ -506,9 +520,18 @@ def fold_transcript(messages: list[dict]) -> list[dict]:
         role = message.get("role")
         if role == "user":
             text = _text(message.get("content"))
+            if is_continuation_nudge(text):
+                continue
             notice = split_run_notice(text)
+            internal = None if notice else internal_notice(text, message.get("display_kind"))
+            if notice:
+                shown = notice["notice"]
+            elif internal:
+                shown = internal["notice"]
+            else:
+                shown = unwrap_user_text(text)
             current = {
-                "user": notice["notice"] if notice else text,
+                "user": shown,
                 "assistant": [],
                 "timestamp": _timestamp(message),
                 "completed_at": None,
@@ -521,6 +544,11 @@ def fold_transcript(messages: list[dict]) -> list[dict]:
                 if notice["report"]:
                     current["assistant"].append(notice["report"])
                     current["completed_at"] = current["timestamp"]
+            elif internal:
+                current["notice"] = {
+                    "source": internal["source"],
+                    "run_id": internal["run_id"][:128],
+                }
             turns.append(current)
         elif role == "assistant":
             if current is None:
@@ -602,10 +630,16 @@ def build_chat_payload(session: dict, turns: list[dict], model: dict) -> dict:
     title = (session.get("title") or "").strip()
     if not title:
         for turn in turns:
-            if turn.get("notice") or not turn["user"].strip():
+            if turn.get("notice"):
                 continue
-            title = turn["user"].strip().splitlines()[0][:60]
-            break
+            # What the person said, not the quote of the message they replied to.
+            lines = [
+                line.strip() for line in turn["user"].splitlines()
+                if line.strip() and not line.startswith(REPLY_QUOTE_PREFIX)
+            ]
+            if lines:
+                title = lines[0][:60]
+                break
     return {
         "id": session["id"],
         "title": title or "Hermes session",

@@ -628,12 +628,27 @@ export const getRunReportRunId = (content: unknown): string | null =>
 	(typeof content === 'string' ? content : '').split('\n', 1)[0].match(REPORT_HEADLINE_RE)?.[3] ??
 	null;
 
+// Hermes' own notices in a Telegram / QQ session brought in by 导入 (backend
+// hermes_wrappers.internal_notice): a background delegation or process
+// reporting back to Hermes, not a runner's report to the person.
+const HERMES_INTERNAL_NOTICES: Record<string, string> = {
+	'hermes-delegation': '🧩 后台委派已完成',
+	'hermes-process': '⚙️ 后台进程有结果',
+	'hermes-system': '🔔 Hermes 系统提示'
+};
+
+/** The notice line for one of Hermes' own notices, or null for any other notice. */
+export const describeHermesInternalNotice = (notice: HermesRunNotice): string | null =>
+	HERMES_INTERNAL_NOTICES[notice.agent] ?? null;
+
 /**
  * "✅ reclaude 已完成" for the notice line. With the report under it, the
  * runner's own headline wins: it knows more than the status word (a run parked
  * until the quota resets ends as "error" but resumes by itself).
  */
 export const describeHermesRunNotice = (notice: HermesRunNotice, report?: unknown): string => {
+	const internal = describeHermesInternalNotice(notice);
+	if (internal) return internal;
 	const headline = (typeof report === 'string' ? report : '')
 		.split('\n', 1)[0]
 		.match(REPORT_HEADLINE_RE);

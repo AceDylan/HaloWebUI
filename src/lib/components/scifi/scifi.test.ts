@@ -79,7 +79,7 @@ describe("app.html's boot script for the layer", () => {
 
 	const boot = ({ stored = null as string | null, framed = false, denied = false } = {}) => {
 		const classes = new Set<string>();
-		const win: any = {};
+		const win: { parent?: unknown } = {};
 		win.parent = framed ? {} : win;
 		const env = {
 			window: win,

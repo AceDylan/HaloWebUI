@@ -1,13 +1,14 @@
 // The empty state of the workspace lists: the line always; under the sci-fi layer the star
 // core and the page's own create action (both hidden without it by the component's styles).
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import type { ComponentType, SvelteComponent } from 'svelte';
 import { installDominoDom } from '$lib/test-support/domino-dom';
 
 installDominoDom('http://localhost/workspace/prompts');
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-let StarcoreEmpty: any;
-const apps: any[] = [];
+let StarcoreEmpty: ComponentType;
+const apps: SvelteComponent[] = [];
 
 beforeAll(async () => {
 	StarcoreEmpty = (await import('./StarcoreEmpty.svelte')).default;

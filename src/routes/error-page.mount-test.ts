@@ -2,11 +2,14 @@
 // (the stage and the line are drawn only under html.halo-scifi, scifi-instruments.css), and
 // the way back on the Halo buttons; Back is left to the Hub inside its frame.
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import type { ComponentType, SvelteComponent } from 'svelte';
+import type { Writable } from 'svelte/store';
 import { installDominoDom } from '$lib/test-support/domino-dom';
 
 installDominoDom('http://localhost/no-such-page');
 
-const nav = vi.hoisted(() => ({ page: null as any, framed: false }));
+type PageState = { status: number; error: { message: string } };
+const nav = vi.hoisted(() => ({ page: null as unknown as Writable<PageState>, framed: false }));
 vi.mock('$app/stores', async () => {
 	const { writable } = await import('svelte/store');
 	nav.page = writable({ status: 404, error: { message: 'Not Found' } });
@@ -15,8 +18,8 @@ vi.mock('$app/stores', async () => {
 vi.mock('$lib/utils/hub-embed', () => ({ isFramed: () => nav.framed }));
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-let ErrorPage: any;
-const apps: any[] = [];
+let ErrorPage: ComponentType;
+const apps: SvelteComponent[] = [];
 
 beforeAll(async () => {
 	ErrorPage = (await import('./+error.svelte')).default;

@@ -24,6 +24,7 @@
 	import Plus from '../icons/Plus.svelte';
 	import ChevronRight from '../icons/ChevronRight.svelte';
 	import Spinner from '../common/Spinner.svelte';
+	import StarcoreEmpty from '$lib/components/scifi/StarcoreEmpty.svelte';
 	import Tooltip from '../common/Tooltip.svelte';
 	import { capitalizeFirstLetter } from '$lib/utils';
 	import HaloSelect from '$lib/components/common/HaloSelect.svelte';
@@ -259,6 +260,7 @@
 		{#each filteredItems as prompt}
 			<div
 				class="glass-item flex space-x-4 cursor-pointer w-full px-4 py-3 transition"
+				data-halo-card
 			>
 				<div class=" flex flex-1 space-x-4 cursor-pointer w-full">
 					<a href={`/workspace/prompts/edit?id=${encodeURIComponent(prompt.id)}`}>
@@ -396,13 +398,13 @@
 		{/each}
 			</div>
 			{:else}
-			<div class="workspace-empty-state">
-				<p class="text-sm text-gray-500 dark:text-gray-400">
-					{query
-						? $i18n.t('No prompts found matching your search')
-						: $i18n.t('No prompts yet. Create your first prompt to get started.')}
-				</p>
-			</div>
+			<StarcoreEmpty
+				message={query
+					? $i18n.t('No prompts found matching your search')
+					: $i18n.t('No prompts yet. Create your first prompt to get started.')}
+				actionLabel={query ? '' : $i18n.t('Create')}
+				href="/workspace/prompts/create"
+			/>
 			{/if}
 
 		{#if totalPages > 1}

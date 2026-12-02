@@ -3314,7 +3314,8 @@ html.halo-scifi.dark .halo-page-notice {
 	height: 2.75rem;
 	margin-bottom: 1.125rem;
 }
-.workspace-empty-state > :first-child:is(.text-sm.font-medium, .text-base.font-semibold, h2) {
+.workspace-empty-state
+	> :is(:first-child, .sf-empty__emblem + *):is(.text-sm.font-medium, .text-base.font-semibold, h2) {
 	font-family: var(--font-display);
 	letter-spacing: -0.01em;
 }

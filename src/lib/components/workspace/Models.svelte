@@ -36,6 +36,7 @@
 	import ChevronRight from '../icons/ChevronRight.svelte';
 	import Switch from '../common/Switch.svelte';
 	import Spinner from '../common/Spinner.svelte';
+	import StarcoreEmpty from '$lib/components/scifi/StarcoreEmpty.svelte';
 	import { capitalizeFirstLetter } from '$lib/utils';
 	import { getModelChatDisplayName, getModelDisplayParts } from '$lib/utils/model-display';
 	import HaloSelect from '$lib/components/common/HaloSelect.svelte';
@@ -495,6 +496,7 @@
 			{@const favorite = favoriteRefs.includes(modelRef(model.id))}
 			<div
 				class="glass-item flex flex-col cursor-pointer w-full px-4 py-3 transition"
+				data-halo-card
 				id="model-item-{model.id}"
 			>
 				<div class="flex gap-4 mt-0.5 mb-0.5">
@@ -693,13 +695,13 @@
 		{/each}
 			</div>
 			{:else}
-			<div class="workspace-empty-state">
-				<p class="text-sm text-gray-500 dark:text-gray-400">
-					{searchValue
-						? $i18n.t('No assistants found matching your search')
-						: $i18n.t('No assistants yet. Create your first assistant to get started.')}
-				</p>
-			</div>
+			<StarcoreEmpty
+				message={searchValue
+					? $i18n.t('No assistants found matching your search')
+					: $i18n.t('No assistants yet. Create your first assistant to get started.')}
+				actionLabel={searchValue ? '' : $i18n.t('Create')}
+				href="/workspace/models/create"
+			/>
 			{/if}
 	</div>
 

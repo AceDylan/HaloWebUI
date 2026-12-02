@@ -33,6 +33,7 @@
 	import Plus from '../icons/Plus.svelte';
 	import ChevronRight from '../icons/ChevronRight.svelte';
 	import Spinner from '../common/Spinner.svelte';
+	import StarcoreEmpty from '$lib/components/scifi/StarcoreEmpty.svelte';
 	import { capitalizeFirstLetter } from '$lib/utils';
 	import HaloSelect from '$lib/components/common/HaloSelect.svelte';
 	import Dropdown from '$lib/components/common/Dropdown.svelte';
@@ -292,6 +293,7 @@
 		{#each filteredItems as func (func.id)}
 			<div
 				class="glass-item flex space-x-4 cursor-pointer w-full px-4 py-3 transition"
+				data-halo-card
 			>
 				<a
 					class=" flex flex-1 space-x-3.5 cursor-pointer w-full"
@@ -302,14 +304,14 @@
 							<Tooltip content={func?.meta?.description ?? ''} placement="top-start">
 								<div class=" font-semibold flex items-center gap-1.5">
 									<div
-										class=" text-xs font-bold px-1 rounded-sm uppercase line-clamp-1 bg-gray-500/20 text-gray-700 dark:text-gray-200"
+										class=" shrink-0 whitespace-nowrap text-xs font-bold px-1 rounded-sm uppercase bg-gray-500/20 text-gray-700 dark:text-gray-200"
 									>
 										{func.type}
 									</div>
 
 									{#if func?.meta?.manifest?.version}
 										<div
-											class="text-xs font-bold px-1 rounded-sm line-clamp-1 bg-gray-500/20 text-gray-700 dark:text-gray-200"
+											class="shrink-0 whitespace-nowrap text-xs font-bold px-1 rounded-sm bg-gray-500/20 text-gray-700 dark:text-gray-200"
 										>
 											v{func?.meta?.manifest?.version ?? ''}
 										</div>
@@ -465,13 +467,13 @@
 		{/each}
 			</div>
 			{:else}
-			<div class="workspace-empty-state">
-				<p class="text-sm text-gray-500 dark:text-gray-400">
-					{query
-						? $i18n.t('No functions found matching your search')
-						: $i18n.t('No functions yet. Create your first function to get started.')}
-				</p>
-			</div>
+			<StarcoreEmpty
+				message={query
+					? $i18n.t('No functions found matching your search')
+					: $i18n.t('No functions yet. Create your first function to get started.')}
+				actionLabel={query ? '' : $i18n.t('Create')}
+				href="/workspace/functions/create"
+			/>
 			{/if}
 		</section>
 

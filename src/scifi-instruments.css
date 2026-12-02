@@ -15,6 +15,8 @@
    - the screens before the app: the error page on the star core's stage (the splash's, drawn
      in app.html), the sign-in form on a glass console. app.html's boot script puts the class
      on there from the remembered switch (scifi.ts SCIFI_KEY);
+   - the workspace lists: prompt, tool, function and assistant cards ([data-halo-card]) with a
+     still edge light and corners (empty lists: scifi/StarcoreEmpty.svelte);
    Everything here stands still: reading text never moves, and the reply's plate is drawn
    with a border and background layers only (no backdrop blur, no outer glow: every reply
    on a long chat paints it, and content-visibility clips what reaches past the message).
@@ -1104,4 +1106,50 @@ html.halo-scifi .halo-auth .halo-btn-secondary:hover {
 	html.halo-scifi .halo-auth__body {
 		padding: 1.4rem 1.25rem 1.3rem;
 	}
+}
+
+/* ------------------------------------------------------------------ workspace cards
+   Prompts, tools, functions and assistants ([data-halo-card]): the instrument edge light
+   along the top and two corner marks, drawn as background images over the card's own colour
+   (nothing moves; opening one still locks on with light, scifi-cinema.css). */
+
+html.halo-scifi [data-halo-card] {
+	border-color: rgb(8 145 178 / 0.16);
+	background-image: linear-gradient(
+			90deg,
+			transparent 8%,
+			rgb(8 145 178 / 0.45) 34%,
+			rgb(124 58 237 / 0.3) 66%,
+			transparent 92%
+		),
+		linear-gradient(var(--sf-corner) 0 0), linear-gradient(var(--sf-corner) 0 0),
+		linear-gradient(var(--sf-corner) 0 0), linear-gradient(var(--sf-corner) 0 0);
+	background-position:
+		0 0,
+		left 7px top 7px,
+		left 7px top 7px,
+		right 7px bottom 7px,
+		right 7px bottom 7px;
+	background-size:
+		100% 1px,
+		9px 1px,
+		1px 9px,
+		9px 1px,
+		1px 9px;
+	background-repeat: no-repeat;
+}
+html.halo-scifi.dark [data-halo-card] {
+	border-color: rgb(94 231 255 / 0.12);
+	background-image: linear-gradient(
+			90deg,
+			transparent 8%,
+			rgb(94 231 255 / 0.5) 34%,
+			rgb(167 139 250 / 0.36) 66%,
+			transparent 92%
+		),
+		linear-gradient(var(--sf-corner) 0 0), linear-gradient(var(--sf-corner) 0 0),
+		linear-gradient(var(--sf-corner) 0 0), linear-gradient(var(--sf-corner) 0 0);
+}
+html.halo-scifi [data-halo-card]:hover {
+	border-color: rgb(8 145 178 / 0.4);
 }

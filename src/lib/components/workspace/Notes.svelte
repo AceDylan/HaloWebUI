@@ -19,6 +19,7 @@
 	import Plus from '../icons/Plus.svelte';
 	import GarbageBin from '../icons/GarbageBin.svelte';
 	import Spinner from '../common/Spinner.svelte';
+	import StarcoreEmpty from '$lib/components/scifi/StarcoreEmpty.svelte';
 	import HaloSelect from '$lib/components/common/HaloSelect.svelte';
 
 	const i18n = getContext('i18n');
@@ -689,13 +690,13 @@
 				</div>
 			{:else}
 				{#if !loadError}
-				<div class="workspace-empty-state">
-					<p class="text-sm text-gray-500 dark:text-gray-400">
-						{query
-							? $i18n.t('No notes found matching your search')
-							: $i18n.t('No notes yet. Create your first note to get started.')}
-					</p>
-				</div>
+				<StarcoreEmpty
+					message={query
+						? $i18n.t('No notes found matching your search')
+						: $i18n.t('No notes yet. Create your first note to get started.')}
+					actionLabel={query ? '' : $i18n.t('Create')}
+					on:action={openCreateModal}
+				/>
 				{/if}
 			{/each}
 		</section>

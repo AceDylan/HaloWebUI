@@ -32,6 +32,7 @@
 	import Modal from '../common/Modal.svelte';
 	import ConfirmDialog from '../common/ConfirmDialog.svelte';
 	import Spinner from '../common/Spinner.svelte';
+	import StarcoreEmpty from '$lib/components/scifi/StarcoreEmpty.svelte';
 	import AccessControlModal from './common/AccessControlModal.svelte';
 
 	import Search from '../icons/Search.svelte';
@@ -927,27 +928,22 @@
 					{/each}
 				</div>
 			{:else}
-				<div class="workspace-empty-state">
-					<div class="text-sm font-medium text-gray-900 dark:text-gray-100">
-						{$i18n.t('No installed skill packages')}
-					</div>
-					<div class="mt-1 text-sm text-gray-500 dark:text-gray-400">
-						{mainQuery
-							? $i18n.t('No installed skills match your search.')
-							: $i18n.t(
-									'Install a skill from the Skill Store, import from a link, or upload a ZIP package.'
-								)}
-					</div>
-					<div class="mt-4 flex flex-wrap items-center justify-center gap-2">
-						<button class="workspace-primary-button" on:click={() => (showStore = true)}>
-							<Plus className="size-4" />
-							<span>{$i18n.t('Install Skill')}</span>
-						</button>
-						<a class="workspace-secondary-button" href="/workspace/prompts">
-							{$i18n.t('Open Prompts')}
-						</a>
-					</div>
-				</div>
+				<StarcoreEmpty
+					title={$i18n.t('No installed skill packages')}
+					message={mainQuery
+						? $i18n.t('No installed skills match your search.')
+						: $i18n.t(
+								'Install a skill from the Skill Store, import from a link, or upload a ZIP package.'
+							)}
+				>
+					<button class="workspace-primary-button" on:click={() => (showStore = true)}>
+						<Plus className="size-4" />
+						<span>{$i18n.t('Install Skill')}</span>
+					</button>
+					<a class="workspace-secondary-button" href="/workspace/prompts">
+						{$i18n.t('Open Prompts')}
+					</a>
+				</StarcoreEmpty>
 			{/if}
 		</section>
 	</div>

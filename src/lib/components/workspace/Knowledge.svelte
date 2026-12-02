@@ -27,6 +27,7 @@
 	import Search from '../icons/Search.svelte';
 	import Plus from '../icons/Plus.svelte';
 	import Spinner from '../common/Spinner.svelte';
+	import StarcoreEmpty from '$lib/components/scifi/StarcoreEmpty.svelte';
 	import { capitalizeFirstLetter } from '$lib/utils';
 	import Tooltip from '../common/Tooltip.svelte';
 	import HaloSelect from '$lib/components/common/HaloSelect.svelte';
@@ -304,13 +305,13 @@
 				</button>
 			{/if}
 		{:else}
-			<div class="workspace-empty-state">
-				<p class="text-sm text-gray-500 dark:text-gray-400">
-					{query
-						? $i18n.t('No knowledge found matching your search')
-						: $i18n.t('No knowledge yet. Create your first knowledge base to get started.')}
-				</p>
-			</div>
+			<StarcoreEmpty
+				message={query
+					? $i18n.t('No knowledge found matching your search')
+					: $i18n.t('No knowledge yet. Create your first knowledge base to get started.')}
+				actionLabel={query ? '' : $i18n.t('Create')}
+				on:action={() => goto('/workspace/knowledge/create')}
+			/>
 		{/each}
 		</section>
 

@@ -115,6 +115,8 @@
 	import DeleteConfirmDialog from '$lib/components/common/ConfirmDialog.svelte';
 
 	import Error from './Error.svelte';
+	import HermesErrorRecovery, { showsHermesRecovery } from './HermesErrorRecovery.svelte';
+	import { noticeHermesDownOnSend } from '$lib/stores/hermes-health';
 	import Citations from './Citations.svelte';
 	import CodeExecutions from './CodeExecutions.svelte';
 	import ContentRenderer from './ContentRenderer.svelte';
@@ -616,6 +618,25 @@
 	$: hasVisibleMessageFiles = messageHasVisibleFiles(message?.files);
 	$: hasVisibleDiscussion = message?.discussion?.enabled === true;
 	$: renderableMessageError = getRenderableMessageError(message?.error, message?.files);
+	// 「继续」 / 「换模型重试」 under the chat's last Hermes reply that ended in an error.
+	$: hermesRecovery = showsHermesRecovery({
+		hermes: isAgentReply,
+		error: renderableMessageError,
+		last: isLastMessage,
+		done: message?.done,
+		readOnly
+	});
+	// The model that reply ran with: what hermes reported, else what the message asked for
+	// ('' = hermes' default).
+	type HermesRunModel = { model?: string | null } | null | undefined;
+	type RecordedRun = { hermesRun?: HermesRunModel; hermes_run?: HermesRunModel };
+	$: recordedRun = message as unknown as RecordedRun;
+	$: hermesUsedModel = String(
+		recordedRun?.hermesRun?.model ??
+			recordedRun?.hermes_run?.model ??
+			sentHermesOptions?.model ??
+			''
+	);
 	$: hasAnyThinkingOutput =
 		hasDetailsOfType(messageContent, 'reasoning') || hasRawThinkingOutput(messageContent);
 	$: hasActiveThinkingOutput =
@@ -2175,6 +2196,17 @@
 													? message.content
 													: renderableMessageError}
 											/>
+											{#if hermesRecovery}
+												<HermesErrorRecovery
+													usedModel={hermesUsedModel}
+													onContinue={() => {
+														noticeHermesDownOnSend();
+														submitMessage(message.id, '继续');
+													}}
+													onRetryWithModel={(choice) =>
+														regenerateResponse(message, { hermesModel: choice })}
+												/>
+											{/if}
 										{/if}
 
 										{#if message.code_executions}

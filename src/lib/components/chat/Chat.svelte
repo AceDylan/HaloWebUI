@@ -955,6 +955,9 @@
 	// A failed edit retried without its reference images: the image request of
 	// this one regeneration has no source ("none"), the reply records it.
 	let _pendingImageSourceScope: 'none' | null = null;
+	// 「换模型重试」 under a failed Hermes reply: this one regeneration runs with that model
+	// (model '' = hermes' default) instead of the one the message recorded.
+	let _pendingHermesModel: { model: string; provider: string } | null = null;
 
 	// Chat Input
 	let prompt = '';
@@ -6266,10 +6269,13 @@
 		const files = structuredClone(chatFiles);
 		// The hermes choices of the message this reply answers (regenerating
 		// an older reply keeps its dispatch and model).
-		const replyHermesOptions = hermesOptionsForReply(
+		const recordedHermesOptions = hermesOptionsForReply(
 			_history.messages[responseMessage?.parentId]?.hermesOptions,
 			hermesOptions
 		);
+		const replyHermesOptions = _pendingHermesModel
+			? { ...recordedHermesOptions, ..._pendingHermesModel }
+			: recordedHermesOptions;
 
 		resetAutoScrollLock();
 		scrollToBottom();
@@ -6846,6 +6852,9 @@
 			modelId?: string;
 			// A failed image edit drawn again from the prompt alone.
 			withoutImageReferences?: boolean;
+			// A failed Hermes reply answered again with another of hermes' models
+			// (「换模型重试」); the composer keeps it for the chat's next messages.
+			hermesModel?: { model: string; provider: string };
 		} = {}
 	) => {
 		// A reply that failed before running anything has nothing to redo.
@@ -6891,6 +6900,10 @@
 			}
 			if (options.instruction) _pendingInstruction = options.instruction;
 			if (options.withoutImageReferences) _pendingImageSourceScope = 'none';
+			if (options.hermesModel) {
+				_pendingHermesModel = { ...options.hermesModel };
+				hermesOptions = { ...hermesOptions, ...options.hermesModel };
+			}
 
 			try {
 				if (options.modelId) {
@@ -6925,6 +6938,7 @@
 				webSearchMode = origWebSearchMode;
 				_pendingInstruction = null;
 				_pendingImageSourceScope = null;
+				_pendingHermesModel = null;
 			}
 		}
 	};

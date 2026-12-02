@@ -35,6 +35,10 @@
 		}
 	}}
 	type="button"
+	role="checkbox"
+	aria-checked={_state === 'checked' ? 'true' : indeterminate ? 'mixed' : 'false'}
+	data-halo-checkbox
+	data-state={_state}
 	{disabled}
 >
 	<div class="top-0 left-0 absolute w-full flex justify-center">

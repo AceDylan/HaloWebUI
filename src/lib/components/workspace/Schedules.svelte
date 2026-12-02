@@ -2,7 +2,19 @@
 	import { onDestroy, onMount, tick } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import { formatError } from '$lib/utils/format-error';
-	import { ChevronRight, FileText, Pause, Pencil, Play, Plus, RefreshCw, Trash2, X } from 'lucide-svelte';
+	import {
+		ChevronRight,
+		FileText,
+		MessageCircle,
+		Pause,
+		Pencil,
+		Play,
+		Plus,
+		RefreshCw,
+		Trash2,
+		X
+	} from 'lucide-svelte';
+	import { goto } from '$app/navigation';
 
 	import {
 		createHermesJob,
@@ -23,7 +35,11 @@
 		setTeamSchedule,
 		type TeamScheduleListItem
 	} from '$lib/apis/teams';
-	import { config } from '$lib/stores';
+	import { config, models } from '$lib/stores';
+	import { handOff, HANDOFF_PATH } from '$lib/utils/handoff';
+	import { isHermesAgentModel } from '$lib/utils/hermes';
+	import { getModelSelectionId } from '$lib/utils/model-identity';
+	import { scheduleOutputDraft } from './schedule-handoff';
 	import { scheduleWhen } from '$lib/components/teams/repeat';
 	import ConfirmDialog from '$lib/components/common/ConfirmDialog.svelte';
 	import HaloSelect from '$lib/components/common/HaloSelect.svelte';
@@ -358,6 +374,32 @@
 	const outputTime = (name: string) => {
 		const match = /^(\d{4})-(\d{2})-(\d{2})_(\d{2})-(\d{2})/.exec(name);
 		return match ? `${Number(match[2])} 月 ${Number(match[3])} 日 ${match[4]}:${match[5]}` : name;
+	};
+
+	// 「接着聊」: a new Hermes chat with this output quoted in the message box (not sent), so
+	// the person asks about it in their own words (schedule-handoff.ts).
+	$: hermesModelId = (() => {
+		const hermes = ($models ?? []).find((model) =>
+			isHermesAgentModel(model, $config?.hermes_agent_model_ids)
+		);
+		return hermes ? getModelSelectionId(hermes) : ($config?.hermes_agent_model_ids?.[0] ?? '');
+	})();
+	const chatAbout = (job: HermesJob, item: HermesJobOutput) => {
+		const stored = handOff(typeof sessionStorage === 'undefined' ? null : sessionStorage, {
+			to: 'chat',
+			text: scheduleOutputDraft({
+				task: job.name,
+				when: outputTime(item.name),
+				content: item.content,
+				truncated: item.truncated
+			}),
+			models: hermesModelId ? [hermesModelId] : []
+		});
+		if (!stored) {
+			toast.error('没能把这份产出带到对话里');
+			return;
+		}
+		void goto(HANDOFF_PATH.chat);
 	};
 
 	const startNew = () => {
@@ -1080,6 +1122,18 @@
 										<div class="sch-output-body">
 											<ReportMarkdown id="schedule-{job.id}-{i}" content={item.content} />
 										</div>
+										<div class="sch-output-foot">
+											<button
+												type="button"
+												class="sch-action is-primary"
+												title="新开一个 Hermes 对话，输入框里引用这份产出，补一句问题再发"
+												on:click={() => chatAbout(job, item)}
+												data-schedule-output-chat
+											>
+												<MessageCircle class="size-3.5" strokeWidth={2.25} />
+												接着聊
+											</button>
+										</div>
 									</details>
 								{/each}
 							{:else}
@@ -1713,6 +1767,9 @@
 		.sch-chip {
 			height: 2.25rem;
 		}
+		.sch-output-foot .sch-action {
+			height: 2.5rem;
+		}
 		.sch-chip-x {
 			width: 1.875rem;
 			height: 1.875rem;
@@ -1826,6 +1883,11 @@
 		transform: rotate(90deg);
 		color: var(--sch-accent);
 	}
+	.sch-output-foot {
+		display: flex;
+		justify-content: flex-end;
+		margin: 0 0 0.5rem 0.75rem;
+	}
 	.sch-output-body {
 		max-height: 24rem;
 		overflow-y: auto;
@@ -1894,6 +1956,9 @@
 		.sch-output-body {
 			margin-left: 0.25rem;
 			padding-left: 0.5rem;
+		}
+		.sch-output-foot {
+			margin-left: 0.25rem;
 		}
 	}
 	.sch { container-type: inline-size; }

@@ -17,6 +17,8 @@ const api = vi.hoisted(() => ({
 vi.mock('$lib/apis/hermes', () => api);
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() }));
 vi.mock('svelte-sonner', () => ({ toast }));
+const nav = vi.hoisted(() => ({ goto: vi.fn() }));
+vi.mock('$app/navigation', () => nav);
 // bits-ui's Select needs pointer events the test DOM lacks: a native <select> stands in.
 vi.mock('$lib/components/common/HaloSelect.svelte', async () => ({
 	default: (await import('./test-stubs/SelectStub.svelte')).default
@@ -337,6 +339,31 @@ describe('Hermes skills, limits and outputs', () => {
 		await until(() => row.textContent.includes('third'));
 		expect(api.getHermesJobOutputs).toHaveBeenCalledTimes(3);
 	});
+});
+
+it('「接着聊」 opens a new Hermes chat with the output quoted in the message box, not sent', async () => {
+	const { models, config } = await import('$lib/stores');
+	const { takeHandoff } = await import('$lib/utils/handoff');
+	config.set({ hermes_agent_model_ids: ['hermes-agent'] } as never);
+	models.set([{ id: 'gpt-chat', name: 'gpt-chat' }, { id: 'hermes-agent', name: 'Hermes' }] as never);
+	api.getHermesJobOutputs.mockResolvedValue([
+		{ name: '2026-12-01_08-00-00.md', content: '# 周报\n- 发布了 3 个版本', truncated: false, size: 30 }
+	]);
+	await mount();
+	const row = card(JOBS[0].id);
+	row.querySelector('[data-schedule-outputs]').click();
+	await until(() => Boolean(row.querySelector('[data-schedule-output-chat]')));
+	row.querySelector('[data-schedule-output-chat]').click();
+	await until(() => nav.goto.mock.calls.length === 1);
+	expect(nav.goto).toHaveBeenCalledWith('/');
+	const entry = takeHandoff(sessionStorage, 'chat')!;
+	expect(entry.text).toBe(
+		'关于定时任务「每周更新 CLI」（12 月 1 日 08:00）的这份产出：\n\n> # 周报\n> - 发布了 3 个版本'
+	);
+	expect(entry.models).toEqual(['hermes-agent']);
+	expect(entry.send).toBe(false);
+	models.set([]);
+	config.set(undefined as never);
 });
 
 it('keeps the refreshed output when a pre-run request finishes later', async () => {

@@ -65,7 +65,6 @@
 	let currentPath = '';
 	let activeLinks = {
 		general: false,
-		userDefaults: false,
 		interface: false,
 		connections: false,
 		tools: false,
@@ -92,7 +91,6 @@
 		const path = currentPath || '';
 		activeLinks = {
 			general: path === '/settings',
-			userDefaults: path.startsWith('/settings/user-defaults'),
 			interface: path.startsWith('/settings/interface'),
 			connections: path.startsWith('/settings/connections'),
 			tools: path.startsWith('/settings/tools'),
@@ -138,7 +136,6 @@
 		['account', 'Account Management'],
 		['users', 'User Management'],
 		['general', 'General'],
-		['userDefaults', '账户预设'],
 		['models', 'Model Management'],
 		['documents', 'Documents'],
 		['webSearch', 'Web Search'],
@@ -236,9 +233,6 @@
 						<a class={navLinkClass(activeLinks.users)} href="/settings/account?tab=users"
 							>{$i18n.t('User Management')}</a
 						>
-						<a class={navLinkClass(activeLinks.userDefaults)} href="/settings/user-defaults">
-							账户预设
-						</a>
 						<a class={navLinkClass(activeLinks.models)} href="/settings/models"
 							>{$i18n.t('Model Management')}</a
 						>

@@ -288,3 +288,23 @@ def test_job_skill_validation_and_explicit_repeat_updates(monkeypatch):
         for invalid in ({"skills": ["x"] * 21}, {"skills": ["x" * 101]}, {"repeat": 0}, {"repeat": 10001}):
             assert client.patch("/jobs/aaaaaaaaaaaa", json=invalid).status_code == 422
             assert client.post("/jobs", json={**fields, **invalid}).status_code == 422
+
+
+def test_health_is_one_word_for_any_signed_in_user(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from open_webui.utils.auth import get_verified_user
+
+    app = FastAPI()
+    app.include_router(hermes_router.router)
+    probe = AsyncMock(return_value="down")
+    monkeypatch.setattr(hermes_router.hermes_admin, "health_state", probe)
+    with TestClient(app) as client:
+        assert client.get("/health").status_code in (401, 403)
+        probe.assert_not_awaited()
+        app.dependency_overrides[get_verified_user] = lambda: SimpleNamespace(id="u", role="user")
+        response = client.get("/health")
+        assert response.status_code == 200
+        assert response.json() == {"state": "down"}

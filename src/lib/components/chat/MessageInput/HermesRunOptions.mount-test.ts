@@ -7,7 +7,7 @@ import { installDominoDom } from '$lib/test-support/domino-dom';
 
 installDominoDom('http://localhost/');
 
-vi.mock('$lib/apis/hermes', () => ({ getHermesModelOptions: vi.fn() }));
+vi.mock('$lib/apis/hermes', () => ({ getHermesModelOptions: vi.fn(), getHermesHealth: vi.fn() }));
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const waitFor = async <T>(probe: () => T | null | undefined | false, label: string) => {
@@ -77,6 +77,7 @@ afterEach(() => {
 describe('HermesRunOptions', () => {
 	beforeEach(async () => {
 		api = await import('$lib/apis/hermes');
+		api.getHermesHealth.mockResolvedValue('ok');
 		api.getHermesModelOptions.mockResolvedValue({
 			model: 'gpt-chat',
 			provider: 'custom:relay',
@@ -96,6 +97,31 @@ describe('HermesRunOptions', () => {
 				}
 			]
 		});
+	});
+
+	it('lights a red or amber dot with words when the gateway is down or degraded, nothing when ok', async () => {
+		const { hermesHealth } = await import('$lib/stores/hermes-health');
+		const chip = () => target.querySelector('[data-halo-hermes-options] > button') as HTMLElement;
+		const dot = () => target.querySelector('[data-halo-hermes-health]') as HTMLElement | null;
+		api.getHermesHealth.mockResolvedValue('down');
+		await mount();
+		await hermesHealth.check(true);
+		await waitFor(() => dot()?.getAttribute('data-halo-hermes-health') === 'down', 'the red dot');
+		expect(dot()!.getAttribute('class')).toContain('bg-red-500');
+		expect(chip().getAttribute('title')).toContain('Hermes 网关暂时连不上');
+		expect(chip().getAttribute('aria-label')).toContain('网关暂时连不上');
+
+		api.getHermesHealth.mockResolvedValue('degraded');
+		await hermesHealth.check(true);
+		await waitFor(() => dot()?.getAttribute('data-halo-hermes-health') === 'degraded', 'amber');
+		expect(dot()!.getAttribute('class')).toContain('bg-amber-500');
+		expect(chip().getAttribute('title')).toContain('降级');
+
+		api.getHermesHealth.mockResolvedValue('ok');
+		await hermesHealth.check(true);
+		await waitFor(() => !dot(), 'no dot');
+		expect(chip().getAttribute('title')).toBeFalsy();
+		expect(chip().getAttribute('aria-label')).toBe('Hermes options');
 	});
 
 	it('offers the default once and then the other configured models, flat', async () => {

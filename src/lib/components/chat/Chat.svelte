@@ -231,12 +231,14 @@
 		isHermesAgentModelId,
 		isHermesRunSteerable,
 		isModeDispatch,
+		isPortableModeDispatch,
 		modeOptionsForMessage,
 		modeOptionsForRequest,
 		type HermesApprovalRequest,
 		type HermesRunOptions
 	} from '$lib/utils/hermes';
 	import HermesApprovalDialog from './HermesApprovalDialog.svelte';
+	import { noticeHermesDownOnSend } from '$lib/stores/hermes-health';
 	import { TAB_ACTIVITY_TITLE_PREFIX, tabActivity } from '$lib/utils/tab-activity';
 	import { MODELS_ERROR_TOAST_ID, describeModelsError, ensureModels } from '$lib/services/models';
 	import { takeLandingPrompt } from '$lib/utils/chat-landing';
@@ -5823,6 +5825,11 @@
 			hermesOptionsOverride !== undefined
 				? hermesOptionsOverride
 				: takeHermesOptionsForMessage(userPrompt);
+		// The composer's Hermes chip shows the gateway cannot be reached: the message still goes
+		// (the start is retried for about a minute), with a word that it may take a while.
+		if (showHermesOptions && !isPortableModeDispatch(sentHermesOptions?.dispatch)) {
+			noticeHermesDownOnSend();
+		}
 		const sendsImage = canUseChatImageGeneration() && isImageGenerationActiveForRequest();
 		let userMessageId = uuidv4();
 		let userMessage = {

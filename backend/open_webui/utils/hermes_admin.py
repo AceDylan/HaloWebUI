@@ -1,6 +1,10 @@
-"""Admin diagnostics for the configured Hermes gateway."""
+"""Admin diagnostics for the configured Hermes gateway, and the one-word health
+every signed-in chat reads for the composer's Hermes chip."""
 
+import asyncio
+import logging
 import re
+import time
 from datetime import datetime
 
 import aiohttp
@@ -23,6 +27,8 @@ CHECKS = (
     "background_queues",
 )
 COUNTS = ("active_api_runs", "process_completions", "active_delegations")
+
+log = logging.getLogger(__name__)
 
 
 async def _admin_call(request, user, method, path, *, json=None, timeout=30):
@@ -187,3 +193,58 @@ async def list_skills(request, user):
             await _admin_call(request, user, "GET", "/v1/skills")
         )
     }
+
+
+# ---- the chat's health light (GET /api/v1/hermes/health) ----
+
+# One answer per user for this long: every open chat tab asks once a minute, and
+# a burst of tabs coming back to the foreground must not each reach the gateway.
+HEALTH_CACHE_SECONDS = 10
+# The gateway probe itself is short: a light that waits longer is no light.
+HEALTH_TIMEOUT_SECONDS = 3
+HEALTH_CACHE_MAX_USERS = 64
+_NOT_RUNNING = {"starting", "draining", "stopping", "stopped", "degraded", "startup_failed"}
+_health_cache: dict = {}
+_health_locks: dict = {}
+
+
+async def _probe_health(request, user) -> str:
+    """"ok", "degraded" (reachable, but its readiness or state is not right, or it
+    refuses the call) or "down" (unreachable, timing out or failing)."""
+    try:
+        body = await _admin_call(
+            request, user, "GET", "/health/detailed", timeout=HEALTH_TIMEOUT_SECONDS
+        )
+    except HermesSessionsError as e:
+        if e.status_code == 501:
+            return "ok"  # an older gateway without /health/detailed answered
+        if e.status_code in (400, 403, 404):
+            return "degraded"
+        return "down"
+    except Exception as e:  # never let the light raise
+        log.debug(f"hermes health probe failed: {e}")
+        return "down"
+    if body.get("status") == "degraded" or body.get("gateway_state") in _NOT_RUNNING:
+        return "degraded"
+    return "ok"
+
+
+async def health_state(request, user) -> str:
+    """The gateway's state in one word, cached per user for HEALTH_CACHE_SECONDS.
+    Carries no detail on purpose: any signed-in user may read it."""
+    key = str(getattr(user, "id", "") or "")
+    hit = _health_cache.get(key)
+    if hit and time.monotonic() - hit[0] < HEALTH_CACHE_SECONDS:
+        return hit[1]
+    lock = _health_locks.setdefault(key, asyncio.Lock())
+    async with lock:
+        hit = _health_cache.get(key)
+        if hit and time.monotonic() - hit[0] < HEALTH_CACHE_SECONDS:
+            return hit[1]
+        state = await _probe_health(request, user)
+        _health_cache[key] = (time.monotonic(), state)
+        if len(_health_cache) > HEALTH_CACHE_MAX_USERS:
+            oldest = min(_health_cache, key=lambda k: _health_cache[k][0])
+            _health_cache.pop(oldest, None)
+            _health_locks.pop(oldest, None)
+        return state

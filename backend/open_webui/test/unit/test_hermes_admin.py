@@ -115,3 +115,74 @@ def test_transport_errors(gateway, failure):
     with pytest.raises(HermesSessionsError) as error:
         asyncio.run(admin.get_status(None, None))
     assert error.value.status_code == 502 and "private-url" not in error.value.detail
+
+
+@pytest.fixture
+def fresh_health(monkeypatch):
+    monkeypatch.setattr(admin, "_health_cache", {})
+    monkeypatch.setattr(admin, "_health_locks", {})
+    clock = {"now": 1000.0}
+    monkeypatch.setattr(admin.time, "monotonic", lambda: clock["now"])
+    return clock
+
+
+@pytest.mark.parametrize(
+    "body,expected",
+    [
+        ({"status": "ok", "gateway_state": "running"}, "ok"),
+        ({"status": "ok"}, "ok"),
+        ({"status": "degraded", "gateway_state": "running"}, "degraded"),
+        ({"status": "ok", "gateway_state": "draining"}, "degraded"),
+    ],
+)
+def test_health_reads_the_gateway_in_one_word(gateway, fresh_health, body, expected):
+    resp, request = gateway
+    resp.json.return_value = body
+    user = type("U", (), {"id": "u1"})()
+    assert asyncio.run(admin.health_state(None, user)) == expected
+    assert request.call_args.args == ("GET", "http://hermes.test/health/detailed")
+
+
+@pytest.mark.parametrize(
+    "upstream,body,expected",
+    [(404, {}, "ok"), (403, {}, "degraded"), (401, {}, "down"), (503, {}, "down")],
+)
+def test_health_maps_refusals_and_failures(gateway, fresh_health, upstream, body, expected):
+    resp, _ = gateway
+    resp.status, resp.json.return_value = upstream, body
+    user = type("U", (), {"id": "u1"})()
+    assert asyncio.run(admin.health_state(None, user)) == expected
+
+
+@pytest.mark.parametrize(
+    "failure", [aiohttp.ClientConnectionError("private-url"), TimeoutError(), RuntimeError("x")]
+)
+def test_health_is_down_when_the_gateway_cannot_be_reached(gateway, fresh_health, failure):
+    _, request = gateway
+    request.side_effect = failure
+    user = type("U", (), {"id": "u1"})()
+    assert asyncio.run(admin.health_state(None, user)) == "down"
+
+
+def test_health_probe_is_short_and_cached_per_user(gateway, fresh_health, monkeypatch):
+    resp, request = gateway
+    resp.json.return_value = {"status": "ok"}
+    timeouts = []
+    real_timeout = admin.aiohttp.ClientTimeout
+    monkeypatch.setattr(
+        admin.aiohttp,
+        "ClientTimeout",
+        lambda **kw: timeouts.append(kw) or real_timeout(**kw),
+    )
+    alice = type("U", (), {"id": "alice"})()
+    bob = type("U", (), {"id": "bob"})()
+    assert asyncio.run(admin.health_state(None, alice)) == "ok"
+    assert timeouts == [{"total": 3}]
+    resp.json.return_value = {"status": "degraded"}
+    fresh_health["now"] += 9
+    assert asyncio.run(admin.health_state(None, alice)) == "ok"  # cached
+    assert request.call_count == 1
+    assert asyncio.run(admin.health_state(None, bob)) == "degraded"  # per user
+    fresh_health["now"] += 2
+    assert asyncio.run(admin.health_state(None, alice)) == "degraded"  # expired
+    assert request.call_count == 3

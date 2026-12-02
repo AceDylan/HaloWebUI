@@ -3,6 +3,7 @@
 
 	import { getHermesModelOptions, type HermesModelOptions } from '$lib/apis/hermes';
 	import { user } from '$lib/stores';
+	import { hermesHealth, hermesHealthTitle } from '$lib/stores/hermes-health';
 	import {
 		EMPTY_HERMES_RUN_OPTIONS,
 		dispatchLabel,
@@ -121,6 +122,11 @@
 	$: summary = [runnerLabel, current.model && !modeActive ? current.model : '']
 		.filter(Boolean)
 		.join(' · ');
+	// The gateway's health: a red dot when it cannot be reached, an amber one when degraded,
+	// nothing otherwise. Subscribing here is what polls it, so it is read only while a chat on
+	// Hermes shows this chip (hermes-health.ts).
+	$: healthState = $hermesHealth;
+	$: healthTitle = hermesHealthTitle(healthState);
 	$: dispatchHint = modeActive
 		? current.dispatch === 'auto'
 			? '下一条消息用「自动」方式：Hermes 按问题决定自己回答，还是交给精答、讨论或协作。在这里选执行者会取消「自动」'
@@ -268,14 +274,25 @@
 				: 'border-gray-200 text-gray-600 hover:bg-gray-100 dark:border-gray-700 dark:text-gray-300 dark:hover:bg-gray-800'}"
 		aria-haspopup="dialog"
 		aria-expanded={open}
-		aria-label={$i18n.t('Hermes options')}
-		title={modeActive ? dispatchHint : undefined}
+		aria-label={healthTitle
+			? `${$i18n.t('Hermes options')}（${healthTitle}）`
+			: $i18n.t('Hermes options')}
+		title={[healthTitle, modeActive ? dispatchHint : ''].filter(Boolean).join('\n') || undefined}
 		data-halo-hermes-options-muted={modeActive ? '' : undefined}
 		{disabled}
 		on:click={() => {
 			open = !open;
 		}}
 	>
+		{#if healthTitle}
+			<span
+				class="size-1.5 shrink-0 rounded-full ring-2 {healthState === 'down'
+					? 'bg-red-500 ring-red-500/25'
+					: 'bg-amber-500 ring-amber-500/25'}"
+				data-halo-hermes-health={healthState}
+				aria-hidden="true"
+			></span>
+		{/if}
 		<span class="shrink-0">Hermes</span>
 		{#if summary}
 			<span class="truncate" data-halo-hermes-options-summary>· {summary}</span>

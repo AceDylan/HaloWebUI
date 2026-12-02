@@ -24,6 +24,10 @@ GET /api/v1/hermes/runner-stats?days= — background runner runs with cost / tim
 
 GET /api/v1/hermes/quotas — official subscription quotas for the sidebar (admin only).
 
+GET /api/v1/hermes/health — the gateway in one word (ok / degraded / down) for the
+composer's Hermes chip; any signed-in user, cached ~10 s. GET /api/v1/hermes/status
+and /skills — the 「Hermes 模型」 page's head and the schedules' skill picker (admin).
+
 GET /api/v1/hermes/sessions — hermes sessions from another surface (Telegram,
 QQ, CLI); POST /api/v1/hermes/sessions/{id}/import turns one into a chat whose
 id is the hermes session id, so the chat continues that session.
@@ -453,6 +457,13 @@ class HermesJobUpdateForm(HermesJobOptions):
 
 def _job_error(e: HermesSessionsError):
     return HTTPException(status_code=e.status_code, detail=e.detail)
+
+
+@router.get("/health")
+async def hermes_health(request: Request, user=Depends(get_verified_user)):
+    """``{"state": "ok" | "degraded" | "down"}`` for the composer's Hermes chip: no
+    detail, cached for a few seconds per user, the probe times out within 3 s."""
+    return {"state": await hermes_admin.health_state(request, user)}
 
 
 @router.get("/status")

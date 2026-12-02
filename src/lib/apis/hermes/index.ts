@@ -458,6 +458,20 @@ export type HermesStatusSnapshot = {
 
 export type HermesInstalledSkill = { name: string; description: string; category: string };
 
+export type HermesHealthState = 'ok' | 'degraded' | 'down';
+
+/** The gateway in one word, for the composer's Hermes chip (any signed-in user). */
+export const getHermesHealth = async (token: string): Promise<HermesHealthState> => {
+	const res = await fetch(`${WEBUI_API_BASE_URL}/hermes/health`, { headers: jsonHeaders(token) });
+	if (!res.ok) throw await detailOf(res);
+	const body = await res.json();
+	const state = body?.state;
+	if (state !== 'ok' && state !== 'degraded' && state !== 'down') {
+		throw new Error('bad health state');
+	}
+	return state;
+};
+
 const adminCall = async <T>(token: string, path: string): Promise<T> => {
 	const res = await fetch(`${WEBUI_API_BASE_URL}/hermes/${path}`, { headers: jsonHeaders(token) });
 	if (!res.ok) throw await detailOf(res);

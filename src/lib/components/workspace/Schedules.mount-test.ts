@@ -17,6 +17,10 @@ const api = vi.hoisted(() => ({
 vi.mock('$lib/apis/hermes', () => api);
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() }));
 vi.mock('svelte-sonner', () => ({ toast }));
+// bits-ui's Select needs pointer events the test DOM lacks: a native <select> stands in.
+vi.mock('$lib/components/common/HaloSelect.svelte', async () => ({
+	default: (await import('./test-stubs/SelectStub.svelte')).default
+}));
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const until = async (check: () => boolean, ms = 15000) => {
@@ -216,6 +220,14 @@ describe('Hermes skills, limits and outputs', () => {
 	const submit = () => target.querySelector('[data-schedule-form]').dispatchEvent(
 		new Event('submit', { cancelable: true })
 	);
+	const chips = () =>
+		Array.from<HTMLElement>(target.querySelectorAll('[data-schedule-skill]')).map((chip) =>
+			chip.getAttribute('data-schedule-skill')
+		);
+	const pick = (select: HTMLSelectElement, value: string) => {
+		for (const option of Array.from(select.querySelectorAll('option'))) option.selected = option.value === value;
+		select.dispatchEvent(new Event('change'));
+	};
 	it('creates with skills and repeat, including manual entry when discovery is unavailable', async () => {
 		api.getHermesSkills.mockRejectedValue('旧版网关');
 		await mount();
@@ -224,31 +236,85 @@ describe('Hermes skills, limits and outputs', () => {
 		await until(() => !!target.querySelector('[aria-label="手动输入技能"]'));
 		setValue(target.querySelector('[data-schedule-name]'), '早报');
 		setValue(target.querySelector('[data-schedule-prompt]'), '汇总');
+		// 添加 turns typed names into chips; what is still typed at save time goes too
 		setValue(target.querySelector('[aria-label="手动输入技能"]'), 'notes， ops,notes');
+		target.querySelector('.sch-skill-add').click();
+		await until(() => chips().length === 2);
+		expect(target.querySelector('[aria-label="手动输入技能"]').value).toBe('');
+		setValue(target.querySelector('[aria-label="手动输入技能"]'), 'daily');
 		setValue(target.querySelector('[data-schedule-repeat]'), '5');
 		submit();
 		await until(() => api.createHermesJob.mock.calls.length === 1);
-		expect(api.createHermesJob.mock.calls[0][1]).toMatchObject({ skills: ['notes', 'ops'], repeat: 5 });
+		expect(api.createHermesJob.mock.calls[0][1]).toMatchObject({
+			skills: ['notes', 'ops', 'daily'],
+			repeat: 5
+		});
 	});
 	it('preserves unlisted skills, adds installed ones and clears the previous limit', async () => {
 		const job = { ...JOBS[1], model: 'example-model', skills: ['old', 'a', 'b', 'c', 'd'], failure_streak: 3,
-			repeat: { times: 6, completed: 2 } };
+			last_status: 'error', last_run_at: '2026-10-05T07:01:18+08:00', repeat: { times: 6, completed: 2 } };
 		api.listHermesJobs.mockResolvedValue([job]);
 		await mount();
 		const row = card(job.id);
 		for (const field of ['example-model', 'old', '+1', '连续失败 3 次', '已运行 2 / 6 次'])
 			expect(row.textContent).toContain(field);
+		// the skills and the model read as the card's own tags, not ad-hoc boxes
+		expect(row.querySelectorAll('[data-schedule-skill-tags] .sch-tag').length).toBe(5);
+		expect(row.querySelector('[data-schedule-quota] .sch-quota span').getAttribute('style')).toContain('33.3');
 		row.querySelector('[data-schedule-edit]').click();
-		await until(() => !!target.querySelector('option[value="notes"]'));
+		await until(() => !!target.querySelector('[data-schedule-skills] option[value="notes"]'));
+		expect(chips()).toEqual(['old', 'a', 'b', 'c', 'd']);
 		expect(target.querySelector('[data-schedule-repeat]').value).toBe('6');
-		const select = target.querySelector('[aria-label="选择已安装技能"]');
-		select.value = 'notes';
-		select.dispatchEvent(new Event('change'));
+		pick(target.querySelector('[data-schedule-skills] select'), 'notes');
+		await until(() => chips().includes('notes'));
+		// the picker rests on its placeholder again, the picked skill cannot be picked twice
+		expect(target.querySelector('[data-schedule-skills] option[value="notes"]').disabled).toBe(true);
 		target.querySelector('[aria-label="移除技能 a"]').click();
 		setValue(target.querySelector('[data-schedule-repeat]'), '');
 		submit();
 		await until(() => api.updateHermesJob.mock.calls.length === 1);
 		expect(api.updateHermesJob.mock.calls[0][2]).toMatchObject({ skills: ['old', 'b', 'c', 'd', 'notes'], repeat: null });
+	});
+	it('a one-shot turned repeating clears its limit (none) instead of showing 1', async () => {
+		const once = { ...JOBS[1], id: 'cccccccccccc', name: '提醒', state: 'scheduled', enabled: true,
+			schedule: { kind: 'once', run_at: '2099-10-07T04:45:00+08:00' }, next_run_at: '2099-10-07T04:45:00+08:00',
+			repeat: { times: 1, completed: 0 } };
+		api.listHermesJobs.mockResolvedValue([once]);
+		api.updateHermesJob.mockResolvedValue(once);
+		await mount();
+		card(once.id).querySelector('[data-schedule-edit]').click();
+		await until(() => !!target.querySelector('[data-schedule-form]'));
+		const repeat = () => target.querySelector('[data-schedule-repeat]');
+		expect(repeat().disabled).toBe(true);
+		expect(repeat().value).toBe('');
+		expect(repeat().getAttribute('placeholder')).toBe('只运行一次');
+		target.querySelector('[data-schedule-frequency] [data-value="daily"]').click();
+		await until(() => !!target.querySelector('[data-schedule-repeat-note]'));
+		expect(repeat().disabled).toBe(false);
+		expect(repeat().getAttribute('placeholder')).toBe('不限');
+		expect(target.querySelector('[data-schedule-repeat-note]').textContent).toContain('不限');
+		submit();
+		await until(() => api.updateHermesJob.mock.calls.length === 1);
+		// explicit: no limit, as the empty field says (hermes would otherwise keep or derive one)
+		expect(api.updateHermesJob.mock.calls[0][2]).toMatchObject({ repeat: null });
+		expect(api.updateHermesJob.mock.calls[0][2].schedule).toMatch(/^\d+ \d+ \* \* \*$/);
+	});
+	it('a new one-shot sends no limit of its own', async () => {
+		api.createHermesJob.mockResolvedValue(JOBS[1]);
+		await mount();
+		target.querySelector('[data-schedule-new]').click();
+		await until(() => !!target.querySelector('[data-schedule-form]'));
+		setValue(target.querySelector('[data-schedule-repeat]'), '4');
+		target.querySelector('[data-schedule-frequency] [data-value="once"]').click();
+		await until(() => target.querySelector('[data-schedule-repeat]').disabled);
+		expect(target.querySelector('[data-schedule-repeat-note]')).toBeFalsy();
+		setValue(target.querySelector('[data-schedule-name]'), '提醒');
+		setValue(target.querySelector('[data-schedule-prompt]'), '喝水');
+		setValue(target.querySelector('[data-schedule-at]'), '2099-01-01T08:00');
+		await sleep(10);
+		submit();
+		await until(() => api.createHermesJob.mock.calls.length === 1);
+		expect(api.createHermesJob.mock.calls[0][1]).not.toHaveProperty('repeat');
 	});
 	it.each([true, false])('invalidates run outputs when the panel is open=%s', async (keepOpen) => {
 		const output = (name: string) => [{ name, content: name, truncated: false, size: 4 }];
@@ -267,7 +333,7 @@ describe('Hermes skills, limits and outputs', () => {
 			toggle.click();
 		}
 		await until(() => row.textContent.includes('second'));
-		row.querySelector('[data-schedule-output-list] button').click();
+		row.querySelector('[data-schedule-outputs-refresh]').click();
 		await until(() => row.textContent.includes('third'));
 		expect(api.getHermesJobOutputs).toHaveBeenCalledTimes(3);
 	});

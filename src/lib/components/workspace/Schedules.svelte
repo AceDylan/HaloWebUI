@@ -1,8 +1,8 @@
 <script lang="ts">
-	import { onDestroy, onMount } from 'svelte';
+	import { onDestroy, onMount, tick } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import { formatError } from '$lib/utils/format-error';
-	import { FileText, Pause, Pencil, Play, Plus, Trash2, X } from 'lucide-svelte';
+	import { ChevronRight, FileText, Pause, Pencil, Play, Plus, RefreshCw, Trash2, X } from 'lucide-svelte';
 
 	import {
 		createHermesJob,
@@ -76,6 +76,10 @@
 	let skillsLoading = false;
 	let skillError = false;
 	let manualSkills = '';
+	// The skill picker always rests on its placeholder: a pick becomes a chip below it.
+	let skillPick = '';
+	// The plan switched between 只一次 and a repeating one: the limit was cleared (none).
+	let repeatCleared = false;
 	const outputRequests = new Map<string, symbol>();
 
 	async function loadSkills() {
@@ -99,6 +103,43 @@
 		}
 		draft.skills = skills;
 		return true;
+	}
+	async function pickSkill(name: string) {
+		if (name) addSkills([name]);
+		await tick();
+		skillPick = '';
+	}
+	function addManualSkills() {
+		if (manualSkills.trim() && addSkills(manualSkills.split(/[,，]/))) manualSkills = '';
+	}
+	function removeSkill(name: string) {
+		if (draft) draft.skills = draft.skills.filter((s) => s !== name);
+	}
+	$: skillOptions = (installedSkills ?? []).map((skill) => ({
+		value: skill.name,
+		label: skill.name,
+		badge: skill.category || undefined,
+		description:
+			skill.description.length > 90 ? `${skill.description.slice(0, 90)}…` : skill.description,
+		disabled: draft?.skills.includes(skill.name) ?? false
+	}));
+	$: skillPlaceholder = skillsLoading
+		? '读取技能中…'
+		: installedSkills?.length
+			? '选择已安装技能'
+			: '没有已安装的技能';
+
+	// 只一次 runs once by itself, so its limit is not asked for. Switching a plan across that line
+	// clears the limit: hermes re-derives it from the new kind (one-shot → 1, repeating → none)
+	// when no limit is sent, and an explicit "none" is sent when an old limit is cleared.
+	function setFrequency(frequency: ScheduleForm['frequency']) {
+		if (!draft) return;
+		const crossed = (draft.form.frequency === 'once') !== (frequency === 'once');
+		draft.form.frequency = frequency;
+		if (crossed) {
+			draft.repeat = undefined;
+			repeatCleared = frequency !== 'once';
+		}
 	}
 
 	let listRequest = 0;
@@ -322,6 +363,7 @@
 	const startNew = () => {
 		void loadSkills();
 		manualSkills = '';
+		repeatCleared = false;
 		draft = {
 			id: null,
 			name: '',
@@ -339,6 +381,7 @@
 	const startEdit = (job: HermesJob) => {
 		if (!(job.no_agent && job.script)) void loadSkills();
 		manualSkills = '';
+		repeatCleared = false;
 		draft = {
 			id: job.id,
 			name: job.name,
@@ -347,7 +390,8 @@
 			script: job.no_agent ? job.script : null,
 			skills: [...(job.skills ?? [])],
 			originalSkills: job.skills ?? [],
-			repeat: job.repeat?.times ?? undefined,
+			// a one-shot's limit (1) is its own: the field stays empty for it
+			repeat: job.schedule?.kind === 'once' ? undefined : (job.repeat?.times ?? undefined),
 			originalLimit: job.repeat?.times ?? null,
 			form: scheduleFormOf(job.schedule)
 		};
@@ -378,7 +422,8 @@
 		if (!name) return toast.error('起个名字');
 		if (!draft.script && manualSkills.trim() && !addSkills(manualSkills.split(/[,，]/))) return;
 		if (!draft.script && !draft.prompt.trim() && !draft.skills.length) return toast.error('写下任务内容或挂载技能');
-		if (draft.repeat != null && (!Number.isInteger(draft.repeat) || draft.repeat < 1 || draft.repeat > 10000))
+		const once = draft.form.frequency === 'once';
+		if (!once && draft.repeat != null && (!Number.isInteger(draft.repeat) || draft.repeat < 1 || draft.repeat > 10000))
 			return toast.error('最多运行次数必须是 1 至 10000 的整数');
 		if (!built || 'error' in built) return toast.error(built && 'error' in built ? built.error : '时间不对');
 		saving = true;
@@ -390,7 +435,7 @@
 				...(draft.script ? {} : { prompt: draft.prompt.trim() }),
 				...(!draft.script && JSON.stringify(draft.skills) !== JSON.stringify(draft.originalSkills)
 					? { skills: draft.skills } : {}),
-				...((draft.repeat ?? null) !== draft.originalLimit ? { repeat: draft.repeat ?? null } : {})
+				...(!once && (draft.repeat ?? null) !== draft.originalLimit ? { repeat: draft.repeat ?? null } : {})
 			};
 			if (draft.id) {
 				await updateHermesJob(localStorage.token, draft.id, fields);
@@ -576,29 +621,65 @@
 								data-schedule-prompt
 							/>
 						</label>
-						<label class="block space-y-1.5">
+						<div class="space-y-1.5" data-schedule-skills>
 							<span class="sch-label">挂载技能（可选）</span>
-							<select class="halo-input w-full" aria-label="选择已安装技能" disabled={!installedSkills?.length}
-								on:change={(event) => {
-									addSkills([event.currentTarget.value]);
-									event.currentTarget.selectedIndex = 0;
-								}}>
-								<option value="">{skillsLoading ? '读取技能中…' : '选择已安装技能'}</option>
-								{#each installedSkills ?? [] as skill}
-									<option value={skill.name} disabled={draft.skills.includes(skill.name)}>{skill.name}</option>
-								{/each}
-							</select>
-						</label>
-						{#if skillError}
-							<label class="block"><span class="sch-label">未能读取技能，可手动输入（多个用逗号分隔）</span>
-								<input class="halo-input w-full" bind:value={manualSkills} aria-label="手动输入技能" />
-							</label>
-						{/if}
-						<div class="flex flex-wrap gap-1">
-							{#each draft.skills as name}
-								<button type="button" class="sch-action break-all" aria-label={`移除技能 ${name}`}
-									on:click={() => draft && (draft.skills = draft.skills.filter((s) => s !== name))}>{name} ×</button>
-							{/each}
+							{#if skillError}
+								<!-- the gateway could not list its skills: names typed by hand still work -->
+								<div class="sch-skill-manual">
+									<input
+										class="halo-input min-w-0 flex-1"
+										bind:value={manualSkills}
+										aria-label="手动输入技能"
+										placeholder="没能读取技能列表，手动输入名称，多个用逗号分隔"
+										on:keydown={(event) => {
+											if (event.key === 'Enter') {
+												event.preventDefault();
+												addManualSkills();
+											}
+										}}
+									/>
+									<button
+										type="button"
+										class="sch-action is-primary sch-skill-add"
+										disabled={!manualSkills.trim()}
+										on:click={addManualSkills}
+									>
+										<Plus class="size-3.5" strokeWidth={2.25} />
+										<span>添加</span>
+									</button>
+								</div>
+							{:else}
+								<HaloSelect
+									bind:value={skillPick}
+									options={skillOptions}
+									placeholder={skillPlaceholder}
+									disabled={!installedSkills?.length}
+									searchEnabled={(installedSkills?.length ?? 0) > 8}
+									searchPlaceholder="搜索技能"
+									noResultsText="没有匹配的技能"
+									className="h-11 w-full"
+									contentAlign="start"
+									on:change={(e) => pickSkill(e.detail.value)}
+								/>
+							{/if}
+							{#if draft.skills.length}
+								<ul class="sch-chips" aria-label="已挂载的技能">
+									{#each draft.skills as name (name)}
+										<li class="sch-chip" data-schedule-skill={name}>
+											<span class="sch-chip-text" title={name}>{name}</span>
+											<button
+												type="button"
+												class="sch-chip-x"
+												aria-label={`移除技能 ${name}`}
+												title="移除"
+												on:click={() => removeSkill(name)}
+											>
+												<X class="size-3" strokeWidth={2.5} />
+											</button>
+										</li>
+									{/each}
+								</ul>
+							{/if}
 						</div>
 					{/if}
 				</div>
@@ -611,7 +692,7 @@
 									type="button"
 									aria-pressed={draft.form.frequency === f.value}
 									data-value={f.value}
-									on:click={() => draft && (draft.form.frequency = f.value)}>{f.label}</button
+									on:click={() => setFrequency(f.value)}>{f.label}</button
 								>
 							{/each}
 						</div>
@@ -695,24 +776,44 @@
 							{/if}
 						</div>
 					</div>
-					<label class="block space-y-1.5">
-						<span class="sch-label">最多运行次数（可选）</span>
-						<input class="halo-input w-full" type="number" min="1" max="10000" step="1" placeholder="不限"
-							bind:value={draft.repeat} data-schedule-repeat />
-					</label>
-					<div class="space-y-1.5" data-schedule-deliver>
-						<span class="sch-label">结果</span>
-						<HaloSelect
-							value={draft.deliver}
-							options={(deliverOptions.includes(draft.deliver)
-								? deliverOptions
-								: [draft.deliver, ...deliverOptions]
-							).map((option) => ({ value: option, label: deliverText(option) }))}
-							className="h-9"
-							contentAlign="start"
-							on:change={(e) => draft && (draft.deliver = e.detail.value)}
-						/>
+					<div class="sch-pair">
+						<label class="block min-w-0 space-y-1.5">
+							<span class="sch-label">最多运行次数</span>
+							<span class="sch-count">
+								<input
+									class="halo-input w-full tabular-nums"
+									type="number"
+									min="1"
+									max="10000"
+									step="1"
+									placeholder={draft.form.frequency === 'once' ? '只运行一次' : '不限'}
+									disabled={draft.form.frequency === 'once'}
+									bind:value={draft.repeat}
+									on:input={() => (repeatCleared = false)}
+									data-schedule-repeat
+								/>
+								<span class="sch-count-unit" aria-hidden="true">次</span>
+							</span>
+						</label>
+						<div class="min-w-0 space-y-1.5" data-schedule-deliver>
+							<span class="sch-label">结果</span>
+							<HaloSelect
+								value={draft.deliver}
+								options={(deliverOptions.includes(draft.deliver)
+									? deliverOptions
+									: [draft.deliver, ...deliverOptions]
+								).map((option) => ({ value: option, label: deliverText(option) }))}
+								className="h-11 w-full"
+								contentAlign="start"
+								on:change={(e) => draft && (draft.deliver = e.detail.value)}
+							/>
+						</div>
 					</div>
+					{#if repeatCleared}
+						<div class="sch-field-note" role="status" data-schedule-repeat-note>
+							改成了周期任务，次数已清空：不限次数，一直按计划运行。要限制就在上面填个数。
+						</div>
+					{/if}
 				</div>
 			</div>
 			<div class="flex justify-end gap-2 border-t border-[var(--surface-border)] pt-3">
@@ -820,7 +921,11 @@
 								{#if job.last_run_at}
 									{whenText(job.last_run_at, now)}
 									<span class={failed ? 'text-red-600 dark:text-red-400' : 'text-gray-400'}>
-										{failed ? '· 失败' : '· 成功'}
+										{#if failed && (job.failure_streak ?? 0) > 1}
+											· 连续失败 {job.failure_streak} 次
+										{:else}
+											{failed ? '· 失败' : '· 成功'}
+										{/if}
 									</span>
 									{#if job.repeat?.completed && !job.repeat.times}
 										<span class="text-gray-400"> · 共 {job.repeat.completed} 次</span>
@@ -830,20 +935,38 @@
 								{/if}
 							</dd>
 						</div>
-						{#if (job.failure_streak ?? 0) > 1}
-							<div class="text-rose-500"><dt>异常</dt><dd>连续失败 {job.failure_streak} 次</dd></div>
-						{/if}
 						{#if job.repeat?.times}
-							<div><dt>次数</dt><dd>已运行 {job.repeat.completed ?? 0} / {job.repeat.times} 次</dd></div>
+							{@const done = Math.min(job.repeat.completed ?? 0, job.repeat.times)}
+							<div data-schedule-quota>
+								<dt>次数</dt>
+								<dd class="tabular-nums">
+									已运行 {job.repeat.completed ?? 0} / {job.repeat.times} 次
+									<span class="sch-quota" aria-hidden="true">
+										<span style="width: {(done / job.repeat.times) * 100}%"></span>
+									</span>
+								</dd>
+							</div>
 						{/if}
 						{#if job.model}
-							<div class="is-wide"><dt>模型</dt><dd>{job.model}</dd></div>
+							<div>
+								<dt>模型</dt>
+								<dd class="sch-mono truncate" title={job.model}>{job.model}</dd>
+							</div>
 						{/if}
 						{#if job.skills?.length}
-							<div class="is-wide"><dt>技能</dt><dd class="flex flex-wrap gap-1">
-								{#each job.skills.slice(0, 4) as skill}<span class="rounded border px-1">{skill}</span>{/each}
-								{#if job.skills.length > 4}<span>+{job.skills.length - 4}</span>{/if}
-							</dd></div>
+							<div class="is-wide">
+								<dt>技能</dt>
+								<dd class="sch-tags" data-schedule-skill-tags>
+									{#each job.skills.slice(0, 4) as skill}
+										<span class="sch-tag" title={skill}>{skill}</span>
+									{/each}
+									{#if job.skills.length > 4}
+										<span class="sch-tag is-more" title={job.skills.slice(4).join('、')}
+											>+{job.skills.length - 4}</span
+										>
+									{/if}
+								</dd>
+							</div>
 						{/if}
 						{#if failed && (job.last_error || job.last_delivery_error)}
 							<div class="is-wide">
@@ -922,25 +1045,45 @@
 
 					{#if open[job.id]}
 						{@const out = outputs[job.id]}
-						<div class="border-t border-[var(--surface-border)] pt-2" data-schedule-output-list>
-							<button type="button" class="sch-action mb-2" disabled={out === 'loading'} on:click={() => refreshOutputs(job.id)}>刷新产出</button>
+						<div class="sch-outputs" data-schedule-output-list>
+							<div class="sch-outputs-head">
+								<span class="sch-outputs-title">最近产出</span>
+								{#if Array.isArray(out) && out.length}
+									<span class="sch-tag is-muted">{out.length} 份</span>
+								{/if}
+								<button
+									type="button"
+									class="sch-action is-icon ml-auto"
+									aria-label="刷新产出"
+									title="刷新产出"
+									disabled={out === 'loading'}
+									on:click={() => refreshOutputs(job.id)}
+									data-schedule-outputs-refresh
+								>
+									<RefreshCw class="size-3.5" strokeWidth={2.25} />
+								</button>
+							</div>
 							{#if out === 'loading'}
-								<Spinner className="size-4" />
+								<div class="flex justify-center py-3"><Spinner className="size-4" /></div>
 							{:else if typeof out === 'string'}
 								<div class="text-xs text-red-600 dark:text-red-400">没能读取：{out}</div>
 							{:else if out && out.length}
 								{#each out as item, i (item.name)}
-									<details class="group" open={i === 0}>
-										<summary class="cursor-pointer select-none py-1 text-xs text-gray-500 dark:text-gray-400">
-											{outputTime(item.name)}{item.truncated ? '（太长，只显示前一部分）' : ''}
+									<details class="sch-output" open={i === 0}>
+										<summary class="sch-output-sum">
+											<ChevronRight class="sch-output-chevron size-3.5" strokeWidth={2.25} />
+											<span class="tabular-nums">{outputTime(item.name)}</span>
+											{#if item.truncated}
+												<span class="sch-tag is-muted">太长，只显示前一部分</span>
+											{/if}
 										</summary>
-										<div class="max-h-96 overflow-y-auto pb-2">
+										<div class="sch-output-body">
 											<ReportMarkdown id="schedule-{job.id}-{i}" content={item.content} />
 										</div>
 									</details>
 								{/each}
 							{:else}
-								<div class="text-xs text-gray-400">还没有保存的产出</div>
+								<div class="py-2 text-xs text-gray-400">还没有保存的产出</div>
 							{/if}
 						</div>
 					{/if}
@@ -1448,7 +1591,8 @@
 	:global(.dark) .sch-segments button[aria-pressed='true'] {
 		background: oklch(1 0 0 / 0.08);
 	}
-	.sch-preview {
+	.sch-preview,
+	.sch-field-note {
 		min-height: 1.75rem;
 		padding: 0.3125rem 0.625rem;
 		border-left: 2px solid var(--sch-accent);
@@ -1464,6 +1608,230 @@
 		border-left-color: var(--color-red-500, #ef4444);
 		background: oklch(0.63 0.22 25 / 0.08);
 		color: var(--color-red-600, #dc2626);
+	}
+
+	/* the second row of the form's right column: 次数 and 结果 side by side, stacked when narrow */
+	.sch-pair {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(min(100%, 9.5rem), 1fr));
+		gap: 0.75rem;
+		align-items: end;
+	}
+	.sch-count {
+		position: relative;
+		display: block;
+	}
+	.sch-count input {
+		padding-right: 2rem;
+		appearance: textfield;
+		-moz-appearance: textfield;
+	}
+	.sch-count input::-webkit-inner-spin-button,
+	.sch-count input::-webkit-outer-spin-button {
+		-webkit-appearance: none;
+		margin: 0;
+	}
+	.sch-count input:disabled {
+		opacity: 0.6;
+		cursor: not-allowed;
+	}
+	.sch-count-unit {
+		position: absolute;
+		top: 50%;
+		right: 0.875rem;
+		transform: translateY(-50%);
+		font-size: 0.75rem;
+		color: var(--sch-muted);
+		pointer-events: none;
+	}
+
+	/* skills: a picker (or a hand-typed name when the list cannot be read), picks as chips */
+	.sch-skill-manual {
+		display: flex;
+		align-items: center;
+		gap: 0.5rem;
+	}
+	.sch-skill-add {
+		flex: none;
+		height: 2.75rem;
+		padding: 0 0.875rem;
+		border: 1px solid color-mix(in oklab, var(--sch-accent) 35%, var(--surface-border));
+	}
+	.sch-chips {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.375rem;
+	}
+	.sch-chip {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.125rem;
+		max-width: 100%;
+		height: 1.875rem;
+		padding: 0 0.1875rem 0 0.6875rem;
+		border-radius: 9999px;
+		border: 1px solid color-mix(in oklab, var(--sch-accent) 35%, var(--surface-border));
+		background: color-mix(in oklab, var(--sch-accent) 8%, transparent);
+		font-size: 0.75rem;
+		color: var(--sch-ink);
+	}
+	:global(html.halo-scifi.dark) .sch-chip {
+		box-shadow: 0 0 10px -4px color-mix(in oklab, var(--sch-accent) 60%, transparent);
+	}
+	.sch-chip-text {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.sch-chip-x {
+		position: relative;
+		flex: none;
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		width: 1.5rem;
+		height: 1.5rem;
+		border-radius: 9999px;
+		color: var(--sch-muted);
+		transition:
+			background-color 0.15s,
+			color 0.15s;
+	}
+	/* a finger-sized target around the small cross */
+	.sch-chip-x::before {
+		content: '';
+		position: absolute;
+		inset: -0.5rem;
+	}
+	.sch-chip-x:hover,
+	.sch-chip-x:focus-visible {
+		background: color-mix(in oklab, var(--sch-accent) 16%, transparent);
+		color: var(--sch-ink);
+	}
+	@media (pointer: coarse) {
+		.sch-chip {
+			height: 2.25rem;
+		}
+		.sch-chip-x {
+			width: 1.875rem;
+			height: 1.875rem;
+		}
+	}
+
+	/* the card's small facts: tags, a monospace model, the run budget as a thin bar */
+	.sch-tags {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.25rem;
+	}
+	.sch-tag {
+		display: inline-block;
+		max-width: 100%;
+		padding: 0.0625rem 0.5rem;
+		border-radius: 9999px;
+		border: 1px solid color-mix(in oklab, var(--sch-accent) 30%, var(--surface-border));
+		background: color-mix(in oklab, var(--sch-accent) 7%, transparent);
+		font-size: 0.6875rem;
+		line-height: 1.25rem;
+		color: var(--sch-ink);
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.sch-tag.is-more,
+	.sch-tag.is-muted {
+		border-color: var(--surface-border);
+		background: transparent;
+		color: var(--sch-muted);
+	}
+	.sch-mono {
+		font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+		font-size: 0.7rem;
+	}
+	.sch-quota {
+		display: block;
+		margin-top: 0.3rem;
+		height: 3px;
+		max-width: 8rem;
+		border-radius: 9999px;
+		background: var(--sch-track);
+		overflow: hidden;
+	}
+	.sch-quota > span {
+		display: block;
+		height: 100%;
+		border-radius: inherit;
+		background: var(--sch-accent);
+	}
+
+	/* ---- the outputs under a card ---- */
+	.sch-outputs {
+		display: flex;
+		flex-direction: column;
+		gap: 0.25rem;
+		padding-top: 0.5rem;
+		border-top: 1px solid var(--surface-border);
+	}
+	.sch-outputs-head {
+		display: flex;
+		align-items: center;
+		gap: 0.5rem;
+		min-height: 1.875rem;
+	}
+	.sch-outputs-title {
+		font-size: 0.6875rem;
+		font-weight: 600;
+		letter-spacing: 0.14em;
+		color: var(--sch-accent);
+	}
+	.sch-action.is-icon {
+		justify-content: center;
+		width: 1.875rem;
+		padding: 0;
+	}
+	.sch-output-sum {
+		display: flex;
+		align-items: center;
+		gap: 0.375rem;
+		padding: 0.3125rem 0.375rem;
+		border-radius: 0.5rem;
+		list-style: none;
+		cursor: pointer;
+		user-select: none;
+		font-size: 0.75rem;
+		color: var(--sch-muted);
+		transition:
+			background-color 0.15s,
+			color 0.15s;
+	}
+	.sch-output-sum::-webkit-details-marker {
+		display: none;
+	}
+	.sch-output-sum:hover {
+		background: oklch(0.3 0.02 268 / 0.05);
+		color: var(--sch-ink);
+	}
+	:global(.dark) .sch-output-sum:hover {
+		background: oklch(1 0 0 / 0.05);
+	}
+	.sch-output-sum :global(.sch-output-chevron) {
+		flex: none;
+		transition: transform 0.15s;
+	}
+	.sch-output[open] > .sch-output-sum {
+		color: var(--sch-ink);
+	}
+	.sch-output[open] > .sch-output-sum :global(.sch-output-chevron) {
+		transform: rotate(90deg);
+		color: var(--sch-accent);
+	}
+	.sch-output-body {
+		max-height: 24rem;
+		overflow-y: auto;
+		margin: 0.125rem 0 0.375rem 0.75rem;
+		padding: 0.25rem 0.25rem 0.25rem 0.75rem;
+		border-left: 1px solid color-mix(in oklab, var(--sch-accent) 30%, var(--surface-border));
 	}
 
 	@keyframes sch-orbit {
@@ -1520,8 +1888,12 @@
 		.sch-action {
 			padding: 0 0.5rem;
 		}
-		.sch-action:not(.is-danger) :global(svg) {
+		.sch-action:not(.is-danger):not(.is-icon) :global(svg) {
 			display: none;
+		}
+		.sch-output-body {
+			margin-left: 0.25rem;
+			padding-left: 0.5rem;
 		}
 	}
 	.sch { container-type: inline-size; }

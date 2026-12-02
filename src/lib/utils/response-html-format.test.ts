@@ -480,3 +480,128 @@ describe('renderResponseHtmlFormat: notes of the Hub vault', () => {
 		expect(html).not.toContain('data-hub-note');
 	});
 });
+
+describe('renderResponseHtmlFormat: inline emphasis', () => {
+	// The rendered HTML without its inline styles, so expectations read as markup.
+	const bare = (content: string, options = {}) =>
+		renderResponseHtmlFormat(content, options).replace(/ style="[^"]*"/g, '');
+
+	// A gemini-chat reply as stored: items 1-5 showed their `**` as typed, 6 was bold.
+	const REPLY_LIST = [
+		'1. **先用 `mistral-small-latest` 做路由/分类/草稿/摘要**',
+		'2. **复杂任务、最终交付、严格 JSON 用 `mistral-large-latest`**',
+		'3. **代码走 `codestral-latest`**',
+		'4. **文档先用 `mistral-ocr-latest` 抽文本/结构，再交给 large 分析**',
+		'5. **RAG = `mistral-embed` 检索 + small 粗排 + large 精排重答**',
+		'6. **省钱手段**：prompt caching、批量 Batch API（约半价）、限制 `max_tokens`'
+	].join('\n');
+
+	it('bolds a span that holds inline code', () => {
+		const html = bare(REPLY_LIST);
+		expect(html).not.toContain('**');
+		expect(html).toContain(
+			'<strong>先用 <code>mistral-small-latest</code> 做路由/分类/草稿/摘要</strong>'
+		);
+		expect(html).toContain(
+			'<strong>复杂任务、最终交付、严格 JSON 用 <code>mistral-large-latest</code></strong>'
+		);
+		expect(html).toContain('<strong>代码走 <code>codestral-latest</code></strong>');
+		expect(html).toContain(
+			'<strong>文档先用 <code>mistral-ocr-latest</code> 抽文本/结构，再交给 large 分析</strong>'
+		);
+		expect(html).toContain(
+			'<strong>RAG = <code>mistral-embed</code> 检索 + small 粗排 + large 精排重答</strong>'
+		);
+		expect(html).toContain(
+			'<strong>省钱手段</strong>：prompt caching、批量 Batch API（约半价）、限制 <code>max_tokens</code>'
+		);
+	});
+
+	it('pairs the stars around code beside Chinese, full-width punctuation and English', () => {
+		expect(
+			bare('中文**加粗`x`加粗**中文，（**`y` 全角**）。English **bold `z` here** end.')
+		).toContain(
+			'中文<strong>加粗<code>x</code>加粗</strong>中文，（<strong><code>y</code> 全角</strong>）。English <strong>bold <code>z</code> here</strong> end.'
+		);
+	});
+
+	it('bolds code in a table cell, a quote and a heading', () => {
+		expect(bare('| 项 | 说明 |\n|---|---|\n| **粗 `c` 体** | x |')).toMatch(
+			/<td>\s*<strong>粗 <code>c<\/code> 体<\/strong><\/td>/
+		);
+		expect(bare('> **引用 `q` 加粗**')).toMatch(
+			/<blockquote>\s*<strong>引用 <code>q<\/code> 加粗<\/strong><\/blockquote>/
+		);
+		expect(bare('## **标题 `h` 加粗**')).toMatch(
+			/<h3>\s*<strong>标题 <code>h<\/code> 加粗<\/strong><\/h3>/
+		);
+	});
+
+	it('renders italics and strikethrough, code inside them too', () => {
+		expect(bare('这是 *斜体里含 `code`* 的句子')).toContain(
+			'这是 <em>斜体里含 <code>code</code></em> 的句子'
+		);
+		expect(bare('这是 ~~删除线含 `code`~~ 的句子')).toContain(
+			'这是 <del>删除线含 <code>code</code></del> 的句子'
+		);
+		// a space just inside the stars: arithmetic, not emphasis
+		expect(bare('2 * 3 * 4 = 24')).toContain('2 * 3 * 4 = 24');
+	});
+
+	it('leaves stars in code spans and code blocks as written', () => {
+		const html = bare('行内 `a**b**c` 和 `*x*` 不是强调，**真的粗**\n\n```\n**不动**\n```');
+		expect(html).toContain(
+			'<code>a**b**c</code> 和 <code>*x*</code> 不是强调，<strong>真的粗</strong>'
+		);
+		expect(html).toMatch(/<pre [^>]*><code>\*\*不动\*\*<\/code><\/pre>/);
+	});
+
+	it('keeps an unclosed ** as text', () => {
+		expect(bare('**先用 `x` 做')).toMatch(/<p>\s*\*\*先用 <code>x<\/code> 做<\/p>/);
+	});
+
+	it('keeps math as written for KaTeX: no emphasis inside, bold around it', () => {
+		expect(
+			bare(
+				'最优解 $\\theta^*$ 满足 $f(\\theta^*)$，\\(a*b\\) 与 \\(c*d\\)，**粗 $x^2$ 体**，$12 / $80 *不是公式*'
+			)
+		).toContain(
+			'最优解 $\\theta^*$ 满足 $f(\\theta^*)$，\\(a*b\\) 与 \\(c*d\\)，<strong>粗 $x^2$ 体</strong>，$12 / $80 <em>不是公式</em>'
+		);
+		expect(bare('$$\na*b*c\n$$')).toContain('$$<br>a*b*c<br>$$');
+	});
+
+	it('bolds inside a link label and around a link, keeping the spaces beside it', () => {
+		expect(
+			bare('[**链接里粗** `c`](https://example.com) 和 **包着 [链接](https://example.com) 的粗**')
+		).toMatch(
+			/<a [^>]*><strong>链接里粗<\/strong>&#32;<code>c<\/code><\/a> 和 <strong>包着 <a [^>]*>链接<\/a> 的粗<\/strong>/
+		);
+	});
+
+	it('bolds a note path in code, its open button inside the bold', () => {
+		const ROOT = '/root/Documents/Obsidian Vault';
+		const html = bare(`**写入 \`${ROOT}/项目/a.md\` 了**`, {
+			vaultRoot: ROOT,
+			hubOrigin: 'https://best.acedylan.us:5526'
+		});
+		expect(html).toMatch(
+			/<strong>写入 <code>[^<]*项目\/a\.md<\/code><a [^>]*data-hub-note="项目\/a\.md"[^>]*>打开笔记<\/a> 了<\/strong>/
+		);
+	});
+
+	it('never mistakes reply text for a held piece', () => {
+		const html = bare('原文写着 <0> 和 <1>，`c` **d**');
+		expect(html).toContain(
+			'原文写着 &lt;0&gt; 和 &lt;1&gt;，<code>c</code>&#32;<strong>d</strong>'
+		);
+	});
+
+	it('keeps the space between two inline pieces', () => {
+		expect(
+			bare('用 **`npm` `test`** 跑，**粗** `code` 和 [a](https://a.example) [b](https://b.example)')
+		).toMatch(
+			/<strong><code>npm<\/code>&#32;<code>test<\/code><\/strong> 跑，<strong>粗<\/strong>&#32;<code>code<\/code> 和 <a [^>]*>a<\/a>&#32;<a [^>]*>b<\/a>/
+		);
+	});
+});

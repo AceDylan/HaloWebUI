@@ -3,6 +3,7 @@ import { decode } from 'html-entities';
 import { getDataUrlDownloadName } from './download-links';
 import { storedFileId, videoThumbUrl } from './lazy-video';
 import { resolveSafeMarkdownUrl } from './html-safety';
+import { opensInlineDollarMath } from './marked/katex-extension';
 import { isSourceListText } from './source-list';
 import { hubNoteUrl, splitVaultNotePaths, vaultNotePath } from './hub-embed';
 import {
@@ -380,30 +381,64 @@ const noteLinkHtml = (path: string, inner: string, button = false) => {
 	)}" title="在笔记中打开" style="${escapeAttribute(style)}">${inner}</a>`;
 };
 
-const renderInlineWithoutLinks = (value: string, allowNoteLinks = true): string => {
-	const input = normalizeText(value);
-	let html = '';
+// Inline text is rendered in two passes. Links, images, code spans, note paths and inline math
+// are rendered first and held aside as `<n>` placeholders (no reply text can form one: escapeHtml
+// turns every `<` into `&lt;`); emphasis is then paired over the whole text and the held pieces
+// put back. Pairing it piece by piece between code spans and links left a `**…**` that wraps
+// inline code or a link unmatched, its stars shown as typed.
+type HeldHtml = string[];
+
+const holdHtml = (held: HeldHtml, html: string) => `<${held.push(html) - 1}>`;
+
+// `$$…$$`, `\[…\]` and `\(…\)`; a single `$` opens math by the markdown path's rule
+// (opensInlineDollarMath: "$12 / $80" stays text). Math is left as written for KaTeX
+// (katex-auto-render.ts), only kept out of the emphasis pass so a `*` in a formula stays put.
+const BRACKETED_MATH_RE = /\$\$[^$]+?\$\$|\\\[(?:\\[^]|[^\\])+?\\\]|\\\((?:\\[^]|[^\\\n])+?\\\)/y;
+
+const holdInlineMath = (text: string, held: HeldHtml): string => {
+	let masked = '';
+	let cursor = 0;
+	for (let index = 0; index < text.length; index += 1) {
+		const char = text.charAt(index);
+		if (char !== '$' && char !== '\\') continue;
+		BRACKETED_MATH_RE.lastIndex = index;
+		const bracketed = BRACKETED_MATH_RE.exec(text);
+		const end = bracketed
+			? index + bracketed[0].length
+			: opensInlineDollarMath(text, index)
+				? text.indexOf('$', index + 1) + 1
+				: -1;
+		if (end > index) {
+			masked += escapeHtml(text.slice(cursor, index));
+			masked += holdHtml(held, escapeHtml(text.slice(index, end)).replace(/\n+/g, '<br>'));
+			cursor = end;
+			index = end - 1;
+		}
+	}
+	return masked + escapeHtml(text.slice(cursor));
+};
+
+// Text without links, escaped, with its code spans, note paths and math held aside.
+const holdInlineText = (text: string, held: HeldHtml, allowNoteLinks: boolean): string => {
+	let masked = '';
 	let cursor = 0;
 	const codePattern = /`([^`\n]+)`/g;
 	let match: RegExpExecArray | null;
 
-	const renderPlain = (text: string) =>
-		escapeHtml(text)
-			.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
-			.replace(/__([^_]+)__/g, '<strong>$1</strong>')
-			.replace(/\n+/g, '<br>');
-	const renderEmphasis = (text: string) =>
+	const holdPlain = (plain: string) =>
 		noteLinks && allowNoteLinks
-			? splitVaultNotePaths(text, noteLinks.root)
+			? splitVaultNotePaths(plain, noteLinks.root)
 					.map((piece) =>
-						piece.path ? noteLinkHtml(piece.path, escapeHtml(piece.text)) : renderPlain(piece.text)
+						piece.path
+							? holdHtml(held, noteLinkHtml(piece.path, escapeHtml(piece.text)))
+							: holdInlineMath(piece.text, held)
 					)
 					.join('')
-			: renderPlain(text);
+			: holdInlineMath(plain, held);
 
-	while ((match = codePattern.exec(input))) {
-		html += renderEmphasis(input.slice(cursor, match.index));
-		html += `<code style="${escapeAttribute(
+	while ((match = codePattern.exec(text))) {
+		masked += holdPlain(text.slice(cursor, match.index));
+		let code = `<code style="${escapeAttribute(
 			toStyle({
 				padding: '1px 5px',
 				'border-radius': '6px',
@@ -414,13 +449,32 @@ const renderInlineWithoutLinks = (value: string, allowNoteLinks = true): string 
 		)}">${escapeHtml(match[1])}</code>`;
 		const notePath = noteLinks && allowNoteLinks ? vaultNotePath(match[1], noteLinks.root) : null;
 		if (notePath) {
-			html += noteLinkHtml(notePath, '打开笔记', true);
+			code += noteLinkHtml(notePath, '打开笔记', true);
 		}
+		masked += holdHtml(held, code);
 		cursor = match.index + match[0].length;
 	}
 
-	html += renderEmphasis(input.slice(cursor));
-	return html;
+	return masked + holdPlain(text.slice(cursor));
+};
+
+// Emphasis over the whole text, then the held pieces back in place. Single `*` and `~~` follow
+// the flanking rule loosely (no space just inside the delimiters), so "2 * 3 * 4" stays text.
+// A space between two pieces (`a` `b`, **x** `y`) is written as a character reference:
+// compactHtml drops a bare space between two tags as template indentation.
+const renderEmphasis = (masked: string, held: HeldHtml): string =>
+	masked
+		.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+		.replace(/__([^_]+)__/g, '<strong>$1</strong>')
+		.replace(/\*(?![\s*])([^*\n]*?[^\s*])\*/g, '<em>$1</em>')
+		.replace(/~~(?![\s~])([^~\n]*?[^\s~])~~/g, '<del>$1</del>')
+		.replace(/\n+/g, '<br>')
+		.replace(/<(\d+)>/g, (placeholder, index) => held[Number(index)] ?? placeholder)
+		.replace(/> +</g, '>&#32;<');
+
+const renderInlineWithoutLinks = (value: string, allowNoteLinks = true): string => {
+	const held: HeldHtml = [];
+	return renderEmphasis(holdInlineText(normalizeText(value), held, allowNoteLinks), held);
 };
 
 // Pages and files of this site (a 协作台 team, its files, a chat, the workspace) are links even
@@ -429,14 +483,16 @@ const SITE_ROUTE_RE = /^\/(?:api\/v1\/|teams(?:[/?#]|$)|c\/|workspace(?:[/?#]|$)
 
 const renderInline = (value: string): string => {
 	const input = normalizeText(value);
-	let html = '';
+	// Links and images are held aside with the rest (see holdHtml), so emphasis pairs over them.
+	const held: HeldHtml = [];
+	let masked = '';
 	let cursor = 0;
 	// [label](target) or [label](<target with spaces>).
 	const linkPattern = /(!?)\[([^\]\n]{1,200})\]\((?:<([^<>\n]+)>|([^)\s]+))(?:\s+"[^"]*")?\)/g;
 	let match: RegExpExecArray | null;
 
 	while ((match = linkPattern.exec(input))) {
-		html += renderInlineWithoutLinks(input.slice(cursor, match.index));
+		masked += holdInlineText(input.slice(cursor, match.index), held, true);
 		const label = match[2];
 		const target = match[3] ?? match[4];
 
@@ -451,17 +507,20 @@ const renderInline = (value: string): string => {
 			});
 
 			if (src) {
-				html += `<img src="${escapeAttribute(src)}" alt="${escapeAttribute(label)}" loading="lazy" data-halo-image-preview="true" style="${escapeAttribute(
-					toStyle({
-						'max-width': '100%',
-						'border-radius': '12px',
-						display: 'block',
-						margin: '8px 0',
-						cursor: 'zoom-in'
-					})
-				)}">`;
+				masked += holdHtml(
+					held,
+					`<img src="${escapeAttribute(src)}" alt="${escapeAttribute(label)}" loading="lazy" data-halo-image-preview="true" style="${escapeAttribute(
+						toStyle({
+							'max-width': '100%',
+							'border-radius': '12px',
+							display: 'block',
+							margin: '8px 0',
+							cursor: 'zoom-in'
+						})
+					)}">`
+				);
 			} else {
-				html += renderInlineWithoutLinks(match[0]);
+				masked += holdInlineText(match[0], held, true);
 			}
 
 			cursor = match.index + match[0].length;
@@ -471,7 +530,7 @@ const renderInline = (value: string): string => {
 		// A link to a note on disk (there is no such page here) opens it in the Hub.
 		const notePath = noteLinks ? vaultNotePath(target, noteLinks.root) : null;
 		if (notePath) {
-			html += noteLinkHtml(notePath, renderInlineWithoutLinks(label, false));
+			masked += holdHtml(held, noteLinkHtml(notePath, renderInlineWithoutLinks(label, false)));
 			cursor = match.index + match[0].length;
 			continue;
 		}
@@ -484,28 +543,31 @@ const renderInline = (value: string): string => {
 
 		if (href) {
 			const downloadName = getDataUrlDownloadName(href, label);
-			html += `<a href="${escapeAttribute(href)}"${
-				downloadName ? ` download="${escapeAttribute(downloadName)}"` : ' target="_blank"'
-			} rel="noopener noreferrer nofollow" style="${escapeAttribute(
-				toStyle({
-					color: THEME.primary,
-					background: downloadName ? THEME.primarySoft : undefined,
-					padding: downloadName ? '2px 8px' : undefined,
-					'border-radius': downloadName ? '999px' : undefined,
-					'text-decoration': downloadName ? 'none' : 'underline',
-					'text-underline-offset': downloadName ? undefined : '3px',
-					'font-weight': 650
-				})
-			)}">${downloadName ? '下载 ' : ''}${renderInlineWithoutLinks(label, false)}</a>`;
+			masked += holdHtml(
+				held,
+				`<a href="${escapeAttribute(href)}"${
+					downloadName ? ` download="${escapeAttribute(downloadName)}"` : ' target="_blank"'
+				} rel="noopener noreferrer nofollow" style="${escapeAttribute(
+					toStyle({
+						color: THEME.primary,
+						background: downloadName ? THEME.primarySoft : undefined,
+						padding: downloadName ? '2px 8px' : undefined,
+						'border-radius': downloadName ? '999px' : undefined,
+						'text-decoration': downloadName ? 'none' : 'underline',
+						'text-underline-offset': downloadName ? undefined : '3px',
+						'font-weight': 650
+					})
+				)}">${downloadName ? '下载 ' : ''}${renderInlineWithoutLinks(label, false)}</a>`
+			);
 		} else {
-			html += renderInlineWithoutLinks(match[0]);
+			masked += holdInlineText(match[0], held, true);
 		}
 
 		cursor = match.index + match[0].length;
 	}
 
-	html += renderInlineWithoutLinks(input.slice(cursor));
-	return html;
+	masked += holdInlineText(input.slice(cursor), held, true);
+	return renderEmphasis(masked, held);
 };
 
 const parseBlocks = (content: string): ParsedBlock[] => {

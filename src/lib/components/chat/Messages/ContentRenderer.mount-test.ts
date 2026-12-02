@@ -8,6 +8,14 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { installDominoDom } from '$lib/test-support/domino-dom';
 
 installDominoDom('http://localhost/');
+// unescapeHtml (code spans while streaming) parses with DOMParser, which domino lacks.
+(globalThis as unknown as { DOMParser?: unknown }).DOMParser ??= class {
+	parseFromString(html: string) {
+		const root = document.createElement('div');
+		root.innerHTML = html;
+		return { documentElement: root };
+	}
+};
 
 vi.mock('dompurify', () => ({ default: { sanitize: (html: unknown) => String(html ?? '') } }));
 vi.mock('svelte-sonner', () => ({
@@ -79,5 +87,58 @@ describe('ContentRenderer', () => {
 		expect(formatCalls.count).toBeLessThan(MAX_FORMAT_CALLS);
 		expect(target.querySelector('[data-halo-response-html-format="inline"]')).not.toBeNull();
 		expect(target.querySelector('pre[data-halo-code="true"]')?.textContent).toContain('df -h');
+	});
+
+	// A gemini-chat reply as stored: bold around inline code was bold while it streamed and
+	// showed its `**` as typed once the HTML answer format took over.
+	it('keeps bold around inline code bold from streaming to the HTML answer format', async () => {
+		const { writable } = await import('svelte/store');
+		const { settings } = await import('$lib/stores');
+		settings.set({ responseHtmlFormat: true, transitionMode: 'none' });
+		formatCalls.count = 0;
+
+		const reply = [
+			'一个省钱且稳的默认架构：',
+			'',
+			'1. **先用 `mistral-small-latest` 做路由/分类/草稿/摘要**',
+			'2. **复杂任务、最终交付、严格 JSON 用 `mistral-large-latest`**',
+			'3. **代码走 `codestral-latest`**',
+			'4. **文档先用 `mistral-ocr-latest` 抽文本/结构，再交给 large 分析**',
+			'5. **RAG = `mistral-embed` 检索 + small 粗排 + large 精排重答**',
+			'6. **省钱手段**：prompt caching、批量 Batch API（约半价）'
+		].join('\n');
+		const boldItems = () =>
+			[...target.querySelectorAll('li strong')].map((el: Element) => el.textContent?.trim());
+
+		target = document.createElement('div');
+		document.body.appendChild(target);
+		app = new ContentRenderer({
+			target,
+			props: {
+				id: 'message-2',
+				// half-way through the first item: its ** has no partner yet
+				content: reply.slice(0, reply.indexOf('做路由')),
+				sources: [],
+				streaming: true,
+				isLastMessage: true
+			},
+			context: new Map<string, unknown>([['i18n', writable({ t: (key: string) => key })]])
+		});
+		await sleep(80);
+		expect(target.querySelectorAll('strong')).toHaveLength(0);
+		expect(target.textContent).toContain('**先用');
+		expect(target.querySelector('li code')?.textContent).toBe('mistral-small-latest');
+
+		app.$set({ content: reply });
+		await sleep(80);
+		const streamed = boldItems();
+		expect(streamed).toHaveLength(6);
+
+		app.$set({ streaming: false });
+		await sleep(80);
+		expect(target.querySelector('[data-halo-response-html-format="inline"]')).not.toBeNull();
+		expect(target.textContent).not.toContain('**');
+		expect(boldItems()).toEqual(streamed);
+		expect(target.querySelectorAll('li strong code')).toHaveLength(5);
 	});
 });

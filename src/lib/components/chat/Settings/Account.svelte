@@ -4,7 +4,7 @@
 	import { page } from '$app/stores';
 	import { goto } from '$app/navigation';
 
-	import { user, config } from '$lib/stores';
+	import { user } from '$lib/stores';
 	import { getUsers } from '$lib/apis/users';
 
 	import PersonalSettings from './PersonalSettings.svelte';
@@ -13,7 +13,6 @@
 	import UsersSolid from '$lib/components/icons/UsersSolid.svelte';
 	import WrenchSolid from '$lib/components/icons/WrenchSolid.svelte';
 	import Bolt from '$lib/components/icons/Bolt.svelte';
-	import ChartBar from '$lib/components/icons/ChartBar.svelte';
 	import LockClosed from '$lib/components/icons/LockClosed.svelte';
 
 	const i18n = getContext('i18n');
@@ -59,8 +58,6 @@
 		const lastActiveAt = Number(u?.last_active_at ?? 0);
 		return lastActiveAt > 0 && lastActiveAt >= dayjs().subtract(30, 'day').unix();
 	}).length;
-	$: seatLimit = $config?.license_metadata?.seats ?? null;
-	$: seatLabel = seatLimit !== null ? `${totalUsers}/${seatLimit}` : `${totalUsers}`;
 
 	$: heroStats =
 		selectedTab === 'groups'
@@ -72,8 +69,7 @@
 			: selectedTab === 'users'
 				? [
 						{ label: $i18n.t('Users'), value: totalUsers, icon: UsersSolid },
-						{ label: $i18n.t('Active in 30 days'), value: activeUsers, icon: Bolt },
-						{ label: $i18n.t('Seat usage'), value: seatLabel, icon: ChartBar, attention: seatLimit !== null && totalUsers > seatLimit }
+						{ label: $i18n.t('Active in 30 days'), value: activeUsers, icon: Bolt }
 					]
 				: [];
 
@@ -169,16 +165,9 @@
 
 							<!-- Hero Stats (only for users/groups tabs) -->
 							{#if heroStats.length > 0}
-								<div class="grid grid-cols-2 gap-3 sm:grid-cols-3">
+								<div class="grid grid-cols-2 gap-3 {heroStats.length > 2 ? 'sm:grid-cols-3' : ''}">
 									{#each heroStats as stat}
-										<div
-											class={`glass-item relative p-4 flex flex-col justify-center ${
-												stat.attention
-													? '!border-red-200 !bg-red-50/90 dark:!border-red-900/60 dark:!bg-red-950/30'
-													: ''
-											}`}
-											data-halo-stat
-										>
+										<div class="glass-item relative p-4 flex flex-col justify-center" data-halo-stat>
 											<!-- the sci-fi layer's icon tile (scifi-instruments.css); not drawn without it -->
 											<span class="halo-stat__icon" aria-hidden="true">
 												<svelte:component this={stat.icon} className="size-4" />
@@ -186,7 +175,7 @@
 											<div class="text-xs font-medium text-gray-500 dark:text-gray-400">
 												{stat.label}
 											</div>
-											<div class="mt-2 text-2xl font-semibold tracking-tight {stat.attention ? 'text-red-700 dark:text-red-300' : ''}">
+											<div class="mt-2 text-2xl font-semibold tracking-tight">
 												{stat.value}
 											</div>
 										</div>

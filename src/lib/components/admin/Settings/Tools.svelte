@@ -2,15 +2,11 @@
 	import HaloSegTabs from '$lib/components/common/HaloSegTabs.svelte';
 	import { toast } from 'svelte-sonner';
 	import { formatError } from '$lib/utils/format-error';
-	import fileSaver from 'file-saver';
 	import { onMount, getContext, createEventDispatcher } from 'svelte';
 	import type { Writable } from 'svelte/store';
-	import { goto } from '$app/navigation';
 	import { config, tools as toolsStore, user } from '$lib/stores';
 	import { getBackendConfig } from '$lib/apis';
 	import { translateWithDefault } from '$lib/i18n';
-
-	const { saveAs } = fileSaver;
 
 	const dispatch = createEventDispatcher();
 	const i18n: Writable<any> = getContext('i18n');
@@ -27,7 +23,6 @@
 	import AddServerModal from '$lib/components/AddServerModal.svelte';
 	import MCPServerModal from '$lib/components/admin/Settings/Tools/MCPServerModal.svelte';
 	import SharedToolAccessModal from '$lib/components/admin/Settings/Tools/SharedToolAccessModal.svelte';
-	import ValvesModal from '$lib/components/workspace/common/ValvesModal.svelte';
 	import HaloSelect from '$lib/components/common/HaloSelect.svelte';
 	import InlineDirtyActions from './InlineDirtyActions.svelte';
 	import { cloneSettingsSnapshot, isSettingsSnapshotEqual } from '$lib/utils/settings-dirty';
@@ -46,14 +41,7 @@
 		unshareMCPServerConnection
 	} from '$lib/apis/configs';
 
-	import {
-		createNewTool,
-		deleteToolById,
-		exportTools,
-		getToolList,
-		getTools,
-		updateToolById
-	} from '$lib/apis/tools';
+	import { getTools } from '$lib/apis/tools';
 
 	// ==================== 标签页状态 ====================
 	$: canUseDirectToolServers =
@@ -61,7 +49,7 @@
 		$user?.role === 'admin' ||
 		Boolean($user?.permissions?.features?.direct_tool_servers);
 
-	let selectedTab: 'native' | 'mcp' | 'workspace' | 'openapi' = 'native';
+	let selectedTab: 'native' | 'mcp' | 'openapi' = 'native';
 
 	const tabMeta: Record<
 		string,
@@ -77,9 +65,9 @@
 		native: {
 			labelKey: '内置功能',
 			labelDefault: 'Built-in Features',
-			descriptionKey: '管理工具调用模式、内置搜索、知识库、图像生成等原生工具开关。',
+			descriptionKey: '管理工具调用模式、内置搜索、图像生成等原生工具开关。',
 			descriptionDefault:
-				'Manage tool calling mode, built-in search, knowledge base, image generation, and other native tool toggles.',
+				'Manage tool calling mode, built-in search, image generation, and other native tool toggles.',
 			badgeColor: 'bg-emerald-50 dark:bg-emerald-950/30',
 			iconColor: 'text-emerald-500 dark:text-emerald-400'
 		},
@@ -92,15 +80,6 @@
 				'Connect external tool servers over MCP using HTTP (preferring Streamable HTTP while remaining compatible with legacy HTTP+SSE) or stdio transport.',
 			badgeColor: 'bg-violet-50 dark:bg-violet-950/30',
 			iconColor: 'text-violet-500 dark:text-violet-400'
-		},
-		workspace: {
-			labelKey: '工作空间工具',
-			labelDefault: 'Workspace Tools',
-			descriptionKey: '管理自定义 Python 工具，支持导入、导出和阀门配置。',
-			descriptionDefault:
-				'Manage custom Python tools, including import, export, and valve configuration.',
-			badgeColor: 'bg-blue-50 dark:bg-blue-950/30',
-			iconColor: 'text-blue-500 dark:text-blue-400'
 		},
 		openapi: {
 			labelKey: 'OpenAPI 服务器',
@@ -116,7 +95,7 @@
 	$: activeTabMeta = tabMeta[selectedTab];
 	// 非管理员只跳过未授权的外部工具服务器页签；内置工具是每个账号自己的设置。
 	$: if (!canUseDirectToolServers && (selectedTab === 'mcp' || selectedTab === 'openapi')) {
-		selectedTab = 'workspace';
+		selectedTab = 'native';
 	}
 
 	// ==================== 加载状态 ====================
@@ -240,22 +219,13 @@
 		? {
 				native: !isSettingsSnapshotEqual(snapshot.native, initialSnapshot.native),
 				mcp: !isSettingsSnapshotEqual(snapshot.mcp, initialSnapshot.mcp),
-				openapi: !isSettingsSnapshotEqual(snapshot.openapi, initialSnapshot.openapi),
-				workspace: false
+				openapi: !isSettingsSnapshotEqual(snapshot.openapi, initialSnapshot.openapi)
 			}
 		: {
 				native: false,
 				mcp: false,
-				openapi: false,
-				workspace: false
+				openapi: false
 			};
-
-		// ==================== Workspace Tools 配置 ====================
-		let workspaceTools: Array<any> = [];
-		let toolsImportInputElement: HTMLInputElement;
-
-		let showValvesModal = false;
-		let selectedValvesToolId: string | null = null;
 
 		// ==================== MCP 配置 ====================
 		type MCPRuntimeCommandCapability = {
@@ -397,9 +367,7 @@
 	};
 
 	const resetCurrentTab = () => {
-		if (selectedTab === 'native' || selectedTab === 'mcp' || selectedTab === 'openapi') {
-			resetSection(selectedTab);
-		}
+		resetSection(selectedTab);
 	};
 	const saveNativeToolsConfig = async ({ silent = false }: { silent?: boolean } = {}) => {
 		const res = await setNativeToolsConfig(localStorage.token, nativeToolsConfig).catch(() => {
@@ -426,7 +394,6 @@
 		return false;
 	};
 
-	// Workspace Tools 处理
 	const clampMaxToolCallRounds = (value: number) => {
 		if (!Number.isFinite(value)) return DEFAULT_MAX_TOOL_CALL_ROUNDS;
 		return Math.min(MAX_TOOL_CALL_ROUNDS, Math.max(MIN_TOOL_CALL_ROUNDS, value));
@@ -446,86 +413,6 @@
 			Number(nativeToolsConfig.MAX_TOOL_CALL_ROUNDS)
 		);
 		nativeToolsConfig = nativeToolsConfig;
-	};
-
-	const loadWorkspaceTools = async () => {
-		const res = await getToolList(localStorage.token).catch(() => {
-			toast.error($i18n.t('加载工作空间工具失败'));
-			return null;
-		});
-
-		workspaceTools = res || [];
-	};
-
-	const deleteWorkspaceTool = async (toolId: string) => {
-		if (!confirm($i18n.t('确定要删除该工具吗？'))) return;
-
-		const res = await deleteToolById(localStorage.token, toolId).catch(() => {
-			toast.error($i18n.t('删除工作空间工具失败'));
-			return null;
-		});
-
-		if (res) {
-			toast.success($i18n.t('工作空间工具已删除'));
-			await loadWorkspaceTools();
-			toolsStore.set(await getTools(localStorage.token));
-		}
-	};
-
-	const exportWorkspaceTools = async () => {
-		const res = await exportTools(localStorage.token).catch(() => {
-			toast.error($i18n.t('导出工作空间工具失败'));
-			return null;
-		});
-
-		if (res) {
-			const blob = new Blob([JSON.stringify(res, null, 2)], { type: 'application/json' });
-			saveAs(blob, `workspace-tools-export-${Date.now()}.json`);
-			toast.success($i18n.t('工作空间工具已导出'));
-		}
-	};
-
-	const importWorkspaceTools = async () => {
-		toolsImportInputElement?.click();
-	};
-
-	const handleWorkspaceToolsImport = async () => {
-		const file = toolsImportInputElement?.files?.[0];
-		if (!file) return;
-
-		try {
-			const text = await file.text();
-			let items = JSON.parse(text);
-			if (!Array.isArray(items)) items = [items];
-
-			for (const item of items) {
-				if (!item?.id || !item?.name || !item?.content) continue;
-
-				const payload = {
-					id: item.id,
-					name: item.name,
-					meta: item.meta ?? { description: '' },
-					content: item.content,
-					access_control: item.access_control ?? null
-				};
-
-				const created = await createNewTool(localStorage.token, payload).catch(async () => {
-					return await updateToolById(localStorage.token, payload.id, payload).catch(() => null);
-				});
-
-				if (!created) {
-					toast.error($i18n.t(`导入失败: {{id}}`, { id: payload.id }));
-				}
-			}
-
-			toast.success($i18n.t('工作空间工具已导入'));
-			await loadWorkspaceTools();
-			toolsStore.set(await getTools(localStorage.token));
-		} catch (e) {
-			toast.error($i18n.t('导入文件格式不正确'));
-		} finally {
-			toolsImportInputElement.value = '';
-		}
 	};
 
 	// MCP Servers 处理
@@ -755,7 +642,6 @@
 			// 并行加载所有配置（仅在当前用户可访问时加载直连工具）
 			const [nativeRes] = await Promise.all([
 				getNativeToolsConfig(localStorage.token).catch(() => null),
-				loadWorkspaceTools(),
 				canUseDirectToolServers
 					? loadMCPServers()
 					: Promise.resolve().then(() => {
@@ -777,25 +663,6 @@
 		}
 	});
 </script>
-
-<input
-	bind:this={toolsImportInputElement}
-	type="file"
-	accept="application/json"
-	class="scroll-mt-2 hidden"
-	on:change={() => {
-		handleWorkspaceToolsImport();
-	}}
-/>
-
-<ValvesModal
-	bind:show={showValvesModal}
-	type="tool"
-	id={selectedValvesToolId}
-	on:save={() => {
-		showValvesModal = false;
-	}}
-/>
 
 	{#if showMCPModal}
 		<MCPServerModal
@@ -856,10 +723,6 @@
 												<path d="M69.2652 101.47L119.823 50.9117C129.196 41.5391 144.392 41.5391 153.765 50.9117L154.118 51.2652C163.491 60.6378 163.491 75.8338 154.118 85.2063L92.7248 146.6C89.6006 149.724 89.6006 154.789 92.7248 157.913L105.331 170.52" />
 												<path d="M102.853 33.9411L52.6482 84.1457C43.2756 93.5183 43.2756 108.714 52.6482 118.087C62.0208 127.459 77.2167 127.459 86.5893 118.087L136.794 67.8822" />
 											</svg>
-										{:else if selectedTab === 'workspace'}
-											<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="size-[18px] {activeTabMeta.iconColor}">
-												<path stroke-linecap="round" stroke-linejoin="round" d="M20.25 14.15v4.25c0 1.094-.787 2.036-1.872 2.18-2.087.277-4.216.42-6.378.42s-4.291-.143-6.378-.42c-1.085-.144-1.872-1.086-1.872-2.18v-4.25m16.5 0a2.18 2.18 0 0 0 .75-1.661V8.706c0-1.081-.768-2.015-1.837-2.175a48.114 48.114 0 0 0-3.413-.387m4.5 8.006c-.194.165-.42.295-.673.38A23.978 23.978 0 0 1 12 15.75c-2.648 0-5.195-.429-7.577-1.22a2.016 2.016 0 0 1-.673-.38m0 0A2.18 2.18 0 0 1 3 12.489V8.706c0-1.081.768-2.015 1.837-2.175a48.111 48.111 0 0 1 3.413-.387m7.5 0V5.25A2.25 2.25 0 0 0 13.5 3h-3a2.25 2.25 0 0 0-2.25 2.25v.894m7.5 0a48.667 48.667 0 0 0-7.5 0" />
-											</svg>
 										{:else}
 											<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="size-[18px] {activeTabMeta.iconColor}">
 												<path stroke-linecap="round" stroke-linejoin="round" d="M21.75 17.25v-.228a4.5 4.5 0 0 0-.12-1.03l-2.268-9.64a3.375 3.375 0 0 0-3.285-2.602H7.923a3.375 3.375 0 0 0-3.285 2.602l-2.268 9.64a4.5 4.5 0 0 0-.12 1.03v.228m19.5 0a3 3 0 0 1-3 3H5.25a3 3 0 0 1-3-3m19.5 0a3 3 0 0 0-3-3H5.25a3 3 0 0 0-3 3m16.5 0h.008v.008h-.008v-.008Zm-3 0h.008v.008h-.008v-.008Z" />
@@ -871,13 +734,11 @@
 											<div class="halo-settings-title text-base font-semibold text-gray-800 dark:text-gray-100">
 												{tr(activeTabMeta.labelKey, activeTabMeta.labelDefault)}
 											</div>
-											{#if selectedTab !== 'workspace'}
-												<InlineDirtyActions
-													dirty={dirtySections[selectedTab]}
-													{saving}
-													on:reset={resetCurrentTab}
-												/>
-											{/if}
+											<InlineDirtyActions
+												dirty={dirtySections[selectedTab]}
+												{saving}
+												on:reset={resetCurrentTab}
+											/>
 										</div>
 										<p class="halo-settings-desc mt-1 text-xs text-gray-400 dark:text-gray-500">
 											{tr(activeTabMeta.descriptionKey, activeTabMeta.descriptionDefault)}
@@ -887,7 +748,7 @@
 							</div>
 
 							<!-- Tab buttons -->
-							<HaloSegTabs tabs={['native', 'mcp', 'workspace', 'openapi']
+							<HaloSegTabs tabs={['native', 'mcp', 'openapi']
 									.filter((id) => canUseDirectToolServers || (id !== 'mcp' && id !== 'openapi'))
 									.map((id) => ({ id, label: id }))} bind:value={selectedTab} let:tab>
 								{#if tab.id === 'native'}
@@ -902,11 +763,6 @@
 											<path d="M102.853 33.9411L52.6482 84.1457C43.2756 93.5183 43.2756 108.714 52.6482 118.087C62.0208 127.459 77.2167 127.459 86.5893 118.087L136.794 67.8822" />
 										</svg>
 										<span class="min-w-0 truncate">{$i18n.t('MCP')}</span></span>
-								{:else if tab.id === 'workspace'}
-									<span class="flex min-w-0 items-center gap-2"><svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="size-4">
-										<path stroke-linecap="round" stroke-linejoin="round" d="M20.25 14.15v4.25c0 1.094-.787 2.036-1.872 2.18-2.087.277-4.216.42-6.378.42s-4.291-.143-6.378-.42c-1.085-.144-1.872-1.086-1.872-2.18v-4.25m16.5 0a2.18 2.18 0 0 0 .75-1.661V8.706c0-1.081-.768-2.015-1.837-2.175a48.114 48.114 0 0 0-3.413-.387m4.5 8.006c-.194.165-.42.295-.673.38A23.978 23.978 0 0 1 12 15.75c-2.648 0-5.195-.429-7.577-1.22a2.016 2.016 0 0 1-.673-.38m0 0A2.18 2.18 0 0 1 3 12.489V8.706c0-1.081.768-2.015 1.837-2.175a48.111 48.111 0 0 1 3.413-.387m7.5 0V5.25A2.25 2.25 0 0 0 13.5 3h-3a2.25 2.25 0 0 0-2.25 2.25v.894m7.5 0a48.667 48.667 0 0 0-7.5 0" />
-									</svg>
-									<span class="min-w-0 truncate">{tr('工作空间', 'Workspace')}</span></span>
 								{:else if tab.id === 'openapi'}
 									<span class="flex min-w-0 items-center gap-2"><svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="size-4">
 											<path stroke-linecap="round" stroke-linejoin="round" d="M21.75 17.25v-.228a4.5 4.5 0 0 0-.12-1.03l-2.268-9.64a3.375 3.375 0 0 0-3.285-2.602H7.923a3.375 3.375 0 0 0-3.285 2.602l-2.268 9.64a4.5 4.5 0 0 0-.12 1.03v.228m19.5 0a3 3 0 0 1-3 3H5.25a3 3 0 0 1-3-3m19.5 0a3 3 0 0 0-3-3H5.25a3 3 0 0 0-3 3m16.5 0h.008v.008h-.008v-.008Zm-3 0h.008v.008h-.008v-.008Z" />
@@ -1024,54 +880,6 @@
 										>
 									</div>
 									<Switch bind:state={nativeToolsConfig.ENABLE_URL_FETCH_RENDERED} />
-								</div>
-							</div>
-						</div>
-
-						<!-- Knowledge Tools -->
-						<div
-							class="glass-item p-4"
-						>
-							<div class="text-sm font-medium text-gray-600 dark:text-gray-300 mb-2.5">{$i18n.t('知识库工具')}</div>
-							<div class="space-y-2">
-								<div class="flex items-center justify-between">
-									<div class="text-xs text-gray-500">
-										{$i18n.t('列出知识库')}
-										<code class="text-2xs bg-gray-100/80 dark:bg-gray-800/60 px-1 py-0.5 rounded font-mono"
-											>list_knowledge_bases</code
-										>
-									</div>
-									<Switch bind:state={nativeToolsConfig.ENABLE_LIST_KNOWLEDGE_BASES} />
-								</div>
-								<div class="flex items-center justify-between">
-									<div class="text-xs text-gray-500">
-										{$i18n.t('搜索知识库')}
-										<code class="text-2xs bg-gray-100/80 dark:bg-gray-800/60 px-1 py-0.5 rounded font-mono"
-											>search_knowledge_bases</code
-										>
-									</div>
-									<Switch bind:state={nativeToolsConfig.ENABLE_SEARCH_KNOWLEDGE_BASES} />
-								</div>
-								<div class="flex items-center justify-between">
-									<div class="text-xs text-gray-500">
-										{$i18n.t('检索知识内容')}
-										<code class="text-2xs bg-gray-100/80 dark:bg-gray-800/60 px-1 py-0.5 rounded font-mono"
-											>query_knowledge_bases</code
-										>
-										<code class="text-2xs bg-gray-100/80 dark:bg-gray-800/60 px-1 py-0.5 rounded font-mono"
-											>search_knowledge_files</code
-										>
-									</div>
-									<Switch bind:state={nativeToolsConfig.ENABLE_QUERY_KNOWLEDGE_FILES} />
-								</div>
-								<div class="flex items-center justify-between">
-									<div class="text-xs text-gray-500">
-										{$i18n.t('查看知识文件')}
-										<code class="text-2xs bg-gray-100/80 dark:bg-gray-800/60 px-1 py-0.5 rounded font-mono"
-											>view_knowledge_file</code
-										>
-									</div>
-									<Switch bind:state={nativeToolsConfig.ENABLE_VIEW_KNOWLEDGE_FILE} />
 								</div>
 							</div>
 						</div>
@@ -1421,223 +1229,6 @@
 									<span>{$i18n.t('适用于 x-consumer-api-key、x-api-key 或供应商要求的专用请求头')}</span>
 								</div>
 							</div>
-						</div>
-			</section>
-
-			{:else if selectedTab === 'workspace'}
-			<!-- ==================== Workspace Tools 工作区工具 ==================== -->
-			<section
-				class="p-5 space-y-3 transition-all duration-300 glass-section"
-			>
-						<!-- Security Warning -->
-						<div
-							class="p-3 glass-warning"
-						>
-							<div class="flex items-start gap-2.5">
-								<svg
-									xmlns="http://www.w3.org/2000/svg"
-									fill="none"
-									viewBox="0 0 24 24"
-									stroke-width="1.5"
-									stroke="currentColor"
-									class="size-4 text-amber-600 dark:text-amber-400 mt-0.5 shrink-0"
-								>
-									<path
-										stroke-linecap="round"
-										stroke-linejoin="round"
-										d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126ZM12 15.75h.007v.008H12v-.008Z"
-									/>
-								</svg>
-								<div>
-									<div class="text-xs font-medium text-amber-700 dark:text-amber-300">
-										{tr('安全警告', 'Security Warning')}
-									</div>
-									<div class="text-xs leading-relaxed text-amber-700 dark:text-amber-300 mt-0.5">
-										{tr(
-											'工作空间工具会在服务器上执行任意 Python 代码。请仅向受信任的用户授予访问权限。',
-											'Workspace tools can execute arbitrary Python code on the server. Grant access only to trusted users.'
-										)}
-									</div>
-								</div>
-							</div>
-						</div>
-
-						<!-- Tools Management -->
-						<div
-							class="glass-item p-4"
-						>
-							<div class="flex items-center justify-between mb-2.5">
-								<div class="text-sm font-medium">{$i18n.t('管理工作空间工具')}</div>
-								<div class="flex items-center gap-2">
-									<Tooltip content={$i18n.t('导入工具')}>
-										<button
-											class="p-1.5 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-800 transition"
-											type="button"
-											on:click={() => {
-												importWorkspaceTools();
-											}}
-										>
-											<svg
-												xmlns="http://www.w3.org/2000/svg"
-												fill="none"
-												viewBox="0 0 24 24"
-												stroke-width="1.5"
-												stroke="currentColor"
-												class="size-4"
-											>
-												<path
-													stroke-linecap="round"
-													stroke-linejoin="round"
-													d="M3 16.5v2.25A2.25 2.25 0 0 0 5.25 21h13.5A2.25 2.25 0 0 0 21 18.75V16.5m-13.5-9L12 3m0 0 4.5 4.5M12 3v13.5"
-												/>
-											</svg>
-										</button>
-									</Tooltip>
-									<Tooltip content={$i18n.t('导出所有工具')}>
-										<button
-											class="p-1.5 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-800 transition"
-											type="button"
-											on:click={() => {
-												exportWorkspaceTools();
-											}}
-										>
-											<svg
-												xmlns="http://www.w3.org/2000/svg"
-												fill="none"
-												viewBox="0 0 24 24"
-												stroke-width="1.5"
-												stroke="currentColor"
-												class="size-4"
-											>
-												<path
-													stroke-linecap="round"
-													stroke-linejoin="round"
-													d="M3 16.5v2.25A2.25 2.25 0 0 0 5.25 21h13.5A2.25 2.25 0 0 0 21 18.75V16.5M16.5 12 12 16.5m0 0L7.5 12m4.5 4.5V3"
-												/>
-											</svg>
-										</button>
-									</Tooltip>
-									<Tooltip content={$i18n.t('创建新工具')}>
-										<button
-											class="p-1.5 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-800 transition"
-											type="button"
-											on:click={() => {
-												goto('/workspace/tools/create');
-											}}
-										>
-											<Plus />
-										</button>
-									</Tooltip>
-								</div>
-							</div>
-
-							<!-- Tools List -->
-							{#if workspaceTools.length > 0}
-								<div class="space-y-2">
-									{#each workspaceTools as tool, idx}
-										<div
-											class="flex items-center justify-between p-3 glass-item"
-										>
-											<div class="flex-1 min-w-0">
-												<div class="text-sm font-medium truncate">{tool.name}</div>
-												<div class="text-xs text-gray-500 truncate">
-													{tool.meta?.description || $i18n.t('无描述')}
-												</div>
-											</div>
-											<div class="flex items-center gap-2 ml-3">
-												<Tooltip content={$i18n.t('配置阀门')}>
-													<button
-														class="p-1.5 rounded-lg hover:bg-gray-200 dark:hover:bg-gray-700 transition"
-														type="button"
-														on:click={() => {
-															selectedValvesToolId = tool.id;
-															showValvesModal = true;
-														}}
-													>
-														<svg
-															xmlns="http://www.w3.org/2000/svg"
-															fill="none"
-															viewBox="0 0 24 24"
-															stroke-width="1.5"
-															stroke="currentColor"
-															class="size-4"
-														>
-															<path
-																stroke-linecap="round"
-																stroke-linejoin="round"
-																d="M10.5 6h9.75M10.5 6a1.5 1.5 0 1 1-3 0m3 0a1.5 1.5 0 1 0-3 0M3.75 6H7.5m3 12h9.75m-9.75 0a1.5 1.5 0 0 1-3 0m3 0a1.5 1.5 0 0 0-3 0m-3.75 0H7.5m9-6h3.75m-3.75 0a1.5 1.5 0 0 1-3 0m3 0a1.5 1.5 0 0 0-3 0m-9.75 0h9.75"
-															/>
-														</svg>
-													</button>
-												</Tooltip>
-												<Tooltip content={$i18n.t('编辑')}>
-													<button
-														class="p-1.5 rounded-lg hover:bg-gray-200 dark:hover:bg-gray-700 transition"
-														type="button"
-														on:click={() => {
-															goto(`/workspace/tools/edit?id=${tool.id}`);
-														}}
-													>
-														<svg
-															xmlns="http://www.w3.org/2000/svg"
-															fill="none"
-															viewBox="0 0 24 24"
-															stroke-width="1.5"
-															stroke="currentColor"
-															class="size-4"
-														>
-															<path
-																stroke-linecap="round"
-																stroke-linejoin="round"
-																d="m16.862 4.487 1.687-1.688a1.875 1.875 0 1 1 2.652 2.652L10.582 16.07a4.5 4.5 0 0 1-1.897 1.13L6 18l.8-2.685a4.5 4.5 0 0 1 1.13-1.897l8.932-8.931Zm0 0L19.5 7.125M18 14v4.75A2.25 2.25 0 0 1 15.75 21H5.25A2.25 2.25 0 0 1 3 18.75V8.25A2.25 2.25 0 0 1 5.25 6H10"
-															/>
-														</svg>
-													</button>
-												</Tooltip>
-												<Tooltip content={$i18n.t('删除')}>
-													<button
-														class="p-1.5 rounded-lg hover:bg-red-100 dark:hover:bg-red-900/30 text-red-600 dark:text-red-400 transition"
-														type="button"
-														on:click={() => {
-															deleteWorkspaceTool(tool.id);
-														}}
-													>
-														<svg
-															xmlns="http://www.w3.org/2000/svg"
-															fill="none"
-															viewBox="0 0 24 24"
-															stroke-width="1.5"
-															stroke="currentColor"
-															class="size-4"
-														>
-															<path
-																stroke-linecap="round"
-																stroke-linejoin="round"
-																d="m14.74 9-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 0 1-2.244 2.077H8.084a2.25 2.25 0 0 1-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 0 0-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 0 1 3.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 0 0-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 0 0-7.5 0"
-															/>
-														</svg>
-													</button>
-												</Tooltip>
-											</div>
-										</div>
-									{/each}
-								</div>
-							{:else}
-								<div class="text-center py-8 text-gray-500">
-									<svg
-										xmlns="http://www.w3.org/2000/svg"
-										fill="none"
-										viewBox="0 0 24 24"
-										stroke-width="1.5"
-										stroke="currentColor"
-										class="size-12 mx-auto mb-3 opacity-50"
-									>
-										<path stroke-linecap="round" stroke-linejoin="round" d="M20.25 14.15v4.25c0 1.094-.787 2.036-1.872 2.18-2.087.277-4.216.42-6.378.42s-4.291-.143-6.378-.42c-1.085-.144-1.872-1.086-1.872-2.18v-4.25m16.5 0a2.18 2.18 0 0 0 .75-1.661V8.706c0-1.081-.768-2.015-1.837-2.175a48.114 48.114 0 0 0-3.413-.387m4.5 8.006c-.194.165-.42.295-.673.38A23.978 23.978 0 0 1 12 15.75c-2.648 0-5.195-.429-7.577-1.22a2.016 2.016 0 0 1-.673-.38m0 0A2.18 2.18 0 0 1 3 12.489V8.706c0-1.081.768-2.015 1.837-2.175a48.111 48.111 0 0 1 3.413-.387m7.5 0V5.25A2.25 2.25 0 0 0 13.5 3h-3a2.25 2.25 0 0 0-2.25 2.25v.894m7.5 0a48.667 48.667 0 0 0-7.5 0" />
-									</svg>
-									<div class="text-sm">{$i18n.t('未配置工作空间工具')}</div>
-									<div class="text-xs mt-1">{$i18n.t('创建自定义 Python 工具以扩展 LLM 能力')}</div>
-								</div>
-							{/if}
 						</div>
 			</section>
 

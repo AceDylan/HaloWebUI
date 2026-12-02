@@ -1,5 +1,4 @@
 const PYODIDE_CONSENT_KEY = 'halowebui:pyodide-download-approved';
-const KOKORO_CONSENT_KEY = 'halowebui:kokoro-download-approved';
 
 const PYODIDE_BASE_DOWNLOAD_MB = 12;
 const PYODIDE_PACKAGE_SIZES_MB: Record<string, number> = {
@@ -16,8 +15,6 @@ const PYODIDE_PACKAGE_SIZES_MB: Record<string, number> = {
 	matplotlib: 17,
 	pytz: 1.1
 };
-
-export const KOKORO_MODEL_DOWNLOAD_MB = 90;
 
 type Translator = (key: string, options?: Record<string, unknown>) => string;
 
@@ -73,14 +70,5 @@ export const hasPyodideConsent = () =>
 export const approvePyodideConsent = () => {
 	if (hasWindow()) {
 		window.localStorage.setItem(PYODIDE_CONSENT_KEY, 'true');
-	}
-};
-
-export const hasKokoroConsent = () =>
-	hasWindow() && window.localStorage.getItem(KOKORO_CONSENT_KEY) === 'true';
-
-export const approveKokoroConsent = () => {
-	if (hasWindow()) {
-		window.localStorage.setItem(KOKORO_CONSENT_KEY, 'true');
 	}
 };

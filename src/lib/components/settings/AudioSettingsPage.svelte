@@ -33,7 +33,7 @@
 	const tabMeta = {
 		personal: {
 			label: 'Personal Settings',
-			description: 'Configure speech recognition and text-to-speech preferences',
+			description: '朗读回答的速度、声音和是否自动朗读',
 			badgeColor: 'bg-blue-50 dark:bg-blue-950/30',
 			iconColor: 'text-blue-500 dark:text-blue-400'
 		},

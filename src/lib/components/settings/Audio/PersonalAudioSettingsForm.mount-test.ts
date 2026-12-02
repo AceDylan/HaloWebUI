@@ -1,6 +1,7 @@
 // Mounts the personal audio form and saves it with every choice on "Default". The patch
 // must carry '' / {} explicitly: the server deep-merges user settings, so a key left out
-// (undefined) keeps the old value — "Default" never replaced a stored Kokoro engine.
+// (undefined) keeps the old value — "Default" never replaced a stored Kokoro engine. The
+// speech-to-text keys are no longer on this form and must be left out, so they stay as stored.
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { installDominoDom } from '$lib/test-support/domino-dom';
 
@@ -65,17 +66,31 @@ describe('personal audio settings: "Default" is saved, not dropped', () => {
 		target?.remove();
 	});
 
-	it('sends empty engines, language and voice, and an empty per-model voice map', async () => {
+	it('sends an empty engine and voice and an empty per-model voice map, and no STT keys', async () => {
 		await app.save();
 		expect(saveSettings).toHaveBeenCalledTimes(1);
 		const patch = saveSettings.mock.calls[0][0];
-		expect(patch.audio.stt).toEqual({ engine: '', language: '' });
 		expect(patch.audio.tts.engine).toBe('');
 		expect(patch.audio.tts.voice).toBe('');
 		expect(patch.audio.tts.modelVoices).toEqual({});
+		expect(patch.audio).not.toHaveProperty('stt');
+		expect(patch).not.toHaveProperty('speechAutoSend');
 		// The same object survives the JSON round trip to the server.
 		const wire = JSON.parse(JSON.stringify(patch));
 		expect(wire.audio.tts).toHaveProperty('engine', '');
-		expect(wire.audio.stt).toHaveProperty('engine', '');
+	});
+
+	it('shows no speech-to-text or Kokoro.js choices', () => {
+		const text = target.textContent;
+		for (const label of [
+			'STT Settings',
+			'Speech-to-Text Engine',
+			'STT Language',
+			'Instant Auto-Send After Voice Transcription',
+			'Kokoro.js (Browser)'
+		]) {
+			expect(text).not.toContain(label);
+		}
+		expect(text).toContain('Speech Playback Speed');
 	});
 });

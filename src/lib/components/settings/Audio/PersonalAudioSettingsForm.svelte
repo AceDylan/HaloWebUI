@@ -2,173 +2,60 @@
 	import { toast } from 'svelte-sonner';
 	import { formatError } from '$lib/utils/format-error';
 	import { createEventDispatcher, onMount, getContext, tick } from 'svelte';
+	import type { Writable } from 'svelte/store';
 
 	import { user, settings, config } from '$lib/stores';
 	import { getVoices as _getVoices } from '$lib/apis/audio';
-	import {
-		approveKokoroConsent,
-		hasKokoroConsent,
-		KOKORO_MODEL_DOWNLOAD_MB
-	} from '$lib/utils/browser-ai-assets';
-	import { translateWithDefault } from '$lib/i18n';
 
 	import Switch from '$lib/components/common/Switch.svelte';
-	import Spinner from '$lib/components/common/Spinner.svelte';
 	import HaloSelect from '$lib/components/common/HaloSelect.svelte';
 	import { cloneSettingsSnapshot, isSettingsSnapshotEqual } from '$lib/utils/settings-dirty';
 	const dispatch = createEventDispatcher();
 
-	// Personal audio preferences form rendered inside /settings/audio.
-	const i18n = getContext('i18n');
-	const tr = (key: string, defaultValue: string, options: Record<string, any> = {}) =>
-		translateWithDefault($i18n, key, defaultValue, options);
+	// Personal read-aloud preferences rendered inside /settings/audio. Speech-to-text has no
+	// personal choices here: the chat has no microphone, and uploaded audio uses the global engine.
+	const i18n = getContext<Writable<any>>('i18n');
 
 	export let saveSettings: Function;
 
-	// Audio
-	let speechAutoSend = false;
 	let responseAutoPlayback = false;
 	let nonLocalVoices = false;
 
-	let STTEngine = '';
-	let STTLanguage = '';
-	let sttLanguageOptions = [];
-
-	// Common STT language options (BCP-47 codes)
-	$: sttLanguageOptions = [
-		{ value: '', label: $i18n.t('Auto-detect') },
-		{ value: 'en', label: $i18n.t('English') },
-		{ value: 'zh', label: tr('中文 (Chinese)', 'Chinese') },
-		{ value: 'ja', label: tr('日本語 (Japanese)', 'Japanese') },
-		{ value: 'ko', label: $i18n.t('한국어 (Korean)') },
-		{ value: 'es', label: $i18n.t('Español (Spanish)') },
-		{ value: 'fr', label: $i18n.t('Français (French)') },
-		{ value: 'de', label: $i18n.t('Deutsch (German)') },
-		{ value: 'pt', label: $i18n.t('Português (Portuguese)') },
-		{ value: 'ru', label: $i18n.t('Русский (Russian)') },
-		{ value: 'ar', label: $i18n.t('العربية (Arabic)') },
-		{ value: 'hi', label: $i18n.t('हिन्दी (Hindi)') },
-		{ value: 'it', label: $i18n.t('Italiano (Italian)') },
-		{ value: 'nl', label: $i18n.t('Nederlands (Dutch)') },
-		{ value: 'pl', label: $i18n.t('Polski (Polish)') },
-		{ value: 'tr', label: $i18n.t('Türkçe (Turkish)') },
-		{ value: 'vi', label: $i18n.t('Tiếng Việt (Vietnamese)') },
-		{ value: 'th', label: $i18n.t('ไทย (Thai)') },
-		{
-			value: 'uk',
-			label: $i18n.t('Українська (Ukrainian)')
-		},
-		{ value: 'sv', label: $i18n.t('Svenska (Swedish)') }
-	];
-
-	let TTSEngine = '';
-	let TTSEngineConfig = {};
-
-	let TTSModel = null;
-	let TTSModelProgress = null;
-	let TTSModelLoading = false;
-
-	let voices = [];
+	let voices: any[] = [];
 	let voice = '';
 
-	// Per-model TTS voice overrides: { modelId: voiceName }
+	// Per-model voice overrides ({ modelId: voiceName }): no control here any more, but the stored
+	// map is read by the chat and written back as it was.
 	let modelVoices: Record<string, string> = {};
 
-	// Audio speed control
 	let playbackRate: string | number = '1';
 	const speedOptions = [2, 1.75, 1.5, 1.25, 1, 0.75, 0.5];
-	let canUseSTT = false;
 	let canUseTTS = false;
-	let initialSnapshot = null;
-	let KokoroTTSClass = null;
-	let kokoroConsentAccepted = false;
-	let lastNonKokoroEngine = '';
+	let initialSnapshot: ReturnType<typeof buildSnapshot> | null = null;
 
 	export let isDirty = false;
 	let lastDirtyState: boolean | null = null;
 
-	$: canUseSTT = $user?.role === 'admin' || ($user?.permissions?.chat?.stt ?? true);
 	$: canUseTTS = $user?.role === 'admin' || ($user?.permissions?.chat?.tts ?? true);
 
 	const getVoices = async () => {
-		if (TTSEngine === 'browser-kokoro') {
-			if (!kokoroConsentAccepted) {
-				voices = [];
-				return;
-			}
-			if (!TTSModel) {
-				await loadKokoro();
-			}
+		if ($config?.audio?.tts?.engine === '') {
+			const getVoicesLoop = setInterval(async () => {
+				voices = await speechSynthesis.getVoices();
 
-			voices = Object.entries(TTSModel.voices).map(([key, value]) => {
-				return {
-					id: key,
-					name: value.name,
-					localService: false
-				};
-			});
+				if (voices.length > 0) {
+					clearInterval(getVoicesLoop);
+				}
+			}, 100);
 		} else {
-			if ($config.audio.tts.engine === '') {
-				const getVoicesLoop = setInterval(async () => {
-					voices = await speechSynthesis.getVoices();
+			const res = await _getVoices(localStorage.token).catch((e) => {
+				toast.error(formatError(e));
+			});
 
-					// do your loop
-					if (voices.length > 0) {
-						clearInterval(getVoicesLoop);
-					}
-				}, 100);
-			} else {
-				const res = await _getVoices(localStorage.token).catch((e) => {
-					toast.error(formatError(e));
-				});
-
-				if (res) {
-					console.log(res);
-					voices = res.voices;
-				}
+			if (res) {
+				voices = res.voices;
 			}
 		}
-	};
-
-	const buildUserPatch = () => {
-		const patch: Record<string, any> = {};
-
-		if (canUseSTT) {
-			patch.audio = {
-				...(patch.audio ?? {}),
-				// '' (not undefined) so choosing "Default" overwrites the stored choice:
-				// the server deep-merges the patch, and undefined keys never reach it.
-				stt: {
-					engine: STTEngine,
-					language: STTLanguage
-				}
-			};
-			patch.speechAutoSend = speechAutoSend;
-		}
-
-		if (canUseTTS) {
-			// Clean modelVoices: remove empty values
-			const cleanedModelVoices: Record<string, string> = {};
-			for (const [k, v] of Object.entries(modelVoices)) {
-				if (v && v.trim()) cleanedModelVoices[k] = v;
-			}
-
-			patch.audio = {
-				...(patch.audio ?? {}),
-				tts: {
-					engine: TTSEngine,
-					engineConfig: TTSEngineConfig,
-					playbackRate: normalizePlaybackRate(playbackRate),
-					voice,
-					defaultVoice: $config?.audio?.tts?.voice ?? '',
-					nonLocalVoices: $config.audio.tts.engine === '' ? nonLocalVoices : undefined,
-					modelVoices: cleanedModelVoices
-				}
-			};
-			patch.responseAutoPlayback = responseAutoPlayback;
-		}
-
-		return patch;
 	};
 
 	const normalizePlaybackRate = (value: string | number | null | undefined) => {
@@ -176,55 +63,56 @@
 		return Number.isFinite(parsed) && parsed > 0 ? parsed : 1;
 	};
 
+	const buildUserPatch = () => {
+		if (!canUseTTS) return null;
+
+		// Clean modelVoices: remove empty values
+		const cleanedModelVoices: Record<string, string> = {};
+		for (const [k, v] of Object.entries(modelVoices)) {
+			if (v && v.trim()) cleanedModelVoices[k] = v;
+		}
+
+		return {
+			audio: {
+				// The server deep-merges the patch: audio.stt is left as stored. engine is '' on
+				// purpose: the browser Kokoro.js engine is gone, so an old choice falls back to the
+				// default (the server's engine, else the browser's own voices).
+				tts: {
+					engine: '',
+					playbackRate: normalizePlaybackRate(playbackRate),
+					voice,
+					defaultVoice: $config?.audio?.tts?.voice ?? '',
+					nonLocalVoices: $config?.audio?.tts?.engine === '' ? nonLocalVoices : undefined,
+					modelVoices: cleanedModelVoices
+				}
+			},
+			responseAutoPlayback
+		};
+	};
+
 	const buildSnapshot = (
-		currentCanUseSTT: boolean,
 		currentCanUseTTS: boolean,
-		currentSTTEngine: string,
-		currentSTTLanguage: string,
-		currentSpeechAutoSend: boolean,
-		currentTTSEngine: string,
-		currentTTSEngineConfig: Record<string, any>,
 		currentResponseAutoPlayback: boolean,
 		currentPlaybackRate: string | number,
 		currentVoice: string,
 		currentNonLocalVoices: boolean,
 		currentModelVoices: Record<string, string>
-	) => ({
-		stt: currentCanUseSTT
+	) =>
+		currentCanUseTTS
 			? {
-					STTEngine: currentSTTEngine,
-					STTLanguage: currentSTTLanguage,
-					speechAutoSend: currentSpeechAutoSend
-				}
-			: null,
-		tts: currentCanUseTTS
-			? {
-					TTSEngine: currentTTSEngine,
-					TTSEngineConfig: currentTTSEngineConfig,
 					responseAutoPlayback: currentResponseAutoPlayback,
-					playbackRate: normalizePlaybackRate(currentPlaybackRate)
-				}
-			: null,
-		voice: currentCanUseTTS
-			? {
+					playbackRate: normalizePlaybackRate(currentPlaybackRate),
 					voice: currentVoice,
 					nonLocalVoices: currentNonLocalVoices,
 					modelVoices: currentModelVoices
 				}
-			: null
-	});
+			: null;
 
 	// Audio lists load asynchronously; keep dirty tracking tied to real form values, not timing windows.
 	const syncBaseline = () => {
 		initialSnapshot = cloneSettingsSnapshot(
 			buildSnapshot(
-				canUseSTT,
 				canUseTTS,
-				STTEngine,
-				STTLanguage,
-				speechAutoSend,
-				TTSEngine,
-				TTSEngineConfig,
 				responseAutoPlayback,
 				playbackRate,
 				voice,
@@ -234,20 +122,9 @@
 		);
 	};
 
-	const saveUserAudioSettings = async () => {
-		if (TTSEngine === 'browser-kokoro' && !kokoroConsentAccepted) {
-			toast.error(
-				tr(
-					'请先确认下载浏览器语音模型后再启用 Kokoro.js。',
-					'Please confirm the browser voice model download before enabling Kokoro.js.'
-				)
-			);
-			return;
-		}
-
+	export const save = async () => {
 		const patch = buildUserPatch();
-
-		if (Object.keys(patch).length > 0) {
+		if (patch) {
 			await saveSettings(patch);
 		}
 
@@ -256,23 +133,9 @@
 		dispatch('save');
 	};
 
-	export const save = async () => {
-		await saveUserAudioSettings();
-	};
-
-	let snapshot = {
-		stt: null,
-		tts: null,
-		voice: null
-	};
+	let snapshot: ReturnType<typeof buildSnapshot> = null;
 	$: snapshot = buildSnapshot(
-		canUseSTT,
 		canUseTTS,
-		STTEngine,
-		STTLanguage,
-		speechAutoSend,
-		TTSEngine,
-		TTSEngineConfig,
 		responseAutoPlayback,
 		playbackRate,
 		voice,
@@ -286,22 +149,13 @@
 	}
 
 	onMount(async () => {
-		kokoroConsentAccepted = hasKokoroConsent();
-
 		playbackRate = String($settings.audio?.tts?.playbackRate ?? 1);
-		speechAutoSend = $settings.speechAutoSend ?? false;
 		responseAutoPlayback = $settings.responseAutoPlayback ?? false;
 
-		STTEngine = $settings?.audio?.stt?.engine ?? '';
-		STTLanguage = $settings?.audio?.stt?.language ?? '';
-
-		TTSEngine = $settings?.audio?.tts?.engine ?? '';
-		TTSEngineConfig = $settings?.audio?.tts?.engineConfig ?? {};
-
-		if ($settings?.audio?.tts?.defaultVoice === $config.audio.tts.voice) {
-			voice = $settings?.audio?.tts?.voice ?? $config.audio.tts.voice ?? '';
+		if ($settings?.audio?.tts?.defaultVoice === $config?.audio?.tts?.voice) {
+			voice = $settings?.audio?.tts?.voice ?? $config?.audio?.tts?.voice ?? '';
 		} else {
-			voice = $config.audio.tts.voice ?? '';
+			voice = $config?.audio?.tts?.voice ?? '';
 		}
 
 		nonLocalVoices = $settings.audio?.tts?.nonLocalVoices ?? false;
@@ -312,214 +166,25 @@
 		await tick();
 	});
 
-	$: if (TTSEngine !== 'browser-kokoro') {
-		lastNonKokoroEngine = TTSEngine;
-	}
-
-	$: if (TTSEngine && TTSEngineConfig) {
-		onTTSEngineChange();
-	}
-
-	const getKokoroTTS = async () => {
-		if (!KokoroTTSClass) {
-			KokoroTTSClass = (await import('kokoro-js')).KokoroTTS;
-		}
-
-		return KokoroTTSClass;
-	};
-
-	const onTTSEngineChange = async () => {
-		if (TTSEngine === 'browser-kokoro') {
-			if (!kokoroConsentAccepted) {
-				return;
-			}
-			await loadKokoro();
-		}
-	};
-
-	const loadKokoro = async () => {
-		if (TTSEngine === 'browser-kokoro') {
-			voices = [];
-
-			if (TTSEngineConfig?.dtype) {
-				TTSModel = null;
-				TTSModelProgress = null;
-				TTSModelLoading = true;
-
-				const model_id = 'onnx-community/Kokoro-82M-v1.0-ONNX';
-				const KokoroTTS = await getKokoroTTS();
-
-				try {
-					TTSModel = await KokoroTTS.from_pretrained(model_id, {
-						dtype: TTSEngineConfig.dtype, // Options: "fp32", "fp16", "q8", "q4", "q4f16"
-						device: !!navigator?.gpu ? 'webgpu' : 'wasm', // Detect WebGPU
-						progress_callback: (e) => {
-							TTSModelProgress = e;
-							console.log(e);
-						}
-					});
-
-					await getVoices();
-				} catch (e) {
-					toast.error(formatError(e));
-				} finally {
-					TTSModelLoading = false;
-				}
-
-				// const rawAudio = await tts.generate(inputText, {
-				// 	// Use `tts.list_voices()` to list all available voices
-				// 	voice: voice
-				// });
-
-				// const blobUrl = URL.createObjectURL(await rawAudio.toBlob());
-				// const audio = new Audio(blobUrl);
-
-				// audio.play();
-			}
-		}
-	};
-
 	export const reset = async () => {
-		if (!initialSnapshot) return;
-
 		const next = cloneSettingsSnapshot(initialSnapshot);
+		if (!next) return;
 
-		if (next.stt) {
-			STTEngine = next.stt.STTEngine;
-			STTLanguage = next.stt.STTLanguage;
-			speechAutoSend = next.stt.speechAutoSend;
-		}
-
-		if (next.tts) {
-			TTSEngine = next.tts.TTSEngine;
-			TTSEngineConfig = cloneSettingsSnapshot(next.tts.TTSEngineConfig);
-			responseAutoPlayback = next.tts.responseAutoPlayback;
-			playbackRate = String(next.tts.playbackRate);
-		}
-
-		if (next.voice) {
-			voice = next.voice.voice;
-			nonLocalVoices = next.voice.nonLocalVoices;
-			modelVoices = cloneSettingsSnapshot(next.voice.modelVoices);
-		}
+		responseAutoPlayback = next.responseAutoPlayback;
+		playbackRate = String(next.playbackRate);
+		voice = next.voice;
+		nonLocalVoices = next.nonLocalVoices;
+		modelVoices = next.modelVoices;
 
 		await getVoices();
 	};
 </script>
 
 <div class="space-y-3">
-	{#if canUseSTT}
-		<div class="text-sm font-medium text-gray-500 dark:text-gray-400 pl-1">
-			{$i18n.t('STT Settings')}
-		</div>
-
-		{#if $config.audio.stt.engine !== 'web'}
-			<div class="glass-item px-4 py-3">
-				<div class="flex items-center justify-between">
-					<div class="text-sm font-medium">{$i18n.t('Speech-to-Text Engine')}</div>
-					<HaloSelect
-						className="w-fit"
-						bind:value={STTEngine}
-						placeholder={$i18n.t('Select an engine')}
-						options={[
-							{ value: '', label: $i18n.t('Default') },
-							{ value: 'web', label: $i18n.t('Web API') }
-						]}
-					/>
-				</div>
-			</div>
-		{/if}
-
-		<div class="glass-item px-4 py-3">
-			<div class="flex items-center justify-between">
-				<div class="text-sm font-medium">{$i18n.t('STT Language')}</div>
-				<HaloSelect
-					className="w-fit"
-					bind:value={STTLanguage}
-					options={sttLanguageOptions}
-				/>
-			</div>
-		</div>
-
-		<div class="flex items-center justify-between glass-item px-4 py-3">
-			<div class="text-sm font-medium">
-				{$i18n.t('Instant Auto-Send After Voice Transcription')}
-			</div>
-			<Switch bind:state={speechAutoSend} />
-		</div>
-	{/if}
-
 	{#if canUseTTS}
 		<div class="text-sm font-medium text-gray-500 dark:text-gray-400 pl-1">
 			{$i18n.t('TTS Settings')}
 		</div>
-
-		<div class="glass-item px-4 py-3">
-			<div class="flex items-center justify-between">
-				<div class="text-sm font-medium">{$i18n.t('Text-to-Speech Engine')}</div>
-				<HaloSelect
-					className="w-fit"
-					bind:value={TTSEngine}
-					placeholder={$i18n.t('Select an engine')}
-					options={[
-						{ value: '', label: $i18n.t('Default') },
-						{ value: 'browser-kokoro', label: $i18n.t('Kokoro.js (Browser)') }
-					]}
-				/>
-			</div>
-		</div>
-
-		{#if TTSEngine === 'browser-kokoro' && !kokoroConsentAccepted}
-			<div class="glass-item px-4 py-3 border border-amber-200/70 bg-amber-50/80 dark:border-amber-900/60 dark:bg-amber-950/20">
-				<div class="text-sm font-medium text-amber-800 dark:text-amber-200">
-					首次启用需要下载浏览器端语音模型
-				</div>
-				<div class="mt-1 text-xs leading-relaxed text-amber-700 dark:text-amber-300">
-					将下载约 {KOKORO_MODEL_DOWNLOAD_MB} MB 模型资源，仅对当前浏览器生效，下载完成后会缓存，后续一般不需要重复下载。
-				</div>
-				<div class="mt-3 flex gap-2">
-					<button
-						class="rounded-lg bg-gray-900 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-gray-800 dark:bg-gray-50 dark:text-gray-900 dark:hover:bg-white"
-						type="button"
-						on:click={async () => {
-							approveKokoroConsent();
-							kokoroConsentAccepted = true;
-							await loadKokoro();
-						}}
-					>
-						下载并启用
-					</button>
-					<button
-						class="rounded-lg px-3 py-1.5 text-xs font-medium text-gray-700 transition hover:bg-amber-100/70 dark:text-gray-200 dark:hover:bg-amber-900/30"
-						type="button"
-						on:click={() => {
-							TTSEngine = lastNonKokoroEngine;
-						}}
-					>
-						暂不
-					</button>
-				</div>
-			</div>
-		{/if}
-
-		{#if TTSEngine === 'browser-kokoro' && kokoroConsentAccepted}
-			<div class="glass-item px-4 py-3">
-				<div class="flex items-center justify-between">
-					<div class="text-sm font-medium">{$i18n.t('Kokoro.js Dtype')}</div>
-					<HaloSelect
-						className="w-fit"
-						bind:value={TTSEngineConfig.dtype}
-						placeholder="Select dtype"
-						options={[
-							{ value: 'fp32', label: 'fp32' },
-							{ value: 'fp16', label: 'fp16' },
-							{ value: 'q8', label: 'q8' },
-							{ value: 'q4', label: 'q4' }
-						]}
-					/>
-				</div>
-			</div>
-		{/if}
 
 		<div class="flex items-center justify-between glass-item px-4 py-3">
 			<div class="text-sm font-medium">{$i18n.t('Auto-playback response')}</div>
@@ -542,41 +207,7 @@
 			{$i18n.t('Set Voice')}
 		</div>
 
-		{#if TTSEngine === 'browser-kokoro' && kokoroConsentAccepted}
-			{#if TTSModel}
-				<div class="glass-item p-4">
-					<div class="text-xs font-medium text-gray-500 dark:text-gray-400 mb-1.5">
-						{$i18n.t('Voice')}
-					</div>
-					<input
-						list="voice-list"
-						class="w-full py-2 px-3 text-sm dark:text-gray-300 glass-input"
-						bind:value={voice}
-						placeholder={$i18n.t('Select a voice')}
-					/>
-					<datalist id="voice-list">
-						{#each voices as v}
-							<option value={v.id}>{v.name}</option>
-						{/each}
-					</datalist>
-				</div>
-			{:else}
-				<div class="glass-item p-4">
-					<div class="flex gap-2 items-center mb-1.5">
-						<Spinner className="size-4" />
-						<div class="text-sm font-medium shimmer">
-							{$i18n.t('Loading Kokoro.js...')}
-							{TTSModelProgress && TTSModelProgress.status === 'progress'
-								? `(${Math.round(TTSModelProgress.progress * 10) / 10}%)`
-								: ''}
-						</div>
-					</div>
-					<div class="text-xs text-gray-400 dark:text-gray-500">
-						{$i18n.t('Please do not close the settings page while loading the model.')}
-					</div>
-				</div>
-			{/if}
-		{:else if $config.audio.tts.engine === ''}
+		{#if $config?.audio?.tts?.engine === ''}
 			<div class="glass-item p-4">
 				<div class="text-xs font-medium text-gray-500 dark:text-gray-400 mb-1.5">
 					{$i18n.t('Voice')}
@@ -599,7 +230,7 @@
 				<div class="text-sm font-medium">{$i18n.t('Allow non-local voices')}</div>
 				<Switch bind:state={nonLocalVoices} />
 			</div>
-		{:else if $config.audio.tts.engine !== ''}
+		{:else}
 			<div class="glass-item p-4">
 				<div class="text-xs font-medium text-gray-500 dark:text-gray-400 mb-1.5">
 					{$i18n.t('Voice')}

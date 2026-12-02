@@ -9,19 +9,25 @@
 	 * event. A page with its own buttons passes them in the default slot instead (shown with
 	 * or without the layer, as before).
 	 */
-	import { createEventDispatcher } from 'svelte';
+	import { createEventDispatcher, getContext } from 'svelte';
+	import type { Writable } from 'svelte/store';
 	import HaloButton from '$lib/components/common/HaloButton.svelte';
 	import Plus from '$lib/components/icons/Plus.svelte';
 
 	const dispatch = createEventDispatcher<{ action: void }>();
+	const i18n = getContext<Writable<{ t: (key: string) => string }> | undefined>('i18n');
 
 	export let message: string;
 	/** A heading above the line (Skills). */
 	export let title = '';
-	/** The create action's label; empty for no action (a search with no results). */
+	/** Offer the page's create action (not for a search with no results). */
+	export let showAction = false;
+	/** Its label; "Create" by default. */
 	export let actionLabel = '';
 	export let href = '';
 	export let role: string | undefined = undefined;
+
+	$: label = actionLabel || ($i18n?.t('Create') ?? 'Create');
 </script>
 
 <div class="workspace-empty-state sf-empty" data-halo-empty {role}>
@@ -41,7 +47,7 @@
 	{/if}
 	{#if $$slots.default}
 		<div class="mt-4 flex flex-wrap items-center justify-center gap-2"><slot /></div>
-	{:else if actionLabel}
+	{:else if showAction}
 		<div class="sf-empty__action">
 			{#if href}
 				<a
@@ -50,12 +56,12 @@
 					data-halo-button="primary"
 				>
 					<Plus className="size-4" />
-					<span>{actionLabel}</span>
+					<span>{label}</span>
 				</a>
 			{:else}
 				<HaloButton size="sm" on:click={() => dispatch('action')}>
 					<Plus className="size-4" />
-					<span>{actionLabel}</span>
+					<span>{label}</span>
 				</HaloButton>
 			{/if}
 		</div>

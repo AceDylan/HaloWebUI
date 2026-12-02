@@ -471,7 +471,7 @@
 				message={query
 					? $i18n.t('No functions found matching your search')
 					: $i18n.t('No functions yet. Create your first function to get started.')}
-				actionLabel={query ? '' : $i18n.t('Create')}
+				showAction={!query}
 				href="/workspace/functions/create"
 			/>
 			{/if}

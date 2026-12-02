@@ -309,7 +309,7 @@
 				message={query
 					? $i18n.t('No knowledge found matching your search')
 					: $i18n.t('No knowledge yet. Create your first knowledge base to get started.')}
-				actionLabel={query ? '' : $i18n.t('Create')}
+				showAction={!query}
 				on:action={() => goto('/workspace/knowledge/create')}
 			/>
 		{/each}

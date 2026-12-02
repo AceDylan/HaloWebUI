@@ -402,7 +402,7 @@
 				message={query
 					? $i18n.t('No prompts found matching your search')
 					: $i18n.t('No prompts yet. Create your first prompt to get started.')}
-				actionLabel={query ? '' : $i18n.t('Create')}
+				showAction={!query}
 				href="/workspace/prompts/create"
 			/>
 			{/if}

@@ -40,7 +40,7 @@ describe('star-core empty state', () => {
 	it("leads to the page's create link", async () => {
 		const { el } = await mount({
 			message: 'No prompts yet.',
-			actionLabel: 'Create',
+			showAction: true,
 			href: '/workspace/prompts/create'
 		});
 		const link = el.querySelector('.sf-empty__action a');
@@ -50,11 +50,16 @@ describe('star-core empty state', () => {
 	});
 
 	it("or calls the page's create handler", async () => {
-		const { el, app } = await mount({ message: 'No notes yet.', actionLabel: 'Create' });
+		const { el, app } = await mount({
+			message: 'No notes yet.',
+			showAction: true,
+			actionLabel: 'New note'
+		});
 		const created = vi.fn();
 		app.$on('action', created);
 		const button = el.querySelector('.sf-empty__action button') as HTMLButtonElement;
 		expect(button?.getAttribute('data-halo-button')).toBe('primary');
+		expect(button?.textContent?.trim()).toBe('New note');
 		button.click();
 		expect(created).toHaveBeenCalledTimes(1);
 	});
@@ -62,7 +67,8 @@ describe('star-core empty state', () => {
 	it('offers no create action for a search with no results', async () => {
 		const { el } = await mount({
 			message: 'No prompts found matching your search',
-			actionLabel: ''
+			showAction: false,
+			href: '/workspace/prompts/create'
 		});
 		expect(el.querySelector('.sf-empty__action')).toBeFalsy();
 		expect(el.querySelector('a, button')).toBeFalsy();

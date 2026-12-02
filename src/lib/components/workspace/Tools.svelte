@@ -421,7 +421,7 @@
 				message={query
 					? $i18n.t('No tools found matching your search')
 					: $i18n.t('No tools yet. Create your first tool to get started.')}
-				actionLabel={query ? '' : $i18n.t('Create')}
+				showAction={!query}
 				href="/workspace/tools/create"
 			/>
 			{/if}

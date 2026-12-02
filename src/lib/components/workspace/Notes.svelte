@@ -694,7 +694,7 @@
 					message={query
 						? $i18n.t('No notes found matching your search')
 						: $i18n.t('No notes yet. Create your first note to get started.')}
-					actionLabel={query ? '' : $i18n.t('Create')}
+					showAction={!query}
 					on:action={openCreateModal}
 				/>
 				{/if}

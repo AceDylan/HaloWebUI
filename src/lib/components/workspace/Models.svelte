@@ -699,7 +699,7 @@
 				message={searchValue
 					? $i18n.t('No assistants found matching your search')
 					: $i18n.t('No assistants yet. Create your first assistant to get started.')}
-				actionLabel={searchValue ? '' : $i18n.t('Create')}
+				showAction={!searchValue}
 				href="/workspace/models/create"
 			/>
 			{/if}

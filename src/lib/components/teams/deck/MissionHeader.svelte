@@ -3,6 +3,7 @@
 	import '$lib/components/starcore/starcore.css';
 	import StatusChip from '../StatusChip.svelte';
 	import { workflowBadgeClass } from '../model';
+	import { fitRow } from './fit';
 
 	/**
 	 * 任务舱头: the head of a team on every 协作台 page — the way back, the HUD code and the
@@ -65,7 +66,7 @@
 	{#if $$slots.now || $$slots.readouts}
 		<div class="dk-mission-now">
 			{#if $$slots.now}<div class="dk-now-line"><slot name="now" /></div>{/if}
-			{#if $$slots.readouts}<div class="dk-readouts dk-mission-readouts"><slot name="readouts" /></div>{/if}
+			{#if $$slots.readouts}<div class="dk-readouts dk-mission-readouts" use:fitRow data-mission-readouts><slot name="readouts" /></div>{/if}
 		</div>
 	{/if}
 	<slot />

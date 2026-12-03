@@ -219,6 +219,10 @@ html.halo-scifi .dk-panel::after {
 	letter-spacing: -0.01em;
 	color: hsl(var(--tm-ink));
 }
+/* a one-line row too narrow for all of them drops whole read-outs, last first (fit.ts) */
+.dk-readouts > [data-fit-hidden] {
+	display: none !important;
+}
 .dk-readout[data-tone='run'] > b {
 	color: hsl(var(--sc-hue));
 }

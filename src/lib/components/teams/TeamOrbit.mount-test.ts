@@ -468,6 +468,42 @@ describe('TeamWorkbench (mission track + log)', () => {
 		}
 	});
 
+	it('a narrow head drops whole read-outs, lowest priority first — never one cut in half', async () => {
+		const at = Date.now() / 1000;
+		const fixture = teamFixture() as unknown as { live: { team: Record<string, unknown> }; stage: unknown };
+		fixture.stage = { key: 'running', label: '成员执行中', now: 'dev-b 在写测试', at, started_at: at - 2260, eta: { seconds: 900, high: 1500 } };
+		fixture.live.team.strategy = { preset_label: '深度多模型', review: { text: '原作者修 · 复审 1 轮', fix_by: 'author', rounds: 1 } };
+		api.getTeam.mockResolvedValue(fixture);
+		api.getTeamEvents.mockResolvedValue(EVENTS_PAGE);
+		const { default: TeamWorkbench } = await import('./TeamWorkbench.svelte');
+		const { fitReadouts } = await import('./deck/fit');
+		await mount(TeamWorkbench, { teamId: 'team-1' });
+		await sleep(40);
+		const row = q('[data-mission-readouts]');
+		// a read-out, or the wrapper around one (目录 only shows from a tablet up)
+		const nameOf = (c: Element) => c.getAttribute('data-readout') ?? c.querySelector('[data-readout]')?.getAttribute('data-readout') ?? '';
+		expect(Array.from(row.children, nameOf)).toEqual(['tasks', 'spent', 'eta', 'strategy', 'workspace']);
+		// lay the row out as a phone would: these widths, 14px between, nothing wraps
+		const width: Record<string, number> = { tasks: 58, spent: 98, eta: 124, strategy: 108, workspace: 80 };
+		const shown = () => Array.from(row.children).filter((c) => !c.hasAttribute('data-fit-hidden'));
+		Object.defineProperty(row, 'scrollWidth', {
+			configurable: true,
+			get: () => shown().reduce((sum, c) => sum + (width[nameOf(c)] ?? 0) + 14, -14)
+		});
+		const fitAt = (px: number) => {
+			Object.defineProperty(row, 'clientWidth', { configurable: true, value: px });
+			fitReadouts(row);
+			return shown().map(nameOf);
+		};
+		expect(fitAt(220)).toEqual(['tasks', 'spent']); // a 390 phone beside three icons
+		expect(fitAt(160)).toEqual(['tasks']); // a 373 outer screen beside four
+		expect(fitAt(330)).toEqual(['tasks', 'spent', 'eta']);
+		expect(fitAt(450)).toEqual(['tasks', 'spent', 'eta', 'strategy']);
+		expect(fitAt(600)).toEqual(['tasks', 'spent', 'eta', 'strategy', 'workspace']);
+		// the first read-out always stays
+		expect(fitAt(20)).toEqual(['tasks']);
+	});
+
 	it('keeps the track still on touch-only screens such as a foldable inner screen', async () => {
 		api.getTeam.mockResolvedValue(teamFixture());
 		api.getTeamEvents.mockResolvedValue(EVENTS_PAGE);

@@ -41,7 +41,7 @@
 			><span class="max-sm:hidden">{backLabel}</span></a
 		>
 		<div class="dk-mission-title">
-			{#if code}<span class="shrink-0 max-lg:hidden" aria-hidden="true"><span class="dk-code">TEAM {code}</span></span>{/if}
+			{#if code}<span class="shrink-0 max-xl:hidden" aria-hidden="true"><span class="dk-code">TEAM {code}</span></span>{/if}
 			<svelte:element this={heading} class="dk-mission-name tm-display" title={title}>{title || '…'}</svelte:element>
 			{#if workflowText}
 				<span

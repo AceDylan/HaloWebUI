@@ -1078,7 +1078,7 @@
 								/></svg
 							></span
 						>
-						<div class="min-w-0 flex-1">
+						<div class="min-w-0 flex-1 basis-[13rem]">
 							<div class="text-sm font-semibold text-gray-900 dark:text-gray-50">
 								全部 {counts.total} 个任务已完成
 							</div>

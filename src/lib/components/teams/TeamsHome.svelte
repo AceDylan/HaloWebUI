@@ -42,7 +42,19 @@
 	import CrewStack from './deck/CrewStack.svelte';
 	import EngineMark from './deck/EngineMark.svelte';
 	import PipelineStrip from './deck/PipelineStrip.svelte';
-	import { freePipeline, uniqueEngines, workPipeline, type PipeNode, type WorkProfileLike } from './deck/deck';
+	import {
+		freePipeline,
+		previewPipeline,
+		strategyOf,
+		strategyPreset,
+		strategySummary,
+		uniqueEngines,
+		workPipeline,
+		workPreviewOf,
+		type PipeNode,
+		type WorkProfileLike
+	} from './deck/deck';
+	import StrategyLine from './deck/StrategyLine.svelte';
 
 	// Stages a list row describes in words (what happens now, how long is left) instead of its facts.
 	const LIST_STAGES = new Set([
@@ -128,11 +140,18 @@
 	// preset's description stands in, never a made-up chain).
 	let workConfig: ReturnType<typeof workDraftFrom> | null = null;
 	let workConfigState: '' | 'loading' | 'ready' | 'error' = '';
+	// the whole response: a newer Hermes resolves each profile itself (preview), the same `build`
+	// that plans the team — what it draws is what will run
+	let workRaw: unknown = null;
+	$: workPreview = workflow === 'work' ? workPreviewOf(workRaw, workPreset || 'default') : null;
+	$: previewStrategy = workPreview ? strategyOf({ strategy: workPreview }) : null;
 	const loadWorkConfig = async () => {
 		if (workConfigState) return;
 		workConfigState = 'loading';
 		try {
-			workConfig = workDraftFrom(await getHermesWorkConfig(localStorage.token));
+			const raw = await getHermesWorkConfig(localStorage.token);
+			workRaw = raw;
+			workConfig = workDraftFrom(raw);
 			workConfigState = 'ready';
 		} catch {
 			workConfigState = 'error';
@@ -141,6 +160,8 @@
 	$: if (workflow === 'work') void loadWorkConfig();
 	$: flowNodes = ((): PipeNode[] => {
 		if (workflow !== 'work') return freePipeline({ autoStart });
+		const served = previewPipeline(workPreview, runnerPrefs);
+		if (served) return served;
 		if (!workConfig) return [];
 		const profile = workProfileOf(workConfig, workPreset || 'default') as unknown as WorkProfileLike;
 		return workPipeline(profile, runnerPrefs);
@@ -736,6 +757,11 @@
 						<div class="mt-3" data-launch-pipeline>
 							<PipelineStrip nodes={flowNodes} size="sm" label="这次会怎么走" />
 						</div>
+						{#if previewStrategy && (previewStrategy.review || previewStrategy.audit)}
+							<div class="mt-1.5" data-launch-strategy>
+								<StrategyLine strategy={{ ...previewStrategy, presetLabel: '' }} />
+							</div>
+						{/if}
 					{:else if workConfigState === 'loading'}
 						<div class="mt-3 h-9 animate-pulse rounded-lg bg-gray-500/[0.06]" aria-busy="true" />
 					{:else}
@@ -1328,8 +1354,15 @@
 											data-team-title>{fullTitle}</span
 										>
 										{#if wf}
-											<span class="max-md:hidden"><span class="dk-chip !py-0 !text-2xs" data-team-workflow-chip
-													>{wf.replace(' · 自动晋升', '')}</span
+											{@const preset = strategyPreset(team)}
+											<span class="max-md:hidden"><span
+													class="dk-chip !py-0 !text-2xs"
+													title={strategySummary(team) || null}
+													data-team-workflow-chip
+													data-team-preset={preset || undefined}
+													>{preset && team.workflow === 'work'
+														? `工作流 · ${preset.replace(/工作流$/, '') || preset}`
+														: wf.replace(' · 自动晋升', '')}</span
 												></span
 											>
 										{/if}

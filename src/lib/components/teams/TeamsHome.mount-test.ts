@@ -13,6 +13,9 @@ const api = vi.hoisted(() => ({
 	listTeams: vi.fn()
 }));
 vi.mock('$lib/apis/teams', () => api);
+// GET /hermes/work-config: unreadable unless a test gives it (a non-admin, by default)
+const hermes = vi.hoisted(() => ({ getHermesWorkConfig: vi.fn() }));
+vi.mock('$lib/apis/hermes', () => hermes);
 const upload = vi.hoisted(() => ({
 	uploadFileReliably: vi.fn(),
 	uploadErrorText: (e: any) => (typeof e === 'string' ? e : e?.message || '上传失败')
@@ -43,6 +46,8 @@ beforeEach(() => {
 	api.listTeams.mockResolvedValue({ teams: [] });
 	api.getTeamsMeta.mockResolvedValue(null);
 	api.createTeam.mockResolvedValue({ id: 't-new' });
+	hermes.getHermesWorkConfig.mockReset();
+	hermes.getHermesWorkConfig.mockRejectedValue(new Error('403'));
 	localStorage.token = 't';
 });
 
@@ -260,5 +265,53 @@ describe('TeamsHome workflows', () => {
 		expect(call[5]).toBe(true);
 		expect(call[9]).toBe('work');
 		expect(call[11]).toBe('');
+	});
+
+	it('draws the /work profile the server resolved: its steps, who runs each on what, the review loop and the review before release', async () => {
+		// a newer Hermes: the profile as work_strategy.preview resolves it (trimmed from a real response)
+		const config = (await import('./deck/work-config.fixture.json')).default;
+		hermes.getHermesWorkConfig.mockResolvedValue(config);
+		const target = await mount();
+		await until(() => !!target.querySelector('[data-wf-mode="work"]'));
+		(target.querySelector('[data-wf-mode="work"]') as any).click();
+		await until(() => !!target.querySelector('[data-launch-pipeline] [data-pipe-node="audit"]'));
+		const stops = [...target.querySelectorAll('[data-launch-pipeline] [data-pipe-node]')] as any[];
+		const label = (el: any) => el.querySelector('.dk-stop-label span')?.textContent?.trim();
+		expect(stops.map(label)).toEqual([
+			'规划',
+			'规划审阅',
+			'后端开发',
+			'前端开发',
+			'审阅',
+			'前后端修复·1',
+			'复审·1',
+			'前后端修复·2',
+			'复审·2',
+			'独立审查',
+			'发布'
+		]);
+		expect(stops[2].textContent).toContain('gpt-6.2-astra (xhigh)');
+		expect(stops[3].querySelector('[data-pipe-pause]')).toBeTruthy();
+		expect(stops[9].textContent).toContain('最多 2 轮');
+		expect(target.querySelector('[data-launch-strategy] [data-strategy-toggle]')!.textContent).toContain('原作者修 · 前后端分开修 · 复审 2 轮');
+	});
+
+	it('an older Hermes (no preview): the chain from the config, as before; unreadable: the profile’s description', async () => {
+		const config = (await import('./deck/work-config.fixture.json')).default;
+		hermes.getHermesWorkConfig.mockResolvedValue({ config: config.config, defaults: config.defaults });
+		const target = await mount();
+		await until(() => !!target.querySelector('[data-wf-mode="work"]'));
+		(target.querySelector('[data-wf-mode="work"]') as any).click();
+		await until(() => !!target.querySelector('[data-launch-pipeline] [data-pipe-node="review"]'));
+		expect(target.querySelector('[data-launch-pipeline] [data-pipe-node="codex_review"]')).toBeTruthy();
+		expect(target.querySelector('[data-launch-strategy]')).toBeFalsy();
+		app.$destroy();
+		document.body.innerHTML = '';
+		hermes.getHermesWorkConfig.mockRejectedValue(new Error('403'));
+		const again = await mount();
+		await until(() => !!again.querySelector('[data-wf-mode="work"]'));
+		(again.querySelector('[data-wf-mode="work"]') as any).click();
+		await until(() => !!again.querySelector('[data-launch-pipeline-missing]'));
+		expect(again.querySelector('[data-launch-pipeline] [data-pipe-node]')).toBeFalsy();
 	});
 });

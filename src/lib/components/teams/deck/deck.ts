@@ -800,6 +800,10 @@ export const planPipeline = (
 	return nodes;
 };
 
+/** One profile's resolution in a `GET /hermes/work-config` response (`preview[profile]`), loosely. */
+export const workPreviewOf = (config: unknown, profile: string): Record<string, unknown> | null =>
+	rec(rec(rec(config)?.preview)?.[profile || 'default']) ?? null;
+
 /**
  * A /work profile as the server resolves it (`GET /hermes/work-config` → `preview[profile]`, the same
  * `build` that plans the team): its steps in dependency layers, who runs each on what, the review

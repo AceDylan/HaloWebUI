@@ -1,0 +1,582 @@
+{
+ "config": {
+  "plan_review": true,
+  "dual_plan": false,
+  "plan_approval": false,
+  "ui_review": false,
+  "split_dev": true,
+  "codex_review": true,
+  "steps": {
+   "plan": {
+    "runner": "offiagy",
+    "fallback": [
+     "agy"
+    ]
+   },
+   "plan_review": {
+    "runner": "officlaude",
+    "fallback": [
+     "cchclaude",
+     "anyclaude",
+     "reclaude"
+    ]
+   },
+   "dev": {
+    "runner": "codex",
+    "fallback": [
+     "officlaude"
+    ]
+   },
+   "frontend": {
+    "runner": "cchclaude",
+    "fallback": [
+     "anyclaude"
+    ]
+   },
+   "review": {
+    "runner": "officlaude",
+    "fallback": [
+     "cchclaude"
+    ]
+   }
+  },
+  "presets": {
+   "deep": {
+    "plan_review": true,
+    "dual_plan": true,
+    "plan_approval": true,
+    "ui_review": true,
+    "split_dev": true,
+    "codex_review": true,
+    "steps": {
+     "plan": {
+      "runner": "offiagy",
+      "fallback": [
+       "agy"
+      ]
+     },
+     "plan_review": {
+      "runner": "officlaude",
+      "fallback": [
+       "cchclaude",
+       "anyclaude",
+       "reclaude"
+      ]
+     },
+     "dev": {
+      "runner": "codex",
+      "fallback": [
+       "officlaude"
+      ]
+     },
+     "frontend": {
+      "runner": "offiagy",
+      "fallback": [
+       "agy"
+      ]
+     },
+     "review": {
+      "runner": "officlaude",
+      "fallback": [
+       "cchclaude"
+      ]
+     }
+    }
+   },
+   "fast": {
+    "plan_review": false,
+    "dual_plan": false,
+    "plan_approval": false,
+    "ui_review": false,
+    "split_dev": false,
+    "codex_review": false,
+    "steps": {
+     "plan": {
+      "runner": "offiagy",
+      "fallback": [
+       "agy"
+      ]
+     },
+     "plan_review": {
+      "runner": "officlaude",
+      "fallback": [
+       "cchclaude",
+       "anyclaude",
+       "reclaude"
+      ]
+     },
+     "dev": {
+      "runner": "codex",
+      "fallback": [
+       "officlaude"
+      ]
+     },
+     "frontend": {
+      "runner": "offiagy",
+      "fallback": [
+       "agy"
+      ]
+     },
+     "review": {
+      "runner": "officlaude",
+      "fallback": [
+       "cchclaude"
+      ]
+     }
+    }
+   }
+  }
+ },
+ "defaults": {
+  "plan_review": true,
+  "dual_plan": false,
+  "plan_approval": false,
+  "ui_review": false,
+  "split_dev": true,
+  "codex_review": false,
+  "steps": {
+   "plan": {
+    "runner": "offiagy",
+    "fallback": [
+     "agy"
+    ]
+   },
+   "plan_review": {
+    "runner": "officlaude",
+    "fallback": [
+     "cchclaude",
+     "anyclaude",
+     "reclaude"
+    ]
+   },
+   "dev": {
+    "runner": "codex",
+    "fallback": []
+   },
+   "frontend": {
+    "runner": "offiagy",
+    "fallback": [
+     "agy"
+    ]
+   },
+   "review": {
+    "runner": "officlaude",
+    "fallback": [
+     "cchclaude",
+     "anyclaude",
+     "reclaude"
+    ]
+   }
+  },
+  "presets": {
+   "deep": {
+    "plan_review": true,
+    "dual_plan": true,
+    "plan_approval": true,
+    "ui_review": true,
+    "split_dev": true,
+    "codex_review": true,
+    "steps": {
+     "plan": {
+      "runner": "offiagy",
+      "fallback": [
+       "agy"
+      ]
+     },
+     "plan_review": {
+      "runner": "officlaude",
+      "fallback": [
+       "cchclaude",
+       "anyclaude",
+       "reclaude"
+      ]
+     },
+     "dev": {
+      "runner": "codex",
+      "fallback": []
+     },
+     "frontend": {
+      "runner": "offiagy",
+      "fallback": [
+       "agy"
+      ]
+     },
+     "review": {
+      "runner": "officlaude",
+      "fallback": [
+       "cchclaude",
+       "anyclaude",
+       "reclaude"
+      ]
+     }
+    }
+   },
+   "fast": {
+    "plan_review": false,
+    "dual_plan": false,
+    "plan_approval": false,
+    "ui_review": false,
+    "split_dev": false,
+    "codex_review": false,
+    "steps": {
+     "plan": {
+      "runner": "offiagy",
+      "fallback": [
+       "agy"
+      ]
+     },
+     "plan_review": {
+      "runner": "officlaude",
+      "fallback": [
+       "cchclaude",
+       "anyclaude",
+       "reclaude"
+      ]
+     },
+     "dev": {
+      "runner": "codex",
+      "fallback": []
+     },
+     "frontend": {
+      "runner": "offiagy",
+      "fallback": [
+       "agy"
+      ]
+     },
+     "review": {
+      "runner": "officlaude",
+      "fallback": [
+       "cchclaude",
+       "anyclaude",
+       "reclaude"
+      ]
+     }
+    }
+   }
+  }
+ },
+ "preview": {
+  "default": {
+   "preset": "",
+   "preset_label": "默认工作流",
+   "command": "/work",
+   "flow": "offiagy（不行换 agy） 出规划 → officlaude（不行依次换 cchclaude、anyclaude、reclaude） 审阅规划 → Codex·gpt-6.2-astra (xhigh)（不行换 officlaude） 写后端 → cchclaude·opus (high)（不行就暂停问你） 写前端 → officlaude·opus (high)（不行换 cchclaude） 审阅 → Codex·gpt-6.2-astra (xhigh)（不行换 officlaude） 修后端、cchclaude·opus (high)（不行就暂停问你） 修前端 → officlaude·opus (high)（不行换 cchclaude） 复审（最多 2 轮） → 交付前独立审查（Codex·gpt-6.2-astra (high)，最多 2 轮） → 提交推送部署清理",
+   "steps": [
+    {
+     "task": "T1",
+     "title": "AGY 出规划",
+     "member": "agy-planner",
+     "depends_on": [],
+     "step": "plan",
+     "step_label": "规划 / 方案顾问",
+     "runner": "offiagy",
+     "model": "",
+     "effort": "",
+     "fallback": [
+      "agy"
+     ],
+     "backup": [],
+     "on_fail": "fallback",
+     "seat_label": "规划席",
+     "source": "seat",
+     "locked": false,
+     "auto": ""
+    },
+    {
+     "task": "T2",
+     "title": "审阅规划并定稿",
+     "member": "plan-reviewer",
+     "depends_on": [
+      "T1"
+     ],
+     "step": "plan_review",
+     "step_label": "规划审阅 / 主控",
+     "runner": "officlaude",
+     "model": "",
+     "effort": "",
+     "fallback": [
+      "cchclaude",
+      "anyclaude",
+      "reclaude"
+     ],
+     "backup": [],
+     "on_fail": "fallback",
+     "seat_label": "规划审阅席",
+     "source": "seat",
+     "locked": false,
+     "auto": ""
+    },
+    {
+     "task": "T3",
+     "title": "Codex 写成块后端并交回执",
+     "member": "codex-dev",
+     "depends_on": [
+      "T2"
+     ],
+     "step": "dev",
+     "step_label": "后端 / 全栈开发",
+     "runner": "codex",
+     "model": "gpt-6.2-astra",
+     "effort": "xhigh",
+     "fallback": [
+      "officlaude"
+     ],
+     "backup": [],
+     "on_fail": "fallback",
+     "seat_label": "后端席",
+     "source": "seat",
+     "locked": false,
+     "auto": ""
+    },
+    {
+     "task": "T4",
+     "title": "cchclaude 读改动并写前端",
+     "member": "frontend-dev",
+     "depends_on": [
+      "T3"
+     ],
+     "step": "frontend",
+     "step_label": "前端开发",
+     "runner": "cchclaude",
+     "model": "opus",
+     "effort": "high",
+     "fallback": [],
+     "backup": [
+      "anyclaude"
+     ],
+     "on_fail": "pause",
+     "seat_label": "",
+     "source": "custom",
+     "locked": false,
+     "auto": ""
+    },
+    {
+     "task": "T5",
+     "title": "Claude 审阅并列出问题（不改代码）",
+     "member": "claude-review",
+     "depends_on": [
+      "T4"
+     ],
+     "step": "review",
+     "step_label": "审阅修复",
+     "runner": "officlaude",
+     "model": "opus",
+     "effort": "high",
+     "fallback": [
+      "cchclaude"
+     ],
+     "backup": [],
+     "on_fail": "fallback",
+     "seat_label": "审阅席",
+     "source": "seat",
+     "locked": false,
+     "auto": ""
+    },
+    {
+     "task": "T6",
+     "title": "Codex 修复审阅问题（后端）·第 1 轮",
+     "member": "codex-dev",
+     "depends_on": [
+      "T5"
+     ],
+     "step": "fix",
+     "step_label": "修复",
+     "runner": "codex",
+     "model": "gpt-6.2-astra",
+     "effort": "xhigh",
+     "fallback": [
+      "officlaude"
+     ],
+     "backup": [],
+     "on_fail": "fallback",
+     "seat_label": "后端席",
+     "source": "author",
+     "locked": false,
+     "auto": ""
+    },
+    {
+     "task": "T7",
+     "title": "cchclaude 修复审阅问题（前端）·第 1 轮",
+     "member": "frontend-dev",
+     "depends_on": [
+      "T5"
+     ],
+     "step": "fix_frontend",
+     "step_label": "前端修复",
+     "runner": "cchclaude",
+     "model": "opus",
+     "effort": "high",
+     "fallback": [],
+     "backup": [
+      "anyclaude"
+     ],
+     "on_fail": "pause",
+     "seat_label": "",
+     "source": "author",
+     "locked": false,
+     "auto": ""
+    },
+    {
+     "task": "T8",
+     "title": "Claude 复审修复结果（第 1 轮）",
+     "member": "claude-review",
+     "depends_on": [
+      "T6",
+      "T7"
+     ],
+     "step": "review",
+     "step_label": "审阅修复",
+     "runner": "officlaude",
+     "model": "opus",
+     "effort": "high",
+     "fallback": [
+      "cchclaude"
+     ],
+     "backup": [],
+     "on_fail": "fallback",
+     "seat_label": "审阅席",
+     "source": "seat",
+     "locked": false,
+     "auto": ""
+    },
+    {
+     "task": "T9",
+     "title": "Codex 修复审阅问题（后端）·第 2 轮",
+     "member": "codex-dev",
+     "depends_on": [
+      "T8"
+     ],
+     "step": "fix",
+     "step_label": "修复",
+     "runner": "codex",
+     "model": "gpt-6.2-astra",
+     "effort": "xhigh",
+     "fallback": [
+      "officlaude"
+     ],
+     "backup": [],
+     "on_fail": "fallback",
+     "seat_label": "后端席",
+     "source": "author",
+     "locked": false,
+     "auto": ""
+    },
+    {
+     "task": "T10",
+     "title": "cchclaude 修复审阅问题（前端）·第 2 轮",
+     "member": "frontend-dev",
+     "depends_on": [
+      "T8"
+     ],
+     "step": "fix_frontend",
+     "step_label": "前端修复",
+     "runner": "cchclaude",
+     "model": "opus",
+     "effort": "high",
+     "fallback": [],
+     "backup": [
+      "anyclaude"
+     ],
+     "on_fail": "pause",
+     "seat_label": "",
+     "source": "author",
+     "locked": false,
+     "auto": ""
+    },
+    {
+     "task": "T11",
+     "title": "Claude 复审修复结果（第 2 轮）",
+     "member": "claude-review",
+     "depends_on": [
+      "T9",
+      "T10"
+     ],
+     "step": "review",
+     "step_label": "审阅修复",
+     "runner": "officlaude",
+     "model": "opus",
+     "effort": "high",
+     "fallback": [
+      "cchclaude"
+     ],
+     "backup": [],
+     "on_fail": "fallback",
+     "seat_label": "审阅席",
+     "source": "seat",
+     "locked": false,
+     "auto": ""
+    },
+    {
+     "task": null,
+     "title": "交付前独立审查（最多 2 轮，不通过就修复后再审）",
+     "member": null,
+     "depends_on": [],
+     "step": "audit",
+     "step_label": "交付前独立审查",
+     "runner": "codex",
+     "model": "gpt-6.2-astra",
+     "effort": "high",
+     "fallback": [
+      "cchclaude"
+     ],
+     "backup": [],
+     "on_fail": "fallback",
+     "seat_label": "独立审查席",
+     "source": "seat",
+     "locked": false,
+     "auto": ""
+    },
+    {
+     "task": null,
+     "title": "审查不通过时修复",
+     "member": null,
+     "depends_on": [],
+     "step": "audit_fix",
+     "step_label": "独立审查后修复",
+     "runner": "",
+     "model": "",
+     "effort": "",
+     "fallback": [
+      "officlaude",
+      "cchclaude",
+      "anyclaude",
+      "reclaude"
+     ],
+     "backup": [],
+     "on_fail": "fallback",
+     "seat_label": "",
+     "source": "auto",
+     "locked": false,
+     "auto": "claude"
+    }
+   ],
+   "review": {
+    "fix_by": "author",
+    "fix_by_label": "原作者修",
+    "split": "separate",
+    "split_effective": "separate",
+    "rounds": 2,
+    "text": "原作者修 · 前后端分开修 · 复审 2 轮"
+   },
+   "audit": {
+    "enabled": true,
+    "rounds": 2,
+    "split": "together",
+    "split_effective": "together",
+    "text": "交付前独立审查（Codex·gpt-6.2-astra (high)，最多 2 轮）",
+    "reviewer": {
+     "key": "audit",
+     "runner": "codex",
+     "executor": "codex",
+     "model": "gpt-6.2-astra",
+     "effort": "high",
+     "fallback": [
+      "cchclaude"
+     ],
+     "on_fail": "fallback",
+     "locked": ""
+    }
+   }
+  }
+ }
+}

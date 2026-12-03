@@ -611,6 +611,9 @@ def audit_config(team: dict, profile: dict) -> dict:
     rounds (default 2), the Claude family fixing."""
     strategy = team.get("strategy") if isinstance(team.get("strategy"), dict) else {}
     audit = strategy.get("audit") if isinstance(strategy.get("audit"), dict) else None
+    if audit:  # only runners the pipeline can run (a hand-edited file could name Hermes)
+        audit = {**audit, **{key: _pipeline_actor(audit.get(key), review=key == "reviewer")
+                             for key in ("reviewer", "fixer", "fixer_frontend")}}
     if not audit or not isinstance(audit.get("reviewer"), dict) or audit["reviewer"].get("runner") not in _runner_names():
         return {"label": "Codex", "rounds": int(profile.get("codex_review_rounds") or DEFAULT_REVIEW_ROUNDS),
                 "reviewer": {"runner": "codex", "fallback": [], "model": "", "effort": "", "on_fail": "fallback",
@@ -627,6 +630,22 @@ def audit_config(team: dict, profile: dict) -> dict:
     return {"label": "Codex" if shown == "codex" else shown, "rounds": rounds, "reviewer": reviewer,
             "fixer": fixer, "fixer_frontend": fe,
             "split": "separate" if audit.get("split_effective") == "separate" and fe else "together", "frozen": True}
+
+
+def _pipeline_actor(actor: Any, *, review: bool) -> Optional[dict]:
+    from . import runners
+
+    if not isinstance(actor, dict) or actor.get("auto"):
+        return actor if isinstance(actor, dict) else None
+
+    def usable(name: Any) -> bool:
+        spec = runners.BY_NAME.get(str(name or ""))
+        return bool(spec and not spec.native and (spec.audit or not review))
+
+    if not usable(actor.get("runner")):
+        return None if review else {"auto": "claude"}
+    return {**actor, "fallback": [n for n in actor.get("fallback") or [] if usable(n)],
+            **({"locked": actor["locked"]} if usable(actor.get("locked")) else {"locked": ""})}
 
 
 def _runner_names() -> tuple:

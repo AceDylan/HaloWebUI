@@ -309,3 +309,54 @@ def test_codex_review_passes_the_steps_model_to_the_real_runner(pkg, tmp_path, m
     argv = json.loads((tmp_path / "args.json").read_text())
     assert got == "PASS" and argv[argv.index("-m") + 1] == "gpt-6.2-astra"
     assert 'model_reasoning_effort="high"' in argv
+
+
+def test_a_saved_strategy_reaches_the_team_its_cards_and_its_release(pkg, team_id, repo, tmp_path, monkeypatch,
+                                                                    availability):
+    import halowebui_teams.deploy as deploy
+    import halowebui_teams.work_strategy as ws
+    import halowebui_teams.workflow as workflow
+
+    cfg = ws.external(ws.load())
+    next(s for s in cfg["seats"] if s["id"] == "backend").update(model="gpt-6.2-astra", effort="xhigh")
+    cfg["review"].update(fix_by="author", split="separate", rounds=1)
+    cfg["codex_review"] = True
+    cfg["audit"].update(reviewer={"runner": "cchclaude", "fallback": [], "model": "opus"}, rounds=1)
+    ws.save(cfg)
+    try:
+        raw = workflow.build_pipeline_plan("myapp 给设置页加一个开关", workflow="work",
+                                           project={"path": str(repo), "name": "myapp", "branch": "main"})
+        plan, errors = pkg.plan.validate_plan(raw)
+        assert not errors
+        created = pkg.teams.create_team(team_id, plan, owner="u1", goal="改 myapp")
+        snap = pkg.teams.snapshot(team_id, "u1")
+        team = snap["team"]
+        assert team["strategy"]["review"]["text"] == "原作者修 · 前后端分开修 · 复审 1 轮"
+        assert team["strategy"]["audit"]["text"] == "交付前独立审查（cchclaude·opus，最多 1 轮）"
+        steps = {t["key"]: t for t in snap["tasks"]}
+        dev = next(t for t in steps.values() if t["step"] == "dev")
+        assert dev["settings"] == {"model": "gpt-6.2-astra", "effort": "xhigh"} and dev["step_label"] == "后端 / 全栈开发"
+        assert [t["step"] for t in snap["tasks"]][-4:] == ["review", "fix", "fix_frontend", "review"]
+        assert next(m for m in snap["members"] if m["name"] == "codex-dev")["runner_settings"] == {
+            "codex": {"model": "gpt-6.2-astra", "effort": "xhigh"}}
+        # a later save does not change this team's frozen review before release
+        cfg["audit"]["rounds"] = 3
+        ws.save(cfg)
+        slug = created["board"]
+        audit = deploy.audit_config(pkg.common.read_team(slug), deploy.profile_for(str(repo)))
+        assert audit["rounds"] == 1 and audit["reviewer"]["runner"] == "cchclaude" and audit["frozen"]
+    finally:
+        pkg.runners.OVERRIDE_FILE.unlink(missing_ok=True)
+        pkg.runners.OVERRIDE_FILE.with_name(pkg.runners.OVERRIDE_FILE.stem + ".work-prev.json").unlink(missing_ok=True)
+        pkg.runners._override_cache.update(mtime=None, data={})
+
+
+def test_a_hand_edited_hermes_in_the_release_pipeline_falls_back_safely():
+    import halowebui_teams.deploy as deploy
+
+    team = {"strategy": {"audit": {"rounds": 2, "reviewer": _actor("hermes"), "fixer": _actor("hermes"),
+                                   "fixer_frontend": None}}}
+    assert deploy.audit_config(team, {"codex_review_rounds": 2})["reviewer"]["runner"] == "codex"  # the old default
+    team["strategy"]["audit"]["reviewer"] = _actor("officlaude", fallback=["hermes", "codex"])
+    audit = deploy.audit_config(team, {})
+    assert audit["reviewer"]["fallback"] == ["codex"] and audit["fixer"] == {"auto": "claude"}

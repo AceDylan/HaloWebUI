@@ -216,8 +216,9 @@ def test_every_switch_combination_and_review_policy_validates(pkg, ws):
     for bits in itertools.product((False, True), repeat=len(ws.FLAGS)):
         for policy in REVIEW_POLICIES:
             strategy = _strategy_with(ws, **dict(zip(ws.FLAGS, bits)), review=policy)
-            for backend_only, skip_design in ((False, False), (True, True), (False, True)):
-                built = ws.build(strategy, "", backend_only=backend_only, skip_design=skip_design)
+            for n, (backend_only, skip_design) in enumerate(((False, False), (True, True), (False, True))):
+                prefs = ({}, {"claude": "cchclaude"}, {"codex": "codex", "agy": "agy"})[(n + sum(bits)) % 3]
+                built = ws.build(strategy, "", prefs=prefs, backend_only=backend_only, skip_design=skip_design)
                 plan = {"title": "t", "summary": "s", "workflow": "work", "members": built["members"],
                         "tasks": built["tasks"], "project": PROJECT, "strategy": built["strategy"]}
                 checked, errors = validate_plan(plan, check_runners=False)
@@ -438,6 +439,8 @@ def test_run_args_give_one_run_its_own_model_and_effort(pkg, tmp_path):
     r = pkg.runners
     assert r.run_args("codex", "gpt-6.2-astra", "xhigh").command(["codex-run.sh", "run"]) == [
         "codex-run.sh", "run", "--model", "gpt-6.2-astra", "--reasoning-effort", "xhigh"]
+    for name in ("officlaude", "cchclaude", "anyclaude", "reclaude"):
+        assert r.run_args(name, "opus", "max").passthrough == ["--model", "opus", "--effort", "max"]
     claude = r.run_args("cchclaude", "opus", "high")
     assert claude.command(["x", "run", "--no-vault-archive"]) == ["x", "run", "--no-vault-archive", "--", "--model",
                                                                   "opus", "--effort", "high"]

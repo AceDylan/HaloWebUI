@@ -413,3 +413,46 @@ def test_run_args_give_one_run_its_own_model_and_effort(pkg, tmp_path):
     assert r.settings_error("agy", "x", "") .startswith("agy 不能按次指定模型")
     assert r.settings_error("codex", "", "max") == "codex 的思考强度只能是 minimal / low / medium / high / xhigh"
     assert r.settings_error("codex", "bad model", "") .startswith("模型「bad model」不是合法的模型 ID")
+
+
+def test_work_config_routes(pkg, ws, monkeypatch):
+    import asyncio
+
+    from aiohttp import web
+    from aiohttp.test_utils import TestClient, TestServer
+
+    import halowebui_teams.api as api
+
+    monkeypatch.setitem(api._installed, "done", True)  # no bridge
+
+    class Adapter:
+        def _check_auth(self, request):
+            return None
+
+    base = "/v1/halo-teams/work-config"
+
+    async def run():
+        app = web.Application()
+        api.install(app, Adapter())
+        async with TestClient(TestServer(app)) as client:
+            got = await client.get(base)
+            body = await got.json()
+            assert got.status == 200 and body["version"] == 2 and body["source"] == "builtin"
+            draft = body["strategy"]
+            draft["review"].update(fix_by="author", split="separate", rounds=1)
+            saved = await client.put(base, json=draft)
+            assert saved.status == 200 and (await saved.json())["strategy"]["review"]["fix_by"] == "author"
+            preview = await (await client.post(base + "/preview", json={"preset": "default", "scenario": "backend"})).json()
+            assert preview["ok"] and preview["scenario"] == "backend" and "修复" in preview["flow"]
+            bad = dict(draft, steps={**draft["steps"], "dev": {"seat": "ghost"}})
+            refused = await (await client.post(base + "/preview", json={"config": bad})).json()
+            assert refused == {"ok": False, "error": "默认工作流 · 后端 / 全栈开发：引用的席位「ghost」不存在"}
+            failed = await client.put(base, json=bad)
+            assert failed.status == 400 and "引用的席位「ghost」不存在" in (await failed.json())["error"]["message"]
+            # an older settings page: the old shape only, no 500, new fields kept
+            old = await client.put(base, json=body["config"])
+            assert old.status == 200 and (await old.json())["strategy"]["review"]["fix_by"] == "author"
+            back = await client.post(base + "/rollback", json={})
+            assert back.status == 200 and (await back.json())["rolled_back"] is True
+
+    asyncio.run(run())

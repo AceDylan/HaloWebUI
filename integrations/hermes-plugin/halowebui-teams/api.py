@@ -20,6 +20,11 @@ or drive another user's team through this API either.
   POST /v1/halo-teams/{team_id}/change/{id}/apply|discard   the user decides on the proposal
   POST /v1/halo-teams/{team_id}/tasks/{task}/diagnosis/apply|again   the lead's suggestion for a failed task
   GET  /v1/halo-teams/meta                          lead model, runners (+ availability), task kinds, assistant templates
+  GET  /v1/halo-teams/work-config                   the /work strategy (+ the old-shape fields), runner capabilities,
+                                                    seat usage, built-in defaults, a preview of each profile
+  PUT  /v1/halo-teams/work-config                   save a version-2 strategy or the old shape (see docs/work-strategy.md)
+  POST /v1/halo-teams/work-config/preview           {config?, preset?, scenario?, named?} → who does each step (no save)
+  POST /v1/halo-teams/work-config/rollback          back to the config before the last save
   POST /v1/halo-teams/runners/check                 re-run the runner availability checks now
   POST /v1/halo-teams/plan/resolve                  {plan} → the plan with every member's runner worked out again
   POST /v1/halo-teams/plan/decide                   {plan, picks, library?, decider?} → the 辅助决策模型's picks
@@ -357,6 +362,18 @@ async def _work_config_put(request):
     return _json_response(await asyncio.to_thread(runners.save_work_config, await _body(request)))
 
 
+async def _work_config_preview(request):
+    from . import work_strategy
+
+    return _json_response(await asyncio.to_thread(work_strategy.preview_request, await _body(request)))
+
+
+async def _work_config_rollback(request):
+    from . import work_strategy
+
+    return _json_response(await asyncio.to_thread(work_strategy.rollback))
+
+
 async def _plan_resolve(request):
     from .plan import validate_plan
 
@@ -573,6 +590,8 @@ def install(app: Any, adapter: Any) -> None:
     router.add_put(base + "/agy-prefs", _wrap(adapter, _agy_prefs_put))
     router.add_get(base + "/work-config", _wrap(adapter, _work_config_get))
     router.add_put(base + "/work-config", _wrap(adapter, _work_config_put))
+    router.add_post(base + "/work-config/preview", _wrap(adapter, _work_config_preview))
+    router.add_post(base + "/work-config/rollback", _wrap(adapter, _work_config_rollback))
     router.add_post(base + "/plan/resolve", _wrap(adapter, _plan_resolve))
     router.add_post(base + "/plan/decide", _wrap(adapter, _plan_decide))
     router.add_get(base + "/plan/progress", _wrap(adapter, _plan_progress))

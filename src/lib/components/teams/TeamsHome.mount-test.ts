@@ -141,6 +141,71 @@ describe('TeamsHome list', () => {
 	});
 });
 
+describe('TeamsHome list', () => {
+	it('files the rows under 今天 / 更早, on one grid, with one line of read-outs each', async () => {
+		const now = Date.now() / 1000;
+		const t = (id: string, extra: Record<string, unknown> = {}) => ({
+			id,
+			title: `任务 ${id}`,
+			goal: '目标',
+			status: 'running',
+			phase: 'completed',
+			chat_id: 'chat-' + id,
+			created_at: 1,
+			updated_at: now - 60,
+			approved_at: now - 3600,
+			finished_at: now - 3600 + 50 * 60,
+			member_count: 3,
+			task_count: 4,
+			deletable: true,
+			workflow: 'work',
+			work_preset: 'fast',
+			origin: 'telegram',
+			roster: [{ name: 'codex-dev', role: 'Codex 开发' }],
+			executors: ['codex', 'officlaude'],
+			...extra
+		});
+		api.listTeams.mockResolvedValue({
+			teams: [
+				t('a'),
+				t('c', {
+					phase: 'running',
+					progress: { done: 1, running: 1, attention: 0, total: 4 },
+					stage: { key: 'running', label: '成员执行中', now: 'codex-dev 在写后端', at: now }
+				}),
+				t('b', { updated_at: now - 86400 * 40, workflow: 'auto', work_preset: null, origin: null })
+			],
+			next: null,
+			total: 3,
+			counts: { all: 3, active: 1, review: 0, done: 2, ended: 0 }
+		});
+		const target = await mount();
+		await until(() => !!target.querySelector('[data-team-row="b"]'));
+		const groups = [...target.querySelectorAll('[data-team-group]')].map((g: any) => [
+			g.getAttribute('data-team-group'),
+			[...g.querySelectorAll('[data-team-row]')].map((r: any) => r.getAttribute('data-team-row'))
+		]);
+		expect(groups).toEqual([
+			['today', ['a', 'c']],
+			['earlier', ['b']]
+		]);
+		const row = (id: string) => target.querySelector(`[data-team-row="${id}"]`) as any;
+		// a finished row: the ring says done; no status word beside it; its read-outs in one line
+		expect(row('a').querySelector('[data-status]')).toBeFalsy();
+		const facts = [...row('a').querySelectorAll('[data-team-facts] > *')].map((s: any) => s.textContent.trim());
+		expect(facts.slice(1)).toEqual(['/work 快速', '3 成员', '4 任务', '用时 50 分', 'Telegram']);
+		// 自由协作 has no workflow tag
+		expect(row('b').querySelector('[data-team-workflow-chip]')).toBeFalsy();
+		// a team at work: its stage in words, its status chip, and its tag
+		expect(row('c').querySelector('[data-team-stage="running"]').textContent).toContain('codex-dev 在写后端');
+		expect(row('c').querySelector('[data-status]')).toBeTruthy();
+		expect(row('c').querySelector('[data-team-workflow-chip]').textContent).toBe('/work 快速');
+		// crew and engines in one cell, the actions on every row
+		expect(row('a').querySelector('[data-team-roster] [data-crew-stack]')).toBeTruthy();
+		expect(row('a').querySelector('[data-team-chat-link]').getAttribute('href')).toBe('/c/chat-a');
+	});
+});
+
 describe('TeamsHome attachments', () => {
 	it('shows how far a file has got, then marks it ready', async () => {
 		let finish: (v: any) => void = () => {};

@@ -34,8 +34,8 @@
 	import HandoffBack from '$lib/components/common/HandoffBack.svelte';
 	import LoadMore from '$lib/components/common/LoadMore.svelte';
 	import { appendPage, cursorAfter, mergeHead } from '$lib/utils/paged';
-	import { now, timeAgo } from './clock';
-	import { etaSentence, formatEta, listTitle, PHASE_LABEL, runnerLabel, workflowLabel } from './model';
+	import { now } from './clock';
+	import { etaSentence, formatEta, listTitle, PHASE_LABEL, runnerLabel } from './model';
 	import StarcoreEmpty from '$lib/components/scifi/StarcoreEmpty.svelte';
 	import { getHermesWorkConfig } from '$lib/apis/hermes';
 	import { workDraftFrom, workProfileOf } from '$lib/utils/hermes-routing';
@@ -46,7 +46,6 @@
 		freePipeline,
 		previewPipeline,
 		strategyOf,
-		strategyPreset,
 		strategySummary,
 		uniqueEngines,
 		workPipeline,
@@ -55,6 +54,7 @@
 		type WorkProfileLike
 	} from './deck/deck';
 	import StrategyLine from './deck/StrategyLine.svelte';
+	import { dayGroups, rowFacts } from './deck/listing';
 
 	// Stages a list row describes in words (what happens now, how long is left) instead of its facts.
 	const LIST_STAGES = new Set([
@@ -1058,7 +1058,7 @@
 						>
 						<button
 							type="submit"
-							class="tm-btn-primary max-sm:!px-2.5"
+							class="tm-btn-primary max-sm:!px-3"
 							disabled={creating || uploading || !goal.trim()}
 							aria-label="让负责人做计划"
 							data-create-team
@@ -1069,7 +1069,7 @@
 									aria-hidden="true"
 								/>提交中…
 							{:else}
-								<span class="max-sm:sr-only">让负责人做计划</span>
+								<span class="max-sm:hidden">让负责人做计划</span><span class="sm:hidden">做计划</span>
 								<svg class="size-3.5" viewBox="0 0 16 16" fill="none" aria-hidden="true"
 									><path
 										d="M3 8h9.5M8.5 4l4 4-4 4"
@@ -1291,221 +1291,182 @@
 				{:else if shown.length === 0}
 					<div class="py-10 text-center text-sm text-gray-400">没有符合条件的协作任务</div>
 				{:else}
-					<ul class="flex flex-col gap-2" data-team-list>
-						{#each shown as team, i (team.id)}
-							{@const s = statusOf(team)}
-							{@const bucket = bucketOf(team)}
-							{@const p = team.progress}
-							{@const total = p?.total || team.task_count || 0}
-							{@const done = s === 'completed' ? total : (p?.done ?? 0)}
-							{@const running = bucket === 'active' ? (p?.running ?? 0) : 0}
-							{@const attention = bucket === 'active' ? (p?.attention ?? 0) : 0}
-							{@const live = bucket === 'active' && s !== 'paused'}
-							{@const fullTitle = listTitle(team.title, team.goal)}
-							{@const tone = toneOfRow(s)}
-							{@const wf = workflowLabel(team.workflow, team.promoted_from, team.work_preset)}
-							<li
-								class="row mission group tm-card tm-hover tm-rise relative flex items-center gap-3 px-3.5 py-3 max-sm:flex-wrap max-sm:gap-y-2 {live
-									? 'sc-row-live'
-									: ''}"
-								style="--i:{Math.min(i, 8)}"
-								data-team-row={team.id}
-								data-bucket={bucket}
-								data-tone={tone}
-							>
-								{#if live}<span class="sc-edge" aria-hidden="true"><i /></span>{/if}
-								<!-- the mission's ring: how far it got, in the colour of its state -->
-								<span
-									class="ring-wrap shrink-0"
-									title="{done}/{total} 个任务完成{running ? `，${running} 个执行中` : ''}{attention
-										? `，${attention} 个需要你处理`
-										: ''}"
-									data-team-bar
-								>
-									<svg class="size-9 -rotate-90" viewBox="0 0 36 36" aria-hidden="true">
-										<circle class="ring-track" cx="18" cy="18" r="14" />
-										{#if total}
-											<circle
-												class="ring-fill"
-												cx="18"
-												cy="18"
-												r="14"
-												stroke-dasharray={RING}
-												stroke-dashoffset={RING * (1 - Math.min(1, done / total))}
-											/>
-										{/if}
-									</svg>
-									<span class="ring-core tm-num" aria-hidden="true">
-										{#if s === 'completed'}
-											<svg class="size-3.5" viewBox="0 0 12 12" fill="none"
-												><path d="m2.4 6.3 2.3 2.3 4.9-5.1" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" /></svg
-											>
-										{:else if total}
-											{done}<span class="opacity-50">/{total}</span>
-										{:else}
-											<i class="ring-dot" />
-										{/if}
-									</span>
-								</span>
-								<a
-									href="/teams/{team.id}"
-									class="min-w-0 flex-1 after:absolute after:inset-0 after:rounded-[1.125rem] focus:outline-none focus-visible:after:ring-2 focus-visible:after:ring-sky-400 max-sm:basis-[calc(100%-3rem)]"
-								>
-									<div class="flex min-w-0 items-center gap-2">
-										<span
-											class="min-w-0 truncate text-sm font-medium text-gray-900 dark:text-gray-100"
-											title={fullTitle !== team.title ? fullTitle : undefined}
-											data-team-title>{fullTitle}</span
+					<div class="mx-list" data-team-list>
+						{#each dayGroups(shown, (t) => t.updated_at, $now) as group, gi (group.key)}
+							<section class="mx-group" aria-label={group.label} data-team-group={group.key}>
+								<h4 class="mx-group-head"><span>{group.label}</span><i aria-hidden="true" /><b class="tm-num">{group.rows.length}</b></h4>
+								<ul class="mx-rows">
+									{#each group.rows as team, i (team.id)}
+										{@const s = statusOf(team)}
+										{@const bucket = bucketOf(team)}
+										{@const p = team.progress}
+										{@const total = p?.total || team.task_count || 0}
+										{@const done = s === 'completed' ? total : (p?.done ?? 0)}
+										{@const running = bucket === 'active' ? (p?.running ?? 0) : 0}
+										{@const attention = bucket === 'active' ? (p?.attention ?? 0) : 0}
+										{@const live = bucket === 'active' && s !== 'paused'}
+										{@const fullTitle = listTitle(team.title, team.goal)}
+										{@const tone = toneOfRow(s)}
+										{@const f = rowFacts(team, $now)}
+										<li
+											class="mx-row mission group {live ? 'sc-row-live' : ''}"
+											style="--i:{Math.min(gi * 4 + i, 10)}"
+											data-team-row={team.id}
+											data-bucket={bucket}
+											data-tone={tone}
+											data-done={s === 'completed' || undefined}
 										>
-										{#if wf}
-											{@const preset = strategyPreset(team)}
-											<span class="max-md:hidden"><span
-													class="dk-chip !py-0 !text-2xs"
-													title={strategySummary(team) || null}
-													data-team-workflow-chip
-													data-team-preset={preset || undefined}
-													>{preset && team.workflow === 'work'
-														? `工作流 · ${preset.replace(/工作流$/, '') || preset}`
-														: wf.replace(' · 自动晋升', '')}</span
-												></span
+											{#if live}<span class="sc-edge" aria-hidden="true"><i /></span>{/if}
+											<!-- the mission's ring: how far it got, in the colour of its state -->
+											<span
+												class="ring-wrap mx-ring"
+												title="{done}/{total} 个任务完成{running ? `，${running} 个执行中` : ''}{attention
+													? `，${attention} 个需要你处理`
+													: ''}"
+												data-team-bar
 											>
-										{/if}
-									</div>
-									{#if team.stage && LIST_STAGES.has(team.stage.key)}
-										{@const st = team.stage}
-										{@const etaText =
-											st.key === 'approval'
-												? st.after_approval
-													? `批准后${formatEta(st.after_approval, st.after_approval_high)}出结果`
-													: ''
-												: etaSentence({ seconds: st.eta, high: st.eta_high, overtime: st.overtime }, st.at, $now)}
-										<div class="sc-row-meta mt-1 flex min-w-0 items-center gap-1.5" data-team-stage={st.key}>
-											<span class="stage-label shrink-0 font-medium" data-tone={st.key}>{st.label ?? ''}</span>
-											{#if st.now}
-												<span aria-hidden="true">·</span>
-												<span class="min-w-0 truncate text-gray-600 dark:text-gray-300">{st.now}</span>
+												<svg class="size-9 -rotate-90" viewBox="0 0 36 36" aria-hidden="true">
+													<circle class="ring-track" cx="18" cy="18" r="14" />
+													{#if total}
+														<circle
+															class="ring-fill"
+															cx="18"
+															cy="18"
+															r="14"
+															stroke-dasharray={RING}
+															stroke-dashoffset={RING * (1 - Math.min(1, done / total))}
+														/>
+													{/if}
+												</svg>
+												<span class="ring-core tm-num" aria-hidden="true">
+													{#if s === 'completed'}
+														<svg class="size-3.5" viewBox="0 0 12 12" fill="none"
+															><path d="m2.4 6.3 2.3 2.3 4.9-5.1" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" /></svg
+														>
+													{:else if total}
+														{done}<span class="opacity-60">/{total}</span>
+													{:else}
+														<i class="ring-dot" />
+													{/if}
+												</span>
+											</span>
+											<a href="/teams/{team.id}" class="mx-title" title={fullTitle !== team.title ? fullTitle : undefined}
+												><span data-team-title>{fullTitle}</span>{#if s === 'completed'}<span class="sr-only">（已完成）</span>{/if}</a
+											>
+												{#if team.stage && LIST_STAGES.has(team.stage.key)}
+													{@const st = team.stage}
+													{@const etaText =
+														st.key === 'approval'
+															? st.after_approval
+																? `批准后${formatEta(st.after_approval, st.after_approval_high)}出结果`
+																: ''
+															: etaSentence({ seconds: st.eta, high: st.eta_high, overtime: st.overtime }, st.at, $now)}
+													<span class="mx-facts" data-team-stage={st.key}>
+														<span class="stage-label mx-keep" data-tone={st.key}>{st.label ?? ''}</span>
+														{#if f.tag}<span class="mx-tag mx-keep" data-team-workflow-chip title={strategySummary(team) || null}>{f.tag}</span>{/if}
+														{#if st.now}<span class="mx-now">{st.now}</span>{/if}
+														{#if etaText}<span class="mx-eta tm-num" data-team-eta>{etaText.replace('预计', '')}</span>{/if}
+													</span>
+											{:else}
+													<span class="mx-facts" data-team-facts>
+														<span class="mx-keep">{f.when}</span>
+														{#if f.tag}<span class="mx-tag mx-keep" data-team-workflow-chip data-team-preset={team.work_preset || undefined} title={strategySummary(team) || null}
+																>{f.tag}</span
+															>{/if}
+														{#each f.facts as fact, k}<span class="mx-fact" data-prio={k}>{fact}</span>{/each}
+														{#if f.origin}<span class="mx-origin" data-team-origin={team.origin}>{f.origin}</span>{/if}
+													</span>
 											{/if}
-											{#if etaText}
-												<span aria-hidden="true">·</span>
-												<span class="tm-num shrink-0" data-team-eta>{etaText.replace('预计', '')}</span>
+											{#if s !== 'completed'}
+												<span class="mx-status"><StatusChip status={chipOf(s)} label={PHASE_LABEL[s] ?? s} /></span>
 											{/if}
-										</div>
-									{:else}
-										<div class="sc-row-meta mt-1 flex min-w-0 items-center gap-1.5 truncate">
-											<span class="shrink-0">{timeAgo(team.updated_at, $now)}</span>
-											{#if team.origin === 'telegram'}
-												<span aria-hidden="true">·</span>
-												<span
-													class="shrink-0 text-sky-600 dark:text-sky-400"
-													title="在 Telegram 用 /team 发起，计划、提问和完成会推送到那里"
-													data-team-origin="telegram">Telegram</span
+											<!-- who flies it: the lead and the members, and the engines they run on -->
+											<span class="mx-crew" aria-hidden="true" data-team-roster>
+												{#if team.roster?.length}
+													<span class="mx-faces"><CrewStack lead={{ status: null }} members={team.roster} max={4} size={20} /></span>
+												{/if}
+												{#if team.executors?.length}
+													<span class="mx-engines">
+														{#each uniqueEngines(team.executors) as r (r)}<EngineMark runner={r} />{/each}
+													</span>
+												{/if}
+											</span>
+											<span class="mx-acts actions">
+												{#if s === 'completed' || s === 'stopped'}
+													<a
+														href="/teams/{team.id}/conclusion"
+														class="icon-btn mx-accent"
+														title="阅读结论"
+														aria-label="阅读「{team.title}」的结论"
+														><svg class="size-4" viewBox="0 0 16 16" fill="none" aria-hidden="true"
+															><path d="M4 1.8h5.2L12.5 5v9.2H4V1.8Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" /><path
+																d="M6 8h4.5M6 10.8h3"
+																stroke="currentColor"
+																stroke-width="1.4"
+																stroke-linecap="round"
+															/></svg
+														></a
+													>
+												{/if}
+												{#if team.chat_id}
+													<a
+														href="/c/{team.chat_id}"
+														class="icon-btn"
+														title="在对话中看：目标、进度和发回的结果，可以接着追问"
+														aria-label="打开「{team.title}」的对话"
+														data-team-chat-link
+														><svg class="size-4" viewBox="0 0 16 16" fill="none" aria-hidden="true"
+															><path
+																d="M2.75 4.25a1.5 1.5 0 0 1 1.5-1.5h7.5a1.5 1.5 0 0 1 1.5 1.5v5a1.5 1.5 0 0 1-1.5 1.5H7l-2.75 2.5v-2.5h0a1.5 1.5 0 0 1-1.5-1.5v-5Z"
+																stroke="currentColor"
+																stroke-width="1.3"
+																stroke-linejoin="round"
+															/></svg
+														></a
+													>
+												{/if}
+												<button
+													type="button"
+													class="icon-btn reveal"
+													title="用相同目标再发起一次"
+													aria-label="用「{team.title}」的目标再发起一次"
+													on:click={() => again(team)}
+													><svg class="size-4" viewBox="0 0 16 16" fill="none" aria-hidden="true"
+														><path
+															d="M13 8a5 5 0 1 1-1.5-3.6M13 2.5v3h-3"
+															stroke="currentColor"
+															stroke-width="1.4"
+															stroke-linecap="round"
+															stroke-linejoin="round"
+														/></svg
+													></button
 												>
-											{/if}
-											{#if team.task_count}
-												<span aria-hidden="true">·</span>
-												<span class="shrink-0">{team.member_count} 位成员 · {team.task_count} 个任务</span>
-											{/if}
-										</div>
-									{/if}
-								</a>
-								<!-- who flies it: the lead and the members, and the engines they run on -->
-								<span class="crew-col hidden shrink-0 flex-col items-end gap-1 md:flex" aria-hidden="true" data-team-roster>
-									{#if team.roster?.length}
-										<CrewStack lead={{ status: null }} members={team.roster} max={4} size={20} />
-									{/if}
-									{#if team.executors?.length}
-										<span class="flex items-center gap-0.5">
-											{#each uniqueEngines(team.executors) as r (r)}<EngineMark runner={r} />{/each}
-										</span>
-									{/if}
-								</span>
-								<span class="flex shrink-0 justify-end max-sm:ml-12 sm:min-w-[5.5rem]">
-									{#if s === 'completed'}
-										<span class="done-label text-2xs" data-status="done">已完成</span>
-									{:else}
-										<StatusChip status={chipOf(s)} label={PHASE_LABEL[s] ?? s} />
-									{/if}
-								</span>
-								<span
-									class="actions relative z-10 flex shrink-0 items-center justify-end gap-0.5 max-sm:ml-auto"
-								>
-									{#if s === 'completed' || s === 'stopped'}
-										<a
-											href="/teams/{team.id}/conclusion"
-											class="icon-btn text-[hsl(var(--tm-accent))]"
-											title="阅读结论"
-											aria-label="阅读「{team.title}」的结论"
-											><svg class="size-4" viewBox="0 0 16 16" fill="none" aria-hidden="true"
-												><path
-													d="M4 1.8h5.2L12.5 5v9.2H4V1.8Z"
-													stroke="currentColor"
-													stroke-width="1.4"
-													stroke-linejoin="round"
-												/><path
-													d="M6 8h4.5M6 10.8h3"
-													stroke="currentColor"
-													stroke-width="1.4"
-													stroke-linecap="round"
-												/></svg
-											></a
-										>
-									{/if}
-									{#if team.chat_id}
-										<a
-											href="/c/{team.chat_id}"
-											class="icon-btn"
-											title="在对话中看：目标、进度和发回的结果，可以接着追问"
-											aria-label="打开「{team.title}」的对话"
-											data-team-chat-link
-											><svg class="size-4" viewBox="0 0 16 16" fill="none" aria-hidden="true"
-												><path
-													d="M2.75 4.25a1.5 1.5 0 0 1 1.5-1.5h7.5a1.5 1.5 0 0 1 1.5 1.5v5a1.5 1.5 0 0 1-1.5 1.5H7l-2.75 2.5v-2.5h0a1.5 1.5 0 0 1-1.5-1.5v-5Z"
-													stroke="currentColor"
-													stroke-width="1.3"
-													stroke-linejoin="round"
-												/></svg
-											></a
-										>
-									{/if}
-									<button
-										type="button"
-										class="icon-btn reveal"
-										title="用相同目标再发起一次"
-										aria-label="用「{team.title}」的目标再发起一次"
-										on:click={() => again(team)}
-										><svg class="size-4" viewBox="0 0 16 16" fill="none" aria-hidden="true"
-											><path
-												d="M13 8a5 5 0 1 1-1.5-3.6M13 2.5v3h-3"
-												stroke="currentColor"
-												stroke-width="1.4"
-												stroke-linecap="round"
-												stroke-linejoin="round"
-											/></svg
-										></button
-									>
-									{#if team.deletable}
-										<button
-											type="button"
-											class="icon-btn reveal hover:!text-red-600"
-											title="删除"
-											aria-label="删除「{team.title}」"
-											on:click={() => askDelete(team)}
-											data-delete-team
-											><svg class="size-4" viewBox="0 0 16 16" fill="none" aria-hidden="true"
-												><path
-													d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.6c.05.8.7 1.4 1.5 1.4h2.8c.8 0 1.45-.6 1.5-1.4l.6-8.6"
-													stroke="currentColor"
-													stroke-width="1.4"
-													stroke-linecap="round"
-													stroke-linejoin="round"
-												/></svg
-											></button
-										>
-									{/if}
-								</span>
-							</li>
+												{#if team.deletable}
+													<button
+														type="button"
+														class="icon-btn reveal mx-danger"
+														title="删除"
+														aria-label="删除「{team.title}」"
+														on:click={() => askDelete(team)}
+														data-delete-team
+														><svg class="size-4" viewBox="0 0 16 16" fill="none" aria-hidden="true"
+															><path
+																d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.6c.05.8.7 1.4 1.5 1.4h2.8c.8 0 1.45-.6 1.5-1.4l.6-8.6"
+																stroke="currentColor"
+																stroke-width="1.4"
+																stroke-linecap="round"
+																stroke-linejoin="round"
+															/></svg
+														></button
+													>
+												{/if}
+											</span>
+										</li>
+									{/each}
+								</ul>
+							</section>
 						{/each}
-					</ul>
+					</div>
 					<LoadMore {more} loading={loadingMore} onMore={loadMore} total={null} shown={teams.length} />
 				{/if}
 			</section>
@@ -1591,15 +1552,6 @@
 		border-radius: 9999px;
 		background: var(--ring);
 	}
-	.mission[data-tone='user'] {
-		border-color: hsl(var(--tm-violet) / 0.38);
-	}
-	.done-label {
-		display: inline-flex;
-		align-items: center;
-		gap: 0.25rem;
-		color: hsl(var(--tm-muted));
-	}
 	.stage-label {
 		color: hsl(214 90% 44%);
 	}
@@ -1680,13 +1632,313 @@
 		background: hsl(var(--tm-line));
 		color: hsl(var(--tm-ink));
 	}
-	@media (hover: hover) {
-		.row .actions .reveal {
+	@media (hover: none) and (pointer: coarse) {
+		.mx-acts .icon-btn {
+			height: 2.5rem;
+		}
+	}
+	@media (hover: hover) and (pointer: fine) {
+		.mx-row .reveal {
 			opacity: 0;
 		}
-		.row:hover .actions .reveal,
-		.row:focus-within .actions .reveal {
+		.mx-row:hover .reveal,
+		.mx-row:focus-within .reveal {
 			opacity: 1;
+		}
+	}
+
+	/* 我的协作: rows in day groups, each group one panel; every row the same grid, so the same
+	   column lines up from row to row (ring | title + read-outs | status | crew | actions) */
+	.mx-list {
+		display: flex;
+		flex-direction: column;
+		gap: 1.15rem;
+		container: mx-list / inline-size;
+	}
+	.mx-group-head {
+		display: flex;
+		align-items: center;
+		gap: 0.6rem;
+		margin: 0 0 0.45rem;
+		padding: 0 0.3rem;
+		font: 600 10.5px/1 var(--font-mono);
+		letter-spacing: 0.18em;
+		color: hsl(var(--tm-muted));
+	}
+	.mx-group-head > span {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.45rem;
+	}
+	.mx-group-head > span::before {
+		content: '';
+		width: 5px;
+		height: 5px;
+		border-radius: 1px;
+		background: hsl(var(--sc-hue));
+	}
+	.mx-group-head > i {
+		height: 1px;
+		flex: 1;
+		background: hsl(var(--tm-line-strong));
+	}
+	.mx-group-head > b {
+		font-weight: 600;
+		letter-spacing: 0;
+	}
+	.mx-rows {
+		margin: 0;
+		padding: 0;
+		list-style: none;
+		border-radius: 14px;
+		border: 1px solid hsl(var(--tm-line-strong));
+		background: hsl(var(--tm-surface));
+		box-shadow: var(--sc-panel-shadow, var(--tm-shadow));
+	}
+	:global(html.halo-scifi.dark) .mx-rows {
+		background: linear-gradient(180deg, hsl(228 40% 9.5% / 0.94), hsl(230 42% 7% / 0.9));
+	}
+	.mx-row {
+		position: relative;
+		display: grid;
+		grid-template-columns: 2.25rem minmax(0, 1fr) 6.75rem 11rem 8rem;
+		grid-template-rows: auto auto;
+		column-gap: 0.85rem;
+		row-gap: 0.2rem;
+		align-items: center;
+		min-height: 60px;
+		margin: 0;
+		padding: 0.55rem 0.75rem 0.55rem 0.85rem;
+		animation: tm-rise 0.45s var(--tm-ease) both;
+		animation-delay: calc(var(--i, 0) * 30ms);
+	}
+	.mx-row::marker {
+		content: none;
+	}
+	.mx-row + .mx-row {
+		border-top: 1px solid hsl(var(--tm-line));
+	}
+	.mx-row:first-child {
+		border-top-left-radius: inherit;
+		border-top-right-radius: inherit;
+	}
+	.mx-row:last-child {
+		border-bottom-left-radius: inherit;
+		border-bottom-right-radius: inherit;
+	}
+	@media (hover: hover) {
+		.mx-row:hover {
+			background: hsl(var(--tm-line) / 0.55);
+		}
+	}
+	.mx-row.sc-row-live {
+		background: linear-gradient(90deg, hsl(var(--sc-hue) / 0.08), transparent 55%);
+		box-shadow: inset 2px 0 0 hsl(var(--sc-hue));
+	}
+	.mx-row[data-tone='user'] {
+		background: linear-gradient(90deg, hsl(var(--tm-violet) / 0.08), transparent 55%);
+		box-shadow: inset 2px 0 0 hsl(var(--tm-violet));
+	}
+	.mx-ring {
+		grid-column: 1;
+		grid-row: 1 / 3;
+	}
+	.mx-title {
+		grid-column: 2;
+		grid-row: 1;
+		align-self: end;
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		font-size: 14px;
+		font-weight: 550;
+		line-height: 1.35;
+		color: hsl(var(--tm-ink));
+	}
+	/* the title is the row's link: the whole row is its hit area (the actions sit above it) */
+	.mx-title::after {
+		content: '';
+		position: absolute;
+		inset: 0;
+		border-radius: inherit;
+	}
+	.mx-title:focus-visible {
+		outline: none;
+	}
+	.mx-title:focus-visible::after {
+		outline: 2px solid hsl(var(--sc-hue) / 0.7);
+		outline-offset: -2px;
+	}
+	.mx-row[data-done] .mx-title,
+	.mx-row[data-done] .mx-facts {
+		grid-column: 2 / 4;
+	}
+	.mx-facts {
+		grid-column: 2;
+		grid-row: 2;
+		align-self: start;
+		display: flex;
+		min-width: 0;
+		align-items: center;
+		overflow: hidden;
+		white-space: nowrap;
+		font: 11px/1.5 var(--font-mono);
+		font-variant-numeric: tabular-nums;
+		color: hsl(var(--tm-muted));
+		container: mx-facts / inline-size;
+	}
+	.mx-facts > * {
+		flex: none;
+	}
+	.mx-facts > * + *::before {
+		content: '·';
+		margin: 0 0.4rem;
+		opacity: 0.7;
+	}
+	.mx-facts > .mx-now {
+		flex: 0 1 auto;
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		font-family: var(--font-sans);
+		color: hsl(var(--tm-ink) / 0.72);
+	}
+	.mx-tag {
+		border-radius: 4px;
+		padding: 0.05rem 0.35rem;
+		font-family: var(--font-sans);
+		font-size: 10.5px;
+		font-weight: 600;
+		color: hsl(30 90% 30%);
+		background: hsl(38 92% 50% / 0.15);
+	}
+	.mx-tag::before {
+		display: none;
+	}
+	.mx-facts > .mx-tag + *::before,
+	.mx-facts > * + .mx-tag {
+		margin-left: 0.4rem;
+	}
+	:global(.dark) .mx-tag {
+		color: hsl(var(--tm-warn));
+		background: hsl(var(--tm-warn) / 0.14);
+	}
+	.mx-origin {
+		color: hsl(212 80% 40%);
+	}
+	:global(.dark) .mx-origin {
+		color: hsl(var(--sc-hue));
+	}
+	/* a line too short for every part drops whole parts, least useful first (never half a part) */
+	@container mx-facts (max-width: 460px) {
+		.mx-origin {
+			display: none;
+		}
+	}
+	@container mx-facts (max-width: 390px) {
+		.mx-fact[data-prio='0'] {
+			display: none;
+		}
+	}
+	@container mx-facts (max-width: 320px) {
+		.mx-fact[data-prio='2'] {
+			display: none;
+		}
+	}
+	@container mx-facts (max-width: 250px) {
+		.mx-fact[data-prio='1'],
+		.mx-eta {
+			display: none;
+		}
+	}
+	.mx-status {
+		grid-column: 3;
+		grid-row: 1 / 3;
+		display: flex;
+		justify-content: flex-start;
+	}
+	.mx-crew {
+		grid-column: 4;
+		grid-row: 1 / 3;
+		display: flex;
+		min-width: 0;
+		align-items: center;
+		gap: 0.6rem;
+	}
+	.mx-engines {
+		display: inline-flex;
+		flex: none;
+		align-items: center;
+		gap: 0.2rem;
+	}
+	.mx-acts {
+		position: relative;
+		z-index: 1;
+		grid-column: 5;
+		grid-row: 1 / 3;
+		display: flex;
+		align-items: center;
+		justify-content: flex-end;
+		gap: 0.1rem;
+	}
+	.mx-accent {
+		color: hsl(var(--sc-hue));
+	}
+	.mx-danger:hover {
+		color: hsl(var(--tm-bad)) !important;
+	}
+	/* a foldable / small tablet: the engines stand for the crew */
+	@container mx-list (max-width: 899px) {
+		.mx-row {
+			grid-template-columns: 2.25rem minmax(0, 1fr) 6.75rem 5.5rem 8rem;
+			column-gap: 0.7rem;
+		}
+		.mx-faces {
+			display: none;
+		}
+	}
+	/* a phone: two lines — the ring and the title (with the status, when not done) across the row;
+	   then the read-outs and the actions (always shown on touch) */
+	@container mx-list (max-width: 599px) {
+		.mx-row {
+			grid-template-columns: 2.25rem minmax(0, 1fr) auto;
+			column-gap: 0.55rem;
+			row-gap: 0.1rem;
+			padding: 0.55rem 0.45rem 0.45rem 0.65rem;
+		}
+		.mx-title,
+		.mx-row[data-done] .mx-title {
+			grid-column: 2 / 4;
+		}
+		.mx-row:has(.mx-status) .mx-title {
+			grid-column: 2;
+		}
+		.mx-facts,
+		.mx-row[data-done] .mx-facts {
+			grid-column: 2;
+			align-self: center;
+		}
+		.mx-status {
+			grid-column: 3;
+			grid-row: 1;
+			justify-content: flex-end;
+		}
+		.mx-crew {
+			display: none;
+		}
+		.mx-acts {
+			grid-column: 3;
+			grid-row: 2;
+			margin-right: -0.15rem;
+		}
+		.mx-acts :global(.icon-btn) {
+			width: 1.9rem;
+		}
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.mx-row {
+			animation: none;
 		}
 	}
 	.skeleton {

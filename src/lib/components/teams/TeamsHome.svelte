@@ -35,7 +35,14 @@
 	import LoadMore from '$lib/components/common/LoadMore.svelte';
 	import { appendPage, cursorAfter, mergeHead } from '$lib/utils/paged';
 	import { now, timeAgo } from './clock';
-	import { avatarKind, etaSentence, formatEta, listTitle, PHASE_LABEL, runnerLabel } from './model';
+	import { etaSentence, formatEta, listTitle, PHASE_LABEL, runnerLabel, workflowLabel } from './model';
+	import StarcoreEmpty from '$lib/components/scifi/StarcoreEmpty.svelte';
+	import { getHermesWorkConfig } from '$lib/apis/hermes';
+	import { workDraftFrom, workProfileOf } from '$lib/utils/hermes-routing';
+	import CrewStack from './deck/CrewStack.svelte';
+	import EngineMark from './deck/EngineMark.svelte';
+	import PipelineStrip from './deck/PipelineStrip.svelte';
+	import { freePipeline, uniqueEngines, workPipeline, type PipeNode, type WorkProfileLike } from './deck/deck';
 
 	// Stages a list row describes in words (what happens now, how long is left) instead of its facts.
 	const LIST_STAGES = new Set([
@@ -116,6 +123,29 @@
 		}
 	];
 
+	// 流程预览: the steps the picked mode runs — 自由协作's stages, or the /work preset as configured
+	// in 设置 → Hermes 模型 (read once, when 工作流 is first picked; admins only — without it the
+	// preset's description stands in, never a made-up chain).
+	let workConfig: ReturnType<typeof workDraftFrom> | null = null;
+	let workConfigState: '' | 'loading' | 'ready' | 'error' = '';
+	const loadWorkConfig = async () => {
+		if (workConfigState) return;
+		workConfigState = 'loading';
+		try {
+			workConfig = workDraftFrom(await getHermesWorkConfig(localStorage.token));
+			workConfigState = 'ready';
+		} catch {
+			workConfigState = 'error';
+		}
+	};
+	$: if (workflow === 'work') void loadWorkConfig();
+	$: flowNodes = ((): PipeNode[] => {
+		if (workflow !== 'work') return freePipeline({ autoStart });
+		if (!workConfig) return [];
+		const profile = workProfileOf(workConfig, workPreset || 'default') as unknown as WorkProfileLike;
+		return workPipeline(profile, runnerPrefs);
+	})();
+
 	const WORK_PRESET_OPTIONS: { id: WorkPreset; label: string; hint: string }[] = [
 		{ id: '', label: '默认设置', hint: '按「设置 → Hermes 模型」中「默认工作流」配置执行' },
 		{
@@ -158,6 +188,20 @@
 
 
 	const statusOf = (t: Team) => (t.status === 'running' ? (t.phase ?? 'running') : t.status);
+	// the one colour a row's ring takes (one state, one colour)
+	const toneOfRow = (s: string): 'run' | 'user' | 'fail' | 'wait' | 'done' | 'stop' =>
+		s === 'attention' || s === 'plan_ready'
+			? 'user'
+			: s === 'plan_failed' || s === 'start_failed'
+				? 'fail'
+				: s === 'paused'
+					? 'wait'
+					: s === 'completed'
+						? 'done'
+						: s === 'stopped' || s === 'cancelled'
+							? 'stop'
+							: 'run';
+	const RING = 2 * Math.PI * 14;
 	const chipOf = (s: string) =>
 		({
 			planning: 'running',
@@ -547,7 +591,7 @@
 		{/if}
 	</nav>
 
-	<div class="tm-scroll flex-1 overflow-y-auto px-4 pb-16">
+	<div class="tm-scroll flex-1 overflow-y-auto px-4 pb-16" data-deck-scroll>
 		<div class="mx-auto flex max-w-5xl flex-col pt-3 sm:pt-7">
 			<!-- hero -->
 			<ModeHero
@@ -556,8 +600,6 @@
 				code="Halo Teams"
 				tagline="多代理协作"
 				title="把目标交给一支 AI 团队"
-				flowLabel="协作怎么进行"
-				steps={['写下目标', '负责人拆计划', '你批准', '成员并行执行', '交付完整结果']}
 				description="负责人拆解依赖、调度多代理并行执行；默认先出计划等你批准，交付完整报告、代码与文件。"
 				stats={[
 					{ key: 'missions', label: '协作任务', value: String(counts.all ?? teams.length), num: true },
@@ -574,9 +616,14 @@
 				</span>
 			</ModeHero>
 
-			<!-- starcore workflow mode selector -->
-			<section class="tm-rise mb-3" style="--i:0.6" aria-label="协作流程模式" data-team-workflow={workflow}>
-				<div class="tm-wf-grid">
+			<!-- 发射台: the mode, its preset, and the chain of steps it will run -->
+			<section
+				class="launch dk-panel tm-rise mb-3"
+				style="--i:0.6"
+				aria-label="协作流程模式"
+				data-team-workflow={workflow}
+			>
+				<div class="tm-wf-grid launch-modes">
 					{#each WORKFLOW_MODES as mode (mode.id)}
 						{@const active = workflow === mode.id}
 						<button
@@ -656,6 +703,57 @@
 							</div>
 						</button>
 					{/each}
+				</div>
+				<div class="launch-flow dk-row" data-launch-flow>
+					<div class="flex flex-wrap items-center gap-x-3 gap-y-2">
+						<span class="dk-code">流程</span>
+						{#if workflow === 'work'}
+							<div
+								class="flex flex-wrap items-center gap-1.5"
+								role="radiogroup"
+								aria-label="工作流档位"
+								data-work-preset-bar
+								data-selected-work-preset={workPreset}
+							>
+								{#each WORK_PRESET_OPTIONS as option (option.id)}
+									{@const picked = workPreset === option.id}
+									<button
+										type="button"
+										role="radio"
+										aria-checked={picked}
+										class="pill rounded-full px-2.5 py-0.5 text-xs {picked ? 'pill-on' : 'text-gray-600 dark:text-gray-300'}"
+										title={option.hint}
+										data-work-preset={option.id || 'default'}
+										on:click={() => (workPreset = option.id)}>{option.label}</button
+									>
+								{/each}
+							</div>
+						{:else}
+							<span class="text-2xs text-gray-500 dark:text-gray-400">负责人按目标挑成员、拆任务，每个任务选合适的引擎</span>
+						{/if}
+					</div>
+					{#if flowNodes.length}
+						<div class="mt-3" data-launch-pipeline>
+							<PipelineStrip nodes={flowNodes} size="sm" label="这次会怎么走" />
+						</div>
+					{:else if workConfigState === 'loading'}
+						<div class="mt-3 h-9 animate-pulse rounded-lg bg-gray-500/[0.06]" aria-busy="true" />
+					{:else}
+						<p class="mt-2 text-2xs text-gray-500 dark:text-gray-400" data-launch-pipeline-missing>
+							{WORK_PRESET_OPTIONS.find((item) => item.id === workPreset)?.hint}
+						</p>
+					{/if}
+					<p class="mt-2.5 text-2xs leading-relaxed text-gray-400 dark:text-gray-500" data-home-deploy-note>
+				{#if workflow === 'auto'}
+					涉及仓库代码变更时自动切入 /work 快速（默认跳过交付前 Codex 审查，按「设置 → Hermes 模型」中快速精简配置），完成后自动合并推送部署并清理分支；纯调研或零改动自动清理空分支。
+				{:else if workPreset === 'deep'}
+					深度多模型档默认包含交付前 Codex 2 轮审查（可在「设置 → Hermes 模型」调整），完成后自动合并推送部署并清理分支。
+				{:else if workPreset === 'fast'}
+					快速精简档默认跳过交付前 Codex 审查（可在「设置 → Hermes 模型」调整），完成后自动合并推送部署并清理分支。
+				{:else}
+					默认工作流档默认跳过交付前 Codex 审查（可在「设置 → Hermes 模型」中按需开启），完成后自动合并推送部署并清理分支。
+				{/if}
+			</p>
 				</div>
 			</section>
 
@@ -956,35 +1054,6 @@
 					</div>
 				</div>
 			</form>
-			{#if workflow === 'work'}
-				<div
-					class="tm-card-quiet mt-2 flex flex-wrap items-center gap-x-2.5 gap-y-2 px-3.5 py-2.5 text-xs"
-					transition:slide={{ duration: 160 }}
-					data-work-preset-bar
-					data-selected-work-preset={workPreset}
-				>
-					<span class="font-medium text-gray-700 dark:text-gray-200">工作流档位</span>
-					<div class="flex flex-wrap items-center gap-1.5" role="radiogroup" aria-label="工作流档位">
-						{#each WORK_PRESET_OPTIONS as option (option.id)}
-							{@const picked = workPreset === option.id}
-							<button
-								type="button"
-								role="radio"
-								aria-checked={picked}
-								class="pill rounded-full px-2.5 py-0.5 text-xs {picked
-									? 'pill-on'
-									: 'text-gray-600 dark:text-gray-300'}"
-								title={option.hint}
-								data-work-preset={option.id || 'default'}
-								on:click={() => (workPreset = option.id)}>{option.label}</button
-							>
-						{/each}
-					</div>
-					<span class="text-2xs text-gray-500 dark:text-gray-400">
-						{WORK_PRESET_OPTIONS.find((item) => item.id === workPreset)?.hint}
-					</span>
-				</div>
-			{/if}
 			{#if workflow !== 'auto' || showEnginePrefs || claudePref || agyPref}
 				<div
 					class="tm-card-quiet mt-2 flex flex-wrap items-center gap-x-3 gap-y-2 px-3.5 py-2.5 text-xs"
@@ -1024,17 +1093,6 @@
 				</div>
 			{/if}
 
-			<p class="mt-2 px-1 text-2xs text-gray-400 dark:text-gray-500" data-home-deploy-note>
-				{#if workflow === 'auto'}
-					涉及仓库代码变更时自动切入 /work 快速（默认跳过交付前 Codex 审查，按「设置 → Hermes 模型」中快速精简配置），完成后自动合并推送部署并清理分支；纯调研或零改动自动清理空分支。
-				{:else if workPreset === 'deep'}
-					深度多模型档默认包含交付前 Codex 2 轮审查（可在「设置 → Hermes 模型」调整），完成后自动合并推送部署并清理分支。
-				{:else if workPreset === 'fast'}
-					快速精简档默认跳过交付前 Codex 审查（可在「设置 → Hermes 模型」调整），完成后自动合并推送部署并清理分支。
-				{:else}
-					默认工作流档默认跳过交付前 Codex 审查（可在「设置 → Hermes 模型」中按需开启），完成后自动合并推送部署并清理分支。
-				{/if}
-			</p>
 
 			{#if showRunners}
 				<div class="mt-3" transition:slide={{ duration: 220 }}>
@@ -1189,28 +1247,16 @@
 				{:else if error}
 					<div class="text-sm text-red-600" role="alert">{error}</div>
 				{:else if !counts.all && !searched}
-					<div class="tm-card-quiet flex flex-col gap-4 px-5 py-6" data-teams-empty>
-						<div class="text-sm font-medium text-gray-800 dark:text-gray-100">
-							还没有协作任务 · 三步走完一次
-						</div>
-						<ol class="grid gap-3 sm:grid-cols-3">
-							{#each [['描述目标', '在上面写下要完成的事，或点一个快速开始'], ['批准计划', '负责人给出成员分工和任务依赖，你可以改执行来源或要求重做'], ['收结论', '成员并行执行、自动兜底，完成后负责人交付完整结果']] as [title, text], i}
-								<li class="flex gap-3">
-									<span
-										class="tm-num grid size-6 shrink-0 place-items-center rounded-full border text-2xs font-semibold text-gray-500 tm-hairline"
-										>{i + 1}</span
-									>
-									<div>
-										<div class="text-xsm font-medium text-gray-800 dark:text-gray-100">
-											{title}
-										</div>
-										<div class="text-xs leading-relaxed text-gray-500 dark:text-gray-400">
-											{text}
-										</div>
-									</div>
-								</li>
-							{/each}
-						</ol>
+					<div class="tm-card-quiet px-5 py-2" data-teams-empty>
+						<StarcoreEmpty
+							title="还没有协作任务"
+							message="写下目标，负责人会挑好成员、拆出带依赖的任务；你批准后成员并行执行，完成后交付完整结果。"
+						>
+							<button type="button" class="tm-btn-primary !py-1.5 !text-xs" on:click={() => useQuickStart(QUICK_STARTS[0].text)}
+								>试试「{QUICK_STARTS[0].title}」</button
+							>
+							<button type="button" class="tm-btn-ghost !text-xs" on:click={() => composer?.focus()}>自己写目标</button>
+						</StarcoreEmpty>
 					</div>
 				{:else if shown.length === 0}
 					<div class="py-10 text-center text-sm text-gray-400">没有符合条件的协作任务</div>
@@ -1226,35 +1272,54 @@
 							{@const attention = bucket === 'active' ? (p?.attention ?? 0) : 0}
 							{@const live = bucket === 'active' && s !== 'paused'}
 							{@const fullTitle = listTitle(team.title, team.goal)}
+							{@const tone = toneOfRow(s)}
+							{@const wf = workflowLabel(team.workflow, team.promoted_from, team.work_preset)}
 							<li
-								class="row group tm-card tm-hover tm-rise relative flex items-center gap-3 px-4 py-3 max-sm:flex-wrap max-sm:gap-y-2 {live
+								class="row mission group tm-card tm-hover tm-rise relative flex items-center gap-3 px-3.5 py-3 max-sm:flex-wrap max-sm:gap-y-2 {live
 									? 'sc-row-live'
 									: ''}"
 								style="--i:{Math.min(i, 8)}"
 								data-team-row={team.id}
 								data-bucket={bucket}
+								data-tone={tone}
 							>
 								{#if live}<span class="sc-edge" aria-hidden="true"><i /></span>{/if}
-								<!-- who works on it: the lead, and (wide) the members after it -->
-								<span class="flex shrink-0 items-center -space-x-1.5 md:w-[5.5rem]" aria-hidden="true" data-team-roster>
-									<span class="stack"><TeamAvatar kind="lead" size={22} /></span>
-									{#if team.roster?.length}
-										<span class="hidden items-center -space-x-1.5 md:flex">
-											{#each team.roster.slice(0, 3) as m}
-												<span class="stack"><TeamAvatar kind={avatarKind(m)} size={22} /></span>
-											{/each}
-											{#if team.roster.length > 3}
-												<span
-													class="stack tm-num grid size-[22px] place-items-center rounded-full bg-gray-100 text-2xs text-gray-500 dark:bg-gray-800"
-													>+{team.roster.length - 3}</span
-												>
-											{/if}
-										</span>
-									{/if}
+								<!-- the mission's ring: how far it got, in the colour of its state -->
+								<span
+									class="ring-wrap shrink-0"
+									title="{done}/{total} 个任务完成{running ? `，${running} 个执行中` : ''}{attention
+										? `，${attention} 个需要你处理`
+										: ''}"
+									data-team-bar
+								>
+									<svg class="size-9 -rotate-90" viewBox="0 0 36 36" aria-hidden="true">
+										<circle class="ring-track" cx="18" cy="18" r="14" />
+										{#if total}
+											<circle
+												class="ring-fill"
+												cx="18"
+												cy="18"
+												r="14"
+												stroke-dasharray={RING}
+												stroke-dashoffset={RING * (1 - Math.min(1, done / total))}
+											/>
+										{/if}
+									</svg>
+									<span class="ring-core tm-num" aria-hidden="true">
+										{#if s === 'completed'}
+											<svg class="size-3.5" viewBox="0 0 12 12" fill="none"
+												><path d="m2.4 6.3 2.3 2.3 4.9-5.1" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" /></svg
+											>
+										{:else if total}
+											{done}<span class="opacity-50">/{total}</span>
+										{:else}
+											<i class="ring-dot" />
+										{/if}
+									</span>
 								</span>
 								<a
 									href="/teams/{team.id}"
-									class="min-w-0 flex-1 after:absolute after:inset-0 after:rounded-[1.125rem] focus:outline-none focus-visible:after:ring-2 focus-visible:after:ring-sky-400 max-sm:basis-[calc(100%-2.125rem)]"
+									class="min-w-0 flex-1 after:absolute after:inset-0 after:rounded-[1.125rem] focus:outline-none focus-visible:after:ring-2 focus-visible:after:ring-sky-400 max-sm:basis-[calc(100%-3rem)]"
 								>
 									<div class="flex min-w-0 items-center gap-2">
 										<span
@@ -1262,6 +1327,12 @@
 											title={fullTitle !== team.title ? fullTitle : undefined}
 											data-team-title>{fullTitle}</span
 										>
+										{#if wf}
+											<span class="max-md:hidden"><span class="dk-chip !py-0 !text-2xs" data-team-workflow-chip
+													>{wf.replace(' · 自动晋升', '')}</span
+												></span
+											>
+										{/if}
 									</div>
 									{#if team.stage && LIST_STAGES.has(team.stage.key)}
 										{@const st = team.stage}
@@ -1285,62 +1356,38 @@
 									{:else}
 										<div class="sc-row-meta mt-1 flex min-w-0 items-center gap-1.5 truncate">
 											<span class="shrink-0">{timeAgo(team.updated_at, $now)}</span>
-										{#if team.origin === 'telegram'}
-											<span aria-hidden="true">·</span>
-											<span
-												class="shrink-0 text-sky-600 dark:text-sky-400"
-												title="在 Telegram 用 /team 发起，计划、提问和完成会推送到那里"
-												data-team-origin="telegram">Telegram</span
-											>
-										{/if}
-										{#if team.task_count}
-											<span aria-hidden="true">·</span>
-											<span class="shrink-0">{team.member_count} 位成员</span>
-										{/if}
-										{#if team.executors?.length}
-											<span aria-hidden="true">·</span>
-											<span class="truncate">{team.executors.map(runnerLabel).join(' + ')}</span>
-										{/if}
-									</div>
-								{/if}
-								</a>
-								<span class="hidden w-16 shrink-0 sm:block lg:w-20">
-									{#if total && (bucket === 'active' || bucket === 'done' || s === 'stopped')}
-										<span
-											class="flex flex-col gap-1"
-											title="{done}/{total} 个任务完成{running
-												? `，${running} 个执行中`
-												: ''}{attention ? `，${attention} 个需要你处理` : ''}"
-											data-team-bar
-										>
-											<span class="tm-num text-right text-2xs text-gray-500"
-												>{done}<span class="opacity-50">/{total}</span></span
-											>
-											<span
-												class="flex h-1 gap-px overflow-hidden rounded-full bg-gray-900/[0.06] dark:bg-white/[0.08]"
-											>
+											{#if team.origin === 'telegram'}
+												<span aria-hidden="true">·</span>
 												<span
-													class="h-full bg-gray-400 transition-[width] duration-700 dark:bg-gray-500"
-													style="width:{Math.round((done / total) * 100)}%"
-												/>
-												{#if running}
-													<span
-														class="bar-run h-full transition-[width] duration-700"
-														style="width:{Math.round((running / total) * 100)}%"
-													/>
-												{/if}
-												{#if attention}
-													<span
-														class="h-full bg-violet-500 transition-[width] duration-700"
-														style="width:{Math.round((attention / total) * 100)}%"
-													/>
-												{/if}
-											</span>
+													class="shrink-0 text-sky-600 dark:text-sky-400"
+													title="在 Telegram 用 /team 发起，计划、提问和完成会推送到那里"
+													data-team-origin="telegram">Telegram</span
+												>
+											{/if}
+											{#if team.task_count}
+												<span aria-hidden="true">·</span>
+												<span class="shrink-0">{team.member_count} 位成员 · {team.task_count} 个任务</span>
+											{/if}
+										</div>
+									{/if}
+								</a>
+								<!-- who flies it: the lead and the members, and the engines they run on -->
+								<span class="crew-col hidden shrink-0 flex-col items-end gap-1 md:flex" aria-hidden="true" data-team-roster>
+									{#if team.roster?.length}
+										<CrewStack lead={{ status: null }} members={team.roster} max={4} size={20} />
+									{/if}
+									{#if team.executors?.length}
+										<span class="flex items-center gap-0.5">
+											{#each uniqueEngines(team.executors) as r (r)}<EngineMark runner={r} />{/each}
 										</span>
 									{/if}
 								</span>
-								<span class="flex shrink-0 justify-end max-sm:ml-[2.125rem] sm:min-w-[5.5rem]">
-									<StatusChip status={chipOf(s)} label={PHASE_LABEL[s] ?? s} />
+								<span class="flex shrink-0 justify-end max-sm:ml-12 sm:min-w-[5.5rem]">
+									{#if s === 'completed'}
+										<span class="done-label text-2xs" data-status="done">已完成</span>
+									{:else}
+										<StatusChip status={chipOf(s)} label={PHASE_LABEL[s] ?? s} />
+									{/if}
 								</span>
 								<span
 									class="actions relative z-10 flex shrink-0 items-center justify-end gap-0.5 max-sm:ml-auto"
@@ -1438,6 +1485,84 @@
 />
 
 <style>
+	/* 发射台: the two modes as bays, then the chain the picked one runs */
+	.launch-modes {
+		padding: 0.75rem 0.75rem 0;
+	}
+	.launch-flow {
+		margin-top: 0.75rem;
+		padding: 0.7rem 0.9rem 0.75rem;
+	}
+	/* a mission row's ring: its progress in the colour of its state (static, drawn per row) */
+	.mission {
+		--ring: hsl(var(--sc-hue));
+	}
+	.mission[data-tone='user'] {
+		--ring: hsl(var(--tm-violet));
+	}
+	.mission[data-tone='fail'] {
+		--ring: hsl(var(--tm-bad));
+	}
+	.mission[data-tone='wait'] {
+		--ring: hsl(var(--tm-warn));
+	}
+	.mission[data-tone='stop'] {
+		--ring: hsl(var(--tm-muted));
+	}
+	.mission[data-tone='done'] {
+		--ring: hsl(var(--sc-hue) / 0.7);
+	}
+	.ring-wrap {
+		position: relative;
+		display: grid;
+		place-items: center;
+		width: 2.25rem;
+		height: 2.25rem;
+	}
+	.ring-wrap > svg {
+		position: absolute;
+		inset: 0;
+	}
+	.ring-track {
+		fill: none;
+		stroke: hsl(var(--tm-line-strong));
+		stroke-width: 2.4;
+	}
+	.ring-fill {
+		fill: none;
+		stroke: var(--ring);
+		stroke-width: 2.4;
+		stroke-linecap: round;
+		transition: stroke-dashoffset 0.6s var(--tm-ease);
+	}
+	.ring-core {
+		position: relative;
+		font-size: 10px;
+		font-weight: 600;
+		color: hsl(var(--tm-ink) / 0.85);
+	}
+	.mission[data-tone='done'] .ring-core {
+		color: var(--ring);
+	}
+	.mission:is([data-tone='user'], [data-tone='fail']) .ring-core {
+		color: var(--ring);
+	}
+	.ring-dot {
+		display: block;
+		width: 6px;
+		height: 6px;
+		border-radius: 9999px;
+		background: var(--ring);
+	}
+	.mission[data-tone='user'] {
+		border-color: hsl(var(--tm-violet) / 0.38);
+	}
+	.done-label {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.25rem;
+		color: hsl(var(--tm-muted));
+	}
 	.stage-label {
 		color: hsl(214 90% 44%);
 	}
@@ -1457,32 +1582,6 @@
 	:global(.dark) .stage-label[data-tone='approval'],
 	:global(.dark) .stage-label[data-tone='paused'] {
 		color: hsl(var(--tm-warn));
-	}
-	/* Tasks running now: a blue segment with light flowing through it (a moving layer: transform only) */
-	.bar-run {
-		position: relative;
-		overflow: hidden;
-		background: rgb(14 165 233);
-	}
-	.bar-run::after {
-		content: '';
-		position: absolute;
-		inset: 0;
-		background: linear-gradient(90deg, transparent, hsl(0 0% 100% / 0.55), transparent);
-		transform: translateX(-100%);
-		animation: bar-run 1.6s linear infinite;
-	}
-	@keyframes bar-run {
-		to {
-			transform: translateX(100%);
-		}
-	}
-	/* still on touch, a narrow screen or with motion reduced: lit, not flowing */
-	@media (prefers-reduced-motion: reduce), (max-width: 767px), (hover: none) and (pointer: coarse) {
-		.bar-run::after {
-			animation: none;
-			opacity: 0;
-		}
 	}
 	.composer {
 		border-radius: 1.4rem;
@@ -1527,10 +1626,6 @@
 		color: hsl(var(--tm-accent));
 		background: hsl(var(--tm-accent) / 0.09);
 		box-shadow: inset 0 0 0 1px hsl(var(--tm-accent) / 0.14);
-	}
-	.stack {
-		border-radius: 9999px;
-		box-shadow: 0 0 0 2px hsl(var(--tm-surface));
 	}
 	.icon-btn {
 		display: grid;

@@ -110,10 +110,16 @@
 		</ol>
 		{#if summary !== 'never' && current}
 			<p class="dk-pipe-sum" data-pipe-summary aria-hidden="true">
-				<span class="dk-pos">{pad(position.index)}/{pad(position.total)}</span>
-				<span class="dk-sum-label">{current.label}</span>
-				{#if current.meter}<span class="dk-stop-meter">{current.meter.done}/{current.meter.total}</span>{/if}
-				{#if current.sub}<span class="dk-sum-sub">{current.sub}</span>{/if}
+				{#if position.index === 0}
+					<!-- nothing has started (a preview): the chain itself, step by step -->
+					<span class="dk-pos">{pad(position.total)} 步</span>
+					<span class="dk-sum-sub">{nodes.map((n) => n.label).join(' → ')}</span>
+				{:else}
+					<span class="dk-pos">{pad(position.index)}/{pad(position.total)}</span>
+					<span class="dk-sum-label">{current.label}</span>
+					{#if current.meter}<span class="dk-stop-meter">{current.meter.done}/{current.meter.total}</span>{/if}
+					{#if current.sub}<span class="dk-sum-sub">{current.sub}</span>{/if}
+				{/if}
 			</p>
 		{/if}
 	</div>

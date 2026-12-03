@@ -918,7 +918,7 @@
 		</div>
 	</div>
 
-	<div class="tm-scroll min-h-0 flex-1 overflow-y-auto px-3 pb-6 sm:px-4">
+	<div class="tm-scroll min-h-0 flex-1 overflow-y-auto px-3 pb-6 sm:px-4" data-deck-scroll>
 		<div class="mx-auto max-w-4xl"><AutoRouteNotice mode="team" targetId={teamId} /></div>
 		{#if loadError && !team}
 			<div class="mx-auto mt-16 max-w-md text-center text-sm text-gray-500">

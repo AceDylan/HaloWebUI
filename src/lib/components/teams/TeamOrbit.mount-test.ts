@@ -187,7 +187,8 @@ describe('NarrativeFeed', () => {
 				el.getAttribute('data-narrative-stage')
 			)
 		).toEqual(['layer-0', 'layer-1']);
-		expect(rows[2].textContent).toContain('dev-b #T2');
+		expect(rows[2].textContent).toContain('dev-b');
+		expect(rows[2].textContent).toContain('T2');
 		expect(rows[3].classList.contains('is-actionable')).toBe(true);
 
 		// Tool group collapsed by default, expands on click
@@ -269,11 +270,11 @@ describe('NarrativeFeed sections & pin', () => {
 		const summary = target.querySelector('[data-narrative-stage="layer-0"] [data-stage-summary]');
 		expect(summary.textContent).toContain('交接 1');
 		expect(summary.textContent).toContain('2 步');
-		// A pin from the swimlane opens the stage it lands in; folding it again sticks.
+		// A pin from the track opens the section it lands in; folding it again sticks.
 		const list = target.querySelector('[data-narrative-feed] ol');
 		const scrolled: unknown[] = [];
 		list.scrollTo = (options: unknown) => scrolled.push(options);
-		app.$set({ focusSource: 'swimlane' });
+		app.$set({ focusSource: 'track' });
 		await sleep(10);
 		expect(target.querySelector(`[data-narrative-id="${toolItem.id}"]`)).toBeTruthy();
 		expect(scrolled).toHaveLength(1);
@@ -291,140 +292,6 @@ describe('NarrativeFeed sections & pin', () => {
 		(target.querySelector('[data-stages-toggle]') as any).click();
 		await sleep(5);
 		expect([folded('layer-0'), folded('layer-1')]).toEqual([false, false]);
-	});
-});
-
-describe('SwimlaneTree', () => {
-	it('renders lanes/nodes, grows live with replay items, and dispatches focus & member toggle', async () => {
-		const { buildStages, groupNarrative } = await import('./narrative');
-		const { default: SwimlaneTree } = await import('./SwimlaneTree.svelte');
-		const initialItems = groupNarrative(SAMPLE_EVENTS.slice(0, 2) as any, SAMPLE_TASKS as any);
-		await mount(SwimlaneTree, {
-			items: initialItems,
-			stages: buildStages(SAMPLE_TASKS, new Map()),
-			activeLanes: new Set(['dev-a']),
-			members: [
-				{ name: 'dev-a', role: '后端' },
-				{ name: 'dev-b', role: '测试' }
-			],
-			leadName: '统筹'
-		});
-		const focused: any[] = [];
-		const toggled: any[] = [];
-		app.$on('focus', (e: CustomEvent) => focused.push(e.detail));
-		app.$on('toggleMember', (e: CustomEvent) => toggled.push(e.detail));
-
-		expect(target.querySelectorAll('[data-swimlane-lane]').length).toBe(3);
-		expect(target.querySelectorAll('[data-swimlane-node]').length).toBe(2);
-		expect(
-			target.querySelector('[data-swimlane-lane="dev-a"][data-lane-active="true"]')
-		).toBeTruthy();
-		expect(target.querySelector('[data-swimlane-hud]').textContent).toContain('api.md');
-
-		// Simulate replay cursor moving forward -> swimlane grows live
-		const fullItems = groupNarrative(SAMPLE_EVENTS as any, SAMPLE_TASKS as any);
-		app.$set({ items: fullItems });
-		await sleep(10);
-		const nodes = target.querySelectorAll('[data-swimlane-node]');
-		expect(nodes.length).toBe(fullItems.length);
-		expect(target.querySelectorAll('[data-swimlane-stage-band]').length).toBe(2);
-		expect(target.querySelector('[data-swimlane-hud]').textContent).toContain('dev-b');
-		expect(target.querySelector('[data-swimlane-hud]').textContent).toContain('#T2');
-
-		// Clicking a node dispatches focus with source='swimlane' and pin=true
-		(nodes[2] as any).dispatchEvent(new (globalThis as any).Event('click', { bubbles: true }));
-		await sleep(5);
-		expect(focused[focused.length - 1]).toEqual({
-			id: fullItems[2].id,
-			source: 'swimlane',
-			pin: true
-		});
-		app.$set({ focusId: fullItems[2].id });
-		await sleep(5);
-		expect(target.querySelector('[data-swimlane-hud]').textContent).toContain('交接 → dev-b(#T2)');
-		expect(nodes[0].getAttribute('opacity')).toBe('0.26');
-		expect(nodes[3].getAttribute('opacity')).toBe('1');
-		expect(target.querySelectorAll('.workbench-motion-particle').length).toBe(1);
-		app.$set({ motion: false });
-		await sleep(5);
-		expect(target.querySelectorAll('.workbench-motion-particle').length).toBe(0);
-
-		// Clicking a lane header toggles member filter
-		(target.querySelector('[data-swimlane-lane="dev-a"]') as any).click();
-		await sleep(5);
-		expect(toggled[toggled.length - 1]).toBe('dev-a');
-	});
-
-	it('shows who runs each lane and plays the closing sequence once the team is done', async () => {
-		const { groupNarrative } = await import('./narrative');
-		const { default: SwimlaneTree } = await import('./SwimlaneTree.svelte');
-		const items = groupNarrative(SAMPLE_EVENTS as any, SAMPLE_TASKS as any, {
-			deploy: {
-				status: 'succeeded',
-				steps: [{ key: 'merge', label: '合并到 main', status: 'done', at: 1790900100 }]
-			} as any,
-			includeDeploy: true
-		});
-		await mount(SwimlaneTree, {
-			items,
-			members: [
-				{ name: 'dev-a', role: '后端' },
-				{ name: 'dev-b', role: '测试' }
-			],
-			leadName: '统筹',
-			laneMeta: new Map([
-				['dev-a', { runner: 'officlaude', status: 'done' }],
-				['dev-b', { runner: 'codex', status: 'running' }]
-			])
-		});
-		expect(target.querySelector('[data-lane-runner="officlaude"]').textContent.trim()).toBe('CL');
-		expect(target.querySelector('[data-lane-runner="codex"]').textContent.trim()).toBe('CX');
-		expect(target.querySelector('[data-swimlane-lane="dev-b"]').getAttribute('data-lane-tone')).toBe(
-			'run'
-		);
-		expect(target.querySelector('[data-swimlane-lane="dev-a"]').title).toContain('官方 Claude');
-		expect(target.querySelectorAll('.head-radar').length).toBe(2);
-		expect(target.querySelector('[data-swimlane-finale]')).toBeFalsy();
-		app.$set({ motion: false });
-		await sleep(5);
-		expect(target.querySelectorAll('.head-radar').length).toBe(0);
-		app.$set({ motion: true });
-		await sleep(5);
-
-		app.$set({ finished: true });
-		await sleep(5);
-		expect(target.querySelectorAll('.head-radar').length).toBe(0);
-		expect(target.querySelector('[data-swimlane-finale="burst"]')).toBeTruthy();
-		expect(target.querySelectorAll('[data-swimlane-finale="merge"]').length).toBe(2);
-		expect(target.querySelectorAll('[data-swimlane-finale="rail"]').length).toBeGreaterThan(0);
-		app.$set({ motion: false });
-		await sleep(5);
-		expect(target.querySelector('[data-swimlane-finale]')).toBeFalsy();
-	});
-
-	it('windows nodes on a long scrolling canvas and shows a focused node outside the window in the HUD', async () => {
-		const { groupNarrative } = await import('./narrative');
-		const { default: SwimlaneTree } = await import('./SwimlaneTree.svelte');
-		const items = groupNarrative(
-			Array.from({ length: 125 }, (_, i) => ev(i + 1, { text: `执行记录 ${i + 1}` })) as any,
-			SAMPLE_TASKS
-		);
-		await mount(SwimlaneTree, { items, autoFollow: false, focusId: items.at(-1)?.id });
-		const scroller = target.querySelector('[data-swimlane-scroll]');
-		Object.defineProperties(scroller, {
-			clientHeight: { value: 420 },
-			scrollHeight: { value: 6600 },
-			scrollTop: { value: 0, writable: true }
-		});
-		scroller.dispatchEvent(new Event('scroll'));
-		await sleep(5);
-		expect(target.querySelectorAll('[data-swimlane-node]').length).toBeLessThan(40);
-		expect(target.querySelector('[data-swimlane-node="ev-125"]')).toBeFalsy();
-		expect(target.querySelector('[data-swimlane-hud]').textContent).toContain('执行记录 125');
-		scroller.scrollTop = 6100;
-		scroller.dispatchEvent(new Event('scroll'));
-		await sleep(5);
-		expect(target.querySelector('[data-swimlane-node="ev-125"]')).toBeTruthy();
 	});
 });
 
@@ -486,105 +353,114 @@ const teamFixture = () => ({
 	stage: null
 });
 
-describe('TeamWorkbench integration (dual-pane + non-destructive drawer)', () => {
-	it('defaults to stream+swimlane mode and keeps stream visible when inspector drawer opens', async () => {
-		api.getTeam.mockResolvedValue(teamFixture());
-		api.getTeamEvents.mockResolvedValue({
-			events: SAMPLE_EVENTS,
-			next_after: 6,
-			has_more: false,
-			latest_seq: 6,
-			reconcile: []
-		});
+const EVENTS_PAGE = { events: SAMPLE_EVENTS, next_after: 6, has_more: false, latest_seq: 6, reconcile: [] };
+const kinds = () =>
+	Array.from(target.querySelectorAll('[data-narrative-feed] li[data-narrative-kind]'), (li: any) => li.getAttribute('data-narrative-id'));
 
+describe('TeamWorkbench (mission track + log)', () => {
+	it('opens on the track beside the log: a pod picked filters the log, its details open in a drawer', async () => {
+		api.getTeam.mockResolvedValue(teamFixture());
+		api.getTeamEvents.mockResolvedValue(EVENTS_PAGE);
 		const { default: TeamWorkbench } = await import('./TeamWorkbench.svelte');
 		await mount(TeamWorkbench, { teamId: 'team-1' });
 		await sleep(40);
 
-		expect(target.querySelector('[data-workbench-filter]')).toBeTruthy();
-		expect(target.querySelector('[data-workbench-stream]')).toBeTruthy();
+		expect(target.querySelector('[data-workbench-orbit]').hasAttribute('data-split')).toBe(true);
+		expect(target.querySelector('[data-mission-track]')).toBeTruthy();
 		expect(target.querySelector('[data-narrative-feed]')).toBeTruthy();
-		expect(target.querySelector('[data-swimlane-tree]')).toBeTruthy();
+		// the swimlane, the dependency board and the old filter bar are gone
+		expect(target.querySelector('[data-swimlane-tree], [data-team-board], [data-workbench-filter]')).toBeFalsy();
+		expect(Array.from(target.querySelectorAll('[data-view-tab]'), (b: any) => b.getAttribute('data-view-tab'))).toEqual([
+			'track',
+			'conclusion'
+		]);
 		expect(target.querySelector('[data-replay-wave] .wave-played').getAttribute('d')).toMatch(/^M0 10L0 /);
-		expect(target.querySelector('[data-lane-runner="codex"]')).toBeTruthy();
-		expect(target.querySelector(`[data-swimlane-lane="dev-b"]`).getAttribute('data-lane-tone')).toBe(
-			'user'
-		);
-		const wideToggle = target.querySelector('[data-wide-toggle]');
-		const stream = target.querySelector('[data-workbench-stream]');
-		expect(wideToggle.getAttribute('aria-pressed')).toBe('false');
-		wideToggle.click();
-		await sleep(10);
-		expect(stream.getAttribute('data-wide')).toBe('true');
-		expect(wideToggle.getAttribute('aria-pressed')).toBe('true');
-		wideToggle.click();
-		await sleep(10);
-		expect(stream.hasAttribute('data-wide')).toBe(false);
 
-		// Domino has no layout. Give the two scrollboxes and focus targets physical coordinates.
-		const rect = (left: number, top: number, width: number, height: number) => ({
-			left,
-			top,
-			width,
-			height,
-			right: left + width,
-			bottom: top + height,
-			x: left,
-			y: top
-		});
-		const graphScroll = target.querySelector('[data-swimlane-scroll]');
-		const feedList = target.querySelector('[data-narrative-feed] ol');
-		const row = target.querySelector('[data-narrative-id="ev-4"]');
-		const node = target.querySelector('[data-swimlane-node="ev-4"]');
-		const anchor = node.querySelector('[data-swimlane-anchor]');
-		stream.getBoundingClientRect = () => rect(0, 40, 1000, 600);
-		feedList.getBoundingClientRect = () => rect(0, 85, 490, 500);
-		graphScroll.getBoundingClientRect = () => rect(510, 85, 490, 500);
-		row.getBoundingClientRect = () => rect(28, 140, 450, 60);
-		anchor.getBoundingClientRect = () => rect(629, 192, 18, 18);
-		Object.defineProperty(graphScroll, 'clientWidth', { value: 490 });
-		Object.defineProperty(graphScroll, 'clientHeight', { value: 500 });
-		row.dispatchEvent(new Event('mouseenter'));
-		await sleep(10);
-		const overlay = target.querySelector('[data-focus-connector]');
-		expect(overlay).toBeTruthy();
-		expect(overlay.querySelectorAll('path').length).toBe(2);
-		anchor.getBoundingClientRect = () => rect(490, 192, 18, 18);
-		graphScroll.dispatchEvent(new Event('scroll'));
-		await sleep(10);
-		expect(target.querySelector('[data-focus-connector]')).toBeFalsy();
-		row.dispatchEvent(new Event('mouseleave'));
+		// T1 done, T2 waits for your answer: the question and the way to it on its pod
+		expect(target.querySelector('[data-track-pod="t_1"]').getAttribute('data-tone')).toBe('done');
+		const t2 = target.querySelector('[data-track-pod="t_2"]');
+		expect(t2.getAttribute('data-tone')).toBe('user');
+		expect(t2.querySelector('[data-track-need="reply"]').textContent).toContain('需要兼容旧版字段吗？');
+		expect(t2.querySelector('[data-track-run]').textContent).toContain('codex');
+
+		// pointing at T2 lights what it waits on
+		t2.dispatchEvent(new Event('pointerenter'));
 		await sleep(5);
+		expect(target.querySelector('[data-track-pod="t_1"]').getAttribute('data-related')).toBe('up');
+		t2.dispatchEvent(new Event('pointerleave'));
+		await sleep(5);
+		expect(target.querySelector('[data-track-pod="t_1"]').hasAttribute('data-related')).toBe(false);
 
-		(target.querySelector('[data-filter-stage="layer-1"]') as any).click();
+		// picking T2 shows only its records (the handoff to it included); again shows everything
+		const all = kinds();
+		const pick = target.querySelector('[data-track-pick="t_2"]');
+		pick.click();
 		await sleep(10);
-		expect(target.querySelector('[data-narrative-stage="layer-0"]')).toBeFalsy();
-		(target.querySelector('[data-clear-filters]') as any).click();
+		expect(pick.getAttribute('aria-pressed')).toBe('true');
+		expect(kinds()).not.toContain('ev-1');
+		expect(kinds()).toContain('ev-4');
+		expect(kinds()).toContain('ev-5');
+		expect(target.querySelector('[data-clear-filters]').textContent).toContain('T2');
+		pick.click();
 		await sleep(10);
-		expect(target.querySelector('[data-narrative-stage="layer-0"]')).toBeTruthy();
+		expect(kinds()).toEqual(all);
 
-		// Open member inspector via compact filter bar -> slide-over drawer opens while stream stays visible
-		(target.querySelector('[data-inspect-member="dev-a"]') as any).click();
+		// the lead's node filters to its coordination
+		const leadBtn = target.querySelector('[data-track-lead-filter]');
+		leadBtn.click();
+		await sleep(10);
+		expect(leadBtn.getAttribute('aria-pressed')).toBe('true');
+		expect(target.querySelector('[data-clear-filters]').textContent).toContain('team-lead');
+		target.querySelector('[data-clear-filters]').click();
+		await sleep(10);
+		expect(leadBtn.getAttribute('aria-pressed')).toBe('false');
+
+		// 详情 opens the drawer; the track and the log stay
+		target.querySelector('[data-track-inspect="t_1"]').click();
 		await sleep(20);
 		expect(target.querySelector('[data-inspector-drawer]')).toBeTruthy();
+		expect(target.querySelector('[data-mission-track]')).toBeTruthy();
 		expect(target.querySelector('[data-narrative-feed]')).toBeTruthy();
-		expect(target.querySelector('[data-swimlane-tree]')).toBeTruthy();
-
-		// Switch desktop view to 依赖图 -> TeamBoard mounts
-		(target.querySelector('[data-view-tab="board"]') as any).click();
-		await sleep(20);
-		expect(target.querySelector('[data-team-board]')).toBeTruthy();
+		// ambient motion where it is allowed: the pod that needs you has its edge glint
+		expect(target.querySelector('[data-mission-track]').hasAttribute('data-motion')).toBe(true);
+		expect(target.querySelector('[data-track-pod="t_2"] [data-track-motion]')).toBeTruthy();
 	});
 
-	it('keeps the swimlane still on touch-only screens such as a foldable inner screen', async () => {
+	it('a narrow deck takes turns — 航线 / 日志 / 结论, with words — and 去回复 lands on the question', async () => {
+		const stores = await import('$lib/stores');
+		stores.mobile.set(true);
+		try {
+			api.getTeam.mockResolvedValue(teamFixture());
+			api.getTeamEvents.mockResolvedValue(EVENTS_PAGE);
+			const { default: TeamWorkbench } = await import('./TeamWorkbench.svelte');
+			await mount(TeamWorkbench, { teamId: 'team-1' });
+			await sleep(40);
+			const tabs = Array.from(target.querySelectorAll('[data-view-tab]')) as any[];
+			expect(tabs.map((b) => b.textContent.trim())).toEqual(['航线', '日志', '结论']);
+			expect(target.querySelector('[data-mission-track]')).toBeTruthy();
+			expect(target.querySelector('[data-narrative-feed]')).toBeFalsy();
+			// no ambient motion on a phone
+			expect(target.querySelector('[data-mission-track]').hasAttribute('data-motion')).toBe(false);
+			expect(target.querySelectorAll('[data-track-motion]').length).toBe(0);
+
+			target.querySelector('[data-track-need="reply"] button').click();
+			await sleep(30);
+			expect(target.querySelector('[data-view-tab="log"]').getAttribute('aria-selected')).toBe('true');
+			expect(target.querySelector('[data-mission-track]')).toBeFalsy();
+			expect(target.querySelector('[data-clear-filters]').textContent).toContain('T2');
+			expect(target.querySelector('[data-inline-reply]')).toBeTruthy();
+
+			target.querySelector('[data-view-tab="track"]').click();
+			await sleep(10);
+			expect(target.querySelector('[data-track-pod="t_2"]').hasAttribute('data-selected')).toBe(true);
+		} finally {
+			stores.mobile.set(false);
+		}
+	});
+
+	it('keeps the track still on touch-only screens such as a foldable inner screen', async () => {
 		api.getTeam.mockResolvedValue(teamFixture());
-		api.getTeamEvents.mockResolvedValue({
-			events: SAMPLE_EVENTS,
-			next_after: 6,
-			has_more: false,
-			latest_seq: 6,
-			reconcile: []
-		});
+		api.getTeamEvents.mockResolvedValue(EVENTS_PAGE);
 		const win = globalThis.window as any;
 		const original = win.matchMedia;
 		const queries: string[] = [];
@@ -601,11 +477,9 @@ describe('TeamWorkbench integration (dual-pane + non-destructive drawer)', () =>
 			await mount(TeamWorkbench, { teamId: 'team-1' });
 			await sleep(40);
 			expect(queries.some((q) => q.includes('(hover: none) and (pointer: coarse)'))).toBe(true);
-			expect(target.querySelector('[data-swimlane-tree]')).toBeTruthy();
-			expect(target.querySelectorAll('[data-swimlane-node]').length).toBeGreaterThan(0);
-			expect(target.querySelectorAll('.edge-flow').length).toBe(0);
-			expect(target.querySelectorAll('.head-radar').length).toBe(0);
-			expect(target.querySelectorAll('.lane-breathe').length).toBe(0);
+			expect(target.querySelectorAll('[data-track-pod]').length).toBe(2);
+			expect(target.querySelector('[data-mission-track]').hasAttribute('data-motion')).toBe(false);
+			expect(target.querySelectorAll('[data-track-motion]').length).toBe(0);
 		} finally {
 			win.matchMedia = original;
 		}
@@ -615,9 +489,10 @@ describe('TeamWorkbench integration (dual-pane + non-destructive drawer)', () =>
 		const fixture = teamFixture() as any;
 		fixture.team.finished_at = 1790900601;
 		fixture.live.team.phase = 'completed';
-		fixture.live.tasks = SAMPLE_TASKS.map((task) => ({ ...task, status: 'done', sub_status: 'done' }));
+		fixture.live.tasks = SAMPLE_TASKS.map((task) => ({ ...task, status: 'done', sub_status: 'done', completed_at: task.completed_at ?? 1790900600 }));
 		fixture.live.team.conclusion = {
 			status: 'ready',
+			model: 'gpt-chat',
 			acceptance: {
 				status: 'ready',
 				verdict: 'partial',
@@ -627,13 +502,7 @@ describe('TeamWorkbench integration (dual-pane + non-destructive drawer)', () =>
 			vault_archive: { status: 'saved', action: 'update', path: '项目/协作台.md' }
 		};
 		api.getTeam.mockResolvedValue(fixture);
-		api.getTeamEvents.mockResolvedValue({
-			events: SAMPLE_EVENTS,
-			next_after: 6,
-			has_more: false,
-			latest_seq: 6,
-			reconcile: []
-		});
+		api.getTeamEvents.mockResolvedValue(EVENTS_PAGE);
 		const { default: TeamWorkbench } = await import('./TeamWorkbench.svelte');
 		await mount(TeamWorkbench, { teamId: 'team-1' });
 		await sleep(40);
@@ -646,9 +515,25 @@ describe('TeamWorkbench integration (dual-pane + non-destructive drawer)', () =>
 		expect(verdict.textContent).toContain('部分达成');
 		expect(verdict.textContent).toContain('1 处缺口');
 		expect(hud.querySelector('[data-hud="archive"]').textContent).toContain('已写入');
+		// the check against the goal is one line until opened; then its gaps and the way to fill them
+		const accept = target.querySelector('[data-acceptance="partial"]');
+		expect(accept.textContent).toContain('还差上线');
+		expect(accept.textContent).not.toContain('未上线');
+		target.querySelector('[data-acceptance-toggle]').click();
+		await sleep(10);
 		expect(target.querySelector('[data-acceptance="partial"]').textContent).toContain('未上线');
+		expect(target.querySelector('[data-fill-gaps]')).toBeTruthy();
 		expect(target.querySelector('[data-vault-archive="saved"]').textContent).toContain('项目/协作台.md');
-		// Done: the head stops pulsing as if it were still working.
-		expect(target.querySelectorAll('[data-swimlane-tree] .head-radar').length).toBe(0);
+
+		// the track ends: the stations after the tasks, then the closing ring
+		expect(target.querySelector('[data-track-station="accept"]').textContent).toContain('部分达成 · 1 处缺口');
+		expect(target.querySelector('[data-track-station="archive"]').textContent).toContain('协作台');
+		expect(target.querySelector('[data-track-end="done"]')).toBeTruthy();
+		// a finished team's 对负责人说 is one line until asked for
+		const open = target.querySelector('[data-lead-desk-open]');
+		expect(open.textContent).toContain('对负责人说');
+		open.click();
+		await sleep(10);
+		expect(target.querySelector('[data-lead-desk-open]')).toBeFalsy();
 	});
 });

@@ -74,28 +74,6 @@ export const toneOf = (value: string | null | undefined): Tone =>
 // --- layout ---------------------------------------------------------------------------------
 
 export type LayoutTask = { id: string; key?: string; seq?: number; parents: string[] };
-export type PositionedTask = { id: string; depth: number; row: number; x: number; y: number };
-export type BoardLayout = {
-	positions: Map<string, PositionedTask>;
-	columns: number;
-	rows: number;
-	width: number;
-	height: number;
-	lanes: { depth: number; x: number; count: number }[];
-};
-
-export const LAYOUT = {
-	laneWidth: 248,
-	laneGap: 56,
-	cardWidth: 220,
-	cardHeight: 104,
-	rowGap: 18,
-	pad: 24,
-	/** Top-to-bottom layout: gap between lanes (rows) and between cards in a lane. */
-	laneGapV: 46,
-	colGap: 22
-};
-
 /** Longest dependency path per task; cycles and unknown parents count as depth 0. */
 export const taskDepths = (tasks: LayoutTask[]): Map<string, number> => {
 	const byId = new Map(tasks.map((t) => [t.id, t]));
@@ -116,91 +94,6 @@ export const taskDepths = (tasks: LayoutTask[]): Map<string, number> => {
 	};
 	for (const t of tasks) depthOf(t.id);
 	return depths;
-};
-
-const order = (a: LayoutTask, b: LayoutTask) =>
-	(a.seq ?? 0) - (b.seq ?? 0) ||
-	(a.key ?? a.id).localeCompare(b.key ?? b.id, 'en', { numeric: true });
-
-/** One lane per dependency depth ("#4 and #6 side by side, #5 after them"): left to right
- *  (`LR`, lanes are columns) or top to bottom (`TB`, lanes are rows — for long chains on a
- *  narrow board). */
-export const layoutTasks = (tasks: LayoutTask[], direction: 'LR' | 'TB' = 'LR'): BoardLayout => {
-	const depths = taskDepths(tasks);
-	const lanes = new Map<number, LayoutTask[]>();
-	for (const t of [...tasks].sort(order)) {
-		const d = depths.get(t.id) ?? 0;
-		lanes.set(d, [...(lanes.get(d) ?? []), t]);
-	}
-	const columns = tasks.length ? Math.max(...depths.values()) + 1 : 0;
-	const rows = Math.max(0, ...[...lanes.values()].map((l) => l.length));
-	const positions = new Map<string, PositionedTask>();
-	const laneList: BoardLayout['lanes'] = [];
-	if (direction === 'TB') {
-		const across = (n: number) => n * LAYOUT.cardWidth + Math.max(0, n - 1) * LAYOUT.colGap;
-		for (let depth = 0; depth < columns; depth++) {
-			const lane = lanes.get(depth) ?? [];
-			const y = LAYOUT.pad + depth * (LAYOUT.cardHeight + LAYOUT.laneGapV);
-			const offset = (across(rows) - across(lane.length)) / 2;
-			lane.forEach((t, row) => {
-				positions.set(t.id, {
-					id: t.id,
-					depth,
-					row,
-					x: LAYOUT.pad + offset + row * (LAYOUT.cardWidth + LAYOUT.colGap),
-					y
-				});
-			});
-			laneList.push({ depth, x: y, count: lane.length });
-		}
-		return {
-			positions,
-			columns,
-			rows,
-			width: LAYOUT.pad * 2 + across(rows),
-			height:
-				LAYOUT.pad * 2 + columns * LAYOUT.cardHeight + Math.max(0, columns - 1) * LAYOUT.laneGapV,
-			lanes: laneList
-		};
-	}
-	const stack = (n: number) => n * LAYOUT.cardHeight + Math.max(0, n - 1) * LAYOUT.rowGap;
-	const height = LAYOUT.pad * 2 + stack(rows);
-	for (let depth = 0; depth < columns; depth++) {
-		const lane = lanes.get(depth) ?? [];
-		const x = LAYOUT.pad + depth * (LAYOUT.laneWidth + LAYOUT.laneGap);
-		const offset = (stack(rows) - stack(lane.length)) / 2; // centre short lanes
-		lane.forEach((t, row) => {
-			positions.set(t.id, {
-				id: t.id,
-				depth,
-				row,
-				x: x + (LAYOUT.laneWidth - LAYOUT.cardWidth) / 2,
-				y: LAYOUT.pad + offset + row * (LAYOUT.cardHeight + LAYOUT.rowGap)
-			});
-		});
-		laneList.push({ depth, x, count: lane.length });
-	}
-	const width =
-		LAYOUT.pad * 2 + columns * LAYOUT.laneWidth + Math.max(0, columns - 1) * LAYOUT.laneGap;
-	return { positions, columns, rows, width, height, lanes: laneList };
-};
-
-/** Which way to lay the board out in a box `boxWidth` wide (height capped at `maxHeight`): the
- *  direction whose fitted zoom is larger, preferring left-to-right unless it would shrink the
- *  cards below `minZoom`. */
-export const boardDirection = (
-	tasks: LayoutTask[],
-	boxWidth: number,
-	maxHeight: number,
-	minZoom = 0.8
-): 'LR' | 'TB' => {
-	if (!boxWidth || tasks.length < 2) return 'LR';
-	// fitView keeps a little padding round the cards (TeamBoard: 6% each side).
-	const zoom = (l: BoardLayout) =>
-		Math.min(1, boxWidth / (l.width * 1.12), maxHeight / (l.height * 1.12));
-	const lr = zoom(layoutTasks(tasks, 'LR'));
-	if (lr >= minZoom) return 'LR';
-	return zoom(layoutTasks(tasks, 'TB')) > lr + 0.05 ? 'TB' : 'LR';
 };
 
 // --- fold -----------------------------------------------------------------------------------

@@ -34,7 +34,7 @@
 	data-mission-header
 >
 	<div class="dk-mission-top">
-		<slot name="lead" />
+		{#if $$slots.lead}<span class="dk-mission-lead"><slot name="lead" /></span>{/if}
 		<a href={backHref} class="dk-back" aria-label="回到{backLabel}"
 			><svg class="size-4" viewBox="0 0 16 16" fill="none" aria-hidden="true"
 				><path d="M10 3.5 5.5 8l4.5 4.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /></svg
@@ -96,14 +96,9 @@
 		line-height: 1.3;
 		color: hsl(var(--tm-ink));
 	}
-	@media (max-width: 639px) {
-		.dk-mission-name {
-			display: -webkit-box;
-			-webkit-box-orient: vertical;
-			-webkit-line-clamp: 2;
-			white-space: normal;
-			font-size: 14.5px;
-		}
+	.dk-mission-lead {
+		display: inline-flex;
+		flex: none;
 	}
 	.dk-mission-now {
 		display: flex;
@@ -128,9 +123,75 @@
 		min-width: 0;
 		margin-left: auto;
 	}
+	.dk-now-line:not(:has(*)) {
+		display: none;
+	}
+	/* a phone: the title on one line, then the read-outs with the actions (icons) beside them — the
+	   head stays about 96px tall, whatever the page adds below it */
 	@media (max-width: 639px) {
-		.dk-mission-readouts {
-			margin-left: 0;
+		.dk-mission {
+			display: grid;
+			grid-template-columns: auto auto minmax(0, 1fr) auto;
+			align-items: center;
+			column-gap: 0.3rem;
+			row-gap: 0.15rem;
+			padding: 0.3rem 0.5rem 0.4rem 0.4rem;
+		}
+		.dk-mission > :global(.dk-mission-top),
+		.dk-mission > :global(.dk-mission-now) {
+			display: contents;
+		}
+		.dk-mission-lead {
+			grid-row: 1;
+			grid-column: 1;
+		}
+		.dk-back {
+			grid-row: 1;
+			grid-column: 2;
+			min-height: 36px;
+			padding-inline: 0.25rem;
+		}
+		.dk-mission :global(.dk-mission-title) {
+			grid-row: 1;
+			grid-column: 3 / -1;
+			gap: 0.4rem;
+		}
+		.dk-mission-name {
+			font-size: 14.5px;
+		}
+		.dk-mission :global(.dk-mission-readouts) {
+			grid-row: 2;
+			grid-column: 1 / 4;
+			margin-left: 0.3rem;
+			flex-wrap: nowrap;
+			overflow: hidden;
+		}
+		.dk-mission :global(.dk-mission-actions) {
+			grid-row: 2;
+			grid-column: 4;
+			flex-wrap: nowrap;
+			gap: 0.15rem;
+		}
+		.dk-now-line {
+			grid-row: 3;
+			grid-column: 1 / -1;
+			padding: 0 0.3rem;
+		}
+		.dk-mission > :global(:not(.dk-mission-top, .dk-mission-now)) {
+			grid-column: 1 / -1;
+		}
+		.dk-mission :global(.dk-mission-actions .tm-btn-ghost) {
+			min-width: 40px;
+			min-height: 40px;
+			justify-content: center;
+			padding-inline: 0.5rem;
+			border-color: transparent;
+			background: transparent;
+		}
+	}
+	@media (hover: none) and (pointer: coarse) {
+		.dk-mission :global(.dk-mission-actions .tm-btn-ghost) {
+			min-height: 40px;
 		}
 	}
 </style>

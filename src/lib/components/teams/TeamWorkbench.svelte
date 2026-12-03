@@ -27,27 +27,20 @@
 	} from '$lib/apis/teams';
 	import ConfirmDialog from '$lib/components/common/ConfirmDialog.svelte';
 	import MenuLines from '$lib/components/icons/MenuLines.svelte';
-	import CommFeed from './CommFeed.svelte';
 	import ConclusionView from './ConclusionView.svelte';
 	import ChangesView from './ChangesView.svelte';
-	import RunnerBadge from './RunnerBadge.svelte';
 	import Inspector from './Inspector.svelte';
 	import LeadDesk from './LeadDesk.svelte';
-	import MemberStrip from './MemberStrip.svelte';
 	import NarrativeFeed from './NarrativeFeed.svelte';
 	import PlanReview from './PlanReview.svelte';
 	import ReplayBar from './ReplayBar.svelte';
-	import StatusChip from './StatusChip.svelte';
-	import SwimlaneTree from './SwimlaneTree.svelte';
-	import TeamBoard from './TeamBoard.svelte';
 	import StageRail from './StageRail.svelte';
 	import TeamAvatar from './TeamAvatar.svelte';
 	import TeamRepeat from './TeamRepeat.svelte';
-	import WorkbenchFilterBar from './WorkbenchFilterBar.svelte';
 	import MissionHeader from './deck/MissionHeader.svelte';
+	import MissionTrack from './deck/MissionTrack.svelte';
 	import {
 		effortOf,
-		layerPipeline,
 		needsRunner,
 		pausesOnFail,
 		stepRunOf,
@@ -58,21 +51,12 @@
 	import StrategyDetail from './deck/StrategyDetail.svelte';
 	import { shortId } from '$lib/components/starcore/run-model';
 	import { elapsed, now } from './clock';
-	import {
-		buildStages,
-		groupNarrative,
-		layoutSwimlanes,
-		lanePalette,
-		LEAD_LANE_ID,
-		SWIMLANE_HEADER_HEIGHT,
-		type LanePalette
-	} from './narrative';
+	import { buildStages, groupNarrative, LEAD_LANE_ID } from './narrative';
 	import {
 		countStates,
 		etaSentence,
 		foldStates,
 		latestActivity,
-		layoutTasks,
 		leadStatus,
 		liveStates,
 		memberStatus,
@@ -82,7 +66,6 @@
 		phaseAt,
 		statusLabel,
 		taskRunner,
-		toneOf,
 		vaultArchivePending,
 		vaultArchiveText,
 		workflowLabel
@@ -107,34 +90,47 @@
 	let reconcile: { key: string; history: string | null; live: string }[] = [];
 	let truncated = false;
 	let replayIndex: number | null = null;
+	/** the task / member whose details are open (the drawer) */
 	let selectedTask: string | null = null;
 	let selectedMember: string | null = null;
-	let mobileTab: 'tasks' | 'members' | 'feed' | 'conclusion' | 'changes' = 'tasks';
-	let mobileTaskView: 'list' | 'swimlane' = 'list';
-	let mobileFeedMode: 'narrative' | 'raw' = 'narrative';
-	let asideTab: 'feed' | 'conclusion' | 'changes' = 'feed';
-	let viewMode: 'stream' | 'board' | 'conclusion' | 'changes' = 'stream';
+	/**
+	 * The deck's view: 航线 (the mission track and, wide enough, the log beside it), 日志 (the log on
+	 * its own — narrow decks only), 结论, 变更 (project teams).
+	 */
+	let view: 'track' | 'log' | 'conclusion' | 'changes' = 'track';
+	/** the log filtered to one task (a pod picked) or the lead (its node picked) */
+	let taskFilter: string | null = null;
 	let memberFilter: string | null = null;
-	let stageFilter: string | null = null;
 	let focusId: string | null = null;
-	let focusSource: 'feed' | 'swimlane' | null = null;
+	let focusSource: 'feed' | 'track' | null = null;
 	let focusPin = false;
 	let autoFollow = true;
-	let connectorEnabled = true;
-	let swimlaneWide = false;
+	let pulse: { id: string; n: number } | null = null;
 	let pageVisible = true;
 	const LITE_MOTION_QUERY = '(prefers-reduced-motion: reduce), (hover: none) and (pointer: coarse)';
 	let liteMotion = false;
-	let splitEl: HTMLDivElement | null = null;
-	let connector: { x1: number; y1: number; x2: number; y2: number; color: string } | null = null;
-	let connectorRaf: number | null = null;
+	// The deck's own width (not the screen's: a sidebar or a split window leaves less) decides whether
+	// the track and the log sit side by side (≥ 900) or take turns (a segment each).
+	let deckWidth = 0;
+	$: split = deckWidth ? deckWidth >= 900 : !$mobile;
+	$: if (split && view === 'log') view = 'track';
 	// A team working on a git project has a 变更 tab (its branch, commits, diff, merge / push) —
 	// unless it changed nothing and its branch was cleaned up.
 	$: projectTeam = !!team?.plan?.project && !live?.team.project_cleaned;
-	$: if (!projectTeam && asideTab === 'changes') asideTab = 'feed';
-	$: if (!projectTeam && viewMode === 'changes') viewMode = 'stream';
-	$: if (!projectTeam && mobileTab === 'changes') mobileTab = 'tasks';
-	let asideTouched = false;
+	$: if (!projectTeam && view === 'changes') view = 'track';
+	let acceptOpen = false;
+	// a finished team's 对负责人说 is one line until asked for
+	let deskOpen = false;
+	const VIEWS: { id: 'track' | 'log' | 'conclusion' | 'changes'; label: string; icon: string }[] = [
+		{ id: 'track', label: '航线', icon: 'M5 2v12M5 4.5h6.5M5 8h6.5M5 11.5h4M3.5 2h3' },
+		{ id: 'log', label: '日志', icon: 'M3 3.5h10M3 6.5h10M3 9.5h7M3 12.5h5' },
+		{ id: 'conclusion', label: '结论', icon: 'M4 2h6l2 2v10H4Zm2 7 1.3 1.3L10 7.6' },
+		{
+			id: 'changes',
+			label: '变更',
+			icon: 'M4 6v4m0 0c0-4 8 0 8-4M6 4a2 2 0 1 1-4 0 2 2 0 1 1 4 0Zm0 8a2 2 0 1 1-4 0 2 2 0 1 1 4 0Zm8-8a2 2 0 1 1-4 0 2 2 0 1 1 4 0Z'
+		}
+	];
 	let busy = false;
 	let showStop = false;
 	let disconnected = 0;
@@ -247,9 +243,6 @@
 		live?.team.lead_model?.model ?? team?.plan?.lead_model?.model ?? team?.plan?.lead?.model ?? '';
 	// moved to another runner (a step stopped for you to pick one is not a switch: the head asks for it)
 	$: fallbacks = tasks.filter((t) => taskRunner(t).changed && !needsRunner(t, states.get(t.id))).length;
-	// When the team finishes, the conclusion becomes the default view beside the board (once).
-	$: if (!replay && phase === 'completed' && !asideTouched && asideTab !== 'conclusion')
-		asideTab = 'conclusion';
 	$: stopped = phase === 'stopped' || live?.team.state === 'stopped';
 	// The rail while something is underway or waits for you; a finished team has its banner instead.
 	$: showStage = !!stage && !replay && !['done', 'stopped'].includes(stage.key);
@@ -276,25 +269,10 @@
 	$: pageTitle = team
 		? `${running && !finished && counts.total ? `(${counts.done}/${counts.total}) ` : ''}${team.title}`
 		: '协作台';
-	$: layers = (() => {
-		const layout = layoutTasks(tasks);
-		const out: (typeof tasks)[] = [];
-		for (const t of tasks) {
-			const d = layout.positions.get(t.id)?.depth ?? 0;
-			(out[d] ??= []).push(t);
-		}
-		return out;
-	})();
 	$: stages = buildStages(tasks, states, replay ? null : deployBrief);
-	$: stageIds = stages.map((s) => s.id);
-	// 流程链: the team's real steps (its dependency layers), then shipping when it ships.
 	$: ships = projectTeam && !!(live?.team.auto_deploy ?? team?.auto_deploy);
 	$: workStrategy = strategyOf(live?.team, team?.plan, team);
 	let strategyOpen = false;
-	$: pipeNodes = layerPipeline(tasks, states, replay ? null : deployBrief, {
-		ship: ships && !replay,
-		strategy: workStrategy
-	});
 	$: workflow = team?.workflow ?? live?.team.workflow ?? team?.plan?.workflow ?? 'auto';
 	$: workflowText = workflowLabel(
 		workflow,
@@ -341,116 +319,50 @@
 		deploy: deployBrief,
 		includeDeploy: !replay
 	});
-	$: swimlaneLayout = layoutSwimlanes(narrativeItems, planMembers, { leadName: lead.name, stages });
-	$: activeLanes = new Set([
-		...(toneOf(lead.status) === 'run' ? [LEAD_LANE_ID] : []),
-		...memberViews.filter((member) => toneOf(member.status) === 'run').map((member) => member.name)
-	]);
+
 	// Touch-only screens (foldable inner screens, tablets) are often ≥768px wide but must not run the
-	// endless SVG paint animations: they repaint every frame and starve the embedding Hub's layers.
-	$: swimlaneMotion = pageVisible && !liteMotion && !$mobile;
-	$: laneMeta = new Map<string, { runner?: string | null; status?: string | null }>([
-		[LEAD_LANE_ID, { runner: 'hermes', status: lead.status }],
-		...memberViews.map((member): [string, { runner?: string | null; status?: string | null }] => [
-			member.name,
-			{ runner: member.actualRunner, status: member.status }
-		])
-	]);
-	$: swimlaneFinished = phase === 'completed' && !replay;
-	$: lanePalettes = new Map<string, LanePalette>(
-		swimlaneLayout.lanes.map((l) => [l.id, l.palette])
-	);
-
-	const VIEWS: { id: 'stream' | 'board' | 'conclusion' | 'changes'; label: string; icon: string }[] = [
-		{ id: 'stream', label: '泳道协作', icon: 'M4 2v12m8-12v12M4 5c0 4 8 2 8 6M2 4h4m4 8h4' },
-		{ id: 'board', label: '依赖图', icon: 'M6 2h4v4H6ZM2 10h4v4H2Zm8 0h4v4h-4ZM8 6v2m-4 2V8h8v2' },
-		{ id: 'conclusion', label: '结论', icon: 'M4 2h6l2 2v10H4Zm2 7 1.3 1.3L10 7.6' },
-		{
-			id: 'changes',
-			label: '变更',
-			icon: 'M4 6v4m0 0c0-4 8 0 8-4M6 4a2 2 0 1 1-4 0 2 2 0 1 1 4 0Zm0 8a2 2 0 1 1-4 0 2 2 0 1 1 4 0Zm8-8a2 2 0 1 1-4 0 2 2 0 1 1 4 0Z'
+	// endless paint animations: they repaint every frame and starve the embedding Hub's layers.
+	$: trackMotion = pageVisible && !liteMotion && !$mobile && !replay;
+	$: narrativeItems = groupNarrative(shownEvents, tasks, {
+		cursorSeq,
+		deploy: deployBrief,
+		includeDeploy: !replay
+	});
+	// what each task needs from you, read off the task and its newest record of that kind
+	$: needs = (() => {
+		const out = new Map<string, { kind: 'reply' | 'fail' | 'runner'; text: string }>();
+		const last = (id: string, kind: string) =>
+			[...narrativeItems].reverse().find((it) => it.taskId === id && it.kind === kind)?.body ?? '';
+		for (const t of tasks) {
+			const s = states.get(t.id);
+			if (needsRunner(t, s))
+				out.set(t.id, { kind: 'runner', text: switchReasonOf(t) || '没有可用的执行器，等你换一个' });
+			else if (s?.sub_status === 'waiting_user' || s?.status === 'triage')
+				out.set(t.id, {
+					kind: 'reply',
+					text: String(t.current_run?.question ?? '') || last(t.id, 'approval') || t.block_reason || '成员在等你的回复'
+				});
+			else if (s?.sub_status === 'failed' || s?.sub_status === 'blocked')
+				out.set(t.id, {
+					kind: 'fail',
+					text: t.diagnosis?.cause || t.block_reason || last(t.id, 'fail') || '执行失败'
+				});
 		}
-	];
-
-	const escapeAttr = (value: string) =>
-		typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
-			? CSS.escape(value)
-			: value.replace(/["\\]/g, '\\$&');
-
-	const clamp = (val: number, min: number, max: number) => Math.max(min, Math.min(max, val));
-
-	const scheduleConnector = () => {
-		if (typeof window === 'undefined' || !pageVisible) return;
-		if (connectorRaf !== null) cancelAnimationFrame(connectorRaf);
-		connectorRaf = requestAnimationFrame(() => {
-			connectorRaf = null;
-			if (!connectorEnabled || !focusId || !splitEl || viewMode !== 'stream' || $mobile) {
-				connector = null;
-				return;
-			}
-			const esc = escapeAttr(focusId);
-			const leftEl = splitEl.querySelector(`[data-narrative-id="${esc}"]`) as HTMLElement | null;
-			const rightEl = splitEl.querySelector(`[data-swimlane-node="${esc}"] [data-swimlane-anchor]`);
-			const leftBox = splitEl.querySelector('[data-narrative-feed] ol') as HTMLElement | null;
-			const rightBox = splitEl.querySelector('[data-swimlane-scroll]') as HTMLElement | null;
-			if (!leftEl || !rightEl || !leftBox || !rightBox) {
-				connector = null;
-				return;
-			}
-			const host = splitEl.getBoundingClientRect();
-			const lr = leftEl.getBoundingClientRect();
-			const rr = rightEl.getBoundingClientRect();
-			const lb = leftBox.getBoundingClientRect();
-			const rb = rightBox.getBoundingClientRect();
-			const rightTopVisible = rb.top + SWIMLANE_HEADER_HEIGHT;
-			const x2 = rr.left + rr.width / 2;
-			const y2 = rr.top + rr.height / 2;
-			if (
-				!host.width ||
-				lr.bottom < lb.top ||
-				lr.top > lb.bottom ||
-				x2 <= rb.left ||
-				x2 >= rb.right ||
-				y2 <= rightTopVisible ||
-				y2 >= rb.bottom
-			) {
-				connector = null;
-				return;
-			}
-			const item = narrativeItems.find((it) => it.id === focusId);
-			const color = item
-				? (lanePalettes.get(item.lane)?.stroke ?? lanePalette(item.lane, 1).stroke)
-				: 'hsl(var(--tm-accent))';
-			const rawY1 = lr.top + lr.height / 2;
-			connector = {
-				x1: lr.right - host.left,
-				y1: clamp(rawY1, lb.top + 6, lb.bottom - 6) - host.top,
-				x2: x2 - host.left,
-				y2: y2 - host.top,
-				color
-			};
-		});
-	};
-
-	$: focusId,
-		connectorEnabled,
-		viewMode,
-		$mobile,
-		narrativeItems,
-		swimlaneWide,
-		memberFilter,
-		stageFilter,
-		splitEl,
-		scheduleConnector();
+		return out;
+	})();
+	$: taskFilterLabel = (() => {
+		const t = tasks.find((x) => x.id === taskFilter);
+		return t ? `${t.key} ${t.title}` : '';
+	})();
+	$: if (taskFilter && !tasks.some((t) => t.id === taskFilter)) taskFilter = null;
 	const clearFocus = () => {
 		focusId = null;
 		focusSource = null;
 		focusPin = false;
 	};
 	$: if (focusId && !narrativeItems.some((item) => item.id === focusId)) clearFocus();
-	const onFocus = (
-		e: CustomEvent<{ id: string | null; source: 'feed' | 'swimlane'; pin?: boolean }>
-	) => {
+	// a record picked in the log lights its task on the track
+	const onFocus = (e: CustomEvent<{ id: string | null; source: 'feed' | 'track'; pin?: boolean }>) => {
 		if (focusPin && !e.detail.pin) return;
 		if (focusPin && focusId === e.detail.id && focusSource === e.detail.source) {
 			clearFocus();
@@ -459,7 +371,33 @@
 		focusId = e.detail.id;
 		focusSource = e.detail.id ? e.detail.source : null;
 		focusPin = !!e.detail.pin;
-		scheduleConnector();
+		const item = e.detail.pin ? narrativeItems.find((it) => it.id === e.detail.id) : null;
+		if (item?.taskId && split) pulse = { id: item.taskId, n: (pulse?.n ?? 0) + 1 };
+	};
+	const pickTask = (id: string | null) => {
+		taskFilter = id;
+		if (id) memberFilter = null;
+	};
+	const pickLead = () => {
+		memberFilter = memberFilter === LEAD_LANE_ID ? null : LEAD_LANE_ID;
+		if (memberFilter) taskFilter = null;
+	};
+	// 去回复: the log, filtered to the task, at its question (the answer box is there)
+	const onNeed = async (e: CustomEvent<{ id: string; kind: 'reply' | 'fail' | 'runner' }>) => {
+		if (e.detail.kind !== 'reply') {
+			selectTask(e.detail.id);
+			return;
+		}
+		taskFilter = e.detail.id;
+		memberFilter = null;
+		if (!split) view = 'log';
+		await tick();
+		const ask = [...narrativeItems].reverse().find((it) => it.taskId === e.detail.id && it.actionable === 'reply');
+		if (ask) {
+			focusId = ask.id;
+			focusSource = 'track';
+			focusPin = true;
+		}
 	};
 
 	// --- loading / polling -------------------------------------------------------------------
@@ -561,13 +499,7 @@
 
 	const onVisibility = () => {
 		pageVisible = document.visibilityState !== 'hidden';
-		if (pageVisible) {
-			schedule(0);
-			scheduleConnector();
-		} else if (connectorRaf !== null) {
-			cancelAnimationFrame(connectorRaf);
-			connectorRaf = null;
-		}
+		if (pageVisible) schedule(0);
 	};
 
 	// The team's chat is the one lit in the history while the team is on screen.
@@ -590,8 +522,6 @@
 	onDestroy(() => {
 		destroyed = true;
 		if (timer) clearTimeout(timer);
-		if (connectorRaf !== null && typeof cancelAnimationFrame === 'function')
-			cancelAnimationFrame(connectorRaf);
 		if (typeof document !== 'undefined')
 			document.removeEventListener('visibilitychange', onVisibility);
 		if (litChat && $currentChatId === litChat) currentChatId.set('');
@@ -674,54 +604,27 @@
 			'已停止：正在执行的成员已结束，不会再自动启动'
 		);
 
-	const showConclusion = async () => {
-		if ($mobile) {
-			mobileTab = 'conclusion';
-			selectedTask = null;
-			selectedMember = null;
-			return;
-		}
+	const showConclusion = () => {
 		selectedTask = null;
 		selectedMember = null;
-		viewMode = 'conclusion';
-		asideTab = 'conclusion';
-		asideTouched = true;
+		view = 'conclusion';
 	};
-	const showChanges = async () => {
-		if ($mobile) {
-			mobileTab = 'changes';
-			selectedTask = null;
-			selectedMember = null;
-			return;
-		}
+	const showChanges = () => {
 		selectedTask = null;
 		selectedMember = null;
-		viewMode = 'changes';
-		asideTab = 'changes';
-		asideTouched = true;
+		view = 'changes';
 	};
-
-	// On a phone the details open above the tab's content: bring them into view.
-	const showInspector = async () => {
-		if (!$mobile) return;
-		await tick();
-		document
-			.getElementById('team-inspector')
-			?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-	};
+	// The details open in a drawer; the task's pod stays in view on the track beside it.
 	const selectTask = (id: string | null) => {
 		selectedTask = id;
 		if (id) {
 			selectedMember = null;
-			showInspector();
+			if (split) pulse = { id, n: (pulse?.n ?? 0) + 1 };
 		}
 	};
-	const selectMember = (name: string | null) => {
-		selectedMember = name;
-		if (name) {
-			selectedTask = null;
-			showInspector();
-		}
+	const closeDetails = () => {
+		selectedTask = null;
+		selectedMember = null;
 	};
 	// Esc closes the task / member details (not while typing a note).
 	const onKey = (e: KeyboardEvent) => {
@@ -729,8 +632,7 @@
 		const el = e.target as HTMLElement | null;
 		if (el && (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT' || el.isContentEditable)) return;
 		if (selectedTask || selectedMember) {
-			selectedTask = null;
-			selectedMember = null;
+			closeDetails();
 		} else if (focusPin) {
 			clearFocus();
 		}
@@ -743,7 +645,7 @@
 <svelte:head>
 	<title>{pageTitle} · 协作台 | {$WEBUI_NAME}</title>
 </svelte:head>
-<svelte:window on:keydown={onKey} on:resize={scheduleConnector} />
+<svelte:window on:keydown={onKey} />
 
 <div
 	class="relative flex h-screen max-h-[100dvh] w-full max-w-full flex-col"
@@ -933,22 +835,7 @@
 					<StrategyDetail strategy={workStrategy} />
 				</div>
 			{/if}
-			{#if team?.status === 'running'}
-				<WorkbenchFilterBar
-					{lead}
-					members={memberViews}
-					nodes={pipeNodes}
-					{stageIds}
-					{memberFilter}
-					{stageFilter}
-					touch={$mobile}
-					{replay}
-					collapsible={finished && !replay}
-					on:member={(e) => (memberFilter = e.detail)}
-					on:inspectMember={(e) => selectMember(e.detail)}
-					on:stage={(e) => (stageFilter = e.detail)}
-				/>
-			{:else if team}
+			{#if team && team.status !== 'running'}
 				<!-- before it runs: where the team is (计划 → 批准 → 执行 …) and the goal it was given -->
 				{#if stage}
 					<div class="dk-row"><StageRail {stage} embedded /></div>
@@ -1081,7 +968,7 @@
 				{/if}
 			</div>
 		{:else}
-			<div class="flex flex-col gap-3 pt-3">
+			<div class="flex flex-col gap-3 pt-3" bind:clientWidth={deckWidth}>
 				{#if liveError}
 					<div
 						class="rounded-xl border border-amber-500/20 bg-amber-500/[0.07] px-3 py-2 text-xs text-amber-800 dark:text-amber-200"
@@ -1114,74 +1001,64 @@
 				{/if}
 
 				{#if phase === 'completed' && !replay}
-					<div
-						class="done-banner dk-panel flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3.5"
-						data-completed-banner
-					>
-						<span
-							class="check relative grid size-9 shrink-0 place-items-center rounded-full"
-							aria-hidden="true"
-							><svg class="size-4" viewBox="0 0 16 16" fill="none"
-								><path
-									d="m3.5 8.5 3 3 6-7"
-									stroke="currentColor"
-									stroke-width="2"
-									stroke-linecap="round"
-									stroke-linejoin="round"
-									pathLength="1"
-								/></svg
-							></span
-						>
-						<div class="min-w-0 flex-1 basis-[13rem]">
-							<div class="text-sm font-semibold text-gray-900 dark:text-gray-50">
-								全部 {counts.total} 个任务已完成
-							</div>
-							<div class="text-xs text-gray-500 dark:text-gray-400">
-								{#if conclusionBrief?.status === 'ready'}
-									完整结果已整理好{conclusionBrief.model ? `（${conclusionBrief.model}）` : ''}
-								{:else if conclusionBrief?.status === 'failed'}
-									结论没写成，可以在「结论」里重新生成
-								{:else}
-									<span class="tm-shimmer">负责人正在把各成员的成果整合成完整结果…</span>
-								{/if}
-							</div>
-						</div>
-						<div class="flex shrink-0 flex-wrap items-center gap-2">
-							{#if projectTeam}
-								<button
-									type="button"
-									class="tm-btn-ghost !py-1.5 !text-xs {deployBrief?.status === 'failed'
-										? '!border-red-400/50 !text-red-700 dark:!text-red-300'
-										: deployBrief?.status === 'succeeded'
-											? '!border-emerald-400/40 !text-emerald-700 dark:!text-emerald-300'
-											: ''}"
-									on:click={showChanges}
-									data-banner-changes
-									>{deployBrief?.status === 'running'
-										? '推送部署中…'
-										: deployBrief?.status === 'succeeded'
-											? '已推送部署'
-											: deployBrief?.status === 'failed'
-												? '部署失败 · 查看'
-												: deployBrief?.status === 'interrupted' ? '部署中断 · 恢复' : '变更与部署'}</button
-								>
-							{/if}
-							<button type="button" class="tm-btn-primary !py-1.5 !text-xs" on:click={showConclusion}
-								>阅读结论</button
-							>
-						</div>
-						<!-- At a glance: how it ended (tasks, time, acceptance, deploy, knowledge base). -->
-						<div class="hud-chips flex basis-full flex-wrap items-center gap-1.5" data-done-hud>
-							<span class="hud-chip" data-tone="ok" data-hud="tasks"
-								><span class="hud-key">任务</span><span class="tm-num"
-									>{counts.done}/{counts.total}</span
+					<!-- how it ended: one line and its read-outs; the check against the goal and the archive one line each -->
+					<section class="done-banner dk-panel" aria-label="完成情况" data-completed-banner>
+						<div class="done-top">
+							<span class="check relative grid size-8 shrink-0 place-items-center rounded-full" aria-hidden="true"
+								><svg class="size-4" viewBox="0 0 16 16" fill="none"
+									><path
+										d="m3.5 8.5 3 3 6-7"
+										stroke="currentColor"
+										stroke-width="2"
+										stroke-linecap="round"
+										stroke-linejoin="round"
+										pathLength="1"
+									/></svg
 								></span
+							>
+							<div class="done-says">
+								<span class="done-title">全部 {counts.total} 个任务已完成</span>
+								<span class="done-sub">
+									{#if conclusionBrief?.status === 'ready'}
+										完整结果已整理好{conclusionBrief.model ? `（${conclusionBrief.model}）` : ''}
+									{:else if conclusionBrief?.status === 'failed'}
+										结论没写成，可以在「结论」里重新生成
+									{:else}
+										<span class="tm-shimmer">负责人正在把各成员的成果整合成完整结果…</span>
+									{/if}
+								</span>
+							</div>
+							<div class="done-acts">
+								{#if projectTeam}
+									<button
+										type="button"
+										class="tm-btn-ghost !py-1.5 !text-xs"
+										data-tone={deployBrief?.status}
+										on:click={showChanges}
+										data-banner-changes
+										>{deployBrief?.status === 'running'
+											? '推送部署中…'
+											: deployBrief?.status === 'succeeded'
+												? '已推送部署'
+												: deployBrief?.status === 'failed'
+													? '部署失败 · 查看'
+													: deployBrief?.status === 'interrupted'
+														? '部署中断 · 恢复'
+														: '变更与部署'}</button
+									>
+								{/if}
+								<button type="button" class="tm-btn-primary !py-1.5 !text-xs" on:click={showConclusion} data-banner-conclusion
+									>阅读结论</button
+								>
+							</div>
+						</div>
+						<div class="hud-chips" data-done-hud>
+							<span class="hud-chip" data-tone="ok" data-hud="tasks"
+								><span class="hud-key">任务</span><span class="tm-num">{counts.done}/{counts.total}</span></span
 							>
 							{#if team.approved_at && team.finished_at}
 								<span class="hud-chip" data-hud="time"
-									><span class="hud-key">用时</span><span class="tm-num"
-										>{elapsed(team.finished_at - team.approved_at)}</span
-									></span
+									><span class="hud-key">用时</span><span class="tm-num">{elapsed(team.finished_at - team.approved_at)}</span></span
 								>
 							{/if}
 							{#if conclusionBrief?.status === 'ready' && acceptance}
@@ -1201,8 +1078,8 @@
 											? '目标已达成'
 											: acceptance.verdict === 'unmet'
 												? '没有达成'
-												: '部分达成'}{#if acceptance.status === 'ready' && acceptance.gaps?.length}<span
-											class="hud-count tm-num">{acceptance.gaps.length} 处缺口</span
+												: '部分达成'}{#if acceptance.status === 'ready' && acceptance.gaps?.length}<span class="hud-count tm-num"
+											>{acceptance.gaps.length} 处缺口</span
 										>{/if}</span
 								>
 							{/if}
@@ -1210,18 +1087,16 @@
 								<span
 									class="hud-chip"
 									data-hud="deploy"
-									data-tone={deployBrief.status === 'succeeded'
-										? 'ok'
-										: deployBrief.status === 'failed'
-											? 'bad'
-											: 'busy'}
+									data-tone={deployBrief.status === 'succeeded' ? 'ok' : deployBrief.status === 'failed' ? 'bad' : 'busy'}
 									><span class="hud-key">部署</span>{deployBrief.status === 'succeeded'
 										? '已推送部署'
 										: deployBrief.status === 'failed'
 											? '失败'
 											: deployBrief.status === 'running'
 												? '进行中…'
-												: deployBrief.status === 'interrupted' ? '已中断' : '未开始'}</span
+												: deployBrief.status === 'interrupted'
+													? '已中断'
+													: '未开始'}</span
 								>
 							{/if}
 							{#if archive}
@@ -1247,364 +1122,137 @@
 						</div>
 						{#if conclusionBrief?.status === 'ready' && acceptance}
 							<div
-								class="accept basis-full border-t pt-2.5 text-xs"
-								data-acceptance={acceptance.status === 'ready'
-									? acceptance.verdict
-									: acceptance.status}
+								class="accept"
+								data-acceptance={acceptance.status === 'ready' ? acceptance.verdict : acceptance.status}
 							>
 								{#if acceptance.status === 'checking'}
-									<span class="tm-shimmer text-gray-500">负责人在对照目标验收…</span>
+									<span class="tm-shimmer">负责人在对照目标验收…</span>
 								{:else if acceptance.status === 'ready' && acceptance.verdict === 'met'}
-									<span class="font-semibold text-gray-900 dark:text-gray-50"
-										>负责人验收：目标已达成</span
-									>{#if acceptance.summary}<span class="text-gray-500">
-											· {acceptance.summary}</span
-										>{/if}
+									<p class="accept-line" title={acceptance.summary ?? ''}>
+										<b>负责人验收：目标已达成</b>{#if acceptance.summary}<span> · {acceptance.summary}</span>{/if}
+									</p>
 								{:else if acceptance.status === 'ready'}
-									<div class="flex flex-wrap items-start gap-x-3 gap-y-2">
-										<div class="min-w-0 flex-1">
-											<div class="font-semibold text-amber-800 dark:text-amber-200">
-												负责人验收：{acceptance.verdict === 'unmet'
-													? '目标没有达成'
-													: '部分达成'}{#if acceptance.summary}<span
-														class="font-normal text-gray-600 dark:text-gray-300"
-													>
-														· {acceptance.summary}</span
-													>{/if}
-											</div>
-											<ul class="gap-list mt-1.5 flex flex-col gap-1 text-gray-600 dark:text-gray-300">
+									<button
+										type="button"
+										class="accept-line accept-toggle"
+										aria-expanded={acceptOpen}
+										on:click={() => (acceptOpen = !acceptOpen)}
+										data-acceptance-toggle
+									>
+										<b>负责人验收：{acceptance.verdict === 'unmet' ? '目标没有达成' : '部分达成'}</b
+										>{#if acceptance.summary}<span class="accept-sum"> · {acceptance.summary}</span>{/if}
+										<svg class="accept-caret" viewBox="0 0 12 12" aria-hidden="true"><path d="m3.5 4.75 2.5 2.5 2.5-2.5" /></svg>
+									</button>
+									{#if acceptOpen}
+										<div class="accept-more">
+											{#if acceptance.summary}<p class="accept-full">{acceptance.summary}</p>{/if}
+											<ul class="gap-list">
 												{#each acceptance.gaps ?? [] as gap}
-													<li class="gap-item break-words">
-														<span class="font-medium text-gray-800 dark:text-gray-100"
-															>{gap.title}</span
-														>{gap.detail ? `：${gap.detail}` : ''}
-													</li>
+													<li class="gap-item"><b>{gap.title}</b>{gap.detail ? `：${gap.detail}` : ''}</li>
 												{/each}
 											</ul>
+											{#if acceptance.gaps?.length}
+												<button
+													type="button"
+													class="tm-btn-ghost accept-fill"
+													disabled={busy || leadChange?.status === 'thinking'}
+													on:click={fillGaps}
+													data-fill-gaps>让团队补上这些缺口</button
+												>
+											{/if}
 										</div>
-										{#if acceptance.gaps?.length}
-											<button
-												type="button"
-												class="tm-btn-ghost shrink-0"
-												disabled={busy || leadChange?.status === 'thinking'}
-												on:click={fillGaps}
-												data-fill-gaps>让团队补上</button
-											>
-										{/if}
-									</div>
+									{/if}
 								{/if}
 							</div>
 						{/if}
 						{#if archive}
-							<div
-								class="archive-line basis-full break-words text-xs text-gray-600 dark:text-gray-300"
-								data-vault-archive={archive.status}
-								role="status"
-							>
-								{vaultArchiveText(archive)}
-							</div>
+							<p class="archive-line" title={vaultArchiveText(archive)} data-vault-archive={archive.status} role="status">
+								<span>{vaultArchiveText(archive)}</span>
+							</p>
 						{/if}
-					</div>
-				{/if}
-
-				{#if $mobile && running && !replay && !stopped && team.status === 'running'}
-					<LeadDesk {teamId} change={leadChange} {phase} on:changed={restart} />
+					</section>
 				{/if}
 
 				<!-- the view and the time: what the deck below shows, live or at a moment of the replay -->
 				<div class="deck-toolbar dk-panel" data-deck-toolbar>
-					{#if !$mobile}
-						<div class="tm-segment deck-views shrink-0" role="tablist" aria-label="协作台工作区视图">
-							{#each VIEWS.filter((v) => v.id !== 'changes' || projectTeam) as v (v.id)}
-								<button
-									type="button"
-									role="tab"
-									aria-selected={viewMode === v.id}
-									class="relative !inline-flex items-center gap-1.5 !px-2.5 !py-1"
-									on:click={() => {
-										viewMode = v.id;
-										asideTouched = true;
-										if (v.id === 'conclusion') asideTab = 'conclusion';
-										if (v.id === 'changes') asideTab = 'changes';
-									}}
-									data-view-tab={v.id}
-								>
-									<svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-										<path d={v.icon} stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" />
-									</svg>
-									<span class="max-lg:sr-only">{v.label}</span>
-									{#if v.id === 'conclusion' && conclusionBrief?.status === 'ready' && viewMode !== 'conclusion'}
-										<span class="absolute right-1 top-1 size-1.5 rounded-full bg-[hsl(var(--sc-hue))]" aria-label="结论已就绪" />
-									{:else if v.id === 'changes' && viewMode !== 'changes' && (deployBrief?.status === 'running' || deployBrief?.status === 'failed')}
-										<span
-											class="absolute right-1 top-1 size-1.5 rounded-full {deployBrief.status === 'failed' ? 'bg-red-500' : 'bg-sky-500'}"
-											aria-label="部署状态"
-										/>
-									{/if}
-								</button>
-							{/each}
-						</div>
-					{/if}
-					<div class="min-w-0 flex-1">
+					<div class="tm-segment deck-views" role="tablist" aria-label="协作台视图">
+						{#each VIEWS.filter((v) => (v.id !== 'changes' || projectTeam) && (v.id !== 'log' || !split)) as v (v.id)}
+							<button
+								type="button"
+								role="tab"
+								aria-selected={view === v.id}
+								class="deck-view"
+								on:click={() => (view = v.id)}
+								data-view-tab={v.id}
+							>
+								<svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+									<path d={v.icon} stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" />
+								</svg>
+								<span>{v.label}</span>
+								{#if v.id === 'conclusion' && conclusionBrief?.status === 'ready' && view !== 'conclusion'}
+									<span class="deck-view-dot" aria-label="结论已就绪" />
+								{:else if v.id === 'changes' && view !== 'changes' && (deployBrief?.status === 'running' || deployBrief?.status === 'failed')}
+									<span class="deck-view-dot" data-tone={deployBrief.status} aria-label="部署状态" />
+								{/if}
+							</button>
+						{/each}
+					</div>
+					<div class="deck-replay">
 						<ReplayBar {events} index={replayIndex} bare on:seek={(e) => seek(e.detail)} />
 					</div>
 				</div>
 
-				{#if $mobile}
-					<div class="tm-segment w-full" role="tablist" aria-label="协作台视图">
-						{#each [['tasks', '任务'], ['members', '成员'], ['feed', '通讯'], ['conclusion', '结论'], ...(projectTeam ? [['changes', '变更']] : [])] as [value, label]}
-							<button
-								type="button"
-								role="tab"
-								aria-selected={mobileTab === value}
-								class="flex-1 !py-1.5 !text-sm"
-								on:click={() => (mobileTab = value)}>{label}</button
-							>
-						{/each}
-					</div>
-					{#if selectedTask || selectedMember}
-						<div id="team-inspector" class="tm-card p-3">
-							<Inspector
-								{teamId}
-								taskId={selectedTask}
-								memberName={selectedMember}
-								{tasks}
-								{states}
-								members={memberViews}
-								events={shownEvents}
-								{replay}
-								teamStopped={stopped}
-								workspace={live?.team.workspace ?? null}
-								{refreshKey}
-								assistantsApplied={team?.plan?.assistants_applied ?? null}
-								on:team={(e) => (team = e.detail)}
-								on:close={() => {
-									selectedTask = null;
-									selectedMember = null;
-								}}
-								on:task={(e) => selectTask(e.detail)}
-								on:changed={restart}
-							/>
-						</div>
-					{/if}
-					{#if mobileTab === 'members'}
-						<MemberStrip
-							{lead}
-							members={memberViews}
-							selected={selectedMember}
-							layout="list"
-							on:select={(e) => selectMember(e.detail)}
-						/>
-					{:else if mobileTab === 'tasks'}
-						<div class="flex items-center justify-end">
-							<div class="tm-segment !p-[2px]" role="radiogroup" aria-label="移动端任务视图">
-								<button
-									type="button"
-									role="radio"
-									aria-checked={mobileTaskView === 'list'}
-									class="!px-2.5 !py-1 !text-xs"
-									on:click={() => (mobileTaskView = 'list')}>任务列表</button
-								>
-								<button
-									type="button"
-									role="radio"
-									aria-checked={mobileTaskView === 'swimlane'}
-									class="!px-2.5 !py-1 !text-xs"
-									on:click={() => (mobileTaskView = 'swimlane')}>泳道树</button
-								>
-							</div>
-						</div>
-						{#if mobileTaskView === 'swimlane'}
-							<div class="tm-card h-[60vh] overflow-hidden">
-								<SwimlaneTree
-									items={narrativeItems}
-									members={planMembers}
-									leadName={lead.name}
-									precomputedLayout={swimlaneLayout}
-									{activeLanes}
-									{laneMeta}
-									finished={swimlaneFinished}
-									{stages}
-									motion={false}
-									{memberFilter}
-									{stageFilter}
-									{focusId}
-									{focusSource}
-									{focusPin}
-									{autoFollow}
-									showConnectorToggle={false}
-									showWideToggle={false}
-									on:focus={onFocus}
-									on:selectTask={(e) => selectTask(e.detail)}
-									on:toggleMember={(e) => (memberFilter = e.detail)}
-									on:toggleFollow={(e) => (autoFollow = e.detail)}
-								/>
-							</div>
-						{:else}
-							<ol class="flex flex-col gap-4">
-								{#each layers as layer, depth}
-									<li>
-										<div class="mb-1.5 flex items-center gap-2 text-xs text-gray-500">
-											<span
-												class="tm-num grid size-5 place-items-center rounded-full border text-2xs font-semibold tm-hairline"
-												>{depth + 1}</span
-											>
-											第 {depth + 1} 步{layer.length > 1 ? ` · ${layer.length} 个并行` : ''}
-										</div>
-										<ul class="flex flex-col gap-2">
-											{#each layer as t (t.id)}
-												{@const s = states.get(t.id)}
-												<li>
-													<button
-														type="button"
-														class="tm-card w-full px-3 py-2.5 text-left {toneOf(s?.sub_status) ===
-														'run'
-															? 'tm-live'
-															: ''} {selectedTask === t.id ? '!border-sky-400/60' : ''}"
-														on:click={() => selectTask(t.id)}
-													>
-														<div class="flex items-center gap-2 text-xs">
-															<span class="font-mono font-semibold text-gray-400">#{t.key}</span>
-															<span class="min-w-0 truncate text-gray-500">{t.member}</span>
-															<RunnerBadge
-																chosen={taskRunner(t).chosen}
-																actual={t.executor}
-																reason={taskRunner(t).reason}
-																model={t.model}
-																ran
-															/>
-															<span class="ml-auto shrink-0"
-																><StatusChip status={s?.sub_status} /></span
-															>
-														</div>
-														<div class="mt-1 text-sm font-medium">{t.title}</div>
-														{#if s?.sub_status === 'waiting_deps'}
-															<div class="text-xs text-amber-600 dark:text-amber-400">
-																等 {openParents(t, states)
-																	.map((p) => `#${keyOf.get(p) ?? p}`)
-																	.join('、')} 完成
-															</div>
-														{:else if toneOf(s?.sub_status) === 'run'}
-															{@const act = activity.get(t.member)}
-															<div
-																class="mt-1 flex min-w-0 items-center gap-1.5 font-mono text-2xs"
-																data-task-activity
-															>
-																<span class="shrink-0 text-sky-500" aria-hidden="true">›</span>
-																<span
-																	class="tm-caret min-w-0 truncate text-gray-600 dark:text-gray-300"
-																	>{act?.text ?? '开始执行…'}</span
-																>
-																{#if !replay && t.started_at}
-																	<span
-																		class="tm-num ml-auto shrink-0 text-sky-600 dark:text-sky-300"
-																		>{elapsed($now - t.started_at)}</span
-																	>
-																{/if}
-															</div>
-														{:else if s?.status === 'done' && !replay && t.started_at && t.completed_at}
-															<div class="tm-num mt-0.5 text-2xs text-gray-400">
-																用时 {elapsed(t.completed_at - t.started_at)}
-															</div>
-														{/if}
-													</button>
-												</li>
-											{/each}
-										</ul>
-									</li>
-								{/each}
-							</ol>
-						{/if}
-					{:else if mobileTab === 'feed'}
-						<div class="flex items-center justify-end">
-							<div class="tm-segment !p-[2px]" role="radiogroup" aria-label="移动端通讯模式">
-								<button
-									type="button"
-									role="radio"
-									aria-checked={mobileFeedMode === 'narrative'}
-									class="!px-2.5 !py-1 !text-xs"
-									on:click={() => (mobileFeedMode = 'narrative')}>叙事流</button
-								>
-								<button
-									type="button"
-									role="radio"
-									aria-checked={mobileFeedMode === 'raw'}
-									class="!px-2.5 !py-1 !text-xs"
-									on:click={() => (mobileFeedMode = 'raw')}>原始日志</button
-								>
-							</div>
-						</div>
-						<div class="tm-card h-[60vh] overflow-hidden {mobileFeedMode === 'raw' ? 'p-3' : ''}">
-							{#if mobileFeedMode === 'narrative'}
-								<NarrativeFeed
-									{teamId}
-									items={narrativeItems}
-									members={planMembers}
-									{stages}
-									{states}
-									{lanePalettes}
-									{memberFilter}
-									{stageFilter}
-									{focusId}
-									{focusSource}
-									{focusPin}
-									{replay}
-									teamStopped={stopped}
-									{autoFollow}
-									on:focus={onFocus}
-									on:selectTask={(e) => selectTask(e.detail)}
-									on:clearFilters={() => {
-										memberFilter = null;
-										stageFilter = null;
-									}}
-									on:changed={restart}
-								/>
-							{:else}
-								<CommFeed
-									events={shownEvents}
-									{cursorSeq}
-									memberFilter={selectedMember}
-									{titles}
-									members={planMembers}
-									on:task={(e) => selectTask(e.detail)}
-									on:clearfilter={() => selectMember(null)}
-								/>
-							{/if}
-						</div>
-					{:else if mobileTab === 'conclusion'}
-						<ConclusionView
-							{teamId}
-							title={team.title}
-							{phase}
-							brief={conclusionBrief}
-							progress={{ done: counts.done, total: counts.total }}
-							chatId={team.chat_id}
-							outputs={team.outputs}
-							{stage}
-						/>
-					{:else if mobileTab === 'changes'}
-						<ChangesView {teamId} {phase} strategy={workStrategy} />
-					{/if}
-				{:else if viewMode === 'stream'}
-					<!-- Desktop signature dual-pane: Left structured NarrativeFeed + Right SwimlaneTree + cross-pane connector -->
-					<div class="stream-host">
+				{#if view === 'track' || view === 'log'}
+					<!-- 航线: the mission track and the log — side by side on a wide deck, a segment each otherwise -->
 					<div
-						bind:this={splitEl}
-						class="stream-panes relative grid gap-3"
-						data-workbench-stream
-						data-wide={swimlaneWide ? 'true' : undefined}
+						class="orbit"
+						data-split={split || undefined}
+						data-size={deckWidth >= 1200 ? 'l' : deckWidth >= 1040 ? 'm' : undefined}
+						data-workbench-orbit
 					>
-						<div class="stream-pane dk-panel flex min-h-[420px] min-w-0 flex-col overflow-hidden">
-							<div class="min-h-0 flex-1">
+						{#if split || view === 'track'}
+							<div class="orbit-track">
+								<MissionTrack
+									{tasks}
+									{states}
+									layers={team.plan?.layers ?? null}
+									members={planMembers}
+									lead={{ name: lead.name, status: lead.status, model: lead.model, now: lead.now }}
+									leadPicked={memberFilter === LEAD_LANE_ID}
+									selected={taskFilter}
+									stage={replay ? null : (stage ?? live?.team.stage ?? null)}
+									conclusion={conclusionBrief ?? null}
+									deploy={deployBrief}
+									strategy={workStrategy}
+									ships={ships && !replay}
+									{phase}
+									{stopped}
+									{activity}
+									{needs}
+									{replay}
+									motion={trackMotion}
+									bind:follow={autoFollow}
+									{pulse}
+									endText={tookSeconds !== null ? `用时 ${elapsed(tookSeconds)}` : ''}
+									on:select={(e) => pickTask(e.detail)}
+									on:inspect={(e) => selectTask(e.detail)}
+									on:lead={pickLead}
+									on:need={onNeed}
+								/>
+							</div>
+						{/if}
+						{#if split || view === 'log'}
+							<div class="orbit-log dk-panel" data-sc-kind="team">
 								<NarrativeFeed
 									{teamId}
 									items={narrativeItems}
 									members={planMembers}
 									{stages}
 									{states}
-									{lanePalettes}
 									{memberFilter}
-									{stageFilter}
+									{taskFilter}
+									taskLabel={taskFilterLabel}
+									leadName={lead.name}
 									{focusId}
 									{focusSource}
 									{focusPin}
@@ -1615,90 +1263,30 @@
 									on:selectTask={(e) => selectTask(e.detail)}
 									on:clearFilters={() => {
 										memberFilter = null;
-										stageFilter = null;
+										taskFilter = null;
 									}}
 									on:changed={restart}
-									on:scroll={scheduleConnector}
-								/>
+								>
+									<svelte:fragment slot="foot">
+										{#if running && !replay && !stopped && team.status === 'running'}
+											<div class="orbit-desk" data-lead-desk-slot>
+												{#if finished && !deskOpen && !['thinking', 'ready', 'answered', 'failed'].includes(leadChange?.status ?? '')}
+													<button type="button" class="orbit-talk" on:click={() => (deskOpen = true)} data-lead-desk-open
+														><i aria-hidden="true" />还要补什么？对负责人说<span aria-hidden="true">→</span></button
+													>
+												{:else}
+													<LeadDesk {teamId} change={leadChange} {phase} on:changed={restart} />
+												{/if}
+											</div>
+										{/if}
+									</svelte:fragment>
+								</NarrativeFeed>
 							</div>
-							{#if running && !replay && !stopped && team.status === 'running'}
-								<div class="border-t p-2.5 tm-hairline">
-									<LeadDesk {teamId} change={leadChange} {phase} on:changed={restart} />
-								</div>
-							{/if}
-						</div>
-
-						<div class="stream-pane dk-panel flex min-h-[420px] min-w-0 flex-col overflow-hidden">
-							<SwimlaneTree
-								items={narrativeItems}
-								members={planMembers}
-								leadName={lead.name}
-								precomputedLayout={swimlaneLayout}
-								{activeLanes}
-								{laneMeta}
-								finished={swimlaneFinished}
-								{stages}
-								wide={swimlaneWide}
-								motion={swimlaneMotion}
-								{memberFilter}
-								{stageFilter}
-								{focusId}
-								{focusSource}
-								{focusPin}
-								{autoFollow}
-								{connectorEnabled}
-								on:focus={onFocus}
-								on:selectTask={(e) => selectTask(e.detail)}
-								on:toggleMember={(e) => (memberFilter = e.detail)}
-								on:toggleFollow={(e) => (autoFollow = e.detail)}
-								on:toggleConnector={(e) => (connectorEnabled = e.detail)}
-								on:toggleWide={(e) => (swimlaneWide = e.detail)}
-								on:scroll={scheduleConnector}
-							/>
-						</div>
-
-						{#if connector}
-							{@const midX = (connector.x1 + connector.x2) / 2}
-							{@const path = `M ${connector.x1} ${connector.y1} C ${midX} ${connector.y1}, ${midX} ${connector.y2}, ${connector.x2} ${connector.y2}`}
-							<svg
-								class="connector-overlay pointer-events-none absolute inset-0 z-20 h-full w-full overflow-visible"
-								aria-hidden="true"
-								data-focus-connector
-							>
-								<path
-									d={path}
-									fill="none"
-									stroke={connector.color}
-									stroke-width="6.5"
-									stroke-opacity="0.16"
-								/>
-								<path
-									d={path}
-									fill="none"
-									stroke={connector.color}
-									stroke-width="2"
-									stroke-opacity="0.9"
-									class="connector-path workbench-motion"
-								/>
-								{#if swimlaneMotion}
-									<g class="workbench-motion-particle">
-										<circle r="6" fill={connector.color} opacity="0.42" />
-										<circle r="2.8" fill="var(--tm-workbench-spark)" />
-										<animateMotion {path} dur="1.4s" repeatCount="indefinite" />
-									</g>
-								{/if}
-								<g stroke={connector.color} fill="none">
-									<circle cx={connector.x1} cy={connector.y1} r="4.5" stroke-width="1.5" />
-									<circle cx={connector.x2} cy={connector.y2} r="11" stroke-opacity="0.48" />
-									<circle cx={connector.x2} cy={connector.y2} r="8" stroke-width="1.2" />
-								</g>
-							</svg>
 						{/if}
 					</div>
-					</div>
-				{:else if viewMode === 'conclusion'}
+				{:else if view === 'conclusion'}
 					<div class="mx-auto flex w-full max-w-4xl flex-col gap-3">
-						<div class="dk-panel p-5">
+						<div class="dk-panel p-4 sm:p-5">
 							<ConclusionView
 								{teamId}
 								title={team.title}
@@ -1708,137 +1296,32 @@
 								chatId={team.chat_id}
 								outputs={team.outputs}
 								{stage}
+								archiveLine={!(phase === 'completed' && !replay)}
 							/>
 						</div>
 						{#if running && !replay && !stopped && team.status === 'running'}
 							<LeadDesk {teamId} change={leadChange} {phase} on:changed={restart} />
 						{/if}
 					</div>
-				{:else if viewMode === 'changes'}
+				{:else if view === 'changes'}
 					<div class="mx-auto w-full max-w-4xl">
 						<ChangesView {teamId} {phase} strategy={workStrategy} />
 					</div>
-				{:else}
-					<!-- Classic DAG Board view (preserved 100%) -->
-					{#if running && !replay && !stopped && team.status === 'running'}
-						<LeadDesk {teamId} change={leadChange} {phase} on:changed={restart} />
-					{/if}
-					<div
-						class="grid gap-4 {asideTab !== 'feed'
-							? 'lg:grid-cols-[minmax(0,1fr)_420px] xl:grid-cols-[minmax(0,1fr)_520px]'
-							: 'lg:grid-cols-[minmax(0,1fr)_380px]'}"
-					>
-						<div class="flex min-w-0 flex-col gap-2">
-							<TeamBoard
-								{tasks}
-								{states}
-								{replay}
-								members={memberViews}
-								selectedTaskId={selectedTask}
-								replayTaskId={replay ? (events[replayIndex ?? 0]?.task_id ?? null) : null}
-								on:select={(e) => selectTask(e.detail)}
-							/>
-							<div
-								class="flex flex-wrap items-center gap-x-4 gap-y-1 px-1 text-2xs text-gray-500"
-								aria-label="图例"
-							>
-								<span class="flex items-center gap-1.5"
-									><span
-										class="h-0.5 w-4 rounded bg-gray-500"
-										aria-hidden="true"
-									/>前置任务已完成</span
-								>
-								<span class="flex items-center gap-1.5"
-									><span
-										class="legend-run h-0.5 w-4 rounded"
-										aria-hidden="true"
-									/>前置任务执行中</span
-								>
-								<span class="flex items-center gap-1.5"
-									><span class="legend-wait h-0.5 w-4 rounded" aria-hidden="true" />还在等</span
-								>
-							</div>
-						</div>
-						<aside
-							class="tm-card flex min-h-[420px] flex-col p-3 lg:sticky lg:top-0 lg:max-h-[calc(100dvh-9rem)]"
-						>
-							<div class="mb-3 flex items-center">
-								<div class="tm-segment" role="tablist" aria-label="通讯与结论">
-									{#each [['feed', '通讯与日志'], ['conclusion', '结论'], ...(projectTeam ? [['changes', '变更']] : [])] as [value, label]}
-										<button
-											type="button"
-											role="tab"
-											aria-selected={asideTab === value}
-											class="relative focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
-											on:click={() => {
-												asideTab = value;
-												asideTouched = true;
-											}}
-											data-aside-tab={value}
-											>{label}{#if value === 'conclusion' && conclusionBrief?.status === 'ready' && asideTab !== 'conclusion'}<span
-													class="absolute right-1 top-1 size-1.5 rounded-full bg-[hsl(var(--tm-accent))]"
-													aria-label="结论已生成"
-												/>{:else if value === 'changes' && asideTab !== 'changes' && (deployBrief?.status === 'running' || deployBrief?.status === 'failed')}<span
-													class="absolute right-1 top-1 size-1.5 rounded-full {deployBrief.status ===
-													'failed'
-														? 'bg-red-500'
-														: 'bg-sky-500'}"
-													aria-label={deployBrief.status === 'failed'
-														? '推送部署失败'
-														: '推送部署中'}
-												/>{/if}</button
-										>
-									{/each}
-								</div>
-							</div>
-							{#if asideTab === 'conclusion'}
-								<div class="tm-scroll min-h-0 flex-1 overflow-y-auto pr-1">
-									<ConclusionView
-										{teamId}
-										title={team.title}
-										{phase}
-										brief={conclusionBrief}
-										progress={{ done: counts.done, total: counts.total }}
-										chatId={team.chat_id}
-										outputs={team.outputs}
-										{stage}
-									/>
-								</div>
-							{:else if asideTab === 'changes'}
-								<div class="tm-scroll min-h-0 flex-1 overflow-y-auto pr-1">
-									<ChangesView {teamId} {phase} strategy={workStrategy} />
-								</div>
-							{:else}
-								<div class="min-h-0 flex-1">
-									<CommFeed
-										events={shownEvents}
-										{cursorSeq}
-										{titles}
-										members={planMembers}
-										on:task={(e) => selectTask(e.detail)}
-										on:clearfilter={() => selectMember(null)}
-									/>
-								</div>
-							{/if}
-						</aside>
-					</div>
 				{/if}
 
-				<!-- Desktop non-destructive Inspector slide-over drawer -->
-				{#if !$mobile && (selectedTask || selectedMember)}
+				<!-- the details of a task or a member: a drawer over the log; the track stays in view -->
+				{#if selectedTask || selectedMember}
 					<div
-						class="inspector-backdrop fixed inset-0 z-40 flex justify-end bg-black/20 backdrop-blur-[1px] dark:bg-black/45"
+						class="inspector-backdrop fixed inset-0 z-40 flex justify-end"
 						role="presentation"
-						on:click|self={() => {
-							selectedTask = null;
-							selectedMember = null;
-						}}
+						on:click|self={closeDetails}
 						data-inspector-drawer
 					>
 						<div
-							class="inspector-panel tm-card tm-scroll h-full w-full max-w-[440px] overflow-y-auto rounded-none rounded-l-2xl p-4 shadow-2xl"
+							class="inspector-panel tm-card tm-scroll h-full w-full max-w-[440px] overflow-y-auto rounded-none p-4 shadow-2xl sm:rounded-l-2xl"
 							role="dialog"
 							aria-label="任务与成员详情"
+							id="team-inspector"
 						>
 							<Inspector
 								{teamId}
@@ -1854,10 +1337,7 @@
 								{refreshKey}
 								assistantsApplied={team?.plan?.assistants_applied ?? null}
 								on:team={(e) => (team = e.detail)}
-								on:close={() => {
-									selectedTask = null;
-									selectedMember = null;
-								}}
+								on:close={closeDetails}
 								on:task={(e) => selectTask(e.detail)}
 								on:changed={restart}
 							/>
@@ -1878,17 +1358,147 @@
 />
 
 <style>
+	/* the view switch and the replay: one bar, kept in reach while the deck scrolls */
 	.deck-toolbar {
+		position: sticky;
+		top: 0;
+		z-index: 20;
 		display: flex;
 		min-width: 0;
+		flex-wrap: wrap;
 		align-items: center;
-		gap: 0.75rem;
-		padding: 0.4rem 0.6rem;
+		gap: 0.4rem 0.75rem;
+		padding: 0.35rem 0.5rem;
 		border-radius: 12px;
 	}
 	.deck-views {
+		flex: none;
 		padding: 2px;
 	}
+	.deck-view {
+		position: relative;
+		display: inline-flex !important;
+		align-items: center;
+		gap: 0.35rem;
+		padding: 0.28rem 0.7rem !important;
+		font-size: 12.5px !important;
+	}
+	.deck-view-dot {
+		position: absolute;
+		top: 4px;
+		right: 4px;
+		width: 6px;
+		height: 6px;
+		border-radius: 9999px;
+		background: hsl(var(--sc-hue));
+	}
+	.deck-view-dot[data-tone='failed'] {
+		background: hsl(var(--tm-bad));
+	}
+	.deck-replay {
+		min-width: 0;
+		flex: 1 1 18rem;
+	}
+	@media (hover: none) and (pointer: coarse) {
+		.deck-view {
+			min-height: 38px;
+		}
+	}
+	@media (max-width: 599px) {
+		.deck-views {
+			display: flex;
+			width: 100%;
+		}
+		.deck-view {
+			flex: 1;
+			justify-content: center;
+			padding-inline: 0.3rem !important;
+		}
+	}
+
+	/* 航线: the track and the log. Wide: side by side, each scrolling in its own panel and together as
+	   tall as the window; narrow: one at a time (the segment), the track as long as it is */
+	.orbit {
+		display: flex;
+		min-width: 0;
+		flex-direction: column;
+		gap: 0.75rem;
+	}
+	.orbit[data-split] {
+		display: grid;
+		grid-template-columns: 360px minmax(0, 1fr);
+		/* as tall as the window under the head and the (sticky) bar: scrolled to the end, the panels'
+		   heads sit right under the bar, never beneath it */
+		height: calc(100dvh - 11.5rem);
+		min-height: 500px;
+	}
+	.orbit[data-split][data-size='m'] {
+		grid-template-columns: 400px minmax(0, 1fr);
+	}
+	.orbit[data-split][data-size='l'] {
+		grid-template-columns: 440px minmax(0, 1fr);
+	}
+	.orbit-track {
+		min-width: 0;
+		min-height: 0;
+	}
+	.orbit[data-split] .orbit-track :global(.mt) {
+		height: 100%;
+	}
+	.orbit:not([data-split]) .orbit-track :global(.mt-scroll) {
+		overflow: visible;
+	}
+	.orbit-log {
+		display: flex;
+		min-width: 0;
+		min-height: 0;
+		flex-direction: column;
+		overflow: hidden;
+	}
+	.orbit:not([data-split]) .orbit-log {
+		height: calc(100dvh - 9.5rem);
+		min-height: 420px;
+	}
+	.orbit-desk {
+		flex: none;
+		border-top: 1px solid hsl(var(--tm-line));
+		padding: 0.5rem 0.6rem;
+	}
+	.orbit-talk {
+		display: flex;
+		width: 100%;
+		min-height: 34px;
+		align-items: center;
+		gap: 0.5rem;
+		border-radius: 9px;
+		padding: 0 0.5rem;
+		font-size: 12.5px;
+		font-weight: 500;
+		color: hsl(var(--tm-ink) / 0.74);
+		transition:
+			color 0.15s ease,
+			background 0.15s ease;
+	}
+	.orbit-talk:hover {
+		color: hsl(var(--tm-ink));
+		background: hsl(var(--tm-line));
+	}
+	.orbit-talk:focus-visible {
+		outline: 2px solid hsl(var(--sc-hue) / 0.6);
+		outline-offset: 1px;
+	}
+	.orbit-talk > i {
+		width: 6px;
+		height: 6px;
+		border-radius: 9999px;
+		background: hsl(var(--sc-hue));
+	}
+	@media (hover: none) and (pointer: coarse) {
+		.orbit-talk {
+			min-height: 40px;
+		}
+	}
+
 	.deck-ask {
 		border-radius: 9999px;
 		padding: 0.18rem 0.65rem;
@@ -1949,40 +1559,197 @@
 			opacity: 0.45;
 		}
 	}
+
+	/* how it ended: two lines, then the check and the archive one line each */
+	.done-banner {
+		display: flex;
+		flex-direction: column;
+		gap: 0.55rem;
+		overflow: hidden;
+		padding: 0.7rem 0.9rem 0.75rem;
+	}
+	.done-top {
+		display: flex;
+		min-width: 0;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.5rem 0.75rem;
+	}
+	.done-says {
+		display: flex;
+		min-width: 0;
+		flex: 1 1 12rem;
+		flex-direction: column;
+		gap: 0.1rem;
+	}
+	.done-title {
+		font-size: 13.5px;
+		font-weight: 650;
+		color: hsl(var(--tm-ink));
+	}
+	.done-sub {
+		font-size: 12px;
+		color: hsl(var(--tm-muted));
+	}
+	.done-acts {
+		display: flex;
+		flex: none;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.4rem;
+		margin-left: auto;
+	}
+	.done-acts [data-tone='succeeded'] {
+		color: hsl(158 64% 30%);
+		border-color: hsl(var(--tm-ok) / 0.45);
+	}
+	.done-acts [data-tone='failed'] {
+		color: hsl(var(--tm-bad));
+		border-color: hsl(var(--tm-bad) / 0.45);
+	}
+	:global(.dark) .done-acts [data-tone='succeeded'] {
+		color: hsl(var(--tm-ok));
+	}
+	.hud-chips {
+		display: flex;
+		min-width: 0;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.375rem;
+	}
 	.accept {
-		border-color: hsl(var(--tm-line));
+		min-width: 0;
+		border-top: 1px solid hsl(var(--tm-line));
+		padding-top: 0.5rem;
+		font-size: 12px;
+		color: hsl(var(--tm-ink) / 0.84);
 	}
-	.accept:is([data-acceptance='partial'], [data-acceptance='unmet']) {
-		position: relative;
-		padding: 0.6rem 0.75rem;
-		border: 1px solid hsl(var(--tm-warn) / 0.28);
-		border-radius: 0.75rem;
-		background: linear-gradient(90deg, hsl(var(--tm-warn) / 0.09), transparent 70%);
+	.accept-line {
+		display: flex;
+		width: 100%;
+		min-width: 0;
+		align-items: center;
+		gap: 0.15rem;
+		margin: 0;
+		text-align: left;
+		white-space: nowrap;
 	}
-	.accept[data-acceptance='unmet'] {
-		border-color: hsl(var(--tm-bad) / 0.3);
-		background: linear-gradient(90deg, hsl(var(--tm-bad) / 0.08), transparent 70%);
+	.accept-line > b {
+		flex: none;
+		font-weight: 600;
+	}
+	.accept-line > span {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		color: hsl(var(--tm-muted));
+	}
+	.accept:is([data-acceptance='partial'], [data-acceptance='unmet']) .accept-line > b {
+		color: hsl(32 88% 32%);
+	}
+	:global(.dark) .accept:is([data-acceptance='partial'], [data-acceptance='unmet']) .accept-line > b {
+		color: hsl(var(--tm-warn));
+	}
+	.accept[data-acceptance='unmet'] .accept-line > b,
+	:global(.dark) .accept[data-acceptance='unmet'] .accept-line > b {
+		color: hsl(var(--tm-bad));
+	}
+	.accept-toggle {
+		border-radius: 6px;
+		cursor: pointer;
+	}
+	.accept-toggle:focus-visible {
+		outline: 2px solid hsl(var(--sc-hue) / 0.6);
+		outline-offset: 2px;
+	}
+	.accept-caret {
+		flex: none;
+		width: 12px;
+		height: 12px;
+		margin-left: auto;
+		fill: none;
+		stroke: hsl(var(--tm-muted));
+		stroke-width: 1.4;
+		stroke-linecap: round;
+		stroke-linejoin: round;
+		transition: transform 0.2s ease;
+	}
+	.accept-toggle[aria-expanded='true'] .accept-caret {
+		transform: rotate(180deg);
+	}
+	.accept-more {
+		display: flex;
+		flex-direction: column;
+		gap: 0.45rem;
+		margin-top: 0.45rem;
+		border-radius: 9px;
+		padding: 0.55rem 0.7rem;
+		background: hsl(var(--tm-warn) / 0.07);
+		box-shadow: inset 2px 0 0 hsl(var(--tm-warn));
+	}
+	.accept[data-acceptance='unmet'] .accept-more {
+		background: hsl(var(--tm-bad) / 0.06);
+		box-shadow: inset 2px 0 0 hsl(var(--tm-bad));
+	}
+	.accept-full {
+		margin: 0;
+		line-height: 1.6;
+	}
+	.gap-list {
+		display: flex;
+		flex-direction: column;
+		gap: 0.25rem;
+		margin: 0;
+		padding: 0;
+		list-style: none;
+		line-height: 1.6;
 	}
 	.gap-item {
 		position: relative;
 		padding-left: 0.9rem;
+		overflow-wrap: anywhere;
+	}
+	.gap-item > b {
+		font-weight: 600;
+		color: hsl(var(--tm-ink));
 	}
 	.gap-item::before {
 		content: '';
 		position: absolute;
 		left: 0.1rem;
-		top: 0.45em;
+		top: 0.55em;
 		width: 6px;
 		height: 6px;
 		transform: rotate(45deg);
 		border-radius: 1px;
 		background: hsl(var(--tm-warn));
-		box-shadow: 0 0 6px hsl(var(--tm-warn) / 0.6);
+	}
+	.accept-fill {
+		align-self: flex-start;
+	}
+	@media (max-width: 639px) {
+		.accept-fill {
+			align-self: stretch;
+			justify-content: center;
+			min-height: 40px;
+		}
+		.done-acts {
+			width: 100%;
+			margin-left: 0;
+		}
+		.done-acts > * {
+			flex: 1;
+			justify-content: center;
+		}
 	}
 	.archive-line {
 		display: flex;
-		align-items: baseline;
-		gap: 0.4rem;
+		min-width: 0;
+		align-items: center;
+		gap: 0.45rem;
+		margin: 0;
+		font-size: 12px;
+		color: hsl(var(--tm-ink) / 0.74);
 	}
 	.archive-line::before {
 		content: '';
@@ -1991,8 +1758,12 @@
 		height: 6px;
 		border-radius: 50%;
 		background: hsl(var(--tm-violet));
-		box-shadow: 0 0 6px hsl(var(--tm-violet) / 0.7);
-		transform: translateY(-1px);
+	}
+	.archive-line > span {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
 	}
 	.hud-chip {
 		--chip: hsl(var(--tm-muted));
@@ -2005,7 +1776,7 @@
 		font-weight: 600;
 		color: hsl(var(--tm-ink));
 		border: 1px solid color-mix(in srgb, var(--chip) 38%, transparent);
-		background: color-mix(in srgb, var(--chip) 10%, transparent);
+		background: color-mix(in srgb, var(--chip) 9%, transparent);
 	}
 	.hud-chip::before {
 		content: '';
@@ -2013,7 +1784,6 @@
 		height: 6px;
 		border-radius: 50%;
 		background: var(--chip);
-		box-shadow: 0 0 6px var(--chip);
 	}
 	.hud-chip[data-tone='ok'] {
 		--chip: hsl(var(--tm-ok));
@@ -2046,9 +1816,6 @@
 		background: color-mix(in srgb, var(--chip) 18%, transparent);
 	}
 	/* the one celebratory moment: the halo closes around an ink check */
-	.done-banner {
-		overflow: hidden;
-	}
 	.check {
 		color: hsl(var(--tm-ink));
 		background: hsl(var(--tm-surface));
@@ -2060,13 +1827,7 @@
 		inset: 0;
 		padding: 2px;
 		border-radius: inherit;
-		background: conic-gradient(
-			from 210deg,
-			var(--halo-ion),
-			var(--halo-violet),
-			var(--halo-solar),
-			var(--halo-ion)
-		);
+		background: conic-gradient(from 210deg, var(--halo-ion), var(--halo-violet), var(--halo-solar), var(--halo-ion));
 		-webkit-mask:
 			linear-gradient(#000 0 0) content-box,
 			linear-gradient(#000 0 0);
@@ -2080,11 +1841,6 @@
 			transform: rotate(-150deg) scale(0.8);
 		}
 	}
-	@media (prefers-reduced-motion: reduce) {
-		.check::before {
-			animation: none;
-		}
-	}
 	.check path {
 		stroke-dasharray: 1;
 		stroke-dashoffset: 1;
@@ -2095,60 +1851,13 @@
 			stroke-dashoffset: 0;
 		}
 	}
-	.legend-run {
-		background: repeating-linear-gradient(90deg, #1d8cff 0 4px, transparent 4px 7px);
+
+	/* the details drawer: a faint veil, no blur, so the track beside it stays readable */
+	.inspector-backdrop {
+		background: hsl(228 30% 10% / 0.12);
 	}
-	.legend-wait {
-		background: repeating-linear-gradient(90deg, #94a3b8 0 3px, transparent 3px 6px);
-	}
-	.connector-path {
-		animation: tm-connector-dash 1.2s linear infinite;
-	}
-	@keyframes tm-connector-dash {
-		from {
-			stroke-dasharray: 8 3;
-		}
-		to {
-			stroke-dasharray: 8 3;
-			stroke-dashoffset: -22;
-		}
-	}
-	/* the feed and the swimlane side by side once the deck is wide enough (its own width, not
-	   the screen's: a sidebar or a split window leaves less); stacked under that */
-	.stream-host {
-		container: deck-stream / inline-size;
-	}
-	.stream-pane {
-		max-height: 70vh;
-	}
-	.connector-overlay {
-		display: none;
-	}
-	@container deck-stream (min-width: 900px) {
-		.stream-panes {
-			grid-template-columns: minmax(0, 1fr) 400px;
-			height: calc(100dvh - 20rem);
-			min-height: 460px;
-		}
-		.stream-panes[data-wide] {
-			grid-template-columns: minmax(0, 0.9fr) minmax(440px, 1.1fr);
-		}
-		.stream-pane {
-			max-height: none;
-		}
-		.connector-overlay {
-			display: block;
-		}
-	}
-	@container deck-stream (min-width: 1100px) {
-		.stream-panes:not([data-wide]) {
-			grid-template-columns: minmax(0, 1fr) 480px;
-		}
-	}
-	@container deck-stream (min-width: 1300px) {
-		.stream-panes:not([data-wide]) {
-			grid-template-columns: minmax(0, 1fr) 540px;
-		}
+	:global(.dark) .inspector-backdrop {
+		background: hsl(0 0% 0% / 0.32);
 	}
 	.inspector-panel {
 		animation: tm-drawer-in 0.24s var(--tm-ease) both;
@@ -2164,16 +1873,14 @@
 		}
 	}
 	@media (prefers-reduced-motion: reduce), (max-width: 767px), (hover: none) and (pointer: coarse) {
-		.connector-path,
 		.hud-chip[data-tone='busy']::before {
 			animation: none;
 		}
 	}
 	@media (prefers-reduced-motion: reduce) {
 		.ghost,
-		.connector-path,
 		.inspector-panel,
-		.hud-chip[data-tone='busy']::before {
+		.check::before {
 			animation: none;
 		}
 		.check path {

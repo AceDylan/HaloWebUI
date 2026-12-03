@@ -239,32 +239,35 @@ describe('Inspector (diagnosis)', () => {
 	});
 });
 
-describe('CommFeed (lead)', () => {
+describe('NarrativeFeed (lead)', () => {
 	it('shows the lead’s note to a member as the lead’s', async () => {
-		const { default: CommFeed } = await import('./CommFeed.svelte');
-		await mount(CommFeed, {
-			events: [
-				{
-					id: '1',
-					seq: 1,
-					ts: 1790900001,
-					task_id: 't_1',
-					key: 'T1',
-					member: 'backend-dev',
-					kind: 'commented',
-					run_id: null,
-					type: 'message',
-					who: 'lead',
-					author: 'team-lead',
-					text: '用 Markdown 表格输出接口列表',
-					data: { comment_id: 9, delivered_seq: 2, delivered_via: 'attempt_context' }
-				}
-			],
+		const { groupNarrative } = await import('./narrative');
+		const { default: NarrativeFeed } = await import('./NarrativeFeed.svelte');
+		const events = [
+			{
+				id: '1',
+				seq: 1,
+				ts: 1790900001,
+				task_id: 't_1',
+				key: 'T1',
+				member: 'backend-dev',
+				kind: 'commented',
+				run_id: null,
+				type: 'message',
+				who: 'lead',
+				author: 'team-lead',
+				text: '用 Markdown 表格输出接口列表',
+				data: { comment_id: 9, delivered_seq: 2, delivered_via: 'attempt_context' }
+			}
+		];
+		await mount(NarrativeFeed, {
+			teamId: 'team-1',
+			items: groupNarrative(events as any, []),
 			members: [{ name: 'backend-dev', role: '后端' }]
 		});
-		const item = target.querySelector('[data-event-type="message"]');
+		const item = target.querySelector('[data-narrative-kind="message"]');
 		expect(item.textContent).toContain('负责人 → backend-dev');
-		expect(item.querySelector('.bubble-lead')).toBeTruthy();
+		expect(item.querySelector('.lg-tag').textContent).toBe('协调');
 		expect(item.textContent).toContain('已随新的执行尝试送达');
 	});
 });

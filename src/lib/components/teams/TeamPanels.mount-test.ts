@@ -1,6 +1,5 @@
-// 协作台: the communication feed and the replay bar, mounted in a DOM. The feed shows a note's
-// delivery as it stood at the replay cursor; the replay bar only moves a cursor (seek events),
-// it never calls an API.
+// 协作台: the log and the replay bar, mounted in a DOM. The log shows a note's delivery as it stood
+// at the replay cursor; the replay bar only moves a cursor (seek events), it never calls an API.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { installDominoDom } from '$lib/test-support/domino-dom';
 
@@ -72,38 +71,41 @@ afterEach(() => {
 
 const items = () => Array.from(target.querySelectorAll('li[data-event-type]')) as any[];
 
-describe('CommFeed', () => {
-	it('lists newest first and shows the delivery a note had at the replay cursor', async () => {
-		const { default: CommFeed } = await import('./CommFeed.svelte');
-		await mount(CommFeed, { events: EVENTS.slice(0, 4), cursorSeq: 4 });
-		expect(items().map((li) => li.getAttribute('data-event-type'))).toEqual([
-			'tool',
-			'message',
-			'tool',
-			'attempt'
-		]);
-		const note = items()[1];
-		expect(note.textContent).toContain('Ace → backend-dev');
-		expect(note.textContent).toContain('排队中，尚未送达');
+describe('NarrativeFeed (log)', () => {
+	it('shows the delivery a note had at the replay cursor, and the newest first on request', async () => {
+		const { groupNarrative } = await import('./narrative');
+		const { default: NarrativeFeed } = await import('./NarrativeFeed.svelte');
+		await mount(NarrativeFeed, { teamId: 'team-1', items: groupNarrative(EVENTS.slice(0, 4) as any, [], { cursorSeq: 4 }) });
+		const note = () => target.querySelector('[data-narrative-kind="message"]') as any;
+		expect(note().textContent).toContain('Ace → backend-dev');
+		expect(note().textContent).toContain('排队中，尚未送达');
 
-		app.$set({ events: EVENTS, cursorSeq: null });
+		app.$set({ items: groupNarrative(EVENTS as any, [], { cursorSeq: null }) });
 		await sleep(5);
-		expect(items()[0].getAttribute('data-event-type')).toBe('handoff');
-		expect(items()[0].textContent).toContain('reviewer(#T3)');
-		const delivered = items().find((li) => li.getAttribute('data-event-type') === 'message');
-		expect(delivered.textContent).toContain('已送达（运行中注入）');
+		expect(note().textContent).toContain('已送达（运行中注入）');
+		// the delivery event itself is not a row of its own: the note carries it
+		const kinds = () => Array.from(target.querySelectorAll('li[data-narrative-kind]'), (li: any) => li.getAttribute('data-narrative-kind'));
+		expect(kinds()).toEqual(['status', 'tool_group', 'message', 'tool_group', 'handoff']);
+		(target.querySelector('[data-order-toggle]') as any).click();
+		await sleep(5);
+		expect(kinds()[0]).toBe('handoff');
+		expect(target.querySelector('[data-narrative-kind="handoff"]').textContent).toContain('reviewer');
+		// a lifecycle ping is a tick line (time, who, what), not a card
+		const tick = target.querySelector('[data-narrative-kind="status"]') as any;
+		expect(tick.classList.contains('lg-tick')).toBe(true);
+		expect(tick.textContent).toContain('开始第 1 次执行');
 	});
 
-	it('filters to tool logs', async () => {
-		const { default: CommFeed } = await import('./CommFeed.svelte');
-		await mount(CommFeed, { events: EVENTS, cursorSeq: null });
-		const tools = Array.from(target.querySelectorAll('button[role="radio"]')).find((b: any) =>
-			b.textContent.includes('工具日志')
-		) as any;
-		tools.click();
+	it('filters to tool step groups, one line each until opened', async () => {
+		const { groupNarrative } = await import('./narrative');
+		const { default: NarrativeFeed } = await import('./NarrativeFeed.svelte');
+		await mount(NarrativeFeed, { teamId: 'team-1', items: groupNarrative(EVENTS as any, []) });
+		(target.querySelector('[data-log-category="tool"]') as any).click();
 		await sleep(5);
-		expect(items().map((li) => li.getAttribute('data-event-type'))).toEqual(['tool', 'tool']);
-		expect(items()[0].textContent).toContain('cat api.md');
+		const rows = Array.from(target.querySelectorAll('li[data-narrative-kind]')) as any[];
+		expect(rows.map((li) => li.getAttribute('data-narrative-kind'))).toEqual(['tool_group', 'tool_group']);
+		expect(rows[0].querySelector('[data-tool-group-steps]')).toBeFalsy();
+		expect(target.querySelector('[data-clear-filters]').textContent).toContain('步骤组');
 	});
 });
 

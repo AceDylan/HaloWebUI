@@ -4,7 +4,6 @@ import type { TeamEvent } from '$lib/apis/teams';
 import {
 	activityText,
 	avatarKind,
-	boardDirection,
 	countStates,
 	deliveryAt,
 	EXECUTOR_LABEL,
@@ -12,7 +11,6 @@ import {
 	foldStates,
 	isRunnerExecutor,
 	latestActivity,
-	layoutTasks,
 	listTitle,
 	memberStatus,
 	mergeEvents,
@@ -49,17 +47,10 @@ const tasks = [
 	{ id: 't5', key: 'T5', seq: 5, parents: ['t4', 't6'] }
 ];
 
-describe('layout', () => {
-	it('puts each dependency depth in its own lane, parallel tasks side by side', () => {
-		const layout = layoutTasks(tasks);
-		const depth = (id: string) => layout.positions.get(id)!.depth;
-		expect([depth('t1'), depth('t2'), depth('t3'), depth('t4'), depth('t6'), depth('t5')]).toEqual([
-			0, 1, 2, 3, 3, 4
-		]);
-		expect(layout.columns).toBe(5);
-		expect(layout.positions.get('t4')!.x).toBe(layout.positions.get('t6')!.x);
-		expect(layout.positions.get('t4')!.y).toBeLessThan(layout.positions.get('t6')!.y);
-		expect(layout.positions.get('t5')!.x).toBeGreaterThan(layout.positions.get('t4')!.x);
+describe('dependency depth', () => {
+	it('gives each task its longest path from a root; parallel tasks share a depth', () => {
+		const depths = taskDepths(tasks);
+		expect(['t1', 't2', 't3', 't4', 't6', 't5'].map((id) => depths.get(id))).toEqual([0, 1, 2, 3, 3, 4]);
 	});
 
 	it('survives cycles and unknown parents', () => {
@@ -70,30 +61,6 @@ describe('layout', () => {
 		]);
 		expect(depths.get('c')).toBe(0);
 		expect([...depths.values()].every((d) => Number.isFinite(d))).toBe(true);
-	});
-});
-
-describe('board direction', () => {
-	const chain = [1, 2, 3, 4].map((n) => ({
-		id: `c${n}`,
-		key: `T${n}`,
-		seq: n,
-		parents: n > 1 ? [`c${n - 1}`] : []
-	}));
-	it('lays a long chain top to bottom on a narrow board, keeps wide boards left to right', () => {
-		expect(boardDirection(chain, 760, 640)).toBe('TB');
-		expect(boardDirection(chain, 1400, 640)).toBe('LR');
-		expect(boardDirection(tasks, 760, 640)).toBe('TB'); // five steps deep
-		const fan = [
-			...[1, 2, 3, 4].map((n) => ({ id: `f${n}`, key: `F${n}`, seq: n, parents: [] })),
-			{ id: 'f5', key: 'F5', seq: 5, parents: ['f1', 'f2', 'f3', 'f4'] }
-		];
-		expect(boardDirection(fan, 760, 640)).toBe('LR'); // wide and shallow
-		const tb = layoutTasks(chain, 'TB');
-		const ys = chain.map((t) => tb.positions.get(t.id)!.y);
-		expect(ys).toEqual([...ys].sort((a, b) => a - b));
-		expect(new Set(chain.map((t) => tb.positions.get(t.id)!.x)).size).toBe(1);
-		expect(tb.height).toBeGreaterThan(tb.width);
 	});
 });
 

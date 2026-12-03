@@ -52,6 +52,8 @@
 	export let outputs: Team['outputs'] = undefined;
 	/** The team's stage (the workbench passes it): how long writing the result may still take. */
 	export let stage: TeamStage | null = null;
+	/** Show the Obsidian archive line (the workbench already has it in its completion banner). */
+	export let archiveLine = true;
 	$: writingEta =
 		stage?.key === 'concluding' ? etaSentence(stage.eta, stage.at, $now) : '';
 
@@ -430,7 +432,7 @@
 			{/if}
 		</header>
 
-		{#if archive}
+		{#if archive && archiveLine}
 			<div
 				class="tm-card-quiet mb-3 break-words px-3 py-2 text-xs text-gray-600 dark:text-gray-300"
 				data-vault-archive={archive.status}

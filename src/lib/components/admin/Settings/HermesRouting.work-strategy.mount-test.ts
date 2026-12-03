@@ -1,0 +1,334 @@
+// Mounts the 「Hermes 模型」 page on its 「/work 策略」 tab with a gateway that has the strategy
+// engine (the GET is one the plugin computed, src/lib/utils/work-strategy.fixture.json): the
+// presets, a seat edit moving its steps, the review policy's and the audit's rules, the
+// debounced preview and its errors, save (version 2) and its errors, restore and roll back, and
+// the old card for a gateway without a strategy.
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { installDominoDom } from '$lib/test-support/domino-dom';
+import type { Writable } from 'svelte/store';
+import type { HermesWorkConfigResponse, WorkStrategy } from '$lib/apis/hermes';
+import fixture from '$lib/utils/work-strategy.fixture.json';
+
+installDominoDom('http://localhost/');
+
+const nav = vi.hoisted(() => ({ page: null as unknown as Writable<{ url: URL }> }));
+vi.mock('$app/stores', async () => {
+	const { writable } = await import('svelte/store');
+	nav.page = writable({ url: new URL('http://localhost/settings/hermes?tab=work') });
+	return { page: nav.page };
+});
+const goto = vi.hoisted(() =>
+	vi.fn(async (href: string) => nav.page.set({ url: new URL(href, 'http://localhost') }))
+);
+vi.mock('$app/navigation', () => ({ goto }));
+
+const api = vi.hoisted(() => ({
+	getHermesStatus: vi.fn(),
+	getHermesAgyPrefs: vi.fn(),
+	saveHermesAgyPrefs: vi.fn(),
+	getHermesRouting: vi.fn(),
+	saveHermesRouting: vi.fn(),
+	getHermesWorkConfig: vi.fn(),
+	saveHermesWorkConfig: vi.fn(),
+	saveHermesWorkStrategy: vi.fn(),
+	previewHermesWorkConfig: vi.fn(),
+	rollbackHermesWorkConfig: vi.fn(),
+	rollbackHermesRouting: vi.fn(),
+	probeHermesRoutingModel: vi.fn()
+}));
+vi.mock('$lib/apis/hermes', () => api);
+vi.mock('$lib/apis/haloclaw', () => ({ getHaloClawConfig: vi.fn(async () => ({})) }));
+vi.mock('svelte-sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+
+const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v));
+const response = (over: Partial<HermesWorkConfigResponse> = {}): HermesWorkConfigResponse => ({
+	...(clone(fixture) as unknown as HermesWorkConfigResponse),
+	...over
+});
+const legacyResponse = () => {
+	const { config, defaults, runners, steps_meta, presets_meta } = response();
+	return { config, defaults, runners, steps_meta, presets_meta } as HermesWorkConfigResponse;
+};
+
+const snapshot = () => ({
+	models: ['gpt-chat', 'deepseek-chat'].map((id) => ({
+		id,
+		model: id,
+		provider: `custom:${id}`,
+		base_url: 'http://gw/v1',
+		api_mode: 'chat_completions'
+	})),
+	routing: {
+		main: 'deepseek-chat',
+		fallback: ['gpt-chat'],
+		delegation: { model: '', fallback: [] },
+		auxiliary: {},
+		media: { model: '', timeout: 300 }
+	},
+	revision: 'rev-1',
+	history: []
+});
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const waitFor = async <T>(fn: () => T, what: string, ms = 8000): Promise<NonNullable<T>> => {
+	const started = Date.now();
+	for (;;) {
+		const v = fn();
+		if (v) return v as NonNullable<T>;
+		if (Date.now() - started > ms) throw new Error(`timed out waiting for ${what}`);
+		await sleep(15);
+	}
+};
+const text = (el: Element | null | undefined) =>
+	(el?.textContent ?? '').replace(/\s+/g, ' ').trim();
+const choose = (select: HTMLSelectElement, value: string) => {
+	select.value = value;
+	select.dispatchEvent(new Event('change'));
+};
+const click = (root: ParentNode, sel: string) => {
+	const el = root.querySelector<HTMLElement>(sel);
+	if (!el) throw new Error(`no ${sel}`);
+	el.click();
+};
+
+let app: { $destroy: () => void } | null = null;
+let target: HTMLElement | null = null;
+
+const mount = async (until = '[data-work-strategy]') => {
+	(globalThis as unknown as { localStorage: Record<string, string> }).localStorage.token = 'tok';
+	const { default: Page } = await import('./HermesRouting.svelte');
+	nav.page.set({ url: new URL('http://localhost/settings/hermes?tab=work') });
+	target = document.createElement('div');
+	document.body.appendChild(target);
+	app = new Page({ target });
+	await waitFor(() => target!.querySelector(until), until);
+	return target;
+};
+const editor = (root: HTMLElement) => root.querySelector('[data-work-strategy]')!;
+const row = (root: HTMLElement, jump: string) =>
+	root.querySelector<HTMLElement>(`[data-ref-row="${jump}"]`);
+const workTabCount = (root: HTMLElement) =>
+	text(
+		Array.from(root.querySelectorAll('.hr-tabs [role="tab"], .hr-tabs button'))
+			.find((b) => text(b).includes('/work 策略'))
+			?.querySelector('.hr-tab-dirty')
+	);
+
+beforeEach(() => {
+	api.getHermesStatus.mockResolvedValue({ version: '0.21.2', status: 'ok', platforms: [] });
+	api.getHermesRouting.mockResolvedValue(snapshot());
+	api.getHermesAgyPrefs.mockRejectedValue(new Error('no agy'));
+	api.getHermesWorkConfig.mockResolvedValue(response());
+	api.previewHermesWorkConfig.mockImplementation(async () => ({
+		ok: true,
+		...clone(fixture.preview.default)
+	}));
+	api.saveHermesWorkStrategy.mockImplementation(async () => response());
+});
+
+afterEach(() => {
+	app?.$destroy();
+	target?.remove();
+	app = null;
+	vi.clearAllMocks();
+});
+
+describe('/work strategy editor', () => {
+	it('shows the editor for a strategy gateway and the old card for an older one', async () => {
+		const root = await mount();
+		expect(root.querySelector('[data-jump="work"]')).toBeFalsy();
+		expect(root.querySelectorAll('[data-preset-tab]')).toHaveLength(3);
+		// the saved preview first: no request until something changes
+		expect(text(root.querySelector('[data-work-preview]'))).toContain('AGY 出规划');
+		expect(api.previewHermesWorkConfig).not.toHaveBeenCalled();
+		app!.$destroy();
+		target!.remove();
+
+		api.getHermesWorkConfig.mockResolvedValue(legacyResponse());
+		const old = await mount('[data-jump="work"]');
+		expect(old.querySelector('[data-work-strategy]')).toBeFalsy();
+		expect(text(old.querySelector('[data-lane="work"]'))).toContain('codex');
+	});
+
+	it('switches presets: each has its own switches and substeps', async () => {
+		const root = await mount();
+		const flag = (key: string) =>
+			root.querySelector(`[data-work-flag="${key}"]`)!.getAttribute('aria-checked');
+		expect(flag('dual_plan')).toBe('false');
+		expect(row(root, 'work-sub:plan_alt')).toBeFalsy();
+		click(root, '[data-preset-tab="deep"]');
+		await waitFor(() => editor(root).getAttribute('data-preset') === 'deep', 'deep');
+		expect(flag('dual_plan')).toBe('true');
+		expect(row(root, 'work-sub:plan_alt')).toBeTruthy();
+		// a substep inherits its main step until set
+		expect(text(row(root, 'work-sub:plan_alt'))).toContain('继承');
+		click(root, '[data-preset-tab="fast"]');
+		await waitFor(() => editor(root).getAttribute('data-preset') === 'fast', 'fast');
+		expect(flag('plan_review')).toBe('false');
+	});
+
+	it('a seat edit moves every step that uses it, marks it unsaved and saves version 2', async () => {
+		const root = await mount();
+		click(root, '[data-seat="backend"] .ws-row-sum');
+		const runner = await waitFor(
+			() =>
+				root.querySelector<HTMLSelectElement>('[data-seat="backend"] select[aria-label$="执行器"]'),
+			'seat runner'
+		);
+		choose(runner, 'cchclaude');
+		await waitFor(
+			() => text(row(root, 'work-step:dev')).includes('cchclaude'),
+			'dev follows the seat'
+		);
+		// every profile's lane follows through the seat
+		expect(text(root.querySelector('[data-lane="work-fast"]'))).toContain('cchclaude');
+		expect(workTabCount(root)).toBe('1');
+		expect(root.querySelector('[data-seat="backend"]')!.hasAttribute('data-dirty')).toBe(true);
+		// the seat says where it is used, and cannot go while it is
+		expect(text(root.querySelector('[data-seat="backend"] .ws-uses'))).toContain(
+			'默认 · 后端 / 全栈开发'
+		);
+		expect(root.querySelector<HTMLButtonElement>('[data-delete-seat="backend"]')!.disabled).toBe(
+			true
+		);
+
+		click(root, '.hr-save');
+		await waitFor(() => api.saveHermesWorkStrategy.mock.calls.length, 'save');
+		const sent = api.saveHermesWorkStrategy.mock.calls[0][1] as WorkStrategy;
+		expect(sent.version).toBe(2);
+		expect(sent.steps.dev).toEqual({ seat: 'backend' });
+		expect(sent.seats.find((s) => s.id === 'backend')!.runner).toBe('cchclaude');
+		expect(api.saveHermesWorkConfig).not.toHaveBeenCalled();
+	});
+
+	it('review policy: fix in parts only with the split on; a named fixer, then a front-end one', async () => {
+		const root = await mount();
+		const separate = () => root.querySelector<HTMLButtonElement>('[data-review-split="separate"]')!;
+		const rounds = () => root.querySelector<HTMLButtonElement>('[data-review-rounds="2"]')!;
+		// the reviewer fixes as it goes: no split, no second look
+		expect(separate().disabled).toBe(true);
+		expect(rounds().disabled).toBe(true);
+		click(root, '[data-fix-by="fixer"]');
+		await waitFor(() => row(root, 'work-review:fixer'), 'fixer row');
+		// starts from whoever writes the code
+		expect(text(row(root, 'work-review:fixer'))).toContain('后端席');
+		expect(separate().disabled).toBe(false);
+		expect(rounds().disabled).toBe(false);
+		click(root, '[data-review-split="separate"]');
+		await waitFor(() => row(root, 'work-review:fixer_frontend'), 'front-end fixer');
+		expect(text(row(root, 'work-review:fixer_frontend'))).toContain('同后端修复者');
+		// the split off: 分开修 greys out and the note says it falls back
+		click(root, '[data-work-flag="split_dev"]');
+		await waitFor(() => separate().disabled, 'separate disabled');
+		expect(text(root.querySelector('[data-review-degrade]'))).toContain('会自动按一起修执行');
+		expect(row(root, 'work-review:fixer_frontend')).toBeFalsy();
+	});
+
+	it('the review before release: a runner that cannot review is not offered', async () => {
+		const root = await mount();
+		expect(row(root, 'work-audit:reviewer')).toBeFalsy();
+		click(root, '[data-audit-switch]');
+		await waitFor(() => row(root, 'work-audit:reviewer'), 'audit rows');
+		click(row(root, 'work-audit:reviewer')!, '.ws-row-sum');
+		choose(
+			await waitFor(
+				() =>
+					row(root, 'work-audit:reviewer')!.querySelector<HTMLSelectElement>(
+						'select[aria-label$="由谁做"]'
+					),
+				'source'
+			),
+			'custom'
+		);
+		const runner = await waitFor(
+			() =>
+				row(root, 'work-audit:reviewer')!.querySelector<HTMLSelectElement>(
+					'select[aria-label$="执行器"]'
+				),
+			'runner'
+		);
+		const hermes = Array.from(runner.querySelectorAll('option')).find((o) => o.value === 'hermes')!;
+		expect(hermes.disabled).toBe(true);
+		expect(text(hermes)).toContain('不能做独立审查');
+		// the fixer defaults to the Claude family
+		expect(text(row(root, 'work-audit:fixer'))).toContain('自动');
+	});
+
+	it('previews a changed draft once, after the edits settle, and points at an error', async () => {
+		api.previewHermesWorkConfig.mockResolvedValue({
+			ok: false,
+			error: '默认工作流 · 后端 / 全栈开发：引用的席位「nope」不存在'
+		});
+		const root = await mount();
+		click(root, '[data-work-flag="ui_review"]');
+		click(root, '[data-work-flag="ui_review"]');
+		click(root, '[data-work-flag="dual_plan"]');
+		expect(api.previewHermesWorkConfig).not.toHaveBeenCalled();
+		const error = await waitFor(() => root.querySelector('[data-preview-error]'), 'preview error');
+		expect(api.previewHermesWorkConfig).toHaveBeenCalledTimes(1);
+		const body = api.previewHermesWorkConfig.mock.calls[0][1];
+		expect(body.preset).toBe('default');
+		expect(body.config.version).toBe(2);
+		expect(body.config.dual_plan).toBe(true);
+		expect(text(error)).toContain('引用的席位「nope」不存在');
+		click(error, 'button');
+		await waitFor(() => row(root, 'work-step:dev')?.hasAttribute('data-open'), 'the step opens');
+	});
+
+	it('a save Hermes refuses shows its message and opens the profile it names', async () => {
+		api.saveHermesWorkStrategy.mockRejectedValue(
+			new Error('深度多模型 · 交付前独立审查 · 审查者：Hermes 不能在发布流水线里审查')
+		);
+		const root = await mount();
+		click(root, '[data-work-flag="plan_approval"]');
+		await waitFor(() => !root.querySelector<HTMLButtonElement>('.hr-save')!.disabled, 'save on');
+		click(root, '.hr-save');
+		const error = await waitFor(() => root.querySelector('[data-save-error]'), 'save error');
+		expect(text(error)).toContain('Hermes 不能在发布流水线里审查');
+		await waitFor(() => editor(root).getAttribute('data-preset') === 'deep', 'opens deep');
+	});
+
+	it('restores a preset into the draft, and rolls back only after a confirm', async () => {
+		api.getHermesWorkConfig.mockResolvedValue(response({ previous: { saved_at: 1764650000 } }));
+		api.rollbackHermesWorkConfig.mockResolvedValue({ ...response(), rolled_back: true });
+		const root = await mount();
+		click(root, '[data-work-flag="dual_plan"]');
+		await waitFor(() => workTabCount(root) === '1', 'one change');
+		click(root, '[data-restore-preset]');
+		await waitFor(() => !workTabCount(root), 'restored');
+		expect(api.saveHermesWorkStrategy).not.toHaveBeenCalled();
+
+		click(root, '[data-rollback]');
+		const confirm = await waitFor(() => root.querySelector('[data-rollback-confirm]'), 'confirm');
+		expect(text(confirm)).toContain('立即生效');
+		expect(api.rollbackHermesWorkConfig).not.toHaveBeenCalled();
+		click(root, '[data-rollback-go]');
+		await waitFor(() => api.rollbackHermesWorkConfig.mock.calls.length, 'rolled back');
+		await waitFor(() => !root.querySelector('[data-rollback-confirm]'), 'confirm closes');
+	});
+
+	it('hides roll back when there is no previous save', async () => {
+		const root = await mount();
+		expect(root.querySelector('[data-rollback]')).toBeFalsy();
+	});
+
+	it('the save bar’s change opens its preset and block', async () => {
+		const root = await mount();
+		click(root, '[data-preset-tab="deep"]');
+		await waitFor(() => editor(root).getAttribute('data-preset') === 'deep', 'deep');
+		click(root, '[data-work-flag="plan_approval"]');
+		click(root, '[data-preset-tab="default"]');
+		await waitFor(() => editor(root).getAttribute('data-preset') === 'default', 'back to default');
+		await waitFor(() => root.querySelector('.hr-bar-changes'), 'the change list');
+		click(root, '.hr-bar-changes');
+		const item = await waitFor(
+			() => root.querySelector<HTMLElement>('.hr-pop-item[data-change-jump="work-flags"]'),
+			'change item'
+		);
+		expect(text(item)).toContain('深度 /work · 方案拍板');
+		item.click();
+		await waitFor(() => editor(root).getAttribute('data-preset') === 'deep', 'jumps to deep');
+		// the deep lane of the route map reads as changed
+		expect(root.querySelector('[data-lane="work-deep"]')!.hasAttribute('data-dirty')).toBe(true);
+	});
+});

@@ -77,8 +77,9 @@
 		patch((p) => ({ ...p, review: { ...p.review, ...next } }));
 	const setAudit = (next: Partial<WorkStrategyProfile['audit']>) =>
 		patch((p) => ({ ...p, audit: { ...p.audit, ...next } }));
-	const setFlag = (key: (typeof STRATEGY_FLAGS)[number]['key'], value: boolean) =>
-		patch((p) => ({ ...p, [key]: value }));
+	/** flip a switch of the profile being edited (read from the draft, not the screen) */
+	const toggleFlag = (key: (typeof STRATEGY_FLAGS)[number]['key']) =>
+		patch((p) => ({ ...p, [key]: !p[key] }));
 
 	const setFixBy = (fix_by: WorkStrategyProfile['review']['fix_by']) =>
 		// a named fixer needs someone: start from whoever writes the code
@@ -241,8 +242,6 @@
 		short: `继承 · ${STRATEGY_STEP_LABELS[SUBSTEP_INFO[key].inherits].split(' / ')[0]}`,
 		ref: profile.steps[SUBSTEP_INFO[key].inherits]
 	});
-	const onOff = (e: Event) =>
-		(e.currentTarget as HTMLButtonElement).getAttribute('aria-checked') !== 'true';
 </script>
 
 <div class="ws" data-work-strategy data-preset={activePreset}>
@@ -357,7 +356,7 @@
 							data-work-flag={flag.key}
 							aria-checked={profile[flag.key]}
 							{disabled}
-							on:click={(e) => setFlag(flag.key, onOff(e))}
+							on:click={() => toggleFlag(flag.key)}
 						>
 							<span class="ws-flag-led" aria-hidden="true"></span>
 							<span class="ws-flag-text">
@@ -600,7 +599,7 @@
 						data-audit-switch
 						aria-checked={profile.codex_review}
 						{disabled}
-						on:click={(e) => setFlag('codex_review', onOff(e))}
+						on:click={() => toggleFlag('codex_review')}
 					>
 						<span class="ws-flag-led" aria-hidden="true"></span>
 						<span class="ws-flag-name">{profile.codex_review ? '开' : '关'}</span>

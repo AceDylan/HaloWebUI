@@ -50,7 +50,9 @@
 
 	// a saved model the list does not have (listing failed, or set by hand) stays selectable
 	const modelOptions = (list: { id: string; name: string }[], current: string) =>
-		current && !list.some((m) => m.id === current) ? [{ id: current, name: current }, ...list] : list;
+		current && !list.some((m) => m.id === current)
+			? [{ id: current, name: current }, ...list]
+			: list;
 
 	const clockText = (at: number) => {
 		const d = new Date(at * 1000);
@@ -60,7 +62,10 @@
 
 	const toggleAux = (task: string) => (auxOpen = { ...auxOpen, [task]: !auxOpen[task] });
 	const toggleAll = () =>
-		(auxOpen = Object.fromEntries(auxTasks.map((task) => [task, !allOpen])) as Record<string, boolean>);
+		(auxOpen = Object.fromEntries(auxTasks.map((task) => [task, !allOpen])) as Record<
+			string,
+			boolean
+		>);
 </script>
 
 <!-- sub-agents -->
@@ -105,7 +110,9 @@
 	<header class="hr-card-head">
 		<div class="hr-card-heading">
 			<h3 class="hr-card-title">媒体识别</h3>
-			<p class="hr-card-hint">语音、图片、视频先交给它转成文字（只列原生多模态模型），失败再走各入口原来的路。</p>
+			<p class="hr-card-hint">
+				语音、图片、视频先交给它转成文字（只列原生多模态模型），失败再走各入口原来的路。
+			</p>
 		</div>
 	</header>
 	<div class="hr-fields">
@@ -135,7 +142,8 @@
 				/>
 				<span class="hr-note">秒（{MEDIA_TIMEOUT_MIN}–{MEDIA_TIMEOUT_MAX}）</span>
 				{#if mediaTimeoutInvalid}
-					<span class="hr-lane-warn">请输入 {MEDIA_TIMEOUT_MIN}–{MEDIA_TIMEOUT_MAX} 之间的整数</span>
+					<span class="hr-lane-warn">请输入 {MEDIA_TIMEOUT_MIN}–{MEDIA_TIMEOUT_MAX} 之间的整数</span
+					>
 				{/if}
 			</span>
 		</label>
@@ -189,7 +197,9 @@
 		{/if}
 		<div class="hr-fields">
 			<div class="hr-field" data-agy="card" data-jump="agy-card">
-				<div class="hr-field-label">回答卡片<small>HTML 卡片先用它，失败或超时过半走网关 agy</small></div>
+				<div class="hr-field-label">
+					回答卡片<small>HTML 卡片先用它，失败或超时过半走网关 agy</small>
+				</div>
 				<div class="hr-field-ctl">
 					<select
 						class="glass-input hr-select"
@@ -202,7 +212,9 @@
 						{/each}
 					</select>
 					{#if !agyPrefs.card.signed_in}
-						<p class="hr-note hr-note-warn">没有 Google 登录凭据，卡片不会尝试 offiagy，只走网关 agy。</p>
+						<p class="hr-note hr-note-warn">
+							没有 Google 登录凭据，卡片不会尝试 offiagy，只走网关 agy。
+						</p>
 					{/if}
 				</div>
 			</div>
@@ -210,7 +222,9 @@
 				<p class="hr-probe-error hr-pad-top">协作台部分读取失败：{agyPrefs.teams.error}</p>
 			{:else}
 				<div class="hr-field" data-agy="ui" data-jump="agy-ui">
-					<div class="hr-field-label">界面任务起点<small>没点名执行器的前端 / UI 成员从这里开始</small></div>
+					<div class="hr-field-label">
+						界面任务起点<small>没点名执行器的前端 / UI 成员从这里开始</small>
+					</div>
 					<div class="hr-field-ctl">
 						<div class="hr-picker" role="radiogroup" aria-label="界面任务起点">
 							{#each agyChoices as c (c.name)}
@@ -231,9 +245,15 @@
 					</div>
 				</div>
 				<div class="hr-field" data-agy="offiagy-model" data-jump="agy-offiagy">
-					<div class="hr-field-label">offiagy 模型<small>协作台和 /offiagy 用 Google 账号跑 AGY 时</small></div>
+					<div class="hr-field-label">
+						offiagy 模型<small>协作台和 /offiagy 用 Google 账号跑 AGY 时</small>
+					</div>
 					<div class="hr-field-ctl">
-						<select class="glass-input hr-select" aria-label="offiagy 模型" bind:value={agyDraft.offiagy_model}>
+						<select
+							class="glass-input hr-select"
+							aria-label="offiagy 模型"
+							bind:value={agyDraft.offiagy_model}
+						>
 							<option value="">AGY 默认（agy 自己的设置）</option>
 							{#each modelOptions(agyModels, agyDraft.offiagy_model) as m (m.id)}
 								<option value={m.id}>{m.name === m.id ? m.id : `${m.name} · ${m.id}`}</option>
@@ -252,12 +272,16 @@
 		<div class="hr-card-heading">
 			<h3 class="hr-card-title">
 				辅助任务
-				<span class="hr-tag">{auxCustomCount} 项单独指定 · {auxTasks.length - auxCustomCount} 项跟随</span>
+				<span class="hr-tag"
+					>{auxCustomCount} 项单独指定 · {auxTasks.length - auxCustomCount} 项跟随</span
+				>
 				{#if auxChanged.size > 0}
 					<span class="hr-tag hr-tag-warn">未保存 {auxChanged.size}</span>
 				{/if}
 			</h3>
-			<p class="hr-card-hint">压缩上下文、起标题、提取网页这类小活儿；「跟随主模型」就用对话主模型和它的兜底链。</p>
+			<p class="hr-card-hint">
+				压缩上下文、起标题、提取网页这类小活儿；「跟随主模型」就用对话主模型和它的兜底链。
+			</p>
 		</div>
 		{#if auxTasks.length}
 			<button type="button" class="hr-mini-btn hr-nowrap" on:click={toggleAll}>
@@ -295,7 +319,9 @@
 						></span>
 						<span class="hr-aux-model">{modelLabel(row.model)}</span>
 						{#if row.model && row.fallback.length}
-							<span class="hr-aux-chain">› {row.fallback.map((id) => modelLabel(id)).join(' › ')}</span>
+							<span class="hr-aux-chain"
+								>› {row.fallback.map((id) => modelLabel(id)).join(' › ')}</span
+							>
 						{/if}
 					</span>
 					<span class="hr-chev" aria-hidden="true"></span>

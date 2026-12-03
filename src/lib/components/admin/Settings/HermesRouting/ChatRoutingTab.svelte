@@ -37,7 +37,9 @@
 	<header class="hr-card-head">
 		<div class="hr-card-heading">
 			<h3 class="hr-card-title">对话主模型</h3>
-			<p class="hr-card-hint">网页、Telegram、QQ 和定时任务默认都由它回答；对话里单独选过模型的不受影响。</p>
+			<p class="hr-card-hint">
+				网页、Telegram、QQ 和定时任务默认都由它回答；对话里单独选过模型的不受影响。
+			</p>
 		</div>
 	</header>
 
@@ -112,9 +114,7 @@
 		</div>
 
 		<div class="hr-field" data-jump="overrides" data-effort-overrides>
-			<div class="hr-field-label">
-				按模型单独设置<small>只对不走全局同步的模型生效</small>
-			</div>
+			<div class="hr-field-label">按模型单独设置</div>
 			<div class="hr-field-ctl">
 				<button
 					type="button"
@@ -127,7 +127,10 @@
 				</button>
 				{#if overridesOpen}
 					<div class="hr-overrides-list">
-						<p class="hr-note">例如 Claude、原生 Gemini；设为「跟随全局」就是去掉单独设置。</p>
+						<p class="hr-note">
+							只对不走全局同步的模型生效（如 Claude、原生
+							Gemini）；设为「跟随全局」就是去掉单独设置。
+						</p>
 						{#each overrideEntries as [key, eff] (key)}
 							<div class="hr-override-row" data-override={key}>
 								<span class="hr-model-name">{modelLabel(key)}</span>

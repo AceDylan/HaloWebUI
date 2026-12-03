@@ -617,7 +617,13 @@
 				</HaloSegTabs>
 			</div>
 
-			<div class="hr-panel" role="tabpanel" aria-label="对话路由" data-tab-panel="chat" hidden={tab !== 'chat'}>
+			<div
+				class="hr-panel"
+				role="tabpanel"
+				aria-label="对话路由"
+				data-tab-panel="chat"
+				hidden={tab !== 'chat'}
+			>
 				<ChatRoutingTab
 					bind:draft
 					{modelIds}
@@ -658,7 +664,13 @@
 					{refreshAgyModels}
 				/>
 			</div>
-			<div class="hr-panel" role="tabpanel" aria-label="/work 策略" data-tab-panel="work" hidden={tab !== 'work'}>
+			<div
+				class="hr-panel"
+				role="tabpanel"
+				aria-label="/work 策略"
+				data-tab-panel="work"
+				hidden={tab !== 'work'}
+			>
 				<WorkStrategyTab
 					response={workRes}
 					bind:draft={workDraft}
@@ -668,7 +680,13 @@
 					retry={loadWork}
 				/>
 			</div>
-			<div class="hr-panel" role="tabpanel" aria-label="模型库" data-tab-panel="models" hidden={tab !== 'models'}>
+			<div
+				class="hr-panel"
+				role="tabpanel"
+				aria-label="模型库"
+				data-tab-panel="models"
+				hidden={tab !== 'models'}
+			>
 				<ModelLibraryTab
 					{models}
 					authProviders={snap.auth_providers ?? []}

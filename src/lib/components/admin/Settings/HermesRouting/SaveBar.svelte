@@ -49,7 +49,9 @@
 			</div>
 			{#each groups as group (group.id)}
 				<div class="hr-pop-group" data-change-group={group.id}>
-					<div class="hr-pop-tab">{group.label}<span class="hr-pop-n">{group.items.length}</span></div>
+					<div class="hr-pop-tab">
+						{group.label}<span class="hr-pop-n">{group.items.length}</span>
+					</div>
 					{#each group.items as item, index (`${index}:${item.line}`)}
 						<button
 							type="button"
@@ -65,9 +67,13 @@
 	<div class="hr-bar-text">
 		{#if conflict}
 			<span class="hr-bar-alert">配置刚被别处改过</span>
-			<button type="button" class="hr-link-text" on:click={() => dispatch('reload')}>重新读取</button>
+			<button type="button" class="hr-link-text" on:click={() => dispatch('reload')}
+				>重新读取</button
+			>
 		{:else if mediaTimeoutInvalid}
-			<span class="hr-bar-alert">媒体识别超时需为 {MEDIA_TIMEOUT_MIN}–{MEDIA_TIMEOUT_MAX} 秒的整数</span>
+			<span class="hr-bar-alert"
+				>媒体识别超时需为 {MEDIA_TIMEOUT_MIN}–{MEDIA_TIMEOUT_MAX} 秒的整数</span
+			>
 		{:else if dirty}
 			<button
 				type="button"
@@ -85,8 +91,11 @@
 			<span class="hr-bar-idle">没有未保存的改动</span>
 		{/if}
 	</div>
-	<button type="button" class="halo-wb-opt" disabled={!dirty || saving} on:click={() => dispatch('discard')}
-		>放弃</button
+	<button
+		type="button"
+		class="halo-wb-opt"
+		disabled={!dirty || saving}
+		on:click={() => dispatch('discard')}>放弃</button
 	>
 	<button
 		type="button"

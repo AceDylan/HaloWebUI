@@ -133,10 +133,16 @@
 		border-color: var(--scifi-cyan, #5ee7ff);
 		background: rgb(94 231 255 / 0.12);
 	}
+	/* inline in the pill row: none of the app-wide select box (padding, fill, border) */
 	.hr-oauth-select {
-		background: transparent;
+		background-color: transparent;
+		background-position: right 0 center;
+		background-size: 1em 1em;
+		padding: 0.05rem 1.15rem 0.05rem 0;
+		line-height: 1.25;
 		border: 0;
 		outline: 0;
+		box-shadow: none;
 		font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
 		font-size: 0.75rem;
 		color: inherit;

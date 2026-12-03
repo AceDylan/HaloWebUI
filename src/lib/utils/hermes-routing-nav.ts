@@ -33,7 +33,8 @@ export const routingSpot = (path: string): HermesSpot => {
 	if (path === 'fallback') return { tab: 'chat', jump: 'fallback', lane: 'chat' };
 	if (path === 'reasoning_effort') return { tab: 'chat', jump: 'effort', lane: 'chat' };
 	if (path.startsWith('reasoning_overrides')) return { tab: 'chat', jump: 'overrides' };
-	if (path.startsWith('delegation.')) return { tab: 'background', jump: 'delegation', lane: 'delegation' };
+	if (path.startsWith('delegation.'))
+		return { tab: 'background', jump: 'delegation', lane: 'delegation' };
 	if (path.startsWith('media.')) return { tab: 'background', jump: 'media', lane: 'media' };
 	const aux = /^auxiliary\.([^.]+)/.exec(path);
 	if (aux) return { tab: 'background', jump: `aux:${aux[1]}`, task: aux[1] };
@@ -103,8 +104,13 @@ export const changesByTab = (items: HermesChangeItem[]) =>
 /** The gateway row keeps a few connected platforms as their own chips; past that they fold into
  * one chip (the ones with a problem always stay on their own). */
 export const GATEWAY_MAX_OK_CHIPS = 3;
-export const foldPlatforms = <T extends { tone: string }>(platforms: T[], max = GATEWAY_MAX_OK_CHIPS) => {
+export const foldPlatforms = <T extends { tone: string }>(
+	platforms: T[],
+	max = GATEWAY_MAX_OK_CHIPS
+) => {
 	const ok = platforms.filter((platform) => platform.tone === 'ok');
 	const problems = platforms.filter((platform) => platform.tone !== 'ok');
-	return ok.length > max ? { shown: problems, folded: ok } : { shown: platforms, folded: [] as T[] };
+	return ok.length > max
+		? { shown: problems, folded: ok }
+		: { shown: platforms, folded: [] as T[] };
 };

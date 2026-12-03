@@ -38,7 +38,9 @@
 			<span class="hr-gw-pulse" aria-hidden="true"></span>{gateway.label}
 		</span>
 		{#if gateway.version}
-			<span class="hr-gw-chip hr-gw-version" title="Hermes 版本">Hermes {gateway.version}</span>
+			<span class="hr-gw-chip hr-gw-version" title="Hermes 版本"
+				><span class="hr-gw-vname">Hermes </span>{gateway.version}</span
+			>
 		{/if}
 		{#if gateway.gatewayState}
 			<span class="hr-gw-chip" data-tone="warn">{gateway.gatewayState}</span>

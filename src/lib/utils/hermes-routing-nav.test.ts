@@ -19,8 +19,14 @@ describe('hermes page places', () => {
 		expect(routingSpot('main')).toEqual({ tab: 'chat', jump: 'main', lane: 'chat' });
 		expect(routingSpot('fallback').jump).toBe('fallback');
 		expect(routingSpot('reasoning_effort')).toMatchObject({ tab: 'chat', jump: 'effort' });
-		expect(routingSpot('reasoning_overrides.claude-chat')).toEqual({ tab: 'chat', jump: 'overrides' });
-		expect(routingSpot('delegation.fallback')).toMatchObject({ tab: 'background', lane: 'delegation' });
+		expect(routingSpot('reasoning_overrides.claude-chat')).toEqual({
+			tab: 'chat',
+			jump: 'overrides'
+		});
+		expect(routingSpot('delegation.fallback')).toMatchObject({
+			tab: 'background',
+			lane: 'delegation'
+		});
 		expect(routingSpot('media.timeout')).toMatchObject({ tab: 'background', jump: 'media' });
 		expect(routingSpot('auxiliary.web_extract.fallback')).toEqual({
 			tab: 'background',

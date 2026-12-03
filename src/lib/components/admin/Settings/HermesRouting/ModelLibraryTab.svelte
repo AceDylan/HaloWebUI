@@ -61,7 +61,9 @@
 	<header class="hr-card-head">
 		<div class="hr-card-heading">
 			<h3 class="hr-card-title">可用模型</h3>
-			<p class="hr-card-hint">实时读取 Hermes 网关模型和已登录账号的模型；「测试」会发一条真实的小请求。</p>
+			<p class="hr-card-hint">
+				实时读取 Hermes 网关模型和已登录账号的模型；「测试」会发一条真实的小请求。
+			</p>
 		</div>
 		<div class="hr-head-actions">
 			{#if oauthModels.length > 0}
@@ -92,8 +94,10 @@
 				{#if m.vision}<span class="hr-tag hr-tag-on">原生看图</span>{/if}
 				{#if m.id === main}<span class="hr-tag hr-tag-main">主模型</span>{/if}
 				<span class="flex-1"></span>
-				<span class="hr-probe" data-state={probes[m.id]?.state ?? 'idle'} title={probeTitle(probes[m.id])}
-					>{probeText(probes[m.id])}</span
+				<span
+					class="hr-probe"
+					data-state={probes[m.id]?.state ?? 'idle'}
+					title={probeTitle(probes[m.id])}>{probeText(probes[m.id])}</span
 				>
 				<button
 					type="button"
@@ -108,12 +112,18 @@
 		<div class="hr-oauth-box" data-oauth-models>
 			<div class="hr-oauth-head">
 				<span class="hr-dot" data-family="gpt" aria-hidden="true"></span>
-				<span class="hr-model-name">{authProviders.map((p) => p.label).join(' / ') || '已登录账号'}</span>
+				<span class="hr-model-name"
+					>{authProviders.map((p) => p.label).join(' / ') || '已登录账号'}</span
+				>
 				<span class="hr-tag hr-tag-on">已登录</span>
 				<span class="hr-tag">{oauthModels.length} 个模型</span>
 			</div>
 			<div class="hr-oauth-controls">
-				<select class="glass-input hr-select" aria-label="已登录账号模型" bind:value={selectedOAuthModel}>
+				<select
+					class="glass-input hr-select"
+					aria-label="已登录账号模型"
+					bind:value={selectedOAuthModel}
+				>
 					{#each oauthModels as m (m.id)}
 						<option value={m.id}>{modelLabel(m.id)}</option>
 					{/each}
@@ -121,7 +131,8 @@
 				<span
 					class="hr-probe"
 					data-state={probes[selectedOAuthModel]?.state ?? 'idle'}
-					title={probeTitle(probes[selectedOAuthModel])}>{probeText(probes[selectedOAuthModel])}</span
+					title={probeTitle(probes[selectedOAuthModel])}
+					>{probeText(probes[selectedOAuthModel])}</span
 				>
 				<button
 					type="button"
@@ -149,7 +160,9 @@
 	<header class="hr-card-head">
 		<div class="hr-card-heading">
 			<h3 class="hr-card-title">改动记录</h3>
-			<p class="hr-card-hint">每次保存前都备份了整份配置；回滚只恢复模型这几项，「AGY 优先」的改动不记在这里。</p>
+			<p class="hr-card-hint">
+				每次保存前都备份了整份配置；回滚只恢复模型这几项，「AGY 优先」的改动不记在这里。
+			</p>
 		</div>
 	</header>
 	{#if history.length === 0}

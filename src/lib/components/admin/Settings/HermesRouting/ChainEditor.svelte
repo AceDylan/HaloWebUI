@@ -35,35 +35,38 @@
 		<span class="hr-chain-empty">{emptyText}</span>
 	{/if}
 	{#each chain as id, i (id)}
-		{#if i > 0}<span class="hr-link" aria-hidden="true"></span>{/if}
-		<span class="hr-chip" role="listitem" data-model={id}>
-			<span class="hr-chip-no">{i + 1}</span>
-			<span class="hr-dot" data-family={modelFamily(id)} aria-hidden="true"></span>
-			<span class="hr-chip-name">{modelLabel(id)}</span>
-			<span class="hr-chip-tools">
-				<button
-					type="button"
-					class="hr-chip-btn"
-					disabled={i === 0}
-					title="往前挪"
-					aria-label="把 {id} 往前挪"
-					on:click={() => emit(chainMove(chain, i, -1))}>‹</button
-				>
-				<button
-					type="button"
-					class="hr-chip-btn"
-					disabled={i === chain.length - 1}
-					title="往后挪"
-					aria-label="把 {id} 往后挪"
-					on:click={() => emit(chainMove(chain, i, 1))}>›</button
-				>
-				<button
-					type="button"
-					class="hr-chip-btn hr-chip-del"
-					title="移除"
-					aria-label="移除 {id}"
-					on:click={() => emit(chainRemove(chain, i))}>×</button
-				>
+		<!-- the conduit travels with the chip it leads into, so a wrapped row never ends on one -->
+		<span class="hr-chain-item" role="listitem">
+			{#if i > 0}<span class="hr-link" aria-hidden="true"></span>{/if}
+			<span class="hr-chip" data-model={id}>
+				<span class="hr-chip-no">{i + 1}</span>
+				<span class="hr-dot" data-family={modelFamily(id)} aria-hidden="true"></span>
+				<span class="hr-chip-name">{modelLabel(id)}</span>
+				<span class="hr-chip-tools">
+					<button
+						type="button"
+						class="hr-chip-btn"
+						disabled={i === 0}
+						title="往前挪"
+						aria-label="把 {id} 往前挪"
+						on:click={() => emit(chainMove(chain, i, -1))}>‹</button
+					>
+					<button
+						type="button"
+						class="hr-chip-btn"
+						disabled={i === chain.length - 1}
+						title="往后挪"
+						aria-label="把 {id} 往后挪"
+						on:click={() => emit(chainMove(chain, i, 1))}>›</button
+					>
+					<button
+						type="button"
+						class="hr-chip-btn hr-chip-del"
+						title="移除"
+						aria-label="移除 {id}"
+						on:click={() => emit(chainRemove(chain, i))}>×</button
+					>
+				</span>
 			</span>
 		</span>
 	{/each}
@@ -112,6 +115,11 @@
 		align-items: center;
 		gap: 0.35rem;
 		min-height: 1.9rem;
+	}
+	.hr-chain-item {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.35rem;
 	}
 	.hr-chain-empty {
 		font-size: 0.72rem;

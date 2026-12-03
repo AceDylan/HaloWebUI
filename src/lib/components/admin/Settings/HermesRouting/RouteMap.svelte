@@ -147,7 +147,9 @@
 					class="hr-lane"
 					data-lane={lane.key}
 					data-dirty={changed.has(lane.key) ? '' : undefined}
-					title="到「{hermesTabLabel(group.tab)}」修改{changed.has(lane.key) ? '（有未保存的改动）' : ''}"
+					title="到「{hermesTabLabel(group.tab)}」修改{changed.has(lane.key)
+						? '（有未保存的改动）'
+						: ''}"
 					on:click={() => dispatch('jump', lane.key)}
 				>
 					<span class="hr-lane-title">{lane.title}</span>
@@ -155,7 +157,11 @@
 						{#if lane.kind === 'work'}
 							{#each lane.steps as step, index (step.key)}
 								{#if index > 0}<span class="hr-beam" aria-hidden="true"></span>{/if}
-								<span class="hr-step" data-model={step.runner} data-fixed={step.fixed ? '' : undefined}>
+								<span
+									class="hr-step"
+									data-model={step.runner}
+									data-fixed={step.fixed ? '' : undefined}
+								>
 									<span class="hr-step-k">{step.title}</span>
 									{#if !step.fixed}<span class="hr-step-v">{step.runner}</span>{/if}
 								</span>
@@ -166,7 +172,8 @@
 								class:hr-follow={!lane.primary}
 								data-live={lane.live && lane.primary ? '' : undefined}
 							>
-								{#if lane.live && lane.primary}<span class="hr-orbit" aria-hidden="true"></span>{/if}
+								{#if lane.live && lane.primary}<span class="hr-orbit" aria-hidden="true"
+									></span>{/if}
 								<span
 									class="hr-dot"
 									class:hr-dot-follow={!lane.primary}
@@ -177,10 +184,8 @@
 							{#each lane.chain as id (id)}
 								<span class="hr-beam" aria-hidden="true"></span>
 								<span class="hr-node" data-model={id}>
-									<span class="hr-dot" data-family={modelFamily(id)} aria-hidden="true"></span>{nodeLabel(
-										lane,
-										id
-									)}
+									<span class="hr-dot" data-family={modelFamily(id)} aria-hidden="true"
+									></span>{nodeLabel(lane, id)}
 								</span>
 							{/each}
 							{#if lane.warn}
@@ -188,7 +193,9 @@
 							{/if}
 							{#if lane.meta}
 								<span class="hr-lane-meta"
-									>{lane.meta.k} <b>{lane.meta.v}</b>{lane.meta.unit ? ` ${lane.meta.unit}` : ''}</span
+									>{lane.meta.k} <b>{lane.meta.v}</b>{lane.meta.unit
+										? ` ${lane.meta.unit}`
+										: ''}</span
 								>
 							{/if}
 						{/if}

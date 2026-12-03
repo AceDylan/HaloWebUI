@@ -413,15 +413,17 @@
 		background: rgb(15 23 42 / 0.35);
 	}
 	.work-preset-card:hover {
-		border-color: rgb(59 130 246 / 0.55);
+		border-color: rgb(8 145 178 / 0.5);
 	}
 	.work-preset-card.active {
-		border-color: rgb(37 99 235 / 0.85);
-		background: rgb(59 130 246 / 0.08);
+		border-color: rgb(8 145 178 / 0.75);
+		background: rgb(8 145 178 / 0.07);
+		box-shadow: inset 0 -1.5px 0 rgb(8 145 178);
 	}
 	:global(.dark) .work-preset-card.active {
-		border-color: rgb(96 165 250 / 0.8);
-		background: rgb(59 130 246 / 0.14);
+		border-color: rgb(94 231 255 / 0.55);
+		background: rgb(94 231 255 / 0.07);
+		box-shadow: inset 0 -1.5px 0 rgb(94 231 255 / 0.8);
 	}
 	.work-preset-head {
 		display: flex;
@@ -448,11 +450,8 @@
 		color: #64748b;
 	}
 	.work-preset-state.selected {
-		color: #2563eb;
+		color: var(--scifi-cyan, #0891b2);
 		font-weight: 600;
-	}
-	:global(.dark) .work-preset-state.selected {
-		color: #93c5fd;
 	}
 	.work-editor-head {
 		display: flex;
@@ -508,7 +507,7 @@
 	}
 	:global(.dark) .work-button {
 		color-scheme: dark;
-		background-color: #1e293b;
+		background-color: rgb(9 13 28 / 0.6);
 	}
 	.work-chip {
 		display: inline-flex;

@@ -542,7 +542,7 @@ export const workFlowSummary = (
 		items.push({ key: 'review', title: '审阅修复', ...profile.steps.review });
 	}
 	if (profile.codex_review) {
-		items.push({ key: 'codex_review', title: '独立审查×2', runner: 'codex', fallback: [], fixed: true });
+		items.push({ key: 'codex_review', title: '独立审查×2（Codex）', runner: 'codex', fallback: [], fixed: true });
 	}
 	return items;
 };

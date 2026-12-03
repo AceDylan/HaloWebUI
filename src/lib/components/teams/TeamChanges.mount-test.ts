@@ -252,6 +252,10 @@ describe('ChangesView', () => {
 		target.querySelector('[data-changes-deploy]').click();
 		await sleep(10);
 		expect(api.deployTeamChanges).not.toHaveBeenCalled();
+		// a team planned before strategies: Codex reviews before release
+		expect(document.body.textContent).toContain(
+			'将按顺序执行：交付前独立审查（Codex，最多 2 轮，不通过自动派 Claude 修） → 合并'
+		);
 
 		api.deployTeamChanges.mockResolvedValue({ deploy: { status: 'running' } });
 		api.getTeamChanges.mockResolvedValue({
@@ -399,6 +403,31 @@ describe('ChangesView', () => {
 			{ what: '审查者', text: 'codex 不可用（额度用完），改由 cchclaude 审查', at: 1796260632 }
 		]
 	};
+
+	it('the deploy dialog names the strategy’s reviewer before release, and its rounds', async () => {
+		api.getTeamChanges.mockResolvedValue({
+			...CHANGES,
+			deploy_profile: { configured: true, label: 'HaloWebUI', has_ci: true, cleanup: true, codex_review: true }
+		});
+		await mount({
+			teamId: 'team-1',
+			phase: 'completed',
+			strategy: {
+				presetLabel: '深度多模型',
+				command: '/work 深度',
+				flow: '',
+				review: null,
+				audit: { text: '交付前独立审查（官方 Claude，最多 3 轮）', rounds: 3, runner: 'officlaude', model: 'opus', effort: 'high' },
+				roles: []
+			}
+		});
+		target.querySelector('[data-changes-deploy]').click();
+		await sleep(10);
+		const dialog = document.body.textContent ?? '';
+		expect(dialog).toContain('将按顺序执行：交付前独立审查（官方 Claude · opus (high)，最多 3 轮） → 合并');
+		expect(dialog).toContain('合并前先做交付前独立审查（官方 Claude · opus (high)，最多 3 轮）');
+		expect(dialog).not.toContain('Codex 审查');
+	});
 
 	it('the review before release: who took over and why, the round it is at, who fixes', async () => {
 		api.getTeamChanges.mockResolvedValue({

@@ -12,7 +12,7 @@
 	import EngineMark from './deck/EngineMark.svelte';
 	import MissionHeader from './deck/MissionHeader.svelte';
 	import PipelineStrip from './deck/PipelineStrip.svelte';
-	import { deployHeadline, layerPipeline, uniqueEngines } from './deck/deck';
+	import { deployHeadline, layerPipeline, strategyOf, uniqueEngines } from './deck/deck';
 	import { shortId } from '$lib/components/starcore/run-model';
 
 	/** The conclusion as a page of its own: wide reading column, table of contents, print-friendly. */
@@ -43,7 +43,9 @@
 	// 交付报告: how it ended at a glance — the chain it went through, who flew it, the verdict
 	$: tasks = live?.tasks ?? [];
 	$: deploy = live?.team.deploy ?? null;
-	$: pipeNodes = tasks.length ? layerPipeline(tasks, liveStates(tasks), deploy) : [];
+	$: pipeNodes = tasks.length
+		? layerPipeline(tasks, liveStates(tasks), deploy, { strategy: strategyOf(live?.team, team?.plan, team) })
+		: [];
 	$: acceptance = live?.team.conclusion?.acceptance ?? null;
 	$: verdict =
 		acceptance?.status === 'ready'

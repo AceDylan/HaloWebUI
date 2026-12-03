@@ -367,7 +367,8 @@ export const RUNNER_EVENT_LABEL: Record<string, string> = {
 	question: '等你回答',
 	failed: '失败',
 	stopped: '已停止',
-	fallback: '改派'
+	fallback: '改派',
+	unavailable: '不可用，等你换'
 };
 
 /** Each member's latest activity among the events (newest first scan, stops when all found). */

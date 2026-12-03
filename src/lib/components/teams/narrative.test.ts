@@ -130,6 +130,29 @@ describe('narrative pure engine', () => {
 		expect(items[5].handoffTo[0].member).toBe('dev-b');
 	});
 
+	it('a /work step whose runner cannot work waits for you (who → whom stays a 改派)', () => {
+		const events: TeamEvent[] = [
+			ev(1, { type: 'runner', data: { runner: 'offiagy', phase: 'fallback', to: 'agy', reason: '未登录' }, text: 'offiagy → agy：未登录' }),
+			ev(2, {
+				type: 'runner',
+				data: {
+					runner: 'cchclaude',
+					phase: 'unavailable',
+					reason: '指定的执行来源不可用（cchclaude；这一步设为不可用时暂停问你，备用可选 anyclaude，请选择执行来源后重试）'
+				},
+				text: 'cchclaude 不可用，等你换执行来源'
+			})
+		];
+		const items = groupNarrative(events, TASKS, { cursorSeq: null });
+		expect(items.map((i) => [i.kind, i.badge])).toEqual([
+			['retry', '改派'],
+			['approval', '等你换']
+		]);
+		expect(items[0].body).toContain('offiagy → agy');
+		expect(items[1]).toMatchObject({ title: 'dev-a 等你换执行来源', actionable: 'retry', runnerMeta: 'cchclaude' });
+		expect(items[1].body).toContain('备用可选 anyclaude');
+	});
+
 	it('truncates cleanly for replay cursors and appends deploy milestones only in live mode', () => {
 		const events: TeamEvent[] = [
 			ev(1, { type: 'attempt', text: '开始第 1 次执行' }),

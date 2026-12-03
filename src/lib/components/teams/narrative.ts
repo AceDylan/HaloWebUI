@@ -535,6 +535,40 @@ export const groupNarrative = (
 			continue;
 		}
 
+		// a /work step whose runner cannot work and that may not switch on its own (set to pause and
+		// ask, or no backup left): it waits for you to pick one — needs you, not a failure
+		if (ev.type === 'runner' && ev.data?.phase === 'unavailable') {
+			if (ev.task_id) failedTasks.add(ev.task_id);
+			const runner = String(ev.data?.runner ?? '');
+			items.push({
+				id: `ev-${ev.id}`,
+				seq: ev.seq,
+				endSeq: ev.seq,
+				ts: ev.ts,
+				endTs: ev.ts,
+				durationSec: 0,
+				stepCount: 1,
+				lane: member || LEAD_LANE_ID,
+				member,
+				taskId: ev.task_id,
+				taskKey,
+				stageId,
+				kind: 'approval',
+				badge: '等你换',
+				title: `${member ?? '成员'} 等你换执行来源`,
+				body: String(ev.data?.reason ?? '') || plain || rawText || `${runner} 现在不可用`,
+				files,
+				handoffTo: [],
+				targetLane: null,
+				runnerMeta: runner,
+				delivery: null,
+				steps: [],
+				sourceEvent: ev,
+				actionable: 'retry'
+			});
+			continue;
+		}
+
 		const isFail =
 			['failed', 'blocked'].includes(ev.sub_status ?? '') ||
 			(ev.type === 'runner' && ev.data?.phase === 'failed');

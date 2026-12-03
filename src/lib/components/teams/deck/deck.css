@@ -40,16 +40,16 @@
 	letter-spacing: 0;
 }
 .dk-engine[data-engine='claude'] {
-	--mark: #d9733f;
+	--mark: #b6531f;
 }
 .dk-engine[data-engine='codex'] {
-	--mark: #0f9f6e;
+	--mark: #08784f;
 }
 .dk-engine[data-engine='gemini'] {
-	--mark: #3b7ff0;
+	--mark: #2160cc;
 }
 .dk-engine[data-engine='hermes'] {
-	--mark: hsl(262 70% 56%);
+	--mark: hsl(262 58% 48%);
 }
 .dark .dk-engine[data-engine='claude'] {
 	--mark: #f0956a;

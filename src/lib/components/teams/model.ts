@@ -834,7 +834,7 @@ export const workflowLabel = (
 /** The badge's colors, matching the 协作台 mode cards (多模型 violet, 快速 cyan, 工作流 amber). */
 export const workflowBadgeClass = (workflow: string | null | undefined): string =>
 	workflow === 'dev_pipeline'
-		? 'bg-violet-500/12 text-violet-700 ring-1 ring-inset ring-violet-500/25 dark:text-violet-300'
+		? 'bg-violet-500/12 text-violet-800 ring-1 ring-inset ring-violet-500/30 dark:text-violet-300'
 		: workflow === 'work'
-			? 'bg-amber-500/12 text-amber-700 ring-1 ring-inset ring-amber-500/25 dark:text-amber-300'
-			: 'bg-cyan-500/12 text-cyan-700 ring-1 ring-inset ring-cyan-500/25 dark:text-cyan-300';
+			? 'bg-amber-500/15 text-amber-800 ring-1 ring-inset ring-amber-600/30 dark:text-amber-300'
+			: 'bg-cyan-500/12 text-cyan-800 ring-1 ring-inset ring-cyan-600/30 dark:text-cyan-300';

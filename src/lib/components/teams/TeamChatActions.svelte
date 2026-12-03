@@ -21,6 +21,7 @@
 		type TeamsMeta
 	} from '$lib/apis/teams';
 	import TeamAvatar from './TeamAvatar.svelte';
+	import EngineMark from './deck/EngineMark.svelte';
 	import {
 		avatarKind,
 		EXECUTOR_OPTIONS,
@@ -220,7 +221,7 @@
 </script>
 
 {#if reviewing && plan}
-	<div class="tm-card-quiet flex flex-col gap-2.5 px-3.5 py-3" data-team-chat-plan>
+	<div class="need flex flex-col gap-2.5 px-3.5 py-3" data-tone="user" data-team-chat-plan>
 		{#if plan.summary}
 			<p
 				class="line-clamp-3 whitespace-pre-wrap text-xs leading-relaxed text-gray-700 dark:text-gray-200"
@@ -450,17 +451,25 @@
 	>
 {:else if working}
 	{#if needs.length}
-		<ul class="flex list-none flex-col gap-2 p-0" data-team-chat-needs>
+		<ul class="m-0 flex list-none flex-col gap-2 p-0" data-team-chat-needs>
 			{#each needs as task (task.id)}
 				{@const diagnosis = task.diagnosis?.status === 'ready' ? task.diagnosis : null}
+				{@const asking = task.sub_status === 'waiting_user' || task.status === 'triage'}
 				<li
-					class="tm-card-quiet flex flex-col gap-1.5 px-3.5 py-2.5"
+					class="need m-0 flex flex-col gap-1.5 px-3.5 py-2.5"
+					data-tone={asking ? 'user' : 'fail'}
 					data-team-chat-need={task.sub_status}
 				>
 					<div class="flex min-w-0 items-center gap-2 text-xs">
-						<TeamAvatar kind={avatarKind({ name: task.member })} size={16} status="waiting_user" />
+						<span class="need-tag shrink-0">{asking ? '等你回答' : '没做成'}</span>
+						<TeamAvatar
+							kind={avatarKind({ name: task.member })}
+							size={18}
+							status={asking ? 'waiting_user' : 'failed'}
+						/>
 						<span class="shrink-0 font-medium text-gray-900 dark:text-gray-100">{task.member}</span>
-						<span class="truncate text-gray-500 dark:text-gray-400" title={task.title}
+						<EngineMark runner={task.executor} />
+						<span class="min-w-0 truncate text-gray-500 dark:text-gray-400" title={task.title}
 							>#{task.key} {task.title}</span
 						>
 					</div>
@@ -552,19 +561,64 @@
 		{/if}
 	{/if}
 	{#if stageKey !== 'done'}
-		<button
-			type="button"
-			class="self-start rounded-lg px-1 text-2xs transition disabled:opacity-60 {stopArmed
-				? 'font-medium text-red-600 dark:text-red-400'
-				: 'text-gray-400 hover:text-red-600 dark:hover:text-red-400'}"
-			disabled={busy === 'stop'}
-			on:click={stop}
-			data-team-chat-stop>{busy === 'stop' ? '停止中…' : stopArmed ? '确认停止整个团队？' : '停止团队'}</button
-		>
+		<div class="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5" data-team-chat-controls>
+			<slot name="talk" />
+			<button
+				type="button"
+				class="ml-auto shrink-0 rounded-lg px-1.5 py-0.5 text-2xs transition disabled:opacity-60 {stopArmed
+					? 'font-medium text-red-600 ring-1 ring-red-500/40 dark:text-red-400'
+					: 'text-gray-400 hover:text-red-600 dark:hover:text-red-400'}"
+				disabled={busy === 'stop'}
+				on:click={stop}
+				data-team-chat-stop>{busy === 'stop' ? '停止中…' : stopArmed ? '确认停止整个团队？' : '停止团队'}</button
+			>
+		</div>
 	{/if}
 {/if}
 
 <style>
+	/* what the team needs from you: the one lit block of the card — violet for a question, red
+	   for a step that did not get done */
+	.need {
+		position: relative;
+		border-radius: 12px;
+		border: 1px solid hsl(var(--tm-line-strong));
+		background: hsl(var(--sc-well, var(--tm-surface-2)) / 0.7);
+	}
+	.need[data-tone='user'] {
+		border-color: hsl(var(--tm-violet) / 0.5);
+		background:
+			linear-gradient(180deg, hsl(var(--tm-violet) / 0.1), transparent 75%),
+			hsl(var(--sc-well, var(--tm-surface-2)) / 0.7);
+		box-shadow: 0 0 26px -14px hsl(var(--tm-violet) / 0.8);
+	}
+	.need[data-tone='fail'] {
+		border-color: hsl(var(--tm-bad) / 0.4);
+	}
+	.need::before {
+		content: '';
+		position: absolute;
+		inset: -1px 16px auto;
+		height: 2px;
+		border-radius: 0 0 2px 2px;
+		background: hsl(var(--tm-bad));
+	}
+	.need[data-tone='user']::before {
+		background: hsl(var(--tm-violet));
+	}
+	.need-tag {
+		border-radius: 4px;
+		padding: 0.05rem 0.35rem;
+		font-size: 10.5px;
+		font-weight: 700;
+		letter-spacing: 0.02em;
+		color: hsl(var(--tm-bad));
+		background: hsl(var(--tm-bad) / 0.12);
+	}
+	.need[data-tone='user'] .need-tag {
+		color: hsl(var(--tm-violet));
+		background: hsl(var(--tm-violet) / 0.14);
+	}
 	/* The app's global `select` rule (unlayered) outranks Tailwind's utilities: size these here. */
 	.chat-select {
 		font-size: 0.75rem;

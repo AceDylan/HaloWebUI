@@ -897,14 +897,23 @@ export const deployHeadline = (deploy: Pick<TeamDeployState, 'status'>) =>
  * The deploy pipeline (审查 → 合并 → 推送 → CI → 部署 → 核实 → 清理) as the server reports it; one
  * that failed or was cut off is marked where (the steps after it wait).
  */
-export const deployPipeline = (deploy: Pick<TeamDeployState, 'status' | 'steps'> | null | undefined): PipeNode[] => {
+export const deployPipeline = (
+	deploy: Pick<TeamDeployState, 'status' | 'steps'> | null | undefined,
+	strategy?: WorkStrategy | null
+): PipeNode[] => {
 	const steps = deploy?.steps ?? [];
-	const nodes: PipeNode[] = steps.map((s) => ({
-		key: s.key,
-		label: s.label,
-		...(s.detail ? { sub: s.detail } : {}),
-		state: ({ done: 'done', running: 'active', failed: 'failed', skipped: 'skipped', pending: 'pending' } as Record<string, PipeState>)[s.status] ?? 'pending'
-	}));
+	const audit = deployAuditOf(deploy, strategy);
+	const nodes: PipeNode[] = steps.map((s) => {
+		const state =
+			({ done: 'done', running: 'active', failed: 'failed', skipped: 'skipped', pending: 'pending' } as Record<string, PipeState>)[s.status] ??
+			'pending';
+		// the review before release: who reviews (after a switch), the round, who fixes now
+		if (s.key === 'review' && audit) {
+			const node = auditNode({ ...audit, state }, true);
+			return { ...node, key: s.key, title: [s.label, node.title].filter(Boolean).join('\n') };
+		}
+		return { key: s.key, label: s.label, ...(s.detail ? { sub: s.detail } : {}), state };
+	});
 	const how: PipeState | null = deploy?.status === 'failed' ? 'failed' : deploy?.status === 'interrupted' ? 'stopped' : null;
 	if (!how || !nodes.length) return nodes;
 	let at = -1;

@@ -16,11 +16,14 @@
 	} from '$lib/apis/teams';
 	import { elapsed, now, timeAgo } from './clock';
 	import PipelineStrip from './deck/PipelineStrip.svelte';
-	import { deployPipeline, type PipeNode } from './deck/deck';
+	import { deployAuditOf, deployPipeline, type PipeNode, type WorkStrategy } from './deck/deck';
+	import AuditRounds from './deck/AuditRounds.svelte';
 	import './deck/deck.css';
 
 	export let teamId: string;
 	export let phase: string | null = null;
+	/** The /work strategy the team was planned with: who reviews before release, before it starts. */
+	export let strategy: WorkStrategy | null = null;
 
 	let data: TeamChanges | null = null;
 	let error = '';
@@ -141,13 +144,24 @@
 
 	// 发布流水线: the steps as the server reports them once it ran; before that, the steps this
 	// project's deploy profile will take (nothing it does not have)
+	$: audit = deployAuditOf(deploy, strategy);
 	$: shipNodes = deploy?.steps?.length
-		? deployPipeline(deploy)
+		? deployPipeline(deploy, strategy)
 		: ((): PipeNode[] => {
 				if (!deployProfile || !project) return [];
 				const pending = (key: string, label: string): PipeNode => ({ key, label, state: 'pending' });
 				return [
-					...(deployProfile.codex_review ? [pending('review', 'Codex 审查')] : []),
+					...(deployProfile.codex_review
+						? [
+								strategy?.audit
+									? {
+											...pending('review', '独立审查'),
+											engines: [strategy.audit.runner],
+											...(strategy.audit.rounds ? { sub: `最多 ${strategy.audit.rounds} 轮` } : {})
+										}
+									: pending('review', 'Codex 审查')
+							]
+						: []),
 					pending('merge', `合并到 ${project.base_branch || '主分支'}`),
 					pending('push', '推送'),
 					...(deployProfile.has_ci ? [pending('ci', '等待 CI')] : []),
@@ -299,6 +313,9 @@
 							<div class="ship-pipe" data-deploy-steps>
 								<PipelineStrip nodes={shipNodes} size="sm" label="发布流水线" />
 							</div>
+						{/if}
+						{#if audit && (audit.round || audit.switches.length || audit.state !== 'skipped')}
+							<AuditRounds {audit} />
 						{/if}
 
 						{#if deploy.error}

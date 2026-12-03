@@ -1108,3 +1108,111 @@ button.dk-crew-hit:focus-visible {
 	font-size: 10.5px;
 	color: hsl(var(--tm-muted) / 0.85);
 }
+
+/* --- the review before release: who reviews, the rounds (each one that failed was fixed), switches - */
+.dk-audit {
+	display: flex;
+	min-width: 0;
+	flex-direction: column;
+	gap: 0.45rem;
+	border: 1px solid hsl(var(--tm-line));
+	border-radius: 10px;
+	padding: 0.55rem 0.7rem;
+	font-size: 12px;
+}
+.dk-audit[data-state='active'] {
+	border-color: hsl(var(--sc-hue) / 0.4);
+}
+.dk-audit[data-state='failed'] {
+	border-color: hsl(var(--tm-bad) / 0.4);
+}
+.dk-audit-head {
+	display: flex;
+	min-width: 0;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.35rem 0.6rem;
+}
+.dk-audit-who {
+	display: inline-flex;
+	min-width: 0;
+	align-items: center;
+	gap: 0.3rem;
+	font: 11px/1.4 var(--font-mono);
+	color: hsl(var(--tm-ink) / 0.9);
+}
+.dk-audit-max {
+	font: 10.5px/1 var(--font-mono);
+	color: hsl(var(--tm-muted));
+}
+.dk-audit-list {
+	display: flex;
+	min-width: 0;
+	flex-wrap: wrap;
+	gap: 0.35rem;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+.dk-audit-list > li {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.4rem;
+	border: 1px solid hsl(var(--tm-line));
+	border-radius: 7px;
+	padding: 0.2rem 0.5rem;
+	color: hsl(var(--tm-muted));
+}
+.dk-audit-n {
+	font: 600 10.5px/1 var(--font-mono);
+	color: hsl(var(--tm-muted));
+}
+.dk-audit-text {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.2rem;
+	font-size: 11.5px;
+}
+.dk-audit-fixer {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.25rem;
+}
+.dk-audit-list > li[data-state='fixed'] .dk-audit-text {
+	color: hsl(var(--tm-warn));
+}
+.dk-audit-list > li[data-state='review'],
+.dk-audit-list > li[data-state='fix'] {
+	border-color: hsl(var(--sc-hue) / 0.45);
+	color: hsl(var(--sc-hue));
+}
+.dk-audit-list > li[data-state='review'] .dk-audit-text,
+.dk-audit-list > li[data-state='fix'] .dk-audit-text {
+	color: hsl(var(--sc-hue));
+}
+.dk-audit-list > li[data-state='pass'] {
+	border-color: hsl(var(--tm-ok) / 0.45);
+}
+.dk-audit-list > li[data-state='pass'] .dk-audit-text {
+	color: hsl(var(--tm-ok));
+}
+.dk-audit-list > li[data-state='fail'] {
+	border-color: hsl(var(--tm-bad) / 0.45);
+}
+.dk-audit-list > li[data-state='fail'] .dk-audit-text {
+	color: hsl(var(--tm-bad));
+}
+.dk-audit-switches {
+	display: flex;
+	flex-direction: column;
+	gap: 0.15rem;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+	font-size: 11.5px;
+	color: hsl(var(--tm-warn));
+}
+.dk-audit-switches > li {
+	display: flex;
+	gap: 0.35rem;
+}

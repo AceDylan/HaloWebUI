@@ -259,6 +259,20 @@ describe('the deploy pipeline', () => {
 	it('nothing when there is no pipeline', () => {
 		expect(deployPipeline(null)).toEqual([]);
 	});
+
+	it('its review step says who reviews and the round, not the planned name in its label', () => {
+		const nodes = deployPipeline({
+			status: 'running',
+			steps: [
+				{ key: 'review', label: '交付前独立审查（Codex，最多 2 轮）', status: 'running', detail: '第 2/2 轮 cchclaude 审查中' },
+				{ key: 'merge', label: '合并到主分支', status: 'pending' }
+			],
+			audit: { reviewer: 'cchclaude', label: 'cchclaude', rounds: 2 }
+		} as never);
+		expect(nodes[0]).toMatchObject({ key: 'review', label: '独立审查', engines: ['cchclaude'], sub: '第 2/2 轮', state: 'active' });
+		expect(nodes[0].title).toContain('交付前独立审查（Codex，最多 2 轮）');
+		expect(nodes[1]).toMatchObject({ key: 'merge', label: '合并到主分支', state: 'pending' });
+	});
 });
 
 // --- the /work strategy fields (shapes copied from a team the plugin built and ran: work_strategy.build,

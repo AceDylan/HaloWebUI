@@ -152,7 +152,9 @@ describe('ChangesView', () => {
 			merged: false
 		});
 		await mount({ teamId: 'team-3', phase: 'completed' });
-		expect(target.querySelector('[data-changes-discarded]').textContent).toContain('没有改动，分支已自动清理');
+		expect(target.querySelector('[data-changes-discarded]').textContent).toContain(
+			'没有改动，分支已自动清理'
+		);
 		expect(target.textContent).toContain('重新开一个分支');
 		expect(target.querySelector('[data-changes-merge]')).toBeFalsy();
 		expect(target.querySelector('[data-changes-discard]')).toBeFalsy();
@@ -184,11 +186,16 @@ describe('ChangesView', () => {
 
 	it('offers recovery with the saved log even after the worktree was cleaned', async () => {
 		api.getTeamChanges.mockResolvedValue({
-			...CHANGES, available: false, commits: [], pending: [],
+			...CHANGES,
+			available: false,
+			commits: [],
+			pending: [],
 			deploy: { status: 'interrupted', log: 'saved output' }
 		});
 		await mount({ teamId: 'team-1', phase: 'completed' });
-		expect(target.querySelector('[data-deploy-status="interrupted"]').textContent).toContain('已中断');
+		expect(target.querySelector('[data-deploy-status="interrupted"]').textContent).toContain(
+			'已中断'
+		);
 		const resume = target.querySelector('[data-changes-deploy]');
 		expect(resume.textContent).toContain('恢复发布');
 		resume.click();
@@ -276,11 +283,17 @@ describe('ChangesView', () => {
 		await sleep(20);
 		expect(api.deployTeamChanges).toHaveBeenCalledWith('tok', 'team-1', true, undefined);
 		expect(target.querySelector('[data-deploy-status="succeeded"]')).toBeTruthy();
-		expect(target.querySelector('[data-changes-ci-link]').getAttribute('href')).toContain('/runs/123');
-		expect(target.querySelector('[data-changes-discarded]').textContent).toContain('已发布并清理分支');
+		expect(target.querySelector('[data-changes-ci-link]').getAttribute('href')).toContain(
+			'/runs/123'
+		);
+		expect(target.querySelector('[data-changes-discarded]').textContent).toContain(
+			'已发布并清理分支'
+		);
 		target.querySelector('[data-deploy-log-toggle]').click();
 		await sleep(5);
-		expect(target.querySelector('[data-changes-deploy-log]').textContent).toContain('health=healthy');
+		expect(target.querySelector('[data-changes-deploy-log]').textContent).toContain(
+			'health=healthy'
+		);
 	});
 
 	it('respects codex_review=false from deploy_profile on retry and only sends override when toggled', async () => {
@@ -300,8 +313,12 @@ describe('ChangesView', () => {
 		api.deployTeamChanges.mockResolvedValue({ deploy: { status: 'running' } });
 		await mount({ teamId: 'team-fast', phase: 'completed' });
 
-		expect(target.querySelector('[data-changes-auto-deploy-badge]').textContent).toContain('完成后自动发布部署');
-		expect(target.querySelector('[data-changes-deploy-panel]').textContent).not.toContain('Codex 审查 →');
+		expect(target.querySelector('[data-changes-auto-deploy-badge]').textContent).toContain(
+			'完成后自动发布部署'
+		);
+		expect(target.querySelector('[data-changes-deploy-panel]').textContent).not.toContain(
+			'Codex 审查 →'
+		);
 
 		// Open confirm dialog: checkbox starts unchecked; confirming without toggling sends undefined
 		target.querySelector('[data-changes-deploy]').click();
@@ -328,5 +345,98 @@ describe('ChangesView', () => {
 		confirm2.click();
 		await sleep(20);
 		expect(api.deployTeamChanges).toHaveBeenLastCalledWith('tok', 'team-fast', true, true);
+	});
+
+	// the review before release, as the plugin's deploy recorded it (codex out of quota → cchclaude reviews;
+	// round 1 fails and officlaude fixes; round 2 passes) — deploy.public_state captured mid-run and at the end
+	const FIXING = {
+		status: 'running',
+		steps: [
+			{
+				key: 'review',
+				label: '交付前独立审查（Codex，最多 2 轮）',
+				status: 'running',
+				at: 1796260632,
+				detail: '第 1 轮发现问题，正由 officlaude 修复'
+			},
+			{ key: 'merge', label: '合并到主分支', status: 'pending' },
+			{ key: 'push', label: '推送 origin', status: 'pending' },
+			{ key: 'cleanup', label: '清理分支', status: 'pending' }
+		],
+		audit: { reviewer: 'cchclaude', label: 'cchclaude', rounds: 2, split: 'together' },
+		audit_switches: [
+			{ what: '审查者', text: 'codex 不可用（额度用完），改由 cchclaude 审查', at: 1796260632 }
+		]
+	};
+	const PASSED = {
+		status: 'succeeded',
+		steps: [
+			{
+				key: 'review',
+				label: '交付前独立审查（Codex，最多 2 轮）',
+				status: 'done',
+				at: 1796260632,
+				detail: '第 2 轮审查通过（cchclaude）'
+			},
+			{
+				key: 'merge',
+				label: '合并到主分支',
+				status: 'done',
+				at: 1796260632,
+				detail: 'fast-forward · a5dd34e2'
+			},
+			{ key: 'push', label: '推送 origin', status: 'done', at: 1796260632, detail: '已推送 main' },
+			{
+				key: 'cleanup',
+				label: '清理分支',
+				status: 'done',
+				at: 1796260632,
+				detail: '已清理工作区与分支'
+			}
+		],
+		audit: { reviewer: 'cchclaude', label: 'cchclaude', rounds: 2, split: 'together' },
+		audit_switches: [
+			{ what: '审查者', text: 'codex 不可用（额度用完），改由 cchclaude 审查', at: 1796260632 }
+		]
+	};
+
+	it('the review before release: who took over and why, the round it is at, who fixes', async () => {
+		api.getTeamChanges.mockResolvedValue({
+			...CHANGES,
+			merged: false,
+			deploy: FIXING,
+			deploy_profile: { codex_review: true, cleanup: true }
+		});
+		await mount({ teamId: 'team-1', phase: 'completed' });
+		const node = target.querySelector('[data-deploy-steps] [data-pipe-node="review"]');
+		expect(node.getAttribute('data-state')).toBe('active');
+		expect(node.textContent).toContain('独立审查');
+		expect(node.textContent).toContain('第 1 轮 · officlaude 修复中');
+		const rounds = target.querySelector('[data-audit-rounds]');
+		expect(rounds.querySelector('[data-audit-reviewer]').getAttribute('data-audit-reviewer')).toBe(
+			'cchclaude'
+		);
+		expect(rounds.querySelector('[data-audit-round="1"]').getAttribute('data-state')).toBe('fix');
+		expect(rounds.querySelector('[data-audit-round="2"]').getAttribute('data-state')).toBe('wait');
+		expect(rounds.querySelector('[data-audit-switch]').textContent).toContain(
+			'codex 不可用（额度用完），改由 cchclaude 审查'
+		);
+	});
+
+	it('a review that passed on round 2: round 1 was fixed, round 2 passed', async () => {
+		api.getTeamChanges.mockResolvedValue({
+			...CHANGES,
+			merged: true,
+			deploy: PASSED,
+			deploy_profile: { codex_review: true, cleanup: true }
+		});
+		await mount({ teamId: 'team-1', phase: 'completed' });
+		const rounds = target.querySelector('[data-audit-rounds]');
+		expect(
+			[...rounds.querySelectorAll('[data-audit-round]')].map((r: any) =>
+				r.getAttribute('data-state')
+			)
+		).toEqual(['fixed', 'pass']);
+		expect(target.querySelector('[data-pipe-node="review"]').textContent).toContain('第 2 轮通过');
 	});
 });

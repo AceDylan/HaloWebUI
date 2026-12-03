@@ -1583,7 +1583,7 @@
 							{stage}
 						/>
 					{:else if mobileTab === 'changes'}
-						<ChangesView {teamId} {phase} />
+						<ChangesView {teamId} {phase} strategy={workStrategy} />
 					{/if}
 				{:else if viewMode === 'stream'}
 					<!-- Desktop signature dual-pane: Left structured NarrativeFeed + Right SwimlaneTree + cross-pane connector -->
@@ -1716,7 +1716,7 @@
 					</div>
 				{:else if viewMode === 'changes'}
 					<div class="mx-auto w-full max-w-4xl">
-						<ChangesView {teamId} {phase} />
+						<ChangesView {teamId} {phase} strategy={workStrategy} />
 					</div>
 				{:else}
 					<!-- Classic DAG Board view (preserved 100%) -->
@@ -1806,7 +1806,7 @@
 								</div>
 							{:else if asideTab === 'changes'}
 								<div class="tm-scroll min-h-0 flex-1 overflow-y-auto pr-1">
-									<ChangesView {teamId} {phase} />
+									<ChangesView {teamId} {phase} strategy={workStrategy} />
 								</div>
 							{:else}
 								<div class="min-h-0 flex-1">

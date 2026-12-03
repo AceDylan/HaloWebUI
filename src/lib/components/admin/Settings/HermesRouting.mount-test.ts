@@ -784,8 +784,6 @@ describe('Hermes 网关状态（页头）', () => {
 });
 
 describe('Hermes 模型 tabs', () => {
-	const panel = (root: HTMLElement, id: string) =>
-		root.querySelector<HTMLElement>(`[data-tab-panel="${id}"]`)!;
 	const visible = (root: HTMLElement) =>
 		Array.from(root.querySelectorAll<HTMLElement>('[data-tab-panel]'))
 			.filter((el) => !el.hasAttribute('hidden'))
@@ -849,7 +847,7 @@ describe('Hermes 模型 tabs', () => {
 
 		// one save sends both
 		api.saveHermesRouting.mockResolvedValue(snapshot({ revision: 'rev-2', changes: [] }));
-		root.querySelector<HTMLButtonElement>('.hr-save')!.click();
+		root.querySelector('.hr-save')!.click();
 		await waitFor(() => api.saveHermesRouting.mock.calls.length, 'save');
 		const [, sent] = api.saveHermesRouting.mock.calls[0];
 		expect(sent.main).toBe('gpt-chat');
@@ -860,7 +858,7 @@ describe('Hermes 模型 tabs', () => {
 	it('a lane of the route map opens the block that edits it', async () => {
 		const root = await mount();
 		await waitFor(() => root.querySelector('[data-lane="work-deep"]'), 'work lanes');
-		root.querySelector<HTMLButtonElement>('[data-lane="delegation"]')!.click();
+		root.querySelector('[data-lane="delegation"]')!.click();
 		await waitFor(() => visible(root).join() === 'background', 'background tab');
 		expect(currentUrl()).toBe('/settings/hermes?tab=background');
 		await waitFor(
@@ -868,12 +866,12 @@ describe('Hermes 模型 tabs', () => {
 			'delegation lit'
 		);
 
-		root.querySelector<HTMLButtonElement>('[data-lane="work-deep"]')!.click();
+		root.querySelector('[data-lane="work-deep"]')!.click();
 		await waitFor(() => visible(root).join() === 'work', 'work tab');
 		// the deep preset's editor is the one open
 		await waitFor(() => root.querySelector('[data-work-editor="deep"]'), 'deep editor');
 
-		root.querySelector<HTMLButtonElement>('[data-lane="chat"]')!.click();
+		root.querySelector('[data-lane="chat"]')!.click();
 		await waitFor(() => visible(root).join() === 'chat', 'chat tab');
 		await waitFor(() => root.querySelector('[data-jump="main"]')!.hasAttribute('data-flash'), 'main lit');
 	});
@@ -882,34 +880,34 @@ describe('Hermes 模型 tabs', () => {
 		const root = await mount();
 		await waitFor(() => root.querySelector('[data-lane="work"]'), 'work lanes');
 		// an auxiliary task (后台任务) and a /work preset edit
-		root.querySelector<HTMLButtonElement>('[data-task="compression"] .hr-aux-sum')!.click();
+		root.querySelector('[data-task="compression"] .hr-aux-sum')!.click();
 		await sleep(20);
-		root.querySelector<HTMLButtonElement>('[data-task="compression"] [role="radio"]')!.click();
+		root.querySelector('[data-task="compression"] [role="radio"]')!.click();
 		await sleep(20);
 		const card = root.querySelector('[data-section="work"]')!;
-		card.querySelector<HTMLButtonElement>('[data-work-preset="fast"]')!.click();
+		card.querySelector('[data-work-preset="fast"]')!.click();
 		await waitFor(() => card.querySelector('[data-work-editor="fast"]'), 'fast editor');
 		toggleWorkReview(root, true);
 		await sleep(20);
 		// close the row and go back to the default preset, so the jumps have something to do
-		root.querySelector<HTMLButtonElement>('[data-task="compression"] .hr-aux-sum')!.click();
-		card.querySelector<HTMLButtonElement>('[data-work-preset="default"]')!.click();
+		root.querySelector('[data-task="compression"] .hr-aux-sum')!.click();
+		card.querySelector('[data-work-preset="default"]')!.click();
 		await sleep(20);
 		expect(text(tabButton(root, '后台任务'))).toBe('后台任务 2');
 		expect(text(tabButton(root, '/work 策略'))).toBe('/work 策略 1');
 
 		expect(root.querySelector('.hr-bar-pop')).toBeFalsy();
-		root.querySelector<HTMLButtonElement>('.hr-bar-changes')!.click();
+		root.querySelector('.hr-bar-changes')!.click();
 		await waitFor(() => root.querySelector('.hr-bar-pop'), 'change list');
 		const groups = Array.from(root.querySelectorAll('.hr-pop-group')).map((g) =>
-			g.getAttribute('data-change-group')
+			(g as Element).getAttribute('data-change-group')
 		);
 		expect(groups).toEqual(['background', 'work']);
 		expect(text(root.querySelector('[data-change-group="work"]'))).toContain(
 			'快速 /work · 规划后审阅：关闭 → 开启'
 		);
 
-		root.querySelector<HTMLButtonElement>('[data-change-jump="aux:compression"]')!.click();
+		root.querySelector('[data-change-jump="aux:compression"]')!.click();
 		await waitFor(() => visible(root).join() === 'background', 'background tab');
 		expect(root.querySelector('.hr-bar-pop')).toBeFalsy();
 		// the row opened again and is lit
@@ -919,9 +917,9 @@ describe('Hermes 模型 tabs', () => {
 		);
 		expect(root.querySelector('[data-task="compression"] [role="radio"]')).toBeTruthy();
 
-		root.querySelector<HTMLButtonElement>('.hr-bar-changes')!.click();
+		root.querySelector('.hr-bar-changes')!.click();
 		await waitFor(() => root.querySelector('.hr-bar-pop'), 'change list again');
-		root.querySelector<HTMLButtonElement>('[data-change-group="work"] .hr-pop-item')!.click();
+		root.querySelector('[data-change-group="work"] .hr-pop-item')!.click();
 		await waitFor(() => visible(root).join() === 'work', 'work tab');
 		await waitFor(() => card.querySelector('[data-work-editor="fast"]'), 'fast preset open');
 	});

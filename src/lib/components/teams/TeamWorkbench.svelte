@@ -1641,7 +1641,7 @@
 					</div>
 				{:else if viewMode === 'conclusion'}
 					<div class="mx-auto flex w-full max-w-4xl flex-col gap-3">
-						<div class="tm-card p-5">
+						<div class="dk-panel p-5">
 							<ConclusionView
 								{teamId}
 								title={team.title}
@@ -1659,9 +1659,7 @@
 					</div>
 				{:else if viewMode === 'changes'}
 					<div class="mx-auto w-full max-w-4xl">
-						<div class="tm-card p-5">
-							<ChangesView {teamId} {phase} />
-						</div>
+						<ChangesView {teamId} {phase} />
 					</div>
 				{:else}
 					<!-- Classic DAG Board view (preserved 100%) -->

@@ -15,6 +15,9 @@
 		type TeamChanges
 	} from '$lib/apis/teams';
 	import { elapsed, now, timeAgo } from './clock';
+	import PipelineStrip from './deck/PipelineStrip.svelte';
+	import { deployPipeline, type PipeNode } from './deck/deck';
+	import './deck/deck.css';
 
 	export let teamId: string;
 	export let phase: string | null = null;
@@ -136,23 +139,23 @@
 			'已启动推送部署流水线'
 		);
 
-	const stepIcon = (status: string) =>
-		({
-			done: '✓',
-			running: '…',
-			failed: '✕',
-			skipped: '–',
-			pending: '·'
-		})[status] ?? '·';
-
-	const stepTone = (status: string) =>
-		status === 'done'
-			? 'text-emerald-700 dark:text-emerald-300'
-			: status === 'running'
-				? 'text-sky-700 dark:text-sky-300 font-medium'
-				: status === 'failed'
-					? 'text-red-700 dark:text-red-300 font-medium'
-					: 'text-gray-400 dark:text-gray-500';
+	// 发布流水线: the steps as the server reports them once it ran; before that, the steps this
+	// project's deploy profile will take (nothing it does not have)
+	$: shipNodes = deploy?.steps?.length
+		? deployPipeline(deploy)
+		: ((): PipeNode[] => {
+				if (!deployProfile || !project) return [];
+				const pending = (key: string, label: string): PipeNode => ({ key, label, state: 'pending' });
+				return [
+					...(deployProfile.codex_review ? [pending('review', 'Codex 审查')] : []),
+					pending('merge', `合并到 ${project.base_branch || '主分支'}`),
+					pending('push', '推送'),
+					...(deployProfile.has_ci ? [pending('ci', '等待 CI')] : []),
+					...(deployProfile.has_command ? [pending('deploy', '拉取部署')] : []),
+					...(deployProfile.has_verify ? [pending('verify', '核实线上')] : []),
+					...(deployProfile.cleanup !== false ? [pending('cleanup', '清理分支')] : [])
+				];
+			})();
 
 	const lineClass = (line: string) =>
 		line.startsWith('+++') || line.startsWith('---')
@@ -174,7 +177,7 @@
 	{:else if !project}
 		<div class="text-sm text-gray-500">这个团队不是在项目里做的，没有代码改动可看。</div>
 	{:else}
-		<section class="tm-card flex flex-col gap-3 px-4 py-3.5">
+		<section class="dk-panel flex flex-col gap-3 px-4 py-3.5" data-sc-kind="team">
 			<div class="flex flex-wrap items-center gap-x-2 gap-y-1 text-xsm">
 				<span class="font-semibold text-gray-900 dark:text-gray-50">{project.name}</span>
 				<span class="font-mono text-xs text-gray-500">{project.branch}</span>
@@ -224,10 +227,12 @@
 
 			{#if deployProfile || deploy}
 				<div
-					class="tm-card-quiet flex flex-col gap-2.5 px-3 py-2.5 text-xs"
+					class="ship-panel flex flex-col gap-3 px-3.5 py-3 text-xs"
+					data-tone={deploy?.status ?? 'idle'}
 					data-changes-deploy-panel
 				>
 					<div class="flex flex-wrap items-center gap-x-2 gap-y-1.5">
+						<span class="dk-code">发布</span>
 						<span class="font-semibold text-gray-800 dark:text-gray-100">推送与部署</span>
 						{#if deployProfile?.label}
 							<span class="min-w-0 flex-1 truncate text-gray-500 dark:text-gray-400" title={deployProfile.label}
@@ -250,6 +255,7 @@
 					{#if deploy}
 						<div class="flex flex-wrap items-center gap-x-2.5 gap-y-1" data-deploy-status={deploy.status}>
 							{#if deploy.status === 'running'}
+								<i class="sc-lamp" data-tone="moving" aria-hidden="true" />
 								<span class="tm-shimmer font-medium text-sky-700 dark:text-sky-300"
 									>正在执行推送部署…</span
 								>
@@ -271,6 +277,7 @@
 							{:else if deploy.status === 'skipped'}
 								<span class="font-medium text-amber-700 dark:text-amber-300">已跳过自动部署</span>
 							{:else if deploy.status === 'failed'}
+								<i class="sc-lamp" data-tone="attention" aria-hidden="true" />
 								<span class="font-medium text-red-700 dark:text-red-300">推送部署失败</span>
 								{#if deploy.seconds}
 									<span class="tm-num text-gray-400">用时 {elapsed(deploy.seconds)}</span>
@@ -281,26 +288,17 @@
 									href={deploy.ci_url}
 									target="_blank"
 									rel="noopener noreferrer"
-									class="ml-auto text-sky-700 hover:underline dark:text-sky-300"
+									class="dk-chip ml-auto hover:underline"
+									data-tone="hue"
 									data-changes-ci-link>查看 CI 运行 ↗</a
 								>
 							{/if}
 						</div>
 
-						{#if deploy.steps?.length}
-							<ol class="flex flex-col gap-1" data-deploy-steps>
-								{#each deploy.steps as s (s.key)}
-									<li class="flex min-w-0 items-baseline gap-2 {stepTone(s.status)}">
-										<span class="w-3 shrink-0 text-center font-mono">{stepIcon(s.status)}</span>
-										<span class="shrink-0">{s.label}</span>
-										{#if s.detail}
-											<span class="min-w-0 truncate text-2xs opacity-80" title={s.detail}
-												>{s.detail}</span
-											>
-										{/if}
-									</li>
-								{/each}
-							</ol>
+						{#if shipNodes.length}
+							<div class="ship-pipe" data-deploy-steps>
+								<PipelineStrip nodes={shipNodes} size="sm" label="发布流水线" />
+							</div>
 						{/if}
 
 						{#if deploy.error}
@@ -332,6 +330,11 @@
 						{/if}
 					{/if}
 
+					{#if !deploy && shipNodes.length && canShip}
+						<div class="ship-pipe" data-deploy-plan>
+							<PipelineStrip nodes={shipNodes} size="sm" label="推送部署会走的步骤" summary="never" />
+						</div>
+					{/if}
 					{#if canShip}
 						<div class="flex flex-wrap items-center gap-2 pt-0.5">
 							<button
@@ -355,11 +358,11 @@
 										? '重试推送部署'
 										: '一键推送部署'}</button
 							>
-							<span class="text-2xs text-gray-400">
-								{deployProfile?.codex_review ? 'Codex 审查 → ' : ''}合并到 {project.base_branch} → 推送{deployProfile?.has_ci ? ' → 等待 CI' : ''}{deployProfile?.has_command
-									? ' → 自动拉取部署'
-									: ''}{deployProfile?.has_verify ? ' → 核实线上' : ''} → 清理分支
-							</span>
+							<span class="text-2xs text-gray-400"
+								>{deploy?.status === 'failed' || deploy?.status === 'interrupted'
+									? '重试会重新走一遍推送部署流程'
+									: '按上面的步骤依次执行'}</span
+							>
 							{#if deployProfile?.blocked}
 								<p
 									class="w-full text-2xs text-amber-700 dark:text-amber-300"
@@ -587,3 +590,21 @@
 	confirmLabel="放弃分支"
 	on:confirm={discard}
 />
+
+<style>
+	/* 发布: a recessed bay inside the panel; its edge takes the run's state */
+	.ship-panel {
+		border-radius: 12px;
+		border: 1px solid hsl(var(--tm-line));
+		background: hsl(var(--sc-well, var(--tm-surface-2)) / 0.7);
+	}
+	.ship-panel[data-tone='running'] {
+		border-color: hsl(var(--sc-hue) / 0.4);
+	}
+	.ship-panel[data-tone='failed'] {
+		border-color: hsl(var(--tm-bad) / 0.4);
+	}
+	.ship-pipe {
+		padding: 0.2rem 0.1rem 0;
+	}
+</style>

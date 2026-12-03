@@ -124,7 +124,8 @@
 		color: hsl(var(--tm-ink) / 0.82);
 	}
 	.dk-mission-readouts {
-		flex: none;
+		flex: 0 1 auto;
+		min-width: 0;
 		margin-left: auto;
 	}
 	@media (max-width: 639px) {

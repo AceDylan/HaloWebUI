@@ -1,0 +1,1009 @@
+/*
+ * 任务航线 (the mission track): one vertical energy spine, the team's tasks hung on it in waves,
+ * the stations after them, a closing ring. Prefix `mt-`. Built on the 协作台 tokens (tm-, needs a
+ * [data-teams-ui] ancestor), the starcore hue (--sc-hue, data-sc-kind="team") and deck.css.
+ *
+ * Hierarchy: the spine says how far the run got (lit solid behind it, a fading charge into the
+ * task at work, dashed ahead); a pod's state is its top edge and its lamp (one colour each: at
+ * work the hue, needs you violet, failed red, queued amber, done green, stopped grey); only the
+ * pod at work glows. Motion — the spine's charge, a running pod's edge glint — only for a fine
+ * pointer on a wide screen with motion allowed, transform / opacity only (and only rendered when
+ * the track is told it may move).
+ */
+
+.mt {
+	--mt-gutter: 30px;
+	--mt-x: 14px; /* the spine's centre, in the gutter */
+	--mt-node-y: 13px; /* where every row's node sits, from the row's top */
+	--mt-gap: 14px;
+	--mt-pod-bg: hsl(0 0% 100%);
+	--mt-lit: hsl(var(--sc-hue));
+	--mt-dim: hsl(var(--tm-line-strong));
+	display: flex;
+	min-height: 0;
+	flex-direction: column;
+}
+:is(.dark .mt) {
+	--mt-pod-bg: hsl(226 30% 11%);
+}
+.mt-follow {
+	display: inline-flex;
+	min-height: 26px;
+	align-items: center;
+	gap: 0.4rem;
+	border-radius: 7px;
+	padding: 0.1rem 0.4rem;
+	font-size: 11px;
+	color: hsl(var(--tm-muted));
+	transition: color 0.15s ease;
+}
+.mt-follow:hover {
+	color: hsl(var(--tm-ink));
+}
+.mt-follow:focus-visible {
+	outline: 2px solid hsl(var(--sc-hue) / 0.6);
+	outline-offset: 1px;
+}
+.mt-follow > i {
+	position: relative;
+	width: 22px;
+	height: 12px;
+	border-radius: 9999px;
+	background: hsl(var(--tm-line-strong));
+	transition: background 0.2s ease;
+}
+.mt-follow > i::after {
+	content: '';
+	position: absolute;
+	top: 2px;
+	left: 2px;
+	width: 8px;
+	height: 8px;
+	border-radius: 9999px;
+	background: hsl(var(--tm-surface));
+	box-shadow: 0 1px 2px hsl(0 0% 0% / 0.2);
+	transition: transform 0.2s var(--tm-ease);
+}
+.mt-follow[aria-checked='true'] > i {
+	background: hsl(var(--sc-hue));
+}
+.mt-follow[aria-checked='true'] > i::after {
+	transform: translateX(10px);
+}
+.mt-meta {
+	font: 10.5px/1 var(--font-mono);
+	font-variant-numeric: tabular-nums;
+	color: hsl(var(--tm-muted));
+	white-space: nowrap;
+}
+.mt-scroll {
+	min-height: 0;
+	flex: 1 1 auto;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	padding: 0.85rem 0.9rem 1rem 0.55rem;
+}
+.mt-spine {
+	display: flex;
+	flex-direction: column;
+	gap: var(--mt-gap);
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+.mt-row {
+	position: relative;
+	display: grid;
+	grid-template-columns: var(--mt-gutter) minmax(0, 1fr);
+	align-items: start;
+	min-width: 0;
+	margin: 0;
+}
+.mt-row::marker {
+	content: none;
+}
+.mt-row > .mt-body {
+	grid-column: 2;
+	min-width: 0;
+}
+
+/* --- the spine: one segment per row, from its node down to the next row's node ---------------- */
+.mt-seg {
+	position: absolute;
+	left: calc(var(--mt-x) - 1px);
+	top: var(--mt-node-y);
+	bottom: calc(-1 * (var(--mt-gap) + var(--mt-node-y)));
+	width: 2px;
+	overflow: hidden;
+	border-radius: 2px;
+	pointer-events: none;
+	background: repeating-linear-gradient(180deg, var(--mt-dim) 0 4px, transparent 4px 8px);
+}
+.mt-seg[data-spine='lit'] {
+	background: var(--mt-lit);
+}
+.mt-seg[data-spine='charge'] {
+	background: linear-gradient(180deg, var(--mt-lit), hsl(var(--sc-hue) / 0.35) 55%, hsl(var(--sc-hue) / 0.06));
+}
+.mt-seg[data-spine='user'] {
+	background: linear-gradient(180deg, hsl(var(--tm-violet)), hsl(var(--tm-violet) / 0.08));
+}
+.mt-seg[data-spine='fail'] {
+	background: linear-gradient(180deg, hsl(var(--tm-bad)), hsl(var(--tm-bad) / 0.08));
+}
+.mt-seg > i {
+	position: absolute;
+	inset: 0 0 auto 0;
+	height: 34%;
+	opacity: 0;
+	background: linear-gradient(180deg, transparent, hsl(0 0% 100% / 0.9), transparent);
+	transform: translateY(-100%);
+}
+
+/* --- nodes on the spine ------------------------------------------------------------------------ */
+.mt-node {
+	position: relative;
+	z-index: 1;
+	grid-column: 1;
+	display: grid;
+	place-items: center;
+	width: calc(var(--mt-x) * 2);
+	height: calc(var(--mt-node-y) * 2);
+}
+/* a wave's gate: a small diamond */
+.mt-gate {
+	width: 10px;
+	height: 10px;
+	transform: rotate(45deg);
+	border-radius: 2px;
+	border: 1.5px solid hsl(var(--tm-line-strong));
+	background: hsl(var(--tm-surface));
+}
+.mt-wave[data-state='done'] .mt-gate {
+	border-color: var(--mt-lit);
+	background: var(--mt-lit);
+}
+.mt-wave[data-state='active'] .mt-gate {
+	border-color: var(--mt-lit);
+	background: hsl(var(--tm-surface));
+	box-shadow:
+		0 0 0 3px hsl(var(--sc-hue) / 0.16),
+		0 0 10px hsl(var(--sc-hue) / 0.6);
+}
+.mt-wave[data-state='waiting'] .mt-gate {
+	border-color: hsl(var(--tm-violet));
+	box-shadow: 0 0 0 3px hsl(var(--tm-violet) / 0.16);
+}
+.mt-wave[data-state='failed'] .mt-gate {
+	border-color: hsl(var(--tm-bad));
+	background: hsl(var(--tm-bad));
+}
+.mt-wave[data-state='stopped'] .mt-gate {
+	border-color: hsl(var(--tm-muted));
+}
+/* a station's dot */
+.mt-dot {
+	width: 9px;
+	height: 9px;
+	border-radius: 9999px;
+	border: 1.5px solid hsl(var(--tm-line-strong));
+	background: hsl(var(--tm-surface));
+}
+.mt-station[data-state='done'] .mt-dot {
+	border-color: var(--mt-lit);
+	background: var(--mt-lit);
+}
+.mt-station[data-state='active'] .mt-dot {
+	border-color: var(--mt-lit);
+	box-shadow:
+		0 0 0 3px hsl(var(--sc-hue) / 0.16),
+		0 0 10px hsl(var(--sc-hue) / 0.55);
+}
+.mt-station[data-state='failed'] .mt-dot {
+	border-color: hsl(var(--tm-bad));
+	background: hsl(var(--tm-bad));
+}
+.mt-station[data-state='stopped'] .mt-dot,
+.mt-station[data-state='skipped'] .mt-dot {
+	border-style: dashed;
+	border-color: hsl(var(--tm-muted) / 0.7);
+}
+
+/* --- the lead ---------------------------------------------------------------------------------- */
+.mt-lead .mt-node {
+	height: calc(var(--mt-node-y) * 2 + 2px);
+}
+.mt-lead-hit {
+	display: flex;
+	width: 100%;
+	min-width: 0;
+	min-height: 28px;
+	flex-direction: column;
+	gap: 0.12rem;
+	border-radius: 9px;
+	padding: 0.1rem 0.45rem 0.25rem;
+	margin-left: -0.15rem;
+	text-align: left;
+	color: inherit;
+	background: none;
+	transition: background 0.15s ease;
+}
+.mt-lead-hit:hover {
+	background: hsl(var(--tm-line) / 0.7);
+}
+.mt-lead-hit:focus-visible {
+	outline: 2px solid hsl(var(--sc-hue) / 0.6);
+	outline-offset: 1px;
+}
+.mt-lead-hit[aria-pressed='true'] {
+	background: hsl(var(--sc-hue) / 0.08);
+	box-shadow: inset 0 0 0 1px hsl(var(--sc-hue) / 0.4);
+}
+.mt-lead-id {
+	display: flex;
+	min-width: 0;
+	align-items: baseline;
+	gap: 0.4rem;
+	font-size: 12.5px;
+	line-height: 1.35;
+	color: hsl(var(--tm-ink));
+}
+.mt-lead-role {
+	flex: none;
+	font: 600 10px/1 var(--font-mono);
+	letter-spacing: 0.14em;
+	color: hsl(var(--sc-hue));
+}
+.mt-lead-name {
+	flex: none;
+	font-weight: 600;
+}
+.mt-lead-model {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font: 10.5px/1.3 var(--font-mono);
+	color: hsl(var(--tm-muted));
+}
+.mt-lead-now {
+	display: flex;
+	min-width: 0;
+	align-items: center;
+	gap: 0.4rem;
+	font-size: 11.5px;
+	color: hsl(var(--tm-muted));
+}
+.mt-lead-now > span {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+/* --- a wave's head ----------------------------------------------------------------------------- */
+.mt-wave-head {
+	display: flex;
+	min-width: 0;
+	min-height: calc(var(--mt-node-y) * 2);
+	align-items: center;
+	gap: 0.5rem;
+	font: 600 10.5px/1 var(--font-mono);
+	font-variant-numeric: tabular-nums;
+	letter-spacing: 0.08em;
+	color: hsl(var(--tm-muted));
+}
+.mt-wave-head > b {
+	font-weight: 700;
+	color: hsl(var(--tm-ink) / 0.82);
+}
+.mt-wave[data-state='active'] .mt-wave-head > b {
+	color: hsl(var(--sc-hue));
+}
+.mt-wave[data-state='waiting'] .mt-wave-head > b {
+	color: hsl(var(--tm-violet));
+}
+.mt-wave-head > .mt-rule {
+	height: 1px;
+	min-width: 1rem;
+	flex: 1;
+	background: linear-gradient(90deg, hsl(var(--tm-line-strong)), transparent);
+}
+.mt-par {
+	border-radius: 5px;
+	padding: 0.18rem 0.35rem;
+	font: 600 10px/1 var(--font-mono);
+	letter-spacing: 0.04em;
+	color: hsl(var(--sc-hue));
+	background: hsl(var(--sc-hue) / 0.1);
+}
+
+/* the pods of a wave: one column; two side by side once the track is wide enough */
+.mt-pods {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: 0.55rem;
+	margin: 0.4rem 0 0;
+	padding: 0;
+	list-style: none;
+}
+.mt-pods > li {
+	position: relative;
+	min-width: 0;
+	margin: 0;
+}
+.mt-pods > li::marker {
+	content: none;
+}
+/* the short wire from the spine to a pod */
+.mt-pods > li::before {
+	content: '';
+	position: absolute;
+	top: 17px;
+	left: calc(-1 * (var(--mt-gutter) - var(--mt-x)) + 1px);
+	width: calc(var(--mt-gutter) - var(--mt-x) - 1px);
+	height: 1.5px;
+	background: var(--mt-dim);
+	pointer-events: none;
+}
+.mt-pods > li[data-tone='done']::before {
+	background: hsl(var(--sc-hue) / 0.55);
+}
+.mt-pods > li:is([data-tone='run'], [data-tone='user'], [data-tone='fail'])::before {
+	background: var(--pod-c, var(--mt-lit));
+}
+@container mt-wide (min-width: 600px) {
+	.mt-pods[data-many] {
+		grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+		padding-left: 10px;
+		border-left: 1.5px solid var(--mt-dim);
+		margin-left: calc(-1 * (var(--mt-gutter) - var(--mt-x)) + 1px);
+	}
+	.mt-wave[data-state='done'] .mt-pods[data-many] {
+		border-left-color: hsl(var(--sc-hue) / 0.55);
+	}
+	.mt-wave:is([data-state='active'], [data-state='waiting'], [data-state='failed']) .mt-pods[data-many] {
+		border-left-color: hsl(var(--sc-hue) / 0.75);
+	}
+	.mt-pods[data-many] > li::before {
+		display: none;
+	}
+}
+.mt-scroll {
+	container: mt-wide / inline-size;
+}
+
+/* --- a pod ------------------------------------------------------------------------------------- */
+.mt-pod {
+	--pod-c: hsl(var(--tm-line-strong));
+	position: relative;
+	display: flex;
+	min-width: 0;
+	flex-direction: column;
+	gap: 0.32rem;
+	border-radius: 12px;
+	border: 1px solid hsl(var(--tm-line-strong));
+	background: var(--mt-pod-bg);
+	padding: 0.6rem 0.7rem 0.5rem;
+	transition:
+		opacity 0.2s ease,
+		border-color 0.2s ease,
+		box-shadow 0.2s ease;
+}
+.mt-pod[data-tone='run'] {
+	--pod-c: hsl(var(--sc-hue));
+	border-color: hsl(var(--sc-hue) / 0.45);
+	box-shadow:
+		0 0 0 1px hsl(var(--sc-hue) / 0.08),
+		0 10px 30px -16px hsl(var(--sc-hue) / 0.55);
+}
+.mt-pod[data-tone='user'] {
+	--pod-c: hsl(var(--tm-violet));
+	border-color: hsl(var(--tm-violet) / 0.5);
+	box-shadow:
+		0 0 0 1px hsl(var(--tm-violet) / 0.08),
+		0 10px 30px -16px hsl(var(--tm-violet) / 0.55);
+}
+.mt-pod[data-tone='fail'] {
+	--pod-c: hsl(var(--tm-bad));
+	border-color: hsl(var(--tm-bad) / 0.42);
+}
+.mt-pod[data-tone='wait'] {
+	--pod-c: hsl(var(--tm-warn));
+}
+.mt-pod[data-tone='done'] {
+	--pod-c: hsl(var(--tm-ok));
+}
+.mt-pod[data-tone='stop'] {
+	--pod-c: hsl(var(--tm-muted));
+}
+.mt-pod[data-tone='idle'] {
+	background: transparent;
+	border-style: dashed;
+}
+/* the state's colour along the top edge (the crew card's) */
+.mt-pod::before {
+	content: '';
+	position: absolute;
+	inset: -1px 14px auto;
+	height: 2px;
+	border-radius: 0 0 2px 2px;
+	background: var(--pod-c);
+	opacity: 0;
+	pointer-events: none;
+}
+.mt-pod:is([data-tone='run'], [data-tone='user'], [data-tone='fail'], [data-tone='wait'])::before {
+	opacity: 0.95;
+}
+.mt-pod:is([data-tone='done'], [data-tone='stop'])::before {
+	opacity: 0.55;
+}
+/* a running pod's edge glint (rendered only when motion is allowed) */
+.mt-glint {
+	position: absolute;
+	top: -1px;
+	left: 14px;
+	right: 14px;
+	height: 2px;
+	overflow: hidden;
+	border-radius: 2px;
+	pointer-events: none;
+}
+.mt-glint > i {
+	position: absolute;
+	inset: 0 auto 0 0;
+	width: 32%;
+	opacity: 0;
+	background: linear-gradient(90deg, transparent, hsl(0 0% 100% / 0.95), transparent);
+	transform: translateX(-100%);
+}
+/* the whole pod is the button that picks it (its other controls sit above it) */
+.mt-pod-hit {
+	position: absolute;
+	inset: 0;
+	z-index: 0;
+	border-radius: inherit;
+	cursor: pointer;
+	background: none;
+}
+.mt-pod-hit:focus-visible {
+	outline: 2px solid hsl(var(--sc-hue) / 0.7);
+	outline-offset: 2px;
+}
+.mt-pod > :not(.mt-pod-hit, .mt-glint) {
+	position: relative;
+	z-index: 1;
+	pointer-events: none;
+}
+.mt-pod :is(button, a) {
+	pointer-events: auto;
+}
+@media (hover: hover) {
+	.mt-pod:hover {
+		border-color: hsl(var(--tm-ink) / 0.22);
+	}
+	.mt-pod:is([data-tone='run'], [data-tone='user'], [data-tone='fail']):hover {
+		border-color: var(--pod-c);
+	}
+}
+/* picked: the log shows only this task */
+.mt-pod[data-selected] {
+	border-color: hsl(var(--sc-hue));
+	border-style: solid;
+	box-shadow:
+		0 0 0 1px hsl(var(--sc-hue) / 0.55),
+		0 10px 30px -18px hsl(var(--sc-hue) / 0.6);
+}
+/* a pod in focus: its upstream and downstream stay lit, the rest steps back */
+.mt-pod[data-related='other'] {
+	opacity: 0.55;
+}
+.mt-pod[data-related='up'],
+.mt-pod[data-related='down'] {
+	border-color: hsl(var(--sc-hue) / 0.5);
+}
+.mt-rel {
+	font: 600 9.5px/1 var(--font-mono);
+	letter-spacing: 0.06em;
+	color: hsl(var(--sc-hue));
+}
+/* a pod jumped to (a dependency chip, the log): one pulse */
+.mt-pod[data-flash] {
+	box-shadow: 0 0 0 3px hsl(var(--sc-hue) / 0.35);
+}
+
+.mt-pod-head {
+	display: flex;
+	min-width: 0;
+	align-items: center;
+	gap: 0.45rem;
+}
+.mt-pod-key {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font: 600 10.5px/1.2 var(--font-mono);
+	letter-spacing: 0.06em;
+	color: hsl(var(--tm-muted));
+}
+.mt-pod-key > b {
+	font-weight: 700;
+	color: hsl(var(--tm-ink) / 0.86);
+}
+.mt-pod-key > i {
+	display: inline-block;
+	width: 3px;
+	height: 3px;
+	margin: 0 0.4rem;
+	border-radius: 9999px;
+	vertical-align: middle;
+	background: currentColor;
+	opacity: 0.7;
+}
+.mt-pod-state {
+	display: inline-flex;
+	flex: none;
+	align-items: center;
+	gap: 0.3rem;
+	margin-left: auto;
+	font-size: 11px;
+	font-weight: 600;
+	color: var(--pod-c);
+}
+.mt-pod[data-tone='idle'] .mt-pod-state,
+.mt-pod[data-tone='stop'] .mt-pod-state {
+	font-weight: 500;
+	color: hsl(var(--tm-muted));
+}
+.mt-pod[data-tone='done'] .mt-pod-state {
+	color: hsl(158 64% 32%);
+}
+:is(.dark .mt-pod[data-tone='done'] .mt-pod-state) {
+	color: hsl(var(--tm-ok));
+}
+.mt-lamp {
+	width: 6px;
+	height: 6px;
+	border-radius: 9999px;
+	background: var(--pod-c);
+}
+.mt-pod:is([data-tone='run'], [data-tone='user']) .mt-lamp {
+	box-shadow: 0 0 6px var(--pod-c);
+}
+.mt-pod-clock {
+	flex: none;
+	font: 600 10.5px/1 var(--font-mono);
+	font-variant-numeric: tabular-nums;
+	color: hsl(var(--tm-muted));
+}
+.mt-pod[data-tone='run'] .mt-pod-clock {
+	color: hsl(var(--sc-hue));
+}
+.mt-pod-title {
+	display: -webkit-box;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 2;
+	overflow: hidden;
+	font-size: 13px;
+	font-weight: 600;
+	line-height: 1.4;
+	color: hsl(var(--tm-ink));
+	word-break: break-word;
+}
+.mt-pod[data-tone='idle'] .mt-pod-title {
+	color: hsl(var(--tm-ink) / 0.7);
+	font-weight: 500;
+}
+.mt-pod-crew {
+	display: flex;
+	min-width: 0;
+	align-items: center;
+	gap: 0.4rem;
+	font-size: 11.5px;
+	color: hsl(var(--tm-ink) / 0.8);
+}
+.mt-pod-crew > .mt-who {
+	flex: none;
+	max-width: 45%;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-weight: 600;
+}
+.mt-run {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font: 10.5px/1.4 var(--font-mono);
+	color: hsl(var(--tm-muted));
+}
+.mt-run[data-planned] {
+	font-style: italic;
+	opacity: 0.7;
+}
+.mt-switch {
+	display: flex;
+	min-width: 0;
+	flex-direction: column;
+	font: 10.5px/1.45 var(--font-mono);
+	color: hsl(var(--tm-warn));
+}
+:is(html:not(.dark) .mt-switch) {
+	color: hsl(32 88% 36%);
+}
+.mt-switch-why {
+	display: none;
+	font-family: var(--font-sans);
+	font-size: 11px;
+	color: hsl(var(--tm-muted));
+}
+@media (hover: none) {
+	.mt-switch-why {
+		display: block;
+	}
+}
+.mt-pod-now {
+	display: flex;
+	min-width: 0;
+	align-items: center;
+	gap: 0.35rem;
+	font: 11px/1.4 var(--font-mono);
+	color: hsl(var(--tm-ink) / 0.86);
+}
+.mt-pod-now > .mt-now-mark {
+	flex: none;
+	color: hsl(var(--sc-hue));
+}
+.mt-pod-now > .mt-now-text {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.mt-meter {
+	position: relative;
+	height: 3px;
+	overflow: hidden;
+	border-radius: 9999px;
+	background: hsl(var(--tm-line-strong));
+}
+.mt-meter > i {
+	position: absolute;
+	inset: 0;
+	transform-origin: left;
+	border-radius: inherit;
+	background: hsl(var(--sc-hue));
+	transition: transform 1s linear;
+}
+.mt-meter[data-over] > i {
+	background: hsl(var(--tm-warn));
+}
+.mt-need {
+	display: flex;
+	min-width: 0;
+	align-items: flex-start;
+	gap: 0.5rem;
+	border-radius: 8px;
+	padding: 0.4rem 0.45rem 0.4rem 0.55rem;
+	font-size: 11.5px;
+	line-height: 1.45;
+	color: hsl(var(--tm-ink) / 0.86);
+	background: color-mix(in srgb, var(--pod-c) 9%, transparent);
+	box-shadow: inset 2px 0 0 var(--pod-c);
+}
+.mt-need > p {
+	display: -webkit-box;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 2;
+	min-width: 0;
+	flex: 1;
+	margin: 0;
+	overflow: hidden;
+	word-break: break-word;
+}
+.mt-need-btn {
+	flex: none;
+	align-self: center;
+	border-radius: 7px;
+	padding: 0.25rem 0.55rem;
+	font-size: 11px;
+	font-weight: 600;
+	color: var(--pod-c);
+	border: 1px solid color-mix(in srgb, var(--pod-c) 50%, transparent);
+	background: hsl(var(--tm-surface));
+}
+.mt-need-btn:hover {
+	background: color-mix(in srgb, var(--pod-c) 12%, hsl(var(--tm-surface)));
+}
+.mt-need-btn:focus-visible,
+.mt-chip:focus-visible,
+.mt-more:focus-visible {
+	outline: 2px solid hsl(var(--sc-hue) / 0.7);
+	outline-offset: 1px;
+}
+.mt-pod-foot {
+	display: flex;
+	min-width: 0;
+	align-items: center;
+	gap: 0.3rem;
+	margin-top: 0.05rem;
+}
+.mt-deps {
+	display: inline-flex;
+	min-width: 0;
+	align-items: center;
+	gap: 0.2rem;
+	font: 600 10px/1 var(--font-mono);
+	color: hsl(var(--tm-muted));
+}
+.mt-chip {
+	position: relative;
+	border-radius: 5px;
+	padding: 0.2rem 0.3rem;
+	font: 600 10px/1 var(--font-mono);
+	color: hsl(var(--tm-muted));
+	background: hsl(var(--tm-line));
+	transition:
+		color 0.15s ease,
+		background 0.15s ease;
+}
+.mt-chip[data-open] {
+	color: hsl(32 88% 36%);
+	background: hsl(var(--tm-warn) / 0.14);
+}
+:is(.dark .mt-chip[data-open]) {
+	color: hsl(var(--tm-warn));
+}
+.mt-chip:hover {
+	color: hsl(var(--sc-hue));
+	background: hsl(var(--sc-hue) / 0.12);
+}
+.mt-more {
+	position: relative;
+	display: inline-flex;
+	flex: none;
+	align-items: center;
+	gap: 0.15rem;
+	margin-left: auto;
+	border-radius: 6px;
+	padding: 0.2rem 0.35rem 0.2rem 0.45rem;
+	font-size: 11px;
+	font-weight: 500;
+	color: hsl(var(--tm-muted));
+	transition:
+		color 0.15s ease,
+		background 0.15s ease;
+}
+.mt-more:hover {
+	color: hsl(var(--tm-ink));
+	background: hsl(var(--tm-line));
+}
+/* touch: the small controls get a hit area of at least 40px without growing the pod */
+@media (hover: none) and (pointer: coarse) {
+	:is(.mt-chip, .mt-more, .mt-need-btn)::after {
+		content: '';
+		position: absolute;
+		inset: -10px -4px;
+	}
+	.mt-need-btn {
+		position: relative;
+		padding: 0.4rem 0.7rem;
+	}
+	.mt-lead-hit {
+		min-height: 40px;
+	}
+	.mt-follow {
+		min-height: 36px;
+	}
+}
+
+/* --- stations after the tasks ------------------------------------------------------------------ */
+.mt-station .mt-body {
+	display: flex;
+	min-width: 0;
+	flex-direction: column;
+	gap: 0.15rem;
+	padding-top: 0.15rem;
+}
+.mt-st-head {
+	display: flex;
+	min-width: 0;
+	align-items: baseline;
+	gap: 0.5rem;
+	font-size: 12px;
+	font-weight: 600;
+	color: hsl(var(--tm-ink) / 0.88);
+}
+.mt-station[data-state='pending'] .mt-st-head {
+	font-weight: 500;
+	color: hsl(var(--tm-muted));
+}
+.mt-station[data-state='active'] .mt-st-head {
+	color: hsl(var(--sc-hue));
+}
+.mt-station[data-state='failed'] .mt-st-head {
+	color: hsl(var(--tm-bad));
+}
+.mt-st-word {
+	margin-left: auto;
+	font: 500 10.5px/1 var(--font-mono);
+	color: hsl(var(--tm-muted));
+}
+.mt-st-read {
+	display: flex;
+	min-width: 0;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.2rem 0.5rem;
+	font: 10.5px/1.45 var(--font-mono);
+	color: hsl(var(--tm-muted));
+}
+.mt-st-read > .mt-st-text {
+	min-width: 0;
+	max-width: 100%;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.mt-station[data-station='accept'][data-verdict='partial'] .mt-st-text {
+	color: hsl(32 88% 36%);
+}
+:is(.dark .mt-station[data-station='accept'][data-verdict='partial'] .mt-st-text) {
+	color: hsl(var(--tm-warn));
+}
+.mt-station[data-station='deploy'][data-state='failed'] .mt-st-text {
+	color: hsl(var(--tm-bad));
+	white-space: normal;
+}
+.mt-steps {
+	display: flex;
+	min-width: 0;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.15rem 0.55rem;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+	font-family: var(--font-sans);
+	font-size: 10.5px;
+}
+.mt-steps > li {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.25rem;
+	margin: 0;
+}
+.mt-steps > li::marker {
+	content: none;
+}
+.mt-steps > li > i {
+	width: 6px;
+	height: 6px;
+	border-radius: 9999px;
+	border: 1.25px solid hsl(var(--tm-line-strong));
+}
+.mt-steps > li[data-state='done'] > i {
+	border-color: var(--mt-lit);
+	background: var(--mt-lit);
+}
+.mt-steps > li[data-state='active'] > i {
+	border-color: var(--mt-lit);
+	box-shadow: 0 0 6px hsl(var(--sc-hue) / 0.7);
+}
+.mt-steps > li[data-state='failed'] > i {
+	border-color: hsl(var(--tm-bad));
+	background: hsl(var(--tm-bad));
+}
+.mt-steps > li[data-state='skipped'] > i,
+.mt-steps > li[data-state='stopped'] > i {
+	border-style: dashed;
+}
+.mt-sha {
+	font: 600 10.5px/1 var(--font-mono);
+	color: hsl(var(--tm-ink) / 0.7);
+}
+.mt-ci {
+	font: 600 10.5px/1 var(--font-sans);
+	color: hsl(var(--sc-hue));
+}
+.mt-ci:hover {
+	text-decoration: underline;
+}
+
+/* --- the closing ring -------------------------------------------------------------------------- */
+.mt-end .mt-node {
+	height: 30px;
+}
+.mt-ring {
+	display: grid;
+	place-items: center;
+	width: 24px;
+	height: 24px;
+	border-radius: 9999px;
+	color: hsl(var(--tm-ok));
+	border: 2px solid currentColor;
+	background: hsl(var(--tm-surface));
+	box-shadow: 0 0 0 4px color-mix(in srgb, currentColor 14%, transparent);
+}
+.mt-ring > svg {
+	width: 12px;
+	height: 12px;
+}
+.mt-end[data-end='fail'] .mt-ring {
+	color: hsl(var(--tm-bad));
+}
+.mt-end[data-end='stop'] .mt-ring {
+	color: hsl(var(--tm-muted));
+}
+.mt-end .mt-body {
+	display: flex;
+	min-height: 30px;
+	align-items: center;
+	font-size: 12.5px;
+	font-weight: 600;
+	color: hsl(var(--tm-ink) / 0.9);
+}
+.mt-end .mt-body > span {
+	margin-left: 0.5rem;
+	font: 500 10.5px/1 var(--font-mono);
+	color: hsl(var(--tm-muted));
+}
+.mt-empty {
+	padding: 1.5rem 0.5rem;
+	font-size: 12px;
+	color: hsl(var(--tm-muted));
+}
+
+/* --- motion: fine pointer, wide enough, motion allowed; transform / opacity only --------------- */
+@keyframes mt-charge {
+	to {
+		transform: translateY(300%);
+	}
+}
+@keyframes mt-glint {
+	to {
+		transform: translateX(320%);
+	}
+}
+@keyframes mt-breathe {
+	50% {
+		opacity: 0.35;
+	}
+}
+@keyframes mt-flash {
+	from {
+		transform: scale(1.012);
+	}
+}
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) and (min-width: 768px) {
+	.mt[data-motion] .mt-seg:is([data-spine='charge'], [data-spine='user']) > i {
+		opacity: 1;
+		animation: mt-charge 2.4s cubic-bezier(0.45, 0, 0.25, 1) infinite;
+		will-change: transform;
+	}
+	.mt[data-motion] .mt-glint > i {
+		opacity: 1;
+		animation: mt-glint 2.6s cubic-bezier(0.45, 0, 0.25, 1) infinite;
+		will-change: transform;
+	}
+	.mt[data-motion] .mt-pod:is([data-tone='run'], [data-tone='user']) .mt-lamp {
+		animation: mt-breathe 2.2s ease-in-out infinite;
+	}
+	.mt[data-motion] .mt-pod[data-flash] {
+		animation: mt-flash 0.5s var(--tm-ease) both;
+	}
+}
+@media (prefers-reduced-motion: reduce), (max-width: 767px), (hover: none) and (pointer: coarse) {
+	.mt .mt-seg > i,
+	.mt .mt-glint {
+		display: none;
+	}
+	.mt .mt-pod,
+	.mt .mt-meter > i,
+	.mt .mt-follow > i,
+	.mt .mt-follow > i::after {
+		transition: none;
+	}
+}

@@ -387,7 +387,38 @@ def test_public_payload_keeps_the_old_fields_and_adds_the_strategy(pkg, ws):
     assert set(out["preview"]) == {"default", "deep", "fast"}
 
 
-def test_help_shows_three_profiles_and_fits_one_telegram_message(pkg, ws):
+def _old_help(flow, deep, fast):
+    """tg._format_work_usage before the strategy engine (frozen here)."""
+    from halowebui_teams.notify import esc
+
+    return (f"<b>工作流 /work</b>\n/work 需求 —— 当前默认流程：{esc(flow)}。\n"
+            f"/work 深度 需求 —— 当前深度流程：{esc(deep)}。\n"
+            f"/work 快速 需求 —— 当前快速流程：{esc(fast)}。\n"
+            "需求里写上项目名或路径（例如「/work HaloWebUI 给设置页加个开关」）。\n"
+            "在 HaloWebUI 设置 → Hermes 模型 中可分别自定义默认 / 深度 / 快速三档的模块开关、前后端执行器与兜底顺序。\n"
+            "/work cchclaude 需求 —— 单次指定首选属于 Claude 家族的环节；指定后不可用时暂停等你换。\n"
+            "/work 进度 —— 查看工作流进度。")
+
+
+def test_an_old_config_gets_the_same_help_as_before(pkg, ws):
+    import halowebui_teams.tg as tg
+
+    _write(pkg, {"work": LIVE_WORK})
+    old_flows = {  # what the old work_flow said for this file
+        "": "offiagy（不行换 agy） 出规划 → officlaude（不行依次换 anyclaude、reclaude、cchclaude） 审阅规划 → "
+            "Codex 写后端 → offiagy（不行换 agy） 写前端 → officlaude（不行依次换 anyclaude、reclaude、cchclaude） 审阅修复 → "
+            "提交推送部署清理",
+        "fast": "offiagy（不行换 agy） 出规划 → Codex 写后端 → offiagy（不行换 agy） 写前端 → "
+                "officlaude（不行依次换 anyclaude、reclaude、cchclaude） 审阅修复 → 提交推送部署清理",
+    }
+    pr = "officlaude（不行依次换 anyclaude、reclaude、cchclaude）"
+    old_flows["deep"] = (f"{pr} 摸底 → {pr} & offiagy（不行换 agy） 双方案 → {pr} 对比合成并拍板 → "
+                         f"{pr} 出设计稿 → offiagy（不行换 agy） 审交互 → {pr} 定稿 → Codex 写后端 → "
+                         f"offiagy（不行换 agy） 写前端 → {pr} 审阅修复 → Codex 2 轮审查 → 提交推送部署清理")
+    assert ws.legacy_wording(tg.work_usage()) == _old_help(old_flows[""], old_flows["deep"], old_flows["fast"])
+
+
+def test_help_shows_the_review_policy_and_fits_one_telegram_message(pkg, ws):
     strategy = ws.defaults()
     for profile in strategy["profiles"].values():
         profile.update({flag: True for flag in ws.FLAGS})
@@ -395,7 +426,12 @@ def test_help_shows_three_profiles_and_fits_one_telegram_message(pkg, ws):
     text = ws.help_text(strategy)
     assert len(text) <= 4096
     assert text.count("交付前独立审查（Codex，最多 2 轮）") == 3 and "复审（最多 2 轮）" in text
-    assert "<b>/work 深度 需求</b>" in text and "设置 → Hermes 模型" in text
+    assert "/work 深度 需求 —— 当前深度流程：" in text and "设置 → Hermes 模型" in text
+    for seat in strategy["seats"]:
+        seat["fallback"] = ["cchclaude", "anyclaude", "reclaude"] if seat["runner"] == "officlaude" else seat["fallback"]
+        seat["model"] = "a-very-long-model-name-" * 2 if seat["runner"] in ("codex",) else ""
+    squeezed = ws.help_text(strategy)
+    assert len(squeezed) <= 4096
 
 
 def test_run_args_give_one_run_its_own_model_and_effort(pkg, tmp_path):

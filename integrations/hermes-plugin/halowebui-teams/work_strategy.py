@@ -1419,6 +1419,7 @@ def public(*, availability: Optional[dict] = None) -> dict:
         "source": "v2" if is_v2(saved_raw) else ("legacy" if isinstance(saved_raw, dict) else "builtin"),
         "previous": previous_info(),
         "preview": {key: preview(strategy, "" if key == "default" else key, availability=avail) for key in PROFILES},
+        "help": help_text(strategy),  # the /work help Telegram and QQ send (Telegram HTML)
     }
 
 
@@ -1428,27 +1429,24 @@ HELP_MAX = 3600
 
 
 def help_text(strategy: Optional[dict] = None) -> str:
+    """/work help: each profile's flow on its own line — the flow carries the review policy, the review
+    before release and any step's model / effort. Same lines as before the strategy engine, so an old
+    config's help reads as it did (only 「Codex 审查」 is renamed); when all three would not fit one
+    Telegram message the backup lists are left out."""
     from .notify import esc
 
     strategy = strategy or load()
 
-    def flows(compact: bool) -> list[str]:
-        out = []
-        for key in PROFILES:
-            preset = "" if key == "default" else key
-            flow = build(strategy, preset)["flow"] if not compact else _compact_flow(strategy, preset)
-            command = PROFILE_COMMANDS[key] + " 需求"
-            out.append(f"<b>{esc(command)}</b>" + (" · 默认" if key == "default" else "") + f"\n{esc(flow)}。")
-        return out
-
     def text(compact: bool) -> str:
-        return "\n\n".join([
-            "<b>工作流 /work</b>（需求里写上项目名或路径，例如「/work HaloWebUI 给设置页加个开关」）",
-            *flows(compact),
-            "/work cchclaude 需求 —— 单次指定首选属于 Claude 家族的环节；指定后不可用时暂停等你换。\n"
-            "/work 进度 —— 查看工作流进度。\n"
-            "三档的模块开关、各环节执行器与模型、审修策略和交付前独立审查，都在 HaloWebUI 设置 → Hermes 模型 里改。",
-        ])
+        flows = {key: (_compact_flow(strategy, "" if key == "default" else key) if compact
+                       else build(strategy, "" if key == "default" else key)["flow"]) for key in PROFILES}
+        return (f"<b>工作流 /work</b>\n/work 需求 —— 当前默认流程：{esc(flows['default'])}。\n"
+                f"/work 深度 需求 —— 当前深度流程：{esc(flows['deep'])}。\n"
+                f"/work 快速 需求 —— 当前快速流程：{esc(flows['fast'])}。\n"
+                "需求里写上项目名或路径（例如「/work HaloWebUI 给设置页加个开关」）。\n"
+                "在 HaloWebUI 设置 → Hermes 模型 中可分别自定义默认 / 深度 / 快速三档的模块开关、前后端执行器与兜底顺序。\n"
+                "/work cchclaude 需求 —— 单次指定首选属于 Claude 家族的环节；指定后不可用时暂停等你换。\n"
+                "/work 进度 —— 查看工作流进度。")
 
     full = text(False)
     return full if len(full) <= HELP_MAX else text(True)

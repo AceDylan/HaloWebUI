@@ -389,13 +389,15 @@ def test_public_payload_keeps_the_old_fields_and_adds_the_strategy(pkg, ws):
 
 
 def _old_help(flow, deep, fast):
-    """tg._format_work_usage before the strategy engine (frozen here)."""
+    """tg._format_work_usage before the strategy engine (frozen here; only the project sentence follows
+    /work's fresh directory for a goal that names no project)."""
     from halowebui_teams.notify import esc
 
     return (f"<b>工作流 /work</b>\n/work 需求 —— 当前默认流程：{esc(flow)}。\n"
             f"/work 深度 需求 —— 当前深度流程：{esc(deep)}。\n"
             f"/work 快速 需求 —— 当前快速流程：{esc(fast)}。\n"
-            "需求里写上项目名或路径（例如「/work HaloWebUI 给设置页加个开关」）。\n"
+            "需求里写上项目名就在那个项目里做（例如「/work HaloWebUI 给设置页加个开关」）；"
+            "没认出项目就在新目录里做：负责人自己拆任务，不提交、不部署，做完清理临时文件。\n"
             "在 HaloWebUI 设置 → Hermes 模型 中可分别自定义默认 / 深度 / 快速三档的模块开关、前后端执行器与兜底顺序。\n"
             "/work cchclaude 需求 —— 单次指定首选属于 Claude 家族的环节；指定后不可用时暂停等你换。\n"
             "/work 进度 —— 查看工作流进度。")

@@ -313,9 +313,10 @@ def test_replanning_a_promoted_plan_follows_the_feedback(pkg, availability, lead
     assert "纯后端，不改前端" in be_round2["tasks"][0]["description"]
     assert "顺便补一条单测" in be_round2["tasks"][0]["description"]
 
-    # Switching a promoted plan to a fresh directory ("改在新目录重做计划") must not fail WORK_NEEDS_PROJECT
+    # Switching a promoted plan to a fresh directory ("改在新目录重做计划") is free-form again (not a /work goal)
     no_proj = _plan(pkg, "修复 HaloWebUI 下拉框", previous=first, project=None)
     assert "workflow" not in no_proj and "work_preset" not in no_proj and "project" not in no_proj
+    assert "fresh_from" not in no_proj
 
     # Per-family choice made when the team was started is kept across replan
     lead.says(repo_change=True)
@@ -514,25 +515,78 @@ def test_work_workflow_falls_back_in_family_unless_a_runner_is_named(pkg, availa
     assert by["claude-review"].get("runner") != "anyclaude"  # named: never walks on to the next Claude
 
 
-def test_work_workflow_needs_a_project(pkg, availability):
-    res = pkg.plan.propose_plan("写个周报", "/tmp/ws", workflow="work")
-    assert res["ok"] is False and "git 项目" in res["error"]
+def test_work_without_a_project_is_planned_free_form_in_a_fresh_directory(pkg, availability, lead):
+    lead.says()
+    # what the lead's text says about where and how never counts
+    lead.answer.update(workflow="work", fresh_from="dev", promoted_from="auto", work_preset="deep")
+    res = pkg.plan.propose_plan("写个周报脚本", "/tmp/ws", workflow="work", work_preset="fast",
+                                runner_prefs={"claude": "cchclaude"})
+    assert res["ok"] is True, res
+    plan = res["plan"]
+    assert plan["fresh_from"] == "work" and lead.prompts  # the lead divided the work: no /work template
+    for key in ("workflow", "work_preset", "promoted_from", "project", "strategy", "repo_change", "codex_review"):
+        assert key not in plan, key
+    assert plan["runner_prefs"] == {"claude": "cchclaude"} and [t["member"] for t in plan["tasks"]] == ["dev"]
+    # a free-form goal is never marked, whatever the lead says
+    lead.answer["fresh_from"] = "work"
+    assert "fresh_from" not in pkg.plan.propose_plan("写个周报", "/tmp/ws")["plan"]
+    # approval validates the plan again: the mark stays only on a free-form plan without a project
+    assert pkg.plan.validate_plan(plan)[0]["fresh_from"] == "work"
+    assert "fresh_from" not in pkg.plan.validate_plan({**plan, "fresh_from": "dev"})[0]
+    assert "fresh_from" not in pkg.plan.validate_plan({**plan, "project": {"path": "/r/x", "name": "x"}})[0]
+    assert "fresh_from" not in pkg.plan.validate_plan({**plan, "workflow": "dev_pipeline"})[0]
 
 
-def test_work_without_a_project_says_which_names_it_knows(pkg, availability, monkeypatch):
-    from halowebui_teams import projects, workflow
+def test_work_with_a_project_is_the_work_pipeline_as_before(pkg, availability, lead):
+    plan = _plan(pkg, "给 HaloWebUI 设置页加个开关", workflow="work", work_preset="fast")
+    assert (plan["workflow"], plan["work_preset"], plan["project"]["path"]) == ("work", "fast", "/root/HaloWebUI")
+    assert "fresh_from" not in plan and not lead.prompts  # the template, no lead
 
-    monkeypatch.setattr(projects, "candidates", lambda: [
-        {"path": "/r/HaloWebUI", "name": "HaloWebUI", "aliases": []},
-        {"path": "/r/AICheckIn", "name": "AICheckIn", "aliases": ["书签", "hub"]},
-        {"path": "/r/ab", "name": "ab", "aliases": []}])  # too short to be named: not offered
-    res = pkg.plan.propose_plan("改个按钮", "/tmp/ws", workflow="work")
-    assert res["ok"] is False and res["error"].startswith(workflow.WORK_NEEDS_PROJECT)
-    assert res["error"].endswith("能认出的项目：HaloWebUI、AICheckIn（hub）。")
 
-    assert workflow.work_needs_project([]) == workflow.WORK_NEEDS_PROJECT
-    many = workflow.work_needs_project([f"p{i}" for i in range(10)])
-    assert many.endswith("能认出的项目：p0、p1、p2、p3、p4、p5、p6、p7 等 10 个。") and "p8" not in many
+def _git_repo(path):
+    import subprocess
+
+    path.mkdir()
+    subprocess.run(["git", "init", "-q", "-b", "main", str(path)], check=True)
+    subprocess.run(["git", "-C", str(path), "-c", "user.email=me@example.com", "-c", "user.name=Me",
+                    "commit", "-q", "--allow-empty", "-m", "init"], check=True)
+    return path
+
+
+def test_a_fresh_work_plan_moves_into_the_project_its_feedback_names(pkg, availability, lead, tmp_path, monkeypatch):
+    import os
+
+    repo = _git_repo(tmp_path / "HaloWebUI")
+    monkeypatch.setenv("HERMES_DISPATCH_PROJECTS", f"HaloWebUI={repo}")
+    goal, place, propose = "给设置页加个开关", pkg.plan.replan_place, pkg.plan.propose_plan
+    lead.says()
+    assert place(None, "", "在 HaloWebUI 里做") == ("", "")  # a first plan: the goal alone
+    first = propose(goal, "/tmp/ws", workflow="work", project=pkg.plan.resolve_project(goal, ""))["plan"]
+    assert first["fresh_from"] == "work"
+
+    # 「/team 重做 在 HaloWebUI 里做」: the feedback names the project → the /work pipeline there
+    feedback = "在 HaloWebUI 里做"
+    choice, also = place(first, "", feedback)
+    assert (choice, also) == ("", feedback)
+    project = pkg.plan.resolve_project(goal, choice, also)
+    assert project["path"] == os.path.realpath(repo) and project["auto"] is True
+    moved = propose(goal, "/tmp/ws", workflow="work", feedback=feedback, previous=first, project=project)["plan"]
+    assert moved["workflow"] == "work" and "fresh_from" not in moved
+    assert moved["project"]["path"] == os.path.realpath(repo)
+
+    # feedback that names none: still a fresh directory, still a /work goal (even asked for as auto)
+    choice, also = place(first, "", "再细一点")
+    assert pkg.plan.resolve_project(goal, choice, also) is None
+    again = propose(goal, "/tmp/ws", feedback="再细一点", previous=first, project=None)["plan"]
+    assert again["fresh_from"] == "work" and "workflow" not in again
+
+    # 新目录 picked on the page, or a project: never matched again
+    assert place(first, "none", feedback) == ("none", "")
+    assert place(first, str(repo), "") == (str(repo), "")
+    # any other plan keeps its place; its feedback is not read for a project
+    assert place(moved, "", "在 AICheckIn 里做") == (moved["project"]["path"], "")
+    free = propose(goal, "/tmp/ws")["plan"]
+    assert "fresh_from" not in free and place(free, "", feedback) == ("none", "")
 
 
 def test_work_plan_review_is_a_dependency_and_cli_prefs_lock_by_primary_family(pkg, availability, monkeypatch):

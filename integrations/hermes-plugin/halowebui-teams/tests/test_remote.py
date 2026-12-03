@@ -506,7 +506,15 @@ def test_qq_failure_waits_for_the_leads_diagnosis_without_a_generic_notice(remot
     assert [m["text"].split("\n")[:3] for m in remote.sent] == [["◈ TEAM #9a8b7c", "🟣 加按钮 · 需要你处理", "请到网页看。"]]
 
 
-def test_qq_work_command_starts_the_work_workflow(remote, monkeypatch):
+@pytest.fixture
+def halo_known(monkeypatch):
+    """HaloWebUI is a project a /work goal can name (projects.candidates), without scanning this machine."""
+    import halowebui_teams.projects as projects
+
+    monkeypatch.setattr(projects, "candidates", lambda: [{"path": "/r/HaloWebUI", "name": "HaloWebUI", "aliases": []}])
+
+
+def test_qq_work_command_starts_the_work_workflow(remote, monkeypatch, halo_known):
     created = []
     monkeypatch.setattr(remote.link, "create", lambda owner, goal, origin, auto, workflow="auto", runner_prefs=None:
                         created.append((goal, auto, workflow, runner_prefs)) or {"id": "5f3c2a10-team-w", "title": goal})
@@ -514,12 +522,21 @@ def test_qq_work_command_starts_the_work_workflow(remote, monkeypatch):
     assert created == [("给 HaloWebUI 加按钮", True, "work", {"claude": "anyclaude"})]
     text = remote.sent[-1]["text"]
     assert "已交给工作流" in text and "anyclaude 审阅修复" in text and "<b>" not in text
+    assert "📁 项目 HaloWebUI" in text
     assert any(j["kind"] == "team" and j["id"] == "5f3c2a10-team-w" for j in remote.remote.chat_jobs("qqbot", QQ_USER))
     _dispatch(remote.remote, _event("qqbot", QQ_USER, "/work"))
     assert "/work 需求" in remote.sent[-1]["text"] and len(created) == 1
+    # a goal that names no project: a fresh directory, said plainly, the names it would recognise
+    _dispatch(remote.remote, _event("qqbot", QQ_USER, "/work 写个周报脚本"))
+    text = remote.sent[-1]["text"]
+    assert text.split("\n")[:4] == [
+        "◈ TEAM #5f3c2a · 自由协作", "🔵 写个周报脚本 · 已交给负责人做计划",
+        "📁 没认出项目，在新目录里做：负责人自己拆任务，不提交、不部署；做完自动清理临时文件，产出留着。",
+        "要在项目里做，就在需求里写上项目名，能认出的有：HaloWebUI。"]
+    assert "航线" not in text and "<" not in text and len(created) == 2
 
 
-def test_qq_work_help_uses_the_same_config_as_the_start_receipt(remote, pkg, monkeypatch, tmp_path):
+def test_qq_work_help_uses_the_same_config_as_the_start_receipt(remote, pkg, monkeypatch, tmp_path, halo_known):
     monkeypatch.setattr(pkg.runners, "OVERRIDE_FILE", tmp_path / "runners.json")
     cfg = pkg.runners.work_config()
     cfg["plan_review"] = True
@@ -527,12 +544,12 @@ def test_qq_work_help_uses_the_same_config_as_the_start_receipt(remote, pkg, mon
     pkg.runners.save_work_config(cfg)
     monkeypatch.setattr(remote.link, "create", lambda *_a: {"id": "5f3c2a10-team-w", "title": "工作"})
 
-    for command in ("/work help", "/work 修 bug"):
+    for command in ("/work help", "/work 修 HaloWebUI 的 bug"):
         _dispatch(remote.remote, _event("qqbot", QQ_USER, command))
         assert "Codex（不行换 agy） 审阅规划" in remote.sent[-1]["text"]
 
 
-def test_qq_work_deep_preset_passes_work_preset(remote, monkeypatch):
+def test_qq_work_deep_preset_passes_work_preset(remote, monkeypatch, halo_known):
     created = []
     monkeypatch.setattr(
         remote.link,

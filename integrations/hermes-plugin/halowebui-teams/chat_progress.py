@@ -251,6 +251,7 @@ def resolve_query_views(owner: str, selector: str = "", *, workflow_first: Optio
         state = board.get("state")
         candidates[team_id] = {**candidates.get(team_id, {}), "id": team_id, "title": board.get("title"),
                                "status": "running", "phase": state, "workflow": board.get("workflow"),
+                               **({"fresh_from": board["fresh_from"]} if board.get("fresh_from") else {}),
                                "updated_at": board.get("completed_at") or board.get("approved_at") or 0}
         if state == "stopped":
             settled_local.add(team_id)
@@ -280,7 +281,8 @@ def resolve_query_views(owner: str, selector: str = "", *, workflow_first: Optio
 
     def priority(team: dict) -> tuple:
         status = team.get("status")
-        return (bool(workflow_first and team.get("workflow") != workflow_first),
+        # a /work goal done in a fresh directory (fresh_from) is free-form but still asked for with /work
+        return (bool(workflow_first and workflow_first not in (team.get("workflow"), team.get("fresh_from"))),
                 status in ("planning", "plan_ready", "starting"), -(team.get("updated_at") or 0))
 
     views = []

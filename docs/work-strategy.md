@@ -210,6 +210,7 @@ HaloWebUI 代理只校验形状（422），值由 Hermes 校验并返回中文 4
 - 命令点名（`/work cchclaude 需求`）：同家族的环节锁定为点名的执行器，不自动切；锁定到别的执行器时，环节为原执行器设的模型 / 强度不带过去（用点名执行器自己的默认）。独立审查的审查者 / 修复者同理；自动修复者仍按旧规则尊重点名的 Claude 执行器。
 - 备用执行器、用户手动换的执行器都用它们自己的默认模型 / 强度（`runner_settings` 按执行器名存）。
 - 切换记录：任务的 `trail[]`（`{from, to, reason, phase}`）+ 时间线 `halo_runner` 事件；发布流水线里审查者 / 修复者的切换记在 `deploy.audit_switches[]`。
+- 没认出项目：本文的策略（规划 → 开发 → 审阅修复 → 提交推送部署清理）只用在需求点名的 git 项目里（`projects.suggest`，本地匹配、不调模型、不沿用上次项目）。需求里没认出项目（或网页上选了「新目录」）时，/work 不报错，改在新目录里按自由协作做：负责人自己拆任务，不提交、不部署，计划带 `fresh_from: "work"`（由代码决定，负责人输出里的同名字段会被丢掉），没有 `strategy`。TG / QQ 的回执直接说明在哪做（认出项目时多一行「📁 项目 …」；没认出时不列航线，列出能认出的项目，最多 8 个）。重新规划这类计划时，补充意见里点名了项目（「/team 重做 在 HaloWebUI 里做」）就转进那个项目走 /work 流水线；网页上明确选了「新目录」则不再匹配。做完后（结论写好或失败、验收 / 配图 / 知识库归档都结束），桥接循环清理一次临时文件（依赖与缓存目录、顶层 `inputs/`、执行器 CLI 状态、`.halo/image-templates.md` 等，详见插件 README），结论里列出的产出文件、`.halo/`、`.git/` 都保留；团队追加新任务再做完会再清一次。
 
 ## 6. 执行器能力表
 
@@ -257,6 +258,9 @@ HaloWebUI 代理只校验形状（422），值由 Hermes 校验并返回中文 4
 | `live.team.deploy` | `audit` | `{reviewer, label, rounds, split, settings?}`（开始独立审查后才有） |
 |  | `audit_switches[]` | `{what: "审查者" / "修复者" / …, text: "codex 不可用（额度用完），改由 cchclaude 审查", at}` |
 | HaloWebUI 团队列表 / 卡片 `team` | `work_strategy` | `{preset, preset_label, flow, review{fix_by, fix_by_label, split_effective, rounds, text}, audit{enabled, rounds, text, reviewer, model} | null}`；非 /work 团队为 `null` |
+|  | `fresh_from` | `"work"` = /work 没认出项目、在新目录里自由协作做的团队（此时 `workflow` 为 `auto`、`work_preset` 为 `null`，不再沿用请求里的 /work）；其他为 `null` |
+| 计划 `team.plan` / Hermes 快照 `live.team` | `fresh_from` | 同上；没有时不带此键 |
+| Hermes 快照 `live.team` | `workspace_cleaned` | 这次完成后新目录的临时文件已清理（团队记录里的 `workspace_cleanup` 记着数量、大小和路径） |
 
 role brief：`{key, label, runner, fallback, model, effort, on_fail, seat, seat_label, source, inherits, locked, executor, member, auto?}`（`executor` = 点名后的实际起始执行器）。
 

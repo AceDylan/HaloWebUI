@@ -838,9 +838,13 @@ def public_team(team: AgentTeamModel, *, with_plan: bool = True) -> dict:
     project = plan.get("project") if isinstance(plan.get("project"), dict) else None
     data["auto_start"] = bool(meta.get("auto_start"))
     data["auto_deploy"] = ships_itself(plan) or bool(meta.get("auto_deploy"))
-    data["workflow"] = plan.get("workflow") or meta.get("workflow") or "auto"
+    # A /work goal that named no project is planned free-form in a fresh directory (Hermes marks the
+    # plan fresh_from): the requested workflow and profile no longer describe it.
+    fresh_from = plan.get("fresh_from") or None
+    data["workflow"] = plan.get("workflow") or (None if fresh_from else meta.get("workflow")) or "auto"
     data["promoted_from"] = plan.get("promoted_from") or None
-    data["work_preset"] = plan.get("work_preset") or meta.get("work_preset") or None
+    data["fresh_from"] = fresh_from
+    data["work_preset"] = plan.get("work_preset") or (None if fresh_from else meta.get("work_preset")) or None
     data["runner_prefs"] = plan.get("runner_prefs") or meta.get("runner_prefs") or {}
     data["work_strategy"] = work_strategy_brief(plan.get("strategy"))
     # 再来一次 / 定时: the team this one repeats, and whether a schedule started it

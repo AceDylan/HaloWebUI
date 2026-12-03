@@ -96,8 +96,8 @@ is the Hermes side. It adds no service, port or second task store:
   runs worked, then the repositories that live directly in `~` and `~/work` (their own `.git`
   directory; linked worktrees, hidden folders and the teams' workspace root do not count), most
   recently used first; never the home directory or the Hermes home). Every one of them can be
-  named; HaloWebUI's picker offers the first 12. A `/work` goal that names none of them fails and
-  lists the names it knows. At approval the team gets the branch
+  named; HaloWebUI's picker offers the first 12. A `/work` goal that names none of them is done in
+  a fresh directory instead (see `/work` below). At approval the team gets the branch
   `halo/<board>` from the repository's HEAD as a linked worktree at its usual workspace path;
   every finished task is committed there (`[T2 · member] title`), the conclusion lists the
   changed files and the change set, and merge into the base branch / push / discard are explicit
@@ -127,8 +127,24 @@ is the Hermes side. It adds no service, port or second task store:
   (`.halo/plan.md`, offiagy → agy) → Codex builds it all (`.halo/dev-receipt.md`) → Claude reviews and
   fixes (`.halo/review.md`, officlaude → cchclaude → anyclaude → reclaude) → the delivery pipeline
   commits, merges, pushes, waits for CI, deploys, cleans up and verifies, without a Codex review
-  (`workflow.skips_codex_review`). It needs a git project (named in the goal); a runner named first
-  (`/work cchclaude …`) is used for its family and never falls back (`tg.split_work_args`).
+  (`workflow.skips_codex_review`). That is in the git project the goal names; a runner named first
+  (`/work cchclaude …`) is used for its family and never falls back (`tg.split_work_args`). A goal
+  that names no project is planned free-form in a fresh directory instead (the lead divides the
+  work; nothing is committed or deployed), its plan marked `fresh_from: "work"` (set by
+  `plan.propose_plan`, never by the lead's text). The /work reply says which: the project and the
+  route, or 「没认出项目，在新目录里做」 with the project names it would recognise (`tg.work_place`,
+  `projects.known_labels`). Re-planning such a plan reads the feedback for a project name
+  (`plan.replan_place`: 「/team 重做 在 HaloWebUI 里做」 moves it into the /work pipeline there; 新目录
+  picked on the page stays). Once it is done — conclusion written or failed, no acceptance check,
+  picture or knowledge-base archive running — the bridge loop removes its temporary files once per
+  completion (`teams.clean_fresh_workspace`, under the workspace lock): dependency and cache folders
+  (`node_modules`, `__pycache__`, `.venv`, `venv`, `.cache`, `.pytest_cache`, `.mypy_cache`,
+  `.ruff_cache`, `.svelte-kit`, `.npm`, …) at any depth, top-level `inputs/` (copies of the uploads)
+  and CLI state (`.ccg/`, `.playwright-cli/`, …), `.halo/image-templates.md`,
+  `.claude/settings.local.json`, `*.pyc`, `.DS_Store`, then folders this left empty. Every file the
+  conclusion lists, `.halo/` and `.git/` stay; symbolic links are never followed; only the team's own
+  directory right under the workspace root is touched. The record keeps `workspace_cleanup` (count,
+  bytes, paths); the snapshot says `workspace_cleaned`.
 * **精答 / 讨论 / 自动分流 from Telegram and QQ** (`remote.py`): `/answer <问题>`, `/discuss <问题>`,
   `/auto <问题>` start the user's own HaloWebUI run (`/api/v1/remote/*`, same key and owner header
   as the 协作台 routes; one run per chat message); the bridge loop reads it back and sends the

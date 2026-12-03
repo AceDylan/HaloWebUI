@@ -353,6 +353,8 @@ def create_team(team_id: str, plan: dict, *, owner: str, chat_id: str = "", goal
             **({"repo_change": checked["repo_change"]} if "repo_change" in checked else {}),
             "workflow": str(checked.get("workflow") or "auto"),
             **({"promoted_from": checked["promoted_from"]} if checked.get("promoted_from") else {}),
+            # a /work goal that named no project: its temporary files go once it is done (clean_fresh_workspace)
+            **({"fresh_from": checked["fresh_from"]} if checked.get("fresh_from") and project is None else {}),
             **({"work_preset": checked["work_preset"]} if checked.get("work_preset") else {}),
             **({"codex_review": checked["codex_review"]} if isinstance(checked.get("codex_review"), bool) else {}),
             # the /work strategy as planned: the release pipeline and the cards read this, never the live config
@@ -733,9 +735,12 @@ def snapshot(team_id: str, owner: Optional[str] = None) -> dict:
             "stage": stage_data,
             # a project team that changed nothing: its branch is gone, there are no changes to show
             "project_cleaned": bool((team.get("project") or {}).get("auto_cleaned")),
+            # a /work goal done in a fresh directory: its temporary files were cleaned up after it finished
+            "workspace_cleaned": _workspace_cleaned(team),
             "auto_deploy": bool(team.get("auto_deploy")),
             "workflow": team.get("workflow") or "auto",
             **({"promoted_from": team["promoted_from"]} if team.get("promoted_from") else {}),
+            **({"fresh_from": team["fresh_from"]} if team.get("fresh_from") else {}),
             **({"work_preset": team["work_preset"]} if team.get("work_preset") else {}),
             **({"codex_review": team["codex_review"]} if isinstance(team.get("codex_review"), bool) else {}),
             **({"strategy": strategy_brief(team["strategy"])} if isinstance(team.get("strategy"), dict) else {}),
@@ -788,6 +793,157 @@ def _mark_completed(slug: str, team: dict) -> None:
     from . import conclusion
 
     team["conclusion"] = conclusion.start(slug, by="auto", force=bool(fresh.get("round")))
+
+
+# --- a /work goal's fresh directory, once it is done ------------------------------------------------
+# What such a team leaves behind that is not a result: dependency and cache folders (at any depth), the
+# runner CLIs' own state at the top, the copies of the files given with the goal (top-level inputs/;
+# HaloWebUI keeps the uploads) and the image templates written for its image members. None of these is
+# among the files the conclusion lists (conclusion.list_files); those stay, and so do .halo/ (the
+# conclusion, receipts, archive backups) and .git/ (a repository a member started there).
+CLEAN_DIRS = frozenset({"node_modules", "__pycache__", ".venv", "venv", ".cache", ".pytest_cache", ".mypy_cache",
+                        ".ruff_cache", ".svelte-kit", ".npm", ".parcel-cache", ".hypothesis", ".tox", ".nox"})
+CLEAN_TOP_DIRS = frozenset({"inputs", ".ccg", ".playwright-cli", ".playwright-mcp", ".tmp_pw"})
+CLEAN_TOP_FILES = (IMAGE_TEMPLATES_FILE, ".claude/settings.local.json")
+CLEAN_FILE_NAMES = frozenset({".DS_Store"})
+CLEAN_SUFFIXES = (".pyc",)
+CLEAN_KEEP_DIRS = frozenset({".git", ".halo"})
+CLEAN_LISTED = 20  # paths kept in the record (the count and size cover all of them)
+
+
+def fresh_cleanup_due(team: dict) -> bool:
+    """A /work goal done in a fresh directory (``fresh_from``) is finished, its conclusion written (or
+    given up), nothing reads or writes there any more (the lead's acceptance, the result's picture, the
+    knowledge-base archive), and this completion was not cleaned up yet (new work done later is again)."""
+    if not team.get("fresh_from") or team.get("project") or team.get("state") != "completed":
+        return False
+    completed = team.get("completed_at")
+    if not completed or (team.get("workspace_cleanup") or {}).get("completed_at") == completed:
+        return False
+    entry = team.get("conclusion") or {}
+    return (entry.get("status") in ("ready", "failed")
+            and (entry.get("acceptance") or {}).get("status") != "checking"
+            and (entry.get("illustration") or {}).get("status") != "generating"
+            and (entry.get("vault_archive") or {}).get("status") not in ("pending", "running"))
+
+
+def _workspace_cleaned(team: dict) -> bool:
+    done = team.get("workspace_cleanup") or {}
+    return bool(done.get("at")) and done.get("completed_at") == team.get("completed_at")
+
+
+def _fresh_root(slug: str, team: dict) -> tuple[Optional[Path], str]:
+    """The team's own directory right under ``WORKSPACE_ROOT``, or None and why not."""
+    root = Path(default_workspace(slug))
+    if str(team.get("workspace") or "") != str(root):
+        return None, "工作目录不是团队自己的新目录"
+    if root.is_symlink() or not root.is_dir():
+        return None, "工作目录不在了"
+    if os.path.dirname(os.path.realpath(root)) != os.path.realpath(WORKSPACE_ROOT):
+        return None, "工作目录不在团队工作区里"
+    if (root / ".git").is_file():
+        return None, "工作目录是项目的 worktree"
+    return root, ""
+
+
+def _leftovers(root: Path) -> list[Path]:
+    """What clean_fresh_workspace removes under *root* (symbolic links are never followed nor removed)."""
+    found: list[Path] = []
+    for dirpath, dirnames, filenames in os.walk(root):  # does not follow links
+        here = Path(dirpath)
+        keep = []
+        for name in dirnames:
+            full = here / name
+            if name in CLEAN_KEEP_DIRS or full.is_symlink():
+                continue
+            if name in CLEAN_DIRS or (here == root and name in CLEAN_TOP_DIRS):
+                found.append(full)
+            else:
+                keep.append(name)
+        dirnames[:] = keep
+        found += [here / name for name in filenames
+                  if (name in CLEAN_FILE_NAMES or name.endswith(CLEAN_SUFFIXES)) and not (here / name).is_symlink()]
+    real_root = Path(os.path.realpath(root))
+    for rel in CLEAN_TOP_FILES:
+        full = root / rel
+        # its folders must be real ones inside root (not links out of it)
+        if full.is_file() and not full.is_symlink() and Path(os.path.realpath(full.parent)) == real_root / Path(rel).parent:
+            found.append(full)
+    return found
+
+
+def _size_of(path: Path) -> int:
+    if not path.is_dir() or path.is_symlink():
+        return path.lstat().st_size
+    total = 0
+    for dirpath, _dirnames, filenames in os.walk(path):
+        for name in filenames:
+            try:
+                total += (Path(dirpath) / name).lstat().st_size
+            except OSError:
+                pass
+    return total
+
+
+def clean_fresh_workspace(slug: str) -> Optional[dict]:
+    """Remove a finished /work fresh directory's temporary files (see ``CLEAN_DIRS``) — once per
+    completion, never what the conclusion lists, ``.halo/`` or ``.git/``. Bridge loop; never raises.
+    Returns what was recorded (None when it was not due)."""
+    import shutil
+
+    from .vault_archive import workspace_lock
+
+    try:
+        with workspace_lock(slug):  # not while a receipt or an archive backup is written there
+            team = read_team(slug) or {}
+            if not fresh_cleanup_due(team):
+                return None
+            completed = team.get("completed_at")
+            root, why = _fresh_root(slug, team)
+            if root is None:
+                record = {"completed_at": completed, "skipped": why}
+                update_team(slug, lambda rec: rec.update({"workspace_cleanup": record}))
+                logger.info("halowebui-teams: %s not cleaned up: %s", slug, why)
+                return record
+            removed, size, paths = 0, 0, []
+            for path in _leftovers(root):
+                try:
+                    bytes_ = _size_of(path)
+                    if path.is_dir() and not path.is_symlink():
+                        shutil.rmtree(path)
+                    else:
+                        path.unlink()
+                except OSError:
+                    logger.warning("halowebui-teams: could not remove %s", path, exc_info=True)
+                    continue
+                removed, size = removed + 1, size + bytes_
+                rel = path.relative_to(root).as_posix()
+                if len(paths) < CLEAN_LISTED:
+                    paths.append(rel)
+                parent = path.parent  # folders left empty by this go too (never root, .halo or .git)
+                while parent != root and parent.name not in CLEAN_KEEP_DIRS and not parent.is_symlink():
+                    try:
+                        parent.rmdir()
+                    except OSError:
+                        break
+                    parent = parent.parent
+            record = {"completed_at": completed, "at": now(), "removed": removed, "bytes": size, "paths": paths}
+            inputs_gone = not (root / "inputs").exists()
+            templates_gone = not (root / IMAGE_TEMPLATES_FILE).exists()
+
+            def mutate(rec: dict) -> None:
+                rec["workspace_cleanup"] = record
+                if inputs_gone and rec.get("inputs"):  # new work for the team is not told of files that are gone
+                    rec["inputs"] = [p for p in rec["inputs"] if not str(p).startswith("inputs/")]
+                if templates_gone and rec.get("image_templates"):
+                    rec["image_templates"] = []
+
+            update_team(slug, mutate)
+        logger.info("halowebui-teams: cleaned up %s: %d item(s), %d bytes", slug, removed, size)
+        return record
+    except Exception:  # noqa: BLE001 — the bridge loop goes on
+        logger.warning("halowebui-teams: clean-up of %s failed", slug, exc_info=True)
+        return None
 
 
 def _conclusion_brief(team: dict) -> dict:

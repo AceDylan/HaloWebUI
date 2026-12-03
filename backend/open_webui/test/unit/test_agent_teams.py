@@ -1554,6 +1554,34 @@ def test_dev_pipeline_workflow_runner_prefs_retry_switch_and_codex_review(hermes
     assert dep_call == {"cleanup": True, "codex_review": True}
 
 
+def test_a_work_goal_without_a_project_reads_as_free_form_in_a_fresh_directory(hermes):
+    from open_webui.utils import team_chats
+
+    client = _client("u1")
+    created = client.post("/api/v1/teams/", json={"goal": "写个周报脚本", "workflow": "work", "work_preset": "fast",
+                                                   "auto_start": True}).json()
+    assert created["workflow"] == "work" and created["work_preset"] == "fast" and created["fresh_from"] is None
+    team = AgentTeams.get(created["id"], "u1")
+    hermes.responses[("POST", "/plan")] = {"ok": True, "plan": {
+        **PLAN, "members": [{**m, "runner": "hermes"} for m in PLAN["members"]], "fresh_from": "work"}}
+    hermes.responses[("POST", "")] = {"board": "b-fresh", "created": True, "tasks": {}}
+    asyncio.run(teams_utils._plan_job(team, teams_utils.HermesTarget("http://hermes", {}, "u1"), "", None))
+    refreshed = AgentTeams.get(created["id"], "u1")
+    pub = teams_utils.public_team(refreshed)
+    assert refreshed.status == "running"  # 「计划好直接开始」 whatever the plan's kind
+    assert (pub["workflow"], pub["work_preset"], pub["fresh_from"]) == ("auto", None, "work")
+    assert pub["work_strategy"] is None and pub["auto_deploy"] is False and pub["project"] is None
+    assert refreshed.meta["workflow"] == "work"  # a re-plan still asks for /work (a project may be named then)
+
+    # the chat card's words, written before planning: where it will be done is said honestly
+    t_open = AgentTeams.insert("u1", "目标", None, "a", meta={"workflow": "work"})
+    assert "没认出项目就改在新目录里做" in team_chats.card_text(t_open)
+    t_named = AgentTeams.insert("u1", "目标", None, "b", meta={"workflow": "work", "project": "/r/x"})
+    assert "新目录" not in team_chats.card_text(t_named) and "提交推送部署清理" in team_chats.card_text(t_named)
+    t_none = AgentTeams.insert("u1", "目标", None, "c", meta={"workflow": "work", "project": "none"})
+    assert "在新目录里做" in team_chats.card_text(t_none) and "提交推送" not in team_chats.card_text(t_none)
+
+
 def test_promoted_from_and_result_settled_auto_deploy_grace_window(hermes, monkeypatch):
     import time as _time
 

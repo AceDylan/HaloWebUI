@@ -453,7 +453,8 @@ USAGE = ("<b>协作台</b>\n"
          "/team 多模型 目标 —— 多模型研发：Claude 和 AGY 各出方案，合成后问你拍板（回复那条问题消息），再设计、写后端和前端。\n"
          "/team —— 最近的协作任务。\n"
          "/team 进度 [编号或 ID] —— 查看任务、验收与发布进度。\n"
-         "/work 需求 —— 工作流：规划 → 开发 → 审阅修复 → 自动发布，执行器按 HaloWebUI 设置（/work help 看当前流程）。\n"
+         "/work 需求 —— 工作流：需求里写了项目名就在项目里规划 → 开发 → 审阅修复 → 自动发布，执行器按 HaloWebUI 设置"
+         "（/work help 看当前流程）；没认出项目就在新目录里做，做完清理临时文件。\n"
          "回复完成通知 —— 对负责人说还要补什么、改什么。")
 
 
@@ -548,18 +549,59 @@ def work_usage() -> str:
     return _work_usage_of()
 
 
-def work_started(team: dict, prefs: dict, preset: str = "") -> str:
-    """The reply to /work (Telegram HTML; QQ strips the tags): the eyebrow, 「已交给工作流」 and the
-    route — the flow's steps, one per line."""
+KNOWN_PROJECTS_SHOWN = 8
+
+
+def work_place(goal: str) -> tuple[Optional[dict], list[str]]:
+    """Where a /work goal is done, as its planning decides it (``plan.resolve_project``; local, no
+    model — run it in a thread): the project the goal names, else None and the names of the projects
+    a goal can name (``projects.known_labels``)."""
+    from . import projects
+
+    try:
+        found = projects.suggest(workflow.user_goal(goal))
+        return (found, []) if found else (None, projects.known_labels())
+    except Exception:  # noqa: BLE001 — the reply goes out anyway
+        logger.warning("halowebui-teams: could not tell which project a /work goal names", exc_info=True)
+        return None, []
+
+
+def work_started(team: dict, prefs: dict, preset: str = "", project: Optional[dict] = None,
+                 known: Optional[list[str]] = None) -> str:
+    """The reply to /work (Telegram HTML; QQ strips the tags). In the project the goal names
+    (*project*, see ``work_place``): the eyebrow, 「已交给工作流」, the project and the route — the
+    flow's steps, one per line. Without one: ``fresh_started``."""
+    if not project:
+        return fresh_started(team, known)
     p = workflow.normalize_work_preset(preset)
     tag = f"（{workflow.WORK_PRESET_LABELS[p]}）" if p else ""
     steps = [step.strip() for step in work_flow(prefs, p).split(" → ") if step.strip()]
     return "\n".join([
         *card_text.head(team.get("id"), card_text.work_mode(p), clip(team.get("title"), 60), f"已交给工作流{tag}",
                         lamp=card_text.RUNNING),
+        f"📁 项目 <b>{esc(project.get('name'))}</b>",
         f"<b>航线 {len(steps)} 步</b>",
         card_text.blockquote([f"{i}. {esc(step)}" for i, step in enumerate(steps, 1)]),
         "<i>各环节依次自动开始；需要你处理或做完发布了会发到这里。</i>",
+    ])
+
+
+def fresh_started(team: dict, known: Optional[list[str]] = None) -> str:
+    """The reply to a /work goal that names no project: done in a fresh directory, the lead divides the
+    work (自由协作 — nothing is committed or deployed), its temporary files cleaned up when it is done;
+    and how to name a project (at most ``KNOWN_PROJECTS_SHOWN`` of the ones it would recognise)."""
+    names = [str(name) for name in known or [] if name]
+    if names:
+        more = f" 等 {len(names)} 个" if len(names) > KNOWN_PROJECTS_SHOWN else ""
+        hint = f"要在项目里做，就在需求里写上项目名，能认出的有：{esc('、'.join(names[:KNOWN_PROJECTS_SHOWN]))}{more}。"
+    else:
+        hint = "要在项目里做，就在需求里写上项目名。"
+    return "\n".join([
+        *card_text.head(team.get("id"), card_text.WORKFLOW_WORDS["auto"], clip(team.get("title"), 60),
+                        "已交给负责人做计划", lamp=card_text.RUNNING),
+        "📁 没认出项目，在新目录里做：负责人自己拆任务，不提交、不部署；做完自动清理临时文件，产出留着。",
+        hint,
+        "<i>计划好就直接开始；需要你处理或做完了会发到这里。</i>",
     ])
 
 
@@ -585,7 +627,8 @@ async def _work_command(source: Any, owner: str, args: str, event: Any) -> None:
     except link.HaloError as exc:
         await _say(source, f"⚠️ 没能发起工作流：{esc(exc.message)}", None, event)
         return
-    await _say(source, work_started(team, prefs, preset), _started_buttons(team["id"]), event)
+    project, known = await asyncio.to_thread(work_place, goal)
+    await _say(source, work_started(team, prefs, preset, project, known), _started_buttons(team["id"]), event)
 
 
 def _started_buttons(team_id: str) -> list:

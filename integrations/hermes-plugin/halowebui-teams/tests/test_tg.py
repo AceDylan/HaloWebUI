@@ -634,7 +634,19 @@ def test_done_notice_carries_the_whole_conclusion(linked):
     assert "第5段" in text and text.count("内容") == 4800
 
 
-def test_work_command_starts_the_work_workflow(linked, monkeypatch):
+@pytest.fixture
+def named_projects(monkeypatch):
+    """The projects a /work goal can name (projects.candidates), without scanning this machine."""
+    import halowebui_teams.projects as projects
+
+    known = [{"path": "/r/HaloWebUI", "name": "HaloWebUI", "aliases": []},
+             {"path": "/r/AICheckIn", "name": "AICheckIn", "aliases": ["书签", "hub"]},
+             {"path": "/r/ab", "name": "ab", "aliases": []}]  # too short to be named: not offered
+    monkeypatch.setattr(projects, "candidates", lambda: known)
+    return known
+
+
+def test_work_command_starts_the_work_workflow(linked, monkeypatch, named_projects):
     split = linked.telegram.split_work_args
     assert split("给 HaloWebUI 加按钮") == ("给 HaloWebUI 加按钮", {})
     assert split("cchclaude 给 HaloWebUI 加按钮") == ("给 HaloWebUI 加按钮", {"claude": "cchclaude"})
@@ -652,14 +664,38 @@ def test_work_command_starts_the_work_workflow(linked, monkeypatch):
     assert calls == [("给 HaloWebUI 加按钮", True, "work", {"claude": "cchclaude"})]
     text = linked.sent[-1]["text"]
     assert "已交给工作流" in text and "cchclaude 审阅修复" in text and "提交推送部署清理" in text
-    _run(lambda: linked.telegram.on_pre_gateway_dispatch(event=_event("/work 修 bug")))
+    assert "📁 项目 <b>HaloWebUI</b>" in text
+    _run(lambda: linked.telegram.on_pre_gateway_dispatch(event=_event("/work 修 hub 的 bug")))
     assert "officlaude（不行依次换 cchclaude、anyclaude、reclaude）" in linked.sent[-1]["text"]
     assert "offiagy（不行换 agy） 出规划" in linked.sent[-1]["text"]
+    assert "📁 项目 <b>AICheckIn</b>" in linked.sent[-1]["text"]
     _run(lambda: linked.telegram.on_pre_gateway_dispatch(event=_event("/work")))
     assert "工作流 /work" in linked.sent[-1]["text"] and len(calls) == 2
 
 
-def test_work_receipt_and_help_read_the_current_configuration(linked, pkg, monkeypatch, tmp_path):
+def test_work_without_a_project_says_it_works_in_a_fresh_directory(linked, monkeypatch, named_projects):
+    calls = []
+    monkeypatch.setattr(linked.link, "create", lambda owner, goal, origin, auto_start=False, workflow="auto",
+                        runner_prefs=None: calls.append((goal, auto_start, workflow))
+                        or {"id": "11111111-2222-3333-4444-555555555555", "title": "周报"})
+    _run(lambda: linked.telegram.on_pre_gateway_dispatch(event=_event("/work 写个周报脚本")))
+    assert calls == [("写个周报脚本", True, "work")]  # still asked for as /work: planning decides where
+    receipt = assert_telegram_html(linked.sent[-1]["text"])
+    assert receipt.split("\n") == [
+        "TEAM #111111 · 自由协作", "🔵 周报 · 已交给负责人做计划",
+        "📁 没认出项目，在新目录里做：负责人自己拆任务，不提交、不部署；做完自动清理临时文件，产出留着。",
+        "要在项目里做，就在需求里写上项目名，能认出的有：HaloWebUI、AICheckIn（hub）。",
+        "计划好就直接开始；需要你处理或做完了会发到这里。"]
+    assert "航线" not in receipt and "提交推送部署清理" not in receipt
+    tg = linked.telegram
+    many = tg.fresh_started({"id": "t1", "title": "x"}, [f"p{i}" for i in range(10)])
+    assert "能认出的有：p0、p1、p2、p3、p4、p5、p6、p7 等 10 个。" in many and "p8" not in many
+    assert "要在项目里做，就在需求里写上项目名。" in tg.fresh_started({"id": "t1", "title": "x"}, [])
+    assert tg.work_place("给 HaloWebUI 加按钮 和 hub") == (named_projects[0], [])
+    assert tg.work_place("写个周报") == (None, ["HaloWebUI", "AICheckIn（hub）"])
+
+
+def test_work_receipt_and_help_read_the_current_configuration(linked, pkg, monkeypatch, tmp_path, named_projects):
     runners = pkg.runners
     monkeypatch.setattr(runners, "OVERRIDE_FILE", tmp_path / "runners.json")
     assert linked.telegram.work_flow() == (
@@ -675,12 +711,12 @@ def test_work_receipt_and_help_read_the_current_configuration(linked, pkg, monke
     cfg["presets"]["fast"]["steps"]["plan"] = {"runner": "hermes", "fallback": []}
     runners.save_work_config(cfg)
     monkeypatch.setattr(linked.link, "create", lambda *_a: {"id": "11111111-2222-3333-4444-555555555555", "title": "工作"})
-    _run(lambda: linked.telegram.on_pre_gateway_dispatch(event=_event("/work anyclaude 修 bug")))
+    _run(lambda: linked.telegram.on_pre_gateway_dispatch(event=_event("/work anyclaude 修 HaloWebUI 的 bug")))
     receipt = assert_telegram_html(linked.sent[-1]["text"])
     route = [line.split(". ", 1)[1] for line in receipt.split("\n") if line[:1].isdigit()]
     assert " → ".join(route) == linked.telegram.work_flow({"claude": "anyclaude"})  # the flow, one step a line
     assert "anyclaude 审阅规划 → agy（不行依次换 codex、hermes） 开发 → anyclaude 审阅修复" in " → ".join(route)
-    assert receipt.startswith("TEAM #111111 · /work 默认\n🔵 工作 · 已交给工作流\n航线 ")
+    assert receipt.startswith("TEAM #111111 · /work 默认\n🔵 工作 · 已交给工作流\n📁 项目 HaloWebUI\n航线 ")
     _run(lambda: linked.telegram.on_pre_gateway_dispatch(event=_event("/work help")))
     help_text = linked.sent[-1]["text"]
     assert linked.telegram.esc(linked.telegram.work_flow()) in help_text
@@ -689,9 +725,10 @@ def test_work_receipt_and_help_read_the_current_configuration(linked, pkg, monke
     assert "Hermes 出规划" in help_text
     assert "设置 → Hermes 模型" in help_text
     assert "/work 深度" in help_text
+    assert "没认出项目就在新目录里做" in help_text and "没认出项目就在新目录里做" in linked.telegram.USAGE
 
 
-def test_work_command_parses_deep_and_fast_presets_with_runners(linked, monkeypatch):
+def test_work_command_parses_deep_and_fast_presets_with_runners(linked, monkeypatch, named_projects):
     parse = linked.telegram.parse_work_args
     assert parse("深度 给 HaloWebUI 加按钮") == ("给 HaloWebUI 加按钮", {}, "deep")
     assert parse("深度 cchclaude 给 HaloWebUI 加按钮") == ("给 HaloWebUI 加按钮", {"claude": "cchclaude"}, "deep")
@@ -709,8 +746,8 @@ def test_work_command_parses_deep_and_fast_presets_with_runners(linked, monkeypa
             calls.append((goal, auto_start, workflow, runner_prefs, work_preset))
             or {"id": "11111111-2222-3333-4444-555555555555", "title": "工作：" + goal},
     )
-    _run(lambda: linked.telegram.on_pre_gateway_dispatch(event=_event("/work 深度 cchclaude 改协作台")))
-    assert calls == [("改协作台", True, "work", {"claude": "cchclaude"}, "deep")]
+    _run(lambda: linked.telegram.on_pre_gateway_dispatch(event=_event("/work 深度 cchclaude 改 HaloWebUI 协作台")))
+    assert calls == [("改 HaloWebUI 协作台", True, "work", {"claude": "cchclaude"}, "deep")]
     text = linked.sent[-1]["text"]
     assert "深度多模型" in text and "双方案" in text and "交付前独立审查（Codex，最多 2 轮）" in text
 

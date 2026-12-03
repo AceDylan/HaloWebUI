@@ -177,6 +177,9 @@ def plan_message(team: dict, *, started: bool = False) -> tuple[str, list]:
         ship_hint = "完成后自动合并、推送、部署并清理分支" if team.get("auto_deploy") else "合并、推送与部署由你在协作台决定"
         lines.append(f"📁 在项目 <b>{esc(project.get('name'))}</b> 里做：团队开自己的分支，不碰你的工作区；"
                      f"{ship_hint}" + ("（目标里点名了它）" if project.get("auto") else ""))
+    elif plan.get("fresh_from"):  # a /work goal that named no project
+        lines.append("")
+        lines.append("📁 没认出项目，在新目录里做（不提交、不部署）；做完自动清理临时文件，产出留着")
     lines.append("")
     lines.append(f"<b>乘组 {len(members)} 位</b>")
     crew = []

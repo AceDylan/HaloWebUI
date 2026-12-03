@@ -692,6 +692,12 @@ def validate_plan(raw: Any, *, parallel_cap: int = DEFAULT_PARALLEL_CAP,
             plan["workflow"] = wf
     if raw.get("promoted_from") in ("auto",):
         plan["promoted_from"] = str(raw["promoted_from"])
+    if raw.get("fresh_from"):
+        from . import workflow as wf_mod
+
+        if (raw["fresh_from"] in wf_mod.FRESH_FROM and not plan.get("workflow")
+                and not (isinstance(raw.get("project"), dict) and raw["project"].get("path"))):
+            plan["fresh_from"] = str(raw["fresh_from"])  # a /work goal that named no project (propose_plan)
     if raw.get("work_preset"):
         from . import workflow as wf_mod
 
@@ -789,9 +795,10 @@ def _find_cycle(tasks: list[dict]) -> Optional[list[str]]:
     return None
 
 
-def resolve_project(goal: str, choice: str) -> Optional[dict]:
+def resolve_project(goal: str, choice: str, also: str = "") -> Optional[dict]:
     """The project a plan works in: "none" → none; a path → that repository; "" → the project the
-    goal names, if any (``auto``). Raises ValueError for a path that is not a usable repository."""
+    goal (or *also*: a re-plan's feedback, see ``replan_place``) names, if any (``auto``). Raises
+    ValueError for a path that is not a usable repository."""
     from . import deploy, projects
     from .workflow import user_goal
 
@@ -803,9 +810,25 @@ def resolve_project(goal: str, choice: str) -> Optional[dict]:
         if described is None:
             raise ValueError(f"{choice} 不是可以协作的 git 仓库（要是本机某个仓库的根目录，不能是主目录）")
         return {**described, "deploy_profile": deploy.public_profile(described["path"])}
-    suggested = projects.suggest(user_goal(goal))  # a note's title or path must not pick the repository
+    # a note's title or path must not pick the repository
+    suggested = projects.suggest("\n".join(filter(None, (user_goal(goal), str(also or "").strip()))))
     described = projects.describe(suggested["path"]) if suggested else None
     return {**described, "auto": True, "deploy_profile": deploy.public_profile(described["path"])} if described else None
+
+
+def replan_place(previous: Optional[dict], choice: str, feedback: str = "") -> tuple[str, str]:
+    """Where a (re-)plan works, as ``resolve_project``'s (choice, also). A re-plan keeps the previous
+    plan's project (or fresh directory) unless the request names a place; an explicit choice ("none"
+    included) is never second-guessed. Except a /work goal that named no project (``fresh_from``):
+    the feedback may name one now (「在 HaloWebUI 里做」), else it stays in a fresh directory."""
+    choice = (choice or "").strip()
+    if choice or not isinstance(previous, dict):
+        return choice, ""
+    project = previous.get("project") if isinstance(previous.get("project"), dict) else {}
+    path = str(project.get("path") or "")
+    if not path and previous.get("fresh_from"):
+        return "", str(feedback or "")
+    return path or "none", ""
 
 
 def propose_plan(goal: str, workspace: str, *, feedback: str = "", previous: Optional[dict] = None,
@@ -815,7 +838,8 @@ def propose_plan(goal: str, workspace: str, *, feedback: str = "", previous: Opt
                  runner_prefs: Optional[dict[str, str]] = None, work_preset: str = "") -> dict:
     """Ask the lead model for a plan, then validate it. An explicitly chosen ``work`` / ``dev_pipeline``
     (or legacy ``dev_lite``) is built from its template instead. A free-form (``auto``) goal on a git
-    project the lead judges to change the repository is promoted to ``work`` (``fast`` preset)."""
+    project the lead judges to change the repository is promoted to ``work`` (``fast`` preset). A
+    ``work`` goal without a project is planned free-form in a fresh directory (``fresh_from``)."""
     from . import progress, workflow as wf_mod
 
     previous = previous if isinstance(previous, dict) else None
@@ -832,7 +856,8 @@ def propose_plan(goal: str, workspace: str, *, feedback: str = "", previous: Opt
     combined_feedback = "\n".join(all_feedbacks)
     wf = wf_mod.normalize_workflow(workflow)
     if wf == "auto" and previous and not prev_promoted:
-        wf = wf_mod.normalize_workflow(previous.get("workflow"))
+        # a /work goal re-planned in its fresh directory is still a /work goal (a project may be named now)
+        wf = wf_mod.normalize_workflow(previous.get("workflow") or previous.get("fresh_from"))
     prefs = wf_mod.normalize_runner_prefs(runner_prefs or (previous or {}).get("runner_prefs"))
     preset = wf_mod.normalize_work_preset(work_preset or (previous or {}).get("work_preset"))
 
@@ -842,10 +867,11 @@ def propose_plan(goal: str, workspace: str, *, feedback: str = "", previous: Opt
             plan["estimate"] = estimate
         return {"ok": True, "plan": plan, "attempts": attempts}
 
-    if wf in wf_mod.PROJECT_ONLY and not (project and project.get("path")):
-        from . import projects
-
-        return {"ok": False, "error": wf_mod.work_needs_project(projects.known_labels())}
+    fresh_from = ""
+    if wf in wf_mod.FRESH_FROM and not (project and project.get("path")):
+        # The /work template commits, pushes and deploys a repository: with no project named, the
+        # lead divides the work in a fresh directory instead (nothing to ship; cleaned up when done).
+        wf, fresh_from, project = "auto", wf, None
     if wf != "auto":
         progress.planning_step(team_id, "check", f"正在按「{wf_mod.WORKFLOW_LABELS[wf]}」生成多模型协作计划并检查执行器")
         raw = wf_mod.build_pipeline_plan(
@@ -864,7 +890,8 @@ def propose_plan(goal: str, workspace: str, *, feedback: str = "", previous: Opt
     if project and project.get("path"):
         workspace = project["path"] + "（团队分支的 worktree，批准时创建）"
     progress.planning_step(team_id, "prepare", "读目标，整理可选的成员模板、执行来源和模型" + (
-        f"；在项目 {project.get('name') or project['path']} 里做" if project and project.get("path") else ""))
+        f"；在项目 {project.get('name') or project['path']} 里做" if project and project.get("path")
+        else "；没认出项目，在新目录里做" if fresh_from else ""))
     messages = build_messages(goal, workspace, combined_feedback or feedback, previous, project, inputs, library,
                               ask_stay_free=ask_stay_free)
     last_errors: list[str] = []
@@ -889,8 +916,11 @@ def propose_plan(goal: str, workspace: str, *, feedback: str = "", previous: Opt
             parsed["lead_model"] = used
             said = parsed.get("stay_free")
             stay_free = said if ask_stay_free is not None and isinstance(said, bool) else prev_stay_free
-            for key in ("workflow", "promoted_from", "work_preset", "codex_review", "stay_free", "feedback_history", "project", "runner_prefs"):
+            for key in ("workflow", "promoted_from", "fresh_from", "work_preset", "codex_review", "stay_free",
+                        "feedback_history", "project", "runner_prefs"):
                 parsed.pop(key, None)  # decided here, never by the lead's text
+            if fresh_from:
+                parsed["fresh_from"] = fresh_from
             if project:
                 parsed["project"] = project
                 parsed["repo_change"] = wf_mod.wants_repo_change(parsed, goal)

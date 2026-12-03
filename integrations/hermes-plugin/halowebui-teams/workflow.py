@@ -11,6 +11,7 @@ infrastructure:
   - ``work``: ``/work`` 配置的执行器依次规划 → 可选规划审阅 → 开发 → 审阅修复 → 发布。
     默认/快速档交付流水线不再跑 Codex 审查（``skips_codex_review``），除非对应档位开启了
     ``codex_review``；自由协作在绑定 Git 项目且需要改代码时也会自动切入 ``work`` 的 ``fast`` 档。
+    需求里没认出项目时不走这套模板，改在新目录里按自由协作做（``fresh_from``，见 ``FRESH_FROM``）。
   - ``auto``: 现有自由协作（负责人动态拆解，适合非代码任务或定制分工）。
 """
 
@@ -35,22 +36,10 @@ WORK_PRESET_LABELS = {
     "deep": "深度多模型",
     "fast": "快速精简",
 }
-# Workflows that must work inside a git project: their last step is the release.
-PROJECT_ONLY = ("work",)
-WORK_NEEDS_PROJECT = ("/work 要在一个 git 项目里做（做完会提交、推送、部署和清理）：在需求里写上项目名或路径，"
-                      "例如「/work HaloWebUI 给设置页加个开关」。")
-KNOWN_PROJECTS_SHOWN = 8
-
-
-def work_needs_project(known: Optional[list[str]] = None) -> str:
-    """``WORK_NEEDS_PROJECT`` and, when there are any, the projects a goal can name
-    (``projects.known_labels``; at most ``KNOWN_PROJECTS_SHOWN``, then how many there are)."""
-    names = [str(name) for name in known or [] if name]
-    if not names:
-        return WORK_NEEDS_PROJECT
-    shown = "、".join(names[:KNOWN_PROJECTS_SHOWN])
-    more = f" 等 {len(names)} 个" if len(names) > KNOWN_PROJECTS_SHOWN else ""
-    return f"{WORK_NEEDS_PROJECT}能认出的项目：{shown}{more}。"
+# A /work goal that names no project is done in a fresh directory as a free-form plan (the lead
+# divides the work; nothing is committed or released), marked ``fresh_from: "work"`` (plan.py); its
+# temporary files are cleaned up once it is done (teams.clean_fresh_workspace).
+FRESH_FROM = ("work",)
 
 
 def normalize_work_preset(value: Any) -> str:

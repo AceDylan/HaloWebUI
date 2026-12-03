@@ -410,3 +410,141 @@ def test_note_steered_after_an_empty_first_poll_is_delivered(pkg, team_id, plan_
     pkg.hooks.on_post_tool_call(tool_name="write_file", args={"path": "a.md"})
     note = next(ev for ev in pkg.teams.timeline(team_id, "u1")["events"] if ev["type"] == "message")
     assert note["data"]["delivered_via"] == "steer"
+
+
+# --- a /work goal's fresh directory, once it is done --------------------------------------------------
+
+def test_a_fresh_work_plan_is_remembered_by_its_team(pkg, team_id, plan_dict):
+    _create(pkg, team_id, {**plan_dict, "fresh_from": "work"})
+    team = pkg.common.read_team(pkg.common.board_slug(team_id))
+    assert team["fresh_from"] == "work" and team["workspace"] == pkg.teams.default_workspace(team["board"])
+    snap = pkg.teams.snapshot(team_id, "u1")["team"]
+    assert snap["fresh_from"] == "work" and snap["workspace_cleaned"] is False and snap["workflow"] == "auto"
+    import uuid
+
+    other = str(uuid.uuid4())
+    _create(pkg, other, plan_dict)
+    assert "fresh_from" not in pkg.teams.snapshot(other, "u1")["team"]
+
+
+def _write(root, rel, text="x"):
+    path = root / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+    return path
+
+
+def _fresh(pkg, slug, **fields):
+    from pathlib import Path
+
+    root = Path(pkg.teams.default_workspace(slug))
+    root.mkdir(parents=True, exist_ok=True)
+    record = {"team_id": slug, "owner": "u1", "workspace": str(root), "project": None, "fresh_from": "work",
+              "state": "completed", "completed_at": 100, "inputs": ["inputs/data.csv"], "image_templates": ["手绘"],
+              "conclusion": {"status": "ready", "generated_at": 120, "acceptance": {"status": "ready"},
+                             "illustration": {"status": "ready"}, "vault_archive": {"status": "saved"}}, **fields}
+    pkg.common.update_team(slug, lambda rec: (rec.clear(), rec.update(record)))
+    return root
+
+
+KEPT = ["report.md", "images/a.png", "src/app.py", "sub/inputs/keep.csv", "dist/index.html", "build/out.js",
+        ".halo/conclusion.md", ".halo/receipts/r.md", ".git/HEAD", ".git/hooks/__pycache__/h.pyc", ".gitignore",
+        ".env.example", ".github/workflows/ci.yml", ".claude/skills/s/SKILL.md"]
+GONE = ["src/__pycache__/app.cpython-311.pyc", "src/lone.pyc", "node_modules/x/index.js", "deep/er/node_modules/y.js",
+        ".venv/bin/python", ".pytest_cache/v/cache", ".mypy_cache/x", "inputs/data.csv", ".halo/image-templates.md",
+        ".claude/settings.local.json", ".ccg/state.json", ".DS_Store", "images/.DS_Store",
+        "only_cache/__pycache__/z.pyc"]
+
+
+def test_a_finished_fresh_directory_loses_its_temporary_files_once(pkg, tmp_path):
+    teams, slug = pkg.teams, "halo-fresh00000000001"
+    root = _fresh(pkg, slug)
+    for rel in KEPT + GONE:
+        _write(root, rel)
+    (root / "empty_before").mkdir()
+    outside = _write(tmp_path / "outside", "node_modules/keep.js").parent.parent
+    (root / "vendor").mkdir()
+    (root / "vendor" / "node_modules").symlink_to(outside / "node_modules")  # a link: neither followed nor removed
+    (root / "linked.pyc").symlink_to(_write(tmp_path / "outside", "real.pyc"))
+    listed = {f["path"] for f in pkg.conclusion.list_files(pkg.common.read_team(slug))}
+
+    record = teams.clean_fresh_workspace(slug)
+    assert record["removed"] == len(GONE) and record["bytes"] == len(GONE) and record["completed_at"] == 100
+    assert set(record["paths"]) >= {"node_modules", "inputs", ".halo/image-templates.md", "src/lone.pyc"}
+    for rel in KEPT:
+        assert (root / rel).is_file(), rel
+    for rel in GONE:
+        assert not (root / rel).exists(), rel
+    # folders it left empty go; the directory itself, .halo, a folder empty before and the links stay
+    assert not (root / "only_cache").exists() and (root / ".claude").is_dir() and (root / ".halo").is_dir()
+    assert (root / "empty_before").is_dir() and (root / "vendor" / "node_modules").is_symlink()
+    assert (outside / "node_modules" / "keep.js").is_file() and (root / "linked.pyc").is_symlink()
+    # every result the conclusion lists is still there (a .pyc never is one)
+    assert {f["path"] for f in pkg.conclusion.list_files(pkg.common.read_team(slug))} == listed - {"src/lone.pyc"}
+    team = pkg.common.read_team(slug)
+    assert team["workspace_cleanup"] == record and teams._workspace_cleaned(team)
+    assert team["inputs"] == [] and team["image_templates"] == []  # new work is not told of files that are gone
+
+    _write(root, "node_modules/again.js")
+    assert teams.clean_fresh_workspace(slug) is None and (root / "node_modules").exists()  # once per completion
+    # new work done later: cleaned again; while it runs, not
+    pkg.common.update_team(slug, lambda rec: rec.update(state="running", completed_at=None))
+    assert not teams.fresh_cleanup_due(pkg.common.read_team(slug))
+    assert not teams._workspace_cleaned(pkg.common.read_team(slug))
+    pkg.common.update_team(slug, lambda rec: rec.update(state="completed", completed_at=200))
+    assert teams.clean_fresh_workspace(slug)["removed"] == 1 and not (root / "node_modules").exists()
+
+
+@pytest.mark.parametrize("fields", [
+    {"state": "running"}, {"fresh_from": None}, {"project": {"path": "/r/x", "branch": "halo/x"}},
+    {"completed_at": None}, {"conclusion": {"status": "generating"}}, {"conclusion": {"status": "outdated"}},
+    {"conclusion": {"status": "ready", "acceptance": {"status": "checking"}}},
+    {"conclusion": {"status": "ready", "illustration": {"status": "generating"}}},
+    {"conclusion": {"status": "failed", "vault_archive": {"status": "pending"}}},
+    {"conclusion": {"status": "ready", "vault_archive": {"status": "running"}}},
+])
+def test_a_fresh_directory_waits_until_nothing_works_there(pkg, fields):
+    slug = "halo-fresh00000000002"
+    root = _fresh(pkg, slug, **fields)
+    _write(root, "node_modules/x.js")
+    assert pkg.teams.clean_fresh_workspace(slug) is None
+    assert (root / "node_modules" / "x.js").is_file() and "workspace_cleanup" not in pkg.common.read_team(slug)
+
+
+def test_only_the_teams_own_directory_under_the_workspace_root_is_cleaned(pkg, tmp_path):
+    elsewhere = tmp_path / "elsewhere"
+    _write(elsewhere, "node_modules/x.js")
+    slug = "halo-fresh00000000003"
+    root = _fresh(pkg, slug, workspace=str(elsewhere))
+    _write(root, "node_modules/x.js")
+    record = pkg.teams.clean_fresh_workspace(slug)
+    assert record["skipped"] and (elsewhere / "node_modules" / "x.js").is_file() and (root / "node_modules").is_dir()
+    assert pkg.teams.clean_fresh_workspace(slug) is None  # told once, not tried every tick
+    assert not pkg.teams._workspace_cleaned(pkg.common.read_team(slug))
+
+    worktree = "halo-fresh00000000004"
+    root = _fresh(pkg, worktree)
+    _write(root, ".git", "gitdir: /r/x/.git/worktrees/t")
+    _write(root, "node_modules/x.js")
+    assert pkg.teams.clean_fresh_workspace(worktree)["skipped"] and (root / "node_modules" / "x.js").is_file()
+
+    linked = "halo-fresh00000000005"
+    real = tmp_path / "real-dir"
+    _write(real, "node_modules/x.js")
+    from pathlib import Path
+
+    target = Path(pkg.teams.default_workspace(linked))
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.symlink_to(real)  # the team's path is a link out of the workspace root
+    pkg.common.update_team(linked, lambda rec: rec.update(
+        {"team_id": linked, "owner": "u1", "workspace": str(target), "project": None, "fresh_from": "work",
+         "state": "completed", "completed_at": 100, "conclusion": {"status": "ready"}}))
+    assert pkg.teams.clean_fresh_workspace(linked)["skipped"] and (real / "node_modules" / "x.js").is_file()
+
+    # .halo a link out of the directory: its image templates are not touched there
+    halo_link = "halo-fresh00000000006"
+    root = _fresh(pkg, halo_link)
+    _write(tmp_path / "halo-out", "image-templates.md")
+    (root / ".halo").symlink_to(tmp_path / "halo-out")
+    pkg.teams.clean_fresh_workspace(halo_link)
+    assert (tmp_path / "halo-out" / "image-templates.md").is_file()

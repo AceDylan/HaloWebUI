@@ -10,7 +10,9 @@ Every few seconds, for each team board that is running (not paused/stopped):
 * sends the team's Telegram notices (a member asks, a task fails, the team finished; see
   ``notify.py``);
 * hands a freshly written conclusion to HaloWebUI, which puts it in the chat the team was
-  started from (``report_conclusion``).
+  started from (``report_conclusion``);
+* removes the temporary files a /work goal done in a fresh directory left behind once it is done
+  (``teams.clean_fresh_workspace``; its results stay).
 
 Paused (board archived) and stopped teams are left alone: nothing new starts there.
 HALO_TEAMS_BRIDGE=0 disables the loop (the gateway's own dispatcher still runs Hermes members).
@@ -78,7 +80,7 @@ def _cold(team: dict) -> bool:
 
 
 def tick() -> None:
-    from .teams import nudge_dispatch
+    from .teams import clean_fresh_workspace, fresh_cleanup_due, nudge_dispatch
     from . import gallery, vault_archive
 
     try:
@@ -127,6 +129,9 @@ def tick() -> None:
                 logger.warning("halowebui-teams: conclusion hand-over failed for %s", slug, exc_info=True)
             if (team.get("project") or {}).get("branch") and slug not in _project_jobs:
                 _project_jobs[slug] = _project_pool.submit(_check_project, slug)
+            elif team.get("fresh_from") and slug not in _project_jobs and fresh_cleanup_due(read_team(slug) or team):
+                # a /work goal done in a fresh directory: its temporary files, off the loop (big folders)
+                _project_jobs[slug] = _project_pool.submit(clean_fresh_workspace, slug)
             vault_archive.tick_board(slug, read_team(slug) or team)
             if _cold(team):
                 _cold_boards[slug] = (stamp, time.monotonic() + 300)

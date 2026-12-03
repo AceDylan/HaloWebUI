@@ -115,19 +115,18 @@ async def _plan(request):
     previous = data.get("previous") if isinstance(data.get("previous"), dict) else None
     lead_model = str(data.get("lead_model") or "").strip()[:120]
     # project: "" → the one the goal names (if any), "none" → a fresh directory, a path → that repository.
-    # A re-plan keeps the previous plan's project unless the request names one.
-    choice = str(data.get("project") or "").strip()[:500]
-    if not choice and previous is not None:
-        choice = str((previous.get("project") or {}).get("path") or "none")
+    # A re-plan keeps the previous plan's place unless the request names one (plan.replan_place).
+    feedback = str(data.get("feedback") or "")
+    choice, also = plan_mod.replan_place(previous, str(data.get("project") or "").strip()[:500], feedback)
     from . import progress
 
     plan_key = team_id if valid_team_id(team_id) else ""
     started = time.time()
     progress.planning_step(plan_key, "prepare", "读目标，看看它点名了哪个项目")
     try:
-        project = await asyncio.to_thread(plan_mod.resolve_project, goal, choice)
+        project = await asyncio.to_thread(plan_mod.resolve_project, goal, choice, also)
         result = await asyncio.to_thread(
-            plan_mod.propose_plan, goal, workspace, feedback=str(data.get("feedback") or ""), previous=previous,
+            plan_mod.propose_plan, goal, workspace, feedback=feedback, previous=previous,
             lead_model=lead_model, project=project, team_id=plan_key,
             inputs=[str(n)[:120] for n in data.get("inputs") or [] if n][:20] if isinstance(data.get("inputs"), list) else None,
             library=data.get("library") if isinstance(data.get("library"), dict) else None,

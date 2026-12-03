@@ -244,7 +244,7 @@ html.halo-scifi .dk-panel::after {
 }
 .dk-mission-title {
 	min-width: 0;
-	flex: 1 1 14rem;
+	flex: 1 1 24rem;
 	display: flex;
 	align-items: center;
 	gap: 0.5rem;
@@ -637,7 +637,7 @@ button.dk-stop-hit:focus-visible {
 .dk-crew {
 	display: grid;
 	grid-auto-flow: column;
-	grid-auto-columns: minmax(12.5rem, 1fr);
+	grid-auto-columns: minmax(10rem, 1fr);
 	gap: 0.5rem;
 	min-width: 0;
 	overflow-x: auto;
@@ -652,7 +652,6 @@ button.dk-stop-hit:focus-visible {
 .dk-crew-card {
 	--crew: hsl(var(--tm-line-strong));
 	position: relative;
-	display: flex;
 	min-width: 0;
 	border-radius: 12px;
 	border: 1px solid hsl(var(--tm-line));
@@ -704,17 +703,20 @@ button.dk-stop-hit:focus-visible {
 }
 .dk-crew-hit {
 	display: grid;
-	flex: 1 1 auto;
+	width: 100%;
 	min-width: 0;
 	grid-template-columns: auto minmax(0, 1fr);
-	column-gap: 0.6rem;
-	row-gap: 0.1rem;
+	column-gap: 0.55rem;
+	row-gap: 0.08rem;
 	align-items: center;
-	padding: 0.55rem 0.65rem;
+	padding: 0.5rem 0.6rem 0.55rem;
 	border-radius: inherit;
 	text-align: left;
 	color: inherit;
 	background: none;
+}
+.dk-crew-card[data-inspectable] .dk-crew-hit {
+	padding-right: 1.6rem;
 }
 button.dk-crew-hit {
 	cursor: pointer;
@@ -734,15 +736,15 @@ button.dk-crew-hit:focus-visible {
 .dk-crew-avatar {
 	position: relative;
 	display: inline-flex;
-	grid-row: span 3;
+	grid-row: 1 / span 4;
 	align-self: start;
 	margin-top: 2px;
 }
 .dk-crew-id {
 	display: flex;
 	min-width: 0;
-	align-items: baseline;
-	gap: 0.4rem;
+	align-items: center;
+	gap: 0.35rem;
 }
 .dk-crew-name {
 	min-width: 0;
@@ -751,15 +753,16 @@ button.dk-crew-hit:focus-visible {
 	white-space: nowrap;
 	font-size: 12.5px;
 	font-weight: 600;
+	line-height: 1.3;
 	color: hsl(var(--tm-ink));
 }
 .dk-crew-role {
 	min-width: 0;
-	flex: 0 1 auto;
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
 	font-size: 11px;
+	line-height: 1.35;
 	color: hsl(var(--tm-muted));
 }
 .dk-crew-run {
@@ -767,8 +770,8 @@ button.dk-crew-hit:focus-visible {
 	min-width: 0;
 	align-items: center;
 	gap: 0.3rem;
-	font: 10.5px/1.35 var(--font-mono);
-	color: hsl(var(--tm-muted));
+	font: 10.5px/1.4 var(--font-mono);
+	color: hsl(var(--tm-muted) / 0.9);
 }
 .dk-crew-run > .dk-run-text {
 	min-width: 0;
@@ -787,8 +790,10 @@ button.dk-crew-hit:focus-visible {
 .dk-crew-now {
 	display: flex;
 	min-width: 0;
+	grid-column: 2;
 	align-items: center;
 	gap: 0.3rem;
+	margin-top: 0.15rem;
 	font-size: 11px;
 	line-height: 1.35;
 	color: hsl(var(--tm-muted));
@@ -822,19 +827,22 @@ button.dk-crew-hit:focus-visible {
 .dk-crew-card[data-tone='wait'] .dk-crew-now {
 	color: hsl(var(--tm-warn));
 }
+.dk-crew-card[data-tone='done'] .dk-crew-now {
+	color: hsl(var(--tm-muted));
+}
 .dk-now-mark {
 	flex: none;
 	font-family: var(--font-mono);
 }
 .dk-crew-more {
+	position: absolute;
+	top: 0.3rem;
+	right: 0.3rem;
 	display: grid;
-	flex: none;
 	place-items: center;
-	align-self: flex-start;
-	width: 1.75rem;
-	height: 1.75rem;
-	margin: 0.3rem 0.3rem 0 -0.4rem;
-	border-radius: 8px;
+	width: 1.4rem;
+	height: 1.4rem;
+	border-radius: 7px;
 	color: hsl(var(--tm-muted));
 	transition:
 		background 0.15s ease,
@@ -851,8 +859,13 @@ button.dk-crew-hit:focus-visible {
 /* touch: a target large enough */
 @media (hover: none) and (pointer: coarse) {
 	.dk-crew-more {
-		width: 2.25rem;
-		height: 2.25rem;
+		top: 0.15rem;
+		right: 0.15rem;
+		width: 2rem;
+		height: 2rem;
+	}
+	.dk-crew-card[data-inspectable] .dk-crew-hit {
+		padding-right: 2.1rem;
 	}
 }
 

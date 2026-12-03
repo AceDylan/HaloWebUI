@@ -36,13 +36,17 @@
 	/** Attributes on the card's button (data-filter-member …). */
 	export let hitAttrs: Record<string, string | boolean | undefined> = {};
 	export let size = 34;
+	/** Its state shows on the face only, the card stays unlit (the lead coordinating while the
+	 *  members work: one thing glows at a time). */
+	export let quiet = false;
 
 	const dispatch = createEventDispatcher<{ select: string; inspect: string }>();
 
 	$: tone = crewTone(status);
+	$: frame = quiet && (tone === 'run' || tone === 'user') ? 'idle' : tone;
 	$: moved = !!chosen && !!runner && chosen !== runner;
 	$: run = runLine(runner, model, effort);
-	$: mark = tone === 'run' ? '›' : tone === 'user' ? '?' : tone === 'fail' ? '!' : '';
+	$: mark = frame === 'run' ? '›' : frame === 'user' ? '?' : frame === 'fail' ? '!' : '';
 	$: title = [
 		`${name}${role ? `（${role}）` : ''}`,
 		runner ? `由 ${runnerLabel(runner)} 执行` : '',
@@ -54,7 +58,13 @@
 		.join(' · ');
 </script>
 
-<div class="dk-crew-card" data-tone={tone} data-picked={picked || undefined} data-crew={name}>
+<div
+	class="dk-crew-card"
+	data-tone={frame}
+	data-picked={picked || undefined}
+	data-inspectable={inspectable || undefined}
+	data-crew={name}
+>
 	{#if interactive}
 		<button
 			type="button"
@@ -62,11 +72,11 @@
 			aria-pressed={picked}
 			{title}
 			on:click={() => dispatch('select', name)}
-			{...hitAttrs}><CrewFace {name} {role} {kind} {status} {size} {runner} {emoji} {run} {moved} {now} {mark} {clock} {tone} /></button
+			{...hitAttrs}><CrewFace {name} {role} {kind} {status} {size} {runner} {emoji} {run} {moved} {now} {mark} {clock} tone={frame} /></button
 		>
 	{:else}
 		<div class="dk-crew-hit" {title} {...hitAttrs}>
-			<CrewFace {name} {role} {kind} {status} {size} {runner} {emoji} {run} {moved} {now} {mark} {clock} {tone} />
+			<CrewFace {name} {role} {kind} {status} {size} {runner} {emoji} {run} {moved} {now} {mark} {clock} tone={frame} />
 		</div>
 	{/if}
 	{#if inspectable}

@@ -5,6 +5,7 @@
 	import { toast } from 'svelte-sonner';
 
 	import './teams.css';
+	import './deck/deck.css';
 	import { chatId as currentChatId, mobile, showSidebar, WEBUI_NAME } from '$lib/stores';
 	import {
 		approveTeam,
@@ -39,11 +40,13 @@
 	import StatusChip from './StatusChip.svelte';
 	import SwimlaneTree from './SwimlaneTree.svelte';
 	import TeamBoard from './TeamBoard.svelte';
-	import TeamProgress from './TeamProgress.svelte';
 	import StageRail from './StageRail.svelte';
 	import TeamAvatar from './TeamAvatar.svelte';
 	import TeamRepeat from './TeamRepeat.svelte';
 	import WorkbenchFilterBar from './WorkbenchFilterBar.svelte';
+	import MissionHeader from './deck/MissionHeader.svelte';
+	import { layerPipeline, strategySummary } from './deck/deck';
+	import { shortId } from '$lib/components/starcore/run-model';
 	import { elapsed, now } from './clock';
 	import {
 		buildStages,
@@ -56,6 +59,7 @@
 	} from './narrative';
 	import {
 		countStates,
+		etaSentence,
 		foldStates,
 		latestActivity,
 		layoutTasks,
@@ -70,7 +74,8 @@
 		taskRunner,
 		toneOf,
 		vaultArchivePending,
-		vaultArchiveText
+		vaultArchiveText,
+		workflowLabel
 	} from './model';
 
 	export let teamId: string;
@@ -184,6 +189,7 @@
 			chosenRunner: m.executor,
 			actualRunner: current?.executor ?? m.runner ?? m.executor,
 			model: current?.model || m.model,
+			since: running?.started_at ?? null,
 			activity: activity.get(m.name) ?? null
 		};
 	});
@@ -197,7 +203,19 @@
 					? 'running'
 					: 'idle',
 		note: PHASE_LABEL[phase] ?? '',
-		model: leadModel
+		model: leadModel,
+		now:
+			phase === 'completed'
+				? conclusionBrief?.status === 'ready'
+					? '结果已交付'
+					: '整理结果中'
+				: phase === 'stopped'
+					? '已停止'
+					: phase === 'paused'
+						? '已暂停派发'
+						: counts.total
+							? `调度中 · ${counts.done}/${counts.total} 完成`
+							: '调度中'
 	};
 	$: titles = new Map(tasks.map((t) => [t.id, t.key]));
 	$: conclusionBrief = live?.team.conclusion;
@@ -247,6 +265,51 @@
 		return out;
 	})();
 	$: stages = buildStages(tasks, states, replay ? null : deployBrief);
+	$: stageIds = stages.map((s) => s.id);
+	// 流程链: the team's real steps (its dependency layers), then shipping when it ships.
+	$: ships = projectTeam && !!(live?.team.auto_deploy ?? team?.auto_deploy);
+	$: pipeNodes = layerPipeline(tasks, states, replay ? null : deployBrief, { ship: ships && !replay });
+	$: workflow = team?.workflow ?? live?.team.workflow ?? team?.plan?.workflow ?? 'auto';
+	$: workflowText = workflowLabel(
+		workflow,
+		team?.promoted_from ?? live?.team.promoted_from ?? team?.plan?.promoted_from ?? null,
+		team?.work_preset ?? live?.team.work_preset ?? team?.plan?.work_preset ?? null
+	);
+	$: strategy = strategySummary(live?.team, team?.plan, team);
+	// The head lights while the team works, violet while it waits for you.
+	$: headerTone = !team
+		? null
+		: team.status === 'running' && !finished && !replay
+			? phase === 'attention'
+				? ('user' as const)
+				: phase === 'paused'
+					? null
+					: ('run' as const)
+			: team.status === 'planning' || team.status === 'starting'
+				? ('run' as const)
+				: team.status === 'plan_ready'
+					? ('user' as const)
+					: team.status.endsWith('failed')
+						? ('fail' as const)
+						: null;
+	// the task a member stopped on to ask you (the head's 「去回答」)
+	$: askingTask = replay
+		? null
+		: (tasks.find((t) => states.get(t.id)?.sub_status === 'waiting_user' || states.get(t.id)?.status === 'triage') ?? null);
+	$: stageMoving = showStage && !!stage && !['approval', 'attention', 'paused'].includes(stage.key);
+	$: spentFrom = stageMoving ? (stage?.started_at ?? team?.approved_at ?? null) : null;
+	$: etaText = stageMoving ? etaSentence(stage?.eta, stage?.at, $now).replace(/^预计(还要)?/, '') : '';
+	$: tookSeconds =
+		team?.approved_at && finished && team.finished_at ? team.finished_at - team.approved_at : null;
+	$: shortWorkspace = (live?.team.workspace ?? '').split('/').filter(Boolean).slice(-1)[0] ?? '';
+	const copyWorkspace = async () => {
+		try {
+			await navigator.clipboard.writeText(live?.team.workspace ?? '');
+			toast.success('已复制工作目录');
+		} catch {
+			toast.error('复制失败');
+		}
+	};
 	$: narrativeItems = groupNarrative(shownEvents, tasks, {
 		cursorSeq,
 		deploy: deployBrief,
@@ -271,6 +334,17 @@
 	$: lanePalettes = new Map<string, LanePalette>(
 		swimlaneLayout.lanes.map((l) => [l.id, l.palette])
 	);
+
+	const VIEWS: { id: 'stream' | 'board' | 'conclusion' | 'changes'; label: string; icon: string }[] = [
+		{ id: 'stream', label: '泳道协作', icon: 'M4 2v12m8-12v12M4 5c0 4 8 2 8 6M2 4h4m4 8h4' },
+		{ id: 'board', label: '依赖图', icon: 'M6 2h4v4H6ZM2 10h4v4H2Zm8 0h4v4h-4ZM8 6v2m-4 2V8h8v2' },
+		{ id: 'conclusion', label: '结论', icon: 'M4 2h6l2 2v10H4Zm2 7 1.3 1.3L10 7.6' },
+		{
+			id: 'changes',
+			label: '变更',
+			icon: 'M4 6v4m0 0c0-4 8 0 8-4M6 4a2 2 0 1 1-4 0 2 2 0 1 1 4 0Zm0 8a2 2 0 1 1-4 0 2 2 0 1 1 4 0Zm8-8a2 2 0 1 1-4 0 2 2 0 1 1 4 0Z'
+		}
+	];
 
 	const escapeAttr = (value: string) =>
 		typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
@@ -650,125 +724,177 @@
 	data-team-workbench
 	data-workbench-paused={pageVisible ? undefined : ''}
 	data-teams-ui
+	data-sc-kind="team"
 >
-	<nav class="flex items-center gap-2 px-3 pt-2.5 pb-2 sm:px-4">
-		<div class="{$mobile ? '' : 'hidden'} flex flex-none items-center">
-			<button
-				class="cursor-pointer rounded-xl p-1.5 hover:bg-gray-100 dark:hover:bg-gray-850"
-				on:click={() => showSidebar.set(!$showSidebar)}
-				aria-label="切换侧栏"><MenuLines /></button
-			>
-		</div>
-		<a
-			href="/teams"
-			class="flex shrink-0 items-center whitespace-nowrap text-sm text-gray-500 transition hover:text-gray-900 dark:hover:text-gray-100"
-			aria-label="回到协作台"
-			><svg class="size-4 sm:hidden" viewBox="0 0 16 16" fill="none" aria-hidden="true"
-				><path
-					d="M10 3.5 5.5 8l4.5 4.5"
-					stroke="currentColor"
-					stroke-width="1.6"
-					stroke-linecap="round"
-					stroke-linejoin="round"
-				/></svg
-			><span class="max-sm:hidden">协作台</span></a
-		>
-		<span class="text-gray-300 max-sm:hidden dark:text-gray-700" aria-hidden="true">/</span>
-		<h1
-			class="tm-display min-w-0 truncate text-[15px] font-semibold text-gray-900 dark:text-gray-50"
+	<div class="deck-head px-3 pt-2.5 sm:px-4">
+		<MissionHeader
 			title={team?.title ?? ''}
+			code={team ? shortId(team.id) : ''}
+			status={team ? headerStatus : null}
+			statusLabel={headerLabel}
+			{workflow}
+			workflowText={team?.status === 'running' || team?.plan ? workflowText : ''}
+			telegram={team?.origin === 'telegram'}
+			tone={headerTone}
 		>
-			{team?.title ?? '…'}
-		</h1>
-		{#if team && headerStatus}
-			<span class="shrink-0"
-				><StatusChip status={headerStatus} label={headerLabel} size="sm" /></span
-			>
-		{/if}
-		{#if team?.origin === 'telegram'}
-			<span
-				class="shrink-0 rounded-full border border-sky-200 px-2 py-0.5 text-2xs text-sky-700 max-sm:hidden dark:border-sky-800 dark:text-sky-300"
-				title="在 Telegram 用 /team 发起：成员提问、失败和完成会推送到 Telegram（你正在看这个页面时不推）"
-				data-team-origin="telegram">Telegram</span
-			>
-		{/if}
-		<div class="ml-auto flex shrink-0 items-center gap-1.5">
-			{#if running && (conclusionBrief?.status || finished)}
-				<a
-					href="/teams/{teamId}/conclusion"
-					class="tm-btn-ghost hidden !text-[hsl(var(--tm-accent))] sm:inline-flex"
-					data-header-conclusion
-					><svg class="size-3.5" viewBox="0 0 16 16" fill="none" aria-hidden="true"
-						><path
-							d="M4 1.8h5.2L12.5 5v9.2H4V1.8Z"
-							stroke="currentColor"
-							stroke-width="1.4"
-							stroke-linejoin="round"
-						/><path
-							d="M6 8h4.5M6 10.8h3"
-							stroke="currentColor"
-							stroke-width="1.4"
-							stroke-linecap="round"
-						/></svg
-					>结论</a
-				>
-			{/if}
-			{#if team?.plan?.members?.length && team.status !== 'planning' && !replay}
-				{#key team.id}<TeamRepeat {team} />{/key}
-			{/if}
-			{#if team?.chat_id}
-				<a
-					href="/c/{team.chat_id}"
-					class="tm-btn-ghost"
-					title="这个协作任务的对话：目标、进度卡片和发回的结果，可以接着追问"
-					data-team-chat-link
-					><svg class="size-3.5" viewBox="0 0 16 16" fill="none" aria-hidden="true"
-						><path
-							d="M2.75 4.25a1.5 1.5 0 0 1 1.5-1.5h7.5a1.5 1.5 0 0 1 1.5 1.5v5a1.5 1.5 0 0 1-1.5 1.5H7l-2.75 2.5v-2.5h0a1.5 1.5 0 0 1-1.5-1.5v-5Z"
-							stroke="currentColor"
-							stroke-width="1.3"
-							stroke-linejoin="round"
-						/></svg
-					><span class="max-sm:sr-only">对话</span></a
-				>
-			{/if}
-			{#if running && !finished && !replay}
-				{#if phase === 'paused'}
+			<svelte:fragment slot="lead">
+				{#if $mobile}
 					<button
-						type="button"
-						class="tm-btn-ghost"
-						disabled={busy}
-						on:click={resumeDispatch}
-						title="让派发器继续开始新的任务"
-						><svg class="size-3" viewBox="0 0 12 12" aria-hidden="true"
-							><path d="M3 1.8v8.4L10 6 3 1.8Z" fill="currentColor" /></svg
-						><span class="max-sm:sr-only">恢复派发</span></button
-					>
-				{:else}
-					<button
-						type="button"
-						class="tm-btn-ghost"
-						disabled={busy}
-						on:click={pauseDispatch}
-						title="不再开始新任务；正在执行的成员会继续做完手上的任务"
-						><svg class="size-3" viewBox="0 0 12 12" aria-hidden="true"
-							><path d="M3 2h2v8H3zM7 2h2v8H7z" fill="currentColor" /></svg
-						><span class="max-sm:sr-only">暂停派发</span></button
+						class="-ml-1 cursor-pointer rounded-xl p-1.5 hover:bg-gray-100 dark:hover:bg-gray-850"
+						on:click={() => showSidebar.set(!$showSidebar)}
+						aria-label="切换侧栏"><MenuLines /></button
 					>
 				{/if}
-				<button
-					type="button"
-					class="tm-btn-ghost tm-btn-danger"
-					disabled={busy}
-					on:click={() => (showStop = true)}
-					title="结束所有正在执行的成员，整个协作任务停止，不会被自动恢复"
-					><svg class="size-3" viewBox="0 0 12 12" aria-hidden="true"
-						><rect x="2.5" y="2.5" width="7" height="7" rx="1.5" fill="currentColor" /></svg
-					><span class="max-sm:sr-only">停止执行</span></button
-				>
+			</svelte:fragment>
+			<svelte:fragment slot="actions">
+				{#if running && (conclusionBrief?.status || finished)}
+					<a
+						href="/teams/{teamId}/conclusion"
+						class="tm-btn-ghost hidden !text-[hsl(var(--tm-accent))] sm:inline-flex"
+						data-header-conclusion
+						><svg class="size-3.5" viewBox="0 0 16 16" fill="none" aria-hidden="true"
+							><path
+								d="M4 1.8h5.2L12.5 5v9.2H4V1.8Z"
+								stroke="currentColor"
+								stroke-width="1.4"
+								stroke-linejoin="round"
+							/><path
+								d="M6 8h4.5M6 10.8h3"
+								stroke="currentColor"
+								stroke-width="1.4"
+								stroke-linecap="round"
+							/></svg
+						>结论</a
+					>
+				{/if}
+				{#if team?.plan?.members?.length && team.status !== 'planning' && !replay}
+					{#key team.id}<TeamRepeat {team} />{/key}
+				{/if}
+				{#if team?.chat_id}
+					<a
+						href="/c/{team.chat_id}"
+						class="tm-btn-ghost"
+						title="这个协作任务的对话：目标、进度卡片和发回的结果，可以接着追问"
+						data-team-chat-link
+						><svg class="size-3.5" viewBox="0 0 16 16" fill="none" aria-hidden="true"
+							><path
+								d="M2.75 4.25a1.5 1.5 0 0 1 1.5-1.5h7.5a1.5 1.5 0 0 1 1.5 1.5v5a1.5 1.5 0 0 1-1.5 1.5H7l-2.75 2.5v-2.5h0a1.5 1.5 0 0 1-1.5-1.5v-5Z"
+								stroke="currentColor"
+								stroke-width="1.3"
+								stroke-linejoin="round"
+							/></svg
+						><span class="max-sm:sr-only">对话</span></a
+					>
+				{/if}
+				{#if running && !finished && !replay}
+					{#if phase === 'paused'}
+						<button
+							type="button"
+							class="tm-btn-ghost"
+							disabled={busy}
+							on:click={resumeDispatch}
+							title="让派发器继续开始新的任务"
+							><svg class="size-3" viewBox="0 0 12 12" aria-hidden="true"
+								><path d="M3 1.8v8.4L10 6 3 1.8Z" fill="currentColor" /></svg
+							><span class="max-sm:sr-only">恢复派发</span></button
+						>
+					{:else}
+						<button
+							type="button"
+							class="tm-btn-ghost"
+							disabled={busy}
+							on:click={pauseDispatch}
+							title="不再开始新任务；正在执行的成员会继续做完手上的任务"
+							><svg class="size-3" viewBox="0 0 12 12" aria-hidden="true"
+								><path d="M3 2h2v8H3zM7 2h2v8H7z" fill="currentColor" /></svg
+							><span class="max-sm:sr-only">暂停派发</span></button
+						>
+					{/if}
+					<button
+						type="button"
+						class="tm-btn-ghost tm-btn-danger"
+						disabled={busy}
+						on:click={() => (showStop = true)}
+						title="结束所有正在执行的成员，整个协作任务停止，不会被自动恢复"
+						><svg class="size-3" viewBox="0 0 12 12" aria-hidden="true"
+							><rect x="2.5" y="2.5" width="7" height="7" rx="1.5" fill="currentColor" /></svg
+						><span class="max-sm:sr-only">停止执行</span></button
+					>
+				{/if}
+			</svelte:fragment>
+			<svelte:fragment slot="now">
+				{#if team?.status === 'running' && showStage && stage}
+					<i
+						class="sc-lamp shrink-0"
+						data-tone={stage.key === 'attention' ? 'attention' : stage.key === 'paused' ? 'paused' : 'moving'}
+						aria-hidden="true"
+					/>
+					<span class="min-w-0 truncate" data-mission-now={stage.key}
+						><b class="font-semibold">{stage.label ?? ''}</b>{#if stage.now}<span class="opacity-50"> · </span>{stage.now}{/if}</span
+					>
+					{#if askingTask}
+						<button
+							type="button"
+							class="deck-ask shrink-0"
+							on:click={() => selectTask(askingTask?.id ?? null)}
+							data-mission-ask={askingTask.id}>去回答 #{askingTask.key}</button
+						>
+					{/if}
+				{:else if team?.status === 'running' && strategy}
+					<span class="min-w-0 truncate text-gray-500 dark:text-gray-400" data-mission-strategy>{strategy}</span>
+				{/if}
+			</svelte:fragment>
+			<svelte:fragment slot="readouts">
+				{#if team?.status === 'running'}
+					{#if counts.total}
+						<span class="dk-readout" data-readout="tasks">任务<b>{counts.done}/{counts.total}</b></span>
+					{/if}
+					{#if spentFrom}
+						<span class="dk-readout" data-readout="spent" data-stage-clock>已用<b>{elapsed($now - spentFrom)}</b></span>
+					{:else if tookSeconds !== null}
+						<span class="dk-readout" data-readout="took">用时<b>{elapsed(tookSeconds)}</b></span>
+					{/if}
+					{#if etaText}
+						<span class="dk-readout" data-readout="eta" title={stage?.eta?.basis ? `${stage.eta.basis}（含整理结果和验收）` : ''}
+							>预计<b>{etaText}</b></span
+						>
+					{/if}
+					{#if fallbacks > 0}
+						<span class="dk-readout" data-tone="wait" data-readout="fallbacks" title="有成员的执行来源不可用，已自动改派"
+							>改派<b>{fallbacks}</b></span
+						>
+					{/if}
+					{#if shortWorkspace}
+						<span class="max-md:hidden"
+							><button
+								type="button"
+								class="dk-readout deck-dir"
+								title="复制工作目录：{live?.team.workspace ?? ''}"
+								on:click={copyWorkspace}
+								data-readout="workspace">目录<b class="deck-dir-name">{shortWorkspace}</b></button
+							></span
+						>
+					{/if}
+				{/if}
+			</svelte:fragment>
+			{#if team?.status === 'running'}
+				<WorkbenchFilterBar
+					{lead}
+					members={memberViews}
+					nodes={pipeNodes}
+					{stageIds}
+					{memberFilter}
+					{stageFilter}
+					touch={$mobile}
+					{replay}
+					collapsible={finished && !replay}
+					on:member={(e) => (memberFilter = e.detail)}
+					on:inspectMember={(e) => selectMember(e.detail)}
+					on:stage={(e) => (stageFilter = e.detail)}
+				/>
 			{/if}
-		</div>
-	</nav>
+		</MissionHeader>
+	</div>
 
 	<div class="tm-scroll min-h-0 flex-1 overflow-y-auto px-3 pb-6 sm:px-4">
 		<div class="mx-auto max-w-4xl"><AutoRouteNotice mode="team" targetId={teamId} /></div>
@@ -896,47 +1022,7 @@
 				{/if}
 			</div>
 		{:else}
-			<div class="flex flex-col gap-3 pt-1">
-				{#if showStage}
-					<StageRail {stage} />
-				{/if}
-				{#if $mobile}
-					<TeamProgress
-						{counts}
-						{fallbacks}
-						{leadModel}
-						workspace={live?.team.workspace ?? ''}
-						startedAt={replay || (showStage && !finished) ? null : team.approved_at}
-						finishedAt={finished ? (team.finished_at ?? null) : null}
-					/>
-				{:else}
-					<WorkbenchFilterBar
-						{lead}
-						members={memberViews}
-						{lanePalettes}
-						{stages}
-						{memberFilter}
-						{stageFilter}
-						{viewMode}
-						{projectTeam}
-						conclusionReady={conclusionBrief?.status === 'ready'}
-						deployStatus={deployBrief?.status ?? null}
-						{counts}
-						{fallbacks}
-						startedAt={replay || (showStage && !finished) ? null : team.approved_at}
-						finishedAt={finished ? (team.finished_at ?? null) : null}
-						on:member={(e) => (memberFilter = e.detail)}
-						on:inspectMember={(e) => selectMember(e.detail)}
-						on:stage={(e) => (stageFilter = e.detail)}
-						on:view={(e) => {
-							viewMode = e.detail;
-							asideTouched = true;
-							if (e.detail === 'conclusion') asideTab = 'conclusion';
-							if (e.detail === 'changes') asideTab = 'changes';
-						}}
-					/>
-				{/if}
-
+			<div class="flex flex-col gap-3 pt-3">
 				{#if liveError}
 					<div
 						class="rounded-xl border border-amber-500/20 bg-amber-500/[0.07] px-3 py-2 text-xs text-amber-800 dark:text-amber-200"
@@ -970,7 +1056,7 @@
 
 				{#if phase === 'completed' && !replay}
 					<div
-						class="done-banner tm-card flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3.5"
+						class="done-banner dk-panel flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3.5"
 						data-completed-banner
 					>
 						<span
@@ -1166,16 +1252,44 @@
 					<LeadDesk {teamId} change={leadChange} {phase} on:changed={restart} />
 				{/if}
 
-				{#if $mobile && mobileTab !== 'members'}
-					<MemberStrip
-						{lead}
-						members={memberViews}
-						selected={selectedMember}
-						on:select={(e) => selectMember(e.detail)}
-					/>
-				{/if}
-
-				<ReplayBar {events} index={replayIndex} on:seek={(e) => seek(e.detail)} />
+				<!-- the view and the time: what the deck below shows, live or at a moment of the replay -->
+				<div class="deck-toolbar dk-panel" data-deck-toolbar>
+					{#if !$mobile}
+						<div class="tm-segment deck-views shrink-0" role="tablist" aria-label="协作台工作区视图">
+							{#each VIEWS.filter((v) => v.id !== 'changes' || projectTeam) as v (v.id)}
+								<button
+									type="button"
+									role="tab"
+									aria-selected={viewMode === v.id}
+									class="relative !inline-flex items-center gap-1.5 !px-2.5 !py-1"
+									on:click={() => {
+										viewMode = v.id;
+										asideTouched = true;
+										if (v.id === 'conclusion') asideTab = 'conclusion';
+										if (v.id === 'changes') asideTab = 'changes';
+									}}
+									data-view-tab={v.id}
+								>
+									<svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+										<path d={v.icon} stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" />
+									</svg>
+									<span class="max-lg:sr-only">{v.label}</span>
+									{#if v.id === 'conclusion' && conclusionBrief?.status === 'ready' && viewMode !== 'conclusion'}
+										<span class="absolute right-1 top-1 size-1.5 rounded-full bg-[hsl(var(--sc-hue))]" aria-label="结论已就绪" />
+									{:else if v.id === 'changes' && viewMode !== 'changes' && (deployBrief?.status === 'running' || deployBrief?.status === 'failed')}
+										<span
+											class="absolute right-1 top-1 size-1.5 rounded-full {deployBrief.status === 'failed' ? 'bg-red-500' : 'bg-sky-500'}"
+											aria-label="部署状态"
+										/>
+									{/if}
+								</button>
+							{/each}
+						</div>
+					{/if}
+					<div class="min-w-0 flex-1">
+						<ReplayBar {events} index={replayIndex} bare on:seek={(e) => seek(e.detail)} />
+					</div>
+				</div>
 
 				{#if $mobile}
 					<div class="tm-segment w-full" role="tablist" aria-label="协作台视图">
@@ -1414,13 +1528,14 @@
 					{/if}
 				{:else if viewMode === 'stream'}
 					<!-- Desktop signature dual-pane: Left structured NarrativeFeed + Right SwimlaneTree + cross-pane connector -->
+					<div class="stream-host">
 					<div
 						bind:this={splitEl}
-						class="stream-panes relative grid gap-3 lg:h-[calc(100dvh-16rem)] lg:min-h-[480px]"
+						class="stream-panes relative grid gap-3"
 						data-workbench-stream
 						data-wide={swimlaneWide ? 'true' : undefined}
 					>
-						<div class="tm-card flex max-h-[70vh] min-h-[420px] min-w-0 flex-col overflow-hidden lg:max-h-none">
+						<div class="stream-pane dk-panel flex min-h-[420px] min-w-0 flex-col overflow-hidden">
 							<div class="min-h-0 flex-1">
 								<NarrativeFeed
 									{teamId}
@@ -1454,7 +1569,7 @@
 							{/if}
 						</div>
 
-						<div class="tm-card flex max-h-[70vh] min-h-[420px] min-w-0 flex-col overflow-hidden lg:max-h-none">
+						<div class="stream-pane dk-panel flex min-h-[420px] min-w-0 flex-col overflow-hidden">
 							<SwimlaneTree
 								items={narrativeItems}
 								members={planMembers}
@@ -1487,7 +1602,7 @@
 							{@const midX = (connector.x1 + connector.x2) / 2}
 							{@const path = `M ${connector.x1} ${connector.y1} C ${midX} ${connector.y1}, ${midX} ${connector.y2}, ${connector.x2} ${connector.y2}`}
 							<svg
-								class="connector-overlay pointer-events-none absolute inset-0 z-20 hidden h-full w-full overflow-visible lg:block"
+								class="connector-overlay pointer-events-none absolute inset-0 z-20 h-full w-full overflow-visible"
 								aria-hidden="true"
 								data-focus-connector
 							>
@@ -1520,6 +1635,7 @@
 								</g>
 							</svg>
 						{/if}
+					</div>
 					</div>
 				{:else if viewMode === 'conclusion'}
 					<div class="mx-auto flex w-full max-w-4xl flex-col gap-3">
@@ -1705,6 +1821,43 @@
 />
 
 <style>
+	.deck-toolbar {
+		display: flex;
+		min-width: 0;
+		align-items: center;
+		gap: 0.75rem;
+		padding: 0.4rem 0.6rem;
+		border-radius: 12px;
+	}
+	.deck-views {
+		padding: 2px;
+	}
+	.deck-ask {
+		border-radius: 9999px;
+		padding: 0.18rem 0.65rem;
+		font-size: 11.5px;
+		font-weight: 600;
+		color: hsl(var(--tm-violet));
+		border: 1px solid hsl(var(--tm-violet) / 0.45);
+		background: hsl(var(--tm-violet) / 0.1);
+		box-shadow: 0 0 16px -6px hsl(var(--tm-violet) / 0.7);
+	}
+	.deck-ask:hover {
+		background: hsl(var(--tm-violet) / 0.16);
+	}
+	.deck-dir {
+		cursor: copy;
+	}
+	.deck-dir-name {
+		display: inline-block;
+		max-width: 11ch;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		vertical-align: bottom;
+	}
+	.deck-dir:hover > :global(b) {
+		color: hsl(var(--sc-hue));
+	}
 	.goal {
 		position: relative;
 	}
@@ -1813,32 +1966,9 @@
 		font-size: 0.66rem;
 		background: color-mix(in srgb, var(--chip) 18%, transparent);
 	}
-	/* the one celebratory moment: the halo closes around an ink check (it used to be a green disc) */
+	/* the one celebratory moment: the halo closes around an ink check */
 	.done-banner {
-		position: relative;
 		overflow: hidden;
-		background:
-			radial-gradient(120% 160% at 0% 0%, hsl(var(--tm-accent) / 0.1), transparent 55%),
-			radial-gradient(80% 140% at 100% 100%, hsl(var(--tm-violet) / 0.07), transparent 60%),
-			hsl(var(--tm-surface));
-		border-color: hsl(var(--tm-line-strong));
-	}
-	/* a thin halo light along the top edge */
-	.done-banner::before {
-		content: '';
-		position: absolute;
-		inset: 0 0 auto;
-		height: 1px;
-		background: linear-gradient(
-			90deg,
-			transparent,
-			var(--halo-ion, hsl(var(--tm-accent))),
-			var(--halo-violet, hsl(var(--tm-violet))),
-			var(--halo-solar, hsl(var(--tm-warn))),
-			transparent
-		);
-		opacity: 0.8;
-		pointer-events: none;
 	}
 	.check {
 		color: hsl(var(--tm-ink));
@@ -1904,22 +2034,41 @@
 			stroke-dashoffset: -22;
 		}
 	}
-	@media (min-width: 1024px) {
+	/* the feed and the swimlane side by side once the deck is wide enough (its own width, not
+	   the screen's: a sidebar or a split window leaves less); stacked under that */
+	.stream-host {
+		container: deck-stream / inline-size;
+	}
+	.stream-pane {
+		max-height: 70vh;
+	}
+	.connector-overlay {
+		display: none;
+	}
+	@container deck-stream (min-width: 900px) {
 		.stream-panes {
-			grid-template-columns: minmax(0, 1fr) 430px;
+			grid-template-columns: minmax(0, 1fr) 400px;
+			height: calc(100dvh - 20rem);
+			min-height: 460px;
 		}
 		.stream-panes[data-wide] {
-			grid-template-columns: minmax(0, 0.9fr) minmax(460px, 1.1fr);
+			grid-template-columns: minmax(0, 0.9fr) minmax(440px, 1.1fr);
+		}
+		.stream-pane {
+			max-height: none;
+		}
+		.connector-overlay {
+			display: block;
 		}
 	}
-	@media (min-width: 1280px) {
+	@container deck-stream (min-width: 1100px) {
 		.stream-panes:not([data-wide]) {
-			grid-template-columns: minmax(0, 1fr) 500px;
+			grid-template-columns: minmax(0, 1fr) 480px;
 		}
 	}
-	@media (min-width: 1536px) {
+	@container deck-stream (min-width: 1300px) {
 		.stream-panes:not([data-wide]) {
-			grid-template-columns: minmax(0, 1fr) 550px;
+			grid-template-columns: minmax(0, 1fr) 540px;
 		}
 	}
 	.inspector-panel {

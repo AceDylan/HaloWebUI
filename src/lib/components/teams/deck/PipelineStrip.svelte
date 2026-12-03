@@ -41,7 +41,8 @@
 	// the width the labels need (CJK about 12px a character, Latin about 7), in hundreds of px
 	const textWidth = (text: string) =>
 		[...(text ?? '')].reduce((w, ch) => w + (/[⺀-鿿豈-﫿＀-￯]/.test(ch) ? 12 : 6.8), 0);
-	$: needed = nodes.reduce((sum, n) => sum + Math.max(textWidth(n.label), 56) + 46, 0);
+	// a long label may be cut short; past that the strip falls back to its dots
+	$: needed = nodes.reduce((sum, n) => sum + Math.min(Math.max(textWidth(n.label), 48), 90) + 26, 0);
 	$: band = Math.max(1, Math.min(10, Math.ceil(needed / 100)));
 	$: current = currentNode(nodes);
 	$: position = nodePosition(nodes);

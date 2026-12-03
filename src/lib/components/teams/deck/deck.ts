@@ -41,15 +41,16 @@ export const uniqueEngines = (runners: (string | null | undefined)[]): string[] 
 
 type Loose = Record<string, unknown> | null | undefined;
 const str = (v: unknown): string => (typeof v === 'string' ? v.trim() : '');
+const rec = (v: unknown): Loose => (v && typeof v === 'object' ? (v as Record<string, unknown>) : null);
 
 /**
  * The team's strategy summary (策略摘要), one or two sentences on how the team will go about it.
  * Expected on the team record, the plan or the live snapshot as `strategy: string` or
  * `strategy: { summary: string }`.
  */
-export const strategySummary = (...sources: Loose[]): string => {
+export const strategySummary = (...sources: unknown[]): string => {
 	for (const src of sources) {
-		const s = src?.strategy as unknown;
+		const s = rec(src)?.strategy;
 		if (typeof s === 'string' && s.trim()) return s.trim();
 		if (s && typeof s === 'object' && str((s as Record<string, unknown>).summary))
 			return str((s as Record<string, unknown>).summary);
@@ -79,18 +80,19 @@ export const STEP_LABEL: Record<string, string> = {
  * The step (环节) a task belongs to: `{ key, label }`, from `task.step` (a key above, or any key
  * with `task.step_label`). null when the task does not say.
  */
-export const taskStep = (task: Loose): { key: string; label: string } | null => {
-	const key = str(task?.step);
+export const taskStep = (task: unknown): { key: string; label: string } | null => {
+	const t = rec(task);
+	const key = str(t?.step);
 	if (!key) return null;
-	const label = str(task?.step_label) || STEP_LABEL[key] || key;
+	const label = str(t?.step_label) || STEP_LABEL[key] || key;
 	return { key, label };
 };
 
 /** The reasoning effort a run used (`effort`), when the backend reports it apart from the model. */
-export const effortOf = (x: Loose): string => str(x?.effort);
+export const effortOf = (x: unknown): string => str(rec(x)?.effort);
 
 /** Why the runner was switched (`switch_reason`), else the older fields that say so. */
-export const switchReasonOf = (x: Loose): string => str(x?.switch_reason) || str(x?.runner_note);
+export const switchReasonOf = (x: unknown): string => str(rec(x)?.switch_reason) || str(rec(x)?.runner_note);
 
 /**
  * 「codex · gpt-5.5 (xhigh)」: who runs it, on what. A model label that already carries its effort
@@ -304,7 +306,7 @@ export const layerPipeline = (
 		const list = layers.get(d) ?? [];
 		const st = list.map((t) => states.get(t.id));
 		const done = st.filter((s) => s?.status === 'done' || s?.status === 'archived').length;
-		const step = list.length === 1 ? taskStep(list[0] as unknown as Loose) : null;
+		const step = list.length === 1 ? taskStep(list[0]) : null;
 		const label =
 			list.length === 1
 				? step?.label || stepLabelOf(list[0].title)

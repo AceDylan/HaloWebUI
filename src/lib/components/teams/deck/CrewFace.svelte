@@ -27,12 +27,11 @@
 </span>
 <span class="dk-crew-id">
 	<span class="dk-crew-name">{emoji ? `${emoji} ` : ''}{name}</span>
-	{#if role}<span class="dk-crew-role">{role}</span>{/if}
+	{#if moved}<span class="dk-crew-moved" data-crew-moved>改派</span>{/if}
 </span>
+{#if role}<span class="dk-crew-role" data-crew-role>{role}</span>{/if}
 {#if run}
-	<span class="dk-crew-run" data-crew-run
-		><span class="dk-run-text">{run}</span>{#if moved}<span class="dk-crew-moved" data-crew-moved>改派</span>{/if}</span
-	>
+	<span class="dk-crew-run" data-crew-run><span class="dk-run-text">{run}</span></span>
 {/if}
 {#if now}
 	<span class="dk-crew-now" data-crew-now

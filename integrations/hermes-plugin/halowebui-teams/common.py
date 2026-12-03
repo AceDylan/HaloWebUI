@@ -23,6 +23,8 @@ logger = logging.getLogger("halowebui_teams")
 
 BOARD_PREFIX = "halo-"
 META_KEY = "halowebui_team"
+# Separators after TG/QQ command words. The web uses \s; shared cases are in tests/fixtures/work_command_cases.json.
+COMMAND_SEPARATORS = " \t\r\n　：:，,"
 # task_events.task_id for team-level events (approve, pause, stop): the column is NOT NULL
 # without a foreign key, and no task id starts with "_" (Kanban ids are t_<hex>).
 TEAM_EVENT_TASK = "_team"

@@ -198,11 +198,23 @@ HaloWebUI 代理只校验形状（422），值由 Hermes 校验并返回中文 4
 
 | 策略 | 任务 |
 | --- | --- |
-| 审阅者直接修 | `review`「X 审阅并修复问题」（与旧版逐字一致） |
+| 审阅者直接修 | `review`「X 审阅并修复问题」（末尾加结论行要求） |
 | 原作者修 / 指定修复者，一起修 | `review`「X 审阅并列出问题（不改代码）」→ `fix`「Y 修复审阅问题」→（每轮复审）`review`「X 复审修复结果」→ … |
 | 分开修 | `fix`「Y 修复审阅问题（后端）」与 `fix_frontend`「Z 修复审阅问题（前端）」并行，复审依赖两者 |
 
 审阅者把问题写进 `.halo/review.md`（每条标【后端】/【前端】、文件、问题、改法，最后一行 `结论：通过` / `结论：需要修复`）；修复任务说明里写明「结论为通过或没有归你修的问题时，写一句无需修复的回执后直接结束」；最后一轮复审剩小问题直接修掉并说明，重大分歧按 `QUESTION:` 协议暂停。原作者修 = 后端问题给后端 / 全栈开发者，前端问题给前端开发者（一起修时全部给后端 / 全栈开发者）。
+
+### 最终审阅与自动部署
+
+- 计划生成时冻结 `strategy.final_review`。审阅者直接修时取「审阅并修复问题」的任务键，有复审时取末轮复审的任务键，另派修复且复审轮数为 0 或只读时为 `null`。
+- 最终审阅任务须在最终回答中独立一行写 `结论：通过` 或 `结论：需要修复`。门禁读取看板任务结果，以代码块外最后一条格式正确的结论为准。
+- 最终审阅未完成或已取消、明确需要修复、缺少有效结论、审阅之后还有未取消的追加任务，都会跳过自动推送部署。跳过原因会提示用户，可通过「变更」中的手动入口继续发布。
+- `final_review` 为空或未记录该字段的旧团队沿用原有自动部署条件。
+
+### 只读需求
+
+- 对已识别项目的 `/work`，系统只读标记、带分隔符的前缀（`只读`、`只要结论`、`只给结论`、`只出结论`、`只评估`、`只分析`）或首行明确约束（例如「不要改代码」）都会启用只读计划。首行之后的正文和重新规划意见不作为触发条件，避免把引用误作约束。
+- 只读计划先分析，档位打开规划审阅或双规划时再核查定稿，完整结论写进最终回答和 `.halo/analysis.md`。计划设置 `repo_change: false` 和 `codex_review: false`，快照为 `read_only: true`、`final_review: null`、`review: {}`、`audit.enabled: false`。团队交付结论后结束，不提交、不部署。
 
 ## 5. 失败、点名与切换
 
@@ -243,7 +255,7 @@ HaloWebUI 代理只校验形状（422），值由 Hermes 校验并返回中文 4
 
 | 位置 | 字段 | 形状 / 空值 |
 | --- | --- | --- |
-| 计划（HaloWebUI `team.plan`） | `strategy` | 完整快照：`{version, preset, preset_label, command, flow, scenario{backend_only, skip_design, named}, flags, roles{step: role brief}, review{...}, audit{...}}`；非 /work 计划没有 |
+| 计划（HaloWebUI `team.plan`） | `strategy` | 完整快照：`{version, preset, preset_label, command, flow, read_only, final_review, scenario{backend_only, skip_design, named}, flags, roles{step: role brief}, review{...}, audit{...}}`；非 /work 计划没有 |
 | 计划成员 `plan.members[]` | `runner_settings` | `{"codex": {"model": "...", "effort": "..."}}`，没设时没有此键 |
 |  | `on_fail` / `backup` | 只有暂停问我的成员有：`"pause"` / `["officlaude"]` |
 | 计划任务 `plan.tasks[]` | `step` | 环节键（第 4 节） |
@@ -271,7 +283,7 @@ role brief：`{key, label, runner, fallback, model, effort, on_fail, seat, seat_
 - 默认档五个环节各生成一个席位：规划席 `planner`、规划审阅席 `plan_reviewer`、后端席 `backend`、前端席 `frontend`、审阅席 `reviewer`；外加独立审查席 `auditor`（codex，无备用）。
 - 深度 / 快速档某环节与默认档不同时另建席位，id `<席位>_<档>`、名称「深度 · 后端席」这类。
 - 细分环节全部继承；审修策略 = 审阅者直接修（复审轮数默认 1，仅在改成其他修法后生效）；独立审查 = codex · 最多 2 轮 · Claude 家族自动修 · 一起修。
-- 换算后的计划与升级前逐字一致：`tests/test_work_legacy.py` 用升级前代码生成的 465 组摘要（三种配置 × 三档 × 三种需求 × 三种点名，加 64 种开关组合）比对成员、执行器、兜底链、任务标题与说明；唯一的有意差异是流程文字里「Codex 2 轮审查」改称「交付前独立审查（Codex，最多 2 轮）」。`/work help` 对旧配置也逐字一致（同样只差这一处）。
+- `tests/test_work_legacy.py` 用升级前代码生成的 465 组摘要比对换算后的成员、执行器、兜底链、任务标题与说明。比较时归一化独立审查名称并移除新增的最终审阅结论要求。`/work help` 此外增加了只读用法。
 - 交付前独立审查的轮数：有冻结策略的团队用策略里的轮数；没有的（旧团队、多模型研发等其他工作流）照旧读项目发布配置 `codex_review_rounds`（默认 2）。
 
 ## 9. 回滚

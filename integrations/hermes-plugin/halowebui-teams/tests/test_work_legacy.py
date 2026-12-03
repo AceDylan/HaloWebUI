@@ -3,9 +3,8 @@
 every preset, every switch combination, every kind of goal and named runner.
 
 ``fixtures/work_legacy_plans.json`` was written by the code before the change
-(``HALO_TEAMS_WRITE_LEGACY_FIXTURE=1`` on that commit). Only the summary's audit wording changed
-on purpose (「Codex 2 轮审查」 is now called 交付前独立审查), so the summary is compared with that
-one phrase put back."""
+(``HALO_TEAMS_WRITE_LEGACY_FIXTURE=1`` on that commit). The comparison restores the old audit
+wording and removes the new final review verdict instruction."""
 
 import json
 import os
@@ -24,6 +23,17 @@ def _old_wording(summary: str) -> str:
     except ImportError:  # the code before the strategy engine
         return summary
     return legacy_wording(summary)
+
+
+def _old_task_wording(plan: dict) -> dict:
+    projected = project_plan(plan)
+    try:
+        from halowebui_teams.work_strategy import REVIEW_VERDICT_RULE
+    except ImportError:
+        return projected
+    for task in projected["tasks"]:
+        task["description"] = task["description"].replace(REVIEW_VERDICT_RULE, "", 1)
+    return projected
 
 
 @pytest.fixture
@@ -54,7 +64,7 @@ def test_old_config_files_plan_the_same_teams(wf):
     plan_diff, summary_diff = [], []
     for name, work, preset, goal, prefs in cases:
         plan = build(runners, workflow, work, preset, goal, prefs)
-        if digest(project_plan(plan)) != frozen[name]["plan"]:
+        if digest(_old_task_wording(plan)) != frozen[name]["plan"]:
             plan_diff.append(name)
         if digest(_old_wording(plan["summary"])) != frozen[name]["summary"]:
             summary_diff.append((name, plan["summary"], frozen[name].get("summary_text")))

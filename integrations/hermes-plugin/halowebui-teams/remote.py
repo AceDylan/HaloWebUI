@@ -419,6 +419,7 @@ async def _team_command(source: Any, owner: str, args: str, event: Any) -> None:
 async def _work_command(source: Any, owner: str, args: str, event: Any) -> None:
     """QQ's ``/work``: the same workflow as Telegram's (tg.py), its notices and questions come here."""
     from .tg import parse_work_args, work_place, work_started, work_usage
+    from .workflow import read_only_goal
 
     _refresh_chat_reply_to(_platform(source), source.chat_id, getattr(event, "message_id", None))
     if chat_progress.is_work_progress_query(args):
@@ -446,8 +447,8 @@ async def _work_command(source: Any, owner: str, args: str, event: Any) -> None:
              "auto_start": True})
     url = link.team_url(team["id"])
     project, known = await asyncio.to_thread(work_place, goal)
-    await _say(source, html_text(work_started(team, prefs, preset, project, known)) + (f"\n🌐 {url}" if url else ""),
-               event)
+    receipt = work_started(team, prefs, preset, project, known, read_only=read_only_goal(goal))
+    await _say(source, html_text(receipt) + (f"\n🌐 {url}" if url else ""), event)
 
 
 async def _progress_command(source: Any, owner: str, selector: str, event: Any, *,

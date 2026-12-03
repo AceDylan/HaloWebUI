@@ -143,6 +143,8 @@ def tick() -> None:
 
 def _commit_finished(slug: str, team: dict) -> None:
     """A team working on a project commits each finished task on its branch (see projects.py)."""
+    if team.get("workflow") == "work" and team.get("repo_change") is False:
+        return
     if not (team.get("project") or {}).get("branch") or not team.get("tasks"):
         return
     committed = set(team.get("committed") or [])

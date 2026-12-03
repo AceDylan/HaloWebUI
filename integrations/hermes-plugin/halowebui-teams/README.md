@@ -123,12 +123,14 @@ is the Hermes side. It adds no service, port or second task store:
   progress updates. The same file holds the user link (see `link.py`).
   The hook runs before the gateway's auth: only Telegram users listed there are handled.
 * **`/work [runner …] <需求>`** (Telegram `tg.py`, QQ `remote.py`, HaloWebUI's chat composer
-  `src/lib/utils/work-command.ts`): the fixed `work` workflow, started at once — AGY plans
-  (`.halo/plan.md`, offiagy → agy) → Codex builds it all (`.halo/dev-receipt.md`) → Claude reviews and
-  fixes (`.halo/review.md`, officlaude → cchclaude → anyclaude → reclaude) → the delivery pipeline
-  commits, merges, pushes, waits for CI, deploys, cleans up and verifies, without a Codex review
-  (`workflow.skips_codex_review`). That is in the git project the goal names; a runner named first
-  (`/work cchclaude …`) is used for its family and never falls back (`tg.split_work_args`). A goal
+  `src/lib/utils/work-command.ts`): starts the planning → development → review and fixes → release
+  workflow in the git project the goal names. The `/work` strategy in Settings → Hermes Models
+  selects each step's runner, the review and fix policy, and whether release includes an independent
+  review. See [the strategy reference](../../../docs/work-strategy.md). A plan with a final review
+  ships automatically only when that task result records `结论：通过` and any later tasks have been cancelled.
+  `/work 只读 …` in a named project delivers the analysis after any configured cross-check, with
+  no repository changes, commits, or deployment. A runner named first (`/work cchclaude …`) is used
+  for its family and never falls back (`tg.parse_work_args`). A goal
   that names no project is planned free-form in a fresh directory instead (the lead divides the
   work; nothing is committed or deployed), its plan marked `fresh_from: "work"` (set by
   `plan.propose_plan`, never by the lead's text). The /work reply says which: the project and the

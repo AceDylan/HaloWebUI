@@ -3,8 +3,8 @@
 
 * ``/team <目标>`` starts a team (HaloWebUI plans it; the plan card comes back here, see
   ``notify.plan_notice``); ``/team`` alone lists your recent teams.
-* ``/work [runner …] <需求>`` starts the ``work`` workflow (AGY plans → Codex builds → Claude
-  reviews and fixes → release), started at once; a runner named first is used for its family.
+* ``/work [runner …] <需求>`` starts the configured ``work`` workflow at once; a runner named
+  first is used for its family.
 * Buttons on our messages (callback data ``ht:<action>:<team>[:<task>]``): approve / cancel /
   re-plan a plan, retry a failed task.
 * A reply to one of our notices: to a plan → re-plan with it as feedback; to a question → the
@@ -34,7 +34,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from . import card_text, chat_progress, link, notify, runners, workflow
-from .common import logger, read_team
+from .common import COMMAND_SEPARATORS, logger, read_team
 from .notify import clip, esc
 
 _state: dict = {"app": None, "loop": None}
@@ -512,7 +512,7 @@ def parse_work_args(args: str) -> tuple[str, dict[str, str], str]:
                     after = text[len(word):len(word) + 1]
                     if not after or after in AUTO_START_SEPARATORS:
                         preset = key
-                        text = text[len(word):].strip(AUTO_START_SEPARATORS)
+                        text = text[len(word):].lstrip(AUTO_START_SEPARATORS)
                         matched = True
                         break
         if matched:
@@ -522,7 +522,7 @@ def parse_work_args(args: str) -> tuple[str, dict[str, str], str]:
         if spec is None or spec.native or spec.family in prefs:
             break
         prefs[spec.family] = spec.name
-        text = text[found.end():].strip(AUTO_START_SEPARATORS)
+        text = text[found.end():].lstrip(AUTO_START_SEPARATORS)
     return text, prefs, preset
 
 
@@ -532,9 +532,9 @@ def split_work_args(args: str) -> tuple[str, dict[str, str]]:
     return goal, prefs
 
 
-def work_flow(prefs: Optional[dict] = None, preset: str = "") -> str:
+def work_flow(prefs: Optional[dict] = None, preset: str = "", *, read_only: bool = False) -> str:
     """The current /work steps with who does them (the saved strategy, ``work_strategy.build``)."""
-    return workflow.work_flow(None, workflow.normalize_runner_prefs(prefs), preset=preset)
+    return workflow.work_flow(None, workflow.normalize_runner_prefs(prefs), preset=preset, read_only=read_only)
 
 
 def _work_usage_of(strategy: Optional[dict] = None) -> str:
@@ -567,22 +567,27 @@ def work_place(goal: str) -> tuple[Optional[dict], list[str]]:
 
 
 def work_started(team: dict, prefs: dict, preset: str = "", project: Optional[dict] = None,
-                 known: Optional[list[str]] = None) -> str:
+                 known: Optional[list[str]] = None, *, read_only: bool = False) -> str:
     """The reply to /work (Telegram HTML; QQ strips the tags). In the project the goal names
     (*project*, see ``work_place``): the eyebrow, 「已交给工作流」, the project and the route — the
     flow's steps, one per line. Without one: ``fresh_started``."""
     if not project:
         return fresh_started(team, known)
     p = workflow.normalize_work_preset(preset)
-    tag = f"（{workflow.WORK_PRESET_LABELS[p]}）" if p else ""
-    steps = [step.strip() for step in work_flow(prefs, p).split(" → ") if step.strip()]
+    labels = [workflow.WORK_PRESET_LABELS[p]] if p else []
+    if read_only:
+        labels.append("只读结论")
+    tag = f"（{' · '.join(labels)}）" if labels else ""
+    steps = [step.strip() for step in work_flow(prefs, p, read_only=read_only).split(" → ") if step.strip()]
+    note = ("分析完直接交付结论，不改代码、不提交、不部署。" if read_only
+            else "各环节依次自动开始；需要你处理或做完发布了会发到这里。")
     return "\n".join([
         *card_text.head(team.get("id"), card_text.work_mode(p), clip(team.get("title"), 60), f"已交给工作流{tag}",
                         lamp=card_text.RUNNING),
         f"📁 项目 <b>{esc(project.get('name'))}</b>",
         f"<b>航线 {len(steps)} 步</b>",
         card_text.blockquote([f"{i}. {esc(step)}" for i, step in enumerate(steps, 1)]),
-        "<i>各环节依次自动开始；需要你处理或做完发布了会发到这里。</i>",
+        f"<i>{note}</i>",
     ])
 
 
@@ -628,7 +633,8 @@ async def _work_command(source: Any, owner: str, args: str, event: Any) -> None:
         await _say(source, f"⚠️ 没能发起工作流：{esc(exc.message)}", None, event)
         return
     project, known = await asyncio.to_thread(work_place, goal)
-    await _say(source, work_started(team, prefs, preset, project, known), _started_buttons(team["id"]), event)
+    receipt = work_started(team, prefs, preset, project, known, read_only=workflow.read_only_goal(goal))
+    await _say(source, receipt, _started_buttons(team["id"]), event)
 
 
 def _started_buttons(team_id: str) -> list:
@@ -643,14 +649,14 @@ AUTO_START_WORDS = ("直接开始", "直接", "自动开始", "自动")
 # 「快速」/「快速研发」 are not /team workflow selectors: code-change goals on git projects auto-promote to /work 快速.
 WORKFLOW_WORDS = (("多模型研发", "dev_pipeline"), ("多模型", "dev_pipeline"),
                   ("自由协作", "auto"))
-AUTO_START_SEPARATORS = " ：:，,\u3000"
+AUTO_START_SEPARATORS = COMMAND_SEPARATORS
 
 
 def _leading_word(text: str, words) -> Optional[tuple[str, str]]:
     """The word *text* starts with, followed by a separator: (word, rest)."""
     for word in words:
         if text.startswith(word) and text[len(word):len(word) + 1] in tuple(AUTO_START_SEPARATORS):
-            return word, text[len(word):].strip(AUTO_START_SEPARATORS)
+            return word, text[len(word):].lstrip(AUTO_START_SEPARATORS)
     return None
 
 

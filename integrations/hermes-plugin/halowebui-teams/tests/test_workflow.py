@@ -78,6 +78,51 @@ def test_dev_pipeline_auto_mode_walks_family_order_when_top_down(pkg, availabili
 PROJECT = {"name": "HaloWebUI", "path": "/root/HaloWebUI", "branch": "main"}
 NOTES = ("\n\n笔记库里可能相关的笔记（用户自己的知识库，宿主机只读路径，按需阅读；可能过时，以实际系统为准）：\n"
          "- AICheckIn 修改记录：/root/Documents/Obsidian Vault/项目/AICheckIn.md")
+CHANGE_REQUEST_WITH_QUOTED_ANALYSIS = (
+    "# HaloWebUI `/work` 工作流评估\n\n"
+    "只要结论、不改代码的需求应在规划后结束。仅在任务说明里写「不要改代码」能降低误改风险。\n"
+    "本次只做评估，未修改业务代码、未提交或部署。"
+    "这是审阅的work可修改的 你再看看是否需要 或者有没有新的需要优化的 帮我修改"
+)
+
+
+@pytest.mark.parametrize("goal", [
+    "只读 评估 /work 工作流", "只给结论\n评估登录", "\n  只读：评估X", "只读\n评估X",
+    "只评估\t登录", "只分析", "看下登录有没有问题，只给结论", "评估下缓存，不要改代码",
+    "分析登录，不要修改业务代码", "评估接口，无需改代码", "看下登录，别改仓库文件",
+    "评估 HaloWebUI" + NOTES + "\n\n用户约束：只读任务。只查看和分析",
+])
+def test_read_only_goal_recognizes_explicit_constraints(goal):
+    from halowebui_teams.workflow import read_only_goal
+
+    assert read_only_goal(goal) is True
+
+
+@pytest.mark.parametrize("goal", [
+    "", "修复只读模式下的问题", "只读模式坏了", "修一下登录，不要改代码风格",
+    "修复不改代码时的缓存 bug", "深度优化接口",
+    "修一下登录" + NOTES + "\n- 旧需求：不要改代码", CHANGE_REQUEST_WITH_QUOTED_ANALYSIS,
+])
+def test_read_only_goal_leaves_change_requests_editable(goal):
+    from halowebui_teams.workflow import read_only_goal
+
+    assert read_only_goal(goal) is False
+
+
+def test_work_builds_a_read_only_project_plan():
+    from halowebui_teams.workflow import build_pipeline_plan
+
+    plan = build_pipeline_plan("评估 HaloWebUI" + NOTES + "\n用户约束：只读任务", workflow="work", project=PROJECT)
+    assert plan["repo_change"] is False and plan["codex_review"] is False
+    assert [task["step"] for task in plan["tasks"]] == ["plan", "plan_review"]
+    assert plan["strategy"]["read_only"] is True and plan["strategy"]["review"] == {}
+    assert plan["strategy"]["final_review"] is None
+    assert "交付结论（不改代码、不提交、不部署）" in plan["summary"]
+
+    edit = build_pipeline_plan(CHANGE_REQUEST_WITH_QUOTED_ANALYSIS, workflow="work", project=PROJECT,
+                               feedback="只读 评估登录")
+    assert edit["repo_change"] is True and edit["strategy"]["read_only"] is False
+    assert any(task["step"] == "dev" for task in edit["tasks"])
 
 
 @pytest.fixture

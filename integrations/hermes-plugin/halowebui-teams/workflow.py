@@ -21,7 +21,7 @@ import re
 from typing import Any, Optional
 
 from . import runners
-from .common import redact
+from .common import COMMAND_SEPARATORS, redact
 
 WORKFLOWS = ("auto", "dev_pipeline", "dev_lite", "work")
 WORKFLOW_LABELS = {
@@ -70,8 +70,8 @@ def effective_work_config(cfg: dict, preset: Any = "") -> dict:
 
 
 def skips_codex_review(workflow: Any, team: Optional[dict] = None) -> bool:
-    """The default ``work`` workflow ends with a review that fixes what it finds; when ``codex_review``
-    is enabled on the team/plan, delivery runs Codex 2-round review before merge."""
+    """The default work workflow ends with review and fixes. The team/plan's ``codex_review``
+    flag controls whether delivery also runs an independent review."""
     if isinstance(team, dict) and isinstance(team.get("codex_review"), bool):
         return not team["codex_review"]
     return normalize_workflow(workflow) == "work"
@@ -88,11 +88,29 @@ _SKIP_DESIGN_RE = re.compile(
 # are context, not what the user asked for; the constraint is an explicit "change nothing".
 NOTES_MARK = "\n\n笔记库里可能相关的笔记（"
 READONLY_MARK = "用户约束：只读任务"
+READ_ONLY_WORDS = ("只读", "只要结论", "只给结论", "只出结论", "只评估", "只分析")
+_READ_ONLY_LINE_RE = re.compile(
+    r"(?:只(?:给|要|出)结论|(?:不(?:要|用|需要|必)?|无需|无须|别)\s*(?:修改|改动|改)\s*"
+    r"(?:任何|仓库|业务)?\s*(?:代码|文件)(?![\u4e00-\u9fff]))"
+)
 
 
 def user_goal(goal: str) -> str:
     """The goal without the related notes HaloWebUI appended to it."""
     return str(goal or "").split(NOTES_MARK, 1)[0]
+
+
+def read_only_goal(goal: str) -> bool:
+    """Recognize an explicit read-only constraint in the goal or its first line."""
+    if READONLY_MARK in goal:
+        return True
+    body = user_goal(goal).strip()
+    for word in READ_ONLY_WORDS:
+        if body.startswith(word):
+            after = body[len(word):len(word) + 1]
+            if not after or after in COMMAND_SEPARATORS:
+                return True
+    return bool(body and _READ_ONLY_LINE_RE.search(body.splitlines()[0]))
 
 
 def wants_repo_change(parsed: dict, goal: str) -> bool:
@@ -315,6 +333,7 @@ def work_flow(
     preset: Any = "",
     skip_design: bool = False,
     backend_only: bool = False,
+    read_only: bool = False,
 ) -> str:
     """The one-line /work flow of *preset*. ``cfg``: an old-shape config (flags + steps + presets);
     None = the saved strategy (seats, models, review policy — what /work really runs)."""
@@ -322,7 +341,7 @@ def work_flow(
 
     strategy = work_strategy.load() if cfg is None else work_strategy.from_legacy(cfg)
     return work_strategy.build(strategy, normalize_work_preset(preset), prefs=normalize_runner_prefs(prefs),
-                               skip_design=skip_design, backend_only=backend_only)["flow"]
+                               skip_design=skip_design, backend_only=backend_only, read_only=read_only)["flow"]
 
 
 def build_pipeline_plan(
@@ -352,6 +371,7 @@ def build_pipeline_plan(
         else ""
     )
     ctx_tail = extra_feedback + input_note
+    read_only = wf == "work" and read_only_goal(goal)
     goal = user_goal(goal)
     goal_and_fb = goal + "\n" + (feedback or "")
     backend_only = bool(_BACKEND_ONLY_RE.search(goal_and_fb))
@@ -363,13 +383,13 @@ def build_pipeline_plan(
         from . import work_strategy
 
         built = work_strategy.build(work_strategy.load(), preset, prefs=prefs, backend_only=backend_only,
-                                    skip_design=skip_design, ctx_tail=ctx_tail)
+                                    skip_design=skip_design, ctx_tail=ctx_tail, read_only=read_only)
         members, tasks = built["members"], built["tasks"]
         work_codex_review = built["codex_review"]
         strategy = built["strategy"]
         preset_tag = f" · {WORK_PRESET_LABELS[preset]}" if preset else ""
         flow_text = built["flow"]
-        if promoted_from == "auto":
+        if promoted_from == "auto" and not read_only:
             summary = (
                 f"检测到需改动仓库代码，已自动切入工作流（/work{preset_tag}）并开启完成后自动部署："
                 f"{flow_text}。"
@@ -599,5 +619,5 @@ def build_pipeline_plan(
         plan["strategy"] = strategy
     if project:
         plan["project"] = project
-        plan["repo_change"] = True
+        plan["repo_change"] = not read_only
     return plan

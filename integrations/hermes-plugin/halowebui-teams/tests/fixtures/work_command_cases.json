@@ -1,0 +1,21 @@
+[
+  {"name": "space after preset", "args": "快速 修一下登录", "goal": "修一下登录", "prefs": {}, "preset": "fast"},
+  {"name": "newline after preset", "args": "快速\n修一下登录", "goal": "修一下登录", "prefs": {}, "preset": "fast"},
+  {"name": "CRLF after preset", "args": "快速\r\n修一下登录", "goal": "修一下登录", "prefs": {}, "preset": "fast"},
+  {"name": "carriage return after preset", "args": "快速\r修一下登录", "goal": "修一下登录", "prefs": {}, "preset": "fast"},
+  {"name": "tab after preset", "args": "快速\t修一下登录", "goal": "修一下登录", "prefs": {}, "preset": "fast"},
+  {"name": "ideographic space after preset", "args": "快速　修一下登录", "goal": "修一下登录", "prefs": {}, "preset": "fast"},
+  {"name": "fullwidth colon after preset", "args": "快速：修一下登录", "goal": "修一下登录", "prefs": {}, "preset": "fast"},
+  {"name": "fullwidth comma after preset", "args": "快速，修一下登录", "goal": "修一下登录", "prefs": {}, "preset": "fast"},
+  {"name": "ASCII colon after preset", "args": "快速:修一下登录", "goal": "修一下登录", "prefs": {}, "preset": "fast"},
+  {"name": "ASCII comma after preset", "args": "快速,修一下登录", "goal": "修一下登录", "prefs": {}, "preset": "fast"},
+  {"name": "preset before runner", "args": "深度\ncchclaude\n改接口", "goal": "改接口", "prefs": {"claude": "cchclaude"}, "preset": "deep"},
+  {"name": "runner before preset", "args": "cchclaude\t快速 修个文案", "goal": "修个文案", "prefs": {"claude": "cchclaude"}, "preset": "fast"},
+  {"name": "newline after runner", "args": "cchclaude\n修", "goal": "修", "prefs": {"claude": "cchclaude"}, "preset": ""},
+  {"name": "deep without separator", "args": "深度优化接口", "goal": "深度优化接口", "prefs": {}, "preset": ""},
+  {"name": "fast without separator", "args": "快速修复登录", "goal": "快速修复登录", "prefs": {}, "preset": ""},
+  {"name": "unrecognized preset word", "args": "精简 设置页代码", "goal": "精简 设置页代码", "prefs": {}, "preset": ""},
+  {"name": "trailing punctuation after preset", "args": "快速 修一下登录，", "goal": "修一下登录，", "prefs": {}, "preset": "fast"},
+  {"name": "trailing punctuation after runner", "args": "cchclaude 修一下登录：", "goal": "修一下登录：", "prefs": {"claude": "cchclaude"}, "preset": ""},
+  {"name": "read-only prefix stays in goal", "args": "快速 只读 评估接口", "goal": "只读 评估接口", "prefs": {}, "preset": "fast"}
+]

@@ -82,6 +82,11 @@ AUDITOR = {"id": "auditor", "label": "独立审查席", "runner": "codex", "fall
 # The old wording the user asked to rename (「Codex 审查」 → 交付前独立审查): legacy_wording maps it back.
 _AUDIT_FLOW_RE = re.compile(r"交付前独立审查（[Cc]odex，最多 2 轮）")
 LEGACY_AUDIT_WORDS = "Codex 2 轮审查"
+REVIEW_VERDICT_RULE = (
+    "最后单独一行只写结论：`结论：通过`（没有必须修的问题，或都已修好且受影响的测试通过）或 "
+    "`结论：需要修复`（还有没修掉的问题、需要用户拍板，或测试没通过），不要在该行附带额外说明。"
+    "只认这一行；没有这一行按未通过处理，不会自动部署。"
+)
 
 
 class StrategyError(ValueError):
@@ -626,12 +631,17 @@ def short_label(actor: dict, prefs: dict) -> str:
     return runners.with_effort(label, actor.get("effort") or "")
 
 
-def _member_text(name: str, *, dual: bool, split: bool, fix_by: str, rounds: int) -> tuple[str, str, str]:
+def _member_text(name: str, *, dual: bool, split: bool, fix_by: str, rounds: int,
+                 read_only: bool = False) -> tuple[str, str, str]:
     """(role, kind, focus) of a /work member."""
     if name == "agy-planner":
+        if read_only:
+            return "分析", "ui", "读代码与现状，给出结论与依据"
         return ("方案顾问" if dual else "规划", "ui",
                 "独立出对比方案并审阅交互与文案" if dual else "读代码与现状，出实现规划、文件边界、验收标准与测试命令")
     if name == "plan-reviewer":
+        if read_only:
+            return "结论核查", "code", "对照代码核查分析结论并定稿"
         return ("主控规划" if dual else "规划审阅", "code", "摸底、独立出方案、逐条对比合成与设计定稿" if dual else "核查并定稿实施规划")
     if name == "codex-dev":
         return ("后端开发" if split else "开发", "codex",
@@ -698,7 +708,7 @@ def review_text(review: dict, fixer: str, split_fix: bool) -> str:
 
 
 def build(strategy: dict, preset: str = "", *, prefs: Optional[dict] = None, backend_only: bool = False,
-          skip_design: bool = False, ctx_tail: str = "") -> dict:
+          skip_design: bool = False, ctx_tail: str = "", read_only: bool = False) -> dict:
     """The /work plan of *preset* for one goal: ``members`` and ``tasks`` (each task with its ``step``),
     the ``flow`` line, ``codex_review`` (the review before release is on) and the frozen ``strategy``
     the team keeps. Pure: no model call, no availability probe."""
@@ -710,7 +720,7 @@ def build(strategy: dict, preset: str = "", *, prefs: Optional[dict] = None, bac
     ui_review_on = profile["ui_review"] and not skip_design
     split_dev = profile["split_dev"]
     need_frontend = split_dev and not backend_only
-    work_codex_review = bool(profile["codex_review"])
+    work_codex_review = not read_only and bool(profile["codex_review"])
     review = profile["review"]
     fix_by = review["fix_by"]
     rounds = review["rounds"] if fix_by != "reviewer" else 0
@@ -763,6 +773,56 @@ def build(strategy: dict, preset: str = "", *, prefs: Optional[dict] = None, bac
         tasks.append({"key": key, "title": title, "member": member(role), "depends_on": list(depends_on),
                       "description": description, "step": role})
         return key
+
+    def finish(flow: str) -> dict:
+        members = []
+        for name in MEMBER_ORDER:
+            if name not in used:
+                continue
+            role = home_role[name]
+            text_role, kind, focus = _member_text(name, dual=dual_plan, split=split_dev, fix_by=fix_by, rounds=rounds,
+                                                  read_only=read_only)
+            spec = member_spec(name, text_role, kind, focus, role_map[role], prefs)
+            executor = spec["executor"]
+            spec["role"] = f"{RUNNER_TAGS.get(executor, executor)} {spec['role']}"
+            members.append(spec)
+
+        active = sorted({t["step"] for t in tasks}, key=lambda r: list(ROLE_LABELS).index(r))
+        final_review = None
+        if not read_only and tasks[-1]["step"] not in ("fix", "fix_frontend"):
+            final_review = next((t["key"] for t in reversed(tasks) if t["step"] == "review"), None)
+        snapshot = {
+            "version": VERSION, "preset": profile_key if profile_key != "default" else "",
+            "preset_label": PROFILE_LABELS[profile_key], "command": PROFILE_COMMANDS[profile_key],
+            "flow": flow, "final_review": final_review, "read_only": read_only,
+            "scenario": {"backend_only": backend_only, "skip_design": skip_design, "named": prefs},
+            "flags": {flag: profile[flag] for flag in FLAGS},
+            "roles": {role: role_brief(role, role_map[role], prefs, member_of.get(role)) for role in active},
+            "review": {} if read_only else {
+                "fix_by": fix_by, "fix_by_label": FIX_BY_LABELS[fix_by], "split": review["split"],
+                "split_effective": "separate" if split_fix else "together", "rounds": rounds,
+                "text": review_text(review, short_label(role_map["fix"], prefs) if "fix" in role_map else "", split_fix),
+            },
+            "audit": audit_snapshot(profile, role_map, prefs, enabled=work_codex_review, need_frontend=need_frontend),
+        }
+        return {"members": members, "tasks": tasks, "flow": flow, "codex_review": work_codex_review,
+                "strategy": snapshot, "roles": role_map, "member_of": member_of}
+
+    if read_only:
+        analysis = add_task(
+            f"{label('plan')} 分析并给出结论", "plan", [],
+            ("真实阅读代码与现状，按需求给出完整结论，包含发现、依据（文件路径和行号）、建议与优先级。"
+             "把完整结论写入 `.halo/analysis.md` 和最终回答。除 `.halo/` 外，不创建、修改或删除任何文件，不 git commit。"
+             + ctx_tail))
+        steps = [f"{flow_label(role_map['plan'], prefs)} 分析"]
+        if plan_review_on or dual_plan:
+            add_task(
+                f"{label('plan_review')} 核查结论并定稿", "plan_review", [analysis],
+                ("对照真实代码逐条核查 `.halo/analysis.md` 的事实与结论，改错补漏后定稿，"
+                 "把完整结论写入最终回答。只修改 `.halo/` 下的文件，不 git commit。"))
+            steps.append(f"{flow_label(role_map['plan_review'], prefs)} 核查定稿")
+        steps.append("交付结论（不改代码、不提交、不部署）")
+        return finish(" → ".join(steps))
 
     approval_gate = (
         "\n**拍板闸门（必须遵守）**：写完 `.halo/plan.md` 后，先不要结束任务，请以 `QUESTION:` 开头"
@@ -890,7 +950,7 @@ def build(strategy: dict, preset: str = "", *, prefs: Optional[dict] = None, bac
                 (f"通读 `.halo/plan.md`、{receipt_hint} 和当前分支相对主分支的完整 git diff，逐条对照验收标准审阅："
                  "前后端契约一致性、正确性、遗漏的需求、回归风险、安全问题与项目约定。发现的问题由你直接修改代码修掉"
                  "（不要只提意见），再运行受影响的定向测试确认通过。把审阅结论、修了什么、测试命令与实际结果写入 "
-                 f"`.halo/review.md` 和最终回答。{ship_tail}"))
+                 f"`.halo/review.md` 和最终回答。{REVIEW_VERDICT_RULE}{ship_tail}"))
         else:
             _review_rounds(add_task, label, review_dep, receipt_hint, "前后端契约一致性、", rounds=rounds,
                            split_fix=split_fix, backend_only=not need_frontend, ship_tail=ship_tail,
@@ -913,42 +973,14 @@ def build(strategy: dict, preset: str = "", *, prefs: Optional[dict] = None, bac
                 ("通读 `.halo/plan.md`、`.halo/dev-receipt.md` 和当前分支相对主分支的完整 git diff，逐条对照验收标准审阅："
                  "正确性、遗漏的需求、回归风险、安全问题、与项目约定是否一致。发现的问题由你直接修改代码修掉"
                  "（不要只提意见），再运行受影响的测试确认通过。把审阅结论、修了什么、测试命令与实际结果写入 "
-                 f"`.halo/review.md` 和最终回答。{ship_tail}"))
+                 f"`.halo/review.md` 和最终回答。{REVIEW_VERDICT_RULE}{ship_tail}"))
         else:
             _review_rounds(add_task, label, t_dev, "`.halo/dev-receipt.md`", "", rounds=rounds, split_fix=False,
                            backend_only=False, ship_tail=ship_tail, review_tail=review_tail)
 
-    # Members in pipeline order, only those with a task.
-    members = []
-    for name in MEMBER_ORDER:
-        if name not in used:
-            continue
-        role = home_role[name]
-        actor = role_map[role]
-        text_role, kind, focus = _member_text(name, dual=dual_plan, split=split_dev, fix_by=fix_by, rounds=rounds)
-        spec = member_spec(name, text_role, kind, focus, actor, prefs)
-        executor = spec["executor"]
-        spec["role"] = f"{RUNNER_TAGS.get(executor, executor)} {spec['role']}"
-        members.append(spec)
-
     flow = _flow(profile, role_map, prefs, skip_design=skip_design, backend_only=backend_only,
                  split_fix=split_fix, rounds=rounds, need_frontend=need_frontend)
-    active = sorted({t["step"] for t in tasks}, key=lambda r: list(ROLE_LABELS).index(r))
-    snapshot = {
-        "version": VERSION, "preset": profile_key if profile_key != "default" else "",
-        "preset_label": PROFILE_LABELS[profile_key], "command": PROFILE_COMMANDS[profile_key],
-        "flow": flow["text"],
-        "scenario": {"backend_only": backend_only, "skip_design": skip_design, "named": prefs},
-        "flags": {flag: profile[flag] for flag in FLAGS},
-        "roles": {role: role_brief(role, role_map[role], prefs, member_of.get(role)) for role in active},
-        "review": {"fix_by": fix_by, "fix_by_label": FIX_BY_LABELS[fix_by], "split": review["split"],
-                   "split_effective": "separate" if split_fix else "together", "rounds": rounds,
-                   "text": review_text(review, short_label(role_map["fix"], prefs) if "fix" in role_map else "",
-                                       split_fix)},
-        "audit": audit_snapshot(profile, role_map, prefs, enabled=work_codex_review, need_frontend=need_frontend),
-    }
-    return {"members": members, "tasks": tasks, "flow": flow["text"], "codex_review": work_codex_review,
-            "strategy": snapshot, "roles": role_map, "member_of": member_of}
+    return finish(flow["text"])
 
 
 def audit_snapshot(profile: dict, role_map: dict, prefs: dict, *, enabled: bool, need_frontend: bool) -> dict:
@@ -1023,7 +1055,7 @@ def _review_rounds(add_task, label, review_dep: str, receipt_hint: str, contract
              f"否则在 `.halo/review.md` 末尾追加「第 {n} 轮复审」小节，用同样格式列出仍需修的问题，最后单独一行写结论。"
              + ("这是最后一轮复审：剩下的小问题由你直接修掉、跑受影响的测试，并在回答里说明改了什么；遇到需要用户拍板的重大分歧，"
                 "按 `QUESTION:` 协议暂停（Hermes 成员用 `kanban_block`，`kind=needs_input`）。把复审结论、测试命令与结果写进最终回答。"
-                + ship_tail
+                + REVIEW_VERDICT_RULE + ship_tail
                 if final else
                 "仍有必须修的问题就写 `结论：需要修复`，下一轮修复者接着修；都修好了就写 `结论：通过`。本步不改代码。"
                 "不要 push、不要合并主分支、不要部署。")))
@@ -1430,9 +1462,8 @@ HELP_MAX = 3600
 
 def help_text(strategy: Optional[dict] = None) -> str:
     """/work help: each profile's flow on its own line — the flow carries the review policy, the review
-    before release and any step's model / effort. Same lines as before the strategy engine, so an old
-    config's help reads as it did (only 「Codex 审查」 is renamed); when all three would not fit one
-    Telegram message the backup lists are left out."""
+    before release and any step's model / effort. Includes the read-only command. When all three
+    would not fit one Telegram message the backup lists are left out."""
     from .notify import esc
 
     strategy = strategy or load()
@@ -1443,6 +1474,7 @@ def help_text(strategy: Optional[dict] = None) -> str:
         return (f"<b>工作流 /work</b>\n/work 需求 —— 当前默认流程：{esc(flows['default'])}。\n"
                 f"/work 深度 需求 —— 当前深度流程：{esc(flows['deep'])}。\n"
                 f"/work 快速 需求 —— 当前快速流程：{esc(flows['fast'])}。\n"
+                "/work 只读 需求 —— 只要结论：分析（开了规划审阅就再核查定稿）后直接交付，不改代码、不提交、不部署。\n"
                 "需求里写上项目名就在那个项目里做（例如「/work HaloWebUI 给设置页加个开关」）；"
                 "没认出项目就在新目录里做：负责人自己拆任务，不提交、不部署，做完清理临时文件。\n"
                 "在 HaloWebUI 设置 → Hermes 模型 中可分别自定义默认 / 深度 / 快速三档的模块开关、前后端执行器与兜底顺序。\n"

@@ -5,6 +5,7 @@ import json
 import os
 import subprocess
 import time
+from pathlib import Path
 
 import pytest
 
@@ -47,14 +48,14 @@ def _create(pkg, team_id, plan_dict, repo, *, auto_deploy=False):
     return pkg.teams.create_team(team_id, plan, owner="u1", goal="改 myapp", auto_deploy=auto_deploy)
 
 
-def _finish(pkg, slug, task_id, change=None):
+def _finish(pkg, slug, task_id, change=None, *, result="ok"):
     kb = _kb()
     with pkg.common.board_conn(slug) as conn:
         kb.recompute_ready(conn)
         kb.claim_task(conn, task_id, claimer="w")
         if change:
             change()
-        kb.complete_task(conn, task_id, result="ok", summary="ok")
+        assert kb.complete_task(conn, task_id, result=result, summary="ok")
 
 
 def _wait_done(pkg, slug, timeout=10.0):
@@ -255,6 +256,75 @@ def test_auto_deploy_respects_acceptance_unmet_and_ships_when_met(pkg, team_id, 
     assert dep["status"] == "succeeded" and dep["by"] == "auto"
     assert (repo / "app.py").read_text() == "print('auto')\n"
     assert not _git(repo, "branch", "--list", f"halo/{slug}")
+
+
+@pytest.mark.parametrize("follow_up", ["auto", "user"])
+def test_auto_deploy_waits_for_the_frozen_final_review(pkg, team_id, plan_dict, repo, tmp_path, monkeypatch, follow_up):
+    from halowebui_teams import bridge, deploy
+
+    cfg = tmp_path / "deploy.json"
+    cfg.write_text('{"projects": {}}', encoding="utf-8")
+    monkeypatch.setenv("HALO_TEAMS_DEPLOY_CONFIG", str(cfg))
+    plan_dict.update(workflow="work", strategy={"final_review": "T3"})
+    first = _create(pkg, team_id, plan_dict, repo, auto_deploy=True)
+    slug = pkg.common.board_slug(team_id)
+    workspace = Path(pkg.common.read_team(slug)["workspace"])
+    # A file can describe an old review; only the current task result controls release.
+    review_file = workspace / ".halo" / "review.md"
+    review_file.parent.mkdir(exist_ok=True)
+    review_file.write_text("结论：通过\n", encoding="utf-8")
+    _finish(pkg, slug, first["tasks"]["T1"], lambda: (workspace / "app.py").write_text("print('reviewed')\n"))
+    _finish(pkg, slug, first["tasks"]["T2"])
+    task_id = first["tasks"]["T3"]
+    _finish(pkg, slug, task_id, result="结论：需要修复")
+    bridge._commit_finished(slug, pkg.common.read_team(slug))
+
+    pkg.common.update_team(slug, lambda rec: rec.update(
+        state="completed", conclusion={"status": "ready", "acceptance": {"status": "ready", "verdict": "met"}},
+    ))
+    assert deploy.tick_board(slug, pkg.common.read_team(slug)) is False
+    dep = pkg.common.read_team(slug)["project"]["deploy"]
+    assert dep["status"] == "skipped" and dep["by"] == "auto" and "需要修复" in dep["error"]
+    assert _git(repo, "branch", "--list", f"halo/{slug}")
+    assert (repo / "app.py").read_text() == "print('v1')\n"
+
+    if follow_up == "auto":
+        with pkg.common.board_conn(slug) as conn:
+            with pkg.common.kbc().write_txn(conn):
+                conn.execute("UPDATE tasks SET result = ? WHERE id = ?", ("结论：通过", task_id))
+        assert deploy.tick_board(slug, pkg.common.read_team(slug)) is False
+        assert pkg.common.read_team(slug)["project"]["deploy"] == dep
+        pkg.common.update_team(slug, lambda rec: rec.update(round=1))
+        assert deploy.tick_board(slug, pkg.common.read_team(slug)) is True
+    else:
+        deploy.start(slug, by="user")
+    _, dep = _wait_done(pkg, slug)
+    assert dep["status"] == "succeeded" and dep["by"] == follow_up
+    assert (repo / "app.py").read_text() == "print('reviewed')\n"
+    assert _git(repo.parent / "origin.git", "rev-parse", "main") == _git(repo, "rev-parse", "main")
+
+
+def test_read_only_work_never_auto_commits_or_deploys(pkg, team_id, repo):
+    from halowebui_teams import bridge, workflow
+
+    plan = workflow.build_pipeline_plan("只读 评估 myapp", workflow="work", work_preset="fast",
+                                        project={"path": str(repo), "name": "myapp"})
+    first = pkg.teams.create_team(team_id, plan, owner="u1")
+    slug = pkg.common.board_slug(team_id)
+    team = pkg.common.read_team(slug)
+    assert team["repo_change"] is False and team["auto_deploy"] is False
+    workspace = Path(team["workspace"])
+    base = _git(workspace, "rev-parse", "HEAD")
+
+    # Even a mistaken worktree edit is left uncommitted when the analysis task finishes.
+    change = "print('unexpected edit')\n"
+    _finish(pkg, slug, first["tasks"]["T1"], lambda: (workspace / "app.py").write_text(change))
+    pkg.common.update_team(slug, lambda rec: rec.update(state="completed", conclusion={"status": "ready"}))
+    bridge._check_project(slug)
+    assert _git(workspace, "rev-parse", "HEAD") == base
+    assert _git(workspace, "status", "--porcelain") == "M app.py"
+    assert (workspace / "app.py").read_text() == change
+    assert not pkg.common.read_team(slug)["project"].get("deploy")
 
 
 def test_progress_stage_and_telegram_done_button(pkg, team_id, plan_dict, repo, tmp_path, monkeypatch):

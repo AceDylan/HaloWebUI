@@ -565,6 +565,19 @@ def test_qq_work_deep_preset_passes_work_preset(remote, monkeypatch, halo_known)
     assert "/team 快速研发" not in usage and "自动转 /work 快速" in usage
 
 
+def test_qq_work_read_only_receipt(remote, monkeypatch, halo_known):
+    def create(owner, goal, origin, auto_start, workflow, prefs, *, work_preset):
+        assert (goal, auto_start, workflow, prefs, work_preset) == ("只读 评估 HaloWebUI", True, "work", {}, "fast")
+        return {"id": "5f3c2a10-team-w", "title": "评估"}
+
+    monkeypatch.setattr(remote.link, "create", create)
+    _dispatch(remote.remote, _event("qqbot", QQ_USER, "/work 快速\r\n只读 评估 HaloWebUI"))
+    receipt = remote.sent[-1]["text"]
+    assert "已交给工作流（快速精简 · 只读结论）" in receipt
+    assert "分析完直接交付结论，不改代码、不提交、不部署。" in receipt
+    assert "提交推送部署清理" not in receipt
+
+
 def test_qq_team_receives_deploy_notice_without_notifying_telegram(remote, monkeypatch):
     import halowebui_teams.notify as notify
 

@@ -5,6 +5,7 @@ import json
 import os
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -750,6 +751,36 @@ def test_work_command_parses_deep_and_fast_presets_with_runners(linked, monkeypa
     assert calls == [("改 HaloWebUI 协作台", True, "work", {"claude": "cchclaude"}, "deep")]
     text = linked.sent[-1]["text"]
     assert "深度多模型" in text and "双方案" in text and "交付前独立审查（Codex，最多 2 轮）" in text
+
+
+@pytest.mark.parametrize(
+    "case",
+    json.loads((Path(__file__).with_name("fixtures") / "work_command_cases.json").read_text(encoding="utf-8")),
+    ids=lambda case: case["name"],
+)
+def test_work_parses_shared_command_cases(case):
+    from halowebui_teams.tg import parse_work_args
+
+    assert parse_work_args(case["args"]) == (case["goal"], case["prefs"], case["preset"])
+
+
+def test_team_parses_newline_separators():
+    from halowebui_teams.tg import split_team_args
+
+    assert split_team_args("直接\n多模型\n改个东西") == ("改个东西", True, "dev_pipeline")
+
+
+def test_tg_work_read_only_receipt(linked, monkeypatch, named_projects):
+    def create(owner, goal, origin, auto_start, workflow, prefs, *, work_preset):
+        assert (goal, auto_start, workflow, prefs, work_preset) == ("只读 评估 HaloWebUI", True, "work", {}, "fast")
+        return {"id": "11111111-2222-3333-4444-555555555555", "title": "评估"}
+
+    monkeypatch.setattr(linked.link, "create", create)
+    _run(lambda: linked.telegram.on_pre_gateway_dispatch(event=_event("/work 快速\n只读 评估 HaloWebUI")))
+    receipt = assert_telegram_html(linked.sent[-1]["text"])
+    assert "已交给工作流（快速精简 · 只读结论）" in receipt
+    assert "航线 2 步" in receipt and "交付结论（不改代码、不提交、不部署）" in receipt
+    assert "提交推送部署清理" not in receipt
 
 
 def test_command_descriptions_fit_the_telegram_menu():

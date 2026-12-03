@@ -244,6 +244,9 @@ def test_author_fixes_split_with_two_rereviews(pkg, ws):
     assert "写一句「无需修复」的回执后直接结束" in fix["description"] and "只负责标「【后端】」" in fix["description"]
     last = built["tasks"][-1]
     assert "最后一轮复审" in last["description"] and "QUESTION:" in last["description"]
+    assert built["strategy"]["final_review"] == last["key"]
+    assert ws.REVIEW_VERDICT_RULE in last["description"]
+    assert all(ws.REVIEW_VERDICT_RULE not in task["description"] for task in built["tasks"][:-1])
     assert "提交、推送、部署和清理由后面的发布流水线自动完成" in last["description"]
     assert built["strategy"]["review"]["text"] == "原作者修 · 前后端分开修 · 复审 2 轮"
     assert "Claude 审阅" not in built["flow"]  # labels in the flow are runners
@@ -257,6 +260,48 @@ def test_backend_only_goals_fix_together(pkg, ws):
     assert [t["title"] for t in built["tasks"]][-2:] == ["Claude 审阅并列出问题（不改代码）", "Codex 修复审阅问题"]
     assert "提交、推送、部署和清理由后面的发布流水线自动完成" in built["tasks"][-1]["description"]
     assert built["strategy"]["review"]["split_effective"] == "together"
+    assert built["strategy"]["final_review"] is None
+
+
+@pytest.mark.parametrize("split_dev", [False, True])
+def test_reviewer_who_fixes_directly_is_the_final_review(ws, split_dev):
+    strategy = _strategy_with(ws, split_dev=split_dev)
+    built = ws.build(strategy)
+    final = built["tasks"][-1]
+    assert final["step"] == "review" and final["title"].endswith("审阅并修复问题")
+    assert ws.REVIEW_VERDICT_RULE in final["description"]
+    assert built["strategy"]["final_review"] == final["key"]
+    assert built["strategy"]["read_only"] is False
+
+
+def test_separate_fix_without_rereview_has_no_final_review(ws):
+    strategy = _strategy_with(ws, split_dev=True, review={"fix_by": "author", "split": "separate", "rounds": 0})
+    built = ws.build(strategy)
+    assert [task["step"] for task in built["tasks"][-3:]] == ["review", "fix", "fix_frontend"]
+    assert built["strategy"]["final_review"] is None
+
+
+@pytest.mark.parametrize(("preset", "steps", "roles"), [
+    ("", ["plan", "plan_review"], ["分析", "结论核查"]),
+    ("deep", ["plan", "plan_review"], ["分析", "结论核查"]),
+    ("fast", ["plan"], ["分析"]),
+])
+def test_read_only_runs_analysis_and_optional_cross_check(ws, preset, steps, roles):
+    strategy = ws.defaults()
+    strategy["profiles"]["deep"]["plan_review"] = False  # dual_plan alone enables the cross-check
+    built = ws.build(strategy, preset, read_only=True, ctx_tail="\n用户附件：report.md")
+    tasks, snapshot = built["tasks"], built["strategy"]
+    assert [task["step"] for task in tasks] == steps
+    assert [member["role"].split(" ", 1)[1] for member in built["members"]] == roles
+    assert tasks[0]["title"].endswith("分析并给出结论") and ".halo/analysis.md" in tasks[0]["description"]
+    assert tasks[0]["description"].endswith("用户附件：report.md")
+    if len(tasks) == 2:
+        assert tasks[1]["depends_on"] == [tasks[0]["key"]]
+        assert tasks[1]["title"].endswith("核查结论并定稿")
+    assert built["codex_review"] is False and snapshot["audit"]["enabled"] is False
+    assert snapshot["read_only"] is True and snapshot["final_review"] is None and snapshot["review"] == {}
+    assert list(snapshot["roles"]) == steps
+    assert built["flow"].endswith("交付结论（不改代码、不提交、不部署）")
 
 
 def test_a_named_fixer_and_finer_steps_get_members_of_their_own(pkg, ws):
@@ -418,7 +463,10 @@ def test_an_old_config_gets_the_same_help_as_before(pkg, ws):
     old_flows["deep"] = (f"{pr} 摸底 → {pr} & offiagy（不行换 agy） 双方案 → {pr} 对比合成并拍板 → "
                          f"{pr} 出设计稿 → offiagy（不行换 agy） 审交互 → {pr} 定稿 → Codex 写后端 → "
                          f"offiagy（不行换 agy） 写前端 → {pr} 审阅修复 → Codex 2 轮审查 → 提交推送部署清理")
-    assert ws.legacy_wording(tg.work_usage()) == _old_help(old_flows[""], old_flows["deep"], old_flows["fast"])
+    text = ws.legacy_wording(tg.work_usage())
+    read_only_line = "/work 只读 需求 —— 只要结论：分析（开了规划审阅就再核查定稿）后直接交付，不改代码、不提交、不部署。\n"
+    assert text.count(read_only_line) == 1
+    assert text.replace(read_only_line, "", 1) == _old_help(old_flows[""], old_flows["deep"], old_flows["fast"])
 
 
 def test_help_shows_the_review_policy_and_fits_one_telegram_message(pkg, ws):

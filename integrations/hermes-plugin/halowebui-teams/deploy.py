@@ -40,6 +40,8 @@ DEFAULT_VERIFY_TIMEOUT = 120
 LOG_MAX_CHARS = 6000
 _SHA_RE = re.compile(r"^[0-9a-f]{7,40}$", re.I)
 _GH_REPO_RE = re.compile(r"github\.com[:/]([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(?:\.git)?$")
+_REVIEW_VERDICT_RE = re.compile(r"结论[*_`]*\s*[:：]\s*[*_`]*\s*(通过|需要修复)[*_`]*[。.]?")
+_REVIEW_FENCE_RE = re.compile(r"(`{3,}|~{3,})(.*)")
 
 _inflight: set[str] = set()
 _lock = threading.Lock()
@@ -1115,6 +1117,50 @@ def _skip_auto(slug: str, team: dict, profile: dict, auto_key: str, reason: str)
         _notify_finished(slug)
 
 
+def review_verdict(text: str) -> str:
+    """Read the last standalone verdict outside Markdown code fences."""
+    verdict = ""
+    fence = ""
+    for line in text.splitlines():
+        marker = _REVIEW_FENCE_RE.fullmatch(line.strip().lstrip("> \t"))
+        if fence:
+            if marker and marker[1].startswith(fence) and not marker[2].strip():
+                fence = ""
+            continue
+        if marker:
+            fence = marker[1]
+            continue
+        match = _REVIEW_VERDICT_RE.fullmatch(line.strip(" \t\r\n*`_>#-"))
+        if match:
+            verdict = "pass" if match[1] == "通过" else "fix"
+    return verdict
+
+
+def final_review_block(slug: str, team: dict) -> str:
+    """Return the reason to skip automatic shipping when a frozen final review did not pass."""
+    strategy = team.get("strategy")
+    key = strategy.get("final_review") if isinstance(strategy, dict) else None
+    if not key:
+        return ""
+
+    from .conclusion import _task_rows
+
+    rows = _task_rows(slug, team)
+    review = next((row for row in rows if row["key"] == key), None)
+    prefix = f"最终审阅（{key}）"
+    suffix = "可在「变更」里手动一键推送部署"
+    if review is None or review["status"] != "done":
+        return f"{prefix}未完成或已取消，已跳过自动推送部署；核对改动后{suffix}"
+    if any(row["seq"] > review["seq"] and row["status"] != "archived" for row in rows):
+        return f"{prefix}之后又追加了任务，这些改动没有经过审阅，已跳过自动推送部署；确认后{suffix}"
+    verdict = review_verdict(review["result"])
+    if verdict == "pass":
+        return ""
+    if verdict == "fix":
+        return f"{prefix}结论为「需要修复」，已跳过自动推送部署；处理后{suffix}"
+    return f"{prefix}没有写出「结论：通过」，按未通过处理，已跳过自动推送部署；核对审阅结果后{suffix}"
+
+
 def tick_board(slug: str, team: dict) -> bool:
     """Bridge loop hook: automatically ship a completed project team when ``auto_deploy`` is on."""
     existing = (team.get("project") or {}).get("deploy") or {}
@@ -1166,6 +1212,10 @@ def tick_board(slug: str, team: dict) -> bool:
     if acceptance.get("status") == "ready" and acceptance.get("verdict") == "unmet":
         _skip_auto(slug, team, profile, auto_key,
                    "负责人验收未通过（目标未达成），已跳过自动推送部署；检查后可在「变更」里手动一键推送部署")
+        return False
+    blocked_by_review = final_review_block(slug, team)
+    if blocked_by_review:
+        _skip_auto(slug, team, profile, auto_key, blocked_by_review)
         return False
     # Deploy entry point missing: stop instead of merging/pushing without the real deploy step.
     if profile.get("blocked"):

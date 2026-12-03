@@ -214,7 +214,8 @@ def public_state(team: dict) -> Optional[dict]:
     if not isinstance(entry, dict) or not entry.get("status"):
         return None
     keep = ("status", "by", "step", "steps", "started_at", "finished_at", "seconds",
-            "sha", "base_branch", "ci_url", "ci_run_id", "cleanup", "codex_review", "error", "note", "profile_label")
+            "sha", "base_branch", "ci_url", "ci_run_id", "cleanup", "codex_review", "error", "note", "profile_label",
+            "audit", "audit_switches")
     return {k: entry[k] for k in keep if entry.get(k) not in (None, "")}
 
 
@@ -226,11 +227,12 @@ def _clean_output(text: Any, limit: int = LOG_MAX_CHARS) -> str:
     return cleaned[-limit:] if len(cleaned) > limit else cleaned
 
 
-def _initial_steps(profile: dict, cleanup: bool, *, codex_review: bool = False) -> list[dict]:
+def _initial_steps(profile: dict, cleanup: bool, *, codex_review: bool = False, audit: Optional[dict] = None) -> list[dict]:
     steps: list[dict] = []
     if codex_review:
-        rounds = int(profile.get("codex_review_rounds") or DEFAULT_REVIEW_ROUNDS)
-        steps.append({"key": "review", "label": f"Codex 审查（最多 {rounds} 轮）", "status": "pending"})
+        audit = audit or audit_config({}, profile)
+        steps.append({"key": "review", "label": f"交付前独立审查（{audit['label']}，最多 {audit['rounds']} 轮）",
+                      "status": "pending"})
     steps += [
         {"key": "merge", "label": "合并到主分支", "status": "pending"},
         {"key": "push", "label": "推送 origin", "status": "pending"},
@@ -424,13 +426,16 @@ def _verify_host(slug: str, repo: str, sha: str, base: str, branch: str) -> None
                     DEFAULT_VERIFY_TIMEOUT, "核对线上镜像")
 
 
-def _run_runner(spec: Any, argv: list[str], workspace: str, timeout: int) -> subprocess.CompletedProcess:
+def _run_runner(spec: Any, argv: list[str], workspace: str, timeout: int,
+                extra_env: Optional[dict] = None) -> subprocess.CompletedProcess:
     """One foreground runner run inside the pipeline: bounded by its own ``--timeout`` (so it never
-    goes on editing after we gave up), no automatic continuation, no notice of its own."""
-    env = {**os.environ, "RUNNER_SUPPRESS_NOTIFY": "1", "RECLAUDE_AUTO_CONTINUE": "0"}
+    goes on editing after we gave up), no automatic continuation, no notice of its own. Options the
+    Claude CLI gets after ``--`` (a step's own model / effort) stay last."""
+    env = {**os.environ, "RUNNER_SUPPRESS_NOTIFY": "1", "RECLAUDE_AUTO_CONTINUE": "0", **(extra_env or {})}
+    cut = argv.index("--") if "--" in argv else len(argv)
+    full = [*argv[:cut], "--timeout", str(timeout), "--no-vault-archive", *argv[cut:]]
     try:
-        return subprocess.run([*argv, "--timeout", str(timeout), "--no-vault-archive"], cwd=workspace,
-                              capture_output=True, text=True, timeout=timeout + 120, env=env)
+        return subprocess.run(full, cwd=workspace, capture_output=True, text=True, timeout=timeout + 120, env=env)
     except subprocess.TimeoutExpired:
         raise projects.ProjectError(504, f"{spec.label} 超时（超过 {timeout // 60} 分钟）") from None
 
@@ -460,17 +465,9 @@ def _task_file(name: str, text: str) -> Path:
     return path
 
 
-def _run_codex_once(workspace: str, base_branch: str, round_num: int, max_rounds: int, *,
-                    goal: str = "", previous: str = "") -> tuple[str, str]:
-    """One read-only ``codex-run.sh run --audit`` (Codex's own configured model). Returns
-    ``(verdict, report)``; the verdict is the one the runner parsed (PASS | FAIL | BLOCKED), never
-    guessed from the text. ``previous``: the report of the round before, whose findings were fixed."""
-    from . import reclaude, runners
-
-    spec = runners.BY_NAME["codex"]
-    run_id = reclaude.new_run_id()
-    task_file = _task_file(
-        f"deploy-review-r{round_num}-{run_id}.md",
+def _review_text(base_branch: str, round_num: int, max_rounds: int, *, goal: str, previous: str,
+                 sides: bool = False) -> str:
+    return (
         f"合并前代码审查（第 {round_num}/{max_rounds} 轮）：只读审查当前目录（git worktree）里团队分支相对 `{base_branch}` 的全部改动。\n"
         f"- 用 `git log {base_branch}..HEAD` 和 `git diff {base_branch}...HEAD` 看改动，需要时读相关代码。\n"
         "- 只有合并后会真实出问题的才判 FAIL：没做到目标要求的行为、正常使用会出错或崩溃、安全 / 权限隐患、丢数据、"
@@ -480,12 +477,29 @@ def _run_codex_once(workspace: str, base_branch: str, round_num: int, max_rounds
         "- 这是代码审查：只读环境里跑不了测试、连不上线上服务都不算缺少证据，按代码判断；"
         "团队的实测结果可以看 `.halo/` 下的回执（不一定有，没有不影响结论）。\n"
         "- 有必须修的问题就判 FAIL，逐条写出文件、行号、问题和改法；没有就判 PASS。\n"
+        + ("- 每条必须修的问题标注归属「【后端】」或「【前端】」：前后端问题会分别交给不同的修复者。\n" if sides else "")
         + (f"\n这次要达成的目标：\n{goal[:3000]}\n" if goal else "")
         + (f"\n上一轮的审查意见（之后已经修过）。这一轮先核对它们是否真的修好，再看修复有没有引入新问题；"
-           f"上一轮看过而没提的代码，只有确实漏掉了会真实出问题的缺陷才判 FAIL：\n{previous}\n" if previous else ""),
+           f"上一轮看过而没提的代码，只有确实漏掉了会真实出问题的缺陷才判 FAIL：\n{previous}\n" if previous else "")
     )
-    proc = _run_runner(spec, [spec.script_path, "run", "--audit", "--cwd", workspace, "--task-file", str(task_file),
-                              "--run-id", run_id], workspace, DEFAULT_REVIEW_TIMEOUT)
+
+
+def _run_codex_once(workspace: str, base_branch: str, round_num: int, max_rounds: int, *,
+                    goal: str = "", previous: str = "", settings: Optional[dict] = None,
+                    sides: bool = False) -> tuple[str, str]:
+    """One read-only ``codex-run.sh run --audit`` (Codex's own configured model unless the strategy set
+    one: ``settings`` {model?, effort?}). Returns ``(verdict, report)``; the verdict is the one the
+    runner parsed (PASS | FAIL | BLOCKED), never guessed from the text. ``previous``: the report of the
+    round before, whose findings were fixed."""
+    from . import reclaude, runners
+
+    spec = runners.BY_NAME["codex"]
+    run_id = reclaude.new_run_id()
+    task_file = _task_file(f"deploy-review-r{round_num}-{run_id}.md",
+                           _review_text(base_branch, round_num, max_rounds, goal=goal, previous=previous, sides=sides))
+    args = runners.run_args("codex", (settings or {}).get("model"), (settings or {}).get("effort"))
+    proc = _run_runner(spec, args.command([spec.script_path, "run", "--audit", "--cwd", workspace, "--task-file",
+                                           str(task_file), "--run-id", run_id]), workspace, DEFAULT_REVIEW_TIMEOUT)
     data, text = _runner_files(spec, run_id)
     verdict = str(data.get("review_verdict") or "").upper()
     if verdict not in ("PASS", "FAIL"):
@@ -494,9 +508,60 @@ def _run_codex_once(workspace: str, base_branch: str, round_num: int, max_rounds
     return verdict, _clean_output(text, REVIEW_MAX_CHARS).strip()
 
 
+VERDICT_RE = re.compile(r"^VERDICT:\s*(PASS|FAIL)$", re.I)
+REVIEW_MAX_TURNS = 80
+_SIDE_NOTE = {"backend": "只修标「【后端】」的问题（标「【前端】」的另有人修）", "frontend": "只修标「【前端】」的问题（标「【后端】」的另有人修）"}
+
+
+def verdict_line(text: str) -> str:
+    """PASS | FAIL from the answer's last non-empty line ``VERDICT: PASS`` / ``VERDICT: FAIL`` (bold or
+    code marks around it allowed), else BLOCKED: nothing else in the text counts."""
+    lines = [line.strip().strip("*`_ ").strip() for line in str(text or "").splitlines() if line.strip()]
+    match = VERDICT_RE.match(lines[-1]) if lines else None
+    return match.group(1).upper() if match else "BLOCKED"
+
+
+def _tree_state(workspace: str) -> tuple[str, str]:
+    head = projects.git(workspace, "rev-parse", "HEAD", timeout=10).stdout.strip()
+    status = projects.git(workspace, "status", "--porcelain", timeout=20).stdout
+    return head, status
+
+
+def _run_review_once(runner_name: str, workspace: str, base_branch: str, round_num: int, max_rounds: int, *,
+                     goal: str = "", previous: str = "", settings: Optional[dict] = None,
+                     sides: bool = False) -> tuple[str, str]:
+    """One review before release by a runner without a read-only mode (Claude family, AGY): read-only
+    by instruction, the verdict is the answer's last ``VERDICT:`` line, and a review that changed the
+    branch or the working tree counts as no verdict (BLOCKED)."""
+    from . import reclaude, runners
+
+    spec = runners.BY_NAME[runner_name]
+    run_id = reclaude.new_run_id()
+    task_file = _task_file(
+        f"deploy-review-r{round_num}-{run_id}.md",
+        _review_text(base_branch, round_num, max_rounds, goal=goal, previous=previous, sides=sides)
+        + "\n**只读审查**：不要修改、创建或删除任何文件，不要 git commit / push，也不要调用其他代理或审查工具；"
+          "发现问题只写进回答。\n回答的最后一行单独写结论：`VERDICT: PASS` 或 `VERDICT: FAIL`（只认这一行，"
+          "没有这一行就当作没有结论）。\n",
+    )
+    before = _tree_state(workspace)
+    args = runners.run_args(runner_name, (settings or {}).get("model"), (settings or {}).get("effort"),
+                            scratch=reclaude.TASK_DIR, tag=run_id)
+    base = [spec.script_path, "run", "--cwd", workspace, "--task-file", str(task_file), "--run-id", run_id,
+            *(["--max-turns", str(REVIEW_MAX_TURNS)] if spec.max_turns else [])]
+    proc = _run_runner(spec, args.command(base), workspace, DEFAULT_REVIEW_TIMEOUT, args.env)
+    data, text = _runner_files(spec, run_id)
+    text = text or str(data.get("result") or "") or f"{proc.stdout or ''}\n{proc.stderr or ''}"
+    verdict = verdict_line(text)
+    if _tree_state(workspace) != before:
+        verdict = "BLOCKED"
+        text += f"\n\n（{runner_name} 在只读审查时改动了分支或工作区，结论作废；请检查团队分支后再处理）"
+    return verdict, _clean_output(text, REVIEW_MAX_CHARS).strip()
+
+
 def _pick_claude_fixer(team: dict) -> tuple[Optional[str], str]:
-    """Select the Claude runner to fix Codex review findings: respects explicit user pref
-    (no auto-fallback) or walks the Claude family order."""
+    """Select the Claude runner to fix review findings: respects explicit user pref (no auto-fallback)
+    or walks the Claude family order."""
     from . import runners
 
     prefs = team.get("runner_prefs") if isinstance(team.get("runner_prefs"), dict) else {}
@@ -512,62 +577,168 @@ def _pick_claude_fixer(team: dict) -> tuple[Optional[str], str]:
     return None, f"Claude 家族均不可用：{runners.fallback_reason(picked)}"
 
 
-def _run_claude_fix(runner_name: str, workspace: str, review_text: str, round_num: int) -> str:
+def _pick(actor: dict) -> tuple[Optional[str], dict, str, str]:
+    """(runner, its model / effort, switch note, error) for one role of the review before release:
+    the runner a command named (no fallback), else the configured one walking its backups unless it
+    pauses. A backup runs with its own defaults."""
+    from . import runners
+
+    locked = str(actor.get("locked") or "")
+    start = locked or actor["runner"]
+    if locked:
+        picked = runners.select(locked, auto=False)
+    else:
+        chain = [start] if actor.get("on_fail") == "pause" else [start, *(actor.get("fallback") or [])]
+        picked = runners.select(start, auto=True, chain=chain)
+    executor = picked["executor"]
+    label = "Codex" if start == "codex" else start
+    if executor is None:
+        why = runners.fallback_reason(picked) or "未知原因"
+        if locked:
+            return None, {}, "", f"你指定的 {locked} 不可用（不自动顺延）：{why}"
+        if actor.get("on_fail") == "pause":
+            return None, {}, "", f"{label} 不可用（这一步设为暂停问你）：{why}"
+        return None, {}, "", f"{label} 不可用：{why}"
+    settings = ({k: actor[k] for k in ("model", "effort") if actor.get(k)}
+                if executor == actor["runner"] else {})
+    note = f"{start} 不可用（{runners.fallback_reason(picked)}），改由 {executor}" if executor != start else ""
+    return executor, settings, note, ""
+
+
+def audit_config(team: dict, profile: dict) -> dict:
+    """The review before release as the team was planned (``strategy.audit``, frozen at planning). A
+    team without one (older teams, other workflows) keeps what it always did: Codex, the project's
+    rounds (default 2), the Claude family fixing."""
+    strategy = team.get("strategy") if isinstance(team.get("strategy"), dict) else {}
+    audit = strategy.get("audit") if isinstance(strategy.get("audit"), dict) else None
+    if not audit or not isinstance(audit.get("reviewer"), dict) or audit["reviewer"].get("runner") not in _runner_names():
+        return {"label": "Codex", "rounds": int(profile.get("codex_review_rounds") or DEFAULT_REVIEW_ROUNDS),
+                "reviewer": {"runner": "codex", "fallback": [], "model": "", "effort": "", "on_fail": "fallback",
+                             "locked": ""},
+                "fixer": {"auto": "claude"}, "fixer_frontend": None, "split": "together", "frozen": False}
+    reviewer = audit["reviewer"]
+    try:
+        rounds = max(1, min(int(audit.get("rounds") or DEFAULT_REVIEW_ROUNDS), 3))
+    except (TypeError, ValueError):
+        rounds = DEFAULT_REVIEW_ROUNDS
+    fixer = audit.get("fixer") if isinstance(audit.get("fixer"), dict) else {"auto": "claude"}
+    fe = audit.get("fixer_frontend") if isinstance(audit.get("fixer_frontend"), dict) else None
+    shown = reviewer.get("locked") or reviewer["runner"]
+    return {"label": "Codex" if shown == "codex" else shown, "rounds": rounds, "reviewer": reviewer,
+            "fixer": fixer, "fixer_frontend": fe,
+            "split": "separate" if audit.get("split_effective") == "separate" and fe else "together", "frozen": True}
+
+
+def _runner_names() -> tuple:
+    from . import runners
+
+    return runners.NAMES
+
+
+def _run_claude_fix(runner_name: str, workspace: str, review_text: str, round_num: int, *,
+                    settings: Optional[dict] = None, side: str = "") -> str:
+    """One fix run after a failed review before release (any external runner; the name is historic).
+    ``side``: backend / frontend when the two are fixed separately."""
     from . import reclaude, runners
 
     spec = runners.BY_NAME[runner_name]
     run_id = reclaude.new_run_id()
     task_file = _task_file(
         f"deploy-fix-r{round_num}-{run_id}.md",
-        f"Codex 第 {round_num} 轮合并前审查未通过，请按下面的审查意见修复当前分支的代码并重新运行相关测试：\n\n"
+        f"交付前独立审查第 {round_num} 轮未通过，请按下面的审查意见修复当前分支的代码并重新运行相关测试"
+        + (f"，{_SIDE_NOTE[side]}" if side in _SIDE_NOTE else "") + "：\n\n"
         f"{review_text}\n\n"
-        "要求：只修复审查指出的问题；不要 git push、不要合并主分支、不要部署，也不要再调用其他代理或审查工具。\n",
+        "要求：只修复审查指出的问题；不要 git push、不要合并主分支、不要部署，也不要再调用其他代理或审查工具。\n"
+        + ("没有归你修的问题时，回答「无需修复」后直接结束。\n" if side in _SIDE_NOTE else ""),
     )
-    proc = _run_runner(spec, [spec.script_path, "run", "--cwd", workspace, "--task-file", str(task_file),
-                              "--run-id", run_id, "--max-turns", str(FIX_MAX_TURNS)], workspace, FIX_TIMEOUT)
+    args = runners.run_args(runner_name, (settings or {}).get("model"), (settings or {}).get("effort"),
+                            scratch=reclaude.TASK_DIR, tag=run_id)
+    base = [spec.script_path, "run", "--cwd", workspace, "--task-file", str(task_file), "--run-id", run_id,
+            *(["--max-turns", str(FIX_MAX_TURNS)] if spec.max_turns else [])]
+    proc = _run_runner(spec, args.command(base), workspace, FIX_TIMEOUT, args.env)
     _data, text = _runner_files(spec, run_id)
     if proc.returncode != 0:
         why = "它有问题要你回答" if proc.returncode == 2 else f"exit {proc.returncode}"
         raise projects.ProjectError(502, f"{runner_name} 没能修完审查问题（{why}），已暂停合并")
     # On the team branch, so the next round reviews it.
-    projects.commit_all(workspace, f"[Codex 审查修复 · 第 {round_num} 轮] {runner_name}")
+    projects.commit_all(workspace, f"[交付前独立审查修复 · 第 {round_num} 轮] {runner_name}"
+                                   + ({"backend": "（后端）", "frontend": "（前端）"}.get(side, "")))
     return _clean_output(text or proc.stdout or "", 1600)
 
 
+def _note_switch(slug: str, what: str, note: str) -> None:
+    """A reviewer / fixer that took over from an unavailable one: in the log and on the deploy record
+    (the cards show 「谁 → 谁，因为什么」)."""
+    if not note:
+        return
+    _append_log(slug, f"=== 交付前独立审查：{what}切换 ===\n{note}")
+    _update_deploy(slug, lambda d: d.update(audit_switches=[*(d.get("audit_switches") or []),
+                                                           {"what": what, "text": redact(note, 240), "at": now()}][-10:]))
+
+
+def _fix_round(slug: str, team: dict, audit: dict, workspace: str, text: str, round_num: int, max_rounds: int) -> None:
+    jobs = [("", audit["fixer"])]
+    if audit["split"] == "separate":
+        jobs = [("backend", audit["fixer"]), ("frontend", audit["fixer_frontend"])]
+    for side, actor in jobs:
+        what = {"backend": "后端修复者", "frontend": "前端修复者"}.get(side, "修复者")
+        if actor is None or actor.get("auto"):
+            fixer, err = _pick_claude_fixer(team)
+            settings, note = {}, ""
+        else:
+            fixer, settings, note, err = _pick(actor)
+        if not fixer:
+            raise projects.ProjectError(409, f"{audit['label']} 第 {round_num} 轮审查未通过，但无法自动修复（{err}）；已暂停合并")
+        _note_switch(slug, what, f"{note} 修复" if note else "")
+        _set_step(slug, "review", "running", f"第 {round_num} 轮发现问题，正由 {fixer} 修复"
+                  + ({"backend": "后端", "frontend": "前端"}.get(side, "")))
+        kwargs = {k: v for k, v in (("settings", settings), ("side", side)) if v}
+        fix_out = _run_claude_fix(fixer, workspace, text, round_num, **kwargs)
+        _append_log(slug, f"=== {fixer} 自动修复{('（' + side + '）') if side else ''}（第 {round_num} 轮）===\n{fix_out}")
+
+
 def _run_codex_review(slug: str, team: dict, workspace: str, base_branch: str, profile: dict) -> str:
-    """Up to ``codex_review_rounds`` (default 2) rounds of Codex review + Claude fix."""
-    from . import runners
+    """The review before release (交付前独立审查): up to N rounds of review + fix, with the reviewer,
+    rounds and fixers the team was planned with (``audit_config``)."""
     from .workflow import user_goal
 
-    max_rounds = int(profile.get("codex_review_rounds") or DEFAULT_REVIEW_ROUNDS)
-    codex_avail = (runners.check(["codex"]).get("codex") or {})
-    if not codex_avail.get("available"):
-        raise projects.ProjectError(409, f"Codex 不可用，已暂停合并等待你处理：{codex_avail.get('reason') or '未知原因'}")
+    audit = audit_config(team, profile)
+    max_rounds = audit["rounds"]
+    reviewer, settings, note, err = _pick(audit["reviewer"])
+    if not reviewer:
+        raise projects.ProjectError(409, f"{err}；已暂停合并等待你处理" if "不可用" in err else err)
+    _note_switch(slug, "审查者", f"{note} 审查" if note else "")
+    label = "Codex" if reviewer == "codex" else reviewer
+    _update_deploy(slug, lambda d: d.update(audit={"reviewer": reviewer, "label": label, "rounds": max_rounds,
+                                                   "split": audit["split"],
+                                                   **({"settings": settings} if settings else {})}))
     projects.commit_all(workspace, f"[收尾] {team.get('title') or ''}")  # the review reads the committed diff
 
     goal = user_goal(team.get("goal") or "")
+    sides = audit["split"] == "separate"
     text = ""
     for round_num in range(1, max_rounds + 1):
-        _set_step(slug, "review", "running", f"第 {round_num}/{max_rounds} 轮 Codex 审查中")
-        verdict, text = _run_codex_once(workspace, base_branch, round_num, max_rounds, goal=goal, previous=text)
-        _append_log(slug, f"=== Codex 审查第 {round_num} 轮（{verdict}）===\n{text}")
+        _set_step(slug, "review", "running", f"第 {round_num}/{max_rounds} 轮 {label} 审查中")
+        kwargs = {k: v for k, v in (("settings", settings), ("sides", sides)) if v}
+        if reviewer == "codex":
+            verdict, text = _run_codex_once(workspace, base_branch, round_num, max_rounds, goal=goal, previous=text,
+                                            **kwargs)
+        else:
+            verdict, text = _run_review_once(reviewer, workspace, base_branch, round_num, max_rounds, goal=goal,
+                                             previous=text, **kwargs)
+        _append_log(slug, f"=== {label} 审查第 {round_num} 轮（{verdict}）===\n{text}")
         if verdict == "PASS":
-            return f"第 {round_num} 轮审查通过"
+            return f"第 {round_num} 轮审查通过（{label}）"
         if verdict == "FAIL" and round_num < max_rounds:
-            fixer, err = _pick_claude_fixer(team)
-            if not fixer:
-                raise projects.ProjectError(409, f"Codex 第 {round_num} 轮审查未通过，但无法自动修复（{err}）；已暂停合并")
-            _set_step(slug, "review", "running", f"第 {round_num} 轮发现问题，正由 {fixer} 修复")
-            fix_out = _run_claude_fix(fixer, workspace, text, round_num)
-            _append_log(slug, f"=== {fixer} 自动修复（第 {round_num} 轮）===\n{fix_out}")
+            _fix_round(slug, team, audit, workspace, text, round_num, max_rounds)
             continue
         if verdict == "BLOCKED":
             tail = text.splitlines()[-1][:160] if text else "没有输出"
             raise projects.ProjectError(
-                409, f"Codex 第 {round_num}/{max_rounds} 轮审查没有给出结论，已暂停自动合并（{tail}）；请查看部署日志后处理")
+                409, f"{label} 第 {round_num}/{max_rounds} 轮审查没有给出结论，已暂停自动合并（{tail}）；请查看部署日志后处理")
         raise projects.ProjectError(
-            409, f"Codex 第 {round_num}/{max_rounds} 轮审查未通过，已暂停自动合并；请查看部署日志后处理")
-    raise projects.ProjectError(409, "Codex 审查未通过，已暂停自动合并")
+            409, f"{label} 第 {round_num}/{max_rounds} 轮审查未通过，已暂停自动合并；请查看部署日志后处理")
+    raise projects.ProjectError(409, f"{label} 审查未通过，已暂停自动合并")
 
 
 def _schedule_gateway_restart() -> bool:
@@ -624,7 +795,7 @@ def _merge_and_push(slug: str, team: dict, profile: dict, codex_review: bool) ->
     project = team["project"]
     repo, branch, base_branch = (project[k] for k in ("path", "branch", "base_branch"))
     workspace = team.get("workspace") or ""
-    # 0. Codex review loop (up to 2 rounds + Claude fix, optional)
+    # 0. The review before release (交付前独立审查: up to N rounds + fixes, optional)
     if codex_review:
         before_review = projects.changed_paths(team) or []
         _update_deploy(slug, lambda d: d.update({"touched_files": before_review[:80]}))
@@ -865,7 +1036,7 @@ def start(slug: str, *, by: str = "user", cleanup: Optional[bool] = None, auto_k
         "status": "running",
         "by": by,
         "step": "review" if do_review else "merge",
-        "steps": _initial_steps(profile, do_cleanup, codex_review=do_review),
+        "steps": _initial_steps(profile, do_cleanup, codex_review=do_review, audit=audit_config(team, profile)),
         "started_at": now(),
         "finished_at": None,
         "seconds": None,

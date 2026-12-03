@@ -850,9 +850,11 @@ def run_args(name: str, model: Any = "", effort: Any = "", *, scratch: Optional[
     default: codex ``--model`` / ``--reasoning-effort``; the Claude runners pass ``--model`` / ``--effort``
     through to the CLI; offiagy reads its model from a file written for this run (``scratch``/``tag``).
     Settings the runner cannot take are left out (the config check refuses them before)."""
-    spec = BY_NAME.get(str(name or ""))
     model, effort = str(model or "").strip(), str(effort or "").strip()
     out = RunArgs([], [], {})
+    if not model and not effort:
+        return out
+    spec = BY_NAME.get(str(name or ""))
     if spec is None or spec.native or settings_error(spec.name, model, effort):
         return out
     out.model, out.effort = model, effort

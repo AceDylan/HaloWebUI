@@ -387,7 +387,7 @@ def create_team(team_id: str, plan: dict, *, owner: str, chat_id: str = "", goal
 
 def _finish_start(slug: str, team: dict, checked: dict) -> dict:
     """Publish the task map only after the complete dependency graph commits."""
-    from .fallback import unavailable_prefix
+    from .fallback import paused_text, unavailable_prefix
     from .plan import task_model
 
     owner, workspace, team_id, team_title = (team[k] for k in ("owner", "workspace", "team_id", "title"))
@@ -456,7 +456,8 @@ def _finish_start(slug: str, team: dict, checked: dict) -> dict:
                     "phase": "fallback", "runner": chosen, "to": executor, "reason": trail[0]["reason"],
                     "text": f"{chosen} 现在不可用，改由 {executor} 执行（{trail[0]['reason'] or '原因未知'}）"})
             elif native_down:
-                reason = f"{unavailable_prefix(chosen, chain)}：{member['runner_note']}"
+                reason = (paused_text(chosen, member.get("backup"), member.get("runner_note") or "")
+                          if member.get("on_fail") == "pause" else f"{unavailable_prefix(chosen, chain)}：{member['runner_note']}")
                 trail.append({"from": chosen, "to": None, "reason": reason, "at": stamp, "phase": "plan"})
                 append_event(conn, task_id, "halo_runner", {"phase": "unavailable", "runner": chosen,
                                                            "reason": reason, "text": reason})
@@ -577,7 +578,7 @@ def _step_fields(team: dict, entry: dict, executor: str) -> dict:
 
 def _runner_meta(run_meta: dict) -> dict:
     keep = ("runner", "runner_run_id", "runner_status", "runner_phase", "resume_at", "parent_runner_run_id",
-            "question", "runner_model")
+            "question", "runner_model", "runner_args")
     return {k: run_meta[k] for k in keep if run_meta.get(k) not in (None, "")}
 
 

@@ -787,6 +787,34 @@ button.dk-crew-hit:focus-visible {
 	color: hsl(var(--tm-warn));
 	background: hsl(var(--tm-warn) / 0.12);
 }
+.dk-crew-moved[data-tone='user'] {
+	color: hsl(var(--tm-violet));
+	background: hsl(var(--tm-violet) / 0.14);
+}
+/* what the step is set to, before it ran on it: the same line, quieter */
+.dk-crew-run[data-planned] > .dk-run-text {
+	opacity: 0.62;
+	font-style: italic;
+}
+/* a /work step set to pause and ask when its runner cannot work: a small mark, never loud */
+.dk-pause-mark {
+	display: inline-grid;
+	flex: none;
+	place-items: center;
+	width: 12px;
+	height: 12px;
+	border-radius: 3px;
+	color: hsl(var(--tm-muted));
+	border: 1px solid hsl(var(--tm-line-strong));
+}
+.dk-pause-mark > svg {
+	width: 8px;
+	height: 8px;
+	fill: none;
+	stroke: currentColor;
+	stroke-width: 1.4;
+	stroke-linecap: round;
+}
 .dk-crew-now {
 	display: flex;
 	min-width: 0;
@@ -931,4 +959,152 @@ button.dk-crew-hit:focus-visible {
 	.dk-dot {
 		transition: none;
 	}
+}
+
+/* --- strategy: the /work strategy a team was planned with — one line, the details a tap away ----- */
+.dk-strategy-line {
+	min-width: 0;
+}
+.dk-strategy-toggle {
+	display: flex;
+	width: 100%;
+	min-width: 0;
+	min-height: 28px;
+	align-items: center;
+	gap: 0.5rem;
+	border-radius: 8px;
+	padding: 0.15rem 0.3rem 0.15rem 0;
+	text-align: left;
+	font-size: 12px;
+	color: hsl(var(--tm-muted));
+	background: none;
+}
+.dk-strategy-toggle:not(:disabled) {
+	cursor: pointer;
+}
+.dk-strategy-toggle:focus-visible {
+	outline: 2px solid hsl(var(--sc-hue) / 0.6);
+	outline-offset: 2px;
+}
+.dk-strategy-preset {
+	flex: none;
+	font-weight: 600;
+	color: hsl(var(--tm-ink) / 0.9);
+}
+.dk-strategy-sum {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.dk-strategy-caret {
+	flex: none;
+	width: 12px;
+	height: 12px;
+	margin-left: auto;
+	fill: none;
+	stroke: currentColor;
+	stroke-width: 1.4;
+	stroke-linecap: round;
+	stroke-linejoin: round;
+	transition: transform 0.2s var(--tm-ease);
+}
+.dk-strategy-toggle[aria-expanded='true'] .dk-strategy-caret {
+	transform: rotate(180deg);
+}
+@media (hover: hover) {
+	.dk-strategy-toggle:not(:disabled):hover .dk-strategy-sum {
+		color: hsl(var(--tm-ink) / 0.8);
+	}
+}
+.dk-strategy {
+	display: flex;
+	flex-direction: column;
+	gap: 0.6rem;
+	margin-top: 0.4rem;
+	border-top: 1px dashed hsl(var(--tm-line));
+	padding-top: 0.55rem;
+	font-size: 12px;
+}
+.dk-strategy-facts {
+	display: flex;
+	flex-direction: column;
+	gap: 0.3rem;
+	margin: 0;
+}
+.dk-strategy-facts > div {
+	display: flex;
+	min-width: 0;
+	gap: 0.6rem;
+}
+.dk-strategy-facts dt {
+	flex: none;
+	width: 3.2rem;
+	font: 600 10px/1.8 var(--font-mono);
+	letter-spacing: 0.08em;
+	color: hsl(var(--tm-muted));
+}
+.dk-strategy-facts dd {
+	display: flex;
+	min-width: 0;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.35rem;
+	margin: 0;
+	line-height: 1.6;
+	color: hsl(var(--tm-ink) / 0.88);
+}
+.dk-strategy-flow {
+	font: 11px/1.6 var(--font-mono);
+	color: hsl(var(--tm-muted)) !important;
+	word-break: break-word;
+}
+.dk-strategy-roles {
+	display: grid;
+	grid-template-columns: repeat(auto-fill, minmax(15.5rem, 1fr));
+	gap: 0.15rem 1.2rem;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+.dk-strategy-roles > li {
+	display: flex;
+	min-width: 0;
+	min-height: 24px;
+	align-items: center;
+	gap: 0.6rem;
+	border-bottom: 1px solid hsl(var(--tm-line) / 0.6);
+}
+.dk-role-step {
+	flex: none;
+	width: 5.6rem;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	color: hsl(var(--tm-muted));
+}
+.dk-role-run {
+	display: flex;
+	min-width: 0;
+	flex: 1;
+	align-items: center;
+	gap: 0.35rem;
+	font: 11px/1.4 var(--font-mono);
+	color: hsl(var(--tm-ink) / 0.86);
+}
+.dk-role-text {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.dk-role-alt {
+	flex: none;
+	max-width: 45%;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-family: var(--font-sans);
+	font-size: 10.5px;
+	color: hsl(var(--tm-muted) / 0.85);
 }

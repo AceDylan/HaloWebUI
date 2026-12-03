@@ -25,6 +25,12 @@
 	export let model: string | null | undefined = '';
 	export let effort: string | null | undefined = '';
 	export let switchReason = '';
+	/** model / effort are what the step is set to — it has not run on them yet */
+	export let planned = false;
+	/** a /work step set to pause and ask (not switch) when its runner cannot work */
+	export let pause = false;
+	/** it stopped with no runner it may use: waiting for you to pick one (needs you) */
+	export let needsRunner = false;
 	/** What it is doing now (its latest activity, 等 #T3 完成, 已完成 …). */
 	export let now = '';
 	/** How long it has been at it (a running clock), mono at the end of the line. */
@@ -42,7 +48,7 @@
 
 	const dispatch = createEventDispatcher<{ select: string; inspect: string }>();
 
-	$: tone = crewTone(status);
+	$: tone = needsRunner ? 'user' : crewTone(status);
 	$: frame = quiet && (tone === 'run' || tone === 'user') ? 'idle' : tone;
 	$: moved = !!chosen && !!runner && chosen !== runner;
 	$: run = runLine(runner, model, effort);
@@ -51,7 +57,9 @@
 		`${name}${role ? `（${role}）` : ''}`,
 		runner ? `由 ${runnerLabel(runner)} 执行` : '',
 		moved ? `原定 ${runnerLabel(chosen)}${switchReason ? `：${switchReason}` : ''}` : '',
-		model ? `模型 ${model}` : '',
+		needsRunner ? `停下等你换执行来源${switchReason ? `：${switchReason}` : ''}` : '',
+		run && planned ? `设定 ${run}（还没运行）` : '',
+		pause ? '不可用时暂停问你' : '',
 		now
 	]
 		.filter(Boolean)
@@ -72,11 +80,11 @@
 			aria-pressed={picked}
 			{title}
 			on:click={() => dispatch('select', name)}
-			{...hitAttrs}><CrewFace {name} {role} {kind} {status} {size} {runner} {emoji} {run} {moved} {now} {mark} {clock} tone={frame} /></button
+			{...hitAttrs}><CrewFace {name} {role} {kind} {status} {size} {runner} {emoji} {run} {moved} {planned} {pause} {needsRunner} {now} {mark} {clock} tone={frame} /></button
 		>
 	{:else}
 		<div class="dk-crew-hit" {title} {...hitAttrs}>
-			<CrewFace {name} {role} {kind} {status} {size} {runner} {emoji} {run} {moved} {now} {mark} {clock} tone={frame} />
+			<CrewFace {name} {role} {kind} {status} {size} {runner} {emoji} {run} {moved} {planned} {pause} {needsRunner} {now} {mark} {clock} tone={frame} />
 		</div>
 	{/if}
 	{#if inspectable}

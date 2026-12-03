@@ -41,6 +41,15 @@
 		type Tone
 	} from './model';
 	import { elapsed, now } from './clock';
+	import EngineMark from './deck/EngineMark.svelte';
+	import {
+		backupOf,
+		needsRunner,
+		pausesOnFail,
+		runLine,
+		stepRunOf,
+		taskStep
+	} from './deck/deck';
 	import { TONE_DOT, TONE_TEXT } from './tones';
 
 	const OUTCOME_LABEL: Record<string, string> = {
@@ -173,6 +182,15 @@
 				.reverse()
 		: [];
 	$: decision = task ? taskRunner(task) : null;
+	// a /work step: which one, what it runs on (or is set to), whether it pauses to ask, and — when it
+	// stopped with no runner it may use — the backups you can switch it to
+	$: taskMember = task ? members.find((m) => m.name === task?.member) : null;
+	$: step = task ? taskStep(task) : null;
+	$: stepRun = task ? stepRunOf(task, taskMember) : null;
+	$: stepRunText = stepRun && (stepRun.model || stepRun.effort) ? runLine(null, stepRun.model, stepRun.effort) : '';
+	$: pauses = task ? pausesOnFail(task) : false;
+	$: waitingRunner = !replay && !!task && needsRunner(task, state);
+	$: backups = waitingRunner ? backupOf(taskMember).filter((r) => r !== task?.executor) : [];
 	$: trail = task?.trail ?? detail?.runner?.trail ?? [];
 	$: memberDecision = member ? memberRunner(member) : null;
 	$: resultMd = detail?.result
@@ -437,6 +455,21 @@
 					/>
 					<span class="text-gray-400">{SOURCE_LABEL[decision.source] ?? ''}</span>
 				</div>
+				{#if step || stepRunText || pauses}
+					<div class="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1" data-task-step-run>
+						{#if step}<span class="text-gray-500" data-task-step={step.key}>{step.full}</span>{/if}
+						{#if stepRunText}
+							<span
+								class="font-mono text-2xs {stepRun?.planned ? 'italic text-gray-400' : 'text-gray-700 dark:text-gray-200'}"
+								data-task-run={stepRun?.planned ? 'planned' : 'actual'}
+								>{stepRun?.planned ? '设定 ' : ''}{runnerLabel(stepRun?.runner)} · {stepRunText}</span
+							>
+						{/if}
+						{#if pauses}
+							<span class="text-2xs text-gray-400" data-task-pause>不可用时暂停问你</span>
+						{/if}
+					</div>
+				{/if}
 				{#if decision.changed && decision.chosen !== decision.actual}
 					<div class="mt-1 text-amber-800 dark:text-amber-200">
 						默认 {runnerLabel(decision.chosen)}，实际由 {runnerLabel(decision.actual)} 执行{decision.reason
@@ -563,6 +596,28 @@
 			</div>
 		{/if}
 
+		{#if waitingRunner}
+			<div class="need-runner rounded-xl border px-3 py-2 text-xs" data-task-needs-runner>
+				<div class="font-semibold text-violet-800 dark:text-violet-200">等你换执行来源</div>
+				<p class="mt-1 text-gray-700 dark:text-gray-200">
+					{runnerLabel(task.executor)} 现在不可用{pauses ? '，这一步设为暂停问你（不会自动换）' : ''}。选一个执行来源重试：
+				</p>
+				{#if backups.length}
+					<div class="mt-2 flex flex-wrap gap-1.5">
+						{#each backups as runner (runner)}
+							<button
+								type="button"
+								class="tm-btn-primary !py-1 !text-xs"
+								disabled={retrying}
+								on:click={() => retry(runner)}
+								data-task-backup={runner}
+								><EngineMark {runner} />改用 {runnerLabel(runner)} 重试</button
+							>
+						{/each}
+					</div>
+				{/if}
+			</div>
+		{/if}
 		{#if canRetry}
 			<div class="flex flex-wrap items-center gap-2" data-task-retry-bar>
 				<button
@@ -955,6 +1010,12 @@
 </section>
 
 <style>
+	/* needs you: the violet of 「等你」, lit like the head's ask */
+	.need-runner {
+		border-color: hsl(var(--tm-violet) / 0.45);
+		background: hsl(var(--tm-violet) / 0.08);
+		box-shadow: 0 0 18px -10px hsl(var(--tm-violet) / 0.8);
+	}
 	.diagnosis {
 		border-color: hsl(var(--tm-violet) / 0.25);
 		background: hsl(var(--tm-violet) / 0.05);

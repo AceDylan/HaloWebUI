@@ -24,6 +24,9 @@
 		actualRunner?: string | null;
 		chosenRunner?: string | null;
 		model?: string;
+		planned?: boolean;
+		pause?: boolean;
+		needsRunner?: boolean;
 		currentKey?: string | null;
 		currentTitle?: string | null;
 		waitingFor?: string[];
@@ -53,6 +56,7 @@
 	}>();
 
 	const nowOf = (m: (typeof members)[number]) => {
+		if (m.needsRunner) return m.currentKey ? `#${m.currentKey} 等你换执行来源` : '等你换执行来源';
 		const tone = crewTone(m.status);
 		if (tone === 'run')
 			return m.activity?.text || (m.currentKey ? `#${m.currentKey} ${m.currentTitle ?? ''}`.trim() : '执行中');
@@ -146,6 +150,9 @@
 					chosen={m.chosenRunner ?? m.executor}
 					model={m.model ?? ''}
 					effort={effortOf(m)}
+					planned={!!m.planned}
+					pause={!!m.pause}
+					needsRunner={!!m.needsRunner}
 					switchReason={switchReasonOf(m)}
 					emoji={m.assistant?.emoji ?? ''}
 					now={nowOf(m)}

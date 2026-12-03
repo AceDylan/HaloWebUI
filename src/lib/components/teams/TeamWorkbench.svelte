@@ -45,7 +45,17 @@
 	import TeamRepeat from './TeamRepeat.svelte';
 	import WorkbenchFilterBar from './WorkbenchFilterBar.svelte';
 	import MissionHeader from './deck/MissionHeader.svelte';
-	import { effortOf, layerPipeline, strategySummary } from './deck/deck';
+	import {
+		effortOf,
+		layerPipeline,
+		needsRunner,
+		pausesOnFail,
+		stepRunOf,
+		strategyOf,
+		strategySummary,
+		switchReasonOf
+	} from './deck/deck';
+	import StrategyDetail from './deck/StrategyDetail.svelte';
 	import { shortId } from '$lib/components/starcore/run-model';
 	import { elapsed, now } from './clock';
 	import {
@@ -189,9 +199,16 @@
 			// the task moved to another runner, why (its trail).
 			chosenRunner: current ? taskRunner(current).chosen : m.executor,
 			actualRunner: current?.executor ?? m.runner ?? m.executor,
-			model: current?.model || m.model,
-			effort: effortOf(current),
-			switch_reason: current ? taskRunner(current).reason : '',
+			// who runs it on what: the run's own model (effort) once it ran, else what the /work step
+			// is set to (planned, shown quieter); a Hermes member's model otherwise
+			...((run) => ({
+				model: run?.model || m.model,
+				effort: run?.effort || effortOf(current),
+				planned: !!run?.planned
+			}))(stepRunOf(current, m)),
+			pause: pausesOnFail(current ?? m),
+			needsRunner: !!current && needsRunner(current, states.get(current.id)),
+			switch_reason: current ? switchReasonOf(current) || taskRunner(current).reason : '',
 			since: running?.started_at ?? null,
 			activity: activity.get(m.name) ?? null
 		};
@@ -271,7 +288,12 @@
 	$: stageIds = stages.map((s) => s.id);
 	// 流程链: the team's real steps (its dependency layers), then shipping when it ships.
 	$: ships = projectTeam && !!(live?.team.auto_deploy ?? team?.auto_deploy);
-	$: pipeNodes = layerPipeline(tasks, states, replay ? null : deployBrief, { ship: ships && !replay });
+	$: workStrategy = strategyOf(live?.team, team?.plan, team);
+	let strategyOpen = false;
+	$: pipeNodes = layerPipeline(tasks, states, replay ? null : deployBrief, {
+		ship: ships && !replay,
+		strategy: workStrategy
+	});
 	$: workflow = team?.workflow ?? live?.team.workflow ?? team?.plan?.workflow ?? 'auto';
 	$: workflowText = workflowLabel(
 		workflow,
@@ -297,6 +319,8 @@
 	$: askingTask = replay
 		? null
 		: (tasks.find((t) => states.get(t.id)?.sub_status === 'waiting_user' || states.get(t.id)?.status === 'triage') ?? null);
+	// a /work step that stopped with no runner it may use: it waits for you to pick one (「去换执行来源」)
+	$: runnerTask = replay || askingTask ? null : (tasks.find((t) => needsRunner(t, states.get(t.id))) ?? null);
 	$: stageMoving = showStage && !!stage && !['approval', 'attention', 'paused'].includes(stage.key);
 	$: spentFrom = stageMoving ? (stage?.started_at ?? team?.approved_at ?? null) : null;
 	$: etaText = stageMoving ? etaSentence(stage?.eta, stage?.at, $now).replace(/^预计(还要)?/, '') : '';
@@ -841,6 +865,14 @@
 							on:click={() => selectTask(askingTask?.id ?? null)}
 							data-mission-ask={askingTask.id}>去回答 #{askingTask.key}</button
 						>
+					{:else if runnerTask}
+						<button
+							type="button"
+							class="deck-ask shrink-0"
+							title={switchReasonOf(runnerTask)}
+							on:click={() => selectTask(runnerTask?.id ?? null)}
+							data-mission-runner={runnerTask.id}>换执行来源 #{runnerTask.key}</button
+						>
 					{/if}
 				{:else if team?.status === 'running' && strategy}
 					<span class="min-w-0 truncate text-gray-500 dark:text-gray-400" data-mission-strategy>{strategy}</span>
@@ -861,6 +893,22 @@
 							>预计<b>{etaText}</b></span
 						>
 					{/if}
+					{#if workStrategy}
+						<button
+							type="button"
+							class="dk-readout deck-strategy"
+							aria-expanded={strategyOpen}
+							aria-controls="deck-strategy-detail"
+							title={strategy}
+							on:click={() => (strategyOpen = !strategyOpen)}
+							data-readout="strategy"
+							>策略<b>{workStrategy.presetLabel || '/work'}</b><svg
+								class="deck-strategy-caret"
+								viewBox="0 0 12 12"
+								aria-hidden="true"><path d="m3.5 4.75 2.5 2.5 2.5-2.5" /></svg
+							></button
+						>
+					{/if}
 					{#if fallbacks > 0}
 						<span class="dk-readout" data-tone="wait" data-readout="fallbacks" title="有成员的执行来源不可用，已自动改派"
 							>改派<b>{fallbacks}</b></span
@@ -879,6 +927,12 @@
 					{/if}
 				{/if}
 			</svelte:fragment>
+			{#if team?.status === 'running' && workStrategy && strategyOpen}
+				<div class="dk-row" id="deck-strategy-detail" data-mission-strategy-detail>
+					<p class="m-0 text-xs text-gray-600 dark:text-gray-300">{strategy}</p>
+					<StrategyDetail strategy={workStrategy} />
+				</div>
+			{/if}
 			{#if team?.status === 'running'}
 				<WorkbenchFilterBar
 					{lead}
@@ -1847,6 +1901,28 @@
 	}
 	.deck-ask:hover {
 		background: hsl(var(--tm-violet) / 0.16);
+	}
+	.deck-strategy {
+		cursor: pointer;
+		border-radius: 6px;
+	}
+	.deck-strategy-caret {
+		width: 10px;
+		height: 10px;
+		fill: none;
+		stroke: currentColor;
+		stroke-width: 1.4;
+		stroke-linecap: round;
+		stroke-linejoin: round;
+		align-self: center;
+		transition: transform 0.2s ease;
+	}
+	.deck-strategy[aria-expanded='true'] .deck-strategy-caret {
+		transform: rotate(180deg);
+	}
+	.deck-strategy:focus-visible {
+		outline: 2px solid hsl(var(--sc-hue) / 0.6);
+		outline-offset: 2px;
 	}
 	.deck-dir {
 		cursor: copy;

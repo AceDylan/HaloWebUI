@@ -29,7 +29,9 @@
 </span>
 <span class="dk-stop-text" aria-hidden="true">
 	<span class="dk-stop-label"
-		><span>{node.label}</span>{#if node.meter}<span class="dk-stop-meter" data-pipe-meter
+		><span>{node.label}</span>{#if node.pause}<span class="dk-pause-mark" data-pipe-pause
+				><svg viewBox="0 0 10 10"><path d="M3.4 2.4v5.2M6.6 2.4v5.2" /></svg></span
+			>{/if}{#if node.meter}<span class="dk-stop-meter" data-pipe-meter
 				>{node.meter.done}/{node.meter.total}</span
 			>{/if}</span
 	>

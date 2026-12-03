@@ -20,7 +20,8 @@ let target: HTMLElement;
 const PARTS: Record<string, () => Promise<{ default: unknown }>> = {
 	PipelineStrip: () => import('./PipelineStrip.svelte'),
 	CrewCard: () => import('./CrewCard.svelte'),
-	CrewStack: () => import('./CrewStack.svelte')
+	CrewStack: () => import('./CrewStack.svelte'),
+	StrategyLine: () => import('./StrategyLine.svelte')
 };
 const mount = async (part: string, props: Record<string, unknown>): Promise<Mounted> => {
 	const Component = (await PARTS[part]()).default as Mountable;
@@ -152,5 +153,73 @@ describe('CrewStack', () => {
 		});
 		expect(target.querySelectorAll('.dk-face').length).toBe(4);
 		expect(text(q('.dk-stack-more'))).toBe('+1');
+	});
+});
+
+describe('the /work fields on the deck parts', () => {
+	it('a crew card: what the step is set to (quieter until it runs), the pause mark, a switch to nowhere needs you', async () => {
+		const card = await mount('CrewCard', {
+			name: 'frontend-dev',
+			role: '前端开发',
+			status: 'failed',
+			runner: 'cchclaude',
+			chosen: 'cchclaude',
+			model: 'opus',
+			effort: 'high',
+			planned: true,
+			pause: true,
+			needsRunner: true,
+			switchReason: '指定的执行来源不可用（cchclaude；这一步设为不可用时暂停问你）',
+			now: '#T4 等你换执行来源'
+		});
+		expect(q('[data-crew]').getAttribute('data-tone')).toBe('user');
+		expect(q('[data-crew-run]').hasAttribute('data-planned')).toBe(true);
+		expect(text(q('[data-crew-run]'))).toContain('opus (high)');
+		expect(q('[data-crew-pause]')).toBeTruthy();
+		expect(text(q('[data-crew-needs-runner]'))).toBe('等你换');
+		expect(q('[data-crew-moved]')).toBeFalsy();
+		expect(q('.dk-crew-hit').getAttribute('title')).toContain('停下等你换执行来源');
+		// it ran, on a backup: 改派, the actual line, no marks it does not have
+		card.$set({ status: 'running', runner: 'anyclaude', model: 'opus (high)', effort: '', planned: false, pause: false, needsRunner: false });
+		await sleep(5);
+		expect(q('[data-crew]').getAttribute('data-tone')).toBe('run');
+		expect(q('[data-crew-moved]')).toBeTruthy();
+		expect(q('[data-crew-run]').hasAttribute('data-planned')).toBe(false);
+		expect(q('[data-crew-pause]')).toBeFalsy();
+	});
+
+	it('a pipeline stop set to pause carries a small mark', async () => {
+		await mount('PipelineStrip', { nodes: [{ key: 'layer-0', label: '前端开发', state: 'pending', pause: true }, NODES[3]] });
+		expect(q('[data-pipe-node="layer-0"] [data-pipe-pause]')).toBeTruthy();
+		expect(q('[data-pipe-node="deploy"] [data-pipe-pause]')).toBeFalsy();
+	});
+
+	it('the strategy line: one line, the details a tap away; an older brief shows only what it has', async () => {
+		const strategy = {
+			presetLabel: '深度多模型',
+			command: '/work 深度',
+			flow: 'a → b',
+			review: { text: '原作者修 · 前后端分开修 · 复审 2 轮', fixBy: 'author', separate: true, rounds: 2 },
+			audit: { text: '交付前独立审查（Codex，最多 2 轮）', rounds: 2, runner: 'codex', model: '', effort: '' },
+			roles: [
+				{ key: 'dev', label: '后端 / 全栈开发', runner: 'codex', model: 'gpt-6.2-astra', effort: 'xhigh', fallback: ['officlaude'], pause: false, seat: '后端席' },
+				{ key: 'frontend', label: '前端开发', runner: 'cchclaude', model: 'opus', effort: 'high', fallback: [], pause: true, seat: '' }
+			]
+		};
+		const line = await mount('StrategyLine', { strategy });
+		expect(text(q('[data-strategy-toggle]'))).toContain('深度多模型');
+		expect(text(q('[data-strategy-toggle]'))).toContain('原作者修 · 前后端分开修 · 复审 2 轮 · 独立审查 最多 2 轮');
+		expect(q('[data-strategy-detail]')).toBeFalsy();
+		q('[data-strategy-toggle]').click();
+		await sleep(5);
+		expect(q('[data-strategy-toggle]').getAttribute('aria-expanded')).toBe('true');
+		expect(text(q('[data-strategy-role="dev"]'))).toContain('codex · gpt-6.2-astra (xhigh)');
+		expect(text(q('[data-strategy-role="dev"]'))).toContain('不行换');
+		expect(q('[data-strategy-role="frontend"] [data-strategy-pause]')).toBeTruthy();
+		expect(text(q('[data-strategy-audit]'))).toContain('交付前独立审查（Codex，最多 2 轮）');
+		line.$set({ strategy: { ...strategy, review: null, audit: null, roles: [] }, open: false });
+		await sleep(5);
+		expect(q('[data-strategy-toggle]').hasAttribute('disabled')).toBe(true);
+		expect(text(q('[data-strategy-toggle]'))).toBe('策略 深度多模型');
 	});
 });

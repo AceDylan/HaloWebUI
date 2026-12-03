@@ -15,6 +15,12 @@
 	export let emoji = '';
 	export let run = '';
 	export let moved = false;
+	/** the run line is what the step is set to, not run yet (lighter) */
+	export let planned = false;
+	/** a /work step set to pause and ask when its runner cannot work */
+	export let pause = false;
+	/** stopped with no runner it may use: waiting for you to pick one */
+	export let needsRunner = false;
 	export let now = '';
 	export let mark = '';
 	export let clock = '';
@@ -27,11 +33,16 @@
 </span>
 <span class="dk-crew-id">
 	<span class="dk-crew-name">{emoji ? `${emoji} ` : ''}{name}</span>
-	{#if moved}<span class="dk-crew-moved" data-crew-moved>改派</span>{/if}
+	{#if needsRunner}<span class="dk-crew-moved" data-tone="user" data-crew-needs-runner>等你换</span
+		>{:else if moved}<span class="dk-crew-moved" data-crew-moved>改派</span>{/if}
 </span>
 {#if role}<span class="dk-crew-role" data-crew-role>{role}</span>{/if}
 {#if run}
-	<span class="dk-crew-run" data-crew-run><span class="dk-run-text">{run}</span></span>
+	<span class="dk-crew-run" data-crew-run data-planned={planned || undefined}
+		><span class="dk-run-text">{run}</span>{#if pause}<span class="dk-pause-mark" data-crew-pause aria-hidden="true"
+				><svg viewBox="0 0 10 10"><path d="M3.4 2.4v5.2M6.6 2.4v5.2" /></svg></span
+			>{/if}</span
+	>
 {/if}
 {#if now}
 	<span class="dk-crew-now" data-crew-now

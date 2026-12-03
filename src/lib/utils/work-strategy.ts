@@ -374,9 +374,9 @@ export const refProblem = (
 	ref: WorkStepRef | null | undefined,
 	seats: WorkSeat[],
 	runners: WorkRunnerOption[],
-	need: 'audit' | 'pipeline'
+	need: '' | 'audit' | 'pipeline'
 ) => {
-	const resolved = resolveRef(ref, seats);
+	const resolved = need ? resolveRef(ref, seats) : null;
 	if (!resolved) return '';
 	for (const name of [resolved.runner, ...resolved.fallback]) {
 		const caps = capsOf(runners, name);

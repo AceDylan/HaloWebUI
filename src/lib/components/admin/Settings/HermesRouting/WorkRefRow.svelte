@@ -54,6 +54,8 @@
 	$: seatId = ref?.seat ?? '';
 	$: seatUses = seatId ? (usage[seatId]?.length ?? 0) : 0;
 	$: selectValue = kind === 'seat' ? `seat:${seatId}` : kind;
+	/** a ref with its own settings (narrowed for the fields) */
+	$: custom = ref && !ref.seat ? (ref as WorkRunnerSettings) : null;
 
 	const choose = (e: Event) => {
 		const value = (e.currentTarget as HTMLSelectElement).value;
@@ -183,9 +185,9 @@
 						on:click={() => dispatch('seat', seatId)}>改席位「{resolved.seat.label}」</button
 					>
 				</div>
-			{:else if kind === 'custom' && ref && !ref.seat}
+			{:else if custom}
 				<WorkRunnerFields
-					value={ref}
+					value={custom}
 					{runners}
 					{need}
 					label={title}
@@ -199,7 +201,7 @@
 						class="hr-mini-btn"
 						data-save-seat
 						{disabled}
-						on:click={() => ref && !ref.seat && dispatch('saveAsSeat', ref)}>存成席位</button
+						on:click={() => custom && dispatch('saveAsSeat', custom)}>存成席位</button
 					>
 				</div>
 			{:else if kind === 'inherit'}

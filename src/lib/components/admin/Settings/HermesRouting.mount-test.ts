@@ -4,9 +4,22 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { installDominoDom } from '$lib/test-support/domino-dom';
 import { toast } from 'svelte-sonner';
+import type { Writable } from 'svelte/store';
 import type { HermesWorkConfigResponse, WorkWorkflowConfig } from '$lib/apis/hermes';
 
 installDominoDom('http://localhost/');
+
+// The tabs keep their place in the address (?tab=): goto moves this page store along.
+const nav = vi.hoisted(() => ({ page: null as unknown as Writable<{ url: URL }> }));
+vi.mock('$app/stores', async () => {
+	const { writable } = await import('svelte/store');
+	nav.page = writable({ url: new URL('http://localhost/settings/hermes') });
+	return { page: nav.page };
+});
+const goto = vi.hoisted(() =>
+	vi.fn(async (href: string) => nav.page.set({ url: new URL(href, 'http://localhost') }))
+);
+vi.mock('$app/navigation', () => ({ goto }));
 
 const routing = () => ({
 	main: 'deepseek-chat',
@@ -160,9 +173,10 @@ const waitFor = async <T>(fn: () => T, what: string): Promise<NonNullable<T>> =>
 let app: any;
 let target: any;
 
-const mount = async (until = '[data-lane="chat"]') => {
+const mount = async (until = '[data-lane="chat"]', href = 'http://localhost/settings/hermes') => {
 	(globalThis as any).localStorage.token = 'tok';
 	const { default: Page } = await import('./HermesRouting.svelte');
+	nav.page.set({ url: new URL(href) });
 	target = document.createElement('div');
 	document.body.appendChild(target);
 	app = new Page({ target });
@@ -234,10 +248,11 @@ describe('Hermes 模型 settings', () => {
 		// All 3 workflows are visible both in the top lanes and in the card overview.
 		expect(card.querySelectorAll('[data-work-preset]')).toHaveLength(3);
 		expect(card.querySelectorAll('[data-work-step]')).toHaveLength(5);
-		expect(lane()).toContain('规划 · offiagy 规划审阅 · officlaude 后端开发 · codex 前端开发 · offiagy 审阅修复 · officlaude');
+		// a /work lane shows each step over its runner
+		expect(lane()).toContain('规划 offiagy 规划审阅 officlaude 后端开发 codex 前端开发 offiagy 审阅修复 officlaude');
 		expect(deepLane()).toContain('双方案合成·拍板');
 		expect(deepLane()).toContain('Codex 2 轮审查');
-		expect(fastLane()).toContain('规划 · offiagy 全栈开发 · codex 审阅修复 · officlaude');
+		expect(fastLane()).toContain('规划 offiagy 全栈开发 codex 审阅修复 officlaude');
 		expect(resetAll().disabled).toBe(true);
 
 		// Edit default preset: turn off plan_review, edit dev fallback + primary, switch frontend to officlaude (triggers self-review hint).
@@ -256,7 +271,7 @@ describe('Hermes 模型 settings', () => {
 		await waitFor(() => fallback().length === 0, 'empty fallback');
 		choose(frontend().querySelector('[aria-label="前端开发首选执行器"]'), 'officlaude');
 		await waitFor(() => Boolean(card.querySelector('[data-work-self-review-warn]')), 'self-review warning');
-		expect(lane()).toContain('后端开发 · officlaude 前端开发 · officlaude');
+		expect(lane()).toContain('后端开发 officlaude 前端开发 officlaude');
 		expect(text(root.querySelector('.hr-bar'))).toContain('默认 /work · 后端 / 全栈开发首选：codex → officlaude');
 
 		// Switch to deep preset and edit its planner & codex_review independently.
@@ -273,7 +288,7 @@ describe('Hermes 模型 settings', () => {
 		await waitFor(() => card.querySelector('[data-work-editor="fast"]'), 'fast editor');
 		expect(text(frontend())).toContain('未启用');
 		choose(card.querySelector('[data-work-step="dev"] [aria-label="全栈开发首选执行器"]'), 'offiagy');
-		await waitFor(() => fastLane().includes('全栈开发 · offiagy'), 'fast updated');
+		await waitFor(() => fastLane().includes('全栈开发 offiagy'), 'fast updated');
 
 		root.querySelector('.hr-save').click();
 		await waitFor(() => root.querySelector('.hr-save').disabled, 'saved workflow');
@@ -289,16 +304,16 @@ describe('Hermes 模型 settings', () => {
 
 		// Reset only fast preset via "恢复本档默认"
 		card.querySelector('[data-work-reset-preset="fast"]').click();
-		await waitFor(() => fastLane().includes('全栈开发 · codex'), 'reset fast preset');
+		await waitFor(() => fastLane().includes('全栈开发 codex'), 'reset fast preset');
 		expect(deepLane()).toContain('officlaude + codex');
 
 		// Reset all presets, discard, then reset all and save.
 		resetAll().click();
-		await waitFor(() => lane().includes('后端开发 · codex') && lane().includes('规划审阅'), 'reset draft');
+		await waitFor(() => lane().includes('后端开发 codex') && lane().includes('规划审阅'), 'reset draft');
 		expect(api.saveHermesWorkConfig).toHaveBeenCalledTimes(1);
 		const discard = Array.from<HTMLButtonElement>(root.querySelectorAll('.hr-bar button')).find((b) => text(b) === '放弃')!;
 		discard.click();
-		await waitFor(() => fastLane().includes('全栈开发 · offiagy'), 'discard reset');
+		await waitFor(() => fastLane().includes('全栈开发 offiagy'), 'discard reset');
 		resetAll().click();
 		await waitFor(() => !root.querySelector('.hr-save').disabled, 'save defaults enabled');
 		root.querySelector('.hr-save').click();
@@ -352,8 +367,11 @@ describe('Hermes 模型 settings', () => {
 		expect(text(root.querySelector('[data-task="approval"]'))).toContain('其他：openrouter/x');
 		expect(pill(root, 'main', 'deepseek-chat').getAttribute('aria-checked')).toBe('true');
 		expect(text(root.querySelector('[data-section="main"]'))).toContain('不能直接看图');
+		// the effort 消息网关 has arrives after the routing (the same setting)
 		await waitFor(
-			() => text(root.querySelector('[data-section="main"]')).includes('：高'),
+			() =>
+				root.querySelector('[data-effort-picker] [data-effort="high"]')?.getAttribute('aria-checked') ===
+				'true',
 			'effort'
 		);
 		expect(text(root.querySelector('[data-lane="chat"]'))).toBe(
@@ -371,7 +389,14 @@ describe('Hermes 模型 settings', () => {
 		expect(text(root.querySelector('[data-section="main"]'))).not.toContain('不能直接看图');
 		expect(text(root.querySelector('.hr-bar'))).toContain('2 处改动');
 
-		// following the main model drops a task's own chain
+		// an auxiliary task reads as one line and opens to edit; following the main model drops
+		// the task's own chain
+		expect(text(root.querySelector('[data-task="compression"] .hr-aux-sum'))).toContain(
+			'上下文压缩 对话太长时把旧消息总结掉 gemini-chat › deepseek-chat'
+		);
+		expect(root.querySelector('[data-task="compression"] [role="radio"]')).toBeFalsy();
+		root.querySelector('[data-task="compression"] .hr-aux-sum').click();
+		await sleep(20);
 		root.querySelector('[data-task="compression"] [role="radio"]').click();
 		await sleep(20);
 		expect(
@@ -661,9 +686,14 @@ describe('Hermes 网关状态（页头）', () => {
 		expect(text(row)).toContain('Hermes 0.21.2');
 		expect(row.querySelector('[data-platform="telegram"]')!.getAttribute('data-tone')).toBe('ok');
 		expect(text(row.querySelector('[data-platform="qqbot"]'))).toBe('QQ 已断开');
-		// the web's own gateway is not a chip; no tabs, panels or shortcut links any more
+		// the web's own gateway is not a chip; the only tabs are the four settings groups (no
+		// read-only status or capability panels), and no shortcut links
 		expect(row.querySelector('[data-platform="api_server"]')).toBeFalsy();
-		expect(root.querySelector('[role="tablist"]')).toBeFalsy();
+		expect(root.querySelectorAll('[role="tablist"]')).toHaveLength(1);
+		expect(
+			Array.from(root.querySelectorAll('[role="tab"]')).map((tab) => text(tab))
+		).toEqual(['对话路由', '后台任务', '/work 策略', '模型库']);
+		expect(text(root)).not.toContain('运行态');
 		expect(root.querySelectorAll('a[href="/teams"]')).toHaveLength(0);
 		expect(text(root)).not.toContain('去检测执行器');
 	});

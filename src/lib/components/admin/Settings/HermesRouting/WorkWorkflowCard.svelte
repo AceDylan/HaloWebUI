@@ -28,8 +28,8 @@
 	export let error = '';
 	export let disabled = false;
 	export let retry: () => void;
-
-	let activePreset: WorkPresetKey = 'default';
+	/** the preset being edited (bound by the page, which can open one from elsewhere) */
+	export let activePreset: WorkPresetKey = 'default';
 
 	$: runnerNames = response?.runners.map((runner) => runner.name) ?? [];
 	$: presetList =

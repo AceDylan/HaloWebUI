@@ -231,22 +231,32 @@ export const agyChanges = (before: AgyDraft, rawAfter: AgyDraft) => {
 		offiagy_model: rawAfter.offiagy_model ?? ''
 	};
 	const update: Partial<AgyDraft> = {};
-	const lines: string[] = [];
+	// each line with the field it is about (the page jumps there from the save bar)
+	const items: { key: keyof AgyDraft; line: string }[] = [];
 	if (before.card_model !== after.card_model) {
 		update.card_model = after.card_model;
 		const label = (v: string) => v || '关闭（直接走网关 agy）';
-		lines.push(`回答卡片：${label(before.card_model)} → ${label(after.card_model)}`);
+		items.push({
+			key: 'card_model',
+			line: `回答卡片：${label(before.card_model)} → ${label(after.card_model)}`
+		});
 	}
 	if (before.ui_runner !== after.ui_runner) {
 		update.ui_runner = after.ui_runner;
-		lines.push(`界面任务起点：${runnerLabel(before.ui_runner)} → ${runnerLabel(after.ui_runner)}`);
+		items.push({
+			key: 'ui_runner',
+			line: `界面任务起点：${runnerLabel(before.ui_runner)} → ${runnerLabel(after.ui_runner)}`
+		});
 	}
 	if (before.offiagy_model !== after.offiagy_model) {
 		update.offiagy_model = after.offiagy_model;
 		const label = (v: string) => v || 'AGY 默认';
-		lines.push(`offiagy 模型：${label(before.offiagy_model)} → ${label(after.offiagy_model)}`);
+		items.push({
+			key: 'offiagy_model',
+			line: `offiagy 模型：${label(before.offiagy_model)} → ${label(after.offiagy_model)}`
+		});
 	}
-	return { update, lines };
+	return { update, lines: items.map((item) => item.line), items };
 };
 
 export const WORK_STEP_KEYS: readonly WorkStepKey[] = [
@@ -460,12 +470,19 @@ export const workProfileEquals = (a: WorkProfileConfig, b: WorkProfileConfig) =>
 	workProfileChanges(a, b, '').length === 0;
 
 export const workChanges = (before: WorkWorkflowConfig, after: WorkWorkflowConfig) => {
-	const lines: string[] = [];
+	// each line with the preset it is about (the page jumps there from the save bar)
+	const items: { preset: WorkPresetKey; line: string }[] = [];
 	for (const preset of WORK_PRESET_KEYS) {
 		const prefix = `${WORK_PRESET_INFO[preset].laneTitle} · `;
-		lines.push(...workProfileChanges(workProfileOf(before, preset), workProfileOf(after, preset), prefix));
+		for (const line of workProfileChanges(
+			workProfileOf(before, preset),
+			workProfileOf(after, preset),
+			prefix
+		)) {
+			items.push({ preset, line });
+		}
 	}
-	return { changed: lines.length > 0, lines };
+	return { changed: items.length > 0, lines: items.map((item) => item.line), items };
 };
 
 export const workConfigEquals = (a: WorkWorkflowConfig, b: WorkWorkflowConfig) =>

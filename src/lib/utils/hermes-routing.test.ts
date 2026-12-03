@@ -106,15 +106,16 @@ describe('/work workflow helpers', () => {
 		expect(after.steps.review.fallback).toEqual(['anyclaude']);
 		expect(after.presets.deep.steps.frontend.runner).toBe('officlaude');
 		expect(after.presets.fast.plan_review).toBe(true);
-		expect(workChanges(before, after)).toEqual({
-			changed: true,
-			lines: [
-				'默认 /work · 审阅修复首选：officlaude → cchclaude',
-				'默认 /work · 审阅修复兜底：cchclaude › anyclaude → anyclaude',
-				'深度 /work · 前端开发首选：offiagy → officlaude',
-				'快速 /work · 规划后审阅：关闭 → 开启'
-			]
-		});
+		const diff = workChanges(before, after);
+		expect(diff.changed).toBe(true);
+		expect(diff.lines).toEqual([
+			'默认 /work · 审阅修复首选：officlaude → cchclaude',
+			'默认 /work · 审阅修复兜底：cchclaude › anyclaude → anyclaude',
+			'深度 /work · 前端开发首选：offiagy → officlaude',
+			'快速 /work · 规划后审阅：关闭 → 开启'
+		]);
+		// each line knows its preset, so the save bar can open that preset's editor
+		expect(diff.items.map((item) => item.preset)).toEqual(['default', 'default', 'deep', 'fast']);
 		expect(workConfigEquals(before, workConfig())).toBe(true);
 		expect(workConfigEquals(before, after)).toBe(false);
 		expect(workFlowSummary(before, 'default').map((step) => step.key)).toEqual([
@@ -225,7 +226,7 @@ describe('agy preferences', () => {
 	it('sends only what changed, with plain lines', async () => {
 		const { agyChanges } = await import('./hermes-routing');
 		const before = { card_model: 'gemini-4-argon-high', ui_runner: 'offiagy', offiagy_model: '' };
-		expect(agyChanges(before, { ...before })).toEqual({ update: {}, lines: [] });
+		expect(agyChanges(before, { ...before })).toEqual({ update: {}, lines: [], items: [] });
 		const out = agyChanges(before, {
 			card_model: undefined as any,
 			ui_runner: 'agy',
@@ -241,5 +242,6 @@ describe('agy preferences', () => {
 			'界面任务起点：offiagy（Google 账号） → agy（网关 gemini-chat）',
 			'offiagy 模型：AGY 默认 → gemini-4-neon-high'
 		]);
+		expect(out.items.map((item) => item.key)).toEqual(['card_model', 'ui_runner', 'offiagy_model']);
 	});
 });

@@ -362,7 +362,7 @@ def _append_log(slug: str, section: str) -> None:
 
 
 def _run_shell_step(slug: str, repo_path: str, cmd_template: str, sha: str, base_branch: str, branch: str,
-                    timeout: int, label: str) -> str:
+                    timeout: int, label: str, *, ci_run_id: Optional[int] = None) -> str:
     """Execute a configured shell command (deploy or online verify) and append redacted output."""
     if sha and not _SHA_RE.match(sha):
         raise projects.ProjectError(400, "提交 SHA 格式异常")
@@ -384,6 +384,7 @@ def _run_shell_step(slug: str, repo_path: str, cmd_template: str, sha: str, base
         "HALO_DEPLOY_BASE_BRANCH": base_branch,
         "HALO_DEPLOY_BRANCH": branch,
         "HALO_DEPLOY_REPO": repo_path,
+        "HALO_DEPLOY_CI_RUN_ID": str(ci_run_id) if ci_run_id is not None else "",
     }
     try:
         proc = subprocess.run(
@@ -408,9 +409,10 @@ def _run_shell_step(slug: str, repo_path: str, cmd_template: str, sha: str, base
     return output
 
 
-def _run_deploy_command(slug: str, repo_path: str, sha: str, base_branch: str, branch: str, profile: dict) -> str:
+def _run_deploy_command(slug: str, repo_path: str, sha: str, base_branch: str, branch: str, profile: dict,
+                        *, ci_run_id: Optional[int]) -> str:
     return _run_shell_step(slug, repo_path, profile["command"], sha, base_branch, branch,
-                           int(profile["timeout"]), "部署命令")
+                           int(profile["timeout"]), "部署命令", ci_run_id=ci_run_id if _host_deploy(profile) else None)
 
 
 def _run_verify_command(slug: str, repo_path: str, sha: str, base_branch: str, branch: str, profile: dict) -> str:
@@ -423,9 +425,9 @@ def _host_deploy(profile: dict) -> bool:
                                   f"sh {HALOWEBUI_DEPLOY_SCRIPT} {{short_sha}}")
 
 
-def _verify_host(slug: str, repo: str, sha: str, base: str, branch: str) -> None:
+def _verify_host(slug: str, repo: str, sha: str, base: str, branch: str, *, ci_run_id: Optional[int]) -> None:
     _run_shell_step(slug, repo, f"sh {HALOWEBUI_DEPLOY_SCRIPT} --verify {{sha}}", sha, base, branch,
-                    DEFAULT_VERIFY_TIMEOUT, "核对线上镜像")
+                    DEFAULT_VERIFY_TIMEOUT, "核对线上镜像", ci_run_id=ci_run_id)
 
 
 def _run_runner(spec: Any, argv: list[str], workspace: str, timeout: int,
@@ -887,6 +889,7 @@ def _run_ship(slug: str, profile: dict, by: str, cleanup: bool, codex_review: bo
                 raise projects.ProjectError(409, f"origin/{base_branch} 不包含 {sha[:8]}，请核对推送记录")
 
         # 3. CI (optional)
+        ci_run_id = None
         if profile["wait_ci"] or profile["gh_workflow"]:
             _set_step(slug, "ci", "running", "等待 GitHub Actions 完成")
             ci_url, ci_run_id = _wait_for_ci(slug, repo, sha, base_branch, profile, resume=pushed_before)
@@ -903,15 +906,15 @@ def _run_ship(slug: str, profile: dict, by: str, cleanup: bool, codex_review: bo
                 if not _host_deploy(profile):
                     raise projects.ProjectError(409, "部署命令已启动，需人工核对线上目标 SHA 后再清理")
                 try:
-                    _verify_host(slug, repo, sha, base_branch, branch)
+                    _verify_host(slug, repo, sha, base_branch, branch, ci_run_id=ci_run_id)
                 except projects.ProjectError:
                     # deploy.sh is safe to repeat: it never goes back past the live release and
                     # restores the previous image when the switch fails.
                     _set_step(slug, "deploy", "running", "线上不是目标版本，重新执行部署脚本")
-                    _run_deploy_command(slug, repo, sha, base_branch, branch, profile)
+                    _run_deploy_command(slug, repo, sha, base_branch, branch, profile, ci_run_id=ci_run_id)
             else:
                 _set_step(slug, "deploy", "running", "正在执行部署命令")
-                _run_deploy_command(slug, repo, sha, base_branch, branch, profile)
+                _run_deploy_command(slug, repo, sha, base_branch, branch, profile, ci_run_id=ci_run_id)
             _set_step(slug, "deploy", "done", "部署完成")
 
         # The new plugin is live on disk from here, whatever the remaining steps say.
@@ -922,7 +925,7 @@ def _run_ship(slug: str, profile: dict, by: str, cleanup: bool, codex_review: bo
         if profile.get("verify_command"):
             _set_step(slug, "verify", "running", "正在核实线上状态")
             if _host_deploy(profile):
-                _verify_host(slug, repo, sha, base_branch, branch)
+                _verify_host(slug, repo, sha, base_branch, branch, ci_run_id=ci_run_id)
             _run_verify_command(slug, repo, sha, base_branch, branch, profile)
             _set_step(slug, "verify", "done", "线上核实通过")
 

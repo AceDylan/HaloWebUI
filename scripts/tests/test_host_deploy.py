@@ -1,4 +1,5 @@
 """Exercise the installed shell entry point with real Git, flock and simulated Docker/CI."""
+import json
 import os
 from pathlib import Path
 import sqlite3
@@ -9,6 +10,7 @@ import pytest
 
 
 SCRIPT = Path(__file__).resolve().parents[1] / "deploy.sh"
+RUN_ID = "47123928776"
 
 
 @pytest.fixture
@@ -33,14 +35,30 @@ def host(tmp_path):
     db.commit()
     db.close()
     (data / "webui.db").chmod(0o640)
+    (tmp_path / "ci-run.json").write_text(json.dumps({
+        "id": int(RUN_ID),
+        "path": ".github/workflows/docker-image.yml",
+        "head_branch": "main",
+        "event": "push",
+        "head_sha": commits[1],
+        "status": "completed",
+        "conclusion": "success",
+    }))
     gh = tmp_path / "gh"
     gh.write_text("""#!/bin/sh
 set -eu
-if [ "$1" = api ]; then echo "${2#*head_sha=}" | cut -d'&' -f1
+if [ "$1" = api ]; then
+    case "$2" in
+        "repos/AceDylan/HaloWebUI/actions/workflows/docker-image.yml/runs?branch=main&event=push&status=success&head_sha="*"&per_page=1")
+            if [ -z "${CI_RUN_LIST_EMPTY:-}" ]; then echo "$FAKE_ACTIONS_RUN_ID"; fi;;
+        "repos/AceDylan/HaloWebUI/actions/runs/$FAKE_ACTIONS_RUN_ID")
+            jq -r "$4" ci-run.json;;
+        *) exit 8;;
+    esac
 else
-    dir=""
-    for arg do dir=$arg; done
-    printf 'sha256:%s%024d' "$3" 0 > "$dir/digest"
+    [ "$1 $2 $3 $4 $5 $6 $8" = "run download $FAKE_ACTIONS_RUN_ID -R AceDylan/HaloWebUI -n -D" ]
+    printf '%s %s\\n' "$3" "$7" >> downloads
+    printf 'sha256:%s%024d' "${7#image-}" 0 > "$9/digest"
 fi
 """)
     docker = tmp_path / "docker"
@@ -109,16 +127,50 @@ esac
     for tool in (docker, gh, curl, df):
         tool.chmod(0o755)
 
-    def deploy(sha, **flags):
+    def deploy(sha, *, verify=False, ci_run_id="", **flags):
         env = {**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}",
-               "HALO_SOURCE_DIR": str(tmp_path), "HALO_COMPOSE_DIR": str(tmp_path), **flags}
-        return subprocess.Popen(["sh", str(SCRIPT), sha], cwd=tmp_path, env=env)
+               "HALO_SOURCE_DIR": str(tmp_path), "HALO_COMPOSE_DIR": str(tmp_path),
+               "HALO_DEPLOY_CI_RUN_ID": ci_run_id, "FAKE_ACTIONS_RUN_ID": RUN_ID, **flags}
+        cmd = ["sh", str(SCRIPT), *(["--verify"] if verify else []), sha]
+        return subprocess.Popen(cmd, cwd=tmp_path, env=env)
 
     git("checkout", "-q", "--orphan", "side")
     git("-c", "user.email=test@localhost", "-c", "user.name=test", "commit", "-q", "--allow-empty", "-m", "side")
     unrelated = git("rev-parse", "HEAD")
     deploy.unrelated = unrelated
     return commits, deploy
+
+
+def test_deploy_and_verify_use_the_successful_run_when_the_list_is_empty(host, tmp_path):
+    (_, target, _), deploy = host
+    assert deploy(target, ci_run_id=RUN_ID, CI_RUN_LIST_EMPTY="1").wait() == 0
+    assert deploy(target, verify=True, ci_run_id=RUN_ID, CI_RUN_LIST_EMPTY="1").wait() == 0
+    assert (tmp_path / "live").read_text().strip() == target
+    assert (tmp_path / "switches").read_text().splitlines() == [target]
+    assert (tmp_path / "downloads").read_text().splitlines() == [f"{RUN_ID} image-{target}"] * 2
+
+
+@pytest.mark.parametrize(("field", "value"), [
+    ("id", 123),
+    ("path", ".github/workflows/another.yml"),
+    ("head_branch", "other"),
+    ("event", "workflow_dispatch"),
+    ("head_sha", "0" * 40),
+    ("status", "in_progress"),
+    ("conclusion", "failure"),
+])
+def test_rejects_a_supplied_run_that_does_not_match_the_release(host, tmp_path, capfd, field, value):
+    (old, target, _), deploy = host
+    response = tmp_path / "ci-run.json"
+    run = json.loads(response.read_text())
+    run[field] = value
+    response.write_text(json.dumps(run))
+
+    assert deploy(target, ci_run_id=RUN_ID).wait() == 1
+    assert f"CI run {RUN_ID} is not a successful main image build for {target}" in capfd.readouterr().err
+    assert (tmp_path / "live").read_text().strip() == old
+    assert not (tmp_path / "downloads").exists()
+    assert not (tmp_path / "switches").exists()
 
 
 def test_wrong_image_never_switches(host, tmp_path):

@@ -11,16 +11,30 @@ from halowebui_teams import deploy
 
 SHA = "a" * 40
 NEWER = "c" * 40
+RUN_ID = 47123928776
 
 
-def _setup(monkeypatch, entry, *, remote, contains=True, live_matches=True, merged=None):
+def _setup(monkeypatch, tmp_path, entry, *, remote, contains=True, live_matches=True, merged=None):
     """``remote``: origin's head; ``contains``: whether it has SHA; ``merged``: what a replayed merge returns."""
+    target = entry.get("sha") or merged
+    script = tmp_path / "deploy.sh"
+    script.write_text("""#!/bin/sh
+printf '%s %s\\n' "$HALO_DEPLOY_CI_RUN_ID" "$*" >> host-calls
+if [ "$1" = --verify ]; then
+    test "$(cat live)" = "$2"
+else
+    printf '%s\\n' "$1" > live
+fi
+""")
+    (tmp_path / "live").write_text(target if live_matches else NEWER)
+    monkeypatch.setattr(deploy, "HALOWEBUI_DEPLOY_SCRIPT", str(script))
     profile = deploy._normalize_profile({
         "command": f"sh {deploy.HALOWEBUI_DEPLOY_SCRIPT} {{sha}}",
+        "verify_command": "true",
         "wait_ci": True, "ci_workflow": "Docker Image CI", "cleanup": False,
     }, "test")
-    board = {"project": {"deploy": entry, "path": "/test", "branch": "team", "base_branch": "main"}}
-    calls = {"deploy": 0, "merge": 0, "git": []}
+    board = {"project": {"deploy": entry, "path": str(tmp_path), "branch": "team", "base_branch": "main"}}
+    calls = {"merge": 0, "git": []}
     monkeypatch.setattr(deploy, "read_team", lambda slug: copy.deepcopy(board))
     monkeypatch.setattr(deploy, "update_team", lambda slug, mutate: (mutate(board), copy.deepcopy(board))[1])
     monkeypatch.setattr(deploy, "profile_for", lambda repo: profile)
@@ -52,22 +66,10 @@ def _setup(monkeypatch, entry, *, remote, contains=True, live_matches=True, merg
         assert args[0] == "api"
         status = "completed" if phases else "in_progress"
         phases.append(status)
-        target = entry.get("sha") or merged
         return subprocess.CompletedProcess(args, 0, json.dumps({"workflow_runs": [
-            {"head_sha": target, "name": "Docker Image CI", "status": status, "conclusion": "success"}]}))
+            {"id": RUN_ID, "head_sha": target, "name": "Docker Image CI", "status": status,
+             "conclusion": "success" if status == "completed" else None}]}))
     monkeypatch.setattr(deploy, "_run_gh", gh)
-    live = {"ok": live_matches}
-
-    def verify(slug, repo, target, base, branch):
-        assert target == (entry.get("sha") or merged)
-        if not live["ok"]:
-            raise deploy.projects.ProjectError(409, "线上镜像待核对")
-    monkeypatch.setattr(deploy, "_verify_host", verify)
-
-    def run_deploy(*args):
-        calls["deploy"] += 1
-        live["ok"] = True
-    monkeypatch.setattr(deploy, "_run_deploy_command", run_deploy)
     return board, calls, phases
 
 
@@ -90,35 +92,39 @@ def _steps(pairs):
     (NEWER, True, 0),   # origin moved on after our push: containing the commit is enough
     (SHA, False, 1),    # killed mid-switch: deploy.sh (safe to repeat) runs again
 ])
-def test_resume_after_push_observes_and_repeats_only_the_host_deploy(monkeypatch, remote, live_matches, deploys):
+def test_resume_after_push_observes_and_repeats_only_the_host_deploy(monkeypatch, tmp_path, remote, live_matches, deploys):
     entry = {"status": "running", "step": "deploy", "sha": SHA, "started_at": 123, "log": "old output",
              "steps": _steps([("merge", "done"), ("push", "done"), ("ci", "done"), ("deploy", "running")])}
-    board, calls, phases = _setup(monkeypatch, entry, remote=remote, live_matches=live_matches)
+    board, calls, phases = _setup(monkeypatch, tmp_path, entry, remote=remote, live_matches=live_matches)
     dep = _resume(board)
     assert dep["status"] == "succeeded" and dep["started_at"] == 123 and dep["log"] == "old output"
-    assert calls["merge"] == 0 and calls["deploy"] == deploys
+    assert calls["merge"] == 0 and dep["ci_run_id"] == RUN_ID
+    assert (tmp_path / "host-calls").read_text().splitlines() == [
+        f"{RUN_ID} --verify {SHA}", *([f"{RUN_ID} {SHA}"] if deploys else []), f"{RUN_ID} --verify {SHA}",
+    ]
     assert phases == ["in_progress", "completed"]
     assert ("merge-base" in calls["git"]) == (remote != SHA)
 
 
-def test_restart_during_review_merges_again_instead_of_sticking(monkeypatch):
+def test_restart_during_review_merges_again_instead_of_sticking(monkeypatch, tmp_path):
     entry = {"status": "running", "step": "review", "started_at": 123,
              "steps": _steps([("review", "running"), ("merge", "pending"), ("push", "pending"),
                               ("ci", "pending"), ("deploy", "pending")])}
-    board, calls, _ = _setup(monkeypatch, entry, remote=SHA, merged=SHA)
+    board, calls, _ = _setup(monkeypatch, tmp_path, entry, remote=SHA, merged=SHA)
     dep = _resume(board)
     assert dep["status"] == "succeeded" and dep["sha"] == SHA
-    assert calls["merge"] == 1 and calls["deploy"] == 1
+    assert calls["merge"] == 1
+    assert (tmp_path / "host-calls").read_text().splitlines() == [f"{RUN_ID} {SHA}", f"{RUN_ID} --verify {SHA}"]
 
 
-def test_unrecoverable_resume_fails_so_retry_can_start_over(monkeypatch):
+def test_unrecoverable_resume_fails_so_retry_can_start_over(monkeypatch, tmp_path):
     # origin no longer has the commit (rewritten): stop, but as an ordinary failure, not a dead end
     entry = {"status": "running", "step": "ci", "sha": SHA, "started_at": 123,
              "steps": _steps([("merge", "done"), ("push", "done"), ("ci", "running"), ("deploy", "pending")])}
-    board, calls, phases = _setup(monkeypatch, entry, remote=NEWER, contains=False, merged=SHA)
+    board, _, phases = _setup(monkeypatch, tmp_path, entry, remote=NEWER, contains=False, merged=SHA)
     dep = _resume(board)
     assert dep["status"] == "failed" and "不包含" in dep["error"]
-    assert calls["deploy"] == 0 and phases == []
+    assert not (tmp_path / "host-calls").exists() and phases == []
 
 
 def test_rejected_workflow_push_preserves_failure_before_ci(monkeypatch):

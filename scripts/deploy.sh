@@ -168,10 +168,22 @@ fi
     echo "Rejected stale or unrelated release: $sha (live $old_sha)" >&2
     exit 3
 }
-run=$(gh api "repos/AceDylan/HaloWebUI/actions/workflows/docker-image.yml/runs?branch=main&event=push&status=success&head_sha=$sha&per_page=1" \
-    --jq '.workflow_runs[0].id // empty')
-[ -n "$run" ] || { echo "No successful CI for $sha" >&2; exit 1; }
-gh run download "$run" -R AceDylan/HaloWebUI -n "image-$sha" -D "$tmp"
+github_repo=AceDylan/HaloWebUI
+ci_run_id=${HALO_DEPLOY_CI_RUN_ID:-}
+if [ -n "$ci_run_id" ]; then
+    case "$ci_run_id" in *[!0-9]*) echo "Invalid CI run ID for $sha" >&2; exit 1;; esac
+    # The board has already found the successful run. Check it directly before using its artifact.
+    run=$(gh api "repos/$github_repo/actions/runs/$ci_run_id" --jq "
+        select(.head_sha == \"$sha\" and .head_branch == \"main\" and .event == \"push\"
+            and .path == \".github/workflows/docker-image.yml\"
+            and .status == \"completed\" and .conclusion == \"success\") | .id")
+    [ "$run" = "$ci_run_id" ] || { echo "CI run $ci_run_id is not a successful main image build for $sha" >&2; exit 1; }
+else
+    run=$(gh api "repos/$github_repo/actions/workflows/docker-image.yml/runs?branch=main&event=push&status=success&head_sha=$sha&per_page=1" \
+        --jq '.workflow_runs[0].id // empty')
+    [ -n "$run" ] || { echo "No successful CI for $sha" >&2; exit 1; }
+fi
+gh run download "$run" -R "$github_repo" -n "image-$sha" -D "$tmp"
 digest=$(cat "$tmp/digest")
 printf '%s\n' "$digest" | grep -Eq '^sha256:[0-9a-f]{64}$'
 target="$image@$digest"

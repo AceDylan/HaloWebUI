@@ -476,7 +476,9 @@
 	$: tab = tabFromUrl($page.url, HERMES_TAB_IDS) as HermesTab;
 
 	let scroller: HTMLElement;
-	let dock: HTMLElement;
+	// where the tab strip sits before it sticks (a stuck element's own offsetTop moves with it)
+	let dockMark: HTMLElement;
+	let dockStuck = false;
 	let jumping = false;
 	let flashTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -489,8 +491,13 @@
 		if (!first && !jumping) void tick().then(settleScroll);
 	}
 	const settleScroll = () => {
-		if (!scroller || !dock) return;
-		if (scroller.scrollTop > dock.offsetTop) scroller.scrollTop = dock.offsetTop;
+		if (!scroller || !dockMark) return;
+		if (scroller.scrollTop > dockMark.offsetTop) scroller.scrollTop = dockMark.offsetTop;
+	};
+	// the strip gets its backing only while content scrolls under it
+	const onScroll = () => {
+		const stuck = Boolean(dockMark) && scroller.scrollTop > dockMark.offsetTop + 1;
+		if (stuck !== dockStuck) dockStuck = stuck;
 	};
 
 	const reducedMotion = () =>
@@ -531,6 +538,7 @@
 	<div
 		class="hr-scroll relative overflow-y-scroll scrollbar-hidden h-full min-h-0"
 		bind:this={scroller}
+		on:scroll={onScroll}
 		data-hermes-scroll
 	>
 		<section class="halo-settings-head glass-section hr-headsec">
@@ -600,7 +608,8 @@
 				<button type="button" class="halo-wb-opt mt-3" on:click={() => load()}>重试</button>
 			</section>
 		{:else}
-			<div class="hr-dock" bind:this={dock}>
+			<div class="hr-dock-mark" bind:this={dockMark} aria-hidden="true"></div>
+			<div class="hr-dock" data-stuck={dockStuck ? '' : undefined}>
 				<HaloSegTabs
 					tabs={HERMES_TABS}
 					value={tab}

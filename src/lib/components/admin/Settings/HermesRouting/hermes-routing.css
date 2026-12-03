@@ -467,13 +467,24 @@ html.halo-scifi.dark .hr-page [data-lane='chat'] .hr-beam::after {
 	align-items: center;
 	gap: 0.5rem;
 	padding: 0.4rem 0 0.6rem;
-	background: linear-gradient(var(--hr-dock-bg, var(--surface-overlay, #fff)) 78%, transparent);
+	transition: background-color 0.15s ease;
+}
+/* only while content scrolls under it: a backing in the panel's tone (one element, so a blur
+   is affordable) and a hairline under it */
+.hr-page .hr-dock[data-stuck] {
+	background: color-mix(in srgb, var(--hr-dock-bg) 86%, transparent);
+	backdrop-filter: blur(10px);
+	-webkit-backdrop-filter: blur(10px);
+	box-shadow: 0 1px 0 var(--hr-line);
+}
+.hr-page {
+	--hr-dock-bg: rgb(248 249 253);
 }
 .dark .hr-page {
-	--hr-dock-bg: rgb(13 16 28);
+	--hr-dock-bg: rgb(14 15 27);
 }
 html.halo-scifi.dark .hr-page {
-	--hr-dock-bg: rgb(8 11 24);
+	--hr-dock-bg: rgb(11 13 26);
 }
 .hr-page .hr-tabs {
 	flex-wrap: nowrap;

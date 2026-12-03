@@ -198,7 +198,7 @@
 		<div class="hr-fields">
 			<div class="hr-field" data-agy="card" data-jump="agy-card">
 				<div class="hr-field-label">
-					回答卡片<small>HTML 卡片先用它，失败或超时过半走网关 agy</small>
+					回答卡片<small>HTML 卡片先用它，不行再走网关</small>
 				</div>
 				<div class="hr-field-ctl">
 					<select
@@ -223,7 +223,7 @@
 			{:else}
 				<div class="hr-field" data-agy="ui" data-jump="agy-ui">
 					<div class="hr-field-label">
-						界面任务起点<small>没点名执行器的前端 / UI 成员从这里开始</small>
+						界面任务起点<small>没点名执行器的界面任务从这开始</small>
 					</div>
 					<div class="hr-field-ctl">
 						<div class="hr-picker" role="radiogroup" aria-label="界面任务起点">
@@ -246,7 +246,7 @@
 				</div>
 				<div class="hr-field" data-agy="offiagy-model" data-jump="agy-offiagy">
 					<div class="hr-field-label">
-						offiagy 模型<small>协作台和 /offiagy 用 Google 账号跑 AGY 时</small>
+						offiagy 模型<small>协作台、/offiagy 跑 AGY 时用</small>
 					</div>
 					<div class="hr-field-ctl">
 						<select

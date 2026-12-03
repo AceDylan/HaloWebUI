@@ -334,6 +334,38 @@ export const withRunner = (
 	};
 };
 
+/** The family dot of a runner (its family from runners[]; the dots are the model families'). */
+export const runnerFamily = (caps: WorkRunnerOption | undefined) => {
+	const family = caps?.family ?? '';
+	if (family === 'claude') return 'claude';
+	if (family === 'codex') return 'gpt';
+	if (family === 'agy') return 'gemini';
+	return 'other';
+};
+
+export const RUNNER_STATE_LABELS: Record<string, string> = {
+	ok: '可用',
+	quota: '额度用尽',
+	down: '不可用',
+	unknown: '未检测'
+};
+
+/** 「 · 额度用尽」 after a runner's name in a list; nothing when it is fine. */
+export const runnerStateText = (caps: WorkRunnerOption | undefined) => {
+	const state = caps?.status?.state;
+	return state && state !== 'ok' ? ` · ${RUNNER_STATE_LABELS[state] ?? state}` : '';
+};
+
+/** Why a runner cannot take a job, or '': review before release, or fix in the pipeline. */
+export const unfitReason = (
+	caps: WorkRunnerOption | undefined,
+	need: '' | 'audit' | 'pipeline'
+) => {
+	if (need === 'audit' && !canAudit(caps)) return '不能做独立审查';
+	if (need === 'pipeline' && !canPipeline(caps)) return '不能在发布流水线里修复';
+	return '';
+};
+
 export const modelError = (model: string) =>
 	!model || MODEL_RE.test(model) ? '' : '模型名只能用字母数字和 . _ - : / @ + [ ]，最长 128';
 

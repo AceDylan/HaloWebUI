@@ -24,15 +24,18 @@
 		getHermesWorkConfig,
 		probeHermesRoutingModel,
 		rollbackHermesRouting,
+		rollbackHermesWorkConfig,
 		saveHermesAgyPrefs,
 		saveHermesRouting,
 		saveHermesWorkConfig,
+		saveHermesWorkStrategy,
 		type HermesAgyPrefs,
 		type HermesRouting,
 		type HermesRoutingModel,
 		type HermesRoutingSnapshot,
 		type HermesWorkConfigResponse,
 		type WorkPresetKey,
+		type WorkStrategy,
 		type WorkWorkflowConfig
 	} from '$lib/apis/hermes';
 	import { getHaloClawConfig } from '$lib/apis/haloclaw';
@@ -53,6 +56,13 @@
 		type AgyDraft
 	} from '$lib/utils/hermes-routing';
 	import {
+		hasStrategy,
+		locateStrategyError,
+		strategyChanges,
+		strategyDraftFrom,
+		strategyPayload
+	} from '$lib/utils/work-strategy';
+	import {
 		HERMES_TABS,
 		HERMES_TAB_IDS,
 		changeCountsByTab,
@@ -60,7 +70,8 @@
 		hermesChangeItems,
 		laneSpot,
 		type HermesSpot,
-		type HermesTab
+		type HermesTab,
+		workSpot
 	} from '$lib/utils/hermes-routing-nav';
 	import GatewayChips from './HermesRouting/GatewayChips.svelte';
 	import RouteMap from './HermesRouting/RouteMap.svelte';
@@ -112,6 +123,11 @@
 	let workDraft: WorkWorkflowConfig | null = null;
 	let workError = '';
 	let workLoading = false;
+	// the /work strategy (version 2) when the gateway has it: its draft, the last save's error,
+	// and the place a jump opened in its editor
+	let strategyDraft: WorkStrategy | null = null;
+	let workSaveError = '';
+	let workFocus: { jump: string; n: number } | null = null;
 	let selectedOAuthModel = '';
 	// UI state that outlives a tab switch: the /work preset being edited, the open
 	// auxiliary rows
@@ -161,9 +177,24 @@
 		}
 	};
 
+	const strategyOf = (res: HermesWorkConfigResponse) =>
+		hasStrategy(res) && res.strategy ? strategyDraftFrom(res.strategy) : null;
+
 	const adoptWork = (next: HermesWorkConfigResponse) => {
 		workDraft = workDraftFrom(next);
+		strategyDraft = strategyOf(next);
+		workSaveError = '';
 		workRes = next;
+	};
+
+	/** Back to the /work config before the last save: takes effect at once (Hermes keeps one). */
+	const rollbackWork = async () => {
+		try {
+			adoptWork(await rollbackHermesWorkConfig(localStorage.token));
+			toast.success('已回退到上一次保存之前的 /work 配置，之后的新任务按它跑');
+		} catch (e) {
+			toast.error(`回退没成功：${(e as Error)?.message ?? e}`);
+		}
 	};
 
 	const loadWork = async () => {
@@ -291,10 +322,19 @@
 			? workChanges(workDraftFrom(workRes), workDraft)
 			: { changed: false, lines: [] as string[], items: [] };
 	$: workDirty = workDiff.changed;
-	$: dirty = routingDirty || agyDirty || workDirty;
+	$: savedStrategy = workRes ? strategyOf(workRes) : null;
+	$: strategyDiff =
+		savedStrategy && strategyDraft
+			? strategyChanges(savedStrategy, strategyDraft)
+			: { changed: false, lines: [] as string[], items: [] };
+	$: strategyDirty = strategyDiff.changed;
+	$: dirty = routingDirty || agyDirty || workDirty || strategyDirty;
 	// every unsaved change with its tab and block: the save bar's list, the tabs' marks, the
 	// route map's changed lanes, the auxiliary rows' marks
-	$: changeItems = hermesChangeItems(changes, agy.items, workDiff.items);
+	$: changeItems = hermesChangeItems(changes, agy.items, [
+		...workDiff.items,
+		...strategyDiff.items
+	]);
 	$: tabCounts = changeCountsByTab(changeItems);
 	$: lanesChanged = changedLanes(changeItems);
 	$: auxChanged = new Set(changeItems.map((item) => item.task).filter(Boolean) as string[]);
@@ -353,7 +393,11 @@
 	const discard = () => {
 		if (baseline) draft = clone(baseline);
 		if (agyPrefs) agyDraft = agyDraftFrom(agyPrefs);
-		if (workRes) workDraft = workDraftFrom(workRes);
+		if (workRes) {
+			workDraft = workDraftFrom(workRes);
+			strategyDraft = strategyOf(workRes);
+			workSaveError = '';
+		}
 	};
 
 	const errorStatus = (e: any) => Number(e?.status) || 0;
@@ -385,11 +429,26 @@
 				const n = workDiff.lines.length;
 				adoptWork(await saveHermesWorkConfig(localStorage.token, workDraft));
 				saved += n;
+				savedSections.push(savingSection);
+			}
+			if (strategyDirty && strategyDraft) {
+				savingSection = '/work 策略';
+				const n = strategyDiff.lines.length;
+				workSaveError = '';
+				adoptWork(await saveHermesWorkStrategy(localStorage.token, strategyPayload(strategyDraft)));
+				saved += n;
+				savedSections.push(savingSection);
 			}
 			toast.success(saved ? `已保存 ${saved} 处改动，下一次任务起生效` : '没有需要保存的改动');
 		} catch (e) {
 			if (savingSection === 'Hermes 路由' && errorStatus(e) === 409) conflict = true;
 			const msg = `${(e as Error)?.message ?? e}`;
+			if (savingSection === '/work 策略' && strategyDraft) {
+				// Hermes says which profile and step: show it there
+				workSaveError = msg;
+				const spot = locateStrategyError(msg, strategyDraft.seats);
+				void jumpTo(workSpot(spot.preset, spot.jump ?? 'work-strategy'));
+			}
 			toast.error(
 				savedSections.length
 					? `${savedSections.join('、')}已保存，${savingSection}保存失败：${msg}`
@@ -510,6 +569,7 @@
 		jumping = true;
 		try {
 			if (spot.preset) workPreset = spot.preset;
+			if (spot.tab === 'work') workFocus = { jump: spot.jump, n: (workFocus?.n ?? 0) + 1 };
 			if (spot.task && !auxOpen[spot.task]) auxOpen = { ...auxOpen, [spot.task]: true };
 			if (spot.tab !== tab) {
 				await goto(urlForTab($page.url, spot.tab, HERMES_TAB_IDS), {
@@ -593,6 +653,8 @@
 					{agyPrefs}
 					{uiChain}
 					{workDraft}
+					strategy={strategyDraft}
+					workRunners={workRes?.runners ?? []}
 					changed={lanesChanged}
 					current={tab}
 					on:jump={(e) => jumpTo(laneSpot(e.detail))}
@@ -683,10 +745,16 @@
 				<WorkStrategyTab
 					response={workRes}
 					bind:draft={workDraft}
+					bind:strategy={strategyDraft}
 					bind:activePreset={workPreset}
+					focus={workFocus}
+					changes={strategyDiff.items}
+					saveError={workSaveError}
 					error={workError}
 					disabled={saving || workLoading}
 					retry={loadWork}
+					rollback={rollbackWork}
+					on:jump={(e) => jumpTo(workSpot(e.detail.preset, e.detail.jump))}
 				/>
 			</div>
 			<div

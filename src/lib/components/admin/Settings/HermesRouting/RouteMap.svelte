@@ -4,7 +4,14 @@
 	// unsaved edits. A lane is a button: it opens its tab at the block that edits it. Only the
 	// main chat model is lit; a lane with an unsaved change carries an amber tick.
 	import { createEventDispatcher } from 'svelte';
-	import type { HermesAgyPrefs, HermesRouting, WorkWorkflowConfig } from '$lib/apis/hermes';
+	import type {
+		HermesAgyPrefs,
+		HermesRouting,
+		WorkRunnerOption,
+		WorkStrategy,
+		WorkWorkflowConfig
+	} from '$lib/apis/hermes';
+	import { capsOf, strategyFlowSummary } from '$lib/utils/work-strategy';
 	import {
 		WORK_PRESET_INFO,
 		WORK_PRESET_KEYS,
@@ -23,6 +30,10 @@
 	export let agyPrefs: HermesAgyPrefs | null = null;
 	export let uiChain: string[] = [];
 	export let workDraft: WorkWorkflowConfig | null = null;
+	/** the /work strategy draft (version 2): the lanes follow it, seats resolved */
+	export let strategy: WorkStrategy | null = null;
+	/** the runners' state (a runner that is down or out of quota reads so on its step) */
+	export let workRunners: WorkRunnerOption[] = [];
 	/** lanes with an unsaved change */
 	export let changed: Set<string> = new Set();
 	/** the tab open below: its group reads as the current one */
@@ -53,7 +64,8 @@
 		a: AgyDraft | null,
 		prefs: HermesAgyPrefs | null,
 		ui: string[],
-		work: WorkWorkflowConfig | null
+		work: WorkWorkflowConfig | null,
+		plan: WorkStrategy | null
 	): Group[] => {
 		const chat: ModelLane = {
 			kind: 'model',
@@ -115,21 +127,28 @@
 			{ tab: 'chat', lanes: [chat] },
 			{ tab: 'background', lanes: background }
 		];
-		if (work) {
+		if (plan || work) {
 			groups.push({
 				tab: 'work',
 				lanes: WORK_PRESET_KEYS.map((preset) => ({
 					kind: 'work' as const,
 					key: WORK_LANE_KEYS[preset],
 					title: WORK_PRESET_INFO[preset].laneTitle,
-					steps: workFlowSummary(work, preset)
+					steps: plan
+						? strategyFlowSummary(plan, preset)
+						: workFlowSummary(work as WorkWorkflowConfig, preset)
 				}))
 			});
 		}
 		return groups;
 	};
 
-	$: groups = groupsOf(draft, agyDraft, agyPrefs, uiChain, workDraft);
+	$: groups = groupsOf(draft, agyDraft, agyPrefs, uiChain, workDraft, strategy);
+	/** a step whose runner is down or out of quota (the first runner of 「a + b」 counts) */
+	const stepTrouble = (runner: string, runners: WorkRunnerOption[]) => {
+		const state = capsOf(runners, runner.split(' ')[0])?.status?.state;
+		return state === 'down' || state === 'quota' ? state : undefined;
+	};
 	const nodeLabel = (lane: ModelLane, id: string) => (lane.label ? lane.label(id) : modelLabel(id));
 </script>
 
@@ -161,6 +180,7 @@
 									class="hr-step"
 									data-model={step.runner}
 									data-fixed={step.fixed ? '' : undefined}
+									data-trouble={stepTrouble(step.runner, workRunners)}
 								>
 									<span class="hr-step-k">{step.title}</span>
 									{#if !step.fixed}<span class="hr-step-v">{step.runner}</span>{/if}

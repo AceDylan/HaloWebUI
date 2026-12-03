@@ -90,7 +90,7 @@ CHANGE_REQUEST_WITH_QUOTED_ANALYSIS = (
     "只读 评估 /work 工作流", "只给结论\n评估登录", "\n  只读：评估X", "只读\n评估X",
     "只评估\t登录", "只分析", "看下登录有没有问题，只给结论", "评估下缓存，不要改代码",
     "分析登录，不要修改业务代码", "评估接口，无需改代码", "看下登录，别改仓库文件",
-    "调研缓存策略，不要改代码",
+    "调研缓存策略，不要改代码", "给建议，不要改代码",
     "评估 HaloWebUI" + NOTES + "\n\n用户约束：只读任务。只查看和分析",
 ])
 def test_read_only_goal_recognizes_explicit_constraints(goal):
@@ -106,6 +106,10 @@ def test_read_only_goal_recognizes_explicit_constraints(goal):
     "更新 README 的安装说明，不要改代码", "调一下 nginx 配置，不要改代码",
     "补几个单测，不要改业务代码", "只改文档，不改代码",
     "优化 deploy 脚本，不要修改业务代码", "修复「不要改代码」被忽略的问题",
+    "新增一个健康检查接口，不要改业务代码", "增加单测覆盖，不要改业务代码",
+    "新建一个测试文件，不要改业务代码", "创建 CI 配置，不要改代码",
+    "重命名配置项，不要改业务代码", "替换图标，不要改代码",
+    "清理 .halo 目录，不要改代码", "整理 README，不要改代码", "翻译 README，不要改代码",
 ])
 def test_read_only_goal_leaves_change_requests_editable(goal):
     from halowebui_teams.workflow import read_only_goal
@@ -124,7 +128,11 @@ def test_work_builds_a_read_only_project_plan():
     assert "交付结论（不改代码、不提交、不部署）" in plan["summary"]
 
 
-@pytest.mark.parametrize("goal", [CHANGE_REQUEST_WITH_QUOTED_ANALYSIS, "只改文档，不改代码"])
+@pytest.mark.parametrize("goal", [
+    CHANGE_REQUEST_WITH_QUOTED_ANALYSIS,
+    "只改文档，不改代码",
+    "新增一个健康检查接口，不要改业务代码",
+])
 def test_work_keeps_change_requests_editable(goal):
     from halowebui_teams.workflow import build_pipeline_plan
 

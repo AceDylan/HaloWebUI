@@ -169,6 +169,100 @@ def test_plan_project_choice(pkg, repo, monkeypatch):
     assert "README.md 开头" in messages[1]["content"] and "不要安排 push" in messages[0]["content"]
 
 
+@pytest.fixture
+def machine(tmp_path, monkeypatch):
+    """A home directory with ~/work, scanned the default way; no named projects, no recent runs."""
+    import halowebui_teams.projects as projects
+
+    home = tmp_path / "home"
+    (home / "work").mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(home))  # ~/.hermes/<runner>-runs is empty too
+    monkeypatch.delenv("HALO_TEAMS_PROJECT_ROOTS", raising=False)
+    monkeypatch.delenv("HERMES_DISPATCH_PROJECTS", raising=False)
+    monkeypatch.setattr(projects, "_workspace_root", lambda: str(home / "work" / "agent-teams"))
+    return home
+
+
+def _lives_here(path, active=None):
+    """A directory with a .git directory (enough for discovery), last used at *active*."""
+    (path / ".git").mkdir(parents=True)
+    if active is not None:
+        (path / ".git" / "HEAD").write_text("ref: refs/heads/main\n")
+        os.utime(path / ".git" / "HEAD", (active, active))
+    return path
+
+
+def test_a_repository_that_lives_here_is_named_in_any_case(pkg, machine):
+    import halowebui_teams.projects as projects
+
+    halo = machine / "HaloWebUI"
+    halo.mkdir()
+    _git(halo, "init", "-q", "-b", "main")
+    _git(halo, "-c", "user.email=me@example.com", "-c", "user.name=Me", "commit", "-q", "--allow-empty", "-m", "init")
+    _lives_here(machine / "work" / "AICheckIn", active=1_000)
+    assert projects._recent_run_dirs() == [] and not os.environ.get("HERMES_DISPATCH_PROJECTS")
+    goal = "halowebui中的work 当前的配置 审修策略配置了2轮 2轮后还有问题会如何呢"
+    assert projects.suggest(goal)["path"] == os.path.realpath(halo)
+    project = pkg.plan.resolve_project(goal, "")
+    assert project["path"] == os.path.realpath(halo) and project["name"] == "HaloWebUI" and project["auto"] is True
+    assert projects.suggest("aicheckin 的侧栏")["name"] == "AICheckIn"
+    assert projects.suggest("写一首诗") is None
+
+
+def test_discovery_skips_worktrees_hidden_and_team_directories(pkg, machine, monkeypatch):
+    import halowebui_teams.projects as projects
+
+    _lives_here(machine / "work" / "real")
+    linked = machine / "work" / "linked"  # a linked worktree: .git is a file
+    linked.mkdir()
+    (linked / ".git").write_text("gitdir: /somewhere/.git/worktrees/linked\n")
+    _lives_here(machine / ".hidden")
+    (machine / "plain").mkdir()
+    (machine / "notes.txt").write_text("x")
+    workspace = machine / "work" / "agent-teams"
+    _lives_here(workspace)  # the 协作台's own workspace root, and a team's worktree under it
+    _lives_here(workspace / "team-a")
+    monkeypatch.setenv("HALO_TEAMS_PROJECT_ROOTS", f"{machine}:{machine / 'work'},{workspace};/does/not/exist")
+    assert [c["name"] for c in projects.candidates()] == ["real"]
+    monkeypatch.setenv("HALO_TEAMS_PROJECT_ROOTS", "")
+    assert projects.candidates() == []
+
+
+def test_named_and_recent_projects_come_first_and_are_one_entry(pkg, machine, monkeypatch):
+    import halowebui_teams.projects as projects
+
+    old = _lives_here(machine / "work" / "oldone", active=1_000)
+    new = _lives_here(machine / "newone", active=2_000)
+    _lives_here(machine / "unknown")  # never used: last
+    app = machine / "work" / "AICheckIn"
+    app.mkdir()
+    _git(app, "init", "-q", "-b", "main")
+    ran = machine / "ran"
+    ran.mkdir()
+    _git(ran, "init", "-q", "-b", "main")
+    monkeypatch.setenv("HERMES_DISPATCH_PROJECTS", f"书签={app};hub={app};aicheckin={app}")
+    monkeypatch.setattr(projects, "_recent_run_dirs", lambda limit=60: [str(ran)])
+    found = projects.candidates()
+    assert [c["name"] for c in found] == ["AICheckIn", "ran", "newone", "oldone", "unknown"]
+    assert found[0]["aliases"] == ["书签", "hub"] and found[2]["path"] == os.path.realpath(new)
+    assert found[3]["path"] == os.path.realpath(old)
+    # only names a goal can pick it by (shorter than NAME_MIN never are)
+    assert projects.known_labels()[:3] == ["AICheckIn（hub）", "ran", "newone"]
+    assert projects.suggest("hub 的天气卡片")["name"] == "AICheckIn"
+
+
+def test_every_project_can_be_named_the_picker_offers_twelve(pkg, machine):
+    import halowebui_teams.projects as projects
+
+    for i in range(14):
+        _lives_here(machine / "work" / f"tool{i:02d}", active=10_000 + i)
+    _lives_here(machine / "oldest", active=1)
+    assert len(projects.candidates()) == 15 and projects.candidates()[-1]["name"] == "oldest"
+    offered = projects.picker()
+    assert len(offered) == projects.PICKER_MAX == 12 and "oldest" not in [p["name"] for p in offered]
+    assert projects.suggest("给 oldest 加个开关")["path"] == os.path.realpath(machine / "oldest")
+
+
 def test_errors_never_carry_url_credentials(pkg):
     import halowebui_teams.projects as projects
 

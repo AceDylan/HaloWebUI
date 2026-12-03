@@ -29,6 +29,8 @@ os.environ["HALO_TEAMS_AUTO_ILLUSTRATE"] = "0"  # tests that want it turn it on 
 os.environ["HALO_TEAMS_AUTO_VAULT_ARCHIVE"] = "0"
 os.environ["HALO_TEAMS_VAULT_ARCHIVE_SYNC"] = "1"
 os.environ["HALO_TEAMS_NO_PEEK_REFRESH"] = "1"  # reading the /work config never starts a real runner probe
+# Project discovery looks under ~ and ~/work: tests never see this machine's real repositories.
+os.environ["HALO_TEAMS_PROJECT_ROOTS"] = os.path.join(_TMP, "project-roots")
 for key in [k for k in os.environ if k.startswith("HERMES_KANBAN_") and k != "HERMES_KANBAN_HOME"]:
     del os.environ[key]
 os.makedirs(os.environ["HERMES_HOME"], exist_ok=True)

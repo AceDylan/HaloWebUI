@@ -36,6 +36,9 @@ JUNK = (EXCLUDE, ":(exclude,glob)**/__pycache__/**", ":(exclude,glob)**/*.py[co]
         ":(exclude,glob)**/node_modules/**", ":(exclude,glob)**/.DS_Store")
 AUTHOR = ("Halo Team", "halo-team@localhost")
 _BRANCH_RE = re.compile(r"^[A-Za-z0-9._/-]{1,120}$")
+PICKER_MAX = 12  # projects offered by the web page's picker
+NAME_MIN = 3  # shorter project names and aliases are never matched in a goal
+SCAN_ROOTS_ENV = "HALO_TEAMS_PROJECT_ROOTS"
 
 
 _URL_CREDENTIALS = re.compile(r"(\w+://)[^/\s@]+@")
@@ -105,26 +108,101 @@ def _recent_run_dirs(limit: int = 60) -> list[str]:
     return out
 
 
+def _scan_roots() -> list[str]:
+    """Where repositories that live on this machine are looked for: ``~`` and ``~/work``, or the
+    ``HALO_TEAMS_PROJECT_ROOTS`` list (``:``/``,``/``;`` separated; set but empty: nowhere)."""
+    raw = os.environ.get(SCAN_ROOTS_ENV)
+    if raw is None:
+        return [_home(), os.path.join(_home(), "work")]
+    return [os.path.expanduser(p.strip()) for p in re.split(r"[:;,\n]", raw) if p.strip()]
+
+
+def _last_active(top: str) -> float:
+    """When the repository was last used (its index, HEAD or HEAD log changed); 0 when unknown."""
+    times = []
+    for name in ("index", "HEAD", os.path.join("logs", "HEAD")):
+        try:
+            times.append(os.stat(os.path.join(top, ".git", name)).st_mtime)
+        except OSError:
+            continue
+    return max(times, default=0.0)
+
+
+def _discovered() -> list[str]:
+    """Repositories that live here: direct sub-directories of the scan roots that are a repository's
+    own top level (``.git`` is a directory; a linked worktree's ``.git`` file does not count),
+    most recently used first. Reads directories only, no git process."""
+    workspace = os.path.realpath(_workspace_root())
+    found: dict[str, float] = {}
+    for root in _scan_roots():
+        try:
+            entries = list(os.scandir(root))
+        except OSError:
+            continue
+        for entry in entries:
+            if entry.name.startswith("."):
+                continue
+            try:
+                if not entry.is_dir() or not os.path.isdir(os.path.join(entry.path, ".git")):
+                    continue
+                real = os.path.realpath(entry.path)
+            except OSError:
+                continue
+            if real in found or _forbidden(real) or real == workspace or real.startswith(workspace + os.sep):
+                continue
+            found[real] = _last_active(real)
+    return sorted(found, key=lambda path: found[path], reverse=True)
+
+
 def candidates() -> list[dict]:
-    """Projects to offer: HERMES_DISPATCH_PROJECTS first, then where recent runs worked."""
+    """Every project the goal can name: HERMES_DISPATCH_PROJECTS first, then where recent runs worked,
+    then the repositories that live here (``_discovered``). A repository from several sources is
+    one entry (the names it was given are its aliases)."""
     named: list[tuple[str, str]] = []
     for item in re.split(r"[;,\n]", os.environ.get("HERMES_DISPATCH_PROJECTS", "")):
         name, _, path = item.partition("=")
         if name.strip() and path.strip():
             named.append((name.strip(), os.path.expanduser(path.strip())))
     named += [("", cwd) for cwd in _recent_run_dirs()]
+    workspace = os.path.realpath(_workspace_root())
     seen: dict[str, dict] = {}
-    for name, path in named:
-        top = toplevel(path)
-        if top is None or top.startswith(os.path.realpath(_workspace_root()) + os.sep):
-            continue
+
+    def add(top: str, name: str = "") -> None:
         entry = seen.get(top)
         if entry is None:
             seen[top] = {"path": top, "name": os.path.basename(top), "aliases": []}
             entry = seen[top]
         if name and name.lower() != entry["name"].lower() and name not in entry["aliases"]:
             entry["aliases"].append(name)
-    return list(seen.values())[:12]
+
+    for name, path in named:
+        top = toplevel(path)
+        if top is None or top.startswith(workspace + os.sep):
+            continue
+        add(top, name)
+    for top in _discovered():  # its own top level already (.git is a directory): no git process
+        add(top)
+    return list(seen.values())
+
+
+def picker() -> list[dict]:
+    """The projects the web page offers to choose from: the first ``PICKER_MAX`` candidates."""
+    return candidates()[:PICKER_MAX]
+
+
+def _names(entry: dict) -> list[str]:
+    """The names a goal can pick *entry* by (``suggest`` ignores shorter ones)."""
+    return [name for name in [entry["name"], *entry["aliases"]] if len(name) >= NAME_MIN]
+
+
+def known_labels() -> list[str]:
+    """The projects ``suggest`` can recognise, for telling the user: ``AICheckIn（书签 / hub）``."""
+    labels = []
+    for entry in candidates():
+        names = _names(entry)
+        if names:
+            labels.append(names[0] + (f"（{' / '.join(names[1:])}）" if len(names) > 1 else ""))
+    return labels
 
 
 def _workspace_root() -> str:
@@ -137,9 +215,7 @@ def suggest(goal: str) -> Optional[dict]:
     """The project the goal names first (by folder name or alias), if any."""
     best = None
     for entry in candidates():
-        for name in [entry["name"], *entry["aliases"]]:
-            if len(name) < 3:
-                continue
+        for name in _names(entry):
             match = re.search(rf"(?<![A-Za-z0-9_.-]){re.escape(name)}(?![A-Za-z0-9_-])", goal or "", re.IGNORECASE)
             if match and (best is None or match.start() < best[0]):
                 best = (match.start(), entry)

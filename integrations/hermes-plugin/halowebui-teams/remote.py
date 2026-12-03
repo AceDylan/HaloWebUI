@@ -393,7 +393,7 @@ async def _team_command(source: Any, owner: str, args: str, event: Any) -> None:
             else:
                 feedback = args[2:].strip(" ：:，,")
                 await asyncio.to_thread(link.replan, owner, job["id"], feedback)
-                update_job(key, plan_at=None, plan_sent=False)
+                update_job(key, plan_at=None, plan_sent=False, failed_sent=None)
                 await _say(source, "🔄 已把你的意见交给负责人，新计划好了发到这里。", event)
         except link.HaloError as exc:
             await _say(source, f"⚠️ {exc.message}", event)
@@ -660,6 +660,9 @@ def _tick_team(key: str, job: dict) -> None:
             else link.get(job["owner"], job["id"]))
     status = team.get("status")
     if status in ("planning", "starting"):
+        if status == "planning" and job.get("failed_sent") is not None:
+            # planning again (here or on the page): its next failure is a new one, told again
+            update_job(key, failed_sent=None)
         return
     if status in ("plan_ready", "start_failed") and not job.get("plan_sent") and not job.get("approved"):
         text, _buttons = plan_message(team)
@@ -667,9 +670,15 @@ def _tick_team(key: str, job: dict) -> None:
             update_job(key, plan_sent=True, plan_at=time.time())
         return
     if status == "plan_failed":
+        # Once per failure (the loop reads the team every few seconds), keyed by its reason: the
+        # row's updated_at and title keep changing after a failure (the auto-title), so they would
+        # tell it twice. 「/team 重做」 here, or seeing the team planning again, clears the mark.
+        failure = str(team.get("error") or "?")
+        if job.get("failed_sent") == failure:
+            return
         text, _buttons = plan_failed_message(team)
         if send(job, html_text(text) + "\n\n发 /team 重做 补充要求 —— 按它重新规划。"):
-            update_job(key, plan_sent=True, plan_at=time.time())
+            update_job(key, failed_sent=failure, plan_at=time.time())
         return
     if status == "cancelled":
         drop_job(key)

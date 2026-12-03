@@ -301,6 +301,59 @@ def test_qq_team_cancel_and_replan(remote, monkeypatch):
     assert cancelled == ["teamc"] and remote.remote.jobs() == {}
 
 
+def test_qq_plan_failure_is_told_once_per_failure(remote, monkeypatch):
+    remote.remote.put_job({"kind": "team", "id": "6e5d4c3b-team-f", "owner": OWNER, "platform": "qqbot",
+                           "chat_id": QQ_USER, "question": "g", "at": time.time()})
+    team = {"id": "6e5d4c3b-team-f", "title": "改配置", "status": "plan_failed", "error": "要在一个 git 项目里做",
+            "updated_at": 100}
+    monkeypatch.setattr(remote.link, "get", lambda *a: team)
+
+    def failures():
+        return [m for m in remote.sent if "负责人没做出计划" in (m.get("text") or "")]
+
+    for _ in range(3):  # the bridge loop reads the team every few seconds
+        remote.remote.tick()
+    assert len(failures()) == 1 and "/team 重做" in failures()[0]["text"]
+
+    # the same failure, its row touched afterwards (updated_at refreshed, auto-titled): not told again
+    team.update(updated_at=105, title="🔍 HaloWebUI 两轮审修机制")
+    remote.remote.tick()
+    remote.remote.tick()
+    assert len(failures()) == 1
+
+    # 「/team 重做」 here, and the new plan fails too: told again, once
+    replans = []
+    monkeypatch.setattr(remote.link, "replan", lambda owner, team_id, feedback: replans.append(feedback) or {})
+    _dispatch(remote.remote, _event("qqbot", QQ_USER, "/team 重做 在 HaloWebUI 里做", "80"))
+    assert replans == ["在 HaloWebUI 里做"]
+    team.update(status="planning", updated_at=110)
+    remote.remote.tick()
+    team.update(status="plan_failed", updated_at=112)
+    remote.remote.tick()
+    remote.remote.tick()
+    assert len(failures()) == 2
+
+    # replanned on the page (nothing said here; seen planning) and failed for the same reason: told once
+    team.update(status="planning", updated_at=120)
+    remote.remote.tick()
+    team.update(status="plan_failed", updated_at=121)
+    remote.remote.tick()
+    remote.remote.tick()
+    assert len(failures()) == 3
+
+    # failed for another reason: told once
+    team.update(updated_at=130, error="又没认出项目")
+    remote.remote.tick()
+    remote.remote.tick()
+    assert len(failures()) == 4 and "又没认出项目" in failures()[-1]["text"]
+
+    # replanned on the page into a plan: the plan still comes here
+    team.update(PLAN_TEAM, id="6e5d4c3b-team-f", title="改配置", updated_at=150)
+    remote.remote.tick()
+    remote.remote.tick()
+    assert len([m for m in remote.sent if "· 计划好了" in m["text"]]) == 1 and len(failures()) == 4
+
+
 def test_qq_gets_plain_text_and_telegram_markdown(remote):
     async def go():
         await remote.remote.asend("qqbot", QQ_USER, "**粗体** 和 `代码`")

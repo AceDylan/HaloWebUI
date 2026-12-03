@@ -92,8 +92,12 @@ is the Hermes side. It adds no service, port or second task store:
   why); a plan comes with `estimate` (how long it takes once approved). Telegram's `/team` list
   shows the same line.
 * **Projects** (`projects.py`): a plan can work in a git repository on this machine (chosen in
-  HaloWebUI, or the one the goal names — HERMES_DISPATCH_PROJECTS and where recent runner runs
-  worked; never the home directory or the Hermes home). At approval the team gets the branch
+  HaloWebUI, or the one the goal names, in any case — HERMES_DISPATCH_PROJECTS, where recent runner
+  runs worked, then the repositories that live directly in `~` and `~/work` (their own `.git`
+  directory; linked worktrees, hidden folders and the teams' workspace root do not count), most
+  recently used first; never the home directory or the Hermes home). Every one of them can be
+  named; HaloWebUI's picker offers the first 12. A `/work` goal that names none of them fails and
+  lists the names it knows. At approval the team gets the branch
   `halo/<board>` from the repository's HEAD as a linked worktree at its usual workspace path;
   every finished task is committed there (`[T2 · member] title`), the conclusion lists the
   changed files and the change set, and merge into the base branch / push / discard are explicit
@@ -202,7 +206,8 @@ Environment knobs: `HALO_TEAMS_BRIDGE=0` (no bridge loop), `HALO_TEAMS_BRIDGE_IN
 (`/root/work/agent-teams`), `HALO_TEAMS_NATIVE_MAX_RUNTIME` (3600 s per Hermes attempt),
 `HALO_TEAMS_MAX_TOOL_EVENTS` (400 tool events per attempt, then one "truncated" note),
 `HALO_TEAMS_AUTO_ILLUSTRATE=1` (a written conclusion is drawn on its own; off by default, pictures are
-drawn on request).
+drawn on request), `HALO_TEAMS_PROJECT_ROOTS` (where repositories that live here are looked for,
+`:`/`,`/`;` separated; default `~` and `~/work`, empty: nowhere).
 
 ## Web search: `halo-search`
 

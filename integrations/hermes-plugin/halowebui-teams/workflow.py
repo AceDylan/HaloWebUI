@@ -39,6 +39,18 @@ WORK_PRESET_LABELS = {
 PROJECT_ONLY = ("work",)
 WORK_NEEDS_PROJECT = ("/work 要在一个 git 项目里做（做完会提交、推送、部署和清理）：在需求里写上项目名或路径，"
                       "例如「/work HaloWebUI 给设置页加个开关」。")
+KNOWN_PROJECTS_SHOWN = 8
+
+
+def work_needs_project(known: Optional[list[str]] = None) -> str:
+    """``WORK_NEEDS_PROJECT`` and, when there are any, the projects a goal can name
+    (``projects.known_labels``; at most ``KNOWN_PROJECTS_SHOWN``, then how many there are)."""
+    names = [str(name) for name in known or [] if name]
+    if not names:
+        return WORK_NEEDS_PROJECT
+    shown = "、".join(names[:KNOWN_PROJECTS_SHOWN])
+    more = f" 等 {len(names)} 个" if len(names) > KNOWN_PROJECTS_SHOWN else ""
+    return f"{WORK_NEEDS_PROJECT}能认出的项目：{shown}{more}。"
 
 
 def normalize_work_preset(value: Any) -> str:

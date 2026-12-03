@@ -519,6 +519,22 @@ def test_work_workflow_needs_a_project(pkg, availability):
     assert res["ok"] is False and "git 项目" in res["error"]
 
 
+def test_work_without_a_project_says_which_names_it_knows(pkg, availability, monkeypatch):
+    from halowebui_teams import projects, workflow
+
+    monkeypatch.setattr(projects, "candidates", lambda: [
+        {"path": "/r/HaloWebUI", "name": "HaloWebUI", "aliases": []},
+        {"path": "/r/AICheckIn", "name": "AICheckIn", "aliases": ["书签", "hub"]},
+        {"path": "/r/ab", "name": "ab", "aliases": []}])  # too short to be named: not offered
+    res = pkg.plan.propose_plan("改个按钮", "/tmp/ws", workflow="work")
+    assert res["ok"] is False and res["error"].startswith(workflow.WORK_NEEDS_PROJECT)
+    assert res["error"].endswith("能认出的项目：HaloWebUI、AICheckIn（hub）。")
+
+    assert workflow.work_needs_project([]) == workflow.WORK_NEEDS_PROJECT
+    many = workflow.work_needs_project([f"p{i}" for i in range(10)])
+    assert many.endswith("能认出的项目：p0、p1、p2、p3、p4、p5、p6、p7 等 10 个。") and "p8" not in many
+
+
 def test_work_plan_review_is_a_dependency_and_cli_prefs_lock_by_primary_family(pkg, availability, monkeypatch):
     from halowebui_teams import workflow
 

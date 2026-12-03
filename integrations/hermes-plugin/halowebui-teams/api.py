@@ -319,7 +319,7 @@ async def _meta(request):
 
         return {"lead_model": lead_model_info(), "hermes_models": hermes_models(), "registry": runners.public_registry(),
                 "assistants": [assistants.public(a) for a in assistants.catalog()],
-                "projects": projects.candidates()}
+                "projects": projects.picker()}
 
     return _json_response(await asyncio.to_thread(build))
 

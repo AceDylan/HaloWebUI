@@ -10,7 +10,8 @@
 	import DeckPanel from './deck/DeckPanel.svelte';
 	import EngineMark from './deck/EngineMark.svelte';
 	import PipelineStrip from './deck/PipelineStrip.svelte';
-	import { planPipeline, strategySummary } from './deck/deck';
+	import { backupOf, pausesOnFail, planPipeline, runLine, stepRunOf, strategyOf } from './deck/deck';
+	import StrategyLine from './deck/StrategyLine.svelte';
 	import {
 		avatarKind,
 		EXECUTOR_OPTIONS,
@@ -88,7 +89,13 @@
 		return m ? (memberRunner(m).actual ?? m.executor) : null;
 	};
 	$: planNodes = plan ? planPipeline(plan, runnerOf) : [];
-	$: strategy = strategySummary(plan, team);
+	// a /work step's own model / effort on the runner that will run it (a backup runs on its own defaults)
+	const stepSet = (member: unknown, runner: string) => {
+		const run = stepRunOf({ executor: runner }, member);
+		const m = member as { runner_settings?: Record<string, unknown> } | null;
+		return run && m?.runner_settings?.[runner] ? runLine(null, run.model, run.effort) : '';
+	};
+	$: strategy = strategyOf(plan, team);
 	$: memberOf = new Map((plan?.members ?? []).map((m) => [m.name, m]));
 
 	const optionLabel = (name: string) => {
@@ -175,9 +182,9 @@
 						</p>
 					{/if}
 					{#if strategy}
-						<p class="max-w-3xl text-xs leading-relaxed text-gray-500 dark:text-gray-400" data-plan-strategy>
-							<span class="font-medium text-gray-700 dark:text-gray-200">策略</span> · {strategy}
-						</p>
+						<div class="max-w-3xl" data-plan-strategy>
+							<StrategyLine {strategy} />
+						</div>
 					{/if}
 					{#if lead?.model}
 						<p class="text-xs text-gray-500" data-lead-model>
@@ -514,6 +521,19 @@
 									>
 								{/if}
 							</div>
+							{#if stepSet(member, d.actual ?? member.executor) || pausesOnFail(member)}
+								{@const set = stepSet(member, d.actual ?? member.executor)}
+								<div class="mt-1.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-2xs" data-plan-step-run>
+									{#if set}<span class="font-mono text-gray-600 dark:text-gray-300" title="这一步设定的模型与强度"
+											>{set}</span
+										>{/if}
+									{#if pausesOnFail(member)}<span class="text-gray-400" data-plan-pause
+											>不可用时暂停问你{backupOf(member).length
+												? `，备用可选 ${backupOf(member).map((r) => runnerLabel(r)).join('、')}`
+												: ''}</span
+										>{/if}
+								</div>
+							{/if}
 							{#if d.actual === null}
 								<div
 									class="mt-1.5 text-2xs leading-relaxed text-red-700 dark:text-red-300"

@@ -1,7 +1,7 @@
 /**
  * `/work [runner …] <需求>` typed in a chat: the 协作台's `work` workflow (planning → development →
- * Claude reviews and fixes → commit, push, deploy, clean up), started at once and shown as the team's
- * card in this chat. The same command as Telegram / QQ (the Hermes plugin's tg.split_work_args): a
+ * review/fix → commit, push, deploy, clean up), started at once and shown as the team's
+ * card in this chat. The same command as Telegram / QQ (the Hermes plugin's tg.parse_work_args): a
  * runner named first is used for its family and never falls back to another one.
  */
 
@@ -35,7 +35,7 @@ const WORK_PRESET_WORDS: readonly [string, WorkPreset][] = [
 ];
 
 export const WORK_USAGE =
-	'/work 需求：按「默认工作流」执行；/work 深度 需求 按「深度多模型」执行；/work 快速 需求 按「快速精简」执行（均可在「设置 → Hermes 模型」中独立自定义模块与前后端执行器）；/work cchclaude 需求 单次指定执行器。';
+	'/work 需求：按「默认工作流」执行；/work 深度 需求 按「深度多模型」执行；/work 快速 需求 按「快速精简」执行（均可在「设置 → Hermes 模型」中独立自定义模块与前后端执行器）；/work 只读 需求 只出结论（不改代码、不提交、不部署）；/work cchclaude 需求 单次指定执行器。';
 
 const COMMAND_RE = /^\s*\/work(?=$|[\s：:])[\s：:]*([\s\S]*)$/i;
 const RUNNER_RE = /^([A-Za-z]+)(?=$|[\s：:，,])/;

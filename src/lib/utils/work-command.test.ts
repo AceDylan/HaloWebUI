@@ -1,6 +1,14 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
-import { parseWorkCommand, workFileIds } from './work-command';
+import {
+	WORK_USAGE,
+	parseWorkCommand,
+	workFileIds,
+	type WorkCommand,
+	type WorkFamily,
+	type WorkPreset
+} from './work-command';
 
 describe('parseWorkCommand', () => {
 	it('reads the goal and the runners named first', () => {
@@ -64,6 +72,49 @@ describe('parseWorkCommand', () => {
 		expect(parseWorkCommand('帮我 /work 一下')).toBeNull();
 		expect(parseWorkCommand('')).toBeNull();
 		expect(parseWorkCommand(null)).toBeNull();
+	});
+
+	it('documents the read-only prefix in WORK_USAGE', () => {
+		expect(WORK_USAGE).toContain('/work 只读 需求');
+	});
+});
+
+type SharedWorkCase = {
+	name: string;
+	args: string;
+	goal: string;
+	prefs: Partial<Record<WorkFamily, string>>;
+	preset: '' | WorkPreset;
+};
+
+const sharedWorkCases: SharedWorkCase[] = JSON.parse(
+	readFileSync(
+		new URL(
+			'../../../integrations/hermes-plugin/halowebui-teams/tests/fixtures/work_command_cases.json',
+			import.meta.url
+		),
+		'utf8'
+	)
+);
+
+describe('shared /work cases', () => {
+	it.each(sharedWorkCases)('$name', ({ args, goal, prefs, preset }) => {
+		const expected: WorkCommand = preset
+			? { goal, runnerPrefs: prefs, preset }
+			: { goal, runnerPrefs: prefs };
+		const parsed = parseWorkCommand(`/work ${args}`);
+		expect(parsed).toEqual(expected);
+		if (!preset) {
+			expect(parsed && 'preset' in parsed).toBe(false);
+		}
+	});
+
+	it('recognizes a preset after a newline directly following /work', () => {
+		expect(parseWorkCommand('/work\n快速\n修一下登录')).toEqual({
+			goal: '修一下登录',
+			runnerPrefs: {},
+			preset: 'fast'
+		});
 	});
 });
 

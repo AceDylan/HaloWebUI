@@ -654,12 +654,15 @@ export const strategyChanges = (before: WorkStrategy, after: WorkStrategy) => {
 /** Where a Hermes error (「深度多模型 · 交付前独立审查 · 审查者：…」, 「席位「规划席」：…」) points. */
 export const locateStrategyError = (
 	message: string,
-	seats: WorkSeat[]
+	seats: WorkSeat[],
+	/** seats just edited: when two share the name in the message, the edited one is meant */
+	prefer: Set<string> = new Set()
 ): { preset?: WorkPresetKey; jump?: string } => {
 	const text = String(message ?? '');
 	const seat = /^席位「([^」]+)」/.exec(text);
 	if (seat) {
-		const found = seats.find((item) => item.label === seat[1]);
+		const named = seats.filter((item) => item.label === seat[1]);
+		const found = named.find((item) => prefer.has(item.id)) ?? named[0];
 		return { jump: found ? `work-seat:${found.id}` : 'work-seats' };
 	}
 	const preset = WORK_PRESET_KEYS.find((key) => text.startsWith(PROFILE_LABELS[key]));

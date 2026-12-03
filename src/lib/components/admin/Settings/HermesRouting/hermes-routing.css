@@ -1460,9 +1460,6 @@ html.halo-scifi.dark .hr-page .hr-bar-pop {
 		border-radius: 0.9rem;
 	}
 }
-.hr-page .ws-card[data-dirty] {
-	box-shadow: inset 2px 0 0 var(--hr-amber);
-}
 .hr-page .ws-pad {
 	margin-top: 0.5rem;
 }
@@ -1714,6 +1711,11 @@ html.halo-scifi.dark .hr-page .hr-bar-pop {
 	background: transparent;
 	box-shadow: inset 0 0 0 1.5px var(--hr-ink-3);
 }
+/* only a runner that needs attention carries a mark beside its family dot */
+.hr-page :is(.ws-who, .ws-pv-who) .ws-state:is([data-state='ok'], [data-state='unknown']),
+.hr-page .ws-f-v > .ws-state:is([data-state='ok'], [data-state='unknown']) {
+	display: none;
+}
 
 /* a runner's settings: label over control, two or three to a row */
 .hr-page .ws-fields {
@@ -1813,15 +1815,33 @@ html.halo-scifi.dark .hr-page .hr-bar-pop {
 	padding: 0.2rem 0.45rem;
 	font-size: 0.7rem;
 }
+/* the whole flow in Hermes' words: two lines until opened */
 .hr-page .ws-pv-flow {
+	display: block;
+	width: 100%;
 	margin: 0;
-	padding: 0.45rem 0.6rem;
+	padding: 0.4rem 0.55rem;
 	border-radius: 0.5rem;
 	background: var(--hr-well);
 	border: 1px solid var(--hr-line);
+	text-align: left;
 	font-family: var(--hr-mono);
-	font-size: 0.66rem;
+	font-size: 0.64rem;
 	line-height: 1.55;
+	color: var(--hr-ink-3);
+}
+.hr-page .ws-pv-flow-text {
+	display: -webkit-box;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 2;
+	overflow: hidden;
+}
+.hr-page .ws-pv-flow[aria-expanded='true'] .ws-pv-flow-text {
+	-webkit-line-clamp: unset;
+}
+.hr-page .ws-pv-flow-k {
+	margin-right: 0.45rem;
+	font-weight: 600;
 	color: var(--hr-ink-2);
 }
 .hr-page .ws-pv-warn {

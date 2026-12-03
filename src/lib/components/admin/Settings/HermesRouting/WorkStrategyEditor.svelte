@@ -102,7 +102,7 @@
 		dispatch('jump', { preset, jump });
 	/** open the place a Hermes error names */
 	const locate = (message: string) => {
-		const spot = locateStrategyError(message, draft.seats);
+		const spot = locateStrategyError(message, draft.seats, seatDirty);
 		if (spot.jump) go(spot.jump, spot.preset);
 		else if (spot.preset) activePreset = spot.preset;
 	};
@@ -117,6 +117,7 @@
 
 	// ---- marks ----
 	$: here = new Set(changes.filter((c) => c.preset === activePreset).map((c) => c.jump));
+	$: stepsDirty = [...here].some((jump) => /^work-(step|sub):/.test(jump));
 	$: seatDirty = new Set(
 		changes.filter((c) => !c.preset && c.jump.startsWith('work-seat:')).map((c) => c.jump.slice(10))
 	);
@@ -340,7 +341,10 @@
 			>
 				<header class="hr-card-head">
 					<div class="hr-card-heading">
-						<h3 class="hr-card-title">流程模块</h3>
+						<h3 class="hr-card-title">
+							流程模块
+							{#if here.has('work-flags')}<span class="hr-tag hr-tag-warn">未保存</span>{/if}
+						</h3>
 						<p class="hr-card-hint">开哪些环节。关掉的环节不跑，它的分工留着不丢。</p>
 					</div>
 				</header>
@@ -369,7 +373,10 @@
 			<section class="glass-item hr-card ws-card" data-jump="work-steps">
 				<header class="hr-card-head">
 					<div class="hr-card-heading">
-						<h3 class="hr-card-title">环节分工</h3>
+						<h3 class="hr-card-title">
+							环节分工
+							{#if stepsDirty}<span class="hr-tag hr-tag-warn">未保存</span>{/if}
+						</h3>
 						<p class="hr-card-hint">每步选一个席位，或单独设置。细分环节默认跟着它的主环节。</p>
 					</div>
 				</header>
@@ -423,7 +430,10 @@
 			>
 				<header class="hr-card-head">
 					<div class="hr-card-heading">
-						<h3 class="hr-card-title">审修策略</h3>
+						<h3 class="hr-card-title">
+							审修策略
+							{#if here.has('work-review')}<span class="hr-tag hr-tag-warn">未保存</span>{/if}
+						</h3>
 						<p class="hr-card-hint">开发完由谁审、审出问题谁来修、修完再审几轮。</p>
 					</div>
 				</header>
@@ -576,7 +586,10 @@
 			>
 				<header class="hr-card-head">
 					<div class="hr-card-heading">
-						<h3 class="hr-card-title">交付前独立审查</h3>
+						<h3 class="hr-card-title">
+							交付前独立审查
+							{#if here.has('work-audit')}<span class="hr-tag hr-tag-warn">未保存</span>{/if}
+						</h3>
 						<p class="hr-card-hint">合并主分支前再由一位独立审查者把关，不通过就修了再审。</p>
 					</div>
 					<button
@@ -601,7 +614,7 @@
 						<WorkRefRow
 							jump="work-audit:reviewer"
 							title="审查者"
-							hint="只读审查，给出通过或不通过"
+							hint="只读审查，判通过与否"
 							ref={profile.audit.reviewer}
 							need="audit"
 							{seats}

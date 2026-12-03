@@ -65,6 +65,7 @@
 			<h3 class="hr-card-title">
 				席位
 				<span class="hr-tag">三档共用 · {strategy.seats.length} 个</span>
+				{#if dirty.size}<span class="hr-tag hr-tag-warn">未保存</span>{/if}
 			</h3>
 			<p class="hr-card-hint">一组可复用的分工。环节选了席位，改席位就改了所有用它的环节。</p>
 		</div>

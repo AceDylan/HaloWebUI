@@ -46,6 +46,7 @@
 		return step.fallback.length ? `不行换 ${step.fallback.join(' › ')}` : '';
 	};
 	let showSkipped = false;
+	let showFlow = false;
 	$: ok = result?.ok ? result : last;
 </script>
 
@@ -100,7 +101,6 @@
 	{/if}
 
 	{#if ok}
-		<p class="ws-pv-flow" data-preview-flow>{ok.flow}</p>
 		{#if ok.warnings.length}
 			<ul class="ws-pv-warn" data-preview-warnings>
 				{#each ok.warnings as warning (warning)}
@@ -166,6 +166,15 @@
 				</ul>
 			{/if}
 		{/if}
+		<button
+			type="button"
+			class="ws-pv-flow"
+			data-preview-flow
+			aria-expanded={showFlow}
+			title={showFlow ? '收起' : '展开整段流程'}
+			on:click={() => (showFlow = !showFlow)}
+			><span class="ws-pv-flow-text"><span class="ws-pv-flow-k">流程</span>{ok.flow}</span></button
+		>
 	{:else if !result && !netError}
 		<p class="hr-note">读取中…</p>
 	{/if}

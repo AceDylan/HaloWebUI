@@ -89,10 +89,12 @@ _SKIP_DESIGN_RE = re.compile(
 NOTES_MARK = "\n\n笔记库里可能相关的笔记（"
 READONLY_MARK = "用户约束：只读任务"
 READ_ONLY_WORDS = ("只读", "只要结论", "只给结论", "只出结论", "只评估", "只分析")
-_READ_ONLY_LINE_RE = re.compile(
-    r"(?:只(?:给|要|出)结论|(?:不(?:要|用|需要|必)?|无需|无须|别)\s*(?:修改|改动|改)\s*"
-    r"(?:任何|仓库|业务)?\s*(?:代码|文件)(?![\u4e00-\u9fff]))"
+_CONCLUSION_ONLY_RE = re.compile(r"只(?:给|要|出)结论")
+_NO_EDIT_RE = re.compile(
+    r"(?:不(?:要|用|需要|必)?|无需|无须|别)\s*(?:修改|改动|改)\s*"
+    r"(?:任何|仓库|业务)?\s*(?:代码|文件)(?![\u4e00-\u9fff])"
 )
+_EDIT_REQUEST_RE = re.compile(r"改|修|加|删|补|写|更新|调(?!查|研)|优化|重构|实现|迁移|升级")
 
 
 def user_goal(goal: str) -> str:
@@ -105,12 +107,18 @@ def read_only_goal(goal: str) -> bool:
     if READONLY_MARK in goal:
         return True
     body = user_goal(goal).strip()
+    if not body:
+        return False
     for word in READ_ONLY_WORDS:
         if body.startswith(word):
             after = body[len(word):len(word) + 1]
             if not after or after in COMMAND_SEPARATORS:
                 return True
-    return bool(body and _READ_ONLY_LINE_RE.search(body.splitlines()[0]))
+    first_line = body.splitlines()[0]
+    if _CONCLUSION_ONLY_RE.search(first_line):
+        return True
+    remaining, constraint_count = _NO_EDIT_RE.subn(" ", first_line)
+    return bool(constraint_count and not _EDIT_REQUEST_RE.search(remaining))
 
 
 def wants_repo_change(parsed: dict, goal: str) -> bool:

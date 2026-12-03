@@ -26,6 +26,7 @@ from typing import Any, Optional
 
 from . import link
 from .common import logger, now, read_team, update_team
+from .runners import with_effort
 
 SEEN_WINDOW = 25            # seconds a visible poll of the team's page counts as "watching"
 DONE_WAIT = 6 * 60          # how long the done notice waits for the conclusion
@@ -169,20 +170,32 @@ def plan_message(team: dict, *, started: bool = False) -> tuple[str, list]:
                      f"{ship_hint}" + ("（目标里点名了它）" if project.get("auto") else ""))
     lines.append("")
     lines.append(f"<b>成员 {len(members)} 位</b>")
-    for m in members[:8]:
+    for m in members[:12]:
         runner = m.get("runner") or m.get("executor") or "hermes"
         note = f"（{esc(clip(m.get('runner_note'), 60))}）" if m.get("runner_note") else ""
-        model = f" · {esc(m['model'])}" if runner == "hermes" and m.get("model") else ""
-        lines.append(f"• {esc(m.get('name'))} · {esc(clip(m.get('role'), 24))} · {esc(RUNNER_LABEL.get(runner, runner))}{model}{note}")
+        settings = (m.get("runner_settings") or {}).get(runner) or {}
+        shown = m.get("model") if runner == "hermes" else settings.get("model")
+        effort = settings.get("effort") or ""
+        model = f" · {esc(with_effort(shown or '', effort) or ('强度 ' + effort if effort else ''))}" if shown or effort else ""
+        pause = "（不可用时暂停问你）" if m.get("on_fail") == "pause" else ""
+        lines.append(f"• {esc(m.get('name'))} · {esc(clip(m.get('role'), 24))} · {esc(RUNNER_LABEL.get(runner, runner))}"
+                     f"{model}{note}{pause}")
+    if len(members) > 12:
+        lines.append(f"… 还有 {len(members) - 12} 位")
+    strategy = plan.get("strategy") if isinstance(plan.get("strategy"), dict) else {}
+    review = (strategy.get("review") or {}).get("text") if strategy else ""
+    audit = strategy.get("audit") if isinstance(strategy.get("audit"), dict) else {}
+    if review or audit.get("enabled"):
+        lines.append("🧭 " + esc(" · ".join(x for x in (review, audit.get("text") if audit.get("enabled") else "") if x)))
     lines.append("")
     lines.append(f"<b>任务 {len(tasks)} 个</b>（最多同时 {plan.get('max_parallel') or 2} 个）")
     keys = {t.get("key"): i for i, t in enumerate(tasks, 1)}
-    for i, t in enumerate(tasks[:12], 1):
+    for i, t in enumerate(tasks[:20], 1):
         deps = [str(keys[d]) for d in t.get("depends_on") or [] if d in keys]
         wait = f"（等 {'、'.join(deps)}）" if deps else ""
         lines.append(f"{i}. {esc(clip(t.get('title'), 40))} — {esc(t.get('member'))}{wait}")
-    if len(tasks) > 12:
-        lines.append(f"… 还有 {len(tasks) - 12} 个")
+    if len(tasks) > 20:
+        lines.append(f"… 还有 {len(tasks) - 20} 个")
     lead = (plan.get("lead_model") or {}).get("model") if isinstance(plan.get("lead_model"), dict) else ""
     if lead:
         lines.append("")
@@ -367,6 +380,10 @@ def _deploy_section(team: dict) -> tuple[str, list[str], list]:
                  + (f" ({sha})" if sha else "") + (f" · 用时 {took}" if took else "")]
         if dep.get("profile_label"):
             lines.append(f"流程：{esc(dep['profile_label'])}")
+        review = next((step for step in dep.get("steps") or [] if step.get("key") == "review"), None)
+        if review and review.get("status") == "done" and review.get("detail"):
+            lines.append(f"🔍 交付前独立审查：{esc(review['detail'])}")
+        lines += _switch_lines(dep)
         if dep.get("cleanup"):
             lines.append("🧹 已清理团队分支与 worktree")
         if dep.get("note"):
@@ -375,10 +392,16 @@ def _deploy_section(team: dict) -> tuple[str, list[str], list]:
     if status == "skipped":
         return ("⏸ 已跳过自动推送部署", [f"📁 {proj}", esc(clip(dep.get("error") or "未满足自动部署条件", 500))],
                 [("🚀 仍要推送部署", f"cb:dp:{team['team_id']}")])
-    return ("⚠️ 推送部署失败",
-            [f"📁 {proj}" + (f" ({sha})" if sha else "") + (f" · 用时 {took}" if took else ""),
-             esc(clip(dep.get("error") or "原因未知，请到协作台「变更」查看日志", 800))],
-            [("🔁 重试推送部署", f"cb:dp:{team['team_id']}")])
+    lines = [f"📁 {proj}" + (f" ({sha})" if sha else "") + (f" · 用时 {took}" if took else ""),
+             esc(clip(dep.get("error") or "原因未知，请到协作台「变更」查看日志", 800)), *_switch_lines(dep)]
+    if dep.get("step") == "review":
+        lines.append("审查意见在协作台「变更」的部署日志里；处理好后点「重试推送部署」。")
+    return "⚠️ 推送部署失败", lines, [("🔁 重试推送部署", f"cb:dp:{team['team_id']}")]
+
+
+def _switch_lines(dep: dict) -> list[str]:
+    """Reviewers / fixers of the review before release that took over, and why."""
+    return [f"↪ {esc(clip((s or {}).get('text'), 200))}" for s in (dep.get("audit_switches") or [])[-3:]]
 
 
 def deploy_lines(team: dict) -> list[str]:

@@ -73,6 +73,24 @@ class RunnerSpec:
     max_turns: bool = False  # the script takes --max-turns
     answer_sets_id: bool = False  # `answer` is told the new run id
     quota_wait: bool = False      # parks itself for a quota reset and continues the same session
+    # What one run (one /work step) can be given without touching the runner's own default:
+    #   model_via / effort_via  "flag"     the script's own --model / --reasoning-effort (run and answer)
+    #                           "claude"   passed through after `--` to the Claude CLI (--model / --effort)
+    #                           "env_file" agy_runner.py reads offiagy_model from $HALO_TEAMS_RUNNERS_FILE:
+    #                                      that variable points at a file written for this run only
+    #                           "kanban"   the Hermes worker's task (model_override / reasoning_effort)
+    #                           ""         cannot be set per run
+    model_via: str = ""
+    effort_via: str = ""
+    efforts: tuple[str, ...] = ()
+    models_from: str = ""     # where the model list comes from: "offiagy" | "hermes" | "manual" (typed, remembered)
+    model_hints: tuple[str, ...] = ()
+    # The read-only review before release (交付前独立审查), run inside the release pipeline:
+    #   "sandbox"     a real read-only mode and a verdict the runner parses (codex-run.sh --audit)
+    #   "instructed"  read-only by instruction only; the verdict is the answer's last `VERDICT:` line and
+    #                 a review that changed files counts as no verdict
+    #   ""            cannot run there (Hermes: a Kanban worker, not a process the pipeline can wait on)
+    audit: str = ""
 
     @property
     def runs_root(self) -> Path:
@@ -85,25 +103,48 @@ class RunnerSpec:
         return os.environ.get(f"HALO_TEAMS_{env}_RUNNER") or os.path.join(_SCRIPTS, self.script)
 
 
+CLAUDE_EFFORTS = ("low", "medium", "high", "xhigh", "max")      # claude --help: --effort
+CODEX_EFFORTS = ("minimal", "low", "medium", "high", "xhigh")    # codex model_reasoning_effort
+CLAUDE_MODEL_HINTS = ("fable", "opus", "sonnet")                 # claude --help: --model aliases
+
+
+def _hermes_efforts() -> tuple[str, ...]:
+    """What a Kanban task's reasoning_effort accepts (hermes_cli.kanban_db.normalize_reasoning_effort)."""
+    try:
+        from hermes_constants import VALID_REASONING_EFFORTS
+
+        return ("none", *VALID_REASONING_EFFORTS)
+    except Exception:  # noqa: BLE001 — outside the gateway
+        return ("none", "minimal", "low", "medium", "high", "xhigh", "max")
+
+
+_CLAUDE_CAPS = dict(model_via="claude", effort_via="claude", efforts=CLAUDE_EFFORTS, models_from="manual",
+                    model_hints=CLAUDE_MODEL_HINTS, audit="instructed")
 SPECS: tuple[RunnerSpec, ...] = (
     RunnerSpec("officlaude", "官方 Claude", "Claude Code", "Claude 家族首选（官网 claude.ai 订阅 OAuth）；自动模式不可用时按 Claude 家族顺延，手动指定后不自动顺延",
-               family="claude", script="officlaude-run.sh", command="officlaude", probe="claude_official", max_turns=True),
+               family="claude", script="officlaude-run.sh", command="officlaude", probe="claude_official", max_turns=True,
+               **_CLAUDE_CAPS),
     RunnerSpec("cchclaude", "cchclaude", "Claude Code", "Claude 家族第二顺位（自建 cch 中转）",
                family="claude", script="cchclaude-run.sh", command="cchclaude", probe="claude_settings",
-               settings="/root/.claude-thirdparty/settings-cch.json", max_turns=True, quota_wait=True),
+               settings="/root/.claude-thirdparty/settings-cch.json", max_turns=True, quota_wait=True, **_CLAUDE_CAPS),
     RunnerSpec("anyclaude", "anyclaude", "Claude Code", "Claude 家族第三顺位（anyrouter 免费服务，较慢）",
                family="claude", script="anyclaude-run.sh", command="anyclaude", probe="claude_settings",
-               settings="/root/.claude-thirdparty/settings-any.json", max_turns=True, quota_wait=True),
+               settings="/root/.claude-thirdparty/settings-any.json", max_turns=True, quota_wait=True, **_CLAUDE_CAPS),
     RunnerSpec("reclaude", "reclaude", "Claude Code", "Claude 家族第四顺位（拼车账号，额度用完会等重置续跑）",
-               family="claude", script="reclaude-run.sh", command="reclaude", probe="reclaude_quota", max_turns=True, quota_wait=True),
+               family="claude", script="reclaude-run.sh", command="reclaude", probe="reclaude_quota", max_turns=True,
+               quota_wait=True, **_CLAUDE_CAPS),
     RunnerSpec("codex", "codex", "Codex", "OpenAI Codex CLI（按 codex 自身设置运行）：成块后端开发与独立代码审查，不跨家族顺延",
-               family="codex", script="codex-run.sh", command="codex", probe="codex_login"),
+               family="codex", script="codex-run.sh", command="codex", probe="codex_login",
+               model_via="flag", effort_via="flag", efforts=CODEX_EFFORTS, models_from="manual", audit="sandbox"),
     RunnerSpec("offiagy", "offiagy", "Antigravity", "AGY 家族首选（Google 账号官方登录）：独立方案 / 交互文案审稿 / 前端视觉，自动模式不可用时顺延 agy，手动指定后不自动顺延",
-               family="agy", script="offiagy-run.sh", command="offiagy", probe="agy_official", answer_sets_id=True),
+               family="agy", script="offiagy-run.sh", command="offiagy", probe="agy_official", answer_sets_id=True,
+               model_via="env_file", models_from="offiagy", audit="instructed"),
     RunnerSpec("agy", "agy", "Antigravity", "AGY 家族第二顺位（Hermes gemini-chat 网关）：offiagy 不可用时的同家族备选",
-               family="agy", script="agy-run.sh", command="agy", probe="agy_token", answer_sets_id=True),
+               family="agy", script="agy-run.sh", command="agy", probe="agy_token", answer_sets_id=True,
+               audit="instructed"),
     RunnerSpec("hermes", "Hermes", "Hermes", "Hermes 代理：联网搜索、调研、写作、生图、汇总",
-               family="hermes", native=True, probe="hermes"),
+               family="hermes", native=True, probe="hermes",
+               model_via="kanban", effort_via="kanban", efforts=_hermes_efforts(), models_from="hermes"),
 )
 BY_NAME = {spec.name: spec for spec in SPECS}
 NAMES = tuple(BY_NAME)
@@ -134,14 +175,14 @@ WORK_STEP_META = (
     {"key": "plan_review", "label": "规划审阅 / 主控", "hint": "单规划开启审阅时核查定稿；开启双方案或 UI 互审时负责摸底、双方案合成与设计定稿", "optional": True},
     {"key": "dev", "label": "后端 / 全栈开发", "hint": "开启前后端分拆时负责成块后端与单元测试；关闭分拆时完成全部前后端改动与测试", "optional": False},
     {"key": "frontend", "label": "前端开发", "hint": "开启前后端分拆时读后端改动与 diff，完成前端实现、联调与前端测试（纯后端需求自动跳过）", "optional": True},
-    {"key": "review", "label": "审阅修复", "hint": "通读完整前后端 diff 与开发回执，审阅并直接修掉问题、运行受影响测试确认通过", "optional": False},
+    {"key": "review", "label": "审阅修复", "hint": "通读完整前后端 diff 与开发回执审阅；按审修策略直接修掉问题，或列出问题交给修复者后复审", "optional": False},
 )
 WORK_EXTRA_FLAGS = (
     ("dual_plan", "双方案并行"),
     ("plan_approval", "方案拍板闸门"),
     ("ui_review", "UI 交互审稿"),
     ("split_dev", "前后端分拆开发"),
-    ("codex_review", "交付前 Codex 2 轮审查"),
+    ("codex_review", "交付前独立审查"),
 )
 WORK_PRESET_KEYS = ("deep", "fast")
 WORK_PRESET_LABELS = {"default": "默认工作流", "deep": "深度多模型", "fast": "快速精简"}
@@ -381,30 +422,30 @@ def _normalize_work_config(raw: Any, *, strict: bool = False) -> dict:
 
 
 def work_config() -> dict:
-    return _normalize_work_config(overrides().get("work"))
+    """The /work config in its old shape (flags + ``steps`` {runner, fallback} + ``presets``). A
+    version-2 file (seats, models, review policy — see ``work_strategy``) is shown resolved."""
+    raw = overrides().get("work")
+    if isinstance(raw, dict) and raw.get("version") == 2:
+        from . import work_strategy
+
+        return work_strategy.legacy_view(work_strategy.normalize(raw))
+    return _normalize_work_config(raw)
 
 
 def work_config_public() -> dict:
-    return {
-        "config": work_config(),
-        "defaults": _normalize_work_config(DEFAULT_WORK_CONFIG),
-        "runners": [{"name": s.name, "label": s.label, "engine": s.engine, "family": s.family,
-                     "note": s.note, "native": s.native} for s in SPECS],
-        "steps_meta": [dict(meta) for meta in WORK_STEP_META],
-        "presets_meta": [dict(meta) for meta in WORK_PRESETS_META],
-    }
+    """GET /v1/halo-teams/work-config: the old fields (``config``, ``defaults``, ``runners``,
+    ``steps_meta``, ``presets_meta``) plus the strategy (``strategy``, … — see work_strategy.public)."""
+    from . import work_strategy
+
+    return work_strategy.public()
 
 
 def save_work_config(payload: dict) -> dict:
-    config = _normalize_work_config(payload, strict=True)
-    with _override_lock:
-        data = _read_override_for_write()
-        if config == DEFAULT_WORK_CONFIG:
-            data.pop("work", None)
-        else:
-            data["work"] = config
-        _write_override(data)
-        return work_config_public()
+    """PUT /v1/halo-teams/work-config: a version-2 strategy, or the old shape (an older settings page:
+    merged into a saved strategy without dropping its seats, models and policies)."""
+    from . import work_strategy
+
+    return work_strategy.save(payload)
 
 
 def family_of(name: Any) -> str:
@@ -742,24 +783,225 @@ def _run_model(run_dir: Optional[Path]) -> str:
     return str(first.get("model") or "") if isinstance(first, dict) and first.get("type") == "system" else ""
 
 
-def model_label(name: str, run_dir: Optional[Path] = None) -> tuple[str, bool]:
+def model_label(name: str, run_dir: Optional[Path] = None, *, model: str = "", effort: str = "") -> tuple[str, bool]:
     """(label, final): the model an external runner works with and its thinking effort, e.g.
     「claude-opus-5-5 (high)」「gpt-6.2-sol (xhigh)」「Gemini 4 Neon (XHigh)」. ``final``: the run
     itself said which model (or the runner has no other source), so a later look adds nothing.
-    ("", False) while it is not known yet."""
+    ("", False) while it is not known yet. ``model`` / ``effort``: what this run was started with
+    (a /work step's own setting, see ``run_args``); empty = the runner's own default."""
     spec = BY_NAME.get(name)
     if spec is None or spec.native:
         return "", False
     if spec.family == "codex":
-        model, effort = _codex_config()
-        return with_effort(model, effort), True
+        cfg_model, cfg_effort = _codex_config()
+        return with_effort(model or cfg_model, effort or cfg_effort), True
     reported = _run_model(run_dir)
     if spec.family == "claude":
-        return with_effort(reported, _claude_effort(spec)), bool(reported)
+        shown = reported or model
+        return with_effort(shown, effort or _claude_effort(spec)), bool(reported)
     # AGY: the model it was started with, else the one AGY itself has selected (its label carries the effort)
     configured = str(_json_file(OVERRIDE_FILE).get("offiagy_model") or "") if name == "offiagy" else ""
-    model = reported or configured or str(_json_file(AGY_SETTINGS).get("model") or "")
-    return model, bool(run_dir is not None and (run_dir / "meta.json").exists())
+    shown = reported or (model if name == "offiagy" else "") or configured or str(_json_file(AGY_SETTINGS).get("model") or "")
+    return shown, bool(run_dir is not None and (run_dir / "meta.json").exists())
+
+
+# --- one run's own model and effort ---------------------------------------------------------------
+
+MODEL_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@+\[\]-]{0,127}")
+
+
+@dataclass
+class RunArgs:
+    """How one run of a runner gets its own model / effort: options for its script (``argv``), the
+    Claude CLI's own options after ``--`` (``passthrough``) and environment (``env``)."""
+    argv: list
+    passthrough: list
+    env: dict
+    model: str = ""
+    effort: str = ""
+
+    def command(self, base: list) -> list:
+        """*base* (script + its options) with these added, the pass-through part last."""
+        return [*base, *self.argv, *(["--", *self.passthrough] if self.passthrough else [])]
+
+
+def settings_error(name: str, model: Any, effort: Any) -> str:
+    """Why *name* cannot run with this model / effort ("" when it can). Chinese, for the editor."""
+    spec = BY_NAME.get(str(name or ""))
+    if spec is None:
+        return f"执行器「{name}」不受支持"
+    model, effort = str(model or "").strip(), str(effort or "").strip()
+    if model:
+        if not spec.model_via:
+            return f"{spec.label} 不能按次指定模型（{model_note(spec)}），请留空沿用它自己的设置"
+        if not MODEL_RE.fullmatch(model):
+            return f"模型「{model[:40]}」不是合法的模型 ID（字母数字开头，只含字母数字和 . _ - : / @ + [ ]）"
+    if effort:
+        if not spec.effort_via:
+            return f"{spec.label} 不能按次指定思考强度（{effort_note(spec)}），请留空"
+        if effort not in spec.efforts:
+            return f"{spec.label} 的思考强度只能是 {' / '.join(spec.efforts)}"
+    return ""
+
+
+def run_args(name: str, model: Any = "", effort: Any = "", *, scratch: Optional[Path] = None,
+             tag: str = "") -> RunArgs:
+    """The options that give one run of *name* its own model / effort — never the runner's global
+    default: codex ``--model`` / ``--reasoning-effort``; the Claude runners pass ``--model`` / ``--effort``
+    through to the CLI; offiagy reads its model from a file written for this run (``scratch``/``tag``).
+    Settings the runner cannot take are left out (the config check refuses them before)."""
+    spec = BY_NAME.get(str(name or ""))
+    model, effort = str(model or "").strip(), str(effort or "").strip()
+    out = RunArgs([], [], {})
+    if spec is None or spec.native or settings_error(spec.name, model, effort):
+        return out
+    out.model, out.effort = model, effort
+    if spec.model_via == "flag" and model:
+        out.argv += ["--model", model]
+    if spec.effort_via == "flag" and effort:
+        out.argv += ["--reasoning-effort", effort]
+    if spec.model_via == "claude" and model:
+        out.passthrough += ["--model", model]
+    if spec.effort_via == "claude" and effort:
+        out.passthrough += ["--effort", effort]
+    if spec.model_via == "env_file" and model and scratch is not None:
+        scratch.mkdir(parents=True, exist_ok=True)
+        path = scratch / f"{spec.name}-model-{tag or int(time.time())}.json"
+        path.write_text(json.dumps({"offiagy_model": model}), encoding="utf-8")
+        out.env["HALO_TEAMS_RUNNERS_FILE"] = str(path)
+    return out
+
+
+def model_note(spec: RunnerSpec) -> str:
+    return {
+        "flag": "codex-run.sh 的 --model，只对这一次运行生效",
+        "claude": "在 runner 命令的 -- 之后把 --model 交给 Claude CLI，只对这一次运行生效",
+        "env_file": "offiagy 读 HALO_TEAMS_RUNNERS_FILE 指向的文件，每次运行单独写一份，不改全局的 offiagy 模型",
+        "kanban": "Hermes 成员任务的 model_override",
+    }.get(spec.model_via, "agy 跟随 Hermes 网关 gemini-chat 的模型" if spec.name == "agy" else "没有按次的模型参数")
+
+
+def effort_note(spec: RunnerSpec) -> str:
+    return {
+        "flag": "codex-run.sh 的 --reasoning-effort",
+        "claude": "在 -- 之后把 --effort 交给 Claude CLI",
+        "kanban": "Hermes 成员任务的 reasoning_effort，不改 Hermes 的默认思考强度",
+    }.get(spec.effort_via, "AGY 的强度体现在模型名里，选带档位的模型" if spec.family == "agy" else "没有按次的强度参数")
+
+
+def audit_note(spec: RunnerSpec) -> str:
+    return {
+        "sandbox": "只读沙箱 + runner 解析的结论（codex-run.sh --audit）",
+        "instructed": "没有只读沙箱：按任务说明只读，结论取回答最后一行 VERDICT；审查时改了文件就判没有结论、暂停合并",
+    }.get(spec.audit, "不能在发布流水线里做审查或修复（Hermes 成员是任务板上的任务，流水线没法同步等它）")
+
+
+# --- availability without waiting --------------------------------------------------------------------
+
+_peek_refresh = {"running": False}
+
+
+def peek(names: Optional[list[str]] = None) -> dict[str, dict]:
+    """The last known availability of *names* without waiting for a probe: cached results (even a
+    little stale), ``{"state": "unknown"}`` for runners never checked. A stale or missing entry starts
+    one background refresh. Pages that read the configuration use this, never ``check``."""
+    wanted = [n for n in (names or NAMES) if n in BY_NAME]
+    now_ts = time.time()
+    with _cache_lock:
+        out = {n: dict(_cache[n]) for n in wanted if n in _cache}
+    stale = [n for n in wanted if n not in out or now_ts - out[n].get("checked_at", 0) > CACHE_SECONDS]
+    if stale and not _peek_refresh["running"] and os.environ.get("HALO_TEAMS_NO_PEEK_REFRESH") != "1":
+        _peek_refresh["running"] = True
+
+        def refresh() -> None:
+            try:
+                check(stale)
+            except Exception:  # noqa: BLE001
+                logger.debug("halowebui-teams: background runner check failed", exc_info=True)
+            finally:
+                _peek_refresh["running"] = False
+
+        threading.Thread(target=refresh, name="halo-runner-peek", daemon=True).start()
+    for name in wanted:
+        if name not in out:
+            native = BY_NAME[name].native
+            out[name] = {"name": name, "available": True if native else None, "state": "ok" if native else "unknown",
+                         "reason": "可用" if native else "还没检测", "checked_at": 0}
+    return out
+
+
+def status_brief(info: Optional[dict]) -> dict:
+    """{state: ok | quota | down | unknown, available, reason} of one availability entry."""
+    info = info or {}
+    available = info.get("available")
+    if available is None or info.get("state") == "unknown":
+        return {"state": "unknown", "available": None, "reason": info.get("reason") or "还没检测"}
+    if available:
+        return {"state": "ok", "available": True, "reason": info.get("reason") or "可用"}
+    state = "quota" if info.get("state") == "quota" else "down"
+    return {"state": state, "available": False, "reason": info.get("reason") or "不可用"}
+
+
+def runner_models(name: str) -> list[dict]:
+    """The models one run of *name* can pick ([{id, name}]); never waits: offiagy's list is the cached
+    one (a refresh starts in the background), Hermes' the configured models, others [] (typed)."""
+    spec = BY_NAME.get(name)
+    if spec is None:
+        return []
+    if spec.models_from == "offiagy":
+        if not _offiagy_models_cache["models"] and os.environ.get("HALO_TEAMS_NO_PEEK_REFRESH") != "1":
+            threading.Thread(target=lambda: offiagy_models(), name="halo-offiagy-models", daemon=True).start()
+        return list(_offiagy_models_cache["models"])
+    if spec.models_from == "hermes":
+        try:
+            from .plan import configured_models
+
+            return [{"id": m["model"], "name": m["model"] + ("（默认）" if m["default"] else "")}
+                    for m in configured_models()]
+        except Exception:  # noqa: BLE001
+            return []
+    return [{"id": hint, "name": hint} for hint in spec.model_hints]
+
+
+def default_label(name: str) -> str:
+    """What *name* runs with when a step leaves model / effort empty (cheap file reads only)."""
+    spec = BY_NAME.get(name)
+    if spec is None:
+        return ""
+    if spec.native:
+        return "Hermes 成员模型（按负责人推荐或 Hermes 默认）"
+    try:
+        return model_label(name)[0]
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def capabilities(remembered: Optional[dict] = None, availability: Optional[dict] = None) -> list[dict]:
+    """The registry as the /work strategy editor, the preview, Telegram and QQ read it: per runner
+    what one step can set (model / effort and how they are passed, where the choices come from),
+    whether it can do the review before release, and its last known availability. ``remembered``:
+    models typed for a runner before ({runner: [model]})."""
+    avail = availability if availability is not None else peek()
+    out = []
+    for s in SPECS:
+        typed = [m for m in (remembered or {}).get(s.name) or [] if isinstance(m, str)]
+        choices = runner_models(s.name) if s.model_via else []
+        known = {c["id"] for c in choices}
+        choices += [{"id": m, "name": m, "remembered": True} for m in typed if m not in known]
+        out.append({
+            "name": s.name, "label": s.label, "engine": s.engine, "family": s.family, "note": s.note,
+            "native": s.native,
+            "model": {"per_run": bool(s.model_via), "via": s.model_via, "how": model_note(s),
+                      "source": s.models_from or "none", "free_text": s.models_from == "manual",
+                      "choices": choices},
+            "effort": {"per_run": bool(s.effort_via), "via": s.effort_via, "how": effort_note(s),
+                       "choices": list(s.efforts) if s.effort_via else []},
+            "default": default_label(s.name),
+            "audit": {"can": bool(s.audit), "mode": s.audit or "none", "note": audit_note(s)},
+            "pipeline": not s.native,  # can fix in the release pipeline
+            "status": status_brief(avail.get(s.name)),
+        })
+    return out
 
 
 def _probe_account(spec: RunnerSpec) -> tuple[str, str, Optional[str]]:

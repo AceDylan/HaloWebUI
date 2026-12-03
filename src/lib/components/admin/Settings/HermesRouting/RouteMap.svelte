@@ -3,7 +3,9 @@
 	// to) at a glance, grouped by the tab that edits it and drawn from the drafts, so it shows
 	// unsaved edits. A lane is a button: it opens its tab at the block that edits it. Only the
 	// main chat model is lit; a lane with an unsaved change carries an amber tick.
-	import { createEventDispatcher } from 'svelte';
+	// On a narrow page (the map under ~880px) only the open tab's group shows its lanes; the
+	// others fold to one line each and open on a tap (and stay open across tab switches).
+	import { createEventDispatcher, onMount } from 'svelte';
 	import type {
 		HermesAgyPrefs,
 		HermesRouting,
@@ -144,6 +146,37 @@
 	};
 
 	$: groups = groupsOf(draft, agyDraft, agyPrefs, uiChain, workDraft, strategy);
+
+	export let foldBelow = 880;
+	let mapEl: HTMLElement;
+	let narrow = false;
+	/** groups opened by hand while folded */
+	let opened = new Set<HermesTab>();
+	const toggleGroup = (tab: HermesTab) => {
+		const next = new Set(opened);
+		if (next.has(tab)) next.delete(tab);
+		else next.add(tab);
+		opened = next;
+	};
+	onMount(() => {
+		const measure = () => {
+			const width = mapEl?.getBoundingClientRect?.().width ?? 0;
+			narrow = width > 0 && width < foldBelow;
+		};
+		measure();
+		if (typeof ResizeObserver === 'undefined') return;
+		const observer = new ResizeObserver(measure);
+		observer.observe(mapEl);
+		return () => observer.disconnect();
+	});
+	const laneText = (lane: ModelLane | WorkLane) =>
+		lane.kind === 'work'
+			? lane.title
+			: `${lane.title} ${lane.primary ? nodeLabel(lane, lane.primary) : lane.empty || '—'}`;
+	const groupSummary = (group: Group) =>
+		group.tab === 'work'
+			? `${group.lanes.length} 档：${group.lanes.map((lane) => lane.title.replace(' /work', '')).join(' · ')}`
+			: group.lanes.map(laneText).join(' · ');
 	/** a step whose runner is down or out of quota (the first runner of 「a + b」 counts) */
 	const stepTrouble = (runner: string, runners: WorkRunnerOption[]) => {
 		const state = capsOf(runners, runner.split(' ')[0])?.status?.state;
@@ -152,15 +185,39 @@
 	const nodeLabel = (lane: ModelLane, id: string) => (lane.label ? lane.label(id) : modelLabel(id));
 </script>
 
-<div class="hr-map glass-item" data-route-map>
+<div
+	class="hr-map glass-item"
+	data-route-map
+	data-narrow={narrow ? '' : undefined}
+	bind:this={mapEl}
+>
 	{#each groups as group (group.tab)}
+		{@const foldable = narrow && group.tab !== current}
+		{@const expanded = !foldable || opened.has(group.tab)}
+		{@const groupDirty = group.lanes.some((lane) => changed.has(lane.key))}
 		<div
 			class="hr-map-group"
 			data-map-group={group.tab}
 			data-current={current === group.tab ? '' : undefined}
+			data-folded={expanded ? undefined : ''}
 		>
-			<div class="hr-map-cap" aria-hidden="true">{hermesTabLabel(group.tab)}</div>
-			{#each group.lanes as lane (lane.key)}
+			{#if foldable}
+				<button
+					type="button"
+					class="hr-map-fold"
+					aria-expanded={expanded}
+					data-map-fold={group.tab}
+					on:click={() => toggleGroup(group.tab)}
+				>
+					<span class="hr-map-cap">{hermesTabLabel(group.tab)}</span>
+					{#if !expanded}<span class="hr-map-sum">{groupSummary(group)}</span>{/if}
+					{#if groupDirty}<span class="hr-map-dirty" title="有未保存的改动"></span>{/if}
+					<span class="hr-chev" aria-hidden="true"></span>
+				</button>
+			{:else}
+				<div class="hr-map-cap" aria-hidden="true">{hermesTabLabel(group.tab)}</div>
+			{/if}
+			{#each expanded ? group.lanes : [] as lane (lane.key)}
 				<button
 					type="button"
 					class="hr-lane"

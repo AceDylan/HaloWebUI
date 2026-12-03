@@ -304,6 +304,68 @@ def test_auto_deploy_waits_for_the_frozen_final_review(pkg, team_id, plan_dict, 
     assert _git(repo.parent / "origin.git", "rev-parse", "main") == _git(repo, "rev-parse", "main")
 
 
+@pytest.mark.parametrize(("answer", "blocked"), [
+    ("T11 第 2 轮复审：**结论：通过**。上一轮问题已修好。\n\nRESULT:\n- 已复审。", "没有写出"),
+    ("T11 第 2 轮复审完成。\n\nRESULT:\n结论：通过\n\n- 上一轮问题已修好。", ""),
+    ("T11 第 2 轮复审完成。\n\nRESULT:\n结论：需要修复\n\n- 仍有必修问题。", "结论为「需要修复」"),
+    ("T11 第 2 轮复审完成。\n\nRESULT:\n- 已复审。", "没有写出"),
+], ids=["inline-t11", "passed", "needs-fix", "missing"])
+def test_auto_deploy_reads_final_review_from_runner_result(pkg, team_id, repo, tmp_path, monkeypatch, answer, blocked):
+    from halowebui_teams import bridge, deploy, reclaude, work_strategy, workflow
+
+    cfg = tmp_path / "deploy.json"
+    cfg.write_text('{"projects": {}}', encoding="utf-8")
+    monkeypatch.setenv("HALO_TEAMS_DEPLOY_CONFIG", str(cfg))
+    strategy = work_strategy.defaults()
+    profile = strategy["profiles"]["default"]
+    profile.update(split_dev=True, codex_review=False)
+    profile["review"].update(fix_by="author", split="separate", rounds=2)
+    monkeypatch.setattr(work_strategy, "load", lambda: strategy)
+    plan = workflow.build_pipeline_plan("给 myapp 增加设置项", workflow="work")
+    first = _create(pkg, team_id, plan, repo, auto_deploy=True)
+    slug = pkg.common.board_slug(team_id)
+    team = pkg.common.read_team(slug)
+    final = team["strategy"]["final_review"]
+    assert final == plan["tasks"][-1]["key"]
+    task_id = first["tasks"][final]
+    for task in plan["tasks"][:-1]:
+        _finish(pkg, slug, first["tasks"][task["key"]])
+    workspace = Path(team["workspace"])
+    (workspace / "app.py").write_text("print('reviewed')\n", encoding="utf-8")
+
+    def finish_runner(unit, argv, *_):
+        prompt = Path(argv[argv.index("--task-file") + 1]).read_text(encoding="utf-8")
+        assert "`RESULT:` 下一行" in prompt and "`result` 的第一行" in prompt
+        run = reclaude.RUNNERS[pkg.common.task_executor(team, task_id)]
+        run_dir = run.runs_root / argv[argv.index("--run-id") + 1]
+        run_dir.mkdir(parents=True)
+        (run_dir / "meta.json").write_text('{"status": "success"}', encoding="utf-8")
+        (run_dir / "result.json").write_text(json.dumps({"result": answer}), encoding="utf-8")
+        return True, ""
+
+    monkeypatch.setitem(reclaude._launcher, "fn", finish_runner)
+    monkeypatch.setattr(reclaude, "team_boards", lambda: [slug])
+    reclaude.tick_board(slug, team)  # Launch the final review through the real runner bridge.
+    reclaude.tick_board(slug, team)  # Read result.json and complete the task in SQLite.
+    with pkg.common.board_conn(slug) as conn:
+        task = _kb().get_task(conn, task_id)
+        assert (task.status, task.result) == ("done", answer)
+    bridge._commit_finished(slug, pkg.common.read_team(slug))
+    pkg.common.update_team(slug, lambda rec: rec.update(
+        state="completed", conclusion={"status": "ready", "acceptance": {"status": "ready", "verdict": "met"}},
+    ))
+
+    assert deploy.tick_board(slug, pkg.common.read_team(slug)) is (not blocked)
+    _, dep = _wait_done(pkg, slug)
+    origin = repo.parent / "origin.git"
+    if blocked:
+        assert dep["status"] == "skipped" and blocked in dep["error"]
+        assert not _git(origin, "branch", "--list", "main")
+    else:
+        assert dep["status"] == "succeeded" and dep["by"] == "auto"
+        assert _git(origin, "rev-parse", "main") == _git(repo, "rev-parse", "main")
+
+
 def test_read_only_work_never_auto_commits_or_deploys(pkg, team_id, repo):
     from halowebui_teams import bridge, workflow
 

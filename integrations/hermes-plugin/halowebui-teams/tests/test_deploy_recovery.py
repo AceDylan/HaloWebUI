@@ -3,6 +3,7 @@ import copy
 import json
 import subprocess
 import time
+from unittest.mock import Mock, call
 
 import pytest
 
@@ -118,3 +119,43 @@ def test_unrecoverable_resume_fails_so_retry_can_start_over(monkeypatch):
     dep = _resume(board)
     assert dep["status"] == "failed" and "不包含" in dep["error"]
     assert calls["deploy"] == 0 and phases == []
+
+
+def test_rejected_workflow_push_preserves_failure_before_ci(monkeypatch):
+    profile = deploy._normalize_profile({
+        "wait_ci": True, "command": "test-deploy", "verify_command": "test-verify", "cleanup": True,
+    }, "test")
+    entry = {"status": "running", "steps": deploy._initial_steps(profile, True)}
+    board = {"project": {"deploy": entry, "path": "/test", "branch": "team", "base_branch": "main",
+                         "merged_at": 1, "merged_sha": SHA}}
+    monkeypatch.setattr(deploy, "read_team", lambda _: board)
+    monkeypatch.setattr(deploy, "update_team", lambda _, mutate: (mutate(board), board)[1])
+    monkeypatch.setattr(deploy.vault_archive, "pre_mark", lambda *a, **kw: None)
+    monkeypatch.setattr(deploy, "_notify_finished", Mock())
+    event = Mock()
+    monkeypatch.setattr(deploy, "_append_team_event", event)
+    monkeypatch.setattr(deploy.projects, "changes", lambda _: {"merged": True})
+    monkeypatch.setattr(deploy.projects, "changed_paths", lambda _: [".github/workflows/docker-image.yml"])
+    rejection = ("[remote rejected] (refusing to allow an OAuth App to create or update "
+                 "workflow `.github/workflows/docker-image.yml` without `workflow` scope)")
+    git = Mock(side_effect=[subprocess.CompletedProcess([], 0, stdout="origin\n"),
+                            subprocess.CompletedProcess([], 1, stderr=rejection)])
+    monkeypatch.setattr(deploy.projects, "git", git)
+    after_push = Mock()
+    for name in ("_wait_for_ci", "_run_deploy_command", "_run_verify_command"):
+        monkeypatch.setattr(deploy, name, after_push)
+    monkeypatch.setattr(deploy.projects, "discard", after_push)
+
+    deploy._run_ship("test", profile, "auto", cleanup=True)
+
+    assert git.call_args_list == [call("/test", "remote", timeout=10),
+                                  call("/test", "push", "origin", f"{SHA}:refs/heads/main",
+                                       timeout=deploy.projects.PUSH_TIMEOUT)]
+    assert (entry["status"], entry["step"], entry["sha"]) == ("failed", "push", SHA)
+    assert rejection in entry["error"]
+    assert [(s["key"], s["status"]) for s in entry["steps"]] == [
+        ("merge", "done"), ("push", "failed"), ("ci", "pending"),
+        ("deploy", "pending"), ("verify", "pending"), ("cleanup", "pending"),
+    ]
+    assert event.call_args.args == ("test", "deploy_failed")
+    after_push.assert_not_called()

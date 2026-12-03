@@ -1,6 +1,7 @@
 // 协作台: the log and the replay bar, mounted in a DOM. The log shows a note's delivery as it stood
 // at the replay cursor; the replay bar only moves a cursor (seek events), it never calls an API.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { TeamEvent } from '$lib/apis/teams';
 import { installDominoDom } from '$lib/test-support/domino-dom';
 
 installDominoDom('http://localhost/');
@@ -69,29 +70,28 @@ afterEach(() => {
 	target?.remove();
 });
 
-const items = () => Array.from(target.querySelectorAll('li[data-event-type]')) as any[];
 
 describe('NarrativeFeed (log)', () => {
 	it('shows the delivery a note had at the replay cursor, and the newest first on request', async () => {
 		const { groupNarrative } = await import('./narrative');
 		const { default: NarrativeFeed } = await import('./NarrativeFeed.svelte');
-		await mount(NarrativeFeed, { teamId: 'team-1', items: groupNarrative(EVENTS.slice(0, 4) as any, [], { cursorSeq: 4 }) });
-		const note = () => target.querySelector('[data-narrative-kind="message"]') as any;
+		await mount(NarrativeFeed, { teamId: 'team-1', items: groupNarrative(EVENTS.slice(0, 4) as unknown as TeamEvent[], [], { cursorSeq: 4 }) });
+		const note = () => target.querySelector('[data-narrative-kind="message"]') as HTMLElement;
 		expect(note().textContent).toContain('Ace → backend-dev');
 		expect(note().textContent).toContain('排队中，尚未送达');
 
-		app.$set({ items: groupNarrative(EVENTS as any, [], { cursorSeq: null }) });
+		app.$set({ items: groupNarrative(EVENTS as unknown as TeamEvent[], [], { cursorSeq: null }) });
 		await sleep(5);
 		expect(note().textContent).toContain('已送达（运行中注入）');
 		// the delivery event itself is not a row of its own: the note carries it
-		const kinds = () => Array.from(target.querySelectorAll('li[data-narrative-kind]'), (li: any) => li.getAttribute('data-narrative-kind'));
+		const kinds = () => Array.from(target.querySelectorAll('li[data-narrative-kind]'), (li: Element) => li.getAttribute('data-narrative-kind'));
 		expect(kinds()).toEqual(['status', 'tool_group', 'message', 'tool_group', 'handoff']);
-		(target.querySelector('[data-order-toggle]') as any).click();
+		(target.querySelector('[data-order-toggle]') as HTMLElement).click();
 		await sleep(5);
 		expect(kinds()[0]).toBe('handoff');
-		expect(target.querySelector('[data-narrative-kind="handoff"]').textContent).toContain('reviewer');
+		expect((target.querySelector('[data-narrative-kind="handoff"]') as HTMLElement).textContent).toContain('reviewer');
 		// a lifecycle ping is a tick line (time, who, what), not a card
-		const tick = target.querySelector('[data-narrative-kind="status"]') as any;
+		const tick = target.querySelector('[data-narrative-kind="status"]') as HTMLElement;
 		expect(tick.classList.contains('lg-tick')).toBe(true);
 		expect(tick.textContent).toContain('开始第 1 次执行');
 	});
@@ -99,13 +99,13 @@ describe('NarrativeFeed (log)', () => {
 	it('filters to tool step groups, one line each until opened', async () => {
 		const { groupNarrative } = await import('./narrative');
 		const { default: NarrativeFeed } = await import('./NarrativeFeed.svelte');
-		await mount(NarrativeFeed, { teamId: 'team-1', items: groupNarrative(EVENTS as any, []) });
-		(target.querySelector('[data-log-category="tool"]') as any).click();
+		await mount(NarrativeFeed, { teamId: 'team-1', items: groupNarrative(EVENTS as unknown as TeamEvent[], []) });
+		(target.querySelector('[data-log-category="tool"]') as HTMLElement).click();
 		await sleep(5);
-		const rows = Array.from(target.querySelectorAll('li[data-narrative-kind]')) as any[];
+		const rows = Array.from(target.querySelectorAll('li[data-narrative-kind]')) as HTMLElement[];
 		expect(rows.map((li) => li.getAttribute('data-narrative-kind'))).toEqual(['tool_group', 'tool_group']);
 		expect(rows[0].querySelector('[data-tool-group-steps]')).toBeFalsy();
-		expect(target.querySelector('[data-clear-filters]').textContent).toContain('步骤组');
+		expect((target.querySelector('[data-clear-filters]') as HTMLElement).textContent).toContain('步骤组');
 	});
 });
 

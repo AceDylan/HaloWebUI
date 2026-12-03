@@ -297,7 +297,7 @@ describe('motion gate (AGENTS.md: no endless repaints on touch screens)', () => 
 			'.glass-section-dirty',
 			'.shimmer',
 			'.halo-orbit__current',
-			'.board :global(.tm-edge-run)'
+			"[data-ring='run'] .tm-avatar-ring"
 		]) {
 			expect(seen).toContain(selector);
 		}

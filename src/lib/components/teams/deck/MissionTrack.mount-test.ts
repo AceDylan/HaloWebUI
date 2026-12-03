@@ -2,6 +2,8 @@
 // and pointed at, the way to its details, the stations after the tasks, and no ambient motion
 // unless the workbench allows it.
 import { afterEach, describe, expect, it } from 'vitest';
+import type { SvelteComponent } from 'svelte';
+import type { LiveTask } from '$lib/apis/teams';
 import { installDominoDom } from '$lib/test-support/domino-dom';
 
 import { liveStates } from '../model';
@@ -10,7 +12,7 @@ import fx from './work-live.fixture.json';
 installDominoDom('http://localhost/');
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-let app: any = null;
+let app: SvelteComponent;
 let target: HTMLElement;
 
 const mount = async (props: Record<string, unknown>) => {
@@ -28,12 +30,12 @@ const pod = (key: string) => q(`[data-track-key="${key}"]`);
 
 afterEach(() => {
 	app?.$destroy();
-	app = null;
 	target?.remove();
 });
 
 const NOW = Date.now() / 1000;
-const dev = fx.dev as any;
+type Fx = { tasks: LiveTask[]; members: { name: string; role?: string }[] };
+const dev = fx.dev as unknown as Fx;
 const stage = {
 	key: 'running',
 	steps: [
@@ -48,7 +50,7 @@ const stage = {
 
 describe('MissionTrack', () => {
 	it('hangs every task on the spine in its wave, each pod saying its step, state, run and clock', async () => {
-		const tasks = dev.tasks.map((t: any) => (t.key === 'T3' ? { ...t, started_at: NOW - 300 } : t));
+		const tasks = dev.tasks.map((t) => (t.key === 'T3' ? { ...t, started_at: NOW - 300 } : t));
 		await mount({ tasks, states: liveStates(tasks), members: dev.members, stage });
 		expect(qa('[data-track-pod]').length).toBe(tasks.length);
 		expect(text(q('[data-track-meta]'))).toContain(`/${tasks.length}`);
@@ -83,8 +85,8 @@ describe('MissionTrack', () => {
 		const inspected: string[] = [];
 		app.$on('select', (e: CustomEvent) => picked.push(e.detail));
 		app.$on('inspect', (e: CustomEvent) => inspected.push(e.detail));
-		const t3 = tasks.find((t: any) => t.key === 'T3');
-		const t2 = tasks.find((t: any) => t.key === 'T2');
+		const t3 = tasks.find((t) => t.key === 'T3') as LiveTask;
+		const t2 = tasks.find((t) => t.key === 'T2') as LiveTask;
 		q(`[data-track-pick="${t3.id}"]`).click();
 		app.$set({ selected: t3.id });
 		await sleep(5);
@@ -119,12 +121,12 @@ describe('MissionTrack', () => {
 	});
 
 	it('a step stopped for a runner needs you; a parallel wave says so', async () => {
-		const paused = fx.frontend_paused as any;
+		const paused = fx.frontend_paused as unknown as Fx;
 		const app = await mount({
 			tasks: paused.tasks,
 			states: liveStates(paused.tasks),
 			members: paused.members,
-			needs: new Map([[paused.tasks.find((t: any) => t.key === 'T4').id, { kind: 'runner', text: 'cchclaude 额度用完' }]])
+			needs: new Map([[paused.tasks.find((t) => t.key === 'T4')?.id, { kind: 'runner', text: 'cchclaude 额度用完' }]])
 		});
 		const t4 = pod('T4');
 		expect(t4.getAttribute('data-tone')).toBe('user');
@@ -133,7 +135,7 @@ describe('MissionTrack', () => {
 		const asked: unknown[] = [];
 		app.$on('need', (e: CustomEvent) => asked.push(e.detail));
 		(t4.querySelector('[data-track-need] button') as HTMLElement).click();
-		expect(asked).toEqual([{ id: paused.tasks.find((t: any) => t.key === 'T4').id, kind: 'runner' }]);
+		expect(asked).toEqual([{ id: paused.tasks.find((t) => t.key === 'T4')?.id, kind: 'runner' }]);
 
 		// two tasks after T1, side by side
 		const tasks = [
@@ -148,7 +150,7 @@ describe('MissionTrack', () => {
 	});
 
 	it('the stations after the tasks, the closing ring, and motion only when allowed', async () => {
-		const tasks = dev.tasks.map((t: any) => ({ ...t, status: 'done', sub_status: 'done' }));
+		const tasks = dev.tasks.map((t) => ({ ...t, status: 'done', sub_status: 'done' }));
 		const app = await mount({
 			tasks,
 			states: liveStates(tasks),

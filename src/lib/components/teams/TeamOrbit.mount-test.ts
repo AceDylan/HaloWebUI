@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readable } from 'svelte/store';
+import type { ComponentType, SvelteComponent } from 'svelte';
+import type { LiveTask, TeamEvent } from '$lib/apis/teams';
 import { installDominoDom } from '$lib/test-support/domino-dom';
 
 installDominoDom('http://localhost/');
@@ -116,10 +118,13 @@ const SAMPLE_EVENTS = [
 	})
 ];
 
-let app: any;
-let target: any;
+let app: SvelteComponent;
+let target: HTMLElement;
+const q = (sel: string) => target.querySelector(sel) as HTMLElement;
+const EVENTS = SAMPLE_EVENTS as unknown as TeamEvent[];
+const TASKS = SAMPLE_TASKS as unknown as LiveTask[];
 
-const mount = async (Component: any, props: Record<string, unknown>) => {
+const mount = async (Component: ComponentType, props: Record<string, unknown>) => {
 	target = document.createElement('div');
 	document.body.appendChild(target);
 	app = new Component({
@@ -132,9 +137,9 @@ const mount = async (Component: any, props: Record<string, unknown>) => {
 };
 
 beforeEach(() => {
-	(globalThis as any).localStorage.token = 'tok';
+	localStorage.token = 'tok';
 	for (const fn of Object.values(api)) {
-		if (typeof (fn as any).mockReset === 'function') (fn as any).mockReset();
+		if (vi.isMockFunction(fn)) fn.mockReset();
 	}
 	api.getTeamTask.mockResolvedValue({
 		task_id: 't_1',
@@ -153,7 +158,6 @@ beforeEach(() => {
 
 afterEach(() => {
 	app?.$destroy();
-	app = null;
 	target?.remove();
 });
 
@@ -163,18 +167,18 @@ describe('NarrativeFeed', () => {
 		api.retryTeamTask.mockResolvedValue({ ok: true });
 		const { buildStages, groupNarrative } = await import('./narrative');
 		const { default: NarrativeFeed } = await import('./NarrativeFeed.svelte');
-		const items = groupNarrative(SAMPLE_EVENTS as any, SAMPLE_TASKS as any);
+		const items = groupNarrative(EVENTS, TASKS);
 		await mount(NarrativeFeed, {
 			teamId: 'team-1',
 			items,
-			stages: buildStages(SAMPLE_TASKS, new Map()),
+			stages: buildStages(TASKS, new Map()),
 			members: [
 				{ name: 'dev-a', role: '后端' },
 				{ name: 'dev-b', role: '测试' }
 			]
 		});
 
-		const rows = Array.from(target.querySelectorAll('li[data-narrative-kind]')) as any[];
+		const rows = Array.from(target.querySelectorAll('li[data-narrative-kind]')) as HTMLElement[];
 		expect(rows.map((r) => r.getAttribute('data-narrative-kind'))).toEqual([
 			'status',
 			'tool_group',
@@ -183,7 +187,7 @@ describe('NarrativeFeed', () => {
 			'fail'
 		]);
 		expect(
-			Array.from(target.querySelectorAll('[data-narrative-stage]'), (el: any) =>
+			Array.from(target.querySelectorAll('[data-narrative-stage]'), (el: Element) =>
 				el.getAttribute('data-narrative-stage')
 			)
 		).toEqual(['layer-0', 'layer-1']);
@@ -194,7 +198,7 @@ describe('NarrativeFeed', () => {
 		// Tool group collapsed by default, expands on click
 		const tgId = rows[1].getAttribute('data-narrative-id');
 		expect(target.querySelector(`[data-tool-group-steps="${tgId}"]`)).toBeFalsy();
-		(target.querySelector(`[data-tool-group-toggle="${tgId}"]`) as any).click();
+		q(`[data-tool-group-toggle="${tgId}"]`).click();
 		await sleep(5);
 		const expandedSteps = target.querySelector(`[data-tool-group-steps="${tgId}"]`);
 		expect(expandedSteps).toBeTruthy();
@@ -203,17 +207,17 @@ describe('NarrativeFeed', () => {
 		expect(expandedSteps.textContent).toContain('02');
 
 		// Inline approval reply
-		const replyForm = target.querySelector('[data-inline-reply]') as any;
-		const input = replyForm.querySelector('input') as any;
+		const replyForm = q('[data-inline-reply]');
+		const input = replyForm.querySelector('input') as HTMLInputElement;
 		input.value = '需要兼容';
-		input.dispatchEvent(new (globalThis as any).Event('input', { bubbles: true }));
+		input.dispatchEvent(new Event('input', { bubbles: true }));
 		await sleep(5);
-		replyForm.dispatchEvent(new (globalThis as any).Event('submit', { bubbles: true, cancelable: true }));
+		replyForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
 		await sleep(15);
 		expect(api.sendTeamMessage).toHaveBeenCalledWith('tok', 'team-1', 't_2', '需要兼容');
 
 		// Inline retry on fail card
-		const retryBtn = target.querySelector('[data-inline-retry] button') as any;
+		const retryBtn = q('[data-inline-retry] button');
 		retryBtn.click();
 		await sleep(15);
 		expect(api.retryTeamTask).toHaveBeenCalledWith('tok', 'team-1', 't_2');
@@ -236,12 +240,12 @@ describe('NarrativeFeed sections & pin', () => {
 			ev(7, { type: 'message', task_id: null, key: null, member: null, who: 'lead', text: '我在跟进' }),
 			SAMPLE_EVENTS[5]
 		];
-		const items = groupNarrative(events as any, SAMPLE_TASKS as any);
+		const items = groupNarrative(events as unknown as TeamEvent[], TASKS);
 		const toolItem = items.find((item) => item.kind === 'tool_group')!;
 		await mount(NarrativeFeed, {
 			teamId: 'team-1',
 			items,
-			stages: buildStages(SAMPLE_TASKS, new Map()),
+			stages: buildStages(TASKS, new Map()),
 			members: [
 				{ name: 'dev-a', role: '后端' },
 				{ name: 'dev-b', role: '测试' }
@@ -251,20 +255,20 @@ describe('NarrativeFeed sections & pin', () => {
 			focusPin: true
 		});
 		expect(
-			Array.from(target.querySelectorAll('[data-narrative-stage]'), (el: any) =>
+			Array.from(target.querySelectorAll('[data-narrative-stage]'), (el: Element) =>
 				el.getAttribute('data-narrative-stage')
 			)
 		).toEqual(['layer-0', 'layer-1']);
 
-		const focused: any[] = [];
+		const focused: unknown[] = [];
 		app.$on('focus', (e: CustomEvent) => focused.push(e.detail));
-		(target.querySelector(`[data-tool-group-toggle="${toolItem.id}"]`) as any).click();
+		q(`[data-tool-group-toggle="${toolItem.id}"]`).click();
 		await sleep(5);
 		expect(target.querySelector(`[data-tool-group-steps="${toolItem.id}"]`)).toBeTruthy();
 		expect(focused).toEqual([]);
 
 		// Folding a stage hides its rows behind a one-line summary.
-		(target.querySelector('[data-stage-toggle="layer-0"]') as any).click();
+		q('[data-stage-toggle="layer-0"]').click();
 		await sleep(5);
 		expect(target.querySelector(`[data-narrative-id="${toolItem.id}"]`)).toBeFalsy();
 		const summary = target.querySelector('[data-narrative-stage="layer-0"] [data-stage-summary]');
@@ -278,18 +282,18 @@ describe('NarrativeFeed sections & pin', () => {
 		await sleep(10);
 		expect(target.querySelector(`[data-narrative-id="${toolItem.id}"]`)).toBeTruthy();
 		expect(scrolled).toHaveLength(1);
-		(target.querySelector('[data-stage-toggle="layer-0"]') as any).click();
+		q('[data-stage-toggle="layer-0"]').click();
 		await sleep(10);
 		expect(target.querySelector(`[data-narrative-id="${toolItem.id}"]`)).toBeFalsy();
-		(target.querySelector('[data-stage-toggle="layer-0"]') as any).click();
+		q('[data-stage-toggle="layer-0"]').click();
 		await sleep(5);
 		// 折叠阶段 folds everything but the newest record's stage.
-		(target.querySelector('[data-stages-toggle]') as any).click();
+		q('[data-stages-toggle]').click();
 		await sleep(5);
 		const folded = (id: string) =>
 			target.querySelector(`[data-narrative-stage="${id}"]`).classList.contains('is-folded');
 		expect([folded('layer-0'), folded('layer-1')]).toEqual([true, false]);
-		(target.querySelector('[data-stages-toggle]') as any).click();
+		q('[data-stages-toggle]').click();
 		await sleep(5);
 		expect([folded('layer-0'), folded('layer-1')]).toEqual([false, false]);
 	});
@@ -355,7 +359,7 @@ const teamFixture = () => ({
 
 const EVENTS_PAGE = { events: SAMPLE_EVENTS, next_after: 6, has_more: false, latest_seq: 6, reconcile: [] };
 const kinds = () =>
-	Array.from(target.querySelectorAll('[data-narrative-feed] li[data-narrative-kind]'), (li: any) => li.getAttribute('data-narrative-id'));
+	Array.from(target.querySelectorAll('[data-narrative-feed] li[data-narrative-kind]'), (li: Element) => li.getAttribute('data-narrative-id'));
 
 describe('TeamWorkbench (mission track + log)', () => {
 	it('opens on the track beside the log: a pod picked filters the log, its details open in a drawer', async () => {
@@ -370,7 +374,7 @@ describe('TeamWorkbench (mission track + log)', () => {
 		expect(target.querySelector('[data-narrative-feed]')).toBeTruthy();
 		// the swimlane, the dependency board and the old filter bar are gone
 		expect(target.querySelector('[data-swimlane-tree], [data-team-board], [data-workbench-filter]')).toBeFalsy();
-		expect(Array.from(target.querySelectorAll('[data-view-tab]'), (b: any) => b.getAttribute('data-view-tab'))).toEqual([
+		expect(Array.from(target.querySelectorAll('[data-view-tab]'), (b: Element) => b.getAttribute('data-view-tab'))).toEqual([
 			'track',
 			'conclusion'
 		]);
@@ -435,7 +439,7 @@ describe('TeamWorkbench (mission track + log)', () => {
 			const { default: TeamWorkbench } = await import('./TeamWorkbench.svelte');
 			await mount(TeamWorkbench, { teamId: 'team-1' });
 			await sleep(40);
-			const tabs = Array.from(target.querySelectorAll('[data-view-tab]')) as any[];
+			const tabs = Array.from(target.querySelectorAll('[data-view-tab]')) as HTMLElement[];
 			expect(tabs.map((b) => b.textContent.trim())).toEqual(['航线', '日志', '结论']);
 			expect(target.querySelector('[data-mission-track]')).toBeTruthy();
 			expect(target.querySelector('[data-narrative-feed]')).toBeFalsy();
@@ -461,7 +465,7 @@ describe('TeamWorkbench (mission track + log)', () => {
 	it('keeps the track still on touch-only screens such as a foldable inner screen', async () => {
 		api.getTeam.mockResolvedValue(teamFixture());
 		api.getTeamEvents.mockResolvedValue(EVENTS_PAGE);
-		const win = globalThis.window as any;
+		const win = window as unknown as { matchMedia: (query: string) => unknown };
 		const original = win.matchMedia;
 		const queries: string[] = [];
 		win.matchMedia = (query: string) => {
@@ -486,7 +490,10 @@ describe('TeamWorkbench (mission track + log)', () => {
 	});
 
 	it('a finished team shows how it ended at a glance', async () => {
-		const fixture = teamFixture() as any;
+		const fixture = teamFixture() as unknown as {
+			team: Record<string, unknown>;
+			live: { team: Record<string, unknown>; tasks: unknown[] };
+		};
 		fixture.team.finished_at = 1790900601;
 		fixture.live.team.phase = 'completed';
 		fixture.live.tasks = SAMPLE_TASKS.map((task) => ({ ...task, status: 'done', sub_status: 'done', completed_at: task.completed_at ?? 1790900600 }));

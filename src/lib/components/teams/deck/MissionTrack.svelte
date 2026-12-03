@@ -18,8 +18,7 @@
 		relationOf,
 		trackEnd,
 		trackStations,
-		trackWaves,
-		type Station
+		trackWaves
 	} from './track';
 
 	/**
@@ -94,7 +93,9 @@
 	$: rel = relatedTasks(tasks, focus);
 	$: stations = trackStations({ stage, conclusion, deploy, strategy, ships, replay, stopped });
 	$: end = replay ? null : trackEnd({ phase, stopped, deploy, stations });
-	$: leadTone = lead.status === 'done' ? 'done' : ['running', 'coordinating', 'waiting_user'].includes(lead.status) ? 'live' : 'idle';
+	$: leadTone = (
+		lead.status === 'done' ? 'done' : ['running', 'coordinating', 'waiting_user'].includes(lead.status) ? 'live' : 'idle'
+	) as 'done' | 'live' | 'idle';
 
 	type Spine = 'lit' | 'charge' | 'user' | 'fail' | 'dim';
 	const SPINE: Record<PipeState, Spine> = {

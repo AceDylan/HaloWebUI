@@ -433,7 +433,7 @@ describe('TeamChatCard (派发方式「协作台」 in a chat)', () => {
 		// 「已完成」 once (the chip); no stage cell, no 「完成 · 完整结果已经整理好」 cell
 		expect((el.textContent.match(/已完成/g) ?? []).length).toBe(1);
 		expect(target.querySelector('[data-stage-label], [data-stage-now]')).toBeFalsy();
-		const reads = [...target.querySelectorAll('[data-team-chat-readouts] [data-readout]')].map((d: any) => d.textContent.replace(/\s+/g, ''));
+		const reads = [...target.querySelectorAll('[data-team-chat-readouts] [data-readout]')].map((d: Element) => (d.textContent ?? '').replace(/\s+/g, ''));
 		expect(reads).toEqual(['任务3/3', '用时51分', '验收部分达成']);
 		// one line for the result, and the release rail folded to its summary, a tap to open
 		expect(text('[data-team-chat-done]')).toContain('完整结果已整理好');

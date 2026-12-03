@@ -262,7 +262,7 @@ describe('NarrativeFeed (lead)', () => {
 		];
 		await mount(NarrativeFeed, {
 			teamId: 'team-1',
-			items: groupNarrative(events as any, []),
+			items: groupNarrative(events as unknown as Parameters<typeof groupNarrative>[0], []),
 			members: [{ name: 'backend-dev', role: '后端' }]
 		});
 		const item = target.querySelector('[data-narrative-kind="message"]');

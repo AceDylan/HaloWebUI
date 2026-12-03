@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
+import type { TeamDeployState } from '$lib/apis/teams';
 import type { TaskState } from '../model';
 import {
 	groupState,
@@ -169,7 +170,7 @@ describe('trackStations', () => {
 					{ key: 'ci', label: '等待 CI 构建', status: 'done' },
 					{ key: 'deploy', label: '拉取并部署', status: 'done' }
 				]
-			} as any,
+			} as unknown as TeamDeployState,
 			ships: true
 		});
 		expect(s.map((x) => `${x.key}:${x.state}`)).toEqual([

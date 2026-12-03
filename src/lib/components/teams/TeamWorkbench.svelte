@@ -233,7 +233,6 @@
 							? `调度中 · ${counts.done}/${counts.total} 完成`
 							: '调度中'
 	};
-	$: titles = new Map(tasks.map((t) => [t.id, t.key]));
 	$: conclusionBrief = live?.team.conclusion;
 	$: acceptance = conclusionBrief?.acceptance;
 	$: archive = conclusionBrief?.vault_archive;
@@ -323,11 +322,6 @@
 	// Touch-only screens (foldable inner screens, tablets) are often ≥768px wide but must not run the
 	// endless paint animations: they repaint every frame and starve the embedding Hub's layers.
 	$: trackMotion = pageVisible && !liteMotion && !$mobile && !replay;
-	$: narrativeItems = groupNarrative(shownEvents, tasks, {
-		cursorSeq,
-		deploy: deployBrief,
-		includeDeploy: !replay
-	});
 	// what each task needs from you, read off the task and its newest record of that kind
 	$: needs = (() => {
 		const out = new Map<string, { kind: 'reply' | 'fail' | 'runner'; text: string }>();
@@ -792,14 +786,14 @@
 						<span class="dk-readout" data-readout="took">用时<b>{elapsed(tookSeconds)}</b></span>
 					{/if}
 					{#if etaText}
-						<span class="dk-readout" data-readout="eta" title={stage?.eta?.basis ? `${stage.eta.basis}（含整理结果和验收）` : ''}
+						<span class="dk-readout max-sm:hidden" data-readout="eta" title={stage?.eta?.basis ? `${stage.eta.basis}（含整理结果和验收）` : ''}
 							>预计<b>{etaText}</b></span
 						>
 					{/if}
 					{#if workStrategy}
 						<button
 							type="button"
-							class="dk-readout deck-strategy"
+							class="dk-readout deck-strategy max-sm:hidden"
 							aria-expanded={strategyOpen}
 							aria-controls="deck-strategy-detail"
 							title={strategy}
@@ -813,7 +807,7 @@
 						>
 					{/if}
 					{#if fallbacks > 0}
-						<span class="dk-readout" data-tone="wait" data-readout="fallbacks" title="有成员的执行来源不可用，已自动改派"
+						<span class="dk-readout max-sm:hidden" data-tone="wait" data-readout="fallbacks" title="有成员的执行来源不可用，已自动改派"
 							>改派<b>{fallbacks}</b></span
 						>
 					{/if}

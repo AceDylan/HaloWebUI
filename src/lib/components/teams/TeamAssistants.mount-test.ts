@@ -322,10 +322,10 @@ describe('PlanReview × /work strategy', () => {
 	it('a briefing line for the strategy, the review loop in the chain, each step’s own model', async () => {
 		const { default: PlanReview } = await import('./PlanReview.svelte');
 		await mount(PlanReview, { team: { id: 'team-w', status: 'plan_ready', plan: work } });
-		const q = (sel: string) => target.querySelector(sel) as any;
+		const q = (sel: string) => target.querySelector(sel) as HTMLElement;
 		expect(q('[data-plan-strategy] [data-strategy-toggle]').textContent).toContain('原作者修 · 前后端分开修 · 复审 1 轮');
 		expect(q('[data-plan-strategy] [data-strategy-detail]')).toBeFalsy();
-		const labels = [...target.querySelectorAll('[data-plan-pipeline] [data-pipe-node]')].map((n: any) =>
+		const labels = [...target.querySelectorAll('[data-plan-pipeline] [data-pipe-node]')].map((n: Element) =>
 			n.querySelector('.dk-stop-label span')?.textContent?.trim()
 		);
 		expect(labels).toEqual(['后端开发', '前端开发', '审阅', '修复', '复审', '独立审查', '发布']);

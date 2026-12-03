@@ -433,7 +433,7 @@ describe('ChangesView', () => {
 		await mount({ teamId: 'team-1', phase: 'completed' });
 		const rounds = target.querySelector('[data-audit-rounds]');
 		expect(
-			[...rounds.querySelectorAll('[data-audit-round]')].map((r: any) =>
+			[...rounds.querySelectorAll('[data-audit-round]')].map((r: Element) =>
 				r.getAttribute('data-state')
 			)
 		).toEqual(['fixed', 'pass']);

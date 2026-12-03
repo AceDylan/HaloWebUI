@@ -213,7 +213,7 @@ describe('TeamsHome workflows', () => {
 		api.createTeam.mockClear();
 
 		// Switch to unified /work: opens work preset bar and engine preferences
-		(target.querySelector('[data-wf-mode="work"]') as any).click();
+		(target.querySelector('[data-wf-mode="work"]') as HTMLElement).click();
 		await until(() => !!target.querySelector('[data-work-preset="deep"]'));
 		expect(target.querySelector('[data-team-workflow]')!.getAttribute('data-team-workflow')).toBe('work');
 
@@ -249,7 +249,7 @@ describe('TeamsHome workflows', () => {
 	it('starts the /work workflow at once with default preset', async () => {
 		const target = await mount();
 		await until(() => !!target.querySelector('[data-wf-mode="work"]'));
-		(target.querySelector('[data-wf-mode="work"]') as any).click();
+		(target.querySelector('[data-wf-mode="work"]') as HTMLElement).click();
 		await until(
 			() => target.querySelector('[data-team-workflow]')!.getAttribute('data-team-workflow') === 'work'
 		);
@@ -273,10 +273,10 @@ describe('TeamsHome workflows', () => {
 		hermes.getHermesWorkConfig.mockResolvedValue(config);
 		const target = await mount();
 		await until(() => !!target.querySelector('[data-wf-mode="work"]'));
-		(target.querySelector('[data-wf-mode="work"]') as any).click();
+		(target.querySelector('[data-wf-mode="work"]') as HTMLElement).click();
 		await until(() => !!target.querySelector('[data-launch-pipeline] [data-pipe-node="audit"]'));
-		const stops = [...target.querySelectorAll('[data-launch-pipeline] [data-pipe-node]')] as any[];
-		const label = (el: any) => el.querySelector('.dk-stop-label span')?.textContent?.trim();
+		const stops = [...target.querySelectorAll('[data-launch-pipeline] [data-pipe-node]')] as HTMLElement[];
+		const label = (el: Element) => el.querySelector('.dk-stop-label span')?.textContent?.trim();
 		expect(stops.map(label)).toEqual([
 			'规划',
 			'规划审阅',
@@ -301,7 +301,7 @@ describe('TeamsHome workflows', () => {
 		hermes.getHermesWorkConfig.mockResolvedValue({ config: config.config, defaults: config.defaults });
 		const target = await mount();
 		await until(() => !!target.querySelector('[data-wf-mode="work"]'));
-		(target.querySelector('[data-wf-mode="work"]') as any).click();
+		(target.querySelector('[data-wf-mode="work"]') as HTMLElement).click();
 		await until(() => !!target.querySelector('[data-launch-pipeline] [data-pipe-node="review"]'));
 		expect(target.querySelector('[data-launch-pipeline] [data-pipe-node="codex_review"]')).toBeTruthy();
 		expect(target.querySelector('[data-launch-strategy]')).toBeFalsy();
@@ -310,7 +310,7 @@ describe('TeamsHome workflows', () => {
 		hermes.getHermesWorkConfig.mockRejectedValue(new Error('403'));
 		const again = await mount();
 		await until(() => !!again.querySelector('[data-wf-mode="work"]'));
-		(again.querySelector('[data-wf-mode="work"]') as any).click();
+		(again.querySelector('[data-wf-mode="work"]') as HTMLElement).click();
 		await until(() => !!again.querySelector('[data-launch-pipeline-missing]'));
 		expect(again.querySelector('[data-launch-pipeline] [data-pipe-node]')).toBeFalsy();
 	});

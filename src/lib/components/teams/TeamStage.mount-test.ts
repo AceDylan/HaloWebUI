@@ -639,14 +639,14 @@ describe('TeamChatCard (派发方式「协作台」 in a chat)', () => {
 	// offiagy was down so the planner moved to agy; cchclaude was down and the frontend step, set to
 	// pause, stopped for you to pick another runner
 	it('a /work team: the review loop in the chain, who is at work on what, the strategy a tap away', async () => {
-		const fx = (await import('./deck/work-live.fixture.json')).default as any;
+		const fx = (await import('./deck/work-live.fixture.json')).default;
 		api.getTeam.mockResolvedValue({
 			team: { id: 'team-w', title: '订单导出改版', status: 'running', phase: 'running', member_count: 5, task_count: 11, workflow: 'work' },
 			live: fx.dev,
 			stage: { key: 'running', label: '成员执行中', now: 'codex-dev 在写后端', at: nowTs(), steps: steps(2) }
 		});
 		await card({ teamId: 'team-w' });
-		const labels = [...target.querySelectorAll('[data-team-chat-pipeline] [data-pipe-node]')].map((n: any) =>
+		const labels = [...target.querySelectorAll('[data-team-chat-pipeline] [data-pipe-node]')].map((n: Element) =>
 			n.querySelector('.dk-stop-label span')?.textContent?.trim()
 		);
 		expect(labels).toEqual(['规划', '规划审阅', '后端开发', '前端开发', '审阅', '修复·1', '复审·1', '修复·2', '复审·2']);
@@ -654,13 +654,13 @@ describe('TeamChatCard (派发方式「协作台」 in a chat)', () => {
 		expect(now.textContent).toContain('codex-dev');
 		expect(now.textContent).toContain('gpt-6.2-astra (xhigh)');
 		expect(target.querySelector('[data-team-chat-strategy] [data-strategy-toggle]').textContent).toContain('原作者修 · 前后端分开修 · 复审 2 轮');
-		(target.querySelector('[data-team-chat-strategy] [data-strategy-toggle]') as any).click();
+		target.querySelector('[data-team-chat-strategy] [data-strategy-toggle]').click();
 		await sleep(10);
 		expect(target.querySelector('[data-strategy-role="frontend"] [data-strategy-pause]')).toBeTruthy();
 	});
 
 	it('a /work step stopped for a runner: it needs you, says why, and offers its backup in one tap', async () => {
-		const fx = (await import('./deck/work-live.fixture.json')).default as any;
+		const fx = (await import('./deck/work-live.fixture.json')).default;
 		api.getTeam.mockResolvedValue({
 			team: { id: 'team-w', title: '订单导出改版', status: 'running', phase: 'attention', member_count: 5, task_count: 11, workflow: 'work' },
 			live: fx.frontend_paused,
@@ -673,10 +673,10 @@ describe('TeamChatCard (派发方式「协作台」 in a chat)', () => {
 		expect(need.textContent).toContain('等你换执行来源');
 		expect(need.textContent).toContain('备用可选 anyclaude');
 		expect(need.querySelector('[data-team-chat-need-run]').textContent).toContain('opus (high)');
-		const t4 = fx.frontend_paused.tasks.find((t: any) => t.key === 'T4');
-		(need.querySelector('[data-team-chat-backup="anyclaude"]') as any).click();
+		const t4 = fx.frontend_paused.tasks.find((t) => t.key === 'T4');
+		need.querySelector('[data-team-chat-backup="anyclaude"]').click();
 		await sleep(20);
-		expect(api.retryTeamTask).toHaveBeenCalledWith('tok', 'team-w', t4.id, 'anyclaude');
+		expect(api.retryTeamTask).toHaveBeenCalledWith('tok', 'team-w', t4?.id, 'anyclaude');
 		// the chain: that step waits for you
 		expect(target.querySelector('[data-team-chat-pipeline] [data-pipe-node="layer-3"]').getAttribute('data-state')).toBe('waiting');
 	});

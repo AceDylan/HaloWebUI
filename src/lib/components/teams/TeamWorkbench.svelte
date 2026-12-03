@@ -45,7 +45,7 @@
 	import TeamRepeat from './TeamRepeat.svelte';
 	import WorkbenchFilterBar from './WorkbenchFilterBar.svelte';
 	import MissionHeader from './deck/MissionHeader.svelte';
-	import { layerPipeline, strategySummary } from './deck/deck';
+	import { effortOf, layerPipeline, strategySummary } from './deck/deck';
 	import { shortId } from '$lib/components/starcore/run-model';
 	import { elapsed, now } from './clock';
 	import {
@@ -185,10 +185,13 @@
 			currentKey: running?.key ?? null,
 			currentTitle: running?.title ?? null,
 			waitingFor: waiting ? openParents(waiting, states).map((p) => `#${keyOf.get(p) ?? p}`) : [],
-			// The member's chosen runner and the one on its current (or next / last) task.
-			chosenRunner: m.executor,
+			// The member's chosen runner and the one on its current (or next / last) task — and, when
+			// the task moved to another runner, why (its trail).
+			chosenRunner: current ? taskRunner(current).chosen : m.executor,
 			actualRunner: current?.executor ?? m.runner ?? m.executor,
 			model: current?.model || m.model,
+			effort: effortOf(current),
+			switch_reason: current ? taskRunner(current).reason : '',
 			since: running?.started_at ?? null,
 			activity: activity.get(m.name) ?? null
 		};

@@ -44,54 +44,78 @@ const str = (v: unknown): string => (typeof v === 'string' ? v.trim() : '');
 const rec = (v: unknown): Loose => (v && typeof v === 'object' ? (v as Record<string, unknown>) : null);
 
 /**
- * The team's strategy summary (策略摘要), one or two sentences on how the team will go about it.
- * Expected on the team record, the plan or the live snapshot as `strategy: string` or
- * `strategy: { summary: string }`.
+ * The team's strategy summary (策略摘要): the /work profile, how review findings get fixed and the
+ * review before release — 「深度多模型 · 审修：原作者修 · 复审 1 轮 · 交付前独立审查（codex，最多 2 轮）」.
+ * Read from the live snapshot's `strategy` (Hermes' strategy_brief), the team record's
+ * `work_strategy` (HaloWebUI's work_strategy_brief) or the plan's frozen `strategy`; a plain string
+ * or `{ summary }` is taken as it is. Empty for a team without one (自由协作). The flow line itself
+ * is not repeated here: the pipeline strip draws it.
  */
 export const strategySummary = (...sources: unknown[]): string => {
 	for (const src of sources) {
-		const s = rec(src)?.strategy;
-		if (typeof s === 'string' && s.trim()) return s.trim();
-		if (s && typeof s === 'object' && str((s as Record<string, unknown>).summary))
-			return str((s as Record<string, unknown>).summary);
+		const r = rec(src);
+		for (const key of ['strategy', 'work_strategy']) {
+			const s = r?.[key];
+			if (typeof s === 'string' && s.trim()) return s.trim();
+			const o = rec(s);
+			if (!o) continue;
+			if (str(o.summary)) return str(o.summary);
+			const review = str(rec(o.review)?.text);
+			const audit = rec(o.audit);
+			const auditText = audit && audit.enabled !== false ? str(audit.text) : '';
+			const parts = [str(o.preset_label), review ? `审修：${review}` : '', auditText].filter(Boolean);
+			if (parts.length) return parts.join(' · ');
+		}
 	}
 	return '';
 };
 
-/** The labels of the /work steps a task can belong to (the backend's step keys). */
+/**
+ * Short names of the /work steps (环节) a task can be (the backend's step keys: work_strategy
+ * ROLE_LABELS), for a pipeline node; the backend's own `step_label` is the full name.
+ */
 export const STEP_LABEL: Record<string, string> = {
 	survey: '摸底',
 	plan: '规划',
+	plan_alt: '第二方案',
 	dual_plan: '双方案',
+	plan_merge: '方案合成',
 	plan_review: '规划审阅',
-	design: '设计稿互审',
+	design: '设计稿',
+	copy_review: '文案审稿',
+	design_final: '设计定稿',
 	ui_review: '设计稿互审',
 	dev: '开发',
 	backend: '后端开发',
 	frontend: '前端开发',
 	review: '审阅修复',
+	fix: '修复',
+	fix_frontend: '前端修复',
 	codex_review: '独立审查',
 	audit: '独立审查',
+	audit_fix: '审查后修复',
+	audit_fix_frontend: '审查后修前端',
 	deploy: '发布',
 	ship: '发布'
 };
 
 /**
- * The step (环节) a task belongs to: `{ key, label }`, from `task.step` (a key above, or any key
- * with `task.step_label`). null when the task does not say.
+ * The step (环节) a task is: `{ key, label, full }` from the snapshot's `task.step` /
+ * `task.step_label`. null when the task does not say (自由协作, or a team planned before steps).
  */
-export const taskStep = (task: unknown): { key: string; label: string } | null => {
+export const taskStep = (task: unknown): { key: string; label: string; full: string } | null => {
 	const t = rec(task);
 	const key = str(t?.step);
 	if (!key) return null;
-	const label = str(t?.step_label) || STEP_LABEL[key] || key;
-	return { key, label };
+	const full = str(t?.step_label) || STEP_LABEL[key] || key;
+	return { key, label: STEP_LABEL[key] || full, full };
 };
 
-/** The reasoning effort a run used (`effort`), when the backend reports it apart from the model. */
-export const effortOf = (x: unknown): string => str(rec(x)?.effort);
+/** The reasoning effort a run is set to: the task's `settings.effort` (a /work step's own), else
+ *  an `effort` on the object itself. */
+export const effortOf = (x: unknown): string => str(rec(rec(x)?.settings)?.effort) || str(rec(x)?.effort);
 
-/** Why the runner was switched (`switch_reason`), else the older fields that say so. */
+/** Why the runner was switched: `switch_reason`, else the older fields that say so. */
 export const switchReasonOf = (x: unknown): string => str(rec(x)?.switch_reason) || str(rec(x)?.runner_note);
 
 /**
@@ -318,7 +342,12 @@ export const layerPipeline = (
 			engines: uniqueEngines(list.map((t) => t.executor)),
 			...(list.length > 1 ? { meter: { done, total: list.length }, icon: 'parallel' as const } : {}),
 			state: layerState(st),
-			title: list.map((t) => `#${t.key} ${t.title}（${t.member}）`).join('\n'),
+			title: list
+				.map((t) => {
+					const st = taskStep(t);
+					return `#${t.key} ${st ? `【${st.full}】` : ''}${t.title}（${t.member}）`;
+				})
+				.join('\n'),
 			taskIds: list.map((t) => t.id)
 		});
 	}

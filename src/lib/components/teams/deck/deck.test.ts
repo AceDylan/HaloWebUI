@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
 	crewTone,
+	effortOf,
 	currentNode,
 	deployPipeline,
 	freePipeline,
@@ -83,9 +84,36 @@ describe('fields the backend is adding', () => {
 
 	it('reads them where they come', () => {
 		expect(strategySummary(null, { strategy: { summary: '先规划后并行' } })).toBe('先规划后并行');
-		expect(taskStep({ step: 'codex_review' })).toEqual({ key: 'codex_review', label: '独立审查' });
-		expect(taskStep({ step: 'x', step_label: '自定义' })).toEqual({ key: 'x', label: '自定义' });
+		// Hermes' strategy_brief on the snapshot / HaloWebUI's work_strategy on the team record
+		expect(
+			strategySummary({
+				strategy: {
+					preset_label: '深度多模型',
+					flow: 'AGY 出规划 → …',
+					review: { fix_by: 'author', text: '原作者修 · 复审 1 轮' },
+					audit: { enabled: true, text: '交付前独立审查（codex，最多 2 轮）' }
+				}
+			})
+		).toBe('深度多模型 · 审修：原作者修 · 复审 1 轮 · 交付前独立审查（codex，最多 2 轮）');
+		expect(
+			strategySummary({ work_strategy: { preset_label: '快速精简', review: { text: '审阅者直接修' }, audit: { enabled: false, text: 'x' } } })
+		).toBe('快速精简 · 审修：审阅者直接修');
+		expect(taskStep({ step: 'dev', step_label: '后端 / 全栈开发' })).toEqual({ key: 'dev', label: '开发', full: '后端 / 全栈开发' });
+		expect(taskStep({ step: 'x', step_label: '自定义' })).toEqual({ key: 'x', label: '自定义', full: '自定义' });
+		expect(effortOf({ settings: { model: 'gpt-6.2', effort: 'xhigh' } })).toBe('xhigh');
 		expect(switchReasonOf({ runner_note: 'officlaude 额度用完' })).toBe('officlaude 额度用完');
+	});
+
+	it('a task that says its step names its node', () => {
+		const nodes = layerPipeline(
+			[
+				{ id: 'a', key: 'T1', seq: 1, title: 'AGY 出规划', member: 'p', executor: 'offiagy', parents: [], step: 'plan', step_label: '规划 / 方案顾问' },
+				{ id: 'b', key: 'T2', seq: 2, title: 'Codex 写成块后端', member: 'd', executor: 'codex', parents: ['a'], step: 'fix' }
+			],
+			new Map()
+		);
+		expect(nodes.map((n) => n.label)).toEqual(['规划', '修复']);
+		expect(nodes[0].title).toContain('【规划 / 方案顾问】');
 	});
 });
 

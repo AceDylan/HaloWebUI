@@ -406,6 +406,45 @@ describe('TeamChatCard (派发方式「协作台」 in a chat)', () => {
 		}
 	});
 
+	it('done says so once: the chip, then only what it does not say (tasks, time, the check), the release folded', async () => {
+		api.getTeam.mockResolvedValue({
+			team: { ...doneTeam.team, approved_at: 1000, finished_at: 1000 + 51 * 60, auto_deploy: true, project: { name: 'HaloWebUI', path: '/x' } },
+			live: {
+				team: {
+					phase: 'completed',
+					state: 'running',
+					conclusion: { status: 'ready', acceptance: { status: 'ready', verdict: 'partial', gaps: [{ title: 'a', detail: 'b' }] } },
+					deploy: {
+						status: 'succeeded',
+						sha: '4f1e7e00a2',
+						steps: [
+							{ key: 'merge', label: '合并到主分支', status: 'done' },
+							{ key: 'push', label: '推送 origin', status: 'done' },
+							{ key: 'deploy', label: '拉取并部署', status: 'done' }
+						]
+					}
+				},
+				tasks: []
+			},
+			stage: { key: 'done', label: '已完成', now: '完整结果已经整理好', at: nowTs(), steps: steps(5), done: 3, total: 3 }
+		});
+		await card({ teamId: 'team-d', history: { messages: {} } });
+		const el = target.querySelector('[data-team-chat-card]');
+		// 「已完成」 once (the chip); no stage cell, no 「完成 · 完整结果已经整理好」 cell
+		expect((el.textContent.match(/已完成/g) ?? []).length).toBe(1);
+		expect(target.querySelector('[data-stage-label], [data-stage-now]')).toBeFalsy();
+		const reads = [...target.querySelectorAll('[data-team-chat-readouts] [data-readout]')].map((d: any) => d.textContent.replace(/\s+/g, ''));
+		expect(reads).toEqual(['任务3/3', '用时51分', '验收部分达成']);
+		// one line for the result, and the release rail folded to its summary, a tap to open
+		expect(text('[data-team-chat-done]')).toContain('完整结果已整理好');
+		const dep = target.querySelector('[data-team-chat-deploy="succeeded"]');
+		expect(dep.querySelector('.sc-rail').hasAttribute('data-dense')).toBe(true);
+		dep.querySelector('[data-team-chat-deploy-toggle]').click();
+		await sleep(10);
+		expect(dep.querySelector('.sc-rail').hasAttribute('data-dense')).toBe(false);
+		expect(dep.querySelector('[data-team-chat-deploy-toggle]').getAttribute('aria-expanded')).toBe('true');
+	});
+
 	it('done, with the result not in this chat yet: brings it here', async () => {
 		api.getTeam.mockResolvedValue(doneTeam);
 		api.followUpTeamConclusion.mockResolvedValue({ chat_id: 'chat-elsewhere', created: false, posted: true });

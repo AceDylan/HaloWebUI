@@ -19,12 +19,14 @@
 	export let steps = true;
 	/** Inside an enclosing console (TeamChatCard): no card chrome of its own. */
 	export let embedded = false;
+	/** List the members at work (a card that lists them itself says no). */
+	export let lines = true;
 
 	$: moving = !!stage && STAGE_MOVING.has(stage.key);
 	$: stepState = new Map((stage?.steps ?? []).map((s) => [s.key, s.state]));
 	$: spent = moving && stage?.started_at ? $now - stage.started_at : null;
 	$: etaText = moving ? etaSentence(stage?.eta, stage?.at, $now) : '';
-	$: lines = stage?.running ?? [];
+	$: runningLines = stage?.running ?? [];
 	$: tone = (
 		stage?.key === 'attention'
 			? 'attention'
@@ -119,9 +121,9 @@
 			<RunRail steps={railSteps} {tone} kind="team" label="阶段" />
 		{/if}
 		<RunTelemetry items={telemetry} label="当前阶段" />
-		{#if lines.length > 1}
+		{#if lines && runningLines.length > 1}
 			<ul class="sc-well stage-lines flex list-none flex-col gap-1" aria-label="正在执行的成员" data-stage-lines>
-				{#each lines as l (l.key)}
+				{#each runningLines as l (l.key)}
 					<li class="flex min-w-0 items-center gap-2 font-mono text-2xs">
 						<span class="shrink-0 font-semibold text-gray-400">#{l.key}</span>
 						<span class="shrink-0 text-gray-500">{l.member}</span>

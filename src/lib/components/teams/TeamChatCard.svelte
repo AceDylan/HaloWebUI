@@ -25,6 +25,7 @@
 	import TeamAvatar from './TeamAvatar.svelte';
 	import TeamResultBar from './TeamResultBar.svelte';
 	import { liveStates, PHASE_LABEL, workflowBadgeClass, workflowLabel } from './model';
+	import { tookText } from './deck/listing';
 	import CrewStack from './deck/CrewStack.svelte';
 	import PipelineStrip from './deck/PipelineStrip.svelte';
 	import EngineMark from './deck/EngineMark.svelte';
@@ -190,9 +191,9 @@
 		: [];
 	// who is at work now, on what (the run's model (effort), or what the step is set to) — and how
 	// it got there when its runner changed; a step stopped for a runner is on the actions below
-	$: atWork = liveTasks
-		.filter((t) => ['running', 'review', 'quota_wait'].includes(t.sub_status) && !needsRunner(t))
-		.slice(0, 2)
+	$: working = liveTasks.filter((t) => ['running', 'review', 'quota_wait'].includes(t.sub_status) && !needsRunner(t));
+	$: atWork = working
+		.slice(0, 3)
 		.map((t) => {
 			const run = stepRunOf(t, live?.members?.find((m) => m.name === t.member));
 			const moved = lastSwitch(t);
@@ -202,12 +203,34 @@
 				member: t.member,
 				runner: t.executor,
 				// the step as the chain names it (后端开发, 复审·2 …)
-				step: pipeNodes.find((n) => n.taskIds?.includes(t.id))?.label ?? taskStep(t)?.label ?? '',
+				step: ((node) => (node?.taskIds?.length === 1 ? node.label : taskStep(t)?.label) ?? '')(
+					pipeNodes.find((n) => n.taskIds?.includes(t.id))
+				),
 				run: run ? runLine(run.runner, run.model, run.effort) : '',
 				planned: !!run?.planned,
 				moved: moved?.to ? `${switchLine(moved)}${moved.reason ? `：${moved.reason}` : ''}` : ''
 			};
 		});
+	// done: the read-outs that say something the status chip does not (no second 「已完成」)
+	$: doneReadouts = [
+		stage?.total ? { key: 'tasks', label: '任务', value: `${stage.done ?? stage.total}/${stage.total}` } : null,
+		team?.approved_at && team?.finished_at && team.finished_at > team.approved_at
+			? { key: 'took', label: '用时', value: tookText(team.finished_at - team.approved_at).replace('用时 ', '') }
+			: null,
+		acceptance?.status === 'ready' && acceptance.verdict
+			? {
+					key: 'acceptance',
+					label: '验收',
+					value: { met: '达成', partial: '部分达成', unmet: '没有达成' }[acceptance.verdict] ?? '',
+					tone: acceptance.verdict === 'met' ? 'ok' : acceptance.verdict === 'unmet' ? 'bad' : 'warn'
+				}
+			: null
+	].filter((x): x is { key: string; label: string; value: string; tone?: string } => !!x);
+	// the release rail folds to one line once it went through — unless this card watched it go
+	let sawDeployRun = false;
+	let deployOpen = false;
+	$: if (deploy?.status === 'running') sawDeployRun = true;
+	$: deployFolded = deploy?.status === 'succeeded' && !sawDeployRun && !deployOpen;
 	// the actions and 对负责人说 share one row while the team works
 	$: talkInActions = hasActions && team?.status === 'running';
 	$: facts = [
@@ -392,7 +415,7 @@
 
 <!-- not-prose: the chat's Markdown typography must not number the rail's steps -->
 <div
-	class="not-prose my-2 max-w-2xl"
+	class="not-prose mb-6 mt-2 max-w-2xl"
 	data-teams-ui
 	data-team-chat-card={teamId}
 	data-team-chat-state={gone ? 'gone' : key || 'loading'}
@@ -430,7 +453,7 @@
 					{#if team}<StatusChip status={chip} label={chipLabel} size="sm" />{/if}
 				</span>
 			</svelte:fragment>
-			<div slot="facts" class="mt-0.5 flex min-w-0 items-center gap-1.5 text-2xs text-gray-500 dark:text-gray-400">
+			<div slot="facts" class="tm-chat-facts flex min-w-0 items-center gap-1.5 text-2xs text-gray-500 dark:text-gray-400">
 				{#if crew.length}
 					<span class="shrink-0" aria-hidden="true"
 						><CrewStack lead={{ status: leadState }} members={crew} max={5} size={18} /></span
@@ -449,6 +472,7 @@
 				<ul class="tm-chat-now" aria-label="正在做" data-team-chat-now>
 					{#each atWork as w (w.id)}
 						<li data-team-chat-now-task={w.key} title={w.moved || null}>
+							<i class="sc-lamp" data-tone="moving" aria-hidden="true" />
 							<EngineMark runner={w.runner} />
 							<span class="tm-chat-now-who">{w.member}</span>
 							{#if w.step}<span class="tm-chat-now-step">{w.step}</span>{/if}
@@ -456,15 +480,26 @@
 							{#if w.moved}<span class="tm-chat-now-moved" data-team-chat-moved>改派</span>{/if}
 						</li>
 					{/each}
+					{#if working.length > atWork.length}
+						<li class="tm-chat-now-more" data-team-chat-now-more>还有 {working.length - atWork.length} 个在跑</li>
+					{/if}
 				</ul>
 			{/if}
-			{#if workStrategy}
+			{#if workStrategy && key !== 'done'}
 				<div class="tm-chat-strategy" data-team-chat-strategy>
 					<StrategyLine strategy={workStrategy} />
 				</div>
 			{/if}
-			{#if stage}
-				<StageRail {stage} embedded steps={!pipeNodes.length} />
+			{#if stage && key === 'done'}
+				{#if doneReadouts.length}
+					<dl class="tm-chat-read" data-team-chat-readouts>
+						{#each doneReadouts as r (r.key)}
+							<div data-readout={r.key} data-tone={r.tone}><dt>{r.label}</dt><dd>{r.value}</dd></div>
+						{/each}
+					</dl>
+				{/if}
+			{:else if stage}
+				<StageRail {stage} embedded steps={!pipeNodes.length} lines={!(atWork.length && !settled)} />
 				{#if ENDED.has(key) && team?.error}
 					<p class="text-xs text-gray-500 dark:text-gray-400">{team.error}</p>
 				{/if}
@@ -517,7 +552,18 @@
 						{/if}
 					</div>
 					{#if deploySteps.length}
-						<RunRail steps={deploySteps} tone={deployTone} kind="team" label="交付与部署的步骤" />
+						<div class="tm-deploy-rail" data-folded={deployFolded || undefined}>
+							<RunRail steps={deploySteps} tone={deployTone} kind="team" label="交付与部署的步骤" dense={deployFolded} />
+							{#if deploy.status === 'succeeded' && !sawDeployRun}
+								<button
+									type="button"
+									class="tm-deploy-toggle"
+									aria-expanded={!deployFolded}
+									on:click={() => (deployOpen = deployFolded)}
+									data-team-chat-deploy-toggle>{deployFolded ? '展开' : '收起'}</button
+								>
+							{/if}
+						</div>
 					{/if}
 					{#if deploy.error}
 						<p class="text-2xs leading-relaxed text-red-700 dark:text-red-300">{deploy.error}</p>
@@ -528,15 +574,15 @@
 			<svelte:fragment slot="foot">
 				{#if key === 'done'}
 					<div class="wb-shell-foot flex flex-col gap-2.5" data-team-chat-done>
-						<div class="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-gray-600 dark:text-gray-300">
-							<span class="font-medium text-gray-900 dark:text-gray-100">完整结果已整理好</span>
+						<div class="tm-chat-result">
+							<span class="tm-chat-result-text"
+								><b>完整结果已整理好</b><span>{resultId ? '已发回这个对话，可以接着追问' : '结果已生成，正在等待同步到对话'}</span></span
+							>
 							{#if resultId}
-								<span class="min-w-0 flex-1">已发回这个对话，可以接着追问。</span>
 								<button type="button" class="tm-btn-ghost tm-jump !px-2.5 !py-1 !text-xs" on:click={jump} data-team-chat-jump
 									>看结果 ↓</button
 								>
 							{:else}
-								<span class="min-w-0 flex-1">结果已生成，正在等待同步到对话。</span>
 								<button
 									type="button"
 									class="tm-btn-ghost tm-jump !px-2.5 !py-1 !text-xs disabled:opacity-60"
@@ -594,7 +640,96 @@
 
 <style>
 	.tm-chat-pipe {
-		padding: 0.15rem 0.1rem 0.1rem;
+		padding: 0.25rem 0.1rem 0;
+	}
+	.tm-chat-facts {
+		margin-top: 0.4rem;
+	}
+	/* done: what the chip does not already say, in one band */
+	.tm-chat-read {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.25rem 1.25rem;
+		margin: 0;
+		padding: 0 0.1rem;
+	}
+	.tm-chat-read > div {
+		display: inline-flex;
+		align-items: baseline;
+		gap: 0.4rem;
+	}
+	.tm-chat-read dt {
+		font-size: 11px;
+		color: hsl(var(--tm-muted));
+	}
+	.tm-chat-read dd {
+		margin: 0;
+		font: 600 12.5px/1.2 var(--font-mono);
+		font-variant-numeric: tabular-nums;
+		color: hsl(var(--tm-ink));
+	}
+	.tm-chat-read [data-tone='warn'] dd {
+		font-family: var(--font-sans);
+		color: hsl(32 88% 32%);
+	}
+	.tm-chat-read [data-tone='ok'] dd {
+		font-family: var(--font-sans);
+		color: hsl(158 64% 30%);
+	}
+	.tm-chat-read [data-tone='bad'] dd {
+		font-family: var(--font-sans);
+		color: hsl(var(--tm-bad));
+	}
+	:global(.dark) .tm-chat-read [data-tone='warn'] dd {
+		color: hsl(var(--tm-warn));
+	}
+	:global(.dark) .tm-chat-read [data-tone='ok'] dd {
+		color: hsl(var(--tm-ok));
+	}
+	.tm-chat-result {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.5rem 0.75rem;
+		font-size: 12px;
+	}
+	.tm-chat-result-text {
+		display: flex;
+		min-width: 0;
+		flex: 1 1 13rem;
+		flex-direction: column;
+		gap: 0.1rem;
+		color: hsl(var(--tm-muted));
+	}
+	.tm-chat-result-text > b {
+		font-weight: 600;
+		color: hsl(var(--tm-ink));
+	}
+	.tm-deploy-rail {
+		display: flex;
+		min-width: 0;
+		align-items: center;
+		gap: 0.5rem;
+	}
+	.tm-deploy-rail > :global(.sc-rail) {
+		min-width: 0;
+		flex: 1;
+	}
+	.tm-deploy-toggle {
+		flex: none;
+		align-self: flex-start;
+		border-radius: 6px;
+		padding: 0.1rem 0.35rem;
+		font-size: 11px;
+		color: hsl(var(--sc-hue));
+	}
+	.tm-deploy-toggle:hover {
+		background: hsl(var(--sc-hue) / 0.08);
+	}
+	.tm-chat-now-more {
+		padding-left: 0.85rem;
+		font-size: 11px;
+		color: hsl(var(--tm-muted));
 	}
 	.tm-chat-now {
 		display: flex;

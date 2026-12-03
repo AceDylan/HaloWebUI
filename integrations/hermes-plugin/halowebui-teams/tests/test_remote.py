@@ -246,6 +246,8 @@ def test_qq_team_plan_approve_and_result(remote, monkeypatch, tmp_path):
     plans = [m for m in remote.sent if "· 计划好了" in m["text"]]
     assert len(plans) == 1
     assert "<b>" not in plans[0]["text"] and "写代码" in plans[0]["text"] and "回「批准」开始" in plans[0]["text"]
+    assert plans[0]["text"].startswith("◈ TEAM #5f3c2a\n🟣 做个小工具 · 计划好了")
+    assert "乘组 1 位\n│ dev · 开发\n│   codex" in plans[0]["text"] and "│ 1. 写代码 — dev" in plans[0]["text"]
     assert "回复这条消息" not in plans[0]["text"]
 
     approved = []
@@ -268,7 +270,7 @@ def test_qq_team_plan_approve_and_result(remote, monkeypatch, tmp_path):
     monkeypatch.setattr(notify, "_conclusion_markdown", lambda rec: "## 结论\n小工具做好了。")
     monkeypatch.setattr(notify, "picture_of", lambda rec: picture)
     remote.remote.tick()
-    done = [m for m in remote.sent if "协作好了" in (m.get("text") or "")]
+    done = [m for m in remote.sent if (m.get("text") or "").startswith("◈ TEAM #5f3c2a\n🟢 做个小工具 · 完成")]
     assert len(done) == 1 and "小工具做好了" in done[0]["text"] and "/teams/5f3c2a10-team-q/conclusion" in done[0]["text"]
     assert remote.sent[-1].get("photo") == str(picture)
     assert remote.remote.jobs() == {}
@@ -334,7 +336,7 @@ def test_qq_team_command_picks_a_workflow(remote, monkeypatch):
                         created.append((goal, auto, workflow)) or {"id": "5f3c2a10-team-m", "title": goal})
     _dispatch(remote.remote, _event("qqbot", QQ_USER, "/team 直接 多模型 给 HaloWebUI 加按钮"))
     assert created == [("给 HaloWebUI 加按钮", True, "dev_pipeline")]
-    assert "（多模型研发）" in remote.sent[-1]["text"]
+    assert remote.sent[-1]["text"].startswith("◈ TEAM #5f3c2a · 多模型研发\n🔵 给 HaloWebUI 加按钮 · 已交给负责人做计划\n")
 
 
 def test_qq_prompt_replies_parse():
@@ -376,7 +378,8 @@ def test_qq_team_question_comes_in_full_and_an_answer_goes_to_the_member(remote,
     asks = [m for m in remote.sent if "在任务「合成方案」里问你" in m["text"]]
     assert len(asks) == 1
     text = asks[0]["text"]
-    assert text.startswith("【#1】❓") and "方案 A 还是方案 B" in text and "回「答 你的回答」" in text
+    assert text.split("\n")[:2] == ["◈ TEAM #9a8b7c", "【#1】🟣 加按钮 · 等你回复"]  # the number under the eyebrow
+    assert "│ 方案 A 还是方案 B" in text and "回「答 你的回答」" in text
     assert "<b>" not in text and "回复这条消息" not in text and "请到网页看" not in text
 
     posted = []
@@ -412,7 +415,7 @@ def test_qq_team_failure_retries_with_a_note_or_the_leads_advice(remote, monkeyp
     _qq_team_board(monkeypatch, [fail, other])
     remote.remote.tick()
     fails = [m["text"] for m in remote.sent if "失败" in m["text"]]
-    assert [t[:4] for t in fails] == ["【#1】", "【#2】"]
+    assert [t.split("\n")[1][:4] for t in fails] == ["【#1】", "【#2】"]
     assert "「按建议」" in fails[0] and "「按建议」" not in fails[1] and "address already in use" in fails[0]
 
     import halowebui_teams.teams as teams
@@ -447,7 +450,7 @@ def test_qq_failure_waits_for_the_leads_diagnosis_without_a_generic_notice(remot
     _qq_team_board(monkeypatch, [{"id": "t_dddd", "title": "x", "member": "m", "sub_status": "", "status": "triage"}])
     remote.remote.tick()
     remote.remote.tick()
-    assert [m["text"][:12] for m in remote.sent] == ["🟣 协作「加按钮」需要你"]
+    assert [m["text"].split("\n")[:3] for m in remote.sent] == [["◈ TEAM #9a8b7c", "🟣 加按钮 · 需要你处理", "请到网页看。"]]
 
 
 def test_qq_work_command_starts_the_work_workflow(remote, monkeypatch):

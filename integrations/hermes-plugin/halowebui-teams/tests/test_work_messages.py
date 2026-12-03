@@ -4,6 +4,7 @@ who took over from whom and why, the review policy and the review before release
 from halowebui_teams import chat_progress as chat, notify, progress
 from test_chat_progress import _snapshot, _task
 from test_tg import linked  # noqa: F401 — the linked fixture
+from tg_html import assert_plain, assert_telegram_html
 
 STRATEGY = {"preset_label": "深度多模型", "review": {"text": "原作者修 · 前后端分开修 · 复审 1 轮"},
             "audit": {"enabled": True, "text": "交付前独立审查（Codex，最多 2 轮）"}}
@@ -23,14 +24,15 @@ def test_the_card_shows_models_switch_reasons_and_the_strategy(linked, monkeypat
               "steps": [{"key": "review", "label": "交付前独立审查（Codex，最多 2 轮）", "status": "running"}],
               "audit_switches": [{"text": "codex 不可用（额度用完），改由 cchclaude 审查"}]}
     view = chat.view_from_snapshot(_snapshot(tasks=tasks, strategy=STRATEGY, deploy=deploy))
-    text = chat.render_qq(view)
-    assert "codex · gpt-6.2-astra (xhigh)" in text
-    assert "↪ officlaude → codex：官方 Claude 额度用完" in text and "已兜底切换" not in text
-    assert "T2 任务 2 · 开发者 · codex · opus (high)" in text  # not started yet: what it is set to run with
+    text = assert_plain(chat.render_qq(view))
+    assert "│ codex · gpt-6.2-astra (xhigh) · 开发者\n│ ↪ officlaude → codex：官方 Claude 额度用完" in text
+    assert "已兜底切换" not in text
+    assert "│ 🟡 T2 任务 2 · 待执行\n│ codex · opus (high) · 开发者" in text  # not started yet: what it is set to run with
     assert "暂停问你，请选择执行来源后重试" in text and "↪ codex → 等你换" not in text
     assert "🧭 深度多模型 · 原作者修 · 前后端分开修 · 复审 1 轮 · 交付前独立审查（Codex，最多 2 轮）" in text
-    assert "● 交付前独立审查（Codex，最多 2 轮）" in text and "↪ codex 不可用（额度用完），改由 cchclaude 审查" in text
+    assert "🚀 发布 ● 交付前独立审查（Codex，最多 2 轮）" in text and "↪ codex 不可用（额度用完），改由 cchclaude 审查" in text
     telegram, _ = chat.render_telegram(view)
+    assert_telegram_html(telegram)
     assert "↪ officlaude → codex：官方 Claude 额度用完" in telegram
 
 
@@ -40,7 +42,7 @@ def test_a_qq_milestone_says_why_a_task_switched():
                                                            trail=[{"from": "codex", "to": "officlaude",
                                                                    "reason": "维护中"}])]))
     message = chat.qq_milestone_message(chat.qq_milestone_state(before), after)
-    assert "T1 任务 1 已切换到 officlaude（codex 维护中）" in message
+    assert "↪ T1 任务 1 · 已切换到 officlaude（codex 维护中）" in assert_plain(message)
 
 
 def test_the_plan_card_lists_each_members_model_and_the_strategy():
@@ -56,9 +58,10 @@ def test_the_plan_card_lists_each_members_model_and_the_strategy():
         "tasks": [{"key": "T1", "title": "写后端", "member": "codex-dev", "depends_on": []}],
         "strategy": STRATEGY}}
     text, _ = notify.plan_message(team, started=True)
-    assert "• codex-dev · Codex 后端开发 · codex · gpt-6.2-astra (xhigh)" in text
-    assert "• alt-planner · Codex 第二方案 · codex · 强度 high（不可用时暂停问你）" in text
-    assert "• plan · Hermes 规划 · Hermes · gpt-chat (high)" in text
+    assert_telegram_html(text)
+    assert "<b>codex-dev</b> · Codex 后端开发\n  codex · gpt-6.2-astra (xhigh)\n" in text
+    assert "<b>alt-planner</b> · Codex 第二方案\n  codex · 强度 high（不可用时暂停问你）\n" in text
+    assert "<b>plan</b> · Hermes 规划\n  Hermes · gpt-chat (high)</blockquote>" in text
     assert "🧭 原作者修 · 前后端分开修 · 复审 1 轮 · 交付前独立审查（Codex，最多 2 轮）" in text
 
 
@@ -68,10 +71,14 @@ def test_the_deploy_notice_reports_the_review_and_switches():
         "steps": [{"key": "review", "status": "done", "detail": "第 1 轮审查通过（cchclaude）"}],
         "audit_switches": [{"text": "codex 不可用（额度用完），改由 cchclaude 审查"}]}}}
     text, _ = notify.deploy_message(done)
+    assert_telegram_html(text)
+    assert text.split("\n")[1] == "🟢 <b>加开关</b> · 推送部署完成"
     assert "🔍 交付前独立审查：第 1 轮审查通过（cchclaude）" in text and "↪ codex 不可用（额度用完），改由 cchclaude 审查" in text
     failed = {**done, "project": {"name": "HaloWebUI", "deploy": {
         "status": "failed", "step": "review", "error": "Codex 第 2/2 轮审查未通过，已暂停自动合并；请查看部署日志后处理"}}}
     text, buttons = notify.deploy_message(failed)
+    assert_telegram_html(text)
+    assert text.split("\n")[1] == "🔴 <b>加开关</b> · 推送部署失败"
     assert "审查意见在协作台「变更」的部署日志里" in text and buttons[0] == [("🔁 重试推送部署", "cb:dp:t-1")]
     assert "\n\n" not in text.split("推送部署失败", 1)[1]
 

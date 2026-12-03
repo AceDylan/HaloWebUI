@@ -9,7 +9,7 @@ import re
 import time
 from typing import Optional
 
-from . import link, progress, teams, vault_archive
+from . import card_text, link, progress, teams, vault_archive
 from .common import board_slug, now, read_team, redact, team_boards, valid_team_id
 from .notify import duration, plain
 
@@ -28,15 +28,16 @@ _SUMMARY_STAGES = {"plan_ready": "approval", "plan_failed": "plan_failed", "star
 _STAGE_LABELS = {**progress.STAGE_LABELS, "plan_failed": "计划没做成", "start_failed": "启动失败", "cancelled": "已取消"}
 _STAGE_STEPS = {"plan": "计划", "approve": "批准", "run": "执行", "conclude": "结论", "check": "验收",
                 "deploy": "发布"}
-_TASK_STATES = {"done": ("✅", ""), "archived": ("✅", ""), "running": ("🔵", "执行中"),
-                "review": ("🔵", "审查中"), "queued": ("⏳", "排队中"), "waiting_deps": ("⏳", "待执行"),
-                "waiting_user": ("❓", "等你回复"), "quota_wait": ("⏸", "等待额度"), "failed": ("⚠️", "失败"),
-                "blocked": ("⚠️", "受阻"), "triage": ("⚠️", "需处理"), "stopped": ("⏹", "已停止")}
-_STEP_ICONS = {"done": "✓", "active": "●", "running": "●", "pending": "○", "failed": "✗", "skipped": "—"}
+_STATE_WORDS = {"done": "", "archived": "", "running": "执行中", "review": "审查中", "queued": "排队中",
+                "waiting_deps": "待执行", "waiting_user": "等你回复", "quota_wait": "等待额度", "failed": "失败",
+                "blocked": "受阻", "triage": "需处理", "stopped": "已停止"}
+_TASK_STATES = {key: (card_text.LAMPS[key], word) for key, word in _STATE_WORDS.items()}
 _DEPLOY_LABELS = {"interrupted": "发布已中断，等待恢复", "succeeded": "发布完成", "failed": "发布失败", "skipped": "已跳过发布"}
 _SELECTOR = re.compile(r"([\w]+)(?:[\s:：]+([0-9a-f][0-9a-f-]*))?", re.IGNORECASE)
 _TAG = re.compile(r"</?[A-Za-z][\w-]*(?:\s+[^<>]*)?/?>")
 _DONE = ("done", "archived")
+# tasks a card always shows first: at work, or waiting on the user, a quota or a fix
+_WATCH = ("running", "quota_wait", "review", "waiting_user", "failed", "blocked", "triage")
 
 
 def parse_progress_query(args: str) -> Optional[str]:
@@ -105,6 +106,7 @@ def _make_view(team: dict, stage: dict, tasks: list[dict], *, status: str, board
     return {
         "team_id": team_id, "board": team.get("board"), "title": team.get("title") or board.get("title") or "协作",
         "workflow": team.get("workflow") or board.get("workflow") or "auto",
+        "mode": card_text.mode_word(team, board),
         "status": status, "phase": phase, "stage_key": key,
         "stage_label": "等待自动发布" if deploy_pending else stage.get("label") or _STAGE_LABELS.get(key, key),
         "stage_now": "" if deploy_pending else stage.get("now") or team.get("error") or "",
@@ -327,7 +329,7 @@ def _eta(view: dict) -> str:
 
 
 def _task_name(task: dict) -> str:
-    return " ".join(filter(None, (_text(task["key"], 14), _text(task["title"], 62))))
+    return " ".join(filter(None, (_text(task["key"], 14), _text(task["title"], 62)))) or "任务"
 
 
 def _resume_text(task: dict) -> str:
@@ -335,90 +337,121 @@ def _resume_text(task: dict) -> str:
     return f"约 {time.strftime('%m-%d %H:%M', time.localtime(stamp))} 自动继续" if stamp else "额度恢复后自动继续"
 
 
-def _task_lines(task: dict) -> list[str]:
+def _task_lines(task: dict, *, telegram: bool = False) -> list[str]:
+    """A task's capsule, 1–4 lines: ``<lamp> <b>T2 标题</b> · 状态 / 用时``; ``执行器 · 模型 (强度) · 成员``;
+    who took over from whom and why (``↪``); what it is doing / why it stopped / when it resumes (``└``)."""
     sub = task["sub_status"]
-    icon, status = _TASK_STATES.get(sub, _TASK_STATES.get(task["status"], ("○", "")))
-    executor = _text(task["executor"], 24)
-    details = [f"{icon} {_task_name(task)}", _text(task["member"], 26), executor, _text(task["model"], 32), status]
+    lamp, word = _TASK_STATES.get(sub, _TASK_STATES.get(task["status"], ("○", "")))
+    timing = ""
     if task["started_at"] and (task["completed_at"] or task["status"] == "running"):
         took = duration((task["completed_at"] or now()) - task["started_at"])
-        details.append(("已跑 " if task["status"] == "running" else "") + took)
-    switch = task.get("switch") or {}
-    if task["trail_len"] and not switch:
-        details.append("已兜底切换")
+        timing = ("已跑 " if task["status"] == "running" else "用时 ") + took
     if sub == "waiting_deps" and task["wait_keys"]:
-        details.append("等 " + _text("、".join(task["wait_keys"]), 60))
-    lines = [" · ".join(filter(None, details))]
+        word = "等 " + _text("、".join(task["wait_keys"]), 60)
+    if word == "执行中" and timing:
+        word = ""  # 「已跑 5 分钟」 says it
+    tail = " · ".join(filter(None, (word, timing)))
+    gear = " · ".join(filter(None, (_text(task["executor"], 24), _text(task["model"], 32), _text(task["member"], 26))))
+    switch = task.get("switch") or {}
+    handover = ""
     if switch and not (switch.get("to") is None and sub in ("failed", "blocked")):
         # 「谁 → 谁，因为什么」 (a stop for want of a runner is the block reason below)
-        lines.append(f"   ↪ {_text(switch.get('from'), 24)} → {_text(switch.get('to') or '等你换', 24)}："
-                     f"{_text(switch.get('reason'), 100)}")
+        handover = (f"↪ {_text(switch.get('from'), 24)} → {_text(switch.get('to') or '等你换', 24)}："
+                    f"{_text(switch.get('reason'), 100)}")
+    elif task["trail_len"] and not switch:
+        handover = "↪ 已兜底切换"
     detail = (_resume_text(task) if sub == "quota_wait" else task["block_reason"]
               if sub in ("failed", "blocked", "triage", "waiting_user") else task["activity"])
-    if detail := _text(detail, 140):
-        lines.append("   └ " + detail)
-    return lines
+    detail = _text(detail, 140)
+    if telegram:
+        first = f"{lamp} <b>{_escape_line(_task_name(task))}</b>" + (f" · {_escape_line(tail)}" if tail else "")
+        rest = [_escape_line(line) for line in (gear, handover, "└ " + detail if detail else "") if line]
+    else:
+        first = f"{lamp} {_task_name(task)}" + (f" · {tail}" if tail else "")
+        rest = [line for line in (gear, handover, "└ " + detail if detail else "") if line]
+    return [first, *rest]
 
 
-def _card_lines(view: dict) -> tuple[list[str], list[str]]:
-    title = _text(view["title"], 80)
-    head = f"📊 {title} · {_text(view['stage_label'], 40)}"
+def _card_lines(view: dict, *, telegram: bool) -> tuple[list[str], list[str]]:
+    """(head, release) of a card, formatted for the platform: eyebrow and title, energy bar, stage rail,
+    readouts (⏱ 📍 🧭); the release's own rail with its take-overs and error."""
+    line = _escape_line if telegram else str
+    head = card_text.head(view["team_id"], view.get("mode") or "", _text(view["title"], 80),
+                          _text(view["stage_label"], 40), telegram=telegram)
     if view["total"]:
-        head += f" ({view['done']}/{view['total']})"
-    rail = " → ".join(f"{_STAGE_STEPS[s['key']]} {_STEP_ICONS.get(s.get('state'), '○')}"
-                      for s in view["steps"] if s.get("key") in _STAGE_STEPS)
-    lines = [head, rail]
+        head.append(card_text.energy(view["done"], view["total"], telegram=telegram))
+    head.append(card_text.rail((_STAGE_STEPS[s["key"]], s.get("state")) for s in view["steps"]
+                               if s.get("key") in _STAGE_STEPS))
     elapsed = duration((view["finished_at"] or now()) - view["started_at"]) if view["started_at"] else ""
     timing = " · ".join(filter(None, (f"{'用时' if view['finished_at'] else '已用'} {elapsed}" if elapsed else "", _eta(view))))
     if timing:
-        lines.append("⏱ " + timing)
+        head.append(line("⏱ " + timing))
     if detail := _text(view["stage_now"], 160):
-        lines.append("📍 " + detail)
+        head.append(line("📍 " + detail))
     if strategy := _text(view.get("strategy"), 200):
-        lines.append("🧭 " + strategy)
+        head.append(line("🧭 " + strategy))
     deploy = view["deploy"] or {}
-    footer = []
+    release = []
     if deploy:
-        label = _DEPLOY_LABELS.get(deploy.get("status"), "发布进度")
-        steps = " → ".join(f"{_STEP_ICONS.get(step.get('status'), '○')} {_text(step.get('label') or step.get('key'), 34)}"
-                           for step in (deploy.get("steps") or [])[:8])
-        footer.append(f"🚀 {label}：{steps}" if steps else f"🚀 {label}")
+        label = _DEPLOY_LABELS.get(deploy.get("status"), "发布")
+        steps = card_text.rail((_text(step.get("label") or step.get("key"), 34), step.get("status"))
+                               for step in (deploy.get("steps") or [])[:8])
+        release.append(line(f"🚀 {label} {steps}" if steps else f"🚀 {label}"))
         for switch in (deploy.get("audit_switches") or [])[-2:]:
-            footer.append("↪ " + _text((switch or {}).get("text"), 160))
+            release.append(line("↪ " + _text((switch or {}).get("text"), 160)))
         if error := _text(deploy.get("error"), 180):
-            footer.append("⚠️ " + error)
-    return lines, footer
+            release.append(line("⚠️ " + error))
+    return head, release
 
 
-def _card(view: dict, head: list[str], footer: list[str], *, telegram: bool) -> str:
-    def size(line: str) -> int:
-        return len(line.encode("utf-16-le")) // 2
+def _size(text: str) -> int:
+    return len(text.encode("utf-16-le")) // 2
 
+
+def _card(view: dict, *, telegram: bool, footer: Optional[list[str]] = None) -> str:
+    """The whole card within ``CARD_MAX_CHARS`` (UTF-16, tags included): the tasks that fit, the
+    running / blocked ones first, shown in board order; the rest is counted (「… 还有 N 个任务」).
+    Telegram: one quote; on a board of more than ``EXPAND_OVER`` tasks, the ones to look at
+    (``_WATCH``) in a quote of their own, the others in a folded one under it."""
+    head, release = _card_lines(view, telegram=telegram)
+    footer = footer or []
     tasks = view["tasks"]
+    expandable = len(tasks) > card_text.EXPAND_OVER
+    frame = f"┌ 任务 {view['done']}/{view['total']}" if view["total"] else "┌ 任务"
+    wrapper = (len("<blockquote></blockquote>") + (len("\n<blockquote expandable></blockquote>") if expandable else 0)
+               if telegram else _size(frame) + len("\n└\n"))
+    fixed = "\n\n".join("\n".join(part) for part in (head, release, footer) if part)
+    remaining = CARD_MAX_CHARS - _size(fixed) - len("\n\n") - wrapper - 60
+    gap = "\n\n" if telegram else f"\n{card_text.QQ_EDGE}\n"
     rows: dict[int, list[str]] = {}
-    remaining = CARD_MAX_CHARS - size("\n".join([*head, "", "", *footer])) - 60
     # Keep active/blocked tasks visible even on a large board; present the selected rows in board order.
-    ordered = sorted(enumerate(tasks), key=lambda pair: pair[1]["sub_status"] not in
-                     ("running", "quota_wait", "review", "waiting_user", "failed", "blocked", "triage"))
+    ordered = sorted(enumerate(tasks), key=lambda pair: pair[1]["sub_status"] not in _WATCH)
     for index, task in ordered:
-        lines = _task_lines(task)
-        if telegram:
-            lines = [_escape_line(line) for line in lines]
-        cost = size("\n".join(lines)) + 1
+        lines = _task_lines(task, telegram=telegram)
+        cost = _size("\n".join(lines if telegram else card_text.edge(lines))) + len(gap)
         if cost > remaining:
             break
         rows[index] = lines
         remaining -= cost
-    body = [line for index in sorted(rows) for line in rows[index]]
-    if len(rows) < len(tasks):
-        body.append(f"… 还有 {len(tasks) - len(rows)} 个任务，完整列表见工作台")
-    return "\n\n".join("\n".join(part) for part in (head, body, footer) if part)
+    blocks = [rows[index] for index in sorted(rows)]
+    more = f"… 还有 {len(tasks) - len(rows)} 个任务，完整列表见工作台" if len(rows) < len(tasks) else ""
+    if telegram:
+        shown = [(not expandable or tasks[index]["sub_status"] in _WATCH, "\n".join(rows[index])) for index in sorted(rows)]
+        watch = [text for first, text in shown if first]
+        rest = [text for first, text in shown if not first]
+        if more:
+            (rest if rest or not watch else watch).append(more)
+        body_lines = [quote for quote in (card_text.blockquote(["\n\n".join(watch)]),
+                                          card_text.blockquote(["\n\n".join(rest)], expandable=True)) if quote]
+    else:
+        listed = [line for i, block in enumerate(blocks) for line in ([""] if i else []) + block]
+        if more:
+            listed += [""] * bool(listed) + [more]
+        body_lines = card_text.framed(frame[2:], listed) if listed else []
+    return "\n\n".join("\n".join(part) for part in (head, release, body_lines, footer) if part)
 
 
 def render_telegram(view: dict, *, finalized: bool = False) -> tuple[str, list]:
-    head, footer = _card_lines(view)
-    head, footer = ([_escape_line(line) for line in lines] for lines in (head, footer))
-    head[0] = f"<b>{head[0]}</b>"
     row = []
     if not finalized and is_active(view):
         row.append(("🔄 刷新进度", f"cb:pr:{view['team_id']}"))
@@ -426,16 +459,16 @@ def render_telegram(view: dict, *, finalized: bool = False) -> tuple[str, list]:
         row.append(("🌐 打开工作台", "url:" + view["url"]))
     deploy = view["deploy"] or {}
     ci = [("🔗 查看 CI", "url:" + deploy["ci_url"])] if deploy.get("ci_url") else []
-    return _card(view, head, footer, telegram=True), [buttons for buttons in (row, ci) if buttons]
+    return _card(view, telegram=True), [buttons for buttons in (row, ci) if buttons]
 
 
 def render_qq(view: dict) -> str:
-    head, footer = _card_lines(view)
+    footer = []
     for label, url in (("🔗 CI", (view["deploy"] or {}).get("ci_url")), ("🌐 工作台", view["url"])):
         if url and len(url) <= 700:
             footer.append(f"{label}：{url}")
     footer.append("发 /team 进度 随时刷新")
-    return _card(view, head, footer, telegram=False)
+    return _card(view, telegram=False, footer=footer)
 
 
 def _digest(value: list) -> str:
@@ -486,19 +519,23 @@ def qq_milestone_message(prev: Optional[dict], view: dict) -> Optional[str]:
         name, executor = _task_name(task), _text(task["executor"], 24)
         if task["status"] in _DONE and old.get("status") not in _DONE:
             took = duration(task["completed_at"] - task["started_at"]) if task["completed_at"] and task["started_at"] else ""
-            task_updates.append(f"✅ {name} 已完成" + (f"（{took}）" if took else ""))
+            task_updates.append(f"{card_text.DONE} {name} · 完成" + (f" · 用时 {took}" if took else ""))
         elif task["sub_status"] == "quota_wait" and old.get("sub_status") != "quota_wait":
-            task_updates.append(f"⏸ {name} 等待 {executor or '执行器'} 额度，{_resume_text(task)}")
+            task_updates.append(f"{card_text.QUOTA} {name} · 等待 {executor or '执行器'} 额度，{_resume_text(task)}")
         elif task["trail_len"] > (old.get("trail_len") or 0):
             switch = task.get("switch") or {}
             why = f"（{_text(switch.get('from'), 24)} {_text(switch.get('reason'), 80)}）" if switch.get("reason") else ""
-            task_updates.append(f"🔁 {name} 已切换到 {executor or '备用执行器'}{why}")
+            task_updates.append(f"↪ {name} · 已切换到 {executor or '备用执行器'}{why}")
         elif task["status"] == "running" and old.get("status") != "running":
-            task_updates.append(f"🔵 开始执行：{name}" + (f"（{executor}）" if executor else ""))
+            task_updates.append(f"{card_text.RUNNING} {name} · 开始执行" + (f"（{executor}）" if executor else ""))
     if not updates and not task_updates:
         return None
-    lines = [f"📌 协作「{_text(view['title'], 60)}」进度 {view['done']}/{view['total']}", *updates, *task_updates[:6]]
+    # short (it comes often): the eyebrow, the title with its energy bar, what changed
+    lines = card_text.head(view["team_id"], view.get("mode") or "", _text(view["title"], 60),
+                           card_text.energy(view["done"], view["total"], telegram=False), telegram=False)
+    lines += [*updates, *task_updates[:6]]
     if len(task_updates) > 6:
         lines.append(f"… 另有 {len(task_updates) - 6} 个任务状态变化")
-    lines.append(" · ".join(filter(None, (_eta(view), "发 /team 进度 看详情"))))
+    eta = _eta(view)
+    lines.append(f"⏱ {eta} · 发 /team 进度 看详情" if eta else "发 /team 进度 看详情")
     return "\n".join(lines)

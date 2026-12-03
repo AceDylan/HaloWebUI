@@ -24,7 +24,7 @@ import time
 from pathlib import Path
 from typing import Any, Optional
 
-from . import link
+from . import card_text, link
 from .common import logger, now, read_team, update_team
 from .runners import with_effort
 
@@ -36,6 +36,7 @@ NOTIFIED_KEEP = 200
 # sends a long notice in several messages); only beyond this is the rest left to the page.
 TEXT_MAX = 30000
 DIAGNOSIS_WAIT = 120        # a failure notice waits this long for the lead's diagnosis
+DONE_FOLD_OVER = 600        # a result longer than this (characters, as shown) folds in the done notice
 ACCEPTANCE_WAIT = 180       # the done notice waits this long for the lead's acceptance check
 PROGRESS_FIRST_DELAY = 20
 PROGRESS_MILESTONE_GAP = 10
@@ -147,6 +148,13 @@ def _open_row(team_id: str, label: str = "🌐 在网页看", suffix: str = "") 
     return [(label, "url:" + url)] if url else []
 
 
+def _head(team: dict, tail: str, lamp: str = "", *, title: Any = None, html_tail: bool = False) -> list[str]:
+    """A notice's two header lines: ``TEAM #1e2199 · /work 深度`` over ``<lamp> <b>title</b> · tail``."""
+    return card_text.head(team.get("team_id") or team.get("id"), card_text.mode_word(team),
+                          clip(title if title is not None else team.get("title"), 60), tail, lamp=lamp,
+                          html_tail=html_tail)
+
+
 def plan_message(team: dict, *, started: bool = False) -> tuple[str, list]:
     """The plan card: who does what, in which order; approve / cancel. ``started``: the plan was
     approved on its own (「直接开始」) — the same card as a notice, without the buttons."""
@@ -157,7 +165,8 @@ def plan_message(team: dict, *, started: bool = False) -> tuple[str, list]:
     head = "已直接开始" if started else "计划好了"
     if plan.get("effort") == "quick":
         head += " · 快答"
-    lines = [f"{'🚀' if started else '🧭'} <b>{esc(clip(team.get('title') or plan.get('title'), 60))}</b> · {head}"]
+    lines = _head(team, head, card_text.RUNNING if started else card_text.YOURS,
+                  title=team.get("title") or plan.get("title"))
     if team.get("status") == "start_failed" and team.get("error"):
         lines.append(f"⚠️ 没能直接开始：{esc(clip(team['error'], 300))}。看过计划后可以手动批准。")
     if plan.get("summary"):
@@ -169,7 +178,8 @@ def plan_message(team: dict, *, started: bool = False) -> tuple[str, list]:
         lines.append(f"📁 在项目 <b>{esc(project.get('name'))}</b> 里做：团队开自己的分支，不碰你的工作区；"
                      f"{ship_hint}" + ("（目标里点名了它）" if project.get("auto") else ""))
     lines.append("")
-    lines.append(f"<b>成员 {len(members)} 位</b>")
+    lines.append(f"<b>乘组 {len(members)} 位</b>")
+    crew = []
     for m in members[:12]:
         runner = m.get("runner") or m.get("executor") or "hermes"
         note = f"（{esc(clip(m.get('runner_note'), 60))}）" if m.get("runner_note") else ""
@@ -178,27 +188,31 @@ def plan_message(team: dict, *, started: bool = False) -> tuple[str, list]:
         effort = settings.get("effort") or ""
         model = f" · {esc(with_effort(shown or '', effort) or ('强度 ' + effort if effort else ''))}" if shown or effort else ""
         pause = "（不可用时暂停问你）" if m.get("on_fail") == "pause" else ""
-        lines.append(f"• {esc(m.get('name'))} · {esc(clip(m.get('role'), 24))} · {esc(RUNNER_LABEL.get(runner, runner))}"
-                     f"{model}{note}{pause}")
+        crew.append(f"<b>{esc(m.get('name'))}</b> · {esc(clip(m.get('role'), 24))}")
+        crew.append(f"  {esc(RUNNER_LABEL.get(runner, runner))}{model}{note}{pause}")
     if len(members) > 12:
-        lines.append(f"… 还有 {len(members) - 12} 位")
+        crew.append(f"… 还有 {len(members) - 12} 位")
+    if crew:
+        lines.append(card_text.blockquote(crew, expandable=len(members) > card_text.EXPAND_OVER))
     strategy = plan.get("strategy") if isinstance(plan.get("strategy"), dict) else {}
     review = (strategy.get("review") or {}).get("text") if strategy else ""
     audit = strategy.get("audit") if isinstance(strategy.get("audit"), dict) else {}
     if review or audit.get("enabled"):
         lines.append("🧭 " + esc(" · ".join(x for x in (review, audit.get("text") if audit.get("enabled") else "") if x)))
     lines.append("")
-    lines.append(f"<b>任务 {len(tasks)} 个</b>（最多同时 {plan.get('max_parallel') or 2} 个）")
+    lines.append(f"<b>航线 {len(tasks)} 步</b>（最多同时 {plan.get('max_parallel') or 2} 个）")
     keys = {t.get("key"): i for i, t in enumerate(tasks, 1)}
+    route = []
     for i, t in enumerate(tasks[:20], 1):
         deps = [str(keys[d]) for d in t.get("depends_on") or [] if d in keys]
         wait = f"（等 {'、'.join(deps)}）" if deps else ""
-        lines.append(f"{i}. {esc(clip(t.get('title'), 40))} — {esc(t.get('member'))}{wait}")
+        route.append(f"{i}. {esc(clip(t.get('title'), 40))} — {esc(t.get('member'))}{wait}")
     if len(tasks) > 20:
-        lines.append(f"… 还有 {len(tasks) - 20} 个")
+        route.append(f"… 还有 {len(tasks) - 20} 个")
+    if route:
+        lines.append(card_text.blockquote(route))
     lead = (plan.get("lead_model") or {}).get("model") if isinstance(plan.get("lead_model"), dict) else ""
     if lead:
-        lines.append("")
         lines.append(f"负责人模型：{esc(lead)}")
     lines.append("")
     if started:
@@ -215,9 +229,9 @@ def plan_message(team: dict, *, started: bool = False) -> tuple[str, list]:
 
 def plan_failed_message(team: dict) -> tuple[str, list]:
     team_id = team["id"]
-    text = (f"⚠️ <b>{esc(clip(team.get('title'), 60))}</b> · 负责人没做出计划\n"
-            f"{esc(clip(team.get('error') or '原因未知', 600))}\n\n"
-            "<i>回复这条消息补充要求，会按它重新规划。</i>")
+    text = "\n".join([*_head(team, "负责人没做出计划", card_text.TROUBLE),
+                      f"⚠️ {esc(clip(team.get('error') or '原因未知', 600))}", "",
+                      "<i>回复这条消息补充要求，会按它重新规划。</i>"])
     buttons = [[("🔄 重新规划", f"cb:rp:{team_id}"), ("✖ 取消", f"cb:cx:{team_id}")]]
     row = _open_row(team_id)
     if row:
@@ -232,16 +246,19 @@ def _member_role(team: dict, name: str) -> str:
     return ""
 
 
+def _task_label(task: dict) -> str:
+    return esc(clip(" ".join(filter(None, (str(task.get("key") or ""), str(task.get("title") or "")))), 48))
+
+
 def ask_message(team: dict, task: dict) -> tuple[str, list]:
     run = task.get("current_run") or {}
     question = run.get("question") or task.get("block_reason") or "（没有写问题内容，去网页看日志）"
     role = _member_role(team, task.get("member"))
     who = f"{esc(task.get('member'))}{f'（{esc(role)}）' if role else ''}"
-    text = (f"❓ <b>{esc(clip(team.get('title'), 60))}</b>\n"
-            f"{who} 在任务「{esc(clip(task.get('title'), 40))}」里问你：\n\n"
-            f"{esc(clip(plain(question), TEXT_MAX))}")
+    lines = [*_head(team, "等你回复", card_text.YOURS), f"❓ {who} 在任务「{_task_label(task)}」里问你：",
+             card_text.blockquote([esc(clip(plain(question), TEXT_MAX))])]  # what to answer: never folded
     lead_line, lead_buttons = _diagnosis_lines(team, task)
-    text += lead_line + "\n\n<i>直接回复这条消息就是回答它。</i>"
+    text = "\n".join(line for line in lines if line) + lead_line + "\n\n<i>直接回复这条消息就是回答它。</i>"
     buttons = [lead_buttons] if lead_buttons else []
     row = _open_row(team["team_id"])
     if row:
@@ -266,11 +283,11 @@ def _diagnosis_lines(team: dict, task: dict) -> tuple[str, list]:
 
 def fail_message(team: dict, task: dict) -> tuple[str, list]:
     word = "受阻" if task.get("sub_status") == "blocked" else "失败"
-    text = (f"⚠️ <b>{esc(clip(team.get('title'), 60))}</b>\n"
-            f"{esc(task.get('member'))} 的任务「{esc(clip(task.get('title'), 40))}」{word}：\n"
-            f"{esc(clip(plain(task.get('block_reason') or '原因未知'), TEXT_MAX))}")
+    lines = [*_head(team, f"任务{word}", card_text.TROUBLE),
+             f"⚠️ {esc(task.get('member'))} 的任务「{_task_label(task)}」{word}：",
+             card_text.quote_text(esc(clip(plain(task.get('block_reason') or '原因未知'), TEXT_MAX)))]
     lead_line, first = _diagnosis_lines(team, task)
-    text += lead_line + "\n\n<i>回复这条消息写补充说明，会带着说明重试。</i>"
+    text = "\n".join(line for line in lines if line) + lead_line + "\n\n<i>回复这条消息写补充说明，会带着说明重试。</i>"
     buttons = [[*first, ("🔁 重试", f"cb:rt:{team['team_id']}:{task['id']}")]]
     row = _open_row(team["team_id"])
     if row:
@@ -289,14 +306,26 @@ def done_message(team: dict, snap: dict, markdown: str) -> tuple[str, list]:
     finished = max(team.get("completed_at") or 0, conclusion.get("generated_at") or 0,
                    (conclusion.get("acceptance") or {}).get("at") or 0) or now()
     took = duration(finished - started) if started else ""
-    head = (f"✅ <b>{esc(clip(team.get('title'), 60))}</b> · 完成\n"
-            f"{done}/{len(tasks)} 个任务{' · 用时 ' + took if took else ''}")
+    lines = _head(team, "完成", card_text.DONE)
+    cells = card_text.bar(done, len(tasks))
+    lines.append((f"<code>{cells}</code> " if cells else "") + f"{done}/{len(tasks)} 个任务"
+                 + (f" · 用时 {took}" if took else ""))
+    # then, each on its own lines: the check against the goal, how it shipped (or its branch), the archive
+    sections: list[str] = []
+    acceptance = (team.get("conclusion") or {}).get("acceptance") or {}
+    if acceptance.get("status") == "ready":
+        if acceptance.get("verdict") == "met":
+            sections.append("🎯 负责人验收：目标已达成")
+        else:
+            sections.append(f"🎯 负责人验收：{esc(clip(acceptance.get('summary'), 200)) or '没有完全达成'}")
+            sections += [f"  ○ {esc(clip(g.get('title'), 40))}：{esc(clip(g.get('detail'), 160))}"
+                         for g in (acceptance.get("gaps") or [])[:5]]
     project = team.get("project") or {}
     can_deploy_btn = False
     shipped = deploy_lines(team)  # one message for the result and its deployment (see waits_for_deploy)
-    deploy_action = _deploy_section(team)[2] if shipped else []
+    deploy_action = _deploy_section(team)[3] if shipped else []
     if shipped:
-        head += "\n" + "\n".join(shipped)
+        sections += shipped
     elif project.get("branch"):
         from . import projects
 
@@ -316,30 +345,23 @@ def done_message(team: dict, snap: dict, markdown: str) -> tuple[str, list]:
             else:
                 tail_hint = "还没合并——在工作台「变更」里看差异，或直接点下方「推送部署」"
                 can_deploy_btn = has_diff
-            head += (f"\n📁 {esc(project.get('name'))} · 分支 <code>{esc(project['branch'])}</code>："
-                     f"{len(change.get('files') or [])} 个文件 +{change.get('added', 0)} −{change.get('removed', 0)}，"
-                     f"{tail_hint}")
+            sections.append(f"📁 {esc(project.get('name'))} · 分支 <code>{esc(project['branch'])}</code>："
+                            f"{len(change.get('files') or [])} 个文件 +{change.get('added', 0)} −{change.get('removed', 0)}，"
+                            f"{tail_hint}")
         elif dep.get("status") == "succeeded":
-            head += f"\n🚀 {esc(project.get('name'))} 已推送部署并清理分支（<code>{esc((dep.get('sha') or '')[:8])}</code>）"
-    acceptance = (team.get("conclusion") or {}).get("acceptance") or {}
-    check = ""
-    if acceptance.get("status") == "ready":
-        if acceptance.get("verdict") == "met":
-            check = "\n🎯 负责人验收：目标已达成"
-        else:
-            gaps = acceptance.get("gaps") or []
-            check = (f"\n🎯 负责人验收：{esc(clip(acceptance.get('summary'), 200)) or '没有完全达成'}\n"
-                     + "\n".join(f"  · {esc(clip(g.get('title'), 40))}：{esc(clip(g.get('detail'), 160))}" for g in gaps[:5]))
-    head += check
-    archive = (_archive_lines(team) if shipped
-               else [line for line in [vault_archive.summary_line(conclusion.get("vault_archive"), html_mode=True)] if line])
-    if archive:
-        head += "\n" + "\n".join(archive)
+            sections.append(f"🚀 {esc(project.get('name'))} 已推送部署并清理分支（<code>{esc((dep.get('sha') or '')[:8])}</code>）")
+    sections += (_archive_lines(team) if shipped
+                 else [line for line in [vault_archive.summary_line(conclusion.get("vault_archive"), html_mode=True)] if line])
+    if sections:
+        lines += ["", *sections]
     body = plain(markdown) if markdown else ""
     if not body:
-        body = "\n".join(f"• {t.get('title')}：{plain(t.get('result') or '')[:200]}" for t in tasks[:8])
+        body = "\n".join(f"{card_text.LAMPS.get(t.get('status'), '•')} {t.get('title')}：{plain(t.get('result') or '')[:200]}"
+                         for t in tasks[:8])
     tail = "\n\n<i>回复这条消息对负责人说要追加或修改什么。</i>"
-    text = head + "\n\n" + esc(clip(body, TEXT_MAX)) + tail
+    body = clip(body, TEXT_MAX)  # the notice's main part: a short one is shown whole, a long one folds
+    result = card_text.blockquote([esc(body)], expandable=len(body) > DONE_FOLD_OVER)
+    text = "\n".join(lines) + (f"\n\n{result}" if result else "") + tail
     actions = [*deploy_action]
     if can_deploy_btn:
         actions.append(("🚀 推送部署", f"cb:dp:{team['team_id']}"))
@@ -366,8 +388,8 @@ def _round_deployment(team: dict) -> dict:
     return dep if int(dep.get("started_at") or 0) >= int(team.get("completed_at") or 0) else {}
 
 
-def _deploy_section(team: dict) -> tuple[str, list[str], list]:
-    """(headline, lines, action) of the team's finished push-and-deploy run (HTML), for its own
+def _deploy_section(team: dict) -> tuple[str, str, list[str], list]:
+    """(lamp, headline, lines, action) of the team's finished push-and-deploy run (HTML), for its own
     notice and for the done notice that carries it."""
     project = team.get("project") or {}
     dep = _deployment(team)
@@ -387,16 +409,20 @@ def _deploy_section(team: dict) -> tuple[str, list[str], list]:
         if dep.get("cleanup"):
             lines.append("🧹 已清理团队分支与 worktree")
         if dep.get("note"):
-            lines.append(f"ℹ️ {esc(dep['note'])}")
-        return "🚀 推送部署完成", lines, []
+            lines.append(f"💡 {esc(dep['note'])}")
+        return card_text.DONE, "推送部署完成", lines, []
     if status == "skipped":
-        return ("⏸ 已跳过自动推送部署", [f"📁 {proj}", esc(clip(dep.get("error") or "未满足自动部署条件", 500))],
+        return (card_text.YOURS, "已跳过自动推送部署",
+                [f"📁 {proj}", "└ " + esc(clip(dep.get("error") or "未满足自动部署条件", 500))],
                 [("🚀 仍要推送部署", f"cb:dp:{team['team_id']}")])
+    steps = card_text.rail((esc(clip(step.get("label") or step.get("key"), 34)), step.get("status"))
+                           for step in (dep.get("steps") or [])[:8] if isinstance(step, dict))
     lines = [f"📁 {proj}" + (f" ({sha})" if sha else "") + (f" · 用时 {took}" if took else ""),
-             esc(clip(dep.get("error") or "原因未知，请到协作台「变更」查看日志", 800)), *_switch_lines(dep)]
+             *([steps] if steps else []),
+             "⚠️ " + esc(clip(dep.get("error") or "原因未知，请到协作台「变更」查看日志", 800)), *_switch_lines(dep)]
     if dep.get("step") == "review":
         lines.append("审查意见在协作台「变更」的部署日志里；处理好后点「重试推送部署」。")
-    return "⚠️ 推送部署失败", lines, [("🔁 重试推送部署", f"cb:dp:{team['team_id']}")]
+    return card_text.TROUBLE, "推送部署失败", lines, [("🔁 重试推送部署", f"cb:dp:{team['team_id']}")]
 
 
 def _switch_lines(dep: dict) -> list[str]:
@@ -408,8 +434,8 @@ def deploy_lines(team: dict) -> list[str]:
     """This round's finished push-and-deploy run as lines of the done notice (HTML); [] when none."""
     if _round_deployment(team).get("status") not in ("succeeded", "failed", "skipped"):
         return []
-    headline, lines, _action = _deploy_section(team)
-    return [headline, *lines]
+    _lamp, headline, lines, _action = _deploy_section(team)
+    return [f"🚀 {headline}", *lines]
 
 
 def _archive_lines(team: dict) -> list[str]:
@@ -431,9 +457,8 @@ def _ci_button(team: dict) -> list:
 
 def deploy_message(team: dict) -> tuple[str, list]:
     """Telegram notice for a finished / failed / skipped push-and-deploy run."""
-    headline, lines, action = _deploy_section(team)
-    icon, _, label = headline.partition(" ")
-    lines = [f"{icon} <b>{esc(clip(team.get('title'), 60))}</b> · {label}", *lines, *_archive_lines(team)]
+    lamp, headline, lines, action = _deploy_section(team)
+    lines = [*_head(team, headline, lamp), *lines, *_archive_lines(team)]
     buttons = [action] if action else []
     row = [*_ci_button(team), *_open_row(team["team_id"], "🌐 打开协作台")]
     if row:
@@ -506,8 +531,7 @@ def archive_notice(slug: str, team: dict) -> Optional[int]:
     version = entry.get("version_key")
     if not summary or not version:
         return None
-    title = esc(clip(team.get("title"), 60))
-    text = f"📚 <b>{title}</b> · {summary.removeprefix('📚 ')}"
+    text = "\n".join(_head(team, summary.removeprefix("📚 "), "📚", html_tail=True))
     return _send_team_notice(slug, team, f"archive:{version}", (text, []))
 
 
@@ -555,24 +579,28 @@ def change_message(team: dict, entry: dict) -> tuple[str, list]:
     """The lead's answer to something said from Telegram: its reply and, when there is one, the
     plan change to apply or discard."""
     team_id = team["team_id"]
-    title = esc(clip(team.get("title"), 60))
     if entry.get("status") == "failed":
-        return (f"⚠️ <b>{title}</b> · 负责人没能给出调整\n{esc(clip(entry.get('error'), 600))}\n\n"
-                "<i>回复这条消息再说一次。</i>"), [r for r in [_open_row(team_id)] if r]
+        lines = [*_head(team, "负责人没能给出调整", card_text.TROUBLE), f"⚠️ {esc(clip(entry.get('error'), 600))}", "",
+                 "<i>回复这条消息再说一次。</i>"]
+        return "\n".join(lines), [r for r in [_open_row(team_id)] if r]
     proposal = entry.get("proposal") or {}
-    lines = [f"🧭 <b>{title}</b> · 负责人回复", esc(clip(proposal.get("reply"), TEXT_MAX))]
-    if entry.get("status") == "ready":
-        lines += ["", "<b>计划变更</b>（应用后才生效）"]
+    ready = entry.get("status") == "ready"
+    lines = _head(team, "负责人回复", card_text.YOURS if ready else card_text.DONE)
+    if reply := card_text.quote_text(esc(clip(proposal.get("reply"), TEXT_MAX))):
+        lines.append(reply)
+    if ready:
+        changes = []
         for m in proposal.get("add_members") or []:
             runner = m.get("runner") or m.get("executor") or "hermes"
-            lines.append(f"＋ 成员 {esc(m.get('name'))} · {esc(clip(m.get('role'), 24))} · {esc(RUNNER_LABEL.get(runner, runner))}")
+            changes.append(f"＋ 成员 {esc(m.get('name'))} · {esc(clip(m.get('role'), 24))} · {esc(RUNNER_LABEL.get(runner, runner))}")
         for t in proposal.get("add_tasks") or []:
             wait = f"（等 {'、'.join(t.get('depends_on') or [])}）" if t.get("depends_on") else ""
-            lines.append(f"＋ {esc(t.get('key'))} {esc(clip(t.get('title'), 40))} — {esc(t.get('member'))}{esc(wait)}")
+            changes.append(f"＋ {esc(t.get('key'))} {esc(clip(t.get('title'), 40))} — {esc(t.get('member'))}{esc(wait)}")
         for t in proposal.get("edit_tasks") or []:
-            lines.append(f"✎ {esc(t.get('key'))} {esc(clip(t.get('title'), 40))}：改写说明{'并重试' if t.get('retry') else ''}")
+            changes.append(f"± {esc(t.get('key'))} {esc(clip(t.get('title'), 40))}：改写说明{'并重试' if t.get('retry') else ''}")
         for t in proposal.get("cancel_tasks") or []:
-            lines.append(f"✕ 取消 {esc(t.get('key'))} {esc(clip(t.get('title'), 40))}")
+            changes.append(f"✗ 取消 {esc(t.get('key'))} {esc(clip(t.get('title'), 40))}")
+        lines += ["", "<b>计划变更</b>（应用后才生效）", *filter(None, [card_text.blockquote(changes)])]
         for note in proposal.get("notes") or []:
             lines.append(f"<i>注意：{esc(clip(note, 200))}</i>")
         if team.get("state") == "completed":

@@ -558,7 +558,7 @@ def test_release_defers_archive_and_notifies_with_terminal_evidence(
 
     def send(chat, message, _buttons, *, thread_id):
         assert (chat, thread_id) == ("tg-chat", "thread")
-        if message.startswith("📚"):
+        if message.split("\n")[1].startswith("📚"):  # under the TEAM eyebrow
             assert "Obsidian：未写入知识库（没有可补充的知识）" in message
             calls.append("archive notice")
         else:
@@ -693,7 +693,8 @@ def test_archive_notice_uses_the_qq_thread_and_deduplicates_stale_snapshots(pkg,
     assert notify.archive_notice(slug, team) == 1
     assert notify.archive_notice(slug, team) is None
     assert sent == [({"platform": "qqbot", "chat_id": "qq-chat", "thread_id": "thread", "reply_to": "qq-message"},
-                     "📚 协作台 <复核> · Obsidian：未写入知识库（已有笔记）\n🌐 协作台：https://example.test/team")]
+                     f"◈ TEAM #{team_id[:6]} · 自由协作\n📚 协作台 <复核> · Obsidian：未写入知识库（已有笔记）\n"
+                     "🌐 协作台：https://example.test/team")]
 
 
 def test_public_state_cleans_a_historical_reason_and_keeps_internal_fields_private():

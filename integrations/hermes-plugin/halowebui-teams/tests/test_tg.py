@@ -9,8 +9,17 @@ from types import SimpleNamespace
 
 import pytest
 
+from tg_html import assert_telegram_html
+
 TG_USER = "5550001"
 OWNER = "u1"
+
+
+def _is_done(message):
+    """The done notice: 「🟢 <b>标题</b> · 完成」 under its eyebrow."""
+    lines = message["text"].split("\n")
+    return len(lines) > 1 and lines[0].startswith("<code>TEAM #") and lines[1].startswith("🟢 <b>") \
+        and lines[1].endswith("· 完成")
 
 
 def _kb():
@@ -135,9 +144,10 @@ def test_done_notice_carries_the_conclusion(pkg, team_id, plan_dict, linked):
         kb.complete_task(conn, first["tasks"]["T3"], result="评审通过", summary="评审通过")
     _tick(pkg, team_id, linked)  # completes; the conclusion is written synchronously in tests
     _tick(pkg, team_id, linked)
-    done = [m for m in linked.sent if m["text"].startswith("✅")]
+    done = [m for m in linked.sent if _is_done(m)]
     assert len(done) == 1
-    assert "3/3 个任务" in done[0]["text"]
+    assert "<code>▰▰▰▰▰▰▰▰▰▰</code> 3/3 个任务" in done[0]["text"]
+    assert_telegram_html(done[0]["text"])
     assert any(b.endswith(f"/teams/{team_id}/conclusion") for b in _buttons(done[0]))
     assert f"cb:kb:{team_id}" in _buttons(done[0])  # 存入知识库
 
@@ -164,7 +174,7 @@ def test_done_notice_waits_for_the_picture_and_brings_it(pkg, team_id, plan_dict
         illustration={"status": "generating", "started_at": pkg.common.now(), "by": "auto"}))
     _tick(pkg, team_id, linked)
     _tick(pkg, team_id, linked)
-    assert not [m for m in linked.sent if m["text"].startswith("✅")]  # still drawing: not done yet
+    assert not [m for m in linked.sent if _is_done(m)]  # still drawing: not done yet
 
     team = pkg.common.read_team(slug)
     picture = Path(team["workspace"]) / "images" / "result-1.png"
@@ -177,7 +187,7 @@ def test_done_notice_waits_for_the_picture_and_brings_it(pkg, team_id, plan_dict
                                encoding="utf-8")
     pkg.common.update_team(slug, lambda rec: rec["conclusion"].update(illustration=entry))
     _tick(pkg, team_id, linked)
-    done = [i for i, m in enumerate(linked.sent) if m["text"].startswith("✅")]
+    done = [i for i, m in enumerate(linked.sent) if _is_done(m)]
     assert len(done) == 1
     text, photo = linked.sent[done[0]], linked.sent[done[0] + 1]
     assert "[图：" not in text["text"] and "提示词" not in text["text"]  # the picture comes as a picture
@@ -309,8 +319,11 @@ def test_plan_card_lists_members_tasks_and_buttons(linked):
                   {"key": "T2", "title": "画图", "member": "dev", "depends_on": ["T1"]}],
         "lead_model": {"model": "gpt-chat"}}}
     text, buttons = linked.notify.plan_message(team)
-    assert "研究 &lt;雨&gt;" in text and "codex（agy 不可用）" in text and "2. 画图 — dev（等 1）" in text
-    assert "研究员 · Hermes · gemini-chat" in text and "codex · gpt-chat" not in text  # runners bring their own model
+    assert_telegram_html(text)
+    assert text.startswith("<code>TEAM #111111</code>\n🟣 <b>研究 &lt;雨&gt;</b> · 计划好了\n两人并行")  # no workflow given: none shown
+    assert "<b>乘组 2 位</b>\n<blockquote><b>researcher</b> · 研究员\n  Hermes · gemini-chat\n<b>dev</b> · 开发\n" in text
+    assert "  codex（agy 不可用）</blockquote>" in text and "codex · gpt-chat" not in text  # runners bring their own model
+    assert "<b>航线 2 步</b>（最多同时 2 个）\n<blockquote>1. 查资料 — researcher\n2. 画图 — dev（等 1）</blockquote>" in text
     specs = [spec for row in buttons for _l, spec in row]
     assert f"cb:ap:{team['id']}" in specs and f"cb:cx:{team['id']}" in specs
     assert "gpt-chat" in text
@@ -534,7 +547,9 @@ def test_team_command_picks_a_workflow(linked, monkeypatch):
                         calls.append((goal, auto_start, workflow)) or {"id": "11111111-2222-3333-4444-555555555555", "title": goal})
     _run(lambda: linked.telegram.on_pre_gateway_dispatch(event=_event("/team 多模型 给 HaloWebUI 加按钮")))
     assert calls == [("给 HaloWebUI 加按钮", False, "dev_pipeline")]
-    assert "（多模型研发）" in linked.sent[-1]["text"]
+    assert linked.sent[-1]["text"].startswith("<code>TEAM #111111 · 多模型研发</code>\n🔵 <b>给 HaloWebUI 加按钮</b> · 已交给负责人做计划")
+    _run(lambda: linked.telegram.on_pre_gateway_dispatch(event=_event("/team 分析一下日志")))
+    assert linked.sent[-1]["text"].startswith("<code>TEAM #111111</code>\n")  # a free team may still turn into /work
 
 
 def test_auto_started_plan_is_a_notice_and_a_failed_start_is_a_plan_card(linked):
@@ -566,11 +581,14 @@ def test_team_list_says_what_happens_now_and_how_long_is_left(linked):
          "stage": {"key": "concluding", "now": "负责人在整合", "eta": 30, "eta_high": 40, "at": at}},
         {"id": "t-done", "title": "完成了", "status": "running", "phase": "completed"},
     ])
+    assert_telegram_html(text)
     lines = text.split("\n")
-    assert "执行中 1/3" in lines[1] and "└ #T2 writer：写文件 · advice.md · 还要约 6–9 分钟" in lines[2]
-    assert "等你批准" in lines[3] and "批准后约 9–13 分钟出结果" in lines[4]
-    assert "比平时久，快好了" in lines[6]
-    assert lines[-1].startswith("✅") and "└" not in lines[-1]
+    assert lines[:2] == ["<code>TEAM · 最近 4 个</code>", "<b>协作任务</b>"]
+    assert lines[2].startswith("<blockquote>🔵 1. ") and "执行中 1/3" in lines[2]
+    assert lines[3] == "└ #T2 writer：写文件 · advice.md · 还要约 6–9 分钟"
+    assert lines[4].startswith("🟣 2. ") and "等你批准" in lines[4] and "批准后约 9–13 分钟出结果" in lines[5]
+    assert "比平时久，快好了" in lines[7]
+    assert lines[-1].startswith("🟢 4. ") and lines[-1].endswith("</blockquote>") and "└" not in lines[-1]
 
 
 def test_split_html_keeps_lines_whole_and_entities_unbroken():
@@ -658,7 +676,11 @@ def test_work_receipt_and_help_read_the_current_configuration(linked, pkg, monke
     runners.save_work_config(cfg)
     monkeypatch.setattr(linked.link, "create", lambda *_a: {"id": "11111111-2222-3333-4444-555555555555", "title": "工作"})
     _run(lambda: linked.telegram.on_pre_gateway_dispatch(event=_event("/work anyclaude 修 bug")))
-    assert "anyclaude 审阅规划 → agy（不行依次换 codex、hermes） 开发 → anyclaude 审阅修复" in linked.sent[-1]["text"]
+    receipt = assert_telegram_html(linked.sent[-1]["text"])
+    route = [line.split(". ", 1)[1] for line in receipt.split("\n") if line[:1].isdigit()]
+    assert " → ".join(route) == linked.telegram.work_flow({"claude": "anyclaude"})  # the flow, one step a line
+    assert "anyclaude 审阅规划 → agy（不行依次换 codex、hermes） 开发 → anyclaude 审阅修复" in " → ".join(route)
+    assert receipt.startswith("TEAM #111111 · /work 默认\n🔵 工作 · 已交给工作流\n航线 ")
     _run(lambda: linked.telegram.on_pre_gateway_dispatch(event=_event("/work help")))
     help_text = linked.sent[-1]["text"]
     assert linked.telegram.esc(linked.telegram.work_flow()) in help_text

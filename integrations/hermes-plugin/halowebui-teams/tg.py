@@ -33,7 +33,7 @@ import time
 from pathlib import Path
 from typing import Any, Optional
 
-from . import chat_progress, link, notify, runners, workflow
+from . import card_text, chat_progress, link, notify, runners, workflow
 from .common import logger, read_team
 from .notify import clip, esc
 
@@ -93,33 +93,75 @@ def markup(buttons: Optional[list]):
 
 CHUNK_CHARS = 3800  # one Telegram message (4096 UTF-16 units) with room to spare
 _ENTITY_OR_TAG_RE = re.compile(r"(&[#\w]*|<[^>]*)$")
+_TAG_TOKEN_RE = re.compile(r"<(/?)([A-Za-z][\w-]*)\b[^>]*>")
+
+
+def _open_after(fragment: str, stack: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    """The tags (name, opening tag) still open after *fragment*, given those open before it."""
+    stack = list(stack)
+    for match in _TAG_TOKEN_RE.finditer(fragment):
+        name = match.group(2).lower()
+        if not match.group(1):
+            stack.append((name, match.group(0)))
+            continue
+        for i in range(len(stack) - 1, -1, -1):
+            if stack[i][0] == name:
+                del stack[i]
+                break
+    return stack
+
+
+def _closing(stack: list[tuple[str, str]]) -> str:
+    return "".join(f"</{name}>" for name, _tag in reversed(stack))
+
+
+def _visible(part: str) -> bool:
+    return bool(_TAG_TOKEN_RE.sub("", part).strip())
 
 
 def split_html(text: str, limit: int = CHUNK_CHARS) -> list[str]:
-    """A notice too long for one message, in parts at line breaks (our tags never span lines); a
-    line longer than a message is cut where no tag or entity is open."""
+    """A notice too long for one message, in parts of at most *limit* characters, cut at line breaks;
+    a line longer than a message is cut where no tag or entity is open. Every part is valid on its
+    own: a tag still open where a part ends (a ``<blockquote>`` over many lines) is closed there and
+    opened again at the start of the next part."""
     parts: list[str] = []
-    current = ""
+    current, stack, fresh = "", [], True  # the part so far, the tags open at its end, nothing in it yet
+
+    def flush() -> None:
+        nonlocal current, fresh
+        if _visible(current):
+            parts.append(current + _closing(stack))
+        current, fresh = "".join(tag for _name, tag in stack), True
+
     for line in str(text or "").split("\n"):
-        while len(line) > limit:
-            cut = limit
-            open_ = _ENTITY_OR_TAG_RE.search(line[:cut])
-            if open_ and open_.start() > 0:
-                cut = open_.start()
-            if current:
-                parts.append(current)
-                current = ""
-            parts.append(line[:cut])
-            line = line[cut:]
-        candidate = f"{current}\n{line}" if current else line
-        if len(candidate) > limit:
-            parts.append(current)
-            current = line
-        else:
-            current = candidate
-    if current.strip() or not parts:
-        parts.append(current)
-    return [p for p in parts if p.strip()] or [""]
+        while True:
+            base = current if fresh else current + "\n"
+            after = _open_after(line, stack)
+            if len(base) + len(line) + len(_closing(after)) <= limit:
+                current, stack, fresh = base + line, after, fresh and not line
+                break
+            if not fresh:
+                flush()
+                continue
+            # alone in a part and still too long: cut off what fits (tags closed and reopened around it)
+            cut = limit - len(current) - len(_closing(stack))
+            while True:
+                cut = max(1, cut)
+                end = cut
+                open_ = _ENTITY_OR_TAG_RE.search(line[:end])
+                if open_ and open_.start() > 0:
+                    end = open_.start()
+                piece = line[:end]
+                over = len(current) + len(piece) + len(_closing(_open_after(piece, stack))) - limit
+                if over <= 0 or end <= 1:
+                    break
+                cut = end - over
+            current, stack, fresh = current + piece, _open_after(piece, stack), False
+            flush()
+            line = line[len(piece):]
+    if not fresh or not parts:
+        flush()
+    return parts or [""]
 
 
 # (chat, id of a long notice's last part) → the ids of its earlier parts: a reply to any part is a
@@ -437,8 +479,15 @@ async def _team_command(source: Any, owner: str, args: str, event: Any) -> None:
         return
     after = ("计划好就直接开始（不用批准），计划发到这里给你过目。" if auto_start
              else "计划好了发到这里（一般 1 分钟内），你批准后才会开始。")
-    await _say(source, f"🧭 已交给负责人做计划{workflow_note(workflow)}：<b>{esc(clip(team.get('title'), 60))}</b>\n{after}",
-               _started_buttons(team["id"]), event)
+    await _say(source, "\n".join([*team_receipt(team, workflow), after]), _started_buttons(team["id"]), event)
+
+
+def team_receipt(team: dict, workflow: str, *, telegram: bool = True) -> list[str]:
+    """The header of the reply to /team: the eyebrow (with the workflow only when it was asked for —
+    a free one may still turn into /work once planned) and 「已交给负责人做计划」."""
+    mode = card_text.mode_word({"workflow": workflow}) if workflow and workflow != "auto" else ""
+    return card_text.head(team.get("id"), mode, clip(team.get("title"), 60), "已交给负责人做计划",
+                          lamp=card_text.RUNNING, telegram=telegram)
 
 
 _WORK_RUNNER_RE = re.compile(r"([A-Za-z]+)(?=$|[\s：:，,])")
@@ -500,11 +549,18 @@ def work_usage() -> str:
 
 
 def work_started(team: dict, prefs: dict, preset: str = "") -> str:
-    """The reply to /work (Telegram HTML; QQ strips the tags)."""
+    """The reply to /work (Telegram HTML; QQ strips the tags): the eyebrow, 「已交给工作流」 and the
+    route — the flow's steps, one per line."""
     p = workflow.normalize_work_preset(preset)
     tag = f"（{workflow.WORK_PRESET_LABELS[p]}）" if p else ""
-    return (f"🛠️ 已交给工作流{tag}：<b>{esc(clip(team.get('title'), 60))}</b>\n{esc(work_flow(prefs, p))}。\n"
-            "各环节依次自动开始；需要你处理或做完发布了会发到这里。")
+    steps = [step.strip() for step in work_flow(prefs, p).split(" → ") if step.strip()]
+    return "\n".join([
+        *card_text.head(team.get("id"), card_text.work_mode(p), clip(team.get("title"), 60), f"已交给工作流{tag}",
+                        lamp=card_text.RUNNING),
+        f"<b>航线 {len(steps)} 步</b>",
+        card_text.blockquote([f"{i}. {esc(step)}" for i, step in enumerate(steps, 1)]),
+        "<i>各环节依次自动开始；需要你处理或做完发布了会发到这里。</i>",
+    ])
 
 
 async def _work_command(source: Any, owner: str, args: str, event: Any) -> None:
@@ -544,13 +600,7 @@ AUTO_START_WORDS = ("直接开始", "直接", "自动开始", "自动")
 # 「快速」/「快速研发」 are not /team workflow selectors: code-change goals on git projects auto-promote to /work 快速.
 WORKFLOW_WORDS = (("多模型研发", "dev_pipeline"), ("多模型", "dev_pipeline"),
                   ("自由协作", "auto"))
-WORKFLOW_LABEL = {"dev_pipeline": "多模型研发", "dev_lite": "快速研发", "work": "工作流"}
 AUTO_START_SEPARATORS = " ：:，,\u3000"
-
-
-def workflow_note(workflow: str) -> str:
-    label = WORKFLOW_LABEL.get(workflow)
-    return f"（{label}）" if label else ""
 
 
 def _leading_word(text: str, words) -> Optional[tuple[str, str]]:
@@ -585,32 +635,36 @@ def split_team_args(args: str) -> tuple[str, bool, str]:
 
 
 STATUS_LINE = {
-    "planning": ("🧭", "负责人在做计划"), "plan_ready": ("🟣", "等你批准"), "plan_failed": ("⚠️", "计划没做出来"),
-    "starting": ("🔵", "正在启动"), "start_failed": ("⚠️", "启动失败"), "cancelled": ("⚪", "已取消"),
+    "planning": (card_text.RUNNING, "负责人在做计划"), "plan_ready": (card_text.YOURS, "等你批准"),
+    "plan_failed": (card_text.TROUBLE, "计划没做出来"), "starting": (card_text.RUNNING, "正在启动"),
+    "start_failed": (card_text.TROUBLE, "启动失败"), "cancelled": (card_text.STOPPED, "已取消"),
 }
-PHASE_LINE = {"running": ("🔵", "执行中"), "attention": ("🟣", "需要你处理"), "paused": ("⏸", "已暂停派发"),
-              "completed": ("✅", "完成"), "stopped": ("⏹", "已停止")}
+PHASE_LINE = {"running": (card_text.RUNNING, "执行中"), "attention": (card_text.YOURS, "需要你处理"),
+              "paused": (card_text.WAITING, "已暂停派发"), "completed": (card_text.DONE, "完成"),
+              "stopped": (card_text.STOPPED, "已停止")}
 
 
 def list_message(teams: list) -> tuple[str, list]:
     if not teams:
         return "还没有协作任务。发 <code>/team 目标</code> 开一个。", []
-    lines = ["<b>协作任务</b>（最近的）"]
+    shown = teams[:8]
+    lines = [f"<code>{esc(card_text.eyebrow('', f'最近 {len(shown)} 个'))}</code>", "<b>协作任务</b>"]
+    rows = []
     buttons = []
     progress_buttons = []
-    for number, team in enumerate(teams[:8], 1):
+    for number, team in enumerate(shown, 1):
         if team.get("status") == "running":
             icon, word = PHASE_LINE.get(team.get("phase") or "running", PHASE_LINE["running"])
             progress = team.get("progress") or {}
             if progress.get("total") and team.get("phase") not in ("completed",):
                 word += f" {progress.get('done', 0)}/{progress['total']}"
         else:
-            icon, word = STATUS_LINE.get(team.get("status"), ("•", team.get("status") or ""))
+            icon, word = STATUS_LINE.get(team.get("status"), ("○", team.get("status") or ""))
         url = link.team_url(team["id"])
         title = esc(clip(team.get("title"), 40))
         if url:
             title = f'<a href="{html.escape(url)}">{title}</a>'
-        lines.append(f"{icon} {number}. {title} · {word}")
+        rows.append(f"{icon} {number}. {title} · {word}")
         stage = team.get("stage") if isinstance(team.get("stage"), dict) else {}
         if stage.get("key") in chat_progress.ACTIVE_STAGES:
             from .progress import eta_text
@@ -626,7 +680,7 @@ def list_message(teams: list) -> tuple[str, list]:
             now_text = esc(clip(stage.get("now") or "", 60))
             detail = " · ".join(x for x in (now_text, when) if x)
             if detail:
-                lines.append(f"   └ {detail}")
+                rows.append(f"└ {detail}")
         if team.get("status") == "plan_ready" and len(buttons) < 3:
             buttons.append([(f"✅ 批准「{clip(team.get('title'), 16)}」", f"cb:ap:{team['id']}")])
         active = stage.get("key") in chat_progress.ACTIVE_STAGES or (
@@ -634,6 +688,7 @@ def list_message(teams: list) -> tuple[str, list]:
                            (team.get("status") == "running" and team.get("phase") not in ("completed", "stopped"))))
         if active and len(progress_buttons) < 3:
             progress_buttons.append([(f"📊 进度「{clip(team.get('title'), 16)}」", f"cb:pg:{team['id']}")])
+    lines.append(card_text.blockquote(rows))
     buttons.extend(progress_buttons)
     home = link.public_url("/teams")
     if home:

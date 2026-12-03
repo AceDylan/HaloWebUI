@@ -93,6 +93,6 @@ def test_the_plan_card_says_it_is_a_quick_answer(pkg, quick_plan):
 
     plan, _ = pkg.plan.validate_plan(quick_plan)
     text, _ = notify.plan_message({"id": "t1", "title": "核查开播状态", "plan": plan})
-    assert "计划好了 · 快答" in text.splitlines()[0]
+    assert "计划好了 · 快答" in text.splitlines()[1]  # under the TEAM eyebrow
     text, _ = notify.plan_message({"id": "t1", "title": "x", "plan": dict(plan, effort=None)})
-    assert "快答" not in text.splitlines()[0]
+    assert "快答" not in text.splitlines()[1]

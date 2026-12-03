@@ -9,6 +9,7 @@ import pytest
 from halowebui_teams import chat_progress as chat, link, notify, progress, tg
 from test_remote import QQ_USER, _dispatch, _event as qq_event, remote
 from test_tg import OWNER, TG_USER, _buttons, _create, _event as tg_event, _run, linked
+from tg_html import assert_plain, assert_telegram_html
 
 CI_URL = "https://github.com/example/halo/actions/runs/123"
 TEAM_ID = "96f9a40a-efcc-46e9-a412-84ece5d0d1fa"
@@ -22,6 +23,12 @@ def _task(num, status, **fields):
 def _snapshot(team_id=TEAM_ID, *, stage="running", phase="running", tasks=(), **fields):
     return {"team": {"team_id": team_id, "board": "halo-demo", "title": "工具 < 检查 & 验证", "phase": phase,
                      "stage": {"key": stage, "eta": {"seconds": 350, "high": 550}}, **fields}, "tasks": list(tasks)}
+
+
+def _is_done(text):
+    """The done notice (QQ or Telegram): its title line ends in 「· 完成」."""
+    lines = text.split("\n")
+    return len(lines) > 1 and lines[1].endswith("· 完成")
 
 
 def _deploy(step, status="running"):
@@ -51,19 +58,23 @@ def test_snapshot_cards_show_tasks_timing_waits_and_deploy(linked, monkeypatch):
     snap["team"]["stage"]["running"] = [{"key": "T2", "text": "改文件 · stage.py"}]
     view = chat.view_from_snapshot(snap)
     text, buttons = chat.render_telegram(view)
-    assert "<b>📊 工具 &lt; 检查 &amp; 验证 · 成员执行中 (1/4)</b>" in text
-    assert "计划 ✓ → 批准 ✓ → 执行 ● → 结论 ○ → 验收 ○" in text
-    assert "已用 6 分钟 · 预计还需约 6–9 分钟" in text
-    for expected in ("T1 任务 1", "2 分 10 秒", "改文件 · stage.py", "已跑 2 分钟",
-                     "已兜底切换", "等 T2", "等待额度", "自动继续"):
-        assert expected in text
+    assert_telegram_html(text)
+    assert text.split("\n")[:4] == [f"<code>TEAM #{TEAM_ID[:6]}</code>", "<b>工具 &lt; 检查 &amp; 验证</b> · 成员执行中",
+                                    "<code>▰▰▰▱▱▱▱▱▱▱</code> 1/4", "✓ 计划 ─ ✓ 批准 ─ ● 执行 ─ ○ 结论 ─ ○ 验收"]
+    assert "⏱ 已用 6 分钟 · 预计还需约 6–9 分钟" in text
+    # one quote of task capsules: lamp + bold name + state, executor · model · member, take-over, activity
+    assert "<blockquote>🟢 <b>T1 任务 1</b> · 用时 2 分 10 秒\ncodex · 开发者\n\n" in text
+    assert "🔵 <b>T2 任务 2</b> · 已跑 2 分钟\ncodex · 开发者\n↪ 已兜底切换\n└ 改文件 · stage.py\n\n" in text
+    assert "🟡 <b>T3 任务 3</b> · 等 T2\ncodex · 开发者\n\n" in text
+    assert "🟠 <b>T4 任务 4</b> · 等待额度\ncodex · 开发者\n└ 约 " in text and "自动继续</blockquote>" in text
+    assert text.count("<blockquote>") == 1 and "expandable" not in text
     assert buttons[0] == [("🔄 刷新进度", f"cb:pr:{TEAM_ID}"),
                           ("🌐 打开工作台", f"url:https://halo.example/teams/{TEAM_ID}")]
     deploy_view = chat.view_from_snapshot(_snapshot(phase="completed", stage="deploying", deploy=_deploy("ci")))
-    qq = chat.render_qq(deploy_view)
-    assert "发布 ●" in qq and "✓ 推送 origin → ● 等待 CI 构建" in qq
+    qq = assert_plain(chat.render_qq(deploy_view))
+    assert "✓ 验收 ─ ● 发布" in qq and "🚀 发布 ✓ 推送 origin ─ ● 等待 CI 构建" in qq
     assert f"🔗 CI：{CI_URL}" in qq and "发 /team 进度 随时刷新" in qq
-    assert "<b>" not in qq and "**" not in qq
+    assert_telegram_html(chat.render_telegram(deploy_view)[0])
 
 
 def test_planning_summary_uses_live_model_and_approval_estimate(team_id, monkeypatch):
@@ -78,8 +89,9 @@ def test_planning_summary_uses_live_model_and_approval_estimate(team_id, monkeyp
     approval = chat.view_from_summary({**summary, "status": "plan_ready", "plan": {
         "estimate": {"seconds": 180, "high": 300}, "tasks": [{"key": "T1", "title": "做计划", "member": "dev"}],
         "members": [{"name": "dev", "executor": "agy"}]}})
-    text = chat.render_qq(approval)
-    assert "等你批准" in text and "批准后约 3–5 分钟出结果" in text and "T1 做计划 · dev · agy" in text
+    text = assert_plain(chat.render_qq(approval))
+    assert "等你批准" in text and "批准后约 3–5 分钟出结果" in text
+    assert "┌ 任务 0/1\n│ 🟡 T1 做计划 · 待执行\n│ agy · dev\n└" in text
 
 
 def test_cards_keep_running_task_and_fit_one_telegram_message(linked):
@@ -89,9 +101,13 @@ def test_cards_keep_running_task_and_fit_one_telegram_message(linked):
     text, _ = chat.render_telegram(view)
     assert len(text.encode("utf-16-le")) // 2 <= chat.CARD_MAX_CHARS
     assert tg.split_html(text) == [text]
-    assert text.count("<b>") == text.count("</b>") == 1
+    assert_telegram_html(text)
     assert "T41 最后一个仍在运行" in text and "完整列表见工作台" in text
+    # a large board: the task at work in a quote of its own, the rest folded under it
+    assert text.index("<blockquote>🔵 <b>T41") < text.index("<blockquote expandable>🟢") < text.index("完整列表见工作台")
     assert "等待 CI 构建" in text and f"🔗 CI：{CI_URL}" in chat.render_qq(view)
+    qq = assert_plain(chat.render_qq(view))
+    assert len(qq.encode("utf-16-le")) // 2 <= chat.CARD_MAX_CHARS and "│ … 还有" in qq and qq.count("\n└") == 1
 
 
 def test_query_prefers_work_and_supports_number_local_id_and_owner(pkg, plan_dict, monkeypatch):
@@ -129,7 +145,8 @@ def test_telegram_commands_and_list_expose_progress_buttons(linked, monkeypatch)
                     "/work 进度", "/work 状态"):
         before = len(linked.sent)
         _run(lambda: tg._dispatch(tg_event(command)))
-        assert linked.sent[before]["text"].startswith("<b>📊 ")
+        assert linked.sent[before]["text"].startswith("<code>TEAM #") and "</code>\n<b>" in linked.sent[before]["text"]
+        assert_telegram_html(linked.sent[before]["text"])
     assert any("已暂停派发" in m["text"] for m in linked.sent)
     _run(lambda: tg._dispatch(tg_event("/work 进度 无效编号")))
     assert "/work 进度 [编号或 ID]" in linked.sent[-1]["text"]
@@ -405,7 +422,10 @@ def test_qq_milestones_merge_cool_down_and_cap(remote, pkg, monkeypatch):
     snap["tasks"][:] = [_task(1, "done", started_at=100, completed_at=230), _task(2, "running")]
     remote.remote.tick()
     assert len(remote.sent) == 1 and remote.sent[0]["reply_to"] == "old"
-    assert "T1 任务 1 已完成（2 分 10 秒）" in remote.sent[0]["text"] and "开始执行：T2" in remote.sent[0]["text"]
+    first = assert_plain(remote.sent[0]["text"]).split("\n")
+    assert first[:2] == [f"◈ TEAM #{TEAM_ID[:6]}", "工具 < 检查 & 验证 · ▰▰▰▰▰▱▱▱▱▱ 1/2"]
+    assert "🟢 T1 任务 1 · 完成 · 用时 2 分 10 秒" in first and "🔵 T2 任务 2 · 开始执行（codex）" in first
+    assert first[-1] == "⏱ 预计还需约 6–9 分钟 · 发 /team 进度 看详情"
     snap["tasks"][1].update(executor="agy", trail=[{"from": "codex"}])
     clock[0] += 19
     remote.remote.tick()
@@ -470,7 +490,8 @@ def test_qq_live_completion_and_auto_deploy_outlive_the_conclusion(remote, pkg, 
     board["conclusion"]["acceptance"] = {"status": "ready", "verdict": "met"}
     snap["team"]["stage"]["key"] = "done"
     remote.remote.tick()
-    assert remote.remote.jobs()[key]["done_sent"] and "协作好了" in remote.sent[-1]["text"]
+    assert remote.remote.jobs()[key]["done_sent"] and _is_done(remote.sent[-1]["text"])
+    assert_plain(remote.sent[-1]["text"])
     remote.remote.tick()
     assert len(remote.sent) == 3
 
@@ -507,13 +528,13 @@ def test_qq_done_notice_waits_for_the_deployment_and_says_both(remote, pkg, monk
     remote.remote.tick()
     board["project"]["deploy"] = {**_deploy("ci"), "started_at": stamp}
     remote.remote.tick()
-    assert not [m for m in remote.sent if "协作好了" in m["text"]]  # waiting for the deployment
+    assert not [m for m in remote.sent if _is_done(m["text"])]  # waiting for the deployment
 
     board["project"]["deploy"] = {**_deploy("done", "succeeded"), "started_at": stamp, "finished_at": notify.now(),
                                   "sha": "4f1e7e00aa", "base_branch": "main"}
     assert notify.deploy_notice("halo-demo", board) is None  # handed over, no message of its own
     remote.remote.tick()
-    done = [m["text"] for m in remote.sent if "协作好了" in m["text"]]
+    done = [m["text"] for m in remote.sent if _is_done(m["text"])]
     assert len(done) == 1 and "推送部署完成" in done[0] and "HaloWebUI · main (4f1e7e00)" in done[0]
     assert f"CI：{CI_URL}" in done[0] and remote.remote.jobs() == {}
 

@@ -28,7 +28,7 @@ import time
 from pathlib import Path
 from typing import Any, Optional
 
-from . import chat_progress, link
+from . import card_text, chat_progress, link
 from .common import logger, valid_team_id
 from .notify import clip, plain
 
@@ -355,7 +355,7 @@ async def _start(source: Any, owner: str, kind: str, question: str, event: Any) 
 # --- QQ: the 协作台 -----------------------------------------------------------------------------------
 
 async def _team_command(source: Any, owner: str, args: str, event: Any) -> None:
-    from .tg import list_message, split_team_args, workflow_note
+    from .tg import list_message, split_team_args, team_receipt
 
     platform = _platform(source)
     _refresh_chat_reply_to(platform, source.chat_id, getattr(event, "message_id", None))
@@ -412,7 +412,8 @@ async def _team_command(source: Any, owner: str, args: str, event: Any) -> None:
     url = link.team_url(team["id"])
     after = ("计划好就直接开始，完成后把结论发到这里。" if auto_start
              else "计划好了发到这里（一般 1 分钟内），回「批准」才开始。")
-    await _say(source, f"🧭 已交给负责人做计划{workflow_note(workflow)}：{clip(team.get('title'), 60)}\n{after}" + (f"\n🌐 {url}" if url else ""), event)
+    lines = [*team_receipt(team, workflow, telegram=False), after, *([f"🌐 {url}"] if url else [])]
+    await _say(source, "\n".join(lines), event)
 
 
 async def _work_command(source: Any, owner: str, args: str, event: Any) -> None:
@@ -468,12 +469,22 @@ async def _progress_command(source: Any, owner: str, selector: str, event: Any, 
 
 
 _TAG_RE = re.compile(r"<[^>]+>")
+_EYEBROW_RE = re.compile(r"^<code>(TEAM\b[^<]*)</code>$", re.M)
+_QUOTE_RE = re.compile(r"<blockquote\b[^>]*>(.*?)</blockquote>", re.S)
 
 
 def html_text(text: str) -> str:
-    """A Telegram HTML notice as plain text (QQ): tags out, entities back, its Telegram hint lines out."""
+    """A Telegram HTML notice as plain text (QQ): tags out, entities back, its Telegram hint lines out;
+    the eyebrow keeps its ``◈`` and a quoted list its ``│`` edge (card_text, the same look as QQ's own)."""
     lines = [line for line in str(text or "").split("\n") if "回复这条消息" not in line]
-    return html.unescape(_TAG_RE.sub("", "\n".join(lines))).strip()
+    text = _EYEBROW_RE.sub(lambda m: f"{card_text.QQ_MARK} {m.group(1)}", "\n".join(lines))
+    text = _QUOTE_RE.sub(lambda m: "\n".join(card_text.edge(m.group(1).strip("\n").split("\n"))), text)
+    return html.unescape(_TAG_RE.sub("", text)).strip()
+
+
+def _team_head(job: dict, team: dict, tail: str, lamp: str, board: Optional[dict] = None) -> list[str]:
+    return card_text.head(job["id"], card_text.mode_word(team, board), clip(team.get("title"), 60), tail,
+                          lamp=lamp, telegram=False)
 
 
 # --- the read-back (bridge loop) ---------------------------------------------------------------------
@@ -679,7 +690,8 @@ def _tick_team(key: str, job: dict) -> None:
         if _tick_prompts(key, job, snap) or job.get("attention_sent"):
             return
         # nothing we can put to the user here (a task in triage): the page
-        if send(job, f"🟣 协作「{clip(team.get('title'), 40)}」需要你处理，请到网页看。" + (f"\n🌐 {url}" if url else "")):
+        lines = [*_team_head(job, team, "需要你处理", card_text.YOURS), "请到网页看。", *([f"🌐 {url}"] if url else [])]
+        if send(job, "\n".join(lines)):
             update_job(key, attention_sent=True)
         return
     if job.get("attention_sent") or job.get("prompts"):
@@ -687,7 +699,7 @@ def _tick_team(key: str, job: dict) -> None:
     if phase == "running":
         return
     if phase == "stopped":
-        if send(job, f"⏹ 协作「{clip(team.get('title'), 40)}」已停止。" + (f"\n🌐 {url}" if url else "")):
+        if send(job, "\n".join([*_team_head(job, team, "已停止", card_text.STOPPED), *([f"🌐 {url}"] if url else [])])):
             drop_job(key)
         return
     if phase == "completed":
@@ -723,11 +735,15 @@ def _team_done(key: str, job: dict, team: dict) -> None:
         return
     markdown = _conclusion_markdown(board) if board else ""
     url = link.team_url(job["id"], "/conclusion" if markdown else "")
-    head = f"✅ 协作好了：**{clip(team.get('title'), 60)}**"
+    lines = _team_head(job, team, "完成", card_text.DONE, board)
+    counts = team.get("progress") or team.get("stage") or {}
+    if gauge := card_text.energy(counts.get("done"), counts.get("total"), telegram=False):
+        lines.append(f"{gauge} 个任务")
+    head = "\n".join(lines)
     tail = f"\n\n🌐 {'阅读结论' if markdown else '工作台'}：{url}" if url else ""
     shipped = deploy_lines(board) if board else []
     if shipped:
-        head += "\n" + "\n".join(html_text(line) for line in shipped)
+        head += "\n\n" + "\n".join(html_text(line) for line in shipped)
         if ci := deploy.get("ci_url"):
             tail += f"\n🔗 CI：{ci}"
     archive = vault_archive.summary_line(conclusion.get("vault_archive"))
@@ -825,7 +841,10 @@ def _tick_prompts(key: str, job: dict, snap: Optional[dict] = None) -> bool:
             text, _buttons = fail_message(board, task)
             hint = (f"回「重试」原样重试，「重试 说明」带着说明重试{'，「按建议」按负责人的建议处理' if advice else ''}；"
                     f"同时有几个在等时写「重试#{number}」。")
-        if not send(job, f"【#{number}】" + html_text(text) + f"\n\n{hint}"):
+        full = html_text(text)
+        brow, _, rest = full.partition("\n")  # the number goes before the title, under the eyebrow
+        body = f"{brow}\n【#{number}】{rest}" if brow.startswith(card_text.QQ_MARK) and rest else f"【#{number}】{full}"
+        if not send(job, f"{body}\n\n{hint}"):
             break
         prompts[pkey] = {"kind": kind, "task": task["id"], "member": task.get("member") or "", "n": number,
                          "at": time.time(), **({"advice": True} if advice else {})}

@@ -90,6 +90,7 @@ CHANGE_REQUEST_WITH_QUOTED_ANALYSIS = (
     "只读 评估 /work 工作流", "只给结论\n评估登录", "\n  只读：评估X", "只读\n评估X",
     "只评估\t登录", "只分析", "看下登录有没有问题，只给结论", "评估下缓存，不要改代码",
     "分析登录，不要修改业务代码", "评估接口，无需改代码", "看下登录，别改仓库文件",
+    "调研缓存策略，不要改代码",
     "评估 HaloWebUI" + NOTES + "\n\n用户约束：只读任务。只查看和分析",
 ])
 def test_read_only_goal_recognizes_explicit_constraints(goal):
@@ -102,6 +103,9 @@ def test_read_only_goal_recognizes_explicit_constraints(goal):
     "", "修复只读模式下的问题", "只读模式坏了", "修一下登录，不要改代码风格",
     "修复不改代码时的缓存 bug", "深度优化接口",
     "修一下登录" + NOTES + "\n- 旧需求：不要改代码", CHANGE_REQUEST_WITH_QUOTED_ANALYSIS,
+    "更新 README 的安装说明，不要改代码", "调一下 nginx 配置，不要改代码",
+    "补几个单测，不要改业务代码", "只改文档，不改代码",
+    "优化 deploy 脚本，不要修改业务代码", "修复「不要改代码」被忽略的问题",
 ])
 def test_read_only_goal_leaves_change_requests_editable(goal):
     from halowebui_teams.workflow import read_only_goal
@@ -119,10 +123,14 @@ def test_work_builds_a_read_only_project_plan():
     assert plan["strategy"]["final_review"] is None
     assert "交付结论（不改代码、不提交、不部署）" in plan["summary"]
 
-    edit = build_pipeline_plan(CHANGE_REQUEST_WITH_QUOTED_ANALYSIS, workflow="work", project=PROJECT,
-                               feedback="只读 评估登录")
-    assert edit["repo_change"] is True and edit["strategy"]["read_only"] is False
-    assert any(task["step"] == "dev" for task in edit["tasks"])
+
+@pytest.mark.parametrize("goal", [CHANGE_REQUEST_WITH_QUOTED_ANALYSIS, "只改文档，不改代码"])
+def test_work_keeps_change_requests_editable(goal):
+    from halowebui_teams.workflow import build_pipeline_plan
+
+    plan = build_pipeline_plan(goal, workflow="work", project=PROJECT, feedback="只读 评估登录")
+    assert plan["repo_change"] is True and plan["strategy"]["read_only"] is False
+    assert any(task["step"] == "dev" for task in plan["tasks"])
 
 
 @pytest.fixture

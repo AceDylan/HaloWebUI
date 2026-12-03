@@ -1,0 +1,1786 @@
+{
+	"config": {
+		"plan_review": true,
+		"dual_plan": false,
+		"plan_approval": false,
+		"ui_review": false,
+		"split_dev": true,
+		"codex_review": false,
+		"steps": {
+			"plan": {
+				"runner": "offiagy",
+				"fallback": [
+					"agy"
+				]
+			},
+			"plan_review": {
+				"runner": "officlaude",
+				"fallback": [
+					"anyclaude",
+					"reclaude",
+					"cchclaude"
+				]
+			},
+			"dev": {
+				"runner": "codex",
+				"fallback": []
+			},
+			"frontend": {
+				"runner": "offiagy",
+				"fallback": [
+					"agy"
+				]
+			},
+			"review": {
+				"runner": "officlaude",
+				"fallback": [
+					"anyclaude",
+					"reclaude",
+					"cchclaude"
+				]
+			}
+		},
+		"presets": {
+			"deep": {
+				"plan_review": true,
+				"dual_plan": true,
+				"plan_approval": true,
+				"ui_review": true,
+				"split_dev": true,
+				"codex_review": true,
+				"steps": {
+					"plan": {
+						"runner": "offiagy",
+						"fallback": [
+							"agy"
+						]
+					},
+					"plan_review": {
+						"runner": "officlaude",
+						"fallback": [
+							"anyclaude",
+							"reclaude",
+							"cchclaude"
+						]
+					},
+					"dev": {
+						"runner": "codex",
+						"fallback": []
+					},
+					"frontend": {
+						"runner": "offiagy",
+						"fallback": [
+							"agy"
+						]
+					},
+					"review": {
+						"runner": "officlaude",
+						"fallback": [
+							"anyclaude",
+							"reclaude",
+							"cchclaude"
+						]
+					}
+				}
+			},
+			"fast": {
+				"plan_review": false,
+				"dual_plan": false,
+				"plan_approval": false,
+				"ui_review": false,
+				"split_dev": true,
+				"codex_review": false,
+				"steps": {
+					"plan": {
+						"runner": "offiagy",
+						"fallback": [
+							"agy"
+						]
+					},
+					"plan_review": {
+						"runner": "officlaude",
+						"fallback": [
+							"anyclaude",
+							"reclaude",
+							"cchclaude"
+						]
+					},
+					"dev": {
+						"runner": "codex",
+						"fallback": []
+					},
+					"frontend": {
+						"runner": "offiagy",
+						"fallback": [
+							"agy"
+						]
+					},
+					"review": {
+						"runner": "officlaude",
+						"fallback": [
+							"anyclaude",
+							"reclaude",
+							"cchclaude"
+						]
+					}
+				}
+			}
+		}
+	},
+	"defaults": {
+		"plan_review": true,
+		"dual_plan": false,
+		"plan_approval": false,
+		"ui_review": false,
+		"split_dev": true,
+		"codex_review": false,
+		"steps": {
+			"plan": {
+				"runner": "offiagy",
+				"fallback": [
+					"agy"
+				]
+			},
+			"plan_review": {
+				"runner": "officlaude",
+				"fallback": [
+					"cchclaude",
+					"anyclaude",
+					"reclaude"
+				]
+			},
+			"dev": {
+				"runner": "codex",
+				"fallback": []
+			},
+			"frontend": {
+				"runner": "offiagy",
+				"fallback": [
+					"agy"
+				]
+			},
+			"review": {
+				"runner": "officlaude",
+				"fallback": [
+					"cchclaude",
+					"anyclaude",
+					"reclaude"
+				]
+			}
+		},
+		"presets": {
+			"deep": {
+				"plan_review": true,
+				"dual_plan": true,
+				"plan_approval": true,
+				"ui_review": true,
+				"split_dev": true,
+				"codex_review": true,
+				"steps": {
+					"plan": {
+						"runner": "offiagy",
+						"fallback": [
+							"agy"
+						]
+					},
+					"plan_review": {
+						"runner": "officlaude",
+						"fallback": [
+							"cchclaude",
+							"anyclaude",
+							"reclaude"
+						]
+					},
+					"dev": {
+						"runner": "codex",
+						"fallback": []
+					},
+					"frontend": {
+						"runner": "offiagy",
+						"fallback": [
+							"agy"
+						]
+					},
+					"review": {
+						"runner": "officlaude",
+						"fallback": [
+							"cchclaude",
+							"anyclaude",
+							"reclaude"
+						]
+					}
+				}
+			},
+			"fast": {
+				"plan_review": false,
+				"dual_plan": false,
+				"plan_approval": false,
+				"ui_review": false,
+				"split_dev": false,
+				"codex_review": false,
+				"steps": {
+					"plan": {
+						"runner": "offiagy",
+						"fallback": [
+							"agy"
+						]
+					},
+					"plan_review": {
+						"runner": "officlaude",
+						"fallback": [
+							"cchclaude",
+							"anyclaude",
+							"reclaude"
+						]
+					},
+					"dev": {
+						"runner": "codex",
+						"fallback": []
+					},
+					"frontend": {
+						"runner": "offiagy",
+						"fallback": [
+							"agy"
+						]
+					},
+					"review": {
+						"runner": "officlaude",
+						"fallback": [
+							"cchclaude",
+							"anyclaude",
+							"reclaude"
+						]
+					}
+				}
+			}
+		}
+	},
+	"runners": [
+		{
+			"name": "officlaude",
+			"label": "官方 Claude",
+			"engine": "Claude Code",
+			"family": "claude",
+			"note": "Claude 家族首选（官网 claude.ai 订阅 OAuth）；自动模式不可用时按 Claude 家族顺延，手动指定后不自动顺延",
+			"native": false,
+			"model": {
+				"per_run": true,
+				"via": "claude",
+				"how": "在 runner 命令的 -- 之后把 --model 交给 Claude CLI，只对这一次运行生效",
+				"source": "manual",
+				"free_text": true,
+				"choices": [
+					{
+						"id": "fable",
+						"name": "fable"
+					},
+					{
+						"id": "opus",
+						"name": "opus"
+					},
+					{
+						"id": "sonnet",
+						"name": "sonnet"
+					}
+				]
+			},
+			"effort": {
+				"per_run": true,
+				"via": "claude",
+				"how": "在 -- 之后把 --effort 交给 Claude CLI",
+				"choices": [
+					"low",
+					"medium",
+					"high",
+					"xhigh",
+					"max"
+				]
+			},
+			"default": "",
+			"audit": {
+				"can": true,
+				"mode": "instructed",
+				"note": "没有只读沙箱：按任务说明只读，结论取回答最后一行 VERDICT；审查时改了文件就判没有结论、暂停合并"
+			},
+			"pipeline": true,
+			"status": {
+				"state": "ok",
+				"available": true,
+				"reason": "可用"
+			}
+		},
+		{
+			"name": "cchclaude",
+			"label": "cchclaude",
+			"engine": "Claude Code",
+			"family": "claude",
+			"note": "Claude 家族第二顺位（自建 cch 中转）",
+			"native": false,
+			"model": {
+				"per_run": true,
+				"via": "claude",
+				"how": "在 runner 命令的 -- 之后把 --model 交给 Claude CLI，只对这一次运行生效",
+				"source": "manual",
+				"free_text": true,
+				"choices": [
+					{
+						"id": "fable",
+						"name": "fable"
+					},
+					{
+						"id": "opus",
+						"name": "opus"
+					},
+					{
+						"id": "sonnet",
+						"name": "sonnet"
+					}
+				]
+			},
+			"effort": {
+				"per_run": true,
+				"via": "claude",
+				"how": "在 -- 之后把 --effort 交给 Claude CLI",
+				"choices": [
+					"low",
+					"medium",
+					"high",
+					"xhigh",
+					"max"
+				]
+			},
+			"default": "",
+			"audit": {
+				"can": true,
+				"mode": "instructed",
+				"note": "没有只读沙箱：按任务说明只读，结论取回答最后一行 VERDICT；审查时改了文件就判没有结论、暂停合并"
+			},
+			"pipeline": true,
+			"status": {
+				"state": "ok",
+				"available": true,
+				"reason": "可用"
+			}
+		},
+		{
+			"name": "anyclaude",
+			"label": "anyclaude",
+			"engine": "Claude Code",
+			"family": "claude",
+			"note": "Claude 家族第三顺位（anyrouter 免费服务，较慢）",
+			"native": false,
+			"model": {
+				"per_run": true,
+				"via": "claude",
+				"how": "在 runner 命令的 -- 之后把 --model 交给 Claude CLI，只对这一次运行生效",
+				"source": "manual",
+				"free_text": true,
+				"choices": [
+					{
+						"id": "fable",
+						"name": "fable"
+					},
+					{
+						"id": "opus",
+						"name": "opus"
+					},
+					{
+						"id": "sonnet",
+						"name": "sonnet"
+					}
+				]
+			},
+			"effort": {
+				"per_run": true,
+				"via": "claude",
+				"how": "在 -- 之后把 --effort 交给 Claude CLI",
+				"choices": [
+					"low",
+					"medium",
+					"high",
+					"xhigh",
+					"max"
+				]
+			},
+			"default": "",
+			"audit": {
+				"can": true,
+				"mode": "instructed",
+				"note": "没有只读沙箱：按任务说明只读，结论取回答最后一行 VERDICT；审查时改了文件就判没有结论、暂停合并"
+			},
+			"pipeline": true,
+			"status": {
+				"state": "ok",
+				"available": true,
+				"reason": "可用"
+			}
+		},
+		{
+			"name": "reclaude",
+			"label": "reclaude",
+			"engine": "Claude Code",
+			"family": "claude",
+			"note": "Claude 家族第四顺位（拼车账号，额度用完会等重置续跑）",
+			"native": false,
+			"model": {
+				"per_run": true,
+				"via": "claude",
+				"how": "在 runner 命令的 -- 之后把 --model 交给 Claude CLI，只对这一次运行生效",
+				"source": "manual",
+				"free_text": true,
+				"choices": [
+					{
+						"id": "fable",
+						"name": "fable"
+					},
+					{
+						"id": "opus",
+						"name": "opus"
+					},
+					{
+						"id": "sonnet",
+						"name": "sonnet"
+					}
+				]
+			},
+			"effort": {
+				"per_run": true,
+				"via": "claude",
+				"how": "在 -- 之后把 --effort 交给 Claude CLI",
+				"choices": [
+					"low",
+					"medium",
+					"high",
+					"xhigh",
+					"max"
+				]
+			},
+			"default": "",
+			"audit": {
+				"can": true,
+				"mode": "instructed",
+				"note": "没有只读沙箱：按任务说明只读，结论取回答最后一行 VERDICT；审查时改了文件就判没有结论、暂停合并"
+			},
+			"pipeline": true,
+			"status": {
+				"state": "ok",
+				"available": true,
+				"reason": "可用"
+			}
+		},
+		{
+			"name": "codex",
+			"label": "codex",
+			"engine": "Codex",
+			"family": "codex",
+			"note": "OpenAI Codex CLI（按 codex 自身设置运行）：成块后端开发与独立代码审查，不跨家族顺延",
+			"native": false,
+			"model": {
+				"per_run": true,
+				"via": "flag",
+				"how": "codex-run.sh 的 --model，只对这一次运行生效",
+				"source": "manual",
+				"free_text": true,
+				"choices": []
+			},
+			"effort": {
+				"per_run": true,
+				"via": "flag",
+				"how": "codex-run.sh 的 --reasoning-effort",
+				"choices": [
+					"minimal",
+					"low",
+					"medium",
+					"high",
+					"xhigh"
+				]
+			},
+			"default": "gpt-6.2-astra (high)",
+			"audit": {
+				"can": true,
+				"mode": "sandbox",
+				"note": "只读沙箱 + runner 解析的结论（codex-run.sh --audit）"
+			},
+			"pipeline": true,
+			"status": {
+				"state": "ok",
+				"available": true,
+				"reason": "可用"
+			}
+		},
+		{
+			"name": "offiagy",
+			"label": "offiagy",
+			"engine": "Antigravity",
+			"family": "agy",
+			"note": "AGY 家族首选（Google 账号官方登录）：独立方案 / 交互文案审稿 / 前端视觉，自动模式不可用时顺延 agy，手动指定后不自动顺延",
+			"native": false,
+			"model": {
+				"per_run": true,
+				"via": "env_file",
+				"how": "offiagy 读 HALO_TEAMS_RUNNERS_FILE 指向的文件，每次运行单独写一份，不改全局的 offiagy 模型",
+				"source": "offiagy",
+				"free_text": false,
+				"choices": [
+					{
+						"id": "gemini-3.5-pro-high",
+						"name": "Gemini 3.5 Pro (High)"
+					},
+					{
+						"id": "gemini-3.5-pro-low",
+						"name": "Gemini 3.5 Pro (Low)"
+					},
+					{
+						"id": "gemini-3.5-flash",
+						"name": "Gemini 3.5 Flash"
+					},
+					{
+						"id": "claude-opus-5-5-thinking",
+						"name": "Claude Opus 5.5 (Thinking)"
+					}
+				]
+			},
+			"effort": {
+				"per_run": false,
+				"via": "",
+				"how": "AGY 的强度体现在模型名里，选带档位的模型",
+				"choices": []
+			},
+			"default": "Gemini 4 Neon (High)",
+			"audit": {
+				"can": true,
+				"mode": "instructed",
+				"note": "没有只读沙箱：按任务说明只读，结论取回答最后一行 VERDICT；审查时改了文件就判没有结论、暂停合并"
+			},
+			"pipeline": true,
+			"status": {
+				"state": "ok",
+				"available": true,
+				"reason": "可用"
+			}
+		},
+		{
+			"name": "agy",
+			"label": "agy",
+			"engine": "Antigravity",
+			"family": "agy",
+			"note": "AGY 家族第二顺位（Hermes gemini-chat 网关）：offiagy 不可用时的同家族备选",
+			"native": false,
+			"model": {
+				"per_run": false,
+				"via": "",
+				"how": "agy 跟随 Hermes 网关 gemini-chat 的模型",
+				"source": "none",
+				"free_text": false,
+				"choices": []
+			},
+			"effort": {
+				"per_run": false,
+				"via": "",
+				"how": "AGY 的强度体现在模型名里，选带档位的模型",
+				"choices": []
+			},
+			"default": "Gemini 4 Neon (High)",
+			"audit": {
+				"can": true,
+				"mode": "instructed",
+				"note": "没有只读沙箱：按任务说明只读，结论取回答最后一行 VERDICT；审查时改了文件就判没有结论、暂停合并"
+			},
+			"pipeline": true,
+			"status": {
+				"state": "ok",
+				"available": true,
+				"reason": "可用"
+			}
+		},
+		{
+			"name": "hermes",
+			"label": "Hermes",
+			"engine": "Hermes",
+			"family": "hermes",
+			"note": "Hermes 代理：联网搜索、调研、写作、生图、汇总",
+			"native": true,
+			"model": {
+				"per_run": true,
+				"via": "kanban",
+				"how": "Hermes 成员任务的 model_override",
+				"source": "hermes",
+				"free_text": false,
+				"choices": [
+					{
+						"id": "gpt-6.2-astra",
+						"name": "gpt-6.2-astra（默认）"
+					},
+					{
+						"id": "deepseek-v4",
+						"name": "deepseek-v4"
+					}
+				]
+			},
+			"effort": {
+				"per_run": true,
+				"via": "kanban",
+				"how": "Hermes 成员任务的 reasoning_effort，不改 Hermes 的默认思考强度",
+				"choices": [
+					"none",
+					"minimal",
+					"low",
+					"medium",
+					"high",
+					"xhigh",
+					"max",
+					"ultra"
+				]
+			},
+			"default": "Hermes 成员模型（按负责人推荐或 Hermes 默认）",
+			"audit": {
+				"can": false,
+				"mode": "none",
+				"note": "不能在发布流水线里做审查或修复（Hermes 成员是任务板上的任务，流水线没法同步等它）"
+			},
+			"pipeline": false,
+			"status": {
+				"state": "ok",
+				"available": true,
+				"reason": "可用"
+			}
+		}
+	],
+	"steps_meta": [
+		{
+			"key": "plan",
+			"label": "规划 / 方案顾问",
+			"hint": "单规划时读代码写 .halo/plan.md；开启双方案/UI 互审时兼任独立对比方案与交互文案审稿",
+			"optional": false
+		},
+		{
+			"key": "plan_review",
+			"label": "规划审阅 / 主控",
+			"hint": "单规划开启审阅时核查定稿；开启双方案或 UI 互审时负责摸底、双方案合成与设计定稿",
+			"optional": true
+		},
+		{
+			"key": "dev",
+			"label": "后端 / 全栈开发",
+			"hint": "开启前后端分拆时负责成块后端与单元测试；关闭分拆时完成全部前后端改动与测试",
+			"optional": false
+		},
+		{
+			"key": "frontend",
+			"label": "前端开发",
+			"hint": "开启前后端分拆时读后端改动与 diff，完成前端实现、联调与前端测试（纯后端需求自动跳过）",
+			"optional": true
+		},
+		{
+			"key": "review",
+			"label": "审阅修复",
+			"hint": "通读完整前后端 diff 与开发回执审阅；按审修策略直接修掉问题，或列出问题交给修复者后复审",
+			"optional": false
+		}
+	],
+	"presets_meta": [
+		{
+			"key": "default",
+			"preset": "",
+			"command": "/work",
+			"label": "默认工作流",
+			"hint": "直接发 /work 需求 时使用，可自由组合模块与全部环节执行器"
+		},
+		{
+			"key": "deep",
+			"preset": "deep",
+			"command": "/work 深度",
+			"label": "深度多模型",
+			"hint": "发 /work 深度 需求 时使用，适合复杂或高风险需求，支持独立配置"
+		},
+		{
+			"key": "fast",
+			"preset": "fast",
+			"command": "/work 快速",
+			"label": "快速精简",
+			"hint": "发 /work 快速 需求或自由协作改代码自动切入时使用，适合轻量改动与小修小补，支持独立配置"
+		}
+	],
+	"version": 2,
+	"strategy": {
+		"version": 2,
+		"seats": [
+			{
+				"id": "planner",
+				"label": "规划席",
+				"runner": "offiagy",
+				"fallback": [
+					"agy"
+				],
+				"model": "",
+				"effort": "",
+				"on_fail": "fallback"
+			},
+			{
+				"id": "plan_reviewer",
+				"label": "规划审阅席",
+				"runner": "officlaude",
+				"fallback": [
+					"anyclaude",
+					"reclaude",
+					"cchclaude"
+				],
+				"model": "",
+				"effort": "",
+				"on_fail": "fallback"
+			},
+			{
+				"id": "backend",
+				"label": "后端席",
+				"runner": "codex",
+				"fallback": [],
+				"model": "",
+				"effort": "",
+				"on_fail": "fallback"
+			},
+			{
+				"id": "frontend",
+				"label": "前端席",
+				"runner": "offiagy",
+				"fallback": [
+					"agy"
+				],
+				"model": "",
+				"effort": "",
+				"on_fail": "fallback"
+			},
+			{
+				"id": "reviewer",
+				"label": "审阅席",
+				"runner": "officlaude",
+				"fallback": [
+					"anyclaude",
+					"reclaude",
+					"cchclaude"
+				],
+				"model": "",
+				"effort": "",
+				"on_fail": "fallback"
+			},
+			{
+				"id": "auditor",
+				"label": "独立审查席",
+				"runner": "codex",
+				"fallback": [],
+				"model": "",
+				"effort": "",
+				"on_fail": "fallback"
+			}
+		],
+		"plan_review": true,
+		"dual_plan": false,
+		"plan_approval": false,
+		"ui_review": false,
+		"split_dev": true,
+		"codex_review": false,
+		"steps": {
+			"plan": {
+				"seat": "planner",
+				"runner": "offiagy",
+				"fallback": [
+					"agy"
+				],
+				"model": "",
+				"effort": "",
+				"on_fail": "fallback"
+			},
+			"plan_review": {
+				"seat": "plan_reviewer",
+				"runner": "officlaude",
+				"fallback": [
+					"anyclaude",
+					"reclaude",
+					"cchclaude"
+				],
+				"model": "",
+				"effort": "",
+				"on_fail": "fallback"
+			},
+			"dev": {
+				"seat": "backend",
+				"runner": "codex",
+				"fallback": [],
+				"model": "",
+				"effort": "",
+				"on_fail": "fallback"
+			},
+			"frontend": {
+				"seat": "frontend",
+				"runner": "offiagy",
+				"fallback": [
+					"agy"
+				],
+				"model": "",
+				"effort": "",
+				"on_fail": "fallback"
+			},
+			"review": {
+				"seat": "reviewer",
+				"runner": "officlaude",
+				"fallback": [
+					"anyclaude",
+					"reclaude",
+					"cchclaude"
+				],
+				"model": "",
+				"effort": "",
+				"on_fail": "fallback"
+			}
+		},
+		"substeps": {
+			"plan_alt": null,
+			"plan_merge": null,
+			"design": null,
+			"copy_review": null,
+			"design_final": null
+		},
+		"review": {
+			"fix_by": "reviewer",
+			"split": "together",
+			"rounds": 1,
+			"fixer": null,
+			"fixer_frontend": null
+		},
+		"audit": {
+			"reviewer": {
+				"seat": "auditor",
+				"runner": "codex",
+				"fallback": [],
+				"model": "",
+				"effort": "",
+				"on_fail": "fallback"
+			},
+			"rounds": 2,
+			"fixer": null,
+			"fixer_frontend": null,
+			"split": "together"
+		},
+		"presets": {
+			"deep": {
+				"plan_review": true,
+				"dual_plan": true,
+				"plan_approval": true,
+				"ui_review": true,
+				"split_dev": true,
+				"codex_review": true,
+				"steps": {
+					"plan": {
+						"seat": "planner",
+						"runner": "offiagy",
+						"fallback": [
+							"agy"
+						],
+						"model": "",
+						"effort": "",
+						"on_fail": "fallback"
+					},
+					"plan_review": {
+						"seat": "plan_reviewer",
+						"runner": "officlaude",
+						"fallback": [
+							"anyclaude",
+							"reclaude",
+							"cchclaude"
+						],
+						"model": "",
+						"effort": "",
+						"on_fail": "fallback"
+					},
+					"dev": {
+						"seat": "backend",
+						"runner": "codex",
+						"fallback": [],
+						"model": "",
+						"effort": "",
+						"on_fail": "fallback"
+					},
+					"frontend": {
+						"seat": "frontend",
+						"runner": "offiagy",
+						"fallback": [
+							"agy"
+						],
+						"model": "",
+						"effort": "",
+						"on_fail": "fallback"
+					},
+					"review": {
+						"seat": "reviewer",
+						"runner": "officlaude",
+						"fallback": [
+							"anyclaude",
+							"reclaude",
+							"cchclaude"
+						],
+						"model": "",
+						"effort": "",
+						"on_fail": "fallback"
+					}
+				},
+				"substeps": {
+					"plan_alt": null,
+					"plan_merge": null,
+					"design": null,
+					"copy_review": null,
+					"design_final": null
+				},
+				"review": {
+					"fix_by": "reviewer",
+					"split": "together",
+					"rounds": 1,
+					"fixer": null,
+					"fixer_frontend": null
+				},
+				"audit": {
+					"reviewer": {
+						"seat": "auditor",
+						"runner": "codex",
+						"fallback": [],
+						"model": "",
+						"effort": "",
+						"on_fail": "fallback"
+					},
+					"rounds": 2,
+					"fixer": null,
+					"fixer_frontend": null,
+					"split": "together"
+				}
+			},
+			"fast": {
+				"plan_review": false,
+				"dual_plan": false,
+				"plan_approval": false,
+				"ui_review": false,
+				"split_dev": true,
+				"codex_review": false,
+				"steps": {
+					"plan": {
+						"seat": "planner",
+						"runner": "offiagy",
+						"fallback": [
+							"agy"
+						],
+						"model": "",
+						"effort": "",
+						"on_fail": "fallback"
+					},
+					"plan_review": {
+						"seat": "plan_reviewer",
+						"runner": "officlaude",
+						"fallback": [
+							"anyclaude",
+							"reclaude",
+							"cchclaude"
+						],
+						"model": "",
+						"effort": "",
+						"on_fail": "fallback"
+					},
+					"dev": {
+						"seat": "backend",
+						"runner": "codex",
+						"fallback": [],
+						"model": "",
+						"effort": "",
+						"on_fail": "fallback"
+					},
+					"frontend": {
+						"seat": "frontend",
+						"runner": "offiagy",
+						"fallback": [
+							"agy"
+						],
+						"model": "",
+						"effort": "",
+						"on_fail": "fallback"
+					},
+					"review": {
+						"seat": "reviewer",
+						"runner": "officlaude",
+						"fallback": [
+							"anyclaude",
+							"reclaude",
+							"cchclaude"
+						],
+						"model": "",
+						"effort": "",
+						"on_fail": "fallback"
+					}
+				},
+				"substeps": {
+					"plan_alt": null,
+					"plan_merge": null,
+					"design": null,
+					"copy_review": null,
+					"design_final": null
+				},
+				"review": {
+					"fix_by": "reviewer",
+					"split": "together",
+					"rounds": 1,
+					"fixer": null,
+					"fixer_frontend": null
+				},
+				"audit": {
+					"reviewer": {
+						"seat": "auditor",
+						"runner": "codex",
+						"fallback": [],
+						"model": "",
+						"effort": "",
+						"on_fail": "fallback"
+					},
+					"rounds": 2,
+					"fixer": null,
+					"fixer_frontend": null,
+					"split": "together"
+				}
+			}
+		}
+	},
+	"strategy_defaults": {
+		"version": 2,
+		"seats": [
+			{
+				"id": "planner",
+				"label": "规划席",
+				"runner": "offiagy",
+				"fallback": [
+					"agy"
+				],
+				"model": "",
+				"effort": "",
+				"on_fail": "fallback"
+			},
+			{
+				"id": "plan_reviewer",
+				"label": "规划审阅席",
+				"runner": "officlaude",
+				"fallback": [
+					"cchclaude",
+					"anyclaude",
+					"reclaude"
+				],
+				"model": "",
+				"effort": "",
+				"on_fail": "fallback"
+			},
+			{
+				"id": "backend",
+				"label": "后端席",
+				"runner": "codex",
+				"fallback": [],
+				"model": "",
+				"effort": "",
+				"on_fail": "fallback"
+			},
+			{
+				"id": "frontend",
+				"label": "前端席",
+				"runner": "offiagy",
+				"fallback": [
+					"agy"
+				],
+				"model": "",
+				"effort": "",
+				"on_fail": "fallback"
+			},
+			{
+				"id": "reviewer",
+				"label": "审阅席",
+				"runner": "officlaude",
+				"fallback": [
+					"cchclaude",
+					"anyclaude",
+					"reclaude"
+				],
+				"model": "",
+				"effort": "",
+				"on_fail": "fallback"
+			},
+			{
+				"id": "auditor",
+				"label": "独立审查席",
+				"runner": "codex",
+				"fallback": [],
+				"model": "",
+				"effort": "",
+				"on_fail": "fallback"
+			}
+		],
+		"plan_review": true,
+		"dual_plan": false,
+		"plan_approval": false,
+		"ui_review": false,
+		"split_dev": true,
+		"codex_review": false,
+		"steps": {
+			"plan": {
+				"seat": "planner",
+				"runner": "offiagy",
+				"fallback": [
+					"agy"
+				],
+				"model": "",
+				"effort": "",
+				"on_fail": "fallback"
+			},
+			"plan_review": {
+				"seat": "plan_reviewer",
+				"runner": "officlaude",
+				"fallback": [
+					"cchclaude",
+					"anyclaude",
+					"reclaude"
+				],
+				"model": "",
+				"effort": "",
+				"on_fail": "fallback"
+			},
+			"dev": {
+				"seat": "backend",
+				"runner": "codex",
+				"fallback": [],
+				"model": "",
+				"effort": "",
+				"on_fail": "fallback"
+			},
+			"frontend": {
+				"seat": "frontend",
+				"runner": "offiagy",
+				"fallback": [
+					"agy"
+				],
+				"model": "",
+				"effort": "",
+				"on_fail": "fallback"
+			},
+			"review": {
+				"seat": "reviewer",
+				"runner": "officlaude",
+				"fallback": [
+					"cchclaude",
+					"anyclaude",
+					"reclaude"
+				],
+				"model": "",
+				"effort": "",
+				"on_fail": "fallback"
+			}
+		},
+		"substeps": {
+			"plan_alt": null,
+			"plan_merge": null,
+			"design": null,
+			"copy_review": null,
+			"design_final": null
+		},
+		"review": {
+			"fix_by": "reviewer",
+			"split": "together",
+			"rounds": 1,
+			"fixer": null,
+			"fixer_frontend": null
+		},
+		"audit": {
+			"reviewer": {
+				"seat": "auditor",
+				"runner": "codex",
+				"fallback": [],
+				"model": "",
+				"effort": "",
+				"on_fail": "fallback"
+			},
+			"rounds": 2,
+			"fixer": null,
+			"fixer_frontend": null,
+			"split": "together"
+		},
+		"presets": {
+			"deep": {
+				"plan_review": true,
+				"dual_plan": true,
+				"plan_approval": true,
+				"ui_review": true,
+				"split_dev": true,
+				"codex_review": true,
+				"steps": {
+					"plan": {
+						"seat": "planner",
+						"runner": "offiagy",
+						"fallback": [
+							"agy"
+						],
+						"model": "",
+						"effort": "",
+						"on_fail": "fallback"
+					},
+					"plan_review": {
+						"seat": "plan_reviewer",
+						"runner": "officlaude",
+						"fallback": [
+							"cchclaude",
+							"anyclaude",
+							"reclaude"
+						],
+						"model": "",
+						"effort": "",
+						"on_fail": "fallback"
+					},
+					"dev": {
+						"seat": "backend",
+						"runner": "codex",
+						"fallback": [],
+						"model": "",
+						"effort": "",
+						"on_fail": "fallback"
+					},
+					"frontend": {
+						"seat": "frontend",
+						"runner": "offiagy",
+						"fallback": [
+							"agy"
+						],
+						"model": "",
+						"effort": "",
+						"on_fail": "fallback"
+					},
+					"review": {
+						"seat": "reviewer",
+						"runner": "officlaude",
+						"fallback": [
+							"cchclaude",
+							"anyclaude",
+							"reclaude"
+						],
+						"model": "",
+						"effort": "",
+						"on_fail": "fallback"
+					}
+				},
+				"substeps": {
+					"plan_alt": null,
+					"plan_merge": null,
+					"design": null,
+					"copy_review": null,
+					"design_final": null
+				},
+				"review": {
+					"fix_by": "reviewer",
+					"split": "together",
+					"rounds": 1,
+					"fixer": null,
+					"fixer_frontend": null
+				},
+				"audit": {
+					"reviewer": {
+						"seat": "auditor",
+						"runner": "codex",
+						"fallback": [],
+						"model": "",
+						"effort": "",
+						"on_fail": "fallback"
+					},
+					"rounds": 2,
+					"fixer": null,
+					"fixer_frontend": null,
+					"split": "together"
+				}
+			},
+			"fast": {
+				"plan_review": false,
+				"dual_plan": false,
+				"plan_approval": false,
+				"ui_review": false,
+				"split_dev": false,
+				"codex_review": false,
+				"steps": {
+					"plan": {
+						"seat": "planner",
+						"runner": "offiagy",
+						"fallback": [
+							"agy"
+						],
+						"model": "",
+						"effort": "",
+						"on_fail": "fallback"
+					},
+					"plan_review": {
+						"seat": "plan_reviewer",
+						"runner": "officlaude",
+						"fallback": [
+							"cchclaude",
+							"anyclaude",
+							"reclaude"
+						],
+						"model": "",
+						"effort": "",
+						"on_fail": "fallback"
+					},
+					"dev": {
+						"seat": "backend",
+						"runner": "codex",
+						"fallback": [],
+						"model": "",
+						"effort": "",
+						"on_fail": "fallback"
+					},
+					"frontend": {
+						"seat": "frontend",
+						"runner": "offiagy",
+						"fallback": [
+							"agy"
+						],
+						"model": "",
+						"effort": "",
+						"on_fail": "fallback"
+					},
+					"review": {
+						"seat": "reviewer",
+						"runner": "officlaude",
+						"fallback": [
+							"cchclaude",
+							"anyclaude",
+							"reclaude"
+						],
+						"model": "",
+						"effort": "",
+						"on_fail": "fallback"
+					}
+				},
+				"substeps": {
+					"plan_alt": null,
+					"plan_merge": null,
+					"design": null,
+					"copy_review": null,
+					"design_final": null
+				},
+				"review": {
+					"fix_by": "reviewer",
+					"split": "together",
+					"rounds": 1,
+					"fixer": null,
+					"fixer_frontend": null
+				},
+				"audit": {
+					"reviewer": {
+						"seat": "auditor",
+						"runner": "codex",
+						"fallback": [],
+						"model": "",
+						"effort": "",
+						"on_fail": "fallback"
+					},
+					"rounds": 2,
+					"fixer": null,
+					"fixer_frontend": null,
+					"split": "together"
+				}
+			}
+		}
+	},
+	"substeps_meta": [
+		{
+			"key": "plan_alt",
+			"label": "第二方案",
+			"inherits": "plan",
+			"when": "dual_plan",
+			"hint": "双方案时独立写对比方案（不看另一份）",
+			"inherits_label": "规划 / 方案顾问"
+		},
+		{
+			"key": "plan_merge",
+			"label": "摸底与方案合成",
+			"inherits": "plan_review",
+			"when": "dual_plan",
+			"hint": "双方案时摸底现状、逐条对比两份方案合成最终规划；分拆开发且不做 UI 互审时还写后端派活单",
+			"inherits_label": "规划审阅 / 主控"
+		},
+		{
+			"key": "design",
+			"label": "设计稿",
+			"inherits": "plan_review",
+			"when": "ui_review",
+			"hint": "UI 互审时出交互流程、界面与文案设计稿",
+			"inherits_label": "规划审阅 / 主控"
+		},
+		{
+			"key": "copy_review",
+			"label": "交互文案审稿",
+			"inherits": "plan",
+			"when": "ui_review",
+			"hint": "UI 互审时审设计稿的交互断点、边界状态与文案",
+			"inherits_label": "规划 / 方案顾问"
+		},
+		{
+			"key": "design_final",
+			"label": "设计定稿",
+			"inherits": "plan_review",
+			"when": "ui_review",
+			"hint": "UI 互审时取舍审稿意见定稿设计；分拆开发时还定接口与后端派活单",
+			"inherits_label": "规划审阅 / 主控"
+		}
+	],
+	"options": {
+		"on_fail": [
+			{
+				"value": "fallback",
+				"label": "自动切备用"
+			},
+			{
+				"value": "pause",
+				"label": "暂停问我"
+			}
+		],
+		"fix_by": [
+			{
+				"value": "reviewer",
+				"label": "审阅者直接修"
+			},
+			{
+				"value": "author",
+				"label": "原作者修"
+			},
+			{
+				"value": "fixer",
+				"label": "指定修复者"
+			}
+		],
+		"split": [
+			{
+				"value": "together",
+				"label": "一起修"
+			},
+			{
+				"value": "separate",
+				"label": "前后端分开修"
+			}
+		],
+		"review_rounds": [
+			0,
+			1,
+			2
+		],
+		"audit_rounds": [
+			1,
+			2,
+			3
+		],
+		"scenarios": [
+			{
+				"value": "fullstack",
+				"label": "全栈需求"
+			},
+			{
+				"value": "backend",
+				"label": "纯后端需求"
+			},
+			{
+				"value": "nodesign",
+				"label": "不要设计稿"
+			}
+		],
+		"max_seats": 24
+	},
+	"seat_usage": {
+		"planner": [
+			"默认工作流 · 规划 / 方案顾问",
+			"深度多模型 · 规划 / 方案顾问",
+			"快速精简 · 规划 / 方案顾问"
+		],
+		"plan_reviewer": [
+			"默认工作流 · 规划审阅 / 主控",
+			"深度多模型 · 规划审阅 / 主控",
+			"快速精简 · 规划审阅 / 主控"
+		],
+		"backend": [
+			"默认工作流 · 后端 / 全栈开发",
+			"深度多模型 · 后端 / 全栈开发",
+			"快速精简 · 后端 / 全栈开发"
+		],
+		"frontend": [
+			"默认工作流 · 前端开发",
+			"深度多模型 · 前端开发",
+			"快速精简 · 前端开发"
+		],
+		"reviewer": [
+			"默认工作流 · 审阅修复",
+			"深度多模型 · 审阅修复",
+			"快速精简 · 审阅修复"
+		],
+		"auditor": [
+			"默认工作流 · 交付前独立审查 · 审查者",
+			"深度多模型 · 交付前独立审查 · 审查者",
+			"快速精简 · 交付前独立审查 · 审查者"
+		]
+	},
+	"source": "legacy",
+	"previous": null,
+	"preview": {
+		"default": {
+			"preset": "",
+			"preset_label": "默认工作流",
+			"command": "/work",
+			"scenario": "fullstack",
+			"scenario_label": "全栈需求",
+			"named": {},
+			"flow": "offiagy（不行换 agy） 出规划 → officlaude（不行依次换 anyclaude、reclaude、cchclaude） 审阅规划 → Codex 写后端 → offiagy（不行换 agy） 写前端 → officlaude（不行依次换 anyclaude、reclaude、cchclaude） 审阅修复 → 提交推送部署清理",
+			"steps": [
+				{
+					"task": "T1",
+					"title": "AGY 出规划",
+					"member": "agy-planner",
+					"depends_on": [],
+					"step": "plan",
+					"step_label": "规划 / 方案顾问",
+					"runner": "offiagy",
+					"model": "",
+					"effort": "",
+					"fallback": [
+						"agy"
+					],
+					"backup": [],
+					"on_fail": "fallback",
+					"seat": "planner",
+					"seat_label": "规划席",
+					"source": "seat",
+					"custom": false,
+					"inherits": null,
+					"inherits_label": "",
+					"locked": false,
+					"auto": "",
+					"status": {
+						"state": "ok",
+						"available": true,
+						"reason": "可用"
+					}
+				},
+				{
+					"task": "T2",
+					"title": "审阅规划并定稿",
+					"member": "plan-reviewer",
+					"depends_on": [
+						"T1"
+					],
+					"step": "plan_review",
+					"step_label": "规划审阅 / 主控",
+					"runner": "officlaude",
+					"model": "",
+					"effort": "",
+					"fallback": [
+						"anyclaude",
+						"reclaude",
+						"cchclaude"
+					],
+					"backup": [],
+					"on_fail": "fallback",
+					"seat": "plan_reviewer",
+					"seat_label": "规划审阅席",
+					"source": "seat",
+					"custom": false,
+					"inherits": null,
+					"inherits_label": "",
+					"locked": false,
+					"auto": "",
+					"status": {
+						"state": "ok",
+						"available": true,
+						"reason": "可用"
+					}
+				},
+				{
+					"task": "T3",
+					"title": "Codex 写成块后端并交回执",
+					"member": "codex-dev",
+					"depends_on": [
+						"T2"
+					],
+					"step": "dev",
+					"step_label": "后端 / 全栈开发",
+					"runner": "codex",
+					"model": "",
+					"effort": "",
+					"fallback": [],
+					"backup": [],
+					"on_fail": "fallback",
+					"seat": "backend",
+					"seat_label": "后端席",
+					"source": "seat",
+					"custom": false,
+					"inherits": null,
+					"inherits_label": "",
+					"locked": false,
+					"auto": "",
+					"status": {
+						"state": "ok",
+						"available": true,
+						"reason": "可用"
+					}
+				},
+				{
+					"task": "T4",
+					"title": "AGY 读改动并写前端",
+					"member": "frontend-dev",
+					"depends_on": [
+						"T3"
+					],
+					"step": "frontend",
+					"step_label": "前端开发",
+					"runner": "offiagy",
+					"model": "",
+					"effort": "",
+					"fallback": [
+						"agy"
+					],
+					"backup": [],
+					"on_fail": "fallback",
+					"seat": "frontend",
+					"seat_label": "前端席",
+					"source": "seat",
+					"custom": false,
+					"inherits": null,
+					"inherits_label": "",
+					"locked": false,
+					"auto": "",
+					"status": {
+						"state": "ok",
+						"available": true,
+						"reason": "可用"
+					}
+				},
+				{
+					"task": "T5",
+					"title": "Claude 审阅并修复问题",
+					"member": "claude-review",
+					"depends_on": [
+						"T4"
+					],
+					"step": "review",
+					"step_label": "审阅修复",
+					"runner": "officlaude",
+					"model": "",
+					"effort": "",
+					"fallback": [
+						"anyclaude",
+						"reclaude",
+						"cchclaude"
+					],
+					"backup": [],
+					"on_fail": "fallback",
+					"seat": "reviewer",
+					"seat_label": "审阅席",
+					"source": "seat",
+					"custom": false,
+					"inherits": null,
+					"inherits_label": "",
+					"locked": false,
+					"auto": "",
+					"status": {
+						"state": "ok",
+						"available": true,
+						"reason": "可用"
+					}
+				}
+			],
+			"skipped": [
+				{
+					"step": "plan_alt",
+					"step_label": "第二方案",
+					"reason": "未开启双方案"
+				},
+				{
+					"step": "plan_merge",
+					"step_label": "摸底与方案合成",
+					"reason": "未开启双方案"
+				},
+				{
+					"step": "design",
+					"step_label": "设计稿",
+					"reason": "未开启 UI 互审"
+				},
+				{
+					"step": "copy_review",
+					"step_label": "交互文案审稿",
+					"reason": "未开启 UI 互审"
+				},
+				{
+					"step": "design_final",
+					"step_label": "设计定稿",
+					"reason": "未开启 UI 互审"
+				},
+				{
+					"step": "fix",
+					"step_label": "修复",
+					"reason": "审阅者直接修，不另派修复"
+				},
+				{
+					"step": "fix_frontend",
+					"step_label": "前端修复",
+					"reason": "审阅者直接修，不另派修复"
+				},
+				{
+					"step": "audit",
+					"step_label": "交付前独立审查",
+					"reason": "未开启交付前独立审查"
+				}
+			],
+			"review": {
+				"fix_by": "reviewer",
+				"fix_by_label": "审阅者直接修",
+				"split": "together",
+				"split_effective": "together",
+				"rounds": 0,
+				"text": "审阅者直接修"
+			},
+			"audit": {
+				"enabled": false,
+				"rounds": 2,
+				"split": "together",
+				"split_effective": "together",
+				"reviewer": {
+					"key": "audit",
+					"label": "交付前独立审查",
+					"runner": "codex",
+					"fallback": [],
+					"model": "",
+					"effort": "",
+					"on_fail": "fallback",
+					"seat": "auditor",
+					"seat_label": "独立审查席",
+					"source": "seat",
+					"inherits": null,
+					"locked": "",
+					"executor": "codex",
+					"member": null
+				},
+				"fixer": {
+					"key": "audit_fix",
+					"label": "独立审查后修复",
+					"runner": "officlaude",
+					"fallback": [],
+					"model": "",
+					"effort": "",
+					"on_fail": "fallback",
+					"seat": null,
+					"seat_label": "",
+					"source": "auto",
+					"inherits": null,
+					"locked": "",
+					"executor": "",
+					"member": null,
+					"auto": "claude"
+				},
+				"fixer_frontend": null,
+				"text": "交付前独立审查（Codex，最多 2 轮）"
+			},
+			"warnings": [],
+			"task_count": 5,
+			"member_count": 5
+		}
+	}
+}

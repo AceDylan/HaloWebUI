@@ -844,6 +844,27 @@ export type WorkRunnerOption = {
 	family: string;
 	note: string;
 	native?: boolean;
+	// —— a gateway with the /work strategy engine also says what one step can set ——
+	model?: {
+		per_run: boolean;
+		via?: string;
+		how: string;
+		source?: string;
+		free_text: boolean;
+		choices: { id: string; name: string; remembered?: boolean }[];
+	};
+	effort?: { per_run: boolean; via?: string; how: string; choices: string[] };
+	/** what it runs with when a step leaves model / effort empty */
+	default?: string;
+	audit?: { can: boolean; mode: string; note: string };
+	/** can fix in the release pipeline */
+	pipeline?: boolean;
+	status?: WorkRunnerStatus;
+};
+export type WorkRunnerStatus = {
+	state: 'ok' | 'quota' | 'down' | 'unknown';
+	available: boolean | null;
+	reason: string;
 };
 export type WorkStepMeta = { key: WorkStepKey; label: string; hint: string; optional?: boolean };
 export type WorkPresetMeta = {
@@ -859,7 +880,145 @@ export type HermesWorkConfigResponse = {
 	runners: WorkRunnerOption[];
 	steps_meta: WorkStepMeta[];
 	presets_meta?: WorkPresetMeta[];
+	// —— the /work strategy (version 2, docs/work-strategy.md); an older gateway has none ——
+	version?: number;
+	strategy?: WorkStrategy;
+	strategy_defaults?: WorkStrategy;
+	substeps_meta?: WorkSubstepMeta[];
+	options?: WorkStrategyOptions;
+	seat_usage?: Record<string, string[]>;
+	source?: 'builtin' | 'legacy' | 'v2';
+	previous?: { saved_at: number; builtin?: boolean } | null;
+	preview?: Partial<Record<WorkPresetKey, WorkPreview>>;
+	help?: string;
+	rolled_back?: boolean;
 };
+
+// ---- /work strategy, version 2 (docs/work-strategy.md) ----
+
+export type WorkSubstepKey = 'plan_alt' | 'plan_merge' | 'design' | 'copy_review' | 'design_final';
+export type WorkOnFail = 'fallback' | 'pause';
+export type WorkFixBy = 'reviewer' | 'author' | 'fixer';
+export type WorkSplit = 'together' | 'separate';
+export type WorkScenario = 'fullstack' | 'backend' | 'nodesign';
+/** A runner and how one step runs it (a custom step, or a seat's settings). */
+export type WorkRunnerSettings = {
+	runner: string;
+	fallback: string[];
+	/** '' = the runner's own default */
+	model: string;
+	effort: string;
+	on_fail: WorkOnFail;
+};
+/** A step's executor: a seat (`{seat}`) or custom (`seat` null / absent). Inherit is `null`. */
+export type WorkStepRef = { seat: string } | ({ seat?: null } & WorkRunnerSettings);
+export type WorkSeat = WorkRunnerSettings & { id: string; label: string };
+export type WorkReviewPolicy = {
+	fix_by: WorkFixBy;
+	split: WorkSplit;
+	rounds: number;
+	fixer: WorkStepRef | null;
+	fixer_frontend: WorkStepRef | null;
+};
+export type WorkAuditPolicy = {
+	reviewer: WorkStepRef | null;
+	rounds: number;
+	fixer: WorkStepRef | null;
+	fixer_frontend: WorkStepRef | null;
+	split: WorkSplit;
+};
+export type WorkStrategyFlags = Omit<WorkProfileConfig, 'steps'>;
+export type WorkStrategyProfile = WorkStrategyFlags & {
+	steps: Record<WorkStepKey, WorkStepRef>;
+	substeps: Record<WorkSubstepKey, WorkStepRef | null>;
+	review: WorkReviewPolicy;
+	audit: WorkAuditPolicy;
+};
+export type WorkStrategy = WorkStrategyProfile & {
+	version: 2;
+	seats: WorkSeat[];
+	presets: Record<'deep' | 'fast', WorkStrategyProfile>;
+};
+export type WorkSubstepMeta = {
+	key: WorkSubstepKey;
+	label: string;
+	inherits: WorkStepKey;
+	inherits_label: string;
+	when: keyof WorkStrategyFlags;
+	hint: string;
+};
+export type WorkStrategyOptions = {
+	on_fail: { value: WorkOnFail; label: string }[];
+	fix_by: { value: WorkFixBy; label: string }[];
+	split: { value: WorkSplit; label: string }[];
+	review_rounds: number[];
+	audit_rounds: number[];
+	scenarios: { value: WorkScenario; label: string }[];
+	max_seats: number;
+};
+export type WorkPreviewStep = {
+	task: string | null;
+	title: string;
+	member: string | null;
+	depends_on: string[];
+	/** step key: a main step, a substep, fix / fix_frontend, audit / audit_fix / audit_fix_frontend */
+	step: string;
+	step_label: string;
+	runner: string;
+	model: string;
+	effort: string;
+	fallback: string[];
+	/** on_fail = pause: the runners one can pick by hand */
+	backup: string[];
+	on_fail: WorkOnFail;
+	seat: string | null;
+	seat_label: string;
+	source: 'seat' | 'custom' | 'inherit' | 'author' | 'auto';
+	custom?: boolean;
+	inherits: string | null;
+	inherits_label: string;
+	/** locked by a runner named in the command */
+	locked: boolean;
+	auto?: string;
+	status: WorkRunnerStatus;
+};
+export type WorkPreview = {
+	preset: string;
+	preset_label: string;
+	command: string;
+	scenario: WorkScenario;
+	scenario_label: string;
+	named: Record<string, string>;
+	flow: string;
+	steps: WorkPreviewStep[];
+	skipped: { step: string; step_label: string; reason: string }[];
+	review: {
+		fix_by: WorkFixBy;
+		fix_by_label?: string;
+		split: WorkSplit;
+		split_effective: WorkSplit;
+		rounds: number;
+		text: string;
+	};
+	audit: {
+		enabled: boolean;
+		rounds: number;
+		split: WorkSplit;
+		split_effective: WorkSplit;
+		text: string;
+		[key: string]: unknown;
+	};
+	warnings: string[];
+	task_count: number;
+	member_count: number;
+};
+export type WorkPreviewRequest = {
+	config?: WorkStrategy;
+	preset?: WorkPresetKey;
+	scenario?: WorkScenario;
+	named?: string;
+};
+export type WorkPreviewResult = ({ ok: true } & WorkPreview) | { ok: false; error: string };
 
 const workConfigCall = async (
 	token: string,
@@ -881,3 +1040,58 @@ export const getHermesWorkConfig = (token: string) => workConfigCall(token, 'GET
 
 export const saveHermesWorkConfig = (token: string, config: WorkWorkflowConfig) =>
 	workConfigCall(token, 'PUT', config);
+
+/** The /work editor's error line: Hermes' Chinese message (400), or a shape error (422) in short. */
+const workDetail = async (res: Response) => {
+	const detail = await detailOf(res);
+	if (Array.isArray(detail)) {
+		const first = detail[0] ?? {};
+		const where = Array.isArray(first.loc) ? first.loc.slice(1).join('.') : '';
+		return `配置格式不对${where ? `（${where}）` : ''}：${first.msg ?? ''}`.trim();
+	}
+	return String(detail);
+};
+
+/** Save a version-2 /work strategy (the whole of it, `version: 2`); returns the same as the GET. */
+export const saveHermesWorkStrategy = async (token: string, strategy: WorkStrategy) => {
+	const res = await fetch(`${WEBUI_API_BASE_URL}/hermes/work-config`, {
+		method: 'PUT',
+		headers: jsonHeaders(token),
+		body: JSON.stringify(strategy)
+	});
+	if (!res.ok) {
+		throw Object.assign(new Error(await workDetail(res)), { status: res.status });
+	}
+	return (await res.json()) as HermesWorkConfigResponse;
+};
+
+/** Who does each step of a draft (nothing saved, no model call); a draft that would not save
+ * comes back as `{ok: false, error}` with the same Chinese message a save would give. */
+export const previewHermesWorkConfig = async (
+	token: string,
+	body: WorkPreviewRequest,
+	signal?: AbortSignal
+): Promise<WorkPreviewResult> => {
+	const res = await fetch(`${WEBUI_API_BASE_URL}/hermes/work-config/preview`, {
+		method: 'POST',
+		headers: jsonHeaders(token),
+		body: JSON.stringify(body),
+		signal
+	});
+	if (!res.ok) {
+		throw Object.assign(new Error(await workDetail(res)), { status: res.status });
+	}
+	return res.json();
+};
+
+/** Back to the /work config before the last save (once more = forward again); takes effect now. */
+export const rollbackHermesWorkConfig = async (token: string) => {
+	const res = await fetch(`${WEBUI_API_BASE_URL}/hermes/work-config/rollback`, {
+		method: 'POST',
+		headers: jsonHeaders(token)
+	});
+	if (!res.ok) {
+		throw Object.assign(new Error(await workDetail(res)), { status: res.status });
+	}
+	return (await res.json()) as HermesWorkConfigResponse;
+};

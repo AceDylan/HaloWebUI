@@ -52,12 +52,11 @@ const WORK_LANES: Record<WorkPresetKey, string> = {
 	deep: 'work-deep',
 	fast: 'work-fast'
 };
-export const workSpot = (preset: WorkPresetKey): HermesSpot => ({
-	tab: 'work',
-	jump: 'work',
-	lane: WORK_LANES[preset],
-	preset
-});
+/** A /work change: its preset's lane and editor (a seat is all presets': no preset, no lane).
+ * The strategy editor's blocks: work-flags, work-step:<k>, work-sub:<k>, work-review,
+ * work-audit, work-seats, work-seat:<id> (the old card is one block, `work`). */
+export const workSpot = (preset?: WorkPresetKey, jump = 'work'): HermesSpot =>
+	preset ? { tab: 'work', jump, lane: WORK_LANES[preset], preset } : { tab: 'work', jump };
 
 /** Clicking a lane of the route map opens the block that edits it. */
 export const laneSpot = (lane: string): HermesSpot => {
@@ -78,11 +77,11 @@ export type HermesChangeItem = HermesSpot & { line: string };
 export const hermesChangeItems = (
 	routing: HermesRoutingChange[],
 	agy: { key: keyof AgyDraft; line: string }[],
-	work: { preset: WorkPresetKey; line: string }[]
+	work: { preset?: WorkPresetKey; jump?: string; line: string }[]
 ): HermesChangeItem[] => [
 	...routing.map((change) => ({ ...routingSpot(change.path), line: describeChange(change) })),
 	...agy.map((item) => ({ ...AGY_SPOTS[item.key], line: item.line })),
-	...work.map((item) => ({ ...workSpot(item.preset), line: item.line }))
+	...work.map((item) => ({ ...workSpot(item.preset, item.jump), line: item.line }))
 ];
 
 export const changeCountsByTab = (items: HermesChangeItem[]) => {

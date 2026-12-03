@@ -119,13 +119,19 @@ const SAMPLE_EVENTS = [
 ];
 
 let app: SvelteComponent;
-let target: HTMLElement;
+/** The mount point: its queries return elements (a missing one fails the test where it is used). */
+type Root = {
+	querySelector(selectors: string): HTMLElement;
+	querySelectorAll(selectors: string): NodeListOf<HTMLElement>;
+} & HTMLElement;
+let target: Root;
+const inside = (root: Element, sel: string) => root.querySelector(sel) as HTMLElement;
 const q = (sel: string) => target.querySelector(sel) as HTMLElement;
 const EVENTS = SAMPLE_EVENTS as unknown as TeamEvent[];
 const TASKS = SAMPLE_TASKS as unknown as LiveTask[];
 
 const mount = async (Component: ComponentType, props: Record<string, unknown>) => {
-	target = document.createElement('div');
+	target = document.createElement('div') as unknown as Root;
 	document.body.appendChild(target);
 	app = new Component({
 		target,
@@ -384,8 +390,8 @@ describe('TeamWorkbench (mission track + log)', () => {
 		expect(target.querySelector('[data-track-pod="t_1"]').getAttribute('data-tone')).toBe('done');
 		const t2 = target.querySelector('[data-track-pod="t_2"]');
 		expect(t2.getAttribute('data-tone')).toBe('user');
-		expect(t2.querySelector('[data-track-need="reply"]').textContent).toContain('需要兼容旧版字段吗？');
-		expect(t2.querySelector('[data-track-run]').textContent).toContain('codex');
+		expect(inside(t2, '[data-track-need="reply"]').textContent).toContain('需要兼容旧版字段吗？');
+		expect(inside(t2, '[data-track-run]').textContent).toContain('codex');
 
 		// pointing at T2 lights what it waits on
 		t2.dispatchEvent(new Event('pointerenter'));
@@ -440,7 +446,7 @@ describe('TeamWorkbench (mission track + log)', () => {
 			await mount(TeamWorkbench, { teamId: 'team-1' });
 			await sleep(40);
 			const tabs = Array.from(target.querySelectorAll('[data-view-tab]')) as HTMLElement[];
-			expect(tabs.map((b) => b.textContent.trim())).toEqual(['航线', '日志', '结论']);
+			expect(tabs.map((b) => (b.textContent ?? '').trim())).toEqual(['航线', '日志', '结论']);
 			expect(target.querySelector('[data-mission-track]')).toBeTruthy();
 			expect(target.querySelector('[data-narrative-feed]')).toBeFalsy();
 			// no ambient motion on a phone
@@ -515,13 +521,13 @@ describe('TeamWorkbench (mission track + log)', () => {
 		await sleep(40);
 
 		const hud = target.querySelector('[data-completed-banner] [data-done-hud]');
-		expect(hud.querySelector('[data-hud="tasks"]').textContent).toContain('2/2');
-		expect(hud.querySelector('[data-hud="time"]').textContent).toContain('用时');
-		const verdict = hud.querySelector('[data-hud="acceptance"]');
+		expect(inside(hud, '[data-hud="tasks"]').textContent).toContain('2/2');
+		expect(inside(hud, '[data-hud="time"]').textContent).toContain('用时');
+		const verdict = inside(hud, '[data-hud="acceptance"]');
 		expect(verdict.getAttribute('data-tone')).toBe('warn');
 		expect(verdict.textContent).toContain('部分达成');
 		expect(verdict.textContent).toContain('1 处缺口');
-		expect(hud.querySelector('[data-hud="archive"]').textContent).toContain('已写入');
+		expect(inside(hud, '[data-hud="archive"]').textContent).toContain('已写入');
 		// the check against the goal is one line until opened; then its gaps and the way to fill them
 		const accept = target.querySelector('[data-acceptance="partial"]');
 		expect(accept.textContent).toContain('还差上线');

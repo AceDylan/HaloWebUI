@@ -150,7 +150,7 @@ describe('MissionTrack', () => {
 	});
 
 	it('the stations after the tasks, the closing ring, and motion only when allowed', async () => {
-		const tasks = dev.tasks.map((t) => ({ ...t, status: 'done', sub_status: 'done' }));
+		const tasks: LiveTask[] = dev.tasks.map((t) => ({ ...t, status: 'done', sub_status: 'done' as const }));
 		const app = await mount({
 			tasks,
 			states: liveStates(tasks),

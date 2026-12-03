@@ -355,6 +355,8 @@ def create_team(team_id: str, plan: dict, *, owner: str, chat_id: str = "", goal
             **({"promoted_from": checked["promoted_from"]} if checked.get("promoted_from") else {}),
             **({"work_preset": checked["work_preset"]} if checked.get("work_preset") else {}),
             **({"codex_review": checked["codex_review"]} if isinstance(checked.get("codex_review"), bool) else {}),
+            # the /work strategy as planned: the release pipeline and the cards read this, never the live config
+            **({"strategy": checked["strategy"]} if isinstance(checked.get("strategy"), dict) else {}),
             "runner_prefs": checked.get("runner_prefs") or {},
             "lead": checked["lead"],
             "members": checked["members"],
@@ -443,6 +445,10 @@ def _finish_start(slug: str, team: dict, checked: dict) -> dict:
                                  "trail": trail, "depends_on": task["depends_on"]}
             if chain:
                 task_map[task_id]["chain"] = list(chain)
+            if task.get("step"):
+                task_map[task_id]["step"] = task["step"]
+            if member.get("on_fail") == "pause":
+                task_map[task_id]["on_fail"] = "pause"
             if prior:
                 continue
             if trail:
@@ -530,11 +536,14 @@ def _require_team(team_id: str, owner: Optional[str]) -> tuple[str, dict]:
 _hermes_efforts: dict[str, tuple[float, str]] = {}
 
 
-def hermes_model(model: str) -> str:
+def hermes_model(model: str, effort: str = "") -> str:
     """A Hermes worker's model with the thinking effort Hermes gives it (config.yaml: the
-    per-model override, else agent.reasoning_effort), read at most once a minute per model."""
+    per-model override, else agent.reasoning_effort), read at most once a minute per model.
+    ``effort``: the task's own (a /work step's setting) wins."""
     if not model:
         return ""
+    if effort:
+        return runners.with_effort(model, effort)
     at, effort = _hermes_efforts.get(model, (0.0, ""))
     if time.monotonic() - at > 60:
         try:
@@ -548,6 +557,22 @@ def hermes_model(model: str) -> str:
             effort = ""
         _hermes_efforts[model] = (time.monotonic(), effort)
     return runners.with_effort(model, effort)
+
+
+def _step_fields(team: dict, entry: dict, executor: str) -> dict:
+    out: dict = {}
+    step = entry.get("step")
+    if step:
+        from .work_strategy import ROLE_LABELS
+
+        out.update(step=step, step_label=ROLE_LABELS.get(step, step))
+    member = next((m for m in team.get("members") or [] if m.get("name") == entry.get("member")), {})
+    settings = (member.get("runner_settings") or {}).get(executor) or {}
+    if settings:
+        out["settings"] = {k: settings[k] for k in ("model", "effort") if settings.get(k)}
+    if entry.get("on_fail") == "pause":
+        out["on_fail"] = "pause"
+    return out
 
 
 def _runner_meta(run_meta: dict) -> dict:
@@ -639,7 +664,10 @@ def snapshot(team_id: str, owner: Optional[str] = None) -> dict:
                 # what the task runs on: a runner's own model and effort (recorded by its run), or the
                 # model a Hermes worker was pinned to at creation from the member's
                 "model": (run_meta.get("runner_model") or "") if executor != "hermes"
-                else hermes_model(getattr(task, "model_override", None) or ""),
+                else hermes_model(getattr(task, "model_override", None) or "", getattr(task, "reasoning_effort", None) or ""),
+                # the /work step this task is (``plan`` … ``fix_frontend``) and the model / effort it was
+                # set to run with on its current executor ({} = the executor's own default)
+                **_step_fields(team, entry, executor),
                 "chosen": entry.get("chosen") or entry.get("executor"),
                 "chosen_by": entry.get("chosen_by") or "auto",
                 "trail": entry.get("trail") or [],
@@ -709,6 +737,7 @@ def snapshot(team_id: str, owner: Optional[str] = None) -> dict:
             **({"promoted_from": team["promoted_from"]} if team.get("promoted_from") else {}),
             **({"work_preset": team["work_preset"]} if team.get("work_preset") else {}),
             **({"codex_review": team["codex_review"]} if isinstance(team.get("codex_review"), bool) else {}),
+            **({"strategy": strategy_brief(team["strategy"])} if isinstance(team.get("strategy"), dict) else {}),
             "runner_prefs": team.get("runner_prefs") or {},
             "deploy": _deploy_brief(team),
             **_lead_state(team),
@@ -718,6 +747,28 @@ def snapshot(team_id: str, owner: Optional[str] = None) -> dict:
         "counts": counts,
         "latest_seq": int(latest or 0),
         "generated_at": now(),
+    }
+
+
+def strategy_brief(strategy: dict) -> dict:
+    """The /work strategy a team was planned with, for the cards: profile, flow line, review policy,
+    review before release, and who each step was set to (its executor, model, effort, seat)."""
+    keep_role = ("key", "label", "runner", "fallback", "model", "effort", "on_fail", "seat", "seat_label", "source",
+                 "inherits", "locked", "executor", "member", "auto")
+    audit = strategy.get("audit") if isinstance(strategy.get("audit"), dict) else {}
+
+    def role(entry: Any) -> Optional[dict]:
+        return {k: entry[k] for k in keep_role if k in entry} if isinstance(entry, dict) else None
+
+    return {
+        "version": strategy.get("version"), "preset": strategy.get("preset") or "",
+        "preset_label": strategy.get("preset_label") or "", "command": strategy.get("command") or "",
+        "flow": strategy.get("flow") or "", "scenario": strategy.get("scenario") or {},
+        "review": strategy.get("review") or {},
+        "audit": {**{k: audit.get(k) for k in ("enabled", "rounds", "split", "split_effective", "text")},
+                  "reviewer": role(audit.get("reviewer")), "fixer": role(audit.get("fixer")),
+                  "fixer_frontend": role(audit.get("fixer_frontend"))} if audit else None,
+        "roles": {k: role(v) for k, v in (strategy.get("roles") or {}).items()},
     }
 
 

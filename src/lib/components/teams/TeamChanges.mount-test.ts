@@ -317,7 +317,7 @@ describe('ChangesView', () => {
 			'完成后自动发布部署'
 		);
 		expect(target.querySelector('[data-changes-deploy-panel]').textContent).not.toContain(
-			'Codex 审查 →'
+			'独立审查'
 		);
 
 		// Open confirm dialog: checkbox starts unchecked; confirming without toggling sends undefined

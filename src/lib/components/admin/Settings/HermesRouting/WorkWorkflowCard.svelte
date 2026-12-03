@@ -119,7 +119,7 @@
 				: '未启用（开启「前后端分拆开发」后生效，可提前配置首选与兜底）';
 		}
 		return config.codex_review
-			? '当前职责：审阅完整 diff、直接修掉问题并跑测试（交付前再走 Codex 2 轮独立审查）'
+			? '当前职责：审阅完整 diff、直接修掉问题并跑测试（交付前再走独立审查）'
 			: '当前职责：通读完整前后端 diff，审阅并直接修掉问题、跑通受影响测试后自动发布';
 	};
 </script>
@@ -287,7 +287,7 @@
 						checked={activeProfile.codex_review}
 						on:change={(e) => setFlag('codex_review', Boolean((e.currentTarget ?? e.target)?.checked))}
 					/>
-					<span class="font-medium">交付前 Codex 2 轮独立审查</span>
+					<span class="font-medium">交付前独立审查（Codex 2 轮）</span>
 					<span class="work-hint">
 						合并主分支前由 Codex 只读复核最多 2 轮并自动修复；关闭则由「审阅修复」把关后直接发布。
 					</span>

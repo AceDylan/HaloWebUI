@@ -145,7 +145,7 @@ describe('seats', () => {
 		s = added.strategy;
 		expect(strategyChanges(draft(), s).lines).toEqual([
 			'席位改名：前端席 → 视觉席',
-			'新增席位「新席位」：codex（high）'
+			'新增席位「新席位」：codex · 强度 high'
 		]);
 		s = removeSeat(s, added.id);
 		expect(s.seats.some((seat) => seat.id === added.id)).toBe(false);

@@ -251,7 +251,7 @@ describe('Hermes 模型 settings', () => {
 		// a /work lane shows each step over its runner
 		expect(lane()).toContain('规划 offiagy 规划审阅 officlaude 后端开发 codex 前端开发 offiagy 审阅修复 officlaude');
 		expect(deepLane()).toContain('双方案合成·拍板');
-		expect(deepLane()).toContain('Codex 2 轮审查');
+		expect(deepLane()).toContain('独立审查×2');
 		expect(fastLane()).toContain('规划 offiagy 全栈开发 codex 审阅修复 officlaude');
 		expect(resetAll().disabled).toBe(true);
 
@@ -281,7 +281,7 @@ describe('Hermes 模型 settings', () => {
 		const codexRev = card.querySelector('[data-work-toggle="codex_review"]') as HTMLInputElement;
 		codexRev.checked = false;
 		codexRev.dispatchEvent(new Event('change'));
-		await waitFor(() => deepLane().includes('officlaude + codex') && !deepLane().includes('Codex 2 轮审查'), 'deep updated');
+		await waitFor(() => deepLane().includes('officlaude + codex') && !deepLane().includes('独立审查×2'), 'deep updated');
 
 		// Switch to fast preset and change its dev runner without affecting default or deep.
 		card.querySelector('[data-work-preset="fast"]').click();

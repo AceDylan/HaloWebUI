@@ -288,12 +288,19 @@ export const customRef = (settings: WorkRunnerSettings): WorkStepRef => ({
 	...settingsOf(settings)
 });
 
-/** One line for a runner and its settings: 「codex · gpt-6.2-astra（xhigh） › officlaude · 暂停问我」. */
+/** 「gpt-6.2-astra (xhigh)」, or 「强度 xhigh」 without a model: how Hermes (`runners.model_label`)
+ *  and the 协作台 (`deck.runLine`) write a run's model and effort. */
+export const modelEffortText = (model?: string | null, effort?: string | null) => {
+	const m = (model ?? '').trim();
+	const e = (effort ?? '').trim();
+	return m ? (e ? `${m} (${e})` : m) : e ? `强度 ${e}` : '';
+};
+
+/** One line for a runner and its settings: 「codex · gpt-6.2-astra (xhigh) › officlaude · 暂停问我」. */
 export const settingsText = (settings: WorkRunnerSettings | null | undefined) => {
 	if (!settings?.runner) return '—';
-	const head = `${settings.runner}${settings.model ? ` · ${settings.model}` : ''}${
-		settings.effort ? `（${settings.effort}）` : ''
-	}`;
+	const what = modelEffortText(settings.model, settings.effort);
+	const head = `${settings.runner}${what ? ` · ${what}` : ''}`;
 	const chain = settings.fallback.length ? ` › ${settings.fallback.join(' › ')}` : '';
 	return `${head}${chain}${settings.on_fail === 'pause' ? ' · 暂停问我' : ''}`;
 };

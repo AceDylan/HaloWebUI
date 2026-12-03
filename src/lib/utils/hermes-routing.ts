@@ -437,7 +437,7 @@ const WORK_FLAG_CHANGES: readonly [keyof Omit<WorkProfileConfig, 'steps'>, strin
 	['plan_approval', '方案定稿后强制拍板'],
 	['ui_review', 'UI 交互与文案互审'],
 	['split_dev', '前后端分拆开发'],
-	['codex_review', '交付前 Codex 2 轮审查']
+	['codex_review', '交付前独立审查（Codex 2 轮）']
 ];
 
 const workProfileChanges = (
@@ -542,7 +542,7 @@ export const workFlowSummary = (
 		items.push({ key: 'review', title: '审阅修复', ...profile.steps.review });
 	}
 	if (profile.codex_review) {
-		items.push({ key: 'codex_review', title: 'Codex 2 轮审查', runner: 'codex', fallback: [], fixed: true });
+		items.push({ key: 'codex_review', title: '独立审查×2', runner: 'codex', fallback: [], fixed: true });
 	}
 	return items;
 };
@@ -558,13 +558,13 @@ export const workSelfReviewWarning = (
 	if (profile.split_dev) {
 		const feFam = familyOf(profile.steps.frontend.runner);
 		if (feFam && feFam === reviewFam) {
-			return '提示：当前前端开发与审阅修复同属一个模型家族；建议给前端与审阅选不同家族执行器，或开启「交付前 Codex 2 轮独立审查」以保证交叉复核。';
+			return '提示：当前前端开发与审阅修复同属一个模型家族；建议给前端与审阅选不同家族执行器，或开启「交付前独立审查」以保证交叉复核。';
 		}
 		return '';
 	}
 	const devFam = familyOf(profile.steps.dev.runner);
 	if (devFam && devFam === reviewFam) {
-		return '提示：当前全栈开发与审阅修复同属一个模型家族；建议选不同家族执行器或开启「交付前 Codex 2 轮独立审查」。';
+		return '提示：当前全栈开发与审阅修复同属一个模型家族；建议选不同家族执行器或开启「交付前独立审查」。';
 	}
 	return '';
 };

@@ -16,7 +16,7 @@
 	} from '$lib/apis/teams';
 	import { elapsed, now, timeAgo } from './clock';
 	import PipelineStrip from './deck/PipelineStrip.svelte';
-	import { deployAuditOf, deployPipeline, type PipeNode, type WorkStrategy } from './deck/deck';
+	import { deployAuditOf, deployPipeline, runLine, type PipeNode, type WorkStrategy } from './deck/deck';
 	import AuditRounds from './deck/AuditRounds.svelte';
 	import './deck/deck.css';
 
@@ -145,6 +145,10 @@
 	// 发布流水线: the steps as the server reports them once it ran; before that, the steps this
 	// project's deploy profile will take (nothing it does not have)
 	$: audit = deployAuditOf(deploy, strategy);
+	// who reviews before release: the strategy's reviewer, or (a team planned before strategies) Codex
+	$: auditWho = strategy?.audit
+		? `${runLine(strategy.audit.runner, strategy.audit.model, strategy.audit.effort)}，最多 ${strategy.audit.rounds || 2} 轮`
+		: 'Codex，最多 2 轮，不通过自动派 Claude 修';
 	$: shipNodes = deploy?.steps?.length
 		? deployPipeline(deploy, strategy)
 		: ((): PipeNode[] => {
@@ -159,7 +163,7 @@
 											engines: [strategy.audit.runner],
 											...(strategy.audit.rounds ? { sub: `最多 ${strategy.audit.rounds} 轮` } : {})
 										}
-									: pending('review', 'Codex 审查')
+									: { ...pending('review', '独立审查'), engines: ['codex'], sub: '最多 2 轮' }
 							]
 						: []),
 					pending('merge', `合并到 ${project.base_branch || '主分支'}`),
@@ -553,7 +557,7 @@
 >
 	<div class="flex flex-col gap-3 text-sm text-gray-500 dark:text-gray-400">
 		<p>
-			将按顺序执行：{deployReview ? 'Codex 审查（最多 2 轮，不通过自动派 Claude 修） → ' : ''}合并
+			将按顺序执行：{deployReview ? `交付前独立审查（${auditWho}） → ` : ''}合并
 			<span class="font-mono text-gray-700 dark:text-gray-200">{project?.branch}</span>
 			到 <span class="font-mono text-gray-700 dark:text-gray-200">{project?.base_branch}</span> →
 			推送 origin{deployProfile?.has_ci ? ' → 等待 GitHub CI 通过' : ''}{deployProfile?.has_command
@@ -571,7 +575,7 @@
 				bind:checked={deployReview}
 				data-deploy-review-checkbox
 			/>
-			<span>合并前先做 Codex 审查（最多 2 轮，用 Codex 默认配置）</span>
+			<span>合并前先做交付前独立审查（{auditWho}）</span>
 		</label>
 		<label
 			class="inline-flex cursor-pointer select-none items-center gap-2 text-xs text-gray-700 dark:text-gray-200"

@@ -13,6 +13,7 @@
 	} from '$lib/apis/hermes';
 	import {
 		capsOf,
+		modelEffortText,
 		previewStepJump,
 		runnerFamily,
 		RUNNER_STATE_LABELS
@@ -131,9 +132,9 @@
 							<span class="ws-pv-who">
 								<span class="ws-state" data-state={step.status.state}></span>
 								<span class="hr-dot" data-family={runnerFamily(caps)} aria-hidden="true"></span>
-								<b>{step.runner || '按顺序挑'}</b>{#if step.model}<span>
-										· {step.model}</span
-									>{/if}{#if step.effort}<span>（{step.effort}）</span>{/if}
+								<b>{step.runner || '按顺序挑'}</b>{#if step.model || step.effort}<span>
+										· {modelEffortText(step.model, step.effort)}</span
+									>{/if}
 								{#if step.locked}<span class="hr-tag hr-tag-main">点名锁定</span>{/if}
 							</span>
 							<span class="ws-pv-meta">

@@ -7,6 +7,7 @@
 	import {
 		addSeat,
 		capsOf,
+		modelEffortText,
 		removeSeat,
 		runnerFamily,
 		RUNNER_STATE_LABELS,
@@ -109,8 +110,9 @@
 							></span>
 							<span class="hr-dot" data-family={runnerFamily(caps)} aria-hidden="true"></span>
 							<span class="ws-who-name">{seat.runner}</span>
-							{#if seat.model}<span class="ws-who-model">{seat.model}</span>{/if}
-							{#if seat.effort}<span class="ws-who-model">（{seat.effort}）</span>{/if}
+							{#if seat.model || seat.effort}<span class="ws-who-model"
+									>{modelEffortText(seat.model, seat.effort)}</span
+								>{/if}
 							{#if seat.on_fail === 'pause'}<span class="hr-tag">暂停问我</span>{/if}
 						</span>
 						{#if seat.fallback.length && seat.on_fail !== 'pause'}

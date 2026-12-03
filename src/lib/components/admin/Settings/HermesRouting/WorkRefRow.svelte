@@ -12,6 +12,7 @@
 	import {
 		capsOf,
 		customRef,
+		modelEffortText,
 		refKind,
 		refProblem,
 		resolveRef,
@@ -124,8 +125,9 @@
 					<span class="ws-state" data-state={state} title={RUNNER_STATE_LABELS[state] ?? ''}></span>
 					<span class="hr-dot" data-family={runnerFamily(caps)} aria-hidden="true"></span>
 					<span class="ws-who-name">{resolved.runner}</span>
-					{#if resolved.model}<span class="ws-who-model">{resolved.model}</span>{/if}
-					{#if resolved.effort}<span class="ws-who-model">（{resolved.effort}）</span>{/if}
+					{#if resolved.model || resolved.effort}<span class="ws-who-model"
+							>{modelEffortText(resolved.model, resolved.effort)}</span
+						>{/if}
 					{#if resolved.on_fail === 'pause'}<span class="hr-tag">暂停问我</span>{/if}
 				</span>
 				{#if resolved.fallback.length && resolved.on_fail !== 'pause'}

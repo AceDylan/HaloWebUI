@@ -223,7 +223,7 @@ describe('TeamsHome workflows', () => {
 				target.querySelector('[data-work-preset-bar]')!.getAttribute('data-selected-work-preset') ===
 				'deep'
 		);
-		expect(target.querySelector('[data-home-deploy-note]')!.textContent).toContain('Codex 2 轮审查');
+		expect(target.querySelector('[data-home-deploy-note]')!.textContent).toContain('交付前独立审查（Codex，最多 2 轮');
 
 		const claudeSel = target.querySelector('[data-pref-claude]') as any;
 		claudeSel.value = 'cchclaude';

@@ -50,7 +50,12 @@
 	$: ok = result?.ok ? result : last;
 </script>
 
-<section class="glass-item hr-card ws-preview" data-work-preview aria-busy={loading}>
+<section
+	class="glass-item hr-card ws-preview"
+	data-work-preview
+	data-jump="work-preview"
+	aria-busy={loading}
+>
 	<header class="ws-pv-head">
 		<h3 class="hr-card-title">
 			这一档怎么跑

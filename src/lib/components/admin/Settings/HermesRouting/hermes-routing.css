@@ -513,7 +513,7 @@ html.halo-scifi.dark .hr-page [data-lane='chat'] .hr-beam::after {
 /* only while content scrolls under it: a backing in the panel's tone (one element, so a blur
    is affordable) and a hairline under it */
 .hr-page .hr-dock[data-stuck] {
-	background: color-mix(in srgb, var(--hr-dock-bg) 86%, transparent);
+	background: color-mix(in srgb, var(--hr-dock-bg) 95%, transparent);
 	backdrop-filter: blur(10px);
 	-webkit-backdrop-filter: blur(10px);
 	box-shadow: 0 1px 0 var(--hr-line);
@@ -1168,7 +1168,7 @@ html.halo-scifi.dark .hr-page .hr-bar-pop {
 				transparent 94%
 			)
 			0 0 / 100% 1px no-repeat,
-		rgb(9 13 28 / 0.97);
+		rgb(9 13 28);
 }
 .hr-page .hr-pop-head {
 	display: flex;
@@ -1360,6 +1360,32 @@ html.halo-scifi.dark .hr-page .hr-bar-pop {
 	margin: 0;
 	font-size: 0.72rem;
 	color: var(--hr-ink-3);
+}
+/* the hint, and in one column the way down to the preview */
+.hr-page .ws-bar-foot {
+	flex-basis: 100%;
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 0.35rem 0.75rem;
+}
+.hr-page .ws-bar-foot .ws-bar-hint {
+	flex: 1 1 14rem;
+}
+.hr-page .ws-pv-jump {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.35rem;
+}
+.hr-page .ws-pv-jump[data-state='down'] {
+	border-color: color-mix(in srgb, var(--hr-rose) 55%, transparent);
+	color: var(--hr-rose);
+}
+@container ws (min-width: 860px) {
+	.hr-page .ws-pv-jump {
+		display: none;
+	}
 }
 .hr-page .ws-bar-hint code {
 	font-family: var(--hr-mono);
@@ -1980,6 +2006,13 @@ html.halo-scifi.dark .hr-page .hr-bar-pop {
 	padding: 0.15rem 0.25rem;
 	font-size: 0.68rem;
 	color: var(--hr-ink-3);
+}
+@media (pointer: coarse) {
+	.hr-page .ws-pv-skip-btn,
+	.hr-page .ws-pv-skipped button {
+		min-height: 2rem;
+		align-items: center;
+	}
 }
 .hr-page .ws-pv-skipped b {
 	font-weight: 500;

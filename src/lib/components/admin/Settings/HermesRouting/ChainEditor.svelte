@@ -217,6 +217,17 @@
 		background-color: #0f172a;
 		color: #e2e8f0;
 	}
+	/* fingers: room to hit the add, move and remove buttons */
+	@media (pointer: coarse) {
+		.hr-add-btn {
+			min-height: 2rem;
+			padding: 0.25rem 0.6rem;
+		}
+		.hr-chip-btn {
+			width: 1.75rem;
+			height: 1.75rem;
+		}
+	}
 	:global(html.halo-scifi.dark) .hr-link {
 		background: linear-gradient(90deg, rgb(94 231 255 / 0.15), rgb(94 231 255 / 0.7));
 		box-shadow: 0 0 6px rgb(94 231 255 / 0.5);

@@ -191,6 +191,8 @@
 	$: skipped = new Map(
 		(result?.ok ? result.skipped : (last?.skipped ?? [])).map((item) => [item.step, item.reason])
 	);
+	$: previewBad = Boolean(result && !result.ok);
+	$: previewSteps = (result?.ok ? result : last)?.steps.length ?? 0;
 	$: reviewText = (result?.ok ? result : last)?.review?.text ?? '';
 	$: auditText = (result?.ok ? result : last)?.audit?.text ?? '';
 
@@ -284,11 +286,26 @@
 				>
 			{/if}
 		</div>
-		<p class="ws-bar-hint">
-			发 <code>{info.command} 需求</code> 时用这一档。{activePreset === 'fast'
-				? '自由协作改代码也会自动用它。'
-				: ''}
-		</p>
+		<div class="ws-bar-foot">
+			<p class="ws-bar-hint">
+				发 <code>{info.command} 需求</code> 时用这一档。{activePreset === 'fast'
+					? '自由协作改代码也会自动用它。'
+					: ''}
+			</p>
+			<!-- one column (the preview sits under the whole editor): the way down to it, and what it found -->
+			<button
+				type="button"
+				class="hr-mini-btn ws-pv-jump"
+				data-preview-jump
+				data-state={previewBad ? 'down' : undefined}
+				on:click={() => go('work-preview')}
+				>{previewBad
+					? '预览有问题'
+					: previewSteps
+						? `看怎么跑 · ${previewSteps} 步`
+						: '看怎么跑'}<span aria-hidden="true">↓</span></button
+			>
+		</div>
 	</div>
 
 	{#if confirmRollback && response.previous}

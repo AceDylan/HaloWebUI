@@ -271,8 +271,30 @@ describe('/work strategy editor', () => {
 		expect(body.config.version).toBe(2);
 		expect(body.config.dual_plan).toBe(true);
 		expect(text(error)).toContain('引用的席位「nope」不存在');
+		// the way down to the preview (one column) says so too
+		const down = root.querySelector('[data-preview-jump]')!;
+		expect(down.getAttribute('data-state')).toBe('down');
+		expect(text(down)).toContain('预览有问题');
 		click(error, 'button');
 		await waitFor(() => row(root, 'work-step:dev')?.hasAttribute('data-open'), 'the step opens');
+	});
+
+	it('one tap from the top of the editor down to the preview, which counts its steps', async () => {
+		const root = await mount();
+		const down = await waitFor(
+			() => root.querySelector<HTMLElement>('[data-preview-jump]'),
+			'the preview jump'
+		);
+		expect(down.hasAttribute('data-state')).toBe(false);
+		expect(text(down)).toContain(`看怎么跑 · ${fixture.preview.default.steps.length} 步`);
+		down.click();
+		await waitFor(
+			() => root.querySelector('[data-work-preview]')!.hasAttribute('data-flash'),
+			'the preview lights up'
+		);
+		expect(root.querySelector('[data-work-preview]')!.getAttribute('data-jump')).toBe(
+			'work-preview'
+		);
 	});
 
 	it('a save Hermes refuses shows its message and opens the profile it names', async () => {

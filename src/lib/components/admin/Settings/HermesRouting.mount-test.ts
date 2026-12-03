@@ -743,4 +743,186 @@ describe('Hermes 网关状态（页头）', () => {
 			.click();
 		await waitFor(() => api.getHermesStatus.mock.calls.length === 2, 'second status read');
 	});
+
+	it('folds many connected platforms into one chip and keeps a broken one; none means no chips', async () => {
+		const connected = ['telegram', 'qqbot', 'feishu', 'discord', 'slack'].map((id) => ({
+			id,
+			state: 'connected',
+			error: null
+		}));
+		api.getHermesStatus.mockResolvedValueOnce({
+			version: '0.21.2',
+			status: 'ok',
+			gateway_state: 'running',
+			platforms: [...connected, { id: 'weixin', state: 'fatal', error: '登录过期' }],
+			checks: {}
+		});
+		const root = await mount();
+		const row = gatewayRow(root);
+		await waitFor(() => text(row).includes('网关在线'), 'gateway state');
+		expect(text(row.querySelector('[data-platform-fold]'))).toBe('5 个平台已连接');
+		expect(row.querySelector('[data-platform-fold]')!.getAttribute('title')).toBe(
+			'Telegram、QQ、飞书、Discord、Slack'
+		);
+		expect(text(row.querySelector('[data-platform="weixin"]'))).toBe('微信 连接失败');
+		expect(row.querySelector('[data-platform="telegram"]')).toBeFalsy();
+		app.$destroy();
+		target.remove();
+
+		api.getHermesStatus.mockResolvedValueOnce({
+			version: '0.21.2',
+			status: 'ok',
+			gateway_state: 'running',
+			platforms: [{ id: 'api_server', state: 'connected', error: null }],
+			checks: {}
+		});
+		const bare = await mount();
+		await waitFor(() => text(gatewayRow(bare)).includes('网关在线'), 'gateway state');
+		expect(text(gatewayRow(bare))).toBe('网关在线 Hermes 0.21.2');
+		expect(gatewayRow(bare).querySelector('[data-platform], [data-platform-fold]')).toBeFalsy();
+	});
+});
+
+describe('Hermes 模型 tabs', () => {
+	const panel = (root: HTMLElement, id: string) =>
+		root.querySelector<HTMLElement>(`[data-tab-panel="${id}"]`)!;
+	const visible = (root: HTMLElement) =>
+		Array.from(root.querySelectorAll<HTMLElement>('[data-tab-panel]'))
+			.filter((el) => !el.hasAttribute('hidden'))
+			.map((el) => el.getAttribute('data-tab-panel'));
+	const tabButton = (root: HTMLElement, label: string) =>
+		Array.from(root.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find((b) =>
+			text(b).startsWith(label)
+		)!;
+	const currentUrl = () => {
+		let url = '';
+		nav.page.subscribe((value) => (url = `${value.url.pathname}${value.url.search}`))();
+		return url;
+	};
+
+	it('opens the tab named in ?tab=, keeps it in the address, and leaves 对话路由 clean', async () => {
+		const root = await mount('[data-lane="chat"]', 'http://localhost/settings/hermes?tab=background');
+		await waitFor(() => visible(root).join() === 'background', 'background tab');
+		expect(tabButton(root, '后台任务').getAttribute('aria-selected')).toBe('true');
+		// the route map reads the group of the open tab as current
+		expect(root.querySelector('[data-map-group="background"]')!.hasAttribute('data-current')).toBe(true);
+
+		tabButton(root, '/work 策略').click();
+		await waitFor(() => visible(root).join() === 'work', 'work tab');
+		expect(currentUrl()).toBe('/settings/hermes?tab=work');
+
+		tabButton(root, '对话路由').click();
+		await waitFor(() => visible(root).join() === 'chat', 'chat tab');
+		expect(currentUrl()).toBe('/settings/hermes');
+
+		// an unknown tab falls back to the first one
+		nav.page.set({ url: new URL('http://localhost/settings/hermes?tab=nope') });
+		await waitFor(() => visible(root).join() === 'chat', 'fallback tab');
+	});
+
+	it('keeps every draft across tab switches and marks the tabs that have unsaved changes', async () => {
+		const root = await mount();
+		expect(root.querySelector('.hr-tab-dirty')).toBeFalsy();
+		pill(root, 'main', 'gpt-chat').click();
+		await sleep(20);
+		tabButton(root, '后台任务').click();
+		await waitFor(() => visible(root).join() === 'background', 'background tab');
+		pill(root, 'delegation', 'gemini-chat').click();
+		await sleep(20);
+		tabButton(root, '模型库').click();
+		await waitFor(() => visible(root).join() === 'models', 'models tab');
+		tabButton(root, '对话路由').click();
+		await waitFor(() => visible(root).join() === 'chat', 'back to chat');
+
+		// the drafts made on both tabs are still there
+		expect(pill(root, 'main', 'gpt-chat').getAttribute('aria-checked')).toBe('true');
+		expect(pill(root, 'delegation', 'gemini-chat').getAttribute('aria-checked')).toBe('true');
+		// main + its chain on 对话路由, the sub-agent model + its chain on 后台任务
+		expect(text(tabButton(root, '对话路由'))).toBe('对话路由 2');
+		expect(text(tabButton(root, '后台任务'))).toBe('后台任务 2');
+		expect(text(tabButton(root, '模型库'))).toBe('模型库');
+		expect(text(root.querySelector('.hr-bar-count'))).toBe('4 处改动');
+		// the lanes that changed carry the unsaved mark
+		expect(root.querySelector('[data-lane="chat"]')!.hasAttribute('data-dirty')).toBe(true);
+		expect(root.querySelector('[data-lane="delegation"]')!.hasAttribute('data-dirty')).toBe(true);
+		expect(root.querySelector('[data-lane="media"]')!.hasAttribute('data-dirty')).toBe(false);
+
+		// one save sends both
+		api.saveHermesRouting.mockResolvedValue(snapshot({ revision: 'rev-2', changes: [] }));
+		root.querySelector<HTMLButtonElement>('.hr-save')!.click();
+		await waitFor(() => api.saveHermesRouting.mock.calls.length, 'save');
+		const [, sent] = api.saveHermesRouting.mock.calls[0];
+		expect(sent.main).toBe('gpt-chat');
+		expect(sent.delegation.model).toBe('gemini-chat');
+		await waitFor(() => !root.querySelector('.hr-tab-dirty'), 'marks cleared');
+	});
+
+	it('a lane of the route map opens the block that edits it', async () => {
+		const root = await mount();
+		await waitFor(() => root.querySelector('[data-lane="work-deep"]'), 'work lanes');
+		root.querySelector<HTMLButtonElement>('[data-lane="delegation"]')!.click();
+		await waitFor(() => visible(root).join() === 'background', 'background tab');
+		expect(currentUrl()).toBe('/settings/hermes?tab=background');
+		await waitFor(
+			() => root.querySelector('[data-jump="delegation"]')!.hasAttribute('data-flash'),
+			'delegation lit'
+		);
+
+		root.querySelector<HTMLButtonElement>('[data-lane="work-deep"]')!.click();
+		await waitFor(() => visible(root).join() === 'work', 'work tab');
+		// the deep preset's editor is the one open
+		await waitFor(() => root.querySelector('[data-work-editor="deep"]'), 'deep editor');
+
+		root.querySelector<HTMLButtonElement>('[data-lane="chat"]')!.click();
+		await waitFor(() => visible(root).join() === 'chat', 'chat tab');
+		await waitFor(() => root.querySelector('[data-jump="main"]')!.hasAttribute('data-flash'), 'main lit');
+	});
+
+	it('the save bar lists the changes by tab and each one jumps back to where it was made', async () => {
+		const root = await mount();
+		await waitFor(() => root.querySelector('[data-lane="work"]'), 'work lanes');
+		// an auxiliary task (后台任务) and a /work preset edit
+		root.querySelector<HTMLButtonElement>('[data-task="compression"] .hr-aux-sum')!.click();
+		await sleep(20);
+		root.querySelector<HTMLButtonElement>('[data-task="compression"] [role="radio"]')!.click();
+		await sleep(20);
+		const card = root.querySelector('[data-section="work"]')!;
+		card.querySelector<HTMLButtonElement>('[data-work-preset="fast"]')!.click();
+		await waitFor(() => card.querySelector('[data-work-editor="fast"]'), 'fast editor');
+		toggleWorkReview(root, true);
+		await sleep(20);
+		// close the row and go back to the default preset, so the jumps have something to do
+		root.querySelector<HTMLButtonElement>('[data-task="compression"] .hr-aux-sum')!.click();
+		card.querySelector<HTMLButtonElement>('[data-work-preset="default"]')!.click();
+		await sleep(20);
+		expect(text(tabButton(root, '后台任务'))).toBe('后台任务 2');
+		expect(text(tabButton(root, '/work 策略'))).toBe('/work 策略 1');
+
+		expect(root.querySelector('.hr-bar-pop')).toBeFalsy();
+		root.querySelector<HTMLButtonElement>('.hr-bar-changes')!.click();
+		await waitFor(() => root.querySelector('.hr-bar-pop'), 'change list');
+		const groups = Array.from(root.querySelectorAll('.hr-pop-group')).map((g) =>
+			g.getAttribute('data-change-group')
+		);
+		expect(groups).toEqual(['background', 'work']);
+		expect(text(root.querySelector('[data-change-group="work"]'))).toContain(
+			'快速 /work · 规划后审阅：关闭 → 开启'
+		);
+
+		root.querySelector<HTMLButtonElement>('[data-change-jump="aux:compression"]')!.click();
+		await waitFor(() => visible(root).join() === 'background', 'background tab');
+		expect(root.querySelector('.hr-bar-pop')).toBeFalsy();
+		// the row opened again and is lit
+		await waitFor(
+			() => root.querySelector('[data-task="compression"]')!.hasAttribute('data-flash'),
+			'row lit'
+		);
+		expect(root.querySelector('[data-task="compression"] [role="radio"]')).toBeTruthy();
+
+		root.querySelector<HTMLButtonElement>('.hr-bar-changes')!.click();
+		await waitFor(() => root.querySelector('.hr-bar-pop'), 'change list again');
+		root.querySelector<HTMLButtonElement>('[data-change-group="work"] .hr-pop-item')!.click();
+		await waitFor(() => visible(root).join() === 'work', 'work tab');
+		await waitFor(() => card.querySelector('[data-work-editor="fast"]'), 'fast preset open');
+	});
 });

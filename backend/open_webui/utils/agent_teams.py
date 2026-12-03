@@ -804,6 +804,28 @@ def deletable(team: AgentTeamModel) -> bool:
     return team.status == "running" and team.phase in ("completed", "stopped")
 
 
+def work_strategy_brief(strategy: Any) -> Optional[dict]:
+    """The /work strategy a plan was made with (Hermes freezes it into the plan), for the list and the
+    chat card: profile, flow line, review policy and review before release. None for other teams."""
+    if not isinstance(strategy, dict):
+        return None
+    review = strategy.get("review") if isinstance(strategy.get("review"), dict) else {}
+    audit = strategy.get("audit") if isinstance(strategy.get("audit"), dict) else {}
+    reviewer = audit.get("reviewer") if isinstance(audit.get("reviewer"), dict) else {}
+    return {
+        "preset": strategy.get("preset") or "",
+        "preset_label": str(strategy.get("preset_label") or "")[:20],
+        "flow": str(strategy.get("flow") or "")[:2000],
+        "review": {k: review.get(k) for k in ("fix_by", "fix_by_label", "split_effective", "rounds", "text")},
+        "audit": {
+            "enabled": bool(audit.get("enabled")), "rounds": audit.get("rounds"),
+            "text": str(audit.get("text") or "")[:200],
+            "reviewer": reviewer.get("executor") or reviewer.get("runner") or None,
+            "model": reviewer.get("model") or None,
+        } if audit else None,
+    }
+
+
 def public_team(team: AgentTeamModel, *, with_plan: bool = True) -> dict:
     data = team.model_dump()
     data.pop("user_id", None)
@@ -820,6 +842,7 @@ def public_team(team: AgentTeamModel, *, with_plan: bool = True) -> dict:
     data["promoted_from"] = plan.get("promoted_from") or None
     data["work_preset"] = plan.get("work_preset") or meta.get("work_preset") or None
     data["runner_prefs"] = plan.get("runner_prefs") or meta.get("runner_prefs") or {}
+    data["work_strategy"] = work_strategy_brief(plan.get("strategy"))
     # 再来一次 / 定时: the team this one repeats, and whether a schedule started it
     data["repeat_of"] = meta.get("repeat_of")
     data["scheduled"] = bool(meta.get("schedule_id"))

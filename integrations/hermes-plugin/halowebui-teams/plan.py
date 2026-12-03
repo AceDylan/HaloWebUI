@@ -22,6 +22,9 @@ from .common import EXECUTORS, LEAD_NAME, logger, redact
 LEAD_TASK = "halo_team_lead"  # auxiliary.halo_team_lead in config.yaml overrides the lead's model
 MAX_MEMBERS = 6
 MAX_TASKS = 10
+# A workflow template (/work with finer steps, fixers and re-review rounds) may need more.
+TEMPLATE_MAX_MEMBERS = 12
+TEMPLATE_MAX_TASKS = 20
 DEFAULT_PARALLEL_CAP = 2
 _NAME_RE = re.compile(r"^[a-z][a-z0-9-]{1,30}$")
 _KEY_RE = re.compile(r"^[A-Za-z0-9_-]{1,12}$")
@@ -280,17 +283,38 @@ def member_model(entry: dict, models: Optional[list] = None) -> dict:
     return {"model": requested, "model_source": source, "model_recommended": recommended}
 
 
+def runner_settings(raw: Any) -> dict:
+    """A member's per-runner settings ``{runner: {model?, effort?}}`` (a /work step's own model and
+    effort, see runners.run_args), keeping only what that runner can take."""
+    out: dict = {}
+    if not isinstance(raw, dict):
+        return out
+    for name, value in raw.items():
+        if name not in runners.BY_NAME or not isinstance(value, dict):
+            continue
+        model, effort = str(value.get("model") or "").strip(), str(value.get("effort") or "").strip()
+        if runners.settings_error(name, model, effort):
+            continue
+        entry = {k: v for k, v in (("model", model), ("effort", effort)) if v}
+        if entry:
+            out[name] = entry
+    return out
+
+
 def task_model(member: dict, cfg: Optional[dict] = None) -> dict:
     """Kanban ``create_task`` fields that pin a member's model and its provider, so its Hermes
-    worker runs exactly that (never the CLI's own resolution of the default). {} when unknown."""
+    worker runs exactly that (never the CLI's own resolution of the default). {} when unknown.
+    A /work step's own Hermes effort goes with it (``reasoning_effort``; Hermes' default otherwise)."""
     models = configured_models(cfg)
     model = str(member.get("model") or "").strip()
     route = next((m for m in models if m["model"] == model), None) if model else None
     route = route or next((m for m in models if m["default"]), None)
+    effort = str(((member.get("runner_settings") or {}).get("hermes") or {}).get("effort") or "")
     if route is None:
-        return {}
+        return {"reasoning_effort": effort} if effort else {}
     provider = route["provider"] if route["provider"] not in ("", "main", "auto") else None
-    return {"model_override": route["model"], "provider_override": provider}
+    return {"model_override": route["model"], "provider_override": provider,
+            **({"reasoning_effort": effort} if effort else {})}
 
 
 def lead_routes(cfg: Optional[dict] = None, preferred: Optional[str] = None) -> list[dict]:
@@ -477,16 +501,19 @@ def validate_plan(raw: Any, *, parallel_cap: int = DEFAULT_PARALLEL_CAP,
     if not isinstance(tasks_in, list) or not tasks_in:
         errors.append("计划里没有任务")
         tasks_in = []
-    if len(members_in) > MAX_MEMBERS:
-        errors.append(f"成员最多 {MAX_MEMBERS} 个（计划里有 {len(members_in)} 个）")
-    if len(tasks_in) > MAX_TASKS:
-        errors.append(f"任务最多 {MAX_TASKS} 个（计划里有 {len(tasks_in)} 个）")
+    template = bool(raw.get("workflow")) and str(raw.get("workflow")).strip().lower() in ("work", "dev_pipeline", "dev_lite")
+    max_members = TEMPLATE_MAX_MEMBERS if template else MAX_MEMBERS
+    max_tasks = TEMPLATE_MAX_TASKS if template else MAX_TASKS
+    if len(members_in) > max_members:
+        errors.append(f"成员最多 {max_members} 个（计划里有 {len(members_in)} 个）")
+    if len(tasks_in) > max_tasks:
+        errors.append(f"任务最多 {max_tasks} 个（计划里有 {len(tasks_in)} 个）")
 
     members: list[dict] = []
     names: set[str] = set()
     models = configured_models()
     choices = library_mod.Choices(raw, library) if library is not None else None
-    for index, entry in enumerate(members_in[:MAX_MEMBERS], 1):
+    for index, entry in enumerate(members_in[:max_members], 1):
         if not isinstance(entry, dict):
             errors.append(f"第 {index} 个成员格式不对")
             continue
@@ -531,6 +558,13 @@ def validate_plan(raw: Any, *, parallel_cap: int = DEFAULT_PARALLEL_CAP,
         })
         if entry.get("assistant_preferred") and chosen:
             members[-1]["assistant_preferred"] = True
+        settings = runner_settings(entry.get("runner_settings"))
+        if settings:
+            members[-1]["runner_settings"] = settings
+        if entry.get("on_fail") == "pause":
+            members[-1]["on_fail"] = "pause"
+            backup = entry.get("backup") if isinstance(entry.get("backup"), list) else []
+            members[-1]["backup"] = list(dict.fromkeys(n for n in backup if isinstance(n, str) and n in EXECUTORS))
         default_chain = entry.get("default_chain")
         if not (isinstance(default_chain, list) and default_chain) and isinstance(entry.get("fallback_chain"), list) and entry["fallback_chain"]:
             default_chain = entry["fallback_chain"]
@@ -550,7 +584,7 @@ def validate_plan(raw: Any, *, parallel_cap: int = DEFAULT_PARALLEL_CAP,
 
     tasks: list[dict] = []
     keys: set[str] = set()
-    for index, entry in enumerate(tasks_in[:MAX_TASKS], 1):
+    for index, entry in enumerate(tasks_in[:max_tasks], 1):
         if not isinstance(entry, dict):
             errors.append(f"第 {index} 个任务格式不对")
             continue
@@ -588,6 +622,9 @@ def validate_plan(raw: Any, *, parallel_cap: int = DEFAULT_PARALLEL_CAP,
             "member": member,
             "depends_on": deps,
         })
+        step = str(entry.get("step") or "").strip()
+        if step and re.fullmatch(r"[a-z_]{1,24}", step):
+            tasks[-1]["step"] = step
     for task in tasks:
         for dep in task["depends_on"]:
             if dep == task["key"]:
@@ -663,6 +700,8 @@ def validate_plan(raw: Any, *, parallel_cap: int = DEFAULT_PARALLEL_CAP,
             plan["work_preset"] = preset
     if isinstance(raw.get("codex_review"), bool):
         plan["codex_review"] = raw["codex_review"]
+    if isinstance(raw.get("strategy"), dict) and plan.get("workflow") == "work":
+        plan["strategy"] = json.loads(json.dumps(raw["strategy"]))  # frozen: what deploy and the cards read
     if raw.get("stay_free") is True:
         plan["stay_free"] = True
     if isinstance(raw.get("feedback_history"), list):

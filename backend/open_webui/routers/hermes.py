@@ -51,7 +51,7 @@ from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.security import HTTPAuthorizationCredentials
-from pydantic import BaseModel, Field, StrictBool, field_validator
+from pydantic import BaseModel, Field, StrictBool, StrictInt, field_validator, model_validator
 
 from open_webui.env import SRC_LOG_LEVELS
 from open_webui.models.users import Users
@@ -666,8 +666,50 @@ async def save_hermes_agy_prefs(
 
 
 class HermesWorkStepForm(BaseModel):
+    """One /work step's executor: a seat (``seat``) or a custom runner. Hermes validates the values
+    (and says which profile and step is wrong, in Chinese); this only checks shapes and sizes."""
+
+    seat: Optional[str] = Field(default=None, max_length=32)
+    runner: Optional[str] = Field(default=None, max_length=32)
+    fallback: list[str] = Field(default_factory=list, max_length=8)
+    model: Optional[str] = Field(default=None, max_length=128)
+    effort: Optional[str] = Field(default=None, max_length=16)
+    on_fail: Optional[Literal["fallback", "pause"]] = None
+
+    @model_validator(mode="after")
+    def _seat_or_runner(self):
+        if not (self.seat or (self.runner or "").strip()):
+            raise ValueError("pick a seat or a runner")
+        return self
+
+
+class HermesWorkSeatForm(BaseModel):
+    id: str = Field(min_length=1, max_length=32)
+    label: str = Field(min_length=1, max_length=40)
     runner: str = Field(min_length=1, max_length=32)
     fallback: list[str] = Field(default_factory=list, max_length=8)
+    model: str = Field(default="", max_length=128)
+    effort: str = Field(default="", max_length=16)
+    on_fail: Literal["fallback", "pause"] = "fallback"
+
+
+class HermesWorkReviewForm(BaseModel):
+    fix_by: str = Field(default="reviewer", max_length=16)
+    split: str = Field(default="together", max_length=16)
+    rounds: StrictInt = 1
+    fixer: Optional[HermesWorkStepForm] = None
+    fixer_frontend: Optional[HermesWorkStepForm] = None
+
+
+class HermesWorkAuditForm(BaseModel):
+    reviewer: Optional[HermesWorkStepForm] = None
+    rounds: StrictInt = 2
+    fixer: Optional[HermesWorkStepForm] = None
+    fixer_frontend: Optional[HermesWorkStepForm] = None
+    split: str = Field(default="together", max_length=16)
+
+
+WorkSubstep = Literal["plan_alt", "plan_merge", "design", "copy_review", "design_final"]
 
 
 class HermesWorkProfileForm(BaseModel):
@@ -678,10 +720,25 @@ class HermesWorkProfileForm(BaseModel):
     split_dev: StrictBool = False
     codex_review: StrictBool = False
     steps: dict[Literal["plan", "plan_review", "dev", "frontend", "review"], HermesWorkStepForm]
+    # version 2 (see docs/work-strategy.md); an older page sends none of these and Hermes keeps them
+    substeps: Optional[dict[WorkSubstep, Optional[HermesWorkStepForm]]] = None
+    review: Optional[HermesWorkReviewForm] = None
+    audit: Optional[HermesWorkAuditForm] = None
 
 
 class HermesWorkConfigForm(HermesWorkProfileForm):
+    version: Optional[Literal[2]] = None
+    seats: Optional[list[HermesWorkSeatForm]] = Field(default=None, max_length=24)
     presets: Optional[dict[Literal["deep", "fast"], HermesWorkProfileForm]] = None
+
+
+class HermesWorkPreviewForm(BaseModel):
+    """What a draft (or the saved config) does for one profile and kind of goal; nothing is saved."""
+
+    config: Optional[HermesWorkConfigForm] = None
+    preset: Optional[Literal["default", "deep", "fast"]] = None
+    scenario: Optional[Literal["fullstack", "backend", "nodesign"]] = None
+    named: Optional[str] = Field(default=None, max_length=32)
 
 
 @router.get("/work-config")
@@ -700,5 +757,25 @@ async def save_hermes_work_config(
         return await hermes_routing.save_work_config(
             request, user, form_data.model_dump(exclude_none=True)
         )
+    except HermesSessionsError as e:
+        raise _job_error(e)
+
+
+@router.post("/work-config/preview")
+async def preview_hermes_work_config(
+    request: Request, form_data: HermesWorkPreviewForm, user=Depends(get_admin_user)
+):
+    try:
+        return await hermes_routing.preview_work_config(
+            request, user, form_data.model_dump(exclude_none=True)
+        )
+    except HermesSessionsError as e:
+        raise _job_error(e)
+
+
+@router.post("/work-config/rollback")
+async def rollback_hermes_work_config(request: Request, user=Depends(get_admin_user)):
+    try:
+        return await hermes_routing.rollback_work_config(request, user)
     except HermesSessionsError as e:
         raise _job_error(e)

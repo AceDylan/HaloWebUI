@@ -225,3 +225,13 @@ async def get_work_config(request, user) -> dict:
 
 async def save_work_config(request, user, payload: dict) -> dict:
     return await _routing_call(request, user, "PUT", base=TEAMS_WORK_CONFIG_PATH, json=payload)
+
+
+async def preview_work_config(request, user, payload: dict) -> dict:
+    """Who does each step of a draft /work config (nothing saved; no model call on Hermes)."""
+    return await _routing_call(request, user, "POST", "/preview", base=TEAMS_WORK_CONFIG_PATH, json=payload)
+
+
+async def rollback_work_config(request, user) -> dict:
+    """Back to the /work config before the last save (Hermes keeps one previous version)."""
+    return await _routing_call(request, user, "POST", "/rollback", base=TEAMS_WORK_CONFIG_PATH, json={})

@@ -1705,3 +1705,23 @@ def test_refresh_and_auto_deploy_keep_independent_fields(hermes, refresh_first):
         write()
     meta = AgentTeams.get(team_id, "u1").meta
     assert meta["auto_deploy"] is True and meta["progress"]["done"] == 1
+
+
+def test_public_team_carries_the_work_strategy_brief():
+    from open_webui.utils.agent_teams import work_strategy_brief
+
+    assert work_strategy_brief(None) is None
+    brief = work_strategy_brief({
+        "preset": "deep", "preset_label": "深度多模型", "flow": "A → B",
+        "review": {"fix_by": "author", "fix_by_label": "原作者修", "split_effective": "separate", "rounds": 1,
+                   "text": "原作者修 · 前后端分开修 · 复审 1 轮", "extra": 1},
+        "audit": {"enabled": True, "rounds": 2, "text": "交付前独立审查（Codex，最多 2 轮）",
+                  "reviewer": {"runner": "codex", "executor": "codex", "model": "gpt-6.2-astra"}},
+    })
+    assert brief == {
+        "preset": "deep", "preset_label": "深度多模型", "flow": "A → B",
+        "review": {"fix_by": "author", "fix_by_label": "原作者修", "split_effective": "separate", "rounds": 1,
+                   "text": "原作者修 · 前后端分开修 · 复审 1 轮"},
+        "audit": {"enabled": True, "rounds": 2, "text": "交付前独立审查（Codex，最多 2 轮）", "reviewer": "codex",
+                  "model": "gpt-6.2-astra"},
+    }

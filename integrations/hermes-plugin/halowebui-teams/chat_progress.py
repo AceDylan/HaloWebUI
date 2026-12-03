@@ -114,15 +114,42 @@ def _make_view(team: dict, stage: dict, tasks: list[dict], *, status: str, board
         "finished_at": finished_at, "eta_seconds": seconds, "eta_high": high, "overtime": bool(overtime),
         "after_approval": stage.get("after_approval"), "after_approval_high": stage.get("after_approval_high"),
         "tasks": tasks, "deploy": deploy, "deploy_pending": deploy_pending, "url": link.team_url(team_id),
+        "strategy": strategy_line(team.get("strategy") or (team.get("plan") or {}).get("strategy")
+                                  or board.get("strategy")),
     }
+
+
+def strategy_line(strategy: Optional[dict]) -> str:
+    """「深度多模型 · 审阅者直接修 · 交付前独立审查（Codex，最多 2 轮）」 for a /work team ("" otherwise)."""
+    if not isinstance(strategy, dict):
+        return ""
+    review = strategy.get("review") if isinstance(strategy.get("review"), dict) else {}
+    audit = strategy.get("audit") if isinstance(strategy.get("audit"), dict) else {}
+    parts = [strategy.get("preset_label") or "", review.get("text") or "",
+             audit.get("text") or "" if audit.get("enabled") else ""]
+    return " · ".join(p for p in parts if p)
+
+
+def _planned(task: dict) -> str:
+    """The model / effort a task was set to run with before it reports its own (its step's setting)."""
+    settings = task.get("settings") if isinstance(task.get("settings"), dict) else {}
+    from .runners import with_effort
+
+    model = settings.get("model") or ""
+    effort = settings.get("effort") or ""
+    return with_effort(model, effort) if model else (f"强度 {effort}" if effort else "")
 
 
 def _task_view(task: dict, ids_to_keys: dict, activity: dict) -> dict:
     run = task.get("current_run") or {}
     status = task.get("status") or "todo"
+    trail = task.get("trail") or []
+    last = trail[-1] if trail and isinstance(trail[-1], dict) else {}
     return {"id": task["id"], "key": task.get("key") or "", "title": task.get("title") or "",
             "member": task.get("member") or "", "executor": task.get("executor") or run.get("runner") or "",
-            "model": task.get("model") or "", "status": status, "sub_status": task.get("sub_status") or status,
+            "model": task.get("model") or _planned(task), "status": status, "sub_status": task.get("sub_status") or status,
+            "step": task.get("step") or "",
+            "switch": {k: last.get(k) for k in ("from", "to", "reason")} if last.get("reason") else None,
             "started_at": (run.get("started_at") or task.get("started_at")) if status == "running" else task.get("started_at"),
             "completed_at": task.get("completed_at"), "activity": activity.get(task.get("key"), ""),
             "resume_at": run.get("resume_at"), "trail_len": len(task.get("trail") or []),
@@ -168,9 +195,10 @@ def view_from_summary(team: dict, planning_info: Optional[dict] = None) -> dict:
         member = members.get(t.get("member")) or {}
         executor = t.get("runner") or member.get("runner") or member.get("executor")
         # a member's model is the Hermes one it would run on; a runner brings its own (known once it runs)
+        planned = ((member.get("runner_settings") or {}).get(executor or "hermes")) or {}
         tasks.append(_task_view({**t, "id": key, "key": key, "sub_status": "waiting_deps", "executor": executor,
                                  "model": member.get("model") if (executor or "hermes") == "hermes" else "",
-                                 "parents": t.get("depends_on")},
+                                 "settings": planned, "parents": t.get("depends_on")},
                                 {dep: dep for dep in t.get("depends_on") or []}, {}))
     return _make_view(team, stage, tasks, status=status)
 
@@ -315,11 +343,16 @@ def _task_lines(task: dict) -> list[str]:
     if task["started_at"] and (task["completed_at"] or task["status"] == "running"):
         took = duration((task["completed_at"] or now()) - task["started_at"])
         details.append(("已跑 " if task["status"] == "running" else "") + took)
-    if task["trail_len"]:
+    switch = task.get("switch") or {}
+    if task["trail_len"] and not switch:
         details.append("已兜底切换")
     if sub == "waiting_deps" and task["wait_keys"]:
         details.append("等 " + _text("、".join(task["wait_keys"]), 60))
     lines = [" · ".join(filter(None, details))]
+    if switch and not (switch.get("to") is None and sub in ("failed", "blocked")):
+        # 「谁 → 谁，因为什么」 (a stop for want of a runner is the block reason below)
+        lines.append(f"   ↪ {_text(switch.get('from'), 24)} → {_text(switch.get('to') or '等你换', 24)}："
+                     f"{_text(switch.get('reason'), 100)}")
     detail = (_resume_text(task) if sub == "quota_wait" else task["block_reason"]
               if sub in ("failed", "blocked", "triage", "waiting_user") else task["activity"])
     if detail := _text(detail, 140):
@@ -341,6 +374,8 @@ def _card_lines(view: dict) -> tuple[list[str], list[str]]:
         lines.append("⏱ " + timing)
     if detail := _text(view["stage_now"], 160):
         lines.append("📍 " + detail)
+    if strategy := _text(view.get("strategy"), 200):
+        lines.append("🧭 " + strategy)
     deploy = view["deploy"] or {}
     footer = []
     if deploy:
@@ -348,6 +383,8 @@ def _card_lines(view: dict) -> tuple[list[str], list[str]]:
         steps = " → ".join(f"{_STEP_ICONS.get(step.get('status'), '○')} {_text(step.get('label') or step.get('key'), 34)}"
                            for step in (deploy.get("steps") or [])[:8])
         footer.append(f"🚀 {label}：{steps}" if steps else f"🚀 {label}")
+        for switch in (deploy.get("audit_switches") or [])[-2:]:
+            footer.append("↪ " + _text((switch or {}).get("text"), 160))
         if error := _text(deploy.get("error"), 180):
             footer.append("⚠️ " + error)
     return lines, footer
@@ -453,7 +490,9 @@ def qq_milestone_message(prev: Optional[dict], view: dict) -> Optional[str]:
         elif task["sub_status"] == "quota_wait" and old.get("sub_status") != "quota_wait":
             task_updates.append(f"⏸ {name} 等待 {executor or '执行器'} 额度，{_resume_text(task)}")
         elif task["trail_len"] > (old.get("trail_len") or 0):
-            task_updates.append(f"🔁 {name} 已切换到 {executor or '备用执行器'}")
+            switch = task.get("switch") or {}
+            why = f"（{_text(switch.get('from'), 24)} {_text(switch.get('reason'), 80)}）" if switch.get("reason") else ""
+            task_updates.append(f"🔁 {name} 已切换到 {executor or '备用执行器'}{why}")
         elif task["status"] == "running" and old.get("status") != "running":
             task_updates.append(f"🔵 开始执行：{name}" + (f"（{executor}）" if executor else ""))
     if not updates and not task_updates:

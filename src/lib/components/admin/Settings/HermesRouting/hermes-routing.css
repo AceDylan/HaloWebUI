@@ -1007,6 +1007,9 @@ html.halo-scifi.dark .hr-page {
 	.hr-page .hr-history-row {
 		grid-template-columns: auto minmax(0, 1fr) auto;
 	}
+	.hr-page .hr-history-row > .hr-tag {
+		justify-self: start;
+	}
 	.hr-page .hr-history-changes {
 		grid-column: 1 / -1;
 		grid-row: 2;

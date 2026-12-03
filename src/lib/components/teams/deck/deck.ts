@@ -159,7 +159,11 @@ export const strategyOf = (...sources: unknown[]): WorkStrategy | null => {
 		if (found.review && found.review.fixBy && found.review.fixBy !== 'reviewer')
 			found.roles = found.roles.map((r) => (r.key === 'review' ? { ...r, label: found.review?.rounds ? '审阅 / 复审' : '审阅' } : r));
 		if (!out) out = found;
-		else if (!out.roles.length && found.roles.length) out = { ...out, roles: found.roles };
+		else if (!out.roles.length && found.roles.length) {
+			// typed again: inside this loop TS narrows `out` too far to spread it
+			const kept: WorkStrategy = out;
+			out = { ...kept, roles: found.roles };
+		}
 		if (out.roles.length) break;
 	}
 	return out && (out.presetLabel || out.flow || out.review || out.audit || out.roles.length) ? out : null;

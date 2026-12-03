@@ -7,6 +7,11 @@
 	import RunnerStatus from './RunnerStatus.svelte';
 	import StatusChip from './StatusChip.svelte';
 	import TeamAvatar from './TeamAvatar.svelte';
+	import DeckPanel from './deck/DeckPanel.svelte';
+	import EngineMark from './deck/EngineMark.svelte';
+	import PipelineStrip from './deck/PipelineStrip.svelte';
+	import { backupOf, pausesOnFail, planPipeline, runLine, stepRunOf, strategyOf } from './deck/deck';
+	import StrategyLine from './deck/StrategyLine.svelte';
 	import {
 		avatarKind,
 		EXECUTOR_OPTIONS,
@@ -77,6 +82,21 @@
 	$: creates = writes.filter((p) => p.action === 'create').length;
 	$: mayWrite = plan?.assistant_library?.may_write ?? true;
 	let openPrompt: string | null = null;
+	// 流程链: the plan's own dependency layers, who runs each (the runner that will really run it),
+	// then shipping when it changes a project
+	$: runnerOf = (name: string) => {
+		const m = plan?.members.find((x) => x.name === name);
+		return m ? (memberRunner(m).actual ?? m.executor) : null;
+	};
+	$: planNodes = plan ? planPipeline(plan, runnerOf) : [];
+	// a /work step's own model / effort on the runner that will run it (a backup runs on its own defaults)
+	const stepSet = (member: unknown, runner: string) => {
+		const run = stepRunOf({ executor: runner }, member);
+		const m = member as { runner_settings?: Record<string, unknown> } | null;
+		return run && m?.runner_settings?.[runner] ? runLine(null, run.model, run.effort) : '';
+	};
+	$: strategy = strategyOf(plan, team);
+	$: memberOf = new Map((plan?.members ?? []).map((m) => [m.name, m]));
 
 	const optionLabel = (name: string) => {
 		const info = runnersBy.get(name as TeamExecutor);
@@ -109,74 +129,118 @@
 </script>
 
 {#if plan}
-	<div class="flex flex-col gap-6" data-plan-review>
-		<section class="flex items-start gap-3.5">
-			<TeamAvatar kind="lead" status="done" size={40} />
-			<div class="flex min-w-0 flex-col gap-1.5">
-				<div class="flex items-center gap-2">
-					<span class="tm-display text-base font-semibold text-gray-900 dark:text-gray-50"
-						>负责人的计划</span
-					>
-					<StatusChip
-						status={team.status === 'plan_ready'
-							? 'waiting_user'
-							: team.status === 'cancelled'
-								? 'stopped'
-								: 'failed'}
-						label={team.status === 'plan_ready'
-							? '等你批准'
-							: team.status === 'cancelled'
-								? '已取消'
-								: '启动失败，可以重新批准'}
-					/>
-					{#if plan.workflow === 'dev_pipeline'}
-						<span
-							class="whitespace-nowrap rounded-full bg-violet-500/10 px-2 py-[3px] text-2xs font-medium leading-none text-violet-700 ring-1 ring-inset ring-violet-500/25 dark:text-violet-300"
-							data-plan-workflow="dev_pipeline">多模型研发</span
-						>
-					{:else if plan.workflow === 'dev_lite'}
-						<span
-							class="whitespace-nowrap rounded-full bg-cyan-500/10 px-2 py-[3px] text-2xs font-medium leading-none text-cyan-700 ring-1 ring-inset ring-cyan-500/25 dark:text-cyan-300"
-							data-plan-workflow="dev_lite"
-							>{plan.promoted_from === 'auto' ? '快速研发 · 自动晋升' : '快速研发'}</span
-						>
-					{:else if plan.workflow === 'work'}
-						<span
-							class="whitespace-nowrap rounded-full bg-amber-500/10 px-2 py-[3px] text-2xs font-medium leading-none text-amber-700 ring-1 ring-inset ring-amber-500/25 dark:text-amber-300"
-							data-plan-workflow="work"
-							>{workflowLabel(plan.workflow, plan.promoted_from, plan.work_preset)}</span
-						>
+	<div class="flex flex-col gap-4" data-plan-review>
+		<!-- 任务简报: what the lead plans, the chain it runs, the figures that size it -->
+		<DeckPanel label="负责人的计划" class="brief" data-plan-brief>
+			<div class="brief-head">
+				<span class="brief-avatar"><TeamAvatar kind="lead" status="done" size={40} /></span>
+				<div class="flex min-w-0 flex-1 flex-col gap-1">
+					<div class="flex flex-wrap items-center gap-2">
+						<span class="dk-code">简报</span>
+						<span class="tm-display text-base font-semibold text-gray-900 dark:text-gray-50">负责人的计划</span>
+						<StatusChip
+							status={team.status === 'plan_ready'
+								? 'waiting_user'
+								: team.status === 'cancelled'
+									? 'stopped'
+									: 'failed'}
+							label={team.status === 'plan_ready'
+								? '等你批准'
+								: team.status === 'cancelled'
+									? '已取消'
+									: '启动失败，可以重新批准'}
+						/>
+						{#if plan.workflow === 'dev_pipeline'}
+							<span
+								class="whitespace-nowrap rounded-full bg-violet-500/10 px-2 py-[3px] text-2xs font-medium leading-none text-violet-700 ring-1 ring-inset ring-violet-500/25 dark:text-violet-300"
+								data-plan-workflow="dev_pipeline">多模型研发</span
+							>
+						{:else if plan.workflow === 'dev_lite'}
+							<span
+								class="whitespace-nowrap rounded-full bg-cyan-500/10 px-2 py-[3px] text-2xs font-medium leading-none text-cyan-700 ring-1 ring-inset ring-cyan-500/25 dark:text-cyan-300"
+								data-plan-workflow="dev_lite"
+								>{plan.promoted_from === 'auto' ? '快速研发 · 自动晋升' : '快速研发'}</span
+							>
+						{:else if plan.workflow === 'work'}
+							<span
+								class="whitespace-nowrap rounded-full bg-amber-500/10 px-2 py-[3px] text-2xs font-medium leading-none text-amber-700 ring-1 ring-inset ring-amber-500/25 dark:text-amber-300"
+								data-plan-workflow="work"
+								>{workflowLabel(plan.workflow, plan.promoted_from, plan.work_preset)}</span
+							>
+						{/if}
+						{#if plan.effort === 'quick'}
+							<span
+								class="whitespace-nowrap rounded-full px-2 py-[3px] text-2xs font-medium leading-none text-gray-600 ring-1 ring-inset ring-gray-200 dark:text-gray-300 dark:ring-gray-700"
+								title="简单问题：一个成员直接查清作答，几分钟出结果"
+								data-plan-effort="quick">快答</span
+							>
+						{/if}
+					</div>
+					{#if plan.summary}
+						<p class="brief-summary max-w-3xl whitespace-pre-wrap leading-relaxed text-gray-700 dark:text-gray-200">
+							{plan.summary}
+						</p>
 					{/if}
-					{#if plan.effort === 'quick'}
-						<span
-							class="whitespace-nowrap rounded-full px-2 py-[3px] text-2xs font-medium leading-none text-gray-600 ring-1 ring-inset ring-gray-200 dark:text-gray-300 dark:ring-gray-700"
-							title="简单问题：一个成员直接查清作答，几分钟出结果"
-							data-plan-effort="quick">快答</span
-						>
+					{#if strategy}
+						<div class="max-w-3xl" data-plan-strategy>
+							<StrategyLine {strategy} />
+						</div>
 					{/if}
+					{#if lead?.model}
+						<p class="text-xs text-gray-500" data-lead-model>
+							负责人用 <span class="font-mono text-gray-700 dark:text-gray-300">{lead.model}</span
+							>{lead.label ? `（${lead.label}）` : ''}做的计划{#if lead.fallback_from?.length}，<span
+									class="text-amber-700 dark:text-amber-300"
+									>{lead.fallback_from.join('、')} 没有回答，改用了 {lead.model}</span
+								>{/if}
+						</p>
+					{/if}
+					<DecisionNote trace={plan.decider} />
 				</div>
-				{#if plan.summary}
-					<p
-						class="max-w-3xl whitespace-pre-wrap text-[15px] leading-relaxed text-gray-700 dark:text-gray-200"
-					>
-						{plan.summary}
-					</p>
-				{/if}
-				{#if lead?.model}
-					<p class="text-xs text-gray-500" data-lead-model>
-						负责人用 <span class="font-mono text-gray-700 dark:text-gray-300">{lead.model}</span
-						>{lead.label ? `（${lead.label}）` : ''}做的计划{#if lead.fallback_from?.length}，<span
-								class="text-amber-700 dark:text-amber-300"
-								>{lead.fallback_from.join('、')} 没有回答，改用了 {lead.model}</span
-							>{/if}
-					</p>
-				{/if}
-				<DecisionNote trace={plan.decider} />
 			</div>
-		</section>
+			{#if planNodes.length}
+				<div class="dk-row" data-plan-pipeline>
+					<PipelineStrip nodes={planNodes} label="计划的流程" />
+				</div>
+			{/if}
+			<dl class="dk-row brief-stats" data-plan-stats>
+				<div class="dk-readout">
+					<dt>成员</dt>
+					<dd><b>1 + {memberCount}</b> <span class="brief-note">负责人 + 成员</span></dd>
+				</div>
+				<div class="dk-readout">
+					<dt>任务</dt>
+					<dd><b>{plan.tasks.length}</b> <span class="brief-note">{layers.length} 步</span></dd>
+				</div>
+				<div class="dk-readout">
+					<dt>同时执行</dt>
+					<dd>
+						<b>最多 {parallel}</b>
+						<span class="brief-note"
+							>{widest > parallelCap ? `可并行 ${widest} 个，本机上限 ${parallelCap}` : `本机上限 ${parallelCap}`}</span
+						>
+					</dd>
+				</div>
+				<div class="dk-readout min-w-0" data-tone={blocked ? 'fail' : fallbackCount ? 'wait' : undefined}>
+					<dt>执行来源</dt>
+					<dd class="flex min-w-0 flex-wrap items-center gap-1" title={plannedRunners.map(runnerLabel).join(' + ')}>
+						{#each plannedRunners as r (r)}<EngineMark runner={r} />{/each}
+						<b class="truncate">{plannedRunners.map(runnerLabel).join(' + ') || '—'}</b>
+						<span class={blocked ? 'text-red-600 dark:text-red-300' : fallbackCount ? 'text-amber-700 dark:text-amber-300' : 'brief-note'}
+							>{blocked
+								? `${blocked} 位成员没有可用的执行来源`
+								: fallbackCount
+									? `${fallbackCount} 位成员已改用备选`
+									: '都用推荐的执行来源'}</span
+						>
+					</dd>
+				</div>
+			</dl>
+		</DeckPanel>
 
 		<section
-			class="tm-card-quiet flex flex-col gap-1.5 px-4 py-3 text-xsm text-gray-700 dark:text-gray-200"
+			class="dk-panel flex flex-col gap-1.5 px-4 py-3 text-xsm text-gray-700 dark:text-gray-200"
+			data-sc-kind="team"
 			data-plan-project={plan.project?.path ?? 'none'}
 		>
 			<div class="flex flex-wrap items-center gap-x-2 gap-y-1.5">
@@ -275,52 +339,9 @@
 			{/if}
 		</section>
 
-		<dl class="stats tm-card grid grid-cols-2 overflow-hidden text-xs sm:grid-cols-4">
-			<div class="stat px-4 py-3.5">
-				<dt class="text-gray-500">成员</dt>
-				<dd class="tm-num mt-1 text-xl font-semibold text-gray-900 dark:text-gray-50">
-					1 + {memberCount}
-				</dd>
-				<dd class="text-gray-400">负责人 + 成员</dd>
-			</div>
-			<div class="stat px-4 py-3.5">
-				<dt class="text-gray-500">任务</dt>
-				<dd class="tm-num mt-1 text-xl font-semibold text-gray-900 dark:text-gray-50">
-					{plan.tasks.length}
-				</dd>
-				<dd class="text-gray-400">{layers.length} 步</dd>
-			</div>
-			<div class="stat px-4 py-3.5">
-				<dt class="text-gray-500">同时执行</dt>
-				<dd class="tm-num mt-1 text-xl font-semibold text-gray-900 dark:text-gray-50">
-					最多 {parallel}
-				</dd>
-				<dd class="text-gray-400">
-					{widest > parallelCap
-						? `可并行 ${widest} 个，本机上限 ${parallelCap}`
-						: `本机上限 ${parallelCap}`}
-				</dd>
-			</div>
-			<div class="stat px-4 py-3.5">
-				<dt class="text-gray-500">执行来源</dt>
-				<dd
-					class="mt-0.5 truncate font-mono text-[15px] font-semibold text-gray-900 dark:text-gray-100"
-					title={plannedRunners.map(runnerLabel).join(' + ')}
-				>
-					{plannedRunners.map(runnerLabel).join(' + ') || '—'}
-				</dd>
-				<dd class={fallbackCount ? 'text-amber-700 dark:text-amber-300' : 'text-gray-400'}>
-					{blocked
-						? `${blocked} 位成员没有可用的执行来源`
-						: fallbackCount
-							? `${fallbackCount} 位成员已改用备选`
-							: '都用推荐的执行来源'}
-				</dd>
-			</div>
-		</dl>
-
-		<section>
-			<h3 class="tm-eyebrow mb-3">成员分工</h3>
+		<DeckPanel code="乘组" title="成员分工" label="成员分工" data-plan-crew>
+			<span slot="meta" class="font-mono text-2xs text-gray-500">1 + {memberCount} 位</span>
+			<div class="dk-panel-body">
 			{#if writes.length || (!mayWrite && plan.assistant_proposals?.length)}
 				<p class="mb-3 text-xs leading-relaxed text-gray-500" data-assistant-writes>
 					{#if writes.length}
@@ -336,8 +357,10 @@
 				</p>
 			{/if}
 			<ul class="grid gap-3 md:grid-cols-2">
-				<li class="lead tm-card flex items-center gap-3 self-start px-3.5 py-3 md:col-span-2">
-					<TeamAvatar kind="lead" size={38} />
+				<li class="plan-crew plan-lead flex items-center gap-3 self-start px-3.5 py-3 md:col-span-2">
+					<span class="relative inline-flex shrink-0"
+						><TeamAvatar kind="lead" size={38} /><EngineMark runner="hermes" badge /></span
+					>
 					<div class="min-w-0">
 						<div class="text-sm font-semibold">
 							team-lead <span class="font-normal text-gray-500">· 负责人</span>
@@ -352,11 +375,17 @@
 				{#each plan.members as member (member.name)}
 					{@const d = memberRunner(member)}
 					<li
-						class="tm-card tm-hover flex min-w-0 flex-col gap-3 p-3.5"
+						class="plan-crew flex min-w-0 flex-col gap-3 p-3.5"
 						data-plan-member={member.name}
+						data-tone={d.actual === null ? 'fail' : d.changed ? 'wait' : undefined}
 					>
 						<div class="flex items-start gap-3">
-							<TeamAvatar kind={avatarKind(member)} size={38} />
+							<span class="relative inline-flex shrink-0"
+								><TeamAvatar kind={avatarKind(member)} size={38} /><EngineMark
+									runner={d.actual ?? member.executor}
+									badge
+								/></span
+							>
 							<div class="min-w-0 flex-1">
 								<div class="flex min-w-0 items-baseline gap-1.5">
 									<span
@@ -492,6 +521,19 @@
 									>
 								{/if}
 							</div>
+							{#if stepSet(member, d.actual ?? member.executor) || pausesOnFail(member)}
+								{@const set = stepSet(member, d.actual ?? member.executor)}
+								<div class="mt-1.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-2xs" data-plan-step-run>
+									{#if set}<span class="font-mono text-gray-600 dark:text-gray-300" title="这一步设定的模型与强度"
+											>{set}</span
+										>{/if}
+									{#if pausesOnFail(member)}<span class="text-gray-400" data-plan-pause
+											>不可用时暂停问你{backupOf(member).length
+												? `，备用可选 ${backupOf(member).map((r) => runnerLabel(r)).join('、')}`
+												: ''}</span
+										>{/if}
+								</div>
+							{/if}
 							{#if d.actual === null}
 								<div
 									class="mt-1.5 text-2xs leading-relaxed text-red-700 dark:text-red-300"
@@ -573,10 +615,11 @@
 					</li>
 				{/each}
 			</ul>
-			<p class="mt-2 text-2xs leading-relaxed text-gray-400">
+			<p class="mt-3 text-2xs leading-relaxed text-gray-400">
 				自动模式按引擎家族顺序选择（Claude：官方 Claude → cchclaude → anyclaude → reclaude；Codex：codex；AGY：offiagy → agy），不跨家族乱滑；你手动指定的执行来源不可用时不会自动顺延，会停下来等你选择。
 			</p>
-		</section>
+			</div>
+		</DeckPanel>
 
 		<RunnerStatus
 			{registry}
@@ -585,9 +628,9 @@
 			on:check={() => dispatch('recheck')}
 		/>
 
-		<section>
-			<h3 class="tm-eyebrow mb-3">任务和依赖</h3>
-			<ol class="steps flex flex-col gap-5">
+		<DeckPanel code="任务" title="任务和依赖" label="任务和依赖" data-plan-tasks>
+			<span slot="meta" class="font-mono text-2xs text-gray-500">{plan.tasks.length} 个 · {layers.length} 步</span>
+			<ol class="steps dk-panel-body flex flex-col gap-5">
 				{#each layers as layer, depth}
 					<li class="step relative pl-9">
 						<div class="mb-2 flex items-center gap-2 text-xs text-gray-500">
@@ -601,9 +644,11 @@
 							{#each layer as key}
 								{@const task = byKey.get(key)}
 								{#if task}
-									<li class="tm-card min-w-0 px-3.5 py-3">
+									{@const who = memberOf.get(task.member)}
+									<li class="plan-task min-w-0 px-3.5 py-3">
 										<div class="flex min-w-0 items-center gap-2 text-xs">
 											<span class="font-mono font-semibold text-gray-500">#{task.key}</span>
+											{#if who}<EngineMark runner={memberRunner(who).actual ?? who.executor} />{/if}
 											<span class="min-w-0 truncate text-gray-500">{task.member}</span>
 											{#if task.depends_on.length}
 												<span class="ml-auto shrink-0"
@@ -637,11 +682,11 @@
 					</li>
 				{/each}
 			</ol>
-		</section>
+		</DeckPanel>
 
 		{#if editable}
 			<div class="dock-wrap sticky -bottom-6 z-10 -mx-2 px-2 pb-9 pt-6">
-				<div class="dock tm-glass flex flex-col gap-2 rounded-2xl px-4 py-3">
+				<div class="dock dk-panel flex flex-col gap-2 px-4 py-3" data-sc-kind="team" data-tone="user">
 					<p class="text-xs text-gray-500">
 						批准后成员才开始工作（普通聊天不会自动启动多代理）。每个成员会消耗模型额度；可以随时暂停派发或停止。
 					</p>
@@ -709,24 +754,71 @@
 {/if}
 
 <style>
-	.stats .stat + .stat {
-		border-left: 1px solid hsl(var(--tm-line));
+	.brief-head {
+		display: flex;
+		align-items: flex-start;
+		gap: 0.85rem;
+		padding: 0.85rem 0.95rem 0.8rem;
+	}
+	.brief-summary {
+		font-size: 14.5px;
 	}
 	@media (max-width: 639px) {
-		.stats .stat:nth-child(3) {
-			border-left: 0;
+		.brief-avatar {
+			display: none;
 		}
-		.stats .stat:nth-child(n + 3) {
-			border-top: 1px solid hsl(var(--tm-line));
+		.brief-summary {
+			font-size: 13.5px;
 		}
 	}
-	.lead {
-		background: radial-gradient(120% 160% at 0% 0%, hsl(250 90% 65% / 0.1), transparent 55%),
-			hsl(var(--tm-surface));
+	.brief-stats {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: baseline;
+		column-gap: 1.75rem;
+		row-gap: 0.5rem;
+		margin: 0;
+	}
+	.brief-stats > div {
+		display: flex;
+		align-items: baseline;
+		gap: 0.45rem;
+	}
+	.brief-stats dd {
+		margin: 0;
+		display: flex;
+		align-items: baseline;
+		gap: 0.4rem;
+	}
+	.brief-note {
+		font-size: 11px;
+		color: hsl(var(--tm-muted));
+	}
+	.plan-crew {
+		position: relative;
+		border-radius: 12px;
+		border: 1px solid hsl(var(--tm-line));
+		background: hsl(var(--sc-well, var(--tm-surface-2)) / 0.6);
+	}
+	.plan-crew[data-tone='wait'] {
+		border-color: hsl(var(--tm-warn) / 0.4);
+	}
+	.plan-crew[data-tone='fail'] {
+		border-color: hsl(var(--tm-bad) / 0.45);
+	}
+	.plan-lead {
+		background:
+			radial-gradient(120% 160% at 0% 0%, hsl(250 90% 65% / 0.1), transparent 55%),
+			hsl(var(--sc-well, var(--tm-surface-2)) / 0.6);
+	}
+	.plan-task {
+		border-radius: 10px;
+		border: 1px solid hsl(var(--tm-line));
+		background: hsl(var(--tm-surface));
 	}
 	.runner-box,
 	.prompt-box {
-		background: hsl(var(--tm-surface-2));
+		background: hsl(var(--tm-surface));
 		border: 1px solid hsl(var(--tm-line));
 	}
 	.steps .step:not(:last-child)::before {
@@ -736,15 +828,12 @@
 		top: 28px;
 		bottom: -16px;
 		width: 1px;
-		background: linear-gradient(hsl(var(--tm-line-strong)), hsl(var(--tm-line)));
+		background: linear-gradient(hsl(var(--sc-hue) / 0.45), hsl(var(--tm-line)));
 	}
 	.step-node {
-		color: hsl(var(--tm-accent));
-		background: hsl(var(--tm-accent) / 0.08);
-		box-shadow: inset 0 0 0 1px hsl(var(--tm-accent) / 0.25);
-	}
-	.dock {
-		box-shadow: var(--tm-shadow-lift);
+		color: hsl(var(--sc-hue));
+		background: hsl(var(--sc-hue) / 0.08);
+		box-shadow: inset 0 0 0 1px hsl(var(--sc-hue) / 0.3);
 	}
 	/* The page fades out under the floating dock instead of peeking out below it. */
 	.dock-wrap {

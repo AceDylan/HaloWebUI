@@ -17,6 +17,8 @@
 	 */
 	export let events: TeamEvent[] = [];
 	export let index: number | null = null;
+	/** Inside a bar of its own (the workbench's toolbar): no card around it. */
+	export let bare = false;
 
 	const dispatch = createEventDispatcher<{ seek: number | null }>();
 	let playing = false;
@@ -114,7 +116,7 @@
 </script>
 
 <div
-	class="replay tm-card-quiet flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2 text-xs"
+	class="replay flex flex-wrap items-center gap-x-3 gap-y-2 text-xs {bare ? 'py-0.5' : 'tm-card-quiet px-3 py-2'}"
 	data-replay-bar
 	data-live={live ? 'true' : 'false'}
 >

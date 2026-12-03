@@ -41,6 +41,14 @@
 		type Tone
 	} from './model';
 	import { elapsed, now } from './clock';
+	import {
+		backupOf,
+		needsRunner,
+		pausesOnFail,
+		runLine,
+		stepRunOf,
+		taskStep
+	} from './deck/deck';
 	import { TONE_DOT, TONE_TEXT } from './tones';
 
 	const OUTCOME_LABEL: Record<string, string> = {
@@ -173,6 +181,15 @@
 				.reverse()
 		: [];
 	$: decision = task ? taskRunner(task) : null;
+	// a /work step: which one, what it runs on (or is set to), whether it pauses to ask, and — when it
+	// stopped with no runner it may use — the backups you can switch it to
+	$: taskMember = task ? members.find((m) => m.name === task?.member) : null;
+	$: step = task ? taskStep(task) : null;
+	$: stepRun = task ? stepRunOf(task, taskMember) : null;
+	$: stepRunText = stepRun && (stepRun.model || stepRun.effort) ? runLine(null, stepRun.model, stepRun.effort) : '';
+	$: pauses = task ? pausesOnFail(task) : false;
+	$: waitingRunner = !replay && !!task && needsRunner(task, state);
+	$: backups = waitingRunner ? backupOf(taskMember).filter((r) => r !== task?.executor) : [];
 	$: trail = task?.trail ?? detail?.runner?.trail ?? [];
 	$: memberDecision = member ? memberRunner(member) : null;
 	$: resultMd = detail?.result
@@ -316,6 +333,7 @@
 		}
 	};
 
+	const retryOn = (runner: string) => retry(runner as TeamExecutor);
 	const retry = async (executor?: TeamExecutor) => {
 		if (!taskId || retrying) return;
 		retrying = true;
@@ -366,7 +384,11 @@
 			{#if task}
 				<div class="flex items-center gap-2 flex-wrap">
 					<span class="font-mono text-xs font-semibold text-gray-500">#{task.key}</span>
-					<StatusChip status={state?.sub_status} size="sm" />
+					<StatusChip
+						status={waitingRunner ? 'waiting_user' : state?.sub_status}
+						label={waitingRunner ? '等你换执行来源' : null}
+						size="sm"
+					/>
 					{#if task.attempts > 0}<span class="text-xs text-gray-400">{task.attempts} 次执行</span
 						>{/if}
 				</div>
@@ -437,6 +459,21 @@
 					/>
 					<span class="text-gray-400">{SOURCE_LABEL[decision.source] ?? ''}</span>
 				</div>
+				{#if step || stepRunText || pauses}
+					<div class="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1" data-task-step-run>
+						{#if step}<span class="text-gray-500" data-task-step={step.key}>{step.full}</span>{/if}
+						{#if stepRunText}
+							<span
+								class="font-mono text-2xs {stepRun?.planned ? 'italic text-gray-400' : 'text-gray-700 dark:text-gray-200'}"
+								data-task-run={stepRun?.planned ? 'planned' : 'actual'}
+								>{stepRun?.planned ? '设定 ' : ''}{runnerLabel(stepRun?.runner)} · {stepRunText}</span
+							>
+						{/if}
+						{#if pauses}
+							<span class="text-2xs text-gray-400" data-task-pause>不可用时暂停问你</span>
+						{/if}
+					</div>
+				{/if}
 				{#if decision.changed && decision.chosen !== decision.actual}
 					<div class="mt-1 text-amber-800 dark:text-amber-200">
 						默认 {runnerLabel(decision.chosen)}，实际由 {runnerLabel(decision.actual)} 执行{decision.reason
@@ -467,7 +504,7 @@
 				等待前置任务：{waitingFor.map((k) => `#${k}`).join('、')} 完成后才会开始（由派发器检查依赖，不会提前执行）。
 			</div>
 		{/if}
-		{#if task.block_reason && !replay}
+		{#if task.block_reason && !replay && !waitingRunner}
 			<div
 				class="rounded-xl border border-red-500/20 bg-red-500/[0.07] px-3 py-2 text-xs text-red-800 dark:text-red-200 whitespace-pre-wrap break-words"
 			>
@@ -563,11 +600,35 @@
 			</div>
 		{/if}
 
+		{#if waitingRunner}
+			<div class="need-runner rounded-xl border px-3 py-2 text-xs" data-task-needs-runner>
+				<div class="font-semibold text-violet-800 dark:text-violet-200">等你换执行来源</div>
+				<p class="mt-1 whitespace-pre-wrap break-words text-gray-700 dark:text-gray-200">
+					{task.block_reason ||
+						`${runnerLabel(task.executor)} 现在不可用${pauses ? '，这一步设为暂停问你（不会自动换）' : ''}`}
+				</p>
+				<p class="mt-1 text-gray-500">选一个执行来源重试{backups.length ? '：' : '（下面「换执行来源」）'}</p>
+				{#if backups.length}
+					<div class="mt-2 flex flex-wrap gap-1.5">
+						{#each backups as runner (runner)}
+							<button
+								type="button"
+								class="tm-btn-primary !py-1 !text-xs"
+								disabled={retrying}
+								on:click={() => retryOn(runner)}
+								data-task-backup={runner}
+								>改用 {runnerLabel(runner)} 重试</button
+							>
+						{/each}
+					</div>
+				{/if}
+			</div>
+		{/if}
 		{#if canRetry}
 			<div class="flex flex-wrap items-center gap-2" data-task-retry-bar>
 				<button
 					type="button"
-					class="tm-btn-primary !py-1.5 !text-xs"
+					class="{waitingRunner && backups.length ? 'tm-btn-ghost' : 'tm-btn-primary'} !py-1.5 !text-xs"
 					disabled={retrying}
 					on:click={() => retry()}>{retrying ? '正在重试…' : '重试这个任务'}</button
 				>
@@ -955,6 +1016,12 @@
 </section>
 
 <style>
+	/* needs you: the violet of 「等你」, lit like the head's ask */
+	.need-runner {
+		border-color: hsl(var(--tm-violet) / 0.45);
+		background: hsl(var(--tm-violet) / 0.08);
+		box-shadow: 0 0 18px -10px hsl(var(--tm-violet) / 0.8);
+	}
 	.diagnosis {
 		border-color: hsl(var(--tm-violet) / 0.25);
 		background: hsl(var(--tm-violet) / 0.05);

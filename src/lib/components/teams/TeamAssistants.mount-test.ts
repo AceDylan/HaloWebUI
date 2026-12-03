@@ -287,3 +287,57 @@ describe('TeamsHome 「用于协作」', () => {
 		expect(target.querySelector('[data-team-assistant]')).toBeFalsy();
 	});
 });
+
+describe('PlanReview × /work strategy', () => {
+	// the shape work_strategy.build gives a plan (author fixes, backend and frontend apart, one re-review)
+	const work = {
+		title: '订单导出',
+		summary: '订单页支持导出 CSV',
+		workflow: 'work',
+		members: [
+			{ name: 'codex-dev', role: 'Codex 后端开发', executor: 'codex', runner_settings: { codex: { model: 'gpt-6.2-astra', effort: 'xhigh' } } },
+			{ name: 'frontend-dev', role: 'cchclaude 前端开发', executor: 'cchclaude', on_fail: 'pause', backup: ['anyclaude'], runner_settings: { cchclaude: { model: 'opus', effort: 'high' } } },
+			{ name: 'claude-review', role: 'Claude 审阅', executor: 'officlaude' }
+		],
+		tasks: [
+			{ key: 'T1', title: 'Codex 写成块后端并交回执', description: '', member: 'codex-dev', depends_on: [], step: 'dev' },
+			{ key: 'T2', title: 'cchclaude 读改动并写前端', description: '', member: 'frontend-dev', depends_on: ['T1'], step: 'frontend' },
+			{ key: 'T3', title: 'Claude 审阅并列出问题（不改代码）', description: '', member: 'claude-review', depends_on: ['T2'], step: 'review' },
+			{ key: 'T4', title: 'Codex 修复审阅问题（后端）', description: '', member: 'codex-dev', depends_on: ['T3'], step: 'fix' },
+			{ key: 'T5', title: 'cchclaude 修复审阅问题（前端）', description: '', member: 'frontend-dev', depends_on: ['T3'], step: 'fix_frontend' },
+			{ key: 'T6', title: 'Claude 复审修复结果', description: '', member: 'claude-review', depends_on: ['T4', 'T5'], step: 'review' }
+		],
+		project: { path: '/srv/app', name: 'app' },
+		strategy: {
+			version: 2,
+			preset: '',
+			preset_label: '默认工作流',
+			flow: 'Codex 写后端 → …',
+			review: { fix_by: 'author', fix_by_label: '原作者修', split_effective: 'separate', rounds: 1, text: '原作者修 · 前后端分开修 · 复审 1 轮' },
+			audit: { enabled: true, rounds: 2, text: '交付前独立审查（Codex，最多 2 轮）', reviewer: { key: 'audit', runner: 'codex', executor: 'codex', model: '', effort: '', fallback: [], on_fail: 'fallback', locked: '' } },
+			roles: { dev: { key: 'dev', label: '后端 / 全栈开发', runner: 'codex', executor: 'codex', model: 'gpt-6.2-astra', effort: 'xhigh', fallback: [], on_fail: 'fallback', locked: '' } }
+		}
+	};
+
+	it('a briefing line for the strategy, the review loop in the chain, each step’s own model', async () => {
+		const { default: PlanReview } = await import('./PlanReview.svelte');
+		await mount(PlanReview, { team: { id: 'team-w', status: 'plan_ready', plan: work } });
+		const q = (sel: string) => target.querySelector(sel) as HTMLElement;
+		expect(q('[data-plan-strategy] [data-strategy-toggle]').textContent).toContain('原作者修 · 前后端分开修 · 复审 1 轮');
+		expect(q('[data-plan-strategy] [data-strategy-detail]')).toBeFalsy();
+		const labels = [...target.querySelectorAll('[data-plan-pipeline] [data-pipe-node]')].map((n: Element) =>
+			n.querySelector('.dk-stop-label span')?.textContent?.trim()
+		);
+		expect(labels).toEqual(['后端开发', '前端开发', '审阅', '修复', '复审', '独立审查', '发布']);
+		expect(q('[data-plan-member="codex-dev"] [data-plan-step-run]').textContent).toContain('gpt-6.2-astra (xhigh)');
+		expect(q('[data-plan-member="frontend-dev"] [data-plan-pause]').textContent).toContain('备用可选');
+		expect(q('[data-plan-member="claude-review"] [data-plan-step-run]')).toBeFalsy();
+	});
+
+	it('a plan that is not /work: no strategy line, nothing made up', async () => {
+		const { default: PlanReview } = await import('./PlanReview.svelte');
+		await mount(PlanReview, { team: { id: 'team-1', status: 'plan_ready', plan } });
+		expect(target.querySelector('[data-plan-strategy]')).toBeFalsy();
+		expect(target.querySelector('[data-plan-step-run]')).toBeFalsy();
+	});
+});

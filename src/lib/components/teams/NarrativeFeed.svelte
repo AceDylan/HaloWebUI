@@ -983,6 +983,20 @@
 	.row-card.is-focused::before {
 		box-shadow: 0 0 6px var(--lane-color);
 	}
+	/* the stream's hierarchy: a status ping or a runner's phase is a plain line on its lane; what
+	   was said, handed over, asked, failed or shipped keeps its card */
+	.row-card:is(.kind-status, .kind-runner):not(.is-focused) {
+		border-color: transparent;
+		background: transparent;
+		padding-top: 0.32rem;
+		padding-bottom: 0.32rem;
+	}
+	.row-card:is(.kind-status, .kind-runner):not(.is-focused):hover {
+		background: hsl(var(--tm-line-strong) / 0.35);
+	}
+	.row-card:is(.kind-status, .kind-runner)::before {
+		opacity: 0.45;
+	}
 	.row-card.kind-tool_group {
 		background: hsl(var(--tm-surface-2) / 0.85);
 		padding: 0.45rem 0.7rem;

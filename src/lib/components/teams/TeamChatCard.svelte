@@ -24,7 +24,21 @@
 	import TeamChatActions from './TeamChatActions.svelte';
 	import TeamAvatar from './TeamAvatar.svelte';
 	import TeamResultBar from './TeamResultBar.svelte';
-	import { avatarKind, PHASE_LABEL, workflowBadgeClass, workflowLabel } from './model';
+	import { liveStates, PHASE_LABEL, workflowBadgeClass, workflowLabel } from './model';
+	import CrewStack from './deck/CrewStack.svelte';
+	import PipelineStrip from './deck/PipelineStrip.svelte';
+	import EngineMark from './deck/EngineMark.svelte';
+	import StrategyLine from './deck/StrategyLine.svelte';
+	import {
+		lastSwitch,
+		layerPipeline,
+		needsRunner,
+		runLine,
+		stepRunOf,
+		strategyOf,
+		switchLine,
+		taskStep
+	} from './deck/deck';
 
 	/**
 	 * A 协作台 team in its chat: who is on it and where it is, live — the same stage rail as the
@@ -150,6 +164,52 @@
 	// the decisions are made in the card; the 协作台 link is for the details
 	$: action = key === 'approval' ? '细看计划' : '在协作台看';
 	$: roster = team?.roster ?? [];
+	// 乘组: who is on it, each in the ring of its state once the team runs
+	$: crew = live?.members?.length
+		? live.members.map((m) => ({ name: m.name, role: m.role, status: m.status, runner: m.runner ?? m.executor }))
+		: roster.map((m) => ({ name: m.name, role: m.role }));
+	$: leadState =
+		team?.status === 'planning'
+			? 'running'
+			: key === 'done'
+				? 'done'
+				: key === 'attention'
+					? 'waiting_user'
+					: team?.status === 'running' && !settled
+						? 'coordinating'
+						: null;
+	// 流程链 (mini): the team's real steps once it runs, its deploy the last of them
+	$: liveTasks = live?.tasks ?? [];
+	// the /work strategy the team was planned with (Hermes' brief, the plan's, the record's)
+	$: workStrategy = strategyOf(live?.team, team?.plan, team);
+	$: pipeNodes = liveTasks.length
+		? layerPipeline(liveTasks, liveStates(liveTasks), deploy, {
+				ship: !!team?.auto_deploy && !live?.team?.project_cleaned && !!team?.project,
+				strategy: workStrategy
+			})
+		: [];
+	// who is at work now, on what (the run's model (effort), or what the step is set to) — and how
+	// it got there when its runner changed; a step stopped for a runner is on the actions below
+	$: atWork = liveTasks
+		.filter((t) => ['running', 'review', 'quota_wait'].includes(t.sub_status) && !needsRunner(t))
+		.slice(0, 2)
+		.map((t) => {
+			const run = stepRunOf(t, live?.members?.find((m) => m.name === t.member));
+			const moved = lastSwitch(t);
+			return {
+				id: t.id,
+				key: t.key,
+				member: t.member,
+				runner: t.executor,
+				// the step as the chain names it (后端开发, 复审·2 …)
+				step: pipeNodes.find((n) => n.taskIds?.includes(t.id))?.label ?? taskStep(t)?.label ?? '',
+				run: run ? runLine(run.runner, run.model, run.effort) : '',
+				planned: !!run?.planned,
+				moved: moved?.to ? `${switchLine(moved)}${moved.reason ? `：${moved.reason}` : ''}` : ''
+			};
+		});
+	// the actions and 对负责人说 share one row while the team works
+	$: talkInActions = hasActions && team?.status === 'running';
 	$: facts = [
 		team?.member_count ? `负责人 + ${team.member_count} 位成员` : '负责人在组队',
 		team?.task_count ? `${team.task_count} 个任务` : '',
@@ -371,19 +431,40 @@
 				</span>
 			</svelte:fragment>
 			<div slot="facts" class="mt-0.5 flex min-w-0 items-center gap-1.5 text-2xs text-gray-500 dark:text-gray-400">
-				{#if roster.length}
-					<span class="flex shrink-0 -space-x-1" aria-hidden="true">
-						{#each roster.slice(0, 5) as m}
-							<span class="stack" title="{m.name} · {m.role}"><TeamAvatar kind={avatarKind(m)} size={16} /></span>
-						{/each}
-					</span>
+				{#if crew.length}
+					<span class="shrink-0" aria-hidden="true"
+						><CrewStack lead={{ status: leadState }} members={crew} max={5} size={18} /></span
+					>
 				{/if}
 				<span class="truncate">协作 · {facts.join(' · ')}</span>
 			</div>
 			<a slot="aside" href="/teams/{teamId}" class="tm-btn-ghost shrink-0 !text-xs" data-team-chat-open>{action} ↗</a>
 
+			{#if pipeNodes.length}
+				<div class="tm-chat-pipe" data-team-chat-pipeline>
+					<PipelineStrip nodes={pipeNodes} size="sm" label="协作流程" />
+				</div>
+			{/if}
+			{#if atWork.length && !settled}
+				<ul class="tm-chat-now" aria-label="正在做" data-team-chat-now>
+					{#each atWork as w (w.id)}
+						<li data-team-chat-now-task={w.key} title={w.moved || null}>
+							<EngineMark runner={w.runner} />
+							<span class="tm-chat-now-who">{w.member}</span>
+							{#if w.step}<span class="tm-chat-now-step">{w.step}</span>{/if}
+							{#if w.run}<span class="tm-chat-now-run" data-planned={w.planned || undefined}>{w.run}</span>{/if}
+							{#if w.moved}<span class="tm-chat-now-moved" data-team-chat-moved>改派</span>{/if}
+						</li>
+					{/each}
+				</ul>
+			{/if}
+			{#if workStrategy}
+				<div class="tm-chat-strategy" data-team-chat-strategy>
+					<StrategyLine strategy={workStrategy} />
+				</div>
+			{/if}
 			{#if stage}
-				<StageRail {stage} embedded />
+				<StageRail {stage} embedded steps={!pipeNodes.length} />
 				{#if ENDED.has(key) && team?.error}
 					<p class="text-xs text-gray-500 dark:text-gray-400">{team.error}</p>
 				{/if}
@@ -470,19 +551,33 @@
 				{/if}
 
 				{#if team && key !== 'done' && hasActions}
-					<div class="wb-shell-section flex flex-col gap-2">
-						<TeamChatActions {teamId} {team} {live} stageKey={key} on:changed={leadChanged} />
+					<div class="wb-shell-section flex flex-col gap-2.5">
+						<TeamChatActions {teamId} {team} {live} stageKey={key} on:changed={leadChanged}>
+							<svelte:fragment slot="talk">
+								{#if canTalk && !showLead}
+									<button
+										type="button"
+										class="tm-talk inline-flex items-center gap-1.5 text-xs font-medium"
+										on:click={() => (leadOpen = true)}
+										data-team-chat-talk
+									>
+										<span class="tm-talk-dot size-1.5 rounded-full" aria-hidden="true" />
+										{livePhase === 'completed' ? '还要补什么？对负责人说 →' : '追加或调整？对负责人说 →'}
+									</button>
+								{/if}
+							</svelte:fragment>
+						</TeamChatActions>
 					</div>
 				{/if}
 
-				{#if showLead || canTalk}
+				{#if showLead || (canTalk && !talkInActions)}
 					<div class="wb-shell-foot">
 						{#if showLead}
 							<LeadDesk {teamId} change={leadChange} phase={livePhase} on:changed={leadChanged} />
-						{:else if canTalk}
+						{:else}
 							<button
 								type="button"
-								class="inline-flex items-center gap-1.5 text-xs font-medium text-gray-600 transition hover:text-gray-950 dark:text-gray-300 dark:hover:text-white"
+								class="tm-talk inline-flex items-center gap-1.5 text-xs font-medium"
 								on:click={() => (leadOpen = true)}
 								data-team-chat-talk
 							>
@@ -498,9 +593,65 @@
 </div>
 
 <style>
-	.stack {
-		border-radius: 9999px;
-		box-shadow: 0 0 0 1.5px hsl(var(--tm-surface));
+	.tm-chat-pipe {
+		padding: 0.15rem 0.1rem 0.1rem;
+	}
+	.tm-chat-now {
+		display: flex;
+		min-width: 0;
+		flex-direction: column;
+		gap: 0.2rem;
+		margin: 0;
+		padding: 0 0.1rem;
+		list-style: none;
+		font-size: 11.5px;
+	}
+	.tm-chat-now > li {
+		display: flex;
+		min-width: 0;
+		align-items: center;
+		gap: 0.4rem;
+		margin: 0;
+	}
+	.tm-chat-now-who {
+		flex: none;
+		font-weight: 600;
+		color: hsl(var(--tm-ink) / 0.9);
+	}
+	.tm-chat-now-step {
+		flex: none;
+		color: hsl(var(--tm-muted));
+	}
+	.tm-chat-now-run {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		font: 10.5px/1.4 var(--font-mono);
+		color: hsl(var(--tm-muted));
+	}
+	.tm-chat-now-run[data-planned] {
+		font-style: italic;
+		opacity: 0.7;
+	}
+	.tm-chat-now-moved {
+		flex: none;
+		border-radius: 4px;
+		padding: 0 0.25rem;
+		font-size: 9.5px;
+		font-weight: 600;
+		color: hsl(var(--tm-warn));
+		background: hsl(var(--tm-warn) / 0.12);
+	}
+	.tm-chat-strategy {
+		padding: 0 0.1rem;
+	}
+	.tm-talk {
+		color: hsl(var(--tm-ink) / 0.72);
+		transition: color 0.15s ease;
+	}
+	.tm-talk:hover {
+		color: hsl(var(--tm-ink));
 	}
 	/* 交付与部署: a recessed panel with its own, smaller rail */
 	.tm-deploy {

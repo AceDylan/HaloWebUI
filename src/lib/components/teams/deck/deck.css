@@ -1,0 +1,1224 @@
+/*
+ * 星核指挥舱 (the 协作台 command deck): the parts every 协作台 page and the team's chat card share —
+ * the panel frame (面板框), the mission header (任务舱头), the pipeline strip (流程链), the crew
+ * card (乘组卡) and the engine mark (引擎徽记). Prefix `dk-`. Built on the 协作台 tokens (tm-, needs
+ * a [data-teams-ui] ancestor) and the starcore hue (--sc-hue: data-sc-kind="team").
+ *
+ * Hierarchy rules: colour says a state or an engine family, nothing else (one state, one colour:
+ * at work = the hue, needs you = violet, failed = red, waiting = amber, done = the hue settled);
+ * light is only for what works or waits for you; surfaces stay quiet (hairlines, viewfinder
+ * corners, mono read-outs). Nothing here uses backdrop-filter. Endless motion only for a fine
+ * pointer on a wide screen with motion allowed, and only transform / opacity.
+ */
+
+/* --- engine mark: which engine family runs it (CL / CX / AG / H) ------------------------------- */
+.dk-engine {
+	--mark: hsl(var(--tm-muted));
+	display: inline-flex;
+	flex: none;
+	align-items: center;
+	gap: 0.25rem;
+	height: 1rem;
+	padding: 0 0.28rem;
+	border-radius: 4px;
+	font: 700 9px/1 var(--font-mono);
+	letter-spacing: 0.03em;
+	white-space: nowrap;
+	color: var(--mark);
+	background: color-mix(in srgb, var(--mark) 14%, transparent);
+	box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--mark) 36%, transparent);
+}
+.dk-engine[data-size='sm'] {
+	height: 1.15rem;
+	padding: 0 0.36rem;
+	font-size: 10px;
+}
+.dk-engine-name {
+	font-family: var(--font-sans);
+	font-weight: 600;
+	font-size: 10.5px;
+	letter-spacing: 0;
+}
+.dk-engine[data-engine='claude'] {
+	--mark: #d9733f;
+}
+.dk-engine[data-engine='codex'] {
+	--mark: #0f9f6e;
+}
+.dk-engine[data-engine='gemini'] {
+	--mark: #3b7ff0;
+}
+.dk-engine[data-engine='hermes'] {
+	--mark: hsl(262 70% 56%);
+}
+.dark .dk-engine[data-engine='claude'] {
+	--mark: #f0956a;
+}
+.dark .dk-engine[data-engine='codex'] {
+	--mark: #3ddc9f;
+}
+.dark .dk-engine[data-engine='gemini'] {
+	--mark: #7cb0ff;
+}
+.dark .dk-engine[data-engine='hermes'] {
+	--mark: hsl(var(--tm-violet));
+}
+/* on an avatar: a tag at its lower right, cut out of what is behind it */
+.dk-engine[data-badge] {
+	position: absolute;
+	right: -6px;
+	bottom: -3px;
+	height: 0.85rem;
+	padding: 0 0.2rem;
+	font-size: 8px;
+	background: color-mix(in srgb, var(--mark) 16%, hsl(var(--tm-surface)));
+	box-shadow:
+		inset 0 0 0 1px color-mix(in srgb, var(--mark) 45%, transparent),
+		0 0 0 2px hsl(var(--tm-surface));
+}
+
+/* --- panel frame: hairline, a top highlight, viewfinder corners (sci-fi layer) ----------------- */
+.dk-panel {
+	position: relative;
+	isolation: isolate;
+	min-width: 0;
+	border-radius: 14px;
+	border: 1px solid hsl(var(--tm-line-strong));
+	background: hsl(var(--tm-surface));
+	box-shadow: var(--sc-panel-shadow, var(--tm-shadow));
+	container: dk-panel / inline-size;
+}
+.dk-panel::before {
+	content: '';
+	position: absolute;
+	inset: -1px 12% auto 12%;
+	height: 1px;
+	background: linear-gradient(90deg, transparent, hsl(var(--sc-hue) / 0.6) 30%, hsl(var(--sc-hue-2) / 0.45) 70%, transparent);
+	pointer-events: none;
+}
+html.halo-scifi .dk-panel {
+	background: linear-gradient(180deg, hsl(0 0% 100% / 0.95), hsl(200 40% 99% / 0.9));
+}
+html.halo-scifi.dark .dk-panel {
+	background: linear-gradient(180deg, hsl(228 40% 9.5% / 0.94), hsl(230 42% 7% / 0.9));
+}
+html.halo-scifi .dk-panel::after {
+	content: '';
+	position: absolute;
+	inset: 0;
+	border-radius: inherit;
+	pointer-events: none;
+	--dk-corner: hsl(var(--sc-hue) / 0.5);
+	background-image:
+		linear-gradient(var(--dk-corner) 0 0), linear-gradient(var(--dk-corner) 0 0),
+		linear-gradient(var(--dk-corner) 0 0), linear-gradient(var(--dk-corner) 0 0),
+		linear-gradient(var(--dk-corner) 0 0), linear-gradient(var(--dk-corner) 0 0),
+		linear-gradient(var(--dk-corner) 0 0), linear-gradient(var(--dk-corner) 0 0);
+	background-repeat: no-repeat;
+	background-position:
+		left 6px top 6px,
+		left 6px top 6px,
+		right 6px top 6px,
+		right 6px top 6px,
+		left 6px bottom 6px,
+		left 6px bottom 6px,
+		right 6px bottom 6px,
+		right 6px bottom 6px;
+	background-size:
+		8px 1px,
+		1px 8px,
+		8px 1px,
+		1px 8px,
+		8px 1px,
+		1px 8px,
+		8px 1px,
+		1px 8px;
+}
+/* a panel whose run is at work / waits for you: its edge lit (one panel per page, never a list) */
+.dk-panel[data-tone='run'] {
+	border-color: hsl(var(--sc-hue) / 0.38);
+	box-shadow:
+		var(--sc-panel-shadow, var(--tm-shadow)),
+		0 0 0 1px hsl(var(--sc-hue) / 0.08),
+		0 0 34px -14px hsl(var(--sc-hue) / 0.5);
+}
+.dk-panel[data-tone='user'] {
+	border-color: hsl(var(--tm-violet) / 0.45);
+	box-shadow:
+		var(--sc-panel-shadow, var(--tm-shadow)),
+		0 0 0 1px hsl(var(--tm-violet) / 0.1),
+		0 0 34px -14px hsl(var(--tm-violet) / 0.55);
+}
+.dk-panel[data-tone='fail'] {
+	border-color: hsl(var(--tm-bad) / 0.35);
+}
+.dk-panel-head {
+	display: flex;
+	min-width: 0;
+	align-items: center;
+	gap: 0.6rem;
+	padding: 0.6rem 0.9rem;
+	border-bottom: 1px solid hsl(var(--tm-line));
+}
+.dk-panel-body {
+	padding: 0.75rem 0.9rem;
+}
+.dk-row {
+	border-top: 1px solid hsl(var(--tm-line));
+	padding: 0.65rem 0.9rem;
+}
+/* the HUD eyebrow of a panel: a mono code in the hue (CREW · 05) */
+.dk-code {
+	display: inline-flex;
+	flex: none;
+	align-items: center;
+	gap: 0.4rem;
+	font: 600 10px/1 var(--font-mono);
+	letter-spacing: 0.16em;
+	text-transform: uppercase;
+	color: hsl(var(--sc-hue));
+}
+.dk-code::before {
+	content: '';
+	width: 5px;
+	height: 5px;
+	border-radius: 1px;
+	background: currentColor;
+	opacity: 0.85;
+}
+.dk-code-dim {
+	color: hsl(var(--tm-muted));
+	letter-spacing: 0.08em;
+}
+.dk-panel-title {
+	min-width: 0;
+	font-size: 13px;
+	font-weight: 600;
+	color: hsl(var(--tm-ink));
+}
+/* read-outs: mono figures with a small label */
+.dk-readouts {
+	display: flex;
+	min-width: 0;
+	flex-wrap: wrap;
+	align-items: baseline;
+	column-gap: 0.9rem;
+	row-gap: 0.25rem;
+}
+.dk-readout {
+	display: inline-flex;
+	align-items: baseline;
+	gap: 0.35rem;
+	white-space: nowrap;
+	font-size: 11px;
+	color: hsl(var(--tm-muted));
+}
+.dk-readout > b {
+	font: 600 12.5px/1.2 var(--font-mono);
+	font-variant-numeric: tabular-nums;
+	letter-spacing: -0.01em;
+	color: hsl(var(--tm-ink));
+}
+.dk-readout[data-tone='run'] > b {
+	color: hsl(var(--sc-hue));
+}
+.dk-readout[data-tone='user'] > b {
+	color: hsl(var(--tm-violet));
+}
+.dk-readout[data-tone='fail'] > b {
+	color: hsl(var(--tm-bad));
+}
+.dk-readout[data-tone='wait'] > b {
+	color: hsl(var(--tm-warn));
+}
+
+/* --- mission header: who / what / where it is, the same on every 协作台 page ------------------ */
+.dk-mission-top {
+	display: flex;
+	min-width: 0;
+	flex-wrap: wrap;
+	align-items: center;
+	column-gap: 0.6rem;
+	row-gap: 0.4rem;
+	padding: 0.6rem 0.9rem;
+}
+.dk-mission-title {
+	min-width: 0;
+	flex: 1 1 24rem;
+	display: flex;
+	align-items: center;
+	gap: 0.5rem;
+}
+.dk-mission-actions {
+	display: flex;
+	flex: none;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: flex-end;
+	gap: 0.375rem;
+	margin-left: auto;
+}
+.dk-mission-facts {
+	display: flex;
+	min-width: 0;
+	flex-wrap: wrap;
+	align-items: center;
+	column-gap: 0.75rem;
+	row-gap: 0.25rem;
+	padding: 0 0.9rem 0.55rem;
+	font: 11px/1.4 var(--font-mono);
+	font-variant-numeric: tabular-nums;
+	color: hsl(var(--tm-muted));
+}
+.dk-mission-facts > * {
+	display: inline-flex;
+	min-width: 0;
+	align-items: center;
+	gap: 0.3rem;
+}
+.dk-mission-facts b {
+	font-weight: 600;
+	color: hsl(var(--tm-ink) / 0.86);
+}
+.dk-chip {
+	display: inline-flex;
+	flex: none;
+	align-items: center;
+	gap: 0.3rem;
+	border-radius: 9999px;
+	padding: 0.12rem 0.5rem;
+	font-size: 11px;
+	font-weight: 500;
+	line-height: 1.3;
+	color: hsl(var(--tm-ink) / 0.78);
+	border: 1px solid hsl(var(--tm-line-strong));
+	background: hsl(var(--tm-surface-2));
+}
+.dk-chip[data-tone='hue'] {
+	color: hsl(var(--sc-hue));
+	border-color: hsl(var(--sc-hue) / 0.3);
+	background: hsl(var(--sc-hue) / 0.07);
+}
+
+/* --- pipeline strip: the real steps of the run, chained ----------------------------------------- */
+.dk-pipe {
+	--dot: 18px;
+	--wire: hsl(var(--tm-line-strong));
+	position: relative;
+	min-width: 0;
+	container: dk-pipe / inline-size;
+}
+.dk-pipe[data-size='sm'] {
+	--dot: 14px;
+}
+.dk-pipe[data-size='mini'] {
+	--dot: 10px;
+}
+.dk-pipe-list {
+	display: flex;
+	min-width: 0;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+.dk-stop {
+	position: relative;
+	display: flex;
+	flex: 1 1 0;
+	min-width: 0;
+	margin: 0;
+	list-style: none;
+}
+.dk-stop::marker {
+	content: none;
+}
+.dk-stop:last-child {
+	flex: 0 1 auto;
+	max-width: 11rem;
+}
+.dk-pipe[data-size='mini'] .dk-stop:last-child {
+	flex: none;
+}
+.dk-stop-hit {
+	position: relative;
+	z-index: 1;
+	display: flex;
+	min-width: 0;
+	max-width: 100%;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: 0.3rem;
+	padding: 0 0.4rem 0 0;
+	border-radius: 8px;
+	text-align: left;
+	color: inherit;
+	background: none;
+}
+button.dk-stop-hit {
+	cursor: pointer;
+}
+button.dk-stop-hit:focus-visible {
+	outline: 2px solid hsl(var(--sc-hue) / 0.6);
+	outline-offset: 3px;
+}
+/* the wire to the next stop, at the height of the dots */
+.dk-wire {
+	position: absolute;
+	top: calc(var(--dot) / 2 - 0.5px);
+	left: calc(var(--dot) + 6px);
+	right: 6px;
+	height: 1px;
+	overflow: hidden;
+	background: var(--wire);
+	pointer-events: none;
+}
+.dk-wire > i {
+	position: absolute;
+	inset: 0;
+	transform: scaleX(0);
+	transform-origin: left;
+	background: linear-gradient(90deg, hsl(var(--sc-hue)), hsl(var(--sc-hue) / 0.75));
+	transition: transform 0.6s var(--tm-ease);
+}
+.dk-wire[data-lit] > i {
+	transform: none;
+}
+.dk-wire > b {
+	position: absolute;
+	inset: -1px auto -1px 0;
+	width: 34%;
+	opacity: 0;
+	background: linear-gradient(90deg, transparent, hsl(var(--sc-hue)), transparent);
+	transform: translateX(-100%);
+}
+.dk-wire[data-charge] {
+	background: linear-gradient(90deg, hsl(var(--sc-hue) / 0.55), hsl(var(--sc-hue) / 0.18));
+}
+.dk-wire[data-charge='user'] {
+	background: linear-gradient(90deg, hsl(var(--tm-violet) / 0.55), hsl(var(--tm-violet) / 0.18));
+}
+/* the dot of a stop: its state at a glance */
+.dk-dot {
+	position: relative;
+	display: grid;
+	flex: none;
+	place-items: center;
+	width: var(--dot);
+	height: var(--dot);
+	border-radius: 9999px;
+	color: hsl(var(--tm-muted));
+	border: 1.5px solid hsl(var(--tm-line-strong));
+	background: hsl(var(--tm-surface));
+	transition:
+		background 0.3s ease,
+		border-color 0.3s ease;
+}
+.dk-dot > svg {
+	width: 62%;
+	height: 62%;
+}
+.dk-stop[data-state='done'] .dk-dot {
+	color: hsl(var(--sc-on-hue));
+	border-color: hsl(var(--sc-hue));
+	background: hsl(var(--sc-hue));
+}
+.dk-stop[data-state='active'] .dk-dot {
+	color: hsl(var(--sc-hue));
+	border-color: hsl(var(--sc-hue));
+	box-shadow:
+		0 0 0 3px hsl(var(--sc-hue) / 0.14),
+		0 0 12px hsl(var(--sc-hue) / 0.55);
+}
+.dk-stop[data-state='waiting'] .dk-dot {
+	color: hsl(var(--tm-violet));
+	border-color: hsl(var(--tm-violet));
+	box-shadow:
+		0 0 0 3px hsl(var(--tm-violet) / 0.16),
+		0 0 12px hsl(var(--tm-violet) / 0.55);
+}
+.dk-stop[data-state='failed'] .dk-dot {
+	color: hsl(0 0% 100%);
+	border-color: hsl(var(--tm-bad));
+	background: hsl(var(--tm-bad));
+}
+.dk-stop[data-state='stopped'] .dk-dot {
+	color: hsl(var(--tm-muted));
+	border-color: hsl(var(--tm-muted) / 0.7);
+}
+.dk-stop[data-state='skipped'] .dk-dot {
+	border-style: dashed;
+}
+.dk-core {
+	width: 42%;
+	height: 42%;
+	border-radius: 9999px;
+	background: currentColor;
+}
+.dk-orbit {
+	position: absolute;
+	inset: -4px;
+	border-radius: 9999px;
+	border: 1.5px solid transparent;
+	border-top-color: hsl(var(--sc-hue) / 0.85);
+	opacity: 0;
+}
+.dk-pause {
+	display: block;
+	width: 40%;
+	height: 40%;
+	border-left: 2px solid currentColor;
+	border-right: 2px solid currentColor;
+}
+.dk-dash {
+	display: block;
+	width: 40%;
+	height: 1.5px;
+	background: currentColor;
+}
+.dk-stop-text {
+	display: flex;
+	min-width: 0;
+	max-width: 100%;
+	flex-direction: column;
+	gap: 0.18rem;
+}
+.dk-stop-label {
+	display: flex;
+	min-width: 0;
+	align-items: baseline;
+	gap: 0.35rem;
+	font-size: 12px;
+	font-weight: 600;
+	line-height: 1.25;
+	color: hsl(var(--tm-ink) / 0.9);
+}
+.dk-stop-label > span:first-child {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.dk-stop[data-state='pending'] .dk-stop-label,
+.dk-stop[data-state='skipped'] .dk-stop-label {
+	font-weight: 500;
+	color: hsl(var(--tm-muted));
+}
+.dk-stop[data-state='active'] .dk-stop-label {
+	color: hsl(var(--sc-hue));
+}
+.dk-stop[data-state='waiting'] .dk-stop-label {
+	color: hsl(var(--tm-violet));
+}
+.dk-stop[data-state='failed'] .dk-stop-label {
+	color: hsl(var(--tm-bad));
+}
+.dk-stop-meter {
+	flex: none;
+	font: 600 10px/1 var(--font-mono);
+	font-variant-numeric: tabular-nums;
+	color: hsl(var(--tm-muted));
+}
+.dk-stop-sub {
+	display: flex;
+	min-width: 0;
+	align-items: center;
+	gap: 0.25rem;
+	font: 10.5px/1.3 var(--font-mono);
+	color: hsl(var(--tm-muted));
+}
+.dk-stop-sub > .dk-sub-text {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.dk-pipe[data-size='sm'] .dk-stop-label {
+	font-size: 11.5px;
+}
+.dk-pipe[data-size='mini'] .dk-stop-text {
+	display: none;
+}
+/* a filter is on: the other stops step back */
+.dk-pipe[data-filtering] .dk-stop:not([data-picked]) .dk-stop-hit {
+	opacity: 0.42;
+}
+.dk-stop[data-picked] .dk-dot {
+	outline: 2px solid hsl(var(--sc-hue) / 0.45);
+	outline-offset: 2px;
+}
+@media (hover: hover) {
+	button.dk-stop-hit:hover .dk-stop-label > span:first-child {
+		text-decoration: underline;
+		text-decoration-color: hsl(var(--tm-line-strong));
+		text-underline-offset: 3px;
+	}
+	.dk-pipe[data-filtering] button.dk-stop-hit:hover {
+		opacity: 0.85;
+	}
+}
+/* one line under the dots: where it is (03/06 后端开发) — what a narrow strip says instead of labels */
+.dk-pipe-sum {
+	display: none;
+	min-width: 0;
+	align-items: baseline;
+	gap: 0.45rem;
+	margin: 0.45rem 0 0;
+	font-size: 11.5px;
+	color: hsl(var(--tm-muted));
+}
+.dk-pipe-sum .dk-pos {
+	flex: none;
+	font: 700 11px/1 var(--font-mono);
+	font-variant-numeric: tabular-nums;
+	color: hsl(var(--sc-hue));
+}
+.dk-pipe-sum .dk-sum-label {
+	flex: none;
+	font-weight: 600;
+	color: hsl(var(--tm-ink) / 0.9);
+}
+.dk-pipe-sum .dk-sum-sub {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-family: var(--font-mono);
+	font-size: 10.5px;
+}
+.dk-pipe[data-tone='user'] .dk-pipe-sum .dk-pos {
+	color: hsl(var(--tm-violet));
+}
+.dk-pipe[data-tone='fail'] .dk-pipe-sum .dk-pos {
+	color: hsl(var(--tm-bad));
+}
+.dk-pipe[data-size='mini'] .dk-pipe-sum,
+.dk-pipe[data-summary='always'] .dk-pipe-sum {
+	display: flex;
+}
+.dk-pipe[data-summary='always'] .dk-stop-text {
+	display: none;
+}
+/* too narrow for every label (the width it needs grows with the labels: data-band = hundreds of
+   px): the dots only, and the summary line */
+@container dk-pipe (max-width: 399px) {
+	.dk-pipe:is([data-band='4'], [data-band='5'], [data-band='6'], [data-band='7'], [data-band='8'], [data-band='9'], [data-band='10']) .dk-stop-text {
+		display: none;
+	}
+	.dk-pipe:is([data-band='4'], [data-band='5'], [data-band='6'], [data-band='7'], [data-band='8'], [data-band='9'], [data-band='10']) .dk-pipe-sum {
+		display: flex;
+	}
+}
+@container dk-pipe (max-width: 599px) {
+	.dk-pipe:is([data-band='6'], [data-band='7'], [data-band='8'], [data-band='9'], [data-band='10']) .dk-stop-text {
+		display: none;
+	}
+	.dk-pipe:is([data-band='6'], [data-band='7'], [data-band='8'], [data-band='9'], [data-band='10']) .dk-pipe-sum {
+		display: flex;
+	}
+}
+@container dk-pipe (max-width: 799px) {
+	.dk-pipe:is([data-band='8'], [data-band='9'], [data-band='10']) .dk-stop-text {
+		display: none;
+	}
+	.dk-pipe:is([data-band='8'], [data-band='9'], [data-band='10']) .dk-pipe-sum {
+		display: flex;
+	}
+}
+@container dk-pipe (max-width: 999px) {
+	.dk-pipe:is([data-band='10']) .dk-stop-text {
+		display: none;
+	}
+	.dk-pipe:is([data-band='10']) .dk-pipe-sum {
+		display: flex;
+	}
+}
+
+/* --- crew card: one agent — engine, role, who runs it on what, its state, what it does now ----- */
+.dk-crew {
+	display: grid;
+	grid-auto-flow: column;
+	grid-auto-columns: minmax(10rem, 1fr);
+	gap: 0.5rem;
+	min-width: 0;
+	overflow-x: auto;
+	scrollbar-width: thin;
+	padding-bottom: 2px;
+}
+.dk-crew[data-layout='grid'] {
+	grid-auto-flow: row;
+	grid-template-columns: repeat(auto-fill, minmax(13.5rem, 1fr));
+	overflow: visible;
+}
+.dk-crew-card {
+	--crew: hsl(var(--tm-line-strong));
+	position: relative;
+	min-width: 0;
+	border-radius: 12px;
+	border: 1px solid hsl(var(--tm-line));
+	background: hsl(var(--sc-well, var(--tm-surface-2)) / 0.75);
+	transition:
+		border-color 0.2s ease,
+		background 0.2s ease;
+}
+.dk-crew-card[data-tone='run'] {
+	--crew: hsl(var(--sc-hue));
+	border-color: hsl(var(--sc-hue) / 0.42);
+	background:
+		linear-gradient(180deg, hsl(var(--sc-hue) / 0.09), transparent 70%),
+		hsl(var(--sc-well, var(--tm-surface-2)) / 0.75);
+	box-shadow: 0 0 22px -12px hsl(var(--sc-hue) / 0.7);
+}
+.dk-crew-card[data-tone='user'] {
+	--crew: hsl(var(--tm-violet));
+	border-color: hsl(var(--tm-violet) / 0.5);
+	background:
+		linear-gradient(180deg, hsl(var(--tm-violet) / 0.1), transparent 70%),
+		hsl(var(--sc-well, var(--tm-surface-2)) / 0.75);
+	box-shadow: 0 0 22px -12px hsl(var(--tm-violet) / 0.7);
+}
+.dk-crew-card[data-tone='fail'] {
+	--crew: hsl(var(--tm-bad));
+	border-color: hsl(var(--tm-bad) / 0.42);
+}
+.dk-crew-card[data-tone='wait'] {
+	--crew: hsl(var(--tm-warn));
+}
+.dk-crew-card[data-picked] {
+	border-color: hsl(var(--sc-hue) / 0.7);
+	box-shadow: 0 0 0 1px hsl(var(--sc-hue) / 0.4);
+}
+/* the top edge in the state's colour */
+.dk-crew-card::before {
+	content: '';
+	position: absolute;
+	inset: -1px 14px auto;
+	height: 2px;
+	border-radius: 0 0 2px 2px;
+	background: var(--crew);
+	opacity: 0;
+	pointer-events: none;
+}
+.dk-crew-card:is([data-tone='run'], [data-tone='user'], [data-tone='fail'])::before {
+	opacity: 0.9;
+}
+.dk-crew-hit {
+	display: grid;
+	width: 100%;
+	min-width: 0;
+	grid-template-columns: auto minmax(0, 1fr);
+	column-gap: 0.55rem;
+	row-gap: 0.08rem;
+	align-items: center;
+	padding: 0.5rem 0.6rem 0.55rem;
+	border-radius: inherit;
+	text-align: left;
+	color: inherit;
+	background: none;
+}
+.dk-crew-card[data-inspectable] .dk-crew-hit {
+	padding-right: 1.6rem;
+}
+button.dk-crew-hit {
+	cursor: pointer;
+}
+button.dk-crew-hit:focus-visible {
+	outline: 2px solid hsl(var(--sc-hue) / 0.6);
+	outline-offset: -2px;
+}
+@media (hover: hover) {
+	.dk-crew-card:hover {
+		border-color: hsl(var(--tm-line-strong));
+	}
+	.dk-crew-card:is([data-tone='run'], [data-tone='user']):hover {
+		border-color: var(--crew);
+	}
+}
+.dk-crew-avatar {
+	position: relative;
+	display: inline-flex;
+	grid-row: 1 / span 4;
+	align-self: start;
+	margin-top: 2px;
+}
+.dk-crew-id {
+	display: flex;
+	min-width: 0;
+	align-items: center;
+	gap: 0.35rem;
+}
+.dk-crew-name {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-size: 12.5px;
+	font-weight: 600;
+	line-height: 1.3;
+	color: hsl(var(--tm-ink));
+}
+.dk-crew-role {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-size: 11px;
+	line-height: 1.35;
+	color: hsl(var(--tm-muted));
+}
+.dk-crew-run {
+	display: flex;
+	min-width: 0;
+	align-items: center;
+	gap: 0.3rem;
+	font: 10.5px/1.4 var(--font-mono);
+	color: hsl(var(--tm-muted) / 0.9);
+}
+.dk-crew-run > .dk-run-text {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.dk-crew-moved {
+	flex: none;
+	border-radius: 4px;
+	padding: 0 0.25rem;
+	font: 600 9.5px/1.45 var(--font-sans);
+	color: hsl(var(--tm-warn));
+	background: hsl(var(--tm-warn) / 0.12);
+}
+.dk-crew-moved[data-tone='user'] {
+	color: hsl(var(--tm-violet));
+	background: hsl(var(--tm-violet) / 0.14);
+}
+/* what the step is set to, before it ran on it: the same line, quieter */
+.dk-crew-run[data-planned] > .dk-run-text {
+	opacity: 0.62;
+	font-style: italic;
+}
+/* a /work step set to pause and ask when its runner cannot work: a small mark, never loud */
+.dk-pause-mark {
+	display: inline-grid;
+	flex: none;
+	place-items: center;
+	width: 12px;
+	height: 12px;
+	border-radius: 3px;
+	color: hsl(var(--tm-muted));
+	border: 1px solid hsl(var(--tm-line-strong));
+}
+.dk-pause-mark > svg {
+	width: 8px;
+	height: 8px;
+	fill: none;
+	stroke: currentColor;
+	stroke-width: 1.4;
+	stroke-linecap: round;
+}
+.dk-crew-now {
+	display: flex;
+	min-width: 0;
+	grid-column: 2;
+	align-items: center;
+	gap: 0.3rem;
+	margin-top: 0.15rem;
+	font-size: 11px;
+	line-height: 1.35;
+	color: hsl(var(--tm-muted));
+}
+.dk-crew-now > .dk-now-text {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.dk-crew-now > .dk-now-clock {
+	flex: none;
+	margin-left: auto;
+	font: 600 10.5px/1 var(--font-mono);
+	font-variant-numeric: tabular-nums;
+}
+.dk-crew-card[data-tone='run'] .dk-crew-now {
+	color: hsl(var(--tm-ink) / 0.86);
+}
+.dk-crew-card[data-tone='run'] .dk-now-mark,
+.dk-crew-card[data-tone='run'] .dk-now-clock {
+	color: hsl(var(--sc-hue));
+}
+.dk-crew-card[data-tone='user'] .dk-crew-now {
+	color: hsl(var(--tm-violet));
+	font-weight: 600;
+}
+.dk-crew-card[data-tone='fail'] .dk-crew-now {
+	color: hsl(var(--tm-bad));
+}
+.dk-crew-card[data-tone='wait'] .dk-crew-now {
+	color: hsl(var(--tm-warn));
+}
+.dk-crew-card[data-tone='done'] .dk-crew-now {
+	color: hsl(var(--tm-muted));
+}
+.dk-now-mark {
+	flex: none;
+	font-family: var(--font-mono);
+}
+.dk-crew-more {
+	position: absolute;
+	top: 0.3rem;
+	right: 0.3rem;
+	display: grid;
+	place-items: center;
+	width: 1.4rem;
+	height: 1.4rem;
+	border-radius: 7px;
+	color: hsl(var(--tm-muted));
+	transition:
+		background 0.15s ease,
+		color 0.15s ease;
+}
+.dk-crew-more:hover {
+	color: hsl(var(--tm-ink));
+	background: hsl(var(--tm-line));
+}
+.dk-crew-more:focus-visible {
+	outline: 2px solid hsl(var(--sc-hue) / 0.6);
+	outline-offset: 1px;
+}
+/* touch: a target large enough */
+@media (hover: none) and (pointer: coarse) {
+	.dk-crew-more {
+		top: 0.15rem;
+		right: 0.15rem;
+		width: 2rem;
+		height: 2rem;
+	}
+	.dk-crew-card[data-inspectable] .dk-crew-hit {
+		padding-right: 2.1rem;
+	}
+}
+
+/* --- crew stack: the team's faces in one row (a list row, a chat card) -------------------------- */
+.dk-stack {
+	display: inline-flex;
+	flex: none;
+	align-items: center;
+}
+.dk-stack > .dk-face {
+	position: relative;
+	display: inline-flex;
+	border-radius: 9999px;
+	box-shadow: 0 0 0 2px hsl(var(--tm-surface));
+}
+.dk-stack > .dk-face + .dk-face {
+	margin-left: -6px;
+}
+.dk-stack-more {
+	display: inline-grid;
+	place-items: center;
+	margin-left: -4px;
+	min-width: 1.35rem;
+	height: 1.35rem;
+	padding: 0 0.25rem;
+	border-radius: 9999px;
+	font: 600 9.5px/1 var(--font-mono);
+	color: hsl(var(--tm-muted));
+	background: hsl(var(--tm-surface-2));
+	box-shadow:
+		inset 0 0 0 1px hsl(var(--tm-line-strong)),
+		0 0 0 2px hsl(var(--tm-surface));
+}
+
+/* --- ambient motion: fine pointer, wide enough, motion allowed (transform / opacity only) ------- */
+@keyframes dk-spin {
+	to {
+		transform: rotate(360deg);
+	}
+}
+@keyframes dk-glint {
+	from {
+		transform: translateX(-100%);
+		opacity: 1;
+	}
+	to {
+		transform: translateX(300%);
+		opacity: 1;
+	}
+}
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) and (min-width: 768px) {
+	.dk-stop[data-state='active'] .dk-orbit {
+		opacity: 1;
+		animation: dk-spin 1.6s linear infinite;
+		will-change: transform;
+	}
+	.dk-wire[data-charge] > b {
+		animation: dk-glint 1.9s cubic-bezier(0.45, 0, 0.25, 1) infinite;
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	.dk-wire > i,
+	.dk-dot {
+		transition: none;
+	}
+}
+
+/* --- strategy: the /work strategy a team was planned with — one line, the details a tap away ----- */
+.dk-strategy-line {
+	min-width: 0;
+}
+.dk-strategy-toggle {
+	display: flex;
+	width: 100%;
+	min-width: 0;
+	min-height: 28px;
+	align-items: center;
+	gap: 0.5rem;
+	border-radius: 8px;
+	padding: 0.15rem 0.3rem 0.15rem 0;
+	text-align: left;
+	font-size: 12px;
+	color: hsl(var(--tm-muted));
+	background: none;
+}
+.dk-strategy-toggle:not(:disabled) {
+	cursor: pointer;
+}
+.dk-strategy-toggle:focus-visible {
+	outline: 2px solid hsl(var(--sc-hue) / 0.6);
+	outline-offset: 2px;
+}
+.dk-strategy-preset {
+	flex: none;
+	font-weight: 600;
+	color: hsl(var(--tm-ink) / 0.9);
+}
+.dk-strategy-sum {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.dk-strategy-caret {
+	flex: none;
+	width: 12px;
+	height: 12px;
+	margin-left: auto;
+	fill: none;
+	stroke: currentColor;
+	stroke-width: 1.4;
+	stroke-linecap: round;
+	stroke-linejoin: round;
+	transition: transform 0.2s var(--tm-ease);
+}
+.dk-strategy-toggle[aria-expanded='true'] .dk-strategy-caret {
+	transform: rotate(180deg);
+}
+@media (hover: hover) {
+	.dk-strategy-toggle:not(:disabled):hover .dk-strategy-sum {
+		color: hsl(var(--tm-ink) / 0.8);
+	}
+}
+.dk-strategy {
+	display: flex;
+	flex-direction: column;
+	gap: 0.6rem;
+	margin-top: 0.4rem;
+	border-top: 1px dashed hsl(var(--tm-line));
+	padding-top: 0.55rem;
+	font-size: 12px;
+}
+.dk-row > .dk-strategy:first-child {
+	margin-top: 0;
+	border-top: 0;
+	padding-top: 0;
+}
+.dk-strategy-facts {
+	display: flex;
+	flex-direction: column;
+	gap: 0.3rem;
+	margin: 0;
+}
+.dk-strategy-facts > div {
+	display: flex;
+	min-width: 0;
+	gap: 0.6rem;
+}
+.dk-strategy-facts dt {
+	flex: none;
+	width: 3.2rem;
+	font: 600 10px/1.8 var(--font-mono);
+	letter-spacing: 0.08em;
+	color: hsl(var(--tm-muted));
+}
+.dk-strategy-facts dd {
+	display: flex;
+	min-width: 0;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.35rem;
+	margin: 0;
+	line-height: 1.6;
+	color: hsl(var(--tm-ink) / 0.88);
+}
+.dk-strategy-flow {
+	font: 11px/1.6 var(--font-mono);
+	color: hsl(var(--tm-muted)) !important;
+	word-break: break-word;
+}
+.dk-strategy-roles {
+	display: grid;
+	grid-template-columns: repeat(auto-fill, minmax(19rem, 1fr));
+	gap: 0.15rem 1.2rem;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+.dk-strategy-roles > li {
+	display: flex;
+	min-width: 0;
+	min-height: 24px;
+	align-items: center;
+	gap: 0.6rem;
+	border-bottom: 1px solid hsl(var(--tm-line) / 0.6);
+}
+.dk-role-step {
+	flex: none;
+	width: 5.6rem;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	color: hsl(var(--tm-muted));
+}
+.dk-role-run {
+	display: flex;
+	min-width: 0;
+	flex: 1;
+	align-items: center;
+	gap: 0.35rem;
+	font: 11px/1.4 var(--font-mono);
+	color: hsl(var(--tm-ink) / 0.86);
+}
+.dk-role-text {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.dk-role-alt {
+	flex: 0 1 auto;
+	min-width: 0;
+	max-width: 38%;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-family: var(--font-sans);
+	font-size: 10.5px;
+	color: hsl(var(--tm-muted) / 0.85);
+}
+
+/* --- the review before release: who reviews, the rounds (each one that failed was fixed), switches - */
+.dk-audit {
+	display: flex;
+	min-width: 0;
+	flex-direction: column;
+	gap: 0.45rem;
+	border: 1px solid hsl(var(--tm-line));
+	border-radius: 10px;
+	padding: 0.55rem 0.7rem;
+	font-size: 12px;
+}
+.dk-audit[data-state='active'] {
+	border-color: hsl(var(--sc-hue) / 0.4);
+}
+.dk-audit[data-state='failed'] {
+	border-color: hsl(var(--tm-bad) / 0.4);
+}
+.dk-audit-head {
+	display: flex;
+	min-width: 0;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.35rem 0.6rem;
+}
+.dk-audit-who {
+	display: inline-flex;
+	min-width: 0;
+	align-items: center;
+	gap: 0.3rem;
+	font: 11px/1.4 var(--font-mono);
+	color: hsl(var(--tm-ink) / 0.9);
+}
+.dk-audit-max {
+	font: 10.5px/1 var(--font-mono);
+	color: hsl(var(--tm-muted));
+}
+.dk-audit-list {
+	display: flex;
+	min-width: 0;
+	flex-wrap: wrap;
+	gap: 0.35rem;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+.dk-audit-list > li {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.4rem;
+	border: 1px solid hsl(var(--tm-line));
+	border-radius: 7px;
+	padding: 0.2rem 0.5rem;
+	color: hsl(var(--tm-muted));
+}
+.dk-audit-n {
+	font: 600 10.5px/1 var(--font-mono);
+	color: hsl(var(--tm-muted));
+}
+.dk-audit-text {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.2rem;
+	font-size: 11.5px;
+}
+.dk-audit-fixer {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.25rem;
+}
+.dk-audit-list > li[data-state='fixed'] .dk-audit-text {
+	color: hsl(var(--tm-warn));
+}
+.dk-audit-list > li[data-state='review'],
+.dk-audit-list > li[data-state='fix'] {
+	border-color: hsl(var(--sc-hue) / 0.45);
+	color: hsl(var(--sc-hue));
+}
+.dk-audit-list > li[data-state='review'] .dk-audit-text,
+.dk-audit-list > li[data-state='fix'] .dk-audit-text {
+	color: hsl(var(--sc-hue));
+}
+.dk-audit-list > li[data-state='pass'] {
+	border-color: hsl(var(--tm-ok) / 0.45);
+}
+.dk-audit-list > li[data-state='pass'] .dk-audit-text {
+	color: hsl(var(--tm-ok));
+}
+.dk-audit-list > li[data-state='fail'] {
+	border-color: hsl(var(--tm-bad) / 0.45);
+}
+.dk-audit-list > li[data-state='fail'] .dk-audit-text {
+	color: hsl(var(--tm-bad));
+}
+.dk-audit-switches {
+	display: flex;
+	flex-direction: column;
+	gap: 0.15rem;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+	font-size: 11.5px;
+	color: hsl(var(--tm-warn));
+}
+.dk-audit-switches > li {
+	display: flex;
+	gap: 0.35rem;
+}

@@ -287,9 +287,7 @@
 					: ('run' as const)
 			: team.status === 'planning' || team.status === 'starting'
 				? ('run' as const)
-				: team.status === 'plan_ready'
-					? ('user' as const)
-					: team.status.endsWith('failed')
+				: team.status.endsWith('failed')
 						? ('fail' as const)
 						: null;
 	// the task a member stopped on to ask you (the head's 「去回答」)
@@ -727,6 +725,7 @@
 	data-sc-kind="team"
 >
 	<div class="deck-head px-3 pt-2.5 sm:px-4">
+		<div class={team && team.status !== 'running' ? 'mx-auto max-w-5xl' : ''}>
 		<MissionHeader
 			title={team?.title ?? ''}
 			code={team ? shortId(team.id) : ''}
@@ -892,8 +891,31 @@
 					on:inspectMember={(e) => selectMember(e.detail)}
 					on:stage={(e) => (stageFilter = e.detail)}
 				/>
+			{:else if team}
+				<!-- before it runs: where the team is (计划 → 批准 → 执行 …) and the goal it was given -->
+				{#if stage}
+					<div class="dk-row"><StageRail {stage} embedded /></div>
+				{/if}
+				<section class="dk-row goal" aria-label="目标" data-mission-goal>
+					<span class="dk-code mb-1.5">目标</span>
+					<div
+						class="whitespace-pre-wrap break-words text-sm leading-relaxed text-gray-800 dark:text-gray-200 {goalOpen
+							? ''
+							: 'line-clamp-3'}"
+					>
+						{team.goal}
+					</div>
+					{#if team.goal.split('\n').length > 3 || team.goal.length > 180}
+						<button
+							type="button"
+							class="mt-1 text-xs text-sky-700 hover:underline dark:text-sky-300"
+							on:click={() => (goalOpen = !goalOpen)}>{goalOpen ? '收起' : '展开全部'}</button
+						>
+					{/if}
+				</section>
 			{/if}
 		</MissionHeader>
+		</div>
 	</div>
 
 	<div class="tm-scroll min-h-0 flex-1 overflow-y-auto px-3 pb-6 sm:px-4">
@@ -909,27 +931,7 @@
 				<div class="tm-card-quiet h-64 animate-pulse" />
 			</div>
 		{:else if team.status !== 'running'}
-			<div class="mx-auto flex max-w-4xl flex-col gap-5 pt-2">
-				{#if stage}
-					<StageRail {stage} />
-				{/if}
-				<section class="goal tm-card-quiet px-5 py-4" aria-label="目标">
-					<div class="tm-eyebrow mb-1.5">目标</div>
-					<div
-						class="whitespace-pre-wrap break-words text-sm leading-relaxed text-gray-800 dark:text-gray-200 {goalOpen
-							? ''
-							: 'line-clamp-6'}"
-					>
-						{team.goal}
-					</div>
-					{#if team.goal.split('\n').length > 6 || team.goal.length > 420}
-						<button
-							type="button"
-							class="mt-1.5 text-xs text-sky-700 hover:underline dark:text-sky-300"
-							on:click={() => (goalOpen = !goalOpen)}>{goalOpen ? '收起' : '展开全部'}</button
-						>
-					{/if}
-				</section>
+			<div class="mx-auto flex max-w-5xl flex-col gap-4 pt-3">
 				{#if team.status === 'planning'}
 					<section
 						class="tm-card tm-live flex items-start gap-4 px-5 py-5"

@@ -22,6 +22,7 @@
 	} from '$lib/apis/teams';
 	import TeamAvatar from './TeamAvatar.svelte';
 	import EngineMark from './deck/EngineMark.svelte';
+	import { backupOf, needsRunner, stepRunOf, runLine, switchReasonOf } from './deck/deck';
 	import {
 		avatarKind,
 		EXECUTOR_OPTIONS,
@@ -78,7 +79,12 @@
 			(t) =>
 				['waiting_user', 'failed', 'blocked'].includes(t.sub_status) || t.status === 'triage'
 		)
-		.sort((a, b) => Number(b.sub_status === 'waiting_user') - Number(a.sub_status === 'waiting_user'))
+		// a member's question, then a step waiting for you to pick a runner, then failures
+		.sort(
+			(a, b) =>
+				Number(b.sub_status === 'waiting_user') - Number(a.sub_status === 'waiting_user') ||
+				Number(needsRunner(b)) - Number(needsRunner(a))
+		)
 		.slice(0, 3);
 	$: moreNeeds = Math.max(
 		0,
@@ -174,6 +180,8 @@
 		const picked = EXECUTOR_OPTIONS.find((o) => o.value === val)?.value ?? '';
 		switchRunners = { ...switchRunners, [taskId]: picked };
 	};
+	// a backup a paused /work step may be switched to (a runner name from the plan)
+	const retryOn = (task: LiveTask, runner: string) => retry(task, runner as TeamExecutor);
 	const retry = (task: LiveTask, executor?: TeamExecutor) =>
 		act(
 			`retry:${task.id}`,
@@ -455,17 +463,21 @@
 			{#each needs as task (task.id)}
 				{@const diagnosis = task.diagnosis?.status === 'ready' ? task.diagnosis : null}
 				{@const asking = task.sub_status === 'waiting_user' || task.status === 'triage'}
+				{@const stuck = !asking && needsRunner(task)}
+				{@const owner = live?.members?.find((m) => m.name === task.member)}
+				{@const backups = stuck ? backupOf(owner).filter((r) => r !== task.executor) : []}
+				{@const set = stepRunOf(task, owner)}
 				<li
 					class="need m-0 flex flex-col gap-1.5 px-3.5 py-2.5"
-					data-tone={asking ? 'user' : 'fail'}
-					data-team-chat-need={task.sub_status}
+					data-tone={asking || stuck ? 'user' : 'fail'}
+					data-team-chat-need={stuck ? 'runner' : task.sub_status}
 				>
 					<div class="flex min-w-0 items-center gap-2 text-xs">
-						<span class="need-tag shrink-0">{asking ? '等你回答' : '没做成'}</span>
+						<span class="need-tag shrink-0">{asking ? '等你回答' : stuck ? '等你换执行来源' : '没做成'}</span>
 						<TeamAvatar
 							kind={avatarKind({ name: task.member })}
 							size={18}
-							status={asking ? 'waiting_user' : 'failed'}
+							status={asking || stuck ? 'waiting_user' : 'failed'}
 						/>
 						<span class="shrink-0 font-medium text-gray-900 dark:text-gray-100">{task.member}</span>
 						<EngineMark runner={task.executor} />
@@ -474,8 +486,13 @@
 						>
 					</div>
 					<p class="whitespace-pre-wrap text-xs leading-relaxed text-gray-700 dark:text-gray-200">
-						{reason(task)}
+						{stuck ? switchReasonOf(task) || reason(task) : reason(task)}
 					</p>
+					{#if set && (set.model || set.effort)}
+						<p class="m-0 font-mono text-2xs text-gray-500 dark:text-gray-400" data-team-chat-need-run>
+							{set.planned ? '设定 ' : ''}{runLine(set.runner, set.model, set.effort)}
+						</p>
+					{/if}
 					{#if task.sub_status === 'waiting_user'}
 						<div class="flex items-end gap-2">
 							<textarea
@@ -503,6 +520,16 @@
 						</div>
 					{:else}
 						<div class="flex flex-wrap items-center gap-2">
+							{#each backups as runner (runner)}
+								<button
+									type="button"
+									class="tm-btn-primary !px-2.5 !py-1 !text-xs"
+									disabled={!!busy}
+									on:click={() => retryOn(task, runner)}
+									data-team-chat-backup={runner}
+									><EngineMark {runner} />{busy === `retry:${task.id}` ? '排队中…' : `改用 ${runnerLabel(runner)}`}</button
+								>
+							{/each}
 							{#if diagnosis?.action_label}
 								<button
 									type="button"

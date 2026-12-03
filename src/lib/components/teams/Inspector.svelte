@@ -334,6 +334,7 @@
 		}
 	};
 
+	const retryOn = (runner: string) => retry(runner as TeamExecutor);
 	const retry = async (executor?: TeamExecutor) => {
 		if (!taskId || retrying) return;
 		retrying = true;
@@ -609,7 +610,7 @@
 								type="button"
 								class="tm-btn-primary !py-1 !text-xs"
 								disabled={retrying}
-								on:click={() => retry(runner)}
+								on:click={() => retryOn(runner)}
 								data-task-backup={runner}
 								><EngineMark {runner} />改用 {runnerLabel(runner)} 重试</button
 							>

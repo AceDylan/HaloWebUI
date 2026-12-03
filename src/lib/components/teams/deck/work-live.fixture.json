@@ -1,0 +1,1437 @@
+{
+ "dev": {
+  "team": {
+   "team_id": "cc637025-5cb1-4e6a-935c-d2fa7f15de20",
+   "title": "订单导出改版",
+   "goal": "订单页支持按日期导出 CSV",
+   "phase": "running",
+   "state": "running",
+   "workflow": "work",
+   "codex_review": true,
+   "strategy": {
+    "version": 2,
+    "preset": "",
+    "preset_label": "默认工作流",
+    "command": "/work",
+    "flow": "offiagy（不行换 agy） 出规划 → officlaude（不行依次换 cchclaude、anyclaude、reclaude） 审阅规划 → Codex·gpt-6.2-astra (xhigh)（不行换 officlaude） 写后端 → cchclaude·opus (high)（不行就暂停问你） 写前端 → officlaude·opus (high)（不行换 cchclaude） 审阅 → Codex·gpt-6.2-astra (xhigh)（不行换 officlaude） 修后端、cchclaude·opus (high)（不行就暂停问你） 修前端 → officlaude·opus (high)（不行换 cchclaude） 复审（最多 2 轮） → 交付前独立审查（Codex·gpt-6.2-astra (high)，最多 2 轮） → 提交推送部署清理",
+    "scenario": {
+     "backend_only": false,
+     "skip_design": false,
+     "named": {}
+    },
+    "review": {
+     "fix_by": "author",
+     "fix_by_label": "原作者修",
+     "split": "separate",
+     "split_effective": "separate",
+     "rounds": 2,
+     "text": "原作者修 · 前后端分开修 · 复审 2 轮"
+    },
+    "audit": {
+     "enabled": true,
+     "rounds": 2,
+     "split": "together",
+     "split_effective": "together",
+     "text": "交付前独立审查（Codex·gpt-6.2-astra (high)，最多 2 轮）",
+     "reviewer": {
+      "key": "audit",
+      "label": "交付前独立审查",
+      "runner": "codex",
+      "fallback": [
+       "cchclaude"
+      ],
+      "model": "gpt-6.2-astra",
+      "effort": "high",
+      "on_fail": "fallback",
+      "seat": "auditor",
+      "seat_label": "独立审查席",
+      "source": "seat",
+      "inherits": null,
+      "locked": "",
+      "executor": "codex",
+      "member": null
+     },
+     "fixer": {
+      "key": "audit_fix",
+      "label": "独立审查后修复",
+      "runner": "officlaude",
+      "fallback": [],
+      "model": "",
+      "effort": "",
+      "on_fail": "fallback",
+      "seat": null,
+      "seat_label": "",
+      "source": "auto",
+      "inherits": null,
+      "locked": "",
+      "executor": "",
+      "member": null,
+      "auto": "claude"
+     },
+     "fixer_frontend": null
+    },
+    "roles": {
+     "plan": {
+      "key": "plan",
+      "label": "规划 / 方案顾问",
+      "runner": "offiagy",
+      "fallback": [
+       "agy"
+      ],
+      "model": "",
+      "effort": "",
+      "on_fail": "fallback",
+      "seat": "planner",
+      "seat_label": "规划席",
+      "source": "seat",
+      "inherits": null,
+      "locked": "",
+      "executor": "offiagy",
+      "member": "agy-planner"
+     },
+     "plan_review": {
+      "key": "plan_review",
+      "label": "规划审阅 / 主控",
+      "runner": "officlaude",
+      "fallback": [
+       "cchclaude",
+       "anyclaude",
+       "reclaude"
+      ],
+      "model": "",
+      "effort": "",
+      "on_fail": "fallback",
+      "seat": "plan_reviewer",
+      "seat_label": "规划审阅席",
+      "source": "seat",
+      "inherits": null,
+      "locked": "",
+      "executor": "officlaude",
+      "member": "plan-reviewer"
+     },
+     "dev": {
+      "key": "dev",
+      "label": "后端 / 全栈开发",
+      "runner": "codex",
+      "fallback": [
+       "officlaude"
+      ],
+      "model": "gpt-6.2-astra",
+      "effort": "xhigh",
+      "on_fail": "fallback",
+      "seat": "backend",
+      "seat_label": "后端席",
+      "source": "seat",
+      "inherits": null,
+      "locked": "",
+      "executor": "codex",
+      "member": "codex-dev"
+     },
+     "frontend": {
+      "key": "frontend",
+      "label": "前端开发",
+      "runner": "cchclaude",
+      "fallback": [
+       "anyclaude"
+      ],
+      "model": "opus",
+      "effort": "high",
+      "on_fail": "pause",
+      "seat": null,
+      "seat_label": "",
+      "source": "custom",
+      "inherits": null,
+      "locked": "",
+      "executor": "cchclaude",
+      "member": "frontend-dev"
+     },
+     "review": {
+      "key": "review",
+      "label": "审阅修复",
+      "runner": "officlaude",
+      "fallback": [
+       "cchclaude"
+      ],
+      "model": "opus",
+      "effort": "high",
+      "on_fail": "fallback",
+      "seat": "reviewer",
+      "seat_label": "审阅席",
+      "source": "seat",
+      "inherits": null,
+      "locked": "",
+      "executor": "officlaude",
+      "member": "claude-review"
+     },
+     "fix": {
+      "key": "fix",
+      "label": "修复",
+      "runner": "codex",
+      "fallback": [
+       "officlaude"
+      ],
+      "model": "gpt-6.2-astra",
+      "effort": "xhigh",
+      "on_fail": "fallback",
+      "seat": "backend",
+      "seat_label": "后端席",
+      "source": "author",
+      "inherits": "dev",
+      "locked": "",
+      "executor": "codex",
+      "member": "codex-dev"
+     },
+     "fix_frontend": {
+      "key": "fix_frontend",
+      "label": "前端修复",
+      "runner": "cchclaude",
+      "fallback": [
+       "anyclaude"
+      ],
+      "model": "opus",
+      "effort": "high",
+      "on_fail": "pause",
+      "seat": null,
+      "seat_label": "",
+      "source": "author",
+      "inherits": "frontend",
+      "locked": "",
+      "executor": "cchclaude",
+      "member": "frontend-dev"
+     }
+    }
+   },
+   "deploy": null,
+   "change": null
+  },
+  "members": [
+   {
+    "name": "agy-planner",
+    "role": "AGY 规划",
+    "executor": "offiagy",
+    "runner": "agy",
+    "runner_note": "未登录",
+    "status": "done",
+    "task_ids": [
+     "t_b1dca90b"
+    ],
+    "current_task": null,
+    "kind": "ui"
+   },
+   {
+    "name": "plan-reviewer",
+    "role": "Claude 规划审阅",
+    "executor": "officlaude",
+    "runner": "officlaude",
+    "runner_note": "",
+    "status": "done",
+    "task_ids": [
+     "t_464d9204"
+    ],
+    "current_task": null,
+    "kind": "code"
+   },
+   {
+    "name": "codex-dev",
+    "role": "Codex 后端开发",
+    "executor": "codex",
+    "runner": "codex",
+    "runner_note": "",
+    "runner_settings": {
+     "codex": {
+      "model": "gpt-6.2-astra",
+      "effort": "xhigh"
+     }
+    },
+    "status": "running",
+    "task_ids": [
+     "t_a702660a",
+     "t_8062a410",
+     "t_a9cab876"
+    ],
+    "current_task": "t_a702660a",
+    "kind": "codex"
+   },
+   {
+    "name": "frontend-dev",
+    "role": "cchclaude 前端开发",
+    "executor": "cchclaude",
+    "runner": null,
+    "runner_note": "执行链上没有可用的 runner：额度用完",
+    "runner_settings": {
+     "cchclaude": {
+      "model": "opus",
+      "effort": "high"
+     }
+    },
+    "on_fail": "pause",
+    "backup": [
+     "anyclaude"
+    ],
+    "status": "waiting_deps",
+    "task_ids": [
+     "t_203f02a3",
+     "t_15016f2e",
+     "t_ae000678"
+    ],
+    "current_task": null,
+    "kind": "ui"
+   },
+   {
+    "name": "claude-review",
+    "role": "Claude 审阅",
+    "executor": "officlaude",
+    "runner": "officlaude",
+    "runner_note": "",
+    "runner_settings": {
+     "officlaude": {
+      "model": "opus",
+      "effort": "high"
+     }
+    },
+    "status": "waiting_deps",
+    "task_ids": [
+     "t_0edcb7bd",
+     "t_9783646d",
+     "t_4574fc1c"
+    ],
+    "current_task": null,
+    "kind": "code"
+   }
+  ],
+  "tasks": [
+   {
+    "id": "t_b1dca90b",
+    "key": "T1",
+    "seq": 1,
+    "title": "AGY 出规划",
+    "member": "agy-planner",
+    "executor": "agy",
+    "model": "Gemini 4 Neon (High)",
+    "step": "plan",
+    "step_label": "规划 / 方案顾问",
+    "chosen": "offiagy",
+    "chosen_by": "auto",
+    "trail": [
+     {
+      "from": "offiagy",
+      "to": "agy",
+      "reason": "未登录",
+      "at": 1796260630,
+      "phase": "plan"
+     }
+    ],
+    "status": "done",
+    "sub_status": "done",
+    "parents": [],
+    "children": [
+     "t_464d9204"
+    ],
+    "created_at": 1796260630,
+    "started_at": 1796260630,
+    "completed_at": 1796260631,
+    "attempts": 1,
+    "current_run": {
+     "id": 1,
+     "status": "done",
+     "outcome": "completed",
+     "started_at": 1796260630,
+     "ended_at": 1796260631,
+     "runner": "agy",
+     "runner_run_id": "20261202-201711-64ac21d9",
+     "runner_phase": "done",
+     "runner_model": "Gemini 4 Neon (High)"
+    },
+    "result": "规划写好了：.halo/plan.md",
+    "block_reason": "",
+    "consecutive_failures": 0
+   },
+   {
+    "id": "t_464d9204",
+    "key": "T2",
+    "seq": 2,
+    "title": "审阅规划并定稿",
+    "member": "plan-reviewer",
+    "executor": "officlaude",
+    "model": "",
+    "step": "plan_review",
+    "step_label": "规划审阅 / 主控",
+    "chosen": "officlaude",
+    "chosen_by": "auto",
+    "trail": [],
+    "status": "done",
+    "sub_status": "done",
+    "parents": [
+     "t_b1dca90b"
+    ],
+    "children": [
+     "t_a702660a"
+    ],
+    "created_at": 1796260630,
+    "started_at": 1796260631,
+    "completed_at": 1796260631,
+    "attempts": 1,
+    "current_run": {
+     "id": 2,
+     "status": "done",
+     "outcome": "completed",
+     "started_at": 1796260631,
+     "ended_at": 1796260631,
+     "runner": "officlaude",
+     "runner_run_id": "20261202-201711-0de00966",
+     "runner_phase": "done"
+    },
+    "result": "规划审阅定稿",
+    "block_reason": "",
+    "consecutive_failures": 0
+   },
+   {
+    "id": "t_a702660a",
+    "key": "T3",
+    "seq": 3,
+    "title": "Codex 写成块后端并交回执",
+    "member": "codex-dev",
+    "executor": "codex",
+    "model": "gpt-6.2-astra (xhigh)",
+    "step": "dev",
+    "step_label": "后端 / 全栈开发",
+    "settings": {
+     "model": "gpt-6.2-astra",
+     "effort": "xhigh"
+    },
+    "chosen": "codex",
+    "chosen_by": "auto",
+    "trail": [],
+    "status": "running",
+    "sub_status": "running",
+    "parents": [
+     "t_464d9204"
+    ],
+    "children": [
+     "t_203f02a3"
+    ],
+    "created_at": 1796260630,
+    "started_at": 1796260631,
+    "completed_at": null,
+    "attempts": 1,
+    "current_run": {
+     "id": 3,
+     "status": "running",
+     "outcome": null,
+     "started_at": 1796260631,
+     "ended_at": null,
+     "runner": "codex",
+     "runner_run_id": "20261202-201711-e2bbe71c",
+     "runner_phase": "starting",
+     "runner_model": "gpt-6.2-astra (xhigh)",
+     "runner_args": {
+      "model": "gpt-6.2-astra",
+      "effort": "xhigh"
+     }
+    },
+    "result": "",
+    "block_reason": "",
+    "consecutive_failures": 0
+   },
+   {
+    "id": "t_203f02a3",
+    "key": "T4",
+    "seq": 4,
+    "title": "cchclaude 读改动并写前端",
+    "member": "frontend-dev",
+    "executor": "cchclaude",
+    "model": "",
+    "step": "frontend",
+    "step_label": "前端开发",
+    "settings": {
+     "model": "opus",
+     "effort": "high"
+    },
+    "on_fail": "pause",
+    "chosen": "cchclaude",
+    "chosen_by": "auto",
+    "trail": [],
+    "status": "todo",
+    "sub_status": "waiting_deps",
+    "parents": [
+     "t_a702660a"
+    ],
+    "children": [
+     "t_0edcb7bd"
+    ],
+    "created_at": 1796260630,
+    "started_at": null,
+    "completed_at": null,
+    "attempts": 0,
+    "current_run": null,
+    "result": "",
+    "block_reason": "",
+    "consecutive_failures": 0
+   },
+   {
+    "id": "t_0edcb7bd",
+    "key": "T5",
+    "seq": 5,
+    "title": "Claude 审阅并列出问题（不改代码）",
+    "member": "claude-review",
+    "executor": "officlaude",
+    "model": "",
+    "step": "review",
+    "step_label": "审阅修复",
+    "settings": {
+     "model": "opus",
+     "effort": "high"
+    },
+    "chosen": "officlaude",
+    "chosen_by": "auto",
+    "trail": [],
+    "status": "todo",
+    "sub_status": "waiting_deps",
+    "parents": [
+     "t_203f02a3"
+    ],
+    "children": [
+     "t_8062a410",
+     "t_15016f2e"
+    ],
+    "created_at": 1796260630,
+    "started_at": null,
+    "completed_at": null,
+    "attempts": 0,
+    "current_run": null,
+    "result": "",
+    "block_reason": "",
+    "consecutive_failures": 0
+   },
+   {
+    "id": "t_8062a410",
+    "key": "T6",
+    "seq": 6,
+    "title": "Codex 修复审阅问题（后端）·第 1 轮",
+    "member": "codex-dev",
+    "executor": "codex",
+    "model": "",
+    "step": "fix",
+    "step_label": "修复",
+    "settings": {
+     "model": "gpt-6.2-astra",
+     "effort": "xhigh"
+    },
+    "chosen": "codex",
+    "chosen_by": "auto",
+    "trail": [],
+    "status": "todo",
+    "sub_status": "waiting_deps",
+    "parents": [
+     "t_0edcb7bd"
+    ],
+    "children": [
+     "t_9783646d"
+    ],
+    "created_at": 1796260630,
+    "started_at": null,
+    "completed_at": null,
+    "attempts": 0,
+    "current_run": null,
+    "result": "",
+    "block_reason": "",
+    "consecutive_failures": 0
+   },
+   {
+    "id": "t_15016f2e",
+    "key": "T7",
+    "seq": 7,
+    "title": "cchclaude 修复审阅问题（前端）·第 1 轮",
+    "member": "frontend-dev",
+    "executor": "cchclaude",
+    "model": "",
+    "step": "fix_frontend",
+    "step_label": "前端修复",
+    "settings": {
+     "model": "opus",
+     "effort": "high"
+    },
+    "on_fail": "pause",
+    "chosen": "cchclaude",
+    "chosen_by": "auto",
+    "trail": [],
+    "status": "todo",
+    "sub_status": "waiting_deps",
+    "parents": [
+     "t_0edcb7bd"
+    ],
+    "children": [
+     "t_9783646d"
+    ],
+    "created_at": 1796260630,
+    "started_at": null,
+    "completed_at": null,
+    "attempts": 0,
+    "current_run": null,
+    "result": "",
+    "block_reason": "",
+    "consecutive_failures": 0
+   },
+   {
+    "id": "t_9783646d",
+    "key": "T8",
+    "seq": 8,
+    "title": "Claude 复审修复结果（第 1 轮）",
+    "member": "claude-review",
+    "executor": "officlaude",
+    "model": "",
+    "step": "review",
+    "step_label": "审阅修复",
+    "settings": {
+     "model": "opus",
+     "effort": "high"
+    },
+    "chosen": "officlaude",
+    "chosen_by": "auto",
+    "trail": [],
+    "status": "todo",
+    "sub_status": "waiting_deps",
+    "parents": [
+     "t_8062a410",
+     "t_15016f2e"
+    ],
+    "children": [
+     "t_a9cab876",
+     "t_ae000678"
+    ],
+    "created_at": 1796260630,
+    "started_at": null,
+    "completed_at": null,
+    "attempts": 0,
+    "current_run": null,
+    "result": "",
+    "block_reason": "",
+    "consecutive_failures": 0
+   },
+   {
+    "id": "t_a9cab876",
+    "key": "T9",
+    "seq": 9,
+    "title": "Codex 修复审阅问题（后端）·第 2 轮",
+    "member": "codex-dev",
+    "executor": "codex",
+    "model": "",
+    "step": "fix",
+    "step_label": "修复",
+    "settings": {
+     "model": "gpt-6.2-astra",
+     "effort": "xhigh"
+    },
+    "chosen": "codex",
+    "chosen_by": "auto",
+    "trail": [],
+    "status": "todo",
+    "sub_status": "waiting_deps",
+    "parents": [
+     "t_9783646d"
+    ],
+    "children": [
+     "t_4574fc1c"
+    ],
+    "created_at": 1796260630,
+    "started_at": null,
+    "completed_at": null,
+    "attempts": 0,
+    "current_run": null,
+    "result": "",
+    "block_reason": "",
+    "consecutive_failures": 0
+   },
+   {
+    "id": "t_ae000678",
+    "key": "T10",
+    "seq": 10,
+    "title": "cchclaude 修复审阅问题（前端）·第 2 轮",
+    "member": "frontend-dev",
+    "executor": "cchclaude",
+    "model": "",
+    "step": "fix_frontend",
+    "step_label": "前端修复",
+    "settings": {
+     "model": "opus",
+     "effort": "high"
+    },
+    "on_fail": "pause",
+    "chosen": "cchclaude",
+    "chosen_by": "auto",
+    "trail": [],
+    "status": "todo",
+    "sub_status": "waiting_deps",
+    "parents": [
+     "t_9783646d"
+    ],
+    "children": [
+     "t_4574fc1c"
+    ],
+    "created_at": 1796260630,
+    "started_at": null,
+    "completed_at": null,
+    "attempts": 0,
+    "current_run": null,
+    "result": "",
+    "block_reason": "",
+    "consecutive_failures": 0
+   },
+   {
+    "id": "t_4574fc1c",
+    "key": "T11",
+    "seq": 11,
+    "title": "Claude 复审修复结果（第 2 轮）",
+    "member": "claude-review",
+    "executor": "officlaude",
+    "model": "",
+    "step": "review",
+    "step_label": "审阅修复",
+    "settings": {
+     "model": "opus",
+     "effort": "high"
+    },
+    "chosen": "officlaude",
+    "chosen_by": "auto",
+    "trail": [],
+    "status": "todo",
+    "sub_status": "waiting_deps",
+    "parents": [
+     "t_a9cab876",
+     "t_ae000678"
+    ],
+    "children": [],
+    "created_at": 1796260630,
+    "started_at": null,
+    "completed_at": null,
+    "attempts": 0,
+    "current_run": null,
+    "result": "",
+    "block_reason": "",
+    "consecutive_failures": 0
+   }
+  ]
+ },
+ "frontend_paused": {
+  "team": {
+   "team_id": "cc637025-5cb1-4e6a-935c-d2fa7f15de20",
+   "title": "订单导出改版",
+   "goal": "订单页支持按日期导出 CSV",
+   "phase": "attention",
+   "state": "running",
+   "workflow": "work",
+   "codex_review": true,
+   "strategy": {
+    "version": 2,
+    "preset": "",
+    "preset_label": "默认工作流",
+    "command": "/work",
+    "flow": "offiagy（不行换 agy） 出规划 → officlaude（不行依次换 cchclaude、anyclaude、reclaude） 审阅规划 → Codex·gpt-6.2-astra (xhigh)（不行换 officlaude） 写后端 → cchclaude·opus (high)（不行就暂停问你） 写前端 → officlaude·opus (high)（不行换 cchclaude） 审阅 → Codex·gpt-6.2-astra (xhigh)（不行换 officlaude） 修后端、cchclaude·opus (high)（不行就暂停问你） 修前端 → officlaude·opus (high)（不行换 cchclaude） 复审（最多 2 轮） → 交付前独立审查（Codex·gpt-6.2-astra (high)，最多 2 轮） → 提交推送部署清理",
+    "scenario": {
+     "backend_only": false,
+     "skip_design": false,
+     "named": {}
+    },
+    "review": {
+     "fix_by": "author",
+     "fix_by_label": "原作者修",
+     "split": "separate",
+     "split_effective": "separate",
+     "rounds": 2,
+     "text": "原作者修 · 前后端分开修 · 复审 2 轮"
+    },
+    "audit": {
+     "enabled": true,
+     "rounds": 2,
+     "split": "together",
+     "split_effective": "together",
+     "text": "交付前独立审查（Codex·gpt-6.2-astra (high)，最多 2 轮）",
+     "reviewer": {
+      "key": "audit",
+      "label": "交付前独立审查",
+      "runner": "codex",
+      "fallback": [
+       "cchclaude"
+      ],
+      "model": "gpt-6.2-astra",
+      "effort": "high",
+      "on_fail": "fallback",
+      "seat": "auditor",
+      "seat_label": "独立审查席",
+      "source": "seat",
+      "inherits": null,
+      "locked": "",
+      "executor": "codex",
+      "member": null
+     },
+     "fixer": {
+      "key": "audit_fix",
+      "label": "独立审查后修复",
+      "runner": "officlaude",
+      "fallback": [],
+      "model": "",
+      "effort": "",
+      "on_fail": "fallback",
+      "seat": null,
+      "seat_label": "",
+      "source": "auto",
+      "inherits": null,
+      "locked": "",
+      "executor": "",
+      "member": null,
+      "auto": "claude"
+     },
+     "fixer_frontend": null
+    },
+    "roles": {
+     "plan": {
+      "key": "plan",
+      "label": "规划 / 方案顾问",
+      "runner": "offiagy",
+      "fallback": [
+       "agy"
+      ],
+      "model": "",
+      "effort": "",
+      "on_fail": "fallback",
+      "seat": "planner",
+      "seat_label": "规划席",
+      "source": "seat",
+      "inherits": null,
+      "locked": "",
+      "executor": "offiagy",
+      "member": "agy-planner"
+     },
+     "plan_review": {
+      "key": "plan_review",
+      "label": "规划审阅 / 主控",
+      "runner": "officlaude",
+      "fallback": [
+       "cchclaude",
+       "anyclaude",
+       "reclaude"
+      ],
+      "model": "",
+      "effort": "",
+      "on_fail": "fallback",
+      "seat": "plan_reviewer",
+      "seat_label": "规划审阅席",
+      "source": "seat",
+      "inherits": null,
+      "locked": "",
+      "executor": "officlaude",
+      "member": "plan-reviewer"
+     },
+     "dev": {
+      "key": "dev",
+      "label": "后端 / 全栈开发",
+      "runner": "codex",
+      "fallback": [
+       "officlaude"
+      ],
+      "model": "gpt-6.2-astra",
+      "effort": "xhigh",
+      "on_fail": "fallback",
+      "seat": "backend",
+      "seat_label": "后端席",
+      "source": "seat",
+      "inherits": null,
+      "locked": "",
+      "executor": "codex",
+      "member": "codex-dev"
+     },
+     "frontend": {
+      "key": "frontend",
+      "label": "前端开发",
+      "runner": "cchclaude",
+      "fallback": [
+       "anyclaude"
+      ],
+      "model": "opus",
+      "effort": "high",
+      "on_fail": "pause",
+      "seat": null,
+      "seat_label": "",
+      "source": "custom",
+      "inherits": null,
+      "locked": "",
+      "executor": "cchclaude",
+      "member": "frontend-dev"
+     },
+     "review": {
+      "key": "review",
+      "label": "审阅修复",
+      "runner": "officlaude",
+      "fallback": [
+       "cchclaude"
+      ],
+      "model": "opus",
+      "effort": "high",
+      "on_fail": "fallback",
+      "seat": "reviewer",
+      "seat_label": "审阅席",
+      "source": "seat",
+      "inherits": null,
+      "locked": "",
+      "executor": "officlaude",
+      "member": "claude-review"
+     },
+     "fix": {
+      "key": "fix",
+      "label": "修复",
+      "runner": "codex",
+      "fallback": [
+       "officlaude"
+      ],
+      "model": "gpt-6.2-astra",
+      "effort": "xhigh",
+      "on_fail": "fallback",
+      "seat": "backend",
+      "seat_label": "后端席",
+      "source": "author",
+      "inherits": "dev",
+      "locked": "",
+      "executor": "codex",
+      "member": "codex-dev"
+     },
+     "fix_frontend": {
+      "key": "fix_frontend",
+      "label": "前端修复",
+      "runner": "cchclaude",
+      "fallback": [
+       "anyclaude"
+      ],
+      "model": "opus",
+      "effort": "high",
+      "on_fail": "pause",
+      "seat": null,
+      "seat_label": "",
+      "source": "author",
+      "inherits": "frontend",
+      "locked": "",
+      "executor": "cchclaude",
+      "member": "frontend-dev"
+     }
+    }
+   },
+   "deploy": null,
+   "change": null
+  },
+  "members": [
+   {
+    "name": "agy-planner",
+    "role": "AGY 规划",
+    "executor": "offiagy",
+    "runner": "agy",
+    "runner_note": "未登录",
+    "status": "done",
+    "task_ids": [
+     "t_b1dca90b"
+    ],
+    "current_task": null,
+    "kind": "ui"
+   },
+   {
+    "name": "plan-reviewer",
+    "role": "Claude 规划审阅",
+    "executor": "officlaude",
+    "runner": "officlaude",
+    "runner_note": "",
+    "status": "done",
+    "task_ids": [
+     "t_464d9204"
+    ],
+    "current_task": null,
+    "kind": "code"
+   },
+   {
+    "name": "codex-dev",
+    "role": "Codex 后端开发",
+    "executor": "codex",
+    "runner": "codex",
+    "runner_note": "",
+    "runner_settings": {
+     "codex": {
+      "model": "gpt-6.2-astra",
+      "effort": "xhigh"
+     }
+    },
+    "status": "waiting_deps",
+    "task_ids": [
+     "t_a702660a",
+     "t_8062a410",
+     "t_a9cab876"
+    ],
+    "current_task": null,
+    "kind": "codex"
+   },
+   {
+    "name": "frontend-dev",
+    "role": "cchclaude 前端开发",
+    "executor": "cchclaude",
+    "runner": null,
+    "runner_note": "执行链上没有可用的 runner：额度用完",
+    "runner_settings": {
+     "cchclaude": {
+      "model": "opus",
+      "effort": "high"
+     }
+    },
+    "on_fail": "pause",
+    "backup": [
+     "anyclaude"
+    ],
+    "status": "failed",
+    "task_ids": [
+     "t_203f02a3",
+     "t_15016f2e",
+     "t_ae000678"
+    ],
+    "current_task": null,
+    "kind": "ui"
+   },
+   {
+    "name": "claude-review",
+    "role": "Claude 审阅",
+    "executor": "officlaude",
+    "runner": "officlaude",
+    "runner_note": "",
+    "runner_settings": {
+     "officlaude": {
+      "model": "opus",
+      "effort": "high"
+     }
+    },
+    "status": "waiting_deps",
+    "task_ids": [
+     "t_0edcb7bd",
+     "t_9783646d",
+     "t_4574fc1c"
+    ],
+    "current_task": null,
+    "kind": "code"
+   }
+  ],
+  "tasks": [
+   {
+    "id": "t_b1dca90b",
+    "key": "T1",
+    "seq": 1,
+    "title": "AGY 出规划",
+    "member": "agy-planner",
+    "executor": "agy",
+    "model": "Gemini 4 Neon (High)",
+    "step": "plan",
+    "step_label": "规划 / 方案顾问",
+    "chosen": "offiagy",
+    "chosen_by": "auto",
+    "trail": [
+     {
+      "from": "offiagy",
+      "to": "agy",
+      "reason": "未登录",
+      "at": 1796260630,
+      "phase": "plan"
+     }
+    ],
+    "status": "done",
+    "sub_status": "done",
+    "parents": [],
+    "children": [
+     "t_464d9204"
+    ],
+    "created_at": 1796260630,
+    "started_at": 1796260630,
+    "completed_at": 1796260631,
+    "attempts": 1,
+    "current_run": {
+     "id": 1,
+     "status": "done",
+     "outcome": "completed",
+     "started_at": 1796260630,
+     "ended_at": 1796260631,
+     "runner": "agy",
+     "runner_run_id": "20261202-201711-64ac21d9",
+     "runner_phase": "done",
+     "runner_model": "Gemini 4 Neon (High)"
+    },
+    "result": "规划写好了：.halo/plan.md",
+    "block_reason": "",
+    "consecutive_failures": 0
+   },
+   {
+    "id": "t_464d9204",
+    "key": "T2",
+    "seq": 2,
+    "title": "审阅规划并定稿",
+    "member": "plan-reviewer",
+    "executor": "officlaude",
+    "model": "",
+    "step": "plan_review",
+    "step_label": "规划审阅 / 主控",
+    "chosen": "officlaude",
+    "chosen_by": "auto",
+    "trail": [],
+    "status": "done",
+    "sub_status": "done",
+    "parents": [
+     "t_b1dca90b"
+    ],
+    "children": [
+     "t_a702660a"
+    ],
+    "created_at": 1796260630,
+    "started_at": 1796260631,
+    "completed_at": 1796260631,
+    "attempts": 1,
+    "current_run": {
+     "id": 2,
+     "status": "done",
+     "outcome": "completed",
+     "started_at": 1796260631,
+     "ended_at": 1796260631,
+     "runner": "officlaude",
+     "runner_run_id": "20261202-201711-0de00966",
+     "runner_phase": "done"
+    },
+    "result": "规划审阅定稿",
+    "block_reason": "",
+    "consecutive_failures": 0
+   },
+   {
+    "id": "t_a702660a",
+    "key": "T3",
+    "seq": 3,
+    "title": "Codex 写成块后端并交回执",
+    "member": "codex-dev",
+    "executor": "codex",
+    "model": "gpt-6.2-astra (xhigh)",
+    "step": "dev",
+    "step_label": "后端 / 全栈开发",
+    "settings": {
+     "model": "gpt-6.2-astra",
+     "effort": "xhigh"
+    },
+    "chosen": "codex",
+    "chosen_by": "auto",
+    "trail": [],
+    "status": "done",
+    "sub_status": "done",
+    "parents": [
+     "t_464d9204"
+    ],
+    "children": [
+     "t_203f02a3"
+    ],
+    "created_at": 1796260630,
+    "started_at": 1796260631,
+    "completed_at": 1796260631,
+    "attempts": 1,
+    "current_run": {
+     "id": 3,
+     "status": "done",
+     "outcome": "completed",
+     "started_at": 1796260631,
+     "ended_at": 1796260631,
+     "runner": "codex",
+     "runner_run_id": "20261202-201711-e2bbe71c",
+     "runner_phase": "done",
+     "runner_model": "gpt-6.2-astra (xhigh)",
+     "runner_args": {
+      "model": "gpt-6.2-astra",
+      "effort": "xhigh"
+     }
+    },
+    "result": "后端完成，回执 .halo/backend-receipt.md",
+    "block_reason": "",
+    "consecutive_failures": 0
+   },
+   {
+    "id": "t_203f02a3",
+    "key": "T4",
+    "seq": 4,
+    "title": "cchclaude 读改动并写前端",
+    "member": "frontend-dev",
+    "executor": "cchclaude",
+    "model": "",
+    "step": "frontend",
+    "step_label": "前端开发",
+    "settings": {
+     "model": "opus",
+     "effort": "high"
+    },
+    "on_fail": "pause",
+    "chosen": "cchclaude",
+    "chosen_by": "auto",
+    "trail": [
+     {
+      "from": "cchclaude",
+      "to": null,
+      "reason": "指定的执行来源不可用（cchclaude；这一步设为不可用时暂停问你，备用可选 anyclaude，请选择执行来源后重试）：额度用完",
+      "at": 1796260631,
+      "phase": "launch",
+      "fail_kind": ""
+     }
+    ],
+    "status": "blocked",
+    "sub_status": "failed",
+    "parents": [
+     "t_a702660a"
+    ],
+    "children": [
+     "t_0edcb7bd"
+    ],
+    "created_at": 1796260630,
+    "started_at": null,
+    "completed_at": null,
+    "attempts": 0,
+    "current_run": null,
+    "result": "",
+    "block_reason": "指定的执行来源不可用（cchclaude；这一步设为不可用时暂停问你，备用可选 anyclaude，请选择执行来源后重试）：额度用完",
+    "consecutive_failures": 0
+   },
+   {
+    "id": "t_0edcb7bd",
+    "key": "T5",
+    "seq": 5,
+    "title": "Claude 审阅并列出问题（不改代码）",
+    "member": "claude-review",
+    "executor": "officlaude",
+    "model": "",
+    "step": "review",
+    "step_label": "审阅修复",
+    "settings": {
+     "model": "opus",
+     "effort": "high"
+    },
+    "chosen": "officlaude",
+    "chosen_by": "auto",
+    "trail": [],
+    "status": "todo",
+    "sub_status": "waiting_deps",
+    "parents": [
+     "t_203f02a3"
+    ],
+    "children": [
+     "t_8062a410",
+     "t_15016f2e"
+    ],
+    "created_at": 1796260630,
+    "started_at": null,
+    "completed_at": null,
+    "attempts": 0,
+    "current_run": null,
+    "result": "",
+    "block_reason": "",
+    "consecutive_failures": 0
+   },
+   {
+    "id": "t_8062a410",
+    "key": "T6",
+    "seq": 6,
+    "title": "Codex 修复审阅问题（后端）·第 1 轮",
+    "member": "codex-dev",
+    "executor": "codex",
+    "model": "",
+    "step": "fix",
+    "step_label": "修复",
+    "settings": {
+     "model": "gpt-6.2-astra",
+     "effort": "xhigh"
+    },
+    "chosen": "codex",
+    "chosen_by": "auto",
+    "trail": [],
+    "status": "todo",
+    "sub_status": "waiting_deps",
+    "parents": [
+     "t_0edcb7bd"
+    ],
+    "children": [
+     "t_9783646d"
+    ],
+    "created_at": 1796260630,
+    "started_at": null,
+    "completed_at": null,
+    "attempts": 0,
+    "current_run": null,
+    "result": "",
+    "block_reason": "",
+    "consecutive_failures": 0
+   },
+   {
+    "id": "t_15016f2e",
+    "key": "T7",
+    "seq": 7,
+    "title": "cchclaude 修复审阅问题（前端）·第 1 轮",
+    "member": "frontend-dev",
+    "executor": "cchclaude",
+    "model": "",
+    "step": "fix_frontend",
+    "step_label": "前端修复",
+    "settings": {
+     "model": "opus",
+     "effort": "high"
+    },
+    "on_fail": "pause",
+    "chosen": "cchclaude",
+    "chosen_by": "auto",
+    "trail": [],
+    "status": "todo",
+    "sub_status": "waiting_deps",
+    "parents": [
+     "t_0edcb7bd"
+    ],
+    "children": [
+     "t_9783646d"
+    ],
+    "created_at": 1796260630,
+    "started_at": null,
+    "completed_at": null,
+    "attempts": 0,
+    "current_run": null,
+    "result": "",
+    "block_reason": "",
+    "consecutive_failures": 0
+   },
+   {
+    "id": "t_9783646d",
+    "key": "T8",
+    "seq": 8,
+    "title": "Claude 复审修复结果（第 1 轮）",
+    "member": "claude-review",
+    "executor": "officlaude",
+    "model": "",
+    "step": "review",
+    "step_label": "审阅修复",
+    "settings": {
+     "model": "opus",
+     "effort": "high"
+    },
+    "chosen": "officlaude",
+    "chosen_by": "auto",
+    "trail": [],
+    "status": "todo",
+    "sub_status": "waiting_deps",
+    "parents": [
+     "t_8062a410",
+     "t_15016f2e"
+    ],
+    "children": [
+     "t_a9cab876",
+     "t_ae000678"
+    ],
+    "created_at": 1796260630,
+    "started_at": null,
+    "completed_at": null,
+    "attempts": 0,
+    "current_run": null,
+    "result": "",
+    "block_reason": "",
+    "consecutive_failures": 0
+   },
+   {
+    "id": "t_a9cab876",
+    "key": "T9",
+    "seq": 9,
+    "title": "Codex 修复审阅问题（后端）·第 2 轮",
+    "member": "codex-dev",
+    "executor": "codex",
+    "model": "",
+    "step": "fix",
+    "step_label": "修复",
+    "settings": {
+     "model": "gpt-6.2-astra",
+     "effort": "xhigh"
+    },
+    "chosen": "codex",
+    "chosen_by": "auto",
+    "trail": [],
+    "status": "todo",
+    "sub_status": "waiting_deps",
+    "parents": [
+     "t_9783646d"
+    ],
+    "children": [
+     "t_4574fc1c"
+    ],
+    "created_at": 1796260630,
+    "started_at": null,
+    "completed_at": null,
+    "attempts": 0,
+    "current_run": null,
+    "result": "",
+    "block_reason": "",
+    "consecutive_failures": 0
+   },
+   {
+    "id": "t_ae000678",
+    "key": "T10",
+    "seq": 10,
+    "title": "cchclaude 修复审阅问题（前端）·第 2 轮",
+    "member": "frontend-dev",
+    "executor": "cchclaude",
+    "model": "",
+    "step": "fix_frontend",
+    "step_label": "前端修复",
+    "settings": {
+     "model": "opus",
+     "effort": "high"
+    },
+    "on_fail": "pause",
+    "chosen": "cchclaude",
+    "chosen_by": "auto",
+    "trail": [],
+    "status": "todo",
+    "sub_status": "waiting_deps",
+    "parents": [
+     "t_9783646d"
+    ],
+    "children": [
+     "t_4574fc1c"
+    ],
+    "created_at": 1796260630,
+    "started_at": null,
+    "completed_at": null,
+    "attempts": 0,
+    "current_run": null,
+    "result": "",
+    "block_reason": "",
+    "consecutive_failures": 0
+   },
+   {
+    "id": "t_4574fc1c",
+    "key": "T11",
+    "seq": 11,
+    "title": "Claude 复审修复结果（第 2 轮）",
+    "member": "claude-review",
+    "executor": "officlaude",
+    "model": "",
+    "step": "review",
+    "step_label": "审阅修复",
+    "settings": {
+     "model": "opus",
+     "effort": "high"
+    },
+    "chosen": "officlaude",
+    "chosen_by": "auto",
+    "trail": [],
+    "status": "todo",
+    "sub_status": "waiting_deps",
+    "parents": [
+     "t_a9cab876",
+     "t_ae000678"
+    ],
+    "children": [],
+    "created_at": 1796260630,
+    "started_at": null,
+    "completed_at": null,
+    "attempts": 0,
+    "current_run": null,
+    "result": "",
+    "block_reason": "",
+    "consecutive_failures": 0
+   }
+  ]
+ }
+}

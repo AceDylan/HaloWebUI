@@ -328,7 +328,7 @@ describe('PlanReview × /work strategy', () => {
 		const labels = [...target.querySelectorAll('[data-plan-pipeline] [data-pipe-node]')].map((n: any) =>
 			n.querySelector('.dk-stop-label span')?.textContent?.trim()
 		);
-		expect(labels).toEqual(['后端开发', '前端开发', '审阅', '前后端修复', '复审', '独立审查', '发布']);
+		expect(labels).toEqual(['后端开发', '前端开发', '审阅', '修复', '复审', '独立审查', '发布']);
 		expect(q('[data-plan-member="codex-dev"] [data-plan-step-run]').textContent).toContain('gpt-6.2-astra (xhigh)');
 		expect(q('[data-plan-member="frontend-dev"] [data-plan-pause]').textContent).toContain('备用可选');
 		expect(q('[data-plan-member="claude-review"] [data-plan-step-run]')).toBeFalsy();

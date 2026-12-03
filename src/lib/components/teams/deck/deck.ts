@@ -155,6 +155,9 @@ export const strategyOf = (...sources: unknown[]): WorkStrategy | null => {
 					: null,
 			roles
 		};
+		// the reviewer only lists the findings when someone else fixes them (and reviews the fixes again)
+		if (found.review && found.review.fixBy && found.review.fixBy !== 'reviewer')
+			found.roles = found.roles.map((r) => (r.key === 'review' ? { ...r, label: found.review?.rounds ? '审阅 / 复审' : '审阅' } : r));
 		if (!out) out = found;
 		else if (!out.roles.length && found.roles.length) out = { ...out, roles: found.roles };
 		if (out.roles.length) break;
@@ -586,7 +589,7 @@ export const noFixNeeded = (task: unknown, state?: { status?: string } | null): 
 };
 
 /**
- * The names of the layers of a /work review loop — 审阅 → 修复 (或前后端修复) → 复审, numbered when it
+ * The names of the layers of a /work review loop — 审阅 → 修复 → 复审, numbered when it
  * goes round more than once — and of a backend-only developer when the frontend is its own step.
  * null: the layer's own name stands.
  */
@@ -609,7 +612,8 @@ const loopLabels = (layers: unknown[][]): (string | null)[] => {
 		}
 		if (isFix(s)) {
 			fixN += 1;
-			const base = s.size > 1 ? '前后端修复' : s.has('fix_frontend') ? '前端修复' : '修复';
+			// fixed apart, the layer's meter (0/2) and its two engines say so; the tooltip names each side
+			const base = s.has('fix') ? '修复' : '前端修复';
 			return fixes > 1 ? `${base}·${fixN}` : base;
 		}
 		if (s.size === 1 && s.has('dev') && split) return '后端开发';

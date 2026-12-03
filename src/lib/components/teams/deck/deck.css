@@ -1026,6 +1026,11 @@ button.dk-crew-hit:focus-visible {
 	padding-top: 0.55rem;
 	font-size: 12px;
 }
+.dk-row > .dk-strategy:first-child {
+	margin-top: 0;
+	border-top: 0;
+	padding-top: 0;
+}
 .dk-strategy-facts {
 	display: flex;
 	flex-direction: column;
@@ -1061,7 +1066,7 @@ button.dk-crew-hit:focus-visible {
 }
 .dk-strategy-roles {
 	display: grid;
-	grid-template-columns: repeat(auto-fill, minmax(15.5rem, 1fr));
+	grid-template-columns: repeat(auto-fill, minmax(19rem, 1fr));
 	gap: 0.15rem 1.2rem;
 	margin: 0;
 	padding: 0;
@@ -1099,8 +1104,9 @@ button.dk-crew-hit:focus-visible {
 	white-space: nowrap;
 }
 .dk-role-alt {
-	flex: none;
-	max-width: 45%;
+	flex: 0 1 auto;
+	min-width: 0;
+	max-width: 38%;
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;

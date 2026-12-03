@@ -770,7 +770,11 @@
 						</p>
 					{/if}
 					<p class="mt-2.5 text-2xs leading-relaxed text-gray-400 dark:text-gray-500" data-home-deploy-note>
-				{#if workflow === 'auto'}
+				{#if workflow === 'work' && workPreview}
+					{previewStrategy?.audit
+						? `这一档包含${previewStrategy.audit.text}`
+						: '这一档跳过交付前独立审查'}（可在「设置 → Hermes 模型」调整），完成后自动合并推送部署并清理分支。
+				{:else if workflow === 'auto'}
 					涉及仓库代码变更时自动切入 /work 快速（默认跳过交付前 Codex 审查，按「设置 → Hermes 模型」中快速精简配置），完成后自动合并推送部署并清理分支；纯调研或零改动自动清理空分支。
 				{:else if workPreset === 'deep'}
 					深度多模型档默认包含交付前 Codex 2 轮审查（可在「设置 → Hermes 模型」调整），完成后自动合并推送部署并清理分支。

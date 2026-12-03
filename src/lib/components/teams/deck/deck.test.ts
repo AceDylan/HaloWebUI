@@ -417,9 +417,9 @@ describe('the /work review loop in the chain', () => {
 		t('t10', 'review', ['t8', 't9'])
 	];
 
-	it('审阅 → 前后端修复 → 复审, numbered when it goes round twice', () => {
+	it('审阅 → 修复 (apart: its meter) → 复审, numbered when it goes round twice', () => {
 		const nodes = layerPipeline(loop, new Map());
-		expect(nodes.map((n) => n.label)).toEqual(['规划', '后端开发', '前端开发', '审阅', '前后端修复·1', '复审·1', '前后端修复·2', '复审·2']);
+		expect(nodes.map((n) => n.label)).toEqual(['规划', '后端开发', '前端开发', '审阅', '修复·1', '复审·1', '修复·2', '复审·2']);
 		expect(nodes[4].meter).toEqual({ done: 0, total: 2 });
 	});
 

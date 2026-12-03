@@ -201,7 +201,8 @@
 				key: t.key,
 				member: t.member,
 				runner: t.executor,
-				step: taskStep(t)?.label ?? '',
+				// the step as the chain names it (后端开发, 复审·2 …)
+				step: pipeNodes.find((n) => n.taskIds?.includes(t.id))?.label ?? taskStep(t)?.label ?? '',
 				run: run ? runLine(run.runner, run.model, run.effort) : '',
 				planned: !!run?.planned,
 				moved: moved?.to ? `${switchLine(moved)}${moved.reason ? `：${moved.reason}` : ''}` : ''

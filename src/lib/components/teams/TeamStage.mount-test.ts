@@ -649,7 +649,7 @@ describe('TeamChatCard (派发方式「协作台」 in a chat)', () => {
 		const labels = [...target.querySelectorAll('[data-team-chat-pipeline] [data-pipe-node]')].map((n: any) =>
 			n.querySelector('.dk-stop-label span')?.textContent?.trim()
 		);
-		expect(labels).toEqual(['规划', '规划审阅', '后端开发', '前端开发', '审阅', '前后端修复·1', '复审·1', '前后端修复·2', '复审·2']);
+		expect(labels).toEqual(['规划', '规划审阅', '后端开发', '前端开发', '审阅', '修复·1', '复审·1', '修复·2', '复审·2']);
 		const now = target.querySelector('[data-team-chat-now-task="T3"]');
 		expect(now.textContent).toContain('codex-dev');
 		expect(now.textContent).toContain('gpt-6.2-astra (xhigh)');

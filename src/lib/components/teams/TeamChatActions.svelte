@@ -527,7 +527,7 @@
 									disabled={!!busy}
 									on:click={() => retryOn(task, runner)}
 									data-team-chat-backup={runner}
-									><EngineMark {runner} />{busy === `retry:${task.id}` ? '排队中…' : `改用 ${runnerLabel(runner)}`}</button
+									>{busy === `retry:${task.id}` ? '排队中…' : `改用 ${runnerLabel(runner)}`}</button
 								>
 							{/each}
 							{#if diagnosis?.action_label}

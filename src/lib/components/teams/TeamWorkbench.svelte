@@ -245,7 +245,8 @@
 	$: leadChange = live?.team.change ?? null;
 	$: leadModel =
 		live?.team.lead_model?.model ?? team?.plan?.lead_model?.model ?? team?.plan?.lead?.model ?? '';
-	$: fallbacks = tasks.filter((t) => taskRunner(t).changed).length;
+	// moved to another runner (a step stopped for you to pick one is not a switch: the head asks for it)
+	$: fallbacks = tasks.filter((t) => taskRunner(t).changed && !needsRunner(t, states.get(t.id))).length;
 	// When the team finishes, the conclusion becomes the default view beside the board (once).
 	$: if (!replay && phase === 'completed' && !asideTouched && asideTab !== 'conclusion')
 		asideTab = 'conclusion';
@@ -929,7 +930,6 @@
 			</svelte:fragment>
 			{#if team?.status === 'running' && workStrategy && strategyOpen}
 				<div class="dk-row" id="deck-strategy-detail" data-mission-strategy-detail>
-					<p class="m-0 text-xs text-gray-600 dark:text-gray-300">{strategy}</p>
 					<StrategyDetail strategy={workStrategy} />
 				</div>
 			{/if}

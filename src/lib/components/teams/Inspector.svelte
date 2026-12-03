@@ -41,7 +41,6 @@
 		type Tone
 	} from './model';
 	import { elapsed, now } from './clock';
-	import EngineMark from './deck/EngineMark.svelte';
 	import {
 		backupOf,
 		needsRunner,
@@ -385,7 +384,11 @@
 			{#if task}
 				<div class="flex items-center gap-2 flex-wrap">
 					<span class="font-mono text-xs font-semibold text-gray-500">#{task.key}</span>
-					<StatusChip status={state?.sub_status} size="sm" />
+					<StatusChip
+						status={waitingRunner ? 'waiting_user' : state?.sub_status}
+						label={waitingRunner ? '等你换执行来源' : null}
+						size="sm"
+					/>
 					{#if task.attempts > 0}<span class="text-xs text-gray-400">{task.attempts} 次执行</span
 						>{/if}
 				</div>
@@ -501,7 +504,7 @@
 				等待前置任务：{waitingFor.map((k) => `#${k}`).join('、')} 完成后才会开始（由派发器检查依赖，不会提前执行）。
 			</div>
 		{/if}
-		{#if task.block_reason && !replay}
+		{#if task.block_reason && !replay && !waitingRunner}
 			<div
 				class="rounded-xl border border-red-500/20 bg-red-500/[0.07] px-3 py-2 text-xs text-red-800 dark:text-red-200 whitespace-pre-wrap break-words"
 			>
@@ -600,9 +603,11 @@
 		{#if waitingRunner}
 			<div class="need-runner rounded-xl border px-3 py-2 text-xs" data-task-needs-runner>
 				<div class="font-semibold text-violet-800 dark:text-violet-200">等你换执行来源</div>
-				<p class="mt-1 text-gray-700 dark:text-gray-200">
-					{runnerLabel(task.executor)} 现在不可用{pauses ? '，这一步设为暂停问你（不会自动换）' : ''}。选一个执行来源重试：
+				<p class="mt-1 whitespace-pre-wrap break-words text-gray-700 dark:text-gray-200">
+					{task.block_reason ||
+						`${runnerLabel(task.executor)} 现在不可用${pauses ? '，这一步设为暂停问你（不会自动换）' : ''}`}
 				</p>
+				<p class="mt-1 text-gray-500">选一个执行来源重试{backups.length ? '：' : '（下面「换执行来源」）'}</p>
 				{#if backups.length}
 					<div class="mt-2 flex flex-wrap gap-1.5">
 						{#each backups as runner (runner)}
@@ -612,7 +617,7 @@
 								disabled={retrying}
 								on:click={() => retryOn(runner)}
 								data-task-backup={runner}
-								><EngineMark {runner} />改用 {runnerLabel(runner)} 重试</button
+								>改用 {runnerLabel(runner)} 重试</button
 							>
 						{/each}
 					</div>
@@ -623,7 +628,7 @@
 			<div class="flex flex-wrap items-center gap-2" data-task-retry-bar>
 				<button
 					type="button"
-					class="tm-btn-primary !py-1.5 !text-xs"
+					class="{waitingRunner && backups.length ? 'tm-btn-ghost' : 'tm-btn-primary'} !py-1.5 !text-xs"
 					disabled={retrying}
 					on:click={() => retry()}>{retrying ? '正在重试…' : '重试这个任务'}</button
 				>

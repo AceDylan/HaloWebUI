@@ -114,6 +114,16 @@
 				>{runText}</span
 			>
 		{/if}
+		<button
+			type="button"
+			class="mt-more"
+			aria-label="{task.key} 详情"
+			on:click={() => dispatch('inspect', task.id)}
+			data-track-inspect={task.id}
+			>详情<svg class="size-3" viewBox="0 0 12 12" fill="none" aria-hidden="true"
+				><path d="m4.5 3 3 3-3 3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" /></svg
+			></button
+		>
 	</div>
 
 	{#if moved}
@@ -148,8 +158,8 @@
 		</div>
 	{/if}
 
-	<div class="mt-pod-foot">
-		{#if deps.length}
+	{#if deps.length}
+		<div class="mt-pod-foot">
 			<span class="mt-deps" data-track-deps
 				><span aria-hidden="true">←</span>{#each deps as d (d.id)}<button
 						type="button"
@@ -161,16 +171,6 @@
 						data-track-dep={d.key}>{d.key}</button
 					>{/each}</span
 			>
-		{/if}
-		<button
-			type="button"
-			class="mt-more"
-			aria-label="{task.key} 详情"
-			on:click={() => dispatch('inspect', task.id)}
-			data-track-inspect={task.id}
-			>详情<svg class="size-3" viewBox="0 0 12 12" fill="none" aria-hidden="true"
-				><path d="m4.5 3 3 3-3 3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" /></svg
-			></button
-		>
-	</div>
+		</div>
+	{/if}
 </article>

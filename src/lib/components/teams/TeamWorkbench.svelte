@@ -687,7 +687,7 @@
 								stroke-width="1.4"
 								stroke-linecap="round"
 							/></svg
-						>结论</a
+						><span>结论</span></a
 					>
 				{/if}
 				{#if team?.plan?.members?.length && team.status !== 'planning' && !replay}

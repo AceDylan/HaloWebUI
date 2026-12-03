@@ -194,4 +194,24 @@
 			min-height: 40px;
 		}
 	}
+	/* a folding / small tablet screen: the actions keep their icons (names on hover / for readers),
+	   so they fit beside the title instead of taking a row of their own */
+	@media (min-width: 640px) and (max-width: 899px) {
+		.dk-mission :global(.dk-mission-actions .tm-btn-ghost > span:not([class*='size-'])) {
+			position: absolute;
+			width: 1px;
+			height: 1px;
+			overflow: hidden;
+			clip: rect(0 0 0 0);
+			white-space: nowrap;
+		}
+		.dk-mission :global(.dk-mission-actions .tm-btn-ghost) {
+			min-width: 40px;
+			min-height: 36px;
+			justify-content: center;
+		}
+		.dk-mission :global(.dk-mission-title) {
+			flex-basis: 16rem;
+		}
+	}
 </style>

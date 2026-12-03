@@ -626,7 +626,7 @@ def test_fix_run_is_bounded_and_committed(pkg, repo, tmp_path, monkeypatch, real
     inner = int(argv[argv.index("--timeout") + 1])
     assert inner == deploy.FIX_TIMEOUT and kwargs["timeout"] > inner
     assert kwargs["env"]["RECLAUDE_AUTO_CONTINUE"] == "0" and kwargs["env"]["RUNNER_SUPPRESS_NOTIFY"] == "1"
-    assert "Codex 审查修复" in _git(repo, "log", "-1", "--format=%s")
+    assert "交付前独立审查修复" in _git(repo, "log", "-1", "--format=%s")
 
     def hangs(argv, **kwargs):
         raise subprocess.TimeoutExpired(argv, kwargs["timeout"])

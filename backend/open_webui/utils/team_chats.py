@@ -65,7 +65,7 @@ def card_text(team: AgentTeamModel, *, backfill: bool = False) -> str:
         preset = meta.get("work_preset") or ""
         if preset == "deep":
             return (f"🛠️ 已交给工作流「{title}」（深度多模型）：按 /work 执行器配置依次双方案对比拍板 → "
-                    f"设计互审 → 前后端分拆开发 → Codex 2 轮审查并自动发布{files}。"
+                    f"设计互审 → 前后端分拆开发 → 交付前独立审查并自动发布{files}。"
                     "进度在下面的卡片里实时更新，做完后完整结果会发回这个对话。")
         if preset == "fast":
             return (f"🛠️ 已交给工作流「{title}」（快速精简）：按 /work 执行器配置依次规划 → 开发 → 审阅修复 → "

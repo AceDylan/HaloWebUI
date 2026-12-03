@@ -1,0 +1,277 @@
+# /work 策略引擎：配置与接口契约
+
+给设置页编辑器、对话卡 / 协作台前端的接口契约。后端实现在分支 `feat/work-strategy`：
+
+- `integrations/hermes-plugin/halowebui-teams/work_strategy.py`：配置模型、校验、旧配置换算、解析（计划展开与预览共用一个函数）、保存 / 回退、`/work help`。
+- `integrations/hermes-plugin/halowebui-teams/runners.py`：执行器能力表（`SPECS` 是唯一清单）、按次参数拼装 `run_args`、不等探针的可用状态 `peek`。
+- `deploy.py`：交付前独立审查读团队冻结的策略；`reclaude.py`：派发时按次传模型 / 强度。
+- HaloWebUI 代理：`backend/open_webui/routers/hermes.py`（`/api/v1/hermes/work-config*`，仅管理员）。
+
+## 1. 概念
+
+| 概念 | 说明 |
+| --- | --- |
+| 执行器（runner） | officlaude / cchclaude / anyclaude / reclaude / codex / offiagy / agy / hermes。能力见第 6 节。以后新增执行器只需在 `runners.SPECS` 加一条。 |
+| 席位（seat） | 可复用的分工组合 `{id, label, runner, fallback[], model, effort, on_fail}`。`model` / `effort` 为空 = 沿用执行器自己的默认；`on_fail`：`fallback` 自动切备用（默认）/ `pause` 暂停问我。备用链可以跨家族。 |
+| 档位（profile） | 默认（配置顶层）、深度（`presets.deep`）、快速（`presets.fast`），互相独立。 |
+| 主环节（steps） | `plan` 规划 / 方案顾问、`plan_review` 规划审阅 / 主控、`dev` 后端 / 全栈开发、`frontend` 前端开发、`review` 审阅（修复）。每个引用一个席位或自定义执行器。 |
+| 细分环节（substeps） | 默认 `null` = 继承主环节：`plan_alt` 第二方案（继承 `plan`）、`plan_merge` 摸底与方案合成（继承 `plan_review`，分拆开发且不做 UI 互审时也写派活单）、`design` 设计稿（继承 `plan_review`）、`copy_review` 交互文案审稿（继承 `plan`）、`design_final` 设计定稿（继承 `plan_review`）。 |
+| 审修策略（review） | 最终审阅（`review` 环节）审出问题怎么修。`fix_by`：`reviewer` 审阅者直接修（旧行为、默认）/ `author` 原作者修 / `fixer` 指定修复者；`split`：`together` 一起修 / `separate` 前后端分开修；`rounds`：修完复审 0–2 轮。 |
+| 交付前独立审查（audit） | 开关仍是 `codex_review`（键名不变，界面称「交付前独立审查」）。`reviewer` 审查者、`rounds` 1–3 轮（默认 2）、`fixer` 不通过后的修复者（`null` = 自动：Claude 家族按顺序挑，命令点名了 Claude 执行器就锁定它，等价于旧行为）、`fixer_frontend`（`null` = 同 `fixer`）、`split`。 |
+
+## 2. 配置结构
+
+存在 `~/.hermes/halo-teams-runners.json` 的 `work` 键，`version: 2`。默认档在顶层，深度 / 快速在 `presets`：
+
+```json
+{
+  "version": 2,
+  "seats": [
+    {"id": "planner", "label": "规划席", "runner": "offiagy", "fallback": ["agy"], "model": "", "effort": "", "on_fail": "fallback"},
+    {"id": "plan_reviewer", "label": "规划审阅席", "runner": "officlaude", "fallback": ["cchclaude", "anyclaude", "reclaude"], "model": "", "effort": "", "on_fail": "fallback"},
+    {"id": "backend", "label": "后端席", "runner": "codex", "fallback": [], "model": "gpt-6.2-astra", "effort": "xhigh", "on_fail": "fallback"},
+    {"id": "frontend", "label": "前端席", "runner": "offiagy", "fallback": ["agy"], "model": "", "effort": "", "on_fail": "fallback"},
+    {"id": "reviewer", "label": "审阅席", "runner": "officlaude", "fallback": ["cchclaude", "anyclaude", "reclaude"], "model": "", "effort": "", "on_fail": "fallback"},
+    {"id": "auditor", "label": "独立审查席", "runner": "codex", "fallback": [], "model": "", "effort": "", "on_fail": "fallback"}
+  ],
+  "plan_review": true, "dual_plan": false, "plan_approval": false, "ui_review": false, "split_dev": true, "codex_review": false,
+  "steps": {
+    "plan":        {"seat": "planner", "runner": "offiagy", "fallback": ["agy"], "model": "", "effort": "", "on_fail": "fallback"},
+    "plan_review": {"seat": "plan_reviewer", "...": "..."},
+    "dev":         {"seat": "backend", "...": "..."},
+    "frontend":    {"seat": null, "runner": "cchclaude", "fallback": ["anyclaude"], "model": "opus", "effort": "high", "on_fail": "pause"},
+    "review":      {"seat": "reviewer", "...": "..."}
+  },
+  "substeps": {"plan_alt": null, "plan_merge": null, "design": null, "copy_review": null, "design_final": null},
+  "review": {"fix_by": "author", "split": "separate", "rounds": 1, "fixer": null, "fixer_frontend": null},
+  "audit": {"reviewer": {"seat": "auditor", "...": "..."}, "rounds": 2, "fixer": null, "fixer_frontend": null, "split": "together"},
+  "presets": {"deep": {"...": "同上一档的全部字段（六个开关、steps、substeps、review、audit）"}, "fast": {"...": "..."}}
+}
+```
+
+### 环节引用（step ref）
+
+- **引用席位**：`{"seat": "<id>"}`。读出来时会带上席位当前的 `runner / fallback / model / effort / on_fail`（只读镜像，给旧读者用）；写入时有 `seat` 就以席位为准，其余字段忽略。
+- **自定义**：`{"seat": null, "runner": "...", "fallback": [...], "model": "", "effort": "", "on_fail": "fallback"}`（`seat` 可省略）。
+- **继承**：细分环节、修复者写 `null`（或省略、`{}`、`{"inherit": true}`）。
+
+### 字段约束（不满足时保存返回 400，中文、指明哪档哪步）
+
+| 字段 | 约束 |
+| --- | --- |
+| `seats[].id` | `^[a-z][a-z0-9_-]{0,31}$`，不能重复；被引用的席位不能删除（会列出被哪几档哪几步使用）。 |
+| `seats[].label` | 1–20 个字，不能重复。 |
+| `runner` / `fallback` | 必须是已知执行器；`fallback` 不重复、不含首选。最多 24 个席位。 |
+| `model` | 只有能按次指定模型的执行器可填（见第 6 节）；字母数字开头，只含字母数字和 `. _ - : / @ + [ ]`，最长 128。 |
+| `effort` | 只有能按次指定强度的执行器可填，取值见第 6 节。 |
+| `on_fail` | `fallback` / `pause`。 |
+| `review.fix_by` | `reviewer` / `author` / `fixer`；选 `fixer` 必须给 `review.fixer`。 |
+| `review.split` / `audit.split` | `together` / `separate`。纯后端需求或没开前后端分拆时自动按一起修执行（预览会提示）。 |
+| `review.rounds` | 0 / 1 / 2（整数）。`fix_by = reviewer` 时不复审，此值不生效。 |
+| `audit.rounds` | 1 / 2 / 3（整数）。 |
+| `audit.reviewer` 及其备用 | 必须能做只读审查（不能是 Hermes）。 |
+| `audit.fixer` / `fixer_frontend` 及其备用 | 必须是外部执行器（不能是 Hermes：发布流水线没法同步等任务板上的 Hermes 任务）。 |
+
+### 校验错误样例（`{"error": {"message": ...}}`，HTTP 400）
+
+```
+默认工作流 · 后端 / 全栈开发：引用的席位「nope」不存在
+席位「规划席」：agy 不能按次指定模型（agy 跟随 Hermes 网关 gemini-chat 的模型），请留空沿用它自己的设置
+席位「审阅席」：官方 Claude 的思考强度只能是 low / medium / high / xhigh / max
+深度多模型 · 交付前独立审查 · 审查者：Hermes 不能在发布流水线里审查（…），请换一个外部执行器
+默认工作流 · 审修策略 · 修复者：选了「指定修复者」就要选一个席位或自定义执行器
+默认工作流 · 审修策略 · 修完复审轮数：只能是 0 / 1 / 2
+席位「GPT 审阅」还在被使用：默认工作流 · 审阅修复；先把这些环节换成别的席位或自定义，再删除它
+presets 必须包含深度（deep）和快速（fast）两档配置
+```
+
+## 3. 接口
+
+Hermes 插件（api_server，同 `/v1/runs` 的密钥）与 HaloWebUI 代理（管理员）一一对应：
+
+| Hermes | HaloWebUI | 说明 |
+| --- | --- | --- |
+| `GET /v1/halo-teams/work-config` | `GET /api/v1/hermes/work-config` | 读配置（不会等可用性探针） |
+| `PUT /v1/halo-teams/work-config` | `PUT /api/v1/hermes/work-config` | 保存（version 2 或旧格式），返回同 GET |
+| `POST /v1/halo-teams/work-config/preview` | `POST /api/v1/hermes/work-config/preview` | 预览草稿，不保存、不调模型 |
+| `POST /v1/halo-teams/work-config/rollback` | `POST /api/v1/hermes/work-config/rollback` | 回退到上一次保存之前的版本（再点一次 = 前进回来） |
+
+HaloWebUI 代理只校验形状（422），值由 Hermes 校验并返回中文 400；Hermes 版本过旧（没有这些路由）时代理返回 501「这个 Hermes 还不支持网页配置 /work…」。
+
+### GET 响应
+
+```jsonc
+{
+  // —— 旧字段，含义不变（旧设置页继续可用）——
+  "config":   {"plan_review": true, "...": "...", "steps": {"plan": {"runner": "offiagy", "fallback": ["agy"]}, "...": "..."}, "presets": {"deep": {}, "fast": {}}},
+  "defaults": {"...": "内置默认，旧格式"},
+  "runners":  [/* 第 6 节的能力表，每项也含旧字段 name/label/engine/family/note/native */],
+  "steps_meta":   [{"key": "plan", "label": "规划 / 方案顾问", "hint": "...", "optional": false}],
+  "presets_meta": [{"key": "default", "preset": "", "command": "/work", "label": "默认工作流", "hint": "..."}],
+  // —— 新字段 ——
+  "version": 2,
+  "strategy": {/* 第 2 节结构：当前生效的配置（旧文件已换算） */},
+  "strategy_defaults": {/* 内置默认，第 2 节结构：恢复本档默认 / 恢复全部默认用 */},
+  "substeps_meta": [{"key": "plan_alt", "label": "第二方案", "inherits": "plan", "inherits_label": "规划 / 方案顾问", "when": "dual_plan", "hint": "..."}],
+  "options": {
+    "on_fail": [{"value": "fallback", "label": "自动切备用"}, {"value": "pause", "label": "暂停问我"}],
+    "fix_by": [{"value": "reviewer", "label": "审阅者直接修"}, {"value": "author", "label": "原作者修"}, {"value": "fixer", "label": "指定修复者"}],
+    "split": [{"value": "together", "label": "一起修"}, {"value": "separate", "label": "前后端分开修"}],
+    "review_rounds": [0, 1, 2], "audit_rounds": [1, 2, 3],
+    "scenarios": [{"value": "fullstack", "label": "全栈需求"}, {"value": "backend", "label": "纯后端需求"}, {"value": "nodesign", "label": "不要设计稿"}],
+    "max_seats": 24
+  },
+  "seat_usage": {"backend": ["默认工作流 · 后端 / 全栈开发", "深度多模型 · 后端 / 全栈开发"], "auditor": ["..."]},
+  "source": "builtin | legacy | v2",          // 没有 work 键 / 旧格式 / 新格式
+  "previous": {"saved_at": 1764700000, "builtin": false} | null,   // 可回退时有值；builtin=true 表示上一版是内置默认
+  "preview": {"default": {/* 第 4 节 */}, "deep": {}, "fast": {}},   // 每档全栈需求的预览
+  "help": "<b>工作流 /work</b>\n/work 需求 —— 当前默认流程：…"      // TG/QQ 发的 /work help（Telegram HTML）
+}
+```
+
+### PUT 请求
+
+- **新格式**：带 `"version": 2` 的第 2 节结构（必须有 `seats`、六个开关、五个主环节、`presets.deep` / `presets.fast`；`substeps` / `review` / `audit` 可省略，省略按内置默认）。保存的值等于内置默认时删除 `work` 键。
+- **旧格式**（旧前端，不带 `version`）：只含六个开关 + `steps{runner, fallback}` + `presets`。
+  - 文件里还是旧格式 / 没有：照旧保存旧格式（文件内容与以前一致）。
+  - 文件里已是新格式：开关照搬；某环节的 `runner / fallback` 与当前解析结果相同就保留原席位引用（含模型 / 强度）；不同就改成自定义（执行器没变时保留模型 / 强度）；席位、细分环节、审修策略、独立审查配置原样保留。不会清空新字段，也不会 500。
+- 响应同 GET。
+
+### POST preview
+
+请求（都可省略）：
+
+```json
+{"config": {/* 草稿，version 2 或旧格式；省略 = 已保存的配置 */}, "preset": "default|deep|fast", "scenario": "fullstack|backend|nodesign", "named": "cchclaude"}
+```
+
+`named` 模拟命令点名执行器（`/work cchclaude 需求`）。草稿不合法时返回 `{"ok": false, "error": "<同保存时的中文错误>"}`（HTTP 200），合法时返回 `{"ok": true, ...第 4 节}`。
+
+### POST rollback
+
+无请求体。没有可回退的版本时 400「还没有可以回退的上一次保存」。成功返回 GET 的内容 + `"rolled_back": true`。
+
+## 4. 解析结果（预览、计划、`/work help`、卡片共用）
+
+`work_strategy.build()` 同时产出计划的成员 / 任务和下面的预览，所以预览里的标题、执行器与实际计划一致。
+
+```jsonc
+{
+  "preset": "deep", "preset_label": "深度多模型", "command": "/work 深度",
+  "scenario": "fullstack", "scenario_label": "全栈需求", "named": {"claude": "cchclaude"},
+  "flow": "officlaude（不行依次换 …） 摸底 → … → 交付前独立审查（Codex，最多 2 轮） → 提交推送部署清理",
+  "steps": [
+    {
+      "task": "T1", "title": "Claude 摸底（查代码 / 查现状）", "member": "plan-reviewer", "depends_on": [],
+      "step": "plan_merge", "step_label": "摸底与方案合成",
+      "runner": "officlaude", "model": "", "effort": "",      // 实际起始执行器（命令点名时是点名的那个）及按次参数
+      "fallback": ["cchclaude", "anyclaude", "reclaude"],     // 会自动切的备用（点名或暂停时为空）
+      "backup": [],                                           // on_fail=pause 时：可手动选的备用
+      "on_fail": "fallback",
+      "seat": "plan_reviewer", "seat_label": "规划审阅席",
+      "source": "seat | custom | inherit | author | auto",     // 来自席位 / 自定义 / 继承主环节 / 原作者修 / 自动（Claude 家族）
+      "custom": false, "inherits": "plan_review", "inherits_label": "规划审阅 / 主控",
+      "locked": false,                                        // 被命令点名锁定
+      "auto": "",                                             // "claude"：独立审查后的自动修复者
+      "status": {"state": "ok | quota | down | unknown", "available": true, "reason": "可用"}
+    },
+    // …每个计划任务一条；开启独立审查时再加 step = audit / audit_fix / audit_fix_frontend（task 为 null）
+  ],
+  "skipped": [{"step": "frontend", "step_label": "前端开发", "reason": "纯后端需求，跳过前端"}],
+  "review": {"fix_by": "author", "fix_by_label": "原作者修", "split": "separate", "split_effective": "separate", "rounds": 1,
+             "text": "原作者修 · 前后端分开修 · 复审 1 轮"},
+  "audit": {"enabled": true, "rounds": 2, "split": "together", "split_effective": "together",
+            "reviewer": {/* role brief，见第 7 节 */}, "fixer": {"auto": "claude", "...": "..."}, "fixer_frontend": null,
+            "text": "交付前独立审查（Codex，最多 2 轮）"},
+  "warnings": [
+    "后端 / 全栈开发和审阅修复最终都由 codex 来做，审阅不够独立",
+    "规划 / 方案顾问：offiagy 现在不可用（未登录），而且没有备用",
+    "交付前独立审查由 cchclaude 做：没有只读沙箱：按任务说明只读，…"
+  ],
+  "task_count": 12, "member_count": 7
+}
+```
+
+环节键（`step`）：`plan` `plan_review` `dev` `frontend` `review` `plan_alt` `plan_merge` `design` `copy_review` `design_final` `fix` `fix_frontend` `audit` `audit_fix` `audit_fix_frontend`。
+
+审修策略展开成的任务（计划是冻结的静态任务图）：
+
+| 策略 | 任务 |
+| --- | --- |
+| 审阅者直接修 | `review`「X 审阅并修复问题」（与旧版逐字一致） |
+| 原作者修 / 指定修复者，一起修 | `review`「X 审阅并列出问题（不改代码）」→ `fix`「Y 修复审阅问题」→（每轮复审）`review`「X 复审修复结果」→ … |
+| 分开修 | `fix`「Y 修复审阅问题（后端）」与 `fix_frontend`「Z 修复审阅问题（前端）」并行，复审依赖两者 |
+
+审阅者把问题写进 `.halo/review.md`（每条标【后端】/【前端】、文件、问题、改法，最后一行 `结论：通过` / `结论：需要修复`）；修复任务说明里写明「结论为通过或没有归你修的问题时，写一句无需修复的回执后直接结束」；最后一轮复审剩小问题直接修掉并说明，重大分歧按 `QUESTION:` 协议暂停。原作者修 = 后端问题给后端 / 全栈开发者，前端问题给前端开发者（一起修时全部给后端 / 全栈开发者）。
+
+## 5. 失败、点名与切换
+
+- 首选不可用：`on_fail = fallback` 沿备用链切（计划时、启动前、运行中三个时机都一样）；`on_fail = pause` 不切，任务停下，原因「指定的执行来源不可用（codex；这一步设为不可用时暂停问你，备用可选 officlaude，请选择执行来源后重试）」。
+- 命令点名（`/work cchclaude 需求`）：同家族的环节锁定为点名的执行器，不自动切；锁定到别的执行器时，环节为原执行器设的模型 / 强度不带过去（用点名执行器自己的默认）。独立审查的审查者 / 修复者同理；自动修复者仍按旧规则尊重点名的 Claude 执行器。
+- 备用执行器、用户手动换的执行器都用它们自己的默认模型 / 强度（`runner_settings` 按执行器名存）。
+- 切换记录：任务的 `trail[]`（`{from, to, reason, phase}`）+ 时间线 `halo_runner` 事件；发布流水线里审查者 / 修复者的切换记在 `deploy.audit_switches[]`。
+
+## 6. 执行器能力表
+
+| 执行器 | 按次模型 | 按次强度（取值） | 模型列表来源 | 交付前独立审查 |
+| --- | --- | --- | --- | --- |
+| officlaude / cchclaude / anyclaude / reclaude | 能：runner 命令 `--` 之后把 `--model` 交给 Claude CLI（run 与 answer 都带） | 能：`--` 之后 `--effort`（low / medium / high / xhigh / max） | 手填（提示 fable / opus / sonnet），保存过的模型会记住 | 能，但没有只读沙箱：按说明只读，结论取回答最后一行 `VERDICT: PASS/FAIL`，审查时改了分支或工作区判无结论（暂停合并） |
+| codex | 能：`codex-run.sh --model`（run 与 answer） | 能：`--reasoning-effort`（minimal / low / medium / high / xhigh） | 手填，记住 | 能：`--audit` 只读沙箱 + runner 解析的 `review_verdict` |
+| offiagy | 能：每次运行写一份 `{"offiagy_model": ...}` 文件，用 `HALO_TEAMS_RUNNERS_FILE` 指给 `agy_runner.py`（不改全局 `offiagy_model`） | 不能单独指定（档位体现在模型 ID 里） | `offiagy models`（缓存一小时，读配置时不等待） | 同 Claude 家族（按说明只读 + VERDICT 行） |
+| agy | 不能（跟随 Hermes 网关 gemini-chat 的模型） | 不能 | — | 同上 |
+| hermes | 能：成员任务的 `model_override`（Hermes 已配置的模型） | 能：成员任务的 `reasoning_effort`（none / minimal / low / medium / high / xhigh / max / ultra），不改 Hermes 默认思考强度 | Hermes `config.yaml` 已配置的模型 | 不能（也不能在发布流水线里修复） |
+
+`GET` 的 `runners[]` 每项：
+
+```json
+{"name": "codex", "label": "codex", "engine": "Codex", "family": "codex", "note": "...", "native": false,
+ "model": {"per_run": true, "via": "flag", "how": "codex-run.sh 的 --model，只对这一次运行生效", "source": "manual", "free_text": true,
+           "choices": [{"id": "gpt-6.2-astra", "name": "gpt-6.2-astra", "remembered": true}]},
+ "effort": {"per_run": true, "via": "flag", "how": "codex-run.sh 的 --reasoning-effort", "choices": ["minimal", "low", "medium", "high", "xhigh"]},
+ "default": "gpt-6.2-astra (high)",
+ "audit": {"can": true, "mode": "sandbox", "note": "只读沙箱 + runner 解析的结论（codex-run.sh --audit）"},
+ "pipeline": true,
+ "status": {"state": "ok", "available": true, "reason": "已登录"}}
+```
+
+`status.state = unknown` 表示还没探测过（读配置时会在后台补测一次，不阻塞）。
+
+## 7. 团队、任务、对话卡能拿到的数据
+
+计划和团队都冻结了策略：保存新配置只影响之后的新任务，运行中的团队（含发布流水线的独立审查）用启动时的快照。
+
+| 位置 | 字段 | 形状 / 空值 |
+| --- | --- | --- |
+| 计划（HaloWebUI `team.plan`） | `strategy` | 完整快照：`{version, preset, preset_label, command, flow, scenario{backend_only, skip_design, named}, flags, roles{step: role brief}, review{...}, audit{...}}`；非 /work 计划没有 |
+| 计划成员 `plan.members[]` | `runner_settings` | `{"codex": {"model": "...", "effort": "..."}}`，没设时没有此键 |
+|  | `on_fail` / `backup` | 只有暂停问我的成员有：`"pause"` / `["officlaude"]` |
+| 计划任务 `plan.tasks[]` | `step` | 环节键（第 4 节） |
+| Hermes 快照 `live.team` | `strategy` | 简版：`{version, preset, preset_label, command, flow, scenario, review, audit{enabled, rounds, split, split_effective, text, reviewer, fixer, fixer_frontend}, roles{step: role brief}}`；非 /work 团队没有 |
+| `live.tasks[]` | `step`, `step_label` | 非 /work 团队没有 |
+|  | `model` | 实际执行器 · 模型（强度）标签，如 `gpt-6.2-astra (xhigh)`；运行前为空 |
+|  | `settings` | 该任务在当前执行器上设定的 `{model?, effort?}`；用默认时没有此键 |
+|  | `on_fail` | `"pause"` 或没有 |
+|  | `trail[]` | `{from, to, reason, phase, at}`，`to` 为 null 表示停下等你换 |
+|  | `current_run.runner_args` | 本次运行实际带的 `{model?, effort?}` |
+| `live.members[]` | `runner_settings` / `on_fail` / `backup` | 同计划成员 |
+| `live.team.deploy` | `audit` | `{reviewer, label, rounds, split, settings?}`（开始独立审查后才有） |
+|  | `audit_switches[]` | `{what: "审查者" / "修复者" / …, text: "codex 不可用（额度用完），改由 cchclaude 审查", at}` |
+| HaloWebUI 团队列表 / 卡片 `team` | `work_strategy` | `{preset, preset_label, flow, review{fix_by, fix_by_label, split_effective, rounds, text}, audit{enabled, rounds, text, reviewer, model} | null}`；非 /work 团队为 `null` |
+
+role brief：`{key, label, runner, fallback, model, effort, on_fail, seat, seat_label, source, inherits, locked, executor, member, auto?}`（`executor` = 点名后的实际起始执行器）。
+
+## 8. 旧配置换算规则
+
+没有 `version` 的旧配置读取时在内存里换算（文件不改，直到下一次保存）：
+
+- 默认档五个环节各生成一个席位：规划席 `planner`、规划审阅席 `plan_reviewer`、后端席 `backend`、前端席 `frontend`、审阅席 `reviewer`；外加独立审查席 `auditor`（codex，无备用）。
+- 深度 / 快速档某环节与默认档不同时另建席位，id `<席位>_<档>`、名称「深度 · 后端席」这类。
+- 细分环节全部继承；审修策略 = 审阅者直接修（复审轮数默认 1，仅在改成其他修法后生效）；独立审查 = codex · 最多 2 轮 · Claude 家族自动修 · 一起修。
+- 换算后的计划与升级前逐字一致：`tests/test_work_legacy.py` 用升级前代码生成的 465 组摘要（三种配置 × 三档 × 三种需求 × 三种点名，加 64 种开关组合）比对成员、执行器、兜底链、任务标题与说明；唯一的有意差异是流程文字里「Codex 2 轮审查」改称「交付前独立审查（Codex，最多 2 轮）」。`/work help` 对旧配置也逐字一致（同样只差这一处）。
+- 交付前独立审查的轮数：有冻结策略的团队用策略里的轮数；没有的（旧团队、多模型研发等其他工作流）照旧读项目发布配置 `codex_review_rounds`（默认 2）。
+
+## 9. 回滚
+
+- **回退配置**：`POST …/work-config/rollback`。上一版存在 `halo-teams-runners.work-prev.json`（与配置文件同目录，每次内容有变化的保存前写入）；回退时两者互换，所以再回退一次会回到回退前。
+- **手动恢复旧格式**：删掉 `halo-teams-runners.json` 里的 `work` 键 = 内置默认；或把 `work-prev.json` 里的 `work` 拷回去。
+- **回滚代码**：新格式文件里每个环节都同时写了解析后的 `runner` / `fallback`，旧代码读得懂（按每档每步的执行器和兜底照常工作）；席位、按次模型 / 强度、细分环节、审修策略、独立审查配置在旧代码里不生效。已在运行的团队计划里多出的字段旧代码会忽略。

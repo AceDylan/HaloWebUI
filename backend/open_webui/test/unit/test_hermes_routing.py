@@ -188,6 +188,82 @@ def test_work_config_routes_require_an_admin(monkeypatch):
     assert calls == [("GET", "admin"), ("PUT", "admin", payload)]
 
 
+def test_work_config_forwards_preview_and_rollback(monkeypatch):
+    calls = _world(monkeypatch, (200, {"ok": True, "flow": "x"}))
+    body = {"preset": "deep", "scenario": "backend", "named": "cchclaude"}
+    assert asyncio.run(hermes_routing.preview_work_config(None, USER, body)) == {"ok": True, "flow": "x"}
+    assert asyncio.run(hermes_routing.rollback_work_config(None, USER)) == {"ok": True, "flow": "x"}
+    path = "http://hermes.test/v1/halo-teams/work-config"
+    assert calls == [("POST", path + "/preview", body), ("POST", path + "/rollback", {})]
+
+
+def test_work_config_v2_fields_pass_through_and_new_routes_are_admin_only(monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from open_webui.routers.hermes import router
+    from open_webui.utils.auth import get_current_user
+
+    app = FastAPI()
+    app.include_router(router)
+    client = TestClient(app)
+    seat_ref = {"seat": "backend", "runner": "codex", "fallback": [], "model": "gpt-6.2-astra", "effort": "xhigh",
+                "on_fail": "fallback"}
+    profile = {
+        "plan_review": True, "dual_plan": False, "plan_approval": False, "ui_review": False, "split_dev": True,
+        "codex_review": True,
+        "steps": {step: {"seat": "backend"} for step in ("plan", "plan_review", "frontend", "review")} | {"dev": seat_ref},
+        "substeps": {"plan_alt": {"runner": "codex", "fallback": [], "effort": "high", "on_fail": "pause"}},
+        "review": {"fix_by": "fixer", "split": "separate", "rounds": 2, "fixer": {"seat": "backend"}},
+        "audit": {"reviewer": {"seat": "auditor"}, "rounds": 3, "split": "together"},
+    }
+    payload = {
+        "version": 2,
+        "seats": [{"id": "backend", "label": "后端席", "runner": "codex", "fallback": [], "model": "gpt-6.2-astra",
+                   "effort": "xhigh", "on_fail": "fallback"}],
+        **profile,
+        "presets": {"deep": profile, "fast": profile},
+    }
+    calls = []
+
+    async def save_config(_request, user, config):
+        calls.append(("PUT", config))
+        return {"config": config}
+
+    async def preview(_request, user, body):
+        calls.append(("PREVIEW", body))
+        return {"ok": True}
+
+    async def rollback(_request, user):
+        calls.append(("ROLLBACK",))
+        return {"rolled_back": True}
+
+    monkeypatch.setattr(hermes_routing, "save_work_config", save_config)
+    monkeypatch.setattr(hermes_routing, "preview_work_config", preview)
+    monkeypatch.setattr(hermes_routing, "rollback_work_config", rollback)
+    app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(role="user")
+    assert client.post("/work-config/preview", json={}).status_code in (401, 403)
+    assert client.post("/work-config/rollback").status_code in (401, 403)
+    app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(role="admin")
+    sent = client.put("/work-config", json=payload).json()["config"]
+    assert sent["version"] == 2 and sent["seats"] == payload["seats"]
+    assert sent["steps"]["dev"] == seat_ref and sent["steps"]["plan"]["seat"] == "backend"
+    assert sent["substeps"] == {"plan_alt": {"runner": "codex", "fallback": [], "effort": "high", "on_fail": "pause"}}
+    assert sent["review"] == {"fix_by": "fixer", "split": "separate", "rounds": 2,
+                              "fixer": {"seat": "backend", "fallback": []}}
+    assert sent["audit"] == {"reviewer": {"seat": "auditor", "fallback": []}, "rounds": 3, "split": "together"}
+    assert sent["presets"]["deep"]["review"]["fix_by"] == "fixer"
+    assert client.post("/work-config/preview", json={"config": payload, "preset": "deep", "scenario": "backend"}).json() \
+        == {"ok": True}
+    assert client.post("/work-config/rollback").json() == {"rolled_back": True}
+    assert calls[1][1]["config"] == sent and calls[1][1]["scenario"] == "backend" and calls[2] == ("ROLLBACK",)
+    # shapes are checked here, values by Hermes (its 400 says which profile and step, in Chinese)
+    assert client.put("/work-config", json={**payload, "steps": {**payload["steps"], "dev": {}}}).status_code == 422
+    assert client.put("/work-config", json={**payload, "review": {**profile["review"], "rounds": "2"}}).status_code == 422
+    assert client.put("/work-config", json={**payload, "version": 3}).status_code == 422
+    assert client.post("/work-config/preview", json={"scenario": "mobile"}).status_code == 422
+    assert len(calls) == 3
+
+
 # ---- AGY 优先 ----
 
 

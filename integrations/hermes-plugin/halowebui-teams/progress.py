@@ -349,8 +349,13 @@ def _event_text(kind: str, payload: dict) -> str:
             return f"{runner} 额度用完，约 {when} 自动继续"
         if phase == "question":
             return f"{runner} 停下来问你：{redact(payload.get('text') or '', 80)}"
-        return {"launched": f"已启动 {runner}", "continued": f"{runner} 续跑", "answered": f"{runner} 收到回答，继续",
-                "fallback": f"改由 {payload.get('to') or '下一个'} 执行"}.get(phase, f"{runner} {phase or ''}".strip())
+        if phase == "fallback":
+            why = redact(payload.get("reason") or "", 60)
+            return f"{runner} → {payload.get('to') or '下一个'}" + (f"：{why}" if why else "")
+        if phase == "unavailable":
+            return f"{runner} 不可用，等你换执行来源"
+        return {"launched": f"已启动 {runner}", "continued": f"{runner} 续跑",
+                "answered": f"{runner} 收到回答，继续"}.get(phase, f"{runner} {phase or ''}".strip())
     if kind in ("claimed", "spawned"):
         return "开始执行"
     return ""

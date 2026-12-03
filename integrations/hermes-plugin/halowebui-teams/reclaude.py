@@ -142,9 +142,11 @@ def _next_answer_id(rn: Runner, run_id: str) -> str:
     return f"{run_id}-a{n}"
 
 
-def _launch(unit: str, argv: list[str]) -> tuple[bool, str]:
+def _launch(unit: str, argv: list[str], extra_env: Optional[dict] = None) -> tuple[bool, str]:
+    """Start *argv* as a transient user unit. ``extra_env``: variables for this run only (a /work
+    step's own offiagy model, see runners.run_args)."""
     if _launcher["fn"] is not None:
-        return _launcher["fn"](unit, argv)
+        return _launcher["fn"](unit, argv, extra_env) if extra_env else _launcher["fn"](unit, argv)
     env = dict(os.environ)
     env.setdefault("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
     env.setdefault("DBUS_SESSION_BUS_ADDRESS", f"unix:path={env['XDG_RUNTIME_DIR']}/bus")
@@ -152,7 +154,8 @@ def _launch(unit: str, argv: list[str]) -> tuple[bool, str]:
     # lives in /root/.local/bin, so hand down the gateway's PATH (what /agy from a chat runs with).
     cmd = ["systemd-run", "--user", "--quiet", "--collect", "--unit", unit,
            "--setenv=HERMES_HOME=/root/.hermes", "--setenv=HALO_TEAMS_MEMBER_RUN=1",
-           f"--setenv=PATH={env.get('PATH') or '/usr/local/bin:/usr/bin:/bin'}", "--", *argv]
+           f"--setenv=PATH={env.get('PATH') or '/usr/local/bin:/usr/bin:/bin'}",
+           *(f"--setenv={key}={value}" for key, value in (extra_env or {}).items()), "--", *argv]
     try:
         proc = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=60)
     except (OSError, subprocess.SubprocessError) as exc:
@@ -261,6 +264,20 @@ def _task_text(conn: Any, team: dict, task_id: str) -> str:
     )
 
 
+def step_settings(team: dict, task_id: str, runner: str) -> dict:
+    """The model / effort a /work step set for *runner* ({} = the runner's own default; a fallback
+    runner or one the user switched to runs with its own)."""
+    name = member_of(team, task_id)
+    for member in team.get("members") or []:
+        if member.get("name") == name:
+            return dict(((member.get("runner_settings") or {}).get(runner)) or {})
+    return {}
+
+
+def _run_args(rn: Runner, settings: dict, tag: str) -> runner_registry.RunArgs:
+    return runner_registry.run_args(rn.name, settings.get("model"), settings.get("effort"), scratch=TASK_DIR, tag=tag)
+
+
 def launch(rn: Runner, slug: str, conn: Any, team: dict, task_id: str, *, previous_run: str = "") -> Optional[str]:
     claimed = kb().claim_task(conn, task_id, ttl_seconds=CLAIM_TTL, claimer=CLAIMER)
     if claimed is None:
@@ -272,15 +289,18 @@ def launch(rn: Runner, slug: str, conn: Any, team: dict, task_id: str, *, previo
     task_file.write_text(_task_text(conn, team, task_id), encoding="utf-8")
     cwd = team.get("workspace") or "/root"
     Path(cwd).mkdir(parents=True, exist_ok=True)
-    argv = [rn.script, "run", "--cwd", cwd, "--task-file", str(task_file), "--run-id", run_id,
-            *rn.extra_args, "--no-vault-archive"]
+    args = _run_args(rn, step_settings(team, task_id, rn.name), run_id)
+    argv = args.command([rn.script, "run", "--cwd", cwd, "--task-file", str(task_file), "--run-id", run_id,
+                         *rn.extra_args, "--no-vault-archive"])
     _set_run_meta(conn, run_row, {
         "runner": rn.name, "runner_run_id": run_id, "runner_runs": [{"run_id": run_id, "kind": "launch"}],
-        "runner_model": runner_registry.model_label(rn.name)[0],
+        "runner_model": runner_registry.model_label(rn.name, model=args.model, effort=args.effort)[0],
+        **({"runner_args": {k: v for k, v in (("model", args.model), ("effort", args.effort)) if v}}
+           if args.model or args.effort else {}),
         "runner_phase": "starting", "launched_at": now(), "progress_seen": 0, "tool_events": 0,
         "interrupt_resumes": 0, **({"parent_runner_run_id": previous_run} if previous_run else {}),
     })
-    ok, why = _launch(f"halo-team-{run_id}", argv)
+    ok, why = _launch(f"halo-team-{run_id}", argv, args.env)
     if not ok:
         _fail(rn, conn, task_id, run_row, f"{rn.fail_prefix}：启动失败（{why or '未知原因'}）", fail_kind="missing",
               slug=slug)
@@ -384,7 +404,9 @@ def _answer(rn: Runner, conn: Any, task_id: str, run_row: int, rmeta: dict, runn
     argv = [rn.script, "answer", runner_run, "--task-file", str(task_file), *rn.extra_args]
     if rn.answer_sets_id:
         argv += ["--run-id", next_id]
-    ok, why = _launch(f"halo-team-{next_id}", argv)
+    # the same session goes on with the model / effort it started with
+    args = _run_args(rn, rmeta.get("runner_args") or {}, next_id)
+    ok, why = _launch(f"halo-team-{next_id}", args.command(argv), args.env)
     if not ok:
         logger.warning("halowebui-teams: answer launch failed for %s: %s", runner_run, why)
         return None
@@ -428,7 +450,9 @@ def follow(rn: Runner, slug: str, conn: Any, team: dict, task: Any) -> None:
         return
     updates = _copy_progress(rn, conn, task.id, run_row, rmeta, runner_run)
     if not rmeta.get("runner_model_final"):  # the model the run reports (Claude: its first event)
-        label, final = runner_registry.model_label(rn.name, rn.runs_root / runner_run)
+        started = rmeta.get("runner_args") or {}
+        label, final = runner_registry.model_label(rn.name, rn.runs_root / runner_run, model=started.get("model") or "",
+                                                   effort=started.get("effort") or "")
         if label and (final or label != rmeta.get("runner_model")):
             updates = {**(updates or {}), "runner_model": label, "runner_model_final": final}
     if updates:

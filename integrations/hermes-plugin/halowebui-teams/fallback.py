@@ -44,6 +44,19 @@ def unavailable_prefix(chosen: str, chain: Optional[list[str]]) -> str:
     return f"{ALL_DOWN}（{runners.FAMILY_LABELS[family]} 家族均不可用，请手动选择执行来源）"
 
 
+def paused_text(current: str, backup: Optional[list], reason: str) -> str:
+    """A /work step set to pause when its runner cannot work (``on_fail: pause``): what to do next."""
+    spare = f"，备用可选 {'、'.join(backup)}" if backup else ""
+    return (f"{CHOSEN_DOWN}（{current}；这一步设为不可用时暂停问你{spare}，请选择执行来源后重试）"
+            + (f"：{reason}" if reason else ""))
+
+
+def _backup_of(team: dict, task_id: str) -> list:
+    name = ((team.get("tasks") or {}).get(task_id) or {}).get("member")
+    member = next((m for m in team.get("members") or [] if m.get("name") == name), {})
+    return list(member.get("backup") or [])
+
+
 def _record(slug: str, task_id: str, step: dict, executor: Optional[str]) -> None:
     def mutate(rec: dict) -> None:
         entry = (rec.setdefault("tasks", {})).setdefault(task_id, {})
@@ -85,7 +98,9 @@ def reroute(slug: str, conn: Any, task_id: str, current: str, reason: str, *, ph
     reason = redact(reason, 300)
     if target is None:
         others = "；".join(s["reason"] for s in picked["skipped"])
-        if not is_auto:
+        if entry.get("on_fail") == "pause":
+            text = paused_text(current, _backup_of(team, task_id), reason)
+        elif not is_auto:
             text = f"{CHOSEN_DOWN}（{current}，不自动顺延，请手动选择其他执行来源重试）：{reason}"
         else:
             prefix = unavailable_prefix(chosen, picked["chain"] if chain else None)

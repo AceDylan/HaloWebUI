@@ -27,6 +27,10 @@ from .common import logger, now
 
 GIT_TIMEOUT = 60
 PUSH_TIMEOUT = 180
+WORKFLOW_SCOPE_REJECTED = "without `workflow` scope"
+# For this one push, ask only gh's login (the Hermes github-auth skill's command-scoped reset):
+# a stored token without the workflow scope can otherwise shadow it. Global config is never changed.
+GH_CREDENTIAL = ("-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential")
 DIFF_MAX = 200_000
 # Glob form avoids git 2.34 rejecting ``:(exclude).halo`` when ``.halo/`` is also in ``.gitignore``.
 EXCLUDE = ":(exclude,glob)**/.halo/**"
@@ -522,12 +526,17 @@ def push(slug: str, team: dict, what: str, sha: Optional[str] = None) -> dict:
     if sha is not None and (what != "base" or not re.fullmatch("[0-9a-f]{40}", sha)):
         raise ProjectError(409, "发布目标不是有效的完整合并 SHA")
     source = sha or f"refs/heads/{ref}"
-    result = git(repo, "push", "origin", f"{source}:refs/heads/{ref}", timeout=PUSH_TIMEOUT)
+    refspec = f"{source}:refs/heads/{ref}"
+    result = git(repo, "push", "origin", refspec, timeout=PUSH_TIMEOUT)
+    if result.returncode != 0 and WORKFLOW_SCOPE_REJECTED in (result.stderr or result.stdout):
+        # 2026-12-03 a change to .github/workflows was refused twice and waited for a person.
+        logger.info("halowebui-teams: push of %s needs the workflow scope; retrying with gh's login", ref)
+        result = git(repo, *GH_CREDENTIAL, "push", "origin", refspec, timeout=PUSH_TIMEOUT)
     if result.returncode != 0:
         error = (result.stderr or result.stdout).strip()
-        # A fix team cannot repair host credentials; say so up front (2026-12-03 spent two rounds on it).
-        hint = ("（改了 .github/workflows，宿主 git 凭据缺 workflow 权限：用带 workflow scope 的 gh 登录执行 "
-                "gh auth setup-git 后再发布）") if "without `workflow` scope" in error else ""
+        # Only a person can grant gh the scope (browser authorisation); a fix team cannot.
+        hint = ("（改了 .github/workflows，gh 登录也缺 workflow 权限：需在本机执行一次 "
+                "gh auth refresh -h github.com -s workflow 后再发布）") if WORKFLOW_SCOPE_REJECTED in error else ""
         raise ProjectError(502, "推送失败" + hint + "：" + error[-300:])
     from .common import update_team
 

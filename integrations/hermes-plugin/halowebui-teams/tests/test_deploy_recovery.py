@@ -145,6 +145,7 @@ def test_rejected_workflow_push_preserves_failure_before_ci(monkeypatch):
     rejection = ("[remote rejected] (refusing to allow an OAuth App to create or update "
                  "workflow `.github/workflows/docker-image.yml` without `workflow` scope)")
     git = Mock(side_effect=[subprocess.CompletedProcess([], 0, stdout="origin\n"),
+                            subprocess.CompletedProcess([], 1, stderr=rejection),
                             subprocess.CompletedProcess([], 1, stderr=rejection)])
     monkeypatch.setattr(deploy.projects, "git", git)
     after_push = Mock()
@@ -154,11 +155,13 @@ def test_rejected_workflow_push_preserves_failure_before_ci(monkeypatch):
 
     deploy._run_ship("test", profile, "auto", cleanup=True)
 
+    push = ("push", "origin", f"{SHA}:refs/heads/main")
     assert git.call_args_list == [call("/test", "remote", timeout=10),
-                                  call("/test", "push", "origin", f"{SHA}:refs/heads/main",
+                                  call("/test", *push, timeout=deploy.projects.PUSH_TIMEOUT),
+                                  call("/test", *deploy.projects.GH_CREDENTIAL, *push,
                                        timeout=deploy.projects.PUSH_TIMEOUT)]
     assert (entry["status"], entry["step"], entry["sha"]) == ("failed", "push", SHA)
-    assert rejection in entry["error"] and "gh auth setup-git" in entry["error"]
+    assert rejection in entry["error"] and "gh auth refresh -h github.com -s workflow" in entry["error"]
     assert [(s["key"], s["status"]) for s in entry["steps"]] == [
         ("merge", "done"), ("push", "failed"), ("ci", "pending"),
         ("deploy", "pending"), ("verify", "pending"), ("cleanup", "pending"),
@@ -202,3 +205,34 @@ def test_host_entry_point_is_installed_from_the_released_commit(monkeypatch, tmp
 
     deploy._install_host_script("test", str(repo), release)  # unchanged: nothing written or logged
     assert len(logs) == 1
+
+
+def test_workflow_scope_rejection_is_pushed_again_with_gh_login(monkeypatch):
+    rejection = "! [remote rejected] main -> main (refusing to allow an OAuth App to create or update " \
+                "workflow `.github/workflows/docker-image.yml` without `workflow` scope)"
+    git = Mock(side_effect=[subprocess.CompletedProcess([], 0, stdout="origin\n"),
+                            subprocess.CompletedProcess([], 1, stderr=rejection),
+                            subprocess.CompletedProcess([], 0, stderr="")])
+    monkeypatch.setattr(deploy.projects, "git", git)
+    pushed = {}
+    monkeypatch.setattr(deploy.projects, "now", lambda: 1)
+    import halowebui_teams.common as common
+    monkeypatch.setattr(common, "update_team", lambda slug, mutate: mutate(pushed))
+    team = {"project": {"path": "/test", "branch": "team", "base_branch": "main", "merged_at": 1}}
+
+    assert deploy.projects.push("test", team, "base", SHA) == {"pushed": True, "ref": "main"}
+    assert git.call_args_list[2] == call("/test", "-c", "credential.helper=",
+                                         "-c", "credential.helper=!gh auth git-credential",
+                                         "push", "origin", f"{SHA}:refs/heads/main",
+                                         timeout=deploy.projects.PUSH_TIMEOUT)
+    assert pushed["project"]["pushed"] == {"base": 1}
+
+
+def test_other_push_failures_are_not_retried(monkeypatch):
+    git = Mock(side_effect=[subprocess.CompletedProcess([], 0, stdout="origin\n"),
+                            subprocess.CompletedProcess([], 1, stderr="! [rejected] main -> main (fetch first)")])
+    monkeypatch.setattr(deploy.projects, "git", git)
+    team = {"project": {"path": "/test", "branch": "team", "base_branch": "main", "merged_at": 1}}
+    with pytest.raises(deploy.projects.ProjectError) as err:
+        deploy.projects.push("test", team, "base", SHA)
+    assert git.call_count == 2 and "fetch first" in err.value.message and "gh auth" not in err.value.message

@@ -409,8 +409,10 @@ def test_a_task_the_lead_adds_for_a_work_member_keeps_its_configured_chain(pkg, 
 def test_acceptance_sees_the_users_replies_to_members_but_not_lead_notes(pkg, team_id, plan_dict, lead):
     first = _create(pkg, team_id, plan_dict)
     slug = pkg.common.board_slug(team_id)
+    # the same entry Telegram (tg.py), QQ (remote.py) and the web use for an answer to a member
+    pkg.teams.post_message(team_id, first["tasks"]["T1"], "拍板：导出功能本期不做，其余照方案", author_name="Ace",
+                           owner=OWNER)
     with pkg.common.board_conn(slug) as conn:
-        _kb().add_comment(conn, first["tasks"]["T1"], "user:Ace", "拍板：导出功能本期不做，其余照方案")
         _kb().add_comment(conn, first["tasks"]["T1"], lead.mod.LEAD_NOTE_AUTHOR, "负责人便条：换个执行器重试")
     for key in ("T1", "T2", "T3"):
         _finish(pkg, slug, first["tasks"][key])

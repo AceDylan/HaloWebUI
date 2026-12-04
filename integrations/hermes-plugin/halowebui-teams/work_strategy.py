@@ -98,7 +98,8 @@ SCOPING_RULE = (
     "用户点名要的功能不得自行降级、推迟或删掉，确实要裁先按 `QUESTION:` 协议问。\n"
 )
 # What every code review checks besides correctness: the scope the plan fixed and its failure paths.
-REVIEW_SCOPE = "范围（是否做了规划写明不做或需求没要求的事、是否漏掉用户点名的功能）、失败与边界路径是否按规划落地、"
+REVIEW_SCOPE = ("范围（是否做了规划写明不做或需求没要求的事、是否漏掉用户点名的功能）、失败与边界路径是否按规划落地、"
+                "改到 HaloWebUI / Hermes 功能时相关入口（工作台、对话、TG / QQ 机器人）是否都方便用、")
 
 
 class StrategyError(ValueError):

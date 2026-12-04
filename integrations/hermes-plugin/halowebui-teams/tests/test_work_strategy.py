@@ -559,5 +559,6 @@ def test_planning_scopes_first_and_every_review_checks_scope_and_failure_paths(w
     assert ws.PRODUCT_SPEC in scoped[0]["description"] and "QUESTION:" in scoped[0]["description"]
     reviews = [t for t in built["tasks"] if "逐条对照验收标准审阅" in t["description"]]
     assert reviews and all(ws.REVIEW_SCOPE in t["description"] for t in reviews)
+    assert all("TG / QQ 机器人" in t["description"] for t in reviews)
     plan_texts = "".join(t["description"] for t in built["tasks"][:4])
     assert "至少一条失败或边界路径" in plan_texts and "只写用户没要求的延伸项" in plan_texts

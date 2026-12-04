@@ -158,10 +158,47 @@ def test_rejected_workflow_push_preserves_failure_before_ci(monkeypatch):
                                   call("/test", "push", "origin", f"{SHA}:refs/heads/main",
                                        timeout=deploy.projects.PUSH_TIMEOUT)]
     assert (entry["status"], entry["step"], entry["sha"]) == ("failed", "push", SHA)
-    assert rejection in entry["error"]
+    assert rejection in entry["error"] and "gh auth setup-git" in entry["error"]
     assert [(s["key"], s["status"]) for s in entry["steps"]] == [
         ("merge", "done"), ("push", "failed"), ("ci", "pending"),
         ("deploy", "pending"), ("verify", "pending"), ("cleanup", "pending"),
     ]
     assert event.call_args.args == ("test", "deploy_failed")
     after_push.assert_not_called()
+
+
+def test_host_entry_point_is_installed_from_the_released_commit(monkeypatch, tmp_path):
+    repo = tmp_path / "repo"
+    (repo / "scripts").mkdir(parents=True)
+
+    def git(*args):
+        return subprocess.check_output(["git", "-C", str(repo), "-c", "user.email=t@localhost", "-c", "user.name=t",
+                                        *args], text=True).strip()
+
+    git("init", "-q")
+    git("commit", "-q", "--allow-empty", "-m", "no script")
+    bare = git("rev-parse", "HEAD")
+    (repo / "scripts" / "deploy.sh").write_text("#!/bin/sh\n# 新版\necho new\n")
+    git("add", "scripts/deploy.sh")
+    git("commit", "-q", "-m", "script")
+    release = git("rev-parse", "HEAD")
+    (repo / "scripts" / "deploy.sh").write_text("uncommitted\n")
+
+    host = tmp_path / "host" / "deploy.sh"
+    host.parent.mkdir()
+    host.write_text("#!/bin/sh\necho old\n")
+    monkeypatch.setattr(deploy, "HALOWEBUI_DEPLOY_SCRIPT", str(host))
+    logs = []
+    monkeypatch.setattr(deploy, "_append_log", lambda slug, text: logs.append(text))
+
+    deploy._install_host_script("test", str(repo), bare)  # a commit without the script keeps the host's
+    assert host.read_text() == "#!/bin/sh\necho old\n" and logs == []
+
+    deploy._install_host_script("test", str(repo), release)
+    assert host.read_text() == "#!/bin/sh\n# 新版\necho new\n"  # the commit's copy, not the work tree's
+    assert host.stat().st_mode & 0o777 == 0o755
+    assert sorted(p.name for p in host.parent.iterdir()) == ["deploy.sh"]
+    assert len(logs) == 1 and release[:8] in logs[0]
+
+    deploy._install_host_script("test", str(repo), release)  # unchanged: nothing written or logged
+    assert len(logs) == 1

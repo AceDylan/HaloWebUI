@@ -50,7 +50,10 @@ set -eu
 if [ "$1" = api ]; then
     case "$2" in
         "repos/AceDylan/HaloWebUI/actions/workflows/docker-image.yml/runs?branch=main&event=push&status=success&head_sha="*"&per_page=1")
-            if [ -z "${CI_RUN_LIST_EMPTY:-}" ]; then echo "$FAKE_ACTIONS_RUN_ID"; fi;;
+            echo x >> list-calls
+            if [ -z "${CI_RUN_LIST_EMPTY:-}" ] && [ "$(wc -l < list-calls)" -gt "${CI_RUN_LIST_LAG:-0}" ]; then
+                echo "$FAKE_ACTIONS_RUN_ID"
+            fi;;
         "repos/AceDylan/HaloWebUI/actions/runs/$FAKE_ACTIONS_RUN_ID")
             jq -r "$4" ci-run.json;;
         *) exit 8;;
@@ -148,6 +151,23 @@ def test_deploy_and_verify_use_the_successful_run_when_the_list_is_empty(host, t
     assert (tmp_path / "live").read_text().strip() == target
     assert (tmp_path / "switches").read_text().splitlines() == [target]
     assert (tmp_path / "downloads").read_text().splitlines() == [f"{RUN_ID} image-{target}"] * 2
+
+
+def test_without_a_run_id_the_lagging_list_is_asked_again(host, tmp_path):
+    (_, target, _), deploy = host
+    assert deploy(target, CI_RUN_LIST_LAG="2", HALO_DEPLOY_CI_LIST_DELAY="0").wait() == 0
+    assert (tmp_path / "list-calls").read_text().count("x") == 3
+    assert (tmp_path / "live").read_text().strip() == target
+
+
+def test_without_a_run_id_an_empty_list_gives_up_after_its_tries(host, tmp_path, capfd):
+    (old, target, _), deploy = host
+    flags = {"CI_RUN_LIST_EMPTY": "1", "HALO_DEPLOY_CI_LIST_TRIES": "3", "HALO_DEPLOY_CI_LIST_DELAY": "0"}
+    assert deploy(target, **flags).wait() == 1
+    assert f"No successful CI for {target}" in capfd.readouterr().err
+    assert (tmp_path / "list-calls").read_text().count("x") == 3
+    assert (tmp_path / "live").read_text().strip() == old
+    assert not (tmp_path / "switches").exists()
 
 
 @pytest.mark.parametrize(("field", "value"), [

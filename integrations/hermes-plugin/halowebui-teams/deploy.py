@@ -420,6 +420,30 @@ def _run_verify_command(slug: str, repo_path: str, sha: str, base_branch: str, b
                            int(profile.get("verify_timeout") or DEFAULT_VERIFY_TIMEOUT), "线上核实")
 
 
+def _install_host_script(slug: str, repo_path: str, sha: str) -> None:
+    """Run the host entry point of the commit CI passed, as a manual release does (AGENTS.md).
+
+    Without this a release that fixes ``scripts/deploy.sh`` still ships through the old copy
+    (2026-12-03: the run-ID fix went live but the host kept the racy list lookup).
+    A commit without the script leaves the installed one alone."""
+    shown = subprocess.run(["git", "-C", repo_path, "show", f"{sha}:scripts/deploy.sh"],
+                           capture_output=True, timeout=30)
+    if shown.returncode != 0 or not shown.stdout.strip():
+        return
+    target = Path(HALOWEBUI_DEPLOY_SCRIPT)
+    try:
+        if target.read_bytes() == shown.stdout:
+            return
+    except OSError:
+        pass
+    # Same directory, then rename: a deploy.sh already running keeps reading the old file.
+    tmp = target.with_name(f".{target.name}.{os.getpid()}.tmp")
+    tmp.write_bytes(shown.stdout)
+    tmp.chmod(0o755)
+    os.replace(tmp, target)
+    _append_log(slug, f"=== 部署入口 ===\n已从 {sha[:8]} 安装 scripts/deploy.sh 到 {target}")
+
+
 def _host_deploy(profile: dict) -> bool:
     return profile["command"] in (f"sh {HALOWEBUI_DEPLOY_SCRIPT} {{sha}}",
                                   f"sh {HALOWEBUI_DEPLOY_SCRIPT} {{short_sha}}")
@@ -899,6 +923,8 @@ def _run_ship(slug: str, profile: dict, by: str, cleanup: bool, codex_review: bo
 
         # 4. Deploy command (optional)
         if profile["command"]:
+            if _host_deploy(profile):
+                _install_host_script(slug, repo, sha)
             deploy_step = next((s for s in entry.get("steps") or [] if s.get("key") == "deploy"), {})
             previously_started = deploy_step.get("status") != "pending"
             if resume and previously_started:

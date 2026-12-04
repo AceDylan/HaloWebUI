@@ -179,8 +179,17 @@ if [ -n "$ci_run_id" ]; then
             and .status == \"completed\" and .conclusion == \"success\") | .id")
     [ "$run" = "$ci_run_id" ] || { echo "CI run $ci_run_id is not a successful main image build for $sha" >&2; exit 1; }
 else
-    run=$(gh api "repos/$github_repo/actions/workflows/docker-image.yml/runs?branch=main&event=push&status=success&head_sha=$sha&per_page=1" \
-        --jq '.workflow_runs[0].id // empty')
+    # The filtered list lags a run's completion by a few seconds (2026-12-03: done at 22:23:03,
+    # still empty at 22:23:08), so a deploy started right after CI asks again before giving up.
+    tries=${HALO_DEPLOY_CI_LIST_TRIES:-6}
+    run=
+    while :; do
+        run=$(gh api "repos/$github_repo/actions/workflows/docker-image.yml/runs?branch=main&event=push&status=success&head_sha=$sha&per_page=1" \
+            --jq '.workflow_runs[0].id // empty')
+        tries=$((tries - 1))
+        [ -z "$run" ] && [ "$tries" -gt 0 ] || break
+        sleep "${HALO_DEPLOY_CI_LIST_DELAY:-10}"
+    done
     [ -n "$run" ] || { echo "No successful CI for $sha" >&2; exit 1; }
 fi
 gh run download "$run" -R "$github_repo" -n "image-$sha" -D "$tmp"

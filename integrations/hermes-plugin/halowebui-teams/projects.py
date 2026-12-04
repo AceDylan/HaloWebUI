@@ -524,7 +524,11 @@ def push(slug: str, team: dict, what: str, sha: Optional[str] = None) -> dict:
     source = sha or f"refs/heads/{ref}"
     result = git(repo, "push", "origin", f"{source}:refs/heads/{ref}", timeout=PUSH_TIMEOUT)
     if result.returncode != 0:
-        raise ProjectError(502, "推送失败：" + (result.stderr or result.stdout).strip()[-300:])
+        error = (result.stderr or result.stdout).strip()
+        # A fix team cannot repair host credentials; say so up front (2026-12-03 spent two rounds on it).
+        hint = ("（改了 .github/workflows，宿主 git 凭据缺 workflow 权限：用带 workflow scope 的 gh 登录执行 "
+                "gh auth setup-git 后再发布）") if "without `workflow` scope" in error else ""
+        raise ProjectError(502, "推送失败" + hint + "：" + error[-300:])
     from .common import update_team
 
     def apply(rec: dict) -> None:

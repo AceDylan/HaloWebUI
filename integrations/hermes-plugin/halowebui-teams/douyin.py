@@ -60,9 +60,16 @@ def _kinds_for(question: str) -> list[str]:
 
 
 def search(keywords: list[str], *, kinds: Optional[list[str]] = None, count: int = 8, pages: int = 1,
-           sort: str = "relevance", days: int = 0) -> dict:
+           sort: str = "relevance", days: int = 0, include_images: bool = False,
+           max_images: int = 6, item_ids: Optional[list[str]] = None) -> dict:
     args = ["--kinds", ",".join(k for k in (kinds or ["video", "image-text"]) if k in KINDS) or "video",
             "--count", str(count), "--pages", str(pages), "--sort", sort, "--days", str(days)]
+    if include_images:
+        capped = max(1, min(int(max_images or 6), 12))
+        args += ["--images", "--max-images", str(capped)]
+    cleaned_ids = [str(x).strip() for x in (item_ids or []) if str(x).strip()][:8]
+    if cleaned_ids:
+        args += ["--item-ids", ",".join(cleaned_ids)]
     return _run([*args, *keywords[:3]], SEARCH_TIMEOUT)
 
 
@@ -221,10 +228,18 @@ def _check(remote: Any) -> None:
 
 # --- HaloWebUI's 抖音来源 ---------------------------------------------------------------------------
 
-def research(keywords: list[str], *, owner: str, question: str = "") -> dict:
+def research(keywords: list[str], *, owner: str, question: str = "",
+             include_images: bool = False, max_images: int = 6,
+             item_ids: Optional[list[str]] = None) -> dict:
     """``POST /v1/halo-teams/douyin``: the search; on auth_required the login is asked for (its QR
     goes to the owner's Telegram)."""
-    record = search(keywords, kinds=_kinds_for(question))
+    record = search(
+        keywords,
+        kinds=_kinds_for(question),
+        include_images=bool(include_images),
+        max_images=max_images,
+        item_ids=item_ids,
+    )
     if record.get("status") == "auth_required":
         target = default_target(owner)
         login = ask_login(target)

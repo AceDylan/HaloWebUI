@@ -281,17 +281,21 @@ def sources_tail(sources: list[dict]) -> str:
     return "\n\n---\n**资料来源**\n\n" + "\n".join(lines) if lines else ""
 
 
-def result_content(kind: str, run: dict, *, picture: bool = True) -> str:
+def result_content(kind: str, run: dict, *, picture: bool = True, douyin_images: bool = True) -> str:
     """The answer / the conclusion of a finished run as Markdown, with its sources and (unless
-    ``picture`` is False) its picture, without its card."""
+    ``picture`` / ``douyin_images`` is False) its pictures, without its card."""
     plain_run = {**run, "card": None, **({} if picture else {"illustration": None})}
     if kind == "answer":
         from open_webui.utils import answer_desk as desk
 
-        return desk.stored_content(plain_run).strip()
+        return desk.stored_content(plain_run, include_douyin_images=douyin_images).strip()
     from open_webui.utils import discussion_room as room
 
-    return room.stored_content(plain_run, tail=sources_tail(room.research_sources(run))).strip()
+    return room.stored_content(
+        plain_run,
+        tail=sources_tail(room.research_sources(run)),
+        include_douyin_images=douyin_images,
+    ).strip()
 
 
 def report_of(kind: str, chat_id: str, run: dict) -> tuple[str, str, str]:

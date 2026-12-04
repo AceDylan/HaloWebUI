@@ -47,10 +47,58 @@ if args[0] == "search":
     keyword = args[args.index("--keyword") + 1]
     if kind == "users":
         out({"ok": True, "data": {"err_no": 0, "data": {"has_more": False, "result": [
-            {"uid": "u1", "nickname": "Ai Agent", "follower_count": 1872, "signature": "链路全通"}]}}})
+            {"uid": "u1", "nickname": "Ai Agent", "follower_count": 1872, "signature": "链路全通",
+             **({"avatar_thumb": {"url_list": ["https://p26-sign.douyinpic.com/avatar.jpeg"]}} if state.get("rich") else {})}]}}})
+    if kind == "image-text" and state.get("rich"):
+        out({"ok": True, "data": {"err_no": 0, "data": {"has_more": False, "data": [
+            {"item_id": "7714560114434442929", "title": keyword + " 图文合集", "nickname": "小美",
+             "share_url": "https://www.iesdouyin.com/share/video/7714560114434442929/",
+             "cover": {"url_list": ["https://p26-sign.douyinpic.com/it-cover.webp", "https://p3-sign.douyinpic.com/it-cover.jpeg"]}}]}}})
+    if kind == "video" and state.get("rich"):
+        out({"ok": True, "data": {"err_no": 0, "data": {"has_more": False, "video_list": [
+            {"item_id": "7629721369059609894", "title": keyword + " 上手实测", "nickname": "阿杰",
+             "link": "https://www.iesdouyin.com/share/video/7629721369059609894/?scene_from=1",
+             "cover": "https://p3-sign.douyinpic.com/v-cover.jpeg",
+             "create_time": 1764800000, "duration": 61000, "statistics": {"digg_count": 1234}}]}}})
     out({"ok": True, "data": {"err_no": 0, "data": {"has_more": False, "video_list": [
         {"item_id": "v1", "title": keyword + " 上手实测", "nickname": "阿杰", "link": "https://www.douyin.com/video/1",
          "create_time": 1764800000, "duration": 61000, "statistics": {"digg_count": 1234}}]}}})
+if args[:2] == ["video", "get"]:
+    if not state["auth"]:
+        out({"ok": False, "error": {"code": "AUTH_REQUIRED", "message": "login required"}})
+    if state.get("video_get_error"):
+        out({"ok": True, "data": {"err_no": 500, "err_msg": "detail unavailable"}})
+    payload = json.loads(args[args.index("--data") + 1])
+    vmap = {}
+    for vid in payload.get("VideoIds") or []:
+        svid = str(vid)
+        if svid == "7714560114434442929":
+            vmap[svid] = {
+                "ItemInfo": {
+                    "BaseInfo": {"Id": vid, "CreateTime": 1764800000, "OpenUserId": "ou-1",
+                                 "ItemTitle": "图文合集", "Desc": "第一张和第二张"},
+                    "ShareInfo": {"Url": f"https://www.iesdouyin.com/share/video/{svid}/?did=99"},
+                    "VideoInfo": {"Cover": {"UrlList": ["https://p26-sign.douyinpic.com/it-cover.jpeg"]}},
+                    "StatisticsInfo": {"DiggCountI64": 88, "CommentCountI64": 5},
+                    "Images": [
+                        {"UrlList": ["https://p26-sign.douyinpic.com/s1.webp", "https://p26-sign.douyinpic.com/s1.jpeg"]},
+                        {"UrlList": ["https://p26-sign.douyinpic.com/s2.webp", "https://p26-sign.douyinpic.com/s2.jpeg"]},
+                    ],
+                },
+                "RelatedUserInfo": {f"{svid}.1": {"BaseInfo": {"OpenId": "ou-1", "Nickname": "小美"}}},
+            }
+        elif svid == "7629721369059609894":
+            vmap[svid] = {
+                "ItemInfo": {
+                    "BaseInfo": {"Id": vid, "CreateTime": 1764800000, "OpenUserId": "ou-2",
+                                 "ItemTitle": "上手实测", "Desc": "视频简介"},
+                    "ShareInfo": {"Url": f"https://www.iesdouyin.com/share/video/{svid}/?did=11"},
+                    "VideoInfo": {"Cover": {"UrlList": ["https://p3-sign.douyinpic.com/v-cover.jpeg"]}},
+                    "StatisticsInfo": {"DiggCountI64": 1234},
+                },
+                "RelatedUserInfo": {f"{svid}.2": {"BaseInfo": {"OpenId": "ou-2", "Nickname": "阿杰"}}},
+            }
+    out({"ok": True, "data": {"err_no": 0, "data": {"VideoInfo": vmap, "NotExistVideos": []}}})
 out({"ok": False, "error": {"code": "UNKNOWN", "message": "unexpected " + " ".join(args)}})
 '''
 
@@ -181,3 +229,128 @@ def test_concurrent_searches_serialize_cleanly(cli):
         f2 = pool.submit(_research, "--kinds", "video", "并发测试B")
         r1, r2 = f1.result(), f2.result()
     assert r1["status"] == "ok" and r2["status"] == "ok"
+
+
+def test_images_flag_fetches_slides_prefers_jpeg_and_falls_back_on_detail_error(cli):
+    cli.set(rich=True)
+    # text-only first so we also prove --images does not collide with the text-only cache
+    plain = _research("咖啡")
+    assert "images" not in plain
+
+    with_imgs = _research("--images", "--max-images", "4", "咖啡")
+    assert with_imgs["status"] == "ok"
+    assert "video get" in cli.read()["calls"]
+    imgs = with_imgs["images"]
+    assert len(imgs) == 3  # 2 image-text slides + 1 video cover, interleaved round-robin
+    assert imgs[0]["image_kind"] == "image" and imgs[0]["url_list"][0].endswith(".jpeg")
+    assert imgs[1]["image_kind"] == "cover"
+    assert imgs[2]["image_kind"] == "image" and imgs[2]["index"] == 2 and imgs[2]["total"] == 2
+
+    # explicit `images <url>` subcommand fetches only via video get without search
+    calls_before = len(cli.read()["calls"])
+    direct = _research("images", "https://www.douyin.com/note/7714560114434442929")
+    new_calls = cli.read()["calls"][calls_before:]
+    assert new_calls == ["video get"]
+    assert direct["status"] == "ok" and len(direct["images"]) == 2
+    assert direct["items"][0]["author"] == "小美"
+
+    # video get failure still degrades to search cover URLs
+    cli.set(rich=True, video_get_error=True)
+    fallback = _research("--images", "--max-images", "3", "露营")
+    assert fallback["status"] == "ok"
+    assert len(fallback["images"]) == 2
+    assert all(img["image_kind"] == "cover" for img in fallback["images"])
+    assert fallback["images"][0]["url_list"][0].endswith(".jpeg")
+
+
+def test_douyin_image_command_prefix_waiting_and_native_chat_delivery(cli, remote, monkeypatch):
+    import io
+    from PIL import Image
+    import halowebui_teams.douyin as douyin
+    from test_remote import QQ_USER
+
+    started = []
+
+    def start(owner, kind, question, key, origin, *, douyin=False, douyin_images=False):
+        started.append((owner, kind, question, douyin, douyin_images))
+        return {"kind": kind, "id": f"chat-{len(started)}"}
+
+    monkeypatch.setattr(remote.link, "remote_start", start)
+
+    # bare `/douyin 图` gives usage without starting a run
+    _dispatch(remote.remote, _event("telegram", TG_USER, "/douyin 图"))
+    assert started == []
+    assert any("用法：/douyin 图" in (m.get("text") or "") for m in remote.sent)
+
+    # `/douyin 图 咖啡探店` strips prefix and sets douyin_images=True
+    _dispatch(remote.remote, _event("telegram", TG_USER, "/douyin 图 咖啡探店"))
+    assert started[-1] == (OWNER, "answer", "咖啡探店", True, True)
+    assert any("含图" in (m.get("text") or "") for m in remote.sent)
+
+    # expired login preserves douyin_images=True after QR scan
+    cli.set(auth=False)
+    _dispatch(remote.remote, _event("telegram", TG_USER, "/douyin 图片 露营装备"))
+    assert len(started) == 1
+    cli.set(scanned=True)
+    douyin.tick()
+    assert started[-1] == (OWNER, "answer", "露营装备", True, True)
+
+    # WebP bytes converted to JPEG for both Telegram and QQ; QQ caps count and notes remainder
+    buf = io.BytesIO()
+    Image.new("RGB", (4, 4), (20, 120, 220)).save(buf, format="WEBP")
+    webp_bytes = buf.getvalue()
+
+    img_entries = [
+        {"id": f"file-000{i}-abcd", "content_type": "image/webp", "title": f"作品{i}",
+         "author": "作者A", "work_url": f"https://www.iesdouyin.com/share/video/{i}/", "index": i, "total": 5}
+        for i in range(1, 6)
+    ]
+    monkeypatch.setattr(remote.link, "remote_media", lambda owner, kind, run_id, fid: webp_bytes)
+    remote.sent.clear()
+    qq_job = {"platform": "qqbot", "chat_id": QQ_USER, "kind": "answer", "id": "c-qq", "owner": OWNER, "question": "q"}
+    remote.remote._send_run_images(qq_job, {"images": img_entries, "picture": True, "url": "/answer/c-qq"})
+    qq_photos = [m for m in remote.sent if "photo" in m and m["chat"] == QQ_USER]
+    assert len(qq_photos) == 3  # qqbot cap 4 minus 1 when 结论配图 already sent
+    assert all(p["photo"].endswith(".jpg") for p in qq_photos)
+    assert any("已发 3/5 张抖音图片" in (m.get("text") or "") for m in remote.sent)
+
+    # Telegram receives all 5 (within cap 6) with work_url in caption
+    remote.sent.clear()
+    tg_job = {"platform": "telegram", "chat_id": TG_USER, "kind": "answer", "id": "c-tg", "owner": OWNER, "question": "q"}
+    remote.remote._send_run_images(tg_job, {"images": img_entries, "picture": False, "url": "/answer/c-tg"})
+    tg_photos = [m for m in remote.sent if "photo" in m and m["chat"] == TG_USER]
+    assert len(tg_photos) == 5
+    assert "https://www.iesdouyin.com/share/video/1/" in (tg_photos[0].get("text") or "")
+
+    # all media fetches failing posts a graceful fallback notice
+    def fail_media(*a, **kw):
+        raise remote.link.HaloError(502, "down")
+
+    monkeypatch.setattr(remote.link, "remote_media", fail_media)
+    remote.sent.clear()
+    remote.remote._send_run_images(tg_job, {"images": img_entries[:2], "url": "/answer/c-tg"})
+    assert not any("photo" in m for m in remote.sent)
+    assert any("没能发到聊天" in (m.get("text") or "") for m in remote.sent)
+
+
+def test_douyin_research_ssrf_allowlist_and_webp_normalization():
+    import importlib.machinery
+    import importlib.util
+    import io
+    from PIL import Image
+
+    loader = importlib.machinery.SourceFileLoader("douyin_research_bin", str(BIN))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    mod = importlib.util.module_from_spec(spec)
+    loader.exec_module(mod)
+
+    assert mod._allowed_image_host("p26-sign.douyinpic.com") is True
+    assert mod._allowed_image_host("p3.byteimg.com") is True
+    assert mod._allowed_image_host("douyinpic.com.evil.com") is False
+    assert mod._allowed_image_host("127.0.0.1") is False
+
+    buf = io.BytesIO()
+    Image.new("RGBA", (6, 6), (255, 0, 0, 128)).save(buf, format="WEBP")
+    out, ct, ext = mod._normalize_image_bytes(buf.getvalue(), "image/webp")
+    assert ct == "image/jpeg" and ext == ".jpg" and out[:3] == b"\xff\xd8\xff"
+    assert mod._normalize_image_bytes(b"not an image") is None

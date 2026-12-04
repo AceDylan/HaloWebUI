@@ -10,8 +10,8 @@
 	export let show = false;
 	export let src = '';
 	export let alt = '';
-	// Extra buttons in the top bar (e.g. "send to chat"); each closes the preview first.
-	export let actions: { id: string; label: string; run: () => void }[] = [];
+	// Extra buttons in the top bar (e.g. "send to chat"); each closes the preview first unless keepOpen is set.
+	export let actions: { id: string; label: string; keepOpen?: boolean; run: () => void }[] = [];
 
 	let previewElement = null;
 	let isAttached = false;
@@ -144,7 +144,7 @@
 							e.preventDefault();
 						}}
 						on:click={() => {
-							show = false;
+							if (!action.keepOpen) show = false;
 							action.run();
 						}}
 					>

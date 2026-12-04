@@ -238,12 +238,14 @@ def save_knowledge(owner: str, team_id: str) -> dict:
 # --- 精答 / 讨论 / 自动分流 (remote.py) -------------------------------------------------------------
 
 def remote_start(owner: str, kind: str, question: str, key: str, origin: Optional[dict] = None,
-                 *, douyin: bool = False) -> dict:
+                 *, douyin: bool = False, douyin_images: bool = False) -> dict:
     """Start a 精答 / discussion / 自动分流 for *owner*; {"kind", "id"}. ``origin``: the Telegram / QQ
     chat it came from — a team 自动分流 starts sends its plan there to approve. ``douyin``: research
-    inside Douyin too (``/douyin``), whatever the question says."""
+    inside Douyin too (``/douyin``), whatever the question says. ``douyin_images``: fetch representative
+    Douyin image-text photos / covers too."""
     body = {"question": question[:8000], "key": key[:512], **({"origin": origin} if origin else {}),
-            **({"douyin": True} if douyin else {})}
+            **({"douyin": True} if douyin else {}),
+            **({"douyin_images": True} if douyin_images else {})}
     return call("POST", f"/{kind}", owner, body, timeout=90, prefix=REMOTE_PREFIX)
 
 
@@ -253,3 +255,7 @@ def remote_state(owner: str, kind: str, run_id: str) -> dict:
 
 def remote_picture(owner: str, kind: str, run_id: str) -> bytes:
     return fetch(f"/{kind}/{run_id}/picture", owner)
+
+
+def remote_media(owner: str, kind: str, run_id: str, file_id: str) -> bytes:
+    return fetch(f"/{kind}/{run_id}/media/{file_id}", owner)

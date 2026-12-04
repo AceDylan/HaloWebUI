@@ -159,6 +159,8 @@
 			filename?: string;
 			path?: string;
 			source?: string;
+			work_url?: string;
+			author?: string;
 			generated?: boolean;
 			status?: string;
 			slot_index?: number;
@@ -564,7 +566,9 @@
 		visibleMessageFiles.filter(
 			(file) =>
 				isImageGenerationResultFile(file) ||
-				(hasImageGenerationResultStatus && isRenderableImageFile(file))
+				(hasImageGenerationResultStatus &&
+					file?.source !== 'douyin' &&
+					isRenderableImageFile(file))
 		)
 	).sort(
 		(a, b) =>
@@ -1943,16 +1947,29 @@
 								{#each otherVisibleMessageFiles as file}
 									<div>
 										{#if file.type === 'image'}
-											<div class="halo-image-card relative">
+											<div class="halo-image-card relative" data-douyin-chat-image={file.source === 'douyin' ? 'true' : undefined}>
 												<Image
 													src={file.url}
-													alt={message.content}
+													alt={file.name || message.content}
 													className="outline-hidden focus:outline-hidden"
 													imageClassName="rounded-lg chat-message-image"
 													previewActions={generatedImagePreviewActions(file)}
 												/>
 												{#if canHandOffImage(file.url)}
 													<ImageHandoffActions url={file.url} name={file.name ?? ''} prompt={imagePrompt} />
+												{/if}
+												{#if file.source === 'douyin'}
+													<div class="mt-1 flex max-w-[16rem] items-center justify-between gap-2 px-0.5 text-[11px] text-gray-500 dark:text-gray-400">
+														<span class="min-w-0 truncate" title={file.name ?? ''}>{file.name || '抖音图片'}</span>
+														{#if typeof file.work_url === 'string' && /^https?:\/\//i.test(file.work_url.trim())}
+															<a
+																href={file.work_url.trim()}
+																target="_blank"
+																rel="noopener noreferrer"
+																class="shrink-0 underline-offset-2 hover:text-gray-800 hover:underline dark:hover:text-gray-200"
+															>原作品</a>
+														{/if}
+													</div>
 												{/if}
 											</div>
 										{:else}

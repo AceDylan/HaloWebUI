@@ -339,6 +339,7 @@ def new_run(
     files: Optional[list[dict]] = None,
     notes: Optional[list[dict]] = None,
     douyin: str = "auto",
+    douyin_images: bool = False,
 ) -> dict:
     """``origin``: the chat whose message became this run (派发方式「精答」, utils/mode_dispatch.py):
     ``{"chatId", "messageId"}`` — the answer goes back there when it is done. ``notes``: the
@@ -354,7 +355,8 @@ def new_run(
         "webAllowed": web_allowed,
         "localInspectAllowed": bool(local_inspect),
         # the 抖音来源 (utils/douyin_source.py): force — the user asked for it; auto — when the question is about Douyin
-        "douyin": douyin_source.clean_mode(douyin),
+        "douyin": douyin_source.clean_mode("force" if douyin_images else douyin),
+        **({"douyinImages": True} if douyin_images else {}),
         "context": context,
         "files": deepcopy(files or []),
         "plan": {"status": "running", "startedAt": now_ms(), "endedAt": None},
@@ -476,19 +478,23 @@ def answer_messages(run: dict, browse: bool = False) -> list[dict]:
     return messages
 
 
-def stored_content(run: dict) -> str:
-    """The answer as the chat keeps it: with its picture (结论配图) and its sources listed, since
-    the chat view has no panel, then its card (结论卡片)."""
+def stored_content(run: dict, *, include_douyin_images: bool = True) -> str:
+    """The answer as the chat keeps it: with its picture (结论配图), any stored Douyin images
+    and its sources listed, since the chat view has no panel, then its card (结论卡片)."""
     from open_webui.utils.mode_card import with_card
     from open_webui.utils.mode_dispatch import sources_tail
     from open_webui.utils.mode_illustrate import with_picture
 
     content = with_picture(((run.get("answer") or {}).get("content") or "").strip(), run.get("illustration"))
-    sources = (run.get("research") or {}).get("sources") or []
+    research = run.get("research") or {}
+    sources = research.get("sources") or []
+    dy = research.get("douyin")
     if content:
+        img_block = douyin_source.images_markdown(dy, existing=content) if include_douyin_images else ""
         content += (
-            sources_tail(sources)
-            + douyin_source.tail((run.get("research") or {}).get("douyin"))
+            img_block
+            + sources_tail(sources)
+            + douyin_source.tail(dy)
             + notes_tail(run.get("notes") or [])
             + inspect_tail(run.get("localInspect"))
         )
@@ -497,7 +503,7 @@ def stored_content(run: dict) -> str:
 
 def card_source(run: dict) -> str:
     """What the answer's card is designed from: the answer and its sources, no picture."""
-    return stored_content({**run, "illustration": None, "card": None})
+    return stored_content({**run, "illustration": None, "card": None}, include_douyin_images=False)
 
 
 # ---------------------------------------------------------------------------------------------
@@ -640,6 +646,7 @@ class LiveAnswer:
             research["sources"] = sources_from_docs(found, limit, RESEARCH_EXCERPT_CHARS, question=run["question"])
             if (found or {}).get("douyin"):
                 research["douyin"] = found["douyin"]
+                douyin_source.attach_images_to_sources(research["sources"], research["douyin"])
             research["status"] = "skipped" if (found or {}).get("skipped") else "done" if research["sources"] else "empty"
         except asyncio.CancelledError:
             research["status"] = "stopped"

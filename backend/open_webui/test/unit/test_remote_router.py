@@ -218,3 +218,79 @@ def test_search_is_hermes_web_search_the_chat_way(client, monkeypatch):
     app_config.ENABLE_WEB_SEARCH = False
     off = client.post("/api/v1/remote/search", json={"question": "q"}, headers=H).json()
     assert off["ok"] is False and off["error"]
+
+
+def test_remote_douyin_images_start_state_and_allowlisted_media(client, monkeypatch, tmp_path):
+    from open_webui.models.files import Files
+    from open_webui.storage.provider import Storage
+
+    started = []
+
+    async def open_answer(request, user, *, question, context, origin, files=None, douyin="auto", douyin_images=False):
+        started.append((question, douyin, douyin_images))
+        return "chat-img"
+
+    monkeypatch.setattr(answers, "open_for_chat", open_answer)
+    res = client.post(
+        "/api/v1/remote/answer",
+        json={"question": "咖啡探店", "key": "tg:1:img", "douyin": True, "douyin_images": True},
+        headers=H,
+    )
+    assert res.status_code == 200 and res.json() == {"kind": "answer", "id": "chat-img"}
+    assert started == [("咖啡探店", "force", True)]
+
+    run = _run(
+        answer={"content": "正文如下：\n\n![图1](/api/v1/files/dyimg111-2222/content)\n\n结论。"},
+        research={
+            "status": "done",
+            "sources": [{"n": 1, "title": "抖音｜咖啡", "url": "https://www.iesdouyin.com/share/video/1/"}],
+            "douyin": {
+                "status": "ok",
+                "images_requested": True,
+                "images": [
+                    {
+                        "id": "dyimg111-2222",
+                        "url": "/api/v1/files/dyimg111-2222/content",
+                        "content_type": "image/jpeg",
+                        "title": "咖啡拉花",
+                        "author": "阿杰",
+                        "work_url": "https://www.iesdouyin.com/share/video/1/",
+                        "image_kind": "image",
+                        "index": 1,
+                        "total": 2,
+                        "source_n": 1,
+                    }
+                ],
+            },
+        },
+    )
+    chat = SimpleNamespace(title="咖啡探店")
+    monkeypatch.setattr(remote, "_chat_run", lambda kind, cid, user: (chat, run))
+    state = client.get("/api/v1/remote/answer/chat-img", headers=H).json()
+    assert state["status"] == "done"
+    assert "/api/v1/files/" not in state["text"]
+    assert len(state["images"]) == 1 and state["images"][0]["id"] == "dyimg111-2222"
+
+    # stored_content for web chat history STILL keeps the markdown image
+    assert "/api/v1/files/dyimg111-2222/content" in mode_dispatch.result_content("answer", run)
+
+    jpg = tmp_path / "dy.jpg"
+    jpg.write_bytes(b"\xff\xd8\xff\xe0test")
+    other = tmp_path / "secret.jpg"
+    other.write_bytes(b"secret")
+    files = {
+        "dyimg111-2222": SimpleNamespace(id="dyimg111-2222", user_id="u1", path=str(jpg), meta={"content_type": "image/jpeg"}),
+        "otherfile-9999": SimpleNamespace(id="otherfile-9999", user_id="u1", path=str(other), meta={"content_type": "image/jpeg"}),
+    }
+    monkeypatch.setattr(Files, "get_file_by_id", lambda fid: files.get(fid))
+    monkeypatch.setattr(Storage, "get_file", lambda p: p)
+
+    ok = client.get("/api/v1/remote/answer/chat-img/media/dyimg111-2222", headers=H)
+    assert ok.status_code == 200 and ok.content == b"\xff\xd8\xff\xe0test" and ok.headers["content-type"] == "image/jpeg"
+    # unrelated file belonging to the same user MUST be denied (strict run allowlist)
+    assert client.get("/api/v1/remote/answer/chat-img/media/otherfile-9999", headers=H).status_code == 404
+    # malformed id rejected
+    assert client.get("/api/v1/remote/answer/chat-img/media/bad", headers=H).status_code == 404
+    # another user's file rejected
+    files["dyimg111-2222"].user_id = "u2"
+    assert client.get("/api/v1/remote/answer/chat-img/media/dyimg111-2222", headers=H).status_code == 404

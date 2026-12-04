@@ -79,7 +79,37 @@ export type DispatchOrigin = { chatId: string; messageId: string };
 /** The result put into the chat it was sent from (`posted` false: it was there already). */
 export type ReportBack = { message_id?: string; chat_id: string; posted: boolean; duplicate: boolean };
 
-export type ResearchSource = { n: number; title: string; url: string; excerpt: string };
+export type ResearchSourceImage = {
+	id?: string;
+	url: string;
+	title?: string;
+	image_kind?: 'image' | 'cover' | 'avatar' | string;
+	index?: number;
+	total?: number;
+};
+
+export type DouyinImage = {
+	id: string;
+	url: string;
+	content_type?: string;
+	item_id?: string;
+	title?: string;
+	author?: string;
+	work_url?: string;
+	work_kind?: string;
+	image_kind?: 'image' | 'cover' | 'avatar' | string;
+	index?: number;
+	total?: number;
+	source_n?: number;
+};
+
+export type ResearchSource = {
+	n: number;
+	title: string;
+	url: string;
+	excerpt: string;
+	images?: ResearchSourceImage[];
+};
 
 /** One round's 补查: the searches the seats asked for, run before the next round. */
 export type ResearchLookup = {
@@ -140,6 +170,10 @@ export type DiscussResearch = {
 		error?: string;
 		login?: { where?: string };
 		fallback_web?: boolean;
+		images_requested?: boolean;
+		images?: DouyinImage[];
+		images_count?: number;
+		images_failed?: number;
 	};
 	error?: string | null;
 	startedAt?: number | null;
@@ -345,6 +379,7 @@ export const createDiscussion = (
 		local_inspect?: boolean;
 		/** 抖音来源 on for this question (else only when it is about Douyin). */
 		douyin?: boolean;
+		douyin_images?: boolean;
 		files?: string[];
 		context?: { text: string; title?: string; chat_id?: string | null } | null;
 		/** One per question: a retry with the same key gets the same discussion back. */

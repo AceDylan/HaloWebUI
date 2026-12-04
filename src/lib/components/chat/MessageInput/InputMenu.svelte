@@ -498,8 +498,8 @@
 							type="button"
 							class="flex w-full justify-between gap-2 items-center px-3 py-2 text-sm font-medium cursor-pointer rounded-xl hover:bg-gray-50 dark:hover:bg-gray-800"
 							title={tr(
-								'先在抖音里搜相关视频、图文和博主，回答引用它们；开着联网时，问到抖音、博主、爆款等也会自动搜',
-								'Search Douyin videos, posts and creators first and cite them'
+								'先在抖音里搜相关视频、图文和博主，回答引用它们；写「返回图片」「看图」等时也会附带图文原图或封面。开着联网时，问到抖音、博主、爆款等也会自动搜',
+								'Search Douyin videos, posts and creators first and cite them (include images when asked)'
 							)}
 							on:click={() => {
 								douyinSearch.update((on) => !on);

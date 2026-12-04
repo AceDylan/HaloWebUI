@@ -14,20 +14,30 @@ douyin-research "AI Agent"                                  # 视频 + 图文，
 douyin-research --kinds video,image-text,users "露营装备" "露营好物"   # 最多 3 个关键词
 douyin-research --sort likes --days 7 "Claude"              # 近 7 天、按点赞排
 douyin-research --count 20 --pages 2 "咖啡探店"              # 每页最多 20 条，最多 3 页
+douyin-research --images --download "咖啡探店"                # 拉取代表性图文原图/封面并下载到本地（默认最多 6 张，WebP 自动转 JPEG）
+douyin-research images --download --max-images 6 <作品ID或链接>  # 拉取指定抖音作品的完整图文组图/封面
 douyin-research status                                      # 登录是否有效（只读本地）
 ```
 
 - `--kinds`：`video`、`image-text`、`users`（博主），默认 `video,image-text`。
 - `--sort`：`relevance`（默认）/ `likes` / `newest`；`--days`：`0`（不限）/ `1` / `7` / `180`。
-- 关键词要短（2–8 个字的话题词或名字），不要整句、不要加「抖音」「视频」这类词：抖音站内搜索按关键词匹配。
+- `--images`：批量调用 `video get` 补充图文作品原图（`Images[].UrlList`）和视频封面（`Cover.UrlList`），缓存 10 分钟（CDN 签名有时效）。`--max-images N` 最多 12 张；`--item-ids ID1,ID2` 可同时指定作品 ID 或链接。
+- `--download` / `--download-dir DIR`：把图片下载到本地并校验、去重、将 WebP 转为 JPEG（适配 Telegram / QQ）；默认存 `~/.hermes/cache/douyin-research/images/`（2 天后自动清理）。
+- 关键词要短（2–8 个字的话题词或名字），不要整句、不要加「抖音」「视频」「返回图片」这类词：抖音站内搜索按关键词匹配。
 
 ## 输出
 
 `status`：`ok`（有结果，退出码 0）、`empty`（这次没结果，搜索接口偶尔会空，稍后重试或换词）、`auth_required`（登录过期）、`error`。
 
-- `items[]`：统一形状 `{kind, title, author, url, published, duration_s, likes, text, keyword}`，博主多了 `followers`、`verified`、`live`。
+- `items[]`：统一形状 `{kind, title, author, url, published, duration_s, likes, text, keyword}`，博主多了 `followers`、`verified`、`live`；有封面/头像时附带 `cover`、`cover_urls` 与数字 `item_id`。
+- `images[]`（仅带 `--images` / `images` 子命令）：`{item_id, work_kind, image_kind, index, total, title, author, work_url, url_list}`，带 `--download` 时额外含 `local_path`、`content_type`、`size`。需要直接给用户看图时，逐行附 `MEDIA:<local_path>`（或按当前宿主通道发图），同时注明原作品链接。
 - `evidence_items[]`：按 `n` 编号，含 `url`、`title`、`content`（标题、作者、发布时间、时长、点赞、内容摘要）；引用写 `[n]` + 链接。
 - `full_json`：完整原始结果文件，要细看时用 `read_file` 读。
+
+## 边界说明（图片 vs 视频）
+
+- **支持图片**（图文组图原图、视频封面、博主头像）；**不支持原视频下载**（官方 `douyin-open-cli` 不返回 `.mp4` 流直链，只提供 `iesdouyin.com` 分享链接）。
+- 在 Telegram / QQ 里发 `/douyin 图 主题` 或 `/douyin 主题 返回图片`，会自动把拉到的图片发回聊天并在 HaloWebUI 网页保留展示。
 
 ## 调研流程
 

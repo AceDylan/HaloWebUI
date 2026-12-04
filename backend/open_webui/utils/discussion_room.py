@@ -321,7 +321,8 @@ def normalize_setup(
         "research": bool(raw.get("research")),
         "localInspect": bool(raw.get("localInspect") or raw.get("local_inspect")) and may_inspect(user),
         # the 抖音 chip: search inside Douyin for every question (otherwise only when one is about Douyin)
-        "douyin": bool(raw.get("douyin")),
+        "douyin": bool(raw.get("douyin") or raw.get("douyinImages")),
+        **({"douyinImages": True} if raw.get("douyinImages") else {}),
         "autoMatch": auto_match,
         "smart": smart,
     }
@@ -1168,17 +1169,21 @@ def _trim_rules(body: str) -> str:
     return "\n".join(lines)
 
 
-def stored_content(ask: dict, *, tail: str = "") -> str:
-    """The conclusion as the chat keeps it: with its picture (结论配图) on top and its card
-    (结论卡片) last. ``tail``: Markdown that goes before the card (a report's sources)."""
+def stored_content(ask: dict, *, tail: str = "", include_douyin_images: bool = True) -> str:
+    """The conclusion as the chat keeps it: with its picture (结论配图) on top, any stored Douyin
+    images before the sources, and its card (结论卡片) last. ``tail``: Markdown that goes before
+    the card (a report's sources)."""
     from open_webui.utils.mode_card import with_card
     from open_webui.utils.mode_illustrate import with_picture
 
     content = with_picture(((ask.get("conclusion") or {}).get("content") or "").strip(), ask.get("illustration"))
+    dy = (ask.get("research") or {}).get("douyin")
     if content:
+        img_block = douyin_source.images_markdown(dy, existing=content) if include_douyin_images else ""
         content += (
-            tail
-            + douyin_source.tail((ask.get("research") or {}).get("douyin"))
+            img_block
+            + tail
+            + douyin_source.tail(dy)
             + notes_tail(ask.get("notes") or [])
             + inspect_tail(ask.get("localInspect"))
         )
@@ -1358,6 +1363,7 @@ def new_ask(
         if setup.get("research") or douyin_source.wanted(douyin_mode, question)
         else None,
         "douyin": douyin_mode,
+        **({"douyinImages": True} if setup.get("douyinImages") else {}),
         "notes": deepcopy(notes or []),
         "files": files or [],
         "context": context,
@@ -1927,6 +1933,7 @@ class LiveDiscussion:
             sources = sources_from_docs(found, limit, RESEARCH_EXCERPT_CHARS, question=self.ask["question"])
             if (found or {}).get("douyin"):
                 research["douyin"] = found["douyin"]
+                douyin_source.attach_images_to_sources(sources, research["douyin"])
             research["queries"] = [q for q in (found or {}).get("queries") or [] if q][:6]
             research["sources"] = sources
             research["status"] = "skipped" if (found or {}).get("skipped") else "done" if sources else "empty"

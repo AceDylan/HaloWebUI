@@ -58,6 +58,8 @@ class CreateForm(BaseModel):
     local_inspect: bool = False
     # the 抖音 chip: search inside Douyin too (otherwise only when a question is about Douyin)
     douyin: bool = False
+    # explicitly also fetch representative Douyin image-text photos / covers
+    douyin_images: bool = False
     files: list[str] = []
     # the conversation a discussion was started from (text, title, chat_id): background for every seat
     context: Optional[dict] = None
@@ -650,6 +652,7 @@ async def _search(
     web: bool = True,
     douyin: str = "auto",
     web_fallback: bool = False,
+    douyin_images: bool = False,
 ) -> dict:
     """One shared evidence pack for a question: up to three queries through the app's own web
     search, then a second look for what those pages miss (up to two more queries). When the query
@@ -689,8 +692,11 @@ async def _search(
     if queries == [] and not use_douyin:
         return {"queries": [], "docs": [], "skipped": True}
     queries = (queries or [question[:200]])[:SEARCH_QUERIES]
+    douyin_kwargs = {"include_images": True} if douyin_images else {}
     douyin_task = (
-        asyncio.ensure_future(douyin_source.search(request, user, question, queries)) if use_douyin else None
+        asyncio.ensure_future(douyin_source.search(request, user, question, queries, **douyin_kwargs))
+        if use_douyin
+        else None
     )
     docs, errors = [], []
     try:
@@ -1010,6 +1016,7 @@ def _start(
             web=bool(setup.get("research")),
             douyin=ask.get("douyin") or ("force" if setup.get("douyin") else "auto"),
             web_fallback=True,
+            **({"douyin_images": True} if ask.get("douyinImages") else {}),
         )
 
     async def inspect(question: str, past: list[dict]):
@@ -1306,6 +1313,7 @@ async def open_for_chat(
     files: Optional[list[str]] = None,
     local_inspect: Optional[bool] = None,
     douyin: bool = False,
+    douyin_images: bool = False,
 ) -> str:
     """派发方式「讨论」 (utils/mode_dispatch.py): a chat's message as a new discussion at the
     user's usual table (dispatch_setup), the conversation before it as background, the message's
@@ -1320,8 +1328,10 @@ async def open_for_chat(
     setup = dispatch_setup(user, models_map, ambiguous)
     if local_inspect is not None:
         setup = {**setup, "localInspect": bool(local_inspect) and may_inspect(user)}
-    if douyin:
+    if douyin or douyin_images:
         setup = {**setup, "douyin": True}
+    if douyin_images:
+        setup = {**setup, "douyinImages": True}
     loaded = []
     for file_id in (files or [])[: room.MAX_FILES]:
         try:
@@ -1354,7 +1364,8 @@ async def create_discussion(request: Request, form: CreateForm, user=Depends(get
                 "moderator": form.moderator,
                 "research": form.research,
                 "localInspect": form.local_inspect,
-                "douyin": form.douyin,
+                "douyin": bool(form.douyin or form.douyin_images),
+                **({"douyinImages": True} if form.douyin_images else {}),
                 "autoMatch": form.auto_match,
                 "smart": form.smart,
             },

@@ -105,3 +105,159 @@ def test_answer_desk_runs_research_for_forced_douyin_and_notes_empty_result():
     msgs = desk.answer_messages(run)
     assert "抖音这次没返回结果" in msgs[-1]["content"]
     assert "抖音这次没返回结果" in desk.stored_content(run)
+
+
+def test_wants_images_keyword_cleanup_and_item_ref_extraction():
+    assert ds.wants_images("咖啡探店 返回图片") is True
+    assert ds.wants_images("搜一下极简壁纸") is True
+    assert ds.wants_images("看看这条作品的原图") is True
+    assert ds.wants_images("咖啡探店 只要文字 不要图片") is False
+    assert ds.wants_images("咖啡探店 别发图") is False
+    assert ds.wants_images("咖啡探店 只要文字", mode=True) is True
+    assert ds.wants_images("咖啡探店 返回图片", mode=False) is False
+    assert ds.wants_images("AI Agent 选题分析") is False
+
+    assert ds.keyword_of("咖啡探店 返回图片") == "咖啡探店"
+    assert "壁纸" in ds.keyword_of("极简手机壁纸 发几张图片")
+    assert "头像" in ds.keyword_of("男生简约头像 返回图片")
+
+    refs = ds.extract_item_refs(
+        "看图 https://www.douyin.com/note/7714560114434442929 "
+        "https://www.iesdouyin.com/share/video/7629721369059609894/?scene_from=1 "
+        "https://v.douyin.com/abc123XYZ/"
+    )
+    assert refs == [
+        "7714560114434442929",
+        "7629721369059609894",
+        "https://v.douyin.com/abc123XYZ/",
+    ]
+
+
+def test_attach_images_markdown_strip_and_host_normalization():
+    import io
+    from PIL import Image
+
+    sources = [
+        {"n": 1, "title": "抖音｜图文合集", "url": "https://www.iesdouyin.com/share/video/7714560114434442929/?scene_from=1", "excerpt": "ok"},
+    ]
+    info = {
+        "status": "ok",
+        "keywords": ["咖啡"],
+        "count": 1,
+        "images_requested": True,
+        "images": [
+            {
+                "id": "img-1111-aaaa",
+                "url": "/api/v1/files/img-1111-aaaa/content",
+                "item_id": "7714560114434442929",
+                "title": "图文合集",
+                "author": "小美",
+                "work_url": "https://www.iesdouyin.com/share/video/7714560114434442929/?did=99",
+                "image_kind": "image",
+                "index": 1,
+                "total": 3,
+            }
+        ],
+    }
+    ds.attach_images_to_sources(sources, info)
+    assert info["images"][0]["source_n"] == 1
+    assert len(sources[0]["images"]) == 1
+
+    md = ds.images_markdown(info)
+    assert "![图文合集 · 小美（1/3）](/api/v1/files/img-1111-aaaa/content)" in md
+    assert ds.images_markdown(info, existing=md) == ""
+    assert "/api/v1/files/" not in ds.strip_local_file_images("正文\n\n" + md)
+    assert "img-1111-aaaa" in ds.prompt_note(info)
+
+    unavailable = {"status": "ok", "keywords": ["咖啡"], "count": 1, "images_requested": True, "images": []}
+    assert "未能下载到可显示的图片" in ds.prompt_note(unavailable)
+    assert "未能拉取到可显示的图片" in ds.tail(unavailable)
+
+    assert ds._allowed_image_host("p26-sign.douyinpic.com") is True
+    assert ds._allowed_image_host("douyinpic.com.evil.com") is False
+    assert ds._allowed_image_host("localhost") is False
+
+    buf = io.BytesIO()
+    Image.new("RGB", (4, 4), (10, 200, 100)).save(buf, format="WEBP")
+    raw_jpg, ct, ext = ds._normalize_image_bytes(buf.getvalue(), "image/webp")
+    assert ct == "image/jpeg" and ext == ".jpg" and raw_jpg[:3] == b"\xff\xd8\xff"
+    assert ds._normalize_image_bytes(b"corrupt") is None
+
+
+def test_add_to_chat_emits_douyin_image_files_and_embeds_in_citation(monkeypatch):
+    events = []
+
+    async def fake_search(request, user, question, queries=None, *, include_images=None, max_images=6):
+        return {
+            "status": "ok",
+            "keywords": ["咖啡"],
+            "docs": [
+                {
+                    "url": "https://www.iesdouyin.com/share/video/7714560114434442929/?scene_from=1",
+                    "title": "抖音｜手冲咖啡",
+                    "content": "抖音图文 ｜ 作者：小美\n标题：手冲咖啡",
+                }
+            ],
+            "images_requested": True,
+            "images": [
+                {
+                    "id": "file-aaaa-1111",
+                    "url": "/api/v1/files/file-aaaa-1111/content",
+                    "content_type": "image/jpeg",
+                    "item_id": "7714560114434442929",
+                    "title": "手冲咖啡",
+                    "author": "小美",
+                    "work_url": "https://www.iesdouyin.com/share/video/7714560114434442929/?did=2",
+                    "image_kind": "image",
+                    "index": 1,
+                    "total": 2,
+                }
+            ],
+        }
+
+    async def emit(ev):
+        events.append(ev)
+
+    monkeypatch.setattr(ds, "search", fake_search)
+    form = asyncio.run(ds.add_to_chat(None, None, {"files": []}, "咖啡探店 返回图片", emit))
+    doc_text = form["files"][0]["docs"][0]["content"]
+    assert "![手冲咖啡 · 小美（1/2）](/api/v1/files/file-aaaa-1111/content)" in doc_text
+    file_events = [e for e in events if e["type"] == "files"]
+    assert len(file_events) == 1
+    emitted = file_events[0]["data"]["files"][0]
+    assert emitted["source"] == "douyin" and emitted["type"] == "image"
+    assert emitted["url"] == "/api/v1/files/file-aaaa-1111/content"
+    assert "已获取 1 张图片" in events[-1]["data"]["description"]
+
+
+def test_search_url_only_forwards_item_ids_and_include_images(monkeypatch):
+    from open_webui.utils import agent_teams
+
+    seen = {}
+
+    async def fake_target(request, user):
+        return agent_teams.HermesTarget("http://hermes", {}, "u1")
+
+    async def fake_call(target, method, path, json_body=None, timeout=None):
+        seen["body"] = json_body
+        return {
+            "status": "ok",
+            "evidence_items": [
+                {"n": 1, "url": "https://www.douyin.com/video/7714560114434442929", "title": "图文", "content": "内容"}
+            ],
+            "images": [{"item_id": "7714560114434442929", "url_list": ["https://p26-sign.douyinpic.com/1.jpeg"]}],
+        }
+
+    async def fake_store(request, user, candidates, *, max_stored=6):
+        return ([{"id": "file-9999-aaaa", "url": "/api/v1/files/file-9999-aaaa/content"}], 0)
+
+    monkeypatch.setattr(agent_teams, "hermes_target", fake_target)
+    monkeypatch.setattr(agent_teams, "hermes_call", fake_call)
+    monkeypatch.setattr(ds, "_download_and_store_images", fake_store)
+
+    out = asyncio.run(
+        ds.search(SimpleNamespace(), SimpleNamespace(id="u1"), "https://www.douyin.com/note/7714560114434442929 返回图片")
+    )
+    assert seen["body"]["include_images"] is True
+    assert seen["body"]["item_ids"] == ["7714560114434442929"]
+    assert out["status"] == "ok" and len(out["images"]) == 1

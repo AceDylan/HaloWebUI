@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """douyin-research: research inside Douyin (抖音) through the official douyin-open-cli.
 
-  douyin-research [options] KEYWORD [KEYWORD ...]   search (at most 3 keywords)
-  douyin-research status                            the login, read locally
-  douyin-research login                             start a QR login: prints qr_image_path
-  douyin-research login --complete                  check that pending login once
+  douyin-research [options] KEYWORD [KEYWORD ...]     search (at most 3 keywords)
+  douyin-research images [options] ID_OR_URL [...]    fetch images of specific Douyin works
+  douyin-research status                              the login, read locally
+  douyin-research login                               start a QR login: prints qr_image_path
+  douyin-research login --complete                    check that pending login once
 
 Search options:
   --kinds video,image-text,users   what to search (default video,image-text)
@@ -12,31 +13,45 @@ Search options:
   --pages N                        pages per keyword and kind (default 1, at most 3)
   --sort relevance|likes|newest    order (default relevance; users have none)
   --days 0|1|7|180                 videos published within (default 0 = any)
+  --images                         also collect representative image-text photos / covers
+  --max-images N                   at most N images (default 6, at most 12; implies --images)
+  --item-ids ID1,ID2,...           explicit Douyin item IDs or URLs to inspect via video get
+  --download                       download images locally (WebP converted to JPEG)
+  --download-dir DIR               directory for --download (implies --download --images)
 
 Prints one JSON record. ``status``: ok (items found), empty, auth_required (scan a QR code
 first: ``douyin-research login``), error. ``items`` are the works / accounts found, one shape
-for every kind; ``evidence_items`` numbers them as halo-search numbers web pages; the whole
-answer is saved in the file named by ``full_json``. Exit 0 only for ok.
+for every kind; ``evidence_items`` numbers them as halo-search numbers web pages; when ``--images``
+is given, ``images`` lists the image-text slides / covers (with ``local_path`` when ``--download``
+is used); the whole answer is saved in the file named by ``full_json``. Exit 0 only for ok.
 
 Hermes, the runners and HaloWebUI (through the halowebui-teams plugin) all come through here:
 one call at a time (a file lock, so two token refreshes never race) and the same search within
-30 minutes is answered from the cache. The search API sometimes answers a first page with
-nothing; such a page is asked once more before it counts as empty.
+30 minutes (10 minutes when ``--images`` is requested, because CDN signatures expire) is answered
+from the cache. The search API sometimes answers a first page with nothing; such a page is asked
+once more before it counts as empty.
 """
 
 from __future__ import annotations
 
 import fcntl
 import hashlib
+import io
+import ipaddress
 import json
 import os
+import re
 import secrets
+import shutil
+import socket
 import subprocess
 import sys
 import time
+import urllib.error
+import urllib.request
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, urljoin, urlparse
 
 HERMES_HOME = Path(os.environ.get("HERMES_HOME") or Path.home() / ".hermes")
 CACHE_DIR = HERMES_HOME / "cache" / "douyin-research"
@@ -48,13 +63,36 @@ DAYS = (0, 1, 7, 180)
 MAX_KEYWORDS = 3
 MAX_COUNT = 20
 MAX_PAGES = 3
+DEFAULT_MAX_IMAGES = 6
+MAX_IMAGES_CAP = 12
+MAX_VIDEO_GET_IDS = 8
+MAX_IMAGE_BYTES = 8 * 1024 * 1024
+MAX_IMAGE_DIM = 8192
+IMAGE_TIMEOUT = 6
 CALL_TIMEOUT = 60
 LOCK_WAIT = 180
 CACHE_SECONDS = 30 * 60
+IMAGE_CACHE_SECONDS = 10 * 60
 KEEP_SECONDS = 2 * 86400
 TEXT_CHARS = 600
 CST = timezone(timedelta(hours=8))
 LIST_KEYS = ("video_list", "data", "result")
+IMAGE_HOST_SUFFIXES = (
+    ".douyinpic.com",
+    ".byteimg.com",
+    ".ibytedtos.com",
+    ".snssdk.com",
+    ".zjcdn.com",
+    ".pstatp.com",
+)
+_ITEM_ID_PATTERNS = (
+    re.compile(r"douyin\.com/(?:video|note|slides)/(\d{15,22})", re.I),
+    re.compile(r"iesdouyin\.com/share/(?:video|note|slides)/(\d{15,22})", re.I),
+    re.compile(r"[?&](?:modal_id|item_id)=(\d{15,22})", re.I),
+)
+_SHORT_URL_RE = re.compile(r"https?://v\.douyin\.com/[A-Za-z0-9_-]+/?", re.I)
+_BARE_ID_RE = re.compile(r"^\d{15,22}$")
+_USER_AGENT = "Mozilla/5.0"
 
 
 class CliError(Exception):
@@ -124,12 +162,234 @@ def _text(value, limit: int = TEXT_CHARS) -> str:
     return text[:limit] + ("…" if len(text) > limit else "")
 
 
+def _extract_urls(value) -> list[str]:
+    """Pull deduped https URLs out of a string or ``{"url_list"|"UrlList": [...]}`` field."""
+    raw: list = []
+    if isinstance(value, str):
+        raw = [value]
+    elif isinstance(value, dict):
+        for key in ("url_list", "UrlList"):
+            if isinstance(value.get(key), list):
+                raw = value[key]
+                break
+    elif isinstance(value, list):
+        raw = value
+    out: list[str] = []
+    seen: set[str] = set()
+    for entry in raw:
+        url = str(entry or "").strip()
+        if url.startswith("https://") and url not in seen:
+            seen.add(url)
+            out.append(url)
+    return out
+
+
+def _url_priority(url: str) -> int:
+    path = urlparse(url).path.lower()
+    if path.endswith((".jpeg", ".jpg")):
+        return 0
+    if path.endswith(".png"):
+        return 1
+    if path.endswith(".gif"):
+        return 2
+    if path.endswith(".webp"):
+        return 3
+    return 4
+
+
+def _prefer_jpeg(urls: list[str]) -> list[str]:
+    cleaned = _extract_urls(urls)
+    return sorted(cleaned, key=_url_priority)
+
+
+def _allowed_image_host(host: str) -> bool:
+    h = (host or "").strip().lower().rstrip(".")
+    return bool(h) and any(h.endswith(suffix) for suffix in IMAGE_HOST_SUFFIXES)
+
+
+def _is_public_host(host: str) -> bool:
+    try:
+        infos = socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)
+    except OSError:
+        return False
+    if not infos:
+        return False
+    for _fam, _type, _proto, _canon, sockaddr in infos:
+        try:
+            ip = ipaddress.ip_address(sockaddr[0])
+        except ValueError:
+            return False
+        if not ip.is_global:
+            return False
+    return True
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def _open_checked_https(url: str, *, host_ok, timeout: int, method: str = "GET", extra_headers: dict | None = None,
+                        max_redirects: int = 2):
+    opener = urllib.request.build_opener(_NoRedirect())
+    current = url
+    for _ in range(max_redirects + 1):
+        parsed = urlparse(current)
+        host = parsed.hostname or ""
+        if parsed.scheme != "https" or not host_ok(host) or not _is_public_host(host):
+            raise ValueError(f"blocked url host: {host}")
+        headers = {"User-Agent": _USER_AGENT, **(extra_headers or {})}
+        req = urllib.request.Request(current, method=method, headers=headers)
+        try:
+            return opener.open(req, timeout=timeout)
+        except urllib.error.HTTPError as exc:
+            if exc.code in (301, 302, 303, 307, 308):
+                loc = exc.headers.get("Location")
+                exc.close()
+                if not loc:
+                    raise
+                current = urljoin(current, loc.strip())
+                continue
+            raise
+    raise ValueError("too many redirects")
+
+
+def _normalize_image_bytes(raw: bytes, header_ct: str = "") -> tuple[bytes, str, str] | None:
+    """Validate image bytes and convert WebP / uncommon formats to JPEG for TG/QQ compatibility."""
+    if not raw or len(raw) > MAX_IMAGE_BYTES:
+        return None
+    try:
+        from PIL import Image
+
+        Image.MAX_IMAGE_PIXELS = 40_000_000
+        with Image.open(io.BytesIO(raw)) as img:
+            w, h = img.size
+            if w <= 0 or h <= 0 or w > MAX_IMAGE_DIM or h > MAX_IMAGE_DIM:
+                return None
+            fmt = (img.format or "").upper()
+            img.load()
+            if fmt == "JPEG":
+                return raw, "image/jpeg", ".jpg"
+            if fmt == "PNG":
+                return raw, "image/png", ".png"
+            if fmt == "GIF":
+                return raw, "image/gif", ".gif"
+            if img.mode in ("RGBA", "LA") or (img.mode == "P" and "transparency" in img.info):
+                bg = Image.new("RGB", img.size, (255, 255, 255))
+                rgba = img.convert("RGBA")
+                bg.paste(rgba, mask=rgba.split()[3])
+                rgb = bg
+            else:
+                rgb = img.convert("RGB")
+            buf = io.BytesIO()
+            rgb.save(buf, format="JPEG", quality=88, optimize=True)
+            out = buf.getvalue()
+            if len(out) > MAX_IMAGE_BYTES:
+                return None
+            return out, "image/jpeg", ".jpg"
+    except ImportError:
+        ct = (header_ct or "").split(";", 1)[0].strip().lower()
+        if raw[:3] == b"\xff\xd8\xff":
+            return raw, "image/jpeg", ".jpg"
+        if raw[:8] == b"\x89PNG\r\n\x1a\n":
+            return raw, "image/png", ".png"
+        if raw[:4] == b"GIF8":
+            return raw, "image/gif", ".gif"
+        if raw[:4] == b"RIFF" and raw[8:12] == b"WEBP" and ct in ("", "image/webp"):
+            return raw, "image/webp", ".webp"
+        return None
+    except Exception:
+        return None
+
+
+def _download_one_image(url_list: list[str]) -> tuple[bytes, str, str] | None:
+    for url in _prefer_jpeg(url_list):
+        try:
+            with _open_checked_https(url, host_ok=_allowed_image_host, timeout=IMAGE_TIMEOUT) as resp:
+                if getattr(resp, "status", 200) != 200:
+                    continue
+                cl = _int(resp.headers.get("Content-Length"))
+                if cl is not None and cl > MAX_IMAGE_BYTES:
+                    continue
+                raw = resp.read(MAX_IMAGE_BYTES + 1)
+                if len(raw) > MAX_IMAGE_BYTES:
+                    continue
+                checked = _normalize_image_bytes(raw, resp.headers.get("Content-Type") or "")
+                if checked is not None:
+                    return checked
+        except Exception:
+            continue
+    return None
+
+
+def _resolve_short_link(url: str) -> str:
+    """Resolve one v.douyin.com redirect hop to extract the canonical Douyin URL."""
+    parsed = urlparse(url)
+    if (parsed.hostname or "").lower() != "v.douyin.com":
+        return ""
+    target = url.replace("http://", "https://", 1) if parsed.scheme == "http" else url
+    if not _is_public_host("v.douyin.com"):
+        return ""
+    opener = urllib.request.build_opener(_NoRedirect())
+    for method, extra in (("HEAD", {}), ("GET", {"Range": "bytes=0-0"})):
+        try:
+            req = urllib.request.Request(target, method=method, headers={"User-Agent": _USER_AGENT, **extra})
+            resp = opener.open(req, timeout=IMAGE_TIMEOUT)
+            resp.close()
+            return ""
+        except urllib.error.HTTPError as exc:
+            loc = exc.headers.get("Location") or ""
+            exc.close()
+            if exc.code in (301, 302, 303, 307, 308) and loc:
+                resolved = urljoin(target, loc.strip())
+                rhost = (urlparse(resolved).hostname or "").lower()
+                if rhost.endswith(("douyin.com", "iesdouyin.com")):
+                    return resolved
+            if method == "HEAD" and exc.code == 405:
+                continue
+            return ""
+        except Exception:
+            return ""
+    return ""
+
+
+def extract_item_ids(values: list[str], *, resolve_short: bool = True) -> list[str]:
+    """Extract unique numeric Douyin item IDs from bare IDs or share URLs (at most MAX_VIDEO_GET_IDS)."""
+    out: list[str] = []
+    seen: set[str] = set()
+
+    def add(item_id: str) -> None:
+        if item_id and item_id not in seen and len(out) < MAX_VIDEO_GET_IDS:
+            seen.add(item_id)
+            out.append(item_id)
+
+    for raw in values:
+        text = str(raw or "").strip()
+        if not text:
+            continue
+        if _BARE_ID_RE.match(text):
+            add(text)
+            continue
+        for pat in _ITEM_ID_PATTERNS:
+            for match in pat.findall(text):
+                add(match)
+        if resolve_short and len(out) < MAX_VIDEO_GET_IDS:
+            for short in _SHORT_URL_RE.findall(text):
+                resolved = _resolve_short_link(short)
+                if resolved:
+                    for pat in _ITEM_ID_PATTERNS:
+                        for match in pat.findall(resolved):
+                            add(match)
+    return out
+
+
 def normalize(kind: str, item: dict, keyword: str) -> dict:
     """One work or account in the shape every caller reads."""
     if kind == "users":
         name = str(item.get("nickname") or "").strip()
         uid = str(item.get("uid") or "")
-        return {
+        avatars = _prefer_jpeg(_extract_urls(item.get("avatar_thumb")) or _extract_urls(item.get("avatar")))
+        out = {
             "kind": "user",
             "id": f"user:{uid or name}",
             "title": name,
@@ -141,11 +401,17 @@ def normalize(kind: str, item: dict, keyword: str) -> dict:
             "text": _text(item.get("signature")),
             "keyword": keyword,
         }
+        if avatars:
+            out["cover"] = avatars[0]
+            out["cover_urls"] = avatars
+        return out
     stats = item.get("statistics") if isinstance(item.get("statistics"), dict) else {}
     duration_ms = _int(item.get("duration"))
-    return {
+    raw_item_id = str(item.get("item_id") or "").strip()
+    covers = _prefer_jpeg(_extract_urls(item.get("cover")))
+    out = {
         "kind": "video" if kind == "video" else "image-text",
-        "id": f"work:{item.get('item_id') or item.get('link') or item.get('share_url')}",
+        "id": f"work:{raw_item_id or item.get('link') or item.get('share_url')}",
         "title": _text(item.get("title"), 200),
         "author": str(item.get("nickname") or "").strip(),
         "url": str(item.get("link") or item.get("share_url") or ""),
@@ -155,6 +421,234 @@ def normalize(kind: str, item: dict, keyword: str) -> dict:
         "text": _text(item.get("high_quality_text")),
         "keyword": keyword,
     }
+    if raw_item_id.isdigit():
+        out["item_id"] = raw_item_id
+    if covers:
+        out["cover"] = covers[0]
+        out["cover_urls"] = covers
+    return out
+
+
+def _author_from_detail(vid: str, open_user_id: str, related: dict) -> str:
+    if not isinstance(related, dict):
+        return ""
+    fallback = ""
+    for key, info in related.items():
+        base = (info or {}).get("BaseInfo") if isinstance(info, dict) else None
+        if not isinstance(base, dict):
+            continue
+        nick = str(base.get("Nickname") or "").strip()
+        if not nick:
+            continue
+        if open_user_id and str(base.get("OpenId") or "") == open_user_id:
+            return nick
+        if str(key).startswith(f"{vid}.") and not fallback:
+            fallback = nick
+    return fallback
+
+
+def fetch_video_details(item_ids: list[str]) -> tuple[dict[str, dict], str]:
+    """Batch ``douyin-open-cli video get`` for up to MAX_VIDEO_GET_IDS numeric item IDs.
+
+    Returns ``(details_by_id, error_message)``; non-auth failures degrade gracefully so the
+    caller can still fall back to search thumbnails."""
+    ids = [int(x) for x in item_ids if str(x).isdigit()][:MAX_VIDEO_GET_IDS]
+    if not ids:
+        return {}, ""
+    try:
+        body = run_cli(["video", "get", "--data", json.dumps({"VideoIds": ids})])
+    except CliError as exc:
+        if exc.code in ("AUTH_REQUIRED", "NOT_INSTALLED"):
+            raise
+        return {}, exc.message
+    outer = body.get("data") if isinstance(body.get("data"), dict) else {}
+    if outer.get("err_no") not in (None, 0):
+        return {}, str(outer.get("err_msg") or f"video get 返回错误 {outer.get('err_no')}")[:200]
+    inner = outer.get("data") if isinstance(outer.get("data"), dict) else {}
+    raw_map = inner.get("VideoInfo") if isinstance(inner.get("VideoInfo"), dict) else {}
+    details: dict[str, dict] = {}
+    for vid, entry in raw_map.items():
+        if not isinstance(entry, dict):
+            continue
+        ii = entry.get("ItemInfo") if isinstance(entry.get("ItemInfo"), dict) else {}
+        base = ii.get("BaseInfo") if isinstance(ii.get("BaseInfo"), dict) else {}
+        share = ii.get("ShareInfo") if isinstance(ii.get("ShareInfo"), dict) else {}
+        vinfo = ii.get("VideoInfo") if isinstance(ii.get("VideoInfo"), dict) else {}
+        stats = ii.get("StatisticsInfo") if isinstance(ii.get("StatisticsInfo"), dict) else {}
+        cover_urls = _prefer_jpeg(_extract_urls(vinfo.get("Cover")))
+        image_groups: list[list[str]] = []
+        for img in ii.get("Images") or []:
+            urls = _prefer_jpeg(_extract_urls(img))
+            if urls:
+                image_groups.append(urls)
+        desc = str(base.get("Desc") or "").strip()
+        title = str(base.get("ItemTitle") or base.get("Caption") or desc).strip()
+        vid_key = str(base.get("Id") or vid)
+        details[vid_key] = {
+            "item_id": vid_key,
+            "kind": "image-text" if image_groups else "video",
+            "title": _text(title, 200),
+            "text": _text(desc),
+            "author": _author_from_detail(vid_key, str(base.get("OpenUserId") or ""), entry.get("RelatedUserInfo") or {}),
+            "work_url": str(share.get("Url") or f"https://www.douyin.com/video/{vid_key}"),
+            "published": _when(base.get("CreateTime")),
+            "likes": _int(stats.get("DiggCountI64")),
+            "comments": _int(stats.get("CommentCountI64")),
+            "shares": _int(stats.get("ShareCountI64")),
+            "collects": _int(stats.get("CollectCount")),
+            "cover_urls": cover_urls,
+            "image_groups": image_groups,
+        }
+    return details, ""
+
+
+def _item_from_detail(detail: dict, keyword: str = "指定作品") -> dict:
+    out = {
+        "kind": detail["kind"],
+        "id": f"work:{detail['item_id']}",
+        "item_id": detail["item_id"],
+        "title": detail["title"] or f"抖音作品 {detail['item_id']}",
+        "author": detail["author"],
+        "url": detail["work_url"],
+        "published": detail["published"],
+        "duration_s": None,
+        "likes": detail["likes"],
+        "text": detail["text"],
+        "keyword": keyword,
+    }
+    if detail["cover_urls"]:
+        out["cover"] = detail["cover_urls"][0]
+        out["cover_urls"] = detail["cover_urls"]
+    return out
+
+
+def select_images(items: list[dict], details: dict[str, dict], max_images: int, *,
+                  explicit_ids: list[str] | None = None, include_avatars: bool = False) -> list[dict]:
+    """Pick up to *max_images* representative image entries (round-robin across works)."""
+    limit = max(1, min(int(max_images or DEFAULT_MAX_IMAGES), MAX_IMAGES_CAP))
+    explicit = set(explicit_ids or [])
+    queues: list[list[dict]] = []
+    seen_works: set[str] = set()
+
+    def queue_for_work(item: dict) -> list[dict]:
+        wid = str(item.get("item_id") or "")
+        detail = details.get(wid) if wid else None
+        title = (item.get("title") or (detail or {}).get("title") or "").strip()
+        author = (item.get("author") or (detail or {}).get("author") or "").strip()
+        work_url = str(item.get("url") or (detail or {}).get("work_url") or "")
+        work_kind = (detail or {}).get("kind") or item.get("kind") or "video"
+        entries: list[dict] = []
+        groups = (detail or {}).get("image_groups") or []
+        if groups:
+            total = len(groups)
+            for idx, urls in enumerate(groups, 1):
+                entries.append({
+                    "item_id": wid,
+                    "work_kind": "image-text",
+                    "image_kind": "image",
+                    "index": idx,
+                    "total": total,
+                    "title": title,
+                    "author": author,
+                    "work_url": work_url,
+                    "url_list": urls,
+                })
+            return entries
+        covers = _prefer_jpeg([*((detail or {}).get("cover_urls") or []), *(item.get("cover_urls") or [])])
+        if covers:
+            entries.append({
+                "item_id": wid,
+                "work_kind": work_kind,
+                "image_kind": "avatar" if work_kind == "user" else "cover",
+                "index": 1,
+                "total": 1,
+                "title": title,
+                "author": author,
+                "work_url": work_url,
+                "url_list": covers,
+            })
+        return entries
+
+    # Order: explicit works first, then image-text with multi-image details, then video/image-text covers.
+    ordered = sorted(
+        [it for it in items if it.get("kind") != "user"],
+        key=lambda it: (
+            0 if str(it.get("item_id") or "") in explicit else 1,
+            0 if ((details.get(str(it.get("item_id") or "")) or {}).get("image_groups")) else 1,
+            0 if it.get("kind") == "image-text" else 1,
+        ),
+    )
+    for it in ordered:
+        key = str(it.get("id") or it.get("url") or "")
+        if key in seen_works:
+            continue
+        seen_works.add(key)
+        q = queue_for_work(it)
+        if q:
+            queues.append(q)
+
+    if include_avatars or not queues:
+        for it in items:
+            if it.get("kind") != "user":
+                continue
+            q = queue_for_work(it)
+            if q:
+                queues.append(q)
+
+    # Single explicit work: keep sequential slides in order.
+    if explicit and len(queues) == 1:
+        return queues[0][:limit]
+
+    picked: list[dict] = []
+    pos = 0
+    while len(picked) < limit and queues:
+        progressed = False
+        for q in queues:
+            if pos < len(q):
+                picked.append(q[pos])
+                progressed = True
+                if len(picked) >= limit:
+                    break
+        if not progressed:
+            break
+        pos += 1
+    return picked
+
+
+def download_images(images: list[dict], target_dir: Path | None = None, max_count: int = DEFAULT_MAX_IMAGES) -> tuple[list[dict], int]:
+    """Download up to *max_count* validated images (deduped by SHA-256) into *target_dir*."""
+    if target_dir is None:
+        target_dir = CACHE_DIR / "images" / f"{time.strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(3)}"
+    target_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        os.chmod(target_dir, 0o700)
+    except OSError:
+        pass
+    saved: list[dict] = []
+    seen_hashes: set[str] = set()
+    failed = 0
+    for entry in images:
+        if len(saved) >= max_count:
+            break
+        got = _download_one_image(entry.get("url_list") or [])
+        if got is None:
+            failed += 1
+            continue
+        data, content_type, ext = got
+        digest = hashlib.sha256(data).hexdigest()
+        if digest in seen_hashes:
+            continue
+        seen_hashes.add(digest)
+        idx = len(saved) + 1
+        stem = re.sub(r"[^A-Za-z0-9_-]", "", str(entry.get("item_id") or ""))[:22] or "work"
+        out_path = target_dir / f"{idx:02d}-{stem}-{entry.get('index') or 1}{ext}"
+        out_path.write_bytes(data)
+        try:
+            out_path.chmod(0o600)
+        except OSError:
+            pass
+        saved.append({**entry, "local_path": str(out_path), "content_type": content_type, "size": len(data)})
+    return saved, failed
 
 
 def evidence_text(item: dict) -> str:
@@ -193,10 +687,13 @@ def search_args(kind: str, keyword: str, count: int, sort: int, days: int, pagin
     return args
 
 
-def search(keywords: list[str], kinds: list[str], count: int, pages: int, sort: int, days: int) -> dict:
+def search(keywords: list[str], kinds: list[str], count: int, pages: int, sort: int, days: int, *,
+           include_images: bool = False, max_images: int = DEFAULT_MAX_IMAGES,
+           item_ids: list[str] | None = None) -> dict:
     items: list[dict] = []
     seen: set[str] = set()
     errors: list[str] = []
+    explicit_ids = [x for x in (item_ids or []) if str(x).isdigit()][:MAX_VIDEO_GET_IDS]
     for keyword in keywords:
         for kind in kinds:
             paging: dict = {}
@@ -218,10 +715,38 @@ def search(keywords: list[str], kinds: list[str], count: int, pages: int, sort: 
                         items.append(item)
                 if not paging.get("has_more") or not paging.get("search_id"):
                     break
-    record = {"ok": bool(items), "status": "ok" if items else ("error" if errors else "empty"),
-              "keywords": keywords, "kinds": kinds, "items": items}
+
+    details: dict[str, dict] = {}
+    if explicit_ids or include_images:
+        lookup_ids: list[str] = list(explicit_ids)
+        if include_images and len(lookup_ids) < MAX_VIDEO_GET_IDS:
+            # Prioritize image-text works so video get returns full slide arrays (Images[].UrlList).
+            for preferred_kind in ("image-text", "video"):
+                for it in items:
+                    if len(lookup_ids) >= MAX_VIDEO_GET_IDS:
+                        break
+                    wid = str(it.get("item_id") or "")
+                    if it.get("kind") == preferred_kind and wid.isdigit() and wid not in lookup_ids:
+                        lookup_ids.append(wid)
+        if lookup_ids:
+            details, detail_err = fetch_video_details(lookup_ids)
+            if detail_err:
+                errors.append(f"video get: {detail_err}")
+        for eid in reversed(explicit_ids):
+            detail = details.get(eid)
+            if detail and f"work:{eid}" not in seen:
+                seen.add(f"work:{eid}")
+                items.insert(0, _item_from_detail(detail))
+
+    record: dict = {"ok": bool(items), "status": "ok" if items else ("error" if errors else "empty"),
+                    "keywords": keywords, "kinds": kinds, "items": items}
+    if explicit_ids:
+        record["item_ids"] = explicit_ids
     if errors:
         record["errors"] = errors[:10]
+    if include_images:
+        record["images"] = select_images(items, details, max_images, explicit_ids=explicit_ids,
+                                         include_avatars=("users" in kinds))
     record["evidence_items"] = [
         {"n": n, "url": item["url"], "title": item["title"] or item["author"], "source_type": "douyin",
          "content": evidence_text(item)}
@@ -238,6 +763,17 @@ def _prune(folder: Path) -> None:
                 old.unlink()
         except OSError:
             pass
+    img_root = folder / "images"
+    if img_root.is_dir():
+        for entry in img_root.iterdir():
+            try:
+                if now - entry.stat().st_mtime > KEEP_SECONDS:
+                    if entry.is_dir():
+                        shutil.rmtree(entry, ignore_errors=True)
+                    else:
+                        entry.unlink()
+            except OSError:
+                pass
 
 
 def save(record: dict) -> str:
@@ -270,10 +806,10 @@ class Locked:
         self.handle.close()
 
 
-def cached(key: str):
+def cached(key: str, *, ttl: int = CACHE_SECONDS):
     path = CACHE_DIR / f"q-{key}.json"
     try:
-        if time.time() - path.stat().st_mtime < CACHE_SECONDS:
+        if time.time() - path.stat().st_mtime < ttl:
             return json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         pass
@@ -306,14 +842,46 @@ def login(complete: bool) -> dict:
     return out
 
 
-def parse(argv: list[str]) -> dict:
-    opts = {"kinds": list(DEFAULT_KINDS), "count": 10, "pages": 1, "sort": 0, "days": 0, "keywords": []}
+def parse(argv: list[str], *, images_mode: bool = False) -> dict:
+    opts = {
+        "kinds": list(DEFAULT_KINDS),
+        "count": 10,
+        "pages": 1,
+        "sort": 0,
+        "days": 0,
+        "keywords": [],
+        "images": images_mode,
+        "max_images": DEFAULT_MAX_IMAGES,
+        "item_ids": [],
+        "download": False,
+        "download_dir": "",
+    }
+    raw_ids: list[str] = []
     it = iter(argv)
     for arg in it:
         if arg in ("-h", "--help"):
             print(__doc__.strip())
             sys.exit(0)
-        if arg in ("--kinds", "--count", "--pages", "--sort", "--days"):
+        if arg == "--images":
+            opts["images"] = True
+            continue
+        if arg == "--download":
+            opts["images"] = True
+            opts["download"] = True
+            continue
+        if arg == "--download-dir":
+            value = next(it, "").strip()
+            if not value:
+                raise SystemExit("--download-dir 需要目录路径")
+            opts["images"] = True
+            opts["download"] = True
+            opts["download_dir"] = value
+            continue
+        if arg == "--item-ids":
+            value = next(it, "")
+            raw_ids.extend(part.strip() for part in value.split(",") if part.strip())
+            continue
+        if arg in ("--kinds", "--count", "--pages", "--sort", "--days", "--max-images"):
             value = next(it, "")
             if arg == "--kinds":
                 kinds = [k.strip() for k in value.split(",") if k.strip()]
@@ -324,6 +892,12 @@ def parse(argv: list[str]) -> dict:
                 if value not in SORTS:
                     raise SystemExit("--sort 只能是 relevance / likes / newest")
                 opts["sort"] = SORTS[value]
+            elif arg == "--max-images":
+                number = _int(value)
+                if number is None:
+                    raise SystemExit("--max-images 需要数字")
+                opts["images"] = True
+                opts["max_images"] = max(1, min(number, MAX_IMAGES_CAP))
             else:
                 number = _int(value)
                 if number is None:
@@ -333,10 +907,14 @@ def parse(argv: list[str]) -> dict:
                 limit = {"--count": MAX_COUNT, "--pages": MAX_PAGES, "--days": 180}[arg]
                 opts[arg[2:]] = max(0 if arg == "--days" else 1, min(number, limit))
             continue
+        if images_mode:
+            raw_ids.append(arg)
+            continue
         keyword = " ".join(arg.split())[:50]
         if keyword and keyword not in opts["keywords"]:
             opts["keywords"].append(keyword)
     opts["keywords"] = opts["keywords"][:MAX_KEYWORDS]
+    opts["item_ids"] = extract_item_ids(raw_ids) if raw_ids else []
     return opts
 
 
@@ -350,19 +928,43 @@ def main(argv: list[str]) -> None:
                 emit(status())
             if argv[0] == "login":
                 emit(login("--complete" in argv[1:]))
-            opts = parse(argv)
-            if not opts["keywords"]:
-                raise SystemExit("至少给一个搜索词")
-            key = hashlib.sha256(json.dumps(opts, ensure_ascii=False, sort_keys=True).encode()).hexdigest()[:24]
-            record = cached(key)
+            images_mode = argv[0] == "images"
+            opts = parse(argv[1:] if images_mode else argv, images_mode=images_mode)
+            if images_mode and not opts["item_ids"]:
+                raise SystemExit("至少给一个有效的抖音作品 ID 或链接")
+            if not opts["keywords"] and not opts["item_ids"]:
+                raise SystemExit("至少给一个搜索词或作品 ID")
+            cache_spec = {k: v for k, v in opts.items() if k not in ("download", "download_dir")}
+            key = hashlib.sha256(json.dumps(cache_spec, ensure_ascii=False, sort_keys=True).encode()).hexdigest()[:24]
+            ttl = IMAGE_CACHE_SECONDS if opts["images"] else CACHE_SECONDS
+            record = cached(key, ttl=ttl)
             if record is None:
                 _prune(CACHE_DIR)
-                record = search(opts["keywords"], opts["kinds"], opts["count"], opts["pages"], opts["sort"], opts["days"])
+                fetch_cap = min(MAX_IMAGES_CAP, opts["max_images"] + 4) if opts["download"] else opts["max_images"]
+                record = search(
+                    opts["keywords"],
+                    opts["kinds"],
+                    opts["count"],
+                    opts["pages"],
+                    opts["sort"],
+                    opts["days"],
+                    include_images=opts["images"],
+                    max_images=fetch_cap,
+                    item_ids=opts["item_ids"],
+                )
                 record["full_json"] = save(record)
                 if record["status"] == "ok":
                     remember(key, record)
             else:
                 record["cached"] = True
+            if opts["download"] and record.get("images"):
+                target_dir = Path(opts["download_dir"]).expanduser() if opts["download_dir"] else None
+                saved, failed = download_images(record["images"], target_dir=target_dir, max_count=opts["max_images"])
+                record = {**record, "images": saved, "images_failed": failed}
+                if saved:
+                    record["images_dir"] = str(Path(saved[0]["local_path"]).parent)
+            elif opts["images"] and isinstance(record.get("images"), list):
+                record = {**record, "images": record["images"][:opts["max_images"]]}
             emit(record)
     except CliError as exc:
         status_ = "auth_required" if exc.code == "AUTH_REQUIRED" else "error"

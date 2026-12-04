@@ -597,7 +597,7 @@
 							type="button"
 							class="dc-chip"
 							aria-pressed={douyin}
-							title="抖音来源：这次先在抖音里搜相关视频、图文和博主，和网页资料一起编号引用。问题里提到抖音、博主、爆款等时不开也会自动搜"
+							title="抖音来源：这次先在抖音里搜相关视频、图文和博主，和网页资料一起编号引用；问题里写「返回图片」「看图」等时会附带图文原图或封面。提到抖音、博主、爆款等时不开也会自动搜"
 							on:click={() => (douyin = !douyin)}
 							data-answer-douyin-toggle
 						>

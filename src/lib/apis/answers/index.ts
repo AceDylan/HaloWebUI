@@ -210,6 +210,7 @@ export const createAnswer = (
 		local_inspect?: boolean;
 		/** 抖音来源 on for this question (else only when it is about Douyin). */
 		douyin?: boolean;
+		douyin_images?: boolean;
 		context?: { text: string; title: string; chat_id: string | null } | null;
 		client_key?: string;
 		/** 「用于精答」: this assistant answers (model:<id> / builtin:<id>). */

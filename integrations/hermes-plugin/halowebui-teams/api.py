@@ -171,10 +171,24 @@ async def _douyin(request):
 
     data = await _body(request)
     keywords = [" ".join(str(k).split())[:50] for k in (data.get("keywords") or []) if str(k).strip()][:3]
-    if not keywords:
-        return _error(400, "keywords is required")
+    item_ids = [str(x).strip()[:200] for x in (data.get("item_ids") or []) if str(x).strip()][:8]
+    if not keywords and not item_ids:
+        return _error(400, "keywords or item_ids is required")
     question = str(data.get("question") or "")[:500]
-    result = await asyncio.to_thread(douyin.research, keywords, owner=_owner(request), question=question)
+    include_images = bool(data.get("include_images"))
+    try:
+        max_images = max(1, min(int(data.get("max_images") or 6), 12))
+    except (TypeError, ValueError):
+        max_images = 6
+    result = await asyncio.to_thread(
+        douyin.research,
+        keywords,
+        owner=_owner(request),
+        question=question,
+        include_images=include_images,
+        max_images=max_images,
+        item_ids=item_ids or None,
+    )
     return _json_response(result)
 
 

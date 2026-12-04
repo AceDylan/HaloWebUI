@@ -572,6 +572,8 @@ async def search(
     out = {"status": str(record.get("status") or "error"), "keywords": words, "docs": docs_of(record), **order}
     if record.get("error"):
         out["error"] = str(record["error"])[:200]
+    elif isinstance(record.get("errors"), list) and record["errors"]:
+        out["error"] = str(record["errors"][0])[:200]
     if isinstance(record.get("login"), dict) and record["login"].get("notified"):
         out["login"] = {"where": str(record["login"].get("where") or "")}
     if want_images:
@@ -702,7 +704,8 @@ def prompt_note(info: Optional[dict]) -> str:
         sent = f"（登录二维码已发到 {where}）" if where else ""
         return f"Douyin source status: auth_required{sent}。本次未拿到抖音站内数据；切勿编造抖音作品、链接、作者或点赞数据，并如实告知用户需要重新扫码。"
     if status == "error":
-        return f"Douyin source status: error（{info.get('error') or '未知错误'}）。本次未拿到抖音站内数据；切勿编造抖音作品、链接、作者或点赞数据。"
+        tail_hint = "已改用下方网页搜索结果继续，回答时如实说明抖音暂不可用，并基于网页资料作答，" if fallback else ""
+        return f"Douyin source status: error（{info.get('error') or '未知错误'}）。本次未拿到抖音站内数据；{tail_hint}切勿编造抖音作品、链接、作者或点赞数据。"
     if status == "ok":
         note = (
             "Douyin source status: ok。标题以「抖音｜」开头的来源是抖音用户自己发的作品："
@@ -744,7 +747,8 @@ def tail(info: Optional[dict]) -> str:
         suffix = "，已改用联网搜索继续。" if info.get("fallback_web") else "，可以稍后再试。"
         return "\n\n> 抖音来源：抖音这次没返回结果（" + "、".join(info.get("keywords") or []) + "）" + suffix
     if status == "error":
-        return f"\n\n> 抖音来源：没查成（{info.get('error') or '未知错误'}）。"
+        suffix = "，已改用联网搜索继续。" if info.get("fallback_web") else "。"
+        return f"\n\n> 抖音来源：没查成（{info.get('error') or '未知错误'}）{suffix}"
     if status == "ok" and info.get("images_requested") and not (info.get("images") or []):
         return "\n\n> 抖音图片：本次未能拉取到可显示的图片，请点击来源链接在抖音查看。"
     return ""

@@ -136,20 +136,33 @@ QR_TEXT = ("🔑 抖音登录过期了，请用抖音「扫一扫」扫描这张
            "扫好就行，不用回复：登录成功后我会告诉你{resume}。")
 
 
-def ask_login(target: Optional[dict], *, waiting: Optional[dict] = None, force: bool = False) -> dict:
+def ask_login(target: Optional[dict], *, waiting: Optional[dict] = None, force: bool = False,
+              only_if_pending: bool = False, reason: str = "") -> dict:
     """Make sure a QR login is under way and its picture reached ``target``; queue ``waiting`` (a
-    /douyin command) to start when it is done. {"status": "pending"|"success"|"error", ...}."""
+    /douyin command) to start when it is done. When ``only_if_pending`` is True, attach to an
+    active QR flow if one exists and otherwise return ``{"status": "none"}`` without issuing a new
+    code. {"status": "pending"|"success"|"error"|"none", ...}."""
     from . import remote
 
+    where = f"{target.get('platform')}:{target.get('chat_id')}" if isinstance(target, dict) else "none"
     with _lock:
         data = _load()
-        if not data.get("expires") or data["expires"] <= time.time() or force:
+        has_active = bool(data.get("expires") and data["expires"] > time.time())
+        if not has_active and only_if_pending:
+            return {"status": "none"}
+        if not has_active or force:
+            logger.info("halowebui-teams: starting douyin QR login (reason=%s force=%s target=%s)",
+                        reason or "unspecified", force, where)
             started = _run(["login"], 150)
             if started.get("status") == "success":
                 _save({})
+                logger.info("halowebui-teams: douyin login reused existing session (reason=%s)", reason or "unspecified")
                 return {"status": "success"}
             if started.get("status") != "pending" or not started.get("qr_image_path"):
-                return {"status": "error", "error": started.get("error") or "没能发起抖音登录"}
+                err = started.get("error") or "没能发起抖音登录"
+                logger.warning("halowebui-teams: douyin login failed (reason=%s error=%s)",
+                               reason or "unspecified", str(err)[:160])
+                return {"status": "error", "error": err}
             retry_after = int(started.get("retry_after_seconds") or 0)
             data = {"qr": started["qr_image_path"], "expires": _expiry(started.get("expires_at")),
                     "next_check": time.time() + max(0, retry_after) if retry_after > 0 else 0,
@@ -246,10 +259,15 @@ def research(keywords: list[str], *, owner: str, question: str = "",
         item_ids=item_ids,
     )
     if record.get("status") == "auth_required":
+        logger.info("halowebui-teams: douyin search returned auth_required (code=%s error=%s)",
+                    record.get("code") or "", str(record.get("error") or "")[:160])
         target = default_target(owner)
-        login = ask_login(target)
+        login = ask_login(target, reason=f"search:{record.get('code') or 'auth_required'}")
         sent = login.get("status") == "pending" and bool(target and login.get("notified"))
         record["login"] = {"status": login.get("status"), "notified": sent,
                            "where": ((target or {}).get("platform") or "") if sent else ""}
+    elif record.get("status") == "error":
+        logger.info("halowebui-teams: douyin search error (code=%s error=%s)",
+                    record.get("code") or "", str(record.get("error") or "")[:160])
     record.pop("full_json", None)  # a host path, of no use to HaloWebUI
     return record

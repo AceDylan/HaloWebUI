@@ -27,7 +27,7 @@ douyin-research status                                      # 登录是否有效
 
 ## 输出
 
-`status`：`ok`（有结果，退出码 0）、`empty`（这次没结果，搜索接口偶尔会空，稍后重试或换词）、`auth_required`（登录过期）、`error`。
+`status`：`ok`（有结果，退出码 0）、`empty`（这次没结果，搜索接口偶尔会空，稍后重试或换词）、`token_expired`（仅 `status` 子命令：本地访问令牌已过期，下次业务命令会自动尝试续期，不必提前扫码）、`auth_required`（确实需要重新扫码授权）、`error`（若 `code` 为 `API_OFFLINE` 表示官方接口已下线或 CLI 已移除对应命令，重新扫码无法解决）。
 
 - `items[]` 按「关键词 × 类型」轮流排列（每个词的第 1 条、再第 2 条……），只看前几条也能覆盖所有关键词；换了 ID 的搬运重复（标题相同）已去掉。统一形状 `{kind, title, author, url, published, duration_s, likes, text, keyword}`，博主多了 `followers`、`verified`、`live`；有封面/头像时附带 `cover`、`cover_urls` 与数字 `item_id`。
 - `images[]`（仅带 `--images` / `images` 子命令）：`{item_id, work_kind, image_kind, index, total, title, author, work_url, url_list}`，带 `--download` 时额外含 `local_path`、`content_type`、`size`。需要直接给用户看图时，逐行附 `MEDIA:<local_path>`（或按当前宿主通道发图），同时注明原作品链接。

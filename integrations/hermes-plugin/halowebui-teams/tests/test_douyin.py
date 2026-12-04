@@ -26,6 +26,8 @@ def out(body):
     print(json.dumps(body))
     sys.exit(0)
 if args[:2] == ["auth", "status"]:
+    if "status_data" in state:
+        out({"ok": True, "data": state["status_data"]})
     out({"ok": True, "data": {"logged_in": state["auth"], "reauthorization_required": not state["auth"]}})
 if args[:2] == ["auth", "login"]:
     if state.get("login_error"):
@@ -42,9 +44,19 @@ if args[:2] == ["auth", "login"]:
         body["retry_after_seconds"] = state["retry_after"]
     out({"ok": True, "data": body})
 if args[0] == "search":
+    if state.get("search_error"):
+        out(state["search_error"])
+    if state.get("auto_refresh"):
+        state["auto_refresh"] = False
+        state["auth"] = True
+        state.pop("status_data", None)
     if not state["auth"]:
         out({"ok": False, "error": {"code": "AUTH_REQUIRED", "message": "login required"}})
     kind = args[1]
+    if kind in (state.get("offline_kinds") or []):
+        out({"ok": False,
+             "data": {"err_no": 28001056, "err_msg": "该能力API已下线，不再支持调用"},
+             "error": {"code": "API_ERROR", "message": "err_no=28001056 message=该能力API已下线，不再支持调用"}})
     keyword = args[args.index("--keyword") + 1]
     if kind == "users":
         out({"ok": True, "data": {"err_no": 0, "data": {"has_more": False, "result": [
@@ -67,6 +79,8 @@ if args[0] == "search":
 if args[:2] == ["video", "get"]:
     if not state["auth"]:
         out({"ok": False, "error": {"code": "AUTH_REQUIRED", "message": "login required"}})
+    if state.get("video_get_raw_error"):
+        out(state["video_get_raw_error"])
     if state.get("video_get_error"):
         out({"ok": True, "data": {"err_no": 500, "err_msg": "detail unavailable"}})
     payload = json.loads(args[args.index("--data") + 1])
@@ -403,3 +417,147 @@ def test_research_forwards_sort_and_days_and_ignores_bad_values(cli):
     douyin.research(["露营好物"], owner=OWNER, question="露营好物", sort="hot", days=30)
     last = [a for a in cli.read()["argv"] if a[:2] == ["search", "video"]][-1]
     assert "--sort-type" not in last and "--publish-time" not in last
+
+
+def test_token_expired_skips_precheck_qr_so_cli_can_auto_refresh(cli, remote, monkeypatch):
+    import halowebui_teams.douyin as douyin
+
+    started = []
+
+    def start(owner, kind, question, key, origin, *, douyin=False):
+        started.append((owner, kind, question, douyin))
+        return {"kind": kind, "id": "chat-refresh"}
+
+    monkeypatch.setattr(remote.link, "remote_start", start)
+    cli.set(
+        auth=False,
+        auto_refresh=True,
+        status_data={
+            "logged_in": False,
+            "credential_status": "expired",
+            "expires_at": "2026-12-04T22:44:00+08:00",
+            "reauthorization_required": True,
+            "reauthorization_reason": "token_expired",
+            "missing_scopes": [],
+        },
+    )
+
+    st = _research("status")
+    assert st["status"] == "token_expired" and st["ok"] is False
+    assert st["reauthorization_reason"] == "token_expired"
+
+    # `/douyin 状态` tells the user it will auto-refresh instead of demanding a QR scan
+    _dispatch(remote.remote, _event("telegram", TG_USER, "/douyin 状态"))
+    assert "自动尝试续期" in remote.sent[-1]["text"]
+
+    # `/douyin 主题` proceeds directly without issuing a QR login first
+    remote.sent.clear()
+    _dispatch(remote.remote, _event("telegram", TG_USER, "/douyin 氛围编程"))
+    assert started == [(OWNER, "answer", "氛围编程", True)]
+    assert not any("photo" in m for m in remote.sent)
+    assert "auth login" not in cli.read()["calls"]
+
+    # When the CLI subsequently searches, auto-refresh succeeds with zero QR code sent
+    res = douyin.research(["氛围编程"], owner=OWNER)
+    assert res["status"] == "ok"
+    assert not any("photo" in m for m in remote.sent)
+
+    # If refresh truly fails with AUTH_REQUIRED, search triggers the QR code; a follow-up /douyin queues on it
+    cli.set(
+        auth=False,
+        auto_refresh=False,
+        status_data={
+            "logged_in": False,
+            "credential_status": "expired",
+            "reauthorization_required": True,
+            "reauthorization_reason": "token_expired",
+        },
+    )
+    failed = douyin.research(["需要重登"], owner=OWNER)
+    assert failed["status"] == "auth_required" and failed["login"]["notified"] is True
+    assert any("photo" in m and m["chat"] == TG_USER for m in remote.sent)
+
+    sent_before = len(remote.sent)
+    _dispatch(remote.remote, _event("telegram", TG_USER, "/douyin 排队测试"))
+    assert len(started) == 1  # queued on the active pending QR instead of starting early
+    assert any("正在等刚才那张" in (m.get("text") or "") for m in remote.sent[sent_before:])
+
+
+def test_unrelated_missing_scopes_are_ok_and_missing_search_scope_requires_auth(cli):
+    cli.set(
+        auth=True,
+        status_data={
+            "logged_in": True,
+            "credential_status": "valid",
+            "expires_at": "2026-12-05T06:27:32+08:00",
+            "reauthorization_required": True,
+            "reauthorization_reason": "scope_insufficient",
+            "missing_scopes": ["aweme_ai.avatar.manage", "douyin_comment_write"],
+        },
+    )
+    ok_state = _research("status")
+    assert ok_state["status"] == "ok" and ok_state["ok"] is True
+
+    cli.set(
+        auth=True,
+        status_data={
+            "logged_in": True,
+            "credential_status": "valid",
+            "reauthorization_required": True,
+            "reauthorization_reason": "scope_insufficient",
+            "missing_scopes": ["aweme.dy.video_search_v3"],
+        },
+    )
+    need_auth = _research("status")
+    assert need_auth["status"] == "auth_required"
+    assert need_auth["missing_search_scopes"] == ["aweme.dy.video_search_v3"]
+
+
+def test_refresh_failure_and_api_offline_fail_fast_without_sending_qr(cli, remote):
+    import halowebui_teams.douyin as douyin
+
+    # Transient refresh failure aborts after 1 call and does not send a QR
+    cli.set(search_error={"ok": False, "error": {"code": "AUTH_REFRESH_FAILED", "message": "refresh timed out"}})
+    rec = douyin.research(["词1", "词2", "词3"], owner=OWNER)
+    assert rec["status"] == "error" and rec["code"] == "AUTH_REFRESH_FAILED"
+    assert "refresh timed out" in rec["error"]
+    assert len([c for c in cli.read()["calls"] if c.startswith("search")]) == 1
+    assert not any("photo" in m for m in remote.sent)
+
+    # 28001056 on both kinds skips remaining keywords (2 calls instead of 6) and sets singular error
+    cli.set(search_error=None, offline_kinds=["video", "image-text"], calls=[])
+    rec = douyin.research(["词A", "词B", "词C"], owner=OWNER)
+    assert rec["status"] == "error" and rec["code"] == "API_OFFLINE"
+    assert "28001056" in rec["error"] and "重新扫码无法解决" in rec["error"]
+    assert len([c for c in cli.read()["calls"] if c.startswith("search")]) == 2
+    assert not any("photo" in m for m in remote.sent)
+
+    # Partial offline: video offline but image-text still online keeps returning results
+    cli.set(offline_kinds=["video"], calls=[])
+    partial = douyin.research(["词D", "词E"], owner=OWNER)
+    assert partial["status"] == "ok" and len(partial["items"]) >= 1
+    assert len([c for c in cli.read()["calls"] if c == "search video"]) == 1
+    assert len([c for c in cli.read()["calls"] if c == "search image-text"]) == 2
+
+    # CLI 1.0.12 removed `search` root command: aborts after 1 call
+    cli.set(
+        offline_kinds=[],
+        calls=[],
+        search_error={
+            "ok": False,
+            "error": {"code": "INVALID_ARGUMENT", "message": 'unknown command "search" for "douyin-open-cli"'},
+        },
+    )
+    removed = douyin.research(["词F", "词G"], owner=OWNER)
+    assert removed["status"] == "error" and removed["code"] == "API_OFFLINE"
+    assert "已移除该命令" in removed["error"]
+    assert len([c for c in cli.read()["calls"] if c.startswith("search")]) == 1
+
+    # CLI 1.0.12 removed `video get` (Cobra reports unknown flag: --data on `video`)
+    cli.set(
+        search_error=None,
+        video_get_raw_error={"ok": False, "error": {"code": "INVALID_ARGUMENT", "message": "unknown flag: --data"}},
+    )
+    img_err = _research("images", "7714560114434442929")
+    assert img_err["status"] == "error" and img_err["code"] == "API_OFFLINE"
+    assert "video get" in img_err["error"] and "重新扫码无法解决" in img_err["error"]

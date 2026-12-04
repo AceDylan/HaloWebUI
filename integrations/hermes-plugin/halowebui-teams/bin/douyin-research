@@ -78,6 +78,17 @@ KEEP_SECONDS = 2 * 86400
 TEXT_CHARS = 600
 CST = timezone(timedelta(hours=8))
 LIST_KEYS = ("video_list", "data", "result")
+DEFAULT_SEARCH_SCOPES = frozenset({
+    "aweme.dy.video_search_v3",
+    "aweme.experience.search_v3",
+})
+OFFLINE_ERR_NOS = frozenset({28001056})
+_UNKNOWN_SEARCH_ROOT_RE = re.compile(r'unknown command "search" for "douyin-open-cli"', re.I)
+_UNKNOWN_SEARCH_KIND_RE = re.compile(
+    r'unknown command "(?:video|image-text|users)" for "douyin-open-cli search"', re.I
+)
+_UNKNOWN_VIDEO_GET_RE = re.compile(r'unknown command "get" for "douyin-open-cli video"', re.I)
+_FATAL_SEARCH_CODES = frozenset({"AUTH_REQUIRED", "NOT_INSTALLED", "AUTH_REFRESH_FAILED", "AUTH_DEVICE_UNAVAILABLE"})
 IMAGE_HOST_SUFFIXES = (
     ".douyinpic.com",
     ".byteimg.com",
@@ -97,10 +108,28 @@ _USER_AGENT = "Mozilla/5.0"
 
 
 class CliError(Exception):
-    def __init__(self, code: str, message: str):
+    def __init__(self, code: str, message: str, *, err_no: int | None = None, scope: str = ""):
         super().__init__(message)
         self.code = code
         self.message = message
+        self.err_no = err_no
+        self.scope = scope
+
+
+def _offline_error(err_no: int | None = None, raw_message: str = "", *, scope: str = "kind") -> CliError:
+    if err_no in OFFLINE_ERR_NOS:
+        return CliError(
+            "API_OFFLINE",
+            f"抖音官方已下线该能力接口（err_no={err_no}），暂不支持调用，重新扫码无法解决",
+            err_no=err_no,
+            scope=scope,
+        )
+    detail = f"（{raw_message}）" if raw_message else ""
+    return CliError(
+        "API_OFFLINE",
+        f"当前 douyin-open-cli 已移除该命令{detail}，官方暂不支持调用，重新扫码无法解决",
+        scope=scope,
+    )
 
 
 def emit(record: dict) -> None:
@@ -125,7 +154,18 @@ def run_cli(args: list[str], timeout: int = CALL_TIMEOUT) -> dict:
         raise CliError("BAD_OUTPUT", "douyin-open-cli 输出无法解析")
     if not body.get("ok"):
         error = body.get("error") if isinstance(body.get("error"), dict) else {}
-        raise CliError(str(error.get("code") or "ERROR"), str(error.get("message") or "douyin-open-cli 调用失败")[:300])
+        data = body.get("data") if isinstance(body.get("data"), dict) else {}
+        code = str(error.get("code") or "ERROR")
+        message = str(error.get("message") or "douyin-open-cli 调用失败")[:300]
+        err_no = _int(data.get("err_no"))
+        if err_no in OFFLINE_ERR_NOS or "err_no=28001056" in message:
+            raise _offline_error(err_no or 28001056, message, scope="kind")
+        if code == "INVALID_ARGUMENT":
+            if _UNKNOWN_SEARCH_ROOT_RE.search(message):
+                raise _offline_error(None, message, scope="all_search")
+            if _UNKNOWN_SEARCH_KIND_RE.search(message) or _UNKNOWN_VIDEO_GET_RE.search(message):
+                raise _offline_error(None, message, scope="kind")
+        raise CliError(code, message, err_no=err_no)
     return body
 
 
@@ -133,7 +173,10 @@ def page_of(body: dict) -> tuple[list[dict], dict]:
     """The items of one search answer and its paging fields."""
     outer = body.get("data") if isinstance(body.get("data"), dict) else {}
     if outer.get("err_no") not in (None, 0):
-        raise CliError("SERVICE", str(outer.get("err_msg") or f"抖音返回错误 {outer.get('err_no')}")[:300])
+        err_no = _int(outer.get("err_no"))
+        if err_no in OFFLINE_ERR_NOS:
+            raise _offline_error(err_no, str(outer.get("err_msg") or ""), scope="kind")
+        raise CliError("SERVICE", str(outer.get("err_msg") or f"抖音返回错误 {outer.get('err_no')}")[:300], err_no=err_no)
     inner = outer.get("data") if isinstance(outer.get("data"), dict) else {}
     items: list[dict] = []
     for key in LIST_KEYS:
@@ -459,11 +502,17 @@ def fetch_video_details(item_ids: list[str]) -> tuple[dict[str, dict], str]:
     try:
         body = run_cli(["video", "get", "--data", json.dumps({"VideoIds": ids})])
     except CliError as exc:
-        if exc.code in ("AUTH_REQUIRED", "NOT_INSTALLED"):
+        if exc.code in _FATAL_SEARCH_CODES:
             raise
+        # douyin-open-cli 1.0.12 removed `video get`, so Cobra reports `unknown flag: --data` on `video`.
+        if exc.code == "INVALID_ARGUMENT" and "unknown flag: --data" in exc.message:
+            return {}, _offline_error(None, "video get", scope="video_get").message
         return {}, exc.message
     outer = body.get("data") if isinstance(body.get("data"), dict) else {}
     if outer.get("err_no") not in (None, 0):
+        err_no = _int(outer.get("err_no"))
+        if err_no in OFFLINE_ERR_NOS:
+            return {}, _offline_error(err_no, str(outer.get("err_msg") or ""), scope="video_get").message
         return {}, str(outer.get("err_msg") or f"video get 返回错误 {outer.get('err_no')}")[:200]
     inner = outer.get("data") if isinstance(outer.get("data"), dict) else {}
     raw_map = inner.get("VideoInfo") if isinstance(inner.get("VideoInfo"), dict) else {}
@@ -721,10 +770,17 @@ def search(keywords: list[str], kinds: list[str], count: int, pages: int, sort: 
            item_ids: list[str] | None = None) -> dict:
     seen: set[str] = set()
     errors: list[str] = []
+    offline_kinds: set[str] = set()
+    offline_message = ""
+    all_search_offline = False
     buckets: list[list[dict]] = []  # one per keyword and kind, each in Douyin's own order
     explicit_ids = [x for x in (item_ids or []) if str(x).isdigit()][:MAX_VIDEO_GET_IDS]
     for keyword in keywords:
+        if all_search_offline:
+            break
         for kind in kinds:
+            if kind in offline_kinds:
+                continue
             bucket: list[dict] = []
             buckets.append(bucket)
             paging: dict = {}
@@ -735,9 +791,16 @@ def search(keywords: list[str], kinds: list[str], count: int, pages: int, sort: 
                         time.sleep(1)
                         found, paging = page_of(run_cli(search_args(kind, keyword, count, sort, days, {})))
                 except CliError as exc:
-                    if exc.code in ("AUTH_REQUIRED", "NOT_INSTALLED"):
+                    if exc.code in _FATAL_SEARCH_CODES:
                         raise
                     errors.append(f"{keyword}/{kind}: {exc.message}")
+                    if exc.code == "API_OFFLINE":
+                        offline_message = offline_message or exc.message
+                        if exc.scope == "all_search":
+                            offline_kinds.update(kinds)
+                            all_search_offline = True
+                        else:
+                            offline_kinds.add(kind)
                     break
                 for raw in found:
                     item = normalize(kind, raw, keyword)
@@ -746,9 +809,12 @@ def search(keywords: list[str], kinds: list[str], count: int, pages: int, sort: 
                         bucket.append(item)
                 if not paging.get("has_more") or not paging.get("search_id"):
                     break
+            if all_search_offline:
+                break
     items = interleave(buckets)
 
     details: dict[str, dict] = {}
+    detail_offline = False
     if explicit_ids or include_images:
         lookup_ids: list[str] = list(explicit_ids)
         if include_images and len(lookup_ids) < MAX_VIDEO_GET_IDS:
@@ -764,18 +830,29 @@ def search(keywords: list[str], kinds: list[str], count: int, pages: int, sort: 
             details, detail_err = fetch_video_details(lookup_ids)
             if detail_err:
                 errors.append(f"video get: {detail_err}")
+                if "重新扫码无法解决" in detail_err:
+                    detail_offline = True
+                    offline_message = offline_message or detail_err
         for eid in reversed(explicit_ids):
             detail = details.get(eid)
             if detail and f"work:{eid}" not in seen:
                 seen.add(f"work:{eid}")
                 items.insert(0, _item_from_detail(detail))
 
-    record: dict = {"ok": bool(items), "status": "ok" if items else ("error" if errors else "empty"),
+    status_ = "ok" if items else ("error" if errors else "empty")
+    record: dict = {"ok": bool(items), "status": status_,
                     "keywords": keywords, "kinds": kinds, "items": items}
     if explicit_ids:
         record["item_ids"] = explicit_ids
     if errors:
         record["errors"] = errors[:10]
+    if status_ == "error":
+        search_all_offline = bool(keywords) and set(kinds).issubset(offline_kinds)
+        if (search_all_offline and (not explicit_ids or detail_offline)) or (not keywords and detail_offline):
+            record["code"] = "API_OFFLINE"
+            record["error"] = offline_message or errors[0]
+        else:
+            record["error"] = errors[0]
     if include_images:
         record["images"] = select_images(items, details, max_images, explicit_ids=explicit_ids,
                                          include_avatars=("users" in kinds))
@@ -855,13 +932,46 @@ def remember(key: str, record: dict) -> None:
 
 
 def status() -> dict:
+    """Read local login state without refreshing.
+
+    Distinguishes ``token_expired`` (local access token expired; let the next business command
+    attempt refresh via ``refresh_token``) and unrelated ``scope_insufficient`` (CLI added new
+    default scopes outside search) from ``auth_required`` (truly needs a QR scan).
+    """
     data = run_cli(["auth", "status"]).get("data") or {}
     logged_in = bool(data.get("logged_in"))
-    out = {"ok": logged_in and not data.get("reauthorization_required"), "logged_in": logged_in,
-           "credential_status": data.get("credential_status") or "",
-           "expires_at": data.get("expires_at") or "",
-           "reauthorization_required": bool(data.get("reauthorization_required"))}
-    out["status"] = "ok" if out["ok"] else "auth_required"
+    cred_status = str(data.get("credential_status") or "")
+    reason = str(data.get("reauthorization_reason") or "")
+    reauth = bool(data.get("reauthorization_required"))
+    missing = [str(s) for s in (data.get("missing_scopes") or []) if s]
+    missing_search = [s for s in missing if s in DEFAULT_SEARCH_SCOPES]
+    unrelated_scope_only = (
+        logged_in
+        and reauth
+        and reason == "scope_insufficient"
+        and not missing_search
+    )
+    token_expired = not logged_in and (cred_status == "expired" or reason == "token_expired")
+    if logged_in and (not reauth or unrelated_scope_only):
+        state = "ok"
+        ok = True
+    elif token_expired:
+        state = "token_expired"
+        ok = False
+    else:
+        state = "auth_required"
+        ok = False
+    out: dict = {
+        "ok": ok,
+        "status": state,
+        "logged_in": logged_in,
+        "credential_status": cred_status,
+        "expires_at": data.get("expires_at") or "",
+        "reauthorization_required": reauth,
+        "reauthorization_reason": reason,
+    }
+    if missing_search:
+        out["missing_search_scopes"] = missing_search
     return out
 
 
@@ -1000,7 +1110,14 @@ def main(argv: list[str]) -> None:
             emit(record)
     except CliError as exc:
         status_ = "auth_required" if exc.code == "AUTH_REQUIRED" else "error"
-        hint = "抖音需要重新扫码登录：运行 douyin-research login" if status_ == "auth_required" else ""
+        if status_ == "auth_required":
+            hint = "抖音需要重新扫码登录：运行 douyin-research login"
+        elif exc.code in ("AUTH_REFRESH_FAILED", "AUTH_DEVICE_UNAVAILABLE"):
+            hint = "自动续期暂时未完成，请稍后重试；若持续失败再运行 douyin-research login"
+        elif exc.code == "API_OFFLINE":
+            hint = "该能力已由抖音官方下线或从 CLI 移除，重新扫码无法解决"
+        else:
+            hint = ""
         emit({"ok": False, "status": status_, "code": exc.code, "error": exc.message, **({"hint": hint} if hint else {})})
 
 

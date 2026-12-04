@@ -51,6 +51,13 @@ def test_tail_and_prompt_note_cover_empty_fallback_and_unnotified_auth():
     tg_notify = {"status": "auth_required", "keywords": ["露营"], "count": 0, "login": {"where": "telegram"}}
     assert "Telegram" in ds.tail(tg_notify)
 
+    err_fb = {"status": "error", "keywords": ["露营"], "count": 0, "error": "接口已下线", "fallback_web": True}
+    assert "接口已下线" in ds.tail(err_fb) and "改用联网搜索" in ds.tail(err_fb)
+    assert "接口已下线" in ds.prompt_note(err_fb) and "改用下方网页搜索结果" in ds.prompt_note(err_fb)
+
+    err_plain = {"status": "error", "keywords": ["露营"], "count": 0, "error": "超时"}
+    assert ds.tail(err_plain).endswith("（超时）。")
+
 
 def test_discussion_search_falls_back_to_web_when_douyin_empty(monkeypatch):
     web_calls = []
@@ -350,3 +357,18 @@ def test_search_forwards_planned_sort_and_days_and_notes_ugc(monkeypatch):
     out = asyncio.run(ds.search(SimpleNamespace(), SimpleNamespace(id="u1"), "杨幂", None))
     assert "sort" not in seen["body"] and "days" not in seen["body"]
     assert "sort" not in ds.summary(out)
+
+
+def test_search_falls_back_to_first_errors_entry_when_singular_error_absent(monkeypatch):
+    from open_webui.utils import agent_teams
+
+    async def fake_target(request, user):
+        return agent_teams.HermesTarget("http://hermes", {}, "u1")
+
+    async def fake_call(target, method, path, json_body=None, timeout=None):
+        return {"status": "error", "errors": ["kw/video: err_no=28001056 该能力API已下线"]}
+
+    monkeypatch.setattr(agent_teams, "hermes_target", fake_target)
+    monkeypatch.setattr(agent_teams, "hermes_call", fake_call)
+    out = asyncio.run(ds.search(SimpleNamespace(), SimpleNamespace(id="u1"), "vibecoding", None))
+    assert out["status"] == "error" and "28001056" in out["error"]

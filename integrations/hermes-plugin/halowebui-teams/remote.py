@@ -375,11 +375,41 @@ _SAFE_FILE_ID_RE = re.compile(r"^[A-Za-z0-9-]{8,64}$")
 DOUYIN_CHAT_IMAGE_MAX = {"telegram": 6, "qqbot": 4}
 
 
+_AUTH_REASON_LABELS = {
+    "credentials_missing": "未登录或缺少本地凭据",
+    "token_missing": "缺少本地令牌",
+    "scope_metadata_missing": "缺少权限记录",
+    "scope_insufficient": "缺少搜索权限",
+}
+
+
+def _local_hhmm(raw: Any) -> str:
+    text = str(raw or "").strip()
+    if not text:
+        return ""
+    try:
+        from datetime import datetime
+
+        dt = datetime.fromisoformat(re.sub(r"\.\d+", "", text).replace("Z", "+00:00"))
+        if dt.tzinfo is not None:
+            dt = dt.astimezone()
+        return dt.strftime("%H:%M")
+    except ValueError:
+        return text[11:16] if len(text) >= 16 else ""
+
+
 def _login_line(state: dict) -> str:
-    if state.get("status") == "ok":
-        return "抖音登录：✅ 有效" + (f"（令牌 {str(state.get('expires_at'))[11:16]} 到期，到期自动续）" if state.get("expires_at") else "")
-    if state.get("status") == "auth_required":
-        return "抖音登录：⚠️ 需要重新扫码（发「/douyin 登录」）"
+    st = state.get("status")
+    hhmm = _local_hhmm(state.get("expires_at"))
+    if st == "ok":
+        return "抖音登录：✅ 有效" + (f"（令牌 {hhmm} 到期，到期自动续）" if hhmm else "")
+    if st == "token_expired":
+        when = f"（{hhmm}）" if hhmm else ""
+        return f"抖音登录：🔄 访问令牌已到期{when}，下次搜索会自动尝试续期；若续期失败再扫码"
+    if st == "auth_required":
+        reason = _AUTH_REASON_LABELS.get(str(state.get("reauthorization_reason") or ""), "")
+        detail = f"，{reason}" if reason else ""
+        return f"抖音登录：⚠️ 需要重新扫码（发「/douyin 登录」{detail}）"
     return f"抖音登录：没查到（{clip(state.get('error') or '未知错误', 80)}）"
 
 
@@ -396,7 +426,7 @@ async def _douyin_command(source: Any, owner: str, args: str, event: Any) -> Non
         return
     target = _job_base(source, event)  # where the QR goes (QQ replies to the message)
     if word in DOUYIN_LOGIN_WORDS:
-        login = await asyncio.to_thread(douyin.ask_login, target, force=True)
+        login = await asyncio.to_thread(douyin.ask_login, target, force=True, reason="command:login")
         if login["status"] == "success":
             await _say(source, "✅ 抖音登录有效，不用扫码。", event)
         elif login["status"] == "error":
@@ -410,13 +440,37 @@ async def _douyin_command(source: Any, owner: str, args: str, event: Any) -> Non
     if img_match:
         douyin_images = True
         word = img_match.group(1).strip()
+    waiting = {"source": {k: target[k] for k in ("platform", "chat_id", "thread_id") if k in target},
+               "user_id": str(getattr(source, "user_id", "") or ""), "owner": owner, "question": word,
+               "message_id": target.get("reply_to") or "",
+               **({"douyin_images": True} if douyin_images else {})}
+    if douyin.pending():
+        queued = await asyncio.to_thread(douyin.ask_login, target, waiting=waiting, only_if_pending=True)
+        if queued["status"] == "pending":
+            if not queued.get("sent"):
+                await _say(source, "⏳ 正在等刚才那张抖音二维码扫码，扫完后会一并开始这个调研（发「/douyin 登录」可重发二维码）。", event)
+            return
     state = await asyncio.to_thread(douyin.status)
-    if state.get("status") == "auth_required":
-        waiting = {"source": {k: target[k] for k in ("platform", "chat_id", "thread_id") if k in target},
-                   "user_id": str(getattr(source, "user_id", "") or ""), "owner": owner, "question": word,
-                   "message_id": target.get("reply_to") or "",
-                   **({"douyin_images": True} if douyin_images else {})}
-        login = await asyncio.to_thread(douyin.ask_login, target, waiting=waiting)
+    if state.get("status") == "token_expired":
+        logger.info(
+            "halowebui-teams: /douyin proceeding on token_expired (credential_status=%s reason=%s expires_at=%s)",
+            state.get("credential_status") or "",
+            state.get("reauthorization_reason") or "",
+            state.get("expires_at") or "",
+        )
+    elif state.get("status") == "auth_required":
+        cred_status = state.get("credential_status") or ""
+        reason = state.get("reauthorization_reason") or ""
+        missing_search = ",".join(state.get("missing_search_scopes") or [])
+        logger.info(
+            "halowebui-teams: /douyin precheck auth_required (credential_status=%s reason=%s missing_search=%s)",
+            cred_status,
+            reason,
+            missing_search,
+        )
+        login = await asyncio.to_thread(
+            douyin.ask_login, target, waiting=waiting, reason=f"precheck:{reason or cred_status or 'auth_required'}"
+        )
         if login["status"] == "pending":
             if not login.get("sent"):
                 await _say(source, "⏳ 正在等刚才那张抖音二维码扫码，扫完后会一并开始这个调研（发「/douyin 登录」可重发二维码）。", event)

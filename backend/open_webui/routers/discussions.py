@@ -56,6 +56,8 @@ class CreateForm(BaseModel):
     moderator: Optional[str] = None
     research: bool = False
     local_inspect: bool = False
+    # the 抖音 chip: search inside Douyin too (otherwise only when a question is about Douyin)
+    douyin: bool = False
     files: list[str] = []
     # the conversation a discussion was started from (text, title, chat_id): background for every seat
     context: Optional[dict] = None
@@ -148,6 +150,7 @@ def _setup_of(chat) -> dict:
     setup = {key: data.get(key) for key in ("mode", "rounds", "seats", "moderator")}
     setup["research"] = bool(data.get("research"))
     setup["localInspect"] = bool(data.get("localInspect"))
+    setup["douyin"] = bool(data.get("douyin"))
     setup["autoMatch"] = bool(data.get("autoMatch"))
     setup["smart"] = bool(data.get("smart"))
     return setup
@@ -637,14 +640,34 @@ async def _followup_queries(request: Request, user, moderator: str, question: st
     return [q for q in (_parse_queries(res) or []) if q.lower() not in known][:FOLLOWUP_QUERIES]
 
 
-async def _search(request: Request, user, moderator: str, question: str, history: list[dict]) -> dict:
+async def _search(
+    request: Request,
+    user,
+    moderator: str,
+    question: str,
+    history: list[dict],
+    *,
+    web: bool = True,
+    douyin: str = "auto",
+    web_fallback: bool = False,
+) -> dict:
     """One shared evidence pack for a question: up to three queries through the app's own web
     search, then a second look for what those pages miss (up to two more queries). When the query
-    writer says nothing can be looked up, ``{"skipped": True}`` and no search."""
-    from open_webui.routers.tasks import generate_queries
+    writer says nothing can be looked up, ``{"skipped": True}`` and no search.
 
-    if not getattr(request.app.state.config, "ENABLE_WEB_SEARCH", True):
-        raise ValueError("管理员关闭了联网搜索")
+    The 抖音来源 (utils/douyin_source.py; ``douyin`` force / auto / off) searches Douyin with the
+    same queries, alongside: its works come first, ``extra_sources`` of them on top of the usual
+    number of sources, and ``douyin`` tells how that search went. ``web=False``: Douyin only."""
+    from open_webui.routers.tasks import generate_queries
+    from open_webui.utils import douyin_source
+
+    use_douyin = douyin_source.wanted(douyin, question)
+    if web and not getattr(request.app.state.config, "ENABLE_WEB_SEARCH", True):
+        if not use_douyin:
+            raise ValueError("管理员关闭了联网搜索")
+        web = False
+    if not web and not use_douyin:
+        return {"queries": [], "docs": [], "skipped": True}
     messages = []
     for item in history[-2:]:
         messages += [
@@ -663,27 +686,55 @@ async def _search(request: Request, user, moderator: str, question: str, history
         )
     except Exception as exc:
         log.info("discussion search: query generation failed: %s", exc)
-    if queries == []:
+    if queries == [] and not use_douyin:
         return {"queries": [], "docs": [], "skipped": True}
     queries = (queries or [question[:200]])[:SEARCH_QUERIES]
-    docs, errors = await _run_queries(
-        request, user, queries, timeout_seconds=QUERY_TIMEOUT_SECONDS
+    douyin_task = (
+        asyncio.ensure_future(douyin_source.search(request, user, question, queries)) if use_douyin else None
     )
-    more: list[str] = []
+    docs, errors = [], []
     try:
-        more = await _followup_queries(request, user, moderator, question, queries, docs)
-    except Exception as exc:
-        log.info("discussion search: follow-up queries failed: %s", exc)
-    if more:
-        extra_docs, extra_errors = await _run_queries(
-            request, user, more, timeout_seconds=FOLLOWUP_QUERY_TIMEOUT_SECONDS
-        )
-        docs += extra_docs
-        errors += extra_errors
-        queries = queries + more
-    if not docs and errors:
+        if web:
+            docs, errors = await _run_queries(request, user, queries, timeout_seconds=QUERY_TIMEOUT_SECONDS)
+            more: list[str] = []
+            try:
+                more = await _followup_queries(request, user, moderator, question, queries, docs)
+            except Exception as exc:
+                log.info("discussion search: follow-up queries failed: %s", exc)
+            if more:
+                extra_docs, extra_errors = await _run_queries(
+                    request, user, more, timeout_seconds=FOLLOWUP_QUERY_TIMEOUT_SECONDS
+                )
+                docs += extra_docs
+                errors += extra_errors
+                queries = queries + more
+        found: dict = {"queries": queries if web else [], "docs": docs}
+        if douyin_task is not None:
+            douyin_found = await douyin_task
+            if (
+                not web
+                and web_fallback
+                and not douyin_found["docs"]
+                and getattr(request.app.state.config, "ENABLE_WEB_SEARCH", True)
+            ):
+                fallback_docs, fallback_errors = await _run_queries(
+                    request, user, queries, timeout_seconds=QUERY_TIMEOUT_SECONDS
+                )
+                docs = fallback_docs
+                errors += fallback_errors
+                found["queries"] = queries
+            if not douyin_found["docs"] and docs:
+                douyin_found["fallback_web"] = True
+            found["docs"] = douyin_found["docs"] + docs
+            found["extra_sources"] = len(douyin_found["docs"])
+            found["douyin"] = douyin_source.summary(douyin_found)
+    except BaseException:
+        if douyin_task is not None and not douyin_task.done():
+            douyin_task.cancel()
+        raise
+    if not found["docs"] and errors:
         raise ValueError(errors[0][:200])
-    return {"queries": queries, "docs": docs}
+    return found
 
 
 async def _lookup(request: Request, user, queries: list[str]) -> dict:
@@ -950,7 +1001,16 @@ def _start(
         await _after_done(request, user, chat_id, done_ask)
 
     async def search(question: str, past: list[dict]):
-        return await _search(request, user, ask["moderator"]["model"], question, past)
+        return await _search(
+            request,
+            user,
+            ask["moderator"]["model"],
+            question,
+            past,
+            web=bool(setup.get("research")),
+            douyin=ask.get("douyin") or ("force" if setup.get("douyin") else "auto"),
+            web_fallback=True,
+        )
 
     async def inspect(question: str, past: list[dict]):
         parts = []
@@ -1245,6 +1305,7 @@ async def open_for_chat(
     origin: dict,
     files: Optional[list[str]] = None,
     local_inspect: Optional[bool] = None,
+    douyin: bool = False,
 ) -> str:
     """派发方式「讨论」 (utils/mode_dispatch.py): a chat's message as a new discussion at the
     user's usual table (dispatch_setup), the conversation before it as background, the message's
@@ -1259,6 +1320,8 @@ async def open_for_chat(
     setup = dispatch_setup(user, models_map, ambiguous)
     if local_inspect is not None:
         setup = {**setup, "localInspect": bool(local_inspect) and may_inspect(user)}
+    if douyin:
+        setup = {**setup, "douyin": True}
     loaded = []
     for file_id in (files or [])[: room.MAX_FILES]:
         try:
@@ -1291,6 +1354,7 @@ async def create_discussion(request: Request, form: CreateForm, user=Depends(get
                 "moderator": form.moderator,
                 "research": form.research,
                 "localInspect": form.local_inspect,
+                "douyin": form.douyin,
                 "autoMatch": form.auto_match,
                 "smart": form.smart,
             },

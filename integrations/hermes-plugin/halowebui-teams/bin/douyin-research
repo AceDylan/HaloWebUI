@@ -1,0 +1,374 @@
+#!/usr/bin/env python3
+"""douyin-research: research inside Douyin (抖音) through the official douyin-open-cli.
+
+  douyin-research [options] KEYWORD [KEYWORD ...]   search (at most 3 keywords)
+  douyin-research status                            the login, read locally
+  douyin-research login                             start a QR login: prints qr_image_path
+  douyin-research login --complete                  check that pending login once
+
+Search options:
+  --kinds video,image-text,users   what to search (default video,image-text)
+  --count N                        results per page (default 10, at most 20)
+  --pages N                        pages per keyword and kind (default 1, at most 3)
+  --sort relevance|likes|newest    order (default relevance; users have none)
+  --days 0|1|7|180                 videos published within (default 0 = any)
+
+Prints one JSON record. ``status``: ok (items found), empty, auth_required (scan a QR code
+first: ``douyin-research login``), error. ``items`` are the works / accounts found, one shape
+for every kind; ``evidence_items`` numbers them as halo-search numbers web pages; the whole
+answer is saved in the file named by ``full_json``. Exit 0 only for ok.
+
+Hermes, the runners and HaloWebUI (through the halowebui-teams plugin) all come through here:
+one call at a time (a file lock, so two token refreshes never race) and the same search within
+30 minutes is answered from the cache. The search API sometimes answers a first page with
+nothing; such a page is asked once more before it counts as empty.
+"""
+
+from __future__ import annotations
+
+import fcntl
+import hashlib
+import json
+import os
+import secrets
+import subprocess
+import sys
+import time
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from urllib.parse import quote
+
+HERMES_HOME = Path(os.environ.get("HERMES_HOME") or Path.home() / ".hermes")
+CACHE_DIR = HERMES_HOME / "cache" / "douyin-research"
+CLI = os.environ.get("DOUYIN_OPEN_CLI_BIN") or "douyin-open-cli"
+KINDS = ("video", "image-text", "users")
+DEFAULT_KINDS = ("video", "image-text")
+SORTS = {"relevance": 0, "likes": 1, "newest": 2}
+DAYS = (0, 1, 7, 180)
+MAX_KEYWORDS = 3
+MAX_COUNT = 20
+MAX_PAGES = 3
+CALL_TIMEOUT = 60
+LOCK_WAIT = 180
+CACHE_SECONDS = 30 * 60
+KEEP_SECONDS = 2 * 86400
+TEXT_CHARS = 600
+CST = timezone(timedelta(hours=8))
+LIST_KEYS = ("video_list", "data", "result")
+
+
+class CliError(Exception):
+    def __init__(self, code: str, message: str):
+        super().__init__(message)
+        self.code = code
+        self.message = message
+
+
+def emit(record: dict) -> None:
+    print(json.dumps(record, ensure_ascii=False))
+    sys.exit(0 if record.get("status") == "ok" or record.get("ok") else 1)
+
+
+def run_cli(args: list[str], timeout: int = CALL_TIMEOUT) -> dict:
+    """One douyin-open-cli call, its JSON; CliError with the CLI's own code when it fails."""
+    try:
+        done = subprocess.run([CLI, *args], capture_output=True, text=True, timeout=timeout,
+                              stdin=subprocess.DEVNULL)
+    except FileNotFoundError as exc:
+        raise CliError("NOT_INSTALLED", "douyin-open-cli 没有安装") from exc
+    except subprocess.TimeoutExpired as exc:
+        raise CliError("TIMEOUT", f"douyin-open-cli 超过 {timeout} 秒没有返回") from exc
+    try:
+        body = json.loads(done.stdout or "{}")
+    except ValueError as exc:
+        raise CliError("BAD_OUTPUT", f"douyin-open-cli 输出无法解析（退出码 {done.returncode}）") from exc
+    if not isinstance(body, dict):
+        raise CliError("BAD_OUTPUT", "douyin-open-cli 输出无法解析")
+    if not body.get("ok"):
+        error = body.get("error") if isinstance(body.get("error"), dict) else {}
+        raise CliError(str(error.get("code") or "ERROR"), str(error.get("message") or "douyin-open-cli 调用失败")[:300])
+    return body
+
+
+def page_of(body: dict) -> tuple[list[dict], dict]:
+    """The items of one search answer and its paging fields."""
+    outer = body.get("data") if isinstance(body.get("data"), dict) else {}
+    if outer.get("err_no") not in (None, 0):
+        raise CliError("SERVICE", str(outer.get("err_msg") or f"抖音返回错误 {outer.get('err_no')}")[:300])
+    inner = outer.get("data") if isinstance(outer.get("data"), dict) else {}
+    items: list[dict] = []
+    for key in LIST_KEYS:
+        if isinstance(inner.get(key), list):
+            items = [item for item in inner[key] if isinstance(item, dict)]
+            break
+    return items, {"cursor": inner.get("cursor"), "has_more": bool(inner.get("has_more")),
+                   "search_id": inner.get("search_id") or ""}
+
+
+def _when(seconds) -> str:
+    try:
+        return datetime.fromtimestamp(int(seconds), CST).strftime("%Y-%m-%d")
+    except (TypeError, ValueError, OverflowError, OSError):
+        return ""
+
+
+def _int(value):
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _text(value, limit: int = TEXT_CHARS) -> str:
+    text = " ".join(str(value or "").split())
+    return text[:limit] + ("…" if len(text) > limit else "")
+
+
+def normalize(kind: str, item: dict, keyword: str) -> dict:
+    """One work or account in the shape every caller reads."""
+    if kind == "users":
+        name = str(item.get("nickname") or "").strip()
+        uid = str(item.get("uid") or "")
+        return {
+            "kind": "user",
+            "id": f"user:{uid or name}",
+            "title": name,
+            "author": name,
+            "url": f"https://www.douyin.com/search/{quote(name, safe='')}?type=user" if name else "",
+            "followers": _int(item.get("follower_count")),
+            "verified": str(item.get("custom_verify") or "").strip(),
+            "live": bool(item.get("live_status")),
+            "text": _text(item.get("signature")),
+            "keyword": keyword,
+        }
+    stats = item.get("statistics") if isinstance(item.get("statistics"), dict) else {}
+    duration_ms = _int(item.get("duration"))
+    return {
+        "kind": "video" if kind == "video" else "image-text",
+        "id": f"work:{item.get('item_id') or item.get('link') or item.get('share_url')}",
+        "title": _text(item.get("title"), 200),
+        "author": str(item.get("nickname") or "").strip(),
+        "url": str(item.get("link") or item.get("share_url") or ""),
+        "published": _when(item.get("create_time")),
+        "duration_s": round(duration_ms / 1000) if duration_ms else None,
+        "likes": _int(stats.get("digg_count")),
+        "text": _text(item.get("high_quality_text")),
+        "keyword": keyword,
+    }
+
+
+def evidence_text(item: dict) -> str:
+    """An item as one source's text (HaloWebUI 精答 / 讨论台 and halo-search shaped callers)."""
+    if item["kind"] == "user":
+        facts = ["抖音账号", f"昵称：{item['title']}"]
+        if item.get("followers") is not None:
+            facts.append(f"粉丝：{item['followers']}")
+        if item.get("verified"):
+            facts.append(f"认证：{item['verified']}")
+        if item.get("live"):
+            facts.append("正在直播")
+        body = f"简介：{item['text']}" if item.get("text") else "（没有简介）"
+    else:
+        facts = ["抖音视频" if item["kind"] == "video" else "抖音图文", f"作者：{item['author'] or '未知'}"]
+        if item.get("published"):
+            facts.append(f"发布：{item['published']}")
+        if item.get("duration_s"):
+            facts.append(f"时长：{item['duration_s']} 秒")
+        if item.get("likes") is not None:
+            facts.append(f"点赞：{item['likes']}")
+        body = f"标题：{item['title']}"
+        if item.get("text"):
+            body += f"\n内容摘要：{item['text']}"
+    return " ｜ ".join(facts) + f"\n{body}\n（搜索词：{item['keyword']}）"
+
+
+def search_args(kind: str, keyword: str, count: int, sort: int, days: int, paging: dict) -> list[str]:
+    args = ["search", kind, "--keyword", keyword, "--count", str(count)]
+    if kind != "users" and sort:
+        args += ["--sort-type", str(sort)]
+    if kind == "video" and days:
+        args += ["--publish-time", str(days)]
+    if paging.get("search_id"):
+        args += ["--cursor", str(paging.get("cursor") or 0), "--search-id", str(paging["search_id"])]
+    return args
+
+
+def search(keywords: list[str], kinds: list[str], count: int, pages: int, sort: int, days: int) -> dict:
+    items: list[dict] = []
+    seen: set[str] = set()
+    errors: list[str] = []
+    for keyword in keywords:
+        for kind in kinds:
+            paging: dict = {}
+            for page in range(pages):
+                try:
+                    found, paging = page_of(run_cli(search_args(kind, keyword, count, sort, days, paging)))
+                    if not found and page == 0:  # the API sometimes answers a first page with nothing
+                        time.sleep(1)
+                        found, paging = page_of(run_cli(search_args(kind, keyword, count, sort, days, {})))
+                except CliError as exc:
+                    if exc.code in ("AUTH_REQUIRED", "NOT_INSTALLED"):
+                        raise
+                    errors.append(f"{keyword}/{kind}: {exc.message}")
+                    break
+                for raw in found:
+                    item = normalize(kind, raw, keyword)
+                    if item["url"] and item["id"] not in seen:
+                        seen.add(item["id"])
+                        items.append(item)
+                if not paging.get("has_more") or not paging.get("search_id"):
+                    break
+    record = {"ok": bool(items), "status": "ok" if items else ("error" if errors else "empty"),
+              "keywords": keywords, "kinds": kinds, "items": items}
+    if errors:
+        record["errors"] = errors[:10]
+    record["evidence_items"] = [
+        {"n": n, "url": item["url"], "title": item["title"] or item["author"], "source_type": "douyin",
+         "content": evidence_text(item)}
+        for n, item in enumerate(items, 1)
+    ]
+    return record
+
+
+def _prune(folder: Path) -> None:
+    now = time.time()
+    for old in folder.glob("*.json"):
+        try:
+            if now - old.stat().st_mtime > KEEP_SECONDS:
+                old.unlink()
+        except OSError:
+            pass
+
+
+def save(record: dict) -> str:
+    path = CACHE_DIR / f"{time.strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(3)}.json"
+    path.write_text(json.dumps(record, ensure_ascii=False, indent=1), encoding="utf-8")
+    path.chmod(0o600)
+    return str(path)
+
+
+class Locked:
+    """One douyin-open-cli user at a time (token refresh is not safe to race)."""
+
+    def __enter__(self):
+        CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        os.chmod(CACHE_DIR, 0o700)
+        self.handle = open(CACHE_DIR / ".lock", "w")
+        deadline = time.monotonic() + LOCK_WAIT
+        while True:
+            try:
+                fcntl.flock(self.handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return self
+            except BlockingIOError:
+                if time.monotonic() > deadline:
+                    self.handle.close()
+                    raise CliError("BUSY", f"另一个抖音调研 {LOCK_WAIT} 秒还没结束")
+                time.sleep(0.5)
+
+    def __exit__(self, *_):
+        fcntl.flock(self.handle, fcntl.LOCK_UN)
+        self.handle.close()
+
+
+def cached(key: str):
+    path = CACHE_DIR / f"q-{key}.json"
+    try:
+        if time.time() - path.stat().st_mtime < CACHE_SECONDS:
+            return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+def remember(key: str, record: dict) -> None:
+    path = CACHE_DIR / f"q-{key}.json"
+    path.write_text(json.dumps(record, ensure_ascii=False), encoding="utf-8")
+    path.chmod(0o600)
+
+
+def status() -> dict:
+    data = run_cli(["auth", "status"]).get("data") or {}
+    logged_in = bool(data.get("logged_in"))
+    out = {"ok": logged_in and not data.get("reauthorization_required"), "logged_in": logged_in,
+           "credential_status": data.get("credential_status") or "",
+           "expires_at": data.get("expires_at") or "",
+           "reauthorization_required": bool(data.get("reauthorization_required"))}
+    out["status"] = "ok" if out["ok"] else "auth_required"
+    return out
+
+
+def login(complete: bool) -> dict:
+    data = run_cli(["auth", "login", "--complete" if complete else "--begin"], timeout=120).get("data") or {}
+    out = {"status": str(data.get("status") or ""), "ok": data.get("status") == "success"}
+    for key in ("qr_image_path", "expires_at", "retry_after_seconds"):
+        if data.get(key):
+            out[key] = data[key]
+    return out
+
+
+def parse(argv: list[str]) -> dict:
+    opts = {"kinds": list(DEFAULT_KINDS), "count": 10, "pages": 1, "sort": 0, "days": 0, "keywords": []}
+    it = iter(argv)
+    for arg in it:
+        if arg in ("-h", "--help"):
+            print(__doc__.strip())
+            sys.exit(0)
+        if arg in ("--kinds", "--count", "--pages", "--sort", "--days"):
+            value = next(it, "")
+            if arg == "--kinds":
+                kinds = [k.strip() for k in value.split(",") if k.strip()]
+                if not kinds or any(k not in KINDS for k in kinds):
+                    raise SystemExit(f"--kinds 只能是 {','.join(KINDS)}")
+                opts["kinds"] = list(dict.fromkeys(kinds))
+            elif arg == "--sort":
+                if value not in SORTS:
+                    raise SystemExit("--sort 只能是 relevance / likes / newest")
+                opts["sort"] = SORTS[value]
+            else:
+                number = _int(value)
+                if number is None:
+                    raise SystemExit(f"{arg} 需要数字")
+                if arg == "--days" and number not in DAYS:
+                    raise SystemExit("--days 只能是 0 / 1 / 7 / 180")
+                limit = {"--count": MAX_COUNT, "--pages": MAX_PAGES, "--days": 180}[arg]
+                opts[arg[2:]] = max(0 if arg == "--days" else 1, min(number, limit))
+            continue
+        keyword = " ".join(arg.split())[:50]
+        if keyword and keyword not in opts["keywords"]:
+            opts["keywords"].append(keyword)
+    opts["keywords"] = opts["keywords"][:MAX_KEYWORDS]
+    return opts
+
+
+def main(argv: list[str]) -> None:
+    if not argv:
+        print(__doc__.strip())
+        sys.exit(2)
+    try:
+        with Locked():
+            if argv[0] == "status":
+                emit(status())
+            if argv[0] == "login":
+                emit(login("--complete" in argv[1:]))
+            opts = parse(argv)
+            if not opts["keywords"]:
+                raise SystemExit("至少给一个搜索词")
+            key = hashlib.sha256(json.dumps(opts, ensure_ascii=False, sort_keys=True).encode()).hexdigest()[:24]
+            record = cached(key)
+            if record is None:
+                _prune(CACHE_DIR)
+                record = search(opts["keywords"], opts["kinds"], opts["count"], opts["pages"], opts["sort"], opts["days"])
+                record["full_json"] = save(record)
+                if record["status"] == "ok":
+                    remember(key, record)
+            else:
+                record["cached"] = True
+            emit(record)
+    except CliError as exc:
+        status_ = "auth_required" if exc.code == "AUTH_REQUIRED" else "error"
+        hint = "抖音需要重新扫码登录：运行 douyin-research login" if status_ == "auth_required" else ""
+        emit({"ok": False, "status": status_, "code": exc.code, "error": exc.message, **({"hint": hint} if hint else {})})
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

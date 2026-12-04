@@ -93,13 +93,15 @@ async def asend(platform: str, chat_id: Any, text: str, *, thread_id: Any = None
     return bool(getattr(result, "success", False))
 
 
-async def asend_picture(platform: str, chat_id: Any, path: Path, caption: str = "", *, thread_id: Any = None) -> bool:
+async def asend_picture(platform: str, chat_id: Any, path: Path, caption: str = "", *, thread_id: Any = None,
+                        reply_to: Any = None) -> bool:
     adapter = _state["adapters"].get(platform)
     if adapter is None:
         return False
     try:
+        extra = {"reply_to": str(reply_to)} if reply_to else {}
         result = await adapter.send_image_file(str(chat_id), str(path), caption=caption or None,
-                                               metadata=_metadata(thread_id))
+                                               metadata=_metadata(thread_id), **extra)
     except Exception as exc:  # noqa: BLE001
         logger.warning("halowebui-teams: %s picture failed: %s", platform, type(exc).__name__)
         return False
@@ -126,7 +128,7 @@ def send(job: dict, text: str) -> bool:
 
 def send_picture(job: dict, path: Path, caption: str) -> bool:
     return _from_thread(lambda: asend_picture(job["platform"], job["chat_id"], path, caption,
-                                              thread_id=job.get("thread_id")))
+                                              thread_id=job.get("thread_id"), reply_to=job.get("reply_to")))
 
 
 # --- the runs we are waiting for -------------------------------------------------------------------
@@ -246,6 +248,9 @@ def _dispatch(event: Any) -> Optional[dict]:
     if command in KINDS:
         _spawn(_start(source, owner, command, event.get_command_args().strip(), event))
         return {"action": "skip", "reason": f"halo {command} command"}
+    if command == "douyin":
+        _spawn(_douyin_command(source, owner, event.get_command_args().strip(), event))
+        return {"action": "skip", "reason": "halo douyin command"}
     if platform != "qqbot":
         return None  # Telegram's /team and its plan replies: tg.py
     if command in ("team", "teams"):
@@ -309,6 +314,8 @@ USAGE = {
     "answer": "精答：/answer 问题 —— HaloWebUI 先挑（或现写）最合适的助手，需要时上网查资料，再回答；答好了发回这里。",
     "discuss": "讨论：/discuss 问题 —— 几个模型按你平时的讨论台设置讨论，主持人整理结论后发回这里。",
     "auto": "自动分流：/auto 问题或任务 —— HaloWebUI 判断交给精答、讨论还是协作台，结果发回这里。",
+    "douyin": "抖音调研：/douyin 主题 —— 先在抖音里搜相关视频、图文和博主（需要时也上网），精答写成带链接的调研报告发回这里；"
+              "/douyin 登录 重新扫码，/douyin 状态 看登录。",
 }
 
 
@@ -331,14 +338,14 @@ def usage_text(platform: str, chat_id: Any) -> str:
     return "\n".join(lines)
 
 
-async def _start(source: Any, owner: str, kind: str, question: str, event: Any) -> None:
+async def _start(source: Any, owner: str, kind: str, question: str, event: Any, *, douyin: bool = False) -> None:
     platform = _platform(source)
     if not question or question in ("help", "帮助", "?", "？", "列表", "状态"):
         await _say(source, usage_text(platform, source.chat_id), event)
         return
     key = f"{platform}:{source.chat_id}:{getattr(event, 'message_id', '') or int(time.time())}"
     try:
-        started = await asyncio.to_thread(link.remote_start, owner, kind, question, key, _origin(source))
+        started = await asyncio.to_thread(link.remote_start, owner, kind, question, key, _origin(source), douyin=douyin)
     except link.HaloError as exc:
         await _say(source, f"⚠️ 没能交给{LABEL[kind]}：{exc.message}", event)
         return
@@ -348,8 +355,69 @@ async def _start(source: Any, owner: str, kind: str, question: str, event: Any) 
     url = _url(f"{PAGE[kind]}/{started['id']}" if kind != "auto" else "")
     after = {"answer": "答好了发回这里（一般一两分钟）。", "discuss": "结论写好了发回这里（一般几分钟）。",
              "auto": "选好了会告诉你交给了谁，结果发回这里。"}[kind]
-    icon = {"answer": "🎯", "discuss": "🗣", "auto": "🔀"}[kind]
-    await _say(source, f"{icon} 已交给{LABEL[kind]}：{clip(question, 60)}\n{after}" + (f"\n🌐 {url}" if url else ""), event)
+    icon = "🎵" if douyin else {"answer": "🎯", "discuss": "🗣", "auto": "🔀"}[kind]
+    label = f"{LABEL[kind]}（抖音调研）" if douyin else LABEL[kind]
+    await _say(source, f"{icon} 已交给{label}：{clip(question, 60)}\n{after}" + (f"\n🌐 {url}" if url else ""), event)
+
+
+# --- /douyin: 精答 with research inside Douyin; a QR login first when it has expired -------------------
+
+DOUYIN_LOGIN_WORDS = {"登录", "重新登录", "扫码", "login"}
+DOUYIN_STATUS_WORDS = {"状态", "登录状态", "status"}
+
+
+def _login_line(state: dict) -> str:
+    if state.get("status") == "ok":
+        return "抖音登录：✅ 有效" + (f"（令牌 {str(state.get('expires_at'))[11:16]} 到期，到期自动续）" if state.get("expires_at") else "")
+    if state.get("status") == "auth_required":
+        return "抖音登录：⚠️ 需要重新扫码（发「/douyin 登录」）"
+    return f"抖音登录：没查到（{clip(state.get('error') or '未知错误', 80)}）"
+
+
+async def _douyin_command(source: Any, owner: str, args: str, event: Any) -> None:
+    from . import douyin
+
+    word = args.strip()
+    if not word or word in ("help", "帮助", "?", "？"):
+        state = await asyncio.to_thread(douyin.status)
+        await _say(source, f"{USAGE['douyin']}\n{_login_line(state)}", event)
+        return
+    if word in DOUYIN_STATUS_WORDS:
+        await _say(source, _login_line(await asyncio.to_thread(douyin.status)), event)
+        return
+    target = _job_base(source, event)  # where the QR goes (QQ replies to the message)
+    if word in DOUYIN_LOGIN_WORDS:
+        login = await asyncio.to_thread(douyin.ask_login, target, force=True)
+        if login["status"] == "success":
+            await _say(source, "✅ 抖音登录有效，不用扫码。", event)
+        elif login["status"] == "error":
+            await _say(source, f"⚠️ 没能发起抖音登录：{login.get('error')}", event)
+        return
+    state = await asyncio.to_thread(douyin.status)
+    if state.get("status") == "auth_required":
+        waiting = {"source": {k: target[k] for k in ("platform", "chat_id", "thread_id") if k in target},
+                   "user_id": str(getattr(source, "user_id", "") or ""), "owner": owner, "question": word,
+                   "message_id": target.get("reply_to") or ""}
+        login = await asyncio.to_thread(douyin.ask_login, target, waiting=waiting)
+        if login["status"] == "pending":
+            if not login.get("sent"):
+                await _say(source, "⏳ 正在等刚才那张抖音二维码扫码，扫完后会一并开始这个调研（发「/douyin 登录」可重发二维码）。", event)
+            return  # the QR went to this chat; the research starts once the login is done
+        if login["status"] == "error":
+            await _say(source, f"⚠️ 抖音要重新登录，但没能发起登录：{login.get('error')}", event)
+            return
+    await _start(source, owner, "answer", word, event, douyin=True)
+
+
+def start_waiting(job: dict) -> bool:
+    """A /douyin that waited for the QR login (douyin.tick, bridge thread): start it now."""
+    from types import SimpleNamespace
+
+    where = job.get("source") or {}
+    source = SimpleNamespace(platform=where.get("platform"), chat_id=where.get("chat_id"),
+                             thread_id=where.get("thread_id"), user_id=job.get("user_id"))
+    event = SimpleNamespace(message_id=job.get("message_id") or None)
+    return _from_thread(lambda: _start(source, job["owner"], "answer", job["question"], event, douyin=True))
 
 
 # --- QQ: the 协作台 -----------------------------------------------------------------------------------

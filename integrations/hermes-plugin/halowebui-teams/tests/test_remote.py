@@ -38,8 +38,8 @@ def remote(tmp_path, monkeypatch):
             sent.append({"platform": self.platform.value, "chat": chat_id, "text": text, "reply_to": reply_to})
             return SimpleNamespace(success=True, message_id="m1")
 
-        async def send_image_file(self, chat_id, path, caption=None, metadata=None):
-            sent.append({"platform": self.platform.value, "chat": chat_id, "photo": path, "text": caption})
+        async def send_image_file(self, chat_id, path, caption=None, reply_to=None, metadata=None):
+            sent.append({"platform": self.platform.value, "chat": chat_id, "photo": path, "text": caption, "reply_to": reply_to})
             return SimpleNamespace(success=True)
 
     for platform in ("telegram", "qqbot"):
@@ -75,7 +75,7 @@ def _dispatch(remote, event):
 
 
 def test_answer_from_telegram_starts_a_run_and_remembers_it(remote, monkeypatch):
-    def start(owner, kind, question, key, origin):
+    def start(owner, kind, question, key, origin, **_):
         remote.calls.append((owner, kind, question, key, origin))
         return {"kind": kind, "id": "chat-1"}
 
@@ -92,7 +92,7 @@ def test_answer_from_telegram_starts_a_run_and_remembers_it(remote, monkeypatch)
 
 def test_a_redelivered_command_says_nothing_twice(remote, monkeypatch):
     monkeypatch.setattr(remote.link, "remote_start",
-                        lambda *a: {"kind": "discuss", "id": "chat-2", "deduplicated": True})
+                        lambda *a, **_: {"kind": "discuss", "id": "chat-2", "deduplicated": True})
     _dispatch(remote.remote, _event("qqbot", QQ_USER, "/discuss 要不要换工作"))
     assert remote.sent == []
     assert "discuss:chat-2" in remote.remote.jobs()

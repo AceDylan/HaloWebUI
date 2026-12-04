@@ -165,6 +165,19 @@ async def _inspect(request):
     return _json_response(result)
 
 
+async def _douyin(request):
+    """HaloWebUI's 抖音来源: Douyin searched on the host (douyin.py); a needed QR login goes to the owner's Telegram."""
+    from . import douyin
+
+    data = await _body(request)
+    keywords = [" ".join(str(k).split())[:50] for k in (data.get("keywords") or []) if str(k).strip()][:3]
+    if not keywords:
+        return _error(400, "keywords is required")
+    question = str(data.get("question") or "")[:500]
+    result = await asyncio.to_thread(douyin.research, keywords, owner=_owner(request), question=question)
+    return _json_response(result)
+
+
 async def _create(request):
     from .teams import create_team
 
@@ -596,6 +609,7 @@ def install(app: Any, adapter: Any) -> None:
     router.add_get(base + "/plan/progress", _wrap(adapter, _plan_progress))
     router.add_post(base + "/plan", _wrap(adapter, _plan))
     router.add_post(base + "/inspect", _wrap(adapter, _inspect))
+    router.add_post(base + "/douyin", _wrap(adapter, _douyin))
     router.add_post(base + "/notify", _wrap(adapter, _notify))
     router.add_post(base, _wrap(adapter, _create))
     router.add_get(base + "/{team_id}", _wrap(adapter, _snapshot))

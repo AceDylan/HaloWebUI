@@ -150,6 +150,7 @@ from open_webui.utils.task import (
     tools_function_calling_generation_template,
 )
 from open_webui.utils.folder_instructions import apply_folder_instructions_to_body
+from open_webui.utils import douyin_source
 from open_webui.utils.misc import (
     deep_update,
     get_message_list,
@@ -5868,6 +5869,36 @@ async def process_chat_payload(request, form_data, user, metadata, model, tasks=
                         },
                     }
                 )
+
+        # 抖音来源 (utils/douyin_source.py): the 抖音 switch, or a web-searched question about Douyin
+        # (Hermes models already have the douyin-research skill, so only pre-search when forced)
+        from open_webui.utils.hermes_agent import is_hermes_agent_model
+
+        _is_hermes_chat = is_hermes_agent_model(model) or is_hermes_agent_model(
+            form_data.get("model", "")
+        )
+        douyin_mode = (
+            "force"
+            if features.get("douyin_search")
+            else (
+                "auto"
+                if (
+                    not _is_hermes_chat
+                    and web_search_strategy["effective_mode"] != WEB_SEARCH_MODE_OFF
+                )
+                else "off"
+            )
+        )
+        douyin_question = get_last_user_message(form_data.get("messages") or []) or ""
+        if douyin_source.wanted(douyin_mode, douyin_question):
+            form_data = await douyin_source.add_to_chat(
+                request,
+                user,
+                form_data,
+                douyin_question,
+                event_emitter,
+                queries=auto_web_search_queries,
+            )
 
         # In native tool-calling mode, image generation should happen through the
         # `generate_image` tool only. Otherwise the request gets duplicated:

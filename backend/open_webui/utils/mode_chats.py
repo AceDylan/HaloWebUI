@@ -293,13 +293,15 @@ def sources_from_docs(
         url = str(doc.get("url") or "").strip()
         raw = str(doc.get("content") or "")
         content = re.sub(r"\s+", " ", raw).strip()
-        if not url or url in seen or len(content) < 80:
+        title = str(doc.get("title") or url).replace("\r\n", "\n").strip()[:160]
+        min_len = 20 if title.startswith("抖音｜") else 80
+        if not url or url in seen or len(content) < min_len:
             continue
         seen.add(url)
         sources.append(
             {
                 "n": len(existing) + len(sources) + 1,
-                "title": str(doc.get("title") or url).replace("\r\n", "\n").strip()[:160],
+                "title": title,
                 "url": url,
                 "excerpt": relevant_excerpt(raw, terms, excerpt_chars),
             }

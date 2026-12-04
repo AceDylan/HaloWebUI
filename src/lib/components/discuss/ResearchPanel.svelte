@@ -12,6 +12,19 @@
 
 	$: running = research.status === 'running' || research.status === 'waiting';
 	$: waited = research.startedAt ? Math.max(0, Math.floor($now - research.startedAt / 1000)) : 0;
+	$: douyinNotice = (() => {
+		const dy = research.douyin;
+		if (!dy || dy.status === 'ok' || dy.status === 'skipped') return '';
+		if (dy.status === 'auth_required') {
+			const where = dy.login?.where === 'telegram' ? 'Telegram' : dy.login?.where === 'qqbot' ? 'QQ' : '';
+			return `抖音来源：登录过期，${where ? `二维码已发到 ${where}，` : ''}扫码后再问一次即可用上抖音数据。`;
+		}
+		if (dy.status === 'empty') {
+			const words = (dy.keywords ?? []).join('、');
+			return `抖音来源：抖音这次没返回结果${words ? `（${words}）` : ''}${dy.fallback_web ? '，已改用联网搜索继续。' : '，可以稍后再试。'}`;
+		}
+		return `抖音来源：没查成（${dy.error || '未知错误'}）。`;
+	})();
 </script>
 
 <div class="dc-research flex flex-col gap-2" data-discuss-research={research.status}>
@@ -81,6 +94,9 @@
 					? '查资料被停止。'
 					: `联网查资料失败：${research.error || '未知原因'}。讨论照常进行。`}
 		</p>
+	{/if}
+	{#if douyinNotice}
+		<p class="text-xs text-amber-600 dark:text-amber-400" data-douyin-research-notice>{douyinNotice}</p>
 	{/if}
 	{#each research.lookups ?? [] as lookup (lookup.round)}
 		<p class="flex flex-wrap items-center gap-1.5 text-2xs text-gray-400 dark:text-gray-500" data-discuss-lookup={lookup.status}>

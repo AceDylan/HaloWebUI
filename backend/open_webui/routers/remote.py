@@ -46,6 +46,8 @@ class StartForm(BaseModel):
     key: str = Field(min_length=1, max_length=512)
     # the Telegram / QQ chat the command came from: a team 自动分流 starts sends its plan there
     origin: dict = Field(default_factory=dict)
+    # /douyin: a 精答 that searches Douyin too (the 抖音来源, utils/douyin_source.py)
+    douyin: bool = False
 
 
 def _auto_key(key: str) -> str:
@@ -91,11 +93,15 @@ async def start(request: Request, kind: Kind, form: StartForm, caller=Depends(_a
         if kind == "answer":
             from open_webui.routers import answers
 
-            run_id = await answers.open_for_chat(request, user, question=question, context=None, origin=None)
+            run_id = await answers.open_for_chat(
+                request, user, question=question, context=None, origin=None, douyin="force" if form.douyin else "auto"
+            )
         elif kind == "discuss":
             from open_webui.routers import discussions
 
-            run_id = await discussions.open_for_chat(request, user, question=question, context=None, origin=None)
+            run_id = await discussions.open_for_chat(
+                request, user, question=question, context=None, origin=None, douyin=form.douyin
+            )
         else:
             from open_webui.routers import auto
             from open_webui.routers.teams import _clean_origin

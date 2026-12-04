@@ -237,10 +237,13 @@ def save_knowledge(owner: str, team_id: str) -> dict:
 
 # --- 精答 / 讨论 / 自动分流 (remote.py) -------------------------------------------------------------
 
-def remote_start(owner: str, kind: str, question: str, key: str, origin: Optional[dict] = None) -> dict:
+def remote_start(owner: str, kind: str, question: str, key: str, origin: Optional[dict] = None,
+                 *, douyin: bool = False) -> dict:
     """Start a 精答 / discussion / 自动分流 for *owner*; {"kind", "id"}. ``origin``: the Telegram / QQ
-    chat it came from — a team 自动分流 starts sends its plan there to approve."""
-    body = {"question": question[:8000], "key": key[:512], **({"origin": origin} if origin else {})}
+    chat it came from — a team 自动分流 starts sends its plan there to approve. ``douyin``: research
+    inside Douyin too (``/douyin``), whatever the question says."""
+    body = {"question": question[:8000], "key": key[:512], **({"origin": origin} if origin else {}),
+            **({"douyin": True} if douyin else {})}
     return call("POST", f"/{kind}", owner, body, timeout=90, prefix=REMOTE_PREFIX)
 
 

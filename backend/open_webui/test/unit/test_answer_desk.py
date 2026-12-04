@@ -420,7 +420,7 @@ def test_a_failed_dispatch_still_answers_with_the_dispatcher(env):
 def test_web_research_feeds_numbered_sources_and_the_chat_lists_them(env, monkeypatch):
     from open_webui.routers import discussions
 
-    async def fake_search(request, user, moderator, question, history):
+    async def fake_search(request, user, moderator, question, history, **_):
         return {"queries": ["租房合同 押金 规定"], "docs": [{"url": "https://law.example/a", "title": "押金规定", "content": "押金" * 60}]}
 
     monkeypatch.setattr(discussions, "_search", fake_search)
@@ -453,7 +453,7 @@ def test_web_research_feeds_numbered_sources_and_the_chat_lists_them(env, monkey
 def test_a_question_nothing_can_be_looked_up_for_is_answered_without_notes(env, monkeypatch):
     from open_webui.routers import discussions
 
-    async def fake_search(request, user, moderator, question, history):
+    async def fake_search(request, user, moderator, question, history, **_):
         return {"queries": [], "docs": [], "skipped": True}
 
     monkeypatch.setattr(discussions, "_search", fake_search)
@@ -475,7 +475,7 @@ def test_an_answer_whose_own_search_fails_is_made_again_without_it(env, monkeypa
 
     mode_chats.NATIVE_SEARCH_FAILED.clear()
 
-    async def fake_search(request, user, moderator, question, history):
+    async def fake_search(request, user, moderator, question, history, **_):
         return {"queries": ["q"], "docs": [{"url": "https://a.example", "title": "A", "content": "资料" * 60}]}
 
     async def every_model_browses(request, user, model_ids):

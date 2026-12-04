@@ -24,6 +24,7 @@
 	} from '$lib/utils/live-chat-sync';
 
 	import { get, writable, type Unsubscriber, type Writable } from 'svelte/store';
+	import { douyinSearch } from './MessageInput/douyinSearch';
 	import type { i18n as i18nType } from 'i18next';
 	import { WEBUI_BASE_URL, WEBUI_API_BASE_URL } from '$lib/constants';
 	import {
@@ -1476,7 +1477,8 @@
 						? codeInterpreterEnabled
 						: false,
 				web_search: requestedWebSearchMode !== 'off',
-				web_search_mode: requestedWebSearchMode !== 'off' ? requestedWebSearchMode : undefined
+				web_search_mode: requestedWebSearchMode !== 'off' ? requestedWebSearchMode : undefined,
+				douyin_search: ($config?.features?.enable_douyin_source && $douyinSearch) || undefined
 			},
 			variables: {
 				...getPromptVariables(
@@ -6519,7 +6521,8 @@
 							? codeInterpreterEnabled
 							: false,
 					web_search: requestedWebSearchMode !== 'off',
-					web_search_mode: requestedWebSearchMode !== 'off' ? requestedWebSearchMode : undefined
+					web_search_mode: requestedWebSearchMode !== 'off' ? requestedWebSearchMode : undefined,
+					douyin_search: ($config?.features?.enable_douyin_source && $douyinSearch) || undefined
 				},
 				variables: {
 					...getPromptVariables(

@@ -48,12 +48,12 @@ def test_only_the_users_own_hermes_key_is_accepted(client):
 def test_start_each_kind_once_per_key(client, monkeypatch):
     started, remotes = [], []
 
-    async def open_answer(request, user, *, question, context, origin, files=None):
-        started.append(("answer", question, context, origin))
+    async def open_answer(request, user, *, question, context, origin, files=None, douyin="auto"):
+        started.append(("answer", question, context, origin, douyin))
         return "chat-a"
 
-    async def open_discussion(request, user, *, question, context, origin, files=None):
-        started.append(("discuss", question, context, origin))
+    async def open_discussion(request, user, *, question, context, origin, files=None, douyin=False):
+        started.append(("discuss", question, context, origin, douyin))
         return "chat-d"
 
     async def start_auto(request, user, form, origin=None, remote=None):
@@ -73,8 +73,11 @@ def test_start_each_kind_once_per_key(client, monkeypatch):
     assert client.post("/api/v1/remote/auto", json={"question": "比较方案", "key": "qq:2:9"},
                        headers=H).json()["id"] == "route-1"
     # standalone runs: no chat of origin to report back into (the result goes to the Telegram / QQ chat)
-    assert started == [("answer", "天为什么是蓝的", None, None), ("discuss", "要不要换工作", None, None),
+    assert started == [("answer", "天为什么是蓝的", None, None, "auto"), ("discuss", "要不要换工作", None, None, False),
                        ("auto", "比较方案", "remote:qq:2:9", None)]
+    assert client.post("/api/v1/remote/answer", json={"question": "AI Agent 选题", "key": "tg:1:9", "douyin": True},
+                       headers=H).json() == {"kind": "answer", "id": "chat-a"}
+    assert started[-1] == ("answer", "AI Agent 选题", None, None, "force")
     assert client.post("/api/v1/remote/answer", json={"question": "   ", "key": "x"}, headers=H).status_code == 400
     # a QQ key (openid + message id) is longer than a 分流's client_key may be
     qq = "qqbot:" + "A" * 32 + ":ROBOT1.0_" + "b" * 100

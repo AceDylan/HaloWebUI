@@ -60,6 +60,7 @@
 	let moderator = '';
 	let research = false;
 	let localInspect = false;
+	let douyin = false;
 	// 主持人安排 (the default): the moderator reads the question and chooses the format, the rounds,
 	// the seats and their roles; off, the user sets the table
 	let smart = true;
@@ -175,6 +176,7 @@
 		!smart && !!moderator && seats.some((s) => !!modelById(choices, s.model) && modelById(choices, s.model) === modelById(choices, moderator));
 	$: webSearchEnabled = $config?.features?.enable_web_search !== false;
 	$: canLocalInspect = $user?.role === 'admin';
+	$: canDouyin = $config?.features?.enable_douyin_source === true;
 
 	const pickDefaults = () => {
 		if (!choices.length) return;
@@ -325,6 +327,7 @@
 			moderator,
 			research,
 			...(canLocalInspect && localInspect ? { local_inspect: true } : {}),
+			...(canDouyin && douyin ? { douyin: true } : {}),
 			files: attachments.filter((a) => a.id).map((a) => a.id!),
 			context: background
 				? { text: background, title: origin?.title ?? '', chat_id: origin?.kind === 'chat' ? origin.id : null }
@@ -743,6 +746,27 @@
 									/></svg
 								>
 								联网查资料
+							</button>
+						{/if}
+						{#if canDouyin}
+							<button
+								type="button"
+								class="dc-chip"
+								aria-pressed={douyin}
+								title="抖音来源：先在抖音里搜相关视频、图文和博主，和网页资料一起编号引用。问题里提到抖音、博主、爆款等时不开也会自动搜"
+								on:click={() => (douyin = !douyin)}
+								data-discuss-douyin-toggle
+							>
+								<svg class="size-3.5" viewBox="0 0 16 16" fill="none" aria-hidden="true"
+									><path
+										d="M9.5 2v7.6a2.6 2.6 0 1 1-2.1-2.55M9.5 2c.3 1.6 1.5 2.8 3.3 3"
+										stroke="currentColor"
+										stroke-width="1.3"
+										stroke-linecap="round"
+										stroke-linejoin="round"
+									/></svg
+								>
+								抖音
 							</button>
 						{/if}
 						{#if canLocalInspect}

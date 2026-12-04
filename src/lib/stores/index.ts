@@ -494,6 +494,7 @@ type Config = {
 		enable_web_search?: boolean;
 		enable_halo_web_search?: boolean;
 		enable_agent_teams?: boolean;
+		enable_douyin_source?: boolean;
 		web_search_engine?: string;
 		enable_native_web_search?: boolean;
 		default_web_search_mode?: 'off' | 'halo' | 'native' | 'auto';

@@ -133,6 +133,14 @@ export type DiscussResearch = {
 	queries: string[];
 	sources: ResearchSource[];
 	lookups?: ResearchLookup[];
+	douyin?: {
+		status: string;
+		keywords?: string[];
+		count?: number;
+		error?: string;
+		login?: { where?: string };
+		fallback_web?: boolean;
+	};
 	error?: string | null;
 	startedAt?: number | null;
 	endedAt?: number | null;
@@ -335,6 +343,8 @@ export const createDiscussion = (
 		moderator: string;
 		research?: boolean;
 		local_inspect?: boolean;
+		/** 抖音来源 on for this question (else only when it is about Douyin). */
+		douyin?: boolean;
 		files?: string[];
 		context?: { text: string; title?: string; chat_id?: string | null } | null;
 		/** One per question: a retry with the same key gets the same discussion back. */

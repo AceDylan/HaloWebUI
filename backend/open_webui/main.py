@@ -109,6 +109,7 @@ from open_webui.routers import (
 
 from open_webui.haloclaw.router import router as haloclaw_router
 from open_webui.utils.agent_teams import ENABLE_AGENT_TEAMS
+from open_webui.utils import douyin_source
 from open_webui.external_api.router import router as external_api_router
 
 from open_webui.retrieval.runtime import ensure_embedding_runtime
@@ -2463,6 +2464,7 @@ async def get_app_config(request: Request):
                     "uvicorn_workers": database_restore_support["worker_count"],
                     "haloclaw": haloclaw_features,
                     "enable_agent_teams": ENABLE_AGENT_TEAMS,
+                    "enable_douyin_source": ENABLE_AGENT_TEAMS and douyin_source.enabled(),
                 }
                 if user is not None
                 else {}

@@ -1,8 +1,10 @@
 // Image studio: offiagy (Google account sign-in) is the second model next to gpt-image.
 // Picked by hand for this visit only — the remembered model stays gpt-image — and it sends
 // only what the offiagy route takes (prompt, frame, references), no negative prompt or background.
+import type { SvelteComponent } from 'svelte';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { installDominoDom } from '$lib/test-support/domino-dom';
+import type * as StoresModule from '$lib/stores';
 
 installDominoDom('http://localhost/workspace/images');
 
@@ -46,9 +48,9 @@ const until = async (check: () => boolean, ms = 30000) => {
 	}
 };
 
-let Images: any;
-let app: any;
-let stores: any;
+let Images: typeof SvelteComponent;
+let app: SvelteComponent | null = null;
+let stores: typeof StoresModule;
 
 beforeAll(async () => {
 	stores = await import('$lib/stores');
@@ -56,13 +58,13 @@ beforeAll(async () => {
 }, 60000);
 
 beforeEach(() => {
-	Object.values(images).forEach((fn: any) => fn.mockReset());
-	Object.values(studio).forEach((fn: any) => fn.mockReset());
+	Object.values(images).forEach((fn) => fn.mockReset());
+	Object.values(studio).forEach((fn) => fn.mockReset());
 	localStorage.clear();
 	localStorage.token = 't';
 	localStorage.setItem('workspace:image-studio:server-migration:v1', JSON.stringify({ userId: 'u1' }));
-	stores.user.set({ id: 'u1', role: 'admin', permissions: {} } as any);
-	stores.settings.set({} as any);
+	stores.user.set({ id: 'u1', role: 'admin', permissions: {} } as unknown as StoresModule.SessionUser);
+	stores.settings.set({} as unknown as StoresModule.Settings);
 	images.getImageUsageConfig.mockResolvedValue({ enabled: true });
 	images.getImageGenerationModels.mockResolvedValue([
 		{ id: 'gpt-image', name: 'gpt-image', selection_id: 'm-img', provider: 'openai', size_mode: 'exact' },
@@ -89,32 +91,33 @@ afterEach(() => {
 	document.body.innerHTML = '';
 });
 
-const ready = async () => {
+const ready = async (): Promise<HTMLDivElement> => {
 	const { writable } = await import('svelte/store');
-	const target: any = document.createElement('div');
+	const target = document.createElement('div');
 	document.body.appendChild(target);
 	app = new Images({ target, context: new Map([['i18n', writable({ t: (s: string) => s })]]) });
 	await until(() => !!target.querySelector('textarea') && !!modelSelect(target));
 	await sleep(50);
 	return target;
 };
-const modelSelect = (target: any) =>
-	[...target.querySelectorAll('select[data-select-stub]')].find((el: any) =>
+const modelSelect = (target: Element): HTMLSelectElement | undefined =>
+	([...target.querySelectorAll('select[data-select-stub]')] as HTMLSelectElement[]).find((el) =>
 		`${el.getAttribute('data-select-stub')}`.split(',').includes('offiagy-image')
-	) as any;
-const pickModel = async (target: any, value: string) => {
-	const select = modelSelect(target);
-	for (const option of Array.from(select.querySelectorAll('option')) as any[]) option.selected = option.value === value;
+	);
+const pickModel = async (target: Element, value: string) => {
+	const select = modelSelect(target)!;
+	for (const option of Array.from(select.querySelectorAll('option')))
+		option.selected = option.value === value;
 	select.dispatchEvent(new Event('change'));
 	await sleep(30);
 };
-const generate = async (target: any, text = '一只橘猫') => {
-	const box = target.querySelector('textarea');
+const generate = async (target: Element, text = '一只橘猫') => {
+	const box = target.querySelector('textarea')!;
 	box.value = text;
 	box.dispatchEvent(new Event('input'));
 	await sleep(20);
 	const calls = images.imageGenerations.mock.calls.length;
-	target.querySelector('form').dispatchEvent(new Event('submit', { cancelable: true }));
+	target.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
 	await until(() => images.imageGenerations.mock.calls.length === calls + 1);
 	return images.imageGenerations.mock.calls[calls][1];
 };
@@ -123,7 +126,7 @@ const prefs = () => JSON.parse(localStorage.getItem(PREFS_KEY) ?? '{}');
 describe('Image studio offiagy model', () => {
 	it('lists offiagy after gpt-image, which stays the default', async () => {
 		const target = await ready();
-		expect(modelSelect(target).getAttribute('data-select-stub')).toBe('m-img,offiagy-image');
+		expect(modelSelect(target)?.getAttribute('data-select-stub')).toBe('m-img,offiagy-image');
 		const payload = await generate(target);
 		expect(payload.model).toBe('m-img');
 		expect(target.querySelector('[data-image-studio-offiagy-note]')).toBeFalsy();
@@ -132,8 +135,8 @@ describe('Image studio offiagy model', () => {
 	it('picked by hand: sends only what offiagy takes, says what it is, and is not remembered', async () => {
 		const target = await ready();
 		await pickModel(target, 'offiagy-image');
-		expect(target.querySelector('[data-image-studio-offiagy-note]').textContent).toContain('下次打开仍默认 gpt-image');
-		target.querySelector('[data-image-frame="wide"]').click();
+		expect(target.querySelector('[data-image-studio-offiagy-note]')?.textContent).toContain('下次打开仍默认 gpt-image');
+		(target.querySelector('[data-image-frame="wide"]') as HTMLElement | null)?.click();
 		await sleep(20);
 		const payload = await generate(target);
 		expect(payload.model).toBe('offiagy-image');
@@ -144,7 +147,7 @@ describe('Image studio offiagy model', () => {
 		await sleep(50);
 		expect(prefs().selectionKey).toBe('m-img');
 
-		app.$destroy();
+		app?.$destroy();
 		document.body.innerHTML = '';
 		const again = await ready();
 		const next = await generate(again);
@@ -161,10 +164,10 @@ describe('Image studio offiagy model', () => {
 		expect(first.model).toBe('offiagy-image');
 		await until(() => !!target.querySelector('[data-image-studio-retry-fallback]'));
 		expect(images.imageGenerations).toHaveBeenCalledTimes(1);
-		expect(target.querySelector('textarea').value).toBe('夕阳下的纸船');
-		const btn = target.querySelector('[data-image-studio-retry-fallback]');
-		expect(btn.textContent).toContain('改用 gpt-image 重试');
-		btn.click();
+		expect(target.querySelector('textarea')?.value).toBe('夕阳下的纸船');
+		const btn = target.querySelector('[data-image-studio-retry-fallback]') as HTMLButtonElement | null;
+		expect(btn?.textContent).toContain('改用 gpt-image 重试');
+		btn?.click();
 		await until(() => images.imageGenerations.mock.calls.length === 2);
 		const second = images.imageGenerations.mock.calls[1][1];
 		expect(second.model).toBe('m-img');

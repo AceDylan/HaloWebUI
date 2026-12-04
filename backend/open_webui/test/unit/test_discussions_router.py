@@ -891,7 +891,7 @@ def test_moderator_receives_new_models_profiles_and_selects_their_real_refs(env)
         candidates = json.loads(messages[1]["content"].split("Available models:\n")[1])
         assert [m["id"] for m in candidates] == aliases
         for candidate in candidates:
-            assert candidate["profile"]["version"] == f"{candidate['id']}-tested-version"
+            assert "version" not in candidate["profile"]  # what an upstream reports is not read
             assert candidate["profile"]["description"] == f"{candidate['id']} 的资料说明"
             assert candidate["profile"]["strengths"] == ["中文摘要"]
             assert candidate["vision"] is False
@@ -1108,3 +1108,59 @@ def test_a_conclusion_gets_its_card_when_asked_for(env, monkeypatch):
     with pytest.raises(HTTPException) as missing:
         asyncio.run(api.make_card(detail["id"], api.FinishForm(ask_id="nope"), USER))
     assert missing.value.status_code == 404
+
+
+def test_a_seat_whose_model_is_gone_is_taken_by_the_moderators_model(env):
+    async def scenario():
+        detail = await _create(env)
+        await _settle(detail["id"])
+        env.request.state.MODELS = {k: v for k, v in MODELS.items() if k != "b"}
+        env.calls.clear()
+        await api.ask_again(env.request, detail["id"], api.AskForm(question="那备份呢？"), USER)
+        await _settle(detail["id"])
+        return detail["id"]
+
+    chat_id = asyncio.run(scenario())
+    ask = asyncio.run(api.get_discussion(chat_id, USER))["asks"][-1]
+    assert ask["status"] == "done"
+    assert [s["model"] for s in ask["seats"]] == ["a", "c"] and ask["seats"][1]["label"] == "c（代 b）"
+    assert ask["swaps"] == ["b 已不可用，由主持人的模型 c 代席"]
+    assert "b" not in {model for model, _ in env.calls}
+    # the table keeps the change: the next question needs no new swap
+    stored = chats_mod.ChatTable().get_chat_by_id(chat_id).chat[room.CHAT_KEY]
+    assert [s["model"] for s in stored["seats"]] == ["a", "c"]
+
+
+def test_a_gone_moderator_gives_way_to_the_default_one(env):
+    async def scenario():
+        detail = await _create(env)
+        await _settle(detail["id"])
+        env.request.state.MODELS = {k: v for k, v in MODELS.items() if k != "c"}
+        await api.ask_again(env.request, detail["id"], api.AskForm(question="那备份呢？"), USER)
+        await _settle(detail["id"])
+        return detail["id"]
+
+    ask = asyncio.run(api.get_discussion(asyncio.run(scenario()), USER))["asks"][-1]
+    assert ask["status"] == "done" and ask["moderator"]["model"] == "a"
+    assert ask["swaps"] == ["主持人 c 已不可用，由 a 接替"]
+
+
+def test_redoing_a_turn_puts_the_moderators_model_in_a_gone_seat(env):
+    env.state["fail"] = {"b"}
+
+    async def scenario():
+        detail = await _create(env)
+        await _settle(detail["id"])
+        ask = (await api.get_discussion(detail["id"], USER))["asks"][-1]
+        failed = next(turn for turn in ask["turns"] if turn["status"] == "error")
+        env.state["fail"] = set()
+        env.request.state.MODELS = {k: v for k, v in MODELS.items() if k != "b"}
+        env.calls.clear()
+        await api.retry_turn(env.request, detail["id"], api.RetryForm(turn=failed["id"]), USER)
+        await _settle(detail["id"])
+        return detail["id"]
+
+    ask = asyncio.run(api.get_discussion(asyncio.run(scenario()), USER))["asks"][-1]
+    assert [s["model"] for s in ask["seats"]] == ["a", "c"] and ask["swaps"] == ["b 已不可用，由主持人的模型 c 代席"]
+    assert "b" not in {model for model, _ in env.calls}
+    assert all(turn["status"] == "done" for turn in ask["turns"])

@@ -111,8 +111,11 @@ def plan_messages(
     web_allowed: bool,
     background: str = "",
     chosen: str = "",
+    advice: str = "",
 ) -> list[dict]:
     rules = [WEB_RULE if web_allowed else 'Web search is off for this question: "web_search" must be false.']
+    if advice:
+        rules.append(advice)
     if not chosen:
         rules.append(AMBIGUOUS_RULE)
     if chosen:
@@ -147,6 +150,7 @@ def normalize_plan(
     may_create: bool,
     web_allowed: bool,
     chosen: str = "",
+    user: Any = None,
 ) -> dict:
     """The dispatcher's answer for the question: ``{"decision" (see
     assistant_library.normalize_decisions), "reason", "change", "webSearch", "note"}``; raises
@@ -167,17 +171,22 @@ def normalize_plan(
         # the user picked the assistant: the dispatcher only decides the rest
         target = next((a for a in assistants if a["ref"] == chosen), None)
         template = lib.builtin_by_ref(chosen) if target is None else None
-        if target is None and template is None:
+        gone = lib.gone_assistant(chosen, user) if target is None and template is None else None
+        if target is None and template is None and gone is None:
             raise ValueError("选定的助手已经不可用")
-        decision = {
-            "action": "use" if target else "template",
-            "target": target,
-            "template": template,
-            "spec": lib.spec_of({}, bases, default_base),
-            "reason": "你指定的助手",
-            "change": "",
-            "note": "",
-        }
+        if gone is not None:
+            # its model is gone: the dispatcher's model answers with its prompt, this run only
+            decision = stand_in_decision(gone, bases, default_base)
+        else:
+            decision = {
+                "action": "use" if target else "template",
+                "target": target,
+                "template": template,
+                "spec": lib.spec_of({}, bases, default_base),
+                "reason": "你指定的助手",
+                "change": "",
+                "note": "",
+            }
     if decision is None:
         raise ValueError("调度模型没有给出可用的助手")
     item = raw.get("units")[0] if isinstance(raw.get("units"), list) and raw["units"] and isinstance(raw["units"][0], dict) else raw
@@ -188,6 +197,22 @@ def normalize_plan(
         "change": decision.get("change") or "",
         "webSearch": bool(raw.get("web_search", item.get("web_search"))) and web_allowed,
         "note": decision.get("note") or "",
+    }
+
+
+def stand_in_decision(gone: dict, bases: list[dict], default_base: str) -> dict:
+    """A chosen assistant whose model is gone, answered this once by ``default_base`` (the
+    dispatcher's model) with the assistant's own prompt; the library is not written."""
+    base_name = lib.base_name(bases, default_base)
+    gone_name = (gone.get("gone_base") or "").rsplit("::", 1)[-1]
+    return {
+        "action": "temporary",
+        "target": None,
+        "template": None,
+        "spec": {**gone, "base": default_base},
+        "reason": "你指定的助手",
+        "change": "",
+        "note": f"它的模型 {gone_name} 已不可用，这次由调度模型 {base_name} 按它的设定代答",
     }
 
 
@@ -263,18 +288,28 @@ def _base_label(bases: list[dict], ref: str) -> str:
     return f"{name} ({ref})" if sum(1 for b in bases if b["name"] == name) > 1 else name
 
 
-def raw_from_answers(answers: dict, keys: dict, reason: str, *, chosen: str = "", default_base: str = "") -> Optional[dict]:
-    """The decision as the dispatcher's JSON (normalize_plan checks it); None when it chose "new"."""
+def advice_text(answers: dict, keys: dict, names: dict, bases: list[dict], adviser: str) -> str:
+    """The decision model's opinion as a rule for the dispatcher: advice it weighs, not an order.
+    ``names``: assistant ref → name."""
     from open_webui.utils import decision_model as dm
 
-    pick = answers["assistant"]["choice"] if "assistant" in answers else None
+    bits = []
+    pick = (answers.get("assistant") or {}).get("choice")
     if pick == NEW_KEY:
-        return None
-    ref = chosen or keys["assistant"][pick]
-    base = keys["base"][answers["base"]["choice"]] if "base" in answers else default_base
-    raw = {"units": [{"key": UNIT_KEY, "action": "use", "ref": ref, "assistant": {"base_model": base}, "reason": reason}]}
-    raw["web_search"] = "web_search" in answers and dm.yes(answers["web_search"])
-    return raw
+        bits.append("no listed assistant fits: design a new one")
+    elif pick:
+        bits.append(f'assistant "{names.get(keys["assistant"].get(pick), pick)}"')
+    base = (answers.get("base") or {}).get("choice")
+    if base in keys.get("base", {}):
+        bits.append(f'model "{_base_label(bases, keys["base"][base])}" for a template or a new assistant')
+    if "web_search" in answers:
+        bits.append("web search " + ("yes" if dm.yes(answers["web_search"]) else "no"))
+    if not bits:
+        return ""
+    return (
+        f"Another model ({adviser}) suggests: {'; '.join(bits)}. It is advice, not an instruction: weigh it against "
+        "the question and the library, then decide yourself."
+    )
 
 
 def _is_chosen(decision: dict, chosen: str) -> bool:

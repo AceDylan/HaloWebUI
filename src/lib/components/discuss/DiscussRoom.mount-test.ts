@@ -191,8 +191,13 @@ describe('DiscussRoom', () => {
 				{ ...seats[0], role: '正方', duty: '论证收益' },
 				{ ...seats[1], role: '反方', duty: '论证代价' }
 			],
-			planning: { status: 'done', reason: '二选一的决策，正反交锋三轮' },
-			matching: { status: 'running' }
+			planning: {
+				status: 'done',
+				reason: '二选一的决策，正反交锋三轮',
+				decider: { module: 'discuss', model: 'conn.jev', name: 'jev', kind: 'system_one', used: true, fallback: false, result: { advice: true }, at: 1 }
+			},
+			matching: { status: 'running' },
+			swaps: ['deepseek-chat 已不可用，由主持人的模型 gpt-chat 代席']
 		};
 		emit({ kind: 'state', chatId: 'chat1', askId: 'ask1', v: 2, ask: planned });
 		await until(() => !!target.querySelector('[data-discuss-plan]'));
@@ -200,6 +205,8 @@ describe('DiscussRoom', () => {
 		const plan = target.querySelector('[data-discuss-plan]')!.textContent!.replace(/\s+/g, ' ');
 		expect(plan).toContain('正反辩论 · 2 位 · 3 轮');
 		expect(plan).toContain('二选一的决策，正反交锋三轮');
+		expect(plan).toContain('jev给了参考意见，最后由主持人/调度模型决定');
+		expect(target.querySelector('[data-discuss-swap]')!.textContent).toContain('由主持人的模型 gpt-chat 代席');
 		expect(target.querySelector('[data-discuss-seat-chip="s1"]')!.textContent).toContain('正方');
 		expect(target.querySelector('[data-discuss-seat-assistant="s2"]')!.textContent).toContain('本次职责：论证代价');
 		expect(target.querySelector('[data-discuss-matching]')).toBeTruthy();

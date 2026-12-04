@@ -168,6 +168,21 @@ def test_a_used_decision_records_model_and_result(monkeypatch):
     assert dm.fell_back(trace, "后来没用上")["fallback"]
 
 
+def test_the_planners_own_model_is_not_asked_again(monkeypatch):
+    _configured(monkeypatch, "conn.gpt-chat")
+
+    async def never(decider):
+        raise AssertionError("not called")
+
+    assert run(dm.decide(SimpleNamespace(), USER, "discuss", never, models_map={}, lead="conn.gpt-chat")) == (None, None)
+
+    async def ok(decider):
+        return "advice", {"advice": True}
+
+    result, trace = run(dm.decide(SimpleNamespace(), USER, "discuss", ok, models_map={}, lead="conn.claude-chat"))
+    assert result == "advice" and trace["used"] and trace["result"] == {"advice": True}
+
+
 def test_candidates_are_text_bases_and_jev_models_with_their_connection(monkeypatch):
     from open_webui.utils import assistant_library as lib
 
@@ -281,28 +296,27 @@ TEMPLATES = [{"ref": "builtin:writer", "id": "writer", "name": "写作助手", "
 BASES = [{"id": "conn.gpt", "name": "gpt-chat"}, {"id": "conn.claude", "name": "claude-chat"}]
 
 
-def test_answer_decision_maps_into_the_dispatchers_checks():
+def test_answer_decision_is_advice_for_the_dispatcher():
     from open_webui.utils import answer_desk as desk
 
-    state, questions, keys = desk.decision_request("SQL 慢", ASSISTANTS, TEMPLATES, BASES, default_base="conn.gpt", web_allowed=False)
-    assert set(questions) == {"assistant", "base"} and "new" in questions["assistant"]["criteria"]
-    raw = desk.raw_from_answers({"assistant": {"choice": "t1"}, "base": {"choice": "m2"}}, keys, "r")
-    plan = desk.normalize_plan(raw, ASSISTANTS, TEMPLATES, BASES, default_base="conn.gpt", may_create=True, web_allowed=False)
-    assert plan["action"] == "template" and plan["decision"]["spec"]["base"] == "conn.claude" and plan["webSearch"] is False
-    assert desk.raw_from_answers({"assistant": {"choice": "new"}, "base": {"choice": "m1"}}, keys, "r") is None
-    # the web switch is off: a decision cannot turn web search on
-    raw = desk.raw_from_answers({"assistant": {"choice": "a1"}, "base": {"choice": "m1"}, "web_search": {"noul": 1}}, keys, "r")
-    assert desk.normalize_plan(raw, ASSISTANTS, TEMPLATES, BASES, default_base="conn.gpt", may_create=True, web_allowed=False)["webSearch"] is False
+    state, questions, keys = desk.decision_request("SQL 慢", ASSISTANTS, TEMPLATES, BASES, default_base="conn.gpt", web_allowed=True)
+    assert set(questions) == {"assistant", "base", "web_search"} and "new" in questions["assistant"]["criteria"]
+    names = {a["ref"]: a["name"] for a in [*ASSISTANTS, *TEMPLATES]}
+    text = desk.advice_text({"assistant": {"choice": "t1"}, "base": {"choice": "m2"}, "web_search": {"noul": 0.9}}, keys, names, BASES, "jev")
+    assert '"写作助手"' in text and '"claude-chat"' in text and "web search yes" in text and "decide yourself" in text
+    assert "design a new one" in desk.advice_text({"assistant": {"choice": "new"}}, keys, names, BASES, "jev")
+    assert desk.advice_text({}, keys, names, BASES, "jev") == ""
+    # the advice is a rule in the dispatcher's prompt, which still decides
+    messages = desk.plan_messages("SQL 慢", ASSISTANTS, TEMPLATES, BASES, default_base="conn.gpt", may_create=True, web_allowed=True, advice=text)
+    prompt = json.dumps(messages, ensure_ascii=False)
+    assert "Another model (jev) suggests" in prompt and "decide yourself" in prompt
 
 
 def test_answer_decision_keeps_the_users_assistant():
     from open_webui.utils import answer_desk as desk
 
-    _, questions, keys = desk.decision_request("q", ASSISTANTS, TEMPLATES, BASES, default_base="conn.gpt", web_allowed=True, chosen="model:sql")
+    _, questions, _ = desk.decision_request("q", ASSISTANTS, TEMPLATES, BASES, default_base="conn.gpt", web_allowed=True, chosen="model:sql")
     assert "assistant" not in questions and "web_search" in questions
-    raw = desk.raw_from_answers({"base": {"choice": "m1"}, "web_search": {"noul": 0.9}}, keys, "r", chosen="model:sql")
-    plan = desk.normalize_plan(raw, ASSISTANTS, TEMPLATES, BASES, default_base="conn.gpt", may_create=True, web_allowed=True, chosen="model:sql")
-    assert plan["decision"]["target"]["ref"] == "model:sql" and plan["webSearch"] is True
 
 
 # --- 讨论 -------------------------------------------------------------------------------------
@@ -312,36 +326,39 @@ POOL = [{"id": n, "name": n, "vision": n != "deepseek-chat", "ref": f"conn.{n}",
         for n in ("gpt-chat", "claude-chat", "deepseek-chat", "gemini-chat")]
 
 
-def test_discussion_decision_sets_format_rounds_and_distinct_seats():
+def test_discussion_decision_is_advice_for_the_moderator():
     from open_webui.utils import discussion_room as room
 
-    draft = {"mode": "roundtable", "rounds": 2, "reason": "r",
-             "seats": [{"model": "conn.gpt-chat", "role": "架构师", "duty": "看架构"}, {"model": "conn.claude-chat", "role": "风险", "duty": "看风险"}]}
     ask = {"question": "选 A 还是 B", "files": [{"type": "image"}]}
-    state, questions, keys = room.plan_decision_request(ask=ask, pool=POOL, draft=draft)
+    state, questions, keys = room.plan_advice_request(ask=ask, pool=POOL)
     assert "deepseek-chat" not in json.dumps(questions)  # images: only models that see them
-    assert set(questions) == {"mode", "rounds", "seat1", "seat2"} and state["seats"][0]["role"] == "架构师"
-    first = next(k for k, v in keys["model"].items() if v == "gemini-chat")
-    answers = {"mode": {"choice": "debate"}, "rounds": {"choice": "r4"},
-               "seat1": {"choice": first, "probabilities": {first: 0.9}},
-               "seat2": {"choice": first, "probabilities": {first: 0.6, "m1": 0.3}}}
-    plan = room.plan_from_decision(answers, keys, draft, POOL, "")
-    assert plan["mode"] == "debate" and plan["rounds"] == 4
-    assert [s["model"] for s in plan["seats"]] == ["conn.gemini-chat", "conn.gpt-chat"]  # no model twice
-    assert [s["role"] for s in plan["seats"]] == ["正方", "反方"]  # a debate gets sides
+    assert set(questions) == {"mode", "rounds", "m1", "m2", "m3"} and all(questions[k]["type"] == "noul" for k in ("m1", "m2", "m3"))
+    gemini = next(k for k, v in keys["model"].items() if v == "gemini-chat")
+    gpt = next(k for k, v in keys["model"].items() if v == "gpt-chat")
+    claude = next(k for k, v in keys["model"].items() if v == "claude-chat")
+    answers = {"mode": {"choice": "debate"}, "rounds": {"choice": "r3"},
+               gemini: {"noul": 0.9}, gpt: {"noul": 0.6}, claude: {"noul": 0.2}}
+    advice = room.plan_advice(answers, keys, "两边都有道理")
+    assert advice == {"mode": "debate", "rounds": 3, "seats": ["gemini-chat", "gpt-chat"], "reason": "两边都有道理"}
     answers["mode"] = {"choice": "compare"}
-    assert room.plan_from_decision(answers, keys, draft, POOL, "")["rounds"] == 1
+    assert room.plan_advice(answers, keys, "")["rounds"] == 1
+    block = room.advice_block(advice, "jev")
+    assert "jev" in block and "gemini-chat, gpt-chat" in block and "decide yourself" in block
+    messages = room.build_plan_messages(ask={"question": "q"}, pool=POOL, history=[], advice=block)
+    assert block in messages[1]["content"]
+    assert room.advice_block(None, "jev") == "" and room.advice_block({"mode": "", "rounds": 0, "seats": []}, "jev") == ""
 
 
-def test_discussion_match_decision():
+def test_discussion_match_decision_is_advice():
     from open_webui.utils import discussion_room as room
 
     seats = [{"id": "s1", "role": "架构师"}, {"id": "s2", "role": "风险"}, {"id": "s3"}]
     _, questions, keys = room.match_decision_request(ask={"question": "q", "mode": "roundtable"}, seats=seats,
                                                      assistants=ASSISTANTS, templates=TEMPLATES, last={"s1": "SQL 专家"})
     assert set(questions) == {"s1", "s2", "s3"} and {"generic", "new"} <= set(questions["s1"]["criteria"])
-    raw, new = room.match_from_decision({"s1": {"choice": "a1"}, "s2": {"choice": "generic"}, "s3": {"choice": "new"}}, keys, seats, "r")
-    assert new == ["s3"] and [u["action"] for u in raw["units"]] == ["use", "generic"] and raw["units"][0]["ref"] == "model:sql"
+    names = {a["ref"]: a["name"] for a in [*ASSISTANTS, *TEMPLATES]}
+    advice = room.match_advice({"s1": {"choice": "a1"}, "s2": {"choice": "generic"}, "s3": {"choice": "new"}}, keys, seats, names)
+    assert advice == {"s1": names["model:sql"], "s2": "generic", "s3": "new"}
 
 
 # --- 协作 -------------------------------------------------------------------------------------

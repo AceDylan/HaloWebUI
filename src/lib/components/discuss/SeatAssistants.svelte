@@ -26,8 +26,11 @@
 		.filter((r) => r.choice || r.seat.duty);
 </script>
 
-{#if planning || matching || rows.length}
+{#if planning || matching || rows.length || ask.swaps?.length}
 	<div class="flex flex-col gap-1.5" data-discuss-assistants>
+		{#each ask.swaps ?? [] as swap}
+			<div class="text-xs text-amber-600 dark:text-amber-400" data-discuss-swap>{swap}</div>
+		{/each}
 		{#if planning?.status === 'waiting' || planning?.status === 'running'}
 			<div class="flex items-center gap-2 text-xs text-gray-500 dark:text-gray-400" data-discuss-planning>
 				<span class="size-3 animate-spin rounded-full border-2 border-current border-r-transparent" aria-hidden="true" />

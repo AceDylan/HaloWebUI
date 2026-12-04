@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { DiscussAsk } from '$lib/apis/discussions';
 import {
+	defaultLead,
 	cardDesigning,
 	cardHtml,
 	withCard,
@@ -338,5 +339,22 @@ describe('runStepsOf (the starcore rail, page and card alike)', () => {
 			conclusion: { status: 'done', content: '结论', model: 'c', name: 'c', startedAt: hours + 30_000, endedAt: hours + 40_000 }
 		});
 		expect(askWorked(more)).toBe(60);
+	});
+});
+
+describe('defaultLead', () => {
+	const m = (id: string, lead = false) => ({ id, name: id, info: { meta: { discussion_profile: lead ? { lead: true } : null } } });
+
+	it('takes the model whose card says it may lead, else the first claude / gpt, else the first', () => {
+		expect(defaultLead([m('deepseek-chat'), m('gpt-chat'), m('kimi-chat', true)])?.id).toBe('kimi-chat');
+		expect(defaultLead([m('deepseek-chat'), m('gpt-chat')])?.id).toBe('gpt-chat');
+		expect(defaultLead([m('deepseek-chat'), m('kimi-chat')])?.id).toBe('deepseek-chat');
+		expect(defaultLead([])).toBeUndefined();
+	});
+
+	it('prefers one the caller does not rule out (a moderator off the seats)', () => {
+		const models = [m('gpt-chat', true), m('claude-chat', true), m('kimi-chat')];
+		expect(defaultLead(models, (x) => x.id === 'gpt-chat')?.id).toBe('claude-chat');
+		expect(defaultLead(models, () => true)?.id).toBe('gpt-chat');
 	});
 });

@@ -36,6 +36,7 @@
 	import SeatAvatar from './SeatAvatar.svelte';
 	import SeatPicker from './SeatPicker.svelte';
 	import {
+		defaultLead,
 		isLive,
 		MAX_ROUNDS,
 		MAX_SEATS,
@@ -245,9 +246,8 @@
 		if (Number.isInteger(saved?.rounds)) rounds = Math.max(1, Math.min(MAX_ROUNDS, saved.rounds));
 		else rounds = modeSpec(mode).rounds;
 		// the moderator judges the discussion: a strong model that does not also take a seat
-		const isStrong = (m: (typeof choices)[number]) => /claude|gpt/i.test(m.name ?? m.id);
 		const seated = (m: (typeof choices)[number]) => !smart && seats.some((s) => modelById(choices, s.model) === m);
-		const strong = choices.find((m) => isStrong(m) && !seated(m)) ?? choices.find(isStrong);
+		const strong = defaultLead(choices, seated);
 		moderator =
 			saved?.moderator && modelById(choices, saved.moderator)
 				? saved.moderator

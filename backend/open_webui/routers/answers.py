@@ -6,7 +6,6 @@ deleted like any chat. Every route is per user.
 
 import asyncio
 import logging
-import re
 import time
 from typing import Optional
 
@@ -22,6 +21,8 @@ from open_webui.utils import answer_desk as desk
 from open_webui.utils import assistant_library as lib
 from open_webui.utils.answer_desk import CHAT_KEY, LIVE, MESSAGE_KEY, META_KEY
 from open_webui.utils.discussion_room import clean_context, model_sees_images
+from open_webui.utils.discussion_profiles import default_lead
+from open_webui.utils.model_identity import resolve_model_from_lookup
 from open_webui.routers.discussions import _load_files, _ask_images, _message_files
 
 log = logging.getLogger(__name__)
@@ -339,8 +340,33 @@ def _resolve_planner(requested: Optional[str], models_map: dict, ambiguous: set,
     _, bases = lib.library(models_map, user)
     if not bases:
         raise HTTPException(status_code=400, detail="没有可用的文本模型")
-    strong = next((b for b in bases if re.search(r"claude|gpt", b["name"], re.I)), bases[0])
+    strong = default_lead(bases, lambda b: resolve_model_from_lookup(models_map, ambiguous, b["id"]))
     return resolve_seat_model(strong["id"], models_map, ambiguous, user)
+
+
+def _stand_in_gone(run: dict, models_map: dict, ambiguous: set, user) -> None:
+    """Before a run goes again: a dispatcher whose model is gone gives way to the default one, and
+    an assistant whose model is gone answers through the dispatcher's model with its own prompt."""
+    from open_webui.utils.discussion_room import DiscussError, resolve_seat_model
+
+    def usable(model_id: str) -> bool:
+        try:
+            resolve_seat_model(model_id, models_map, ambiguous, user)
+            return True
+        except DiscussError:
+            return False
+
+    planner = run.get("planner") or {}
+    if not usable(planner.get("model")):
+        run["planner"] = _resolve_planner(None, models_map, ambiguous, user)
+    assistant = run.get("assistant")
+    if assistant and not usable(assistant.get("id")):
+        heir = run["planner"]
+        gone = assistant.get("baseName") or assistant.get("base") or assistant.get("id") or ""
+        note = f"它的模型 {gone} 已不可用，由调度模型 {heir['name']} 按它的设定代答"
+        run["assistant"] = {**assistant, "id": heir["model"], "saved": False, "base": heir["model"], "baseName": heir["name"], "note": note}
+        if isinstance(run.get("plan"), dict):
+            run["plan"] = {**run["plan"], "note": note}
 
 
 def _start(request: Request, user, chat, run: dict) -> desk.LiveAnswer:
@@ -384,42 +410,39 @@ def _start(request: Request, user, chat, run: dict) -> desk.LiveAnswer:
         )
         web_allowed = bool(current.get("webAllowed"))
         normalize = lambda raw: desk.normalize_plan(  # noqa: E731
-            raw, assistants, templates, bases, default_base=default_base, may_create=may_write, web_allowed=web_allowed, chosen=chosen
+            raw, assistants, templates, bases, default_base=default_base, may_create=may_write, web_allowed=web_allowed, chosen=chosen, user=user
         )
 
         from open_webui.utils import decision_model as dm
 
-        async def assisted(decider):
-            # 辅助决策模型: assistant, answering model and web search as typed questions; the
-            # dispatcher's own checks (normalize_plan) apply to the answer as to its own
+        async def advise(decider):
+            # 辅助决策模型 (another model than the dispatcher): its opinion on the assistant, the
+            # answering model and web search goes into the dispatcher's prompt; the dispatcher decides
             state, questions, keys = desk.decision_request(
                 question, short_assistants, templates, bases, default_base=default_base, web_allowed=web_allowed, background=background, chosen=chosen
             )
-            answers, reason = await decider.judge(state, questions)
-            raw = desk.raw_from_answers(answers, keys, reason or f"{decider.name} 的判断", chosen=chosen, default_base=default_base)
-            web = "web_search" in answers and dm.yes(answers["web_search"])
-            summary = {"base": keys["base"].get((answers.get("base") or {}).get("choice")), "web_search": web if "web_search" in answers else None}
-            if raw is None:  # "new": the dispatcher designs it; the web decision stays
-                return {"new": True, "web": web}, {**summary, "assistant": "new → 调度模型设计"}
-            plan = normalize(raw)
-            ref = (plan["decision"].get("target") or plan["decision"].get("template") or {}).get("ref")
-            return plan, {**summary, "assistant": ref}
+            answers, _ = await decider.judge(state, questions)
+            names = {entry["ref"]: entry["name"] for entry in [*short_assistants, *templates]}
+            text = desk.advice_text(answers, keys, names, bases, decider.name)
+            summary = {
+                "assistant": names.get(keys["assistant"].get((answers.get("assistant") or {}).get("choice")))
+                or (answers.get("assistant") or {}).get("choice"),
+                "base": keys["base"].get((answers.get("base") or {}).get("choice")),
+                "web_search": dm.yes(answers["web_search"]) if "web_search" in answers else None,
+                "advice": True,
+            }
+            return text, summary
 
-        plan, trace = await dm.decide(request, user, "answer", assisted, models_map=models_map)
-        web_decided = None
-        if isinstance(plan, dict) and plan.get("new"):
-            web_decided, plan = plan["web"], None
-        if plan is None:
-            messages = desk.plan_messages(
-                question, short_assistants, templates, bases, default_base=default_base, may_create=may_write, web_allowed=web_allowed, background=background, chosen=chosen
-            )
-            text = ""
-            async for kind, part in desk.iterate_completion(await call_model(planner, messages)):
-                if kind == "content":
-                    text += part
-            plan = normalize(desk.parse_json_object(text))
-            if web_decided is not None:
-                plan["webSearch"] = web_decided and web_allowed
+        advice, trace = await dm.decide(request, user, "answer", advise, models_map=models_map, lead=planner)
+        messages = desk.plan_messages(
+            question, short_assistants, templates, bases, default_base=default_base, may_create=may_write,
+            web_allowed=web_allowed, background=background, chosen=chosen, advice=advice or "",
+        )
+        text = ""
+        async for kind, part in desk.iterate_completion(await call_model(planner, messages)):
+            if kind == "content":
+                text += part
+        plan = normalize(desk.parse_json_object(text))
         decision = plan.pop("decision")
         if trace:
             plan["decider"] = trace  # which decision model chose, what, and whether it fell back
@@ -766,10 +789,11 @@ async def retry_answer(request: Request, chat_id: str, user=Depends(get_verified
     if run.get("status") == "done":
         raise HTTPException(status_code=400, detail="已经答完；可以到对话里继续追问")
     _check_capacity(user)
-    await _models(request, user)
+    models_map, ambiguous = await _models(request, user)
     run = dict(run)
     if (run.get("plan") or {}).get("status") != "done":
         run["assistant"] = None
+    _stand_in_gone(run, models_map, ambiguous, user)
     run["answer"] = {**(run.get("answer") or {}), "status": "waiting", "content": "", "error": None, "retry": None, "startedAt": None, "endedAt": None}
     run.update({"status": "routing" if not run.get("assistant") else "answering", "endedAt": None, "error": None})
     _start(request, user, chat, run)

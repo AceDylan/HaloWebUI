@@ -1053,3 +1053,73 @@ def test_a_card_is_designed_when_asked_for(env, monkeypatch):
     # the report back of a dispatched answer carries it
     asyncio.run(ORIGINAL_AFTER_DONE(env.request, USER, chat_id, {**desk.public_run(run), "origin": {"chatId": "c-1", "messageId": "m"}}))
     assert sent and sent[-1].endswith(fence)
+
+
+def _without_deepseek(monkeypatch):
+    """deepseek-chat is gone upstream: the app drops it and the assistants built on it."""
+
+    async def fake_all_models(request, user=None):
+        models = {k: v for k, v in BASES.items() if k != "conn.deepseek-chat"}
+        for row in models_mod.Models.get_all_models():
+            if row.base_model_id and row.is_active and row.base_model_id in models:
+                models[row.id] = {"id": row.id, "name": row.name, "info": row.model_dump()}
+        request.state.MODELS, request.state.MODELS_AMBIGUOUS = models, set()
+        return list(models.values())
+
+    monkeypatch.setattr(models_utils, "get_all_models", fake_all_models)
+
+
+def test_a_chosen_assistant_whose_model_is_gone_is_answered_by_the_dispatchers_model(env, monkeypatch):
+    env.state["plan"] = CREATE_PLAN
+
+    async def first():
+        detail = await _ask(env, planner="conn.gpt-chat")
+        await _settle(detail["id"])
+
+    asyncio.run(first())
+    row = next(m for m in models_mod.Models.get_all_models() if m.base_model_id)
+    assert row.base_model_id == "conn.deepseek-chat"
+    _without_deepseek(monkeypatch)
+    env.request.state.MODELS = None
+    env.calls.clear()
+    env.state["plan"] = {"action": "use", "ref": "model:nothing", "web_search": False}
+
+    async def second():
+        detail = await _ask(env, question="再审一份", planner="conn.gpt-chat", assistant=f"model:{row.id}")
+        await _settle(detail["id"])
+        return detail["id"]
+
+    run = asyncio.run(api.get_answer(asyncio.run(second()), USER))["run"]
+    assert run["status"] == "done", run.get("error")
+    answering = [(model, messages) for model, messages in env.calls if not _is_plan(messages)]
+    assert answering[0][0] == "conn.gpt-chat" and answering[0][1][0] == {"role": "system", "content": LAWYER_PROMPT}
+    assert "已不可用" in run["plan"]["note"] and "gpt-chat" in run["plan"]["note"]
+    # this run only: the library still has the assistant on its own model
+    assert models_mod.Models.get_model_by_id(row.id).base_model_id == "conn.deepseek-chat"
+
+
+def test_a_retry_after_the_assistants_model_is_gone_goes_to_the_dispatchers_model(env, monkeypatch):
+    env.state["plan"] = CREATE_PLAN
+    env.state["delay"] = 0.05
+
+    async def scenario():
+        detail = await _ask(env, planner="conn.gpt-chat")
+        for _ in range(100):
+            await asyncio.sleep(0.02)
+            if desk.LIVE[detail["id"]].run["answer"]["content"]:
+                break
+        await api.stop_answer(detail["id"], USER)
+        env.state["delay"] = 0.0
+        # the assistant's model goes away before the retry
+        _without_deepseek(monkeypatch)
+        env.request.state.MODELS = None
+        env.calls.clear()
+        await api.retry_answer(env.request, detail["id"], USER)
+        await _settle(detail["id"])
+        return detail["id"]
+
+    run = asyncio.run(api.get_answer(asyncio.run(scenario()), USER))["run"]
+    assert run["status"] == "done", run.get("error")
+    assert [model for model, _ in env.calls] == ["conn.gpt-chat"]  # not dispatched again; the dispatcher's model answers
+    assert env.calls[0][1][0] == {"role": "system", "content": LAWYER_PROMPT}
+    assert run["assistant"]["saved"] is False and "已不可用" in run["plan"]["note"]

@@ -5,9 +5,9 @@ driven here, deleted like any chat. Every route is per user.
 """
 
 import asyncio
+from copy import deepcopy
 import json
 import logging
-import re
 import time
 from typing import Any, Optional
 
@@ -21,7 +21,7 @@ from open_webui.utils.local_inspect import inspect_host, may_inspect
 from open_webui.utils.access_control import has_permission
 from open_webui.utils.auth import get_verified_user
 from open_webui.utils import discussion_room as room
-from open_webui.utils.discussion_profiles import planning_profile
+from open_webui.utils.discussion_profiles import default_lead, family_of, planning_profile
 from open_webui.utils.model_identity import resolve_model_from_lookup
 from open_webui.utils.discussion_room import (
     CHAT_KEY,
@@ -218,6 +218,42 @@ def _persist_ask(chat_id: str, ask: dict, setup: dict) -> None:
     chat = Chats.get_chat_by_id(chat_id)
     if chat is not None:
         Chats.set_chat_meta_value_by_id(chat_id, META_KEY, room.summary_meta(setup, _asks_of(chat)))
+
+
+def _stand_in(table: dict, models_map: dict, ambiguous: set, user) -> list[str]:
+    """Seats whose model is gone go to the moderator's model (room.stand_in_gone); the default
+    moderator steps in for a gone one."""
+    from open_webui.utils import assistant_library as lib
+
+    def lead() -> Optional[dict]:
+        _, bases = lib.library(models_map, user)
+        entry = default_lead(bases, lambda b: resolve_model_from_lookup(models_map, ambiguous, b["id"]))
+        if entry is None:
+            return None
+        try:
+            return room.neutral_moderator(room.resolve_seat_model(entry["id"], models_map, ambiguous, user), models_map, ambiguous, user)
+        except DiscussError:
+            return None
+
+    try:
+        return room.stand_in_gone(table, models_map, ambiguous, user, lead)
+    except DiscussError as exc:
+        _raise(exc)
+
+
+def _swap_gone(chat, ask: dict, models_map: dict, ambiguous: set, user):
+    """Before an ask runs again: gone models out of the ask and the table, the moderator's in,
+    said in ``ask["swaps"]``. Returns the chat as stored now (the run reads its table)."""
+    swaps = _stand_in(ask, models_map, ambiguous, user)
+    if swaps:
+        ask["swaps"] = [*(ask.get("swaps") or []), *swaps]
+    setup = _setup_of(chat)
+    if _stand_in(setup, models_map, ambiguous, user):
+        payload = dict(chat.chat or {})
+        payload[CHAT_KEY] = {**(payload.get(CHAT_KEY) or {}), "seats": setup["seats"], "moderator": setup["moderator"]}
+        Chats.update_chat_by_id(chat.id, payload, update_title=False)
+        chat = _own(chat.id, user)
+    return chat
 
 
 def _persist_setup(chat_id: str, setup: dict) -> None:
@@ -644,8 +680,10 @@ MODE_MATCH_RULES = {
 }
 
 
-def _unit_of(seat: dict, last_choice: Optional[dict]) -> dict:
+def _unit_of(seat: dict, last_choice: Optional[dict], advice: Optional[str] = None) -> dict:
     unit = {"key": seat["id"], "model": seat["name"]}
+    if advice:
+        unit["advice"] = advice
     if seat.get("role"):
         unit["role"] = seat["role"]
     if seat.get("duty"):
@@ -707,25 +745,18 @@ async def _match(request: Request, user, chat_id: str, ask: dict, call_model) ->
         options = {"default_base": default_base, "may_write": may_write}
         from open_webui.utils import decision_model as dm
 
-        async def assisted(decider):
-            # 辅助决策模型: each automatic seat's assistant from the shortlist; "new" seats go on
-            # to the dispatcher below, which writes assistants
+        async def advise(decider):
+            # 辅助决策模型 (another model than the moderator): a suggestion for each automatic seat,
+            # which the moderator weighs when it staffs them below
             last = {sid: (c or {}).get("name") for sid, c in previous.items()}
             state, questions, keys = room.match_decision_request(ask=ask, seats=auto, assistants=short_assistants, templates=templates, last=last)
-            answers, reason = await decider.judge(state, questions)
-            raw, new = room.match_from_decision(answers, keys, auto, reason or f"{decider.name} 的判断")
-            found = lib.normalize_decisions(raw, [{"key": u["key"]} for u in raw["units"]], assistants, templates, bases, allow_generic=True, **options)
-            if len(found) < len(raw["units"]):
-                raise dm.DecisionError("决策选中的助手没有通过检查")
-            summary = {key: (d.get("target") or d.get("template") or {}).get("name") or d["action"] for key, d in found.items()}
-            return (found, new), {**summary, **{key: "new → 主持人设计" for key in new}}
+            answers, _ = await decider.judge(state, questions)
+            names = {entry["ref"]: entry["name"] for entry in [*short_assistants, *templates]}
+            advice = room.match_advice(answers, keys, auto, names)
+            return advice, {**advice, "advice": True}
 
-        decided, trace = await dm.decide(request, user, "discuss", assisted)
-        if decided is not None:
-            found, new = decided
-            decisions.update(found)
-            auto = [seat for seat in auto if seat["id"] in new]
-        units = [_unit_of(seat, previous.get(seat["id"])) for seat in auto]
+        advice, trace = await dm.decide(request, user, "discuss", advise, lead=moderator)
+        units = [_unit_of(seat, previous.get(seat["id"]), (advice or {}).get(seat["id"])) for seat in auto]
     if auto:
         messages = lib.dispatch_messages(
             units,
@@ -739,6 +770,7 @@ async def _match(request: Request, user, chat_id: str, ask: dict, call_model) ->
                 MODE_MATCH_RULES.get(mode, ""),
                 'For each unit also give "duty": one short sentence in the user\'s language, what this seat should cover in this discussion (keep the unit\'s own duty if it has one).',
                 "A unit with \"last_time\" had that assistant for the previous question of this discussion: keep it if it still fits.",
+                "A unit with \"advice\" carries another model's suggestion (an assistant's name, \"generic\" or \"new\"): weigh it; you decide.",
             ],
             background=context,
             **options,
@@ -804,9 +836,21 @@ async def _plan(request: Request, user, ask: dict, call_model, history: list[dic
     others = [entry for entry in pool if entry["ref"] != moderator]
     if len(others) >= room.MIN_SEATS:
         pool = others
+    from open_webui.utils import decision_model as dm
+
+    async def advise(decider):
+        # 辅助决策模型 (another model than the moderator): its opinion goes into the moderator's prompt
+        state, questions, keys = room.plan_advice_request(ask=ask, pool=pool)
+        answers, reason = await decider.judge(state, questions)
+        advice = room.plan_advice(answers, keys, reason)
+        return advice, {"mode": advice["mode"], "rounds": advice["rounds"], "seats": advice["seats"], "advice": True}
+
+    advice, trace = await dm.decide(request, user, "discuss", advise, models_map=models_map, ambiguous=ambiguous, lead=moderator)
     error = None
     try:
-        messages = room.build_plan_messages(ask=ask, pool=pool, history=history)
+        messages = room.build_plan_messages(
+            ask=ask, pool=pool, history=history, advice=room.advice_block(advice, (trace or {}).get("name") or "")
+        )
 
         async def answer() -> str:
             text = ""
@@ -829,27 +873,6 @@ async def _plan(request: Request, user, ask: dict, call_model, history: list[dic
             "reason": "不同家族的模型圆桌讨论两轮",
         }
 
-    async def assisted(decider):
-        # 辅助决策模型: format, rounds and each seat's model; the roles and duties are the draft's
-        state, questions, keys = room.plan_decision_request(ask=ask, pool=pool, draft=draft)
-        answers, reason = await decider.judge(state, questions)
-        decided = room.plan_from_decision(answers, keys, draft, pool, reason or f"{decider.name} 安排")
-        checked = room.normalize_setup(
-            {"mode": decided["mode"], "rounds": decided["rounds"], "seats": decided["seats"], "moderator": moderator, "smart": True},
-            models_map,
-            ambiguous,
-            user,
-        )
-        return (checked, decided["reason"]), {
-            "mode": decided["mode"], "rounds": decided["rounds"], "seats": [seat["name"] for seat in checked["seats"]]
-        }
-
-    from open_webui.utils import decision_model as dm
-
-    decided, trace = await dm.decide(request, user, "discuss", assisted, models_map=models_map, ambiguous=ambiguous)
-    if decided is not None:
-        setup, reason = decided
-        return {"setup": setup, "reason": reason, "error": None, "decider": trace}
     setup = room.normalize_setup(
         {"mode": draft["mode"], "rounds": draft["rounds"], "seats": draft["seats"], "moderator": moderator, "smart": True},
         models_map,
@@ -1124,15 +1147,9 @@ def _open(
     return chat
 
 
-# Model families, so a table set without the user gets different voices, not three of a kind.
-_FAMILY_RE = re.compile(
-    r"claude|gpt|o\d|gemini|deepseek|qwen|glm|kimi|moonshot|grok|llama|mistral|doubao|minimax|hunyuan|ernie|yi-", re.I
-)
-
-
 def _family(base: dict) -> str:
-    match = _FAMILY_RE.search(f"{base.get('name') or ''} {base.get('id') or ''}")
-    return match.group(0).lower() if match else str(base.get("id") or "")
+    # by the requested name (or the card), so a table set without the user gets different voices
+    return family_of(f"{base.get('name') or ''} {base.get('id') or ''}", (base.get("profile") or {}).get("family") or "")
 
 
 def _diverse(bases: list[dict], count: int) -> list[dict]:
@@ -1155,7 +1172,7 @@ def dispatch_setup(user, models_map: dict, ambiguous: set) -> dict:
     from open_webui.utils import assistant_library as lib
 
     _, bases = lib.library(models_map, user)
-    strong = next((b for b in bases if re.search(r"claude|gpt", b["name"], re.I)), bases[0] if bases else None)
+    strong = default_lead(bases, lambda b: resolve_model_from_lookup(models_map, ambiguous, b["id"]))
     for row in Chats.get_chats_with_meta_key_by_user_id(user.id, META_KEY, limit=3):
         chat = Chats.get_chat_by_id_and_user_id(row["id"], user.id)
         data = ((chat.chat if chat else None) or {}).get(CHAT_KEY) if chat else None
@@ -1290,15 +1307,13 @@ async def ask_again(request: Request, chat_id: str, form: AskForm, user=Depends(
     chat = _own(chat_id, user)
     setup = _setup_of(chat)
     models_map, ambiguous = await _models(request, user)
-    try:  # the models may have gone away since the discussion started
-        for seat in setup["seats"]:
-            room.resolve_seat_model(seat["model"], models_map, ambiguous, user)
-        room.resolve_seat_model(setup["moderator"]["model"], models_map, ambiguous, user)
-    except DiscussError as exc:
-        _raise(exc)
+    # the models may have gone away since the discussion started: the moderator's model sits in
+    swaps = _stand_in(setup, models_map, ambiguous, user)
 
     files = await asyncio.to_thread(_load_files, form.files, user)
     data = dict((chat.chat or {}).get(CHAT_KEY) or {})
+    if swaps:
+        data.update({"seats": setup["seats"], "moderator": setup["moderator"]})
     previous_id = (data.get("asks") or [None])[-1]
     user_message_id, assistant_message_id = room.new_id(), room.new_id()
     ask = room.new_ask(
@@ -1310,6 +1325,8 @@ async def ask_again(request: Request, chat_id: str, form: AskForm, user=Depends(
         files=files,
         notes=notes_for(user, question),
     )
+    if swaps:
+        ask["swaps"] = swaps
     history = _history(chat)
     chat_payload = dict(chat.chat)
     messages = dict((chat_payload.get("history") or {}).get("messages") or {})
@@ -1397,8 +1414,9 @@ async def continue_discussion(request: Request, chat_id: str, user=Depends(get_v
     if done_rounds >= room.MAX_ROUNDS + 2:
         raise HTTPException(status_code=400, detail="这一问已经讨论很多轮了；可以追问")
     _check_capacity(user)
-    await _models(request, user)
-    ask = dict(ask)
+    models_map, ambiguous = await _models(request, user)
+    ask = deepcopy(ask)
+    chat = _swap_gone(chat, ask, models_map, ambiguous, user)
     # drop turns of an unfinished round: it is run again from the start
     complete = {
         r
@@ -1426,8 +1444,9 @@ async def resume_discussion(request: Request, chat_id: str, user=Depends(get_ver
     if ask.get("status") == "done" or finished:
         raise HTTPException(status_code=400, detail="这一问已经完成；可以追问或再讨论一轮")
     _check_capacity(user)
-    await _models(request, user)
-    ask = dict(ask)
+    models_map, ambiguous = await _models(request, user)
+    ask = deepcopy(ask)
+    chat = _swap_gone(chat, ask, models_map, ambiguous, user)
     ask.update({"status": "running", "endedAt": None, "error": None})
     _start(request, user, chat, ask, history=_history(chat, ask["id"]), resume=True)
     return _detail(chat_id, user)
@@ -1443,8 +1462,9 @@ async def retry_turn(request: Request, chat_id: str, form: RetryForm, user=Depen
     if turn.get("status") not in {"error", "stopped"}:
         raise HTTPException(status_code=400, detail="这段发言已经完成")
     _check_capacity(user)
-    await _models(request, user)
-    ask = dict(ask)
+    models_map, ambiguous = await _models(request, user)
+    ask = deepcopy(ask)
+    chat = _swap_gone(chat, ask, models_map, ambiguous, user)
     ask.update({"status": "running", "endedAt": None, "error": None})
     _start(request, user, chat, ask, history=_history(chat, ask["id"]), retry_turn=form.turn)
     return _detail(chat_id, user)

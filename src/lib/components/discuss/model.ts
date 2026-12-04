@@ -615,8 +615,25 @@ type ModelLike = {
 	name?: string;
 	selection_id?: string;
 	owned_by?: string;
-	info?: { meta?: { profile_image_url?: string; hidden?: boolean } };
+	info?: {
+		meta?: { profile_image_url?: string; hidden?: boolean; discussion_profile?: { lead?: boolean } | null };
+	};
 	meta?: { profile_image_url?: string };
+};
+
+/** The model that moderates / dispatches when nobody chose one: the first whose 选用卡 says it
+ * may lead, else (before cards said so) the first claude / gpt by name, else the first — each
+ * first among the models ``skip`` does not rule out. */
+export const defaultLead = <T extends ModelLike>(models: T[], skip: (m: T) => boolean = () => false): T | undefined => {
+	const lead = (m: T) => m.info?.meta?.discussion_profile?.lead === true;
+	const named = (m: T) => /claude|gpt/i.test(m.name ?? m.id);
+	return (
+		models.find((m) => lead(m) && !skip(m)) ??
+		models.find((m) => named(m) && !skip(m)) ??
+		models.find(lead) ??
+		models.find(named) ??
+		models[0]
+	);
 };
 
 /** The model a seat or a selection id points at (selection id or plain id). */

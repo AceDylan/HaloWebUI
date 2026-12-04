@@ -366,8 +366,11 @@ async def decide(
     models_map: Optional[dict] = None,
     ambiguous: Optional[set] = None,
     timeout: float = TIMEOUT_SECONDS,
+    lead: Optional[str] = None,
 ) -> tuple[Any, Optional[dict]]:
     """``(result, trace)``. No model set → ``(None, None)``: the module's own logic, untouched.
+    ``lead``: the model that plans this run (the moderator, the dispatcher); when the decision
+    model is that same model it is not asked again → ``(None, None)``.
     ``run(decider)`` asks and maps, returning ``(result, summary for the trace)``; any failure
     (the model gone, an answer outside the options, a mapping the module refuses) →
     ``(None, trace with fallback)`` and the module's own logic runs instead."""
@@ -385,6 +388,9 @@ async def decide(
             ambiguous = getattr(request.state, "MODELS_AMBIGUOUS", set()) or set()
         entry = lookup(models_map, ambiguous or set(), user, model_id)
         name, kind = entry["name"], entry["kind"]
+        if lead and same_model(models_map, ambiguous or set(), model_id, lead):
+            log.info("[DECISION] module=%s model=%s skipped: it is the run's own planner", module, name)
+            return None, None
         decider = Decider(model=model_id, name=name, kind=kind, request=request, user=user)
         result, summary = await asyncio.wait_for(run(decider), timeout)
     except asyncio.CancelledError:
@@ -396,6 +402,21 @@ async def decide(
     log.info("[DECISION] module=%s model=%s kind=%s fallback=0 result=%s", module, name, kind,
              json.dumps(summary, ensure_ascii=False)[:300])
     return result, trace_of(module, model_id, name, kind, fallback=False, result=summary)
+
+
+def same_model(models_map: dict, ambiguous: set, a: str, b: str) -> bool:
+    """Whether two selection ids name the same model (one connection, one model)."""
+    if a == b:
+        return True
+    from open_webui.utils import assistant_library as lib
+    from open_webui.utils.model_identity import resolve_model_from_lookup
+
+    try:
+        first = resolve_model_from_lookup(models_map, ambiguous, a)
+        second = resolve_model_from_lookup(models_map, ambiguous, b)
+    except Exception:  # noqa: BLE001 — an ambiguous or unknown id is not "the same"
+        return False
+    return bool(first and second and lib.selection_id(first) == lib.selection_id(second))
 
 
 def fell_back(trace: Optional[dict], reason: str) -> Optional[dict]:

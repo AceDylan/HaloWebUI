@@ -34,7 +34,7 @@
 	import { clearModeDraft, setModeDraft } from '$lib/components/scifi/mode-relay';
 	import { warp } from '$lib/components/scifi/scifi';
 	import { now, timeAgo } from '$lib/components/teams/clock';
-	import { modelById, modelRef } from '$lib/components/discuss/model';
+	import { defaultLead, modelById, modelRef } from '$lib/components/discuss/model';
 	import { searchTemplates, sourceLabel } from '$lib/apis/assistant-library';
 	import AssistantAvatar from './AssistantAvatar.svelte';
 	import { pictureState } from '$lib/components/discuss/model';
@@ -175,7 +175,7 @@
 		} catch {
 			saved = null;
 		}
-		const strong = choices.find((m: any) => /claude|gpt/i.test(m.name ?? m.id)) ?? choices[0];
+		const strong = defaultLead(choices);
 		planner = saved?.planner && modelById(choices, saved.planner) ? saved.planner : strong ? modelRef(strong) : '';
 		research = saved?.research !== false;
 		const incoming = takeHandoff(typeof sessionStorage === 'undefined' ? null : sessionStorage, 'answer');

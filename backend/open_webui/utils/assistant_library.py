@@ -284,6 +284,38 @@ def model_entry(model: dict, user: Any) -> dict:
     }
 
 
+def gone_assistant(ref: Any, user: Any) -> Optional[dict]:
+    """A library assistant the model list no longer offers (its base model is gone, deleted or
+    disabled upstream) as a one-off spec — its name and prompt, ``base`` left to the caller — so
+    the run's own model can answer with it. None when ``user`` has no such assistant."""
+    from open_webui.models.models import Models
+
+    key = str(ref or "").strip()
+    bare = key[len("model:") :] if key.startswith("model:") else key
+    if not bare:
+        return None
+    try:
+        row = Models.get_model_by_id(bare)
+    except Exception:  # noqa: BLE001 — a lookup that fails is an assistant that is not there
+        return None
+    if row is None or not row.base_model_id or not row.is_active:
+        return None
+    info = row.model_dump()
+    meta = info.get("meta") or {}
+    if lib_meta(meta)["archived"] or not _offered_to(info, user):
+        return None
+    return {
+        "name": clean_text(row.name, NAME_MAX_CHARS) or bare,
+        "emoji": lib_meta(meta)["emoji"] or "✦",
+        "domain": lib_meta(meta)["domain"],
+        "description": clean_text(meta.get("description"), DESCRIPTION_MAX_CHARS),
+        "system": str((info.get("params") or {}).get("system") or ""),
+        "base": "",
+        "from": "",
+        "gone_base": str(row.base_model_id or ""),
+    }
+
+
 def library(models_map: dict, user: Any) -> tuple[list[dict], list[dict]]:
     """(assistants, bases) a workbench may pick for ``user``. Hidden assistants are in (hiding is
     for the model menus only); archived and inactive ones are not (inactive models are not in the
@@ -307,7 +339,11 @@ def library(models_map: dict, user: Any) -> tuple[list[dict], list[dict]]:
                 continue
             assistants.append(model_entry(model, user))
         elif not meta.get("hidden"):
-            bases.append({"id": ref, "name": str(model.get("name") or ref)})
+            base = {"id": ref, "name": str(model.get("name") or ref)}
+            card = clean_text(meta.get("description"), 200)
+            if card:
+                base["card"] = card  # the model's 选用卡 (when to pick it), written by the user
+            bases.append(base)
     assistants.sort(key=lambda a: -(a.get("updatedAt") or 0))
     return assistants, bases
 
@@ -423,6 +459,7 @@ DISPATCH_SYSTEM = """You staff work in HaloWebUI with the user's assistants. An 
 {generic_rule}
 Rules:
 - One-off requirements (this question's details, this run's duty, a stance such as 正方/反方) belong to the run, never to a system prompt. Only what will serve later work of the same kind goes into an assistant.
+- "base_model" of a new assistant: default_base_model unless a base_model_cards entry (the user's note on when to pick that model) clearly fits the assistant's field better.
 - Several units may share one assistant. When several units need the same upgrade, give the same "ref" and the same complete "system_prompt" for each.
 - At most {max_create} "create" and {max_update} "update" in this reply.
 - A new or rewritten system prompt (in the user's language) states: the role and its expertise; how it works through a task (clarify the goal, method, checks for mistakes); the output format; the quality bar (precise, concrete, says what it does not know, no filler). 150-500 words. A name is 2-8 Chinese characters (or 1-3 English words for an English user), naming the speciality, without "助手" unless needed; "domain" is its field in 2-6 characters.
@@ -466,6 +503,7 @@ def dispatch_messages(
         "units": units,
         "library": catalog_view(assistants, templates, bases),
         "base_models": [b["name"] for b in bases],
+        **({"base_model_cards": {b["name"]: b["card"] for b in bases if b.get("card")}} if any(b.get("card") for b in bases) else {}),
         "default_base_model": base_name(bases, default_base),
     }
     content = json.dumps(payload, ensure_ascii=False, indent=1)

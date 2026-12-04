@@ -204,6 +204,8 @@ export type AskStatus = 'running' | 'concluding' | 'done' | 'stopped' | 'error' 
 /** One question asked in a discussion and everything said about it. */
 export type DiscussAsk = {
 	id: string;
+	/** seats (or the moderator) whose model was gone when this question ran again: who took over */
+	swaps?: string[];
 	userMessageId: string;
 	question: string;
 	lang: 'zh' | 'en';

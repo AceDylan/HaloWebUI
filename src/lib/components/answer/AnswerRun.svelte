@@ -164,7 +164,7 @@
 								{
 									key: 'decider',
 									label: '辅助决策',
-									value: `${decider.name}${decider.fallback ? '（未采用）' : ''}`,
+									value: `${decider.name}${decider.fallback ? '（未采用）' : '（参考意见）'}`,
 									title: decider.fallback ? `没用上：${decider.reason ?? ''}` : '',
 									attrs: { 'data-decision-note': true, 'data-fallback': decider.fallback ? 'true' : 'false' }
 								}

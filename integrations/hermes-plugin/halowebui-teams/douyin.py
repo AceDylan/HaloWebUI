@@ -30,6 +30,8 @@ BIN = Path(__file__).resolve().parent / "bin" / "douyin-research"
 SEARCH_TIMEOUT = 240
 LOGIN_FALLBACK_SECONDS = 10 * 60
 KINDS = ("video", "image-text", "users")
+SORTS = ("relevance", "likes", "newest")
+DAYS = (0, 1, 7, 180)
 _USER_QUERY_RE = re.compile(r"博主|达人|账号|创作者|网红|大v|up主|对标", re.I)
 _lock = threading.Lock()
 
@@ -230,12 +232,15 @@ def _check(remote: Any) -> None:
 
 def research(keywords: list[str], *, owner: str, question: str = "",
              include_images: bool = False, max_images: int = 6,
-             item_ids: Optional[list[str]] = None) -> dict:
-    """``POST /v1/halo-teams/douyin``: the search; on auth_required the login is asked for (its QR
-    goes to the owner's Telegram)."""
+             item_ids: Optional[list[str]] = None, sort: str = "relevance", days: int = 0) -> dict:
+    """``POST /v1/halo-teams/douyin``: the search (``sort`` relevance / likes / newest, ``days``
+    0 / 1 / 7 / 180 — anything else means the default); on auth_required the login is asked for
+    (its QR goes to the owner's Telegram)."""
     record = search(
         keywords,
         kinds=_kinds_for(question),
+        sort=sort if sort in SORTS else "relevance",
+        days=days if days in DAYS else 0,
         include_images=bool(include_images),
         max_images=max_images,
         item_ids=item_ids,

@@ -58,7 +58,8 @@ def test_discussion_search_falls_back_to_web_when_douyin_empty(monkeypatch):
     async def fake_generate_queries(*a, **kw):
         return {"choices": [{"message": {"content": '{"queries": ["AI Agent 选题"]}'}}]}
 
-    async def fake_douyin_search(request, user, question, queries=None):
+    async def fake_douyin_search(request, user, question, queries=None, *, model=None):
+        assert model == "m1"  # the moderator's task model plans the Douyin words
         return {"status": "empty", "keywords": ["AI Agent 选题"], "docs": []}
 
     async def fake_run_queries(request, user, queries, timeout_seconds=None):
@@ -187,7 +188,7 @@ def test_attach_images_markdown_strip_and_host_normalization():
 def test_add_to_chat_emits_douyin_image_files_and_embeds_in_citation(monkeypatch):
     events = []
 
-    async def fake_search(request, user, question, queries=None, *, include_images=None, max_images=6):
+    async def fake_search(request, user, question, queries=None, *, include_images=None, max_images=6, model=None):
         return {
             "status": "ok",
             "keywords": ["咖啡"],
@@ -261,3 +262,91 @@ def test_search_url_only_forwards_item_ids_and_include_images(monkeypatch):
     assert seen["body"]["include_images"] is True
     assert seen["body"]["item_ids"] == ["7714560114434442929"]
     assert out["status"] == "ok" and len(out["images"]) == 1
+
+
+def test_keyword_of_keeps_names_and_topic_words_whole():
+    assert ds.keyword_of("我的世界 建筑教程") == "我的世界 建筑教程"
+    assert ds.keyword_of("视频剪辑教程推荐") == "视频剪辑教程推荐"
+    assert ds.keyword_of("内容创作者怎么起号") == "内容创作者怎么起号"
+    assert ds.keyword_of("2025年最火的穿搭") == "穿搭"
+    assert ds.keyword_of("抖音上的减脂餐视频") == "减脂餐"
+    assert ds.keyword_of("杨幂 演员 简介 新华网") == "杨幂 演员 简介"
+    assert "/" not in ds.keyword_of("杨幂是谁？腿很粗吗/看看图片")
+
+
+def _completion(text):
+    return {"choices": [{"message": {"content": text}}]}
+
+
+def test_plan_keywords_reads_the_model_plan_and_falls_back(monkeypatch):
+    from open_webui.routers import tasks as tasks_router
+
+    seen = {}
+
+    async def fake_plan(request, form_data, user):
+        seen.update(form_data)
+        return _completion(
+            '```json\n{"keywords": ["上海情侣约会", "上海情侣约会", "-上海小众景点", "x"], "sort": "likes", "days": 180}\n```'
+        )
+
+    monkeypatch.setattr(tasks_router, "generate_douyin_keywords", fake_plan)
+    req, user = SimpleNamespace(), SimpleNamespace(id="u1")
+    plan = asyncio.run(ds.plan_keywords(req, user, "m1", "最近上海最火的情侣约会地", ["上海 情侣 约会 新闻"]))
+    assert plan == {"keywords": ["上海情侣约会", "上海小众景点"], "sort": "likes", "days": 180}
+    assert seen["model"] == "m1" and seen["queries"] == ["上海 情侣 约会 新闻"]
+
+    async def odd_plan(request, form_data, user):
+        return _completion('{"keywords": ["上海约会"], "sort": "hot", "days": 30}')
+
+    monkeypatch.setattr(tasks_router, "generate_douyin_keywords", odd_plan)
+    plan = asyncio.run(ds.plan_keywords(req, user, "m1", "上海约会", []))
+    assert plan == {"keywords": ["上海约会"], "sort": "relevance", "days": 0}
+
+    async def broken_plan(request, form_data, user):
+        raise RuntimeError("task model down")
+
+    monkeypatch.setattr(tasks_router, "generate_douyin_keywords", broken_plan)
+    plan = asyncio.run(ds.plan_keywords(req, user, "m1", "抖音上最火的减脂餐做法", []))
+    assert plan == {"keywords": ["减脂餐做法"], "sort": "relevance", "days": 0}
+
+    async def empty_plan(request, form_data, user):
+        return _completion('{"keywords": []}')
+
+    monkeypatch.setattr(tasks_router, "generate_douyin_keywords", empty_plan)
+    assert asyncio.run(ds.plan_keywords(req, user, "m1", "咖啡探店", []))["keywords"] == ["咖啡探店"]
+    # no model: the regex words, no model call
+    assert asyncio.run(ds.plan_keywords(req, user, None, "咖啡探店", []))["keywords"] == ["咖啡探店"]
+
+
+def test_search_forwards_planned_sort_and_days_and_notes_ugc(monkeypatch):
+    from open_webui.utils import agent_teams
+
+    seen = {}
+
+    async def fake_target(request, user):
+        return agent_teams.HermesTarget("http://hermes", {}, "u1")
+
+    async def fake_call(target, method, path, json_body=None, timeout=None):
+        seen["body"] = json_body
+        return {"status": "ok", "evidence_items": [{"n": 1, "url": "https://www.douyin.com/video/1", "title": "t", "content": "c"}]}
+
+    async def fake_plan(request, user, model, question, queries=None):
+        return {"keywords": ["杨幂红毯"], "sort": "newest", "days": 7}
+
+    monkeypatch.setattr(agent_teams, "hermes_target", fake_target)
+    monkeypatch.setattr(agent_teams, "hermes_call", fake_call)
+    monkeypatch.setattr(ds, "plan_keywords", fake_plan)
+    out = asyncio.run(ds.search(SimpleNamespace(), SimpleNamespace(id="u1"), "杨幂这几天的红毯", ["杨幂 红毯"], model="m1"))
+    assert seen["body"]["keywords"] == ["杨幂红毯"]
+    assert seen["body"]["sort"] == "newest" and seen["body"]["days"] == 7
+    kept = ds.summary(out)
+    assert kept["sort"] == "newest" and kept["days"] == 7
+    assert "抖音上有说法称" in ds.prompt_note(kept)
+
+    async def default_plan(request, user, model, question, queries=None):
+        return {"keywords": ["杨幂"], "sort": "relevance", "days": 0}
+
+    monkeypatch.setattr(ds, "plan_keywords", default_plan)
+    out = asyncio.run(ds.search(SimpleNamespace(), SimpleNamespace(id="u1"), "杨幂", None))
+    assert "sort" not in seen["body"] and "days" not in seen["body"]
+    assert "sort" not in ds.summary(out)

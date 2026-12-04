@@ -50,6 +50,7 @@ import time
 import urllib.error
 import urllib.request
 from datetime import datetime, timedelta, timezone
+from itertools import zip_longest
 from pathlib import Path
 from urllib.parse import quote, urljoin, urlparse
 
@@ -676,6 +677,34 @@ def evidence_text(item: dict) -> str:
     return " ｜ ".join(facts) + f"\n{body}\n（搜索词：{item['keyword']}）"
 
 
+def _title_key(item: dict) -> str:
+    """A work's title without hashtags, mentions, spaces and punctuation: reposts of one video
+    under other IDs share it. Too short to tell works apart → ""."""
+    if item.get("kind") == "user":
+        return ""
+    text = re.sub(r"[#@]\S+", "", str(item.get("title") or ""))
+    key = re.sub(r"[\W_]+", "", text).lower()[:30]
+    return key if len(key) >= 8 else ""
+
+
+def interleave(buckets: list[list[dict]]) -> list[dict]:
+    """Every keyword and kind takes its turn — the first of each, then the second of each — so
+    callers that keep only the first N still see all keywords; reposts under another ID dropped."""
+    out: list[dict] = []
+    titles: set[str] = set()
+    for row in zip_longest(*buckets):
+        for item in row:
+            if item is None:
+                continue
+            key = _title_key(item)
+            if key and key in titles:
+                continue
+            if key:
+                titles.add(key)
+            out.append(item)
+    return out
+
+
 def search_args(kind: str, keyword: str, count: int, sort: int, days: int, paging: dict) -> list[str]:
     args = ["search", kind, "--keyword", keyword, "--count", str(count)]
     if kind != "users" and sort:
@@ -690,12 +719,14 @@ def search_args(kind: str, keyword: str, count: int, sort: int, days: int, pagin
 def search(keywords: list[str], kinds: list[str], count: int, pages: int, sort: int, days: int, *,
            include_images: bool = False, max_images: int = DEFAULT_MAX_IMAGES,
            item_ids: list[str] | None = None) -> dict:
-    items: list[dict] = []
     seen: set[str] = set()
     errors: list[str] = []
+    buckets: list[list[dict]] = []  # one per keyword and kind, each in Douyin's own order
     explicit_ids = [x for x in (item_ids or []) if str(x).isdigit()][:MAX_VIDEO_GET_IDS]
     for keyword in keywords:
         for kind in kinds:
+            bucket: list[dict] = []
+            buckets.append(bucket)
             paging: dict = {}
             for page in range(pages):
                 try:
@@ -712,9 +743,10 @@ def search(keywords: list[str], kinds: list[str], count: int, pages: int, sort: 
                     item = normalize(kind, raw, keyword)
                     if item["url"] and item["id"] not in seen:
                         seen.add(item["id"])
-                        items.append(item)
+                        bucket.append(item)
                 if not paging.get("has_more") or not paging.get("search_id"):
                     break
+    items = interleave(buckets)
 
     details: dict[str, dict] = {}
     if explicit_ids or include_images:

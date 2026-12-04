@@ -180,6 +180,10 @@ async def _douyin(request):
         max_images = max(1, min(int(data.get("max_images") or 6), 12))
     except (TypeError, ValueError):
         max_images = 6
+    try:
+        days = int(data.get("days") or 0)
+    except (TypeError, ValueError):
+        days = 0
     result = await asyncio.to_thread(
         douyin.research,
         keywords,
@@ -188,6 +192,8 @@ async def _douyin(request):
         include_images=include_images,
         max_images=max_images,
         item_ids=item_ids or None,
+        sort=str(data.get("sort") or "relevance"),
+        days=days,
     )
     return _json_response(result)
 

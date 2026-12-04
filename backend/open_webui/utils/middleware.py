@@ -5898,6 +5898,7 @@ async def process_chat_payload(request, form_data, user, metadata, model, tasks=
                 douyin_question,
                 event_emitter,
                 queries=auto_web_search_queries,
+                model=form_data.get("model"),
             )
 
         # In native tool-calling mode, image generation should happen through the

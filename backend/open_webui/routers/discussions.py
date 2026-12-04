@@ -694,7 +694,9 @@ async def _search(
     queries = (queries or [question[:200]])[:SEARCH_QUERIES]
     douyin_kwargs = {"include_images": True} if douyin_images else {}
     douyin_task = (
-        asyncio.ensure_future(douyin_source.search(request, user, question, queries, **douyin_kwargs))
+        asyncio.ensure_future(
+            douyin_source.search(request, user, question, queries, model=moderator, **douyin_kwargs)
+        )
         if use_douyin
         else None
     )

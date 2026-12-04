@@ -577,6 +577,19 @@ async def generate_followup_queries(request: Request, form_data: dict, user) -> 
     question, asked (queries already run), notes (the notes as text). Not an endpoint."""
     import datetime
 
+    values = {
+        "date": datetime.date.today().isoformat(),
+        "question": str(form_data.get("question") or "")[:2000],
+        "asked": "\n".join(f"- {q}" for q in form_data.get("asked") or []) or "(none)",
+        "notes": str(form_data.get("notes") or "")[:12000],
+    }
+    # one pass, so text in the notes that looks like a placeholder stays as it is
+    content = re.sub(r"\{(date|question|asked|notes)\}", lambda m: values[m.group(1)], FOLLOWUP_QUERY_PROMPT)
+    return await _query_task_completion(request, user, form_data, content)
+
+
+async def _query_task_completion(request: Request, user, form_data: dict, content: str) -> dict:
+    """One query-writing prompt through the task model of ``form_data["model"]``."""
     models = await _get_request_models(request, user)
     model_id = _resolve_task_model_id(request, models, form_data["model"])
     task_model_id = get_task_model_id(
@@ -586,14 +599,6 @@ async def generate_followup_queries(request: Request, form_data: dict, user) -> 
         models,
         _get_ambiguous_model_aliases(request),
     )
-    values = {
-        "date": datetime.date.today().isoformat(),
-        "question": str(form_data.get("question") or "")[:2000],
-        "asked": "\n".join(f"- {q}" for q in form_data.get("asked") or []) or "(none)",
-        "notes": str(form_data.get("notes") or "")[:12000],
-    }
-    # one pass, so text in the notes that looks like a placeholder stays as it is
-    content = re.sub(r"\{(date|question|asked|notes)\}", lambda m: values[m.group(1)], FOLLOWUP_QUERY_PROMPT)
     payload = {
         "model": task_model_id,
         "messages": [{"role": "user", "content": content}],
@@ -605,6 +610,44 @@ async def generate_followup_queries(request: Request, form_data: dict, user) -> 
         },
     }
     return await generate_chat_completion(request, form_data=payload, user=user)
+
+
+DOUYIN_KEYWORD_PROMPT = """### Task:
+Plan a search inside Douyin (抖音)'s own search box for the question below. Douyin matches short topic words against the titles and hashtags of its videos and image posts, so write what creators would put in a title or a #tag, not a web search query.
+
+### Guidelines:
+- Respond **EXCLUSIVELY** with a JSON object, no other text.
+- 1 to 3 keywords, each 2 to 12 characters: the subject (a person, place, product, game, show) plus at most one angle, e.g. 「上海情侣约会」「上海小众景点」「杨幂红毯」. Each keyword takes a different angle; never just reorder words.
+- Keep names and titles whole (「我的世界」「视频剪辑」 stay as they are). Write in Chinese unless the subject is best known by a foreign name.
+- Leave out words that only suit web search engines or describe the answer: site names (新华网, 百度百科, 知乎), 官网, 新闻, 简介, 资料, 信息, dates like 「12月」, and 抖音, 视频, 图片, 帮我, 整理, 分析.
+- "sort": "likes" when the user wants the hottest / most popular / 爆款 / 最火; "newest" when they want the latest posts or what is happening now; otherwise "relevance".
+- "days": 7 when only the last few days count (这几天, 本周); 180 when the user says recent (最近, 近期, 今年); otherwise 0. Today's date is: {date}.
+- The web search queries below may name who or what the question refers to; use them only for that.
+
+### Output:
+{ "keywords": ["keyword1"], "sort": "relevance", "days": 0 }
+
+### Question:
+{question}
+
+### Web search queries:
+{queries}
+"""
+
+
+async def generate_douyin_keywords(request: Request, form_data: dict, user) -> dict:
+    """Douyin search words (and sort / days) for a question — 抖音来源, utils/douyin_source.py.
+    ``form_data``: model (the chat model whose task model writes them), question, queries (the
+    web search's, for context). Not an endpoint."""
+    import datetime
+
+    values = {
+        "date": datetime.date.today().isoformat(),
+        "question": str(form_data.get("question") or "")[:2000],
+        "queries": "\n".join(f"- {q}" for q in form_data.get("queries") or []) or "(none)",
+    }
+    content = re.sub(r"\{(date|question|queries)\}", lambda m: values[m.group(1)], DOUYIN_KEYWORD_PROMPT)
+    return await _query_task_completion(request, user, form_data, content)
 
 
 @router.post("/auto/completions")

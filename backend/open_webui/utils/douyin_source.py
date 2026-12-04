@@ -24,6 +24,7 @@ from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import io
 import ipaddress
+import json
 import logging
 import os
 import re
@@ -43,6 +44,9 @@ ENV = "HALO_DOUYIN_SOURCE"
 MODES = ("auto", "force", "off")
 TIMEOUT_SECONDS = 120
 MAX_KEYWORDS = 3
+KEYWORD_PLAN_TIMEOUT_SECONDS = 15
+SORTS = ("relevance", "likes", "newest")
+DAYS = (0, 1, 7, 180)
 MAX_DOCS = 16
 KEYWORD_MAX_CHARS = 30
 MAX_STORED_IMAGES = 6
@@ -89,15 +93,18 @@ _BARE_ITEM_ID_RE = re.compile(r"(?<!\d)(\d{18,20})(?!\d)")
 _URL_RE = re.compile(r"https?://\S+", re.I)
 _LOCAL_FILE_IMG_RE = re.compile(r"!\[[^\]]*\]\(/api/v1/files/[A-Za-z0-9-]{8,64}/content\)")
 
-# words that only say "on Douyin" or "also return images" — noise inside Douyin's own search.
-# Keep topic nouns like 壁纸 / 头像 / 穿搭 / 照片 / 表情包 / 年轻人 / 新年 intact.
+# The fallback when no model plans the Douyin search (see plan_keywords): words that only say "on
+# Douyin", "also return images" or name a web site — noise inside Douyin's own search. Names and
+# topic nouns stay whole: 我的世界 / 视频剪辑 / 内容创作 / 壁纸 / 头像 / 穿搭 / 照片 / 年轻人 / 新年.
 _NOISE_RE = re.compile(
     r"site:\S+|https?://\S+|"
     r"(?:请|帮我)?(?:顺便|一起|同时|并且|并)?(?:返回|发|附带?|带上?|给我|给出|展示|显示|看看?)"
     r"(?:一下|几张|一些|几幅|点)?(?:相关|高清|原|封面|组|配)?图片?|"
     r"带图|看图|发图|附图|配图|原图|组图|图集|封面图?|图片|"
-    r"抖音上?的?|douyin|短视频平台|平台上的?|上的|有哪些|是什么|怎么样|搜索一?下?|帮我|整理|分析|调研|"
-    r"最近一个?月|最近|近期|热门|最火|20\d\d\s*年?|关于|相关|一下|视频|图文|作品|内容|主题|的",
+    r"抖音上?的?|douyin|短视频平台|平台上的?|新华网|人民网|央视网|百度百科|维基百科|知乎|"
+    r"有哪些|是什么|怎么样|搜索一?下?|帮我|整理|分析|调研|"
+    r"(?:最近一个?月|最近|近期|热门|最火|20\d\d\s*年?)的?|关于|相关的?|一下|"
+    r"(?:的)?(?:视频|图文|作品|内容|主题)(?=$|\s|[，。！？、,.!?：:；;])",
     re.I,
 )
 
@@ -166,7 +173,8 @@ def _item_id_of_url(url: str) -> str:
 def keyword_of(text: str) -> str:
     cleaned = _BARE_ITEM_ID_RE.sub(" ", str(text or ""))
     words = _NOISE_RE.sub(" ", cleaned)
-    words = re.sub(r"[，。！？、,.!?：:；;“”\"'（）()【】\[\]]+", " ", words)
+    words = re.sub(r"[，。！？、,.!?：:；;“”\"'（）()【】\[\]/\\|｜]+", " ", words)
+    words = re.sub(r"(?:^|\s)的", " ", words)
     return " ".join(words.split())[:KEYWORD_MAX_CHARS].strip()
 
 
@@ -181,6 +189,64 @@ def keywords(question: str, queries: Optional[list[str]] = None) -> list[str]:
         if len(out) >= MAX_KEYWORDS:
             break
     return out
+
+
+def _parse_plan(res: Any) -> Optional[dict]:
+    """``{"keywords", "sort", "days"}`` from the keyword writer's answer; None when unusable."""
+    content = ""
+    if isinstance(res, dict):
+        choices = res.get("choices") or []
+        if choices and isinstance(choices[0], dict):
+            content = str((choices[0].get("message") or {}).get("content") or "")
+    start, end = content.find("{"), content.rfind("}")
+    if start == -1 or end <= start:
+        return None
+    try:
+        data = json.loads(content[start : end + 1])
+    except ValueError:
+        return None
+    if not isinstance(data, dict) or not isinstance(data.get("keywords"), list):
+        return None
+    words: list[str] = []
+    for raw in data["keywords"]:
+        # a leading dash would reach the CLI as an option
+        word = " ".join(str(raw or "").split()).lstrip("-").strip()[:KEYWORD_MAX_CHARS]
+        if len(word) >= 2 and word.lower() not in {w.lower() for w in words}:
+            words.append(word)
+        if len(words) >= MAX_KEYWORDS:
+            break
+    if not words:
+        return None
+    try:
+        days = int(data.get("days") or 0)
+    except (TypeError, ValueError):
+        days = 0
+    sort = data.get("sort")
+    return {"keywords": words, "sort": sort if sort in SORTS else "relevance", "days": days if days in DAYS else 0}
+
+
+async def plan_keywords(
+    request: Any, user: Any, model: Optional[str], question: str, queries: Optional[list[str]] = None
+) -> dict:
+    """Douyin search words for *question*, with sort and days: the task model writes them (Douyin
+    matches title / hashtag words, not web queries); without a model, or when it fails, the words
+    are cut out of the web queries and the question (keywords())."""
+    fallback = {"keywords": keywords(question, queries), "sort": "relevance", "days": 0}
+    if not model or request is None or user is None:
+        return fallback
+    try:
+        from open_webui.routers.tasks import generate_douyin_keywords
+
+        res = await asyncio.wait_for(
+            generate_douyin_keywords(
+                request, {"model": model, "question": question, "queries": list(queries or [])}, user
+            ),
+            KEYWORD_PLAN_TIMEOUT_SECONDS,
+        )
+    except Exception as exc:  # noqa: BLE001 — the fallback words still search
+        log.info("douyin keyword plan failed: %s", exc)
+        return fallback
+    return _parse_plan(res) or fallback
 
 
 def docs_of(record: dict) -> list[dict]:
@@ -457,17 +523,22 @@ async def search(
     *,
     include_images: Optional[bool] = None,
     max_images: int = MAX_STORED_IMAGES,
+    model: Optional[str] = None,
 ) -> dict:
-    """{"status", "keywords", "docs", "error"?, "login"?, "images_requested"?, "images"?, "images_failed"?};
-    never raises (the web search goes on)."""
+    """{"status", "keywords", "docs", "sort"?, "days"?, "error"?, "login"?, "images_requested"?,
+    "images"?, "images_failed"?}; never raises (the web search goes on). ``model``: the chat
+    model whose task model writes the Douyin search words (plan_keywords)."""
     want_images = wants_images(question, mode=include_images)
     item_refs = extract_item_refs(question)
-    words = keywords(question, queries)
+    plan = await plan_keywords(request, user, model, question, queries)
+    words = plan["keywords"]
     if not words and not item_refs:
         return {"status": "skipped", "keywords": [], "docs": []}
     from open_webui.utils.agent_teams import TeamsError, hermes_call, hermes_target
 
     body: dict[str, Any] = {"keywords": words, "question": str(question or "")[:500]}
+    order = {key: plan[key] for key in ("sort", "days") if plan[key] not in ("relevance", 0)}
+    body.update(order)
     if item_refs:
         body["item_ids"] = item_refs
     if want_images:
@@ -498,7 +569,7 @@ async def search(
             out["images"] = []
         return out
     record = record if isinstance(record, dict) else {}
-    out = {"status": str(record.get("status") or "error"), "keywords": words, "docs": docs_of(record)}
+    out = {"status": str(record.get("status") or "error"), "keywords": words, "docs": docs_of(record), **order}
     if record.get("error"):
         out["error"] = str(record["error"])[:200]
     if isinstance(record.get("login"), dict) and record["login"].get("notified"):
@@ -525,7 +596,7 @@ def summary(found: Optional[dict]) -> Optional[dict]:
         "keywords": list(found.get("keywords") or []),
         "count": len(found.get("docs") or []),
     }
-    for key in ("error", "login", "fallback_web"):
+    for key in ("error", "login", "fallback_web", "sort", "days"):
         if found.get(key):
             out[key] = found[key]
     if found.get("images_requested") or found.get("images"):
@@ -633,9 +704,14 @@ def prompt_note(info: Optional[dict]) -> str:
     if status == "error":
         return f"Douyin source status: error（{info.get('error') or '未知错误'}）。本次未拿到抖音站内数据；切勿编造抖音作品、链接、作者或点赞数据。"
     if status == "ok":
+        note = (
+            "Douyin source status: ok。标题以「抖音｜」开头的来源是抖音用户自己发的作品："
+            "人物、事件、数据类说法要和网页来源核对，没有网页佐证的写成「抖音上有说法称…」，不要当成事实。"
+        )
         imgs = [i for i in (info.get("images") or []) if isinstance(i, dict) and i.get("url")]
         if imgs:
             lines = [
+                note,
                 f"Douyin images fetched: 已为本次问题下载并附带 {len(imgs)} 张抖音真实图片（网页端已展示在画廊中，Telegram/QQ 也会原生发送图片）。"
                 "切勿编造外部图片链接或视频下载直链；如需在正文中引用某张图，只能使用下方原样相对路径 `![说明](url)`："
             ]
@@ -647,10 +723,11 @@ def prompt_note(info: Optional[dict]) -> str:
                 lines.append(f"- 图{idx}（{kind_label}）{ref}{_image_alt(img)}：`{img['url']}`")
             return "\n".join(lines)
         if info.get("images_requested"):
-            return (
+            return note + "\n" + (
                 "Douyin images status: unavailable。本次已查到抖音作品，但未能下载到可显示的图片；"
                 "回答时如实说明图片未能拉取、请用户点原作品链接在抖音查看，切勿编造图片链接。"
             )
+        return note
     return ""
 
 
@@ -687,6 +764,7 @@ async def add_to_chat(
     *,
     queries: Optional[list[str]] = None,
     include_images: Optional[bool] = None,
+    model: Optional[str] = None,
 ) -> dict:
     """A chat turn with the 抖音 switch on (or a web-searched question about Douyin): the works found
     join the request as web-search files, so the reply cites them like the pages it searched. When
@@ -695,7 +773,7 @@ async def add_to_chat(
     want_images = wants_images(question, mode=include_images)
     if event_emitter:
         await event_emitter(_status("正在搜索抖音并获取图片…" if want_images else "正在搜索抖音…", done=False))
-    found = await search(request, user, question, queries, include_images=include_images)
+    found = await search(request, user, question, queries, include_images=include_images, model=model)
     stored_images = [i for i in (found.get("images") or []) if isinstance(i, dict) and i.get("url")]
 
     imgs_by_id: dict[str, list[dict]] = {}

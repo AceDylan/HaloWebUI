@@ -20,6 +20,7 @@ path = os.environ["FAKE_DOUYIN_STATE"]
 state = json.load(open(path))
 args = sys.argv[1:]
 state.setdefault("calls", []).append(" ".join(args[:2]))
+state.setdefault("argv", []).append(args)
 def out(body):
     json.dump(state, open(path, "w"))
     print(json.dumps(body))
@@ -354,3 +355,51 @@ def test_douyin_research_ssrf_allowlist_and_webp_normalization():
     out, ct, ext = mod._normalize_image_bytes(buf.getvalue(), "image/webp")
     assert ct == "image/jpeg" and ext == ".jpg" and out[:3] == b"\xff\xd8\xff"
     assert mod._normalize_image_bytes(b"not an image") is None
+
+
+def _bin_module():
+    import importlib.machinery
+    import importlib.util
+
+    loader = importlib.machinery.SourceFileLoader("douyin_research_bin", str(BIN))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    mod = importlib.util.module_from_spec(spec)
+    loader.exec_module(mod)
+    return mod
+
+
+def test_interleave_gives_every_keyword_a_turn_and_drops_reposts():
+    mod = _bin_module()
+
+    def work(n, kw, title):
+        return {"kind": "video", "id": f"work:{n}", "keyword": kw, "title": title}
+
+    first = [work(i, "甲", f"甲的第{i}条作品标题足够长") for i in range(8)]
+    second = [work(10 + i, "乙", f"乙的第{i}条作品标题足够长") for i in range(8)]
+    third = [
+        work(20, "丙", "#杨幂 杨幂怀孕停工养胎，生父被爆竟然是他"),
+        work(21, "丙", "杨幂怀孕停工养胎，生父被爆竟然是他 #明星 @某某"),  # a repost under another ID
+        work(22, "丙", "#杨幂"),  # too short to tell apart: kept
+        work(23, "丙", "#杨幂"),
+    ]
+    out = mod.interleave([first, second, third])
+    assert [i["keyword"] for i in out[:7]] == ["甲", "乙", "丙", "甲", "乙", "甲", "乙"]  # 丙's 2nd is the repost
+    assert {i["keyword"] for i in out[:16]} == {"甲", "乙", "丙"}
+    assert [i["id"] for i in out if i["keyword"] == "丙"] == ["work:20", "work:22", "work:23"]
+    users = [{"kind": "user", "id": "user:1", "title": "同名博主"}, {"kind": "user", "id": "user:2", "title": "同名博主"}]
+    assert len(mod.interleave([users])) == 2
+
+
+def test_research_forwards_sort_and_days_and_ignores_bad_values(cli):
+    import halowebui_teams.douyin as douyin
+
+    res = douyin.research(["露营装备"], owner=OWNER, question="最近最火的露营装备", sort="likes", days=7)
+    assert res["status"] == "ok"
+    video = [a for a in cli.read()["argv"] if a[:2] == ["search", "video"]][-1]
+    image_text = [a for a in cli.read()["argv"] if a[:2] == ["search", "image-text"]][-1]
+    assert video[video.index("--sort-type") + 1] == "1" and video[video.index("--publish-time") + 1] == "7"
+    assert image_text[image_text.index("--sort-type") + 1] == "1" and "--publish-time" not in image_text
+
+    douyin.research(["露营好物"], owner=OWNER, question="露营好物", sort="hot", days=30)
+    last = [a for a in cli.read()["argv"] if a[:2] == ["search", "video"]][-1]
+    assert "--sort-type" not in last and "--publish-time" not in last

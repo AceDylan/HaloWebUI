@@ -562,17 +562,37 @@ def _parse_queries(res: Any) -> Optional[list[str]]:
 SEARCH_QUERIES = 3
 FOLLOWUP_QUERIES = 2
 FOLLOWUP_NOTE_CHARS = 500
+QUERY_TIMEOUT_SECONDS = 55
+FOLLOWUP_QUERY_TIMEOUT_SECONDS = 40
 
 
-async def _run_queries(request: Request, user, queries: list[str]) -> tuple[list[dict], list[str]]:
+async def _run_queries(
+    request: Request,
+    user,
+    queries: list[str],
+    *,
+    timeout_seconds: Optional[float] = None,
+) -> tuple[list[dict], list[str]]:
     """The pages the app's own web search finds for the queries (run together), and the errors of
     the ones that failed."""
     import asyncio
 
     from open_webui.routers.retrieval import SearchForm, process_web_search
 
+    limit = QUERY_TIMEOUT_SECONDS if timeout_seconds is None else timeout_seconds
+
+    async def _run_one(query: str):
+        coro = process_web_search(request, SearchForm(query=query), user=user)
+        if limit <= 0:
+            return await coro
+        try:
+            return await asyncio.wait_for(coro, limit)
+        except asyncio.TimeoutError as exc:
+            log.warning("discussion search: query timed out after %gs: %s", limit, query)
+            raise TimeoutError(f"搜索词超时（>{limit:g}s）: {query}") from exc
+
     results = await asyncio.gather(
-        *(process_web_search(request, SearchForm(query=query), user=user) for query in queries),
+        *(_run_one(query) for query in queries),
         return_exceptions=True,
     )
     docs, errors = [], []
@@ -646,14 +666,18 @@ async def _search(request: Request, user, moderator: str, question: str, history
     if queries == []:
         return {"queries": [], "docs": [], "skipped": True}
     queries = (queries or [question[:200]])[:SEARCH_QUERIES]
-    docs, errors = await _run_queries(request, user, queries)
+    docs, errors = await _run_queries(
+        request, user, queries, timeout_seconds=QUERY_TIMEOUT_SECONDS
+    )
     more: list[str] = []
     try:
         more = await _followup_queries(request, user, moderator, question, queries, docs)
     except Exception as exc:
         log.info("discussion search: follow-up queries failed: %s", exc)
     if more:
-        extra_docs, extra_errors = await _run_queries(request, user, more)
+        extra_docs, extra_errors = await _run_queries(
+            request, user, more, timeout_seconds=FOLLOWUP_QUERY_TIMEOUT_SECONDS
+        )
         docs += extra_docs
         errors += extra_errors
         queries = queries + more

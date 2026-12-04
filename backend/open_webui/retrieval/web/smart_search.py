@@ -278,6 +278,76 @@ def _discovery_providers(sources) -> dict:
     return found_by
 
 
+def _research_fetch_outcomes(
+    payload: dict | None,
+) -> tuple[set[tuple[str, str, str]], set[str]]:
+    """Return ``(failed_urls, failed_providers)`` from a ``research`` payload.
+
+    ``failed_urls`` are candidate URLs whose fetch ran to failure (not merely
+    skipped for the soft deadline). ``failed_providers`` are discovery providers
+    whose attempted candidates all failed with no verified evidence and no
+    skipped candidates, so bare-URL fallback moves straight to the next engine.
+    """
+    if not isinstance(payload, dict):
+        return set(), set()
+    stages = payload.get("stage_results")
+    if not isinstance(stages, list):
+        return set(), set()
+    failed_urls: set[tuple[str, str, str]] = set()
+    skipped_urls: set[tuple[str, str, str]] = set()
+    succeeded_urls: set[tuple[str, str, str]] = set()
+    for stage in stages:
+        if not isinstance(stage, dict) or stage.get("stage") != "candidate_fetch":
+            continue
+        url = stage.get("url")
+        if not isinstance(url, str) or not url.strip():
+            continue
+        try:
+            key = _url_key(url.strip())
+        except ValueError:
+            continue
+        if stage.get("ok") is True:
+            succeeded_urls.add(key)
+        elif stage.get("ok") is False:
+            if stage.get("skipped"):
+                skipped_urls.add(key)
+            else:
+                failed_urls.add(key)
+    failed_urls -= succeeded_urls
+    if not failed_urls:
+        return set(), set()
+
+    found_by = _discovery_providers(payload.get("discovery_sources"))
+    if not found_by:
+        return failed_urls, set()
+    succeeded_providers = {found_by[key] for key in succeeded_urls if key in found_by}
+    evidence = payload.get("evidence_items")
+    if isinstance(evidence, list):
+        for item in evidence:
+            if (
+                not isinstance(item, dict)
+                or item.get("verified") is not True
+                or not isinstance(item.get("content"), str)
+                or not item["content"].strip()
+            ):
+                continue
+            url = item.get("url")
+            if isinstance(url, str) and url.strip():
+                try:
+                    provider = found_by.get(_url_key(url.strip()))
+                except ValueError:
+                    provider = None
+                if provider:
+                    succeeded_providers.add(provider)
+    skipped_providers = {found_by[key] for key in skipped_urls if key in found_by}
+    failed_providers = (
+        {found_by[key] for key in failed_urls if key in found_by}
+        - succeeded_providers
+        - skipped_providers
+    )
+    return failed_urls, failed_providers
+
+
 def search_smart_search(
     query: str, count: int, filter_list: list[str] | None = None
 ) -> list[SearchResult]:
@@ -293,6 +363,8 @@ def search_smart_search(
     capability_status = None
     results = []
     seen = set()
+    failed_research_urls: set[tuple[str, str, str]] = set()
+    failed_research_providers: set[str] = set()
     # With research evidence in hand, only providers that return the page text
     # top it up (about a second, nothing left to download); pages that would
     # still have to be downloaded are not worth the wait then.
@@ -304,6 +376,7 @@ def search_smart_search(
         require_evidence: bool = False,
         text_key: str | None = None,
         require_text: bool = False,
+        skip_unfetched_urls: set[tuple[str, str, str]] | None = None,
         provider: str | None = None,
         found_by: dict | None = None,
     ) -> None:
@@ -320,6 +393,8 @@ def search_smart_search(
             if require_text and not item["content"]:
                 continue
             key = _url_key(item["link"])
+            if skip_unfetched_urls and not item["content"] and key in skip_unfetched_urls:
+                continue
             if key not in seen:
                 seen.add(key)
                 results.append(SearchResult(**item))
@@ -371,6 +446,9 @@ def search_smart_search(
         else:
             payload, failure = _response(completed, "research")
             capability_status = _capability_status(payload)
+            failed_research_urls, failed_research_providers = _research_fetch_outcomes(
+                payload
+            )
             if failure:
                 failures.append(failure)
             elif not isinstance(payload.get("evidence_items"), list):
@@ -383,11 +461,15 @@ def search_smart_search(
                     found_by=_discovery_providers(payload.get("discovery_sources")),
                 )
                 topping_up = bool(results)
-                # Unfetched candidates only stand in for missing evidence.
+                # Unfetched candidates only stand in for missing evidence; skip
+                # pages research already fetched and exhausted.
                 if not topping_up and isinstance(
                     payload.get("discovery_sources"), list
                 ):
-                    add_items(payload["discovery_sources"])
+                    add_items(
+                        payload["discovery_sources"],
+                        skip_unfetched_urls=failed_research_urls,
+                    )
                 if len(results) >= count:
                     return results[:count]
 
@@ -413,6 +495,8 @@ def search_smart_search(
     ):
         if topping_up and text_key is None:
             continue
+        if text_key is None and provider in failed_research_providers:
+            continue
         subcommand = options[0]
         try:
             completed = _run(
@@ -435,6 +519,7 @@ def search_smart_search(
             source_payload["results"],
             text_key=text_key,
             require_text=topping_up,
+            skip_unfetched_urls=failed_research_urls,
             provider=provider,
         )
         if len(results) >= count:

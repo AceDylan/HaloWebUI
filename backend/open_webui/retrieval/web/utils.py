@@ -542,22 +542,42 @@ class SafePlaywrightURLLoader(BaseLoader, RateLimitMixin, URLProcessingMixin):
             await browser.close()
 
 
+SAFE_WEB_FETCH_TIMEOUT = aiohttp.ClientTimeout(total=15, sock_connect=5, sock_read=10)
+SAFE_WEB_FETCH_RETRIES = 2
+
+
 class SafeWebBaseLoader(WebBaseLoader):
     """WebBaseLoader with enhanced error handling for URLs."""
 
-    def __init__(self, trust_env: bool = False, *args, **kwargs):
+    def __init__(
+        self,
+        trust_env: bool = False,
+        *args,
+        fetch_timeout: Optional[aiohttp.ClientTimeout] = None,
+        **kwargs,
+    ):
         """Initialize SafeWebBaseLoader
         Args:
             trust_env (bool, optional): set to True if using proxy to make web requests, for example
                 using http(s)_proxy environment variables. Defaults to False.
+            fetch_timeout (aiohttp.ClientTimeout, optional): per-URL aiohttp timeout overriding
+                SAFE_WEB_FETCH_TIMEOUT.
         """
         super().__init__(*args, **kwargs)
         self.trust_env = trust_env
+        self.fetch_timeout = fetch_timeout
 
     async def _fetch(
-        self, url: str, retries: int = 3, cooldown: int = 2, backoff: float = 1.5
+        self,
+        url: str,
+        retries: int = SAFE_WEB_FETCH_RETRIES,
+        cooldown: int = 2,
+        backoff: float = 1.5,
     ) -> str:
-        async with aiohttp.ClientSession(trust_env=self.trust_env) as session:
+        timeout = self.fetch_timeout or SAFE_WEB_FETCH_TIMEOUT
+        async with aiohttp.ClientSession(
+            trust_env=self.trust_env, timeout=timeout
+        ) as session:
             for i in range(retries):
                 try:
                     kwargs: Dict = dict(
@@ -574,15 +594,35 @@ class SafeWebBaseLoader(WebBaseLoader):
                             response.raise_for_status()
                         return await response.text()
                 except aiohttp.ClientConnectionError as e:
-                    if i == retries - 1:
+                    # ConnectionTimeoutError / ServerTimeoutError subclass both
+                    # ClientConnectionError and TimeoutError; do not retry timed-out hosts.
+                    if (
+                        isinstance(e, (TimeoutError, asyncio.TimeoutError))
+                        or i == retries - 1
+                    ):
                         raise
-                    else:
-                        log.warning(
-                            f"Error fetching {url} with attempt "
-                            f"{i + 1}/{retries}: {e}. Retrying..."
-                        )
-                        await asyncio.sleep(cooldown * backoff**i)
+                    log.warning(
+                        f"Error fetching {url} with attempt "
+                        f"{i + 1}/{retries}: {e}. Retrying..."
+                    )
+                    await asyncio.sleep(cooldown * backoff**i)
         raise ValueError("retry count exceeded")
+
+    async def fetch_all(self, urls: List[str]) -> Any:
+        """Fetch all urls concurrently with rate limiting; cancel child tasks on abort."""
+        semaphore = asyncio.Semaphore(self.requests_per_second)
+        tasks = [
+            asyncio.create_task(self._fetch_with_rate_limit(url, semaphore))
+            for url in urls
+        ]
+        try:
+            return await asyncio.gather(*tasks)
+        except BaseException:
+            for task in tasks:
+                if not task.done():
+                    task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            raise
 
     def _unpack_fetch_results(
         self, results: Any, urls: List[str], parser: Union[str, None] = None

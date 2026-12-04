@@ -493,6 +493,51 @@ def test_lookup_runs_the_seats_queries(env, monkeypatch):
         asyncio.run(api._lookup(env.request, USER, ["bad"]))
 
 
+def test_search_followup_timeout_keeps_first_round_docs_and_cancels_hanging_query(env, monkeypatch):
+    from open_webui.routers import retrieval, tasks as tasks_router
+
+    cancelled = []
+
+    async def fake_queries(request, form, user):
+        return {"choices": [{"message": {"content": '{"queries": ["r1"]}'}}]}
+
+    async def fake_followup(request, form, user):
+        return {"choices": [{"message": {"content": '{"queries": ["r2-ok", "r2-hang"]}'}}]}
+
+    async def fake_web(request, form, user=None):
+        if form.query == "r2-hang":
+            try:
+                await asyncio.sleep(60)
+            except asyncio.CancelledError:
+                cancelled.append(form.query)
+                raise
+        return {"docs": [{"content": form.query, "metadata": {"source": f"https://{form.query}.example", "title": form.query}}]}
+
+    monkeypatch.setattr(tasks_router, "generate_queries", fake_queries)
+    monkeypatch.setattr(tasks_router, "generate_followup_queries", fake_followup)
+    monkeypatch.setattr(retrieval, "process_web_search", fake_web)
+    monkeypatch.setattr(api, "FOLLOWUP_QUERY_TIMEOUT_SECONDS", 0.05)
+    env.request.app.state.config = SimpleNamespace(ENABLE_WEB_SEARCH=True)
+
+    out = asyncio.run(api._search(env.request, USER, "c", "dnf怀旧服", []))
+    assert out["queries"] == ["r1", "r2-ok", "r2-hang"]
+    assert [d["url"] for d in out["docs"]] == ["https://r1.example", "https://r2-ok.example"]
+    assert cancelled == ["r2-hang"]
+
+    # When every query times out, _search raises ValueError naming the timeout.
+    async def all_hang(request, form, user=None):
+        await asyncio.sleep(60)
+
+    async def no_followup(request, form, user):
+        return {"choices": [{"message": {"content": '{"queries": []}'}}]}
+
+    monkeypatch.setattr(tasks_router, "generate_followup_queries", no_followup)
+    monkeypatch.setattr(retrieval, "process_web_search", all_hang)
+    monkeypatch.setattr(api, "QUERY_TIMEOUT_SECONDS", 0.05)
+    with pytest.raises(ValueError, match="超时"):
+        asyncio.run(api._search(env.request, USER, "c", "dnf怀旧服", []))
+
+
 @pytest.mark.parametrize("raw", [False, True])
 def test_attachments_are_checked_read_and_passed_on(env, monkeypatch, tmp_path, raw):
     from open_webui.models import files as files_mod

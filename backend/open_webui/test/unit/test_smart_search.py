@@ -832,3 +832,111 @@ def test_usage_reads_the_cli_ledger(monkeypatch):
 
     assert smart_search.smart_search_usage(live=True)["providers"] == {"direct": {}}
     assert calls == [["usage", "--format", "json", "--live"]]
+
+
+def test_failed_research_skips_exhausted_provider_and_dead_bare_urls(monkeypatch):
+    calls = []
+
+    def fake_run(argv, **kwargs):
+        calls.append(argv[1])
+        if "--help" in argv:
+            return subprocess.CompletedProcess(argv, 0, stdout=RESEARCH_HELP)
+        if argv[1] == "research":
+            payload = doctor(web=("baidu", "zhipu"), docs=("exa",))
+            payload.update(
+                ok=False,
+                error_type="evidence_error",
+                evidence_items=[],
+                discovery_sources=[
+                    {"url": "http://spam.example/1", "provider": "baidu"},
+                    {"url": "http://spam.example/2", "provider": "baidu"},
+                ],
+                stage_results=[
+                    {"stage": "candidate_fetch", "url": "http://spam.example/1", "ok": False},
+                    {"stage": "candidate_fetch", "url": "http://spam.example/2", "ok": False},
+                ],
+            )
+            return completed(argv, payload, 4)
+        if argv[1] == "baidu-search":
+            pytest.fail("baidu-search must be skipped when all its candidates failed in research")
+        if argv[1] == "zhipu-search":
+            return completed(
+                argv,
+                {
+                    "ok": True,
+                    "results": [
+                        # Same dead URL with https/trailing slash, no inline content -> dropped.
+                        {"url": "https://spam.example/1/", "title": "Dead"},
+                        {"url": "https://fresh.example/ok", "title": "Fresh"},
+                    ],
+                },
+            )
+        if argv[1] == "exa-search":
+            return completed(
+                argv,
+                {
+                    "ok": True,
+                    "results": [
+                        # Inline text from Exa does not need the web loader -> kept.
+                        {"url": "https://spam.example/2", "title": "Cached", "text": "Exa text"},
+                    ],
+                },
+            )
+        pytest.fail(f"Unexpected command: {argv[1]}")
+
+    monkeypatch.setattr(smart_search.subprocess, "run", fake_run)
+    results = smart_search.search_smart_search("中文测试", 2)
+
+    assert [(r.link, r.content, r.provider) for r in results] == [
+        ("https://fresh.example/ok", None, "zhipu"),
+        ("https://spam.example/2", "Exa text", "exa"),
+    ]
+    assert calls == ["research", "research", "zhipu-search", "exa-search"]
+
+
+def test_soft_deadline_skipped_candidates_are_not_marked_dead(monkeypatch):
+    calls = []
+
+    def fake_run(argv, **kwargs):
+        calls.append(argv[1])
+        if "--help" in argv:
+            return subprocess.CompletedProcess(argv, 0, stdout=RESEARCH_HELP)
+        if argv[1] == "research":
+            payload = doctor(web=("baidu",))
+            payload.update(
+                ok=False,
+                error_type="evidence_error",
+                evidence_items=[],
+                discovery_sources=[
+                    {"url": "https://dead.example/1", "provider": "baidu"},
+                    {"url": "https://slow.example/2", "provider": "baidu"},
+                ],
+                stage_results=[
+                    {"stage": "candidate_fetch", "url": "https://dead.example/1", "ok": False},
+                    {
+                        "stage": "candidate_fetch",
+                        "url": "https://slow.example/2",
+                        "ok": False,
+                        "skipped": "soft_deadline",
+                    },
+                ],
+            )
+            return completed(argv, payload, 4)
+        if argv[1] == "baidu-search":
+            return completed(
+                argv,
+                {
+                    "ok": True,
+                    "results": [
+                        {"url": "https://dead.example/1", "title": "Dead"},
+                        {"url": "https://slow.example/2", "title": "Unattempted"},
+                    ],
+                },
+            )
+        pytest.fail(f"Unexpected command: {argv[1]}")
+
+    monkeypatch.setattr(smart_search.subprocess, "run", fake_run)
+    results = smart_search.search_smart_search("中文测试", 2)
+
+    assert [r.link for r in results] == ["https://slow.example/2"]
+    assert calls == ["research", "research", "baidu-search"]

@@ -40,6 +40,7 @@ from open_webui.utils.chat_image_refs import (
     resolve_chat_image_url_to_bytes,
 )
 from open_webui.utils.auth import get_admin_user, get_verified_user
+from open_webui.utils import offiagy_image
 from open_webui.utils.access_control import has_permission
 from open_webui.utils.api_key_pool import (
     get_api_key_attempts,
@@ -4366,6 +4367,9 @@ async def get_models(
     except Exception as e:
         raise HTTPException(status_code=400, detail=ERROR_MESSAGES.DEFAULT(e))
 
+    # The studio's second route, listed after the discovered ones so gpt-image stays first.
+    if context == "workspace" and offiagy_image.available(user):
+        models = [*models, offiagy_image.model_entry()]
     return models
 
 
@@ -7669,6 +7673,48 @@ async def _run_image_generation_once(
     return await asyncio.shield(run)
 
 
+async def _generate_via_offiagy(
+    request: Request,
+    user,
+    form_data: GenerateImageForm,
+    *,
+    reference_image_urls: list[str],
+    effective_size: Optional[str],
+) -> list[dict[str, Any]]:
+    """The offiagy route: the shape goes into the prompt in words (as for gpt-image),
+    reference pictures are handed to agy as files, and results are stored like any other."""
+    if form_data.output_format == "gif":
+        raise HTTPException(status_code=400, detail=offiagy_image.GIF_UNSUPPORTED_DETAIL)
+    references: list[tuple[str, bytes]] = []
+    for url in reference_image_urls[:4]:
+        resolved = _resolve_image_edit_input(request, user, url)
+        if not resolved:
+            raise HTTPException(status_code=400, detail="参考图读取失败，请重新上传后再试。")
+        references.append(resolved)
+    aspect_ratio = _parse_openai_aspect_ratio(form_data.aspect_ratio) or _size_to_aspect_ratio(
+        effective_size
+    )
+    log.info(
+        "image_generation user_id=%s engine=offiagy reference_input_count=%s aspect_ratio=%s n=%s",
+        user.id,
+        len(references),
+        aspect_ratio or "",
+        form_data.n,
+    )
+    images = await offiagy_image.generate(
+        user,
+        form_data.prompt,
+        aspect_ratio=aspect_ratio,
+        references=references,
+        n=form_data.n,
+    )
+    metadata = {"model": offiagy_image.MODEL_ID, "prompt": form_data.prompt}
+    return [
+        await _openai_image_result_async(request, metadata, data, mime_type, user, None)
+        for data, mime_type in images
+    ]
+
+
 @router.post("/generations")
 async def image_generations(
     request: Request,
@@ -7749,6 +7795,15 @@ async def _image_generations(request: Request, form_data: GenerateImageForm, use
         if legacy_prefix_match:
             model_ref.setdefault("connection_id", legacy_prefix_match.group(1))
             selected_model = legacy_prefix_match.group(2).strip()
+
+    if offiagy_image.is_selected(selected_model_value, selected_model):
+        return await _generate_via_offiagy(
+            request,
+            user,
+            form_data,
+            reference_image_urls=reference_image_urls,
+            effective_size=effective_size,
+        )
 
     selected_engine = _normalize_engine(
         getattr(request.app.state.config, "IMAGE_GENERATION_ENGINE", "")

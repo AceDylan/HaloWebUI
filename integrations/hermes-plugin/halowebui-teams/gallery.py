@@ -1,4 +1,4 @@
-"""Durable delivery of every successful GPT Image result, independent of its caller.
+"""Durable delivery of every successful GPT Image (or offiagy) result, independent of its caller.
 
 The provider's image_generated hook runs before its cache can expire. Only local
 I/O happens there; the gateway bridge delivers one bounded batch per tick.
@@ -75,7 +75,8 @@ def on_image_generated(result=None, **_kwargs) -> None:
     if not settings().get("enabled") or not isinstance(result, dict):
         return
     model = str(result.get("model") or "").lower().split("/")[-1]
-    if not result.get("success") or not (model.startswith("gpt-image") or model == "chatgpt-image-latest"):
+    if not result.get("success") or not (
+            model.startswith("gpt-image") or model in {"chatgpt-image-latest", "offiagy-image"}):
         return
     try:
         source = Path(str(result.get("image") or ""))

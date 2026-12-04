@@ -40,6 +40,8 @@
 	import { getModelChatDisplayName, getModelDisplayParts } from '$lib/utils/model-display';
 	import {
 		getBuiltinImageEngine,
+		isOffiagyImageModel,
+		OFFIAGY_IMAGE_MODEL_ID,
 		GROK_IMAGE_ASPECT_RATIO_OPTIONS,
 		GROK_IMAGE_RESOLUTION_OPTIONS
 	} from '$lib/utils/image-generation';
@@ -154,6 +156,7 @@
 		model?: string;
 		credential_source?: string;
 		connection_index?: number | null;
+		model_ref?: Record<string, unknown> | null;
 		// 画幅 the user last picked by hand (auto when never). The pixel presets of older builds
 		// (presetSize / useCustomSize) are not read: the studio starts on 自动.
 		frame?: string;
@@ -204,6 +207,13 @@
 	let imageModelSearchRequestId = 0;
 	let prompt = '';
 	let selectedModel = '';
+	let rememberedModelPrefs: {
+		selectionKey: string;
+		model: string;
+		credential_source: string;
+		connection_index: number | null;
+		model_ref: Record<string, unknown> | null;
+	} = { selectionKey: '', model: '', credential_source: '', connection_index: null, model_ref: null };
 	let selectedModelRawId = '';
 	// 画幅 (utils/workspace-image-generation.ts), for the models without their own ratio list:
 	// `frame` is the one in use; `preferredFrame` the one picked by hand, the only one remembered.
@@ -241,6 +251,10 @@
 	let quality = 'auto';
 	// Starts as a still every visit: a GIF is asked for, not remembered.
 	let outputFormat: 'still' | 'gif' = 'still';
+	const outputFormatOptions: ReadonlyArray<{ value: 'still' | 'gif'; labelKey: string }> = [
+		{ value: 'still', labelKey: 'Still image' },
+		{ value: 'gif', labelKey: 'Animated GIF' }
+	];
 
 	// 标签页状态
 	let activeTab: TabKey = 'workbench';
@@ -561,6 +575,13 @@
 			const prefs = JSON.parse(raw) as WorkspaceImagePrefs;
 			selectedModel = `${prefs?.selectionKey ?? prefs?.model ?? ''}`.trim();
 			selectedModelRawId = `${prefs?.model ?? ''}`.trim();
+			rememberedModelPrefs = {
+				selectionKey: selectedModel,
+				model: selectedModelRawId,
+				credential_source: `${prefs?.credential_source ?? ''}`,
+				connection_index: prefs?.connection_index ?? null,
+				model_ref: prefs?.model_ref ?? null
+			};
 			preferredCustomSize = parseImageSize(prefs?.customSize)?.value ?? '';
 			const savedFrame = `${prefs?.frame ?? ''}`.trim();
 			preferredFrame =
@@ -608,8 +629,13 @@
 		return {
 			value: getModelOptionValue(model),
 			label: parts.base || getModelLabel(model),
-			description:
-				model.detection_method === 'search'
+			description: isOffiagyImageModel(model)
+				? translateWithDefault(
+						$i18n,
+						'Google 账号（offiagy）出图，只对本次有效',
+						'Google account (offiagy), this visit only'
+					)
+				: model.detection_method === 'search'
 					? $i18n.t('Search result. Use it only if this model supports image generation.')
 					: model.id,
 			badge: [parts.connection, getModelSourceBadge(model)].filter(Boolean).join(' · ')
@@ -639,7 +665,10 @@
 	// gpt-image and the other OpenAI-route models take neither steps nor a negative prompt, and
 	// only tell transparent from opaque backgrounds (routers/images.py drops the rest).
 	$: usesOpenAIImageRoute = getBuiltinImageEngine(selectedModelMeta) === 'openai';
-	$: showsStepsControl = !showsResolutionControl && !usesOpenAIImageRoute;
+	$: usesOffiagyImage = isOffiagyImageModel(selectedModelMeta);
+	// routes that take only a prompt (the shape said in words): no steps, no negative prompt
+	$: usesPromptShapeRoute = usesOpenAIImageRoute || usesOffiagyImage;
+	$: showsStepsControl = !showsResolutionControl && !usesPromptShapeRoute;
 	$: backgroundOptions = usesOpenAIImageRoute
 		? [
 				{ value: 'auto', label: $i18n.t('Auto') },
@@ -745,13 +774,19 @@
 		!referenceUploading &&
 		!sizeValidation?.blocking;
 
+	// offiagy is picked for this visit only: the studio keeps remembering the model before it
+	$: if (selectedModel && selectedModelMeta && !usesOffiagyImage) {
+		rememberedModelPrefs = {
+			selectionKey: selectedModel,
+			model: selectedModelMeta?.id ?? selectedModelRawId ?? '',
+			credential_source: selectedModelMeta?.source ?? '',
+			connection_index: selectedModelMeta?.connection_index ?? null,
+			model_ref: selectedModelMeta?.model_ref ?? null
+		};
+	}
 	$: currentPrefsSnapshot = preferencesReady
 		? JSON.stringify({
-				selectionKey: selectedModel,
-				model: selectedModelMeta?.id ?? selectedModelRawId ?? '',
-				credential_source: selectedModelMeta?.source ?? '',
-				connection_index: selectedModelMeta?.connection_index ?? null,
-				model_ref: selectedModelMeta?.model_ref ?? null,
+				...rememberedModelPrefs,
 				frame: preferredFrame,
 				customSize: preferredCustomSize,
 				aspect_ratio: selectedAspectRatioOption,
@@ -1765,9 +1800,10 @@
 				resolution: showsResolutionControl ? selectedResolution : undefined,
 				steps: showsStepsControl && steps > 0 ? steps : undefined,
 				n: parseInt(numberOfImages) || 1,
-				negative_prompt: usesOpenAIImageRoute ? undefined : negativePrompt.trim() || undefined,
-				background:
-					background === 'custom'
+				negative_prompt: usesPromptShapeRoute ? undefined : negativePrompt.trim() || undefined,
+				background: usesOffiagyImage
+					? undefined
+					: background === 'custom'
 						? customBackground.trim() || undefined
 						: background !== 'auto'
 							? background
@@ -1909,6 +1945,27 @@
 
 	// 重试 from the chamber: the same request again (a new run id), or without its reference
 	// images — what the chat's failed image offers too
+	$: offiagyFallbackModel =
+		(rememberedModelPrefs.selectionKey
+			? selectableImageModels.find(
+					(model) =>
+						!isOffiagyImageModel(model) &&
+						getModelOptionValue(model) === rememberedModelPrefs.selectionKey
+				)
+			: null) ??
+		selectableImageModels.find((model) => !isOffiagyImageModel(model)) ??
+		null;
+	$: offiagyFallbackLabel = offiagyFallbackModel
+		? getModelDisplayParts(
+				offiagyFallbackModel as { id?: string; name?: string; connection_name?: string }
+			).base ||
+			getModelLabel(offiagyFallbackModel) ||
+			'gpt-image'
+		: 'gpt-image';
+	$: canRetryOffiagyWithFallback = Boolean(
+		lastRun && lastRun.payload.model === OFFIAGY_IMAGE_MODEL_ID && offiagyFallbackModel
+	);
+
 	const retryRun = async (withoutReferences = false) => {
 		if (!lastRun || loading) return;
 		const id = newImageRunId();
@@ -1919,6 +1976,34 @@
 			delete payload.image_urls;
 			record = { ...record, parameters: { ...record.parameters, references: undefined } };
 		}
+		const run: StudioRun = { id, startedAt: Date.now(), payload, record };
+		savePendingImageRun(localStorage, run);
+		await runGeneration(run);
+	};
+
+	const retryWithFallbackModel = async () => {
+		if (!lastRun || loading || !offiagyFallbackModel) return;
+		const target = offiagyFallbackModel;
+		const targetValue = getModelOptionValue(target);
+		const targetLabel =
+			modelOptions.find((option) => option.value === targetValue)?.label ?? getModelLabel(target);
+		selectedModel = targetValue;
+		selectedModelRawId = target.id ?? '';
+		const id = newImageRunId();
+		const payload: ImageGenerationRequest = {
+			...lastRun.payload,
+			client_request_id: id,
+			model: targetValue || target.id || undefined,
+			model_ref: target.model_ref ?? undefined,
+			credential_source:
+				target.source === 'personal' || target.source === 'shared' ? target.source : undefined,
+			connection_index: target.connection_index ?? undefined
+		};
+		const record: RunRecord = {
+			...lastRun.record,
+			model: targetLabel,
+			parameters: { ...lastRun.record.parameters, modelId: targetValue || undefined }
+		};
 		const run: StudioRun = { id, startedAt: Date.now(), payload, record };
 		savePendingImageRun(localStorage, run);
 		await runGeneration(run);
@@ -2291,6 +2376,14 @@
 					on:search={handleModelSearch}
 					on:change={handleModelChange}
 				/>
+				{#if usesOffiagyImage}
+					<div class="mt-1 text-2xs text-gray-500 dark:text-gray-400" data-image-studio-offiagy-note>
+						{trText(
+							'offiagy：Google 账号出图，约半分钟一张，占 offiagy 的额度，不出动图；下次打开仍默认 gpt-image。',
+							'offiagy: drawn with the Google account, about 30 s each, uses offiagy quota, no GIFs; next visit starts on gpt-image again.'
+						)}
+					</div>
+				{/if}
 			</div>
 		{/if}
 	</div>
@@ -2561,8 +2654,8 @@
 					</div>
 				</div>
 
-				<!-- 负面提示词（OpenAI 路线的模型不收，不显示） -->
-				{#if !usesOpenAIImageRoute}
+				<!-- 负面提示词（OpenAI 路线和 offiagy 不收，不显示） -->
+				{#if !usesPromptShapeRoute}
 					<div class="glass-item order-3 p-4 space-y-3">
 						<div class="flex items-center justify-between">
 							<div class="text-sm font-semibold text-gray-900 dark:text-gray-100">
@@ -2634,7 +2727,7 @@
 								<div class="flex flex-wrap gap-1.5" role="radiogroup" aria-label={trText('画幅', 'Frame')}>
 									<!-- a ratio without a standard size (故事版 / 宽屏) is only said in an OpenAI route's prompt -->
 									{#each IMAGE_FRAME_PRESETS as option (option.id)}
-										{@const usable = !option.ratio || Boolean(option.size) || usesOpenAIImageRoute}
+										{@const usable = !option.ratio || Boolean(option.size) || usesPromptShapeRoute}
 										<button
 											type="button"
 											role="radio"
@@ -2694,7 +2787,7 @@
 									</div>
 								{/if}
 
-								{#if usesOpenAIImageRoute && (frame === 'auto' || frameRatio)}
+								{#if usesPromptShapeRoute && (frame === 'auto' || frameRatio)}
 									<div class="text-2xs text-gray-500 dark:text-gray-400" data-image-studio-frame-note>
 										{frame === 'auto'
 											? trText(
@@ -2829,10 +2922,7 @@
 									{$i18n.t('Image format')}
 								</div>
 								<div class="grid grid-cols-2 gap-1.5" role="radiogroup" aria-label={$i18n.t('Image format')}>
-									{#each [
-										{ value: 'still', label: $i18n.t('Still image') },
-										{ value: 'gif', label: $i18n.t('Animated GIF') }
-									] as opt (opt.value)}
+									{#each outputFormatOptions as opt (opt.value)}
 										<button
 											type="button"
 											role="radio"
@@ -2840,7 +2930,7 @@
 											class="halo-wb-opt"
 											on:click={() => (outputFormat = opt.value)}
 										>
-											{opt.label}
+											{$i18n.t(opt.labelKey)}
 										</button>
 									{/each}
 								</div>
@@ -2852,8 +2942,8 @@
 							</div>
 						{/if}
 
-						<!-- 背景参数：一键切换 -->
-						<div class="space-y-1.5">
+						<!-- 背景参数：一键切换（offiagy 不收） -->
+						<div class="space-y-1.5" class:hidden={usesOffiagyImage}>
 							<div class="text-xs font-medium text-gray-500 dark:text-gray-400">
 								{$i18n.t('Background')}
 							</div>
@@ -3071,6 +3161,19 @@
 											data-image-studio-retry
 											on:click={() => void retryRun()}>重试</button
 										>
+										{#if canRetryOffiagyWithFallback}
+											<button
+												type="button"
+												class="tm-btn-ghost !px-2.5 !py-1 !text-xs"
+												disabled={loading}
+												data-image-studio-retry-fallback
+												on:click={() => void retryWithFallbackModel()}
+												>{trText(
+													`改用 ${offiagyFallbackLabel} 重试`,
+													`Retry with ${offiagyFallbackLabel}`
+												)}</button
+											>
+										{/if}
 										{#if runView?.references}
 											<button
 												type="button"

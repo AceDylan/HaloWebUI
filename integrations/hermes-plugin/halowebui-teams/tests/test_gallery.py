@@ -68,3 +68,12 @@ def test_context_scopes_and_disabled_capture(monkeypatch, tmp_path):
         clear_session_vars(tokens)
     gallery.on_image_generated(result={"success": True, "model": "gpt-image-2", "image": str(tmp_path)})
     assert not gallery.root().exists()
+
+
+def test_offiagy_results_are_captured_too(configured):
+    source = configured / "offiagy.jpg"
+    source.write_bytes(b"jpeg bytes")
+    result = {"success": True, "image": str(source), "model": "offiagy-image", "prompt": "橘猫",
+              "aspect_ratio": "landscape", "provider": "offiagy"}
+    gallery.on_image_generated(result=result)
+    assert gallery.is_queued(result)

@@ -29,6 +29,7 @@ from open_webui.models.messages import Messages
 from open_webui.models.users import UserModel
 from open_webui.retrieval.vector.connector import VECTOR_DB_CLIENT
 from open_webui.retrieval.web.utils import get_web_loader
+from open_webui.utils import offiagy_image
 from open_webui.routers.images import (
     GenerateImageForm,
     _build_openai_image_headers,
@@ -651,6 +652,7 @@ def get_builtin_tools(
             size: Optional[str] = None,
             negative_prompt: Optional[str] = None,
             output_format: Optional[str] = None,
+            engine: Optional[str] = None,
         ):
             form = GenerateImageForm(
                 prompt=str(prompt),
@@ -658,8 +660,35 @@ def get_builtin_tools(
                 size=size,
                 negative_prompt=negative_prompt,
                 output_format=output_format,
+                # Default (gpt-image) unless the person asked for offiagy this time.
+                model=offiagy_image.MODEL_ID if engine == "offiagy" else None,
             )
             return await image_generations(request, form, user=user)
+
+        image_properties: dict = {
+            "prompt": {"type": "string", "description": "Image prompt."},
+            "n": {"type": "integer", "description": "Number of images."},
+            "size": {
+                "type": "string",
+                "description": "Image size, e.g. 1024x1024.",
+            },
+            "negative_prompt": {
+                "type": "string",
+                "description": "Negative prompt (if supported).",
+            },
+            "output_format": {
+                "type": "string",
+                "enum": ["png", "gif"],
+                "description": (
+                    "Omit for a still image (the default). Set \"gif\" only when the "
+                    "user asks you to produce an animation: 动图, GIF, animated, make it "
+                    "move. Mentioning GIFs, declining them, or depicting animation in a "
+                    "still (a poster saying GIF) stays a still image."
+                ),
+            },
+        }
+        if offiagy_image.available(user):
+            image_properties["engine"] = offiagy_image.ENGINE_PARAM
 
         tools["generate_image"] = {
             "tool_id": "builtin:images",
@@ -669,28 +698,7 @@ def get_builtin_tools(
                 "Generate an image and return URLs.",
                 {
                     "type": "object",
-                    "properties": {
-                        "prompt": {"type": "string", "description": "Image prompt."},
-                        "n": {"type": "integer", "description": "Number of images."},
-                        "size": {
-                            "type": "string",
-                            "description": "Image size, e.g. 1024x1024.",
-                        },
-                        "negative_prompt": {
-                            "type": "string",
-                            "description": "Negative prompt (if supported).",
-                        },
-                        "output_format": {
-                            "type": "string",
-                            "enum": ["png", "gif"],
-                            "description": (
-                                "Omit for a still image (the default). Set \"gif\" only when the "
-                                "user asks you to produce an animation: 动图, GIF, animated, make it "
-                                "move. Mentioning GIFs, declining them, or depicting animation in a "
-                                "still (a poster saying GIF) stays a still image."
-                            ),
-                        },
-                    },
+                    "properties": image_properties,
                     "required": ["prompt"],
                 },
             ),

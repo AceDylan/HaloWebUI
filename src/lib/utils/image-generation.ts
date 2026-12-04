@@ -256,6 +256,12 @@ export const getOpenAIImageRouteOptions = (
 	return options;
 };
 
+// The image studio's second route (Google account sign-in through offiagy): picked per visit,
+// never remembered as the studio's model, so gpt-image stays the default.
+export const OFFIAGY_IMAGE_MODEL_ID = 'offiagy-image';
+export const isOffiagyImageModel = (model: any | null): boolean =>
+	`${model?.provider ?? ''}`.trim().toLowerCase() === 'offiagy';
+
 export const getBuiltinImageEngine = (model: any | null): '' | 'openai' | 'gemini' | 'grok' => {
 	const provider = `${model?.provider ?? ''}`.trim().toLowerCase();
 	if (provider === 'gemini' || provider === 'grok') {

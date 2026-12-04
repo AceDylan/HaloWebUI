@@ -186,6 +186,20 @@ def task_story(slug: str, team: dict, snap: dict) -> list[str]:
     return lines
 
 
+def user_replies(slug: str, snap: dict, limit: int = 10) -> str:
+    """What the user wrote to members during the run (answers to their questions, the plan sign-off):
+    the only place a cut the user agreed to is on record."""
+    keys = {t["id"]: t.get("key") or t["id"] for t in snap.get("tasks") or []}
+    with board_conn(slug) as conn:
+        rows = conn.execute("SELECT task_id, author, body FROM task_comments WHERE author LIKE 'user:%' ORDER BY id"
+                            ).fetchall()
+    lines = [f"- {keys.get(task_id, task_id)}：{redact(body, 600, one_line=False)}"
+             for task_id, author, body in rows if author != LEAD_NOTE_AUTHOR and (body or "").strip()]
+    if not lines:
+        return ""
+    return "用户在任务中给成员的答复（含方案拍板）：\n" + "\n".join(lines[-limit:])
+
+
 def _json_reason(payload) -> str:
     try:
         data = json.loads(payload) if isinstance(payload, str) else (payload or {})
@@ -969,7 +983,8 @@ ACCEPTANCE_SYSTEM = """你是协作团队的负责人（team-lead）。团队做
 
 - verdict 为 met 时 gaps 为空数组。gaps 最多 5 条，只列目标真正要求、团队没做到或做错的；锦上添花的建议不算缺口。
 - 有任务失败或被停止、导致目标没达成的，也是缺口。
-- 用户在执行中追加 / 调整过要求时，按调整后的要求验收：用户要求加的任务不算超出范围，用户同意取消 / 跳过的任务不算缺口。"""
+- 用户在执行中追加 / 调整过要求时，按调整后的要求验收：用户要求加的任务不算超出范围，用户同意取消 / 跳过的任务不算缺口。
+- 目标点名要的功能被团队自行推迟、降级或删掉（例如写进规划的「本期不做」），用户没有同意的，算缺口；用户在追加要求或给成员的答复（含方案拍板）里同意不做的，不算缺口。"""
 
 
 def _head_tail(text: str, limit: int) -> str:
@@ -996,9 +1011,11 @@ def check_acceptance(slug: str) -> None:
 
     snap = snapshot(team["team_id"])
     statuses = "\n".join(task_story(slug, team, snap))
+    replies = user_replies(slug, snap)
     messages = [{"role": "system", "content": ACCEPTANCE_SYSTEM},
                 {"role": "user", "content": f"协作目标：\n{redact(team.get('goal'), 3000, one_line=False)}\n\n"
                                             + (later_requests(team) + "\n\n" if later_requests(team) else "")
+                                            + (replies + "\n\n" if replies else "")
                                             + f"任务：\n{statuses}\n\n"
                                             f"结论（交给用户的完整结果）：\n{_head_tail(markdown, 50000)}"}]
     parsed, error, used, _text = _call(team, messages, max_tokens=1500, timeout=120)

@@ -545,3 +545,19 @@ def test_work_config_routes(pkg, ws, monkeypatch):
             assert back.status == 200 and (await back.json())["rolled_back"] is True
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("dual_plan", [False, True])
+@pytest.mark.parametrize("review", [{"fix_by": "reviewer"}, {"fix_by": "author", "split": "together", "rounds": 1}])
+@pytest.mark.parametrize("split_dev", [False, True])
+def test_planning_scopes_first_and_every_review_checks_scope_and_failure_paths(ws, dual_plan, review, split_dev):
+    strategy = _strategy_with(ws, dual_plan=dual_plan, split_dev=split_dev, review=review)
+    built = ws.build(strategy, "")
+    scoped = [t for t in built["tasks"] if ws.SCOPING_RULE in t["description"]]
+    # exactly the first planning step reads the product-spec skill; later steps follow the plan
+    assert len(scoped) == 1 and scoped[0] is built["tasks"][0]
+    assert ws.PRODUCT_SPEC in scoped[0]["description"] and "QUESTION:" in scoped[0]["description"]
+    reviews = [t for t in built["tasks"] if "逐条对照验收标准审阅" in t["description"]]
+    assert reviews and all(ws.REVIEW_SCOPE in t["description"] for t in reviews)
+    plan_texts = "".join(t["description"] for t in built["tasks"][:4])
+    assert "至少一条失败或边界路径" in plan_texts and "只写用户没要求的延伸项" in plan_texts

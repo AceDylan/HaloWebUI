@@ -91,6 +91,14 @@ REVIEW_VERDICT_RULE = (
     "`结论：需要修复`（仍有必修问题或验证未通过）。说明另起行。"
     "自动发布读取看板结果，缺少有效结论会跳过自动部署。"
 )
+# Product scoping before planning (the rules live in one skill; the plan steps only point at it).
+PRODUCT_SPEC = "~/.hermes/skills/software-development/product-spec/SKILL.md"
+SCOPING_RULE = (
+    f"动笔前先读 `{PRODUCT_SPEC}`，判断需求类型（新功能 / 优化 / BUG / 重构 / 小改）并只套对应骨架，篇幅和需求成正比；"
+    "用户点名要的功能不得自行降级、推迟或删掉，确实要裁先按 `QUESTION:` 协议问。\n"
+)
+# What every code review checks besides correctness: the scope the plan fixed and its failure paths.
+REVIEW_SCOPE = "范围（是否做了规划写明不做或需求没要求的事、是否漏掉用户点名的功能）、失败与边界路径是否按规划落地、"
 
 
 class StrategyError(ValueError):
@@ -851,12 +859,14 @@ def build(strategy: dict, preset: str = "", *, prefs: Optional[dict] = None, bac
             f"{label('plan_merge')} 摸底（查代码 / 查现状）", "plan_merge", [],
             ("先完整理解需求并做事实摸底：真实阅读相关代码、配置、现有测试与项目根目录的 "
              "`AGENTS.md` / `CLAUDE.md`（只读核查，不改业务代码）。\n"
-             "把关键事实、涉及模块路径、约束与待决策问题写入 `.halo/context.md`，供下一步双模型各自独立出方案使用。"
+             + SCOPING_RULE +
+             "把需求类型、已核实的事实与推测 / 待确认（分开写）、涉及模块路径、约束与待决策问题写入 `.halo/context.md`，"
+             "供下一步双模型各自独立出方案使用。"
              + ctx_tail))
         t_p1 = add_task(
             f"{label('plan_review')} 独立出方案", "plan_review", [t_ctx],
             ("阅读 `.halo/context.md`，**独立**产出一份完整技术与实现方案，写入 `.halo/proposal-lead.md`。\n"
-             "要求：不要读取或等待另一份方案；写清架构取舍、涉及文件、前后端边界、风险与轻量定向测试策略。"
+             "要求：不要读取或等待另一份方案；写清架构取舍、涉及文件、前后端边界、失败与边界路径、风险与轻量定向测试策略。"
              "本步骤只写方案文档，不改业务代码。"))
         t_p2 = add_task(
             f"{label('plan_alt')} 独立出方案", "plan_alt", [t_ctx],
@@ -868,16 +878,20 @@ def build(strategy: dict, preset: str = "", *, prefs: Optional[dict] = None, bac
             [t_p1, t_p2],
             ("同时阅读 `.halo/proposal-lead.md` 与 `.halo/proposal-agy.md`，逐条对比并合成为一份最终实施规划，"
              "写入 `.halo/plan.md`（并把对比记录写入 `.halo/plan-review.md`）。\n"
-             "必须在方案里**逐条标清**：① 采纳了谁的方案；② 没采纳的原因；③ 最终改动文件、接口契约、验收标准与轻量测试命令。"
+             "必须在方案里**逐条标清**：① 采纳了谁的方案；② 没采纳的原因；③ 最终改动文件、接口契约、"
+             "验收标准（正常路径 + 至少一条失败或边界路径）与轻量测试命令；④ 本期不做（只写用户没要求的延伸项）。"
              + (approval_gate if plan_approval else "\n" + soft_question_gate)
              + "本步只修改 `.halo/` 中的规划与审阅文件。"))
     else:
         t_p1 = add_task(
             f"{label('plan')} 出规划" + ("并请你拍板" if (plan_approval and not plan_review_on) else ""), "plan", [],
             ("先真实阅读项目代码、配置与现状（项目根目录的 AGENTS.md / CLAUDE.md 里的约定必须遵守），"
-             "为用户的需求写一份可以直接照着开发的规划，写入 `.halo/plan.md`：① 需求理解与不做的范围；"
-             "② 实现方案与关键取舍；③ 逐个列出要改 / 新增的文件和改法；④ 接口与数据契约；"
-             "⑤ 验收标准；⑥ 要跑的测试命令（只用轻量定向测试，不要整站构建）。"
+             "为用户的需求写一份可以直接照着开发的规划，写入 `.halo/plan.md`。"
+             + SCOPING_RULE +
+             "规划包含：① 需求类型与理解（已核实的事实和假设分开写）、本期不做的范围（只写用户没要求的延伸项）；"
+             "② 实现方案与关键取舍（确有取舍时才比较方案），失败后怎么继续；③ 逐个列出要改 / 新增的文件和改法；"
+             "④ 接口与数据契约；⑤ 验收标准（正常路径 + 至少一条失败或边界路径）；"
+             "⑥ 要跑的测试命令（只用轻量定向测试，不要整站构建）。"
              + backend_spec_hint
              + "本步骤只读分析并写规划，不改任何业务代码。"
              + (approval_gate if (plan_approval and not plan_review_on) else "")
@@ -885,8 +899,8 @@ def build(strategy: dict, preset: str = "", *, prefs: Optional[dict] = None, bac
         if plan_review_on:
             plan_end = add_task(
                 "审阅规划并定稿" + ("（请你拍板）" if plan_approval else ""), "plan_review", [t_p1],
-                ("通读 `.halo/plan.md`、真实代码以及项目的 `AGENTS.md` / `CLAUDE.md`，核查需求覆盖、文件路径、"
-                 "接口契约、边界风险与测试命令。发现明确的问题就直接修订 `.halo/plan.md` 定稿；把审阅结论与改动"
+                ("通读 `.halo/plan.md`、真实代码以及项目的 `AGENTS.md` / `CLAUDE.md`，核查需求覆盖（有没有擅自裁掉用户点名的功能）、"
+                 "文件路径、接口契约、失败与边界路径是否写进验收标准、测试命令。发现明确的问题就直接修订 `.halo/plan.md` 定稿；把审阅结论与改动"
                  "记录在 `.halo/plan-review.md`。"
                  + backend_spec_hint
                  + (approval_gate if plan_approval else soft_question_gate)
@@ -952,7 +966,7 @@ def build(strategy: dict, preset: str = "", *, prefs: Optional[dict] = None, bac
             add_task(
                 f"{label('review')} 审阅并修复问题", "review", [review_dep],
                 (f"通读 `.halo/plan.md`、{receipt_hint} 和当前分支相对主分支的完整 git diff，逐条对照验收标准审阅："
-                 "前后端契约一致性、正确性、遗漏的需求、回归风险、安全问题与项目约定。发现的问题由你直接修改代码修掉"
+                 f"前后端契约一致性、{REVIEW_SCOPE}正确性、遗漏的需求、回归风险、安全问题与项目约定。发现的问题由你直接修改代码修掉"
                  "（不要只提意见），再运行受影响的定向测试确认通过。把审阅结论、修了什么、测试命令与实际结果写入 "
                  f"`.halo/review.md` 和最终回答。{REVIEW_VERDICT_RULE}{ship_tail}"))
         else:
@@ -975,7 +989,7 @@ def build(strategy: dict, preset: str = "", *, prefs: Optional[dict] = None, bac
             add_task(
                 f"{label('review')} 审阅并修复问题", "review", [t_dev],
                 ("通读 `.halo/plan.md`、`.halo/dev-receipt.md` 和当前分支相对主分支的完整 git diff，逐条对照验收标准审阅："
-                 "正确性、遗漏的需求、回归风险、安全问题、与项目约定是否一致。发现的问题由你直接修改代码修掉"
+                 f"{REVIEW_SCOPE}正确性、遗漏的需求、回归风险、安全问题、与项目约定是否一致。发现的问题由你直接修改代码修掉"
                  "（不要只提意见），再运行受影响的测试确认通过。把审阅结论、修了什么、测试命令与实际结果写入 "
                  f"`.halo/review.md` 和最终回答。{REVIEW_VERDICT_RULE}{ship_tail}"))
         else:
@@ -1029,7 +1043,7 @@ def _review_rounds(add_task, label, review_dep: str, receipt_hint: str, contract
     add_review = add_task(
         f"{label('review')} 审阅并列出问题（不改代码）", "review", [review_dep],
         (f"通读 `.halo/plan.md`、{receipt_hint} 和当前分支相对主分支的完整 git diff，逐条对照验收标准审阅："
-         f"{contract}正确性、遗漏的需求、回归风险、安全问题与项目约定。**本步只审阅、不改代码**：把必须修的问题写进 "
+         f"{contract}{REVIEW_SCOPE}正确性、遗漏的需求、回归风险、安全问题与项目约定。**本步只审阅、不改代码**：把必须修的问题写进 "
          f"`.halo/review.md`，{tag_rule}，每条写清文件（行号）、问题和改法；只是建议的另起「建议」小节。"
          "最后单独一行写结论：`结论：通过`（没有必须修的问题）或 `结论：需要修复`。最终回答里同样写出结论和问题清单，"
          f"交给修复者。{review_tail}"))

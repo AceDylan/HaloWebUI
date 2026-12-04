@@ -32,8 +32,36 @@ def _old_task_wording(plan: dict) -> dict:
     except ImportError:
         return projected
     for task in projected["tasks"]:
-        task["description"] = task["description"].replace(REVIEW_VERDICT_RULE, "", 1)
+        task["description"] = _old_scoping_wording(task["description"].replace(REVIEW_VERDICT_RULE, "", 1))
     return projected
+
+
+# The product-spec scoping rewrote the planning and review texts on purpose (2026-12-04); undo that
+# wording so the comparison still covers everything else the old configs planned.
+_SCOPING_REWORDS = [
+    ("写入 `.halo/plan.md`。规划包含：① 需求类型与理解（已核实的事实和假设分开写）、本期不做的范围（只写用户没要求的延伸项）；",
+     "写入 `.halo/plan.md`：① 需求理解与不做的范围；"),
+    ("② 实现方案与关键取舍（确有取舍时才比较方案），失败后怎么继续；", "② 实现方案与关键取舍；"),
+    ("⑤ 验收标准（正常路径 + 至少一条失败或边界路径）；", "⑤ 验收标准；"),
+    ("把需求类型、已核实的事实与推测 / 待确认（分开写）、涉及模块路径、约束与待决策问题写入 `.halo/context.md`，",
+     "把关键事实、涉及模块路径、约束与待决策问题写入 `.halo/context.md`，"),
+    ("前后端边界、失败与边界路径、风险", "前后端边界、风险"),
+    ("验收标准（正常路径 + 至少一条失败或边界路径）与轻量测试命令；④ 本期不做（只写用户没要求的延伸项）。",
+     "验收标准与轻量测试命令。"),
+    ("核查需求覆盖（有没有擅自裁掉用户点名的功能）、文件路径、接口契约、失败与边界路径是否写进验收标准、测试命令。",
+     "核查需求覆盖、文件路径、接口契约、边界风险与测试命令。"),
+]
+
+
+def _old_scoping_wording(text: str) -> str:
+    try:
+        from halowebui_teams.work_strategy import REVIEW_SCOPE, SCOPING_RULE
+    except ImportError:
+        return text
+    text = text.replace(SCOPING_RULE, "").replace(REVIEW_SCOPE, "")
+    for new, old in _SCOPING_REWORDS:
+        text = text.replace(new, old)
+    return text
 
 
 @pytest.fixture

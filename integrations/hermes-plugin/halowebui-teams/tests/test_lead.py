@@ -404,3 +404,18 @@ def test_a_task_the_lead_adds_for_a_work_member_keeps_its_configured_chain(pkg, 
     team = pkg.common.read_team(slug)
     added = next(e for e in team["tasks"].values() if e.get("change"))
     assert added["member"] == "codex-dev" and added["chain"] == ["codex", "officlaude"]
+
+
+def test_acceptance_sees_the_users_replies_to_members_but_not_lead_notes(pkg, team_id, plan_dict, lead):
+    first = _create(pkg, team_id, plan_dict)
+    slug = pkg.common.board_slug(team_id)
+    with pkg.common.board_conn(slug) as conn:
+        _kb().add_comment(conn, first["tasks"]["T1"], "user:Ace", "拍板：导出功能本期不做，其余照方案")
+        _kb().add_comment(conn, first["tasks"]["T1"], lead.mod.LEAD_NOTE_AUTHOR, "负责人便条：换个执行器重试")
+    for key in ("T1", "T2", "T3"):
+        _finish(pkg, slug, first["tasks"][key])
+    pkg.teams.snapshot(team_id, OWNER)
+    head, text = [(h, t) for h, t in lead.fake.prompts if "验收" in h[:80]][-1]
+    assert "T1：拍板：导出功能本期不做" in text and "负责人便条" not in text
+    # cuts the user did not agree to stay gaps; the ones they agreed to do not
+    assert "用户没有同意的，算缺口" in head and "含方案拍板" in head

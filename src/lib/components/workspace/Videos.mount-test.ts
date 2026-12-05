@@ -727,7 +727,7 @@ describe('Videos style edge cases', () => {
 
 	it('marks a manual result stale when settings changed while its start request was pending', async () => {
 		api.getVideoPage.mockResolvedValue({ items: [], next: null });
-		let resolve!: (value: any) => void;
+		let resolve!: (value: unknown) => void;
 		prepApi.startStudioPrep.mockReturnValue(new Promise((r) => { resolve = r; }));
 		const target = await mount();
 		await typeIdea(target, '解释太阳系');

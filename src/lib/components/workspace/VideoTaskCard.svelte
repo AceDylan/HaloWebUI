@@ -75,7 +75,7 @@
 </script>
 
 <div
-	class="vt-card not-prose max-w-2xl {highlight ? 'vt-highlight' : ''}"
+	class="vt-card not-prose {where === 'chat' ? 'max-w-2xl' : ''} {highlight ? 'vt-highlight' : ''}"
 	data-teams-ui
 	data-video-task={task.chatId}
 	data-video-task-state={task.state}

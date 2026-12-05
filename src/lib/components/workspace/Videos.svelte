@@ -24,6 +24,8 @@
 	 */
 	import { afterUpdate, onDestroy, onMount, tick } from 'svelte';
 	import '$lib/components/starcore/starcore.css';
+	import '$lib/components/teams/teams.css';
+	import '$lib/components/teams/deck/deck.css';
 	import { toast } from 'svelte-sonner';
 	import { afterNavigate, replaceState } from '$app/navigation';
 
@@ -47,7 +49,6 @@
 		videoTaskLive,
 		type LibraryVideo,
 		type MusicFile,
-		type PcState,
 		type PcStatus,
 		type VideoTask
 	} from '$lib/apis/video-studio';
@@ -94,6 +95,10 @@
 	import { VIDEO_STYLES, pickVideoStyle } from '$lib/utils/video-styles';
 	import VideoStylePicker from './VideoStylePicker.svelte';
 	import VideoTaskCard from './VideoTaskCard.svelte';
+	import VideoParams from './VideoParams.svelte';
+	import { videoLaunchNodes } from './video-launch';
+	import DeckPanel from '$lib/components/teams/deck/DeckPanel.svelte';
+	import PipelineStrip from '$lib/components/teams/deck/PipelineStrip.svelte';
 	import HandoffBack from '$lib/components/common/HandoffBack.svelte';
 	import LoadMore from '$lib/components/common/LoadMore.svelte';
 	import Modal from '$lib/components/common/Modal.svelte';
@@ -236,6 +241,12 @@
 				? '自定义风格'
 				: (VIDEO_STYLES.find((s) => s.key === (settings.style === 'auto' ? stylePick.key : settings.style))?.label ?? '日漫卡通');
 	$: activeVoiceLabel = settings.voice ? `配音 · ${VIDEO_VOICES.find((v) => v.key === settings.voice)?.label ?? '自动'}` : '不配音';
+	$: launchNodes = videoLaunchNodes({ mv: isMv, flow: scriptFlow, maker, place });
+	// what 开始制作 will do (the read-outs beside it say with what)
+	$: nextStep = isMv
+		? `动画 MV（${resolvedStyleLabel}，形式自动）· 跟歌一样长 · 同时记成一个对话`
+		: `${scriptPending ? '先写剧本给你确认，确定后再制作' : !prepared || prepStale ? '开始后先增强需求再制作' : '按框里的需求制作'} · 做法与节奏自动选 · 同时记成一个对话`;
+	$: liveTasks = tasks.filter((t) => videoTaskLive(t)).length;
 
 	// 家里电脑在不在线: read when the page opens, when returning to the tab (>=30 s throttle), or on click;
 	// the host checks every 30 s.
@@ -257,19 +268,6 @@
 		} finally {
 			pcRefreshing = false;
 		}
-	};
-	const PC_LABEL: Record<PcState, string> = {
-		ready: '在线',
-		off: '已关机',
-		'on-no-ssh': '开机了但连不上',
-		'on-untrusted': '开机了但未信任',
-		'on-wsl-hung': 'WSL 无响应',
-		unknown: '状态未知'
-	};
-	const pcAgo = (ms: number | null) => {
-		if (!ms) return '';
-		const s = Math.max(0, Math.round((Date.now() - ms) / 1000));
-		return s < 60 ? `${s} 秒前检测` : `${Math.round(s / 60)} 分钟前检测`;
 	};
 	$: blocked = !hermes
 		? modelsChecked
@@ -1014,7 +1012,8 @@
 	</div>
 {/if}
 
-<div class="mb-4 flex flex-wrap items-center justify-between gap-3">
+<div class="vs" data-teams-ui data-video-page>
+<div class="mb-3 flex flex-wrap items-center justify-between gap-3">
 	<div class="halo-seg flex w-fit max-w-full items-center overflow-x-auto scrollbar-hidden">
 		<button class="tab-button {tab === 'workbench' ? 'active' : ''}" on:click={() => setTab('workbench')} data-video-tab="workbench">
 			<SidebarModeIcon mode="video" className="size-4" />
@@ -1027,152 +1026,154 @@
 			<span>视频库{videos.length ? ` · ${videos.length}${next ? '+' : ''}` : ''}</span>
 		</button>
 	</div>
-
-	{#if tab === 'workbench'}
-		<div class="grid w-full grid-cols-2 gap-1.5 sm:w-auto sm:min-w-[20rem]" role="radiogroup" aria-label="视频类型" data-video-kinds>
-			{#each VIDEO_KINDS as k (k.key)}
-				<button
-					type="button"
-					role="radio"
-					aria-checked={settings.kind === k.key}
-					class="min-w-0 rounded-xl border px-3 py-2 text-left transition {settings.kind === k.key
-						? 'sc-lit'
-						: 'border-gray-200/70 bg-white/70 text-gray-700 hover:border-gray-300 dark:border-gray-700/60 dark:bg-white/[0.03] dark:text-gray-200 dark:hover:border-gray-600'}"
-					on:click={() => setKind(k.key)}
-					data-video-kind={k.key}
-				>
-					<div class="truncate text-xs font-semibold sm:text-sm">{k.label}</div>
-					<div class="truncate text-2xs opacity-70">{k.sub}</div>
-				</button>
-			{/each}
+	{#if tab === 'workbench' && (liveTasks || videos.length)}
+		<div class="dk-readouts" data-video-readouts>
+			<span class="dk-readout" data-tone={liveTasks ? 'run' : undefined}>制作中 <b>{String(liveTasks).padStart(2, '0')}</b></span>
+			<span class="dk-readout">视频库 <b>{String(videos.length).padStart(2, '0')}{next ? '+' : ''}</b></span>
 		</div>
 	{/if}
 </div>
 
 {#if tab === 'workbench'}
-	<form
-		class="flex flex-col gap-4 fold:grid fold:grid-cols-[minmax(0,1.08fr)_minmax(0,1fr)] fold:items-start"
-		on:submit|preventDefault={start}
-		data-video-workbench
-	>
-		<section class="flex min-w-0 flex-col gap-4">
-			<!-- svelte-ignore a11y-no-static-element-interactions -->
-			<div
-				class="glass-item relative p-4 space-y-3"
-				data-scifi-conduit
-				on:dragover={(event) => {
-					if (event.dataTransfer?.types?.includes('Files')) event.preventDefault();
-				}}
-				on:drop={(event) => {
-					if (!event.dataTransfer?.files?.length) return;
-					event.preventDefault();
-					void addFiles(event.dataTransfer.files);
-				}}
-			>
-				<div class="flex items-center justify-between gap-2">
-					<div class="text-sm font-semibold text-gray-900 dark:text-gray-100">{isMv ? '歌名和想要的感觉' : '想要什么样的视频'}</div>
-					{#if idea.trim() && !isMv}
-						<span class="flex shrink-0 items-center gap-1">
-							<button
-								type="button"
-								class="inline-flex h-8 items-center gap-1 rounded-full px-2.5 text-xs text-gray-600 transition hover:bg-gray-100 hover:text-gray-900 disabled:opacity-50 dark:text-gray-300 dark:hover:bg-gray-800 dark:hover:text-white"
-								disabled={preparing}
-								title="按「视频剧本流程」（设置 → 界面 → 对话）把需求写成剧本（需要时先联网查资料、先交给精答或讨论），写好的放回这里"
-								on:click={enhance}
-								data-video-enhance
-							>
-								<Sparkles className="size-3.5" strokeWidth="2" />
-								<span>{prepared ? '再增强' : '增强'}</span>
-							</button>
-							<button
-								type="button"
-								class="h-8 rounded-full px-2.5 text-xs text-gray-500 transition hover:bg-gray-100 hover:text-gray-800 disabled:opacity-50 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-gray-200"
-								disabled={preparing}
-								on:click={() => {
-									idea = '';
-									prepared = null;
-									ideaBox?.focus();
-								}}>清空</button
-							>
+	<form class="flex flex-col gap-3" on:submit|preventDefault={start} data-video-workbench>
+		<!-- 发射台: the two kinds as bays, then the chain this video will run -->
+		<DeckPanel as="section" kind="video" label="视频类型与流程" class="vs-launch">
+			<div class="tm-wf-grid vs-modes" role="radiogroup" aria-label="视频类型" data-video-kinds>
+				{#each VIDEO_KINDS as k (k.key)}
+					{@const active = settings.kind === k.key}
+					<button
+						type="button"
+						role="radio"
+						aria-checked={active}
+						class="tm-wf-card vs-mode flex flex-col items-start gap-1 px-3.5 py-2.5 text-left {active ? 'is-active' : ''}"
+						on:click={() => setKind(k.key)}
+						data-video-kind={k.key}
+					>
+						<span class="flex w-full items-center gap-2">
+							<span class="tm-wf-icon grid size-7 shrink-0 place-items-center rounded-lg" aria-hidden="true">
+								{#if k.key === 'mv'}
+									<svg class="size-4" viewBox="0 0 20 20" fill="none"
+										><path d="M8 14.5V4.8l8-1.6v9.6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" /><circle cx="6" cy="14.5" r="2" stroke="currentColor" stroke-width="1.3" /><circle cx="14" cy="12.8" r="2" stroke="currentColor" stroke-width="1.3" /></svg
+									>
+								{:else}
+									<svg class="size-4" viewBox="0 0 20 20" fill="none"
+										><rect x="2.5" y="4.5" width="11" height="11" rx="2.2" stroke="currentColor" stroke-width="1.4" /><path d="m13.5 8.6 4-2.3v7.4l-4-2.3" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" /><path d="m7 8.2 3 1.8-3 1.8V8.2Z" fill="currentColor" /></svg
+									>
+								{/if}
+							</span>
+							<span class="tm-display text-[13.5px] font-semibold text-gray-900 dark:text-gray-50">{k.label}</span>
+							{#if active}<span class="tm-wf-dot ml-auto size-1.5 shrink-0 rounded-full" aria-hidden="true" />{/if}
 						</span>
+						<span class="text-2xs leading-snug text-gray-500 dark:text-gray-400">{k.sub}</span>
+					</button>
+				{/each}
+			</div>
+			<div class="dk-row vs-flow" data-video-flow>
+				<div class="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1">
+					<span class="dk-code">流程</span>
+					{#if !isMv && scriptFlow}
+						<a
+							href="/settings/interface?tab=chat"
+							class="text-2xs text-gray-500 underline-offset-2 hover:text-gray-900 hover:underline dark:text-gray-400 dark:hover:text-white"
+							title="在 设置 → 界面 → 对话 里改谁写剧本、谁复核、谁拍板"
+							data-video-script-flow>{flowSummary(scriptFlow)}</a
+						>
+					{:else}
+						<span class="text-2xs text-gray-500 dark:text-gray-400">{isMv ? '歌就是成片：先识别并对齐歌词，再按节拍做动画' : '剧本流程在 设置 → 界面 → 对话 里改'}</span>
 					{/if}
 				</div>
-				<textarea
-					bind:this={ideaBox}
-					bind:value={idea}
-					readonly={preparing}
-					rows="6"
-					on:keydown={onKeydown}
-					on:paste={(event) => {
-						const files = Array.from(event.clipboardData?.files ?? []);
-						if (!files.length) return;
-						event.preventDefault();
-						void addFiles(files);
-					}}
-					placeholder={isMv
-						? '可选 · 歌名、歌手、画面意境……例如：《夏日回响》，晴空海风少年感'
-						: '写主题、画面故事或想传达的内容……例如：45 秒日漫卡通动画讲“改掉拖延症的一天”，用生活化卡通角色演活心理变化'}
-					class="min-h-[8.5rem] max-h-[60vh] w-full resize-y rounded-xl border border-gray-200/60 bg-white/85 p-3 text-base leading-6 text-gray-900 outline-none placeholder:text-gray-400 sm:text-sm dark:border-gray-700/50 dark:bg-gray-900/70 dark:text-gray-100 dark:placeholder:text-gray-500"
-					data-video-idea
-				/>
+				<PipelineStrip nodes={launchNodes} size="sm" label="这个视频会怎么做" />
+			</div>
+		</DeckPanel>
 
-				{#if prepStale}
-					<p class="text-xs text-amber-700 dark:text-amber-300" role="status" data-video-prep-stale>制作设置已变更，文字修改已保留，开始制作时会按新设置重新增强。</p>
-				{/if}
+		<!-- 输入舱: the words, the files and the one action of the page -->
+		<!-- svelte-ignore a11y-no-static-element-interactions -->
+		<div
+			class="vs-composer relative flex flex-col"
+			data-scifi-conduit
+			data-video-launch
+			on:dragover={(event) => {
+				if (event.dataTransfer?.types?.includes('Files')) event.preventDefault();
+			}}
+			on:drop={(event) => {
+				if (!event.dataTransfer?.files?.length) return;
+				event.preventDefault();
+				void addFiles(event.dataTransfer.files);
+			}}
+		>
+			<label for="video-idea" class="sr-only">{isMv ? '歌名和想要的感觉' : '想要什么样的视频'}</label>
+			<textarea
+				id="video-idea"
+				bind:this={ideaBox}
+				bind:value={idea}
+				readonly={preparing}
+				rows="5"
+				on:keydown={onKeydown}
+				on:paste={(event) => {
+					const files = Array.from(event.clipboardData?.files ?? []);
+					if (!files.length) return;
+					event.preventDefault();
+					void addFiles(files);
+				}}
+				placeholder={isMv
+					? '歌名和想要的感觉（可选）……例如：《夏日回响》，晴空海风少年感'
+					: '想要什么样的视频……例如：45 秒日漫卡通动画讲“改掉拖延症的一天”，用生活化卡通角色演活心理变化'}
+				class="tm-scroll min-h-[7.5rem] max-h-[60vh] w-full resize-y bg-transparent px-5 pt-4 pb-2 text-base leading-relaxed text-gray-900 outline-none placeholder:text-gray-400 sm:text-[15px] dark:text-gray-100 dark:placeholder:text-gray-500"
+				data-video-idea
+			/>
 
-				{#if isMv}
-					<div class="space-y-1.5" data-video-lyrics-box>
-						<div class="flex items-center justify-between gap-2 text-xs text-gray-500 dark:text-gray-400">
-							<span class="font-medium">歌词（可选）</span>
-							<span>{lyrics.length}/{MV_LYRICS_MAX}</span>
-						</div>
-						<textarea
-							bind:value={lyrics}
-							rows="6"
-							maxlength={MV_LYRICS_MAX}
-							placeholder="一行一句；带 [00:12.30] 时间的 LRC 最准。不贴也行：会先识别歌词并和人声对齐，拿不准的词会先问你"
-							class="max-h-[50vh] w-full resize-y rounded-xl border border-gray-200/60 bg-white/85 p-3 text-sm leading-6 text-gray-900 outline-none placeholder:text-gray-400 dark:border-gray-700/50 dark:bg-gray-900/70 dark:text-gray-100 dark:placeholder:text-gray-500"
-							data-video-lyrics
-						/>
+			{#if isMv}
+				<div class="vs-sub space-y-1.5" data-video-lyrics-box>
+					<div class="flex items-center justify-between gap-2">
+						<span class="dk-code">歌词 · 可选</span>
+						<span class="vs-num text-2xs text-gray-500 dark:text-gray-400">{lyrics.length}/{MV_LYRICS_MAX}</span>
 					</div>
-				{/if}
+					<textarea
+						bind:value={lyrics}
+						rows="4"
+						maxlength={MV_LYRICS_MAX}
+						placeholder="一行一句；带 [00:12.30] 时间的 LRC 最准。不贴也行：会先识别歌词并和人声对齐，拿不准的词会先问你"
+						class="vs-well max-h-[50vh] w-full resize-y p-3 text-sm leading-6"
+						data-video-lyrics
+					/>
+				</div>
+			{/if}
 
-				<StudioPrepPanel
-					job={prepJob}
-					result={prepared?.result ?? null}
-					model={prepared?.model ?? ''}
-					onCancel={cancelPrep}
-					onUndo={undoPrep}
-				/>
+			{#if prepStale}
+				<p class="px-5 pb-1 text-xs text-amber-700 dark:text-amber-300" role="status" data-video-prep-stale>制作设置已变更，文字修改已保留，开始制作时会按新设置重新增强。</p>
+			{/if}
 
-				{#if approveFirst && prepared && !prepStale && !preparing}
-					<div class="space-y-2 rounded-xl bg-gray-50 p-3 ring-1 ring-gray-200/70 dark:bg-gray-900/60 dark:ring-white/10" data-video-script-review>
-						<div class="text-xs font-semibold text-gray-800 dark:text-gray-100">剧本由你拍板</div>
-						<p class="text-xs leading-5 text-gray-500 dark:text-gray-400">上面就是要交给制作者的剧本。可以直接改字；想让 {flowSummaryWriter} 重写哪里，写在下面。满意就点「开始制作」。</p>
+			<div class="px-4 empty:hidden"><StudioPrepPanel job={prepJob} result={prepared?.result ?? null} model={prepared?.model ?? ''} onCancel={cancelPrep} onUndo={undoPrep} /></div>
+
+			{#if approveFirst && prepared && !prepStale && !preparing}
+				<div class="vs-sub space-y-2" data-video-script-review>
+					<span class="dk-code" style="color: hsl(var(--tm-violet))">剧本由你拍板</span>
+					<p class="text-xs leading-5 text-gray-500 dark:text-gray-400">上面就是要交给制作者的剧本。可以直接改字；想让 {flowSummaryWriter} 重写哪里，写在下面。满意就点「开始制作」。</p>
+					<div class="flex flex-col gap-2 sm:flex-row sm:items-end">
 						<textarea
 							bind:value={scriptFeedback}
 							rows="2"
 							maxlength={SCRIPT_FEEDBACK_MAX}
 							placeholder="例如：开场钩子换成反差反转；中段少讲道理多给画面；结尾留一句金句"
-							class="max-h-[40vh] w-full resize-y rounded-xl border border-gray-200/60 bg-white/85 p-2.5 text-base leading-6 text-gray-900 outline-none placeholder:text-gray-400 sm:text-sm dark:border-gray-700/50 dark:bg-gray-900/70 dark:text-gray-100 dark:placeholder:text-gray-500"
+							class="vs-well max-h-[40vh] w-full flex-1 resize-y p-2.5 text-base leading-6 sm:text-sm"
 							data-video-script-feedback
 						/>
-						<div class="flex justify-end">
-							<button
-								type="button"
-								class="inline-flex h-9 items-center gap-1 rounded-full px-3.5 text-xs font-medium text-gray-700 ring-1 ring-gray-300 transition hover:bg-gray-100 disabled:opacity-50 dark:text-gray-200 dark:ring-gray-600 dark:hover:bg-gray-800"
-								disabled={!scriptFeedback.trim() || starting}
-								on:click={reviseScript}
-								data-video-script-revise
-							>
-								<Sparkles className="size-3.5" strokeWidth="2" />
-								<span>按意见改</span>
-							</button>
-						</div>
+						<button
+							type="button"
+							class="sc-opt shrink-0 justify-center !py-1.5"
+							disabled={!scriptFeedback.trim() || starting}
+							on:click={reviseScript}
+							data-video-script-revise
+						>
+							<Sparkles className="size-3.5" strokeWidth="2" />
+							<span>按意见改</span>
+						</button>
 					</div>
-				{/if}
+				</div>
+			{/if}
 
-				<div class="flex flex-wrap items-center gap-2" data-video-attachments>
+			{#if attachments.length}
+				<div class="flex flex-wrap items-center gap-2 px-4 pb-2" data-video-attachments>
 					{#each attachments as item (item.key)}
 						<div class="relative shrink-0" title={item.name}>
 							{#if item.kind === 'image' && item.preview}
@@ -1196,42 +1197,114 @@
 							</button>
 						</div>
 					{/each}
-					{#if attachments.length < MAX_ATTACHMENTS}
-						<button
-							type="button"
-							class="inline-flex items-center gap-1.5 rounded-full border border-dashed border-gray-300 px-3 py-1.5 text-xs text-gray-600 transition hover:border-gray-400 hover:bg-gray-50 dark:border-gray-700 dark:text-gray-300 dark:hover:bg-gray-800"
-							on:click={() => fileInput?.click()}
-							data-video-add-file
+					<span class="text-2xs text-gray-500 dark:text-gray-400">{uploading ? '上传中…' : '执行者会先看这些再动手'}</span>
+				</div>
+			{/if}
+
+			<div class="vs-bar">
+				<input
+					bind:this={fileInput}
+					type="file"
+					multiple
+					hidden
+					on:change={(event) => {
+						const input = event.currentTarget;
+						void addFiles(input.files);
+						input.value = '';
+					}}
+				/>
+				{#if attachments.length < MAX_ATTACHMENTS}
+					<button
+						type="button"
+						class="sc-opt"
+						title={isMv ? '可选 · LRC / SRT 歌词文件（歌曲在「歌曲」里单独选）' : '可选 · 参考爆款视频、图片素材或脚本，也可以粘贴或拖进来'}
+						on:click={() => fileInput?.click()}
+						data-video-add-file
+					>
+						<svg class="size-3.5" viewBox="0 0 16 16" fill="none" aria-hidden="true"
+							><path d="M10.5 4.5 5.4 9.6a1.6 1.6 0 0 0 2.3 2.3l5.2-5.2a3 3 0 0 0-4.3-4.3L3.4 7.6a4.4 4.4 0 0 0 6.2 6.2l4-4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" /></svg
+						>{isMv ? '歌词文件' : '参考附件'}{attachments.length ? ` ${attachments.length}` : ''}
+					</button>
+				{/if}
+				{#if idea.trim() && !isMv}
+					<button
+						type="button"
+						class="sc-opt"
+						disabled={preparing}
+						title="按「视频剧本流程」（设置 → 界面 → 对话）把需求写成剧本（需要时先联网查资料、先交给精答或讨论），写好的放回这里"
+						on:click={enhance}
+						data-video-enhance
+					>
+						<Sparkles className="size-3.5" strokeWidth="2" />
+						<span>{prepared ? '再增强' : '增强'}</span>
+					</button>
+					<button
+						type="button"
+						class="sc-opt"
+						disabled={preparing}
+						on:click={() => {
+							idea = '';
+							prepared = null;
+							ideaBox?.focus();
+						}}>清空</button
+					>
+				{/if}
+				<div class="ml-auto flex shrink-0 items-center gap-2">
+					<kbd class="hidden rounded-md px-1.5 py-0.5 font-mono text-2xs text-gray-400 sm:inline-block" title="快捷键开始">Ctrl ↵</kbd>
+					<button type="submit" class="tm-btn-primary max-sm:!px-3" disabled={!!blocked || starting} title={blocked} data-video-start>
+						<span>{preparing ? (approveFirst ? '写剧本中…' : '增强中…') : starting ? '发出中…' : scriptPending ? '先写剧本' : '开始制作'}</span>
+						<svg class="size-3.5" viewBox="0 0 16 16" fill="none" aria-hidden="true"
+							><path d="M3 8h9.5M8.5 4l4 4-4 4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" /></svg
 						>
-							<span aria-hidden="true">＋</span> 添加参考附件
-						</button>
-					{/if}
-					<span class="text-xs text-gray-500 dark:text-gray-400">
-						{uploading
-							? '上传中…'
-							: attachments.length
-								? '执行者会先看这些再动手'
-								: isMv
-									? '可选 · LRC / SRT 歌词文件（歌曲在下面单独选）'
-									: '可选 · 参考爆款视频、图片素材或脚本，可粘贴或拖进来'}
-					</span>
-					<input
-						bind:this={fileInput}
-						type="file"
-						multiple
-						hidden
-						on:change={(event) => {
-							const input = event.currentTarget;
-							void addFiles(input.files);
-							input.value = '';
-						}}
-					/>
+					</button>
 				</div>
 			</div>
 
+			<!-- read-outs: what this video will be made with -->
+			<div class="vs-foot">
+				<div class="flex flex-wrap items-center gap-1.5">
+					<span class="dk-chip vs-num">{settings.frame}</span>
+					{#if !isMv}
+						<span class="dk-chip">{lengthSummary}{musicReady ? ' · 配乐已定' : ''}</span>
+						<span class="dk-chip" data-tone="hue">{resolvedStyleLabel}</span>
+						{#if settings.frame === '9:16'}<span class="dk-chip" data-tone="hue">抖音优化</span>{/if}
+						<span class="dk-chip">{activeVoiceLabel}</span>
+					{:else}
+						<span class="dk-chip" data-tone="hue">动画 MV · {resolvedStyleLabel}</span>
+					{/if}
+					<span class="dk-chip">{maker.label} · {place.label}</span>
+				</div>
+				<p class="mt-1.5 text-2xs leading-relaxed {blocked ? 'text-amber-700 dark:text-amber-300' : 'text-gray-500 dark:text-gray-400'}" data-video-status data-video-blocked={blocked || undefined}>
+					{blocked || nextStep}
+				</p>
+			</div>
+		</div>
+
+		<!-- 参数舱 + 配乐 -->
+		<div class="grid gap-3 tab:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]">
+			<DeckPanel kind="video" code="01" title="参数" class="h-full" data-video-settings>
+				<span slot="meta" class="text-2xs text-gray-500 dark:text-gray-400 max-sm:hidden">只问你知道的，其余交给制作者</span>
+				<div class="dk-panel-body">
+					<VideoParams
+						bind:settings
+						mv={isMv}
+						musicSeconds={music?.seconds ?? null}
+						hasMusic={!!music}
+						{followsMusic}
+						{musicTooLong}
+						{starting}
+						{pc}
+						{pcRefreshing}
+						onFollowMusic={followMusic}
+						onLength={setLength}
+						onRefreshPc={() => void refreshPcStatus(true)}
+					/>
+				</div>
+			</DeckPanel>
+
 			<!-- svelte-ignore a11y-no-static-element-interactions -->
 			<div
-				class="glass-item p-4 space-y-3"
+				class="min-w-0"
 				data-video-music
 				on:dragover={(event) => {
 					if (event.dataTransfer?.types?.includes('Files')) event.preventDefault();
@@ -1242,152 +1315,129 @@
 					void uploadMusic(event.dataTransfer.files[0]);
 				}}
 			>
-				<div class="flex items-start justify-between gap-2">
-					<div class="min-w-0">
-						<div class="text-sm font-semibold text-gray-900 dark:text-gray-100">{isMv ? '歌曲' : '背景音乐'}</div>
-						<div class="mt-0.5 text-xs text-gray-500 dark:text-gray-400">
-							{isMv ? '必选 · 成片和这首歌一样长，画面跟着节拍和歌词走' : '可选 · 先选热门 BGM，转场卡在鼓点与高潮上'}
-						</div>
-					</div>
-					{#if music}
-						<span class="flex shrink-0 items-center gap-1">
-							<button type="button" class="h-8 rounded-full px-2.5 text-xs text-gray-500 transition hover:bg-gray-100 hover:text-gray-800 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-gray-200" on:click={() => musicInput?.click()} data-video-music-replace>更换</button>
-							<button type="button" class="h-8 rounded-full px-2.5 text-xs text-gray-500 transition hover:bg-gray-100 hover:text-red-600 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-red-400" on:click={dropMusic} data-video-music-remove>移除</button>
-						</span>
-					{/if}
-				</div>
-
-				{#if music}
-					{@const key = music.key}
-					<div class="flex items-center gap-3 rounded-xl bg-gray-50 p-2.5 ring-1 ring-gray-200/70 dark:bg-gray-900/60 dark:ring-white/10" data-video-music-picked={music.id || 'uploading'}>
-						<span class="relative grid size-10 shrink-0 place-items-center rounded-lg bg-gray-900 text-white dark:bg-white dark:text-gray-900" aria-hidden="true">
-							<svg class="size-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13" /><circle cx="6" cy="18" r="3" /><circle cx="18" cy="16" r="3" /></svg>
-							{#if music.uploading}
-								<UploadProgress progress={music.progress} className="absolute inset-0 rounded-lg bg-black/55 text-white pointer-events-none" ringClassName="size-8" />
+				<DeckPanel kind="video" code="02" title={isMv ? '歌曲' : '背景音乐'} class="h-full">
+					<span slot="meta" class="text-2xs {isMv && !music ? 'text-amber-700 dark:text-amber-300' : 'text-gray-500 dark:text-gray-400'}">{isMv ? '必选' : '可选'}</span>
+					<svelte:fragment slot="actions">
+						{#if music}
+							<button type="button" class="sc-opt !py-0.5" on:click={() => musicInput?.click()} data-video-music-replace>更换</button>
+							<button type="button" class="sc-opt !py-0.5 hover:!text-red-600" on:click={dropMusic} data-video-music-remove>移除</button>
+						{/if}
+					</svelte:fragment>
+					<div class="dk-panel-body space-y-3">
+						{#if music}
+							{@const key = music.key}
+							<div class="vs-track" data-video-music-picked={music.id || 'uploading'}>
+								<span class="vs-disc" aria-hidden="true">
+									<svg class="size-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13" /><circle cx="6" cy="18" r="3" /><circle cx="18" cy="16" r="3" /></svg>
+									{#if music.uploading}
+										<UploadProgress progress={music.progress} className="absolute inset-0 rounded-lg bg-black/55 text-white pointer-events-none" ringClassName="size-8" />
+									{/if}
+								</span>
+								<div class="min-w-0 flex-1">
+									<div class="truncate text-sm font-medium text-gray-800 dark:text-gray-100" title={music.name}>{music.name}</div>
+									<div class="vs-num text-xs text-gray-500 dark:text-gray-400">
+										{music.seconds ? clockLabel(music.seconds) : music.reading ? '读取时长…' : 'MP3'}{music.size ? ` · ${formatFileSize(music.size)}` : ''}{music.uploading ? ' · 上传中' : ''}
+									</div>
+								</div>
+							</div>
+							{#key key}
+								<!-- svelte-ignore a11y-media-has-caption -->
+								<audio
+									src={music.url}
+									controls
+									preload="metadata"
+									class="h-9 w-full"
+									use:musicPlayer={key}
+									on:loadedmetadata={(event) => onMusicMetadata(key, event.currentTarget)}
+									on:durationchange={(event) => onMusicMetadata(key, event.currentTarget)}
+									on:error={() => onMusicError(key)}
+									data-video-music-player
+								/>
+							{/key}
+							{#if !isMv}
+								<div class="flex flex-wrap gap-1.5">
+									<button type="button" class={followsMusic ? chipOn : chip} disabled={musicTooLong} on:click={() => (settings = { ...settings, musicFit: 'full' })} data-video-music-fit="full">
+										跟音乐一样长{music.seconds ? `（${clockLabel(music.seconds)}）` : ''}
+									</button>
+									<button type="button" class={!followsMusic ? chipOn : chip} on:click={() => (settings = { ...settings, musicFit: 'trim' })} data-video-music-fit="trim">
+										截取到 {settings.seconds >= 60 ? `${settings.seconds / 60} 分钟` : `${settings.seconds} 秒`}
+									</button>
+								</div>
+								<p class="text-2xs leading-relaxed text-gray-500 dark:text-gray-400" data-video-music-hint>
+									{musicTooLong
+										? `音乐超过 ${MUSIC_MAX_SECONDS / 60} 分钟，按选的时长从开头截取`
+										: followsMusic
+											? '成片和这首音乐一样长，转场卡在节拍上'
+											: `音乐从开头截取、结尾淡出${music.seconds && music.seconds < settings.seconds ? '；音乐比视频短，会循环' : ''}`}
+								</p>
+							{:else}
+								<p class="text-2xs text-gray-500 dark:text-gray-400">成片和这首歌一样长，画面跟着节拍和歌词走。</p>
 							{/if}
-						</span>
-						<div class="min-w-0 flex-1">
-							<div class="truncate text-sm font-medium text-gray-800 dark:text-gray-100" title={music.name}>{music.name}</div>
-							<div class="text-xs text-gray-500 dark:text-gray-400">
-								{music.seconds ? clockLabel(music.seconds) : music.reading ? '读取时长…' : 'MP3'}{music.size ? ` · ${formatFileSize(music.size)}` : ''}{music.uploading ? ' · 上传中' : ''}
-							</div>
-						</div>
-					</div>
-					{#key key}
-						<!-- svelte-ignore a11y-media-has-caption -->
-						<audio
-							src={music.url}
-							controls
-							preload="metadata"
-							class="h-9 w-full"
-							use:musicPlayer={key}
-							on:loadedmetadata={(event) => onMusicMetadata(key, event.currentTarget)}
-							on:durationchange={(event) => onMusicMetadata(key, event.currentTarget)}
-							on:error={() => onMusicError(key)}
-							data-video-music-player
-						/>
-					{/key}
-					{#if !isMv}
-					<div class="flex flex-wrap gap-1.5">
-						<button type="button" class={followsMusic ? chipOn : chip} disabled={musicTooLong} on:click={() => (settings = { ...settings, musicFit: 'full' })} data-video-music-fit="full">
-							跟音乐一样长{music.seconds ? `（${clockLabel(music.seconds)}）` : ''}
-						</button>
-						<button type="button" class={!followsMusic ? chipOn : chip} on:click={() => (settings = { ...settings, musicFit: 'trim' })} data-video-music-fit="trim">
-							截取到 {settings.seconds >= 60 ? `${settings.seconds / 60} 分钟` : `${settings.seconds} 秒`}
-						</button>
-					</div>
-					<p class="text-xs leading-relaxed text-gray-500 dark:text-gray-400" data-video-music-hint>
-						{musicTooLong
-							? `音乐超过 ${MUSIC_MAX_SECONDS / 60} 分钟，按右边选的时长从开头截取`
-							: followsMusic
-								? '成片和这首音乐一样长，转场卡在节拍上；交付前核验成片里确实是这首音乐'
-								: `成片约 ${settings.seconds} 秒，音乐从开头截取、结尾淡出${music.seconds && music.seconds < settings.seconds ? '；音乐比视频短，会循环' : ''}`}
-					</p>
-					{/if}
-				{:else}
-					<div class="flex flex-wrap items-center gap-2">
-						<button
-							type="button"
-							class="inline-flex items-center gap-1.5 rounded-full border border-dashed border-gray-300 px-3 py-1.5 text-xs text-gray-600 transition hover:border-gray-400 hover:bg-gray-50 dark:border-gray-700 dark:text-gray-300 dark:hover:bg-gray-800"
-							on:click={() => musicInput?.click()}
-							data-video-music-upload
-						>
-							<span aria-hidden="true">＋</span> 上传 MP3
-						</button>
-						<span class="text-xs text-gray-500 dark:text-gray-400">MP3，最大 {MUSIC_MAX_BYTES / 1024 / 1024} MB，可拖进来</span>
-					</div>
-					{#if recentMusic.length}
-						<div class="space-y-1.5" data-video-music-recent>
-							<div class="text-xs font-medium text-gray-500 dark:text-gray-400">用以前上传的</div>
-							<div class="flex flex-wrap gap-1.5">
-								{#each recentMusic.slice(0, 6) as m (m.id)}
-									<span class="inline-flex max-w-[16rem] items-center rounded-full border border-gray-200/70 bg-white/80 dark:border-gray-700/60 dark:bg-white/[0.03]">
-										<button type="button" class="min-w-0 truncate py-1.5 pl-3 pr-1 text-xs font-medium text-gray-600 hover:text-gray-900 dark:text-gray-300 dark:hover:text-white" title={m.name} on:click={() => pickMusic(m)} data-video-music-pick={m.id}>♪ {m.name}</button>
-										<button type="button" class="shrink-0 rounded-full px-2 py-1.5 text-gray-400 hover:text-red-600 dark:hover:text-red-400" aria-label="删除 {m.name}" title="删除这首音乐（文件一起删）" on:click={() => removeMusic(m)} data-video-music-delete={m.id}>×</button>
+						{:else}
+							<button type="button" class="vs-drop" on:click={() => musicInput?.click()} data-video-music-upload>
+								<span class="vs-drop-icon" aria-hidden="true">＋</span>
+								<span class="min-w-0 text-left">
+									<span class="block text-xs font-medium text-gray-800 dark:text-gray-100">上传 MP3</span>
+									<span class="block text-2xs text-gray-500 dark:text-gray-400">
+										最大 {MUSIC_MAX_BYTES / 1024 / 1024} MB，可拖进来 · {isMv ? '成片和这首歌一样长' : '转场卡在鼓点与高潮上'}
 									</span>
-								{/each}
-							</div>
-						</div>
-					{/if}
-				{/if}
-				<input
-					bind:this={musicInput}
-					type="file"
-					accept=".mp3,audio/mpeg"
-					hidden
-					on:change={(event) => {
-						const input = event.currentTarget;
-						void uploadMusic(input.files?.[0]);
-						input.value = '';
-					}}
-					data-video-music-input
+								</span>
+							</button>
+							{#if recentMusic.length}
+								<div class="space-y-1.5" data-video-music-recent>
+									<div class="dk-code dk-code-dim">用以前上传的</div>
+									<div class="flex flex-wrap gap-1.5">
+										{#each recentMusic.slice(0, 6) as m (m.id)}
+											<span class="sc-opt !gap-0 !p-0 max-w-[16rem]">
+												<button type="button" class="min-w-0 truncate py-1 pl-2.5 pr-1 text-left" title={m.name} on:click={() => pickMusic(m)} data-video-music-pick={m.id}>♪ {m.name}</button>
+												<button type="button" class="shrink-0 rounded-full px-2 py-1 text-gray-400 hover:text-red-600 dark:hover:text-red-400" aria-label="删除 {m.name}" title="删除这首音乐（文件一起删）" on:click={() => removeMusic(m)} data-video-music-delete={m.id}>×</button>
+											</span>
+										{/each}
+									</div>
+								</div>
+							{/if}
+						{/if}
+						<input
+							bind:this={musicInput}
+							type="file"
+							accept=".mp3,audio/mpeg"
+							hidden
+							on:change={(event) => {
+								const input = event.currentTarget;
+								void uploadMusic(input.files?.[0]);
+								input.value = '';
+							}}
+							data-video-music-input
+						/>
+					</div>
+				</DeckPanel>
+			</div>
+		</div>
+
+		<!-- 画风 (做法, layout and JIZURA are the maker's call) -->
+		<DeckPanel kind="video" code="03" title={isMv ? '卡通 / 动画画风' : '动画画风'}>
+			<span slot="meta" class="truncate text-2xs text-gray-500 dark:text-gray-400 max-sm:hidden">当前：<b class="font-semibold" style="color: hsl(var(--sc-hue))">{resolvedStyleLabel}</b></span>
+			<div class="dk-panel-body">
+				<VideoStylePicker
+					title={isMv ? '卡通 / 动画画风' : '动画画风'}
+					mvMode={isMv}
+					value={settings.style}
+					custom={settings.customStyle}
+					appearance={settings.appearance}
+					recipe={isMv ? 'explainer' : ''}
+					onAppearance={(appearance) => (settings = { ...settings, appearance })}
+					disabled={preparing || starting}
+					{hasReference}
+					pick={stylePick}
+					onChange={(style, customStyle) => (settings = { ...settings, style, customStyle })}
 				/>
 			</div>
+		</DeckPanel>
 
-			<!-- Launch bar with live summary pills -->
-			<div class="glass-item p-3.5 space-y-2.5" data-video-launch>
-				<div class="flex flex-wrap items-center gap-1.5 text-2xs">
-					<span class="rounded-full bg-gray-100 px-2 py-0.5 font-medium text-gray-700 dark:bg-gray-800 dark:text-gray-200">{settings.frame}</span>
-					{#if !isMv}
-						<span class="rounded-full bg-gray-100 px-2 py-0.5 font-medium text-gray-700 dark:bg-gray-800 dark:text-gray-200">{lengthSummary}</span>
-						<span class="sc-lit-badge rounded-full px-2 py-0.5 font-medium">{resolvedStyleLabel}</span>
-						{#if settings.frame === '9:16'}
-							<span class="sc-lit-badge rounded-full px-2 py-0.5 font-medium">抖音优化</span>
-						{/if}
-						<span class="rounded-full bg-gray-100 px-2 py-0.5 text-gray-600 dark:bg-gray-800 dark:text-gray-300">{activeVoiceLabel}</span>
-					{:else}
-						<span class="sc-lit-badge rounded-full px-2 py-0.5 font-medium">动画 MV · {resolvedStyleLabel}</span>
-					{/if}
-					<span class="rounded-full bg-gray-100 px-2 py-0.5 text-gray-600 dark:bg-gray-800 dark:text-gray-300">{maker.label} · {place.label}</span>
-					{#if !isMv && scriptFlow}
-						<a
-							href="/settings/interface?tab=chat"
-							class="rounded-full bg-gray-100 px-2 py-0.5 text-gray-600 hover:text-gray-900 dark:bg-gray-800 dark:text-gray-300 dark:hover:text-white"
-							title="在 设置 → 界面 → 对话 里改谁写剧本、谁复核、谁拍板"
-							data-video-script-flow>{flowSummary(scriptFlow)}</a
-						>
-					{/if}
-				</div>
-				<div class="flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-between">
-					<span class="text-xs text-gray-500 dark:text-gray-400" data-video-status data-video-blocked={blocked || undefined}>
-						{blocked ||
-							(isMv
-								? `交给 ${maker.label} · 动画 MV（${resolvedStyleLabel}，形式自动）· 跟歌一样长 · ${place.label}渲染，同时记成一个对话`
-								: `交给 ${maker.label} · ${resolvedStyleLabel} · ${lengthSummary}${musicReady ? ' · 配乐已定' : ''} · ${place.label}渲染，做法与节奏自动选，${scriptPending ? '先写剧本给你确认，确定后再' : `在这里${!prepared || prepStale ? '先增强需求再' : ''}`}制作，同时记成一个对话`)}
-					</span>
-					<button type="submit" class="workspace-primary-button w-full shrink-0 sm:w-auto sm:min-w-36" disabled={!!blocked || starting} title={blocked} data-video-start>
-						<SidebarModeIcon mode="video" className="size-4" />
-						<span>{preparing ? (approveFirst ? '写剧本中…' : '增强中…') : starting ? '发出中…' : scriptPending ? '先写剧本' : '开始制作'}</span>
-					</button>
-				</div>
-			</div>
-
-			{#if tasks.length}
-				<div class="glass-item p-4 space-y-3" data-video-tasks>
-					<div class="flex items-center justify-between gap-2">
-						<div class="text-sm font-semibold text-gray-900 dark:text-gray-100">制作任务</div>
-						<span class="text-xs text-gray-500 dark:text-gray-400">可以离开这页，做好后自动进视频库</span>
-					</div>
+		{#if tasks.length}
+			<DeckPanel kind="video" code="RUN" title="制作任务" tone={liveTasks ? 'run' : null} data-video-tasks>
+				<span slot="meta" class="truncate text-2xs text-gray-500 dark:text-gray-400 max-sm:hidden">可以离开这页，做好后自动进视频库</span>
+				<div class="dk-panel-body space-y-3">
 					{#each visibleTasks as task (task.chatId)}
 						<VideoTaskCard
 							{task}
@@ -1403,7 +1453,7 @@
 						<div class="flex flex-wrap items-center justify-between gap-2">
 							<button
 								type="button"
-								class="rounded-lg py-1 text-xs text-gray-600 hover:text-gray-900 dark:text-gray-400 dark:hover:text-gray-100"
+								class="sc-opt"
 								aria-expanded={showTaskHistory}
 								aria-controls="video-task-history"
 								on:click={() => (showTaskHistory = !showTaskHistory)}
@@ -1423,215 +1473,47 @@
 						</div>
 					{/if}
 				</div>
-			{/if}
+			</DeckPanel>
+		{/if}
 
-			{#if videos.length}
-				<div class="glass-item p-4 space-y-3" data-video-recent>
-					<div class="flex items-center justify-between">
-						<div class="text-sm font-semibold text-gray-900 dark:text-gray-100">最近做好的</div>
-						<button type="button" class="text-xs text-gray-500 hover:text-gray-800 dark:text-gray-400 dark:hover:text-gray-200" on:click={() => setTab('library')}>全部视频 →</button>
-					</div>
-					<div class="grid grid-cols-2 gap-2 sm:grid-cols-3">
-						{#each videos.slice(0, 3) as video (video.id)}
-							<button type="button" class="group min-w-0 text-left" on:click={() => play(video)}>
-								<div class="relative aspect-video overflow-hidden rounded-lg bg-gray-950">
-									{#if videoPoster(video)}
-										<img
-											src={videoPoster(video)}
-											alt=""
-											loading="lazy"
-											class="size-full {portraitIds[video.id] ? 'object-contain' : 'object-cover'}"
-											data-video-cover={video.cover ? video.id : undefined}
-											data-video-thumb={video.cover ? undefined : video.id}
-											on:load={(e) => markPosterShape(video.id, e)}
-											on:error={hideBroken}
-										/>
-									{/if}
-									<span class="absolute inset-0 grid place-items-center bg-black/10 opacity-80 transition group-hover:bg-black/25">
-										<span class="grid size-8 place-items-center rounded-full bg-white/90 text-gray-900 shadow">▶</span>
-									</span>
-								</div>
-								<div class="mt-1 truncate text-xs text-gray-600 dark:text-gray-300">{videoTitle(video)}</div>
-							</button>
-						{/each}
-					</div>
-				</div>
-			{/if}
-		</section>
-
-		<section class="flex min-w-0 flex-col gap-3.5" data-video-settings>
-			<!-- Card 1: what only the user knows: frame, length, voice, subtitles -->
-			<div class="glass-item p-4 space-y-3.5" data-video-basics>
-				<div class="grid gap-3 sm:grid-cols-2">
-					<div class="space-y-1.5">
-						<div class="text-xs font-medium text-gray-500 dark:text-gray-400">画幅</div>
-						<div class="flex flex-wrap gap-1.5">
-							{#each VIDEO_FRAMES as f (f.key)}
-								<button type="button" class={settings.frame === f.key ? chipOn : chip} on:click={() => (settings = { ...settings, frame: f.key })} title={f.size} data-video-frame={f.key}>
-									{f.label} {f.key}{#if f.tag}<span class="ml-1 opacity-75">· {f.tag}</span>{/if}
-								</button>
-							{/each}
-						</div>
-					</div>
-					{#if !isMv}
-					<div class="space-y-1.5">
-						<div class="text-xs font-medium text-gray-500 dark:text-gray-400">
-							时长{followsMusic ? ` · 跟背景音乐${music?.seconds ? `（${clockLabel(music.seconds)}）` : ''}` : ''}
-						</div>
-						<div class="flex flex-wrap gap-1.5">
-							<button
-								type="button"
-								class={followsMusic ? chipOn : chip}
-								disabled={musicTooLong}
-								title={music ? '' : '上传一首 MP3，成片和它一样长（适合把 MP3 做成 MP4）'}
-								on:click={followMusic}
-								data-video-length="music"
-							>
-								跟随音乐{music?.seconds ? `（${clockLabel(music.seconds)}）` : ''}
-							</button>
-							{#each VIDEO_LENGTHS as s}
-								<button type="button" class={settings.seconds === s && !followsMusic ? chipOn : chip} on:click={() => setLength(s)} data-video-length={s}>
-									{s >= 60 ? `${s / 60} 分钟` : `${s} 秒`}
-								</button>
-							{/each}
-						</div>
-					</div>
-					<div class="space-y-1.5">
-						<div class="text-xs font-medium text-gray-500 dark:text-gray-400">配音</div>
-						<div class="flex flex-wrap gap-1.5">
-							{#each VIDEO_VOICES as v (v.key)}
-								<button type="button" class={settings.voice === v.key ? chipOn : chip} on:click={() => (settings = { ...settings, voice: v.key })} data-video-voice={v.key || 'none'}>
-									{v.label}
-								</button>
-							{/each}
-						</div>
-					</div>
-					<div class="space-y-1.5">
-						<div class="text-xs font-medium text-gray-500 dark:text-gray-400">字幕</div>
-						<div class="flex flex-wrap gap-1.5">
-							<button type="button" class={settings.subtitles ? chipOn : chip} on:click={() => (settings = { ...settings, subtitles: true })} data-video-subtitles="on">烧录字幕</button>
-							<button type="button" class={!settings.subtitles ? chipOn : chip} on:click={() => (settings = { ...settings, subtitles: false })} data-video-subtitles="off">不要字幕</button>
-						</div>
-						{#if settings.subtitles}
-							<div class="flex flex-wrap items-center gap-1.5" data-video-subtitle-styles>
-								<span class="text-2xs text-gray-500 dark:text-gray-400">样式</span>
-								{#each VIDEO_SUBTITLE_STYLES as option (option.key)}
-									<button type="button" class={(settings.subtitleStyle ?? 'cinema') === option.key ? chipOn : chip} aria-pressed={(settings.subtitleStyle ?? 'cinema') === option.key} on:click={() => (settings = { ...settings, subtitleStyle: option.key })} data-video-subtitle-style={option.key}>{option.label}</button>
-								{/each}
+		{#if videos.length}
+			<DeckPanel kind="video" code="LIB" title="最近做好的" data-video-recent>
+				<button slot="actions" type="button" class="text-xs text-gray-500 hover:text-gray-800 dark:text-gray-400 dark:hover:text-gray-200" on:click={() => setTab('library')}>全部视频 →</button>
+				<div class="dk-panel-body grid grid-cols-2 gap-2.5 fold:grid-cols-4">
+					{#each videos.slice(0, 4) as video (video.id)}
+						<button type="button" class="group min-w-0 text-left" on:click={() => play(video)}>
+							<div class="vs-thumb relative aspect-video overflow-hidden rounded-lg bg-gray-950">
+								{#if videoPoster(video)}
+									<img
+										src={videoPoster(video)}
+										alt=""
+										loading="lazy"
+										class="size-full {portraitIds[video.id] ? 'object-contain' : 'object-cover'}"
+										data-video-cover={video.cover ? video.id : undefined}
+										data-video-thumb={video.cover ? undefined : video.id}
+										on:load={(e) => markPosterShape(video.id, e)}
+										on:error={hideBroken}
+									/>
+								{/if}
+								<span class="absolute inset-0 grid place-items-center bg-black/10 opacity-80 transition group-hover:bg-black/25">
+									<span class="grid size-8 place-items-center rounded-full bg-white/90 text-gray-900 shadow">▶</span>
+								</span>
 							</div>
-							<p class="text-2xs leading-relaxed text-gray-500 dark:text-gray-400">{(settings.subtitleStyle ?? 'cinema') === 'box' ? '黑底条：原来的半透明黑底字幕' : '影视描边：无底盒，细描边加轻阴影'}；画面专注贴合字幕的动画演绎，不堆砌文字动效</p>
-						{/if}
-					</div>
-					{/if}
-				</div>
-				<p class="text-2xs leading-relaxed text-gray-500 dark:text-gray-400" data-video-auto-note>
-					{isMv
-						? '分屏还是全屏动画、JIZURA 动效基调由制作者按歌曲情绪和画幅自动选。'
-						: `做法、节奏、开场钩子和动画编排由制作者按内容自动选${settings.frame === '9:16' ? '；竖屏自动按抖音爆款规格做（双钩子、快切、安全区）' : ''}；有特别要求直接写进描述。`}
-				</p>
-			</div>
-
-			<!-- Card 2: the look (做法, layout and JIZURA are the maker's call) -->
-			<div class="glass-item p-4">
-				<VideoStylePicker
-					title={isMv ? '卡通 / 动画画风' : '动画画风'}
-					mvMode={isMv}
-					value={settings.style}
-					custom={settings.customStyle}
-					appearance={settings.appearance}
-					recipe={isMv ? 'explainer' : ''}
-					onAppearance={(appearance) => (settings = { ...settings, appearance })}
-					disabled={preparing || starting}
-					{hasReference}
-					pick={stylePick}
-					onChange={(style, customStyle) => (settings = { ...settings, style, customStyle })}
-				/>
-			</div>
-
-			<!-- Card 3: who makes it and where -->
-			<div class="glass-item p-4 space-y-3.5" data-video-pipeline>
-				<div class="flex flex-wrap items-center justify-between gap-2">
-					<div class="text-sm font-semibold text-gray-900 dark:text-gray-100">制作管线</div>
-					{#if pc}
-						<button
-							type="button"
-							class="flex min-w-0 items-center gap-1.5 rounded-full px-1.5 py-0.5 text-2xs text-gray-500 transition hover:bg-gray-100 hover:text-gray-800 disabled:opacity-60 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-gray-200"
-							title={pc.checkedAt ? `${new Date(pc.checkedAt).toLocaleString()} 检测；点击刷新状态` : '点击刷新家里电脑状态'}
-							disabled={pcRefreshing}
-							on:click={() => void refreshPcStatus(true)}
-							data-pc-status={pc.state}
-						>
-							<span
-								class="size-1.5 shrink-0 rounded-full {pc.state === 'ready'
-									? 'bg-emerald-500'
-									: pc.state === 'off' || pc.state === 'unknown'
-										? 'bg-gray-400'
-										: 'bg-amber-500'}"
-								aria-hidden="true"
-							/>
-							<span class="truncate">家里电脑{PC_LABEL[pc.state]}{pcAgo(pc.checkedAt) ? ` · ${pcAgo(pc.checkedAt)}` : ''}</span>
+							<div class="mt-1 truncate text-xs text-gray-600 dark:text-gray-300">{videoTitle(video)}</div>
 						</button>
-					{/if}
+					{/each}
 				</div>
+			</DeckPanel>
+		{/if}
 
-				<label class="block space-y-1.5">
-					<span class="block text-xs font-medium text-gray-500 dark:text-gray-400">谁来做</span>
-					<select
-						class="h-10 w-full rounded-xl border border-gray-200/70 bg-white/80 px-3 text-sm text-gray-800 outline-none transition focus:border-gray-400 dark:border-gray-700/60 dark:bg-gray-900/70 dark:text-gray-100"
-						value={settings.maker}
-						on:change={(event) => (settings = { ...settings, maker: VIDEO_MAKERS.find((m) => m.key === event.currentTarget.value)?.key ?? '' })}
-						disabled={starting}
-						data-video-maker-select
-					>
-						{#each VIDEO_MAKERS as m (m.key)}
-							<option value={m.key}>{m.label} · {m.sub}</option>
-						{/each}
-					</select>
-					<span class="block text-2xs leading-relaxed text-gray-500 dark:text-gray-400">
-						{settings.maker
-							? `消息前加 /${settings.maker}，由 ${maker.label} 在后台独占制作，做完把成片和报告发回对话。`
-							: 'Hermes 自己用视频技能制作，过程和成片都在对话里。'}
-					</span>
-				</label>
-
-				<div class="space-y-1.5">
-					<div class="text-xs font-medium text-gray-500 dark:text-gray-400">生成位置</div>
-					<div class="grid grid-cols-2 gap-1.5">
-						{#each VIDEO_PLACES as p (p.key)}
-							<button
-								type="button"
-								class="min-w-0 rounded-xl border px-2.5 py-1.5 text-left transition {settings.place === p.key
-									? 'sc-lit'
-									: 'border-gray-200/70 bg-white/70 text-gray-700 hover:border-gray-300 dark:border-gray-700/60 dark:bg-white/[0.03] dark:text-gray-200 dark:hover:border-gray-600'}"
-								aria-pressed={settings.place === p.key}
-								on:click={() => (settings = { ...settings, place: p.key })}
-								data-video-place={p.key}
-							>
-								<div class="truncate text-xs font-semibold">{p.label}</div>
-								<div class="truncate text-2xs opacity-70">{p.sub}</div>
-							</button>
-						{/each}
-					</div>
-					<p class="text-2xs leading-relaxed text-gray-500 dark:text-gray-400">
-						{settings.place === 'pc'
-							? pc?.state === 'on-wsl-hung'
-								? '家里电脑已开机但 WSL 无响应：将自动改在服务器渲染（渲染后可用 pc-video sync-to-pc 传到电脑 D 盘；需在电脑上运行 wsl --shutdown 或重启恢复 WSL）。'
-								: pc && pc.state !== 'ready' && pc.state !== 'unknown'
-									? '家里电脑现在不在线：会自动改在服务器渲染，成片回到这里（歌词 MV 要等电脑开机）。'
-									: '画面渲染和合成放到家里电脑（快约 4 倍），成片存在电脑的 D:\\HermesWork\\视频\\；电脑关机或 WSL 无响应时自动改在服务器做。'
-							: '全部在服务器上渲染，不用家里电脑。'}
-					</p>
-				</div>
-			</div>
-
-			<details class="glass-item p-4 group" data-video-brief>
-				<summary class="cursor-pointer select-none text-sm font-semibold text-gray-900 dark:text-gray-100">
-					发出去的需求
-					<span class="ml-1 text-xs font-normal text-gray-500 dark:text-gray-400">（按上面的选择自动写好）</span>
-				</summary>
-				<pre class="mt-3 max-h-80 overflow-auto whitespace-pre-wrap break-words rounded-xl bg-gray-50 p-3 text-xs leading-relaxed text-gray-700 dark:bg-gray-900/70 dark:text-gray-300">{brief}</pre>
-			</details>
-		</section>
+		<details class="dk-panel vs-brief" data-video-brief>
+			<summary class="dk-panel-head cursor-pointer select-none">
+				<span class="dk-code">OUT</span>
+				<span class="dk-panel-title">发出去的需求</span>
+				<span class="min-w-0 flex-1 truncate text-2xs text-gray-500 dark:text-gray-400">按上面的选择自动写好</span>
+			</summary>
+			<pre class="vs-well m-3 max-h-80 overflow-auto whitespace-pre-wrap break-words p-3 text-xs leading-relaxed text-gray-700 dark:text-gray-300">{brief}</pre>
+		</details>
 	</form>
 {:else}
 	<div class="workspace-section space-y-4" data-video-library>
@@ -1715,6 +1597,8 @@
 	</div>
 {/if}
 
+</div>
+
 {#if playing}
 	<Modal bind:show={playerOpen} size="3xl">
 		<div class="space-y-3 p-1" data-video-player>
@@ -1758,3 +1642,125 @@
 	confirmLabel="删除"
 	onConfirm={() => ask.run()}
 />
+
+<style>
+	/* the launch pad: the two kinds as bays, the chain under them (the 协作台 launch pad's grammar) */
+	.vs-modes {
+		padding: 0.75rem 0.75rem 0;
+	}
+	.vs-mode {
+		--wf-tone: var(--sc-hue);
+	}
+	.vs-flow {
+		margin-top: 0.75rem;
+		padding: 0.7rem 0.9rem 0.75rem;
+	}
+	/* the composer: the box you talk to the maker in (a neon conduit on the sci-fi layer) */
+	.vs-composer {
+		border-radius: 1.4rem;
+		border: 1px solid hsl(var(--tm-line));
+		background: hsl(var(--tm-surface));
+		box-shadow: var(--tm-shadow);
+		transition:
+			box-shadow 0.3s var(--tm-ease),
+			border-color 0.3s ease;
+	}
+	.vs-composer:focus-within {
+		border-color: hsl(var(--sc-hue) / 0.45);
+		box-shadow:
+			0 0 0 4px hsl(var(--sc-hue) / 0.1),
+			var(--tm-shadow-lift);
+	}
+	.vs-sub {
+		margin: 0 1rem 0.6rem;
+		padding-top: 0.6rem;
+		border-top: 1px solid hsl(var(--tm-line));
+	}
+	.vs-well {
+		border-radius: 0.75rem;
+		border: 1px solid hsl(var(--tm-line-strong));
+		background: hsl(var(--sc-well, var(--tm-surface-2)) / 0.6);
+		color: hsl(var(--tm-ink));
+		outline: none;
+	}
+	.vs-well:focus {
+		border-color: hsl(var(--sc-hue) / 0.5);
+	}
+	.vs-bar {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.5rem;
+		padding: 0.7rem 1rem;
+		border-top: 1px solid hsl(var(--tm-line));
+	}
+	.vs-foot {
+		padding: 0.6rem 1rem 0.75rem;
+		border-top: 1px solid hsl(var(--tm-line));
+		background: hsl(var(--tm-surface-2) / 0.5);
+		border-radius: 0 0 1.4rem 1.4rem;
+	}
+	.vs-num {
+		font-family: var(--font-mono, ui-monospace, monospace);
+		font-variant-numeric: tabular-nums;
+	}
+	/* the picked song: a disc and its name, like a track on a deck */
+	.vs-track {
+		display: flex;
+		align-items: center;
+		gap: 0.75rem;
+		padding: 0.6rem;
+		border-radius: 0.75rem;
+		border: 1px solid hsl(var(--sc-hue) / 0.3);
+		background: linear-gradient(to top, hsl(var(--sc-hue) / 0.08), transparent 80%);
+	}
+	.vs-disc {
+		position: relative;
+		display: grid;
+		width: 2.5rem;
+		height: 2.5rem;
+		flex: none;
+		place-items: center;
+		border-radius: 0.6rem;
+		color: hsl(var(--sc-hue));
+		background: hsl(var(--sc-hue) / 0.12);
+		box-shadow: inset 0 0 0 1px hsl(var(--sc-hue) / 0.3);
+	}
+	.vs-drop {
+		display: flex;
+		width: 100%;
+		align-items: center;
+		gap: 0.75rem;
+		padding: 0.75rem;
+		border-radius: 0.75rem;
+		border: 1px dashed hsl(var(--tm-line-strong));
+		transition:
+			border-color 0.15s ease,
+			background 0.15s ease;
+	}
+	.vs-drop:hover {
+		border-color: hsl(var(--sc-hue) / 0.55);
+		background: hsl(var(--sc-hue) / 0.05);
+	}
+	.vs-drop-icon {
+		display: grid;
+		width: 2.25rem;
+		height: 2.25rem;
+		flex: none;
+		place-items: center;
+		border-radius: 0.6rem;
+		font-size: 1.1rem;
+		color: hsl(var(--sc-hue));
+		background: hsl(var(--sc-hue) / 0.1);
+	}
+	.vs-brief > summary {
+		list-style: none;
+		border-bottom: 0;
+	}
+	.vs-brief > summary::-webkit-details-marker {
+		display: none;
+	}
+	.vs-brief[open] > summary {
+		border-bottom: 1px solid hsl(var(--tm-line));
+	}
+</style>

@@ -421,7 +421,8 @@ describe('Videos', () => {
 		expect(brief()).toContain('时长：跟背景音乐一样长（2:43）');
 		expect(brief()).toContain('音乐文件：夏日.mp3（2:43）');
 		expect(brief()).toContain('--check-music');
-		expect(target.querySelector('[data-video-status]').textContent).toContain('跟音乐 2:43 · 配乐已定');
+		// the read-outs beside 开始制作 say it
+		expect(target.querySelector('[data-video-launch]').textContent).toContain('跟音乐 2:43 · 配乐已定');
 		// a length chip cuts the music to it; 「跟音乐一样长」 goes back
 		target.querySelector('[data-video-length="60"]').click();
 		await sleep(10);

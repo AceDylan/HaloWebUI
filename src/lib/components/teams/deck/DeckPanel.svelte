@@ -14,6 +14,8 @@
 	/** The element: a landmark (section, aside) or a plain box. */
 	export let as: 'section' | 'div' | 'aside' | 'article' | 'header' = 'section';
 	export let label: string | null = null;
+	/** Whose hue lights it (data-sc-kind): the 协作台 by default; 视频工作台 borrows the frame. */
+	export let kind = 'team';
 	let className = '';
 	export { className as class };
 </script>
@@ -22,7 +24,7 @@
 	this={as}
 	class="dk-panel {className}"
 	data-tone={tone || undefined}
-	data-sc-kind="team"
+	data-sc-kind={kind}
 	aria-label={label ?? (title || null)}
 	{...$$restProps}
 >

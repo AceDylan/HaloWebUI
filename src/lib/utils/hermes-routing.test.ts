@@ -8,6 +8,8 @@ import {
 	describeChange,
 	diffRouting,
 	historySourceLabel,
+	MEDIA_FOLLOW_MAIN,
+	mediaModelLabel,
 	modelFamily,
 	modelLabel,
 	orderedAuxTasks,
@@ -204,6 +206,12 @@ describe('hermes routing helpers', () => {
 
 	it('labels models, families, sources and orders tasks', () => {
 		expect(modelLabel('')).toBe('跟随主模型');
+		expect(mediaModelLabel('')).toBe('不走首选');
+		expect(mediaModelLabel(MEDIA_FOLLOW_MAIN)).toBe('跟随主模型');
+		expect(mediaModelLabel('gpt-chat')).toBe('gpt-chat');
+		expect(
+			describeChange({ path: 'media.model', before: 'gpt-chat', after: MEDIA_FOLLOW_MAIN })
+		).toBe('媒体识别：gpt-chat → 跟随主模型');
 		expect(modelLabel('?openrouter/x')).toBe('其他：openrouter/x');
 		expect(modelLabel('openai-codex:gpt-6.2-sol')).toBe('Codex · gpt-6.2-sol');
 		expect(modelFamily('claude-chat')).toBe('claude');

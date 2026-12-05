@@ -923,4 +923,54 @@ describe('Hermes 模型 tabs', () => {
 		await waitFor(() => visible(root).join() === 'work', 'work tab');
 		await waitFor(() => card.querySelector('[data-work-editor="fast"]'), 'fast preset open');
 	});
+
+	it('lets media recognition follow the main model or pick a media-capable OAuth model', async () => {
+		const oauthModels = [
+			...models,
+			{
+				id: 'openai-codex:gpt-6.2-sol',
+				model: 'gpt-6.2-sol',
+				provider: 'openai-codex',
+				provider_label: 'ChatGPT / Codex',
+				auth_kind: 'oauth',
+				base_url: 'https://chatgpt.com/backend-api/codex',
+				api_mode: 'codex_responses',
+				vision: true,
+				media_capable: true
+			}
+		];
+		api.getHermesRouting.mockResolvedValue(
+			snapshot({
+				models: oauthModels,
+				auth_providers: [
+					{ slug: 'openai-codex', label: 'ChatGPT / Codex', logged_in: true, model_count: 1 }
+				],
+				routing: {
+					...routing(),
+					main: 'openai-codex:gpt-6.2-sol',
+					media: { model: 'gpt-chat', timeout: 300 }
+				}
+			})
+		);
+
+		const root = await mount();
+		tabButton(root, '后台任务')!.click();
+		await sleep(20);
+
+		const mediaSection = root.querySelector('[data-section="media"]')!;
+		expect(mediaSection.querySelector('[data-oauth-picker]')).toBeTruthy();
+
+		const followBtn = mediaSection.querySelector('[role="radio"][data-model="main"]') as HTMLElement;
+		expect(followBtn).toBeTruthy();
+		expect(text(followBtn)).toBe('跟随主模型');
+		followBtn.click();
+		await sleep(20);
+
+		expect(followBtn.getAttribute('aria-checked')).toBe('true');
+		expect(text(mediaSection.querySelector('[data-media-follow-hint]'))).toContain(
+			'Codex · gpt-6.2-sol'
+		);
+		expect(text(root.querySelector('[data-lane="media"]'))).toContain('跟随主模型');
+		expect(text(root.querySelector('[data-lane="media"]'))).not.toContain('main');
+	});
 });

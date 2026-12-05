@@ -18,6 +18,7 @@ export const ROUTING_MAX_FALLBACKS = 3;
 export const ROUTING_MAX_AUX_FALLBACKS = 2;
 export const MEDIA_TIMEOUT_MIN = 30;
 export const MEDIA_TIMEOUT_MAX = 600;
+export const MEDIA_FOLLOW_MAIN = 'main';
 
 export const isValidMediaTimeout = (value: unknown): boolean =>
 	typeof value === 'number' &&
@@ -107,6 +108,9 @@ export const modelLabel = (id: string, empty = '跟随主模型') => {
 	return id;
 };
 
+export const mediaModelLabel = (id: string) =>
+	id === MEDIA_FOLLOW_MAIN ? '跟随主模型' : modelLabel(id, '不走首选');
+
 export type ModelFamily = 'gpt' | 'deepseek' | 'gemini' | 'claude' | 'other';
 
 export const modelFamily = (id: string): ModelFamily => {
@@ -187,7 +191,7 @@ const valueLabel = (path: string, value: unknown) => {
 		return value.length ? value.map((v) => modelLabel(String(v))).join(' › ') : '无';
 	if (path === 'media.timeout')
 		return typeof value === 'number' && !Number.isNaN(value) ? `${value} 秒` : '未填';
-	if (path === 'media.model') return modelLabel(String(value ?? ''), '不走首选');
+	if (path === 'media.model') return mediaModelLabel(String(value ?? ''));
 	if (path === 'reasoning_effort') return effortLabel(value, '未设');
 	if (path.startsWith('reasoning_overrides.')) return effortLabel(value, '跟随全局');
 	return modelLabel(String(value ?? ''));

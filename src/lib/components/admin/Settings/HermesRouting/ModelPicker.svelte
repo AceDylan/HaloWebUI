@@ -14,6 +14,7 @@
 	export let value = '';
 	export let models: string[] = [];
 	export let emptyLabel = '';
+	export let extraOptions: { id: string; label: string; follow?: boolean }[] = [];
 	export let compact = false;
 	export let label = '';
 	export let oauthLabel = '已登录模型';
@@ -23,7 +24,8 @@
 		if (id !== value) dispatch('change', id);
 	};
 
-	$: customModels = models.filter((id) => !isOAuthModelId(id));
+	$: extraIds = new Set(extraOptions.map((opt) => opt.id));
+	$: customModels = models.filter((id) => !isOAuthModelId(id) && !extraIds.has(id));
 	$: oauthModels = models.filter((id) => isOAuthModelId(id));
 	$: oauthSelected = isOAuthModelId(value) && oauthModels.includes(value);
 </script>
@@ -40,6 +42,23 @@
 			<span class="hr-dot hr-dot-follow" aria-hidden="true"></span>{emptyLabel}
 		</button>
 	{/if}
+	{#each extraOptions as opt (opt.id)}
+		<button
+			type="button"
+			class="halo-wb-opt hr-pill"
+			role="radio"
+			data-model={opt.id}
+			aria-checked={value === opt.id}
+			on:click={() => pick(opt.id)}
+		>
+			<span
+				class="hr-dot"
+				class:hr-dot-follow={Boolean(opt.follow)}
+				data-family={opt.follow ? 'other' : modelFamily(opt.id)}
+				aria-hidden="true"
+			></span>{opt.label}
+		</button>
+	{/each}
 	{#each customModels as id (id)}
 		<button
 			type="button"

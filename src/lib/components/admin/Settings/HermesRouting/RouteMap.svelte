@@ -15,9 +15,11 @@
 	} from '$lib/apis/hermes';
 	import { capsOf, strategyFlowSummary } from '$lib/utils/work-strategy';
 	import {
+		MEDIA_FOLLOW_MAIN,
 		WORK_PRESET_INFO,
 		WORK_PRESET_KEYS,
 		effortLabel,
+		mediaModelLabel,
 		modelFamily,
 		modelLabel,
 		runnerLabel,
@@ -50,6 +52,7 @@
 		primary: string;
 		chain: string[];
 		empty: string;
+		follow?: boolean;
 		label?: (id: string) => string;
 		/** the model that answers right now: the only lit node on the map */
 		live?: boolean;
@@ -96,6 +99,8 @@
 				primary: r.media.model,
 				chain: [],
 				empty: '不走首选',
+				follow: !r.media.model || r.media.model === MEDIA_FOLLOW_MAIN,
+				label: mediaModelLabel,
 				meta: { k: '超时', v: `${r.media.timeout ?? '—'}`, unit: '秒' }
 			}
 		];
@@ -246,14 +251,14 @@
 						{:else}
 							<span
 								class="hr-node hr-core"
-								class:hr-follow={!lane.primary}
+								class:hr-follow={lane.follow ?? !lane.primary}
 								data-live={lane.live && lane.primary ? '' : undefined}
 							>
 								{#if lane.live && lane.primary}<span class="hr-orbit" aria-hidden="true"
 									></span>{/if}
 								<span
 									class="hr-dot"
-									class:hr-dot-follow={!lane.primary}
+									class:hr-dot-follow={lane.follow ?? !lane.primary}
 									data-family={modelFamily(lane.primary)}
 									aria-hidden="true"
 								></span>{lane.primary ? nodeLabel(lane, lane.primary) : modelLabel('', lane.empty)}

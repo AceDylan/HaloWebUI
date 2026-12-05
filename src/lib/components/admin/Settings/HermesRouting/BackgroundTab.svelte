@@ -6,6 +6,7 @@
 	import type { HermesAgyPrefs, HermesRouting } from '$lib/apis/hermes';
 	import {
 		AUX_TASKS,
+		MEDIA_FOLLOW_MAIN,
 		MEDIA_TIMEOUT_MAX,
 		MEDIA_TIMEOUT_MIN,
 		ROUTING_MAX_AUX_FALLBACKS,
@@ -111,7 +112,7 @@
 		<div class="hr-card-heading">
 			<h3 class="hr-card-title">媒体识别</h3>
 			<p class="hr-card-hint">
-				语音、图片、视频先交给它转成文字（只列原生多模态模型），失败再走各入口原来的路。
+				语音、图片、视频先交给它处理，失败或模型不支持该模态时自动回退各入口原来的路。
 			</p>
 		</div>
 	</header>
@@ -124,8 +125,14 @@
 					value={draft.media.model}
 					models={mediaModelIds}
 					emptyLabel="不走首选"
+					extraOptions={[{ id: MEDIA_FOLLOW_MAIN, label: '跟随主模型', follow: true }]}
 					on:change={(e) => (draft.media.model = e.detail)}
 				/>
+				{#if draft.media.model === MEDIA_FOLLOW_MAIN}
+					<p class="hr-note" data-media-follow-hint>
+						当前跟随 {modelLabel(draft.main)}；切主模型后自动切换。主模型原生支持看图时直接看原图，不支持语音或视频时自动回退。
+					</p>
+				{/if}
 			</div>
 		</div>
 		<label class="hr-field">

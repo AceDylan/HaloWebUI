@@ -11,16 +11,18 @@ vi.mock('svelte-sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } })
 const api = vi.hoisted(() => ({ get: vi.fn(), set: vi.fn() }));
 vi.mock('$lib/apis/studio-prep', () => ({ getVideoScriptFlow: api.get, setVideoScriptFlow: api.set }));
 
+const el = () => target as HTMLDivElement;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-let target: any;
-let app: any;
+let target: HTMLDivElement | undefined;
+let app: { $destroy: () => void } | undefined;
 
 const mount = async () => {
-	(globalThis as any).localStorage = { token: 'tok' };
+	(globalThis as unknown as { localStorage: { token: string } }).localStorage = { token: 'tok' };
 	const { default: Card } = await import('./VideoScriptFlowSetting.svelte');
-	target = document.createElement('div');
-	document.body.appendChild(target);
-	app = new Card({ target });
+	const el = document.createElement('div');
+	document.body.appendChild(el);
+	target = el;
+	app = new Card({ target: el });
 	for (let i = 0; i < 100 && !api.get.mock.calls.length; i++) await sleep(15);
 	await sleep(30);
 };
@@ -42,12 +44,12 @@ describe('视频剧本流程 setting', () => {
 		api.get.mockResolvedValue({ flow: { writer: '', reviewer: '', approval: 'auto' }, options, hermes_error: '' });
 		await mount();
 		expect(api.get).toHaveBeenCalledWith('tok');
-		expect(target.textContent).toContain('视频剧本流程');
-		expect(target.textContent).toContain('默认：gpt-chat（和以前一样）');
-		expect(target.textContent).toContain('不复核（和以前一样）');
-		expect(target.textContent).toContain('自动：写好（复核后）直接制作');
-		expect(target.querySelector('[data-video-flow-approval-note]')).toBeFalsy();
-		expect(target.querySelector('[data-video-flow-hermes-error]')).toBeFalsy();
+		expect(el().textContent).toContain('视频剧本流程');
+		expect(el().textContent).toContain('默认：gpt-chat（和以前一样）');
+		expect(el().textContent).toContain('不复核（和以前一样）');
+		expect(el().textContent).toContain('自动：写好（复核后）直接制作');
+		expect(el().querySelector('[data-video-flow-approval-note]')).toBeFalsy();
+		expect(el().querySelector('[data-video-flow-hermes-error]')).toBeFalsy();
 	});
 
 	it('shows a picked runner, the approval note, and when Hermes cannot be read', async () => {
@@ -58,9 +60,9 @@ describe('视频剧本流程 setting', () => {
 		});
 		await mount();
 		// the stored runner is not offered now: still named
-		expect(target.textContent).toContain('officlaude（现在读不到）');
-		expect(target.textContent).toContain('HaloWebUI 模型 · claude · A');
-		expect(target.querySelector('[data-video-flow-approval-note]')).toBeTruthy();
-		expect(target.querySelector('[data-video-flow-hermes-error]').textContent).toContain('连不上 Hermes');
+		expect(el().textContent).toContain('officlaude（现在读不到）');
+		expect(el().textContent).toContain('HaloWebUI 模型 · claude · A');
+		expect(el().querySelector('[data-video-flow-approval-note]')).toBeTruthy();
+		expect(el().querySelector('[data-video-flow-hermes-error]')?.textContent).toContain('连不上 Hermes');
 	});
 });

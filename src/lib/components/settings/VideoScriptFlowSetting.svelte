@@ -26,6 +26,12 @@
 	let saving = false;
 	let loadError = '';
 
+	/** The words of an API error ({detail}) or an Error. */
+	const errorText = (error: unknown) => {
+		const detail = (error as { detail?: unknown } | null)?.detail;
+		return typeof detail === 'string' ? detail : error instanceof Error ? error.message : String(error);
+	};
+
 	const optionLabel = (o: VideoScriptFlowOption) =>
 		`${GROUP_LABELS[o.group]} · ${o.name}${o.available ? '' : `（现在不可用${o.reason ? `：${o.reason}` : ''}）`}`;
 
@@ -51,7 +57,7 @@
 			flow = { ...state.flow };
 			loadError = '';
 		} catch (error) {
-			loadError = `${(error as any)?.detail ?? (error instanceof Error ? error.message : error)}`;
+			loadError = errorText(error);
 		}
 	};
 
@@ -64,7 +70,7 @@
 			state = await setVideoScriptFlow(localStorage.token, next);
 			toast.success('视频剧本流程已保存，下一次写剧本生效');
 		} catch (error) {
-			toast.error(`${(error as any)?.detail ?? (error instanceof Error ? error.message : error)}`);
+			toast.error(errorText(error));
 		} finally {
 			flow = { ...(state?.flow ?? flow) };
 			saving = false;

@@ -1,11 +1,13 @@
 // The video studio (/workspace/videos): what you want, how it should be made and who makes it,
-// written as one brief for Hermes or a runner. Animation-first for both normal videos and MVs:
-// never pure kinetic text or simplistic stills; concrete multi-style animation closely matching
-// subtitles or lyrics, restrained on-screen text when subtitles are burned in, and first-class
-// integration with the home PC's JIZURA kinetic engine (split-screen half-cartoon + half-JIZURA
-// for MVs & split-mix normal videos, or JIZURA beat accents/transitions).
+// written as one brief for Hermes or a runner. Animation-first for both normal videos and MVs
+// (never pure kinetic text or a single still zooming), made by one of two routes (generated
+// illustrated keyframes with camera moves, or code graphics) under one set of art rules (美术规范,
+// 2026-12-05: one focus, breathing room, 60/30/10 colour, eased motion; taste through restraint).
+// The home PC's JIZURA kinetic engine joins split-screen videos and MVs; its accents on ordinary
+// videos are off unless the user turns them on.
 
 import {
+	artLines,
 	cleanVideoAppearance,
 	cleanCustomStyle,
 	normalizeVideoStyle,
@@ -61,31 +63,31 @@ export const VIDEO_RECIPES: { key: VideoRecipeKey; label: string; sub: string; h
 		key: 'explainer',
 		label: '剧情动画',
 		sub: '贴合字幕 · 多风格全动画',
-		hint: '用 Remotion 分层角色与场景制作贴近字幕内容的连续动画，用画面把每句台词演活，绝不做纯文字动效'
+		hint: '按所选风格的制作路线把每句台词演成画面：人物故事用统一画风插画分镜加运镜，科普产品用图形动效，绝不做纯文字动效'
 	},
 	{
 		key: 'story',
 		label: '绘本动画',
 		sub: '统一画风分镜 · 动效运镜',
-		hint: '先画统一风格的高质感动画分镜（或用你的图片），分层叠光影、天气、角色微动与镜头视差，不做静态幻灯片'
+		hint: '先用 gpt-image 画统一画风的高清分镜（或用你的图片），靠运镜、景别裁切与克制光影让画面动起来，不做静态幻灯片'
 	},
 	{
 		key: 'split-jizura',
 		label: '分屏混搭',
 		sub: '卡通动画 · JIZURA 动效',
-		hint: '上下或左右分屏：一半是贴合字幕的卡通/多风格动画场景，另一半由家里电脑 JIZURA 生成高能节奏动效与视觉装饰（PC 离线自动回落 Remotion）'
+		hint: '上下或左右分屏：一半是贴合字幕的动画画面，另一半由家里电脑 JIZURA 生成节奏动效，两半同一色板（PC 离线自动回落 Remotion）'
 	},
 	{
 		key: 'data',
 		label: '动态图解',
 		sub: '场景可视化 · 动画图表',
-		hint: '把原理、流程或数据做成具象动画场景与动态图表，用画面直观演活逻辑，拒绝枯燥纯文字'
+		hint: '把原理、流程或数据做成图形动效与动态图表，一屏一个重点，拒绝枯燥纯文字'
 	},
 	{
 		key: 'footage',
 		label: '素材精剪',
 		sub: '剪你上传的视频 · 动画包装',
-		hint: '从你上传的视频里精选高光段落卡点剪辑，叠贴合氛围的卡通贴纸、动态转场与轻字幕'
+		hint: '从你上传的视频里精选高光段落卡点剪辑，配克制的卡点转场、重点标注与轻字幕'
 	},
 	{
 		key: 'free',
@@ -155,7 +157,7 @@ export const VIDEO_HOOKS: { key: VideoHookKey; label: string; sub: string; guide
 		key: 'list',
 		label: '视觉清单',
 		sub: '高密递进 3–5 个爽点',
-		guide: '前 2 秒抛出贯穿全片的视觉母题与高价值承诺，再用高密度递进案例与道具变形逐个击破，越往后越炸'
+		guide: '前 2 秒抛出贯穿全片的视觉母题与高价值承诺，再用逐个递进的案例一条条讲透，越往后越强'
 	}
 ];
 
@@ -169,9 +171,9 @@ export const VIDEO_PACES: {
 	{
 		key: 'fast',
 		label: '快节奏 · 爆款高密',
-		sub: '1.5–3秒切镜 · 内容塞满无冷场',
-		short: '0.5s开声、1.5–3s换景、约4字/秒塞满无>1.5s空白',
-		guide: '【快节奏·爆款高密（硬约束）】① 零前奏空等：0.3–0.8 秒内第一句钩子台词与动态画面同步爆发，严禁 3–10 秒无台词空开场；② 内容塞满不注水：配音密度约 3.8–4.8 字/秒（30秒约120–145字、60秒约230–280字、2分40秒约580–720字），edge-tts 语速提至 "+10%"～"+15%"，film.py 启用 "tight": true 压缩句间死寂，句间停顿 ≤ 0.4 秒、全片严禁 >1.5 秒无声空白段；③ 高频视觉微刺激：每 1.5–3 秒切换景别（特写↔中景↔全景↔分格）或推进角色动作与视觉锚点，每 10–15 秒给一个小案例/小反转，中段（35–45%）埋防划走微悬念，绝不慢吞吞拖节奏'
+		sub: '1.5–3秒切镜 · 旁白饱满无冷场',
+		short: '0.5s开声、1.5–3s换景、约4字/秒无>1.5s空白',
+		guide: '【快节奏·爆款高密（硬约束）】① 零前奏空等：0.3–0.8 秒内第一句钩子台词与动态画面同步爆发，严禁 3–10 秒无台词空开场；② 旁白写足不注水：配音密度约 3.8–4.8 字/秒（30秒约120–145字、60秒约230–280字、2分40秒约580–720字），edge-tts 语速提至 "+10%"～"+15%"，film.py 启用 "tight": true 压缩句间死寂，句间停顿 ≤ 0.4 秒、全片严禁 >1.5 秒无声空白段；③ 靠切镜与景别反差提神：每 1.5–3 秒切换景别（特写↔中景↔全景↔分格），每 10–15 秒给一个小案例/小反转，中段（35–45%）埋防划走微悬念，绝不慢吞吞拖节奏'
 	},
 	{
 		key: 'balanced',
@@ -268,7 +270,7 @@ export const DOUYIN_TEMPLATES: DouyinTemplate[] = [
 		label: '动漫剧情',
 		badge: '推荐',
 		sub: '9:16 · 45秒 · 日漫卡通',
-		sample: '用 45 秒日漫卡通动画讲“为什么越想自律越容易摆烂”，用生动卡通角色演活日常心理变化，画面紧贴旁白字幕',
+		sample: '用 45 秒日漫插画分镜讲“为什么越想自律越容易摆烂”，同一个主角在几个日常瞬间里的心理变化，画面紧贴旁白字幕',
 		patch: {
 			kind: 'normal',
 			douyin: true,
@@ -279,7 +281,7 @@ export const DOUYIN_TEMPLATES: DouyinTemplate[] = [
 			seconds: 45,
 			recipe: 'explainer',
 			style: 'anime-cartoon',
-			jizuraAccent: true,
+			jizuraAccent: false,
 			voice: 'zh-CN-YunxiNeural',
 			subtitles: true
 		}
@@ -303,7 +305,7 @@ export const DOUYIN_TEMPLATES: DouyinTemplate[] = [
 			splitLayout: 'tb',
 			mvTheme: 'kinetic',
 			jizuraStyle: 'auto',
-			jizuraAccent: true,
+			jizuraAccent: false,
 			voice: 'zh-CN-XiaoyiNeural',
 			subtitles: true
 		}
@@ -324,7 +326,7 @@ export const DOUYIN_TEMPLATES: DouyinTemplate[] = [
 			seconds: 30,
 			recipe: 'explainer',
 			style: 'comic-pop',
-			jizuraAccent: true,
+			jizuraAccent: false,
 			voice: 'zh-CN-XiaoyiNeural',
 			subtitles: true
 		}
@@ -346,7 +348,7 @@ export const DOUYIN_TEMPLATES: DouyinTemplate[] = [
 			recipe: 'story',
 			style: 'guochao',
 			mvTheme: 'wa',
-			jizuraAccent: true,
+			jizuraAccent: false,
 			voice: 'zh-CN-YunyangNeural',
 			subtitles: true
 		}
@@ -448,11 +450,11 @@ export const MV_LYRICS_MAX = 4000;
 export const publishLines = (place: VideoPlace) => [
 	'',
 	'## 发布标准（默认要求，每个视频都要做到）',
-	'- 拒绝纯文字动效与简陋画面：无论普通视频还是 MV，都要做贴近字幕或歌词意境的高密度多图层动画（流动背景层+具象角色/视觉隐喻+视觉锚点道具与镜头运动），绝不做纯黑底飞大字或单图干放大',
-	'- 动画导演级创意与转场：用只有动画才演得出的视觉隐喻、夸张尺度反差与冷暖光影外化主题，严禁平淡写实流水账；幕间优先使用匹配剪辑（Match Cut）、图形变形（Morph）、前景遮挡擦除或穿门/穿镜转场，少用生硬硬切',
-	'- 零前奏 0.5 秒钩人：第 0.5 秒内画面同步进入高能动态（绝不做黑场、静止片名卡或 3–10 秒纯空等）',
-	'- 快节奏饱满推进（拒绝慢拖与注水）：除非明确选「舒缓氛围」，否则必须按时长把画面与内容塞满，任何画面静止不超过 1.5 秒、同一构图停留不超过 3 秒（舒缓模式不超过 4 秒），严禁 >1.5 秒冷场空白或机械均分等长镜头',
-	'- 动画要贴内容与景别跳跃：每 1.5–3 秒通过特写/中景/全景切换、角色大姿态、双世界反差或物件运转推进叙事，每 10–15 秒给一个小反转或新场景，中段（35–45%）埋防划走微悬念，不做无意义的整屏乱晃',
+	'- 拒绝纯文字动效与简陋画面：无论普通视频还是 MV，画面都要贴近字幕或歌词意境并持续有运动，绝不做纯黑底飞大字或单图干放大',
+	'- 动画导演级创意与转场：用一个只有动画才演得出的核心视觉隐喻、尺度反差与冷暖光影外化主题，严禁平淡写实流水账；幕间优先使用匹配剪辑（Match Cut）、图形变形（Morph）、前景遮挡擦除或穿门/穿镜转场，少用生硬硬切',
+	'- 零前奏 0.5 秒钩人：第 0.5 秒内画面同步进入动态（绝不做黑场、静止片名卡或 3–10 秒纯空等）',
+	'- 快节奏饱满推进（拒绝慢拖与注水）：除非明确选「舒缓氛围」，否则按时长把旁白与内容写足，任何画面静止不超过 1.5 秒、同一构图停留不超过 3 秒（舒缓模式不超过 4 秒），严禁 >1.5 秒冷场空白或机械均分等长镜头',
+	'- 动画要贴内容与景别跳跃：每 1.5–3 秒通过特写/中景/全景切换、双世界反差或物件运转推进叙事，每 10–15 秒给一个小反转或新场景，中段（35–45%）埋防划走微悬念',
 	'- 高潮与利落收尾：节奏紧咬音乐鼓点或旁白，约 60–75% 处放最有冲击力的动画反转高潮；结尾 2–3 秒内回扣开场意象并收在一个仍有微动的完整构图上（带一句自然评论/收藏引导，戛然而止不拖泥带水）',
 	place === 'server'
 		? '- 封面：交付前按技能 video-studio「封面」一节运行 scripts/cover.py all，用 gpt-image 依据首帧画好动画风封面并放进视频第 0 帧'
@@ -484,7 +486,7 @@ export const creativeLines = (
 	}
 	return [
 		`- 动画编排（${mode.label}）：${mode.guide}`,
-		'- 镜头与转场编排：景别在极近特写、中景与开阔全景间拉开反差；用强轮廓、大光影变化与图形变形打造适合 Remotion/SVG 分层动画演活的标志性镜头，幕间以匹配剪辑、变形或前景遮挡衔接'
+		'- 镜头与转场编排：景别在特写、中景与全景间拉开反差，高潮给一个强轮廓大光影的标志性镜头，幕间以匹配剪辑、变形或前景遮挡衔接'
 	];
 };
 
@@ -508,17 +510,17 @@ export const douyinLines = (
 	const vertical = opts.frame === '9:16';
 	if (!forMaker) {
 		return [
-			`- 抖音爆款优化：开启（0–3秒「${hook.label}」双钩子；1.5–3秒快切塞满内容；中段防流失悬念；${vertical ? '9:16 安全区；' : ''}${opts.subtitles ? '已有字幕不堆文字动效；' : '动画为主短标题克制；'}拟 6–10 字动画封面标题）`
+			`- 抖音爆款优化：开启（0–3秒「${hook.label}」双钩子；1.5–3秒快切、旁白饱满；中段防流失悬念；${vertical ? '9:16 安全区；' : ''}${opts.subtitles ? '已有字幕不堆文字动效；' : '动画为主短标题克制；'}拟 6–10 字动画封面标题）`
 		];
 	}
 	return [
 		'',
 		'## 抖音爆款规格（快节奏高密动画叙事，按高完播、高收藏与高复播标准执行）',
 		`- 黄金 3 秒双钩子（${hook.label}）：${hook.guide}；严禁“大家好/今天聊聊”式慢热开场、纯黑底大字卡或 3–10 秒纯音乐空前奏`,
-		'- 高密快切与信息塞满：旁白短句口语化（每句 ≤ 14 字，语速轻快不拖音），每 1.5–3 秒必有一次画面演进与景别跳跃（特写↔中景↔全景、动作切换或道具互动），每 10–15 秒给一个小案例/小反转；中段（35–45%）埋一句防划走微悬念（如“但最扎心的还不是这个…”），约 60–75% 处引爆最强视觉反转高潮',
+		'- 快切与信息饱满：旁白短句口语化（每句 ≤ 14 字，语速轻快不拖音），每 1.5–3 秒必有一次画面演进与景别跳跃（特写↔中景↔全景或切到下一个画面），每 10–15 秒给一个小案例/小反转；中段（35–45%）埋一句防划走微悬念（如“但最扎心的还不是这个…”），约 60–75% 处引爆最强视觉反转高潮',
 		...(opts.subtitles
 			? [
-					'- 有字幕不凸显文字动效：视频已开启底部烧录字幕，画面不必再堆叠满屏弹跳大字、花字或繁复文字动效；把视觉焦点全部留给贴合字幕的高密度动画剧情、微动背景层与视觉锚点道具，仅在章节转场或关键数据时点缀极简标签'
+					'- 有字幕不凸显文字动效：视频已开启底部烧录字幕，画面不再叠满屏弹跳大字、花字或繁复文字动效；视觉焦点留给贴合字幕的一个清晰画面主体，仅在章节转场或关键数据时点缀极简标签'
 				]
 			: [
 					'- 无字幕轻排版：未开烧录字幕时，仅把极少量关键短句克制融入动画构图，画面主体仍必须是生动动画场景，绝不退化成纯文字视频'
@@ -624,7 +626,7 @@ export const DEFAULT_VIDEO_SETTINGS: VideoSettings = {
 	creative: 'auto',
 	splitLayout: 'auto',
 	jizuraStyle: 'auto',
-	jizuraAccent: true,
+	jizuraAccent: false,
 	maker: '',
 	musicFit: 'full',
 	place: 'pc',
@@ -636,10 +638,20 @@ export const DEFAULT_VIDEO_SETTINGS: VideoSettings = {
 const pick = <T extends string>(value: unknown, allowed: readonly T[], fallback: T): T =>
 	allowed.includes(value as T) ? (value as T) : fallback;
 
+/** Version of the remembered choices. 2 (2026-12-05): JIZURA accents became off by default, so a
+ * `jizuraAccent: true` stored before is the old default, not a choice, and is reset once. */
+export const VIDEO_SETTINGS_VERSION = 2;
+
+/** The choices as remembered (localStorage), with their version. */
+export const serializeVideoSettings = (settings: VideoSettings): string =>
+	JSON.stringify({ ...settings, v: VIDEO_SETTINGS_VERSION });
+
 /** The choices remembered between visits (localStorage), whatever shape they were stored in.
- * Legacy mvVisual='lyrics' migrates to 'split-tb' (half cartoon + half JIZURA motion). */
+ * Legacy mvVisual='lyrics' migrates to 'split-tb' (half cartoon + half JIZURA motion); a version-1
+ * jizuraAccent goes back to the default (off). */
 export const normalizeVideoSettings = (value: unknown): VideoSettings => {
 	const raw = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>;
+	const current = Number(raw.v) >= VIDEO_SETTINGS_VERSION;
 	const seconds = Number(raw.seconds);
 	return {
 		style: normalizeVideoStyle(raw.style),
@@ -693,7 +705,7 @@ export const normalizeVideoSettings = (value: unknown): VideoSettings => {
 			DEFAULT_VIDEO_SETTINGS.jizuraStyle
 		),
 		jizuraAccent:
-			typeof raw.jizuraAccent === 'boolean'
+			current && typeof raw.jizuraAccent === 'boolean'
 				? raw.jizuraAccent
 				: DEFAULT_VIDEO_SETTINGS.jizuraAccent,
 		maker: pick(
@@ -793,6 +805,10 @@ const attachmentCounts = (attachments: NonNullable<VideoBriefOptions['attachment
 		.map(([kind, n]) => `${n} 个${ATTACHMENT_KIND[kind] ?? '文件'}`)
 		.join('、');
 
+/** How the two halves of a split screen become one design (skill video-studio 「歌曲 MV」). */
+export const SPLIT_UNITY =
+	'- 分屏统一：两半同一套 60/30/10 色板（先定 JIZURA 样式，再让动画半屏取它的主色，或按动画色板选最接近的 JIZURA 样式）、同一标题字体气质；分割处用等宽留白或一条静态细线，不用随节拍闪动的分割条；两半不同时抢焦点（一半承担主体时另一半降低对比）；抒情歌的 JIZURA 半屏选安静样式（paper / mint / ballad）';
+
 /** Normal-video JIZURA integration lines (split-screen hybrid OR beat-synced accent layer on PC). */
 const normalJizuraLines = (opts: Omit<VideoBriefOptions, 'idea'>, forMaker = false): string[] => {
 	const jizuraCfg = jizuraSpecText(opts.mvTheme ?? 'kinetic', opts.jizuraStyle ?? 'auto');
@@ -801,24 +817,25 @@ const normalJizuraLines = (opts: Omit<VideoBriefOptions, 'idea'>, forMaker = fal
 		const dirLabel = dir === 'tb' ? '上下分屏（上半屏约 56% 卡通/多风格动画 + 下半屏约 44% 节奏动效）' : '左右分屏（左半屏约 56% 卡通/多风格动画 + 右半屏约 44% 节奏动效）';
 		if (!forMaker) {
 			return [
-				`- 分屏混搭（动画 × PC JIZURA）：${dirLabel}；动效半屏风格 ${jizuraCfg}，两半配色统一、绝不做纯文字全屏`
+				`- 分屏混搭（动画 × PC JIZURA）：${dir === 'tb' ? '上下' : '左右'}分屏，动画约 56%、节奏动效约 44%；动效半屏风格 ${jizuraCfg}，两半同一色板、绝不做纯文字全屏`
 			];
 		}
 		return [
-			`- 分屏布局：${dirLabel}，两半之间用精致动态分割线或声波条衔接，配色与主动画画风呼应`,
+			`- 分屏布局：${dirLabel}`,
+			SPLIT_UNITY,
 			opts.place === 'server'
-				? `- 动效半屏（服务器模式）：用 Remotion 做出等效的节奏图形、几何脉冲与动效层（${jizuraCfg} 风格方向），不退化成纯白底大字`
-				: `- 动效半屏（家里电脑 JIZURA）：调用家里电脑 pc-video jizura（${jizuraCfg}）渲染高质感节奏动效层（传入对应章节短词/情绪词或节奏锚点，而非满屏长字幕），与 Remotion 卡通动画半屏合成；家里电脑不在线时自动改用 Remotion 制作同等动效半屏`
+				? `- 动效半屏（服务器模式）：用 Remotion 做出等效的节奏图形与动态排版（${jizuraCfg} 风格方向，取动画半屏的色板），不退化成纯白底大字`
+				: `- 动效半屏（家里电脑 JIZURA）：调用家里电脑 pc-video jizura（${jizuraCfg}）渲染节奏动效层（传入对应章节短词/情绪词或节奏锚点，而非满屏长字幕），与 Remotion 动画半屏合成；家里电脑不在线时自动改用 Remotion 制作同等动效半屏`
 		];
 	}
 	if (opts.recipe !== 'footage' && opts.jizuraAccent) {
 		if (!forMaker) {
-			return [`- PC JIZURA 动效加持：开启（片头/转场/高潮可融合家里电脑 JIZURA ${jizuraCfg} 动效，主体保持全动画）`];
+			return [`- PC JIZURA 动效加持：用户已开启（只在片头/章节/高潮短暂融合家里电脑 JIZURA ${jizuraCfg} 动效，同一色板，主体保持全动画）`];
 		}
 		return [
 			opts.place === 'server'
-				? '- 动效转场加持：开头钩子、章节切换与高潮处加入强节奏动态图形转场，主体始终是贴合字幕的多风格动画'
-				: `- PC JIZURA 动效加持：可调用家里电脑 pc-video jizura（${jizuraCfg}）制作高冲击力的片头视觉转场、章节卡点叠层或高潮短切（控制在局部点缀，绝不做整片纯文字，且有底部字幕时不抢戏）；PC 离线自动改用 Remotion`
+				? '- 动效转场加持（用户已开启）：只在开头钩子、章节切换与高潮处加入短暂的节奏图形转场（单次 ≤ 1.5 秒，用全片色板），主体始终是贴合字幕的动画'
+				: `- PC JIZURA 动效加持（用户已开启）：可调用家里电脑 pc-video jizura（${jizuraCfg}）做片头转场、章节卡点或高潮短切，单次 ≤ 1.5 秒、选与全片色板最接近的样式，局部点缀，绝不做整片纯文字，有底部字幕时不抢戏；PC 离线自动改用 Remotion`
 		];
 	}
 	return [];
@@ -906,8 +923,8 @@ const prepLines = (prep: VideoPrep, idea: string): string[] => {
 const MEDIA_DELIVERY = '最后单独一行写「MEDIA:」紧跟成片 mp4 的绝对路径（这一行不要放进代码块）';
 const deliveryLine = (place: VideoPlace) =>
 	place === 'server'
-		? `完成后用一小段话说明做法、动画风格、时长和分镜；先用 scripts/cover.py all 放好封面，${MEDIA_DELIVERY}。`
-		: `完成后用一小段话说明做法、动画风格、是否联动 JIZURA、时长和分镜。在家里电脑做的：按技能用 pc-video deliver 交付（自动放封面、存到 D:\\HermesWork\\视频\\），回复里只写 Windows 路径，不写 MEDIA；家里电脑不在线、改在服务器做的：先用 scripts/cover.py all 放好封面，${MEDIA_DELIVERY}。`;
+		? `完成后用一小段话说明做法、动画风格、时长、分镜和审美自检结果；先用 scripts/cover.py all 放好封面，${MEDIA_DELIVERY}。`
+		: `完成后用一小段话说明做法、动画风格、是否联动 JIZURA、时长、分镜和审美自检结果。在家里电脑做的：按技能用 pc-video deliver 交付（自动放封面、存到 D:\\HermesWork\\视频\\），回复里只写 Windows 路径，不写 MEDIA；家里电脑不在线、改在服务器做的：先用 scripts/cover.py all 放好封面，${MEDIA_DELIVERY}。`;
 
 /** Resolve the MV's cartoon/animation visual style label for UI and brief clarity. */
 export const resolveMvStyleLabel = (opts: Pick<VideoBriefOptions, 'style' | 'styleTopic' | 'idea' | 'attachments'>): string => {
@@ -936,11 +953,12 @@ const splitMvLines = (
 	const jizuraCfg = jizuraSpecText(theme.key, jizuraStyle);
 	return [
 		`- 做法：分屏动画 MV（${dirName}：一半卡通动画 + 一半动效）—— 按技能 video-studio「分屏动画 MV」流程制作，严禁纯文字 PV 或单图慢放；无旁白、不另加底部字幕条`,
-		`- 卡通动画半屏（${cartoonPos}）：用 Remotion${place === 'server' ? '（服务器）' : '（pc-video remotion render）'}按歌曲段落（前奏、主歌、副歌、间奏、尾奏）制作紧贴歌词意象与情绪的多场景动画（角色表情动作、天气光影、道具演变与镜头视差），切镜卡在鼓点上，副歌最满最炸`,
+		`- 动画半屏（${cartoonPos}）：用 Remotion${place === 'server' ? '（服务器）' : '（pc-video remotion render）'}按歌曲段落（前奏、主歌、副歌、间奏、尾奏）和所选风格的制作路线制作紧贴歌词意象与情绪的多场景画面（插画分镜加运镜与景别裁切，或图形动效），切镜卡在鼓点上，副歌靠更强的画面和景别反差推高，不靠堆元素`,
 		place === 'server'
-			? `- 动效半屏（${motionPos}）：在服务器用 Remotion 制作随节拍跳动的潮流歌词动效、音频律动图形与几何装饰（风格基调：${theme.label}），与卡通动画半屏在配色和节拍上严格呼应`
-			: `- 动效半屏（${motionPos}，家里电脑 JIZURA）：调用家里电脑 pc-video jizura（${jizuraCfg}，--aspect 按半屏比例匹配如 ${jizuraAspect}）渲染高质感歌词动效与视觉装饰层（保留 JIZURA 丰富动态版式与鼓点卡切），再与 Remotion 卡通半屏通过 Remotion 合成或 FFmpeg ${isTb ? 'vstack' : 'hstack'} 拼合成完整分屏 MV，中间加一条随节拍律动的精致分割线；家里电脑不在线时改用 Remotion 做同等动效半屏并说明`,
-		`- 样片核验：先选副歌 15–20 秒同时出卡通半屏 + 动效半屏的合成样片与拼图，确认两半节奏同步、画风和谐、都不静止且歌词清晰，再出整首`
+			? `- 动效半屏（${motionPos}）：在服务器用 Remotion 制作随节拍的歌词动态排版与简洁律动图形（风格基调：${theme.label}），与动画半屏同一色板、节拍呼应`
+			: `- 动效半屏（${motionPos}，家里电脑 JIZURA）：调用家里电脑 pc-video jizura（${jizuraCfg}，--aspect 按半屏比例匹配如 ${jizuraAspect}）渲染歌词动效层（保留 JIZURA 的动态版式与鼓点卡切），再与 Remotion 动画半屏通过 Remotion 合成或 FFmpeg ${isTb ? 'vstack' : 'hstack'} 拼合成完整分屏 MV，中间用等宽留白或一条静态细线；家里电脑不在线时改用 Remotion 做同等动效半屏并说明`,
+		SPLIT_UNITY,
+		`- 样片核验：先选副歌 15–20 秒同时出动画半屏 + 动效半屏的合成样片，导出原分辨率关键帧做审美自检，确认两半节奏同步、色板统一、都不静止且歌词清晰，再出整首`
 	];
 };
 
@@ -953,10 +971,10 @@ const fullAnimatedMvLines = (
 	const jizuraCfg = jizuraSpecText(theme.key, jizuraStyle);
 	return [
 		`- 做法：全屏动画 MV（多风格动画 + 融字动效）—— 按技能 video-studio「全屏动画 MV」流程，用 Remotion${place === 'server' ? ' 在服务器' : '（pc-video remotion render）'}做：全屏贴近歌词意象的丰富动画场景 + 随节拍融入画面的动态歌词；无旁白、不另加生硬字幕条`,
-		'- 动画画面：按歌曲段落（前奏、主歌、副歌、间奏、尾奏）分场景，画面直接演绎每段歌词的人物、物件、风景与情绪，全片统一画风；镜头推移、角色动作、粒子光影与图形随节拍持续变化，副歌最满，绝不只拿单图慢放',
+		'- 动画画面：按歌曲段落（前奏、主歌、副歌、间奏、尾奏）分场景，按所选风格的制作路线直接演绎每段歌词的人物、物件、风景与情绪，全片统一画风；镜头推移、景别裁切与克制光影随节拍变化，副歌给最强的画面与景别反差，绝不只拿单图慢放',
 		place === 'server'
 			? `- 歌词与动效融合（基调：${theme.label}）：歌词在 Remotion 里做成贴合画面的动态排版，重点词随鼓点弹出或变色，不遮挡角色主角；前奏间奏尾奏用动画场景 + 歌名动效撑住`
-			: `- 歌词与动效融合（基调：${theme.label}，可联动 PC JIZURA）：歌词做成贴合画面的动态排版，前奏/间奏/副歌爆发转场可借力家里电脑 pc-video jizura（${jizuraCfg}）做高能视觉转场或局部动效叠层，但全片绝不退化成纯文字 PV`,
+			: `- 歌词与动效融合（基调：${theme.label}，可联动 PC JIZURA）：歌词做成贴合画面的动态排版（细描边加轻阴影，不用黑底条），前奏/间奏/副歌转场可借力家里电脑 pc-video jizura（${jizuraCfg}）做短暂转场或局部动效叠层（同一色板），但全片绝不退化成纯文字 PV`,
 		'- 样片核验：先选副歌渲 15–20 秒样片看拼图，确认动画与歌词都贴合旋律与拍点，再出整首'
 	];
 };
@@ -1024,7 +1042,7 @@ export const buildMvBrief = (opts: VideoBriefOptions): string => {
 		);
 	}
 	if (lyrics) lines.push('', '## 歌词', lyrics);
-	lines.push(...publishLines(opts.place), '', '## 怎么做', `先读技能 video-studio（${VIDEO_SKILL_PATH}）。`, deliveryLine(opts.place));
+	lines.push(...artLines(), ...publishLines(opts.place), '', '## 怎么做', `先读技能 video-studio（${VIDEO_SKILL_PATH}）。`, deliveryLine(opts.place));
 	const brief = lines.join('\n');
 	return opts.maker ? `/${opts.maker} ${brief}` : brief;
 };
@@ -1071,7 +1089,7 @@ export const buildVideoBrief = (opts: VideoBriefOptions): string => {
 			'## 背景音乐（用户指定：先定音乐，再按音乐做视频）',
 			`- 音乐文件：${plainName(music.name)}${musicClock ? `（${musicClock}）` : ''}，随消息附上，原文件路径见消息末尾的附件原文件；这是成片唯一的背景音乐，不要换、不要另加配乐或合成音`,
 			fullLength
-				? '- 长度与内容饱满度：视频和这首音乐一样长（film.py 用 "music_fit": "full"），旁白必须放得进且把整段音乐塞满（严禁用十几句稀疏台词拉长注水或留大段无声空白，快节奏按约 4 字/秒写足多组案例/反转与递进内容）'
+				? '- 长度与内容饱满度：视频和这首音乐一样长（film.py 用 "music_fit": "full"），旁白必须放得进并写足整段音乐（严禁用十几句稀疏台词拉长注水或留大段无声空白，快节奏按约 4 字/秒写足多组案例/反转与递进内容）'
 				: `- 长度：视频约 ${lengthLabel(opts.seconds)}，音乐从开头截取、结尾淡出（film.py 用 "music_fit": "trim", "seconds": ${opts.seconds}）${loops ? '；音乐比视频短，会循环播放' : ''}`,
 			`- 先听音乐再分镜：python3 ${VIDEO_FILM_SCRIPT} --music-info <音乐路径>，得到时长、节拍（beats）、每秒能量和高潮位置；转场卡在节拍上，最有冲击力的动画画面放在高潮，结尾落在音乐结尾`,
 			'- 用 film.py 出片（"music" 写这首音乐的路径；Remotion 画面用 --picture 交给它混音）：音乐从 0 秒开始，有配音时自动压低',
@@ -1087,10 +1105,11 @@ export const buildVideoBrief = (opts: VideoBriefOptions): string => {
 	}
 	lines.push(
 		...douyinLines(opts, true),
+		...artLines(),
 		...publishLines(opts.place),
 		'',
 		'## 怎么做',
-		`先读技能 video-studio（${VIDEO_SKILL_PATH}），按其中「${recipe.label}」的做法和流程制作；正式渲染前先出样片或分镜拼图自己检查一遍。`,
+		`先读技能 video-studio（${VIDEO_SKILL_PATH}），按其中「${recipe.label}」的做法和流程制作；正式渲染前先导出关键帧过审美自检。`,
 		deliveryLine(opts.place)
 	);
 	const brief = lines.join('\n');

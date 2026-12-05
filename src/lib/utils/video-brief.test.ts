@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { VIDEO_STYLES, pickVideoStyle, videoSamplePath } from './video-styles';
+import { ART_RULES, VIDEO_MEDIUMS, VIDEO_STYLES, pickVideoStyle, videoMedium, videoSamplePath } from './video-styles';
 import {
 	DEFAULT_VIDEO_SETTINGS,
 	DOUYIN_TEMPLATES,
@@ -16,6 +16,8 @@ import {
 	isMp3Head,
 	musicFileProblem,
 	normalizeVideoSettings,
+	serializeVideoSettings,
+	SPLIT_UNITY,
 	videoSettingsText,
 	videoPrepIdea
 } from './video-brief';
@@ -393,18 +395,28 @@ describe('video visual styles', () => {
 				expect(text).toContain('字幕：不要字幕');
 				expect(text).toContain('时长：约 30 秒');
 			}
-			// the route and the craft standard are for the maker only
+			// both see the route by name; its full rule, the fonts and the art rules are for the maker
+			const medium = VIDEO_MEDIUMS[preset.medium];
+			expect(settings).toContain(`制作路线：${medium.label}（${medium.short}）`);
+			expect(brief).toContain(`制作路线：${medium.rule}`);
 			expect(brief).toContain(`实现路线：${preset.route}`);
-			expect(brief).toContain('开头 0.5 秒直接进入会动的动画画面');
+			expect(brief).toContain(`字体：${preset.fonts}`);
+			expect(brief).toContain('## 美术规范');
 			expect(settings).not.toContain('实现路线');
-			expect(settings).not.toContain('制作标准');
+			expect(settings).not.toContain('## 美术规范');
+			expect(settings).not.toContain('字体：');
 			expect(brief).toContain('--check-music');
 			const footage = buildVideoBrief({ ...opts, recipe: 'footage' });
 			expect(footage).toContain('素材精剪保持原素材主体');
 			expect(footage).not.toContain(preset.motion);
-			expect(footage).not.toContain('制作标准');
+			expect(footage).not.toContain('制作路线');
 			const story = buildVideoBrief({ ...opts, recipe: 'story' });
-			expect(story).toContain(`同一风格描述「${preset.still}」`);
+			expect(story).toContain(`同一风格锚点句「${preset.still}」`);
+			// 绘本动画 is always generated pictures, 动态图解 always charts in code
+			expect(story).toContain(`制作路线：${VIDEO_MEDIUMS.illustrated.rule}`);
+			expect(buildVideoBrief({ ...opts, recipe: 'data' })).toContain(
+				`制作路线：${VIDEO_MEDIUMS.graphic.rule}`
+			);
 			expect(story).not.toContain(preset.motion);
 		}
 	);
@@ -702,5 +714,90 @@ describe('publishing standard, split-jizura and MP3 做 MV', () => {
 		expect(longEnhanced.length).toBeLessThanOrEqual(8000);
 		expect(longEnhanced).toContain('## 发布标准');
 		expect(longEnhanced).toContain('## 怎么做');
+	});
+});
+
+describe('美术规范 and production routes (2026-12-05)', () => {
+	const base = { ...DEFAULT_VIDEO_SETTINGS, idea: '讲讲为什么越想越焦虑' };
+
+	it('gives every style one route, two faces and no clutter or code-drawn people', () => {
+		const illustrated = ['anime-cartoon', 'comic-pop', 'guochao', 'storybook', 'handdrawn'];
+		for (const style of VIDEO_STYLES) {
+			expect([style.key, style.medium]).toEqual([
+				style.key,
+				illustrated.includes(style.key) ? 'illustrated' : 'graphic'
+			]);
+			expect(style.fonts).toMatch(/^(标题|花字) .+，正文.* .+/);
+			// positive instructions only (验收 lists what must not appear)
+			const text = [style.look, style.motion, style.route, style.still].join(' ');
+			for (const clutter of ['SVG 卡通', '卡通小人', '视觉锚点', '三层', '塞满', '爆炸框', '速度线、冲击波'])
+				expect([style.key, text.includes(clutter)]).toEqual([style.key, false]);
+		}
+		expect(videoMedium('flat', 'story')).toBe('illustrated');
+		expect(videoMedium('anime-cartoon', 'data')).toBe('graphic');
+		expect(videoMedium('custom', 'explainer')).toBeNull();
+	});
+
+	it('writes the art rules and the aesthetic gate into every maker brief, normal and MV', () => {
+		const song = { name: '夏日回响.mp3', seconds: 160 };
+		for (const brief of [
+			buildVideoBrief(base),
+			buildVideoBrief({ ...base, recipe: 'footage' }),
+			buildVideoBrief({ ...base, kind: 'mv', music: song })
+		]) {
+			expect(brief).toContain('## 美术规范');
+			for (const rule of ART_RULES) expect(brief).toContain(rule);
+			expect(brief).toContain('审美自检');
+			expect(brief.indexOf('## 美术规范')).toBeLessThan(brief.indexOf('## 发布标准'));
+			for (const clutter of ['视觉锚点', '塞满', '三层', '最满', '随节拍律动的精致分割线', '高密度多图层'])
+				expect([clutter, brief.includes(clutter)]).toEqual([clutter, false]);
+		}
+		// the user's fast-pace numbers stay
+		const brief = buildVideoBrief(base);
+		expect(brief).toContain('3.8–4.8 字/秒');
+		expect(brief).toContain('"tight": true');
+		expect(brief).toContain('每 1.5–3 秒');
+		expect(brief).toContain('60–75%');
+	});
+
+	it('custom styles let the maker choose the route; graphic styles say how people appear', () => {
+		const custom = buildVideoBrief({ ...base, style: 'custom', customStyle: '吉卜力暖色' });
+		expect(custom).toContain('制作路线：按题材二选一');
+		const people = buildVideoBrief({ ...base, style: 'flat', idea: '一个女孩的成长故事' });
+		expect(people).toContain('人物怎么出现：');
+		expect(buildVideoBrief({ ...base, style: 'flat', idea: '介绍公司的新服务' })).not.toContain(
+			'人物怎么出现'
+		);
+		expect(buildVideoBrief({ ...base, style: 'storybook', idea: '一个女孩的成长故事' })).not.toContain(
+			'人物怎么出现'
+		);
+	});
+
+	it('turns JIZURA accents off by default and resets the old default once', () => {
+		expect(DEFAULT_VIDEO_SETTINGS.jizuraAccent).toBe(false);
+		for (const tpl of DOUYIN_TEMPLATES) expect([tpl.key, tpl.patch.jizuraAccent]).toEqual([tpl.key, false]);
+		// stored before the change: true was the old default, not a choice
+		expect(normalizeVideoSettings({ jizuraAccent: true, seconds: 45 })).toMatchObject({
+			jizuraAccent: false,
+			seconds: 45
+		});
+		// turned on after the change: kept
+		const on = { ...DEFAULT_VIDEO_SETTINGS, jizuraAccent: true };
+		expect(normalizeVideoSettings(JSON.parse(serializeVideoSettings(on))).jizuraAccent).toBe(true);
+		expect(normalizeVideoSettings(JSON.parse(serializeVideoSettings(DEFAULT_VIDEO_SETTINGS))).jizuraAccent).toBe(
+			false
+		);
+		expect(buildVideoBrief(base)).not.toContain('JIZURA 动效加持');
+		expect(buildVideoBrief({ ...base, jizuraAccent: true })).toContain('PC JIZURA 动效加持（用户已开启）');
+	});
+
+	it('makes both halves of a split screen one design', () => {
+		const split = buildVideoBrief({ ...base, recipe: 'split-jizura' });
+		const mv = buildVideoBrief({ ...base, kind: 'mv', music: { name: 'a.mp3', seconds: 90 } });
+		for (const brief of [split, mv]) {
+			expect(brief).toContain(SPLIT_UNITY);
+			expect(brief).toContain('静态细线');
+			expect(brief).not.toContain('声波条');
+		}
 	});
 });

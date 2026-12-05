@@ -88,6 +88,7 @@
 		musicFileProblem,
 		musicSetsLength,
 		normalizeVideoSettings,
+		serializeVideoSettings,
 		resolveMvStyleLabel,
 		resolveSplitDirection,
 		videoSettingsText,
@@ -317,7 +318,7 @@
 
 	const saveSettings = () => {
 		try {
-			localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+			localStorage.setItem(SETTINGS_KEY, serializeVideoSettings(settings));
 		} catch {
 			/* private mode: the choices just are not remembered */
 		}
@@ -1835,8 +1836,8 @@
 									<div class="text-xs font-semibold text-gray-900 dark:text-gray-100">PC JIZURA 动效加持</div>
 									<p class="text-2xs text-gray-500 dark:text-gray-400">
 										{settings.jizuraAccent
-											? '片头转场与高潮可融合家里电脑 JIZURA（27 种风格），主体保持全动画'
-											: '仅使用 Remotion 动画渲染'}
+											? '已开启：片头、章节与高潮短暂融合家里电脑 JIZURA，同一色板，主体保持全动画'
+											: '默认关闭：只用 Remotion 动画；强节奏视频可手动开启'}
 									</p>
 								</div>
 								<button

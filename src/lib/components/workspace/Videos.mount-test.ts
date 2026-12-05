@@ -584,7 +584,7 @@ describe('Videos style presets', () => {
 		target.querySelector('[data-video-workbench]').dispatchEvent(new Event('submit'));
 		await sleep(20);
 		const form = prepApi.startStudioPrep.mock.calls[1][1];
-		expect(form.settings).toContain('关键技法：一张超大画布一镜到底');
+		expect(form.settings).toContain('关键技法：一张大画布一镜到底');
 		expect(form.settings).toContain('配色与外观偏好：米白与深绿，黑体');
 		expect(sent().text).toContain('实现路线：Remotion 大画布容器');
 		expect(sent().text).toContain('配色与外观偏好：米白与深绿，黑体');

@@ -3,6 +3,8 @@
 		VIDEO_STYLES,
 		VIDEO_STYLE_CUSTOM_MAX,
 		VIDEO_APPEARANCE_MAX,
+		VIDEO_MEDIUMS,
+		videoMedium,
 		videoSamplePath,
 		type VideoStyleKey,
 		type VideoStylePick
@@ -25,6 +27,8 @@
 	let category: Category = 'all';
 
 	$: autoKey = value === 'auto' ? pick?.key : undefined;
+	/** how the shown style is made (插画分镜 / 图形动效); 动态图解 and 绘本动画 decide it themselves */
+	$: shownMedium = shown ? videoMedium(shown.key, recipe) : null;
 	$: shown = VIDEO_STYLES.find((s) => s.key === (value === 'auto' ? autoKey : value));
 	$: animeCount = VIDEO_STYLES.filter((s) => 'douyin' in s && s.douyin).length;
 	$: mgCount = VIDEO_STYLES.filter((s) => s.source === 'mg-styles-15').length;
@@ -196,6 +200,13 @@
 					<div class="flex flex-wrap items-center gap-1.5">
 						<span class="text-xs font-semibold text-gray-900 dark:text-gray-100">{shown.label}</span>
 						<span class="text-2xs text-gray-500 dark:text-gray-400">· {shown.en}</span>
+						{#if shownMedium}
+							<span
+								class="rounded-full bg-gray-900/[0.06] px-1.5 py-0.5 text-2xs font-medium text-gray-600 dark:bg-white/10 dark:text-gray-300"
+								title={VIDEO_MEDIUMS[shownMedium].short}
+								data-video-style-medium={shownMedium}>{VIDEO_MEDIUMS[shownMedium].label}</span
+							>
+						{/if}
 						{#if 'douyin' in shown && shown.douyin}
 							<span class="rounded-full bg-indigo-500/15 px-1.5 py-0.5 text-2xs font-medium text-indigo-600 dark:text-indigo-300">动画推荐</span>
 						{/if}

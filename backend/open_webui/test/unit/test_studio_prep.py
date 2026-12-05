@@ -417,7 +417,16 @@ def test_video_enhance_prompt_covers_douyin_viral_optimization():
     # Director-grade creative, fast viral pacing & high-density packing requirements
     assert "CORE VISUAL METAPHOR" in system
     assert "RECURRING VISUAL MOTIF" in system
-    assert "PACK CONTENT FULL TO MATCH RUNTIME" in system
+    assert "WRITE THE NARRATION FULL TO MATCH RUNTIME" in system
+    # 美术规范 (2026-12-05): one focus, space, 60/30/10, a route per shot, no clutter or code-drawn people
+    assert "ONE subject per frame" in system
+    assert "25–35%" in system and "60/30/10" in system
+    assert "制作路线" in system and "never ask for code-drawn people" in system
+    assert "never several metaphors stacked" in system
+    assert "no beat-flashing divider" in system
+    for clutter in ("pop badges", "dense 3-layer staging", "visual anchor props", "rich and alive"):
+        assert clutter not in system
+    assert "【美术规范与制作路线】" in system
     assert "GOLDEN 0–3 s ZERO-WAIT DUAL HOOK" in system
     assert "MID-VIDEO RETENTION HOOK" in system
     assert "3.8–4.8 Chinese chars/s" in system

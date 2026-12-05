@@ -403,7 +403,7 @@ def test_video_enhance_prompt_covers_douyin_viral_optimization():
     messages = prep.enhance_messages(
         "video",
         "讲讲为什么越努力越内耗",
-        "- 画幅：竖屏 9:16\n- 字幕：烧录中文字幕\n- 节奏密度：快节奏 · 爆款高密\n- 动画编排：视觉隐喻\n- 抖音爆款优化：开启（0–3秒「反差反转」双钩子）",
+        "- 做法：自动（剧情动画、绘本动画、动态图解、素材精剪或分屏混搭，按内容选）\n- 画幅：竖屏 9:16\n- 字幕：烧录中文字幕\n- 节奏密度：自动（默认快节奏）\n- 动画编排：自动（按题材选）\n- 抖音爆款优化：竖屏自动开启（0–3秒双钩子按题材自动选）",
         sources=[],
         conclusion="",
     )
@@ -414,6 +414,10 @@ def test_video_enhance_prompt_covers_douyin_viral_optimization():
     assert "9:16 Douyin UI safe zone" in system
     assert "DO NOT ask for flashy on-screen text animations" in system
     assert "PC JIZURA" in system
+    # 2026-12-05: the page no longer asks 做法 / pace / hook / choreography / JIZURA — the enhancer picks them
+    assert "Settings marked 自动" in system and "YOURS to decide" in system
+    assert "PC JIZURA is off by default" in system
+    assert "strongest animated hook pattern for the topic" in system
     # Director-grade creative, fast viral pacing & high-density packing requirements
     assert "CORE VISUAL METAPHOR" in system
     assert "RECURRING VISUAL MOTIF" in system

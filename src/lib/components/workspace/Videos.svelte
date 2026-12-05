@@ -1,7 +1,8 @@
 <script lang="ts">
 	/**
-	 * 视频工作台 (/workspace/videos). The workbench writes a brief — what you want, how it should be
-	 * made (做法), frame, length, narration, subtitles, Douyin viral packaging, reference files — and
+	 * 视频工作台 (/workspace/videos). The workbench writes a brief — what you want, frame, length,
+	 * voice, subtitles, style, reference files — and leaves the rest (做法, pace, hook, choreography,
+	 * JIZURA, MV layout, Douyin packaging for 9:16) to the maker (video-brief.ts), and
 	 * starts it from here (backend utils/video_tasks.py): the server opens a new Hermes chat with the
 	 * brief and starts its turn, Hermes itself or a runner (codex, reclaude …, by the command in front)
 	 * makes the video with its video-studio skill and hands it over as MEDIA. The workbench stays: its
@@ -62,23 +63,14 @@
 		type StudioPrepJob,
 		type StudioPrepResult
 	} from '$lib/apis/studio-prep';
-	import { normalizePrepOptions, prepErrorText, waitForPrep, type PrepOptions } from '$lib/utils/studio-prep';
+	import { DEFAULT_PREP_OPTIONS, prepErrorText, waitForPrep } from '$lib/utils/studio-prep';
 	import {
-		DOUYIN_TEMPLATES,
-		JIZURA_STYLES,
-		SPLIT_LAYOUTS,
-		VIDEO_CREATIVES,
 		VIDEO_FRAMES,
-		VIDEO_HOOKS,
 		VIDEO_LENGTHS,
 		VIDEO_MAKERS,
-		VIDEO_PACES,
 		VIDEO_KINDS,
-		MV_THEMES,
-		MV_VISUALS,
 		MV_LYRICS_MAX,
 		VIDEO_PLACES,
-		VIDEO_RECIPES,
 		VIDEO_VOICES,
 		VIDEO_SUBTITLE_STYLES,
 		MUSIC_MAX_SECONDS,
@@ -91,10 +83,8 @@
 		normalizeVideoSettings,
 		serializeVideoSettings,
 		resolveMvStyleLabel,
-		resolveSplitDirection,
 		videoSettingsText,
 		videoPrepIdea,
-		type DouyinTemplate,
 		type VideoSettings
 	} from '$lib/utils/video-brief';
 	import { clearModeDraft, setModeDraft } from '$lib/components/scifi/mode-relay';
@@ -113,7 +103,8 @@
 	import XMark from '$lib/components/icons/XMark.svelte';
 
 	const SETTINGS_KEY = 'halo.videoStudio.settings';
-	const PREP_KEY = 'halo.videoStudio.prep';
+	// 提示词增强 always on: it looks facts up and asks 精答 / 讨论 only when the content needs it
+	const prepOptions = DEFAULT_PREP_OPTIONS;
 	// the enhancement going on in this tab, read again after a visit elsewhere
 	const PREP_JOB_KEY = 'halo.videoStudio.prepJob';
 	const MAX_ATTACHMENTS = 8;
@@ -157,7 +148,6 @@
 	let recentMusic: MusicFile[] = [];
 
 	// ---- 提示词增强 ------------------------------------------------------------------------------
-	let prepOptions: PrepOptions = normalizePrepOptions(null);
 	let prepJob: StudioPrepJob | null = null;
 	// the last enhancement while its text is in the box: what it brought, the words before it
 	let prepared: { result: StudioPrepResult; original: string; model: string; fingerprint: string } | null = null;
@@ -180,30 +170,6 @@
 	const setKind = (kind: VideoSettings['kind']) =>
 		(settings = { ...settings, kind, ...(kind === 'mv' ? { musicFit: 'full' as const } : {}) });
 
-	// One-click animation-first recipe: updates settings without clobbering user's typed idea.
-	const applyTemplate = (tpl: DouyinTemplate) => {
-		settings = {
-			...settings,
-			...tpl.patch,
-			...(music ? { musicFit: 'trim' as const } : {})
-		};
-		toast.success(`已套用「${tpl.label}」动画配方`);
-	};
-	$: activeTemplate = !isMv
-		? DOUYIN_TEMPLATES.find(
-				(t) =>
-					settings.douyin === !!t.patch.douyin &&
-					settings.frame === t.patch.frame &&
-					settings.recipe === t.patch.recipe &&
-					settings.style === t.patch.style &&
-					settings.hook === t.patch.hook
-			) ?? null
-		: null;
-	const fillSample = (sample: string) => {
-		idea = sample;
-		ideaBox?.focus();
-	};
-
 	// the music is listed as music, not again as an attachment (a file handed over from a chat)
 	$: ready = attachments.filter((a) => !a.uploading && a.id && a.id !== musicReady?.id);
 	$: musicTooLong = !!music?.seconds && music.seconds > MUSIC_MAX_SECONDS;
@@ -215,7 +181,7 @@
 		// 自动选择 reads the user's own words, so an enhanced draft keeps the style it was made for
 		styleTopic: prepared?.original || (isMv ? `${idea} ${musicReady?.name ?? ''}` : idea)
 	};
-	$: stylePick = pickVideoStyle(prepSettings.styleTopic, prepSettings);
+	$: stylePick = pickVideoStyle(prepSettings.styleTopic, { ...prepSettings, douyin: settings.frame === '9:16' });
 	$: prepFingerprint = JSON.stringify([videoSettingsText(prepSettings), ready.map((a) => a.id), musicReady?.id]);
 	$: prepStale = !!prepared && prepared.fingerprint !== prepFingerprint;
 	$: hasReference = ready.some((a) => a.kind === 'image' || a.kind === 'video');
@@ -243,16 +209,8 @@
 	$: lengthSummary = followsMusic
 		? `跟音乐${music?.seconds ? ` ${clockLabel(music.seconds)}` : ''}`
 		: `约 ${settings.seconds} 秒`;
-	$: recipe = VIDEO_RECIPES.find((r) => r.key === settings.recipe) ?? VIDEO_RECIPES[0];
 	$: maker = VIDEO_MAKERS.find((m) => m.key === settings.maker) ?? VIDEO_MAKERS[0];
 	$: place = VIDEO_PLACES.find((p) => p.key === settings.place) ?? VIDEO_PLACES[0];
-	$: activeHook = VIDEO_HOOKS.find((h) => h.key === settings.hook) ?? VIDEO_HOOKS[0];
-	$: activePace = VIDEO_PACES.find((p) => p.key === settings.pace) ?? VIDEO_PACES[0];
-	$: activeCreative = VIDEO_CREATIVES.find((c) => c.key === settings.creative) ?? VIDEO_CREATIVES[0];
-	$: activeMvVisual = MV_VISUALS.find((v) => v.key === settings.mvVisual) ?? MV_VISUALS[0];
-	$: activeMvTheme = MV_THEMES.find((t) => t.key === settings.mvTheme) ?? MV_THEMES[0];
-	$: activeJizuraStyle = JIZURA_STYLES.find((s) => s.key === settings.jizuraStyle) ?? JIZURA_STYLES[0];
-	$: resolvedSplitDir = resolveSplitDirection(settings.splitLayout, settings.frame);
 	$: resolvedStyleLabel = isMv
 		? resolveMvStyleLabel({
 				style: settings.style,
@@ -265,7 +223,7 @@
 			: settings.style === 'custom'
 				? '自定义风格'
 				: (VIDEO_STYLES.find((s) => s.key === (settings.style === 'auto' ? stylePick.key : settings.style))?.label ?? '日漫卡通');
-	$: activeVoiceLabel = VIDEO_VOICES.find((v) => v.key === settings.voice)?.label ?? '配音';
+	$: activeVoiceLabel = settings.voice ? `配音 · ${VIDEO_VOICES.find((v) => v.key === settings.voice)?.label ?? '自动'}` : '不配音';
 
 	// 家里电脑在不在线: read when the page opens, when returning to the tab (>=30 s throttle), or on click;
 	// the host checks every 30 s.
@@ -322,15 +280,6 @@
 			localStorage.setItem(SETTINGS_KEY, serializeVideoSettings(settings));
 		} catch {
 			/* private mode: the choices just are not remembered */
-		}
-	};
-
-	const setPrepOption = (patch: Partial<PrepOptions>) => {
-		prepOptions = { ...prepOptions, ...patch };
-		try {
-			localStorage.setItem(PREP_KEY, JSON.stringify(prepOptions));
-		} catch {
-			/* not remembered */
 		}
 	};
 
@@ -603,7 +552,7 @@
 		const clickKey = globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 		const snapshotFiles = sentFiles;
 		// an MV is made from the song and its lyrics: nothing to enhance
-		const needsPrep = !isMv && prepOptions.enhance && (!prepared || prepStale);
+		const needsPrep = !isMv && (!prepared || prepStale);
 		const requestIdea = videoPrepIdea(idea, snapshot.prep);
 		if (needsPrep && requestIdea.length > 6000) { toast.error('需求较长，请精简后再增强'); return; }
 		if (fitVideoBrief({ ...snapshot, prepJob: needsPrep ? 'a'.repeat(32) : null }, HANDOFF_TEXT_MAX).length > HANDOFF_TEXT_MAX) {
@@ -941,11 +890,6 @@
 		} catch {
 			settings = normalizeVideoSettings(null);
 		}
-		try {
-			prepOptions = normalizePrepOptions(JSON.parse(localStorage.getItem(PREP_KEY) ?? 'null'));
-		} catch {
-			prepOptions = normalizePrepOptions(null);
-		}
 		void refreshPcStatus(true);
 		const landing = new URL(window.location.href).searchParams;
 		if (landing.get('tab') === 'library') tab = 'library';
@@ -1067,40 +1011,6 @@
 </div>
 
 {#if tab === 'workbench'}
-	{#if !isMv}
-		<div class="mb-4 glass-item p-3 space-y-2" data-video-douyin-templates>
-			<div class="flex flex-wrap items-center justify-between gap-2">
-				<div class="flex items-center gap-2">
-					<span class="sc-lit-badge inline-flex items-center rounded-full px-2 py-0.5 text-2xs font-semibold">多风格动画</span>
-					<span class="text-xs font-semibold text-gray-900 dark:text-gray-100">一键动画配方</span>
-				</div>
-				<span class="text-2xs text-gray-500 dark:text-gray-400">拒绝纯文字动效 · 配好贴合字幕的动画画风、分屏 JIZURA 与 9:16 抖音优化</span>
-			</div>
-			<div class="grid grid-cols-2 gap-1.5 sm:grid-cols-3 lg:grid-cols-6">
-				{#each DOUYIN_TEMPLATES as tpl (tpl.key)}
-					{@const active = activeTemplate?.key === tpl.key}
-					<button
-						type="button"
-						class="min-w-0 rounded-xl border px-2.5 py-2 text-left transition {active
-							? 'sc-lit'
-							: 'border-gray-200/70 bg-white/75 text-gray-700 hover:border-gray-300 hover:bg-white dark:border-gray-700/60 dark:bg-white/[0.03] dark:text-gray-200 dark:hover:border-gray-500'}"
-						aria-pressed={active}
-						on:click={() => applyTemplate(tpl)}
-						data-video-template={tpl.key}
-					>
-						<div class="flex items-center justify-between gap-1">
-							<span class="truncate text-xs font-semibold">{tpl.label}</span>
-							<span class="shrink-0 rounded-full px-1.5 py-0.5 text-2xs font-medium {active
-								? 'sc-lit-badge'
-								: 'bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-300'}">{tpl.badge}</span>
-						</div>
-						<div class="mt-0.5 truncate text-2xs text-gray-500 dark:text-gray-400">{tpl.sub}</div>
-					</button>
-				{/each}
-			</div>
-		</div>
-	{/if}
-
 	<form
 		class="flex flex-col gap-4 fold:grid fold:grid-cols-[minmax(0,1.08fr)_minmax(0,1fr)] fold:items-start"
 		on:submit|preventDefault={start}
@@ -1161,39 +1071,14 @@
 						void addFiles(files);
 					}}
 					placeholder={isMv
-						? '可选 · 歌名、歌手、画面意境……例如：《夏日回响》，晴空海风少年感，上半屏日漫卡通 + 下半屏 JIZURA 动效'
+						? '可选 · 歌名、歌手、画面意境……例如：《夏日回响》，晴空海风少年感'
 						: '写主题、画面故事或想传达的内容……例如：45 秒日漫卡通动画讲“改掉拖延症的一天”，用生活化卡通角色演活心理变化'}
 					class="min-h-[8.5rem] max-h-[60vh] w-full resize-y rounded-xl border border-gray-200/60 bg-white/85 p-3 text-base leading-6 text-gray-900 outline-none placeholder:text-gray-400 sm:text-sm dark:border-gray-700/50 dark:bg-gray-900/70 dark:text-gray-100 dark:placeholder:text-gray-500"
 					data-video-idea
 				/>
 
-				{#if !isMv && !idea.trim()}
-					<div class="flex flex-wrap items-center gap-1.5 text-2xs" data-video-idea-starters>
-						<span class="text-gray-400 dark:text-gray-500">灵感示例：</span>
-						{#if activeTemplate}
-							<button
-								type="button"
-								class="sc-opt"
-								on:click={() => fillSample(activeTemplate.sample)}
-							>填入「{activeTemplate.label}」示例</button>
-						{/if}
-						{#each DOUYIN_TEMPLATES.slice(0, 3) as t (t.key)}
-							{#if !activeTemplate || activeTemplate.key !== t.key}
-								<button
-									type="button"
-									class="rounded-full border border-gray-200/80 px-2.5 py-0.5 text-gray-500 transition hover:border-gray-300 hover:text-gray-800 dark:border-gray-700/70 dark:text-gray-400 dark:hover:border-gray-500 dark:hover:text-gray-200"
-									on:click={() => {
-										applyTemplate(t);
-										fillSample(t.sample);
-									}}
-								>{t.label}示例</button>
-							{/if}
-						{/each}
-					</div>
-				{/if}
-
 				{#if prepStale}
-					<p class="text-xs text-amber-700 dark:text-amber-300" role="status" data-video-prep-stale>制作设置已变更，文字修改已保留。{prepOptions.enhance ? '开始制作时会按新设置重新增强。' : '自动增强已关闭，制作者将按新设置调整旧草稿；也可点“再增强”预览。'}</p>
+					<p class="text-xs text-amber-700 dark:text-amber-300" role="status" data-video-prep-stale>制作设置已变更，文字修改已保留，开始制作时会按新设置重新增强。</p>
 				{/if}
 
 				{#if isMv}
@@ -1399,23 +1284,13 @@
 					<span class="rounded-full bg-gray-100 px-2 py-0.5 font-medium text-gray-700 dark:bg-gray-800 dark:text-gray-200">{settings.frame}</span>
 					{#if !isMv}
 						<span class="rounded-full bg-gray-100 px-2 py-0.5 font-medium text-gray-700 dark:bg-gray-800 dark:text-gray-200">{lengthSummary}</span>
-						<span class="sc-lit-badge rounded-full px-2 py-0.5 font-medium">{recipe.label} · {resolvedStyleLabel}</span>
-						{#if settings.recipe !== 'footage' && settings.creative && settings.creative !== 'auto'}
-							<span class="sc-lit-badge rounded-full px-2 py-0.5 font-medium">编排 · {activeCreative.label}</span>
+						<span class="sc-lit-badge rounded-full px-2 py-0.5 font-medium">{resolvedStyleLabel}</span>
+						{#if settings.frame === '9:16'}
+							<span class="sc-lit-badge rounded-full px-2 py-0.5 font-medium">抖音优化</span>
 						{/if}
-						{#if settings.recipe === 'split-jizura' || (settings.recipe !== 'footage' && settings.jizuraAccent)}
-							<span class="sc-lit-badge rounded-full px-2 py-0.5 font-medium">
-								JIZURA · {settings.recipe === 'split-jizura' ? (resolvedSplitDir === 'tb' ? '上下分屏' : '左右分屏') : activeMvTheme.label}
-							</span>
-						{/if}
-						{#if settings.douyin}
-							<span class="sc-lit-badge rounded-full px-2 py-0.5 font-medium">抖音动画 · {activeHook.label}</span>
-						{/if}
-						<span class="sc-lit-badge rounded-full px-2 py-0.5 font-medium">{activePace.label}</span>
 						<span class="rounded-full bg-gray-100 px-2 py-0.5 text-gray-600 dark:bg-gray-800 dark:text-gray-300">{activeVoiceLabel}</span>
 					{:else}
-						<span class="sc-lit-badge rounded-full px-2 py-0.5 font-medium">{activeMvVisual.label}</span>
-						<span class="sc-lit-badge rounded-full px-2 py-0.5 font-medium">{resolvedStyleLabel} × JIZURA({activeMvTheme.label})</span>
+						<span class="sc-lit-badge rounded-full px-2 py-0.5 font-medium">动画 MV · {resolvedStyleLabel}</span>
 					{/if}
 					<span class="rounded-full bg-gray-100 px-2 py-0.5 text-gray-600 dark:bg-gray-800 dark:text-gray-300">{maker.label} · {place.label}</span>
 				</div>
@@ -1423,8 +1298,8 @@
 					<span class="text-xs text-gray-500 dark:text-gray-400" data-video-status data-video-blocked={blocked || undefined}>
 						{blocked ||
 							(isMv
-								? `交给 ${maker.label} · ${activeMvVisual.label}（${resolvedStyleLabel} × ${activeMvTheme.label}）· 跟歌一样长 · ${place.label}渲染，同时记成一个对话`
-								: `交给 ${maker.label} · ${recipe.label}（${resolvedStyleLabel}）· ${lengthSummary}${musicReady ? ' · 配乐已定' : ''} · ${place.label}渲染，在这里${prepOptions.enhance && (!prepared || prepStale) ? '先增强需求再' : ''}制作，同时记成一个对话`)}
+								? `交给 ${maker.label} · 动画 MV（${resolvedStyleLabel}，形式自动）· 跟歌一样长 · ${place.label}渲染，同时记成一个对话`
+								: `交给 ${maker.label} · ${resolvedStyleLabel} · ${lengthSummary}${musicReady ? ' · 配乐已定' : ''} · ${place.label}渲染，做法与节奏自动选，在这里${!prepared || prepStale ? '先增强需求再' : ''}制作，同时记成一个对话`)}
 					</span>
 					<button type="submit" class="workspace-primary-button w-full shrink-0 sm:w-auto sm:min-w-36" disabled={!!blocked || starting} title={blocked} data-video-start>
 						<SidebarModeIcon mode="video" className="size-4" />
@@ -1511,77 +1386,8 @@
 		</section>
 
 		<section class="flex min-w-0 flex-col gap-3.5" data-video-settings>
-			<!-- Card 1: Douyin Viral Engine + Core Output Spec -->
-			<div class="glass-item p-4 space-y-3.5">
-				{#if !isMv}
-					<div class="sc-panel space-y-2 p-3 {settings.douyin ? 'is-on' : ''}" data-video-douyin-panel>
-						<div class="flex items-center justify-between gap-2">
-							<div class="min-w-0">
-								<div class="flex items-center gap-1.5 text-sm font-semibold text-gray-900 dark:text-gray-100">
-									<span>抖音爆款优化</span>
-									{#if settings.douyin && settings.frame === '9:16'}
-										<span class="sc-lit-badge rounded-full px-1.5 py-0.5 text-2xs font-medium">9:16 安全区已保护</span>
-									{/if}
-								</div>
-								<p class="text-2xs text-gray-500 dark:text-gray-400">
-									{settings.douyin
-										? '0.5 秒双钩子 · 1.5–3 秒快切 · 内容塞满无冷场 · 9:16 安全区 · 有字幕不堆文字动效'
-										: '已关闭：按所选节奏制作多风格动画'}
-								</p>
-							</div>
-							<button
-								type="button"
-								role="switch"
-								aria-checked={settings.douyin}
-								class="sc-switch"
-								on:click={() => (settings = { ...settings, douyin: !settings.douyin })}
-								data-video-douyin-toggle
-								><span class="sc-switch-track" aria-hidden="true"><span class="sc-switch-thumb" /></span><span class="sc-switch-label"
-									>{settings.douyin ? '已开启' : '未开启'}</span
-								></button
-							>
-						</div>
-
-						{#if settings.douyin}
-							<div class="space-y-1.5 pt-1">
-								<div class="text-2xs font-medium text-gray-600 dark:text-gray-300">前 3 秒开场钩子</div>
-								<div class="flex flex-wrap gap-1.5" data-video-hooks>
-									{#each VIDEO_HOOKS as h (h.key)}
-										<button
-											type="button"
-											class={settings.hook === h.key ? chipOn : chip}
-											aria-pressed={settings.hook === h.key}
-											title={h.sub}
-											on:click={() => (settings = { ...settings, hook: h.key })}
-											data-video-hook={h.key}
-										>{h.label}</button>
-									{/each}
-								</div>
-								<p class="text-2xs leading-relaxed text-gray-500 dark:text-gray-400">{activeHook.sub} · {activeHook.guide}</p>
-							</div>
-						{/if}
-					</div>
-
-					<div class="space-y-1.5" data-video-paces>
-						<div class="flex flex-wrap items-center justify-between gap-2">
-							<span class="text-xs font-medium text-gray-500 dark:text-gray-400">节奏与内容密度</span>
-							<span class="text-2xs text-gray-500 dark:text-gray-400">{activePace.sub}</span>
-						</div>
-						<div class="flex flex-wrap gap-1.5">
-							{#each VIDEO_PACES as p (p.key)}
-								<button
-									type="button"
-									class={(settings.pace ?? 'fast') === p.key ? chipOn : chip}
-									aria-pressed={(settings.pace ?? 'fast') === p.key}
-									title={p.sub}
-									on:click={() => (settings = { ...settings, pace: p.key })}
-									data-video-pace={p.key}
-								>{p.label}</button>
-							{/each}
-						</div>
-					</div>
-				{/if}
-
+			<!-- Card 1: what only the user knows: frame, length, voice, subtitles -->
+			<div class="glass-item p-4 space-y-3.5" data-video-basics>
 				<div class="grid gap-3 sm:grid-cols-2">
 					<div class="space-y-1.5">
 						<div class="text-xs font-medium text-gray-500 dark:text-gray-400">画幅</div>
@@ -1644,254 +1450,31 @@
 					</div>
 					{/if}
 				</div>
+				<p class="text-2xs leading-relaxed text-gray-500 dark:text-gray-400" data-video-auto-note>
+					{isMv
+						? '分屏还是全屏动画、JIZURA 动效基调由制作者按歌曲情绪和画幅自动选。'
+						: `做法、节奏、开场钩子和动画编排由制作者按内容自动选${settings.frame === '9:16' ? '；竖屏自动按抖音爆款规格做（双钩子、快切、安全区）' : ''}；有特别要求直接写进描述。`}
+				</p>
 			</div>
 
-			<!-- Card 2: Creative Direction (Recipe + Animation Styles + PC JIZURA / MV Split-Screen & Styles) -->
-			<div class="glass-item p-4 space-y-4">
-				{#if isMv}
-					<div class="space-y-2" data-video-mv-visuals>
-						<div class="flex items-center justify-between gap-2">
-							<div class="text-sm font-semibold text-gray-900 dark:text-gray-100">MV 布局形式</div>
-							<span class="text-2xs text-gray-500 dark:text-gray-400">拒绝纯文字 PV · 卡通动画与动效结合</span>
-						</div>
-						<div class="grid gap-2 sm:grid-cols-3 lg:grid-cols-1 xl:grid-cols-3">
-							{#each MV_VISUALS as v (v.key)}
-								<button
-									type="button"
-									class="rounded-xl border px-3 py-2 text-left transition {settings.mvVisual === v.key
-										? 'sc-lit'
-										: 'border-gray-200/70 bg-white/70 text-gray-700 hover:border-gray-300 dark:border-gray-700/60 dark:bg-white/[0.03] dark:text-gray-200 dark:hover:border-gray-600'}"
-									aria-pressed={settings.mvVisual === v.key}
-									on:click={() => (settings = { ...settings, mvVisual: v.key })}
-									data-video-mv-visual={v.key}
-								>
-									<div class="flex items-center justify-between gap-1">
-										<span class="text-xs font-semibold sm:text-sm">{v.label}</span>
-										{#if v.tag}
-											<span class="shrink-0 rounded-full px-1.5 py-0.5 text-2xs font-medium {settings.mvVisual === v.key
-												? 'sc-lit-badge'
-												: 'bg-gray-500/10 text-gray-600 dark:text-gray-300'}">{v.tag}</span>
-										{/if}
-									</div>
-									<div class="mt-0.5 text-2xs opacity-75">{v.sub}</div>
-								</button>
-							{/each}
-						</div>
-					</div>
-
-					<VideoStylePicker
-						title="卡通 / 动画画风"
-						mvMode={true}
-						value={settings.style}
-						custom={settings.customStyle}
-						appearance={settings.appearance}
-						recipe="explainer"
-						onAppearance={(appearance) => (settings = { ...settings, appearance })}
-						disabled={preparing || starting}
-						{hasReference}
-						pick={stylePick}
-						onChange={(style, customStyle) => (settings = { ...settings, style, customStyle })}
-					/>
-
-					<div class="sc-panel space-y-3 p-3" data-video-mv-themes>
-						<div class="flex flex-wrap items-center justify-between gap-2">
-							<div class="text-sm font-semibold text-gray-900 dark:text-gray-100">PC JIZURA 动效风格</div>
-							<span class="text-2xs text-gray-500 dark:text-gray-400">
-								{settings.mvVisual === 'animated' ? '用于片头/间奏/高潮动效联动' : '用于动效半屏（27 种风格）'}
-							</span>
-						</div>
-						<div class="space-y-1.5">
-							<div class="text-2xs font-medium text-gray-600 dark:text-gray-300">动效基调（--theme）</div>
-							<div class="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
-								{#each MV_THEMES as t (t.key)}
-									<button
-										type="button"
-										class="rounded-xl border px-2.5 py-1.5 text-left transition {settings.mvTheme === t.key
-											? 'sc-lit'
-											: 'border-gray-200/70 bg-white/80 text-gray-700 hover:border-gray-300 dark:border-gray-700/60 dark:bg-white/[0.03] dark:text-gray-200 dark:hover:border-gray-600'}"
-										aria-pressed={settings.mvTheme === t.key}
-										on:click={() => (settings = { ...settings, mvTheme: t.key })}
-										data-video-mv-theme={t.key}
-									>
-										<div class="text-xs font-semibold">{t.label}</div>
-										<div class="truncate text-2xs opacity-70">{t.sub}</div>
-									</button>
-								{/each}
-							</div>
-						</div>
-						<div class="space-y-1.5" data-video-jizura-styles>
-							<div class="text-2xs font-medium text-gray-600 dark:text-gray-300">JIZURA 视觉皮肤（--style，可选）</div>
-							<div class="flex flex-wrap gap-1.5">
-								{#each JIZURA_STYLES as js (js.key)}
-									<button
-										type="button"
-										class={settings.jizuraStyle === js.key ? chipOn : chip}
-										aria-pressed={settings.jizuraStyle === js.key}
-										title={js.sub}
-										on:click={() => (settings = { ...settings, jizuraStyle: js.key })}
-										data-video-jizura-style={js.key}
-									>{js.label}</button>
-								{/each}
-							</div>
-							<p class="text-2xs leading-relaxed text-gray-500 dark:text-gray-400">
-								{activeJizuraStyle.sub}；{settings.mvVisual === 'animated'
-									? '全屏动画为主，高潮和间奏可融合家里电脑 JIZURA 动效'
-									: '一半贴歌词卡通动画（Remotion），一半 PC JIZURA 动效层（PC 关机自动回落 Remotion 同等动效）'}，不配音、不另加生硬字幕条，封面在第 0 帧。
-							</p>
-						</div>
-					</div>
-				{:else}
-					<div class="space-y-2">
-						<div class="text-sm font-semibold text-gray-900 dark:text-gray-100">做法</div>
-						<div class="grid grid-cols-2 gap-1.5 sm:grid-cols-3 lg:grid-cols-3">
-							{#each VIDEO_RECIPES as r (r.key)}
-								<button
-									type="button"
-									class="rounded-xl border px-2.5 py-2 text-left transition {settings.recipe === r.key
-										? 'sc-lit'
-										: 'border-gray-200/70 bg-white/70 text-gray-700 hover:border-gray-300 dark:border-gray-700/60 dark:bg-white/[0.03] dark:text-gray-200 dark:hover:border-gray-600'}"
-									aria-pressed={settings.recipe === r.key}
-									on:click={() => (settings = { ...settings, recipe: r.key })}
-									data-video-recipe={r.key}
-								>
-									<div class="text-xs font-semibold sm:text-sm">{r.label}</div>
-									<div class="truncate text-2xs opacity-70">{r.sub}</div>
-								</button>
-							{/each}
-						</div>
-						<p class="text-xs leading-relaxed text-gray-500 dark:text-gray-400">{recipe.hint}</p>
-					</div>
-
-					{#if settings.recipe !== 'footage'}
-						<div class="space-y-1.5" data-video-creatives>
-							<div class="flex flex-wrap items-center justify-between gap-2">
-								<span class="text-xs font-medium text-gray-600 dark:text-gray-300">动画编排手法</span>
-								<span class="text-2xs text-gray-500 dark:text-gray-400">决定视觉隐喻、节奏反差与创意转场</span>
-							</div>
-							<div class="flex flex-wrap gap-1.5">
-								{#each VIDEO_CREATIVES as c (c.key)}
-									<button
-										type="button"
-										class={(settings.creative ?? 'auto') === c.key ? chipOn : chip}
-										aria-pressed={(settings.creative ?? 'auto') === c.key}
-										title={c.sub}
-										on:click={() => (settings = { ...settings, creative: c.key })}
-										data-video-creative={c.key}
-									>{c.label}</button>
-								{/each}
-							</div>
-							<p class="text-2xs leading-relaxed text-gray-500 dark:text-gray-400">{activeCreative.sub} · {activeCreative.short}</p>
-						</div>
-					{/if}
-
-					{#if settings.recipe === 'split-jizura'}
-						<div class="sc-panel space-y-3 p-3" data-video-jizura-panel>
-							<div class="flex flex-wrap items-center justify-between gap-2">
-								<span class="text-xs font-semibold text-gray-900 dark:text-gray-100">分屏布局与 PC JIZURA 动效</span>
-								<span class="text-2xs text-gray-500 dark:text-gray-400">一半卡通动画 + 一半 JIZURA</span>
-							</div>
-							<div class="space-y-1.5">
-								<div class="text-2xs font-medium text-gray-600 dark:text-gray-300">分屏方向</div>
-								<div class="flex flex-wrap gap-1.5" data-video-split-layouts>
-									{#each SPLIT_LAYOUTS as l (l.key)}
-										<button
-											type="button"
-											class={settings.splitLayout === l.key ? chipOn : chip}
-											aria-pressed={settings.splitLayout === l.key}
-											title={l.sub}
-											on:click={() => (settings = { ...settings, splitLayout: l.key })}
-											data-video-split-layout={l.key}
-										>{l.label}</button>
-									{/each}
-								</div>
-							</div>
-							<div class="space-y-1.5">
-								<div class="text-2xs font-medium text-gray-600 dark:text-gray-300">JIZURA 动效基调</div>
-								<div class="flex flex-wrap gap-1.5">
-									{#each MV_THEMES as t (t.key)}
-										<button
-											type="button"
-											class={settings.mvTheme === t.key ? chipOn : chip}
-											aria-pressed={settings.mvTheme === t.key}
-											title={t.sub}
-											on:click={() => (settings = { ...settings, mvTheme: t.key })}
-											data-video-mv-theme={t.key}
-										>{t.label}</button>
-									{/each}
-								</div>
-							</div>
-							<div class="space-y-1.5" data-video-jizura-styles>
-								<div class="text-2xs font-medium text-gray-600 dark:text-gray-300">JIZURA 视觉皮肤</div>
-								<div class="flex flex-wrap gap-1.5">
-									{#each JIZURA_STYLES as js (js.key)}
-										<button
-											type="button"
-											class={settings.jizuraStyle === js.key ? chipOn : chip}
-											aria-pressed={settings.jizuraStyle === js.key}
-											title={js.sub}
-											on:click={() => (settings = { ...settings, jizuraStyle: js.key })}
-											data-video-jizura-style={js.key}
-										>{js.label}</button>
-									{/each}
-								</div>
-							</div>
-						</div>
-					{:else if settings.recipe !== 'footage'}
-						<div class="space-y-2 rounded-xl border border-gray-200/75 bg-gray-50/50 p-3 dark:border-gray-700/60 dark:bg-white/[0.02]" data-video-jizura-accent-panel>
-							<div class="flex items-center justify-between gap-2">
-								<div class="min-w-0">
-									<div class="text-xs font-semibold text-gray-900 dark:text-gray-100">PC JIZURA 动效加持</div>
-									<p class="text-2xs text-gray-500 dark:text-gray-400">
-										{settings.jizuraAccent
-											? '已开启：片头、章节与高潮短暂融合家里电脑 JIZURA，同一色板，主体保持全动画'
-											: '默认关闭：只用 Remotion 动画；强节奏视频可手动开启'}
-									</p>
-								</div>
-								<button
-									type="button"
-									role="switch"
-									aria-checked={settings.jizuraAccent}
-									class="sc-switch"
-									on:click={() => (settings = { ...settings, jizuraAccent: !settings.jizuraAccent })}
-									data-video-jizura-accent
-									><span class="sc-switch-track" aria-hidden="true"><span class="sc-switch-thumb" /></span><span class="sc-switch-label"
-										>{settings.jizuraAccent ? '已开启' : '未开启'}</span
-									></button
-								>
-							</div>
-							{#if settings.jizuraAccent}
-								<div class="flex flex-wrap gap-1.5 pt-0.5">
-									{#each MV_THEMES as t (t.key)}
-										<button
-											type="button"
-											class={settings.mvTheme === t.key ? chipOn : chip}
-											aria-pressed={settings.mvTheme === t.key}
-											title={t.sub}
-											on:click={() => (settings = { ...settings, mvTheme: t.key })}
-											data-video-mv-theme={t.key}
-										>{t.label}</button>
-									{/each}
-								</div>
-							{/if}
-						</div>
-					{/if}
-
-					<VideoStylePicker
-						title="动画画风"
-						value={settings.style}
-						custom={settings.customStyle}
-						appearance={settings.appearance}
-						recipe={settings.recipe}
-						onAppearance={(appearance) => (settings = { ...settings, appearance })}
-						disabled={preparing || starting}
-						{hasReference}
-						pick={stylePick}
-						onChange={(style, customStyle) => (settings = { ...settings, style, customStyle })}
-					/>
-				{/if}
+			<!-- Card 2: the look (做法, layout and JIZURA are the maker's call) -->
+			<div class="glass-item p-4">
+				<VideoStylePicker
+					title={isMv ? '卡通 / 动画画风' : '动画画风'}
+					mvMode={isMv}
+					value={settings.style}
+					custom={settings.customStyle}
+					appearance={settings.appearance}
+					recipe={isMv ? 'explainer' : ''}
+					onAppearance={(appearance) => (settings = { ...settings, appearance })}
+					disabled={preparing || starting}
+					{hasReference}
+					pick={stylePick}
+					onChange={(style, customStyle) => (settings = { ...settings, style, customStyle })}
+				/>
 			</div>
 
-			<!-- Card 3: Execution Pipeline (Enhancement, Maker, Render Location) -->
+			<!-- Card 3: who makes it and where -->
 			<div class="glass-item p-4 space-y-3.5" data-video-pipeline>
 				<div class="flex flex-wrap items-center justify-between gap-2">
 					<div class="text-sm font-semibold text-gray-900 dark:text-gray-100">制作管线</div>
@@ -1917,52 +1500,25 @@
 					{/if}
 				</div>
 
-				{#if !isMv}
-					<div class="space-y-1.5" data-video-prep-options>
-						<div class="text-xs font-medium text-gray-500 dark:text-gray-400">提示词增强</div>
-						<div class="flex flex-wrap gap-1.5">
-							<button type="button" class={prepOptions.enhance ? chipOn : chip} aria-pressed={prepOptions.enhance} on:click={() => setPrepOption({ enhance: !prepOptions.enhance })} data-video-prep="enhance">
-								开始前自动增强
-							</button>
-							<button type="button" class={prepOptions.research ? chipOn : chip} aria-pressed={prepOptions.research} on:click={() => setPrepOption({ research: !prepOptions.research })} data-video-prep="research">
-								联网搜索
-							</button>
-							<button type="button" class={prepOptions.deeper ? chipOn : chip} aria-pressed={prepOptions.deeper} on:click={() => setPrepOption({ deeper: !prepOptions.deeper })} data-video-prep="deeper">
-								需要时先精答 / 讨论
-							</button>
-						</div>
-						<p class="text-2xs leading-relaxed text-gray-500 dark:text-gray-400">
-							gpt-chat 以动画导演视角构思视觉隐喻、变速节奏与创意转场，需要时自动联网查证并拆好分镜；点完开始制作即可离开。{prepOptions.enhance
-								? ''
-								: '已关自动增强：可点需求框右上「增强」先预览改写。'}
-						</p>
-					</div>
-				{/if}
-
-				<div class="space-y-1.5">
-					<div class="text-xs font-medium text-gray-500 dark:text-gray-400">谁来做</div>
-					<div class="grid grid-cols-3 gap-1.5 sm:grid-cols-4 lg:grid-cols-3 xl:grid-cols-4">
+				<label class="block space-y-1.5">
+					<span class="block text-xs font-medium text-gray-500 dark:text-gray-400">谁来做</span>
+					<select
+						class="h-10 w-full rounded-xl border border-gray-200/70 bg-white/80 px-3 text-sm text-gray-800 outline-none transition focus:border-gray-400 dark:border-gray-700/60 dark:bg-gray-900/70 dark:text-gray-100"
+						value={settings.maker}
+						on:change={(event) => (settings = { ...settings, maker: VIDEO_MAKERS.find((m) => m.key === event.currentTarget.value)?.key ?? '' })}
+						disabled={starting}
+						data-video-maker-select
+					>
 						{#each VIDEO_MAKERS as m (m.key)}
-							<button
-								type="button"
-								class="min-w-0 rounded-xl border px-2 py-1.5 text-left transition {settings.maker === m.key
-									? 'sc-lit'
-									: 'border-gray-200/70 bg-white/70 text-gray-700 hover:border-gray-300 dark:border-gray-700/60 dark:bg-white/[0.03] dark:text-gray-200 dark:hover:border-gray-600'}"
-								aria-pressed={settings.maker === m.key}
-								on:click={() => (settings = { ...settings, maker: m.key })}
-								data-video-maker={m.key || 'hermes'}
-							>
-								<div class="truncate text-xs font-semibold">{m.label}</div>
-								<div class="truncate text-2xs opacity-70">{m.sub}</div>
-							</button>
+							<option value={m.key}>{m.label} · {m.sub}</option>
 						{/each}
-					</div>
-					<p class="text-2xs leading-relaxed text-gray-500 dark:text-gray-400">
+					</select>
+					<span class="block text-2xs leading-relaxed text-gray-500 dark:text-gray-400">
 						{settings.maker
 							? `消息前加 /${settings.maker}，由 ${maker.label} 在后台独占制作，做完把成片和报告发回对话。`
 							: 'Hermes 自己用视频技能制作，过程和成片都在对话里。'}
-					</p>
-				</div>
+					</span>
+				</label>
 
 				<div class="space-y-1.5">
 					<div class="text-xs font-medium text-gray-500 dark:text-gray-400">生成位置</div>

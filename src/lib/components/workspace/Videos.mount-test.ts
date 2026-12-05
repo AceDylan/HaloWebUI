@@ -142,10 +142,10 @@ beforeEach(() => {
 	(globalThis as any).URL.revokeObjectURL ??= () => {};
 	sessionStorage.removeItem('halo.handoff');
 	localStorage.removeItem('halo.videoStudio.settings');
-	// 提示词增强 off unless a test turns it on (it is on by default)
-	localStorage.setItem('halo.videoStudio.prep', JSON.stringify({ enhance: false, research: true, deeper: true }));
 	sessionStorage.removeItem('halo.videoStudio.prepJob');
 	prepApi.startStudioPrep.mockReset();
+	// 提示词增强 is always on: by default the job starts on the server (an id the brief does not carry)
+	prepApi.startStudioPrep.mockImplementation(async () => prepJob({ id: 'job-bg', status: 'running', result: null }));
 	prepApi.getStudioPrep.mockReset();
 	prepApi.cancelStudioPrep.mockClear();
 	localStorage.token = 'token';
@@ -170,6 +170,14 @@ const mount = async () => {
 	apps.push(new Videos({ target, props: {}, context: new Map([['i18n', writable({ t: (s: string) => s })]]) }));
 	await sleep(30);
 	return target;
+};
+
+// 谁来做 is a select
+const pickMaker = async (target: any, key: string) => {
+	const select = target.querySelector('[data-video-maker-select]');
+	select.value = key;
+	select.dispatchEvent(new Event('change'));
+	await sleep(10);
 };
 
 const typeIdea = async (target: any, text: string) => {
@@ -200,7 +208,6 @@ const prepJob = (extra: Record<string, unknown> = {}) => ({
 
 describe('Videos 提示词增强', () => {
 	it('starts the enhancement and sends the brief at once: the chat waits for it, not this page', async () => {
-		localStorage.setItem('halo.videoStudio.prep', JSON.stringify({ enhance: true, research: true, deeper: true }));
 		api.getVideoPage.mockResolvedValue({ items: [], next: null });
 		const id = 'a'.repeat(32);
 		prepApi.startStudioPrep.mockResolvedValue(prepJob({ id, status: 'running', result: null }));
@@ -211,7 +218,7 @@ describe('Videos 提示词增强', () => {
 		await sleep(30);
 		const form = prepApi.startStudioPrep.mock.calls[0][1];
 		expect(form).toMatchObject({ kind: 'video', idea: '用 30 秒讲讲番茄工作法', research: true, deeper: true });
-		expect(form.settings).toContain('做法：剧情动画');
+		expect(form.settings).toContain('做法：自动');
 		expect(form.settings).toContain('时长：约 30 秒');
 		// no waiting here: nobody polls the job, the task starts at once
 		expect(prepApi.getStudioPrep).not.toHaveBeenCalled();
@@ -241,14 +248,14 @@ describe('Videos 提示词增强', () => {
 	});
 
 	it('goes on from the words as written when the enhancement fails', async () => {
-		localStorage.setItem('halo.videoStudio.prep', JSON.stringify({ enhance: true, research: false, deeper: false }));
 		api.getVideoPage.mockResolvedValue({ items: [], next: null });
 		prepApi.startStudioPrep.mockRejectedValue({ detail: '没有可用来增强的文本模型' });
 		const target = await mount();
 		await typeIdea(target, '做个片头');
 		target.querySelector('[data-video-workbench]').dispatchEvent(new Event('submit'));
 		await sleep(30);
-		expect(prepApi.startStudioPrep.mock.calls[0][1]).toMatchObject({ research: false, deeper: false });
+		// 联网搜索 / 精答讨论 are the enhancer's call when needed: always allowed
+		expect(prepApi.startStudioPrep.mock.calls[0][1]).toMatchObject({ research: true, deeper: true });
 		expect(toasts.warning).toHaveBeenCalledWith('没有可用来增强的文本模型，按原文制作');
 		const text = sent().text;
 		expect(text).toContain('## 想要的视频\n做个片头');
@@ -277,7 +284,7 @@ describe('Videos 提示词增强', () => {
 		expect(sent().text).toContain('增强后的需求');
 	}, 10000);
 
-	it('undoes the enhancement, and remembers what it may do', async () => {
+	it('undoes the enhancement, with no switches to set', async () => {
 		api.getVideoPage.mockResolvedValue({ items: [], next: null });
 		prepApi.startStudioPrep.mockResolvedValue(prepJob());
 		const target = await mount();
@@ -288,10 +295,8 @@ describe('Videos 提示词增强', () => {
 		await sleep(10);
 		expect(target.querySelector('[data-video-idea]').value).toBe('用 30 秒讲讲番茄工作法');
 		expect(target.querySelector('[data-studio-prep]')).toBeFalsy();
-		target.querySelector('[data-video-prep="deeper"]').click();
-		target.querySelector('[data-video-prep="enhance"]').click();
-		await sleep(10);
-		expect(JSON.parse(localStorage.getItem('halo.videoStudio.prep')!)).toEqual({ enhance: true, research: true, deeper: false });
+		expect(target.querySelector('[data-video-prep-options]')).toBeFalsy();
+		expect(target.querySelector('[data-video-prep]')).toBeFalsy();
 	});
 });
 
@@ -303,10 +308,8 @@ describe('Videos', () => {
 		expect(start.disabled).toBe(true);
 		await typeIdea(target, '用 30 秒讲讲番茄工作法');
 		expect(start.disabled).toBe(false);
-		target.querySelector('[data-video-maker="codex"]').click();
-		target.querySelector('[data-video-recipe="story"]').click();
-		await sleep(10);
-		expect(target.querySelector('[data-video-brief] pre').textContent).toContain('做法：绘本动画');
+		await pickMaker(target, 'codex');
+		expect(target.querySelector('[data-video-brief] pre').textContent).toContain('做法：自动');
 		target.querySelector('[data-video-workbench]').dispatchEvent(new Event('submit'));
 		await sleep(10);
 		expect(api.startVideoTask).toHaveBeenCalledTimes(1);
@@ -315,7 +318,9 @@ describe('Videos', () => {
 		expect(entry.text.startsWith('/codex 请制作一个视频')).toBe(true);
 		expect(entry.text).toContain('用 30 秒讲讲番茄工作法');
 		// the choices are remembered for next time
-		expect(JSON.parse(localStorage.getItem('halo.videoStudio.settings')!)).toMatchObject({ maker: 'codex', recipe: 'story' });
+		expect(JSON.parse(localStorage.getItem('halo.videoStudio.settings')!)).toMatchObject({ maker: 'codex', v: 3 });
+		const again = await mount();
+		expect(again.querySelector('[data-video-launch]').textContent).toContain('codex · 家里电脑');
 	});
 
 	it('makes the video to the MP3 the user uploads, and sends that music with the brief', async () => {
@@ -542,7 +547,6 @@ describe('Videos', () => {
 
 describe('Videos style presets', () => {
 	it('shows the auto pick, loads only the shown sample and keeps the pick after enhancement', async () => {
-		localStorage.setItem('halo.videoStudio.prep', JSON.stringify({ enhance: true, research: false, deeper: false }));
 		api.getVideoPage.mockResolvedValue({ items: [], next: null });
 		prepApi.startStudioPrep.mockResolvedValueOnce(prepJob());
 		const target = await mount();
@@ -591,7 +595,7 @@ describe('Videos style presets', () => {
 		expect(JSON.parse(localStorage.getItem('halo.videoStudio.settings')!).appearance).toBe('米白与深绿，黑体');
 	});
 
-	it('a picked card is kept, sent with enhancement off and restored on the next visit', async () => {
+	it('a picked card is kept, sent and restored on the next visit', async () => {
 		api.getVideoPage.mockResolvedValue({ items: [], next: null });
 		localStorage.setItem('halo.videoStudio.settings', JSON.stringify({ style: 'ink' }));
 		const target = await mount();
@@ -604,7 +608,7 @@ describe('Videos style presets', () => {
 		await typeIdea(target, '介绍黄山');
 		target.querySelector('[data-video-workbench]').dispatchEvent(new Event('submit'));
 		await sleep(10);
-		expect(prepApi.startStudioPrep).not.toHaveBeenCalled();
+		expect(prepApi.startStudioPrep.mock.calls[0][1].settings).toContain('视觉风格：轻漫综艺');
 		expect(sent().text).toContain('视觉风格：轻漫综艺（Variety Comic Stickers');
 		expect(JSON.parse(localStorage.getItem('halo.videoStudio.settings')!).style).toBe('hanazi');
 		const restored = await mount();
@@ -612,7 +616,6 @@ describe('Videos style presets', () => {
 	});
 
 	it('re-enhances after a style change while retaining edited text and original requirements', async () => {
-		localStorage.setItem('halo.videoStudio.prep', JSON.stringify({ enhance: true, research: false, deeper: false }));
 		api.getVideoPage.mockResolvedValue({ items: [], next: null });
 		prepApi.startStudioPrep.mockResolvedValueOnce(prepJob());
 		const target = await mount();
@@ -639,15 +642,13 @@ describe('Videos style presets', () => {
 	});
 
 	it('keeps a changed style when re-enhancement fails and does not rerun when only the maker changes', async () => {
-		localStorage.setItem('halo.videoStudio.prep', JSON.stringify({ enhance: true, research: false, deeper: false }));
 		api.getVideoPage.mockResolvedValue({ items: [], next: null });
 		prepApi.startStudioPrep.mockResolvedValueOnce(prepJob());
 		const target = await mount();
 		await typeIdea(target, '讲解工作法');
 		target.querySelector('[data-video-enhance]').click();
 		await sleep(30);
-		target.querySelector('[data-video-maker="codex"]').click();
-		await sleep(10);
+		await pickMaker(target, 'codex');
 		expect(target.querySelector('[data-video-prep-stale]')).toBeFalsy();
 		target.querySelector('[data-video-style="hud"]').click();
 		await sleep(10);
@@ -683,7 +684,6 @@ describe('Videos style presets', () => {
 	});
 
 	it('uses one settings snapshot while background enhancement is being started', async () => {
-		localStorage.setItem('halo.videoStudio.prep', JSON.stringify({ enhance: true, research: false, deeper: false }));
 		api.getVideoPage.mockResolvedValue({ items: [], next: null });
 		let resolve!: (value: any) => void;
 		prepApi.startStudioPrep.mockReturnValue(new Promise((r) => { resolve = r; }));
@@ -703,7 +703,7 @@ describe('Videos style presets', () => {
 });
 
 describe('Videos style edge cases', () => {
-	it('keeps old drafts marked when enhancement is off and accepts an uploaded reference', async () => {
+	it('re-enhances an old draft after a style change and accepts an uploaded reference', async () => {
 		api.getVideoPage.mockResolvedValue({ items: [], next: null });
 		prepApi.startStudioPrep.mockResolvedValueOnce(prepJob());
 		upload.uploadFileReliably.mockResolvedValue({ file: { id: 'ref1' } });
@@ -715,10 +715,10 @@ describe('Videos style edge cases', () => {
 		await sleep(10);
 		await dropOn(target.querySelector('[data-scifi-conduit]'), new File([new Uint8Array([1])], 'ref.mp4', { type: 'video/mp4' }));
 		expect(target.querySelector('[data-video-start]').disabled).toBe(false);
-		expect(target.querySelector('[data-video-prep-stale]').textContent).toContain('自动增强已关闭');
+		expect(target.querySelector('[data-video-prep-stale]').textContent).toContain('开始制作时会按新设置重新增强');
 		target.querySelector('[data-video-workbench]').dispatchEvent(new Event('submit'));
 		await sleep(10);
-		expect(prepApi.startStudioPrep).toHaveBeenCalledTimes(1);
+		expect(prepApi.startStudioPrep).toHaveBeenCalledTimes(2);
 		const handoff = sent();
 		expect(handoff.files).toContainEqual({ id: 'ref1', name: 'ref.mp4', type: 'file' });
 		expect(handoff.text).toContain('视觉风格：跟随参考');
@@ -835,49 +835,43 @@ describe('Videos 制作任务', () => {
 		expect(target.querySelector('[data-video-task="run1"]')).toBeFalsy();
 	});
 
-	it('MP3 做 MV: defaults to split-screen cartoon + PC JIZURA, lets user pick animation style & JIZURA skin', async () => {
+	it('MP3 做 MV: asks only the song, lyrics, frame and style; the MV form is the maker\'s call', async () => {
 		api.getVideoPage.mockResolvedValue({ items: [], next: null });
 		upload.uploadFileReliably.mockResolvedValue({ file: { id: 'm9' } });
 		const target = await mount();
 		target.querySelector('[data-video-kind="mv"]').click();
 		await sleep(10);
 		expect(target.querySelector('[data-video-kind="mv"]').getAttribute('aria-checked')).toBe('true');
-		for (const gone of ['[data-video-recipe]', '[data-video-voice]', '[data-video-length]', '[data-video-prep-options]', '[data-video-music-fit]'])
-			expect(target.querySelector(gone)).toBeFalsy();
-		expect(target.querySelectorAll('[data-video-mv-theme]').length).toBe(6);
-		expect(target.querySelectorAll('[data-video-mv-visual]').length).toBe(3);
-		// 上下分屏 (split-tb) by default; never pure-text MV
-		expect(target.querySelector('[data-video-mv-visual="split-tb"]').getAttribute('aria-pressed')).toBe('true');
+		for (const gone of ['[data-video-voice]', '[data-video-length]', '[data-video-prep-options]', '[data-video-music-fit]', '[data-video-mv-theme]', '[data-video-mv-visual]', '[data-video-jizura-style]'])
+			expect([gone, !!target.querySelector(gone)]).toEqual([gone, false]);
+		expect(target.querySelector('[data-video-auto-note]').textContent).toContain('分屏还是全屏动画');
 		expect(target.querySelector('[data-video-status]').textContent).toContain('先选一首 MP3');
 		await dropOn(target.querySelector('[data-video-music]'), mp3('夏日回响.mp3'));
 		const box = target.querySelector('[data-video-lyrics]');
 		box.value = '[00:07.74]海风吹过夏天的屋檐\n[00:11.90]夕阳洒在操场边';
 		box.dispatchEvent(new Event('input'));
-		target.querySelector('[data-video-mv-visual="split-lr"]').click();
+		target.querySelector('[data-video-frame="16:9"]').click();
 		target.querySelector('[data-video-style="guochao"]').click();
-		target.querySelector('[data-video-mv-theme="wa"]').click();
-		target.querySelector('[data-video-jizura-style="rouge"]').click();
 		await sleep(10);
-		expect(target.querySelector('[data-video-status]').textContent).toContain('左右分屏 · 卡通 + 动效（国潮插画 × 东方和风）');
+		expect(target.querySelector('[data-video-status]').textContent).toContain('动画 MV（国潮插画，形式自动）');
 		target.querySelector('[data-video-workbench]').dispatchEvent(new Event('submit'));
 		await sleep(20);
 		expect(prepApi.startStudioPrep).not.toHaveBeenCalled(); // nothing to enhance
 		const entry = sent();
 		expect(entry.files).toEqual([{ id: 'm9', name: '夏日回响.mp3', type: 'file' }]);
-		expect(entry.text).toContain('左右分屏动画 MV（一半卡通动画 + 一半动效）');
+		expect(entry.text).toContain('把这首歌做成动画 MV（MP4）');
+		expect(entry.text).toContain('横屏左右分');
+		expect(entry.text).toContain('hstack');
 		expect(entry.text).toContain('视觉风格：国潮插画');
-		expect(entry.text).toContain('--theme wa');
-		expect(entry.text).toContain('--style rouge');
+		expect(entry.text).toContain('--theme 按歌曲选');
 		expect(entry.text).toContain('带时间轴，直接用');
 		expect(entry.text).toContain('## 歌词\n[00:07.74]海风吹过夏天的屋檐');
 		expect(entry.text).toContain('## 发布标准');
 		expect(entry.text).not.toContain('配音');
 		expect(JSON.parse(localStorage.getItem('halo.videoStudio.settings')!)).toMatchObject({
 			kind: 'mv',
-			mvTheme: 'wa',
-			mvVisual: 'split-lr',
-			style: 'guochao',
-			jizuraStyle: 'rouge'
+			frame: '16:9',
+			style: 'guochao'
 		});
 	});
 
@@ -966,43 +960,52 @@ describe('Videos 制作任务', () => {
 		expect(block.querySelector(`[data-video-task-pc-copy]`)).toBeTruthy();
 	});
 
-	it('applies animation-first templates, configures split-jizura normal videos, toggles Douyin mode and switches opening hook', async () => {
+	it('asks only what the user knows: 做法, pace, hook, choreography, JIZURA and Douyin packaging are automatic', async () => {
 		api.getVideoPage.mockResolvedValue({ items: [], next: null });
+		// choices stored by the old page are dropped, not shown or sent
+		localStorage.setItem(
+			'halo.videoStudio.settings',
+			JSON.stringify({ recipe: 'split-jizura', douyin: false, hook: 'pain', pace: 'balanced', jizuraAccent: true, voice: 'zh-CN-XiaoxiaoNeural' })
+		);
 		const target = await mount();
-		await typeIdea(target, '我的原始内容不要被覆盖');
-		target.querySelector('[data-video-template="split-jizura"]').click();
-		await sleep(10);
-		// User's typed text is preserved; template configures 9:16, 30s, split-jizura, anime-cartoon, reversal hook
-		expect(target.querySelector('[data-video-idea]').value).toBe('我的原始内容不要被覆盖');
+		for (const gone of [
+			'[data-video-douyin-templates]',
+			'[data-video-template]',
+			'[data-video-idea-starters]',
+			'[data-video-douyin-toggle]',
+			'[data-video-hook]',
+			'[data-video-pace]',
+			'[data-video-recipe]',
+			'[data-video-creative]',
+			'[data-video-split-layout]',
+			'[data-video-jizura-style]',
+			'[data-video-jizura-accent]',
+			'[data-video-mv-theme]',
+			'[data-video-prep]',
+			'[data-video-maker]'
+		])
+			expect([gone, !!target.querySelector(gone)]).toEqual([gone, false]);
+		// what stays: frame, length, voice, subtitles, style, maker, place
+		expect(target.querySelectorAll('[data-video-frame]').length).toBe(3);
+		expect(target.querySelectorAll('[data-video-voice]').length).toBe(4);
+		expect(target.querySelector('[data-video-voice="female"]').className).toContain('is-on');
+		expect(target.querySelector('[data-video-maker-select]').querySelectorAll('option').length).toBeGreaterThanOrEqual(8);
+		expect(target.querySelectorAll('[data-video-place]').length).toBe(2);
+		await typeIdea(target, '讲讲为什么越努力越内耗');
 		const brief = () => target.querySelector('[data-video-brief] pre').textContent;
-		expect(brief()).toContain('做法：分屏混搭');
-		expect(brief()).toContain('视觉风格：日漫卡通');
-		expect(brief()).toContain('上下分屏');
-		expect(brief()).toContain('pc-video jizura');
-		expect(brief()).toContain('黄金 3 秒双钩子（反差反转）');
-		expect(brief()).toContain('节奏密度（快节奏 · 爆款高密）');
-		expect(brief()).toContain('有字幕不凸显文字动效');
-		// Switch split direction & JIZURA skin
-		target.querySelector('[data-video-split-layout="lr"]').click();
-		target.querySelector('[data-video-jizura-style="caution"]').click();
+		expect(brief()).toContain('做法：自动');
+		expect(brief()).toContain('节奏密度（自动，默认快节奏');
+		expect(brief()).toContain('动画编排（智能导演）');
+		expect(brief()).toContain('PC JIZURA 动效：默认不用');
+		expect(brief()).toContain('配音：中文配音，女声');
+		// 9:16 is packaged for Douyin by itself, other frames are not
+		expect(target.querySelector('[data-video-auto-note]').textContent).toContain('竖屏自动按抖音爆款规格做');
+		expect(brief()).toContain('## 抖音爆款规格');
+		expect(target.querySelector('[data-video-launch]').textContent).toContain('抖音优化');
+		target.querySelector('[data-video-frame="16:9"]').click();
 		await sleep(10);
-		expect(brief()).toContain('左右分屏');
-		expect(brief()).toContain('--style caution');
-		// Switch hook, pace and toggle Douyin off
-		target.querySelector('[data-video-hook="pain"]').click();
-		target.querySelector('[data-video-pace="balanced"]').click();
-		await sleep(10);
-		expect(brief()).toContain('黄金 3 秒双钩子（情景代入）');
-		expect(brief()).toContain('节奏密度（标准节奏）');
-		// Switch directorial creative mode and verify it reaches the brief and persists
-		target.querySelector('[data-video-creative="metaphor"]').click();
-		await sleep(10);
-		expect(target.querySelector('[data-video-creative="metaphor"]').getAttribute('aria-pressed')).toBe('true');
-		expect(brief()).toContain('动画编排（视觉隐喻）');
-		target.querySelector('[data-video-douyin-toggle]').click();
-		await sleep(10);
-		expect(target.querySelector('[data-video-douyin-toggle]').getAttribute('aria-checked')).toBe('false');
 		expect(brief()).not.toContain('## 抖音爆款规格');
+		expect(target.querySelector('[data-video-launch]').textContent).not.toContain('抖音优化');
 	});
 
 	it('offers the old boxed subtitles next to the default cinema style', async () => {

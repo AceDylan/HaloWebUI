@@ -1,14 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { VIDEO_MEDIUMS, VIDEO_STYLES, artRules, pickVideoStyle, videoArt, videoMedium, videoSamplePath } from './video-styles';
+import { VIDEO_MEDIUMS, VIDEO_STYLES, artRules, pickVideoStyle, videoArt, videoMedium, videoSamplePath, videoStyleLines } from './video-styles';
 import {
 	DEFAULT_VIDEO_SETTINGS,
-	DOUYIN_TEMPLATES,
-	VIDEO_CREATIVES,
-	VIDEO_HOOKS,
 	VIDEO_LENGTHS,
-	VIDEO_PACES,
+	VIDEO_SETTINGS_VERSION,
+	VIDEO_VOICES,
 	attachmentKind,
 	buildVideoBrief,
 	clockLabel,
@@ -29,9 +27,11 @@ describe('buildVideoBrief', () => {
 		const brief = buildVideoBrief({ ...base, seconds: 60 });
 		expect(brief.startsWith('请制作一个视频')).toBe(true);
 		expect(brief).toContain('用 60 秒讲清楚 HTTPS');
-		expect(brief).toContain('做法：剧情动画');
+		expect(brief).toContain('做法：自动——按技能「Recipes」选一种');
 		expect(brief).toContain('画幅：竖屏 9:16（1080×1920，30fps）');
 		expect(brief).toContain('时长：约 1 分钟');
+		// 配音 自动: the maker picks the voice from the content
+		expect(brief).toContain('配音：中文配音，按内容选男声');
 		expect(brief).toContain('zh-CN-YunxiNeural');
 		expect(brief).toContain('烧录中文字幕（已有字幕，画面不必凸显文字动效）');
 		expect(brief).toContain('## 抖音爆款规格');
@@ -79,8 +79,8 @@ describe('buildVideoBrief', () => {
 	it('puts the runner command in front and lists the attachments', () => {
 		const brief = buildVideoBrief({
 			...base,
+			idea: '把这段旅行素材剪进成片',
 			maker: 'codex',
-			recipe: 'footage',
 			frame: '9:16',
 			voice: '',
 			subtitles: false,
@@ -92,15 +92,14 @@ describe('buildVideoBrief', () => {
 			]
 		});
 		expect(brief.startsWith('/codex 请制作一个视频')).toBe(true);
-		expect(brief).toContain('做法：素材精剪');
+		expect(brief).toContain('素材精剪（要剪进成片的视频）');
 		expect(brief).toContain('竖屏 9:16（1080×1920');
 		expect(brief).toContain('时长：约 15 秒');
 		expect(brief).toContain('配音：不要配音');
 		expect(brief).toContain('字幕：不要字幕');
 		expect(brief).toContain('参考附件：1 个视频、2 个图片（a.mp4、b.png、c.png）');
-		// 素材剪辑: the attached video is what gets cut
-		expect(brief).not.toContain('只当风格参考');
-		// otherwise a video attached as 「做成这样」 is a style reference unless the idea says to cut it in
+		// an attached video is cut in when the idea says so, a style reference otherwise
+		expect(brief).toContain('描述说要剪进成片时按素材精剪');
 		const styled = buildVideoBrief({ ...base, attachments: [{ name: 'ref.mp4', kind: 'video' }] });
 		expect(styled).toContain('只当风格参考');
 		expect(
@@ -200,6 +199,7 @@ describe('normalizeVideoSettings', () => {
 	it('keeps what is valid and falls back for the rest', () => {
 		expect(normalizeVideoSettings(null)).toEqual(DEFAULT_VIDEO_SETTINGS);
 		expect(normalizeVideoSettings({ maker: 'offiagy' }).maker).toBe('offiagy');
+		// v2 settings: the retired choices are dropped, the rest kept
 		expect(
 			normalizeVideoSettings({
 				recipe: 'data',
@@ -214,38 +214,32 @@ describe('normalizeVideoSettings', () => {
 				splitLayout: 'lr',
 				jizuraStyle: 'hud',
 				jizuraAccent: false,
-				maker: 'agy'
+				maker: 'agy',
+				mvTheme: 'ballad',
+				mvVisual: 'animated',
+				v: 2
 			})
 		).toEqual({
 			style: 'auto',
 			customStyle: '',
 			appearance: '',
-			recipe: 'data',
 			frame: '1:1',
 			seconds: 90,
 			voice: '',
 			subtitles: false,
 			subtitleStyle: 'cinema',
-			douyin: false,
-			hook: 'reversal',
-			pace: 'balanced',
-			creative: 'metaphor',
-			splitLayout: 'lr',
-			jizuraStyle: 'hud',
-			jizuraAccent: false,
 			maker: 'agy',
 			musicFit: 'full',
 			place: 'pc',
-			kind: 'normal',
-			mvTheme: 'kinetic',
-			mvVisual: 'split-tb'
+			kind: 'normal'
 		});
+		expect(VIDEO_SETTINGS_VERSION).toBe(3);
+		expect(JSON.parse(serializeVideoSettings(DEFAULT_VIDEO_SETTINGS)).v).toBe(3);
 		expect(normalizeVideoSettings({ musicFit: 'trim' }).musicFit).toBe('trim');
 		expect(normalizeVideoSettings({ place: 'server' }).place).toBe('server');
 		expect(normalizeVideoSettings({ place: 'mars' }).place).toBe('pc');
 		expect(
 			normalizeVideoSettings({
-				recipe: 'x',
 				frame: '4:5',
 				seconds: 9999,
 				voice: 'nope',
@@ -326,7 +320,14 @@ describe('videoSettingsText', () => {
 			attachments: [{ name: 'a.png', kind: 'image' }],
 			music: { name: '夏日.mp3', seconds: 120 }
 		});
-		expect(text).toContain('- 做法：剧情动画');
+		expect(text).toContain('- 做法：自动');
+		expect(text).toContain('- 节奏密度：自动');
+		expect(text).toContain('- 动画编排：自动');
+		expect(text).toContain('- PC JIZURA 动效：自动');
+		expect(text).toContain('- 配音：中文配音，自动');
+		// 9:16 is the Douyin frame: its packaging is on by itself, off for other frames
+		expect(text).toContain('抖音爆款优化：竖屏自动开启');
+		expect(videoSettingsText({ ...DEFAULT_VIDEO_SETTINGS, frame: '16:9' })).not.toContain('抖音');
 		expect(text).toContain('- 时长：跟背景音乐一样长（2:00）');
 		expect(text).toContain('- 参考附件：1 个图片（a.png）');
 		expect(text).toContain('- 背景音乐：用户指定（夏日.mp3）');
@@ -359,7 +360,6 @@ describe('video visual styles', () => {
 		for (const style of VIDEO_STYLES)
 			expect(normalizeVideoSettings({ style: style.key, recipe: 'footage' })).toMatchObject({
 				style: style.key,
-				recipe: 'footage',
 				appearance: ''
 			});
 		for (const retired of ['douyin-bold', 'contrast', 'dossier', 'healing', 'math', 'ink', 'no-such-style'])
@@ -380,7 +380,7 @@ describe('video visual styles', () => {
 				idea: '介绍科学原理',
 				style: preset.key,
 				appearance: '米白与深绿，黑体',
-				voice: '',
+				voice: '' as const,
 				subtitles: false,
 				music: { name: '用户音乐.mp3', seconds: 30 },
 				musicFit: 'trim' as const
@@ -407,15 +407,18 @@ describe('video visual styles', () => {
 			expect(settings).not.toContain('## 美术规范');
 			expect(settings).not.toContain('字体：');
 			expect(brief).toContain('--check-music');
-			const footage = buildVideoBrief({ ...opts, recipe: 'footage' });
+			// the maker's 做法 still shapes the style lines (the brief leaves it to the maker)
+			const byRecipe = (recipe: string) =>
+				videoStyleLines({ ...opts, topic: opts.idea, recipe }, true).join('\n');
+			const footage = byRecipe('footage');
 			expect(footage).toContain('素材精剪保持原素材主体');
 			expect(footage).not.toContain(preset.motion);
 			expect(footage).not.toContain('制作路线');
-			const story = buildVideoBrief({ ...opts, recipe: 'story' });
+			const story = byRecipe('story');
 			expect(story).toContain(`同一风格锚点句「${preset.still}」`);
 			// 绘本动画 is always generated pictures, 动态图解 always charts in code
 			expect(story).toContain(`制作路线：${VIDEO_MEDIUMS.illustrated.rule}`);
-			expect(buildVideoBrief({ ...opts, recipe: 'data' })).toContain(
+			expect(byRecipe('data')).toContain(
 				`制作路线：${VIDEO_MEDIUMS.graphic.rule}`
 			);
 			expect(story).not.toContain(preset.motion);
@@ -462,7 +465,7 @@ describe('video visual styles', () => {
 		expect(buildVideoBrief({ ...opts, idea: '随便做点什么' })).toContain(
 			'动画叙事默认推荐，选日漫卡通'
 		);
-		expect(buildVideoBrief({ ...opts, douyin: false, idea: '随便做点什么' })).toContain(
+		expect(buildVideoBrief({ ...opts, frame: '16:9', idea: '随便做点什么' })).toContain(
 			'需求没有明显的题材线索，选最通用的扁平动画'
 		);
 	});
@@ -479,11 +482,11 @@ describe('video visual styles', () => {
 
 	it('keeps essential constraints within the enhancement setting budget with eight long attachment names', () => {
 		for (const style of ['auto', 'reference', 'custom', ...VIDEO_STYLES.map((s) => s.key)] as const) {
-			for (const recipe of ['explainer', 'story', 'split-jizura', 'footage'] as const) {
+			for (const frame of ['9:16', '16:9'] as const) {
 				const text = videoSettingsText({
 					...DEFAULT_VIDEO_SETTINGS,
 					style,
-					recipe,
+					frame,
 					subtitleStyle: 'box',
 					styleTopic: '科普',
 					customStyle: '字'.repeat(300),
@@ -494,7 +497,7 @@ describe('video visual styles', () => {
 					})),
 					music: { name: '曲'.repeat(200) + '.mp3', seconds: 600 }
 				});
-				expect([style, recipe, text.length, text.length <= 1500]).toEqual([style, recipe, text.length, true]);
+				expect([style, frame, text.length, text.length <= 1500]).toEqual([style, frame, text.length, true]);
 				expect(text).toContain('背景音乐：用户指定');
 				expect(text).toContain('参考附件：8 个图片');
 			}
@@ -515,13 +518,9 @@ describe('video visual styles', () => {
 		const auto = buildVideoBrief(opts);
 		expect(auto).toContain('视觉风格：自动选择 → 附件里有参考视频，跟随参考');
 		expect(auto).toContain('重现这种风格');
-		const footage = buildVideoBrief({ ...opts, recipe: 'footage', style: 'hanazi' });
-		expect(footage).toContain('素材精剪保持原素材主体');
-		expect(footage).not.toContain('只当风格参考');
-		expect(footage).not.toContain('附件仅作内容/构图参考');
-		expect(videoSettingsText({ ...opts, recipe: 'footage', style: 'hanazi' })).not.toContain(
-			'附件仅作内容/构图参考'
-		);
+		// 素材精剪 is the maker's call from the idea: the brief says when to cut the video in
+		expect(preset).toContain('描述说要剪进成片时按素材精剪');
+		expect(auto).toContain('描述说要剪进成片时按素材精剪');
 		expect(preset).not.toContain('素材精剪保持原素材主体');
 	});
 
@@ -554,7 +553,7 @@ describe('video visual styles', () => {
 describe('publishing standard, split-jizura and MP3 做 MV', () => {
 	const base = { ...DEFAULT_VIDEO_SETTINGS, idea: '  用 60 秒讲清楚 HTTPS  ' };
 	it('forbids pure-text videos and asks every video to animate concrete visuals and carry frame-0 cover', () => {
-		for (const brief of [buildVideoBrief(base), buildVideoBrief({ ...base, place: 'server' }), buildVideoBrief({ ...base, recipe: 'footage' })]) {
+		for (const brief of [buildVideoBrief(base), buildVideoBrief({ ...base, place: 'server' }), buildVideoBrief({ ...base, frame: '16:9' })]) {
 			expect(brief).toContain('## 发布标准');
 			expect(brief).toContain('拒绝纯文字动效与简陋画面');
 			expect(brief).toContain('第 0.5 秒内');
@@ -568,48 +567,40 @@ describe('publishing standard, split-jizura and MP3 做 MV', () => {
 		expect(buildVideoBrief({ ...base, place: 'server' })).not.toContain('pc-video');
 	});
 
-	it('绘本动画, 分屏混搭 and 素材精剪 configure layered animation and PC JIZURA correctly', () => {
-		const story = buildVideoBrief({ ...base, recipe: 'story', style: 'storybook' });
-		expect(story).toContain('画面必须动起来');
-		expect(story).toContain('同构图不超 4 秒就换景别或特写');
-		const split = buildVideoBrief({
-			...base,
-			recipe: 'split-jizura',
-			style: 'anime-cartoon',
-			splitLayout: 'lr',
-			mvTheme: 'kinetic',
-			jizuraStyle: 'caution'
-		});
-		expect(split).toContain('左右分屏');
-		expect(split).toContain('pc-video jizura');
-		expect(split).toContain('--theme kinetic');
-		expect(split).toContain('--style caution');
-		const splitServer = buildVideoBrief({ ...base, recipe: 'split-jizura', place: 'server' });
-		expect(splitServer).toContain('动效半屏（服务器模式）');
-		expect(splitServer).not.toContain('pc-video');
-		const footage = buildVideoBrief({ ...base, recipe: 'footage', style: 'flat' });
-		expect(footage).toContain('素材精剪保持原素材主体');
-		expect(footage).not.toContain('画面必须动起来');
+	it('leaves 做法, split screen and PC JIZURA to the maker, with JIZURA off by default', () => {
+		const brief = buildVideoBrief({ ...base, style: 'anime-cartoon' });
+		expect(brief).toContain('做法：自动——按技能「Recipes」选一种并在交付说明写明');
+		expect(brief).toContain('绘本动画');
+		expect(brief).toContain('分屏混搭（强节奏短片）');
+		expect(brief).toContain('PC JIZURA 动效：默认不用');
+		expect(brief).toContain('pc-video jizura');
+		expect(brief).toContain('分屏按技能「歌曲 MV」的分屏规则统一色板');
+		const server = buildVideoBrief({ ...base, place: 'server' });
+		expect(server).toContain('服务器上改用 Remotion 做同等动效');
+		expect(server).not.toContain('pc-video');
+		// the enhancement sees the automatic choices as such, without the maker's details
+		const settings = videoSettingsText(base);
+		expect(settings).toContain('- PC JIZURA 动效：自动（默认不用');
+		expect(settings).not.toContain('pc-video');
 	});
 
-	it('MP3 做 MV defaults to split-screen (half cartoon animation + half PC JIZURA motion) and supports left/right or full-screen', () => {
+	it('MP3 做 MV: an animated MV whose split or full-screen form follows the song and the frame', () => {
 		const song = { name: '夏日回响.mp3', seconds: 160 };
 		const mvTb = buildVideoBrief({
 			...base,
 			kind: 'mv',
-			mvVisual: 'split-tb',
-			mvTheme: 'pop',
-			jizuraStyle: 'mint',
 			style: 'anime-cartoon',
 			music: song,
 			lyrics: '海风吹过夏天的屋檐'
 		});
-		expect(mvTb).toContain('上下分屏动画 MV（一半卡通动画 + 一半动效）');
+		expect(mvTb).toContain('把这首歌做成动画 MV（MP4）');
+		expect(mvTb).toContain('形式自动——按歌曲情绪和画幅选一种');
+		expect(mvTb).toContain('竖屏上下分');
+		expect(mvTb).toContain('全屏动画融字');
 		expect(mvTb).toContain('严禁纯文字 PV');
 		expect(mvTb).toContain('pc-video remotion render');
 		expect(mvTb).toContain('pc-video jizura');
-		expect(mvTb).toContain('--theme pop');
-		expect(mvTb).toContain('--style mint');
+		expect(mvTb).toContain('--theme 按歌曲选');
 		expect(mvTb).toContain('视觉风格：日漫卡通');
 		expect(mvTb).toContain('vstack');
 		expect(mvTb).toContain('没有时间轴：先与人声对齐成 LRC');
@@ -619,103 +610,100 @@ describe('publishing standard, split-jizura and MP3 做 MV', () => {
 			...base,
 			kind: 'mv',
 			frame: '16:9',
-			mvVisual: 'split-lr',
-			mvTheme: 'wa',
 			style: 'guochao',
 			music: song,
 			lyrics: '[00:07.74]长安灯火'
 		});
-		expect(mvLr).toContain('左右分屏动画 MV');
+		expect(mvLr).toContain('横屏左右分');
 		expect(mvLr).toContain('hstack');
-		expect(mvLr).toContain('--theme wa');
 		expect(mvLr).toContain('视觉风格：国潮插画');
 		expect(mvLr).toContain('带时间轴，直接用');
 
-		const mvFull = buildVideoBrief({
-			...base,
-			kind: 'mv',
-			mvVisual: 'animated',
-			mvTheme: 'ballad',
-			style: 'storybook',
-			music: song,
-			lyrics: ''
-		});
-		expect(mvFull).toContain('全屏多风格动画 MV');
-		expect(mvFull).toContain('视觉风格：治愈绘本');
-		expect(mvFull).toContain('交给用户确认');
+		const noLyrics = buildVideoBrief({ ...base, kind: 'mv', style: 'storybook', music: song, lyrics: '' });
+		expect(noLyrics).toContain('视觉风格：治愈绘本');
+		expect(noLyrics).toContain('交给用户确认');
 
 		const server = buildVideoBrief({ ...base, kind: 'mv', music: song, place: 'server' });
-		expect(server).toContain('动效半屏');
+		expect(server).toContain('动效半屏在服务器用 Remotion');
 		expect(server).toContain('识别与对齐在服务器 CPU 上跑');
 		expect(server).not.toContain('pc-video');
 		expect(buildVideoBrief({ ...base, kind: 'mv', music: song, attachments: [{ name: 'a.png', kind: 'image' }] })).toContain('图片当动画画风、角色或场景参考');
-		// Legacy pure-text 'lyrics' migrates cleanly to split-tb
-		expect(normalizeVideoSettings({ mvVisual: 'lyrics' }).mvVisual).toBe('split-tb');
-		expect(normalizeVideoSettings({ mvVisual: 'split-lr' }).mvVisual).toBe('split-lr');
-		expect(normalizeVideoSettings({ mvVisual: 'animated' }).mvVisual).toBe('animated');
-		expect(normalizeVideoSettings({ kind: 'mv', mvTheme: 'wa', jizuraStyle: 'rouge' })).toMatchObject({
-			kind: 'mv',
-			mvTheme: 'wa',
-			jizuraStyle: 'rouge'
+		// the old MV layout, JIZURA theme and skin choices are dropped
+		expect(normalizeVideoSettings({ kind: 'mv', mvVisual: 'lyrics', mvTheme: 'wa', jizuraStyle: 'rouge' })).toEqual({
+			...DEFAULT_VIDEO_SETTINGS,
+			kind: 'mv'
 		});
 	});
 
-	it('Douyin animation optimization restrains text motion when subtitles are on and preserves 9:16 safe zone', () => {
+	it('packages every 9:16 video for Douyin, picking the hook itself, and no other frame', () => {
 		expect(VIDEO_LENGTHS).toContain(45);
-		expect(DOUYIN_TEMPLATES.length).toBeGreaterThanOrEqual(6);
-		expect(VIDEO_HOOKS.map((h) => h.key)).toEqual(['auto', 'reversal', 'pain', 'result', 'list']);
-		const onSub = buildVideoBrief({ ...base, douyin: true, hook: 'reversal', frame: '9:16', subtitles: true });
+		const onSub = buildVideoBrief({ ...base, frame: '9:16', subtitles: true });
 		expect(onSub).toContain('## 抖音爆款规格');
-		expect(onSub).toContain('黄金 3 秒双钩子（反差反转）');
+		expect(onSub).toContain('黄金 3 秒双钩子（按题材自动选：反差反转');
 		expect(onSub).toContain('有字幕不凸显文字动效');
 		expect(onSub).toContain('抖音 9:16 安全区');
-		const noSub = buildVideoBrief({ ...base, douyin: true, hook: 'reversal', frame: '9:16', subtitles: false });
+		const noSub = buildVideoBrief({ ...base, frame: '9:16', subtitles: false });
 		expect(noSub).toContain('无字幕轻排版');
 		expect(noSub).not.toContain('有字幕不凸显文字动效');
-		const settingsOn = videoSettingsText({ ...base, douyin: true, hook: 'reversal', frame: '9:16', subtitles: true });
-		expect(settingsOn).toContain('抖音爆款优化：开启（0–3秒「反差反转」双钩子');
+		const settingsOn = videoSettingsText({ ...base, frame: '9:16', subtitles: true });
+		expect(settingsOn).toContain('抖音爆款优化：竖屏自动开启（0–3秒双钩子按题材自动选');
 		expect(settingsOn).toContain('已有字幕不堆文字动效');
-		const off = buildVideoBrief({ ...base, douyin: false });
-		expect(off).not.toContain('## 抖音爆款规格');
-		expect(videoSettingsText({ ...base, douyin: false })).not.toContain('抖音爆款优化');
+		for (const frame of ['16:9', '1:1'] as const) {
+			expect(buildVideoBrief({ ...base, frame })).not.toContain('## 抖音爆款规格');
+			expect(videoSettingsText({ ...base, frame })).not.toContain('抖音爆款优化');
+		}
+		// a v2 「抖音优化 off」 on a 9:16 video is no longer a choice
+		expect(normalizeVideoSettings({ douyin: false, hook: 'pain' })).toEqual(DEFAULT_VIDEO_SETTINGS);
 	});
 
-	it('fast-paced high-density defaults and directorial creative modes reach enhancement and maker brief, fitting 3600-char drafts under 8000 chars', () => {
-		expect(VIDEO_PACES.map((p) => p.key)).toEqual(['fast', 'balanced', 'cinematic']);
-		expect(DEFAULT_VIDEO_SETTINGS.pace).toBe('fast');
-		for (const tpl of DOUYIN_TEMPLATES) {
-			expect(tpl.patch.pace).toBe(tpl.key === 'storybook-heal' ? 'balanced' : 'fast');
-		}
-		expect(VIDEO_CREATIVES.map((c) => c.key)).toEqual(['auto', 'metaphor', 'contrast', 'montage', 'oneshot']);
+	it('defaults to fast, dense pacing and director-grade choreography, chosen by the maker, fitting 3600-char drafts under 8000 chars', () => {
 		const opts = {
 			...base,
-			pace: 'fast' as const,
-			creative: 'metaphor' as const,
-			recipe: 'explainer' as const,
 			style: 'storybook' as const,
 			music: { name: '夏日回响.mp3', seconds: 160 },
 			musicFit: 'full' as const
 		};
 		const settings = videoSettingsText(opts);
 		const brief = buildVideoBrief(opts);
-		expect(settings).toContain('- 节奏密度：快节奏 · 爆款高密');
-		expect(brief).toContain('- 节奏密度（快节奏 · 爆款高密）');
+		expect(settings).toContain('- 节奏密度：自动（默认快节奏');
+		expect(brief).toContain('- 节奏密度（自动，默认快节奏 · 爆款高密）');
+		expect(brief).toContain('只有题材明显是抒情、治愈或睡前时才改舒缓');
+		expect(brief).toContain('中段（35–45%）埋一句防划走微悬念');
+		// a 16:9 video gets the opening and cut rhythm in its pace line (no 抖音爆款规格 there)
+		const wide = buildVideoBrief({ ...opts, frame: '16:9' });
+		expect(wide).toContain('① 零前奏空等');
+		expect(wide).toContain('中段（35–45%）埋防划走微悬念');
+		expect(brief).not.toContain('① 零前奏空等');
 		expect(brief).toContain('3.8–4.8 字/秒');
 		expect(brief).toContain('"tight": true');
 		expect(brief).toContain('严禁用十几句稀疏台词拉长注水');
-		expect(settings).toContain('- 动画编排：视觉隐喻');
-		expect(brief).toContain('- 动画编排（视觉隐喻）');
+		expect(settings).toContain('- 动画编排：自动');
+		expect(brief).toContain('- 动画编排（智能导演）');
 		expect(brief).toContain('动画导演级创意与转场');
 		expect(brief).toContain('匹配剪辑（Match Cut）');
 		expect(brief).toContain('机械均分等长镜头');
-		// Footage keeps original footage without animation choreography override
-		expect(videoSettingsText({ ...opts, recipe: 'footage' })).not.toContain('动画编排');
-		expect(buildVideoBrief({ ...opts, recipe: 'footage' })).not.toContain('动画编排（');
-		// A full 3600-char enhanced brief still fits inside HANDOFF_TEXT_MAX (8000)
-		const longEnhanced = fitVideoBrief({ ...opts, idea: '幕'.repeat(3600) }, 8000);
-		expect(longEnhanced.length).toBeLessThanOrEqual(8000);
-		expect(longEnhanced).toContain('## 发布标准');
-		expect(longEnhanced).toContain('## 怎么做');
+		expect(brief).toContain('说明自动选定的做法与节奏');
+		// A full 3600-char enhanced brief still fits inside HANDOFF_TEXT_MAX (8000), on either render place
+		for (const place of ['pc', 'server'] as const) {
+			const longEnhanced = fitVideoBrief({ ...opts, place, subtitleStyle: 'box', idea: '幕'.repeat(3600) }, 8000);
+			expect(longEnhanced.length).toBeLessThanOrEqual(8000);
+			expect(longEnhanced).toContain('## 发布标准');
+			expect(longEnhanced).toContain('## 怎么做');
+		}
+	});
+
+	it('maps the old edge-tts voice names to a gender and offers auto, male, female or none', () => {
+		expect(VIDEO_VOICES.map((v) => v.key)).toEqual(['auto', 'male', 'female', '']);
+		expect(DEFAULT_VIDEO_SETTINGS.voice).toBe('auto');
+		expect(normalizeVideoSettings({ voice: 'zh-CN-YunxiNeural' }).voice).toBe('male');
+		expect(normalizeVideoSettings({ voice: 'zh-CN-XiaoxiaoNeural' }).voice).toBe('female');
+		expect(normalizeVideoSettings({ voice: '' }).voice).toBe('');
+		expect(normalizeVideoSettings({ voice: 'nope' }).voice).toBe('auto');
+		const female = buildVideoBrief({ ...base, voice: 'female' });
+		expect(female).toContain('配音：中文配音，女声');
+		expect(female).toContain('zh-CN-XiaoxiaoNeural');
+		expect(female).not.toContain('zh-CN-YunxiNeural');
+		expect(videoSettingsText({ ...base, voice: 'male' })).toContain('- 配音：中文配音，男声');
 	});
 });
 
@@ -744,7 +732,7 @@ describe('美术规范 and production routes (2026-12-05)', () => {
 		const song = { name: '夏日回响.mp3', seconds: 160 };
 		for (const brief of [
 			buildVideoBrief(base),
-			buildVideoBrief({ ...base, recipe: 'footage' }),
+			buildVideoBrief({ ...base, frame: '16:9', place: 'server' }),
 			buildVideoBrief({ ...base, kind: 'mv', music: song })
 		]) {
 			expect(brief).toContain('## 美术规范（本风格默认值，用户明确要求优先');
@@ -819,28 +807,16 @@ describe('美术规范 and production routes (2026-12-05)', () => {
 		expect(buildVideoBrief({ ...boxed, subtitles: false })).not.toContain('subtitle_style');
 	});
 
-	it('turns JIZURA accents off by default and resets the old default once', () => {
-		expect(DEFAULT_VIDEO_SETTINGS.jizuraAccent).toBe(false);
-		for (const tpl of DOUYIN_TEMPLATES) expect([tpl.key, tpl.patch.jizuraAccent]).toEqual([tpl.key, false]);
-		// stored before the change: true was the old default, not a choice
-		expect(normalizeVideoSettings({ jizuraAccent: true, seconds: 45 })).toMatchObject({
-			jizuraAccent: false,
-			seconds: 45
-		});
-		// turned on after the change: kept
-		const on = { ...DEFAULT_VIDEO_SETTINGS, jizuraAccent: true };
-		expect(normalizeVideoSettings(JSON.parse(serializeVideoSettings(on))).jizuraAccent).toBe(true);
-		expect(normalizeVideoSettings(JSON.parse(serializeVideoSettings(DEFAULT_VIDEO_SETTINGS))).jizuraAccent).toBe(
-			false
-		);
+	it('drops the old JIZURA accent switch: the brief leaves JIZURA off unless the maker or the user wants it', () => {
+		expect(normalizeVideoSettings({ jizuraAccent: true, seconds: 45 })).toEqual({ ...DEFAULT_VIDEO_SETTINGS, seconds: 45 });
 		expect(buildVideoBrief(base)).not.toContain('JIZURA 动效加持');
-		expect(buildVideoBrief({ ...base, jizuraAccent: true })).toContain('PC JIZURA 动效加持（用户已开启）');
+		expect(buildVideoBrief({ ...base, jizuraAccent: true } as never)).not.toContain('用户已开启');
 	});
 
 	it('makes both halves of a split screen one design', () => {
-		const split = buildVideoBrief({ ...base, recipe: 'split-jizura' });
+		// the MV brief carries the rule; an ordinary video's 分屏混搭 points to it in the skill
 		const mv = buildVideoBrief({ ...base, kind: 'mv', music: { name: 'a.mp3', seconds: 90 } });
-		for (const brief of [split, mv]) {
+		for (const brief of [mv]) {
 			expect(brief).toContain(SPLIT_UNITY);
 			expect(brief).toContain('静态细线');
 			expect(brief).not.toContain('声波条');

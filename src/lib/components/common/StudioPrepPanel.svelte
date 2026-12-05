@@ -20,6 +20,11 @@
 
 	$: running = job?.status === 'running';
 	$: run = job?.run ?? result?.run ?? null;
+	$: who = job?.flow
+		? `${job.flow.writer}${job.flow.reviewer ? ` 写 · ${job.flow.reviewer} 复核` : ''}`
+		: job?.model ?? '';
+	$: review = result?.review ?? null;
+	$: details = !!(result && (result.notes || result.sources.length || run || review?.issues.length || review?.summary));
 </script>
 
 {#if running && job}
@@ -27,7 +32,7 @@
 		<div class="flex items-center justify-between gap-2">
 			<div class="flex min-w-0 items-center gap-1.5 text-xs font-semibold text-gray-800 dark:text-gray-100">
 				<Sparkles className="size-3.5 shrink-0" strokeWidth="2" />
-				<span class="truncate">正在增强需求{job.model ? `（${job.model}）` : ''}</span>
+				<span class="truncate">正在增强需求{who ? `（${who}）` : ''}</span>
 			</div>
 			{#if onCancel}
 				<button
@@ -75,8 +80,8 @@
 			<span class="flex min-w-0 items-center gap-1.5 text-gray-700 dark:text-gray-200">
 				<Sparkles className="size-3.5 shrink-0" strokeWidth="2" />
 				<span class="truncate">{prepSummary(result, model)}</span>
-				{#if result.notes || result.sources.length || run}
-					<span class="shrink-0 text-gray-400 group-open:hidden">· 展开依据</span>
+				{#if details}
+					<span class="shrink-0 text-gray-400 group-open:hidden">· 展开{review ? '复核与依据' : '依据'}</span>
 				{/if}
 			</span>
 			{#if onUndo}
@@ -88,8 +93,22 @@
 				>
 			{/if}
 		</summary>
-		{#if result.notes || result.sources.length || run}
+		{#if details}
 			<div class="mt-2 space-y-2 text-xs leading-relaxed text-gray-600 dark:text-gray-300">
+				{#if review && (review.summary || review.issues.length)}
+					<div class="space-y-1" data-studio-prep-review={review.verdict}>
+						<p class="font-medium text-gray-700 dark:text-gray-200">
+							{review.by} 复核{review.verdict === 'pass' ? '通过' : review.applied ? '的意见（已按这些改过）' : '的意见（没改成，仍是初稿）'}{review.summary ? `：${review.summary}` : ''}
+						</p>
+						{#if review.issues.length}
+							<ol class="list-decimal space-y-0.5 pl-4">
+								{#each review.issues as issue, i (i)}
+									<li class="break-words">{issue}</li>
+								{/each}
+							</ol>
+						{/if}
+					</div>
+				{/if}
 				{#if result.notes}
 					<p class="whitespace-pre-wrap" data-studio-prep-notes>{result.notes}</p>
 				{/if}

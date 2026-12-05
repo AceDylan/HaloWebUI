@@ -40,6 +40,9 @@ or drive another user's team through this API either.
   POST /v1/halo-teams/{team_id}/changes/merge     merge the team branch into the base branch (user action)
   POST /v1/halo-teams/{team_id}/changes/push      {what: branch|base} push to origin (user action)
   POST /v1/halo-teams/{team_id}/changes/discard   remove the worktree and branch (user action)
+  POST /v1/halo-teams/studio-ask                    {via: hermes|runner, name, messages, timeout?} → one text answer
+                                                    for the video studio's script flow (studio_ask.py), polled
+  GET  /v1/halo-teams/studio-ask/{job_id}           its status and text;  POST …/{job_id}/cancel stops it
   POST /v1/halo-teams/notify                        {event: plan_ready|plan_failed, team, origin} → the plan card
                                                     for a team started from Telegram (see notify.py)
 """
@@ -365,6 +368,38 @@ async def _runners_check(request):
     return _json_response(await asyncio.to_thread(runners.public_registry, {**runners.check(), **result}))
 
 
+async def _studio_ask_start(request):
+    from . import studio_ask
+
+    owner = _owner(request)
+    if not owner:
+        return _error(400, "X-Halo-Owner is required")
+    return _json_response(await asyncio.to_thread(studio_ask.start, owner, await _body(request)))
+
+
+def _studio_job(request):
+    from . import studio_ask
+
+    job = studio_ask.get(_owner(request) or "", request.match_info.get("job_id") or "")
+    if job is None:
+        raise TeamError(404, "这一步已经不在了（Hermes 重启过或已过期）")
+    return job
+
+
+async def _studio_ask_get(request):
+    from . import studio_ask
+
+    return _json_response(studio_ask.public(_studio_job(request)))
+
+
+async def _studio_ask_cancel(request):
+    from . import studio_ask
+
+    job = _studio_job(request)
+    studio_ask.cancel(job)
+    return _json_response(studio_ask.public(job))
+
+
 async def _agy_prefs_get(request):
     from . import runners
 
@@ -631,6 +666,9 @@ def install(app: Any, adapter: Any) -> None:
     router.add_post(base + "/inspect", _wrap(adapter, _inspect))
     router.add_post(base + "/douyin", _wrap(adapter, _douyin))
     router.add_post(base + "/notify", _wrap(adapter, _notify))
+    router.add_post(base + "/studio-ask", _wrap(adapter, _studio_ask_start))
+    router.add_get(base + "/studio-ask/{job_id:[0-9a-f]{32}}", _wrap(adapter, _studio_ask_get))
+    router.add_post(base + "/studio-ask/{job_id:[0-9a-f]{32}}/cancel", _wrap(adapter, _studio_ask_cancel))
     router.add_post(base, _wrap(adapter, _create))
     router.add_get(base + "/{team_id}", _wrap(adapter, _snapshot))
     router.add_get(base + "/{team_id}/events", _wrap(adapter, _events))

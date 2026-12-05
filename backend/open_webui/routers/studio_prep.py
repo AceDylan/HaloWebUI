@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 
 from open_webui.models.chats import Chats
 from open_webui.utils import studio_prep as prep
+from open_webui.utils import video_script_flow as vsf
 from open_webui.utils.auth import get_verified_user
 
 log = logging.getLogger(__name__)
@@ -25,6 +26,18 @@ class StartForm(BaseModel):
     research: bool = True
     # video: may it ask 精答 / 讨论 first (it decides whether the request needs it)
     deeper: bool = True
+    # video, 视频剧本流程「我来确认」: revise the script in the box (``draft``) as the user asks
+    # (``feedback``), keeping the earlier result's notes / sources / run (``previous``)
+    draft: str = Field(default="", max_length=prep.DRAFT_MAX_CHARS * 2)
+    feedback: str = Field(default="", max_length=prep.FEEDBACK_MAX_CHARS * 2)
+    previous: Optional[dict] = None
+
+
+class FlowForm(BaseModel):
+    # "" | "hermes:<model>" | "runner:<name>" | "model:<selection id>" (utils/video_script_flow.py)
+    writer: str = Field(default="", max_length=500)
+    reviewer: str = Field(default="", max_length=500)
+    approval: Literal["auto", "user"] = "auto"
 
 
 async def prep_model(request: Request, user) -> tuple[str, str]:
@@ -42,7 +55,7 @@ async def prep_model(request: Request, user) -> tuple[str, str]:
     return planner["model"], planner.get("name") or planner["model"]
 
 
-def _tools(request: Request, user, model_id: str, model_name: str, kind: str) -> prep.Tools:
+def _tools(request: Request, user, model_id: str, model_name: str, kind: str, flow: Optional[dict] = None) -> prep.Tools:
     from open_webui.utils import decision_model as dm
     from open_webui.utils.chat import generate_chat_completion
     from open_webui.utils.discussion_room import iterate_completion
@@ -74,8 +87,22 @@ def _tools(request: Request, user, model_id: str, model_name: str, kind: str) ->
 
     # 视频工作台's choices (web / 精答 / 讨论 first) go to the user's 辅助决策模型 when one is set
     assisted = kind == "video" and bool(dm.current(user))
+    flow = flow or {}
     return prep.Tools(ask=ask, search=search, open_deeper=open_deeper, deeper_result=deeper_result, model_name=model_name,
-                      decide=decide if assisted else None)
+                      decide=decide if assisted else None,
+                      writer=vsf.actor(request, user, flow.get("writer") or "", "writer"),
+                      reviewer=vsf.actor(request, user, flow.get("reviewer") or "", "reviewer"))
+
+
+def _flow_brief(flow: Optional[dict], model_name: str) -> Optional[dict]:
+    """Who writes / reviews this job and who approves, as the studio shows it."""
+    if not flow:
+        return None
+    return {
+        "writer": vsf.parse_ref(flow["writer"])[1] or model_name,
+        "reviewer": vsf.parse_ref(flow["reviewer"])[1],
+        "approval": flow["approval"],
+    }
 
 
 def run_result(kind: str, chat_id: str, user_id: str) -> Optional[dict]:
@@ -117,10 +144,48 @@ def _own(job_id: str, user) -> prep.Job:
     return job
 
 
+async def _flow_state(request: Request, user, flow: Optional[dict] = None) -> dict:
+    found = await vsf.candidates(request, user)
+    flow = flow or vsf.current(user)
+    by_ref = {o["ref"]: o for o in found["options"]}
+    return {
+        "flow": flow,
+        # a stored choice that is gone stays named, so the user sees what is set
+        "missing": [flow[r] for r in ("writer", "reviewer") if flow[r] and flow[r] not in by_ref],
+        **found,
+    }
+
+
+@router.get("/flow")
+async def get_flow(request: Request, options: bool = True, user=Depends(get_verified_user)):
+    """视频剧本流程: the user's setting and (``options``) what can be picked (Hermes models, runners,
+    HaloWebUI models). The video studio reads the setting alone."""
+    if not options:
+        return {"flow": vsf.current(user)}
+    return await _flow_state(request, user)
+
+
+@router.post("/flow")
+async def set_flow(request: Request, form: FlowForm, user=Depends(get_verified_user)):
+    flow = vsf.normalize(form.model_dump())
+    if any(form.model_dump()[r].strip() and not flow[r] for r in ("writer", "reviewer")):
+        raise HTTPException(400, "选择的执行者格式不对")
+    stored = vsf.current(user)
+    found = await vsf.candidates(request, user)
+    for role in ("writer", "reviewer"):
+        # an unchanged choice may stay even when it is gone for now (Hermes down, runner off)
+        if flow[role] != stored[role] and not vsf.known(found["options"], flow[role]):
+            raise HTTPException(400, "这个执行者现在不能选（不存在、没有权限或 Hermes 连不上）")
+    flow = vsf.save(user.id, flow)
+    return await _flow_state(request, user, flow)
+
+
 @router.post("/")
 async def start(request: Request, form: StartForm, user=Depends(get_verified_user)):
     if not form.idea.strip():
         raise HTTPException(400, "先写下需求")
+    if form.feedback.strip() and not form.draft.strip():
+        raise HTTPException(400, "没有要修改的剧本")
     if prep.running_for(user.id) >= prep.MAX_RUNNING_PER_USER:
         raise HTTPException(429, f"已有 {prep.MAX_RUNNING_PER_USER} 个增强在进行，等它们完成再试")
     research = form.research and bool(getattr(request.app.state.config, "ENABLE_WEB_SEARCH", True))
@@ -131,6 +196,7 @@ async def start(request: Request, form: StartForm, user=Depends(get_verified_use
     except Exception as exc:  # noqa: BLE001
         log.info("studio prep: no model (%s)", type(exc).__name__)
         raise HTTPException(400, "没有可用来增强的文本模型")
+    flow = vsf.current(user) if form.kind == "video" else None
     job = prep.start_job(
         user.id,
         kind=form.kind,
@@ -138,7 +204,11 @@ async def start(request: Request, form: StartForm, user=Depends(get_verified_use
         settings=form.settings,
         research=research,
         deeper=form.deeper,
-        tools=_tools(request, user, model_id, model_name, form.kind),
+        tools=_tools(request, user, model_id, model_name, form.kind, flow),
+        draft=form.draft,
+        feedback=form.feedback,
+        previous=form.previous,
+        flow=_flow_brief(flow, model_name),
     )
     return job.public()
 

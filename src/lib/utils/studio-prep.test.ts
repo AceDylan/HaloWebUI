@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { normalizePrepOptions, prepErrorText, prepSummary, waitForPrep } from './studio-prep';
+import { flowName, flowSummary, normalizePrepOptions, prepErrorText, prepSummary, waitForPrep } from './studio-prep';
 
 const job = (status: string, extra: Record<string, unknown> = {}) =>
 	({ id: 'j1', kind: 'video', status, idea: 'x', steps: [], run: null, result: null, error: '', model: 'gpt-chat', createdAt: 1, ...extra }) as any;
@@ -47,5 +47,29 @@ describe('prepErrorText / prepSummary', () => {
 			'已用 gpt-chat 增强 · 参考了讨论结论 · 1 个网上来源'
 		);
 		expect(prepSummary(null)).toBe('');
+	});
+});
+
+describe('视频剧本流程', () => {
+	it('names the choices and sums the flow up', () => {
+		expect(flowName('runner:codex')).toBe('codex');
+		expect(flowName('model:openai.gpt-5:latest')).toBe('openai.gpt-5:latest');
+		expect(flowName('')).toBe('');
+		expect(flowName('codex')).toBe('');
+		expect(flowSummary({ writer: '', reviewer: '', approval: 'auto' })).toBe('剧本：gpt-chat 写 · 自动交给制作');
+		expect(flowSummary({ writer: 'runner:officlaude', reviewer: 'runner:codex', approval: 'user' })).toBe(
+			'剧本：officlaude 写 · codex 复核 · 你拍板'
+		);
+		expect(flowSummary(null)).toBe('');
+	});
+
+	it('says who wrote and how the review went', () => {
+		const base = { idea: 'a', notes: '', sources: [] };
+		expect(prepSummary({ ...base, by: 'officlaude', review: { verdict: 'pass', summary: '', issues: [], by: 'codex' } }, 'gpt-chat')).toBe(
+			'已用 officlaude 增强 · codex 复核通过'
+		);
+		expect(
+			prepSummary({ ...base, review: { verdict: 'revise', summary: '', issues: ['x', 'y'], by: 'codex', applied: true } }, 'gpt-chat')
+		).toBe('已用 gpt-chat 增强 · codex 复核 2 条意见已改');
 	});
 });

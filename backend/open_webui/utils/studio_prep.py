@@ -39,6 +39,9 @@ SETTINGS_MAX_CHARS = 1500
 # at most 8000 characters with its fixed parts)
 ENHANCED_MAX_CHARS = {"video": 3600, "image": 1200}
 NOTES_MAX_CHARS = 1200
+# a revision the user asks for: the script in the box and what to change
+DRAFT_MAX_CHARS = 6000
+FEEDBACK_MAX_CHARS = 2000
 SOURCES_MAX = 6
 SOURCE_EXCERPT_CHARS = 1400
 MATERIAL_MAX_CHARS = 9000
@@ -59,6 +62,9 @@ STEP_LABELS = {
     "answer": "精答",
     "discuss": "讨论",
     "enhance": "增强提示词",
+    "review": "复核",
+    "revise": "按复核意见修改",
+    "feedback": "按你的意见修改",
 }
 
 WHAT = {
@@ -199,50 +205,63 @@ def _material_text(sources: list[dict], conclusion: str) -> str:
     return clean("\n\n".join(parts), MATERIAL_MAX_CHARS)
 
 
-def enhance_messages(kind: str, idea: str, settings: str, *, sources: list[dict], conclusion: str) -> list[dict]:
+def _video_task(limit: int) -> str:
+    """How a video treatment is written: the writer's instructions, and what the review checks."""
+    return (
+        "Act as an award-winning short-video animation director and viral visual screenwriter (Kurzgesagt / "
+        "Spider-Verse / Pixar SparkShorts craft combined with top Douyin & Xiaohongshu high-completion viral pacing). "
+        "Rewrite the user's video request into a fast-paced, vivid, restrained and production-ready director's treatment "
+        "for the agent that will make the video. "
+        "Keep everything the user asked for (topic, audience, tone, style, must-have details, wording they insist on). "
+        "The settings listed are decided and stated separately in the brief (画幅, 时长, 配音, 字幕, 背景音乐, 附件, 视觉风格): "
+        "never contradict them and do not repeat them as bare setting items, but tailor narrative density and pacing strictly to the length and pace. "
+        "Settings marked 自动 (做法, 节奏密度, 开场钩子, 动画编排, PC JIZURA) are YOURS to decide from the content — the user deliberately left them to you: "
+        "pick one for each, put the picks in ONE short line at the very top of the treatment (e.g. 做法：剧情动画 · 节奏：快节奏 · 钩子：反差反转 · 编排：视觉隐喻), and follow them throughout; anything the user's own words ask for wins over your pick.\n"
+        "1) ANTI-CLICHÉ, ONE VISUAL METAPHOR & FULL NARRATION (mandatory — never slow or watered-down): "
+        "Never settle for bland, literal, mundane everyday plots (e.g. stretching one trivial errand like 'sent a message, got no reply, walked down a hallway, opened a door' across a whole film) or slow sparse monologues. "
+        "For abstract, emotional, psychological, reflective, or conceptual topics (such as overthinking/worry, self-discipline, anxiety, principles), invent ONE bold CORE VISUAL METAPHOR and a RECURRING VISUAL MOTIF that ONLY animation can pull off, carried through the whole film (never several metaphors stacked) — e.g., exaggerated scale contrast (a tiny pebble casting a 100-meter shadow monster under an overthinking spotlight, collapsing into a palm-sized paper creature the moment real sunlight hits), surreal mental-space morphing, anthropomorphic contraptions, or 3–5 sharply relatable modern-life micro-vignettes fused seamlessly by one visual motif. "
+        "WRITE THE NARRATION FULL TO MATCH RUNTIME (zero dead air): unless the pace is 舒缓 (only for clearly lyrical, healing or bedtime topics), target dense spoken storytelling (~3.8–4.8 Chinese chars/s: ~115–145 chars for 30 s, ~170–215 chars for 45 s, ~230–280 chars for 60 s, ~560–720 chars for 150–180 s / full-song length) with crisp colloquial punchy sentences (<= 14 chars per line), concrete relatable examples, sharp contrasts, and zero wasted filler. "
+        "NEVER leave 3–10 s silent music intros or long empty stretches, and NEVER stretch 10–15 short sparse lines across a 2–3 minute song! When the pace is 舒缓, allow 1.5–2.5 s poetic music breathing beats; in 快节奏 (default), keep spoken lines tightly chained with <= 0.4 s pauses.\n"
+        "2) VIRAL SHORT-VIDEO RETENTION ARC & FAST VARIABLE PACING (never slow or monotonous equal-length rows): "
+        "Engineer maximum completion rate: "
+        "(a) GOLDEN 0–3 s ZERO-WAIT DUAL HOOK: within 0.3–0.8 s hit simultaneously with an eye-popping animated action/contrast AND the first spoken hook (curiosity gap, counter-intuitive reversal, loss aversion, or sharp pain point — NEVER open with silent waiting, black screens, or '大家好'); "
+        "(b) FAST CUTS & TWIST CADENCE: change shot size or cut every 1.5–3 s (on illustrated keyframes: a push-in, detail crop or close-up variant of the same picture; never hold one framing > 3 s in 快节奏), and land a mini-twist, new relatable scenario, or emotional escalation every 10–15 s; "
+        "(c) MID-VIDEO RETENTION HOOK (~35–45%): drop a sharp anti-scroll twist or question ('但最扎心的还不是这个…') right where viewer attention dips; "
+        "(d) 60–75% HERO CLIMAX REVERSAL: unleash the peak visual metaphor transformation on the musical climax; "
+        "(e) SNAPPY LOOPABLE PAYOFF & INTERACTION CTA (final 2–3 s): resolve cleanly by echoing and transforming the opening motif (inviting replay) with one natural comment/save cue, held ~1 s with ongoing ambient motion (zero slow dragging outro). "
+        "NEVER cut a medium/long video into 20+ identical 6-second metronome rows: "
+        "for short videos (<= 45 s), design 8–14 tightly paced shots (varying 1.5–3.5 s); "
+        "for medium/long videos (60–180 s or full-song length), structure into 7–10 dense dramatic Acts/Chapters (幕), each stating its time span, rapid 1.5–3 s internal beat/shot-size cuts, full high-density narration lines (not sparse placeholders), hero visual transformation, and creative transition.\n"
+        "3) ART DIRECTION BY ROUTE — ONE FOCUS, SPACE, 60/30/10, SHOT-SIZE CONTRAST & CREATIVE TRANSITIONS: "
+        "In every shot/act specify: (a) ONE subject per frame — everything else steps back (smaller, darker, softer); keep the breathing room the style calls for (about 25–35% by default; denser comic or HUD styles less, calm storybook or line styles more) and the subject off the edges; one palette of at most 5 colours used 60/30/10 (background / subject / accent), the accent only on the current focus; the 美术规范 numbers are the style's defaults, and an explicit user wish overrides them; never add arrows, badges, highlight rings, comic sound words or full-screen particles to fill space; "
+        "(b) the shot written for its route (the brief's 制作路线): illustrated → a picture description ready for image generation (subject, setting, light, composition with room for subtitles), split into layers when a character moves (the character as a cut-out, the setting as an empty background plate), plus the camera move and the small life inside the shot (parallax between layers, breathing, hair or cloth sway, rain, steam or light flicker, an expression or pose change of the same character) — never a slideshow of zooms and pans; graphic → the shapes, icons, chart or type layout and how they animate (eased spring motion); never ask for code-drawn people or characters, never mix a generated picture and vector drawings in one shot; "
+        "(c) dramatic shot-size alternation (extreme close-up <-> medium <-> wide <-> split comparison) and explicit creative transitions between beats (match cut, graphic morph, foreground wipe, light wash — never vague '镜头切换'); pace comes from the script, cuts and shot-size contrast, not from piling up effects.\n"
+        "4) SETTINGS, ROUTE, STYLE & JIZURA DISCIPLINE: "
+        "Follow visual-style and reference priority rules: explicit user visual requirements > preset > invented details. "
+        "Honor 制作路线, 风格特征, 配色, 关键技法, 验收, 美术规范, 节奏密度 and 动画编排 when supplied; one route per shot (illustrated: people, animals and complex objects only from generated pictures; graphic: no humanoid figures, people as iconic symbols, a shot that truly needs a concrete person becomes a generated picture); never design pure kinetic text on plain dark backgrounds or static title cards. "
+        "When 烧录中文字幕 is enabled in settings, DO NOT ask for flashy on-screen text animations or giant floating highlight words — keep on-screen text minimal and give the screen to one clear animated subject per shot. "
+        "PC JIZURA is off by default: use it only when you pick 分屏混搭 (strong-beat short videos) or the user asks; accents stay short (hook, chapter, climax) and in the film's palette. For 分屏混搭, both halves share one 60/30/10 palette and title-face character, the seam is an even gap or a still thin line (no beat-flashing divider), and only one half leads at a time — specify the concrete moments where the animated half and the JIZURA half hand the focus to each other. "
+        "配色与外观偏好 changes appearance only, not techniques. Respect the chosen 做法: 素材精剪 (only when the user uploaded video to cut in) keeps its original subject; storybook animations use layered motion over unified illustrations. If a required rendering capability is unavailable, state the limitation instead of silently promising it. "
+        "When updating a previously enhanced draft, retain content and user edits but reconcile obsolete generated visual details and timing with current settings. Reference attachments are not automatically footage to insert; if only names are provided, leave visual extraction to the maker. Style never changes 做法, frame, duration, voice, subtitle switch, or music. "
+        "When the settings list 抖音爆款优化 (every 9:16 video): optimize relentlessly for high completion, saves, and replays — hook visually + verbally within 0–3 s using the strongest animated hook pattern for the topic (反差反转, 情景代入, 高能前置 or 视觉清单) (never open with '大家好', silent intro, or a bare text card), tighten pacing to 1.5–3 s animated visual cuts (2-4 seconds max on calm beats) with dense crisp colloquial lines (<= 14 Chinese chars per sentence, brisk TTS pace), plant a mid-video retention hook, respect the 9:16 Douyin UI safe zone (keep focal characters and subtitles clear of right-side buttons and bottom bar), restrain on-screen text effects whenever subtitles are enabled, close with a snappy loopable animated payoff + natural comment/save cue, and include a clean 6–10 character high-CTR animated cover title and high-contrast cover framing.\n"
+        "5) OUTPUT FORMAT & LENGTH BUDGET: "
+        "Organize cleanly with concise plain-text headings: 【核心创意与视觉母题】, 【美术规范与制作路线】, 【快切分镜与转场编排】, 【高潮名场面与互动收尾】, 【动画封面建议】. "
+        f"Keep the total response comfortably under {limit - 200} characters so EVERY section (including dense narration script, climax, ending and cover title) finishes cleanly without ever being cut off."
+    )
+
+
+# a revision: the previous draft and what to change in it (the review's issues, or the user's)
+REVISE_FROM = {
+    "review": "复核意见（逐条落实；与用户原话冲突时以用户原话为准）",
+    "user": "用户的修改意见（用户最终拍板：逐条照做，优先于你的其他偏好；只有违背已定设置时才在开头一句说明并按设置做）",
+}
+
+
+def enhance_messages(kind: str, idea: str, settings: str, *, sources: list[dict], conclusion: str,
+                     draft: str = "", feedback: str = "", feedback_from: str = "review") -> list[dict]:
     limit = ENHANCED_MAX_CHARS[kind]
     if kind == "video":
-        task = (
-            "Act as an award-winning short-video animation director and viral visual screenwriter (Kurzgesagt / "
-            "Spider-Verse / Pixar SparkShorts craft combined with top Douyin & Xiaohongshu high-completion viral pacing). "
-            "Rewrite the user's video request into a fast-paced, vivid, restrained and production-ready director's treatment "
-            "for the agent that will make the video. "
-            "Keep everything the user asked for (topic, audience, tone, style, must-have details, wording they insist on). "
-            "The settings listed are decided and stated separately in the brief (画幅, 时长, 配音, 字幕, 背景音乐, 附件, 视觉风格): "
-            "never contradict them and do not repeat them as bare setting items, but tailor narrative density and pacing strictly to the length and pace. "
-            "Settings marked 自动 (做法, 节奏密度, 开场钩子, 动画编排, PC JIZURA) are YOURS to decide from the content — the user deliberately left them to you: "
-            "pick one for each, put the picks in ONE short line at the very top of the treatment (e.g. 做法：剧情动画 · 节奏：快节奏 · 钩子：反差反转 · 编排：视觉隐喻), and follow them throughout; anything the user's own words ask for wins over your pick.\n"
-            "1) ANTI-CLICHÉ, ONE VISUAL METAPHOR & FULL NARRATION (mandatory — never slow or watered-down): "
-            "Never settle for bland, literal, mundane everyday plots (e.g. stretching one trivial errand like 'sent a message, got no reply, walked down a hallway, opened a door' across a whole film) or slow sparse monologues. "
-            "For abstract, emotional, psychological, reflective, or conceptual topics (such as overthinking/worry, self-discipline, anxiety, principles), invent ONE bold CORE VISUAL METAPHOR and a RECURRING VISUAL MOTIF that ONLY animation can pull off, carried through the whole film (never several metaphors stacked) — e.g., exaggerated scale contrast (a tiny pebble casting a 100-meter shadow monster under an overthinking spotlight, collapsing into a palm-sized paper creature the moment real sunlight hits), surreal mental-space morphing, anthropomorphic contraptions, or 3–5 sharply relatable modern-life micro-vignettes fused seamlessly by one visual motif. "
-            "WRITE THE NARRATION FULL TO MATCH RUNTIME (zero dead air): unless the pace is 舒缓 (only for clearly lyrical, healing or bedtime topics), target dense spoken storytelling (~3.8–4.8 Chinese chars/s: ~115–145 chars for 30 s, ~170–215 chars for 45 s, ~230–280 chars for 60 s, ~560–720 chars for 150–180 s / full-song length) with crisp colloquial punchy sentences (<= 14 chars per line), concrete relatable examples, sharp contrasts, and zero wasted filler. "
-            "NEVER leave 3–10 s silent music intros or long empty stretches, and NEVER stretch 10–15 short sparse lines across a 2–3 minute song! When the pace is 舒缓, allow 1.5–2.5 s poetic music breathing beats; in 快节奏 (default), keep spoken lines tightly chained with <= 0.4 s pauses.\n"
-            "2) VIRAL SHORT-VIDEO RETENTION ARC & FAST VARIABLE PACING (never slow or monotonous equal-length rows): "
-            "Engineer maximum completion rate: "
-            "(a) GOLDEN 0–3 s ZERO-WAIT DUAL HOOK: within 0.3–0.8 s hit simultaneously with an eye-popping animated action/contrast AND the first spoken hook (curiosity gap, counter-intuitive reversal, loss aversion, or sharp pain point — NEVER open with silent waiting, black screens, or '大家好'); "
-            "(b) FAST CUTS & TWIST CADENCE: change shot size or cut every 1.5–3 s (on illustrated keyframes: a push-in, detail crop or close-up variant of the same picture; never hold one framing > 3 s in 快节奏), and land a mini-twist, new relatable scenario, or emotional escalation every 10–15 s; "
-            "(c) MID-VIDEO RETENTION HOOK (~35–45%): drop a sharp anti-scroll twist or question ('但最扎心的还不是这个…') right where viewer attention dips; "
-            "(d) 60–75% HERO CLIMAX REVERSAL: unleash the peak visual metaphor transformation on the musical climax; "
-            "(e) SNAPPY LOOPABLE PAYOFF & INTERACTION CTA (final 2–3 s): resolve cleanly by echoing and transforming the opening motif (inviting replay) with one natural comment/save cue, held ~1 s with ongoing ambient motion (zero slow dragging outro). "
-            "NEVER cut a medium/long video into 20+ identical 6-second metronome rows: "
-            "for short videos (<= 45 s), design 8–14 tightly paced shots (varying 1.5–3.5 s); "
-            "for medium/long videos (60–180 s or full-song length), structure into 7–10 dense dramatic Acts/Chapters (幕), each stating its time span, rapid 1.5–3 s internal beat/shot-size cuts, full high-density narration lines (not sparse placeholders), hero visual transformation, and creative transition.\n"
-            "3) ART DIRECTION BY ROUTE — ONE FOCUS, SPACE, 60/30/10, SHOT-SIZE CONTRAST & CREATIVE TRANSITIONS: "
-            "In every shot/act specify: (a) ONE subject per frame — everything else steps back (smaller, darker, softer); keep the breathing room the style calls for (about 25–35% by default; denser comic or HUD styles less, calm storybook or line styles more) and the subject off the edges; one palette of at most 5 colours used 60/30/10 (background / subject / accent), the accent only on the current focus; the 美术规范 numbers are the style's defaults, and an explicit user wish overrides them; never add arrows, badges, highlight rings, comic sound words or full-screen particles to fill space; "
-            "(b) the shot written for its route (the brief's 制作路线): illustrated → a picture description ready for image generation (subject, setting, light, composition with room for subtitles), split into layers when a character moves (the character as a cut-out, the setting as an empty background plate), plus the camera move and the small life inside the shot (parallax between layers, breathing, hair or cloth sway, rain, steam or light flicker, an expression or pose change of the same character) — never a slideshow of zooms and pans; graphic → the shapes, icons, chart or type layout and how they animate (eased spring motion); never ask for code-drawn people or characters, never mix a generated picture and vector drawings in one shot; "
-            "(c) dramatic shot-size alternation (extreme close-up <-> medium <-> wide <-> split comparison) and explicit creative transitions between beats (match cut, graphic morph, foreground wipe, light wash — never vague '镜头切换'); pace comes from the script, cuts and shot-size contrast, not from piling up effects.\n"
-            "4) SETTINGS, ROUTE, STYLE & JIZURA DISCIPLINE: "
-            "Follow visual-style and reference priority rules: explicit user visual requirements > preset > invented details. "
-            "Honor 制作路线, 风格特征, 配色, 关键技法, 验收, 美术规范, 节奏密度 and 动画编排 when supplied; one route per shot (illustrated: people, animals and complex objects only from generated pictures; graphic: no humanoid figures, people as iconic symbols, a shot that truly needs a concrete person becomes a generated picture); never design pure kinetic text on plain dark backgrounds or static title cards. "
-            "When 烧录中文字幕 is enabled in settings, DO NOT ask for flashy on-screen text animations or giant floating highlight words — keep on-screen text minimal and give the screen to one clear animated subject per shot. "
-            "PC JIZURA is off by default: use it only when you pick 分屏混搭 (strong-beat short videos) or the user asks; accents stay short (hook, chapter, climax) and in the film's palette. For 分屏混搭, both halves share one 60/30/10 palette and title-face character, the seam is an even gap or a still thin line (no beat-flashing divider), and only one half leads at a time — specify the concrete moments where the animated half and the JIZURA half hand the focus to each other. "
-            "配色与外观偏好 changes appearance only, not techniques. Respect the chosen 做法: 素材精剪 (only when the user uploaded video to cut in) keeps its original subject; storybook animations use layered motion over unified illustrations. If a required rendering capability is unavailable, state the limitation instead of silently promising it. "
-            "When updating a previously enhanced draft, retain content and user edits but reconcile obsolete generated visual details and timing with current settings. Reference attachments are not automatically footage to insert; if only names are provided, leave visual extraction to the maker. Style never changes 做法, frame, duration, voice, subtitle switch, or music. "
-            "When the settings list 抖音爆款优化 (every 9:16 video): optimize relentlessly for high completion, saves, and replays — hook visually + verbally within 0–3 s using the strongest animated hook pattern for the topic (反差反转, 情景代入, 高能前置 or 视觉清单) (never open with '大家好', silent intro, or a bare text card), tighten pacing to 1.5–3 s animated visual cuts (2-4 seconds max on calm beats) with dense crisp colloquial lines (<= 14 Chinese chars per sentence, brisk TTS pace), plant a mid-video retention hook, respect the 9:16 Douyin UI safe zone (keep focal characters and subtitles clear of right-side buttons and bottom bar), restrain on-screen text effects whenever subtitles are enabled, close with a snappy loopable animated payoff + natural comment/save cue, and include a clean 6–10 character high-CTR animated cover title and high-contrast cover framing.\n"
-            "5) OUTPUT FORMAT & LENGTH BUDGET: "
-            "Organize cleanly with concise plain-text headings: 【核心创意与视觉母题】, 【美术规范与制作路线】, 【快切分镜与转场编排】, 【高潮名场面与互动收尾】, 【动画封面建议】. "
-            f"Keep the total response comfortably under {limit - 200} characters so EVERY section (including dense narration script, climax, ending and cover title) finishes cleanly without ever being cut off."
-        )
+        task = _video_task(limit)
     else:
         task = (
             "Rewrite the user's prompt for a text-to-image model. Keep the subject and every requirement; add the composition, "
@@ -263,7 +282,44 @@ def enhance_messages(kind: str, idea: str, settings: str, *, sources: list[dict]
     user = f"用户的需求：\n{idea}" + (f"\n\n已定的设置：\n{settings}" if settings else "")
     if material:
         user += f"\n\n资料：\n{material}"
+    if draft and feedback:
+        user += (f"\n\n上一版（在它上面修改，不要从头另写；意见没提到的部分保持原样）：\n{draft}"
+                 f"\n\n{REVISE_FROM.get(feedback_from, REVISE_FROM['review'])}：\n{feedback}")
     return [{"role": "system", "content": f"You enhance a request for {WHAT[kind]}\n{rules}"}, {"role": "user", "content": user}]
+
+
+# --- 复核 ---------------------------------------------------------------------------------------
+
+REVIEW_ISSUES_MAX = 8
+
+
+def review_messages(idea: str, settings: str, draft: str, *, material: str = "") -> list[dict]:
+    """The reviewer reads the draft against the instructions it was written to."""
+    system = (
+        f"You review a director's treatment for {WHAT['video']} It was written to these instructions:\n"
+        f"<instructions>\n{_video_task(ENHANCED_MAX_CHARS['video'])}\n</instructions>\n"
+        "Check it strictly, as the last reader before production: everything the user asked for is kept; the decided "
+        "settings are respected (length vs. narration density, frame, voice, subtitles, music, style, route); one core "
+        "visual metaphor carried through; a real 0–3 s hook; pacing, shot-size contrast and transitions written per "
+        "shot; the climax and the payoff land; route discipline (no code-drawn people, one route per shot); facts only "
+        "from the material; every section present and none cut off; nothing bland, generic or slide-like. "
+        "Flag only what would visibly make the film worse, each issue concrete and actionable (where, what is wrong, "
+        f"what to write instead), at most {REVIEW_ISSUES_MAX}. Write in Simplified Chinese.\n"
+        'Reply with one JSON object only: {"verdict": "pass" | "revise", "summary": "一句话总评", "issues": ["..."]}'
+    )
+    user = f"用户的需求：\n{idea}" + (f"\n\n已定的设置：\n{settings}" if settings else "")
+    if material:
+        user += f"\n\n资料：\n{material}"
+    user += f"\n\n待复核的剧本：\n{draft}"
+    return [{"role": "system", "content": system}, {"role": "user", "content": user}]
+
+
+def normalize_review(raw: Any) -> dict:
+    raw = raw if isinstance(raw, dict) else {}
+    issues = [clean(i, 400) for i in raw.get("issues") or [] if clean(i, 400)] if isinstance(raw.get("issues"), list) else []
+    issues = issues[:REVIEW_ISSUES_MAX]
+    verdict = "revise" if issues and str(raw.get("verdict") or "").strip().lower() != "pass" else "pass"
+    return {"verdict": verdict, "summary": clean(raw.get("summary"), 200), "issues": issues if verdict == "revise" else []}
 
 
 def _plain(text: str) -> str:
@@ -306,6 +362,10 @@ class Tools:
     # the user's 辅助决策模型 (decision_model.decide bound to the request): (run) -> (result, trace);
     # None when none is set — the plan is then gpt-chat's alone
     decide: Optional[Callable[[Callable], Awaitable[tuple[Any, Optional[dict]]]]] = None
+    # 视频剧本流程 (utils/video_script_flow.py): who writes and who reviews (video_script_flow.Actor:
+    # name, ask, timeout); writer None = ``ask`` as before, reviewer None = no review
+    writer: Any = None
+    reviewer: Any = None
 
 
 @dataclass
@@ -317,6 +377,13 @@ class Job:
     settings: str
     research: bool
     deeper: bool
+    # a revision the user asked for (视频剧本流程「我来确认」): the script in the box, what to change,
+    # and the earlier result's notes / sources / run (kept)
+    draft: str = ""
+    feedback: str = ""
+    previous: Optional[dict] = None
+    # who writes / reviews, as the studio shows them: {"writer", "reviewer", "approval"}
+    flow: Optional[dict] = None
     status: str = "running"
     steps: list[dict] = field(default_factory=list)
     plan: Optional[dict] = None
@@ -348,6 +415,7 @@ class Job:
             "result": self.result,
             "error": self.error,
             "model": self.model,
+            "flow": self.flow,
             "createdAt": int(self.created_at * 1000),
         }
 
@@ -427,8 +495,107 @@ async def _decided(job: Job, tools: Tools) -> tuple[Optional[dict], Optional[dic
     return await tools.decide(run)
 
 
-async def run_job(job: Job, tools: Tools) -> None:
+def _writer(tools: Tools):
+    """(name, ask, timeout) of who writes: the flow's writer, else the enhancement model."""
+    if tools.writer is not None:
+        return tools.writer.name, tools.writer.ask, tools.writer.timeout
+    return tools.model_name or "模型", tools.ask, ENHANCE_TIMEOUT_SECONDS
+
+
+async def _write(job: Job, tools: Tools, key: str, messages: list[dict], sources: list[dict]) -> dict:
+    """One writing step; a flow writer that fails hands it to the enhancement model (said in the step)."""
     from open_webui.utils.assistant_library import parse_json_object
+
+    name, ask, timeout = _writer(tools)
+    job.step(key, "running", f"{name} 在写")
+    try:
+        result = normalize_enhanced(parse_json_object(await asyncio.wait_for(ask(messages), timeout)), job.kind, sources)
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        if tools.writer is None:
+            raise
+        why = "超时" if isinstance(exc, asyncio.TimeoutError) else (str(exc)[:120] or type(exc).__name__)
+        log.info("studio prep %s: writer %s failed: %s", job.id, name, type(exc).__name__)
+        fallback = tools.model_name or "模型"
+        job.step(key, "running", f"{name} 没写成（{why}），改由 {fallback} 写")
+        text = await asyncio.wait_for(tools.ask(messages), ENHANCE_TIMEOUT_SECONDS)
+        result = normalize_enhanced(parse_json_object(text), job.kind, sources)
+        name = fallback
+    job.step(key, "done", f"{name} · {len(result['idea'])} 字")
+    return {**result, "by": name}
+
+
+async def _written(job: Job, tools: Tools, sources: list[dict], conclusion: str) -> dict:
+    return await _write(job, tools, "enhance",
+                        enhance_messages(job.kind, job.idea, job.settings, sources=sources, conclusion=conclusion), sources)
+
+
+async def _revised(job: Job, tools: Tools, key: str, draft: str, feedback: str, source: str,
+                   sources: list[dict], conclusion: str) -> dict:
+    messages = enhance_messages(job.kind, job.idea, job.settings, sources=sources, conclusion=conclusion,
+                                draft=draft, feedback=feedback, feedback_from=source)
+    return await _write(job, tools, key, messages, sources)
+
+
+async def _reviewed(job: Job, tools: Tools, result: dict, sources: list[dict], conclusion: str) -> dict:
+    """The flow's review of the draft; with issues the writer revises once. A review that fails keeps the draft."""
+    from open_webui.utils.assistant_library import parse_json_object
+
+    reviewer = tools.reviewer
+    job.step("review", "running", f"{reviewer.name} 在复核")
+    try:
+        messages = review_messages(job.idea, job.settings, result["idea"], material=_material_text(sources, conclusion))
+        review = normalize_review(parse_json_object(await asyncio.wait_for(reviewer.ask(messages), reviewer.timeout)))
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        why = "超时" if isinstance(exc, asyncio.TimeoutError) else (str(exc)[:120] or type(exc).__name__)
+        log.info("studio prep %s: review by %s failed: %s", job.id, reviewer.name, type(exc).__name__)
+        job.step("review", "error", f"{reviewer.name} 没复核成（{why}），用初稿")
+        return result
+    review["by"] = reviewer.name
+    if review["verdict"] == "pass":
+        job.step("review", "done", f"{reviewer.name} 通过" + (f"：{review['summary']}" if review["summary"] else ""))
+        return {**result, "review": review}
+    job.step("review", "done", f"{reviewer.name} 提了 {len(review['issues'])} 条意见")
+    feedback = "\n".join(f"{i}. {issue}" for i, issue in enumerate(review["issues"], 1))
+    try:
+        revised = await _revised(job, tools, "revise", result["idea"], feedback, "review", sources, conclusion)
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        log.info("studio prep %s: revision failed: %s", job.id, type(exc).__name__)
+        job.step("revise", "error", "没改成，用初稿")
+        return {**result, "review": {**review, "applied": False}}
+    revised["review"] = {**review, "applied": True}
+    if result.get("run"):
+        revised["run"] = result["run"]
+    return revised
+
+
+def _previous_material(job: Job) -> str:
+    """A user revision looks nothing up again: the earlier key facts are its material."""
+    notes = clean((job.previous or {}).get("notes"), NOTES_MAX_CHARS)
+    return f"上一版依据的要点：\n{notes}" if notes else ""
+
+
+def _keep_previous(result: dict, previous: Optional[dict]) -> dict:
+    """A user revision keeps the earlier sources, 精答 / 讨论 link and (when it wrote none) notes."""
+    previous = previous if isinstance(previous, dict) else {}
+    out = dict(result)
+    sources = [s for s in previous.get("sources") or [] if isinstance(s, dict) and re.match(r"https?://", str(s.get("url") or ""), re.I)]
+    out["sources"] = [{"n": int(s.get("n") or i), "title": clean(s.get("title"), 120), "url": str(s["url"])[:500]}
+                      for i, s in enumerate(sources[:SOURCES_MAX], 1)]
+    if not out.get("notes"):
+        out["notes"] = _plain(clean(previous.get("notes"), NOTES_MAX_CHARS))
+    run = previous.get("run")
+    if isinstance(run, dict) and run.get("href") and run.get("label"):
+        out["run"] = {k: str(run.get(k) or "")[:200] for k in ("kind", "chatId", "href", "label")}
+    return out
+
+
+async def run_job(job: Job, tools: Tools) -> None:
     from open_webui.utils.mode_chats import sources_from_docs
 
     sources: list[dict] = []
@@ -477,16 +644,16 @@ async def run_job(job: Job, tools: Tools) -> None:
                 log.info("studio prep %s: search failed: %s", job.id, exc)
                 job.step("search", "error", f"搜索没成功：{str(exc)[:120]}")
 
-        job.step("enhance", "running", f"{tools.model_name or '模型'} 在改写")
-        text = await asyncio.wait_for(
-            tools.ask(enhance_messages(job.kind, job.idea, job.settings, sources=sources, conclusion=conclusion)),
-            ENHANCE_TIMEOUT_SECONDS,
-        )
-        result = normalize_enhanced(parse_json_object(text), job.kind, sources)
-        if job.run and conclusion:
-            result["run"] = dict(job.run)
+        if job.feedback:
+            result = await _revised(job, tools, "feedback", job.draft, job.feedback, "user", [], _previous_material(job))
+            result = _keep_previous(result, job.previous)
+        else:
+            result = await _written(job, tools, sources, conclusion)
+            if job.run and conclusion:
+                result["run"] = dict(job.run)
+            if tools.reviewer is not None and job.kind == "video":
+                result = await _reviewed(job, tools, result, sources, conclusion)
         job.result = result
-        job.step("enhance", "done", f"{len(result['idea'])} 字")
         job.status = "done"
     except asyncio.CancelledError:
         job.status = "cancelled"
@@ -506,16 +673,24 @@ async def run_job(job: Job, tools: Tools) -> None:
         _tasks.pop(job.id, None)
 
 
-def start_job(user_id: str, *, kind: str, idea: str, settings: str, research: bool, deeper: bool, tools: Tools) -> Job:
+def start_job(user_id: str, *, kind: str, idea: str, settings: str, research: bool, deeper: bool, tools: Tools,
+              draft: str = "", feedback: str = "", previous: Optional[dict] = None, flow: Optional[dict] = None) -> Job:
     _sweep()
+    feedback = clean(feedback, FEEDBACK_MAX_CHARS) if kind == "video" else ""
+    draft = clean(draft, DRAFT_MAX_CHARS) if feedback else ""
     job = Job(
         id=uuid.uuid4().hex,
         user_id=user_id,
         kind=kind,
         idea=clean(idea, IDEA_MAX_CHARS),
         settings=clean(settings, SETTINGS_MAX_CHARS),
-        research=research,
-        deeper=deeper and kind == "video",
+        # a revision looks nothing up again
+        research=research and not (draft and feedback),
+        deeper=deeper and kind == "video" and not (draft and feedback),
+        draft=draft,
+        feedback=feedback if draft else "",
+        previous=previous if draft and isinstance(previous, dict) else None,
+        flow=flow,
         model=tools.model_name,
     )
     JOBS[job.id] = job
@@ -604,7 +779,11 @@ def outcome_line(job: Optional[Job]) -> str:
         return "增强任务已不在（服务重启过），按原文制作"
     if job.status != "done" or not job.result:
         return f"{job.error or '增强没成功'}，按原文制作"
-    parts = [f"需求已增强（{job.model or 'gpt-chat'}）"]
+    parts = [f"需求已增强（{job.result.get('by') or job.model or 'gpt-chat'}）"]
+    review = job.result.get("review")
+    if review:
+        parts.append(f"{review['by']} 复核" + ("通过" if review["verdict"] == "pass" else f"提了 {len(review['issues'])} 条意见"
+                                               + ("，已按意见修改" if review.get("applied") else "")))
     if job.result.get("run"):
         parts.append(f"参考了{job.result['run']['label']}结论")
     if job.result.get("sources"):

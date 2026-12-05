@@ -32,7 +32,12 @@ const api = vi.hoisted(() => ({
 vi.mock('$lib/apis/video-studio', () => api);
 const upload = vi.hoisted(() => ({ uploadFileReliably: vi.fn() }));
 vi.mock('$lib/utils/reliable-upload', () => upload);
-const prepApi = vi.hoisted(() => ({ startStudioPrep: vi.fn(), getStudioPrep: vi.fn(), cancelStudioPrep: vi.fn(async () => ({})) }));
+const prepApi = vi.hoisted(() => ({
+	startStudioPrep: vi.fn(),
+	getStudioPrep: vi.fn(),
+	cancelStudioPrep: vi.fn(async () => ({})),
+	getVideoScriptFlow: vi.fn()
+}));
 vi.mock('$lib/apis/studio-prep', () => prepApi);
 const toasts = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() }));
 vi.mock('$lib/services/models', () => ({ ensureModels: vi.fn(async () => {}) }));
@@ -148,6 +153,8 @@ beforeEach(() => {
 	prepApi.startStudioPrep.mockImplementation(async () => prepJob({ id: 'job-bg', status: 'running', result: null }));
 	prepApi.getStudioPrep.mockReset();
 	prepApi.cancelStudioPrep.mockClear();
+	prepApi.getVideoScriptFlow.mockReset();
+	prepApi.getVideoScriptFlow.mockResolvedValue({ flow: { writer: '', reviewer: '', approval: 'auto' } });
 	localStorage.token = 'token';
 	stores.config.set({ features: {}, hermes_agent_model_ids: ['hermes-agent'] } as any);
 	stores.user.set({ id: 'u1', role: 'admin' } as any);
@@ -297,6 +304,81 @@ describe('Videos 提示词增强', () => {
 		expect(target.querySelector('[data-studio-prep]')).toBeFalsy();
 		expect(target.querySelector('[data-video-prep-options]')).toBeFalsy();
 		expect(target.querySelector('[data-video-prep]')).toBeFalsy();
+	});
+});
+
+describe('Videos 视频剧本流程', () => {
+	it('「我来拍板」: 开始制作 writes the script here first; the user asks for changes, then approves', async () => {
+		api.getVideoPage.mockResolvedValue({ items: [], next: null });
+		prepApi.getVideoScriptFlow.mockResolvedValue({ flow: { writer: 'runner:officlaude', reviewer: 'runner:codex', approval: 'user' } });
+		const reviewed = prepJob({
+			result: { ...prepJob().result, by: 'officlaude', review: { verdict: 'revise', summary: '钩子弱', issues: ['开场换成反差'], by: 'codex', applied: true } }
+		});
+		prepApi.startStudioPrep.mockResolvedValueOnce(reviewed);
+		const target = await mount();
+		await typeIdea(target, '用 30 秒讲讲番茄工作法');
+		expect(target.querySelector('[data-video-script-flow]').textContent).toContain('剧本：officlaude 写 · codex 复核 · 你拍板');
+		expect(target.querySelector('[data-video-start]').textContent).toContain('先写剧本');
+		expect(target.querySelector('[data-video-status]').textContent).toContain('先写剧本给你确认');
+		target.querySelector('[data-video-workbench]').dispatchEvent(new Event('submit'));
+		await sleep(30);
+		// the script is in the box, nothing is made yet
+		expect(api.startVideoTask).not.toHaveBeenCalled();
+		expect(target.querySelector('[data-video-idea]').value).toContain('增强后的需求');
+		expect(target.querySelector('[data-studio-prep="done"]').textContent).toContain('codex 复核 1 条意见已改');
+		expect(target.querySelector('[data-studio-prep-review="revise"]').textContent).toContain('开场换成反差');
+		expect(target.querySelector('[data-video-start]').textContent).toContain('开始制作');
+
+		// 按意见改: the box's script, the words and the earlier result go to the writer
+		prepApi.startStudioPrep.mockResolvedValueOnce(prepJob({ result: { ...reviewed.result, idea: '改过的剧本：结尾更燃', by: 'officlaude', review: undefined } }));
+		const revise = target.querySelector('[data-video-script-revise]');
+		expect(revise.disabled).toBe(true);
+		const feedback = target.querySelector('[data-video-script-feedback]');
+		feedback.value = '结尾更燃一点';
+		feedback.dispatchEvent(new Event('input'));
+		await sleep(10);
+		revise.click();
+		await sleep(30);
+		const form = prepApi.startStudioPrep.mock.calls[1][1];
+		expect(form).toMatchObject({ kind: 'video', idea: '用 30 秒讲讲番茄工作法', feedback: '结尾更燃一点' });
+		expect(form.draft).toContain('增强后的需求');
+		expect(form.previous.sources[0].url).toBe('https://example.com/pomodoro');
+		expect(target.querySelector('[data-video-idea]').value).toBe('改过的剧本：结尾更燃');
+		expect(target.querySelector('[data-video-script-feedback]').value).toBe('');
+		expect(api.startVideoTask).not.toHaveBeenCalled();
+
+		// 开始制作 now is the go-ahead: the approved script goes as it is, no new enhancement
+		target.querySelector('[data-video-workbench]').dispatchEvent(new Event('submit'));
+		await sleep(30);
+		expect(prepApi.startStudioPrep).toHaveBeenCalledTimes(2);
+		expect(sent().text).toContain('## 想要的视频\n改过的剧本：结尾更燃');
+		expect(sent().text).not.toContain('制作前准备');
+	});
+
+	it('automatic approval keeps today\'s flow: the enhancement runs on the server and the brief goes at once', async () => {
+		api.getVideoPage.mockResolvedValue({ items: [], next: null });
+		prepApi.getVideoScriptFlow.mockResolvedValue({ flow: { writer: 'hermes:gpt-chat', reviewer: '', approval: 'auto' } });
+		const target = await mount();
+		await typeIdea(target, '做个片头');
+		expect(target.querySelector('[data-video-script-flow]').textContent).toContain('剧本：gpt-chat 写 · 自动交给制作');
+		expect(target.querySelector('[data-video-script-review]')).toBeFalsy();
+		prepApi.startStudioPrep.mockResolvedValue(prepJob({ id: 'b'.repeat(32), status: 'running', result: null }));
+		target.querySelector('[data-video-workbench]').dispatchEvent(new Event('submit'));
+		await sleep(30);
+		expect(prepApi.startStudioPrep).toHaveBeenCalledTimes(1);
+		expect(api.startVideoTask).toHaveBeenCalledTimes(1);
+		expect(sent().text).toContain(`制作前准备：HaloWebUI 正在增强需求，编号 ${'b'.repeat(32)}`);
+	});
+
+	it('works as before when the setting cannot be read', async () => {
+		api.getVideoPage.mockResolvedValue({ items: [], next: null });
+		prepApi.getVideoScriptFlow.mockRejectedValue(new Error('offline'));
+		const target = await mount();
+		await typeIdea(target, '做个片头');
+		expect(target.querySelector('[data-video-script-flow]')).toBeFalsy();
+		target.querySelector('[data-video-workbench]').dispatchEvent(new Event('submit'));
+		await sleep(30);
+		expect(api.startVideoTask).toHaveBeenCalledTimes(1);
 	});
 });
 

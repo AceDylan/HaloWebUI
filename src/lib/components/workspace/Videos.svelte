@@ -59,11 +59,14 @@
 	import {
 		cancelStudioPrep,
 		getStudioPrep,
+		getVideoScriptFlow,
 		startStudioPrep,
+		type StudioPrepForm,
 		type StudioPrepJob,
-		type StudioPrepResult
+		type StudioPrepResult,
+		type VideoScriptFlow
 	} from '$lib/apis/studio-prep';
-	import { DEFAULT_PREP_OPTIONS, prepErrorText, waitForPrep } from '$lib/utils/studio-prep';
+	import { DEFAULT_PREP_OPTIONS, flowName, flowSummary, prepErrorText, waitForPrep } from '$lib/utils/studio-prep';
 	import {
 		VIDEO_FRAMES,
 		VIDEO_LENGTHS,
@@ -154,6 +157,15 @@
 	let prepStarting = false;
 	let destroyed = false;
 	$: preparing = prepStarting || prepJob?.status === 'running';
+	// 视频剧本流程 (设置 → 界面 → 对话): who writes / reviews the script; 'user' approval: 开始制作
+	// first writes it into the box, the user changes it (by hand or by asking) and 开始制作 again
+	// is the go-ahead
+	let scriptFlow: VideoScriptFlow | null = null;
+	let scriptFeedback = '';
+	const SCRIPT_FEEDBACK_MAX = 2000;
+	$: approveFirst = !isMv && scriptFlow?.approval === 'user';
+	$: scriptPending = approveFirst && (!prepared || prepStale);
+	$: flowSummaryWriter = flowName(scriptFlow?.writer) || prepared?.result.by || 'gpt-chat';
 	$: if (prepared && !idea.trim()) prepared = null;
 	// a newer pick wins over an older upload or length reading still going
 	let musicPick = 0;
@@ -315,9 +327,12 @@
 		return 'failed';
 	};
 
-	const runPrep = async (): Promise<'done' | 'failed' | 'stopped'> => {
+	/** `revision`: the user's changes to the script in the box (视频剧本流程「我来拍板」). */
+	const runPrep = async (
+		revision: Pick<StudioPrepForm, 'draft' | 'feedback' | 'previous'> | null = null
+	): Promise<'done' | 'failed' | 'stopped'> => {
 		const original = prepared?.original || idea.trim();
-		const requestIdea = videoPrepIdea(idea, briefOptions.prep);
+		const requestIdea = revision ? original.slice(0, 6000) : videoPrepIdea(idea, briefOptions.prep);
 		if (requestIdea.length > 6000) { toast.error('需求较长，请精简后再增强'); return 'failed'; }
 		const fingerprint = prepFingerprint;
 		let job: StudioPrepJob;
@@ -328,7 +343,8 @@
 				idea: requestIdea,
 				settings: videoSettingsText(briefOptions),
 				research: prepOptions.research,
-				deeper: prepOptions.deeper
+				deeper: prepOptions.deeper,
+				...(revision ?? {})
 			});
 		} catch (error) {
 			prepJob = { id: '', kind: 'video', status: 'error', idea: original, steps: [], run: null, result: null, error: prepErrorText(error), model: '', createdAt: Date.now() };
@@ -345,6 +361,17 @@
 		if (preparing || starting || !idea.trim()) return;
 		if (styleProblem) { toast.error(styleProblem); return; }
 		if ((await runPrep()) === 'failed' && prepJob?.error) toast.error(prepJob.error);
+	};
+
+	/** 「按意见改」: the writer revises the script in the box as the user asks. */
+	const reviseScript = async () => {
+		const feedback = scriptFeedback.trim();
+		if (preparing || starting || !prepared || !feedback || !idea.trim()) return;
+		const how = await runPrep({ draft: idea.trim().slice(0, 6000), feedback, previous: prepared.result });
+		if (how === 'done') {
+			scriptFeedback = '';
+			toast.success('已按你的意见改好，看看需求框；满意就点「开始制作」');
+		} else if (how === 'failed' && prepJob?.error) toast.error(prepJob.error);
 	};
 
 	const cancelPrep = () => {
@@ -557,6 +584,15 @@
 		if (needsPrep && requestIdea.length > 6000) { toast.error('需求较长，请精简后再增强'); return; }
 		if (fitVideoBrief({ ...snapshot, prepJob: needsPrep ? 'a'.repeat(32) : null }, HANDOFF_TEXT_MAX).length > HANDOFF_TEXT_MAX) {
 			toast.error('需求较长，请精简后再制作'); return;
+		}
+		if (approveFirst && needsPrep) {
+			// 「我来拍板」: the script first, here; this click does not make the video
+			if (preparing) return;
+			if (styleProblem) { toast.error(styleProblem); return; }
+			const how = await runPrep();
+			if (how === 'done') toast.success('剧本写好了，在需求框里：可以直接改字或写意见让它改，满意再点「开始制作」');
+			else if (how === 'failed' && prepJob?.error) toast.error(prepJob.error);
+			return;
 		}
 		starting = true;
 		try {
@@ -923,6 +959,9 @@
 		}
 
 		void loadFirst();
+		getVideoScriptFlow(localStorage.token, false)
+			.then((state) => (scriptFlow = state.flow))
+			.catch((error) => console.warn('video script flow unavailable', error));
 		getMusicFiles(localStorage.token)
 			.then((list) => (recentMusic = list))
 			.catch((error) => console.warn('earlier music unavailable', error));
@@ -1038,7 +1077,7 @@
 								type="button"
 								class="inline-flex h-8 items-center gap-1 rounded-full px-2.5 text-xs text-gray-600 transition hover:bg-gray-100 hover:text-gray-900 disabled:opacity-50 dark:text-gray-300 dark:hover:bg-gray-800 dark:hover:text-white"
 								disabled={preparing}
-								title="用 gpt-chat 把需求写完整（需要时先联网查资料、先交给精答或讨论），改写后的需求放回这里"
+								title="按「视频剧本流程」（设置 → 界面 → 对话）把需求写成剧本（需要时先联网查资料、先交给精答或讨论），写好的放回这里"
 								on:click={enhance}
 								data-video-enhance
 							>
@@ -1105,6 +1144,33 @@
 					onCancel={cancelPrep}
 					onUndo={undoPrep}
 				/>
+
+				{#if approveFirst && prepared && !prepStale && !preparing}
+					<div class="space-y-2 rounded-xl bg-gray-50 p-3 ring-1 ring-gray-200/70 dark:bg-gray-900/60 dark:ring-white/10" data-video-script-review>
+						<div class="text-xs font-semibold text-gray-800 dark:text-gray-100">剧本由你拍板</div>
+						<p class="text-xs leading-5 text-gray-500 dark:text-gray-400">上面就是要交给制作者的剧本。可以直接改字；想让 {flowSummaryWriter} 重写哪里，写在下面。满意就点「开始制作」。</p>
+						<textarea
+							bind:value={scriptFeedback}
+							rows="2"
+							maxlength={SCRIPT_FEEDBACK_MAX}
+							placeholder="例如：开场钩子换成反差反转；中段少讲道理多给画面；结尾留一句金句"
+							class="max-h-[40vh] w-full resize-y rounded-xl border border-gray-200/60 bg-white/85 p-2.5 text-base leading-6 text-gray-900 outline-none placeholder:text-gray-400 sm:text-sm dark:border-gray-700/50 dark:bg-gray-900/70 dark:text-gray-100 dark:placeholder:text-gray-500"
+							data-video-script-feedback
+						/>
+						<div class="flex justify-end">
+							<button
+								type="button"
+								class="inline-flex h-9 items-center gap-1 rounded-full px-3.5 text-xs font-medium text-gray-700 ring-1 ring-gray-300 transition hover:bg-gray-100 disabled:opacity-50 dark:text-gray-200 dark:ring-gray-600 dark:hover:bg-gray-800"
+								disabled={!scriptFeedback.trim() || starting}
+								on:click={reviseScript}
+								data-video-script-revise
+							>
+								<Sparkles className="size-3.5" strokeWidth="2" />
+								<span>按意见改</span>
+							</button>
+						</div>
+					</div>
+				{/if}
 
 				<div class="flex flex-wrap items-center gap-2" data-video-attachments>
 					{#each attachments as item (item.key)}
@@ -1293,17 +1359,25 @@
 						<span class="sc-lit-badge rounded-full px-2 py-0.5 font-medium">动画 MV · {resolvedStyleLabel}</span>
 					{/if}
 					<span class="rounded-full bg-gray-100 px-2 py-0.5 text-gray-600 dark:bg-gray-800 dark:text-gray-300">{maker.label} · {place.label}</span>
+					{#if !isMv && scriptFlow}
+						<a
+							href="/settings/interface?tab=chat"
+							class="rounded-full bg-gray-100 px-2 py-0.5 text-gray-600 hover:text-gray-900 dark:bg-gray-800 dark:text-gray-300 dark:hover:text-white"
+							title="在 设置 → 界面 → 对话 里改谁写剧本、谁复核、谁拍板"
+							data-video-script-flow>{flowSummary(scriptFlow)}</a
+						>
+					{/if}
 				</div>
 				<div class="flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-between">
 					<span class="text-xs text-gray-500 dark:text-gray-400" data-video-status data-video-blocked={blocked || undefined}>
 						{blocked ||
 							(isMv
 								? `交给 ${maker.label} · 动画 MV（${resolvedStyleLabel}，形式自动）· 跟歌一样长 · ${place.label}渲染，同时记成一个对话`
-								: `交给 ${maker.label} · ${resolvedStyleLabel} · ${lengthSummary}${musicReady ? ' · 配乐已定' : ''} · ${place.label}渲染，做法与节奏自动选，在这里${!prepared || prepStale ? '先增强需求再' : ''}制作，同时记成一个对话`)}
+								: `交给 ${maker.label} · ${resolvedStyleLabel} · ${lengthSummary}${musicReady ? ' · 配乐已定' : ''} · ${place.label}渲染，做法与节奏自动选，${scriptPending ? '先写剧本给你确认，确定后再' : `在这里${!prepared || prepStale ? '先增强需求再' : ''}`}制作，同时记成一个对话`)}
 					</span>
 					<button type="submit" class="workspace-primary-button w-full shrink-0 sm:w-auto sm:min-w-36" disabled={!!blocked || starting} title={blocked} data-video-start>
 						<SidebarModeIcon mode="video" className="size-4" />
-						<span>{preparing ? '增强中…' : starting ? '发出中…' : '开始制作'}</span>
+						<span>{preparing ? (approveFirst ? '写剧本中…' : '增强中…') : starting ? '发出中…' : scriptPending ? '先写剧本' : '开始制作'}</span>
 					</button>
 				</div>
 			</div>

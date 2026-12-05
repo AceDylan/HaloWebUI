@@ -53,7 +53,7 @@ def test_plain_request_is_only_enhanced():
     assert job.status == "done"
     assert searched == []
     assert [s["key"] for s in job.steps] == ["plan", "enhance"]
-    assert job.result == {"idea": "增强后的需求", "notes": "- 25 分钟一个番茄钟", "sources": []}
+    assert job.result == {"idea": "增强后的需求", "notes": "- 25 分钟一个番茄钟", "sources": [], "by": "gpt-chat"}
     # the settings are given to both calls, and the material is absent
     assert "时长：约 30 秒" in model.calls[1][1]["content"]
     assert "资料" not in model.calls[1][1]["content"]
@@ -451,3 +451,104 @@ def test_video_enhanced_limit_allows_complete_long_form_director_brief():
     assert 3200 < len(long_brief) < 3600
     out = prep.normalize_enhanced({"idea": long_brief, "notes": "", "sources": []}, "video", [])
     assert out["idea"].endswith("【动画封面建议】别怕没发生的事")
+
+
+# --- 视频剧本流程: who writes, who reviews, the user's revisions ---------------------------------
+
+
+class Role:
+    """A flow writer / reviewer (video_script_flow.Actor's shape) answering from a list in turn."""
+
+    def __init__(self, name, *answers, timeout=30):
+        self.name, self.timeout = name, timeout
+        self.answers = list(answers)
+        self.calls = []
+
+    async def ask(self, messages):
+        self.calls.append(messages)
+        answer = self.answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return json.dumps(answer, ensure_ascii=False)
+
+
+def test_the_flow_writer_writes_and_the_reviewer_has_it_revised_once():
+    model = Model()
+    writer = Role("officlaude", {"idea": "初稿：一只猫", "notes": ""}, {"idea": "改后：一只会飞的猫", "notes": ""})
+    reviewer = Role("codex", {"verdict": "revise", "summary": "钩子太弱", "issues": ["0–3 秒没有钩子：开场直接让猫飞起来"]})
+    job = _run(_job(research=False, deeper=False), prep.Tools(ask=model, model_name="gpt-chat", writer=writer, reviewer=reviewer))
+    assert job.status == "done", job.error
+    assert [s["key"] for s in job.steps] == ["enhance", "review", "revise"]
+    assert model.calls == []  # gpt-chat wrote nothing
+    assert job.result["idea"] == "改后：一只会飞的猫" and job.result["by"] == "officlaude"
+    assert job.result["review"] == {"verdict": "revise", "summary": "钩子太弱", "issues": ["0–3 秒没有钩子：开场直接让猫飞起来"],
+                                    "by": "codex", "applied": True}
+    # the reviewer reads the draft against the writing instructions; the revision gets draft + issues
+    assert "初稿：一只猫" in reviewer.calls[0][1]["content"] and "ANTI-CLICHÉ" in reviewer.calls[0][0]["content"]
+    revision = writer.calls[1][1]["content"]
+    assert "上一版" in revision and "初稿：一只猫" in revision and "复核意见" in revision and "开场直接让猫飞起来" in revision
+    assert "codex 复核提了 1 条意见，已按意见修改" in prep.outcome_line(job)
+
+
+def test_a_passing_review_keeps_the_draft():
+    writer = Role("gpt-5", {"idea": "好剧本"})
+    reviewer = Role("codex", {"verdict": "pass", "summary": "可以拍", "issues": ["小问题"]})
+    job = _run(_job(research=False, deeper=False), prep.Tools(ask=Model(), writer=writer, reviewer=reviewer))
+    assert job.result["idea"] == "好剧本" and job.result["review"]["verdict"] == "pass" and job.result["review"]["issues"] == []
+    assert len(writer.calls) == 1 and job.steps[-1]["detail"] == "codex 通过：可以拍"
+
+
+def test_a_failing_writer_falls_back_to_the_enhancement_model_and_a_failing_review_keeps_the_draft():
+    model = Model(enhanced={"idea": "gpt-chat 写的", "notes": ""})
+    writer = Role("codex", RuntimeError("codex 现在不可用：额度用完"))
+    reviewer = Role("officlaude", RuntimeError("Hermes 超过 40 秒没有响应"))
+    job = _run(_job(research=False, deeper=False),
+               prep.Tools(ask=model, model_name="gpt-chat", writer=writer, reviewer=reviewer))
+    assert job.status == "done"
+    assert job.result["idea"] == "gpt-chat 写的" and job.result["by"] == "gpt-chat" and "review" not in job.result
+    enhance, review = job.steps
+    assert enhance["status"] == "done" and enhance["detail"].startswith("gpt-chat")
+    assert review["status"] == "error" and "用初稿" in review["detail"]
+
+
+def test_the_users_revision_skips_lookups_and_review_and_keeps_the_sources():
+    model = Model(plan={"research": True, "deeper": "answer", "question": "q"})
+    writer = Role("officlaude", {"idea": "按你的意见改好了", "notes": ""})
+    reviewer = Role("codex")
+    previous = {"notes": "- 25 分钟一个番茄钟", "sources": [{"n": 2, "title": "番茄", "url": "https://example.com/p"}],
+                "run": {"kind": "answer", "chatId": "c1", "href": "/answer/c1", "label": "精答"}}
+    job = prep.Job(id="j", user_id="u1", kind="video", idea="讲讲番茄工作法", settings="- 时长：约 30 秒",
+                   research=False, deeper=False, draft="旧剧本", feedback="结尾更燃一点", previous=previous)
+    job = _run(job, prep.Tools(ask=model, writer=writer, reviewer=reviewer))
+    assert job.status == "done" and [s["key"] for s in job.steps] == ["feedback"]
+    assert model.calls == [] and reviewer.calls == []
+    asked = writer.calls[0][1]["content"]
+    assert "旧剧本" in asked and "用户的修改意见" in asked and "结尾更燃一点" in asked and "25 分钟一个番茄钟" in asked
+    assert job.result["sources"] == [{"n": 2, "title": "番茄", "url": "https://example.com/p"}]
+    assert job.result["notes"] == "- 25 分钟一个番茄钟" and job.result["run"]["href"] == "/answer/c1"
+
+
+def test_start_job_takes_a_revision_only_with_draft_and_feedback():
+    async def go():
+        tools = prep.Tools(ask=Model())
+        plain = prep.start_job("u-rev", kind="video", idea="猫", settings="", research=True, deeper=True, tools=tools,
+                               draft="旧剧本", feedback="")
+        revision = prep.start_job("u-rev", kind="video", idea="猫", settings="", research=True, deeper=True, tools=tools,
+                                  draft="旧剧本", feedback="改短", flow={"writer": "gpt-chat", "reviewer": "", "approval": "user"})
+        image = prep.start_job("u-rev2", kind="image", idea="猫", settings="", research=True, deeper=False, tools=tools,
+                               draft="旧", feedback="改")
+        for job in (plain, revision, image):
+            prep.cancel_job(job)
+        return plain, revision, image
+
+    plain, revision, image = asyncio.run(go())
+    assert (plain.draft, plain.feedback, plain.research) == ("", "", True)
+    assert (revision.draft, revision.feedback, revision.research, revision.deeper) == ("旧剧本", "改短", False, False)
+    assert revision.public()["flow"]["approval"] == "user"
+    assert (image.draft, image.feedback) == ("", "")
+
+
+def test_review_answers_are_normalized():
+    assert prep.normalize_review({"verdict": "revise", "issues": []})["verdict"] == "pass"
+    assert prep.normalize_review({"verdict": "revise", "issues": ["a"] * 20})["issues"] == ["a"] * prep.REVIEW_ISSUES_MAX
+    assert prep.normalize_review("garbage") == {"verdict": "pass", "summary": "", "issues": []}

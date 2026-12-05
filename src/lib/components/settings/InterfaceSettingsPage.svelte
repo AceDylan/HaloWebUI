@@ -5,6 +5,7 @@
 	import { goto } from '$app/navigation';
 	import InterfacePreferences from '$lib/components/settings/InterfacePreferences.svelte';
 	import DecisionModelSetting from '$lib/components/settings/DecisionModelSetting.svelte';
+	import VideoScriptFlowSetting from '$lib/components/settings/VideoScriptFlowSetting.svelte';
 	import AdminInterface from '$lib/components/admin/Settings/Interface.svelte';
 	import InlineDirtyActions from '$lib/components/admin/Settings/InlineDirtyActions.svelte';
 	import { user } from '$lib/stores';
@@ -169,8 +170,9 @@
 			</section>
 			{#if selectedTab === 'chat'}
 				<!-- saved on its own (server side, per user): outside the section's save/reset -->
-				<section class="glass-section p-5">
+				<section class="glass-section p-5 space-y-3">
 					<DecisionModelSetting />
+					<VideoScriptFlowSetting />
 				</section>
 			{/if}
 		{:else if isAdmin}

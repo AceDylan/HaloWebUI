@@ -5,7 +5,8 @@
 import {
 	getStudioPrep,
 	type StudioPrepJob,
-	type StudioPrepResult
+	type StudioPrepResult,
+	type VideoScriptFlow
 } from '$lib/apis/studio-prep';
 
 /** What the studio lets the enhancement do (remembered between visits). */
@@ -77,8 +78,31 @@ export const prepErrorText = (error: any, fallback = '增强没成功') =>
 /** A short line on what the enhancement brought: sources, the 精答 / 讨论 it asked. */
 export const prepSummary = (result: StudioPrepResult | null | undefined, model = ''): string => {
 	if (!result) return '';
-	const parts = [`已用 ${model || 'gpt-chat'} 增强`];
+	const parts = [`已用 ${result.by || model || 'gpt-chat'} 增强`];
+	if (result.review)
+		parts.push(
+			result.review.verdict === 'pass'
+				? `${result.review.by} 复核通过`
+				: `${result.review.by} 复核 ${result.review.issues.length} 条意见${result.review.applied ? '已改' : '（没改成）'}`
+		);
 	if (result.run) parts.push(`参考了${result.run.label}结论`);
 	if (result.sources.length) parts.push(`${result.sources.length} 个网上来源`);
 	return parts.join(' · ');
+};
+
+/** The name in a 视频剧本流程 choice ('runner:codex' → 'codex'), '' for the default / none. */
+export const flowName = (ref: string | null | undefined): string => {
+	const [kind, ...rest] = String(ref ?? '').split(':');
+	const name = rest.join(':').trim();
+	return ['hermes', 'runner', 'model'].includes(kind) && name ? name : '';
+};
+
+/** The studio's one-line view of the flow: 剧本 officlaude 写 · codex 复核 · 你拍板. */
+export const flowSummary = (flow: VideoScriptFlow | null | undefined, fallback = 'gpt-chat'): string => {
+	if (!flow) return '';
+	const parts = [`${flowName(flow.writer) || fallback} 写`];
+	const reviewer = flowName(flow.reviewer);
+	if (reviewer) parts.push(`${reviewer} 复核`);
+	parts.push(flow.approval === 'user' ? '你拍板' : '自动交给制作');
+	return `剧本：${parts.join(' · ')}`;
 };

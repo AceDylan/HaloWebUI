@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { ART_RULES, VIDEO_MEDIUMS, VIDEO_STYLES, pickVideoStyle, videoMedium, videoSamplePath } from './video-styles';
+import { VIDEO_MEDIUMS, VIDEO_STYLES, artRules, pickVideoStyle, videoArt, videoMedium, videoSamplePath } from './video-styles';
 import {
 	DEFAULT_VIDEO_SETTINGS,
 	DOUYIN_TEMPLATES,
@@ -225,6 +225,7 @@ describe('normalizeVideoSettings', () => {
 			seconds: 90,
 			voice: '',
 			subtitles: false,
+			subtitleStyle: 'cinema',
 			douyin: false,
 			hook: 'reversal',
 			pace: 'balanced',
@@ -483,6 +484,7 @@ describe('video visual styles', () => {
 					...DEFAULT_VIDEO_SETTINGS,
 					style,
 					recipe,
+					subtitleStyle: 'box',
 					styleTopic: '科普',
 					customStyle: '字'.repeat(300),
 					appearance: '色'.repeat(160),
@@ -745,8 +747,9 @@ describe('美术规范 and production routes (2026-12-05)', () => {
 			buildVideoBrief({ ...base, recipe: 'footage' }),
 			buildVideoBrief({ ...base, kind: 'mv', music: song })
 		]) {
-			expect(brief).toContain('## 美术规范');
-			for (const rule of ART_RULES) expect(brief).toContain(rule);
+			expect(brief).toContain('## 美术规范（本风格默认值，用户明确要求优先');
+			expect(brief).toContain('一帧一焦点');
+			expect(brief).toContain('60/30/10');
 			expect(brief).toContain('审美自检');
 			expect(brief.indexOf('## 美术规范')).toBeLessThan(brief.indexOf('## 发布标准'));
 			for (const clutter of ['视觉锚点', '塞满', '三层', '最满', '随节拍律动的精致分割线', '高密度多图层'])
@@ -771,6 +774,49 @@ describe('美术规范 and production routes (2026-12-05)', () => {
 		expect(buildVideoBrief({ ...base, style: 'storybook', idea: '一个女孩的成长故事' })).not.toContain(
 			'人物怎么出现'
 		);
+	});
+
+	it('fills the art rules with the style defaults: space, film look and text effects differ by style', () => {
+		const anime = videoArt('anime-cartoon');
+		const flat = videoArt('flat');
+		expect(anime).toMatchObject({ space: '25–35%', film: 'grain-vignette' });
+		expect(flat).toMatchObject({ space: '30–40%', film: 'none' });
+		expect(videoArt('comic-pop')).toMatchObject({ space: '15–25%', film: 'grain' });
+		expect(videoArt('hanazi').text).toContain('花字是主角');
+		// the route decides: an illustrated style drawn as charts takes the graphic defaults
+		expect(videoArt('anime-cartoon', 'data')).toEqual(flat);
+		expect(videoArt('flat', 'story').film).toBe('grain-vignette');
+		const animeBrief = buildVideoBrief({ ...base, style: 'anime-cartoon' });
+		const flatBrief = buildVideoBrief({ ...base, style: 'flat' });
+		expect(animeBrief).toContain('留白 25–35%');
+		expect(animeBrief).toContain('film_look: true（轻颗粒+暗角）');
+		expect(flatBrief).toContain('留白 30–40%');
+		expect(flatBrief).toContain('film_look: false（不加颗粒暗角）');
+		expect(flatBrief).not.toContain('film_look: true');
+		// custom styles and footage: how to choose, not one fixed finish
+		const custom = buildVideoBrief({ ...base, style: 'custom', customStyle: '吉卜力暖色' });
+		expect(custom).toContain('人物故事 film_look: true，科技产品数据 false');
+		for (const rule of artRules(anime)) expect(animeBrief).toContain(rule);
+	});
+
+	it('asks illustrated routes for layers and local animation, not a slideshow', () => {
+		const brief = buildVideoBrief({ ...base, style: 'anime-cartoon' });
+		expect(brief).toContain('--cutout 出透明层');
+		expect(brief).toContain('2–3 层视差与局部动画');
+		expect(brief).toContain('不做只缩放平移的幻灯片');
+		expect(VIDEO_MEDIUMS.illustrated.short).toContain('分层');
+		expect(buildVideoBrief({ ...base, style: 'flat' })).not.toContain('--cutout');
+	});
+
+	it('keeps the old boxed subtitles one click away', () => {
+		expect(DEFAULT_VIDEO_SETTINGS.subtitleStyle).toBe('cinema');
+		expect(buildVideoBrief(base)).not.toContain('subtitle_style');
+		const boxed = { ...base, subtitleStyle: 'box' as const };
+		expect(buildVideoBrief(boxed)).toContain('用户选黑底条样式，film.py subtitle_style: "box"');
+		expect(videoSettingsText(boxed)).toContain('黑底条');
+		expect(normalizeVideoSettings({ subtitleStyle: 'box' }).subtitleStyle).toBe('box');
+		expect(normalizeVideoSettings({ subtitleStyle: 'neon' }).subtitleStyle).toBe('cinema');
+		expect(buildVideoBrief({ ...boxed, subtitles: false })).not.toContain('subtitle_style');
 	});
 
 	it('turns JIZURA accents off by default and resets the old default once', () => {

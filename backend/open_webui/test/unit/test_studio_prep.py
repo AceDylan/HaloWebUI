@@ -423,6 +423,9 @@ def test_video_enhance_prompt_covers_douyin_viral_optimization():
     assert "25–35%" in system and "60/30/10" in system
     assert "制作路线" in system and "never ask for code-drawn people" in system
     assert "never several metaphors stacked" in system
+    # defaults per style, layered illustrated shots (not a slideshow of zooms)
+    assert "the style's defaults" in system and "explicit user wish overrides them" in system
+    assert "cut-out" in system and "background plate" in system and "never a slideshow" in system
     assert "no beat-flashing divider" in system
     for clutter in ("pop badges", "dense 3-layer staging", "visual anchor props", "rich and alive"):
         assert clutter not in system

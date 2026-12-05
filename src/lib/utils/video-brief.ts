@@ -17,6 +17,12 @@ import {
 	type VideoStyleKey
 } from './video-styles';
 
+export type VideoSubtitleStyle = 'cinema' | 'box';
+export const VIDEO_SUBTITLE_STYLES: { key: VideoSubtitleStyle; label: string }[] = [
+	{ key: 'cinema', label: '影视描边' },
+	{ key: 'box', label: '黑底条' }
+];
+
 export type VideoRecipeKey = 'explainer' | 'story' | 'split-jizura' | 'data' | 'footage' | 'free';
 export type VideoFrameKey = '16:9' | '9:16' | '1:1';
 /** Opening 3-second visual hook pattern for Douyin optimization. */
@@ -577,6 +583,8 @@ export type VideoBriefOptions = {
 	seconds: number;
 	voice: string;
 	subtitles: boolean;
+	/** cinema (default): outline + soft shadow, no box; box: the earlier translucent black box. */
+	subtitleStyle?: VideoSubtitleStyle;
 	douyin: boolean;
 	hook: VideoHookKey;
 	pace?: VideoPaceKey;
@@ -620,6 +628,7 @@ export const DEFAULT_VIDEO_SETTINGS: VideoSettings = {
 	seconds: 30,
 	voice: 'zh-CN-YunxiNeural',
 	subtitles: true,
+	subtitleStyle: 'cinema',
 	douyin: true,
 	hook: 'auto',
 	pace: 'fast',
@@ -678,6 +687,11 @@ export const normalizeVideoSettings = (value: unknown): VideoSettings => {
 		),
 		subtitles:
 			typeof raw.subtitles === 'boolean' ? raw.subtitles : DEFAULT_VIDEO_SETTINGS.subtitles,
+		subtitleStyle: pick(
+			raw.subtitleStyle,
+			VIDEO_SUBTITLE_STYLES.map((s) => s.key),
+			'cinema'
+		),
 		douyin: typeof raw.douyin === 'boolean' ? raw.douyin : DEFAULT_VIDEO_SETTINGS.douyin,
 		hook: pick(
 			raw.hook,
@@ -727,12 +741,12 @@ export const normalizeVideoSettings = (value: unknown): VideoSettings => {
 		mvTheme: pick(
 			raw.mvTheme,
 			MV_THEMES.map((t) => t.key),
-			DEFAULT_VIDEO_SETTINGS.mvTheme
+			'kinetic'
 		),
 		mvVisual: pick(
 			raw.mvVisual,
 			MV_VISUALS.map((v) => v.key),
-			DEFAULT_VIDEO_SETTINGS.mvVisual
+			'split-tb'
 		)
 	};
 };
@@ -855,7 +869,7 @@ const requirementLines = (opts: Omit<VideoBriefOptions, 'idea'>, forMaker = fals
 			? `- 时长：跟背景音乐一样长${musicClock ? `（${musicClock}）` : ''}`
 			: `- 时长：约 ${lengthLabel(opts.seconds)}`,
 		`- 配音：${voice && voice.key ? `中文配音，${voice.label}（edge-tts ${voice.key}）` : '不要配音'}`,
-		`- 字幕：${opts.subtitles ? '烧录中文字幕（已有字幕，画面不必凸显文字动效）' : '不要字幕'}`,
+		`- 字幕：${opts.subtitles ? `烧录中文字幕（${opts.subtitleStyle === 'box' ? (forMaker ? '用户选黑底条样式，film.py subtitle_style: "box"；' : '黑底条；') : ''}已有字幕，画面不必凸显文字动效）` : '不要字幕'}`,
 		...paceLines(opts, forMaker),
 		...creativeLines(opts, forMaker),
 		...normalJizuraLines(opts, forMaker)
@@ -1001,8 +1015,7 @@ export const buildMvBrief = (opts: VideoBriefOptions): string => {
 			: mvVisual === 'split-lr'
 				? '左右分屏动画 MV（一半卡通动画 + 一半动效）'
 				: '全屏多风格动画 MV';
-	const styleLines = videoStyleLines(
-		{
+	const styleOpts = {
 			style: opts.style,
 			customStyle: opts.customStyle,
 			appearance: opts.appearance,
@@ -1010,9 +1023,8 @@ export const buildMvBrief = (opts: VideoBriefOptions): string => {
 			attachments,
 			kind: 'mv',
 			douyin: frame.key === '9:16'
-		},
-		true
-	);
+		};
+	const styleLines = videoStyleLines(styleOpts, true);
 	const lines = [
 		'请制作一个视频（来自 HaloWebUI 视频工作台）。',
 		'',
@@ -1042,7 +1054,7 @@ export const buildMvBrief = (opts: VideoBriefOptions): string => {
 		);
 	}
 	if (lyrics) lines.push('', '## 歌词', lyrics);
-	lines.push(...artLines(), ...publishLines(opts.place), '', '## 怎么做', `先读技能 video-studio（${VIDEO_SKILL_PATH}）。`, deliveryLine(opts.place));
+	lines.push(...artLines(styleOpts), ...publishLines(opts.place), '', '## 怎么做', `先读技能 video-studio（${VIDEO_SKILL_PATH}）。`, deliveryLine(opts.place));
 	const brief = lines.join('\n');
 	return opts.maker ? `/${opts.maker} ${brief}` : brief;
 };
@@ -1054,6 +1066,7 @@ export const buildVideoBrief = (opts: VideoBriefOptions): string => {
 	const music = opts.music ?? null;
 	const fullLength = musicSetsLength(music, opts.musicFit);
 	const musicClock = music?.seconds ? clockLabel(music.seconds) : '';
+	const styleOpts = { ...opts, topic: opts.styleTopic ?? opts.idea };
 	const lines = [
 		'请制作一个视频（来自 HaloWebUI 视频工作台）。',
 		'',
@@ -1066,7 +1079,7 @@ export const buildVideoBrief = (opts: VideoBriefOptions): string => {
 		'',
 		'## 要求',
 		...requirementLines(opts, true),
-		...videoStyleLines({ ...opts, topic: opts.styleTopic ?? opts.idea }, true),
+		...videoStyleLines(styleOpts, true),
 		placeLine(opts.place)
 	];
 	if (attachments.length) {
@@ -1105,11 +1118,11 @@ export const buildVideoBrief = (opts: VideoBriefOptions): string => {
 	}
 	lines.push(
 		...douyinLines(opts, true),
-		...artLines(),
+		...artLines(styleOpts),
 		...publishLines(opts.place),
 		'',
 		'## 怎么做',
-		`先读技能 video-studio（${VIDEO_SKILL_PATH}），按其中「${recipe.label}」的做法和流程制作；正式渲染前先导出关键帧过审美自检。`,
+		`先读技能 video-studio（${VIDEO_SKILL_PATH}），按其中「${recipe.label}」的做法和流程制作。`,
 		deliveryLine(opts.place)
 	);
 	const brief = lines.join('\n');

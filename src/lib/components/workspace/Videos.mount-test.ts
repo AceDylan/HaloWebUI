@@ -1005,6 +1005,25 @@ describe('Videos 制作任务', () => {
 		expect(brief()).not.toContain('## 抖音爆款规格');
 	});
 
+	it('offers the old boxed subtitles next to the default cinema style', async () => {
+		api.getVideoPage.mockResolvedValue({ items: [], next: null });
+		const target = await mount();
+		await typeIdea(target, '雨夜面馆的一碗热面');
+		const brief = () => target.querySelector('[data-video-brief] pre').textContent;
+		const cinema = target.querySelector('[data-video-subtitle-style="cinema"]');
+		expect(cinema.getAttribute('aria-pressed')).toBe('true');
+		expect(brief()).not.toContain('subtitle_style');
+		target.querySelector('[data-video-subtitle-style="box"]').click();
+		await sleep(10);
+		expect(target.querySelector('[data-video-subtitle-style="box"]').getAttribute('aria-pressed')).toBe('true');
+		expect(brief()).toContain('subtitle_style: "box"');
+		// no subtitles, no style row
+		target.querySelector('[data-video-subtitles="off"]').click();
+		await sleep(10);
+		expect(target.querySelector('[data-video-subtitle-styles]')).toBeFalsy();
+		expect(brief()).not.toContain('subtitle_style');
+	});
+
 	it('the chat\'s card leads back to the workbench and does not play the video again', async () => {
 		const { writable } = await import('svelte/store');
 		const { default: Card } = await import('./VideoTaskCard.svelte');

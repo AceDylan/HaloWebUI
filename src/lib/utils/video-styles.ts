@@ -246,8 +246,8 @@ export const VIDEO_STYLES = [
 export const VIDEO_MEDIUMS: Record<VideoMedium, { label: string; short: string; rule: string }> = {
 	illustrated: {
 		label: '插画分镜',
-		short: '人物场景用 gpt-image 分镜，Remotion 只做运镜',
-		rule: '插画分镜——人物、动物和复杂物体全部来自 gpt-image 统一画风分镜（固定风格锚点句与角色设定逐字复用，后续分镜以首张作参考图）；5–12 张关键分镜，靠同一张图内推近、裁切特写和视差换景别，不是每 2 秒一张新图；Remotion 只做 2.5D 运镜与克制光影；禁止手写 SVG 人物或在生成图上叠矢量贴纸'
+		short: '人物场景用 gpt-image 分镜并分层，做视差与局部动画',
+		rule: '插画分镜——人物、动物和复杂物体都来自 gpt-image 统一画风（锚点句与角色设定逐字复用，后续以首张作 --ref）；5–12 张关键分镜，人物用 --cutout 出透明层、背景另出无人板，做 2–3 层视差与局部动画（呼吸、发丝衣角、雨雾光影，换同一角色的表情或姿势图），景别靠推近裁切；不做只缩放平移的幻灯片；禁止手写 SVG 人物和矢量贴纸'
 	},
 	graphic: {
 		label: '图形动效',
@@ -256,20 +256,56 @@ export const VIDEO_MEDIUMS: Record<VideoMedium, { label: string; short: string; 
 	}
 };
 
-/** 美术规范: one definition, used by the maker brief and (shortened) by 提示词增强. */
-export const ART_RULES = [
-	'一帧一焦点：每个镜头一个主体，其余让位（更小、更暗、更虚）；不为填满画面加箭头、徽章、高光圈、拟声词、满屏粒子',
-	'留白 25–35%，主体不贴边',
+/** Finish film.py adds (board "film_look"): grain + vignette, grain only, or none. */
+export type FilmLook = 'grain-vignette' | 'grain' | 'none';
+export type VideoArt = { space: string; film: FilmLook; text: string };
+
+const FILM_LOOK_TEXT: Record<FilmLook, string> = {
+	'grain-vignette': 'film_look: true（轻颗粒+暗角）',
+	grain: 'film_look: "grain"（只轻颗粒）',
+	none: 'film_look: false（不加颗粒暗角）'
+};
+
+/** 美术规范 defaults per route; a style overrides what suits it (STYLE_ART). Defaults, not laws:
+ * the user's explicit wishes win and the maker may adjust with a reason. */
+const MEDIUM_ART: Record<VideoMedium, VideoArt> = {
+	illustrated: { space: '25–35%', film: 'grain-vignette', text: '画面不加文字特效，信息交给字幕' },
+	graphic: { space: '30–40%', film: 'none', text: '标题与关键数字可做简洁排版动效，每镜至多一处' }
+};
+const STYLE_ART: Partial<Record<VideoPresetKey, Partial<VideoArt>>> = {
+	'comic-pop': { space: '15–25%', film: 'grain', text: '正反对比格可加一个短标签' },
+	guochao: { space: '30–40%' },
+	storybook: { space: '30–40%' },
+	handdrawn: { film: 'grain' },
+	line: { space: '35–45%' },
+	hud: { space: '20–30%' },
+	hanazi: { space: '20–30%', text: '花字是主角：每句一个关键词，同屏一处' }
+};
+/** Footage, custom and reference styles: no route of their own, so the defaults say how to pick. */
+const OPEN_ART: VideoArt = { space: '25–35%', film: 'grain-vignette', text: '文字特效克制，信息交给字幕' };
+
+/** The 美术规范 defaults for a style and recipe (the route decides, the style fine-tunes). */
+export const videoArt = (key: VideoStyleKey | 'reference', recipe = ''): VideoArt => {
+	const medium = recipe === 'footage' ? null : videoMedium(key, recipe);
+	if (!medium) return OPEN_ART;
+	const own = VIDEO_STYLES.find((s) => s.key === key);
+	return { ...MEDIUM_ART[medium], ...(own?.medium === medium ? STYLE_ART[own.key] : {}) };
+};
+
+/** 美术规范 as the maker brief words them: shared rules with this style's defaults filled in. */
+export const artRules = (art: VideoArt, open = false): string[] => [
+	'一帧一焦点，其余让位（更小更暗更虚）；不为填满画面加箭头、徽章、高光圈、拟声词、满屏粒子',
+	`留白 ${art.space}，主体不贴边`,
 	'配色 60/30/10（主背景/主体/强调），全片一套 ≤5 色色板，强调色只给当前焦点',
-	'同一镜头一种介质（生成图或代码图形，不混贴）；成片由 film.py 统一叠轻颗粒与暗角',
-	'运动缓入缓出（spring/贝塞尔），不匀速滑动、不无意义抖动；每镜一个主运动',
-	'标题体与正文体各一种，字少字大不出安全区；字幕和歌词不用实心黑底条',
+	'同一镜头一种介质（生成图或代码图形，不混贴）；运动缓入缓出，每镜一个主运动，不匀速滑动、不无意义抖动',
+	`标题体与正文体各一种；文字动效：${art.text}；字幕默认无黑底条`,
+	`成片质感：${open ? '人物故事 film_look: true，科技产品数据 false' : FILM_LOOK_TEXT[art.film]}`,
 	'节奏靠文案、卡点切镜和景别反差，不靠堆动效'
-] as const;
+];
 
 /** 审美自检: the gate before the full render (skill video-studio「审美自检」). */
 export const AESTHETIC_GATE =
-	'审美自检：出整片前导出 4–6 张原分辨率关键帧并看 3–5 秒预览，按技能「审美自检」七条逐条检查（代码人形、堆砌、出色板、字幕黑底条等），不过就返工，交付时写结果';
+	'审美自检：正式渲染前导出 4–6 张原分辨率关键帧和 3–5 秒预览，按技能「审美自检」逐条查（代码人形、堆砌、出色板等），不过就返工，交付写结果';
 
 export type VideoStyle = (typeof VIDEO_STYLES)[number];
 export type VideoPresetKey = VideoStyle['key'];
@@ -390,13 +426,17 @@ const mediumLines = (
 	return lines;
 };
 
-/** 美术规范 and 审美自检 as the maker brief words them. */
-export const artLines = (): string[] => [
-	'',
-	'## 美术规范（硬性，细则见技能）',
-	...ART_RULES.map((rule, i) => `${i + 1}. ${rule}`),
-	`- ${AESTHETIC_GATE}`
-];
+/** 美术规范 and 审美自检 as the maker brief words them, with the resolved style's defaults. */
+export const artLines = (opts: VideoStyleOptions): string[] => {
+	const { key } = resolveStyle(opts);
+	const art = videoArt(key, opts.recipe ?? '');
+	return [
+		'',
+		'## 美术规范（本风格默认值，用户明确要求优先，改动写进交付说明）',
+		...artRules(art, art === OPEN_ART).map((rule, i) => `${i + 1}. ${rule}`),
+		`- ${AESTHETIC_GATE}`
+	];
+};
 
 export type VideoStyleOptions = {
 	style: VideoStyleKey;
@@ -411,21 +451,26 @@ export type VideoStyleOptions = {
 	attachments?: { kind: string }[];
 };
 
-/** The brief's style lines. *forMaker* adds what only the maker needs (the technical route, the
- * fonts); 提示词增强 gets the rest, within its 1500-character settings budget. */
-export const videoStyleLines = (opts: VideoStyleOptions, forMaker = false): string[] => {
-	const recipe = opts.recipe ?? '';
-	const isMv = opts.kind === 'mv';
+/** The style a brief follows: the user's pick, or what 自动选择 reads from the request. */
+const resolveStyle = (opts: VideoStyleOptions) => {
 	const pick =
 		opts.style === 'auto'
 			? pickVideoStyle(opts.topic ?? '', {
-					recipe,
+					recipe: opts.recipe ?? '',
 					attachments: opts.attachments,
 					douyin: opts.douyin,
 					kind: opts.kind
 				})
 			: null;
-	const key = pick ? pick.key : opts.style;
+	return { pick, key: pick ? pick.key : opts.style };
+};
+
+/** The brief's style lines. *forMaker* adds what only the maker needs (the technical route, the
+ * fonts); 提示词增强 gets the rest, within its 1500-character settings budget. */
+export const videoStyleLines = (opts: VideoStyleOptions, forMaker = false): string[] => {
+	const recipe = opts.recipe ?? '';
+	const isMv = opts.kind === 'mv';
+	const { pick, key } = resolveStyle(opts);
 	const preset = VIDEO_STYLES.find((s) => s.key === key);
 	const why = pick
 		? pick.key === 'reference'
@@ -445,7 +490,7 @@ export const videoStyleLines = (opts: VideoStyleOptions, forMaker = false): stri
 			);
 		else if (recipe === 'story')
 			lines.push(
-				`- 绘本动画：每张分镜用同一风格锚点句「${preset.still}」；画面必须动起来：同一张图内推近、细节裁切与分层视差换景别，叠一层贴合内容的克制氛围（光、雾、微尘），同构图不超 4 秒就换景别或特写。`
+				`- 绘本动画：每张分镜用同一风格锚点句「${preset.still}」；画面必须动起来（分层视差、局部动画、推近裁切，叠一层克制的光雾），同构图不超 4 秒就换景别或特写。`
 			);
 		else {
 			lines.push(`- 关键技法：${preset.motion}`);

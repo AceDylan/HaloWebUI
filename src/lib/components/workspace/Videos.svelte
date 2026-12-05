@@ -80,6 +80,7 @@
 		VIDEO_PLACES,
 		VIDEO_RECIPES,
 		VIDEO_VOICES,
+		VIDEO_SUBTITLE_STYLES,
 		MUSIC_MAX_SECONDS,
 		MUSIC_MAX_BYTES,
 		attachmentKind,
@@ -1632,7 +1633,13 @@
 							<button type="button" class={!settings.subtitles ? chipOn : chip} on:click={() => (settings = { ...settings, subtitles: false })} data-video-subtitles="off">不要字幕</button>
 						</div>
 						{#if settings.subtitles}
-							<p class="text-2xs leading-relaxed text-gray-500 dark:text-gray-400">已有字幕：画面专注贴合字幕的动画演绎，不堆砌文字动效</p>
+							<div class="flex flex-wrap items-center gap-1.5" data-video-subtitle-styles>
+								<span class="text-2xs text-gray-500 dark:text-gray-400">样式</span>
+								{#each VIDEO_SUBTITLE_STYLES as option (option.key)}
+									<button type="button" class={(settings.subtitleStyle ?? 'cinema') === option.key ? chipOn : chip} aria-pressed={(settings.subtitleStyle ?? 'cinema') === option.key} on:click={() => (settings = { ...settings, subtitleStyle: option.key })} data-video-subtitle-style={option.key}>{option.label}</button>
+								{/each}
+							</div>
+							<p class="text-2xs leading-relaxed text-gray-500 dark:text-gray-400">{(settings.subtitleStyle ?? 'cinema') === 'box' ? '黑底条：原来的半透明黑底字幕' : '影视描边：无底盒，细描边加轻阴影'}；画面专注贴合字幕的动画演绎，不堆砌文字动效</p>
 						{/if}
 					</div>
 					{/if}

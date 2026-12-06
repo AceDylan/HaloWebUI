@@ -136,6 +136,21 @@ describe('hermes run options', () => {
 		expect(normalizeHermesRunOptions(null)).toEqual(EMPTY_HERMES_RUN_OPTIONS);
 	});
 
+	it("keeps the chat's own thinking level with the chat, never an unknown one", () => {
+		expect(normalizeHermesRunOptions({ effort: ' XHigh ' }).effort).toBe('xhigh');
+		expect('effort' in normalizeHermesRunOptions({ effort: 'minimal' })).toBe(false);
+		expect('effort' in normalizeHermesRunOptions({ effort: '' })).toBe(false);
+		// kept between messages like the model, sent only when picked
+		expect(hermesOptionsToKeep({ dispatch: 'codex', effort: 'low' })).toEqual({
+			...EMPTY_HERMES_RUN_OPTIONS,
+			effort: 'low'
+		});
+		expect(hermesRunOptionsForRequest({ ...EMPTY_HERMES_RUN_OPTIONS, effort: 'max' })).toEqual({
+			effort: 'max'
+		});
+		expect(hermesRunOptionsForRequest(EMPTY_HERMES_RUN_OPTIONS)).toBeNull();
+	});
+
 	it('knows cchclaude as a runner of its own', () => {
 		expect(normalizeHermesRunOptions({ dispatch: 'cchclaude' }).dispatch).toBe('cchclaude');
 		expect(

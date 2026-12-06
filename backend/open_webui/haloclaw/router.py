@@ -33,6 +33,7 @@ from open_webui.haloclaw.models import (
 from open_webui.constants import ERROR_MESSAGES
 from open_webui.env import SRC_LOG_LEVELS
 from open_webui.utils.auth import get_admin_user
+from open_webui.utils.hermes_chat_effort import chat_effort
 
 log = logging.getLogger(__name__)
 log.setLevel(SRC_LOG_LEVELS["MODELS"])
@@ -53,12 +54,14 @@ class RuntimeReasoningEffortResponse(BaseModel):
 # validated enum to the host-side Hermes process. The deployment publishes the
 # Docker UI port on loopback (127.0.0.1:3000), so it is not a public config API.
 # The existing admin config routes below remain authenticated and unchanged.
+# With ``session_id`` (hermes' session, a HaloWebUI chat id for a web chat) the
+# chat's own 思考强度 wins when it set one (utils/hermes_chat_effort.py). Sync so
+# that chat lookup runs on the thread pool, not the event loop.
 @router.get("/runtime/reasoning-effort", response_model=RuntimeReasoningEffortResponse)
-async def get_runtime_reasoning_effort():
+def get_runtime_reasoning_effort(session_id: Optional[str] = None):
     return RuntimeReasoningEffortResponse(
-        reasoning_effort=normalize_default_reasoning_effort(
-            HALOCLAW_DEFAULT_REASONING_EFFORT.value
-        )
+        reasoning_effort=chat_effort(session_id)
+        or normalize_default_reasoning_effort(HALOCLAW_DEFAULT_REASONING_EFFORT.value)
     )
 
 

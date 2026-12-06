@@ -20,6 +20,7 @@
 	import { hermesModelChoices } from '$lib/utils/hermes-model-choices';
 	import {
 		EMPTY_HERMES_RUN_OPTIONS,
+		HERMES_EFFORTS,
 		dispatchLabel,
 		isModeDispatch,
 		normalizeHermesRunOptions,
@@ -37,9 +38,9 @@
 	// message is answered (精答 / 讨论 / 协作 / 自动) is the composer's 方式 (ModePicker): it is
 	// the same `dispatch`, so a runner picked here takes 方式 back to 直接, and while a 方式 is
 	// picked no runner is (the button reads 不适用). The model overrides hermes' configured
-	// default for this chat. The thinking level is HaloWebUI's: hermes'
-	// halowebui-reasoning-sync plugin applies the admin default, and the
-	// backend passes the chat's own along.
+	// default for this chat, and so does the 思考强度: hermes' halowebui-reasoning-sync plugin
+	// applies the Message Gateway default unless the chat picked its own here (the backend
+	// records it on the chat, utils/hermes_chat_effort.py).
 	export let options: HermesRunOptions = { ...EMPTY_HERMES_RUN_OPTIONS };
 	export let disabled = false;
 	// The chat ends on this run's report: left alone, the next message goes
@@ -134,7 +135,8 @@
 					: ''
 				: (ALL_RUNNERS.find((item) => item.value === current.dispatch)?.label ?? '');
 	// Something differs from the default: the chip is highlighted and 恢复默认 is offered.
-	$: customized = Boolean(runnerLabel) || Boolean(current.model && !modeActive);
+	$: customized =
+		Boolean(runnerLabel) || Boolean((current.model || current.effort) && !modeActive);
 	// Hermes itself answers the next message: the chip says with which model (the chat's own,
 	// else hermes' default) and at which thinking level, "Hermes · gpt-chat · 高". A runner
 	// or a 方式 keeps its own words; the model shows there only when the chat picked one.
@@ -169,9 +171,8 @@
 		...flatModelChoices,
 		...groupedModelChoices.flatMap((group) => group.items)
 	];
-	// The thinking level is not per chat: hermes' reasoning-sync plugin sets the
-	// Message Gateway default on every request (Telegram too). Saying which
-	// level, and where it is changed, is the one speed lever the panel can point at.
+	// The thinking level Hermes answers with: the chat's own when it picked one, else the
+	// Message Gateway default that hermes' reasoning-sync plugin applies everywhere (Telegram too).
 	const EFFORT_LABELS: Record<string, string> = {
 		none: '关闭',
 		low: '低',
@@ -180,7 +181,9 @@
 		xhigh: '超高',
 		max: '最大'
 	};
-	$: effortLabel = EFFORT_LABELS[modelOptions?.reasoning_effort ?? ''] ?? '';
+	$: defaultEffortLabel = EFFORT_LABELS[modelOptions?.reasoning_effort ?? ''] ?? '';
+	$: effortValue = current.effort || modelOptions?.reasoning_effort || '';
+	$: effortLabel = EFFORT_LABELS[effortValue] ?? '';
 	// One character for a phone's chip, where the model name gets the room.
 	const EFFORT_MARKS: Record<string, string> = {
 		none: '关',
@@ -191,14 +194,21 @@
 		max: '满'
 	};
 	$: chipEffort = hermesAnswers ? effortLabel : '';
-	$: chipEffortMark = EFFORT_MARKS[modelOptions?.reasoning_effort ?? ''] ?? '';
-	$: chipTitle = chipEffort ? `Hermes 用 ${chipModel || '默认模型'}，思考强度${chipEffort}` : '';
+	$: chipEffortMark = EFFORT_MARKS[effortValue] ?? '';
+	$: chipTitle = chipEffort
+		? `Hermes 用 ${chipModel || '默认模型'}，思考强度${chipEffort}${current.effort ? '（这个对话）' : ''}`
+		: '';
 	// A model chosen earlier that the list no longer offers stays visible.
 	$: pinnedMissing =
 		Boolean(current.model) && !allModelChoices.some((item) => item.value === modelValue);
 
 	const update = (patch: Partial<HermesRunOptions>) => {
 		options = normalizeHermesRunOptions({ ...current, ...patch });
+	};
+
+	// '' goes back to the Message Gateway default.
+	const pickEffort = (value: string) => {
+		update({ effort: (value || undefined) as HermesRunOptions['effort'] });
 	};
 
 	const loadModels = async (refresh = false) => {
@@ -460,12 +470,42 @@
 				<div class="mt-1 text-2xs text-amber-600 dark:text-amber-400">{modelOptionsError}</div>
 			{/if}
 
+			<label class="mt-3 block">
+				<span class="halo-dispatch__label mb-1.5 block">思考强度</span>
+				<select
+					class="halo-dispatch__select w-full rounded-xl px-2.5 py-2 text-xs"
+					value={current.effort ?? ''}
+					data-halo-hermes-effort
+					on:change={(event) => pickEffort(event.currentTarget.value)}
+				>
+					<option value="">默认{defaultEffortLabel ? `（${defaultEffortLabel}）` : ''}</option>
+					{#each HERMES_EFFORTS as level (level)}
+						<option value={level}>{EFFORT_LABELS[level]}</option>
+					{/each}
+				</select>
+			</label>
+			<div class="mt-1 text-2xs text-gray-400 dark:text-gray-500" data-halo-hermes-effort-note>
+				{#if hermesAnswers || current.dispatch === 'auto'}
+					调低回复更快，调高想得更深；只改这个对话{#if $user?.role === 'admin'}{' · '}<a
+							class="text-primary-600 hover:underline dark:text-primary-400"
+							href="/settings/hermes"
+							on:click={() => {
+								open = false;
+							}}>改默认</a
+						>{/if}
+				{:else if modeActive}
+					这条消息用「{modeLabel}」，不经过 Hermes；之后的消息照常用它
+				{:else}
+					只管 Hermes 自己回答；执行者用它们自己的设置
+				{/if}
+			</div>
+
 			<div
 				class="mt-3 flex items-start justify-between gap-2 text-2xs text-gray-400 dark:text-gray-500"
 			>
 				<span class="min-w-0"
-					>模型对这个对话一直生效{#if $user?.role === 'admin'}{' · '}<a
-							class="text-primary-600 hover:underline dark:text-primary-400"
+					>两项对这个对话一直生效{#if $user?.role === 'admin'}{' · '}<a
+							class="whitespace-nowrap text-primary-600 hover:underline dark:text-primary-400"
 							href="/settings/hermes"
 							data-halo-hermes-routing-link
 							on:click={() => {
@@ -483,19 +523,6 @@
 					>
 						恢复默认
 					</button>
-				{/if}
-			</div>
-			<div class="mt-1 text-2xs text-gray-400 dark:text-gray-500" data-halo-hermes-effort-note>
-				{#if effortLabel}
-					思考强度{effortLabel}，Hermes 各入口共用，调低回复更快{#if $user?.role === 'admin'}{' · '}<a
-							class="text-primary-600 hover:underline dark:text-primary-400"
-							href="/settings/hermes"
-							on:click={() => {
-								open = false;
-							}}>去修改</a
-						>{/if}
-				{:else}
-					思考强度跟随 HaloWebUI 设置（Hermes 模型）
 				{/if}
 			</div>
 		</div>

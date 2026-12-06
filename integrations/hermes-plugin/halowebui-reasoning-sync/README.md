@@ -5,6 +5,12 @@ default reasoning effort before Codex Responses and OpenAI-compatible Chat
 Completions model API calls. It uses `llm_request` middleware to update only the
 effective outbound provider request; it does not alter user or system messages.
 
+The request's session id travels along (`?session_id=…`). A HaloWebUI web chat's
+Hermes session is its chat id, so a chat that picked its own 思考强度 in the
+composer's Hermes panel gets that level; every other session (Telegram, QQ, a
+temporary chat, a chat that picked none) gets the default. An older HaloWebUI
+ignores the parameter and answers the default.
+
 The endpoint defaults to:
 
 ```text

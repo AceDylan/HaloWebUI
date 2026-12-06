@@ -256,3 +256,47 @@ def test_official_codex_clamps_unsupported_efforts(monkeypatch):
         base_url="http://172.17.0.1:8081/v1",
     )
     assert relay["request"]["reasoning"]["effort"] == "max"
+
+
+def test_the_session_id_travels_so_a_web_chat_gets_its_own_level(monkeypatch):
+    urls = []
+
+    def fake_urlopen(url, timeout):
+        urls.append(url)
+        return _Response({"reasoning_effort": "low"})
+
+    monkeypatch.setattr(plugin, "urlopen", fake_urlopen)
+    monkeypatch.delenv("HALOWEBUI_REASONING_SYNC_URL", raising=False)
+
+    result = plugin.sync_reasoning_effort(
+        request={"messages": [], "reasoning_effort": "high"},
+        api_mode="chat_completions",
+        session_id="0b6c 1/&x",
+    )
+    plugin.sync_reasoning_effort(
+        request={"messages": []}, api_mode="chat_completions", session_id=""
+    )
+    plugin.sync_reasoning_effort(
+        request={"messages": []}, api_mode="chat_completions", session_id="x" * 500
+    )
+
+    assert result["request"]["reasoning_effort"] == "low"
+    assert urls == [
+        plugin.DEFAULT_SYNC_URL + "?session_id=0b6c+1%2F%26x",
+        plugin.DEFAULT_SYNC_URL,
+        plugin.DEFAULT_SYNC_URL,
+    ]
+
+
+def test_a_configured_url_with_a_query_gets_the_session_id_appended(monkeypatch):
+    urls = []
+    monkeypatch.setattr(
+        plugin, "urlopen", lambda url, timeout: urls.append(url) or _Response({"reasoning_effort": "low"})
+    )
+    monkeypatch.setenv("HALOWEBUI_REASONING_SYNC_URL", "http://127.0.0.1:3000/effort?v=1")
+
+    plugin.sync_reasoning_effort(
+        request={"messages": []}, api_mode="chat_completions", session_id="chat-1"
+    )
+
+    assert urls == ["http://127.0.0.1:3000/effort?v=1&session_id=chat-1"]

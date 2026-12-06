@@ -1,4 +1,4 @@
 name: halowebui-reasoning-sync
-version: "0.1.0"
-description: "Apply HaloWebUI's current Message Gateway reasoning effort to Codex Responses and Chat Completions requests."
+version: "0.2.0"
+description: "Apply HaloWebUI's reasoning effort (a web chat's own level, else the Message Gateway default) to Codex Responses and Chat Completions requests."
 author: HaloWebUI

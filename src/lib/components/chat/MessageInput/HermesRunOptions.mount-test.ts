@@ -1,7 +1,7 @@
 // Mounts the composer's Hermes options against the model list the backend
 // condenses from hermes' config. Regression guard for the picker offering the
-// default model twice, and for a 思考强度 row of its own: the thinking level is
-// HaloWebUI's (admin default via hermes' reasoning-sync plugin, plus the chat's).
+// default model twice, and for the chat's own 思考强度: the Message Gateway default unless the
+// chat picks one here (the backend records it so hermes' reasoning-sync plugin applies it).
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { installDominoDom } from '$lib/test-support/domino-dom';
 
@@ -132,11 +132,23 @@ describe('HermesRunOptions', () => {
 		expect(panel.querySelectorAll('optgroup')).toHaveLength(0);
 	});
 
-	it('has no thinking level of its own', async () => {
+	it('lets the chat pick its own thinking level, the default first', async () => {
 		const panel: any = await mount();
-		expect(Boolean(panel.querySelector('[data-halo-hermes-effort]'))).toBe(false);
-		expect(panel.textContent).not.toContain('极高');
-		expect(panel.textContent).toContain('思考强度跟随 HaloWebUI 设置');
+		const select = panel.querySelector('[data-halo-hermes-effort]') as HTMLSelectElement;
+		const levels = Array.from(select.querySelectorAll('option')).map((el) =>
+			(el.textContent ?? '').trim()
+		);
+		expect(levels).toEqual(['默认', '关闭', '低', '中', '高', '超高', '最大']);
+
+		select.value = 'low';
+		select.dispatchEvent(new Event('change'));
+		await waitFor(() => app.$$.ctx[app.$$.props.options].effort === 'low', 'low picked');
+		// the model stays as it was
+		expect(app.$$.ctx[app.$$.props.options].model).toBe('');
+
+		select.value = '';
+		select.dispatchEvent(new Event('change'));
+		await waitFor(() => !('effort' in app.$$.ctx[app.$$.props.options]), 'back to the default');
 	});
 
 	it('says which thinking level every hermes request gets, and where an admin changes it', async () => {
@@ -158,8 +170,10 @@ describe('HermesRunOptions', () => {
 		user.set({ role: 'admin' } as any);
 		let panel: any = await mount();
 		let note = panel.querySelector('[data-halo-hermes-effort-note]');
-		expect(note.textContent).toContain('思考强度高');
-		expect(note.textContent).toContain('调低回复更快 · 去修改');
+		expect(panel.querySelector('[data-halo-hermes-effort] option').textContent.trim()).toBe(
+			'默认（高）'
+		);
+		expect(note.textContent).toContain('只改这个对话 · 改默认');
 		expect(note.querySelector('a')?.getAttribute('href')).toBe('/settings/hermes');
 		expect(
 			panel.querySelector('[data-halo-hermes-routing-link]')?.getAttribute('href')
@@ -170,7 +184,7 @@ describe('HermesRunOptions', () => {
 		user.set({ role: 'user' } as any);
 		panel = await mount();
 		note = panel.querySelector('[data-halo-hermes-effort-note]');
-		expect(note.textContent).toContain('思考强度高');
+		expect(note.textContent).toContain('只改这个对话');
 		expect(note.querySelectorAll('a').length).toBe(0);
 		expect(panel.querySelector('[data-halo-hermes-routing-link]')).toBeFalsy();
 		user.set(undefined as any);
@@ -182,6 +196,9 @@ describe('HermesRunOptions', () => {
 		expect(hint.textContent).toContain('交给 Codex 在后台独占执行');
 		expect(hint.textContent).toContain('只对下一条消息生效');
 		expect(panel.textContent).toContain('交给官方 Claude、codex、offiagy 等执行者时它们用自己的模型');
+		expect(panel.querySelector('[data-halo-hermes-effort-note]').textContent).toContain(
+			'执行者用它们自己的设置'
+		);
 	});
 
 	it('is about who does it: 直接 and the three runners used most first, two to a row', async () => {
@@ -390,6 +407,15 @@ describe('HermesRunOptions', () => {
 			await place({ model: 'deepseek-chat', provider: 'custom:deepseek-chat' });
 			await waitFor(() => chip().querySelector('[data-halo-hermes-chip-effort]'), 'the level');
 			expect(chipText()).toBe('Hermes·deepseek-chat·超高超');
+			expect(chip().getAttribute('class')).toContain('bg-primary-50');
+		});
+
+		it("the chat's own level takes the place of the default and is highlighted", async () => {
+			await place({ effort: 'low' });
+			// the chat's level shows before the list is read; the default model once it is
+			await waitFor(() => chip().querySelector('[data-halo-hermes-chip-model]'), 'the model');
+			expect(chipText()).toBe('Hermes·gpt-chat·低低');
+			expect(chip().getAttribute('title')).toBe('Hermes 用 gpt-chat，思考强度低（这个对话）');
 			expect(chip().getAttribute('class')).toContain('bg-primary-50');
 		});
 

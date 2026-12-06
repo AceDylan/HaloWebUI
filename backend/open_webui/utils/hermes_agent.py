@@ -70,6 +70,7 @@ from open_webui.utils.hermes_media import (
     push_media,
     strip_media_players,
 )
+from open_webui.utils.hermes_chat_effort import CHAT_EFFORTS, remember_chat_effort
 from open_webui.utils.hermes_unread import mark_unread
 from open_webui.utils.html_visual_prompt import (
     _FENCED_HTML_BLOCK_RE,
@@ -1029,6 +1030,9 @@ def _hermes_run_options(form_data) -> dict:
         provider = str(raw.get("provider") or "").strip()
         if provider and len(provider) <= 200:
             options["provider"] = provider
+    effort = str(raw.get("effort") or "").strip().lower()
+    if effort in CHAT_EFFORTS:
+        options["effort"] = effort
     return options
 
 
@@ -1039,8 +1043,10 @@ def _inherited_reasoning_effort(form_data) -> str | None:
 
     For codex_responses / chat_completions models hermes' halowebui-reasoning-sync
     plugin (integrations/hermes-plugin) then sets the admin default on every
-    request, so a per-chat level only changes models on other API modes
-    (anthropic_messages)."""
+    request, so this level only changes models on other API modes
+    (anthropic_messages). The Hermes panel's 思考强度 (hermes_options.effort) is
+    the one the plugin keeps: the chat records it (utils/hermes_chat_effort.py)
+    and the plugin reads it back by session id."""
     if not isinstance(form_data, dict):
         return None
     effort = str(form_data.get("reasoning_effort") or "").strip().lower()
@@ -1440,7 +1446,8 @@ def _build_run_payload(form_data, metadata, upstream_model_id, user=None):
         payload["dispatch"] = {"runner": runner}
     if options.get("provider"):
         payload["provider"] = options["provider"]
-    reasoning_effort = _inherited_reasoning_effort(form_data)
+    # The chat's own 思考强度 (the composer's Hermes panel) wins over the inherited level.
+    reasoning_effort = options.get("effort") or _inherited_reasoning_effort(form_data)
     if reasoning_effort:
         payload["model_options"] = {"reasoning_effort": reasoning_effort}
     # Always sent, even empty: hermes loads the session's stored history when
@@ -2201,6 +2208,14 @@ async def run_hermes_agent(request, form_data, user, metadata, model, events, ta
     # but Hermes is dispatched before that path. Materialize the current input
     # only; replaying prior images would inflate later turns with base64 data.
     run_payload = _build_run_payload(form_data, metadata, upstream_model_id, user)
+    # Before the run starts, so the reasoning-sync plugin's first model request reads it.
+    if run_payload.get("session_id"):
+        await run_chat_db(
+            remember_chat_effort,
+            run_payload["session_id"],
+            user.id,
+            _hermes_run_options(form_data).get("effort"),
+        )
     run_payload = _materialize_run_input_image_refs(
         run_payload,
         user_id=user.id,

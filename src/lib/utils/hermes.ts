@@ -155,9 +155,20 @@ export type HermesRunOptions = {
 		| 'team';
 	model: string;
 	provider: string;
+	/**
+	 * The chat's own 思考强度 for Hermes' turns (absent: the Message Gateway default). Kept for
+	 * the chat like the model; the backend records it so hermes' reasoning-sync plugin applies
+	 * it (utils/hermes_chat_effort.py).
+	 */
+	effort?: HermesEffort;
 	/** The run a sent follow-up went back to (its session resumed, not a new task). */
 	continue_run?: string;
 };
+
+/** The levels the Hermes panel offers for one chat. */
+export const HERMES_EFFORTS = ['none', 'low', 'medium', 'high', 'xhigh', 'max'] as const;
+export type HermesEffort = (typeof HERMES_EFFORTS)[number];
+const HERMES_EFFORT_SET = new Set<string>(HERMES_EFFORTS);
 
 export const EMPTY_HERMES_RUN_OPTIONS: HermesRunOptions = {
 	dispatch: '',
@@ -213,10 +224,12 @@ export const normalizeHermesRunOptions = (value: unknown): HermesRunOptions => {
 	const dispatch = text('dispatch');
 	const model = text('model').slice(0, 200);
 	const continueRun = text('continue_run');
+	const effort = text('effort').toLowerCase();
 	return {
 		dispatch: (HERMES_DISPATCHES.has(dispatch) ? dispatch : '') as HermesRunOptions['dispatch'],
 		model,
 		provider: model ? text('provider').slice(0, 200) : '',
+		...(HERMES_EFFORT_SET.has(effort) ? { effort: effort as HermesEffort } : {}),
 		...(HERMES_RUNNERS.has(dispatch) && RUNNER_RUN_ID_RE.test(continueRun)
 			? { continue_run: continueRun }
 			: {})

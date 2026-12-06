@@ -194,6 +194,34 @@ def test_the_hermes_panel_no_longer_sets_the_thinking_level():
     assert "model_options" not in payload
 
 
+def test_the_panels_thinking_level_wins_over_the_inherited_one():
+    payload = hermes_agent._build_run_payload(
+        {
+            "messages": [{"role": "user", "content": "hi"}],
+            "reasoning_effort": "high",
+            "hermes_options": {"effort": "LOW"},
+        },
+        {"chat_id": "chat-1"},
+        "hermes-agent",
+    )
+    assert payload["model_options"] == {"reasoning_effort": "low"}
+
+
+def test_an_unknown_panel_level_leaves_the_inherited_one():
+    options = hermes_agent._hermes_run_options({"hermes_options": {"effort": "minimal"}})
+    assert "effort" not in options
+    payload = hermes_agent._build_run_payload(
+        {
+            "messages": [{"role": "user", "content": "hi"}],
+            "reasoning_effort": "medium",
+            "hermes_options": {"effort": "turbo"},
+        },
+        {"chat_id": "chat-1"},
+        "hermes-agent",
+    )
+    assert payload["model_options"] == {"reasoning_effort": "medium"}
+
+
 def test_without_options_the_gateway_default_model_is_used():
     payload = hermes_agent._build_run_payload(
         {"messages": [{"role": "user", "content": "hi"}], "reasoning_effort": "turbo"},

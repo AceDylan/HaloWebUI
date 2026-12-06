@@ -1,4 +1,5 @@
-"""Synchronize Hermes LLM requests with HaloWebUI's reasoning-effort setting."""
+"""Synchronize Hermes LLM requests with HaloWebUI's reasoning-effort setting
+(a web chat's own 思考强度, else the Message Gateway default)."""
 
 from __future__ import annotations
 
@@ -7,7 +8,7 @@ import logging
 import os
 import time
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
 from urllib.request import urlopen
 
 
@@ -16,6 +17,7 @@ VALID_REASONING_EFFORTS = frozenset({"none", "low", "medium", "high", "xhigh", "
 SUPPORTED_API_MODES = frozenset({"codex_responses", "chat_completions"})
 REQUEST_TIMEOUT_SECONDS = 0.75
 MAX_RESPONSE_BYTES = 1024
+MAX_SESSION_ID_LENGTH = 200
 # Logged when the effort actually changes and when HaloWebUI cannot be read
 # (at most once per FAILURE_LOG_SECONDS: every model request tries again).
 FAILURE_LOG_SECONDS = 600
@@ -45,11 +47,15 @@ def _reasoning_effort_url() -> str | None:
     return url
 
 
-def _fetch_reasoning_effort() -> str | None:
-    """Fetch and validate one fresh value; no result is cached."""
+def _fetch_reasoning_effort(session_id: Any = None) -> str | None:
+    """Fetch and validate one fresh value; no result is cached. With the request's
+    session id HaloWebUI answers that chat's own 思考强度 when it set one (a web
+    chat's hermes session is its chat id); any other session gets the default."""
     url = _reasoning_effort_url()
     if url is None:
         return None
+    if isinstance(session_id, str) and 0 < len(session_id) <= MAX_SESSION_ID_LENGTH:
+        url = f"{url}{'&' if urlsplit(url).query else '?'}{urlencode({'session_id': session_id})}"
 
     try:
         with urlopen(url, timeout=REQUEST_TIMEOUT_SECONDS) as response:
@@ -130,7 +136,7 @@ def sync_reasoning_effort(**kwargs: Any) -> dict[str, Any] | None:
     if not isinstance(request, dict):
         return None
 
-    effort = _fetch_reasoning_effort()
+    effort = _fetch_reasoning_effort(kwargs.get("session_id"))
     if effort is None:
         return None
 
@@ -157,7 +163,7 @@ def sync_reasoning_effort(**kwargs: Any) -> dict[str, Any] | None:
     return {
         "request": updated_request,
         "source": SOURCE,
-        "reason": "applied current HaloWebUI Message Gateway reasoning effort",
+        "reason": "applied the chat's or the Message Gateway's HaloWebUI reasoning effort",
     }
 
 

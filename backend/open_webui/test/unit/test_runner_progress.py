@@ -91,8 +91,8 @@ def _reporter(tmp_path, run_dir, events, end_at):
 def test_reporter_posts_at_start_early_on_interval_and_once_at_the_end(tmp_path):
     run_dir = _run_dir(tmp_path, lines=["17:44:01 [tool#1] Read: a"])
     sent = _reporter(tmp_path, run_dir, {}, end_at=400)
-    # Started; an early update a little after 40 s; then nothing moves, so every 180 s.
-    assert [at for at, _ in sent] == [0, 45, 225, 405]
+    # Started; an early update at 40 s; then nothing moves, so every 180 s; the end at once.
+    assert [at for at, _ in sent] == [0, 40, 220, 400]
     statuses = [payload["status"] for _, payload in sent]
     assert statuses == ["running", "running", "running", "finished"]
     first = sent[0][1]
@@ -102,13 +102,14 @@ def test_reporter_posts_at_start_early_on_interval_and_once_at_the_end(tmp_path)
     assert sent[-1][1]["runner_status"] == "success"
 
 
-def test_reporter_follows_the_steps_at_most_once_a_minute(tmp_path):
+def test_reporter_follows_each_step_within_seconds(tmp_path):
     run_dir = _run_dir(tmp_path, lines=["17:44:01 [tool#1] Read: a"])
     events = {at: [f"17:45:{at % 60:02d} [tool#{at}] Bash: step {at}"] for at in range(20, 300, 20)}
     sent = _reporter(tmp_path, run_dir, events, end_at=300)
     times = [at for at, _ in sent]
-    # Steps move every 20 s; the chat hears of it once a minute, and of the end at once.
-    assert times == [0, 45, 105, 165, 225, 285, 300]
+    # Steps move every 20 s; the chat hears of each one at once (at most every 15 s, looking
+    # every 5 s: once a minute it trailed Telegram's progress message), and of the end at once.
+    assert times == list(range(0, 300, 20)) + [300]
     assert sent[2][1]["step"] > sent[1][1]["step"]
     assert sent[2][1]["last_activity"].startswith("Bash: step")
 

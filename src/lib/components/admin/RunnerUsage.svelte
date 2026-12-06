@@ -67,7 +67,7 @@
 	};
 	const quotaWindows = (q: RunnerQuota) => {
 		if (q.runner !== 'offiagy') return q.windows;
-		// offiagy only tracks Gemini windows (Weekly Limit Remaining first); never show Claude/GPT.
+		// offiagy only tracks Gemini windows (5-hour first, Weekly Limit Remaining after); never show Claude/GPT.
 		const filtered = q.windows.filter(
 			(w) =>
 				!/claude|gpt/i.test(`${w.key} ${w.label}`) &&
@@ -75,13 +75,15 @@
 				w.key !== 'seven_day'
 		);
 		const rank = (w: RunnerQuota['windows'][number]) =>
-			w.key === 'gemini_weekly'
+			w.key === 'gemini_five_hour' || w.key === 'gemini'
 				? 0
-				: w.key === 'gemini_five_hour' || w.key === 'gemini'
+				: w.key === 'gemini_weekly'
 					? 1
-					: /weekly|每周/i.test(`${w.key} ${w.label}`)
+					: /five_hour|5\s*小时/i.test(`${w.key} ${w.label}`)
 						? 2
-						: 3;
+						: /weekly|每周/i.test(`${w.key} ${w.label}`)
+							? 3
+							: 4;
 		return [...filtered].sort((a, b) => rank(a) - rank(b));
 	};
 	const remainingTone = (rem: number) =>

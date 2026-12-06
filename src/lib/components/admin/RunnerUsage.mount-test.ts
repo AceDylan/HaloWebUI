@@ -97,7 +97,7 @@ describe('runner usage page', () => {
 		await sleep();
 		expect(api.getRunnerStats.mock.calls.at(-1)[1]).toBe(30);
 	});
-	it('shows offiagy Gemini Weekly Limit Remaining first and hides Claude/GPT windows', async () => {
+	it('shows offiagy Gemini 5-hour window before Weekly Limit Remaining and hides Claude/GPT windows', async () => {
 		const now = Date.now() / 1000;
 		api.getRunnerStats.mockResolvedValue({
 			days: 7,
@@ -125,8 +125,10 @@ describe('runner usage page', () => {
 					windows: [
 						{ key: 'five_hour', label: 'Claude/GPT 5 小时', utilization: 12, resets_at: null },
 						{ key: 'seven_day', label: 'Claude/GPT 每周', utilization: 3, resets_at: null },
+						{ key: 'gemini_weekly', label: 'Gemini 每周（Weekly Limit）', utilization: 5, resets_at: null },
 						{ key: 'gemini_five_hour', label: 'Gemini 5 小时', utilization: 12, resets_at: null },
-						{ key: 'gemini_weekly', label: 'Gemini 每周（Weekly Limit）', utilization: 5, resets_at: null }
+						{ key: 'argon_weekly', label: 'Argon 每周', utilization: 2, resets_at: null },
+						{ key: 'argon_five_hour', label: 'Argon 5 小时', utilization: 8, resets_at: null }
 					]
 				}
 			]
@@ -141,7 +143,7 @@ describe('runner usage page', () => {
 		const keys = Array.from(card.querySelectorAll('[data-halo-quota-window]')).map((el: any) =>
 			el.getAttribute('data-halo-quota-window')
 		);
-		expect(keys).toEqual(['gemini_weekly', 'gemini_five_hour']);
+		expect(keys).toEqual(['gemini_five_hour', 'gemini_weekly', 'argon_five_hour', 'argon_weekly']);
 		expect(target.querySelector('[data-halo-runner-quota="officlaude"]')).toBeFalsy();
 		expect(target.textContent).toContain('暂时无法获取官方 Claude的实时额度');
 		api.getRunnerStats.mockReset();

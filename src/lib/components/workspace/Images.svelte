@@ -92,6 +92,8 @@
 		IMAGE_STUDIO_HISTORY_LIMIT,
 		IMAGE_STUDIO_MIGRATION_MARKER_KEY,
 		normalizeImageStudioData,
+		fallbackToOriginal,
+		imageThumbUrl,
 		parseImageStudioMigrationMarker,
 		parseStoredImageStudioList,
 		partitionImageStudioItems,
@@ -286,7 +288,8 @@
 
 	// 图库相关 — a page at a time, newest first; the search and 收藏 are read from the server, so
 	// they cover every picture, not only the pages scrolled to.
-	const GALLERY_PAGE = 48;
+	// 24 tiles fill a screen and a half on a desktop; the next page is read before the end shows.
+	const GALLERY_PAGE = 24;
 	const HISTORY_PAGE = 30;
 	let galleryImages: GalleryImage[] = [];
 	let gallerySearchQuery = '';
@@ -1435,19 +1438,29 @@
 	};
 
 	// Removes one gallery picture or history entry. The image file itself stays: a chat or
-	// another entry may still show it.
+	// another entry may still show it. The tile goes at once and the server is told after; if
+	// that fails it comes back where it was.
 	const deleteStudioItem = async (kind: 'gallery' | 'history', id: string) => {
+		const list: { id: string }[] = kind === 'gallery' ? galleryImages : generationHistory;
+		const index = list.findIndex((item) => item.id === id);
+		if (index < 0) return;
+		const removed = list[index];
+		if (kind === 'gallery') {
+			galleryImages = galleryImages.filter((item) => item.id !== id);
+		} else {
+			generationHistory = generationHistory.filter((item) => item.id !== id);
+		}
 		try {
 			// false = not on the server (any more): gone either way.
 			await deleteImageStudioItem(localStorage.token, id);
-			if (kind === 'gallery') {
-				galleryImages = galleryImages.filter((item) => item.id !== id);
-			} else {
-				generationHistory = generationHistory.filter((item) => item.id !== id);
-			}
-			toast.success($i18n.t('Deleted'));
 		} catch (error) {
 			console.warn(`Failed to delete ${kind} item`, error);
+			const putBack = <T extends { id: string }>(items: T[]) =>
+				items.some((item) => item.id === id)
+					? items
+					: [...items.slice(0, index), removed as T, ...items.slice(index)];
+			if (kind === 'gallery') galleryImages = putBack(galleryImages);
+			else generationHistory = putBack(generationHistory);
 			toast.error($i18n.t('Failed to delete'));
 		}
 	};
@@ -3279,10 +3292,12 @@
 											previewOpen = true;
 										}}
 										><img
-											src={image.url}
+											src={imageThumbUrl(image.url)}
 											alt={image.title || image.prompt}
 											class="w-full h-48 object-cover transition duration-500 group-hover:scale-[1.02]"
 											loading="lazy"
+											decoding="async"
+											on:error={(event) => fallbackToOriginal(event, image.url)}
 										/></button
 									>
 									<div class="absolute top-2 right-2 flex gap-1.5">
@@ -3494,7 +3509,14 @@
 															previewAlt = item.prompt;
 															previewOpen = true;
 														}}
-														><img src={imageUrl} alt="" class="size-16 rounded-lg object-cover transition hover:opacity-80" /></button
+														><img
+															src={imageThumbUrl(imageUrl)}
+															alt=""
+															class="size-16 rounded-lg object-cover transition hover:opacity-80"
+															loading="lazy"
+															decoding="async"
+															on:error={(event) => fallbackToOriginal(event, imageUrl)}
+														/></button
 													>
 												{/each}
 											</div>

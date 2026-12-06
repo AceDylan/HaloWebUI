@@ -17,7 +17,7 @@ from fastapi import (
     status,
     Query,
 )
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, Response, StreamingResponse
 from open_webui.constants import ERROR_MESSAGES
 from open_webui.env import SRC_LOG_LEVELS
 from open_webui.models.files import (
@@ -645,6 +645,38 @@ async def get_file_content_by_id(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=ERROR_MESSAGES.NOT_FOUND,
         )
+
+
+# A file never changes under its id, so the browser may keep its thumbnail for a week.
+THUMB_CACHE_SECONDS = 7 * 24 * 3600
+
+
+@router.get("/{id}/thumb")
+async def get_file_thumb_by_id(id: str, user=Depends(get_verified_user)):
+    """缩略图: a still picture fitted into image_thumb.THUMB_MAX_SIDE as WebP, for the image
+    studio's gallery and history tiles (the preview still opens the original). Animated, small
+    or unreadable pictures come back as they are."""
+    from open_webui.utils import image_thumb
+
+    file = Files.get_file_by_id(id)
+    if not file or not file.path or not _user_can_access_file(file, user, "read"):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=ERROR_MESSAGES.NOT_FOUND)
+    try:
+        file_path = Path(Storage.get_file(file.path))
+    except Exception as e:
+        log.info("thumb for %s unavailable: %r", id, e)
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=ERROR_MESSAGES.NOT_FOUND)
+    if not file_path.is_file():
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=ERROR_MESSAGES.NOT_FOUND)
+    content_type = str((file.meta or {}).get("content_type") or "")
+    if not content_type.startswith("image/") or content_type == "image/svg+xml":
+        # the tile shows only pictures; anything else goes through /content and its rules
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=ERROR_MESSAGES.NOT_FOUND)
+    cache = {"Cache-Control": f"private, max-age={THUMB_CACHE_SECONDS}"}
+    data = await image_thumb.cached_thumb(file.id, str(file_path))
+    if data is None:
+        return FileResponse(file_path, media_type=content_type, headers=cache)
+    return Response(data, media_type="image/webp", headers=cache)
 
 
 @router.get("/{id}/content/html")

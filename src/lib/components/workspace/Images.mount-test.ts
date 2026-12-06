@@ -586,3 +586,90 @@ describe('Image studio asks only what the user knows', () => {
 		expect(payload.quality).toBeUndefined();
 	});
 });
+
+// 2026-12-06: the gallery and history felt slow — every tile loaded its full-size original and
+// a delete waited for the server before the tile went.
+describe('Image studio gallery and history tiles', () => {
+	const galleryRow = (id: string, createdAt: number) => ({
+		id,
+		user_id: 'u1',
+		kind: 'gallery',
+		data: { id, url: `/api/v1/files/${id}-file/content`, prompt: `画 ${id}`, model: 'gpt-image', createdAt },
+		created_at: Math.floor(createdAt / 1000),
+		updated_at: Math.floor(createdAt / 1000)
+	});
+	const historyRow = (id: string, createdAt: number) => ({
+		id,
+		user_id: 'u1',
+		kind: 'history',
+		data: {
+			id,
+			prompt: `画 ${id}`,
+			model: 'gpt-image',
+			parameters: {},
+			status: 'success',
+			images: [`/api/v1/files/${id}-file/content`, 'data:image/png;base64,AAAA'],
+			createdAt
+		},
+		created_at: Math.floor(createdAt / 1000),
+		updated_at: Math.floor(createdAt / 1000)
+	});
+	const openTab = async (target: HTMLElement, label: string) => {
+		await until(() => studio.getImageStudioItemPage.mock.calls.length >= 2);
+		const tab = [...target.querySelectorAll('[role="tab"]')].find((el) => el.textContent?.trim() === label);
+		(tab as HTMLButtonElement).click();
+	};
+	type Row = ReturnType<typeof galleryRow> | ReturnType<typeof historyRow>;
+	const withRows = (rows: Row[]) =>
+		studio.getImageStudioItemPage.mockImplementation(async (_t: string, kind: string) => ({
+			items: rows.filter((row) => row.kind === kind),
+			next: null
+		}));
+
+	it('shows thumbnails, opens the original, and asks for a page of 24', async () => {
+		withRows([galleryRow('g1', 2000), galleryRow('g2', 1000), historyRow('h1', 3000)]);
+		const target = await mount();
+		await openTab(target, 'Gallery');
+		await until(() => !!target.querySelector('[data-image-gallery-preview="g1"]'));
+		const tile = target.querySelector('[data-image-gallery-preview="g1"] img') as HTMLImageElement;
+		expect(tile.getAttribute('src')).toBe('/api/v1/files/g1-file/thumb');
+		expect(tile.getAttribute('loading')).toBe('lazy');
+		const galleryCall = studio.getImageStudioItemPage.mock.calls.find((call: unknown[]) => call[1] === 'gallery');
+		expect(galleryCall?.[2]).toMatchObject({ limit: 24 });
+	});
+
+	it('removes a gallery tile before the server answers and puts it back when the delete fails', async () => {
+		withRows([galleryRow('g1', 2000), galleryRow('g2', 1000)]);
+		let fail: (reason: unknown) => void = () => {};
+		studio.deleteImageStudioItem.mockImplementation(() => new Promise((_resolve, reject) => (fail = reject)));
+		const target = await mount();
+		await openTab(target, 'Gallery');
+		await until(() => !!target.querySelector('[data-image-gallery-delete="g1"]'));
+		(target.querySelector('[data-image-gallery-delete="g1"]') as HTMLButtonElement).click();
+		await until(() => !target.querySelector('[data-image-gallery-delete="g1"]'));
+		expect(studio.deleteImageStudioItem).toHaveBeenCalledWith('t', 'g1');
+		fail(new Error('offline'));
+		await until(() => !!target.querySelector('[data-image-gallery-delete="g1"]'));
+		const order = [...target.querySelectorAll('[data-image-gallery-delete]')].map((el) =>
+			el.getAttribute('data-image-gallery-delete')
+		);
+		expect(order).toEqual(['g1', 'g2']);
+		expect(toasts.error).toHaveBeenCalled();
+	});
+
+	it('removes a history entry at once; its thumbnails are small too', async () => {
+		withRows([historyRow('h1', 3000), historyRow('h2', 2000)]);
+		studio.deleteImageStudioItem.mockResolvedValue(true);
+		const target = await mount();
+		await openTab(target, 'History');
+		await until(() => !!target.querySelector('[data-image-history-delete="h1"]'));
+		const srcs = Array.from(target.getElementsByTagName('img'), (img) => img.getAttribute('src'));
+		expect(srcs).toContain('/api/v1/files/h1-file/thumb');
+		expect(srcs).toContain('data:image/png;base64,AAAA');
+		(target.querySelector('[data-image-history-delete="h1"]') as HTMLButtonElement).click();
+		await until(() => !target.querySelector('[data-image-history-delete="h1"]'));
+		expect(target.querySelector('[data-image-history-delete="h2"]')).not.toBeNull();
+		await sleep(30);
+		expect(toasts.error).not.toHaveBeenCalled();
+	});
+});

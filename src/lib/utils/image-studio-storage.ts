@@ -17,6 +17,21 @@ export const IMAGE_STUDIO_KINDS: ImageStudioKind[] = ['template', 'gallery', 'hi
 // Keep in sync with IMAGE_STUDIO_HISTORY_LIMIT in backend/open_webui/models/image_studio.py.
 export const IMAGE_STUDIO_HISTORY_LIMIT = 200;
 
+// A gallery or history tile shows a small WebP of a stored picture (`/api/v1/files/<id>/thumb`,
+// made once on the server) instead of the full-size original; the preview still opens the
+// original. Anything that is not a stored file (a data: URL, another site) is shown as it is.
+const STORED_FILE_CONTENT = /^((?:https?:\/\/[^/]+)?\/api\/v1\/files\/[^/?#]+)\/content(?:[?#].*)?$/;
+export const imageThumbUrl = (url: string): string => {
+	const match = STORED_FILE_CONTENT.exec(url ?? '');
+	return match ? `${match[1]}/thumb` : url;
+};
+
+/** `on:error` of a tile: a thumbnail that cannot be had falls back to the original, once. */
+export const fallbackToOriginal = (event: Event, original: string) => {
+	const img = event.currentTarget as HTMLImageElement | null;
+	if (img && original && img.getAttribute('src') !== original) img.src = original;
+};
+
 // Marks that this browser's localStorage copy has already been uploaded, so a
 // second account on the same device never receives the first one's data.
 export const IMAGE_STUDIO_MIGRATION_MARKER_KEY = 'workspace:image-studio:server-migration:v1';

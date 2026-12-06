@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
 	IMAGE_STUDIO_HISTORY_LIMIT,
+	imageThumbUrl,
 	normalizeGalleryImages,
 	normalizeGenerationHistory,
 	normalizeImageStudioData,
@@ -217,5 +218,17 @@ describe('image-studio-storage', () => {
 		expect(parseImageStudioMigrationMarker('nope')).toBeNull();
 		expect(parseImageStudioMigrationMarker('[]')).toBeNull();
 		expect(parseImageStudioMigrationMarker(null)).toBeNull();
+	});
+});
+
+describe('imageThumbUrl', () => {
+	it('points a stored picture at its thumbnail and leaves anything else alone', () => {
+		expect(imageThumbUrl('/api/v1/files/abc-1/content')).toBe('/api/v1/files/abc-1/thumb');
+		expect(imageThumbUrl('https://halo.example/api/v1/files/abc/content?x=1')).toBe(
+			'https://halo.example/api/v1/files/abc/thumb'
+		);
+		expect(imageThumbUrl('data:image/png;base64,AAAA')).toBe('data:image/png;base64,AAAA');
+		expect(imageThumbUrl('https://cdn.example/p.png')).toBe('https://cdn.example/p.png');
+		expect(imageThumbUrl('/api/v1/files/abc/content/name.png')).toBe('/api/v1/files/abc/content/name.png');
 	});
 });

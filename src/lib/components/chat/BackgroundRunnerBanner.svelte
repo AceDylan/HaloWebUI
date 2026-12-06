@@ -17,11 +17,13 @@
 	const stopper = createRunStopper((state) => ({ armed, stopping } = state));
 	const stop = stopper.press;
 
-	// A requirement for a run that is still working: hermes keeps it for the run's next round
-	// (gateway/runner_followups.py), so the run need not be stopped to say it.
-	const add = (agent: string) =>
+	// "补充": a requirement for a run that is still working; hermes keeps it for the run's next
+	// round (gateway/runner_followups.py), so the run need not be stopped to say it.
+	// "改": hermes stops this round and goes on at once in the same session with the new
+	// requirement (gateway/runner_dispatch.py redirect_target), instead of 停止 then 继续.
+	const compose = (agent: string, word: '补充' | '改') =>
 		window.dispatchEvent(
-			new CustomEvent('chat:set-input', { detail: { prompt: `/${agent} 补充 `, before: true } })
+			new CustomEvent('chat:set-input', { detail: { prompt: `/${agent} ${word} `, before: true } })
 		);
 
 	onMount(() => {
@@ -95,9 +97,19 @@
 			data-halo-background-runner-add={run.run_id}
 			title="补充要求，这一轮跑完自动接着做，不用停"
 			aria-label={`给 ${runnerLabel(run.agent)} 补充要求`}
-			on:click={() => add(run.agent)}
+			on:click={() => compose(run.agent, '补充')}
 		>
 			补充
+		</button>
+		<button
+			type="button"
+			class="halo-runner__stop shrink-0 rounded-full px-3 py-1 text-xs font-medium transition max-sm:px-3.5 max-sm:py-2"
+			data-halo-background-runner-redirect={run.run_id}
+			title="马上改方向：停下这一轮，在同一个会话里按新要求接着做，已经做过的不丢"
+			aria-label={`让 ${runnerLabel(run.agent)} 马上按新要求改`}
+			on:click={() => compose(run.agent, '改')}
+		>
+			马上改
 		</button>
 		<button
 			type="button"

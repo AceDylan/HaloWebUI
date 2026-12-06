@@ -89,6 +89,18 @@ describe('BackgroundRunnerBanner', () => {
 		expect(api.stopHermesBackgroundRunner).not.toHaveBeenCalled();
 	});
 
+	it('puts the command that changes course at once in the composer', async () => {
+		await mount();
+		const sent: any[] = [];
+		const listen = (event: any) => sent.push(event.detail);
+		window.addEventListener('chat:set-input', listen);
+		(target.querySelector('[data-halo-background-runner-redirect]') as any).click();
+		window.removeEventListener('chat:set-input', listen);
+		expect(sent).toEqual([{ prompt: '/reclaude 改 ', before: true }]);
+		// Composing the command stops nothing; hermes stops the round when it is sent.
+		expect(api.stopHermesBackgroundRunner).not.toHaveBeenCalled();
+	});
+
 	it('stops the runner on the second press and drops the banner', async () => {
 		const stores = await mount();
 		api.stopHermesBackgroundRunner.mockResolvedValue({ stopped: true, report_shown: true });

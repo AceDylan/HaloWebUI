@@ -41,10 +41,6 @@ class CreateForm(BaseModel):
     research: bool = True
     # admin-only: read-only local host evidence collection via Hermes before answering
     local_inspect: bool = False
-    # the 抖音 chip: search inside Douyin too (otherwise only when the question is about Douyin)
-    douyin: bool = False
-    # explicitly also fetch representative Douyin image-text photos / covers
-    douyin_images: bool = False
     # the conversation it was asked from (text, title, chat_id): background for the dispatcher
     # and the assistant
     context: Optional[dict] = None
@@ -483,17 +479,7 @@ def _start(request: Request, user, chat, run: dict) -> desk.LiveAnswer:
         # the discussion room's evidence pack: the app's own web search, with a second look
         from open_webui.routers import discussions
 
-        return await discussions._search(
-            request,
-            user,
-            run["planner"]["model"],
-            text,
-            [],
-            web=bool((run.get("plan") or {}).get("webSearch")),
-            douyin=run.get("douyin") or "auto",
-            web_fallback=bool(run.get("webAllowed")),
-            **({"douyin_images": True} if run.get("douyinImages") else {}),
-        )
+        return await discussions._search(request, user, run["planner"]["model"], text, [])
 
     async def inspect(text: str, background: str):
         return await inspect_host(request, user, text, context=background, mode="answer")
@@ -646,8 +632,6 @@ def _open(
     origin: Optional[dict] = None,
     files: Optional[list[dict]] = None,
     on_created=None,
-    douyin: str = "auto",
-    douyin_images: bool = False,
 ):
     """The run's chat (the question and the reply it streams into), written and started."""
     user_message_id, message_id = desk.new_id(), desk.new_id()
@@ -662,8 +646,6 @@ def _open(
         origin=origin,
         files=files,
         notes=notes_for(user, question),
-        douyin=douyin,
-        **({"douyin_images": True} if douyin_images else {}),
     )
     if chosen.startswith(("model:", "builtin:")):
         run["chosen"] = chosen
@@ -724,8 +706,6 @@ async def open_for_chat(
     origin: dict,
     files: Optional[list[str]] = None,
     local_inspect: bool = False,
-    douyin: str = "auto",
-    douyin_images: bool = False,
 ) -> str:
     """派发方式「精答」 (utils/mode_dispatch.py): a chat's message as a new run, the conversation
     before it as background; the answer goes back to ``origin`` when it is done (``origin`` None: a
@@ -746,8 +726,6 @@ async def open_for_chat(
         context=clean_context(context),
         origin=origin,
         files=loaded,
-        douyin=douyin,
-        douyin_images=douyin_images,
     ).id
 
 
@@ -779,8 +757,6 @@ async def create_answer(request: Request, form: CreateForm, user=Depends(get_ver
         context=clean_context(form.context),
         chosen=str(form.assistant or "").strip()[:200],
         files=files,
-        douyin="force" if (form.douyin or form.douyin_images) else "auto",
-        douyin_images=bool(form.douyin_images),
     )
     _recent.setdefault(user.id, []).append({"key": key, "question": question, "files": file_ids, "chat_id": chat.id, "at": time.time()})
     return _detail(chat.id, user)

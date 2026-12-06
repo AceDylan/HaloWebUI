@@ -4,7 +4,6 @@
 	import { getContext } from 'svelte';
 
 	import { config, user, tools as _tools, skills as _skills } from '$lib/stores';
-	import { douyinSearch } from './douyinSearch';
 
 	import { getTools } from '$lib/apis/tools';
 	import { getSkills } from '$lib/apis/skills';
@@ -25,8 +24,7 @@
 		Users,
 		Wand2,
 		Bot,
-		NotebookPen,
-		Music
+		NotebookPen
 	} from 'lucide-svelte';
 	import GoogleDrive from '$lib/components/icons/GoogleDrive.svelte';
 	import OneDrive from '$lib/components/icons/OneDrive.svelte';
@@ -489,34 +487,6 @@
 								data-halo-state={imageGenerationEnabled ? 'on' : 'off'}
 							>
 								{imageGenerationEnabled ? tr('已开启', 'On') : tr('未开启', 'Off')}
-							</div>
-						</button>
-					{/if}
-
-					{#if $config?.features?.enable_douyin_source}
-						<button
-							type="button"
-							class="flex w-full justify-between gap-2 items-center px-3 py-2 text-sm font-medium cursor-pointer rounded-xl hover:bg-gray-50 dark:hover:bg-gray-800"
-							title={tr(
-								'先在抖音里搜相关视频、图文和博主，回答引用它们；写「返回图片」「看图」等时也会附带图文原图或封面。开着联网时，问到抖音、博主、爆款等也会自动搜',
-								'Search Douyin videos, posts and creators first and cite them (include images when asked)'
-							)}
-							on:click={() => {
-								douyinSearch.update((on) => !on);
-								show = false;
-							}}
-							data-halo-douyin-toggle
-						>
-							<div class="flex gap-2 items-center min-w-0">
-								<span
-									class="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-gray-100 text-gray-600 dark:bg-gray-700/60 dark:text-gray-300"
-								>
-									<Music class="size-4" strokeWidth={2} />
-								</span>
-								<div class="truncate">{tr('抖音来源', 'Douyin')}</div>
-							</div>
-							<div class="shrink-0 text-xs text-gray-500 dark:text-gray-400" data-halo-state={$douyinSearch ? 'on' : 'off'}>
-								{$douyinSearch ? tr('已开启', 'On') : tr('未开启', 'Off')}
 							</div>
 						</button>
 					{/if}

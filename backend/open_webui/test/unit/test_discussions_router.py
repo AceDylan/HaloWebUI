@@ -372,7 +372,7 @@ def test_after_done_falls_back_to_the_question_when_the_title_model_fails(env, m
 
 
 def test_research_and_retry_through_the_api(env, monkeypatch):
-    async def fake_search(request, user, moderator, question, history, **_):
+    async def fake_search(request, user, moderator, question, history):
         return {"queries": ["q1"], "docs": [{"url": "https://x.example", "title": "X", "content": "资料正文" * 40}]}
 
     monkeypatch.setattr(api, "_search", fake_search)

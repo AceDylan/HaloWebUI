@@ -37,7 +37,6 @@ KEY_WINDOW = 30 * 60
 _keys: dict[tuple[str, str], tuple[float, dict]] = {}
 _key_lock = asyncio.Lock()
 _FILE_URL_RE = re.compile(r"^/api/v1/files/([A-Za-z0-9-]{8,64})/content$")
-_FILE_ID_RE = re.compile(r"^[A-Za-z0-9-]{8,64}$")
 
 
 class StartForm(BaseModel):
@@ -47,10 +46,6 @@ class StartForm(BaseModel):
     key: str = Field(min_length=1, max_length=512)
     # the Telegram / QQ chat the command came from: a team 自动分流 starts sends its plan there
     origin: dict = Field(default_factory=dict)
-    # /douyin: a 精答 that searches Douyin too (the 抖音来源, utils/douyin_source.py)
-    douyin: bool = False
-    # /douyin 图 ...: explicitly also fetch representative Douyin image-text photos / covers
-    douyin_images: bool = False
 
 
 def _auto_key(key: str) -> str:
@@ -96,27 +91,11 @@ async def start(request: Request, kind: Kind, form: StartForm, caller=Depends(_a
         if kind == "answer":
             from open_webui.routers import answers
 
-            run_id = await answers.open_for_chat(
-                request,
-                user,
-                question=question,
-                context=None,
-                origin=None,
-                douyin="force" if (form.douyin or form.douyin_images) else "auto",
-                **({"douyin_images": True} if form.douyin_images else {}),
-            )
+            run_id = await answers.open_for_chat(request, user, question=question, context=None, origin=None)
         elif kind == "discuss":
             from open_webui.routers import discussions
 
-            run_id = await discussions.open_for_chat(
-                request,
-                user,
-                question=question,
-                context=None,
-                origin=None,
-                douyin=bool(form.douyin or form.douyin_images),
-                **({"douyin_images": True} if form.douyin_images else {}),
-            )
+            run_id = await discussions.open_for_chat(request, user, question=question, context=None, origin=None)
         else:
             from open_webui.routers import auto
             from open_webui.routers.teams import _clean_origin
@@ -176,10 +155,7 @@ def chat_state(kind: str, chat_id: str, user) -> dict:
     if status != "done":
         return {**out, "status": "failed" if status in ("error", "interrupted") else "stopped",
                 "error": str(run.get("error") or "")[:300]}
-    from open_webui.utils import douyin_source
-
-    text = mode_dispatch.result_content(kind, run, picture=False, douyin_images=False)
-    text = douyin_source.strip_local_file_images(text)
+    text = mode_dispatch.result_content(kind, run, picture=False)
     if len(text) > TEXT_MAX_CHARS:
         text = text[:TEXT_MAX_CHARS].rstrip() + "\n\n…（太长了，完整内容在网页）"
     if kind == "answer":
@@ -189,47 +165,8 @@ def chat_state(kind: str, chat_id: str, user) -> dict:
         seats = [s.get("label") or s.get("name") or "" for s in run.get("seats") or []]
         by = "、".join(s for s in seats if s)
     picture = run.get("illustration") or {}
-    dy_images = _run_douyin_images(run)
-    done_out = {
-        **out,
-        "status": "done",
-        "text": text,
-        "by": by,
-        "picture": picture.get("status") == "ready" and bool(_FILE_URL_RE.match(str(picture.get("url") or ""))),
-    }
-    if dy_images:
-        done_out["images"] = dy_images
-    return done_out
-
-
-def _run_douyin_images(run: Optional[dict]) -> list[dict]:
-    raw = (((run or {}).get("research") or {}).get("douyin") or {}).get("images") or []
-    out: list[dict] = []
-    seen: set[str] = set()
-    for entry in raw:
-        if not isinstance(entry, dict):
-            continue
-        file_id = str(entry.get("id") or "").strip()
-        if not file_id:
-            match = _FILE_URL_RE.match(str(entry.get("url") or ""))
-            file_id = match.group(1) if match else ""
-        if not _FILE_ID_RE.match(file_id) or file_id in seen:
-            continue
-        seen.add(file_id)
-        out.append(
-            {
-                "id": file_id,
-                "content_type": str(entry.get("content_type") or "image/jpeg"),
-                "title": str(entry.get("title") or "")[:120],
-                "author": str(entry.get("author") or "")[:60],
-                "work_url": str(entry.get("work_url") or ""),
-                "image_kind": str(entry.get("image_kind") or "cover"),
-                "index": int(entry.get("index") or 1),
-                "total": int(entry.get("total") or 1),
-                **({"source_n": int(entry["source_n"])} if entry.get("source_n") else {}),
-            }
-        )
-    return out
+    return {**out, "status": "done", "text": text, "by": by,
+            "picture": picture.get("status") == "ready" and bool(_FILE_URL_RE.match(str(picture.get("url") or "")))}
 
 
 def auto_state(route_id: str, user) -> dict:
@@ -272,28 +209,3 @@ def picture(kind: Literal["answer", "discuss"], run_id: str, caller=Depends(_aut
         raise HTTPException(status_code=404, detail="没有配图")
     meta = file.meta or {}
     return FileResponse(Storage.get_file(file.path), media_type=meta.get("content_type") or "image/png")
-
-
-@router.get("/{kind}/{run_id}/media/{file_id}")
-def media(
-    kind: Literal["answer", "discuss"],
-    run_id: str,
-    file_id: str,
-    caller=Depends(_authenticated_hermes_caller),
-):
-    """One stored Douyin image belonging to this run, for native Telegram / QQ delivery."""
-    from open_webui.models.files import Files
-    from open_webui.storage.provider import Storage
-
-    user, _target = caller
-    if not _FILE_ID_RE.match(file_id):
-        raise HTTPException(status_code=404, detail="没有图片")
-    _chat, run = _chat_run(kind, run_id, user)
-    allowed = {img["id"] for img in _run_douyin_images(run)}
-    if file_id not in allowed:
-        raise HTTPException(status_code=404, detail="没有图片")
-    file = Files.get_file_by_id(file_id)
-    if file is None or file.user_id != user.id or not file.path:
-        raise HTTPException(status_code=404, detail="没有图片")
-    meta = file.meta or {}
-    return FileResponse(Storage.get_file(file.path), media_type=meta.get("content_type") or "image/jpeg")

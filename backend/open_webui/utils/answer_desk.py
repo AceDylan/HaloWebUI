@@ -41,7 +41,6 @@ from open_webui.utils.discussion_room import (
 from open_webui.utils import assistant_library as lib
 from open_webui.utils.mode_chats import native_search_failed, sources_from_docs
 from open_webui.utils.vault_notes import notes_block, notes_tail
-from open_webui.utils import douyin_source
 from open_webui.utils.local_inspect import inspect_block, inspect_tail
 from open_webui.utils.mode_illustrate import picture_summary
 
@@ -338,8 +337,6 @@ def new_run(
     origin: Optional[dict] = None,
     files: Optional[list[dict]] = None,
     notes: Optional[list[dict]] = None,
-    douyin: str = "auto",
-    douyin_images: bool = False,
 ) -> dict:
     """``origin``: the chat whose message became this run (派发方式「精答」, utils/mode_dispatch.py):
     ``{"chatId", "messageId"}`` — the answer goes back there when it is done. ``notes``: the
@@ -354,9 +351,6 @@ def new_run(
         "planner": deepcopy(planner),
         "webAllowed": web_allowed,
         "localInspectAllowed": bool(local_inspect),
-        # the 抖音来源 (utils/douyin_source.py): force — the user asked for it; auto — when the question is about Douyin
-        "douyin": douyin_source.clean_mode("force" if douyin_images else douyin),
-        **({"douyinImages": True} if douyin_images else {}),
         "context": context,
         "files": deepcopy(files or []),
         "plan": {"status": "running", "startedAt": now_ms(), "endedAt": None},
@@ -464,9 +458,6 @@ def answer_messages(run: dict, browse: bool = False) -> list[dict]:
     if local:
         content = f"{content}\n\n---\n{local}"
     sources = (run.get("research") or {}).get("sources") or []
-    dy_note = douyin_source.prompt_note((run.get("research") or {}).get("douyin"))
-    if dy_note:
-        content = f"{content}\n\n---\n{dy_note}"
     if sources:
         content = f"{content}\n\n---\n{research_block(sources)}"
     if browse:
@@ -478,32 +469,23 @@ def answer_messages(run: dict, browse: bool = False) -> list[dict]:
     return messages
 
 
-def stored_content(run: dict, *, include_douyin_images: bool = True) -> str:
-    """The answer as the chat keeps it: with its picture (结论配图), any stored Douyin images
-    and its sources listed, since the chat view has no panel, then its card (结论卡片)."""
+def stored_content(run: dict) -> str:
+    """The answer as the chat keeps it: with its picture (结论配图) and its sources listed, since
+    the chat view has no panel, then its card (结论卡片)."""
     from open_webui.utils.mode_card import with_card
     from open_webui.utils.mode_dispatch import sources_tail
     from open_webui.utils.mode_illustrate import with_picture
 
     content = with_picture(((run.get("answer") or {}).get("content") or "").strip(), run.get("illustration"))
-    research = run.get("research") or {}
-    sources = research.get("sources") or []
-    dy = research.get("douyin")
+    sources = (run.get("research") or {}).get("sources") or []
     if content:
-        img_block = douyin_source.images_markdown(dy, existing=content) if include_douyin_images else ""
-        content += (
-            img_block
-            + sources_tail(sources)
-            + douyin_source.tail(dy)
-            + notes_tail(run.get("notes") or [])
-            + inspect_tail(run.get("localInspect"))
-        )
+        content += sources_tail(sources) + notes_tail(run.get("notes") or []) + inspect_tail(run.get("localInspect"))
     return with_card(content, run.get("card"))
 
 
 def card_source(run: dict) -> str:
     """What the answer's card is designed from: the answer and its sources, no picture."""
-    return stored_content({**run, "illustration": None, "card": None}, include_douyin_images=False)
+    return stored_content({**run, "illustration": None, "card": None})
 
 
 # ---------------------------------------------------------------------------------------------
@@ -642,11 +624,7 @@ class LiveAnswer:
                 raise ValueError("联网搜索不可用")
             found = await asyncio.wait_for(self.search(run["question"]), RESEARCH_TIMEOUT_SECONDS)
             research["queries"] = [q for q in (found or {}).get("queries") or [] if q][:6]
-            limit = RESEARCH_MAX_SOURCES + int((found or {}).get("extra_sources") or 0)
-            research["sources"] = sources_from_docs(found, limit, RESEARCH_EXCERPT_CHARS, question=run["question"])
-            if (found or {}).get("douyin"):
-                research["douyin"] = found["douyin"]
-                douyin_source.attach_images_to_sources(research["sources"], research["douyin"])
+            research["sources"] = sources_from_docs(found, RESEARCH_MAX_SOURCES, RESEARCH_EXCERPT_CHARS, question=run["question"])
             research["status"] = "skipped" if (found or {}).get("skipped") else "done" if research["sources"] else "empty"
         except asyncio.CancelledError:
             research["status"] = "stopped"
@@ -747,7 +725,7 @@ class LiveAnswer:
                 and run["localInspect"].get("status") in {"waiting", "stopped", "running"}
             )
             needs_research = bool(
-                ((run.get("plan") or {}).get("webSearch") or douyin_source.wanted(run.get("douyin"), run["question"]))
+                (run.get("plan") or {}).get("webSearch")
                 and (run.get("research") or {}).get("status") not in {"done", "skipped"}
             )
             if needs_inspect and needs_research:

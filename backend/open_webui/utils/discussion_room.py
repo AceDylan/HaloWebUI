@@ -34,7 +34,6 @@ from typing import Any, Awaitable, Callable, Optional
 
 from open_webui.env import BYPASS_MODEL_ACCESS_CONTROL, GLOBAL_LOG_LEVEL, SRC_LOG_LEVELS
 from open_webui.utils.vault_notes import notes_block, notes_tail
-from open_webui.utils import douyin_source
 from open_webui.utils.local_inspect import inspect_block, inspect_tail, may_inspect
 from open_webui.utils.mode_chats import native_search_failed, sources_from_docs
 from open_webui.utils.mode_illustrate import picture_summary
@@ -320,9 +319,6 @@ def normalize_setup(
         "moderator": moderator,
         "research": bool(raw.get("research")),
         "localInspect": bool(raw.get("localInspect") or raw.get("local_inspect")) and may_inspect(user),
-        # the 抖音 chip: search inside Douyin for every question (otherwise only when one is about Douyin)
-        "douyin": bool(raw.get("douyin") or raw.get("douyinImages")),
-        **({"douyinImages": True} if raw.get("douyinImages") else {}),
         "autoMatch": auto_match,
         "smart": smart,
     }
@@ -478,19 +474,14 @@ def research_sources(ask: dict) -> list[dict]:
 
 def _research_block(ask: dict) -> str:
     sources = research_sources(ask)
-    dy_note = douyin_source.prompt_note((ask.get("research") or {}).get("douyin"))
-    if not sources and not dy_note:
+    if not sources:
         return ""
-    parts: list[str] = []
-    if dy_note:
-        parts.append(dy_note)
-    if sources:
-        parts.append(
-            "Research notes gathered from the web for this question, shared with every participant. "
-            "Cite them as [n] right after a claim that relies on them. They can be incomplete, outdated or wrong:"
-        )
-        for source in sources:
-            parts.append(f"[{source['n']}] {source.get('title') or source.get('url')} — {source.get('url')}\n{source.get('excerpt') or ''}")
+    parts = [
+        "Research notes gathered from the web for this question, shared with every participant. "
+        "Cite them as [n] right after a claim that relies on them. They can be incomplete, outdated or wrong:"
+    ]
+    for source in sources:
+        parts.append(f"[{source['n']}] {source.get('title') or source.get('url')} — {source.get('url')}\n{source.get('excerpt') or ''}")
     return "\n\n".join(parts)
 
 
@@ -1169,24 +1160,15 @@ def _trim_rules(body: str) -> str:
     return "\n".join(lines)
 
 
-def stored_content(ask: dict, *, tail: str = "", include_douyin_images: bool = True) -> str:
-    """The conclusion as the chat keeps it: with its picture (结论配图) on top, any stored Douyin
-    images before the sources, and its card (结论卡片) last. ``tail``: Markdown that goes before
-    the card (a report's sources)."""
+def stored_content(ask: dict, *, tail: str = "") -> str:
+    """The conclusion as the chat keeps it: with its picture (结论配图) on top and its card
+    (结论卡片) last. ``tail``: Markdown that goes before the card (a report's sources)."""
     from open_webui.utils.mode_card import with_card
     from open_webui.utils.mode_illustrate import with_picture
 
     content = with_picture(((ask.get("conclusion") or {}).get("content") or "").strip(), ask.get("illustration"))
-    dy = (ask.get("research") or {}).get("douyin")
     if content:
-        img_block = douyin_source.images_markdown(dy, existing=content) if include_douyin_images else ""
-        content += (
-            img_block
-            + tail
-            + douyin_source.tail(dy)
-            + notes_tail(ask.get("notes") or [])
-            + inspect_tail(ask.get("localInspect"))
-        )
+        content += tail + notes_tail(ask.get("notes") or []) + inspect_tail(ask.get("localInspect"))
     return with_card(content, ask.get("card"))
 
 
@@ -1333,7 +1315,6 @@ def new_ask(
     utils/mode_dispatch.py): ``{"chatId", "messageId"}`` — the conclusion goes back there.
     ``notes``: the related notes of the user's knowledge base (utils/vault_notes.related_notes)."""
     total_rounds = setup["rounds"] if rounds is None else max(1, min(int(rounds), MAX_ROUNDS))
-    douyin_mode = "force" if setup.get("douyin") else "auto"
     if setup["mode"] == "review":
         total_rounds = 2
     ask = {
@@ -1359,11 +1340,7 @@ def new_ask(
         "localInspect": {"status": "waiting", "summary": "", "sources": [], "error": None, "startedAt": None, "endedAt": None}
         if setup.get("localInspect")
         else None,
-        "research": {"status": "waiting", "queries": [], "sources": []}
-        if setup.get("research") or douyin_source.wanted(douyin_mode, question)
-        else None,
-        "douyin": douyin_mode,
-        **({"douyinImages": True} if setup.get("douyinImages") else {}),
+        "research": {"status": "waiting", "queries": [], "sources": []} if setup.get("research") else None,
         "notes": deepcopy(notes or []),
         "files": files or [],
         "context": context,
@@ -1929,11 +1906,7 @@ class LiveDiscussion:
             if self.search is None:
                 raise ValueError("联网搜索不可用")
             found = await asyncio.wait_for(self.search(self.ask["question"], self.history), RESEARCH_TIMEOUT_SECONDS)
-            limit = RESEARCH_MAX_SOURCES + int((found or {}).get("extra_sources") or 0)
-            sources = sources_from_docs(found, limit, RESEARCH_EXCERPT_CHARS, question=self.ask["question"])
-            if (found or {}).get("douyin"):
-                research["douyin"] = found["douyin"]
-                douyin_source.attach_images_to_sources(sources, research["douyin"])
+            sources = sources_from_docs(found, RESEARCH_MAX_SOURCES, RESEARCH_EXCERPT_CHARS, question=self.ask["question"])
             research["queries"] = [q for q in (found or {}).get("queries") or [] if q][:6]
             research["sources"] = sources
             research["status"] = "skipped" if (found or {}).get("skipped") else "done" if sources else "empty"
@@ -1978,9 +1951,7 @@ class LiveDiscussion:
         try:
             found = await asyncio.wait_for(self.lookup(queries), LOOKUP_TIMEOUT_SECONDS)
             existing = research.get("sources") or []
-            # the 抖音来源's works are short and on top of the usual number: they leave the web its room
-            web_sources = [s for s in existing if not str(s.get("title") or "").startswith("抖音｜")]
-            room_left = min(LOOKUP_MAX_SOURCES, RESEARCH_TOTAL_SOURCES - len(web_sources))
+            room_left = min(LOOKUP_MAX_SOURCES, RESEARCH_TOTAL_SOURCES - len(existing))
             added = (
                 sources_from_docs(found, room_left, RESEARCH_EXCERPT_CHARS, question=self.ask["question"], existing=existing)
                 if room_left > 0

@@ -46,7 +46,6 @@
 	let planner = '';
 	let research = true;
 	let localInspect = false;
-	let douyin = false;
 	let creating = false;
 	let origin: HandoffOrigin | null = null;
 	// Handed over from a chat: the conversation as background, and the way back.
@@ -143,7 +142,6 @@
 	$: choices = discussionSeatModels(($models ?? []) as any[], $config?.hermes_agent_model_ids).filter((m: any) => !m?.info?.base_model_id);
 	$: webSearchEnabled = $config?.features?.enable_web_search !== false;
 	$: canLocalInspect = $user?.role === 'admin';
-	$: canDouyin = $config?.features?.enable_douyin_source === true;
 	$: shownAssistants = showAllAssistants ? library : library.slice(0, 10);
 	$: shown = items;
 	const FILTERS = [
@@ -253,7 +251,6 @@
 			planner,
 			research: webSearchEnabled && research,
 			...(canLocalInspect && localInspect ? { local_inspect: true } : {}),
-			...(canDouyin && douyin ? { douyin: true } : {}),
 			assistant: chosen?.ref ?? null,
 			context: background ? { text: background, title: origin?.title ?? '', chat_id: origin?.kind === 'chat' ? origin.id : null } : null
 		};
@@ -590,27 +587,6 @@
 								/></svg
 							>
 							按需联网
-						</button>
-					{/if}
-					{#if canDouyin}
-						<button
-							type="button"
-							class="dc-chip"
-							aria-pressed={douyin}
-							title="抖音来源：这次先在抖音里搜相关视频、图文和博主，和网页资料一起编号引用；问题里写「返回图片」「看图」等时会附带图文原图或封面。提到抖音、博主、爆款等时不开也会自动搜"
-							on:click={() => (douyin = !douyin)}
-							data-answer-douyin-toggle
-						>
-							<svg class="size-3.5" viewBox="0 0 16 16" fill="none" aria-hidden="true"
-								><path
-									d="M9.5 2v7.6a2.6 2.6 0 1 1-2.1-2.55M9.5 2c.3 1.6 1.5 2.8 3.3 3"
-									stroke="currentColor"
-									stroke-width="1.3"
-									stroke-linecap="round"
-									stroke-linejoin="round"
-								/></svg
-							>
-							抖音
 						</button>
 					{/if}
 					{#if canLocalInspect}

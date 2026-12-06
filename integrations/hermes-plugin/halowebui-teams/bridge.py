@@ -274,12 +274,6 @@ def _loop() -> None:
             remote.tick()
         except Exception:
             logger.warning("halowebui-teams: remote read-back error", exc_info=True)
-        try:  # a 抖音 QR login under way: done yet? (then the /douyin commands that waited start)
-            from . import douyin
-
-            douyin.tick_soon()
-        except Exception:
-            logger.warning("halowebui-teams: douyin login check error", exc_info=True)
 
 
 def start_bridge() -> None:

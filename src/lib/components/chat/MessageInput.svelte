@@ -61,7 +61,6 @@
 	import { WEBUI_BASE_URL, WEBUI_API_BASE_URL, PASTED_TEXT_CHARACTER_LIMIT } from '$lib/constants';
 
 	import InputMenu from './MessageInput/InputMenu.svelte';
-	import { douyinSearch } from './MessageInput/douyinSearch';
 	import { lazy } from '$lib/utils/lazy-load';
 	import FilesOverlay from './MessageInput/FilesOverlay.svelte';
 	import Commands from './MessageInput/Commands.svelte';
@@ -1956,19 +1955,6 @@
 												</svg>
 											</button>
 										</InputMenu>
-
-										{#if $config?.features?.enable_douyin_source && $douyinSearch}
-											<button
-												type="button"
-												class="flex items-center gap-1 rounded-full border border-gray-200 px-2 py-1 text-xs text-gray-700 hover:bg-gray-50 dark:border-gray-700 dark:text-gray-200 dark:hover:bg-gray-800"
-												title="抖音来源已开启：点一下关闭"
-												aria-label="关闭抖音来源"
-												on:click={() => douyinSearch.set(false)}
-												data-halo-douyin-chip
-											>
-												<span>抖音</span><span aria-hidden="true">×</span>
-											</button>
-										{/if}
 
 										{#if $config?.features?.enable_image_generation && ($_user.role === 'admin' || $_user?.permissions?.features?.image_generation) && (imageGenerationEnabled || imageGenerationPanelOpen)}
 											{#if imageGenerationEnabled}

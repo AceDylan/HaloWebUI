@@ -25,8 +25,7 @@ def register(ctx: Any) -> None:
     ctx.register_hook("pre_gateway_dispatch", remote.on_pre_gateway_dispatch)
     for name, description in (("answer", "精答：/answer 问题，挑最合适的助手回答"),
                               ("discuss", "讨论：/discuss 问题，几个模型讨论出结论"),
-                              ("auto", "自动分流：/auto 问题，自动交给精答/讨论/协作台"),
-                              ("douyin", "抖音调研：/douyin [图] 主题，搜作品和博主写成报告（可附图）")):
+                              ("auto", "自动分流：/auto 问题，自动交给精答/讨论/协作台")):
         ctx.register_command(name, remote.command_fallback, description=description)
     ctx.register_platform_handler("telegram", remote.install)
     ctx.register_platform_handler("qqbot", remote.install)

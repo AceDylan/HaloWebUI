@@ -168,39 +168,6 @@ async def _inspect(request):
     return _json_response(result)
 
 
-async def _douyin(request):
-    """HaloWebUI's 抖音来源: Douyin searched on the host (douyin.py); a needed QR login goes to the owner's Telegram."""
-    from . import douyin
-
-    data = await _body(request)
-    keywords = [" ".join(str(k).split())[:50] for k in (data.get("keywords") or []) if str(k).strip()][:3]
-    item_ids = [str(x).strip()[:200] for x in (data.get("item_ids") or []) if str(x).strip()][:8]
-    if not keywords and not item_ids:
-        return _error(400, "keywords or item_ids is required")
-    question = str(data.get("question") or "")[:500]
-    include_images = bool(data.get("include_images"))
-    try:
-        max_images = max(1, min(int(data.get("max_images") or 6), 12))
-    except (TypeError, ValueError):
-        max_images = 6
-    try:
-        days = int(data.get("days") or 0)
-    except (TypeError, ValueError):
-        days = 0
-    result = await asyncio.to_thread(
-        douyin.research,
-        keywords,
-        owner=_owner(request),
-        question=question,
-        include_images=include_images,
-        max_images=max_images,
-        item_ids=item_ids or None,
-        sort=str(data.get("sort") or "relevance"),
-        days=days,
-    )
-    return _json_response(result)
-
-
 async def _create(request):
     from .teams import create_team
 
@@ -664,7 +631,6 @@ def install(app: Any, adapter: Any) -> None:
     router.add_get(base + "/plan/progress", _wrap(adapter, _plan_progress))
     router.add_post(base + "/plan", _wrap(adapter, _plan))
     router.add_post(base + "/inspect", _wrap(adapter, _inspect))
-    router.add_post(base + "/douyin", _wrap(adapter, _douyin))
     router.add_post(base + "/notify", _wrap(adapter, _notify))
     router.add_post(base + "/studio-ask", _wrap(adapter, _studio_ask_start))
     router.add_get(base + "/studio-ask/{job_id:[0-9a-f]{32}}", _wrap(adapter, _studio_ask_get))

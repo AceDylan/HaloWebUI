@@ -914,7 +914,8 @@ async def _import_session(
         "imported_turns": 0,
     }
     if existing is not None and not imported_chat_untouched(existing.chat, existing.meta):
-        return unchanged
+        # Continued here: never overwritten; the page says so (TaskInboxModal).
+        return {**unchanged, "continued_here": True}
     if existing is None and Chats.get_chat_by_id(session_id) is not None:
         raise HermesSessionsError(409, "this hermes session is already another user's chat")
 

@@ -114,6 +114,23 @@
 		clearArm();
 	}
 
+	// Telegram / QQ runners report no events here: while one is going and the inbox is open,
+	// re-read it so its step and "在做" stay current (stops when it closes or nothing runs).
+	const LIVE_REFRESH_MS = 15000;
+	let liveTimer: ReturnType<typeof setInterval> | null = null;
+	$: watchLive = show && Boolean(inbox?.running.some((item) => item.id.startsWith('runner-stat:')));
+	$: if (watchLive && !liveTimer) {
+		liveTimer = setInterval(() => {
+			if (!loading && document.visibilityState === 'visible') void load();
+		}, LIVE_REFRESH_MS);
+	} else if (!watchLive && liveTimer) {
+		clearInterval(liveTimer);
+		liveTimer = null;
+	}
+	onDestroy(() => {
+		if (liveTimer) clearInterval(liveTimer);
+	});
+
 	$: allItems = inbox ? [...inbox.attention, ...inbox.running, ...inbox.ended] : [];
 	$: hasCrossChannel = allItems.some((item) => item.source !== 'web');
 	$: availableSources = (['all', 'web', 'telegram', 'qqbot', 'cli'] as SourceFilter[]).filter(
@@ -163,6 +180,9 @@
 			try {
 				const result = await importHermesSession(localStorage.token, item.session_id);
 				if (result?.created) dispatch('change');
+				if (result?.continued_here) {
+					toast.info('这条对话已在网页里续聊过，没有用 Telegram / QQ 的新内容覆盖');
+				}
 				show = false;
 				if ($mobile) showSidebar.set(false);
 				await goto(`/c/${result.chat_id}`);
@@ -448,14 +468,22 @@
 											<span class="min-w-0 truncate">· {item.summary}</span>
 										{/if}
 									</div>
+									{#if item.activity}
+										<div
+											class="mt-0.5 line-clamp-2 break-words text-xs text-gray-600 dark:text-gray-300"
+											data-halo-task-inbox-activity
+										>
+											在做：{item.activity}
+										</div>
+									{/if}
 								</div>
 
 								<span class="mt-0.5 shrink-0 text-xs text-gray-400 dark:text-gray-500">
 									{#if importingId === item.id}
 										<Spinner className="size-3.5" />
-									{:else if item.session_id && !item.imported}
+									{:else if item.session_id && !item.imported && item.kind === 'session'}
 										导入并打开 →
-									{:else if item.href}
+									{:else if item.href || item.session_id}
 										打开 →
 									{:else}
 										去会话查看 →

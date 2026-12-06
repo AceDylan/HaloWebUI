@@ -146,7 +146,9 @@
 		},
 		onUnauthorized: () => {
 			localStorage.removeItem('token');
-			const here = `${window.location.pathname}${window.location.search}`;
+			// Keep a fragment, except /auth's own (an OAuth token or the Hub's sign-in ticket).
+			const fragment = window.location.pathname === '/auth' ? '' : window.location.hash;
+			const here = `${window.location.pathname}${window.location.search}${fragment}`;
 			// framed by the Bookmark Hub: it signs this tab in again (see hub-embed)
 			requestHubReauth(null, window.location.pathname);
 			window.location.replace(`/auth?redirect=${encodeURIComponent(here)}`);
@@ -825,7 +827,9 @@
 			if ($config) {
 				await setupSocket($config.features?.enable_websocket ?? true);
 
-				const currentUrl = `${window.location.pathname}${window.location.search}`;
+				// The fragment too (a message anchor in a shared link); /auth never redirects
+				// (signInOptional), so its OAuth token / Hub ticket fragment is not carried along.
+				const currentUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
 				const encodedUrl = encodeURIComponent(currentUrl);
 				const onAuthPage = $page.url.pathname === '/auth';
 				// A shared-chat link is readable signed out: no sign-in redirect there.

@@ -239,4 +239,56 @@ describe('TaskInboxModal', () => {
 		expect(modal().querySelector('[data-halo-task-inbox-empty]').textContent).toContain('当前没有进行中的任务');
 		expect(toast.success).toHaveBeenCalled();
 	});
+
+	it('shows what a Telegram runner is doing and opens its conversation on click', async () => {
+		const now = Math.floor(Date.now() / 1000);
+		const sid = '20261206_203339_a2435e94';
+		toast.info.mockReset();
+		api.getTaskInbox.mockResolvedValue({
+			days: 7,
+			attention: [],
+			running: [
+				{
+					id: 'runner-stat:20261206-204146-39f8a675',
+					bucket: 'running',
+					kind: 'runner',
+					source: 'telegram',
+					title: 'TG 下的任务',
+					status: 'running',
+					status_label: 'officlaude运行中',
+					summary: 'HaloWebUI · 已运行 12 分钟 · 第 198 步',
+					activity: '正在改收件箱',
+					href: null,
+					session_id: sid,
+					run_id: '20261206-204146-39f8a675',
+					agent: 'officlaude',
+					timestamp: now - 720
+				}
+			],
+			ended: [],
+			counts: { attention: 0, running: 1, ended: 0 }
+		});
+		api.importHermesSession.mockResolvedValue({
+			chat_id: sid,
+			title: 'TG',
+			created: false,
+			imported_turns: 0,
+			continued_here: true
+		});
+
+		await mount();
+		const modal = () => document.body.querySelector('[data-halo-task-inbox-modal]') as HTMLElement;
+		const itemSel = '[data-halo-task-inbox-item="runner-stat:20261206-204146-39f8a675"]';
+		await until(() => !!modal().querySelector(`${itemSel} [data-halo-task-inbox-activity]`));
+		const item = modal().querySelector(itemSel) as HTMLElement;
+		expect(item.querySelector('[data-halo-task-inbox-activity]')?.textContent?.trim()).toBe('在做：正在改收件箱');
+		expect(item.textContent).toContain('第 198 步');
+		expect(item.textContent).toContain('打开 →');
+
+		(item.querySelector('button') as HTMLButtonElement).click();
+		await until(() => nav.goto.mock.calls.length === 1);
+		expect(api.importHermesSession).toHaveBeenCalledWith('tok', sid);
+		expect(nav.goto).toHaveBeenCalledWith(`/c/${sid}`);
+		expect(toast.info).toHaveBeenCalled();
+	});
 });

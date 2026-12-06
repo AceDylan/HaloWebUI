@@ -86,6 +86,7 @@
 		type PersistedSelectionThreads
 	} from '$lib/utils/selection-threads';
 	import { refreshHermesActivitySoon } from '$lib/utils/hermes-activity';
+	import { resolveHermesSessionChat } from '$lib/utils/hermes-session-link';
 	import { sourcesHistoryNote } from '$lib/utils/citations';
 	import { getModelChatDisplayName } from '$lib/utils/model-display';
 	import { createComposerStatePersister } from '$lib/utils/composer-state-persist';
@@ -4287,9 +4288,23 @@
 
 		// 用局部变量接收,确认 token 仍有效后再写入组件级 chat 变量,
 		// 避免慢加载返回时把旧对话的 chat 对象写回(影响分享/菜单/initChatHandler 等)。
-		const loadedChat = await getChatById(localStorage.token, targetChatId).catch(() => null);
+		const fetchedChat = await getChatById(localStorage.token, targetChatId).catch(() => null);
 
 		if (isStale()) return null;
+
+		// /c/<hermes session id> (the link under a Telegram / QQ runner report): import that
+		// conversation when it is not here yet; refresh it in the background when it is.
+		const { chat: loadedChat, imported } = await resolveHermesSessionChat(
+			localStorage.token,
+			targetChatId,
+			fetchedChat
+		);
+		if (isStale()) return null;
+		if (imported) {
+			void getChatList(localStorage.token, $currentChatPage)
+				.then((list) => chats.set(list))
+				.catch(() => {});
+		}
 
 		// A 讨论台 discussion is a chat too (title, folders, search); it is read in its room.
 		if (loadedChat?.chat?.discussionRoom) {

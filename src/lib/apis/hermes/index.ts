@@ -181,6 +181,8 @@ export type TaskInboxItem = {
 	status: string;
 	status_label: string;
 	summary?: string;
+	/** Cross-channel runner still going: what it last said it is doing (Hermes run_stats progress). */
+	activity?: string;
 	href?: string | null;
 	chat_id?: string | null;
 	session_id?: string | null;
@@ -275,7 +277,15 @@ export const removeTaskInboxItem = async (
 export const importHermesSession = async (
 	token: string,
 	sessionId: string
-): Promise<{ chat_id: string; title: string; created: boolean; imported_turns: number }> => {
+): Promise<{
+	chat_id: string;
+	title: string;
+	created: boolean;
+	updated?: boolean;
+	imported_turns: number;
+	/** Continued in HaloWebUI since the import: left as it is, Hermes' newer turns not brought in. */
+	continued_here?: boolean;
+}> => {
 	const res = await fetch(
 		`${WEBUI_API_BASE_URL}/hermes/sessions/${encodeURIComponent(sessionId)}/import`,
 		{

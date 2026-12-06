@@ -879,7 +879,7 @@ def test_reimport_leaves_a_chat_continued_here_alone(monkeypatch, chat_db):
     result = asyncio.run(hs.import_session(None, SimpleNamespace(id="u1"), session_id=sid))
 
     assert result == {"chat_id": sid, "title": "/reclaude 梳理", "created": False,
-                      "updated": False, "imported_turns": 0}
+                      "updated": False, "imported_turns": 0, "continued_here": True}
     assert fetched == []
     assert chat_db.get(sid, "u1").chat["history"] == chat["history"]
 

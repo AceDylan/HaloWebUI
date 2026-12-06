@@ -94,6 +94,63 @@ def _normalize_source(raw: Any) -> str:
     return _RUNNER_PLATFORM_TO_SOURCE.get(key, "web")
 
 
+# Runners that stop moving this long read as stuck (Hermes' QUIET_SECONDS, the web banner's rule).
+RUNNER_QUIET_SECONDS = 7 * 60
+_IMPORTABLE_SOURCES = {"telegram", "qqbot"}
+
+
+def _runner_session_id(run: dict, source: str) -> Optional[str]:
+    """The Telegram / QQ conversation that launched a runner run (Hermes' origin_session_id):
+    opening the item imports it as /c/<id>. None for web / CLI / cron launches."""
+    from open_webui.utils.hermes_sessions import SESSION_ID_RE
+
+    sid = str(run.get("origin_session_id") or "").strip()
+    if source not in _IMPORTABLE_SOURCES or not SESSION_ID_RE.match(sid) or sid.startswith("cron_"):
+        return None
+    return sid
+
+
+def _span(seconds: float) -> str:
+    minutes = int(max(0.0, seconds) // 60)
+    if minutes < 1:
+        return "不到 1 分钟"
+    if minutes < 60:
+        return f"{minutes} 分钟"
+    hours, minutes = divmod(minutes, 60)
+    return f"{hours} 小时 {minutes} 分" if minutes else f"{hours} 小时"
+
+
+def _live_runner(progress: dict, agent: str, project: str, started: float, now: float) -> dict:
+    """status_label / summary / activity of a runner run Hermes reports as still going
+    (run_stats' ``progress``: running, or parked / queued until the quota resets)."""
+    state = str(progress.get("state") or "running")
+    until = str(progress.get("until") or "").strip()
+    if state == "waiting_quota":
+        return {
+            "status_label": f"{agent} 额度用完，等待续跑",
+            "summary": " · ".join(p for p in (project, f"约 {until} 自动接着跑" if until else "额度恢复后自动接着跑") if p),
+            "activity": "",
+        }
+    if state == "queued":
+        return {
+            "status_label": f"{agent} 排队等额度",
+            "summary": " · ".join(p for p in (project, f"{until} 额度重置后开始" if until else "额度重置后开始") if p),
+            "activity": "",
+        }
+    parts = [project, f"已运行 {_span(now - started)}" if started else ""]
+    step = progress.get("step")
+    if isinstance(step, (int, float)) and step > 0:
+        parts.append(f"第 {int(step)} 步")
+    quiet = progress.get("quiet_s")
+    if isinstance(quiet, (int, float)) and quiet >= RUNNER_QUIET_SECONDS:
+        parts.append(f"⚠️ {_span(quiet)}没有新进度")
+    return {
+        "status_label": f"{agent}运行中",
+        "summary": " · ".join(p for p in parts if p),
+        "activity": _clip(progress.get("activity"), 160),
+    }
+
+
 def _chat_summaries(chat_ids: set[str], user_id: str) -> dict[str, dict]:
     """Read id, title, updated_at, meta (never full chat JSON) for a bounded set of chats."""
     if not chat_ids:
@@ -619,6 +676,11 @@ async def _collect_upstream_hermes(
         agent = str(r.get("agent") or "runner")
         title = _resolve_runner_title(r, runs_by_id)
         project = str(r.get("project") or "").strip()
+        session_id = _runner_session_id(r, source)
+        progress = r.get("progress") if isinstance(r.get("progress"), dict) else None
+        # A Hermes that reports progress says None for a "running" run whose runner is gone,
+        # so only older ones need the 6-hour guess below.
+        reports_liveness = "progress" in r
 
         if status == "question":
             attention.append({
@@ -631,12 +693,27 @@ async def _collect_upstream_hermes(
                 "status_label": "等你回答",
                 "summary": " · ".join(p for p in (agent, project, "任务在等你决定") if p),
                 "href": None,
+                "session_id": session_id,
                 "run_id": rid,
                 "agent": agent,
                 "timestamp": ended_at or started,
                 "recovery": "continue",
             })
-        elif status == "running" and not has_ended and (not started or now - started <= STALE_RUNNER_SECONDS):
+        elif progress is not None or (
+            status == "running"
+            and not has_ended
+            and not reports_liveness
+            and (not started or now - started <= STALE_RUNNER_SECONDS)
+        ):
+            live = (
+                _live_runner(progress, agent, project, started, now)
+                if progress is not None
+                else {
+                    "status_label": f"{agent}运行中",
+                    "summary": " · ".join(p for p in (project, f"{r['turns']} 轮" if r.get("turns") else "") if p),
+                    "activity": "",
+                }
+            )
             running.append({
                 "id": f"runner-stat:{rid}",
                 "bucket": "running",
@@ -644,9 +721,9 @@ async def _collect_upstream_hermes(
                 "source": source,
                 "title": title,
                 "status": "running",
-                "status_label": f"{agent}运行中",
-                "summary": " · ".join(p for p in (project, f"{r['turns']} 轮" if r.get("turns") else "") if p),
+                **live,
                 "href": None,
+                "session_id": session_id,
                 "run_id": rid,
                 "agent": agent,
                 "timestamp": started,
@@ -678,6 +755,7 @@ async def _collect_upstream_hermes(
                     if p
                 ),
                 "href": None,
+                "session_id": session_id,
                 "run_id": rid,
                 "agent": agent,
                 "timestamp": ended_at or started,

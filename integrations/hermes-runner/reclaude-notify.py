@@ -95,6 +95,10 @@ LAUNCH_REPLY_POLL_SECONDS = 2
 # it; the job's execution stays claimed/running in cron/executions.db until then.
 CRON_SESSION_RE = re.compile(r"^cron_(.+)_\d{8}_\d{6}$")
 CRON_DELIVERY_WAIT_SECONDS = 180
+# HaloWebUI's address for a link under a Telegram / QQ report: halo-teams.json's
+# halowebui.public_url; /c/<session id> there imports that conversation and opens it.
+HALO_TEAMS_CONFIG = os.path.join(os.environ.get("HERMES_HOME") or "/root/.hermes", "halo-teams.json")
+WEB_SESSION_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$")  # HaloWebUI's SESSION_ID_RE
 STATUS_LABELS = {
     "success": ("✅", "已完成"),
     "question": ("❓", "等你决定"),
@@ -734,7 +738,7 @@ def media_lines(body, shown, run_dir):
 
 
 def build_digest(run_id, status, run_dir, session_id, agent="reclaude", chat=False,
-                 max_chars=DIGEST_MAX_CHARS, followups=""):
+                 max_chars=DIGEST_MAX_CHARS, followups="", web_link=""):
     """The report as the user reads it: a status line, result.md, and what to do next.
 
     *chat* (a Telegram report): the next step is spelled as the command that goes straight
@@ -743,7 +747,8 @@ def build_digest(run_id, status, run_dir, session_id, agent="reclaude", chat=Fal
     The second line says who answered and what it took (model, turns, duration, cost,
     session); result.md's own header, which repeats that, is left out. Capped at
     *max_chars* (DIGEST_MAX_CHARS for a chat, more for HaloWebUI); a longer result keeps its
-    head and the quota footer and points at result.md for the rest.
+    head and the quota footer and points at result.md for the rest. *web_link* (a Telegram /
+    QQ report): the same conversation in HaloWebUI, one line above the quota footer.
     """
     result_path = os.path.join(run_dir, "result.md")
     icon, label = STATUS_LABELS.get(status, ("❌", f"没有正常完成（{status}）"))
@@ -837,6 +842,8 @@ def build_digest(run_id, status, run_dir, session_id, agent="reclaude", chat=Fal
             lines += ["", "最后几步：", "```", *progress, "```"]
     if followups:
         lines += ["", followups]
+    if web_link:
+        lines += ["", f"🌐 网页查看：{web_link}"]
     if footer:
         lines += ["", footer]
     return "\n".join(lines)
@@ -1054,10 +1061,25 @@ def file_run_videos(args, record, save, platform):
             save()
 
 
+def web_chat_url(session_id, config_path=None):
+    """HaloWebUI's page for the Telegram / QQ conversation *session_id* ("" without a
+    public_url, or for a cron session, which HaloWebUI does not import)."""
+    session_id = (session_id or "").strip()
+    if not WEB_SESSION_ID_RE.match(session_id) or CRON_SESSION_RE.match(session_id):
+        return ""
+    try:
+        with open(config_path or HALO_TEAMS_CONFIG, encoding="utf-8") as handle:
+            base = str((json.load(handle).get("halowebui") or {}).get("public_url") or "")
+    except (OSError, ValueError, AttributeError):
+        return ""
+    base = base.strip().rstrip("/")
+    return f"{base}/c/{session_id}" if base.startswith(("https://", "http://")) else ""
+
+
 def deliver_direct(args, record, save, platform, chat_id, session_id, agent_session):
     """Report a detached run to its gateway chat, retrying like the HaloWebUI path."""
     digest = build_digest(args.run_id, args.status, args.run_dir, agent_session, agent=args.agent, chat=True,
-                          followups=getattr(args, "followups", ""))
+                          followups=getattr(args, "followups", ""), web_link=web_chat_url(session_id))
     notice = build_session_notice(
         args.run_id, args.status, args.run_dir, agent_session, digest, agent=args.agent,
         answer_command=args.answer_command,

@@ -441,3 +441,63 @@ def test_remove_inbox_item_stops_local_work_and_persists_dismissal(monkeypatch):
     dismissed_map = {"hermes:c-reuse": now - 10}
     assert task_inbox._is_dismissed({"id": "hermes:c-reuse", "timestamp": now - 30}, dismissed_map) is True
     assert task_inbox._is_dismissed({"id": "hermes:c-reuse", "timestamp": now + 60}, dismissed_map) is False
+
+
+def test_task_inbox_cross_channel_runner_opens_its_session_and_shows_live_progress(monkeypatch):
+    now = time.time()
+
+    monkeypatch.setattr(hermes_agent, "list_active_runs", lambda uid: [])
+    monkeypatch.setattr(hermes_runner_progress, "list_runner_progress", lambda uid, now=None: [])
+    monkeypatch.setattr(work_activity, "list_work", lambda uid, skip: [])
+    monkeypatch.setattr(hermes_unread, "list_unread_chat_ids", lambda uid, limit=30: [])
+    monkeypatch.setattr(agent_teams.AgentTeams, "list_for_user", lambda uid, limit=25: [])
+    monkeypatch.setattr(video_tasks, "list_tasks", lambda uid, limit=15, since=None: [])
+    monkeypatch.setattr(auto_routes.AutoRoutes, "page", lambda *a, **k: [])
+    monkeypatch.setattr(Chats, "page_chats_with_meta_key", lambda *a, **k: ([], False))
+    monkeypatch.setattr(task_inbox, "_load_dismissed", lambda uid, now: {})
+
+    async def fake_list_sessions(req, user, *, source, limit=12, offset=0):
+        return {"sessions": []}
+
+    def run(rid, **fields):
+        return {"run_id": rid, "agent": "officlaude", "origin": "telegram", "parent_run": "",
+                "title": f"任务 {rid}", "started_at": now - 900, "ended_at": None, "project": "HaloWebUI",
+                "origin_session_id": "20261206_203339_a2435e94", **fields}
+
+    async def fake_runner_stats(req, user, days=7):
+        return {"days": days, "runs": [
+            run("r-live", status="running", progress={
+                "state": "running", "step": 42, "activity": "正在改收件箱", "quiet_s": 30}),
+            run("r-stuck", status="running", progress={
+                "state": "running", "step": 7, "activity": "", "quiet_s": 900}),
+            run("r-parked", status="error", ended_at=now - 60, progress={
+                "state": "waiting_quota", "until": "23:30"}),
+            # Hermes reports progress None: the runner is gone though meta still says running
+            run("r-dead", status="running", progress=None),
+            run("r-done", status="success", ended_at=now - 30, progress=None),
+            run("r-cron", status="success", ended_at=now - 30, progress=None,
+                origin_session_id="cron_abc_20261206_101500"),
+            run("r-web", status="success", ended_at=now - 30, progress=None, origin="api_server"),
+        ]}
+
+    monkeypatch.setattr(hermes_sessions, "list_sessions", fake_list_sessions)
+    monkeypatch.setattr(hermes_jobs, "runner_stats", fake_runner_stats)
+
+    result = asyncio.run(task_inbox.get_task_inbox(SimpleNamespace(), SimpleNamespace(id="u1", role="admin"), days=7))
+    running = {i["run_id"]: i for i in result["running"]}
+    ended = {i["run_id"]: i for i in result["ended"]}
+
+    assert set(running) == {"r-live", "r-stuck", "r-parked"}
+    live = running["r-live"]
+    assert live["session_id"] == "20261206_203339_a2435e94" and live["href"] is None
+    assert live["status_label"] == "officlaude运行中"
+    assert live["summary"] == "HaloWebUI · 已运行 15 分钟 · 第 42 步"
+    assert live["activity"] == "正在改收件箱"
+    assert "⚠️ 15 分钟没有新进度" in running["r-stuck"]["summary"]
+    assert running["r-parked"]["status_label"] == "officlaude 额度用完，等待续跑"
+    assert "约 23:30 自动接着跑" in running["r-parked"]["summary"]
+
+    assert ended["r-dead"]["status_label"] == "已中断"
+    assert ended["r-done"]["session_id"] == "20261206_203339_a2435e94"
+    assert ended["r-cron"]["session_id"] is None
+    assert "r-web" not in ended

@@ -73,6 +73,7 @@ from open_webui.utils.hermes_sessions import (
     import_session,
     list_model_options,
     list_sessions,
+    schedule_imported_session_refresh,
     search_sessions,
     stop_background_runner,
     validate_session_id,
@@ -86,6 +87,7 @@ from open_webui.utils.task_inbox import (
 )
 from open_webui.utils.hermes_unread import list_unread_chat_ids, mark_read
 from open_webui.utils.hermes_runner_progress import (
+    TERMINAL_RUNNER_STATUSES,
     clear_runner_progress,
     list_runner_progress,
     record_runner_progress,
@@ -144,12 +146,17 @@ async def receive_hermes_notification(request: Request, form_data: HermesNotific
             step=form_data.step,
             last_activity=form_data.last_activity or "",
         )
+        refreshing = False
+        if entry is None and str(form_data.status or "").strip().lower() in TERMINAL_RUNNER_STATUSES:
+            # A Telegram / QQ run is over: bring its report into the imported conversation.
+            refreshing = schedule_imported_session_refresh(request, form_data.chat_id) is not None
         return {
             "status": True,
             "chat_id": form_data.chat_id,
             "run_id": form_data.run_id,
             "mode": "progress",
             "active": entry is not None,
+            "refreshing": refreshing,
         }
     if not form_data.prompt.strip():
         raise HTTPException(status_code=422, detail="prompt is required")

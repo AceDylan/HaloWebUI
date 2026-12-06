@@ -1026,6 +1026,47 @@ def folder_inputs(chat: Optional[dict]) -> tuple[list[dict], int, Optional[str]]
     return excerpts, count, leaf
 
 
+_session_refresh_tasks: dict[str, asyncio.Task] = {}
+# Asked again while a refresh ran (the reporter's "over" usually comes before the report is
+# delivered, the notifier's after): that refresh goes once more when it is done.
+_session_refresh_again: set[str] = set()
+
+
+def schedule_imported_session_refresh(request, chat_id: str) -> Optional[asyncio.Task]:
+    """A Telegram / QQ runner's report reached its conversation (reclaude-notify.py posts
+    mode=progress, finished, for the session): when that conversation is imported here,
+    re-import it in the background so the report shows in the chat too. import_session
+    leaves a chat continued here alone and tells open tabs to reload. One at a time per chat."""
+    if not SESSION_ID_RE.match(chat_id or ""):
+        return None
+    if chat_id in _session_refresh_tasks:
+        _session_refresh_again.add(chat_id)
+        return _session_refresh_tasks[chat_id]
+    chat = Chats.get_chat_by_id(chat_id)
+    if chat is None or not (chat.meta or {}).get(HERMES_SESSION_META_KEY):
+        return None
+    from open_webui.models.users import Users
+
+    user = Users.get_user_by_id(chat.user_id)
+    if user is None:
+        return None
+
+    async def refresh() -> None:
+        while True:
+            _session_refresh_again.discard(chat_id)
+            try:
+                await import_session(request, user, session_id=chat_id)
+            except Exception as e:  # the report is in Telegram / QQ either way
+                log.info("hermes session %s: refresh after a runner report failed: %s", chat_id, e)
+            if chat_id not in _session_refresh_again:
+                return
+
+    task = asyncio.create_task(refresh())
+    _session_refresh_tasks[chat_id] = task
+    task.add_done_callback(lambda _task: _session_refresh_tasks.pop(chat_id, None))
+    return task
+
+
 def schedule_import_folder(request, user, chat_id: str, *, refreshed: bool) -> Optional[asyncio.Task]:
     """Sort an imported chat into one of the person's folders in the background,
     on the ordinary chat's rules (utils/folder_assignment.py, ``on_import``).

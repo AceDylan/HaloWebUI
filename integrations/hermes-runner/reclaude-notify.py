@@ -1061,6 +1061,35 @@ def file_run_videos(args, record, save, platform):
             save()
 
 
+# Telling HaloWebUI the report is in the Telegram / QQ conversation must never hold the run up.
+WEB_REFRESH_TIMEOUT_SECONDS = 10
+
+
+def refresh_web_chat(args, record, save, session_id):
+    """After the report reached Telegram / QQ: tell HaloWebUI the run is over (mode=progress,
+    finished, for the conversation's session id). It drops the run's progress bar and, when
+    that conversation is imported there, brings the report in. Best effort."""
+    session_id = (session_id or "").strip()
+    if not WEB_SESSION_ID_RE.match(session_id) or CRON_SESSION_RE.match(session_id):
+        return
+    try:
+        config, _ = load_config(args.config_file)
+        url = config.get("HALOWEBUI_NOTIFY_URL", "").strip()
+        token = config.get("HALOWEBUI_NOTIFY_TOKEN", "").strip()
+        if not url or not token:
+            return
+        payload = {"chat_id": session_id, "run_id": args.run_id, "mode": "progress", "agent": args.agent,
+                   "source": args.agent, "status": "finished", "runner_status": args.status}
+        status, body = post_notification(url, token, payload, user_agent=f"{args.runner_name}/1.0",
+                                         timeout=WEB_REFRESH_TIMEOUT_SECONDS)
+        record["web_refresh"] = {"http_status": status}
+    except urllib.error.HTTPError as exc:
+        record["web_refresh"] = {"http_status": exc.code}
+    except Exception as exc:  # never let HaloWebUI cost the report
+        record["web_refresh"] = {"error": str(exc)[:200]}
+    save()
+
+
 def web_chat_url(session_id, config_path=None):
     """HaloWebUI's page for the Telegram / QQ conversation *session_id* ("" without a
     public_url, or for a cron session, which HaloWebUI does not import)."""
@@ -1385,6 +1414,8 @@ def notify(args):
                 save()
                 return 0
             result = deliver_direct(args, record, save, source, chat_id, session_id, agent_session)
+            if record.get("delivered_at") or record.get("uncertain"):
+                refresh_web_chat(args, record, save, session_id)
             file_run_videos(args, record, save, source)
             return result
         record["skipped"] = f"origin is {source}; gateway delivers"

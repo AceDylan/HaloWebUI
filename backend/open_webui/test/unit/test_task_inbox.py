@@ -482,8 +482,15 @@ def test_task_inbox_cross_channel_runner_opens_its_session_and_shows_live_progre
 
     monkeypatch.setattr(hermes_sessions, "list_sessions", fake_list_sessions)
     monkeypatch.setattr(hermes_jobs, "runner_stats", fake_runner_stats)
+    seeded = []
+    monkeypatch.setattr(hermes_runner_progress, "record_runner_progress", lambda **kw: seeded.append(kw))
 
     result = asyncio.run(task_inbox.get_task_inbox(SimpleNamespace(), SimpleNamespace(id="u1", role="admin"), days=7))
+    # The imported conversation's progress bar gets the live runs at once
+    by_run = {kw["run_id"]: kw for kw in seeded}
+    assert set(by_run) == {"r-live", "r-stuck", "r-parked"}
+    assert by_run["r-live"]["chat_id"] == "20261206_203339_a2435e94"
+    assert by_run["r-live"]["step"] == 42 and by_run["r-live"]["last_activity"] == "正在改收件箱"
     running = {i["run_id"]: i for i in result["running"]}
     ended = {i["run_id"]: i for i in result["ended"]}
 

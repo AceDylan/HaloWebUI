@@ -160,11 +160,22 @@ def test_progress_reports_show_as_background_runs_until_the_report(monkeypatch):
         started_at=1000.0, step=198, last_activity="Bash: npm   test",
     )
     result = asyncio.run(hermes_router.receive_hermes_notification(request, form))
-    assert result == {"status": True, "chat_id": "c1", "run_id": "r1", "mode": "progress", "active": True}
+    assert result == {"status": True, "chat_id": "c1", "run_id": "r1", "mode": "progress", "active": True,
+                      "refreshing": False}
     runs = progress.list_runner_progress("u1")
     assert runs[0]["agent"] == "reclaude" and runs[0]["step"] == 198
     assert runs[0]["last_activity"] == "Bash: npm test"
     assert progress.list_runner_progress("someone-else") == []
+
+    # A Telegram / QQ run is over (its reporter / notifier): progress gone, conversation refreshed.
+    refreshed = []
+    monkeypatch.setattr(hermes_router, "schedule_imported_session_refresh",
+                        lambda req, chat_id: refreshed.append(chat_id) or object())
+    form = hermes_router.HermesNotificationForm(chat_id="c1", run_id="r1", mode="progress", status="finished")
+    result = asyncio.run(hermes_router.receive_hermes_notification(request, form))
+    assert result["active"] is False and result["refreshing"] is True and refreshed == ["c1"]
+    assert progress.list_runner_progress("u1") == []
+    progress.record_runner_progress(chat_id="c1", run_id="r1", agent="reclaude", started_at=1000.0)
 
     # The final report clears it.
     form = hermes_router.HermesNotificationForm(

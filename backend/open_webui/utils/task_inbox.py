@@ -153,6 +153,27 @@ def _live_runner(progress: dict, agent: str, project: str, started: float, now: 
     }
 
 
+def _seed_runner_progress(session_id: str, run_id: str, agent: str, started: float, progress: dict, live: dict) -> None:
+    """Show a Telegram / QQ run Hermes reports as going on its conversation's progress bar
+    (record_runner_progress ignores a conversation not imported here) — at once, instead of
+    at its reporter's next post, and also for runs started before they had one."""
+    from open_webui.utils.hermes_runner_progress import record_runner_progress
+
+    step = progress.get("step")
+    try:
+        record_runner_progress(
+            chat_id=session_id,
+            run_id=run_id,
+            agent=agent,
+            status="running",
+            started_at=started or None,
+            step=int(step) if isinstance(step, (int, float)) and step > 0 else None,
+            last_activity=live.get("activity") or live.get("summary") or "",
+        )
+    except Exception:
+        log.debug("task_inbox: seeding runner progress failed", exc_info=True)
+
+
 def _chat_summaries(chat_ids: set[str], user_id: str) -> dict[str, dict]:
     """Read id, title, updated_at, meta (never full chat JSON) for a bounded set of chats."""
     if not chat_ids:
@@ -260,15 +281,24 @@ def _collect_local(user_id: str, days: int, now: float) -> tuple[list[dict], lis
                 active_run_ids.add(rid)
             if not claim(f"runner:{rid or cid}", cid):
                 continue
+            started = _epoch(bg.get("started_at"))
             running.append({
                 "id": f"runner:{rid or cid}",
                 "bucket": "running",
                 "kind": "runner",
-                "source": "web",
+                "source": bg.get("source") or "web",
                 "title": bg.get("title") or f"{bg.get('agent') or '后台'}任务",
                 "status": "running",
                 "status_label": f"{bg.get('agent') or '后台'}运行中",
-                "summary": _clip(bg.get("last_activity") or (f"第 {bg['step']} 步" if bg.get("step") else "")),
+                "summary": " · ".join(
+                    p
+                    for p in (
+                        f"已运行 {_span(now - started)}" if started else "",
+                        f"第 {bg['step']} 步" if bg.get("step") else "",
+                    )
+                    if p
+                ),
+                "activity": _clip(bg.get("last_activity"), 160),
                 "href": f"/c/{cid}" if cid else None,
                 "chat_id": cid,
                 "run_id": rid or None,
@@ -716,6 +746,8 @@ async def _collect_upstream_hermes(
                     "activity": "",
                 }
             )
+            if session_id and progress is not None:
+                _seed_runner_progress(session_id, rid, agent, started, progress, live)
             running.append({
                 "id": f"runner-stat:{rid}",
                 "bucket": "running",

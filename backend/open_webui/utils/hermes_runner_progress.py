@@ -30,6 +30,12 @@ def _prune(now: float) -> None:
             _PROGRESS.pop(run_id, None)
 
 
+def _chat_source(chat) -> str:
+    imported = (getattr(chat, "meta", None) or {}).get("hermes_session") or {}
+    source = str(imported.get("source") or "").strip().lower() if isinstance(imported, dict) else ""
+    return source if source in ("telegram", "qqbot") else "web"
+
+
 def record_runner_progress(
     *,
     chat_id: str,
@@ -60,6 +66,8 @@ def record_runner_progress(
         "run_id": run_id,
         "chat_id": chat_id,
         "user_id": chat.user_id,
+        # A Telegram / QQ conversation imported here (its runs report to it since 2026-12-06).
+        "source": _chat_source(chat),
         "agent": str(agent or previous.get("agent") or "runner")[:32],
         "status": status[:32],
         "started_at": float(started_at) if started_at else previous.get("started_at"),

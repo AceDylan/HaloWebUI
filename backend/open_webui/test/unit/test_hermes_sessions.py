@@ -988,3 +988,41 @@ def test_a_wrapped_chat_continued_here_is_left_as_it_is(monkeypatch, chat_db):
 
     assert result["updated"] is False and result["created"] is False
     assert chat_db.get(sid, "u1").chat["history"] == chat["history"]
+
+
+def test_a_runner_report_refreshes_its_imported_conversation_in_the_background(monkeypatch, chat_db):
+    import open_webui.utils.hermes_sessions as hs
+    from open_webui.models.users import Users
+
+    sid = "20261206_203339_a2435e94"
+    chat, meta = _legacy_import(sid)
+    chat_db.seed(sid, chat, meta)
+    chat_db.seed("not-imported", {"title": "web", "history": {"messages": {}}}, {})
+    monkeypatch.setattr(Users, "get_user_by_id", lambda uid: SimpleNamespace(id=uid))
+    calls = []
+
+    async def scenario():
+        gate = asyncio.Event()
+
+        async def fake_import(request, user, *, session_id, model_id=None):
+            calls.append((user.id, session_id))
+            await gate.wait()
+            return {"chat_id": session_id}
+
+        monkeypatch.setattr(hs, "import_session", fake_import)
+        first = hs.schedule_imported_session_refresh(None, sid)
+        # asked again before it started: that one import covers it
+        assert hs.schedule_imported_session_refresh(None, sid) is first
+        await asyncio.sleep(0)
+        assert calls == [("u1", sid)]
+        # asked again while it runs (the reporter's "over", then the notifier's): once more after
+        assert hs.schedule_imported_session_refresh(None, sid) is first
+        gate.set()
+        await first
+        assert hs.schedule_imported_session_refresh(None, "not-imported") is None
+        assert hs.schedule_imported_session_refresh(None, "cron_x/../y") is None
+        assert hs.schedule_imported_session_refresh(None, "missing_session") is None
+
+    asyncio.run(scenario())
+    assert calls == [("u1", sid), ("u1", sid)]
+    assert hs._session_refresh_tasks == {} and hs._session_refresh_again == set()

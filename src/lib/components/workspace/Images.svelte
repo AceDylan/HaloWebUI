@@ -2116,7 +2116,7 @@
 		})
 	);
 
-	// A link with ?tab= followed while this page is open (the sidebar's 图库 from the workbench):
+	// A link with ?tab= followed while this page is open (the sidebar's 生图 from the gallery):
 	// SvelteKit keeps the page, so onMount does not read the address again.
 	afterNavigate(({ from, to }) => {
 		if (!from || !to || from.url.pathname !== to.url.pathname) return;

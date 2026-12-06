@@ -9,10 +9,10 @@
 	import { computeSidePopoverPosition } from '$lib/utils/sidebar-layout';
 
 	/**
-	 * 资料库: what was made — 图库 (the image studio's gallery tab), 视频库 (the video studio's
-	 * library tab) — and what is kept for reuse — 助手 (my assistants | built-in templates), 提示词,
-	 * (admins) 定时, Hermes' scheduled jobs. A row of equal tiles in the open sidebar, one popover
-	 * trigger in the rail.
+	 * 资料库: the workbenches — 精答, 讨论, 生图 (图库 is its tab), 视频 (视频库 is its tab) — and what
+	 * is kept for reuse — 助手 (my assistants | built-in templates), 提示词, (admins) 定时, Hermes'
+	 * scheduled jobs. Equal tiles, at most four a row, in the open sidebar; one popover trigger in
+	 * the rail.
 	 */
 	export let compact = false;
 	export let dense = false;
@@ -26,6 +26,8 @@
 		active: isAt(link, path)
 	}));
 	$: anyActive = links.some((link) => link.active);
+	// Four a row keep the labels whole in a 260px sidebar: the workbenches, then the rest below.
+	$: columns = Math.min(links.length, 4);
 
 	let popoverOpen = false;
 	let triggerEl: HTMLButtonElement | null = null;
@@ -250,10 +252,10 @@
 		{/if}
 	{/if}
 {:else if links.length}
-	<!-- Equal tiles, icon over label: five fit a 260px sidebar without wrapping (fewer share the row). -->
+	<!-- Equal tiles, icon over label, four a row (fewer share one row). -->
 	<div
 		class="{dense ? 'mb-1' : 'mb-1.5'} grid gap-1 px-2 text-gray-700 dark:text-gray-200"
-		style="grid-template-columns: repeat({links.length}, minmax(0, 1fr))"
+		style="grid-template-columns: repeat({columns}, minmax(0, 1fr))"
 		role="group"
 		aria-label="资料库"
 		data-sidebar-library-row
@@ -289,10 +291,16 @@
 	.halo-mode-tile {
 		--tile-hue: 215;
 	}
-	.halo-mode-tile[data-accent='gallery'] {
+	.halo-mode-tile[data-accent='answer'] {
+		--tile-hue: 200;
+	}
+	.halo-mode-tile[data-accent='discuss'] {
+		--tile-hue: 252;
+	}
+	.halo-mode-tile[data-accent='studio'] {
 		--tile-hue: 342;
 	}
-	.halo-mode-tile[data-accent='videos'] {
+	.halo-mode-tile[data-accent='video'] {
 		--tile-hue: 288;
 	}
 	.halo-mode-tile[data-accent='assistants'] {
@@ -317,7 +325,7 @@
 		background: hsl(var(--tile-hue) 85% 60% / 0.14);
 		border-color: hsl(var(--tile-hue) 85% 68% / 0.24);
 	}
-	/* touch: a taller target; the tiles stay one row */
+	/* touch: a taller target */
 	@media (pointer: coarse) {
 		.halo-mode-tile {
 			padding-top: 0.5rem;

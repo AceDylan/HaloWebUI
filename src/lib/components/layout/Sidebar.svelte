@@ -395,7 +395,7 @@
 		closeIfFloating();
 	};
 
-	// Going to 协作台 or to the library (图库 / 视频库 / 助手 / 提示词 / 定时) leaves the open chat.
+	// Going to 协作台 or to the library (精答 / 讨论 / 生图 / 视频 / 助手 / 提示词 / 定时) leaves the open chat.
 	const leaveChatForMode = () => {
 		selectedChatId = null;
 		chatId.set('');
@@ -1214,7 +1214,7 @@
 					onNavigate={leaveChatForMode}
 				/>
 			</div>
-			<!-- 资料库：图库 / 视频库 / 助手 / 提示词 / 定时。精答、讨论、协作从输入框的「方式」发起。 -->
+			<!-- 资料库：精答 / 讨论 / 生图 / 视频 工作台，助手 / 提示词 / 定时。对话里仍可用输入框的「方式」发起精答、讨论、协作。 -->
 			<SidebarLibrary dense={layout.compactExpanded} onNavigate={leaveChatForMode} />
 		{/if}
 

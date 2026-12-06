@@ -1,11 +1,11 @@
 // The places the sidebar leads to besides the chat list, with who may see them: 协作 (its own
-// page: teams run for a while and wait for approvals) and the library (图库 / 视频库 / 助手 /
-// 提示词 / 定时). 精答, 讨论 and 协作 are asked for from the composer's 方式; the ⌘K command palette
-// also reaches their records (精答记录 / 讨论记录). The sidebar rows and ⌘K both list these, so a
-// page added here shows up in both.
+// page: teams run for a while and wait for approvals) and the library — the workbenches 精答 /
+// 讨论 / 生图 / 视频, then what is kept for reuse (助手 / 提示词 / 定时). The composer's 方式
+// still starts 精答, 讨论 and 协作 from a chat. The sidebar rows and ⌘K both list these, so a page
+// added here shows up in both.
 //
-// /auto (自动分流工作台) and the studios' workbench tabs have no entry of their own any more: the
-// address still opens them, and records link there.
+// /auto (自动分流工作台) has no entry of its own any more: the address still opens it, and records
+// link there. 图库 / 视频库 are tabs inside the 生图 / 视频 workbenches.
 
 export type Destination = {
 	key: string;
@@ -34,7 +34,7 @@ export const teamsDestination = (config: ConfigLike): Destination | null =>
 			}
 		: null;
 
-/** The library row: what was made (图库 / 视频库) and what is kept for reuse (助手 / 提示词 / 定时). */
+/** The library: the workbenches (精答 / 讨论 / 生图 / 视频), then what is kept for reuse (助手 / 提示词 / 定时). */
 export const libraryDestinations = (config: ConfigLike, user: UserLike): Destination[] => {
 	const admin = user?.role === 'admin';
 	const perms = user?.permissions?.workspace ?? {};
@@ -43,18 +43,34 @@ export const libraryDestinations = (config: ConfigLike, user: UserLike): Destina
 		(admin || !!user?.permissions?.features?.image_generation);
 	return shown([
 		{
-			key: 'gallery',
-			href: '/workspace/images?tab=gallery',
-			label: '图库',
-			title: '图库：对话和生图工作台画过的图',
+			key: 'answer',
+			href: '/answer',
+			label: '精答',
+			title: '精答工作台：挑最合适的助手作答，精答记录也在这里',
+			match: ['/answer'],
+			show: true
+		},
+		{
+			key: 'discuss',
+			href: '/discuss',
+			label: '讨论',
+			title: '讨论工作台：几个模型轮流发言、给出结论，讨论记录也在这里',
+			match: ['/discuss'],
+			show: true
+		},
+		{
+			key: 'studio',
+			href: '/workspace/images?tab=workbench',
+			label: '生图',
+			title: '生图工作台：写提示词、加参考图出图，图库也在这里',
 			match: ['/workspace/images'],
 			show: images
 		},
 		{
-			key: 'videos',
-			href: '/workspace/videos?tab=library',
-			label: '视频库',
-			title: '视频库：Hermes 和 runner 做过的视频',
+			key: 'video',
+			href: '/workspace/videos',
+			label: '视频',
+			title: '视频工作台：交给 Hermes 或 runner 做视频，视频库也在这里',
 			match: ['/workspace/videos'],
 			show: true
 		},
@@ -85,27 +101,10 @@ export const libraryDestinations = (config: ConfigLike, user: UserLike): Destina
 	]);
 };
 
-/** ⌘K: every page above, and the records of 精答 / 讨论 (asked for from the composer). */
+/** ⌘K: 协作 and every page of the library. */
 export const paletteDestinations = (config: ConfigLike, user: UserLike): Destination[] => {
 	const teams = teamsDestination(config);
-	return [
-		{
-			key: 'answer',
-			href: '/answer',
-			label: '精答记录',
-			title: '精答记录：问过的问题、挑中的助手和回答',
-			match: ['/answer']
-		},
-		{
-			key: 'discuss',
-			href: '/discuss',
-			label: '讨论记录',
-			title: '讨论记录：讨论过的问题、各家发言和结论',
-			match: ['/discuss']
-		},
-		...(teams ? [teams] : []),
-		...libraryDestinations(config, user)
-	];
+	return [...(teams ? [teams] : []), ...libraryDestinations(config, user)];
 };
 
 export const isAt = (destination: Destination, path: string) =>

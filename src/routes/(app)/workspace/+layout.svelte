@@ -47,7 +47,7 @@
 		loaded = true;
 	});
 
-	// The image and video studios are chat modes (the sidebar opens them at 图库 / 视频库): they get a mode
+	// The image and video studios are chat modes (the sidebar's 生图 / 视频 open them): they get a mode
 	// page's header, like 讨论台 and 协作台, instead of a page title.
 	$: studio = $page.url.pathname.startsWith('/workspace/images');
 	$: videoStudio = $page.url.pathname.startsWith('/workspace/videos');

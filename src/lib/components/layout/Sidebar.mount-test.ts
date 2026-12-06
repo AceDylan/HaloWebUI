@@ -405,8 +405,8 @@ describe('Sidebar responsive layout (Fold6 / tablet / desktop)', () => {
 const keysOf = (root: ParentNode, selector: string, attr: string) =>
 	Array.from(root.querySelectorAll(selector)).map((el) => (el as HTMLElement).getAttribute(attr));
 
-describe('Sidebar entries: 新对话 + 协作, the library, nothing for the modes started from the composer', () => {
-	it('lays out the open sidebar: 协作 beside 新对话, one library row of five, no 自动 / 精答 / 讨论 / 生图 / 视频 tiles', async () => {
+describe('Sidebar entries: 新对话 + 协作, the library (workbenches first), no /auto', () => {
+	it('lays out the open sidebar: 协作 beside 新对话, the library four a row: 精答 / 讨论 / 生图 / 视频, then 助手 / 提示词 / 定时', async () => {
 		const root = await mountSidebar({ width: 1440, height: 900 });
 		const sidebar = root.querySelector('#sidebar') as HTMLElement;
 
@@ -417,32 +417,34 @@ describe('Sidebar entries: 新对话 + 协作, the library, nothing for the mode
 
 		const row = sidebar.querySelector('[data-sidebar-library-row]') as HTMLElement;
 		expect(keysOf(row, '[data-sidebar-library]', 'data-sidebar-library')).toEqual([
-			'gallery',
-			'videos',
+			'answer',
+			'discuss',
+			'studio',
+			'video',
 			'assistants',
 			'prompts',
 			'schedules'
 		]);
-		// equal columns: five share the 260px row without wrapping
-		expect(row.getAttribute('style')).toContain('repeat(5, minmax(0, 1fr))');
+		// equal columns, four a row: the labels stay whole in a 260px sidebar
+		expect(row.getAttribute('style')).toContain('repeat(4, minmax(0, 1fr))');
 		const href = (key: string) =>
 			row.querySelector(`[data-sidebar-library="${key}"]`)?.getAttribute('href');
-		expect(href('gallery')).toBe('/workspace/images?tab=gallery');
-		expect(href('videos')).toBe('/workspace/videos?tab=library');
+		expect(href('answer')).toBe('/answer');
+		expect(href('discuss')).toBe('/discuss');
+		expect(href('studio')).toBe('/workspace/images?tab=workbench');
+		expect(href('video')).toBe('/workspace/videos');
 		expect(
 			Array.from(row.querySelectorAll('[data-sidebar-library-label]')).map((el) =>
 				el.textContent?.trim()
 			)
-		).toEqual(['图库', '视频库', '助手', '提示词', '定时']);
+		).toEqual(['精答', '讨论', '生图', '视频', '助手', '提示词', '定时']);
 
-		// nothing leads to /auto, and the mode tiles are gone
+		// nothing leads to /auto
 		expect(sidebar.querySelector('a[href^="/auto"]')).toBeFalsy();
-		expect(sidebar.querySelector('a[href="/answer"]')).toBeFalsy();
-		expect(sidebar.querySelector('a[href="/discuss"]')).toBeFalsy();
 		expect(sidebar.querySelector('[data-sidebar-modes]')).toBeFalsy();
 	});
 
-	it('lays out the rail: 新对话, 搜索, divider, 协作, 资料库 (a menu of five), 历史, 运行中', async () => {
+	it('lays out the rail: 新对话, 搜索, divider, 协作, 资料库 (a menu of seven), 历史, 运行中', async () => {
 		const root = await mountSidebar({ width: 1440, height: 900 });
 		const sidebar = root.querySelector('#sidebar') as HTMLElement;
 		(sidebar.querySelector('#sidebar-collapse-button') as HTMLButtonElement).click();
@@ -477,8 +479,10 @@ describe('Sidebar entries: 新对话 + 协作, the library, nothing for the mode
 		expect(popover).toBeTruthy();
 		expect(popover.getAttribute('aria-label')).toBe('资料库');
 		expect(keysOf(popover, '[data-sidebar-library]', 'data-sidebar-library')).toEqual([
-			'gallery',
-			'videos',
+			'answer',
+			'discuss',
+			'studio',
+			'video',
 			'assistants',
 			'prompts',
 			'schedules'
@@ -499,7 +503,7 @@ describe('Sidebar entries: 新对话 + 协作, the library, nothing for the mode
 		expect(primaryRow.querySelector('#sidebar-new-chat-button')?.className).toContain('flex-1');
 		expect(
 			keysOf(sidebar, '[data-sidebar-library-row] [data-sidebar-library]', 'data-sidebar-library')
-		).toEqual(['videos']);
+		).toEqual(['answer', 'discuss', 'video']);
 		// no 协作 chip either
 		expect(keysOf(sidebar, '[data-sidebar-kind-chip]', 'data-sidebar-kind-chip')).toEqual([
 			'all',

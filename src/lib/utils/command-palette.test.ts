@@ -22,12 +22,18 @@ describe('paletteItems', () => {
 	it('lists every place and the recent chats before anything is typed', () => {
 		const items = paletteItems({ ...base, query: '' });
 		const labels = items.filter((i) => i.section === '跳转').map((i) => i.label);
-		expect(labels).toEqual(['新对话', '精答记录', '讨论记录', '协作', '图库', '视频库', '助手', '提示词', '定时', '任务收件箱', '收藏', '已归档的对话', '设置', '管理后台']);
+		expect(labels).toEqual(['新对话', '协作', '精答', '讨论', '生图', '视频', '助手', '提示词', '定时', '任务收件箱', '收藏', '已归档的对话', '设置', '管理后台']);
 		const hrefs = Object.fromEntries(items.map((i) => [i.label, i.href]));
-		expect(hrefs['精答记录']).toBe('/answer');
-		expect(hrefs['讨论记录']).toBe('/discuss');
-		expect(hrefs['图库']).toBe('/workspace/images?tab=gallery');
-		expect(hrefs['视频库']).toBe('/workspace/videos?tab=library');
+		expect(hrefs['精答']).toBe('/answer');
+		expect(hrefs['讨论']).toBe('/discuss');
+		expect(hrefs['生图']).toBe('/workspace/images?tab=workbench');
+		expect(hrefs['视频']).toBe('/workspace/videos');
+		// the old names still find the workbenches that hold them
+		const found = (query: string) => paletteItems({ ...base, query }).filter((i) => i.section === '跳转').map((i) => i.label);
+		expect(found('图库')).toEqual(['生图']);
+		expect(found('视频库')).toEqual(['视频']);
+		expect(found('精答记录')).toEqual(['精答']);
+		expect(found('讨论记录')).toEqual(['讨论']);
 		// 自动分流工作台 has no entry any more (the address still opens it)
 		expect(items.some((i) => i.href?.startsWith('/auto'))).toBe(false);
 		expect(items.filter((i) => i.section === '对话').map((i) => i.href)).toEqual(['/c/c1', '/discuss/d1']);
@@ -89,9 +95,9 @@ describe('paletteItems', () => {
 		expect(labels).not.toContain('定时');
 		expect(labels).not.toContain('管理后台');
 		expect(labels).not.toContain('协作');
-		expect(labels).not.toContain('图库');
+		expect(labels).not.toContain('生图');
 		expect(labels).toContain('提示词');
-		expect(labels).toContain('精答记录');
+		expect(labels).toContain('精答');
 	});
 
 	it('lists 收藏 only when something is kept', () => {

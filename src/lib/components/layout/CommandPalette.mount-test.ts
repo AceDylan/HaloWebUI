@@ -103,11 +103,11 @@ describe('CommandPalette', () => {
 	it('lists the places and recent chats, and Enter opens the one picked', async () => {
 		expect(ids().slice(0, 9)).toEqual([
 			'go:new',
+			'go:teams',
 			'go:answer',
 			'go:discuss',
-			'go:teams',
-			'go:gallery',
-			'go:videos',
+			'go:studio',
+			'go:video',
 			'go:assistants',
 			'go:prompts',
 			'go:schedules'
@@ -224,11 +224,11 @@ describe('CommandPalette', () => {
 		expect(get(stores.showTaskInbox)).toBe(true);
 	});
 
-	it('opens 图库 and the 精答 records from the palette', async () => {
+	it('opens the 生图 and 精答 workbenches from the palette, also by their old names', async () => {
 		await type('图库');
-		expect(ids()[0]).toBe('go:gallery');
+		expect(ids()[0]).toBe('go:studio');
 		await key('Enter');
-		expect(nav.goto).toHaveBeenCalledWith('/workspace/images?tab=gallery');
+		expect(nav.goto).toHaveBeenCalledWith('/workspace/images?tab=workbench');
 
 		stores.showCommandPalette.set(true);
 		await until(() => !!target.querySelector('[data-command-palette-input]'));

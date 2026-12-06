@@ -1,7 +1,8 @@
 <script lang="ts">
 	/**
 	 * Icons of the chat and its modes (对话 / Hermes / 精答 / 讨论 / 协作 / 生图 / 视频) and of the library
-	 * (图库 / 视频库 / 助手 / 提示词 / 定时), the same everywhere they appear. 图库 is the image icon at the end.
+	 * (精答 / 讨论 / 生图 / 视频 / 助手 / 提示词 / 定时), the same everywhere they appear. 生图 (studio) is
+	 * the image icon at the end.
 	 */
 	export let mode: 'chat' | 'answer' | 'discuss' | 'teams' | 'studio' | 'video' | 'gallery' | 'videos' | 'assistants' | 'prompts' | 'schedules' | string;
 	export let className = 'size-5';

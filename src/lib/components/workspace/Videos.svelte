@@ -909,7 +909,7 @@
 		replaceState(`${url.pathname}${url.search}`, {});
 	};
 
-	// The sidebar's 视频库 followed while this page is open: SvelteKit keeps the page, so onMount
+	// The sidebar's 视频 followed while this page is open: SvelteKit keeps the page, so onMount
 	// does not read the address again.
 	afterNavigate(({ from, to }) => {
 		if (!from || !to || from.url.pathname !== to.url.pathname) return;

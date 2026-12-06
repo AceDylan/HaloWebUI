@@ -372,21 +372,23 @@ def test_the_hermes_turn_waits_then_sends_the_enhanced_brief(monkeypatch):
     prep.JOBS.clear()
 
 
-def test_video_style_survives_planning_enhancement_and_background_fill():
+def test_video_settings_survive_planning_enhancement_and_background_fill():
     model = Model(enhanced={"idea": "贴纸画布逐站讲解太阳系", "notes": "", "sources": []})
     job = _job(idea="介绍太阳系")
     job.settings = (
-        "- 视觉风格：自动选择 → 需求提到「科普」，选贴纸科普（Sticker Explainer（回形针式），适合硬核科普）\n"
-        "- 风格特征：照片抠图加粗白描边成贴纸\n- 配色字体：底 #E9EEF2、强调色 #FF5A36\n"
-        "- 关键技法：大画布一镜到底，柱子生长、数字滚动\n- 验收：图表按比例\n"
-        "- 配色与字体偏好：米白与深绿，黑体\n- 配音：不要配音\n- 字幕：不要字幕\n- 时长：约 30 秒"
+        "- 画风：自动（剧本定稿后由制作者按剧本选；剧本写清每镜看到什么、情绪和光色基调即可，不指定渲染风格；用户原话里的画风要求照写）\n"
+        "- 配音：不要配音\n- 字幕：不要字幕\n- 时长：约 30 秒"
     )
     _run(job, prep.Tools(ask=model, model_name="gpt-chat"))
     assert job.status == "done"
     assert all(job.settings in messages[1]["content"] for messages in model.calls)
-    # the enhancer is told what the style's lines mean, under the names the workbench writes
+    # 2026-12-06: the art direction is the maker's, picked from the final script; the writer keeps
+    # the user's own visual words but names no rendering style of its own
     system = model.calls[-1][0]["content"]
-    assert all(name in system for name in ("风格特征", "配色", "关键技法", "验收"))
+    assert "画风：自动" in system and "NOT yours to fix" in system
+    assert "never name a rendering style" in system and "keep, word for word" in system
+    for retired in ("风格特征", "关键技法", "配色与外观偏好", "> preset >"):
+        assert retired not in system
     original = "/codex 请制作一个视频\n" + prep.PREP_MARK.format(id="a" * 32) + "\n## 要求\n" + job.settings
     filled = prep.fill_brief(original, job.result)
     assert filled.startswith("/codex 请制作一个视频")
@@ -427,13 +429,13 @@ def test_video_enhance_prompt_covers_douyin_viral_optimization():
     assert "25–35%" in system and "60/30/10" in system
     assert "制作路线" in system and "never ask for code-drawn people" in system
     assert "never several metaphors stacked" in system
-    # defaults per style, layered illustrated shots (not a slideshow of zooms)
-    assert "the style's defaults" in system and "explicit user wish overrides them" in system
+    # route per scene from the content, layered illustrated shots (not a slideshow of zooms)
+    assert "chosen per scene by its content" in system and "explicit user wish overrides these" in system
     assert "cut-out" in system and "background plate" in system and "never a slideshow" in system
     assert "no beat-flashing divider" in system
     for clutter in ("pop badges", "dense 3-layer staging", "visual anchor props", "rich and alive"):
         assert clutter not in system
-    assert "【美术规范与制作路线】" in system
+    assert "【画面基调与制作路线】" in system
     assert "GOLDEN 0–3 s ZERO-WAIT DUAL HOOK" in system
     assert "MID-VIDEO RETENTION HOOK" in system
     assert "3.8–4.8 Chinese chars/s" in system

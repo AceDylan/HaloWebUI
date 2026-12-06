@@ -400,7 +400,7 @@ describe('Videos', () => {
 		expect(entry.text.startsWith('/codex 请制作一个视频')).toBe(true);
 		expect(entry.text).toContain('用 30 秒讲讲番茄工作法');
 		// the choices are remembered for next time
-		expect(JSON.parse(localStorage.getItem('halo.videoStudio.settings')!)).toMatchObject({ maker: 'codex', v: 3 });
+		expect(JSON.parse(localStorage.getItem('halo.videoStudio.settings')!)).toMatchObject({ maker: 'codex', v: 4 });
 		const again = await mount();
 		expect(again.querySelector('[data-video-launch]').textContent).toContain('codex · 家里电脑');
 	});
@@ -628,86 +628,38 @@ describe('Videos', () => {
 	});
 });
 
-describe('Videos style presets', () => {
-	it('shows the auto pick, loads only the shown sample and keeps the pick after enhancement', async () => {
+describe('Videos art direction (2026-12-06: the maker picks it from the final script)', () => {
+	it('shows no style choices: the look follows the script, and an old stored style is not sent', async () => {
 		api.getVideoPage.mockResolvedValue({ items: [], next: null });
-		prepApi.startStudioPrep.mockResolvedValueOnce(prepJob());
-		const target = await mount();
-		expect(target.querySelectorAll('[data-video-style-grid] img').length).toBe(12);
-		let sample = target.querySelector('[data-video-style-sample]');
-		// Animation-first Douyin mode is on by default, so empty topic defaults to 日漫卡通
-		expect(sample.getAttribute('src')).toBe('/video-presets/v2/anime-cartoon.mp4');
-		expect(sample.getAttribute('preload')).toBe('none');
-		expect(sample.hasAttribute('autoplay')).toBe(false);
-		expect(target.querySelectorAll('[data-video-style-sample]').length).toBe(1);
-		// Category filter narrows to Anime (6) and MG (8) then back to all (12)
-		target.querySelector('[data-video-style-cat="anime"]').click();
-		await sleep(10);
-		expect(target.querySelectorAll('[data-video-style-grid] img').length).toBe(6);
-		target.querySelector('[data-video-style-cat="mg"]').click();
-		await sleep(10);
-		expect(target.querySelectorAll('[data-video-style-grid] img').length).toBe(8);
-		target.querySelector('[data-video-style-cat="all"]').click();
-		await sleep(10);
-		expect(target.querySelectorAll('[data-video-style-grid] img').length).toBe(12);
-		await typeIdea(target, '科普：一部手机里有多少种元素');
-		expect(target.querySelector('[data-video-style-auto]').getAttribute('data-video-style')).toBe('sticker');
-		expect(target.querySelector('[data-video-auto-pick]').textContent).toContain('贴纸科普');
-		sample = target.querySelector('[data-video-style-sample]');
-		expect(sample.getAttribute('src')).toBe('/video-presets/v2/sticker.mp4');
-		target.querySelector('[data-video-enhance]').click();
-		await sleep(30);
-		expect(prepApi.startStudioPrep.mock.calls[0][1].settings).toContain('选贴纸科普');
-		// the enhanced words do not move the pick, so the result is not stale
-		expect(target.querySelector('[data-video-idea]').value).toContain('增强后的需求');
-		expect(target.querySelector('[data-video-style-auto]').getAttribute('data-video-style')).toBe('sticker');
-		expect(target.querySelector('[data-video-prep-stale]')).toBeFalsy();
-		const appearance = target.querySelector('[data-video-appearance]');
-		appearance.value = '米白与深绿，黑体';
-		appearance.dispatchEvent(new Event('input'));
-		await sleep(10);
-		expect(target.querySelector('[data-video-prep-stale]')).toBeTruthy();
 		prepApi.startStudioPrep.mockResolvedValueOnce(prepJob({ id: 'b'.repeat(32), status: 'running', result: null }));
+		localStorage.setItem('halo.videoStudio.settings', JSON.stringify({ style: 'hanazi', customStyle: '暖色', appearance: '米白', v: 3 }));
+		const target = await mount();
+		for (const gone of ['[data-video-style]', '[data-video-style-grid]', '[data-video-style-sample]', '[data-video-appearance]', '[data-video-custom-style]', '[data-video-style-auto]'])
+			expect([gone, !!target.querySelector(gone)]).toEqual([gone, false]);
+		expect(target.querySelector('[data-video-art-auto]').textContent).toContain('画风随剧本');
+		await typeIdea(target, '科普：一部手机里有多少种元素');
+		expect(target.querySelector('[data-video-status]').textContent).toContain('画风按剧本自动选');
 		target.querySelector('[data-video-workbench]').dispatchEvent(new Event('submit'));
 		await sleep(20);
-		const form = prepApi.startStudioPrep.mock.calls[1][1];
-		expect(form.settings).toContain('关键技法：一张大画布一镜到底');
-		expect(form.settings).toContain('配色与外观偏好：米白与深绿，黑体');
-		expect(sent().text).toContain('实现路线：Remotion 大画布容器');
-		expect(sent().text).toContain('配色与外观偏好：米白与深绿，黑体');
-		expect(JSON.parse(localStorage.getItem('halo.videoStudio.settings')!).appearance).toBe('米白与深绿，黑体');
+		expect(prepApi.startStudioPrep.mock.calls[0][1].settings).toContain('- 画风：自动（剧本定稿后由制作者按剧本选');
+		const text = sent().text;
+		expect(text).toContain('美术方向：自动——剧本定稿后');
+		for (const old of ['视觉风格', '轻漫综艺', '贴纸科普', '配色与外观偏好', '自定义。暖色'])
+			expect([old, text.includes(old)]).toEqual([old, false]);
+		const stored = JSON.parse(localStorage.getItem('halo.videoStudio.settings')!);
+		expect('style' in stored || 'customStyle' in stored || 'appearance' in stored).toBe(false);
+		expect(stored.v).toBe(4);
 	});
 
-	it('a picked card is kept, sent and restored on the next visit', async () => {
-		api.getVideoPage.mockResolvedValue({ items: [], next: null });
-		localStorage.setItem('halo.videoStudio.settings', JSON.stringify({ style: 'ink' }));
-		const target = await mount();
-		// a retired preset comes back as 自动选择
-		expect(target.querySelector('[data-video-style="auto"]').getAttribute('aria-pressed')).toBe('true');
-		target.querySelector('[data-video-style="hanazi"]').click();
-		await sleep(10);
-		expect(target.querySelector('[data-video-style-auto]')).toBeFalsy();
-		expect(target.querySelector('[data-video-style-sample]').getAttribute('src')).toBe('/video-presets/v2/hanazi.mp4');
-		await typeIdea(target, '介绍黄山');
-		target.querySelector('[data-video-workbench]').dispatchEvent(new Event('submit'));
-		await sleep(10);
-		expect(prepApi.startStudioPrep.mock.calls[0][1].settings).toContain('视觉风格：轻漫综艺');
-		expect(sent().text).toContain('视觉风格：轻漫综艺（Variety Comic Stickers');
-		expect(JSON.parse(localStorage.getItem('halo.videoStudio.settings')!).style).toBe('hanazi');
-		const restored = await mount();
-		expect(restored.querySelector('[data-video-style="hanazi"]').getAttribute('aria-pressed')).toBe('true');
-	});
-
-	it('re-enhances after a style change while retaining edited text and original requirements', async () => {
+	it('re-enhances after a settings change while retaining edited text and original requirements', async () => {
 		api.getVideoPage.mockResolvedValue({ items: [], next: null });
 		prepApi.startStudioPrep.mockResolvedValueOnce(prepJob());
 		const target = await mount();
 		await typeIdea(target, '介绍番茄工作法');
-		target.querySelector('[data-video-style="flat"]').click();
 		target.querySelector('[data-video-enhance]').click();
 		await sleep(30);
 		await typeIdea(target, '增强后的需求：开场倒计时。手动补充：结尾留五秒总结。');
-		target.querySelector('[data-video-style="handdrawn"]').click();
+		target.querySelector('[data-video-length="60"]').click();
 		await sleep(10);
 		expect(target.querySelector('[data-video-prep-stale]').textContent).toContain('文字修改已保留');
 		prepApi.startStudioPrep.mockResolvedValueOnce(prepJob({ id: 'b'.repeat(32), status: 'running', result: null }));
@@ -715,16 +667,16 @@ describe('Videos style presets', () => {
 		await sleep(20);
 		expect(prepApi.startStudioPrep).toHaveBeenCalledTimes(2);
 		const form = prepApi.startStudioPrep.mock.calls[1][1];
-		expect(form.settings).toContain('视觉风格：手绘逐帧');
+		expect(form.settings).toContain('时长：约 1 分钟');
 		expect(form.idea).toContain('手动补充：结尾留五秒总结');
 		expect(form.idea).toContain('用户原话：\n介绍番茄工作法');
 		const text = sent().text;
-		expect(text).toContain('视觉风格：手绘逐帧');
+		expect(text).toContain('时长：约 1 分钟');
 		expect(text).toContain('## 设置已更新');
 		expect(text).toContain('b'.repeat(32));
 	});
 
-	it('keeps a changed style when re-enhancement fails and does not rerun when only the maker changes', async () => {
+	it('keeps changed settings when re-enhancement fails and does not rerun when only the maker changes', async () => {
 		api.getVideoPage.mockResolvedValue({ items: [], next: null });
 		prepApi.startStudioPrep.mockResolvedValueOnce(prepJob());
 		const target = await mount();
@@ -733,37 +685,15 @@ describe('Videos style presets', () => {
 		await sleep(30);
 		await pickMaker(target, 'codex');
 		expect(target.querySelector('[data-video-prep-stale]')).toBeFalsy();
-		target.querySelector('[data-video-style="hud"]').click();
+		target.querySelector('[data-video-length="60"]').click();
 		await sleep(10);
 		prepApi.startStudioPrep.mockRejectedValueOnce({ detail: '服务不可用' });
 		target.querySelector('[data-video-workbench]').dispatchEvent(new Event('submit'));
 		await sleep(20);
 		const text = sent().text;
-		expect(text).toContain('视觉风格：科幻 HUD');
+		expect(text).toContain('时长：约 1 分钟');
 		expect(text).toContain('旧增强补充的风格、节奏不得覆盖当前设置');
 		expect(text.startsWith('/codex ')).toBe(true);
-	});
-
-	it('requires a reference or custom description for those modes', async () => {
-		api.getVideoPage.mockResolvedValue({ items: [], next: null });
-		const target = await mount();
-		await typeIdea(target, '做个片头');
-		target.querySelector('[data-video-style="reference"]').click();
-		await sleep(10);
-		expect(target.querySelector('[data-video-start]').disabled).toBe(true);
-		target.querySelector('[data-video-workbench]').dispatchEvent(new Event('submit'));
-		expect(api.startVideoTask).not.toHaveBeenCalled();
-		target.querySelector('[data-video-style="custom"]').click();
-		await sleep(10);
-		expect(target.querySelector('[data-video-start]').disabled).toBe(true);
-		const box = target.querySelector('[data-video-custom-style]');
-		box.value = '暖色绘本、缓慢运镜';
-		box.dispatchEvent(new Event('input'));
-		await sleep(10);
-		expect(target.querySelector('[data-video-start]').disabled).toBe(false);
-		target.querySelector('[data-video-workbench]').dispatchEvent(new Event('submit'));
-		await sleep(10);
-		expect(sent().text).toContain('自定义。暖色绘本、缓慢运镜');
 	});
 
 	it('uses one settings snapshot while background enhancement is being started', async () => {
@@ -786,7 +716,7 @@ describe('Videos style presets', () => {
 });
 
 describe('Videos style edge cases', () => {
-	it('re-enhances an old draft after a style change and accepts an uploaded reference', async () => {
+	it('re-enhances an old draft after a reference video is added, and follows the reference', async () => {
 		api.getVideoPage.mockResolvedValue({ items: [], next: null });
 		prepApi.startStudioPrep.mockResolvedValueOnce(prepJob());
 		upload.uploadFileReliably.mockResolvedValue({ file: { id: 'ref1' } });
@@ -794,8 +724,6 @@ describe('Videos style edge cases', () => {
 		await typeIdea(target, '制作一个讲解');
 		target.querySelector('[data-video-enhance]').click();
 		await sleep(30);
-		target.querySelector('[data-video-style="reference"]').click();
-		await sleep(10);
 		await dropOn(target.querySelector('[data-scifi-conduit]'), new File([new Uint8Array([1])], 'ref.mp4', { type: 'video/mp4' }));
 		expect(target.querySelector('[data-video-start]').disabled).toBe(false);
 		expect(target.querySelector('[data-video-prep-stale]').textContent).toContain('开始制作时会按新设置重新增强');
@@ -804,7 +732,7 @@ describe('Videos style edge cases', () => {
 		expect(prepApi.startStudioPrep).toHaveBeenCalledTimes(2);
 		const handoff = sent();
 		expect(handoff.files).toContainEqual({ id: 'ref1', name: 'ref.mp4', type: 'file' });
-		expect(handoff.text).toContain('视觉风格：跟随参考');
+		expect(handoff.text).toContain('重现这种风格');
 		expect(handoff.text).toContain('## 设置已更新');
 	});
 
@@ -918,7 +846,7 @@ describe('Videos 制作任务', () => {
 		expect(target.querySelector('[data-video-task="run1"]')).toBeFalsy();
 	});
 
-	it('MP3 做 MV: asks only the song, lyrics, frame and style; the MV form is the maker\'s call', async () => {
+	it('MP3 做 MV: asks only the song, lyrics and frame; the MV form and its look are the maker\'s call', async () => {
 		api.getVideoPage.mockResolvedValue({ items: [], next: null });
 		upload.uploadFileReliably.mockResolvedValue({ file: { id: 'm9' } });
 		const target = await mount();
@@ -934,9 +862,9 @@ describe('Videos 制作任务', () => {
 		box.value = '[00:07.74]海风吹过夏天的屋檐\n[00:11.90]夕阳洒在操场边';
 		box.dispatchEvent(new Event('input'));
 		target.querySelector('[data-video-frame="16:9"]').click();
-		target.querySelector('[data-video-style="guochao"]').click();
 		await sleep(10);
-		expect(target.querySelector('[data-video-status]').textContent).toContain('动画 MV（国潮插画，形式自动）');
+		expect(target.querySelector('[data-video-status]').textContent).toContain('动画 MV（画风随歌、形式自动）');
+		expect(target.querySelector('[data-video-art-auto]').textContent).toContain('画风随歌');
 		target.querySelector('[data-video-workbench]').dispatchEvent(new Event('submit'));
 		await sleep(20);
 		expect(prepApi.startStudioPrep).not.toHaveBeenCalled(); // nothing to enhance
@@ -945,7 +873,7 @@ describe('Videos 制作任务', () => {
 		expect(entry.text).toContain('把这首歌做成动画 MV（MP4）');
 		expect(entry.text).toContain('横屏左右分');
 		expect(entry.text).toContain('hstack');
-		expect(entry.text).toContain('视觉风格：国潮插画');
+		expect(entry.text).toContain('美术方向：自动——按歌词意象');
 		expect(entry.text).toContain('--theme 按歌曲选');
 		expect(entry.text).toContain('带时间轴，直接用');
 		expect(entry.text).toContain('## 歌词\n[00:07.74]海风吹过夏天的屋檐');
@@ -953,8 +881,7 @@ describe('Videos 制作任务', () => {
 		expect(entry.text).not.toContain('配音');
 		expect(JSON.parse(localStorage.getItem('halo.videoStudio.settings')!)).toMatchObject({
 			kind: 'mv',
-			frame: '16:9',
-			style: 'guochao'
+			frame: '16:9'
 		});
 	});
 
@@ -1068,7 +995,7 @@ describe('Videos 制作任务', () => {
 			'[data-video-maker]'
 		])
 			expect([gone, !!target.querySelector(gone)]).toEqual([gone, false]);
-		// what stays: frame, length, voice, subtitles, style, maker, place
+		// what stays: frame, length, voice, subtitles, maker, place (the look is the maker's, from the script)
 		expect(target.querySelectorAll('[data-video-frame]').length).toBe(3);
 		expect(target.querySelectorAll('[data-video-voice]').length).toBe(4);
 		expect(target.querySelector('[data-video-voice="female"]').className).toContain('is-on');

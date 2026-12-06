@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { VIDEO_MEDIUMS, VIDEO_STYLES, artRules, pickVideoStyle, videoArt, videoMedium, videoSamplePath, videoStyleLines } from './video-styles';
+import { ART_RULES, VIDEO_MEDIUMS } from './video-styles';
 import {
 	DEFAULT_VIDEO_SETTINGS,
 	VIDEO_LENGTHS,
@@ -220,9 +220,6 @@ describe('normalizeVideoSettings', () => {
 				v: 2
 			})
 		).toEqual({
-			style: 'auto',
-			customStyle: '',
-			appearance: '',
 			frame: '1:1',
 			seconds: 90,
 			voice: '',
@@ -233,8 +230,8 @@ describe('normalizeVideoSettings', () => {
 			place: 'pc',
 			kind: 'normal'
 		});
-		expect(VIDEO_SETTINGS_VERSION).toBe(3);
-		expect(JSON.parse(serializeVideoSettings(DEFAULT_VIDEO_SETTINGS)).v).toBe(3);
+		expect(VIDEO_SETTINGS_VERSION).toBe(4);
+		expect(JSON.parse(serializeVideoSettings(DEFAULT_VIDEO_SETTINGS)).v).toBe(4);
 		expect(normalizeVideoSettings({ musicFit: 'trim' }).musicFit).toBe('trim');
 		expect(normalizeVideoSettings({ place: 'server' }).place).toBe('server');
 		expect(normalizeVideoSettings({ place: 'mars' }).place).toBe('pc');
@@ -345,194 +342,72 @@ describe('buildVideoBrief with the enhancement still going', () => {
 	});
 });
 
-describe('video visual styles', () => {
-	it('offers twelve distinct animation-first styles (4 original anime + 8 MG), each with a shipped sample and poster', () => {
-		expect(VIDEO_STYLES).toHaveLength(12);
-		expect(new Set(VIDEO_STYLES.map((s) => s.key)).size).toBe(12);
-		for (const style of VIDEO_STYLES)
-			for (const extension of ['mp4', 'jpg'] as const)
-				expect(existsSync(resolve('static', videoSamplePath(style.key, extension).slice(1)))).toBe(
-					true
-				);
+describe('美术方向: picked by the maker from the final script (2026-12-06)', () => {
+	const base = { ...DEFAULT_VIDEO_SETTINGS, idea: '讲讲为什么越想越焦虑' };
+	const PRESET_NAMES = ['日漫卡通', '潮酷漫格', '国潮插画', '治愈绘本', '扁平动画', '贴纸科普', '等轴 2.5D', '一笔线条', '手绘逐帧', '弥散玻璃', '科幻 HUD', '轻漫综艺'];
+
+	it('asks no style on the page: the remembered style, custom style and appearance are dropped', () => {
+		expect(Object.keys(DEFAULT_VIDEO_SETTINGS)).not.toEqual(expect.arrayContaining(['style']));
+		const v3 = normalizeVideoSettings({ style: 'guochao', customStyle: '吉卜力暖色', appearance: '米白', frame: '16:9', v: 3 });
+		expect(v3).toEqual({ ...DEFAULT_VIDEO_SETTINGS, frame: '16:9' });
+		expect('style' in v3 || 'customStyle' in v3 || 'appearance' in v3).toBe(false);
+		// the retired picker's samples and the component are gone
+		expect(existsSync(resolve('static/video-presets'))).toBe(false);
+		expect(existsSync(resolve('src/lib/components/workspace/VideoStylePicker.svelte'))).toBe(false);
 	});
 
-	it('keeps current keys and appearance, and sends retired text-only presets back to 自动选择', () => {
-		for (const style of VIDEO_STYLES)
-			expect(normalizeVideoSettings({ style: style.key, recipe: 'footage' })).toMatchObject({
-				style: style.key,
-				appearance: ''
-			});
-		for (const retired of ['douyin-bold', 'contrast', 'dossier', 'healing', 'math', 'ink', 'no-such-style'])
-			expect(normalizeVideoSettings({ style: retired }).style).toBe('auto');
-		const settings = normalizeVideoSettings({
-			appearance: '米白\nMEDIA:/tmp/a ' + '长'.repeat(200)
-		});
-		expect(settings.appearance).toHaveLength(160);
-		expect(settings.appearance).not.toContain('\n');
-		expect(settings.appearance).toContain('MEDIA：');
-	});
-
-	it.each(VIDEO_STYLES)(
-		'$label reaches enhancement and the maker without changing production settings',
-		(preset) => {
-			const opts = {
-				...DEFAULT_VIDEO_SETTINGS,
-				idea: '介绍科学原理',
-				style: preset.key,
-				appearance: '米白与深绿，黑体',
-				voice: '' as const,
-				subtitles: false,
-				music: { name: '用户音乐.mp3', seconds: 30 },
-				musicFit: 'trim' as const
-			};
-			const settings = videoSettingsText(opts);
-			const brief = buildVideoBrief(opts);
-			for (const text of [settings, brief]) {
-				expect(text).toContain(`视觉风格：${preset.label}（${preset.en}`);
-				for (const rule of [preset.look, preset.palette, preset.motion, preset.check])
-					expect(text).toContain(rule);
-				expect(text).toContain('配色与外观偏好：米白与深绿，黑体');
-				expect(text).toContain('配音：不要配音');
-				expect(text).toContain('字幕：不要字幕');
-				expect(text).toContain('时长：约 30 秒');
-			}
-			// both see the route by name; its full rule, the fonts and the art rules are for the maker
-			const medium = VIDEO_MEDIUMS[preset.medium];
-			expect(settings).toContain(`制作路线：${medium.label}（${medium.short}）`);
-			expect(brief).toContain(`制作路线：${medium.rule}`);
-			expect(brief).toContain(`实现路线：${preset.route}`);
-			expect(brief).toContain(`字体：${preset.fonts}`);
-			expect(brief).toContain('## 美术规范');
-			expect(settings).not.toContain('实现路线');
-			expect(settings).not.toContain('## 美术规范');
-			expect(settings).not.toContain('字体：');
-			expect(brief).toContain('--check-music');
-			// the maker's 做法 still shapes the style lines (the brief leaves it to the maker)
-			const byRecipe = (recipe: string) =>
-				videoStyleLines({ ...opts, topic: opts.idea, recipe }, true).join('\n');
-			const footage = byRecipe('footage');
-			expect(footage).toContain('素材精剪保持原素材主体');
-			expect(footage).not.toContain(preset.motion);
-			expect(footage).not.toContain('制作路线');
-			const story = byRecipe('story');
-			expect(story).toContain(`同一风格锚点句「${preset.still}」`);
-			// 绘本动画 is always generated pictures, 动态图解 always charts in code
-			expect(story).toContain(`制作路线：${VIDEO_MEDIUMS.illustrated.rule}`);
-			expect(byRecipe('data')).toContain(
-				`制作路线：${VIDEO_MEDIUMS.graphic.rule}`
-			);
-			expect(story).not.toContain(preset.motion);
+	it('tells the script writer the look is left open, and the maker how to choose it', () => {
+		const settings = videoSettingsText(base);
+		expect(settings).toContain('- 画风：自动（剧本定稿后由制作者按剧本选');
+		expect(settings).toContain('用户原话里的画风要求照写');
+		expect(settings).not.toContain('美术方向：自动——');
+		const brief = buildVideoBrief(base);
+		expect(brief).toContain('- 美术方向：自动——剧本定稿后（上面「想要的视频」就是定稿）');
+		expect(brief).toContain('技能 video-studio「美术方向」');
+		expect(brief).toContain('references/art-styles.md');
+		expect(brief).toContain('不按固定风格套');
+		expect(brief).toContain('风格小样');
+		expect(brief).toContain('交付说明写选了什么、为什么');
+		expect(brief).toContain('美术方向（选了什么、为什么）');
+		// the route is per scene, both rules in full
+		expect(brief).toContain('制作路线：按场景二选一');
+		expect(brief).toContain(VIDEO_MEDIUMS.illustrated.rule);
+		expect(brief).toContain(VIDEO_MEDIUMS.graphic.rule);
+		expect(brief).toContain('画风优先级：用户原话里的画风要求 > 附件参考 > 你的选择');
+		for (const text of [settings, brief]) {
+			expect(text).not.toContain('视觉风格：');
+			for (const name of PRESET_NAMES) expect([name, text.includes(name)]).toEqual([name, false]);
 		}
-	);
-
-	it('picks the animation style the request points at, and says why', () => {
-		const cases: [string, string][] = [
-			['用 60 秒科普一部手机里有多少种元素', 'sticker'],
-			['讲清楚快递从揽收到送达的流程', 'isometric'],
-			['给我们的 AI 助手 App 做一支发布会短片', 'glass'],
-			['网络安全：黑客怎样发起攻击', 'hud'],
-			['我家猫的周末 vlog 探店', 'hanazi'],
-			['讲一个乌鸦喝水的寓言故事', 'handdrawn'],
-			['一座建筑事务所的品牌故事', 'line'],
-			['介绍公司的新服务', 'flat'],
-			['45秒日漫卡通故事讲职场成长与内耗', 'anime-cartoon'],
-			['3个装修避坑对比和智商税盘点', 'comic-pop'],
-			['国潮东方插画讲一段山海江湖传说历史', 'guochao'],
-			['深夜晚霞水彩绘本感悟与治愈独白', 'storybook'],
-			['你想象中的很多事情并没有那么复杂 不要担心太多 其实不会出现', 'storybook'],
-			// the style named outright wins over topic words
-			['用手绘风讲讲数据统计', 'handdrawn'],
-			// 「AI」 counts only as a word
-			['detail 很多的说明', 'flat']
-		];
-		for (const [topic, key] of cases) expect([topic, pickVideoStyle(topic).key]).toEqual([topic, key]);
-		expect(pickVideoStyle('')).toEqual({ key: 'flat', words: [] });
-		expect(pickVideoStyle('', { douyin: true })).toEqual({ key: 'anime-cartoon', words: [] });
-		expect(pickVideoStyle('', { kind: 'mv' })).toEqual({ key: 'anime-cartoon', words: [] });
-		expect(pickVideoStyle('', { recipe: 'data' }).key).toBe('sticker');
-		expect(pickVideoStyle('', { recipe: 'footage' }).key).toBe('hanazi');
-		// a reference video is followed, unless it is the footage being edited
-		const ref = [{ kind: 'video' }];
-		expect(pickVideoStyle('科普', { attachments: ref }).key).toBe('reference');
-		expect(pickVideoStyle('科普', { recipe: 'footage', attachments: ref }).key).toBe('sticker');
-
-		const opts = { ...DEFAULT_VIDEO_SETTINGS, idea: '科普：一部手机里有多少种元素' };
-		const sticker = VIDEO_STYLES.find((s) => s.key === 'sticker')!;
-		for (const text of [buildVideoBrief(opts), videoSettingsText({ ...opts, styleTopic: opts.idea })]) {
-			expect(text).toContain('视觉风格：自动选择 → 需求提到「科普」「元素」「多少」，选贴纸科普');
-			expect(text).toContain(sticker.motion);
-		}
-		expect(buildVideoBrief({ ...opts, idea: '随便做点什么' })).toContain(
-			'动画叙事默认推荐，选日漫卡通'
-		);
-		expect(buildVideoBrief({ ...opts, frame: '16:9', idea: '随便做点什么' })).toContain(
-			'需求没有明显的题材线索，选最通用的扁平动画'
-		);
 	});
 
-	it('keeps an enhanced draft on the style picked from the user\'s own words', () => {
-		const opts = {
-			...DEFAULT_VIDEO_SETTINGS,
-			idea: '开场一只猫跳上桌，镜头推近，加上「震惊」花字',
-			styleTopic: '用 30 秒科普番茄工作法'
-		};
-		expect(buildVideoBrief(opts)).toContain('选贴纸科普');
-		expect(videoSettingsText(opts)).toContain('选贴纸科普');
+	it('lets an MV take its look from the song and its lyrics', () => {
+		const mv = buildVideoBrief({ ...base, kind: 'mv', music: { name: '夏日回响.mp3', seconds: 160 }, lyrics: '海风吹过夏天的屋檐' });
+		expect(mv).toContain('美术方向：自动——按歌词意象、歌曲情绪和画幅');
+		expect(mv).toContain('画风只约束动画场景与角色造型');
+		expect(mv).toContain('你选定的美术方向与制作路线');
+		for (const name of PRESET_NAMES) expect([name, mv.includes(name)]).toEqual([name, false]);
+	});
+
+	it('follows a reference video unless it is footage to cut in', () => {
+		const brief = buildVideoBrief({ ...base, attachments: [{ name: 'ref.mp4', kind: 'video' }] });
+		expect(brief).toContain('描述说要剪进成片时按素材精剪');
+		expect(brief).toContain('重现这种风格');
 	});
 
 	it('keeps essential constraints within the enhancement setting budget with eight long attachment names', () => {
-		for (const style of ['auto', 'reference', 'custom', ...VIDEO_STYLES.map((s) => s.key)] as const) {
-			for (const frame of ['9:16', '16:9'] as const) {
-				const text = videoSettingsText({
-					...DEFAULT_VIDEO_SETTINGS,
-					style,
-					frame,
-					subtitleStyle: 'box',
-					styleTopic: '科普',
-					customStyle: '字'.repeat(300),
-					appearance: '色'.repeat(160),
-					attachments: Array.from({ length: 8 }, () => ({
-						name: '名'.repeat(200),
-						kind: 'image' as const
-					})),
-					music: { name: '曲'.repeat(200) + '.mp3', seconds: 600 }
-				});
-				expect([style, frame, text.length, text.length <= 1500]).toEqual([style, frame, text.length, true]);
-				expect(text).toContain('背景音乐：用户指定');
-				expect(text).toContain('参考附件：8 个图片');
-			}
+		for (const frame of ['9:16', '16:9'] as const) {
+			const text = videoSettingsText({
+				...DEFAULT_VIDEO_SETTINGS,
+				frame,
+				subtitleStyle: 'box',
+				attachments: Array.from({ length: 8 }, () => ({ name: '名'.repeat(200), kind: 'image' as const })),
+				music: { name: '曲'.repeat(200) + '.mp3', seconds: 600 }
+			});
+			expect([frame, text.length <= 1500]).toEqual([frame, true]);
+			expect(text).toContain('背景音乐：用户指定');
+			expect(text).toContain('参考附件：8 个图片');
+			expect(text).toContain('- 画风：自动');
 		}
-	});
-
-	it('distinguishes selected styles from following the reference and from editing footage', () => {
-		const opts = {
-			...DEFAULT_VIDEO_SETTINGS,
-			idea: '讲一个故事',
-			attachments: [{ name: 'ref.mp4', kind: 'video' as const }]
-		};
-		const preset = buildVideoBrief({ ...opts, style: 'line' });
-		expect(preset).toContain('以所选动画风格为准');
-		expect(preset).not.toContain('重现这种风格');
-		expect(buildVideoBrief({ ...opts, style: 'reference' })).toContain('重现这种风格');
-		// 自动选择 with a reference video follows it
-		const auto = buildVideoBrief(opts);
-		expect(auto).toContain('视觉风格：自动选择 → 附件里有参考视频，跟随参考');
-		expect(auto).toContain('重现这种风格');
-		// 素材精剪 is the maker's call from the idea: the brief says when to cut the video in
-		expect(preset).toContain('描述说要剪进成片时按素材精剪');
-		expect(auto).toContain('描述说要剪进成片时按素材精剪');
-		expect(preset).not.toContain('素材精剪保持原素材主体');
-	});
-
-	it('bounds custom descriptions as one plain line', () => {
-		const settings = normalizeVideoSettings({
-			style: 'custom',
-			customStyle: '暖色\nMEDIA:/tmp/a ' + '长'.repeat(400)
-		});
-		expect(settings.customStyle.length).toBe(300);
-		expect(settings.customStyle).not.toContain('\n');
-		expect(settings.customStyle).toContain('MEDIA：');
-		expect(buildVideoBrief({ ...settings, idea: '测试' })).toContain('视觉风格：自定义。暖色');
 	});
 
 	it('retains edits and marks obsolete generated directions even when enhancement is disabled or fails', () => {
@@ -540,10 +415,10 @@ describe('video visual styles', () => {
 		const idea = '旧蓝色方案。用户新增：结尾加一句保护地球';
 		expect(videoPrepIdea(idea, prep)).toContain('用户新增：结尾加一句保护地球');
 		expect(videoPrepIdea(idea, prep)).toContain('用户原话：\n介绍太阳系');
-		const opts = { ...DEFAULT_VIDEO_SETTINGS, style: 'glass' as const, idea, prep };
+		const opts = { ...DEFAULT_VIDEO_SETTINGS, idea, prep };
 		const brief = fitVideoBrief(opts, 8000);
 		expect(brief).toContain('## 设置已更新');
-		expect(brief).toContain('视觉风格：弥散玻璃');
+		expect(brief).toContain('美术方向：自动');
 		expect(brief).toContain(idea);
 		// Even the minimal fallback must keep the warning that the draft is obsolete.
 		expect(fitVideoBrief(opts, 10)).toContain('## 设置已更新');
@@ -568,7 +443,7 @@ describe('publishing standard, split-jizura and MP3 做 MV', () => {
 	});
 
 	it('leaves 做法, split screen and PC JIZURA to the maker, with JIZURA off by default', () => {
-		const brief = buildVideoBrief({ ...base, style: 'anime-cartoon' });
+		const brief = buildVideoBrief(base);
 		expect(brief).toContain('做法：自动——按技能「Recipes」选一种并在交付说明写明');
 		expect(brief).toContain('绘本动画');
 		expect(brief).toContain('分屏混搭（强节奏短片）');
@@ -589,7 +464,6 @@ describe('publishing standard, split-jizura and MP3 做 MV', () => {
 		const mvTb = buildVideoBrief({
 			...base,
 			kind: 'mv',
-			style: 'anime-cartoon',
 			music: song,
 			lyrics: '海风吹过夏天的屋檐'
 		});
@@ -601,7 +475,7 @@ describe('publishing standard, split-jizura and MP3 做 MV', () => {
 		expect(mvTb).toContain('pc-video remotion render');
 		expect(mvTb).toContain('pc-video jizura');
 		expect(mvTb).toContain('--theme 按歌曲选');
-		expect(mvTb).toContain('视觉风格：日漫卡通');
+		expect(mvTb).toContain('美术方向：自动——按歌词意象');
 		expect(mvTb).toContain('vstack');
 		expect(mvTb).toContain('没有时间轴：先与人声对齐成 LRC');
 		expect(mvTb).toContain('识别与对齐用 pc-video asr');
@@ -610,17 +484,14 @@ describe('publishing standard, split-jizura and MP3 做 MV', () => {
 			...base,
 			kind: 'mv',
 			frame: '16:9',
-			style: 'guochao',
 			music: song,
 			lyrics: '[00:07.74]长安灯火'
 		});
 		expect(mvLr).toContain('横屏左右分');
 		expect(mvLr).toContain('hstack');
-		expect(mvLr).toContain('视觉风格：国潮插画');
 		expect(mvLr).toContain('带时间轴，直接用');
 
-		const noLyrics = buildVideoBrief({ ...base, kind: 'mv', style: 'storybook', music: song, lyrics: '' });
-		expect(noLyrics).toContain('视觉风格：治愈绘本');
+		const noLyrics = buildVideoBrief({ ...base, kind: 'mv', music: song, lyrics: '' });
 		expect(noLyrics).toContain('交给用户确认');
 
 		const server = buildVideoBrief({ ...base, kind: 'mv', music: song, place: 'server' });
@@ -659,7 +530,6 @@ describe('publishing standard, split-jizura and MP3 做 MV', () => {
 	it('defaults to fast, dense pacing and director-grade choreography, chosen by the maker, fitting 3600-char drafts under 8000 chars', () => {
 		const opts = {
 			...base,
-			style: 'storybook' as const,
 			music: { name: '夏日回响.mp3', seconds: 160 },
 			musicFit: 'full' as const
 		};
@@ -710,24 +580,6 @@ describe('publishing standard, split-jizura and MP3 做 MV', () => {
 describe('美术规范 and production routes (2026-12-05)', () => {
 	const base = { ...DEFAULT_VIDEO_SETTINGS, idea: '讲讲为什么越想越焦虑' };
 
-	it('gives every style one route, two faces and no clutter or code-drawn people', () => {
-		const illustrated = ['anime-cartoon', 'comic-pop', 'guochao', 'storybook', 'handdrawn'];
-		for (const style of VIDEO_STYLES) {
-			expect([style.key, style.medium]).toEqual([
-				style.key,
-				illustrated.includes(style.key) ? 'illustrated' : 'graphic'
-			]);
-			expect(style.fonts).toMatch(/^(标题|花字) .+，正文.* .+/);
-			// positive instructions only (验收 lists what must not appear)
-			const text = [style.look, style.motion, style.route, style.still].join(' ');
-			for (const clutter of ['SVG 卡通', '卡通小人', '视觉锚点', '三层', '塞满', '爆炸框', '速度线、冲击波'])
-				expect([style.key, text.includes(clutter)]).toEqual([style.key, false]);
-		}
-		expect(videoMedium('flat', 'story')).toBe('illustrated');
-		expect(videoMedium('anime-cartoon', 'data')).toBe('graphic');
-		expect(videoMedium('custom', 'explainer')).toBeNull();
-	});
-
 	it('writes the art rules and the aesthetic gate into every maker brief, normal and MV', () => {
 		const song = { name: '夏日回响.mp3', seconds: 160 };
 		for (const brief of [
@@ -735,7 +587,8 @@ describe('美术规范 and production routes (2026-12-05)', () => {
 			buildVideoBrief({ ...base, frame: '16:9', place: 'server' }),
 			buildVideoBrief({ ...base, kind: 'mv', music: song })
 		]) {
-			expect(brief).toContain('## 美术规范（本风格默认值，用户明确要求优先');
+			expect(brief).toContain('## 美术规范（数值随所选美术方向，用户明确要求优先');
+			for (const rule of ART_RULES) expect(brief).toContain(rule);
 			expect(brief).toContain('一帧一焦点');
 			expect(brief).toContain('60/30/10');
 			expect(brief).toContain('审美自检');
@@ -751,49 +604,18 @@ describe('美术规范 and production routes (2026-12-05)', () => {
 		expect(brief).toContain('60–75%');
 	});
 
-	it('custom styles let the maker choose the route; graphic styles say how people appear', () => {
-		const custom = buildVideoBrief({ ...base, style: 'custom', customStyle: '吉卜力暖色' });
-		expect(custom).toContain('制作路线：按题材二选一');
-		const people = buildVideoBrief({ ...base, style: 'flat', idea: '一个女孩的成长故事' });
-		expect(people).toContain('人物怎么出现：');
-		expect(buildVideoBrief({ ...base, style: 'flat', idea: '介绍公司的新服务' })).not.toContain(
-			'人物怎么出现'
-		);
-		expect(buildVideoBrief({ ...base, style: 'storybook', idea: '一个女孩的成长故事' })).not.toContain(
-			'人物怎么出现'
-		);
-	});
-
-	it('fills the art rules with the style defaults: space, film look and text effects differ by style', () => {
-		const anime = videoArt('anime-cartoon');
-		const flat = videoArt('flat');
-		expect(anime).toMatchObject({ space: '25–35%', film: 'grain-vignette' });
-		expect(flat).toMatchObject({ space: '30–40%', film: 'none' });
-		expect(videoArt('comic-pop')).toMatchObject({ space: '15–25%', film: 'grain' });
-		expect(videoArt('hanazi').text).toContain('花字是主角');
-		// the route decides: an illustrated style drawn as charts takes the graphic defaults
-		expect(videoArt('anime-cartoon', 'data')).toEqual(flat);
-		expect(videoArt('flat', 'story').film).toBe('grain-vignette');
-		const animeBrief = buildVideoBrief({ ...base, style: 'anime-cartoon' });
-		const flatBrief = buildVideoBrief({ ...base, style: 'flat' });
-		expect(animeBrief).toContain('留白 25–35%');
-		expect(animeBrief).toContain('film_look: true（轻颗粒+暗角）');
-		expect(flatBrief).toContain('留白 30–40%');
-		expect(flatBrief).toContain('film_look: false（不加颗粒暗角）');
-		expect(flatBrief).not.toContain('film_look: true');
-		// custom styles and footage: how to choose, not one fixed finish
-		const custom = buildVideoBrief({ ...base, style: 'custom', customStyle: '吉卜力暖色' });
-		expect(custom).toContain('人物故事 film_look: true，科技产品数据 false');
-		for (const rule of artRules(anime)) expect(animeBrief).toContain(rule);
+	it('gives the defaults by kind of picture, not by a fixed style', () => {
+		const brief = buildVideoBrief(base);
+		expect(brief).toContain('人物故事约 25–35%，信息图形约 30–40%');
+		expect(brief).toContain('人物故事 film_look: true（或只颗粒），图形信息 false');
 	});
 
 	it('asks illustrated routes for layers and local animation, not a slideshow', () => {
-		const brief = buildVideoBrief({ ...base, style: 'anime-cartoon' });
+		const brief = buildVideoBrief(base);
 		expect(brief).toContain('--cutout 出透明层');
 		expect(brief).toContain('2–3 层视差与局部动画');
 		expect(brief).toContain('不做只缩放平移的幻灯片');
 		expect(VIDEO_MEDIUMS.illustrated.short).toContain('分层');
-		expect(buildVideoBrief({ ...base, style: 'flat' })).not.toContain('--cutout');
 	});
 
 	it('keeps the old boxed subtitles one click away', () => {

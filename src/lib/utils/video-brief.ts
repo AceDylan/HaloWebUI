@@ -1,22 +1,14 @@
 // The video studio (/workspace/videos): what you want, how it should look and who makes it,
 // written as one brief for Hermes or a runner. The page asks only what the user alone knows —
-// the request, files and music, frame, length, voice, subtitles, the art style, who makes it and
-// where (2026-12-05). Everything a model judges better from the content is written as 自动 and
-// decided by 提示词增强 or the maker: 做法, pace, the opening hook, the choreography, JIZURA and the
-// MV's layout. Animation-first (never pure kinetic text or a single still zooming), made by one of
-// two routes under one set of art rules (美术规范: one focus, breathing room, 60/30/10 colour).
+// the request, files and music, frame, length, voice, subtitles, who makes it and where
+// (2026-12-05). Everything a model judges better from the content is written as 自动 and decided by
+// 提示词增强 or the maker: 做法, pace, the opening hook, the choreography, JIZURA, the MV's layout and
+// — since 2026-12-06 — the art direction, which the maker picks from the final script (no style
+// options on the page any more). Animation-first (never pure kinetic text or a single still
+// zooming), made by two routes under one set of art rules (美术规范: one focus, breathing room,
+// 60/30/10 colour).
 
-import {
-	artLines,
-	cleanVideoAppearance,
-	cleanCustomStyle,
-	normalizeVideoStyle,
-	pickVideoStyle,
-	videoStyleLines,
-	VIDEO_STYLES,
-	type VideoStyleKey,
-	type VideoStyleOptions
-} from './video-styles';
+import { artDirectionLines, artLines } from './video-styles';
 
 export type VideoSubtitleStyle = 'cinema' | 'box';
 export const VIDEO_SUBTITLE_STYLES: { key: VideoSubtitleStyle; label: string }[] = [
@@ -195,9 +187,6 @@ export type VideoPrep = {
 
 export type VideoBriefOptions = {
 	idea: string;
-	style: VideoStyleKey;
-	customStyle: string;
-	appearance: string;
 	frame: VideoFrameKey;
 	seconds: number;
 	voice: VideoVoice;
@@ -213,8 +202,6 @@ export type VideoBriefOptions = {
 	/** 提示词增强 still going on the server: the chat's Hermes turn waits for it and puts its result
 	 * in place of this line (backend utils/studio_prep.py PREP_MARK). */
 	prepJob?: string | null;
-	/** What 自动选择 reads to pick a style: the user's own words (the idea before enhancement). */
-	styleTopic?: string;
 	/** 普通视频 (default) or MP3 做 MV. */
 	kind?: VideoKind;
 	/** MP3 做 MV: the lyrics the user pasted ('' = none: they are transcribed). */
@@ -223,16 +210,13 @@ export type VideoBriefOptions = {
 
 export type VideoSettings = Omit<
 	VideoBriefOptions,
-	'idea' | 'attachments' | 'music' | 'prep' | 'prepJob' | 'styleTopic' | 'lyrics'
+	'idea' | 'attachments' | 'music' | 'prep' | 'prepJob' | 'lyrics'
 >;
 
 /** The brief's line for an enhancement still going (backend utils/studio_prep.py PREP_MARK). */
 export const prepMarkLine = (id: string) => `（制作前准备：HaloWebUI 正在增强需求，编号 ${id}）`;
 
 export const DEFAULT_VIDEO_SETTINGS: VideoSettings = {
-	style: 'auto',
-	customStyle: '',
-	appearance: '',
 	frame: '9:16',
 	seconds: 30,
 	voice: 'auto',
@@ -248,8 +232,9 @@ const pick = <T extends string>(value: unknown, allowed: readonly T[], fallback:
 	allowed.includes(value as T) ? (value as T) : fallback;
 
 /** Version of the remembered choices. 3 (2026-12-05): only what the page still asks is kept; the
- * choices the model now makes (做法, pace, hook, choreography, JIZURA, MV layout) are dropped. */
-export const VIDEO_SETTINGS_VERSION = 3;
+ * choices the model now makes (做法, pace, hook, choreography, JIZURA, MV layout) are dropped.
+ * 4 (2026-12-06): the art style, custom style and appearance went too (the maker picks the look). */
+export const VIDEO_SETTINGS_VERSION = 4;
 
 /** The choices as remembered (localStorage), with their version. */
 export const serializeVideoSettings = (settings: VideoSettings): string =>
@@ -262,9 +247,6 @@ export const normalizeVideoSettings = (value: unknown): VideoSettings => {
 	const seconds = Number(raw.seconds);
 	const voice = typeof raw.voice === 'string' ? raw.voice : null;
 	return {
-		style: normalizeVideoStyle(raw.style),
-		customStyle: cleanCustomStyle(raw.customStyle),
-		appearance: cleanVideoAppearance(raw.appearance),
 		frame: pick(
 			raw.frame,
 			VIDEO_FRAMES.map((f) => f.key),
@@ -410,21 +392,6 @@ const requirementLines = (opts: Omit<VideoBriefOptions, 'idea'>, forMaker = fals
 	];
 };
 
-/** What 自动选择 reads: the request and its files; 9:16 stands for a Douyin video. */
-export const styleOptionsOf = (
-	opts: Omit<VideoBriefOptions, 'idea'>,
-	topic: string
-): VideoStyleOptions => ({
-	style: opts.style,
-	customStyle: opts.customStyle,
-	appearance: opts.appearance,
-	subtitles: opts.subtitles,
-	kind: opts.kind,
-	attachments: opts.attachments,
-	topic,
-	douyin: opts.frame === '9:16'
-});
-
 /** The brief's line on where to render (the skill's 「生成位置」 section acts on it). */
 export const placeLine = (place: VideoPlace) =>
 	place === 'server'
@@ -436,7 +403,7 @@ export const videoSettingsText = (opts: Omit<VideoBriefOptions, 'idea'>): string
 	const lines = requirementLines(opts, false);
 	const attachments = opts.attachments ?? [];
 	lines.push(...douyinLines(opts, false));
-	lines.push(...videoStyleLines(styleOptionsOf(opts, opts.styleTopic ?? ''), false));
+	lines.push(...artDirectionLines({ forMaker: false }));
 	if (opts.music)
 		lines.push(`- 背景音乐：用户指定（${plainName(opts.music.name)}），视频按音乐的节拍和长度做`);
 	// The server accepts 1500 characters. Bound names after the essential constraints.
@@ -486,19 +453,8 @@ const prepLines = (prep: VideoPrep, idea: string): string[] => {
 const MEDIA_DELIVERY = '最后单独一行写「MEDIA:」紧跟成片 mp4 的绝对路径（这一行不要放进代码块）';
 const deliveryLine = (place: VideoPlace) =>
 	place === 'server'
-		? `完成后用一小段话说明自动选定的做法与节奏、动画风格、时长、分镜和审美自检结果；先用 scripts/cover.py all 放好封面，${MEDIA_DELIVERY}。`
-		: `完成后用一小段话说明自动选定的做法与节奏、动画风格、是否联动 JIZURA、时长、分镜和审美自检结果。在家里电脑做的：按技能用 pc-video deliver 交付（自动放封面、存到 D:\\HermesWork\\视频\\），回复里只写 Windows 路径，不写 MEDIA；家里电脑不在线、改在服务器做的：先用 scripts/cover.py all 放好封面，${MEDIA_DELIVERY}。`;
-
-/** Resolve the MV's cartoon/animation visual style label for UI and brief clarity. */
-export const resolveMvStyleLabel = (opts: Pick<VideoBriefOptions, 'style' | 'styleTopic' | 'idea' | 'attachments'>): string => {
-	if (opts.style === 'reference') return '跟随参考';
-	if (opts.style === 'custom') return '自定义动画风';
-	const key =
-		opts.style === 'auto'
-			? pickVideoStyle(opts.styleTopic ?? opts.idea ?? '', { attachments: opts.attachments, kind: 'mv' }).key
-			: opts.style;
-	return VIDEO_STYLES.find((s) => s.key === key)?.label ?? '日漫卡通';
-};
+		? `完成后用一小段话说明自动选定的做法与节奏、美术方向（选了什么、为什么）、时长、分镜和审美自检结果；先用 scripts/cover.py all 放好封面，${MEDIA_DELIVERY}。`
+		: `完成后用一小段话说明自动选定的做法与节奏、美术方向（选了什么、为什么）、是否联动 JIZURA、时长、分镜和审美自检结果。在家里电脑做的：按技能用 pc-video deliver 交付（自动放封面、存到 D:\\HermesWork\\视频\\），回复里只写 Windows 路径，不写 MEDIA；家里电脑不在线、改在服务器做的：先用 scripts/cover.py all 放好封面，${MEDIA_DELIVERY}。`;
 
 /** The MV's form and making: the layout is chosen from the song and the frame. */
 const mvLines = (place: VideoPlace, frame: VideoFrameKey) => [
@@ -507,7 +463,7 @@ const mvLines = (place: VideoPlace, frame: VideoFrameKey) => [
 			? '竖屏上下分：上半屏约 56% 卡通动画、下半屏约 44% 动效'
 			: '横屏左右分：左半屏约 56% 卡通动画、右半屏约 44% 动效'
 	}）或全屏动画融字（慢歌、抒情更合适）；严禁纯文字 PV 或单图慢放，无旁白、不另加底部字幕条`,
-	`- 动画画面：用 Remotion${place === 'server' ? '（服务器）' : '（pc-video remotion render）'}按歌曲段落（前奏、主歌、副歌、间奏、尾奏）和所选风格的制作路线做紧贴歌词意象与情绪的多场景画面（插画分镜加分层运镜与景别裁切，或图形动效），切镜卡在鼓点上，副歌靠更强的画面和景别反差推高，不靠堆元素`,
+	`- 动画画面：用 Remotion${place === 'server' ? '（服务器）' : '（pc-video remotion render）'}按歌曲段落（前奏、主歌、副歌、间奏、尾奏）和你选定的美术方向与制作路线做紧贴歌词意象与情绪的多场景画面（插画分镜加分层运镜与景别裁切，或图形动效），切镜卡在鼓点上，副歌靠更强的画面和景别反差推高，不靠堆元素`,
 	place === 'server'
 		? '- 动效与歌词：分屏时动效半屏在服务器用 Remotion 做随节拍的歌词动态排版与简洁律动图形，用 Remotion 或 FFmpeg vstack（上下）/ hstack（左右）合成；全屏时歌词做成贴合画面的动态排版（细描边加轻阴影，不用黑底条），重点词随鼓点出现，不遮挡主角'
 		: '- 动效与歌词：分屏时动效半屏调用家里电脑 pc-video jizura（--theme 按歌曲选 kinetic 动感 / pop 明快 / ballad 抒情 / lyricpv 排版 / wa 和风，--style 选与动画色板最接近的或不指定让它自动配对，--aspect 按半屏比例），再用 Remotion 或 FFmpeg vstack（上下）/ hstack（左右）拼成完整 MV，家里电脑不在线时改用 Remotion 做同等动效半屏并说明；全屏时歌词做成贴合画面的动态排版（细描边加轻阴影，不用黑底条），前奏、间奏、副歌转场可借 JIZURA 做短暂动效（同一色板）',
@@ -529,16 +485,6 @@ export const buildMvBrief = (opts: VideoBriefOptions): string => {
 	const lyrics = (opts.lyrics ?? '').trim().slice(0, MV_LYRICS_MAX);
 	const timed = /^\s*\[\d+:\d+(?:[.:]\d+)?\]/m.test(lyrics);
 	const attachments = opts.attachments ?? [];
-	const styleOpts = {
-		style: opts.style,
-		customStyle: opts.customStyle,
-		appearance: opts.appearance,
-		topic: `${opts.styleTopic ?? opts.idea} ${music?.name ?? ''}`,
-		attachments,
-		kind: 'mv',
-		douyin: frame.key === '9:16'
-	};
-	const styleLines = videoStyleLines(styleOpts, true);
 	const lines = [
 		'请制作一个视频（来自 HaloWebUI 视频工作台）。',
 		'',
@@ -547,7 +493,7 @@ export const buildMvBrief = (opts: VideoBriefOptions): string => {
 		'',
 		'## 要求',
 		...mvLines(opts.place, frame.key),
-		...styleLines,
+		...artDirectionLines({ forMaker: true, mv: true }),
 		music
 			? `- 歌曲：${plainName(music.name)}${music.seconds ? `（${clockLabel(music.seconds)}）` : ''}，随消息附上，原文件路径见消息末尾的附件原文件；成片和这首歌一样长，音乐从 0 秒开始，不换、不加别的配乐`
 			: '- 歌曲：（还没选）',
@@ -566,7 +512,7 @@ export const buildMvBrief = (opts: VideoBriefOptions): string => {
 		);
 	}
 	if (lyrics) lines.push('', '## 歌词', lyrics);
-	lines.push(...artLines(styleOpts), ...publishLines(opts.place), '', '## 怎么做', `先读技能 video-studio（${VIDEO_SKILL_PATH}）。`, deliveryLine(opts.place));
+	lines.push(...artLines(), ...publishLines(opts.place), '', '## 怎么做', `先读技能 video-studio（${VIDEO_SKILL_PATH}）。`, deliveryLine(opts.place));
 	const brief = lines.join('\n');
 	return opts.maker ? `/${opts.maker} ${brief}` : brief;
 };
@@ -577,7 +523,6 @@ export const buildVideoBrief = (opts: VideoBriefOptions): string => {
 	const music = opts.music ?? null;
 	const fullLength = musicSetsLength(music, opts.musicFit);
 	const musicClock = music?.seconds ? clockLabel(music.seconds) : '';
-	const styleOpts = styleOptionsOf(opts, opts.styleTopic ?? opts.idea);
 	const lines = [
 		'请制作一个视频（来自 HaloWebUI 视频工作台）。',
 		'',
@@ -590,7 +535,7 @@ export const buildVideoBrief = (opts: VideoBriefOptions): string => {
 		'',
 		'## 要求',
 		...requirementLines(opts, true),
-		...videoStyleLines(styleOpts, true),
+		...artDirectionLines({ forMaker: true, subtitles: opts.subtitles }),
 		placeLine(opts.place)
 	];
 	if (attachments.length) {
@@ -600,9 +545,7 @@ export const buildVideoBrief = (opts: VideoBriefOptions): string => {
 		);
 		if (attachments.some((a) => a.kind === 'video')) {
 			lines.push(
-				opts.style === 'auto' || opts.style === 'reference'
-					? '- 附件里的视频：描述说要剪进成片时按素材精剪；否则只当风格参考——抽帧看构图、配色、字体、节奏和转场，用自己做的动画重现这种风格，不要直接使用原片画面、水印或角色形象'
-					: '- 附件里的视频：描述说要剪进成片时按素材精剪；否则仅分析用户指定的内容、构图或动作，不覆盖所选视觉风格，不直接使用原片画面、水印或角色形象'
+				'- 附件里的视频：描述说要剪进成片时按素材精剪；否则只当风格参考——抽帧看构图、配色、字体、节奏和转场，用自己做的动画重现这种风格（技能「A reference video」），不要直接使用原片画面、水印或角色形象'
 			);
 		}
 	}
@@ -629,7 +572,7 @@ export const buildVideoBrief = (opts: VideoBriefOptions): string => {
 	}
 	lines.push(
 		...douyinLines(opts, true),
-		...artLines(styleOpts),
+		...artLines(),
 		...publishLines(opts.place),
 		'',
 		'## 怎么做',

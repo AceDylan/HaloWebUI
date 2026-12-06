@@ -1,8 +1,9 @@
 <script lang="ts">
 	/**
 	 * 视频工作台 (/workspace/videos). The workbench writes a brief — what you want, frame, length,
-	 * voice, subtitles, style, reference files — and leaves the rest (做法, pace, hook, choreography,
-	 * JIZURA, MV layout, Douyin packaging for 9:16) to the maker (video-brief.ts), and
+	 * voice, subtitles, reference files — and leaves the rest (做法, pace, hook, choreography, the art
+	 * direction picked from the final script, JIZURA, MV layout, Douyin packaging for 9:16) to the
+	 * maker (video-brief.ts), and
 	 * starts it from here (backend utils/video_tasks.py): the server opens a new Hermes chat with the
 	 * brief and starts its turn, Hermes itself or a runner (codex, reclaude …, by the command in front)
 	 * makes the video with its video-studio skill and hands it over as MEDIA. The workbench stays: its
@@ -84,14 +85,11 @@
 		musicSetsLength,
 		normalizeVideoSettings,
 		serializeVideoSettings,
-		resolveMvStyleLabel,
 		videoSettingsText,
 		videoPrepIdea,
 		type VideoSettings
 	} from '$lib/utils/video-brief';
 	import { clearModeDraft, setModeDraft } from '$lib/components/scifi/mode-relay';
-	import { VIDEO_STYLES, pickVideoStyle } from '$lib/utils/video-styles';
-	import VideoStylePicker from './VideoStylePicker.svelte';
 	import VideoTaskCard from './VideoTaskCard.svelte';
 	import VideoParams from './VideoParams.svelte';
 	import { videoLaunchNodes } from './video-launch';
@@ -192,17 +190,10 @@
 	$: prepSettings = {
 		...settings,
 		attachments: ready.map((a) => ({ name: a.name, kind: a.kind })),
-		music: musicReady ? { name: musicReady.name, seconds: musicReady.seconds } : null,
-		// 自动选择 reads the user's own words, so an enhanced draft keeps the style it was made for
-		styleTopic: prepared?.original || (isMv ? `${idea} ${musicReady?.name ?? ''}` : idea)
+		music: musicReady ? { name: musicReady.name, seconds: musicReady.seconds } : null
 	};
-	$: stylePick = pickVideoStyle(prepSettings.styleTopic, { ...prepSettings, douyin: settings.frame === '9:16' });
 	$: prepFingerprint = JSON.stringify([videoSettingsText(prepSettings), ready.map((a) => a.id), musicReady?.id]);
 	$: prepStale = !!prepared && prepared.fingerprint !== prepFingerprint;
-	$: hasReference = ready.some((a) => a.kind === 'image' || a.kind === 'video');
-	$: styleProblem = settings.style === 'reference' && !hasReference
-		? '请先添加参考图片或视频'
-		: settings.style === 'custom' && !settings.customStyle.trim() ? '请先填写自定义风格' : '';
 	$: briefOptions = {
 		...prepSettings,
 		...(isMv ? { musicFit: 'full' as const, lyrics } : {}),
@@ -226,24 +217,12 @@
 		: `约 ${settings.seconds} 秒`;
 	$: maker = VIDEO_MAKERS.find((m) => m.key === settings.maker) ?? VIDEO_MAKERS[0];
 	$: place = VIDEO_PLACES.find((p) => p.key === settings.place) ?? VIDEO_PLACES[0];
-	$: resolvedStyleLabel = isMv
-		? resolveMvStyleLabel({
-				style: settings.style,
-				styleTopic: prepSettings.styleTopic,
-				idea,
-				attachments: prepSettings.attachments
-			})
-		: settings.style === 'reference'
-			? '跟随参考'
-			: settings.style === 'custom'
-				? '自定义风格'
-				: (VIDEO_STYLES.find((s) => s.key === (settings.style === 'auto' ? stylePick.key : settings.style))?.label ?? '日漫卡通');
 	$: activeVoiceLabel = settings.voice ? `配音 · ${VIDEO_VOICES.find((v) => v.key === settings.voice)?.label ?? '自动'}` : '不配音';
 	$: launchNodes = videoLaunchNodes({ mv: isMv, flow: scriptFlow, maker, place });
 	// what 开始制作 will do (the read-outs beside it say with what)
 	$: nextStep = isMv
-		? `动画 MV（${resolvedStyleLabel}，形式自动）· 跟歌一样长 · 同时记成一个对话`
-		: `${scriptPending ? '先写剧本给你确认，确定后再制作' : !prepared || prepStale ? '开始后先增强需求再制作' : '按框里的需求制作'} · 做法与节奏自动选 · 同时记成一个对话`;
+		? '动画 MV（画风随歌、形式自动）· 跟歌一样长 · 同时记成一个对话'
+		: `${scriptPending ? '先写剧本给你确认，确定后再制作' : !prepared || prepStale ? '开始后先增强需求再制作' : '按框里的需求制作'} · 做法、节奏与画风按剧本自动选 · 同时记成一个对话`;
 	$: liveTasks = tasks.filter((t) => videoTaskLive(t)).length;
 
 	// 家里电脑在不在线: read when the page opens, when returning to the tab (>=30 s throttle), or on click;
@@ -281,7 +260,7 @@
 				? '先选一首 MP3'
 				: !isMv && !idea.trim()
 				? '先写下想要的视频'
-				: styleProblem || (brief.length > HANDOFF_TEXT_MAX ? '需求较长，请精简后再制作' : '');
+				: brief.length > HANDOFF_TEXT_MAX ? '需求较长，请精简后再制作' : '';
 
 	const saveSettings = () => {
 		try {
@@ -355,7 +334,6 @@
 	/** ✨ 增强: the enhanced request into the box, to read and change before 开始制作. */
 	const enhance = async () => {
 		if (preparing || starting || !idea.trim()) return;
-		if (styleProblem) { toast.error(styleProblem); return; }
 		if ((await runPrep()) === 'failed' && prepJob?.error) toast.error(prepJob.error);
 	};
 
@@ -584,7 +562,6 @@
 		if (approveFirst && needsPrep) {
 			// 「我来拍板」: the script first, here; this click does not make the video
 			if (preparing) return;
-			if (styleProblem) { toast.error(styleProblem); return; }
 			const how = await runPrep();
 			if (how === 'done') toast.success('剧本写好了，在需求框里：可以直接改字或写意见让它改，满意再点「开始制作」');
 			else if (how === 'failed' && prepJob?.error) toast.error(prepJob.error);
@@ -1115,7 +1092,7 @@
 				}}
 				placeholder={isMv
 					? '歌名和想要的感觉（可选）……例如：《夏日回响》，晴空海风少年感'
-					: '想要什么样的视频……例如：45 秒日漫卡通动画讲“改掉拖延症的一天”，用生活化卡通角色演活心理变化'}
+					: '想要什么样的视频……例如：45 秒动画讲“改掉拖延症的一天”，演活心理变化（画风会按剧本自动选，有偏好也可以直接写）'}
 				class="tm-scroll min-h-[7.5rem] max-h-[60vh] w-full resize-y bg-transparent px-5 pt-4 pb-2 text-base leading-relaxed text-gray-900 outline-none placeholder:text-gray-400 sm:text-[15px] dark:text-gray-100 dark:placeholder:text-gray-500"
 				data-video-idea
 			/>
@@ -1264,11 +1241,11 @@
 					<span class="dk-chip vs-num">{settings.frame}</span>
 					{#if !isMv}
 						<span class="dk-chip">{lengthSummary}{musicReady ? ' · 配乐已定' : ''}</span>
-						<span class="dk-chip" data-tone="hue">{resolvedStyleLabel}</span>
+						<span class="dk-chip" data-tone="hue" data-video-art-auto title="剧本定稿后由制作者按剧本选画风">画风随剧本</span>
 						{#if settings.frame === '9:16'}<span class="dk-chip" data-tone="hue">抖音优化</span>{/if}
 						<span class="dk-chip">{activeVoiceLabel}</span>
 					{:else}
-						<span class="dk-chip" data-tone="hue">动画 MV · {resolvedStyleLabel}</span>
+						<span class="dk-chip" data-tone="hue" data-video-art-auto title="由制作者按歌词与歌曲情绪选画风">动画 MV · 画风随歌</span>
 					{/if}
 					<span class="dk-chip">{maker.label} · {place.label}</span>
 				</div>
@@ -1411,26 +1388,6 @@
 				</DeckPanel>
 			</div>
 		</div>
-
-		<!-- 画风 (做法, layout and JIZURA are the maker's call) -->
-		<DeckPanel kind="video" code="03" title={isMv ? '卡通 / 动画画风' : '动画画风'}>
-			<span slot="meta" class="truncate text-2xs text-gray-500 dark:text-gray-400 max-sm:hidden">当前：<b class="font-semibold" style="color: hsl(var(--sc-hue))">{resolvedStyleLabel}</b></span>
-			<div class="dk-panel-body">
-				<VideoStylePicker
-					title={isMv ? '卡通 / 动画画风' : '动画画风'}
-					mvMode={isMv}
-					value={settings.style}
-					custom={settings.customStyle}
-					appearance={settings.appearance}
-					recipe={isMv ? 'explainer' : ''}
-					onAppearance={(appearance) => (settings = { ...settings, appearance })}
-					disabled={preparing || starting}
-					{hasReference}
-					pick={stylePick}
-					onChange={(style, customStyle) => (settings = { ...settings, style, customStyle })}
-				/>
-			</div>
-		</DeckPanel>
 
 		{#if tasks.length}
 			<DeckPanel kind="video" code="RUN" title="制作任务" tone={liveTasks ? 'run' : null} data-video-tasks>

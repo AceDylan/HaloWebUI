@@ -52,6 +52,9 @@ services:
       - /root/Documents/Obsidian Vault:/opt/vault:ro
       - /root/.local/bin:/opt/host-agy/bin:ro
       - /root/.gemini/antigravity-cli:/opt/host-agy/antigravity-cli:ro
+      # offiagy-image's lock (one Gemini picture at a time): the same directory as on the host,
+      # so the container's offiagy pictures and the host's (Hermes, video keyframes) take turns.
+      - /run/lock/offiagy-image:/run/lock/offiagy-image
       # Host smart-search: the npm scope dir (not the package dir, so a
       # reinstall that replaces the package dir is picked up), the uv-managed
       # interpreter its venv symlinks point at (same absolute path required),

@@ -353,8 +353,83 @@ def test_no_offiagy_fallback_for_other_users_and_both_errors_when_it_fails_too(m
     _fallback_setup(monkeypatch, gpt, offiagy)
     with pytest.raises(video_cover.IllustrateError, match="^gpt 挂了$"):
         asyncio.run(video_cover.draw_from_frame(None, _User("vc-u"), _png(640, 360), 640, 360, "t"))
-    with pytest.raises(video_cover.IllustrateError, match="gpt-image：gpt 挂了；offiagy 兜底也失败：offiagy 额度用完"):
+    with pytest.raises(video_cover.IllustrateError, match="gpt-image：gpt 挂了；offiagy 兜底失败：offiagy 额度用完"):
         asyncio.run(video_cover.draw_from_frame(None, _Admin("vc-a"), _png(640, 360), 640, 360, "t"))
+
+
+def test_both_reasons_survive_long_errors_and_a_timeout_is_said_in_words(monkeypatch):
+    async def gpt(request, form, user=None):
+        raise video_cover.IllustrateError("上游" * 400)
+
+    async def offiagy(user, prompt, *, aspect_ratio=None, references=None, n=1):
+        raise video_cover.IllustrateError("额度用完")
+
+    _fallback_setup(monkeypatch, gpt, offiagy)
+    with pytest.raises(video_cover.IllustrateError) as caught:
+        asyncio.run(video_cover.draw_from_frame(None, _Admin("vc-a"), _png(640, 360), 640, 360, "t"))
+    text = video_cover.error_text(caught.value)
+    assert text.endswith("offiagy 兜底失败：额度用完") and len(text) <= 300
+
+    async def slow(request, form, user=None):
+        await asyncio.sleep(5)
+
+    _fallback_setup(monkeypatch, slow, offiagy)
+    monkeypatch.setattr(video_cover, "GPT_IMAGE_SECONDS", 0.05)
+    with pytest.raises(video_cover.IllustrateError, match="^超过 0.05 秒没出图$"):  # not an empty message
+        asyncio.run(video_cover.draw_from_frame(None, _User("vc-u"), _png(640, 360), 640, 360, "t"))
+
+
+def test_the_offiagy_fallback_gets_what_is_left_of_the_cover_time(monkeypatch):
+    async def gpt(request, form, user=None):
+        raise video_cover.IllustrateError("gpt 挂了")
+
+    async def queued(user, prompt, *, aspect_ratio=None, references=None, n=1):
+        await asyncio.sleep(5)
+
+    _fallback_setup(monkeypatch, gpt, queued)
+    monkeypatch.setattr(video_cover, "TIMEOUT_SECONDS", 0.3)
+    monkeypatch.setattr(video_cover, "AFTER_SECONDS", 0.0)
+    with pytest.raises(video_cover.IllustrateError, match="gpt-image：gpt 挂了；offiagy 兜底超时（含排队）"):
+        asyncio.run(asyncio.wait_for(
+            video_cover.draw_from_frame(None, _Admin("vc-a"), _png(640, 360), 640, 360, "t"), 3))
+
+
+def test_a_broken_gpt_image_picture_falls_back_and_the_uncut_file_goes(monkeypatch):
+    import open_webui.utils.chat_image_refs as refs
+
+    seen = {}
+
+    async def gpt(request, form, user=None):
+        seen["image_url"] = form.image_url
+        return [{"url": "/api/v1/files/uncut-1/content"}]
+
+    async def offiagy(user, prompt, *, aspect_ratio=None, references=None, n=1):
+        return [(_png(1376, 768), "image/png")]
+
+    removed = []
+    _fallback_setup(monkeypatch, gpt, offiagy)
+    monkeypatch.setattr(refs, "resolve_chat_image_url_to_bytes", lambda *a, **k: ("image/png", b"not a picture"))
+    monkeypatch.setattr(video_cover, "_remove_file", removed.append)
+    _, model = asyncio.run(video_cover.draw_from_frame(None, _Admin("vc-a"), _png(1920, 1080), 1920, 1080, "t"))
+    assert model == "offiagy-image" and removed == ["uncut-1"]
+    assert seen["image_url"].startswith("data:image/png;base64,")  # the frame's own type
+
+
+def test_offiagy_as_the_cover_model_is_not_tried_twice(monkeypatch):
+    async def gpt(request, form, user=None):
+        raise AssertionError("gpt-image is not the cover model")
+
+    calls = []
+
+    async def offiagy(user, prompt, *, aspect_ratio=None, references=None, n=1):
+        calls.append(prompt)
+        raise video_cover.IllustrateError("额度用完")
+
+    _fallback_setup(monkeypatch, gpt, offiagy)
+    monkeypatch.setattr(video_cover, "cover_model", lambda _uid: "offiagy-image")
+    with pytest.raises(video_cover.IllustrateError, match="^offiagy 失败：额度用完$"):
+        asyncio.run(video_cover.draw_from_frame(None, _Admin("vc-a"), _png(640, 360), 640, 360, "t"))
+    assert len(calls) == 1
 
 
 def test_offiagy_aspect_is_the_nearest_to_the_video():

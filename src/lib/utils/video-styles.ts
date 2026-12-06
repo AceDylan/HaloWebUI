@@ -3,7 +3,7 @@
 // 隐喻、情绪起伏、人物与数据、画幅和长度），从技能的参考库 references/art-styles.md 里选、融合或另创一个方向，
 // 先做风格小样再批量制作；用户原话里的画风要求和附件参考优先。
 //
-// 这里只留需求（brief）里共用的措辞：两条制作路线、美术规范、审美自检。路线按场景定：
+// 这里只留需求（brief）里共用的措辞：两条制作路线（细则在技能，brief 只给一句）、美术规范、审美自检。路线按场景定：
 // - illustrated 插画分镜：人物、动物和复杂物体全部来自 gpt-image 统一画风分镜，Remotion 只做 2.5D 运镜与克制氛围，
 //   绝不手写 SVG 人物或在生成图上叠矢量贴纸（「简笔小人」正是之前视频显土的根因）；
 // - graphic 图形动效：Remotion 只画几何、图标、UI、图表与排版，不画有五官四肢的人形。
@@ -11,16 +11,15 @@
 export type VideoMedium = 'illustrated' | 'graphic';
 
 /** The two production routes, worded once for every brief (skill video-studio「制作路线」). */
-export const VIDEO_MEDIUMS: Record<VideoMedium, { label: string; short: string; rule: string }> = {
+export const VIDEO_MEDIUMS: Record<VideoMedium, { label: string; short: string }> = {
 	illustrated: {
 		label: '插画分镜',
-		short: '人物场景用 gpt-image 分镜并分层，做视差与局部动画',
-		rule: '插画分镜——人物、动物和复杂物体都来自 gpt-image 统一画风（锚点句与角色设定逐字复用，后续以首张作 --ref）；5–12 张关键分镜，人物用 --cutout 出透明层、背景另出无人板，做 2–3 层视差与局部动画（呼吸、发丝衣角、雨雾光影，换同一角色的表情或姿势图），景别靠推近裁切；不做只缩放平移的幻灯片；禁止手写 SVG 人物和矢量贴纸'
+		short:
+			'人物、动物和复杂物体都来自 gpt-image 统一画风的 5–12 张分镜（锚点句逐字复用、首张作 --ref），人物分层做视差与局部动画（写实、水墨等难抠的整帧运镜），不做只缩放平移的幻灯片，禁止手写 SVG 人物和矢量贴纸'
 	},
 	graphic: {
 		label: '图形动效',
-		short: '只画几何、图标、图表与排版，不画人形',
-		rule: '图形动效——Remotion 只画几何、图标、UI、图表、排版与大画布运镜（spring/贝塞尔缓动）；不画有五官四肢的人形，人用图标化符号，必须出现具象人物的镜头整镜改用生成图，同一镜头不混贴位图与矢量'
+		short: 'Remotion 只画几何、图标、图表与排版，不画人形，必须出现具象人物的镜头整镜改用生成图'
 	}
 };
 
@@ -30,7 +29,7 @@ export const ART_RULES = [
 	'留白按所选方向（人物故事约 25–35%，信息图形约 30–40%，漫格/HUD/花字更紧，水墨/线条更松），主体不贴边',
 	'配色 60/30/10（主背景/主体/强调），全片一套 ≤5 色色板，强调色只给当前焦点',
 	'同一镜头一种介质（生成图或代码图形，不混贴）；运动缓入缓出，每镜一个主运动，不匀速滑动、不无意义抖动',
-	'标题体与正文体各一种（技能字体表）；文字动效按方向：插画画面不加字、信息图形每镜至多一处；字幕默认无黑底条',
+	'标题体与正文体各一种（技能字体表，都要有中文字形）；生成图里不写字，标题、标签由 Remotion 叠加；文字动效按方向，信息图形每镜至多一处；字幕默认无黑底条',
 	'成片质感按方向：人物故事 film_look: true（或只颗粒），图形信息 false',
 	'节奏靠文案、卡点切镜和景别反差，不靠堆动效'
 ];
@@ -39,11 +38,13 @@ export const ART_RULES = [
 export const AESTHETIC_GATE =
 	'审美自检：正式渲染前导出 4–6 张原分辨率关键帧和 3–5 秒预览，按技能「审美自检」逐条查（代码人形、堆砌、出色板等），不过就返工，交付写结果';
 
-/** 美术规范 and 审美自检 as the maker brief words them. */
-export const artLines = (): string[] => [
+/** 美术规范 and 审美自检 as the maker brief words them; *compact* names the skill's section instead. */
+export const artLines = (compact = false): string[] => [
 	'',
 	'## 美术规范（数值随所选美术方向，用户明确要求优先，改动写进交付说明）',
-	...ART_RULES.map((rule, i) => `${i + 1}. ${rule}`),
+	...(compact
+		? ['- 按技能 video-studio「美术规范」逐条做（一帧一焦点、留白、60/30/10 配色、一镜一种介质、缓动、生成图里不写字）']
+		: ART_RULES.map((rule, i) => `${i + 1}. ${rule}`)),
 	`- ${AESTHETIC_GATE}`
 ];
 
@@ -55,14 +56,14 @@ export const artDirectionLines = (
 ): string[] => {
 	if (!opts.forMaker)
 		return [
-			'- 画风：自动（剧本定稿后由制作者按剧本选；剧本写清每镜看到什么、情绪和光色基调即可，不指定渲染风格；用户原话里的画风要求照写）'
+			'- 画风：自动（不是已定设置：剧本定稿后由制作者按剧本选；剧本写清每镜看到什么、情绪和光色基调即可，不指定渲染风格；用户原话或修改意见里的画风要求照写）'
 		];
 	const from = opts.mv
 		? '按歌词意象、歌曲情绪和画幅'
-		: '剧本定稿后（上面「想要的视频」就是定稿）按题材、核心视觉隐喻、情绪起伏、人物与数据、画幅和长度';
+		: '剧本定稿后（有「增强后的需求」以它为定稿，否则以「想要的视频」为准；只有一句想法时先写好 board.json 分镜再选）按题材、核心视觉隐喻、情绪起伏、人物与数据、画幅和长度';
 	const lines = [
 		`- 美术方向：自动——${from}，照技能 video-studio「美术方向」一节选：从 references/art-styles.md 选、融合或另创一个方向（不按固定风格套），写进 STYLE.md，先出角色设定图和一张关键分镜（图形路线出一张关键静帧）做风格小样，合适再批量制作；交付说明写选了什么、为什么`,
-		`- 制作路线：按场景二选一并写进 STYLE.md。人物、故事、情感走${VIDEO_MEDIUMS.illustrated.rule}。科普、数据、产品、流程走${VIDEO_MEDIUMS.graphic.rule}`
+		`- 制作路线：按场景二选一并写进 STYLE.md（细则见技能「制作路线」，剧本标注的路线可按美术方向调整）。人物、故事、情感走${VIDEO_MEDIUMS.illustrated.label}：${VIDEO_MEDIUMS.illustrated.short}。科普、数据、产品、流程走${VIDEO_MEDIUMS.graphic.label}：${VIDEO_MEDIUMS.graphic.short}；同一镜头不混贴位图与矢量`
 	];
 	if (!opts.mv)
 		lines.push(

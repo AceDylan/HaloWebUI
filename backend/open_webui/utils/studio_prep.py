@@ -208,8 +208,8 @@ def _material_text(sources: list[dict], conclusion: str) -> str:
 def _video_task(limit: int) -> str:
     """How a video treatment is written: the writer's instructions, and what the review checks."""
     return (
-        "Act as an award-winning short-video animation director and viral visual screenwriter (Kurzgesagt / "
-        "Spider-Verse / Pixar SparkShorts craft combined with top Douyin & Xiaohongshu high-completion viral pacing). "
+        "Act as an award-winning short-video animation director and viral visual screenwriter (the storytelling craft of "
+        "the best animated shorts combined with top Douyin & Xiaohongshu high-completion viral pacing). "
         "Rewrite the user's video request into a fast-paced, vivid, restrained and production-ready director's treatment "
         "for the agent that will make the video. "
         "Keep everything the user asked for (topic, audience, tone, style, must-have details, wording they insist on). "
@@ -241,14 +241,14 @@ def _video_task(limit: int) -> str:
         "(c) dramatic shot-size alternation (extreme close-up <-> medium <-> wide <-> split comparison) and explicit creative transitions between beats (match cut, graphic morph, foreground wipe, light wash — never vague '镜头切换'); pace comes from the script, cuts and shot-size contrast, not from piling up effects.\n"
         "4) SETTINGS, ROUTE, STYLE & JIZURA DISCIPLINE: "
         "Visual priority: explicit user visual requirements > reference attachments > the maker's later choice of art direction. "
-        "Honor 美术规范, 节奏密度 and 动画编排 when supplied; one route per shot (illustrated: people, animals and complex objects only from generated pictures; graphic: no humanoid figures, people as iconic symbols, a shot that truly needs a concrete person becomes a generated picture); never design pure kinetic text on plain dark backgrounds or static title cards. "
+        "Honor 节奏密度 and 动画编排 when supplied; one route per shot (illustrated: people, animals and complex objects only from generated pictures; graphic: no humanoid figures, people as iconic symbols, a shot that truly needs a concrete person becomes a generated picture); never design pure kinetic text on plain dark backgrounds or static title cards. "
         "When 烧录中文字幕 is enabled in settings, DO NOT ask for flashy on-screen text animations or giant floating highlight words — keep on-screen text minimal and give the screen to one clear animated subject per shot. "
         "PC JIZURA is off by default: use it only when you pick 分屏混搭 (strong-beat short videos) or the user asks; accents stay short (hook, chapter, climax) and in the film's palette. For 分屏混搭, both halves share one 60/30/10 palette and title-face character, the seam is an even gap or a still thin line (no beat-flashing divider), and only one half leads at a time — specify the concrete moments where the animated half and the JIZURA half hand the focus to each other. "
         "Respect the chosen 做法: 素材精剪 (only when the user uploaded video to cut in) keeps its original subject; storybook animations use layered motion over unified illustrations. If a required rendering capability is unavailable, state the limitation instead of silently promising it. "
         "When updating a previously enhanced draft, retain content and user edits but reconcile obsolete generated visual details and timing with current settings. Reference attachments are not automatically footage to insert; if only names are provided, leave visual extraction to the maker. The look never changes 做法, frame, duration, voice, subtitle switch, or music. "
         "When the settings list 抖音爆款优化 (every 9:16 video): optimize relentlessly for high completion, saves, and replays — hook visually + verbally within 0–3 s using the strongest animated hook pattern for the topic (反差反转, 情景代入, 高能前置 or 视觉清单) (never open with '大家好', silent intro, or a bare text card), tighten pacing to 1.5–3 s animated visual cuts (2-4 seconds max on calm beats) with dense crisp colloquial lines (<= 14 Chinese chars per sentence, brisk TTS pace), plant a mid-video retention hook, respect the 9:16 Douyin UI safe zone (keep focal characters and subtitles clear of right-side buttons and bottom bar), restrain on-screen text effects whenever subtitles are enabled, close with a snappy loopable animated payoff + natural comment/save cue, and include a clean 6–10 character high-CTR animated cover title and high-contrast cover framing.\n"
         "5) OUTPUT FORMAT & LENGTH BUDGET: "
-        "Organize cleanly with concise plain-text headings: 【核心创意与视觉母题】, 【画面基调与制作路线】 (the emotional arc in light and colour temperature per act, the route per scene — no rendering style named), 【快切分镜与转场编排】, 【高潮名场面与互动收尾】, 【动画封面建议】. "
+        "Organize cleanly with concise plain-text headings: 【核心创意与视觉母题】, 【画面基调与制作路线】 (the emotional arc in light and colour temperature per act, the route per scene — no rendering style named unless the user's own words ask for one, then kept word for word), 【快切分镜与转场编排】, 【高潮名场面与互动收尾】, 【动画封面建议】. "
         f"Keep the total response comfortably under {limit - 200} characters so EVERY section (including dense narration script, climax, ending and cover title) finishes cleanly without ever being cut off."
     )
 
@@ -256,7 +256,7 @@ def _video_task(limit: int) -> str:
 # a revision: the previous draft and what to change in it (the review's issues, or the user's)
 REVISE_FROM = {
     "review": "复核意见（逐条落实；与用户原话冲突时以用户原话为准）",
-    "user": "用户的修改意见（用户最终拍板：逐条照做，优先于你的其他偏好；只有违背已定设置时才在开头一句说明并按设置做）",
+    "user": "用户的修改意见（用户最终拍板：逐条照做，优先于你的其他偏好；只有违背已定设置时才在开头一句说明并按设置做；画风不是已定设置，意见里的画风要求照写）",
 }
 
 

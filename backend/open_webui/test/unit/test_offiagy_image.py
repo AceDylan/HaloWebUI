@@ -32,6 +32,9 @@ record = {"argv": args, "home": os.environ.get("HOME"),
           "refs": [open(args[i + 1], "rb").read().hex() for i, a in enumerate(args) if a == "--ref"]}
 open(os.environ.get("FAKE_RECORD", "/dev/null"), "a").write(json.dumps(record) + "\n")
 mode = open(os.path.join(os.path.dirname(sys.argv[0]), "mode")).read().strip()
+if mode == "sleep":  # stands for agy drawing on
+    open(os.path.join(os.path.dirname(sys.argv[0]), "pid"), "w").write(str(os.getpid()))
+    import time; time.sleep(30)
 if mode != "ok":
     print(json.dumps({"ok": False, "error": mode, "detail": "blocked"})); sys.exit(1)
 out = args[args.index("--out") + 1] + ".jpg"
@@ -152,3 +155,29 @@ def test_hermes_gallery_accepts_offiagy_results(monkeypatch):
     with pytest.raises(HTTPException) as caught:
         store_image(form.model_copy(update={"model": "flux"}), "u1")
     assert "Only GPT Image or offiagy" in caught.value.detail
+
+
+def test_a_cancelled_request_stops_the_script(host):
+    import time
+
+    (host.bin / "mode").write_text("sleep")
+
+    async def cancelled():
+        task = asyncio.ensure_future(offiagy_image.generate(ADMIN, "一只橘猫"))
+        for _ in range(100):
+            await asyncio.sleep(0.05)
+            if (host.bin / "pid").exists():
+                break
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    started = time.monotonic()
+    asyncio.run(cancelled())
+    pid = int((host.bin / "pid").read_text())
+    assert time.monotonic() - started < offiagy_image.STOP_GRACE_SECONDS + 5
+    try:
+        state = pathlib.Path(f"/proc/{pid}/status").read_text()
+    except OSError:
+        state = ""
+    assert "State:\tZ" in state or not state  # SIGTERM ended it (no SIGKILL wait needed)

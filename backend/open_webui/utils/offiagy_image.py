@@ -32,6 +32,7 @@ MODEL_NAME = "offiagy（Gemini 图片）"
 SCRIPT_NAME = "offiagy-image"
 # The script gives up after 300 s; this covers its start-up and the copy back.
 TIMEOUT_SECONDS = 330.0
+STOP_GRACE_SECONDS = 5.0
 MAX_IMAGES = 4
 GIF_UNSUPPORTED_DETAIL = "offiagy 不出动图，要动图请换用 gpt-image。"
 # The same contract as Hermes image_generate's `engine`: the model decides, no keyword rules.
@@ -127,6 +128,23 @@ def _http_error(kind: str, detail: str) -> HTTPException:
 _SUFFIX = {"image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp", "image/gif": ".gif"}
 
 
+async def _stop(process: asyncio.subprocess.Process) -> None:
+    """A cancelled request or a timeout must not leave agy drawing on: SIGTERM lets the script stop
+    agy and clean up (agy also dies with the script), SIGKILL when it does not end in time."""
+    try:
+        os.killpg(process.pid, signal.SIGTERM)
+        await asyncio.wait_for(process.wait(), STOP_GRACE_SECONDS)
+        return
+    except ProcessLookupError:
+        pass
+    except asyncio.TimeoutError:
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+    await process.wait()
+
+
 async def _run_once(
     command: _Command, prompt: str, aspect_ratio: str | None, references: list[tuple[str, bytes]]
 ) -> tuple[bytes, str]:
@@ -173,12 +191,7 @@ async def _run_once(
         raise _http_error("auth", "") from None
     finally:
         if process is not None and process.returncode is None:
-            # A cancelled request or a timeout must not leave agy drawing on.
-            try:
-                os.killpg(process.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-            await process.wait()
+            await _stop(process)
         await asyncio.to_thread(shutil.rmtree, workdir, True)
 
 

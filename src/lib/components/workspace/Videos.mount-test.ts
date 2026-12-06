@@ -641,7 +641,7 @@ describe('Videos art direction (2026-12-06: the maker picks it from the final sc
 		expect(target.querySelector('[data-video-status]').textContent).toContain('画风按剧本自动选');
 		target.querySelector('[data-video-workbench]').dispatchEvent(new Event('submit'));
 		await sleep(20);
-		expect(prepApi.startStudioPrep.mock.calls[0][1].settings).toContain('- 画风：自动（剧本定稿后由制作者按剧本选');
+		expect(prepApi.startStudioPrep.mock.calls[0][1].settings).toContain('- 画风：自动（不是已定设置：剧本定稿后由制作者按剧本选');
 		const text = sent().text;
 		expect(text).toContain('美术方向：自动——剧本定稿后');
 		for (const old of ['视觉风格', '轻漫综艺', '贴纸科普', '配色与外观偏好', '自定义。暖色'])

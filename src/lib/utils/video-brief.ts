@@ -86,7 +86,11 @@ export const MV_LYRICS_MAX = 4000;
 
 /** 发布标准: every video is animation-first and made to be published — never pure text motion,
  * never simplistic stills, holding people from frame 0 to the end. */
-export const publishLines = (place: VideoPlace) => [
+export const publishLines = (place: VideoPlace, compact = false) => compact ? [
+	'',
+	'## 发布标准（默认要求，每个视频都要做到）',
+	'- 按技能 video-studio「发布标准」逐条做到：动画优先、不做纯文字动效或单图干放大、0.5 秒内钩人、旁白写足、快节奏变景别、高潮与利落收尾；交付前按技能「封面」把封面放进视频第 0 帧'
+] : [
 	'',
 	'## 发布标准（默认要求，每个视频都要做到）',
 	'- 拒绝纯文字动效与简陋画面：无论普通视频还是 MV，画面都要贴近字幕或歌词意境并持续有运动，绝不做纯黑底飞大字或单图干放大',
@@ -96,8 +100,8 @@ export const publishLines = (place: VideoPlace) => [
 	'- 动画要贴内容与景别跳跃：每 1.5–3 秒通过特写/中景/全景切换、双世界反差或物件运转推进叙事，每 10–15 秒给一个小反转或新场景，中段（35–45%）埋防划走微悬念',
 	'- 高潮与利落收尾：节奏紧咬音乐鼓点或旁白，约 60–75% 处放最有冲击力的动画反转高潮；结尾 2–3 秒内回扣开场意象并收在一个仍有微动的完整构图上（带一句自然评论/收藏引导，戛然而止不拖泥带水）',
 	place === 'server'
-		? '- 封面：交付前按技能 video-studio「封面」一节运行 scripts/cover.py all，用 gpt-image 依据首帧画好动画风封面并放进视频第 0 帧'
-		: '- 封面：交付前按技能 video-studio「封面」一节，用 gpt-image 依据首帧画好动画风封面并放进视频第 0 帧（pc-video deliver 会自动做；改在服务器做时运行 scripts/cover.py all，技能「生成位置」说明怎样再同步到电脑）'
+		? '- 封面：交付前按技能 video-studio「封面」一节运行 scripts/cover.py all，依据首帧画好与本片画风一致的封面并放进视频第 0 帧'
+		: '- 封面：交付前按技能 video-studio「封面」一节，依据首帧画好与本片画风一致的封面并放进视频第 0 帧（pc-video deliver 会自动做；改在服务器做时运行 scripts/cover.py all，技能「生成位置」说明怎样再同步到电脑）'
 ];
 
 /** 做法, decided from the content (提示词增强 or the maker) and named in the delivery. */
@@ -423,7 +427,7 @@ const prepLines = (prep: VideoPrep, idea: string): string[] => {
 		lines.push(
 			'',
 			'## 设置已更新',
-			'“待更新的增强草稿”段基于旧设置；如有“增强后的需求”段，以该段为更新结果。保留内容与用户文字修改，按下方当前制作设置协调分镜和视觉；旧增强补充的风格、节奏不得覆盖当前设置。用户原话中明确的视觉要求仍优先于预设。'
+			'“待更新的增强草稿”段基于旧设置；如有“增强后的需求”段，以该段为更新结果。保留内容与用户文字修改，按下方当前制作设置协调分镜和视觉；旧增强补充的风格、节奏不得覆盖当前设置。用户原话中明确的视觉要求仍优先。'
 		);
 	const original = prep.original.trim();
 	if (original && original !== idea.trim()) {
@@ -456,12 +460,15 @@ const deliveryLine = (place: VideoPlace) =>
 		? `完成后用一小段话说明自动选定的做法与节奏、美术方向（选了什么、为什么）、时长、分镜和审美自检结果；先用 scripts/cover.py all 放好封面，${MEDIA_DELIVERY}。`
 		: `完成后用一小段话说明自动选定的做法与节奏、美术方向（选了什么、为什么）、是否联动 JIZURA、时长、分镜和审美自检结果。在家里电脑做的：按技能用 pc-video deliver 交付（自动放封面、存到 D:\\HermesWork\\视频\\），回复里只写 Windows 路径，不写 MEDIA；家里电脑不在线、改在服务器做的：先用 scripts/cover.py all 放好封面，${MEDIA_DELIVERY}。`;
 
+const REFERENCE_VIDEO_LINE =
+	'- 附件里的视频：描述说要剪进成片时按素材精剪；否则只当风格参考——抽帧看构图、配色、字体、节奏和转场，用自己做的动画重现这种风格（技能「A reference video」），不要直接使用原片画面、水印或角色形象';
+
 /** The MV's form and making: the layout is chosen from the song and the frame. */
 const mvLines = (place: VideoPlace, frame: VideoFrameKey) => [
 	`- 做法：动画 MV，形式自动——按歌曲情绪和画幅选一种并在交付说明写明：分屏（${
 		frame === '9:16'
-			? '竖屏上下分：上半屏约 56% 卡通动画、下半屏约 44% 动效'
-			: '横屏左右分：左半屏约 56% 卡通动画、右半屏约 44% 动效'
+			? '竖屏上下分：上半屏约 56% 动画画面、下半屏约 44% 动效'
+			: '横屏左右分：左半屏约 56% 动画画面、右半屏约 44% 动效'
 	}）或全屏动画融字（慢歌、抒情更合适）；严禁纯文字 PV 或单图慢放，无旁白、不另加底部字幕条`,
 	`- 动画画面：用 Remotion${place === 'server' ? '（服务器）' : '（pc-video remotion render）'}按歌曲段落（前奏、主歌、副歌、间奏、尾奏）和你选定的美术方向与制作路线做紧贴歌词意象与情绪的多场景画面（插画分镜加分层运镜与景别裁切，或图形动效），切镜卡在鼓点上，副歌靠更强的画面和景别反差推高，不靠堆元素`,
 	place === 'server'
@@ -479,7 +486,7 @@ const asrTool = (place: VideoPlace) =>
 		: '识别与对齐用 pc-video asr，在家里电脑显卡上跑，不在线自动回服务器，见技能「歌词识别与对齐」';
 
 /** MP3 做 MV: an animated MV (split screen with JIZURA, or full-frame animation) to the user's song. */
-export const buildMvBrief = (opts: VideoBriefOptions): string => {
+export const buildMvBrief = (opts: VideoBriefOptions, compact = false): string => {
 	const music = opts.music ?? null;
 	const frame = VIDEO_FRAMES.find((f) => f.key === opts.frame) ?? VIDEO_FRAMES[0];
 	const lyrics = (opts.lyrics ?? '').trim().slice(0, MV_LYRICS_MAX);
@@ -499,7 +506,7 @@ export const buildMvBrief = (opts: VideoBriefOptions): string => {
 			: '- 歌曲：（还没选）',
 		`- 画幅：${frame.label} ${frame.key}（${frame.size}）`,
 		...(frame.key === '9:16'
-			? ['- 抖音 9:16 安全区：卡通主角焦点与动态歌词避开顶部 12%、右侧 14% 互动按钮列与底部 22% 文案栏']
+			? ['- 抖音 9:16 安全区：主角或画面焦点与动态歌词避开顶部 12%、右侧 14% 互动按钮列与底部 22% 文案栏']
 			: []),
 		lyrics
 			? `- 歌词：用户已提供（见下面「## 歌词」）${timed ? '，带时间轴，直接用' : `，没有时间轴：先与人声对齐成 LRC 再做，对不上的地方以人声为准（${asrTool(opts.place)}）`}`
@@ -510,15 +517,18 @@ export const buildMvBrief = (opts: VideoBriefOptions): string => {
 		lines.push(
 			`- 参考附件：${attachmentCounts(attachments)}（${attachments.map((a) => plainName(a.name)).join('、')}），先看完；LRC/SRT 歌词文件优先于下面贴的歌词；图片当动画画风、角色或场景参考`
 		);
+		if (attachments.some((a) => a.kind === 'video')) lines.push(REFERENCE_VIDEO_LINE);
 	}
 	if (lyrics) lines.push('', '## 歌词', lyrics);
-	lines.push(...artLines(), ...publishLines(opts.place), '', '## 怎么做', `先读技能 video-studio（${VIDEO_SKILL_PATH}）。`, deliveryLine(opts.place));
+	lines.push(...artLines(compact), ...publishLines(opts.place, compact), '', '## 怎么做', `先读技能 video-studio（${VIDEO_SKILL_PATH}）。`, deliveryLine(opts.place));
 	const brief = lines.join('\n');
 	return opts.maker ? `/${opts.maker} ${brief}` : brief;
 };
 
-export const buildVideoBrief = (opts: VideoBriefOptions): string => {
-	if (opts.kind === 'mv') return buildMvBrief(opts);
+/** *compact*: 美术规范 and 发布标准 name the skill's sections instead of repeating them (fitVideoBrief's
+ * last resort, so a long script and the user's own words still fit). */
+export const buildVideoBrief = (opts: VideoBriefOptions, compact = false): string => {
+	if (opts.kind === 'mv') return buildMvBrief(opts, compact);
 	const attachments = opts.attachments ?? [];
 	const music = opts.music ?? null;
 	const fullLength = musicSetsLength(music, opts.musicFit);
@@ -545,7 +555,7 @@ export const buildVideoBrief = (opts: VideoBriefOptions): string => {
 		);
 		if (attachments.some((a) => a.kind === 'video')) {
 			lines.push(
-				'- 附件里的视频：描述说要剪进成片时按素材精剪；否则只当风格参考——抽帧看构图、配色、字体、节奏和转场，用自己做的动画重现这种风格（技能「A reference video」），不要直接使用原片画面、水印或角色形象'
+				REFERENCE_VIDEO_LINE
 			);
 		}
 	}
@@ -572,8 +582,8 @@ export const buildVideoBrief = (opts: VideoBriefOptions): string => {
 	}
 	lines.push(
 		...douyinLines(opts, true),
-		...artLines(),
-		...publishLines(opts.place),
+		...artLines(compact),
+		...publishLines(opts.place, compact),
 		'',
 		'## 怎么做',
 		`先读技能 video-studio（${VIDEO_SKILL_PATH}），按其中选定做法的流程制作。`,
@@ -583,26 +593,44 @@ export const buildVideoBrief = (opts: VideoBriefOptions): string => {
 	return opts.maker ? `/${opts.maker} ${brief}` : brief;
 };
 
-/** The brief within *max* characters (a handoff carries at most that much): the enhancement's
- * parts give way first — the user's original words, then the notes cut short, then all of it —
- * so the requirements and the delivery line always arrive whole. */
+/** What fitVideoBrief keeps of the user's original words when even the notes are gone. */
+const FIT_ORIGINAL_KEEP = 400;
+
+/** The brief within *max* characters (a handoff carries at most that much). The enhancement's
+ * parts give way first — the notes cut short, then gone with most sources, then the user's
+ * original words cut short (with the page's style picker gone they carry the user's visual wishes,
+ * so they go last) — then the skill's sections are named instead of repeated, and only then the
+ * original words go; the requirements and the delivery line always arrive whole. */
 export const fitVideoBrief = (opts: VideoBriefOptions, max: number): string => {
 	const prep = opts.prep;
-	const minimal = prep?.stale ? { ...prep, original: '', notes: '', sources: [], run: null } : null;
-	const tries: (VideoPrep | null | undefined)[] = prep
+	const minimal = prep ? { ...prep, original: '', notes: '', sources: [], run: null } : prep;
+	const short = prep
+		? {
+				...prep,
+				original:
+					prep.original.length > FIT_ORIGINAL_KEEP ? `${prep.original.slice(0, FIT_ORIGINAL_KEEP)}…` : prep.original,
+				notes: '',
+				sources: []
+			}
+		: prep;
+	const tries: [VideoPrep | null | undefined, boolean][] = prep
 		? [
-				prep,
-				{ ...prep, original: '' },
-				{ ...prep, original: '', notes: prep.notes.slice(0, 400) },
-				{ ...prep, original: '', notes: '', sources: prep.sources.slice(0, 3) },
-				minimal
+				[prep, false],
+				[{ ...prep, notes: prep.notes.slice(0, 400) }, false],
+				[{ ...prep, notes: '', sources: prep.sources.slice(0, 3) }, false],
+				[short, false],
+				[short, true],
+				[minimal, true]
 			]
-		: [prep];
-	for (const attempt of tries) {
-		const brief = buildVideoBrief({ ...opts, prep: attempt });
+		: [
+				[prep, false],
+				[prep, true]
+			];
+	for (const [attempt, compact] of tries) {
+		const brief = buildVideoBrief({ ...opts, prep: attempt }, compact);
 		if (brief.length <= max) return brief;
 	}
-	return buildVideoBrief({ ...opts, prep: minimal });
+	return buildVideoBrief({ ...opts, prep: minimal }, true);
 };
 
 /** Re-enhance a draft without mistaking generated visual details for user requirements. */

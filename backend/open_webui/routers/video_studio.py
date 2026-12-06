@@ -16,6 +16,7 @@ The workbench's 背景音乐 is an MP3 the user uploads (an ordinary file upload
 or picks again from their earlier ones: ``/music`` lists those.
 """
 
+import asyncio
 import logging
 from typing import Optional
 
@@ -279,12 +280,17 @@ async def draw_cover_image(request: Request, form: CoverImageForm):
         raise HTTPException(400, "frame is not base64")
     title = video_cover.cover_title("", form.title) if form.title.strip() else "视频"
     try:
-        cover, model = await video_cover.draw_from_frame(request, owner, frame, form.width, form.height, title)
+        cover, model = await asyncio.wait_for(
+            video_cover.draw_from_frame(request, owner, frame, form.width, form.height, title),
+            video_cover.TIMEOUT_SECONDS,
+        )
     except HTTPException:
         raise
+    except asyncio.TimeoutError:
+        raise HTTPException(504, "封面没画出来：封面生成超时")
     except Exception as exc:  # noqa: BLE001
         log.warning("cover-image failed: %r", exc)
-        raise HTTPException(502, f"封面没画出来：{str(exc)[:200]}")
+        raise HTTPException(502, f"封面没画出来：{video_cover.error_text(exc)}")
     return {"image": base64.b64encode(cover).decode("ascii"), "model": model}
 
 

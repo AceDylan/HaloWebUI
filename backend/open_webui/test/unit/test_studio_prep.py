@@ -387,6 +387,9 @@ def test_video_settings_survive_planning_enhancement_and_background_fill():
     system = model.calls[-1][0]["content"]
     assert "画风：自动" in system and "NOT yours to fix" in system
     assert "never name a rendering style" in system and "keep, word for word" in system
+    assert "no rendering style named unless the user's own words ask for one" in system
+    assert "Kurzgesagt" not in system and "Honor 美术规范" not in system
+    assert "画风不是已定设置，意见里的画风要求照写" in prep.REVISE_FROM["user"]
     for retired in ("风格特征", "关键技法", "配色与外观偏好", "> preset >"):
         assert retired not in system
     original = "/codex 请制作一个视频\n" + prep.PREP_MARK.format(id="a" * 32) + "\n## 要求\n" + job.settings

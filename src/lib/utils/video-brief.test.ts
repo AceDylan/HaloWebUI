@@ -295,18 +295,54 @@ describe('buildVideoBrief after 提示词增强', () => {
 		expect(brief).not.toContain('## 资料与依据');
 	});
 
-	it('fits the handoff: the enhancement gives way, the requirements and delivery stay whole', () => {
+	it('fits the handoff: the notes give way before the user\'s own words, the requirements and delivery stay whole', () => {
 		const long = { ...prep, original: '长'.repeat(1400), notes: '事'.repeat(1200) };
 		const full = buildVideoBrief({ ...base, prep: long });
 		const fitted = fitVideoBrief({ ...base, prep: long }, full.length - 100);
 		expect(fitted.length).toBeLessThanOrEqual(full.length - 100);
-		expect(fitted).not.toContain('## 用户原话');
-		expect(fitted).toContain('## 资料与依据');
+		expect(fitted).toContain('长'.repeat(1400)); // the notes were cut, the original words kept
+		expect(fitted).toContain('事'.repeat(400));
+		expect(fitted).not.toContain('事'.repeat(401));
 		expect(fitted).toContain('## 怎么做');
-		expect(fitVideoBrief({ ...base, prep: long }, 10)).toBe(
-			buildVideoBrief({ ...base, prep: null })
-		);
+		// no room for the notes: the original words stay, cut to their first 400 characters
+		const noNotes = buildVideoBrief({ ...base, prep: { ...long, notes: '', sources: [] } });
+		const tight = fitVideoBrief({ ...base, prep: long }, noNotes.length - 1000);
+		expect(tight).toContain(`${'长'.repeat(400)}…`);
+		expect(tight).not.toContain('事事事');
+		// the last resort: the skill's sections by name, the enhancement gone
+		const last = fitVideoBrief({ ...base, prep: long }, 10);
+		expect(last).not.toContain('## 用户原话');
+		expect(last).toContain('按技能 video-studio「美术规范」逐条做');
+		expect(last).toContain('按技能 video-studio「发布标准」逐条做到');
+		expect(last).toContain('## 怎么做');
 		expect(fitVideoBrief({ ...base, prep: long }, 100000)).toBe(full);
+	});
+
+	it('keeps a full script, the user\'s words, music, a reference video and many attachments under 8000 characters', () => {
+		const attachments = Array.from({ length: 8 }, (_, i) => ({
+			name: `参考视频素材第${i}个.mp4`,
+			kind: 'video' as const
+		}));
+		for (const place of ['pc', 'server'] as const)
+			for (const seconds of [160, 700])
+				for (const stale of [false, true]) {
+					const opts = {
+						...DEFAULT_VIDEO_SETTINGS,
+						place,
+						maker: 'reclaude',
+						attachments,
+						music: { name: '夏日回响.mp3', seconds },
+						musicFit: 'full' as const,
+						idea: '幕'.repeat(3600),
+						prep: { original: '用水墨风讲拖延症', stale, notes: '注'.repeat(600), sources: [] }
+					};
+					const brief = fitVideoBrief(opts, 8000);
+					expect([place, seconds, stale, brief.length <= 8000]).toEqual([place, seconds, stale, true]);
+					expect(brief).toContain('用水墨风讲拖延症');
+					expect(brief).toContain('## 发布标准');
+					expect(brief).toContain('## 怎么做');
+					expect(brief).toContain('附件里的视频');
+				}
 	});
 });
 
@@ -358,21 +394,23 @@ describe('美术方向: picked by the maker from the final script (2026-12-06)',
 
 	it('tells the script writer the look is left open, and the maker how to choose it', () => {
 		const settings = videoSettingsText(base);
-		expect(settings).toContain('- 画风：自动（剧本定稿后由制作者按剧本选');
-		expect(settings).toContain('用户原话里的画风要求照写');
+		expect(settings).toContain('剧本定稿后由制作者按剧本选');
+		expect(settings).toContain('用户原话或修改意见里的画风要求照写');
+		expect(settings).toContain('画风：自动（不是已定设置');
 		expect(settings).not.toContain('美术方向：自动——');
 		const brief = buildVideoBrief(base);
-		expect(brief).toContain('- 美术方向：自动——剧本定稿后（上面「想要的视频」就是定稿）');
+		expect(brief).toContain('- 美术方向：自动——剧本定稿后（有「增强后的需求」以它为定稿，否则以「想要的视频」为准；只有一句想法时先写好 board.json 分镜再选）');
 		expect(brief).toContain('技能 video-studio「美术方向」');
 		expect(brief).toContain('references/art-styles.md');
 		expect(brief).toContain('不按固定风格套');
 		expect(brief).toContain('风格小样');
 		expect(brief).toContain('交付说明写选了什么、为什么');
 		expect(brief).toContain('美术方向（选了什么、为什么）');
-		// the route is per scene, both rules in full
+		// the route is per scene, each in one line (the details are in the skill)
 		expect(brief).toContain('制作路线：按场景二选一');
-		expect(brief).toContain(VIDEO_MEDIUMS.illustrated.rule);
-		expect(brief).toContain(VIDEO_MEDIUMS.graphic.rule);
+		expect(brief).toContain('细则见技能「制作路线」');
+		expect(brief).toContain(VIDEO_MEDIUMS.illustrated.short);
+		expect(brief).toContain(VIDEO_MEDIUMS.graphic.short);
 		expect(brief).toContain('画风优先级：用户原话里的画风要求 > 附件参考 > 你的选择');
 		for (const text of [settings, brief]) {
 			expect(text).not.toContain('视觉风格：');
@@ -499,6 +537,11 @@ describe('publishing standard, split-jizura and MP3 做 MV', () => {
 		expect(server).toContain('识别与对齐在服务器 CPU 上跑');
 		expect(server).not.toContain('pc-video');
 		expect(buildVideoBrief({ ...base, kind: 'mv', music: song, attachments: [{ name: 'a.png', kind: 'image' }] })).toContain('图片当动画画风、角色或场景参考');
+		expect(buildVideoBrief({ ...base, kind: 'mv', music: song, attachments: [{ name: 'a.png', kind: 'image' }] })).not.toContain('附件里的视频');
+		expect(buildVideoBrief({ ...base, kind: 'mv', music: song, attachments: [{ name: 'ref.mp4', kind: 'video' }] })).toContain('技能「A reference video」');
+		// the animated half follows the chosen direction: no fixed cartoon look
+		expect(mvTb).toContain('上半屏约 56% 动画画面');
+		expect(mvTb).not.toContain('卡通');
 		// the old MV layout, JIZURA theme and skin choices are dropped
 		expect(normalizeVideoSettings({ kind: 'mv', mvVisual: 'lyrics', mvTheme: 'wa', jizuraStyle: 'rouge' })).toEqual({
 			...DEFAULT_VIDEO_SETTINGS,
@@ -612,8 +655,9 @@ describe('美术规范 and production routes (2026-12-05)', () => {
 
 	it('asks illustrated routes for layers and local animation, not a slideshow', () => {
 		const brief = buildVideoBrief(base);
-		expect(brief).toContain('--cutout 出透明层');
-		expect(brief).toContain('2–3 层视差与局部动画');
+		// the layer details (--cutout, 2–3 depth layers) are the skill's 「制作路线」
+		expect(brief).toContain('人物分层做视差与局部动画');
+		expect(brief).toContain('写实、水墨等难抠的整帧运镜');
 		expect(brief).toContain('不做只缩放平移的幻灯片');
 		expect(VIDEO_MEDIUMS.illustrated.short).toContain('分层');
 	});

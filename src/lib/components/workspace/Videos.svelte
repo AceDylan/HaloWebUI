@@ -772,7 +772,7 @@
 			const row = await redrawVideoCover(localStorage.token, video.id);
 			videos = videos.map((v) => (v.id === row.id ? { ...v, coverStatus: row.coverStatus, coverError: '' } : v));
 			if (playing?.id === row.id) playing = { ...playing, coverStatus: row.coverStatus, coverError: '' };
-			toast.success('正在用 gpt-image 生成封面，约 1–2 分钟');
+			toast.success('正在生成封面，约 1–2 分钟（gpt-image 失败时改用 offiagy，会更久）');
 		} catch (error) {
 			toast.error(`${(error as any)?.detail ?? (error as Error)?.message ?? error}`);
 		} finally {
@@ -1578,7 +1578,7 @@
 						type="button"
 						class="workspace-secondary-button text-xs"
 						disabled={playing.coverStatus === 'generating' || redrawing === playing.id}
-						title={playing.coverStatus === 'failed' && playing.coverError ? `上次失败：${playing.coverError}` : '用 gpt-image 按首帧重画封面'}
+						title={playing.coverStatus === 'failed' && playing.coverError ? `上次失败：${playing.coverError}` : '按首帧重画封面（gpt-image，失败时 offiagy 兜底）'}
 						on:click={() => playing && redrawCover(playing)}
 						data-video-cover-redraw
 						>{playing.coverStatus === 'generating' ? '封面生成中…' : playing.cover ? '重新生成封面' : '生成封面'}</button

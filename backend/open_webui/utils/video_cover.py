@@ -25,6 +25,7 @@ import io
 import logging
 import os
 import re
+import time
 from typing import Optional
 
 from open_webui.utils.mode_illustrate import IllustrateError, later, may_illustrate, now_ms
@@ -37,6 +38,8 @@ MODEL_ENV = "HALO_VIDEO_COVER_MODEL"
 # still fits in TIMEOUT_SECONDS; a gpt-image cover takes about 20 s.
 GPT_IMAGE_SECONDS = 240
 TIMEOUT_SECONDS = 600
+# What the offiagy fallback leaves of TIMEOUT_SECONDS for the frame before and the upload after.
+AFTER_SECONDS = 30
 # A cover still "generating" after this was lost (a restart): it may be drawn again.
 STALE_MS = 15 * 60 * 1000
 SCAN_SECONDS = 5.0
@@ -55,10 +58,10 @@ COVER_PROMPT = """参考图是一支视频的第一帧画面。请把它重新�
 - 画幅是 {orientation}，主体和标题放在中间区域，四周留出安全边距（边缘会被裁掉一点）；
 - 画面不透明，不要留白边框。{extra}"""
 VERTICAL_COVER_EXTRA = (
-    "\n- 这是竖屏短视频（抖音风格）动画封面：严格保持参考帧的卡通/插画动画美术风格与主角神态，强化光影层次与构图张力，"
+    "\n- 这是竖屏短视频（抖音风格）封面：严格保持参考帧原有的美术风格（插画、动画、写实、图形排版都照原样）与主体神态，强化光影层次与构图张力，"
     "不要做成纯黑底大字海报；标题干净醒目、高对比配色（纯白或暖亮色配柔和深描边），不遮挡主角脸部与核心画面，"
     "主体与标题集中在黄金安全区（避开顶部状态栏、右侧互动按钮列和底部文案栏，四周留足约 15% 安全边距），"
-    "确保手机信息流小图 0.5 秒一眼看出动画质感与主题。"
+    "确保手机信息流小图 0.5 秒一眼看出画面质感与主题。"
 )
 _NAME_NOISE = re.compile(r"[_\-]+")
 
@@ -277,34 +280,51 @@ def frame_zero(path: str) -> tuple[bytes, int, int]:
         capture.release()
 
 
+def _frame_mime(frame: bytes) -> str:
+    return "image/png" if frame[:8] == b"\x89PNG\r\n\x1a\n" else "image/jpeg"
+
+
 async def draw_from_frame(request, user, frame: bytes, width: int, height: int, title: str) -> tuple[bytes, str]:
     """gpt-image redraws *frame* as the cover titled *title*, cut to width:height; (JPEG, model).
-    The uncut picture image generation stored as a file of the user's is removed again."""
+    offiagy draws it when gpt-image fails (or is the cover model). The uncut picture image
+    generation stored as a file of the user's is removed again."""
     from open_webui.routers.images import GenerateImageForm, image_generations
+    from open_webui.utils import offiagy_image
     from open_webui.utils.chat_image_refs import extract_chat_image_file_id, resolve_chat_image_url_to_bytes
 
+    started = time.monotonic()
     size, orientation = canvas_for(width, height)
     model = cover_model(user.id)
     extra = VERTICAL_COVER_EXTRA if height > width * 1.1 else ""
+    prompt = COVER_PROMPT.format(title=title, orientation=orientation, extra=extra)
+    mime = _frame_mime(frame)
+    if offiagy_image.is_selected(model):  # HALO_VIDEO_COVER_MODEL=offiagy-image: no gpt-image first
+        return await _offiagy_cover(user, prompt, frame, width, height, None, started)
     form = GenerateImageForm(
-        prompt=COVER_PROMPT.format(title=title, orientation=orientation, extra=extra),
+        prompt=prompt,
         model=model,
         size=size,
-        image_url="data:image/jpeg;base64," + base64.b64encode(frame).decode("ascii"),
+        image_url=f"data:{mime};base64," + base64.b64encode(frame).decode("ascii"),
         n=1,
     )
+    url = ""
     try:
-        images = await asyncio.wait_for(image_generations(request, form, user=user), GPT_IMAGE_SECONDS)
+        try:
+            images = await asyncio.wait_for(image_generations(request, form, user=user), GPT_IMAGE_SECONDS)
+        except asyncio.TimeoutError:
+            raise IllustrateError(f"超过 {GPT_IMAGE_SECONDS} 秒没出图") from None
         url = next((str(i.get("url") or "") for i in images or [] if isinstance(i, dict) and i.get("url")), "")
         if not url:
             raise IllustrateError("生图没有返回图片")
         drawn = resolve_chat_image_url_to_bytes(url, user_id=user.id, is_admin=getattr(user, "role", "") == "admin")
         if not drawn:
             raise IllustrateError("读不到生成的图片")
+        cover = await asyncio.to_thread(fit_to, drawn[1], width, height)
     except Exception as exc:  # noqa: BLE001 — a cancelled cover (CancelledError) is not caught
-        return await _offiagy_cover(user, form.prompt, frame, width, height, exc)
-    cover = await asyncio.to_thread(fit_to, drawn[1], width, height)
-    _remove_file(extract_chat_image_file_id(url))
+        return await _offiagy_cover(user, prompt, frame, width, height, exc, started)
+    finally:
+        if url:
+            _remove_file(extract_chat_image_file_id(url))
     return cover, (model or "").rsplit("::", 1)[-1]
 
 
@@ -317,20 +337,32 @@ def aspect_for(width: int, height: int) -> str:
     return min(_ASPECTS, key=lambda name: abs(_ASPECTS[name] - ratio))
 
 
-async def _offiagy_cover(user, prompt: str, frame: bytes, width: int, height: int, first: Exception) -> tuple[bytes, str]:
-    """The cover when gpt-image failed with *first*: offiagy redraws the same frame, for an
-    administrator on a server with the offiagy sign-in; otherwise *first* stands."""
+async def _offiagy_cover(
+    user, prompt: str, frame: bytes, width: int, height: int, first: Optional[Exception], started: float
+) -> tuple[bytes, str]:
+    """The cover drawn by offiagy from the same frame: after gpt-image failed with *first* (for an
+    administrator on a server with the offiagy sign-in; otherwise *first* stands), or as the cover
+    model (*first* None). It gets what is left of TIMEOUT_SECONDS, its queue included."""
     from open_webui.utils import offiagy_image
 
-    if not offiagy_image.available(user):
+    if first is not None and not offiagy_image.available(user):
         raise first
-    log.warning("video cover: gpt-image failed (%s); drawing it with offiagy", _error_text(first))
-    mime = "image/png" if frame[:8] == b"\x89PNG\r\n\x1a\n" else "image/jpeg"
+    if first is not None:
+        log.warning("video cover: gpt-image failed (%s); drawing it with offiagy", error_text(first))
+    left = TIMEOUT_SECONDS - AFTER_SECONDS - (time.monotonic() - started)
     try:
-        pictures = await offiagy_image.generate(user, prompt, aspect_ratio=aspect_for(width, height), references=[(mime, frame)])
+        pictures = await asyncio.wait_for(
+            offiagy_image.generate(user, prompt, aspect_ratio=aspect_for(width, height), references=[(_frame_mime(frame), frame)]),
+            max(left, 1.0),
+        )
+        if not pictures:
+            raise IllustrateError("没有返回图片")
+        cover = await asyncio.to_thread(fit_to, pictures[0][0], width, height)
     except Exception as exc:  # noqa: BLE001
-        raise IllustrateError(f"gpt-image：{_error_text(first)}；offiagy 兜底也失败：{_error_text(exc)}") from exc
-    cover = await asyncio.to_thread(fit_to, pictures[0][0], width, height)
+        why = "超时（含排队）" if isinstance(exc, asyncio.TimeoutError) else f"失败：{error_text(exc, 130)}"
+        if first is None:
+            raise IllustrateError(f"offiagy {why}") from exc
+        raise IllustrateError(f"gpt-image：{error_text(first, 130)}；offiagy 兜底{why}") from exc
     return cover, offiagy_image.MODEL_ID
 
 
@@ -367,11 +399,11 @@ async def draw_cover(request, user, video: dict) -> dict:
     return {"url": url, "fileId": extract_chat_image_file_id(url) or "", "model": model}
 
 
-def _error_text(exc: BaseException) -> str:
+def error_text(exc: BaseException, limit: int = 300) -> str:
     if isinstance(exc, asyncio.TimeoutError):
         return "封面生成超时"
     detail = getattr(exc, "detail", None) or str(exc) or type(exc).__name__
-    return str(detail)[:300]
+    return str(detail)[:limit]
 
 
 def busy(video: dict, force: bool = False) -> bool:
@@ -399,7 +431,7 @@ async def make(request, user, item_id: str, force: bool = False) -> Optional[dic
         raise
     except Exception as exc:  # noqa: BLE001
         log.warning("video cover for %s failed: %r", item_id, exc)
-        return set_video_fields(user.id, item_id, {"coverStatus": "failed", "coverError": _error_text(exc)})
+        return set_video_fields(user.id, item_id, {"coverStatus": "failed", "coverError": error_text(exc)})
     log.info("video cover for %s ready in %.1fs", item_id, (now_ms() - started) / 1000)
     return set_video_fields(user.id, item_id, {
         "coverStatus": "ready", "cover": cover["url"], "coverFileId": cover["fileId"] or None,

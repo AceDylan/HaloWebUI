@@ -137,13 +137,15 @@ def _live_runner(progress: dict, agent: str, project: str, started: float, now: 
             "summary": " · ".join(p for p in (project, f"{until} 额度重置后开始" if until else "额度重置后开始") if p),
             "activity": "",
         }
-    parts = [project, f"已运行 {_span(now - started)}" if started else ""]
+    # Most telling first: on a phone the line is cut at the end, so the project goes last.
+    parts = [f"已运行 {_span(now - started)}" if started else ""]
     step = progress.get("step")
     if isinstance(step, (int, float)) and step > 0:
         parts.append(f"第 {int(step)} 步")
     quiet = progress.get("quiet_s")
     if isinstance(quiet, (int, float)) and quiet >= RUNNER_QUIET_SECONDS:
         parts.append(f"⚠️ {_span(quiet)}没有新进度")
+    parts.append(project)
     return {
         "status_label": f"{agent}运行中",
         "summary": " · ".join(p for p in parts if p),

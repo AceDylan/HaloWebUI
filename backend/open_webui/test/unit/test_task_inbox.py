@@ -491,7 +491,7 @@ def test_task_inbox_cross_channel_runner_opens_its_session_and_shows_live_progre
     live = running["r-live"]
     assert live["session_id"] == "20261206_203339_a2435e94" and live["href"] is None
     assert live["status_label"] == "officlaude运行中"
-    assert live["summary"] == "HaloWebUI · 已运行 15 分钟 · 第 42 步"
+    assert live["summary"] == "已运行 15 分钟 · 第 42 步 · HaloWebUI"
     assert live["activity"] == "正在改收件箱"
     assert "⚠️ 15 分钟没有新进度" in running["r-stuck"]["summary"]
     assert running["r-parked"]["status_label"] == "officlaude 额度用完，等待续跑"

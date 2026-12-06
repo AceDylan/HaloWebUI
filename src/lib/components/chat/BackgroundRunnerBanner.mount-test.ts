@@ -91,10 +91,10 @@ describe('BackgroundRunnerBanner', () => {
 
 	it('puts the command that changes course at once in the composer', async () => {
 		await mount();
-		const sent: any[] = [];
-		const listen = (event: any) => sent.push(event.detail);
+		const sent: unknown[] = [];
+		const listen = (event: Event) => sent.push((event as CustomEvent).detail);
 		window.addEventListener('chat:set-input', listen);
-		(target.querySelector('[data-halo-background-runner-redirect]') as any).click();
+		(target.querySelector('[data-halo-background-runner-redirect]') as HTMLElement).click();
 		window.removeEventListener('chat:set-input', listen);
 		expect(sent).toEqual([{ prompt: '/reclaude 改 ', before: true }]);
 		// Composing the command stops nothing; hermes stops the round when it is sent.

@@ -4,6 +4,7 @@
 	 * makes it where, as one instrument table (a label column, the options beside it). Everything
 	 * else (做法, pace, hook, choreography, JIZURA, MV form) is the maker's call (video-brief.ts).
 	 */
+	import './studio-deck.css';
 	import type { PcState, PcStatus } from '$lib/apis/video-studio';
 	import {
 		VIDEO_FRAMES,
@@ -184,59 +185,6 @@
 </div>
 
 <style>
-	.vp-row {
-		display: grid;
-		grid-template-columns: 2.75rem minmax(0, 1fr);
-		align-items: baseline;
-		gap: 0.6rem;
-		padding: 0.55rem 0;
-		border-top: 1px solid hsl(var(--tm-line));
-	}
-	.vp-row:first-child {
-		border-top: 0;
-		padding-top: 0.1rem;
-	}
-	.vp-label {
-		font: 600 11px/1.9 var(--font-mono, ui-monospace, monospace);
-		letter-spacing: 0.12em;
-		color: hsl(var(--tm-muted));
-	}
-	.vp-opts {
-		display: flex;
-		min-width: 0;
-		flex-wrap: wrap;
-		align-items: center;
-		gap: 0.375rem;
-	}
-	.vp-num {
-		font-family: var(--font-mono, ui-monospace, monospace);
-		font-variant-numeric: tabular-nums;
-	}
-	.vp-sep {
-		width: 1px;
-		height: 1rem;
-		margin: 0 0.15rem;
-		background: hsl(var(--tm-line-strong));
-	}
-	/* The app's global `select` rule (unlayered) outranks Tailwind's utilities: size it here. */
-	.vp-select {
-		min-width: 0;
-		max-width: 100%;
-		height: 2rem;
-		padding: 0 2rem 0 0.75rem;
-		border-radius: 9999px;
-		border: 1px solid hsl(var(--tm-line-strong));
-		background-color: hsl(var(--tm-surface-2));
-		background-size: 1em 1em;
-		font-size: 12.5px;
-		font-weight: 500;
-		color: hsl(var(--tm-ink));
-		box-shadow: none;
-	}
-	.vp-select:focus-visible {
-		outline: 2px solid hsl(var(--sc-hue));
-		outline-offset: 2px;
-	}
 	.vp-pc {
 		display: inline-flex;
 		min-width: 0;
@@ -269,20 +217,5 @@
 	}
 	.vp-lamp[data-state='warn'] {
 		background: hsl(var(--tm-warn));
-	}
-	.vp-note {
-		margin: 0.15rem 0 0;
-		padding-top: 0.55rem;
-		border-top: 1px solid hsl(var(--tm-line));
-		font-size: 11px;
-		line-height: 1.6;
-		color: hsl(var(--tm-muted));
-	}
-	.vp-note[data-tone='warn'] {
-		color: hsl(var(--tm-warn));
-	}
-	.vp-note + .vp-note {
-		border-top: 0;
-		padding-top: 0.2rem;
 	}
 </style>

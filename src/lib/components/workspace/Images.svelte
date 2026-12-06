@@ -1,6 +1,10 @@
 <script lang="ts">
 	import { afterUpdate, getContext, onDestroy, onMount, tick } from 'svelte';
 	import '$lib/components/starcore/starcore.css';
+	import '$lib/components/teams/teams.css';
+	import '$lib/components/teams/deck/deck.css';
+	import './studio-deck.css';
+	import DeckPanel from '$lib/components/teams/deck/DeckPanel.svelte';
 	import { toast } from 'svelte-sonner';
 
 	import {
@@ -42,8 +46,7 @@
 		getBuiltinImageEngine,
 		isOffiagyImageModel,
 		OFFIAGY_IMAGE_MODEL_ID,
-		GROK_IMAGE_ASPECT_RATIO_OPTIONS,
-		GROK_IMAGE_RESOLUTION_OPTIONS
+		GROK_IMAGE_ASPECT_RATIO_OPTIONS
 	} from '$lib/utils/image-generation';
 	import {
 		IMAGE_FRAME_CUSTOM,
@@ -163,14 +166,9 @@
 		// the last custom WxH typed, offered again when 自定义 is picked
 		customSize?: string;
 		aspect_ratio?: string;
-		resolution?: string;
-		steps?: number;
 		numberOfImages?: string;
-		negativePrompt?: string;
-		showNegativePrompt?: boolean;
-		background?: string;
-		customBackground?: string;
-		quality?: string;
+		// Older builds also kept resolution, steps, negativePrompt, background and quality: the page
+		// no longer asks for them (the model and the route decide), so they are not read back.
 		learnedConstraints?: Record<string, LearnedImageConstraint>;
 	};
 
@@ -183,15 +181,6 @@
 	const WORKSPACE_IMAGE_HISTORY_KEY = 'workspace:image-studio:history:v1';
 	const WORKSPACE_IMAGE_ACTIVE_TAB_KEY = 'workspace:image-studio:active-tab:v1';
 	const i18n = getContext('i18n');
-
-	const negativePromptSuggestions = [
-		'blurry',
-		'low quality',
-		'distorted',
-		'watermark',
-		'text',
-		'oversaturated'
-	];
 
 	let loaded = false;
 	let loading = false;
@@ -241,20 +230,18 @@
 	let workspaceNoModels = false;
 	let learnedConstraints: Record<string, LearnedImageConstraint> = {};
 
-	// 新增参数
+	// What only the user knows is asked on the page: what to draw, the frame, how many, a GIF, a
+	// transparent background. Quality, steps, a negative prompt, other backgrounds and a resolution
+	// are left to the model and its route (auto = the field is not sent); a template or a past run
+	// that carries them still applies them, said under 参数 with a way back (resetExtras).
 	let numberOfImages = '1';
 	let negativePrompt = '';
-	let showNegativePrompt = false;
+	// auto | transparent from the page; a template may bring opaque / white / black
 	let background = 'auto';
-	let customBackground = '';
 	// gpt-image quality tier; auto omits the field so the upstream default applies
 	let quality = 'auto';
-	// Starts as a still every visit: a GIF is asked for, not remembered.
+	// Starts as a still every visit, the background on auto: asked for, not remembered.
 	let outputFormat: 'still' | 'gif' = 'still';
-	const outputFormatOptions: ReadonlyArray<{ value: 'still' | 'gif'; labelKey: string }> = [
-		{ value: 'still', labelKey: 'Still image' },
-		{ value: 'gif', labelKey: 'Animated GIF' }
-	];
 
 	// 标签页状态
 	let activeTab: TabKey = 'workbench';
@@ -592,18 +579,7 @@
 			frame = preferredFrame;
 			customSizeInput = preferredCustomSize;
 			selectedAspectRatioOption = `${prefs?.aspect_ratio ?? '1:1'}`.trim() || '1:1';
-			selectedResolution = `${prefs?.resolution ?? '1k'}`.trim().toLowerCase() || '1k';
-
-			const nextSteps = Number(prefs?.steps ?? 0);
-			steps = Number.isFinite(nextSteps) && nextSteps >= 0 ? nextSteps : 0;
-
-			// 加载新参数
 			numberOfImages = `${prefs?.numberOfImages ?? '1'}`.trim() || '1';
-			negativePrompt = `${prefs?.negativePrompt ?? ''}`.trim();
-			showNegativePrompt = Boolean(prefs?.showNegativePrompt);
-			background = `${prefs?.background ?? 'auto'}`.trim() || 'auto';
-			customBackground = `${prefs?.customBackground ?? ''}`.trim();
-			quality = `${prefs?.quality ?? 'auto'}`.trim() || 'auto';
 
 			learnedConstraints =
 				prefs?.learnedConstraints && typeof prefs.learnedConstraints === 'object'
@@ -645,10 +621,6 @@
 		value: option.value,
 		label: option.label
 	}));
-	$: nativeResolutionOptions = GROK_IMAGE_RESOLUTION_OPTIONS.map((option) => ({
-		value: option.value,
-		label: option.label
-	}));
 
 	$: selectedModelLabel =
 		modelOptions.find((option) => option.value === selectedModel)?.label ?? selectedModel;
@@ -669,23 +641,42 @@
 	// routes that take only a prompt (the shape said in words): no steps, no negative prompt
 	$: usesPromptShapeRoute = usesOpenAIImageRoute || usesOffiagyImage;
 	$: showsStepsControl = !showsResolutionControl && !usesPromptShapeRoute;
-	$: backgroundOptions = usesOpenAIImageRoute
-		? [
-				{ value: 'auto', label: $i18n.t('Auto') },
-				{ value: 'transparent', label: $i18n.t('Transparent') },
-				{ value: 'opaque', label: $i18n.t('Opaque') }
-			]
-		: [
-				{ value: 'auto', label: $i18n.t('Auto') },
-				{ value: 'transparent', label: $i18n.t('Transparent') },
-				{ value: 'white', label: $i18n.t('White') },
-				{ value: 'black', label: $i18n.t('Black') },
-				{ value: 'custom', label: $i18n.t('Custom') }
-			];
 	$: if (usesOpenAIImageRoute && ['white', 'black', 'custom'].includes(background)) {
 		background = 'opaque';
 	}
 	$: showsQualityControl = Boolean(selectedModelMeta?.supports_quality);
+	// a GIF and a transparent background are asked for on the page; a GIF's background is the model's
+	$: offersGif = showsQualityControl;
+	$: offersTransparent = !usesOffiagyImage && !(offersGif && outputFormat === 'gif');
+	// Settings the page does not ask for, in effect because a template or a past run brought them.
+	const BACKGROUND_LABELS: Record<string, [string, string]> = {
+		opaque: ['不透明背景', 'Opaque background'],
+		white: ['白色背景', 'White background'],
+		black: ['黑色背景', 'Black background']
+	};
+	const QUALITY_LABELS: Record<string, [string, string]> = {
+		low: ['低', 'low'],
+		medium: ['中', 'medium'],
+		high: ['高', 'high']
+	};
+	$: extras = [
+		showsQualityControl && QUALITY_LABELS[quality]
+			? trText(`质量 ${QUALITY_LABELS[quality][0]}`, `Quality ${QUALITY_LABELS[quality][1]}`)
+			: '',
+		showsStepsControl && steps > 0 ? trText(`步数 ${steps}`, `${steps} steps`) : '',
+		!usesPromptShapeRoute && negativePrompt.trim() ? trText('负面提示词', 'Negative prompt') : '',
+		!usesOffiagyImage && BACKGROUND_LABELS[background]
+			? trText(...BACKGROUND_LABELS[background])
+			: '',
+		showsResolutionControl && selectedResolution !== '1k' ? selectedResolution.toUpperCase() : ''
+	].filter(Boolean);
+	const resetExtras = () => {
+		quality = 'auto';
+		steps = 0;
+		negativePrompt = '';
+		if (BACKGROUND_LABELS[background]) background = 'auto';
+		selectedResolution = '1k';
+	};
 	$: usingCustomSize = frame === IMAGE_FRAME_CUSTOM;
 	// what the frame asks for: a standard size (方形 / 竖版 / 横版, or the custom WxH), an aspect
 	// ratio alone (故事版 / 宽屏), or nothing (自动: the description decides)
@@ -763,6 +754,17 @@
 					? $i18n.t('Model not selected')
 				: sizeValidation?.description ?? null;
 
+	// the composer's last line: what happens when 生成 is pressed (or is happening)
+	$: nextLine = loading
+		? trText(
+				'正在出图：可以离开这页，回来接着看；出好自动进图库。',
+				'Drawing: you can leave this page and come back; the pictures go to the gallery.'
+			)
+		: trText(
+				`${selectedModelLabel || '模型'} 直接出图${lastRunSeconds ? `，上次约 ${lastRunSeconds} 秒` : ''}${referenceImages.length ? '，按参考图改' : ''}；出好自动进图库。`,
+				`${selectedModelLabel || 'The model'} draws it${lastRunSeconds ? ` (about ${lastRunSeconds}s last time)` : ''}${referenceImages.length ? ' from the reference images' : ''}; the pictures go to the gallery.`
+			);
+
 	$: canSubmit =
 		!loading &&
 		!preparing &&
@@ -790,14 +792,7 @@
 				frame: preferredFrame,
 				customSize: preferredCustomSize,
 				aspect_ratio: selectedAspectRatioOption,
-				resolution: selectedResolution,
-				steps,
 				numberOfImages,
-				negativePrompt,
-				showNegativePrompt,
-				background,
-				customBackground,
-				quality,
 				learnedConstraints
 			})
 		: '';
@@ -839,13 +834,6 @@
 		}
 		return filtered;
 	})();
-
-	const addNegativePromptSuggestion = (suggestion: string) => {
-		const translatedSuggestion = $i18n.t(suggestion);
-		negativePrompt = negativePrompt.trim()
-			? `${negativePrompt.trim()}, ${translatedSuggestion}`
-			: translatedSuggestion;
-	};
 
 	const readLegacyStudioData = (): ImageStudioData => {
 		try {
@@ -1160,10 +1148,7 @@
 		templateName = template.name;
 		templateTags = template.tags.join(', ');
 
-		if (config.negativePrompt) {
-			negativePrompt = config.negativePrompt;
-			showNegativePrompt = true;
-		}
+		if (config.negativePrompt) negativePrompt = config.negativePrompt;
 		const templateFrame = imageFrameFromSettings(config.size, config.aspectRatio);
 		if (templateFrame) {
 			if (templateFrame.customSize) customSizeInput = templateFrame.customSize;
@@ -1740,12 +1725,6 @@
 		frameFromTemplate = false;
 	};
 
-	const typeCustomSize = () => {
-		const typed = parseImageSize(customSizeInput)?.value;
-		if (typed) preferredCustomSize = typed;
-		preferredFrame = IMAGE_FRAME_CUSTOM;
-		frameFromTemplate = false;
-	};
 
 	const applyRecommendedSize = (size: string) => {
 		const picked = imageFrameFromSettings(size, null);
@@ -1801,13 +1780,8 @@
 				steps: showsStepsControl && steps > 0 ? steps : undefined,
 				n: parseInt(numberOfImages) || 1,
 				negative_prompt: usesPromptShapeRoute ? undefined : negativePrompt.trim() || undefined,
-				background: usesOffiagyImage
-					? undefined
-					: background === 'custom'
-						? customBackground.trim() || undefined
-						: background !== 'auto'
-							? background
-							: undefined,
+				background:
+					usesOffiagyImage || background === 'auto' || background === 'custom' ? undefined : background,
 				quality: showsQualityControl && quality !== 'auto' ? quality : undefined,
 				output_format: showsQualityControl && outputFormat === 'gif' ? 'gif' : undefined,
 				credential_source:
@@ -2317,8 +2291,9 @@
 			<HandoffBack origin={studioOrigin} className="-ml-2.5" />
 		</div>
 	{/if}
-	<!-- 标签页导航 + 模型选择同一行，首屏直接把提示词与预览区拉高 -->
-	<div class="mb-4 flex flex-wrap items-center justify-between gap-3">
+	<div class="is-page" data-teams-ui data-image-page>
+	<!-- 分区 + 读数: the same head row as the 视频工作台 (the model moved into 01 参数) -->
+	<div class="mb-3 flex flex-wrap items-center justify-between gap-3">
 		<div class="halo-seg tm-fade-x flex w-fit max-w-full items-center overflow-x-auto scrollbar-hidden" role="tablist" aria-label="生图工作台分区">
 			<button
 				type="button"
@@ -2361,29 +2336,10 @@
 				<span>{$i18n.t('History')}</span>
 			</button>
 		</div>
-
-		{#if viewState === 'ready' && !workspaceNoModels && activeTab === 'workbench'}
-			<div class="w-full sm:w-auto sm:min-w-[17rem]">
-				<HaloSelect
-					bind:value={selectedModel}
-					triggerId={WORKSPACE_IMAGE_MODEL_SELECTOR_ID}
-					options={modelOptions}
-					placeholder={$i18n.t('Select a model')}
-					searchEnabled={true}
-					searchPlaceholder={$i18n.t('Search a model')}
-					noResultsText={$i18n.t('No results found')}
-					className="w-full sm:w-72 text-xs"
-					on:search={handleModelSearch}
-					on:change={handleModelChange}
-				/>
-				{#if usesOffiagyImage}
-					<div class="mt-1 text-2xs text-gray-500 dark:text-gray-400" data-image-studio-offiagy-note>
-						{trText(
-							'offiagy：Google 账号出图，约半分钟一张，占 offiagy 的额度，不出动图；下次打开仍默认 gpt-image。',
-							'offiagy: drawn with the Google account, about 30 s each, uses offiagy quota, no GIFs; next visit starts on gpt-image again.'
-						)}
-					</div>
-				{/if}
+		{#if activeTab === 'workbench' && (loading || galleryImages.length)}
+			<div class="dk-readouts" data-image-studio-readouts>
+				<span class="dk-readout" data-tone={loading ? 'run' : undefined}>出图中 <b>{loading ? '01' : '00'}</b></span>
+				<span class="dk-readout">图库 <b>{String(galleryImages.length).padStart(2, '0')}{galleryNext ? '+' : ''}</b></span>
 			</div>
 		{/if}
 	</div>
@@ -2434,92 +2390,55 @@
 		</div>
 	{:else}
 		{#if activeTab === 'workbench'}
-			<!-- Desktop: write on the left, the result stays in view on the right. Phone: one
-			     column with the result right under the prompt (the left column's wrapper is
-			     display:contents there, so `order` interleaves its cards with the result). -->
+			<!-- Desktop: write and set on the left, the result stays in view on the right. Phone: one
+			     column with the result right under the composer (the left column's wrapper is
+			     display:contents there, so `order` interleaves its parts with the result). -->
 			<form
-				class="flex flex-col gap-4 fold:grid fold:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] fold:items-start"
+				class="flex flex-col gap-3 fold:grid fold:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] fold:items-start"
 				on:submit|preventDefault={submitHandler}
+				data-image-studio-workbench
 			>
-			<!-- The cards sit on the page: no extra section card around them (it made four
-			     nested boxes under the workspace header). -->
-			<section class="contents fold:flex fold:flex-col fold:gap-4">
+			<section class="contents fold:flex fold:flex-col fold:gap-3">
+				<!-- 输入舱: templates, the words, the reference images and the one action of the page -->
 				<!-- svelte-ignore a11y-no-static-element-interactions -->
 				<div
-					class="glass-item relative order-1 p-4 space-y-3"
+					class="vs-composer relative order-1 flex flex-col"
 					data-scifi-conduit
+					data-image-studio-composer
 					on:dragover={(event) => {
 						if (event.dataTransfer?.types?.includes('Files')) event.preventDefault();
 					}}
 					on:drop={handleReferenceDrop}
 				>
-					<!-- The user writes from their own templates: the picker (search, their order) sits
-					     by the title and their first few templates are one tap away above the box. -->
-					<div class="flex items-center justify-between gap-2">
-						<div class="text-sm font-semibold text-gray-900 dark:text-gray-100">
-							{$i18n.t('Main Prompt')}
-						</div>
-						<div class="flex min-w-0 items-center gap-1.5">
-							{#if prompt.trim()}
-								<button
-									type="button"
-									class="inline-flex h-8 shrink-0 items-center gap-1 rounded-full px-2.5 text-xs text-gray-600 transition hover:bg-gray-100 hover:text-gray-900 disabled:opacity-50 dark:text-gray-300 dark:hover:bg-gray-800 dark:hover:text-white"
-									disabled={preparing}
-									title="用 gpt-chat 把提示词写完整（构图、光线、风格、细节）；画真实的东西时先联网查准，改写后放回这里"
-									data-image-studio-enhance
-									on:click={enhancePrompt}
-								>
-									<Sparkles className="size-3.5" strokeWidth="2" />
-									<span>{prepared ? '再增强' : '增强'}</span>
-								</button>
-								<button
-									type="button"
-									class="h-8 shrink-0 rounded-full px-2.5 text-xs text-gray-500 transition hover:bg-gray-100 hover:text-gray-800 disabled:opacity-50 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-gray-200"
-									disabled={preparing}
-									data-image-studio-clear-prompt
-									on:click={() => {
-										prompt = '';
-										loadedTemplateId = null;
-										promptTextarea?.focus();
-									}}
-								>
-									{$i18n.t('Clear')}
-								</button>
-							{/if}
-							<PromptPicker
-								imageMode
-								showManage={false}
-								on:select={(event) => loadTemplateById(event.detail.id ?? '')}
-							/>
-						</div>
-					</div>
-
-					{#if quickTemplates.length > 0}
-						<div
-							class="tm-fade-x -mx-1 flex gap-1.5 overflow-x-auto px-1 pb-0.5 scrollbar-hidden"
-							data-image-studio-quick-templates
-						>
+					<!-- the user writes from their own templates: their first few one tap away, the picker beside -->
+					<div class="flex items-center gap-2 px-4 pt-3">
+						<span class="dk-code shrink-0">模板</span>
+						<div class="tm-fade-x flex min-w-0 flex-1 gap-1.5 overflow-x-auto scrollbar-hidden" data-image-studio-quick-templates>
 							{#each quickTemplates as template (template.id)}
 								<button
 									type="button"
-									class="max-w-[14rem] shrink-0 truncate rounded-full border px-3 py-1.5 text-xs transition {template.id ===
-									loadedTemplateId
-										? activeTagChipClass
-										: idleTagChipClass}"
+									class="sc-opt max-w-[12rem] shrink-0 {template.id === loadedTemplateId ? 'is-on' : ''}"
 									title={template.name}
 									aria-pressed={template.id === loadedTemplateId}
 									data-image-studio-template={template.id}
 									on:click={() => loadTemplate(template)}
 								>
-									{shortTemplateName(template.name)}
+									<span class="truncate">{shortTemplateName(template.name)}</span>
 								</button>
 							{/each}
 						</div>
-					{/if}
+						<PromptPicker
+							imageMode
+							showManage={false}
+							on:select={(event) => loadTemplateById(event.detail.id ?? '')}
+						/>
+					</div>
 
+					<label for="image-studio-prompt" class="sr-only">{$i18n.t('Main Prompt')}</label>
 					<textarea
+						id="image-studio-prompt"
 						bind:this={promptTextarea}
-						rows="7"
+						rows="5"
 						bind:value={prompt}
 						readonly={preparing}
 						on:keydown={handleComposerKeydown}
@@ -2527,63 +2446,100 @@
 						placeholder={savedTemplates.length > 0
 							? $i18n.t('Pick a template above, then write what to draw…')
 							: $i18n.t('Describe the image you want to generate...')}
-						class="min-h-[9rem] max-h-[60vh] w-full resize-y rounded-xl border border-gray-200/60 bg-white/85 p-3 text-base leading-6 text-gray-900 outline-none placeholder:text-gray-400 sm:text-sm dark:border-gray-700/50 dark:bg-gray-900/70 dark:text-gray-100 dark:placeholder:text-gray-500"
+						class="tm-scroll min-h-[7.5rem] max-h-[60vh] w-full resize-y bg-transparent px-5 pt-3 pb-2 text-base leading-relaxed text-gray-900 outline-none placeholder:text-gray-400 sm:text-[15px] dark:text-gray-100 dark:placeholder:text-gray-500"
 					/>
 
-					<StudioPrepPanel
-						job={prepJob}
-						result={prepared?.result ?? null}
-						model={prepared?.model ?? ''}
-						onCancel={cancelPrompt}
-						onUndo={undoPrompt}
-					/>
+					<div class="px-4 empty:hidden">
+						<StudioPrepPanel
+							job={prepJob}
+							result={prepared?.result ?? null}
+							model={prepared?.model ?? ''}
+							onCancel={cancelPrompt}
+							onUndo={undoPrompt}
+						/>
+					</div>
 
-					<div class="flex flex-wrap items-center gap-2" data-image-studio-references>
-						{#each referenceImages as ref, index (ref.preview ?? ref.url)}
-							<div class="relative shrink-0">
-								<img
-									src={ref.preview ?? ref.url}
-									alt={$i18n.t('Reference image')}
-									class="size-14 rounded-xl object-cover ring-1 ring-gray-200/70 dark:ring-white/10"
-								/>
-								{#if ref.uploading}
-									<UploadProgress
-										progress={ref.progress}
-										className="absolute inset-0 rounded-xl bg-black/50 text-white pointer-events-none"
+					{#if referenceImages.length}
+						<div class="flex flex-wrap items-center gap-2 px-4 pb-2" data-image-studio-references>
+							{#each referenceImages as ref, index (ref.preview ?? ref.url)}
+								<div class="relative shrink-0">
+									<img
+										src={ref.preview ?? ref.url}
+										alt={$i18n.t('Reference image')}
+										class="size-14 rounded-xl object-cover ring-1 ring-gray-200/70 dark:ring-white/10"
 									/>
+									{#if ref.uploading}
+										<UploadProgress
+											progress={ref.progress}
+											className="absolute inset-0 rounded-xl bg-black/50 text-white pointer-events-none"
+										/>
+									{/if}
+									<button
+										type="button"
+										class="absolute -right-1.5 -top-1.5 rounded-full bg-gray-900 p-0.5 text-white shadow ring-2 ring-white transition hover:bg-gray-700 dark:bg-gray-100 dark:text-gray-900 dark:ring-gray-900"
+										aria-label={$i18n.t('Remove reference image')}
+										title={$i18n.t('Remove reference image')}
+										on:click={() => removeReference(index)}
+									>
+										<XMark className="size-3" strokeWidth="2.5" />
+									</button>
+								</div>
+							{/each}
+							<span class="text-2xs text-gray-500 tabular-nums dark:text-gray-400">
+								{referenceUploadPercent !== null
+									? referenceUploadPercent < 100
+										? $i18n.t('Uploading reference images {{percent}}%', {
+												percent: referenceUploadPercent
+											})
+										: $i18n.t('Processing...')
+									: $i18n.t('Generates from these images (edit)')}
+							</span>
+						</div>
+					{/if}
+
+					<!-- 存为模板: kept folded, the templates are picked above -->
+					{#if showSaveTemplate}
+						<div class="vs-sub space-y-2" data-image-studio-save>
+							<span class="dk-code">{loadedTemplate ? trText('更新或另存模板', 'Update or save as new') : $i18n.t('Save as Template')}</span>
+							<div class="grid gap-2 sm:grid-cols-2">
+								<input
+									bind:value={templateName}
+									placeholder={$i18n.t('Template name')}
+									class="vs-well w-full px-3 py-2 text-base sm:text-sm"
+								/>
+								<input
+									bind:value={templateTags}
+									placeholder={$i18n.t('Tags (comma separated)')}
+									class="vs-well w-full px-3 py-2 text-base sm:text-sm"
+								/>
+							</div>
+							<div class="flex flex-wrap justify-end gap-2">
+								{#if loadedTemplate}
+									<button
+										type="button"
+										class="sc-opt"
+										on:click={() => saveTemplate('update')}
+										disabled={!templateName.trim()}
+										data-halo-template-update
+									>
+										<Pencil className="size-3.5" />
+										<span>{$i18n.t('Update template')}</span>
+									</button>
 								{/if}
 								<button
 									type="button"
-									class="absolute -right-1.5 -top-1.5 rounded-full bg-gray-900 p-0.5 text-white shadow ring-2 ring-white transition hover:bg-gray-700 dark:bg-gray-100 dark:text-gray-900 dark:ring-gray-900"
-									aria-label={$i18n.t('Remove reference image')}
-									title={$i18n.t('Remove reference image')}
-									on:click={() => removeReference(index)}
+									class="sc-opt"
+									on:click={() => saveTemplate('new')}
+									disabled={!templateName.trim()}
+									data-halo-template-save-new
 								>
-									<XMark className="size-3" strokeWidth="2.5" />
+									{loadedTemplate ? $i18n.t('Save as new template') : $i18n.t('Save Template')}
 								</button>
 							</div>
-						{/each}
-						{#if referenceImages.length < MAX_REFERENCE_IMAGES}
-							<button
-								type="button"
-								class="inline-flex items-center gap-1.5 rounded-full border border-dashed border-gray-300 px-3 py-1.5 text-xs text-gray-600 transition hover:border-gray-400 hover:bg-gray-50 dark:border-gray-700 dark:text-gray-300 dark:hover:bg-gray-800"
-								on:click={() => referenceInput?.click()}
-							>
-								<PhotoSolid className="size-3.5" />
-								{$i18n.t('Add reference image')}
-							</button>
-						{/if}
-						<span class="text-xs text-gray-500 dark:text-gray-400 tabular-nums">
-							{referenceUploadPercent !== null
-								? referenceUploadPercent < 100
-									? $i18n.t('Uploading reference images {{percent}}%', {
-											percent: referenceUploadPercent
-										})
-									: $i18n.t('Processing...')
-								: referenceImages.length
-									? $i18n.t('Generates from these images (edit)')
-									: $i18n.t('Optional · paste or drop a photo here')}
-						</span>
+						</div>
+					{/if}
+
+					<div class="vs-bar">
 						<input
 							bind:this={referenceInput}
 							type="file"
@@ -2596,465 +2552,310 @@
 								input.value = '';
 							}}
 						/>
+						{#if referenceImages.length < MAX_REFERENCE_IMAGES}
+							<button
+								type="button"
+								class="sc-opt"
+								title={$i18n.t('Optional · paste or drop a photo here')}
+								on:click={() => referenceInput?.click()}
+								data-image-studio-add-reference
+							>
+								<PhotoSolid className="size-3.5" />{trText('参考图', 'Reference')}{referenceImages.length ? ` ${referenceImages.length}` : ''}
+							</button>
+						{/if}
+						{#if prompt.trim()}
+							<button
+								type="button"
+								class="sc-opt"
+								disabled={preparing}
+								title="用 gpt-chat 把提示词写完整（构图、光线、风格、细节）；画真实的东西时先联网查准，改写后放回这里"
+								data-image-studio-enhance
+								on:click={enhancePrompt}
+							>
+								<Sparkles className="size-3.5" strokeWidth="2" />
+								<span>{prepared ? '再增强' : '增强'}</span>
+							</button>
+							<button
+								type="button"
+								class="sc-opt"
+								disabled={preparing}
+								data-image-studio-clear-prompt
+								on:click={() => {
+									prompt = '';
+									loadedTemplateId = null;
+									promptTextarea?.focus();
+								}}
+							>
+								{$i18n.t('Clear')}
+							</button>
+						{/if}
+						{#if prompt.trim() || loadedTemplate}
+							<button
+								type="button"
+								class="sc-opt max-w-[12rem] {showSaveTemplate ? 'is-on' : ''}"
+								aria-expanded={showSaveTemplate}
+								title={loadedTemplate ? $i18n.t('Loaded template: {{name}}', { name: loadedTemplate.name }) : ''}
+								data-image-studio-save-toggle
+								data-halo-loaded-template={loadedTemplate?.id}
+								on:click={() => (showSaveTemplate = !showSaveTemplate)}
+							>
+								<span class="truncate">{loadedTemplate ? trText('改模板', 'Template') : trText('存为模板', 'Save template')}</span>
+							</button>
+						{/if}
+						<div class="ml-auto flex shrink-0 items-center gap-2">
+							<kbd class="hidden rounded-md px-1.5 py-0.5 font-mono text-2xs text-gray-400 sm:inline-block" title="快捷键生成">Ctrl ↵</kbd>
+							<button
+								type="submit"
+								class="tm-btn-primary max-sm:!px-3"
+								disabled={!canSubmit}
+								title={blockedReason ?? ''}
+								data-halo-image-generate
+							>
+								{#if loading}
+									<svg class="size-3.5 animate-spin" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" aria-hidden="true">
+										<circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" />
+										<path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
+									</svg>
+								{/if}
+								<span data-image-studio-elapsed={loading ? elapsedSeconds : undefined}
+									>{loading
+										? elapsedSeconds > 0
+											? $i18n.t('Generating... {{seconds}}s', { seconds: elapsedSeconds })
+											: $i18n.t('Generating...')
+										: $i18n.t('Generate')}</span
+								>
+								{#if !loading}
+									<svg class="size-3.5" viewBox="0 0 16 16" fill="none" aria-hidden="true"
+										><path d="M3 8h9.5M8.5 4l4 4-4 4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" /></svg
+									>
+								{/if}
+							</button>
+						</div>
 					</div>
 
-					<!-- 参数摘要 + 生成按钮同行：一目了然确认规格后直接触发 -->
-					<div class="flex flex-wrap items-center justify-between gap-2 border-t border-gray-200/50 pt-3 dark:border-white/[0.06]">
-						<div class="flex flex-wrap items-center gap-1.5 text-2xs text-gray-500 dark:text-gray-400">
+					<!-- read-outs: what this picture will be drawn with, and what happens next -->
+					<div class="vs-foot">
+						<div class="flex flex-wrap items-center gap-1.5">
 							<span
-								class="rounded-full bg-gray-100/80 px-2 py-0.5 dark:bg-white/[0.05]"
-								class:font-mono={usesNativeAspectRatioControls || usingCustomSize}
+								class="dk-chip"
+								class:vs-num={usesNativeAspectRatioControls || usingCustomSize}
 								data-image-studio-frame-summary
 							>
 								{usesNativeAspectRatioControls ? selectedAspectRatioOption : frameLabel}
 							</span>
-							{#if showsResolutionControl}
-								<span class="rounded-full bg-gray-100/80 px-2 py-0.5 font-mono uppercase dark:bg-white/[0.05]">
-									{selectedResolution}
-								</span>
+							<span class="dk-chip">{numberOfImages} 张</span>
+							{#if offersGif && outputFormat === 'gif'}
+								<span class="dk-chip" data-tone="hue">GIF</span>
 							{/if}
-							<span class="rounded-full bg-gray-100/80 px-2 py-0.5 dark:bg-white/[0.05]">
-								{numberOfImages} 张
-							</span>
-							{#if showsQualityControl && quality !== 'auto'}
-								<span class="rounded-full bg-gray-100/80 px-2 py-0.5 dark:bg-white/[0.05]">
-									{quality}
-								</span>
+							{#if offersTransparent && background === 'transparent'}
+								<span class="dk-chip" data-tone="hue">{trText('透明底', 'Transparent')}</span>
 							{/if}
 							{#if referenceImages.length > 0}
-								<span class="rounded-full bg-cyan-500/12 px-2 py-0.5 text-cyan-700 dark:text-cyan-300">
-									{referenceImages.length} 张参考图
-								</span>
+								<span class="dk-chip" data-tone="hue">{referenceImages.length} 张参考图</span>
 							{/if}
-							<kbd class="hidden rounded-md px-1.5 py-0.5 font-mono text-2xs text-gray-400 sm:inline-block">Ctrl/⌘ ↵</kbd>
+							{#each extras as extra}
+								<span class="dk-chip">{extra}</span>
+							{/each}
+							<span class="dk-chip">{selectedModelLabel || $i18n.t('Model not selected')}</span>
 						</div>
-						<button
-							type="submit"
-							class="workspace-primary-button w-full sm:w-auto sm:min-w-32"
-							disabled={!canSubmit}
-							title={blockedReason ?? ''}
-							data-halo-image-generate
+						<p
+							class="mt-1.5 text-2xs leading-relaxed {blockedReason ? 'text-amber-700 dark:text-amber-300' : 'text-gray-500 dark:text-gray-400'}"
+							data-image-studio-status
 						>
-							{#if loading}
-								<svg class="size-4 animate-spin" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
-									<circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" />
-									<path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
-								</svg>
-							{:else}
-								<Sparkles className="size-4" strokeWidth="2" />
-							{/if}
-							<span data-image-studio-elapsed={loading ? elapsedSeconds : undefined}
-								>{loading
-									? elapsedSeconds > 0
-										? $i18n.t('Generating... {{seconds}}s', { seconds: elapsedSeconds })
-										: $i18n.t('Generating...')
-									: $i18n.t('Generate')}</span
-							>
-						</button>
+							{blockedReason || nextLine}
+						</p>
 					</div>
 				</div>
 
-				<!-- 负面提示词（OpenAI 路线和 offiagy 不收，不显示） -->
-				{#if !usesPromptShapeRoute}
-					<div class="glass-item order-3 p-4 space-y-3">
-						<div class="flex items-center justify-between">
-							<div class="text-sm font-semibold text-gray-900 dark:text-gray-100">
-								{$i18n.t('Negative Prompt')}
-							</div>
-							<button
-								type="button"
-								class="text-xs text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 transition"
-								on:click={() => (showNegativePrompt = !showNegativePrompt)}
-							>
-								{showNegativePrompt ? $i18n.t('Hide') : $i18n.t('Show')}
-							</button>
-						</div>
-
-						{#if showNegativePrompt}
-							<textarea
-								rows="3"
-								bind:value={negativePrompt}
-								placeholder={$i18n.t('Describe what you want to avoid in the image...')}
-								class="min-h-[6rem] w-full resize-none rounded-xl border border-gray-200/60 bg-white/85 p-3 text-sm leading-6 text-gray-900 outline-none placeholder:text-gray-400 dark:border-gray-700/50 dark:bg-gray-900/70 dark:text-gray-100 dark:placeholder:text-gray-500"
-							/>
-
-							<div class="flex flex-wrap gap-1.5">
-								{#each negativePromptSuggestions as suggestion}
-									<button
-										type="button"
-										class="rounded-full border border-gray-200/60 bg-white/85 px-2.5 py-1 text-xs text-gray-600 transition hover:bg-gray-50 dark:border-gray-700/50 dark:bg-gray-900/70 dark:text-gray-400 dark:hover:bg-gray-800"
-										on:click={() => addNegativePromptSuggestion(suggestion)}
-									>
-										{$i18n.t(suggestion)}
-									</button>
-								{/each}
-							</div>
-						{/if}
-					</div>
-				{/if}
-
-				<div class="glass-item order-3 p-4 space-y-4">
-					<div class="text-sm font-semibold text-gray-900 dark:text-gray-100">
-						{$i18n.t('Generation Settings')}
-					</div>
-
-					<div class="grid gap-4 sm:grid-cols-2">
-						{#if usesNativeAspectRatioControls}
-							<div class="space-y-1.5 sm:col-span-2">
-								<div class="text-xs font-medium text-gray-500 dark:text-gray-400">
-									{$i18n.t('Aspect Ratio')}
-								</div>
-								<div class="flex flex-wrap gap-1.5" role="radiogroup" aria-label={$i18n.t('Aspect Ratio')}>
-									{#each nativeAspectRatioOptions as option (option.value)}
-										<button
-											type="button"
-											role="radio"
-											aria-checked={selectedAspectRatioOption === option.value}
-											class="halo-wb-opt"
-											on:click={() => (selectedAspectRatioOption = option.value)}
-										>
-											{option.label}
-										</button>
-									{/each}
+				<!-- 参数舱: what only the user knows; quality, steps and the rest are the model's -->
+				<DeckPanel kind="image" code="01" title="参数" class="order-3" data-image-studio-params>
+					<span slot="meta" class="text-2xs text-gray-500 dark:text-gray-400 max-sm:hidden">只问你知道的，其余交给模型</span>
+					<div class="dk-panel-body">
+						<div class="vp">
+							<div class="vp-row">
+								<span class="vp-label">模型</span>
+								<div class="vp-opts">
+									<HaloSelect
+										bind:value={selectedModel}
+										triggerId={WORKSPACE_IMAGE_MODEL_SELECTOR_ID}
+										options={modelOptions}
+										placeholder={$i18n.t('Select a model')}
+										searchEnabled={true}
+										searchPlaceholder={$i18n.t('Search a model')}
+										noResultsText={$i18n.t('No results found')}
+										className="w-full sm:w-72 text-xs"
+										on:search={handleModelSearch}
+										on:change={handleModelChange}
+									/>
 								</div>
 							</div>
-						{:else}
+							{#if usesOffiagyImage}
+								<p class="vp-note" data-image-studio-offiagy-note>
+									{trText(
+										'offiagy：Google 账号出图，约半分钟一张，占 offiagy 的额度，不出动图；下次打开仍默认 gpt-image。',
+										'offiagy: drawn with the Google account, about 30 s each, uses offiagy quota, no GIFs; next visit starts on gpt-image again.'
+									)}
+								</p>
+							{/if}
+
 							<!-- 画幅: the same frames as the chat's image panel; 自动 asks for none -->
-							<div class="space-y-1.5 sm:col-span-2" data-image-studio-frame>
-								<div class="text-xs font-medium text-gray-500 dark:text-gray-400">
-									{trText('画幅', 'Frame')}
-								</div>
-								<div class="flex flex-wrap gap-1.5" role="radiogroup" aria-label={trText('画幅', 'Frame')}>
-									<!-- a ratio without a standard size (故事版 / 宽屏) is only said in an OpenAI route's prompt -->
-									{#each IMAGE_FRAME_PRESETS as option (option.id)}
-										{@const usable = !option.ratio || Boolean(option.size) || usesPromptShapeRoute}
-										<button
-											type="button"
-											role="radio"
-											aria-checked={frame === option.id}
-											class="halo-wb-opt disabled:cursor-not-allowed disabled:opacity-40"
-											disabled={!usable}
-											title={usable ? null : trText('当前模型不支持这个比例。', 'The current model does not support this ratio.')}
-											data-image-frame={option.id}
-											on:click={() => pickFrame(option.id)}
-										>
-											<span>{trText(option.labelZh, option.labelEn)}</span>
-											{#if option.ratio}
-												<span class="font-mono text-2xs opacity-75">{option.ratio}</span>
-											{/if}
-										</button>
-									{/each}
-									<button
-										type="button"
-										role="radio"
-										aria-checked={usingCustomSize}
-										class="halo-wb-opt"
-										data-image-frame={IMAGE_FRAME_CUSTOM}
-										on:click={() => pickFrame(IMAGE_FRAME_CUSTOM)}
-									>
-										{$i18n.t('Custom')}
-									</button>
-								</div>
-
-								{#if usingCustomSize}
-									<div class="space-y-2 rounded-xl border border-dashed border-gray-200/80 bg-gray-50/70 p-3 dark:border-gray-700/60 dark:bg-gray-900/40">
-										<div class="flex items-center justify-between gap-2">
-											<div class="text-xs font-medium text-gray-700 dark:text-gray-200">
-												{$i18n.t('Custom size')}
-											</div>
+							<div class="vp-row" data-image-studio-frame>
+								<span class="vp-label">画幅</span>
+								<div class="vp-opts" role="radiogroup" aria-label={trText('画幅', 'Frame')}>
+									{#if usesNativeAspectRatioControls}
+										{#each nativeAspectRatioOptions as option (option.value)}
 											<button
 												type="button"
-												class="text-xs font-medium text-gray-500 transition hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200"
-												on:click={() => pickFrame('auto')}
+												role="radio"
+												aria-checked={selectedAspectRatioOption === option.value}
+												class="sc-opt {selectedAspectRatioOption === option.value ? 'is-on' : ''}"
+												on:click={() => (selectedAspectRatioOption = option.value)}
 											>
-												{trText('改回自动', 'Back to auto')}
+												{option.label}
 											</button>
-										</div>
-										<input
-											bind:value={customSizeInput}
-											on:input={typeCustomSize}
-											placeholder="1344x768"
-											class="w-full rounded-xl border border-gray-200/80 bg-white px-3 py-2 text-sm text-gray-800 outline-none transition focus:border-gray-300 dark:border-gray-700/60 dark:bg-gray-950/70 dark:text-gray-100 dark:focus:border-gray-600"
-										/>
-										<div class="flex flex-wrap gap-x-3 gap-y-1 text-2xs text-gray-500 dark:text-gray-400">
-											<div>{$i18n.t('Enter a custom size like {{example}}.', { example: '1344x768' })}</div>
-											{#if activeSizeParsed}
-												<div>
-													{$i18n.t('Total pixels')}: {formatPixelCount(activeSizeParsed.pixels)}
-												</div>
-											{/if}
-										</div>
-									</div>
-								{/if}
-
-								{#if usesPromptShapeRoute && (frame === 'auto' || frameRatio)}
-									<div class="text-2xs text-gray-500 dark:text-gray-400" data-image-studio-frame-note>
-										{frame === 'auto'
-											? trText(
-													'画幅由模型按描述决定，结果显示真实像素。',
-													'The model picks the frame from your description; results show the real pixels.'
-												)
-											: $i18n.t(
-													'The {{ratio}} shape is also written into the prompt. Some routes keep only the shape and draw their own pixel count; results show the real size.',
-													{ ratio: frameRatio }
-												)}
-									</div>
-								{/if}
-
-								{#if sizeValidation}
-									<div class="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
-										<div class="font-semibold">{sizeValidation.title}</div>
-										<div class="mt-1 leading-5">{sizeValidation.description}</div>
-										{#if currentConstraint?.requestId}
-											<div class="mt-2 opacity-80">
-												{$i18n.t('Request ID')}: {currentConstraint.requestId}
-											</div>
+										{/each}
+									{:else}
+										<!-- a ratio without a standard size (故事版 / 宽屏) is only said in an OpenAI route's prompt -->
+										{#each IMAGE_FRAME_PRESETS as option (option.id)}
+											{@const usable = !option.ratio || Boolean(option.size) || usesPromptShapeRoute}
+											<button
+												type="button"
+												role="radio"
+												aria-checked={frame === option.id}
+												class="sc-opt {frame === option.id ? 'is-on' : ''}"
+												disabled={!usable}
+												title={usable ? null : trText('当前模型不支持这个比例。', 'The current model does not support this ratio.')}
+												data-image-frame={option.id}
+												on:click={() => pickFrame(option.id)}
+											>
+												<span>{trText(option.labelZh, option.labelEn)}</span>
+												{#if option.ratio}
+													<span class="vp-num text-2xs opacity-75">{option.ratio}</span>
+												{/if}
+											</button>
+										{/each}
+										{#if usingCustomSize}
+											<!-- a pixel size only comes from a template or a past run; the page offers none -->
+											<button
+												type="button"
+												role="radio"
+												aria-checked="true"
+												class="sc-opt is-on"
+												title={trText('来自模板或历史记录；点其他画幅换掉', 'From a template or a past run; pick another frame to replace it')}
+												data-image-frame={IMAGE_FRAME_CUSTOM}
+											>
+												<span class="vp-num">{customSizeInput}</span>
+											</button>
 										{/if}
-										{#if recommendedSizes.length > 0}
-											<div class="mt-3">
-												<div class="mb-2 font-medium">{$i18n.t('Recommended sizes')}</div>
-												<div class="flex flex-wrap gap-2">
-													{#each recommendedSizes as size}
-														<button
-															type="button"
-															class="rounded-full border border-amber-300 bg-white px-3 py-1 font-medium text-amber-700 transition hover:bg-amber-100 dark:border-amber-500/30 dark:bg-transparent dark:text-amber-200 dark:hover:bg-amber-500/20"
-															on:click={() => applyRecommendedSize(size)}
-														>
-															{size}
-														</button>
-													{/each}
-												</div>
-											</div>
-										{/if}
-									</div>
-								{/if}
+									{/if}
+								</div>
 							</div>
-						{/if}
-
-						<div class="space-y-1.5" class:hidden={!showsResolutionControl && !showsStepsControl}>
-							{#if showsResolutionControl}
-								<div class="text-xs font-medium text-gray-500 dark:text-gray-400">
-									{$i18n.t('Resolution')}
-								</div>
-								<div class="flex flex-wrap gap-1.5" role="radiogroup" aria-label={$i18n.t('Resolution')}>
-									{#each nativeResolutionOptions as option (option.value)}
-										<button
-											type="button"
-											role="radio"
-											aria-checked={selectedResolution === option.value}
-											class="halo-wb-opt"
-											on:click={() => (selectedResolution = option.value)}
-										>
-											{option.label}
-										</button>
-									{/each}
-								</div>
-							{:else if showsStepsControl}
-								<div class="flex items-center justify-between">
-									<div class="text-xs font-medium text-gray-500 dark:text-gray-400">
-										{$i18n.t('Set Steps')}
-									</div>
-									<div class="text-xs font-semibold text-gray-900 dark:text-gray-100">
-										{steps === 0 ? $i18n.t('Auto') : steps}
-									</div>
-								</div>
-								<input
-									type="range"
-									min="0"
-									max="80"
-									step="5"
-									bind:value={steps}
-									class="image-range mt-1 h-2 w-full cursor-pointer appearance-none rounded-full bg-gray-200 dark:bg-gray-800"
-								/>
+							{#if !usesNativeAspectRatioControls && usesPromptShapeRoute && (frame === 'auto' || frameRatio)}
+								<p class="vp-note" data-image-studio-frame-note>
+									{frame === 'auto'
+										? trText(
+												'画幅由模型按描述决定，结果显示真实像素。',
+												'The model picks the frame from your description; results show the real pixels.'
+											)
+										: $i18n.t(
+												'The {{ratio}} shape is also written into the prompt. Some routes keep only the shape and draw their own pixel count; results show the real size.',
+												{ ratio: frameRatio }
+											)}
+								</p>
 							{/if}
-						</div>
-
-						<!-- 生成数量：一键分段选择 -->
-						<div class="space-y-1.5">
-							<div class="text-xs font-medium text-gray-500 dark:text-gray-400">
-								{$i18n.t('Number of Images')}
-							</div>
-							<div class="grid grid-cols-4 gap-1.5" role="radiogroup" aria-label={$i18n.t('Number of Images')}>
-								{#each ['1', '2', '3', '4'] as count (count)}
-									<button
-										type="button"
-										role="radio"
-										aria-checked={numberOfImages === count}
-										class="halo-wb-opt"
-										on:click={() => (numberOfImages = count)}
-									>
-										{count} 张
-									</button>
-								{/each}
-							</div>
-						</div>
-
-						{#if showsQualityControl}
-							<!-- gpt-image 质量档位：一键切换 -->
-							<div class="space-y-1.5">
-								<div class="text-xs font-medium text-gray-500 dark:text-gray-400">
-									{$i18n.t('Quality')}
+							{#if sizeValidation}
+								<div class="vp-note" data-tone="warn" data-image-studio-size-warning>
+									<div class="font-semibold">{sizeValidation.title}</div>
+									<div>{sizeValidation.description}</div>
+									{#if currentConstraint?.requestId}
+										<div class="opacity-80">{$i18n.t('Request ID')}: {currentConstraint.requestId}</div>
+									{/if}
+									{#if recommendedSizes.length > 0}
+										<div class="mt-1.5 flex flex-wrap items-center gap-1.5">
+											<span>{$i18n.t('Recommended sizes')}</span>
+											{#each recommendedSizes as size}
+												<button type="button" class="sc-opt vp-num" on:click={() => applyRecommendedSize(size)}>{size}</button>
+											{/each}
+										</div>
+									{/if}
 								</div>
-								<div class="grid grid-cols-4 gap-1.5" role="radiogroup" aria-label={$i18n.t('Quality')}>
-									{#each [
-										{ value: 'auto', label: $i18n.t('Auto') },
-										{ value: 'low', label: $i18n.t('Low') },
-										{ value: 'medium', label: $i18n.t('Medium') },
-										{ value: 'high', label: $i18n.t('High') }
-									] as opt (opt.value)}
+							{/if}
+
+							<div class="vp-row">
+								<span class="vp-label">张数</span>
+								<div class="vp-opts" role="radiogroup" aria-label={$i18n.t('Number of Images')}>
+									{#each ['1', '2', '3', '4'] as count (count)}
 										<button
 											type="button"
 											role="radio"
-											aria-checked={quality === opt.value}
-											class="halo-wb-opt"
-											on:click={() => (quality = opt.value)}
+											aria-checked={numberOfImages === count}
+											class="sc-opt {numberOfImages === count ? 'is-on' : ''}"
+											data-image-studio-count={count}
+											on:click={() => (numberOfImages = count)}
 										>
-											{opt.label}
+											{count} 张
 										</button>
 									{/each}
 								</div>
 							</div>
-						{/if}
 
-						{#if showsQualityControl}
-							<div class="space-y-1.5">
-								<div class="text-xs font-medium text-gray-500 dark:text-gray-400">
-									{$i18n.t('Image format')}
-								</div>
-								<div class="grid grid-cols-2 gap-1.5" role="radiogroup" aria-label={$i18n.t('Image format')}>
-									{#each outputFormatOptions as opt (opt.value)}
-										<button
-											type="button"
-											role="radio"
-											aria-checked={outputFormat === opt.value}
-											class="halo-wb-opt"
-											on:click={() => (outputFormat = opt.value)}
-										>
-											{$i18n.t(opt.labelKey)}
-										</button>
-									{/each}
-								</div>
-								{#if outputFormat === 'gif'}
-									<div class="text-2xs text-gray-400">
-										{$i18n.t('GIF size and background are set by the model')}
+							{#if offersGif || offersTransparent}
+								<div class="vp-row">
+									<span class="vp-label">输出</span>
+									<div class="vp-opts">
+										{#if offersGif}
+											<span class="contents" role="radiogroup" aria-label={$i18n.t('Image format')}>
+												{#each [{ value: 'still', label: trText('静图', 'Still') }, { value: 'gif', label: trText('动图 GIF', 'GIF') }] as opt (opt.value)}
+													<button
+														type="button"
+														role="radio"
+														aria-checked={outputFormat === opt.value}
+														class="sc-opt {outputFormat === opt.value ? 'is-on' : ''}"
+														data-image-studio-format={opt.value}
+														on:click={() => (outputFormat = opt.value === 'gif' ? 'gif' : 'still')}
+													>
+														{opt.label}
+													</button>
+												{/each}
+											</span>
+										{/if}
+										{#if offersGif && offersTransparent}<span class="vp-sep" aria-hidden="true" />{/if}
+										{#if offersTransparent}
+											<button
+												type="button"
+												class="sc-opt {background === 'transparent' ? 'is-on' : ''}"
+												aria-pressed={background === 'transparent'}
+												title={trText('贴纸、图标、抠图素材用：背景透明（PNG）', 'For stickers, icons and cut-outs: a transparent background (PNG)')}
+												data-image-studio-transparent
+												on:click={() => (background = background === 'transparent' ? 'auto' : 'transparent')}
+											>
+												{trText('透明底', 'Transparent')}
+											</button>
+										{/if}
 									</div>
+								</div>
+								{#if offersGif && outputFormat === 'gif'}
+									<p class="vp-note">{$i18n.t('GIF size and background are set by the model')}</p>
 								{/if}
-							</div>
-						{/if}
+							{/if}
 
-						<!-- 背景参数：一键切换（offiagy 不收） -->
-						<div class="space-y-1.5" class:hidden={usesOffiagyImage}>
-							<div class="text-xs font-medium text-gray-500 dark:text-gray-400">
-								{$i18n.t('Background')}
-							</div>
-							<div class="flex flex-wrap gap-1.5" role="radiogroup" aria-label={$i18n.t('Background')}>
-								{#each backgroundOptions as opt (opt.value)}
-									<button
-										type="button"
-										role="radio"
-										aria-checked={background === opt.value}
-										class="halo-wb-opt"
-										on:click={() => (background = opt.value)}
+							{#if extras.length}
+								<p class="vp-note" data-image-studio-extras>
+									{trText('模板或历史带来的设置：', 'Brought by a template or a past run: ')}{extras.join(' · ')}
+									<button type="button" class="ml-1 underline underline-offset-2 hover:text-gray-900 dark:hover:text-white" on:click={resetExtras} data-image-studio-extras-reset
+										>{trText('恢复自动', 'Back to auto')}</button
 									>
-										{opt.label}
-									</button>
-								{/each}
-							</div>
-
-							{#if background === 'custom'}
-								<input
-									bind:value={customBackground}
-									placeholder={$i18n.t('Enter background description')}
-									class="w-full rounded-xl border border-gray-200/80 bg-white px-3 py-2 text-sm text-gray-800 outline-none transition focus:border-gray-300 dark:border-gray-700/60 dark:bg-gray-950/70 dark:text-gray-100 dark:focus:border-gray-600"
-								/>
+								</p>
 							{/if}
 						</div>
 					</div>
-
-					<!-- 模板保存：平时收起，模板在提示词上方选 -->
-					<div class="mt-4 pt-3 border-t border-gray-200/60 dark:border-gray-700/50">
-						<button
-							type="button"
-							class="flex w-full items-center justify-between gap-2 py-1 text-left text-sm font-semibold text-gray-900 dark:text-gray-100"
-							aria-expanded={showSaveTemplate}
-							data-image-studio-save-toggle
-							data-halo-loaded-template={loadedTemplate?.id}
-							on:click={() => (showSaveTemplate = !showSaveTemplate)}
-						>
-							<span class="min-w-0 truncate" title={loadedTemplate?.name}>
-								{loadedTemplate
-									? $i18n.t('Loaded template: {{name}}', { name: loadedTemplate.name })
-									: $i18n.t('Save as Template')}
-							</span>
-							<span class="shrink-0 text-xs font-normal text-gray-500 dark:text-gray-400">
-								{showSaveTemplate ? $i18n.t('Hide') : $i18n.t('Save…')}
-							</span>
-						</button>
-
-						{#if showSaveTemplate}
-						<div class="mt-2 space-y-2">
-							<input
-								bind:value={templateName}
-								placeholder={$i18n.t('Template name')}
-								class="w-full rounded-xl border border-gray-200/80 bg-white px-3 py-2 text-sm text-gray-800 outline-none transition focus:border-gray-300 dark:border-gray-700/60 dark:bg-gray-950/70 dark:text-gray-100 dark:focus:border-gray-600"
-							/>
-
-							<input
-								bind:value={templateTags}
-								placeholder={$i18n.t('Tags (comma separated)')}
-								class="w-full rounded-xl border border-gray-200/80 bg-white px-3 py-2 text-sm text-gray-800 outline-none transition focus:border-gray-300 dark:border-gray-700/60 dark:bg-gray-950/70 dark:text-gray-100 dark:focus:border-gray-600"
-							/>
-
-							{#if loadedTemplate}
-								<button
-									type="button"
-									class="workspace-primary-button w-full"
-									on:click={() => saveTemplate('update')}
-									disabled={!templateName.trim()}
-									data-halo-template-update
-								>
-									<Pencil className="size-4" />
-									<span>{$i18n.t('Update template')}</span>
-								</button>
-								<button
-									type="button"
-									class="workspace-secondary-button w-full"
-									on:click={() => saveTemplate('new')}
-									disabled={!templateName.trim()}
-									data-halo-template-save-new
-								>
-									<span>{$i18n.t('Save as new template')}</span>
-								</button>
-							{:else}
-								<button
-									type="button"
-									class="workspace-secondary-button w-full"
-									on:click={() => saveTemplate('new')}
-									disabled={!templateName.trim()}
-									data-halo-template-save-new
-								>
-									<svg class="size-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-										<path
-											stroke-linecap="round"
-											stroke-linejoin="round"
-											stroke-width="2"
-											d="M5 5a2 2 0 012-2h10a2 2 0 012 2v16l-7-3.5L5 21V5z"
-										/>
-									</svg>
-									<span>{$i18n.t('Save Template')}</span>
-								</button>
-							{/if}
-						</div>
-						{/if}
-					</div>
-				</div>
+				</DeckPanel>
 			</section>
 
 			<section
 				bind:this={resultsSectionElement}
-				class="order-2 fold:sticky fold:top-4"
+				class="order-2 min-w-0 fold:sticky fold:top-4"
 				data-image-studio-results
-				data-teams-ui
 				data-image-studio-run={runView ? (chamberLive ? 'rendering' : runView.render === 'failed' ? 'failed' : 'done') : 'idle'}
 			>
 				<!-- 渲染舱: the last run as its console — the same render slots as an image reply in a chat -->
@@ -3734,6 +3535,7 @@
 		</div>
 	{/if}
 	{/if}
+	</div>
 {/if}
 
 <ImagePreview

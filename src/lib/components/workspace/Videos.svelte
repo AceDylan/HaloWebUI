@@ -26,6 +26,7 @@
 	import '$lib/components/starcore/starcore.css';
 	import '$lib/components/teams/teams.css';
 	import '$lib/components/teams/deck/deck.css';
+	import './studio-deck.css';
 	import { toast } from 'svelte-sonner';
 	import { afterNavigate, replaceState } from '$app/navigation';
 
@@ -1651,55 +1652,6 @@
 	.vs-flow {
 		margin-top: 0.75rem;
 		padding: 0.7rem 0.9rem 0.75rem;
-	}
-	/* the composer: the box you talk to the maker in (a neon conduit on the sci-fi layer) */
-	.vs-composer {
-		border-radius: 1.4rem;
-		border: 1px solid hsl(var(--tm-line));
-		background: hsl(var(--tm-surface));
-		box-shadow: var(--tm-shadow);
-		transition:
-			box-shadow 0.3s var(--tm-ease),
-			border-color 0.3s ease;
-	}
-	.vs-composer:focus-within {
-		border-color: hsl(var(--sc-hue) / 0.45);
-		box-shadow:
-			0 0 0 4px hsl(var(--sc-hue) / 0.1),
-			var(--tm-shadow-lift);
-	}
-	.vs-sub {
-		margin: 0 1rem 0.6rem;
-		padding-top: 0.6rem;
-		border-top: 1px solid hsl(var(--tm-line));
-	}
-	.vs-well {
-		border-radius: 0.75rem;
-		border: 1px solid hsl(var(--tm-line-strong));
-		background: hsl(var(--sc-well, var(--tm-surface-2)) / 0.6);
-		color: hsl(var(--tm-ink));
-		outline: none;
-	}
-	.vs-well:focus {
-		border-color: hsl(var(--sc-hue) / 0.5);
-	}
-	.vs-bar {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		gap: 0.5rem;
-		padding: 0.7rem 1rem;
-		border-top: 1px solid hsl(var(--tm-line));
-	}
-	.vs-foot {
-		padding: 0.6rem 1rem 0.75rem;
-		border-top: 1px solid hsl(var(--tm-line));
-		background: hsl(var(--tm-surface-2) / 0.5);
-		border-radius: 0 0 1.4rem 1.4rem;
-	}
-	.vs-num {
-		font-family: var(--font-mono, ui-monospace, monospace);
-		font-variant-numeric: tabular-nums;
 	}
 	/* the picked song: a disc and its name, like a track on a deck */
 	.vs-track {

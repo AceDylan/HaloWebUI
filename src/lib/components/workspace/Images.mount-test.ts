@@ -489,3 +489,100 @@ describe('Image studio 画幅 (frame)', () => {
 		expect(config.aspectRatio).toBe('9:16');
 	});
 });
+
+describe('Image studio asks only what the user knows', () => {
+	const PREFS_KEY = 'workspace:image-studio:prefs:v1';
+	const ready = async () => {
+		const target = await mount();
+		await until(() => !!target.querySelector('textarea') && images.getImageGenerationModels.mock.calls.length > 0);
+		await sleep(50);
+		// domino has no caret API; loading a template puts the caret at the end
+		const box = target.querySelector('textarea') as HTMLTextAreaElement;
+		if (typeof box.setSelectionRange !== 'function') box.setSelectionRange = () => {};
+		return target;
+	};
+	const el = (target: HTMLElement, selector: string) => target.querySelector(selector) as HTMLElement;
+	const generate = async (target: HTMLElement, text = '一只橘猫') => {
+		const box = target.querySelector('textarea') as HTMLTextAreaElement;
+		box.value = text;
+		box.dispatchEvent(new Event('input'));
+		await sleep(20);
+		const calls = images.imageGenerations.mock.calls.length;
+		el(target, 'form').dispatchEvent(new Event('submit', { cancelable: true }));
+		await until(() => images.imageGenerations.mock.calls.length === calls + 1);
+		return images.imageGenerations.mock.calls[calls][1];
+	};
+
+	beforeEach(() => {
+		images.imageGenerations.mockResolvedValue([{ url: '/api/v1/files/f/content', size: '1024x1024' }]);
+		images.getImageGenerationModels.mockResolvedValue([
+			{ id: 'gpt-image', name: 'gpt-image', selection_id: 'm-img', provider: 'openai', size_mode: 'exact', supports_quality: true }
+		]);
+	});
+
+	it('shows the model, frame, count and output in one table, and forgets the hidden settings an older build kept', async () => {
+		localStorage.setItem(
+			PREFS_KEY,
+			JSON.stringify({ quality: 'high', steps: 30, negativePrompt: 'blurry', background: 'opaque', numberOfImages: '2' })
+		);
+		const target = await ready();
+		const labels = [...target.querySelectorAll('[data-image-studio-params] .vp-label')].map((label) => label.textContent?.trim());
+		expect(labels).toEqual(['模型', '画幅', '张数', '输出']);
+		expect(target.querySelector('[data-image-studio-extras]')).toBeFalsy();
+		const payload = await generate(target);
+		expect(payload.quality).toBeUndefined();
+		expect(payload.background).toBeUndefined();
+		expect(payload.steps).toBeUndefined();
+		expect(payload.negative_prompt).toBeUndefined();
+		expect(payload.n).toBe(2);
+		const saved = JSON.parse(localStorage.getItem(PREFS_KEY) ?? '{}');
+		expect(saved.quality).toBeUndefined();
+		expect(saved.negativePrompt).toBeUndefined();
+		expect(saved.numberOfImages).toBe('2');
+	});
+
+	it('透明底 is asked for this picture and not remembered; a GIF leaves the background to the model', async () => {
+		const target = await ready();
+		el(target, '[data-image-studio-transparent]').click();
+		await sleep(20);
+		let payload = await generate(target);
+		expect(payload.background).toBe('transparent');
+		expect(el(target, '[data-image-studio-composer] .vs-foot').textContent).toContain('透明底');
+		expect(JSON.parse(localStorage.getItem(PREFS_KEY) ?? '{}').background).toBeUndefined();
+
+		el(target, '[data-image-studio-format="gif"]').click();
+		await sleep(20);
+		expect(target.querySelector('[data-image-studio-transparent]')).toBeFalsy();
+		payload = await generate(target);
+		expect(payload.output_format).toBe('gif');
+
+		app.$destroy();
+		document.body.innerHTML = '';
+		const again = await ready();
+		expect(el(again, '[data-image-studio-transparent]').getAttribute('aria-pressed')).toBe('false');
+		expect(el(again, '[data-image-studio-format="still"]').getAttribute('aria-checked')).toBe('true');
+	});
+
+	it("a template's quality applies, is said under 参数, and goes back to auto on request", async () => {
+		studio.getImageStudioItems.mockResolvedValue([
+			{
+				id: 'tpl-q',
+				kind: 'template',
+				data: { id: 'tpl-q', name: '高清海报', tags: [], createdAt: 1, updatedAt: 1, config: { prompt: '海报：', quality: 'high' } }
+			}
+		]);
+		const target = await ready();
+		await until(() => !!target.querySelector('[data-image-studio-template="tpl-q"]'));
+		el(target, '[data-image-studio-template="tpl-q"]').click();
+		await sleep(30);
+		expect(el(target, '[data-image-studio-extras]').textContent).toContain('质量 高');
+		let payload = await generate(target, '海报：雪山');
+		expect(payload.quality).toBe('high');
+
+		el(target, '[data-image-studio-extras-reset]').click();
+		await sleep(20);
+		expect(target.querySelector('[data-image-studio-extras]')).toBeFalsy();
+		payload = await generate(target, '海报：雪山');
+		expect(payload.quality).toBeUndefined();
+	});
+});

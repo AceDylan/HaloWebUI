@@ -12,7 +12,9 @@ the completion report uses:
   * once as soon as the run directory exists ("started"),
   * once more about FIRST_UPDATE_SECONDS in, so a two-minute run shows what it is
     doing instead of only "已运行 N 分钟",
-  * then whenever the step count has moved, at most once per MIN_GAP_SECONDS,
+  * then whenever the step count or what the agent says it is doing has moved, at most
+    once per MIN_GAP_SECONDS (15 s, checked every CHECK_SECONDS = 5 s: with 60 s / 15 s
+    the page ran a minute or two behind the Telegram progress message, 2026-12-06),
   * at least every --interval seconds (default 180, RUNNER_PROGRESS_INTERVAL) while
     nothing moves,
   * and once when meta.json says the run is over (the report itself follows from
@@ -45,14 +47,14 @@ import time
 import urllib.error
 import urllib.request
 
-SCRIPT_VERSION = "2026-10-03.2"
+SCRIPT_VERSION = "2026-12-06.1"
 DEFAULT_CONFIG = "/root/.hermes/reclaude-runner.env"
 REQUIRED_KEYS = ("HALOWEBUI_NOTIFY_URL", "HALOWEBUI_NOTIFY_TOKEN")
 RUNNING_STATUSES = {"", "running", "queued", "starting", "waiting", "retrying"}
-CHECK_SECONDS = 15
+CHECK_SECONDS = 5
 DEFAULT_INTERVAL = 180
 FIRST_UPDATE_SECONDS = 40
-MIN_GAP_SECONDS = 60
+MIN_GAP_SECONDS = 15
 MAX_LIFETIME_SECONDS = 12 * 3600
 MISSING_RUN_DIR_SECONDS = 300
 HTTP_TIMEOUT_SECONDS = 10
@@ -281,7 +283,7 @@ def run(args, *, sleep=time.sleep, clock=time.monotonic, send=post):
     run_dir = os.path.join(args.runs_root, run_id)
     started = clock()
     last_post = None
-    last_step = None
+    last_seen = None
     posts = 0
     hops = 0
     while True:
@@ -302,19 +304,20 @@ def run(args, *, sleep=time.sleep, clock=time.monotonic, send=post):
                 if not wait_for_continuation(run_dir, next_dir, sleep=sleep, clock=clock):
                     return 0
                 run_id, run_dir, hops = following, next_dir, hops + 1
-                started, last_post, last_step, posts = clock(), None, None, 0
+                started, last_post, last_seen, posts = clock(), None, None, 0
                 continue
             payload = build_payload(args.chat_id, run_id, args.agent, meta, run_dir)
+            seen = (payload.get("step"), payload.get("last_activity"))
             since = None if last_post is None else clock() - last_post
             due = (
                 since is None
                 or since >= args.interval
                 or (posts == 1 and elapsed >= FIRST_UPDATE_SECONDS)
-                or (payload.get("step") != last_step and since >= MIN_GAP_SECONDS)
+                or (seen != last_seen and since >= MIN_GAP_SECONDS)
             )
             if due:
                 send(url, token, payload)
-                last_post, last_step, posts = clock(), payload.get("step"), posts + 1
+                last_post, last_seen, posts = clock(), seen, posts + 1
         if elapsed > MAX_LIFETIME_SECONDS:
             return 0
         sleep(CHECK_SECONDS)

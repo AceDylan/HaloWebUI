@@ -255,8 +255,8 @@ class CoverImageForm(BaseModel):
 @router.post("/cover-image")
 async def draw_cover_image(request: Request, form: CoverImageForm):
     """封面 for a video the studio pipeline made (skill video-studio scripts/cover.py, on this host,
-    for videos rendered here or on the home PC): gpt-image redraws the frame as the cover, cut to the
-    video's size, drawn as the Hermes owner (the admin) with their gpt-image model. Notification
+    for videos rendered here or on the home PC): gpt-image redraws the frame as the cover (offiagy when
+    gpt-image fails), cut to the video's size, drawn as the Hermes owner (the admin). Notification
     token, like /runner-videos. Returns ``{"image": <JPEG base64>, "model"}``; the pipeline puts it
     in frame 0 of the video."""
     import base64

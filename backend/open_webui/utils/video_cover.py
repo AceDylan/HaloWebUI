@@ -14,6 +14,9 @@ The library row keeps where it stands: ``coverStatus`` generating | ready | fail
 (the URL, used as the players' poster), ``coverModel``, ``coverError``. A video filed again keeps
 its cover; ``start(..., force=True)`` (the library's 重新生成封面) draws a new one.
 HALO_VIDEO_COVER=0 turns it off; so does image generation being off or not allowed for the user.
+When gpt-image fails (an upstream error, no picture, or no answer within ``GPT_IMAGE_SECONDS``),
+an administrator's cover is drawn by offiagy instead (utils/offiagy_image: the same prompt with the
+frame as its reference), so the cover does not fail with it; ``coverModel`` then says offiagy-image.
 """
 
 import asyncio
@@ -30,7 +33,10 @@ log = logging.getLogger(__name__)
 
 ENV = "HALO_VIDEO_COVER"
 MODEL_ENV = "HALO_VIDEO_COVER_MODEL"
-TIMEOUT_SECONDS = 420
+# gpt-image's share of a cover, so the offiagy fallback (up to offiagy_image.TIMEOUT_SECONDS)
+# still fits in TIMEOUT_SECONDS; a gpt-image cover takes about 20 s.
+GPT_IMAGE_SECONDS = 240
+TIMEOUT_SECONDS = 600
 # A cover still "generating" after this was lost (a restart): it may be drawn again.
 STALE_MS = 15 * 60 * 1000
 SCAN_SECONDS = 5.0
@@ -287,16 +293,45 @@ async def draw_from_frame(request, user, frame: bytes, width: int, height: int, 
         image_url="data:image/jpeg;base64," + base64.b64encode(frame).decode("ascii"),
         n=1,
     )
-    images = await image_generations(request, form, user=user)
-    url = next((str(i.get("url") or "") for i in images or [] if isinstance(i, dict) and i.get("url")), "")
-    if not url:
-        raise IllustrateError("生图没有返回图片")
-    drawn = resolve_chat_image_url_to_bytes(url, user_id=user.id, is_admin=getattr(user, "role", "") == "admin")
-    if not drawn:
-        raise IllustrateError("读不到生成的图片")
+    try:
+        images = await asyncio.wait_for(image_generations(request, form, user=user), GPT_IMAGE_SECONDS)
+        url = next((str(i.get("url") or "") for i in images or [] if isinstance(i, dict) and i.get("url")), "")
+        if not url:
+            raise IllustrateError("生图没有返回图片")
+        drawn = resolve_chat_image_url_to_bytes(url, user_id=user.id, is_admin=getattr(user, "role", "") == "admin")
+        if not drawn:
+            raise IllustrateError("读不到生成的图片")
+    except Exception as exc:  # noqa: BLE001 — a cancelled cover (CancelledError) is not caught
+        return await _offiagy_cover(user, form.prompt, frame, width, height, exc)
     cover = await asyncio.to_thread(fit_to, drawn[1], width, height)
     _remove_file(extract_chat_image_file_id(url))
     return cover, (model or "").rsplit("::", 1)[-1]
+
+
+_ASPECTS = {"16:9": 16 / 9, "3:2": 3 / 2, "4:3": 4 / 3, "1:1": 1.0, "3:4": 3 / 4, "2:3": 2 / 3, "9:16": 9 / 16}
+
+
+def aspect_for(width: int, height: int) -> str:
+    """The offiagy aspect ratio nearest the video's (the picture is cut to the exact shape after)."""
+    ratio = width / height if width > 0 and height > 0 else 16 / 9
+    return min(_ASPECTS, key=lambda name: abs(_ASPECTS[name] - ratio))
+
+
+async def _offiagy_cover(user, prompt: str, frame: bytes, width: int, height: int, first: Exception) -> tuple[bytes, str]:
+    """The cover when gpt-image failed with *first*: offiagy redraws the same frame, for an
+    administrator on a server with the offiagy sign-in; otherwise *first* stands."""
+    from open_webui.utils import offiagy_image
+
+    if not offiagy_image.available(user):
+        raise first
+    log.warning("video cover: gpt-image failed (%s); drawing it with offiagy", _error_text(first))
+    mime = "image/png" if frame[:8] == b"\x89PNG\r\n\x1a\n" else "image/jpeg"
+    try:
+        pictures = await offiagy_image.generate(user, prompt, aspect_ratio=aspect_for(width, height), references=[(mime, frame)])
+    except Exception as exc:  # noqa: BLE001
+        raise IllustrateError(f"gpt-image：{_error_text(first)}；offiagy 兜底也失败：{_error_text(exc)}") from exc
+    cover = await asyncio.to_thread(fit_to, pictures[0][0], width, height)
+    return cover, offiagy_image.MODEL_ID
 
 
 def _remove_file(file_id: Optional[str]) -> None:

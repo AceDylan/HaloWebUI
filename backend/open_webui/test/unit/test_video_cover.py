@@ -287,3 +287,79 @@ def test_the_thumb_endpoint_cuts_the_first_frame_once_and_only_for_the_owner(tmp
 
     delete_owned_file("vt-owner", "vt-f1")
     assert not os.path.exists(video_cover.thumb_path("vt-f1"))
+
+
+class _Admin(_User):
+    def __init__(self, id: str):
+        super().__init__(id)
+        self.role = "admin"
+
+
+def _fallback_setup(monkeypatch, gpt, offiagy_generate, available=True):
+    import open_webui.routers.images as images
+    from open_webui.utils import offiagy_image
+
+    monkeypatch.setattr(images, "image_generations", gpt)
+    monkeypatch.setattr(video_cover, "cover_model", lambda _uid: "gpt-image")
+    monkeypatch.setattr(offiagy_image, "available", lambda user: available and user.role == "admin")
+    monkeypatch.setattr(offiagy_image, "generate", offiagy_generate)
+
+
+def test_a_failed_gpt_image_cover_is_drawn_by_offiagy_from_the_same_frame(monkeypatch):
+    from fastapi import HTTPException
+
+    async def gpt(request, form, user=None):
+        raise HTTPException(502, "upstream 503")
+
+    calls = []
+
+    async def offiagy(user, prompt, *, aspect_ratio=None, references=None, n=1):
+        calls.append((prompt, aspect_ratio, references))
+        return [(_png(1376, 768), "image/png")]
+
+    _fallback_setup(monkeypatch, gpt, offiagy)
+    frame = _png(1920, 1080)
+    cover, model = asyncio.run(video_cover.draw_from_frame(None, _Admin("vc-fb"), frame, 1920, 1080, "兜底"))
+    assert model == "offiagy-image"
+    from PIL import Image
+
+    assert Image.open(io.BytesIO(cover)).size[0] / Image.open(io.BytesIO(cover)).size[1] == pytest.approx(16 / 9, rel=0.01)
+    prompt, aspect, refs = calls[0]
+    assert "「兜底」" in prompt and aspect == "16:9" and refs == [("image/png", frame)]
+
+
+def test_a_gpt_image_that_does_not_answer_in_time_falls_back_too(monkeypatch):
+    async def gpt(request, form, user=None):
+        await asyncio.sleep(5)
+
+    async def offiagy(user, prompt, *, aspect_ratio=None, references=None, n=1):
+        return [(_png(768, 1376), "image/png")]
+
+    _fallback_setup(monkeypatch, gpt, offiagy)
+    monkeypatch.setattr(video_cover, "GPT_IMAGE_SECONDS", 0.05)
+    _, model = asyncio.run(video_cover.draw_from_frame(None, _Admin("vc-fb"), _png(1080, 1920), 1080, 1920, "竖屏"))
+    assert model == "offiagy-image"
+
+
+def test_no_offiagy_fallback_for_other_users_and_both_errors_when_it_fails_too(monkeypatch):
+    async def gpt(request, form, user=None):
+        raise video_cover.IllustrateError("gpt 挂了")
+
+    async def offiagy(user, prompt, *, aspect_ratio=None, references=None, n=1):
+        from fastapi import HTTPException
+
+        raise HTTPException(429, "offiagy 额度用完")
+
+    _fallback_setup(monkeypatch, gpt, offiagy)
+    with pytest.raises(video_cover.IllustrateError, match="^gpt 挂了$"):
+        asyncio.run(video_cover.draw_from_frame(None, _User("vc-u"), _png(640, 360), 640, 360, "t"))
+    with pytest.raises(video_cover.IllustrateError, match="gpt-image：gpt 挂了；offiagy 兜底也失败：offiagy 额度用完"):
+        asyncio.run(video_cover.draw_from_frame(None, _Admin("vc-a"), _png(640, 360), 640, 360, "t"))
+
+
+def test_offiagy_aspect_is_the_nearest_to_the_video():
+    assert video_cover.aspect_for(1920, 1080) == "16:9"
+    assert video_cover.aspect_for(1080, 1920) == "9:16"
+    assert video_cover.aspect_for(1440, 1080) == "4:3"
+    assert video_cover.aspect_for(1000, 1000) == "1:1"
+    assert video_cover.aspect_for(0, 0) == "16:9"

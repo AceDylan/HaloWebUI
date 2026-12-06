@@ -134,6 +134,29 @@ describe('opening a chat from another mode', () => {
 		expect(state.chat?.id).toBe('target');
 	});
 
+	it('imports a Telegram / QQ conversation opened by its link before showing it', async () => {
+		const sid = '20261206_203339_a2435e94';
+		const imported = { id: sid, chat: { title: 'Telegram', models: ['model'], history } };
+		const { state, build } = fixture({
+			chatIdProp: sid,
+			$chatId: sid,
+			isHermesSessionId: (id: string) => id === sid,
+			resolveHermesSessionChat: vi.fn(async () => ({ chat: imported, imported: true })),
+			getChatList: vi.fn(async () => [{ id: sid }]),
+			$currentChatPage: 1,
+			chats: { set: vi.fn() }
+		});
+		state.getChatById.mockResolvedValue(null);
+		state.loadChat = build('loadChat');
+		build('requestChatLoad')(sid);
+		await vi.waitFor(() => expect(state.loading).toBe(false));
+		expect(state.resolveHermesSessionChat).toHaveBeenCalledWith('test-only', sid, null);
+		expect(state.history).toEqual(history);
+		expect(state.chat?.id).toBe(sid);
+		await vi.waitFor(() => expect(state.chats.set).toHaveBeenCalledWith([{ id: sid }]));
+		expect(state.goto).not.toHaveBeenCalledWith('/');
+	});
+
 	it.each(['navigation', 'unmount', 'new chat'])(
 		'discards new-chat settings that arrive after %s',
 		async (change) => {

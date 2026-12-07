@@ -119,6 +119,11 @@ jobs:
           context: .
           file: ./Dockerfile
           push: true
+          # Layer cache in the registry (the dependency layers are ~3.3 GB, too big to live in the
+          # Actions cache): unchanged requirements keep the same layers, so a deploy pulls only
+          # the code layers instead of ~1 GB.
+          cache-from: type=registry,ref=dylanha009/halowebui:buildcache
+          cache-to: type=registry,ref=dylanha009/halowebui:buildcache,mode=max
           tags: |
             dylanha009/halowebui:${{ github.sha }}
             dylanha009/halowebui:custom

@@ -38,6 +38,10 @@ _DECISION_COOLDOWN_THRESHOLD = 2
 _DECISION_COOLDOWN_SECONDS = 180
 _DECISION_FAILURE_WINDOW = 120
 _decision_health: dict[str, dict] = {}
+# A 辅助决策模型 still silent after this long has the classifier asked alongside it; the first real answer wins.
+_DECISION_HEDGE_SECONDS = 15
+# Answers the routing can go without (missing → no): a decision that only left these out is still used.
+DECISION_OPTIONAL = frozenset({"tools"})
 
 
 def _is_transport_failure(trace: Optional[dict]) -> bool:
@@ -240,48 +244,17 @@ async def select(request, user, form, file_info, *, remote=False):
     trace = None
     failed_models = set()
     used_classifier_model = None
-    if form.mode != "auto":
-        # choosing 协作 is permission to use tools; 「只分析」 in the question still keeps it read-only
-        raw = {"mode": form.mode, "reason": "你指定了处理方式", "execution_requested": form.mode == "team",
-               "needs_tools": form.mode == "team" or (form.local_inspect is True and form.mode in ("answer", "discuss"))}
-    else:
-        # 辅助决策模型 first (when the user set one); its failure leaves the classifier below
-        from open_webui.utils import decision_model as dm
-        from open_webui.utils.auto_routing import decision_request, selection_from_answers
+    raw = None
+    classified = False  # the classifier was already asked (it is never asked twice)
 
-        configured_decision = dm.current(user)
-        if configured_decision and _decision_cooldown_active(configured_decision):
-            failed_models.add(configured_decision)
-            name = str((models.get(configured_decision) or {}).get("name") or configured_decision)
-            raw = None
-            trace = dm.trace_of(
-                "auto", configured_decision, name, "",
-                fallback=True, reason="辅助决策模型近期连续超时或不可用，暂时跳过并由分类模型判断",
-            )
-            log.info("[DECISION] module=auto model=%s fallback=1 reason=cooldown", name)
-        else:
-            async def assisted(decider):
-                state, questions = decision_request(form.question, form.context, file_info,
-                    teams_available=teams_available, discussion_available=discussion_available,
-                    hermes_available=hermes_available, local_inspect_available=local_inspect_available)
-                answers_map, reason = await decider.judge(state, questions)
-                picked = selection_from_answers(answers_map, reason, decider.name)
-                return picked, {"mode": picked["mode"], "execution_requested": picked["execution_requested"],
-                                "confidence": answers_map["mode"].get("confidence")}
-
-            raw, trace = await dm.decide(request, user, "auto", assisted, models_map=models, ambiguous=ambiguous)
-            if configured_decision and trace:
-                _record_decision_outcome(configured_decision, trace)
-                if _is_transport_failure(trace):
-                    failed_models.add(configured_decision)
-
-    if form.mode == "auto" and raw is None:
+    async def run_classifier(exclude):
+        """``(raw, model)`` from the first classifier candidate that answers; ``(None, None)`` when none does."""
         candidates = classifier_candidates(
             bases, models,
             preferred=preferred,
             task_model=task_model,
             planner_model=planner["model"],
-            exclude=failed_models,
+            exclude=exclude,
             limit=2,
         )
         messages = selection_messages(
@@ -304,11 +277,74 @@ async def select(request, user, form, file_info, *, remote=False):
                     raise ValueError("invalid route")
                 return parsed
             try:
-                raw = await asyncio.wait_for(classify(), timeout=20 if idx == 0 else 15)
-                used_classifier_model = candidate
-                break
+                return await asyncio.wait_for(classify(), timeout=20 if idx == 0 else 15), candidate
             except Exception:
                 log.info("automatic selection candidate %s unavailable; trying next fallback", candidate)
+        return None, None
+
+    if form.mode != "auto":
+        # choosing 协作 is permission to use tools; 「只分析」 in the question still keeps it read-only
+        raw = {"mode": form.mode, "reason": "你指定了处理方式", "execution_requested": form.mode == "team",
+               "needs_tools": form.mode == "team" or (form.local_inspect is True and form.mode in ("answer", "discuss"))}
+    else:
+        # 辅助决策模型 first (when the user set one); its failure leaves the classifier below
+        from open_webui.utils import decision_model as dm
+        from open_webui.utils.auto_routing import decision_request, selection_from_answers
+
+        configured_decision = dm.current(user)
+        decision_name = str((models.get(configured_decision) or {}).get("name") or configured_decision)
+        if configured_decision and _decision_cooldown_active(configured_decision):
+            failed_models.add(configured_decision)
+            trace = dm.trace_of(
+                "auto", configured_decision, decision_name, "",
+                fallback=True, reason="辅助决策模型近期连续超时或不可用，暂时跳过并由分类模型判断",
+            )
+            log.info("[DECISION] module=auto model=%s fallback=1 reason=cooldown", decision_name)
+        else:
+            async def assisted(decider):
+                state, questions = decision_request(form.question, form.context, file_info,
+                    teams_available=teams_available, discussion_available=discussion_available,
+                    hermes_available=hermes_available, local_inspect_available=local_inspect_available)
+                answers_map, reason = await decider.judge(state, questions, optional=DECISION_OPTIONAL)
+                picked = selection_from_answers(answers_map, reason, decider.name)
+                return picked, {"mode": picked["mode"], "execution_requested": picked["execution_requested"],
+                                "confidence": answers_map["mode"].get("confidence")}
+
+            decision_job = asyncio.create_task(
+                dm.decide(request, user, "auto", assisted, models_map=models, ambiguous=ambiguous))
+            classifier_job = None
+            try:
+                done, _ = await asyncio.wait({decision_job}, timeout=_DECISION_HEDGE_SECONDS)
+                if not done and configured_decision:
+                    # Still thinking: ask the classifier too and take the first real answer, so a slow
+                    # 辅助决策模型 costs this many seconds instead of its whole timeout.
+                    classifier_job = asyncio.create_task(run_classifier(failed_models | {configured_decision}))
+                    classified = True
+                    done, _ = await asyncio.wait({decision_job, classifier_job}, return_when=asyncio.FIRST_COMPLETED)
+                    if decision_job not in done and classifier_job.result()[0] is not None:
+                        decision_job.cancel()
+                        raw, used_classifier_model = classifier_job.result()
+                        trace = dm.trace_of(
+                            "auto", configured_decision, decision_name, "", fallback=True,
+                            reason=f"辅助决策 {_DECISION_HEDGE_SECONDS} 秒内没给出结果，先用分类模型的判断",
+                        )
+                        log.info("[DECISION] module=auto model=%s fallback=1 reason=hedged", decision_name)
+                if trace is None:
+                    raw, trace = await decision_job
+                    if configured_decision and trace:
+                        _record_decision_outcome(configured_decision, trace)
+                        if _is_transport_failure(trace):
+                            failed_models.add(configured_decision)
+                    if raw is None and classifier_job is not None:
+                        raw, used_classifier_model = await classifier_job
+            finally:
+                for job in (decision_job, classifier_job):
+                    if job is not None and not job.done():
+                        job.cancel()
+
+    if form.mode == "auto" and raw is None:
+        if not classified:
+            raw, used_classifier_model = await run_classifier(failed_models)
         if raw is None:
             log.info("automatic selection unavailable; using heuristic fallback")
             raw = heuristic_selection(
@@ -467,7 +503,7 @@ async def dispatch(request, user, row, form, decision, models, ambiguous, bases,
 
 async def _run(request, user, row, form, file_info):
     try:
-        # up to 60s for the 辅助决策模型, then 20s + 15s for primary/backup classifiers before heuristic
+        # up to 60s for the 辅助决策模型 (the classifiers, 20s + 15s, join it after 15s), then heuristic
         selection = await asyncio.wait_for(select(request, user, form, file_info,
                                                   remote=bool(row["data"].get("remote"))), timeout=110)
         await asyncio.wait_for(dispatch(request, user, row, form, *selection), timeout=180)

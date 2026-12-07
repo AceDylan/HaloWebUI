@@ -987,3 +987,102 @@ def test_select_opens_cooldown_after_consecutive_decision_failures_and_falls_bac
     assert d2["mode"] == "answer" and d2["degraded"] == "auto" and d2["routing_model"] is None
     assert d3["mode"] == "discuss" and d3["decision"]["fallback"] is True and "跳过" in d3["decision"]["reason"]
     api._reset_decision_health()
+
+
+def _decision_env(monkeypatch, completion):
+    from open_webui.routers import answers
+    from open_webui.utils import assistant_library, chat, decision_model as dm
+
+    api._reset_decision_health()
+    models = {"jev": {"id": "jev", "name": "jev-chat"}, "gpt-chat": {"id": "gpt-chat", "name": "gpt-chat"}}
+    async def models_for(*a): return models, set()
+    monkeypatch.setattr(answers, "_models", models_for)
+    monkeypatch.setattr(answers, "_resolve_planner", lambda *a: {"model": "gpt-chat", "name": "gpt-chat"})
+    monkeypatch.setattr(assistant_library, "library", lambda *a: ([], list(models.values())))  # two: 讨论 available
+    monkeypatch.setattr(dm, "current", lambda user: "jev")
+    monkeypatch.setattr(dm, "lookup", lambda *a: {"id": "jev", "name": "jev-chat", "kind": "text", "connection": ""})
+    monkeypatch.setattr(chat, "generate_chat_completion", completion)
+
+
+def _reply(obj):
+    return {"choices": [{"message": {"content": json.dumps(obj, ensure_ascii=False)}}]}
+
+
+DISCUSS_ANSWER = {"answers": {"mode": {"choice": "discuss", "probabilities": {"discuss": 0.9}, "confidence": 0.9},
+                              "execution": {"noul": 0.1}}, "reason": "多方案取舍"}
+
+
+def test_a_decision_that_leaves_out_tools_is_still_used(env, monkeypatch):
+    calls = []
+    async def completion(request, payload, user):
+        calls.append(payload["metadata"]["task"])
+        return _reply(DISCUSS_ANSWER)  # no "tools" answer
+
+    _decision_env(monkeypatch, completion)
+    decision = asyncio.run(api.select(env, USER, api.CreateForm(question="选哪个架构", client_key="t1"), []))[0]
+    assert calls == ["decision"]
+    assert decision["mode"] == "discuss" and decision["decision"]["fallback"] is False
+    assert decision["routing_model"] == "jev"
+
+
+def test_check_answers_still_requires_the_questions_that_are_not_optional():
+    from open_webui.utils import decision_model as dm
+
+    questions = {"mode": dm.choice("which", {"a": "A", "b": "B"}), "tools": dm.noul("tools?")}
+    with pytest.raises(dm.DecisionError):
+        dm.check_answers(questions, {"tools": {"noul": 0.2}}, frozenset({"tools"}))
+    assert set(dm.check_answers(questions, {"mode": {"choice": "a"}}, frozenset({"tools"}))) == {"mode"}
+
+
+def test_a_slow_decision_model_has_the_classifier_answer_after_the_hedge(env, monkeypatch):
+    cancelled = []
+    async def completion(request, payload, user):
+        if payload["metadata"]["task"] == "decision":
+            try:
+                await asyncio.sleep(5)
+            except asyncio.CancelledError:
+                cancelled.append(True)
+                raise
+            return _reply(DISCUSS_ANSWER)
+        return _reply({"mode": "answer", "reason": "直接回答"})
+
+    _decision_env(monkeypatch, completion)
+    monkeypatch.setattr(api, "_DECISION_HEDGE_SECONDS", 0.05)
+    decision = asyncio.run(api.select(env, USER, api.CreateForm(question="PostgreSQL 和 MySQL 有什么区别", client_key="t2"), []))[0]
+    assert decision["mode"] == "answer" and decision["routing_model"] == "gpt-chat"
+    assert decision["decision"]["fallback"] is True and "秒内没给出结果" in decision["decision"]["reason"]
+    assert cancelled == [True]
+    assert api._decision_health == {}  # slow is not a failure: no cooldown
+
+
+def test_a_decision_that_answers_during_the_hedge_still_wins(env, monkeypatch):
+    async def completion(request, payload, user):
+        if payload["metadata"]["task"] == "decision":
+            await asyncio.sleep(0.1)
+            return _reply(DISCUSS_ANSWER)
+        await asyncio.sleep(5)
+        return _reply({"mode": "answer", "reason": "直接回答"})
+
+    _decision_env(monkeypatch, completion)
+    monkeypatch.setattr(api, "_DECISION_HEDGE_SECONDS", 0.02)
+    decision = asyncio.run(api.select(env, USER, api.CreateForm(question="选哪个架构", client_key="t3"), []))[0]
+    assert decision["mode"] == "discuss" and decision["routing_model"] == "jev"
+    assert decision["decision"]["fallback"] is False
+
+
+def test_a_failed_decision_reuses_the_classifier_already_asked(env, monkeypatch):
+    calls = []
+    async def completion(request, payload, user):
+        calls.append(payload["metadata"]["task"])
+        if payload["metadata"]["task"] == "decision":
+            await asyncio.sleep(0.1)
+            raise RuntimeError("upstream 500")
+        await asyncio.sleep(0.2)
+        return _reply({"mode": "answer", "reason": "直接回答"})
+
+    _decision_env(monkeypatch, completion)
+    monkeypatch.setattr(api, "_DECISION_HEDGE_SECONDS", 0.02)
+    decision = asyncio.run(api.select(env, USER, api.CreateForm(question="PostgreSQL 和 MySQL 有什么区别", client_key="t4"), []))[0]
+    assert calls == ["decision", "auto_routing"]
+    assert decision["mode"] == "answer" and decision["routing_model"] == "gpt-chat"
+    api._reset_decision_health()

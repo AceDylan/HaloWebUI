@@ -180,14 +180,17 @@ def _number(value: Any) -> Optional[float]:
     return number if math.isfinite(number) else None
 
 
-def check_answers(questions: dict, answers: Any) -> dict:
+def check_answers(questions: dict, answers: Any, optional: frozenset[str] = frozenset()) -> dict:
     """Jev-shaped answers, each inside its question's options; DecisionError otherwise. Choice
-    answers keep their probabilities (ranked picks), only for keys that are options."""
+    answers keep their probabilities (ranked picks), only for keys that are options. A question
+    in ``optional`` may go unanswered: it is then left out, not a reason to drop the decision."""
     if not isinstance(answers, dict):
         raise DecisionError("决策结果里没有 answers")
     out: dict[str, dict] = {}
     for qid, question in questions.items():
         answer = answers.get(qid)
+        if answer is None and qid in optional:
+            continue
         if not isinstance(answer, dict):
             raise DecisionError(f"决策结果缺少「{qid}」")
         kind = question["type"]
@@ -296,9 +299,9 @@ class Decider:
         reason = str(value.get("reason") or "").strip()[:REASON_MAX_CHARS]
         return value.get("answers"), reason
 
-    async def judge(self, state: Any, questions: dict) -> tuple[dict, str]:
+    async def judge(self, state: Any, questions: dict, optional: frozenset[str] = frozenset()) -> tuple[dict, str]:
         """(checked answers for every question, the model's reason or ""). Questions beyond
-        MAX_QUESTIONS go as further requests at the same time."""
+        MAX_QUESTIONS go as further requests at the same time; ``optional`` ones may go unanswered."""
         if not questions:
             return {}, ""
         if _deciding.get():
@@ -316,7 +319,7 @@ class Decider:
         answers: dict = {}
         reasons: list[str] = []
         for group, (raw, reason) in zip(groups, results):
-            answers.update(check_answers(group, raw))
+            answers.update(check_answers(group, raw, optional))
             if reason:
                 reasons.append(reason)
         return answers, "；".join(reasons)[:REASON_MAX_CHARS]

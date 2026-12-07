@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { flowName, flowSummary, normalizePrepOptions, prepErrorText, prepSummary, waitForPrep } from './studio-prep';
+import { flowName, flowSummary, imageFlowSummary, normalizePrepOptions, prepErrorText, prepSummary, waitForPrep } from './studio-prep';
 
 const job = (status: string, extra: Record<string, unknown> = {}) =>
 	({ id: 'j1', kind: 'video', status, idea: 'x', steps: [], run: null, result: null, error: '', model: 'gpt-chat', createdAt: 1, ...extra }) as any;
@@ -61,6 +61,9 @@ describe('视频剧本流程', () => {
 			'剧本：officlaude 写 · codex 复核 · 你拍板'
 		);
 		expect(flowSummary(null)).toBe('');
+		expect(imageFlowSummary({ writer: '', reviewer: '', approval: 'manual' })).toBe('增强：gpt-chat · 手动');
+		expect(imageFlowSummary({ writer: 'runner:codex', reviewer: '', approval: 'user' })).toBe('增强：codex · 你确认');
+		expect(imageFlowSummary(null)).toBe('');
 	});
 
 	it('says who wrote and how the review went', () => {

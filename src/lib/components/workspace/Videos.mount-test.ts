@@ -36,7 +36,7 @@ const prepApi = vi.hoisted(() => ({
 	startStudioPrep: vi.fn(),
 	getStudioPrep: vi.fn(),
 	cancelStudioPrep: vi.fn(async () => ({})),
-	getVideoScriptFlow: vi.fn()
+	getStudioFlow: vi.fn()
 }));
 vi.mock('$lib/apis/studio-prep', () => prepApi);
 const toasts = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() }));
@@ -153,8 +153,8 @@ beforeEach(() => {
 	prepApi.startStudioPrep.mockImplementation(async () => prepJob({ id: 'job-bg', status: 'running', result: null }));
 	prepApi.getStudioPrep.mockReset();
 	prepApi.cancelStudioPrep.mockClear();
-	prepApi.getVideoScriptFlow.mockReset();
-	prepApi.getVideoScriptFlow.mockResolvedValue({ flow: { writer: '', reviewer: '', approval: 'auto' } });
+	prepApi.getStudioFlow.mockReset();
+	prepApi.getStudioFlow.mockResolvedValue({ flow: { writer: '', reviewer: '', approval: 'auto' } });
 	localStorage.token = 'token';
 	stores.config.set({ features: {}, hermes_agent_model_ids: ['hermes-agent'] } as any);
 	stores.user.set({ id: 'u1', role: 'admin' } as any);
@@ -310,7 +310,7 @@ describe('Videos 提示词增强', () => {
 describe('Videos 视频剧本流程', () => {
 	it('「我来拍板」: 开始制作 writes the script here first; the user asks for changes, then approves', async () => {
 		api.getVideoPage.mockResolvedValue({ items: [], next: null });
-		prepApi.getVideoScriptFlow.mockResolvedValue({ flow: { writer: 'runner:officlaude', reviewer: 'runner:codex', approval: 'user' } });
+		prepApi.getStudioFlow.mockResolvedValue({ flow: { writer: 'runner:officlaude', reviewer: 'runner:codex', approval: 'user' } });
 		const reviewed = prepJob({
 			result: { ...prepJob().result, by: 'officlaude', review: { verdict: 'revise', summary: '钩子弱', issues: ['开场换成反差'], by: 'codex', applied: true } }
 		});
@@ -357,7 +357,7 @@ describe('Videos 视频剧本流程', () => {
 
 	it('automatic approval keeps today\'s flow: the enhancement runs on the server and the brief goes at once', async () => {
 		api.getVideoPage.mockResolvedValue({ items: [], next: null });
-		prepApi.getVideoScriptFlow.mockResolvedValue({ flow: { writer: 'hermes:gpt-chat', reviewer: '', approval: 'auto' } });
+		prepApi.getStudioFlow.mockResolvedValue({ flow: { writer: 'hermes:gpt-chat', reviewer: '', approval: 'auto' } });
 		const target = await mount();
 		await typeIdea(target, '做个片头');
 		expect(target.querySelector('[data-video-script-flow]').textContent).toContain('剧本：gpt-chat 写 · 自动交给制作');
@@ -372,7 +372,7 @@ describe('Videos 视频剧本流程', () => {
 
 	it('works as before when the setting cannot be read', async () => {
 		api.getVideoPage.mockResolvedValue({ items: [], next: null });
-		prepApi.getVideoScriptFlow.mockRejectedValue(new Error('offline'));
+		prepApi.getStudioFlow.mockRejectedValue(new Error('offline'));
 		const target = await mount();
 		await typeIdea(target, '做个片头');
 		expect(target.querySelector('[data-video-script-flow]')).toBeFalsy();

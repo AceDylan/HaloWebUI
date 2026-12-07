@@ -62,12 +62,12 @@
 	import {
 		cancelStudioPrep,
 		getStudioPrep,
-		getVideoScriptFlow,
+		getStudioFlow,
 		startStudioPrep,
 		type StudioPrepForm,
 		type StudioPrepJob,
 		type StudioPrepResult,
-		type VideoScriptFlow
+		type StudioFlow
 	} from '$lib/apis/studio-prep';
 	import { DEFAULT_PREP_OPTIONS, flowName, flowSummary, prepErrorText, waitForPrep } from '$lib/utils/studio-prep';
 	import {
@@ -161,7 +161,7 @@
 	// 视频剧本流程 (设置 → 界面 → 对话): who writes / reviews the script; 'user' approval: 开始制作
 	// first writes it into the box, the user changes it (by hand or by asking) and 开始制作 again
 	// is the go-ahead
-	let scriptFlow: VideoScriptFlow | null = null;
+	let scriptFlow: StudioFlow | null = null;
 	let scriptFeedback = '';
 	const SCRIPT_FEEDBACK_MAX = 2000;
 	$: approveFirst = !isMv && scriptFlow?.approval === 'user';
@@ -932,7 +932,7 @@
 		}
 
 		void loadFirst();
-		getVideoScriptFlow(localStorage.token, false)
+		getStudioFlow(localStorage.token, 'video', false)
 			.then((state) => (scriptFlow = state.flow))
 			.catch((error) => console.warn('video script flow unavailable', error));
 		getMusicFiles(localStorage.token)

@@ -11,6 +11,10 @@ last word — the user's own setting, kept on the server (every device), edited 
               "user"  the studio shows the script first: the user asks for changes as often as they
                       like (the writer revises) and 开始制作 is the go-ahead
 
+The image studio (生图提示词增强) has a flow of its own, stored apart: a writer only (no review), and
+    approval "manual"  only the 增强 button enhances; 生成 draws what is in the box (as before)
+             "user"    生成 first enhances into the box; 确认生成 is the go-ahead
+
 Hermes models and runners go through the 协作台 plugin's /studio-ask (Hermes runs them; a runner
 takes minutes, so it is polled). Anything that fails falls back: a writer to the enhancement model,
 a review to the draft as it is — the step says why.
@@ -26,14 +30,17 @@ from typing import Any, Awaitable, Callable, Optional
 
 log = logging.getLogger(__name__)
 
-SETTING_KEY = "video_script_flow"
-APPROVALS = ("auto", "user")
+# per studio: the user settings key, the approvals it knows (the first is the default), its roles
+STUDIOS = {
+    "video": {"key": "video_script_flow", "approvals": ("auto", "user"), "roles": ("writer", "reviewer")},
+    "image": {"key": "image_prompt_flow", "approvals": ("manual", "user"), "roles": ("writer",)},
+}
 KINDS = ("hermes", "runner", "model")
 KIND_LABELS = {"hermes": "Hermes 模型", "runner": "runner", "model": "HaloWebUI 模型"}
-DEFAULT = {"writer": "", "reviewer": "", "approval": "auto"}
 
 MODEL_TIMEOUT_SECONDS = 240
-RUNNER_TIMEOUT_SECONDS = {"writer": 20 * 60, "reviewer": 15 * 60}
+# an image prompt is short: a runner gets less time than for a video script
+RUNNER_TIMEOUT_SECONDS = {"video": {"writer": 20 * 60, "reviewer": 15 * 60}, "image": {"writer": 10 * 60}}
 POLL_SECONDS = 3
 
 
@@ -54,13 +61,15 @@ def parse_ref(ref: Any) -> tuple[str, str]:
     return (kind, name.strip()) if kind in KINDS and name.strip() else ("", "")
 
 
-def normalize(raw: Any) -> dict:
+def normalize(raw: Any, studio: str = "video") -> dict:
     raw = raw if isinstance(raw, dict) else {}
-    out = dict(DEFAULT)
-    for role in ("writer", "reviewer"):
+    spec = STUDIOS[studio]
+    out = {"writer": "", "reviewer": "", "approval": spec["approvals"][0]}
+    for role in spec["roles"]:
         kind, name = parse_ref(raw.get(role))
         out[role] = f"{kind}:{name}"[:300] if kind else ""
-    out["approval"] = raw.get("approval") if raw.get("approval") in APPROVALS else "auto"
+    if raw.get("approval") in spec["approvals"]:
+        out["approval"] = raw["approval"]
     return out
 
 
@@ -73,24 +82,25 @@ def _settings_dict(user: Any) -> dict:
     return settings if isinstance(settings, dict) else {}
 
 
-def current(user: Any) -> dict:
-    """The stored flow read from the database now (a change applies to the next script)."""
+def current(user: Any, studio: str = "video") -> dict:
+    """The stored flow read from the database now (a change applies to the next script / prompt)."""
     from open_webui.models.users import Users
 
     try:
         fresh = Users.get_user_by_id(user.id)
     except Exception:  # noqa: BLE001 — the request's own copy then
         fresh = None
-    return normalize(_settings_dict(fresh or user).get(SETTING_KEY))
+    return normalize(_settings_dict(fresh or user).get(STUDIOS[studio]["key"]), studio)
 
 
-def save(user_id: str, flow: dict) -> dict:
+def save(user_id: str, flow: dict, studio: str = "video") -> dict:
     from open_webui.models.users import Users
     from open_webui.utils.auth import invalidate_cached_user
 
-    flow = normalize(flow)
+    flow = normalize(flow, studio)
+    key = STUDIOS[studio]["key"]
     Users.patch_user_settings_by_id(
-        user_id, {SETTING_KEY: {**flow, "updated_at": int(time.time())}}, replace_paths={(SETTING_KEY,)}
+        user_id, {key: {**flow, "updated_at": int(time.time())}}, replace_paths={(key,)}
     )
     invalidate_cached_user(user_id)
     return flow
@@ -156,14 +166,15 @@ def _model_ask(request, user, model_id: str) -> Callable[[list[dict]], Awaitable
     return ask
 
 
-def _hermes_ask(request, user, via: str, name: str, timeout: int) -> Callable[[list[dict]], Awaitable[str]]:
+def _hermes_ask(request, user, via: str, name: str, timeout: int, studio: str = "video") -> Callable[[list[dict]], Awaitable[str]]:
     async def ask(messages: list[dict]) -> str:
         from open_webui.utils.agent_teams import TeamsError, hermes_call, hermes_target
 
         target = await hermes_target(request, user)
         try:
             job = await hermes_call(target, "POST", "/studio-ask",
-                                    json_body={"via": via, "name": name, "messages": messages, "timeout": timeout}, timeout=60)
+                                    json_body={"via": via, "name": name, "messages": messages, "timeout": timeout,
+                                               "studio": studio}, timeout=60)
         except TeamsError as exc:
             raise RuntimeError(exc.message) from exc
         job_id = str((job or {}).get("id") or "")
@@ -190,16 +201,16 @@ def _hermes_ask(request, user, via: str, name: str, timeout: int) -> Callable[[l
     return ask
 
 
-def actor(request, user, ref: str, role: str) -> Optional[Actor]:
-    """The executor ``ref`` names for ``role`` ("writer" | "reviewer"), or None for the default."""
+def actor(request, user, ref: str, role: str, studio: str = "video") -> Optional[Actor]:
+    """The executor ``ref`` names for ``role`` ("writer" | "reviewer") in ``studio``, or None for the default."""
     kind, name = parse_ref(ref)
     if not kind:
         return None
     label = name
     if kind == "model":
         return Actor(ref, label, _model_ask(request, user, name), MODEL_TIMEOUT_SECONDS)
-    timeout = RUNNER_TIMEOUT_SECONDS[role] if kind == "runner" else MODEL_TIMEOUT_SECONDS
+    timeout = RUNNER_TIMEOUT_SECONDS[studio][role] if kind == "runner" else MODEL_TIMEOUT_SECONDS
     via = "runner" if kind == "runner" else "hermes"
     # the plugin's own bound, plus room for starting and polling
-    return Actor(ref, label, _hermes_ask(request, user, via, name, timeout), timeout + 180)
+    return Actor(ref, label, _hermes_ask(request, user, via, name, timeout, studio), timeout + 180)
 

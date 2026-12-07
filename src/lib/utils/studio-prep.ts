@@ -6,7 +6,7 @@ import {
 	getStudioPrep,
 	type StudioPrepJob,
 	type StudioPrepResult,
-	type VideoScriptFlow
+	type StudioFlow
 } from '$lib/apis/studio-prep';
 
 /** What the studio lets the enhancement do (remembered between visits). */
@@ -90,7 +90,7 @@ export const prepSummary = (result: StudioPrepResult | null | undefined, model =
 	return parts.join(' · ');
 };
 
-/** The name in a 视频剧本流程 choice ('runner:codex' → 'codex'), '' for the default / none. */
+/** The name in a studio flow choice ('runner:codex' → 'codex'), '' for the default / none. */
 export const flowName = (ref: string | null | undefined): string => {
 	const [kind, ...rest] = String(ref ?? '').split(':');
 	const name = rest.join(':').trim();
@@ -98,11 +98,17 @@ export const flowName = (ref: string | null | undefined): string => {
 };
 
 /** The studio's one-line view of the flow: 剧本 officlaude 写 · codex 复核 · 你拍板. */
-export const flowSummary = (flow: VideoScriptFlow | null | undefined, fallback = 'gpt-chat'): string => {
+export const flowSummary = (flow: StudioFlow | null | undefined, fallback = 'gpt-chat'): string => {
 	if (!flow) return '';
 	const parts = [`${flowName(flow.writer) || fallback} 写`];
 	const reviewer = flowName(flow.reviewer);
 	if (reviewer) parts.push(`${reviewer} 复核`);
 	parts.push(flow.approval === 'user' ? '你拍板' : '自动交给制作');
 	return `剧本：${parts.join(' · ')}`;
+};
+
+/** The image studio's one-line view of its flow: 增强：codex · 你确认. */
+export const imageFlowSummary = (flow: StudioFlow | null | undefined, fallback = 'gpt-chat'): string => {
+	if (!flow) return '';
+	return `增强：${flowName(flow.writer) || fallback} · ${flow.approval === 'user' ? '你确认' : '手动'}`;
 };

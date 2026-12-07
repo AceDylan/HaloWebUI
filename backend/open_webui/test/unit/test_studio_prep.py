@@ -550,7 +550,20 @@ def test_start_job_takes_a_revision_only_with_draft_and_feedback():
     assert (plain.draft, plain.feedback, plain.research) == ("", "", True)
     assert (revision.draft, revision.feedback, revision.research, revision.deeper) == ("旧剧本", "改短", False, False)
     assert revision.public()["flow"]["approval"] == "user"
-    assert (image.draft, image.feedback) == ("", "")
+    # 生图「我来确认」: the image prompt is revised the same way (nothing looked up again)
+    assert (image.draft, image.feedback, image.research, image.deeper) == ("旧", "改", False, False)
+
+
+def test_the_image_flow_writer_writes_the_prompt_and_is_never_reviewed():
+    model = Model(plan={"research": False, "deeper": "none"})
+    writer = Role("codex", {"idea": "一只橘猫趴在窗台，午后侧光，35mm，浅景深", "notes": ""})
+    reviewer = Role("officlaude")
+    job = prep.Job(id="ji", user_id="u1", kind="image", idea="窗台上的猫", settings="- 画幅：3:4",
+                   research=False, deeper=False)
+    job = _run(job, prep.Tools(ask=model, model_name="gpt-chat", writer=writer, reviewer=reviewer))
+    assert job.status == "done" and job.result["by"] == "codex" and reviewer.calls == []
+    assert [s["key"] for s in job.steps] == ["enhance"]
+    assert "image studio" in writer.calls[0][0]["content"] and "窗台上的猫" in writer.calls[0][1]["content"]
 
 
 def test_review_answers_are_normalized():

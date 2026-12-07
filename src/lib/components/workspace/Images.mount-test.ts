@@ -30,7 +30,12 @@ const toasts = vi.hoisted(() => ({
 	warning: vi.fn()
 }));
 vi.mock('svelte-sonner', () => ({ toast: toasts }));
-const prepApi = vi.hoisted(() => ({ startStudioPrep: vi.fn(), getStudioPrep: vi.fn(), cancelStudioPrep: vi.fn() }));
+const prepApi = vi.hoisted(() => ({
+	startStudioPrep: vi.fn(),
+	getStudioPrep: vi.fn(),
+	cancelStudioPrep: vi.fn(),
+	getStudioFlow: vi.fn()
+}));
 vi.mock('$lib/apis/studio-prep', () => prepApi);
 
 const PENDING_KEY = 'workspace:image-studio:pending-run:v1';
@@ -58,6 +63,7 @@ beforeEach(() => {
 	Object.values(studio).forEach((fn: any) => fn.mockReset());
 	Object.values(toasts).forEach((fn: any) => fn.mockReset());
 	Object.values(prepApi).forEach((fn: any) => fn.mockReset());
+	prepApi.getStudioFlow.mockResolvedValue({ flow: { writer: '', reviewer: '', approval: 'manual' } });
 	localStorage.clear();
 	localStorage.token = 't';
 	// Nothing left to migrate from this browser.
@@ -280,6 +286,86 @@ describe('Image studio 提示词增强', () => {
 		target.querySelector('[data-studio-prep-undo]').click();
 		await sleep(20);
 		expect(box.value).toBe('故宫雪景');
+	});
+
+	it('我来确认: 生成 first enhances with the picked writer, 按意见改 revises, 确认生成 draws', async () => {
+		prepApi.getStudioFlow.mockResolvedValue({ flow: { writer: 'runner:codex', reviewer: '', approval: 'user' } });
+		const job = (idea: string, by = 'codex') => ({
+			id: `job-${idea.length}`,
+			kind: 'image',
+			status: 'done',
+			idea: '窗台上的猫',
+			steps: [],
+			run: null,
+			result: { idea, notes: '', sources: [], by },
+			error: '',
+			model: 'gpt-chat',
+			createdAt: 1
+		});
+		prepApi.startStudioPrep
+			.mockResolvedValueOnce(job('橘猫趴在窗台，午后侧光，浅景深'))
+			.mockResolvedValueOnce(job('橘猫趴在窗台，雨夜霓虹，浅景深'));
+		images.imageGenerations.mockResolvedValue([{ url: '/api/v1/files/cat/content' }]);
+		const target = await mount();
+		// one element by selector (a textarea's value, a button's click, its words)
+		const $ = (selector: string) => target.querySelector(selector) as HTMLTextAreaElement;
+		await until(() => !!$('textarea') && images.getImageGenerationModels.mock.calls.length > 0);
+		await until(() => !!$('[data-image-prompt-flow]'));
+		expect(prepApi.getStudioFlow).toHaveBeenCalledWith('t', 'image', false);
+		expect($('[data-image-prompt-flow]').textContent).toBe('增强：codex · 你确认');
+		const box = $('textarea');
+		box.value = '窗台上的猫';
+		box.dispatchEvent(new Event('input'));
+		await sleep(30);
+		const button = () => $('[data-halo-image-generate]').textContent.trim();
+		expect(button()).toBe('先增强');
+
+		// 生成 enhances instead of drawing
+		$('form').dispatchEvent(new Event('submit', { cancelable: true }));
+		await until(() => box.value.includes('午后侧光'));
+		expect(prepApi.startStudioPrep.mock.calls[0][1]).toMatchObject({ kind: 'image', idea: '窗台上的猫' });
+		expect(images.imageGenerations).not.toHaveBeenCalled();
+		await until(() => !!$('[data-image-prompt-review]'));
+		expect(button()).toBe('确认生成');
+
+		// 按意见改: the prompt in the box, what to change, the original request
+		const feedback = $('[data-image-prompt-feedback]');
+		feedback.value = '换成雨夜';
+		feedback.dispatchEvent(new Event('input'));
+		await sleep(20);
+		$('[data-image-prompt-revise]').click();
+		await until(() => box.value.includes('雨夜霓虹'));
+		expect(prepApi.startStudioPrep.mock.calls[1][1]).toMatchObject({
+			kind: 'image',
+			idea: '窗台上的猫',
+			draft: '橘猫趴在窗台，午后侧光，浅景深',
+			feedback: '换成雨夜'
+		});
+		expect(images.imageGenerations).not.toHaveBeenCalled();
+
+		// 确认生成 draws what is in the box
+		$('form').dispatchEvent(new Event('submit', { cancelable: true }));
+		await until(() => images.imageGenerations.mock.calls.length === 1);
+		expect(images.imageGenerations.mock.calls[0][1].prompt).toBe('橘猫趴在窗台，雨夜霓虹，浅景深');
+		expect(prepApi.startStudioPrep).toHaveBeenCalledTimes(2);
+	});
+
+	it('手动 (the default): 生成 draws the words as written', async () => {
+		images.imageGenerations.mockResolvedValue([{ url: '/api/v1/files/cat/content' }]);
+		const target = await mount();
+		// one element by selector (a textarea's value, a button's click, its words)
+		const $ = (selector: string) => target.querySelector(selector) as HTMLTextAreaElement;
+		await until(() => !!$('textarea') && images.getImageGenerationModels.mock.calls.length > 0);
+		await until(() => !!$('[data-image-prompt-flow]'));
+		expect($('[data-image-prompt-flow]').textContent).toBe('增强：gpt-chat · 手动');
+		const box = $('textarea');
+		box.value = '窗台上的猫';
+		box.dispatchEvent(new Event('input'));
+		await sleep(30);
+		$('form').dispatchEvent(new Event('submit', { cancelable: true }));
+		await until(() => images.imageGenerations.mock.calls.length === 1);
+		expect(images.imageGenerations.mock.calls[0][1].prompt).toBe('窗台上的猫');
+		expect(prepApi.startStudioPrep).not.toHaveBeenCalled();
 	});
 
 	it('says why the enhancement could not start', async () => {

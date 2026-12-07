@@ -380,7 +380,7 @@ class Job:
     settings: str
     research: bool
     deeper: bool
-    # a revision the user asked for (视频剧本流程「我来确认」): the script in the box, what to change,
+    # a revision the user asked for (「我来拍板 / 我来确认」): the script / prompt in the box, what to change,
     # and the earlier result's notes / sources / run (kept)
     draft: str = ""
     feedback: str = ""
@@ -679,7 +679,7 @@ async def run_job(job: Job, tools: Tools) -> None:
 def start_job(user_id: str, *, kind: str, idea: str, settings: str, research: bool, deeper: bool, tools: Tools,
               draft: str = "", feedback: str = "", previous: Optional[dict] = None, flow: Optional[dict] = None) -> Job:
     _sweep()
-    feedback = clean(feedback, FEEDBACK_MAX_CHARS) if kind == "video" else ""
+    feedback = clean(feedback, FEEDBACK_MAX_CHARS)
     draft = clean(draft, DRAFT_MAX_CHARS) if feedback else ""
     job = Job(
         id=uuid.uuid4().hex,

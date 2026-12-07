@@ -125,11 +125,14 @@
 	import { takeHandoff, type HandoffOrigin } from '$lib/utils/handoff';
 	import {
 		cancelStudioPrep,
+		getStudioFlow,
 		startStudioPrep,
+		type StudioFlow,
+		type StudioPrepForm,
 		type StudioPrepJob,
 		type StudioPrepResult
 	} from '$lib/apis/studio-prep';
-	import { prepErrorText, waitForPrep } from '$lib/utils/studio-prep';
+	import { flowName, imageFlowSummary, prepErrorText, waitForPrep } from '$lib/utils/studio-prep';
 	import HandoffBack from '$lib/components/common/HandoffBack.svelte';
 	import StudioPrepPanel from '$lib/components/common/StudioPrepPanel.svelte';
 	import LoadMore from '$lib/components/common/LoadMore.svelte';
@@ -221,14 +224,23 @@
 	let canSubmit = false;
 	let blockedReason: string | null = null;
 
-	// 提示词增强 (utils/studio-prep.ts): on 增强 only — gpt-chat rewrites the prompt, looking real
-	// things up on the web first when the picture needs them to be right (no 精答 / 讨论 for one
-	// picture). The text goes into the box to read before 生成.
+	// 提示词增强 (utils/studio-prep.ts): the writer picked in 设置 → 界面 → 生图提示词增强 (gpt-chat
+	// by default) rewrites the prompt, looking real things up on the web first when the picture
+	// needs them to be right (no 精答 / 讨论 for one picture). The text goes into the box to read
+	// before 生成. Approval 'manual': only 增强 enhances; 'user' (我来确认): 生成 first enhances, the
+	// user changes the text (by hand or by asking: 按意见改) and 确认生成 is the go-ahead.
 	let prepJob: StudioPrepJob | null = null;
 	let prepared: { result: StudioPrepResult; original: string; model: string } | null = null;
 	let prepDestroyed = false;
+	let promptFlow: StudioFlow | null = null;
+	let promptFeedback = '';
+	const PROMPT_FEEDBACK_MAX = 2000;
 	$: preparing = prepJob?.status === 'running';
 	$: if (prepared && !prompt.trim()) prepared = null;
+	$: confirmFirst = promptFlow?.approval === 'user';
+	// 生成 would enhance first: nothing enhanced is in the box yet
+	$: promptPending = confirmFirst && !prepared;
+	$: prepWriter = flowName(promptFlow?.writer) || prepared?.result.by || 'gpt-chat';
 	let workspaceNoModels = false;
 	let learnedConstraints: Record<string, LearnedImageConstraint> = {};
 
@@ -763,6 +775,11 @@
 				'正在出图：可以离开这页，回来接着看；出好自动进图库。',
 				'Drawing: you can leave this page and come back; the pictures go to the gallery.'
 			)
+		: promptPending
+			? trText(
+					`先用 ${prepWriter} 增强提示词给你确认，确认后 ${selectedModelLabel || '模型'} 出图${referenceImages.length ? '（按参考图改）' : ''}；出好自动进图库。`,
+					`${prepWriter} enhances the prompt for you to confirm first, then ${selectedModelLabel || 'the model'} draws it; the pictures go to the gallery.`
+				)
 		: trText(
 				`${selectedModelLabel || '模型'} 直接出图${lastRunSeconds ? `，上次约 ${lastRunSeconds} 秒` : ''}${referenceImages.length ? '，按参考图改' : ''}；出好自动进图库。`,
 				`${selectedModelLabel || 'The model'} draws it${lastRunSeconds ? ` (about ${lastRunSeconds}s last time)` : ''}${referenceImages.length ? ' from the reference images' : ''}; the pictures go to the gallery.`
@@ -1772,6 +1789,14 @@
 			return;
 		}
 
+		// 我来确认: the enhanced prompt goes into the box first; 确认生成 draws it
+		if (promptPending) {
+			if ((await runPrep()) === 'done') {
+				toast.success('提示词已增强，看看输入框；满意就点「确认生成」');
+			}
+			return;
+		}
+
 		lastPrompt = trimmedPrompt;
 		const runId = newImageRunId();
 		const run: StudioRun = {
@@ -2134,6 +2159,9 @@
 	onMount(async () => {
 		warp(520);
 		loadWorkspacePrefs();
+		getStudioFlow(localStorage.token, 'image', false)
+			.then((state) => (promptFlow = state.flow))
+			.catch((error) => console.warn('image prompt flow unavailable', error));
 		loadActiveTab();
 		// `/workspace/images?tab=prompts` (linked from the chat composer) wins over
 		// the remembered tab.
@@ -2226,9 +2254,15 @@
 		}
 	});
 
-	const enhancePrompt = async () => {
-		const original = prompt.trim();
-		if (preparing || !original) return;
+	/** One enhancement into the box: a fresh one, or (``revision``) the text in the box revised as
+	 * the user asks. 'done' | 'failed' (said in a toast) | 'stopped' (cancelled, or left the page). */
+	const runPrep = async (
+		revision?: Pick<StudioPrepForm, 'draft' | 'feedback' | 'previous'>
+	): Promise<'done' | 'failed' | 'stopped'> => {
+		const current = prompt.trim();
+		if (preparing || !current) return 'stopped';
+		// a revision keeps the words the user started from (撤回 goes back to them)
+		const original = revision && prepared ? prepared.original : current;
 		const settings = [
 			selectedModelMeta?.name || selectedModelRawId ? `- 模型：${selectedModelMeta?.name || selectedModelRawId}` : '',
 			usesNativeAspectRatioControls
@@ -2247,26 +2281,47 @@
 			.join('\n');
 		let job: StudioPrepJob;
 		try {
-			job = await startStudioPrep(localStorage.token, { kind: 'image', idea: original, settings, research: true, deeper: false });
+			job = await startStudioPrep(localStorage.token, {
+				kind: 'image',
+				idea: revision ? original : current,
+				settings,
+				research: true,
+				deeper: false,
+				...(revision ?? {})
+			});
 		} catch (error) {
 			toast.error(prepErrorText(error));
-			return;
+			return 'failed';
 		}
 		prepJob = job;
 		const ended = await waitForPrep(localStorage.token, job, {
-			onUpdate: (current) => {
-				if (prepJob?.id === job.id) prepJob = current;
+			onUpdate: (latest) => {
+				if (prepJob?.id === job.id) prepJob = latest;
 			},
 			stopped: () => prepDestroyed || prepJob?.id !== job.id
 		});
-		if (prepDestroyed || prepJob?.id !== job.id || ended.status === 'cancelled') return;
+		if (prepDestroyed || prepJob?.id !== job.id || ended.status === 'cancelled') return 'stopped';
 		if (ended.status === 'done' && ended.result) {
 			prepared = { result: ended.result, original, model: ended.model };
 			prompt = ended.result.idea;
 			prepJob = null;
-		} else {
-			prepJob = ended;
-			toast.error(ended.error || '增强没成功');
+			return 'done';
+		}
+		prepJob = ended;
+		toast.error(ended.error || '增强没成功');
+		return 'failed';
+	};
+
+	const enhancePrompt = () => void runPrep();
+
+	/** 「按意见改」: the writer revises the prompt in the box as the user asks. */
+	const revisePrompt = async () => {
+		const feedback = promptFeedback.trim();
+		if (preparing || loading || !prepared || !feedback || !prompt.trim()) return;
+		const how = await runPrep({ draft: prompt.trim().slice(0, 6000), feedback, previous: prepared.result });
+		if (how === 'done') {
+			promptFeedback = '';
+			toast.success('已按你的意见改好，看看输入框；满意就点「确认生成」');
 		}
 	};
 
@@ -2472,6 +2527,35 @@
 						/>
 					</div>
 
+					{#if confirmFirst && prepared && !preparing}
+						<div class="vs-sub space-y-2" data-image-prompt-review>
+							<span class="dk-code" style="color: hsl(var(--tm-violet))">提示词由你确认</span>
+							<p class="text-xs leading-5 text-gray-500 dark:text-gray-400">
+								上面就是要发给生图模型的提示词。可以直接改字；想让 {prepWriter} 改哪里，写在下面。满意就点「确认生成」。
+							</p>
+							<div class="flex flex-col gap-2 sm:flex-row sm:items-end">
+								<textarea
+									bind:value={promptFeedback}
+									rows="2"
+									maxlength={PROMPT_FEEDBACK_MAX}
+									placeholder="例如：背景换成雨夜街道；人物再小一点留出天空；去掉文字"
+									class="vs-well max-h-[40vh] w-full flex-1 resize-y p-2.5 text-base leading-6 sm:text-sm"
+									data-image-prompt-feedback
+								/>
+								<button
+									type="button"
+									class="sc-opt shrink-0 justify-center !py-1.5"
+									disabled={!promptFeedback.trim() || loading}
+									on:click={revisePrompt}
+									data-image-prompt-revise
+								>
+									<Sparkles className="size-3.5" strokeWidth="2" />
+									<span>按意见改</span>
+								</button>
+							</div>
+						</div>
+					{/if}
+
 					{#if referenceImages.length}
 						<div class="flex flex-wrap items-center gap-2 px-4 pb-2" data-image-studio-references>
 							{#each referenceImages as ref, index (ref.preview ?? ref.url)}
@@ -2581,7 +2665,7 @@
 								type="button"
 								class="sc-opt"
 								disabled={preparing}
-								title="用 gpt-chat 把提示词写完整（构图、光线、风格、细节）；画真实的东西时先联网查准，改写后放回这里"
+								title="用 {prepWriter} 把提示词写完整（构图、光线、风格、细节）；画真实的东西时先联网查准，改写后放回这里。谁来写在 设置 → 界面 → 对话 里改"
 								data-image-studio-enhance
 								on:click={enhancePrompt}
 							>
@@ -2635,7 +2719,11 @@
 										? elapsedSeconds > 0
 											? $i18n.t('Generating... {{seconds}}s', { seconds: elapsedSeconds })
 											: $i18n.t('Generating...')
-										: $i18n.t('Generate')}</span
+										: promptPending
+											? trText('先增强', 'Enhance first')
+											: confirmFirst
+												? trText('确认生成', 'Confirm & generate')
+												: $i18n.t('Generate')}</span
 								>
 								{#if !loading}
 									<svg class="size-3.5" viewBox="0 0 16 16" fill="none" aria-hidden="true"
@@ -2670,6 +2758,14 @@
 								<span class="dk-chip">{extra}</span>
 							{/each}
 							<span class="dk-chip">{selectedModelLabel || $i18n.t('Model not selected')}</span>
+							{#if promptFlow}
+								<a
+									href="/settings/interface?tab=chat"
+									class="dk-chip hover:underline"
+									title="在 设置 → 界面 → 对话 →「生图提示词增强」里改谁来增强、生成前要不要先确认"
+									data-image-prompt-flow>{imageFlowSummary(promptFlow)}</a
+								>
+							{/if}
 						</div>
 						<p
 							class="mt-1.5 text-2xs leading-relaxed {blockedReason ? 'text-amber-700 dark:text-amber-300' : 'text-gray-500 dark:text-gray-400'}"

@@ -41,17 +41,19 @@ export type StudioPrepResult = {
 	review?: StudioPrepReview;
 };
 
-/** Who writes and reviews a video script and who approves it (设置 → 界面 → 视频剧本流程). */
-export type VideoScriptFlow = {
+/** Who writes (and, for a video, reviews) the enhanced text and who approves it — 设置 → 界面 →
+ * 视频剧本流程 / 生图提示词增强, one per studio. */
+export type StudioFlow = {
 	/** '' = the enhancement model (gpt-chat); 'hermes:<model>' | 'runner:<name>' | 'model:<id>' */
 	writer: string;
-	/** '' = no review; else as the writer */
+	/** Video: '' = no review; else as the writer. Image: always ''. */
 	reviewer: string;
-	/** 'user': the studio shows the script first, 开始制作 is the go-ahead */
-	approval: 'auto' | 'user';
+	/** Video: 'auto' | 'user' (the script shown first, 开始制作 is the go-ahead).
+	 * Image: 'manual' (only 增强 enhances) | 'user' (生成 enhances first, 确认生成 is the go-ahead). */
+	approval: 'auto' | 'manual' | 'user';
 };
 
-export type VideoScriptFlowOption = {
+export type StudioFlowOption = {
 	ref: string;
 	name: string;
 	group: 'hermes' | 'runner' | 'model';
@@ -59,8 +61,8 @@ export type VideoScriptFlowOption = {
 	reason?: string;
 };
 
-export type VideoScriptFlowState = {
-	flow: VideoScriptFlow;
+export type StudioFlowState = {
+	flow: StudioFlow;
 	/** Stored choices that are not offered now (gone, or Hermes unreachable). */
 	missing?: string[];
 	options?: VideoScriptFlowOption[];
@@ -79,8 +81,8 @@ export type StudioPrepJob = {
 	error: string;
 	/** The model that analyses and rewrites (gpt-chat when the user has it). */
 	model: string;
-	/** Video: who writes / reviews this job (names) and who approves. */
-	flow?: { writer: string; reviewer: string; approval: VideoScriptFlow['approval'] } | null;
+	/** Who writes / reviews this job (names) and who approves. */
+	flow?: { writer: string; reviewer: string; approval: StudioFlow['approval'] } | null;
 	createdAt: number;
 };
 
@@ -93,7 +95,7 @@ export type StudioPrepForm = {
 	research?: boolean;
 	/** Video: may it ask 精答 / 讨论 first (it decides whether the request needs it). */
 	deeper?: boolean;
-	/** Video, the user's revision: the script in the box, what to change, the earlier result. */
+	/** The user's revision: the script / prompt in the box, what to change, the earlier result. */
 	draft?: string;
 	feedback?: string;
 	previous?: StudioPrepResult | null;
@@ -124,15 +126,16 @@ export const cancelStudioPrep = async (token: string, id: string): Promise<Studi
 		headers: headers(token)
 	}).then(parseJsonResponse<StudioPrepJob>);
 
-export const getVideoScriptFlow = async (token: string, options = true): Promise<VideoScriptFlowState> =>
-	fetch(`${STUDIO_PREP_API_BASE_URL}/flow${options ? '' : '?options=false'}`, {
+/** A studio's flow setting; `options`: with what can be picked (slower: asks Hermes). */
+export const getStudioFlow = async (token: string, kind: StudioPrepKind, options = true): Promise<StudioFlowState> =>
+	fetch(`${STUDIO_PREP_API_BASE_URL}/flow?kind=${kind}${options ? '' : '&options=false'}`, {
 		method: 'GET',
 		headers: headers(token)
-	}).then(parseJsonResponse<VideoScriptFlowState>);
+	}).then(parseJsonResponse<StudioFlowState>);
 
-export const setVideoScriptFlow = async (token: string, flow: VideoScriptFlow): Promise<VideoScriptFlowState> =>
+export const setStudioFlow = async (token: string, kind: StudioPrepKind, flow: StudioFlow): Promise<StudioFlowState> =>
 	fetch(`${STUDIO_PREP_API_BASE_URL}/flow`, {
 		method: 'POST',
 		headers: headers(token),
-		body: JSON.stringify(flow)
-	}).then(parseJsonResponse<VideoScriptFlowState>);
+		body: JSON.stringify({ ...flow, kind })
+	}).then(parseJsonResponse<StudioFlowState>);

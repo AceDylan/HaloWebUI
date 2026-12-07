@@ -1,4 +1,4 @@
-"""studio_ask: one text answer by a runner or a Hermes model for the video studio's script flow."""
+"""studio_ask: one text answer by a runner or a Hermes model for a studio flow (video script, image prompt)."""
 
 import os
 import stat
@@ -111,3 +111,14 @@ def test_running_jobs_per_owner_are_capped(ask, tmp_path, monkeypatch):
         ask.start("u1", {"via": "runner", "name": "codex", "messages": MESSAGES})
     for job in jobs:
         ask.cancel(ask.get("u1", job["id"]))
+
+
+def test_the_runner_is_told_which_studio_it_writes_for(ask, tmp_path, monkeypatch):
+    # the fake runner answers only to the image studio's task (this job's own answer is checked:
+    # a job left running by an earlier test may still start this script)
+    _fake_runner(tmp_path, monkeypatch, 'grep -q "生图工作台" "$task" && echo \'{"idea": "图"}\' > "$cwd/answer.json"\n')
+    job = _wait(ask.get("u1", ask.start("u1", {"via": "runner", "name": "codex", "messages": MESSAGES,
+                                                "studio": "image"})["id"]))
+    assert job["status"] == "done" and '"图"' in job["text"], job
+    assert "视频工作台" in ask.task_text(MESSAGES) and "视频工作台" in ask.task_text(MESSAGES, "other")
+    assert "生图工作台" in ask.task_text(MESSAGES, "image")

@@ -1,6 +1,7 @@
-"""One text answer for HaloWebUI's video studio script flow (写剧本 / 复核, see HaloWebUI's
-backend/open_webui/utils/studio_prep.py): a model Hermes has configured, or a runner, answers a
-conversation. HaloWebUI starts it and polls — a runner run takes minutes.
+"""One text answer for HaloWebUI's studio flows — the video script (写剧本 / 复核) and the image
+prompt (生图提示词增强), see HaloWebUI's backend/open_webui/utils/studio_prep.py: a model Hermes has
+configured, or a runner, answers a conversation. HaloWebUI starts it and polls — a runner run takes
+minutes.
 
   via "hermes"  ``plan.call_model`` with that model first (Hermes' default chain after it when it
                 fails; the answer says which model wrote it)
@@ -34,6 +35,12 @@ TEXT_MAX_CHARS = 30000
 TIMEOUT_DEFAULT = {"hermes": 240, "runner": 20 * 60}
 TIMEOUT_MAX = {"hermes": 600, "runner": 40 * 60}
 RUNNER_MAX_TURNS = 40
+# what the runner is told it is doing, per studio (``studio`` in the request; video when absent)
+STUDIO_INTROS = {
+    "video": ("这是 HaloWebUI 视频工作台的剧本流程里的一步：只读写文字，不制作视频、不改任何项目、不调用其他代理。\n"
+              "需要时可以读 Hermes 技能 /root/.hermes/skills/creative/video-studio/SKILL.md 了解制作能力。"),
+    "image": "这是 HaloWebUI 生图工作台的提示词增强：只读写文字，不生成图片、不改任何项目、不调用其他代理。",
+}
 MAX_RUNNING_PER_OWNER = 2
 JOB_TTL_SECONDS = 3600
 
@@ -54,7 +61,7 @@ def public(job: dict) -> dict:
     return {k: job.get(k) for k in ("id", "status", "via", "name", "text", "error", "used", "created", "ended")}
 
 
-def task_text(messages: list[dict]) -> str:
+def task_text(messages: list[dict], studio: str = "video") -> str:
     """The conversation as one runner task: the instructions, the request, where the answer goes."""
     parts = []
     for message in messages:
@@ -62,8 +69,7 @@ def task_text(messages: list[dict]) -> str:
         head = "## 要求" if role == "system" else "## 输入"
         parts.append(f"{head}\n{str(message.get('content') or '').strip()}")
     return (
-        "这是 HaloWebUI 视频工作台的剧本流程里的一步：只读写文字，不制作视频、不改任何项目、不调用其他代理。\n"
-        "需要时可以读 Hermes 技能 /root/.hermes/skills/creative/video-studio/SKILL.md 了解制作能力。\n\n"
+        STUDIO_INTROS.get(studio, STUDIO_INTROS["video"]) + "\n\n"
         + "\n\n".join(parts)
         + f"\n\n## 交付\n把最终答案（只有要求里的那个 JSON 对象）写进当前目录的 `{ANSWER_FILE}`，"
         "再在回答里原样给出；不要写别的文件。"
@@ -81,7 +87,7 @@ def _messages(raw: Any) -> list[dict]:
 
 
 def start(owner: str, data: dict) -> dict:
-    """Validate and start one job: ``{via, name, messages, timeout?}``. ValueError when refused."""
+    """Validate and start one job: ``{via, name, messages, timeout?, studio?}``. ValueError when refused."""
     from . import plan as plan_mod
     from . import runners
 
@@ -90,6 +96,7 @@ def start(owner: str, data: dict) -> dict:
     if via not in VIAS:
         raise ValueError("via 只能是 hermes 或 runner")
     messages = _messages(data.get("messages"))
+    studio = data.get("studio") if data.get("studio") in STUDIO_INTROS else "video"
     try:
         timeout = int(data.get("timeout") or TIMEOUT_DEFAULT[via])
     except (TypeError, ValueError):
@@ -107,8 +114,8 @@ def start(owner: str, data: dict) -> dict:
     _sweep()
     with _lock:
         if sum(1 for j in JOBS.values() if j["owner"] == owner and j["status"] == "running") >= MAX_RUNNING_PER_OWNER:
-            raise ValueError(f"已有 {MAX_RUNNING_PER_OWNER} 个剧本步骤在进行，等它们完成再试")
-        job = {"id": uuid.uuid4().hex, "owner": owner, "via": via, "name": name, "status": "running",
+            raise ValueError(f"已有 {MAX_RUNNING_PER_OWNER} 个剧本 / 提示词步骤在进行，等它们完成再试")
+        job = {"id": uuid.uuid4().hex, "owner": owner, "via": via, "name": name, "studio": studio, "status": "running",
                "text": "", "error": "", "used": None, "created": time.time(), "ended": None}
         JOBS[job["id"]] = job
     worker = _run_runner if via == "runner" else _run_hermes
@@ -167,7 +174,7 @@ def _run_runner(job: dict, messages: list[dict], timeout: int) -> tuple[str, dic
     scratch.mkdir(parents=True, exist_ok=True)
     try:
         task_file = scratch / "task.md"
-        task_file.write_text(task_text(messages), encoding="utf-8")
+        task_file.write_text(task_text(messages, job.get("studio") or "video"), encoding="utf-8")
         run_id = reclaude.new_run_id()
         argv = [spec.script_path, "run", "--cwd", str(scratch), "--task-file", str(task_file), "--run-id", run_id,
                 *(["--max-turns", str(RUNNER_MAX_TURNS)] if spec.max_turns else []),

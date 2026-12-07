@@ -40,8 +40,8 @@ or drive another user's team through this API either.
   POST /v1/halo-teams/{team_id}/changes/merge     merge the team branch into the base branch (user action)
   POST /v1/halo-teams/{team_id}/changes/push      {what: branch|base} push to origin (user action)
   POST /v1/halo-teams/{team_id}/changes/discard   remove the worktree and branch (user action)
-  POST /v1/halo-teams/studio-ask                    {via: hermes|runner, name, messages, timeout?} → one text answer
-                                                    for the video studio's script flow (studio_ask.py), polled
+  POST /v1/halo-teams/studio-ask                    {via: hermes|runner, name, messages, timeout?, studio?: video|image}
+                                                    → one text answer for a studio flow (studio_ask.py), polled
   GET  /v1/halo-teams/studio-ask/{job_id}           its status and text;  POST …/{job_id}/cancel stops it
   POST /v1/halo-teams/notify                        {event: plan_ready|plan_failed, team, origin} → the plan card
                                                     for a team started from Telegram (see notify.py)

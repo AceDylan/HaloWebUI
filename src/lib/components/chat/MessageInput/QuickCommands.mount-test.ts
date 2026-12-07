@@ -351,7 +351,16 @@ describe('Hermes commands in the chat prompt picker', () => {
 	it('lists the commands above the prompts and hands the picked one over as the content', async () => {
 		await mount(false, true, true);
 		await open();
-		expect(commands()).toEqual(['/runs', '/ed', '/server', '/world-image']);
+		expect(commands()).toEqual([
+			'/work 快速',
+			'/work 深度',
+			'/work',
+			'/work 只读',
+			'/runs',
+			'/ed',
+			'/server',
+			'/world-image'
+		]);
 		expect(document.body.textContent).toContain('Chat only');
 		await search('额度');
 		expect(commands()).toEqual(['/ed']);

@@ -2171,6 +2171,15 @@ async def run_hermes_agent(request, form_data, user, metadata, model, events, ta
     if not base_url:
         return None
 
+    from open_webui.utils.agent_team_dispatch import work_dispatch
+
+    work = work_dispatch(form_data)
+    if work is not None:
+        # "/work [深度|快速] <需求>": a 协作台 team on the /work workflow, as in Telegram. Typed, it
+        # wins over 方式 and 谁来执行, as any command does.
+        from open_webui.utils.agent_team_dispatch import run_team_dispatch
+
+        return await run_team_dispatch(request, form_data, user, metadata, model_id, work=work)
     mode = _mode_dispatch(form_data)
     if mode == "auto":
         from open_webui.utils.auto_dispatch import run_auto_dispatch

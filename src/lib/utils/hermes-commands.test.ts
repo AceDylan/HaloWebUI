@@ -17,6 +17,8 @@ describe('insertPromptBody', () => {
 	it('replaces a command already at the start instead of stacking two', () => {
 		expect(insertPromptBody('/codex 修一下登录', '/officlaude')).toBe('/officlaude 修一下登录');
 		expect(insertPromptBody('/ed', '/runs')).toBe('/runs ');
+		expect(insertPromptBody('/work 深度 重构存储层', '/work 快速')).toBe('/work 快速 重构存储层');
+		expect(insertPromptBody('/work 深度优化接口', '/work 快速')).toBe('/work 快速 深度优化接口');
 	});
 
 	it('keeps a path at the start of the text', () => {
@@ -38,9 +40,9 @@ describe('Hermes command lists', () => {
 		expect(searchHermesCommands('')).toHaveLength(HERMES_COMMANDS.length);
 		expect(searchHermesCommands('/ED').map((c) => c.command)).toContain('/ed');
 		expect(searchHermesCommands('信息图').map((c) => c.command)).toEqual(['/world-image']);
-		// The runners are 谁来执行's, /work is 方式's.
+		// The runners are 谁来执行's.
 		expect(searchHermesCommands('officlaude')).toEqual([]);
-		expect(searchHermesCommands('/work')).toEqual([]);
+		expect(searchHermesCommands('快速').map((c) => c.command)).toEqual(['/work 快速']);
 		expect(searchHermesCommands('额度').map((c) => c.command)).toEqual(['/ed']);
 		expect(searchHermesCommands('nothing-like-this')).toEqual([]);
 	});
@@ -51,7 +53,19 @@ describe('Hermes command lists', () => {
 		expect(completeHermesCommand('ed')).toEqual([]);
 		expect(completeHermesCommand('e').map((c) => c.command)).toEqual(['/ed']);
 		expect(completeHermesCommand('S').map((c) => c.command)).toEqual(['/server']);
-		expect(completeHermesCommand('w').map((c) => c.command)).toEqual(['/world-image']);
+		expect(completeHermesCommand('w').map((c) => c.command)).toEqual([
+			'/work 快速',
+			'/work 深度',
+			'/work',
+			'/work 只读',
+			'/world-image'
+		]);
+		// "/work" typed in full still offers its presets.
+		expect(completeHermesCommand('work').map((c) => c.command)).toEqual([
+			'/work 快速',
+			'/work 深度',
+			'/work 只读'
+		]);
 	});
 
 	it('puts in the words of a quick command /v1/runs would not expand', () => {

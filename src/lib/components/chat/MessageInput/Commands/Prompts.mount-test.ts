@@ -60,7 +60,7 @@ describe('"/" menu with Hermes commands', () => {
 	});
 
 	it('puts in the words of a quick command the page cannot send as one', async () => {
-		await mount('wor', 'wor');
+		await mount('worl', 'worl');
 		expect(commands()).toEqual(['/world-image']);
 		app.select();
 		expect(onSelect).toHaveBeenCalledWith({

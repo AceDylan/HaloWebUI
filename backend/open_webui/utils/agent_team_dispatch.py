@@ -9,8 +9,9 @@ reply carries ``team_dispatch: {team_id}`` for the card.
 """
 
 import logging
+import re
 import time
-from typing import Any
+from typing import Any, Optional
 
 from open_webui.models.agent_teams import AgentTeams
 from open_webui.models.chats import Chats
@@ -69,14 +70,55 @@ def split_conversation(
     return ask, list(reversed(lines))
 
 
-def goal_from(messages: Any) -> tuple[str, str]:
-    """(goal, the user's own words) from the request's messages: the last user message, then what
-    was said before it (newest last), so the team knows the conversation it came from."""
-    ask, lines = split_conversation(messages)
+def goal_from(messages: Any, ask: Optional[str] = None) -> tuple[str, str]:
+    """(goal, the user's own words) from the request's messages: the last user message (or ``ask``,
+    its words without a /work command), then what was said before it (newest last), so the team
+    knows the conversation it came from."""
+    own, lines = split_conversation(messages)
+    ask = own if ask is None else ask
     goal = ask
     if lines:
         goal += "\n\n（这是在对话里交给协作台的；对话里之前说的，供参考）\n" + "\n\n".join(lines)
     return goal[:GOAL_MAX_CHARS], ask
+
+
+# "/work [深度|快速] <需求>" typed in a Hermes chat: Telegram's /work (halowebui-teams
+# tg.parse_work_args), a team on the /work workflow. Hermes' /v1/runs has no /work — sent on, the
+# command was only words to a model — so the page starts the team itself. "只读 …" stays in the
+# goal: the workflow reads it there (workflow.read_only_goal).
+_WORK_COMMAND_RE = re.compile(r"^\s*/work(?:@[A-Za-z0-9_]+)?(?=[\s:：]|$)", re.IGNORECASE)
+_WORK_SEPARATORS = " \t\r\n\u3000：:，,"
+_WORK_PRESET_WORDS = (
+    ("深度多模型", "deep"), ("多模型研发", "deep"), ("多模型", "deep"), ("深度", "deep"), ("deep", "deep"),
+    ("快速精简", "fast"), ("快速", "fast"), ("fast", "fast"),
+)
+# "/work 进度", "/work help": about /work, not a goal — left to Hermes as typed.
+_WORK_NOT_A_GOAL_RE = re.compile(r"^(?:进度|状态|详情|help|帮助|[?？])(?:[\s:：，,]|$)", re.IGNORECASE)
+
+
+def work_command(text: Any) -> Optional[tuple[str, str]]:
+    """(preset, goal) for "/work [深度|快速] <需求>" — preset "deep" / "fast" / "" (the saved
+    strategy). None when the text is no /work, or asks about it rather than giving a goal. A preset
+    word needs a separator after it, so "/work 深度优化接口" is a goal."""
+    match = _WORK_COMMAND_RE.match(text) if isinstance(text, str) else None
+    if not match:
+        return None
+    rest = text[match.end():].lstrip(_WORK_SEPARATORS)
+    preset = ""
+    low = rest.lower()
+    for word, key in _WORK_PRESET_WORDS:
+        if low.startswith(word) and (len(rest) == len(word) or rest[len(word)] in _WORK_SEPARATORS):
+            preset, rest = key, rest[len(word):].lstrip(_WORK_SEPARATORS)
+            break
+    if _WORK_NOT_A_GOAL_RE.match(rest):
+        return None
+    return preset, rest.strip()
+
+
+def work_dispatch(form_data: Any) -> Optional[tuple[str, str]]:
+    """work_command of the request's last user message."""
+    messages = form_data.get("messages") if isinstance(form_data, dict) else None
+    return work_command(split_conversation(messages)[0])
 
 
 def attachments(metadata: dict, user) -> list[dict]:
@@ -90,15 +132,18 @@ def attachments(metadata: dict, user) -> list[dict]:
         return []
 
 
-async def run_team_dispatch(request, form_data: dict, user, metadata: dict, model_id: str) -> dict:
-    """The chat's message → a team. Finishes the reply at once (no model turn)."""
+async def run_team_dispatch(
+    request, form_data: dict, user, metadata: dict, model_id: str, work: Optional[tuple[str, str]] = None
+) -> dict:
+    """The chat's message → a team. Finishes the reply at once (no model turn). ``work`` (from
+    work_dispatch): the message was "/work [深度|快速] <需求>", a team on the /work workflow."""
     from open_webui.socket.main import get_event_emitter
     from open_webui.tasks import create_task
     from open_webui.utils.hermes_agent import is_temporary_chat_id
 
     chat_id, message_id = metadata["chat_id"], metadata["message_id"]
     emitter = get_event_emitter(metadata)
-    goal, ask = goal_from(form_data.get("messages"))
+    goal, ask = goal_from(form_data.get("messages"), work[1] if work else None)
     file_ids = conversation_file_ids(metadata, form_data.get("messages"))
     inputs = attachments({**metadata, "files": [{"type": "file", "id": id} for id in file_ids]}, user)
 
@@ -110,12 +155,16 @@ async def run_team_dispatch(request, form_data: dict, user, metadata: dict, mode
         elif is_temporary_chat_id(chat_id):
             error = "临时对话不保存，结果没处发回；关掉临时对话再试"
         elif not ask and not inputs:
-            error = "消息是空的"
+            error = "/work 后面写上要做的事，例如「/work 快速 修一下登录页」" if work else "消息是空的"
         else:
             try:
                 target = await hermes_target(request, user)
                 title = default_title(ask or "附件里的任务")
                 meta: dict = {"auto_start": True, "from_chat": True}
+                if work:
+                    meta["workflow"] = "work"
+                    if work[0]:
+                        meta["work_preset"] = work[0]
                 if inputs:
                     meta["inputs"] = inputs
                 full_goal = with_goal_notes(goal or "处理附带的文件", user, ask, GOAL_MAX_CHARS)

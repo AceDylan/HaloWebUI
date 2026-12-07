@@ -272,3 +272,101 @@ def test_chat_completion_leaves_hermes_to_its_own_path(handed, monkeypatch):
     assert ran == ["models", "process_chat_payload"]
     assert calls == [{"dispatch": "answer"}]
     assert handed == []
+
+
+# --- "/work [深度|快速] <需求>" in a Hermes chat ----------------------------------------------------
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        ("/work 修一下登录页", ("", "修一下登录页")),
+        ("  /WORK 快速 修一下登录页", ("fast", "修一下登录页")),
+        ("/work 深度：重构存储层", ("deep", "重构存储层")),
+        ("/work deep 重构存储层", ("deep", "重构存储层")),
+        ("/work 快速 只读 看看接口慢在哪", ("fast", "只读 看看接口慢在哪")),
+        ("/work 深度优化接口", ("", "深度优化接口")),  # a preset word needs a separator
+        ("/work 快速", ("fast", "")),
+        ("/work", ("", "")),
+    ],
+)
+def test_work_command_reads_the_preset_like_telegram(text, expected):
+    assert agent_team_dispatch.work_command(text) == expected
+
+
+@pytest.mark.parametrize("text", ["/workspace 看看", "work 快速 x", "/work 进度", "/work 快速 状态 3", "/work help", "/codex x", None])
+def test_work_command_leaves_anything_else(text):
+    assert agent_team_dispatch.work_command(text) is None
+
+
+def test_hermes_hands_a_work_command_to_the_team_whatever_the_dispatch(monkeypatch):
+    calls = []
+
+    async def fake_team(request, form_data, user, metadata, model_id, work=None):
+        calls.append(work)
+        return {"status": True, "task_id": "team-task"}
+
+    monkeypatch.setattr(agent_team_dispatch, "run_team_dispatch", fake_team)
+    monkeypatch.setattr(
+        hermes_agent, "_resolve_hermes_connection", lambda *_args: ("http://hermes.test/v1", "", "hermes-agent")
+    )
+    for dispatch in ("", "officlaude", "answer"):
+        out = asyncio.run(
+            hermes_agent.run_hermes_agent(None, _form(dispatch, "/work 深度 重构存储层", model="hermes-agent"),
+                                          USER, dict(META), {"id": "hermes-agent"}, [])
+        )
+        assert out == {"status": True, "task_id": "team-task"}
+    assert calls == [("deep", "重构存储层")] * 3
+
+
+def test_a_work_team_gets_the_workflow_and_the_goal_without_the_command(monkeypatch):
+    inserted = []
+
+    class FakeTeams:
+        @staticmethod
+        def insert(user_id, goal, chat_id, title, meta=None):
+            inserted.append((goal, title, meta))
+            return SimpleNamespace(id="team-1")
+
+    async def fake_target(request, user):
+        return object()
+
+    ran = []
+
+    def create_task(coro, **_kw):
+        ran.append(coro)
+        return "task-1", None
+
+    import open_webui.socket.main as socket_main
+    import open_webui.tasks as tasks
+
+    async def emitter(_event):
+        return None
+
+    monkeypatch.setattr(agent_team_dispatch, "ENABLE_AGENT_TEAMS", True)
+    monkeypatch.setattr(agent_team_dispatch, "AgentTeams", FakeTeams)
+    monkeypatch.setattr(agent_team_dispatch, "hermes_target", fake_target)
+    monkeypatch.setattr(agent_team_dispatch, "start_planning", lambda *a, **k: None)
+    monkeypatch.setattr(agent_team_dispatch, "with_goal_notes", lambda goal, *_a: goal)
+    monkeypatch.setattr(agent_team_dispatch, "card_text", lambda team: "card")
+    monkeypatch.setattr(agent_team_dispatch, "conversation_file_ids", lambda *_a: [])
+    monkeypatch.setattr(agent_team_dispatch.Chats, "upsert_message_to_chat_by_id_and_message_id", lambda *a: None)
+    monkeypatch.setattr(agent_team_dispatch.Chats, "get_chat_title_by_id", lambda *a: None)
+    monkeypatch.setattr(socket_main, "get_event_emitter", lambda _m: emitter)
+    monkeypatch.setattr(tasks, "create_task", create_task)
+    import open_webui.utils.mode_chats as mode_chats
+
+    monkeypatch.setattr(mode_chats, "schedule_chat_metadata", lambda *a, **k: None)
+    import open_webui.utils.hermes_agent as ha
+
+    monkeypatch.setattr(ha, "is_temporary_chat_id", lambda _c: False)
+
+    async def run():
+        form = _form("", "/work 快速 修一下登录页", model="hermes-agent")
+        await agent_team_dispatch.run_team_dispatch(None, form, USER, dict(META), "hermes-agent",
+                                                    work=("fast", "修一下登录页"))
+        await ran[0]
+
+    asyncio.run(run())
+    goal, title, meta = inserted[0]
+    assert goal == "修一下登录页" and "/work" not in title
+    assert meta == {"auto_start": True, "from_chat": True, "workflow": "work", "work_preset": "fast"}

@@ -1,16 +1,25 @@
 /**
  * Hermes' Telegram menu entries that also work in a HaloWebUI chat and have no control of their
  * own on the page, offered next to the user's prompts (提示词 picker and the "/" menu) while the
- * chat talks to Hermes. Not here: the runners (谁来执行 picks one), 精答 / 讨论 / 协作 / 自动 and
- * /work (方式; 协作 turns into /work when the goal changes a repo), and /new, /stop, /retry,
- * /model, /approve, /steer… (the page's own buttons). /ed, /runs and /server are answered at once
- * by hermes' /v1/runs fast path (gateway/platforms/api_server_runs.py), no model round.
+ * chat talks to Hermes. Not here: the runners (谁来执行 picks one), 精答 / 讨论 / 协作 / 自动 (方式),
+ * and /new, /stop, /retry, /model, /approve, /steer… (the page's own buttons).
+ * "/work [快速|深度] <需求>" starts a 协作台 team on the /work workflow in the backend
+ * (agent_team_dispatch.work_command, the words of Telegram's /work); "只读" is a word of the goal.
+ * /ed, /runs and /server are answered at once by hermes' /v1/runs fast path, no model round.
  * `text` is what goes in the composer when it is not the command itself: /v1/runs does not
  * expand Telegram's message-type quick commands, so the page puts in their words.
  */
 export type HermesCommand = { command: string; label: string; hint: string; text?: string };
 
 export const HERMES_COMMANDS: readonly HermesCommand[] = [
+	{ command: '/work 快速', label: '工作流 · 快速', hint: '快速精简流程，适合小改；后面写需求' },
+	{ command: '/work 深度', label: '工作流 · 深度', hint: '多模型规划与审阅，适合大活；后面写需求' },
+	{ command: '/work', label: '工作流', hint: '按 /work 策略：规划→开发→审阅→发布；后面写需求' },
+	{
+		command: '/work 只读',
+		label: '工作流 · 只读',
+		hint: '只分析给结论，不改代码不发布；后面写要看什么'
+	},
 	{ command: '/runs', label: '运行进度', hint: '各执行者的后台任务：在跑的和最近结束的（只读）' },
 	{ command: '/ed', label: '剩余额度', hint: '官方 Claude、AGY、Codex 剩余额度（只读）' },
 	{ command: '/server', label: '服务器体检', hint: '本机、VPS、代理线路与证书（只读）' },
@@ -47,6 +56,8 @@ export const completeHermesCommand = (query: string): HermesCommand[] => {
 
 // "/codex …", "/ed": a command and its words on one line ("/root/x" is a path, not a command).
 const LEADING_COMMAND_RE = /^\s*\/[A-Za-z][\w-]*(?=\s|$)/;
+// "/work 深度 …": the command with its preset word, so picking another one does not stack them.
+const LEADING_WORK_RE = /^\s*\/work[ \t\u3000]+(?:快速|深度|只读)(?=\s|$)/i;
 const SINGLE_LINE_COMMAND_RE = /^\/[A-Za-z][\w-]*(?:[ \t][^\n]*)?$/;
 
 /**
@@ -59,7 +70,7 @@ export const insertPromptBody = (current: string | null | undefined, content: st
 	const body = (content ?? '').replace(/\s+$/, '');
 	const text = (current ?? '').trim();
 	if (SINGLE_LINE_COMMAND_RE.test(body.trimStart())) {
-		const rest = text.replace(LEADING_COMMAND_RE, '').trimStart();
+		const rest = text.replace(LEADING_WORK_RE, '').replace(LEADING_COMMAND_RE, '').trimStart();
 		return `${body.trimStart()} ${rest}`;
 	}
 	return text ? `${body}\n${text}` : `${body}\n`;

@@ -1,36 +1,29 @@
-import { dispatchLabel } from './hermes';
-
 /**
- * Hermes' own slash commands, offered next to the user's prompts (提示词 picker and the "/"
- * menu) while the chat talks to Hermes. A message that starts with one goes to Hermes as typed
- * (backend utils/hermes_agent.py `_starts_with_command`), the same as in Telegram / QQ.
- * Most used first (Hermes sessions, the 60 days to 2026-12-07); /work is HaloWebUI's 协作台.
+ * Hermes' Telegram menu entries that also work in a HaloWebUI chat and have no control of their
+ * own on the page, offered next to the user's prompts (提示词 picker and the "/" menu) while the
+ * chat talks to Hermes. Not here: the runners (谁来执行 picks one), 精答 / 讨论 / 协作 / 自动 and
+ * /work (方式; 协作 turns into /work when the goal changes a repo), and /new, /stop, /retry,
+ * /model, /approve, /steer… (the page's own buttons). /ed, /runs and /server are answered at once
+ * by hermes' /v1/runs fast path (gateway/platforms/api_server_runs.py), no model round.
+ * `text` is what goes in the composer when it is not the command itself: /v1/runs does not
+ * expand Telegram's message-type quick commands, so the page puts in their words.
  */
-export type HermesCommand = { command: string; label: string; hint: string };
-
-const runner = (name: string, hint: string): HermesCommand => ({
-	command: `/${name}`,
-	label: dispatchLabel(name),
-	hint
-});
+export type HermesCommand = { command: string; label: string; hint: string; text?: string };
 
 export const HERMES_COMMANDS: readonly HermesCommand[] = [
-	runner('officlaude', '交给官方 Claude 在后台独占执行'),
-	runner('codex', '交给 Codex 在后台独占执行'),
-	runner('offiagy', '交给 AGY（Google 官方登录）在后台独占执行'),
-	runner('reclaude', '交给 Claude Code（reclaude 拼车）在后台独占执行'),
-	runner('cchclaude', '交给 Claude Code（自己的 cch 中转）在后台独占执行'),
-	runner('anyclaude', '交给 Claude Code（anyrouter 免费，较慢）在后台独占执行'),
-	runner('agy', '交给 AGY 在后台独占执行'),
-	{
-		command: '/work',
-		label: '协作台工作流',
-		hint: '规划→开发→审查→提交发布；可加 深度 / 快速 / 只读'
-	},
-	{ command: '/runs', label: '运行进度', hint: '查看后台任务进度（只读）' },
+	{ command: '/runs', label: '运行进度', hint: '各执行者的后台任务：在跑的和最近结束的（只读）' },
 	{ command: '/ed', label: '剩余额度', hint: '官方 Claude、AGY、Codex 剩余额度（只读）' },
-	{ command: '/server', label: '服务器体检', hint: '本机、VPS、代理线路与证书（只读）' }
+	{ command: '/server', label: '服务器体检', hint: '本机、VPS、代理线路与证书（只读）' },
+	{
+		command: '/world-image',
+		label: '当前结论生图',
+		hint: '把这段对话的结论画成手绘信息图；冒号后可补充要求',
+		text: '把当前结论生成图片：'
+	}
 ];
+
+/** What picking `item` puts in the composer: its words, or the command itself. */
+export const hermesCommandText = (item: HermesCommand): string => item.text ?? item.command;
 
 /** The commands whose name or words contain `query` (a leading "/" is ignored). */
 export const searchHermesCommands = (query: string): HermesCommand[] => {

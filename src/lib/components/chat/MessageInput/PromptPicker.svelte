@@ -14,7 +14,11 @@
 	import { getPrompts } from '$lib/apis/prompts';
 	import { saveUserSettingsPatch } from '$lib/utils/user-settings';
 	import { chatPromptKey, orderPrompts, movePrompt } from '$lib/utils/prompt-order';
-	import { searchHermesCommands, type HermesCommand } from '$lib/utils/hermes-commands';
+	import {
+		hermesCommandText,
+		searchHermesCommands,
+		type HermesCommand
+	} from '$lib/utils/hermes-commands';
 	import Sparkles from '$lib/components/icons/Sparkles.svelte';
 	import Photo from '$lib/components/icons/Photo.svelte';
 	import Search from '$lib/components/icons/Search.svelte';
@@ -144,7 +148,7 @@
 	const selectCommand = async (item: HermesCommand) => {
 		open = false;
 		await tick();
-		dispatch('select', { name: item.label, content: item.command });
+		dispatch('select', { name: item.label, content: hermesCommandText(item) });
 	};
 
 	const selectTemplate = async (template: ImageTemplate) => {

@@ -351,8 +351,7 @@ describe('Hermes commands in the chat prompt picker', () => {
 	it('lists the commands above the prompts and hands the picked one over as the content', async () => {
 		await mount(false, true, true);
 		await open();
-		expect(commands()).toContain('/officlaude');
-		expect(commands()).toContain('/ed');
+		expect(commands()).toEqual(['/runs', '/ed', '/server', '/world-image']);
 		expect(document.body.textContent).toContain('Chat only');
 		await search('额度');
 		expect(commands()).toEqual(['/ed']);
@@ -360,6 +359,14 @@ describe('Hermes commands in the chat prompt picker', () => {
 		await settle();
 		expect(selected).toHaveBeenCalledWith({ name: '剩余额度', content: '/ed' });
 		expect(document.querySelector('[role="dialog"]')).toBeFalsy();
+		await open();
+		await search('结论');
+		(document.querySelector('[data-hermes-command="/world-image"]') as HTMLButtonElement).click();
+		await settle();
+		expect(selected).toHaveBeenLastCalledWith({
+			name: '当前结论生图',
+			content: '把当前结论生成图片：'
+		});
 	});
 
 	it('shows no commands for other models, in image mode or while sorting', async () => {

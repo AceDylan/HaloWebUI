@@ -80,8 +80,8 @@
 					command: item.command,
 					name: item.label,
 					hint: item.hint,
-					// The space lets the task follow on the same line.
-					content: `${item.command} `,
+					// A command takes a space so the task follows on the same line; words end in "：".
+					content: item.text ?? `${item.command} `,
 					isHermesCommand: true
 				}));
 	// Commands first: they only show while the message is just "/…".

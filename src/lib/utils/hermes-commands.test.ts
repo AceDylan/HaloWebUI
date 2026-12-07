@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
 	HERMES_COMMANDS,
 	completeHermesCommand,
+	hermesCommandText,
 	insertPromptBody,
 	searchHermesCommands
 } from './hermes-commands';
@@ -36,16 +37,29 @@ describe('Hermes command lists', () => {
 	it('searches command names, labels and hints', () => {
 		expect(searchHermesCommands('')).toHaveLength(HERMES_COMMANDS.length);
 		expect(searchHermesCommands('/ED').map((c) => c.command)).toContain('/ed');
-		expect(searchHermesCommands('官方 Claude').map((c) => c.command)).toContain('/officlaude');
+		expect(searchHermesCommands('信息图').map((c) => c.command)).toEqual(['/world-image']);
+		// The runners are 谁来执行's, /work is 方式's.
+		expect(searchHermesCommands('officlaude')).toEqual([]);
+		expect(searchHermesCommands('/work')).toEqual([]);
 		expect(searchHermesCommands('额度').map((c) => c.command)).toEqual(['/ed']);
 		expect(searchHermesCommands('nothing-like-this')).toEqual([]);
 	});
 
 	it('completes a prefix but not a command typed in full', () => {
 		expect(completeHermesCommand('').length).toBe(HERMES_COMMANDS.length);
-		expect(completeHermesCommand('off').map((c) => c.command)).toEqual(['/officlaude', '/offiagy']);
+		expect(completeHermesCommand('off')).toEqual([]);
 		expect(completeHermesCommand('ed')).toEqual([]);
 		expect(completeHermesCommand('e').map((c) => c.command)).toEqual(['/ed']);
-		expect(completeHermesCommand('w').map((c) => c.command)).toEqual(['/work']);
+		expect(completeHermesCommand('S').map((c) => c.command)).toEqual(['/server']);
+		expect(completeHermesCommand('w').map((c) => c.command)).toEqual(['/world-image']);
+	});
+
+	it('puts in the words of a quick command /v1/runs would not expand', () => {
+		const [image] = searchHermesCommands('/world-image');
+		expect(hermesCommandText(image)).toBe('把当前结论生成图片：');
+		expect(hermesCommandText(searchHermesCommands('/runs')[0])).toBe('/runs');
+		expect(insertPromptBody('重点画架构', hermesCommandText(image))).toBe(
+			'把当前结论生成图片：\n重点画架构'
+		);
 	});
 });

@@ -4,7 +4,7 @@ import { installDominoDom } from '$lib/test-support/domino-dom';
 installDominoDom();
 vi.mock('$app/environment', () => ({ browser: true }));
 vi.mock('$lib/apis/prompts', () => ({
-	getPrompts: vi.fn(async () => [{ command: '/offday', name: 'Day off', content: '请假条' }])
+	getPrompts: vi.fn(async () => [{ command: '/report', name: 'Weekly report', content: '周报' }])
 }));
 
 const { tick } = await import('svelte');
@@ -42,27 +42,41 @@ afterEach(() => {
 
 describe('"/" menu with Hermes commands', () => {
 	it('completes a command first and selects it with a trailing space', async () => {
-		await mount('off', 'off');
-		expect(commands()).toEqual(['/officlaude', '/offiagy']);
-		expect(target.textContent).toContain('Day off');
+		await mount('r', 'r');
+		expect(commands()).toEqual(['/runs']);
+		expect(target.textContent).toContain('Weekly report');
 		app.select();
 		expect(onSelect).toHaveBeenCalledWith({
 			type: 'prompt',
-			data: expect.objectContaining({ command: '/officlaude', content: '/officlaude ' })
+			data: expect.objectContaining({ command: '/runs', content: '/runs ' })
 		});
 		// Past the commands the keyboard reaches the user's prompts.
-		app.selectDown();
 		app.selectDown();
 		app.select();
 		expect(onSelect).toHaveBeenLastCalledWith({
 			type: 'prompt',
-			data: expect.objectContaining({ command: '/offday' })
+			data: expect.objectContaining({ command: '/report' })
 		});
 	});
 
-	it('offers no commands mid-message or for other models', async () => {
-		await mount('off', null);
+	it('puts in the words of a quick command the page cannot send as one', async () => {
+		await mount('wor', 'wor');
+		expect(commands()).toEqual(['/world-image']);
+		app.select();
+		expect(onSelect).toHaveBeenCalledWith({
+			type: 'prompt',
+			data: expect.objectContaining({ content: '把当前结论生成图片：' })
+		});
+	});
+
+	it('offers no runner: 谁来执行 picks those', async () => {
+		await mount('off', 'off');
 		expect(commands()).toEqual([]);
-		expect(target.textContent).toContain('Day off');
+	});
+
+	it('offers no commands mid-message or for other models', async () => {
+		await mount('r', null);
+		expect(commands()).toEqual([]);
+		expect(target.textContent).toContain('Weekly report');
 	});
 });

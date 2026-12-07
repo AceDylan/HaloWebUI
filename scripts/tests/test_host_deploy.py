@@ -248,8 +248,8 @@ def test_success_snapshots_the_database_and_keeps_only_that_snapshot(host, tmp_p
     (old, target, _), deploy = host
     snapdir = tmp_path / "backups" / "db"
     snapdir.mkdir(parents=True)
-    for stale in ("webui-0000000.db", "webui-0000000.alembic", "failed-x-20260101-000000.db",
-                  "failed-x-20260101-000000.db-wal"):
+    for stale in ("webui-0000000.db", "webui-0000000.db-wal", "webui-0000000.db-shm", "webui-0000000.alembic",
+                  "failed-x-20260101-000000.db", "failed-x-20260101-000000.db-wal"):
         (snapdir / stale).write_text("old")
     assert deploy(target, MIGRATE="1").wait() == 0
     assert sorted(p.name for p in snapdir.iterdir()) == [f"webui-{old}.alembic", f"webui-{old}.db"]

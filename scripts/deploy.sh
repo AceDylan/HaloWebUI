@@ -147,9 +147,11 @@ restore_db() {
 # After a successful deployment: only this deployment's snapshot stays.
 prune_snapshots() {
     [ -d "$snapdir" ] || return 0
-    for old in "$snapdir"/webui-*.db "$snapdir"/webui-*.alembic "$snapdir"/failed-*; do
+    # A snapshot opened later (an inspection) leaves its -wal/-shm beside it: they go with it.
+    for old in "$snapdir"/webui-*.db "$snapdir"/webui-*.db-wal "$snapdir"/webui-*.db-shm \
+        "$snapdir"/webui-*.alembic "$snapdir"/failed-*; do
         [ -e "$old" ] || continue
-        case "$old" in "$snapdir/webui-$old_sha.db"|"$snapdir/webui-$old_sha.alembic") continue;; esac
+        case "$old" in "$snapdir/webui-$old_sha.db"*|"$snapdir/webui-$old_sha.alembic") continue;; esac
         rm -f "$old"
     done
 }

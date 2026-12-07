@@ -1,12 +1,11 @@
 <script lang="ts">
-	import { getContext } from 'svelte';
+	import { getContext, onMount } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import { page } from '$app/stores';
 	import { goto } from '$app/navigation';
 	import InterfacePreferences from '$lib/components/settings/InterfacePreferences.svelte';
 	import DecisionModelSetting from '$lib/components/settings/DecisionModelSetting.svelte';
 	import StudioFlowSetting from '$lib/components/settings/StudioFlowSetting.svelte';
-	import AdminInterface from '$lib/components/admin/Settings/Interface.svelte';
 	import InlineDirtyActions from '$lib/components/admin/Settings/InlineDirtyActions.svelte';
 	import { user } from '$lib/stores';
 	import {
@@ -14,8 +13,10 @@
 		getVisibleInterfaceTabs,
 		interfaceTabHref,
 		resolveInterfaceTab,
+		MOVED_TO_MODELS_TAB,
 		type InterfaceTab
 	} from '$lib/components/settings/interface-tabs';
+	import { modelsSettingsHref } from '$lib/components/settings/settings-nav';
 
 	import type { Writable } from 'svelte/store';
 	import type { UserSettingsContext } from '$lib/types/user-settings';
@@ -24,21 +25,26 @@
 	const { saveSettings } = getContext<UserSettingsContext>('user-settings');
 
 	let preferencesForm: InterfacePreferences | null = null;
-	let adminForm: AdminInterface | null = null;
 	let isAdmin = false;
 	let selectedTab: InterfaceTab = 'appearance';
 
 	// Per-section dirty state
 	let sectionDirty: Record<string, boolean> = {};
-	let tasksDirty = false;
 	let saving = false;
 
 	$: isAdmin = $user?.role === 'admin';
-	$: activeDirty = selectedTab === 'tasks' ? tasksDirty : (sectionDirty[selectedTab] ?? false);
+	$: activeDirty = sectionDirty[selectedTab] ?? false;
 
 	// The section is addressed by ?tab= so the settings layout can link to it (second-level
 	// nav on desktop). The strip below is the phone/tablet way to switch.
 	$: selectedTab = resolveInterfaceTab($page.url.searchParams.get(INTERFACE_TAB_QUERY_KEY), isAdmin);
+
+	// Old ?tab=tasks links: 智能生成 is now the 模型 page's 后台任务 tab.
+	onMount(() => {
+		if ($page.url.searchParams.get(INTERFACE_TAB_QUERY_KEY) === MOVED_TO_MODELS_TAB && isAdmin) {
+			void goto(modelsSettingsHref('tasks'), { replaceState: true });
+		}
+	});
 
 	const selectTab = (key: InterfaceTab) => {
 		if (key === selectedTab) return;
@@ -57,26 +63,20 @@
 		if (saving) return;
 		saving = true;
 		try {
-			if (selectedTab === 'tasks') {
-				await (adminForm as any)?.save?.();
-			} else {
-				await preferencesForm?.saveSection?.(selectedTab as any);
-			}
-			toast.success($i18n.t('Settings saved successfully!'));
+			// success is toasted from the form's save event
+			await preferencesForm?.saveSection?.(selectedTab as any);
 		} catch (error) {
 			console.error(error);
-			toast.error($i18n.t('Failed to save settings.'));
+			if (!(error as { __toastShown?: boolean })?.__toastShown) {
+				toast.error($i18n.t('Failed to save settings.'));
+			}
 		} finally {
 			saving = false;
 		}
 	};
 
 	const handleReset = async () => {
-		if (selectedTab === 'tasks') {
-			await (adminForm as any)?.reset?.();
-		} else {
-			await preferencesForm?.resetSection?.(selectedTab as any);
-		}
+		await preferencesForm?.resetSection?.(selectedTab as any);
 	};
 </script>
 
@@ -154,39 +154,25 @@
 		</section>
 
 		<!-- ==================== Tab Content ==================== -->
-		{#if selectedTab !== 'tasks'}
-			<section class="p-5 space-y-3 transition-all duration-300 {activeDirty ? 'glass-section glass-section-dirty' : 'glass-section'}">
-				<InterfacePreferences
-					bind:this={preferencesForm}
-					{saveSettings}
-					activeSection={selectedTab}
-					on:sectionDirtyChange={(event) => {
-						sectionDirty = event.detail?.sections ?? {};
-					}}
-					on:save={() => {
-						toast.success($i18n.t('Settings saved successfully!'));
-					}}
-				/>
-			</section>
-			{#if selectedTab === 'chat'}
-				<!-- saved on its own (server side, per user): outside the section's save/reset -->
-				<section class="glass-section p-5 space-y-3">
-					<DecisionModelSetting />
-					<StudioFlowSetting kind="video" />
-					<StudioFlowSetting kind="image" />
-				</section>
-			{/if}
-		{:else if isAdmin}
-			<section class="p-5 space-y-3 transition-all duration-300 {tasksDirty ? 'glass-section glass-section-dirty' : 'glass-section'}">
-				<AdminInterface
-					bind:this={adminForm}
-					on:dirtyChange={(event) => {
-						tasksDirty = !!event.detail?.value;
-					}}
-					on:save={() => {
-						toast.success($i18n.t('Settings saved successfully!'));
-					}}
-				/>
+		<section class="p-5 space-y-3 transition-all duration-300 {activeDirty ? 'glass-section glass-section-dirty' : 'glass-section'}">
+			<InterfacePreferences
+				bind:this={preferencesForm}
+				{saveSettings}
+				activeSection={selectedTab}
+				on:sectionDirtyChange={(event) => {
+					sectionDirty = event.detail?.sections ?? {};
+				}}
+				on:save={() => {
+					toast.success($i18n.t('Settings saved successfully!'));
+				}}
+			/>
+		</section>
+		{#if selectedTab === 'chat'}
+			<!-- saved on its own (server side, per user): outside the section's save/reset -->
+			<section class="glass-section p-5 space-y-3">
+				<DecisionModelSetting />
+				<StudioFlowSetting kind="video" />
+				<StudioFlowSetting kind="image" />
 			</section>
 		{/if}
 	</div>

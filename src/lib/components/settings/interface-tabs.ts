@@ -1,7 +1,7 @@
 // Interface settings sub-sections. Shared by the settings layout (second-level nav on
 // desktop) and InterfaceSettingsPage (mobile chip strip + content), and addressed by the
 // `?tab=` query parameter so a section is linkable.
-export type InterfaceTab = 'appearance' | 'layout' | 'chat' | 'input' | 'tasks';
+export type InterfaceTab = 'appearance' | 'layout' | 'chat' | 'input';
 
 export type InterfaceTabMeta = {
 	key: InterfaceTab;
@@ -55,18 +55,6 @@ export const INTERFACE_TABS: InterfaceTabMeta[] = [
 		iconPaths: [
 			'M7.5 3.375c0-1.036.84-1.875 1.875-1.875h5.25c1.035 0 1.875.84 1.875 1.875v.375h1.125C18.832 3.75 19.75 4.668 19.75 5.875v12.25c0 1.207-.918 2.125-2.125 2.125H6.375A2.125 2.125 0 0 1 4.25 18.125V5.875C4.25 4.668 5.168 3.75 6.375 3.75H7.5v-.375ZM6.375 5.25a.625.625 0 0 0-.625.625v12.25c0 .345.28.625.625.625h11.25c.345 0 .625-.28.625-.625V5.875a.625.625 0 0 0-.625-.625H6.375ZM9.375 3c-.207 0-.375.168-.375.375V4.5h6V3.375A.375.375 0 0 0 14.625 3h-5.25ZM7.5 8.25a.75.75 0 0 1 .75-.75h1.5a.75.75 0 0 1 .75.75v1.5a.75.75 0 0 1-.75.75h-1.5a.75.75 0 0 1-.75-.75v-1.5Zm5.25-.75a.75.75 0 0 0 0 1.5h1.5a.75.75 0 0 0 0-1.5h-1.5ZM7.5 13.5a.75.75 0 0 1 .75-.75h1.5a.75.75 0 0 1 .75.75v1.5a.75.75 0 0 1-.75.75h-1.5a.75.75 0 0 1-.75-.75v-1.5Zm5.25-.75a.75.75 0 0 0 0 1.5h1.5a.75.75 0 0 0 0-1.5h-1.5Z'
 		]
-	},
-	{
-		key: 'tasks',
-		titleKey: '智能生成',
-		descKey: '任务模型，以及标题、搜索查询和工具调用的提示词',
-		badgeColor: 'bg-rose-50 dark:bg-rose-950/30',
-		iconColor: 'text-rose-400 dark:text-rose-400',
-		iconPaths: [
-			'M5.625 1.5c-1.036 0-1.875.84-1.875 1.875v17.25c0 1.035.84 1.875 1.875 1.875h12.75c1.035 0 1.875-.84 1.875-1.875V12.75A3.75 3.75 0 0 0 16.5 9h-1.875a1.875 1.875 0 0 1-1.875-1.875V5.25A3.75 3.75 0 0 0 9 1.5H5.625ZM7.5 15a.75.75 0 0 1 .75-.75h7.5a.75.75 0 0 1 0 1.5h-7.5A.75.75 0 0 1 7.5 15Zm.75 2.25a.75.75 0 0 0 0 1.5H12a.75.75 0 0 0 0-1.5H8.25Z',
-			'M12.971 1.816A5.23 5.23 0 0 1 14.25 5.25v1.875c0 .207.168.375.375.375H16.5a5.23 5.23 0 0 1 3.434 1.279 9.768 9.768 0 0 0-6.963-6.963Z'
-		],
-		adminOnly: true
 	}
 ];
 
@@ -75,6 +63,9 @@ export const isInterfaceTab = (value: unknown): value is InterfaceTab =>
 
 // Tabs that were folded into another one; old links keep landing on the right section.
 const RENAMED_TABS = new Map<string, InterfaceTab>([['advanced', 'layout']]);
+
+// 智能生成 (task models and their prompts) moved to the 模型 page's 后台任务 tab.
+export const MOVED_TO_MODELS_TAB = 'tasks';
 
 export const getVisibleInterfaceTabs = (isAdmin: boolean) =>
 	INTERFACE_TABS.filter((tab) => !tab.adminOnly || isAdmin);

@@ -32,7 +32,6 @@
 	import ThemeSelector from '$lib/components/common/ThemeSelector.svelte';
 	import Textarea from '$lib/components/common/Textarea.svelte';
 	import Tooltip from '$lib/components/common/Tooltip.svelte';
-	import InlineDirtyActions from '$lib/components/admin/Settings/InlineDirtyActions.svelte';
 	import CodeHighlightThemePreview from '$lib/components/settings/CodeHighlightThemePreview.svelte';
 	import MermaidThemePreview from '$lib/components/settings/MermaidThemePreview.svelte';
 	import ChatTransitionPreview from '$lib/components/settings/ChatTransitionPreview.svelte';
@@ -826,7 +825,7 @@
 	// Per-section dirty change dispatch for parent page shell
 	$: dispatch('sectionDirtyChange', { sections: dirtySections });
 
-	// Unified dirty / save / reset API for parent page shell (hero InlineDirtyActions)
+	// Dirty / save / reset API for the page shell, whose header holds the only save bar
 	$: anyDirty = Object.values(dirtySections).some(Boolean);
 	let lastDirtyState: boolean | null = null;
 	$: if (anyDirty !== lastDirtyState) {
@@ -1244,13 +1243,6 @@
 		/>
 
 		{#if activeSection === 'appearance'}
-			<InlineDirtyActions
-				dirty={dirtySections.appearance}
-				saving={appearanceSaving}
-				saveAsSubmit={false}
-				on:reset={resetAppearanceChanges}
-				on:save={saveAppearanceChanges}
-			/>
 			<div class="space-y-3">
 				<div class="space-y-2">
 					<div class="glass-item p-4">
@@ -1432,13 +1424,6 @@
 				</div>
 			</div>
 		{:else if activeSection === 'layout'}
-			<InlineDirtyActions
-				dirty={dirtySections.layout}
-				saving={layoutSaving}
-				saveAsSubmit={false}
-				on:reset={resetLayoutChanges}
-				on:save={saveLayoutChanges}
-			/>
 			<div
 				class="space-y-3"
 			>
@@ -1586,13 +1571,6 @@
 			</div>
 			</div>
 		{:else if activeSection === 'input'}
-			<InlineDirtyActions
-				dirty={dirtySections.input}
-				saving={inputSaving}
-				saveAsSubmit={false}
-				on:reset={resetInputChanges}
-				on:save={saveInputChanges}
-			/>
 			<div
 				class="space-y-3"
 			>
@@ -1700,13 +1678,6 @@
 
 			</div>
 		{:else if activeSection === 'chat'}
-			<InlineDirtyActions
-				dirty={dirtySections.chat}
-				saving={chatSaving}
-				saveAsSubmit={false}
-				on:reset={resetChatChanges}
-				on:save={saveChatChanges}
-			/>
 			<div
 				class="space-y-3"
 			>
@@ -1990,17 +1961,6 @@
 						<Switch
 							bind:state={scrollOnBranchChange}
 						/>
-					</div>
-					<div class="glass-item px-4 py-3">
-						<div class="text-sm font-medium">
-							{tr('PDF 导出说明', 'PDF export note')}
-						</div>
-						<div class="text-xs text-gray-500 dark:text-gray-400 mt-1.5 leading-5">
-							{tr(
-								'PDF 现已改为文档型导出，优先保证文字、列表、代码块和图片的稳定排版，不再跟随当前聊天页面视觉样式。',
-								'PDF export now uses a document layout to keep text, lists, code blocks, and images stable instead of mirroring the current chat page style.'
-							)}
-						</div>
 					</div>
 				</div>
 

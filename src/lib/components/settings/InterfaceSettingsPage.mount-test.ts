@@ -131,6 +131,10 @@ const unmount = () => {
 const saveButton = () => byText(target, 'button', 'Save');
 const pressSave = async () => {
 	const button = await waitFor(() => saveButton(), 'Save button (section dirty)');
+	// one save bar per section: the page header's (the form used to render a second one)
+	expect(
+		Array.from(target.querySelectorAll('button')).filter((b) => b.textContent.trim() === 'Save')
+	).toHaveLength(1);
 	click(button);
 	await waitFor(() => saveSettings.mock.calls.length > 0, 'saveSettings call');
 	// A save re-opens the 400 ms baseline-sync window; let it close before the next interaction.

@@ -1,18 +1,10 @@
 <script lang="ts">
-	import { getContext } from 'svelte';
-	import { toast } from 'svelte-sonner';
-	import type { Writable } from 'svelte/store';
+	// Now a tab of the 模型 page; old links and bookmarks land there.
+	import { onMount } from 'svelte';
+	import { goto } from '$app/navigation';
+	import { modelsSettingsHref } from '$lib/components/settings/settings-nav';
 
-	import Images from '$lib/components/admin/Settings/Images.svelte';
-	import { user } from '$lib/stores';
-
-	const i18n: Writable<any> = getContext('i18n');
+	onMount(() => {
+		goto(modelsSettingsHref('images'), { replaceState: true });
+	});
 </script>
-
-{#if $user?.role === 'admin'}
-	<Images
-		on:save={() => {
-			toast.success($i18n.t('Settings saved successfully!'));
-		}}
-	/>
-{/if}

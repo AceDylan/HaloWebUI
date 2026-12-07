@@ -1,9 +1,13 @@
 # Changelog
 
-All notable changes to this project will be documented in this file.
+[AceDylan/HaloWebUI](https://github.com/AceDylan/HaloWebUI) 自用版本的变更记录。日常改动以 Git 提交为准，线上版本看「设置 → 通用」页头的提交号；这里只记大的版本节点。
 
-The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
-and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+## [1.0.0] - 2026-12-08
+
+### Changed
+
+- **改为个人 / 家庭自用仓库**：README、镜像地址（`dylanha009/halowebui`）、更新检查都指向 AceDylan/HaloWebUI；去掉上游的捐赠、Issue / PR 模板、行为准则与贡献指南，以及没有对应镜像的 slim 部署文件。
+- **设置页重构**：导航分成「我的 / AI 能力 / 系统」三组，名称全部改成中文；折叠屏内屏也有侧栏导航，手机改成分组下拉，不再是一长排横滑标签。User-Agent、图片生成和后台任务模型并入「模型」页的标签；界面页去掉重复的保存条和无用的说明块；通用页直接显示线上提交号。
 
 ## [0.0.1] - 2026-03-22
 

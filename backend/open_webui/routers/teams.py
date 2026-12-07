@@ -18,7 +18,7 @@ from pydantic import BaseModel, Field
 from open_webui.models.agent_teams import AgentTeams
 from open_webui.models.chats import Chats
 from open_webui.models.users import Users
-from open_webui.utils.vault_notes import with_goal_notes
+from open_webui.utils.vault_notes import vault_dir, with_goal_notes
 from open_webui.utils.agent_teams import (
     ENABLE_AGENT_TEAMS,
     AssistantAccess,
@@ -51,6 +51,7 @@ from open_webui.utils.agent_team_outputs import (
     read_conclusion,
     refresh_reply,
     save_to_knowledge,
+    save_to_vault,
     snapshot_illustration,
     start_card,
 )
@@ -1135,12 +1136,14 @@ async def hermes_vault_archived(team_id: str, caller=Depends(_hermes_caller)):
 
 @router.post("/hermes/teams/{team_id}/knowledge")
 async def hermes_knowledge(request: Request, team_id: str, caller=Depends(_hermes_caller)):
-    """「存入知识库」 from Telegram."""
+    """「存入知识库」 from Telegram: Obsidian (「知识库」) for an admin, as the web page does."""
     user, target = caller
     team = _own(team_id, user)
     if team.status != "running":
         raise HTTPException(status_code=409, detail="这个协作任务还没有开始执行")
     try:
+        if user.role == "admin" and vault_dir() is not None:
+            return await save_to_vault(target, team)
         return await save_to_knowledge(request, user, team, target)
     except TeamsError as exc:
         _raise(exc)

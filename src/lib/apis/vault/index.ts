@@ -26,7 +26,7 @@ export type SaveVaultNotePayload = {
 	content: string;
 	category: VaultSaveCategory;
 	question?: string;
-	source_kind?: 'answer' | 'discuss' | 'chat';
+	source_kind?: 'answer' | 'discuss' | 'chat' | 'team';
 	source_id?: string;
 	sources?: Array<{ title?: string; url?: string }>;
 	illustration_url?: string;

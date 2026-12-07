@@ -231,7 +231,7 @@ def vault_archived(owner: str, team_id: str) -> dict:
 
 
 def save_knowledge(owner: str, team_id: str) -> dict:
-    """「存入知识库」: the conclusion into the owner's 「协作结论」 knowledge base in HaloWebUI."""
+    """「存入知识库」: an admin's conclusion into Obsidian (``vault_path``), anyone else's into 「协作结论」."""
     return call("POST", f"/teams/{team_id}/knowledge", owner, {}, timeout=180)
 
 

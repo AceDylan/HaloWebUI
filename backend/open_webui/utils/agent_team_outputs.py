@@ -7,7 +7,8 @@
 - 「在对话里追问」: that chat, or — for a team started on its own — a new chat that opens with the
   conclusion as its first reply (and is the team's chat from then on).
 - 「存入知识库」: the conclusion as a Markdown file in the user's own 「协作结论」 knowledge base,
-  replacing the version saved before for the same team.
+  replacing the version saved before for the same team. For an admin it goes into the Obsidian
+  vault instead (「存进笔记库」, ``save_to_vault``), like 精答 and 讨论台.
 - The result's picture (结论配图), once drawn, is copied into the user's image studio gallery
   (Hermes calls back when it is ready, and the hand-over to the chat checks again).
 """
@@ -537,6 +538,26 @@ async def save_to_knowledge(request, user, team: AgentTeamModel, target: HermesT
     _set_meta(team, "knowledge", {"id": result["knowledge_id"], "file_id": result["file_id"],
                                   "generated_at": generated_at, "at": int(time.time())})
     return {**result, "duplicate": False, "generated_at": generated_at}
+
+
+def vault_save_key(team_id: str, generated_at: int, category: str) -> str:
+    """One save per conclusion version and category, whichever button (web or Telegram) asks."""
+    return f"team:{team_id}:{generated_at}:{category}"
+
+
+async def save_to_vault(target: HermesTarget, team: AgentTeamModel, category: str = "knowledge") -> dict:
+    """「存进笔记库」 (admins): the conclusion into Obsidian through Hermes' vault-archive.py."""
+    conclusion = await read_conclusion(target, team)
+    markdown = (conclusion.get("markdown") or "").strip()
+    if not markdown:
+        raise TeamsError(409, "还没有结论可以存")
+    generated_at = _generated_at(conclusion)
+    out = await agent_teams.hermes_call(target, "POST", "/vault-save", timeout=30, json_body={
+        "title": (team.title or "协作结论")[:200], "content": markdown[:36000], "category": category,
+        "source_kind": "team", "source_id": team.id,
+        "idempotency_key": vault_save_key(team.id, generated_at, category)})
+    out = out if isinstance(out, dict) else {}
+    return {**out, "vault_path": out.get("path") or "", "generated_at": generated_at}
 
 
 

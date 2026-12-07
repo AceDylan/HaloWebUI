@@ -30,7 +30,7 @@ class SaveVaultNoteForm(BaseModel):
     content: str = Field(..., min_length=1, max_length=36000)
     category: Literal["knowledge", "travel", "video", "inbox"] = "knowledge"
     question: Optional[str] = Field(default="", max_length=1200)
-    source_kind: Literal["answer", "discuss", "chat"] = "answer"
+    source_kind: Literal["answer", "discuss", "chat", "team"] = "answer"
     source_id: Optional[str] = Field(default="", max_length=120)
     sources: list[SaveVaultSource] = Field(default_factory=list, max_length=12)
     illustration_url: Optional[str] = Field(default="", max_length=600)

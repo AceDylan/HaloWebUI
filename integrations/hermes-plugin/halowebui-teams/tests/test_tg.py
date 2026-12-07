@@ -475,6 +475,11 @@ def test_knowledge_button_saves_and_keeps_the_notices_other_buttons(linked, monk
     asyncio.run(linked.telegram._handle_callback(Query()))
     assert answers[-1] == ("还没有结论可以存", True)
 
+    # an admin's goes into Obsidian: the answer names the note
+    monkeypatch.setattr(linked.link, "save_knowledge", lambda o, t: {"vault_path": "知识库/看板调研.md"})
+    asyncio.run(linked.telegram._handle_callback(Query()))
+    assert answers[-1] == ("📚 已存进笔记库：知识库/看板调研.md", False)
+
 
 # --- HaloWebUI client ----------------------------------------------------------------------------
 

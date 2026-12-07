@@ -882,12 +882,31 @@ def test_saving_the_conclusion_to_the_knowledge_base(hermes, monkeypatch):
     newer = client.post(f"/api/v1/teams/{team_id}/conclusion/knowledge").json()
     assert newer["knowledge_id"] == kb.id and newer["file_id"] == "file-2" and newer["replaced"] is True
     assert removed == ["file-1"] and Knowledges.get_knowledge_by_id(kb.id).data["file_ids"] == ["file-2"]
-    # another team of the same user goes into the same base; from Telegram too
+    # another team of the same user goes into the same base; from Telegram too (no vault mounted)
+    monkeypatch.setattr(teams_router, "vault_dir", lambda: None)
     other = _finished_team(client, hermes, "u-kb")
     bare = _hermes_client(monkeypatch, owners=("u-kb",))
     tg = bare.post(f"/api/v1/teams/hermes/teams/{other}/knowledge", headers={"X-Hermes-Key": "k", "X-Halo-Owner": "u-kb"})
     assert tg.status_code == 200 and tg.json()["knowledge_id"] == kb.id
     assert Knowledges.get_knowledge_by_id(kb.id).data["file_ids"] == ["file-2", "file-3"]
+
+
+def test_an_admins_telegram_save_goes_into_the_obsidian_vault(hermes, monkeypatch, tmp_path):
+    monkeypatch.setattr(teams_router, "vault_dir", lambda: tmp_path)
+    hermes.responses[("POST", "/vault-save")] = {"ok": True, "path": "知识库/计算器设计.md", "action": "created"}
+    client = _client("u-vault")
+    team_id = _finished_team(client, hermes, "u-vault")
+    bare = _hermes_client(monkeypatch, owners=("u-vault",))
+    out = bare.post(f"/api/v1/teams/hermes/teams/{team_id}/knowledge",
+                    headers={"X-Hermes-Key": "k", "X-Halo-Owner": "u-vault"})
+    assert out.status_code == 200, out.text
+    assert out.json()["vault_path"] == "知识库/计算器设计.md"
+    owner, method, path, body, _params = hermes.calls[-1]
+    assert (owner, method, path) == ("u-vault", "POST", "/vault-save")
+    assert body["source_kind"] == "team" and body["source_id"] == team_id and body["category"] == "knowledge"
+    assert body["title"] == "计算器设计" and "# 结论" in body["content"]
+    # the web page's key for the same version: one note whichever button was pressed
+    assert body["idempotency_key"] == f"team:{team_id}:1700000123:knowledge"
 
 
 # --- stage: where the team is, what happens now, how long it may still take ----------------------

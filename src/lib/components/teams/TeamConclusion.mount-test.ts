@@ -16,6 +16,11 @@ const api = vi.hoisted(() => ({
 	teamFileUrl: (teamId: string, path: string) => `/api/v1/teams/${teamId}/files/${path}`
 }));
 vi.mock('$lib/apis/teams', () => api);
+const vault = vi.hoisted(() => ({ saveVaultNote: vi.fn() }));
+vi.mock('$lib/apis/vault', async (importOriginal) => ({
+	...(await importOriginal<typeof import('$lib/apis/vault')>()),
+	saveVaultNote: vault.saveVaultNote
+}));
 const nav = vi.hoisted(() => ({ goto: vi.fn() }));
 vi.mock('$app/navigation', () => nav);
 vi.mock('dompurify', () => ({ default: { sanitize: (html: unknown) => String(html ?? '') } }));
@@ -337,6 +342,44 @@ describe('ConclusionView', () => {
 		expect(entry.context.length).toBeGreaterThan(20);
 		expect(entry.from).toEqual({ kind: 'team', id: 'team-1', title: '看板调研' });
 		sessionStorage.removeItem('halo.handoff');
+	});
+
+	it('接下来 for an admin: the conclusion goes into the Obsidian vault, in the category picked', async () => {
+		const { user } = await import('$lib/stores');
+		user.set({ role: 'admin' } as unknown as Parameters<typeof user.set>[0]);
+		api.getTeamConclusion.mockResolvedValue(CONCLUSION);
+		vault.saveVaultNote.mockResolvedValue({
+			ok: true,
+			path: '知识库/看板调研.md',
+			category: 'knowledge',
+			label: '知识库',
+			action: 'created'
+		});
+		try {
+			await mount(ConclusionView, {
+				teamId: 'team-1',
+				title: '看板调研',
+				phase: 'completed',
+				variant: 'page',
+				chatId: null,
+				outputs: { knowledge: null, chat_posted: null }
+			});
+			await until(() => !!target.querySelector('[data-conclusion-vault]'));
+			expect(target.querySelector('[data-conclusion-save]')).toBeFalsy();
+			const card = target.querySelector('[data-conclusion-vault]');
+			expect(card.textContent).toContain('存进笔记库');
+			(card.querySelector('button') as HTMLButtonElement).click();
+			await until(() => !!target.querySelector('[data-vault-cat="knowledge"]'));
+			(target.querySelector('[data-vault-cat="knowledge"]') as HTMLButtonElement).click();
+			await until(() => target.querySelector('[data-conclusion-vault]').getAttribute('data-conclusion-vault') === 'saved');
+			const payload = vault.saveVaultNote.mock.calls[0][1];
+			expect(payload).toMatchObject({ title: '看板调研', category: 'knowledge', source_kind: 'team', source_id: 'team-1' });
+			expect(payload.content).toContain('看板工具调研结论');
+			expect(payload.idempotency_key).toBe(`team:team-1:${CONCLUSION.entry.generated_at}:knowledge`);
+			expect(target.querySelector('[data-conclusion-vault]').textContent).toContain('知识库/看板调研.md');
+		} finally {
+			user.set(undefined);
+		}
 	});
 
 	it('a team started from a chat goes back there; nothing to do while it is rewritten', async () => {

@@ -4,6 +4,9 @@
 
 	import { createEventDispatcher } from 'svelte';
 
+	import { user } from '$lib/stores';
+	import { saveVaultNote, type VaultSaveCategory } from '$lib/apis/vault';
+
 	import {
 		followUpTeamConclusion,
 		getTeamsMeta,
@@ -23,7 +26,8 @@
 
 	/**
 	 * What to do with a written conclusion: carry on in a chat (the one the team came from, or a
-	 * new one that opens with the conclusion) or keep it in the 「协作结论」 knowledge base.
+	 * new one that opens with the conclusion) or keep it: an admin into the Obsidian vault (as 精答 and
+	 * 讨论台 do), anyone else into the 「协作结论」 knowledge base.
 	 */
 	export let teamId: string;
 	export let chatId: string | null = null;
@@ -127,6 +131,40 @@
 		goto(HANDOFF_PATH.discuss);
 	};
 
+	// 「存进笔记库」 (admin): one note per version and category; the key is shared with Telegram's button.
+	const VAULT_CHOICES: Array<{ id: VaultSaveCategory; label: string }> = [
+		{ id: 'knowledge', label: '知识库' },
+		{ id: 'travel', label: '旅行' },
+		{ id: 'video', label: '视频选题' },
+		{ id: 'inbox', label: '收件箱' }
+	];
+	$: toVault = $user?.role === 'admin';
+	let pickingVault = false;
+	// Saved for the version on screen only: a rewritten conclusion can be saved again.
+	let vaultSaved: { path: string; version: number | undefined } | null = null;
+	$: vaultPath = vaultSaved && vaultSaved.version === generatedAt ? vaultSaved.path : '';
+	const saveToVault = async (category: VaultSaveCategory) => {
+		if (saving || !markdown) return;
+		saving = true;
+		try {
+			const out = await saveVaultNote(localStorage.token, {
+				title: title || '协作结论',
+				content: markdown.slice(0, 36000),
+				category,
+				source_kind: 'team',
+				source_id: teamId,
+				idempotency_key: `team:${teamId}:${generatedAt ?? 0}:${category}`
+			});
+			vaultSaved = { path: out.path, version: generatedAt };
+			pickingVault = false;
+			toast.success(out.action === 'deduped' ? `已在笔记库中：${out.path}` : `已存进笔记库：${out.path}`);
+		} catch (e) {
+			toast.error(`${(e as Error)?.message ?? e}` || '存进笔记库失败，请稍后重试');
+		} finally {
+			saving = false;
+		}
+	};
+
 	const save = async () => {
 		if (saving || saved) return;
 		saving = true;
@@ -210,7 +248,51 @@
 			</button>
 		{/if}
 
-		{#if saved && knowledge}
+		{#if toVault}
+			<div class="tm-card flex flex-col gap-2 !rounded-xl px-3.5 py-3" data-conclusion-vault={vaultPath ? 'saved' : 'idle'}>
+				<button
+					type="button"
+					class="flex items-start gap-3 text-left disabled:opacity-60"
+					disabled={saving || !markdown}
+					on:click={() => (pickingVault = !pickingVault)}
+					aria-expanded={pickingVault}
+				>
+					<span class="icon grid size-8 shrink-0 place-items-center rounded-lg {vaultPath ? 'done' : ''}" aria-hidden="true">
+						<svg class="size-4" viewBox="0 0 16 16" fill="none"
+							><path
+								d="M3.25 3.5A1.25 1.25 0 0 1 4.5 2.25h7a1.25 1.25 0 0 1 1.25 1.25v10.25L8 11l-4.75 2.75V3.5Z"
+								stroke="currentColor"
+								stroke-width="1.3"
+								stroke-linejoin="round"
+							/></svg
+						>
+					</span>
+					<span class="min-w-0 flex-1">
+						<span class="block text-sm font-medium text-gray-900 dark:text-gray-100">
+							{saving ? '正在存入…' : vaultPath ? '已存进笔记库' : '存进笔记库'}
+						</span>
+						<span class="mt-0.5 block break-all text-xs leading-relaxed text-gray-500 dark:text-gray-400">
+							{vaultPath
+								? `${vaultPath} · 可以再存到别的分类`
+								: '写进 Obsidian 笔记库（先选分类），以后在任何对话里输入 # 就能引用'}
+						</span>
+					</span>
+				</button>
+				{#if pickingVault}
+					<div class="flex flex-wrap items-center gap-2 pl-11" role="group" aria-label="选择存入的分类" data-vault-picker>
+						{#each VAULT_CHOICES as item (item.id)}
+							<button
+								type="button"
+								class="tm-btn-ghost !px-3 !py-1 !text-xs"
+								disabled={saving}
+								on:click={() => saveToVault(item.id)}
+								data-vault-cat={item.id}>{item.label}</button
+							>
+						{/each}
+					</div>
+				{/if}
+			</div>
+		{:else if saved && knowledge}
 			<a
 				href="/workspace/knowledge/{knowledge.id}"
 				class="tm-card tm-hover flex items-start gap-3 !rounded-xl px-3.5 py-3"

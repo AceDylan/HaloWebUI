@@ -1,4 +1,4 @@
-"""Manual one-click conclusion save from HaloWebUI (精答 / 讨论台) to Obsidian via vault-archive.py."""
+"""Manual one-click conclusion save from HaloWebUI (精答 / 讨论台 / 协作台) to Obsidian via vault-archive.py."""
 
 from __future__ import annotations
 
@@ -34,7 +34,7 @@ CATEGORIES: dict[str, dict[str, Any]] = {
     },
     "inbox": {"folder": "收件箱", "label": "收件箱", "tags": ["收件箱", "halowebui"], "hub": None},
 }
-SOURCE_LABELS = {"answer": "精答", "discuss": "讨论台", "chat": "对话"}
+SOURCE_LABELS = {"answer": "精答", "discuss": "讨论台", "chat": "对话", "team": "协作台"}
 BAD_CHARS_RE = re.compile(r'[\\/:*?"<>|#^[\]\x00-\x1f\x7f]+')
 DATE_SUFFIX_RE = re.compile(r"[（(]20\d\d-\d{2}-\d{2}[）)]\s*$")
 MAX_TITLE_CHARS = 56

@@ -902,6 +902,7 @@ async def _handle_callback(query: Any) -> None:
         return
     action, team_id = parts[1], parts[2]
     task_id = parts[3] if len(parts) > 3 else ""
+    saved: Any = None
     try:
         if action in ("pg", "pr"):
             await _progress_callback(query, owner, team_id, refresh=action == "pr")
@@ -926,7 +927,7 @@ async def _handle_callback(query: Any) -> None:
             await asyncio.to_thread(fill_gaps, team_id, owner=owner, actor=str(query.from_user.first_name or ""),
                                     via="telegram", reply_to={"chat_id": chat, "thread_id": thread})
         elif action == "kb":
-            await asyncio.to_thread(link.save_knowledge, owner, team_id)
+            saved = await asyncio.to_thread(link.save_knowledge, owner, team_id)
         elif action == "dp":
             from . import deploy, projects
             from .teams import _require_team
@@ -956,7 +957,9 @@ async def _handle_callback(query: Any) -> None:
         await query.answer(clip(exc.message, 190), show_alert=True)
         return
     note = CALLBACK_DONE[action]
-    await query.answer(note)
+    if action == "kb" and isinstance(saved, dict) and saved.get("vault_path"):  # an admin's: Obsidian
+        note = f"📚 已存进笔记库：{saved['vault_path']}"
+    await query.answer(clip(note, 190))
     message = query.message
     if message is None:
         return

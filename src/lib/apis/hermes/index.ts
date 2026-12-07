@@ -239,6 +239,8 @@ export type TaskInboxRemoveResult = {
 	status: boolean;
 	id: string;
 	stopped: boolean;
+	/** True when the runner could not be stopped (it may still be running). */
+	stop_failed?: boolean;
 	dismissed: boolean;
 	cross_channel?: boolean;
 };

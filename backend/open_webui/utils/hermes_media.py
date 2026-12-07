@@ -160,12 +160,15 @@ async def localize_media_tags(
     headers: dict,
     store: Store,
     fetch: Optional[Callable[[str], Awaitable[Optional[tuple]]]] = None,
+    stored: Optional[dict] = None,
 ) -> str:
     """Swap each MEDIA tag of *text* for the stored file (:func:`media_markdown`).
 
     *media_url* is Hermes' ``…/v1/media``; *store(name, fileobj, content_type)* saves the
     bytes and returns the file's URL. A file Hermes will not hand out (gone, too big,
-    refused) stays named: ``path``（没能取回：reason）. *fetch* replaces the HTTP fetch in tests."""
+    refused) stays named: ``path``（没能取回：reason）. *fetch* replaces the HTTP fetch in tests.
+    *stored* (``path → [url, content type]``) is read and filled: a path in it is shown
+    from there, neither fetched nor stored again (a re-imported chat)."""
     if not has_media(text):
         return text
     tags = _media_tags(text)
@@ -185,6 +188,10 @@ async def localize_media_tags(
         if len(shown) >= MEDIA_TAGS_MAX:
             shown[path] = f"`{path}`" if path in tagged else None
             continue
+        known = (stored or {}).get(path)
+        if isinstance(known, (list, tuple)) and len(known) == 2:
+            shown[path] = media_markdown(name, known[0], known[1])
+            continue
         try:
             fetched = await _fetch(path)
         except Exception as e:  # never lose the reply over a file
@@ -198,6 +205,8 @@ async def localize_media_tags(
             content_type = content_type or mimetypes.guess_type(name)[0] or "application/octet-stream"
             url = store(name, handle, content_type)
             shown[path] = media_markdown(name, url, content_type)
+            if stored is not None:
+                stored[path] = [url, content_type]
         except Exception as e:
             log.warning(f"hermes media store failed for {name}: {e}")
             shown[path] = f"`{path}`（没能保存）"

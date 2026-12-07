@@ -52,7 +52,8 @@ _WHITESPACE_RUN_RE = re.compile(r"[ \t]+")
 # The report's "↩️ 直接回复…" is for this web chat: a reply to the push never reaches the
 # run. A QUESTION report's push leads with the question itself, what the run found under it.
 _REPLY_HINT_LINE_RE = re.compile(r"^↩️.*(?:\n|$)", re.MULTILINE)
-_QUOTA_FOOTER_LINE_RE = re.compile(r"^\*\*reclaude 额度\*\*.*(?:\n|$)", re.MULTILINE)
+# Runner quota footers: 「**reclaude 额度**」「**官方 Claude 额度**」「**offiagy 额度**」「**Hermes Codex 额度**」
+_QUOTA_FOOTER_LINE_RE = re.compile(r"^\*\*(?:reclaude|官方 Claude|offiagy|Hermes Codex) 额度\*\*.*(?:\n|$)", re.MULTILINE)
 _QUESTION_START_RE = re.compile(r"^\s*(?:\*\*)?QUESTION(?:\*\*)?\s*[:：]", re.MULTILINE)
 _QUESTION_END_RE = re.compile(r"\n\s*(?:---+|\*\*Obsidian 归档|\*\*runner 提示\*\*)")
 PUSH_QUESTION_MAX_CHARS = 8000

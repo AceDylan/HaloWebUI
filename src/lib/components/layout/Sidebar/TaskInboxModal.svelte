@@ -241,6 +241,8 @@
 			refreshHermesActivitySoon(100);
 			if (res.stopped) {
 				toast.success('已停止并删除该任务');
+			} else if (res.stop_failed) {
+				toast.warning('已从列表清理，但没能停止，任务可能仍在运行；请打开对话再停一次');
 			} else if (res.cross_channel) {
 				toast.success('已从列表清理（跨端后台任务如需终止请在发起端执行 /stop）');
 			} else {

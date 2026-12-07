@@ -508,3 +508,76 @@ def test_task_inbox_cross_channel_runner_opens_its_session_and_shows_live_progre
     assert ended["r-done"]["session_id"] == "20261206_203339_a2435e94"
     assert ended["r-cron"]["session_id"] is None
     assert "r-web" not in ended
+
+
+def test_a_slow_runner_scan_does_not_blank_the_telegram_list(monkeypatch):
+    now = time.time()
+    monkeypatch.setattr(hermes_agent, "list_active_runs", lambda uid: [])
+    monkeypatch.setattr(hermes_runner_progress, "list_runner_progress", lambda uid, now=None: [])
+    monkeypatch.setattr(work_activity, "list_work", lambda uid, skip: [])
+    monkeypatch.setattr(hermes_unread, "list_unread_chat_ids", lambda uid, limit=30: [])
+    monkeypatch.setattr(agent_teams.AgentTeams, "list_for_user", lambda uid, limit=25: [])
+    monkeypatch.setattr(video_tasks, "list_tasks", lambda uid, limit=15, since=None: [])
+    monkeypatch.setattr(Chats, "page_chats_with_meta_key", lambda *a, **k: ([], False))
+    monkeypatch.setattr(auto_routes.AutoRoutes, "page", lambda *a, **k: [])
+    monkeypatch.setattr(task_inbox, "_load_dismissed", lambda uid, now: {})
+    monkeypatch.setattr(task_inbox, "UPSTREAM_TIMEOUT_SECONDS", 0.2)
+
+    async def fake_list_sessions(req, user, *, source, limit=12, offset=0):
+        if source != "telegram":
+            return {"sessions": []}
+        return {"sessions": [{"id": "tg-1", "source": "telegram", "title": "TG 任务", "preview": "",
+                              "message_count": 2, "last_active": now - 60, "imported": False}]}
+
+    async def slow_runner_stats(req, user, days=7):
+        await asyncio.sleep(2)
+        return {"runs": []}
+
+    monkeypatch.setattr(hermes_sessions, "list_sessions", fake_list_sessions)
+    monkeypatch.setattr(hermes_jobs, "runner_stats", slow_runner_stats)
+
+    started = time.monotonic()
+    result = asyncio.run(task_inbox.get_task_inbox(SimpleNamespace(), SimpleNamespace(id="u1", role="admin")))
+    assert time.monotonic() - started < 1.5
+    assert "session:tg-1" in [i["id"] for i in result["ended"]]
+
+
+def test_a_runner_that_could_not_be_stopped_is_not_reported_stopped(monkeypatch):
+    stored_info: dict = {}
+
+    class FakeUsers:
+        @staticmethod
+        def get_user_by_id(uid):
+            return SimpleNamespace(id=uid, info=dict(stored_info))
+
+        @staticmethod
+        def patch_user_info_by_id(uid, patch):
+            stored_info.update(patch)
+            return SimpleNamespace(id=uid, info=dict(stored_info))
+
+    from open_webui.models import users as users_mod
+
+    monkeypatch.setattr(users_mod, "Users", FakeUsers)
+    monkeypatch.setattr(hermes_runner_progress, "get_runner_progress",
+                        lambda rid: {"run_id": rid, "user_id": "u1", "chat_id": "c-bg", "agent": "offiagy"})
+
+    async def failing_stop(req, user, rid):
+        raise RuntimeError("hermes unreachable")
+
+    cleared = []
+    monkeypatch.setattr(hermes_sessions, "stop_background_runner", failing_stop)
+    monkeypatch.setattr(hermes_runner_progress, "clear_runner_progress", lambda rid: cleared.append(rid))
+    res = asyncio.run(task_inbox.remove_inbox_item(
+        SimpleNamespace(), SimpleNamespace(id="u1", role="admin", name="Ace"),
+        item_id="runner:20261207-120000-dddd4444", kind="runner", chat_id="c-bg",
+        run_id="20261207-120000-dddd4444"))
+    assert res["stopped"] is False
+    assert res["stop_failed"] is True
+    assert cleared == []  # its progress (the chat banner) stays
+
+
+def test_a_team_or_route_started_from_telegram_is_labelled_telegram():
+    assert task_inbox._remote_source({"platform": "telegram", "chat_id": "1"}) == "telegram"
+    assert task_inbox._remote_source({"platform": "qqbot"}) == "qqbot"
+    assert task_inbox._remote_source(None) == "web"
+    assert task_inbox._remote_source({}) == "web"

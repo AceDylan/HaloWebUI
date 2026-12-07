@@ -132,3 +132,20 @@ def test_telegram_push_attaches_what_the_run_made(tmp_path):
     assert webhook._telegram_media_method("image/png", 11 * 1024 * 1024) == ("sendDocument", "document")
     assert webhook._telegram_media_method("audio/mpeg", 1) == ("sendAudio", "audio")
     assert webhook._telegram_media_method("application/pdf", 1) == ("sendDocument", "document")
+
+
+def test_a_failed_telegram_push_never_logs_the_bot_token(caplog):
+    import logging
+
+    import requests
+
+    response = MagicMock()
+    response.raise_for_status.side_effect = requests.HTTPError(
+        "400 Client Error: Bad Request for url: https://api.telegram.org/bot123:SECRET/sendMessage")
+    with caplog.at_level(logging.DEBUG, logger=webhook.log.name), \
+            patch.object(webhook.requests, "post", return_value=response):
+        ok = webhook.post_webhook(
+            "HaloWebUI", "https://api.telegram.org/bot123:SECRET/sendMessage?chat_id=5", "hi", {})
+    assert ok is False
+    assert "SECRET" not in caplog.text
+    assert "/bot***/sendMessage" in caplog.text

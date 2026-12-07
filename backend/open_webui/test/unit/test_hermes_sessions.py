@@ -946,7 +946,7 @@ def _imported_before_unwrapping(hs, sid):
         for row, reply in zip(rows[::2], rows[1::2])
     ]
     payload = build_chat_payload({"id": sid, "title": "codex 会话"}, turns, {"id": "hermes"})
-    entry = hs._import_meta_entry(sid, {"source": "qqbot"}, turns, payload)
+    entry = hs._import_meta_entry(sid, {"source": "qqbot"}, turns, payload, hs._transcript_fingerprint(turns))
     chat = {key: payload[key] for key in ("id", "title", "models", "history")}
     return chat, {"hermes_session": entry}
 
@@ -1026,3 +1026,53 @@ def test_a_runner_report_refreshes_its_imported_conversation_in_the_background(m
     asyncio.run(scenario())
     assert calls == [("u1", sid), ("u1", sid)]
     assert hs._session_refresh_tasks == {} and hs._session_refresh_again == set()
+
+
+def test_an_imported_reply_shows_the_file_it_hands_over_and_a_refresh_stores_it_once(monkeypatch, chat_db):
+    import io
+
+    from open_webui.utils import hermes_agent, hermes_media
+
+    sid = "20261207_101010_aaaa1111"
+    transcript = [
+        {"role": "user", "content": "做个视频", "timestamp": 1.0},
+        {"role": "assistant", "content": "做好了。\n\nMEDIA:/root/output/clip.mp4", "timestamp": 2.0},
+    ]
+    hs = _hermes_world(monkeypatch, transcript)
+    fetched, stored_files = [], []
+
+    async def fake_fetch(media_url, headers, path):
+        fetched.append(path)
+        return io.BytesIO(b"video"), "video/mp4", None
+
+    def fake_store(request, user, metadata, name, handle, content_type):
+        stored_files.append((name, metadata["chat_id"]))
+        return f"/api/v1/files/f{len(stored_files)}/content"
+
+    monkeypatch.setattr(hermes_media, "_fetch_from_hermes", fake_fetch)
+    monkeypatch.setattr(hermes_agent, "_store_generated_file", fake_store)
+
+    first = asyncio.run(hs.import_session(None, SimpleNamespace(id="u1"), session_id=sid))
+    assert first["created"] is True
+    chat = chat_db.get(sid, "u1")
+    replies = [m["content"] for m in chat.chat["history"]["messages"].values() if m["role"] == "assistant"]
+    assert "/api/v1/files/f1/content" in replies[0] and "MEDIA:" not in replies[0]
+    assert fetched == ["/root/output/clip.mp4"] and stored_files == [("clip.mp4", sid)]
+    assert chat.meta["hermes_session"]["media"] == {
+        "/root/output/clip.mp4": ["/api/v1/files/f1/content", "video/mp4"]}
+
+    # nothing new: no fetch at all
+    asyncio.run(hs.import_session(None, SimpleNamespace(id="u1"), session_id=sid))
+    assert len(fetched) == 1
+
+    # a new turn on Telegram: the chat is rebuilt, the earlier file reused, not stored again
+    transcript += [
+        {"role": "user", "content": "再说一句", "timestamp": 3.0},
+        {"role": "assistant", "content": "好的。", "timestamp": 4.0},
+    ]
+    again = asyncio.run(hs.import_session(None, SimpleNamespace(id="u1"), session_id=sid))
+    assert again["updated"] is True
+    assert len(fetched) == 1 and len(stored_files) == 1
+    replies = [m["content"] for m in chat_db.get(sid, "u1").chat["history"]["messages"].values()
+               if m["role"] == "assistant"]
+    assert "/api/v1/files/f1/content" in replies[0]

@@ -370,3 +370,9 @@ def test_split_report_header_keeps_the_runner_lines_out_of_the_card():
     official = "✅ 官方 Claude 运行 official-run · 已完成\nClaude 会话 s · 3 轮\n\n正文"
     assert hermes_notify.split_report_header(official) == (
         "✅ 官方 Claude 运行 official-run · 已完成\nClaude 会话 s · 3 轮", "正文")
+
+
+def test_the_away_push_drops_every_runners_quota_footer():
+    for runner, footer in (("官方 Claude", "官方 Claude"), ("offiagy", "offiagy"), ("codex", "Hermes Codex")):
+        report = f"✅ {runner} 运行 r · 已完成\nx · 3m\n\n都改好了。\n\n**{footer} 额度**：剩余 61%"
+        assert hermes_notify.report_push_text(report) == f"✅ {runner} 运行 r · 已完成\n\n都改好了。"

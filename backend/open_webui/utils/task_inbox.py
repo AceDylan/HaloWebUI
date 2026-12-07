@@ -94,6 +94,11 @@ def _normalize_source(raw: Any) -> str:
     return _RUNNER_PLATFORM_TO_SOURCE.get(key, "web")
 
 
+def _remote_source(origin: Any) -> str:
+    """The Telegram / QQ chat a 协作 or 自动分流 was started from (``{"platform": ...}``), else web."""
+    return _normalize_source(origin.get("platform") if isinstance(origin, dict) else None)
+
+
 # Runners that stop moving this long read as stuck (Hermes' QUIET_SECONDS, the web banner's rule).
 RUNNER_QUIET_SECONDS = 7 * 60
 _IMPORTABLE_SOURCES = {"telegram", "qqbot"}
@@ -391,7 +396,7 @@ def _collect_local(user_id: str, days: int, now: float) -> tuple[list[dict], lis
                 "id": f"team:{team.id}",
                 "bucket": "ended",
                 "kind": "team",
-                "source": "web",
+                "source": _remote_source((getattr(team, "meta", None) or {}).get("origin")),
                 "title": team.title or _clip(team.goal, 48) or "协作任务",
                 "status": status,
                 "status_label": label,
@@ -534,7 +539,7 @@ def _collect_local(user_id: str, days: int, now: float) -> tuple[list[dict], lis
                 "id": f"auto:{rid}",
                 "bucket": "ended",
                 "kind": "auto",
-                "source": "web",
+                "source": _remote_source(data.get("remote")),
                 "title": question or "自动分流",
                 "status": "failed" if rstatus != "cancelled" else "stopped",
                 "status_label": "已取消" if rstatus == "cancelled" else "分流失败",
@@ -667,18 +672,19 @@ async def _collect_upstream_hermes(
         except Exception:
             return []
 
-    try:
-        tg_sessions, qq_sessions, runner_runs = await asyncio.wait_for(
-            asyncio.gather(
-                safe_sessions("telegram"),
-                safe_sessions("qqbot"),
-                safe_runner_stats(),
-            ),
-            timeout=UPSTREAM_TIMEOUT_SECONDS,
-        )
-    except Exception:
-        log.debug("task_inbox: upstream hermes timed out or failed", exc_info=True)
-        return [], [], []
+    async def bounded(what: str, fetch) -> list[dict]:
+        # Each on its own clock: a slow runner scan must not blank the Telegram / QQ lists too.
+        try:
+            return await asyncio.wait_for(fetch, timeout=UPSTREAM_TIMEOUT_SECONDS)
+        except Exception:
+            log.debug("task_inbox: upstream hermes %s timed out or failed", what, exc_info=True)
+            return []
+
+    tg_sessions, qq_sessions, runner_runs = await asyncio.gather(
+        bounded("telegram sessions", safe_sessions("telegram")),
+        bounded("qq sessions", safe_sessions("qqbot")),
+        bounded("runner stats", safe_runner_stats()),
+    )
 
     # Build parent_run chain index across ALL returned runner_runs before filtering:
     # if a run (e.g. status="question") already has a child run with parent_run == rid,
@@ -846,6 +852,7 @@ async def remove_inbox_item(
         raise ValueError("invalid task inbox item id")
 
     stopped = False
+    stop_failed = False
     dismiss_keys: list[str] = [item_id]
 
     if prefix in ("runner", "runner-stat"):
@@ -863,11 +870,13 @@ async def remove_inbox_item(
                 if entry and entry.get("user_id") == user.id:
                     try:
                         await stop_background_runner(request, user, rid)
-                        stopped = True
                     except Exception:
+                        # Still running: keep its progress (the chat banner) and say so.
                         log.debug("task_inbox: stop_background_runner failed for %s", rid, exc_info=True)
-                    clear_runner_progress(rid)
-                    stopped = True
+                        stop_failed = True
+                    else:
+                        clear_runner_progress(rid)
+                        stopped = True
             except Exception:
                 log.debug("task_inbox: runner cleanup failed for %s", rid, exc_info=True)
 
@@ -994,6 +1003,7 @@ async def remove_inbox_item(
         "status": True,
         "id": item_id,
         "stopped": stopped,
+        "stop_failed": stop_failed,
         "dismissed": True,
         "cross_channel": prefix == "runner-stat" and not stopped,
     }

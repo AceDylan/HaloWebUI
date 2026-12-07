@@ -1,4 +1,5 @@
 import json
+import re
 import logging
 import os
 from urllib.parse import parse_qsl, urlparse, urlunparse
@@ -102,13 +103,21 @@ def telegram_chunks(message: str) -> list[str]:
     return [p for p in parts if p.strip()] or [text]
 
 
+_BOT_TOKEN_RE = re.compile(r"/bot[^/\s]+")
+
+
+def _redact_bot_token(text: str) -> str:
+    """``https://api.telegram.org/bot<token>/sendMessage`` → ``…/bot***/sendMessage`` for logs."""
+    return _BOT_TOKEN_RE.sub("/bot***", text or "")
+
+
 def post_webhook(
     name: str, url: str, message: str, event_data: dict, media: list | None = None
 ) -> bool:
     """*media* (``{"path", "name", "content_type"}``, Telegram only): files sent after
     the message, e.g. the video a Hermes run made."""
     try:
-        log.debug(f"post_webhook: {url}, {message}, {event_data}")
+        log.debug(f"post_webhook: {_redact_bot_token(url)}, {message}, {event_data}")
         payload = {}
         telegram = _telegram_target(url)
 
@@ -181,5 +190,6 @@ def post_webhook(
             _send_telegram_media(url, payload["chat_id"], payload.get("message_thread_id"), media)
         return True
     except Exception as e:
-        log.exception(e)
+        # requests puts the URL (a Telegram bot token in its path) into HTTP errors
+        log.error(f"post_webhook failed: {type(e).__name__}: {_redact_bot_token(str(e))}")
         return False

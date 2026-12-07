@@ -813,21 +813,73 @@ async def complete_truncated_reports(turns: list[dict], root: str, headers: dict
             turn["assistant"][0] = expanded
 
 
-def _import_meta_entry(session_id: str, session: dict, turns: list[dict], payload: dict) -> dict:
+def _transcript_fingerprint(turns: list[dict]) -> str:
+    # Without the times: a row hermes stored without one is stamped "now".
+    return _digest(
+        [
+            {k: v for k, v in turn.items() if k not in ("timestamp", "completed_at")}
+            for turn in turns
+        ]
+    )
+
+
+def _import_meta_entry(
+    session_id: str, session: dict, turns: list[dict], payload: dict,
+    transcript_fingerprint: str, media: Optional[dict] = None,
+) -> dict:
+    """*transcript_fingerprint*: of hermes' turns as read (before files were swapped in), so
+    an unchanged session is never imported again. *media*: what :func:`_show_imported_media`
+    stored, reused by the next import."""
     return {
         "session_id": session_id,
         "source": session.get("source"),
         "imported_at": int(time.time()),
         "imported_turns": len(turns),
-        # Without the times: a row hermes stored without one is stamped "now".
-        "transcript_fingerprint": _digest(
-            [
-                {k: v for k, v in turn.items() if k not in ("timestamp", "completed_at")}
-                for turn in turns
-            ]
-        ),
+        "transcript_fingerprint": transcript_fingerprint,
         "history_fingerprint": history_fingerprint(payload),
+        **({"media": media} if media is not None else {}),
     }
+
+
+def _turns_have_media(turns: list[dict]) -> bool:
+    from open_webui.utils.hermes_media import has_media
+
+    return any(has_media(part) for turn in turns for part in turn["assistant"])
+
+
+async def _show_imported_media(
+    request, user, chat_id: str, turns: list[dict], root: str, headers: dict, stored: dict
+) -> None:
+    """The files Telegram / QQ replies hand over (``MEDIA:<path>``: a runner's video,
+    picture or document) fetched from Hermes into the user's files and shown in place, the
+    way a report delivered to a web chat shows them (hermes_notify._show_report_media).
+    *stored* (path → [url, content type]) is filled, and a path already in it (an earlier
+    import of this chat) is not stored twice. A file Hermes cannot hand out stays named."""
+    from open_webui.utils.hermes_agent import _store_generated_file
+    from open_webui.utils.hermes_media import has_media, hermes_media_url, localize_media_tags
+
+    media_url = hermes_media_url(root)
+    for turn in turns:
+        if not any(has_media(part) for part in turn["assistant"]):
+            continue
+        run_id = (turn.get("notice") or {}).get("run_id")
+        metadata = {
+            "chat_id": chat_id,
+            "media_origin": "runner" if run_id else "hermes",
+            "video_run": {"run_id": run_id, "runner": turn["notice"]["source"]} if run_id else None,
+        }
+
+        def _store(name, handle, content_type, metadata=metadata):
+            return _store_generated_file(request, user, metadata, name, handle, content_type)
+
+        try:
+            turn["assistant"] = [
+                await localize_media_tags(part, media_url, headers, _store, stored=stored)
+                if has_media(part) else part
+                for part in turn["assistant"]
+            ]
+        except Exception as e:  # never lose the import over a file
+            log.warning(f"hermes session media skipped for chat {chat_id}: {e}")
 
 
 def _replace_imported_chat(
@@ -942,14 +994,22 @@ async def _import_session(
             return unchanged
         raise HermesSessionsError(422, "hermes session has no conversation to import")
     await complete_truncated_reports(turns, root, headers)
+    fingerprint = _transcript_fingerprint(turns)
+    previous = ((existing.meta or {}).get(HERMES_SESSION_META_KEY) or {}) if existing else {}
+    has_files = _turns_have_media(turns)
+    # An import from before files were shown has no "media" yet: it is imported once more.
+    if (existing is not None and previous.get("transcript_fingerprint") == fingerprint
+            and (not has_files or isinstance(previous.get("media"), dict))):
+        return unchanged  # nothing new in hermes since the last import
+    media = None
+    if has_files:
+        media = dict(previous["media"]) if isinstance(previous.get("media"), dict) else {}
+        await _show_imported_media(request, user, session_id, turns, root, headers, media)
 
     payload = build_chat_payload({**session, "id": session_id}, turns, model)
-    entry = _import_meta_entry(session_id, session, turns, payload)
+    entry = _import_meta_entry(session_id, session, turns, payload, fingerprint, media)
 
     if existing is not None:
-        previous = (existing.meta or {}).get(HERMES_SESSION_META_KEY) or {}
-        if previous.get("transcript_fingerprint") == entry["transcript_fingerprint"]:
-            return unchanged  # nothing new in hermes since the last import
         chat = _replace_imported_chat(user.id, session_id, payload, entry)
         if chat is None:
             return unchanged

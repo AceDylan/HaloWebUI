@@ -1,7 +1,6 @@
 <script lang="ts">
 	import { getAdminConfig, updateAdminConfig } from '$lib/apis/auths';
 	import Switch from '$lib/components/common/Switch.svelte';
-	import Tooltip from '$lib/components/common/Tooltip.svelte';
 	import HaloSelect from '$lib/components/common/HaloSelect.svelte';
 	import InlineDirtyActions from './InlineDirtyActions.svelte';
 	import { WEBUI_BUILD_HASH, WEBUI_VERSION } from '$lib/constants';
@@ -13,6 +12,7 @@
 
 	export let saveHandler: Function;
 
+	const REPO_URL = 'https://github.com/AceDylan/HaloWebUI';
 	let currentVersion = WEBUI_VERSION;
 
 	// Every key from the server is saved back as loaded, including ones with no control here.
@@ -39,6 +39,9 @@
 	let dirtySections: DirtySections = { ...EMPTY_DIRTY_SECTIONS };
 
 	$: currentVersion = $config?.version ?? WEBUI_VERSION;
+	// The image's commit (CI passes BUILD_HASH); a dev build has none to link to.
+	const buildHash = /^[0-9a-f]{7,40}$/i.test(WEBUI_BUILD_HASH ?? '') ? WEBUI_BUILD_HASH : '';
+	const buildCommitUrl = buildHash ? `${REPO_URL}/commit/${buildHash}` : '';
 
 	// 定义区块字段映射
 	const sectionFields = {
@@ -199,19 +202,30 @@
 							>
 								Halo WebUI
 							</span>
-							<Tooltip content={WEBUI_BUILD_HASH}>
-								<span
-									class="text-sm font-medium text-gray-400 dark:text-gray-500 whitespace-nowrap"
-									>V{currentVersion}</span
+							<span class="text-sm font-medium text-gray-400 dark:text-gray-500 whitespace-nowrap"
+								>v{currentVersion}</span
+							>
+							{#if buildCommitUrl}
+								<!-- The deployed commit, visible without hover (phones have none). -->
+								<a
+									href={buildCommitUrl}
+									target="_blank"
+									rel="noopener"
+									class="font-mono text-xs text-gray-500 underline decoration-dotted underline-offset-2 hover:text-gray-900 dark:text-gray-400 dark:hover:text-gray-100"
+									title={buildHash}
+									data-testid="build-commit"
 								>
-							</Tooltip>
+									{buildHash.slice(0, 8)}
+								</a>
+							{/if}
 						</div>
 					</div>
 
 					<!-- Right: Inline quick links -->
 					<div class="flex items-center gap-1 text-xs shrink-0">
 						<a
-							href="https://github.com/AceDylan/HaloWebUI"
+							href={REPO_URL}
+							rel="noopener"
 							target="_blank"
 							class="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-100 hover:bg-gray-100 dark:hover:bg-gray-700/40 transition-colors"
 						>
@@ -231,7 +245,8 @@
 						</a>
 						<span class="text-gray-300 dark:text-gray-600 select-none">·</span>
 						<a
-							href="https://github.com/AceDylan/HaloWebUI/issues"
+							href={`${REPO_URL}/commits/main`}
+							rel="noopener"
 							target="_blank"
 							class="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-gray-500 dark:text-gray-400 hover:text-orange-600 dark:hover:text-orange-400 hover:bg-orange-50 dark:hover:bg-orange-900/15 transition-colors"
 						>
@@ -247,7 +262,7 @@
 									clip-rule="evenodd"
 								/>
 							</svg>
-							{$i18n.t('Feedback')}
+							提交记录
 						</a>
 					</div>
 				</div>

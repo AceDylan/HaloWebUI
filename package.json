@@ -1,6 +1,6 @@
 {
-	"name": "open-webui",
-	"version": "0.0.1",
+	"name": "halowebui",
+	"version": "1.0.0",
 	"private": true,
 	"scripts": {
 		"dev": "npm run sync:static && vite dev --host",

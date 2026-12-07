@@ -1,4 +1,4 @@
-# Open WebUI Troubleshooting Guide
+# HaloWebUI Troubleshooting Guide
 
 ## Understanding the Open WebUI Architecture
 
@@ -15,7 +15,7 @@ If you're experiencing connection issues, it’s often due to the WebUI docker c
 **Example Docker Command**:
 
 ```bash
-docker run -d --network=host -v open-webui:/app/backend/data -e OLLAMA_BASE_URL=http://127.0.0.1:11434 --name open-webui --restart always ghcr.io/ztx888/halowebui:main
+docker run -d --network=host -v open-webui:/app/backend/data -e OLLAMA_BASE_URL=http://127.0.0.1:11434 --name halowebui --restart always dylanha009/halowebui:latest
 ```
 
 ### Error on Slow Responses for Ollama
@@ -33,7 +33,7 @@ Open WebUI has a default timeout of 5 minutes for Ollama to finish generating th
    - In the Open WebUI, navigate to "Settings" > "General".
    - Confirm that the Ollama Server URL is correctly set to `[OLLAMA URL]` (e.g., `http://localhost:11434`).
 
-By following these enhanced troubleshooting steps, connection issues should be effectively resolved. For further assistance or queries, feel free to reach out to us on our community Discord.
+By following these enhanced troubleshooting steps, connection issues should be effectively resolved.
 
 ## Anthropic Proxy: Anyrouter + `claude-opus-4-6`
 

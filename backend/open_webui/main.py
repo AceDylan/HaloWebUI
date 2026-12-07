@@ -2562,7 +2562,7 @@ async def get_app_latest_release_version(user=Depends(get_verified_user)):
         timeout = aiohttp.ClientTimeout(total=1)
         async with aiohttp.ClientSession(timeout=timeout, trust_env=True) as session:
             async with session.get(
-                "https://api.github.com/repos/ztx888/HaloWebUI/releases/latest"
+                "https://api.github.com/repos/AceDylan/HaloWebUI/releases/latest"
             ) as response:
                 response.raise_for_status()
                 data = await response.json()

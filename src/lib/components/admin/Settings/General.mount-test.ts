@@ -33,6 +33,10 @@ vi.mock('$app/environment', () => ({
 	building: false,
 	version: 'test'
 }));
+vi.mock('$lib/constants', async (importOriginal) => ({
+	...(await importOriginal<Record<string, unknown>>()),
+	WEBUI_BUILD_HASH: '8169200c6e55d628f2e3c1657b47ceb029182656'
+}));
 vi.mock('dompurify', () => ({ default: { sanitize: (html: unknown) => String(html ?? '') } }));
 vi.mock('svelte-sonner', () => ({
 	toast: { success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() }
@@ -117,6 +121,16 @@ describe('admin General settings', () => {
 		expect(hrefs.filter((href) => String(href).includes('docs.openwebui'))).toEqual([]);
 		expect(rowOf(target, 'Enable User Webhooks')).not.toBeNull();
 		expect(rowOf(target, 'WebUI URL')).not.toBeNull();
+	});
+
+	it('shows the deployed commit as a link into the own repository, without hover', () => {
+		const link = target.querySelector('[data-testid="build-commit"]');
+		expect(link?.textContent?.trim()).toBe('8169200c');
+		expect(link?.getAttribute('href')).toBe(
+			'https://github.com/AceDylan/HaloWebUI/commit/8169200c6e55d628f2e3c1657b47ceb029182656'
+		);
+		const hrefs = Array.from(target.querySelectorAll('a')).map((a) => String(a.getAttribute('href')));
+		expect(hrefs.every((href) => href.startsWith('https://github.com/AceDylan/HaloWebUI'))).toBe(true);
 	});
 
 	it('shows the default role only while sign-ups are on', async () => {

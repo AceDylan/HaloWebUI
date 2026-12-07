@@ -1,52 +1,27 @@
 <div align="center">
   <img src="./static/favicon.png" alt="HaloWebUI" width="120" height="120" />
   <h1>HaloWebUI</h1>
-  <p><strong>自托管 AI 平台 · 多模型路由 · 知识检索增强 · 全链路可控</strong></p>
+  <p><strong>自用的 AI 工作台 · 给自己和家人用</strong></p>
   <p>
-    基于 Open WebUI 深度定制，原生集成 Anthropic Claude / Google Gemini / xAI Grok，<br/>
-    内置 HaloClaw 消息网关，一站式管理你的所有大模型。
+    基于 Open WebUI 深度定制：对话、精答、讨论台、生图、视频、协作台都在一个页面里，<br/>
+    并接入 Hermes（Telegram / QQ 机器人与各类 runner）。
   </p>
-
-  <br/>
-
-  <a href="https://github.com/AceDylan/HaloWebUI/stargazers">
-    <img src="https://img.shields.io/github/stars/ztx888/HaloWebUI?style=for-the-badge&logo=github&color=f4c542" alt="Stars" />
-  </a>
-  <a href="https://github.com/AceDylan/HaloWebUI/network/members">
-    <img src="https://img.shields.io/github/forks/ztx888/HaloWebUI?style=for-the-badge&logo=github&color=8ac926" alt="Forks" />
-  </a>
-  <a href="https://github.com/AceDylan/HaloWebUI/commits/main">
-    <img src="https://img.shields.io/github/last-commit/ztx888/HaloWebUI/main?style=for-the-badge&logo=git&color=ff595e" alt="Last Commit" />
-  </a>
-  <a href="https://github.com/AceDylan/HaloWebUI/blob/main/LICENSE">
-    <img src="https://img.shields.io/github/license/ztx888/HaloWebUI?style=for-the-badge&color=6a4c93" alt="License" />
-  </a>
-
-  <br/><br/>
-
-  <img src="https://img.shields.io/badge/Svelte_4-FF3E00?style=flat-square&logo=svelte&logoColor=white" />
-  <img src="https://img.shields.io/badge/TypeScript-3178C6?style=flat-square&logo=typescript&logoColor=white" />
-  <img src="https://img.shields.io/badge/Tailwind_CSS-06B6D4?style=flat-square&logo=tailwindcss&logoColor=white" />
-  <img src="https://img.shields.io/badge/Python_3.11+-3776AB?style=flat-square&logo=python&logoColor=white" />
-  <img src="https://img.shields.io/badge/FastAPI-009688?style=flat-square&logo=fastapi&logoColor=white" />
-  <img src="https://img.shields.io/badge/Docker-2496ED?style=flat-square&logo=docker&logoColor=white" />
+  <p>
+    仓库 <a href="https://github.com/AceDylan/HaloWebUI">AceDylan/HaloWebUI</a> ·
+    镜像 <a href="https://hub.docker.com/r/dylanha009/halowebui"><code>dylanha009/halowebui</code></a>
+  </p>
 </div>
 
-<br/>
+> 这是个人与家庭自用的私有部署，不面向公众发布，也不接收外部 issue / PR。线上版本以提交 SHA 为准（设置 → 通用 页头显示，点开即对应提交）。
 
-<!-- TODO: 替换为实际界面截图（推荐 16:9、1920×1080），放到 static/screenshot.png -->
-<!--
-<div align="center">
-  <img src="./static/screenshot.png" alt="HaloWebUI 界面预览" width="800" />
-</div>
-<br/>
--->
+## ✨ 主要功能
 
-## ✨ 核心能力
-
-<!-- TODO: 待补充真实特性网格 -->
-
-> 特性列表整理中，敬请期待。
+- **对话**：OpenAI 兼容 / Claude / Gemini / Grok 等多家模型统一接入，支持 Hermes 作为模型直接对话（审批、steer、换模型重试）。
+- **精答 / 讨论台**：多模型并行回答、主持人汇总；辅助决策模型可帮你挑选。
+- **生图 / 视频工作台**：gpt-image 等生图模型、视频剧本与成片流程，作品进图库 / 视频库。
+- **协作台**：把任务交给 Hermes Kanban 团队执行，结论可存进笔记库。
+- **HaloClaw 消息网关**：网页、Telegram、QQ 共用的默认模型与思考强度。
+- **资料库**：助手、提示词、定时任务、知识库与文件。
 
 ## 🚀 快速开始
 
@@ -61,7 +36,7 @@ docker run -d -p 3000:8080 \
   -v open-webui:/app/backend/data \
   --name halowebui \
   --restart always \
-  ghcr.io/ztx888/halowebui:main
+  dylanha009/halowebui:latest
 ```
 
 ### Docker Compose（默认推荐）
@@ -70,7 +45,12 @@ docker run -d -p 3000:8080 \
 docker compose up -d
 ```
 
-启动完成后访问 **http://localhost:3000** ，首次注册的用户自动成为管理员。
+启动完成后访问 **http://localhost:3000** ，首次注册的用户自动成为管理员。之后在「设置 → 家庭成员」给家人建账号，并在「设置 → 通用」关掉公开注册。
+
+### 发布与更新
+
+- 不在服务器本机构建（内存不够）：改动推到 `main`，GitHub Actions（`.github/workflows/docker-image.yml`）跑测试并构建镜像，推送 `dylanha009/halowebui:<完整提交 SHA>`、`custom`、`latest` 三个标签。
+- CI 通过后在服务器执行 `sh /root/halowebui/deploy.sh <短 SHA>`：按 CI 记录的 digest 拉取、切换前自动快照数据库、失败自动回滚，详见 [AGENTS.md](AGENTS.md)。
 
 ### Hermes 联动升级
 
@@ -145,36 +125,12 @@ location / {
 
 ### MCP stdio 说明
 
-- 官方 `main` 镜像是默认推荐版，内置了 `uv/uvx`、`node/npx` 与 `git`，可直接体验当前内置的常见 stdio MCP 预设，也兼容一部分通过 `uvx --from git+...` 安装的 MCP。
-- 官方 `slim` 镜像是极简版，不内置 `uv/uvx`、`node/npx`、`git` 等 stdio MCP 常用运行时，适合更在意镜像体积和依赖面的部署场景。
+- 镜像内置了 `uv/uvx`、`node/npx` 与 `git`，可直接使用常见的 stdio MCP 预设，也兼容一部分通过 `uvx --from git+...` 安装的 MCP。
 - stdio MCP 命令运行在 HaloWebUI 服务端容器内，不是在浏览器或你的本机 shell 里执行。
 - 某些自定义 stdio MCP 会通过 Git 源安装（例如 `uvx --from git+https://...`）；这类配置除了 `uv/uvx` 之外还依赖 `git`。
 - MCP 配置保存后不会自动验证，需要进入对应配置并手动点击 `验证连接` / `重新验证`。
 - `docker exec` 进入容器后能运行某个命令，不代表临时 shell 路径一定适合长期配置为 MCP command；请优先使用镜像内稳定安装路径或服务主进程可见的常规 `PATH`，避免依赖 `fnm_multishells/...` 这类临时路径。
 - stdio MCP 本身不会长期常驻占用额外内存；额外内存主要来自实际启动的 MCP 子进程，空闲后会按系统配置自动回收。
-
-### Docker 运行（轻量版 slim）
-
-```bash
-docker run -d -p 3000:8080 \
-  --add-host=host.docker.internal:host-gateway \
-  -v open-webui:/app/backend/data \
-  --name halowebui \
-  --restart always \
-  ghcr.io/ztx888/halowebui:slim
-```
-
-### Docker Compose（轻量版 slim）
-
-```bash
-docker compose -f docker-compose.yaml -f docker-compose.slim.yaml up -d
-```
-
-`slim` 适合：
-
-- 追求更小镜像
-- 不需要 stdio MCP 开箱体验
-- 愿意自行补充 Node.js / uv 等运行时
 
 <details>
 <summary><strong>⚙️ 常用环境变量</strong></summary>
@@ -220,23 +176,3 @@ HaloWebUI 基于 [Open WebUI](https://github.com/open-webui/open-webui) 深度�
 ## 📄 许可证
 
 本项目遵循 [BSD-3-Clause](LICENSE) 许可协议。
-
----
-
-<div align="center">
-
-### ⭐ Star History
-
-<a href="https://star-history.com/#ztx888/HaloWebUI&Date">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=ztx888/HaloWebUI&type=Date&theme=dark" />
-    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=ztx888/HaloWebUI&type=Date" />
-    <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=ztx888/HaloWebUI&type=Date" width="680" />
-  </picture>
-</a>
-
-<br/><br/>
-
-<sub>如果 HaloWebUI 对你有帮助，请点亮一颗 ⭐ 支持我们！</sub>
-
-</div>

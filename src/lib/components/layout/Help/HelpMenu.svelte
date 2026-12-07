@@ -37,7 +37,7 @@
 				class="flex gap-2 items-center px-3 py-2 text-sm  cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-800 rounded-md"
 				id="chat-share-button"
 				on:click={() => {
-					window.open('https://docs.openwebui.com', '_blank');
+					window.open('https://github.com/AceDylan/HaloWebUI#readme', '_blank', 'noopener');
 				}}
 			>
 				<QuestionMarkCircle className="size-5" />

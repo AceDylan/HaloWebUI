@@ -616,6 +616,10 @@ describe('publishing standard, split-jizura and MP3 做 MV', () => {
 		expect(female).toContain('配音：中文配音，女声');
 		expect(female).toContain('zh-CN-XiaoxiaoNeural');
 		expect(female).not.toContain('zh-CN-YunxiNeural');
+		expect(female).toContain('CosyVoice claire');
+		expect(female).toContain('回退 edge-tts');
+		expect(buildVideoBrief({ ...base, voice: 'male' })).toContain('CosyVoice alex');
+		expect(female).not.toContain('"+10%"');
 		expect(videoSettingsText({ ...base, voice: 'male' })).toContain('- 配音：中文配音，男声');
 	});
 });

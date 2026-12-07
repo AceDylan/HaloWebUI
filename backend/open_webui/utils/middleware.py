@@ -1148,7 +1148,11 @@ def _finalize_reasoning_block_duration(
 
     duration = None
     if isinstance(started_at, (int, float)):
-        duration = _normalize_stream_reasoning_duration(finished_at - float(started_at))
+        window = finished_at - float(started_at)
+        # A window too short to show (< 0.05 s) means the reasoning arrived buffered in one
+        # burst: the wait since the stream started is the real thinking time.
+        if window >= 0.05 or not isinstance(fallback_started_at, (int, float)):
+            duration = _normalize_stream_reasoning_duration(window)
 
     if duration is None and isinstance(fallback_started_at, (int, float)):
         duration = _normalize_stream_reasoning_duration(

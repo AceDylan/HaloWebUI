@@ -131,8 +131,11 @@ def _map_aliases(args_dict: dict, allowed: set[str]) -> tuple[dict, list[dict]]:
         if key in allowed:
             mapped[key] = value
             continue
-        if key.endswith("s") and key[:-1] in allowed:
-            target = key[:-1]
+        # Mirrors middleware._apply_param_alias_mapping: "queries" -> "query" before "items" -> "item".
+        singular = [f"{key[:-3]}y"] if key.endswith("ies") and len(key) > 3 else []
+        singular += [key[:-1]] if key.endswith("s") and len(key) > 1 else []
+        target = next((c for c in singular if c in allowed), None)
+        if target:
             mapped[target] = value[0] if isinstance(value, list) and len(value) == 1 else value
             repairs.append({"action": "param_alias_mapping", "from": key, "to": target})
             continue

@@ -53,6 +53,20 @@ def search_grok(
         return []
 
 
+def _undo_cp1252(text: str) -> bytes:
+    """Bytes of UTF-8 text that was decoded as cp1252 ("æœˆ" -> "月"). The five bytes
+    cp1252 leaves undefined come back as their latin-1 code points."""
+    out = bytearray()
+    for ch in text:
+        try:
+            out += ch.encode("cp1252")
+        except UnicodeEncodeError:
+            if ord(ch) > 0xFF:
+                raise
+            out.append(ord(ch))
+    return bytes(out)
+
+
 def _maybe_repair_mojibake(text: str) -> str:
     if not isinstance(text, str) or not text:
         return text
@@ -62,7 +76,7 @@ def _maybe_repair_mojibake(text: str) -> str:
         return text
 
     try:
-        repaired = text.encode("latin-1").decode("utf-8")
+        repaired = _undo_cp1252(text).decode("utf-8")
     except Exception:
         return text
 

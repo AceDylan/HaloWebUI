@@ -24,6 +24,7 @@
 		type AnswerRun
 	} from '$lib/apis/answers';
 	import { refreshModels } from '$lib/services/models';
+	import { saveVaultNote, type VaultSaveCategory } from '$lib/apis/vault';
 	import { copyToClipboard } from '$lib/utils';
 	import { handOff, HANDOFF_PATH } from '$lib/utils/handoff';
 	import ConfirmDialog from '$lib/components/common/ConfirmDialog.svelte';
@@ -306,6 +307,21 @@
 	};
 	const makePicture = async () => {
 		run = (await makeAnswerPicture(localStorage.token, chatId)).run;
+	};
+	const saveToVault = async (category: VaultSaveCategory) => {
+		if (!run?.answer.content) throw new Error('还没有可保存的结论');
+		const sources = run.research?.status === 'done' ? run.research.sources.slice(0, 12).map((s) => ({ title: s.title, url: s.url })) : [];
+		return saveVaultNote(localStorage.token, {
+			title: title || run.question.slice(0, 80) || '精答结论',
+			content: run.answer.content,
+			category,
+			question: run.question,
+			source_kind: 'answer',
+			source_id: chatId,
+			sources,
+			illustration_url: run.illustration?.status === 'ready' ? (run.illustration.url ?? '') : '',
+			idempotency_key: `answer:${chatId}:${category}`
+		});
 	};
 
 	const copyAnswer = async () => {
@@ -661,6 +677,8 @@
 									pictureAllowed={studioAllowed}
 									onCard={makeCard}
 									onPicture={makePicture}
+									vaultAllowed={$user?.role === 'admin'}
+									onSaveVault={saveToVault}
 								/>
 							{/if}
 							{#if answer?.content && answerState !== 'streaming'}

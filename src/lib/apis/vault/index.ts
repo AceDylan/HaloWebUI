@@ -1,6 +1,6 @@
 import { WEBUI_API_BASE_URL } from '$lib/constants';
 
-// Obsidian 笔记 for the composer's # list (admin only; backend routers/vault.py).
+// Obsidian 笔记 for the composer's # list and one-click saving (admin only; backend routers/vault.py).
 
 export type VaultNoteHit = {
 	path: string;
@@ -19,13 +19,41 @@ export type VaultNote = {
 	host_path: string | null;
 };
 
-const call = async <T>(token: string, path: string): Promise<T> => {
+export type VaultSaveCategory = 'knowledge' | 'travel' | 'video' | 'inbox';
+
+export type SaveVaultNotePayload = {
+	title: string;
+	content: string;
+	category: VaultSaveCategory;
+	question?: string;
+	source_kind?: 'answer' | 'discuss' | 'chat';
+	source_id?: string;
+	sources?: Array<{ title?: string; url?: string }>;
+	illustration_url?: string;
+	idempotency_key?: string;
+};
+
+export type SaveVaultNoteResult = {
+	ok: boolean;
+	path: string;
+	category: VaultSaveCategory;
+	label: string;
+	action: 'created' | 'deduped';
+};
+
+const call = async <T>(token: string, path: string, init?: RequestInit): Promise<T> => {
 	const res = await fetch(`${WEBUI_API_BASE_URL}/vault${path}`, {
-		headers: { Accept: 'application/json', authorization: `Bearer ${token}` }
+		...init,
+		headers: {
+			Accept: 'application/json',
+			authorization: `Bearer ${token}`,
+			...(init?.body ? { 'Content-Type': 'application/json' } : {}),
+			...(init?.headers ?? {})
+		}
 	});
 	if (!res.ok) {
 		const body = await res.json().catch(() => ({}));
-		throw body?.detail ?? `${res.status} ${res.statusText}`;
+		throw new Error(body?.detail ?? `${res.status} ${res.statusText}`);
 	}
 	return res.json();
 };
@@ -38,6 +66,12 @@ export const searchVaultNotes = (token: string, query: string, limit = 8) =>
 
 export const getVaultNote = (token: string, path: string) =>
 	call<VaultNote>(token, `/note?path=${encodeURIComponent(path)}`);
+
+export const saveVaultNote = (token: string, payload: SaveVaultNotePayload) =>
+	call<SaveVaultNoteResult>(token, '/save', {
+		method: 'POST',
+		body: JSON.stringify(payload)
+	});
 
 /** The attachment a note becomes: an inline document (the chat's context) that names its path. */
 export const vaultNoteAttachment = (note: VaultNote) => ({

@@ -2,14 +2,14 @@
 	import { toast } from 'svelte-sonner';
 
 	import type { ModeCard, ModeIllustration } from '$lib/apis/discussions';
+	import type { VaultSaveCategory } from '$lib/apis/vault';
 	import { now } from '$lib/components/teams/clock';
 	import { cardFailureText } from '$lib/utils/html-card';
 	import { cardDesigning, cardHtml, pictureError, pictureState } from './model';
 
 	/**
-	 * 「生成 HTML 卡片」 / 「生成配图」 for a finished answer (精答) or conclusion (讨论台): nothing makes
-	 * either on its own any more. Each chip asks for it once; the page follows the run's own
-	 * `card` / `illustration` as they move (the chips go once there is one).
+	 * 「生成 HTML 卡片」 / 「生成配图」 / 「存进笔记库」 for a finished answer (精答) or conclusion (讨论台):
+	 * nothing runs on its own. Each chip asks once on user click.
 	 */
 	export let card: ModeCard | null | undefined = null;
 	export let illustration: ModeIllustration | null | undefined = null;
@@ -17,9 +17,25 @@
 	export let pictureAllowed = true;
 	export let onCard: () => Promise<unknown>;
 	export let onPicture: () => Promise<unknown>;
+	/** Optional admin-only one-click save to Obsidian vault. */
+	export let vaultAllowed = false;
+	export let onSaveVault:
+		| ((category: VaultSaveCategory) => Promise<{ path: string; label?: string; action?: string }>)
+		| null = null;
+
+	const VAULT_CHOICES: Array<{ id: VaultSaveCategory; label: string }> = [
+		{ id: 'knowledge', label: '知识库' },
+		{ id: 'travel', label: '旅行' },
+		{ id: 'video', label: '视频选题' },
+		{ id: 'inbox', label: '收件箱' }
+	];
 
 	let startingCard = false;
 	let startingPicture = false;
+	let pickingVault = false;
+	let savingVault = false;
+	let savedPath = '';
+	let vaultFailed = false;
 
 	$: designing = startingCard || cardDesigning(card, $now);
 	$: cardFailed = !designing && (card?.status === 'failed' || card?.status === 'skipped');
@@ -42,6 +58,27 @@
 		} finally {
 			if (which === 'card') startingCard = false;
 			else startingPicture = false;
+		}
+	};
+
+	const saveTo = async (category: VaultSaveCategory) => {
+		if (!onSaveVault || savingVault) return;
+		savingVault = true;
+		vaultFailed = false;
+		try {
+			const res = await onSaveVault(category);
+			savedPath = res?.path || '';
+			pickingVault = false;
+			toast.success(
+				res?.action === 'deduped'
+					? `已在笔记库中：${savedPath}`
+					: `已存进笔记库：${savedPath}`
+			);
+		} catch (e: any) {
+			vaultFailed = true;
+			toast.error(e?.message || (typeof e === 'string' ? e : '存进笔记库失败，请稍后重试'));
+		} finally {
+			savingVault = false;
 		}
 	};
 </script>
@@ -73,4 +110,41 @@
 	>
 		{drawing ? '配图中…' : picture === 'failed' ? '重新配图' : '生成配图'}
 	</button>
+{/if}
+{#if vaultAllowed && onSaveVault}
+	{#if pickingVault}
+		<span class="inline-flex flex-wrap items-center gap-1" role="group" aria-label="选择存入 Obsidian 分类" data-save-vault-picker>
+			{#each VAULT_CHOICES as item (item.id)}
+				<button
+					type="button"
+					class="dc-chip"
+					disabled={savingVault}
+					data-save-vault-cat={item.id}
+					on:click={() => saveTo(item.id)}
+				>
+					{savingVault ? '存入中…' : item.label}
+				</button>
+			{/each}
+			<button
+				type="button"
+				class="dc-chip !px-2"
+				disabled={savingVault}
+				aria-label="取消存入笔记库"
+				on:click={() => (pickingVault = false)}
+			>
+				×
+			</button>
+		</span>
+	{:else}
+		<button
+			type="button"
+			class="dc-chip {vaultFailed ? '!text-amber-700 dark:!text-amber-300' : savedPath ? '!text-emerald-700 dark:!text-emerald-300' : ''}"
+			disabled={savingVault}
+			title={savedPath ? `已保存：${savedPath}（点此可另存到其他分类）` : '把这份结论沉淀进 Obsidian 笔记库'}
+			data-save-vault={savingVault ? 'saving' : savedPath ? 'saved' : vaultFailed ? 'failed' : 'idle'}
+			on:click={() => (pickingVault = true)}
+		>
+			{savingVault ? '存入中…' : savedPath ? '已存笔记库' : vaultFailed ? '重试存笔记' : '存进笔记库'}
+		</button>
+	{/if}
 {/if}

@@ -3,6 +3,7 @@
 	import { toast } from 'svelte-sonner';
 
 	import type { DiscussAsk } from '$lib/apis/discussions';
+	import type { VaultSaveCategory } from '$lib/apis/vault';
 	import { copyToClipboard } from '$lib/utils';
 	import ReportMarkdown from '$lib/components/teams/ReportMarkdown.svelte';
 	import { now } from '$lib/components/teams/clock';
@@ -43,6 +44,8 @@
 		card: () => Promise<unknown>;
 		picture: () => Promise<unknown>;
 		pictureAllowed: boolean;
+		vaultAllowed?: boolean;
+		saveVault?: ((category: VaultSaveCategory) => Promise<{ path: string; label?: string; action?: string }>) | null;
 	} | null = null;
 
 	$: conclusion = ask.conclusion;
@@ -130,6 +133,8 @@
 					pictureAllowed={finish.pictureAllowed}
 					onCard={finish.card}
 					onPicture={finish.picture}
+					vaultAllowed={Boolean(finish.vaultAllowed)}
+					onSaveVault={finish.saveVault ?? null}
 				/>
 			{/if}
 			{#if conclusion.content && state !== 'streaming'}

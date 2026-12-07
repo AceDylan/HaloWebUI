@@ -206,6 +206,14 @@ async def _notify(request):
     return _json_response(result)
 
 
+async def _vault_save(request):
+    from . import vault_save
+
+    data = await _body(request)
+    owner = _owner(request) or "admin"
+    return _json_response(await asyncio.to_thread(vault_save.save_conclusion, data, owner=owner))
+
+
 async def _snapshot(request):
     from .teams import snapshot
 
@@ -631,6 +639,7 @@ def install(app: Any, adapter: Any) -> None:
     router.add_get(base + "/plan/progress", _wrap(adapter, _plan_progress))
     router.add_post(base + "/plan", _wrap(adapter, _plan))
     router.add_post(base + "/inspect", _wrap(adapter, _inspect))
+    router.add_post(base + "/vault-save", _wrap(adapter, _vault_save))
     router.add_post(base + "/notify", _wrap(adapter, _notify))
     router.add_post(base + "/studio-ask", _wrap(adapter, _studio_ask_start))
     router.add_get(base + "/studio-ask/{job_id:[0-9a-f]{32}}", _wrap(adapter, _studio_ask_get))

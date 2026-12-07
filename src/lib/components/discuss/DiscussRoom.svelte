@@ -26,6 +26,7 @@
 		type Discussion
 	} from '$lib/apis/discussions';
 	import { copyToClipboard } from '$lib/utils';
+	import { saveVaultNote, type VaultSaveCategory } from '$lib/apis/vault';
 	import { WEBUI_API_BASE_URL } from '$lib/constants';
 	import { isHermesAgentModel } from '$lib/utils/hermes';
 	import { handOff, HANDOFF_PATH } from '$lib/utils/handoff';
@@ -294,6 +295,25 @@
 	};
 	const finishFor = (ask: DiscussAsk) => ({
 		pictureAllowed: studioAllowed,
+		vaultAllowed: $user?.role === 'admin',
+		saveVault: async (category: VaultSaveCategory) => {
+			if (!ask.conclusion?.content) throw new Error('还没有可保存的结论');
+			const sources =
+				ask.research?.status === 'done'
+					? ask.research.sources.slice(0, 12).map((s) => ({ title: s.title, url: s.url }))
+					: [];
+			return saveVaultNote(localStorage.token, {
+				title: ask.question?.slice(0, 80) || title || '讨论台结论',
+				content: ask.conclusion.content,
+				category,
+				question: ask.question,
+				source_kind: 'discuss',
+				source_id: `${chatId}:${ask.id}`,
+				sources,
+				illustration_url: ask.illustration?.status === 'ready' ? (ask.illustration.url ?? '') : '',
+				idempotency_key: `discuss:${chatId}:${ask.id}:${category}`
+			});
+		},
 		card: async () => {
 			const out = await makeDiscussionCard(localStorage.token, chatId, ask.id);
 			const now = asks.find((a) => a.id === ask.id) ?? ask;

@@ -429,7 +429,8 @@ def test_lock_timeout_retries_once_and_permanent_refusal_is_visible(pkg, team_id
         return real(script, slug, run_dir, deadline, command, *args, body=body)
 
     monkeypatch.setattr(archive, "_cli", cli)
-    monkeypatch.setattr(archive.time, "sleep", sleeps.append)
+    # time.sleep is global and subprocess.wait polls with millisecond sleeps: count only the retry wait.
+    monkeypatch.setattr(archive.time, "sleep", lambda s: s >= 1 and sleeps.append(s))
     entry = archive.run(slug)
     assert sleeps == [3] and len(writes) == 4
     assert entry["status"] == "failed" and "拒绝写入" in entry["error"]
@@ -574,7 +575,7 @@ def test_release_defers_archive_and_notifies_with_terminal_evidence(
         monkeypatch.setattr(projects, "merge", lambda *a: {"sha": "a" * 40})
         monkeypatch.setattr(projects, "push", lambda *a: None)
         monkeypatch.setattr(deploy, "_wait_for_ci", lambda *a, **kw: ("https://example.test/ci", 123))
-        monkeypatch.setattr(deploy, "_run_deploy_command", lambda *a: None)
+        monkeypatch.setattr(deploy, "_run_deploy_command", lambda *a, **kw: None)
         monkeypatch.setattr(projects, "discard", lambda *a, **kw: calls.append("cleanup"))
 
         def verify(*args):

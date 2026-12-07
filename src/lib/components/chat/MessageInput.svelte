@@ -12,6 +12,7 @@
 	import { toast } from 'svelte-sonner';
 	import { v4 as uuidv4 } from 'uuid';
 	import { isVideoFile, videoContactSheet } from '$lib/utils/video-contact-sheet';
+	import { insertPromptBody } from '$lib/utils/hermes-commands';
 
 	import { onMount, tick, getContext, createEventDispatcher, onDestroy, afterUpdate } from 'svelte';
 	const dispatch = createEventDispatcher();
@@ -1279,6 +1280,7 @@
 							bind:this={commandsElement}
 							bind:prompt
 							bind:files
+							hermes={showHermesOptions}
 							insertTextHandler={insertTextIntoTextareaPrompt}
 							on:upload={(e) => {
 								dispatch('upload', e.detail);
@@ -2003,11 +2005,10 @@
 										>
 											<QuickCommands
 												imageMode={isChatImageMode(imageGenerationEnabled, primarySelectedModel)}
+												hermes={showHermesOptions}
 												on:select={async (e) => {
 													const chip = e.detail;
-													const body = (chip?.content ?? '').replace(/\s+$/, '');
-													const current = (prompt ?? '').trim();
-													prompt = current ? `${body}\n${current}` : `${body}\n`;
+													prompt = insertPromptBody(prompt, chip?.content ?? '');
 													if (chip?.config) pendingImageTemplateConfig = chip.config;
 													await tick();
 													const chatInput = document.getElementById('chat-input');

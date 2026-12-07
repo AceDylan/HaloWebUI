@@ -10,6 +10,8 @@
 	export let prompt = '';
 	export let files = [];
 	export let insertTextHandler = async (_text: string) => {};
+	// The chat talks to Hermes: "/" at the start of the message also completes its commands.
+	export let hermes = false;
 
 	let commandElement = null;
 	let query = '';
@@ -46,6 +48,7 @@
 	}
 
 	$: show = ['/', '#', '@', '$'].includes(triggerChar);
+	$: hermesQuery = hermes && /^\s*\/[\w-]*$/.test(prompt ?? '') ? query : null;
 
 	export const selectUp = () => {
 		commandElement?.selectUp?.();
@@ -65,6 +68,7 @@
 						<Prompts
 							bind:this={commandElement}
 							query={query}
+							{hermesQuery}
 							onSelect={async (event) => {
 								const { type, data } = event;
 								if (type === 'prompt') {

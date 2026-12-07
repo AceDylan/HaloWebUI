@@ -35,7 +35,7 @@ const settle = async () => {
 	await new Promise((resolve) => setTimeout(resolve, 20));
 	await tick();
 };
-const mount = async (imageMode = true, cached = true) => {
+const mount = async (imageMode = true, cached = true, hermes = false) => {
 	settings.set({});
 	settingsRevision.set(0);
 	vi.mocked(updateUserSettings).mockImplementation(async (_token, patch) => ({
@@ -49,7 +49,7 @@ const mount = async (imageMode = true, cached = true) => {
 	document.body.appendChild(target);
 	app = new QuickCommands({
 		target,
-		props: { imageMode },
+		props: { imageMode, hermes },
 		context: new Map([['i18n', writable({ t: (key: string) => key })]])
 	});
 	app.$on('select', (event) => selected(event.detail));
@@ -339,5 +339,45 @@ describe.each([true, false])('persistent prompt sorting (imageMode=%s)', (imageM
 			ui: { [orderKey]: listedIds() },
 			revision: 42
 		});
+	});
+});
+
+describe('Hermes commands in the chat prompt picker', () => {
+	const commands = () =>
+		Array.from(document.querySelectorAll('[data-hermes-command]')).map((el) =>
+			el.getAttribute('data-hermes-command')
+		);
+
+	it('lists the commands above the prompts and hands the picked one over as the content', async () => {
+		await mount(false, true, true);
+		await open();
+		expect(commands()).toContain('/officlaude');
+		expect(commands()).toContain('/ed');
+		expect(document.body.textContent).toContain('Chat only');
+		await search('额度');
+		expect(commands()).toEqual(['/ed']);
+		(document.querySelector('[data-hermes-command="/ed"]') as HTMLButtonElement).click();
+		await settle();
+		expect(selected).toHaveBeenCalledWith({ name: '剩余额度', content: '/ed' });
+		expect(document.querySelector('[role="dialog"]')).toBeFalsy();
+	});
+
+	it('shows no commands for other models, in image mode or while sorting', async () => {
+		await mount(false, true, false);
+		await open();
+		expect(commands()).toEqual([]);
+		app.$destroy();
+		target.remove();
+		await mount(true, true, true);
+		await open();
+		expect(commands()).toEqual([]);
+		app.$destroy();
+		target.remove();
+		await mount(false, true, true);
+		prompts.set(chatPrompts as never);
+		await open();
+		button('Sort prompts').click();
+		await settle();
+		expect(commands()).toEqual([]);
 	});
 });

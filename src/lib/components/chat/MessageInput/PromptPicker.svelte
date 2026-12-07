@@ -14,6 +14,7 @@
 	import { getPrompts } from '$lib/apis/prompts';
 	import { saveUserSettingsPatch } from '$lib/utils/user-settings';
 	import { chatPromptKey, orderPrompts, movePrompt } from '$lib/utils/prompt-order';
+	import { searchHermesCommands, type HermesCommand } from '$lib/utils/hermes-commands';
 	import Sparkles from '$lib/components/icons/Sparkles.svelte';
 	import Photo from '$lib/components/icons/Photo.svelte';
 	import Search from '$lib/components/icons/Search.svelte';
@@ -26,6 +27,8 @@
 	export let imageMode = false;
 	// The image studio hides the "manage" link: it is already on that page.
 	export let showManage = true;
+	// The chat talks to Hermes: its slash commands are offered above the prompts.
+	export let hermes = false;
 	let orderKey: 'imagePromptOrder' | 'chatPromptOrder';
 	let open = false;
 	let sorting = false;
@@ -90,6 +93,7 @@
 		(template) => template.id
 	);
 	$: matches = filterImageTemplates(templates, { query });
+	$: commandMatches = hermes && !imageMode && !sorting ? searchHermesCommands(query) : [];
 	$: canManage =
 		$user?.role === 'admin' ||
 		Boolean(
@@ -135,6 +139,12 @@
 		} finally {
 			saving = false;
 		}
+	};
+
+	const selectCommand = async (item: HermesCommand) => {
+		open = false;
+		await tick();
+		dispatch('select', { name: item.label, content: item.command });
 	};
 
 	const selectTemplate = async (template: ImageTemplate) => {
@@ -248,6 +258,41 @@
 				class="min-h-0 flex-1 space-y-2 overflow-y-auto overscroll-contain px-4 pb-4"
 				aria-busy={loading}
 			>
+				{#if commandMatches.length > 0}
+					<section aria-label="Hermes 命令" data-hermes-commands>
+						<h3 class="pb-1.5 text-xs font-medium text-gray-500 dark:text-gray-400">Hermes 命令</h3>
+						<div class="grid grid-cols-1 gap-1.5 min-[600px]:grid-cols-2">
+							{#each commandMatches as item (item.command)}
+								<button
+									type="button"
+									class="min-h-11 min-w-0 rounded-xl border border-gray-200 px-3 py-2 text-left transition hover:border-primary-300 hover:bg-primary-50 dark:border-gray-700 dark:hover:border-primary-500/50 dark:hover:bg-primary-500/10"
+									aria-label={`${item.command} ${item.label}`}
+									title={item.hint}
+									data-hermes-command={item.command}
+									on:click={() => selectCommand(item)}
+								>
+									<span class="flex min-w-0 items-baseline gap-2">
+										<span
+											class="shrink-0 font-mono text-sm font-medium text-primary-700 dark:text-primary-300"
+											>{item.command}</span
+										>
+										<span class="truncate text-xs text-gray-600 dark:text-gray-300"
+											>{item.label}</span
+										>
+									</span>
+									<span class="mt-0.5 block truncate text-xs text-gray-500 dark:text-gray-400"
+										>{item.hint}</span
+									>
+								</button>
+							{/each}
+						</div>
+					</section>
+					{#if matches.length > 0 || loadFailed || loading}
+						<h3 class="pt-2 text-xs font-medium text-gray-500 dark:text-gray-400">
+							{$i18n.t('Prompts')}
+						</h3>
+					{/if}
+				{/if}
 				{#if loadFailed}
 					<div class="py-6 text-center text-sm" role="alert">
 						<p>
@@ -259,7 +304,7 @@
 							on:click={loadTemplates}>{$i18n.t('Retry')}</button
 						>
 					</div>
-				{:else if !loading && matches.length === 0}
+				{:else if !loading && matches.length === 0 && (commandMatches.length === 0 || templates.length === 0)}
 					<p class="py-8 text-center text-sm text-gray-500 dark:text-gray-400">
 						{$i18n.t(
 							imageMode

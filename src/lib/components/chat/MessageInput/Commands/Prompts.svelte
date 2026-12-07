@@ -2,6 +2,7 @@
 	import Tooltip from '$lib/components/common/Tooltip.svelte';
 	import { getPrompts } from '$lib/apis/prompts';
 	import { config } from '$lib/stores';
+	import { completeHermesCommand } from '$lib/utils/hermes-commands';
 	import { getContext, onDestroy } from 'svelte';
 
 	const i18n = getContext('i18n');
@@ -9,6 +10,8 @@
 	export let query = '';
 	export let onSelect = (_event) => {};
 	export let filteredItems = [];
+	// What follows "/" when the message is only that: Hermes commands completing it (null: none).
+	export let hermesQuery: string | null = null;
 
 	let selectedPromptIdx = 0;
 	let items = [];
@@ -69,7 +72,22 @@
 		})
 		.sort((a, b) => (a.name || a.command || '').localeCompare(b.name || b.command || ''));
 
-	$: if (query) {
+	$: commandItems =
+		hermesQuery === null
+			? []
+			: completeHermesCommand(hermesQuery).map((item) => ({
+					id: item.command,
+					command: item.command,
+					name: item.label,
+					hint: item.hint,
+					// The space lets the task follow on the same line.
+					content: `${item.command} `,
+					isHermesCommand: true
+				}));
+	// Commands first: they only show while the message is just "/…".
+	$: options = [...commandItems, ...filteredItems];
+
+	$: if (query !== undefined) {
 		selectedPromptIdx = 0;
 	}
 
@@ -85,24 +103,51 @@
 	};
 
 	export const selectDown = () => {
-		selectedPromptIdx = Math.min(selectedPromptIdx + 1, filteredItems.length - 1);
+		selectedPromptIdx = Math.min(selectedPromptIdx + 1, options.length - 1);
 	};
 
 	export const select = () => {
-		const command = filteredItems[selectedPromptIdx];
+		const command = options[selectedPromptIdx];
 		if (command) {
 			onSelect({ type: 'prompt', data: command });
 		}
 	};
 </script>
 
-<div class="px-2 text-xs text-gray-500 py-1">
-	{items.length > 0 ? $i18n.t('Prompts') : $i18n.t('Prompt suggestions')}
-</div>
+{#if commandItems.length > 0}
+	<div class="px-2 text-xs text-gray-500 py-1">Hermes 命令</div>
+	<div class="space-y-0.5 scrollbar-hidden">
+		{#each commandItems as item, promptIdx (item.id)}
+			<button
+				class="px-3 py-1 rounded-xl w-full text-left {promptIdx === selectedPromptIdx
+					? 'bg-gray-50 dark:bg-gray-800 selected-command-option-button'
+					: ''} truncate"
+				type="button"
+				title={item.hint}
+				data-hermes-command={item.command}
+				on:click={() => onSelect({ type: 'prompt', data: item })}
+				on:mousemove={() => {
+					selectedPromptIdx = promptIdx;
+				}}
+				data-selected={promptIdx === selectedPromptIdx}
+			>
+				<span class="font-medium text-black dark:text-gray-100">{item.command}</span>
+				<span class="text-xs text-gray-600 dark:text-gray-100"> {item.name} · {item.hint}</span>
+			</button>
+		{/each}
+	</div>
+{/if}
+
+{#if filteredItems.length > 0 || commandItems.length === 0}
+	<div class="px-2 text-xs text-gray-500 py-1">
+		{items.length > 0 ? $i18n.t('Prompts') : $i18n.t('Prompt suggestions')}
+	</div>
+{/if}
 
 {#if filteredItems.length > 0}
 	<div class="space-y-0.5 scrollbar-hidden">
-		{#each filteredItems as promptItem, promptIdx}
+		{#each filteredItems as promptItem, index}
+			{@const promptIdx = index + commandItems.length}
 			<Tooltip content={promptItem.name} placement="top-start">
 				<button
 					class="px-3 py-1 rounded-xl w-full text-left {promptIdx === selectedPromptIdx
@@ -134,7 +179,7 @@
 			</Tooltip>
 		{/each}
 	</div>
-{:else}
+{:else if commandItems.length === 0}
 	<div class="px-3 py-2 text-sm text-gray-500 dark:text-gray-400">
 		{#if items.length === 0 && defaultSuggestionItems.length === 0}
 			{$i18n.t('No prompt suggestions available yet.')}

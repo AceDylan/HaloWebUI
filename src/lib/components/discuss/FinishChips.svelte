@@ -74,9 +74,10 @@
 					? `已在笔记库中：${savedPath}`
 					: `已存进笔记库：${savedPath}`
 			);
-		} catch (e: any) {
+		} catch (e: unknown) {
 			vaultFailed = true;
-			toast.error(e?.message || (typeof e === 'string' ? e : '存进笔记库失败，请稍后重试'));
+			const msg = e instanceof Error ? e.message : typeof e === 'string' ? e : '';
+			toast.error(msg || '存进笔记库失败，请稍后重试');
 		} finally {
 			savingVault = false;
 		}

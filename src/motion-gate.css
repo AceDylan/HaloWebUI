@@ -85,3 +85,24 @@
 		opacity: 0.35;
 	}
 }
+
+/* Nobody has used the page for a minute (lib/components/scifi/motion-rest.ts puts
+   halo-motion-rest on <html>): the endless backdrop decoration holds still where it is, so a page
+   left open stops costing the main thread; the first pointer, key, wheel or scroll lets it go on.
+   Pausing keeps every frame's look. Signs of work (a reply being written, a tool, a spinner, a
+   streaming turn) are not in this list and keep moving. */
+html.halo-motion-rest
+	:is(.halo-scifi-floor, .halo-scifi-nebula, .halo-orbit, .halo-reactor, .halo-orb, .halo-emblem),
+html.halo-motion-rest :is(.halo-orbit, .halo-reactor, .halo-orb, .halo-emblem) *,
+html.halo-motion-rest :is(.halo-orbit, .halo-reactor, .halo-orb, .halo-emblem)::before,
+html.halo-motion-rest :is(.halo-orbit, .halo-reactor, .halo-orb, .halo-emblem)::after,
+html.halo-motion-rest :is(.halo-orbit, .halo-reactor, .halo-orb, .halo-emblem) *::before,
+html.halo-motion-rest :is(.halo-orbit, .halo-reactor, .halo-orb, .halo-emblem) *::after,
+html.halo-motion-rest [data-halo-main]::before,
+html.halo-motion-rest [data-halo-main]::after,
+html.halo-motion-rest .halo-mode-eyebrow::before,
+html.halo-motion-rest :is(.halo-page-icon, .glass-icon-badge)::after,
+html.halo-motion-rest :is(.halo-composer, [data-scifi-conduit]):not([data-halo-live])::after,
+html.halo-motion-rest [data-image-studio-results] .workspace-empty-state > div:first-child::after {
+	animation-play-state: paused !important;
+}

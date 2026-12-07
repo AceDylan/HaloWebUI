@@ -114,7 +114,9 @@ const workTabCount = (root: HTMLElement) =>
 			?.querySelector('.hr-tab-dirty')
 	);
 
-beforeEach(() => {
+beforeEach(async () => {
+	// the page keeps the last routing it read for the next visit: each test reads its own
+	(await import('./HermesRouting.svelte')).forgetLastHermesRouting();
 	api.getHermesStatus.mockResolvedValue({ version: '0.21.2', status: 'ok', platforms: [] });
 	api.getHermesRouting.mockResolvedValue(snapshot());
 	api.getHermesAgyPrefs.mockRejectedValue(new Error('no agy'));
@@ -145,6 +147,8 @@ describe('/work strategy editor', () => {
 		target!.remove();
 
 		api.getHermesWorkConfig.mockResolvedValue(legacyResponse());
+		// another gateway: nothing read from the first one shows first
+		(await import('./HermesRouting.svelte')).forgetLastHermesRouting();
 		const old = await mount('[data-jump="work"]');
 		expect(old.querySelector('[data-work-strategy]')).toBeFalsy();
 		expect(text(old.querySelector('[data-lane="work"]'))).toContain('codex');

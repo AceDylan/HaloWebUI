@@ -3242,7 +3242,7 @@ html.halo-scifi.dark .halo-page-notice {
 	animation: halo-vt-out 120ms ease-out both;
 }
 ::view-transition-new(halo-main) {
-	animation: halo-vt-in 300ms var(--ease-out-expo) both;
+	animation: halo-vt-in 200ms var(--ease-out-expo) both;
 }
 ::view-transition-group(halo-main) {
 	animation-duration: 0s;

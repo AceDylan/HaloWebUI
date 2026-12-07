@@ -4,11 +4,13 @@
 	 * viewer, a little twinkle, a few pixels of pointer parallax on desktop. In the dark a few
 	 * near stars flare into four-point spikes and now and then a meteor crosses. A `halo:warp`
 	 * window event turns the drift into a jump for a moment (stars streak, speed ramps up and
-	 * down, the centre flashes). Hidden tabs stop drawing; reduced motion gets one still frame.
+	 * down, the centre flashes). Hidden tabs and a page nobody is using (motion-rest.ts) stop
+	 * drawing; reduced motion gets one still frame.
 	 * Decoration only: aria-hidden, no input.
 	 */
 	import { onMount } from 'svelte';
 	import { WARP_EVENT } from './scifi';
+	import { motionRest } from './motion-rest';
 
 	/** 'auto' follows the page (light → ink specks, dark → starlight); 'dark' always starlight. */
 	export let tone: 'auto' | 'dark' = 'auto';
@@ -37,7 +39,8 @@
 			last = 0,
 			warpFrom = 0,
 			warpUntil = 0,
-			skip = false;
+			skip = false,
+			resting = false;
 		let px = 0,
 			py = 0,
 			tx = 0,
@@ -205,7 +208,7 @@
 
 		const loop = (now: number) => {
 			frame = 0;
-			if (document.hidden || reduced.matches) return;
+			if (document.hidden || reduced.matches || resting) return;
 			const dt = last ? Math.min(0.05, (now - last) / 1000) : 0;
 			// phones draw every other frame: same motion, half the battery
 			skip = phone && !skip;
@@ -218,7 +221,7 @@
 			frame = requestAnimationFrame(loop);
 		};
 		const start = () => {
-			if (frame || document.hidden) return;
+			if (frame || document.hidden || resting) return;
 			if (reduced.matches) {
 				draw(performance.now(), 0);
 				return;
@@ -249,6 +252,11 @@
 
 		const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(resize) : null;
 		ro?.observe(host);
+		const stopResting = motionRest.subscribe((on) => {
+			resting = on;
+			if (on) stop();
+			else start();
+		});
 		resize();
 		start();
 		window.addEventListener('pointermove', onPointer, { passive: true });
@@ -257,6 +265,7 @@
 		const onReduced = () => (stop(), start());
 		reduced.addEventListener?.('change', onReduced);
 		return () => {
+			stopResting();
 			stop();
 			ro?.disconnect();
 			window.removeEventListener('pointermove', onPointer);

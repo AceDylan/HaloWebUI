@@ -509,28 +509,28 @@ html.halo-scifi .halo-modal {
 
 /* ------------------------------------------------------------------ page change: a short jump
    The transition pseudo-elements hang off <html> itself (no space before ::view-transition-*).
-   Desktop only: phones keep halo.css's light slide, a blurred full-page snapshot costs them. */
+   Desktop only: phones keep halo.css's light slide. Scale and fade only, and short: a blurred
+   full-page snapshot was a filter pass over the whole panel on every frame, and the page does not
+   take clicks until the transition ends (2026-12-07: 220 + 460 ms with blur read as lag). */
 
 @media (pointer: fine) {
 	html.halo-scifi::view-transition-old(halo-main) {
-		animation: scifi-jump-out 220ms cubic-bezier(0.4, 0, 1, 1) both;
+		animation: scifi-jump-out 120ms cubic-bezier(0.4, 0, 1, 1) both;
 	}
 	html.halo-scifi::view-transition-new(halo-main) {
-		animation: scifi-jump-in 460ms cubic-bezier(0.16, 1, 0.3, 1) both;
+		animation: scifi-jump-in 240ms cubic-bezier(0.16, 1, 0.3, 1) both;
 	}
 }
 @keyframes scifi-jump-out {
 	to {
 		opacity: 0;
-		transform: scale(1.05);
-		filter: blur(8px);
+		transform: scale(1.03);
 	}
 }
 @keyframes scifi-jump-in {
 	from {
 		opacity: 0;
-		transform: scale(0.96);
-		filter: blur(10px) brightness(1.4);
+		transform: scale(0.97);
 	}
 }
 

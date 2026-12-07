@@ -30,6 +30,9 @@
 			textEl.scrollWidth - textEl.clientWidth > 1 || textEl.scrollHeight - textEl.clientHeight > 1;
 	};
 
+	// Watching an element reports it once it has been laid out, so with an observer that report
+	// is the measurement: reading the sizes straight after mounting forced a layout of the page
+	// mid-mount (one per tooltip in a list).
 	const observeTextEl = () => {
 		if (!resizeObserver || !textEl) return;
 		resizeObserver.disconnect();
@@ -45,7 +48,7 @@
 		}
 
 		await tick();
-		measureOverflow();
+		if (!resizeObserver) measureOverflow();
 	});
 
 	onDestroy(() => {
@@ -58,7 +61,7 @@
 		className;
 		tick().then(() => {
 			observeTextEl();
-			measureOverflow();
+			if (!resizeObserver) measureOverflow();
 		});
 	}
 

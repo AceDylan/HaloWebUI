@@ -2,8 +2,8 @@
 	/**
 	 * The landing page's centred core and full ring of evenly spaced holographic models.
 	 * Nodes, links and docks circle clockwise in 90 seconds on a fine-pointer desktop, pausing on
-	 * hover, focus or a swap; touch screens, narrow windows and reduced motion hold the ring
-	 * still (reduced motion at the initial angles). Labels stay below nodes, the greeting below
+	 * hover, focus, a swap or while nobody is using the page (motion-rest.ts); touch screens,
+	 * narrow windows and reduced motion hold the ring still (reduced motion at the initial angles). Labels stay below nodes, the greeting below
 	 * the stage in normal flow. One tap picks the model for the new chat (the menu top left
 	 * stays the full list) and the two trade places on screen: the picked node locks on, flies
 	 * an arc into the core on a beam while the stars jump, the core flashes and rings out, and
@@ -19,6 +19,7 @@
 	import Photo from '$lib/components/icons/Photo.svelte';
 	import { hudClock } from '$lib/components/scifi/clock';
 	import { warp } from '$lib/components/scifi/scifi';
+	import { motionRest } from '$lib/components/scifi/motion-rest';
 	import { getModelBaseName, getModelConnectionName } from '$lib/utils/model-display';
 	import { getModelSelectionId } from '$lib/utils/model-identity';
 	import { modelDeck, modelDeckKind, modelDeckSize, type DeckKind } from '$lib/utils/model-deck';
@@ -116,7 +117,9 @@
 		const angle = angles[seats.ring.indexOf(id)] ?? 0;
 		const at = orbitPoint(f, angle);
 		const depth = Math.sin((angle * Math.PI) / 180);
-		return { ...at, scale: 1, depth: 1 + depth * 0.06 };
+		// In steps of 0.005 (a third of a pixel on the sphere): --depth is inherited, so each new
+		// value restyles the whole node, and while the ring turns it would change every frame.
+		return { ...at, scale: 1, depth: Math.round((1 + depth * 0.06) * 200) / 200 };
 	};
 	const transformOf = (p: { x: number; y: number; scale: number }, f: OrbitFrame) =>
 		`translate(${p.x - f.node / 2}px, ${p.y - f.node / 2}px) scale(${p.scale})`;
@@ -129,6 +132,9 @@
 	// motion-gate.css stops its light. A pick still flies unless motion is reduced.
 	const STILL_QUERY =
 		'(prefers-reduced-motion: reduce), (max-width: 767px), (hover: none) and (pointer: coarse)';
+	// The ring moves 4° a second, under a pixel a frame: re-placing it about 30 times a second
+	// looks the same as 60 and halves the restyling (each step moves 8 seats and 16 paths).
+	const TURN_STEP_MS = 30;
 	let flying = false;
 	let swapVersion = 0;
 	const flights = new Set<Animation>();
@@ -140,11 +146,13 @@
 		let raf = 0;
 		let last: number | null = null;
 		const advance = (now: number) => {
-			if (hovered || hot || flying || !w || !h) {
+			if (hovered || hot || flying || $motionRest || !w || !h) {
 				last = null;
-			} else {
+			} else if (last === null) {
+				last = now;
+			} else if (now - last >= TURN_STEP_MS) {
 				// Discard hidden-tab time rather than catching up on a suspended orbit.
-				if (last !== null) spin = (spin + Math.min(50, Math.max(0, now - last)) * 360 / 90000) % 360;
+				spin = (spin + Math.min(50, Math.max(0, now - last)) * 360 / 90000) % 360;
 				last = now;
 			}
 			raf = requestAnimationFrame(advance);
@@ -440,7 +448,10 @@
 					class:is-core={isCore}
 					class:is-back={!isCore && seat.y < frame.cy}
 					data-accent={card.accent}
-					style="transform: {transformOf(seat, frame)}; --d: {index}; --depth: {seat.depth}; --unit: {frame.ringUnit}"
+					style:transform={transformOf(seat, frame)}
+					style:--d={index}
+					style:--depth={seat.depth}
+					style:--unit={frame.ringUnit}
 					bind:this={seatEls[card.id]}
 				>
 					<button

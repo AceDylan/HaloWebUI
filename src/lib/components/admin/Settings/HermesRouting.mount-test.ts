@@ -199,7 +199,9 @@ const toggleWorkReview = (root: HTMLElement, checked: boolean) => {
 	input.dispatchEvent(new Event('change'));
 };
 
-beforeEach(() => {
+beforeEach(async () => {
+	// the page keeps the last routing it read for the next visit: each test reads its own
+	(await import('./HermesRouting.svelte')).forgetLastHermesRouting();
 	api.getHermesStatus.mockResolvedValue({
 		version: '0.21.2',
 		status: 'ok',
@@ -421,6 +423,44 @@ describe('Hermes 模型 settings', () => {
 			() => text(root.querySelector('.hr-bar')).includes('没有未保存的改动'),
 			'clean bar'
 		);
+	});
+
+	it('shows the last read at once when coming back, then the fresh one', async () => {
+		await mount();
+		app.$destroy();
+		target.remove();
+		// the gateway is slow this time: the page does not wait for it
+		let answer: (v: ReturnType<typeof snapshot>) => void = () => {};
+		api.getHermesRouting.mockImplementation(() => new Promise((r) => (answer = r)));
+		const root = await mount();
+		expect(root.querySelector('[data-section="main"]')).toBeTruthy();
+		expect(text(root.querySelector('[data-lane="chat"]'))).toBe(
+			'对话 deepseek-chat gpt-chat gemini-chat 思考 高'
+		);
+		answer(snapshot({ routing: { ...routing(), main: 'gemini-chat', fallback: [] }, revision: 'rev-2' }));
+		await waitFor(
+			() => text(root.querySelector('[data-lane="chat"]')).startsWith('对话 gemini-chat'),
+			'fresh routing'
+		);
+	});
+
+	it('keeps an edit begun on the last read and saves it at that revision', async () => {
+		await mount();
+		app.$destroy();
+		target.remove();
+		let answer: (v: ReturnType<typeof snapshot>) => void = () => {};
+		api.getHermesRouting.mockImplementation(() => new Promise((r) => (answer = r)));
+		const root = await mount();
+		pill(root, 'main', 'gpt-chat').click();
+		await sleep(20);
+		// changed elsewhere meanwhile: the draft stays, the save meets Hermes' revision check
+		answer(snapshot({ routing: { ...routing(), main: 'gemini-chat', fallback: [] }, revision: 'rev-2' }));
+		await sleep(30);
+		expect(text(root.querySelector('[data-lane="chat"]'))).toBe('对话 gpt-chat gemini-chat 思考 高');
+		api.saveHermesRouting.mockResolvedValue(snapshot({ revision: 'rev-3', changes: [] }));
+		root.querySelector('.hr-save').click();
+		await waitFor(() => api.saveHermesRouting.mock.calls.length, 'save');
+		expect(api.saveHermesRouting.mock.calls[0][2]).toBe('rev-1');
 	});
 
 	it('edits a fallback chain and can discard', async () => {

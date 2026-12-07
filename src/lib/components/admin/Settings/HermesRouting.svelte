@@ -1,3 +1,18 @@
+<script context="module" lang="ts">
+	import type { HermesRoutingSnapshot as RoutingRead } from '$lib/apis/hermes';
+
+	// The last routing read in this tab: coming back to the page shows it at once while a fresh
+	// read runs (the gateway takes up to a second to answer, 2026-12-07); see load().
+	let lastRouting: RoutingRead | null = null;
+	// and HaloWebUI's own default thinking effort, read beside it (getHaloClawConfig)
+	let lastHaloEffort = '';
+	/** Tests: each mount starts from nothing read. */
+	export const forgetLastHermesRouting = () => {
+		lastRouting = null;
+		lastHaloEffort = '';
+	};
+</script>
+
 <script lang="ts">
 	// 「Hermes 模型」: which model hermes answers with, what it falls back to, and the side
 	// models for sub-agents, auxiliary tasks and media. Hermes owns the write and the history
@@ -147,6 +162,7 @@
 
 	const adopt = (next: HermesRoutingSnapshot) => {
 		snap = next;
+		lastRouting = next;
 		if (next.halo_reasoning_effort) haloEffort = next.halo_reasoning_effort;
 		baseline = normalizeRouting(next, haloEffort);
 		draft = clone(baseline);
@@ -240,7 +256,16 @@
 		loading = !snap;
 		loadError = '';
 		try {
-			adopt(await getHermesRouting(localStorage.token, opts));
+			const next = await getHermesRouting(localStorage.token, opts);
+			if (routingDirty && draft) {
+				// Editing already began on the copy from the last visit: the draft stays, and so does
+				// the revision it was read at unless nothing changed since, so saving a stale draft
+				// meets Hermes' revision check instead of overwriting what changed meanwhile.
+				if (snap && next.revision === snap.revision) snap = next;
+				lastRouting = next;
+			} else {
+				adopt(next);
+			}
 		} catch (e) {
 			loadError = `${e}`;
 		}
@@ -274,6 +299,11 @@
 
 	onMount(() => {
 		void loadStatus();
+		if (lastRouting) {
+			haloEffort = lastHaloEffort;
+			adopt(lastRouting);
+			loading = false;
+		}
 		load();
 		loadAgy();
 		loadWork();
@@ -282,6 +312,7 @@
 				const eff = String(cfg?.default_reasoning_effort ?? '').trim();
 				if (!eff) return;
 				haloEffort = eff;
+				lastHaloEffort = eff;
 				if (snap && !snap.halo_reasoning_effort && baseline && draft && !routingDirty) {
 					baseline.reasoning_effort = eff;
 					draft.reasoning_effort = eff;

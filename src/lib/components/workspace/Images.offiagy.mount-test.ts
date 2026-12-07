@@ -31,7 +31,8 @@ vi.mock('svelte-sonner', () => ({
 vi.mock('$lib/apis/studio-prep', () => ({
 	startStudioPrep: vi.fn(),
 	getStudioPrep: vi.fn(),
-	cancelStudioPrep: vi.fn()
+	cancelStudioPrep: vi.fn(),
+	getStudioFlow: vi.fn(async () => ({ flow: { writer: '', reviewer: '', approval: 'manual' } }))
 }));
 // bits-ui's Select needs pointer events the test DOM lacks: a native <select> stands in.
 vi.mock('$lib/components/common/HaloSelect.svelte', async () => ({

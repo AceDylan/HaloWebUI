@@ -2159,7 +2159,9 @@
 	onMount(async () => {
 		warp(520);
 		loadWorkspacePrefs();
-		getStudioFlow(localStorage.token, 'image', false)
+		// never in the way of the rest of the page: without it, 生成 draws as before (手动)
+		Promise.resolve()
+			.then(() => getStudioFlow(localStorage.token, 'image', false))
 			.then((state) => (promptFlow = state.flow))
 			.catch((error) => console.warn('image prompt flow unavailable', error));
 		loadActiveTab();

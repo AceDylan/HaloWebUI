@@ -8,6 +8,7 @@
 	import { now } from '../clock';
 	import type { TaskState } from '../model';
 	import DeckPanel from './DeckPanel.svelte';
+	import TrackGauge from './TrackGauge.svelte';
 	import TrackPod from './TrackPod.svelte';
 	import { layerPipeline, taskStep, type PipeState, type WorkStrategy } from './deck';
 	import {
@@ -17,6 +18,7 @@
 		relatedTasks,
 		relationOf,
 		trackEnd,
+		trackGauge,
 		trackStations,
 		trackWaves
 	} from './track';
@@ -76,7 +78,7 @@
 	$: keyOf = new Map(tasks.map((t) => [t.id, t.key]));
 	$: memberOf = new Map(members.map((m) => [m.name, m]));
 	$: waves = trackWaves(tasks, states, layers);
-	$: done = tasks.filter((t) => ['done', 'archived'].includes(states.get(t.id)?.status ?? '')).length;
+	$: gauge = trackGauge(tasks, states, waves);
 	// the step names as the chain says them (审阅 → 修复·1 → 复审·1 …), only for tasks that have a step
 	$: stepNames = (() => {
 		const out = new Map<string, string>();
@@ -207,7 +209,7 @@
 	data-motion={motion || undefined}
 >
 	<svelte:fragment slot="meta">
-		{#if tasks.length}<span class="mt-meta" data-track-meta>{waves.length} 波 · {done}/{tasks.length}</span>{/if}
+		{#if tasks.length}<span class="mt-meta" data-track-meta>{waves.length} 波 · {gauge.done}/{tasks.length}</span>{/if}
 	</svelte:fragment>
 	<svelte:fragment slot="actions">
 		<button
@@ -221,8 +223,9 @@
 		>
 	</svelte:fragment>
 
+	{#if tasks.length}<TrackGauge {gauge} />{/if}
 	<div class="mt-scroll tm-scroll" bind:this={scrollEl} data-track-scroll>
-		<ol class="mt-spine" aria-label="任务航线">
+		<ol class="mt-spine" data-empty={!tasks.length || undefined} aria-label="任务航线">
 			<li class="mt-row mt-lead" data-track-lead>
 				<span class="mt-seg" data-spine={leadSpine} aria-hidden="true"><i /></span>
 				<span class="mt-node" aria-hidden="true"><RunSigil kind="team" state={leadTone} size={26} /></span>
@@ -254,12 +257,18 @@
 			</li>
 
 			{#each waves as w (w.index)}
-				<li class="mt-row mt-wave" data-state={w.state} data-track-wave={w.index + 1}>
+				<li class="mt-row mt-wave" data-state={w.state} data-track-wave={w.index + 1} style="--mt-i: {Math.min(w.index, 5)}">
 					{#if lastRow !== `w-${w.index}`}<span class="mt-seg" data-spine={SPINE[w.state]} aria-hidden="true"><i /></span>{/if}
-					<span class="mt-node" aria-hidden="true"><i class="mt-gate" /></span>
+					<span class="mt-node" aria-hidden="true">
+						<span class="mt-hex" data-state={w.state}>
+							<svg viewBox="0 0 20 20"><path d="M10 1.5 L17.36 5.75 L17.36 14.25 L10 18.5 L2.64 14.25 L2.64 5.75 Z" /></svg>
+							<i class="mt-hex-core" />
+							{#if w.state === 'active' || w.state === 'waiting'}<i class="mt-hex-orbit" />{/if}
+						</span>
+					</span>
 					<div class="mt-body">
 						<div class="mt-wave-head">
-							<b>W{w.index + 1}</b>
+							<b class="mt-wave-tag">W{w.index + 1}</b>
 							{#if w.startedAt && !replay}<span data-track-wave-time>{hhmm(w.startedAt)}</span>{/if}
 							{#if w.ids.length > 1}<span class="mt-par" data-track-parallel>并行 ×{w.ids.length}</span>{/if}
 							<span class="mt-rule" aria-hidden="true" />
@@ -296,7 +305,7 @@
 					data-track-station={s.key}
 				>
 					{#if lastRow !== `st-${i}`}<span class="mt-seg" data-spine={SPINE[s.state]} aria-hidden="true"><i /></span>{/if}
-					<span class="mt-node" aria-hidden="true"><i class="mt-dot" /></span>
+					<span class="mt-node" aria-hidden="true"><i class="mt-beacon" /></span>
 					<div class="mt-body">
 						<div class="mt-st-head">
 							<span>{s.label}</span>
@@ -326,7 +335,9 @@
 				<li class="mt-row mt-end" data-end={end} data-track-end={end}>
 					<span class="mt-node" aria-hidden="true"
 						><span class="mt-ring"
-							><svg viewBox="0 0 12 12" fill="none">
+							><svg class="mt-ring-ticks" viewBox="0 0 30 30" fill="none"
+								><circle cx="15" cy="15" r="14" stroke-dasharray="1 2.66" /></svg
+							><svg class="mt-ring-icon" viewBox="0 0 12 12" fill="none">
 								{#if end === 'done'}<path d="m2.4 6.3 2.3 2.3 4.9-5.1" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" />
 								{:else if end === 'fail'}<path d="m3.4 3.4 5.2 5.2m0-5.2-5.2 5.2" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" />
 								{:else}<path d="M4.3 3v6M7.7 3v6" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" />{/if}
@@ -334,7 +345,9 @@
 						></span
 					>
 					<div class="mt-body">
-						{end === 'done' ? '全部完成' : end === 'fail' ? '发布失败' : '已停止'}{#if endText}<span>{endText}</span>{/if}
+						<span class="mt-end-tag" aria-hidden="true">{end === 'done' ? 'ARRIVED' : end === 'fail' ? 'ABORTED' : 'HALTED'}</span>
+						{end === 'done' ? '全部完成' : end === 'fail' ? '发布失败' : '已停止'}
+						{#if endText}<span class="mt-end-time">{endText}</span>{/if}
 					</div>
 				</li>
 			{/if}

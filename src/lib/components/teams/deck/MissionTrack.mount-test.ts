@@ -187,4 +187,72 @@ describe('MissionTrack', () => {
 		expect(qa('[data-track-motion]').length).toBe(1);
 		expect(q('[data-track-end]')).toBeFalsy();
 	});
+
+	it('renders the voyage gauge, hexagonal wave gates and reactor orbits without touching motion hooks', async () => {
+		const tasks = dev.tasks;
+		const app = await mount({ tasks, states: liveStates(tasks), members: dev.members, motion: false });
+		const gauge = q('[data-track-gauge]');
+		expect(gauge).toBeTruthy();
+		expect(gauge.getAttribute('role')).toBe('progressbar');
+		expect(gauge.getAttribute('aria-label')).toBe('任务航程');
+		expect(gauge.getAttribute('aria-valuenow')).toBe('2');
+		expect(gauge.getAttribute('aria-valuemax')).toBe(String(tasks.length));
+		expect(qa('[data-track-gauge-seg]').length).toBe(qa('[data-track-wave]').length);
+		expect(text(q('[data-track-gauge-wave]'))).toBe(`W3/${qa('[data-track-wave]').length}`);
+		expect(text(q('[data-track-gauge-count="running"]'))).toBe('运行 1');
+		expect(q('[data-track-gauge-count="needs"]')).toBeFalsy();
+		expect(q('[data-track-gauge-count="failed"]')).toBeFalsy();
+		expect(q('[data-track-wave="1"] .mt-hex').getAttribute('data-state')).toBe('done');
+		expect(q('[data-track-wave="1"] .mt-hex-orbit')).toBeFalsy();
+		expect(q('[data-track-wave="3"] .mt-hex').getAttribute('data-state')).toBe('active');
+		expect(q('[data-track-wave="3"] .mt-hex-orbit')).toBeTruthy();
+		expect(q('[data-track-wave="3"] .mt-hex-orbit').hasAttribute('data-track-motion')).toBe(false);
+		expect(qa('[data-track-motion]').length).toBe(0);
+
+		// motion=true: the active wave's reactor orbit stays off [data-track-motion]
+		app.$set({ motion: true });
+		await sleep(5);
+		expect(qa('[data-track-motion]').length).toBe(1);
+
+		// waiting wave also gets a reactor orbit; failed and done waves do not
+		const mixed: LiveTask[] = tasks.map((t) =>
+			t.key === 'T4'
+				? { ...t, status: 'running', sub_status: 'waiting_user' as const }
+				: t.key === 'T5'
+					? { ...t, status: 'failed', sub_status: 'failed' as const }
+					: t
+		);
+		app.$set({ tasks: mixed, states: liveStates(mixed) });
+		await sleep(5);
+		expect(text(q('[data-track-gauge-count="running"]'))).toBe('运行 1');
+		expect(text(q('[data-track-gauge-count="needs"]'))).toBe('待你 1');
+		expect(text(q('[data-track-gauge-count="failed"]'))).toBe('失败 1');
+		expect(q('[data-track-wave="4"] .mt-hex').getAttribute('data-state')).toBe('waiting');
+		expect(q('[data-track-wave="4"] .mt-hex-orbit')).toBeTruthy();
+		expect(q('[data-track-wave="5"] .mt-hex').getAttribute('data-state')).toBe('failed');
+		expect(q('[data-track-wave="5"] .mt-hex-orbit')).toBeFalsy();
+		expect(qa('.mt-hex-orbit[data-track-motion]').length).toBe(0);
+	});
+
+	it('settles the gauge and shows ARRIVED when completed, and hides the gauge when empty', async () => {
+		const doneTasks: LiveTask[] = dev.tasks.map((t) => ({ ...t, status: 'done', sub_status: 'done' as const }));
+		const app = await mount({
+			tasks: doneTasks,
+			states: liveStates(doneTasks),
+			members: dev.members,
+			phase: 'completed',
+			endText: '用时 41m 40s'
+		});
+		expect(text(q('[data-track-gauge-pct]'))).toContain('100');
+		expect(q('[data-track-gauge-wave]')).toBeFalsy();
+		expect(qa('[data-track-gauge-count]').length).toBe(0);
+		expect(text(q('[data-track-end="done"] .mt-end-tag'))).toBe('ARRIVED');
+		expect(text(q('[data-track-end="done"]'))).toContain('全部完成');
+		expect(text(q('[data-track-end="done"]'))).toContain('用时 41m 40s');
+
+		app.$set({ tasks: [], states: new Map(), phase: 'running', endText: '' });
+		await sleep(5);
+		expect(q('[data-track-gauge]')).toBeFalsy();
+		expect(q('.mt-spine').hasAttribute('data-empty')).toBe(true);
+	});
 });

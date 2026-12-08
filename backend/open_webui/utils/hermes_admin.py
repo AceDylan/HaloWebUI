@@ -195,6 +195,76 @@ async def list_skills(request, user):
     }
 
 
+# ---- Hermes' message gateway on 「消息网关」 (GET/POST /api/v1/hermes/gateway…) ----
+# The halowebui-teams plugin does the work in the gateway process (gateway_ctl.py): it reads
+# the live adapters, keeps a switch in config.yaml and applies it at once. Exported here are
+# known states and error codes only.
+
+GATEWAY_STATES = ("running", "restarting")
+GATEWAY_PLATFORM_STATES = (
+    "connected",
+    "connecting",
+    "retrying",
+    "degraded",
+    "paused",
+    "off",
+    "failed",
+)
+_PLATFORM_ID = re.compile(r"[a-z][a-z0-9_]{0,31}")
+_ERROR_CODE = re.compile(r"[a-z][a-z0-9_.-]{0,47}")
+
+
+def normalize_gateway(body):
+    gateway = body.get("gateway") if isinstance(body.get("gateway"), dict) else {}
+    platforms = []
+    for row in body.get("platforms") if isinstance(body.get("platforms"), list) else ():
+        if not isinstance(row, dict):
+            continue
+        platform_id = _text(row.get("id"))
+        if not _PLATFORM_ID.fullmatch(platform_id):
+            continue
+        error = _text(row.get("error"))
+        platforms.append(
+            {
+                "id": platform_id,
+                "state": _state(row.get("state"), GATEWAY_PLATFORM_STATES),
+                "enabled": row.get("enabled") is not False,
+                "switchable": row.get("switchable") is True,
+                "error": error if _ERROR_CODE.fullmatch(error) else None,
+            }
+        )
+    return {
+        "gateway": {
+            "state": _state(gateway.get("state"), GATEWAY_STATES),
+            "active": _count(gateway.get("active")) or 0,
+        },
+        "platforms": platforms,
+    }
+
+
+async def _gateway_call(request, user, method, path=""):
+    from open_webui.utils.hermes_routing import TEAMS_GATEWAY_PATH, _routing_call
+
+    return await _routing_call(request, user, method, path, base=TEAMS_GATEWAY_PATH)
+
+
+async def get_gateway(request, user):
+    return normalize_gateway(await _gateway_call(request, user, "GET"))
+
+
+async def switch_gateway_platform(request, user, platform_id: str, enabled: bool):
+    action = "enable" if enabled else "disable"
+    body = await _gateway_call(request, user, "POST", f"/platforms/{platform_id}/{action}")
+    return normalize_gateway(body)
+
+
+async def restart_gateway(request, user):
+    body = await _gateway_call(request, user, "POST", "/restart")
+    # The light reads the gateway again right away instead of a cached "ok".
+    _health_cache.clear()
+    return {"restarting": body.get("restarting") is True, "active": _count(body.get("active")) or 0}
+
+
 # ---- the chat's health light (GET /api/v1/hermes/health) ----
 
 # One answer per user for this long: every open chat tab asks once a minute, and

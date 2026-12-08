@@ -29,6 +29,7 @@
 	import InlineDirtyActions from './InlineDirtyActions.svelte';
 	import GatewayModal from './HaloClaw/GatewayModal.svelte';
 	import ExternalUsersModal from './HaloClaw/ExternalUsersModal.svelte';
+	import HermesGatewaySection from './HaloClaw/HermesGatewaySection.svelte';
 	import { cloneSettingsSnapshot, isSettingsSnapshotEqual } from '$lib/utils/settings-dirty';
 
 	const i18n: Writable<any> = getContext('i18n');
@@ -537,7 +538,10 @@
 					{/if}
 				</section>
 
-				<!-- Gateways -->
+				<!-- Hermes' own gateway (Telegram, QQ…): live state, switches, restart -->
+				<HermesGatewaySection />
+
+				<!-- HaloWebUI's own gateways -->
 				<section
 					bind:this={sectionEl_gateways}
 					class="scroll-mt-2 p-5 space-y-5 transition-all duration-300 {gatewaysDirty

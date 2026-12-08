@@ -1,4 +1,9 @@
-import type { HermesStatusCheck, HermesStatusSnapshot } from '$lib/apis/hermes';
+import type {
+	HermesGateway,
+	HermesGatewayPlatform,
+	HermesStatusCheck,
+	HermesStatusSnapshot
+} from '$lib/apis/hermes';
 
 const platforms: Record<string, string> = {
 	api_server: 'API 网关',
@@ -32,6 +37,9 @@ const platformStates: Record<string, string> = {
 	disconnected: '已断开',
 	fatal: '连接失败',
 	paused: '已暂停',
+	degraded: '发送受限',
+	off: '已关闭',
+	failed: '已停止',
 	unknown: '未知'
 };
 const gatewayStates: Record<string, string> = {
@@ -46,6 +54,7 @@ const CONNECTED = new Set(['connected', 'running', 'ok']);
 const RECONNECTING = new Set(['connecting', 'retrying']);
 
 export const formatPlatformLabel = (id: string) => platforms[id] ?? id;
+export const formatPlatformState = (state: string) => platformStates[state] ?? state;
 export const formatCheckLabel = (key: string) => checkLabels[key] ?? key;
 
 /** The readiness checks hermes reported as not ok, known ones first and in their order. */
@@ -114,3 +123,29 @@ export const summarizeGateway = (status: HermesStatusSnapshot): GatewaySummary =
 		platforms: list
 	};
 };
+
+// ---- 消息网关: Hermes' own gateway with its switches ----
+
+export type GatewayTone = 'ok' | 'warn' | 'down' | 'off';
+
+/** ok: connected; warn: on its way (connecting, retrying, sending degraded); down: stopped
+ * against the switch (failed); off: switched off or paused on purpose. */
+export const gatewayPlatformTone = (state: string): GatewayTone =>
+	CONNECTED.has(state)
+		? 'ok'
+		: RECONNECTING.has(state) || state === 'degraded'
+			? 'warn'
+			: state === 'off' || state === 'paused'
+				? 'off'
+				: 'down';
+
+/** The switch shows "on" only when the platform is meant to run: a pause from /platform reads
+ * as off, so switching it on is how the page resumes it. */
+export const gatewaySwitchOn = (platform: HermesGatewayPlatform) =>
+	platform.enabled && platform.state !== 'paused' && platform.state !== 'off';
+
+/** Worth reading again soon: the gateway is restarting or a platform is still connecting. */
+export const gatewaySettling = (snapshot: HermesGateway | null) =>
+	!!snapshot &&
+	(snapshot.gateway.state === 'restarting' ||
+		snapshot.platforms.some((platform) => platform.state === 'connecting'));

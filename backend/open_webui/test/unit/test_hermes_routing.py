@@ -384,3 +384,106 @@ def test_save_and_rollback_routing_sync_halo_reasoning_effort(monkeypatch):
     rolled = asyncio.run(hermes_routing.rollback_routing(None, USER, "20261125-1", "rev"))
     assert effort_cfg.value == "low" and effort_cfg.saved == 2
     assert rolled["halo_reasoning_effort"] == "low"
+
+
+# ---- Hermes' message gateway on 「消息网关」 (hermes_admin, through this transport) ----
+
+
+def test_gateway_snapshot_keeps_known_states_and_error_codes_only(monkeypatch):
+    from open_webui.utils import hermes_admin
+
+    calls = _world(monkeypatch, (200, {
+        "gateway": {"state": "running", "active": 2, "pid": 9},
+        "platforms": [
+            {"id": "api_server", "state": "connected", "enabled": True, "switchable": False},
+            {"id": "telegram", "state": "retrying", "enabled": True, "switchable": True,
+             "error": "telegram_conflict"},
+            {"id": "qqbot", "state": "weird", "enabled": False, "switchable": True,
+             "error": "token 123:abc at /root/.hermes"},
+            {"id": "../etc", "state": "connected"},
+            "junk",
+        ],
+    }))
+    out = asyncio.run(hermes_admin.get_gateway(None, USER))
+    assert calls == [("GET", "http://hermes.test/v1/halo-teams/gateway", None)]
+    assert out == {
+        "gateway": {"state": "running", "active": 2},
+        "platforms": [
+            {"id": "api_server", "state": "connected", "enabled": True, "switchable": False, "error": None},
+            {"id": "telegram", "state": "retrying", "enabled": True, "switchable": True,
+             "error": "telegram_conflict"},
+            {"id": "qqbot", "state": "unknown", "enabled": False, "switchable": True, "error": None},
+        ],
+    }
+
+
+def test_gateway_switch_and_restart_reach_the_plugin_routes(monkeypatch):
+    from open_webui.utils import hermes_admin
+
+    calls = _world(monkeypatch, (200, {"gateway": {"state": "running"}, "platforms": []}))
+    asyncio.run(hermes_admin.switch_gateway_platform(None, USER, "telegram", False))
+    asyncio.run(hermes_admin.switch_gateway_platform(None, USER, "qqbot", True))
+    hermes_admin._health_cache["u1"] = (0, "ok")
+    calls2 = _world(monkeypatch, (202, {"restarting": True, "active": 1}))
+    assert asyncio.run(hermes_admin.restart_gateway(None, USER)) == {"restarting": True, "active": 1}
+    assert [c[:2] for c in calls] == [
+        ("POST", "http://hermes.test/v1/halo-teams/gateway/platforms/telegram/disable"),
+        ("POST", "http://hermes.test/v1/halo-teams/gateway/platforms/qqbot/enable"),
+    ]
+    assert calls2[0][:2] == ("POST", "http://hermes.test/v1/halo-teams/gateway/restart")
+    assert hermes_admin._health_cache == {}
+
+
+def test_gateway_errors_carry_the_plugin_message(monkeypatch):
+    from open_webui.utils import hermes_admin
+
+    _world(monkeypatch, (400, {"error": {"message": "没找到 qqbot 的凭据（.env 或 config.yaml），开不了"}}))
+    with pytest.raises(HermesSessionsError) as err:
+        asyncio.run(hermes_admin.switch_gateway_platform(None, USER, "qqbot", True))
+    assert err.value.status_code == 400 and "凭据" in err.value.detail
+    _world(monkeypatch, (404, {}))
+    with pytest.raises(HermesSessionsError) as err:
+        asyncio.run(hermes_admin.get_gateway(None, USER))
+    assert err.value.status_code == 501 and "在网页管理消息网关" in err.value.detail
+
+
+def test_gateway_routes_are_admin_only_and_check_the_platform(monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from open_webui.routers.hermes import router
+    from open_webui.utils import hermes_admin
+    from open_webui.utils.auth import get_current_user
+
+    app = FastAPI()
+    app.include_router(router)
+    client = TestClient(app)
+    calls = []
+
+    async def get_gateway(_request, user):
+        calls.append(("GET", user.role))
+        return {"gateway": {"state": "running", "active": 0}, "platforms": []}
+
+    async def switch(_request, user, platform_id, enabled):
+        calls.append(("SWITCH", platform_id, enabled))
+        return {"gateway": {"state": "running", "active": 0}, "platforms": []}
+
+    async def restart(_request, user):
+        calls.append(("RESTART",))
+        return {"restarting": True, "active": 0}
+
+    monkeypatch.setattr(hermes_admin, "get_gateway", get_gateway)
+    monkeypatch.setattr(hermes_admin, "switch_gateway_platform", switch)
+    monkeypatch.setattr(hermes_admin, "restart_gateway", restart)
+    app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(role="user")
+    assert client.get("/gateway").status_code in (401, 403)
+    assert client.post("/gateway/platforms/telegram/disable").status_code in (401, 403)
+    assert client.post("/gateway/restart").status_code in (401, 403)
+    assert not calls
+    app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(role="admin")
+    assert client.get("/gateway").status_code == 200
+    assert client.post("/gateway/platforms/telegram/disable").status_code == 200
+    assert client.post("/gateway/platforms/qqbot/enable").status_code == 200
+    assert client.post("/gateway/platforms/Tele-gram/enable").status_code == 422
+    assert client.post("/gateway/platforms/telegram/toggle").status_code == 422
+    assert client.post("/gateway/restart").json() == {"restarting": True, "active": 0}
+    assert calls == [("GET", "admin"), ("SWITCH", "telegram", False), ("SWITCH", "qqbot", True), ("RESTART",)]

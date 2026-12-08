@@ -37,6 +37,9 @@ PROBE_TIMEOUT_SECONDS = 75
 AGY_MODEL_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 TEAMS_AGY_PREFS_PATH = "/v1/halo-teams/agy-prefs"
 TEAMS_WORK_CONFIG_PATH = "/v1/halo-teams/work-config"
+TEAMS_GATEWAY_PATH = "/v1/halo-teams/gateway"
+# What an older Hermes (no such route yet) says it cannot do, by route.
+_FEATURES = {TEAMS_WORK_CONFIG_PATH: "网页配置 /work", TEAMS_GATEWAY_PATH: "在网页管理消息网关"}
 
 
 async def _routing_call(
@@ -64,7 +67,7 @@ async def _routing_call(
                     return body if isinstance(body, dict) else {}
                 message = _hermes_error_message(body)
                 if resp.status == 404 and not message:
-                    feature = "网页配置 /work" if base == TEAMS_WORK_CONFIG_PATH else "网页改模型"
+                    feature = _FEATURES.get(base, "网页改模型")
                     raise HermesSessionsError(
                         501, f"这个 Hermes 还不支持{feature}，更新 Hermes 并重载网关后再试"
                     )

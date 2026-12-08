@@ -44,7 +44,7 @@ export const SETTINGS_NAV: SettingsNavItem[] = [
 	{ key: 'tools', group: 'mine', label: '工具与 MCP', hint: '内置工具、MCP 和 OpenAPI 服务', href: '/settings/tools' },
 	{ key: 'models', group: 'ai', adminOnly: true, label: '模型', hint: '模型列表、后台任务、生图和请求标识', href: '/settings/models' },
 	{ key: 'hermes', group: 'ai', adminOnly: true, label: 'Hermes', hint: '对话路由、后台任务和 /work 策略', href: '/settings/hermes' },
-	{ key: 'haloclaw', group: 'ai', adminOnly: true, label: '消息网关', hint: '默认模型、默认思考强度和网关', href: '/settings/haloclaw' },
+	{ key: 'haloclaw', group: 'ai', adminOnly: true, label: '消息网关', hint: 'Hermes 与 HaloWebUI 的网关、默认模型和思考强度', href: '/settings/haloclaw' },
 	{ key: 'webSearch', group: 'ai', adminOnly: true, label: '联网搜索', hint: '搜索引擎和网页抓取', href: '/settings/web-search' },
 	{ key: 'documents', group: 'ai', adminOnly: true, label: '文档处理', hint: '上传文件怎么读、怎么检索', href: '/settings/documents' },
 	{ key: 'general', group: 'system', adminOnly: true, label: '通用', hint: '版本、注册、登录有效期和站点地址', href: '/settings' },

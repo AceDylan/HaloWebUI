@@ -5,6 +5,10 @@ import {
 	failedChecks,
 	formatCheckLabel,
 	formatPlatformLabel,
+	formatPlatformState,
+	gatewayPlatformTone,
+	gatewaySettling,
+	gatewaySwitchOn,
 	summarizeGateway
 } from './hermes-admin';
 
@@ -78,5 +82,46 @@ describe('Hermes gateway summary', () => {
 		expect(draining).toMatchObject({ tone: 'warn', gatewayState: '排空中', notReady: [] });
 		// an older gateway with no readiness block is not called degraded
 		expect(summarizeGateway(snapshot({ status: 'unknown', checks: {} })).tone).toBe('ok');
+	});
+});
+
+describe('Hermes message gateway switches', () => {
+	const row = (state: string, enabled = true) => ({
+		id: 'telegram',
+		state,
+		enabled,
+		switchable: true,
+		error: null
+	});
+
+	it('names the switch states and colours them by meaning', () => {
+		expect(formatPlatformState('off')).toBe('已关闭');
+		expect(formatPlatformState('failed')).toBe('已停止');
+		expect(formatPlatformState('degraded')).toBe('发送受限');
+		expect(formatPlatformState('mystery')).toBe('mystery');
+		expect(
+			['connected', 'connecting', 'retrying', 'degraded', 'off', 'paused', 'failed'].map(
+				gatewayPlatformTone
+			)
+		).toEqual(['ok', 'warn', 'warn', 'warn', 'off', 'off', 'down']);
+	});
+
+	it('shows a paused or switched-off platform as off, so switching on resumes it', () => {
+		expect(gatewaySwitchOn(row('connected'))).toBe(true);
+		expect(gatewaySwitchOn(row('retrying'))).toBe(true);
+		expect(gatewaySwitchOn(row('paused'))).toBe(false);
+		expect(gatewaySwitchOn(row('off', false))).toBe(false);
+	});
+
+	it('keeps reading while the gateway restarts or a platform is connecting', () => {
+		const snap = (state: 'running' | 'restarting', platformState: string) => ({
+			gateway: { state, active: 0 },
+			platforms: [row(platformState)]
+		});
+		expect(gatewaySettling(null)).toBe(false);
+		expect(gatewaySettling(snap('running', 'connected'))).toBe(false);
+		expect(gatewaySettling(snap('running', 'retrying'))).toBe(false);
+		expect(gatewaySettling(snap('running', 'connecting'))).toBe(true);
+		expect(gatewaySettling(snap('restarting', 'connected'))).toBe(true);
 	});
 });

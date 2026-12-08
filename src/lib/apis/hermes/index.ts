@@ -493,6 +493,41 @@ export const getHermesStatus = (token: string) => adminCall<HermesStatusSnapshot
 export const getHermesSkills = async (token: string) =>
 	(await adminCall<{ skills: HermesInstalledSkill[] }>(token, 'skills')).skills;
 
+// ---- 消息网关: Hermes' own gateway (Telegram, QQ…; admin only) ----
+
+export type HermesGatewayPlatform = {
+	id: string;
+	/** connected | connecting | retrying | degraded | paused | off | failed | unknown */
+	state: string;
+	/** false: switched off (kept in hermes' config.yaml) */
+	enabled: boolean;
+	/** false for the web's own api_server: the page reaches Hermes through it */
+	switchable: boolean;
+	/** an error code, never the message (it may carry tokens or paths) */
+	error: string | null;
+};
+export type HermesGateway = {
+	gateway: { state: 'running' | 'restarting' | 'unknown'; active: number };
+	platforms: HermesGatewayPlatform[];
+};
+
+const gatewayPost = async <T>(token: string, path: string): Promise<T> => {
+	const res = await fetch(`${WEBUI_API_BASE_URL}/hermes/gateway${path}`, {
+		method: 'POST',
+		headers: jsonHeaders(token)
+	});
+	if (!res.ok) throw await detailOf(res);
+	return res.json();
+};
+export const getHermesGateway = (token: string) => adminCall<HermesGateway>(token, 'gateway');
+export const switchHermesGatewayPlatform = (token: string, id: string, enabled: boolean) =>
+	gatewayPost<HermesGateway>(
+		token,
+		`/platforms/${encodeURIComponent(id)}/${enabled ? 'enable' : 'disable'}`
+	);
+export const restartHermesGateway = (token: string) =>
+	gatewayPost<{ restarting: boolean; active: number }>(token, '/restart');
+
 // ---- 定时任务 (hermes cron jobs; admin only) ----
 
 export type HermesJobSchedule = {

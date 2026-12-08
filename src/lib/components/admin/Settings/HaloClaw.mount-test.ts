@@ -18,6 +18,11 @@ const api = vi.hoisted(() => ({
 }));
 vi.mock('$lib/apis', () => ({ getModels: vi.fn(async () => []) }));
 vi.mock('$lib/apis/haloclaw', () => api);
+vi.mock('$lib/apis/hermes', () => ({
+	getHermesGateway: vi.fn(async () => ({ gateway: { state: 'running', active: 0 }, platforms: [] })),
+	switchHermesGatewayPlatform: vi.fn(),
+	restartHermesGateway: vi.fn()
+}));
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const waitFor = async <T>(probe: () => T | null | undefined | false, what: string): Promise<T> => {

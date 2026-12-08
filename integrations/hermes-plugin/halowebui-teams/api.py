@@ -45,6 +45,9 @@ or drive another user's team through this API either.
   GET  /v1/halo-teams/studio-ask/{job_id}           its status and text;  POST …/{job_id}/cancel stops it
   POST /v1/halo-teams/notify                        {event: plan_ready|plan_failed, team, origin} → the plan card
                                                     for a team started from Telegram (see notify.py)
+  GET  /v1/halo-teams/gateway                       Hermes' own message gateway: state, active work, each platform
+  POST /v1/halo-teams/gateway/platforms/{name}/enable|disable   switch a platform (kept in config.yaml)
+  POST /v1/halo-teams/gateway/restart               drain and restart the gateway, like /restart (see gateway_ctl.py)
 """
 
 from __future__ import annotations
@@ -392,6 +395,25 @@ async def _agy_prefs_put(request):
     return _json_response(result)
 
 
+async def _gateway_get(request):
+    from . import gateway_ctl
+
+    return _json_response(await gateway_ctl.get())
+
+
+async def _gateway_switch(request):
+    from . import gateway_ctl
+
+    on = request.match_info["action"] == "enable"
+    return _json_response(await gateway_ctl.switch(request.match_info["name"], on))
+
+
+async def _gateway_restart(request):
+    from . import gateway_ctl
+
+    return _json_response(gateway_ctl.restart(), status=202)
+
+
 async def _work_config_get(request):
     from . import runners
 
@@ -630,6 +652,10 @@ def install(app: Any, adapter: Any) -> None:
     router.add_post(base + "/runners/check", _wrap(adapter, _runners_check))
     router.add_get(base + "/agy-prefs", _wrap(adapter, _agy_prefs_get))
     router.add_put(base + "/agy-prefs", _wrap(adapter, _agy_prefs_put))
+    router.add_get(base + "/gateway", _wrap(adapter, _gateway_get))
+    router.add_post(base + "/gateway/platforms/{name:[a-z][a-z0-9_]{0,31}}/{action:enable|disable}",
+                    _wrap(adapter, _gateway_switch))
+    router.add_post(base + "/gateway/restart", _wrap(adapter, _gateway_restart))
     router.add_get(base + "/work-config", _wrap(adapter, _work_config_get))
     router.add_put(base + "/work-config", _wrap(adapter, _work_config_put))
     router.add_post(base + "/work-config/preview", _wrap(adapter, _work_config_preview))

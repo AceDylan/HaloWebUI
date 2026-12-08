@@ -28,6 +28,11 @@ GET /api/v1/hermes/health — the gateway in one word (ok / degraded / down) for
 composer's Hermes chip; any signed-in user, cached ~10 s. GET /api/v1/hermes/status
 and /skills — the 「Hermes 模型」 page's head and the schedules' skill picker (admin).
 
+GET /api/v1/hermes/gateway, POST /api/v1/hermes/gateway/platforms/{id}/enable|disable and
+POST /api/v1/hermes/gateway/restart — Hermes' own message gateway (Telegram, QQ…) on the
+「消息网关」 page (admin): each platform's state, a switch kept in hermes' config.yaml and
+applied at once, and a restart like /restart (halowebui-teams plugin ``gateway_ctl.py``).
+
 GET /api/v1/hermes/sessions — hermes sessions from another surface (Telegram,
 QQ, CLI); POST /api/v1/hermes/sessions/{id}/import turns one into a chat whose
 id is the hermes session id, so the chat continues that session.
@@ -50,6 +55,7 @@ import logging
 from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import Path as FastAPIPath
 from fastapi.security import HTTPAuthorizationCredentials
 from pydantic import BaseModel, Field, StrictBool, StrictInt, field_validator, model_validator
 
@@ -477,6 +483,37 @@ async def hermes_health(request: Request, user=Depends(get_verified_user)):
 async def hermes_status(request: Request, user=Depends(get_admin_user)):
     try:
         return await hermes_admin.get_status(request, user)
+    except HermesSessionsError as e:
+        raise _job_error(e)
+
+
+@router.get("/gateway")
+async def get_hermes_gateway(request: Request, user=Depends(get_admin_user)):
+    try:
+        return await hermes_admin.get_gateway(request, user)
+    except HermesSessionsError as e:
+        raise _job_error(e)
+
+
+@router.post("/gateway/platforms/{platform_id}/{action}")
+async def switch_hermes_gateway_platform(
+    request: Request,
+    platform_id: str = FastAPIPath(pattern=r"^[a-z][a-z0-9_]{0,31}$"),
+    action: Literal["enable", "disable"] = FastAPIPath(),
+    user=Depends(get_admin_user),
+):
+    try:
+        return await hermes_admin.switch_gateway_platform(
+            request, user, platform_id, action == "enable"
+        )
+    except HermesSessionsError as e:
+        raise _job_error(e)
+
+
+@router.post("/gateway/restart")
+async def restart_hermes_gateway(request: Request, user=Depends(get_admin_user)):
+    try:
+        return await hermes_admin.restart_gateway(request, user)
     except HermesSessionsError as e:
         raise _job_error(e)
 

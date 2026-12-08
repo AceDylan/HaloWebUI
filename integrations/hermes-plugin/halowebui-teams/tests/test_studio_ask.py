@@ -2,6 +2,7 @@
 
 import os
 import stat
+import threading
 import time
 
 import pytest
@@ -14,6 +15,14 @@ def _wait(job, seconds=10):
     while job["status"] == "running" and time.time() < deadline:
         time.sleep(0.05)
     return job
+
+
+def _join_workers(seconds=10):
+    """Wait for the jobs' worker threads: one still alive after the test, when its monkeypatched
+    runner is undone, would start the real runner script (2026-12-05..08: 23 real codex runs)."""
+    for thread in [t for t in threading.enumerate() if t.name.startswith("halo-studio-")]:
+        thread.join(seconds)
+        assert not thread.is_alive(), thread.name
 
 
 def _fake_runner(tmp_path, monkeypatch, body):
@@ -111,6 +120,29 @@ def test_running_jobs_per_owner_are_capped(ask, tmp_path, monkeypatch):
         ask.start("u1", {"via": "runner", "name": "codex", "messages": MESSAGES})
     for job in jobs:
         ask.cancel(ask.get("u1", job["id"]))
+    _join_workers()
+
+
+def test_a_job_cancelled_before_its_runner_starts_never_starts_it(ask, tmp_path, monkeypatch):
+    from halowebui_teams import reclaude
+
+    marker = tmp_path / "started"
+    _fake_runner(tmp_path, monkeypatch, f'touch "{marker}"\n')
+    gate, reached = threading.Event(), threading.Event()
+    real_new_run_id = reclaude.new_run_id
+
+    def held_new_run_id():  # the worker stops here, just before it would launch the runner
+        reached.set()
+        gate.wait(10)
+        return real_new_run_id()
+
+    monkeypatch.setattr(reclaude, "new_run_id", held_new_run_id)
+    job = ask.get("u1", ask.start("u1", {"via": "runner", "name": "codex", "messages": MESSAGES})["id"])
+    assert reached.wait(10)
+    ask.cancel(job)
+    gate.set()
+    _join_workers()
+    assert job["status"] == "cancelled" and not marker.exists()
 
 
 def test_the_runner_is_told_which_studio_it_writes_for(ask, tmp_path, monkeypatch):

@@ -130,10 +130,13 @@ def get(owner: str, job_id: str) -> Optional[dict]:
 
 
 def cancel(job: dict) -> None:
-    if job["status"] != "running":
-        return
-    job["status"] = "cancelled"
-    proc = _procs.get(job["id"])
+    # under _lock, like the runner's launch: a job cancelled before its runner started never
+    # starts it, one cancelled after has its process here to stop
+    with _lock:
+        if job["status"] != "running":
+            return
+        job["status"] = "cancelled"
+        proc = _procs.get(job["id"])
     if proc is not None and proc.poll() is None:
         try:
             os.killpg(proc.pid, signal.SIGTERM)
@@ -180,9 +183,12 @@ def _run_runner(job: dict, messages: list[dict], timeout: int) -> tuple[str, dic
                 *(["--max-turns", str(RUNNER_MAX_TURNS)] if spec.max_turns else []),
                 "--timeout", str(timeout), "--no-vault-archive"]
         env = {**os.environ, "RUNNER_SUPPRESS_NOTIFY": "1", "RECLAUDE_AUTO_CONTINUE": "0"}
-        proc = subprocess.Popen(argv, cwd=str(scratch), env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                stderr=subprocess.DEVNULL, start_new_session=True)
-        _procs[job["id"]] = proc
+        with _lock:  # see cancel(): cancelled before this point, no runner is started
+            if job["status"] != "running":
+                return "", {}
+            proc = subprocess.Popen(argv, cwd=str(scratch), env=env, stdin=subprocess.DEVNULL,
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+            _procs[job["id"]] = proc
         try:
             proc.wait(timeout=timeout + 120)
         except subprocess.TimeoutExpired:

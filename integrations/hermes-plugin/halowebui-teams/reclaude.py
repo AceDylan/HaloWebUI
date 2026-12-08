@@ -581,12 +581,12 @@ def tick_board(slug: str, team: dict) -> None:
                 follow(RUNNERS[assignee], slug, conn, team, task)
     if team.get("archived") or team.get("state") != "running":
         return
-    from . import review_skip
+    from . import review_loop
 
-    try:  # a review that just passed settles its fix rounds before they launch
-        review_skip.tick_board(slug, team)
+    try:  # a review that just finished: settle the rounds after a pass, add the next one after a fail
+        review_loop.tick_board(slug, team)
     except Exception:
-        logger.warning("halowebui-teams: review skip failed for %s", slug, exc_info=True)
+        logger.warning("halowebui-teams: review loop failed for %s", slug, exc_info=True)
     with board_conn(slug) as conn:
         ready = conn.execute(
             "SELECT id, assignee FROM tasks WHERE status = 'ready' AND assignee IN " + _ASSIGNEES_SQL

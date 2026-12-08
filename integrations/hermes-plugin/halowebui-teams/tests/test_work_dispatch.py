@@ -1,6 +1,6 @@
 """A /work step's own model and effort reach the runner it starts (run and answer) — never the
 runner's global default — and fall away on a fallback runner; ``on_fail: pause`` stops and asks; the
-review before release runs with the reviewer, rounds and fixers the team was planned with."""
+review before release runs with the reviewer and fixers the team was planned with, until it passes."""
 
 import json
 import os
@@ -162,7 +162,7 @@ def _actor(runner, **extra):
     return {"runner": runner, "fallback": [], "model": "", "effort": "", "on_fail": "fallback", "locked": "", **extra}
 
 
-def test_review_before_release_uses_the_planned_reviewer_rounds_and_split_fixers(pkg, team_id, plan_dict, repo,
+def test_review_before_release_reviews_until_it_passes_with_the_planned_reviewer_and_fixers(pkg, team_id, plan_dict, repo,
                                                                                 tmp_path, monkeypatch, availability):
     import halowebui_teams.deploy as deploy
 
@@ -183,13 +183,38 @@ def test_review_before_release_uses_the_planned_reviewer_rounds_and_split_fixers
     monkeypatch.setattr(deploy, "_run_review_once", review)
     monkeypatch.setattr(deploy, "_run_claude_fix", fix)
     entry = deploy.start(slug, by="user")
-    assert entry["steps"][0]["label"] == "交付前独立审查（officlaude，最多 3 轮）"
+    assert entry["steps"][0]["label"] == "交付前独立审查（officlaude，审到通过为止）"
     dep = _settle(pkg, slug)[1]
     assert dep["status"] == "succeeded", dep.get("error")
-    assert reviews == [("officlaude", n, 3, {"model": "opus", "effort": "max"}, True) for n in (1, 2, 3)]
+    cap = pkg_ws().AUDIT_MAX_ROUNDS  # the frozen rounds (3) are no setting any more
+    assert reviews == [("officlaude", n, cap, {"model": "opus", "effort": "max"}, True) for n in (1, 2, 3)]
     assert fixes == [("codex", 1, {"effort": "high"}, "backend"), ("offiagy", 1, None, "frontend"),
                      ("codex", 2, {"effort": "high"}, "backend"), ("offiagy", 2, None, "frontend")]
-    assert dep["audit"]["reviewer"] == "officlaude" and dep["audit"]["rounds"] == 3
+    assert dep["audit"]["reviewer"] == "officlaude" and dep["audit"]["rounds"] == cap
+
+
+def test_review_before_release_stops_only_after_its_cap(pkg, team_id, plan_dict, repo, tmp_path, monkeypatch,
+                                                        availability):
+    import halowebui_teams.deploy as deploy
+
+    audit = {"enabled": True, "rounds": 1, "split_effective": "together", "reviewer": _actor("officlaude"),
+             "fixer": _actor("codex"), "fixer_frontend": None}
+    slug, _ws = _audit_team(pkg, team_id, plan_dict, repo, tmp_path, monkeypatch, audit)
+    reviews, fixes = [], []
+    monkeypatch.setattr(deploy, "_run_review_once",
+                        lambda runner, ws, base, n, total, **k: reviews.append(n) or ("FAIL", "VERDICT: FAIL"))
+    monkeypatch.setattr(deploy, "_run_claude_fix", lambda runner, ws, text, n, **k: fixes.append(n) or "ok")
+    deploy.start(slug, by="user")
+    dep = _settle(pkg, slug)[1]
+    cap = pkg_ws().AUDIT_MAX_ROUNDS
+    assert reviews == list(range(1, cap + 1)) and fixes == list(range(1, cap))
+    assert dep["status"] != "succeeded" and f"第 {cap}/{cap} 轮审查未通过，已暂停自动合并" in dep["error"]
+
+
+def pkg_ws():
+    import halowebui_teams.work_strategy as ws
+
+    return ws
 
 
 def test_a_reviewer_that_cannot_work_hands_over_and_says_why(pkg, team_id, plan_dict, repo, tmp_path, monkeypatch,
@@ -319,9 +344,9 @@ def test_a_saved_strategy_reaches_the_team_its_cards_and_its_release(pkg, team_i
 
     cfg = ws.external(ws.load())
     next(s for s in cfg["seats"] if s["id"] == "backend").update(model="gpt-6.2-astra", effort="xhigh")
-    cfg["review"].update(fix_by="author", split="separate", rounds=1)
+    cfg["review"].update(fix_by="author", split="separate")
     cfg["codex_review"] = True
-    cfg["audit"].update(reviewer={"runner": "cchclaude", "fallback": [], "model": "opus"}, rounds=1)
+    cfg["audit"].update(reviewer={"runner": "cchclaude", "fallback": [], "model": "opus"})
     ws.save(cfg)
     try:
         raw = workflow.build_pipeline_plan("myapp 给设置页加一个开关", workflow="work",
@@ -331,8 +356,8 @@ def test_a_saved_strategy_reaches_the_team_its_cards_and_its_release(pkg, team_i
         created = pkg.teams.create_team(team_id, plan, owner="u1", goal="改 myapp")
         snap = pkg.teams.snapshot(team_id, "u1")
         team = snap["team"]
-        assert team["strategy"]["review"]["text"] == "原作者修 · 前后端分开修 · 复审 1 轮"
-        assert team["strategy"]["audit"]["text"] == "交付前独立审查（cchclaude·opus，最多 1 轮）"
+        assert team["strategy"]["review"]["text"] == "原作者修 · 前后端分开修 · 复审到通过为止"
+        assert team["strategy"]["audit"]["text"] == "交付前独立审查（cchclaude·opus，审到通过为止）"
         steps = {t["key"]: t for t in snap["tasks"]}
         dev = next(t for t in steps.values() if t["step"] == "dev")
         assert dev["settings"] == {"model": "gpt-6.2-astra", "effort": "xhigh"} and dev["step_label"] == "后端 / 全栈开发"
@@ -340,11 +365,11 @@ def test_a_saved_strategy_reaches_the_team_its_cards_and_its_release(pkg, team_i
         assert next(m for m in snap["members"] if m["name"] == "developer")["runner_settings"] == {
             "codex": {"model": "gpt-6.2-astra", "effort": "xhigh"}}
         # a later save does not change this team's frozen review before release
-        cfg["audit"]["rounds"] = 3
+        cfg["audit"]["reviewer"] = {"runner": "codex", "fallback": []}
         ws.save(cfg)
         slug = created["board"]
         audit = deploy.audit_config(pkg.common.read_team(slug), deploy.profile_for(str(repo)))
-        assert audit["rounds"] == 1 and audit["reviewer"]["runner"] == "cchclaude" and audit["frozen"]
+        assert audit["rounds"] == ws.AUDIT_MAX_ROUNDS and audit["reviewer"]["runner"] == "cchclaude" and audit["frozen"]
     finally:
         pkg.runners.OVERRIDE_FILE.unlink(missing_ok=True)
         pkg.runners.OVERRIDE_FILE.with_name(pkg.runners.OVERRIDE_FILE.stem + ".work-prev.json").unlink(missing_ok=True)

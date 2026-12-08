@@ -928,13 +928,12 @@ export type WorkSeat = WorkRunnerSettings & { id: string; label: string };
 export type WorkReviewPolicy = {
 	fix_by: WorkFixBy;
 	split: WorkSplit;
-	rounds: number;
 	fixer: WorkStepRef | null;
 	fixer_frontend: WorkStepRef | null;
 };
+/** Reviews run until they pass: no rounds to set (the plugin only caps a loop that never converges). */
 export type WorkAuditPolicy = {
 	reviewer: WorkStepRef | null;
-	rounds: number;
 	fixer: WorkStepRef | null;
 	fixer_frontend: WorkStepRef | null;
 	split: WorkSplit;
@@ -963,8 +962,6 @@ export type WorkStrategyOptions = {
 	on_fail: { value: WorkOnFail; label: string }[];
 	fix_by: { value: WorkFixBy; label: string }[];
 	split: { value: WorkSplit; label: string }[];
-	review_rounds: number[];
-	audit_rounds: number[];
 	scenarios: { value: WorkScenario; label: string }[];
 	max_seats: number;
 };

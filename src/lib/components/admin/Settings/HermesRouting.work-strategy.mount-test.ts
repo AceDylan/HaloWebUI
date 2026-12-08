@@ -208,16 +208,15 @@ describe('/work strategy editor', () => {
 	it('review policy: fix in parts only with the split on; a named fixer, then a front-end one', async () => {
 		const root = await mount();
 		const separate = () => root.querySelector<HTMLButtonElement>('[data-review-split="separate"]')!;
-		const rounds = () => root.querySelector<HTMLButtonElement>('[data-review-rounds="2"]')!;
-		// the reviewer fixes as it goes: no split, no second look
+		// the reviewer fixes as it goes: no split; no rounds to set anywhere (reviews run until they pass)
 		expect(separate().disabled).toBe(true);
-		expect(rounds().disabled).toBe(true);
+		expect(root.querySelector('[data-review-rounds]')).toBeFalsy();
+		expect(root.querySelector('[data-audit-rounds]')).toBeFalsy();
 		click(root, '[data-fix-by="fixer"]');
 		await waitFor(() => row(root, 'work-review:fixer'), 'fixer row');
 		// starts from whoever writes the code
 		expect(text(row(root, 'work-review:fixer'))).toContain('后端席');
 		expect(separate().disabled).toBe(false);
-		expect(rounds().disabled).toBe(false);
 		click(root, '[data-review-split="separate"]');
 		await waitFor(() => row(root, 'work-review:fixer_frontend'), 'front-end fixer');
 		expect(text(row(root, 'work-review:fixer_frontend'))).toContain('同后端修复者');

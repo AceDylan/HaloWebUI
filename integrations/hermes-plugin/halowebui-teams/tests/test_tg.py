@@ -755,7 +755,7 @@ def test_work_command_parses_deep_and_fast_presets_with_runners(linked, monkeypa
     _run(lambda: linked.telegram.on_pre_gateway_dispatch(event=_event("/work 深度 cchclaude 改 HaloWebUI 协作台")))
     assert calls == [("改 HaloWebUI 协作台", True, "work", {"claude": "cchclaude"}, "deep")]
     text = linked.sent[-1]["text"]
-    assert "深度多模型" in text and "双方案" in text and "交付前独立审查（Codex，最多 2 轮）" in text
+    assert "深度多模型" in text and "双方案" in text and "交付前独立审查（Codex，审到通过为止）" in text
 
 
 @pytest.mark.parametrize(

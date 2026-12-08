@@ -29,7 +29,6 @@ import uuid
 from typing import Any, Callable, Optional
 
 from .common import (
-    EXECUTOR_ASSIGNEE,
     EXECUTORS,
     LEAD_NAME,
     TEAM_EVENT_TASK,
@@ -611,8 +610,8 @@ def discard_change(team_id: str, change_id: str, *, owner: Optional[str] = None,
 def apply_change(team_id: str, change_id: str, *, owner: Optional[str] = None, actor: str = "") -> dict:
     """Put a proposal on the board: members, tasks, cancels, edits — checked again against the
     current state first (a task that started since is not touched; the user is told)."""
-    from . import runners, teams
-    from .plan import assign_runners, task_model
+    from . import teams
+    from .plan import assign_runners
     from .teams import TeamError, _require_team, _task_body, snapshot
 
     with teams._lock:
@@ -687,25 +686,9 @@ def apply_change(team_id: str, change_id: str, *, owner: Optional[str] = None, a
                     if e.get("retry"):
                         retry_ids.append(e["task_id"])
             for t in proposal.get("add_tasks") or []:
-                member = members[t["member"]]
-                executor = member.get("runner") or member.get("executor") or "hermes"
                 seq += 1
-                task_id = kb().create_task(
-                    conn, title=f"{t['key']} {t['title']}", body=_task_body(team, t, member),
-                    assignee=EXECUTOR_ASSIGNEE[executor], created_by=f"halowebui:{team.get('owner')}",
-                    workspace_kind="dir", workspace_path=team["workspace"], tenant=team_id,
-                    parents=[keys[d] for d in t["depends_on"] if d in keys],
-                    idempotency_key=f"{team_id}:{t['key']}",
-                    max_runtime_seconds=teams.NATIVE_MAX_RUNTIME if executor == "hermes" else None, board=slug,
-                    **task_model(member))
-                keys[t["key"]] = task_id
-                added[task_id] = {"key": t["key"], "member": member["name"], "seq": seq, "executor": executor,
-                                  "chosen": member.get("executor") or executor,
-                                  "chosen_by": member.get("executor_source") or "auto", "trail": [],
-                                  "depends_on": t["depends_on"], "change": change_id}
-                chain = member.get("fallback_chain")
-                if chain and runners.is_auto(member.get("executor_source")):
-                    added[task_id]["chain"] = list(chain)  # the member's /work chain, like create_task's
+                task_id, entry_map = teams.add_board_task(conn, slug, team, t, members[t["member"]], seq=seq, keys=keys)
+                added[task_id] = {**entry_map, "change": change_id}
             update_team(slug, lambda rec: rec.update({"tasks": {**(rec.get("tasks") or {}), **added}, "keys": keys}))
             summary = {"added": [t["key"] for t in proposal.get("add_tasks") or []],
                        "members": [m["name"] for m in new_members],

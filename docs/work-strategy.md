@@ -16,8 +16,8 @@
 | 档位（profile） | 默认（配置顶层）、深度（`presets.deep`）、快速（`presets.fast`），互相独立。 |
 | 主环节（steps） | `plan` 规划 / 方案顾问、`plan_review` 规划审阅 / 主控、`dev` 后端 / 全栈开发、`frontend` 前端开发、`review` 审阅（修复）。每个引用一个席位或自定义执行器。 |
 | 细分环节（substeps） | 默认 `null` = 继承主环节：`plan_alt` 第二方案（继承 `plan`）、`plan_merge` 摸底与方案合成（继承 `plan_review`，分拆开发且不做 UI 互审时也写派活单）、`design` 设计稿（继承 `plan_review`）、`copy_review` 交互文案审稿（继承 `plan`）、`design_final` 设计定稿（继承 `plan_review`）。 |
-| 审修策略（review） | 最终审阅（`review` 环节）审出问题怎么修。`fix_by`：`reviewer` 审阅者直接修（旧行为、默认）/ `author` 原作者修 / `fixer` 指定修复者；`split`：`together` 一起修 / `separate` 前后端分开修；`rounds`：修完复审 0–2 轮。 |
-| 交付前独立审查（audit） | 开关仍是 `codex_review`（键名不变，界面称「交付前独立审查」）。`reviewer` 审查者、`rounds` 1–3 轮（默认 2）、`fixer` 不通过后的修复者（`null` = 自动：Claude 家族按顺序挑，命令点名了 Claude 执行器就锁定它，等价于旧行为）、`fixer_frontend`（`null` = 同 `fixer`）、`split`。 |
+| 审修策略（review） | 最终审阅（`review` 环节）审出问题怎么修。`fix_by`：`reviewer` 审阅者直接修（旧行为、默认）/ `author` 原作者修 / `fixer` 指定修复者；`split`：`together` 一起修 / `separate` 前后端分开修。没有轮数设置：审出问题一直修到复审通过（见下文「审修环」）。 |
+| 交付前独立审查（audit） | 开关仍是 `codex_review`（键名不变，界面称「交付前独立审查」）。`reviewer` 审查者（审到通过为止，没有轮数设置；只在 `AUDIT_MAX_ROUNDS` = 5 轮仍不通过时停下暂停合并）、`fixer` 不通过后的修复者（`null` = 自动：Claude 家族按顺序挑，命令点名了 Claude 执行器就锁定它，等价于旧行为）、`fixer_frontend`（`null` = 同 `fixer`）、`split`。 |
 
 ## 2. 配置结构
 
@@ -43,8 +43,8 @@
     "review":      {"seat": "reviewer", "...": "..."}
   },
   "substeps": {"plan_alt": null, "plan_merge": null, "design": null, "copy_review": null, "design_final": null},
-  "review": {"fix_by": "author", "split": "separate", "rounds": 1, "fixer": null, "fixer_frontend": null},
-  "audit": {"reviewer": {"seat": "auditor", "...": "..."}, "rounds": 2, "fixer": null, "fixer_frontend": null, "split": "together"},
+  "review": {"fix_by": "author", "split": "separate", "fixer": null, "fixer_frontend": null},
+  "audit": {"reviewer": {"seat": "auditor", "...": "..."}, "fixer": null, "fixer_frontend": null, "split": "together"},
   "presets": {"deep": {"...": "同上一档的全部字段（六个开关、steps、substeps、review、audit）"}, "fast": {"...": "..."}}
 }
 ```
@@ -67,8 +67,7 @@
 | `on_fail` | `fallback` / `pause`。 |
 | `review.fix_by` | `reviewer` / `author` / `fixer`；选 `fixer` 必须给 `review.fixer`。 |
 | `review.split` / `audit.split` | `together` / `separate`。纯后端需求或没开前后端分拆时自动按一起修执行（预览会提示）。 |
-| `review.rounds` | 0 / 1 / 2（整数）。`fix_by = reviewer` 时不复审，此值不生效。 |
-| `audit.rounds` | 1 / 2 / 3（整数）。 |
+| `review.rounds` / `audit.rounds` | 已取消（2026-12-08）：旧页面仍可能提交，保存时直接丢弃、不报错。 |
 | `audit.reviewer` 及其备用 | 必须能做只读审查（不能是 Hermes）。 |
 | `audit.fixer` / `fixer_frontend` 及其备用 | 必须是外部执行器（不能是 Hermes：发布流水线没法同步等任务板上的 Hermes 任务）。 |
 
@@ -80,7 +79,7 @@
 席位「审阅席」：官方 Claude 的思考强度只能是 low / medium / high / xhigh / max
 深度多模型 · 交付前独立审查 · 审查者：Hermes 不能在发布流水线里审查（…），请换一个外部执行器
 默认工作流 · 审修策略 · 修复者：选了「指定修复者」就要选一个席位或自定义执行器
-默认工作流 · 审修策略 · 修完复审轮数：只能是 0 / 1 / 2
+默认工作流 · 审修策略 · 前后端：只能是 一起修（together） / 前后端分开修（separate）
 席位「GPT 审阅」还在被使用：默认工作流 · 审阅修复；先把这些环节换成别的席位或自定义，再删除它
 presets 必须包含深度（deep）和快速（fast）两档配置
 ```
@@ -117,7 +116,6 @@ HaloWebUI 代理只校验形状（422），值由 Hermes 校验并返回中文 4
     "on_fail": [{"value": "fallback", "label": "自动切备用"}, {"value": "pause", "label": "暂停问我"}],
     "fix_by": [{"value": "reviewer", "label": "审阅者直接修"}, {"value": "author", "label": "原作者修"}, {"value": "fixer", "label": "指定修复者"}],
     "split": [{"value": "together", "label": "一起修"}, {"value": "separate", "label": "前后端分开修"}],
-    "review_rounds": [0, 1, 2], "audit_rounds": [1, 2, 3],
     "scenarios": [{"value": "fullstack", "label": "全栈需求"}, {"value": "backend", "label": "纯后端需求"}, {"value": "nodesign", "label": "不要设计稿"}],
     "max_seats": 24
   },
@@ -159,7 +157,7 @@ HaloWebUI 代理只校验形状（422），值由 Hermes 校验并返回中文 4
 {
   "preset": "deep", "preset_label": "深度多模型", "command": "/work 深度",
   "scenario": "fullstack", "scenario_label": "全栈需求", "named": {"claude": "cchclaude"},
-  "flow": "officlaude（不行依次换 …） 摸底 → … → 交付前独立审查（Codex，最多 2 轮） → 提交推送部署清理",
+  "flow": "officlaude（不行依次换 …） 摸底 → … → 交付前独立审查（Codex，审到通过为止） → 提交推送部署清理",
   "steps": [
     {
       "task": "T1", "title": "Claude 摸底（查代码 / 查现状）", "member": "plan-reviewer", "depends_on": [],
@@ -178,11 +176,11 @@ HaloWebUI 代理只校验形状（422），值由 Hermes 校验并返回中文 4
     // …每个计划任务一条；开启独立审查时再加 step = audit / audit_fix / audit_fix_frontend（task 为 null）
   ],
   "skipped": [{"step": "frontend", "step_label": "前端开发", "reason": "纯后端需求，跳过前端"}],
-  "review": {"fix_by": "author", "fix_by_label": "原作者修", "split": "separate", "split_effective": "separate", "rounds": 1,
-             "text": "原作者修 · 前后端分开修 · 复审 1 轮"},
-  "audit": {"enabled": true, "rounds": 2, "split": "together", "split_effective": "together",
+  "review": {"fix_by": "author", "fix_by_label": "原作者修", "split": "separate", "split_effective": "separate", "rounds": 5,
+             "ship_tail": "不要 git push、……", "text": "原作者修 · 前后端分开修 · 复审到通过为止"},
+  "audit": {"enabled": true, "rounds": 5, "split": "together", "split_effective": "together",
             "reviewer": {/* role brief，见第 7 节 */}, "fixer": {"auto": "claude", "...": "..."}, "fixer_frontend": null,
-            "text": "交付前独立审查（Codex，最多 2 轮）"},
+            "text": "交付前独立审查（Codex，审到通过为止）"},
   "warnings": [
     "后端 / 全栈开发和审阅修复最终都由 codex 来做，审阅不够独立",
     "规划 / 方案顾问：offiagy 现在不可用（未登录），而且没有备用",
@@ -199,12 +197,16 @@ HaloWebUI 代理只校验形状（422），值由 Hermes 校验并返回中文 4
 | 策略 | 任务 |
 | --- | --- |
 | 审阅者直接修 | `review`「X 审阅并修复问题」（末尾加结论行要求） |
-| 原作者修 / 指定修复者，一起修 | `review`「X 审阅并列出问题（不改代码）」→ `fix`「Y 修复审阅问题」→（每轮复审）`review`「X 复审修复结果」→ … |
+| 原作者修 / 指定修复者，一起修 | `review`「X 审阅并列出问题（不改代码）」→ `fix`「Y 修复审阅问题（第 1 轮）」→ `review`「X 复审修复结果（第 1 轮）」；之后的轮次运行时按需追加 |
 | 分开修 | `fix`「Y 修复审阅问题（后端）」与 `fix_frontend`「Z 修复审阅问题（前端）」并行，复审依赖两者 |
 
-审阅者把问题写进 `.halo/review.md`（每条标【后端】/【前端】、文件、问题、改法，最后一行 `结论：通过` / `结论：需要修复`）；修复任务说明里写明「结论为通过或没有归你修的问题时，写一句无需修复的回执后直接结束」；最后一轮复审剩小问题直接修掉并说明，重大分歧按 `QUESTION:` 协议暂停。原作者修 = 后端问题给后端 / 全栈开发者，前端问题给前端开发者（一起修时全部给后端 / 全栈开发者）。
+审阅者把问题写进 `.halo/review.md`（每条标【后端】/【前端】、文件、问题、改法，最后一行 `结论：通过` / `结论：需要修复`）；修复任务说明里写明「结论为通过或没有归你修的问题时，写一句无需修复的回执后直接结束」；复审只审不改，重大分歧按 `QUESTION:` 协议暂停。原作者修 = 后端问题给后端 / 全栈开发者，前端问题给前端开发者（一起修时全部给后端 / 全栈开发者）。
 
-审阅（首轮或某轮复审）一旦写出 `结论：通过`，且它后面只剩还没开始的修复 / 复审任务，协作台在启动执行器前就把这些任务直接完成（`review_skip.py`，由 runner tick 在跟进运行中任务之后、启动就绪任务之前调用）：修复任务写「无需修复：Tn 审阅结论为通过……自动跳过」，复审任务首行写 `结论：通过` 并注明沿用 Tn 的结论，所以 `strategy.final_review` 的发布闸门照常读到通过。审阅要求修复、或后面已有任务开始执行、或负责人追加了别的任务时不动。
+**审修环（2026-12-08 起，`review_loop.py`）**：没有轮数设置，计划只排第 1 轮，审到通过为止。runner tick 在跟进运行中任务之后、启动就绪任务之前看最新完成的审阅：
+- 结论 `通过`，后面只剩没开始的修复 / 复审 → 直接完成它们、不启动执行器：修复写「无需修复：Tn 审阅结论为通过……自动跳过」，复审首行写 `结论：通过` 并注明沿用 Tn，所以发布闸门照常读到通过。
+- 结论 `需要修复`（或没写结论），且它是看板上最后一个任务 → 追加下一轮：同样的修复者（分开修时前后端各一个，依赖该审阅）+ 同一审阅者的「复审修复结果（第 n 轮）」；审阅者直接修时追加「审阅并修复问题（第 n 轮）」。`strategy.final_review` 改指新复审。快照在这一刻不把团队标成完成（`round_due`）。
+- 复审已到 `MAX_REVIEW_ROUNDS`（5）轮仍要修复 → 不再追加，团队完成，发布闸门读到「需要修复」跳过自动发布，等用户处理。
+- 后面已有任务开始执行、或负责人追加了别的任务时不动。
 
 成员名只说职责、不带执行器：`planner`（规划）、`plan-reviewer`、`developer`（后端 / 全栈开发）、`frontend-dev`、`reviewer`（审阅），执行器由策略决定（2026-12-08 起；之前叫 `agy-planner` / `codex-dev` / `claude-review`，旧团队记录保留旧名）。
 
@@ -217,7 +219,7 @@ HaloWebUI 代理只校验形状（422），值由 Hermes 校验并返回中文 4
 
 ### 最终审阅与自动部署
 
-- 计划生成时冻结 `strategy.final_review`。审阅者直接修时取「审阅并修复问题」的任务键，有复审时取末轮复审的任务键，另派修复且复审轮数为 0 或只读时为 `null`。
+- 计划生成时冻结 `strategy.final_review`：审阅者直接修时取「审阅并修复问题」的任务键，另派修复时取第 1 轮复审的任务键，只读时为 `null`；审修环追加一轮时改指新的复审。
 - 最终审阅结论独立一行写 `结论：通过` 或 `结论：需要修复`。使用 `RESULT:` 协议时写在标记下一行，直接交付报告时写在最终回答第一行，调用 `kanban_complete` 时写在 `result` 第一行。门禁读取看板任务结果，以代码块外最后一条格式正确的结论为准。
 - 最终审阅未完成或已取消、明确需要修复、缺少有效结论、审阅之后还有未取消的追加任务，都会跳过自动推送部署。跳过原因会提示用户，可通过「变更」中的手动入口继续发布。
 - `final_review` 为空或未记录该字段的旧团队沿用原有自动部署条件。
@@ -294,9 +296,9 @@ role brief：`{key, label, runner, fallback, model, effort, on_fail, seat, seat_
 
 - 默认档五个环节各生成一个席位：规划席 `planner`、规划审阅席 `plan_reviewer`、后端席 `backend`、前端席 `frontend`、审阅席 `reviewer`；外加独立审查席 `auditor`（codex，无备用）。
 - 深度 / 快速档某环节与默认档不同时另建席位，id `<席位>_<档>`、名称「深度 · 后端席」这类。
-- 细分环节全部继承；审修策略 = 审阅者直接修（复审轮数默认 1，仅在改成其他修法后生效）；独立审查 = codex · 最多 2 轮 · Claude 家族自动修 · 一起修。
+- 细分环节全部继承；审修策略 = 审阅者直接修（审到通过为止）；独立审查 = codex · 审到通过为止 · Claude 家族自动修 · 一起修。
 - `tests/test_work_legacy.py` 用升级前代码生成的 465 组摘要比对换算后的成员、执行器、兜底链、任务标题与说明。比较时归一化独立审查名称并移除新增的最终审阅结论要求。`/work help` 此外增加了只读用法。
-- 交付前独立审查的轮数：有冻结策略的团队用策略里的轮数；没有的（旧团队、多模型研发等其他工作流）照旧读项目发布配置 `codex_review_rounds`（默认 2）。
+- 交付前独立审查的轮数：有冻结策略的团队审到通过为止（上限 `AUDIT_MAX_ROUNDS` = 5，到了仍不通过就暂停合并）；没有的（旧团队、多模型研发等其他工作流）照旧读项目发布配置 `codex_review_rounds`（默认 2）。
 
 ## 9. 回滚
 

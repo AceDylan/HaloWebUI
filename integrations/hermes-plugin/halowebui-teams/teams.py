@@ -136,6 +136,36 @@ def apply_member_assistants(members: list[dict], snapshots: Optional[dict]) -> N
         m["assistant_prompt"] = assistants.clean_prompt(snap.get("system"))
 
 
+def add_board_task(conn: Any, slug: str, team: dict, task: dict, member: dict, *, seq: int,
+                   keys: dict) -> tuple[str, dict]:
+    """One more task of *member* on a running team's board (a plan change the lead proposed, the next
+    review round): creates the Kanban task and returns its id with its entry for the team's task map
+    (the caller saves both; *keys* gets the new key)."""
+    from .plan import task_model
+
+    executor = member.get("runner") or member.get("executor") or "hermes"
+    task_id = kb().create_task(
+        conn, title=f"{task['key']} {task['title']}", body=_task_body(team, task, member),
+        assignee=EXECUTOR_ASSIGNEE[executor], created_by=f"halowebui:{team.get('owner')}",
+        workspace_kind="dir", workspace_path=team["workspace"], tenant=team["team_id"],
+        parents=[keys[d] for d in task["depends_on"] if d in keys],
+        idempotency_key=f"{team['team_id']}:{task['key']}",
+        max_runtime_seconds=NATIVE_MAX_RUNTIME if executor == "hermes" else None, board=slug,
+        **task_model(member))
+    keys[task["key"]] = task_id
+    entry = {"key": task["key"], "member": member["name"], "seq": seq, "executor": executor,
+             "chosen": member.get("executor") or executor, "chosen_by": member.get("executor_source") or "auto",
+             "trail": [], "depends_on": list(task["depends_on"])}
+    chain = member.get("fallback_chain")
+    if chain and runners.is_auto(member.get("executor_source")):
+        entry["chain"] = list(chain)  # the member's /work chain, like the tasks it started with
+    if task.get("step"):
+        entry["step"] = task["step"]
+    if member.get("on_fail") == "pause":
+        entry["on_fail"] = "pause"
+    return task_id, entry
+
+
 def _task_body(team: dict, task: dict, member: dict) -> str:
     deps = "、".join(task["depends_on"]) or "无"
     role = _role_text(member)
@@ -696,7 +726,12 @@ def snapshot(team_id: str, owner: Optional[str] = None) -> dict:
     tasks_out.sort(key=lambda t: (t.get("seq") or 0, t["id"]))
     phase = team_phase(team, tasks_out)
     if phase == "completed" and not team.get("completed_at"):
-        _mark_completed(slug, team)
+        from .review_loop import round_due
+
+        if round_due(slug, team):  # a review asked for fixes: its next round goes on the board first
+            phase = "running"
+        else:
+            _mark_completed(slug, team)
     try:  # 阶段 + 现在在做什么 + 预计时间 (never breaks the snapshot)
         from . import progress
 
@@ -1319,6 +1354,8 @@ def _team_text(payload: dict) -> str:
         "change_discarded": "放弃了负责人的变更提案",
         "task_cancelled": "已从计划中取消",
         "review_passed_skip": f"{payload.get('review') or '审阅'} 已通过，这一步没有启动执行器，自动跳过",
+        "review_round_added": f"{payload.get('review') or '审阅'} 结论为需要修复，自动加第 {payload.get('round') or ''} 轮修复与复审"
+                              f"（{'、'.join(payload.get('added') or [])}），直到审阅通过",
         "task_edited": "负责人改写了任务说明",
         "diagnosed": f"负责人诊断：{payload.get('cause') or ''}（建议{_suggestion_label(payload.get('suggestion'))}）",
         "diagnosis_applied": f"按负责人的建议处理：{_suggestion_label(payload.get('suggestion'))}",

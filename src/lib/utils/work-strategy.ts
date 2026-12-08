@@ -162,7 +162,6 @@ const normReview = (value: unknown): WorkReviewPolicy => {
 		fix_by:
 			raw?.fix_by === 'author' || raw?.fix_by === 'fixer' ? (raw.fix_by as WorkFixBy) : 'reviewer',
 		split: raw?.split === 'separate' ? 'separate' : 'together',
-		rounds: Number.isInteger(raw?.rounds) ? Number(raw?.rounds) : 1,
 		fixer: normRef(raw?.fixer),
 		fixer_frontend: normRef(raw?.fixer_frontend)
 	};
@@ -172,7 +171,6 @@ const normAudit = (value: unknown): WorkAuditPolicy => {
 	const raw = obj(value);
 	return {
 		reviewer: normRef(raw?.reviewer),
-		rounds: Number.isInteger(raw?.rounds) ? Number(raw?.rounds) : 2,
 		fixer: normRef(raw?.fixer),
 		fixer_frontend: normRef(raw?.fixer_frontend),
 		split: raw?.split === 'separate' ? 'separate' : 'together'
@@ -606,13 +604,11 @@ const profileChanges = (
 		add('work-review', `审出问题：${FIX_BY_TEXT[r0.fix_by]} → ${FIX_BY_TEXT[r1.fix_by]}`);
 	if (r0.split !== r1.split)
 		add('work-review', `审修：${SPLIT_TEXT[r0.split]} → ${SPLIT_TEXT[r1.split]}`);
-	if (r0.rounds !== r1.rounds) add('work-review', `修完复审：${r0.rounds} 轮 → ${r1.rounds} 轮`);
 	ref('修复者', 'work-review', r0.fixer, r1.fixer, '未选');
 	ref('前端修复者', 'work-review', r0.fixer_frontend, r1.fixer_frontend, '同修复者');
 	const a0 = before.audit;
 	const a1 = after.audit;
 	ref('独立审查者', 'work-audit', a0.reviewer, a1.reviewer, '默认');
-	if (a0.rounds !== a1.rounds) add('work-audit', `独立审查轮数：${a0.rounds} → ${a1.rounds}`);
 	ref('独立审查修复者', 'work-audit', a0.fixer, a1.fixer, '自动（Claude 家族）');
 	ref('独立审查前端修复者', 'work-audit', a0.fixer_frontend, a1.fixer_frontend, '同修复者');
 	if (a0.split !== a1.split)
@@ -738,7 +734,7 @@ export const strategyFlowSummary = (
 		const auditor = resolved(profile.audit.reviewer);
 		items.push({
 			key: 'audit',
-			title: `独立审查×${profile.audit.rounds}`,
+			title: '独立审查',
 			runner: auditor?.runner || '—',
 			fallback: auditor?.fallback ?? []
 		});

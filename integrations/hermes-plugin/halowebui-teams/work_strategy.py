@@ -12,7 +12,9 @@ Model (``~/.hermes/halo-teams-runners.json`` → ``work``, ``version: 2``):
   two. Each has the six switches, the five main steps (each ``{seat}`` or a custom executor), the
   finer steps (``substeps``: inherit the main step unless set), the review policy (``review``: who
   fixes what the final review finds, together or split, how many re-reviews) and the review before
-  release (``audit``: reviewer, rounds, fixers; switched on by ``codex_review``).
+  release (``audit``: reviewer, fixers; switched on by ``codex_review``). Neither sets a number of rounds:
+  a review runs again after the fixes until it passes (``MAX_REVIEW_ROUNDS`` / ``AUDIT_MAX_ROUNDS`` only
+  stop a loop that never converges; then nothing ships and the user decides).
 * An old file (no ``version``) is converted on load (``from_legacy``): one seat per step, nothing
   else changes, so it plans exactly the teams it planned before (tests/test_work_legacy.py).
 
@@ -62,10 +64,12 @@ FIX_BY = ("reviewer", "author", "fixer")
 FIX_BY_LABELS = {"reviewer": "审阅者直接修", "author": "原作者修", "fixer": "指定修复者"}
 SPLIT = ("together", "separate")
 SPLIT_LABELS = {"together": "一起修", "separate": "前后端分开修"}
-REVIEW_ROUNDS = (0, 1, 2)
-AUDIT_ROUNDS = (1, 2, 3)
-DEFAULT_AUDIT_ROUNDS = 2
-DEFAULT_REVIEW_ROUNDS = 1
+# Reviews run until they pass; nobody sets a number of rounds. A review asking for fixes gets another
+# round of fixes and a re-review (review_loop.py), at most this many re-reviews; still failing after
+# them, nothing ships (the review gate before release reads the last verdict) and the user decides.
+MAX_REVIEW_ROUNDS = 5
+# The review before release likewise: review, fix, review again until it passes, at most this many.
+AUDIT_MAX_ROUNDS = 5
 MAX_SEATS = 24
 SEAT_ID_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
 REMEMBER_MODELS = 8
@@ -80,7 +84,7 @@ LEGACY_SEATS = {"plan": ("planner", "规划席"), "plan_review": ("plan_reviewer
 AUDITOR = {"id": "auditor", "label": "独立审查席", "runner": "codex", "fallback": [], "model": "", "effort": "",
            "on_fail": "fallback"}
 # The old wording the user asked to rename (「Codex 审查」 → 交付前独立审查): legacy_wording maps it back.
-_AUDIT_FLOW_RE = re.compile(r"交付前独立审查（[Cc]odex，最多 2 轮）")
+_AUDIT_FLOW_RE = re.compile(r"交付前独立审查（[Cc]odex，(?:最多 2 轮|审到通过为止)）")
 LEGACY_AUDIT_WORDS = "Codex 2 轮审查"
 REVIEW_VERDICT_RULE = (
     "交付给看板的完整结果必须包含独立的审阅结论行，本轮无需修复时也要写。"
@@ -210,14 +214,6 @@ def _ref_settings(ref: Optional[dict], seats: dict) -> Optional[dict]:
     return {k: ref[k] for k in ("runner", "fallback", "model", "effort", "on_fail")}
 
 
-def _int_choice(raw: Any, choices: tuple, default: int, scope: str, *, strict: bool) -> int:
-    if isinstance(raw, bool) or not isinstance(raw, int) or raw not in choices:
-        if strict and raw is not None:
-            raise _fail(scope, f"只能是 {' / '.join(str(c) for c in choices)}")
-        return default
-    return raw
-
-
 def _choice(raw: Any, choices: tuple, default: str, scope: str, labels: dict, *, strict: bool) -> str:
     if raw not in choices:
         if strict and raw is not None:
@@ -259,8 +255,6 @@ def _profile(raw: Any, base: dict, seats: dict, label: str, *, strict: bool) -> 
                           _scope(rscope, "审出问题谁来修"), FIX_BY_LABELS, strict=strict),
         "split": _choice(review_raw.get("split", rbase["split"]), SPLIT, rbase["split"],
                          _scope(rscope, "前后端"), SPLIT_LABELS, strict=strict),
-        "rounds": _int_choice(review_raw.get("rounds", rbase["rounds"]), REVIEW_ROUNDS, rbase["rounds"],
-                              _scope(rscope, "修完复审轮数"), strict=strict),
         "fixer": _ref(review_raw.get("fixer"), _scope(rscope, "修复者"), seats, strict=strict, optional=True),
         "fixer_frontend": _ref(review_raw.get("fixer_frontend"), _scope(rscope, "前端修复者"), seats, strict=strict,
                                optional=True),
@@ -278,8 +272,6 @@ def _profile(raw: Any, base: dict, seats: dict, label: str, *, strict: bool) -> 
     audit = {
         "reviewer": _ref(audit_raw.get("reviewer", abase["reviewer"]), _scope(ascope, "审查者"), seats, strict=strict,
                          default=abase["reviewer"]),
-        "rounds": _int_choice(audit_raw.get("rounds", abase["rounds"]), AUDIT_ROUNDS, abase["rounds"],
-                              _scope(ascope, "轮数"), strict=strict),
         "fixer": _ref(audit_raw.get("fixer"), _scope(ascope, "修复者"), seats, strict=strict, optional=True),
         "fixer_frontend": _ref(audit_raw.get("fixer_frontend"), _scope(ascope, "前端修复者"), seats, strict=strict,
                                optional=True),
@@ -310,19 +302,17 @@ def _check_pipeline_refs(profile: dict, seats: dict, label: str) -> None:
 
 
 def _builtin_review() -> dict:
-    return {"fix_by": "reviewer", "split": "together", "rounds": DEFAULT_REVIEW_ROUNDS, "fixer": None,
-            "fixer_frontend": None}
+    return {"fix_by": "reviewer", "split": "together", "fixer": None, "fixer_frontend": None}
 
 
 def _builtin_audit() -> dict:
-    return {"reviewer": {"seat": AUDITOR["id"]}, "rounds": DEFAULT_AUDIT_ROUNDS, "fixer": None,
-            "fixer_frontend": None, "split": "together"}
+    return {"reviewer": {"seat": AUDITOR["id"]}, "fixer": None, "fixer_frontend": None, "split": "together"}
 
 
 def from_legacy(cfg: Optional[dict] = None) -> dict:
     """The strategy an old ``work`` config (flags + ``steps`` {runner, fallback} + ``presets``) means:
     one seat per step of the default profile, a deep / fast step that differs gets a seat of its own;
-    finer steps inherit, the reviewer fixes, the review before release stays Codex · 2 rounds with the
+    finer steps inherit, the reviewer fixes, the review before release stays Codex (until it passes) with the
     Claude family fixing. ``cfg`` None = the saved legacy view (``runners.work_config``)."""
     from .workflow import effective_work_config
 
@@ -452,10 +442,10 @@ def _external_profile(profile: dict, seats: dict) -> dict:
         **{flag: profile[flag] for flag in FLAGS},
         "steps": {key: expand(profile["steps"][key], seats) for key in MAIN_STEPS},
         "substeps": {key: expand(profile["substeps"][key], seats) for key in SUBSTEPS},
-        "review": {**{k: profile["review"][k] for k in ("fix_by", "split", "rounds")},
+        "review": {**{k: profile["review"][k] for k in ("fix_by", "split")},
                    "fixer": expand(profile["review"]["fixer"], seats),
                    "fixer_frontend": expand(profile["review"]["fixer_frontend"], seats)},
-        "audit": {"reviewer": expand(profile["audit"]["reviewer"], seats), "rounds": profile["audit"]["rounds"],
+        "audit": {"reviewer": expand(profile["audit"]["reviewer"], seats),
                   "fixer": expand(profile["audit"]["fixer"], seats),
                   "fixer_frontend": expand(profile["audit"]["fixer_frontend"], seats),
                   "split": profile["audit"]["split"]},
@@ -712,13 +702,25 @@ def role_brief(role: str, actor: dict, prefs: dict, member: Optional[str] = None
 
 
 def review_text(review: dict, fixer: str, split_fix: bool) -> str:
-    """「审阅者直接修」「原作者修 · 前后端分开修 · 复审 1 轮」「codex 修 · 一起修 · 修完不复审」."""
+    """「审阅者直接修」「原作者修 · 前后端分开修 · 复审到通过为止」「codex 修 · 一起修 · 复审到通过为止」."""
     if review["fix_by"] == "reviewer":
         return FIX_BY_LABELS["reviewer"]
-    rounds = review["rounds"]
     who = FIX_BY_LABELS["author"] if review["fix_by"] == "author" else f"{fixer} 修"
     split = SPLIT_LABELS["separate"] if split_fix else SPLIT_LABELS["together"]
-    return " · ".join((who, split, f"复审 {rounds} 轮" if rounds else "修完不复审"))
+    return " · ".join((who, split, REREVIEW_TEXT))
+
+
+REREVIEW_TEXT = "复审到通过为止"
+
+
+def ship_tail(role_map: dict, prefs: dict, work_codex_review: bool) -> str:
+    """How a task that may be the last before release ends: no push / merge / deploy, the pipeline does."""
+    audit_actor = role_map["audit"]
+    who = locked_runner(audit_actor, prefs) or audit_actor["runner"]
+    audit_name = "Codex" if who == "codex" else who
+    return (f"不要 git push、不要合并主分支、不要部署（后续由交付流水线自动执行 {audit_name} 独立审查并上线）。"
+            if work_codex_review
+            else "不要 push、不要合并主分支、不要部署——提交、推送、部署和清理由后面的发布流水线自动完成。")
 
 
 def build(strategy: dict, preset: str = "", *, prefs: Optional[dict] = None, backend_only: bool = False,
@@ -737,7 +739,7 @@ def build(strategy: dict, preset: str = "", *, prefs: Optional[dict] = None, bac
     work_codex_review = not read_only and bool(profile["codex_review"])
     review = profile["review"]
     fix_by = review["fix_by"]
-    rounds = review["rounds"] if fix_by != "reviewer" else 0
+    rounds = MAX_REVIEW_ROUNDS if fix_by != "reviewer" else 0  # re-reviews, at most (see review_loop.py)
     split_fix = fix_by != "reviewer" and review["split"] == "separate" and need_frontend
 
     member_of: dict[str, str] = dict(MAIN_MEMBERS)
@@ -815,6 +817,7 @@ def build(strategy: dict, preset: str = "", *, prefs: Optional[dict] = None, bac
             "review": {} if read_only else {
                 "fix_by": fix_by, "fix_by_label": FIX_BY_LABELS[fix_by], "split": review["split"],
                 "split_effective": "separate" if split_fix else "together", "rounds": rounds,
+                "ship_tail": ship_tail(role_map, prefs, work_codex_review),
                 "text": review_text(review, short_label(role_map["fix"], prefs) if "fix" in role_map else "", split_fix),
             },
             "audit": audit_snapshot(profile, role_map, prefs, enabled=work_codex_review, need_frontend=need_frontend),
@@ -934,16 +937,9 @@ def build(strategy: dict, preset: str = "", *, prefs: Optional[dict] = None, bac
     else:
         pre_dev = plan_end
 
-    audit_actor = role_map["audit"]
-    audit_name = "Codex" if (locked_runner(audit_actor, prefs) or audit_actor["runner"]) == "codex" else (
-        locked_runner(audit_actor, prefs) or audit_actor["runner"])
-    ship_tail = (
-        f"不要 git push、不要合并主分支、不要部署（后续由交付流水线自动执行 {audit_name} 独立审查并上线）。"
-        if work_codex_review
-        else "不要 push、不要合并主分支、不要部署——提交、推送、部署和清理由后面的发布流水线自动完成。"
-    )
+    tail = ship_tail(role_map, prefs, work_codex_review)
     fixes_list = fix_by != "reviewer"
-    review_tail = ship_tail if not fixes_list else "不要 push、不要合并主分支、不要部署。"
+    review_tail = tail if not fixes_list else "不要 push、不要合并主分支、不要部署。"
     if split_dev:
         t_dev = add_task(
             f"{label('dev')} 写成块后端并交回执", "dev", [pre_dev],
@@ -970,11 +966,10 @@ def build(strategy: dict, preset: str = "", *, prefs: Optional[dict] = None, bac
                 (f"通读 `.halo/plan.md`、{receipt_hint} 和当前分支相对主分支的完整 git diff，逐条对照验收标准审阅："
                  f"前后端契约一致性、{REVIEW_SCOPE}正确性、遗漏的需求、回归风险、安全问题与项目约定。发现的问题由你直接修改代码修掉"
                  "（不要只提意见），再运行受影响的定向测试确认通过。把审阅结论、修了什么、测试命令与实际结果写入 "
-                 f"`.halo/review.md` 和最终回答。{REVIEW_VERDICT_RULE}{ship_tail}"))
+                 f"`.halo/review.md` 和最终回答。{REVIEW_VERDICT_RULE}{tail}"))
         else:
-            _review_rounds(add_task, label, review_dep, receipt_hint, "前后端契约一致性、", rounds=rounds,
-                           split_fix=split_fix, backend_only=not need_frontend, ship_tail=ship_tail,
-                           review_tail=review_tail)
+            _review_rounds(add_task, label, review_dep, receipt_hint, "前后端契约一致性、", split_fix=split_fix,
+                           backend_only=not need_frontend, ship_tail=tail, review_tail=review_tail)
     else:
         dev_refs = []
         if plan_review_on or dual_plan:
@@ -993,10 +988,10 @@ def build(strategy: dict, preset: str = "", *, prefs: Optional[dict] = None, bac
                 ("通读 `.halo/plan.md`、`.halo/dev-receipt.md` 和当前分支相对主分支的完整 git diff，逐条对照验收标准审阅："
                  f"{REVIEW_SCOPE}正确性、遗漏的需求、回归风险、安全问题、与项目约定是否一致。发现的问题由你直接修改代码修掉"
                  "（不要只提意见），再运行受影响的测试确认通过。把审阅结论、修了什么、测试命令与实际结果写入 "
-                 f"`.halo/review.md` 和最终回答。{REVIEW_VERDICT_RULE}{ship_tail}"))
+                 f"`.halo/review.md` 和最终回答。{REVIEW_VERDICT_RULE}{tail}"))
         else:
-            _review_rounds(add_task, label, t_dev, "`.halo/dev-receipt.md`", "", rounds=rounds, split_fix=False,
-                           backend_only=False, ship_tail=ship_tail, review_tail=review_tail)
+            _review_rounds(add_task, label, t_dev, "`.halo/dev-receipt.md`", "", split_fix=False,
+                           backend_only=False, ship_tail=tail, review_tail=review_tail)
 
     flow = _flow(profile, role_map, prefs, skip_design=skip_design, backend_only=backend_only,
                  split_fix=split_fix, rounds=rounds, need_frontend=need_frontend)
@@ -1011,7 +1006,7 @@ def audit_snapshot(profile: dict, role_map: dict, prefs: dict, *, enabled: bool,
     if fixer.get("auto"):  # the Claude family in its order (or the Claude runner the command named)
         fixer["locked"] = str(prefs.get("claude") or "")
         fixer["executor"] = fixer["locked"] or ""
-    out = {"enabled": enabled, "rounds": audit["rounds"], "split": audit["split"],
+    out = {"enabled": enabled, "rounds": AUDIT_MAX_ROUNDS, "split": audit["split"],
            "split_effective": "separate" if split else "together",
            "reviewer": role_brief("audit", role_map["audit"], prefs), "fixer": fixer,
            "fixer_frontend": role_brief("audit_fix_frontend", role_map["audit_fix_frontend"], prefs) if split else None}
@@ -1020,7 +1015,7 @@ def audit_snapshot(profile: dict, role_map: dict, prefs: dict, *, enabled: bool,
 
 
 def audit_text(audit: dict, prefs: dict) -> str:
-    """「交付前独立审查（Codex，最多 2 轮）」 (+ who fixes when it is not the Claude family)."""
+    """「交付前独立审查（Codex，审到通过为止）」 (+ who fixes when it is not the Claude family)."""
     reviewer = audit["reviewer"]
     who = reviewer["locked"] or short_label({**reviewer, "runner": reviewer["runner"]}, {})
     if who == "codex" and not reviewer["locked"]:
@@ -1034,13 +1029,14 @@ def audit_text(audit: dict, prefs: dict) -> str:
             fix += f"、{fe['locked'] or short_label(fe, {})} 修前端"
     elif audit.get("split_effective") == "separate":
         fix = "，前后端分开修"
-    return f"交付前独立审查（{who}，最多 {audit['rounds']} 轮{fix}）"
+    return f"交付前独立审查（{who}，审到通过为止{fix}）"
 
 
-def _review_rounds(add_task, label, review_dep: str, receipt_hint: str, contract: str, *, rounds: int,
-                   split_fix: bool, backend_only: bool, ship_tail: str, review_tail: str) -> None:
-    """Review that only lists the findings, then fixers (one, or backend + frontend in parallel), then
-    up to *rounds* re-reviews by the reviewer, each followed by another fix round except the last."""
+def _review_rounds(add_task, label, review_dep: str, receipt_hint: str, contract: str, *, split_fix: bool,
+                   backend_only: bool, ship_tail: str, review_tail: str) -> None:
+    """Review that only lists the findings, then the first round: fixers (one, or backend + frontend
+    in parallel) and a re-review. A re-review asking for fixes gets the next round on the board
+    (``review_loop.py``) until a review passes; a review that passes settles the round after it."""
     tag_rule = ("每条标注归属「【后端】」或「【前端】」" if not backend_only else "每条标注「【后端】」（这次没有前端改动）")
     add_review = add_task(
         f"{label('review')} 审阅并列出问题（不改代码）", "review", [review_dep],
@@ -1049,40 +1045,43 @@ def _review_rounds(add_task, label, review_dep: str, receipt_hint: str, contract
          f"`.halo/review.md`，{tag_rule}，每条写清文件（行号）、问题和改法；只是建议的另起「建议」小节。"
          "最后单独一行写结论：`结论：通过`（没有必须修的问题）或 `结论：需要修复`。最终回答里同样写出结论和问题清单，"
          f"交给修复者。{review_tail}"))
-    previous = [add_review]
-    n = 1
-    while True:
-        last_fix = rounds == 0
-        tail = ship_tail if last_fix else "不要 push、不要合并主分支、不要部署。"
-        if split_fix:
-            fixes = [
-                add_task(f"{label('fix')} 修复审阅问题（后端）" + (f"·第 {n} 轮" if rounds > 1 else ""), "fix", previous,
-                         _fix_text("backend", n, tail)),
-                add_task(f"{label('fix_frontend')} 修复审阅问题（前端）" + (f"·第 {n} 轮" if rounds > 1 else ""),
-                         "fix_frontend", previous, _fix_text("frontend", n, tail)),
-            ]
-        else:
-            fixes = [add_task(f"{label('fix')} 修复审阅问题" + (f"（第 {n} 轮）" if rounds > 1 else ""), "fix", previous,
-                              _fix_text("all", n, tail))]
-        if n > rounds:
-            return
-        final = n == rounds
-        receipts = "`.halo/fix-receipt-backend.md`、`.halo/fix-receipt-frontend.md`" if split_fix else "`.halo/fix-receipt.md`"
-        rr = add_task(
-            f"{label('review')} 复审修复结果" + (f"（第 {n} 轮）" if rounds > 1 else ""), "review", fixes,
-            (f"复审第 {n} 轮：读 `.halo/review.md`、修复回执 {receipts} 和当前分支相对主分支的 git diff，逐条核对上一轮的问题"
-             "是否真的修好、修复有没有引入新问题。如果上一轮结论已是通过、修复回执都是「无需修复」，直接确认 `结论：通过` 并结束。"
-             f"否则在 `.halo/review.md` 末尾追加「第 {n} 轮复审」小节，用同样格式列出仍需修的问题，最后单独一行写结论。"
-             + ("这是最后一轮复审：剩下的小问题由你直接修掉、跑受影响的测试，并在回答里说明改了什么；遇到需要用户拍板的重大分歧，"
-                "按 `QUESTION:` 协议暂停（Hermes 成员用 `kanban_block`，`kind=needs_input`）。把复审结论、测试命令与结果写进最终回答。"
-                + REVIEW_VERDICT_RULE + ship_tail
-                if final else
-                "仍有必须修的问题就写 `结论：需要修复`，下一轮修复者接着修；都修好了就写 `结论：通过`。本步不改代码。"
-                "不要 push、不要合并主分支、不要部署。")))
-        if final:
-            return
-        previous = [rr]
-        n += 1
+    fixes = [add_task(f"{label(step)} {title}", step, [add_review], text)
+             for title, step, text in fix_round_tasks(1, split_fix)]
+    add_task(f"{label('review')} {rereview_title(1)}", "review", fixes, rereview_text(1, split_fix, ship_tail))
+
+
+FIX_TAIL = "不要 push、不要合并主分支、不要部署。"
+
+
+def fix_round_tasks(n: int, split_fix: bool) -> list[tuple[str, str, str]]:
+    """(title without the runner, step, description) of the fixers of round *n*."""
+    if split_fix:
+        return [(f"修复审阅问题（后端）·第 {n} 轮", "fix", _fix_text("backend", n, FIX_TAIL)),
+                (f"修复审阅问题（前端）·第 {n} 轮", "fix_frontend", _fix_text("frontend", n, FIX_TAIL))]
+    return [(f"修复审阅问题（第 {n} 轮）", "fix", _fix_text("all", n, FIX_TAIL))]
+
+
+def rereview_title(n: int) -> str:
+    return f"复审修复结果（第 {n} 轮）"
+
+
+def rereview_text(n: int, split_fix: bool, ship_tail: str) -> str:
+    receipts = "`.halo/fix-receipt-backend.md`、`.halo/fix-receipt-frontend.md`" if split_fix else "`.halo/fix-receipt.md`"
+    return (f"复审第 {n} 轮：读 `.halo/review.md`、修复回执 {receipts} 和当前分支相对主分支的 git diff，逐条核对上一轮的问题"
+            "是否真的修好、修复有没有引入新问题。如果上一轮结论已是通过、修复回执都是「无需修复」，直接确认 `结论：通过` 并结束。"
+            f"否则在 `.halo/review.md` 末尾追加「第 {n} 轮复审」小节，用同样格式列出仍需修的问题，最后单独一行写结论："
+            "仍有必须修的问题就写 `结论：需要修复`（协作台会自动再派一轮修复和复审，直到通过）；都修好了就写 `结论：通过`。"
+            "**本步只审阅、不改代码。**遇到需要用户拍板的重大分歧，按 `QUESTION:` 协议暂停"
+            "（Hermes 成员用 `kanban_block`，`kind=needs_input`）。" + REVIEW_VERDICT_RULE + ship_tail)
+
+
+def review_fix_again(n: int, previous: str, ship_tail: str) -> tuple[str, str]:
+    """(title without the runner, description) of round *n* when the reviewer fixes it all itself."""
+    return (f"审阅并修复问题（第 {n} 轮）",
+            f"第 {n} 轮审阅修复：上一轮（{previous}）的结论是「需要修复」。读 `.halo/review.md` 和当前分支相对主分支的完整 "
+            "git diff，把上一轮没修完或验证没通过的问题直接修掉（只改相关文件，不扩大改动范围），再运行受影响的定向测试确认通过，"
+            f"同时核对上一轮的修复有没有引入新问题。在 `.halo/review.md` 末尾追加「第 {n} 轮」小节，写清修了什么、测试命令与实际"
+            f"结果，并写进最终回答。{REVIEW_VERDICT_RULE}{ship_tail}")
 
 
 def _fix_text(side: str, round_num: int, tail: str) -> str:
@@ -1120,7 +1119,7 @@ def _flow(profile: dict, role_map: dict, prefs: dict, *, skip_design: bool, back
         fix = f"{lbl['fix']} 修后端、{lbl['fix_frontend']} 修前端" if split_fix else f"{lbl['fix']} 修复"
         review_part = f"{lbl['review']} 审阅 → {fix}"
         if rounds:
-            review_part += f" → {lbl['review']} 复审" + (f"（最多 {rounds} 轮）" if rounds > 1 else "")
+            review_part += f" → {lbl['review']} 复审（不通过就再修再审，直到通过）"
     if profile["split_dev"]:
         parts.append(f"{lbl['dev']} 写后端")
         if not backend_only:
@@ -1250,7 +1249,7 @@ def preview(strategy: dict, preset: str = "", *, scenario: str = "fullstack", pr
     audit = built["strategy"]["audit"]
     if audit["enabled"]:
         steps.append(_step_entry("audit", role_map["audit"], prefs, avail, task=None, member=None, depends_on=[],
-                                 title=f"交付前独立审查（最多 {audit['rounds']} 轮，不通过就修复后再审）"))
+                                 title="交付前独立审查（不通过就修复后再审，直到通过）"))
         fix_actor = dict(role_map["audit_fix"])
         entry = _step_entry("audit_fix", fix_actor, prefs, avail, task=None, member=None, depends_on=[],
                             title="审查不通过时修复" + ("（后端）" if audit["split_effective"] == "separate" else ""))
@@ -1463,7 +1462,6 @@ def public(*, availability: Optional[dict] = None) -> dict:
             "on_fail": [{"value": k, "label": ON_FAIL_LABELS[k]} for k in ON_FAIL],
             "fix_by": [{"value": k, "label": FIX_BY_LABELS[k]} for k in FIX_BY],
             "split": [{"value": k, "label": SPLIT_LABELS[k]} for k in SPLIT],
-            "review_rounds": list(REVIEW_ROUNDS), "audit_rounds": list(AUDIT_ROUNDS),
             "scenarios": [{"value": k, "label": v[2]} for k, v in SCENARIOS.items()],
             "max_seats": MAX_SEATS,
         },

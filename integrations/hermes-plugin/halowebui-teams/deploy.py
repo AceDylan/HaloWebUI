@@ -233,7 +233,8 @@ def _initial_steps(profile: dict, cleanup: bool, *, codex_review: bool = False, 
     steps: list[dict] = []
     if codex_review:
         audit = audit or audit_config({}, profile)
-        steps.append({"key": "review", "label": f"交付前独立审查（{audit['label']}，最多 {audit['rounds']} 轮）",
+        rounds = "审到通过为止" if audit.get("frozen") else f"最多 {audit['rounds']} 轮"  # /work: no setting
+        steps.append({"key": "review", "label": f"交付前独立审查（{audit['label']}，{rounds}）",
                       "status": "pending"})
     steps += [
         {"key": "merge", "label": "合并到主分支", "status": "pending"},
@@ -634,9 +635,10 @@ def _pick(actor: dict) -> tuple[Optional[str], dict, str, str]:
 
 
 def audit_config(team: dict, profile: dict) -> dict:
-    """The review before release as the team was planned (``strategy.audit``, frozen at planning). A
-    team without one (older teams, other workflows) keeps what it always did: Codex, the project's
-    rounds (default 2), the Claude family fixing."""
+    """The review before release as the team was planned (``strategy.audit``, frozen at planning): it
+    reviews until it passes (``AUDIT_MAX_ROUNDS`` only stops a loop that never converges). A team
+    without one (older teams, other workflows) keeps what it always did: Codex, the project's rounds
+    (default 2), the Claude family fixing."""
     strategy = team.get("strategy") if isinstance(team.get("strategy"), dict) else {}
     audit = strategy.get("audit") if isinstance(strategy.get("audit"), dict) else None
     if audit:  # only runners the pipeline can run (a hand-edited file could name Hermes)
@@ -648,10 +650,9 @@ def audit_config(team: dict, profile: dict) -> dict:
                              "locked": ""},
                 "fixer": {"auto": "claude"}, "fixer_frontend": None, "split": "together", "frozen": False}
     reviewer = audit["reviewer"]
-    try:
-        rounds = max(1, min(int(audit.get("rounds") or DEFAULT_REVIEW_ROUNDS), 3))
-    except (TypeError, ValueError):
-        rounds = DEFAULT_REVIEW_ROUNDS
+    from .work_strategy import AUDIT_MAX_ROUNDS
+
+    rounds = AUDIT_MAX_ROUNDS  # a /work team reviews until it passes (no setting; the cap stops a loop)
     fixer = audit.get("fixer") if isinstance(audit.get("fixer"), dict) else {"auto": "claude"}
     fe = audit.get("fixer_frontend") if isinstance(audit.get("fixer_frontend"), dict) else None
     shown = reviewer.get("locked") or reviewer["runner"]

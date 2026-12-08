@@ -186,7 +186,7 @@ describe('changes', () => {
 			ui_review: true,
 			substeps: { ...p.substeps, design: { seat: 'frontend' } },
 			review: { ...p.review, fix_by: 'fixer', split: 'separate', fixer: { seat: 'backend' } },
-			audit: { ...p.audit, rounds: 3 }
+			audit: { ...p.audit, split: 'separate' }
 		});
 		const items = strategyChanges(draft(), s).items;
 		expect(items.map((i) => [i.preset, i.jump])).toEqual([
@@ -289,7 +289,7 @@ describe('errors and jumps', () => {
 			jump: 'work-audit'
 		});
 		expect(
-			locateStrategyError('快速精简 · 审修策略 · 修完复审轮数：只能是 0 / 1 / 2', seats)
+			locateStrategyError('快速精简 · 审修策略 · 前后端：只能是 一起修 / 前后端分开修', seats)
 		).toEqual({
 			preset: 'fast',
 			jump: 'work-review'
@@ -331,6 +331,6 @@ describe('route map lanes', () => {
 			strategyFlowSummary(s, 'default')
 				.slice(-3)
 				.map((i) => `${i.title}:${i.runner}`)
-		).toEqual(['审阅:officlaude', '原作者修:codex + offiagy', '独立审查×2:cchclaude']);
+		).toEqual(['审阅:officlaude', '原作者修:codex + offiagy', '独立审查:cchclaude']);
 	});
 });

@@ -61,7 +61,7 @@ def test_an_old_config_becomes_one_seat_per_step(pkg, ws):
             "review": "reviewer"}
         assert all(v is None for v in profile["substeps"].values())
         assert profile["review"]["fix_by"] == "reviewer"
-        assert profile["audit"]["reviewer"] == {"seat": "auditor"} and profile["audit"]["rounds"] == 2
+        assert profile["audit"]["reviewer"] == {"seat": "auditor"} and "rounds" not in profile["audit"]
     # nothing is written just by reading
     assert json.loads(pkg.runners.OVERRIDE_FILE.read_text())["work"] == LIVE_WORK
     assert pkg.runners.work_config() == pkg.runners._normalize_work_config(LIVE_WORK)
@@ -131,8 +131,6 @@ def test_seats_can_be_added_renamed_and_removed_unless_in_use(pkg, ws):
     (lambda c: c["presets"]["fast"]["audit"].update(fixer={"runner": "codex", "fallback": ["hermes"]}),
      "快速精简 · 交付前独立审查 · 修复者：Hermes 不能在发布流水线里修复"),
     (lambda c: c["review"].update(fix_by="fixer", fixer=None), "默认工作流 · 审修策略 · 修复者：选了「指定修复者」"),
-    (lambda c: c["review"].update(rounds=3), "默认工作流 · 审修策略 · 修完复审轮数：只能是 0 / 1 / 2"),
-    (lambda c: c["presets"]["deep"]["audit"].update(rounds=0), "深度多模型 · 交付前独立审查 · 轮数：只能是 1 / 2 / 3"),
     (lambda c: c["review"].update(split="both"), "默认工作流 · 审修策略 · 前后端：只能是"),
     (lambda c: c["seats"][1].update(on_fail="retry"), "席位「规划审阅席」：执行器不可用时只能"),
     (lambda c: c["seats"].append(dict(c["seats"][0])), "席位「规划席」：id 和名称都不能和别的席位重复"),
@@ -153,7 +151,7 @@ def test_invalid_saves_say_which_profile_and_step(pkg, ws, mutate, message):
 def test_an_old_settings_page_save_keeps_the_new_fields(pkg, ws):
     cfg = _v2(ws)
     cfg["seats"][2].update(model="gpt-6.2-astra", effort="high")
-    cfg["review"].update(fix_by="author", split="separate", rounds=2)
+    cfg["review"].update(fix_by="author", split="separate")
     cfg["presets"]["deep"]["substeps"]["copy_review"] = {"runner": "cchclaude", "fallback": []}
     saved = ws.save(cfg)
     old_page = copy.deepcopy(saved["config"])  # what the old page sends back: the old shape only
@@ -177,16 +175,29 @@ def test_rollback_goes_back_to_the_previous_save_and_forward_again(pkg, ws):
     first["review"]["fix_by"] = "author"
     ws.save(first)
     second = _v2(ws)
-    second["review"]["rounds"] = 2
+    second["review"]["split"] = "separate"
     ws.save(second)
     assert ws.public()["previous"]["builtin"] is False
     back = ws.rollback()
-    assert back["rolled_back"] and back["strategy"]["review"]["rounds"] == 1 and back["strategy"]["review"]["fix_by"] == "author"
-    assert ws.rollback()["strategy"]["review"]["rounds"] == 2
+    assert back["rolled_back"] and back["strategy"]["review"]["split"] == "together" and back["strategy"]["review"]["fix_by"] == "author"
+    assert ws.rollback()["strategy"]["review"]["split"] == "separate"
     # saving the built-in values removes the key; rolling back brings the custom one back
     ws.save(ws.external(ws.defaults()))
     assert not pkg.runners.OVERRIDE_FILE.exists()
-    assert ws.rollback()["strategy"]["review"]["rounds"] == 2
+    assert ws.rollback()["strategy"]["review"]["split"] == "separate"
+
+
+def test_rounds_are_not_a_setting(pkg, ws):
+    """Reviews run until they pass: an old page may still send rounds, they are dropped, not refused."""
+    cfg = _v2(ws)
+    cfg["review"].update(fix_by="author", rounds=0)
+    cfg["presets"]["deep"]["audit"]["rounds"] = 1
+    out = ws.save(cfg)
+    assert "rounds" not in out["strategy"]["review"] and "rounds" not in out["strategy"]["presets"]["deep"]["audit"]
+    assert "review_rounds" not in ws.public()["options"] and "audit_rounds" not in ws.public()["options"]
+    built = ws.build(ws.load(), "")
+    assert [t["step"] for t in built["tasks"]][-3:] == ["review", "fix", "review"]  # a re-review all the same
+    assert built["strategy"]["review"]["rounds"] == ws.MAX_REVIEW_ROUNDS
 
 
 # --- plans ---------------------------------------------------------------------------------------------
@@ -203,9 +214,8 @@ def _strategy_with(ws, **profile):
 
 REVIEW_POLICIES = [
     {"fix_by": "reviewer"},
-    *({"fix_by": "author", "split": split, "rounds": rounds} for split in ("together", "separate") for rounds in (0, 1, 2)),
-    *({"fix_by": "fixer", "split": split, "rounds": rounds, "fixer": {"seat": "reviewer"}}
-      for split in ("together", "separate") for rounds in (0, 2)),
+    *({"fix_by": "author", "split": split} for split in ("together", "separate")),
+    *({"fix_by": "fixer", "split": split, "fixer": {"seat": "reviewer"}} for split in ("together", "separate")),
 ]
 
 
@@ -229,38 +239,41 @@ def test_every_switch_combination_and_review_policy_validates(pkg, ws):
     assert seen_max[0] <= 20 and seen_max[1] <= 12
 
 
-def test_author_fixes_split_with_two_rereviews(pkg, ws):
-    strategy = _strategy_with(ws, split_dev=True, review={"fix_by": "author", "split": "separate", "rounds": 2})
+def test_author_fixes_split_with_the_first_round_planned(pkg, ws):
+    strategy = _strategy_with(ws, split_dev=True, review={"fix_by": "author", "split": "separate"})
     built = ws.build(strategy, "")
-    tail = [(t["title"], t["member"], t["depends_on"]) for t in built["tasks"]][-8:]
+    tail = [(t["title"], t["member"], t["depends_on"]) for t in built["tasks"]][-5:]
     assert [t[0] for t in tail] == [
         "AGY 读改动并写前端", "Claude 审阅并列出问题（不改代码）",
-        "Codex 修复审阅问题（后端）·第 1 轮", "AGY 修复审阅问题（前端）·第 1 轮", "Claude 复审修复结果（第 1 轮）",
-        "Codex 修复审阅问题（后端）·第 2 轮", "AGY 修复审阅问题（前端）·第 2 轮", "Claude 复审修复结果（第 2 轮）"]
+        "Codex 修复审阅问题（后端）·第 1 轮", "AGY 修复审阅问题（前端）·第 1 轮", "Claude 复审修复结果（第 1 轮）"]
     assert [t[1] for t in tail[2:4]] == ["developer", "frontend-dev"]
-    review_task = built["tasks"][-7]
+    review_task = built["tasks"][-4]
     assert "本步只审阅、不改代码" in review_task["description"] and "【前端】" in review_task["description"]
-    fix = built["tasks"][-6]
+    fix = built["tasks"][-3]
     assert "写一句「无需修复」的回执后直接结束" in fix["description"] and "只负责标「【后端】」" in fix["description"]
     last = built["tasks"][-1]
-    assert "最后一轮复审" in last["description"] and "QUESTION:" in last["description"]
+    assert last["depends_on"] == [t["key"] for t in built["tasks"][-3:-1]]
+    assert "直到通过" in last["description"] and "本步只审阅、不改代码" in last["description"]
+    assert "QUESTION:" in last["description"] and "最后一轮" not in last["description"]
     assert built["strategy"]["final_review"] == last["key"]
     assert ws.REVIEW_VERDICT_RULE in last["description"]
     assert all(ws.REVIEW_VERDICT_RULE not in task["description"] for task in built["tasks"][:-1])
     assert "提交、推送、部署和清理由后面的发布流水线自动完成" in last["description"]
-    assert built["strategy"]["review"]["text"] == "原作者修 · 前后端分开修 · 复审 2 轮"
+    assert built["strategy"]["review"]["ship_tail"] in last["description"]
+    assert built["strategy"]["review"]["text"] == "原作者修 · 前后端分开修 · 复审到通过为止"
     assert "Claude 审阅" not in built["flow"]  # labels in the flow are runners
     assert "officlaude（不行依次换 cchclaude、anyclaude、reclaude） 审阅 → Codex 修后端、offiagy（不行换 agy） 修前端" \
-           " → officlaude（不行依次换 cchclaude、anyclaude、reclaude） 复审（最多 2 轮）" in built["flow"]
+           " → officlaude（不行依次换 cchclaude、anyclaude、reclaude） 复审（不通过就再修再审，直到通过）" in built["flow"]
 
 
 def test_backend_only_goals_fix_together(pkg, ws):
-    strategy = _strategy_with(ws, split_dev=True, review={"fix_by": "author", "split": "separate", "rounds": 0})
+    strategy = _strategy_with(ws, split_dev=True, review={"fix_by": "author", "split": "separate"})
     built = ws.build(strategy, "", backend_only=True, skip_design=True)
-    assert [t["title"] for t in built["tasks"]][-2:] == ["Claude 审阅并列出问题（不改代码）", "Codex 修复审阅问题"]
+    assert [t["title"] for t in built["tasks"]][-3:] == [
+        "Claude 审阅并列出问题（不改代码）", "Codex 修复审阅问题（第 1 轮）", "Claude 复审修复结果（第 1 轮）"]
     assert "提交、推送、部署和清理由后面的发布流水线自动完成" in built["tasks"][-1]["description"]
     assert built["strategy"]["review"]["split_effective"] == "together"
-    assert built["strategy"]["final_review"] is None
+    assert built["strategy"]["final_review"] == built["tasks"][-1]["key"]
 
 
 @pytest.mark.parametrize("split_dev", [False, True])
@@ -272,13 +285,6 @@ def test_reviewer_who_fixes_directly_is_the_final_review(ws, split_dev):
     assert ws.REVIEW_VERDICT_RULE in final["description"]
     assert built["strategy"]["final_review"] == final["key"]
     assert built["strategy"]["read_only"] is False
-
-
-def test_separate_fix_without_rereview_has_no_final_review(ws):
-    strategy = _strategy_with(ws, split_dev=True, review={"fix_by": "author", "split": "separate", "rounds": 0})
-    built = ws.build(strategy)
-    assert [task["step"] for task in built["tasks"][-3:]] == ["review", "fix", "fix_frontend"]
-    assert built["strategy"]["final_review"] is None
 
 
 @pytest.mark.parametrize(("preset", "steps", "roles"), [
@@ -312,7 +318,7 @@ def test_a_named_fixer_and_finer_steps_get_members_of_their_own(pkg, ws):
     deep["substeps"]["plan_alt"] = {"seat": None, "runner": "codex", "fallback": [], "model": "", "effort": "xhigh",
                                     "on_fail": "pause"}
     deep["substeps"]["design_final"] = {"seat": "plan_reviewer"}  # same as its parent: no new member
-    deep["review"].update(fix_by="fixer", fixer={"seat": "fix"}, split="together", rounds=1)
+    deep["review"].update(fix_by="fixer", fixer={"seat": "fix"}, split="together")
     built = ws.build(strategy, "deep")
     members = {m["name"]: m for m in built["members"]}
     assert [m["name"] for m in built["members"]] == ["planner", "alt-planner", "plan-reviewer", "developer",
@@ -324,7 +330,7 @@ def test_a_named_fixer_and_finer_steps_get_members_of_their_own(pkg, ws):
     assert members["fixer"]["fallback_chain"] == ["cchclaude", "reclaude"]
     titles = [t["title"] for t in built["tasks"]]
     assert "Codex 独立出方案" in titles and "Claude 取舍改稿并定接口与派活单" in titles
-    assert "cchclaude 修复审阅问题" in titles
+    assert "cchclaude 修复审阅问题（第 1 轮）" in titles
     roles = built["strategy"]["roles"]
     assert roles["plan_alt"]["source"] == "custom" and roles["design"]["inherits"] == "plan_review"
     assert roles["fix"]["seat"] == "fix"
@@ -358,19 +364,18 @@ def test_audit_settings_are_frozen_with_the_plan(pkg, ws):
     cfg = _v2(ws)
     cfg["seats"].append({"id": "claude-audit", "label": "Claude 审查", "runner": "officlaude", "fallback": ["cchclaude"],
                          "model": "opus", "effort": "", "on_fail": "fallback"})
-    cfg["presets"]["deep"]["audit"] = {"reviewer": {"seat": "claude-audit"}, "rounds": 3,
+    cfg["presets"]["deep"]["audit"] = {"reviewer": {"seat": "claude-audit"},
                                        "fixer": {"runner": "codex", "fallback": []}, "fixer_frontend": None,
                                        "split": "separate"}
     ws.save(cfg)
     plan = _plan(pkg, preset="deep")
     audit = plan["strategy"]["audit"]
-    assert plan["codex_review"] is True and audit["rounds"] == 3 and audit["split_effective"] == "separate"
+    assert plan["codex_review"] is True and audit["rounds"] == ws.AUDIT_MAX_ROUNDS and audit["split_effective"] == "separate"
     assert audit["reviewer"]["runner"] == "officlaude" and audit["reviewer"]["model"] == "opus"
     assert audit["fixer"]["runner"] == "codex" and audit["fixer_frontend"]["runner"] == "codex"
-    assert "交付前独立审查（officlaude·opus，最多 3 轮，Codex 修、Codex 修前端）" in plan["summary"]
+    assert "交付前独立审查（officlaude·opus，审到通过为止，Codex 修、Codex 修前端）" in plan["summary"]
     assert "执行 officlaude 独立审查" in plan["tasks"][-1]["description"]
-    # saving something else later does not change this plan's frozen copy
-    assert ws.external(ws.load())["presets"]["deep"]["audit"]["rounds"] == 3
+    assert ws.external(ws.load())["presets"]["deep"]["audit"]["fixer"]["runner"] == "codex"
 
 
 # --- preview -------------------------------------------------------------------------------------------
@@ -379,7 +384,7 @@ def test_preview_lists_who_does_each_step_and_why_steps_are_skipped(pkg, ws, ava
     strategy = ws.defaults()
     out = ws.preview(strategy, "deep", availability={})
     steps = {s["step"]: s for s in out["steps"]}
-    assert out["command"] == "/work 深度" and out["flow"].endswith("交付前独立审查（Codex，最多 2 轮） → 提交推送部署清理")
+    assert out["command"] == "/work 深度" and out["flow"].endswith("交付前独立审查（Codex，审到通过为止） → 提交推送部署清理")
     assert steps["plan_alt"]["inherits"] == "plan" and steps["plan_alt"]["runner"] == "offiagy"
     assert steps["plan_alt"]["source"] == "inherit" and steps["design"]["inherits_label"] == "规划审阅 / 主控"
     assert steps["dev"]["seat_label"] == "后端席" and steps["dev"]["status"]["state"] == "unknown"
@@ -473,10 +478,10 @@ def test_help_shows_the_review_policy_and_fits_one_telegram_message(pkg, ws):
     strategy = ws.defaults()
     for profile in strategy["profiles"].values():
         profile.update({flag: True for flag in ws.FLAGS})
-        profile["review"].update(fix_by="author", split="separate", rounds=2)
+        profile["review"].update(fix_by="author", split="separate")
     text = ws.help_text(strategy)
     assert len(text) <= 4096
-    assert text.count("交付前独立审查（Codex，最多 2 轮）") == 3 and "复审（最多 2 轮）" in text
+    assert text.count("交付前独立审查（Codex，审到通过为止）") == 3 and "复审（不通过就再修再审，直到通过）" in text
     assert "/work 深度 需求 —— 当前深度流程：" in text and "设置 → Hermes 模型" in text
     for seat in strategy["seats"]:
         seat["fallback"] = ["cchclaude", "anyclaude", "reclaude"] if seat["runner"] == "officlaude" else seat["fallback"]
@@ -528,7 +533,7 @@ def test_work_config_routes(pkg, ws, monkeypatch):
             body = await got.json()
             assert got.status == 200 and body["version"] == 2 and body["source"] == "builtin"
             draft = body["strategy"]
-            draft["review"].update(fix_by="author", split="separate", rounds=1)
+            draft["review"].update(fix_by="author", split="separate")
             saved = await client.put(base, json=draft)
             assert saved.status == 200 and (await saved.json())["strategy"]["review"]["fix_by"] == "author"
             preview = await (await client.post(base + "/preview", json={"preset": "default", "scenario": "backend"})).json()
@@ -548,7 +553,7 @@ def test_work_config_routes(pkg, ws, monkeypatch):
 
 
 @pytest.mark.parametrize("dual_plan", [False, True])
-@pytest.mark.parametrize("review", [{"fix_by": "reviewer"}, {"fix_by": "author", "split": "together", "rounds": 1}])
+@pytest.mark.parametrize("review", [{"fix_by": "reviewer"}, {"fix_by": "author", "split": "together"}])
 @pytest.mark.parametrize("split_dev", [False, True])
 def test_planning_scopes_first_and_every_review_checks_scope_and_failure_paths(ws, dual_plan, review, split_dev):
     strategy = _strategy_with(ws, dual_plan=dual_plan, split_dev=split_dev, review=review)

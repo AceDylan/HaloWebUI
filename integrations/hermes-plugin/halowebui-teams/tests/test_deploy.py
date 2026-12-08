@@ -319,8 +319,10 @@ def test_auto_deploy_reads_final_review_from_runner_result(pkg, team_id, repo, t
     strategy = work_strategy.defaults()
     profile = strategy["profiles"]["default"]
     profile.update(split_dev=True, codex_review=False)
-    profile["review"].update(fix_by="author", split="separate", rounds=2)
+    profile["review"].update(fix_by="author", split="separate")
     monkeypatch.setattr(work_strategy, "load", lambda: strategy)
+    # the review loop has used up its rounds (no next round goes on the board): the gate decides
+    monkeypatch.setattr(work_strategy, "MAX_REVIEW_ROUNDS", 0)
     plan = workflow.build_pipeline_plan("给 myapp 增加设置项", workflow="work")
     first = _create(pkg, team_id, plan, repo, auto_deploy=True)
     slug = pkg.common.board_slug(team_id)

@@ -450,7 +450,7 @@
 							审修策略
 							{#if here.has('work-review')}<span class="hr-tag hr-tag-warn">未保存</span>{/if}
 						</h3>
-						<p class="hr-card-hint">开发完由谁审、审出问题谁来修、修完再审几轮。</p>
+						<p class="hr-card-hint">开发完由谁审、审出问题谁来修。审出问题会一直修到复审通过，不用设轮数。</p>
 					</div>
 				</header>
 				{#if reviewText}<p class="hr-readline">现在：<b>{reviewText}</b></p>{/if}
@@ -569,28 +569,6 @@
 							/>
 						</div>
 					{/if}
-					<div class="hr-field" data-review-field="rounds">
-						<div class="hr-field-label">修完复审</div>
-						<div class="hr-field-ctl">
-							<div class="ws-seg" role="radiogroup" aria-label="修完复审轮数">
-								{#each options?.review_rounds ?? [0, 1, 2] as n (n)}
-									<button
-										type="button"
-										class="halo-wb-opt ws-seg-opt ws-mono"
-										role="radio"
-										data-review-rounds={n}
-										aria-checked={profile.review.rounds === n}
-										disabled={disabled || profile.review.fix_by === 'reviewer'}
-										on:click={() => setReview({ rounds: n })}
-										>{n === 0 ? '不复审' : `${n} 轮`}</button
-									>
-								{/each}
-							</div>
-							{#if profile.review.fix_by === 'reviewer'}
-								<p class="ws-f-note">审阅者直接修时不复审</p>
-							{/if}
-						</div>
-					</div>
 				</div>
 			</section>
 
@@ -606,7 +584,7 @@
 							交付前独立审查
 							{#if here.has('work-audit')}<span class="hr-tag hr-tag-warn">未保存</span>{/if}
 						</h3>
-						<p class="hr-card-hint">合并主分支前再由一位独立审查者把关，不通过就修了再审。</p>
+						<p class="hr-card-hint">合并主分支前再由一位独立审查者把关，不通过就修了再审，直到通过。</p>
 					</div>
 					<button
 						type="button"
@@ -642,26 +620,6 @@
 							on:seat={(e) => go(`work-seat:${e.detail}`, undefined)}
 							on:saveAsSeat={(e) => saveAsSeat(e.detail, (ref) => setAudit({ reviewer: ref }))}
 						/>
-					</div>
-					<div class="hr-fields">
-						<div class="hr-field" data-audit-field="rounds">
-							<div class="hr-field-label">最多审几轮</div>
-							<div class="hr-field-ctl">
-								<div class="ws-seg" role="radiogroup" aria-label="独立审查轮数">
-									{#each options?.audit_rounds ?? [1, 2, 3] as n (n)}
-										<button
-											type="button"
-											class="halo-wb-opt ws-seg-opt ws-mono"
-											role="radio"
-											data-audit-rounds={n}
-											aria-checked={profile.audit.rounds === n}
-											{disabled}
-											on:click={() => setAudit({ rounds: n })}>{n} 轮</button
-										>
-									{/each}
-								</div>
-							</div>
-						</div>
 					</div>
 					<div class="ws-rows">
 						<WorkRefRow

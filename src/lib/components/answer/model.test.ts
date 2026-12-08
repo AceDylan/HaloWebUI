@@ -68,6 +68,52 @@ describe('stagesOf', () => {
 		expect(stages[3].state).toBe('done');
 	});
 
+	it('surfaces live research progress and partial-completion notes in stagesOf and runStepsOf', () => {
+		const withQueries = run({
+			status: 'researching',
+			plan: { status: 'done', action: 'use', webSearch: true },
+			assistant: { id: 'a1', name: '合同审查', action: 'use', saved: true },
+			research: { status: 'running', queries: ['租房押金 法律规定', '押金退还 期限'], found: 0, sources: [] }
+		});
+		expect(stagesOf(withQueries).find((s) => s.key === 'research')?.note).toBe('2 个搜索词');
+		expect(runStepsOf(withQueries).find((s) => s.key === 'research')?.note).toBe('2 个搜索词');
+
+		const withFound = run({
+			...withQueries,
+			research: { status: 'running', queries: ['租房押金 法律规定', '押金退还 期限'], found: 4, sources: [] }
+		});
+		expect(stagesOf(withFound).find((s) => s.key === 'research')?.note).toBe('已找到 4 篇');
+		expect(runStepsOf(withFound).find((s) => s.key === 'research')?.note).toBe('已找到 4 篇');
+
+		const partialDone = run({
+			status: 'done',
+			plan: { status: 'done', action: 'use', webSearch: true },
+			assistant: { id: 'a1', name: '合同审查', action: 'use', saved: true },
+			research: {
+				status: 'done',
+				queries: ['租房押金 法律规定'],
+				found: 2,
+				note: '时间不够，跳过二次补查',
+				sources: [
+					{ n: 1, title: 'a', url: 'https://a.example', excerpt: '' },
+					{ n: 2, title: 'b', url: 'https://b.example', excerpt: '' }
+				]
+			},
+			answer: { status: 'done', content: '答' }
+		});
+		expect(stagesOf(partialDone).find((s) => s.key === 'research')?.note).toBe('2 个来源 · 部分未查完');
+		expect(runStepsOf(partialDone).find((s) => s.key === 'research')?.note).toBe('2 个来源 · 部分未查完');
+
+		const stopped = run({
+			status: 'stopped',
+			plan: { status: 'done', action: 'use', webSearch: true },
+			assistant: { id: 'a1', name: '合同审查', action: 'use', saved: true },
+			research: { status: 'stopped', queries: ['租房押金'], found: 3, sources: [] }
+		});
+		expect(stagesOf(stopped).find((s) => s.key === 'research')?.note).toBe('');
+		expect(runStepsOf(stopped).find((s) => s.key === 'research')?.note).toBeUndefined();
+	});
+
 	it('marks the steps a stopped run never reached as skipped', () => {
 		const stopped = run({ status: 'stopped', plan: { status: 'stopped' } });
 		expect(stagesOf(stopped).map((s) => s.state)).toEqual(['stopped', 'skipped', 'skipped']);

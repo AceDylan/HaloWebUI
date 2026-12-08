@@ -414,4 +414,61 @@ describe('AnswerRun', () => {
 		await until(() => !!target.querySelector('[data-local-inspect-detail]'));
 		expect(text(target, '[data-local-inspect-detail]')).toContain('nginx 监听 3001');
 	}, 90000);
+
+	it('renders live research queries and found count, then partial-completion note once done', async () => {
+		const longQuery = '这是一条用于测试窄屏截断的回退原问题搜索词'.repeat(6);
+		const researching = created({
+			status: 'researching',
+			plan: { status: 'done', action: 'use', reason: '需要最新规定', webSearch: true },
+			research: {
+				status: 'running',
+				queries: ['租房押金 法律规定', longQuery],
+				found: 3,
+				sources: [],
+				startedAt: Date.now()
+			},
+			answer: { status: 'waiting', content: '' }
+		});
+		api.getAnswer.mockResolvedValue(detail(researching));
+		const target = await mount();
+		await until(() => !!target.querySelector('[data-discuss-research="running"]'));
+		const panel = target.querySelector('[data-discuss-research="running"]')!;
+		expect(text(target, '[data-discuss-research="running"]')).toContain('已找到 3 篇');
+		expect(text(target, '[data-discuss-research="running"]')).toContain('租房押金 法律规定');
+		expect(text(target, '[data-answer-stage="research"]')).toContain('已找到 3 篇');
+		const chips = [...panel.querySelectorAll('.dc-chip')];
+		expect(chips).toHaveLength(2);
+		expect(chips[1].getAttribute('title')).toBe(longQuery);
+		expect(chips[1].className).toContain('max-w-full');
+		expect(chips[1].className).toContain('truncate');
+		expect(target.querySelector('[data-discuss-research-note]')).toBeFalsy();
+
+		const doneWithNote = created({
+			status: 'done',
+			plan: { status: 'done', action: 'use', reason: '需要最新规定', webSearch: true },
+			research: {
+				status: 'done',
+				queries: ['租房押金 法律规定'],
+				found: 3,
+				note: '时间不够，跳过二次补查',
+				sources: [{ n: 1, title: '民法典租赁条款', url: 'https://law.example/lease', excerpt: '押金约定…' }]
+			},
+			answer: { status: 'done', content: '退还期限建议写清 [1]。', startedAt: 1000, endedAt: 5000 }
+		});
+		emit({ kind: 'state', chatId: 'chat1', runId: 'm1', v: 2, run: doneWithNote });
+		await until(() => !!target.querySelector('[data-discuss-research="done"]'));
+		expect(text(target, '[data-discuss-research-note]')).toBe('时间不够，跳过二次补查');
+		expect(text(target, '[data-answer-stage="research"]')).toContain('1 个来源 · 部分未查完');
+
+		emit({
+			kind: 'state',
+			chatId: 'chat1',
+			runId: 'm1',
+			v: 3,
+			run: { ...doneWithNote, research: { ...doneWithNote.research, note: null } }
+		});
+		await until(() => !target.querySelector('[data-discuss-research-note]'));
+		expect(text(target, '[data-answer-stage="research"]')).toContain('1 个来源');
+		expect(text(target, '[data-answer-stage="research"]')).not.toContain('部分未查完');
+	}, 90000);
 });

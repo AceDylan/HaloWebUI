@@ -362,6 +362,26 @@ export const runStepsOf = (ask: DiscussAsk, nowSeconds: number = Date.now() / 10
 	const research = ask.research?.status;
 	const sources = ask.research?.sources?.length ?? 0;
 	if (ask.research) {
+		const found = ask.research.found ?? 0;
+		const queries = ask.research.queries?.length ?? 0;
+		const researchNote =
+			research === 'running'
+				? found > 0
+					? `已找到 ${found} 篇`
+					: queries > 0
+						? `${queries} 个搜索词`
+						: ''
+				: sources > 0
+					? ask.research.note
+						? `${sources} 个来源 · 部分未查完`
+						: `${sources} 个来源`
+					: research === 'empty'
+						? '没查到'
+						: research === 'error'
+							? '没查成'
+							: research === 'skipped'
+								? '不需要'
+								: '';
 		steps.push({
 			key: 'research',
 			label: '查资料',
@@ -375,15 +395,7 @@ export const runStepsOf = (ask: DiscussAsk, nowSeconds: number = Date.now() / 10
 							: partFinished(research) || talked
 								? 'done'
 								: 'pending',
-			...(sources
-				? { note: `${sources} 个来源` }
-				: research === 'empty'
-					? { note: '没查到' }
-					: research === 'error'
-						? { note: '没查成' }
-						: research === 'skipped'
-							? { note: '不需要' }
-							: {})
+			...(researchNote ? { note: researchNote } : {})
 		});
 	}
 	const before = steps.some((s) => s.state === 'active');

@@ -14,13 +14,13 @@
 	$: waited = research.startedAt ? Math.max(0, Math.floor($now - research.startedAt / 1000)) : 0;
 </script>
 
-<div class="dc-research flex flex-col gap-2" data-discuss-research={research.status}>
+<div class="dc-research flex min-w-0 flex-col gap-2" data-discuss-research={research.status}>
 	{#if running}
-		<div class="flex flex-wrap items-center gap-2 text-xs text-gray-500 dark:text-gray-400">
+		<div class="flex min-w-0 flex-wrap items-center gap-2 text-xs text-gray-500 dark:text-gray-400">
 			<span class="size-3 shrink-0 animate-spin rounded-full border-2 border-current border-r-transparent" aria-hidden="true" />
-			<span>正在联网查资料{waited ? `… ${waited} 秒` : '…'}</span>
+			<span>正在联网查资料{waited ? `… ${waited} 秒` : '…'}{(research.found ?? 0) > 0 ? ` · 已找到 ${research.found} 篇` : ''}</span>
 			{#each research.queries ?? [] as q}
-				<span class="dc-chip !py-0.5">{q}</span>
+				<span class="dc-chip !py-0.5 max-w-full truncate" title={q}><span class="min-w-0 truncate">{q}</span></span>
 			{/each}
 			<span class="text-gray-400 dark:text-gray-500">查到的资料会同时给每位参与者</span>
 		</div>
@@ -56,6 +56,9 @@
 				>
 			{/each}
 		</div>
+		{#if research.note}
+			<p class="text-xs text-gray-400 dark:text-gray-500 break-words" data-discuss-research-note>{research.note}</p>
+		{/if}
 		{#if open}
 			<ol class="flex flex-col gap-2 rounded-xl bg-gray-500/5 p-3" transition:slide={{ duration: 180 }} data-discuss-sources>
 				{#each research.sources as source (source.n)}
@@ -83,13 +86,13 @@
 		</p>
 	{/if}
 	{#each research.lookups ?? [] as lookup (lookup.round)}
-		<p class="flex flex-wrap items-center gap-1.5 text-2xs text-gray-400 dark:text-gray-500" data-discuss-lookup={lookup.status}>
+		<p class="flex min-w-0 flex-wrap items-center gap-1.5 text-2xs text-gray-400 dark:text-gray-500" data-discuss-lookup={lookup.status}>
 			{#if lookup.status === 'running'}
 				<span class="size-2.5 shrink-0 animate-spin rounded-full border-2 border-current border-r-transparent" aria-hidden="true" />
 			{/if}
 			<span>第 {lookup.round} 轮后补查</span>
 			{#each lookup.queries as q}
-				<span class="dc-chip !py-0.5">{q}</span>
+				<span class="dc-chip !py-0.5 max-w-full truncate" title={q}><span class="min-w-0 truncate">{q}</span></span>
 			{/each}
 			<span
 				>{lookup.status === 'running'

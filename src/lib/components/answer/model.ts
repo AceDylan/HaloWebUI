@@ -121,11 +121,29 @@ export const stagesOf = (run: AnswerRun, nowSeconds: number = Date.now() / 1000)
 			: ended
 				? 'skipped'
 				: 'waiting';
+		const researchNote =
+			research?.status === 'running'
+				? (research.found ?? 0) > 0
+					? `已找到 ${research.found} 篇`
+					: research.queries?.length
+						? `${research.queries.length} 个搜索词`
+						: ''
+				: research?.status === 'done'
+					? research.note
+						? `${research.sources.length} 个来源 · 部分未查完`
+						: `${research.sources.length} 个来源`
+					: research?.status === 'empty'
+						? '没查到'
+						: research?.status === 'error'
+							? '没查成'
+							: research?.status === 'skipped'
+								? '不需要'
+								: '';
 		stages.push({
 			key: 'research',
 			label: '联网查资料',
 			state,
-			note: research?.status === 'done' ? `${research.sources.length} 个来源` : research?.status === 'empty' ? '没查到' : research?.status === 'error' ? '没查成' : research?.status === 'skipped' ? '不需要' : ''
+			note: researchNote
 		});
 	}
 	const answer = run.answer;

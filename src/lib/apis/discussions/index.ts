@@ -132,6 +132,10 @@ export type DiscussResearch = {
 	status: 'waiting' | 'running' | 'done' | 'empty' | 'error' | 'stopped' | 'skipped';
 	queries: string[];
 	sources: ResearchSource[];
+	/** Running count of deduplicated non-empty URLs found so far. */
+	found?: number;
+	/** Partial-completion note when some searches timed out / failed or follow-up was skipped. */
+	note?: string | null;
 	lookups?: ResearchLookup[];
 	error?: string | null;
 	startedAt?: number | null;

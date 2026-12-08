@@ -312,6 +312,87 @@ describe('runStepsOf (the starcore rail, page and card alike)', () => {
 		expect(key(drawing, now)).toEqual(['match:done', 'talk:done', 'conclude:done', 'picture:active']);
 	});
 
+	it('shows live research progress and partial-completion notes without leaking stale progress when stopped', () => {
+		const queriesOnly = ask({
+			turns: [],
+			round: 0,
+			research: { status: 'running', queries: ['postgres vs mongodb', '事务'], found: 0, sources: [] }
+		});
+		expect(runStepsOf(queriesOnly).find((s) => s.key === 'research')).toMatchObject({
+			state: 'active',
+			note: '2 个搜索词'
+		});
+
+		const foundSome = ask({
+			turns: [],
+			round: 0,
+			research: { status: 'running', queries: ['postgres vs mongodb'], found: 5, sources: [] }
+		});
+		expect(runStepsOf(foundSome).find((s) => s.key === 'research')).toMatchObject({
+			state: 'active',
+			note: '已找到 5 篇'
+		});
+
+		const partialDone = ask({
+			status: 'done',
+			research: {
+				status: 'done',
+				queries: ['postgres vs mongodb'],
+				found: 5,
+				note: '1 个搜索词超时，已用查到的资料',
+				sources: [
+					{ n: 1, title: 'PG', url: 'https://postgresql.org', excerpt: '' },
+					{ n: 2, title: 'Mongo', url: 'https://mongodb.com', excerpt: '' }
+				]
+			},
+			conclusion: { status: 'done', content: '结论', model: 'c', name: 'c' }
+		});
+		expect(runStepsOf(partialDone).find((s) => s.key === 'research')).toMatchObject({
+			state: 'done',
+			note: '2 个来源 · 部分未查完'
+		});
+
+		const cleanDone = ask({
+			...partialDone,
+			research: { ...partialDone.research!, note: null }
+		});
+		expect(runStepsOf(cleanDone).find((s) => s.key === 'research')?.note).toBe('2 个来源');
+
+		const stopped = ask({
+			status: 'stopped',
+			turns: [],
+			round: 0,
+			research: { status: 'stopped', queries: ['postgres'], found: 3, sources: [] }
+		});
+		const stoppedStep = runStepsOf(stopped).find((s) => s.key === 'research')!;
+		expect(stoppedStep.state).toBe('stopped');
+		expect(stoppedStep.note).toBeUndefined();
+
+		const empty = ask({
+			turns: [],
+			round: 0,
+			research: { status: 'empty', queries: ['postgres'], found: 2, sources: [] }
+		});
+		expect(runStepsOf(empty).find((s) => s.key === 'research')?.note).toBe('没查到');
+
+		const errored = ask({
+			turns: [],
+			round: 0,
+			research: { status: 'error', queries: ['postgres'], found: 1, sources: [], error: 'timeout' }
+		});
+		expect(runStepsOf(errored).find((s) => s.key === 'research')?.note).toBe('没查成');
+
+		const skipped = ask({
+			turns: [],
+			round: 0,
+			research: { status: 'skipped', queries: [], found: 0, sources: [] }
+		});
+		expect(runStepsOf(skipped).find((s) => s.key === 'research')).toMatchObject({
+			state: 'skipped',
+			note: '不需要'
+		});
+	});
+
 	it('marks where a question ended: the talk when it stopped mid-round, the conclusion when that failed', () => {
 		const stopped = ask({ status: 'stopped', turns: [{ id: 'r1-s1', round: 1, seat: 's1', status: 'done', content: 'x' }] });
 		expect(key(stopped)).toEqual(['talk:stopped', 'conclude:pending']);

@@ -551,4 +551,44 @@ describe('DiscussRoom', () => {
 		await until(() => api.resumeDiscussion.mock.calls.length === 1);
 		expect(api.resumeDiscussion.mock.calls[0].slice(1)).toEqual(['chat1']);
 	}, 90000);
+
+	it('renders live research progress and partial-completion note in the room', async () => {
+		const searching = {
+			...runningAsk(),
+			turns: [],
+			round: 0,
+			matching: { status: 'running' },
+			research: {
+				status: 'running',
+				queries: ['postgres vs mongodb 2026'],
+				found: 4,
+				sources: [],
+				startedAt: Date.now()
+			}
+		};
+		api.getDiscussion.mockResolvedValue(discussion(searching));
+		const target = await mount();
+		await until(() => !!target.querySelector('[data-discuss-research="running"]'));
+		expect(target.querySelector('[data-discuss-research="running"]')!.textContent).toContain('已找到 4 篇');
+		expect(target.querySelector('[data-discuss-research="running"]')!.textContent).toContain('postgres vs mongodb 2026');
+		expect(target.querySelector('[data-step="research"]')!.textContent).toContain('已找到 4 篇');
+
+		const finished = {
+			...runningAsk(),
+			status: 'done',
+			research: {
+				status: 'done',
+				queries: ['postgres vs mongodb 2026'],
+				found: 4,
+				note: '1 个搜索词超时，已用查到的资料',
+				sources: [{ n: 1, title: 'PostgreSQL 文档', url: 'https://www.postgresql.org/docs/', excerpt: '关系型数据库…' }]
+			},
+			turns: runningAsk().turns.map((t) => ({ ...t, status: 'done', content: `${t.seat} 发言` })),
+			conclusion: { status: 'done', model: 'm-b', name: 'claude-chat', content: '## 结论\n用 Postgres [1]。' }
+		};
+		emit({ kind: 'state', chatId: 'chat1', askId: 'ask1', v: 2, ask: finished });
+		await until(() => !!target.querySelector('[data-discuss-research-note]'));
+		expect(target.querySelector('[data-discuss-research-note]')!.textContent).toBe('1 个搜索词超时，已用查到的资料');
+		expect(target.querySelector('[data-step="research"]')!.textContent).toContain('1 个来源 · 部分未查完');
+	}, 90000);
 });

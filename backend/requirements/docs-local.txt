@@ -6,6 +6,8 @@ pandas==2.2.3
 openpyxl==3.1.5
 pyxlsb==1.0.10
 xlrd==2.0.1
+# unstructured's xlsx partitioner imports networkx (only torch pulled it in before docs-full)
+networkx==3.4.2
 extract_msg
 
 azure-ai-documentintelligence==1.0.0

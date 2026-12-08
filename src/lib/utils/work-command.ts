@@ -41,8 +41,11 @@ const COMMAND_RE = /^\s*\/work(?=$|[\s：:])[\s：:]*([\s\S]*)$/i;
 const RUNNER_RE = /^([A-Za-z]+)(?=$|[\s：:，,])/;
 const SEPARATORS_RE = /^[\s：:，,　]+/;
 const SEP_CHAR_RE = /^[\s：:，,　]/;
+// "/work 进度", "/work help": about /work, not a goal — sent on as typed, like the server's
+// agent_team_dispatch.work_command and Telegram's /work.
+const NOT_A_GOAL_RE = /^(?:进度|状态|详情|help|帮助|[?？])(?=$|[\s:：，,])/i;
 
-/** The command in *text*, or null when the text is not a /work command. */
+/** The command in *text*, or null when the text is not a /work command (or asks about /work). */
 export const parseWorkCommand = (text: string | null | undefined): WorkCommand | null => {
 	const found = COMMAND_RE.exec(text ?? '');
 	if (!found) return null;
@@ -73,6 +76,7 @@ export const parseWorkCommand = (text: string | null | undefined): WorkCommand |
 		runnerPrefs[family] = name;
 		goal = goal.slice(word[0].length).replace(SEPARATORS_RE, '');
 	}
+	if (NOT_A_GOAL_RE.test(goal)) return null;
 	return preset ? { goal, runnerPrefs, preset } : { goal, runnerPrefs };
 };
 

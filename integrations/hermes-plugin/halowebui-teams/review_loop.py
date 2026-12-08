@@ -7,6 +7,9 @@ all itself, one 「审阅并修复问题」). Once a review on the board is done
   once without a runner: fixers with 「无需修复」 (the deck shows a skipped step), re-reviews with the
   passing verdict on their first line, so the review gate before shipping
   (``deploy.final_review_block``) still reads one;
+* **it asked for fixes, for one side only** (split fixing: every must-fix item tagged 【后端】, or every
+  one 【前端】) and the round's fixers have not started → the other side's fixer is completed at once
+  with 「无需修复」 instead of starting a runner to say so;
 * **it asked for fixes** (or wrote no verdict) and it is the last task of the board → the next round
   goes on the board: the same fixer(s) and a re-review (or another 「审阅并修复问题」), and the team's
   ``strategy.final_review`` moves to the new review. After ``MAX_REVIEW_ROUNDS`` re-reviews the loop
@@ -38,27 +41,11 @@ def _result(conn, task) -> str:
     return (runs[-1].summary if runs else "") or ""
 
 
-_INLINE_END = "，,；;。.！!（( \t"
-
-
 def _verdict(text: str) -> str:
-    """The standalone verdict line the release gate reads, or else the last line that opens with one
-    and goes on with prose (``**结论：通过。** 没有必须修的问题…``): a review written that way still
-    settles the round after it instead of starting runners for nothing."""
-    from .deploy import _REVIEW_VERDICT_RE, review_verdict
+    """The release gate's reading of a review (deploy.review_verdict), so both agree on a round."""
+    from .deploy import review_verdict
 
-    verdict = review_verdict(text)
-    if verdict:
-        return verdict
-    for line in text.splitlines():
-        stripped = line.strip(" \t\r\n*`_>#-")
-        match = _REVIEW_VERDICT_RE.match(stripped)
-        if not match:
-            continue
-        rest = stripped[match.end():].lstrip("*_`")
-        if match[0].endswith(("。", ".")) or not rest or rest[0] in _INLINE_END:
-            verdict = "pass" if match[1] == "通过" else "fix"
-    return verdict
+    return review_verdict(text)
 
 
 def _settle_text(step: str, review_key: str) -> str:
@@ -68,8 +55,35 @@ def _settle_text(step: str, review_key: str) -> str:
             "沿用该结论自动跳过。")
 
 
+# Split fixing: the review tags each must-fix item 【后端】 or 【前端】 (work_strategy._review_rounds).
+SIDE_TAGS = {"fix": ("【后端】", "【前端】", "后端"), "fix_frontend": ("【前端】", "【后端】", "前端")}
+
+
+def _idle_side_fixers(text: str, rest: list, state: dict) -> list:
+    """The fixers of the round after a review asking for fixes that have nothing of their own to fix:
+    the review tagged items for the other side only. Not started yet, they are settled without a
+    runner instead of starting one to write 「无需修复」. Any doubt (no tags, both sides) keeps them."""
+    out = []
+    for tid, entry in rest:
+        step = entry.get("step")
+        if step not in FIX_STEPS:
+            break  # this round's fixers come first, then its re-review
+        own, other, _side = SIDE_TAGS[step]
+        if (other in text and own not in text and state.get(tid, ("", None))[0] in PENDING
+                and not state[tid][1]):
+            out.append((tid, entry))
+    steps = {e.get("step") for _, e in rest[:2]}
+    return out if steps == set(FIX_STEPS) else []
+
+
+def _side_text(step: str, review_key: str) -> str:
+    side = SIDE_TAGS[step][2]
+    return f"无需修复：{review_key} 的必修问题里没有{side}条目，这一步没有启动执行器，自动跳过。"
+
+
 def _decide(conn, team: dict) -> Optional[tuple]:
-    """("settle", review key, [(task id, entry)]) | ("extend", review id, review entry, entries) | None."""
+    """("settle", review key, [(task id, entry)]) | ("settle_side", review key, [(task id, entry)])
+    | ("extend", review id, review entry, entries) | None."""
     if team.get("workflow") != "work" or team.get("archived") or team.get("state") != "running":
         return None
     entries = sorted(((tid, e) for tid, e in (team.get("tasks") or {}).items() if isinstance(e, dict)),
@@ -92,6 +106,9 @@ def _decide(conn, team: dict) -> Optional[tuple]:
             return ("settle", str(review_entry.get("key") or ""), rest)
         return None
     if rest:
+        idle = _idle_side_fixers(_result(conn, review), rest, state)
+        if idle:
+            return ("settle_side", str(review_entry.get("key") or ""), idle)
         return None  # the next round is on the board already, or the lead added work after the review
     reviews = sum(1 for _, e in entries if e.get("step") == "review")
     from .work_strategy import MAX_REVIEW_ROUNDS
@@ -147,9 +164,9 @@ def _extend(conn, slug: str, team: dict, review_entry: dict, entries: list) -> l
                 return []
             key = f"T{number}"
             number += 1
-            fix_keys.append(key)
             planned.append({"key": key, "title": f"{tag(member)} {title}", "description": text, "member": member["name"],
-                            "depends_on": [review_key], "step": step})
+                            "depends_on": fix_keys[-1:] or [review_key], "step": step})  # in turn: one worktree
+            fix_keys.append(key)
         planned.append({"key": f"T{number}", "title": f"{tag(reviewer)} {ws.rereview_title(n)}",
                         "description": ws.rereview_text(n, split, tail), "member": reviewer["name"],
                         "depends_on": fix_keys, "step": "review"})
@@ -191,13 +208,16 @@ def tick_board(slug: str, team: dict) -> list[str]:
                 logger.info("halowebui-teams: %s asked for fixes, added %s on %s", decision[2].get("key"),
                             ", ".join(out), slug)
             return out
-        _, review_key, rest = decision
+        kind, review_key, rest = decision
         for tid, entry in rest:  # in plan order: each completion promotes the next round
-            text = _settle_text(entry.get("step"), review_key)
+            text = (_side_text(entry.get("step"), review_key) if kind == "settle_side"
+                    else _settle_text(entry.get("step"), review_key))
             if not kb().complete_task(conn, tid, result=text, summary=text):
                 break
-            append_event(conn, tid, "halo_team", {"action": "review_passed_skip", "review": review_key})
+            append_event(conn, tid, "halo_team", {"action": "review_passed_skip" if kind == "settle" else "review_side_skip",
+                                                  "review": review_key})
             out.append(str(entry.get("key") or tid))
     if out:
-        logger.info("halowebui-teams: %s passed, skipped %s on %s", review_key, ", ".join(out), slug)
+        logger.info("halowebui-teams: %s %s, skipped %s on %s", review_key,
+                    "passed" if kind == "settle" else "left one side nothing to fix", ", ".join(out), slug)
     return out

@@ -98,8 +98,9 @@ def _task(step: str, message: str, dep: dict, team: dict, log: str, attempt: int
             lines.append(f"失败日志没能自动取到，用 `gh run view {run_id} -R {gh_repo} --log-failed` 查看。")
     elif step == "merge":
         title = "合并主分支并解决冲突"
-        lines.append(f"主分支 {base} 在团队开工后有了新提交，和团队分支合不上。在团队工作区执行 `git merge {base}`，"
-                     "解决冲突（保留双方的意图）并完成合并提交，再跑受影响的定向测试。")
+        lines.append(f"主分支 {base} 在团队开工后有了新提交，和团队分支合不上。在团队工作区（团队分支上）执行 `git merge {base}`，"
+                     f"把 {base} 合进团队分支，解决冲突（保留双方的意图）并完成合并提交，再跑受影响的定向测试。"
+                     f"这是本任务要求的合并；反方向把团队分支合进 {base}、推送 {base} 仍由发布流程来做。")
     else:
         title = "修复上线失败"
         lines.append("CI 已通过、镜像已构建，但部署到本机后没能通过（部署脚本失败时会自动恢复旧版本），自动重试一次仍然失败。"
@@ -111,7 +112,8 @@ def _task(step: str, message: str, dep: dict, team: dict, log: str, attempt: int
         "要求：",
         "- 先找到失败的根因再改；本机只跑定向测试 / lint / 类型检查，遵守仓库 AGENTS.md（禁止在本机构建）。",
         "- 不要删除或跳过测试，不要放宽 lint / CI 门禁，不要改 CI 配置来绕过失败。",
-        "- 改动留在团队工作区：完成后系统自动提交，并重新合并、推送、等 CI、部署。不要 push、不要合并主分支、不要部署。",
+        "- 改动留在团队工作区：完成后系统自动提交，并重新合并、推送、等 CI、部署。不要 push、不要部署，"
+        + (f"除上面要求的把 {base} 合进团队分支外不要做别的合并。" if step == "merge" else "不要合并主分支。"),
     ]
     if step == "ci" and run_id:
         lines.append(f"- 确认失败与代码无关（GitHub Actions 自身或网络抖动）时，执行 `gh run rerun {run_id} --failed -R {gh_repo}` "

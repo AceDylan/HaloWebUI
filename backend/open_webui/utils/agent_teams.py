@@ -312,6 +312,13 @@ def ships_itself(plan: dict) -> bool:
     return isinstance(project, dict) and bool(project.get("path")) and plan.get("repo_change") is not False
 
 
+def auto_deploys(plan: dict, meta: Optional[dict]) -> bool:
+    """Whether the team pushes and deploys on its own: the user's switch once set (the 自动部署
+    toggle, or asked for when the team was made), else whether the plan ships itself."""
+    meta = meta or {}
+    return bool(meta["auto_deploy"]) if "auto_deploy" in meta else ships_itself(plan)
+
+
 async def start_team(team: AgentTeamModel, target: HermesTarget,
                      access: Optional["AssistantAccess"] = None) -> AgentTeamModel:
     """Hand the plan to Hermes: the board and its tasks are created and the members start.
@@ -341,7 +348,7 @@ async def start_team(team: AgentTeamModel, target: HermesTarget,
         owner = getattr(access, "user", None) or Users.get_user_by_id(team.user_id)
         body = {"team_id": team.id, "plan": sent, "goal": team.goal, "title": team.title,
                 "chat_id": team.chat_id or "", "origin": team_origin(team),
-                "auto_deploy": ships_itself(plan) or bool((team.meta or {}).get("auto_deploy")),
+                "auto_deploy": auto_deploys(plan, team.meta),
                 "vault_archive": getattr(owner, "role", None) == "admin"}
         if snapshots:
             body["member_assistants"] = snapshots
@@ -685,7 +692,11 @@ def result_settled(live: Optional[dict]) -> bool:
     illustration = conclusion.get("illustration") if isinstance(conclusion.get("illustration"), dict) else {}
     archive = conclusion.get("vault_archive") if isinstance(conclusion.get("vault_archive"), dict) else {}
     deploy = (live or {}).get("deploy") if isinstance(live, dict) else None
-    deploying = isinstance(deploy, dict) and deploy.get("status") == "running"
+    deploying = isinstance(deploy, dict) and (
+        deploy.get("status") == "running"
+        # a failed release Hermes retries or repairs on its own (release_repair.py) is not over yet
+        or (deploy.get("status") == "failed"
+            and str((deploy.get("auto_recover") or {}).get("status") or "") in ("pending", "started")))
     # Give bridge.tick_board a short grace window to kick off auto-deploy right after acceptance finishes.
     auto_pending = (
         bool((live or {}).get("auto_deploy"))
@@ -837,7 +848,7 @@ def public_team(team: AgentTeamModel, *, with_plan: bool = True) -> dict:
     plan = data.get("plan") or {}
     project = plan.get("project") if isinstance(plan.get("project"), dict) else None
     data["auto_start"] = bool(meta.get("auto_start"))
-    data["auto_deploy"] = ships_itself(plan) or bool(meta.get("auto_deploy"))
+    data["auto_deploy"] = auto_deploys(plan, meta)
     # A /work goal that named no project is planned free-form in a fresh directory (Hermes marks the
     # plan fresh_from): the requested workflow and profile no longer describe it.
     fresh_from = plan.get("fresh_from") or None

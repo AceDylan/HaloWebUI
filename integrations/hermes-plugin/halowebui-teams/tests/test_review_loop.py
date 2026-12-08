@@ -107,6 +107,41 @@ def test_inline_verdicts_need_a_sentence_boundary():
     assert review_loop._verdict("结论：通过\n补充说明") == "pass"
 
 
+def test_inline_verdicts_read_alike_in_the_loop_and_the_release_gate():
+    for text, expected in (
+        ("T5 审阅完成，**结论：通过**。", "pass"),
+        ("T8 第 1 轮复审完成，结论：通过。", "pass"),
+        ("第 2 轮复审完成；**结论：需要修复**", "fix"),
+        ("第 2 轮复审：结论：需要修复。还剩 1 条", ""),  # mid-sentence: neither side guesses
+        ("结论：通过，但测试未跑", ""),  # a hedge is no pass
+        ("```text\nT5 审阅完成，结论：通过。\n```", ""),
+        ("结论：需要修复\n\nT5 审阅完成，结论：通过。", "fix"),  # a standalone line wins
+    ):
+        assert review_loop._verdict(text) == expected == deploy.review_verdict(text), text
+
+
+def test_a_one_sided_review_settles_the_other_sides_fixer(pkg, board):
+    b = _make(pkg, board)
+    _complete(b, "T1", "后端写好了")
+    _complete(b, "T2", "问题清单：\n1. 【后端】app.py 少校验\n\n结论：需要修复")
+    board.fake.calls.clear()
+    b.tick()
+    status, result = _status(b, "T4")
+    assert status == "done" and result.startswith("无需修复：T2 的必修问题里没有前端条目")
+    assert _status(b, "T3")[0] == "running" and _status(b, "T5")[0] == "todo"
+    assert [c for c in board.fake.calls if "frontend" in str(c)] == []
+    assert "没有这一侧" in pkg.teams._team_text({"action": "review_side_skip", "review": "T2"})
+
+
+def test_untagged_or_two_sided_fix_lists_keep_both_fixers(pkg, board):
+    for text in ("1. app.py 少校验\n结论：需要修复", "1. 【后端】a\n2. 【前端】b\n结论：需要修复"):
+        b = _make(pkg, board)
+        _complete(b, "T1", "后端写好了")
+        _complete(b, "T2", text)
+        b.tick()
+        assert _status(b, "T4")[0] != "done" and _status(b, "T3")[0] != "done", text
+
+
 def test_a_re_review_asking_for_fixes_gets_the_next_round(pkg, board):
     b = _make(pkg, board)
     for key, result in (("T1", "后端写好了"), ("T2", "结论：需要修复"), ("T3", "修好了"), ("T4", "无需修复")):
@@ -120,7 +155,7 @@ def test_a_re_review_asking_for_fixes_gets_the_next_round(pkg, board):
     team = pkg.common.read_team(b.slug)
     added = sorted((e for e in team["tasks"].values() if e["seq"] > 5), key=lambda e: e["seq"])
     assert [(e["key"], e["member"], e["step"], e["depends_on"]) for e in added] == [
-        ("T6", "developer", "fix", ["T5"]), ("T7", "frontend-dev", "fix_frontend", ["T5"]),
+        ("T6", "developer", "fix", ["T5"]), ("T7", "frontend-dev", "fix_frontend", ["T6"]),
         ("T8", "reviewer", "review", ["T6", "T7"])]
     assert team["strategy"]["final_review"] == "T8"
     with b.conn() as conn:
@@ -129,7 +164,8 @@ def test_a_re_review_asking_for_fixes_gets_the_next_round(pkg, board):
     assert titles == {"T6": "T6 Codex 修复审阅问题（后端）·第 2 轮", "T7": "T7 AGY 修复审阅问题（前端）·第 2 轮",
                       "T8": "T8 Claude 复审修复结果（第 2 轮）"}
     assert "复审第 2 轮" in body and "不要 push（发布流水线来做）。" in body and ws.REVIEW_VERDICT_RULE in body
-    assert _status(b, "T6")[0] == "running" and _status(b, "T7")[0] == "running"  # started in the same tick
+    # the backend fixer starts in the same tick; the frontend one waits for it (one worktree)
+    assert _status(b, "T6")[0] == "running" and _status(b, "T7")[0] == "todo"
     assert _status(b, "T8")[0] == "todo"
     assert "第 2 轮修复与复审" in pkg.teams._team_text({"action": "review_round_added", "review": "T5", "round": 2,
                                                        "added": ["T6", "T7", "T8"]})

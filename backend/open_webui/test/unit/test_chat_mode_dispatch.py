@@ -279,21 +279,27 @@ def test_chat_completion_leaves_hermes_to_its_own_path(handed, monkeypatch):
 @pytest.mark.parametrize(
     "text, expected",
     [
-        ("/work 修一下登录页", ("", "修一下登录页")),
-        ("  /WORK 快速 修一下登录页", ("fast", "修一下登录页")),
-        ("/work 深度：重构存储层", ("deep", "重构存储层")),
-        ("/work deep 重构存储层", ("deep", "重构存储层")),
-        ("/work 快速 只读 看看接口慢在哪", ("fast", "只读 看看接口慢在哪")),
-        ("/work 深度优化接口", ("", "深度优化接口")),  # a preset word needs a separator
-        ("/work 快速", ("fast", "")),
-        ("/work", ("", "")),
+        ("/work 修一下登录页", ("", "修一下登录页", {})),
+        ("  /WORK 快速 修一下登录页", ("fast", "修一下登录页", {})),
+        ("/work 深度：重构存储层", ("deep", "重构存储层", {})),
+        ("/work deep 重构存储层", ("deep", "重构存储层", {})),
+        ("/work 快速 只读 看看接口慢在哪", ("fast", "只读 看看接口慢在哪", {})),
+        ("/work 深度优化接口", ("", "深度优化接口", {})),  # a preset word needs a separator
+        ("/work 快速", ("fast", "", {})),
+        ("/work", ("", "", {})),
+        # runner names, in any order with the preset word, as Telegram reads them
+        ("/work cchclaude 快速 修一下登录页", ("fast", "修一下登录页", {"claude": "cchclaude"})),
+        ("/work 深度 codex offiagy 重构存储层", ("deep", "重构存储层", {"codex": "codex", "agy": "offiagy"})),
+        ("/work codex cchclaude reclaude 修", ("", "reclaude 修", {"codex": "codex", "claude": "cchclaude"})),
+        ("/work codexx 修", ("", "codexx 修", {})),
+        ("/work Codex：修", ("", "修", {"codex": "codex"})),
     ],
 )
 def test_work_command_reads_the_preset_like_telegram(text, expected):
     assert agent_team_dispatch.work_command(text) == expected
 
 
-@pytest.mark.parametrize("text", ["/workspace 看看", "work 快速 x", "/work 进度", "/work 快速 状态 3", "/work help", "/codex x", None])
+@pytest.mark.parametrize("text", ["/workspace 看看", "work 快速 x", "/work 进度", "/work 快速 状态 3", "/work help", "/work codex 进度", "/codex x", None])
 def test_work_command_leaves_anything_else(text):
     assert agent_team_dispatch.work_command(text) is None
 
@@ -315,7 +321,7 @@ def test_hermes_hands_a_work_command_to_the_team_whatever_the_dispatch(monkeypat
                                           USER, dict(META), {"id": "hermes-agent"}, [])
         )
         assert out == {"status": True, "task_id": "team-task"}
-    assert calls == [("deep", "重构存储层")] * 3
+    assert calls == [("deep", "重构存储层", {})] * 3
 
 
 def test_a_work_team_gets_the_workflow_and_the_goal_without_the_command(monkeypatch):
@@ -361,12 +367,13 @@ def test_a_work_team_gets_the_workflow_and_the_goal_without_the_command(monkeypa
     monkeypatch.setattr(ha, "is_temporary_chat_id", lambda _c: False)
 
     async def run():
-        form = _form("", "/work 快速 修一下登录页", model="hermes-agent")
+        form = _form("", "/work cchclaude 快速 修一下登录页", model="hermes-agent")
         await agent_team_dispatch.run_team_dispatch(None, form, USER, dict(META), "hermes-agent",
-                                                    work=("fast", "修一下登录页"))
+                                                    work=("fast", "修一下登录页", {"claude": "cchclaude"}))
         await ran[0]
 
     asyncio.run(run())
     goal, title, meta = inserted[0]
     assert goal == "修一下登录页" and "/work" not in title
-    assert meta == {"auto_start": True, "from_chat": True, "workflow": "work", "work_preset": "fast"}
+    assert meta == {"auto_start": True, "from_chat": True, "workflow": "work", "work_preset": "fast",
+                    "runner_prefs": {"claude": "cchclaude"}}

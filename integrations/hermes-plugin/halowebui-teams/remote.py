@@ -709,6 +709,8 @@ def _tick_team(key: str, job: dict) -> None:
     if job.get("attention_sent") or job.get("prompts"):
         update_job(key, attention_sent=False, prompts={})
     if phase == "running":
+        if job.get("recovering"):  # release_repair reopened the team: its next done notice goes out again
+            update_job(key, done_sent=False, recovering=False, completed_seen=None)
         return
     if phase == "stopped":
         if send(job, "\n".join([*_team_head(job, team, "已停止", card_text.STOPPED), *([f"🌐 {url}"] if url else [])])):
@@ -726,6 +728,14 @@ def _team_done(key: str, job: dict, team: dict) -> None:
     board = read_team(board_slug(job["id"])) or {}
     deploy = ((board.get("project") or {}).get("deploy") or team.get("deploy") or {})
     deploy_status = deploy.get("status")
+    # A failed release Hermes retries or repairs on its own (release_repair.py): keep the job. A retry's
+    # outcome reaches QQ as a deploy notice (notify.deploy_notice); a repair reopens the team, and the
+    # done notice of that round goes out again (the phase check resets done_sent).
+    recovering = deploy_status == "failed" and (deploy.get("auto_recover") or {}).get("status") in ("pending", "started")
+    if job.get("done_sent") and recovering:
+        if not job.get("recovering"):
+            update_job(key, recovering=True)
+        return
     if job.get("done_sent"):
         if deploy_status in chat_progress.DEPLOY_TERMINAL or (
             deploy_status != "running" and time.time() - float(job.get("done_at") or 0) >= AUTO_DEPLOY_GRACE
@@ -765,9 +775,9 @@ def _team_done(key: str, job: dict, team: dict) -> None:
     body = whole(body)
     if not send(job, f"{head}\n\n{body}{tail}"):
         return
-    if deploy_status == "running" or (deploy_status not in chat_progress.DEPLOY_TERMINAL
-                                      and chat_progress.expects_auto_deploy(board)):
-        update_job(key, done_sent=True, done_at=time.time())
+    if recovering or deploy_status == "running" or (deploy_status not in chat_progress.DEPLOY_TERMINAL
+                                                    and chat_progress.expects_auto_deploy(board)):
+        update_job(key, done_sent=True, done_at=time.time(), recovering=recovering)
     else:
         drop_job(key)
     picture = picture_of(board) if board else None

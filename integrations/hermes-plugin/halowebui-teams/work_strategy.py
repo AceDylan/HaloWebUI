@@ -77,6 +77,7 @@ ROLE_LABELS = {
     **STEP_LABELS, **SUBSTEP_LABELS,
     "fix": "修复", "fix_frontend": "前端修复",
     "audit": "交付前独立审查", "audit_fix": "独立审查后修复", "audit_fix_frontend": "独立审查后修前端",
+    "release_fix": "发布失败自动修复",  # release_repair.STEP: a task added after a release failed
 }
 # One seat per main step when an old file is converted (and in the built-in defaults).
 LEGACY_SEATS = {"plan": ("planner", "规划席"), "plan_review": ("plan_reviewer", "规划审阅席"),
@@ -103,7 +104,12 @@ SCOPING_RULE = (
 )
 # What every code review checks besides correctness: the scope the plan fixed and its failure paths.
 REVIEW_SCOPE = ("范围（是否做了规划写明不做或需求没要求的事、是否漏掉用户点名的功能）、失败与边界路径是否按规划落地、"
-                "改到 HaloWebUI / Hermes 功能时相关入口（工作台、对话、TG / QQ 机器人）是否都方便用、")
+                "改到 HaloWebUI / Hermes 功能时相关入口（工作台、对话、TG / QQ 机器人）是否都方便用、"
+                "改动文件能否通过项目 CI 的静态检查（lint / 类型检查，必要时对改动文件跑一下）、")
+# Tests passing is not CI passing: a /work team once shipped a reviewed change that failed CI on
+# ESLint alone. Whoever writes code checks the changed files the way CI will.
+STATIC_GATE = ("测试通过后，再对改动过的文件跑项目 CI 会查的静态检查（按仓库 AGENTS.md / CI 配置，例如 ESLint、"
+               "`ruff check`、`svelte-check` 或类型检查；只查改动文件，不做整站构建），有报错先修掉，并写进回执。")
 
 
 class StrategyError(ValueError):
@@ -944,7 +950,7 @@ def build(strategy: dict, preset: str = "", *, prefs: Optional[dict] = None, bac
         t_dev = add_task(
             f"{label('dev')} 写成块后端并交回执", "dev", [pre_dev],
             ("严格按照 `.halo/backend-spec.md`（若未单独生成则按 `.halo/plan.md` 中的后端范围与接口契约）"
-             "实现成块后端代码与单元测试并跑通验证。\n"
+             "实现成块后端代码与单元测试并跑通验证。" + STATIC_GATE + "\n"
              "完成后将改动文件、关键设计、测试命令及实测结果写入回执 `.halo/backend-receipt.md`。"
              "只改后端范围内的代码，不要 push、不要合并主分支、不要部署。"))
         review_dep = t_dev
@@ -955,7 +961,7 @@ def build(strategy: dict, preset: str = "", *, prefs: Optional[dict] = None, bac
                  + ("2) 按 `.halo/design-final.md` 与 `.halo/plan.md` 完成前端代码实现、前后端联调与前端定向测试；\n"
                     if ui_review_on
                     else "2) 按 `.halo/plan.md` 完成前端实现、前后端联调与前端定向测试（若规划确认本次无前端改动，核对接口后直接写回执说明跳过）；\n")
-                 + "3) 将前端改动文件、测试命令及实测结果写入回执 `.halo/frontend-receipt.md`。"
+                 + "3) " + STATIC_GATE + "\n4) 将前端改动文件、测试命令及实测结果写入回执 `.halo/frontend-receipt.md`。"
                  "不要 git push、不要合并主分支、不要部署。"))
             review_dep = t_fe
         receipt_hint = ("`.halo/backend-receipt.md`、`.halo/frontend-receipt.md`" if need_frontend
@@ -965,7 +971,7 @@ def build(strategy: dict, preset: str = "", *, prefs: Optional[dict] = None, bac
                 f"{label('review')} 审阅并修复问题", "review", [review_dep],
                 (f"通读 `.halo/plan.md`、{receipt_hint} 和当前分支相对主分支的完整 git diff，逐条对照验收标准审阅："
                  f"前后端契约一致性、{REVIEW_SCOPE}正确性、遗漏的需求、回归风险、安全问题与项目约定。发现的问题由你直接修改代码修掉"
-                 "（不要只提意见），再运行受影响的定向测试确认通过。把审阅结论、修了什么、测试命令与实际结果写入 "
+                 "（不要只提意见），再运行受影响的定向测试确认通过。" + STATIC_GATE + "把审阅结论、修了什么、测试命令与实际结果写入 "
                  f"`.halo/review.md` 和最终回答。{REVIEW_VERDICT_RULE}{tail}"))
         else:
             _review_rounds(add_task, label, review_dep, receipt_hint, "前后端契约一致性、", split_fix=split_fix,
@@ -979,7 +985,7 @@ def build(strategy: dict, preset: str = "", *, prefs: Optional[dict] = None, bac
         t_dev = add_task(
             f"{label('dev')} 按规划开发", "dev", [pre_dev],
             ("严格按照 `.halo/plan.md` 完成全部代码改动（前端和后端都由你写）与对应测试，并运行规划里的测试命令。"
-             "规划有明显错误时按代码事实修正，并在回执里说明。完成后把改动文件清单、与规划的差异、"
+             + STATIC_GATE + "规划有明显错误时按代码事实修正，并在回执里说明。完成后把改动文件清单、与规划的差异、"
              "测试命令与实际结果写入 `.halo/dev-receipt.md`。不要 push、不要合并主分支、不要部署。"
              + "".join(dev_refs)))
         if not fixes_list:
@@ -1045,8 +1051,10 @@ def _review_rounds(add_task, label, review_dep: str, receipt_hint: str, contract
          f"`.halo/review.md`，{tag_rule}，每条写清文件（行号）、问题和改法；只是建议的另起「建议」小节。"
          "`.halo/review.md` 最后单独一行写结论：`结论：通过`（没有必须修的问题）或 `结论：需要修复`。最终回答里同样写出结论和"
          f"问题清单，交给修复者。{REVIEW_VERDICT_RULE}{review_tail}"))
-    fixes = [add_task(f"{label(step)} {title}", step, [add_review], text)
-             for title, step, text in fix_round_tasks(1, split_fix)]
+    fixes: list[str] = []
+    for title, step, text in fix_round_tasks(1, split_fix):
+        # one after the other: both fixers work in the same worktree (see fix_round_tasks)
+        fixes.append(add_task(f"{label(step)} {title}", step, fixes[-1:] or [add_review], text))
     add_task(f"{label('review')} {rereview_title(1)}", "review", fixes, rereview_text(1, split_fix, ship_tail))
 
 
@@ -1054,7 +1062,10 @@ FIX_TAIL = "不要 push、不要合并主分支、不要部署。"
 
 
 def fix_round_tasks(n: int, split_fix: bool) -> list[tuple[str, str, str]]:
-    """(title without the runner, step, description) of the fixers of round *n*."""
+    """(title without the runner, step, description) of the fixers of round *n*, in the order they
+    run: split, the frontend fixer waits for the backend one. They share the team's worktree, and a
+    finished task is committed with ``git add -A`` (bridge._commit_finished): run side by side, one
+    fixer's half-done edits would land in the other's commit."""
     if split_fix:
         return [(f"修复审阅问题（后端）·第 {n} 轮", "fix", _fix_text("backend", n, FIX_TAIL)),
                 (f"修复审阅问题（前端）·第 {n} 轮", "fix_frontend", _fix_text("frontend", n, FIX_TAIL))]
@@ -1080,6 +1091,7 @@ def review_fix_again(n: int, previous: str, ship_tail: str) -> tuple[str, str]:
     return (f"审阅并修复问题（第 {n} 轮）",
             f"第 {n} 轮审阅修复：上一轮（{previous}）的结论是「需要修复」。读 `.halo/review.md` 和当前分支相对主分支的完整 "
             "git diff，把上一轮没修完或验证没通过的问题直接修掉（只改相关文件，不扩大改动范围），再运行受影响的定向测试确认通过，"
+            + STATIC_GATE +
             f"同时核对上一轮的修复有没有引入新问题。在 `.halo/review.md` 末尾追加「第 {n} 轮」小节，写清修了什么、测试命令与实际"
             f"结果，并写进最终回答。{REVIEW_VERDICT_RULE}{ship_tail}")
 
@@ -1093,7 +1105,7 @@ def _fix_text(side: str, round_num: int, tail: str) -> str:
                "all": "`.halo/fix-receipt.md`"}[side]
     return (f"读 `.halo/review.md` 最新一轮的问题清单（第 {round_num} 轮修复），{scope}。"
             f"**审阅结论为通过，或没有归你修的{what}必须修问题时，在 {receipt} 写一句「无需修复」的回执后直接结束。**"
-            f"否则逐条修掉（只改相关文件，不扩大改动范围），再运行受影响的定向测试；把修了什么、测试命令与实际结果写进 "
+            f"否则逐条修掉（只改相关文件，不扩大改动范围），再运行受影响的定向测试。{STATIC_GATE}把修了什么、测试命令与实际结果写进 "
             f"{receipt} 和最终回答。{tail}")
 
 

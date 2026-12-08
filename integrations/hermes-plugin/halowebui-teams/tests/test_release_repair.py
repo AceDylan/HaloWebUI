@@ -172,3 +172,17 @@ def test_the_release_pipeline_plans_on_failure_and_the_bridge_carries_it_out(pkg
     with pkg.common.board_conn(b.slug) as conn:
         payloads = [row[0] for row in conn.execute("SELECT payload FROM task_events WHERE task_id = '_team'")]
     assert any('"deploy_failed"' in p for p in payloads) and any('"deploy_auto_repair"' in p for p in payloads)
+
+
+def test_a_merge_repair_says_which_way_to_merge():
+    team = {"project": {"base_branch": "main", "path": "/r"}}
+    title, text = rr._task("merge", "合并冲突，已撤回（CONFLICT）", {"base_branch": "main"}, team, "", 1)
+    assert "git merge main" in text and "把 main 合进团队分支" in text
+    assert "不要合并主分支" not in text  # it is the task: no rule against it in the same text
+    _title, ci = rr._task("ci", CI_ERROR, {"base_branch": "main", "ci_run_id": RUN_ID}, team, "", 1)
+    assert "不要合并主分支" in ci
+
+
+def test_the_snapshot_carries_the_automatic_handling():
+    team = {"project": {"deploy": {"status": "failed", "auto_recover": {"status": "pending", "kind": "retry"}}}}
+    assert deploy.public_state(team)["auto_recover"] == {"status": "pending", "kind": "retry"}

@@ -969,6 +969,12 @@ ACCEPTANCE_SYSTEM = """你是协作团队的负责人（team-lead）。团队做
 - 用户在执行中追加 / 调整过要求时，按调整后的要求验收：用户要求加的任务不算超出范围，用户同意取消 / 跳过的任务不算缺口。
 - 目标点名要的功能被团队自行推迟、降级或删掉（例如写进规划的「本期不做」），用户没有同意的，算缺口；用户在追加要求或给成员的答复（含方案拍板）里同意不做的，不算缺口。"""
 
+# A team on a project branch ships through the release pipeline after this check (deploy.py: merge,
+# push, CI, deploy, verify, cleanup); members are told not to. Without this the lead reports the
+# pipeline's own steps as gaps ("尚未推送 / 未部署"), and an unmet verdict would block the release.
+ACCEPTANCE_RELEASE = """
+- 这个团队在项目分支上工作：合并主分支、推送、等 CI / 镜像构建、部署和上线核验，都由验收之后的发布流程负责（成员被要求不做这些），不算缺口。结论或任务结果里写着「尚未推送 / 尚未部署 / CI 未跑 / 待上线验证」的，不要因此判 partial 或 unmet；只看代码改动和本地验证是否达到目标。"""
+
 
 def _head_tail(text: str, limit: int) -> str:
     """At most *limit* characters of a long text: its start and its end."""
@@ -995,7 +1001,8 @@ def check_acceptance(slug: str) -> None:
     snap = snapshot(team["team_id"])
     statuses = "\n".join(task_story(slug, team, snap))
     replies = user_replies(slug, snap)
-    messages = [{"role": "system", "content": ACCEPTANCE_SYSTEM},
+    system = ACCEPTANCE_SYSTEM + (ACCEPTANCE_RELEASE if (team.get("project") or {}).get("branch") else "")
+    messages = [{"role": "system", "content": system},
                 {"role": "user", "content": f"协作目标：\n{redact(team.get('goal'), 3000, one_line=False)}\n\n"
                                             + (later_requests(team) + "\n\n" if later_requests(team) else "")
                                             + (replies + "\n\n" if replies else "")

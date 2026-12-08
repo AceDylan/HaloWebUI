@@ -42,6 +42,12 @@ _SHA_RE = re.compile(r"^[0-9a-f]{7,40}$", re.I)
 _GH_REPO_RE = re.compile(r"github\.com[:/]([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(?:\.git)?$")
 _REVIEW_VERDICT_RE = re.compile(r"结论[*_`]*\s*[:：]\s*[*_`]*\s*(通过|需要修复)[*_`]*[。.]?")
 _REVIEW_FENCE_RE = re.compile(r"(`{3,}|~{3,})(.*)")
+# "T8 第 1 轮复审完成，结论：通过。": a sentence that ends in the verdict (after a clause break).
+_REVIEW_TAIL_RE = re.compile(r"[，,；;。.！!][*_`\s]*(结论[*_`]*\s*[:：]\s*[*_`]*\s*(通过|需要修复))[*_`]*[。.！!]?[*_`]*$")
+# After an inline 「结论：需要修复」 any clause may follow; after 「结论：通过」 only a new sentence:
+# 「结论：通过，但测试未跑」 is a hedge, not a pass.
+_INLINE_FIX_END = "，,；;。.！!（( \t"
+_INLINE_PASS_END = "。.！! \t"
 
 _inflight: set[str] = set()
 _lock = threading.Lock()
@@ -217,7 +223,7 @@ def public_state(team: dict) -> Optional[dict]:
         return None
     keep = ("status", "by", "step", "steps", "started_at", "finished_at", "seconds",
             "sha", "base_branch", "ci_url", "ci_run_id", "cleanup", "codex_review", "error", "note", "profile_label",
-            "audit", "audit_switches")
+            "audit", "audit_switches", "auto_recover")
     return {k: entry[k] for k in keep if entry.get(k) not in (None, "")}
 
 
@@ -1154,9 +1160,26 @@ def _skip_auto(slug: str, team: dict, profile: dict, auto_key: str, reason: str)
         _notify_finished(slug)
 
 
+def _inline_verdict(line: str) -> str:
+    """A verdict that shares its line with prose: the line opens with it and a sentence or clause
+    goes on (``**结论：通过。** 没有必须修的问题``), or a sentence ends with it."""
+    match = _REVIEW_VERDICT_RE.match(line)
+    if match:
+        word = match[1]
+        rest = line[match.end():].lstrip("*_`")
+        ends = _INLINE_PASS_END if word == "通过" else _INLINE_FIX_END
+        if match[0].endswith(("。", ".")) or not rest or rest[0] in ends:
+            return "pass" if word == "通过" else "fix"
+        return ""
+    match = _REVIEW_TAIL_RE.search(line)
+    return ("pass" if match[2] == "通过" else "fix") if match else ""
+
+
 def review_verdict(text: str) -> str:
-    """Read the last standalone verdict outside Markdown code fences."""
-    verdict = ""
+    """The review's verdict outside Markdown code fences: its last standalone verdict line, or else
+    the last line carrying one inline (see _inline_verdict). The review loop and the release gate
+    both read it, so a round the loop settles is one the gate lets through."""
+    standalone = inline = ""
     fence = ""
     for line in text.splitlines():
         marker = _REVIEW_FENCE_RE.fullmatch(line.strip().lstrip("> \t"))
@@ -1167,10 +1190,13 @@ def review_verdict(text: str) -> str:
         if marker:
             fence = marker[1]
             continue
-        match = _REVIEW_VERDICT_RE.fullmatch(line.strip(" \t\r\n*`_>#-"))
+        stripped = line.strip(" \t\r\n*`_>#-")
+        match = _REVIEW_VERDICT_RE.fullmatch(stripped)
         if match:
-            verdict = "pass" if match[1] == "通过" else "fix"
-    return verdict
+            standalone = "pass" if match[1] == "通过" else "fix"
+        else:
+            inline = _inline_verdict(stripped) or inline
+    return standalone or inline
 
 
 def final_review_block(slug: str, team: dict) -> str:

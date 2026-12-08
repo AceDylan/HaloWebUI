@@ -31,8 +31,15 @@ def _old_task_wording(plan: dict) -> dict:
         from halowebui_teams.work_strategy import REVIEW_VERDICT_RULE
     except ImportError:
         return projected
+    by_key = {task["key"]: task for task in plan.get("tasks") or []}
     for task in projected["tasks"]:
         task["description"] = _old_scoping_wording(task["description"].replace(REVIEW_VERDICT_RULE, "", 1))
+        # Split fixers run one after the other since 2026-12-08 (one worktree): the frontend fixer
+        # used to depend on the review the backend fixer depends on.
+        deps = task.get("depends_on") or []
+        if (task.get("depends_on") is not None and len(deps) == 1 and "fix_frontend" in str(by_key[task["key"]].get("step"))
+                and by_key.get(deps[0], {}).get("step") == "fix"):
+            task["depends_on"] = list(by_key[deps[0]].get("depends_on") or [])
         task["member"] = _OLD_MEMBER_NAMES.get(task.get("member"), task.get("member"))
     for member in projected["members"]:
         member["name"] = _OLD_MEMBER_NAMES.get(member.get("name"), member.get("name"))
@@ -66,6 +73,13 @@ def _old_scoping_wording(text: str) -> str:
     except ImportError:
         return text
     text = text.replace(SCOPING_RULE, "").replace(REVIEW_SCOPE, "")
+    try:  # the static checks (lint / types) every code-writing task runs since 2026-12-08
+        from halowebui_teams.work_strategy import STATIC_GATE
+    except ImportError:
+        STATIC_GATE = None
+    if STATIC_GATE:
+        text = (text.replace("3) " + STATIC_GATE + "\n4) ", "3) ")
+                .replace("定向测试。" + STATIC_GATE + "把修了什么", "定向测试；把修了什么").replace(STATIC_GATE, ""))
     for new, old in _SCOPING_REWORDS:
         text = text.replace(new, old)
     return text

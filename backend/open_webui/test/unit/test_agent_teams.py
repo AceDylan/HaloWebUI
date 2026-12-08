@@ -1710,6 +1710,12 @@ def test_promoted_from_and_result_settled_auto_deploy_grace_window(hermes, monke
     assert teams_utils.ships_itself({**refreshed.plan, "repo_change": False}) is False
     assert teams_utils.ships_itself({**refreshed.plan, "repo_change": True}) is True
     assert teams_utils.ships_itself({"members": []}) is False
+    # the user's 自动部署 switch, once set, wins over "a project team ships itself"
+    project_plan = {"project": {"path": "/r"}}
+    assert teams_utils.auto_deploys(project_plan, {}) is True
+    assert teams_utils.auto_deploys(project_plan, {"auto_deploy": False}) is False
+    assert teams_utils.auto_deploys({"members": []}, {"auto_deploy": True}) is True
+    assert teams_utils.auto_deploys({"members": []}, None) is False
 
     # result_settled stays False during the 45s grace window after acceptance ready when auto_deploy is on
     now = _time.time()
@@ -1730,6 +1736,11 @@ def test_promoted_from_and_result_settled_auto_deploy_grace_window(hermes, monke
     live_grace["conclusion"]["acceptance"]["at"] = now - 5
     live_grace["project_cleaned"] = True
     assert teams_utils.result_settled(live_grace) is True
+    # a failed release Hermes is retrying or repairing on its own is not settled yet
+    failed = {**live_grace, "deploy": {"status": "failed", "auto_recover": {"status": "started"}}}
+    assert teams_utils.result_settled(failed) is False
+    failed["deploy"]["auto_recover"]["status"] = "dropped"
+    assert teams_utils.result_settled(failed) is True
 
 
 

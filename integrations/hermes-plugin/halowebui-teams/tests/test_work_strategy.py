@@ -253,6 +253,12 @@ def test_author_fixes_split_with_the_first_round_planned(pkg, ws):
     assert "写一句「无需修复」的回执后直接结束" in fix["description"] and "只负责标「【后端】」" in fix["description"]
     last = built["tasks"][-1]
     assert last["depends_on"] == [t["key"] for t in built["tasks"][-3:-1]]
+    # the fixers share one worktree: the frontend one waits for the backend one
+    assert built["tasks"][-3]["depends_on"] == [review_task["key"]]
+    assert built["tasks"][-2]["depends_on"] == [built["tasks"][-3]["key"]]
+    # code-writing steps run the checks CI runs on what they changed; reviews look at them
+    assert ws.STATIC_GATE in fix["description"] and ws.STATIC_GATE in built["tasks"][-5]["description"]
+    assert "lint / 类型检查" in review_task["description"]
     assert "直到通过" in last["description"] and "本步只审阅、不改代码" in last["description"]
     assert "QUESTION:" in last["description"] and "最后一轮" not in last["description"]
     assert built["strategy"]["final_review"] == last["key"]

@@ -286,6 +286,37 @@ def test_qq_team_waits_for_its_conclusion(remote, monkeypatch):
     assert remote.sent == [] and "team:7a1b2c3d-team-w" in remote.remote.jobs()
 
 
+def test_qq_team_follows_a_release_that_repairs_itself(remote, monkeypatch):
+    import halowebui_teams.notify as notify
+
+    remote.remote.put_job({"kind": "team", "id": "7a1b2c3d-team-r", "owner": OWNER, "platform": "qqbot",
+                           "chat_id": QQ_USER, "question": "g", "at": time.time(), "approved": True})
+    team = {"id": "7a1b2c3d-team-r", "title": "t", "status": "running", "phase": "completed"}
+    monkeypatch.setattr(remote.link, "get", lambda *a: team)
+    failed = {"status": "failed", "started_at": 100, "finished_at": 200, "error": "GitHub CI 未通过",
+              "auto_recover": {"status": "pending", "kind": "repair"}}
+    board = {"conclusion": {"status": "ready"}, "project": {"name": "calc", "deploy": failed}}
+    monkeypatch.setattr("halowebui_teams.common.read_team", lambda slug: board)
+    monkeypatch.setattr(notify, "_conclusion_markdown", lambda rec: "## 结论\n做好了。")
+    monkeypatch.setattr(notify, "waits_for_deploy", lambda rec: False)
+    remote.remote.tick()
+    assert len(remote.sent) == 1 and "完成" in remote.sent[0]["text"]
+    key = "team:7a1b2c3d-team-r"
+    assert remote.remote.jobs()[key]["recovering"] is True  # kept: the release is being repaired
+    remote.remote.tick()
+    assert key in remote.remote.jobs() and len(remote.sent) == 1
+    # the repair reopens the team: the job waits for the round's own done notice
+    team["phase"] = "running"
+    failed["auto_recover"]["status"] = "started"
+    remote.remote.tick()
+    assert remote.remote.jobs()[key].get("done_sent") is False
+    team["phase"] = "completed"
+    board["project"]["deploy"] = {"status": "succeeded", "started_at": 300, "finished_at": 400}
+    remote.remote.tick()
+    assert len(remote.sent) == 2 and "完成" in remote.sent[1]["text"]
+    assert key not in remote.remote.jobs()
+
+
 def test_qq_team_cancel_and_replan(remote, monkeypatch):
     remote.remote.put_job({"kind": "team", "id": "teamc", "owner": OWNER, "platform": "qqbot", "chat_id": QQ_USER,
                            "question": "g", "at": time.time(), "plan_sent": True, "plan_at": time.time()})

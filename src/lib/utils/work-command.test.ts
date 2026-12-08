@@ -74,6 +74,13 @@ describe('parseWorkCommand', () => {
 		expect(parseWorkCommand(null)).toBeNull();
 	});
 
+	it('leaves questions about /work to Hermes instead of starting a team', () => {
+		for (const text of ['/work help', '/work 进度', '/work 快速 状态 3', '/work codex 详情', '/work ？']) {
+			expect(parseWorkCommand(text)).toBeNull();
+		}
+		expect(parseWorkCommand('/work 进度条卡住了')).toEqual({ goal: '进度条卡住了', runnerPrefs: {} });
+	});
+
 	it('documents the read-only prefix in WORK_USAGE', () => {
 		expect(WORK_USAGE).toContain('/work 只读 需求');
 	});

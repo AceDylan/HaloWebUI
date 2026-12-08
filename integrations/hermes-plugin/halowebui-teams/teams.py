@@ -1363,6 +1363,7 @@ def _team_text(payload: dict) -> str:
         "change_discarded": "放弃了负责人的变更提案",
         "task_cancelled": "已从计划中取消",
         "review_passed_skip": f"{payload.get('review') or '审阅'} 已通过，这一步没有启动执行器，自动跳过",
+        "review_side_skip": f"{payload.get('review') or '审阅'} 的必修问题里没有这一侧的，这一步没有启动执行器，自动跳过",
         "review_round_added": f"{payload.get('review') or '审阅'} 结论为需要修复，自动加第 {payload.get('round') or ''} 轮修复与复审"
                               f"（{'、'.join(payload.get('added') or [])}），直到审阅通过",
         "task_edited": "负责人改写了任务说明",

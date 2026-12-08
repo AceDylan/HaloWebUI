@@ -423,3 +423,17 @@ def test_acceptance_sees_the_users_replies_to_members_but_not_lead_notes(pkg, te
     assert "T1：拍板：导出功能本期不做" in text and "负责人便条" not in text
     # cuts the user did not agree to stay gaps; the ones they agreed to do not
     assert "用户没有同意的，算缺口" in head and "含方案拍板" in head
+    assert "发布流程负责" not in head  # no project branch: nothing ships after the check
+
+
+def test_acceptance_of_a_project_team_leaves_shipping_to_the_release(pkg, team_id, plan_dict, lead):
+    first = _create(pkg, team_id, plan_dict)
+    slug = pkg.common.board_slug(team_id)
+    for key in ("T1", "T2", "T3"):
+        _finish(pkg, slug, first["tasks"][key])
+    pkg.teams.snapshot(team_id, OWNER)  # the conclusion is written, then checked
+    # the same check for a team on a project branch (its conclusion needs no repository here)
+    pkg.common.update_team(slug, lambda rec: rec.update(project={"path": "/r", "branch": "halo/x"}))
+    lead.mod.check_acceptance(slug)
+    head, _text = [(h, t) for h, t in lead.fake.prompts if "验收" in h[:80]][-1]
+    assert lead.mod.ACCEPTANCE_RELEASE in head and "不要因此判 partial 或 unmet" in head

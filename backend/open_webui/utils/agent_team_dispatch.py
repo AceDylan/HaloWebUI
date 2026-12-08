@@ -96,26 +96,44 @@ _WORK_PRESET_WORDS = (
 _WORK_NOT_A_GOAL_RE = re.compile(r"^(?:进度|状态|详情|help|帮助|[?？])(?:[\s:：，,]|$)", re.IGNORECASE)
 
 
-def work_command(text: Any) -> Optional[tuple[str, str]]:
-    """(preset, goal) for "/work [深度|快速] <需求>" — preset "deep" / "fast" / "" (the saved
-    strategy). None when the text is no /work, or asks about it rather than giving a goal. A preset
-    word needs a separator after it, so "/work 深度优化接口" is a goal."""
+# A runner named before the goal ("/work cchclaude 快速 …"): used for its family, as in Telegram
+# (halowebui-teams tg.parse_work_args, runners.SPECS) and the page (work-command.ts WORK_RUNNERS).
+_WORK_RUNNERS = {"officlaude": "claude", "cchclaude": "claude", "anyclaude": "claude", "reclaude": "claude",
+                 "offiagy": "agy", "agy": "agy", "codex": "codex"}
+_WORK_RUNNER_RE = re.compile(r"([A-Za-z]+)(?=$|[\s：:，,\u3000])")
+
+
+def work_command(text: Any) -> Optional[tuple[str, str, dict]]:
+    """(preset, goal, runner_prefs) for "/work [深度|快速] [runner …] <需求>" — preset "deep" / "fast"
+    / "" (the saved strategy), runner_prefs {family: runner}. Preset words and runner names may come
+    in any order before the goal. None when the text is no /work, or asks about it rather than giving
+    a goal. A preset word needs a separator after it, so "/work 深度优化接口" is a goal."""
     match = _WORK_COMMAND_RE.match(text) if isinstance(text, str) else None
     if not match:
         return None
     rest = text[match.end():].lstrip(_WORK_SEPARATORS)
     preset = ""
-    low = rest.lower()
-    for word, key in _WORK_PRESET_WORDS:
-        if low.startswith(word) and (len(rest) == len(word) or rest[len(word)] in _WORK_SEPARATORS):
-            preset, rest = key, rest[len(word):].lstrip(_WORK_SEPARATORS)
+    prefs: dict[str, str] = {}
+    while rest:
+        if not preset:
+            low = rest.lower()
+            word_key = next(((word, key) for word, key in _WORK_PRESET_WORDS if low.startswith(word) and (
+                len(rest) == len(word) or rest[len(word)] in _WORK_SEPARATORS)), None)
+            if word_key:
+                preset, rest = word_key[1], rest[len(word_key[0]):].lstrip(_WORK_SEPARATORS)
+                continue
+        found = _WORK_RUNNER_RE.match(rest)
+        family = _WORK_RUNNERS.get(found[1].lower()) if found else None
+        if family is None or family in prefs:
             break
+        prefs[family] = found[1].lower()
+        rest = rest[found.end():].lstrip(_WORK_SEPARATORS)
     if _WORK_NOT_A_GOAL_RE.match(rest):
         return None
-    return preset, rest.strip()
+    return preset, rest.strip(), prefs
 
 
-def work_dispatch(form_data: Any) -> Optional[tuple[str, str]]:
+def work_dispatch(form_data: Any) -> Optional[tuple[str, str, dict]]:
     """work_command of the request's last user message."""
     messages = form_data.get("messages") if isinstance(form_data, dict) else None
     return work_command(split_conversation(messages)[0])
@@ -133,10 +151,10 @@ def attachments(metadata: dict, user) -> list[dict]:
 
 
 async def run_team_dispatch(
-    request, form_data: dict, user, metadata: dict, model_id: str, work: Optional[tuple[str, str]] = None
+    request, form_data: dict, user, metadata: dict, model_id: str, work: Optional[tuple[str, str, dict]] = None
 ) -> dict:
     """The chat's message → a team. Finishes the reply at once (no model turn). ``work`` (from
-    work_dispatch): the message was "/work [深度|快速] <需求>", a team on the /work workflow."""
+    work_dispatch): the message was "/work [深度|快速] [runner …] <需求>", a team on the /work workflow."""
     from open_webui.socket.main import get_event_emitter
     from open_webui.tasks import create_task
     from open_webui.utils.hermes_agent import is_temporary_chat_id
@@ -165,6 +183,8 @@ async def run_team_dispatch(
                     meta["workflow"] = "work"
                     if work[0]:
                         meta["work_preset"] = work[0]
+                    if work[2]:
+                        meta["runner_prefs"] = dict(work[2])
                 if inputs:
                     meta["inputs"] = inputs
                 full_goal = with_goal_notes(goal or "处理附带的文件", user, ask, GOAL_MAX_CHARS)

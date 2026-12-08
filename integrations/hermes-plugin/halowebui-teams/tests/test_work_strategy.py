@@ -257,7 +257,9 @@ def test_author_fixes_split_with_the_first_round_planned(pkg, ws):
     assert "QUESTION:" in last["description"] and "最后一轮" not in last["description"]
     assert built["strategy"]["final_review"] == last["key"]
     assert ws.REVIEW_VERDICT_RULE in last["description"]
-    assert all(ws.REVIEW_VERDICT_RULE not in task["description"] for task in built["tasks"][:-1])
+    # every review writes a standalone verdict line: the review loop settles or extends on it
+    assert [ws.REVIEW_VERDICT_RULE in task["description"] for task in built["tasks"]][-5:] == [
+        False, True, False, False, True]
     assert "提交、推送、部署和清理由后面的发布流水线自动完成" in last["description"]
     assert built["strategy"]["review"]["ship_tail"] in last["description"]
     assert built["strategy"]["review"]["text"] == "原作者修 · 前后端分开修 · 复审到通过为止"

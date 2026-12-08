@@ -1043,8 +1043,8 @@ def _review_rounds(add_task, label, review_dep: str, receipt_hint: str, contract
         (f"通读 `.halo/plan.md`、{receipt_hint} 和当前分支相对主分支的完整 git diff，逐条对照验收标准审阅："
          f"{contract}{REVIEW_SCOPE}正确性、遗漏的需求、回归风险、安全问题与项目约定。**本步只审阅、不改代码**：把必须修的问题写进 "
          f"`.halo/review.md`，{tag_rule}，每条写清文件（行号）、问题和改法；只是建议的另起「建议」小节。"
-         "最后单独一行写结论：`结论：通过`（没有必须修的问题）或 `结论：需要修复`。最终回答里同样写出结论和问题清单，"
-         f"交给修复者。{review_tail}"))
+         "`.halo/review.md` 最后单独一行写结论：`结论：通过`（没有必须修的问题）或 `结论：需要修复`。最终回答里同样写出结论和"
+         f"问题清单，交给修复者。{REVIEW_VERDICT_RULE}{review_tail}"))
     fixes = [add_task(f"{label(step)} {title}", step, [add_review], text)
              for title, step, text in fix_round_tasks(1, split_fix)]
     add_task(f"{label('review')} {rereview_title(1)}", "review", fixes, rereview_text(1, split_fix, ship_tail))

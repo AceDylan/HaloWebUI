@@ -88,6 +88,25 @@ def test_a_passing_review_settles_the_round_after_it(pkg, board):
     assert "T2 已通过" in pkg.teams._team_text({"action": "review_passed_skip", "review": "T2"})
 
 
+def test_a_verdict_written_inline_still_settles_the_round(pkg, board):
+    b = _make(pkg, board)
+    _complete(b, "T1", "后端写好了")
+    _complete(b, "T2", "**结论：通过。** 没有必须修的问题，6 条建议写在 `.halo/review.md`。")
+    board.fake.calls.clear()
+    b.tick()
+    assert board.fake.calls == []
+    assert [_status(b, key)[0] for key in ("T3", "T4", "T5")] == ["done", "done", "done"]
+    assert deploy.final_review_block(b.slug, pkg.common.read_team(b.slug)) == ""
+
+
+def test_inline_verdicts_need_a_sentence_boundary():
+    assert review_loop._verdict("**结论：通过。** 没有必须修的问题") == "pass"
+    assert review_loop._verdict("结论：需要修复，app.py 少校验") == "fix"
+    assert review_loop._verdict("结论：通过率还不够，需要再看") == ""
+    assert review_loop._verdict("前面写了结论：通过") == ""
+    assert review_loop._verdict("结论：通过\n补充说明") == "pass"
+
+
 def test_a_re_review_asking_for_fixes_gets_the_next_round(pkg, board):
     b = _make(pkg, board)
     for key, result in (("T1", "后端写好了"), ("T2", "结论：需要修复"), ("T3", "修好了"), ("T4", "无需修复")):

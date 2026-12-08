@@ -3,7 +3,7 @@
 The plan lays out the first round only: review → fixer(s) → re-review (or, when the reviewer fixes it
 all itself, one 「审阅并修复问题」). Once a review on the board is done:
 
-* **it passed** and only fix / re-review tasks that have not started follow it → they are completed at
+* **it passed** (a verdict line, or a line that opens with one) and only fix / re-review tasks that have not started follow it → they are completed at
   once without a runner: fixers with 「无需修复」 (the deck shows a skipped step), re-reviews with the
   passing verdict on their first line, so the review gate before shipping
   (``deploy.final_review_block``) still reads one;
@@ -38,6 +38,29 @@ def _result(conn, task) -> str:
     return (runs[-1].summary if runs else "") or ""
 
 
+_INLINE_END = "，,；;。.！!（( \t"
+
+
+def _verdict(text: str) -> str:
+    """The standalone verdict line the release gate reads, or else the last line that opens with one
+    and goes on with prose (``**结论：通过。** 没有必须修的问题…``): a review written that way still
+    settles the round after it instead of starting runners for nothing."""
+    from .deploy import _REVIEW_VERDICT_RE, review_verdict
+
+    verdict = review_verdict(text)
+    if verdict:
+        return verdict
+    for line in text.splitlines():
+        stripped = line.strip(" \t\r\n*`_>#-")
+        match = _REVIEW_VERDICT_RE.match(stripped)
+        if not match:
+            continue
+        rest = stripped[match.end():].lstrip("*_`")
+        if match[0].endswith(("。", ".")) or not rest or rest[0] in _INLINE_END:
+            verdict = "pass" if match[1] == "通过" else "fix"
+    return verdict
+
+
 def _settle_text(step: str, review_key: str) -> str:
     if step in FIX_STEPS:
         return f"无需修复：{review_key} 审阅结论为通过，这一步没有启动执行器，自动跳过。"
@@ -63,9 +86,7 @@ def _decide(conn, team: dict) -> Optional[tuple]:
     review = kb().get_task(conn, review_id)
     if review is None:
         return None
-    from .deploy import review_verdict
-
-    if review_verdict(_result(conn, review)) == "pass":
+    if _verdict(_result(conn, review)) == "pass":
         if rest and all(e.get("step") in LOOP_STEPS and state.get(tid, ("", None))[0] in PENDING
                         and not state[tid][1] for tid, e in rest):
             return ("settle", str(review_entry.get("key") or ""), rest)

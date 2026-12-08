@@ -475,11 +475,14 @@ def _start(request: Request, user, chat, run: dict) -> desk.LiveAnswer:
             lib.pin_chat(chat_id, assistant["id"], choice)
         return assistant
 
-    async def search(text: str):
+    async def search(text: str, on_progress=None):
         # the discussion room's evidence pack: the app's own web search, with a second look
         from open_webui.routers import discussions
 
-        return await discussions._search(request, user, run["planner"]["model"], text, [])
+        return await discussions._search(
+            request, user, run["planner"]["model"], text, [],
+            budget=desk.RESEARCH_BUDGET_SECONDS, on_progress=on_progress,
+        )
 
     async def inspect(text: str, background: str):
         return await inspect_host(request, user, text, context=background, mode="answer")

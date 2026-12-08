@@ -183,6 +183,7 @@ class _Stream:
 @pytest.fixture
 def env(monkeypatch):
     # 结论卡片 (utils/mode_card.py) is AGY's: never designed for real here
+    from open_webui.routers import discussions
     from open_webui.utils import mode_card
 
     from open_webui.utils import message_card
@@ -190,7 +191,11 @@ def env(monkeypatch):
     async def _no_card(text, **_kw):
         return {"status": "skipped"}
 
+    async def _no_search(*args, **kwargs):
+        return {"queries": [], "docs": [], "skipped": True}
+
     monkeypatch.setattr(mode_card, "design", _no_card)
+    monkeypatch.setattr(discussions, "_search", _no_search)
     engine = create_engine("sqlite:///:memory:")
     chats_mod.Chat.__table__.create(engine)
     models_mod.Model.__table__.create(engine)
@@ -420,8 +425,14 @@ def test_a_failed_dispatch_still_answers_with_the_dispatcher(env):
 def test_web_research_feeds_numbered_sources_and_the_chat_lists_them(env, monkeypatch):
     from open_webui.routers import discussions
 
-    async def fake_search(request, user, moderator, question, history):
-        return {"queries": ["租房合同 押金 规定"], "docs": [{"url": "https://law.example/a", "title": "押金规定", "content": "押金" * 60}]}
+    async def fake_search(request, user, moderator, question, history, **kwargs):
+        assert kwargs["budget"] == desk.RESEARCH_BUDGET_SECONDS
+        await kwargs["on_progress"]({"queries": ["租房合同 押金 规定"]})
+        return {
+            "queries": ["租房合同 押金 规定"],
+            "docs": [{"url": "https://law.example/a", "title": "押金规定", "content": "押金" * 60}],
+            "note": "时间不够，跳过二次补查",
+        }
 
     monkeypatch.setattr(discussions, "_search", fake_search)
     env.state["plan"] = {**CREATE_PLAN, "web_search": True}
@@ -434,6 +445,7 @@ def test_web_research_feeds_numbered_sources_and_the_chat_lists_them(env, monkey
     chat_id = asyncio.run(scenario())
     run = asyncio.run(api.get_answer(chat_id, USER))["run"]
     assert run["research"]["status"] == "done" and run["research"]["sources"][0]["n"] == 1
+    assert run["research"]["note"] == "时间不够，跳过二次补查"
     assert "[1] 押金规定 — https://law.example/a" in env.calls[-1][1][-1]["content"]
     content = chats_mod.ChatTable().get_chat_by_id(chat_id).chat["history"]["messages"][run["id"]]["content"]
     assert content.endswith("1. [押金规定](https://law.example/a)") and "资料来源" in content
@@ -453,7 +465,7 @@ def test_web_research_feeds_numbered_sources_and_the_chat_lists_them(env, monkey
 def test_a_question_nothing_can_be_looked_up_for_is_answered_without_notes(env, monkeypatch):
     from open_webui.routers import discussions
 
-    async def fake_search(request, user, moderator, question, history):
+    async def fake_search(request, user, moderator, question, history, **kwargs):
         return {"queries": [], "docs": [], "skipped": True}
 
     monkeypatch.setattr(discussions, "_search", fake_search)
@@ -475,7 +487,7 @@ def test_an_answer_whose_own_search_fails_is_made_again_without_it(env, monkeypa
 
     mode_chats.NATIVE_SEARCH_FAILED.clear()
 
-    async def fake_search(request, user, moderator, question, history):
+    async def fake_search(request, user, moderator, question, history, **kwargs):
         return {"queries": ["q"], "docs": [{"url": "https://a.example", "title": "A", "content": "资料" * 60}]}
 
     async def every_model_browses(request, user, model_ids):
@@ -506,6 +518,224 @@ def test_an_answer_whose_own_search_fails_is_made_again_without_it(env, monkeypa
     assert run["assistant"]["id"] in mode_chats.NATIVE_SEARCH_FAILED
     assert "search the web yourself" not in env.calls[-1][1][-1]["content"]
     mode_chats.NATIVE_SEARCH_FAILED.clear()
+
+
+def _live_answer(route, search=None, inspect=None, *, web_allowed=True, on_state=None, persist=None):
+    run = desk.new_run(
+        question="Postgres 新版有什么变化？", planner={"model": "planner", "name": "调度"},
+        user_message_id="u", message_id="answer", web_allowed=web_allowed, local_inspect=inspect is not None,
+    )
+    states = []
+
+    async def emit(event):
+        data = event["data"]
+        if data["kind"] == "state":
+            states.append(data["run"])
+            if on_state:
+                await on_state(data["run"])
+
+    async def call_model(model, messages):
+        return _Stream("已查阅资料 [1]。")
+
+    live = desk.LiveAnswer(
+        chat_id="parallel-answer", user_id="u1", run=run, emit=emit, call_model=call_model,
+        route=route, persist=persist or (lambda run: None), search=search, inspect=inspect,
+    )
+    return live, states
+
+
+def test_answer_reuses_prefetch_and_reports_progress_before_and_after_dispatch():
+    async def scenario():
+        prefetched = asyncio.Event()
+        researching = asyncio.Event()
+        finish_inspect = asyncio.Event()
+        searched = []
+
+        async def route(run):
+            await prefetched.wait()
+            assert run["status"] == "routing" and run["research"] is None
+            return {"webSearch": True}, {"id": "writer"}
+
+        async def search(question, *, on_progress):
+            searched.append(question)
+            await on_progress({"queries": ["首轮"], "found": 1})
+            prefetched.set()
+            await researching.wait()
+            await on_progress({"queries": ["首轮", "补查"]})
+            await on_progress({"found": 2})
+            await on_progress({"found": 2})  # identical updates need no second state
+            return {
+                "queries": ["首轮", "补查"], "note": "部分未查完",
+                "docs": [{"url": "https://db.example", "title": "数据库", "content": "资料内容" * 40}],
+            }
+
+        async def inspect(question, background):
+            await finish_inspect.wait()
+            return {"summary": "本机证据"}
+
+        async def on_state(run):
+            if run["status"] == "researching":
+                researching.set()
+            if run["status"] == "inspecting":
+                finish_inspect.set()
+
+        live, states = _live_answer(route, search, inspect, on_state=on_state)
+        await asyncio.wait_for(live.run_all(), 2)
+        run = live.run
+        research = run["research"]
+        assert searched == [run["question"]]
+        assert research["startedAt"] <= run["plan"]["endedAt"]
+        assert all(state["research"] is None for state in states if state["status"] == "routing")
+        progress = [state["research"] for state in states if (state["research"] or {}).get("status") == "running"]
+        assert [(step["queries"], step["found"]) for step in progress] == [
+            (["首轮"], 1), (["首轮", "补查"], 1), (["首轮", "补查"], 2),
+        ]
+        assert any(state["status"] == "inspecting" and state["research"]["status"] == "done" for state in states)
+        assert run["status"] == "done" and run["localInspect"]["status"] == "done"
+        assert research["status"] == "done" and research["note"] == "部分未查完"
+        assert research["sources"][0]["url"] == "https://db.example"
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("failed_early", [False, True])
+def test_answer_discards_prefetch_when_dispatch_does_not_request_web(failed_early):
+    async def scenario():
+        searching = asyncio.Event()
+        cancelled = asyncio.Event()
+
+        async def route(run):
+            await searching.wait()
+            return {"webSearch": False}, {"id": "writer"}
+
+        async def search(question):  # old one-argument callback
+            searching.set()
+            if failed_early:
+                raise ValueError("预取失败")
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                cancelled.set()
+                raise
+
+        live, states = _live_answer(route, search)
+        await asyncio.wait_for(live.run_all(), 2)
+        assert live.run["status"] == "done"
+        assert all(state["research"] is None for state in states)
+        assert cancelled.is_set() == (not failed_early)
+
+    asyncio.run(scenario())
+
+
+def test_answer_inspects_during_dispatch_then_reports_inspecting_without_web():
+    async def scenario():
+        started = asyncio.Event()
+        finish = asyncio.Event()
+
+        async def route(run):
+            await started.wait()
+            assert run["status"] == "routing" and run["localInspect"]["status"] == "running"
+            return {"webSearch": False}, {"id": "writer"}
+
+        async def inspect(question, background):
+            started.set()
+            await finish.wait()
+            return {"summary": "本机证据"}
+
+        async def on_state(run):
+            if run["status"] == "inspecting":
+                finish.set()
+
+        live, states = _live_answer(route, inspect=inspect, web_allowed=False, on_state=on_state)
+        await asyncio.wait_for(live.run_all(), 2)
+        assert live.run["status"] == "done"
+        assert live.run["localInspect"]["startedAt"] <= live.run["plan"]["endedAt"]
+        assert any(state["status"] == "inspecting" and state["plan"]["status"] == "done" for state in states)
+
+    asyncio.run(scenario())
+
+
+def test_answer_stop_during_dispatch_joins_prefetch_and_inspection_before_saving():
+    async def scenario():
+        stages = ("route", "search", "inspect")
+        started = {stage: asyncio.Event() for stage in stages}
+        cleaning = {stage: asyncio.Event() for stage in stages}
+        cleaned, snapshots = [], []
+        finish = asyncio.Event()
+
+        async def block(stage):
+            started[stage].set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                cleaning[stage].set()
+                if stage != "route":
+                    await finish.wait()
+                cleaned.append(stage)
+
+        async def route(run):
+            await block("route")
+
+        async def search(question, **kwargs):
+            await block("search")
+
+        async def inspect(question, background):
+            await block("inspect")
+
+        def persist(run):
+            snapshots.append((run["status"], tuple(cleaned)))
+
+        live, states = _live_answer(route, search, inspect, persist=persist)
+        desk.start_live(live)
+        await asyncio.wait_for(asyncio.gather(*(event.wait() for event in started.values())), 2)
+        stop = asyncio.create_task(desk.stop_live(live.chat_id))
+        try:
+            await asyncio.wait_for(asyncio.gather(*(event.wait() for event in cleaning.values())), 2)
+            assert live.run["endedAt"] is None and live.chat_id in desk.LIVE
+            stop_again = asyncio.create_task(desk.stop_live(live.chat_id))
+            completed, _ = await asyncio.wait({stop, stop_again}, timeout=0.02, return_when=asyncio.FIRST_COMPLETED)
+            assert not completed
+        finally:
+            finish.set()
+        assert await asyncio.wait_for(asyncio.gather(stop, stop_again), 2) == [True, True]
+        assert live.run["status"] == "stopped" and live.run["localInspect"]["status"] == "stopped"
+        assert live.run["research"] is None and live.chat_id not in desk.LIVE
+        status, settled = snapshots[-1]
+        assert status == "stopped" and set(settled) == set(stages)
+
+    asyncio.run(scenario())
+
+
+def test_answer_stop_while_publishing_first_research_state_joins_transferred_prefetch():
+    async def scenario():
+        searching = asyncio.Event()
+        publishing = asyncio.Event()
+        stopped = asyncio.Event()
+
+        async def route(run):
+            await searching.wait()
+            return {"webSearch": True}, {"id": "writer"}
+
+        async def search(question):
+            searching.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                stopped.set()
+
+        async def on_state(run):
+            if (run["research"] or {}).get("status") == "running":
+                publishing.set()
+                await asyncio.Event().wait()
+
+        live, _ = _live_answer(route, search, on_state=on_state)
+        desk.start_live(live)
+        await asyncio.wait_for(publishing.wait(), 2)
+        assert await asyncio.wait_for(desk.stop_live(live.chat_id), 2)
+        assert stopped.is_set() and live.chat_id not in desk.LIVE
+        assert live.run["status"] == "stopped" and live.run["research"]["status"] == "stopped"
+
+    asyncio.run(scenario())
 
 
 def test_answer_messages_offer_the_models_own_search():

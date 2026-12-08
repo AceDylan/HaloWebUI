@@ -9,7 +9,7 @@ from copy import deepcopy
 import json
 import logging
 import time
-from typing import Any, Optional
+from typing import Any, Awaitable, Callable, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
@@ -564,6 +564,10 @@ FOLLOWUP_QUERIES = 2
 FOLLOWUP_NOTE_CHARS = 500
 QUERY_TIMEOUT_SECONDS = 55
 FOLLOWUP_QUERY_TIMEOUT_SECONDS = 40
+QUERY_WRITE_TIMEOUT_SECONDS = 25
+FOLLOWUP_WRITE_TIMEOUT_SECONDS = 20
+FOLLOWUP_MIN_SECONDS = 20
+FOLLOWUP_RESERVE_SECONDS = 10
 
 
 async def _run_queries(
@@ -575,8 +579,6 @@ async def _run_queries(
 ) -> tuple[list[dict], list[str]]:
     """The pages the app's own web search finds for the queries (run together), and the errors of
     the ones that failed."""
-    import asyncio
-
     from open_webui.routers.retrieval import SearchForm, process_web_search
 
     limit = QUERY_TIMEOUT_SECONDS if timeout_seconds is None else timeout_seconds
@@ -597,6 +599,8 @@ async def _run_queries(
     )
     docs, errors = [], []
     for result in results:
+        if isinstance(result, asyncio.CancelledError):
+            raise result
         if isinstance(result, BaseException):
             errors.append(str(getattr(result, "detail", None) or result))
             continue
@@ -637,7 +641,16 @@ async def _followup_queries(request: Request, user, moderator: str, question: st
     return [q for q in (_parse_queries(res) or []) if q.lower() not in known][:FOLLOWUP_QUERIES]
 
 
-async def _search(request: Request, user, moderator: str, question: str, history: list[dict]) -> dict:
+async def _search(
+    request: Request,
+    user,
+    moderator: str,
+    question: str,
+    history: list[dict],
+    *,
+    budget: Optional[float] = None,
+    on_progress: Optional[Callable[[dict], Awaitable[None]]] = None,
+) -> dict:
     """One shared evidence pack for a question: up to three queries through the app's own web
     search, then a second look for what those pages miss (up to two more queries). When the query
     writer says nothing can be looked up, ``{"skipped": True}`` and no search."""
@@ -645,6 +658,28 @@ async def _search(request: Request, user, moderator: str, question: str, history
 
     if not getattr(request.app.state.config, "ENABLE_WEB_SEARCH", True):
         raise ValueError("管理员关闭了联网搜索")
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + budget if budget is not None else None
+    notes: list[str] = []
+
+    def remaining() -> float:
+        return deadline - loop.time() if deadline is not None else float("inf")
+
+    async def _emit_progress(payload: dict) -> None:
+        if on_progress is not None:
+            try:
+                # Progress delivery shares the search deadline.
+                async with asyncio.timeout_at(deadline):
+                    await on_progress(payload)
+            except Exception:
+                log.debug("discussion search: progress not delivered", exc_info=True)
+
+    async def _emit_found(docs: list[dict]) -> None:
+        if on_progress is not None:
+            urls = {str(doc.get("url") or "").strip() for doc in docs}
+            urls.discard("")
+            await _emit_progress({"found": len(urls)})
+
     messages = []
     for item in history[-2:]:
         messages += [
@@ -653,37 +688,77 @@ async def _search(request: Request, user, moderator: str, question: str, history
         ]
     messages.append({"role": "user", "content": question})
     queries: Optional[list[str]] = None
+    time_left = remaining()
+    if time_left <= 0:
+        raise ValueError("联网搜索超时，未能开始搜索")
     try:
-        queries = _parse_queries(
-            await generate_queries(
-                request,
-                {"model": moderator, "messages": messages, "prompt": question, "type": "web_search"},
-                user,
-            )
+        write = generate_queries(
+            request,
+            {"model": moderator, "messages": messages, "prompt": question, "type": "web_search"},
+            user,
         )
+        result = await write if deadline is None else await asyncio.wait_for(write, min(QUERY_WRITE_TIMEOUT_SECONDS, time_left))
+        queries = _parse_queries(result)
     except Exception as exc:
         log.info("discussion search: query generation failed: %s", exc)
+        if deadline is not None and isinstance(exc, asyncio.TimeoutError):
+            notes.append("生成搜索词超时，已按原问题搜索")
     if queries == []:
         return {"queries": [], "docs": [], "skipped": True}
     queries = (queries or [question[:200]])[:SEARCH_QUERIES]
-    docs, errors = await _run_queries(
-        request, user, queries, timeout_seconds=QUERY_TIMEOUT_SECONDS
-    )
+    await _emit_progress({"queries": list(queries)})
+    time_left = remaining()
+    if time_left <= 0:
+        docs, errors = [], ["联网搜索超时，未能开始搜索"]
+    else:
+        docs, errors = await _run_queries(request, user, queries, timeout_seconds=min(QUERY_TIMEOUT_SECONDS, time_left))
+    await _emit_found(docs)
+
     more: list[str] = []
-    try:
-        more = await _followup_queries(request, user, moderator, question, queries, docs)
-    except Exception as exc:
-        log.info("discussion search: follow-up queries failed: %s", exc)
+    time_left = remaining()
+    skip_followup = "时间不够，跳过二次补查"
+    if time_left < FOLLOWUP_MIN_SECONDS:
+        notes.append(skip_followup)
+    else:
+        try:
+            write_followup = _followup_queries(request, user, moderator, question, queries, docs)
+            if deadline is None:
+                more = await write_followup
+            else:
+                write_limit = min(FOLLOWUP_WRITE_TIMEOUT_SECONDS, max(1.0, time_left - FOLLOWUP_RESERVE_SECONDS))
+                more = await asyncio.wait_for(write_followup, write_limit)
+        except Exception as exc:
+            log.info("discussion search: follow-up queries failed: %s", exc)
+            if deadline is not None and isinstance(exc, asyncio.TimeoutError):
+                notes.append("二次补查超时，已用首轮查到的资料")
     if more:
-        extra_docs, extra_errors = await _run_queries(
-            request, user, more, timeout_seconds=FOLLOWUP_QUERY_TIMEOUT_SECONDS
-        )
-        docs += extra_docs
-        errors += extra_errors
-        queries = queries + more
+        if remaining() > 1.0:
+            await _emit_progress({"queries": queries + more})
+        time_left = remaining()
+        if time_left <= 1.0:
+            notes.append(skip_followup)
+        else:
+            extra_docs, extra_errors = await _run_queries(
+                request, user, more, timeout_seconds=min(FOLLOWUP_QUERY_TIMEOUT_SECONDS, time_left)
+            )
+            docs += extra_docs
+            errors += extra_errors
+            queries = queries + more
+            await _emit_found(docs)
+
     if not docs and errors:
         raise ValueError(errors[0][:200])
-    return {"queries": queries, "docs": docs}
+    evidence = {"queries": queries, "docs": docs}
+    if deadline is not None and docs:
+        timeouts = sum("超时" in error for error in errors)
+        failures = len(errors) - timeouts
+        if timeouts:
+            notes.append(f"{timeouts} 个搜索词超时，已用查到的资料")
+        if failures:
+            notes.append(f"{failures} 个搜索词失败，已用查到的资料")
+        if notes:
+            evidence["note"] = "；".join(dict.fromkeys(notes))[:120]
+    return evidence
 
 
 async def _lookup(request: Request, user, queries: list[str]) -> dict:
@@ -949,8 +1024,11 @@ def _start(
     async def after_done(done_ask: dict):
         await _after_done(request, user, chat_id, done_ask)
 
-    async def search(question: str, past: list[dict]):
-        return await _search(request, user, ask["moderator"]["model"], question, past)
+    async def search(question: str, past: list[dict], on_progress=None):
+        return await _search(
+            request, user, ask["moderator"]["model"], question, past,
+            budget=room.RESEARCH_BUDGET_SECONDS, on_progress=on_progress,
+        )
 
     async def inspect(question: str, past: list[dict]):
         parts = []

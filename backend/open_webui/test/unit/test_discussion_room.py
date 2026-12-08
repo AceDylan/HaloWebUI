@@ -501,6 +501,166 @@ def test_a_failed_search_does_not_stop_the_discussion():
     assert live.ask["status"] == "done"
 
 
+@pytest.mark.parametrize(("smart", "match_fails"), [(False, False), (False, True), (True, False)])
+def test_discussion_gathers_evidence_during_planning_and_matching(smart, match_fails):
+    async def scenario():
+        models = _models("a", "b", "c")
+        settings = {"moderator": "c", "rounds": 1, "research": True, "localInspect": True, "autoMatch": True}
+        staffed = room.normalize_setup({**settings, "seats": ["a", "b"]}, models, set(), _user(), _no_exclusion)
+        setup = room.normalize_setup({**settings, "smart": True}, models, set(), _user(), _no_exclusion) if smart else staffed
+        live, events, calls, saved = _live(setup, {"a": [["A1"]], "b": [["B1"]], "c": [["## 结论\n见 [1]"]]})
+        search_started = asyncio.Event()
+        inspect_started = asyncio.Event()
+        match_finished = asyncio.Event()
+        emit = live.emit
+
+        async def watch_state(event):
+            await emit(event)
+            matching = (event["data"].get("ask") or {}).get("matching") or {}
+            if matching.get("status") in {"done", "error"}:
+                match_finished.set()
+
+        async def plan(ask):
+            await search_started.wait()
+            await inspect_started.wait()
+            assert ask["research"]["status"] == "running" and ask["localInspect"]["status"] == "running"
+            return {"setup": staffed, "reason": "数据库评估"}
+
+        async def match(ask):
+            await search_started.wait()
+            await inspect_started.wait()
+            assert ask["research"]["status"] == "running" and ask["localInspect"]["status"] == "running"
+            if match_fails:
+                raise RuntimeError("matching unavailable")
+            return {"duties": {"s1": "成本分析"}}
+
+        async def search(question, history):
+            search_started.set()
+            await match_finished.wait()
+            return {"queries": ["数据库"], "docs": [{"url": "https://db.example", "title": "DB", "content": "数据库资料" * 40}]}
+
+        async def inspect(question, history):
+            inspect_started.set()
+            await match_finished.wait()
+            return {"summary": "本机证据"}
+
+        live.emit, live.plan, live.match, live.search, live.inspect = watch_state, plan, match, search, inspect
+        await asyncio.wait_for(live.run(), 2)
+        ask = live.ask
+        assert ask["status"] == "done" and ask["research"]["status"] == "done" and ask["localInspect"]["status"] == "done"
+        assert ask["research"]["startedAt"] <= ask["matching"]["endedAt"]
+        assert ask["localInspect"]["startedAt"] <= ask["matching"]["endedAt"]
+        assert [turn["seat"] for turn in ask["turns"]] == ["s1", "s2"]
+        assert "[1] DB — https://db.example" in calls[0][1][1]["content"]
+        if smart:
+            assert ask["planning"]["status"] == "done"
+            assert ask["research"]["startedAt"] <= ask["planning"]["endedAt"]
+            assert ask["localInspect"]["startedAt"] <= ask["planning"]["endedAt"]
+        if match_fails:
+            assert ask["matching"]["status"] == "error" and "matching unavailable" in ask["matching"]["error"]
+        else:
+            assert ask["matching"]["status"] == "done" and ask["seats"][0]["duty"] == "成本分析"
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("stop_during", ["matching", "evidence"])
+def test_discussion_stop_waits_for_evidence_tasks_before_saving(stop_during):
+    async def scenario():
+        raw = {"seats": ["a", "b"], "rounds": 1, "research": True, "localInspect": True, "autoMatch": True}
+        setup = room.normalize_setup(raw, _models("a", "b"), set(), _user(), _no_exclusion)
+        live, events, calls, saved = _live(setup, {})
+        searching, inspecting, waiting_to_stop = asyncio.Event(), asyncio.Event(), asyncio.Event()
+        finish_cleanup = asyncio.Event()
+        cleaning = [asyncio.Event(), asyncio.Event()]
+        cleaned, cleaned_at_save = [], []
+        save = live.persist
+
+        def persist(ask):
+            save(ask)
+            if ask["status"] == "stopped":
+                cleaned_at_save.append(set(cleaned))
+
+        async def match(ask):
+            await searching.wait()
+            await inspecting.wait()
+            if stop_during == "matching":
+                waiting_to_stop.set()
+                await asyncio.Event().wait()
+            return {}
+
+        async def emit(event):
+            matching = (event["data"].get("ask") or {}).get("matching") or {}
+            if stop_during == "evidence" and matching.get("status") == "done":
+                waiting_to_stop.set()
+
+        async def wait_and_clean(stage):
+            try:
+                await asyncio.Event().wait()
+            finally:
+                cleaning[stage].set()
+                await finish_cleanup.wait()
+                cleaned.append(stage)
+
+        async def search(question, history):
+            searching.set()
+            await wait_and_clean(0)
+
+        async def inspect(question, history):
+            inspecting.set()
+            await wait_and_clean(1)
+
+        live.match, live.emit, live.search, live.inspect, live.persist = match, emit, search, inspect, persist
+        room.start_live(live)
+        await asyncio.wait_for(waiting_to_stop.wait(), 2)
+        stop = asyncio.create_task(room.stop_live(live.chat_id))
+        try:
+            await asyncio.wait_for(asyncio.gather(*(event.wait() for event in cleaning)), 2)
+            assert live.ask["endedAt"] is None and live.chat_id in room.LIVE
+            stop_again = asyncio.create_task(room.stop_live(live.chat_id))
+            completed, _ = await asyncio.wait({stop, stop_again}, timeout=0.02, return_when=asyncio.FIRST_COMPLETED)
+            assert not completed
+        finally:
+            finish_cleanup.set()
+        assert await asyncio.wait_for(asyncio.gather(stop, stop_again), 2) == [True, True]
+        assert live.chat_id not in room.LIVE and not calls
+        assert saved[-1]["status"] == "stopped" and cleaned_at_save == [{0, 1}]
+        assert saved[-1]["matching"]["status"] == ("stopped" if stop_during == "matching" else "done")
+        assert saved[-1]["research"]["status"] == saved[-1]["localInspect"]["status"] == "stopped"
+
+    asyncio.run(scenario())
+
+
+def test_discussion_resume_clears_stale_research_and_streams_progress_with_note():
+    async def scenario():
+        setup = room.normalize_setup({"seats": ["a", "b"], "rounds": 1, "research": True}, _models("a", "b"), set(), _user(), _no_exclusion)
+        live, events, calls, saved = _live(setup, {"a": [["A1"], ["## 结论\n见 [1]"]], "b": [["B1"]]})
+        live.resume = True
+        live.ask["research"].update({"status": "stopped", "queries": ["旧搜索词"], "found": 9, "note": "旧说明", "endedAt": 1})
+
+        async def search(question, history, **kwargs):
+            on_progress = kwargs["on_progress"]
+            await on_progress({"queries": ["", "数据库"]})
+            await on_progress({"found": 2})
+            await on_progress({"found": 2})
+            return {
+                "queries": ["数据库"], "note": " 部分说明 " * 50,
+                "docs": [{"url": "https://db.example", "title": "DB", "content": "数据库资料" * 40}],
+            }
+
+        live.search = search
+        await asyncio.wait_for(live.run(), 2)
+        states = [event["data"]["ask"]["research"] for event in events if event["data"]["kind"] == "state"]
+        progress = [state for state in states if state["status"] == "running"]
+        assert [(state["queries"], state["found"]) for state in progress] == [([], 0), (["数据库"], 0), (["数据库"], 2)]
+        assert all(state["note"] is None and state["endedAt"] is None for state in progress)
+        assert live.ask["status"] == "done"
+        assert saved[-1]["research"]["status"] == "done" and saved[-1]["research"]["found"] == 2
+        assert saved[-1]["research"]["note"] == (" 部分说明 " * 50).strip()[:120]
+
+    asyncio.run(scenario())
+
+
 def test_no_research_unless_asked():
     setup = _setup(rounds=1)
     assert setup["research"] is False

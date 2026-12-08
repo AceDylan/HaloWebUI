@@ -30,6 +30,7 @@ import time
 import uuid
 from copy import deepcopy
 from dataclasses import dataclass, field
+from inspect import signature
 from typing import Any, Awaitable, Callable, Optional
 
 from open_webui.env import BYPASS_MODEL_ACCESS_CONTROL, GLOBAL_LOG_LEVEL, SRC_LOG_LEVELS
@@ -67,6 +68,7 @@ TRANSCRIPT_TURN_CHARS = 6000
 DELTA_FLUSH_SECONDS = 0.15
 INSPECT_TIMEOUT_SECONDS = 100
 RESEARCH_TIMEOUT_SECONDS = 150
+RESEARCH_BUDGET_SECONDS = 135
 RESEARCH_MAX_SOURCES = 8
 RESEARCH_EXCERPT_CHARS = 2800
 # a seat may ask once per question for one more search (补查: its last line) before the next
@@ -1413,6 +1415,17 @@ def _plain(markdown: str) -> str:
 Emit = Callable[[dict], Awaitable[None]]
 CallModel = Callable[[str, list[dict]], Awaitable[Any]]
 Persist = Callable[[dict], None]
+Search = Callable[..., Awaitable[dict]]
+
+
+async def _search_with_progress(search: Optional[Search], *args, on_progress: Optional[Emit] = None) -> dict:
+    if search is None:
+        raise ValueError("联网搜索不可用")
+    try:
+        signature(search).bind(*args, on_progress=on_progress)
+    except (TypeError, ValueError):
+        return await search(*args)
+    return await search(*args, on_progress=on_progress)
 
 
 @dataclass
@@ -1432,8 +1445,8 @@ class LiveDiscussion:
     flusher: Optional[asyncio.Task] = None
     conclude_only: bool = False
     from_round: int = 1
-    # (question, history) -> {"queries": [...], "docs": [{"title", "url", "content"}]}
-    search: Optional[Callable[[str, list[dict]], Awaitable[dict]]] = None
+    # (question, history, on_progress=None) -> {"queries": [...], "docs": [...], "note"?: str}
+    search: Optional[Search] = None
     # (question, history) -> {"summary": str, "sources": [...], "model": str}
     inspect: Optional[Callable[[str, list[dict]], Awaitable[dict]]] = None
     # re-run just this turn (a seat that failed), then conclude again
@@ -1810,8 +1823,8 @@ class LiveDiscussion:
     async def _run_plan(self):
         planning = self.ask["planning"]
         planning.update({"status": "running", "startedAt": now_ms(), "error": None})
-        await self.send_state()
         try:
+            await self.send_state()
             if self.plan is None:
                 raise ValueError("主持人安排不可用")
             result = await self.plan(self.ask)
@@ -1841,8 +1854,8 @@ class LiveDiscussion:
     async def _run_match(self):
         matching = self.ask["matching"]
         matching.update({"status": "running", "startedAt": now_ms(), "error": None})
-        await self.send_state()
         try:
+            await self.send_state()
             result = await asyncio.wait_for(self.match(self.ask), MATCH_TIMEOUT_SECONDS)
             choices = (result or {}).get("choices") or {}
             duties = (result or {}).get("duties") or {}
@@ -1873,8 +1886,8 @@ class LiveDiscussion:
         if not isinstance(local, dict):
             return
         local.update({"status": "running", "startedAt": now_ms(), "endedAt": None, "error": None})
-        await self.send_state()
         try:
+            await self.send_state()
             if self.inspect is None:
                 raise ValueError("本机只读取证不可用")
             found = await asyncio.wait_for(self.inspect(self.ask["question"], self.history), INSPECT_TIMEOUT_SECONDS)
@@ -1898,18 +1911,36 @@ class LiveDiscussion:
             self.save()
             await self.send_state()
 
+    async def _call_search(self, question: str, history: list[dict], on_progress: Optional[Emit] = None) -> dict:
+        return await _search_with_progress(self.search, question, history, on_progress=on_progress)
+
     async def _run_research(self):
         research = self.ask["research"]
-        research.update({"status": "running", "startedAt": now_ms(), "error": None})
-        await self.send_state()
+        research.update({
+            "status": "running", "queries": [], "found": 0, "note": None,
+            "startedAt": now_ms(), "endedAt": None, "error": None,
+        })
+
+        async def on_progress(event: dict) -> None:
+            progress = {}
+            if "queries" in event:
+                progress["queries"] = [q for q in event["queries"] if q][:6]
+            if "found" in event:
+                progress["found"] = int(event["found"])
+            if research["status"] == "running" and any(research.get(key) != value for key, value in progress.items()):
+                research.update(progress)
+                await self.send_state()
+
         try:
-            if self.search is None:
-                raise ValueError("联网搜索不可用")
-            found = await asyncio.wait_for(self.search(self.ask["question"], self.history), RESEARCH_TIMEOUT_SECONDS)
+            await self.send_state()
+            found = await asyncio.wait_for(
+                self._call_search(self.ask["question"], self.history, on_progress=on_progress), RESEARCH_TIMEOUT_SECONDS
+            ) or {}
             sources = sources_from_docs(found, RESEARCH_MAX_SOURCES, RESEARCH_EXCERPT_CHARS, question=self.ask["question"])
-            research["queries"] = [q for q in (found or {}).get("queries") or [] if q][:6]
+            research["queries"] = [q for q in found.get("queries") or [] if q][:6]
             research["sources"] = sources
-            research["status"] = "skipped" if (found or {}).get("skipped") else "done" if sources else "empty"
+            research["note"] = str(found.get("note") or "").strip()[:120] or None
+            research["status"] = "skipped" if found.get("skipped") else "done" if sources else "empty"
         except asyncio.CancelledError:
             research["status"] = "stopped"
             raise
@@ -2033,45 +2064,43 @@ class LiveDiscussion:
                     and self.from_round == 1
                 )
                 planning = self.ask.get("planning")
-                if planning and (planning.get("status") in {"waiting", "running", "stopped"} or not self.setup["seats"]) and not self.ask["turns"]:
-                    # the notes and local evidence do not depend on who sits at the table: gathered meanwhile
+                need_plan = bool(
+                    planning and (planning.get("status") in {"waiting", "running", "stopped"} or not self.setup["seats"])
+                    and not self.ask["turns"]
+                )
+                matching = self.ask.get("matching")
+                need_match_initial = bool(
+                    self.match is not None and matching and matching.get("status") in {"waiting", "running", "stopped"}
+                    and not self.ask["turns"]
+                )
+                if need_plan or need_match_initial or (fresh_research and fresh_inspect):
+                    # Gather evidence while the moderator plans the table and assistants are matched.
                     pre_tasks = []
                     if fresh_research:
-                        pre_tasks.append(asyncio.ensure_future(self._run_research()))
+                        pre_tasks.append(asyncio.create_task(self._run_research()))
                     if fresh_inspect:
-                        pre_tasks.append(asyncio.ensure_future(self._run_inspect()))
+                        pre_tasks.append(asyncio.create_task(self._run_inspect()))
                     try:
-                        await self._run_plan()
+                        if need_plan:
+                            await self._run_plan()
+                        matching = self.ask.get("matching")
+                        if (
+                            self.match is not None and matching and matching.get("status") in {"waiting", "running", "stopped"}
+                            and not self.ask["turns"]
+                        ):
+                            await self._run_match()
+                        if pre_tasks:
+                            await asyncio.gather(*pre_tasks)
                     except BaseException:
                         for t in pre_tasks:
-                            t.cancel()
+                            if not t.done() and not t.cancelling():
+                                t.cancel()
                         if pre_tasks:
                             await asyncio.gather(*pre_tasks, return_exceptions=True)
                         raise
-                    if pre_tasks:
-                        await asyncio.gather(*pre_tasks)
-                matching = self.ask.get("matching")
-                if (
-                    self.match is not None
-                    and matching
-                    and matching.get("status") in {"waiting", "running", "stopped"}
-                    and not self.ask["turns"]
-                ):
-                    await self._run_match()
-                need_res = bool(
-                    research and research.get("status") in {"waiting", "stopped", "running"} and not self.ask["turns"] and self.from_round == 1
-                )
-                need_ins = bool(
-                    isinstance(local_ins, dict)
-                    and local_ins.get("status") in {"waiting", "stopped", "running"}
-                    and not self.ask["turns"]
-                    and self.from_round == 1
-                )
-                if need_res and need_ins:
-                    await asyncio.gather(self._run_inspect(), self._run_research())
-                elif need_ins:
+                elif fresh_inspect:
                     await self._run_inspect()
-                elif need_res:
+                elif fresh_research:
                     await self._run_research()
                 await self._find_browsers()
                 if self.resume:
@@ -2220,7 +2249,8 @@ async def stop_live(chat_id: str) -> bool:
     live = LIVE.get(chat_id)
     if not live or not live.task:
         return False
-    live.task.cancel()
+    if not live.task.cancelling():
+        live.task.cancel()
     try:
         await asyncio.wait_for(asyncio.shield(live.task), 10)
     except (asyncio.CancelledError, asyncio.TimeoutError, Exception):

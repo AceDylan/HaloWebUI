@@ -30,6 +30,8 @@ from typing import Any, Awaitable, Callable, Optional
 
 from open_webui.env import GLOBAL_LOG_LEVEL, SRC_LOG_LEVELS
 from open_webui.utils.discussion_room import (
+    Search,
+    _search_with_progress,
     _short_error,
     detect_lang,
     iterate_completion,
@@ -57,6 +59,7 @@ PLAN_TIMEOUT_SECONDS = 135  # 辅助决策模型 (up to 60s) and then the dispat
 ANSWER_TIMEOUT_SECONDS = 300
 INSPECT_TIMEOUT_SECONDS = 100
 RESEARCH_TIMEOUT_SECONDS = 150
+RESEARCH_BUDGET_SECONDS = 135
 RESEARCH_MAX_SOURCES = 8
 RESEARCH_EXCERPT_CHARS = 2800
 DELTA_FLUSH_SECONDS = 0.12
@@ -507,8 +510,8 @@ class LiveAnswer:
     route: Callable[[dict], Awaitable[tuple[dict, dict]]]
     persist: Callable[[dict], None]
     after_done: Optional[Callable[[dict], Awaitable[None]]] = None
-    # (question) -> {"queries": [...], "docs": [...]}
-    search: Optional[Callable[[str], Awaitable[dict]]] = None
+    # (question, on_progress=None) -> {"queries": [...], "docs": [...], "note"?: str}
+    search: Optional[Search] = None
     # (question, background) -> {"summary": str, "sources": [...], "model": str}
     inspect: Optional[Callable[[str, str], Awaitable[dict]]] = None
     # (model id) -> whether it searches the web itself (native web search) when the plan looks things up
@@ -518,6 +521,10 @@ class LiveAnswer:
     pending: Optional[dict] = None
     version: int = 0
     retry_delays: tuple = RETRY_DELAYS
+    prefetch: Optional[asyncio.Task] = None
+    prefetch_started: Optional[int] = None
+    prefetch_started_mono: Optional[float] = None
+    progress_buffer: dict = field(default_factory=dict)
 
     async def send(self, kind: str, **data):
         self.version += 1
@@ -588,10 +595,10 @@ class LiveAnswer:
         if not isinstance(local, dict):
             return
         local.update({"status": "running", "error": None, "startedAt": now_ms(), "endedAt": None})
-        if run.get("status") not in {"researching"}:
+        if run.get("status") not in {"routing", "researching"}:
             run["status"] = "inspecting"
-        await self.send_state()
         try:
+            await self.send_state()
             if self.inspect is None:
                 raise ValueError("本机只读取证不可用")
             background = (run.get("context") or {}).get("text") or ""
@@ -614,18 +621,59 @@ class LiveAnswer:
             self.save()
             await self.send_state()
 
+    async def _call_search(self, question: str, on_progress: Optional[Emit] = None) -> dict:
+        return await _search_with_progress(self.search, question, on_progress=on_progress)
+
+    async def _on_research_progress(self, event: dict) -> None:
+        progress = {}
+        if "queries" in event:
+            progress["queries"] = [q for q in event["queries"] if q][:6]
+        if "found" in event:
+            progress["found"] = int(event["found"])
+        if self.prefetch is not None:
+            self.progress_buffer.update(progress)
+            return
+        research = self.run.get("research")
+        if research and research["status"] == "running" and any(research.get(key) != value for key, value in progress.items()):
+            research.update(progress)
+            await self.send_state()
+
+    @staticmethod
+    async def _cancel_task(task: Optional[asyncio.Task]) -> None:
+        if task is not None:
+            if not task.done() and not task.cancelling():
+                task.cancel()
+            await asyncio.gather(asyncio.shield(task), return_exceptions=True)
+
     async def _research(self):
         run = self.run
-        research = run["research"] = {"status": "running", "queries": [], "sources": [], "error": None, "startedAt": now_ms(), "endedAt": None}
+        prefetch, self.prefetch = self.prefetch, None
+        research = run["research"] = {
+            "status": "running", "queries": [], "sources": [], "error": None,
+            "startedAt": (self.prefetch_started if prefetch is not None else None) or now_ms(),
+            "endedAt": None,
+        }
+        if prefetch is not None:
+            research.update(self.progress_buffer)
+            self.progress_buffer.clear()
         run["status"] = "researching"
-        await self.send_state()
         try:
-            if self.search is None:
-                raise ValueError("联网搜索不可用")
-            found = await asyncio.wait_for(self.search(run["question"]), RESEARCH_TIMEOUT_SECONDS)
-            research["queries"] = [q for q in (found or {}).get("queries") or [] if q][:6]
+            await self.send_state()
+            if prefetch is not None:
+                started = self.prefetch_started_mono
+                elapsed = max(0.0, asyncio.get_running_loop().time() - started) if started is not None else 0.0
+                found = await asyncio.wait_for(prefetch, max(1.0, RESEARCH_TIMEOUT_SECONDS - elapsed))
+            else:
+                found = await asyncio.wait_for(
+                    self._call_search(run["question"], on_progress=self._on_research_progress), RESEARCH_TIMEOUT_SECONDS
+                )
+            found = found or {}
+            research["queries"] = [q for q in found.get("queries") or [] if q][:6]
             research["sources"] = sources_from_docs(found, RESEARCH_MAX_SOURCES, RESEARCH_EXCERPT_CHARS, question=run["question"])
-            research["status"] = "skipped" if (found or {}).get("skipped") else "done" if research["sources"] else "empty"
+            research["status"] = "skipped" if found.get("skipped") else "done" if research["sources"] else "empty"
+            note = str(found.get("note") or "").strip()[:120]
+            if note:
+                research["note"] = note
         except asyncio.CancelledError:
             research["status"] = "stopped"
             raise
@@ -634,7 +682,11 @@ class LiveAnswer:
         except Exception as exc:
             research.update({"status": "error", "error": _short_error(exc)[:200]})
         finally:
+            await self._cancel_task(prefetch)
             research["endedAt"] = now_ms()
+            local = run.get("localInspect")
+            if isinstance(local, dict) and local.get("status") == "running":
+                run["status"] = "inspecting"
             await self.send_state()
 
     async def _stream_answer(self):
@@ -717,30 +769,53 @@ class LiveAnswer:
         run.pop("illustration", None)  # a new answer gets its own picture and card when asked for
         run.pop("card", None)
         flusher = asyncio.create_task(self._flush_loop())
+        inspect_task = research_task = None
         try:
-            if not run.get("assistant"):
-                await self._route()
-            needs_inspect = bool(
-                isinstance(run.get("localInspect"), dict)
-                and run["localInspect"].get("status") in {"waiting", "stopped", "running"}
-            )
-            needs_research = bool(
-                (run.get("plan") or {}).get("webSearch")
-                and (run.get("research") or {}).get("status") not in {"done", "skipped"}
-            )
-            if needs_inspect and needs_research:
-                await asyncio.gather(self._inspect(), self._research())
-            elif needs_inspect:
-                await self._inspect()
-            elif needs_research:
-                await self._research()
+            try:
+                local = run.get("localInspect")
+                if isinstance(local, dict) and local.get("status") in {"waiting", "stopped", "running"}:
+                    inspect_task = asyncio.create_task(self._inspect())
+                if not run.get("assistant"):
+                    if (
+                        run.get("webAllowed") and self.search is not None
+                        and (run.get("research") or {}).get("status") not in {"done", "skipped"}
+                    ):
+                        self.progress_buffer.clear()
+                        self.prefetch_started = now_ms()
+                        self.prefetch_started_mono = asyncio.get_running_loop().time()
+                        self.prefetch = asyncio.create_task(self._call_search(run["question"], on_progress=self._on_research_progress))
+                    await self._route()
+
+                needs_research = bool(
+                    (run.get("plan") or {}).get("webSearch")
+                    and (run.get("research") or {}).get("status") not in {"done", "skipped"}
+                )
+                if not needs_research and self.prefetch is not None:
+                    await self._cancel_task(self.prefetch)
+                    self.prefetch = None
+                if needs_research and inspect_task is not None:
+                    research_task = asyncio.create_task(self._research())
+                    await asyncio.gather(inspect_task, research_task)
+                elif needs_research:
+                    await self._research()
+                elif inspect_task is not None:
+                    if not inspect_task.done():
+                        run["status"] = "inspecting"
+                        await self.send_state()
+                    await inspect_task
+            finally:
+                # Wait for child tasks before settling or saving the run, even when dispatch fails.
+                await asyncio.gather(*(
+                    self._cancel_task(task) for task in (self.prefetch, inspect_task, research_task) if task is not None
+                ))
+                self.prefetch = None
             await self._answer()
             run["status"] = "done"
         except asyncio.CancelledError:
             run["status"] = "stopped"
             if run.get("plan", {}).get("status") == "running":
                 run["plan"].update({"status": "stopped", "endedAt": now_ms()})
-            if isinstance(run.get("localInspect"), dict) and run["localInspect"].get("status") == "running":
+            if inspect_task is not None and run["localInspect"].get("status") in {"waiting", "running"}:
                 run["localInspect"].update({"status": "stopped", "endedAt": now_ms()})
             self._settle_answer("stopped")
         except Exception as exc:
@@ -801,7 +876,8 @@ async def stop_live(chat_id: str) -> bool:
     live = LIVE.get(chat_id)
     if not live or not live.task:
         return False
-    live.task.cancel()
+    if not live.task.cancelling():
+        live.task.cancel()
     try:
         await asyncio.wait_for(asyncio.shield(live.task), 10)
     except (asyncio.CancelledError, asyncio.TimeoutError, Exception):

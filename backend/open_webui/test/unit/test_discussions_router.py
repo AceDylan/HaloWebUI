@@ -372,7 +372,9 @@ def test_after_done_falls_back_to_the_question_when_the_title_model_fails(env, m
 
 
 def test_research_and_retry_through_the_api(env, monkeypatch):
-    async def fake_search(request, user, moderator, question, history):
+    async def fake_search(request, user, moderator, question, history, **kwargs):
+        assert kwargs["budget"] == room.RESEARCH_BUDGET_SECONDS
+        await kwargs["on_progress"]({"found": 1})
         return {"queries": ["q1"], "docs": [{"url": "https://x.example", "title": "X", "content": "资料正文" * 40}]}
 
     monkeypatch.setattr(api, "_search", fake_search)
@@ -387,6 +389,7 @@ def test_research_and_retry_through_the_api(env, monkeypatch):
     chat_id = asyncio.run(scenario())
     ask = asyncio.run(api.get_discussion(chat_id, USER))["asks"][0]
     assert ask["research"]["status"] == "done" and ask["research"]["sources"][0]["url"] == "https://x.example"
+    assert ask["research"]["found"] == 1
     assert [t["status"] for t in ask["turns"]] == ["done", "error"]
     assert ask["status"] == "done"
     with pytest.raises(HTTPException):
@@ -536,6 +539,195 @@ def test_search_followup_timeout_keeps_first_round_docs_and_cancels_hanging_quer
     monkeypatch.setattr(api, "QUERY_TIMEOUT_SECONDS", 0.05)
     with pytest.raises(ValueError, match="超时"):
         asyncio.run(api._search(env.request, USER, "c", "dnf怀旧服", []))
+
+
+def _query_response(*queries):
+    return {"choices": [{"message": {"content": json.dumps({"queries": queries})}}]}
+
+
+def _web_response(*urls):
+    return {"docs": [{"content": "资料正文", "metadata": {"source": url}} for url in urls]}
+
+
+@pytest.fixture
+def budget_search(env, monkeypatch):
+    from open_webui.routers import retrieval, tasks as tasks_router
+
+    async def first(request, form, user):
+        return _query_response("首轮")
+
+    async def complete(request, form, user):
+        return _query_response()
+
+    async def web(request, form, user):
+        return _web_response("https://first.example")
+
+    async def search(*, budget=135, write=first, followup=complete, search_web=web, on_progress=None, question="选数据库"):
+        monkeypatch.setattr(tasks_router, "generate_queries", write)
+        monkeypatch.setattr(tasks_router, "generate_followup_queries", followup)
+        monkeypatch.setattr(retrieval, "process_web_search", search_web)
+        return await api._search(env.request, USER, "c", question, [], budget=budget, on_progress=on_progress)
+
+    return search
+
+
+def test_budgeted_search_falls_back_to_question_when_query_writer_times_out(budget_search, monkeypatch):
+    async def blocked_writer(request, form, user):
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(api, "QUERY_WRITE_TIMEOUT_SECONDS", 0.02)
+
+    async def scenario():
+        loop = asyncio.get_running_loop()
+        started = loop.time()
+        result = await budget_search(budget=2, write=blocked_writer, question="数据库" * 80)
+        assert loop.time() - started < 2
+        assert result["queries"] == [("数据库" * 80)[:200]]
+        assert result["docs"][0]["url"] == "https://first.example"
+        assert "生成搜索词超时，已按原问题搜索" in result["note"]
+
+    asyncio.run(scenario())
+
+
+def test_budget_exhausted_before_first_search_never_sends_a_query(budget_search, monkeypatch):
+    async def blocked_writer(request, form, user):
+        await asyncio.Event().wait()
+
+    async def no_search(*args, **kwargs):
+        pytest.fail("the query budget has already expired")
+
+    monkeypatch.setattr(api, "_run_queries", no_search)
+    for budget in (0, 0.02):
+        with pytest.raises(ValueError, match="超时"):
+            asyncio.run(budget_search(budget=budget, write=blocked_writer))
+
+
+@pytest.mark.parametrize("blocked_stage", ["writer", "search"])
+def test_budgeted_followup_timeout_keeps_first_batch(budget_search, monkeypatch, blocked_stage):
+    cancelled = []
+
+    async def hang():
+        try:
+            await asyncio.Event().wait()
+        finally:
+            cancelled.append(blocked_stage)
+
+    async def followup(request, form, user):
+        if blocked_stage == "writer":
+            await hang()
+        return _query_response("第二轮")
+
+    async def web(request, form, user):
+        if form.query == "第二轮":
+            await hang()
+        return _web_response("https://first.example")
+
+    monkeypatch.setattr(api, "FOLLOWUP_MIN_SECONDS", 0)
+    monkeypatch.setattr(api, "FOLLOWUP_WRITE_TIMEOUT_SECONDS", 0.02)
+    monkeypatch.setattr(api, "FOLLOWUP_QUERY_TIMEOUT_SECONDS", 0.02)
+
+    async def scenario():
+        loop = asyncio.get_running_loop()
+        started = loop.time()
+        result = await budget_search(budget=2, followup=followup, search_web=web)
+        assert loop.time() - started < 2
+        assert [doc["url"] for doc in result["docs"]] == ["https://first.example"]
+        assert "超时" in result["note"]
+        assert len(result["note"]) <= 120
+        assert cancelled == [blocked_stage]
+
+    asyncio.run(scenario())
+
+
+def test_budgeted_search_skips_followup_writer_when_time_is_short(budget_search):
+    async def no_followup(request, form, user):
+        pytest.fail("too little time remains even to write follow-up queries")
+
+    result = asyncio.run(budget_search(budget=10, followup=no_followup))
+    assert result["docs"][0]["url"] == "https://first.example"
+    assert result["note"] == "时间不够，跳过二次补查"
+
+
+@pytest.mark.parametrize("late_stage", ["writer", "progress"])
+def test_budgeted_search_checks_time_again_before_second_batch(budget_search, monkeypatch, late_stage):
+    async def scenario():
+        loop = asyncio.get_running_loop()
+        clock = loop.time
+        elapsed = 0
+        with monkeypatch.context() as patch:
+            patch.setattr(loop, "time", lambda: clock() + elapsed)
+
+            async def followup(request, form, user):
+                nonlocal elapsed
+                if late_stage == "writer":
+                    elapsed = 134.5
+                return _query_response("第二轮")
+
+            async def report(event):
+                nonlocal elapsed
+                if late_stage == "progress" and "第二轮" in event.get("queries", []):
+                    elapsed = 135
+
+            async def web(request, form, user):
+                assert form.query == "首轮"
+                return _web_response("https://first.example")
+
+            result = await budget_search(followup=followup, search_web=web, on_progress=report)
+        assert result["queries"] == ["首轮"]
+        assert result["note"] == "时间不够，跳过二次补查"
+
+    asyncio.run(scenario())
+
+
+def test_budgeted_search_reports_each_batch_and_tolerates_progress_errors(budget_search):
+    seen = []
+
+    async def followup(request, form, user):
+        return _query_response("补查", "失败")
+
+    async def web(request, form, user):
+        if form.query == "首轮":
+            return _web_response("https://a.example", " https://a.example ", " ")
+        if form.query == "失败":
+            raise RuntimeError("engine down")
+        return _web_response("https://a.example", "https://b.example")
+
+    async def report(event):
+        seen.append(event)
+        raise RuntimeError("socket unavailable")
+
+    result = asyncio.run(budget_search(followup=followup, search_web=web, on_progress=report))
+    assert seen == [{"queries": ["首轮"]}, {"found": 1}, {"queries": ["首轮", "补查", "失败"]}, {"found": 2}]
+    assert result["note"] == "1 个搜索词失败，已用查到的资料"
+    legacy = asyncio.run(budget_search(budget=None, followup=followup, search_web=web))
+    assert legacy == {"queries": result["queries"], "docs": result["docs"]}
+
+
+def test_slow_progress_does_not_discard_documents_when_budget_expires(budget_search):
+    async def report(event):
+        if "found" in event:
+            await asyncio.Event().wait()
+
+    async def scenario():
+        result = await asyncio.wait_for(budget_search(budget=0.1, on_progress=report), timeout=2)
+        assert result["docs"][0]["url"] == "https://first.example"
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("stage", ["search", "progress"])
+def test_search_does_not_swallow_cancellation(budget_search, stage):
+    async def web(request, form, user):
+        if stage == "search":
+            raise asyncio.CancelledError
+        return _web_response("https://first.example")
+
+    async def report(event):
+        if stage == "progress":
+            raise asyncio.CancelledError
+
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(budget_search(search_web=web, on_progress=report))
 
 
 @pytest.mark.parametrize("raw", [False, True])

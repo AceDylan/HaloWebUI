@@ -3,8 +3,14 @@ import { compile, parse, preprocess } from 'svelte/compiler';
 import { vitePreprocess } from '@sveltejs/vite-plugin-svelte';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 
-import { resolveAutoToolIds, WEBOBSIDIAN_VAULT_TOOL_ID } from '$lib/utils/auto-tools';
+import {
+	resolveAutoToolIds,
+	WEBOBSIDIAN_VAULT_TOOL_ID,
+	type AutoToolLike,
+	type AutoToolModelLike
+} from '$lib/utils/auto-tools';
 import { resolveAvailableChatModelSelectionValues } from '$lib/utils/chat-model-recovery';
+import type { HermesRunOptions } from '$lib/utils/hermes';
 import { getTemporaryChatNavigationPath } from '$lib/utils/temporary-chat';
 
 // Runs the real setToolIds / initNewChat / requestChatLoad / loadChat functions from Chat.svelte
@@ -20,6 +26,18 @@ let inputMenuRaw: string;
 let inputMenuCode: string;
 let inputMenuFunctionOf: (name: string) => string;
 
+const sliceNodeSource = (source: string, node: object) => {
+	if (
+		'start' in node &&
+		typeof node.start === 'number' &&
+		'end' in node &&
+		typeof node.end === 'number'
+	) {
+		return source.slice(node.start, node.end);
+	}
+	throw new Error('Svelte script node is missing source offsets');
+};
+
 beforeAll(async () => {
 	chatFilename = process.env.HALO_CHAT_COMPONENT_SOURCE ?? 'src/lib/components/chat/Chat.svelte';
 	chatRaw = readFileSync(chatFilename, 'utf8');
@@ -27,15 +45,18 @@ beforeAll(async () => {
 		filename: chatFilename
 	}));
 	const chatAst = parse(chatCode);
-	const chatDeclarations = chatAst.instance!.content.body.flatMap(
-		(node: any) => node.declarations ?? []
-	);
+	const chatDeclarations =
+		chatAst.instance?.content.body.flatMap((node) =>
+			node.type === 'VariableDeclaration' ? node.declarations : []
+		) ?? [];
 	chatSourceOf = (name) => {
-		const declaration = chatDeclarations.find((node: any) => node.id.name === name);
-		if (!declaration) {
+		const declaration = chatDeclarations.find(
+			(node) => node.id.type === 'Identifier' && node.id.name === name
+		);
+		if (!declaration?.init) {
 			throw new Error(`Chat.svelte no longer declares ${name}`);
 		}
-		return chatCode.slice(declaration.init.start, declaration.init.end);
+		return sliceNodeSource(chatCode, declaration.init);
 	};
 
 	inputMenuFilename = 'src/lib/components/chat/MessageInput/InputMenu.svelte';
@@ -44,15 +65,14 @@ beforeAll(async () => {
 		filename: inputMenuFilename
 	}));
 	const menuAst = parse(inputMenuCode);
-	const menuFunctions = menuAst.instance!.content.body.filter(
-		(node: any) => node.type === 'FunctionDeclaration'
-	) as any[];
 	inputMenuFunctionOf = (name) => {
-		const fn = menuFunctions.find((node: any) => node.id?.name === name);
+		const fn = menuAst.instance?.content.body.find(
+			(node) => node.type === 'FunctionDeclaration' && node.id?.name === name
+		);
 		if (!fn) {
 			throw new Error(`InputMenu.svelte no longer declares function ${name}`);
 		}
-		return inputMenuCode.slice(fn.start, fn.end);
+		return sliceNodeSource(inputMenuCode, fn);
 	};
 });
 
@@ -133,9 +153,27 @@ const ALL_MODELS = [
 	DISABLED_FC_CHAT
 ];
 
-const createChatHarness = (overrides: Record<string, any> = {}) => {
+type HarnessModel = AutoToolModelLike & { id: string };
+
+type ChatHarnessState = Record<string, unknown> & {
+	$chatId: string;
+	$models: HarnessModel[];
+	$tools: AutoToolLike[] | null;
+	activeChatLoadToken: number;
+	atSelectedModel: HarnessModel | undefined;
+	hasPersistedComposerState: boolean;
+	hermesOptions: { dispatch: HermesRunOptions['dispatch'] | null };
+	loading: boolean;
+	modelsMap: Map<string, HarnessModel>;
+	selectedModels: string[];
+	selectedToolIds: string[];
+	toolAutoSelectActive: boolean;
+	toolSelectionTouched: boolean;
+};
+
+const createChatHarness = (overrides: Partial<ChatHarnessState> = {}) => {
 	const modelsList = overrides.$models ?? ALL_MODELS;
-	const state: Record<string, any> = {
+	const state: ChatHarnessState = {
 		localStorage: { token: 'test-token' },
 		sessionStorage: { getItem: () => null, removeItem: vi.fn(), setItem: vi.fn() },
 		document: { getElementById: () => null },
@@ -176,7 +214,7 @@ const createChatHarness = (overrides: Record<string, any> = {}) => {
 		chatFiles: [],
 		params: {},
 		messageQueue: [],
-		modelsMap: new Map(modelsList.map((m: any) => [m.id, m])),
+		modelsMap: new Map(modelsList.map((model) => [model.id, model])),
 		$tools: [VAULT_TOOL, OTHER_TOOL],
 		getTools: vi.fn(async () => [VAULT_TOOL, OTHER_TOOL]),
 		getChatById: vi.fn(),
@@ -189,7 +227,7 @@ const createChatHarness = (overrides: Record<string, any> = {}) => {
 		toast: { error: vi.fn() },
 		get: () => ({}),
 		getCanonicalModelId: (id: string) => id,
-		getModelSelectionId: (m: any) => m.id,
+		getModelSelectionId: (model: HarnessModel) => model.id,
 		getNewChatStateInheritanceEnabled: () => false,
 		getPreferredDefaultWebSearchMode: () => 'off',
 		createEmptySelectionThreads: () => ({}),
@@ -229,8 +267,8 @@ const createChatHarness = (overrides: Record<string, any> = {}) => {
 			state.$chatId = id;
 		})
 	};
-	state.tools = {
-		set: vi.fn((value: any) => {
+	const tools = {
+		set: vi.fn((value: ChatHarnessState['$tools']) => {
 			state.$tools = value;
 		})
 	};
@@ -238,7 +276,7 @@ const createChatHarness = (overrides: Record<string, any> = {}) => {
 		state.getModelById = (id: string) => state.modelsMap.get(id);
 	}
 
-	const noops: Record<string, any> = {};
+	const noops: Record<string, ReturnType<typeof vi.fn>> = {};
 	const context = new Proxy(state, {
 		has: (target, key) => typeof key === 'string' && (key in target || !(key in globalThis)),
 		get: (target, key) =>
@@ -256,8 +294,8 @@ const createChatHarness = (overrides: Record<string, any> = {}) => {
 		new Function('context', `with (context) { return ${chatSourceOf(name)}; }`)(context);
 
 	state.sameIds = build('sameIds');
-	state.setToolIds = build('setToolIds');
-	return { state, build };
+	const setToolIds: () => Promise<void> = build('setToolIds');
+	return { state: Object.assign(state, { tools, setToolIds }), build };
 };
 
 describe('Chat.svelte setToolIds real logic', () => {
@@ -614,14 +652,14 @@ describe('InputMenu.svelte tool switch synchronization', () => {
 	});
 
 	it('toggles based on selectedToolIds even when cached tools[id].enabled is stale', () => {
-		const context: Record<string, any> = {
+		const context = {
 			tools: {
 				[WEBOBSIDIAN_VAULT_TOOL_ID]: {
 					name: VAULT_TOOL.name,
 					enabled: true // stale cache from before model switch
 				}
 			},
-			selectedToolIds: [], // auto-cleared after switching to Hermes
+			selectedToolIds: [] as string[], // auto-cleared after switching to Hermes
 			toolSelectionTouched: false
 		};
 		const toggleToolEnabled = new Function(

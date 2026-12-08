@@ -49,12 +49,13 @@ export const VIDEO_VOICES: { key: VideoVoice; label: string }[] = [
 	{ key: 'female', label: '女声' },
 	{ key: '', label: '不配音' }
 ];
-/** board.json keeps the edge-tts names; film.py speaks them with CosyVoice (male alex, female
- * claire) and falls back to edge-tts for the whole film (skill video-studio「Tools」, 2026-12-07). */
+/** board.json keeps the edge-tts names; film.py speaks them with Gemini TTS (male Charon,
+ * female Kore) and falls back to CosyVoice (alex / claire) then edge-tts for the whole film
+ * (skill video-studio「Tools」, 2026-12-08). */
 const VOICE_TEXT: Record<Exclude<VideoVoice, ''>, string> = {
-	auto: '按内容选男声（board.json 写 zh-CN-YunxiNeural）或女声（zh-CN-XiaoxiaoNeural），film.py 优先用 CosyVoice 合成，失败自动回退 edge-tts',
-	male: '男声（board.json 写 zh-CN-YunxiNeural，film.py 优先用 CosyVoice alex，失败自动回退 edge-tts）',
-	female: '女声（board.json 写 zh-CN-XiaoxiaoNeural，film.py 优先用 CosyVoice claire，失败自动回退 edge-tts）'
+	auto: '按内容选男声（board.json 写 zh-CN-YunxiNeural）或女声（zh-CN-XiaoxiaoNeural），film.py 优先用 Gemini TTS 合成，失败依次回退 CosyVoice 与 edge-tts',
+	male: '男声（board.json 写 zh-CN-YunxiNeural，film.py 优先用 Gemini Charon，失败依次回退 CosyVoice alex 与 edge-tts）',
+	female: '女声（board.json 写 zh-CN-XiaoxiaoNeural，film.py 优先用 Gemini Kore，失败依次回退 CosyVoice claire 与 edge-tts）'
 };
 /** Voices remembered before 2026-12-05 were edge-tts names: they keep their gender. */
 const LEGACY_VOICES: Record<string, VideoVoice> = {
@@ -116,7 +117,7 @@ const recipeLine = (forMaker: boolean) =>
 export const paceLines = (forMaker = false, douyin = false): string[] =>
 	forMaker
 		? [
-				`- 节奏密度（自动，默认快节奏 · 爆款高密）：${douyin ? '' : '① 零前奏空等：0.3–0.8 秒内第一句钩子台词与动态画面同步爆发，严禁 3–10 秒无台词空开场；'}② 旁白写足不注水：配音密度约 3.8–4.8 字/秒（30秒约120–145字、60秒约230–280字、2分40秒约580–720字），语速 "+0%"（最多 "+5%"，CosyVoice 本身约 5 字/秒，再提速会变平），每个场景的 say 写成以。？！结尾的完整句，film.py 启用 "tight": true（保留句间自然停顿、不额外加空白），句间停顿 ≤ 0.4 秒、全片严禁 >1.5 秒无声空白段；${douyin ? '' : '③ 每 1.5–3 秒切换景别，每 10–15 秒一个小案例/小反转，中段（35–45%）埋防划走微悬念；'}只有题材明显是抒情、治愈或睡前时才改舒缓（3–5 秒运镜、语速 "+0%"、允许 1.5–2.5 秒留白），并写明`
+				`- 节奏密度（自动，默认快节奏 · 爆款高密）：${douyin ? '' : '① 零前奏空等：0.3–0.8 秒内第一句钩子台词与动态画面同步爆发，严禁 3–10 秒无台词空开场；'}② 旁白写足不注水：配音密度约 3.8–4.8 字/秒（30秒约120–145字、60秒约230–280字、2分40秒约580–720字），语速 "+0%"（最多 "+5%"，Gemini TTS / CosyVoice 本身约 5 字/秒，再提速会变平），每个场景的 say 写成以。？！结尾的完整句，film.py 启用 "tight": true（保留句间自然停顿、不额外加空白），句间停顿 ≤ 0.4 秒、全片严禁 >1.5 秒无声空白段；${douyin ? '' : '③ 每 1.5–3 秒切换景别，每 10–15 秒一个小案例/小反转，中段（35–45%）埋防划走微悬念；'}只有题材明显是抒情、治愈或睡前时才改舒缓（3–5 秒运镜、语速 "+0%"、允许 1.5–2.5 秒留白），并写明`
 			]
 		: ['- 节奏密度：自动（默认快节奏：0.5s开声、1.5–3s换景、约4字/秒无>1.5s空白；抒情治愈题材可舒缓）'];
 

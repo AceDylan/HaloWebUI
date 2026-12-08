@@ -66,8 +66,11 @@
 				: { tone: 'off', label: '读取中…' };
 	$: offLabel = confirmOff ? formatPlatformLabel(confirmOff.id) : '';
 
-	const message = (e: unknown) =>
-		(typeof e === 'string' ? e : (e as any)?.message || (e as any)?.detail) || '请求失败';
+	const message = (e: unknown) => {
+		if (typeof e === 'string') return e || '请求失败';
+		const err = (e ?? {}) as { message?: string; detail?: string };
+		return err.message || err.detail || '请求失败';
+	};
 
 	const stopTimer = () => {
 		if (timer) clearTimeout(timer);

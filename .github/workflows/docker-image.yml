@@ -133,9 +133,12 @@ jobs:
             dylanha009/halowebui:${{ github.sha }}
             dylanha009/halowebui:custom
             dylanha009/halowebui:latest
+          # docs-full = base + document loaders/OCR/cv2 (+ pandoc, ffmpeg). No torch/sentence-transformers:
+          # local models stay off (ENABLE_LOCAL_MODEL_RUNTIME=false, retrieval bypassed), and with torch
+          # installed langchain_core → transformers loaded it into every worker (~200+ MB resident).
           build-args: |
             BUILD_HASH=${{ github.sha }}
-            INSTALL_PROFILE=local-rag
+            INSTALL_PROFILE=docs-full
             INSTALL_AGY=true
 
       - name: Record the published digest

@@ -785,6 +785,9 @@ def _mark_completed(slug: str, team: dict) -> None:
             return
         stamp = now()
         update_team(slug, lambda rec: rec.update({"completed_at": stamp, "state": "completed"}))
+        # A finished board leaves the gateway's kanban loops (dispatcher, notifier: they skip archived
+        # boards and every live board costs them a scan); new work reopening the team takes it back.
+        set_board_archived(slug, True)
         with board_conn(slug) as conn:
             append_event(conn, TEAM_EVENT_TASK, "halo_team", {"action": "completed"})
     team["completed_at"] = stamp

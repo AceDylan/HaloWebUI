@@ -41,6 +41,7 @@ from .common import (
     now,
     read_team,
     redact,
+    set_board_archived,
     task_executor,
     update_team,
 )
@@ -655,6 +656,8 @@ def apply_change(team_id: str, change_id: str, *, owner: Optional[str] = None, a
                                          "acceptance": None, "vault_archive": None}
 
         update_team(slug, mutate_members)
+        if reopened:
+            set_board_archived(slug, False)  # finished boards are archived (teams._mark_completed)
         team = read_team(slug) or team
         members = {m["name"]: m for m in team.get("members") or []}
         task_map = team.get("tasks") or {}

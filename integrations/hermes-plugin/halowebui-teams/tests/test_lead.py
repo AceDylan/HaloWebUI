@@ -174,6 +174,7 @@ def test_finished_team_reopens_with_new_work_and_rewrites_its_conclusion(pkg, te
                             "gaps": [{"title": "部署说明", "detail": "没有写怎么部署"}]}
     snap = pkg.teams.snapshot(team_id, OWNER)
     assert snap["team"]["phase"] == "completed"
+    assert pkg.common.read_team(slug)["archived"] is True  # out of the gateway's kanban loops
     acceptance = snap["team"]["conclusion"]["acceptance"]
     assert acceptance["verdict"] == "partial" and acceptance["gaps"][0]["title"] == "部署说明"
     linked.notify.tick_board(slug, pkg.common.read_team(slug))
@@ -189,6 +190,7 @@ def test_finished_team_reopens_with_new_work_and_rewrites_its_conclusion(pkg, te
     assert result["reopened"] is True
     team = pkg.common.read_team(slug)
     assert team["state"] == "running" and team["round"] == 1 and team["completed_at"] is None
+    assert team["archived"] is False  # back in the dispatcher for the new round
     assert team["conclusion"]["status"] == "outdated" and team["conclusion"].get("acceptance") is None
     snap = pkg.teams.snapshot(team_id, OWNER)
     assert snap["team"]["phase"] == "running" and snap["team"]["round"] == 1

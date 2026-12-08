@@ -473,6 +473,41 @@ def _unregister_run(chat_id: str, run_id) -> None:
         _ACTIVE_RUNS.pop(chat_id, None)
 
 
+# request_id -> the answer to a pending approval given outside the page: a Telegram reply to
+# its push (routers/remote.py). The run waits on it and on the page's dialog, first one wins.
+_REMOTE_APPROVAL_ANSWERS: dict[str, asyncio.Future] = {}
+
+
+def pending_approval(chat_id: str, user_id: str) -> dict | None:
+    """The command approval the run in *chat_id* waits on (``request_id``, ``command``,
+    ``description``, ``choices``, ``deadline``), when it can still be answered from outside."""
+    entry = _ACTIVE_RUNS.get(chat_id)
+    if entry is None or entry.get("user_id") != user_id:
+        return None
+    approval = entry.get("approval")
+    if not isinstance(approval, dict):
+        return None
+    future = _REMOTE_APPROVAL_ANSWERS.get(approval.get("request_id"))
+    if future is None or future.done():
+        return None
+    return dict(approval)
+
+
+def answer_approval(chat_id: str, user_id: str, choice: str) -> dict | None:
+    """Answer the pending approval of *chat_id* with *choice* (one of its ``choices``);
+    the approval answered, or None when there is none to answer (any more)."""
+    approval = pending_approval(chat_id, user_id)
+    if approval is None or choice not in (approval.get("choices") or ()):
+        return None
+    future = _REMOTE_APPROVAL_ANSWERS.get(approval["request_id"])
+    if future is None or future.done():
+        return None
+    future.get_loop().call_soon_threadsafe(
+        lambda: future.done() or future.set_result(choice)
+    )
+    return approval
+
+
 def list_active_runs(user_id: str) -> list:
     runs = []
     for chat_id, entry in list(_ACTIVE_RUNS.items()):
@@ -900,9 +935,14 @@ def _schedule_completion_webhook(request, user, metadata, title, content):
             },
             log_tag="hermes completion",
             media=push_media(content, user.id),
+            message_id=metadata.get("message_id"),
         )
     except Exception as e:
         log.warning(f"hermes completion webhook failed: {e}")
+
+
+# Telegram: a reply to the push answers it (routers/remote.py, the Hermes plugin's chat_reply).
+APPROVAL_PUSH_REPLY_HINT = "↩️ 回复这条消息「允许」或「拒绝」即可。"
 
 
 def _approval_pending(chat_id, run_id, request_id) -> bool:
@@ -948,6 +988,7 @@ def _schedule_approval_webhook(request, user, metadata, approval: dict):
             if approval.get("command"):
                 lines.append(f"命令: {approval['command']}")
             lines.append(f"{remaining} 秒内未处理将自动拒绝")
+            lines.append(APPROVAL_PUSH_REPLY_HINT)
             message = "\n".join(lines)
             if len(message) > WEBHOOK_CONTENT_MAX_CHARS:
                 message = message[:WEBHOOK_CONTENT_MAX_CHARS].rstrip() + "\u2026"
@@ -2325,12 +2366,16 @@ async def run_hermes_agent(request, form_data, user, metadata, model, events, ta
         }
 
         entry = _ACTIVE_RUNS.get(metadata["chat_id"])
+        remote_answer = asyncio.get_running_loop().create_future()
+        _REMOTE_APPROVAL_ANSWERS[request_id] = remote_answer
         if entry is not None and entry.get("run_id") == run_id:
             entry["approval"] = {
                 "request_id": request_id,
                 "command": command,
                 "description": description,
                 "since": requested_at,
+                "choices": choices,
+                "deadline": deadline,
             }
 
         await _emit_status("等待你批准命令审批...", False, action="hermes_approval")
@@ -2339,12 +2384,22 @@ async def run_hermes_agent(request, form_data, user, metadata, model, events, ta
         choice = "deny"
         try:
             while time.time() < deadline:
-                result = await _ask_user_sessions(approval_data, deadline)
+                ask = asyncio.ensure_future(_ask_user_sessions(approval_data, deadline))
+                await asyncio.wait({ask, remote_answer}, return_when=asyncio.FIRST_COMPLETED)
+                if remote_answer.done():
+                    # answered from Telegram (a reply to the approval's push)
+                    ask.cancel()
+                    choice = _normalize_approval_choice(remote_answer.result(), choices)
+                    break
+                result = ask.result()
                 if result is None:
                     continue
                 choice = _normalize_approval_choice(result, choices)
                 break
         finally:
+            _REMOTE_APPROVAL_ANSWERS.pop(request_id, None)
+            if not remote_answer.done():
+                remote_answer.cancel()
             if entry is not None and entry.get("run_id") == run_id:
                 entry.pop("approval", None)
 

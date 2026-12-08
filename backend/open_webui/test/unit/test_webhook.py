@@ -149,3 +149,26 @@ def test_a_failed_telegram_push_never_logs_the_bot_token(caplog):
     assert ok is False
     assert "SECRET" not in caplog.text
     assert "/bot***/sendMessage" in caplog.text
+
+
+def test_telegram_push_parts_and_files_carry_the_chats_link():
+    """A reply to any part of a long push (or to its file) goes on in the chat: each carries the link."""
+    paragraphs = [f"第{i}段 " + "字" * 900 for i in range(9)]
+    message = "title - https://x/c/1\n\n" + "\n\n".join(paragraphs)
+    with patch.object(webhook.requests, "post", return_value=_post_ok()) as post, \
+            patch.object(webhook.os.path, "getsize", return_value=10), \
+            patch("builtins.open", MagicMock()):
+        webhook.post_webhook(
+            "HaloWebUI",
+            "https://api.telegram.org/bot123:ABC/sendMessage?chat_id=-100",
+            message,
+            {"url": "https://x/c/1"},
+            media=[{"path": "/tmp/a.png", "name": "a.png", "content_type": "image/png"}],
+        )
+    texts = [c.kwargs["json"]["text"] for c in post.call_args_list if "json" in c.kwargs]
+    assert len(texts) == 3
+    assert texts[0].startswith("title - https://x/c/1") and not texts[0].endswith("🌐 https://x/c/1")
+    assert all(t.endswith("\n\n🌐 https://x/c/1") for t in texts[1:])
+    assert all(len(t) <= webhook.TELEGRAM_MESSAGE_MAX_CHARS - 150 for t in texts)
+    photo = [c for c in post.call_args_list if "data" in c.kwargs]
+    assert photo and photo[0].kwargs["data"]["caption"] == "🌐 https://x/c/1"

@@ -290,6 +290,28 @@ def _webhook_url(user_id: str, log_tag: str) -> Optional[str]:
         return None
 
 
+# Replies asked from Telegram (a reply to a push, routers/remote.py): Hermes sends the
+# answer back there itself, so the away push would say it twice. message id -> until.
+_ANSWERED_ELSEWHERE: dict = {}
+_ANSWERED_ELSEWHERE_TTL_SECONDS = 6 * 3600
+
+
+def answered_elsewhere(message_id: Optional[str]) -> None:
+    """The reply *message_id* is delivered to where it was asked: no away push for it."""
+    if not message_id:
+        return
+    now = time.time()
+    for key, until in list(_ANSWERED_ELSEWHERE.items()):
+        if until <= now:
+            _ANSWERED_ELSEWHERE.pop(key, None)
+    _ANSWERED_ELSEWHERE[message_id] = now + _ANSWERED_ELSEWHERE_TTL_SECONDS
+
+
+def is_answered_elsewhere(message_id: Optional[str]) -> bool:
+    until = _ANSWERED_ELSEWHERE.get(message_id) if message_id else None
+    return bool(until and until > time.time())
+
+
 def _keep(task: asyncio.Task) -> asyncio.Task:
     _PENDING.add(task)
     task.add_done_callback(_PENDING.discard)
@@ -306,14 +328,20 @@ def schedule_away_webhook(
     grace_seconds: Optional[float] = None,
     log_tag: str = "chat",
     media: Optional[list] = None,
+    message_id: Optional[str] = None,
 ) -> Optional[asyncio.Task]:
     """Post *message* to the user's notification webhook unless a tab shows it
     (see wait_for_live_tab: someone on the page, or back within the grace).
 
     *media*: files a Telegram webhook gets after the message (see post_webhook).
+    *message_id*: the reply pushed; one asked from Telegram is not pushed
+    (:func:`answered_elsewhere`).
     Returns the background task, or None when the user has no webhook. Must be
     called from a running event loop; it never raises for delivery problems.
     """
+    if is_answered_elsewhere(message_id):
+        log.info(f"{log_tag} webhook skipped: the reply goes back to where it was asked")
+        return None
     webhook_url = _webhook_url(user_id, log_tag)
     if not webhook_url:
         return None

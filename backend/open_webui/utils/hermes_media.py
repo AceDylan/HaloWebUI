@@ -289,8 +289,8 @@ PUSH_MEDIA_MAX = 4
 
 def push_media(content: str, user_id: str) -> list[dict]:
     """The pictures, videos and audio Hermes made that *content* shows, as the away push
-    attaches them (``{"path", "name", "content_type"}``): only the user's own files that
-    came from Hermes, at most :data:`PUSH_MEDIA_MAX`."""
+    attaches them (``{"id", "path", "name", "content_type"}``): only the user's own files
+    that came from Hermes, at most :data:`PUSH_MEDIA_MAX`."""
     file_ids = list(dict.fromkeys(_SHOWN_FILE_RE.findall(content or "")))
     if not file_ids:
         return []
@@ -310,6 +310,7 @@ def push_media(content: str, user_id: str) -> list[dict]:
                 continue
             media.append(
                 {
+                    "id": file_id,
                     "path": Storage.get_file(record.path),
                     "name": meta.get("name") or record.filename,
                     "content_type": meta.get("content_type") or "",

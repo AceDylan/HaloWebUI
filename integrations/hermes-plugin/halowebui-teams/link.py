@@ -250,3 +250,22 @@ def remote_state(owner: str, kind: str, run_id: str) -> dict:
 
 def remote_picture(owner: str, kind: str, run_id: str) -> bytes:
     return fetch(f"/{kind}/{run_id}/picture", owner)
+
+
+# --- a reply to a HaloWebUI push (chat_reply.py) ---------------------------------------------------
+
+def chat_reply(owner: str, chat_id: str, text: str, key: str, *, approval: bool = False) -> dict:
+    """Hand a Telegram reply over to the chat it answers: {"kind": "approval" | "steer" | "chat", ...}
+    (``message_id`` of the answer to read back for "chat"). ``approval``: the message replied to is
+    an approval's push."""
+    body = {"text": text[:8000], "key": key[:512], "platform": "telegram",
+            **({"approval": True} if approval else {})}
+    return call("POST", f"/chat/{chat_id}/reply", owner, body, timeout=60, prefix=REMOTE_PREFIX)
+
+
+def chat_reply_state(owner: str, chat_id: str, message_id: str) -> dict:
+    return call("GET", f"/chat/{chat_id}/reply/{message_id}", owner, prefix=REMOTE_PREFIX)
+
+
+def chat_file(owner: str, chat_id: str, file_id: str) -> bytes:
+    return fetch(f"/chat/{chat_id}/file/{file_id}", owner, timeout=300)

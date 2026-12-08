@@ -162,6 +162,16 @@ is the Hermes side. It adds no service, port or second task store:
   phrases 「协作进度」「团队进度」「工作流进度」「看协作进度」 for a detailed reply. Set
   `qqbot.progress_updates` to `false` to disable milestone messages. Manual queries still work
   with either platform's automatic updates disabled.
+* **A reply to a HaloWebUI push goes on in that chat** (Telegram, `chat_reply.py`): HaloWebUI's away
+  push (a finished reply, a runner report, a command approval) carries the chat's link — at the end
+  of its heading and on a `🌐` line of every later part and file. A linked user's reply to such a
+  message is handed to the chat (`POST /api/v1/remote/chat/{id}/reply`): 「允许」/「拒绝」 answer the
+  approval its run waits on, a run still answering takes it as an addition (the page's 「补充」),
+  otherwise it is the chat's next message. That answer streams on the page as usual and comes back
+  here as a reply, headed `💬 标题 - <link>` so replying to it goes on again (read back from
+  `remote-jobs.json` by the bridge loop; HaloWebUI does not push it a second time). Hermes-session
+  links (`/c/20261208_…`, runner reports from Telegram) stay with Hermes' own runner fast path.
+  QQ gets no HaloWebUI pushes, so this is Telegram only.
 * **Where the conclusion goes** (`bridge.report_conclusion`, `link.concluded`): once the lead has
   written a conclusion when the team finished (after its acceptance check, bounded wait), the
   bridge tells HaloWebUI (`POST /api/v1/teams/hermes/teams/{id}/concluded`), which posts it as a

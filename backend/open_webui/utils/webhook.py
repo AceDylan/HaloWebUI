@@ -14,8 +14,8 @@ log.setLevel(SRC_LOG_LEVELS["WEBHOOK"])
 # Telegram rejects sendMessage bodies longer than this.
 TELEGRAM_MESSAGE_MAX_CHARS = 4096
 # A longer push goes out as several messages of at most this many characters (Telegram counts
-# UTF-16 units; this leaves room for emoji), split at line breaks where it can.
-TELEGRAM_CHUNK_CHARS = 3900
+# UTF-16 units; this leaves room for emoji and a link line), split at line breaks where it can.
+TELEGRAM_CHUNK_CHARS = 3800
 # Past this many messages the rest of a push is left to the page its link opens.
 TELEGRAM_MAX_MESSAGES = 10
 # Bot API upload limits: any file 50MB, a photo 10MB (bigger pictures go as documents).
@@ -52,10 +52,11 @@ def _telegram_media_method(content_type: str, size: int) -> tuple[str, str]:
     return "sendDocument", "document"
 
 
-def _send_telegram_media(post_url: str, chat_id, thread_id, media: list) -> None:
+def _send_telegram_media(post_url: str, chat_id, thread_id, media: list, caption: str = "") -> None:
     """Attach files after a Telegram push (sendVideo / sendAudio / sendPhoto /
     sendDocument). A file that is gone, too big or refused is skipped; the
-    message already points at the chat. Never logs the URL: it carries the token."""
+    message already points at the chat. *caption*: the chat's link line, so a
+    reply to the file goes on in that chat too. Never logs the URL: it carries the token."""
     api_base = post_url.rsplit("/", 1)[0]
     for item in media or []:
         path = item.get("path") or ""
@@ -68,6 +69,8 @@ def _send_telegram_media(post_url: str, chat_id, thread_id, media: list) -> None
             continue
         method, field = _telegram_media_method(item.get("content_type", ""), size)
         data = {"chat_id": chat_id}
+        if caption:
+            data["caption"] = caption
         if thread_id:
             data["message_thread_id"] = thread_id
         try:
@@ -82,6 +85,12 @@ def _send_telegram_media(post_url: str, chat_id, thread_id, media: list) -> None
                 log.warning(f"post_webhook: Telegram {method} failed with HTTP {response.status_code}")
         except Exception as e:
             log.warning(f"post_webhook: Telegram {method} failed: {type(e).__name__}")
+
+
+def link_line(url: str) -> str:
+    """The line that ties a Telegram message to its HaloWebUI chat: a reply to a message
+    carrying it goes on in that chat (the Hermes plugin's chat_reply reads the link)."""
+    return f"🌐 {url}" if url else ""
 
 
 def telegram_chunks(message: str) -> list[str]:
@@ -128,6 +137,10 @@ def post_webhook(
                 log.error("post_webhook: Telegram webhook URL needs ?chat_id=<id>")
                 return False
             chunks = telegram_chunks(message)
+            link = link_line(str((event_data or {}).get("url") or ""))
+            if link:
+                # only the first part has the heading with the chat's link
+                chunks = chunks[:1] + [f"{chunk}\n\n{link}" for chunk in chunks[1:]]
             payload = {
                 "chat_id": chat_id,
                 "text": chunks[0],
@@ -187,7 +200,7 @@ def post_webhook(
             for chunk in chunks[1:]:
                 requests.post(url, json={**payload, "text": chunk}, timeout=(10, 30)).raise_for_status()
         if telegram is not None and media:
-            _send_telegram_media(url, payload["chat_id"], payload.get("message_thread_id"), media)
+            _send_telegram_media(url, payload["chat_id"], payload.get("message_thread_id"), media, link)
         return True
     except Exception as e:
         # requests puts the URL (a Telegram bot token in its path) into HTTP errors

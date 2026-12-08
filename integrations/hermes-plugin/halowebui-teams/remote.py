@@ -34,12 +34,13 @@ from .notify import clip, plain
 
 PLATFORMS = ("telegram", "qqbot")
 KINDS = ("answer", "discuss", "auto")
-LABEL = {"answer": "精答", "discuss": "讨论", "auto": "自动分流", "team": "协作台"}
+# "chat": a Telegram reply going on in a HaloWebUI chat (chat_reply.py), read back by the same loop
+LABEL = {"answer": "精答", "discuss": "讨论", "auto": "自动分流", "team": "协作台", "chat": "网页对话"}
 PAGE = {"answer": "/answer", "discuss": "/discuss", "auto": "/auto", "team": "/teams"}
 # The whole result goes to the chat (the adapters split it into several messages); only beyond
 # this — a few thousand words — is the rest left to the page.
 TEXT_MAX_CHARS = 30000
-JOB_MAX_AGE = {"answer": 3 * 3600, "discuss": 3 * 3600, "auto": 3600, "team": 2 * 86400}
+JOB_MAX_AGE = {"answer": 3 * 3600, "discuss": 3 * 3600, "auto": 3600, "team": 2 * 86400, "chat": 2 * 3600}
 # a team's result: the lead writes it (and checks it, draws its picture) after the last task
 CONCLUSION_WAIT = 15 * 60
 APPROVE_WINDOW = 30 * 60
@@ -106,6 +107,24 @@ async def asend_picture(platform: str, chat_id: Any, path: Path, caption: str = 
     return bool(getattr(result, "success", False))
 
 
+async def asend_media(platform: str, chat_id: Any, path: Path, content_type: str, caption: str = "", *,
+                      thread_id: Any = None) -> bool:
+    """A picture, video or any other file, by what it is (pictures as pictures, the rest as files)."""
+    kind = (content_type or "").lower()
+    if kind.startswith("image/") and kind != "image/svg+xml":
+        return await asend_picture(platform, chat_id, path, caption, thread_id=thread_id)
+    adapter = _state["adapters"].get(platform)
+    if adapter is None:
+        return False
+    method = adapter.send_video if kind.startswith("video/") else adapter.send_document
+    try:
+        result = await method(str(chat_id), str(path), caption=caption or None, metadata=_metadata(thread_id))
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("halowebui-teams: %s file failed: %s", platform, type(exc).__name__)
+        return False
+    return bool(getattr(result, "success", False))
+
+
 def _from_thread(make) -> bool:
     """Run ``make()``'s coroutine on the gateway loop from the bridge thread and wait for it."""
     loop = _state.get("loop")
@@ -127,6 +146,11 @@ def send(job: dict, text: str) -> bool:
 def send_picture(job: dict, path: Path, caption: str) -> bool:
     return _from_thread(lambda: asend_picture(job["platform"], job["chat_id"], path, caption,
                                               thread_id=job.get("thread_id")))
+
+
+def send_media(job: dict, path: Path, content_type: str, caption: str) -> bool:
+    return _from_thread(lambda: asend_media(job["platform"], job["chat_id"], path, content_type, caption,
+                                            thread_id=job.get("thread_id")))
 
 
 # --- the runs we are waiting for -------------------------------------------------------------------
@@ -509,6 +533,10 @@ def tick() -> None:
         try:
             if job["kind"] == "team":
                 _tick_team(key, job)
+            elif job["kind"] == "chat":
+                from . import chat_reply
+
+                chat_reply.tick_job(key, job)
             else:
                 _tick_run(key, job)
         except link.HaloError as exc:
@@ -524,6 +552,8 @@ def tick() -> None:
 def _job_url(job: dict) -> str:
     if job["kind"] == "team":
         return link.team_url(job["id"])
+    if job["kind"] == "chat":
+        return _url(f"/c/{job.get('chat')}")
     return _url(f"{PAGE[job['kind']]}/{job['id']}") if job["kind"] != "auto" else ""
 
 

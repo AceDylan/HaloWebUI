@@ -7,6 +7,8 @@
   first is used for its family.
 * Buttons on our messages (callback data ``ht:<action>:<team>[:<task>]``): approve / cancel /
   re-plan a plan, retry a failed task.
+* A reply to a HaloWebUI push (a finished reply, a runner report, a command approval): on in
+  that HaloWebUI chat, its answer back here (chat_reply.py).
 * A reply to one of our notices: to a plan → re-plan with it as feedback; to a question → the
   answer, delivered to the member; to a failure → a note for the member, then a retry; to the
   done notice or a change card → said to the lead (``lead.request_change``; its reply and plan
@@ -33,7 +35,7 @@ import time
 from pathlib import Path
 from typing import Any, Optional
 
-from . import card_text, chat_progress, link, notify, runners, workflow
+from . import card_text, chat_progress, chat_reply, link, notify, runners, workflow
 from .common import COMMAND_SEPARATORS, logger, read_team
 from .notify import clip, esc
 
@@ -418,6 +420,11 @@ def _dispatch(event: Any) -> Optional[dict]:
         if entry and entry.get("kind") in ("plan", "plan_failed", "ask", "fail", "done", "change"):
             _spawn(_reply(source, owner, entry, str(reply_to), text, event))
             return {"action": "skip", "reason": "reply to a team notice"}
+        # a reply to a HaloWebUI push: on in that chat (chat_reply.py), answered here
+        halo_chat = chat_reply.quoted_chat(getattr(event, "reply_to_text", "") or "")
+        if halo_chat:
+            _spawn(chat_reply.continue_chat(source, owner, halo_chat, text, event))
+            return {"action": "skip", "reason": "reply to a HaloWebUI push"}
     if text.rstrip("。.!！ ").lower() in APPROVE_WORDS:
         found = latest_open_plan(source.chat_id)
         if found:

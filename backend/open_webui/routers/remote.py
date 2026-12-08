@@ -65,7 +65,102 @@ class SearchForm(BaseModel):
     question: str = Field(min_length=1, max_length=8000)
 
 
-# declared before ``/{kind}``, which would take "search" for a kind
+class ChatReplyForm(BaseModel):
+    text: str = Field(min_length=1, max_length=8000)
+    # one per Telegram message (platform:chat:message): a redelivered reply starts nothing new
+    key: str = Field(min_length=1, max_length=512)
+    platform: str = Field(default="telegram", max_length=32)
+    # the message replied to is an approval's push: 「允许」 after it ended is not a new turn
+    approval: bool = False
+
+
+# declared before ``/{kind}``, which would take "chat" for a kind
+@router.post("/chat/{chat_id}/reply")
+async def chat_reply(request: Request, chat_id: str, form: ChatReplyForm,
+                     caller=Depends(_authenticated_hermes_caller)):
+    """A Telegram reply to this chat's push (see utils/chat_reply.py): the answer to the
+    approval its run waits on, an addition to the run still answering, else the chat's next
+    turn — read back with GET .../reply/{id}."""
+    from open_webui.utils import chat_reply as replies
+    from open_webui.utils.hermes_agent import HermesSteerError, answer_approval, pending_approval, steer_active_run
+    from open_webui.utils.hermes_notify import HermesNotifyError, start_follow_up_turn
+
+    user, _target = caller
+    text = form.text.strip()
+    chat = Chats.get_chat_by_id_and_user_id(chat_id, user.id)
+    if chat is None:
+        raise HTTPException(status_code=404, detail="这个对话已经不在了（可能被删了）")
+    title = chat.title or ""
+    async with _key_lock:
+        known = _keys.get((user.id, form.key))
+        if known and time.time() - known[0] <= KEY_WINDOW:
+            return {**known[1], "deduplicated": True}
+        approval = pending_approval(chat_id, user.id)
+        choice = replies.approval_word(text)
+        if approval is not None:
+            if choice is None or answer_approval(chat_id, user.id, choice) is None:
+                left = max(0, int(float(approval.get("deadline") or 0) - time.time()))
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"这个对话在等你批准一条命令（{left} 秒后自动拒绝）：{replies.approval_hint(approval)}。",
+                )
+            out = {"kind": "approval", "chat_id": chat_id, "title": title, "choice": choice,
+                   "label": replies.CHOICE_LABELS.get(choice, choice), "command": approval.get("command") or ""}
+            _remember(user.id, form.key, out)
+            return out
+        if form.approval and choice is not None:
+            raise HTTPException(status_code=409, detail="这次命令审批已经结束了（已处理或超时自动拒绝）。要接着做，直接回复说要做什么。")
+        try:
+            started = await start_follow_up_turn(request, chat_id=chat_id, prompt=text,
+                                                 source=form.platform[:32], answered_elsewhere=True)
+        except HermesNotifyError as exc:
+            if exc.status_code == 409:
+                # still answering: the reply joins that run, as the page's 「补充」 does
+                try:
+                    await steer_active_run(chat_id=chat_id, user_id=user.id, text=text)
+                except HermesSteerError:
+                    pass
+                else:
+                    out = {"kind": "steer", "chat_id": chat_id, "title": title}
+                    _remember(user.id, form.key, out)
+                    return out
+            detail = {
+                409: "网页里这个对话还在回答上一条，等它答完再回复。",
+                422: "这个对话没有可以接着回答的模型，请到网页里发。",
+                404: "这个对话已经不在了（可能被删了）",
+            }.get(exc.status_code, f"没能接着这个对话：{exc.detail}")
+            raise HTTPException(status_code=exc.status_code, detail=detail)
+        out = {"kind": "chat", "chat_id": chat_id, "title": title,
+               "message_id": started["assistant_message_id"]}
+        _remember(user.id, form.key, out)
+    log.info("remote reply from %s continued chat %s (%s)", form.platform, chat_id, out["message_id"])
+    return out
+
+
+@router.get("/chat/{chat_id}/reply/{message_id}")
+async def chat_reply_state(chat_id: str, message_id: str, caller=Depends(_authenticated_hermes_caller)):
+    from open_webui.utils.chat_reply import reply_state
+
+    user, _target = caller
+    return await asyncio.to_thread(reply_state, chat_id, message_id, user.id)
+
+
+@router.get("/chat/{chat_id}/file/{file_id}")
+def chat_file(chat_id: str, file_id: str, caller=Depends(_authenticated_hermes_caller)):
+    """A picture / video / file an answer read back shows (``media`` of the reply state)."""
+    from open_webui.models.files import Files
+    from open_webui.storage.provider import Storage
+
+    user, _target = caller
+    chat = Chats.get_chat_by_id_and_user_id(chat_id, user.id)
+    file = Files.get_file_by_id(file_id) if chat is not None else None
+    if file is None or file.user_id != user.id or not file.path or f"/api/v1/files/{file_id}/" not in str(chat.chat):
+        raise HTTPException(status_code=404, detail="没有这个文件")
+    meta = file.meta or {}
+    return FileResponse(Storage.get_file(file.path), media_type=meta.get("content_type") or None,
+                        filename=meta.get("name") or file.filename)
+
+
 @router.post("/search")
 async def search(request: Request, form: SearchForm, caller=Depends(_authenticated_hermes_caller)):
     """Hermes' web search (its ``halo-search`` command): what a chat here with search on finds."""

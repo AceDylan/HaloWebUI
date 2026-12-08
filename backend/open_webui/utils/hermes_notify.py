@@ -49,15 +49,16 @@ _DETAILS_BLOCK_RE = re.compile(r"<details\b[^>]*>.*?</details\s*>", re.IGNORECAS
 _WHITESPACE_RUN_RE = re.compile(r"[ \t]+")
 
 # The away push of a runner report (usually into the same Telegram chat hermes talks in).
-# The report's "↩️ 直接回复…" is for this web chat: a reply to the push never reaches the
-# run. A QUESTION report's push leads with the question itself, what the run found under it.
+# The report's "↩️ 直接回复…" line is for the page; on Telegram a reply to the push goes on
+# in this chat (routers/remote.py). A QUESTION report's push leads with the question itself,
+# what the run found under it.
 _REPLY_HINT_LINE_RE = re.compile(r"^↩️.*(?:\n|$)", re.MULTILINE)
 # Runner quota footers: 「**reclaude 额度**」「**官方 Claude 额度**」「**offiagy 额度**」「**Hermes Codex 额度**」
 _QUOTA_FOOTER_LINE_RE = re.compile(r"^\*\*(?:reclaude|官方 Claude|offiagy|Hermes Codex) 额度\*\*.*(?:\n|$)", re.MULTILINE)
 _QUESTION_START_RE = re.compile(r"^\s*(?:\*\*)?QUESTION(?:\*\*)?\s*[:：]", re.MULTILINE)
 _QUESTION_END_RE = re.compile(r"\n\s*(?:---+|\*\*Obsidian 归档|\*\*runner 提示\*\*)")
 PUSH_QUESTION_MAX_CHARS = 8000
-PUSH_REPLY_HINT = "↩️ 要回复请打开上面的链接，在网页的这个对话里直接说（回复这条推送，它收不到）。"
+PUSH_REPLY_HINT = "↩️ 直接回复这条消息就能答它（接着网页里的这个对话），也可以打开上面的链接在网页里说。"
 
 
 class HermesNotifyError(Exception):
@@ -277,9 +278,17 @@ def build_follow_up_form_data(
 
 
 async def start_follow_up_turn(
-    request, *, chat_id: str, prompt: str, source: str = ""
+    request,
+    *,
+    chat_id: str,
+    prompt: str,
+    source: str = "",
+    answered_elsewhere: bool = False,
 ) -> dict[str, Any]:
     """Append the notification as a user turn and run hermes for it.
+
+    ``answered_elsewhere``: the caller delivers the reply where the turn was asked (a
+    Telegram reply to a push), so the away push stays quiet for it.
 
     Raises :class:`HermesNotifyError` with an HTTP status when the chat is
     unknown, has no model to answer with, or is still busy with another run.
@@ -315,6 +324,10 @@ async def start_follow_up_turn(
     )
     if Chats.update_chat_by_id(chat_id, chat_dict, update_title=False) is None:
         raise HermesNotifyError(500, "failed to persist the follow-up turn")
+    if answered_elsewhere:
+        from open_webui.utils.presence import answered_elsewhere as quiet_push
+
+        quiet_push(assistant_message_id)
 
     emitter = get_event_emitter(
         {

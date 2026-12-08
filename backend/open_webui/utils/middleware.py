@@ -6697,6 +6697,7 @@ async def process_chat_response(
                             "url": chat_url,
                         },
                         log_tag="chat completion",
+                        message_id=metadata.get("message_id"),
                     )
 
                     await background_tasks_handler(request, user, metadata, tasks, event_emitter)
@@ -10713,6 +10714,7 @@ async def process_chat_response(
                         "url": chat_url,
                     },
                     log_tag="chat completion",
+                    message_id=metadata.get("message_id"),
                 )
 
                 if finalize_error_payload:

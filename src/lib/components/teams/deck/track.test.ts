@@ -11,8 +11,10 @@ import {
 	relatedTasks,
 	relationOf,
 	trackEnd,
+	trackGauge,
 	trackStations,
-	trackWaves
+	trackWaves,
+	type Wave
 } from './track';
 
 const task = (id: string, key: string, parents: string[] = [], extra: Record<string, unknown> = {}) => ({
@@ -69,6 +71,80 @@ describe('trackWaves', () => {
 		expect(groupState(t, s(st('running'), st('blocked', 'failed')))).toBe('failed');
 		expect(groupState(t, s(st('done'), st('archived')))).toBe('done');
 		expect(groupState(t, s(st('done'), st('todo', 'stopped')))).toBe('stopped');
+	});
+});
+
+describe('trackGauge', () => {
+	it('has zero progress and no current wave with no tasks', () => {
+		expect(trackGauge([], STATES, [])).toEqual({
+			total: 0,
+			done: 0,
+			ratio: 0,
+			current: null,
+			running: 0,
+			needs: 0,
+			failed: 0,
+			segments: []
+		});
+	});
+
+	it('counts finished and running tasks and weights segments by wave size', () => {
+		expect(trackGauge(TASKS, STATES, trackWaves(TASKS, STATES))).toEqual({
+			total: 5,
+			done: 1,
+			ratio: 0.2,
+			current: 2,
+			running: 2,
+			needs: 0,
+			failed: 0,
+			segments: [
+				{ index: 0, weight: 1, state: 'done' },
+				{ index: 1, weight: 2, state: 'active' },
+				{ index: 2, weight: 2, state: 'pending' }
+			]
+		});
+	});
+
+	it('counts a task waiting for a reply as needing attention', () => {
+		const states = new Map(STATES).set('c', st('running', 'waiting_user'));
+		const gauge = trackGauge(TASKS, states, trackWaves(TASKS, states));
+		expect(gauge).toMatchObject({ running: 1, needs: 1 });
+		expect(gauge.segments[1].state).toBe('waiting');
+	});
+
+	it('counts a task waiting for a replacement runner as needing attention', () => {
+		const tasks = [task('p', 'T1', [], { trail: [{ from: 'cchclaude', to: null, reason: '额度用完' }] })];
+		const states = new Map([['p', st('blocked')]]);
+		const gauge = trackGauge(tasks, states, trackWaves(tasks, states));
+		expect(gauge).toMatchObject({ needs: 1, failed: 0 });
+	});
+
+	it('reaches full progress when every task is done or archived', () => {
+		const states = new Map(TASKS.map((t) => [t.id, st(t.id === 'a' ? 'archived' : 'done')]));
+		const gauge = trackGauge(TASKS, states, trackWaves(TASKS, states));
+		expect(gauge).toMatchObject({ total: 5, done: 5, ratio: 1, current: null, running: 0, needs: 0, failed: 0 });
+	});
+
+	it('counts failed tasks and preserves the failed wave state', () => {
+		const states = new Map(STATES).set('c', st('failed'));
+		const gauge = trackGauge(TASKS, states, trackWaves(TASKS, states));
+		expect(gauge.failed).toBe(1);
+		expect(gauge.segments[1].state).toBe('failed');
+	});
+
+	it('counts distinct known tasks per wave and numbers only displayed segments', () => {
+		const waves: Wave[] = [
+			{ index: 0, ids: ['missing'], startedAt: null, state: 'pending' },
+			{ index: 1, ids: ['a'], startedAt: 100, state: 'skipped' },
+			{ index: 2, ids: ['b', 'b', 'c', 'missing'], startedAt: 165, state: 'active' }
+		];
+		const gauge = trackGauge(TASKS, STATES, waves);
+		expect(gauge.segments).toEqual([
+			{ index: 1, weight: 1, state: 'skipped' },
+			{ index: 2, weight: 2, state: 'active' }
+		]);
+		expect(gauge.current).toBe(2);
+		expect(trackGauge(TASKS, STATES, [])).toEqual({ ...gauge, segments: [], current: null });
 	});
 });
 

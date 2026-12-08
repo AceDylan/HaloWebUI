@@ -112,6 +112,65 @@ export const trackWaves = (
 	});
 };
 
+// --- voyage progress -----------------------------------------------------------------------------
+
+export type GaugeSegment = {
+	/** The original zero-based Wave.index. */
+	index: number;
+	/** The number of distinct tasks in this wave that are present on the track. */
+	weight: number;
+	state: PipeState;
+};
+
+export type TrackGauge = {
+	total: number;
+	done: number;
+	ratio: number;
+	/** The first unfinished segment's one-based position among the displayed segments. */
+	current: number | null;
+	running: number;
+	needs: number;
+	failed: number;
+	segments: GaugeSegment[];
+};
+
+/** Summarize the same tasks, states and waves the track is displaying. */
+export const trackGauge = (
+	tasks: TrackTask[],
+	states: Map<string, TaskState>,
+	waves: Wave[]
+): TrackGauge => {
+	const total = tasks.length;
+	const taskIds = new Set<string>();
+	const counts = { run: 0, user: 0, fail: 0 };
+	let done = 0;
+	for (const task of tasks) {
+		taskIds.add(task.id);
+		const state = states.get(task.id);
+		if (isDone(state)) done++;
+		const tone = podTone(task, state);
+		if (tone === 'run' || tone === 'user' || tone === 'fail') counts[tone]++;
+	}
+
+	const segments: GaugeSegment[] = [];
+	for (const { index, ids, state } of waves) {
+		const weight = new Set(ids.filter((id) => taskIds.has(id))).size;
+		if (weight > 0) segments.push({ index, weight, state });
+	}
+	const current = segments.findIndex(({ state }) => state !== 'done' && state !== 'skipped');
+
+	return {
+		total,
+		done,
+		ratio: total > 0 ? done / total : 0,
+		current: current >= 0 ? current + 1 : null,
+		running: counts.run,
+		needs: counts.user,
+		failed: counts.fail,
+		segments
+	};
+};
+
 // --- related tasks -------------------------------------------------------------------------------
 
 /** Everything a task waits on (up, transitively) and everything that waits on it (down). */

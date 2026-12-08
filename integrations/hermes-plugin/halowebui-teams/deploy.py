@@ -984,7 +984,7 @@ def _run_ship(slug: str, profile: dict, by: str, cleanup: bool, codex_review: bo
             **({"note": note} if note else {}),
         }), defer_archive=defer_archive)
         _append_team_event(slug, "deploy_succeeded", sha=sha[:10], by=by, cleanup=cleanup)
-        release_repair.reset(slug)
+        update_team(slug, release_repair.reset)
         logger.info("halowebui-teams: %s shipped %s (%s)", slug, sha[:10], profile["label"])
     except projects.ProjectError as exc:
         # A resume that cannot finish fails like any release, so 重试推送部署 can start over.
@@ -1110,9 +1110,9 @@ def start(slug: str, *, by: str = "user", cleanup: Optional[bool] = None, auto_k
     }
     if resume:
         entry = {**current, "status": "running", "error": ""}
-    if by != "auto":
-        release_repair.reset(slug)  # a person ships: automatic repairs start counting again
     try:
+        if by != "auto":
+            update_team(slug, release_repair.reset)  # a person ships: automatic repairs count again
         _update_deploy(slug, lambda d: (d.clear(), d.update(entry)))
         _append_team_event(slug, "deploy_resumed" if resume else "deploy_started", by=by, profile=profile["label"])
         thread = threading.Thread(

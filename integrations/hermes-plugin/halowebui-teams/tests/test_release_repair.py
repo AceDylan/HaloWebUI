@@ -156,7 +156,7 @@ def test_teams_without_auto_deploy_are_left_alone(pkg, board, tmp_path, monkeypa
 def test_a_person_shipping_resets_the_counts(pkg, board, tmp_path, monkeypatch):
     b = _failed_team(pkg, board, tmp_path, monkeypatch)
     pkg.common.update_team(b.slug, lambda rec: rec.update(release_recovery={"repairs": 3}))
-    rr.reset(b.slug)
+    pkg.common.update_team(b.slug, rr.reset)
     assert "release_recovery" not in _team(pkg, b)
 
 

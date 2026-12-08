@@ -120,9 +120,9 @@ def _task(step: str, message: str, dep: dict, team: dict, log: str, attempt: int
     return f"{title}（发布自动修复·第 {attempt} 次）", "\n".join(lines)
 
 
-def reset(slug: str) -> None:
-    """A release went live, or a person ships by hand: the counts start over."""
-    update_team(slug, lambda rec: rec.pop("release_recovery", None))
+def reset(rec: dict) -> None:
+    """A release went live, or a person ships by hand: the counts start over (an update_team mutation)."""
+    rec.pop("release_recovery", None)
 
 
 def plan(slug: str, step: str, message: str) -> None:

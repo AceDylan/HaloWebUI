@@ -423,6 +423,11 @@ def _deploy_section(team: dict) -> tuple[str, str, list[str], list]:
     lines = [f"📁 {proj}" + (f" ({sha})" if sha else "") + (f" · 用时 {took}" if took else ""),
              *([steps] if steps else []),
              "⚠️ " + esc(clip(dep.get("error") or "原因未知，请到协作台「变更」查看日志", 800)), *_switch_lines(dep)]
+    if (dep.get("auto_recover") or {}).get("status") in ("pending", "started"):
+        # release_repair.py retries or repairs it on its own: nothing for the user to press
+        return card_text.RUNNING, "推送部署失败，正在自动处理", [*lines, "🔧 " + esc(clip(dep.get("note"), 300))], []
+    if dep.get("note"):
+        lines.append("💡 " + esc(clip(dep["note"], 300)))
     if dep.get("step") == "review":
         lines.append("审查意见在协作台「变更」的部署日志里；处理好后点「重试推送部署」。")
     return card_text.TROUBLE, "推送部署失败", lines, [("🔁 重试推送部署", f"cb:dp:{team['team_id']}")]

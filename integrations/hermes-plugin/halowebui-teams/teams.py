@@ -166,6 +166,15 @@ def add_board_task(conn: Any, slug: str, team: dict, task: dict, member: dict, *
     return task_id, entry
 
 
+def reopen(rec: dict, stamp: int) -> None:
+    """A completed team takes new work (a plan change, a release repair): it runs again as the next
+    round and its conclusion is outdated. The caller also takes the board back (set_board_archived)."""
+    rec.update({"state": "running", "completed_at": None, "round": int(rec.get("round") or 0) + 1})
+    if rec.get("conclusion"):
+        rec["conclusion"] = {**rec["conclusion"], "status": "outdated", "outdated_at": stamp,
+                             "acceptance": None, "vault_archive": None}
+
+
 def _task_body(team: dict, task: dict, member: dict) -> str:
     deps = "、".join(task["depends_on"]) or "无"
     role = _role_text(member)
@@ -1366,6 +1375,10 @@ def _team_text(payload: dict) -> str:
         "deploy_succeeded": f"推送与部署完成（{payload.get('sha') or '已发布'}）"
                             + ("，已清理团队分支" if payload.get("cleanup") else ""),
         "deploy_failed": f"推送/部署失败（{payload.get('step') or 'deploy'}）：{payload.get('error') or '见变更页日志'}",
+        "deploy_auto_retry": f"发布失败（{payload.get('step') or 'deploy'}）与代码无关，自动重试推送部署",
+        "deploy_auto_repair": f"发布失败（{payload.get('step') or 'deploy'}），自动加修复任务 {payload.get('task') or ''}"
+                              f"（{payload.get('member') or ''}，第 {payload.get('attempt') or 1}/{payload.get('max') or 3} 次），"
+                              "修好后自动重新推送部署",
         "vault_archived": f"已归档到 Obsidian：{payload.get('path') or ''}",
         "vault_archive_skipped": f"未写入 Obsidian：{payload.get('reason') or ''}",
         "vault_archive_failed": f"Obsidian 自动归档失败：{payload.get('error') or ''}",

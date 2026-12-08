@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 from urllib.parse import urlencode
 
-from . import projects, vault_archive
+from . import projects, release_repair, vault_archive
 from .common import TEAM_EVENT_TASK, append_event, board_conn, logger, now, read_team, redact, update_team
 
 CI_POLL_INTERVAL = 15
@@ -984,6 +984,7 @@ def _run_ship(slug: str, profile: dict, by: str, cleanup: bool, codex_review: bo
             **({"note": note} if note else {}),
         }), defer_archive=defer_archive)
         _append_team_event(slug, "deploy_succeeded", sha=sha[:10], by=by, cleanup=cleanup)
+        release_repair.reset(slug)
         logger.info("halowebui-teams: %s shipped %s (%s)", slug, sha[:10], profile["label"])
     except projects.ProjectError as exc:
         # A resume that cannot finish fails like any release, so 重试推送部署 can start over.
@@ -1044,6 +1045,10 @@ def _fail_ship(slug: str, started: int, message: str, by: str, *, defer_archive:
     _update_deploy(slug, apply, defer_archive=defer_archive)
     _append_team_event(slug, "deploy_failed", step=current_step, error=redact(message, 200), by=by)
     logger.warning("halowebui-teams: ship of %s failed at %s: %s", slug, current_step, message)
+    try:  # before the failure notice: it says what happens next
+        release_repair.plan(slug, current_step, message)
+    except Exception:  # noqa: BLE001 — the failure stands as it is; the notice asks a person
+        logger.warning("halowebui-teams: release repair plan failed for %s", slug, exc_info=True)
 
 
 def start(slug: str, *, by: str = "user", cleanup: Optional[bool] = None, auto_key: str = "",
@@ -1105,6 +1110,8 @@ def start(slug: str, *, by: str = "user", cleanup: Optional[bool] = None, auto_k
     }
     if resume:
         entry = {**current, "status": "running", "error": ""}
+    if by != "auto":
+        release_repair.reset(slug)  # a person ships: automatic repairs start counting again
     try:
         _update_deploy(slug, lambda d: (d.clear(), d.update(entry)))
         _append_team_event(slug, "deploy_resumed" if resume else "deploy_started", by=by, profile=profile["label"])
@@ -1181,7 +1188,12 @@ def final_review_block(slug: str, team: dict) -> str:
     suffix = "可在「变更」里手动一键推送部署"
     if review is None or review["status"] != "done":
         return f"{prefix}未完成或已取消，已跳过自动推送部署；核对改动后{suffix}"
-    if any(row["seq"] > review["seq"] and row["status"] != "archived" for row in rows):
+    # A release repair (release_repair.py) comes after the review by design; CI judges it.
+    repairs = {tid for tid, e in (team.get("tasks") or {}).items()
+               if isinstance(e, dict) and e.get("step") == release_repair.STEP}
+    if any(row.get("id") in repairs and row["status"] not in ("done", "archived") for row in rows):
+        return f"发布失败后的自动修复任务没有完成，已跳过自动推送部署；处理后{suffix}"
+    if any(row["seq"] > review["seq"] and row["status"] != "archived" and row.get("id") not in repairs for row in rows):
         return f"{prefix}之后又追加了任务，这些改动没有经过审阅，已跳过自动推送部署；确认后{suffix}"
     verdict = review_verdict(review["result"])
     if verdict == "pass":
@@ -1213,6 +1225,8 @@ def tick_board(slug: str, team: dict) -> bool:
         return False
     if existing.get("status") == "interrupted":
         return False
+    if existing.get("status") == "failed" and release_repair.tick(slug, team):
+        return True
     if team.get("state") != "completed" or not team.get("auto_deploy"):
         return False
     project = team.get("project") or {}

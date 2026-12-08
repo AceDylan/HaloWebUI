@@ -649,10 +649,7 @@ def apply_change(team_id: str, change_id: str, *, owner: Optional[str] = None, a
         def mutate_members(rec: dict) -> None:
             rec["members"] = [*(rec.get("members") or []), *new_members]
             if reopened:
-                rec.update({"state": "running", "completed_at": None, "round": int(rec.get("round") or 0) + 1})
-                if rec.get("conclusion"):
-                    rec["conclusion"] = {**rec["conclusion"], "status": "outdated", "outdated_at": stamp,
-                                         "acceptance": None, "vault_archive": None}
+                teams.reopen(rec, stamp)
 
         update_team(slug, mutate_members)
         if reopened:

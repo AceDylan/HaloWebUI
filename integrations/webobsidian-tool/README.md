@@ -37,7 +37,10 @@ scopes, two blast radii.
    proxy. If that vhost is behind HTTP basic auth, add an exception for the
    Agent API — see below.
 3. **Add the tool.** HaloWebUI → *Workspace → Tools → +*, paste the whole of
-   `webobsidian_tool.py`, save.
+   `webobsidian_tool.py`, save. Use `webobsidian_vault` as the tool ID so the chat
+   composer can select it automatically for a single non-Hermes chat model in
+   a new conversation. The composer also recognizes tool names starting with
+   `WebObsidian Vault`.
 4. **Fill the valves** (the gear next to the tool):
 
    | Valve | Example | Notes |

@@ -260,6 +260,20 @@ export function isDedicatedImageGenerationModel(modelId: string): boolean {
 	return DEDICATED_IMAGE_MODEL_PATTERNS.some((pattern) => id.includes(pattern));
 }
 
+/** Matches dedicated video model IDs by segment, including provider-prefixed IDs. */
+export function isVideoGenerationModel(modelId: string): boolean {
+	const id = `${modelId ?? ''}`.trim().toLowerCase().split('/').pop() ?? '';
+
+	return (
+		/(^|[-_.:])(sora|veo|kling|klingai|hailuo|seedance|runway|pika|cogvideox?|hunyuanvideo)(\d|[-_.:]|$)/.test(
+			id
+		) ||
+		/(^|[-_.:])vidu(q\d|\d|[-_.:]|$)/.test(id) ||
+		/(^|[-_./:])video([-_./:]|$)/.test(id) ||
+		/(^|[-_.:])(t2v|i2v|v2v)([-_.:]|$)/.test(id)
+	);
+}
+
 // 嵌入模型推断
 function inferEmbedding(id: string): boolean {
 	const embeddingPatterns = [

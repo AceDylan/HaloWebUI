@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 
-import { inferModelCapabilities, isDedicatedImageGenerationModel } from './model-capabilities';
+import {
+	inferModelCapabilities,
+	isDedicatedImageGenerationModel,
+	isVideoGenerationModel
+} from './model-capabilities';
 
 describe('image generation model capability inference', () => {
 	it('does not classify grok imagine video as image generation', () => {
@@ -27,5 +31,49 @@ describe('image generation model capability inference', () => {
 	it('does not classify non-image Gemini 3 models as dedicated image generation', () => {
 		expect(isDedicatedImageGenerationModel('google/gemini-3-pro-preview')).toBe(false);
 		expect(isDedicatedImageGenerationModel('gemini-3-pro-vision')).toBe(false);
+	});
+});
+
+describe('isVideoGenerationModel', () => {
+	it.each([
+		'sora-2',
+		'openai/sora-2-pro',
+		'conn.sora-2',
+		'veo-3',
+		'google/veo-3.0-generate-preview',
+		'kling-v2',
+		'klingai-v1',
+		'minimax-hailuo-02',
+		'doubao-seedance-1-0-pro',
+		'vidu-2.0',
+		'viduq1',
+		'runway-gen3',
+		'pika-2.0',
+		'cogvideox-5b',
+		'hunyuanvideo',
+		'grok-imagine-video',
+		'wan2.1-t2v-14b',
+		'wan2.1-i2v',
+		'wan2.1-v2v',
+		' Google/VEO-3 '
+	])('identifies %j as a dedicated video model', (id) => {
+		expect(isVideoGenerationModel(id)).toBe(true);
+	});
+
+	it.each([
+		'gpt-chat',
+		'grok-chat',
+		'deepseek-chat',
+		'gemini-chat',
+		'qwen-vl-max',
+		'clever-chat',
+		'sparkling-chat',
+		'individual-chat',
+		'pikachu-chat',
+		'videogame-chat',
+		'sora/gpt-chat',
+		''
+	])('leaves %j outside the dedicated video models', (id) => {
+		expect(isVideoGenerationModel(id)).toBe(false);
 	});
 });

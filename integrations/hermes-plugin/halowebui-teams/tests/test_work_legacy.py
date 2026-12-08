@@ -33,7 +33,14 @@ def _old_task_wording(plan: dict) -> dict:
         return projected
     for task in projected["tasks"]:
         task["description"] = _old_scoping_wording(task["description"].replace(REVIEW_VERDICT_RULE, "", 1))
+        task["member"] = _OLD_MEMBER_NAMES.get(task.get("member"), task.get("member"))
+    for member in projected["members"]:
+        member["name"] = _OLD_MEMBER_NAMES.get(member.get("name"), member.get("name"))
     return projected
+
+
+# Members are named for their job since 2026-12-08 (the old names carried the runner of the old default).
+_OLD_MEMBER_NAMES = {"planner": "agy-planner", "developer": "codex-dev", "reviewer": "claude-review"}
 
 
 # The product-spec scoping rewrote the planning and review texts on purpose (2026-12-04); undo that

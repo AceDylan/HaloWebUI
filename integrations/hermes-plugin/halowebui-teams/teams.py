@@ -1318,6 +1318,7 @@ def _team_text(payload: dict) -> str:
         "change_applied": _applied_text(payload),
         "change_discarded": "放弃了负责人的变更提案",
         "task_cancelled": "已从计划中取消",
+        "review_passed_skip": f"{payload.get('review') or '审阅'} 已通过，这一步没有启动执行器，自动跳过",
         "task_edited": "负责人改写了任务说明",
         "diagnosed": f"负责人诊断：{payload.get('cause') or ''}（建议{_suggestion_label(payload.get('suggestion'))}）",
         "diagnosis_applied": f"按负责人的建议处理：{_suggestion_label(payload.get('suggestion'))}",

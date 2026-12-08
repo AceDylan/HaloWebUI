@@ -204,6 +204,10 @@ HaloWebUI 代理只校验形状（422），值由 Hermes 校验并返回中文 4
 
 审阅者把问题写进 `.halo/review.md`（每条标【后端】/【前端】、文件、问题、改法，最后一行 `结论：通过` / `结论：需要修复`）；修复任务说明里写明「结论为通过或没有归你修的问题时，写一句无需修复的回执后直接结束」；最后一轮复审剩小问题直接修掉并说明，重大分歧按 `QUESTION:` 协议暂停。原作者修 = 后端问题给后端 / 全栈开发者，前端问题给前端开发者（一起修时全部给后端 / 全栈开发者）。
 
+审阅（首轮或某轮复审）一旦写出 `结论：通过`，且它后面只剩还没开始的修复 / 复审任务，协作台在启动执行器前就把这些任务直接完成（`review_skip.py`，由 runner tick 在跟进运行中任务之后、启动就绪任务之前调用）：修复任务写「无需修复：Tn 审阅结论为通过……自动跳过」，复审任务首行写 `结论：通过` 并注明沿用 Tn 的结论，所以 `strategy.final_review` 的发布闸门照常读到通过。审阅要求修复、或后面已有任务开始执行、或负责人追加了别的任务时不动。
+
+成员名只说职责、不带执行器：`planner`（规划）、`plan-reviewer`、`developer`（后端 / 全栈开发）、`frontend-dev`、`reviewer`（审阅），执行器由策略决定（2026-12-08 起；之前叫 `agy-planner` / `codex-dev` / `claude-review`，旧团队记录保留旧名）。
+
 ### 产品定界（规划、审阅、验收）
 
 - 规则正文只在 Hermes 技能 `~/.hermes/skills/software-development/product-spec/SKILL.md`（Hermes 仓库 `local/hermes-home/` 维护）；`work_strategy.py` 只放指针常量 `SCOPING_RULE` 和审阅检查项 `REVIEW_SCOPE`。

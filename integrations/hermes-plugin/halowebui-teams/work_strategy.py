@@ -597,12 +597,13 @@ def roles(strategy: dict, profile_key: str) -> dict[str, dict]:
 
 # --- the plan of one /work run ----------------------------------------------------------------------
 
-MAIN_MEMBERS = {"plan": "agy-planner", "plan_review": "plan-reviewer", "dev": "codex-dev",
-                "frontend": "frontend-dev", "review": "claude-review"}
+# Member names say the job, never a runner: the strategy decides who runs each step.
+MAIN_MEMBERS = {"plan": "planner", "plan_review": "plan-reviewer", "dev": "developer",
+                "frontend": "frontend-dev", "review": "reviewer"}
 OWN_MEMBERS = {"plan_alt": "alt-planner", "plan_merge": "plan-lead", "design": "designer",
                "copy_review": "copy-reviewer", "design_final": "design-lead", "fix": "fixer", "fix_frontend": "fe-fixer"}
-MEMBER_ORDER = ("agy-planner", "alt-planner", "copy-reviewer", "plan-reviewer", "plan-lead", "designer", "design-lead",
-                "codex-dev", "fixer", "frontend-dev", "fe-fixer", "claude-review")
+MEMBER_ORDER = ("planner", "alt-planner", "copy-reviewer", "plan-reviewer", "plan-lead", "designer", "design-lead",
+                "developer", "fixer", "frontend-dev", "fe-fixer", "reviewer")
 RUNNER_TAGS = {"offiagy": "AGY", "officlaude": "Claude", "codex": "Codex", "hermes": "Hermes"}
 FLOW_NAMES = {"codex": "Codex", "hermes": "Hermes"}
 
@@ -647,7 +648,7 @@ def short_label(actor: dict, prefs: dict) -> str:
 def _member_text(name: str, *, dual: bool, split: bool, fix_by: str, rounds: int,
                  read_only: bool = False) -> tuple[str, str, str]:
     """(role, kind, focus) of a /work member."""
-    if name == "agy-planner":
+    if name == "planner":
         if read_only:
             return "分析", "ui", "读代码与现状，给出结论与依据"
         return ("方案顾问" if dual else "规划", "ui",
@@ -656,12 +657,12 @@ def _member_text(name: str, *, dual: bool, split: bool, fix_by: str, rounds: int
         if read_only:
             return "结论核查", "code", "对照代码核查分析结论并定稿"
         return ("主控规划" if dual else "规划审阅", "code", "摸底、独立出方案、逐条对比合成与设计定稿" if dual else "核查并定稿实施规划")
-    if name == "codex-dev":
+    if name == "developer":
         return ("后端开发" if split else "开发", "codex",
                 "按派活单完成成块后端代码与单元测试并交回执" if split else "按规划完成前后端代码与测试，交开发回执")
     if name == "frontend-dev":
         return "前端开发", "ui", "读后端改动与回执，按规划与设计稿完成前端实现、联调与前端测试并交回执"
-    if name == "claude-review":
+    if name == "reviewer":
         if fix_by == "reviewer":
             return ("审阅修复", "code",
                     "审阅前后端全部改动、直接修掉发现的问题并跑受影响测试" if split else "审阅开发改动、直接修掉发现的问题并跑测试")

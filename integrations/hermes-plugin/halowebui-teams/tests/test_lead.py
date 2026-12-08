@@ -398,14 +398,14 @@ def test_a_task_the_lead_adds_for_a_work_member_keeps_its_configured_chain(pkg, 
     slug = created["board"]
     lead.fake.change.append({
         "reply": "补一个开发任务。",
-        "add_tasks": [{"key": "N1", "title": "补测试", "description": "补单测", "member": "codex-dev",
+        "add_tasks": [{"key": "N1", "title": "补测试", "description": "补单测", "member": "developer",
                        "depends_on": ["T2"]}],
     })
     entry = lead.mod.request_change(team_id, "再补个单测", owner=OWNER, actor="Ace")
     lead.mod.apply_change(team_id, entry["id"], owner=OWNER, actor="Ace")
     team = pkg.common.read_team(slug)
     added = next(e for e in team["tasks"].values() if e.get("change"))
-    assert added["member"] == "codex-dev" and added["chain"] == ["codex", "officlaude"]
+    assert added["member"] == "developer" and added["chain"] == ["codex", "officlaude"]
 
 
 def test_acceptance_sees_the_users_replies_to_members_but_not_lead_notes(pkg, team_id, plan_dict, lead):

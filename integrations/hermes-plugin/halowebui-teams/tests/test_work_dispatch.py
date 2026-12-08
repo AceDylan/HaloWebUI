@@ -337,7 +337,7 @@ def test_a_saved_strategy_reaches_the_team_its_cards_and_its_release(pkg, team_i
         dev = next(t for t in steps.values() if t["step"] == "dev")
         assert dev["settings"] == {"model": "gpt-6.2-astra", "effort": "xhigh"} and dev["step_label"] == "后端 / 全栈开发"
         assert [t["step"] for t in snap["tasks"]][-4:] == ["review", "fix", "fix_frontend", "review"]
-        assert next(m for m in snap["members"] if m["name"] == "codex-dev")["runner_settings"] == {
+        assert next(m for m in snap["members"] if m["name"] == "developer")["runner_settings"] == {
             "codex": {"model": "gpt-6.2-astra", "effort": "xhigh"}}
         # a later save does not change this team's frozen review before release
         cfg["audit"]["rounds"] = 3

@@ -184,7 +184,7 @@ def test_repo_change_is_promoted_whatever_the_notes_say(pkg, availability, lead)
     )
     assert plan["codex_review"] is False
     assert wf.skips_codex_review("work", plan) is True
-    assert [m["name"] for m in plan["members"]] == ["agy-planner", "codex-dev", "claude-review"]
+    assert [m["name"] for m in plan["members"]] == ["planner", "developer", "reviewer"]
     assert len(plan["tasks"]) == 3
     assert "自动切入工作流（/work · 快速精简）" in plan["summary"]
     assert plan["lead_model"]["model"] == "gpt-chat"  # the model that judged it, not a placeholder
@@ -222,21 +222,21 @@ def test_runners_named_in_the_goal_survive_promotion(pkg, availability, lead, mo
     plan = _plan(pkg, "用 codex 修复 HaloWebUI 登录 bug")
     by = {m["name"]: m["executor"] for m in plan["members"]}
     assert (plan["workflow"], plan["work_preset"]) == ("work", "fast")
-    assert by == {"agy-planner": "offiagy", "codex-dev": "codex", "claude-review": "officlaude"}
+    assert by == {"planner": "offiagy", "developer": "codex", "reviewer": "officlaude"}
 
     lead.says(repo_change=True, name="reviewer", role="审阅", executor="reclaude")
     lead.answer["tasks"][0]["member"] = "reviewer"
     plan = _plan(pkg, "用 reclaude 审阅修复 HaloWebUI 改动")
     by = {m["name"]: m["executor"] for m in plan["members"]}
     assert (plan["workflow"], plan["work_preset"]) == ("work", "fast")
-    assert by["claude-review"] == "reclaude"
+    assert by["reviewer"] == "reclaude"
 
     lead.says(repo_change=True, name="planner", role="规划", kind="research", executor="agy")
     lead.answer["tasks"][0]["member"] = "planner"
     plan = _plan(pkg, "用 agy 规划 HaloWebUI 首页改造")
     by = {m["name"]: m["executor"] for m in plan["members"]}
     assert (plan["workflow"], plan["work_preset"]) == ("work", "fast")
-    assert by["agy-planner"] == "agy"
+    assert by["planner"] == "agy"
 
     # Named runner for coding whose family does NOT match /work fast dev step: lead's own plan stays
     # (prevents misassigning "用 agy 修改首页" to read-only planning while codex edits code)
@@ -256,7 +256,7 @@ def test_runners_named_in_the_goal_survive_promotion(pkg, availability, lead, mo
     plan = _plan(pkg, "用 reclaude 修复 HaloWebUI 登录 bug")
     by = {m["name"]: m["executor"] for m in plan["members"]}
     assert (plan["workflow"], plan["work_preset"]) == ("work", "fast")
-    assert by["codex-dev"] == "reclaude"
+    assert by["developer"] == "reclaude"
 
     # Compound role "前端开发与测试" with split_dev=True (frontend=offiagy, review=officlaude):
     # reclaude must NOT be misrouted to review while offiagy takes frontend development.
@@ -308,18 +308,18 @@ def test_replanning_a_promoted_plan_follows_the_feedback(pkg, availability, lead
     lead.says(repo_change=True)
     first = _plan(pkg, "修复 HaloWebUI 下拉框")
     assert (first["workflow"], first["work_preset"], first["promoted_from"]) == ("work", "fast", "auto")
-    assert [t["member"] for t in first["tasks"]] == ["agy-planner", "plan-reviewer", "codex-dev", "claude-review"]
+    assert [t["member"] for t in first["tasks"]] == ["planner", "plan-reviewer", "developer", "reviewer"]
     assert "拍板闸门" in first["tasks"][1]["description"]
 
     # Requirement feedback preserves configured /work fast stages, approval gate, and fallback chains
     lead.says(repo_change=True)
     refined = _plan(pkg, "修复 HaloWebUI 下拉框", feedback="补充验收条件：兼容移动端", previous=first)
     assert (refined["workflow"], refined["work_preset"], refined["promoted_from"]) == ("work", "fast", "auto")
-    assert [t["member"] for t in refined["tasks"]] == ["agy-planner", "plan-reviewer", "codex-dev", "claude-review"]
+    assert [t["member"] for t in refined["tasks"]] == ["planner", "plan-reviewer", "developer", "reviewer"]
     assert "拍板闸门" in refined["tasks"][1]["description"]
     assert "补充验收条件：兼容移动端" in refined["tasks"][0]["description"]
-    assert {m["name"]: m["fallback_chain"] for m in refined["members"]}["codex-dev"] == ["codex", "officlaude"]
-    assert "agy-planner" in lead.prompts[-1][-1]["content"]  # the lead saw the plan it adjusts
+    assert {m["name"]: m["fallback_chain"] for m in refined["members"]}["developer"] == ["codex", "officlaude"]
+    assert "planner" in lead.prompts[-1][-1]["content"]  # the lead saw the plan it adjusts
 
     # Whether to leave /work is the lead's call from the feedback (no keyword list): it is asked, with
     # the fallback of keeping the previous plan's way
@@ -394,30 +394,30 @@ def test_work_edit_plan_restore_auto_keeps_custom_fast_chain(pkg, availability, 
 
     lead.says(repo_change=True)
     plan = _plan(pkg, "修改 HaloWebUI 按钮")
-    dev = next(m for m in plan["members"] if m["name"] == "codex-dev")
+    dev = next(m for m in plan["members"] if m["name"] == "developer")
     assert dev["executor"] == "reclaude" and dev["fallback_chain"] == ["reclaude", "hermes"]
     assert dev["default_chain"] == ["reclaude", "hermes"]
 
     # Manual override locks executor and removes fallback_chain, but retains default_chain + recommended
     edited = {**plan, "members": [
-        {**m, "executor": "codex", "executor_source": "user"} if m["name"] == "codex-dev" else m
+        {**m, "executor": "codex", "executor_source": "user"} if m["name"] == "developer" else m
         for m in plan["members"]
     ]}
     manual, errors = pkg.plan.validate_plan(edited)
     assert not errors
-    dev_manual = next(m for m in manual["members"] if m["name"] == "codex-dev")
+    dev_manual = next(m for m in manual["members"] if m["name"] == "developer")
     assert dev_manual["executor"] == "codex" and dev_manual["executor_source"] == "user"
     assert "fallback_chain" not in dev_manual
     assert dev_manual["default_chain"] == ["reclaude", "hermes"] and dev_manual["recommended"] == "reclaude"
 
     # Restoring auto brings back the custom /work fast chain instead of falling back to kind default (codex)
     restored_raw = {**manual, "members": [
-        {**m, "executor_source": "auto"} if m["name"] == "codex-dev" else m
+        {**m, "executor_source": "auto"} if m["name"] == "developer" else m
         for m in manual["members"]
     ]}
     restored, errors = pkg.plan.validate_plan(restored_raw)
     assert not errors
-    dev_restored = next(m for m in restored["members"] if m["name"] == "codex-dev")
+    dev_restored = next(m for m in restored["members"] if m["name"] == "developer")
     assert dev_restored["executor"] == "reclaude" and dev_restored["executor_source"] == "auto"
     assert dev_restored["fallback_chain"] == ["reclaude", "hermes"]
 
@@ -426,18 +426,18 @@ def test_work_edit_plan_restore_auto_keeps_custom_fast_chain(pkg, availability, 
         {k: v for k, v in m.items() if k != "default_chain"} for m in plan["members"]
     ]}
     legacy_manual, errors = pkg.plan.validate_plan({**legacy_raw, "members": [
-        {**m, "executor": "codex", "executor_source": "user"} if m["name"] == "codex-dev" else m
+        {**m, "executor": "codex", "executor_source": "user"} if m["name"] == "developer" else m
         for m in legacy_raw["members"]
     ]})
     assert not errors
-    lm_dev = next(m for m in legacy_manual["members"] if m["name"] == "codex-dev")
+    lm_dev = next(m for m in legacy_manual["members"] if m["name"] == "developer")
     assert lm_dev["default_chain"] == ["reclaude", "hermes"] and lm_dev["recommended"] == "reclaude"
     legacy_auto, errors = pkg.plan.validate_plan({**legacy_manual, "members": [
-        {**m, "executor_source": "auto"} if m["name"] == "codex-dev" else m
+        {**m, "executor_source": "auto"} if m["name"] == "developer" else m
         for m in legacy_manual["members"]
     ]})
     assert not errors
-    la_dev = next(m for m in legacy_auto["members"] if m["name"] == "codex-dev")
+    la_dev = next(m for m in legacy_auto["members"] if m["name"] == "developer")
     assert la_dev["executor"] == "reclaude" and la_dev["fallback_chain"] == ["reclaude", "hermes"]
 
 
@@ -454,7 +454,7 @@ def test_auto_promotion_respects_custom_work_fast_preset_config(pkg, availabilit
     assert (plan["workflow"], plan["work_preset"], plan["promoted_from"]) == ("work", "fast", "auto")
     assert plan["codex_review"] is True
     assert wf.skips_codex_review("work", plan) is False
-    assert [t["member"] for t in plan["tasks"]] == ["agy-planner", "plan-reviewer", "codex-dev", "claude-review"]
+    assert [t["member"] for t in plan["tasks"]] == ["planner", "plan-reviewer", "developer", "reviewer"]
 
 
 def test_chosen_template_keeps_the_chosen_lead_model(pkg, availability):
@@ -533,14 +533,14 @@ def test_work_workflow_plans_with_agy_builds_with_codex_reviews_with_claude(pkg,
     assert plan["title"].startswith("工作：")
     assert plan["codex_review"] is False
     by = {m["name"]: m for m in plan["members"]}
-    assert by["agy-planner"]["executor"] == "offiagy" and by["agy-planner"]["executor_source"] == "auto"
+    assert by["planner"]["executor"] == "offiagy" and by["planner"]["executor_source"] == "auto"
     assert by["plan-reviewer"]["executor"] == "officlaude" and by["plan-reviewer"]["executor_source"] == "auto"
-    assert by["codex-dev"]["executor"] == "codex"
+    assert by["developer"]["executor"] == "codex"
     assert by["frontend-dev"]["executor"] == "offiagy" and by["frontend-dev"]["executor_source"] == "auto"
-    assert by["claude-review"]["executor"] == "officlaude" and by["claude-review"]["executor_source"] == "auto"
+    assert by["reviewer"]["executor"] == "officlaude" and by["reviewer"]["executor_source"] == "auto"
     tasks = {t["key"]: t for t in plan["tasks"]}
     assert [tasks[k]["member"] for k in ("T1", "T2", "T3", "T4", "T5")] == [
-        "agy-planner", "plan-reviewer", "codex-dev", "frontend-dev", "claude-review"
+        "planner", "plan-reviewer", "developer", "frontend-dev", "reviewer"
     ]
     assert tasks["T2"]["depends_on"] == ["T1"] and tasks["T3"]["depends_on"] == ["T2"]
     assert tasks["T4"]["depends_on"] == ["T3"] and tasks["T5"]["depends_on"] == ["T4"]
@@ -554,7 +554,7 @@ def test_work_workflow_plans_with_agy_builds_with_codex_reviews_with_claude(pkg,
 
     # Backend-only goal skips frontend-dev while keeping split backend + review.
     backend = pkg.plan.propose_plan("纯后端接口优化", "/tmp/ws", workflow="work", project=proj)["plan"]
-    assert [t["member"] for t in backend["tasks"]] == ["agy-planner", "plan-reviewer", "codex-dev", "claude-review"]
+    assert [t["member"] for t in backend["tasks"]] == ["planner", "plan-reviewer", "developer", "reviewer"]
     assert all(m["name"] != "frontend-dev" for m in backend["members"])
 
 
@@ -564,16 +564,16 @@ def test_work_workflow_falls_back_in_family_unless_a_runner_is_named(pkg, availa
     availability.down["offiagy"] = "没登录"
     plan = pkg.plan.propose_plan("修个 bug", "/tmp/ws", workflow="work", project=proj)["plan"]
     by = {m["name"]: m for m in plan["members"]}
-    assert by["claude-review"]["executor"] == "officlaude" and by["claude-review"]["runner"] == "cchclaude"
-    assert by["agy-planner"]["executor"] == "offiagy" and by["agy-planner"]["runner"] == "agy"
+    assert by["reviewer"]["executor"] == "officlaude" and by["reviewer"]["runner"] == "cchclaude"
+    assert by["planner"]["executor"] == "offiagy" and by["planner"]["runner"] == "agy"
 
     availability.down["cchclaude"] = "维护中"
     plan = pkg.plan.propose_plan("修个 bug", "/tmp/ws", workflow="work", project=proj,
                                  runner_prefs={"claude": "cchclaude"})["plan"]
     by = {m["name"]: m for m in plan["members"]}
     assert plan["runner_prefs"] == {"claude": "cchclaude"}
-    assert by["claude-review"]["executor"] == "cchclaude" and by["claude-review"]["executor_source"] == "user"
-    assert by["claude-review"].get("runner") != "anyclaude"  # named: never walks on to the next Claude
+    assert by["reviewer"]["executor"] == "cchclaude" and by["reviewer"]["executor_source"] == "user"
+    assert by["reviewer"].get("runner") != "anyclaude"  # named: never walks on to the next Claude
 
 
 def test_work_without_a_project_is_planned_free_form_in_a_fresh_directory(pkg, availability, lead):
@@ -665,15 +665,15 @@ def test_work_plan_review_is_a_dependency_and_cli_prefs_lock_by_primary_family(p
     plan, errors = pkg.plan.validate_plan(raw)
     assert not errors
     assert plan["layers"] == [["T1"], ["T2"], ["T3"], ["T4"]]
-    assert [task["member"] for task in plan["tasks"]] == ["agy-planner", "plan-reviewer", "codex-dev", "claude-review"]
+    assert [task["member"] for task in plan["tasks"]] == ["planner", "plan-reviewer", "developer", "reviewer"]
     assert all(word in plan["tasks"][1]["description"] for word in (".halo/plan.md", ".halo/plan-review.md", "QUESTION:"))
     assert ".halo/plan-review.md" in plan["tasks"][2]["description"]
     assert "officlaude" in plan["summary"] and "审阅规划" in plan["summary"]
     by = {m["name"]: m for m in plan["members"]}
-    assert by["agy-planner"]["executor"] == by["agy-planner"]["recommended"] == "agy"
-    assert by["agy-planner"]["runner"] == by["codex-dev"]["runner"] == "officlaude"
-    assert by["claude-review"]["runner"] is None
-    assert by["claude-review"]["fallback_chain"] == ["cchclaude"]
+    assert by["planner"]["executor"] == by["planner"]["recommended"] == "agy"
+    assert by["planner"]["runner"] == by["developer"]["runner"] == "officlaude"
+    assert by["reviewer"]["runner"] is None
+    assert by["reviewer"]["fallback_chain"] == ["cchclaude"]
 
     preview, _ = pkg.plan.validate_plan(raw, check_runners=False)
     assert preview["members"][0]["executor"] == preview["members"][0]["recommended"] == "agy"
@@ -681,7 +681,7 @@ def test_work_plan_review_is_a_dependency_and_cli_prefs_lock_by_primary_family(p
     plan, errors = pkg.plan.validate_plan(locked)
     assert not errors
     for m in plan["members"]:
-        if m["name"] in ("plan-reviewer", "claude-review"):
+        if m["name"] in ("plan-reviewer", "reviewer"):
             assert m["executor"] == "reclaude" and m["executor_source"] == "user"
             assert m["runner"] is None and "fallback_chain" not in m
         else:
@@ -801,15 +801,15 @@ def test_work_deep_preset_combines_multi_model_stages_with_work_chains(pkg, avai
     tasks = {t["key"]: t for t in plan["tasks"]}
     assert len(tasks) == 10
     assert tasks["T2"]["depends_on"] == ["T1"] and tasks["T3"]["depends_on"] == ["T1"]
-    assert tasks["T2"]["member"] == "plan-reviewer" and tasks["T3"]["member"] == "agy-planner"
+    assert tasks["T2"]["member"] == "plan-reviewer" and tasks["T3"]["member"] == "planner"
     assert tasks["T4"]["depends_on"] == ["T2", "T3"] and "拍板闸门" in tasks["T4"]["description"]
-    assert tasks["T5"]["member"] == "plan-reviewer" and tasks["T6"]["member"] == "agy-planner"
-    assert tasks["T8"]["member"] == "codex-dev" and tasks["T9"]["member"] == "frontend-dev"
-    assert tasks["T10"]["member"] == "claude-review" and tasks["T10"]["depends_on"] == ["T9"]
+    assert tasks["T5"]["member"] == "plan-reviewer" and tasks["T6"]["member"] == "planner"
+    assert tasks["T8"]["member"] == "developer" and tasks["T9"]["member"] == "frontend-dev"
+    assert tasks["T10"]["member"] == "reviewer" and tasks["T10"]["depends_on"] == ["T9"]
     by = {m["name"]: m for m in plan["members"]}
     assert by["plan-reviewer"]["fallback_chain"] == ["officlaude", "anyclaude", "reclaude"]
     assert by["frontend-dev"]["fallback_chain"] == ["offiagy", "agy"]
-    assert by["claude-review"]["fallback_chain"] == ["officlaude", "anyclaude", "reclaude"]
+    assert by["reviewer"]["fallback_chain"] == ["officlaude", "anyclaude", "reclaude"]
 
     # Backend-only goal skips UI design review AND frontend-dev (7 tasks instead of 10).
     backend = pkg.plan.propose_plan("纯后端接口优化", "/tmp/ws", workflow="work", project=proj, work_preset="deep")["plan"]
@@ -840,10 +840,10 @@ def test_work_presets_are_independently_configurable_without_hardcoding(pkg, ava
     assert {m["name"]: m["executor"] for m in default_plan["members"]}["frontend-dev"] == "officlaude"
     assert deep_plan["codex_review"] is False
     deep_by = {m["name"]: m["executor"] for m in deep_plan["members"]}
-    assert deep_by["agy-planner"] == "codex" and deep_by["frontend-dev"] == "agy"
-    assert [t["member"] for t in fast_plan["tasks"]] == ["agy-planner", "plan-reviewer", "codex-dev", "claude-review"]
+    assert deep_by["planner"] == "codex" and deep_by["frontend-dev"] == "agy"
+    assert [t["member"] for t in fast_plan["tasks"]] == ["planner", "plan-reviewer", "developer", "reviewer"]
     fast_by = {m["name"]: m["executor"] for m in fast_plan["members"]}
-    assert fast_by["agy-planner"] == "hermes" and fast_by["codex-dev"] == "offiagy"
+    assert fast_by["planner"] == "hermes" and fast_by["developer"] == "offiagy"
 
 
 def test_work_fast_preset_overrides_enabled_modules_and_skips_codex_review(pkg, availability, monkeypatch):
@@ -858,7 +858,7 @@ def test_work_fast_preset_overrides_enabled_modules_and_skips_codex_review(pkg, 
     assert plan["work_preset"] == "fast"
     assert plan["codex_review"] is False
     assert workflow.skips_codex_review("work", plan) is True
-    assert [t["member"] for t in plan["tasks"]] == ["agy-planner", "codex-dev", "claude-review"]
+    assert [t["member"] for t in plan["tasks"]] == ["planner", "developer", "reviewer"]
 
 
 def test_work_modular_flags_persisted_onto_team_board_for_deploy_review(pkg, team_id, availability, monkeypatch):

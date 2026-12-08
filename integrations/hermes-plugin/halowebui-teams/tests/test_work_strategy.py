@@ -237,7 +237,7 @@ def test_author_fixes_split_with_two_rereviews(pkg, ws):
         "AGY 读改动并写前端", "Claude 审阅并列出问题（不改代码）",
         "Codex 修复审阅问题（后端）·第 1 轮", "AGY 修复审阅问题（前端）·第 1 轮", "Claude 复审修复结果（第 1 轮）",
         "Codex 修复审阅问题（后端）·第 2 轮", "AGY 修复审阅问题（前端）·第 2 轮", "Claude 复审修复结果（第 2 轮）"]
-    assert [t[1] for t in tail[2:4]] == ["codex-dev", "frontend-dev"]
+    assert [t[1] for t in tail[2:4]] == ["developer", "frontend-dev"]
     review_task = built["tasks"][-7]
     assert "本步只审阅、不改代码" in review_task["description"] and "【前端】" in review_task["description"]
     fix = built["tasks"][-6]
@@ -315,8 +315,8 @@ def test_a_named_fixer_and_finer_steps_get_members_of_their_own(pkg, ws):
     deep["review"].update(fix_by="fixer", fixer={"seat": "fix"}, split="together", rounds=1)
     built = ws.build(strategy, "deep")
     members = {m["name"]: m for m in built["members"]}
-    assert [m["name"] for m in built["members"]] == ["agy-planner", "alt-planner", "plan-reviewer", "codex-dev",
-                                                       "fixer", "frontend-dev", "claude-review"]
+    assert [m["name"] for m in built["members"]] == ["planner", "alt-planner", "plan-reviewer", "developer",
+                                                       "fixer", "frontend-dev", "reviewer"]
     alt = members["alt-planner"]
     assert alt["executor"] == "codex" and alt["fallback_chain"] == ["codex"] and alt["on_fail"] == "pause"
     assert alt["runner_settings"] == {"codex": {"effort": "xhigh"}}
@@ -337,9 +337,9 @@ def test_a_named_runner_locks_its_family_and_drops_other_runners_settings(pkg, w
     seats["backend"].update(model="gpt-6.2-astra")
     built = ws.build(strategy, "", prefs={"claude": "cchclaude", "codex": "codex"})
     members = {m["name"]: m for m in built["members"]}
-    assert members["claude-review"]["executor"] == "cchclaude" and "fallback_chain" not in members["claude-review"]
-    assert "runner_settings" not in members["claude-review"]  # set for officlaude, not the named cchclaude
-    assert members["codex-dev"]["runner_settings"] == {"codex": {"model": "gpt-6.2-astra"}}  # named = same runner
+    assert members["reviewer"]["executor"] == "cchclaude" and "fallback_chain" not in members["reviewer"]
+    assert "runner_settings" not in members["reviewer"]  # set for officlaude, not the named cchclaude
+    assert members["developer"]["runner_settings"] == {"codex": {"model": "gpt-6.2-astra"}}  # named = same runner
     assert built["strategy"]["roles"]["review"]["locked"] == "cchclaude"
 
 
@@ -348,7 +348,7 @@ def test_hermes_steps_pin_model_and_effort_on_the_task(pkg, ws):
 
     strategy = ws.defaults()
     ws.seats_of(strategy)["planner"].update(runner="hermes", fallback=[], model="gpt-chat", effort="high")
-    member = next(m for m in ws.build(strategy, "")["members"] if m["name"] == "agy-planner")
+    member = next(m for m in ws.build(strategy, "")["members"] if m["name"] == "planner")
     assert member["model"] == "gpt-chat" and member["model_source"] == "user"
     cfg = {"model": {"default": "gpt-chat", "provider": "main"}}
     assert task_model(member, cfg) == {"model_override": "gpt-chat", "provider_override": None, "reasoning_effort": "high"}

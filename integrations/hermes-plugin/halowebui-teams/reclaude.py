@@ -579,8 +579,15 @@ def tick_board(slug: str, team: dict) -> None:
             task = kb().get_task(conn, task_id)
             if task is not None and task.claim_lock == CLAIMER:
                 follow(RUNNERS[assignee], slug, conn, team, task)
-        if team.get("archived") or team.get("state") != "running":
-            return
+    if team.get("archived") or team.get("state") != "running":
+        return
+    from . import review_skip
+
+    try:  # a review that just passed settles its fix rounds before they launch
+        review_skip.tick_board(slug, team)
+    except Exception:
+        logger.warning("halowebui-teams: review skip failed for %s", slug, exc_info=True)
+    with board_conn(slug) as conn:
         ready = conn.execute(
             "SELECT id, assignee FROM tasks WHERE status = 'ready' AND assignee IN " + _ASSIGNEES_SQL
             + " AND claim_lock IS NULL ORDER BY priority DESC, created_at"

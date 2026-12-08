@@ -68,7 +68,7 @@
 	let loadingSkills = false;
 
 	function toggleToolEnabled(toolId: string, enabled?: boolean) {
-		const nextEnabled = enabled ?? !tools?.[toolId]?.enabled;
+		const nextEnabled = enabled ?? !selectedToolIds.includes(toolId);
 		tools = {
 			...tools,
 			[toolId]: {
@@ -321,7 +321,7 @@
 
 								<div class=" shrink-0" on:click|stopPropagation>
 									<Switch
-										state={tools[toolId].enabled}
+										state={selectedToolIds.includes(toolId)}
 										ariaLabel={tools[toolId].name}
 										on:change={async (e) => {
 											toggleToolEnabled(toolId, e.detail);

@@ -123,6 +123,7 @@
 	} from '$lib/utils/web-search-mode';
 	import { getFunctionPipeRootId } from '$lib/utils/image-generation';
 	import { isDedicatedImageGenerationChatModel, pickChatImageModel } from '$lib/utils/chat-image-mode';
+	import { resolveAutoToolIds, type AutoToolModelLike } from '$lib/utils/auto-tools';
 	import {
 		getModelWebSearchPreference,
 		resolveModelBuiltinWebSearchState
@@ -455,6 +456,7 @@
 
 	let selectedToolIds = [];
 	let toolSelectionTouched = false;
+	let toolAutoSelectActive = false;
 	let selectedSkillIds = [];
 	let skillSelectionTouched = false;
 	let imageGenerationEnabled = false;
@@ -2584,6 +2586,7 @@
 			files = [];
 			selectedToolIds = [];
 			toolSelectionTouched = false;
+			toolAutoSelectActive = false;
 			selectedSkillIds = [];
 			skillSelectionTouched = false;
 			hasPersistedComposerState = false;
@@ -2725,6 +2728,14 @@
 	}
 
 	$: if ($tools && (atSelectedModel || selectedModels)) {
+		modelsMap;
+		multiModelDiscussionEnabled;
+		hermesOptions;
+		toolAutoSelectActive;
+		hasPersistedComposerState;
+		toolSelectionTouched;
+		loading;
+		$config?.hermes_agent_model_ids;
 		setToolIds();
 	}
 
@@ -2741,22 +2752,38 @@
 
 	const setToolIds = async () => {
 		if (!$tools) {
-			tools.set(await getTools(localStorage.token));
+			const loadedTools = await getTools(localStorage.token).catch(() => null);
+			if (Array.isArray(loadedTools)) {
+				tools.set(loadedTools);
+			}
 		}
 
-		if (hasPersistedComposerState || toolSelectionTouched) {
+		if (loading || hasPersistedComposerState || toolSelectionTouched || !Array.isArray($tools)) {
 			return;
 		}
 
-		if (selectedModels.length !== 1 && !atSelectedModel) {
-			return;
-		}
+		const modelsList = Array.isArray(selectedModels) ? selectedModels : [];
+		const singleModelId =
+			!atSelectedModel && modelsList.length === 1 ? `${modelsList[0] ?? ''}`.trim() : '';
+		const hasEmptySelection = !atSelectedModel && modelsList.length === 1 && !singleModelId;
+		const multi =
+			(modelsList.length !== 1 && !atSelectedModel) ||
+			hasEmptySelection ||
+			(multiModelDiscussionEnabled && !atSelectedModel) ||
+			hermesOptions?.dispatch === 'discuss';
+		const model = multi ? null : (atSelectedModel ?? getModelById(singleModelId) ?? null);
 
-		const model = atSelectedModel ?? getModelById(selectedModels[0]);
-		if (model) {
-			selectedToolIds = (model?.info?.meta?.toolIds ?? []).filter((id) =>
-				$tools.find((t) => t.id === id)
-			);
+		const nextToolIds = resolveAutoToolIds({
+			current: selectedToolIds,
+			model: model as AutoToolModelLike | null,
+			multi,
+			tools: $tools,
+			hermesModelIds: $config?.hermes_agent_model_ids,
+			autoVault: toolAutoSelectActive
+		});
+
+		if (!sameIds(nextToolIds, selectedToolIds)) {
+			selectedToolIds = nextToolIds;
 		}
 	};
 
@@ -3424,6 +3451,7 @@
 		}
 
 		if (!chatIdProp) {
+			toolAutoSelectActive = true;
 			if (getNewChatStateInheritanceEnabled()) {
 				const input = readChatInputState(chatIdProp);
 				restoreChatInputDraft(input);
@@ -3984,6 +4012,7 @@
 		hasPersistedComposerState = false;
 		selectedToolIds = [];
 		toolSelectionTouched = false;
+		toolAutoSelectActive = true;
 		selectedSkillIds = [];
 		skillSelectionTouched = false;
 
@@ -4351,6 +4380,7 @@
 				activeAssistant = toChatAssistantSnapshot(chatContent?.assistant ?? null);
 				chatFiles = chatContent?.files ?? [];
 				hasPersistedComposerState = false;
+				toolAutoSelectActive = false;
 				hermesOptions = { ...EMPTY_HERMES_RUN_OPTIONS };
 				applyComposerState(chatContent?.composer_state, { markPersisted: true });
 				composerStatePersister.markPersisted(targetChatId, buildComposerStatePayload());

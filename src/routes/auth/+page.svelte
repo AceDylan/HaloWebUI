@@ -99,6 +99,7 @@
 	// Two-step sign-in: the password was right and the server wants the code.
 	let totpStep = false;
 	let totpCode = '';
+	/** @type {HTMLInputElement | null} */
 	let totpInput = null;
 
 	const signInHandler = async () => {

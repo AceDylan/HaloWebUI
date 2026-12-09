@@ -199,7 +199,7 @@ export const showControls = writable(false);
 export const showOverview = writable(false);
 // A citation opened beside the chat (desktop side pane) instead of in a dialog.
 export type CitationPaneState = {
-	citation: any;
+	citation: Record<string, unknown>;
 	claim: string;
 	showPercentage: boolean;
 	showRelevance: boolean;

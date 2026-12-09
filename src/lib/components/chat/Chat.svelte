@@ -968,7 +968,7 @@
 	// Chat Input
 	let prompt = '';
 	let chatFiles = [];
-	let files: any[] = [];
+	let files = [];
 	// The new chat goes into this project folder (在此分组新建对话).
 	let pendingFolder: { id: string; name: string } | null = null;
 	// A send is waiting for its attachments to finish uploading.
@@ -3869,7 +3869,9 @@
 		pendingFolder = null;
 		let folderModel: string | null = null;
 		if (options.folderId) {
-			const folder: any = await getFolderById(localStorage.token, options.folderId).catch(() => null);
+			const folder = (await getFolderById(localStorage.token, options.folderId).catch(
+				() => null
+			)) as { id: string; name: string; meta?: { project?: { model?: string } } } | null;
 			if (isStale()) return;
 			if (folder) {
 				pendingFolder = { id: folder.id, name: folder.name };

@@ -303,5 +303,5 @@ export const updateFolderProjectById = async (token: string, id: string, project
 		throw error;
 	}
 
-	return res;
+	return res as { meta?: { project?: FolderProject } } | null;
 };

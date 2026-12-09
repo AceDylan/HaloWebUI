@@ -37,15 +37,15 @@ const waitFor = async <T>(probe: () => T | null | undefined | false, label: stri
 };
 const button = (text: string) =>
 	Array.from(document.body.querySelectorAll('button')).find(
-		(b: any) => b.textContent.trim() === text
-	) as any;
-const type = (input: any, value: string) => {
+		(b) => b.textContent?.trim() === text
+	) as HTMLButtonElement;
+const type = (input: HTMLInputElement, value: string) => {
 	input.value = value;
 	input.dispatchEvent(new Event('input'));
 };
 
-let TwoStepSignIn: any;
-let app: any;
+let TwoStepSignIn: typeof import('./TwoStepSignIn.svelte').default;
+let app: InstanceType<typeof TwoStepSignIn> | undefined;
 
 beforeAll(async () => {
 	TwoStepSignIn = (await import('./TwoStepSignIn.svelte')).default;
@@ -53,10 +53,12 @@ beforeAll(async () => {
 
 const mount = async () => {
 	const { writable } = await import('svelte/store');
-	const i18n = writable({ t: (key: string, o?: any) => (o?.count !== undefined ? `${key}:${o.count}` : key) });
+	const i18n = writable({
+		t: (key: string, o?: { count?: number }) => (o?.count !== undefined ? `${key}:${o.count}` : key)
+	});
 	const target = document.createElement('div');
 	document.body.appendChild(target);
-	app = new TwoStepSignIn({ target, context: new Map<string, any>([['i18n', i18n]]) });
+	app = new TwoStepSignIn({ target, context: new Map<string, unknown>([['i18n', i18n]]) });
 };
 
 afterEach(() => {
@@ -72,16 +74,18 @@ describe('TwoStepSignIn', () => {
 		await waitFor(() => button('Turn on'), 'turn-on button');
 		button('Turn on').click();
 
-		await waitFor(() => document.body.querySelector('svg'), 'QR code');
+		await waitFor(() => document.body.querySelector('img[src^="data:image/svg+xml"]'), 'QR code');
 		expect(document.body.textContent).toContain('JBSW Y3DP EHPK 3PXP');
-		const appLink = Array.from(document.body.querySelectorAll('a')).find((a: any) =>
+		const appLink = Array.from(document.body.querySelectorAll('a')).find((a) =>
 			a.getAttribute('href')?.startsWith('otpauth://')
 		);
 		expect(appLink).toBeTruthy();
 
 		api.enableTotp.mockResolvedValueOnce({ recovery_codes: ['abcde-fghij', 'kmnpq-rstuv'] });
 		api.status = { enabled: true, recovery_codes_left: 2 };
-		const [password, code] = Array.from(document.body.querySelectorAll('form input')) as any[];
+		const [password, code] = Array.from(
+			document.body.querySelectorAll('form input')
+		) as HTMLInputElement[];
 		type(password, 'secret-pass');
 		type(code, '123456');
 		document.body.querySelector('form')!.dispatchEvent(new Event('submit'));
@@ -100,7 +104,9 @@ describe('TwoStepSignIn', () => {
 		await waitFor(() => document.body.querySelector('form'), 'form');
 
 		api.disableTotp.mockRejectedValueOnce('TOTP_INVALID');
-		const [password, code] = Array.from(document.body.querySelectorAll('form input')) as any[];
+		const [password, code] = Array.from(
+			document.body.querySelectorAll('form input')
+		) as HTMLInputElement[];
 		type(password, 'secret-pass');
 		type(code, '000000');
 		document.body.querySelector('form')!.dispatchEvent(new Event('submit'));

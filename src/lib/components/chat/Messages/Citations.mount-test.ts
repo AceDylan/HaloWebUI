@@ -122,8 +122,8 @@ describe('Citations', () => {
 			'cited passage'
 		);
 		const jump = Array.from(document.body.querySelectorAll('a')).find(
-			(a: any) => a.textContent.trim() === 'Open at this passage'
-		) as any;
+			(a) => a.textContent?.trim() === 'Open at this passage'
+		);
 		expect(jump?.getAttribute('href')).toBe(
 			`https://b.example/two#:~:text=${encodeURIComponent('Text of page two')}`
 		);

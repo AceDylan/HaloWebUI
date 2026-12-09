@@ -29,7 +29,7 @@
 
 	let secret = '';
 	let otpauthUrl = '';
-	let qrSvg = '';
+	let qrSrc = '';
 	let password = '';
 	let code = '';
 	let recoveryCodes: string[] = [];
@@ -49,7 +49,7 @@
 		mode = 'idle';
 		secret = '';
 		otpauthUrl = '';
-		qrSvg = '';
+		qrSrc = '';
 		password = '';
 		code = '';
 	};
@@ -68,7 +68,9 @@
 			const qr = qrcode(0, 'M');
 			qr.addData(otpauthUrl);
 			qr.make();
-			qrSvg = qr.createSvgTag({ cellSize: 4, margin: 2, scalable: true });
+			qrSrc = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(
+				qr.createSvgTag({ cellSize: 4, margin: 2, scalable: true })
+			)}`;
 			recoveryCodes = [];
 			mode = 'setup';
 		} catch (error) {
@@ -83,16 +85,16 @@
 		busy = true;
 		try {
 			if (mode === 'setup') {
-				recoveryCodes = (await enableTotp(localStorage.token, password, code.trim())).recovery_codes;
+				recoveryCodes = (await enableTotp(localStorage.token, password, code.trim()))
+					.recovery_codes;
 				toast.success($i18n.t('Two-step sign-in is on. Other devices were signed out.'));
 			} else if (mode === 'disable') {
 				await disableTotp(localStorage.token, password, code.trim());
 				recoveryCodes = [];
 				toast.success($i18n.t('Two-step sign-in is off.'));
 			} else if (mode === 'renew') {
-				recoveryCodes = (
-					await renewTotpRecoveryCodes(localStorage.token, password, code.trim())
-				).recovery_codes;
+				recoveryCodes = (await renewTotpRecoveryCodes(localStorage.token, password, code.trim()))
+					.recovery_codes;
 				toast.success($i18n.t('New recovery codes made; the old ones no longer work.'));
 			}
 			reset();
@@ -130,7 +132,9 @@
 				{#if !loaded}
 					…
 				{:else if enabled}
-					{$i18n.t('On: signing in with the password also needs a code from your authenticator app.')}
+					{$i18n.t(
+						'On: signing in with the password also needs a code from your authenticator app.'
+					)}
 					{$i18n.t('{{count}} recovery codes left.', { count: recoveryLeft })}
 				{:else}
 					{$i18n.t('Off: the password alone signs in. Turn it on to also ask for a 6-digit code.')}
@@ -174,9 +178,13 @@
 			class="mt-3 rounded-xl border border-amber-300/60 bg-amber-50/70 p-3 dark:border-amber-500/30 dark:bg-amber-500/10"
 		>
 			<div class="text-xs font-medium text-amber-800 dark:text-amber-300">
-				{$i18n.t('Save these recovery codes now. Each one signs in once if you lose the authenticator; they are not shown again.')}
+				{$i18n.t(
+					'Save these recovery codes now. Each one signs in once if you lose the authenticator; they are not shown again.'
+				)}
 			</div>
-			<div class="mt-2 grid grid-cols-2 gap-x-4 gap-y-1 font-mono text-sm text-gray-800 dark:text-gray-100">
+			<div
+				class="mt-2 grid grid-cols-2 gap-x-4 gap-y-1 font-mono text-sm text-gray-800 dark:text-gray-100"
+			>
 				{#each recoveryCodes as recovery}
 					<span>{recovery}</span>
 				{/each}
@@ -195,7 +203,11 @@
 				<button class="halo-button" type="button" on:click={downloadCodes}>
 					{$i18n.t('Download')}
 				</button>
-				<button class="halo-button halo-button--primary" type="button" on:click={() => (recoveryCodes = [])}>
+				<button
+					class="halo-button halo-button--primary"
+					type="button"
+					on:click={() => (recoveryCodes = [])}
+				>
 					{$i18n.t('I saved them')}
 				</button>
 			</div>
@@ -210,17 +222,23 @@
 		>
 			{#if mode === 'setup'}
 				<div class="flex flex-col gap-3 sm:flex-row sm:items-start">
-					{#if qrSvg}
-						<div class="mx-auto w-40 shrink-0 rounded-lg bg-white p-1 sm:mx-0" aria-hidden="true">
-							{@html qrSvg}
-						</div>
+					{#if qrSrc}
+						<img
+							src={qrSrc}
+							alt=""
+							class="mx-auto block w-40 shrink-0 rounded-lg bg-white p-1 sm:mx-0"
+						/>
 					{/if}
 					<div class="min-w-0 space-y-2 text-xs text-gray-500 dark:text-gray-400">
 						<div>
-							{$i18n.t('Scan the code with an authenticator app (Google Authenticator, Microsoft Authenticator, Aegis…). On this phone, open it in the app or enter the key by hand.')}
+							{$i18n.t(
+								'Scan the code with an authenticator app (Google Authenticator, Microsoft Authenticator, Aegis…). On this phone, open it in the app or enter the key by hand.'
+							)}
 						</div>
 						<div class="flex items-center gap-2">
-							<code class="break-all rounded bg-gray-100 px-2 py-1 font-mono text-sm text-gray-800 dark:bg-gray-800 dark:text-gray-100">
+							<code
+								class="break-all rounded bg-gray-100 px-2 py-1 font-mono text-sm text-gray-800 dark:bg-gray-800 dark:text-gray-100"
+							>
 								{groupedSecret(secret)}
 							</code>
 							<button
@@ -234,7 +252,10 @@
 								{$i18n.t('Copy')}
 							</button>
 						</div>
-						<a class="inline-block underline hover:text-gray-700 dark:hover:text-gray-200" href={otpauthUrl}>
+						<a
+							class="inline-block underline hover:text-gray-700 dark:hover:text-gray-200"
+							href={otpauthUrl}
+						>
 							{$i18n.t('Open in the authenticator app')}
 						</a>
 					</div>
@@ -275,7 +296,9 @@
 			<div class="flex justify-end gap-1.5">
 				<button class="halo-button" type="button" on:click={reset}>{$i18n.t('Cancel')}</button>
 				<button
-					class="halo-button {mode === 'disable' ? 'halo-button--danger' : 'halo-button--primary'} disabled:opacity-50"
+					class="halo-button {mode === 'disable'
+						? 'halo-button--danger'
+						: 'halo-button--primary'} disabled:opacity-50"
 					type="submit"
 					disabled={busy || !password || !code.trim()}
 				>

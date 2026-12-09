@@ -169,7 +169,7 @@
 	}
 
 	// Beside the chat at desktop width (the answer stays readable), else a dialog.
-	function openCitation(citation: any, claim = '') {
+	function openCitation(citation: Record<string, unknown>, claim = '') {
 		if ($citationPaneAvailable) {
 			citationPane.set({ citation, claim, showPercentage, showRelevance });
 			showControls.set(true);

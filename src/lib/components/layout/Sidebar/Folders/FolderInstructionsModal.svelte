@@ -3,7 +3,7 @@
 	// starts with, knowledge searched for every chat in it, and project memories
 	// (backend/open_webui/utils/folder_instructions.py).
 	import HaloDialogHeader from '$lib/components/common/HaloDialogHeader.svelte';
-	import { getContext, createEventDispatcher } from 'svelte';
+	import { getContext, createEventDispatcher, type ComponentType } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import { formatError } from '$lib/utils/format-error';
 
@@ -37,12 +37,17 @@
 
 	let text = '';
 	let model = '';
-	let selectedKnowledge: any[] = [];
+	let selectedKnowledge: {
+		id?: string;
+		name?: string;
+		description?: string;
+		legacy?: boolean;
+	}[] = [];
 	let memories: { id?: string; content: string; created_at?: number }[] = [];
 	let newMemory = '';
 	// The picker (and what it pulls in, down to the reply renderer) loads when the dialog
 	// opens: this dialog sits in the sidebar, which is part of the first page load.
-	let Knowledge: any = null;
+	let Knowledge: ComponentType | null = null;
 	let saving = false;
 	let openedFor: string | null = null;
 
@@ -77,15 +82,21 @@
 		if (picker) Knowledge = picker.default;
 	};
 
-	$: chatModels = ($models ?? []).filter((m: any) => m?.id && !m?.info?.meta?.hidden);
+	$: chatModels = ($models ?? []).filter(
+		(m) => m?.id && !(m?.info?.meta as { hidden?: boolean } | undefined)?.hidden
+	);
 	// A saved model that is no longer offered still shows, so saving keeps it visible.
-	$: modelMissing = Boolean(model) && !chatModels.some((m: any) => m.id === model);
+	$: modelMissing = Boolean(model) && !chatModels.some((m) => m.id === model);
 
 	const addMemory = () => {
 		const content = newMemory.replace(/\s+/g, ' ').trim();
 		if (!content) return;
 		if (memories.length >= MAX_MEMORIES) {
-			toast.error(tr('项目记忆最多 {{count}} 条', 'At most {{count}} project memories', { count: MAX_MEMORIES }));
+			toast.error(
+				tr('项目记忆最多 {{count}} 条', 'At most {{count}} project memories', {
+					count: MAX_MEMORIES
+				})
+			);
 			return;
 		}
 		memories = [...memories, { content }];
@@ -96,16 +107,21 @@
 		if (saving) return;
 		const value = text.trim();
 		const knowledge = selectedKnowledge
-			.filter((item) => item?.id && !item?.legacy)
-			.slice(0, MAX_KNOWLEDGE)
-			.map((item) => ({ id: item.id, name: item.name, description: item.description }));
+			.flatMap((item) =>
+				item?.id && !item?.legacy
+					? [{ id: item.id, name: item.name, description: item.description }]
+					: []
+			)
+			.slice(0, MAX_KNOWLEDGE);
 		if (selectedKnowledge.some((item) => item?.legacy)) {
-			toast.warning(tr('旧版文档集合不能挂到项目上，已跳过', 'Legacy collections cannot be attached; skipped'));
+			toast.warning(
+				tr('旧版文档集合不能挂到项目上，已跳过', 'Legacy collections cannot be attached; skipped')
+			);
 		}
 		saving = true;
 		try {
 			await updateFolderSystemPromptById(localStorage.token, folderId, value === '' ? null : value);
-			const updated: any = await updateFolderProjectById(localStorage.token, folderId, {
+			const updated = await updateFolderProjectById(localStorage.token, folderId, {
 				model: model || null,
 				knowledge,
 				memories
@@ -130,10 +146,7 @@
 			{tr('项目设置', 'Project settings')}
 		</HaloDialogHeader>
 
-		<form
-			class="flex flex-col w-full px-5 pb-4 dark:text-gray-200"
-			on:submit|preventDefault={save}
-		>
+		<form class="flex flex-col w-full px-5 pb-4 dark:text-gray-200" on:submit|preventDefault={save}>
 			<div class="max-h-[min(70dvh,640px)] overflow-y-auto pr-1 flex flex-col gap-5">
 				<section>
 					<div class="text-sm font-medium">{tr('项目指令', 'Instructions')}</div>
@@ -173,7 +186,9 @@
 						class="mt-2 w-full rounded-xl border border-gray-200 bg-transparent px-3 py-2 text-sm outline-hidden dark:border-gray-800 dark:bg-gray-900"
 						bind:value={model}
 					>
-						<option value="">{tr('不指定（沿用平时的默认模型）', 'None (your usual default)')}</option>
+						<option value=""
+							>{tr('不指定（沿用平时的默认模型）', 'None (your usual default)')}</option
+						>
 						{#if modelMissing}
 							<option value={model}>{model} · {tr('当前不可用', 'unavailable')}</option>
 						{/if}
@@ -233,7 +248,10 @@
 							class="min-w-0 flex-1 rounded-xl border border-gray-200 bg-transparent px-3 py-1.5 text-sm outline-hidden dark:border-gray-800"
 							bind:value={newMemory}
 							maxlength={MAX_MEMORY_CHARS}
-							placeholder={tr('例如：部署一律走 deploy.sh，不在本机构建', 'e.g. Deploy only through deploy.sh')}
+							placeholder={tr(
+								'例如：部署一律走 deploy.sh，不在本机构建',
+								'e.g. Deploy only through deploy.sh'
+							)}
 							on:keydown={(e) => {
 								if (e.key === 'Enter' && !e.isComposing) {
 									e.preventDefault();

@@ -13,17 +13,25 @@ describe('send after upload', () => {
 	it('is ready once every upload settles', async () => {
 		const files = [{ status: 'uploading' }];
 		setTimeout(() => (files[0].status = 'uploaded'), 20);
-		await expect(waitForUploads(() => files, () => false, { intervalMs: 5 })).resolves.toBe(
-			'ready'
-		);
+		await expect(
+			waitForUploads(
+				() => files,
+				() => false,
+				{ intervalMs: 5 }
+			)
+		).resolves.toBe('ready');
 	});
 
 	it('is ready when the uploading file is removed', async () => {
-		let files: any[] = [{ status: 'uploading' }];
+		let files: { status: string }[] = [{ status: 'uploading' }];
 		setTimeout(() => (files = []), 20);
-		await expect(waitForUploads(() => files, () => false, { intervalMs: 5 })).resolves.toBe(
-			'ready'
-		);
+		await expect(
+			waitForUploads(
+				() => files,
+				() => false,
+				{ intervalMs: 5 }
+			)
+		).resolves.toBe('ready');
 	});
 
 	it('stops when cancelled or when the cap is reached', async () => {
@@ -31,10 +39,18 @@ describe('send after upload', () => {
 		let cancelled = false;
 		setTimeout(() => (cancelled = true), 20);
 		await expect(
-			waitForUploads(() => files, () => cancelled, { intervalMs: 5 })
+			waitForUploads(
+				() => files,
+				() => cancelled,
+				{ intervalMs: 5 }
+			)
 		).resolves.toBe('cancelled');
 		await expect(
-			waitForUploads(() => files, () => false, { intervalMs: 5, timeoutMs: 20 })
+			waitForUploads(
+				() => files,
+				() => false,
+				{ intervalMs: 5, timeoutMs: 20 }
+			)
 		).resolves.toBe('timeout');
 	});
 });

@@ -296,11 +296,7 @@ export const applyEvent = (run: AnswerRun | null, event: AnswerEvent): { run: An
 };
 
 /** The question with its answer, for handing to another mode as background. */
-export const answerContext = (run: AnswerRun): string => {
-	const who = run.assistant ? `「${run.assistant.name}」` : '助手';
-	const sources = (run.research?.sources ?? []).map((s) => `[${s.n}] ${s.title || s.url} ${s.url}`).join('\n');
-	return `问题：${run.question}\n\n${who}的回答：\n${run.answer.content}${sources ? `\n\n资料：\n${sources}` : ''}`;
-};
+export { answerDraft as answerContext } from '$lib/components/discuss/citation-handoff';
 
 export const QUICK: { title: string; hint: string; text: string }[] = [
 	{ title: '合同条款', hint: '会找或建一位合同审查助手', text: '租房合同里写「押金在退租后 60 天内退还，房屋有任何损坏从押金扣除」，这条对租客有什么风险？怎么改？' },

@@ -198,3 +198,41 @@ def test_deleted_or_moved_export_needs_confirmation_before_recreating(vs, tmp_pa
     copy = save({**payload, "confirm_revision": result["confirmation"]})
     assert copy["action"] == "created" and "手工移动.md" in helper.files
     assert save(payload)["path"] == copy["path"]
+
+
+def test_citation_protocol_persists_exact_sources_and_requires_confirmation_for_citation_only_revisions(vs, tmp_path):
+    helper = _fake_vault()
+    def save(**payload):
+        return vs.save_conclusion(payload, owner="u", run_dir=tmp_path, runner=helper)
+
+    ev = dict(web=[dict(n=3, title="证据", url="https://example.org/q?x=1#r")],
+              notes=[dict(title="选型", path="知识库/选型.md", verificationStatus="ai_draft")],
+              background=[dict(title="其他", url="https://other.example")], omitted=True)
+    p = dict(archive_protocol=3, source_kind="discuss", source_id="chat:round", title="评估",
+             content="结论 [3] 和《选型》。", question="问" * 8000, evidence=ev)
+    original = save(**p)
+    first = original["path"]
+    md = helper.files[first]
+    assert original["archive_protocol"] == 3 and original["action"] == "created"
+    assert "问" * 800 + "…" in md and "问" * 801 not in md
+    assert "原会话：`/discuss/chat` · 该轮 `round`" in md
+    assert "[3] 证据 <https://example.org/q?x=1#r>" in md and "`知识库/选型.md` · AI 整理 · 待核实" in md
+    assert "其他候选资料（未列为结论依据）" in md and "部分引用未能唯一对应" in md
+    assert "status: draft" in md and "status: verified" not in md
+    assert save(**p)["action"] == "deduped"
+    other = {**p, "evidence": {**ev, "notes": [{"title": "选型", "path": "项目/选型.md", "verificationStatus": "human_verified"}]}}
+    confirm = save(**other)
+    assert confirm["archive_protocol"] == 3 and confirm["action"] == "confirmation_required" and len(helper.files) == 1
+    new = save(**other, confirm_revision=confirm["confirmation"])
+    assert new["path"] != first and helper.files[first] == md
+    assert "笔记作者标记：已人工核实" in helper.files[new["path"]] and "status: draft" in helper.files[new["path"]]
+
+
+def test_evidence_renderer_never_guesses_or_shortens_a_destination(vs):
+    md = "\n".join(vs._evidence_lines({
+        "web": [{"n": 1, "url": "https://a.example"}, {"n": 1, "url": "https://b.example"},
+                {"n": 3, "url": "https://u:p@example.org/a"}],
+        "notes": [{"title": "选型", "path": "../外部.md"}],
+        "background": [{"url": "https://example.org/ok", "title": "[链接](no)"}]}))
+    assert "部分引用未能唯一对应" in md and "其他候选资料" in md
+    assert not any(x in md for x in ["a.example", "b.example", "u:p", "外部.md", "[链接](no)"])

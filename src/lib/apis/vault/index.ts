@@ -25,6 +25,13 @@ export type VaultNote = {
 
 export type VaultSaveCategory = 'knowledge' | 'travel' | 'video' | 'inbox';
 
+export type ArchiveEvidence = {
+	web: Array<{ n: number; title: string; url: string }>;
+	background: Array<{ title: string; url: string }>;
+	notes: Array<{ title: string; path: string; verificationStatus?: VaultVerification }>;
+	omitted: boolean;
+};
+
 export type SaveVaultNotePayload = {
 	title: string;
 	content: string;
@@ -35,7 +42,8 @@ export type SaveVaultNotePayload = {
 	sources?: Array<{ title?: string; url?: string }>;
 	illustration_url?: string;
 	idempotency_key?: string;
-	archive_protocol?: 2;
+	archive_protocol?: 2 | 3;
+	evidence?: ArchiveEvidence;
 	confirm_revision?: string;
 };
 
@@ -45,7 +53,7 @@ export type SaveVaultNoteResult = {
 	category: VaultSaveCategory;
 	label: string;
 	action: 'created' | 'deduped' | 'confirmation_required';
-	archive_protocol?: 2;
+	archive_protocol?: 2 | 3;
 	confirmation?: string;
 	uncertain?: boolean;
 };
@@ -81,7 +89,7 @@ export const saveVaultNote = async (token: string, payload: SaveVaultNotePayload
 		method: 'POST',
 		body: JSON.stringify(payload)
 	});
-	if (payload.archive_protocol === 2 && result.archive_protocol !== 2) {
+	if (payload.archive_protocol && result.archive_protocol !== payload.archive_protocol) {
 		throw new Error('归档插件未更新，无法确认存入的是哪一版。请先核对笔记，再更新 Hermes 插件。');
 	}
 	return result;

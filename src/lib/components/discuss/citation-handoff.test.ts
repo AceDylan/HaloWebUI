@@ -43,3 +43,34 @@ describe.each(['chat', 'answer'] as const)('%s discussion handoff', (target) => 
 		expect(discussionDraft(make('普通结论。'), target)).not.toMatch(/引用的资料|部分引用/);
 	});
 });
+
+it('reserves complete, cited rows for a long answer passed to either destination draft', async () => {
+	const { answerContinuation } = await import('./citation-handoff');
+	const { goalWithBackground, handOff, takeHandoff } = await import('$lib/utils/handoff');
+	const { research } = make('');
+	const run = { question: '问'.repeat(8000), assistant: { name: '助手' }, answer: { content: '结论 [3]。' + '文'.repeat(22000) }, research };
+
+	const map = new Map<string, string>();
+	const storage = { getItem: (k: string) => map.get(k) ?? null, removeItem: (k: string) => map.delete(k), setItem: (k: string,v: string) => { map.set(k,v); } };
+	for (const to of ['discuss', 'teams'] as const) {
+		const entry = answerContinuation(run as import('$lib/apis/answers').AnswerRun, to);
+		handOff(storage, { to, ...entry, from: { kind: 'answer', id: 'abc', title: '精答' } });
+		const got = takeHandoff(storage, to)!;
+		expect(got.send).toBe(false);
+		expect(got.context.length).toBeLessThanOrEqual(HANDOFF_CONTEXT_MAX);
+		expect(got.context).toContain('[3] 真实 来源 ' + url);
+		expect(got.context).not.toContain('unused.example');
+		expect(got.context).toContain('全文见原精答');
+		expect(got.from?.id).toBe('abc');
+		if (to === 'teams') expect(goalWithBackground(got.text, got.context, got.from)).toContain(got.context);
+	}
+});
+
+it('matches a prose link by exact URL only when its original number is unique', async () => {
+	const { citationEvidence } = await import('./citation-handoff');
+	const sources = [{ n: 4, title: '原文', url, excerpt: '' }];
+	const body = `参考 [官方文档](${url})。`;
+	expect(citationEvidence(body, sources).web).toEqual([{ n: 4, title: '原文', url }]);
+	expect(citationEvidence(body, [...sources, { ...sources[0], n: 6 }])).toMatchObject({ omitted: true, web: [] });
+	expect(citationEvidence(`!改用 [9](${url})`, sources)).toMatchObject({ omitted: true, web: [] });
+});

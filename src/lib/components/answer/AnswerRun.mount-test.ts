@@ -483,7 +483,7 @@ it('asks before saving an illustrated revision from the finished answer', async 
 		const change = Boolean(body.illustration_url);
 		const accepted = body.confirm_revision === cert;
 		return new Response(JSON.stringify({
-			archive_protocol: 2, ok: !change || accepted,
+			archive_protocol: 3, ok: !change || accepted,
 			path: accepted ? '知识库/新版.md' : '知识库/原版.md', category: 'knowledge', label: '知识库',
 			action: change && !accepted ? 'confirmation_required' : 'created',
 			...(change && !accepted ? { confirmation: cert } : {})
@@ -493,7 +493,12 @@ it('asks before saving an illustrated revision from the finished answer', async 
 	stores.user.subscribe((value: unknown) => (oldUser = value))();
 	try {
 		stores.user.set({ role: 'admin', id: 'u1' });
-		const done = created({ status: 'done', answer: { status: 'done', content: '第一版', endedAt: 8000 } });
+		const longQuestion = '问'.repeat(8000);
+		const done = created({ question: longQuestion, status: 'done', answer: { status: 'done', content: '第一版 [3]，参见《选型》。', endedAt: 8000 },
+			research: { status: 'done', queries: [], sources: [
+				{ n: 2, title: '其他', url: 'https://other.example', excerpt: '' },
+				{ n: 3, title: '原文', url: 'https://example.org', excerpt: '' }
+			] }, notes: [{ n: 1, title: '选型', path: '项目/选型.md', verificationStatus: 'ai_draft' }] });
 		api.getAnswer.mockResolvedValue(detail(done, { running: false }));
 		const root = await mount();
 		const click = async (sel: string) => {
@@ -509,8 +514,13 @@ it('asks before saving an illustrated revision from the finished answer', async 
 		await save();
 		await until(() => !!root.querySelector('[data-save-vault-revision]'), 5000);
 		expect(bodies).toHaveLength(2);
-		expect(bodies[1]).toMatchObject({ source_kind: 'answer', source_id: 'chat1', archive_protocol: 2,
+		expect(bodies[1]).toMatchObject({ source_kind: 'answer', source_id: 'chat1', archive_protocol: 3,
 			illustration_url: '/api/v1/files/p1/content' });
+		expect(bodies[1]).toMatchObject({ question: longQuestion, evidence: {
+			web: [{ n: 3, title: '原文', url: 'https://example.org' }],
+			background: [{ title: '其他', url: 'https://other.example' }],
+			notes: [{ title: '选型', path: '项目/选型.md', verificationStatus: 'ai_draft' }]
+		} });
 		expect(bodies[1].confirm_revision).toBeUndefined();
 		await click('[data-save-vault-revision] button:last-child'); // Cancel must not write.
 		expect(bodies).toHaveLength(2);

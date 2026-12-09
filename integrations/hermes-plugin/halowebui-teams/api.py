@@ -213,12 +213,18 @@ async def _notify(request):
     return _json_response(result)
 
 
-async def _vault_save(request):
+async def _vault_save(request, *, protocol3=False):
     from . import vault_save
 
     data = await _body(request)
     owner = _owner(request) or "admin"
+    if (data.get("archive_protocol") == 3) != protocol3:
+        return _error(400, "归档协议与入口不匹配")
     return _json_response(await asyncio.to_thread(vault_save.save_conclusion, data, owner=owner))
+
+
+async def _vault_save_v3(request):
+    return await _vault_save(request, protocol3=True)
 
 
 async def _snapshot(request):
@@ -719,6 +725,7 @@ def install(app: Any, adapter: Any) -> None:
     router.add_post(base + "/plan", _wrap(adapter, _plan))
     router.add_post(base + "/inspect", _wrap(adapter, _inspect))
     router.add_post(base + "/vault-save", _wrap(adapter, _vault_save))
+    router.add_post(base + "/vault-save/v3", _wrap(adapter, _vault_save_v3))
     router.add_post(base + "/notify", _wrap(adapter, _notify))
     router.add_post(base + "/studio-ask", _wrap(adapter, _studio_ask_start))
     router.add_get(base + "/studio-ask/{job_id:[0-9a-f]{32}}", _wrap(adapter, _studio_ask_get))

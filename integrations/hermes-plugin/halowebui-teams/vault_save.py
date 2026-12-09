@@ -17,6 +17,7 @@ from collections import OrderedDict
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from .teams import TeamError
 from .vault_archive import script_path
@@ -88,6 +89,64 @@ def _clean_url(url: str) -> str:
     return text[:400]
 
 
+def _evidence_url(raw) -> str:
+    # A complete HTTP(S) URL in Markdown autolink syntax. Never shorten or repair a destination.
+    if not isinstance(raw, str) or len(raw) > 2048 or re.search(r'[\s<>"`\\\x00-\x1f\x7f]', raw):
+        return ""
+    try:
+        u = urlsplit(raw)
+        return raw if u.scheme in ("http", "https") and u.hostname and u.username is None and u.password is None else ""
+    except ValueError:
+        return ""
+
+
+def _evidence_path(value) -> bool:
+    return (isinstance(value, str) and len(value) <= 1024 and value.endswith(".md")
+            and not re.search(r"[\\:|`<>#^\[\]\x00-\x1f\x7f]", value)
+            and not any(segment in ("", ".", "..") for segment in value.split("/")))
+
+
+def _evidence_title(row) -> str:
+    # Plain label, not another Markdown link or a new line of markup.
+    return re.sub(r"([\\\[\]_*~`<>|])", r"\\\1", " ".join(str(row.get("title") or "").split())[:120])
+
+
+def _evidence_lines(evidence: dict) -> list[str]:
+    result = []
+    omitted = bool(evidence.get("omitted"))
+    web = evidence.get("web") or []
+    seen = set()
+    for r in web:
+        n, url = r.get("n"), _evidence_url(r.get("url"))
+        if type(n) is not int or not 1 <= n <= 99 or not url or any(x.get("url") != url for x in web if x.get("n") == n):
+            omitted = True
+            continue
+        if n not in seen:
+            result.append(f"- [{n}] {_evidence_title(r)} <{url}>")
+            seen.add(n)
+    notes = evidence.get("notes") or []
+    labels = {"ai_draft": "AI 整理 · 待核实", "draft": "草稿 · 待核实", "human_verified": "笔记作者标记：已人工核实"}
+    for r in notes:
+        path = r.get("path")
+        if not _evidence_path(path) or any(x.get("path") != path for x in notes if x.get("title") == r.get("title")):
+            omitted = True
+            continue
+        label = labels.get(r.get("verificationStatus"))
+        result.append(f"- 《{_evidence_title(r)}》 · 引用时路径：`{path}`" + (f" · {label}" if label else ""))
+    if result:
+        result = ["", "### 结论实际引用（当次资料）", "", *result]
+    if omitted:
+        result.extend(["", "部分引用未能唯一对应到当次资料，未附链接或路径；请回原会话核对。"])
+    candidates = []
+    for r in evidence.get("background") or []:
+        url = _evidence_url(r.get("url"))
+        if url:
+            candidates.append(f"- {_evidence_title(r)} <{url}>")
+    if candidates:
+        result.extend(["", "### 其他候选资料（未列为结论依据）", "", *candidates])
+    return result
+
+
 def render_markdown(
     *,
     title: str,
@@ -98,6 +157,7 @@ def render_markdown(
     source_id: str = "",
     sources: list[dict[str, Any]] | None = None,
     illustration_url: str = "",
+    evidence: dict | None = None,
     today: str,
     now_str: str,
 ) -> str:
@@ -144,8 +204,13 @@ def render_markdown(
         + (f"，会话 `{source_id[:48]}`" if source_id else "")
         + "。",
     ])
+    if evidence is not None:
+        parts = source_id.split(":")
+        if all(re.fullmatch(r"[a-zA-Z0-9_-]{1,128}", p) for p in parts):
+            lines.append(f"- 原会话：`/{source_kind}/{parts[0]}`" + (f" · 该轮 `{parts[1]}`" if len(parts) == 2 else ""))
+        lines.extend(_evidence_lines(evidence))
     clean_sources = []
-    for item in (sources or [])[:MAX_SOURCES]:
+    for item in ([] if evidence is not None else (sources or []))[:MAX_SOURCES]:
         if not isinstance(item, dict):
             continue
         stitle = re.sub(r"\s+", " ", str(item.get("title") or "").strip())[:120]
@@ -240,6 +305,18 @@ def save_conclusion(
     illustration_url = str(payload.get("illustration_url") or "").strip()
     sources = payload.get("sources") if isinstance(payload.get("sources"), list) else []
 
+    protocol = 3 if payload.get("archive_protocol") == 3 else 2
+    evidence = payload.get("evidence")
+    if protocol == 3:
+        if (source_kind not in {"answer", "discuss"} or not re.fullmatch(r"[a-zA-Z0-9_-]+(?::[a-zA-Z0-9_-]+)?", source_id)
+                or not isinstance(evidence, dict)
+                or any(not isinstance(evidence.get(k), list) or len(evidence[k]) > cap
+                       or any(not isinstance(row, dict) for row in evidence[k])
+                       for k, cap in (("notes", 24), ("web", 32), ("background", 12)))):
+            raise TeamError(400, "引用归档缺少来源或引用格式错误")
+    elif evidence is not None:
+        raise TeamError(400, "归档引用需要新版协议")
+
     raw_key = str(payload.get("idempotency_key") or "").strip()[:160]
     if not raw_key and source_id:
         digest = hashlib.sha256(raw_content.strip().encode("utf-8")).hexdigest()[:12]
@@ -257,7 +334,7 @@ def save_conclusion(
         question=question,
         source_id=source_id,
         sources=sources,
-        illustration_url=illustration_url,
+        illustration_url=illustration_url, evidence=evidence,
         today=today,
         now_str=now_str,
     )
@@ -279,7 +356,7 @@ def save_conclusion(
     # or a client's claim about the revision. Includes sources, title and ready image.
     stable_md = render_markdown(title=title, content=raw_content, category=category,
         source_kind=source_kind, question=question, source_id=source_id, sources=sources,
-        illustration_url=illustration_url, today="", now_str="")
+        illustration_url=illustration_url, evidence=evidence, today="", now_str="")
     revision = _digest(stable_md)
     record_dir = rdir / "manual-receipts" / source_key
     with _receipt(record_dir) as record:
@@ -289,9 +366,9 @@ def save_conclusion(
             token = _digest([source_key, record.get("latest"), previous, revision])
             if payload.get("confirm_revision") == token:
                 return None
-            if payload.get("archive_protocol") != 2:
+            if payload.get("archive_protocol") not in (2, 3):
                 raise TeamError(409, f"已有旧版笔记 {previous}；请刷新前端后选择另存新版。")
-            return {**_result(category, previous, "confirmation_required"), "ok": False, "confirmation": token}
+            return {**_result(category, previous, "confirmation_required", protocol), "ok": False, "confirmation": token}
 
         def recorded(rel, rev):
             probe = runner(["show", rel, "--run-dir", str(record_dir)])
@@ -320,7 +397,7 @@ def save_conclusion(
             _checkpoint(path, record)
         if revision in versions:
             if recovered == revision or recorded(versions[revision], revision):
-                return _result(category, versions[revision], "deduped")
+                return _result(category, versions[revision], "deduped", protocol)
             prompt = confirm(versions[revision])
             if prompt:
                 return {**prompt, "uncertain": True}
@@ -350,15 +427,15 @@ def save_conclusion(
         record["latest"] = revision
         record.pop("pending", None)
         _checkpoint(path, record)
-        return _result(category, result["path"], "created")
+        return _result(category, result["path"], "created", protocol)
 
 
 def _digest(value) -> str:
     return hashlib.sha256(json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
 
 
-def _result(category, path, action):
-    return {"ok": True, "archive_protocol": 2, "path": path, "category": category,
+def _result(category, path, action, protocol=2):
+    return {"ok": True, "archive_protocol": protocol, "path": path, "category": category,
             "label": CATEGORIES[category]["label"], "action": action}
 
 

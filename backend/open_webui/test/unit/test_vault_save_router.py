@@ -54,3 +54,29 @@ def test_save_vault_note_maps_teams_error(monkeypatch):
         asyncio.run(vault_router.save_vault_note(SimpleNamespace(), form, SimpleNamespace(id="admin-1")))
     assert exc.value.status_code == 403
     assert "Hermes" in exc.value.detail
+
+
+@pytest.mark.parametrize("kind", ["answer", "discuss"])
+def test_long_question_source_evidence_uses_only_rich_plugin_route(monkeypatch, kind):
+    from pydantic import ValidationError
+
+    seen = []
+    async def target(*_):
+        return object()
+
+    async def call(_, method, path, **kwargs):
+        seen.append((method, path, kwargs["json_body"]))
+        raise TeamsError(404, "route missing")
+
+    monkeypatch.setattr(vault_router, "hermes_target", target)
+    monkeypatch.setattr(vault_router, "hermes_call", call)
+    payload = dict(title="x", content="结论 [3]", category="knowledge", source_id="c", source_kind=kind,
+                   archive_protocol=3, evidence={"web": [{"n": 3, "url": "https://example.org/doc"}], "notes": [], "background": []})
+    form = vault_router.SaveVaultNoteForm(**payload, question="q" * 8000)
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(vault_router.save_vault_note(object(), form, SimpleNamespace(id="u")))
+    assert exc.value.status_code == 503
+    assert [(m, p) for m, p, _ in seen] == [("POST", "/vault-save/v3")]  # never replay against v2
+    assert len(seen[0][2]["question"]) == 8000 and seen[0][2]["evidence"]["web"][0]["n"] == 3
+    with pytest.raises(ValidationError):
+        vault_router.SaveVaultNoteForm(**payload, question="q" * 8001)

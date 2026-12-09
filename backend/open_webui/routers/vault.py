@@ -26,17 +26,40 @@ class SaveVaultSource(BaseModel):
     url: Optional[str] = Field(default="", max_length=600)
 
 
+class EvidenceWeb(BaseModel):
+    title: str = Field(default="", max_length=120)
+    url: str = Field(min_length=1, max_length=2048)
+
+
+class CitedWeb(EvidenceWeb):
+    n: int = Field(ge=1, le=99)
+
+
+class EvidenceNote(BaseModel):
+    title: str = Field(min_length=1, max_length=120)
+    path: str = Field(min_length=1, max_length=1024)
+    verificationStatus: Optional[Literal["ai_draft", "draft", "human_verified", "marked_verified", "unknown"]] = None
+
+
+class ArchiveEvidence(BaseModel):
+    web: list[CitedWeb] = Field(max_length=32)
+    background: list[EvidenceWeb] = Field(max_length=12)
+    notes: list[EvidenceNote] = Field(max_length=24)
+    omitted: bool = False
+
+
 class SaveVaultNoteForm(BaseModel):
     title: str = Field(..., min_length=1, max_length=200)
     content: str = Field(..., min_length=1, max_length=36000)
     category: Literal["knowledge", "travel", "video", "inbox"] = "knowledge"
-    question: Optional[str] = Field(default="", max_length=1200)
+    question: Optional[str] = Field(default="", max_length=8000)
     source_kind: Literal["answer", "discuss", "chat", "team"] = "answer"
     source_id: Optional[str] = Field(default="", max_length=120)
     sources: list[SaveVaultSource] = Field(default_factory=list, max_length=12)
     illustration_url: Optional[str] = Field(default="", max_length=600)
     idempotency_key: Optional[str] = Field(default="", max_length=160)
-    archive_protocol: Optional[Literal[2]] = None
+    archive_protocol: Optional[Literal[2, 3]] = None
+    evidence: Optional[ArchiveEvidence] = None
     confirm_revision: Optional[str] = Field(default=None, pattern=r"^[a-f0-9]{64}$")
 
 
@@ -63,6 +86,11 @@ async def get_vault_note(path: str = Query(..., max_length=1024), user=Depends(g
 
 @router.post("/save")
 async def save_vault_note(request: Request, form_data: SaveVaultNoteForm, user=Depends(get_admin_user)):
+    rich = form_data.archive_protocol == 3
+    if rich != (form_data.evidence is not None) or rich and (
+        form_data.source_kind not in {"answer", "discuss"} or not form_data.source_id
+    ):
+        raise HTTPException(status_code=422, detail="引用归档需要完整的精答或讨论来源")
     if form_data.source_kind == "team":
         team = AgentTeams.get(form_data.source_id or "", user.id)
         if team is None:
@@ -74,9 +102,11 @@ async def save_vault_note(request: Request, form_data: SaveVaultNoteForm, user=D
         return await hermes_call(
             target,
             "POST",
-            "/vault-save",
+            "/vault-save/v3" if rich else "/vault-save",
             json_body=form_data.model_dump(),
             timeout=30,
         )
     except TeamsError as exc:
+        if rich and exc.status_code in (404, 405):
+            raise HTTPException(status_code=503, detail="Hermes 插件尚不支持带引用归档，请先更新插件；没有退回旧写入。")
         raise HTTPException(status_code=exc.status_code, detail=exc.detail)

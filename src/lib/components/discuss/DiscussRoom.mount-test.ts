@@ -606,3 +606,37 @@ describe('DiscussRoom', () => {
 		expect(target.querySelector('[data-step="research"]')!.textContent).toContain('1 个来源 · 部分未查完');
 	}, 90000);
 });
+
+it('archives only this round’s actual citations with an 8000 character question', async () => {
+	const source = {
+		...runningAsk(), id: 'selected', question: '问'.repeat(8000), status: 'done',
+		research: { status: 'done', queries: [], sources: [{ n: 4, title: '原文', url: 'https://example.org/doc', excerpt: 'x' }] },
+		notes: [{ n: 1, title: '选型', path: 'A/选型.md' }, { n: 2, title: '选型', path: 'B/选型.md' }],
+		conclusion: { status: 'done', content: '使用 [4]。另参见《选型》。', model: 'm-b', name: 'm-b' }
+	};
+	api.getDiscussion.mockResolvedValue(discussion(source));
+	let prior: unknown;
+	stores.user.subscribe((u: unknown) => (prior = u))();
+	const requests: Record<string, unknown>[] = [];
+	const spy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
+		if (!String(url).endsWith('/vault/save')) throw new Error('not a vault save');
+		requests.push(JSON.parse(String(init?.body)));
+		return new Response(JSON.stringify({ ok: true, archive_protocol: 3, path: 'test.md', label: '知识库', action: 'created' }));
+	});
+	try {
+		stores.user.set({ id: 'admin', role: 'admin' });
+		const target = await mount();
+		const click = async (selector: string) => {
+			await until(() => !!target.querySelector(selector), 6000);
+			(target.querySelector(selector) as HTMLElement).click();
+		};
+		await click('[data-save-vault]');
+		await click('[data-save-vault-cat="knowledge"]');
+		await until(() => requests.length === 1);
+		expect(requests[0]).toMatchObject({ question: source.question, source_id: 'chat1:selected', archive_protocol: 3,
+			evidence: { web: [{ n: 4, title: '原文', url: 'https://example.org/doc' }], notes: [], omitted: true } });
+	} finally {
+		spy.mockRestore();
+		stores.user.set(prior);
+	}
+}, 30000);

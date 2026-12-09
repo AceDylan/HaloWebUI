@@ -24,6 +24,7 @@
 		type AnswerRun
 	} from '$lib/apis/answers';
 	import { refreshModels } from '$lib/services/models';
+	import { answerContinuation, citationEvidence } from '$lib/components/discuss/citation-handoff';
 	import { saveVaultNote, type VaultSaveCategory } from '$lib/apis/vault';
 	import { copyToClipboard } from '$lib/utils';
 	import { handOff, HANDOFF_PATH } from '$lib/utils/handoff';
@@ -47,7 +48,6 @@
 		ACTION_LABEL,
 		actionSentence,
 		answerActivity,
-		answerContext,
 		answerWorked,
 		applyEvent,
 		isDrawing,
@@ -310,17 +310,16 @@
 	};
 	const saveToVault = async (category: VaultSaveCategory, confirmRevision?: string) => {
 		if (!run?.answer.content) throw new Error('还没有可保存的结论');
-		const sources = run.research?.status === 'done' ? run.research.sources.slice(0, 12).map((s) => ({ title: s.title, url: s.url })) : [];
 		return saveVaultNote(localStorage.token, {
-			title: title || run.question.slice(0, 80) || '精答结论',
+			title: (title || run.question.slice(0, 80) || '精答结论').slice(0, 200),
 			content: run.answer.content,
 			category,
 			question: run.question,
 			source_kind: 'answer',
 			source_id: chatId,
-			sources,
+			evidence: citationEvidence(run.answer.content, run.research?.sources, run.notes),
 			illustration_url: run.illustration?.status === 'ready' ? (run.illustration.url ?? '') : '',
-			archive_protocol: 2,
+			archive_protocol: 3,
 			confirm_revision: confirmRevision,
 			idempotency_key: `answer:${chatId}:${category}`
 		});
@@ -346,9 +345,7 @@
 		const gist = (run.answer.content ?? '').replace(/\s+/g, ' ').trim().slice(0, 600);
 		handOff(typeof sessionStorage === 'undefined' ? null : sessionStorage, {
 			to,
-			text:
-				to === 'discuss' ? run.question : to === 'teams' ? `按这个回答去做：${run.question}` : `一张清晰的说明图，讲清「${title || run.question}」：${gist}`,
-			context: to === 'studio' ? '' : answerContext(run),
+			...(to === 'studio' ? { text: `一张清晰的说明图，讲清「${title || run.question}」：${gist}`, context: '' } : answerContinuation(run, to)),
 			from: { kind: 'answer', id: chatId, title }
 		});
 		goto(HANDOFF_PATH[to]);

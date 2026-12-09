@@ -1,18 +1,19 @@
-// Editable drafts only. Preserve each cited row atomically rather than letting handOff()
-// cut a URL when the conclusion already fills the destination's character budget.
-import type { DiscussAsk } from '$lib/apis/discussions';
+// Same citation mapping for manual note exports and editable cross-mode drafts.
+import type { DiscussAsk, ResearchSource, VaultNote } from '$lib/apis/discussions';
+import type { AnswerRun } from '$lib/apis/answers';
+import type { ArchiveEvidence } from '$lib/apis/vault';
 import { HANDOFF_CONTEXT_MAX, HANDOFF_TEXT_MAX } from '$lib/utils/handoff';
 import { vaultVerificationLabel } from '$lib/utils/vault-verification';
 
 const short = (text: string, max: number) =>
 	text.length <= max ? text : text.slice(0, Math.max(0, max - 1)).trimEnd() + '…';
-// Control characters (U+0000–U+001F, U+007F) count as whitespace here.
 const isControl = (ch: string) => ch.charCodeAt(0) < 0x20 || ch.charCodeAt(0) === 0x7f;
 const oneLine = (text: string) =>
 	Array.from(text, (ch) => (isControl(ch) ? ' ' : ch)).join('').replace(/\s+/g, ' ').trim();
 
 function sourceUrl(value: string): string | null {
-	if (typeof value !== 'string' || !/^https?:\/\//i.test(value) || Array.from(value).some((ch) => ch === ' ' || ch === '\\' || isControl(ch))) return null;
+	if (typeof value !== 'string' || value.length > 2048 || !/^https?:\/\//i.test(value)
+		|| /[\s<>"`\\]/u.test(value) || Array.from(value).some(isControl)) return null;
 	try {
 		const u = new URL(value);
 		return u.hostname && !u.username && !u.password ? value : null;
@@ -21,52 +22,66 @@ function sourceUrl(value: string): string | null {
 	}
 }
 
-function citedRows(ask: DiscussAsk, body: string): { rows: string[]; omitted: boolean } {
-	// Match the numbered citation syntax used by linkCitations; skip code and Markdown link labels.
+function safeNotePath(p: string) {
+	return typeof p === 'string' && p.length <= 1024 && p.endsWith('.md') && !Array.from(p).some(isControl)
+		&& !/[\\:|`<>#^[\]]/.test(p) && !p.split('/').some((s) => !s || s === '..' || s === '.');
+}
+
+export function citationEvidence(body: string, sources: ResearchSource[] = [], notes: VaultNote[] = []): ArchiveEvidence {
 	const prose = body.split(/(```[\s\S]*?(?:```|$)|`[^`\n]*`)/).filter((_, i) => i % 2 === 0).join('\n');
 	const refs = new Set(Array.from(prose.matchAll(/(?<![\\[])\[(\d{1,2})\](?![(:\]])/g), (m) => Number(m[1])));
-	const sources = ask.research?.sources ?? [];
-	// Pre-linked Markdown is already evidence in the text. Include it in the bounded appendix
-	// only when both its original number and URL agree with this round's research.
+	const evidence: ArchiveEvidence = { web: [], notes: [], background: [], omitted: false };
 	for (const match of prose.matchAll(/(?<![\\])\[(?:\[(\d{1,2})\]|(\d{1,2}))\]\((https?:\/\/[^\s)]+)(?:\s+"[^"\n]*")?\)/gi)) {
 		const n = Number(match[1] ?? match[2]);
 		if (sources.some((s) => s.n === n && s.url === match[3])) refs.add(n);
+		else evidence.omitted = true;
 	}
-	const rows: string[] = [];
-	let omitted = false;
+	// A titled Markdown link can cite a numbered research row, but only if the
+	// exact URL has one original number. Never assign a number to a model's own URL.
+	for (const m of prose.matchAll(/(?<![!\\[])\[([^\][\n]+)\]\((https?:\/\/[^\s)]+)(?:\s+"[^"\n]*")?\)/gi)) {
+		if (/^\d+$/.test(m[1])) continue;
+		const hits = sources.filter((s) => s.url === m[2]);
+		if (hits.length && hits.every((s) => s.n === hits[0].n)) refs.add(hits[0].n);
+		else evidence.omitted = true;
+	}
 	for (const n of refs) {
 		const matches = sources.filter((s) => s.n === n);
 		const source = matches[0];
 		const url = source && sourceUrl(source.url);
-		if (!url || matches.some((s) => s.url !== url)) {
-			omitted = true;
+		if (!url || n < 1 || matches.some((s) => s.url !== url) || evidence.web.length >= 32) {
+			evidence.omitted = true;
 			continue;
 		}
-		const title = short(oneLine(source.title || ''), 120);
-		rows.push([`[${n}]`, title, url].filter(Boolean).join(' '));
+		evidence.web.push({ n, title: short(oneLine(source.title || ''), 120), url });
 	}
-	const notes = ask.notes ?? [];
-	for (const note of notes) {
-		if (!note.title || !prose.includes(`《${note.title}》`)) continue;
-		// Shared titles in different folders do not establish which note the writer used.
-		if (!note.path || notes.some((other) => other.title === note.title && other.path !== note.path)) {
-			omitted = true;
+	// Keep a bounded list of other research candidates, never label them cited.
+	for (const s of sources) {
+		const url = sourceUrl(s.url);
+		if (!url || refs.has(s.n) || evidence.web.some((w) => w.url === url) || evidence.background.some((w) => w.url === url)) continue;
+		evidence.background.push({ title: short(oneLine(s.title || ''), 120), url });
+		if (evidence.background.length === 12) break;
+	}
+	for (const title of new Set(notes.map((n) => n.title))) {
+		if (!title || !prose.includes(`《${title}》`)) continue;
+		const matches = notes.filter((n) => n.title === title);
+		const n = matches[0];
+		if (!safeNotePath(n.path) || matches.some((m) => m.path !== n.path) || evidence.notes.length >= 24) {
+			evidence.omitted = true;
 			continue;
 		}
-		rows.push([`《${short(oneLine(note.title), 120)}》`, vaultVerificationLabel(note.verificationStatus), oneLine(note.path)].filter(Boolean).join(' · '));
+		const status = n.verificationStatus;
+		evidence.notes.push({
+			title: short(oneLine(title), 120), path: n.path,
+			...(status && matches.every((m) => m.verificationStatus === status) && vaultVerificationLabel(status) ? { verificationStatus: status } : {})
+		});
 	}
-	return { rows, omitted };
+	return evidence;
 }
 
-export const discussionDraft = (ask: DiscussAsk, to: 'chat' | 'answer'): string => {
-	const chat = to === 'chat';
-	const budget = chat ? HANDOFF_TEXT_MAX : HANDOFF_CONTEXT_MAX;
-	const head = chat ? `接着这次多模型讨论聊。\n\n问题：${short(ask.question, 1600)}\n\n讨论结论：\n` : '多模型讨论的结论：\n';
-	const end = chat ? '\n\n我想继续问：' : '';
-	const body = ask.conclusion?.content?.trim() ?? '';
-	const { rows, omitted } = citedRows(ask, body);
-	const heading = '\n\n结论引用的资料：';
-	const notice = '\n（部分引用未附可用链接或路径，请查看原讨论。）';
+function evidenceDraft(head: string, body: string, evidence: ArchiveEvidence, budget: number, end: string, origin: string, heading: string) {
+	const rows = [...evidence.web.map((s) => [`[${s.n}]`, s.title, s.url].filter(Boolean).join(' ')),
+		...evidence.notes.map((n) => [`《${n.title}》`, vaultVerificationLabel(n.verificationStatus), n.path].filter(Boolean).join(' · '))];
+	const notice = `\n（部分引用未附可用链接或路径，请查看原${origin}。）`;
 	const available = budget - head.length - end.length;
 	let left = available - Math.min(body.length, 1200) - heading.length - notice.length;
 	const kept: string[] = [];
@@ -75,10 +90,33 @@ export const discussionDraft = (ask: DiscussAsk, to: 'chat' | 'answer'): string 
 		kept.push(row);
 		left -= row.length + 1;
 	}
-	const evidence = (kept.length ? heading + '\n' + kept.join('\n') : '')
-		+ (omitted || kept.length < rows.length ? notice : '');
-	const bodyRoom = available - evidence.length;
-	const cut = '\n（结论已截短，全文见原讨论。）';
+	const appendix = (kept.length ? heading + '\n' + kept.join('\n') : '')
+		+ (evidence.omitted || kept.length < rows.length ? notice : '');
+	const bodyRoom = available - appendix.length;
+	const cut = `\n（结论已截短，全文见原${origin}。）`;
 	const summary = body.length > bodyRoom ? body.slice(0, bodyRoom - cut.length).trimEnd() + cut : body;
-	return head + summary + evidence + end;
+	return head + summary + appendix + end;
+}
+
+export const discussionDraft = (ask: DiscussAsk, to: 'chat' | 'answer'): string => {
+	const chat = to === 'chat';
+	const head = chat ? `接着这次多模型讨论聊。\n\n问题：${short(ask.question, 1600)}\n\n讨论结论：\n` : '多模型讨论的结论：\n';
+	const body = ask.conclusion?.content?.trim() ?? '';
+	return evidenceDraft(head, body, citationEvidence(body, ask.research?.sources, ask.notes), chat ? HANDOFF_TEXT_MAX : HANDOFF_CONTEXT_MAX,
+		chat ? '\n\n我想继续问：' : '', '讨论', '\n\n结论引用的资料：');
+};
+
+export const answerDraft = (run: AnswerRun, budget = HANDOFF_CONTEXT_MAX): string => {
+	const who = run.assistant ? `「${short(oneLine(run.assistant.name), 180)}」` : '助手';
+	const body = run.answer.content ?? '';
+	return evidenceDraft(`问题：${short(run.question, 1600)}\n\n${who}的回答：\n`, body,
+		citationEvidence(body, run.research?.sources, run.notes), budget, '', '精答', '\n\n资料：');
+};
+
+// Teams combines the goal, origin label and context into one 8k field. Reserve
+// space for the evidence here rather than let the receiving form slice its rows.
+export const answerContinuation = (run: AnswerRun, to: 'teams' | 'discuss') => {
+	const team = to === 'teams';
+	const text = team ? `按这个回答去做：${short(run.question, 1600)}` : run.question;
+	return { text, context: answerDraft(run, team ? 8000 - text.length - 180 : HANDOFF_CONTEXT_MAX) };
 };

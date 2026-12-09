@@ -40,7 +40,7 @@
 	import { currentStep, reportStep, shortId, type RunStep, type RunTone, type TelemetryItem } from '$lib/components/starcore/run-model';
 	import ConclusionCard from './ConclusionCard.svelte';
 	import ResearchPanel from './ResearchPanel.svelte';
-	import { discussionDraft } from './citation-handoff';
+	import { citationEvidence, discussionDraft } from './citation-handoff';
 	import VaultNotesPanel from './VaultNotesPanel.svelte';
 	import LocalInspectPanel from './LocalInspectPanel.svelte';
 	import SeatAssistants from './SeatAssistants.svelte';
@@ -299,10 +299,6 @@
 		vaultAllowed: $user?.role === 'admin',
 		saveVault: async (category: VaultSaveCategory, confirmRevision?: string) => {
 			if (!ask.conclusion?.content) throw new Error('还没有可保存的结论');
-			const sources =
-				ask.research?.status === 'done'
-					? ask.research.sources.slice(0, 12).map((s) => ({ title: s.title, url: s.url }))
-					: [];
 			return saveVaultNote(localStorage.token, {
 				title: ask.question?.slice(0, 80) || title || '讨论台结论',
 				content: ask.conclusion.content,
@@ -310,9 +306,9 @@
 				question: ask.question,
 				source_kind: 'discuss',
 				source_id: `${chatId}:${ask.id}`,
-				sources,
+				evidence: citationEvidence(ask.conclusion.content, ask.research?.sources, ask.notes),
 				illustration_url: ask.illustration?.status === 'ready' ? (ask.illustration.url ?? '') : '',
-				archive_protocol: 2,
+				archive_protocol: 3,
 				confirm_revision: confirmRevision,
 				idempotency_key: `discuss:${chatId}:${ask.id}:${category}`
 			});

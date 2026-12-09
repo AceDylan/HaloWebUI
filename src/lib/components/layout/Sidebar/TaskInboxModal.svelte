@@ -18,6 +18,7 @@
 		getTaskInbox,
 		importHermesSession,
 		removeTaskInboxItem,
+		type InboxSource,
 		type TaskInboxItem,
 		type TaskInboxResponse
 	} from '$lib/apis/hermes';
@@ -56,7 +57,15 @@
 		cli: 'CLI'
 	};
 
+	const UPSTREAM_SOURCES: InboxSource[] = ['telegram', 'qqbot', 'runner'];
+	const upstreamLabel = (src: InboxSource) => src === 'runner' ? '后台执行记录' : SOURCE_LABEL[src];
+
 	let inbox: TaskInboxResponse | null = null;
+	// This modal has no persistent history. Only report successes actually seen
+	// during this opening; never reuse a time across users or browser sessions.
+	let lastSuccess: Partial<Record<InboxSource, number>> = {};
+	$: unavailable = UPSTREAM_SOURCES.filter((src) => inbox?.source_status?.[src] === 'unavailable');
+	$: unconfigured = UPSTREAM_SOURCES.filter((src) => inbox?.source_status?.[src] === 'not_configured');
 	let loading = false;
 	let error = '';
 	let tab: TabKey = 'attention';
@@ -90,6 +99,12 @@
 			const data = await getTaskInbox(localStorage.token, 7);
 			if (seq !== requestSeq) return;
 			inbox = data;
+			const seen = { ...lastSuccess };
+			for (const src of UPSTREAM_SOURCES) {
+				if (data.source_status?.[src] === 'ok') seen[src] = Date.now();
+				else if (data.source_status?.[src] !== 'unavailable') delete seen[src];
+			}
+			lastSuccess = seen;
 			if (autoPickTab && !tabPickedManually) {
 				if (data.attention.length > 0) tab = 'attention';
 				else if (data.running.length > 0) tab = 'running';
@@ -97,7 +112,8 @@
 			}
 		} catch (e) {
 			if (seq !== requestSeq) return;
-			error = `${(e as Error)?.message ?? e}`;
+			error = (e as Error)?.name === 'HermesSessionExpiredError'
+				? '登录已过期，请重新登录。' : '没能读取任务收件箱，请重试。';
 		} finally {
 			if (seq === requestSeq) loading = false;
 		}
@@ -111,6 +127,11 @@
 	}
 	$: if (!show && loaded) {
 		loaded = false;
+		requestSeq++;
+		loading = false;
+		error = '';
+		inbox = null;
+		lastSuccess = {};
 		clearArm();
 	}
 
@@ -134,7 +155,7 @@
 	$: allItems = inbox ? [...inbox.attention, ...inbox.running, ...inbox.ended] : [];
 	$: hasCrossChannel = allItems.some((item) => item.source !== 'web');
 	$: availableSources = (['all', 'web', 'telegram', 'qqbot', 'cli'] as SourceFilter[]).filter(
-		(src) => src === 'all' || allItems.some((item) => item.source === src)
+		(src) => src === 'all' || src === sourceFilter || allItems.some((item) => item.source === src)
 	);
 
 	const filterSource = (items: TaskInboxItem[], filter: SourceFilter) =>
@@ -355,7 +376,7 @@
 				{/if}
 			</button>
 
-			{#if hasCrossChannel && availableSources.length > 2}
+			{#if sourceFilter !== 'all' || (hasCrossChannel && availableSources.length > 2)}
 				<div class="ml-auto flex flex-wrap items-center gap-1">
 					{#each availableSources as src (src)}
 						<button
@@ -378,6 +399,25 @@
 
 		<hr class="border-gray-100 dark:border-gray-850" />
 
+		{#if inbox && !error && unavailable.length}
+			<div role="status" class="mx-3 mt-2 rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:bg-amber-950/40 dark:text-amber-200" data-halo-task-inbox-partial>
+				<div class="flex flex-wrap items-baseline justify-between gap-2">
+					<span>部分来源未能读取，下方只显示已查到的任务。</span>
+					<button type="button" class="font-medium underline disabled:opacity-50" disabled={loading} on:click={() => load(false)} data-halo-task-inbox-retry>重试</button>
+				</div>
+				{#each unavailable as src}
+					<span class="mr-3 inline-block" data-halo-task-inbox-unavailable={src}>
+						{upstreamLabel(src)}：暂不可用{#if lastSuccess[src]}（上次成功查询 {dayjs(lastSuccess[src]).format('MM-DD HH:mm')}）{/if}
+					</span>
+				{/each}
+			</div>
+		{/if}
+		{#if inbox && !error && unconfigured.length}
+			<p class="px-5 pt-2 text-xs text-gray-500 dark:text-gray-400" data-halo-task-inbox-unconfigured>
+				{unconfigured.map(upstreamLabel).join('、')}：当前没有可用的 Hermes 连接，未纳入查询。
+			</p>
+		{/if}
+
 		<div class="max-h-[60vh] overflow-y-auto px-3 py-2.5 scrollbar-hidden dark:text-gray-200">
 			{#if loading && !inbox}
 				<div class="flex justify-center py-10"><Spinner className="size-5" /></div>
@@ -394,7 +434,9 @@
 				</div>
 			{:else if visibleItems.length === 0}
 				<div class="py-10 text-center text-sm text-gray-500 dark:text-gray-400" data-halo-task-inbox-empty>
-					{#if tab === 'attention'}
+					{#if unavailable.length}
+						已查到的来源中，没有符合当前筛选的任务。
+					{:else if tab === 'attention'}
 						目前没有等你处理的任务
 					{:else if tab === 'running'}
 						当前没有进行中的任务

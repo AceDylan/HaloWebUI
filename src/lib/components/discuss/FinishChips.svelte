@@ -20,7 +20,7 @@
 	/** Optional admin-only one-click save to Obsidian vault. */
 	export let vaultAllowed = false;
 	export let onSaveVault:
-		| ((category: VaultSaveCategory) => Promise<{ path: string; label?: string; action?: string }>)
+		| ((category: VaultSaveCategory, confirmRevision?: string) => Promise<{ path: string; label?: string; action?: string; confirmation?: string; uncertain?: boolean }>)
 		| null = null;
 
 	const VAULT_CHOICES: Array<{ id: VaultSaveCategory; label: string }> = [
@@ -36,6 +36,7 @@
 	let savingVault = false;
 	let savedPath = '';
 	let vaultFailed = false;
+	let versionPrompt: { category: VaultSaveCategory; path: string; token: string; uncertain?: boolean } | null = null;
 
 	$: designing = startingCard || cardDesigning(card, $now);
 	$: cardFailed = !designing && (card?.status === 'failed' || card?.status === 'skipped');
@@ -61,17 +62,23 @@
 		}
 	};
 
-	const saveTo = async (category: VaultSaveCategory) => {
+	const saveTo = async (category: VaultSaveCategory, token?: string) => {
 		if (!onSaveVault || savingVault) return;
 		savingVault = true;
 		vaultFailed = false;
 		try {
-			const res = await onSaveVault(category);
+			const res = await onSaveVault(category, token);
+			if (res?.action === 'confirmation_required' && res.confirmation) {
+				versionPrompt = { category, path: res.path, token: res.confirmation, uncertain: res.uncertain };
+				savedPath = '';
+				return;
+			}
+			versionPrompt = null;
 			savedPath = res?.path || '';
 			pickingVault = false;
 			toast.success(
 				res?.action === 'deduped'
-					? `已在笔记库中：${savedPath}`
+					? `这一版已归档过：${savedPath}`
 					: `已存进笔记库：${savedPath}`
 			);
 		} catch (e: unknown) {
@@ -113,7 +120,13 @@
 	</button>
 {/if}
 {#if vaultAllowed && onSaveVault}
-	{#if pickingVault}
+	{#if versionPrompt}
+		<span class="inline-flex flex-wrap items-center gap-1 text-xs" role="group" aria-label="确认另存新版" data-save-vault-revision>
+			<span class="break-all">{versionPrompt.uncertain ? '归档回执与原位置不符，请先核对：' : '已有归档或同主题笔记：'}{versionPrompt.path}。另存新版不会改动原笔记。</span>
+			<button type="button" class="dc-chip" disabled={savingVault} on:click={() => versionPrompt && saveTo(versionPrompt.category, versionPrompt.token)}>另存新版</button>
+			<button type="button" class="dc-chip" disabled={savingVault} on:click={() => { versionPrompt = null; pickingVault = false; }}>取消</button>
+		</span>
+	{:else if pickingVault}
 		<span class="inline-flex flex-wrap items-center gap-1" role="group" aria-label="选择存入 Obsidian 分类" data-save-vault-picker>
 			{#each VAULT_CHOICES as item (item.id)}
 				<button
@@ -141,11 +154,11 @@
 			type="button"
 			class="dc-chip {vaultFailed ? '!text-amber-700 dark:!text-amber-300' : savedPath ? '!text-emerald-700 dark:!text-emerald-300' : ''}"
 			disabled={savingVault}
-			title={savedPath ? `已保存：${savedPath}（点此可另存到其他分类）` : '把这份结论沉淀进 Obsidian 笔记库'}
+			title={savedPath ? `上次归档：${savedPath}（点此核对当前版本或选择其他分类）` : '把这份结论沉淀进 Obsidian 笔记库'}
 			data-save-vault={savingVault ? 'saving' : savedPath ? 'saved' : vaultFailed ? 'failed' : 'idle'}
 			on:click={() => (pickingVault = true)}
 		>
-			{savingVault ? '存入中…' : savedPath ? '已存笔记库' : vaultFailed ? '重试存笔记' : '存进笔记库'}
+			{savingVault ? '存入中…' : savedPath ? '再存笔记' : vaultFailed ? '重试存笔记' : '存进笔记库'}
 		</button>
 	{/if}
 {/if}

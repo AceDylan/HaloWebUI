@@ -195,7 +195,11 @@ export type TaskInboxItem = {
 	recovery?: 'continue' | 'restart' | null;
 };
 
+export type InboxSource = 'telegram' | 'qqbot' | 'runner';
+export type InboxSourceStatus = 'ok' | 'unavailable' | 'not_configured' | 'not_applicable';
 export type TaskInboxResponse = {
+	/** Absent on older backends. Counts still refer only to returned items. */
+	source_status?: Partial<Record<InboxSource, InboxSourceStatus>>;
 	days: number;
 	attention: TaskInboxItem[];
 	running: TaskInboxItem[];
@@ -210,6 +214,7 @@ export type TaskInboxResponse = {
 export const getTaskInbox = async (token: string, days = 7): Promise<TaskInboxResponse> => {
 	const res = await fetch(`${WEBUI_API_BASE_URL}/hermes/inbox?days=${days}`, {
 		method: 'GET',
+		cache: 'no-store',
 		headers: jsonHeaders(token)
 	});
 	if (res.status === 401) {
@@ -219,11 +224,13 @@ export const getTaskInbox = async (token: string, days = 7): Promise<TaskInboxRe
 		throw await detailOf(res);
 	}
 	const data = await res.json();
-	const attention = Array.isArray(data?.attention) ? data.attention : [];
-	const running = Array.isArray(data?.running) ? data.running : [];
-	const ended = Array.isArray(data?.ended) ? data.ended : [];
+	if (!Array.isArray(data?.attention) || !Array.isArray(data?.running) || !Array.isArray(data?.ended)) {
+		throw new Error('任务收件箱返回的数据不完整');
+	}
+	const { attention, running, ended } = data;
 	return {
 		days: typeof data?.days === 'number' ? data.days : days,
+		source_status: data?.source_status,
 		attention,
 		running,
 		ended,

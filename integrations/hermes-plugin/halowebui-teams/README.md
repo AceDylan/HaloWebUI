@@ -42,6 +42,16 @@ is the Hermes side. It adds no service, port or second task store:
   rebased, headings under the result's title), never rewritten or shortened. Assembled from the
   deliverables and records when no model answers; stored in `<workspace>/.halo/conclusion.md`
   (entry `format: 2`, `included`).
+* **Manual personal archives (精答／讨论台).** Upgrade/restart this plugin **before** serving the
+  matching HaloWebUI backend and frontend. Older plugins may write before the UI can detect
+  their missing v2 receipt: check the note, do not blindly retry. New answer/discussion exports
+  start as drafts (待本人核实). An unchanged export verifies its original path through the host
+  helper; changed text, links or illustrations offer **另存新版** without overwriting hand edits.
+  Preserve the private manual save state directory (`HALO_TEAMS_VAULT_SAVE_RUN_DIR`): receipts
+  under `manual-receipts/` hold hashes and relative paths, not note bodies. Previously exported
+  files are not bulk indexed or rewritten; an encountered legacy same-topic collision also asks
+  before creating a separate copy. The separate automatic team archive policy is unchanged.
+
 * **The lead stays in the loop** (`lead.py`): 「对负责人说」 — the user says something while the
   team works or after it finished; the lead reads the team's state and answers, proposing a plan
   change when needed (new members, new tasks that may build on finished ones, cancelling or

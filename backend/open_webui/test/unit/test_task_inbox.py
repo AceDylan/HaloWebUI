@@ -223,6 +223,9 @@ def test_task_inbox_degrades_gracefully_when_hermes_fails(monkeypatch):
 
     result = asyncio.run(task_inbox.get_task_inbox(SimpleNamespace(), SimpleNamespace(id="u1", role="user")))
     assert result["counts"] == {"attention": 0, "running": 0, "ended": 0}
+    assert result["source_status"] == {
+        "telegram": "unavailable", "qqbot": "unavailable", "runner": "not_applicable"
+    }
 
 
 def test_task_inbox_excludes_superseded_question_chains_stale_running_and_formats_answer_summary(monkeypatch):
@@ -581,3 +584,55 @@ def test_a_team_or_route_started_from_telegram_is_labelled_telegram():
     assert task_inbox._remote_source({"platform": "qqbot"}) == "qqbot"
     assert task_inbox._remote_source(None) == "web"
     assert task_inbox._remote_source({}) == "web"
+
+
+def test_inbox_http_keeps_healthy_sources_and_recovers(monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from open_webui.routers import hermes
+    from open_webui.utils.auth import get_verified_user
+
+    app = FastAPI()
+    app.include_router(hermes.router, prefix="/api/v1/hermes")
+    app.dependency_overrides[get_verified_user] = lambda: SimpleNamespace(id="inbox-test", role="admin")
+    monkeypatch.setattr(task_inbox, "_collect_local", lambda *args: ([], [], [], set()))
+    monkeypatch.setattr(task_inbox, "_load_dismissed", lambda *args: {})
+    monkeypatch.setattr(task_inbox, "UPSTREAM_TIMEOUT_SECONDS", 0.05)
+    status = "timeout"
+
+    async def sessions(*args, source, **kwargs):
+        if source == "telegram":
+            if status == "timeout":
+                await asyncio.sleep(5)
+            if status == "malformed":
+                return {}
+            if status == "not_configured":
+                raise hermes_sessions.HermesNotConfigured(422, "not configured")
+        elif status == "timeout":
+            return {"sessions": [{"id": "qq-task", "source": "qqbot", "last_active": time.time()}]}
+        return {"sessions": []}
+
+    async def runners(*args, **kwargs):
+        if status == "timeout":
+            raise RuntimeError("upstream-internal-debug-detail")
+        return {"runs": []}
+
+    monkeypatch.setattr(hermes_sessions, "list_sessions", sessions)
+    monkeypatch.setattr(hermes_jobs, "runner_stats", runners)
+    with TestClient(app) as client:
+        url = "/api/v1/hermes/inbox?days=7"
+        response = client.get(url)
+        assert response.status_code == 200
+        assert "upstream-internal-debug-detail" not in response.text
+        body = response.json()
+        assert body["source_status"] == {"telegram": "unavailable", "qqbot": "ok", "runner": "unavailable"}
+        assert [item["id"] for item in body["ended"]] == ["session:qq-task"]
+        assert body["counts"] == {"attention": 0, "running": 0, "ended": 1}
+        status = "not_configured"
+        assert client.get(url).json()["source_status"]["telegram"] == "not_configured"
+        status = "malformed"
+        assert client.get(url).json()["source_status"]["telegram"] == "unavailable"
+        status = "ok"
+        recovered = client.get(url).json()
+        assert recovered["source_status"] == dict.fromkeys(("telegram", "qqbot", "runner"), "ok")
+        assert recovered["counts"] == {"attention": 0, "running": 0, "ended": 0}

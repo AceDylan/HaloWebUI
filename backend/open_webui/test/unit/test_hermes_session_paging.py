@@ -352,3 +352,16 @@ def test_get_existing_chat_ids_answers_from_the_real_table():
     assert (RealChats.get_chat_by_id_and_user_id(other.id, mine) is not None) is (
         other.id in found
     )
+
+
+def test_session_list_does_not_translate_missing_data_into_an_empty_source(monkeypatch):
+    fake = FakeHermes([])
+    _install(monkeypatch, fake)
+
+    async def malformed(*args, **kwargs):
+        return {"unexpected": True}
+
+    monkeypatch.setattr(hs, "_get_json", malformed)
+    with pytest.raises(HermesSessionsError) as exc:
+        _list()
+    assert exc.value.status_code == 502

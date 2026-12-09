@@ -45,7 +45,7 @@
 		picture: () => Promise<unknown>;
 		pictureAllowed: boolean;
 		vaultAllowed?: boolean;
-		saveVault?: ((category: VaultSaveCategory) => Promise<{ path: string; label?: string; action?: string }>) | null;
+		saveVault?: ((category: VaultSaveCategory, confirmRevision?: string) => Promise<{ path: string; label?: string; action?: string; confirmation?: string; uncertain?: boolean }>) | null;
 	} | null = null;
 
 	$: conclusion = ask.conclusion;

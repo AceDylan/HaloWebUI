@@ -296,7 +296,7 @@
 	const finishFor = (ask: DiscussAsk) => ({
 		pictureAllowed: studioAllowed,
 		vaultAllowed: $user?.role === 'admin',
-		saveVault: async (category: VaultSaveCategory) => {
+		saveVault: async (category: VaultSaveCategory, confirmRevision?: string) => {
 			if (!ask.conclusion?.content) throw new Error('还没有可保存的结论');
 			const sources =
 				ask.research?.status === 'done'
@@ -311,6 +311,8 @@
 				source_id: `${chatId}:${ask.id}`,
 				sources,
 				illustration_url: ask.illustration?.status === 'ready' ? (ask.illustration.url ?? '') : '',
+				archive_protocol: 2,
+				confirm_revision: confirmRevision,
 				idempotency_key: `discuss:${chatId}:${ask.id}:${category}`
 			});
 		},

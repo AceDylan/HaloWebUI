@@ -291,4 +291,60 @@ describe('TaskInboxModal', () => {
 		expect(nav.goto).toHaveBeenCalledWith(`/c/${sid}`);
 		expect(toast.info).toHaveBeenCalled();
 	});
+
+	it('keeps healthy rows, labels an incomplete empty tab, and clears the warning on retry', async () => {
+		const empty = { days: 7, attention: [], running: [], ended: [], counts: { attention: 0, running: 0, ended: 0 } };
+		const healthy = { telegram: 'ok', qqbot: 'ok', runner: 'not_applicable' };
+		const partial = { ...empty, source_status: { ...healthy, telegram: 'unavailable' },
+			ended: [{ id: 'session:qq-now', bucket: 'ended', source: 'qqbot', kind: 'session',
+				title: 'QQ 会话仍可打开', status: 'done', status_label: '已结束', timestamp: 1 }] };
+		api.getTaskInbox.mockResolvedValueOnce(partial)
+			.mockResolvedValueOnce({ ...empty, source_status: healthy }).mockResolvedValueOnce(partial);
+		await mount();
+		const el = (marker: string) => document.body.querySelector('[data-halo-task-inbox-' + marker + ']') as HTMLElement;
+		await until(() => !!el('item="session:qq-now"'));
+		expect(el('partial').textContent).toContain('Telegram');
+		expect(el('partial').textContent).not.toContain('上次成功查询');
+		el('tab="attention"').click();
+		await until(() => !!el('empty'));
+		expect(el('empty').textContent).toContain('已查到的来源中');
+		expect(el('empty').textContent).not.toContain('目前没有等你处理的任务');
+		el('retry').click();
+		await until(() => !el('partial'));
+		expect(el('empty').textContent).toContain('目前没有等你处理的任务');
+		el('refresh').click();
+		await until(() => !!el('partial'));
+		expect(el('partial').textContent).toContain('上次成功查询');
+	});
+
+	it('does not warn about an unconfigured Hermes or runners not available to this user', async () => {
+		api.getTaskInbox.mockResolvedValue({ days: 7, attention: [], running: [], ended: [],
+			counts: { attention: 0, running: 0, ended: 0 },
+			source_status: { telegram: 'not_configured', qqbot: 'not_configured', runner: 'not_applicable' } });
+		await mount();
+		await until(() => !!document.body.querySelector('[data-halo-task-inbox-unconfigured]'));
+		expect(document.body.querySelector('[data-halo-task-inbox-partial]')).toBeFalsy();
+		expect(document.body.querySelector('[data-halo-task-inbox-unconfigured]')?.textContent).not.toContain('后台执行记录');
+	});
+
+	it('can leave a selected source filter when that source drops out on refresh', async () => {
+		const row = (source: string) => ({ id: 'session:' + source, bucket: 'ended', source, kind: 'session',
+			title: source, status: 'done', status_label: '已结束', timestamp: 1 });
+		const data = { days: 7, attention: [], running: [], ended: [row('telegram'), row('qqbot')],
+			counts: { attention: 0, running: 0, ended: 2 },
+			source_status: { telegram: 'ok', qqbot: 'ok', runner: 'not_applicable' } };
+		api.getTaskInbox.mockResolvedValueOnce(data).mockResolvedValueOnce({
+			...data, ended: [row('qqbot')], counts: { ...data.counts, ended: 1 },
+			source_status: { ...data.source_status, telegram: 'unavailable' }
+		});
+		await mount();
+		const el = (marker: string) => document.body.querySelector('[data-halo-task-inbox-' + marker + ']') as HTMLElement;
+		await until(() => !!el('source="telegram"'));
+		el('source="telegram"').click();
+		el('refresh').click();
+		await until(() => !!el('partial'));
+		expect(el('item="session:qqbot"')).toBeFalsy();
+		el('source="all"').click();
+		await until(() => !!el('item="session:qqbot"'));
+	});
 });

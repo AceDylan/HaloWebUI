@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('$lib/constants', () => ({ WEBUI_API_BASE_URL: '/api/v1' }));
 
-import { getHermesSessions } from './index';
+import { getHermesSessions, getTaskInbox } from './index';
 
 const jsonResponse = (body: unknown, status = 200) =>
 	new Response(JSON.stringify(body), {
@@ -95,5 +95,24 @@ describe('getHermesSessions', () => {
 		await expect(getHermesSessions('tok', 'telegram', { offset: 0 })).rejects.toBe(
 			'hermes connection is not configured'
 		);
+	});
+});
+
+describe('getTaskInbox', () => {
+	afterEach(() => vi.unstubAllGlobals());
+
+	it('preserves independent source health alongside the usual counts', async () => {
+		const source_status = { telegram: 'unavailable', qqbot: 'ok', runner: 'not_applicable' };
+		stubFetch({ days: 7, attention: [], running: [], ended: [], source_status });
+		expect(await getTaskInbox('tok')).toMatchObject({
+			source_status, counts: { attention: 0, running: 0, ended: 0 }
+		});
+	});
+
+	it('still accepts a full legacy inbox but never calls a malformed HTTP 200 empty', async () => {
+		stubFetch({ attention: [], running: [], ended: [] });
+		expect((await getTaskInbox('tok')).source_status).toBeUndefined();
+		stubFetch({});
+		await expect(getTaskInbox('tok')).rejects.toThrow('数据不完整');
 	});
 });

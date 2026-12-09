@@ -3,14 +3,18 @@
 from __future__ import annotations
 
 import datetime as dt
+import fcntl
 import hashlib
+import json
 import os
 import re
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from collections import OrderedDict
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -106,10 +110,11 @@ def render_markdown(
     if len(body) > MAX_CONTENT_CHARS:
         body = body[:MAX_CONTENT_CHARS].rstrip() + "\n\n（正文过长，已截断至 32,000 字）"
 
+    personal_export = source_kind in {"answer", "discuss"}
     lines = [
         "---",
         "kind: reference",
-        "status: verified",
+        "status: draft" if personal_export else "status: verified",
         f"created: {today}",
         f"updated: {today}",
         f"source: halowebui {source_kind}" + (f" {source_id[:32]}" if source_id else ""),
@@ -134,6 +139,7 @@ def render_markdown(
     lines.extend([
         "## 验证",
         "",
+        *(["- 核实状态：AI 整理，待本人核实。"] if personal_export else []),
         f"- 来源：HaloWebUI {kind_label}一键沉淀（{now_str}）"
         + (f"，会话 `{source_id[:48]}`" if source_id else "")
         + "。",
@@ -239,11 +245,6 @@ def save_conclusion(
         digest = hashlib.sha256(raw_content.strip().encode("utf-8")).hexdigest()[:12]
         raw_key = f"{source_kind}:{source_id}:{category}:{digest}"
 
-    now_val = time.time()
-    cached = _idem_get(owner, raw_key, now_val)
-    if cached:
-        return {**cached, "action": "deduped"}
-
     cur_dt = (now_dt or dt.datetime.now(BJT)).astimezone(BJT)
     today = cur_dt.strftime("%Y-%m-%d")
     now_str = cur_dt.strftime("%Y-%m-%d %H:%M +08")
@@ -264,14 +265,155 @@ def save_conclusion(
     rdir = run_dir or default_run_dir()
     rdir.mkdir(parents=True, mode=0o700, exist_ok=True)
 
-    # vault-archive.py requires a prior search recorded in run_dir before create
-    kw = _search_keywords(title, category)
-    runner(["search", *kw, "--run-dir", str(rdir)])
+    # Automatic team/TG saves use a different version contract. Don't silently change it.
+    if not source_id or source_kind not in {"answer", "discuss"}:
+        cached = _idem_get(owner, raw_key, time.time())
+        if cached:
+            return {**cached, "action": "deduped"}
+        result = _create(rdir, runner, md, folder, title, today, category, source_kind)
+        _idem_put(owner, raw_key, result, time.time())
+        return result
 
+    source_key = _digest([owner, source_kind, source_id, category])
+    # Fingerprint the exported material, not a wall clock, supplied idempotency key,
+    # or a client's claim about the revision. Includes sources, title and ready image.
+    stable_md = render_markdown(title=title, content=raw_content, category=category,
+        source_kind=source_kind, question=question, source_id=source_id, sources=sources,
+        illustration_url=illustration_url, today="", now_str="")
+    revision = _digest(stable_md)
+    record_dir = rdir / "manual-receipts" / source_key
+    with _receipt(record_dir) as record:
+        path = record_dir / "receipt.json"
+        versions = record["versions"]
+        def confirm(previous: str):
+            token = _digest([source_key, record.get("latest"), previous, revision])
+            if payload.get("confirm_revision") == token:
+                return None
+            if payload.get("archive_protocol") != 2:
+                raise TeamError(409, f"已有旧版笔记 {previous}；请刷新前端后选择另存新版。")
+            return {**_result(category, previous, "confirmation_required"), "ok": False, "confirmation": token}
+
+        def recorded(rel, rev):
+            probe = runner(["show", rel, "--run-dir", str(record_dir)])
+            if probe.returncode == 3:  # the host's show: path missing/moved
+                return False
+            if probe.returncode != 0:
+                raise TeamError(502, "暂时无法核对已归档笔记，没有新建副本")
+            return _has_marker(probe.stdout, rel, source_key, rev)
+
+        explicitly_resaving = False
+        recovered = None
+        pending = record.get("pending")
+        if pending:
+            # A timeout or process death can follow a successful host write. Recover
+            # only an exact owned marker; never assume an unrelated note is ours.
+            if recorded(pending["path"], pending["revision"]):
+                recovered = pending["revision"]
+                versions[recovered] = pending["path"]
+                record["latest"] = pending["revision"]
+            else:
+                prompt = confirm(pending["path"])
+                if prompt:
+                    return {**prompt, "uncertain": True}
+                explicitly_resaving = True
+            record.pop("pending")
+            _checkpoint(path, record)
+        if revision in versions:
+            if recovered == revision or recorded(versions[revision], revision):
+                return _result(category, versions[revision], "deduped")
+            prompt = confirm(versions[revision])
+            if prompt:
+                return {**prompt, "uncertain": True}
+            explicitly_resaving = True
+        prior = versions.get(record.get("latest"))
+        if prior and not explicitly_resaving:
+            prompt = confirm(prior)
+            if prompt:
+                return prompt
+
+        def pending_path(rel):
+            if rel:
+                record["pending"] = {"path": rel, "revision": revision}
+            else:
+                record.pop("pending", None)
+            _checkpoint(path, record)
+
+        md = md.replace("---\n", f"---\nhalo_archive_receipt: {source_key}/{revision}\n", 1)
+        result = _create(record_dir, runner, md, folder, title, today, category, source_kind,
+                         first_index=len(versions) + 1, before=pending_path,
+                         # On first save after upgrade, don't guess whether a pre-existing
+                         # same-topic file was exported or hand-written: ask before making a copy.
+                         on_collision=None if prior else confirm)
+        if not result["ok"]:
+            return result
+        versions[revision] = result["path"]
+        record["latest"] = revision
+        record.pop("pending", None)
+        _checkpoint(path, record)
+        return _result(category, result["path"], "created")
+
+
+def _digest(value) -> str:
+    return hashlib.sha256(json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
+
+
+def _result(category, path, action):
+    return {"ok": True, "archive_protocol": 2, "path": path, "category": category,
+            "label": CATEGORIES[category]["label"], "action": action}
+
+
+def _has_marker(output, path, key, rev):
+    # Host show prints a heading above the note. Only frontmatter counts, not a quote in the body.
+    header, _, details = output.partition("\n")
+    match = re.fullmatch(r"vault-archive: path=(.+) sha256=([0-9a-f]{64}) bytes=\d+", header)
+    if match is None or match[1] != path:
+        raise TeamError(502, "无法识别宿主机笔记回执，没有新建副本")
+    _, sep, body = details.partition(f"--- 以下为全文；update / append 时用 --expect-sha {match[2]} ---\n")
+    if not sep:
+        raise TeamError(502, "宿主机回执不完整，没有新建副本")
+    fields = re.match(r"\A---\n(.*?)^---$", body, re.M | re.S)
+    return bool(fields and f"halo_archive_receipt: {key}/{rev}" in fields[1].splitlines())
+
+
+def _checkpoint(path: Path, record):
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as f:
+        try:
+            json.dump(record, f, ensure_ascii=False)
+            f.flush()
+            os.fsync(f.fileno())
+            os.replace(f.name, path)
+        finally:
+            Path(f.name).unlink(missing_ok=True)
+    fd = os.open(path.parent, os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+@contextmanager
+def _receipt(directory: Path):
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with (directory / "lock").open("a") as lock:
+        try:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise TeamError(409, "这份笔记正在保存，请稍后重试") from None
+        path = directory / "receipt.json"
+        record = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {"versions": {}}
+        yield record
+
+
+def _create(rdir, runner, md, folder, title, today, category, source_kind, *,
+            first_index=1, before=None, on_collision=None):
+    # The external helper is still the only vault writer. Never update or overwrite an old note.
+    search = runner(["search", *_search_keywords(title, category), "--run-dir", str(rdir)])
+    if search.returncode:
+        raise TeamError(502, "归档前未能检查同主题笔记，没有写入")
     manual_note = f"用户在 HaloWebUI {SOURCE_LABELS[source_kind]}一键沉淀结论到{CATEGORIES[category]['label']}"
     distinct: list[str] = []
     last_err = ""
-    for suffix_idx in range(1, 6):
+    for suffix_idx in range(first_index, first_index + 5):
         suffix = "" if suffix_idx == 1 else f"-{suffix_idx}"
         rel_path = f"{folder}/{title}（{today}{suffix}）.md"
         cmd = [
@@ -287,7 +429,14 @@ def save_conclusion(
         ]
         for other in distinct:
             cmd.extend(["--distinct-from", other])
-        proc = runner(cmd, stdin_text=md)
+        if before:
+            before(rel_path)
+        try:
+            proc = runner(cmd, stdin_text=md)
+        except TeamError as exc:
+            if before and exc.status in (502, 503):  # _run_helper could not execute the script
+                before(None)
+            raise
         if proc.returncode == 0:
             result = {
                 "ok": True,
@@ -296,16 +445,25 @@ def save_conclusion(
                 "label": CATEGORIES[category]["label"],
                 "action": "created",
             }
-            _idem_put(owner, raw_key, result, now_val)
             return result
         err_text = (proc.stderr or proc.stdout or "").strip()
         last_err = err_text[:300]
+        # For a definite policy veto or same-title collision there was no write.
+        # Unknown helper failures keep the pending receipt for safe reconciliation.
+        if before and proc.returncode in (3, 4, 5):
+            before(None)
         if proc.returncode == 3:
+            other = ""
             match = _SAME_TOPIC_RE.search(err_text)
             if match:
                 other = match.group(1).strip().strip("`'\"「」")
                 if other and other not in distinct:
                     distinct.append(other)
+            if on_collision:
+                prompt = on_collision(other if match and other else rel_path)
+                if prompt:
+                    return prompt
+                on_collision = None
             continue
         if proc.returncode == 5:
             raise TeamError(409, "笔记库正在被另一项任务写入，请稍后重试")

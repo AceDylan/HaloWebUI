@@ -472,3 +472,55 @@ describe('AnswerRun', () => {
 		expect(text(target, '[data-answer-stage="research"]')).not.toContain('部分未查完');
 	}, 90000);
 });
+
+it('asks before saving an illustrated revision from the finished answer', async () => {
+	const bodies: any[] = [];
+	const cert = 'a'.repeat(64);
+	const fetcher = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
+		if (!String(url).endsWith('/vault/save')) throw new Error('unexpected test request');
+		const body = JSON.parse(String(init?.body));
+		bodies.push(body);
+		const change = Boolean(body.illustration_url);
+		const accepted = body.confirm_revision === cert;
+		return new Response(JSON.stringify({
+			archive_protocol: 2, ok: !change || accepted,
+			path: accepted ? '知识库/新版.md' : '知识库/原版.md', category: 'knowledge', label: '知识库',
+			action: change && !accepted ? 'confirmation_required' : 'created',
+			...(change && !accepted ? { confirmation: cert } : {})
+		}), { status: 200 });
+	});
+	let oldUser: any;
+	stores.user.subscribe((value: any) => (oldUser = value))();
+	try {
+		stores.user.set({ role: 'admin', id: 'u1' });
+		const done = created({ status: 'done', answer: { status: 'done', content: '第一版', endedAt: 8000 } });
+		api.getAnswer.mockResolvedValue(detail(done, { running: false }));
+		const root = await mount();
+		const click = async (sel: string) => {
+			await until(() => !!root.querySelector(sel), 5000);
+			(root.querySelector(sel) as HTMLElement).click();
+		};
+		const save = async () => { await click('[data-save-vault]'); await click('[data-save-vault-cat="knowledge"]'); };
+		await save();
+		await until(() => root.querySelector('[data-save-vault]')?.getAttribute('data-save-vault') === 'saved', 5000);
+		emit({ kind: 'state', chatId: 'chat1', runId: 'm1', v: 2, run: { ...done, illustration: {
+			status: 'ready', url: '/api/v1/files/p1/content', model: 'test', startedAt: 1
+		} } });
+		await save();
+		await until(() => !!root.querySelector('[data-save-vault-revision]'), 5000);
+		expect(bodies).toHaveLength(2);
+		expect(bodies[1]).toMatchObject({ source_kind: 'answer', source_id: 'chat1', archive_protocol: 2,
+			illustration_url: '/api/v1/files/p1/content' });
+		expect(bodies[1].confirm_revision).toBeUndefined();
+		await click('[data-save-vault-revision] button:last-child'); // Cancel must not write.
+		expect(bodies).toHaveLength(2);
+		await save();
+		await click('[data-save-vault-revision] button:first-of-type');
+		await until(() => !!root.querySelector('[data-save-vault="saved"]'), 5000);
+		expect(bodies[3]).toMatchObject({ confirm_revision: cert, illustration_url: '/api/v1/files/p1/content' });
+		expect(toasts.success).toHaveBeenCalledWith('已存进笔记库：知识库/新版.md');
+	} finally {
+		stores.user.set(oldUser);
+		fetcher.mockRestore();
+	}
+}, 30000);

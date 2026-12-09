@@ -644,47 +644,42 @@ def _is_dismissed(item: dict, dismissed: dict[str, float]) -> bool:
 
 async def _collect_upstream_hermes(
     request, user, days: int, since: float, now: float, active_run_ids: set[str], seen_chat_ids: set[str]
-) -> tuple[list[dict], list[dict], list[dict]]:
+) -> tuple[list[dict], list[dict], list[dict], dict[str, str]]:
     """Fetch cross-channel Telegram/QQ sessions and (for admins) runner runs from Hermes.
 
-    Non-fatal: returns empty lists if the user has no Hermes model or Hermes times out.
+    Return health independently: a failed source does not turn a partial result into a known zero.
     """
     from open_webui.utils import hermes_jobs
-    from open_webui.utils.hermes_sessions import list_sessions
+    from open_webui.utils.hermes_sessions import HermesNotConfigured, list_sessions
 
     attention: list[dict] = []
     running: list[dict] = []
     ended: list[dict] = []
 
-    async def safe_sessions(src: str) -> list[dict]:
+    async def bounded(fetch, key: str) -> tuple[list[dict], str]:
+        # Independent deadlines: preserve usable sources. Never echo upstream
+        # messages, which may include URLs, channel IDs or authentication details.
+        if fetch is None:
+            return [], "not_applicable"
         try:
-            page = await list_sessions(request, user, source=src, limit=12, offset=0)
-            return page.get("sessions") or []
+            response = await asyncio.wait_for(fetch, timeout=UPSTREAM_TIMEOUT_SECONDS)
+            rows = response.get(key) if isinstance(response, dict) else None
+            if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+                return [], "unavailable"
+            return rows, "ok"
+        except HermesNotConfigured:
+            return [], "not_configured"
         except Exception:
-            return []
+            return [], "unavailable"
 
-    async def safe_runner_stats() -> list[dict]:
-        if getattr(user, "role", None) != "admin":
-            return []
-        try:
-            res = await hermes_jobs.runner_stats(request, user, days=days)
-            return res.get("runs") or []
-        except Exception:
-            return []
-
-    async def bounded(what: str, fetch) -> list[dict]:
-        # Each on its own clock: a slow runner scan must not blank the Telegram / QQ lists too.
-        try:
-            return await asyncio.wait_for(fetch, timeout=UPSTREAM_TIMEOUT_SECONDS)
-        except Exception:
-            log.debug("task_inbox: upstream hermes %s timed out or failed", what, exc_info=True)
-            return []
-
-    tg_sessions, qq_sessions, runner_runs = await asyncio.gather(
-        bounded("telegram sessions", safe_sessions("telegram")),
-        bounded("qq sessions", safe_sessions("qqbot")),
-        bounded("runner stats", safe_runner_stats()),
+    tg, qq, runners = await asyncio.gather(
+        bounded(list_sessions(request, user, source="telegram", limit=12, offset=0), "sessions"),
+        bounded(list_sessions(request, user, source="qqbot", limit=12, offset=0), "sessions"),
+        bounded(hermes_jobs.runner_stats(request, user, days=days)
+                if getattr(user, "role", None) == "admin" else None, "runs"),
     )
+    tg_sessions, qq_sessions, runner_runs = tg[0], qq[0], runners[0]
+    health = {"telegram": tg[1], "qqbot": qq[1], "runner": runners[1]}
 
     # Build parent_run chain index across ALL returned runner_runs before filtering:
     # if a run (e.g. status="question") already has a child run with parent_run == rid,
@@ -832,7 +827,7 @@ async def _collect_upstream_hermes(
             "timestamp": ts,
         })
 
-    return attention, running, ended
+    return attention, running, ended, health
 
 
 async def remove_inbox_item(
@@ -1022,7 +1017,7 @@ async def get_task_inbox(request, user, days: int = DEFAULT_DAYS) -> dict:
         if item.get("chat_id")
     }
 
-    up_att, up_run, up_end = await _collect_upstream_hermes(
+    up_att, up_run, up_end, source_status = await _collect_upstream_hermes(
         request, user, days, since, now, active_run_ids, seen_chat_ids
     )
     attention.extend(up_att)
@@ -1046,6 +1041,7 @@ async def get_task_inbox(request, user, days: int = DEFAULT_DAYS) -> dict:
 
     return {
         "days": days,
+        "source_status": source_status,
         "attention": attention,
         "running": running,
         "ended": ended,

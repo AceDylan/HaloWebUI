@@ -84,6 +84,10 @@ class HermesSessionsError(Exception):
         self.detail = detail
 
 
+class HermesNotConfigured(HermesSessionsError):
+    """The caller has no usable Hermes model/connection, not a remote request failure."""
+
+
 def validate_session_id(session_id: str) -> str:
     if not SESSION_ID_RE.match(session_id or ""):
         raise HermesSessionsError(400, "invalid hermes session id")
@@ -118,7 +122,7 @@ async def resolve_hermes_model(request, user, model_id: Optional[str] = None) ->
     for model in models:
         if isinstance(model, dict) and is_hermes_agent_model(model):
             return model
-    raise HermesSessionsError(422, "no hermes agent model is available")
+    raise HermesNotConfigured(422, "no hermes agent model is available")
 
 
 def _api_root(base_url: str) -> str:
@@ -131,7 +135,7 @@ def _connection(request, user, model) -> tuple[str, dict]:
         request, user, model, model.get("id")
     )
     if not base_url:
-        raise HermesSessionsError(503, "hermes connection is not configured")
+        raise HermesNotConfigured(503, "hermes connection is not configured")
     headers = {"Accept": "application/json"}
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
@@ -216,7 +220,9 @@ async def list_sessions(
             headers,
             {"source": source, "limit": str(limit), "offset": str(cursor)},
         )
-        rows = [row for row in (data.get("data") or []) if isinstance(row, dict)]
+        if not isinstance(data, dict) or not isinstance(data.get("data"), list):
+            raise HermesSessionsError(502, "Hermes session list returned an unexpected response")
+        rows = [row for row in data["data"] if isinstance(row, dict)]
         cursor += limit
         for item in rows:
             session_id = item.get("id")

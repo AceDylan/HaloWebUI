@@ -36,6 +36,8 @@ class SaveVaultNoteForm(BaseModel):
     sources: list[SaveVaultSource] = Field(default_factory=list, max_length=12)
     illustration_url: Optional[str] = Field(default="", max_length=600)
     idempotency_key: Optional[str] = Field(default="", max_length=160)
+    archive_protocol: Optional[Literal[2]] = None
+    confirm_revision: Optional[str] = Field(default=None, pattern=r"^[a-f0-9]{64}$")
 
 
 @router.get("/notes")

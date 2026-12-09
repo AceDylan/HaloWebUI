@@ -31,12 +31,15 @@ def test_save_vault_note_forwards_to_hermes(monkeypatch):
         source_kind="answer",
         source_id="c1",
         idempotency_key="answer:c1:video",
+        archive_protocol=2,
+        confirm_revision="a" * 64,
     )
     out = asyncio.run(vault_router.save_vault_note(SimpleNamespace(), form, SimpleNamespace(id="admin-1")))
     assert out["ok"] is True
     assert seen["user_id"] == "admin-1"
     method, path, body, timeout = seen["call"]
     assert (method, path, timeout) == ("POST", "/vault-save", 30)
+    assert body["archive_protocol"] == 2 and body["confirm_revision"] == "a" * 64
     assert body["category"] == "video"
     assert body["idempotency_key"] == "answer:c1:video"
 

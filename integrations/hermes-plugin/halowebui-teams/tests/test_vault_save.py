@@ -19,9 +19,11 @@ def vs():
 def test_save_creates_note_with_search_first_and_dedupes(vs, tmp_path):
     calls: list[tuple[list[str], str | None]] = []
 
+    helper = _fake_vault()
+
     def fake_runner(args, *, stdin_text=None, timeout=25):
         calls.append((list(args), stdin_text))
-        return subprocess.CompletedProcess(args, 0, stdout="ok", stderr="")
+        return helper(args, stdin_text=stdin_text)
 
     fixed_dt = dt.datetime(2026, 12, 7, 20, 30, tzinfo=vs.BJT)
     payload = {
@@ -52,11 +54,11 @@ def test_save_creates_note_with_search_first_and_dedupes(vs, tmp_path):
     assert "user:pass@" not in md
     assert "/api/v1/files/img1/content" in md
 
-    # Second call with same idempotency_key dedupes without invoking helper again
+    # Second call with same idempotency_key dedupes without a second create; verify that the saved path still belongs to it
     res2 = vs.save_conclusion(payload, owner="u1", run_dir=tmp_path, runner=fake_runner, now_dt=fixed_dt)
     assert res2["action"] == "deduped"
     assert res2["path"] == res["path"]
-    assert len(calls) == 2
+    assert [c[0][0] for c in calls] == ["search", "create", "show"]
 
 
 def test_save_retries_on_conflict_with_suffix_and_distinct_from(vs, tmp_path):
@@ -104,3 +106,95 @@ def test_save_rejects_bad_category_and_empty_content_and_gate_refusal(vs, tmp_pa
         vs.save_conclusion({"title": "t", "content": "body", "category": "inbox"}, owner="u1", run_dir=tmp_path, runner=refuse)
     assert exc3.value.status == 400
     assert "疑似凭据" in exc3.value.message
+
+
+def test_illustration_needs_explicit_version_and_preserves_hand_edits(vs, tmp_path):
+    helper = _fake_vault()
+    save = lambda payload: vs.save_conclusion(payload, owner="me", run_dir=tmp_path, runner=helper)
+    orig = dict(source_kind="answer", source_id="chat", category="travel", title="旅途",
+                content="原稿", archive_protocol=2, idempotency_key="same")
+    first = save(orig)
+    helper.files[first["path"]] += "\n手工附注"
+    illustrated = {**orig, "illustration_url": "/api/v1/files/img/content"}
+    changed = save(illustrated)
+    assert not changed["ok"] and changed["action"] == "confirmation_required"
+    assert changed["path"] == first["path"] and len(helper.files) == 1
+    # The user's prior confirmation no longer applies to a revised body.
+    stale = save({**illustrated, "content": "修订", "confirm_revision": changed["confirmation"]})
+    assert stale["action"] == "confirmation_required" and stale["confirmation"] != changed["confirmation"]
+    second = save({**illustrated, "confirm_revision": changed["confirmation"]})
+    assert second["ok"] and second["path"] != first["path"]
+    assert "手工附注" in helper.files[first["path"]] and "img/content" not in helper.files[first["path"]]
+    assert "img/content" in helper.files[second["path"]]
+    assert "status: draft" in helper.files[second["path"]] and "待本人核实" in helper.files[second["path"]]
+    vs._idem_cache.clear()  # No process memory to lean on.
+    assert save(illustrated)["path"] == second["path"] and save(orig)["path"] == first["path"]
+    assert len(helper.files) == 2
+    assert all("原稿" not in f.read_text() for f in tmp_path.rglob("receipt.json"))
+
+
+def _fake_vault():
+    files = {}
+    def runner(args, *, stdin_text=None):
+        cmd, path = args[:2]
+        rc, output = 0, ""
+        if cmd == "create":
+            if path in files:
+                rc, output = 3, f"已有同主题笔记：{path}"
+            else:
+                files[path] = stdin_text
+        elif cmd == "show":
+            if path not in files:
+                rc = 3
+            else:
+                sha = "a" * 64
+                output = (f"vault-archive: path={path} sha256={sha} bytes=123\n"
+                          f"--- 以下为全文；update / append 时用 --expect-sha {sha} ---\n" + files[path])
+        return subprocess.CompletedProcess(args, rc, stdout=output, stderr="")
+    runner.files = files
+    return runner
+
+
+def test_timeout_after_host_write_reconciles_receipt_without_copy(vs, tmp_path):
+    from halowebui_teams.teams import TeamError
+    helper = _fake_vault()
+    def interrupted(args, **kw):
+        res = helper(args, **kw)
+        if args[0] == "create":
+            raise TeamError(504, "写入笔记库超时")
+        return res
+    payload = {"title": "行程", "content": "x", "source_id": "s", "archive_protocol": 2}
+    with pytest.raises(TeamError):
+        vs.save_conclusion(payload, owner="me", run_dir=tmp_path, runner=interrupted)
+    retry = vs.save_conclusion(payload, owner="me", run_dir=tmp_path, runner=helper)
+    assert retry["action"] == "deduped" and list(helper.files) == [retry["path"]]
+
+
+def test_legacy_same_name_is_not_assumed_owned(vs, tmp_path):
+    from halowebui_teams.teams import TeamError
+    helper = _fake_vault()
+    dt1 = dt.datetime(2026, 12, 7, tzinfo=vs.BJT)
+    save = lambda p: vs.save_conclusion(p, owner="me", run_dir=tmp_path, runner=helper, now_dt=dt1)
+    path = "知识库/标题（2026-12-07）.md"
+    helper.files[path] = "已有的手写正文"
+    p = {"title": "标题", "content": "新写的", "source_kind": "discuss", "source_id": "c:1"}
+    with pytest.raises(TeamError, match="刷新前端"):
+        save(p)
+    check = save({**p, "archive_protocol": 2})
+    assert check["action"] == "confirmation_required" and list(helper.files) == [path]
+    done = save({**p, "archive_protocol": 2, "confirm_revision": check["confirmation"]})
+    assert done["path"] != path and helper.files[path] == "已有的手写正文"
+
+
+def test_deleted_or_moved_export_needs_confirmation_before_recreating(vs, tmp_path):
+    helper = _fake_vault()
+    payload = {"title": "行程", "content": "x", "source_id": "s", "archive_protocol": 2}
+    save = lambda p: vs.save_conclusion(p, owner="u", run_dir=tmp_path, runner=helper)
+    first = save(payload)
+    helper.files["手工移动.md"] = helper.files.pop(first["path"])
+    result = save(payload)
+    assert result["uncertain"] and result["action"] == "confirmation_required"
+    assert list(helper.files) == ["手工移动.md"]
+    copy = save({**payload, "confirm_revision": result["confirmation"]})
+    assert copy["action"] == "created" and "手工移动.md" in helper.files
+    assert save(payload)["path"] == copy["path"]

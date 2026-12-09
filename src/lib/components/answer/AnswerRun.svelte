@@ -308,7 +308,7 @@
 	const makePicture = async () => {
 		run = (await makeAnswerPicture(localStorage.token, chatId)).run;
 	};
-	const saveToVault = async (category: VaultSaveCategory) => {
+	const saveToVault = async (category: VaultSaveCategory, confirmRevision?: string) => {
 		if (!run?.answer.content) throw new Error('还没有可保存的结论');
 		const sources = run.research?.status === 'done' ? run.research.sources.slice(0, 12).map((s) => ({ title: s.title, url: s.url })) : [];
 		return saveVaultNote(localStorage.token, {
@@ -320,6 +320,8 @@
 			source_id: chatId,
 			sources,
 			illustration_url: run.illustration?.status === 'ready' ? (run.illustration.url ?? '') : '',
+			archive_protocol: 2,
+			confirm_revision: confirmRevision,
 			idempotency_key: `answer:${chatId}:${category}`
 		});
 	};

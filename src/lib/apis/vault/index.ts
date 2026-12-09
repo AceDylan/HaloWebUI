@@ -31,6 +31,8 @@ export type SaveVaultNotePayload = {
 	sources?: Array<{ title?: string; url?: string }>;
 	illustration_url?: string;
 	idempotency_key?: string;
+	archive_protocol?: 2;
+	confirm_revision?: string;
 };
 
 export type SaveVaultNoteResult = {
@@ -38,7 +40,10 @@ export type SaveVaultNoteResult = {
 	path: string;
 	category: VaultSaveCategory;
 	label: string;
-	action: 'created' | 'deduped';
+	action: 'created' | 'deduped' | 'confirmation_required';
+	archive_protocol?: 2;
+	confirmation?: string;
+	uncertain?: boolean;
 };
 
 const call = async <T>(token: string, path: string, init?: RequestInit): Promise<T> => {
@@ -67,11 +72,16 @@ export const searchVaultNotes = (token: string, query: string, limit = 8, scope:
 export const getVaultNote = (token: string, path: string) =>
 	call<VaultNote>(token, `/note?path=${encodeURIComponent(path)}`);
 
-export const saveVaultNote = (token: string, payload: SaveVaultNotePayload) =>
-	call<SaveVaultNoteResult>(token, '/save', {
+export const saveVaultNote = async (token: string, payload: SaveVaultNotePayload) => {
+	const result = await call<SaveVaultNoteResult>(token, '/save', {
 		method: 'POST',
 		body: JSON.stringify(payload)
 	});
+	if (payload.archive_protocol === 2 && result.archive_protocol !== 2) {
+		throw new Error('归档插件未更新，无法确认存入的是哪一版。请先核对笔记，再更新 Hermes 插件。');
+	}
+	return result;
+};
 
 /** The attachment a note becomes: an inline document (the chat's context) that names its path. */
 export const vaultNoteAttachment = (note: VaultNote) => ({

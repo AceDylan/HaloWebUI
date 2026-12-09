@@ -182,9 +182,12 @@
 	// first writes it into the box, the user changes it (by hand or by asking) and 开始制作 again
 	// is the go-ahead
 	let scriptFlow: StudioFlow | null = null;
+	let flowReadFailed = false;
 	let scriptFeedback = '';
 	const SCRIPT_FEEDBACK_MAX = 2000;
-	$: approveFirst = !isMv && scriptFlow?.approval === 'user';
+	// A slow or unavailable settings response is not permission to skip script approval.
+	$: waitingForFlow = !isMv && !scriptFlow && !flowReadFailed;
+	$: approveFirst = !isMv && scriptFlow?.approval !== 'auto';
 	$: scriptPending = approveFirst && (!prepared || prepStale);
 	$: flowSummaryWriter = flowName(scriptFlow?.writer) || prepared?.result.by || 'gpt-chat';
 	$: if (prepared && !idea.trim()) prepared = null;
@@ -270,6 +273,8 @@
 		? modelsChecked
 			? '没有可用的 Hermes 模型：视频由 Hermes 或 runner 制作'
 			: '正在读取模型…'
+		: waitingForFlow
+			? '正在读取剧本流程…'
 		: preparing
 			? '正在增强需求…'
 		: uploading
@@ -1126,8 +1131,14 @@
 
 		void loadFirst();
 		getStudioFlow(localStorage.token, 'video', false)
-			.then((state) => (scriptFlow = state.flow))
-			.catch((error) => console.warn('video script flow unavailable', error));
+			.then(({ flow }) => {
+				if (flow?.approval !== 'user' && flow?.approval !== 'auto') throw new Error('unknown video approval');
+				scriptFlow = flow;
+			})
+			.catch((error) => {
+				console.warn('video script flow unavailable', error);
+				flowReadFailed = true;
+			});
 		getMusicFiles(localStorage.token)
 			.then((list) => (recentMusic = list))
 			.catch((error) => console.warn('earlier music unavailable', error));
@@ -1267,10 +1278,12 @@
 							data-video-script-flow>{flowSummary(scriptFlow)}</a
 						>
 					{:else}
-						<span class="text-2xs text-gray-500 dark:text-gray-400">{isMv ? '歌就是成片：先识别并对齐歌词，再按节拍做动画' : '剧本流程在 设置 → 界面 → 对话 里改'}</span>
+						<span class="text-2xs text-gray-500 dark:text-gray-400">{isMv ? '歌就是成片：先识别并对齐歌词，再按节拍做动画' : flowReadFailed ? '未能读取剧本设置，本次先由你确认剧本，再开始制作。' : '正在读取剧本流程…'}</span>
 					{/if}
 				</div>
-				<PipelineStrip nodes={launchNodes} size="sm" label="这个视频会怎么做" />
+				{#if isMv || scriptFlow}
+					<PipelineStrip nodes={launchNodes} size="sm" label="这个视频会怎么做" />
+				{/if}
 			</div>
 		</DeckPanel>
 
@@ -1463,7 +1476,7 @@
 				<div class="ml-auto flex shrink-0 items-center gap-2">
 					<kbd class="hidden rounded-md px-1.5 py-0.5 font-mono text-2xs text-gray-400 sm:inline-block" title="快捷键开始">Ctrl ↵</kbd>
 					<button type="submit" class="tm-btn-primary max-sm:!px-3" disabled={!!blocked || starting || checkingReceipt || !!launch || badReceipt} title={blocked} data-video-start>
-						<span>{preparing ? (approveFirst ? '写剧本中…' : '增强中…') : starting ? '发出中…' : scriptPending ? '先写剧本' : '开始制作'}</span>
+						<span>{waitingForFlow ? '读取流程中…' : preparing ? (approveFirst ? '写剧本中…' : '增强中…') : starting ? '发出中…' : scriptPending ? '先写剧本' : '开始制作'}</span>
 						<svg class="size-3.5" viewBox="0 0 16 16" fill="none" aria-hidden="true"
 							><path d="M3 8h9.5M8.5 4l4 4-4 4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" /></svg
 						>

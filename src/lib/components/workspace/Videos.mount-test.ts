@@ -314,6 +314,32 @@ describe('Videos 提示词增强', () => {
 });
 
 describe('Videos 视频剧本流程', () => {
+	it('does not submit while the saved script approval is still loading', async () => {
+		api.getVideoPage.mockResolvedValue({ items: [], next: null });
+		let finish!: (state: unknown) => void;
+		prepApi.getStudioFlow.mockReturnValue(new Promise((resolve) => (finish = resolve)));
+		prepApi.startStudioPrep.mockResolvedValue(prepJob());
+		const target = await mount();
+		await typeIdea(target, '等我拍板后再制作');
+		const form = target.querySelector('[data-video-workbench]');
+		form.dispatchEvent(new Event('submit'));
+		const shortcut = Object.assign(new Event('keydown'), { key: 'Enter', ctrlKey: true });
+		target.querySelector('[data-video-idea]').dispatchEvent(shortcut);
+		await sleep(10);
+		expect(prepApi.startStudioPrep).not.toHaveBeenCalled();
+		expect(api.startVideoTask).not.toHaveBeenCalled();
+		expect(target.querySelector('[data-video-start]').disabled).toBe(true);
+
+		finish({ flow: { writer: '', reviewer: '', approval: 'user' } });
+		await sleep(10);
+		expect(target.querySelector('[data-video-start]').disabled).toBe(false);
+		expect(target.querySelector('[data-video-start]').textContent).toContain('先写剧本');
+		form.dispatchEvent(new Event('submit'));
+		await sleep(20);
+		expect(target.querySelector('[data-video-idea]').value).toBe(prepJob().result.idea);
+		expect(api.startVideoTask).not.toHaveBeenCalled();
+	});
+
 	it('「我来拍板」: 开始制作 writes the script here first; the user asks for changes, then approves', async () => {
 		api.getVideoPage.mockResolvedValue({ items: [], next: null });
 		prepApi.getStudioFlow.mockResolvedValue({ flow: { writer: 'runner:officlaude', reviewer: 'runner:codex', approval: 'user' } });
@@ -376,15 +402,25 @@ describe('Videos 视频剧本流程', () => {
 		expect(sent().text).toContain(`制作前准备：HaloWebUI 正在增强需求，编号 ${'b'.repeat(32)}`);
 	});
 
-	it('works as before when the setting cannot be read', async () => {
+	it.each(['unreachable', 'unrecognized'])('requires a second click on the visible script when the flow is %s', async (failure) => {
 		api.getVideoPage.mockResolvedValue({ items: [], next: null });
-		prepApi.getStudioFlow.mockRejectedValue(new Error('offline'));
+		if (failure === 'unreachable') prepApi.getStudioFlow.mockRejectedValue(new Error('offline'));
+		else prepApi.getStudioFlow.mockResolvedValue({ flow: { approval: 'unexpected' } });
+		prepApi.startStudioPrep.mockResolvedValue(prepJob());
 		const target = await mount();
-		await typeIdea(target, '做个片头');
+		await typeIdea(target, '不要默认跳过确认');
 		expect(target.querySelector('[data-video-script-flow]')).toBeFalsy();
-		target.querySelector('[data-video-workbench]').dispatchEvent(new Event('submit'));
-		await sleep(30);
+		expect(target.querySelector('[data-video-flow]').textContent).toContain('先由你确认剧本');
+		const form = target.querySelector('[data-video-workbench]');
+		form.dispatchEvent(new Event('submit'));
+		await sleep(20);
+		expect(api.startVideoTask).not.toHaveBeenCalled();
+		expect(target.querySelector('[data-video-idea]').value).toBe(prepJob().result.idea);
+		form.dispatchEvent(new Event('submit'));
+		await sleep(20);
 		expect(api.startVideoTask).toHaveBeenCalledTimes(1);
+		expect(sent().text).toContain(prepJob().result.idea);
+		expect(prepApi.startStudioPrep).toHaveBeenCalledTimes(1);
 	});
 });
 
@@ -922,6 +958,8 @@ describe('Videos 制作任务', () => {
 	});
 
 	it('MP3 做 MV: asks only the song, lyrics and frame; the MV form and its look are the maker\'s call', async () => {
+		// An MV has no script approval, even when that setting has not loaded.
+		prepApi.getStudioFlow.mockReturnValue(new Promise(() => {}));
 		api.getVideoPage.mockResolvedValue({ items: [], next: null });
 		upload.uploadFileReliably.mockResolvedValue({ file: { id: 'm9' } });
 		const target = await mount();

@@ -10,7 +10,9 @@
 // unfinished run here, asks again with the same id when the connection is
 // lost, and picks the run up again if the page itself was reloaded.
 
-export const IMAGE_STUDIO_PENDING_RUN_KEY = 'workspace:image-studio:pending-run:v1';
+// V1 did not record an owner: never read or migrate that payload into the signed-in account.
+export const pendingImageRunKey = (ownerId: string) =>
+	`workspace:image-studio:pending-run:v2:${encodeURIComponent(ownerId)}`;
 
 // Keep in sync with _IMAGE_RUN_KEEP_SECONDS in backend/open_webui/routers/images.py.
 export const PENDING_RUN_MAX_AGE_MS = 30 * 60 * 1000;
@@ -19,6 +21,7 @@ export const PENDING_RUN_MAX_AGE_MS = 30 * 60 * 1000;
 export const CONNECTION_LOST = 'Server connection failed';
 
 export type PendingImageRun<P, R> = {
+	ownerId: string;
 	id: string;
 	startedAt: number;
 	// The request body, sent again unchanged.
@@ -35,7 +38,7 @@ export const newImageRunId = (): string =>
 
 export const savePendingImageRun = <P, R>(storage: KeyValueStorage, run: PendingImageRun<P, R>) => {
 	try {
-		storage.setItem(IMAGE_STUDIO_PENDING_RUN_KEY, JSON.stringify(run));
+		if (run.ownerId) storage.setItem(pendingImageRunKey(run.ownerId), JSON.stringify(run));
 	} catch {
 		// Full or blocked storage: the run still works, it just cannot be resumed after a reload.
 	}
@@ -43,22 +46,27 @@ export const savePendingImageRun = <P, R>(storage: KeyValueStorage, run: Pending
 
 export const readPendingImageRun = <P, R>(
 	storage: KeyValueStorage,
+	ownerId: string,
 	now: number = Date.now()
 ): PendingImageRun<P, R> | null => {
 	try {
-		const run = JSON.parse(storage.getItem(IMAGE_STUDIO_PENDING_RUN_KEY) || 'null');
+		if (!ownerId) return null;
+		const key = pendingImageRunKey(ownerId);
+		const run = JSON.parse(storage.getItem(key) || 'null');
 		if (
 			run &&
+			run.ownerId === ownerId &&
 			typeof run.id === 'string' &&
 			run.id &&
 			typeof run.startedAt === 'number' &&
 			run.payload &&
 			run.record &&
-			now - run.startedAt < PENDING_RUN_MAX_AGE_MS
+			run.payload.client_request_id === run.id &&
+			0 <= now - run.startedAt && now - run.startedAt < PENDING_RUN_MAX_AGE_MS
 		) {
 			return run;
 		}
-		if (run) storage.removeItem(IMAGE_STUDIO_PENDING_RUN_KEY);
+		if (run) storage.removeItem(key);
 	} catch {
 		// Unreadable: nothing to resume.
 	}
@@ -66,10 +74,11 @@ export const readPendingImageRun = <P, R>(
 };
 
 // Only the run that finished is removed: a newer one started meanwhile stays.
-export const clearPendingImageRun = (storage: KeyValueStorage, id: string) => {
+export const clearPendingImageRun = (storage: KeyValueStorage, ownerId: string, id: string) => {
 	try {
-		const raw = storage.getItem(IMAGE_STUDIO_PENDING_RUN_KEY);
-		if (raw && JSON.parse(raw)?.id === id) storage.removeItem(IMAGE_STUDIO_PENDING_RUN_KEY);
+		const key = pendingImageRunKey(ownerId);
+		const raw = storage.getItem(key);
+		if (raw && JSON.parse(raw)?.id === id) storage.removeItem(key);
 	} catch {
 		// Nothing to clear.
 	}
@@ -80,14 +89,16 @@ export const clearPendingImageRun = (storage: KeyValueStorage, id: string) => {
 // time: the first workbench still records it when it ends.
 const runsInFlight = new Set<string>();
 
-export const isImageRunInFlight = (id: string) => runsInFlight.has(id);
+const flightKey = (ownerId: string, id: string) => JSON.stringify([ownerId, id]);
+export const isImageRunInFlight = (ownerId: string, id: string) => runsInFlight.has(flightKey(ownerId, id));
 
-export const trackImageRun = async <T>(id: string, work: () => Promise<T>): Promise<T> => {
-	runsInFlight.add(id);
+export const trackImageRun = async <T>(ownerId: string, id: string, work: () => Promise<T>): Promise<T> => {
+	const key = flightKey(ownerId, id);
+	runsInFlight.add(key);
 	try {
 		return await work();
 	} finally {
-		runsInFlight.delete(id);
+		runsInFlight.delete(key);
 	}
 };
 

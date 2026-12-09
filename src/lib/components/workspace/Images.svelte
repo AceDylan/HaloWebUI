@@ -6,6 +6,8 @@
 	import './studio-deck.css';
 	import DeckPanel from '$lib/components/teams/deck/DeckPanel.svelte';
 	import { toast } from 'svelte-sonner';
+	import { get } from 'svelte/store';
+	import { getSessionUser } from '$lib/apis/auths';
 
 	import {
 		getImageGenerationModels,
@@ -239,6 +241,7 @@
 	let prepDestroyed = false;
 	let promptFlow: StudioFlow | null = null;
 	let promptFeedback = '';
+	let prepEpoch = 0;
 	const PROMPT_FEEDBACK_MAX = 2000;
 	$: preparing = prepJob?.status === 'running';
 	$: if (prepared && !prompt.trim()) prepared = null;
@@ -880,10 +883,10 @@
 		studioDataLoaded = true;
 	};
 
-	const persistStudioItems = async (items: ImageStudioItemForm[]) => {
+	const persistStudioItems = async (items: ImageStudioItemForm[], token = localStorage.token) => {
 		if (items.length === 0) return true;
 		try {
-			await upsertImageStudioItems(localStorage.token, items);
+			await upsertImageStudioItems(token, items);
 			return true;
 		} catch (error) {
 			console.warn('Failed to sync image studio items', error);
@@ -1381,47 +1384,57 @@
 
 	// Puts a past run's prompt and settings back on the workbench for another go.
 	const reuseHistoryEntry = (item: GenerationHistory) => {
+		if (preparing || loading) return;
 		const params = item.parameters ?? {};
+		// This is a replacement, not a template overlay. Never keep a reference,
+		// enhanced draft, template association or hidden extra from the previous form.
+		prepEpoch++;
+		prepared = null;
+		prepJob = null;
+		promptFeedback = '';
+		loadedTemplateId = null;
+		templateName = '';
+		templateTags = '';
+		frameFromTemplate = false;
 		prompt = item.prompt ?? '';
-		if (params.modelId && modelOptions.some((option) => option.value === params.modelId)) {
-			selectedModel = params.modelId;
-		}
-		// its frame for this visit (not remembered); a run that asked for neither size nor ratio was 自动
-		const pastFrame: ReturnType<typeof imageFrameFromSettings> =
-			imageFrameFromSettings(params.size, params.aspectRatio) ??
-			(`${params.size ?? ''}`.trim() || `${params.aspectRatio ?? ''}`.trim()
-				? null
-				: { frame: 'auto' });
-		if (pastFrame) {
-			if (pastFrame.customSize) customSizeInput = pastFrame.customSize;
-			frame = pastFrame.frame;
-			frameFromTemplate = false;
-		}
-		if (params.aspectRatio) selectedAspectRatioOption = params.aspectRatio;
-		if (params.resolution) selectedResolution = params.resolution;
-		if (params.quality) quality = params.quality;
-		if (typeof params.steps === 'number') steps = params.steps;
-		if (params.numberOfImages) numberOfImages = `${params.numberOfImages}`;
-		if (params.background) background = params.background;
+		negativePrompt = item.negativePrompt ?? '';
+		const model = findUniqueImageModelByIdentity(selectableImageModels, params.modelId || item.model).model;
+		selectedModel = model ? getModelOptionValue(model) : '';
+		selectedModelRawId = model?.id ?? '';
+		selectedModelNeedsReselection = !model;
+		const pastFrame = imageFrameFromSettings(params.size, params.aspectRatio);
+		frame = pastFrame?.frame ?? 'auto';
+		customSizeInput = pastFrame?.customSize ?? '';
+		const nativeRatio = GROK_IMAGE_ASPECT_RATIO_OPTIONS.find((option) => option.value === params.aspectRatio);
+		selectedAspectRatioOption = nativeRatio?.value ?? '1:1';
+		selectedResolution = params.resolution || '1k';
+		quality = params.quality || 'auto';
+		steps = typeof params.steps === 'number' ? params.steps : 0;
+		numberOfImages = ['1', '2', '3', '4'].includes(String(params.numberOfImages)) ? String(params.numberOfImages) : '1';
+		background = params.background || 'auto';
 		outputFormat = params.outputFormat === 'gif' ? 'gif' : 'still';
-		if (Array.isArray(params.references)) {
-			referenceImages = params.references
-				.filter((url: unknown) => typeof url === 'string' && url)
-				.slice(0, MAX_REFERENCE_IMAGES)
-				.map((url: string) => ({ url }));
-		}
+		for (const ref of referenceImages) if (ref.preview) URL.revokeObjectURL(ref.preview);
+		referenceImages = (Array.isArray(params.references) ? params.references : [])
+			.filter((url: unknown): url is string => typeof url === 'string' && Boolean(url))
+			.slice(0, MAX_REFERENCE_IMAGES)
+			.map((url: string) => ({ url }));
 		activeTab = 'workbench';
-		toast.success($i18n.t('Settings restored from history'));
+		if (!model) toast.info(trText('历史模型连接不可用，请重新选择模型。', 'Select a model: the original connection is unavailable.'));
+		else if ((params.size || params.aspectRatio) && !pastFrame && !nativeRatio)
+			toast.info(trText('历史画幅不可用，已恢复为自动。', 'The original frame is unavailable; using Auto.'));
+		else toast.success($i18n.t('Settings restored from history'));
 	};
 
 	// Adds the run to the gallery (successful images) and to the history, then
 	// syncs both to the server in a single request.
 	const recordGeneration = (
+		session: RunSession,
 		record: RunRecord,
 		status: 'success' | 'failed',
 		images?: GeneratedImage[],
 		error?: string
 	) => {
+		if (!sameSession(session)) return Promise.resolve(false);
 		const galleryEntries = images?.length ? buildGalleryImages(record, images) : [];
 		const historyEntry = buildHistoryEntry(
 			record,
@@ -1434,11 +1447,12 @@
         const saving = persistStudioItems([
             ...toImageStudioItemForms('gallery', galleryEntries),
             ...toImageStudioItemForms('history', [historyEntry])
-        ]);
+        ], session.token);
         void saving.then(async (saved) => {
-            if (!saved || status !== 'success') return;
+            if (!saved || status !== 'success' || !sameSession(session)) return;
             try {
-                const result = await titleImageStudioItems(localStorage.token, [historyEntry.id, ...galleryEntries.map((img) => img.id)]);
+                const result = await titleImageStudioItems(session.token, [historyEntry.id, ...galleryEntries.map((img) => img.id)]);
+                if (!sameSession(session)) return;
                 const ids = new Set(result.ids);
                 galleryImages = galleryImages.map((img) => ids.has(img.id) ? { ...img, title: result.title } : img);
                 generationHistory = generationHistory.map((item) => ids.has(item.id) ? { ...item, title: result.title } : item);
@@ -1824,6 +1838,7 @@
 	}
 
 	const submitHandler = async () => {
+		if (!pageOwner || pageOwner !== get(user)?.id) return;
 		const trimmedPrompt = prompt.trim();
 		if (!trimmedPrompt) {
 			toast.error($i18n.t('Please enter a prompt'));
@@ -1853,6 +1868,7 @@
 		lastPrompt = trimmedPrompt;
 		const runId = newImageRunId();
 		const run: StudioRun = {
+			ownerId: pageOwner,
 			id: runId,
 			startedAt: Date.now(),
 			payload: {
@@ -1883,7 +1899,6 @@
 			},
 			record: snapshotRunRecord()
 		};
-		savePendingImageRun(localStorage, run);
 		await runGeneration(run);
 	};
 
@@ -1911,8 +1926,44 @@
 		};
 	};
 
-	const runGeneration = async (run: StudioRun) => {
+	// Use the live store (even after unmount), not a captured $user from a destroyed page.
+	// Never persist a credential with the pending request. Verify the token's owner once per
+	// mounted session so a stale tab cannot pair A's form/store with B's freshly changed token.
+	type RunSession = { ownerId: string; token: string };
+	let pageOwner = '';
+	let verifiedSession: RunSession | null = null;
+	const sameSession = (s: RunSession) => Boolean(s.ownerId && s.token && s.ownerId === pageOwner &&
+		s.ownerId === get(user)?.id && s.token === localStorage.token);
+	const authChanged = Symbol('image-run-auth-changed');
+
+	const runGeneration = async (run: StudioRun, resume = false) => {
+		const session: RunSession = { ownerId: run.ownerId, token: localStorage.token };
+		if (!sameSession(session) || loading) return;
 		loading = true;
+		try {
+			await trackImageRun(run.ownerId, run.id, async () => {
+				if (!verifiedSession || verifiedSession.token !== session.token || verifiedSession.ownerId !== session.ownerId) {
+					const account = await getSessionUser(session.token, 'omit');
+					if (!account || typeof account !== 'object' || !('id' in account) ||
+						account.id !== session.ownerId || !sameSession(session)) throw authChanged;
+					verifiedSession = session;
+				}
+				if (!sameSession(session)) return;
+				savePendingImageRun(localStorage, run);
+				if (resume) {
+					activeTab = 'workbench';
+					toast.info($i18n.t('Picking up the image you started generating'));
+				}
+				await renderVerified(run, session);
+			});
+		} catch {
+			if (sameSession(session)) toast.error(trText('未能确认生成任务所属账号，请刷新后重试。', 'Could not confirm the account for this run. Reload to try again.'));
+		} finally {
+			loading = false;
+		}
+	};
+
+	const renderVerified = async (run: StudioRun, session: RunSession) => {
 		generatedImages = [];
 		lastRun = run;
 		freshResults = false;
@@ -1941,9 +1992,11 @@
 		}, 1000);
 
 		try {
-			const response = await trackImageRun(run.id, () =>
-				sendSurvivingDisconnects(() => imageGenerations(localStorage.token, run.payload))
-			);
+			const response = await sendSurvivingDisconnects(() => {
+				if (!sameSession(session)) throw authChanged;
+				return imageGenerations(session.token, run.payload);
+			});
+			if (!sameSession(session)) return;
 
 			if (response?.length) {
 				generatedImages = response;
@@ -1958,8 +2011,8 @@
 						save: 'active',
 						...(drawn ? { ratio: drawn.aspectValue } : {})
 					};
-				void recordGeneration(run.record, 'success', response).then((saved) => {
-					if (runView?.id === run.id) runView = { ...runView, save: saved ? 'done' : 'failed' };
+				void recordGeneration(session, run.record, 'success', response).then((saved) => {
+					if (sameSession(session) && runView?.id === run.id) runView = { ...runView, save: saved ? 'done' : 'failed' };
 				});
 				await tick();
 				resultsSectionElement?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
@@ -1968,9 +2021,11 @@
 					$i18n.t('Model returned an empty response. Try resending or switching models.')
 				);
 				failRun(run, $i18n.t('Model returned an empty response. Try resending or switching models.'));
-				recordGeneration(run.record, 'failed', undefined, 'Empty response');
+				recordGeneration(session, run.record, 'failed', undefined, 'Empty response');
 			}
 		} catch (error) {
+			if (!sameSession(session)) return;
+			if (error === authChanged) return;
 			const resolutionDetail = getModelResolutionDetail(error);
 			if (resolutionDetail) {
 				requireImageModelReselection(
@@ -1980,7 +2035,7 @@
 				);
 				failRun(run, resolutionDetail.message || formatError(error));
 				recordGeneration(
-					run.record,
+					session, run.record,
 					'failed',
 					undefined,
 					resolutionDetail.message || formatError(error)
@@ -2000,10 +2055,9 @@
 				toast.error(formatError(error));
 			}
 			failRun(run, formatError(error));
-			recordGeneration(run.record, 'failed', undefined, formatError(error));
+			recordGeneration(session, run.record, 'failed', undefined, formatError(error));
 		} finally {
-			clearPendingImageRun(localStorage, run.id);
-			loading = false;
+			if (sameSession(session)) clearPendingImageRun(localStorage, run.ownerId, run.id);
 			stopElapsedTimer();
 		}
 	};
@@ -2041,8 +2095,7 @@
 			delete payload.image_urls;
 			record = { ...record, parameters: { ...record.parameters, references: undefined } };
 		}
-		const run: StudioRun = { id, startedAt: Date.now(), payload, record };
-		savePendingImageRun(localStorage, run);
+		const run: StudioRun = { ownerId: lastRun.ownerId, id, startedAt: Date.now(), payload, record };
 		await runGeneration(run);
 	};
 
@@ -2069,8 +2122,7 @@
 			model: targetLabel,
 			parameters: { ...lastRun.record.parameters, modelId: targetValue || undefined }
 		};
-		const run: StudioRun = { id, startedAt: Date.now(), payload, record };
-		savePendingImageRun(localStorage, run);
+		const run: StudioRun = { ownerId: lastRun.ownerId, id, startedAt: Date.now(), payload, record };
 		await runGeneration(run);
 	};
 
@@ -2210,6 +2262,7 @@
 	});
 
 	onMount(async () => {
+		pageOwner = $user?.id || '';
 		warp(520);
 		loadWorkspacePrefs();
 		// never in the way of the rest of the page: without it, 生成 draws as before (手动)
@@ -2305,12 +2358,11 @@
 
 		// Left mid-run (the phone reloaded the page, or it was closed): finish
 		// that run instead of losing the image the server is making for it.
-		const pendingRun = readPendingImageRun<ImageGenerationRequest, RunRecord>(localStorage);
-		if (pendingRun && !loading && !isImageRunInFlight(pendingRun.id)) {
+		const pendingRun = readPendingImageRun<ImageGenerationRequest, RunRecord>(localStorage, pageOwner);
+		if (pendingRun && !loading && !isImageRunInFlight(pendingRun.ownerId, pendingRun.id)) {
 			await studioDataLoading.catch(() => undefined);
-			activeTab = 'workbench';
-			toast.info($i18n.t('Picking up the image you started generating'));
-			void runGeneration(pendingRun);
+			if (!pageOwner || pageOwner !== get(user)?.id || prepDestroyed) return;
+			void runGeneration(pendingRun, true);
 		}
 	});
 
@@ -2321,6 +2373,7 @@
 	): Promise<'done' | 'failed' | 'stopped'> => {
 		const current = prompt.trim();
 		if (preparing || !current) return 'stopped';
+		const epoch = ++prepEpoch;
 		// a revision keeps the words the user started from (撤回 goes back to them)
 		const original = revision && prepared ? prepared.original : current;
 		const settings = [
@@ -2353,6 +2406,7 @@
 			toast.error(prepErrorText(error));
 			return 'failed';
 		}
+		if (epoch !== prepEpoch || prepDestroyed) return 'stopped';
 		prepJob = job;
 		const ended = await waitForPrep(localStorage.token, job, {
 			onUpdate: (latest) => {
@@ -2386,6 +2440,7 @@
 	};
 
 	const cancelPrompt = () => {
+		prepEpoch++;
 		const job = prepJob;
 		prepJob = null;
 		if (job?.id) void cancelStudioPrep(localStorage.token, job.id).catch(() => {});
@@ -2413,7 +2468,7 @@
 	<title>{$i18n.t('Images')} | {$WEBUI_NAME}</title>
 </svelte:head>
 
-{#if loaded}
+{#if loaded && pageOwner === ($user?.id || '')}
 	{#if studioOrigin}
 		<div class="mb-2 flex" data-studio-origin>
 			<HandoffBack origin={studioOrigin} className="-ml-2.5" />
@@ -3655,7 +3710,8 @@
 												<button
 													type="button"
 													class="rounded-full px-2.5 py-1 font-medium text-gray-700 transition hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-gray-800"
-													data-image-history-reuse
+													data-image-history-reuse={item.id}
+													disabled={loading || preparing}
 													on:click={() => reuseHistoryEntry(item)}
 												>
 													{$i18n.t('Use again')}

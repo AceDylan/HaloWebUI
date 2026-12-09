@@ -74,7 +74,8 @@ export const updateAdminConfig = async (token: string, body: object) => {
 	return res;
 };
 
-export const getSessionUser = async (token: string) => {
+// A bearer-only ownership check must not read or update the login cookie.
+export const getSessionUser = async (token: string, credentials: RequestCredentials = 'include') => {
 	let error = null;
 
 	const res = await fetch(`${WEBUI_API_BASE_URL}/auths/`, {
@@ -83,7 +84,7 @@ export const getSessionUser = async (token: string) => {
 			'Content-Type': 'application/json',
 			Authorization: `Bearer ${token}`
 		},
-		credentials: 'include'
+		credentials
 	})
 		.then(parseJsonResponse)
 		.catch((err) => {

@@ -18,6 +18,7 @@ const studio = vi.hoisted(() => ({
 	getImageStudioItemPage: vi.fn(),
 	getImageStudioItems: vi.fn(),
 	importLegacyImageStudioItems: vi.fn(),
+	titleImageStudioItems: vi.fn(),
 	upsertImageStudioItems: vi.fn()
 }));
 vi.mock('$lib/apis/image-studio', () => studio);
@@ -43,7 +44,9 @@ vi.mock('$lib/apis/studio-prep', () => prepApi);
 const defaultModelApi = vi.hoisted(() => ({ getImageDefaultModelBrief: vi.fn() }));
 vi.mock('$lib/apis/image-default-model', () => defaultModelApi);
 
-const PENDING_KEY = 'workspace:image-studio:pending-run:v1';
+const authApi = vi.hoisted(() => ({ getSessionUser: vi.fn() }));
+vi.mock('$lib/apis/auths', () => authApi);
+const PENDING_KEY = 'workspace:image-studio:pending-run:v2:u1';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const until = async (check: () => boolean, ms = 30000) => {
@@ -81,6 +84,7 @@ beforeEach(() => {
 		'workspace:image-studio:server-migration:v1',
 		JSON.stringify({ userId: 'u1' })
 	);
+	authApi.getSessionUser.mockReset().mockResolvedValue({ id: 'u1' });
 	stores.user.set({ id: 'u1', role: 'admin', permissions: {} } as any);
 	stores.settings.set({} as any);
 	images.getImageUsageConfig.mockResolvedValue({ enabled: true });
@@ -113,6 +117,7 @@ const mount = async () => {
 };
 
 const pendingRun = (startedAt: number) => ({
+	ownerId: 'u1',
 	id: 'run-1',
 	startedAt,
 	payload: {
@@ -251,6 +256,82 @@ describe('Image studio run that outlives the page', () => {
 		expect(again.client_request_id).not.toBe('run-1');
 		expect(again.image_url).toBeUndefined();
 		await until(() => target.querySelector('[data-image-studio-run]')?.getAttribute('data-image-studio-run') === 'done');
+	});
+
+	it('never claims an ownerless pending request or a different account’s pending work', async () => {
+		const a = pendingRun(Date.now());
+		const legacy = { id: a.id, startedAt: a.startedAt, payload: a.payload, record: a.record };
+		localStorage.setItem('workspace:image-studio:pending-run:v1', JSON.stringify(legacy));
+		localStorage.setItem(PENDING_KEY, JSON.stringify(a));
+		stores.user.set({ id:'u2', role:'admin' });
+		authApi.getSessionUser.mockResolvedValue({ id:'u2' });
+		await mount();
+		await until(() => images.getImageGenerationModels.mock.calls.length > 0);
+		await sleep(80);
+		expect(images.imageGenerations).not.toHaveBeenCalled();
+		expect(localStorage.getItem(PENDING_KEY)).not.toBeNull();
+	});
+
+	it.each([
+		['a different account', {id:'u2'}],
+		['an account response without an id', {}],
+		['an empty session response', null]
+	])('cannot replay the stored form when the bearer resolves to %s', async (_reason, account) => {
+		localStorage.setItem(PENDING_KEY, JSON.stringify(pendingRun(Date.now())));
+		authApi.getSessionUser.mockResolvedValue(account);
+		await mount();
+		await until(() => authApi.getSessionUser.mock.calls.length > 0);
+		await sleep(30);
+		expect(images.imageGenerations).not.toHaveBeenCalled();
+		expect(studio.upsertImageStudioItems).not.toHaveBeenCalled();
+		expect(localStorage.getItem(PENDING_KEY)).not.toBeNull();
+	});
+
+	it('drops a late result after the account switches; the original account keeps its pending run', async () => {
+		const a = pendingRun(Date.now());
+		localStorage.setItem(PENDING_KEY, JSON.stringify(a));
+		let finish!: (value: unknown) => void;
+		images.imageGenerations.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+		const target = await mount();
+		await until(() => images.imageGenerations.mock.calls.length === 1);
+		stores.user.set({id:'u2', role:'admin'});
+		localStorage.token = 't2';
+		finish([{url:'/api/v1/files/previous-account/content'}]);
+		await sleep(50);
+		expect(studio.upsertImageStudioItems).not.toHaveBeenCalled();
+		expect(target.textContent).not.toContain(a.record.prompt);
+		expect(localStorage.getItem(PENDING_KEY)).toBe(JSON.stringify(a));
+	});
+
+	it('an archive already sent uses its captured credential, and no title request follows a session change', async () => {
+		localStorage.setItem(PENDING_KEY, JSON.stringify(pendingRun(Date.now())));
+		images.imageGenerations.mockResolvedValue([{ url: '/api/v1/files/own/content' }]);
+		let finish!: (value: unknown) => void;
+		studio.upsertImageStudioItems.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+		await mount();
+		await until(() => studio.upsertImageStudioItems.mock.calls.length > 0);
+		expect(studio.upsertImageStudioItems.mock.calls[0][0]).toBe('t');
+		expect(authApi.getSessionUser).toHaveBeenCalledWith('t', 'omit');
+		localStorage.token = 't2';
+		stores.user.set({id:'u2', role:'admin'});
+		finish([]);
+		await sleep(40);
+		expect(studio.titleImageStudioItems).not.toHaveBeenCalled();
+	});
+
+	it('a token switch between retries never sends the stored form under the new token', async () => {
+		const a = pendingRun(Date.now());
+		localStorage.setItem(PENDING_KEY, JSON.stringify(a));
+		images.imageGenerations.mockImplementationOnce(async () => {
+			localStorage.token = 'new-account-token';
+			throw 'Server connection failed';
+		});
+		await mount();
+		await until(() => images.imageGenerations.mock.calls.length === 1);
+		await sleep(1650);
+		expect(images.imageGenerations).toHaveBeenCalledTimes(1);
+		expect(studio.upsertImageStudioItems).not.toHaveBeenCalled();
+		expect(localStorage.getItem(PENDING_KEY)).not.toBeNull();
 	});
 
 	it('leaves an expired run alone', async () => {
@@ -722,6 +803,46 @@ describe('Image studio gallery and history tiles', () => {
 			next: null
 		}));
 
+	it('reusing history replaces references, negative prompt and optional inputs rather than inheriting from the prior entry', async () => {
+		images.getImageGenerationModels.mockResolvedValue([{id:'custom-sd', selection_id:'sd', size_mode:'exact', provider:'automatic1111'}]);
+		const rich = historyRow('portrait', 1000), plain = historyRow('landscape', 2000);
+		Object.assign(rich.data, { model:'custom-sd', negativePrompt:'no text', parameters: {
+			modelId:'sd', references:['/api/v1/files/portrait/content'], steps:23, background:'white', numberOfImages:'2', size:'1344x768'
+		}});
+		Object.assign(plain.data, { model:'custom-sd', parameters:{modelId:'sd'} });
+		withRows([rich, plain]);
+		images.imageGenerations.mockResolvedValue([{url:'/test'}]);
+		const target = await mount();
+		for (const [index, id] of ['portrait','landscape','portrait'].entries()) {
+			await openTab(target, 'History');
+			const selector = `[data-image-history-reuse="${id}"]`;
+			await until(() => !!target.querySelector(selector));
+			(target.querySelector(selector) as HTMLButtonElement).click();
+			await until(() => !!target.querySelector('textarea'));
+			target.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable:true }));
+			await until(() => images.imageGenerations.mock.calls.length === index+1);
+			const request = images.imageGenerations.mock.calls[index][1];
+			if (id === 'portrait') expect(request).toMatchObject({negative_prompt:'no text',image_urls:['/api/v1/files/portrait/content'],steps:23,background:'white',n:2,size:'1344x768'});
+			else {
+				expect(request.n).toBe(1);
+				for (const key of ['image_url','image_urls','negative_prompt','size','steps','background']) expect(request[key]).toBeUndefined();
+			}
+			await until(() => target.querySelector('[data-image-studio-run]')?.getAttribute('data-image-studio-run') === 'done');
+		}
+	});
+	it('an unavailable past model requires a new selection rather than silently using the current model', async () => {
+		const row = historyRow('gone', 1000);
+		row.data.parameters = {modelId:'deleted-connection'};
+		withRows([row]);
+		const target = await mount();
+		await openTab(target, 'History');
+		await until(() => !!target.querySelector('[data-image-history-reuse]'));
+		(target.querySelector('[data-image-history-reuse]') as HTMLButtonElement).click();
+		await until(() => !!target.querySelector('textarea'));
+		target.querySelector('form')!.dispatchEvent(new Event('submit',{cancelable:true}));
+		expect(toasts.info).toHaveBeenCalled();
+		expect(images.imageGenerations).not.toHaveBeenCalled();
+	});
 	it('shows thumbnails, opens the original, and asks for a page of 24', async () => {
 		withRows([galleryRow('g1', 2000), galleryRow('g2', 1000), historyRow('h1', 3000)]);
 		const target = await mount();

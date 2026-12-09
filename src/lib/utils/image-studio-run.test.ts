@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import {
 	CONNECTION_LOST,
-	IMAGE_STUDIO_PENDING_RUN_KEY,
+	pendingImageRunKey,
 	PENDING_RUN_MAX_AGE_MS,
 	clearPendingImageRun,
 	isImageRunInFlight,
@@ -25,6 +25,7 @@ const memoryStorage = () => {
 
 const run = (id: string, startedAt = 1_000) => ({
 	id,
+	ownerId: 'A',
 	startedAt,
 	payload: { prompt: 'a cat', client_request_id: id },
 	record: { prompt: 'a cat', model: 'gpt-image', size: '1024x1536', parameters: {} }
@@ -34,26 +35,39 @@ describe('pending image studio run', () => {
 	it('is kept until that run ends, and survives a reload', () => {
 		const storage = memoryStorage();
 		savePendingImageRun(storage, run('r1'));
-		expect(readPendingImageRun(storage, 2_000)).toEqual(run('r1'));
+		expect(readPendingImageRun(storage, 'A', 2_000)).toEqual(run('r1'));
 
 		// A newer run started meanwhile is not cleared by the old one finishing.
 		savePendingImageRun(storage, run('r2'));
-		clearPendingImageRun(storage, 'r1');
-		expect(readPendingImageRun(storage, 2_000)?.id).toBe('r2');
-		clearPendingImageRun(storage, 'r2');
-		expect(readPendingImageRun(storage, 2_000)).toBeNull();
+		clearPendingImageRun(storage, 'A', 'r1');
+		expect(readPendingImageRun(storage, 'A', 2_000)?.id).toBe('r2');
+		clearPendingImageRun(storage, 'A', 'r2');
+		expect(readPendingImageRun(storage, 'A', 2_000)).toBeNull();
 	});
 
 	it('is dropped once the server no longer keeps its result, or when unreadable', () => {
 		const storage = memoryStorage();
 		savePendingImageRun(storage, run('r1', 0));
-		expect(readPendingImageRun(storage, PENDING_RUN_MAX_AGE_MS + 1)).toBeNull();
-		expect(storage.data.has(IMAGE_STUDIO_PENDING_RUN_KEY)).toBe(false);
+		expect(readPendingImageRun(storage, 'A', PENDING_RUN_MAX_AGE_MS + 1)).toBeNull();
+		expect(storage.data.has(pendingImageRunKey('A'))).toBe(false);
 
-		storage.setItem(IMAGE_STUDIO_PENDING_RUN_KEY, '{not json');
-		expect(readPendingImageRun(storage, 0)).toBeNull();
-		storage.setItem(IMAGE_STUDIO_PENDING_RUN_KEY, JSON.stringify({ id: 'x' }));
-		expect(readPendingImageRun(storage, 0)).toBeNull();
+		storage.setItem(pendingImageRunKey('A'), '{not json');
+		expect(readPendingImageRun(storage, 'A', 0)).toBeNull();
+		storage.setItem(pendingImageRunKey('A'), JSON.stringify({ id: 'x' }));
+		expect(readPendingImageRun(storage, 'A', 0)).toBeNull();
+	});
+
+	it('isolates identical run ids across accounts, never accepts an ownerless legacy run or a mismatched payload', () => {
+		const storage = memoryStorage();
+		storage.setItem('workspace:image-studio:pending-run:v1', JSON.stringify(run('legacy')));
+		savePendingImageRun(storage, run('shared'));
+		expect(readPendingImageRun(storage, 'B', 2_000)).toBeNull();
+		clearPendingImageRun(storage, 'B', 'shared');
+		expect(readPendingImageRun(storage, 'A', 2_000)).toEqual(run('shared'));
+		storage.setItem(pendingImageRunKey('B'), JSON.stringify(run('shared')));
+		expect(readPendingImageRun(storage, 'B', 2_000)).toBeNull();
+		savePendingImageRun(storage, { ...run('shared'), payload: { client_request_id: 'other' } });
+		expect(readPendingImageRun(storage, 'A', 2_000)).toBeNull();
 	});
 
 	it('gets distinct ids', () => {
@@ -98,14 +112,14 @@ describe('sendSurvivingDisconnects', () => {
 describe('trackImageRun', () => {
 	it('marks the run as in flight until it ends, failed or not', async () => {
 		let finish: () => void = () => {};
-		const running = trackImageRun('r1', () => new Promise<void>((resolve) => (finish = resolve)));
-		expect(isImageRunInFlight('r1')).toBe(true);
-		expect(isImageRunInFlight('r2')).toBe(false);
+		const running = trackImageRun('A', 'r1', () => new Promise<void>((resolve) => (finish = resolve)));
+		expect(isImageRunInFlight('A', 'r1')).toBe(true);
+		expect(isImageRunInFlight('A', 'r2')).toBe(false);
 		finish();
 		await running;
-		expect(isImageRunInFlight('r1')).toBe(false);
+		expect(isImageRunInFlight('A', 'r1')).toBe(false);
 
-		await expect(trackImageRun('r3', () => Promise.reject('boom'))).rejects.toBe('boom');
-		expect(isImageRunInFlight('r3')).toBe(false);
+		await expect(trackImageRun('A', 'r3', () => Promise.reject('boom'))).rejects.toBe('boom');
+		expect(isImageRunInFlight('A', 'r3')).toBe(false);
 	});
 });

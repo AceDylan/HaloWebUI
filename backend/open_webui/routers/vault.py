@@ -2,7 +2,7 @@
 
 Admin only: the vault is the owner's private notes.
 
-GET  /api/v1/vault/notes?q= — notes matching the words (the newest ones without any)
+GET  /api/v1/vault/notes?q= — matching notes (newest without q); scope=video_ideas limits the search folder
 GET  /api/v1/vault/note?path= — one note's text, to attach to a message
 POST /api/v1/vault/save — save a finished 精答/讨论台 conclusion via Hermes vault-archive.py
 """
@@ -42,11 +42,13 @@ class SaveVaultNoteForm(BaseModel):
 async def list_vault_notes(
     q: str = Query("", max_length=200),
     limit: int = Query(12, ge=1, le=50),
+    scope: Literal["all", "video_ideas"] = "all",
     user=Depends(get_admin_user),
 ):
     if vault_dir() is None:
         return {"enabled": False, "notes": []}
-    return {"enabled": True, "notes": await asyncio.to_thread(search_notes, q, limit)}
+    notes = await asyncio.to_thread(search_notes, q, limit, video_ideas_only=scope == "video_ideas")
+    return {"enabled": True, "notes": notes}
 
 
 @router.get("/note")

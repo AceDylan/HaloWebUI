@@ -665,6 +665,16 @@
 				maker: snapshot.maker,
 				client_key: clickKey
 			});
+			// A chat is retained for diagnostics even when its Hermes turn could not
+			// start. A successful HTTP response is not a successful submission.
+			if (task.state === 'failed' || task.state === 'stopped') {
+				if (!destroyed) {
+					tasks = [task, ...tasks.filter((t) => t.chatId !== task.chatId)];
+					watchTasks();
+					toast.error(`制作未继续：${task.error || task.now || '请打开任务对话查看'}。草稿和素材已保留`);
+				}
+				return;
+			}
 			if (destroyed) {
 				// Submitted while away: do not erase a newer edit from a remounted editor.
 				try { if (activeDraftKey && submittedDraft && sessionStorage.getItem(activeDraftKey) === submittedDraft) sessionStorage.removeItem(activeDraftKey); } catch { /* unavailable storage */ }
@@ -733,10 +743,14 @@
 					? await getVideoTask(localStorage.token, focusTask).catch(() => null)
 					: null;
 			if (destroyed) return;
-			const finished = list.filter((t) => t.state === 'done' && tasks.some((o) => o.chatId === t.chatId && o.state !== 'done'));
+			const received = list.some((t) => {
+				const previous = tasks.find((o) => o.chatId === t.chatId);
+				return (previous && previous.state !== 'done' && t.state === 'done') ||
+					t.videos.some((v) => !previous?.videos.some((o) => v.id === o.id));
+			});
 			tasks = focused ? [...list, focused] : list;
-			// a video that just came in belongs in the library too
-			if (finished.length && libraryLoaded) void refreshCovers(true);
+			// Imported versions belong in the library even before their final report.
+			if (received && libraryLoaded) void refreshCovers(true);
 			else if (libraryLoaded && list.some((t) => t.videos.some((v) => videos.some((o) => o.id === v.id && o.coverStatus !== v.coverStatus))))
 				void refreshCovers();
 		} catch (error) {

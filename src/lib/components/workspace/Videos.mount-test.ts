@@ -28,7 +28,7 @@ const api = vi.hoisted(() => ({
 	videoPoster: (v: any) => v.cover || (v.fileId ? `/api/v1/video-studio/thumb/${v.fileId}` : ''),
 	videoTaskLive: (task: any) => task?.state === 'running' || task?.state === 'background',
 	videoTaskCovering: (task: any) =>
-		task?.state === 'done' && (task.videos ?? []).some((v: any) => v.coverStatus === 'generating')
+		(task?.videos ?? []).some((v: any) => v.coverStatus === 'generating')
 }));
 vi.mock('$lib/apis/video-studio', () => api);
 const upload = vi.hoisted(() => ({ uploadFileReliably: vi.fn() }));
@@ -557,8 +557,10 @@ describe('Videos', () => {
 		expect(cards()).toEqual(['video_3', 'video_1']);
 	});
 
-	it('keeps later pages and their cursor when a task finishes', async () => {
-		api.getVideoTasks.mockResolvedValueOnce([videoTask()]).mockResolvedValue([videoTask({ state: 'done' })]);
+	it.each(['done', 'background'] as const)('keeps later pages and their cursor when a version arrives (%s)', async (state) => {
+		api.getVideoTasks.mockResolvedValueOnce([videoTask()]).mockResolvedValue([
+			videoTask({ state, videos: state === 'background' ? [video(4)] : [] })
+		]);
 		api.getVideoPage
 			.mockResolvedValueOnce({ items: [video(3)], next: 'first' })
 			.mockResolvedValueOnce({ items: [video(2)], next: 'second' })
@@ -804,6 +806,57 @@ describe('Videos 制作任务', () => {
 		expect(toasts.error).toHaveBeenCalledWith('没能开始制作：没有可用的 Hermes 模型');
 		expect(target.querySelector('[data-video-idea]').value).toBe('做个片头');
 		expect(target.querySelector('[data-video-tasks]')).toBeFalsy();
+	});
+
+	it('keeps the script and uploaded assets if the task was created but the turn could not start', async () => {
+		api.getVideoPage.mockResolvedValue({ items: [], next: null });
+		sessionStorage.setItem('halo.handoff', JSON.stringify({ to: 'video', text: '待制作的片头', files: [{ id: 'photo-a', name: 'a.jpg', type: 'image' }], at: Date.now() }));
+		api.startVideoTask.mockResolvedValue(videoTask({ state: 'failed', error: '制作服务暂不可用', now: '制作服务暂不可用' }));
+		const page = await mount();
+		page.querySelector('[data-video-workbench]').dispatchEvent(new Event('submit'));
+		await sleep(30);
+		expect(api.startVideoTask).toHaveBeenCalledTimes(1);
+		expect(toasts.success).not.toHaveBeenCalled();
+		expect(toasts.error).toHaveBeenCalledWith(expect.stringContaining('制作服务暂不可用'));
+		expect(page.querySelector('[data-video-task="chat-v1"]').getAttribute('data-video-task-state')).toBe('failed');
+		expect(page.querySelector('[data-video-idea]').value).toBe('待制作的片头');
+		expect(page.querySelector('[data-video-attachments] img').src).toContain('/files/photo-a/content');
+		expect(JSON.parse(sessionStorage.getItem('halo.videoStudio.scriptDraft.v1::u1')!)).toMatchObject({
+			idea: '待制作的片头', files: [{ id: 'photo-a' }]
+		});
+	});
+
+	it('does not remove the saved draft when a failed create response arrives after leaving the studio', async () => {
+		api.getVideoPage.mockResolvedValue({ items: [], next: null });
+		let finish: (task: ReturnType<typeof videoTask>) => void;
+		api.startVideoTask.mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+		const page = await mount();
+		await typeIdea(page, '保留这版');
+		page.querySelector('[data-video-workbench]').dispatchEvent(new Event('submit'));
+		await sleep(20);
+		expect(api.startVideoTask).toHaveBeenCalledTimes(1);
+		apps.pop().$destroy();
+		finish!(videoTask({ state: 'failed', error: '启动失败' }));
+		await sleep(10);
+		expect(JSON.parse(sessionStorage.getItem('halo.videoStudio.scriptDraft.v1::u1')!).idea).toBe('保留这版');
+	});
+
+	it('plays an archived version without calling an active or stopped job complete', async () => {
+		api.getVideoPage.mockResolvedValue({ items: [], next: null });
+		const task = videoTask({ state: 'background', videos: [video(7)], runner: { runId: 'r', agent: 'codex' } });
+		api.getVideoTasks.mockResolvedValue([task]);
+		api.stopVideoTask.mockResolvedValue({ ...task, state: 'stopped' });
+		const page = await mount();
+		const card = page.querySelector('[data-video-task="chat-v1"]');
+		expect(card.querySelector('[data-video-task-player]').getAttribute('src')).toBe('/api/v1/files/f7/content');
+		expect(card.getAttribute('data-video-task-state')).toBe('background');
+		card.querySelector('[data-video-task-stop]').click();
+		await sleep(20);
+		page.querySelector('[data-video-task-history-toggle]').click();
+		await sleep(10);
+		const stopped = page.querySelector('[data-video-task="chat-v1"]');
+		expect(stopped.getAttribute('data-video-task-state')).toBe('stopped');
+		expect(stopped.querySelector('[data-video-task-player]').getAttribute('src')).toBe('/api/v1/files/f7/content');
 	});
 
 	it('folds finished tasks by default, expands their videos and stops one at work', async () => {

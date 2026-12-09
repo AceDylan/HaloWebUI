@@ -160,6 +160,30 @@ def test_start_refuses_what_is_not_a_brief_or_not_the_users_file(hermes):
     assert hermes == []  # nothing was started
 
 
+def test_start_api_returns_failed_chat_with_reason_and_keeps_original_files(hermes, monkeypatch):
+    from fastapi import HTTPException
+    user_id, file_id = "vt-start-failed", "vt-start-img"
+    calls = []
+
+    async def unavailable(request, form, user):
+        calls.append(form["chat_id"])
+        raise HTTPException(503, "制作服务暂不可用")
+
+    monkeypatch.setitem(sys.modules, "open_webui.main", types.SimpleNamespace(chat_completion=unavailable))
+    _file(user_id, file_id, "reference.jpg")
+    client = _client(user_id)
+    form = {"brief": BRIEF, "client_key": "fail-once", "files": [{"id": file_id, "type": "image", "name": "reference.jpg"}]}
+    res = client.post("/api/v1/video-studio/tasks", json=form)
+    assert res.status_code == 200  # the diagnostic chat exists; its status is authoritative
+    task = res.json()
+    assert task["state"] == "failed" and task["error"] == "制作服务暂不可用"
+    assert client.post("/api/v1/video-studio/tasks", json=form).json()["state"] == "failed"
+    assert calls == [task["chatId"]]
+    messages = Chats.get_chat_by_id(task["chatId"]).chat["history"]["messages"]
+    original = messages[messages[task["messageId"]]["parentId"]]
+    assert original["content"] == BRIEF and original["files"][0]["id"] == file_id
+
+
 def test_a_runner_command_in_front_is_still_a_brief(hermes):
     async def run():
         task = await video_tasks.start_task(None, _User("vt-cid"), brief=f"/codex {BRIEF}", maker="codex")
@@ -203,6 +227,7 @@ def test_a_resent_start_is_the_same_task(hermes, monkeypatch):
     a, b, again, other = asyncio.run(run())
     assert a["chatId"] == b["chatId"] == again["chatId"]
     assert other["chatId"] != a["chatId"]
+    assert a["state"] == b["state"] == "running"  # neither response saw a half-started chat
     assert len(hermes) == 2  # Hermes started once per click
     assert len([t for t in video_tasks.list_tasks("vt-dup") if t["chatId"] == a["chatId"]]) == 1
 
@@ -274,6 +299,45 @@ def test_a_runner_at_work_then_its_report_with_the_video():
     assert done["state"] == "done" and done["endedAt"] == later
     assert [v["name"] for v in done["videos"]] == ["番茄.mp4"]
     assert done["videos"][0]["url"] == "/api/v1/files/fv/content"
+
+
+@pytest.mark.parametrize("with_video", [False, True])
+def test_runner_stop_receipt_keeps_stopped_state_and_any_finished_versions(monkeypatch, with_video):
+    now = int(time.time())
+    chat = _task_chat("vt-stop-receipt", {"done": True, "completedAt": now - 10,
+                      "hermes_run": {"dispatch": "codex", "runner_run_id": "runner-stop"}})
+
+    async def stop_runner(request, user, run_id):
+        assert run_id == "runner-stop"
+        Chats.upsert_message_to_chat_by_id_and_message_id(chat.id, "stop-receipt", {
+            "id": "stop-receipt", "role": "user", "timestamp": now,
+            "hermes_notice": {"source": "codex-runner", "run_id": run_id},
+        }, set_current=False)
+
+    monkeypatch.setattr("open_webui.utils.hermes_sessions.stop_background_runner", stop_runner)
+    if with_video:
+        record_video("vt-stop-receipt", file_id="partial-1", name="first.mp4", size=10,
+                     content_type="video/mp4", chat_id=chat.id, origin="runner")
+    before = video_tasks.get_task("vt-stop-receipt", chat.id)
+    assert before["state"] == "background" and before["endedAt"] is None
+    after = asyncio.run(video_tasks.stop(None, _User("vt-stop-receipt"), chat.id))
+    assert after["state"] == "stopped" and after["endedIn"] == "runner"
+    assert after["endedAt"] and after["videos"] == before["videos"]
+    assert [v["fileId"] for v in after["videos"]] == (["partial-1"] if with_video else [])
+
+
+def test_only_local_library_file_references_count_as_playable_versions(monkeypatch):
+    from open_webui.models.image_studio import ImageStudioItems
+
+    def row(item_id, **data):
+        return types.SimpleNamespace(id=item_id, data={"chatId": "task1", **data})
+
+    monkeypatch.setattr(ImageStudioItems, "get_task_videos", lambda *_: [
+        row("no-asset", name="script.mp4"),
+        row("stale-url", fileId="first", url="/api/v1/files/second/content"),
+        row("imported", fileId="ready-1", url="/api/v1/files/ready-1/content"),
+    ])
+    assert [v["id"] for v in video_tasks._videos_by_chat("owner", ["task1"])["task1"]] == ["imported"]
 
 
 def test_a_video_left_on_the_home_pc_is_done_by_its_windows_path():
@@ -434,6 +498,19 @@ def test_the_list_is_the_users_own_newest_first_and_another_users_task_is_not_fo
     assert client.get(f"/api/v1/video-studio/tasks/{older.id}").json()["title"] == "第一个"
     assert _client("vt-ivy").get(f"/api/v1/video-studio/tasks/{older.id}").status_code == 404
     assert client.post("/api/v1/video-studio/tasks", json={"brief": ""}).status_code == 422
+
+
+def test_stop_marker_beats_stale_active_but_a_missing_handle_does_not_claim_a_stop():
+    user = _User("vt-active-race")
+    reply = {"done": False, "hermes_run": {"active": True}}
+    stopped = _task_chat(user.id, reply, meta={"stoppedAt": int(time.time())})
+    assert video_tasks.get_task(user.id, stopped.id)["state"] == "stopped"
+
+    unconfirmed = _task_chat(user.id, reply)
+    with pytest.raises(video_tasks.VideoTaskError) as exc:
+        asyncio.run(video_tasks.stop(None, user, unconfirmed.id))
+    assert exc.value.status_code == 409
+    assert "stoppedAt" not in Chats.get_chat_by_id(unconfirmed.id).meta[video_tasks.TASK_META_KEY]
 
 
 def test_stop_ends_the_hermes_turn_and_says_so():

@@ -172,3 +172,34 @@ def test_team_reference_uses_real_scoped_sources_only(kb, tmp_path, monkeypatch)
     assert vault_notes.reference_goal("自动分流怎么选", SimpleNamespace(role="user"), 8000) == "自动分流怎么选"
     monkeypatch.setenv(vault_notes.MODES_ENV, "0")
     assert vault_notes.reference_goal("自动分流怎么选", admin, 8000) == "自动分流怎么选"
+
+
+def test_reference_prefers_exact_title_in_tiny_vault_and_respects_opt_out(tmp_path, monkeypatch):
+    monkeypatch.setenv(vault_notes.VAULT_DIR_ENV, str(tmp_path))
+    monkeypatch.setenv(vault_notes.MODES_ENV, "1")
+    monkeypatch.delenv("HUB_URL", raising=False)
+    monkeypatch.delenv("HUB_VAULT_ROOT", raising=False)
+    title = "折叠屏适配"
+    (tmp_path / f"{title}.md").write_text("内屏使用双列布局。")
+    admin = SimpleNamespace(role="admin")
+
+    goal = vault_notes.reference_goal(f"《{title}》", admin, 4000)
+    assert f"来源：{title}.md" in goal and "内屏使用双列布局。" in goal
+    assert vault_notes.reference_goal("花园浇水", admin, 4000) == "花园浇水"
+    assert vault_notes.reference_goal("折叠屏", admin, 4000) == "折叠屏"  # not an exact name
+    assert vault_notes.reference_goal(title, SimpleNamespace(role="user"), 4000) == title
+    monkeypatch.setenv(vault_notes.MODES_ENV, "0")
+    assert vault_notes.reference_goal(title, admin, 4000) == title
+
+
+def test_reference_keeps_same_title_sources_distinct_after_normalization(tmp_path, monkeypatch):
+    monkeypatch.setenv(vault_notes.VAULT_DIR_ENV, str(tmp_path))
+    monkeypatch.setenv(vault_notes.MODES_ENV, "1")
+    for folder in ("旅行", "日记"):
+        (tmp_path / folder).mkdir()
+        (tmp_path / folder / "Café   Map.md").write_text(folder)
+    notes = vault_notes.notes_for(SimpleNamespace(role="admin"), "  CAFE\u0301 Map ", prefer_exact_title=True)
+    assert {n["path"]: n["excerpt"] for n in notes} == {
+        f"{folder}/Café   Map.md": folder for folder in ("旅行", "日记")
+    }
+    assert [n["n"] for n in notes] == [1, 2]

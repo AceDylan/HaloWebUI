@@ -58,10 +58,10 @@ const call = async <T>(token: string, path: string, init?: RequestInit): Promise
 	return res.json();
 };
 
-export const searchVaultNotes = (token: string, query: string, limit = 8) =>
+export const searchVaultNotes = (token: string, query: string, limit = 8, scope: 'all' | 'video_ideas' = 'all') =>
 	call<{ enabled: boolean; notes: VaultNoteHit[] }>(
 		token,
-		`/notes?q=${encodeURIComponent(query)}&limit=${limit}`
+		`/notes?q=${encodeURIComponent(query)}&limit=${limit}${scope === 'all' ? '' : `&scope=${scope}`}`
 	);
 
 export const getVaultNote = (token: string, path: string) =>

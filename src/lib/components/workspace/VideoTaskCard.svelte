@@ -132,9 +132,14 @@
 			{#if task.ideaNote && $user?.role === 'admin'}
 				{#key task.ideaNote}<VideoIdeaResult {task} />{/key}
 			{/if}
-			{#if task.state === 'done' && task.videos.length}
+			<!-- The library can receive one version while the runner is still working
+			     on the others, or before a stop/error. Keep those copies playable. -->
+			{#if task.videos.length}
 				<div class="wb-shell-foot" data-video-task-videos>
 					{#if where === 'studio'}
+						{#if task.state !== 'done'}
+							<p class="mb-1 text-xs text-gray-600 dark:text-gray-300">已入库 {task.videos.length} 个版本，可先播放</p>
+						{/if}
 						<div class="grid gap-2 {task.videos.length > 1 ? 'sm:grid-cols-2' : ''}">
 							{#each task.videos as video (video.id)}
 								<div class="min-w-0">

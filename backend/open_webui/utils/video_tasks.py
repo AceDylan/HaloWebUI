@@ -115,12 +115,20 @@ async def start_task(request, user, *, brief: str, idea: str = "", files: Option
         # the first did not get as far as its chat: this one is a fresh start
     started: "asyncio.Future[Optional[str]]" = asyncio.get_running_loop().create_future()
     _STARTED[key] = (now, started)
+    created_chat_id = None
+
+    def remember(chat_id: str):
+        nonlocal created_chat_id
+        created_chat_id = chat_id
+
     try:
         return await _start_task(request, user, brief=brief, idea=idea, files=files, maker=maker,
-                                 idea_note=idea_note, created=lambda chat_id: started.done() or started.set_result(chat_id))
+                                 idea_note=idea_note, created=remember)
     finally:
-        if not started.done():
-            started.set_result(None)
+        # Do not expose a half-initialized chat to a duplicate POST: it has neither
+        # a live Hermes turn nor its failure yet, and would read as "interrupted".
+        started.set_result(created_chat_id)
+        if created_chat_id is None:
             _STARTED.pop(key, None)
 
 
@@ -190,7 +198,7 @@ async def _start_task(request, user, *, brief: str, idea: str, files: Optional[l
         raise VideoTaskError(500, "对话没能建立，请稍后再试")
     _dual_write(chat.id, user.id, [messages[user_id], messages[reply_id]])
     if created is not None:
-        created(chat.id)  # a resent request returns this chat from now on
+        created(chat.id)  # preserve identity even if the request ends early
 
     images = [f for f in attached if f["type"] == "image"]
     content: Any = brief
@@ -236,7 +244,9 @@ def _videos_by_chat(user_id: str, chat_ids: list[str]) -> dict[str, list[dict]]:
     for row in ImageStudioItems.get_task_videos(user_id, chat_ids):
         data = row.data or {}
         chat_id = data.get("chatId")
-        if chat_id:
+        file_id = data.get("fileId")
+        if (chat_id and isinstance(file_id, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,128}", file_id)
+                and data.get("url") == f"/api/v1/files/{file_id}/content"):
             video = {key: data[key] for key in ("fileId", "url", "name", "title", "size", "contentType",
                                                 "createdAt", "runner", "cover", "coverStatus")
                      if data.get(key) is not None}
@@ -362,6 +372,12 @@ def task_of(chat, user_id: str, videos: Optional[dict[str, list[dict]]] = None) 
         "endedIn": None,
     }
     where = "prep" if task["prep"] == "running" else "make"
+    # A successful stop also posts a normal-looking runner receipt. A receipt or
+    # already-filed version is not evidence that the stopped job finished.
+    if meta.get("stoppedAt"):
+        task.update(state="stopped", now="已停止", endedAt=int(meta["stoppedAt"]),
+                    endedIn="runner" if launched else where)
+        return task
     if not replied and (working or run.get("active")):
         task["state"] = "running"
         if task["prep"] == "running":
@@ -371,10 +387,6 @@ def task_of(chat, user_id: str, videos: Optional[dict[str, list[dict]]] = None) 
                                 else f"在执行 {last_tool['name']}")
         else:
             task["now"] = now_line or "Hermes 在制作"
-        return task
-    if meta.get("stoppedAt") and not made and not report:
-        task.update(state="stopped", now="已停止", endedAt=int(meta["stoppedAt"]),
-                    endedIn="runner" if launched else where)
         return task
     if error:
         task.update(state="failed", now=_clip(error), error=_clip(error, 400),
@@ -440,11 +452,20 @@ async def stop(request, user, chat_id: str) -> dict:
     if task is None:
         raise VideoTaskError(404, "这个视频任务不存在")
     if task["state"] == "running":
+        cancelled = False
         for task_id in list_task_ids_by_chat_id(chat_id, blocks_completion_only=True):
             try:
-                await stop_task(task_id)
+                result = await stop_task(task_id)
+                cancelled = bool(result.get("status")) or cancelled
             except ValueError:
-                pass
+                pass  # finished between the read and the stop
+        if not cancelled:
+            # An active flag can outlive the local task handle. Never persist a
+            # successful stop when we didn't stop anything (or a completion won).
+            latest = get_task(user.id, chat_id)
+            if latest and latest["state"] != "running":
+                return latest
+            raise VideoTaskError(409, "未能确认已停止，请刷新任务或打开对话查看")
         await asyncio.sleep(0)  # the stopped turn's cleanup (tasks.cleanup_task) runs first
     elif task["state"] == "background" and (task.get("runner") or {}).get("runId"):
         try:

@@ -53,7 +53,57 @@
 	let activeEditors: Array<{ id: string; name: string; profile_image_url: string }> = [];
 	let typingUsers: Set<string> = new Set();
 	let typingTimer: ReturnType<typeof setTimeout> | null = null;
-	let remoteUpdatePending = false;
+	let savingNote = false;
+	let editorSession = 0;
+	// Never advance the editing baseline while local content differs. The user
+	// can compare the two copies and decide how to merge them.
+	let conflict: { latest?: any } | null = null;
+	const versionOf = (note: any) => Number(note?.meta?.version ?? 0);
+	const sameText = (a: any, b: any) => a?.title === b?.title && a?.content === b?.content;
+
+	async function refreshEditor(mustResolve = false) {
+		if (!showEditor || !editingNote) return;
+		const id = editingNote.id;
+		const session = editorSession;
+		if (mustResolve && !conflict) conflict = {};
+		try {
+			// Socket notifications are invalidations, never trusted note contents.
+			const fresh = await fetchFullNote({ id });
+			if (!showEditor || session !== editorSession || editingNote?.id !== id) return;
+			if (versionOf(fresh) <= versionOf(editingNote) ||
+				(conflict?.latest && versionOf(fresh) < versionOf(conflict.latest))) return;
+			if (sameText(noteForm, editingNote) && !conflict) {
+				editingNote = fresh;
+				noteForm = { title: fresh.title, content: fresh.content };
+				resetHistory();
+			} else if (sameText(fresh, editingNote)) {
+				// A reorder changed metadata only; the text baseline still matches.
+				editingNote = fresh;
+				conflict = null;
+			} else {
+				conflict = { latest: fresh };
+			}
+		} catch (err) {
+			if (session !== editorSession || !showEditor) return;
+			toast.error(formatError(err));
+		}
+	}
+
+	function keepDraftForMerge() {
+		if (!conflict?.latest) return;
+		editingNote = conflict.latest;
+		conflict = null;
+		// Keep the form and undo history. A later save still uses compare-and-swap.
+	}
+
+	async function copyDraft() {
+		try {
+			await navigator.clipboard.writeText(`${noteForm.title}\n\n${noteForm.content}`);
+			toast.success($i18n.t('Copied to clipboard'));
+		} catch {
+			toast.error($i18n.t('Failed to copy'));
+		}
+	}
 
 	const noteEventHandler = async (event: any) => {
 		if (!editingNote || event.note_id !== editingNote.id) return;
@@ -78,22 +128,9 @@
 				activeEditors = data.editors || [];
 				break;
 			case 'content:update':
-				// Remote user saved — update local content if we're not mid-edit
-				if (eventUser?.id !== $user?.id) {
-					// The socket carries no note text: verify current read access on every update.
-					const id = editingNote.id;
-					const fresh = await getNoteById(localStorage.token, id).catch(() => null) as {
-						id: string; title: string; content: string; meta?: { version?: number };
-					} | null;
-					if (!fresh || editingNote?.id !== id ||
-						Number(fresh.meta?.version ?? 0) < Number(editingNote.meta?.version ?? 0)) return;
-					remoteUpdatePending = true;
-					noteForm.title = fresh.title;
-					noteForm.content = fresh.content;
-					editingNote = fresh;
-					resetHistory();
-					remoteUpdatePending = false;
-					toast.info($i18n.t('{{name}} updated this note', { name: eventUser?.name || 'Someone' }));
+				// Another tab or device can use the same account. Ignore old revisions, not users.
+				if (data.version == null || Number(data.version) > versionOf(editingNote)) {
+					await refreshEditor();
 				}
 				break;
 			case 'typing':
@@ -123,7 +160,7 @@
 	};
 
 	const emitTyping = () => {
-		if (!editingNote || remoteUpdatePending) return;
+		if (!editingNote) return;
 		if (typingTimer) clearTimeout(typingTimer);
 		typingTimer = setTimeout(() => {
 			$socket?.emit('note:typing', { note_id: editingNote.id });
@@ -204,17 +241,12 @@
 			const note = reordered[i];
 			const newOrder = reordered.length - i; // higher = first
 			if ((note.meta?.order ?? 0) !== newOrder) {
-				const meta = { ...(note.meta || {}), order: newOrder };
-				note.meta = meta;
+				const expected = versionOf(note);
+				note.meta = { ...(note.meta || {}), order: newOrder };
 				updates.push(
-					(async () => {
-						const fullNote = await fetchFullNote(note);
-						return updateNoteById(
-							localStorage.token,
-							note.id,
-							buildNoteUpdatePayload(fullNote, { meta })
-						);
-					})()
+					updateNoteById(localStorage.token, note.id, {
+						meta: { order: newOrder }, expected_version: expected
+					})
 				);
 			}
 		}
@@ -230,9 +262,11 @@
 
 		if (updates.length > 0) {
 			try {
-				await Promise.all(updates);
+				const results = await Promise.allSettled(updates);
+				if (results.some((result) => result.status === 'rejected')) throw new Error();
 			} catch {
 				toast.error($i18n.t('Failed to save order'));
+			} finally {
 				await loadNotes();
 			}
 		}
@@ -271,18 +305,16 @@
 
 	const fetchFullNote = async (note: any) => {
 		if (!note?.id) return note;
-		return (await getNoteById(localStorage.token, note.id)) ?? note;
+		const full = await getNoteById(localStorage.token, note.id);
+		if (full?.id !== note.id || typeof full.content !== 'string' || typeof full.title !== 'string') {
+			throw new Error('未能读取完整笔记，请重试');
+		}
+		return full;
 	};
 
-	const buildNoteUpdatePayload = (note: any, overrides: any = {}) => ({
-		title: overrides.title ?? note?.title ?? '',
-		content: overrides.content ?? note?.content ?? '',
-		...(note?.data !== undefined ? { data: note.data } : {}),
-		meta: overrides.meta ?? note?.meta ?? {},
-		...(note?.access_control !== undefined ? { access_control: note.access_control } : {})
-	});
-
 	const openCreateModal = () => {
+		editorSession++;
+		conflict = null;
 		editingNote = null;
 		noteForm = { title: '', content: '' };
 		resetHistory();
@@ -294,11 +326,12 @@
 		openingNoteId = note.id;
 		try {
 			const fullNote = await fetchFullNote(note);
+			editorSession++;
+			conflict = null;
 			editingNote = fullNote;
 			noteForm = {
 				title: fullNote.title ?? '',
-				content: fullNote.content ?? '',
-				meta: fullNote.meta || {}
+				content: fullNote.content ?? ''
 			};
 			resetHistory();
 			showEditor = true;
@@ -311,36 +344,51 @@
 	};
 
 	const saveNote = async () => {
+		if (savingNote || conflict) return;
 		if (!noteForm.title.trim()) {
 			toast.error($i18n.t('Title is required'));
 			return;
 		}
+		const submitted = { title: noteForm.title, content: noteForm.content };
+		savingNote = true;
 		try {
-			if (editingNote) {
-				await updateNoteById(localStorage.token, editingNote.id, {
-					...buildNoteUpdatePayload(editingNote, {
-						title: noteForm.title,
-						content: noteForm.content,
-						meta: editingNote.meta || {}
-					})
-				});
-				toast.success($i18n.t('Note updated'));
-			} else {
-				await createNewNote(localStorage.token, noteForm);
-				toast.success($i18n.t('Note created'));
+			const existing = Boolean(editingNote);
+			const saved = existing
+				? await updateNoteById(localStorage.token, editingNote.id, {
+					...submitted, expected_version: versionOf(editingNote)
+				}) : await createNewNote(localStorage.token, submitted);
+			if (!saved?.id) throw new Error('未收到保存回执，请重试');
+			toast.success($i18n.t(existing ? 'Note updated' : 'Note created'));
+			// A slow response must not close over edits made after clicking Save.
+			if (sameText(noteForm, submitted)) dismissEditor();
+			else {
+				editingNote = saved;
+				if (!conflict?.latest || versionOf(conflict.latest) <= versionOf(saved)) conflict = null;
+				if (!existing) joinNoteRoom(saved.id);
 			}
-			closeEditor();
 			await loadNotes();
 		} catch (err) {
-			toast.error(formatError(err));
+			if (editingNote && err?.status === 409) await refreshEditor(true);
+			else toast.error(formatError(err));
+		} finally {
+			savingNote = false;
 		}
 	};
 
-	const closeEditor = () => {
-		if (editingNote) {
-			leaveNoteRoom(editingNote.id);
-		}
+	const dismissEditor = () => {
+		editorSession++;
+		if (typingTimer) clearTimeout(typingTimer);
+		if (editingNote) leaveNoteRoom(editingNote.id);
+		editingNote = null;
+		conflict = null;
 		showEditor = false;
+	};
+
+	const closeEditor = () => {
+		if (savingNote) return;
+		if (!sameText(noteForm, editingNote ?? { title: '', content: '' }) &&
+			!window.confirm('放弃当前未保存的修改并关闭？')) return;
+		dismissEditor();
 	};
 
 	const confirmDelete = (id: string) => {
@@ -558,6 +606,9 @@
 	});
 
 	onDestroy(() => {
+		editorSession++;
+		if (typingTimer) clearTimeout(typingTimer);
+		if (snapshotTimer) clearTimeout(snapshotTimer);
 		if (editingNote) {
 			leaveNoteRoom(editingNote.id);
 		}
@@ -768,6 +819,27 @@
 			</div>
 
 			<div class="flex-1 overflow-y-auto px-6 py-4 space-y-4">
+				{#if conflict}
+					<section role="alert" class="min-w-0 space-y-2 rounded-lg border border-amber-500 p-3 text-sm">
+						<strong>笔记在其他设备或窗口有更新，你的草稿仍保留在下方。</strong>
+						{#if conflict.latest}
+							<details>
+								<summary class="cursor-pointer">对照服务器版本（v{versionOf(conflict.latest)}）</summary>
+								<p class="break-words font-medium" dir="auto">{conflict.latest.title}</p>
+								<pre class="max-h-44 overflow-auto whitespace-pre-wrap break-words" dir="auto">{conflict.latest.content}</pre>
+							</details>
+						{/if}
+						<div class="flex flex-wrap gap-2">
+							<button class="workspace-secondary-button" on:click={copyDraft}>复制我的草稿</button>
+							{#if conflict.latest}
+								<button class="workspace-secondary-button" on:click={keepDraftForMerge}>保留草稿，以此版本继续合并</button>
+							{:else}
+								<button class="workspace-secondary-button" on:click={() => refreshEditor(true)}>重试读取服务器版本</button>
+							{/if}
+						</div>
+					</section>
+				{/if}
+
 				<div class="flex items-center gap-2">
 					<input
 						dir="auto"
@@ -1034,6 +1106,7 @@
 					</button>
 					<button
 						class="px-4 py-2 text-sm rounded-lg bg-blue-600 hover:bg-blue-700 text-white transition"
+						disabled={savingNote || !!conflict || generatingTitle || uploadingImage}
 						on:click={saveNote}
 					>
 						{editingNote ? $i18n.t('Save') : $i18n.t('Create')}

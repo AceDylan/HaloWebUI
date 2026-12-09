@@ -31,3 +31,89 @@ it.each([
 		app.$destroy();
 	}
 });
+
+const button = (label: string) => Array.from(document.querySelectorAll('button'))
+	.find((el) => el.textContent?.trim() === label) as HTMLButtonElement;
+const editor = () => document.querySelector('#note-content-textarea') as HTMLTextAreaElement;
+const type = (el: HTMLTextAreaElement, text: string) => {
+	el.value = text;
+	el.dispatchEvent(new (window as any).Event('input'));
+};
+
+async function openTestEditor() {
+	const { default: Notes } = await import('./Notes.svelte');
+	const { socket, user } = await import('$lib/stores');
+	let remote = { id: 'n', title: 'Example', content: 'original', meta: { version: 1 } };
+	const saved: any[] = [];
+	const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status });
+	const fakeFetch = vi.fn(async (url: string, init?: RequestInit) => {
+		if (url.endsWith('/notes/')) return json([remote]);
+		if (url.endsWith('/notes/n/update')) {
+			const patch = JSON.parse(String(init?.body));
+			saved.push(patch);
+			if (patch.expected_version !== remote.meta.version) return json({ detail: 'note_version_conflict' }, 409);
+			remote = { ...remote, title: patch.title, content: patch.content, meta: { version: remote.meta.version + 1 } };
+			return json(remote);
+		}
+		if (url.endsWith('/notes/n')) return json(remote);
+		throw new Error('unexpected request: ' + url);
+	});
+	vi.stubGlobal('fetch', fakeFetch);
+	let receive: ((event: any) => Promise<void>) | undefined;
+	const fakeSocket = { emit: vi.fn(), on: (_: string, cb: typeof receive) => { receive = cb; }, off: vi.fn() };
+	socket.set(fakeSocket as any);
+	user.set({ id: 'me' } as any);
+	const app = new Notes({ target: document.body, context: new Map([['i18n', writable({ t: (key: string) => key })]]) });
+	await vi.waitFor(() => expect(document.querySelector('[draggable="true"]')).toBeTruthy());
+	(document.querySelector('[draggable="true"]') as HTMLElement).click();
+	await vi.waitFor(() => expect(editor()?.value).toBe('original'));
+	return {
+		saved, server: () => remote, fakeFetch,
+		changeRemote(content: string) {
+			remote = { ...remote, content, meta: { version: remote.meta.version + 1 } };
+		},
+		receive: (id: string) => receive!({ note_id: 'n', user: { id }, data: { type: 'content:update', version: remote.meta.version } }),
+		destroy() { app.$destroy(); socket.set(null); user.set(undefined); }
+	};
+}
+
+it('keeps a stale draft on 409; reviewing the server copy re-enables a guarded manual merge', async () => {
+	const state = await openTestEditor();
+	try {
+		type(editor(), 'laptop draft');
+		state.changeRemote('saved from phone');
+		button('Save').click();
+		await vi.waitFor(() => expect(document.querySelector('details')?.textContent).toContain('saved from phone'));
+		expect(editor().value).toBe('laptop draft');
+		expect(button('Save').disabled).toBe(true);
+		expect(state.saved).toEqual([{ title: 'Example', content: 'laptop draft', expected_version: 1 }]);
+		button('保留草稿，以此版本继续合并').click();
+		await vi.waitFor(() => expect(button('Save').disabled).toBe(false));
+		expect(editor().value).toBe('laptop draft');
+		type(editor(), 'merged both drafts');
+		button('Save').click();
+		await vi.waitFor(() => expect(editor()).toBeFalsy());
+		expect(state.server().content).toBe('merged both drafts');
+		expect(state.saved[1].expected_version).toBe(2);
+	} finally {
+		state.destroy();
+	}
+});
+
+it.each(['me', 'another editor'])('handles %s invalidation without overwriting dirty input', async (id) => {
+	const state = await openTestEditor();
+	try {
+		state.changeRemote('other device clean update');
+		await state.receive(id);
+		await vi.waitFor(() => expect(editor().value).toBe('other device clean update'));
+		type(editor(), 'still typing');
+		state.changeRemote('conflicting edit');
+		await state.receive(id);
+		await vi.waitFor(() => expect(button('Save').disabled).toBe(true));
+		expect(editor().value).toBe('still typing');
+		expect(document.querySelector('details')?.textContent).toContain('conflicting edit');
+		expect(state.saved).toEqual([]);
+	} finally {
+		state.destroy();
+	}
+});

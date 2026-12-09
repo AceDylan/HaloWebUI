@@ -4,7 +4,7 @@ import uuid
 from typing import Optional
 
 from open_webui.internal.db import Base, get_db
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import BigInteger, Boolean, Column, String, Text
 from sqlalchemy import JSON, Index, func
 
@@ -55,6 +55,16 @@ class NoteForm(BaseModel):
     data: Optional[dict] = None
     meta: Optional[dict] = None
     access_control: Optional[dict] = None
+
+
+class NoteUpdateForm(NoteForm):
+    # A metadata-only edit (e.g. reordering) must not rewrite the note body.
+    title: str = ""
+    expected_version: Optional[int] = Field(default=None, ge=0)
+
+
+class NoteVersionConflict(Exception):
+    pass
 
 
 class NotesTable:
@@ -136,27 +146,23 @@ class NotesTable:
             return [NoteModel.model_validate(note) for note in notes]
 
     def update_note_by_id(
-        self, id: str, form_data: NoteForm
-    ) -> Optional[NoteModel]:
+        self, id: str, form_data: NoteUpdateForm, *, expected_version: int, meta: dict
+    ) -> NoteModel:
+        fields = form_data.model_dump(include={"title", "content", "data", "access_control"},
+                                      exclude_unset=True)
+        fields.update(meta=meta, updated_at=int(time.time()))
+        # Legacy notes with no version start at zero. Checking the revision in the
+        # UPDATE itself also covers writes that race after the router's ACL read.
+        revision = func.coalesce(Note.meta["version"].as_integer(), 0)
         with get_db() as db:
-            note = db.get(Note, id)
-            if not note:
-                return None
-            update_fields = form_data.model_fields_set
-            if "title" in update_fields:
-                note.title = form_data.title
-            if "content" in update_fields:
-                note.content = form_data.content
-            if "data" in update_fields:
-                note.data = form_data.data
-            if "meta" in update_fields:
-                note.meta = form_data.meta
-            if "access_control" in update_fields:
-                note.access_control = form_data.access_control
-            note.updated_at = int(time.time())
+            changed = db.query(Note).filter(
+                Note.id == id, revision == expected_version
+            ).update(fields, synchronize_session=False)
+            if changed != 1:
+                raise NoteVersionConflict()
+            saved = NoteModel.model_validate(db.get(Note, id))
             db.commit()
-            db.refresh(note)
-            return NoteModel.model_validate(note)
+            return saved
 
     def delete_note_by_id(self, id: str) -> bool:
         with get_db() as db:

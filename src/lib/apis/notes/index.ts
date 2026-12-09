@@ -11,26 +11,18 @@ export const getNotes = async (token: string = '') => {
 };
 
 export const getNoteById = async (token: string, noteId: string) => {
-	let error = null;
-	const res = await fetch(`${WEBUI_API_BASE_URL}/notes/${noteId}`, {
+	const response = await fetch(`${WEBUI_API_BASE_URL}/notes/${noteId}`, {
 		method: 'GET',
 		headers: {
 			Accept: 'application/json',
 			authorization: `Bearer ${token}`
 		}
-	})
-		.then(parseJsonResponse)
-		.catch((err) => {
-			error = err.detail;
-			return null;
-		});
-	if (error) throw error;
-	return res;
+	});
+	return parseJsonResponse<any>(response);
 };
 
 export const createNewNote = async (token: string, note: object) => {
-	let error = null;
-	const res = await fetch(`${WEBUI_API_BASE_URL}/notes/create`, {
+	const response = await fetch(`${WEBUI_API_BASE_URL}/notes/create`, {
 		method: 'POST',
 		headers: {
 			Accept: 'application/json',
@@ -38,19 +30,12 @@ export const createNewNote = async (token: string, note: object) => {
 			authorization: `Bearer ${token}`
 		},
 		body: JSON.stringify({ ...note })
-	})
-		.then(parseJsonResponse)
-		.catch((err) => {
-			error = err.detail;
-			return null;
-		});
-	if (error) throw error;
-	return res;
+	});
+	return parseJsonResponse<any>(response);
 };
 
 export const updateNoteById = async (token: string, noteId: string, note: object) => {
-	let error = null;
-	const res = await fetch(`${WEBUI_API_BASE_URL}/notes/${noteId}/update`, {
+	const response = await fetch(`${WEBUI_API_BASE_URL}/notes/${noteId}/update`, {
 		method: 'POST',
 		headers: {
 			Accept: 'application/json',
@@ -58,14 +43,8 @@ export const updateNoteById = async (token: string, noteId: string, note: object
 			authorization: `Bearer ${token}`
 		},
 		body: JSON.stringify({ ...note })
-	})
-		.then(parseJsonResponse)
-		.catch((err) => {
-			error = err.detail;
-			return null;
-		});
-	if (error) throw error;
-	return res;
+	});
+	return parseJsonResponse<any>(response);
 };
 
 export const deleteNoteById = async (token: string, noteId: string) => {

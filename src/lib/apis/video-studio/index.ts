@@ -206,4 +206,4 @@ export const videoTaskLive = (task: VideoTask | null | undefined) =>
 
 /** A finished task whose video's cover is still being drawn (worth reading again shortly). */
 export const videoTaskCovering = (task: VideoTask | null | undefined) =>
-	task?.state === 'done' && task.videos.some((v) => v.coverStatus === 'generating');
+	!!task?.videos.some((v) => v.coverStatus === 'generating');

@@ -60,8 +60,63 @@ def test_room_join_checks_real_note_acl(note, monkeypatch):
 def test_updates_notify_without_broadcasting_text_or_title(note, monkeypatch):
     send = AsyncMock()
     monkeypatch.setattr(api.sio, "emit", send)
-    saved = asyncio.run(api.update_note_by_id(note.id, model.NoteForm(title="Private title",
+    saved = asyncio.run(api.update_note_by_id(note.id, model.NoteUpdateForm(title="Private title",
                              content="private new text"), actor("alice")))
     assert saved.access_control == {} and saved.content == "private new text"
     notice = send.await_args.args[1]["data"]
     assert notice == {"type": "content:update", "version": 1}
+
+
+def test_stale_save_returns_conflict_without_writing_or_notifying(note, monkeypatch):
+    emit = AsyncMock()
+    monkeypatch.setattr(api.sio, "emit", emit)
+    def save(**changes):
+        return asyncio.run(api.update_note_by_id(
+            note.id, model.NoteUpdateForm(**changes), actor("alice")
+        ))
+
+    first = save(title="phone", content="new body", expected_version=0)
+    assert first.meta["version"] == 1
+    with pytest.raises(HTTPException) as caught:
+        save(title="older desktop draft", content="old body", expected_version=0)
+    assert (caught.value.status_code, caught.value.detail) == (409, "note_version_conflict")
+    assert model.Notes.get_note_by_id(note.id).content == "new body"
+    emit.assert_awaited_once()
+
+    # The old editor sends the version inside meta. Metadata-only updates never
+    # resend the title, body or ACL; legacy unversioned clients fail closed on v2.
+    moved = save(meta={"version": 1, "order": 7})
+    assert (moved.title, moved.content, moved.meta["order"], moved.meta["version"]) == (
+        "phone", "new body", 7, 2
+    )
+    with pytest.raises(HTTPException) as caught:
+        save(title="stale", content="no version supplied")
+    assert caught.value.status_code == 409 and model.Notes.get_note_by_id(note.id) == moved
+
+
+def test_simultaneous_saves_from_the_same_baseline_have_exactly_one_winner(note, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    original = model.Notes.update_note_by_id
+    barrier = Barrier(2)
+    def raced(*args, **kwargs):
+        # Both requests passed the initial read/ACL/version checks before either SQL write.
+        barrier.wait(timeout=5)
+        return original(*args, **kwargs)
+    monkeypatch.setattr(model.Notes, "update_note_by_id", raced)
+    send = AsyncMock()
+    monkeypatch.setattr(api.sio, "emit", send)
+    def device(text):
+        try:
+            return asyncio.run(api.update_note_by_id(note.id, model.NoteUpdateForm(
+                title="new", content=text, expected_version=0), actor("alice"))).content
+        except HTTPException as error:
+            assert error.status_code == 409
+            return None
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        answers = list(pool.map(device, ["phone", "laptop"]))
+    assert answers.count(None) == 1
+    winner = model.Notes.get_note_by_id(note.id)
+    assert winner.content in answers and winner.meta["version"] == 1
+    send.assert_awaited_once()

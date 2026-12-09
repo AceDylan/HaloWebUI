@@ -4,6 +4,8 @@ from typing import Optional
 from open_webui.models.notes import (
     NoteForm,
     NoteModel,
+    NoteUpdateForm,
+    NoteVersionConflict,
     Notes,
 )
 from open_webui.models.users import UserNameResponse
@@ -92,7 +94,7 @@ async def get_note_by_id(note_id: str, user=Depends(get_verified_user)):
 @router.post("/{note_id}/update", response_model=NoteModel)
 async def update_note_by_id(
     note_id: str,
-    form_data: NoteForm,
+    form_data: NoteUpdateForm,
     user=Depends(get_verified_user),
 ):
     note = Notes.get_note_by_id(note_id)
@@ -108,19 +110,22 @@ async def update_note_by_id(
                 detail=ERROR_MESSAGES.ACCESS_PROHIBITED,
             )
 
-    # Version tracking via meta field
-    meta = form_data.meta if form_data.meta else (note.meta or {})
-    current_version = (note.meta or {}).get("version", 0)
-    meta["version"] = current_version + 1
-    meta["last_modified_by"] = user.id
-    form_data.meta = meta
-
-    updated = Notes.update_note_by_id(note_id, form_data)
-    if not updated:
-        raise HTTPException(
-            status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=ERROR_MESSAGES.DEFAULT("Error updating note"),
-        )
+    # Older editors sent back meta.version instead of expected_version. A write
+    # with neither token may only update an unversioned (revision zero) note.
+    provided_meta = form_data.meta or {}
+    expected = form_data.expected_version
+    if expected is None:
+        expected = provided_meta.get("version", 0)
+    current = (note.meta or {}).get("version", 0)
+    conflict = HTTPException(status.HTTP_409_CONFLICT, detail="note_version_conflict")
+    if not isinstance(expected, int) or expected != current:
+        raise conflict
+    meta = {**(note.meta or {}), **provided_meta, "version": current + 1,
+            "last_modified_by": user.id}
+    try:
+        updated = Notes.update_note_by_id(note_id, form_data, expected_version=expected, meta=meta)
+    except NoteVersionConflict:
+        raise conflict
 
     # A reader can lose access after joining a room. Send an invalidation, never note text.
     # The editor refetches the current contents through the authenticated read endpoint.

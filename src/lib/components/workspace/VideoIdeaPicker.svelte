@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { createEventDispatcher } from 'svelte';
 	import { searchVaultNotes, type VaultNoteHit } from '$lib/apis/vault';
-	import { IDEA_FOLDER, validIdeaPath } from './video-idea';
+	import { validIdeaPath } from './video-idea';
 
 	export let selected = '';
 	export let disabled = false;
@@ -14,7 +14,7 @@
 		error = '';
 		rows = [];
 		try {
-			const result = await searchVaultNotes(localStorage.token, query.trim() || IDEA_FOLDER, 50);
+			const result = await searchVaultNotes(localStorage.token, query.trim(), 50, 'video_ideas');
 			if (!result.enabled) error = '未接入只读笔记库。';
 			else rows = result.notes.filter(n => validIdeaPath(n.path));
 		} catch { error = '暂时无法读取选题，请重试。'; }

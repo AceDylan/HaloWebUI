@@ -107,6 +107,7 @@
 		"prosemirror-state": "^1.4.3",
 		"prosemirror-view": "^1.34.3",
 		"pyodide": "^0.27.3",
+		"qrcode-generator": "^2.0.4",
 		"shiki": "3.21.0",
 		"socket.io-client": "^4.2.0",
 		"sortablejs": "^1.15.2",

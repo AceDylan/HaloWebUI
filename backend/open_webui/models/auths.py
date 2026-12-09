@@ -1,3 +1,4 @@
+import json
 import logging
 import uuid
 from typing import Optional
@@ -24,6 +25,8 @@ class Auth(Base):
     email = Column(String)
     password = Column(Text)
     active = Column(Boolean)
+    # Two-step sign-in state as JSON (utils/totp.py); NULL = off. Never sent to clients.
+    totp = Column(Text, nullable=True)
 
 
 class AuthModel(BaseModel):
@@ -62,6 +65,8 @@ class SigninResponse(Token, UserResponse):
 class SigninForm(BaseModel):
     email: str
     password: str
+    # Two-step sign-in: the authenticator code (or a recovery code), when the account has it on.
+    totp_code: Optional[str] = None
 
 
 class LdapForm(BaseModel):
@@ -143,6 +148,28 @@ class AuthsTable:
         except Exception:
             log.exception("AuthsTable.authenticate_user failed")
             return None
+
+    def get_totp(self, id: str) -> Optional[dict]:
+        try:
+            with get_db() as db:
+                value = db.query(Auth.totp).filter_by(id=id).scalar()
+            data = json.loads(value) if value else None
+            return data if isinstance(data, dict) else None
+        except Exception:
+            log.exception("AuthsTable.get_totp failed")
+            return None
+
+    def set_totp(self, id: str, data: Optional[dict]) -> bool:
+        try:
+            with get_db() as db:
+                result = db.query(Auth).filter_by(id=id).update(
+                    {"totp": json.dumps(data) if data else None}
+                )
+                db.commit()
+                return result == 1
+        except Exception:
+            log.exception("AuthsTable.set_totp failed")
+            return False
 
     def authenticate_user_by_api_key(self, api_key: str) -> Optional[UserModel]:
         log.info(f"authenticate_user_by_api_key: {api_key}")

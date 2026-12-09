@@ -56,7 +56,8 @@ from open_webui.config import (
 )
 from pydantic import BaseModel
 from open_webui.utils.misc import parse_duration, validate_email_format
-from open_webui.utils.encryption import decrypt_token
+from open_webui.utils.encryption import decrypt_token, encrypt_token
+from open_webui.utils import totp as totp_codes
 from open_webui.utils.auth import (
     create_api_key,
     create_session_token,
@@ -277,6 +278,164 @@ async def update_password(
 
 
 ############################
+# Two-step sign-in (TOTP)
+############################
+
+# The sign-in form asks for the code when it sees TOTP_REQUIRED.
+TOTP_REQUIRED = "TOTP_REQUIRED"
+TOTP_INVALID = "TOTP_INVALID"
+TOTP_USE_FORM = "此账号开了两步验证，请用邮箱和密码登录。"
+TOTP_SETUP_TTL_SECONDS = 15 * 60
+
+
+class TotpStatusResponse(BaseModel):
+    enabled: bool
+    recovery_codes_left: int = 0
+
+
+class TotpSetupResponse(BaseModel):
+    secret: str
+    otpauth_url: str
+
+
+class TotpConfirmForm(BaseModel):
+    password: str
+    code: str
+
+
+class TotpRecoveryCodesResponse(BaseModel):
+    recovery_codes: list[str]
+
+
+def _totp_on(state: Optional[dict]) -> bool:
+    # On as long as a secret is stored, even one that no longer decrypts (a changed
+    # WEBUI_SECRET_KEY): the sign-in then needs a recovery code instead of failing open.
+    return bool(state and state.get("secret"))
+
+
+def _totp_secret(state: Optional[dict]) -> Optional[str]:
+    if not _totp_on(state):
+        return None
+    return decrypt_token(state["secret"])
+
+
+def _verify_second_factor(user_id: str, state: dict, code: Optional[str]) -> bool:
+    """A current authenticator code (each step once) or an unused recovery code."""
+    secret = _totp_secret(state)
+    step = (
+        totp_codes.matching_step(secret, code or "", last_step=state.get("last_step"))
+        if secret
+        else None
+    )
+    if step is not None:
+        Auths.set_totp(user_id, {**state, "last_step": step})
+        return True
+    remaining = totp_codes.use_recovery_code(state.get("recovery") or [], code or "")
+    if remaining is not None:
+        Auths.set_totp(user_id, {**state, "recovery": remaining})
+        log.info("user %s signed in with a recovery code (%s left)", user_id, len(remaining))
+        return True
+    return False
+
+
+def _confirm_password(request: Request, user, password: str) -> None:
+    keys = _throttle_keys(request, user.email)
+    _refuse_if_throttled(keys)
+    if not Auths.authenticate_user(user.email, password):
+        _count_failed_sign_in(request, keys, user.email)
+        raise HTTPException(400, detail=ERROR_MESSAGES.INVALID_PASSWORD)
+
+
+def _new_recovery_codes(state: dict) -> tuple[dict, list[str]]:
+    codes = totp_codes.new_recovery_codes()
+    return {**state, "recovery": [totp_codes.hash_recovery_code(c) for c in codes]}, codes
+
+
+@router.get("/2fa", response_model=TotpStatusResponse)
+async def get_totp_status(user=Depends(get_verified_user)):
+    state = Auths.get_totp(user.id)
+    if not _totp_on(state):
+        return TotpStatusResponse(enabled=False)
+    return TotpStatusResponse(
+        enabled=True, recovery_codes_left=len(state.get("recovery") or [])
+    )
+
+
+@router.post("/2fa/setup", response_model=TotpSetupResponse)
+async def setup_totp(user=Depends(get_verified_user)):
+    if WEBUI_AUTH_TRUSTED_EMAIL_HEADER:
+        raise HTTPException(400, detail=ERROR_MESSAGES.ACTION_PROHIBITED)
+    state = Auths.get_totp(user.id) or {}
+    if _totp_on(state):
+        raise HTTPException(400, detail="两步验证已经开着。")
+    secret = totp_codes.new_secret()
+    Auths.set_totp(
+        user.id, {"pending": encrypt_token(secret), "pending_at": int(time.time())}
+    )
+    return TotpSetupResponse(
+        secret=secret, otpauth_url=totp_codes.provisioning_uri(secret, user.email)
+    )
+
+
+@router.post("/2fa/enable", response_model=TotpRecoveryCodesResponse)
+async def enable_totp(
+    request: Request, form_data: TotpConfirmForm, user=Depends(get_verified_user)
+):
+    _confirm_password(request, user, form_data.password)
+    state = Auths.get_totp(user.id) or {}
+    if _totp_on(state):
+        raise HTTPException(400, detail="两步验证已经开着。")
+    pending = decrypt_token(state["pending"]) if state.get("pending") else None
+    if not pending or time.time() - int(state.get("pending_at") or 0) > TOTP_SETUP_TTL_SECONDS:
+        raise HTTPException(400, detail="设置已过期，请重新开始。")
+    step = totp_codes.matching_step(pending, form_data.code)
+    if step is None:
+        raise HTTPException(400, detail=TOTP_INVALID)
+    enabled, codes = _new_recovery_codes(
+        {"secret": encrypt_token(pending), "last_step": step, "enabled_at": int(time.time())}
+    )
+    if not Auths.set_totp(user.id, enabled):
+        raise HTTPException(500, detail=ERROR_MESSAGES.DEFAULT())
+    # Sessions opened with the password alone end; the one turning it on stays.
+    current = _presented_token_payload(request) or {}
+    keep_sid = current.get("sid") if current.get("hws") is not None else None
+    revoke_user_sessions(user.id, keep_sid=keep_sid)
+    log.info("two-step sign-in turned on for user %s; other sessions signed out", user.id)
+    return TotpRecoveryCodesResponse(recovery_codes=codes)
+
+
+@router.post("/2fa/disable", response_model=bool)
+async def disable_totp(
+    request: Request, form_data: TotpConfirmForm, user=Depends(get_verified_user)
+):
+    _confirm_password(request, user, form_data.password)
+    state = Auths.get_totp(user.id)
+    if not _totp_on(state):
+        return True
+    if not _verify_second_factor(user.id, state, form_data.code):
+        raise HTTPException(400, detail=TOTP_INVALID)
+    Auths.set_totp(user.id, None)
+    log.info("two-step sign-in turned off for user %s", user.id)
+    return True
+
+
+@router.post("/2fa/recovery-codes", response_model=TotpRecoveryCodesResponse)
+async def regenerate_totp_recovery_codes(
+    request: Request, form_data: TotpConfirmForm, user=Depends(get_verified_user)
+):
+    _confirm_password(request, user, form_data.password)
+    state = Auths.get_totp(user.id)
+    if not _totp_on(state):
+        raise HTTPException(400, detail="两步验证没有开。")
+    if not _verify_second_factor(user.id, state, form_data.code):
+        raise HTTPException(400, detail=TOTP_INVALID)
+    # Re-read: verifying may have spent a recovery code or moved last_step.
+    renewed, codes = _new_recovery_codes(Auths.get_totp(user.id) or state)
+    Auths.set_totp(user.id, renewed)
+    return TotpRecoveryCodesResponse(recovery_codes=codes)
+
+
+############################
 # LDAP Authentication
 ############################
 @router.post("/ldap", response_model=SessionUserResponse)
@@ -479,6 +638,9 @@ async def _ldap_auth(request: Request, response: Response, form_data: LdapForm):
                 except Exception as e:
                     log.warning(f"LDAP group sync error (non-fatal): {e}")
 
+            if user and _totp_on(Auths.get_totp(user.id)):
+                # LDAP has no second step: an account with two-step sign-in uses the form.
+                raise HTTPException(400, detail=TOTP_USE_FORM)
             if user:
                 token, expires_at = _issue_session(request, response, user)
 
@@ -552,6 +714,15 @@ async def signin(request: Request, response: Response, form_data: SigninForm):
         _refuse_if_throttled(keys)
         user = Auths.authenticate_user(form_data.email.lower(), form_data.password)
         if user:
+            totp_state = Auths.get_totp(user.id)
+            if _totp_on(totp_state):
+                # The password was right; the second step decides. A wrong code
+                # counts as a failed sign-in like a wrong password.
+                if not (form_data.totp_code or "").strip():
+                    raise HTTPException(status.HTTP_401_UNAUTHORIZED, detail=TOTP_REQUIRED)
+                if not _verify_second_factor(user.id, totp_state, form_data.totp_code):
+                    _count_failed_sign_in(request, keys, form_data.email.lower())
+                    raise HTTPException(status.HTTP_401_UNAUTHORIZED, detail=TOTP_INVALID)
             login_throttle.record_success(keys)
         else:
             _count_failed_sign_in(request, keys, form_data.email.lower())

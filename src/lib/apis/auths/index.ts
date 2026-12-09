@@ -247,7 +247,7 @@ export const updateLdapServer = async (token: string = '', body: object) => {
 	return res;
 };
 
-export const userSignIn = async (email: string, password: string) => {
+export const userSignIn = async (email: string, password: string, totpCode?: string) => {
 	let error = null;
 
 	const res = await fetch(`${WEBUI_API_BASE_URL}/auths/signin`, {
@@ -258,7 +258,9 @@ export const userSignIn = async (email: string, password: string) => {
 		credentials: 'include',
 		body: JSON.stringify({
 			email: email,
-			password: password
+			password: password,
+			// Two-step sign-in: sent once the server asked for it (TOTP_REQUIRED).
+			...(totpCode ? { totp_code: totpCode } : {})
 		})
 	})
 		.then(parseJsonResponse)
@@ -640,3 +642,42 @@ export const deleteAPIKey = async (token: string) => {
 	}
 	return res;
 };
+
+// Two-step sign-in (TOTP): routers/auths.py /2fa*.
+const totpRequest = async (token: string, path: string, body?: object) => {
+	let error = null;
+	const res = await fetch(`${WEBUI_API_BASE_URL}/auths/2fa${path}`, {
+		method: body === undefined && path === '' ? 'GET' : 'POST',
+		headers: {
+			'Content-Type': 'application/json',
+			...(token && { authorization: `Bearer ${token}` })
+		},
+		...(body !== undefined ? { body: JSON.stringify(body) } : {})
+	})
+		.then(parseJsonResponse)
+		.catch((err) => {
+			error = err.detail;
+			return null;
+		});
+	if (error) {
+		throw error;
+	}
+	return res;
+};
+
+export const getTotpStatus = (token: string) =>
+	totpRequest(token, '') as Promise<{ enabled: boolean; recovery_codes_left: number }>;
+
+export const startTotpSetup = (token: string) =>
+	totpRequest(token, '/setup', {}) as Promise<{ secret: string; otpauth_url: string }>;
+
+export const enableTotp = (token: string, password: string, code: string) =>
+	totpRequest(token, '/enable', { password, code }) as Promise<{ recovery_codes: string[] }>;
+
+export const disableTotp = (token: string, password: string, code: string) =>
+	totpRequest(token, '/disable', { password, code }) as Promise<boolean>;
+
+export const renewTotpRecoveryCodes = (token: string, password: string, code: string) =>
+	totpRequest(token, '/recovery-codes', { password, code }) as Promise<{
+		recovery_codes: string[];
+	}>;

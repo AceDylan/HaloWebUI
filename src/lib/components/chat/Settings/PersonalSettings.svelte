@@ -16,6 +16,7 @@
 	import { testNotificationWebhook } from '$lib/apis/hermes';
 	import SensitiveInput from '$lib/components/common/SensitiveInput.svelte';
 	import InlineDirtyActions from '$lib/components/admin/Settings/InlineDirtyActions.svelte';
+	import TwoStepSignIn from './TwoStepSignIn.svelte';
 	import { cloneSettingsSnapshot, isSettingsSnapshotEqual } from '$lib/utils/settings-dirty';
 
 	const i18n = getContext('i18n');
@@ -469,6 +470,10 @@
 					</div>
 				{/if}
 			</div>
+
+			{#if $config?.features?.enable_login_form ?? true}
+				<TwoStepSignIn />
+			{/if}
 
 			<!-- JWT Token -->
 			<div class="glass-item p-4">

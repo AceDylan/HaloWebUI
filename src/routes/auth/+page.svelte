@@ -96,12 +96,32 @@
 		formElement.classList.add('halo-shake');
 	};
 
+	// Two-step sign-in: the password was right and the server wants the code.
+	let totpStep = false;
+	let totpCode = '';
+	let totpInput = null;
+
 	const signInHandler = async () => {
-		const sessionUser = await userSignIn(email, password).catch((error) => {
-			toast.error(formatError(error));
-			nudge();
-			return null;
-		});
+		const sessionUser = await userSignIn(email, password, totpStep ? totpCode.trim() : undefined).catch(
+			async (error) => {
+				if (error === 'TOTP_REQUIRED') {
+					totpStep = true;
+					totpCode = '';
+					await tick();
+					totpInput?.focus();
+				} else if (error === 'TOTP_INVALID') {
+					toast.error(
+						$i18n.t('That code is wrong or already used. Wait for the next one and try again.')
+					);
+					totpCode = '';
+					nudge();
+				} else {
+					toast.error(formatError(error));
+					nudge();
+				}
+				return null;
+			}
+		);
 
 		await setSessionUser(sessionUser);
 	};
@@ -403,6 +423,24 @@
 										required
 									/>
 								</div>
+
+								{#if mode === 'signin' && totpStep}
+									<div>
+										<div class="halo-label">{$i18n.t('Verification code')}</div>
+										<input
+											bind:this={totpInput}
+											bind:value={totpCode}
+											type="text"
+											class="halo-input tracking-widest"
+											inputmode="numeric"
+											autocomplete="one-time-code"
+											name="one-time-code"
+											maxlength="16"
+											placeholder={$i18n.t('6-digit code from your authenticator app, or a recovery code')}
+											required
+										/>
+									</div>
+								{/if}
 							</div>
 						{/if}
 						<div class="mt-6">

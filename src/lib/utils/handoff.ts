@@ -34,6 +34,8 @@ export const HANDOFF_KEY = 'halo.handoff';
 const TTL_MS = 5 * 60 * 1000;
 export const HANDOFF_TEXT_MAX = 8000;
 export const HANDOFF_CONTEXT_MAX = 12000;
+export const TEAM_GOAL_MAX = 8000;
+const ORIGIN_TITLE_MAX = 120;
 const MAX_FILES = 8;
 const MAX_MODELS = 5;
 const ID = /^[A-Za-z0-9_-]{1,128}$/;
@@ -59,7 +61,7 @@ const normalize = (value: any, now: number): Handoff | null => {
 		.slice(0, MAX_MODELS);
 	const from =
 		value.from && KINDS.includes(value.from.kind) && ID.test(String(value.from.id ?? ''))
-			? { kind: value.from.kind, id: String(value.from.id), title: clean(value.from.title, 120) }
+			? { kind: value.from.kind, id: String(value.from.id), title: clean(value.from.title, ORIGIN_TITLE_MAX) }
 			: null;
 	return {
 		to: value.to,
@@ -262,16 +264,20 @@ export const replyHandoff = (
 	};
 };
 
+/** Include exactly the origin title that survives storage, even while preparing a draft. */
+export const teamBackgroundHeading = (from: HandoffOrigin | null) =>
+	`\n\n背景（来自${from ? originLabel({ ...from, title: clean(from.title, ORIGIN_TITLE_MAX) }) : '之前的对话'}）：\n`;
+
 /**
  * A goal for 协作台 with the background written under it (the team reads the goal only),
  * within the goal's length limit.
  */
-export const goalWithBackground = (goal: string, background: string, from: HandoffOrigin | null, max = 8000): string => {
+export const goalWithBackground = (goal: string, background: string, from: HandoffOrigin | null, max = TEAM_GOAL_MAX): string => {
 	const text = goal.trim();
 	const extra = background.trim();
 	if (!extra) return text.slice(0, max);
-	const head = `\n\n背景（来自${from ? originLabel(from) : '之前的对话'}）：\n`;
+	const head = teamBackgroundHeading(from);
 	const room = max - text.length - head.length;
-	if (room < 200) return text.slice(0, max);
+	if (room < 200 && extra.length > room) return text.slice(0, max);
 	return `${text}${head}${extra.length > room ? `…${extra.slice(extra.length - room + 1)}` : extra}`;
 };

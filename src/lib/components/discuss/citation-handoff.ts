@@ -2,7 +2,7 @@
 import type { DiscussAsk, ResearchSource, VaultNote } from '$lib/apis/discussions';
 import type { AnswerRun } from '$lib/apis/answers';
 import type { ArchiveEvidence } from '$lib/apis/vault';
-import { HANDOFF_CONTEXT_MAX, HANDOFF_TEXT_MAX } from '$lib/utils/handoff';
+import { HANDOFF_CONTEXT_MAX, HANDOFF_TEXT_MAX, TEAM_GOAL_MAX, teamBackgroundHeading, type HandoffOrigin } from '$lib/utils/handoff';
 import { vaultVerificationLabel } from '$lib/utils/vault-verification';
 
 const short = (text: string, max: number) =>
@@ -106,6 +106,24 @@ export const discussionDraft = (ask: DiscussAsk, to: 'chat' | 'answer'): string 
 		chat ? '\n\n我想继续问：' : '', '讨论', '\n\n结论引用的资料：');
 };
 
+/** The receiving team submits one field: reserve whole evidence rows before filling it with the question. */
+export const discussionTeamDraft = (ask: DiscussAsk, from: HandoffOrigin) => {
+	const prefix = '按讨论结论去做：';
+	const room = TEAM_GOAL_MAX - teamBackgroundHeading(from).length - prefix.length;
+	const question = ask.question.trim();
+	const body = ask.conclusion?.content?.trim() ?? '';
+	const context = evidenceDraft('讨论结论：\n', body, citationEvidence(body, ask.research?.sources, ask.notes),
+		room - Math.min(1600, question.length), '', '讨论', '\n\n结论引用的资料：');
+	const questionRoom = room - context.length;
+	if (question.length <= questionRoom) return { text: prefix + question, context };
+	// Preserve both the request and constraints often written at the end, with a way back to the full text.
+	const gap = '\n（原问题中段已省略，全文见原讨论。）\n';
+	const kept = questionRoom - gap.length;
+	const start = question.slice(0, Math.ceil(kept / 2)).replace(/[\uD800-\uDBFF]$/, '');
+	const end = question.slice(-Math.floor(kept / 2)).replace(/^[\uDC00-\uDFFF]/, '');
+	return { text: prefix + start + gap + end, context };
+};
+
 export const answerDraft = (run: AnswerRun, budget = HANDOFF_CONTEXT_MAX): string => {
 	const who = run.assistant ? `「${short(oneLine(run.assistant.name), 180)}」` : '助手';
 	const body = run.answer.content ?? '';
@@ -118,5 +136,5 @@ export const answerDraft = (run: AnswerRun, budget = HANDOFF_CONTEXT_MAX): strin
 export const answerContinuation = (run: AnswerRun, to: 'teams' | 'discuss') => {
 	const team = to === 'teams';
 	const text = team ? `按这个回答去做：${short(run.question, 1600)}` : run.question;
-	return { text, context: answerDraft(run, team ? 8000 - text.length - 180 : HANDOFF_CONTEXT_MAX) };
+	return { text, context: answerDraft(run, team ? TEAM_GOAL_MAX - text.length - 180 : HANDOFF_CONTEXT_MAX) };
 };

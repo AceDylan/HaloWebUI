@@ -495,6 +495,9 @@ describe('DiscussRoom', () => {
 		expect(toTeam).toMatchObject({ to: 'teams', text: '按讨论结论去做：小团队的内部工具用 Postgres 还是 MongoDB？' });
 		expect(toTeam.context).toContain('讨论结论：\n## 结论\n用 Postgres [1]。');
 		expect(toTeam.context).toContain('[1] PG 文档 https://www.postgresql.org/docs/');
+		expect(toTeam.context).not.toContain('unused.example');
+		expect(toTeam.context).toContain('《选型》 · AI 整理 · 待核实 · 项目/选型.md');
+		expect(toTeam.send).toBe(false);
 		sessionStorage.removeItem('halo.handoff');
 	}, 90000);
 

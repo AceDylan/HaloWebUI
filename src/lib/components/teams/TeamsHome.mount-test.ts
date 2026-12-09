@@ -95,6 +95,40 @@ describe('TeamsHome handoff', () => {
 		expect(files).toEqual(['f-7']);
 	});
 
+	it('submits a long discussion with its cited web and note rows intact, only after the user starts it', async () => {
+		const { discussionTeamDraft } = await import('$lib/components/discuss/citation-handoff');
+		const { handOff } = await import('$lib/utils/handoff');
+		const from = { kind: 'discuss' as const, id: 'd1', title: '长标题'.repeat(100) };
+		const ask = {
+			question: '项目目标' + '问'.repeat(7990) + '最终约束',
+			conclusion: { content: '用方案 A [3]，依据《评审》。' + '文'.repeat(16000) },
+			research: { sources: [
+				{ n: 3, title: '官方文档', url: 'https://example.org/doc?rev=5#a', excerpt: '' },
+				{ n: 8, title: '未引用', url: 'https://other.example/', excerpt: '' }
+			] },
+			notes: [{ n: 1, title: '评审', path: '项目/评审.md', verificationStatus: 'draft' }]
+		} as import('$lib/apis/discussions').DiscussAsk;
+		const draft = discussionTeamDraft(ask, from);
+		handOff(sessionStorage, { to: 'teams', ...draft, from });
+		const target = await mount();
+		await until(() => !!target.querySelector('[data-team-context]'));
+		expect(target.querySelector('[data-handoff-back]')?.getAttribute('href')).toBe('/discuss/d1');
+		expect(api.createTeam).not.toHaveBeenCalled();
+		target.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+		await until(() => api.createTeam.mock.calls.length === 1);
+		const goal = api.createTeam.mock.calls[0][1];
+		expect(goal.length).toBeLessThanOrEqual(8000);
+		expect(goal).toContain('项目目标');
+		expect(goal).toContain('原问题中段已省略');
+		expect(goal).toContain('最终约束');
+		expect(goal).toContain('用方案 A [3]');
+		expect(goal).toContain('结论已截短');
+		expect(goal).toContain('[3] 官方文档 https://example.org/doc?rev=5#a');
+		expect(goal).toContain('《评审》 · 草稿 · 待核实 · 项目/评审.md');
+		expect(goal).not.toContain('other.example');
+		expect(goal).toContain(draft.context);
+	});
+
 	it('leaves the background out when asked', async () => {
 		sessionStorage.setItem(
 			'halo.handoff',

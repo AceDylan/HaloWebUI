@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { DiscussAsk } from '$lib/apis/discussions';
 import { HANDOFF_CONTEXT_MAX, HANDOFF_TEXT_MAX } from '$lib/utils/handoff';
-import { discussionDraft } from './citation-handoff';
+import { discussionDraft, discussionTeamDraft } from './citation-handoff';
 
 const url = 'https://example.org/doc?rev=9#section';
 const make = (content: string) => ({
@@ -73,4 +73,18 @@ it('matches a prose link by exact URL only when its original number is unique', 
 	expect(citationEvidence(body, sources).web).toEqual([{ n: 4, title: '原文', url }]);
 	expect(citationEvidence(body, [...sources, { ...sources[0], n: 6 }])).toMatchObject({ omitted: true, web: [] });
 	expect(citationEvidence(`!改用 [9](${url})`, sources)).toMatchObject({ omitted: true, web: [] });
+});
+
+it('uses spare team goal space for the original question without dropping a short conclusion', async () => {
+	const { goalWithBackground } = await import('$lib/utils/handoff');
+	const from = { kind: 'discuss' as const, id: 'd', title: '选型' };
+	for (const length of [6500, 8000]) {
+		const ask = { ...make('采用标准方案。'), question: '问'.repeat(length) };
+		const { text, context } = discussionTeamDraft(ask, from);
+		const goal = goalWithBackground(text, context, from);
+		expect(goal.length).toBeLessThanOrEqual(8000);
+		expect(goal).toContain('讨论结论：\n采用标准方案。');
+		if (length === 6500) expect(text).toContain(ask.question);
+		else expect(text).toContain('原问题中段已省略');
+	}
 });

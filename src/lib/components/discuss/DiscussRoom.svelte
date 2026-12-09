@@ -40,7 +40,7 @@
 	import { currentStep, reportStep, shortId, type RunStep, type RunTone, type TelemetryItem } from '$lib/components/starcore/run-model';
 	import ConclusionCard from './ConclusionCard.svelte';
 	import ResearchPanel from './ResearchPanel.svelte';
-	import { citationEvidence, discussionDraft } from './citation-handoff';
+	import { citationEvidence, discussionDraft, discussionTeamDraft } from './citation-handoff';
 	import VaultNotesPanel from './VaultNotesPanel.svelte';
 	import LocalInspectPanel from './LocalInspectPanel.svelte';
 	import SeatAssistants from './SeatAssistants.svelte';
@@ -431,12 +431,9 @@
 	};
 	const toTeams = () => {
 		if (!last) return;
-		const sources = (last.research?.sources ?? []).map((s) => `[${s.n}] ${s.title || s.url} ${s.url}`).join('\n');
+		const from = { kind: 'discuss' as const, id: chatId, title };
 		handOff(typeof sessionStorage === 'undefined' ? null : sessionStorage, {
-			to: 'teams',
-			text: `按讨论结论去做：${last.question}`,
-			context: `讨论结论：\n${last.conclusion.content}${sources ? `\n\n资料：\n${sources}` : ''}`,
-			from: { kind: 'discuss', id: chatId, title }
+			to: 'teams', ...discussionTeamDraft(last, from), from
 		});
 		goto(HANDOFF_PATH.teams);
 	};

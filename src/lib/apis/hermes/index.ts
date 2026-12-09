@@ -742,6 +742,79 @@ export type HermesRoutingModel = {
 	vision: boolean;
 	context_length?: number | null;
 	media_capable?: boolean;
+	managed_by_halowebui?: boolean;
+	halo_connection?: string;
+};
+
+export type HermesModelSyncSummary = {
+	added: number;
+	updated: number;
+	removed: number;
+	protected: number;
+};
+
+export type HermesModelSyncState = {
+	pending: boolean;
+	reason: string;
+	pending_since: number;
+	last_attempt_at: number;
+	last_sync_at: number;
+	last_error: string;
+	last_summary: HermesModelSyncSummary | null;
+	auto_recovered?: boolean;
+};
+
+export type HermesModelSyncAddedItem = {
+	id: string;
+	model: string;
+	provider: string;
+	connection_name: string;
+	api_mode: string;
+	base_url: string;
+	key_env: string;
+	env_action: string;
+	vision: boolean;
+};
+
+export type HermesModelSyncUpdatedItem = {
+	id: string;
+	model: string;
+	provider: string;
+	connection_name: string;
+	changes: string[];
+	env_action: string;
+};
+
+export type HermesModelSyncRemovedItem = {
+	id: string;
+	model: string;
+};
+
+export type HermesModelSyncProtectedItem = {
+	id: string;
+	model: string;
+	references: string[];
+	reason: string;
+};
+
+export type HermesModelSyncUaChange = {
+	key: string;
+	before: string | null;
+	after: string | null;
+};
+
+export type HermesModelSyncResult = {
+	applied: boolean;
+	has_changes: boolean;
+	added: HermesModelSyncAddedItem[];
+	updated: HermesModelSyncUpdatedItem[];
+	removed: HermesModelSyncRemovedItem[];
+	protected: HermesModelSyncProtectedItem[];
+	unchanged: string[];
+	ua_changes: HermesModelSyncUaChange[];
+	env_writes?: { var: string; action: string }[];
+	history_id?: string;
+	sync_state?: HermesModelSyncState;
 };
 
 export type HermesAuthProvider = {
@@ -769,6 +842,7 @@ export type HermesRoutingHistoryEntry = {
 	id: string;
 	at: number;
 	source: string;
+	kind?: string;
 	changes: HermesRoutingChange[];
 };
 
@@ -781,6 +855,7 @@ export type HermesRoutingSnapshot = {
 	halo_reasoning_effort?: string;
 	history: HermesRoutingHistoryEntry[];
 	changes?: HermesRoutingChange[];
+	model_sync?: HermesModelSyncState;
 };
 
 export type HermesRoutingProbe = {
@@ -820,6 +895,28 @@ export const rollbackHermesRouting = (token: string, id: string, revision: strin
 
 export const probeHermesRoutingModel = (token: string, model: string) =>
 	routingCall<HermesRoutingProbe>(token, 'POST', '/probe', { model });
+
+const modelSyncCall = async <T>(token: string, method: string, path = ''): Promise<T> => {
+	const res = await fetch(`${WEBUI_API_BASE_URL}/hermes/model-sync${path}`, {
+		method,
+		headers: jsonHeaders(token),
+		...(method === 'POST' ? { body: JSON.stringify({}) } : {})
+	});
+	if (!res.ok) {
+		const error = await detailOf(res);
+		throw Object.assign(new Error(String(error)), { status: res.status });
+	}
+	return (await res.json()) as T;
+};
+
+export const getHermesModelSyncStatus = (token: string, opts?: { retry?: boolean }) =>
+	modelSyncCall<HermesModelSyncState>(token, 'GET', opts?.retry ? '?retry=1' : '');
+
+export const previewHermesModelSync = (token: string) =>
+	modelSyncCall<HermesModelSyncResult>(token, 'POST', '/preview');
+
+export const applyHermesModelSync = (token: string) =>
+	modelSyncCall<HermesModelSyncResult>(token, 'POST', '/apply');
 
 // 「AGY 优先」 on the same page: the HTML card's first try on the Google account sign-in
 // (offiagy), where team UI tasks start, and offiagy's model.

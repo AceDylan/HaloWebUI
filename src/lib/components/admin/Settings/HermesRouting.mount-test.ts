@@ -151,7 +151,9 @@ const api = vi.hoisted(() => ({
 	getHermesWorkConfig: vi.fn(),
 	saveHermesWorkConfig: vi.fn(),
 	rollbackHermesRouting: vi.fn(),
-	probeHermesRoutingModel: vi.fn()
+	probeHermesRoutingModel: vi.fn(),
+	previewHermesModelSync: vi.fn(),
+	applyHermesModelSync: vi.fn()
 }));
 vi.mock('$lib/apis/hermes', () => api);
 vi.mock('$lib/apis/haloclaw', () => ({
@@ -1012,5 +1014,149 @@ describe('Hermes 模型 tabs', () => {
 		);
 		expect(text(root.querySelector('[data-lane="media"]'))).toContain('跟随主模型');
 		expect(text(root.querySelector('[data-lane="media"]'))).not.toContain('main');
+	});
+
+	it('shows managed badges, pending banner, and previews before confirming model sync', async () => {
+		const initialModels = models.map((m, idx) => ({
+			...m,
+			managed_by_halowebui: idx < 3,
+			halo_connection: idx < 3 ? 'cch' : undefined
+		}));
+		const syncedModels = [
+			...initialModels,
+			{
+				id: 'grok-chat',
+				model: 'grok-chat',
+				provider: 'custom:grok-chat',
+				base_url: 'http://gw/v1',
+				api_mode: 'chat_completions',
+				vision: false,
+				managed_by_halowebui: true,
+				halo_connection: 'cch'
+			}
+		];
+		api.getHermesRouting
+			.mockResolvedValueOnce(
+				snapshot({
+					models: initialModels,
+					model_sync: {
+						pending: true,
+						reason: 'connections_updated',
+						pending_since: 1763877600,
+						last_attempt_at: 1763877605,
+						last_sync_at: 0,
+						last_error: '连不上 Hermes',
+						last_summary: null
+					}
+				})
+			)
+			.mockResolvedValueOnce(
+				snapshot({
+					models: syncedModels,
+					model_sync: {
+						pending: false,
+						reason: '',
+						pending_since: 0,
+						last_attempt_at: 1763877610,
+						last_sync_at: 1763877610,
+						last_error: '',
+						last_summary: { added: 1, updated: 0, removed: 0, protected: 1 }
+					}
+				})
+			);
+		api.previewHermesModelSync.mockResolvedValue({
+			applied: false,
+			has_changes: true,
+			added: [
+				{
+					id: 'grok-chat',
+					model: 'grok-chat',
+					provider: 'openai',
+					connection_name: 'cch',
+					api_mode: 'chat_completions',
+					base_url: 'http://172.17.0.1:8081/v1',
+					key_env: 'OPENAI_API_KEY',
+					env_action: 'reuse',
+					vision: false
+				}
+			],
+			updated: [],
+			removed: [],
+			protected: [
+				{
+					id: 'deepseek-chat',
+					model: 'deepseek-chat',
+					references: ['主模型'],
+					reason: '模型 deepseek-chat 仍被 主模型 使用，请先在「Hermes 模型」页换掉 deepseek-chat'
+				}
+			],
+			unchanged: ['gpt-chat', 'gemini-chat'],
+			ua_changes: []
+		});
+		api.applyHermesModelSync.mockResolvedValue({
+			applied: true,
+			has_changes: true,
+			added: [
+				{
+					id: 'grok-chat',
+					model: 'grok-chat',
+					provider: 'openai',
+					connection_name: 'cch',
+					api_mode: 'chat_completions',
+					base_url: 'http://172.17.0.1:8081/v1',
+					key_env: 'OPENAI_API_KEY',
+					env_action: 'reuse',
+					vision: false
+				}
+			],
+			updated: [],
+			removed: [],
+			protected: [
+				{
+					id: 'deepseek-chat',
+					model: 'deepseek-chat',
+					references: ['主模型'],
+					reason: '模型 deepseek-chat 仍被 主模型 使用，请先在「Hermes 模型」页换掉 deepseek-chat'
+				}
+			],
+			unchanged: ['gpt-chat', 'gemini-chat'],
+			ua_changes: [],
+			sync_state: {
+				pending: false,
+				reason: '',
+				pending_since: 0,
+				last_attempt_at: 1763877610,
+				last_sync_at: 1763877610,
+				last_error: '',
+				last_summary: { added: 1, updated: 0, removed: 0, protected: 1 }
+			}
+		});
+
+		const root = await mount();
+		expect(root.querySelector('[data-model-sync-pending]')).toBeTruthy();
+		expect(text(root.querySelector('[data-model-sync-pending]'))).toContain('待同步');
+
+		// Open models tab and verify 「来自 HaloWebUI」 badge only on managed models
+		tabButton(root, '模型库')!.click();
+		await sleep(20);
+		expect(root.querySelector('[data-model="gpt-chat"] [data-halo-managed]')).toBeTruthy();
+		expect(root.querySelector('[data-model="claude-chat"] [data-halo-managed]')).toBeFalsy();
+
+		// Click 「从 HaloWebUI 同步」 -> preview appears with added + protected reason
+		(root.querySelector('[data-model-sync-btn]') as HTMLButtonElement).click();
+		await waitFor(() => root.querySelector('[data-model-sync-preview]'), 'sync preview');
+		expect(api.previewHermesModelSync).toHaveBeenCalledTimes(1);
+		expect(text(root.querySelector('[data-sync-group="added"]'))).toContain('grok-chat');
+		expect(text(root.querySelector('[data-sync-group="protected"]'))).toContain(
+			'先在「Hermes 模型」页换掉 deepseek-chat'
+		);
+
+		// Confirm -> apply runs, preview closes, pending clears, grok-chat appears in list
+		(root.querySelector('[data-model-sync-confirm]') as HTMLButtonElement).click();
+		await waitFor(() => root.querySelector('[data-model="grok-chat"]'), 'synced grok-chat');
+		expect(api.applyHermesModelSync).toHaveBeenCalledTimes(1);
+		expect(root.querySelector('[data-model-sync-preview]')).toBeFalsy();
+		expect(root.querySelector('[data-model-sync-pending]')).toBeFalsy();
+		expect(toast.success).toHaveBeenCalledWith(expect.stringContaining('新增 1 个'));
 	});
 });

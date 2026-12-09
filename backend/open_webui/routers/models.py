@@ -122,13 +122,19 @@ async def get_model_by_id(id: str, user=Depends(get_verified_user)):
 
 
 @router.post("/model/toggle", response_model=Optional[ModelResponse])
-async def toggle_model_by_id(id: str, user=Depends(get_verified_user)):
+async def toggle_model_by_id(
+    request: Request, id: str, user=Depends(get_verified_user)
+):
     model = Models.get_model_by_id(id)
     if model:
         if can_write_resource(user, model):
             model = Models.toggle_model_by_id(id)
 
             if model:
+                if getattr(user, "role", None) == "admin" and model.base_model_id is None:
+                    from open_webui.utils.hermes_model_sync import schedule_auto_sync
+
+                    schedule_auto_sync(request, user, reason="models_updated")
                 return model
             else:
                 raise HTTPException(
@@ -187,6 +193,10 @@ async def update_model_by_id(
     from open_webui.utils.assistant_library import note_manual_edit
 
     model = Models.update_model_by_id(id, note_manual_edit(model, form_data))
+    if model and getattr(user, "role", None) == "admin" and model.base_model_id is None:
+        from open_webui.utils.hermes_model_sync import schedule_auto_sync
+
+        schedule_auto_sync(request, user, reason="models_updated")
     return model
 
 
@@ -245,6 +255,7 @@ class BulkUpsertModelsForm(BaseModel):
 
 @router.post("/bulk/update", response_model=dict)
 async def bulk_upsert_models(
+    request: Request,
     form_data: BulkUpsertModelsForm,
     user=Depends(get_admin_user),
 ):
@@ -262,4 +273,8 @@ async def bulk_upsert_models(
         items=[item.model_dump() for item in form_data.items],
         patch=form_data.patch.model_dump(exclude_unset=True),
     )
+    if (result.get("updated") or 0) + (result.get("created") or 0) > 0:
+        from open_webui.utils.hermes_model_sync import schedule_auto_sync
+
+        schedule_auto_sync(request, user, reason="models_updated")
     return result

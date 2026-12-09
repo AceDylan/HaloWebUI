@@ -50,6 +50,7 @@ or drive another user's team through this API either.
   POST /v1/halo-teams/gateway/restart               drain and restart the gateway, like /restart (see gateway_ctl.py)
   GET|PUT /v1/halo-teams/image-default              the engine image_generate uses when a call names none
                                                     (HaloWebUI 「默认生图模型」, see image_default.py)
+  POST /v1/halo-teams/model-sync/preview|apply      one-way model & UA sync from HaloWebUI (see model_sync.py)
 """
 
 from __future__ import annotations
@@ -428,6 +429,18 @@ async def _image_default_put(request):
     return _json_response(await asyncio.to_thread(image_default.put, await _body(request)))
 
 
+async def _model_sync_preview(request):
+    from . import model_sync
+
+    return _json_response(await asyncio.to_thread(model_sync.preview, await _body(request)))
+
+
+async def _model_sync_apply(request):
+    from . import model_sync
+
+    return _json_response(await asyncio.to_thread(model_sync.apply, await _body(request)))
+
+
 async def _work_config_get(request):
     from . import runners
 
@@ -672,6 +685,8 @@ def install(app: Any, adapter: Any) -> None:
     router.add_post(base + "/gateway/restart", _wrap(adapter, _gateway_restart))
     router.add_get(base + "/image-default", _wrap(adapter, _image_default_get))
     router.add_put(base + "/image-default", _wrap(adapter, _image_default_put))
+    router.add_post(base + "/model-sync/preview", _wrap(adapter, _model_sync_preview))
+    router.add_post(base + "/model-sync/apply", _wrap(adapter, _model_sync_apply))
     router.add_get(base + "/work-config", _wrap(adapter, _work_config_get))
     router.add_put(base + "/work-config", _wrap(adapter, _work_config_put))
     router.add_post(base + "/work-config/preview", _wrap(adapter, _work_config_preview))

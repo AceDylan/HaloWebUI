@@ -1006,6 +1006,10 @@ async def set_user_agent_config(
     request.app.state.config.USER_AGENT_GPT = form_data.USER_AGENT_GPT
     request.app.state.config.USER_AGENT_GEMINI = form_data.USER_AGENT_GEMINI
 
+    from open_webui.utils.hermes_model_sync import schedule_auto_sync
+
+    schedule_auto_sync(request, user, reason="user_agent_updated")
+
     return {
         "USER_AGENT_CLAUDE": request.app.state.config.USER_AGENT_CLAUDE,
         "USER_AGENT_GPT": request.app.state.config.USER_AGENT_GPT,

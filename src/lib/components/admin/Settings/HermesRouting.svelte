@@ -32,11 +32,15 @@
 	import { goto } from '$app/navigation';
 	import { page } from '$app/stores';
 	import {
+		applyHermesModelSync,
 		getHermesStatus,
+		type HermesModelSyncResult,
+		type HermesModelSyncState,
 		type HermesStatusSnapshot,
 		getHermesAgyPrefs,
 		getHermesRouting,
 		getHermesWorkConfig,
+		previewHermesModelSync,
 		probeHermesRoutingModel,
 		rollbackHermesRouting,
 		rollbackHermesWorkConfig,
@@ -148,6 +152,12 @@
 	// auxiliary rows
 	let workPreset: WorkPresetKey = 'default';
 	let auxOpen: Record<string, boolean> = {};
+	// HaloWebUI → Hermes model sync state and inline preview
+	let syncState: HermesModelSyncState | null = null;
+	let syncPreview: HermesModelSyncResult | null = null;
+	let syncPreviewing = false;
+	let syncApplying = false;
+	let syncError = '';
 
 	const clone = <T,>(v: T): T => JSON.parse(JSON.stringify(v));
 
@@ -163,6 +173,13 @@
 	const adopt = (next: HermesRoutingSnapshot) => {
 		snap = next;
 		lastRouting = next;
+		if (next.model_sync) {
+			const recovered = Boolean(next.model_sync.auto_recovered);
+			syncState = next.model_sync;
+			if (recovered) {
+				toast.success('已自动补同步 HaloWebUI 最新模型到 Hermes');
+			}
+		}
 		if (next.halo_reasoning_effort) haloEffort = next.halo_reasoning_effort;
 		baseline = normalizeRouting(next, haloEffort);
 		draft = clone(baseline);
@@ -295,6 +312,56 @@
 		refreshing = true;
 		await Promise.all([load({ refresh: true }), loadAgy(), loadWork(), loadStatus()]);
 		refreshing = false;
+	};
+
+	const openModelSyncPreview = async (jumpToModels = false) => {
+		if (syncPreviewing || syncApplying) return;
+		if (jumpToModels) {
+			void jumpTo({ tab: 'models', jump: 'models' });
+		}
+		syncPreviewing = true;
+		syncError = '';
+		try {
+			const res = await previewHermesModelSync(localStorage.token);
+			syncPreview = res;
+			if (res.sync_state) syncState = res.sync_state;
+		} catch (e) {
+			syncError = formatError(e);
+			toast.error(`同步预览失败：${syncError}`);
+		} finally {
+			syncPreviewing = false;
+		}
+	};
+
+	const cancelModelSyncPreview = () => {
+		syncPreview = null;
+		syncError = '';
+	};
+
+	const confirmModelSync = async () => {
+		if (syncApplying) return;
+		syncApplying = true;
+		syncError = '';
+		try {
+			const res = await applyHermesModelSync(localStorage.token);
+			if (res.sync_state) syncState = res.sync_state;
+			syncPreview = null;
+			await load();
+			const parts: string[] = [];
+			if (res.added.length) parts.push(`新增 ${res.added.length} 个`);
+			if (res.updated.length) parts.push(`更新 ${res.updated.length} 个`);
+			if (res.removed.length) parts.push(`删除 ${res.removed.length} 个`);
+			const summaryText = parts.length ? `已同步：${parts.join('、')}` : 'Hermes 已与 HaloWebUI 保持一致';
+			const protectedNote = res.protected.length
+				? `（${res.protected.length} 个因仍在使用已保留）`
+				: '';
+			toast.success(`${summaryText}${protectedNote}`);
+		} catch (e) {
+			syncError = formatError(e);
+			toast.error(`同步失败：${syncError}`);
+		} finally {
+			syncApplying = false;
+		}
 	};
 
 	onMount(() => {
@@ -691,6 +758,29 @@
 					on:jump={(e) => jumpTo(laneSpot(e.detail))}
 				/>
 			{/if}
+
+			{#if syncState?.pending}
+				<div class="hr-sync-banner" role="status" data-model-sync-pending>
+					<div class="hr-sync-banner-copy">
+						<span class="hr-tag hr-tag-warn">待同步</span>
+						<span>HaloWebUI 模型或 UA 有改动尚未同步到 Hermes</span>
+						{#if syncState.last_error}
+							<span class="hr-sync-banner-err" title={syncState.last_error}>
+								（上次失败：{syncState.last_error}）
+							</span>
+						{/if}
+					</div>
+					<button
+						type="button"
+						class="hr-mini-btn hr-nowrap"
+						disabled={syncPreviewing || syncApplying || saving}
+						on:click={() => openModelSyncPreview(true)}
+						data-model-sync-pending-btn
+					>
+						{syncPreviewing ? '检查中…' : '预览并同步'}
+					</button>
+				</div>
+			{/if}
 		</section>
 
 		{#if loading}
@@ -806,12 +896,20 @@
 					{confirmRollback}
 					{saving}
 					{dirty}
+					{syncState}
+					{syncPreview}
+					{syncPreviewing}
+					{syncApplying}
+					{syncError}
 					{probe}
 					{probeAll}
 					{refreshRoutingModels}
 					{setMain}
 					{askRollback}
 					{rollback}
+					openModelSyncPreview={() => openModelSyncPreview(false)}
+					{cancelModelSyncPreview}
+					{confirmModelSync}
 				/>
 			</div>
 		{/if}

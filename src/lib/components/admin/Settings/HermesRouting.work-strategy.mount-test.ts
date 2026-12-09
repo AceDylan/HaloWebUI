@@ -34,7 +34,9 @@ const api = vi.hoisted(() => ({
 	previewHermesWorkConfig: vi.fn(),
 	rollbackHermesWorkConfig: vi.fn(),
 	rollbackHermesRouting: vi.fn(),
-	probeHermesRoutingModel: vi.fn()
+	probeHermesRoutingModel: vi.fn(),
+	previewHermesModelSync: vi.fn(),
+	applyHermesModelSync: vi.fn()
 }));
 vi.mock('$lib/apis/hermes', () => api);
 vi.mock('$lib/apis/haloclaw', () => ({ getHaloClawConfig: vi.fn(async () => ({})) }));

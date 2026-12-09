@@ -197,12 +197,30 @@ const valueLabel = (path: string, value: unknown) => {
 	return modelLabel(String(value ?? ''));
 };
 
+const listText = (value: unknown) =>
+	Array.isArray(value) && value.length ? value.map((item) => String(item)).join('、') : '无';
+
 /** One plain line per change: 「主模型：deepseek-chat → gpt-chat」. */
-export const describeChange = (change: HermesRoutingChange) =>
-	`${pathLabel(change.path)}：${valueLabel(change.path, change.before)} → ${valueLabel(change.path, change.after)}`;
+export const describeChange = (change: HermesRoutingChange) => {
+	if (change.path === 'models.added') return `新增模型：${listText(change.after)}`;
+	if (change.path === 'models.updated') return `更新模型：${listText(change.after)}`;
+	if (change.path === 'models.removed') return `删除模型：${listText(change.before)}`;
+	if (change.path === 'models.protected') return `保留使用中模型：${listText(change.after)}`;
+	if (change.path === 'models.sync') return '同步模型配置';
+	if (change.path === 'ua.model_map') return `同步 UA 映射：${listText(change.after)}`;
+	return `${pathLabel(change.path)}：${valueLabel(change.path, change.before)} → ${valueLabel(change.path, change.after)}`;
+};
 
 export const historySourceLabel = (source: string) =>
-	source === 'halowebui' ? '网页' : source.startsWith('rollback:') ? '回滚' : source || '未知';
+	source === 'halowebui'
+		? '网页'
+		: source === 'halowebui-sync'
+			? 'HaloWebUI 同步'
+			: source === 'halowebui-auto-sync'
+				? '自动同步'
+				: source.startsWith('rollback:')
+					? '回滚'
+					: source || '未知';
 
 // ---- AGY 优先 ----
 

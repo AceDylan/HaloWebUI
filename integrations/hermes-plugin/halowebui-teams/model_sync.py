@@ -1,0 +1,876 @@
+"""One-way model & User-Agent sync from HaloWebUI to Hermes.
+
+  POST /v1/halo-teams/model-sync/preview   compute diff (added/updated/removed/protected/UA), no writes
+  POST /v1/halo-teams/model-sync/apply     apply diff to .env + config.yaml, record routing-admin history
+
+HaloWebUI is the single source of truth for which chat models exist and their live User-Agent
+headers; Hermes keeps ownership of routing (main/fallback/delegation/auxiliary/media) and of
+per-model Hermes-only overrides stored under ``halowebui_models`` in ``config.yaml``.
+
+Security:
+  - Raw API keys are matched by value against ``~/.hermes/.env`` and never written into
+    ``config.yaml``, logged, or returned in any HTTP response or history record.
+  - New keys are written to ``~/.hermes/.env`` via ``hermes_cli.config.save_env_value`` (which
+    also updates the running process environment so new providers work without a restart).
+"""
+
+from __future__ import annotations
+
+import copy
+import os
+import re
+import threading
+from typing import Any, Dict, List, Optional, Tuple
+from urllib.parse import urlparse, urlunparse
+
+from .common import logger
+from .teams import TeamError
+
+_SYNC_LOCK = threading.Lock()
+
+_ALLOWED_UA_SLOTS = frozenset({"claude", "gpt", "gemini"})
+_MAX_UA_LEN = 2048
+
+_PREFERRED_KEY_ENVS = (
+    "OPENAI_API_KEY",
+    "ANTHROPIC_API_KEY",
+    "GEMINI_API_KEY",
+    "TTS_GEMINI_API_KEY",
+    "STT_GEMINI_API_KEY",
+)
+_EXCLUDED_KEY_ENVS = frozenset(
+    {
+        "API_SERVER_KEY",
+        "API_SERVER_NOTIFY_WEBHOOK_TOKEN",
+        "TELEGRAM_BOT_TOKEN",
+        "QQ_CLIENT_SECRET",
+    }
+)
+_EXCLUDED_KEY_PREFIXES = (
+    "TELEGRAM_",
+    "QQ_",
+    "BROWSERBASE_",
+    "FIRECRAWL_",
+    "EXA_",
+    "AMAP_",
+)
+
+_MODEL_OVERRIDE_KEYS = (
+    "context_length",
+    "stale_timeout_seconds",
+    "request_timeout_seconds",
+    "timeout_seconds",
+    "supports_vision",
+    "supports_tools",
+    "max_tokens",
+)
+_TIMEOUT_MODEL_KEYS = frozenset(
+    {"stale_timeout_seconds", "request_timeout_seconds", "timeout_seconds"}
+)
+_PROVIDER_OVERRIDE_KEYS = (
+    "api_mode",
+    "base_url",
+    "key_env",
+    "discover_models",
+    "extra_body",
+    "rate_limit_delay",
+    "ssl_verify",
+    "ssl_ca_cert",
+)
+
+_FIELD_CHANGE_LABELS = {
+    "base_url": "接口地址",
+    "api_mode": "接口协议",
+    "key_env": "密钥变量",
+    "model": "上游模型名",
+    "models": "模型能力/参数",
+    "extra_headers": "UA 兜底",
+    "discover_models": "模型发现",
+}
+
+
+# ---------------------------------------------------------------------------
+# Pure helpers
+# ---------------------------------------------------------------------------
+
+
+def ua_slot_for_model(model_id: str) -> Optional[str]:
+    """Same prefix rule as HaloWebUI ``utils/headers.py:set_model_user_agent``."""
+    lower = str(model_id or "").strip().lower()
+    if lower.startswith("claude"):
+        return "claude"
+    if lower.startswith("gpt"):
+        return "gpt"
+    if lower.startswith("gemini"):
+        return "gemini"
+    return None
+
+
+def _safe_user_agent(value: Any) -> Optional[str]:
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    if not text or len(text) > _MAX_UA_LEN:
+        return None
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in text):
+        return None
+    try:
+        text.encode("ascii")
+    except UnicodeEncodeError:
+        return None
+    return text
+
+
+def normalize_hermes_base_url(base_url: str, provider: str = "") -> str:
+    """Translate HaloWebUI container/public URLs into Hermes host-reachable URLs."""
+    raw = str(base_url or "").strip().rstrip("/")
+    if not raw:
+        return ""
+    parsed = urlparse(raw)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        raise TeamError(400, f"无效的接口地址：{raw[:120]}")
+
+    host = parsed.hostname.lower()
+    port = parsed.port
+    scheme = parsed.scheme
+    path = (parsed.path or "").rstrip("/")
+
+    if host == "host.docker.internal":
+        host = "172.17.0.1"
+    elif host == "host.acedylan.us" and port == 3002:
+        scheme = "http"
+        host = "127.0.0.1"
+        port = 8317
+
+    prov = str(provider or "").strip().lower()
+    if prov == "gemini":
+        if not path.endswith("/v1beta"):
+            if path.endswith("/v1"):
+                path = path[:-3] + "/v1beta"
+            else:
+                path = f"{path}/v1beta" if path else "/v1beta"
+
+    netloc = f"{host}:{port}" if port is not None else host
+    return urlunparse((scheme, netloc, path, "", "", "")).rstrip("/")
+
+
+def resolve_api_mode(provider: str, use_responses_api: bool = False) -> str:
+    prov = str(provider or "").strip().lower()
+    if prov == "anthropic":
+        return "anthropic_messages"
+    if prov == "gemini":
+        return "chat_completions"
+    if prov == "openai" and bool(use_responses_api):
+        return "codex_responses"
+    return "chat_completions"
+
+
+def _sanitize_conn_tag(name: str) -> str:
+    cleaned = re.sub(r"\s+", "-", str(name or "").strip())
+    cleaned = re.sub(r"[^A-Za-z0-9._\-\u4e00-\u9fff]+", "-", cleaned).strip("-")
+    return cleaned or "conn"
+
+
+def _halo_key_env_name(connection_id: str, connection_name: str) -> str:
+    raw = str(connection_id or "").strip() or str(connection_name or "").strip() or "CONN"
+    slug = re.sub(r"[^A-Z0-9]+", "_", raw.upper()).strip("_") or "CONN"
+    return f"HALO_MODEL_KEY_{slug}"
+
+
+def _is_eligible_env_key(name: str) -> bool:
+    if not name or name in _EXCLUDED_KEY_ENVS:
+        return False
+    if any(name.startswith(prefix) for prefix in _EXCLUDED_KEY_PREFIXES):
+        return False
+    return name.endswith(("_KEY", "_TOKEN"))
+
+
+def _resolve_key_env(
+    api_key: str,
+    *,
+    connection_id: str,
+    connection_name: str,
+    existing_key_env: str,
+    env_map: Dict[str, str],
+    pending_writes: Dict[str, str],
+) -> Tuple[str, str]:
+    """Match *api_key* against existing ``.env`` variables by value, or assign ``HALO_MODEL_KEY_*``.
+
+    Returns ``(env_var_name, action)`` where action is one of ``none``, ``reuse``, ``create``, ``update``.
+    """
+    secret = str(api_key or "").strip()
+    if not secret:
+        return "", "none"
+
+    # 1. Keep this provider's current key_env if it already holds the exact same secret.
+    if existing_key_env and env_map.get(existing_key_env) == secret:
+        return existing_key_env, "reuse"
+
+    # 2. Match a key already staged for creation/update in this same sync batch.
+    for var_name, staged_val in pending_writes.items():
+        if staged_val == secret:
+            return var_name, "reuse"
+
+    # 3. Prefer canonical LLM env vars in stable order.
+    for candidate in _PREFERRED_KEY_ENVS:
+        if env_map.get(candidate) == secret:
+            return candidate, "reuse"
+
+    # 4. Check the connection's own HALO_MODEL_KEY_* slot.
+    target_var = _halo_key_env_name(connection_id, connection_name)
+    if env_map.get(target_var) == secret:
+        return target_var, "reuse"
+
+    # 5. Match any other eligible LLM key/token already in .env (sorted for determinism).
+    for candidate in sorted(env_map):
+        if _is_eligible_env_key(candidate) and env_map.get(candidate) == secret:
+            return candidate, "reuse"
+
+    # 6. Brand new secret: allocate HALO_MODEL_KEY_<prefix_id>.
+    action = "update" if target_var in env_map else "create"
+    pending_writes[target_var] = secret
+    return target_var, action
+
+
+def _source_key(provider: str, connection_id: str, connection_name: str, model_id: str) -> str:
+    conn = str(connection_id or "").strip() or str(connection_name or "").strip() or "default"
+    return f"{str(provider or '').strip().lower()}:{conn}:{str(model_id or '').strip()}"
+
+
+def _normalize_incoming_models(raw_models: Any) -> List[Dict[str, Any]]:
+    if not isinstance(raw_models, list):
+        raise TeamError(400, "models 必须是列表")
+    out: List[Dict[str, Any]] = []
+    seen_source_keys: set[str] = set()
+    for item in raw_models:
+        if not isinstance(item, dict):
+            continue
+        provider = str(item.get("provider") or "").strip().lower()
+        model_id = str(item.get("model_id") or "").strip()
+        raw_url = str(item.get("base_url") or "").strip()
+        if not provider or not model_id or not raw_url:
+            continue
+        if provider == "ollama":
+            continue
+        connection_id = str(item.get("connection_id") or "").strip()
+        connection_name = str(item.get("connection_name") or "").strip() or provider
+        src_key = _source_key(provider, connection_id, connection_name, model_id)
+        if src_key in seen_source_keys:
+            continue
+        seen_source_keys.add(src_key)
+
+        hermes_url = normalize_hermes_base_url(raw_url, provider)
+        api_mode = resolve_api_mode(provider, bool(item.get("use_responses_api")))
+
+        raw_vision = item.get("supports_vision")
+        supports_vision: Optional[bool] = raw_vision if isinstance(raw_vision, bool) else None
+
+        raw_ctx = item.get("context_length")
+        context_length: Optional[int] = None
+        if isinstance(raw_ctx, int) and not isinstance(raw_ctx, bool) and raw_ctx > 0:
+            context_length = raw_ctx
+
+        out.append(
+            {
+                "source_key": src_key,
+                "provider": provider,
+                "connection_id": connection_id,
+                "connection_name": connection_name,
+                "base_url": hermes_url,
+                "api_mode": api_mode,
+                "api_key": str(item.get("api_key") or "").strip(),
+                "model_id": model_id,
+                "supports_vision": supports_vision,
+                "context_length": context_length,
+            }
+        )
+    return out
+
+
+def _normalize_incoming_uas(raw_uas: Any) -> Dict[str, str]:
+    if not isinstance(raw_uas, dict):
+        return {}
+    out: Dict[str, str] = {}
+    for slot in _ALLOWED_UA_SLOTS:
+        safe = _safe_user_agent(raw_uas.get(slot))
+        if safe:
+            out[slot] = safe
+    return out
+
+
+def _extract_model_attrs(entry: Dict[str, Any]) -> Dict[str, Any]:
+    """Pull per-model attribute dict from a custom_providers entry if present."""
+    model_id = str(entry.get("model") or entry.get("name") or "").strip()
+    models_field = entry.get("models")
+    if isinstance(models_field, dict):
+        attrs = models_field.get(model_id)
+        if isinstance(attrs, dict):
+            return copy.deepcopy(attrs)
+    return {}
+
+
+def _find_references(cfg: Dict[str, Any], name: str, model: str, base_url: str) -> List[str]:
+    from hermes_cli import routing_admin
+
+    return routing_admin.find_model_references(cfg, name, model=model, base_url=base_url)
+
+
+def _describe_entry_diff(old_entry: Dict[str, Any], new_entry: Dict[str, Any]) -> List[str]:
+    changed: List[str] = []
+    keys = sorted(set(old_entry.keys()) | set(new_entry.keys()))
+    for key in keys:
+        if old_entry.get(key) != new_entry.get(key):
+            changed.append(_FIELD_CHANGE_LABELS.get(key, key))
+    return changed
+
+
+def _build_entry(
+    item: Dict[str, Any],
+    *,
+    hermes_name: str,
+    key_env: str,
+    override: Dict[str, Any],
+    live_uas: Dict[str, str],
+) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    """Build a ``custom_providers`` entry and its merged per-model attrs dict."""
+    model_id = item["model_id"]
+    entry: Dict[str, Any] = {
+        "api_mode": item["api_mode"],
+        "base_url": item["base_url"],
+        "discover_models": False,
+    }
+    if key_env:
+        entry["key_env"] = key_env
+    entry["model"] = model_id
+    entry["name"] = hermes_name
+
+    # Merge per-model attributes: HaloWebUI base -> Hermes overlay wins.
+    model_attrs: Dict[str, Any] = {}
+    if item["context_length"] is not None:
+        model_attrs["context_length"] = item["context_length"]
+    if item["supports_vision"] is not None:
+        model_attrs["supports_vision"] = item["supports_vision"]
+
+    if isinstance(override, dict):
+        for k in _MODEL_OVERRIDE_KEYS:
+            if k in override and override[k] is not None:
+                model_attrs[k] = copy.deepcopy(override[k])
+        extra_mp = override.get("model_params")
+        if isinstance(extra_mp, dict):
+            for k, v in extra_mp.items():
+                if v is not None:
+                    model_attrs[k] = copy.deepcopy(v)
+        for k in _PROVIDER_OVERRIDE_KEYS:
+            if k in override and override[k] is not None:
+                entry[k] = copy.deepcopy(override[k])
+
+    # Extra headers: preserve non-UA headers from overlay, refresh live UA fallback by prefix.
+    extra_headers: Dict[str, str] = {}
+    if isinstance(override, dict) and isinstance(override.get("extra_headers"), dict):
+        for hk, hv in override["extra_headers"].items():
+            if isinstance(hk, str) and hk.lower() != "user-agent" and isinstance(hv, str) and hv.strip():
+                extra_headers[hk] = hv.strip()
+
+    ua_slot = ua_slot_for_model(model_id) or ua_slot_for_model(hermes_name)
+    if ua_slot and ua_slot in live_uas:
+        extra_headers["User-Agent"] = live_uas[ua_slot]
+    if extra_headers:
+        entry["extra_headers"] = extra_headers
+
+    if model_attrs:
+        entry["models"] = {model_id: model_attrs}
+    else:
+        entry["models"] = [model_id]
+
+    return entry, model_attrs
+
+
+# ---------------------------------------------------------------------------
+# Core planning & apply
+# ---------------------------------------------------------------------------
+
+
+def plan_sync(
+    cfg: Dict[str, Any],
+    env_map: Dict[str, str],
+    body: Dict[str, Any],
+) -> Tuple[Dict[str, Any], Dict[str, Any], Dict[str, str]]:
+    """Compute ``(next_cfg, summary, pending_env_writes)`` without mutating disk."""
+    incoming = _normalize_incoming_models((body or {}).get("models", []))
+    live_uas = _normalize_incoming_uas((body or {}).get("user_agents"))
+    adopt_existing = bool((body or {}).get("adopt_existing", False))
+
+    next_cfg = copy.deepcopy(cfg if isinstance(cfg, dict) else {})
+    existing_cp_list = [
+        copy.deepcopy(e)
+        for e in (next_cfg.get("custom_providers") or [])
+        if isinstance(e, dict) and str(e.get("name") or "").strip()
+    ]
+    existing_by_name: Dict[str, Dict[str, Any]] = {
+        str(e["name"]).strip(): e for e in existing_cp_list
+    }
+
+    hw_section = next_cfg.get("halowebui_models")
+    hw_initialized = isinstance(hw_section, dict) and isinstance(hw_section.get("managed"), dict)
+    hw_section = copy.deepcopy(hw_section) if isinstance(hw_section, dict) else {}
+
+    bindings: Dict[str, str] = {}
+    if isinstance(hw_section.get("bindings"), dict):
+        for k, v in hw_section["bindings"].items():
+            ks, vs = str(k or "").strip(), str(v or "").strip()
+            if ks and vs:
+                bindings[ks] = vs
+
+    overrides: Dict[str, Dict[str, Any]] = {}
+    if isinstance(hw_section.get("overrides"), dict):
+        for k, v in hw_section["overrides"].items():
+            ks = str(k or "").strip()
+            if ks and isinstance(v, dict):
+                overrides[ks] = copy.deepcopy(v)
+
+    prev_managed: Dict[str, Dict[str, Any]] = {}
+    if isinstance(hw_section.get("managed"), dict):
+        for k, v in hw_section["managed"].items():
+            ks = str(k or "").strip()
+            if ks:
+                prev_managed[ks] = copy.deepcopy(v) if isinstance(v, dict) else {}
+
+    # Unmanaged existing custom_providers names cannot be overwritten during normal sync.
+    unmanaged_names = {
+        name for name in existing_by_name if name not in prev_managed
+    }
+    if adopt_existing or not hw_initialized:
+        # First-time adoption: entries whose base_url + model match an incoming HaloWebUI model
+        # can be adopted in-place instead of colliding.
+        adoptable: set[str] = set()
+        for item in incoming:
+            bound = bindings.get(item["source_key"]) or bindings.get(item["model_id"])
+            for cname, centry in existing_by_name.items():
+                if cname in prev_managed:
+                    continue
+                same_target = (
+                    str(centry.get("model") or cname).strip() == item["model_id"]
+                    and str(centry.get("base_url") or "").strip().rstrip("/").lower()
+                    == item["base_url"].rstrip("/").lower()
+                )
+                if (bound and cname == bound) or (cname == item["model_id"] and same_target):
+                    adoptable.add(cname)
+        unmanaged_names -= adoptable
+
+    # Map existing managed source_key -> previous hermes name so connection reordering keeps names stable.
+    prev_name_by_source: Dict[str, str] = {}
+    for mname, mmeta in prev_managed.items():
+        sk = str(mmeta.get("source_key") or "").strip()
+        if sk:
+            prev_name_by_source[sk] = mname
+
+    used_names: set[str] = set(unmanaged_names)
+    pending_env_writes: Dict[str, str] = {}
+    env_write_actions: Dict[str, str] = {}
+
+    desired_entries: Dict[str, Dict[str, Any]] = {}
+    desired_model_attrs: Dict[str, Dict[str, Any]] = {}
+    desired_managed: Dict[str, Dict[str, Any]] = {}
+    desired_order: List[str] = []
+
+    added_summary: List[Dict[str, Any]] = []
+    updated_summary: List[Dict[str, Any]] = []
+    unchanged_names: List[str] = []
+
+    for item in incoming:
+        src_key = item["source_key"]
+        model_id = item["model_id"]
+        conn_tag = _sanitize_conn_tag(item["connection_name"])
+
+        bound = bindings.get(src_key) or bindings.get(model_id)
+        prev_for_src = prev_name_by_source.get(src_key)
+
+        if bound and bound not in used_names:
+            hermes_name = bound
+        elif prev_for_src and prev_for_src not in used_names:
+            hermes_name = prev_for_src
+        elif model_id not in used_names:
+            hermes_name = model_id
+        else:
+            candidate = f"{model_id}@{conn_tag}"
+            if candidate in used_names and item["connection_id"]:
+                candidate = f"{model_id}@{conn_tag}-{item['connection_id'][:4]}"
+            suffix = 2
+            base_candidate = candidate
+            while candidate in used_names:
+                candidate = f"{base_candidate}-{suffix}"
+                suffix += 1
+            hermes_name = candidate
+
+        used_names.add(hermes_name)
+        existing_entry = existing_by_name.get(hermes_name)
+        existing_key_env = str((existing_entry or {}).get("key_env") or "").strip()
+
+        # When adopting an existing entry without an explicit override yet, preserve its
+        # Hermes-only model attributes (context_length, stale_timeout_seconds, supports_vision)
+        # into the overlay so nothing is lost.
+        if existing_entry is not None and hermes_name not in prev_managed and hermes_name not in overrides:
+            existing_attrs = _extract_model_attrs(existing_entry)
+            if existing_attrs:
+                overrides[hermes_name] = existing_attrs
+
+        key_env, env_action = _resolve_key_env(
+            item["api_key"],
+            connection_id=item["connection_id"],
+            connection_name=item["connection_name"],
+            existing_key_env=existing_key_env,
+            env_map=env_map,
+            pending_writes=pending_env_writes,
+        )
+        if env_action in ("create", "update") and key_env:
+            env_write_actions[key_env] = env_action
+
+        override = overrides.get(hermes_name, {})
+        new_entry, model_attrs = _build_entry(
+            item,
+            hermes_name=hermes_name,
+            key_env=key_env,
+            override=override,
+            live_uas=live_uas,
+        )
+
+        desired_entries[hermes_name] = new_entry
+        desired_model_attrs[hermes_name] = model_attrs
+        desired_managed[hermes_name] = {
+            "source_key": src_key,
+            "provider": item["provider"],
+            "connection_id": item["connection_id"],
+            "connection_name": item["connection_name"],
+            "model": model_id,
+        }
+        desired_order.append(hermes_name)
+
+        if existing_entry is None:
+            added_summary.append(
+                {
+                    "id": hermes_name,
+                    "model": model_id,
+                    "provider": item["provider"],
+                    "connection_name": item["connection_name"],
+                    "api_mode": new_entry["api_mode"],
+                    "base_url": new_entry["base_url"],
+                    "key_env": key_env,
+                    "env_action": env_action,
+                    "vision": bool(model_attrs.get("supports_vision")),
+                }
+            )
+        else:
+            diff_fields = _describe_entry_diff(existing_entry, new_entry)
+            if hermes_name not in prev_managed:
+                diff_fields = ["纳入 HaloWebUI 托管", *diff_fields]
+            if diff_fields or env_action in ("create", "update"):
+                updated_summary.append(
+                    {
+                        "id": hermes_name,
+                        "model": model_id,
+                        "provider": item["provider"],
+                        "connection_name": item["connection_name"],
+                        "changes": diff_fields or ["密钥更新"],
+                        "env_action": env_action,
+                    }
+                )
+            else:
+                unchanged_names.append(hermes_name)
+
+    # Check previously managed entries that disappeared from HaloWebUI.
+    removed_summary: List[Dict[str, Any]] = []
+    protected_summary: List[Dict[str, Any]] = []
+    kept_protected_entries: Dict[str, Dict[str, Any]] = {}
+    deleted_names: set[str] = set()
+
+    for old_name in prev_managed:
+        if old_name in desired_entries:
+            continue
+        old_entry = existing_by_name.get(old_name)
+        if old_entry is None:
+            deleted_names.add(old_name)
+            continue
+        old_model = str(old_entry.get("model") or old_name).strip()
+        old_base_url = str(old_entry.get("base_url") or "").strip()
+        refs = _find_references(next_cfg, old_name, old_model, old_base_url)
+        if refs:
+            kept_protected_entries[old_name] = copy.deepcopy(old_entry)
+            desired_managed[old_name] = copy.deepcopy(prev_managed[old_name])
+            protected_summary.append(
+                {
+                    "id": old_name,
+                    "model": old_model,
+                    "references": refs,
+                    "reason": f"模型 {old_name} 仍被 {'、'.join(refs)} 使用，请先在「Hermes 模型」页换掉 {old_name}",
+                }
+            )
+        else:
+            deleted_names.add(old_name)
+            removed_summary.append({"id": old_name, "model": old_model})
+
+    # Rebuild custom_providers preserving existing order, then appending new ones.
+    new_cp_list: List[Dict[str, Any]] = []
+    emitted: set[str] = set()
+    for old_entry in existing_cp_list:
+        cname = str(old_entry["name"]).strip()
+        if cname in unmanaged_names:
+            new_cp_list.append(old_entry)
+            emitted.add(cname)
+        elif cname in desired_entries:
+            new_cp_list.append(desired_entries[cname])
+            emitted.add(cname)
+        elif cname in kept_protected_entries:
+            new_cp_list.append(kept_protected_entries[cname])
+            emitted.add(cname)
+    for cname in desired_order:
+        if cname not in emitted:
+            new_cp_list.append(desired_entries[cname])
+            emitted.add(cname)
+    next_cfg["custom_providers"] = new_cp_list
+
+    # Sync providers.custom.models for entries carrying timeout overrides or already mirrored there.
+    providers_cfg = next_cfg.get("providers")
+    if isinstance(providers_cfg, dict) and isinstance(providers_cfg.get("custom"), dict):
+        custom_models_cfg = providers_cfg["custom"].get("models")
+        if not isinstance(custom_models_cfg, dict):
+            custom_models_cfg = {}
+    else:
+        custom_models_cfg = None
+
+    active_models_by_id: Dict[str, Dict[str, Any]] = {}
+    for cname, attrs in desired_model_attrs.items():
+        mid = desired_entries[cname]["model"]
+        if attrs and (
+            any(k in attrs for k in _TIMEOUT_MODEL_KEYS)
+            or (custom_models_cfg is not None and mid in custom_models_cfg)
+        ):
+            active_models_by_id[mid] = copy.deepcopy(attrs)
+
+    if active_models_by_id or (custom_models_cfg is not None and deleted_names):
+        providers_dict = next_cfg.setdefault("providers", {})
+        if isinstance(providers_dict, dict):
+            custom_block = providers_dict.setdefault("custom", {})
+            if isinstance(custom_block, dict):
+                models_block = custom_block.setdefault("models", {})
+                if isinstance(models_block, dict):
+                    for mid, attrs in active_models_by_id.items():
+                        models_block[mid] = attrs
+                    for dname in deleted_names:
+                        old_entry = existing_by_name.get(dname)
+                        old_mid = str((old_entry or {}).get("model") or dname).strip()
+                        if old_mid and old_mid not in active_models_by_id:
+                            # Only drop if no remaining custom provider still serves old_mid.
+                            still_used = any(
+                                str(e.get("model") or e.get("name") or "").strip() == old_mid
+                                for e in new_cp_list
+                            )
+                            if not still_used:
+                                models_block.pop(old_mid, None)
+
+    # Sync model_aliases for all managed entries; never touch unmanaged aliases.
+    aliases = next_cfg.get("model_aliases")
+    aliases = copy.deepcopy(aliases) if isinstance(aliases, dict) else {}
+    for dname in deleted_names:
+        existing_alias = aliases.get(dname)
+        if isinstance(existing_alias, dict) and str(existing_alias.get("provider") or "").strip() == f"custom:{dname}":
+            aliases.pop(dname, None)
+    for cname in desired_order:
+        entry = desired_entries[cname]
+        aliases[cname] = {
+            "base_url": entry["base_url"],
+            "model": entry["model"],
+            "provider": f"custom:{cname}",
+        }
+    for pname, pentry in kept_protected_entries.items():
+        aliases[pname] = {
+            "base_url": pentry["base_url"],
+            "model": str(pentry.get("model") or pname),
+            "provider": f"custom:{pname}",
+        }
+    if aliases:
+        next_cfg["model_aliases"] = aliases
+    elif "model_aliases" in next_cfg:
+        next_cfg.pop("model_aliases", None)
+
+    # Sync halowebui_user_agent.model_map using HaloWebUI's exact prefix rule.
+    # Never touch model.default_headers or non-model_map keys in halowebui_user_agent.
+    ua_cfg = next_cfg.get("halowebui_user_agent")
+    ua_cfg = copy.deepcopy(ua_cfg) if isinstance(ua_cfg, dict) else {}
+    old_model_map = copy.deepcopy(ua_cfg.get("model_map")) if isinstance(ua_cfg.get("model_map"), dict) else {}
+    new_model_map = dict(old_model_map)
+
+    # Collect keys owned by previously managed models so stale/deleted ones can be cleaned up.
+    prev_managed_keys: set[str] = set()
+    for mname, mmeta in prev_managed.items():
+        prev_managed_keys.add(mname)
+        mmodel = str(mmeta.get("model") or "").strip()
+        if mmodel:
+            prev_managed_keys.add(mmodel)
+        old_entry = existing_by_name.get(mname)
+        if old_entry:
+            old_m = str(old_entry.get("model") or "").strip()
+            if old_m:
+                prev_managed_keys.add(old_m)
+
+    # Keep entries for non-managed models and protected models; rebuild managed entries cleanly.
+    active_managed_slots: Dict[str, str] = {}
+    for cname in desired_order:
+        entry = desired_entries[cname]
+        mid = entry["model"]
+        slot = ua_slot_for_model(mid) or ua_slot_for_model(cname)
+        if slot:
+            active_managed_slots[mid] = slot
+            if cname != mid:
+                active_managed_slots[cname] = slot
+    for pname, pentry in kept_protected_entries.items():
+        pmid = str(pentry.get("model") or pname).strip()
+        slot = ua_slot_for_model(pmid) or ua_slot_for_model(pname)
+        if slot:
+            active_managed_slots[pmid] = slot
+            if pname != pmid:
+                active_managed_slots[pname] = slot
+
+    for key in list(new_model_map.keys()):
+        if key in prev_managed_keys and key not in active_managed_slots:
+            new_model_map.pop(key, None)
+    for key, slot in sorted(active_managed_slots.items()):
+        new_model_map[key] = slot
+
+    ua_changes: List[Dict[str, Any]] = []
+    for key in sorted(set(old_model_map.keys()) | set(new_model_map.keys())):
+        if old_model_map.get(key) != new_model_map.get(key):
+            ua_changes.append(
+                {"key": key, "before": old_model_map.get(key), "after": new_model_map.get(key)}
+            )
+
+    if ua_cfg or new_model_map:
+        ua_cfg["model_map"] = new_model_map
+        next_cfg["halowebui_user_agent"] = ua_cfg
+
+    # Persist halowebui_models section.
+    next_hw: Dict[str, Any] = {}
+    if bindings:
+        next_hw["bindings"] = bindings
+    if overrides:
+        next_hw["overrides"] = overrides
+    next_hw["managed"] = desired_managed
+    next_cfg["halowebui_models"] = next_hw
+
+    has_changes = (next_cfg != cfg) or bool(pending_env_writes)
+    summary = {
+        "applied": False,
+        "has_changes": has_changes,
+        "added": added_summary,
+        "updated": updated_summary,
+        "removed": removed_summary,
+        "protected": protected_summary,
+        "unchanged": unchanged_names,
+        "ua_changes": ua_changes,
+        "env_writes": [
+            {"var": var, "action": env_write_actions[var]}
+            for var in sorted(env_write_actions)
+        ],
+    }
+    return next_cfg, summary, pending_env_writes
+
+
+def _history_changes(summary: Dict[str, Any]) -> List[Dict[str, Any]]:
+    changes: List[Dict[str, Any]] = []
+    if summary["added"]:
+        changes.append(
+            {"path": "models.added", "before": [], "after": [m["id"] for m in summary["added"]]}
+        )
+    if summary["updated"]:
+        changes.append(
+            {"path": "models.updated", "before": [], "after": [m["id"] for m in summary["updated"]]}
+        )
+    if summary["removed"]:
+        changes.append(
+            {"path": "models.removed", "before": [m["id"] for m in summary["removed"]], "after": []}
+        )
+    if summary["protected"]:
+        changes.append(
+            {
+                "path": "models.protected",
+                "before": [],
+                "after": [m["id"] for m in summary["protected"]],
+            }
+        )
+    if summary["ua_changes"]:
+        changes.append(
+            {
+                "path": "ua.model_map",
+                "before": len([c for c in summary["ua_changes"] if c.get("before")]),
+                "after": [c["key"] for c in summary["ua_changes"] if c.get("after")],
+            }
+        )
+    if not changes:
+        changes.append({"path": "models.sync", "before": "", "after": "synced"})
+    return changes
+
+
+def preview(body: Dict[str, Any]) -> Dict[str, Any]:
+    """Dry-run sync: return the diff without writing ``config.yaml`` or ``.env``."""
+    from hermes_cli.config import load_env
+    from .gateway_ctl import _read_raw
+
+    with _SYNC_LOCK:
+        cfg = _read_raw()
+        env_map = load_env()
+        _, summary, _ = plan_sync(cfg, env_map, body or {})
+        return summary
+
+
+def apply(body: Dict[str, Any]) -> Dict[str, Any]:
+    """Execute sync: update ``.env`` for new keys, record history, write ``config.yaml``."""
+    from hermes_cli import routing_admin
+    from hermes_cli.config import (
+        _write_user_config,
+        get_config_path,
+        load_env,
+        require_readable_config_before_write,
+        save_env_value,
+    )
+    from .gateway_ctl import _read_raw
+
+    source = str((body or {}).get("source") or "halowebui-sync").strip()[:40] or "halowebui-sync"
+    with _SYNC_LOCK:
+        path = get_config_path()
+        require_readable_config_before_write(path)
+        cfg = _read_raw()
+        env_map = load_env()
+        next_cfg, summary, pending_env_writes = plan_sync(cfg, env_map, body or {})
+
+        if not summary["has_changes"]:
+            summary["applied"] = True
+            return summary
+
+        # Write new/rotated API keys to .env first (never logged).
+        for var_name, secret_val in pending_env_writes.items():
+            save_env_value(var_name, secret_val)
+
+        changes = _history_changes(summary)
+        entry_id = ""
+        if next_cfg != cfg:
+            if hasattr(routing_admin, "record_model_sync_history"):
+                entry_id = routing_admin.record_model_sync_history(
+                    path, cfg, next_cfg, changes, source=source
+                )
+            else:
+                entry_id = routing_admin._write_history(path, {}, {}, changes, source)
+            _write_user_config(path, next_cfg)
+            os.chmod(path, 0o600)
+
+        summary["applied"] = True
+        if entry_id:
+            summary["history_id"] = entry_id
+        logger.info(
+            "halowebui-teams: model-sync applied (+%d ~%d -%d protected=%d env=%d history=%s)",
+            len(summary["added"]),
+            len(summary["updated"]),
+            len(summary["removed"]),
+            len(summary["protected"]),
+            len(pending_env_writes),
+            entry_id or "-",
+        )
+        return summary

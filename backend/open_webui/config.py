@@ -3967,3 +3967,10 @@ HTML_VISUAL_AGY_CARD_MODEL = PersistentConfig(
     "hermes.agy.card_model",
     os.environ.get(HTML_VISUAL_AGY_PREFERRED_MODEL_ENV, HTML_VISUAL_AGY_PREFERRED_DEFAULT_MODEL),
 )
+
+# Pending / last-result status for HaloWebUI → Hermes unified model sync (no secrets stored).
+HERMES_MODEL_SYNC_STATE = PersistentConfig(
+    "HERMES_MODEL_SYNC_STATE",
+    "hermes.model_sync.state",
+    {},
+)

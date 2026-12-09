@@ -4,6 +4,8 @@
 	// a confirmed rollback. Probes and the draft belong to HermesRouting.svelte.
 	import type {
 		HermesAuthProvider,
+		HermesModelSyncResult,
+		HermesModelSyncState,
 		HermesRoutingHistoryEntry,
 		HermesRoutingModel
 	} from '$lib/apis/hermes';
@@ -27,12 +29,20 @@
 	export let confirmRollback = '';
 	export let saving = false;
 	export let dirty = false;
+	export let syncState: HermesModelSyncState | null = null;
+	export let syncPreview: HermesModelSyncResult | null = null;
+	export let syncPreviewing = false;
+	export let syncApplying = false;
+	export let syncError = '';
 	export let probe: (id: string) => void;
 	export let probeAll: () => void;
 	export let refreshRoutingModels: () => void;
 	export let setMain: (id: string) => void;
 	export let askRollback: (id: string) => void;
 	export let rollback: (id: string) => void;
+	export let openModelSyncPreview: () => void = () => {};
+	export let cancelModelSyncPreview: () => void = () => {};
+	export let confirmModelSync: () => void = () => {};
 
 	$: customModels = models.filter((m) => m.auth_kind !== 'oauth');
 	$: oauthModels = models.filter((m) => m.auth_kind === 'oauth');
@@ -66,6 +76,22 @@
 			</p>
 		</div>
 		<div class="hr-head-actions">
+			<button
+				type="button"
+				class="halo-wb-opt hr-nowrap"
+				disabled={syncPreviewing || syncApplying || saving}
+				title="预览并从 HaloWebUI 连接配置同步聊天模型与 User-Agent"
+				on:click={openModelSyncPreview}
+				data-model-sync-btn
+			>
+				{#if syncPreviewing}
+					检查中…
+				{:else if syncState?.pending}
+					从 HaloWebUI 同步（待同步）
+				{:else}
+					从 HaloWebUI 同步
+				{/if}
+			</button>
 			{#if oauthModels.length > 0}
 				<button
 					type="button"
@@ -85,12 +111,136 @@
 			>
 		</div>
 	</header>
+	{#if syncError}
+		<div class="hr-sync-preview" data-model-sync-error>
+			<p class="hr-probe-error">同步检查失败：{syncError}</p>
+			<div class="hr-sync-actions">
+				<button type="button" class="hr-mini-btn" on:click={cancelModelSyncPreview}>关闭</button>
+				<button
+					type="button"
+					class="hr-mini-btn"
+					disabled={syncPreviewing}
+					on:click={openModelSyncPreview}>重试</button
+				>
+			</div>
+		</div>
+	{:else if syncPreview}
+		<div class="hr-sync-preview" data-model-sync-preview>
+			<div class="hr-sync-preview-head">
+				<span class="hr-model-name">从 HaloWebUI 同步预览</span>
+				{#if !syncPreview.has_changes && !syncPreview.protected.length}
+					<span class="hr-tag hr-tag-on">已一致</span>
+				{/if}
+			</div>
+			{#if !syncPreview.has_changes && !syncPreview.protected.length}
+				<p class="hr-note">Hermes 已与 HaloWebUI 保持一致，没有需要同步的模型或 UA 改动。</p>
+			{:else}
+				<div class="hr-sync-groups">
+					{#if syncPreview.added.length}
+						<div class="hr-sync-group" data-sync-group="added">
+							<div class="hr-sync-group-title">
+								<span class="hr-tag hr-tag-on">新增 {syncPreview.added.length}</span>
+							</div>
+							<ul class="hr-sync-list">
+								{#each syncPreview.added as item (item.id)}
+									<li class="hr-sync-item">
+										<span class="hr-model-name">{item.id}</span>
+										<span class="hr-tag">{API_MODE_LABELS[item.api_mode] ?? item.api_mode}</span>
+										{#if item.connection_name}<span class="hr-tag">{item.connection_name}</span>{/if}
+										{#if item.env_action === 'create'}<span class="hr-tag hr-tag-warn">写入新密钥</span>{/if}
+									</li>
+								{/each}
+							</ul>
+						</div>
+					{/if}
+					{#if syncPreview.updated.length}
+						<div class="hr-sync-group" data-sync-group="updated">
+							<div class="hr-sync-group-title">
+								<span class="hr-tag hr-tag-halo">更新 {syncPreview.updated.length}</span>
+							</div>
+							<ul class="hr-sync-list">
+								{#each syncPreview.updated as item (item.id)}
+									<li class="hr-sync-item">
+										<span class="hr-model-name">{item.id}</span>
+										<span class="hr-sync-meta">{item.changes.join('、')}</span>
+									</li>
+								{/each}
+							</ul>
+						</div>
+					{/if}
+					{#if syncPreview.removed.length}
+						<div class="hr-sync-group" data-sync-group="removed">
+							<div class="hr-sync-group-title">
+								<span class="hr-tag hr-tag-danger">删除 {syncPreview.removed.length}</span>
+							</div>
+							<ul class="hr-sync-list">
+								{#each syncPreview.removed as item (item.id)}
+									<li class="hr-sync-item">
+										<span class="hr-model-name">{item.id}</span>
+									</li>
+								{/each}
+							</ul>
+						</div>
+					{/if}
+					{#if syncPreview.protected.length}
+						<div class="hr-sync-group hr-sync-protected" data-sync-group="protected">
+							<div class="hr-sync-group-title">
+								<span class="hr-tag hr-tag-warn">被保护跳过 {syncPreview.protected.length}</span>
+							</div>
+							<ul class="hr-sync-list">
+								{#each syncPreview.protected as item (item.id)}
+									<li class="hr-sync-item">
+										<span class="hr-model-name">{item.id}</span>
+										<span class="hr-sync-reason">{item.reason}</span>
+									</li>
+								{/each}
+							</ul>
+						</div>
+					{/if}
+				</div>
+				{#if syncPreview.ua_changes.length}
+					<p class="hr-sync-ua-note">
+						UA 映射更新：{syncPreview.ua_changes
+							.map((c) => `${c.key}→${c.after ?? '移除'}`)
+							.join('、')}
+					</p>
+				{/if}
+			{/if}
+			<div class="hr-sync-actions">
+				<button
+					type="button"
+					class="hr-mini-btn"
+					disabled={syncApplying}
+					on:click={cancelModelSyncPreview}>取消</button
+				>
+				{#if syncPreview.has_changes || syncState?.pending}
+					<button
+						type="button"
+						class="halo-wb-opt hr-nowrap"
+						disabled={syncApplying}
+						on:click={confirmModelSync}
+						data-model-sync-confirm
+					>
+						{syncApplying ? '同步中…' : syncPreview.has_changes ? '确认同步' : '确认并清除待同步'}
+					</button>
+				{/if}
+			</div>
+		</div>
+	{/if}
 	<div class="hr-models">
 		{#each customModels as m (m.id)}
 			<div class="hr-model" data-model={m.id} data-main={m.id === main ? '' : undefined}>
 				<span class="hr-dot" data-family={modelFamily(m.id)} aria-hidden="true"></span>
 				<span class="hr-model-name">{m.id}</span>
 				<span class="hr-tag">{API_MODE_LABELS[m.api_mode] ?? m.api_mode}</span>
+				{#if m.managed_by_halowebui}
+					<span
+						class="hr-tag hr-tag-halo"
+						data-halo-managed
+						title={m.halo_connection ? `来自 HaloWebUI 连接：${m.halo_connection}` : '由 HaloWebUI 同步管理'}
+						>来自 HaloWebUI</span
+					>
+				{/if}
 				{#if m.vision}<span class="hr-tag hr-tag-on">原生看图</span>{/if}
 				{#if m.id === main}<span class="hr-tag hr-tag-main">主模型</span>{/if}
 				<span class="flex-1"></span>

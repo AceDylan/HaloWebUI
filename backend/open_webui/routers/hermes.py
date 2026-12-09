@@ -84,7 +84,7 @@ from open_webui.utils.hermes_sessions import (
     stop_background_runner,
     validate_session_id,
 )
-from open_webui.utils import hermes_admin, hermes_jobs, hermes_routing
+from open_webui.utils import hermes_admin, hermes_jobs, hermes_model_sync, hermes_routing
 from open_webui.utils.task_inbox import (
     DEFAULT_DAYS as INBOX_DEFAULT_DAYS,
     MAX_DAYS as INBOX_MAX_DAYS,
@@ -680,6 +680,33 @@ async def probe_hermes_routing_model(
 ):
     try:
         return await hermes_routing.probe_model(request, user, form_data.model)
+    except HermesSessionsError as e:
+        raise _job_error(e)
+
+
+@router.get("/model-sync")
+async def get_hermes_model_sync_status(
+    request: Request, retry: bool = False, user=Depends(get_admin_user)
+):
+    recovered = await hermes_model_sync.maybe_retry_pending_sync(request, user) if retry else None
+    state = hermes_model_sync.get_sync_state()
+    if recovered:
+        state = {**state, "auto_recovered": True}
+    return state
+
+
+@router.post("/model-sync/preview")
+async def preview_hermes_model_sync(request: Request, user=Depends(get_admin_user)):
+    try:
+        return await hermes_model_sync.preview_sync(request, user)
+    except HermesSessionsError as e:
+        raise _job_error(e)
+
+
+@router.post("/model-sync/apply")
+async def apply_hermes_model_sync(request: Request, user=Depends(get_admin_user)):
+    try:
+        return await hermes_model_sync.apply_sync(request, user, source="halowebui-sync")
     except HermesSessionsError as e:
         raise _job_error(e)
 

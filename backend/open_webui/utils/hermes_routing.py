@@ -38,8 +38,13 @@ AGY_MODEL_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 TEAMS_AGY_PREFS_PATH = "/v1/halo-teams/agy-prefs"
 TEAMS_WORK_CONFIG_PATH = "/v1/halo-teams/work-config"
 TEAMS_GATEWAY_PATH = "/v1/halo-teams/gateway"
+TEAMS_MODEL_SYNC_PATH = "/v1/halo-teams/model-sync"
 # What an older Hermes (no such route yet) says it cannot do, by route.
-_FEATURES = {TEAMS_WORK_CONFIG_PATH: "网页配置 /work", TEAMS_GATEWAY_PATH: "在网页管理消息网关"}
+_FEATURES = {
+    TEAMS_WORK_CONFIG_PATH: "网页配置 /work",
+    TEAMS_GATEWAY_PATH: "在网页管理消息网关",
+    TEAMS_MODEL_SYNC_PATH: "从 HaloWebUI 同步模型",
+}
 
 
 async def _routing_call(
@@ -134,11 +139,18 @@ def _changed(body: dict) -> dict:
 
 
 async def get_routing(request, user, *, refresh: bool = False) -> dict:
+    from open_webui.utils.hermes_model_sync import get_sync_state, maybe_retry_pending_sync
+
+    recovered = await maybe_retry_pending_sync(request, user)
     path = "?refresh=1" if refresh else ""
     body = await _routing_call(request, user, "GET", path)
     if refresh:
         _MODEL_OPTIONS_CACHE.clear()
-    return _with_halo_effort(body)
+    out = _with_halo_effort(body)
+    sync_state = get_sync_state()
+    if recovered:
+        sync_state = {**sync_state, "auto_recovered": True}
+    return {**out, "model_sync": sync_state}
 
 
 async def save_routing(request, user, routing: dict, revision: Optional[str]) -> dict:

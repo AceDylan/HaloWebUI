@@ -378,6 +378,11 @@ async def update_user_settings_by_session_user(
             request.app.state.MODELS = {}
             invalidate_base_model_cache(user.id)
 
+            if getattr(user, "role", None) == "admin":
+                from open_webui.utils.hermes_model_sync import schedule_auto_sync
+
+                schedule_auto_sync(request, user, reason="connections_updated")
+
         return user.settings
     else:
         raise HTTPException(

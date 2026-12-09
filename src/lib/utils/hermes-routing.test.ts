@@ -221,7 +221,18 @@ describe('hermes routing helpers', () => {
 		expect(modelFamily('agy')).toBe('gemini');
 		expect(modelFamily('mystery')).toBe('other');
 		expect(historySourceLabel('halowebui')).toBe('网页');
+		expect(historySourceLabel('halowebui-sync')).toBe('HaloWebUI 同步');
+		expect(historySourceLabel('halowebui-auto-sync')).toBe('自动同步');
 		expect(historySourceLabel('rollback:1')).toBe('回滚');
+		expect(
+			describeChange({ path: 'models.added', before: [], after: ['grok-chat', 'glm-chat'] })
+		).toBe('新增模型：grok-chat、glm-chat');
+		expect(
+			describeChange({ path: 'models.removed', before: ['old-chat'], after: [] })
+		).toBe('删除模型：old-chat');
+		expect(
+			describeChange({ path: 'models.protected', before: [], after: ['deepseek-chat'] })
+		).toBe('保留使用中模型：deepseek-chat');
 		expect(orderedAuxTasks(['zzz', 'vision', 'compression'])).toEqual([
 			'compression',
 			'vision',

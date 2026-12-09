@@ -803,6 +803,14 @@ export type HermesModelSyncUaChange = {
 	after: string | null;
 };
 
+export type HermesModelSyncImageChange = {
+	engine: string;
+	model: string;
+	connection_name: string;
+	/** 地址 / 模型 / 密钥 */
+	changes: string[];
+};
+
 export type HermesModelSyncResult = {
 	applied: boolean;
 	has_changes: boolean;
@@ -812,6 +820,8 @@ export type HermesModelSyncResult = {
 	protected: HermesModelSyncProtectedItem[];
 	unchanged: string[];
 	ua_changes: HermesModelSyncUaChange[];
+	/** Hermes' image engines (gpt-image / google) re-pointed at HaloWebUI's image models */
+	image_changes?: HermesModelSyncImageChange[];
 	env_writes?: { var: string; action: string }[];
 	history_id?: string;
 	sync_state?: HermesModelSyncState;

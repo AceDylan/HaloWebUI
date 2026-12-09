@@ -10,6 +10,10 @@ Triggers (admin-only, non-blocking, never fail the save):
   - Saving connections (``POST /api/v1/users/user/settings/update`` when connections changed)
   - Saving User-Agent settings (``POST /api/v1/configs/user_agent``)
   - Toggling / updating base model overrides (``routers/models.py``)
+  - Saving the admin's 默认生图模型 (``routers/image_default_model.py``)
+
+Image models are not chat models: they point Hermes' image engines (``image_gen.openai`` for
+gpt-image, ``image_gen.google``) at the same connection, model and key instead.
 
 If Hermes is unreachable during an auto-sync, the state is recorded as
 ``pending: true`` in ``HERMES_MODEL_SYNC_STATE``.  Recovery runs automatically
@@ -49,6 +53,8 @@ log.setLevel(SRC_LOG_LEVELS.get("MAIN", logging.INFO))
 
 TEAMS_MODEL_SYNC_PATH = "/v1/halo-teams/model-sync"
 SYNC_PROVIDERS = ("openai", "gemini", "anthropic", "grok")
+# Providers whose image models Hermes can draw with (gpt-image → openai, google → gemini).
+IMAGE_SYNC_PROVIDERS = ("openai", "gemini")
 PREVIEW_TIMEOUT_SECONDS = 20
 APPLY_TIMEOUT_SECONDS = 25
 AUTO_RETRY_TIMEOUT_SECONDS = 12
@@ -374,6 +380,21 @@ def _openai_use_responses(url: str, cfg: dict[str, Any], model_id: str) -> bool:
         )
 
 
+def _default_image_ref(admin) -> Optional[tuple[str, str, str]]:
+    """(provider, connection_id, model_id) of the admin's 默认生图模型, or None."""
+    from open_webui.utils import image_default_model
+
+    parsed = parse_selection_id(image_default_model.configured(admin))
+    if not parsed:
+        return None
+    ref = parsed.get("model_ref") or {}
+    return (
+        str(ref.get("provider") or "").lower(),
+        str(ref.get("connection_id") or "").strip(),
+        str(parsed.get("model_id") or "").strip(),
+    )
+
+
 def build_sync_payload(
     request,
     user,
@@ -388,6 +409,9 @@ def build_sync_payload(
     hermes_origins = _hermes_origins()
 
     models: list[dict[str, Any]] = []
+    # Image models feed Hermes' image engines (image_gen.openai / .google), not custom_providers.
+    image_models: list[dict[str, Any]] = []
+    default_image = _default_image_ref(admin)
     for provider in SYNC_PROVIDERS:
         spec = CONNECTION_PROVIDER_SPECS.get(provider)
         if not spec:
@@ -434,9 +458,10 @@ def build_sync_payload(
             for model_id in model_ids:
                 if is_hermes_agent_model(model_id):
                     continue
-                if is_dedicated_image_generation_model(
+                is_image = is_dedicated_image_generation_model(
                     {"id": model_id, "model_id": model_id, "original_id": model_id, "name": model_id}
-                ):
+                )
+                if is_image and provider not in IMAGE_SYNC_PROVIDERS:
                     continue
 
                 row = _lookup_base_override(
@@ -447,6 +472,19 @@ def build_sync_payload(
                 )
                 supports_vision, context_length, skip = _extract_vision_and_context(row)
                 if skip:
+                    continue
+                if is_image:
+                    image_models.append(
+                        {
+                            "provider": provider,
+                            "connection_id": connection_id,
+                            "connection_name": connection_name,
+                            "base_url": url,
+                            "api_key": api_key,
+                            "model_id": model_id,
+                            "default": default_image == (provider, connection_id, model_id),
+                        }
+                    )
                     continue
 
                 use_responses = (
@@ -474,6 +512,7 @@ def build_sync_payload(
     }
     payload: dict[str, Any] = {
         "models": models,
+        "image_models": image_models,
         "user_agents": user_agents,
         "source": source,
     }

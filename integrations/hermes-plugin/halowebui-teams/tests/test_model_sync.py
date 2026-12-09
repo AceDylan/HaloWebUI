@@ -339,3 +339,61 @@ def test_cross_connection_collision_and_new_key_written_to_env(hermes_home):
     assert os.environ.get("HALO_MODEL_KEY_99AA11BB") == "sk-backup-unique"
     assert "HALO_MODEL_KEY_99AA11BB" in (hermes_home / ".env").read_text(encoding="utf-8")
     assert "sk-backup-unique" not in (hermes_home / "config.yaml").read_text(encoding="utf-8")
+
+
+IMAGE_GEN = {
+    "model": "gpt-image-2-auto",
+    "default_engine": "gpt-image",
+    "openai": {"api_key": "${OPENAI_API_KEY}", "api_model": "gpt-image", "base_url": "http://172.17.0.1:8081/v1"},
+    "google": {"api_key": "${TTS_GEMINI_API_KEY}", "base_url": "http://127.0.0.1:8317/v1beta", "model": "gemini-nano-banana-3"},
+}
+
+CCH_IMAGE = {"provider": "openai", "connection_id": "c153e2d2", "connection_name": "cch", "base_url": "http://host.docker.internal:8081/v1", "api_key": "sk-cch-secret", "model_id": "gpt-image"}
+CPA_IMAGE = {"provider": "gemini", "connection_id": "17d19850", "connection_name": "cpa", "base_url": "https://host.acedylan.us:3002/v1beta", "api_key": "sk-cpa-secret", "model_id": "gemini-nano-banana-3"}
+
+
+def _with_image_gen(home: Path) -> None:
+    cfg = _read_cfg(home)
+    cfg["image_gen"] = json.loads(json.dumps(IMAGE_GEN))
+    (home / "config.yaml").write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
+
+
+def test_image_models_matching_the_engines_change_nothing(hermes_home):
+    _with_image_gen(hermes_home)
+    model_sync.apply(_full_payload())  # settle the chat models first
+    payload = _full_payload()
+    payload["image_models"] = [dict(CCH_IMAGE), dict(CPA_IMAGE)]
+    out = model_sync.preview(payload)
+    assert out["image_changes"] == [] and out["has_changes"] is False
+    assert out["added"] == []  # image models never become chat models
+
+
+def test_image_engines_follow_halowebui_connection_model_and_key(hermes_home):
+    _with_image_gen(hermes_home)
+    payload = _full_payload()
+    payload["image_models"] = [
+        dict(CCH_IMAGE),
+        dict(CPA_IMAGE),
+        # a second Gemini image model on a new connection, chosen as 默认生图模型
+        {"provider": "gemini", "connection_id": "ab12cd34", "connection_name": "studio", "base_url": "https://img.example.com/v1beta", "api_key": "sk-studio-secret", "model_id": "gemini-new-image", "default": True},
+    ]
+    out = model_sync.apply(payload)
+    assert "sk-studio-secret" not in json.dumps(out, ensure_ascii=False)
+    assert out["image_changes"] == [
+        {"engine": "google", "model": "gemini-new-image", "connection_name": "studio", "changes": ["地址", "模型", "密钥"]}
+    ]
+    cfg = _read_cfg(hermes_home)
+    google = cfg["image_gen"]["google"]
+    assert google == {"api_key": "${HALO_MODEL_KEY_AB12CD34}", "base_url": "https://img.example.com/v1beta", "model": "gemini-new-image"}
+    assert cfg["image_gen"]["openai"] == IMAGE_GEN["openai"]
+    assert cfg["image_gen"]["default_engine"] == "gpt-image" and cfg["image_gen"]["model"] == "gpt-image-2-auto"
+    assert "HALO_MODEL_KEY_AB12CD34=sk-studio-secret" in (hermes_home / ".env").read_text(encoding="utf-8")
+
+
+def test_image_engines_untouched_without_image_models_or_section(hermes_home):
+    out = model_sync.preview({**_full_payload(), "image_models": [dict(CPA_IMAGE)]})
+    assert out["image_changes"] == []  # no image_gen section: never created
+    _with_image_gen(hermes_home)
+    model_sync.apply(_full_payload())
+    cfg = _read_cfg(hermes_home)
+    assert cfg["image_gen"] == IMAGE_GEN  # removed from HaloWebUI: Hermes keeps its engines

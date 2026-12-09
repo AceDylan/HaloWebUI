@@ -280,3 +280,39 @@ def test_user_agent_save_triggers_auto_sync(monkeypatch, sync_state_box):
     assert out["USER_AGENT_CLAUDE"] == "claude-cli/9.9.9"
     assert triggered == [("admin", "user_agent_updated")]
 
+
+
+def test_build_sync_payload_sends_image_models_for_hermes_image_engines(monkeypatch):
+    from open_webui.utils import image_default_model
+
+    admin = _admin_user(_sample_connections())
+    monkeypatch.setattr(hms, "_fresh_admin_user", lambda _req, u: u)
+    monkeypatch.setattr(hms, "_load_base_model_overrides", lambda: ({}, {}))
+    monkeypatch.setattr(
+        image_default_model,
+        "configured",
+        lambda _u: "modelref::gemini::personal::id:17d19850::gemini-nano-banana-3",
+    )
+
+    payload = hms.build_sync_payload(_fake_request(), admin)
+    assert "gpt-image" not in [m["model_id"] for m in payload["models"]]
+    assert payload["image_models"] == [
+        {
+            "provider": "openai",
+            "connection_id": "c153e2d2",
+            "connection_name": "cch",
+            "base_url": "http://host.docker.internal:8081/v1",
+            "api_key": "sk-cch",
+            "model_id": "gpt-image",
+            "default": False,
+        },
+        {
+            "provider": "gemini",
+            "connection_id": "17d19850",
+            "connection_name": "cpa",
+            "base_url": "https://host.acedylan.us:3002/v1beta",
+            "api_key": "sk-cpa",
+            "model_id": "gemini-nano-banana-3",
+            "default": True,
+        },
+    ]

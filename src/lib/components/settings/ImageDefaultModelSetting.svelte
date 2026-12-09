@@ -27,14 +27,22 @@
 	const label = (c: ImageDefaultModelCandidate) =>
 		c.name + (c.connection ? ` · ${c.connection}` : '');
 
+	// the model an unset default draws with is listed once, as 默认 (not again on its own)
+	$: defaultModel = state?.candidates.find((c) => c.id === state?.default_id);
+	$: defaultLabel = defaultModel ? label(defaultModel) : 'gpt-image';
 	$: options = [
-		{ value: DEFAULT, label: '沿用原来的逻辑（默认，gpt-image）' },
+		{ value: DEFAULT, label: `${defaultLabel}（默认）` },
 		// a stored model that is gone stays listed, so the user sees what is set
 		...(state?.model && !state.candidates.some((c) => c.id === state?.model)
 			? [{ value: state.model, label: `${state.name ?? state.model}（已不可用）` }]
 			: []),
-		...(state?.candidates ?? []).map((c) => ({ value: c.id, label: label(c) }))
+		...(state?.candidates ?? [])
+			.filter((c) => c.id !== state?.default_id)
+			.map((c) => ({ value: c.id, label: label(c) }))
 	];
+	// a stored model that is the default's own reads as the default
+	const shown = (s: ImageDefaultModelState) =>
+		s.model && s.model !== s.default_id ? s.model : DEFAULT;
 
 	const engineText = (engine?: string, model?: string) =>
 		engine === 'google' && model
@@ -54,7 +62,7 @@
 	const load = async () => {
 		try {
 			state = await getImageDefaultModel(localStorage.token);
-			value = state.model ?? DEFAULT;
+			value = shown(state);
 			loadError = '';
 		} catch (error) {
 			loadError = `${error instanceof Error ? error.message : error}`;
@@ -65,18 +73,18 @@
 		next.hermes?.error ? `；同步到 Hermes 失败：${next.hermes.error}` : '';
 
 	const save = async (next: string) => {
-		if (saving || !state || next === (state.model ?? DEFAULT)) return;
+		if (saving || !state || next === shown(state)) return;
 		saving = true;
 		try {
 			state = await setImageDefaultModel(localStorage.token, next || null);
-			value = state.model ?? DEFAULT;
+			value = shown(state);
 			const text = next
 				? `默认生图模型改为 ${state.name ?? next}${hermesNote(state)}`
-				: `已恢复默认：沿用原来的逻辑${hermesNote(state)}`;
+				: `已恢复默认：${defaultLabel}${hermesNote(state)}`;
 			if (state.hermes?.error) toast.warning(text);
 			else toast.success(text);
 		} catch (error) {
-			value = state.model ?? DEFAULT;
+			value = shown(state);
 			toast.error(`${error instanceof Error ? error.message : error}`);
 		} finally {
 			saving = false;
@@ -123,7 +131,7 @@
 					disabled={saving || !state}
 					on:change={(event) => save(event.detail.value)}
 				/>
-				{#if state?.model}
+				{#if value !== DEFAULT}
 					<button
 						type="button"
 						class="shrink-0 rounded-lg px-2 py-1 text-xs text-gray-500 hover:bg-gray-500/10 hover:text-gray-800 disabled:opacity-50 dark:text-gray-400 dark:hover:text-gray-100"

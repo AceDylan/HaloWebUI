@@ -205,6 +205,13 @@
 							.join('、')}
 					</p>
 				{/if}
+				{#if syncPreview.image_changes?.length}
+					<p class="hr-sync-ua-note" data-model-sync-image>
+						生图引擎：{syncPreview.image_changes
+							.map((c) => `${c.engine} 改用 ${c.connection_name}/${c.model}（${c.changes.join('、')}）`)
+							.join('；')}
+					</p>
+				{/if}
 			{/if}
 			<div class="hr-sync-actions">
 				<button

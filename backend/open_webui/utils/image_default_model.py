@@ -198,10 +198,17 @@ async def engine_model(request, user, engine: str) -> Optional[str]:
     """The studio model behind a ``generate_image`` engine name (None: none listed)."""
     if engine == "offiagy":
         return OFFIAGY_MODEL_ID
+    return pick_engine(await candidates(request, user), engine)
+
+
+def pick_engine(options: list[dict], engine: str) -> Optional[str]:
+    """The first of *options* (``candidates``) a gpt-image / google engine draws with.
+
+    For gpt-image that is also what an unset default resolves to (the first OpenAI image model),
+    so the setting lists it once, as the default."""
     want = {"gpt-image": "openai", "google": "gemini"}.get(engine)
     if not want:
         return None
-    options = await candidates(request, user)
     matching = [o for o in options if o["provider"] == want]
     if want == "openai":
         matching = [o for o in matching if "image" in model_id_of(o["id"]).lower()] or matching

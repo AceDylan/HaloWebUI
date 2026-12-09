@@ -390,6 +390,87 @@ def _build_entry(
 # ---------------------------------------------------------------------------
 
 
+# Hermes' image engines and the HaloWebUI provider whose image models feed each one:
+# (provider, image_gen sub-key, model field, engine name shown to the user).
+_IMAGE_ENGINES = (
+    ("openai", "openai", "api_model", "gpt-image"),
+    ("gemini", "google", "model", "google"),
+)
+_ENV_REF = re.compile(r"^\$\{([A-Za-z_][A-Za-z0-9_]*)\}$")
+
+
+def _plan_image_engines(
+    next_cfg: Dict[str, Any],
+    raw_images: Any,
+    env_map: Dict[str, str],
+    pending_env_writes: Dict[str, str],
+    env_write_actions: Dict[str, str],
+) -> List[Dict[str, Any]]:
+    """Point ``image_gen.openai`` / ``image_gen.google`` at HaloWebUI's image models (in place).
+
+    Per engine the model is HaloWebUI's 默认生图模型 when it is one of them, else the one Hermes
+    already uses when still there, else the first. An engine with no HaloWebUI image model, or a
+    config without an ``image_gen`` mapping, is left as it is (never created or emptied).
+    """
+    section = next_cfg.get("image_gen")
+    if not isinstance(section, dict) or not isinstance(raw_images, list):
+        return []
+    images = _normalize_incoming_models(raw_images)
+    defaults = {
+        _source_key(
+            str(i.get("provider") or "").strip().lower(),
+            str(i.get("connection_id") or "").strip(),
+            str(i.get("connection_name") or "").strip() or str(i.get("provider") or "").strip().lower(),
+            str(i.get("model_id") or "").strip(),
+        )
+        for i in raw_images
+        if isinstance(i, dict) and i.get("default") is True
+    }
+    changes: List[Dict[str, Any]] = []
+    for provider, key, model_field, engine_name in _IMAGE_ENGINES:
+        pool = [m for m in images if m["provider"] == provider]
+        engine = section.get(key)
+        if not pool or (engine is not None and not isinstance(engine, dict)):
+            continue
+        engine = engine or {}
+        current_model = str(engine.get(model_field) or "").strip()
+        pick = (
+            next((m for m in pool if m["source_key"] in defaults), None)
+            or next((m for m in pool if m["model_id"] == current_model), None)
+            or pool[0]
+        )
+        ref = _ENV_REF.match(str(engine.get("api_key") or "").strip())
+        key_env, env_action = _resolve_key_env(
+            pick["api_key"],
+            connection_id=pick["connection_id"],
+            connection_name=pick["connection_name"],
+            existing_key_env=ref.group(1) if ref else "",
+            env_map=env_map,
+            pending_writes=pending_env_writes,
+        )
+        if env_action in ("create", "update") and key_env:
+            env_write_actions[key_env] = env_action
+        wanted = {**engine, "base_url": pick["base_url"], model_field: pick["model_id"]}
+        if key_env:
+            wanted["api_key"] = "${%s}" % key_env
+        fields = [
+            label
+            for label, field in (("地址", "base_url"), ("模型", model_field), ("密钥", "api_key"))
+            if engine.get(field) != wanted.get(field)
+        ]
+        if fields:
+            section[key] = wanted
+            changes.append(
+                {
+                    "engine": engine_name,
+                    "model": pick["model_id"],
+                    "connection_name": pick["connection_name"],
+                    "changes": fields,
+                }
+            )
+    return changes
+
+
 def plan_sync(
     cfg: Dict[str, Any],
     env_map: Dict[str, str],
@@ -747,6 +828,14 @@ def plan_sync(
         ua_cfg["model_map"] = new_model_map
         next_cfg["halowebui_user_agent"] = ua_cfg
 
+    image_changes = _plan_image_engines(
+        next_cfg,
+        (body or {}).get("image_models"),
+        env_map,
+        pending_env_writes,
+        env_write_actions,
+    )
+
     # Persist halowebui_models section.
     next_hw: Dict[str, Any] = {}
     if bindings:
@@ -766,6 +855,7 @@ def plan_sync(
         "protected": protected_summary,
         "unchanged": unchanged_names,
         "ua_changes": ua_changes,
+        "image_changes": image_changes,
         "env_writes": [
             {"var": var, "action": env_write_actions[var]}
             for var in sorted(env_write_actions)
@@ -802,6 +892,14 @@ def _history_changes(summary: Dict[str, Any]) -> List[Dict[str, Any]]:
                 "path": "ua.model_map",
                 "before": len([c for c in summary["ua_changes"] if c.get("before")]),
                 "after": [c["key"] for c in summary["ua_changes"] if c.get("after")],
+            }
+        )
+    if summary.get("image_changes"):
+        changes.append(
+            {
+                "path": "image_gen.engines",
+                "before": [],
+                "after": [f"{c['engine']}: {c['model']}" for c in summary["image_changes"]],
             }
         )
     if not changes:

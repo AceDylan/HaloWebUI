@@ -32,6 +32,8 @@ async def _state(request: Request, user, hermes: Optional[dict] = None) -> dict:
         # set, but the model is gone or no longer allowed: pictures then fail until it is changed
         "available": bool(current) if model else None,
         "candidates": options,
+        # the model an unset default draws with: listed once, as 默认, not again as its own entry
+        "default_id": idm.pick_engine(options, "gpt-image"),
         # what Hermes should draw with for this setting
         "hermes_wanted": {
             "engine": engine,
@@ -58,7 +60,13 @@ async def set_image_default_model(request: Request, form: SetForm, user=Depends(
     if model and not any(c["id"] == model for c in await idm.candidates(request, user)):
         raise HTTPException(status_code=400, detail="这个模型不能用作默认生图模型（不存在、没有权限或不能画图）")
     idm.save(user.id, model)
-    hermes = await idm.sync_hermes(request, user, model) if getattr(user, "role", "") == "admin" else None
+    hermes = None
+    if getattr(user, "role", "") == "admin":
+        hermes = await idm.sync_hermes(request, user, model)
+        # the engine's connection / key follow the chosen model (utils/hermes_model_sync.py)
+        from open_webui.utils.hermes_model_sync import schedule_auto_sync
+
+        schedule_auto_sync(request, user, reason="image_default_updated")
     return await _state(request, user, hermes)
 
 

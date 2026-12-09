@@ -39,6 +39,7 @@ const state = (over: Record<string, unknown> = {}) => ({
 	name: null,
 	available: null,
 	candidates,
+	default_id: 'm-img',
 	hermes_wanted: { engine: 'gpt-image', google_model: '', same_model: true },
 	hermes: {
 		engine: 'gpt-image',
@@ -71,11 +72,12 @@ afterEach(() => {
 });
 
 describe('默认生图模型 setting', () => {
-	it('defaults to the old logic, Hermes in step, nothing to reset or sync', async () => {
+	it('the default is the model it draws with, listed once; Hermes in step, nothing to reset or sync', async () => {
 		api.get.mockResolvedValue(state());
 		await mount();
 		expect(target?.textContent).toContain('默认生图模型');
-		expect(target?.textContent).toContain('沿用原来的逻辑（默认，gpt-image）');
+		expect(target?.textContent).toContain('gpt-image · cch（默认）');
+		expect(target?.textContent).not.toContain('沿用原来的逻辑');
 		expect(el('[data-image-default-model-hermes]').textContent).toContain('Hermes 当前：gpt-image');
 		expect(el('[data-image-default-model-reset]')).toBeFalsy();
 		expect(el('[data-image-default-model-resync]')).toBeFalsy();

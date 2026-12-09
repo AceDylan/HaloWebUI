@@ -19,12 +19,14 @@ export type HermesImageDefault = {
 };
 
 export type ImageDefaultModelState = {
-	/** null: 沿用原来的逻辑 */
+	/** null: the default (`default_id`) */
 	model: string | null;
 	name: string | null;
 	/** false: set, but the model is gone or no longer allowed */
 	available: boolean | null;
 	candidates: ImageDefaultModelCandidate[];
+	/** the candidate an unset default draws with (listed once, as 默认) */
+	default_id?: string | null;
 	hermes_wanted: { engine: HermesImageEngine; google_model: string; same_model: boolean };
 	hermes?: HermesImageDefault;
 };

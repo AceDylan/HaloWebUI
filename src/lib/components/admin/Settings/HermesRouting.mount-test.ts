@@ -1091,7 +1091,10 @@ describe('Hermes 模型 tabs', () => {
 				}
 			],
 			unchanged: ['gpt-chat', 'gemini-chat'],
-			ua_changes: []
+			ua_changes: [],
+			image_changes: [
+				{ engine: 'google', model: 'gemini-new-image', connection_name: 'studio', changes: ['地址', '模型'] }
+			]
 		});
 		api.applyHermesModelSync.mockResolvedValue({
 			applied: true,
@@ -1149,6 +1152,9 @@ describe('Hermes 模型 tabs', () => {
 		expect(text(root.querySelector('[data-sync-group="added"]'))).toContain('grok-chat');
 		expect(text(root.querySelector('[data-sync-group="protected"]'))).toContain(
 			'先在「Hermes 模型」页换掉 deepseek-chat'
+		);
+		expect(text(root.querySelector('[data-model-sync-image]'))).toContain(
+			'google 改用 studio/gemini-new-image（地址、模型）'
 		);
 
 		// Confirm -> apply runs, preview closes, pending clears, grok-chat appears in list

@@ -55,7 +55,7 @@ def test_a_video_fetched_twice_is_listed_once_with_its_latest_copy():
     for file_id in ("f-1", "f-2"):
         assert record_video(
             "vid-ann", file_id=file_id, name="/root/out/片头.mp4", size=1234,
-            content_type="video/mp4", chat_id="chat-a", origin="runner", message_id="answer-1",
+            content_type="video/mp4", chat_id="chat-a", origin="runner",
             content_sha256=hashlib.sha256(b"file").hexdigest(),
         )
     rows = ImageStudioItems.get_items_by_user_id("vid-ann", kind="video")
@@ -207,11 +207,12 @@ def test_hermes_delivery_separates_versions_and_keeps_the_cover_only_for_an_exac
     set_video_fields(user.id, first.id, {"cover": "first-cover", "coverStatus": "ready"})
     second = deliver("chat-1", "reply-1", b"bbbb")
     assert second.id != first.id and not second.data.get("cover")
-    assert deliver("chat-1", "reply-2", b"aaaa").id != first.id
     assert deliver("chat-2", "reply-1", b"aaaa").id != first.id
-    replay = deliver("chat-1", "reply-1", b"aaaa")
-    assert replay.id == first.id and replay.data["cover"] == "first-cover"
-    assert len(ImageStudioItems.get_items_by_user_id(user.id, kind="video")) == 5
+    # the same bytes again in that chat, recovered or repeated by a later reply: one row, one cover
+    for reply in ("reply-1", "reply-2"):
+        replay = deliver("chat-1", reply, b"aaaa")
+        assert replay.id == first.id and replay.data["cover"] == "first-cover"
+    assert len(ImageStudioItems.get_items_by_user_id(user.id, kind="video")) == 4
     assert ImageStudioItems.get_item(user.id, legacy, kind="video").data["fileId"] == "legacy"
     # No reliable delivery identity: don't risk sharing a row based on name/length alone.
     assert deliver(None, None, b"aaaa").id != deliver(None, None, b"aaaa").id

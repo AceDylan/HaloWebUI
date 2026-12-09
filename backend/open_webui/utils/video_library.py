@@ -8,8 +8,10 @@ them a page at a time however many pile up. The file stays where the chat shows 
 a video out of the library leaves the chat alone.
 
 One row per video, not per stored copy: a reply recovered after a reconnect fetches the
-same file again. New chat deliveries distinguish reply and uploaded bytes; runner imports
-retain their run/path/revision identity. Existing legacy name/size rows stay untouched.
+same file again, and a later reply may hand the same file over once more. Chat deliveries
+are told apart by chat, name and uploaded bytes (a re-cut of the same length is a new row);
+runner imports retain their run/path/revision identity. Existing legacy name/size rows stay
+untouched.
 """
 
 import asyncio
@@ -43,12 +45,13 @@ class DigestingUpload:
         return data
 
 
-def _delivery_id(*, file_id, name, chat_id, message_id, origin, run, content_sha256):
-    run_id = (run or {}).get("run_id")
-    # Only deliveries that can be attributed to the same reply/run may share a cover.
-    # For incomplete provenance a second row is safer than overwriting a different cut.
-    if (run_id or (chat_id and message_id)) and re.fullmatch(r"[0-9a-f]{64}", content_sha256 or ""):
-        parts = ["delivery-v1", origin, chat_id, message_id, run_id, name, content_sha256]
+def _delivery_id(*, file_id, name, chat_id, run, content_sha256):
+    # The same bytes shown again in one chat (a retry, a report repeating the file) are the
+    # same video and keep their cover; for incomplete provenance a second row is safer than
+    # overwriting a different cut.
+    scope = chat_id or (run or {}).get("run_id")
+    if scope and re.fullmatch(r"[0-9a-f]{64}", content_sha256 or ""):
+        parts = ["delivery-v1", scope, name, content_sha256]
     else:
         parts = ["file-v1", file_id]
     payload = json.dumps(parts, separators=(",", ":"), ensure_ascii=False).encode()
@@ -79,7 +82,6 @@ def video_form(
     origin: str = "hermes",
     created_at_ms: Optional[int] = None,
     run: Optional[dict] = None,
-    message_id: Optional[str] = None,
     content_sha256: Optional[str] = None,
 ) -> ImageStudioItemForm:
     name = os.path.basename(str(name or "").strip()) or "video.mp4"
@@ -88,8 +90,8 @@ def video_form(
     if isinstance(source_key, str) and re.fullmatch(r"[a-f0-9]{40}", source_key):
         item_id = f"video_{source_key}"
     else:
-        item_id = _delivery_id(file_id=file_id, name=name, chat_id=chat_id, message_id=message_id,
-                               origin=origin, run=run, content_sha256=content_sha256)
+        item_id = _delivery_id(file_id=file_id, name=name, chat_id=chat_id, run=run,
+                               content_sha256=content_sha256)
     data = {
         "id": item_id,
         "fileId": file_id,

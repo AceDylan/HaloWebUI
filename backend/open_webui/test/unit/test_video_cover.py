@@ -42,7 +42,7 @@ class _User:
 
 def _file(user_id: str, name: str = "笑一笑_歌词MV.mp4", size: int = 100) -> str:
     item_id = record_video(user_id, file_id="f1", name=name, size=size, content_type="video/mp4", chat_id="c1",
-                           message_id="m1", content_sha256=hashlib.sha256(b"test clip").hexdigest())
+                           content_sha256=hashlib.sha256(b"test clip").hexdigest())
     assert item_id
     return item_id
 
@@ -138,7 +138,7 @@ def test_a_cover_is_drawn_once_and_kept_when_the_video_is_filed_again(monkeypatc
     assert calls == [item_id]
     # the same video fetched again (a reconnect) keeps its cover, with the newest file
     record_video("vc-ann", file_id="f2", name="笑一笑_歌词MV.mp4", size=100, content_type="video/mp4", chat_id="c1",
-                           message_id="m1", content_sha256=hashlib.sha256(b"test clip").hexdigest())
+                           content_sha256=hashlib.sha256(b"test clip").hexdigest())
     data = _data("vc-ann", item_id)
     assert data["fileId"] == "f2" and data["cover"] == "/api/v1/files/cover1/content"
     # 重新生成封面

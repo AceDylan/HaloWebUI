@@ -48,6 +48,7 @@ from . import runners as runner_registry
 from .common import (
     append_event,
     board_conn,
+    dispatch_gate,
     executor_of,
     kb,
     task_executor,
@@ -570,6 +571,14 @@ def _stop_runner_run(rn: Runner, run_id: str, meta: dict) -> None:
 # --- board tick / stop --------------------------------------------------------------------------
 
 def tick_board(slug: str, team: dict) -> None:
+    with dispatch_gate(slug):
+        # A tick may have read the old board before the stop acquired the gate.
+        team = read_team(slug) or team
+        if team.get("state") != "stopped":
+            _tick_board(slug, team)
+
+
+def _tick_board(slug: str, team: dict) -> None:
     fallback.reroute_native_work(slug, team)
     with board_conn(slug) as conn:
         running = conn.execute(
@@ -614,37 +623,59 @@ def tick_board(slug: str, team: dict) -> None:
             launch(RUNNERS[assignee], slug, conn, team, task_id, previous_run=previous)
 
 
-def stop_task(slug: str, conn: Any, task_id: str) -> bool:
-    """Stop the runner run(s) of *task_id* (team stop). The caller blocks the task."""
+def stop_task(slug: str, conn: Any, task_id: str, *, expected_run: str = "") -> dict:
+    """An acknowledgement alone is not a terminal receipt; observe the exact effective run."""
     task = kb().get_task(conn, task_id)
-    if task is None:
-        return False
-    rn = runner_of(task.assignee)
-    if rn is None:
-        return False
-    rmeta = _run_meta(conn, task.current_run_id)
-    runner_run = str(rmeta.get("runner_run_id") or "")
-    if not runner_run:
-        return False
+    rn = runner_of(task.assignee) if task else None
+    run_row = task.current_run_id if task else None
+    runner_run = str(_run_meta(conn, run_row).get("runner_run_id") or expected_run)
+    receipt = {"outcome": "unconfirmed", "runner_run_id": expected_run or runner_run}
+    if not rn or not runner_run:
+        return receipt
     live_id, meta = _effective_run(rn, runner_run)
+    if expected_run and expected_run not in (runner_run, live_id) and _effective_run(rn, expected_run)[0] != live_id:
+        return receipt  # never retarget a different attempt
+    receipt["runner_run_id"] = live_id
     if not meta:
-        return False
-    stoppable = meta.get("status") == "running" or meta.get("auto_resume") == "scheduled"
-    if stoppable:
+        return receipt
+    if meta.get("status") == "running" or meta.get("auto_resume") == "scheduled":
         try:
             from gateway.runner_dispatch import stop_run
 
-            why = asyncio.run(stop_run({**meta, "run_id": live_id, "_agent": rn.name,
-                                        "_dir": str(rn.runs_root / live_id)}, stopped_by="HaloWebUI 协作台"))
+            why = asyncio.run(asyncio.wait_for(stop_run(
+                {**meta, "run_id": live_id, "_agent": rn.name, "_dir": str(rn.runs_root / live_id)},
+                stopped_by="HaloWebUI 协作台"), timeout=10))
             if why:
-                logger.warning("halowebui-teams: stop %s: %s", live_id, why)
+                logger.warning("halowebui-teams: stop not acknowledged for %s", live_id)
+                return receipt
         except Exception:
             logger.warning("halowebui-teams: stop %s failed", live_id, exc_info=True)
-    if task.current_run_id:
-        _set_run_meta(conn, task.current_run_id, {"runner_phase": "stopped"})
-    append_event(conn, task_id, "halo_runner", {"phase": "stopped", "runner": rn.name, "runner_run_id": live_id,
-                                                 "text": f"{rn.name} 运行 {live_id} 已停止"}, run_id=task.current_run_id)
-    return True
+            return receipt
+        observed_id, meta = _effective_run(rn, live_id)
+        if observed_id != live_id:
+            receipt["runner_run_id"] = observed_id
+            return receipt  # a scheduled continuation raced the acknowledgement
+    status = str(meta.get("status") or "")
+    if meta.get("auto_resume") in ("scheduled", "started"):
+        return receipt
+    if status == "stopped":
+        if run_row:
+            _set_run_meta(conn, run_row, {"runner_phase": "stopped"})
+        append_event(conn, task_id, "halo_runner", {"phase": "stopped", "runner": rn.name,
+                     "runner_run_id": live_id, "text": f"{rn.name} 运行 {live_id} 已确认停止"}, run_id=run_row)
+        receipt["outcome"] = "stopped"
+    elif status == "success":
+        # It finished before our stop. Preserve the output without following pending notes.
+        answer = _final_answer(rn, live_id)
+        final = _set_run_meta(conn, run_row, {"runner_phase": "done"}) if run_row else {}
+        kb().complete_task(conn, task_id, result=redact(answer, 60000, one_line=False),
+                           summary=redact(answer, 1500, one_line=False), metadata=final)
+        receipt["outcome"] = "terminal"
+    elif status in ("error", "no_result", "interrupted", "quota_blocked", "question"):
+        if run_row:
+            _set_run_meta(conn, run_row, {"runner_phase": "question" if status == "question" else "failed"})
+        receipt["outcome"] = "terminal"
+    return receipt
 
 
 def member_label(team: dict, task_id: str) -> str:

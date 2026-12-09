@@ -644,6 +644,8 @@ export type LiveSnapshot = {
 		approved_at: number;
 		completed_at: number | null;
 		stopped_at: number | null;
+		stop_confirmed?: boolean;
+		unconfirmed_tasks?: PendingTeamStop[];
 		max_parallel: number;
 		lead: { name: string; role: string; status: string; model?: string };
 		lead_model?: LeadModel;
@@ -1124,5 +1126,15 @@ export const taskDiagnosis = (
 		`/${id(teamId)}/tasks/${id(taskId)}/diagnosis/${action}`
 	);
 
+export type PendingTeamStop = { task_id: string; runner: string; runner_run_id?: string };
+export type TeamControlResult = {
+	state: string;
+	changed: boolean;
+	dispatch_stopped?: boolean;
+	stop_confirmed?: boolean;
+	unconfirmed_tasks?: PendingTeamStop[];
+	terminal_tasks?: string[];
+};
+
 export const controlTeam = (token: string, teamId: string, action: 'pause' | 'resume' | 'stop') =>
-	request<{ state: string; changed: boolean }>(token, 'POST', `/${id(teamId)}/control`, { action });
+	request<TeamControlResult>(token, 'POST', `/${id(teamId)}/control`, { action });

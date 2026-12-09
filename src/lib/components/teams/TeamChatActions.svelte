@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { teamStopNotice } from './stop-receipt';
 	import { createEventDispatcher, onDestroy } from 'svelte';
 	import { toast } from 'svelte-sonner';
 
@@ -211,11 +212,11 @@
 		}
 		stopArmed = false;
 		if (stopTimer) clearTimeout(stopTimer);
-		void act(
-			'stop',
-			() => controlTeam(localStorage.token, teamId, 'stop'),
-			'已停止：正在执行的成员已结束，不会再自动启动'
-		);
+		void act('stop', async () => {
+			const notice = teamStopNotice(await controlTeam(localStorage.token, teamId, 'stop'));
+			if (notice.verified) toast.success(notice.text);
+			else toast.warning(notice.text);
+		});
 	};
 
 	onDestroy(() => {

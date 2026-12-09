@@ -320,6 +320,16 @@ def test_proxy_routes_pass_owner_and_validate_task_ids(hermes):
     assert msg.status_code == 200 and hermes.calls[-1][3] == {"body": "加上错误处理", "author_name": "Ace"}
     hermes.responses[("POST", "/control")] = {"state": "stopped"}
     assert client.post(f"/api/v1/teams/{team_id}/control", json={"action": "stop"}).status_code == 200
+    # Old Hermes plugin: dispatch stopped, no per-worker proof. A legacy GET must not erase this.
+    row = AgentTeams.get(team_id, "u1")
+    assert row.phase == "attention" and not row.finished_at
+    hermes.responses[("GET", f"/{team_id}")] = {"team": {"state": "stopped", "phase": "stopped"}, "tasks": []}
+    detail = client.get(f"/api/v1/teams/{team_id}").json()
+    assert detail["live"]["team"]["phase"] == "attention"
+    assert detail["live"]["team"]["stop_confirmed"] is False
+    assert not AgentTeams.get(team_id, "u1").finished_at
+    hermes.responses[("POST", "/control")] = {"state": "stopped", "stop_confirmed": True}
+    assert client.post(f"/api/v1/teams/{team_id}/control", json={"action": "stop"}).json()["stop_confirmed"]
     row = AgentTeams.get(team_id, "u1")
     assert row.phase == "stopped" and row.finished_at
     assert client.post(f"/api/v1/teams/{team_id}/control", json={"action": "explode"}).status_code == 422

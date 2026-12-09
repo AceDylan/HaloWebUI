@@ -652,6 +652,10 @@ async def reconcile(team: AgentTeamModel, target: Optional[HermesTarget]) -> tup
                                      error="启动没有完成，请重新批准以补齐团队任务") or team
         return team, None, exc.detail
     live = snap.get("team") if isinstance(snap, dict) else None
+    if live and live.get("state") == "stopped" and (team.meta or {}).get("stop_verification_pending") and live.get("stop_confirmed") is not True:
+        # An older plugin reports only a dispatch state. Do not turn that into a terminal receipt on refresh.
+        live = {**live, "phase": "attention", "stop_confirmed": False}
+        snap = {**snap, "team": live}
     phase = (live or {}).get("phase")
     fields: dict = {}
     if team.status == "starting":
@@ -670,6 +674,8 @@ async def reconcile(team: AgentTeamModel, target: Optional[HermesTarget]) -> tup
     progress = snapshot_progress(snap)
     meta = team.meta or {}
     patch = {}
+    if meta.get("stop_verification_pending") and (live or {}).get("stop_confirmed") is True:
+        patch["stop_verification_pending"] = False
     if progress is not None and progress != meta.get("progress"):
         patch["progress"] = progress
     # A finished team is "settled" once its result is written and checked: nothing more happens

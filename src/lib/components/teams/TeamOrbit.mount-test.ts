@@ -30,7 +30,7 @@ const api = vi.hoisted(() => ({
 vi.mock('$lib/apis/teams', () => api);
 vi.mock('$lib/apis/assistant-library', () => ({ undoAssistantRun: vi.fn() }));
 vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
-vi.mock('svelte-sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+vi.mock('svelte-sonner', () => ({ toast: { success: vi.fn(), warning: vi.fn(), error: vi.fn() } }));
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -368,6 +368,25 @@ const kinds = () =>
 	Array.from(target.querySelectorAll('[data-narrative-feed] li[data-narrative-kind]'), (li: Element) => li.getAttribute('data-narrative-id'));
 
 describe('TeamWorkbench (mission track + log)', () => {
+	it('a fresh visit shows unconfirmed members and retries only their stop', async () => {
+		const data = teamFixture();
+		const pending = [{ task_id: 't_2', runner: 'codex', runner_run_id: 'run-42' }];
+		api.getTeam.mockResolvedValue({ ...data, live: { ...data.live,
+			team: { ...data.live.team, state: 'stopped', phase: 'attention', stop_confirmed: false, unconfirmed_tasks: pending }
+		} });
+		api.getTeamEvents.mockResolvedValue(EVENTS_PAGE);
+		const { default: Workbench } = await import('./TeamWorkbench.svelte');
+		await mount(Workbench, { teamId: 'team-1' });
+		await vi.waitFor(() => expect(target.querySelector('[data-stop-unconfirmed]')?.textContent).toContain('run-42'));
+		api.controlTeam.mockResolvedValue({ state: 'stopped', stop_confirmed: true });
+		api.getTeam.mockResolvedValue({ ...data, live: { ...data.live,
+			team: { ...data.live.team, state: 'stopped', phase: 'stopped', stop_confirmed: true, unconfirmed_tasks: [] }
+		} });
+		q('[data-stop-unconfirmed] button').click();
+		await vi.waitFor(() => expect(target.querySelector('[data-stop-unconfirmed]')).toBeFalsy());
+		expect(api.controlTeam).toHaveBeenCalledWith('tok', 'team-1', 'stop');
+	});
+
 	it('opens on the track beside the log: a pod picked filters the log, its details open in a drawer', async () => {
 		api.getTeam.mockResolvedValue(teamFixture());
 		api.getTeamEvents.mockResolvedValue(EVENTS_PAGE);

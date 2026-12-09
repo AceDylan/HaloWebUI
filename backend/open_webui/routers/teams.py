@@ -673,7 +673,10 @@ async def control(request: Request, team_id: str, form: ControlForm, user=Depend
     except TeamsError as exc:
         _raise(exc)
     if form.action == "stop":
-        AgentTeams.update(team.id, user.id, phase="stopped", finished_at=team.finished_at or int(time.time()))
+        verified = isinstance(result, dict) and result.get("state") == "stopped" and result.get("stop_confirmed") is True
+        AgentTeams.update(team.id, user.id, phase="stopped" if verified else "attention",
+                          finished_at=(team.finished_at or int(time.time())) if verified else None,
+                          meta_patch={"stop_verification_pending": not verified})
     elif form.action in ("pause", "resume"):
         AgentTeams.update(team.id, user.id, phase="paused" if form.action == "pause" else "running")
     return result

@@ -284,11 +284,5 @@ def start_bridge() -> None:
     thread.start()
 
 
-def stop_task_runner(slug: str, conn, task_id: str) -> bool:
-    from . import reclaude
-
-    return reclaude.stop_task(slug, conn, task_id)
-
-
 def _sleep_for_tests(seconds: float) -> None:  # pragma: no cover
     time.sleep(seconds)

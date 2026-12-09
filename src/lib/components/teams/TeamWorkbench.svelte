@@ -5,6 +5,7 @@
 	import { toast } from 'svelte-sonner';
 
 	import './teams.css';
+	import { teamStopNotice } from './stop-receipt';
 	import './deck/deck.css';
 	import { chatId as currentChatId, mobile, showSidebar, WEBUI_NAME } from '$lib/stores';
 	import {
@@ -19,6 +20,7 @@
 		getTeamsMeta,
 		replanTeam,
 		type LiveSnapshot,
+		type TeamControlResult,
 		type Team,
 		type TeamEvent,
 		type TeamStage,
@@ -133,6 +135,7 @@
 	];
 	let busy = false;
 	let showStop = false;
+	let lastStop: TeamControlResult | null = null;
 	let disconnected = 0;
 	let timer: ReturnType<typeof setTimeout> | null = null;
 	let ticks = 0;
@@ -242,7 +245,11 @@
 		live?.team.lead_model?.model ?? team?.plan?.lead_model?.model ?? team?.plan?.lead?.model ?? '';
 	// moved to another runner (a step stopped for you to pick one is not a switch: the head asks for it)
 	$: fallbacks = tasks.filter((t) => taskRunner(t).changed && !needsRunner(t, states.get(t.id))).length;
-	$: stopped = phase === 'stopped' || live?.team.state === 'stopped';
+	$: stopPending = !replay && (lastStop
+		? lastStop.stop_confirmed !== true || lastStop.state !== 'stopped'
+		: live?.team.state === 'stopped' && live.team.stop_confirmed === false);
+	$: pendingMembers = lastStop?.unconfirmed_tasks ?? live?.team.unconfirmed_tasks ?? [];
+	$: stopped = phase === 'stopped' || live?.team.state === 'stopped' || stopPending;
 	// The rail while something is underway or waits for you; a finished team has its banner instead.
 	$: showStage = !!stage && !replay && !['done', 'stopped'].includes(stage.key);
 	$: finished = phase === 'completed' || stopped;
@@ -411,6 +418,7 @@
 		const data = await getTeam(localStorage.token, teamId);
 		team = data.team;
 		live = data.live ?? live;
+		if (data.live?.team.stop_confirmed !== undefined) lastStop = null;
 		liveError = data.live_error;
 		stage = data.stage ?? (data.live ? null : stage);
 	};
@@ -593,10 +601,13 @@
 	const fillGaps = () =>
 		act(() => fillTeamGaps(localStorage.token, teamId), '已交给负责人：它会按验收缺口提出补充计划');
 	const stopAll = () =>
-		act(
-			() => controlTeam(localStorage.token, teamId, 'stop'),
-			'已停止：正在执行的成员已结束，不会再自动启动'
-		);
+		act(async () => {
+			const receipt = await controlTeam(localStorage.token, teamId, 'stop');
+			lastStop = receipt;
+			const notice = teamStopNotice(receipt);
+			if (notice.verified) toast.success(notice.text);
+			else toast.warning(notice.text);
+		});
 
 	const showConclusion = () => {
 		selectedTask = null;
@@ -857,6 +868,15 @@
 	</div>
 
 	<div class="tm-scroll min-h-0 flex-1 overflow-y-auto px-3 pb-6 sm:px-4" data-deck-scroll>
+		{#if stopPending}
+			<div class="mx-auto max-w-4xl rounded-lg border border-amber-500/20 bg-amber-500/[0.07] p-3 text-sm" role="status" data-stop-unconfirmed>
+				<p>派发已停止，{pendingMembers.length ? `${pendingMembers.length} 个成员仍待确认` : '未收到成员停止回执'}。</p>
+				{#each pendingMembers as member}
+					<div>{keyOf.get(member.task_id) ?? member.task_id} · {member.runner}{member.runner_run_id ? ` · ${member.runner_run_id}` : ''}</div>
+				{/each}
+				<button class="tm-btn-ghost" disabled={busy} on:click={stopAll}>重新确认停止</button>
+			</div>
+		{/if}
 		<div class="mx-auto max-w-4xl"><AutoRouteNotice mode="team" targetId={teamId} /></div>
 		{#if loadError && !team}
 			<div class="mx-auto mt-16 max-w-md text-center text-sm text-gray-500">
@@ -1347,7 +1367,7 @@
 <ConfirmDialog
 	bind:show={showStop}
 	title="停止整个协作任务？"
-	message="正在执行的成员会被结束（reclaude、codex 等 runner 的运行会被停止），还没开始的任务不再开始。已完成的产出保留。停止后不会被自动恢复，也不能再继续这个协作任务。"
+	message="将停止新任务派发，并请求结束正在执行的成员；无法确认的运行会单独列出。已完成的产出保留。停止后不会被自动恢复，也不能再继续这个协作任务。"
 	confirmLabel="停止执行"
 	on:confirm={stopAll}
 />

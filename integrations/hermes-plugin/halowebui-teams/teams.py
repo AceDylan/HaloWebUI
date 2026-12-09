@@ -23,10 +23,12 @@ from .common import (
     append_event,
     board_conn,
     board_slug,
+    dispatch_gate,
     executor_of,
     is_runner,
     task_executor,
     kb,
+    kbc,
     logger,
     member_of,
     now,
@@ -630,6 +632,8 @@ def _runner_meta(run_meta: dict) -> dict:
 def _sub_status(task: Any, team: dict, last_event: Optional[dict], run_meta: dict) -> str:
     status = task.status
     if status == "blocked":
+        if task.id in (team.get("terminal_tasks") or []):
+            return "waiting_user" if run_meta.get("runner_phase") == "question" else "failed"
         if team.get("state") == "stopped" or (task.last_failure_error or "") == STOP_REASON:
             return "stopped"
         reason = str(((last_event or {}).get("payload") or {}).get("reason") or "")
@@ -775,6 +779,8 @@ def snapshot(team_id: str, owner: Optional[str] = None) -> dict:
             "approved_at": team.get("approved_at"),
             "completed_at": team.get("completed_at"),
             "stopped_at": team.get("stopped_at"),
+            **({"stop_confirmed": team.get("stop_confirmed") is True,
+                "unconfirmed_tasks": _public_pending(team)} if "stop_confirmed" in team else {}),
             "max_parallel": team.get("max_parallel"),
             "lead": {**(team.get("lead") or {"name": LEAD_NAME, "role": "负责人"}), "status": lead_status(phase)},
             "lead_model": team.get("lead_model") or {},
@@ -1051,7 +1057,7 @@ def _block_reason(task: Any, last_event: Optional[dict]) -> str:
 def team_phase(team: dict, tasks: list[dict]) -> str:
     state = team.get("state")
     if state == "stopped":
-        return "stopped"
+        return "attention" if team.get("stop_confirmed") is False else "stopped"
     if tasks and all(t["status"] in ("done", "archived") for t in tasks):
         return "completed"
     if state == "paused":
@@ -1354,6 +1360,7 @@ def _team_text(payload: dict) -> str:
         "approved": "计划已批准，团队开始工作",
         "paused": "已暂停派发新任务（正在执行的成员继续）",
         "resumed": "已恢复派发",
+        "dispatch_stopped": "已停止派发，正在确认各成员状态",
         "stopped": "已停止整个协作任务",
         "completed": "所有任务已完成，负责人开始写结论",
         "concluded": "负责人写好了结论" if payload.get("source") != "assembled" else "结论已按任务记录整理（负责人模型没有回答）",
@@ -1527,12 +1534,17 @@ def post_message(team_id: str, task_id: str, body: str, *, author_name: str, own
 
 def control(team_id: str, action: str, *, owner: Optional[str] = None, actor: str = "") -> dict:
     slug, team = _require_team(team_id, owner)
+    with dispatch_gate(slug):
+        return _control(slug, read_team(slug) or team, action, actor)
+
+
+def _control(slug: str, team: dict, action: str, actor: str) -> dict:
     state = team.get("state")
     if action not in ("pause", "resume", "stop"):
         raise TeamError(400, "unknown action")
-    if state == "stopped":
-        raise TeamError(409, "协作任务已停止")
-    if state == "completed" and action != "stop":
+    if state == "stopped" and (action != "stop" or "stop_confirmed" not in team):
+        raise TeamError(409, "派发已停止；没有可核对的停止回执" if action == "stop" else "协作任务已停止")
+    if state == "completed":
         raise TeamError(409, "协作任务已完成")
     if action == "pause":
         if state == "paused":
@@ -1551,44 +1563,119 @@ def control(team_id: str, action: str, *, owner: Optional[str] = None, actor: st
             append_event(conn, TEAM_EVENT_TASK, "halo_team", {"action": "resumed", "by": actor})
         nudge_dispatch(slug)
         return {"state": "running", "changed": True}
-    # stop: mark first, so neither the bridge nor a nudge starts anything from here on.
-    update_team(slug, lambda rec: rec.update({"state": "stopped", "stopped_at": now()}))
+    # The dispatch barrier is permanent, even when a worker does not acknowledge the stop.
+    first = state != "stopped"
+    if first:
+        # A stale stop must not turn a naturally completed board into a stopped one.
+        with board_conn(slug) as conn:
+            members = [kb().get_task(conn, tid) for tid in team.get("tasks") or {}]
+        if members and all(member and member.status in ("done", "archived") for member in members):
+            raise TeamError(409, "协作任务已完成")
+        team = update_team(slug, lambda rec: rec.update(state="stopped", stopped_at=now(),
+                           stop_confirmed=False, stop_pending=None, stopped_tasks=[], terminal_tasks=[]))
+    if team.get("stop_confirmed") is True:
+        return _stop_result(team, changed=False)
     set_board_archived(slug, True)
-    stopped_tasks = []
+    # An already-running native dispatch tick may still be attaching its worker.
+    # Never claim success against an in-flight spawn: leave a durable, retryable receipt.
+    with kbc()._dispatch_tick_lock(kb().kanban_db_path(board=slug)) as held:
+        if not held:
+            return _stop_result(team, changed=first)
+        return _settle_stopped_board(slug, team, actor, first=first)
+
+
+def _settle_stopped_board(slug: str, team: dict, actor: str, *, first: bool) -> dict:
     with board_conn(slug) as conn:
-        append_event(conn, TEAM_EVENT_TASK, "halo_team", {"action": "stopped", "by": actor})
-        for task_id in team.get("tasks") or {}:
-            task = kb().get_task(conn, task_id)
-            if task is None or task.status not in ("running", "ready", "review"):
-                continue
-            executor = task_executor(team, task_id, task.assignee)
-            if task.status in ("running", "review") and executor == "hermes":
-                try:
-                    kb().reclaim_task(conn, task_id, reason=STOP_REASON)
-                except Exception:
-                    logger.warning("halowebui-teams: reclaim failed for %s", task_id, exc_info=True)
-            if is_runner(executor):
-                try:
-                    from .bridge import stop_task_runner
-
-                    stop_task_runner(slug, conn, task_id)
-                except Exception:
-                    logger.warning("halowebui-teams: runner stop failed for %s", task_id, exc_info=True)
-            # No reason on the block: with a reason Kanban synthesizes an extra attempt row for a
-            # task that has no open attempt (the reclaim above closed it), which would show as one
-            # more execution. The reason travels on halo_task_stopped instead.
+        if team.get("stop_pending") is None:
+            pending = []
+            for tid in team.get("tasks") or {}:
+                task = kb().get_task(conn, tid)
+                if task is None or task.status not in ("ready", "running", "review"):
+                    continue
+                from .reclaude import _run_meta
+                runner = task_executor(team, tid, task.assignee)
+                pending.append({"task_id": tid, "runner": runner, "attempt_id": task.current_run_id,
+                                "runner_run_id": str(_run_meta(conn, task.current_run_id).get("runner_run_id") or "")
+                                if is_runner(runner) else "",
+                                "native_pid": getattr(task, "worker_pid", None) if runner == "hermes" else None})
+            team = update_team(slug, lambda rec: rec.update(stop_pending=pending))
+            append_event(conn, TEAM_EVENT_TASK, "halo_team", {"action": "dispatch_stopped", "by": actor})
+        pending = list(team.get("stop_pending") or [])
+        stopped = list(team.get("stopped_tasks") or [])
+        terminal = list(team.get("terminal_tasks") or [])
+        for entry in list(pending):
+            tid = entry["task_id"]
             try:
-                if is_runner(executor):
-                    from .reclaude import close_preserving
-
-                    close_preserving(conn, task.current_run_id, lambda: kb().block_task(conn, task_id))
-                else:
-                    kb().block_task(conn, task_id)
+                outcome = _settle_member_stop(slug, conn, entry, actor)
             except Exception:
-                logger.warning("halowebui-teams: block failed for %s", task_id, exc_info=True)
-            append_event(conn, task_id, "halo_task_stopped", {"by": actor, "reason": STOP_REASON})
-            stopped_tasks.append(task_id)
-    return {"state": "stopped", "changed": True, "stopped_tasks": stopped_tasks}
+                outcome = "unconfirmed"
+                logger.warning("halowebui-teams: stop not confirmed for %s", tid, exc_info=True)
+            if outcome in ("stopped", "terminal"):
+                (terminal if outcome == "terminal" else stopped).append(tid)
+                pending.remove(entry)
+            # Persist per member. Retrying never re-stops a sibling with a receipt.
+            team = update_team(slug, lambda rec: rec.update(stop_pending=pending, stopped_tasks=stopped,
+                                                            terminal_tasks=terminal))
+        if not pending:
+            team = update_team(slug, lambda rec: rec.update(stop_confirmed=True))
+            append_event(conn, TEAM_EVENT_TASK, "halo_team", {"action": "stopped", "by": actor})
+    return _stop_result(team, changed=first)
+
+
+def _public_pending(team: dict) -> list[dict]:
+    return [{k: entry.get(k) or "" for k in ("task_id", "runner", "runner_run_id")}
+            for entry in team.get("stop_pending") or []]
+
+
+def _stop_result(team: dict, *, changed: bool) -> dict:
+    return {"state": "stopped", "changed": changed, "dispatch_stopped": True,
+            "stop_confirmed": team.get("stop_confirmed") is True,
+            "unconfirmed_tasks": _public_pending(team), "stopped_tasks": team.get("stopped_tasks") or [],
+            "terminal_tasks": team.get("terminal_tasks") or []}
+
+
+def _settle_member_stop(slug: str, conn: Any, entry: dict, actor: str) -> str:
+    from . import reclaude
+    task_id, executor = entry["task_id"], entry["runner"]
+    task = kb().get_task(conn, task_id)
+    if not task:
+        return "unconfirmed"
+    if task.status in ("done", "archived"):
+        return "terminal"
+    if task.current_run_id and task.current_run_id != entry.get("attempt_id"):
+        return "unconfirmed"  # a different attempt is not a receipt for this one
+    outcome = "stopped"
+    if is_runner(executor) and (task.status in ("running", "review") or entry.get("runner_run_id")):
+        receipt = reclaude.stop_task(slug, conn, task_id, expected_run=entry.get("runner_run_id") or "")
+        entry["runner_run_id"] = receipt["runner_run_id"]
+        outcome = receipt["outcome"]
+        if outcome == "unconfirmed":
+            return outcome
+    elif executor == "hermes" and (task.status == "running" or (task.status == "review" and task.claim_lock)):
+        if kb().reclaim_task(conn, task_id, reason=STOP_REASON) is False:
+            return "unconfirmed"
+    if executor == "hermes" and entry.get("native_pid"):
+        # Reclaim can release a remote or unsignalable worker's lease. A local PID probe alone
+        # is not evidence about that worker: require Kanban's matching termination report too.
+        report = reclaude._run_meta(conn, entry.get("attempt_id"))
+        if report.get("termination_attempted") is not True or reclaude._pid_alive(entry["native_pid"]):
+            return "unconfirmed"
+    current = kb().get_task(conn, task_id)
+    if current is None:
+        return "unconfirmed"
+    if current.status in ("done", "archived"):
+        return "terminal"
+    # Native reclaim must have released the worker claim before blocking the board item.
+    if executor == "hermes" and current.status == "running":
+        return "unconfirmed"
+    if current.status != "blocked":
+        reclaude.close_preserving(conn, current.current_run_id, lambda: kb().block_task(conn, task_id))
+    current = kb().get_task(conn, task_id)
+    if not current or current.status != "blocked":
+        return "unconfirmed"
+    if outcome == "stopped":
+        append_event(conn, task_id, "halo_task_stopped", {"by": actor, "reason": STOP_REASON})
+    return outcome
 
 
 def retry(team_id: str, task_id: str, *, owner: Optional[str] = None, actor: str = "",

@@ -46,6 +46,12 @@ ASSIGNEE_EXECUTOR = {v: k for k, v in EXECUTOR_ASSIGNEE.items()}
 LEAD_NAME = "team-lead"
 _TEAM_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{7,63}$")
 _meta_lock = threading.RLock()
+# Serialize this gateway's external dispatch tick against stop/control for the same board.
+_board_gates = [threading.RLock() for _ in range(64)]
+
+
+def dispatch_gate(slug: str):
+    return _board_gates[hash(slug) % len(_board_gates)]
 
 
 def kb():

@@ -600,11 +600,11 @@ def _load_dismissed(user_id: str, now: float) -> dict[str, float]:
         return {}
 
 
-def _save_dismissed(user_id: str, keys: list[str], now: float) -> None:
+def _save_dismissed(user_id: str, keys: list[str], now: float) -> bool:
     """Persist dismissed item IDs into ``user.info`` (pruned & bounded)."""
     clean_keys = [str(k).strip() for k in keys if str(k or "").strip()]
     if not clean_keys:
-        return
+        return False
     try:
         from open_webui.models.users import Users
 
@@ -614,9 +614,10 @@ def _save_dismissed(user_id: str, keys: list[str], now: float) -> None:
         if len(current) > DISMISSED_MAX_ITEMS:
             newest = sorted(current.items(), key=lambda kv: kv[1], reverse=True)[:DISMISSED_MAX_ITEMS]
             current = dict(newest)
-        Users.patch_user_info_by_id(user_id, {DISMISSED_INFO_KEY: current})
+        return Users.patch_user_info_by_id(user_id, {DISMISSED_INFO_KEY: current}) is not None
     except Exception:
         log.debug("task_inbox: _save_dismissed failed", exc_info=True)
+        return False
 
 
 def _is_dismissed(item: dict, dismissed: dict[str, float]) -> bool:
@@ -830,178 +831,146 @@ async def _collect_upstream_hermes(
     return attention, running, ended, health
 
 
+async def _stop_inbox_work(request, user, prefix: str, target: str) -> str:
+    """Return stopped only on affirmative evidence; neither hiding nor lack of a handle is proof."""
+    if prefix in ("runner", "runner-stat"):
+        from open_webui.utils.hermes_runner_progress import get_runner_progress, clear_runner_progress
+        from open_webui.utils.hermes_sessions import stop_background_runner
+
+        entry = get_runner_progress(target)
+        if not entry or entry.get("user_id") != user.id:
+            return "unsupported" if prefix == "runner-stat" else "unconfirmed"
+        receipt = await stop_background_runner(request, user, target)
+        if receipt.get("stopped") is True:
+            clear_runner_progress(target)
+            return "stopped"
+        return "unconfirmed"
+
+    if prefix == "team":
+        from open_webui.models.agent_teams import AgentTeams, bucket_of
+        from open_webui.utils.agent_teams import hermes_call, hermes_target
+
+        team = AgentTeams.get(target, user.id)
+        if not team:
+            return "unconfirmed"
+        if bucket_of(team.status, team.phase) in ("done", "ended"):
+            return "ended"
+        if team.status in ("planning", "plan_ready"):
+            updated = AgentTeams.update(target, user.id, expect_status=("planning", "plan_ready"), status="cancelled")
+            return "stopped" if updated else "unconfirmed"
+        if team.status != "running":
+            # A board still being created cannot yet acknowledge a stop.
+            return "unconfirmed"
+        result = await hermes_call(await hermes_target(request, user), "POST", f"/{target}/control",
+                                   json_body={"action": "stop", "actor": getattr(user, "name", "") or ""})
+        if not isinstance(result, dict) or result.get("state") != "stopped" or result.get("stop_confirmed") is not True:
+            return "unconfirmed"  # old plugins acknowledge only that dispatch stopped
+        latest = AgentTeams.get(target, user.id)
+        if latest and bucket_of(latest.status, latest.phase) == "done":
+            return "ended"  # completion won
+        AgentTeams.update(target, user.id, expect_status=("running",), phase="stopped",
+                          finished_at=team.finished_at or int(time.time()))
+        return "stopped"
+
+    if prefix == "video":
+        from open_webui.utils import video_tasks
+
+        task = video_tasks.get_task(user.id, target)
+        if not task:
+            return "unconfirmed"
+        if task.get("state") in ("done", "replied", "failed", "stopped"):
+            return "ended"
+        result = await video_tasks.stop(request, user, target)
+        state = result.get("state")
+        return "stopped" if state == "stopped" else "ended" if state in ("done", "replied", "failed") else "unconfirmed"
+
+    if prefix in ("answer", "discuss"):
+        from open_webui.models.chats import Chats
+        from open_webui.utils import answer_desk, discussion_room
+        from open_webui.utils.mode_illustrate import DRAWING
+
+        chat = Chats.get_chat_by_id_and_user_id(target, user.id)
+        if not chat:
+            return "unconfirmed"
+        module, key = (answer_desk, "answer_desk") if prefix == "answer" else (discussion_room, "discussion_room")
+        live = module.LIVE.get(target)
+        acknowledged = bool(live and live.user_id == user.id and await module.stop_live(target))
+        # A drawing marker is not a task handle. Removing it would only mask a running job.
+        drawing = DRAWING.get(target) or {}
+        if drawing.get("user_id") == user.id and drawing.get("kind") == prefix:
+            return "unconfirmed"
+        if live:
+            if not acknowledged or not live.task or not live.task.done():
+                return "unconfirmed"
+            status = (live.run if prefix == "answer" else live.ask).get("status")
+            if live.task.cancelled() or status == "stopped":
+                return "stopped"
+        else:
+            status = ((chat.meta or {}).get(key) or {}).get("status")
+        return "ended" if status in ("done", "error", "stopped") else "unconfirmed"
+
+    if prefix == "auto":
+        from open_webui.models.auto_routes import AutoRoutes
+
+        if AutoRoutes.update(target, user.id, expect=("routing",), status="cancelled"):
+            return "stopped"
+        row = AutoRoutes.get(target, user.id)
+        return "ended" if row and row.get("status") in ("dispatched", "error", "interrupted", "cancelled") else "unconfirmed"
+
+    if prefix in ("hermes", "chat", "image"):
+        if prefix == "image" and target.startswith("studio:"):
+            return "unsupported"  # no cancellable local chat task
+        from open_webui.models.chats import Chats
+        from open_webui.tasks import list_task_ids_by_chat_id, stop_task
+
+        owned = bool(Chats.get_chat_by_id_and_user_id(target, user.id))
+        if not owned and prefix == "hermes":
+            from open_webui.utils.hermes_agent import list_active_runs
+
+            owned = any(r.get("chat_id") == target for r in list_active_runs(user.id))
+        if not owned:
+            return "unconfirmed"
+        ids = list_task_ids_by_chat_id(target, blocks_completion_only=True)
+        confirmed = bool(ids)
+        for tid in ids:
+            try:
+                receipt = await stop_task(tid)
+                if receipt.get("status") is not True:
+                    confirmed = False
+            except Exception:
+                confirmed = False
+        return "stopped" if confirmed else "unconfirmed"
+    return "unsupported"
+
+
 async def remove_inbox_item(
-    request,
-    user,
-    *,
-    item_id: str,
-    kind: Optional[str] = None,
-    chat_id: Optional[str] = None,
-    run_id: Optional[str] = None,
+    request, user, *, item_id: str, kind: Optional[str] = None, chat_id: Optional[str] = None,
+    run_id: Optional[str] = None, action: str = "legacy",
 ) -> dict:
-    """Stop (when owned & live) and dismiss a task inbox item so unwanted running / pending tasks
-    can be cleaned up directly from the page without deleting chat history."""
+    """Stop and hide are independent. The legacy combined operation fails closed on uncertainty."""
     item_id = str(item_id or "").strip()
     prefix, sep, target = item_id.partition(":")
-    if not sep or not prefix or not target:
-        raise ValueError("invalid task inbox item id")
-
-    stopped = False
-    stop_failed = False
-    dismiss_keys: list[str] = [item_id]
-
+    if not sep or not prefix or not target or action not in ("stop", "hide", "legacy"):
+        raise ValueError("invalid task inbox action")
+    # Only the canonical row id selects work. A stale auxiliary id must never retarget a stop.
+    keys = [item_id]
     if prefix in ("runner", "runner-stat"):
-        rid = str(run_id or target).strip()
-        if rid:
-            dismiss_keys.extend([f"runner:{rid}", f"runner-stat:{rid}"])
-            try:
-                from open_webui.utils.hermes_runner_progress import (
-                    clear_runner_progress,
-                    get_runner_progress,
-                )
-                from open_webui.utils.hermes_sessions import stop_background_runner
-
-                entry = get_runner_progress(rid)
-                if entry and entry.get("user_id") == user.id:
-                    try:
-                        await stop_background_runner(request, user, rid)
-                    except Exception:
-                        # Still running: keep its progress (the chat banner) and say so.
-                        log.debug("task_inbox: stop_background_runner failed for %s", rid, exc_info=True)
-                        stop_failed = True
-                    else:
-                        clear_runner_progress(rid)
-                        stopped = True
-            except Exception:
-                log.debug("task_inbox: runner cleanup failed for %s", rid, exc_info=True)
-
+        keys.extend((f"runner:{target}", f"runner-stat:{target}"))
     elif prefix == "hermes":
-        cid = str(chat_id or target).strip()
-        if cid:
-            dismiss_keys.extend([f"hermes:{cid}", f"chat:{cid}"])
-            try:
-                from open_webui.models.chats import Chats
-                from open_webui.tasks import list_task_ids_by_chat_id, stop_task
-                from open_webui.utils.hermes_agent import list_active_runs
-
-                owns = bool(Chats.get_chat_by_id_and_user_id(cid, user.id)) or any(
-                    r.get("chat_id") == cid for r in list_active_runs(user.id)
-                )
-                if owns:
-                    for tid in list_task_ids_by_chat_id(cid):
-                        try:
-                            await stop_task(tid)
-                            stopped = True
-                        except Exception:
-                            pass
-            except Exception:
-                log.debug("task_inbox: hermes stop failed for %s", cid, exc_info=True)
-
-    elif prefix == "video":
-        cid = str(chat_id or target).strip()
-        if cid:
-            try:
-                from open_webui.utils import video_tasks
-
-                task = video_tasks.get_task(user.id, cid)
-                if task and task.get("state") in ("running", "background"):
-                    await video_tasks.stop(request, user, cid)
-                    stopped = True
-            except Exception:
-                log.debug("task_inbox: video stop failed for %s", cid, exc_info=True)
-
-    elif prefix == "team":
+        keys.append(f"chat:{target}")
+    outcome = "not_requested"
+    if action != "hide":
         try:
-            from open_webui.models.agent_teams import AgentTeams
-
-            team = AgentTeams.get(target)
-            if team and team.user_id == user.id:
-                if team.status in ("planning", "plan_ready", "plan_failed", "start_failed"):
-                    updated = AgentTeams.update(
-                        team.id,
-                        user.id,
-                        expect_status=("planning", "plan_ready", "plan_failed", "start_failed"),
-                        status="cancelled",
-                    )
-                    stopped = updated is not None
-                elif team.status in ("running", "starting") and team.phase not in ("completed", "stopped"):
-                    try:
-                        from open_webui.utils.agent_teams import hermes_call, hermes_target
-
-                        cfg = await hermes_target(request, user)
-                        await hermes_call(
-                            cfg,
-                            "POST",
-                            f"/{team.id}/control",
-                            json_body={"action": "stop", "actor": getattr(user, "name", "") or ""},
-                        )
-                    except Exception:
-                        log.debug("task_inbox: team hermes stop failed for %s", team.id, exc_info=True)
-                    AgentTeams.update(
-                        team.id,
-                        user.id,
-                        phase="stopped",
-                        finished_at=team.finished_at or int(time.time()),
-                    )
-                    stopped = True
+            outcome = await _stop_inbox_work(request, user, prefix, target)
         except Exception:
-            log.debug("task_inbox: team stop failed for %s", target, exc_info=True)
-
-    elif prefix in ("answer", "discuss"):
-        cid = str(chat_id or target).strip()
-        if cid:
-            try:
-                from open_webui.models.chats import Chats
-                from open_webui.utils import answer_desk, discussion_room
-                from open_webui.utils.mode_illustrate import DRAWING
-
-                if Chats.get_chat_by_id_and_user_id(cid, user.id):
-                    mod = answer_desk if prefix == "answer" else discussion_room
-                    stopped = bool(await mod.stop_live(cid))
-                    drawing = DRAWING.get(cid)
-                    if drawing and drawing.get("user_id") == user.id and drawing.get("kind") == prefix:
-                        DRAWING.pop(cid, None)
-                        stopped = True
-            except Exception:
-                log.debug("task_inbox: %s stop failed for %s", prefix, cid, exc_info=True)
-
-    elif prefix == "auto":
-        try:
-            from open_webui.models.auto_routes import AutoRoutes
-
-            row = AutoRoutes.update(target, user.id, expect=("routing",), status="cancelled")
-            stopped = row is not None
-        except Exception:
-            log.debug("task_inbox: auto cancel failed for %s", target, exc_info=True)
-
-    elif prefix in ("chat", "image"):
-        cid = str(chat_id or (target if prefix == "chat" else "")).strip()
-        if cid:
-            try:
-                from open_webui.models.chats import Chats
-                from open_webui.tasks import list_task_ids_by_chat_id, stop_task
-
-                if Chats.get_chat_by_id_and_user_id(cid, user.id):
-                    for tid in list_task_ids_by_chat_id(cid):
-                        try:
-                            await stop_task(tid)
-                            stopped = True
-                        except Exception:
-                            pass
-            except Exception:
-                log.debug("task_inbox: %s stop failed for %s", prefix, cid, exc_info=True)
-
-    # Save dismissal timestamp AFTER stop actions so any newly recorded finished_at / stoppedAt
-    # is <= dismissed_at.
-    _save_dismissed(user.id, list(dict.fromkeys(dismiss_keys)), time.time())
-    return {
-        "status": True,
-        "id": item_id,
-        "stopped": stopped,
-        "stop_failed": stop_failed,
-        "dismissed": True,
-        "cross_channel": prefix == "runner-stat" and not stopped,
-    }
+            log.debug("task_inbox: stop not confirmed for %s", item_id, exc_info=True)
+            outcome = "unconfirmed"
+    hide = action == "hide" or (action == "legacy" and outcome in ("stopped", "ended", "unsupported"))
+    dismissed = hide and _save_dismissed(user.id, list(dict.fromkeys(keys)), time.time())
+    return {"status": bool(dismissed) if hide else outcome in ("stopped", "ended"),
+            "id": item_id, "outcome": outcome, "stopped": outcome == "stopped",
+            "stop_failed": outcome == "unconfirmed", "dismissed": bool(dismissed),
+            "cross_channel": prefix == "runner-stat" and outcome == "unsupported"}
 
 
 async def get_task_inbox(request, user, days: int = DEFAULT_DAYS) -> dict:

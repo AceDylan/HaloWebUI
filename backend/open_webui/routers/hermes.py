@@ -257,7 +257,7 @@ async def remove_hermes_task_inbox_item(
 ):
     """Stop (when owned and live) and dismiss a task from the user's Task Inbox."""
     try:
-        return await remove_inbox_item(
+        result = await remove_inbox_item(
             request,
             user,
             item_id=form_data.id,
@@ -265,8 +265,26 @@ async def remove_hermes_task_inbox_item(
             chat_id=form_data.chat_id,
             run_id=form_data.run_id,
         )
+        if not result["dismissed"]:
+            # Old clients drop the row on any HTTP success.
+            raise HTTPException(409, "任务未移出收件箱，请刷新后查看")
+        return result
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
+
+
+class TaskInboxActionForm(BaseModel):
+    id: str = Field(min_length=1, max_length=160)
+    action: Literal["stop", "hide"]
+
+
+@router.post("/inbox/action")
+async def act_on_hermes_task_inbox_item(request: Request, form_data: TaskInboxActionForm, user=Depends(get_verified_user)):
+    # Different path deliberately: an older backend must never treat hide-only as stop-and-remove.
+    try:
+        return await remove_inbox_item(request, user, item_id=form_data.id, action=form_data.action)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
 
 
 @router.get("/model-options")

@@ -242,40 +242,24 @@ export const getTaskInbox = async (token: string, days = 7): Promise<TaskInboxRe
 	};
 };
 
-export type TaskInboxRemoveResult = {
+export type TaskInboxAction = 'stop' | 'hide';
+export type TaskInboxActionResult = {
 	status: boolean;
 	id: string;
+	outcome: 'stopped' | 'ended' | 'unconfirmed' | 'unsupported' | 'not_requested';
 	stopped: boolean;
-	/** True when the runner could not be stopped (it may still be running). */
-	stop_failed?: boolean;
 	dismissed: boolean;
-	cross_channel?: boolean;
 };
 
-/**
- * Stop (when owned and live) and remove a task from the user's Task Inbox so unwanted
- * running or pending tasks can be cleaned up directly from the page.
- */
-export const removeTaskInboxItem = async (
-	token: string,
-	item: Pick<TaskInboxItem, 'id' | 'kind' | 'chat_id' | 'run_id'>
-): Promise<TaskInboxRemoveResult> => {
-	const res = await fetch(`${WEBUI_API_BASE_URL}/hermes/inbox/remove`, {
-		method: 'POST',
-		headers: jsonHeaders(token),
-		body: JSON.stringify({
-			id: item.id,
-			kind: item.kind,
-			chat_id: item.chat_id ?? null,
-			run_id: item.run_id ?? null
-		})
+/** Do not fall back to /remove: older servers interpreted that as stop *and* hide. */
+export const actOnTaskInboxItem = async (
+	token: string, id: string, action: TaskInboxAction
+): Promise<TaskInboxActionResult> => {
+	const res = await fetch(`${WEBUI_API_BASE_URL}/hermes/inbox/action`, {
+		method: 'POST', headers: jsonHeaders(token), body: JSON.stringify({ id, action })
 	});
-	if (res.status === 401) {
-		throw new HermesSessionExpiredError();
-	}
-	if (!res.ok) {
-		throw await detailOf(res);
-	}
+	if (res.status === 401) throw new HermesSessionExpiredError();
+	if (!res.ok) throw await detailOf(res);
 	return await res.json();
 };
 

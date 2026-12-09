@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('$lib/constants', () => ({ WEBUI_API_BASE_URL: '/api/v1' }));
 
-import { getHermesSessions, getTaskInbox } from './index';
+import { actOnTaskInboxItem, getHermesSessions, getTaskInbox } from './index';
 
 const jsonResponse = (body: unknown, status = 200) =>
 	new Response(JSON.stringify(body), {
@@ -114,5 +114,18 @@ describe('getTaskInbox', () => {
 		expect((await getTaskInbox('tok')).source_status).toBeUndefined();
 		stubFetch({});
 		await expect(getTaskInbox('tok')).rejects.toThrow('数据不完整');
+	});
+});
+
+describe('explicit inbox action', () => {
+	afterEach(() => vi.unstubAllGlobals());
+
+	it('never calls the legacy combined stop-and-hide route when the backend lacks hide', async () => {
+		const fetch = stubFetch({ detail: 'Not Found' }, 404);
+		await expect(actOnTaskInboxItem('tok', 'team:t1', 'hide')).rejects.toBe('Not Found');
+		expect(fetch).toHaveBeenCalledTimes(1);
+		expect(urlOf(fetch).pathname).toBe('/api/v1/hermes/inbox/action');
+		expect(JSON.parse((fetch.mock.calls[0] as unknown as [string, RequestInit])[1].body as string))
+			.toEqual({ id: 'team:t1', action: 'hide' });
 	});
 });

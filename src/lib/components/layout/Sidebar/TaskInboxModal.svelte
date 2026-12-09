@@ -17,7 +17,8 @@
 	import {
 		getTaskInbox,
 		importHermesSession,
-		removeTaskInboxItem,
+		actOnTaskInboxItem,
+		type TaskInboxAction,
 		type InboxSource,
 		type TaskInboxItem,
 		type TaskInboxResponse
@@ -75,7 +76,10 @@
 	let loaded = false;
 	let requestSeq = 0;
 
-	let armedRemoveId: string | null = null;
+	let armedAction = '';
+	let pendingAction: TaskInboxAction | null = null;
+	let modalEpoch = 0;
+	let uncertainIds = new Set<string>();
 	let removingId: string | null = null;
 	let armTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -84,7 +88,7 @@
 			clearTimeout(armTimer);
 			armTimer = null;
 		}
-		armedRemoveId = null;
+		armedAction = '';
 	};
 
 	onDestroy(() => {
@@ -127,11 +131,15 @@
 	}
 	$: if (!show && loaded) {
 		loaded = false;
+		modalEpoch++;
+		removingId = null;
+		pendingAction = null;
 		requestSeq++;
 		loading = false;
 		error = '';
 		inbox = null;
 		lastSuccess = {};
+		uncertainIds = new Set();
 		clearArm();
 	}
 
@@ -219,60 +227,61 @@
 		showHermesSessions.set(true);
 	};
 
-	const removeItem = async (item: TaskInboxItem) => {
+	const canStop = (item: TaskInboxItem) =>
+		item.bucket !== 'ended' && !item.id.startsWith('runner-stat:') &&
+		!item.id.startsWith('image:studio:') && item.kind !== 'session' &&
+		!(item.bucket === 'attention' && item.kind === 'video');
+
+	const actOnItem = async (item: TaskInboxItem, action: TaskInboxAction) => {
 		if (removingId) return;
-		if (armedRemoveId !== item.id) {
+		const key = action + ':' + item.id;
+		if (armedAction !== key) {
 			clearArm();
-			armedRemoveId = item.id;
-			armTimer = setTimeout(() => {
-				armedRemoveId = null;
-				armTimer = null;
-			}, 5000);
+			armedAction = key;
+			armTimer = setTimeout(clearArm, 5000);
 			return;
 		}
 		clearArm();
 		removingId = item.id;
+		pendingAction = action;
+		const token = localStorage.token;
+		const epoch = modalEpoch;
 		try {
-			const res = await removeTaskInboxItem(localStorage.token, item);
-			if (inbox) {
-				const drop = (list: TaskInboxItem[]) =>
-					list.filter(
-						(entry) =>
-							entry.id !== item.id &&
-							!(item.run_id && entry.run_id && entry.run_id === item.run_id)
-					);
-				const attention = drop(inbox.attention);
-				const running = drop(inbox.running);
-				const ended = drop(inbox.ended);
-				inbox = {
-					...inbox,
-					attention,
-					running,
-					ended,
-					counts: {
-						attention: attention.length,
-						running: running.length,
-						ended: ended.length
-					}
-				};
-			}
-			if (item.run_id) {
-				hermesBackgroundRuns.update((runs) => runs.filter((r) => r.run_id !== item.run_id));
-			}
-			refreshHermesActivitySoon(100);
-			if (res.stopped) {
-				toast.success('已停止并删除该任务');
-			} else if (res.stop_failed) {
-				toast.warning('已从列表清理，但没能停止，任务可能仍在运行；请打开对话再停一次');
-			} else if (res.cross_channel) {
-				toast.success('已从列表清理（跨端后台任务如需终止请在发起端执行 /stop）');
+			const res = await actOnTaskInboxItem(token, item.id, action);
+			if (!show || modalEpoch !== epoch || localStorage.token !== token) return;
+			if (action === 'hide') {
+				if (!res.dismissed) throw new Error('未能保存隐藏设置');
+				// Hide only inside this inbox. Keep the actual live run (and its chat banner).
+				requestSeq++; // stale reads started before hiding mustn't put the row back
+				loading = false;
+				if (inbox) {
+					const drop = (list: TaskInboxItem[]) => list.filter((entry) =>
+						entry.id !== item.id && !(item.run_id && entry.run_id === item.run_id));
+					const attention = drop(inbox.attention), running = drop(inbox.running), ended = drop(inbox.ended);
+					inbox = { ...inbox, attention, running, ended,
+						counts: { attention: attention.length, running: running.length, ended: ended.length } };
+				}
+				toast.success('仅从收件箱隐藏，未停止任务');
+			} else if (res.outcome === 'stopped' || res.outcome === 'ended') {
+				uncertainIds.delete(item.id);
+				uncertainIds = new Set(uncertainIds);
+				if (item.run_id) hermesBackgroundRuns.update((runs) => runs.filter((r) => r.run_id !== item.run_id));
+				toast.success(res.outcome === 'ended' ? '任务已结束，无需停止' : '已确认停止');
+				refreshHermesActivitySoon(100);
+				await load(); // reload the truthful state, not an optimistic removal
 			} else {
-				toast.success(item.bucket === 'running' ? '已从进行中删除' : '已从列表清理');
+				uncertainIds = new Set([...uncertainIds, item.id]);
+				toast.warning(res.outcome === 'unsupported' ? '请到发起端停止，或在这里只隐藏' : '停止尚未确认，任务已保留，可刷新或重试');
 			}
 		} catch (e) {
-			toast.error(`没能删除：${(e as Error)?.message ?? e}`);
+			if (!show || modalEpoch !== epoch || localStorage.token !== token) return;
+			if (action === 'stop') uncertainIds = new Set([...uncertainIds, item.id]);
+			toast.error(`${action === 'stop' ? '停止未确认' : '未能隐藏'}：${formatError(e)}`);
 		} finally {
-			removingId = null;
+			if (modalEpoch === epoch) {
+				removingId = null;
+				pendingAction = null;
+			}
 		}
 	};
 </script>
@@ -535,28 +544,23 @@
 								</span>
 							</button>
 
-							{#if item.bucket === 'running' || item.bucket === 'attention'}
-								<button
-									type="button"
-									class="shrink-0 rounded-md px-2 py-1 text-2xs font-medium transition disabled:opacity-50 {armedRemoveId ===
-									item.id
-										? 'bg-red-50 text-red-600 dark:bg-red-950/40 dark:text-red-400'
-										: 'text-gray-400 hover:bg-gray-100 hover:text-red-600 dark:hover:bg-gray-800 dark:hover:text-red-400'}"
-									disabled={removingId === item.id}
-									on:click|stopPropagation={() => removeItem(item)}
-									data-halo-task-inbox-remove={item.id}
-									aria-label={armedRemoveId === item.id
-										? `确认删除 ${item.title}`
-										: `删除 ${item.title}`}
-								>
-									{#if removingId === item.id}
-										删除中…
-									{:else if armedRemoveId === item.id}
-										{item.bucket === 'running' ? '确认删除' : '确认清理'}
-									{:else}
-										{item.bucket === 'running' ? '删除' : '清理'}
+							{#if item.bucket !== 'ended'}
+								<div class="flex shrink-0 flex-col gap-1">
+									{#if canStop(item)}
+										<button type="button" data-halo-task-inbox-stop={item.id}
+											aria-label={`停止 ${item.title}`}
+											class="rounded-md px-2 py-1 text-2xs text-red-600 hover:bg-red-50 disabled:opacity-50 dark:text-red-400 dark:hover:bg-red-950/40"
+											disabled={!!removingId} on:click={() => actOnItem(item, 'stop')}>
+											{pendingAction === 'stop' && removingId === item.id ? '停止中…' : armedAction === 'stop:' + item.id ? '确认停止' : uncertainIds.has(item.id) ? '重试停止' : '停止'}
+										</button>
 									{/if}
-								</button>
+									<button type="button" data-halo-task-inbox-hide={item.id}
+										aria-label={`仅隐藏 ${item.title}`}
+										class="rounded-md px-2 py-1 text-2xs text-gray-500 hover:bg-gray-100 disabled:opacity-50 dark:text-gray-400 dark:hover:bg-gray-800"
+										disabled={!!removingId} on:click={() => actOnItem(item, 'hide')}>
+										{pendingAction === 'hide' && removingId === item.id ? '隐藏中…' : armedAction === 'hide:' + item.id ? '确认仅隐藏' : '仅隐藏'}
+									</button>
+								</div>
 							{/if}
 						</div>
 					{/each}

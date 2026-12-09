@@ -636,3 +636,109 @@ def test_inbox_http_keeps_healthy_sources_and_recovers(monkeypatch):
         recovered = client.get(url).json()
         assert recovered["source_status"] == dict.fromkeys(("telegram", "qqbot", "runner"), "ok")
         assert recovered["counts"] == {"attention": 0, "running": 0, "ended": 0}
+
+
+def test_inbox_stop_and_hide_http(monkeypatch):
+    """An unavailable/partial Hermes can never dismiss a live team, even for old clients."""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from open_webui.routers import hermes
+    from open_webui.utils import agent_teams as service
+    from open_webui.utils.auth import get_verified_user
+
+    app = FastAPI()
+    app.include_router(hermes.router)
+    app.dependency_overrides[get_verified_user] = lambda: SimpleNamespace(id="owner", name="local")
+    team = SimpleNamespace(id="team1", user_id="owner", phase="running", status="running", finished_at=None)
+    response = {"state": "stopped"}  # dispatch-only legacy plugin receipt
+    fail = False
+    calls, updates, hidden = [], [], []
+
+    def get(tid, uid):
+        return team if (tid, uid) == ("team1", "owner") else None
+
+    def update(tid, uid, **fields):
+        updates.append(fields)
+        for f in ("phase", "status"):
+            if f in fields:
+                setattr(team, f, fields[f])
+        return team
+
+    async def target(*args):
+        return object()
+
+    async def control(cfg, method, path, **kwargs):
+        calls.append(path)
+        if fail:
+            raise TimeoutError()
+        return response
+
+    monkeypatch.setattr(service, "hermes_call", control)
+    monkeypatch.setattr(service, "hermes_target", target)
+    monkeypatch.setattr(agent_teams.AgentTeams, "get", get)
+    monkeypatch.setattr(agent_teams.AgentTeams, "update", update)
+    monkeypatch.setattr(task_inbox, "_save_dismissed", lambda u, keys, now: hidden.append(keys) or True)
+    with TestClient(app) as client:
+        def act(action, id="team:team1"):
+            return client.post("/inbox/action", json={"id": id, "action": action}).json()
+
+        for fail, response in [
+            (True, {}), (False, {"state": "stopped"}),
+            (False, {"state": "stopped", "stop_confirmed": False, "unconfirmed_tasks": [{"task_id": "x"}]}),
+        ]:
+            result = act("stop")
+            assert result["outcome"] == "unconfirmed" and not result["stopped"] and not result["dismissed"]
+            assert client.post("/inbox/remove", json={"id": "team:team1"}).status_code == 409
+        assert not hidden and not updates
+        request_count = len(calls)
+        assert act("stop", "team:unowned")["outcome"] == "unconfirmed"
+        assert act("hide")["dismissed"]
+        assert hidden == [["team:team1"]] and len(calls) == request_count and not updates
+        response = {"state": "stopped", "stop_confirmed": True}
+        assert act("stop")["outcome"] == "stopped"
+        assert updates[-1]["phase"] == "stopped" and len(hidden) == 1
+        team.phase = "completed"
+        assert act("stop")["outcome"] == "ended"
+        assert len(calls) == request_count + 1
+        team.status, team.phase = "plan_ready", None
+        assert act("stop")["outcome"] == "stopped"
+        assert updates[-1]["status"] == "cancelled" and len(calls) == request_count + 1
+
+
+def test_false_or_partial_local_task_stop_keeps_item(monkeypatch):
+    from open_webui import tasks
+
+    user = SimpleNamespace(id="u")
+    monkeypatch.setattr(Chats, "get_chat_by_id_and_user_id", lambda cid, uid: cid == "c" and uid == "u")
+    monkeypatch.setattr(tasks, "list_task_ids_by_chat_id", lambda cid, **kw: ["yes", "no"])
+    monkeypatch.setattr(task_inbox, "_save_dismissed", lambda *args: (_ for _ in ()).throw(AssertionError()))
+    stopped = []
+
+    async def stop(tid):
+        stopped.append(tid)
+        return {"status": tid == "yes"}
+
+    monkeypatch.setattr(tasks, "stop_task", stop)
+    for kind in ("chat", "image", "hermes"):
+        res = asyncio.run(task_inbox.remove_inbox_item(None, user, item_id=f"{kind}:c", action="stop"))
+        assert res["outcome"] == "unconfirmed" and res["stopped"] is False and res["dismissed"] is False
+    assert stopped == ["yes", "no"] * 3
+
+
+def test_inbox_does_not_confuse_completed_video_or_detached_drawing_with_stop(monkeypatch):
+    from open_webui.utils.mode_illustrate import DRAWING
+
+    user = SimpleNamespace(id="u")
+    monkeypatch.setattr(video_tasks, "get_task", lambda *a: {"state": "running"})
+
+    async def completed(*a):
+        return {"state": "done"}
+
+    monkeypatch.setattr(video_tasks, "stop", completed)
+    res = asyncio.run(task_inbox.remove_inbox_item(None, user, item_id="video:v", action="stop"))
+    assert res["outcome"] == "ended" and not res["stopped"] and not res["dismissed"]
+    monkeypatch.setattr(Chats, "get_chat_by_id_and_user_id", lambda *a: SimpleNamespace(meta={}))
+    marker = {"kind": "answer", "user_id": "u"}
+    monkeypatch.setitem(DRAWING, "c", marker)
+    res = asyncio.run(task_inbox.remove_inbox_item(None, user, item_id="answer:c", action="stop"))
+    assert res["outcome"] == "unconfirmed" and DRAWING["c"] is marker

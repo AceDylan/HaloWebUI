@@ -13,7 +13,7 @@ vi.mock('$app/navigation', () => nav);
 const api = vi.hoisted(() => ({
 	getTaskInbox: vi.fn(),
 	importHermesSession: vi.fn(),
-	removeTaskInboxItem: vi.fn(),
+	actOnTaskInboxItem: vi.fn(),
 	stopHermesBackgroundRunner: vi.fn()
 }));
 vi.mock('$lib/apis/hermes', () => api);
@@ -47,7 +47,7 @@ beforeEach(() => {
 	nav.goto.mockReset();
 	api.getTaskInbox.mockReset();
 	api.importHermesSession.mockReset();
-	api.removeTaskInboxItem.mockReset();
+	api.actOnTaskInboxItem.mockReset();
 	api.stopHermesBackgroundRunner.mockReset();
 	toast.success.mockReset();
 	toast.error.mockReset();
@@ -183,7 +183,7 @@ describe('TaskInboxModal', () => {
 		expect(nav.goto).toHaveBeenCalledWith('/c/tg-1');
 	});
 
-	it('allows deleting running items (including cross-channel runs) with two-step confirm', async () => {
+	it('allows hiding cross-channel runs without offering to stop them', async () => {
 		const now = Math.floor(Date.now() / 1000);
 		api.getTaskInbox.mockResolvedValue({
 			days: 7,
@@ -208,7 +208,7 @@ describe('TaskInboxModal', () => {
 			ended: [],
 			counts: { attention: 0, running: 1, ended: 0 }
 		});
-		api.removeTaskInboxItem.mockResolvedValue({
+		api.actOnTaskInboxItem.mockResolvedValue({
 			status: true,
 			id: 'runner-stat:20261121-195302-40ec49c5',
 			stopped: false,
@@ -218,26 +218,58 @@ describe('TaskInboxModal', () => {
 
 		await mount();
 		const modal = () => document.body.querySelector('[data-halo-task-inbox-modal]') as any;
-		const btnSel = '[data-halo-task-inbox-remove="runner-stat:20261121-195302-40ec49c5"]';
+		const btnSel = '[data-halo-task-inbox-hide="runner-stat:20261121-195302-40ec49c5"]';
 		await until(() => !!modal().querySelector(btnSel));
 
 		// First click arms confirm without calling API
 		const btn = modal().querySelector(btnSel);
-		expect(btn.textContent.trim()).toBe('删除');
+		expect(btn.textContent.trim()).toBe('仅隐藏');
+		expect(modal().querySelector('[data-halo-task-inbox-stop]')).toBeFalsy();
 		btn.click();
-		await until(() => modal().querySelector(btnSel)?.textContent.trim() === '确认删除');
-		expect(api.removeTaskInboxItem).not.toHaveBeenCalled();
+		await until(() => modal().querySelector(btnSel)?.textContent.trim() === '确认仅隐藏');
+		expect(api.actOnTaskInboxItem).not.toHaveBeenCalled();
 
 		// Second click removes the item
 		modal().querySelector(btnSel).click();
-		await until(() => api.removeTaskInboxItem.mock.calls.length === 1);
-		expect(api.removeTaskInboxItem).toHaveBeenCalledWith(
+		await until(() => api.actOnTaskInboxItem.mock.calls.length === 1);
+		expect(api.actOnTaskInboxItem).toHaveBeenCalledWith(
 			'tok',
-			expect.objectContaining({ id: 'runner-stat:20261121-195302-40ec49c5' })
+			'runner-stat:20261121-195302-40ec49c5', 'hide'
 		);
 		await until(() => !modal().querySelector('[data-halo-task-inbox-item="runner-stat:20261121-195302-40ec49c5"]'));
 		expect(modal().querySelector('[data-halo-task-inbox-empty]').textContent).toContain('当前没有进行中的任务');
 		expect(toast.success).toHaveBeenCalled();
+	});
+
+	it('requires confirmed stop, preserves the retryable row and never treats hide as stop', async () => {
+		const row = { id: 'team:t1', kind: 'team', source: 'web', bucket: 'running', status: 'running',
+			title: '协作', status_label: '进行中', timestamp: 10 };
+		api.getTaskInbox.mockResolvedValue({ days: 7, attention: [], running: [row], ended: [],
+			counts: { attention: 0, running: 1, ended: 0 } });
+		api.actOnTaskInboxItem.mockResolvedValueOnce({ outcome: 'unconfirmed', stopped: false, dismissed: false });
+		await mount();
+		const el = (s: string) => document.body.querySelector(s) as HTMLButtonElement;
+		const stop = () => el('[data-halo-task-inbox-stop="team:t1"]');
+		const hide = () => el('[data-halo-task-inbox-hide="team:t1"]');
+		await until(() => !!stop());
+		stop().click();
+		await until(() => stop().textContent.trim() === '确认停止');
+		stop().click();
+		await until(() => stop().textContent.trim() === '重试停止');
+		expect(api.actOnTaskInboxItem).toHaveBeenCalledWith('tok', 'team:t1', 'stop');
+		expect(toast.warning).toHaveBeenCalled();
+		expect(hide()).toBeTruthy();
+		expect(toast.success).not.toHaveBeenCalled();
+		// Re-read the real list after a successful retry; never infer "deleted".
+		api.actOnTaskInboxItem.mockResolvedValueOnce({ outcome: 'ended', stopped: false, dismissed: false });
+		api.getTaskInbox.mockResolvedValue({ days: 7, attention: [], running: [], ended: [{ ...row, bucket: 'ended' }],
+			counts: { attention: 0, running: 0, ended: 1 } });
+		stop().click();
+		await until(() => stop().textContent.trim() === '确认停止');
+		stop().click();
+		await until(() => toast.success.mock.calls.length > 0);
+		expect(toast.success).toHaveBeenCalledWith('任务已结束，无需停止');
+		expect(api.actOnTaskInboxItem.mock.calls).toEqual([['tok', row.id, 'stop'], ['tok', row.id, 'stop']]);
 	});
 
 	it('shows what a Telegram runner is doing and opens its conversation on click', async () => {

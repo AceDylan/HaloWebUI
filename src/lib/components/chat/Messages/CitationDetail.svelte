@@ -25,7 +25,7 @@
 	/** In the side pane the list takes the pane's height instead of a fixed one. */
 	export let inPane = false;
 
-	let mergedDocuments = [];
+	let mergedDocuments: any[] = [];
 
 	function calculatePercentage(distance: number) {
 		if (typeof distance !== 'number') return null;
@@ -64,7 +64,7 @@
 
 	$: cited = claim ? findCitedParagraph(claim, mergedDocuments) : null;
 	$: citedDocument = cited ? mergedDocuments[cited.documentIndex] : null;
-	$: citedLink = citedDocument && isLinkable(citedDocument)
+	$: citedLink = cited && citedDocument && isLinkable(citedDocument)
 		? citedDocument.metadata?.file_id
 			? getSourceUrl(citedDocument)
 			: paragraphLink(getSourceUrl(citedDocument), cited.paragraph)

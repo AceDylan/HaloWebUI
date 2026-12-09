@@ -32,6 +32,7 @@ from .common import (
     logger,
     member_of,
     now,
+    read_log_tail,
     read_team,
     redact,
     set_board_archived,
@@ -1481,10 +1482,10 @@ def worker_log(slug: str, team: dict, task_id: str, runs: list, assignee: Option
             return {"text": "", "source": executor, "note": f"还没有 {executor} 运行记录"}
         path = RUNNERS[executor].runs_root / str(run_id) / "progress.log"
         try:
-            data = path.read_bytes()[-16000:].decode("utf-8", "replace")
+            data, truncated = read_log_tail(path, 16000)
         except OSError:
             return {"text": "", "source": executor, "note": f"读不到 {executor} 进度日志"}
-        return {"text": redact(data, 16000, one_line=False), "source": f"{executor} {run_id}", "truncated": True}
+        return {"text": redact(data, 16000, one_line=False), "source": f"{executor} {run_id}", "truncated": truncated}
     try:
         text = kb().read_worker_log(task_id, tail_bytes=16000, board=slug) or ""
     except TypeError:

@@ -70,6 +70,8 @@ CLAIM_TTL = 1800
 MAX_CONCURRENT = int(os.environ.get("HALO_TEAMS_RUNNER_MAX") or os.environ.get("HALO_TEAMS_RECLAUDE_MAX") or 1)
 MAX_TURNS = int(os.environ.get("HALO_TEAMS_RECLAUDE_MAX_TURNS", "150") or 150)
 MAX_PROGRESS_EVENTS = 400
+PROGRESS_POLL_BYTES = 256 * 1024
+PROGRESS_LINE_BYTES = 16 * 1024
 LAUNCH_GRACE = 90          # seconds for the run dir to appear after systemd-run
 INTERRUPT_RESUMES = 1      # a runner that died mid-run is resumed this many times per attempt
 _HOME = os.environ.get("HALO_TEAMS_RUNS_HOME", "/root/.hermes")
@@ -346,27 +348,61 @@ def _effective_run(rn: Runner, run_id: str) -> tuple[str, dict]:
     return run_id, meta
 
 
-def _copy_progress(rn: Runner, conn: Any, task_id: str, run_row: int, rmeta: dict, runner_run: str) -> dict:
+def _copy_progress(rn: Runner, conn: Any, task_id: str, run_row: int, rmeta: dict, runner_run: str,
+                   *, final: bool = False) -> dict:
+    """Follow an append-only, newline-delimited progress log; don't reread old bytes on each tick."""
+    written = int(rmeta.get("tool_events") or 0)
+    if written >= MAX_PROGRESS_EVENTS:
+        return {}
     path = rn.runs_root / runner_run / "progress.log"
-    key = f"progress_seen:{runner_run}"
-    seen = int(rmeta.get(key) or 0)
+    seen_key, cursor_key = f"progress_seen:{runner_run}", f"progress_cursor:{runner_run}"
+    seen = int(rmeta.get(seen_key) or 0)  # legacy installs persisted only the number of lines consumed
+    cursor = rmeta.get(cursor_key) or {}
+    events = []
     try:
-        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        with path.open("rb") as handle:
+            st = os.fstat(handle.fileno())
+            file_id = [st.st_dev, st.st_ino]
+            offset = cursor.get("offset", 0)
+            lines = cursor.get("lines", 0)
+            skipping = cursor.get("skipping", False)
+            if cursor and (cursor.get("file") != file_id or st.st_size < offset):
+                offset, lines, seen, skipping = 0, 0, 0, False
+            handle.seek(offset)
+            # A completed run has no next tick: drain the remaining snapshot in bounded chunks.
+            end = st.st_size if final else min(st.st_size, offset + PROGRESS_POLL_BYTES)
+            while offset < end and written + len(events) < MAX_PROGRESS_EVENTS:
+                raw = handle.readline(min(end - offset, PROGRESS_LINE_BYTES + 1))
+                if not raw:  # truncated after fstat
+                    break
+                complete = raw.endswith(b"\n")
+                if skipping:  # the first piece of this oversized line has already been counted
+                    offset += len(raw)
+                    skipping = not complete
+                    continue
+                oversized = len(raw) > PROGRESS_LINE_BYTES and not complete
+                if not complete and not oversized and not (final and offset + len(raw) == st.st_size):
+                    break  # wait for the whole line, including a possibly split UTF-8 character
+                # Keep splitlines semantics for old CR/Unicode-separated records and old line counters.
+                for line in raw.decode("utf-8", "replace").splitlines():
+                    if lines >= seen and written + len(events) < MAX_PROGRESS_EVENTS:
+                        match = _PROGRESS_TOOL_RE.match(line)
+                        if match:
+                            # Never show a partial secret/token just because its line exceeded the bound.
+                            preview = "（超长参数已省略）" if oversized else redact(match.group(4), 160)
+                            events.append({"name": match.group(3).strip()[:60], "preview": preview,
+                                           "runner_run_id": runner_run})
+                    lines += 1
+                offset += len(raw)
+                skipping = oversized
     except OSError:
         return {}
-    fresh = lines[seen:]
-    if not fresh:
+    next_cursor = {"file": file_id, "offset": offset, "lines": lines, "skipping": skipping}
+    if next_cursor == cursor:
         return {}
-    written = int(rmeta.get("tool_events") or 0)
-    for line in fresh:
-        match = _PROGRESS_TOOL_RE.match(line)
-        if not match or written >= MAX_PROGRESS_EVENTS:
-            continue
-        written += 1
-        append_event(conn, task_id, "halo_tool", {"name": match.group(3).strip()[:60],
-                                                  "preview": redact(match.group(4), 160), "runner_run_id": runner_run},
-                     run_id=run_row)
-    return {key: len(lines), "tool_events": written}
+    for event in events:
+        append_event(conn, task_id, "halo_tool", event, run_id=run_row)
+    return {cursor_key: next_cursor, seen_key: max(seen, lines), "tool_events": written + len(events)}
 
 
 def _final_answer(rn: Runner, runner_run: str) -> str:
@@ -449,7 +485,9 @@ def follow(rn: Runner, slug: str, conn: Any, team: dict, task: Any) -> None:
         else:
             kb().heartbeat_claim(conn, task.id, ttl_seconds=CLAIM_TTL, claimer=CLAIMER)
         return
-    updates = _copy_progress(rn, conn, task.id, run_row, rmeta, runner_run)
+    status = str(meta.get("status") or "")
+    alive = status == "running" and _pid_alive(meta.get("runner_pid"))
+    updates = _copy_progress(rn, conn, task.id, run_row, rmeta, runner_run, final=not alive)
     if not rmeta.get("runner_model_final"):  # the model the run reports (Claude: its first event)
         started = rmeta.get("runner_args") or {}
         label, final = runner_registry.model_label(rn.name, rn.runs_root / runner_run, model=started.get("model") or "",
@@ -458,12 +496,10 @@ def follow(rn: Runner, slug: str, conn: Any, team: dict, task: Any) -> None:
             updates = {**(updates or {}), "runner_model": label, "runner_model_final": final}
     if updates:
         rmeta = _set_run_meta(conn, run_row, updates)
-    status = str(meta.get("status") or "")
     auto = str(meta.get("auto_resume") or "")
     if team.get("state") == "stopped":
         return
     if status == "running":
-        alive = _pid_alive(meta.get("runner_pid"))
         if alive:
             kb().heartbeat_claim(conn, task.id, ttl_seconds=CLAIM_TTL, claimer=CLAIMER)
             if rmeta.get("runner_phase") != "running":

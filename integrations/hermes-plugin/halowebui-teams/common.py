@@ -17,6 +17,7 @@ import re
 import threading
 import time
 from contextlib import contextmanager
+from pathlib import Path
 from typing import Any, Callable, Iterator, Optional
 
 logger = logging.getLogger("halowebui_teams")
@@ -163,6 +164,15 @@ def append_event(conn: Any, task_id: str, kind: str, payload: Optional[dict] = N
     """One task_events row in its own transaction (nested-safe)."""
     with kbc().write_txn(conn, allow_nested=True):
         kb()._append_event(conn, task_id, kind, payload, run_id=run_id)
+
+
+def read_log_tail(path: Path, limit: int) -> tuple[str, bool]:
+    """Snapshot a regular log's last bytes without reading its history (or a concurrent append)."""
+    with path.open("rb") as handle:
+        size = handle.seek(0, os.SEEK_END)
+        start = max(0, size - limit)
+        handle.seek(start)
+        return handle.read(size - start).decode("utf-8", "replace"), start > 0
 
 
 def redact(text: Any, limit: int = 500, *, one_line: bool = True) -> str:

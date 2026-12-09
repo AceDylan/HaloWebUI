@@ -47,7 +47,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Optional
 
-from .common import RUNNER_EXECUTORS, logger, redact
+from .common import RUNNER_EXECUTORS, logger, read_log_tail, redact
 
 _HOME = os.environ.get("HALO_TEAMS_RUNS_HOME", "/root/.hermes")
 _SCRIPTS = os.environ.get("HALO_TEAMS_RUNNER_SCRIPTS", "/root/.hermes/scripts")
@@ -1157,7 +1157,8 @@ def run_failure_text(spec: RunnerSpec, run_dir: Path) -> str:
         pass
     if not parts:
         try:
-            parts.append((run_dir / "stderr.log").read_bytes()[-1500:].decode("utf-8", "replace"))
+            tail, _ = read_log_tail(run_dir / "stderr.log", 1500)
+            parts.append(tail)
         except OSError:
             pass
     return "\n".join(parts)

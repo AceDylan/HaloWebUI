@@ -33,13 +33,15 @@
 		listTeamSchedules,
 		repeatTeam,
 		setTeamSchedule,
-		type TeamScheduleListItem
+		type TeamScheduleListItem,
+		type Team
 	} from '$lib/apis/teams';
 	import { config, models } from '$lib/stores';
 	import { handOff, HANDOFF_PATH } from '$lib/utils/handoff';
 	import { isHermesAgentModel } from '$lib/utils/hermes';
 	import { getModelSelectionId } from '$lib/utils/model-identity';
 	import { scheduleOutputDraft } from './schedule-handoff';
+	import { scheduleOutcomes, teamRunState } from './schedule-outcomes';
 	import { scheduleWhen } from '$lib/components/teams/repeat';
 	import ConfirmDialog from '$lib/components/common/ConfirmDialog.svelte';
 	import HaloSelect from '$lib/components/common/HaloSelect.svelte';
@@ -183,6 +185,8 @@
 	// 协作台定时: teams that run again on their own (set on a team's page, 「再来一次」→ 定时).
 	let teamSchedules: TeamScheduleListItem[] = [];
 	let teamBusy: Record<string, string> = {};
+	// last_team belongs to the automatic schedule; repeatTeam returns a separate, new instance.
+	let manualRuns: Record<string, Pick<Team, 'id' | 'status' | 'phase'> | undefined> = {};
 	let removingTeam: TeamScheduleListItem | null = null;
 	let showRemoveTeam = false;
 	const loadTeamSchedules = async () => {
@@ -193,11 +197,12 @@
 			// the Hermes jobs above still show; this list comes back with the next refresh
 		}
 	};
-	const teamAct = async (item: TeamScheduleListItem, key: string, fn: () => Promise<unknown>, ok: string) => {
+	const teamAct = async (item: TeamScheduleListItem, key: string, fn: () => Promise<unknown>, ok?: string) => {
+		if (teamBusy[item.team_id]) return;
 		teamBusy = { ...teamBusy, [item.team_id]: key };
 		try {
 			await fn();
-			toast.success(ok);
+			if (ok) toast.success(ok);
 			await loadTeamSchedules();
 		} catch (e) {
 			toast.error(`${(e as Error)?.message ?? e}`);
@@ -206,7 +211,14 @@
 		}
 	};
 	const runTeamNow = (item: TeamScheduleListItem) =>
-		teamAct(item, 'run', () => repeatTeam(localStorage.token, item.team_id, true), `已开始「${item.team.title}」`);
+		teamAct(item, 'run', async () => {
+			manualRuns = { ...manualRuns, [item.team_id]: undefined };
+			const run = await repeatTeam(localStorage.token, item.team_id, true);
+			manualRuns = { ...manualRuns, [item.team_id]: { id: run.id, status: run.status, phase: run.phase } };
+			const message = `本次协作：${teamRunState(run)}`;
+			if (run.status === 'start_failed' || run.status === 'plan_failed') toast.error(message);
+			else toast.info(message);
+		});
 	const toggleTeam = (item: TeamScheduleListItem) =>
 		teamAct(
 			item,
@@ -227,18 +239,6 @@
 		removingTeam = null;
 		if (item) void teamAct(item, 'remove', () => deleteTeamSchedule(localStorage.token, item.team_id), '已取消定时');
 	};
-	const LAST_STATE: Record<string, string> = {
-		completed: '已完成',
-		running: '进行中',
-		attention: '需要处理',
-		paused: '已暂停',
-		stopped: '已停止',
-		plan_ready: '等你批准',
-		start_failed: '启动失败',
-		cancelled: '已取消'
-	};
-	const lastState = (last: TeamScheduleListItem['last_team']) =>
-		last ? (LAST_STATE[last.status === 'running' ? (last.phase ?? 'running') : last.status] ?? '') : '';
 
 	let timer: ReturnType<typeof setInterval> | null = null;
 	let clock: ReturnType<typeof setInterval> | null = null;
@@ -266,7 +266,6 @@
 
 	$: active = (jobs ?? []).filter((job) => !isEnded(job));
 	$: ended = (jobs ?? []).filter(isEnded);
-	const isFailed = (job: HermesJob) => job.last_status === 'error' || !!job.last_delivery_error;
 	// The one job the page leads with: whichever runs next.
 	// 协作台定时 count too: in the shape the hero reads (times as ISO, no hermes schedule).
 	const iso = (seconds: number | null) => (seconds ? new Date(seconds * 1000).toISOString() : null);
@@ -288,7 +287,8 @@
 			label: '已暂停',
 			value: active.filter(isPaused).length + teamSchedules.filter((item) => !item.enabled).length
 		},
-		{ label: '上次失败', value: active.filter(isFailed).length, alert: true }
+		{ label: '执行失败', value: active.filter((job) => scheduleOutcomes(job).execution === 'failed').length, alert: true },
+		{ label: '投递失败', value: active.filter((job) => scheduleOutcomes(job).delivery === 'failed').length, alert: true }
 	];
 
 	// The dial's ring: a circle of radius 26 in a 64 box, filled as far as the job is from its
@@ -887,7 +887,8 @@
 		{/if}
 		<div class="sch-grid grid gap-3">
 			{#each [...active, ...(showEnded ? ended : [])] as job (job.id)}
-				{@const failed = isFailed(job)}
+				{@const outcome = scheduleOutcomes(job)}
+				{@const failed = outcome.execution === 'failed' || outcome.delivery === 'failed'}
 				{@const state = isRunning(job) ? 'running' : isPaused(job) ? 'paused' : job.state}
 				{@const dial = dialText(scheduleText(job.schedule, job.schedule_display ?? ''))}
 				{@const progress = isEnded(job) || isPaused(job) ? null : cycleProgress(job, now)}
@@ -960,20 +961,13 @@
 						<div>
 							<dt>上次</dt>
 							<dd class="tabular-nums">
-								{#if job.last_run_at}
-									{whenText(job.last_run_at, now)}
-									<span class={failed ? 'text-red-600 dark:text-red-400' : 'text-gray-400'}>
-										{#if failed && (job.failure_streak ?? 0) > 1}
-											· 连续失败 {job.failure_streak} 次
-										{:else}
-											{failed ? '· 失败' : '· 成功'}
-										{/if}
-									</span>
+								{#if outcome.lastAt}
+									{whenText(outcome.lastAt, now)}
 									{#if job.repeat?.completed && !job.repeat.times}
 										<span class="text-gray-400"> · 共 {job.repeat.completed} 次</span>
 									{/if}
 								{:else}
-									<span class="text-gray-400">还没运行过</span>
+									<span class="text-gray-400">{outcome.hasHistory ? '时间未报告' : '还没运行过'}</span>
 								{/if}
 							</dd>
 						</div>
@@ -1010,15 +1004,31 @@
 								</dd>
 							</div>
 						{/if}
-						{#if failed && (job.last_error || job.last_delivery_error)}
-							<div class="is-wide">
-								<dt>原因</dt>
-								<dd
-									class="line-clamp-2 text-red-600 dark:text-red-400"
-									title={job.last_error ?? job.last_delivery_error ?? ''}
-								>
-									{job.last_error ?? `发送失败：${job.last_delivery_error}`}
+						{#if outcome.hasHistory}
+							<div data-schedule-execution>
+								<dt>上次执行</dt>
+								<dd class:text-red-600={outcome.execution === 'failed'}>
+									{outcome.executionLabel}
+									{#if outcome.execution === 'failed' && (job.failure_streak ?? 0) > 1}
+										· 连续失败 {job.failure_streak} 次
+									{/if}
 								</dd>
+							</div>
+							<div data-schedule-delivery>
+								<dt>上次投递</dt>
+								<dd class:text-red-600={outcome.delivery === 'failed'}>{outcome.deliveryLabel}</dd>
+							</div>
+						{/if}
+						{#if outcome.execution === 'failed' && outcome.executionError}
+							<div class="is-wide">
+								<dt>执行错误</dt>
+								<dd class="line-clamp-2 text-red-600 dark:text-red-400" title={outcome.executionError}>{outcome.executionError}</dd>
+							</div>
+						{/if}
+						{#if outcome.deliveryError}
+							<div class="is-wide">
+								<dt>投递错误</dt>
+								<dd class="line-clamp-2 text-red-600 dark:text-red-400" title={outcome.deliveryError}>{outcome.deliveryError}</dd>
 							</div>
 						{/if}
 						{#if isPaused(job) && job.paused_reason}
@@ -1028,22 +1038,27 @@
 							</div>
 						{/if}
 						<div>
-							<dt>结果</dt>
+							<dt>结果去向</dt>
 							<dd>{deliverText(job.deliver)}</dd>
 						</div>
 					</dl>
 
+					{#if outcome.delivery === 'failed'}
+						<p class="text-xs text-gray-600 dark:text-gray-400">可以先查看已保存结果。重新执行会再做一次任务，不是补发。</p>
+					{/if}
 					<div class="sch-actions">
 						{#if !isEnded(job)}
 							<button
 								type="button"
-								class="sch-action is-primary"
+								class="sch-action"
+								class:is-primary={outcome.delivery !== 'failed'}
 								disabled={!!busy[job.id] || isRunning(job)}
+								title={outcome.delivery === 'failed' ? '重新执行任务，不是补发已有结果' : undefined}
 								on:click={() => act(job, 'run')}
 								data-schedule-run
 							>
 								<Play class="size-3.5" strokeWidth={2.25} />
-								<span>{busy[job.id] === 'run' ? '启动中…' : '立即运行'}</span>
+								<span>{busy[job.id] === 'run' ? '启动中…' : outcome.delivery === 'failed' ? '重新执行' : '立即运行'}</span>
 							</button>
 							<button
 								type="button"
@@ -1063,12 +1078,13 @@
 						<button
 							type="button"
 							class="sch-action"
+							class:is-primary={outcome.delivery === 'failed'}
 							aria-expanded={!!open[job.id]}
 							on:click={() => toggleOutputs(job)}
 							data-schedule-outputs
 						>
 							<FileText class="size-3.5" strokeWidth={2.25} />
-							<span>{open[job.id] ? '收起产出' : '最近产出'}</span>
+							<span>{open[job.id] ? '收起产出' : outcome.delivery === 'failed' ? '查看已保存结果' : '最近产出'}</span>
 						</button>
 						<button
 							type="button"
@@ -1116,7 +1132,7 @@
 											<ChevronRight class="sch-output-chevron size-3.5" strokeWidth={2.25} />
 											<span class="tabular-nums">{outputTime(item.name)}</span>
 											{#if item.truncated}
-												<span class="sch-tag is-muted">太长，只显示前一部分</span>
+												<span class="sch-tag is-muted">截断预览 · 非全文</span>
 											{/if}
 										</summary>
 										<div class="sch-output-body">
@@ -1162,6 +1178,7 @@
 			<div class="sch-grid grid gap-3">
 				{#each teamSchedules as item (item.team_id)}
 					{@const state = item.enabled ? 'scheduled' : 'paused'}
+					{@const manual = manualRuns[item.team_id]}
 					<article class="sch-panel sch-card min-w-0" class:is-failed={!!item.last_error} data-team-schedule={item.team_id}>
 						<div class="flex items-start gap-2">
 							<a
@@ -1190,13 +1207,19 @@
 									{#if item.last_run_at}
 										{scheduleWhen(item.last_run_at)}
 										{#if item.last_team}
-											· <a class="hover:underline" href="/teams/{item.last_team.id}">{lastState(item.last_team) || '查看'}</a>
+											· <a class="hover:underline" href="/teams/{item.last_team.id}">{teamRunState(item.last_team)}</a>
 										{/if}
 									{:else}
 										<span class="text-gray-400">还没运行过</span>
 									{/if}
 								</dd>
 							</div>
+							{#if manual}
+								<div class="is-wide" data-team-manual-receipt>
+									<dt>本次手动运行</dt>
+									<dd role="status">返回时：{teamRunState(manual)} · <a class="underline" href="/teams/{encodeURIComponent(manual.id)}">查看本次协作</a></dd>
+								</div>
+							{/if}
 							{#if item.last_error}
 								<div class="is-wide">
 									<dt>提示</dt>
@@ -1932,6 +1955,12 @@
 			flex-direction: row;
 			align-items: center;
 			justify-content: space-between;
+		}
+		.sch-hero-side, .sch-stats {
+			flex-wrap: wrap;
+		}
+		.sch-stats {
+			gap: 0.5rem 0.875rem;
 		}
 		.sch-stats > div {
 			text-align: left;

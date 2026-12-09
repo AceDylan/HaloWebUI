@@ -1,4 +1,5 @@
 import { WEBUI_API_BASE_URL } from '$lib/constants';
+import type { VaultVerification } from '$lib/utils/vault-verification';
 import type { DecisionTrace } from '$lib/apis/decision-model';
 import type { AssistantChoice } from '$lib/apis/assistant-library';
 import { pageQuery, type PageQuery } from '$lib/apis/paging';
@@ -113,7 +114,7 @@ export type ModeCard = {
 	endedAt?: number;
 };
 
-export type VaultNote = { n: number; path: string; title: string; excerpt?: string };
+export type VaultNote = { n: number; path: string; title: string; excerpt?: string; verificationStatus?: VaultVerification };
 
 export type LocalInspectSource = { kind: 'file' | 'search' | 'command'; path: string };
 

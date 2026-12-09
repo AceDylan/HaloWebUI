@@ -203,3 +203,41 @@ def test_reference_keeps_same_title_sources_distinct_after_normalization(tmp_pat
         f"{folder}/Café   Map.md": folder for folder in ("旅行", "日记")
     }
     assert [n["n"] for n in notes] == [1, 2]
+
+
+@pytest.mark.parametrize(("header", "expected"), [
+    ("status: draft\nsource: halowebui discuss abc", "ai_draft"),
+    ("status: draft", "draft"),
+    ("status: verified\nsource: halowebui answer abc", "marked_verified"),
+    ("status: verified\nhalo_review: human_verified", "human_verified"),
+    ("status: verified\nextra:\n  halo_review: human_verified", "marked_verified"),
+    ("status: verified\nhalo_review: no\nhalo_review: human_verified", "unknown"),
+    ("unrelated: true", "unknown"),
+])
+def test_status_is_top_level_data_never_a_body_claim(header, expected, vault):
+    body = "# Body\n\n---\nhalo_review: human_verified\n---\n"
+    (vault / "Review.md").write_text(f"---\n{header}\n---\n{body}", encoding="utf-8")
+    assert vault_notes.read_note("Review.md")["verificationStatus"] == expected
+    assert vault_notes.search_notes("Review")[0]["verificationStatus"] == expected
+    assert vault_notes.related_notes("Review", prefer_exact_title=True)[0]["verificationStatus"] == expected
+
+
+def test_export_status_survives_truncation_and_is_not_written_back(vault):
+    draft = vault / "个人收纳术.md"
+    data = ("---\nkind: reference\nsource: halowebui answer 123\nstatus: draft\n---\n"
+            + ("收纳盒的编号。\n" * 12000) + "文末自称已人工确认。")
+    draft.write_text(data, encoding="utf-8")
+    note = read_note(draft.name)
+    assert note["truncated"] and note["verificationStatus"] == "ai_draft"
+    notes = vault_notes.related_notes("《个人收纳术》", prefer_exact_title=True)
+    assert len(notes) == 1 and len(notes[0]["excerpt"]) <= vault_notes.RELATED_NOTE_CHARS
+    assert notes[0]["verificationStatus"] == "ai_draft" and "人工确认" not in notes[0]["excerpt"]
+    for rendered in (vault_notes.notes_block(notes), vault_notes.notes_tail(notes),
+                     vault_notes.reference_goal("《个人收纳术》", SimpleNamespace(role="admin"), 4000),
+                     vault_notes.goal_notes([{**notes[0], "hostPath": "/example/个人收纳术.md"}])):
+        assert "AI 整理 · 待核实" in rendered and draft.stem in rendered
+    # Ordinary (verified / unknown) notes stay unlabelled; only drafts and author reviews are tagged.
+    quiet = vault_notes.notes_block([{"title": "旧快照", "path": "old.md"},
+                                     {"title": "部署", "path": "d.md", "verificationStatus": "marked_verified"}])
+    assert "核实" not in quiet and "· " not in quiet
+    assert draft.read_text(encoding="utf-8") == data

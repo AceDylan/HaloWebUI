@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { vaultVerificationLabel } from '$lib/utils/vault-verification';
 	import { slide } from 'svelte/transition';
 
 	import type { VaultNote } from '$lib/apis/discussions';
@@ -34,7 +35,12 @@
 				>
 			</button>
 			{#each notes as note (note.path)}
-				<span class="dc-chip max-w-[14rem] truncate" title={note.path}>{note.title}</span>
+				<span class="dc-chip inline-flex max-w-full flex-wrap items-center gap-1" title={note.path}>
+					<span class="max-w-[14rem] truncate">{note.title}</span>
+					{#if vaultVerificationLabel(note.verificationStatus)}
+						<span class="text-xs text-gray-500 dark:text-gray-400" data-vault-review>{vaultVerificationLabel(note.verificationStatus)}</span>
+					{/if}
+				</span>
 			{/each}
 		</div>
 		{#if open}

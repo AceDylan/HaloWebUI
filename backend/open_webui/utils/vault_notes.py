@@ -16,6 +16,8 @@ from pathlib import Path
 from typing import Literal, Optional
 from urllib.parse import quote
 
+import yaml
+
 from open_webui.env import SRC_LOG_LEVELS
 
 log = logging.getLogger(__name__)
@@ -29,6 +31,62 @@ SEARCH_LIMIT = 12
 SNIPPET_CHARS = 90
 VIDEO_IDEAS_DIR = Path("知识库", "视频选题")
 _FRONTMATTER_RE = re.compile(r"\A---\n.*?\n---\n", re.S)
+
+
+# Data, not a trust score: no model, vault write, or review inference on retrieval.
+_HEADER_LIMIT = 4096
+_VERIFICATION_LABEL = {
+    "ai_draft": "AI 整理 · 待核实",
+    "draft": "草稿 · 待核实",
+    "human_verified": "笔记作者标记：已人工核实",
+    # Agent notes are almost all status: verified; the ordinary cases carry no label.
+    "marked_verified": "",
+    "unknown": "",
+}
+
+
+def _verification(text: str) -> str:
+    header = _FRONTMATTER_RE.match(text, 0, _HEADER_LIMIT)
+    if not header:
+        return "unknown"
+    try:
+        # Inspect only top-level scalar fields; never construct objects or expand nested aliases.
+        mapping = yaml.compose(header.group()[4:-4], Loader=yaml.BaseLoader)
+    except (yaml.YAMLError, RecursionError):
+        return "unknown"
+    if not isinstance(mapping, yaml.MappingNode):
+        return "unknown"
+    fields = {}
+    for key, value in mapping.value:
+        if isinstance(key, yaml.ScalarNode) and key.value in {"status", "source", "halo_review"}:
+            if key.value in fields or not isinstance(value, yaml.ScalarNode):
+                return "unknown"
+            fields[key.value] = value.value.strip().lower()
+    if fields.get("halo_review") == "human_verified":
+        return "human_verified"
+    if fields.get("status") == "draft":
+        ai = re.match(r"^halowebui (answer|discuss)(?:\s|$)", fields.get("source", ""))
+        return "ai_draft" if ai else "draft"
+    return "marked_verified" if fields.get("status") == "verified" else "unknown"
+
+
+def _verification_label(note: dict) -> str:
+    key = note.get("verificationStatus")
+    return _VERIFICATION_LABEL.get(key if isinstance(key, str) else "unknown", _VERIFICATION_LABEL["unknown"])
+
+
+def _label_tag(note: dict, template: str) -> str:
+    """``template`` filled with the note's label, or "" when the note carries none."""
+    label = _verification_label(note)
+    return template.format(label) if label else ""
+
+
+def _header_status(path: Path) -> str:
+    try:
+        with path.open(encoding="utf-8", errors="replace") as stream:
+            return _verification(stream.read(_HEADER_LIMIT))
+    except OSError:
+        return "unknown"
 
 
 class VaultError(Exception):
@@ -119,6 +177,7 @@ def search_notes(query: str, limit: int = SEARCH_LIMIT, *, video_ideas_only: boo
             "folder": rel.rsplit("/", 1)[0] if "/" in rel else "",
             "snippet": "" if video_ideas_only else snippet,
             "updated_at": int(mtime),
+            **({} if video_ideas_only else {"verificationStatus": _header_status(root / rel)}),
         }
         for _score, mtime, rel, snippet in scored[: max(1, min(limit, 50))]
     ]
@@ -166,6 +225,7 @@ def read_note(rel: str) -> dict:
         "path": rel,
         "title": _title(rel),
         "content": body[:MAX_NOTE_CHARS],
+        "verificationStatus": _verification(text),
         "truncated": len(body) > MAX_NOTE_CHARS,
         "size": len(text.encode("utf-8")),
         # where hermes (on the host) finds it; None without the Hub's vault setting
@@ -192,7 +252,7 @@ _STOP = {
     "当前", "现在", "帮我", "请问", "需要", "问题", "一些", "哪些", "哪个", "以及", "还是", "或者",
     "the", "and", "for", "how", "what", "why", "is", "are", "my", "to", "of", "in", "a", "an",
 }
-_text_cache: dict[str, tuple[float, str]] = {}
+_text_cache: dict[str, tuple[float, str, str]] = {}
 
 
 def _modes_enabled() -> bool:
@@ -227,18 +287,19 @@ def _bridges(runs: list[str], known) -> set[str]:
     return out
 
 
-def _note_text(rel: str, path: Path, mtime: float) -> str:
+def _note_record(path: Path, mtime: float) -> tuple[float, str, str]:
     # A different configured vault may have the same relative name and mtime.
     key = str(path.absolute())
     cached = _text_cache.get(key)
     if cached and cached[0] == mtime:
-        return cached[1]
+        return cached
     try:
-        text = _FRONTMATTER_RE.sub("", path.read_text(encoding="utf-8", errors="replace"), count=1)
+        raw = path.read_text(encoding="utf-8", errors="replace")
     except OSError:
-        text = ""
-    _text_cache[key] = (mtime, text)
-    return text
+        raw = ""
+    record = (mtime, _FRONTMATTER_RE.sub("", raw, count=1), _verification(raw))
+    _text_cache[key] = record
+    return record
 
 
 def _excerpt(text: str, weights: dict[str, float]) -> str:
@@ -265,17 +326,19 @@ def _title_key(text: str) -> str:
 
 
 def _related_hit(rel: str, path: Path, mtime: float, weights: dict, host: str | None, n: int) -> dict:
+    _, body, status = _note_record(path, mtime)
     return {
         "n": n,
         "path": rel,
         "title": _title(rel),
-        "excerpt": _excerpt(_note_text(rel, path, mtime), weights),
+        "excerpt": _excerpt(body, weights),
+        "verificationStatus": status,
         "hostPath": f"{host}/{rel}" if host else None,
     }
 
 
 def related_notes(question: str, limit: int = RELATED_LIMIT, *, prefer_exact_title: bool = False) -> list[dict]:
-    """The notes most related to ``question`` — ``{"n", "path", "title", "excerpt", "hostPath"}``
+    """The notes most related to ``question`` — ``{"n", "path", "title", "excerpt", "verificationStatus", "hostPath"}``
     — or [] when the vault is off or nothing covers enough of the question. Words are weighted by
     how rare they are in the vault; a word in a note's name or folder counts three times."""
     root = vault_dir()
@@ -303,7 +366,7 @@ def related_notes(question: str, limit: int = RELATED_LIMIT, *, prefer_exact_tit
             ]
     if not terms:
         return []
-    notes = [(rel, _title(rel).lower() + " " + rel.lower(), _note_text(rel, path, mtime).lower())
+    notes = [(rel, _title(rel).lower() + " " + rel.lower(), _note_record(path, mtime)[1].lower())
              for rel, path, mtime in entries]
     df = {t: sum(1 for _, name, body in notes if t in name or t in body) for t in terms}
     terms -= _bridges(runs, lambda pair: pair in _STOP or df.get(pair, 0) > 0)
@@ -356,12 +419,12 @@ def notes_block(notes: list[dict]) -> str:
         return ""
     parts = [
         "Notes from the user's own knowledge base (their Obsidian vault: their projects, servers and earlier "
-        "decisions) that look related to this question. They describe the user's own setup, so prefer them over "
-        "general knowledge on those points, but they can be outdated or only partly relevant; ignore those that do "
+        "decisions) that look related to this question. A note is a reference, not independent verification. "
+        "Keep drafts and unknown review status distinct from human-reviewed claims. Notes can be outdated; ignore those that do "
         "not bear on the question. When you rely on one, name it as 《title》:"
     ]
     for note in notes:
-        parts.append(f"《{note['title']}》 ({note['path']})\n{note.get('excerpt') or ''}")
+        parts.append(f"《{note['title']}》 ({note['path']}){_label_tag(note, ' · {}')}\n{note.get('excerpt') or ''}")
     return "\n\n".join(parts)
 
 
@@ -369,7 +432,7 @@ def notes_tail(notes: list[dict]) -> str:
     """The notes a result used, listed under it like its web sources."""
     if not notes:
         return ""
-    lines = [f"- 《{n['title']}》 `{n['path']}`" for n in notes]
+    lines = [f"- 《{n['title']}》 `{n['path']}`{_label_tag(n, ' · {}')}" for n in notes]
     return "\n\n---\n**笔记库参考**\n\n" + "\n".join(lines)
 
 
@@ -380,7 +443,7 @@ def goal_notes(notes: list[dict]) -> str:
         return ""
     # The Hermes plugin (halowebui-teams workflow.py NOTES_MARK) tells the goal from its notes by this opening.
     return ("\n\n笔记库里可能相关的笔记（用户自己的知识库，宿主机只读路径，按需阅读；可能过时，以实际系统为准）：\n"
-            + "\n".join(f"- {n['title']}：{n['hostPath']}" for n in rows))
+            + "\n".join(f"- {n['title']}{_label_tag(n, '（{}）')}：{n['hostPath']}" for n in rows))
 
 
 def with_goal_notes(goal: str, user, question: str, max_chars: int) -> str:
@@ -410,7 +473,7 @@ def reference_goal(goal: str, user, max_chars: int) -> str:
         # Links only when the existing Hub note integration is configured.
         origin = hub_origin() if note.get("hostPath") else None
         source = f"{origin}/?note={quote(rel, safe='')}#vault" if origin else rel
-        entry = f"\n来源：{source}\n摘录：{note['excerpt'][:500]}"
+        entry = f"\n来源：{source}{_label_tag(note, chr(10) + '资料标记：{}')}\n摘录：{note['excerpt'][:500]}"
         extra = (heading if result == goal else "") + entry
         if len(result) + len(extra) <= min(4000, max_chars):  # Hermes board goal limit
             result += extra

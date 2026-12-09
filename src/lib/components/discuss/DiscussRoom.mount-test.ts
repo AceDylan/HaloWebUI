@@ -453,12 +453,13 @@ describe('DiscussRoom', () => {
 		const ask = runningAsk();
 		Object.assign(ask, {
 			status: 'done',
-			research: { status: 'done', queries: ['q'], sources: [{ n: 1, title: 'PG 文档', url: 'https://www.postgresql.org/docs/', excerpt: '…' }] },
+			research: { status: 'done', queries: ['q'], sources: [{ n: 1, title: 'PG 文档', url: 'https://www.postgresql.org/docs/', excerpt: '…' }, { n: 2, title: '未采用', url: 'https://unused.example/', excerpt: '' }] },
+			notes: [{ n: 1, title: '选型', path: '项目/选型.md', excerpt: '工作笔记', verificationStatus: 'ai_draft' }],
 			turns: [
 				{ id: 'r1-s1', round: 1, seat: 's1', status: 'done', content: '选 Postgres' },
 				{ id: 'r1-s2', round: 1, seat: 's2', status: 'done', content: '同意' }
 			],
-			conclusion: { status: 'done', model: 'm-b', name: 'claude-chat', content: '## 结论\n用 Postgres [1]。' }
+			conclusion: { status: 'done', model: 'm-b', name: 'claude-chat', content: '## 结论\n用 Postgres [1]。参见《选型》。' }
 		});
 		api.getDiscussion.mockResolvedValue({ ...discussion(ask), title: '数据库选型' });
 		stores.config.set({ hermes_agent_model_ids: ['hermes-agent'], features: { enable_agent_teams: true } } as any);
@@ -473,6 +474,19 @@ describe('DiscussRoom', () => {
 		expect(toChat.to).toBe('chat');
 		expect(toChat.text).toContain('问题：小团队的内部工具用 Postgres 还是 MongoDB？');
 		expect(toChat.text).toContain('用 Postgres [1]。');
+		expect(toChat.send).toBe(false);
+		expect(toChat.text).toContain('[1] PG 文档 https://www.postgresql.org/docs/');
+		expect(toChat.text).not.toContain('unused.example');
+		expect(toChat.text).toContain('《选型》 · AI 整理 · 待核实');
+		expect(target.querySelector('[data-vault-review]')?.textContent).toBe('AI 整理 · 待核实');
+
+		(target.querySelector('[data-discuss-to-answer]') as any).click();
+		expect(nav.goto).toHaveBeenLastCalledWith('/answer');
+		const toAnswer = JSON.parse(sessionStorage.getItem('halo.handoff')!);
+		expect(toAnswer).toMatchObject({ to: 'answer', send: false, text: ask.question });
+		expect(toAnswer.context).toContain('[1] PG 文档 https://www.postgresql.org/docs/');
+		expect(toAnswer.context).not.toContain('unused.example');
+		expect(toAnswer.context).toContain('《选型》 · AI 整理 · 待核实');
 		expect(toChat.from).toEqual({ kind: 'discuss', id: 'chat1', title: '数据库选型' });
 
 		(target.querySelector('[data-discuss-to-team]') as any).click();

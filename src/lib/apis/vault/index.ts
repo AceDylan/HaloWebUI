@@ -2,7 +2,10 @@ import { WEBUI_API_BASE_URL } from '$lib/constants';
 
 // Obsidian 笔记 for the composer's # list and one-click saving (admin only; backend routers/vault.py).
 
+import { vaultVerificationLabel, type VaultVerification } from '$lib/utils/vault-verification';
+
 export type VaultNoteHit = {
+	verificationStatus?: VaultVerification;
 	path: string;
 	title: string;
 	folder: string;
@@ -11,6 +14,7 @@ export type VaultNoteHit = {
 };
 
 export type VaultNote = {
+	verificationStatus?: VaultVerification;
 	path: string;
 	title: string;
 	content: string;
@@ -93,7 +97,7 @@ export const vaultNoteAttachment = (note: VaultNote) => ({
 	status: 'processed',
 	docs: [
 		{
-			content: note.truncated ? `${note.content}\n\n（笔记太长，后面的部分没有附上）` : note.content,
+			content: `${vaultVerificationLabel(note.verificationStatus) ? `资料标记：${vaultVerificationLabel(note.verificationStatus)}\n\n` : ''}${note.content}${note.truncated ? '\n\n（笔记太长，后面的部分没有附上）' : ''}`,
 			metadata: { source: `Obsidian 笔记：${note.path}`, name: note.title }
 		}
 	]

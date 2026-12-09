@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { getContext, onDestroy, onMount, tick } from 'svelte';
 	import { folders, user } from '$lib/stores';
+	import { vaultVerificationLabel } from '$lib/utils/vault-verification';
 	import { getVaultNote, searchVaultNotes, vaultNoteAttachment } from '$lib/apis/vault';
 	import { getFolders } from '$lib/apis/folders';
 	import { searchKnowledgeBases, searchKnowledgeFiles } from '$lib/apis/knowledge';
@@ -190,7 +191,7 @@
 					id: `vault:${note.path}`,
 					name: note.title,
 					path: note.path,
-					description: note.snippet || note.folder,
+					description: [vaultVerificationLabel(note.verificationStatus), note.snippet || note.folder].filter(Boolean).join(' · '),
 					type: 'vault_note'
 				}))
 			: [];

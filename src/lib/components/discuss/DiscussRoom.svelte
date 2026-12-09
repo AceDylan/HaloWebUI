@@ -40,6 +40,7 @@
 	import { currentStep, reportStep, shortId, type RunStep, type RunTone, type TelemetryItem } from '$lib/components/starcore/run-model';
 	import ConclusionCard from './ConclusionCard.svelte';
 	import ResearchPanel from './ResearchPanel.svelte';
+	import { discussionDraft } from './citation-handoff';
 	import VaultNotesPanel from './VaultNotesPanel.svelte';
 	import LocalInspectPanel from './LocalInspectPanel.svelte';
 	import SeatAssistants from './SeatAssistants.svelte';
@@ -427,7 +428,7 @@
 		if (!last) return;
 		handOff(typeof sessionStorage === 'undefined' ? null : sessionStorage, {
 			to: 'chat',
-			text: `接着这次多模型讨论聊。\n\n问题：${last.question}\n\n讨论结论：\n${last.conclusion.content}\n\n我想继续问：`,
+			text: discussionDraft(last, 'chat'),
 			from: { kind: 'discuss', id: chatId, title }
 		});
 		goto(HANDOFF_PATH.chat);
@@ -453,7 +454,7 @@
 		handOff(typeof sessionStorage === 'undefined' ? null : sessionStorage, {
 			to: 'answer',
 			text: last.question,
-			context: `多模型讨论的结论：\n${last.conclusion.content}`,
+			context: discussionDraft(last, 'answer'),
 			from: { kind: 'discuss', id: chatId, title }
 		});
 		goto(HANDOFF_PATH.answer);

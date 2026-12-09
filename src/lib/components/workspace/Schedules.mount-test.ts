@@ -15,6 +15,10 @@ const api = vi.hoisted(() => ({
 	getHermesJobOutputs: vi.fn()
 }));
 vi.mock('$lib/apis/hermes', () => api);
+const teams = vi.hoisted(() => ({
+	listTeamSchedules: vi.fn(), repeatTeam: vi.fn(), setTeamSchedule: vi.fn(), deleteTeamSchedule: vi.fn()
+}));
+vi.mock('$lib/apis/teams', () => teams);
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() }));
 vi.mock('svelte-sonner', () => ({ toast }));
 const nav = vi.hoisted(() => ({ goto: vi.fn() }));
@@ -379,4 +383,67 @@ it('keeps the refreshed output when a pre-run request finishes later', async () 
 	release([]);
 	await sleep(10);
 	expect(row.textContent).toContain('new result');
+});
+
+
+describe('schedule receipts', () => {
+	it('opens saved output after delivery failure without running the job or redelivering anything', async () => {
+		api.listHermesJobs.mockResolvedValue([{ ...JOBS[0], last_delivery_error: '收件端不可用' }]);
+		api.getHermesJobOutputs.mockResolvedValue([{ name: '最近产出.md', content: '一小段文字', size: 9999, truncated: true }]);
+		await mount();
+		const row = card(JOBS[0].id);
+		expect(row.querySelector('[data-schedule-execution]').textContent).toContain('执行成功');
+		expect(row.querySelector('[data-schedule-delivery]').textContent).toContain('投递失败');
+		expect(row.textContent).toContain('收件端不可用');
+		expect(target.querySelector('.sch-stats').textContent).toMatch(/执行失败\s*0\s*投递失败\s*1/);
+		expect(row.querySelector('[data-schedule-run]').textContent.trim()).toBe('重新执行');
+		const outputs = row.querySelector('[data-schedule-outputs]');
+		expect(outputs.textContent.trim()).toBe('查看已保存结果');
+		outputs.click();
+		await until(() => row.textContent.includes('一小段文字'));
+		expect(row.textContent).toContain('截断预览 · 非全文');
+		expect(api.getHermesJobOutputs).toHaveBeenCalledWith('tok', JOBS[0].id, 3);
+		expect(api.hermesJobAction).not.toHaveBeenCalled();
+	});
+
+	it('does not treat a timestamp, a destination or the next running job as proof of success', async () => {
+		api.listHermesJobs.mockResolvedValue([{ ...JOBS[0], last_status: null, latest_execution: {
+			status: 'running', started_at: '2099-10-12T07:00:00+08:00', delivery_outcome: 'delivered'
+		} }]);
+		await mount();
+		const row = card(JOBS[0].id);
+		expect(row.querySelector('[data-schedule-execution]').textContent).toContain('执行状态未报告');
+		expect(row.querySelector('[data-schedule-delivery]').textContent).toContain('未收到投递回执');
+	});
+
+	it.each([
+		['plan_ready', '等你批准'], ['start_failed', '启动失败'], ['running', '进行中']
+	])('links the actual new manual team when the API returns %s', async (status, label) => {
+		const { config } = await import('$lib/stores');
+		config.set({ features: { enable_agent_teams: true } } as never);
+		teams.repeatTeam.mockReset().mockResolvedValue({ id: 'manual-instance', status, phase: null });
+		teams.listTeamSchedules.mockResolvedValue({ schedules: [{
+			team_id: 'template', enabled: true, label: '每天 08:00', last_run_at: 1730111111,
+			team: { id: 'template', title: '早报', goal: '做份早报' },
+			last_team: { id: 'previous-auto-instance', status: 'running', phase: 'completed' }
+		}] });
+		try {
+			await mount();
+			const row = target.querySelector('[data-team-schedule="template"]');
+			row.querySelector('[data-team-schedule-run]').click();
+			await until(() => !!row.querySelector('[data-team-manual-receipt] a'));
+			const receipt = row.querySelector('[data-team-manual-receipt]');
+			expect(receipt.textContent).toContain(label);
+			expect(receipt.querySelector('a').getAttribute('href')).toBe('/teams/manual-instance');
+			expect(row.querySelector('a[href="/teams/previous-auto-instance"]')).toBeTruthy();
+			expect(teams.repeatTeam).toHaveBeenCalledWith('tok', 'template', true);
+			expect(toast.success).not.toHaveBeenCalled();
+			if (status === 'start_failed') expect(toast.error).toHaveBeenCalledWith('本次协作：启动失败');
+			// A second click that never created a team has no fresh ID; don't display the prior manual link.
+			teams.repeatTeam.mockRejectedValueOnce(new Error('没有创建'));
+			row.querySelector('[data-team-schedule-run]').click();
+			await until(() => toast.error.mock.calls.some(([msg]) => msg === '没有创建'));
+			expect(row.querySelector('[data-team-manual-receipt] a')).toBeFalsy();
+		} finally { config.set(undefined as never); }
+	});
 });

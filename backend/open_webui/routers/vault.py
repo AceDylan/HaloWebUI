@@ -13,9 +13,10 @@ from typing import Literal, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
+from open_webui.models.agent_teams import AgentTeams
 from open_webui.utils.agent_teams import TeamsError, hermes_call, hermes_target
 from open_webui.utils.auth import get_admin_user
-from open_webui.utils.vault_notes import VaultError, read_note, search_notes, vault_dir
+from open_webui.utils.vault_notes import VaultError, read_note, search_notes, team_vault_mode, vault_dir
 
 router = APIRouter()
 
@@ -58,6 +59,12 @@ async def get_vault_note(path: str = Query(..., max_length=1024), user=Depends(g
 
 @router.post("/save")
 async def save_vault_note(request: Request, form_data: SaveVaultNoteForm, user=Depends(get_admin_user)):
+    if form_data.source_kind == "team":
+        team = AgentTeams.get(form_data.source_id or "", user.id)
+        if team is None:
+            raise HTTPException(status_code=404, detail="协作任务不存在")
+        if team_vault_mode(team.meta) != "legacy":
+            raise HTTPException(status_code=403, detail="本次协作已关闭 Obsidian 写回")
     try:
         target = await hermes_target(request, user)
         return await hermes_call(

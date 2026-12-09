@@ -540,10 +540,17 @@ def test_work_config_routes(pkg, ws, monkeypatch):
             got = await client.get(base)
             body = await got.json()
             assert got.status == 200 and body["version"] == 2 and body["source"] == "builtin"
+            first = body["history"]["current"]
             draft = body["strategy"]
             draft["review"].update(fix_by="author", split="separate")
             saved = await client.put(base, json=draft)
             assert saved.status == 200 and (await saved.json())["strategy"]["review"]["fix_by"] == "author"
+            current = (await saved.json())["history"]["current"]
+            cmd = {"action": "preview", "revision": current, "id": first}
+            historic = await client.post(base + "/history", json=cmd)
+            assert historic.status == 200 and (await historic.json())["strategy"]["review"]["fix_by"] != "author"
+            stale = await client.post(base + "/history", json={**cmd, "action": "restore", "revision": first})
+            assert stale.status == 400
             preview = await (await client.post(base + "/preview", json={"preset": "default", "scenario": "backend"})).json()
             assert preview["ok"] and preview["scenario"] == "backend" and "修复" in preview["flow"]
             bad = dict(draft, steps={**draft["steps"], "dev": {"seat": "ghost"}})
@@ -575,3 +582,39 @@ def test_planning_scopes_first_and_every_review_checks_scope_and_failure_paths(w
     assert all("TG / QQ 机器人" in t["description"] for t in reviews)
     plan_texts = "".join(t["description"] for t in built["tasks"][:4])
     assert "至少一条失败或边界路径" in plan_texts and "只写用户没要求的延伸项" in plan_texts
+
+
+def test_history_restore_a_after_b_c_stays_bounded_and_pinned(pkg, ws):
+    # Other runner settings and unknown fields are never included in a historic snapshot.
+    _write(pkg, {"other_runner_auth": "private-sentinel", "work": {**LIVE_WORK, "api_key": "unknown-sentinel"}})
+    a = ws.public()
+    key_a = a["history"]["current"]
+    planned = _plan(pkg)
+    frozen = copy.deepcopy(planned["strategy"])
+    ws.history_action("mark", key_a, key_a)
+    cfg = copy.deepcopy(a["strategy"])
+    for n in range(13):
+        cfg["seats"][0]["label"] = f"规划 {n}"
+        saved = ws.save(cfg)
+    h = saved["history"]
+    assert len(h["versions"]) == 10 and h["stable"] == key_a
+    assert any(v["id"] == key_a for v in h["versions"])
+    assert "strategy" not in h["versions"][0] and "work" not in h["versions"][0]
+    assert "sentinel" not in ws._previous_path().read_text()
+    assert ws.history_action("preview", key_a, h["current"])["strategy"] == a["strategy"]
+    with pytest.raises(ws.StrategyError, match="已变化"):
+        ws.history_action("restore", key_a, key_a)
+    with pytest.raises(ws.StrategyError, match="不存在"):
+        ws.history_action("restore", "0"*64, h["current"])
+    after = ws.history_action("restore", key_a, h["current"])
+    assert after["history"]["current"] == key_a and after["strategy"] == a["strategy"]
+    assert planned["strategy"] == frozen and "private-sentinel" in pkg.runners.OVERRIDE_FILE.read_text()
+
+
+def test_history_migrates_previous_sidecar_without_changing_current(pkg, ws):
+    ws._previous_path().write_text(json.dumps({"saved_at": 123, "work": LIVE_WORK}))
+    got = ws.public()
+    row, = got["history"]["versions"]
+    assert row["saved_at"] == 123 and not row["builtin"]
+    assert ws.history_action("mark", row["id"], got["history"]["current"])["strategy"] == got["strategy"]
+    assert ws.rollback()["source"] == "legacy"

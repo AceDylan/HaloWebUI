@@ -25,6 +25,11 @@
 	export let focus: { jump: string; n: number } | null = null;
 	export let changes: StrategyChangeItem[] = [];
 	export let saveError = '';
+	export let changeHistory: (
+		action: 'restore' | 'mark',
+		id: string,
+		revision: string
+	) => Promise<void> = async () => {};
 	export let rollback: () => Promise<void> = async () => {};
 
 	const dispatch = createEventDispatcher<{ jump: { preset?: WorkPresetKey; jump: string } }>();
@@ -41,6 +46,7 @@
 			{saveError}
 			{disabled}
 			{rollback}
+			{changeHistory}
 			on:jump={(e) => dispatch('jump', e.detail)}
 		/>
 	</div>

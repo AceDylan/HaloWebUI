@@ -30,6 +30,7 @@
 	 * 讨论台 do), anyone else into the 「协作结论」 knowledge base.
 	 */
 	export let teamId: string;
+	export let vaultMode: Team['vault_mode'] = 'legacy';
 	export let chatId: string | null = null;
 	export let outputs: Team['outputs'] = undefined;
 	/** The version on screen (its generated_at): saved / posted state is per version. */
@@ -248,7 +249,9 @@
 			</button>
 		{/if}
 
-		{#if toVault}
+		{#if toVault && vaultMode && vaultMode !== 'legacy'}
+			<p class="tm-card px-3.5 py-3 text-sm" role="note">本次协作{vaultMode === 'reference' ? '只引用个人笔记，不写回' : '不使用个人笔记库'}。</p>
+		{:else if toVault}
 			<div class="tm-card flex flex-col gap-2 !rounded-xl px-3.5 py-3" data-conclusion-vault={vaultPath ? 'saved' : 'idle'}>
 				<button
 					type="button"

@@ -755,3 +755,27 @@ def test_draft_gets_a_longer_per_call_budget_than_the_decision(pkg, team_id, pla
     monkeypatch.setattr(pkg.plan, "call_model", respond)
     assert archive.run(slug)["status"] == "skipped"
     assert timeouts == [40, 75]
+
+
+@pytest.mark.parametrize("mode", ["reference", "off"])
+def test_restricted_board_never_enters_archive_helper(monkeypatch, mode):
+    # Simulate even a stale/contradictory archive grant on an otherwise eligible board.
+    monkeypatch.setenv("HALO_TEAMS_AUTO_VAULT_ARCHIVE", "1")
+    monkeypatch.setattr(archive, "script_path", lambda: pytest.fail("archive helper was consulted"))
+    team = {"vault_mode": mode, "vault_archive_allowed": True, "state": "completed",
+            "conclusion": {"status": "ready", "by": "auto", "source": "lead", "generated_at": 42, "tasks_done": 1}}
+    assert not archive.is_eligible(team)
+    archive.tick_board("example", team)
+
+
+@pytest.mark.parametrize("mode,label", [("reference", "只引用已附"), ("off", "禁用个人笔记库")])
+def test_restricted_member_and_runner_receive_policy(plan_dict, mode, label, monkeypatch):
+    from types import SimpleNamespace
+    from halowebui_teams import teams, reclaude
+
+    member, task = plan_dict["members"][0], plan_dict["tasks"][0]
+    plan = {**plan_dict, "goal": "整理摘录", "workspace": "/tmp/test-team", "vault_mode": mode}
+    body = teams._task_body(plan, task, member)
+    monkeypatch.setattr(reclaude, "kb", lambda: SimpleNamespace(build_worker_context=lambda _db, _id: body))
+    # External runner task file is built from the same board context as the native worker.
+    assert label in body and label in reclaude._task_text(None, plan, "t_1234")

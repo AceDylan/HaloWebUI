@@ -206,6 +206,7 @@
 					brief={live?.team.conclusion}
 					progress={{ done, total }}
 					chatId={team?.chat_id ?? null}
+					vaultMode={team?.vault_mode}
 					outputs={team?.outputs}
 				/>
 			</div>

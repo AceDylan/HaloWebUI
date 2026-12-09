@@ -285,3 +285,13 @@ Bump `ARCHIVE_LOGIC` when changing archive decisions so recent skips and failure
 Set `HALO_TEAMS_AUTO_VAULT_ARCHIVE=0` in the Hermes gateway environment to turn it
 off. The conclusion page's manual 「存入知识库」 action saves to HaloWebUI's
 「协作结论」 knowledge base.
+
+### 个人笔记库：本次协作的引用与写回
+
+管理员在协作台新建任务时可选「个人笔记库」：
+
+- **按原设置**：沿用已有的笔记挂载、召回和归档条件；没有配置的能力不会被打开。
+- **只引用，不写回**：从已有的只读笔记挂载匹配至多三篇，附真实摘录和来源；有 Hub 配置时附可打开笔记的链接。找不到匹配或关闭召回时不附材料。团队成员被要求只用这些材料，完成时不触发归档，结论页和团队回调也不允许存入 Obsidian。
+- **不用笔记库**：本次协作不召回个人笔记，也不写回。重复和定时执行继承原任务的选择。
+
+该选择不修改其他聊天、宿主机文件系统权限或单独启动的 runner。外部 runner 仍收到已有的 `--no-vault-archive`，无需更改宿主归档脚本。像其他提供给团队的资料一样，选中引用的摘录会随目标发给该团队配置的模型。

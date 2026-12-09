@@ -844,6 +844,20 @@ async def preview_hermes_work_config(
         raise _job_error(e)
 
 
+class HermesWorkHistoryForm(BaseModel):
+    action: Literal["preview", "restore", "mark"]
+    id: str = Field(pattern=r"^[0-9a-f]{64}$")
+    revision: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+@router.post("/work-config/history")
+async def hermes_work_config_history(request: Request, form_data: HermesWorkHistoryForm, user=Depends(get_admin_user)):
+    try:
+        return await hermes_routing.work_config_history(request, user, form_data.model_dump())
+    except HermesSessionsError as e:
+        raise _job_error(e)
+
+
 @router.post("/work-config/rollback")
 async def rollback_hermes_work_config(request: Request, user=Depends(get_admin_user)):
     try:

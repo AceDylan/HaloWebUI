@@ -6,6 +6,8 @@
 	 * the workbench's list (`where="studio"`: it leads to the chat, and plays the video) and on the
 	 * chat's reply (`where="chat"`: it leads back to the workbench; the reply below shows the video).
 	 */
+	import { user } from '$lib/stores';
+	import VideoIdeaResult from './VideoIdeaResult.svelte';
 	import { createEventDispatcher } from 'svelte';
 
 	import '$lib/components/teams/teams.css';
@@ -127,6 +129,9 @@
 		</svelte:fragment>
 
 		<svelte:fragment slot="foot">
+			{#if task.ideaNote && $user?.role === 'admin'}
+				{#key task.ideaNote}<VideoIdeaResult {task} />{/key}
+			{/if}
 			{#if task.state === 'done' && task.videos.length}
 				<div class="wb-shell-foot" data-video-task-videos>
 					{#if where === 'studio'}

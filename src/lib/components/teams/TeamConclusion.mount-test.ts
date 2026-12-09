@@ -740,3 +740,18 @@ describe('PlanReview (runners)', () => {
 		expect(target.textContent).toContain('1 位成员已改用备选');
 	});
 });
+
+it.each(['reference', 'off'])('does not offer a vault write for a restricted team (%s)', async (mode) => {
+	vault.saveVaultNote.mockClear();
+	const { user } = await import('$lib/stores');
+	user.set({ role: 'admin' } as Parameters<typeof user.set>[0]);
+	api.getTeamConclusion.mockResolvedValue(CONCLUSION);
+	try {
+		await mount(ConclusionView, { teamId: 't-1', phase: 'completed', variant: 'page', vaultMode: mode });
+		await until(() => !!target.querySelector('p[role="note"]'));
+		expect(target.querySelector('[data-conclusion-vault]')).toBeFalsy();
+		expect(vault.saveVaultNote).not.toHaveBeenCalled();
+	} finally {
+		user.set(undefined);
+	}
+});

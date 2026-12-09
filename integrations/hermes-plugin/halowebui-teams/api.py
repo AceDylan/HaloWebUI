@@ -196,6 +196,7 @@ async def _create(request):
         member_assistants=data.get("member_assistants") if isinstance(data.get("member_assistants"), dict) else None,
         auto_deploy=None if data.get("auto_deploy") is None else bool(data.get("auto_deploy")),
         vault_archive=data.get("vault_archive") is True,
+        vault_mode=data.get("vault_mode", "legacy"),
     )
     return _json_response(result, status=201 if result.get("created") else 200)
 
@@ -459,6 +460,14 @@ async def _work_config_preview(request):
     return _json_response(await asyncio.to_thread(work_strategy.preview_request, await _body(request)))
 
 
+async def _work_config_history(request):
+    from . import work_strategy
+
+    body = await _body(request)
+    return _json_response(await asyncio.to_thread(work_strategy.history_action, body.get("action"),
+                                                   body.get("id"), body.get("revision")))
+
+
 async def _work_config_rollback(request):
     from . import work_strategy
 
@@ -690,6 +699,7 @@ def install(app: Any, adapter: Any) -> None:
     router.add_get(base + "/work-config", _wrap(adapter, _work_config_get))
     router.add_put(base + "/work-config", _wrap(adapter, _work_config_put))
     router.add_post(base + "/work-config/preview", _wrap(adapter, _work_config_preview))
+    router.add_post(base + "/work-config/history", _wrap(adapter, _work_config_history))
     router.add_post(base + "/work-config/rollback", _wrap(adapter, _work_config_rollback))
     router.add_post(base + "/plan/resolve", _wrap(adapter, _plan_resolve))
     router.add_post(base + "/plan/decide", _wrap(adapter, _plan_decide))

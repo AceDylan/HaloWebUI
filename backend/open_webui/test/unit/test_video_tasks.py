@@ -449,3 +449,43 @@ def test_stop_ends_the_hermes_turn_and_says_so():
     assert Chats.get_chat_by_id(chat.id).meta[video_tasks.TASK_META_KEY]["stoppedAt"]
     with pytest.raises(video_tasks.VideoTaskError):
         asyncio.run(video_tasks.stop(None, _User("vt-kim"), chat.id))
+
+
+def test_idea_note_is_private_task_metadata_and_not_model_context(tmp_path, monkeypatch, hermes):
+    note = "知识库/视频选题/新选题.md"
+    (tmp_path / note).parent.mkdir(parents=True)
+    (tmp_path / note).write_text("仅笔记库可读", encoding="utf-8")
+    monkeypatch.setenv("HALO_VAULT_DIR", str(tmp_path))
+
+    async def run():
+        for role, path, status in (
+            ("user", note, 403), ("admin", "其他/文件.md", 422),
+            ("admin", "知识库/视频选题/../文件.md", 400),
+            ("admin", "知识库/视频选题/不存在.md", 404),
+        ):
+            with pytest.raises(video_tasks.VideoTaskError) as invalid:
+                await video_tasks.start_task(None, _User("vt-note", role), brief=BRIEF, idea_note=path)
+            assert invalid.value.status_code == status
+        assert not hermes
+        task = await video_tasks.start_task(None, _User("vt-note", "admin"), brief=BRIEF, idea_note=note)
+        assert task["ideaNote"] == note
+        assert video_tasks.get_task("vt-note", task["chatId"])["ideaNote"] == note
+        assert video_tasks.get_task("other", task["chatId"]) is None
+        assert hermes[0]["messages"][0]["content"] == BRIEF
+        for task_id in list_task_ids_by_chat_id(task["chatId"]):
+            await stop_task(task_id)
+    asyncio.run(run())
+
+
+def test_old_task_keeps_all_its_versions_beyond_the_latest_library_page():
+    from open_webui.models.image_studio import ImageStudioItems
+    from open_webui.utils.video_library import video_form
+
+    owner = "vt-old-task"
+    task = _task_chat(owner, {"done": True})
+    def row(n, chat):
+        return video_form(file_id=f"fv{n}", name=f"v{n}.mp4", size=n + 1,
+                          content_type="video/mp4", chat_id=chat, created_at_ms=1700000000000+n)
+    ImageStudioItems.upsert_items(owner, [row(n, task.id if n < 2 else "unrelated") for n in range(305)])
+    ImageStudioItems.upsert_items("other", [row(99, task.id)])
+    assert [v["fileId"] for v in video_tasks.get_task(owner, task.id)["videos"]] == ["fv0", "fv1"]

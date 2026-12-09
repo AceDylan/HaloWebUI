@@ -31,7 +31,7 @@
 	import { toast } from 'svelte-sonner';
 	import { afterNavigate, replaceState } from '$app/navigation';
 
-	import { config, models } from '$lib/stores';
+	import { config, models, user } from '$lib/stores';
 	import { WEBUI_API_BASE_URL } from '$lib/constants';
 	import { ensureModels } from '$lib/services/models';
 	import {
@@ -58,7 +58,7 @@
 	import ConfirmDialog from '$lib/components/common/ConfirmDialog.svelte';
 	import { isHermesAgentModel } from '$lib/utils/hermes';
 	import { formatFileSize } from '$lib/utils';
-	import { HANDOFF_TEXT_MAX, takeHandoff, type HandoffOrigin } from '$lib/utils/handoff';
+	import { HANDOFF_TEXT_MAX, takeHandoff, type Handoff, type HandoffOrigin } from '$lib/utils/handoff';
 	import {
 		cancelStudioPrep,
 		getStudioPrep,
@@ -91,8 +91,12 @@
 		type VideoSettings
 	} from '$lib/utils/video-brief';
 	import { clearModeDraft, setModeDraft } from '$lib/components/scifi/mode-relay';
+	import { validIdeaPath } from './video-idea';
+	import VideoIdeaPicker from './VideoIdeaPicker.svelte';
+	import VideoIdeaPlayback from './VideoIdeaPlayback.svelte';
 	import VideoTaskCard from './VideoTaskCard.svelte';
 	import VideoParams from './VideoParams.svelte';
+	import VideoReviewNotes from './VideoReviewNotes.svelte';
 	import { videoLaunchNodes } from './video-launch';
 	import DeckPanel from '$lib/components/teams/deck/DeckPanel.svelte';
 	import PipelineStrip from '$lib/components/teams/deck/PipelineStrip.svelte';
@@ -112,6 +116,16 @@
 	const prepOptions = DEFAULT_PREP_OPTIONS;
 	// the enhancement going on in this tab, read again after a visit elsewhere
 	const PREP_JOB_KEY = 'halo.videoStudio.prepJob';
+	let draftOwner = '';
+	let draftReady = false;
+	let lastWrittenDraft: string | null | undefined;
+	let missingUploads = false;
+	let retainedMusicId = '';
+	let restoredDraft = false;
+	let incomingChoice: Handoff | null = null;
+	let discardOpen = false;
+	const ownedKey = (name: string) => `${name}::${draftOwner}`;
+	const draftKey = () => ownedKey('halo.videoStudio.scriptDraft.v1');
 	const MAX_ATTACHMENTS = 8;
 	const PAGE = 24;
 
@@ -120,6 +134,7 @@
 
 	// ---- workbench -----------------------------------------------------------------------------
 	let idea = '';
+	let ideaNote = '';
 	let settings: VideoSettings = normalizeVideoSettings(null);
 	let origin: HandoffOrigin | null = null;
 	let ideaBox: HTMLTextAreaElement;
@@ -157,8 +172,9 @@
 	// the last enhancement while its text is in the box: what it brought, the words before it
 	let prepared: { result: StudioPrepResult; original: string; model: string; fingerprint: string } | null = null;
 	let prepStarting = false;
+	let resuming = false;
 	let destroyed = false;
-	$: preparing = prepStarting || prepJob?.status === 'running';
+	$: preparing = resuming || prepStarting || prepJob?.status === 'running';
 	// 视频剧本流程 (设置 → 界面 → 对话): who writes / reviews the script; 'user' approval: 开始制作
 	// first writes it into the box, the user changes it (by hand or by asking) and 开始制作 again
 	// is the go-ahead
@@ -210,8 +226,8 @@
 	};
 	$: brief = fitVideoBrief({ ...briefOptions, idea: isMv ? idea.trim() : idea.trim() || '（在左边写下想要的视频）' }, HANDOFF_TEXT_MAX);
 	$: sentFiles = [
-		...ready.map((a) => ({ id: a.id, name: a.name, type: a.kind === 'image' ? 'image' : 'file' })),
-		...(musicReady ? [{ id: musicReady.id, name: musicReady.name, type: 'file' }] : [])
+		...ready.map((a) => ({ id: a.id, name: a.name, type: a.kind === 'image' ? 'image' as const : 'file' as const })),
+		...(musicReady ? [{ id: musicReady.id, name: musicReady.name, type: 'file' as const }] : [])
 	];
 	$: lengthSummary = followsMusic
 		? `跟音乐${music?.seconds ? ` ${clockLabel(music.seconds)}` : ''}`
@@ -271,10 +287,57 @@
 		}
 	};
 
+	// One tab and one signed-in account. Store only server IDs and editable text, never
+	// blob URLs, file bytes or authentication. startVideoTask still checks every file permission.
+	const isId = (v: unknown): v is string => typeof v === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(v);
+	const isStoredAttachment = (value: unknown): value is Pick<Attachment, 'id' | 'name' | 'kind'> => {
+		const f = value as Partial<Attachment> | null;
+		return !!f && isId(f.id) && typeof f.name === 'string' && ['image', 'video', 'audio', 'file'].includes(f.kind ?? '');
+	};
+	const readDraft = () => {
+		if (!draftOwner) return;
+		try {
+			const d = JSON.parse(sessionStorage.getItem(draftKey()) || 'null');
+			if (!d || d.v !== 1 || typeof d.idea !== 'string') return;
+			idea = d.idea;
+			ideaNote = $user?.role === 'admin' && validIdeaPath(d.ideaNote) ? d.ideaNote : '';
+			scriptFeedback = typeof d.feedback === 'string' ? d.feedback : '';
+			lyrics = typeof d.lyrics === 'string' ? d.lyrics : '';
+			if (d.settings) settings = normalizeVideoSettings(d.settings);
+			prepared = d.prepared && typeof d.prepared.original === 'string' && typeof d.prepared.result?.idea === 'string'
+				&& Array.isArray(d.prepared.result.sources) ? d.prepared : null;
+			origin = d.origin && isId(d.origin.id) ? d.origin : null;
+			const files: unknown[] = Array.isArray(d.files) ? d.files : [];
+			attachments = files.filter(isStoredAttachment)
+				.slice(0, MAX_ATTACHMENTS).map((f) => ({ id: f.id, key: f.id, name: f.name, kind: f.kind, preview: f.kind === 'image' ? fileUrl(f.id) : undefined }));
+			if (isId(d.music?.id)) music = { id: d.music.id, name: d.music.name, size: d.music.size, seconds: d.music.seconds, key: ++musicPick, url: fileUrl(d.music.id) };
+			missingUploads = d.missing === true;
+			restoredDraft = true;
+		} catch { /* Invalid or unavailable session storage: keep the editor usable. */ }
+	};
+	const persistDraft = () => {
+		if (!draftReady || !draftOwner || draftOwner !== $user?.id) return;
+		try {
+			const files = attachments.filter(a => !a.uploading && isId(a.id)).map(({id, name, kind}) => ({id, name, kind}));
+			const song = music && !music.uploading && isId(music.id) ? {id: music.id, name: music.name, size: music.size, seconds: music.seconds} : null;
+			const missing = missingUploads || attachments.some(a => a.uploading) || !!music?.uploading;
+			if (!(ideaNote || idea || lyrics || scriptFeedback || prepared || files.length || missing || (song && song.id !== retainedMusicId))) {
+				if (lastWrittenDraft !== null) sessionStorage.removeItem(draftKey());
+				lastWrittenDraft = null;
+				return;
+			}
+			const next = JSON.stringify({ v: 1, idea, ideaNote, prepared, feedback: scriptFeedback, lyrics, origin,
+				settings: JSON.parse(serializeVideoSettings(settings)), files, music: song, missing });
+			if (next !== lastWrittenDraft) sessionStorage.setItem(draftKey(), next);
+			lastWrittenDraft = next;
+		} catch { /* quota/private browsing must not block editing or submission */ }
+	};
+
 	const rememberJob = (id: string | null, original = '', fingerprint = '') => {
 		try {
-			if (id) sessionStorage.setItem(PREP_JOB_KEY, JSON.stringify({ id, original, fingerprint }));
-			else sessionStorage.removeItem(PREP_JOB_KEY);
+			if (!draftOwner) return;
+			if (id) sessionStorage.setItem(ownedKey(PREP_JOB_KEY), JSON.stringify({ id, original, fingerprint }));
+			else sessionStorage.removeItem(ownedKey(PREP_JOB_KEY));
 		} catch {
 			/* not resumed after a visit elsewhere */
 		}
@@ -290,9 +353,9 @@
 			},
 			stopped: () => destroyed || prepJob?.id !== job.id
 		});
-		if (destroyed) return 'stopped';
+		if (destroyed || prepJob?.id !== job.id) return 'stopped';
 		rememberJob(null);
-		if (prepJob?.id !== job.id || ended.status === 'cancelled') return 'stopped';
+		if (ended.status === 'cancelled') return 'stopped';
 		if (ended.status === 'done' && ended.result) {
 			prepared = { result: ended.result, original, model: ended.model, fingerprint };
 			idea = ended.result.idea;
@@ -549,10 +612,13 @@
 		if (blocked || !hermes || starting) return;
 		saveSettings();
 		// Capture one request: edits while the start call is in flight belong to the next video.
-		const snapshot = { ...briefOptions, idea };
+		const snapshot = { ...briefOptions, idea, ideaNote: $user?.role === 'admin' ? ideaNote : '' };
 		// this click's key: a resend of its request (a phone losing the response) is the same task
 		const clickKey = globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 		const snapshotFiles = sentFiles;
+		const activeDraftKey = draftOwner ? draftKey() : '';
+		let submittedDraft: string | null = null;
+		try { if (activeDraftKey) submittedDraft = sessionStorage.getItem(activeDraftKey); } catch { /* private mode */ }
 		// an MV is made from the song and its lyrics: nothing to enhance
 		const needsPrep = !isMv && (!prepared || prepStale);
 		const requestIdea = videoPrepIdea(idea, snapshot.prep);
@@ -594,18 +660,29 @@
 			const task = await startVideoTask(localStorage.token, {
 				brief: fitVideoBrief({ ...snapshot, prepJob: prepJobId }, HANDOFF_TEXT_MAX),
 				idea: (snapshot.prep?.original || snapshot.idea).trim(),
+				...(snapshot.ideaNote ? { idea_note: snapshot.ideaNote } : {}),
 				files: snapshotFiles,
 				maker: snapshot.maker,
 				client_key: clickKey
 			});
-			if (destroyed) return;
+			if (destroyed) {
+				// Submitted while away: do not erase a newer edit from a remounted editor.
+				try { if (activeDraftKey && submittedDraft && sessionStorage.getItem(activeDraftKey) === submittedDraft) sessionStorage.removeItem(activeDraftKey); } catch { /* unavailable storage */ }
+				return;
+			}
 			tasks = [task, ...tasks.filter((t) => t.chatId !== task.chatId)];
 			watchTasks();
 			// what was started is in the list now: the box is free for the next video (the
 			// settings and the music stay)
-			if (idea === snapshot.idea) {
+			if (idea === snapshot.idea && ideaNote === snapshot.ideaNote) {
+				ideaNote = '';
 				idea = '';
 				prepared = null;
+				scriptFeedback = '';
+				origin = null;
+				restoredDraft = false;
+				missingUploads = false;
+				retainedMusicId = musicReady?.id || '';
 			}
 			if (isMv && lyrics === (snapshot as { lyrics?: string }).lyrics) lyrics = '';
 			const sentIds = new Set(snapshotFiles.map((f) => f.id));
@@ -706,6 +783,7 @@
 	let searchTimer: ReturnType<typeof setTimeout> | null = null;
 	let playing: LibraryVideo | null = null;
 	let playerOpen = false;
+	let player: HTMLVideoElement;
 	// Track portrait (9:16 Douyin) video posters so their big titles are never cropped in 16:9 tiles
 	let portraitIds: Record<string, boolean> = {};
 	const markPosterShape = (id: string, event: Event) => {
@@ -894,7 +972,35 @@
 		tab = to.url.searchParams.get('tab') === 'library' ? 'library' : 'workbench';
 	});
 
+	const discardDraft = () => {
+		if (preparing || starting || uploading || music?.uploading) return;
+		ideaNote = idea = lyrics = scriptFeedback = '';
+		prepared = origin = null;
+		prepJob = null;
+		rememberJob(null);
+		attachments.forEach((a) => a.preview?.startsWith('blob:') && URL.revokeObjectURL(a.preview));
+		attachments = [];
+		dropMusic();
+		restoredDraft = missingUploads = discardOpen = false;
+	};
+	const useIncoming = (incoming: Handoff) => {
+		discardDraft();
+		rememberJob(null);
+		tab = 'workbench';
+		idea = [incoming.text, incoming.context ? `背景：\n${incoming.context}` : ''].filter(Boolean).join('\n\n');
+		origin = incoming.from;
+		attachments = incoming.files.map((f) => ({
+			key: f.id,
+			id: f.id,
+			name: f.name,
+			kind: f.type === 'image' ? 'image' : attachmentKind('', f.name),
+			preview: f.type === 'image' ? `${WEBUI_API_BASE_URL}/files/${f.id}/content` : undefined
+		}));
+		incomingChoice = null;
+	};
+
 	onMount(async () => {
+		draftOwner = $user?.id || '';
 		try {
 			settings = normalizeVideoSettings(JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? 'null'));
 		} catch {
@@ -914,23 +1020,12 @@
 
 		// Work handed over from a chat or another mode (the dock, 「交给…」): the draft is the idea,
 		// its files the attachments, its conversation background the brief keeps.
+		readDraft();
 		const incoming = takeHandoff(typeof sessionStorage === 'undefined' ? null : sessionStorage, 'video');
-		if (incoming) {
-			tab = 'workbench';
-			idea = [incoming.text, incoming.context ? `背景：\n${incoming.context}` : ''].filter(Boolean).join('\n\n');
-			origin = incoming.from;
-			attachments = incoming.files.map((f) => ({
-				key: f.id,
-				id: f.id,
-				name: f.name,
-				kind: f.type === 'image' ? 'image' : attachmentKind('', f.name),
-				preview: f.type === 'image' ? `${WEBUI_API_BASE_URL}/files/${f.id}/content` : undefined
-			}));
-		} else {
-			// an enhancement started here before a visit elsewhere: its result comes into the box
-			// (the video is not started by itself: the attachments did not stay)
-			void resumePrep();
-		}
+		if (incoming && restoredDraft) incomingChoice = incoming;
+		else if (incoming) useIncoming(incoming);
+		if (!incoming || incomingChoice) void resumePrep();
+		draftReady = true;
 
 		void loadFirst();
 		getStudioFlow(localStorage.token, 'video', false)
@@ -946,25 +1041,45 @@
 
 	const resumePrep = async () => {
 		let saved: { id?: string; original?: string; fingerprint?: string } | null = null;
+		let legacy: string | null = null;
 		try {
-			saved = JSON.parse(sessionStorage.getItem(PREP_JOB_KEY) ?? 'null');
+			saved = JSON.parse(sessionStorage.getItem(ownedKey(PREP_JOB_KEY)) ?? 'null');
+			if (!saved && !restoredDraft && draftOwner) {
+				// Older clients had one unscoped job per tab. Never use its text. The GET
+				// only returns the current user's job; migrate its ID after that check.
+				legacy = sessionStorage.getItem(PREP_JOB_KEY);
+				const old = legacy ? JSON.parse(legacy) : null;
+				if (isId(old?.id)) saved = { id: old.id };
+			}
 		} catch {
 			saved = null;
 		}
 		if (!saved?.id) return;
+		resuming = true;
 		try {
 			const job = await getStudioPrep(localStorage.token, saved.id);
+			if (destroyed) return;
+			if (legacy) {
+				rememberJob(job.id, job.idea, prepFingerprint);
+				try { if (sessionStorage.getItem(PREP_JOB_KEY) === legacy) sessionStorage.removeItem(PREP_JOB_KEY); } catch { /* private mode */ }
+			}
+			resuming = false;
 			if (!idea.trim()) idea = saved.original || job.idea;
 			// a job saved without its settings snapshot is taken as made for the settings on screen
 			await followPrep(job, saved.original || job.idea, saved.fingerprint || prepFingerprint);
-		} catch {
-			rememberJob(null);
+		} catch (error) {
+			if (destroyed) return;
+			if ([403, 404].includes((error as {status?: number})?.status ?? 0)) rememberJob(null);
+			else toast.warning('暂时读不到这次增强，草稿仍在，刷新可重试');
+		} finally {
+			resuming = false;
 		}
 	};
 
-	afterUpdate(() =>
-		setModeDraft('video', idea, { from: origin, files: sentFiles })
-	);
+	afterUpdate(() => {
+		persistDraft();
+		setModeDraft('video', idea, { from: origin, files: sentFiles });
+	});
 	onDestroy(() => {
 		destroyed = true;
 		if (tasksTimer) clearTimeout(tasksTimer);
@@ -1077,6 +1192,12 @@
 				void addFiles(event.dataTransfer.files);
 			}}
 		>
+			{#if $user?.role === 'admin'}
+				<VideoIdeaPicker selected={ideaNote} disabled={preparing || starting} on:choose={({detail}) => {
+					ideaNote = detail.path;
+					if (!idea.trim() && detail.path) idea = detail.title;
+				}} />
+			{/if}
 			<label for="video-idea" class="sr-only">{isMv ? '歌名和想要的感觉' : '想要什么样的视频'}</label>
 			<textarea
 				id="video-idea"
@@ -1097,6 +1218,23 @@
 				class="tm-scroll min-h-[7.5rem] max-h-[60vh] w-full resize-y bg-transparent px-5 pt-4 pb-2 text-base leading-relaxed text-gray-900 outline-none placeholder:text-gray-400 sm:text-[15px] dark:text-gray-100 dark:placeholder:text-gray-500"
 				data-video-idea
 			/>
+
+			{#if restoredDraft}
+				<p class="px-4 text-xs text-gray-500" data-video-draft-restored>已恢复本标签页的剧本草稿，尚未提交制作。
+					<button type="button" disabled={preparing || starting || uploading || music?.uploading} on:click={() => (discardOpen = true)}>丢弃草稿</button>
+				</p>
+			{/if}
+			{#if incomingChoice}
+				<p class="px-4 text-xs">收到转交内容，是否替换当前草稿？
+					<button type="button" disabled={preparing || starting || uploading || music?.uploading} on:click={() => incomingChoice && useIncoming(incomingChoice)}>替换草稿</button>
+					<button type="button" on:click={() => (incomingChoice = null)}>保留当前草稿</button>
+				</p>
+			{/if}
+			{#if missingUploads}
+				<p class="px-4 text-xs text-amber-600">有素材在刷新前未上传完成，请重新选择。
+					<button type="button" on:click={() => (missingUploads = false)}>知道了</button>
+				</p>
+			{/if}
 
 			{#if isMv}
 				<div class="vs-sub space-y-1.5" data-video-lyrics-box>
@@ -1219,7 +1357,7 @@
 						class="sc-opt"
 						disabled={preparing}
 						on:click={() => {
-							idea = '';
+							ideaNote = idea = '';
 							prepared = null;
 							ideaBox?.focus();
 						}}>清空</button
@@ -1565,7 +1703,13 @@
 				</button>
 			</div>
 			<!-- svelte-ignore a11y-media-has-caption -->
-			<video src={playing.url} poster={videoPoster(playing) || undefined} controls autoplay playsinline class="max-h-[70vh] w-full rounded-xl bg-black" />
+			<video bind:this={player} src={playing.url} poster={videoPoster(playing) || undefined} controls autoplay playsinline class="max-h-[70vh] w-full rounded-xl bg-black" />
+			{#key JSON.stringify([draftOwner, playing.id, playing.fileId])}
+				<VideoReviewNotes owner={draftOwner} video={playing} {player} />
+				{#if $user?.role === 'admin' && playing.chatId}
+					<VideoIdeaPlayback video={playing} />
+				{/if}
+			{/key}
 			<div class="flex flex-wrap items-center justify-between gap-2 px-1 text-xs text-gray-500">
 				<span>{playing.name}{playing.size ? ` · ${formatFileSize(playing.size)}` : ''} · {dateLabel(playing.createdAt)}{playing.runId ? ` · ${makerLabel(playing)} 运行 ${playing.runId}` : ''}{runSource(playing) ? `（${runSource(playing)} 发起）` : ''}</span>
 				<span class="flex flex-wrap items-center gap-2">
@@ -1590,6 +1734,8 @@
 		</div>
 	</Modal>
 {/if}
+
+<ConfirmDialog bind:show={discardOpen} title="丢弃本标签页的剧本草稿？" message="已上传的素材不会被删除。" confirmLabel="丢弃" onConfirm={discardDraft} />
 
 <ConfirmDialog
 	bind:show={ask.show}

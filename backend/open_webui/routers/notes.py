@@ -122,15 +122,14 @@ async def update_note_by_id(
             detail=ERROR_MESSAGES.DEFAULT("Error updating note"),
         )
 
-    # Broadcast update to other editors in the note room
+    # A reader can lose access after joining a room. Send an invalidation, never note text.
+    # The editor refetches the current contents through the authenticated read endpoint.
     await sio.emit(
         "note-events",
         {
             "note_id": note_id,
             "data": {
                 "type": "content:update",
-                "title": updated.title,
-                "content": updated.content,
                 "version": meta["version"],
             },
             "user": UserNameResponse(**user.model_dump()).model_dump(),

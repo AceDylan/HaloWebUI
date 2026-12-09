@@ -27,6 +27,7 @@ import aiohttp
 from open_webui.env import AIOHTTP_CLIENT_SESSION_SSL
 from open_webui.models.agent_teams import AgentTeamModel, AgentTeams
 from open_webui.models.users import Users
+from open_webui.utils.vault_notes import team_vault_mode
 
 log = logging.getLogger(__name__)
 
@@ -349,7 +350,8 @@ async def start_team(team: AgentTeamModel, target: HermesTarget,
         body = {"team_id": team.id, "plan": sent, "goal": team.goal, "title": team.title,
                 "chat_id": team.chat_id or "", "origin": team_origin(team),
                 "auto_deploy": auto_deploys(plan, team.meta),
-                "vault_archive": getattr(owner, "role", None) == "admin"}
+                "vault_mode": team_vault_mode(team.meta),
+                "vault_archive": getattr(owner, "role", None) == "admin" and team_vault_mode(team.meta) == "legacy"}
         if snapshots:
             body["member_assistants"] = snapshots
         templates = image_templates(team.user_id, limit=200)
@@ -847,6 +849,7 @@ def public_team(team: AgentTeamModel, *, with_plan: bool = True) -> dict:
     data["lead_model"] = meta.get("lead_model")
     plan = data.get("plan") or {}
     project = plan.get("project") if isinstance(plan.get("project"), dict) else None
+    data["vault_mode"] = team_vault_mode(meta)
     data["auto_start"] = bool(meta.get("auto_start"))
     data["auto_deploy"] = auto_deploys(plan, meta)
     # A /work goal that named no project is planned free-form in a fresh directory (Hermes marks the

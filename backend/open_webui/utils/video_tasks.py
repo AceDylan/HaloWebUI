@@ -31,7 +31,6 @@ TASK_META_KEY = "video_task"
 BRIEF_MAX_CHARS = 8000  # the workbench's own limit (handoff.ts HANDOFF_TEXT_MAX)
 FILES_MAX = 9  # 8 attachments + the background music
 LIST_LIMIT = 8
-VIDEO_SCAN_LIMIT = 300
 TITLE_MAX_CHARS = 40
 NOW_MAX_CHARS = 140
 # 开始制作 once per click: a phone that loses the response (nginx 499) has the browser send the
@@ -96,12 +95,12 @@ def _html_mode(user) -> str:
 
 
 async def start_task(request, user, *, brief: str, idea: str = "", files: Optional[list[dict]] = None,
-                     maker: str = "", client_key: str = "") -> dict:
+                     maker: str = "", client_key: str = "", idea_note: str = "") -> dict:
     """A new chat with the brief and its files, its Hermes turn started. Returns the task.
 
     The same *client_key* again (a resent request) waits for the first and returns its task."""
     if not client_key:
-        return await _start_task(request, user, brief=brief, idea=idea, files=files, maker=maker)
+        return await _start_task(request, user, brief=brief, idea=idea, files=files, maker=maker, idea_note=idea_note)
     now = time.time()
     for key in [k for k, (at, _) in _STARTED.items() if now - at > CLIENT_KEY_TTL]:
         _STARTED.pop(key, None)
@@ -118,7 +117,7 @@ async def start_task(request, user, *, brief: str, idea: str = "", files: Option
     _STARTED[key] = (now, started)
     try:
         return await _start_task(request, user, brief=brief, idea=idea, files=files, maker=maker,
-                                 created=lambda chat_id: started.done() or started.set_result(chat_id))
+                                 idea_note=idea_note, created=lambda chat_id: started.done() or started.set_result(chat_id))
     finally:
         if not started.done():
             started.set_result(None)
@@ -126,7 +125,7 @@ async def start_task(request, user, *, brief: str, idea: str = "", files: Option
 
 
 async def _start_task(request, user, *, brief: str, idea: str, files: Optional[list[dict]], maker: str,
-                      created=None) -> dict:
+                      idea_note: str = "", created=None) -> dict:
     from open_webui.main import chat_completion
     from open_webui.utils.hermes_notify import append_follow_up_turn
     from open_webui.utils.hermes_sessions import HermesSessionsError, resolve_hermes_model
@@ -139,6 +138,21 @@ async def _start_task(request, user, *, brief: str, idea: str, files: Optional[l
         raise VideoTaskError(422, "不是视频工作台的需求")
     if len(brief) > BRIEF_MAX_CHARS:
         raise VideoTaskError(422, "需求较长，请精简后再制作")
+    if idea_note:
+        # Only an opaque vault-relative locator is persisted. Never load the note into the
+        # model prompt, accept host paths, or write back when a video completes.
+        from open_webui.utils.vault_notes import VaultError, resolve_note
+        if user.role != "admin":
+            raise VideoTaskError(403, "仅管理员可关联个人笔记库")
+        if (not idea_note.startswith("知识库/视频选题/") or not idea_note.endswith(".md")
+                or any(ord(c) < 32 or ord(c) == 127 for c in idea_note)):
+            raise VideoTaskError(422, "请选择视频选题目录内的笔记")
+        try:
+            root, note = await asyncio.to_thread(resolve_note, idea_note)
+            if note.resolve() != root.resolve() / idea_note:
+                raise VideoTaskError(422, "选题路径不能通过软链接跳转")
+        except VaultError as exc:
+            raise VideoTaskError(exc.status_code, exc.detail) from exc
     try:
         model = await resolve_hermes_model(request, user)
     except HermesSessionsError as exc:
@@ -165,6 +179,8 @@ async def _start_task(request, user, *, brief: str, idea: str, files: Optional[l
         "timestamp": started * 1000,
     }
     task_meta = {"messageId": reply_id, "startedAt": started, "maker": str(maker or "")[:32]}
+    if idea_note:
+        task_meta["ideaNote"] = idea_note
     chat = Chats.insert_new_chat(
         user.id,
         ChatForm(chat=payload, title_auto_generated=True),
@@ -213,12 +229,11 @@ async def _start_task(request, user, *, brief: str, idea: str, files: Optional[l
 # ---- reading a task -----------------------------------------------------------------------------
 
 
-def _videos_by_chat(user_id: str) -> dict[str, list[dict]]:
+def _videos_by_chat(user_id: str, chat_ids: list[str]) -> dict[str, list[dict]]:
     from open_webui.models.image_studio import ImageStudioItems
-    from open_webui.utils.video_library import VIDEO_KIND
 
     found: dict[str, list[dict]] = {}
-    for row in ImageStudioItems.get_items_by_user_id(user_id, kind=VIDEO_KIND, limit=VIDEO_SCAN_LIMIT):
+    for row in ImageStudioItems.get_task_videos(user_id, chat_ids):
         data = row.data or {}
         chat_id = data.get("chatId")
         if chat_id:
@@ -313,7 +328,7 @@ def task_of(chat, user_id: str, videos: Optional[dict[str, list[dict]]] = None) 
     runner = str(run.get("dispatch") or meta.get("maker") or "").strip()
     runner_run_id = str(run.get("runner_run_id") or "").strip()
     if videos is None:
-        videos = _videos_by_chat(user_id)
+        videos = _videos_by_chat(user_id, [chat.id])
     made = videos.get(chat.id, [])
     working = bool(list_task_ids_by_chat_id(chat.id, blocks_completion_only=True))
     replied = reply.get("done") is True
@@ -332,6 +347,7 @@ def task_of(chat, user_id: str, videos: Optional[dict[str, list[dict]]] = None) 
         "messageId": reply.get("id") or meta.get("messageId"),
         "title": chat.title or "视频任务",
         "maker": runner if runner and runner != "hermes" else "Hermes",
+        "ideaNote": meta.get("ideaNote"),
         "startedAt": int(meta.get("startedAt") or chat.created_at or 0),
         "endedAt": None,
         # before the turn's first status the brief still carries the enhancement's number
@@ -411,7 +427,7 @@ def list_tasks(user_id: str, limit: int = LIST_LIMIT, since: Optional[int] = Non
         chats = [ChatModel.model_validate(row) for row in rows]
     if not chats:
         return []
-    videos = _videos_by_chat(user_id)
+    videos = _videos_by_chat(user_id, [chat.id for chat in chats])
     return [task for task in (task_of(chat, user_id, videos) for chat in chats) if task]
 
 

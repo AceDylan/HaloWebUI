@@ -55,7 +55,7 @@
 	let typingTimer: ReturnType<typeof setTimeout> | null = null;
 	let remoteUpdatePending = false;
 
-	const noteEventHandler = (event: any) => {
+	const noteEventHandler = async (event: any) => {
 		if (!editingNote || event.note_id !== editingNote.id) return;
 
 		const { data, user: eventUser } = event;
@@ -80,10 +80,17 @@
 			case 'content:update':
 				// Remote user saved — update local content if we're not mid-edit
 				if (eventUser?.id !== $user?.id) {
+					// The socket carries no note text: verify current read access on every update.
+					const id = editingNote.id;
+					const fresh = await getNoteById(localStorage.token, id).catch(() => null) as {
+						id: string; title: string; content: string; meta?: { version?: number };
+					} | null;
+					if (!fresh || editingNote?.id !== id ||
+						Number(fresh.meta?.version ?? 0) < Number(editingNote.meta?.version ?? 0)) return;
 					remoteUpdatePending = true;
-					noteForm.title = data.title ?? noteForm.title;
-					noteForm.content = data.content ?? noteForm.content;
-					editingNote.meta = { ...(editingNote.meta || {}), version: data.version };
+					noteForm.title = fresh.title;
+					noteForm.content = fresh.content;
+					editingNote = fresh;
 					resetHistory();
 					remoteUpdatePending = false;
 					toast.info($i18n.t('{{name}} updated this note', { name: eventUser?.name || 'Someone' }));

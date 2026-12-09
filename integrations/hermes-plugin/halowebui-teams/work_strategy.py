@@ -26,10 +26,12 @@ and the preview (``preview``) — /work help, the web card, Telegram and QQ all 
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 import os
 import re
 import time
+import tempfile
 from pathlib import Path
 from typing import Any, Optional
 
@@ -1327,22 +1329,105 @@ def _previous_path() -> Path:
     return path.with_name(path.stem + ".work-prev.json")
 
 
-def previous_info() -> Optional[dict]:
+HISTORY_LIMIT = 10
+
+
+def _snapshot(raw: Any) -> Any:
+    # Keep only strategy fields; never archive the entire runner override or its credentials.
+    if raw is None:
+        return None
+    return external(normalize(raw)) if is_v2(raw) else runners._normalize_work_config(raw)
+
+
+def _version_id(work: Any) -> str:
+    encoded = json.dumps(work, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def _history() -> tuple[list, str]:
     try:
-        data = json.loads(_previous_path().read_text(encoding="utf-8"))
+        raw = json.loads(_previous_path().read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return [], ""
     except (OSError, ValueError):
-        return None
-    if not isinstance(data, dict) or "work" not in data:
-        return None
-    return {"saved_at": data.get("saved_at"), "builtin": data.get("work") is None}
+        raise StrategyError("策略历史不可读，请先检查历史文件") from None
+    if not isinstance(raw, dict):
+        raise StrategyError("策略历史格式错误")
+    rows = raw.get("versions", [raw] if "work" in raw else [])
+    if not isinstance(rows, list):
+        raise StrategyError("策略历史格式错误")
+    versions = []
+    for item in rows[:HISTORY_LIMIT]:
+        if not isinstance(item, dict) or "work" not in item or not isinstance(item.get("saved_at"), int):
+            raise StrategyError("策略历史条目格式错误")
+        work = _snapshot(item["work"])
+        versions.append({"id": _version_id(work), "saved_at": item["saved_at"], "work": work})
+    return versions, str(raw.get("stable") or "")
 
 
-def _write_previous(work: Any) -> None:
+def _write_history(versions: list, stable: str) -> None:
+    # Keep the old one-step reader compatible. A marked current version needs no historic entry yet.
     path = _previous_path()
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps({"work": work, "saved_at": int(time.time())}, ensure_ascii=False, indent=2) + "\n",
-                   encoding="utf-8")
-    os.replace(tmp, path)
+    data = {"versions": versions, "stable": stable}
+    if versions:
+        data.update({key: versions[0][key] for key in ("work", "saved_at")})
+    file = tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False)
+    try:
+        with file:
+            json.dump(data, file, ensure_ascii=False, indent=2)
+        os.replace(file.name, path)
+    finally:
+        Path(file.name).unlink(missing_ok=True)
+
+
+def _remember(previous: Any) -> None:
+    versions, stable = _history()
+    work = _snapshot(previous)
+    key = _version_id(work)
+    rows = [{"id": key, "saved_at": int(time.time()), "work": work},
+            *(v for v in versions if v["id"] != key)]
+    if len(rows) > HISTORY_LIMIT:
+        # Keep one explicitly marked stable snapshot, even past ten changes.
+        drop = next(i for i in range(len(rows) - 1, -1, -1) if rows[i]["id"] != stable)
+        rows.pop(drop)
+    _write_history(rows, stable)
+
+
+def _history_view(current: Any) -> dict:
+    versions, stable = _history()
+    return {"current": _version_id(_snapshot(current)), "stable": stable or None,
+            "versions": [{k: row[k] for k in ("id", "saved_at")} | {"builtin": row["work"] is None}
+                         for row in versions]}
+
+
+def history_action(action: str, version_id: str, revision: str) -> dict:
+    """Preview, mark or restore one exact saved version, never a team's pinned strategy."""
+    with runners._override_lock:
+        data = runners._read_override_for_write()
+        current = _snapshot(data.get("work"))
+        current_id = _version_id(current)
+        if revision != current_id:
+            raise StrategyError("配置已变化，请刷新再比较历史版本")
+        versions, stable = _history()
+        target = next((v for v in versions if v["id"] == version_id), None)
+        if target is None and current_id != version_id:
+            raise StrategyError("这个历史版本已经不存在，请刷新")
+        work = current if current_id == version_id else target["work"]
+        if action == "preview":
+            return {"strategy": external(_saved_strategy(work))}
+        if action == "mark":
+            _write_history(versions, version_id)
+        elif action == "restore":
+            if current_id != version_id:
+                _remember(current)
+                if work is None:
+                    data.pop("work", None)
+                else:
+                    data["work"] = work
+                runners._write_override(data)
+        else:
+            raise StrategyError("未知的策略历史操作")
+    return public()
 
 
 def _saved_strategy(saved_raw: Any) -> dict:
@@ -1421,7 +1506,7 @@ def save(payload: Any) -> dict:
             else:
                 work = None if legacy == runners.DEFAULT_WORK_CONFIG else legacy
         if work != saved_raw:
-            _write_previous(saved_raw)
+            _remember(saved_raw)
         if work is None:
             data.pop("work", None)
         else:
@@ -1433,20 +1518,17 @@ def save(payload: Any) -> dict:
 def rollback() -> dict:
     """Back to the version before the last save (once more = forward again)."""
     with runners._override_lock:
-        try:
-            previous = json.loads(_previous_path().read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            previous = None
-        if not isinstance(previous, dict) or "work" not in previous:
+        versions, _ = _history()
+        if not versions:
             raise StrategyError("还没有可以回退的上一次保存")
         data = runners._read_override_for_write()
         current = data.get("work")
-        restored = previous["work"]
+        restored = versions[0]["work"]
         if restored is None:
             data.pop("work", None)
         else:
             data["work"] = restored
-        _write_previous(current)
+        _remember(current)
         runners._write_override(data)
     out = public()
     out["rolled_back"] = True
@@ -1457,8 +1539,14 @@ def public(*, availability: Optional[dict] = None) -> dict:
     """GET /work-config. The old fields stay as they were (``config`` / ``defaults`` in the old shape,
     ``runners``, ``steps_meta``, ``presets_meta``) so an older settings page keeps working; the strategy
     editor reads the rest."""
-    strategy = load()
-    saved_raw = runners.overrides().get("work")
+    history_error = ""
+    with runners._override_lock:
+        saved_raw = runners.overrides().get("work")
+        strategy = _saved_strategy(saved_raw)
+        try:
+            history = _history_view(saved_raw)
+        except StrategyError as exc:
+            history, history_error = None, str(exc)  # do not hide the currently effective settings
     avail = availability if availability is not None else runners.peek()
     return {
         "config": legacy_view(strategy),
@@ -1479,7 +1567,8 @@ def public(*, availability: Optional[dict] = None) -> dict:
         },
         "seat_usage": seat_usage(strategy),
         "source": "v2" if is_v2(saved_raw) else ("legacy" if isinstance(saved_raw, dict) else "builtin"),
-        "previous": previous_info(),
+        "previous": ({k: history["versions"][0][k] for k in ("saved_at", "builtin")} if history and history["versions"] else None),
+        **({"history": history} if history else {"history_error": history_error}),
         "preview": {key: preview(strategy, "" if key == "default" else key, availability=avail) for key in PROFILES},
         "help": help_text(strategy),  # the /work help Telegram and QQ send (Telegram HTML)
     }

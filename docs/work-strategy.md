@@ -93,6 +93,7 @@ Hermes 插件（api_server，同 `/v1/runs` 的密钥）与 HaloWebUI 代理（�
 | `GET /v1/halo-teams/work-config` | `GET /api/v1/hermes/work-config` | 读配置（不会等可用性探针） |
 | `PUT /v1/halo-teams/work-config` | `PUT /api/v1/hermes/work-config` | 保存（version 2 或旧格式），返回同 GET |
 | `POST /v1/halo-teams/work-config/preview` | `POST /api/v1/hermes/work-config/preview` | 预览草稿，不保存、不调模型 |
+| `POST /v1/halo-teams/work-config/history` | `POST /api/v1/hermes/work-config/history` | 按当前版本校验，预览、标记稳定版或恢复指定历史版本（管理员） |
 | `POST /v1/halo-teams/work-config/rollback` | `POST /api/v1/hermes/work-config/rollback` | 回退到上一次保存之前的版本（再点一次 = 前进回来） |
 
 HaloWebUI 代理只校验形状（422），值由 Hermes 校验并返回中文 400；Hermes 版本过旧（没有这些路由）时代理返回 501「这个 Hermes 还不支持网页配置 /work…」。
@@ -302,6 +303,7 @@ role brief：`{key, label, runner, fallback, model, effort, on_fail, seat, seat_
 
 ## 9. 回滚
 
-- **回退配置**：`POST …/work-config/rollback`。上一版存在 `halo-teams-runners.work-prev.json`（与配置文件同目录，每次内容有变化的保存前写入）；回退时两者互换，所以再回退一次会回到回退前。
+- **版本历史**：设置 → Hermes 模型 → /work 策略 → 策略版本历史，选择已保存版本先看执行器、模型、思考强度等差异，再确认恢复。最多保留 10 个不同的历史配置，可以标记一个稳定版本以免被淘汰；运行中的团队继续使用创建时的策略。自动兼容旧文件。API：`POST …/work-config/history`，请求 `{action: "preview" | "mark" | "restore", id, revision}`，其中 `id` 为目标版本，`revision` 来自 GET 的 `history.current`；如当前策略已变须刷新后重新预览。仅保存规范化的策略字段，不存储其他执行器配置或认证信息。
+- **旧版回退配置**：`POST …/work-config/rollback`。上一版存在 `halo-teams-runners.work-prev.json`（与配置文件同目录，每次内容有变化的保存前写入）；回退时两者互换，所以再回退一次会回到回退前。
 - **手动恢复旧格式**：删掉 `halo-teams-runners.json` 里的 `work` 键 = 内置默认；或把 `work-prev.json` 里的 `work` 拷回去。
 - **回滚代码**：新格式文件里每个环节都同时写了解析后的 `runner` / `fallback`，旧代码读得懂（按每档每步的执行器和兜底照常工作）；席位、按次模型 / 强度、细分环节、审修策略、独立审查配置在旧代码里不生效。已在运行的团队计划里多出的字段旧代码会忽略。

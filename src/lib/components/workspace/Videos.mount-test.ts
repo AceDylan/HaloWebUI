@@ -8,6 +8,7 @@ installDominoDom('http://localhost/workspace/videos');
 
 const nav = vi.hoisted(() => ({ goto: vi.fn(), replaceState: vi.fn(), afterNavigate: vi.fn() }));
 vi.mock('$app/navigation', () => nav);
+vi.mock('$lib/apis/vault', () => ({ searchVaultNotes: vi.fn(), getVaultNote: vi.fn() }));
 vi.mock('$app/stores', async () => {
 	const { writable } = await import('svelte/store');
 	return { page: writable({ url: new URL('http://localhost/workspace/videos') }), navigating: writable(null), updated: { subscribe: writable(false).subscribe } };
@@ -133,6 +134,7 @@ beforeEach(() => {
 	api.getVideoTasks.mockResolvedValue([]);
 	api.getVideoTask.mockReset();
 	api.stopVideoTask.mockReset();
+	api.redrawVideoCover.mockClear();
 	api.getVideoPage.mockReset();
 	api.deleteLibraryVideo.mockClear();
 	api.deleteMusicFile.mockClear();
@@ -145,7 +147,8 @@ beforeEach(() => {
 	(globalThis as any).Audio = FakeAudio;
 	(globalThis as any).URL.createObjectURL ??= () => 'blob:local';
 	(globalThis as any).URL.revokeObjectURL ??= () => {};
-	sessionStorage.removeItem('halo.handoff');
+	sessionStorage.clear();
+	localStorage.clear();
 	localStorage.removeItem('halo.videoStudio.settings');
 	sessionStorage.removeItem('halo.videoStudio.prepJob');
 	prepApi.startStudioPrep.mockReset();
@@ -1072,5 +1075,193 @@ describe('Videos 制作任务', () => {
 		expect(target.querySelector('[data-step="prep"]').getAttribute('data-state')).toBe('done');
 		expect(target.querySelector('[data-video-task-player]')).toBeFalsy();
 		expect(target.querySelector('[data-video-task-videos]').textContent).toContain('clip-3.mp4');
+	});
+});
+
+describe('video drafts and timecoded feedback through the workbench', () => {
+	const close = () => { apps.splice(0).forEach(app => app.$destroy()); document.body.innerHTML = ''; };
+	it('restores the original, enhancement, manual edits and file references for just their owner until submitted', async () => {
+		api.getVideoPage.mockResolvedValue({ items: [], next: null });
+		prepApi.startStudioPrep.mockResolvedValue(prepJob());
+		sessionStorage.setItem('halo.handoff', JSON.stringify({ to: 'video', text: '原稿', files: [{id:'photo-a',name:'a.jpg',type:'image'}], at:Date.now() }));
+		let page = await mount();
+		page.querySelector('[data-video-enhance]').click();
+		await sleep(20);
+		await typeIdea(page, '手改最后一段，别加片尾');
+		close();
+		stores.user.set({id:'u2'});
+		page = await mount();
+		expect(page.querySelector('[data-video-idea]').value).toBe('');
+		expect(page.querySelector('[data-video-attachments]')).toBeFalsy();
+		close();
+		stores.user.set({id:'u1'});
+		page = await mount();
+		expect(page.querySelector('[data-video-idea]').value).toBe('手改最后一段，别加片尾');
+		expect(page.querySelector('[data-video-attachments] img').src).toContain('/files/photo-a/content');
+		expect(JSON.parse(sessionStorage.getItem('halo.videoStudio.scriptDraft.v1::u1')!)).toMatchObject({
+			idea:'手改最后一段，别加片尾', prepared:{original:'原稿',result:{idea:prepJob().result.idea}},
+			files:[{id:'photo-a',kind:'image'}]
+		});
+		expect(upload.uploadFileReliably).not.toHaveBeenCalled();
+		expect(prepApi.startStudioPrep).toHaveBeenCalledTimes(1);
+		expect(api.startVideoTask).not.toHaveBeenCalled();
+		api.startVideoTask.mockRejectedValueOnce(new Error('离线'));
+		page.querySelector('[data-video-workbench]').dispatchEvent(new Event('submit'));
+		await sleep(15);
+		close();
+		page = await mount();
+		expect(page.querySelector('[data-video-idea]').value).toBe('手改最后一段，别加片尾');
+		page.querySelector('[data-video-workbench]').dispatchEvent(new Event('submit'));
+		await sleep(20);
+		expect(sent().files[0].id).toBe('photo-a');
+		expect(sessionStorage.getItem('halo.videoStudio.scriptDraft.v1::u1')).toBeNull();
+		expect(prepApi.startStudioPrep).toHaveBeenCalledTimes(1);
+	});
+	it('resumes the same enhancement after refresh and keeps the job across a temporary network error', async () => {
+		api.getVideoPage.mockResolvedValue({items:[], next:null});
+		const key = 'halo.videoStudio.prepJob::u1';
+		// Existing, already-created work; a refresh or bad connection must not buy another generation.
+		sessionStorage.setItem(key, JSON.stringify({id:'j-pending',original:'原稿'}));
+		prepApi.getStudioPrep.mockRejectedValueOnce({status:503}).mockResolvedValueOnce(prepJob({id:'j-pending'}));
+		await mount();
+		expect(JSON.parse(sessionStorage.getItem(key)!).id).toBe('j-pending');
+		close();
+		const page = await mount();
+		expect(page.querySelector('[data-video-idea]').value).toBe(prepJob().result.idea);
+		expect(prepApi.getStudioPrep).toHaveBeenCalledTimes(2);
+		expect(prepApi.startStudioPrep).not.toHaveBeenCalled();
+		expect(api.startVideoTask).not.toHaveBeenCalled();
+		expect(sessionStorage.getItem(key)).toBeNull();
+	});
+	it('does not show an unscoped legacy job or its local text without server ownership', async () => {
+		api.getVideoPage.mockResolvedValue({items:[], next:null});
+		sessionStorage.setItem('halo.videoStudio.prepJob',JSON.stringify({id:'j-old',original:'OTHER-USER-SECRET'}));
+		prepApi.getStudioPrep.mockRejectedValueOnce({status:404}).mockResolvedValueOnce(prepJob({id:'j-old',idea:'经服务端验证的原稿'}));
+		let page = await mount();
+		expect(page.querySelector('[data-video-idea]').value).toBe('');
+		expect(page.textContent).not.toContain('OTHER-USER-SECRET');
+		close();
+		stores.user.set({id:'u2'});
+		page = await mount();
+		expect(page.querySelector('[data-video-idea]').value).toBe(prepJob().result.idea);
+		expect(sessionStorage.getItem('halo.videoStudio.prepJob')).toBeNull();
+		expect(JSON.parse(sessionStorage.getItem('halo.videoStudio.scriptDraft.v1::u2')!).prepared.original).toBe('经服务端验证的原稿');
+		expect(prepApi.startStudioPrep).not.toHaveBeenCalled();
+	});
+	it('captures playback time before typing, seeks the right version, and only appends to its original chat draft', async () => {
+		const rows = [video(1,{name:'final.mp4',chatId:'c-1'}),video(2,{name:'final.mp4'})];
+		api.getVideoPage.mockResolvedValue({items: rows, next:null});
+		const page = await mount();
+		page.querySelector('[data-video-tab="library"]').click();
+		await sleep(15);
+		const open = async (n: number) => {
+			page.querySelector(`[data-video-card="video_${n}"] button[aria-label^="播放"]`).click();
+			await sleep(15);
+		};
+		const player = () => document.querySelector('[data-video-player]') as HTMLElement;
+		const click = (selector:string) => (player().querySelector(selector) as HTMLElement).click();
+		await open(1);
+		const el = player().querySelector('video')!;
+		Object.defineProperty(el,'currentTime',{value:12.7,writable:true});
+		Object.defineProperty(el,'pause',{value:vi.fn()});
+		click('[data-video-note-capture]');
+		await sleep(5);
+		const box = player().querySelector('[data-video-note-editor]') as HTMLTextAreaElement;
+		box.value = '转场太快'; box.dispatchEvent(new Event('input'));
+		el.currentTime = 20;
+		await sleep(5);
+		click('[data-video-note-save]');
+		await sleep(5);
+		click('[data-video-note-jump]');
+		expect(el.currentTime).toBe(12.7);
+		localStorage.setItem('chat-input-c-1::u1',JSON.stringify({prompt:'已有草稿',files:[{id:'x'}]}));
+		click('[data-video-note-chat]');
+		await sleep(5);
+		expect(nav.goto).toHaveBeenCalledWith('/c/c-1');
+		const draft = JSON.parse(localStorage.getItem('chat-input-c-1::u1')!);
+		expect(draft.files).toEqual([{id:'x'}]);
+		expect(draft.prompt).toContain('已有草稿');
+		expect(draft.prompt).toMatch(/final\.mp4.*0:12.*f1.*转场太快/);
+		click('button[aria-label="关闭"]'); await sleep(10);
+		await open(2);
+		expect(player().textContent).not.toContain('转场太快');
+		expect(player().textContent).toContain('没有关联对话');
+		expect(player().querySelector('[data-video-note-chat]')).toBeFalsy();
+		click('button[aria-label="关闭"]'); await sleep(10);
+		await open(1);
+		expect(player().textContent).toContain('转场太快');
+		expect(api.startVideoTask).not.toHaveBeenCalled();
+		expect(prepApi.startStudioPrep).not.toHaveBeenCalled();
+		expect(api.redrawVideoCover).not.toHaveBeenCalled();
+	});
+});
+
+describe('explicit source idea → draft → task → finished files', () => {
+	const path = '知识库/视频选题/相同标题.md';
+	it('selects only a video note, preserves the edited script on remount, and never sends the locator to the maker', async () => {
+		const vault = await import('$lib/apis/vault');
+		vi.mocked(vault.searchVaultNotes).mockResolvedValue({enabled:true, notes:[
+			{path, title:'相同标题', folder:'知识库/视频选题', snippet:'私有笔记内容', updated_at:1},
+			{path:'知识库/其他/相同标题.md', title:'相同标题', folder:'知识库/其他', snippet:'', updated_at:1}
+		]});
+		api.getVideoPage.mockResolvedValue({items:[], next:null});
+		let page = await mount();
+		expect(vault.searchVaultNotes).not.toHaveBeenCalled();
+		page.querySelector('[data-video-idea-picker] button').click(); await sleep(15);
+		expect(page.querySelectorAll('[data-video-idea-pick]').length).toBe(1);
+		page.querySelector('[data-video-idea-pick]').click(); await sleep(10);
+		expect(page.querySelector('[data-video-idea]').value).toBe('相同标题');
+		await typeIdea(page, '我改过的剧本');
+		apps.splice(0).forEach(app => app.$destroy()); document.body.innerHTML = '';
+		page = await mount();
+		expect(page.querySelector('[data-video-idea-selected]').textContent).toBe(path);
+		expect(page.querySelector('[data-video-idea]').value).toBe('我改过的剧本');
+		expect(vault.getVaultNote).not.toHaveBeenCalled();
+		page.querySelector('[data-video-workbench]').dispatchEvent(new Event('submit')); await sleep(25);
+		expect(sent().idea_note).toBe(path);
+		expect(sent().text).not.toContain(path);
+		expect(sent().text).not.toContain('私有笔记内容');
+		expect(page.querySelector('[data-video-idea-selected]')).toBeFalsy();
+	});
+	it('offers a manual backlink only on completed filed videos, looks up original note on explicit click', async () => {
+		const vault = await import('$lib/apis/vault');
+		vi.mocked(vault.getVaultNote).mockResolvedValue({path,title:'原选题',content:'仅显式打开时查看',truncated:false,size:42,host_path:null});
+		api.getVideoPage.mockResolvedValue({items:[],next:null});
+		api.getVideoTasks.mockResolvedValue([
+			videoTask({chatId:'fail',state:'failed',ideaNote:path,videos:[video(8)]}),
+			videoTask({chatId:'done',state:'done',ideaNote:path,videos:[video(1),video(2)]})
+		]);
+		const page = await mount();
+		page.querySelector('[data-video-task-history-toggle]').click(); await sleep(15);
+		const good = page.querySelector('[data-video-task="done"] [data-video-idea-result]');
+		expect(good.querySelector('[data-video-idea-copy]')).toBeTruthy();
+		expect(page.querySelector('[data-video-task="fail"] [data-video-idea-copy]')).toBeFalsy();
+		expect(vault.getVaultNote).not.toHaveBeenCalled();
+		good.querySelector('button').click(); await sleep(15);
+		expect(vault.getVaultNote).toHaveBeenCalledWith('token',path);
+		expect(good.textContent).toContain('仅显式打开时查看');
+	});
+	it('the library looks up only the chosen file version and copies that version, not its sibling', async () => {
+		const rows = [video(1,{chatId:'two'}),video(2,{chatId:'two'})];
+		api.getVideoPage.mockResolvedValue({items:rows,next:null});
+		api.getVideoTask.mockResolvedValue(videoTask({chatId:'two',state:'done',ideaNote:path,videos:rows}));
+		const page = await mount();
+		page.querySelector('[data-video-tab="library"]').click(); await sleep(20);
+		page.querySelector('[data-video-card="video_2"] button[aria-label^="播放"]').click(); await sleep(15);
+		const panel = document.querySelector('[data-video-player]')!;
+		expect(api.getVideoTask).not.toHaveBeenCalled();
+		(panel.querySelector('[data-video-library-idea]') as HTMLElement).click(); await sleep(15);
+		expect(api.getVideoTask).toHaveBeenCalledWith('token','two');
+		const clip = vi.fn().mockResolvedValue(undefined);
+		const old = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+		Object.defineProperty(navigator, 'clipboard', {configurable:true,value:{writeText:clip}});
+		try {
+			(panel.querySelector('[data-video-idea-copy]') as HTMLElement).click(); await sleep(15);
+			expect(clip.mock.calls[0][0]).toContain('/files/f2/content');
+			expect(clip.mock.calls[0][0]).not.toContain('/files/f1/content');
+		} finally {
+			if (old) Object.defineProperty(navigator,'clipboard',old);
+			else Reflect.deleteProperty(navigator,'clipboard');
+		}
 	});
 });

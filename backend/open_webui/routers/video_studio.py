@@ -299,7 +299,8 @@ class RunnerVideosForm(BaseModel):
     runner: str = Field(default="", max_length=32)
     platform: str = Field(default="", max_length=32)
     title: str = Field(default="", max_length=400)
-    paths: list[str] = Field(min_length=1, max_length=RUN_VIDEOS_MAX * 2)
+    paths: list[str] = Field(min_length=1, max_length=RUN_VIDEOS_MAX)
+    versions: dict[str, str] = Field(default_factory=dict, max_length=RUN_VIDEOS_MAX)
 
 
 @router.post("/runner-videos")
@@ -315,7 +316,7 @@ async def file_runner_videos(request: Request, form: RunnerVideosForm):
     if owner is None:
         raise HTTPException(503, "no account to file the videos for")
     run = {"run_id": form.run_id, "runner": form.runner, "platform": form.platform, "title": form.title}
-    result = await import_run_videos(request, owner, paths=form.paths, run=run)
+    result = await import_run_videos(request, owner, paths=form.paths, run=run, versions=form.versions)
     log.info(
         "run %s videos: %d stored, %d already filed, %d failed",
         form.run_id, len(result["stored"]), len(result["skipped"]), len(result["failed"]),
@@ -331,6 +332,7 @@ class TaskFile(BaseModel):
 
 class StartTaskForm(BaseModel):
     brief: str = Field(min_length=1, max_length=video_tasks.BRIEF_MAX_CHARS)
+    idea_note: str = Field(default="", max_length=1024)
     # the user's own words: the task's first name, until the chat is named
     idea: str = Field(default="", max_length=video_tasks.BRIEF_MAX_CHARS)
     files: list[TaskFile] = Field(default_factory=list, max_length=video_tasks.FILES_MAX)
@@ -348,7 +350,7 @@ async def start_video_task(request: Request, form: StartTaskForm, user=Depends(g
     """开始制作: a new Hermes chat with the brief, its turn started here. Returns the task."""
     try:
         return await video_tasks.start_task(
-            request, user, brief=form.brief, idea=form.idea,
+            request, user, brief=form.brief, idea=form.idea, idea_note=form.idea_note,
             files=[f.model_dump() for f in form.files], maker=form.maker, client_key=form.client_key,
         )
     except video_tasks.VideoTaskError as exc:

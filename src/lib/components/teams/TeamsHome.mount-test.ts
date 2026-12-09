@@ -380,3 +380,24 @@ describe('TeamsHome workflows', () => {
 		expect(again.querySelector('[data-launch-pipeline] [data-pipe-node]')).toBeFalsy();
 	});
 });
+
+it.each(['reference', 'off'])('sends the chosen personal vault mode (%s) with the new team', async (mode) => {
+	const { user } = await import('$lib/stores');
+	user.set({ role: 'admin' } as Parameters<typeof user.set>[0]);
+	try {
+		const target = await mount();
+		const field = target.querySelector('#team-goal') as HTMLTextAreaElement;
+		field.value = '整理灵感';
+		field.dispatchEvent(new Event('input'));
+		await until(() => !!target.querySelector('select[aria-label="本次协作的个人笔记库权限"]'));
+		const select = target.querySelector('select[aria-label="本次协作的个人笔记库权限"]') as HTMLSelectElement;
+		// Domino does not implement select.value; Svelte reads option:checked.
+		Array.from(select.options).forEach((o) => { o.selected = o.value === mode; });
+		select.dispatchEvent(new Event('change'));
+		target.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+		await until(() => api.createTeam.mock.calls.length > 0);
+		expect(api.createTeam.mock.calls[0].at(-1)).toBe(mode);
+	} finally {
+		user.set(undefined);
+	}
+});

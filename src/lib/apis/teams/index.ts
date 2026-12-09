@@ -296,7 +296,10 @@ export type TeamDeployState = {
 	profile_label?: string;
 };
 
+export type TeamVaultMode = 'legacy' | 'reference' | 'off';
+
 export type Team = {
+	vault_mode?: TeamVaultMode;
 	id: string;
 	chat_id: string | null;
 	title: string;
@@ -832,10 +835,12 @@ export const createTeam = (
 	autoDeploy = false,
 	workflow: TeamWorkflow = 'auto',
 	runnerPrefs: Record<string, string> = {},
-	workPreset: WorkPreset = ''
+	workPreset: WorkPreset = '',
+	vaultMode: TeamVaultMode = 'legacy'
 ) =>
 	request<Team>(token, 'POST', '/', {
 		goal,
+		...(vaultMode !== 'legacy' ? { vault_mode: vaultMode } : {}),
 		chat_id: chatId || null,
 		lead_model: leadModel || null,
 		project: project || null,

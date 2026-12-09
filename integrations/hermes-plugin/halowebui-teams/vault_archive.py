@@ -143,7 +143,8 @@ def waits_for_deploy(team: dict) -> bool:
 
 def is_eligible(team: dict) -> bool:
     entry = team.get("conclusion") or {}
-    return (enabled() and team.get("vault_archive_allowed") is True
+    return (enabled() and team.get("vault_mode", "legacy") == "legacy"
+            and team.get("vault_archive_allowed") is True
             and team.get("state") == "completed" and entry.get("status") == "ready"
             and entry.get("by") == "auto" and entry.get("source") == "lead"
             and bool(entry.get("generated_at")) and bool(entry.get("tasks_done"))

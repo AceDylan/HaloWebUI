@@ -44,6 +44,7 @@
 		probeHermesRoutingModel,
 		rollbackHermesRouting,
 		rollbackHermesWorkConfig,
+		workHistory,
 		saveHermesAgyPrefs,
 		saveHermesRouting,
 		saveHermesWorkConfig,
@@ -230,6 +231,12 @@
 		}
 	};
 
+	const changeHistory = async (action: 'restore' | 'mark', id: string, revision: string) => {
+		const next = await workHistory(localStorage.token, action, id, revision);
+		if (action === 'restore') adoptWork(next);
+		else workRes = next; // changing a label must not discard an unsaved draft
+	};
+
 	const loadWork = async () => {
 		if (workLoading) return;
 		workLoading = true;
@@ -375,8 +382,9 @@
 		loadAgy();
 		loadWork();
 		getHaloClawConfig(localStorage.token)
-			.then((cfg: any) => {
-				const eff = String(cfg?.default_reasoning_effort ?? '').trim();
+			.then((cfg) => {
+				if (!cfg || typeof cfg !== 'object' || !('default_reasoning_effort' in cfg)) return;
+				const eff = String(cfg.default_reasoning_effort ?? '').trim();
 				if (!eff) return;
 				haloEffort = eff;
 				lastHaloEffort = eff;
@@ -498,7 +506,8 @@
 		}
 	};
 
-	const errorStatus = (e: any) => Number(e?.status) || 0;
+	const errorStatus = (e: unknown) =>
+		e && typeof e === 'object' && 'status' in e ? Number(e.status) || 0 : 0;
 
 	const save = async () => {
 		if (!snap || !draft || !dirty || mediaTimeoutInvalid) return;
@@ -875,6 +884,7 @@
 					disabled={saving || workLoading}
 					retry={loadWork}
 					rollback={rollbackWork}
+					{changeHistory}
 					on:jump={(e) => jumpTo(workSpot(e.detail.preset, e.detail.jump))}
 				/>
 			</div>

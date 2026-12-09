@@ -1288,6 +1288,7 @@
 								brief={conclusionBrief}
 								progress={{ done: counts.done, total: counts.total }}
 								chatId={team.chat_id}
+								vaultMode={team.vault_mode}
 								outputs={team.outputs}
 								{stage}
 								archiveLine={!(phase === 'completed' && !replay)}

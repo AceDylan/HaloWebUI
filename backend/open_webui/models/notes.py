@@ -89,6 +89,11 @@ class NotesTable:
                 log.exception("NotesTable.get_note_by_id failed (id=%s)", id)
                 return None
 
+    def get_note_read_scope(self, id: str):
+        """Socket room authorization needs the ACL, not any of the note content."""
+        with get_db() as db:
+            return db.query(Note.user_id, Note.access_control).filter_by(id=id).first()
+
     def get_notes(self) -> list[NoteModel]:
         with get_db() as db:
             notes = (

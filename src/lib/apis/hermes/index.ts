@@ -902,7 +902,7 @@ const routingCall = async <T>(
 		...(body === undefined ? {} : { body: JSON.stringify(body) })
 	});
 	if (!res.ok) {
-		const error: any = await detailOf(res);
+		const error: unknown = await detailOf(res);
 		throw Object.assign(new Error(String(error)), { status: res.status });
 	}
 	return res.json();
@@ -1057,6 +1057,12 @@ export type HermesWorkConfigResponse = {
 	seat_usage?: Record<string, string[]>;
 	source?: 'builtin' | 'legacy' | 'v2';
 	previous?: { saved_at: number; builtin?: boolean } | null;
+	history_error?: string;
+	history?: {
+		current: string;
+		stable: string | null;
+		versions: { id: string; saved_at: number; builtin: boolean }[];
+	};
 	preview?: Partial<Record<WorkPresetKey, WorkPreview>>;
 	help?: string;
 	rolled_back?: boolean;
@@ -1260,3 +1266,30 @@ export const rollbackHermesWorkConfig = async (token: string) => {
 	}
 	return (await res.json()) as HermesWorkConfigResponse;
 };
+
+export async function workHistory(
+	token: string,
+	action: 'preview',
+	id: string,
+	revision: string
+): Promise<{ strategy: WorkStrategy }>;
+export async function workHistory(
+	token: string,
+	action: 'restore' | 'mark',
+	id: string,
+	revision: string
+): Promise<HermesWorkConfigResponse>;
+export async function workHistory(
+	token: string,
+	action: 'preview' | 'restore' | 'mark',
+	id: string,
+	revision: string
+) {
+	const res = await fetch(`${WEBUI_API_BASE_URL}/hermes/work-config/history`, {
+		method: 'POST',
+		headers: jsonHeaders(token),
+		body: JSON.stringify({ action, id, revision })
+	});
+	if (!res.ok) throw new Error(await workDetail(res));
+	return res.json();
+}

@@ -428,7 +428,7 @@ describe('ChangesView', () => {
 		await sleep(5);
 		const confirm2 = Array.from(document.querySelectorAll('button')).find(
 			(b: any) => b.textContent.trim() === '开始推送部署'
-		) as any;
+		) as HTMLButtonElement;
 		confirm2.click();
 		await sleep(20);
 		expect(api.deployTeamChanges).toHaveBeenLastCalledWith('tok', 'team-fast', true, true);

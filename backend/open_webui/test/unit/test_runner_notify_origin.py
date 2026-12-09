@@ -619,9 +619,11 @@ def test_a_telegram_run_files_its_videos_in_the_video_library(tmp_path, monkeypa
                           "runner_name": "codex-runner", "config_file": [str(config)]})()
     record, saved = {}, []
     notify.file_run_videos(args, record, lambda: saved.append(dict(record)), "telegram")
+    stat = Path(video).stat()
+    revision = f"{stat.st_dev}:{stat.st_ino}:{stat.st_size}:{stat.st_mtime_ns}:{stat.st_ctime_ns}"
     assert posted == [("http://127.0.0.1:3000/api/v1/video-studio/runner-videos", "t0k",
                        {"run_id": "20261015-224655-9fe3765e", "runner": "codex", "platform": "telegram",
-                        "title": "生成一段视频，讲述长征", "paths": [video]},
+                        "title": "生成一段视频，讲述长征", "paths": [video], "versions": {video: revision}},
                        notify.VIDEO_FILING_TIMEOUT_SECONDS)]
     assert record["videos"]["http_status"] == 200 and saved
 
@@ -649,3 +651,29 @@ def test_video_filing_never_costs_the_report(tmp_path, monkeypatch):
     record = {}
     notify.file_run_videos(args, record, lambda: None, "telegram")
     assert "videos" not in record
+
+
+def test_implicit_video_deliveries_beyond_six_are_filed_in_api_sized_batches(tmp_path, monkeypatch):
+    run_dir, _ = _video_run(tmp_path, "")
+    paths = []
+    for index in range(14):
+        path = tmp_path / f"clip-{index}.mp4"
+        path.write_bytes(b"v")
+        paths.append(str(path))
+    body = "\n".join(f"文件 `{p}`" for p in paths)
+    (run_dir / "result.md").write_text(body, encoding="utf-8")
+    assert len(notify.media_lines(body, "", str(run_dir))) == 6  # unchanged chat digest
+    assert notify.run_videos(str(run_dir)) == paths
+    monkeypatch.setattr(notify, "load_config", lambda _: ({"HALOWEBUI_VIDEO_URL":"https://example.invalid",
+                                                            "HALOWEBUI_NOTIFY_TOKEN":"mock"}, []))
+    posted = []
+    def post(url, token, payload, **_):
+        posted.append(payload["paths"])
+        return 200, json.dumps({"stored": payload["paths"], "failed": [], "skipped": []})
+    monkeypatch.setattr(notify, "post_notification", post)
+    args = type("Args", (), {"run_dir": str(run_dir), "run_id":"r", "agent":"codex",
+                              "runner_name":"codex", "config_file": []})()
+    record = {}
+    notify.file_run_videos(args, record, lambda: None, "telegram")
+    assert posted == [paths[:12], paths[12:]]
+    assert record["videos"]["batches"][1]["result"]["stored"] == paths[12:]

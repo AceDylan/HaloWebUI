@@ -8,9 +8,11 @@ them a page at a time however many pile up. The file stays where the chat shows 
 a video out of the library leaves the chat alone.
 
 One row per video, not per stored copy: a reply recovered after a reconnect fetches the
-same file again, so the id comes from the file's name and size.
+same file again. Chat replies use name and size; runner imports also distinguish run,
+source path and content revision without exposing a host path in the library.
 """
 
+import asyncio
 import hashlib
 import logging
 import os
@@ -58,7 +60,9 @@ def video_form(
     run: Optional[dict] = None,
 ) -> ImageStudioItemForm:
     name = os.path.basename(str(name or "").strip()) or "video.mp4"
-    item_id = video_item_id(name, size)
+    # Only the authenticated runner importer supplies this server-computed identity.
+    source_key = (run or {}).get("_artifact_key", "") if origin == "runner" else ""
+    item_id = f"video_{source_key}" if re.fullmatch(r"[a-f0-9]{40}", source_key or "") else video_item_id(name, size)
     data = {
         "id": item_id,
         "fileId": file_id,
@@ -191,18 +195,24 @@ def delete_video(user_id: str, item_id: str, files: bool = True) -> Optional[int
 
 
 VIDEO_EXTENSIONS = (".mp4", ".m4v", ".mov", ".webm", ".mkv")
-RUN_VIDEOS_MAX = 6
+RUN_VIDEOS_MAX = 12  # contract of the authenticated notification endpoint
 
 
-def filed_run_videos(user_id: str, run_id: str) -> set[str]:
-    """Names of the videos of this run already in the library (a repeated notify is a no-op)."""
-    if not run_id:
-        return set()
-    rows = ImageStudioItems.get_items_by_user_id(user_id, kind=VIDEO_KIND)
-    return {str(row.data.get("name") or "") for row in rows if row.data.get("runId") == run_id}
+def _artifact_key(run_id, path, stream=None, revision=None):
+    """Read in bounded chunks. Same path may be overwritten by a new render of the same size."""
+    key = hashlib.sha256()
+    key.update(f"{run_id}\0{os.path.normpath(path)}\0".encode())
+    if revision:
+        key.update(b"stat\0" + revision.encode())
+    else:
+        key.update(b"bytes\0")
+        while chunk := stream.read(1024 * 1024):
+            key.update(chunk)
+        stream.seek(0)
+    return key.hexdigest()[:40]
 
 
-async def import_run_videos(request, user, *, paths: list[str], run: dict, fetch=None) -> dict:
+async def import_run_videos(request, user, *, paths: list[str], run: dict, fetch=None, versions=None) -> dict:
     """Files the videos a background run made into *user*'s library when its report never
     reached a HaloWebUI chat (a run started from Telegram): each path is fetched from Hermes
     (GET /v1/media, as a report's MEDIA tag is) and stored as one of the user's files.
@@ -217,8 +227,14 @@ async def import_run_videos(request, user, *, paths: list[str], run: dict, fetch
         path = str(path or "").strip()
         if path.startswith("/") and path.lower().endswith(VIDEO_EXTENSIONS) and path not in wanted:
             wanted.append(path)
-    already = filed_run_videos(user.id, str(run.get("run_id") or ""))
-    out["skipped"] = [p for p in wanted if os.path.basename(p) in already]
+    for path in wanted[RUN_VIDEOS_MAX:]:
+        out["failed"].append({"path": path, "reason": f"每次最多 {RUN_VIDEOS_MAX} 个视频，请分批重试"})
+    wanted = wanted[:RUN_VIDEOS_MAX]
+    # New notifiers report an opaque local stat revision. A byte-identical callback can skip
+    # the remote download. Legacy notifications lack revisions, so compare the fetched bytes.
+    keys = {p: _artifact_key(run.get("run_id"), p, revision=(versions or {})[p])
+            for p in wanted if isinstance((versions or {}).get(p), str) and 0 < len(versions[p]) <= 160}
+    out["skipped"] = [p for p in wanted if p in keys and _get_video(user.id, f"video_{keys[p]}") is not None]
     wanted = [p for p in wanted if p not in out["skipped"]]
     if not wanted:
         return out
@@ -232,8 +248,7 @@ async def import_run_videos(request, user, *, paths: list[str], run: dict, fetch
         async def fetch(path):
             return await _fetch_from_hermes(media_url, headers, path)
 
-    metadata = {"chat_id": None, "media_origin": "runner", "video_run": run}
-    for path in wanted[:RUN_VIDEOS_MAX]:
+    for path in wanted:
         name = os.path.basename(path)
         try:
             handle, content_type, problem = await fetch(path)
@@ -246,6 +261,11 @@ async def import_run_videos(request, user, *, paths: list[str], run: dict, fetch
             if media_kind(content_type or "", name) != "video":
                 out["failed"].append({"path": path, "reason": f"不是视频（{content_type}）"})
                 continue
+            key = keys.get(path) or await asyncio.to_thread(_artifact_key, run.get("run_id") or "", path, handle)
+            if _get_video(user.id, f"video_{key}") is not None:
+                out["skipped"].append(path)
+                continue
+            metadata = {"chat_id": None, "media_origin": "runner", "video_run": {**run, "_artifact_key": key}}
             _store_generated_file(request, user, metadata, name, handle, content_type or "video/mp4")
             out["stored"].append(path)
         except Exception as e:  # noqa: BLE001

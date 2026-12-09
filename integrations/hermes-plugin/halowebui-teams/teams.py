@@ -197,8 +197,11 @@ def _task_body(team: dict, task: dict, member: dict) -> str:
         # A Hermes member follows SOUL.md's Obsidian rule like any session: on 2026-10-02 the
         # 戒烟 member spent its last 100 s checking the vault (and wrote nothing). The lead decides
         # once the team is done (vault_archive.py).
-        "这是团队里的一项任务：不要写 Obsidian / 知识库笔记，也不要做归档检查——"
-        "团队结论由负责人汇总，完成后由主控模型统一判断是否更新 Obsidian 知识库。"
+        + ({"reference": "本次协作只引用已附的个人笔记摘录；没有摘录就不要补找或虚构来源。"
+                         "只列实际采用的来源。不要再访问笔记库，不要写回、归档或运行归档检查。",
+            "off": "本次协作禁用个人笔记库：不要检索、打开、引用、写回或检查归档。"}
+           .get(team.get("vault_mode"), "这是团队里的一项任务：不要写 Obsidian / 知识库笔记，也不要做归档检查——"
+                "团队结论由负责人汇总，完成后由主控模型统一判断是否更新 Obsidian 知识库。"))
     )
 
 
@@ -331,7 +334,7 @@ def create_team(team_id: str, plan: dict, *, owner: str, chat_id: str = "", goal
                 title: str = "", origin: Optional[dict] = None, image_templates: Optional[list] = None,
                 inputs: Optional[list] = None, conclusion_template: Optional[dict] = None,
                 member_assistants: Optional[dict] = None, auto_deploy: Optional[bool] = None,
-                vault_archive: bool = False) -> dict:
+                vault_archive: bool = False, vault_mode: str = "legacy") -> dict:
     """Create (or return) the board for *team_id* from a validated *plan*; idempotent.
     ``image_templates``: the owner's HaloWebUI image templates, offered to image members.
     ``conclusion_template``: the one the result's picture is drawn in once it is written.
@@ -379,7 +382,8 @@ def create_team(team_id: str, plan: dict, *, owner: str, chat_id: str = "", goal
             "goal": redact(goal, 4000, one_line=False),
             "summary": checked.get("summary") or "",
             "owner": str(owner),
-            "vault_archive_allowed": vault_archive is True,
+            "vault_mode": vault_mode if vault_mode in ("legacy", "reference") else "off",
+            "vault_archive_allowed": vault_archive is True and vault_mode == "legacy",
             "chat_id": str(chat_id or ""),
             # Where the team was started from when not the browser (Telegram): its notices go there.
             "origin": {k: str(v)[:64] for k, v in (origin or {}).items()

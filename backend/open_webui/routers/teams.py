@@ -18,7 +18,7 @@ from pydantic import BaseModel, Field
 from open_webui.models.agent_teams import AgentTeams
 from open_webui.models.chats import Chats
 from open_webui.models.users import Users
-from open_webui.utils.vault_notes import vault_dir, with_goal_notes
+from open_webui.utils.vault_notes import TeamVaultMode, reference_goal, team_vault_mode, vault_dir, with_goal_notes
 from open_webui.utils.agent_teams import (
     ENABLE_AGENT_TEAMS,
     AssistantAccess,
@@ -82,6 +82,7 @@ def _own(team_id: str, user):
 
 
 class CreateTeamForm(BaseModel):
+    vault_mode: TeamVaultMode = "legacy"
     goal: str = Field(min_length=1, max_length=GOAL_MAX_CHARS)
     chat_id: Optional[str] = Field(default=None, max_length=128)
     # One of the models Hermes has configured for the lead (plan + conclusion); empty = Hermes' default.
@@ -317,9 +318,12 @@ async def create_team(request: Request, form: CreateTeamForm, user=Depends(get_v
         raise HTTPException(status_code=404, detail="有附件找不到（没上传成功，或不是你的文件）")
     # the related notes of the user's knowledge base: where Hermes can read them
     title = default_title(goal)
-    goal = with_goal_notes(goal, user, goal, GOAL_MAX_CHARS)
+    if form.vault_mode == "legacy":
+        goal = with_goal_notes(goal, user, goal, GOAL_MAX_CHARS)
+    elif form.vault_mode == "reference":
+        goal = reference_goal(goal, user, GOAL_MAX_CHARS)
     return public_team(await _start(request, user, goal, target, chat_id=chat_id, lead_model=form.lead_model,
-                                    title=title, project=form.project, auto_start=form.auto_start,
+                                    title=title, vault_mode=form.vault_mode, project=form.project, auto_start=form.auto_start,
                                     auto_deploy=form.auto_deploy, workflow=form.workflow,
                                     work_preset=form.work_preset,
                                     runner_prefs=form.runner_prefs, inputs=inputs,
@@ -329,10 +333,12 @@ async def create_team(request: Request, form: CreateTeamForm, user=Depends(get_v
 async def _start(request: Request, user, goal: str, target, *, chat_id: Optional[str] = None,
                  lead_model: Optional[str] = None, origin: Optional[dict] = None, project: Optional[str] = None,
                  auto_start: bool = False, auto_deploy: bool = False, workflow: str = "auto",
-                 work_preset: str = "",
+                 work_preset: str = "", vault_mode: TeamVaultMode = "legacy",
                  runner_prefs: Optional[dict] = None, inputs: Optional[list] = None,
                  assistants: Optional[list] = None, access=None, on_created=None, title: Optional[str] = None):
     meta: dict = {}
+    if vault_mode != "legacy":
+        meta["vault_mode"] = vault_mode if user.role == "admin" else "off"
     if inputs:
         meta["inputs"] = inputs
     if assistants:
@@ -959,6 +965,7 @@ _hermes_auth_cache: dict = {}
 
 
 class HermesCreateForm(BaseModel):
+    vault_mode: TeamVaultMode = "legacy"
     goal: str = Field(min_length=1, max_length=GOAL_MAX_CHARS)
     origin: dict = Field(default_factory=dict)
     auto_start: bool = False
@@ -1061,7 +1068,11 @@ async def hermes_create(request: Request, form: HermesCreateForm, caller=Depends
     goal = form.goal.strip()
     if not goal:
         raise HTTPException(status_code=400, detail="请写下要协作完成的目标")
+    title = default_title(goal)
+    if form.vault_mode == "reference":
+        goal = reference_goal(goal, user, GOAL_MAX_CHARS)
     return public_team(await _start(request, user, goal, target, origin=_clean_origin(form.origin),
+                                    vault_mode=form.vault_mode, title=title,
                                     auto_start=form.auto_start, auto_deploy=form.auto_deploy,
                                     workflow=form.workflow, work_preset=form.work_preset,
                                     runner_prefs=form.runner_prefs,
@@ -1142,6 +1153,8 @@ async def hermes_knowledge(request: Request, team_id: str, caller=Depends(_herme
     if team.status != "running":
         raise HTTPException(status_code=409, detail="这个协作任务还没有开始执行")
     try:
+        if user.role == "admin" and team_vault_mode(team.meta) != "legacy":
+            raise HTTPException(status_code=403, detail="本次协作已关闭 Obsidian 写回")
         if user.role == "admin" and vault_dir() is not None:
             return await save_to_vault(target, team)
         return await save_to_knowledge(request, user, team, target)

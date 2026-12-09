@@ -38,7 +38,7 @@ from open_webui.retrieval.document_processing import (
 from open_webui.retrieval.vector.connector import VECTOR_DB_CLIENT
 from open_webui.storage.provider import Storage
 from open_webui.utils.auth import get_admin_user, get_verified_user
-from open_webui.utils.access_control import has_access
+from open_webui.utils.file_resource_access import can_access_file_metadata
 from open_webui.utils.file_upload_diagnostics import (
     build_file_upload_error_detail,
     classify_file_upload_error,
@@ -151,19 +151,10 @@ def has_access_to_file(
 def _user_can_access_file(
     file: Optional[FileModel], user, access_type: str = "read"
 ) -> bool:
-    if not file:
-        return False
-
-    if file.user_id == user.id or user.role == "admin":
-        return True
-
-    explicit_access = file.access_control
-    if explicit_access is not None and has_access(
-        user.id, access_type, explicit_access
-    ):
-        return True
-
-    return has_access_to_file(file.id, access_type, user)
+    return bool(file and can_access_file_metadata(
+        user, owner=file.user_id, acl=file.access_control,
+        collection=(file.meta or {}).get("collection_name"), permission=access_type,
+    ))
 
 
 def _sha256_of_upload(stream) -> str:

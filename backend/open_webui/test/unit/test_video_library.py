@@ -144,10 +144,37 @@ def test_a_telegram_run_files_its_videos_once_with_where_they_came_from(monkeypa
     assert data["origin"] == "runner" and "chatId" not in data
     assert (data["runId"], data["runner"], data["platform"], data["runTitle"]) == (
         "20261015-224655-9fe3765e", "codex", "telegram", "生成一段视频，讲述长征")
-    # the notifier posting again does not fetch or store the same video twice
+    # the notifier posting again rechecks the bytes but does not store the same video twice
     again = asyncio.run(import_run_videos(None, user, paths=paths[:1], run=run, fetch=fetch))
     assert again == {"stored": [], "skipped": ["/root/output/长征.mp4"], "failed": []}
-    assert len(fetched) == 2
+    assert len(fetched) == 3
+
+
+def test_runner_versions_and_all_accepted_paths(monkeypatch):
+    import asyncio
+    from open_webui.storage.provider import Storage
+    from open_webui.utils.video_library import import_run_videos, RUN_VIDEOS_MAX
+
+    uploads = []
+    def upload(stream, name):
+        data = stream.read()
+        uploads.append(data)
+        return len(data), f"/tmp/{name}"
+    monkeypatch.setattr(Storage, "upload_file", upload)
+    revision = b"first"
+    async def fetch(path):
+        return io.BytesIO(revision), "video/mp4", None
+
+    user = _User("vid-revs")
+    paths = [f"/render/v{i}/final.mp4" for i in range(RUN_VIDEOS_MAX)]
+    def notify(paths):
+        return asyncio.run(import_run_videos(None, user, paths=paths, run={"run_id": "r1"}, fetch=fetch))
+    assert notify(paths) == {"stored": paths, "skipped": [], "failed": []}
+    assert notify(paths[:1])["skipped"] == paths[:1]
+    revision = b"other"  # unchanged basename, length and path
+    assert notify(paths[:1])["stored"] == paths[:1]
+    assert len(uploads) == RUN_VIDEOS_MAX + 1
+    assert len(ImageStudioItems.get_items_by_user_id(user.id, kind="video")) == len(uploads)
 
 
 def test_the_runner_videos_endpoint_needs_the_notification_token(monkeypatch):
@@ -155,7 +182,7 @@ def test_the_runner_videos_endpoint_needs_the_notification_token(monkeypatch):
 
     calls = []
 
-    async def fake_import(request, user, *, paths, run):
+    async def fake_import(request, user, *, paths, run, versions=None):
         calls.append((user.id, paths, run))
         return {"stored": paths, "skipped": [], "failed": []}
 

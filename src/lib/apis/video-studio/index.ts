@@ -116,6 +116,7 @@ export const getMusicFiles = async (token: string, limit = 12): Promise<MusicFil
 
 /** A video the workbench started (backend utils/video_tasks.py): its chat, as it stands now. */
 export type VideoTask = {
+	ideaNote?: string | null;
 	id: string;
 	chatId: string;
 	messageId: string;
@@ -153,6 +154,7 @@ export const startVideoTask = async (
 	token: string,
 	form: {
 		brief: string;
+		idea_note?: string;
 		idea: string;
 		files: { id: string; name: string; type: string }[];
 		maker: string;

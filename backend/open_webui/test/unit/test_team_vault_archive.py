@@ -109,3 +109,32 @@ def test_vault_callback_refreshes_the_existing_reply_in_place(hermes, monkeypatc
     assert history["messages"].keys() == before["messages"].keys()
     assert history["currentId"] == reply_id and len(events) == 1
     assert "Obsidian：已更新 项目/发布.md" in history["messages"][reply_id]["content"]
+
+
+@pytest.mark.parametrize("mode", ["reference", "off"])
+def test_workbench_vault_mode_survives_approval_and_blocks_save(hermes, monkeypatch, mode):
+    from types import SimpleNamespace
+    from fastapi import HTTPException
+    from open_webui.routers import vault
+
+    client = _client("u1")
+    reads = []
+    def recall(goal, user, max_chars):
+        reads.append(user.id)
+        return goal + "：已匹配示例笔记"
+    monkeypatch.setattr(teams_router, "reference_goal", recall)
+    monkeypatch.setattr(teams_router, "with_goal_notes", lambda *a: pytest.fail("legacy read"))
+    reply = client.post("/api/v1/teams/", json={"goal": "整理笔记", "vault_mode": mode})
+    assert reply.status_code == 200
+    team = reply.json()
+    assert team["vault_mode"] == mode
+    assert reads == (["u1"] if mode == "reference" else [])
+    AgentTeams.update(team["id"], "u1", status="plan_ready", plan=PLAN)
+    assert client.post(f"/api/v1/teams/{team['id']}/approve").status_code == 200
+    dispatch = next(c[3] for c in hermes.calls if c[1:3] == ("POST", ""))
+    assert dispatch["vault_mode"] == mode and dispatch["vault_archive"] is False
+    monkeypatch.setattr(vault, "hermes_target", lambda *a: pytest.fail("attempted save"))
+    form = vault.SaveVaultNoteForm(title="结论", content="内容", source_kind="team", source_id=team["id"])
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(vault.save_vault_note(SimpleNamespace(), form, _User("u1")))
+    assert exc.value.status_code == 403

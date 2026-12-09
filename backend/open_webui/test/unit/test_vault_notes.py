@@ -157,3 +157,18 @@ def test_notes_reach_the_answer_the_discussion_and_the_team(kb):
     assert goal.startswith("优化自动分流\n\n笔记库里可能相关的笔记")
     assert "/host/vault/项目/HaloWebUI/自动分流与共享标题.md" in goal
     assert vault_notes.with_goal_notes("优化自动分流", admin, "自动分流怎么选", 20) == "优化自动分流"
+
+
+def test_team_reference_uses_real_scoped_sources_only(kb, tmp_path, monkeypatch):
+    admin = SimpleNamespace(role="admin")
+    monkeypatch.setenv("HUB_URL", "https://hub.example")
+    outside = tmp_path / "excluded.md"
+    outside.write_text("私密词条 星兔座")
+    (kb / "linked.md").symlink_to(outside)
+    result = vault_notes.reference_goal("自动分流怎么选", admin, 8000)
+    assert "精答、讨论或协作" in result and "https://hub.example/?note=" in result
+    assert "/host/vault" not in result
+    assert vault_notes.reference_goal("星兔座", admin, 8000) == "星兔座"
+    assert vault_notes.reference_goal("自动分流怎么选", SimpleNamespace(role="user"), 8000) == "自动分流怎么选"
+    monkeypatch.setenv(vault_notes.MODES_ENV, "0")
+    assert vault_notes.reference_goal("自动分流怎么选", admin, 8000) == "自动分流怎么选"

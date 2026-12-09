@@ -33,6 +33,7 @@ const api = vi.hoisted(() => ({
 	saveHermesWorkStrategy: vi.fn(),
 	previewHermesWorkConfig: vi.fn(),
 	rollbackHermesWorkConfig: vi.fn(),
+	workHistory: vi.fn(),
 	rollbackHermesRouting: vi.fn(),
 	probeHermesRoutingModel: vi.fn(),
 	previewHermesModelSync: vi.fn(),
@@ -332,6 +333,55 @@ describe('/work strategy editor', () => {
 		click(root, '[data-rollback-go]');
 		await waitFor(() => api.rollbackHermesWorkConfig.mock.calls.length, 'rolled back');
 		await waitFor(() => !root.querySelector('[data-rollback-confirm]'), 'confirm closes');
+	});
+
+	it('previews model, effort and executor before restoring an exact historical version', async () => {
+		const history = {
+			current: 'c'.repeat(64),
+			stable: null,
+			versions: [{ id: 'a'.repeat(64), saved_at: 123, builtin: false }]
+		};
+		const targetStrategy = clone(response().strategy!);
+		Object.assign(targetStrategy.seats[0], {
+			runner: 'codex',
+			model: 'target-model',
+			effort: 'xhigh'
+		});
+		api.getHermesWorkConfig.mockResolvedValue(response({ history }));
+		api.workHistory.mockImplementation(async (_token, action) =>
+			action === 'preview'
+				? { strategy: targetStrategy }
+				: response({ history: { ...history, stable: history.versions[0].id } })
+		);
+		const root = await mount();
+		const box = await waitFor(
+			() => root.querySelector<HTMLElement>('[data-work-history]'),
+			'history'
+		);
+		click(root, '[data-work-flag="dual_plan"]');
+		choose(box.querySelector('select')!, history.versions[0].id);
+		await waitFor(() => text(box).includes('target-model'), 'diff');
+		expect(text(box)).toContain('xhigh');
+		expect(text(box)).toContain('codex');
+		expect(text(box)).toContain('1 处未保存');
+		expect(api.workHistory.mock.calls.map((args) => args[1])).toEqual(['preview']);
+		Array.from(box.querySelectorAll('button'))
+			.find((button) => text(button) === '标记此版为稳定版')!
+			.click();
+		await waitFor(() => text(box).includes(' · 稳定版'), 'marked stable');
+		expect(workTabCount(root)).toBe('1');
+		Array.from(box.querySelectorAll('button'))
+			.find((button) => text(button) === '确认恢复此版本')!
+			.click();
+		await waitFor(
+			() => api.workHistory.mock.calls.some((args) => args[1] === 'restore'),
+			'confirmed'
+		);
+		expect(api.workHistory.mock.calls.at(-1)?.slice(1)).toEqual([
+			'restore',
+			history.versions[0].id,
+			history.current
+		]);
 	});
 
 	it('hides roll back when there is no previous save', async () => {

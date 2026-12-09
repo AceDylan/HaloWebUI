@@ -55,7 +55,7 @@ import time
 import urllib.error
 import urllib.request
 
-SCRIPT_VERSION = "2026-11-25.1"
+SCRIPT_VERSION = "2026-12-09.1"
 CONFIG_FILE = "/root/.hermes/reclaude-runner.env"
 REQUIRED_CONFIG_KEYS = ("HALOWEBUI_NOTIFY_URL", "HALOWEBUI_NOTIFY_TOKEN")
 STATE_DB = "/root/.hermes/state.db"
@@ -710,7 +710,7 @@ def _run_started_at(run_dir):
     return None
 
 
-def media_lines(body, shown, run_dir):
+def media_lines(body, shown, run_dir, *, library_videos=False):
     """``MEDIA:`` lines to add under the report shown as *shown* (*body* cut short): tags the
     cut dropped, or, only without explicit tags, media files named by the report.
 
@@ -727,7 +727,11 @@ def media_lines(body, shown, run_dir):
     produced = []
     if started is not None:
         for path in dict.fromkeys(PRODUCED_MEDIA_RE.findall(body)):
-            if path in tagged or len(produced) >= PRODUCED_MEDIA_MAX:
+            # Keep chat digests compact, but never apply their six-attachment display
+            # limit to library filing. In library mode inspect only video candidates.
+            if (library_videos and not VIDEO_FILE_RE.search(path)) or (
+                not library_videos and len(produced) >= PRODUCED_MEDIA_MAX
+            ):
                 continue
             try:
                 if os.path.isfile(path) and os.path.getmtime(path) >= started - 60:
@@ -995,13 +999,14 @@ VIDEO_FILE_RE = re.compile(r"\.(?:mp4|m4v|mov|webm|mkv)$", re.IGNORECASE)
 VIDEO_FILING_PATH = "/api/v1/video-studio/runner-videos"
 # HaloWebUI fetches up to 200 MB a video from Hermes before it answers.
 VIDEO_FILING_TIMEOUT_SECONDS = 300
+VIDEO_FILING_BATCH = 12  # runner-videos request limit
 
 
 def run_videos(run_dir):
     """The videos this run handed over: its report's MEDIA tags and the video files it made
     that the report names (the same rule as the MEDIA lines added under a report)."""
     body = _read_text(os.path.join(run_dir, "result.md"))
-    paths = [line[len("MEDIA:"):] for line in media_lines(body, "", run_dir)]
+    paths = [line[len("MEDIA:"):] for line in media_lines(body, "", run_dir, library_videos=True)]
     return [path for path in paths if VIDEO_FILE_RE.search(path) and os.path.isfile(path)]
 
 
@@ -1036,19 +1041,45 @@ def file_run_videos(args, record, save, platform):
         if not url or not token:
             record["videos"] = {"paths": paths, "skipped": "notify not configured"}
             return
-        payload = {
-            "run_id": args.run_id,
-            "runner": args.agent,
-            "platform": platform,
-            "title": run_title(args.run_dir),
-            "paths": paths,
-        }
-        status, body = post_notification(
-            url, token, payload, user_agent=f"{args.runner_name}/1.0",
-            timeout=VIDEO_FILING_TIMEOUT_SECONDS,
-        )
-        record["videos"] = {"paths": paths, "http_status": status, "response": body[:300]}
-        log(f"filed {len(paths)} video(s) in HaloWebUI's video library: HTTP {status} {body[:160]}")
+        # Repeated deliveries identify a source revision without re-downloading large videos.
+        versions = {}
+        for path in paths:
+            try:
+                st = os.stat(path)
+                versions[path] = f"{st.st_dev}:{st.st_ino}:{st.st_size}:{st.st_mtime_ns}:{st.st_ctime_ns}"
+            except OSError:
+                pass  # older/absent revisions use content comparison on the server
+        batches = []
+        for offset in range(0, len(paths), VIDEO_FILING_BATCH):
+            chunk = paths[offset:offset + VIDEO_FILING_BATCH]
+            payload = {
+                "run_id": args.run_id, "runner": args.agent, "platform": platform,
+                "title": run_title(args.run_dir), "paths": chunk,
+                "versions": {p: versions[p] for p in chunk if p in versions},
+            }
+            try:
+                status, body = post_notification(
+                    url, token, payload, user_agent=f"{args.runner_name}/1.0",
+                    timeout=VIDEO_FILING_TIMEOUT_SECONDS,
+                )
+                part = {"paths": chunk, "http_status": status}
+                try:
+                    result = json.loads(body)
+                except (ValueError, TypeError):
+                    result = None
+                if isinstance(result, dict):
+                    part["result"] = {k: result[k] for k in ("stored", "skipped", "failed") if k in result}
+                else:
+                    part["response"] = str(body)[:300]
+                log(f"HaloWebUI video filing: {len(chunk)} path(s), HTTP {status}")
+            except urllib.error.HTTPError as exc:
+                part = {"paths": chunk, "http_status": exc.code}
+                if len(paths) <= VIDEO_FILING_BATCH:
+                    raise  # preserve legacy single-batch status record
+            except Exception as exc:
+                part = {"paths": chunk, "error": str(exc)[:200]}
+            batches.append(part)
+        record["videos"] = batches[0] if len(batches) == 1 else {"batches": batches}
     except urllib.error.HTTPError as exc:
         # 404: a HaloWebUI from before the video library; nothing else to do.
         record["videos"] = {"http_status": exc.code}

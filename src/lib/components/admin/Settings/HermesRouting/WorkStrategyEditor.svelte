@@ -37,6 +37,7 @@
 		withStrategyProfile,
 		type StrategyChangeItem
 	} from '$lib/utils/work-strategy';
+	import WorkHistory from './WorkHistory.svelte';
 	import WorkRefRow from './WorkRefRow.svelte';
 	import WorkSeatsCard from './WorkSeatsCard.svelte';
 	import WorkPreviewPanel from './WorkPreviewPanel.svelte';
@@ -52,6 +53,11 @@
 	export let saveError = '';
 	export let disabled = false;
 	/** roll back to the config before the last save (takes effect at once) */
+	export let changeHistory: (
+		action: 'restore' | 'mark',
+		id: string,
+		revision: string
+	) => Promise<void> = async () => {};
 	export let rollback: () => Promise<void>;
 	/** the preview's debounce (ms) */
 	export let previewDelay = 400;
@@ -275,7 +281,7 @@
 			<button type="button" class="hr-mini-btn" data-restore-all {disabled} on:click={restoreEvery}
 				>恢复全部默认</button
 			>
-			{#if response.previous}
+			{#if response.previous && !response.history}
 				<button
 					type="button"
 					class="hr-mini-btn"
@@ -307,6 +313,19 @@
 			>
 		</div>
 	</div>
+
+	{#if response.history_error}
+		<p role="alert">版本历史不可用：{response.history_error}</p>
+	{/if}
+	{#if response.history && response.strategy}
+		<WorkHistory
+			history={response.history}
+			currentStrategy={response.strategy}
+			{dirtyCount}
+			{disabled}
+			{changeHistory}
+		/>
+	{/if}
 
 	{#if confirmRollback && response.previous}
 		<div
@@ -450,7 +469,9 @@
 							审修策略
 							{#if here.has('work-review')}<span class="hr-tag hr-tag-warn">未保存</span>{/if}
 						</h3>
-						<p class="hr-card-hint">开发完由谁审、审出问题谁来修。审出问题会一直修到复审通过，不用设轮数。</p>
+						<p class="hr-card-hint">
+							开发完由谁审、审出问题谁来修。审出问题会一直修到复审通过，不用设轮数。
+						</p>
 					</div>
 				</header>
 				{#if reviewText}<p class="hr-readline">现在：<b>{reviewText}</b></p>{/if}
@@ -584,7 +605,9 @@
 							交付前独立审查
 							{#if here.has('work-audit')}<span class="hr-tag hr-tag-warn">未保存</span>{/if}
 						</h3>
-						<p class="hr-card-hint">合并主分支前再由一位独立审查者把关，不通过就修了再审，直到通过。</p>
+						<p class="hr-card-hint">
+							合并主分支前再由一位独立审查者把关，不通过就修了再审，直到通过。
+						</p>
 					</div>
 					<button
 						type="button"

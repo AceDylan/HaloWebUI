@@ -5,9 +5,12 @@ import logging
 import sys
 import time
 import uuid
+from types import SimpleNamespace
 from redis import asyncio as aioredis
 
 from open_webui.models.users import Users, UserNameResponse
+from open_webui.models.notes import Notes
+from open_webui.utils.access_control import can_read_resource
 from open_webui.models.channels import Channels
 from open_webui.models.chats import Chats, chat_write_lock
 from open_webui.utils.chat_db import run_chat_db
@@ -373,10 +376,18 @@ async def note_join(sid, data):
     if not note_id:
         return
 
+    user = SESSION_POOL[sid]
+
+    def can_join():
+        scope = Notes.get_note_read_scope(note_id)
+        actor = SimpleNamespace(id=user["id"], role=user.get("role"))
+        return bool(scope and can_read_resource(actor, scope))
+
+    if not await asyncio.to_thread(can_join):
+        return
     room = f"note:{note_id}"
     await sio.enter_room(sid, room)
 
-    user = SESSION_POOL[sid]
     await sio.emit(
         "note-events",
         {
@@ -419,6 +430,8 @@ async def note_leave(sid, data):
 
     room = f"note:{note_id}"
     user = SESSION_POOL[sid]
+    if not any(member == sid for member, _ in sio.manager.get_participants(namespace="/", room=room)):
+        return
     await sio.leave_room(sid, room)
 
     await sio.emit(

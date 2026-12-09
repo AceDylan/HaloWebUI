@@ -39,6 +39,7 @@
 	 * `page` is the full reading view with a table of contents.
 	 */
 	export let teamId: string;
+	export let vaultMode: Team['vault_mode'] = 'legacy';
 	export let title = '';
 	export let variant: 'panel' | 'page' = 'panel';
 	/** Whether the page shows the table of contents (and so indents what sits beside it). */
@@ -586,6 +587,7 @@
 
 		{#if data?.markdown && !generating && status !== 'outdated'}
 			<ConclusionNext
+				{vaultMode}
 				{teamId}
 				{chatId}
 				{title}

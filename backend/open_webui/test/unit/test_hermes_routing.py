@@ -194,7 +194,10 @@ def test_work_config_forwards_preview_and_rollback(monkeypatch):
     assert asyncio.run(hermes_routing.preview_work_config(None, USER, body)) == {"ok": True, "flow": "x"}
     assert asyncio.run(hermes_routing.rollback_work_config(None, USER)) == {"ok": True, "flow": "x"}
     path = "http://hermes.test/v1/halo-teams/work-config"
-    assert calls == [("POST", path + "/preview", body), ("POST", path + "/rollback", {})]
+    action = {"action": "preview", "revision": "a" * 64, "id": "b" * 64}
+    assert asyncio.run(hermes_routing.work_config_history(None, USER, action))["ok"]
+    assert calls == [("POST", path + "/preview", body), ("POST", path + "/rollback", {}),
+                     ("POST", path + "/history", action)]
 
 
 def test_work_config_v2_fields_pass_through_and_new_routes_are_admin_only(monkeypatch):
@@ -243,6 +246,8 @@ def test_work_config_v2_fields_pass_through_and_new_routes_are_admin_only(monkey
     app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(role="user")
     assert client.post("/work-config/preview", json={}).status_code in (401, 403)
     assert client.post("/work-config/rollback").status_code in (401, 403)
+    action = {"action": "mark", "revision": "c" * 64, "id": "a" * 64}
+    assert client.post("/work-config/history", json=action).status_code in (401, 403)
     app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(role="admin")
     sent = client.put("/work-config", json=payload).json()["config"]
     assert sent["version"] == 2 and sent["seats"] == payload["seats"]
@@ -262,6 +267,10 @@ def test_work_config_v2_fields_pass_through_and_new_routes_are_admin_only(monkey
     assert client.put("/work-config", json={**payload, "version": 3}).status_code == 422
     assert client.post("/work-config/preview", json={"scenario": "mobile"}).status_code == 422
     assert len(calls) == 3
+    monkeypatch.setattr(hermes_routing, "work_config_history", preview)
+    assert client.post("/work-config/history", json={**action, "action": "delete"}).status_code == 422
+    assert client.post("/work-config/history", json={**action, "revision": "bad"}).status_code == 422
+    assert client.post("/work-config/history", json=action).json() == {"ok": True}
 
 
 # ---- AGY 优先 ----

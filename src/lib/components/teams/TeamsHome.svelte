@@ -5,7 +5,7 @@
 	import { toast } from 'svelte-sonner';
 
 	import './teams.css';
-	import { chatListRefreshRevision, mobile, showSidebar } from '$lib/stores';
+	import { chatListRefreshRevision, mobile, showSidebar, user } from '$lib/stores';
 	import {
 		checkRunners,
 		createTeam,
@@ -14,6 +14,7 @@
 		listTeams,
 		type Team,
 		type TeamPage,
+		type TeamVaultMode,
 		type TeamsMeta,
 		type TeamWorkflow,
 		type WorkPreset
@@ -98,6 +99,7 @@
 	// Collaboration workflow preset: free-form lead planning vs unified /work.
 	let workflow: TeamWorkflow = 'auto';
 	let workPreset: WorkPreset = '';
+	let vaultMode: TeamVaultMode = 'legacy';
 	// Optional explicit runner overrides per engine family (empty = auto family order).
 	let claudePref = '';
 	let agyPref = '';
@@ -499,7 +501,8 @@
 				false,
 				workflow,
 				runnerPrefs,
-				workflow === 'work' ? workPreset : ''
+				workflow === 'work' ? workPreset : '',
+				vaultMode
 			);
 			// its chat is in the history from now on (the socket says so too; this covers a lost event)
 			chatListRefreshRevision.update((n) => n + 1);
@@ -512,7 +515,8 @@
 	};
 
 	const again = async (team: Team) => {
-		goal = team.goal;
+		goal = team.goal.split('\n\n笔记库里可能相关的笔记（')[0];
+		vaultMode = team.vault_mode ?? 'legacy';
 		await tick();
 		resize();
 		composer?.focus();
@@ -964,6 +968,19 @@
 							{/each}
 						</select>
 					</label>
+					{#if $user?.role === 'admin'}
+						<label class="pill inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs">
+							个人笔记库
+							<select aria-label="本次协作的个人笔记库权限" bind:value={vaultMode} class="compact-select">
+								<option value="legacy">按原设置</option>
+								<option value="reference">只引用，不写回</option>
+								<option value="off">不用笔记库</option>
+							</select>
+						</label>
+						{#if vaultMode === 'reference'}
+							<span class="text-xs text-gray-500">最多三篇匹配笔记的摘录会发给本次团队模型。</span>
+						{/if}
+					{/if}
 					<button
 						type="button"
 						class="pill inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 text-xs text-gray-600 dark:text-gray-300"

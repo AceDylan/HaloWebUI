@@ -188,6 +188,16 @@ class ImageStudioItemsTable:
                 query = query.limit(limit)
             return [ImageStudioItemModel.model_validate(item) for item in query.all()]
 
+    def get_task_videos(self, user_id: str, chat_ids: list[str]) -> list[ImageStudioItemModel]:
+        """All filed versions for these tasks, independent of the age of the library entry."""
+        if not chat_ids:
+            return []
+        with get_db() as db:
+            rows = (db.query(ImageStudioItem).filter_by(user_id=user_id, kind="video")
+                    .filter(ImageStudioItem.data["chatId"].as_string().in_(chat_ids))
+                    .order_by(ImageStudioItem.created_at, ImageStudioItem.id).all())
+            return [ImageStudioItemModel.model_validate(row) for row in rows]
+
     def get_item(
         self, user_id: str, id: str, kind: Optional[str] = None
     ) -> Optional[ImageStudioItemModel]:

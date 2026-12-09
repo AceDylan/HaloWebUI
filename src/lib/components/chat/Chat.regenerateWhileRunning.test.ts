@@ -54,6 +54,7 @@ const chat = (latestDone: boolean) => {
 		selectedModels: ['gpt-chat'],
 		stopResponse: vi.fn(async () => {
 			calls.push('stop');
+			return true;
 		}),
 		sendPrompt: vi.fn(async () => {
 			calls.push('send');
@@ -71,9 +72,15 @@ describe('answering a reply again', () => {
 		const { context, calls, history } = chat(false);
 		await context.regenerateResponse(history.messages.a1);
 		expect(calls).toEqual(['stop', 'send']);
-		expect(context.toast.info).toHaveBeenCalledWith(
-			'The reply that was running has been stopped.'
-		);
+		expect(context.toast.info).not.toHaveBeenCalled();
+	});
+
+	it('does not start another run on an unconfirmed stop', async () => {
+		const { context, history } = chat(false);
+		context.stopResponse.mockResolvedValue(false);
+		await context.regenerateResponse(history.messages.a1);
+		expect(context.sendPrompt).not.toHaveBeenCalled();
+		expect(context.toast.info).not.toHaveBeenCalled();
 	});
 
 	it('leaves the latest reply running when another reply of its turn is redone', async () => {

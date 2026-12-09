@@ -51,6 +51,7 @@ const chatWith = (replyDone: boolean | undefined) => {
 		updateChat: vi.fn(),
 		stopResponse: vi.fn(async () => {
 			calls.push('stop');
+			return true;
 		}),
 		sendPrompt: vi.fn(async () => {
 			calls.push('send');
@@ -69,10 +70,16 @@ describe('editing a message and sending it', () => {
 		const { context, calls } = chatWith(undefined);
 		await context.editMessage('u1', 'just say hi');
 		expect(calls).toEqual(['stop', 'send']);
-		expect(context.toast.info).toHaveBeenCalledWith(
-			'The reply that was running has been stopped.'
-		);
+		expect(context.toast.info).not.toHaveBeenCalled();
 		expect(context.history.messages.u2.content).toBe('just say hi');
+	});
+
+	it('does not start another run on an unconfirmed stop', async () => {
+		const { context } = chatWith(false);
+		context.stopResponse.mockResolvedValue(false);
+		expect(await context.editMessage('u1', 'just say hi')).toBe(false);
+		expect(context.sendPrompt).not.toHaveBeenCalled();
+		expect(context.toast.info).not.toHaveBeenCalled();
 	});
 
 	it('leaves a finished reply alone', async () => {

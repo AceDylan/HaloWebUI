@@ -305,8 +305,7 @@
 				// this edit replaces: stop it first. Left running, a hermes task
 				// went on executing out of sight next to the edited one.
 				if (replyRunning()) {
-					await stopResponse();
-					toast.info($i18n.t('The reply that was running has been stopped.'));
+					if (!(await stopResponse())) return false;
 				}
 				// New user message
 				let userPrompt = content;

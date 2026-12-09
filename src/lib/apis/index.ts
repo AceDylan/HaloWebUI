@@ -113,10 +113,11 @@ export const chatAction = async (token: string, action_id: string, body: ChatAct
 	return res;
 };
 
-export const stopTask = async (token: string, id: string) => {
+export const stopTask = async (token: string, id: string, signal?: AbortSignal) => {
 	let error = null;
 
 	const res = await fetch(`${WEBUI_BASE_URL}/api/tasks/stop/${id}`, {
+		signal,
 		method: 'POST',
 		headers: {
 			Accept: 'application/json',

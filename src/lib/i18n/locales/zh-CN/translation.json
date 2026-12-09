@@ -1,4 +1,6 @@
 {
+	"Waiting for stop confirmation…": "正在等待后台确认停止…",
+	"Stop not confirmed. The reply may still be running.": "尚未确认停止，回复可能仍在生成。",
 	" (editing)": "（编辑中）",
 	" (typing...)": "（输入中...）",
 	"'s', 'm', 'h', 'd', 'w' or '-1' for no expiration.": "'s', 'm', 'h', 'd', 'w' 或 '-1' 表示无过期时间。",

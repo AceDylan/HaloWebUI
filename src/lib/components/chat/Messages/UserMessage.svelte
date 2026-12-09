@@ -64,6 +64,7 @@
 	let messageIndexEdit = false;
 
 	let edit = false;
+	let editSubmitting = false;
 	let editedContent = '';
 	let editedFiles = [];
 	let editImageInputElement: HTMLInputElement;
@@ -304,6 +305,7 @@
 	};
 
 	const editMessageConfirmHandler = async (submit = true) => {
+		if (editSubmitting) return;
 		if (imageUploadBusy) {
 			toast.error(
 				$i18n.t(`Oops! There are files still uploading. Please wait for the upload to complete.`)
@@ -316,11 +318,17 @@
 			return;
 		}
 
-		editMessage(message.id, editedContent, submit, cloneMessageFiles(editedFiles));
-
-		edit = false;
-		editedContent = '';
-		editedFiles = [];
+		editSubmitting = true;
+		try {
+			const accepted = await editMessage(message.id, editedContent, submit, cloneMessageFiles(editedFiles));
+			// Stopping the old branch wasn't confirmed: keep the edit and its attachments for retry.
+			if (accepted === false) return;
+			edit = false;
+			editedContent = '';
+			editedFiles = [];
+		} finally {
+			editSubmitting = false;
+		}
 	};
 
 	const cancelEditMessage = () => {
@@ -410,7 +418,7 @@
 												on:click={() => {
 													openReplaceEditedImage(fileIdx);
 												}}
-												disabled={imageUploadBusy}
+												disabled={imageUploadBusy || editSubmitting}
 											>
 												<img
 													src={resolveImageSrc(file.preview_url || file.url)}
@@ -433,7 +441,7 @@
 												on:click={() => {
 													removeEditedFile(fileIdx);
 												}}
-												disabled={imageUploadBusy}
+												disabled={imageUploadBusy || editSubmitting}
 											>
 												<X class="size-3.5" strokeWidth={2.4} />
 											</button>
@@ -462,6 +470,7 @@
 						<textarea
 							id="message-edit-{message.id}"
 							bind:this={messageEditTextAreaElement}
+							readonly={editSubmitting}
 							class=" bg-transparent outline-hidden w-full resize-none"
 							bind:value={editedContent}
 							on:focus={() => {
@@ -493,7 +502,7 @@
 									type="button"
 									class="halo-edit-key halo-edit-key--icon disabled:opacity-60 disabled:cursor-not-allowed"
 									on:click={openAddEditedImage}
-									disabled={imageUploadBusy}
+									disabled={imageUploadBusy || editSubmitting}
 								>
 									<ImagePlus class="size-4" strokeWidth={2} />
 								</button>
@@ -502,7 +511,7 @@
 							<button
 								id="save-edit-message-button"
 								class="halo-edit-key"
-								disabled={imageUploadBusy}
+								disabled={imageUploadBusy || editSubmitting}
 								on:click={() => {
 									editMessageConfirmHandler(false);
 								}}
@@ -514,6 +523,7 @@
 						<div class="flex space-x-1.5">
 							<button
 								id="close-edit-message-button"
+								disabled={editSubmitting}
 								class="halo-edit-key"
 								on:click={() => {
 									cancelEditMessage();
@@ -525,7 +535,7 @@
 							<button
 								id="confirm-edit-message-button"
 								class="halo-edit-key halo-edit-key--primary"
-								disabled={imageUploadBusy}
+								disabled={imageUploadBusy || editSubmitting}
 								on:click={() => {
 									editMessageConfirmHandler();
 								}}

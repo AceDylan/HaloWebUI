@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { v4 as uuidv4 } from 'uuid';
 	import { toast } from 'svelte-sonner';
+	import { createChatStop, type StopNotice } from './chat-stop';
 	import { formatError } from '$lib/utils/format-error';
 	import { PaneGroup, Pane, PaneResizer } from 'paneforge';
 
@@ -900,8 +901,28 @@
 		}
 	}
 
-	let taskIds = null;
-	let stoppedResponseMessageIds = new Set<string>();
+	let taskIds: string[] | null = null;
+	let stopNotice: StopNotice = null;
+	const responseStops = createChatStop({
+		// Creating the first turn assigns its server chat ID after the stop may
+		// already have been pressed. Navigation (unlike ID assignment) changes the load token.
+		scope: () => JSON.stringify([$user?.id, activeChatLoadToken]),
+		activeReplies: () => currentStopReplies(),
+		isFinished: (id) => getHistoryMessage(id)?.done === true,
+		activeTasks: () => taskIds ?? [],
+		cancel: (id) => stopTask(localStorage.token, id, AbortSignal.timeout(12000)),
+		acknowledge: (id, current) => acknowledgeResponseStop(id, current),
+		forgetTask: (id) => {
+			if (taskIds?.includes(id)) taskIds = taskIds.filter((task) => task !== id);
+		},
+		refresh: () => liveChatSync.request(),
+		notice: (value) => (stopNotice = value)
+	});
+	// Include terminal snapshots/events, failed submissions and navigation.
+	$: {
+		history; activeChatLoadToken; $user;
+		responseStops.reconcile();
+	}
 	// Messages typed while a reply runs, sent when it finishes. Each belongs
 	// to the chat it was typed in: one list for the whole page sent a message
 	// queued in chat A into chat B once B's reply ended.
@@ -3187,7 +3208,7 @@
 					ownedResponseMessageIds.delete(message.id);
 					liveChatSync.request();
 				} else if (
-					(isResponseStopped(message) || stoppedResponseMessageIds.has(message.id)) &&
+					isResponseStopped(message) &&
 					[
 						'chat:message:delta',
 						'message',
@@ -5353,78 +5374,29 @@
 		};
 	};
 
-	const markResponseMessagesStopped = async (targetMessageId: string | null = null) => {
-		const currentMessage = targetMessageId
-			? getHistoryMessage(targetMessageId)
-			: history.currentId
-				? getHistoryMessage(history.currentId)
-				: null;
-		const responseMessageIds = new Set<string>();
-		const messages = (history.messages ?? {}) as Record<string, any>;
-
-		if (currentMessage?.role === 'assistant') {
-			if (targetMessageId || currentMessage.done !== true || isResponseStopped(currentMessage)) {
-				responseMessageIds.add(currentMessage.id);
-			}
-
-			const parentMessage = getHistoryMessage(currentMessage.parentId);
-			for (const siblingId of parentMessage?.childrenIds ?? []) {
-				const sibling = getHistoryMessage(siblingId);
-				if (sibling?.role === 'assistant' && sibling.done !== true && !isResponseStopped(sibling)) {
-					responseMessageIds.add(siblingId);
-				}
-			}
-		} else {
-			for (const childId of currentMessage?.childrenIds ?? []) {
-				const child = getHistoryMessage(childId);
-				if (child?.role === 'assistant' && child.done !== true && !isResponseStopped(child)) {
-					responseMessageIds.add(childId);
-				}
-			}
-		}
-
-		if (responseMessageIds.size === 0) {
-			return;
-		}
-
-		const completedAt = Date.now() / 1000;
-		for (const messageId of responseMessageIds) {
-			const message = getHistoryMessage(messageId);
-			if (!message) continue;
-
-			stoppedResponseMessageIds.add(messageId);
-			await releaseResponseAnimationController(messageId);
-			clearPendingGeminiImages(messageId, true);
-
-			const stoppedDiscussion = message?.discussion?.enabled
-				? {
-						...message.discussion,
-						status: 'stopped',
-						updatedAt: Math.floor(completedAt)
-					}
-				: undefined;
-
-			messages[messageId] = {
-				...message,
-				done: true,
-				stopped: true,
-				stoppedByUser: true,
-				completedAt,
-				...(stoppedDiscussion ? { discussion: stoppedDiscussion } : {})
-			};
-		}
-		stoppedResponseMessageIds = new Set(stoppedResponseMessageIds);
-		history = history;
-
-		activeChatIds.update((ids) => {
-			const next = new Set(ids);
-			next.delete($chatId);
-			return next;
+	const currentStopReplies = (): string[] => {
+		const current = getHistoryMessage(history.currentId);
+		const parent = current?.role === 'assistant' ? getHistoryMessage(current.parentId) : current;
+		const ids = new Set<string>(parent?.childrenIds ?? []);
+		if (current?.role === 'assistant') ids.add(current.id);
+		return [...ids].filter((id) => {
+			const reply = getHistoryMessage(id);
+			return reply?.role === 'assistant' && reply.done !== true && !isResponseStopped(reply);
 		});
+	};
 
-		if ($chatId && $chatId !== 'local') {
-			await saveChatHandler($chatId, history);
+	const acknowledgeResponseStop = async (id: string, current: () => boolean) => {
+		await releaseResponseAnimationController(id);
+		const message = getHistoryMessage(id);
+		if (!current() || !message || message.done === true) return;
+		clearPendingGeminiImages(id, true);
+		const completedAt = Date.now() / 1000;
+		if (message.discussion?.enabled) {
+			message.discussion = { ...message.discussion, status: 'stopped', updatedAt: Math.floor(completedAt) };
 		}
+		commitHistoryMessage({ ...message, done: true, stopped: true, stoppedByUser: true, completedAt });
+		ownedResponseMessageIds.delete(id);
+		if ($chatId && $chatId !== 'local' && !$temporaryChatEnabled) await saveChatHandler($chatId, history);
 	};
 
 	const chatCompletionEventHandler = async (data, message, chatId) => {
@@ -5443,13 +5415,7 @@
 			auto_route,
 			mode_dispatch
 		} = data;
-		if (isResponseStopped(message) || stoppedResponseMessageIds.has(message?.id)) {
-			if (done) {
-				stoppedResponseMessageIds.delete(message.id);
-				stoppedResponseMessageIds = new Set(stoppedResponseMessageIds);
-			}
-			return;
-		}
+		if (isResponseStopped(message)) return;
 
 		if (files) {
 			message.files = mergeMessageFiles(message.files, files);
@@ -5885,7 +5851,7 @@
 				return;
 			}
 
-			await stopResponse();
+			if (!(await stopResponse())) return;
 			await tick();
 		}
 
@@ -6702,21 +6668,13 @@
 		if (res) {
 			if (res.error) {
 				await handleOpenAIError(res.error, responseMessage);
-			} else if (stoppedResponseMessageIds.has(responseMessageId) || isResponseStopped(responseMessage)) {
-				if (res.task_id) {
-					await stopTask(localStorage.token, res.task_id).catch((error) => {
-						toast.error(formatError(error));
-						return null;
-					});
-				}
-			} else {
-				if (res.task_id && taskIds) {
-					taskIds.push(res.task_id);
-				} else if (res.task_id) {
-					taskIds = [res.task_id];
-				}
-				// 运行中 lists the reply (and whatever it was handed to) without waiting for the poll
-				if (res.task_id) refreshHermesActivitySoon(1200);
+			} else if (
+				res.task_id && $chatId === _chatId &&
+				getHistoryMessage(responseMessageId) && getHistoryMessage(responseMessageId).done !== true
+			) {
+				taskIds = [...new Set([...(taskIds ?? []), res.task_id])];
+				responseStops.register(responseMessageId, res.task_id);
+				refreshHermesActivitySoon(1200);
 			}
 		}
 
@@ -6875,23 +6833,9 @@
 
 	const stopResponse = async () => {
 		flushHistoryCommits();
-		const currentTaskIds = Array.isArray(taskIds) ? [...taskIds] : [];
-
-		await markResponseMessagesStopped();
-		taskIds = null;
-
-		for (const taskId of currentTaskIds) {
-			if (taskId) {
-				const res = await stopTask(localStorage.token, taskId).catch((error) => {
-					toast.error(formatError(error));
-					return null;
-				});
-			}
-		}
-
-		if (autoScroll) {
-			scrollToBottom();
-		}
+		const finished = await responseStops.stop();
+		if (autoScroll) scrollToBottom();
+		return finished;
 	};
 
 	const submitMessage = async (parentId, prompt) => {
@@ -6980,8 +6924,7 @@
 				latest.parentId !== message.parentId &&
 				latest.done !== true
 			) {
-				await stopResponse();
-				toast.info($i18n.t('The reply that was running has been stopped.'));
+				if (!(await stopResponse())) return;
 			}
 
 			if (autoScroll) {
@@ -7394,6 +7337,16 @@
 								{handingOff}
 								onHandoff={continueInNewChat}
 							/>
+							{#if stopNotice}
+								<div class="mx-auto mb-2 flex items-center gap-2 text-xs text-gray-600 dark:text-gray-300" role="status">
+									{#if stopNotice === 'sending'}
+										{$i18n.t('Waiting for stop confirmation…')}
+									{:else}
+										{$i18n.t('Stop not confirmed. The reply may still be running.')}
+										<button type="button" class="underline" on:click={stopResponse}>{$i18n.t('Retry')}</button>
+									{/if}
+								</div>
+							{/if}
 							<MessageQueue
 								queue={currentChatQueue}
 								onEdit={editQueuedMessage}

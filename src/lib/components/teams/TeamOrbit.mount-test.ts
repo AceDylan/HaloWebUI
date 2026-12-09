@@ -7,6 +7,7 @@ import { installDominoDom } from '$lib/test-support/domino-dom';
 installDominoDom('http://localhost/');
 
 const api = vi.hoisted(() => ({
+	getTeamConclusion: vi.fn(),
 	getTeam: vi.fn(),
 	getTeamEvents: vi.fn(),
 	getTeamTask: vi.fn(),
@@ -548,6 +549,25 @@ describe('TeamWorkbench (mission track + log)', () => {
 		} finally {
 			win.matchMedia = original;
 		}
+	});
+
+	it('opens the same /work recap from the workbench conclusion tab', async () => {
+		const f = teamFixture();
+		api.getTeam.mockResolvedValue({
+			...f, team: { ...f.team, workflow: 'work', finished_at: 1790900601 },
+			live: { ...f.live,
+				team: { ...f.live.team, workflow: 'work', phase: 'completed', completed_at: 1790900101 },
+				tasks: SAMPLE_TASKS.map((t) => ({ ...t, status: 'done', sub_status: 'done',
+					completed_at: t.completed_at ?? 1790900100, attempts: 2, trail: [] })) }
+		});
+		api.getTeamEvents.mockResolvedValue(EVENTS_PAGE);
+		api.getTeamConclusion.mockResolvedValue({ status: 'none', tasks: [], files: [], markdown: '' });
+		const { default: Workbench } = await import('./TeamWorkbench.svelte');
+		await mount(Workbench, { teamId: 'team-1' });
+		await vi.waitFor(() => expect(q('[data-hud="time"]')?.textContent).toContain('1m 40s'));
+		q('[data-view-tab="conclusion"]').click();
+		await vi.waitFor(() => expect(q('[data-work-recap]')?.textContent).toContain('T2 · 实现测试'));
+		expect(q('[data-work-recap]')?.textContent).toContain('1m 14s');
 	});
 
 	it('a finished team shows how it ended at a glance', async () => {

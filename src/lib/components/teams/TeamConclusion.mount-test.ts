@@ -6,6 +6,7 @@ import { installDominoDom } from '$lib/test-support/domino-dom';
 installDominoDom('http://localhost/');
 
 const api = vi.hoisted(() => ({
+	getTeam: vi.fn(),
 	getTeamConclusion: vi.fn(),
 	writeTeamConclusion: vi.fn(),
 	followUpTeamConclusion: vi.fn(),
@@ -145,6 +146,29 @@ afterEach(() => {
 	app?.$destroy();
 	app = null;
 	target?.remove();
+});
+
+describe('ConclusionPage /work run recap', () => {
+	it('opens from the result page with measured wall time and task-level reroutes even if the mirror noticed the finish much later', async () => {
+		const tasks = CONCLUSION.tasks.map((t, i) => ({ ...t, parents: [], children: [], sub_status: 'done',
+			started_at: 101, completed_at: i ? 245 : 195,
+			trail: i ? [{ from: 'hermes', to: 'codex', phase: 'user' }] : [] }));
+		api.getTeam.mockResolvedValue({
+			team: { id: 'team-1', workflow: 'work', approved_at: 95, finished_at: 1000 },
+			live: { team: { phase: 'completed', workflow: 'work', approved_at: 100, completed_at: 250 }, tasks }
+		});
+		api.getTeamConclusion.mockResolvedValue({ ...CONCLUSION, markdown: '' });
+		const { default: Page } = await import('./ConclusionPage.svelte');
+		await mount(Page, { teamId: 'team-1' });
+		const card = target.querySelector('[data-work-recap]');
+		expect(card?.textContent).toContain('2m 30s');
+		expect(card?.textContent).toContain('T2 · 写报告');
+		expect(card?.textContent).toContain('2m 24s');
+		expect(card?.querySelector('details li')?.textContent).toContain('重跑 1 次');
+		expect(card?.querySelector('details li')?.textContent).toContain('Hermes → codex');
+		expect(target.querySelector('[data-readout="took"]')).toBeFalsy();
+		expect(api.getTeam).toHaveBeenCalledWith('tok', 'team-1');
+	});
 });
 
 describe('ConclusionView', () => {

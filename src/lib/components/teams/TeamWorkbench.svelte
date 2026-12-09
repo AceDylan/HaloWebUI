@@ -30,6 +30,8 @@
 	import ConfirmDialog from '$lib/components/common/ConfirmDialog.svelte';
 	import MenuLines from '$lib/components/icons/MenuLines.svelte';
 	import ConclusionView from './ConclusionView.svelte';
+	import WorkRunRecap from './WorkRunRecap.svelte';
+	import { workRunRecap } from './work-run-recap';
 	import ChangesView from './ChangesView.svelte';
 	import Inspector from './Inspector.svelte';
 	import LeadDesk from './LeadDesk.svelte';
@@ -310,8 +312,11 @@
 	$: stageMoving = showStage && !!stage && !['approval', 'attention', 'paused'].includes(stage.key);
 	$: spentFrom = stageMoving ? (stage?.started_at ?? team?.approved_at ?? null) : null;
 	$: etaText = stageMoving ? etaSentence(stage?.eta, stage?.at, $now).replace(/^预计(还要)?/, '') : '';
-	$: tookSeconds =
-		team?.approved_at && finished && team.finished_at ? team.finished_at - team.approved_at : null;
+	$: recap = !replay ? workRunRecap(live, workflow) : null;
+	$: tookLabel = recap ? (recap.stopped ? '到停止派发' : '看板用时') : '用时';
+	$: tookSeconds = (live?.team.workflow ?? workflow) === 'work'
+		? (recap?.wall ?? null)
+		: team?.approved_at && finished && team.finished_at ? team.finished_at - team.approved_at : null;
 	$: shortWorkspace = (live?.team.workspace ?? '').split('/').filter(Boolean).slice(-1)[0] ?? '';
 	const copyWorkspace = async () => {
 		try {
@@ -795,7 +800,7 @@
 					{#if spentFrom}
 						<span class="dk-readout" data-readout="spent" data-stage-clock>已用<b>{elapsed($now - spentFrom)}</b></span>
 					{:else if tookSeconds !== null}
-						<span class="dk-readout" data-readout="took">用时<b>{elapsed(tookSeconds)}</b></span>
+						<span class="dk-readout" data-readout="took">{tookLabel}<b>{elapsed(tookSeconds)}</b></span>
 					{/if}
 					{#if etaText}
 						<span class="dk-readout" data-readout="eta" title={stage?.eta?.basis ? `${stage.eta.basis}（含整理结果和验收）` : ''}
@@ -1083,9 +1088,9 @@
 							<span class="hud-chip" data-tone="ok" data-hud="tasks"
 								><span class="hud-key">任务</span><span class="tm-num">{counts.done}/{counts.total}</span></span
 							>
-							{#if team.approved_at && team.finished_at}
+							{#if tookSeconds !== null}
 								<span class="hud-chip" data-hud="time"
-									><span class="hud-key">用时</span><span class="tm-num">{elapsed(team.finished_at - team.approved_at)}</span></span
+									><span class="hud-key">{tookLabel}</span><span class="tm-num">{elapsed(tookSeconds)}</span></span
 								>
 							{/if}
 							{#if conclusionBrief?.status === 'ready' && acceptance}
@@ -1260,7 +1265,7 @@
 									motion={trackMotion}
 									bind:follow={autoFollow}
 									{pulse}
-									endText={tookSeconds !== null ? `用时 ${elapsed(tookSeconds)}` : ''}
+									endText={tookSeconds !== null ? `${tookLabel} ${elapsed(tookSeconds)}` : ''}
 									on:select={(e) => pickTask(e.detail)}
 									on:inspect={(e) => selectTask(e.detail)}
 									on:lead={pickLead}
@@ -1313,6 +1318,7 @@
 					</div>
 				{:else if view === 'conclusion'}
 					<div class="mx-auto flex w-full max-w-4xl flex-col gap-3">
+						{#if recap}<WorkRunRecap {recap} />{/if}
 						<div class="dk-panel p-4 sm:p-5">
 							<ConclusionView
 								{teamId}

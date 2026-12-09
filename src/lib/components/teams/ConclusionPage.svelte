@@ -6,6 +6,8 @@
 	import { getTeam, type LiveSnapshot, type Team } from '$lib/apis/teams';
 	import MenuLines from '$lib/components/icons/MenuLines.svelte';
 	import ConclusionView from './ConclusionView.svelte';
+	import WorkRunRecap from './WorkRunRecap.svelte';
+	import { workRunRecap } from './work-run-recap';
 	import { elapsed } from './clock';
 	import { liveStates, PHASE_LABEL, runnerLabel, workflowLabel } from './model';
 	import CrewStack from './deck/CrewStack.svelte';
@@ -37,7 +39,9 @@
 	$: total = live?.tasks.length ?? team?.task_count ?? 0;
 	$: members = team?.plan?.members ?? [];
 	$: runners = [...new Set((live?.tasks ?? []).map((t) => t.executor).filter(Boolean))];
-	$: took = team?.approved_at && team?.finished_at ? team.finished_at - team.approved_at : null;
+	$: workflow = live?.team.workflow ?? team?.workflow ?? team?.plan?.workflow;
+	$: recap = workRunRecap(live, workflow);
+	$: took = workflow !== 'work' && team?.approved_at && team?.finished_at ? team.finished_at - team.approved_at : null;
 	$: leadModel =
 		live?.team.lead_model?.model ?? team?.plan?.lead_model?.model ?? team?.plan?.lead?.model ?? '';
 	// 交付报告: how it ended at a glance — the chain it went through, who flew it, the verdict
@@ -196,6 +200,7 @@
 						</div>
 					</MissionHeader>
 				</div>
+				{#if recap}<WorkRunRecap {recap} />{/if}
 				<ConclusionView
 					bind:this={view}
 					{teamId}

@@ -54,6 +54,10 @@ def url_origin(url: Optional[str]) -> Optional[tuple[str, str, int]]:
         return None
 
 
+# Carrier-grade NAT / Tailscale: neither private nor global in ``ipaddress``.
+_SHARED_ADDRESS_SPACE = ipaddress.ip_network("100.64.0.0/10")
+
+
 def _is_public(address: str) -> bool:
     ip = ipaddress.ip_address(address.split("%", 1)[0])
     if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
@@ -65,7 +69,16 @@ def _is_public(address: str) -> bool:
         or ip.is_reserved
         or ip.is_multicast
         or ip.is_unspecified
+        or (isinstance(ip, ipaddress.IPv4Address) and ip in _SHARED_ADDRESS_SPACE)
     )
+
+
+def is_public_address(address: str) -> bool:
+    """True when ``address`` (an IPv4/IPv6 literal) is reachable on the public internet."""
+    try:
+        return _is_public(address)
+    except ValueError:
+        return False
 
 
 def resolve_address(host: str, port: int, *, allow_internal: bool = False) -> str:

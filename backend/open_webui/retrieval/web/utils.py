@@ -30,6 +30,7 @@ from open_webui.retrieval.loaders.tavily import (
     TavilyLoader,
 )
 from open_webui.constants import ERROR_MESSAGES
+from open_webui.utils.safe_image_fetch import is_public_address
 from open_webui.config import (
     ENABLE_RAG_LOCAL_WEB_FETCH,
     PLAYWRIGHT_WS_URL,
@@ -55,23 +56,35 @@ def validate_url(url: Union[str, Sequence[str]]):
         if isinstance(validators.url(url), validators.ValidationError):
             raise ValueError(ERROR_MESSAGES.INVALID_URL)
         if not ENABLE_RAG_LOCAL_WEB_FETCH:
-            # Local web fetch is disabled, filter out any URLs that resolve to private IP addresses
+            # Local web fetch is disabled: every address the host resolves to must be
+            # public (IPv4 and IPv6 alike, including IPv4-mapped IPv6 and 100.64/10).
+            # Redirects are checked hop by hop in SafeWebBaseLoader; DNS rebinding
+            # between this check and the connection is still possible.
             parsed_url = urllib.parse.urlparse(url)
-            # Get IPv4 and IPv6 addresses
             ipv4_addresses, ipv6_addresses = resolve_hostname(parsed_url.hostname)
-            # Check if any of the resolved addresses are private
-            # This is technically still vulnerable to DNS rebinding attacks, as we don't control WebBaseLoader
-            for ip in ipv4_addresses:
-                if validators.ipv4(ip, private=True):
-                    raise ValueError(ERROR_MESSAGES.INVALID_URL)
-            for ip in ipv6_addresses:
-                if validators.ipv6(ip, private=True):
+            for ip in [*ipv4_addresses, *ipv6_addresses]:
+                if not is_public_address(ip):
                     raise ValueError(ERROR_MESSAGES.INVALID_URL)
         return True
     elif isinstance(url, Sequence):
         return all(validate_url(u) for u in url)
     else:
         return False
+
+
+MAX_WEB_REDIRECTS = 5
+_REDIRECT_STATUSES = {301, 302, 303, 307, 308}
+
+
+def checked_redirect_target(current_url: str, location: str) -> str:
+    """The absolute URL a redirect points to, refused unless it is http(s) and,
+    with local web fetch off, resolves to public addresses only."""
+    target = urllib.parse.urljoin(current_url, location)
+    if urllib.parse.urlparse(target).scheme not in ("http", "https"):
+        raise ValueError(ERROR_MESSAGES.INVALID_URL)
+    if not ENABLE_RAG_LOCAL_WEB_FETCH:
+        validate_url(target)
+    return target
 
 
 def safe_validate_urls(url: Sequence[str]) -> Sequence[str]:
@@ -566,6 +579,35 @@ class SafeWebBaseLoader(WebBaseLoader):
         super().__init__(*args, **kwargs)
         self.trust_env = trust_env
         self.fetch_timeout = fetch_timeout
+        # The sync path (load / lazy_load) goes through requests: check every
+        # redirect before it is followed.
+        self.session.max_redirects = MAX_WEB_REDIRECTS
+        self.session.hooks.setdefault("response", []).append(self._guard_redirect)
+
+    @staticmethod
+    def _guard_redirect(response, *args, **kwargs):
+        if response.is_redirect:
+            checked_redirect_target(response.url, response.headers.get("Location", ""))
+        return response
+
+    async def _get_following_redirects(self, session, url: str, kwargs: Dict) -> str:
+        current = url
+        for _ in range(MAX_WEB_REDIRECTS + 1):
+            async with session.get(current, **kwargs) as response:
+                status = getattr(response, "status", 200)
+                location = (
+                    response.headers.get("Location")
+                    if status in _REDIRECT_STATUSES
+                    else None
+                )
+                if not location:
+                    if self.raise_for_status:
+                        response.raise_for_status()
+                    return await response.text()
+            current = await asyncio.to_thread(
+                checked_redirect_target, current, location
+            )
+        raise ValueError(f"Too many redirects fetching {url}")
 
     async def _fetch(
         self,
@@ -587,12 +629,11 @@ class SafeWebBaseLoader(WebBaseLoader):
                     if not self.session.verify:
                         kwargs["ssl"] = False
 
-                    async with session.get(
-                        url, **(self.requests_kwargs | kwargs)
-                    ) as response:
-                        if self.raise_for_status:
-                            response.raise_for_status()
-                        return await response.text()
+                    return await self._get_following_redirects(
+                        session,
+                        url,
+                        {**self.requests_kwargs, **kwargs, "allow_redirects": False},
+                    )
                 except aiohttp.ClientConnectionError as e:
                     # ConnectionTimeoutError / ServerTimeoutError subclass both
                     # ClientConnectionError and TimeoutError; do not retry timed-out hosts.

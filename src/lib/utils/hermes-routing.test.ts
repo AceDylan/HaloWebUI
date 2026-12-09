@@ -220,6 +220,18 @@ describe('hermes routing helpers', () => {
 		expect(modelFamily('offiagy')).toBe('gemini');
 		expect(modelFamily('agy')).toBe('gemini');
 		expect(modelFamily('mystery')).toBe('other');
+		expect(modelFamily('grok-chat')).toBe('grok');
+		expect(modelFamily('glm-chat')).toBe('glm');
+		expect(modelFamily('kimi-chat')).toBe('kimi');
+		expect(modelFamily('moonshot-v1')).toBe('kimi');
+		expect(modelFamily('qwen3-max')).toBe('qwen');
+		expect(modelFamily('doubao-seed-1.6')).toBe('doubao');
+		expect(modelFamily('MiniMax-M2')).toBe('minimax');
+		expect(modelFamily('codestral-latest')).toBe('mistral');
+		expect(modelFamily('meta-llama/llama-4')).toBe('llama');
+		expect(modelFamily('ollama/qwen3')).toBe('qwen');
+		expect(modelFamily('ollama/phi4')).toBe('other');
+		expect(modelFamily('')).toBe('other');
 		expect(historySourceLabel('halowebui')).toBe('网页');
 		expect(historySourceLabel('halowebui-sync')).toBe('HaloWebUI 同步');
 		expect(historySourceLabel('halowebui-auto-sync')).toBe('自动同步');

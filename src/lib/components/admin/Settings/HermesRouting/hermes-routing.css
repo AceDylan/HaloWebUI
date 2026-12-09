@@ -18,6 +18,14 @@
 	--hr-deepseek: #3b82f6;
 	--hr-gemini: #8b5cf6;
 	--hr-claude: #f97316;
+	--hr-grok: #d946ef;
+	--hr-glm: #6366f1;
+	--hr-kimi: #ec4899;
+	--hr-qwen: #84cc16;
+	--hr-doubao: #14b8a6;
+	--hr-minimax: #eab308;
+	--hr-mistral: #b45309;
+	--hr-llama: #0ea5e9;
 	--hr-other: #94a3b8;
 	--hr-ink: rgb(15 23 42);
 	--hr-ink-2: rgb(51 65 85);
@@ -70,6 +78,30 @@ html.halo-scifi.dark .hr-page {
 }
 .hr-page .hr-dot[data-family='claude'] {
 	--hr-c: var(--hr-claude);
+}
+.hr-page .hr-dot[data-family='grok'] {
+	--hr-c: var(--hr-grok);
+}
+.hr-page .hr-dot[data-family='glm'] {
+	--hr-c: var(--hr-glm);
+}
+.hr-page .hr-dot[data-family='kimi'] {
+	--hr-c: var(--hr-kimi);
+}
+.hr-page .hr-dot[data-family='qwen'] {
+	--hr-c: var(--hr-qwen);
+}
+.hr-page .hr-dot[data-family='doubao'] {
+	--hr-c: var(--hr-doubao);
+}
+.hr-page .hr-dot[data-family='minimax'] {
+	--hr-c: var(--hr-minimax);
+}
+.hr-page .hr-dot[data-family='mistral'] {
+	--hr-c: var(--hr-mistral);
+}
+.hr-page .hr-dot[data-family='llama'] {
+	--hr-c: var(--hr-llama);
 }
 .hr-page .hr-dot-follow {
 	background: transparent;

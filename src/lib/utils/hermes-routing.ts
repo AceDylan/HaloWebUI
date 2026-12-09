@@ -111,15 +111,41 @@ export const modelLabel = (id: string, empty = '跟随主模型') => {
 export const mediaModelLabel = (id: string) =>
 	id === MEDIA_FOLLOW_MAIN ? '跟随主模型' : modelLabel(id, '不走首选');
 
-export type ModelFamily = 'gpt' | 'deepseek' | 'gemini' | 'claude' | 'other';
+export type ModelFamily =
+	| 'gpt'
+	| 'deepseek'
+	| 'gemini'
+	| 'claude'
+	| 'grok'
+	| 'glm'
+	| 'kimi'
+	| 'qwen'
+	| 'doubao'
+	| 'minimax'
+	| 'mistral'
+	| 'llama'
+	| 'other';
+
+/** Name patterns per family, first match wins; each family has its dot colour in hermes-routing.css. */
+const FAMILY_PATTERNS: [ModelFamily, RegExp][] = [
+	['gpt', /gpt|openai|codex/],
+	['deepseek', /deepseek/],
+	['gemini', /gemini|gemma|agy/],
+	['claude', /claude/],
+	['grok', /grok/],
+	['glm', /glm|zhipu/],
+	['kimi', /kimi|moonshot/],
+	['qwen', /qwen|qwq|tongyi/],
+	['doubao', /doubao/],
+	['minimax', /minimax|abab/],
+	['mistral', /mistral|codestral|magistral|devstral|pixtral/],
+	// 「ollama/…」 is a host, not Meta's Llama.
+	['llama', /(^|[^o])llama/]
+];
 
 export const modelFamily = (id: string): ModelFamily => {
 	const s = (id || '').toLowerCase();
-	if (s.includes('gpt') || s.includes('openai') || s.includes('codex')) return 'gpt';
-	if (s.includes('deepseek')) return 'deepseek';
-	if (s.includes('gemini') || s.includes('agy')) return 'gemini';
-	if (s.includes('claude')) return 'claude';
-	return 'other';
+	return FAMILY_PATTERNS.find(([, re]) => re.test(s))?.[0] ?? 'other';
 };
 
 export const API_MODE_LABELS: Record<string, string> = {

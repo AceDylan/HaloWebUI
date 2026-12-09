@@ -23,6 +23,7 @@ from open_webui.utils.auth import get_verified_user
 from open_webui.utils import discussion_room as room
 from open_webui.utils.discussion_profiles import default_lead, family_of, planning_profile
 from open_webui.utils.model_identity import resolve_model_from_lookup
+from open_webui.utils.recent_run_creates import RecentCreates, digest, submission
 from open_webui.utils.discussion_room import (
     CHAT_KEY,
     LIVE,
@@ -86,39 +87,7 @@ class UndoAssistantForm(BaseModel):
     seat: str
 
 
-# Recently created discussions, so one question never becomes two: a retry after a dropped
-# response (same client key), or a second tab / double tap with the same question and seats.
-RECENT_SECONDS = 120
-_recent: dict[str, list[dict]] = {}
-
-
-def _fingerprint(question: str, setup: dict) -> str:
-    seats = ",".join(
-        f"{seat['model']}|{seat.get('role') or ''}|{seat.get('assist') or ''}|{seat.get('assistant') or ''}" for seat in setup["seats"]
-    )
-    return json.dumps([question.strip(), setup["mode"], seats, setup["moderator"]["model"]], ensure_ascii=False)
-
-
-def _recent_duplicate(user, key: Optional[str], fingerprint: str) -> Optional[str]:
-    now = time.time()
-    entries = [e for e in _recent.get(user.id, []) if now - e["at"] < RECENT_SECONDS or e["chat_id"] in LIVE]
-    _recent[user.id] = entries
-    for entry in reversed(entries):
-        same_request = bool(key) and entry["key"] == key
-        if not same_request and entry["fingerprint"] != fingerprint:
-            continue
-        chat = Chats.get_chat_by_id_and_user_id(entry["chat_id"], user.id)
-        if chat is None or not isinstance((chat.chat or {}).get(CHAT_KEY), dict):
-            continue
-        # the same question asked again after the first one failed is a new attempt
-        status = ((chat.meta or {}).get(META_KEY) or {}).get("status")
-        if same_request or chat.id in LIVE or status not in {"error", "stopped", "interrupted"}:
-            return chat.id
-    return None
-
-
-def _remember_created(user, key: Optional[str], fingerprint: str, chat_id: str) -> None:
-    _recent.setdefault(user.id, []).append({"key": key, "fingerprint": fingerprint, "chat_id": chat_id, "at": time.time()})
+_recent = RecentCreates(CHAT_KEY, META_KEY, LIVE)
 
 
 def _raise(exc: DiscussError):
@@ -1353,12 +1322,11 @@ async def create_discussion(request: Request, form: CreateForm, user=Depends(get
     question = room._clean_text(form.question, room.QUESTION_MAX_CHARS)
     if not question:
         raise HTTPException(status_code=400, detail="先写下要讨论的问题")
-    key = str(form.client_key or "").strip()[:64] or None
-    if key:
-        existing = _recent_duplicate(user, key, "")
-        if existing:
-            return {**_detail(existing, user), "deduplicated": True}
-    _check_capacity(user)
+    context = room.clean_context(form.context)
+    key, submitted = submission(form, question, context)
+    existing = _recent.find(user.id, key, submitted)
+    if existing:
+        return {**_detail(existing, user), "deduplicated": True}
     models_map, ambiguous = await _models(request, user)
     try:
         setup = room.normalize_setup(
@@ -1382,12 +1350,15 @@ async def create_discussion(request: Request, form: CreateForm, user=Depends(get
     files = await asyncio.to_thread(_load_files, form.files, user)
     # checked again after the awaits above (no await from here to the insert): two requests that
     # arrived together cannot both get past it
-    fingerprint = _fingerprint(question, setup)
-    existing = _recent_duplicate(user, key, fingerprint)
+    effective = digest([question, setup, files, context])
+    existing = _recent.find(user.id, key, submitted, effective)
     if existing:
         return {**_detail(existing, user), "deduplicated": True}
-    chat = _open(request, user, question=question, setup=setup, files=files, context=room.clean_context(form.context))
-    _remember_created(user, key, fingerprint, chat.id)
+    _check_capacity(user)
+    chat = _open(
+        request, user, question=question, setup=setup, files=files, context=context,
+        on_created=_recent.on_create(user.id, key, submitted, effective),
+    )
     return _detail(chat.id, user)
 
 

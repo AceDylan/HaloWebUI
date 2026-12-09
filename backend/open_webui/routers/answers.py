@@ -23,13 +23,14 @@ from open_webui.utils.answer_desk import CHAT_KEY, LIVE, MESSAGE_KEY, META_KEY
 from open_webui.utils.discussion_room import clean_context, model_sees_images
 from open_webui.utils.discussion_profiles import default_lead
 from open_webui.utils.model_identity import resolve_model_from_lookup
+from open_webui.utils.recent_run_creates import RecentCreates, digest, submission
 from open_webui.routers.discussions import _load_files, _ask_images, _message_files
 
 log = logging.getLogger(__name__)
 router = APIRouter()
 
 DEFAULT_TITLE = "新精答"
-RECENT_SECONDS = 120
+_recent = RecentCreates(CHAT_KEY, META_KEY, LIVE)
 
 
 class CreateForm(BaseModel):
@@ -48,28 +49,6 @@ class CreateForm(BaseModel):
     client_key: Optional[str] = None
     # 「用于精答」 from the assistant library: this assistant answers (model:<id> / builtin:<id>)
     assistant: Optional[str] = None
-
-
-# Recently created runs, so a retry after a dropped response (same key) or a double tap (same
-# question) never becomes a second run.
-_recent: dict[str, list[dict]] = {}
-
-
-def _recent_duplicate(user, key: Optional[str], question: str, files: Optional[list[str]] = None) -> Optional[str]:
-    now = time.time()
-    entries = [e for e in _recent.get(user.id, []) if now - e["at"] < RECENT_SECONDS or e["chat_id"] in LIVE]
-    _recent[user.id] = entries
-    for entry in reversed(entries):
-        same_request = bool(key) and entry["key"] == key
-        if not same_request and (entry["question"] != question or sorted(set(entry.get("files") or [])) != sorted(set(files or []))):
-            continue
-        chat = Chats.get_chat_by_id_and_user_id(entry["chat_id"], user.id)
-        if chat is None or not isinstance((chat.chat or {}).get(CHAT_KEY), dict):
-            continue
-        status = ((chat.meta or {}).get(META_KEY) or {}).get("status")
-        if same_request or chat.id in LIVE or status not in {"error", "stopped", "interrupted"}:
-            return chat.id
-    return None
 
 
 async def _models(request: Request, user, refresh: bool = False) -> tuple[dict, set]:
@@ -614,8 +593,7 @@ async def list_answers(
 
 
 async def _prepare(request: Request, user, planner_ref: Optional[str], research: bool) -> tuple[dict, bool]:
-    """Room for one more run, the dispatcher's model and whether it may look things up."""
-    _check_capacity(user)
+    """The dispatcher's model and whether it may look things up."""
     models_map, ambiguous = await _models(request, user)
     planner = _resolve_planner(planner_ref, models_map, ambiguous, user)
     web_allowed = bool(research) and bool(getattr(request.app.state.config, "ENABLE_WEB_SEARCH", True))
@@ -719,6 +697,7 @@ async def open_for_chat(
         raise HTTPException(status_code=400, detail="先写下要问的问题")
     loaded = await asyncio.to_thread(_load_files, files or [], user)
     planner, web_allowed = await _prepare(request, user, None, True)
+    _check_capacity(user)
     return _open(
         request,
         user,
@@ -737,31 +716,28 @@ async def create_answer(request: Request, form: CreateForm, user=Depends(get_ver
     question = desk.clean_text(form.question, desk.QUESTION_MAX_CHARS)
     if not question:
         raise HTTPException(status_code=400, detail="先写下要问的问题")
-    key = str(form.client_key or "").strip()[:64] or None
-    if key:
-        existing = _recent_duplicate(user, key, "")
-        if existing:
-            return {**_detail(existing, user), "deduplicated": True}
-    files = await asyncio.to_thread(_load_files, form.files, user)
-    file_ids = [f["id"] for f in files]
-    planner, web_allowed = await _prepare(request, user, form.planner, form.research)
-    # checked again after the awaits above (none from here to the insert)
-    existing = _recent_duplicate(user, key, question, file_ids)
+    context = clean_context(form.context)
+    key, submitted = submission(form, question, context)
+    existing = _recent.find(user.id, key, submitted)
     if existing:
         return {**_detail(existing, user), "deduplicated": True}
 
+    files = await asyncio.to_thread(_load_files, form.files, user)
+    planner, web_allowed = await _prepare(request, user, form.planner, form.research)
+    chosen = str(form.assistant or "").strip()[:200]
+    chosen = chosen if chosen.startswith(("model:", "builtin:")) else ""
+    inspect = bool(form.local_inspect) and may_inspect(user)
+    effective = digest([question, files, planner, chosen, web_allowed, inspect, context])
+    # No await from this final check through insert/receipt, also for simultaneous clicks.
+    existing = _recent.find(user.id, key, submitted, effective)
+    if existing:
+        return {**_detail(existing, user), "deduplicated": True}
+    _check_capacity(user)
     chat = _open(
-        request,
-        user,
-        question=question,
-        planner=planner,
-        web_allowed=web_allowed,
-        local_inspect=bool(form.local_inspect),
-        context=clean_context(form.context),
-        chosen=str(form.assistant or "").strip()[:200],
-        files=files,
+        request, user, question=question, planner=planner, web_allowed=web_allowed,
+        local_inspect=inspect, context=context, chosen=chosen, files=files,
+        on_created=_recent.on_create(user.id, key, submitted, effective),
     )
-    _recent.setdefault(user.id, []).append({"key": key, "question": question, "files": file_ids, "chat_id": chat.id, "at": time.time()})
     return _detail(chat.id, user)
 
 

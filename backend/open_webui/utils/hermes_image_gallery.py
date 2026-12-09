@@ -32,8 +32,8 @@ class HermesImageForm(BaseModel):
 
 def store_image(form: HermesImageForm, user_id: str, *, chat_id: str = "", team_id: str = "") -> dict:
     model = form.model.lower().split("/")[-1]
-    if not (model.startswith("gpt-image") or model in {"chatgpt-image-latest", "offiagy-image"}):
-        raise HTTPException(422, "Only GPT Image or offiagy results may be imported")
+    if not (model.startswith(("gpt-image", "gemini-")) or model in {"chatgpt-image-latest", "offiagy-image"}):
+        raise HTTPException(422, "Only GPT Image, Google (Gemini) or offiagy results may be imported")
     file_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"hermes-image:{user_id}:{form.event_id}"))
     item_id = f"gallery_hermes_{form.event_id}"
     url = f"/api/v1/files/{file_id}/content"

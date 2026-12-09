@@ -106,7 +106,7 @@ export type ModelsSettingsTab = 'list' | 'tasks' | 'images' | 'user-agent';
 export const MODELS_SETTINGS_TABS: Array<{ id: ModelsSettingsTab; label: string; hint: string }> = [
 	{ id: 'list', label: '模型列表', hint: '各家模型的开关、名字和能力' },
 	{ id: 'tasks', label: '后台任务', hint: '生成标题、搜索词和工具调用用哪个模型' },
-	{ id: 'images', label: '生图', hint: '哪些模型能画图，以及能力覆盖' },
+	{ id: 'images', label: '生图', hint: '默认生图模型、哪些模型能画图和能力覆盖' },
 	{ id: 'user-agent', label: '请求标识', hint: '向上游发请求时用的 User-Agent' }
 ];
 

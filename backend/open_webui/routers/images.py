@@ -41,6 +41,7 @@ from open_webui.utils.chat_image_refs import (
 )
 from open_webui.utils.auth import get_admin_user, get_verified_user
 from open_webui.utils import offiagy_image
+from open_webui.utils import image_default_model
 from open_webui.utils.access_control import has_permission
 from open_webui.utils.api_key_pool import (
     get_api_key_attempts,
@@ -7737,6 +7738,9 @@ async def _image_generations(request: Request, form_data: GenerateImageForm, use
             status_code=status.HTTP_403_FORBIDDEN,
             detail=ERROR_MESSAGES.ACCESS_PROHIBITED,
         )
+    # No model picked (the chat tool, the image toggle on a text model, …): the user's
+    # 默认生图模型 when they set one (utils/image_default_model.py).
+    form_data = image_default_model.with_default(form_data, user)
 
     if not request.app.state.config.ENABLE_IMAGE_GENERATION:
         raise HTTPException(

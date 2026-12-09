@@ -1,4 +1,5 @@
 <script lang="ts">
+	import ImageDefaultModelSetting from '$lib/components/settings/ImageDefaultModelSetting.svelte';
 	import { toast } from 'svelte-sonner';
 	import { createEventDispatcher, getContext, onMount, tick } from 'svelte';
 	import { config as backendConfig, user } from '$lib/stores';
@@ -250,6 +251,9 @@
 						</div>
 					</div>
 				</section>
+
+				<!-- saved on its own (server side, per user): outside this form's save/reset -->
+				<ImageDefaultModelSetting />
 
 				<section class="glass-section p-5 space-y-5 {isDirty ? 'glass-section-dirty' : ''}">
 					<div class="flex items-center justify-between gap-3">

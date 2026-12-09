@@ -4,8 +4,9 @@ When the person asks for it (「生成配图」 on a finished answer or conclusi
 its own), it gets one picture: the run's model condenses
 it into what fits on one picture (a title, a subtitle, 3–6 short points; when that model fails or
 is too slow, the result's own text, ``digest``), then the app's own image
-generation draws it in the owner's 「手绘万能图 · 自动选画风与画幅」 image template (its prompt,
-model and canvas; without it the default image model and a plain hand-drawn infographic prompt).
+generation draws it in the owner's 「手绘万能图 · 自动选画风与画幅」 image template (its prompt
+and canvas; its model unless the owner set a 默认生图模型; without it the default image model and a
+plain hand-drawn infographic prompt).
 The picture is a file of the owner's like any generated image; it goes into the image studio
 gallery (linked back to the chat) and into the chat's message under the answer's title.
 
@@ -97,10 +98,13 @@ def picture_template(user_id: str) -> Optional[dict]:
     prompt = str(config.get("prompt") or "").strip()
     if not prompt:
         return None
+    from open_webui.utils import image_default_model
+
     return {
         "name": str(found.get("name") or "模板")[:60],
         "prompt": prompt[:6000],
-        "model": str(config.get("model") or "").strip() or None,
+        # 默认生图模型 when the owner set one: the template gives the style, not the model
+        "model": image_default_model.for_user_id(user_id) or str(config.get("model") or "").strip() or None,
         "size": str(config.get("size") or "").strip() or None,
         "aspect": str(config.get("aspectRatio") or "").strip() or None,
     }

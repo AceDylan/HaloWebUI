@@ -438,3 +438,16 @@ def test_offiagy_aspect_is_the_nearest_to_the_video():
     assert video_cover.aspect_for(1440, 1080) == "4:3"
     assert video_cover.aspect_for(1000, 1000) == "1:1"
     assert video_cover.aspect_for(0, 0) == "16:9"
+
+
+def test_the_owners_default_image_model_comes_before_the_templates(monkeypatch):
+    from open_webui.utils import image_default_model
+
+    monkeypatch.delenv(video_cover.MODEL_ENV, raising=False)
+    ImageStudioItems.upsert_items("vc-default", [
+        ImageStudioItemForm(id="t3", kind="template", data={"config": {"model": "modelref::x::gpt-image"}}),
+    ])
+    monkeypatch.setattr(image_default_model, "for_user_id", lambda uid: "modelref::gemini::personal::id:c1::gemini-nano-banana-3")
+    assert video_cover.cover_model("vc-default").endswith("gemini-nano-banana-3")
+    monkeypatch.setenv(video_cover.MODEL_ENV, "gpt-image-2")
+    assert video_cover.cover_model("vc-default") == "gpt-image-2"

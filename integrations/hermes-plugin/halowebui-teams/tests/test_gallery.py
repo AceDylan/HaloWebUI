@@ -77,3 +77,12 @@ def test_offiagy_results_are_captured_too(configured):
               "aspect_ratio": "landscape", "provider": "offiagy"}
     gallery.on_image_generated(result=result)
     assert gallery.is_queued(result)
+
+
+def test_google_results_are_captured_too(configured):
+    source = configured / "google.png"
+    source.write_bytes(b"png bytes")
+    result = {"success": True, "image": str(source), "model": "gemini-nano-banana-3", "prompt": "橘猫",
+              "aspect_ratio": "square", "provider": "google"}
+    gallery.on_image_generated(result=result)
+    assert gallery.is_queued(result)

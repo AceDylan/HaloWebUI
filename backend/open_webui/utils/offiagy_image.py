@@ -1,6 +1,6 @@
 """The second image route: pictures from the Google account sign-in (offiagy).
 
-gpt-image stays the default everywhere. This route is taken only when someone picks
+gpt-image stays the default unless 默认生图模型 says otherwise. This route is taken only when someone picks
 「offiagy」 in the image studio, or asks a chat model for it (generate_image
 engine="offiagy"). The host script `offiagy-image` (Hermes local/host/offiagy-image,
 mounted next to agy) does the work for Hermes and HaloWebUI alike: one call of agy's
@@ -35,18 +35,6 @@ TIMEOUT_SECONDS = 330.0
 STOP_GRACE_SECONDS = 5.0
 MAX_IMAGES = 4
 GIF_UNSUPPORTED_DETAIL = "offiagy 不出动图，要动图请换用 gpt-image。"
-# The same contract as Hermes image_generate's `engine`: the model decides, no keyword rules.
-ENGINE_PARAM = {
-    "type": "string",
-    "enum": ["gpt-image", "offiagy"],
-    "description": (
-        "Omit for the default image model (gpt-image). Set \"offiagy\" only when the user "
-        "explicitly asks for this picture to be made with offiagy / agy / Google (Gemini) "
-        "image generation. Mentioning offiagy without asking for it, or declining it, keeps "
-        "the default. offiagy makes still images only."
-    ),
-}
-
 _ERRORS = {
     "auth": (503, "offiagy 的 Google 账号登录已失效，请在服务器上重新登录 offiagy 后再试，或改用 gpt-image。"),
     "quota": (429, "offiagy 的 Gemini 额度已用完，等额度重置后再试，或改用 gpt-image。"),

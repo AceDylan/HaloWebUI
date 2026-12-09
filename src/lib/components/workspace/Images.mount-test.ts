@@ -37,6 +37,8 @@ const prepApi = vi.hoisted(() => ({
 	getStudioFlow: vi.fn()
 }));
 vi.mock('$lib/apis/studio-prep', () => prepApi);
+const defaultModelApi = vi.hoisted(() => ({ getImageDefaultModelBrief: vi.fn() }));
+vi.mock('$lib/apis/image-default-model', () => defaultModelApi);
 
 const PENDING_KEY = 'workspace:image-studio:pending-run:v1';
 
@@ -64,6 +66,8 @@ beforeEach(() => {
 	Object.values(toasts).forEach((fn: any) => fn.mockReset());
 	Object.values(prepApi).forEach((fn: any) => fn.mockReset());
 	prepApi.getStudioFlow.mockResolvedValue({ flow: { writer: '', reviewer: '', approval: 'manual' } });
+	defaultModelApi.getImageDefaultModelBrief.mockReset();
+	defaultModelApi.getImageDefaultModelBrief.mockResolvedValue({ model: null });
 	localStorage.clear();
 	localStorage.token = 't';
 	// Nothing left to migrate from this browser.
@@ -757,5 +761,49 @@ describe('Image studio gallery and history tiles', () => {
 		expect(target.querySelector('[data-image-history-delete="h2"]')).not.toBeNull();
 		await sleep(30);
 		expect(toasts.error).not.toHaveBeenCalled();
+	});
+});
+
+describe('默认生图模型', () => {
+	const twoModels = () =>
+		images.getImageGenerationModels.mockResolvedValue([
+			{ id: 'gpt-image', name: 'gpt-image', selection_id: 'm-img', provider: 'openai', size_mode: 'exact' },
+			{ id: 'gemini-nano-banana-3', name: 'gemini-nano-banana-3', selection_id: 'm-gem', provider: 'gemini' }
+		]);
+
+	const drawOnce = async (target: HTMLElement) => {
+		const $ = (selector: string) => target.querySelector(selector) as HTMLTextAreaElement;
+		await until(() => !!$('textarea') && images.getImageGenerationModels.mock.calls.length > 0);
+		await until(() => defaultModelApi.getImageDefaultModelBrief.mock.calls.length > 0);
+		await sleep(30);
+		const box = $('textarea');
+		box.value = '窗台上的猫';
+		box.dispatchEvent(new Event('input'));
+		await sleep(30);
+		$('form').dispatchEvent(new Event('submit', { cancelable: true }));
+		await until(() => images.imageGenerations.mock.calls.length === 1);
+		return images.imageGenerations.mock.calls[0][1];
+	};
+
+	it('the studio opens with the default model, over the one this browser remembered', async () => {
+		twoModels();
+		localStorage.setItem(
+			'workspace:image-studio:prefs:v1',
+			JSON.stringify({ selectionKey: 'm-img', model: 'gpt-image' })
+		);
+		defaultModelApi.getImageDefaultModelBrief.mockResolvedValue({ model: 'm-gem' });
+		images.imageGenerations.mockResolvedValue([{ url: '/api/v1/files/cat/content' }]);
+		expect((await drawOnce(await mount())).model).toBe('m-gem');
+	});
+
+	it('unset or gone, the remembered model stays', async () => {
+		twoModels();
+		localStorage.setItem(
+			'workspace:image-studio:prefs:v1',
+			JSON.stringify({ selectionKey: 'm-img', model: 'gpt-image' })
+		);
+		defaultModelApi.getImageDefaultModelBrief.mockResolvedValue({ model: 'm-removed' });
+		images.imageGenerations.mockResolvedValue([{ url: '/api/v1/files/cat/content' }]);
+		expect((await drawOnce(await mount())).model).toBe('m-img');
 	});
 });

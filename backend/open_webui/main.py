@@ -99,6 +99,7 @@ from open_webui.routers import (
     auto,
     remote,
     decision_model,
+    image_default_model,
     assistant_library,
     terminal,
     tools,
@@ -1549,6 +1550,11 @@ app.include_router(answers.router, prefix="/api/v1/answers", tags=["answers"])
 app.include_router(auto.router, prefix="/api/v1/auto", tags=["auto"])
 app.include_router(remote.router, prefix="/api/v1/remote", tags=["remote"])
 app.include_router(decision_model.router, prefix="/api/v1/decision-model", tags=["decision-model"])
+app.include_router(
+    image_default_model.router,
+    prefix="/api/v1/image-default-model",
+    tags=["image-default-model"],
+)
 app.include_router(assistant_library.router, prefix="/api/v1/assistant-library", tags=["assistant-library"])
 app.include_router(utils.router, prefix="/api/v1/utils", tags=["utils"])
 

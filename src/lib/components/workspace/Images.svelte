@@ -19,6 +19,7 @@
 	} from '$lib/apis/images';
 	import { uploadFileReliably } from '$lib/utils/reliable-upload';
 	import { WEBUI_API_BASE_URL } from '$lib/constants';
+	import { getImageDefaultModelBrief } from '$lib/apis/image-default-model';
 	import HaloSelect from '$lib/components/common/HaloSelect.svelte';
 	import ImagePreview from '$lib/components/common/ImagePreview.svelte';
 	import Modal from '$lib/components/common/Modal.svelte';
@@ -1574,6 +1575,14 @@
 		selectedModelNeedsReselection = false;
 	};
 
+	const applyDefaultImageModel = (value: string) => {
+		const model = value ? findUniqueImageModelByIdentity(imageModels, value).model : null;
+		if (!model) return;
+		selectedModel = getModelOptionValue(model);
+		selectedModelRawId = model.id;
+		selectedModelNeedsReselection = false;
+	};
+
 	const loadWorkspaceModels = async () => {
 		loadError = null;
 		const nextModels = await getImageGenerationModels(localStorage.token, {
@@ -2215,6 +2224,10 @@
 		loaded = true;
 		// Awaited before a run is picked up, so the loaded list cannot replace its new entries.
 		const studioDataLoading = loadStudioData();
+		// 默认生图模型 (设置 → 模型 → 生图): the studio opens with it; unset, the remembered one
+		const defaultModelLoading = getImageDefaultModelBrief(localStorage.token)
+			.then((state) => `${state.model ?? ''}`.trim())
+			.catch(() => '');
 
 		const usageResult = await getImageUsageConfig(localStorage.token).catch((error) => error);
 
@@ -2237,6 +2250,7 @@
 
 
 		await loadWorkspaceModels();
+		applyDefaultImageModel(await defaultModelLoading);
 
 		if (loadError) {
 			viewState = 'error';

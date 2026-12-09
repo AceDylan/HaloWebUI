@@ -30,7 +30,7 @@ from open_webui.models.messages import Messages
 from open_webui.models.users import UserModel
 from open_webui.retrieval.vector.connector import VECTOR_DB_CLIENT
 from open_webui.retrieval.web.utils import get_web_loader
-from open_webui.utils import offiagy_image
+from open_webui.utils import image_default_model, offiagy_image
 from open_webui.routers.images import (
     GenerateImageForm,
     _build_openai_image_headers,
@@ -655,14 +655,22 @@ def get_builtin_tools(
             output_format: Optional[str] = None,
             engine: Optional[str] = None,
         ):
+            # The user's 默认生图模型 unless they asked for an engine this time; only gpt-image
+            # animates, so a GIF asked of another default goes there.
+            if not engine and output_format == "gif":
+                engine = "gpt-image"
+            model = None
+            if engine in ("gpt-image", "google", "offiagy"):
+                model = await image_default_model.engine_model(request, user, engine)
+                if model is None:
+                    raise ValueError(f"没有可用的 {engine} 图片模型，请不指定 engine 重试")
             form = GenerateImageForm(
                 prompt=str(prompt),
                 n=int(n or 1),
                 size=size,
                 negative_prompt=negative_prompt,
                 output_format=output_format,
-                # Default (gpt-image) unless the person asked for offiagy this time.
-                model=offiagy_image.MODEL_ID if engine == "offiagy" else None,
+                model=model,
             )
             return await image_generations(request, form, user=user)
 
@@ -688,8 +696,9 @@ def get_builtin_tools(
                 ),
             },
         }
-        if offiagy_image.available(user):
-            image_properties["engine"] = offiagy_image.ENGINE_PARAM
+        image_properties["engine"] = image_default_model.engine_param(
+            user, offiagy=offiagy_image.available(user)
+        )
 
         tools["generate_image"] = {
             "tool_id": "builtin:images",

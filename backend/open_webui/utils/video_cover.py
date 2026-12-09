@@ -71,12 +71,17 @@ def may_cover(request, user) -> bool:
 
 
 def cover_model(user_id: str) -> Optional[str]:
-    """The gpt-image model the owner draws with: ``HALO_VIDEO_COVER_MODEL``, else the model of
-    their 手绘万能图 template when it is a gpt-image one, else of any template that is; None
-    (the default image model) when none is."""
+    """The model the owner draws covers with: ``HALO_VIDEO_COVER_MODEL``, else their 默认生图模型,
+    else the model of their 手绘万能图 template when it is a gpt-image one, else of any template
+    that is; None (the default image model) when none is."""
     override = os.environ.get(MODEL_ENV, "").strip()
     if override:
         return override
+    from open_webui.utils import image_default_model
+
+    chosen = image_default_model.for_user_id(user_id)
+    if chosen:
+        return chosen
     from open_webui.models.image_studio import ImageStudioItems
 
     try:

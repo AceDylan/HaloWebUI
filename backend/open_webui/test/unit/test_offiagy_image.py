@@ -154,7 +154,7 @@ def test_hermes_gallery_accepts_offiagy_results(monkeypatch):
     assert caught.value.status_code == 422 and "Invalid" in caught.value.detail
     with pytest.raises(HTTPException) as caught:
         store_image(form.model_copy(update={"model": "flux"}), "u1")
-    assert "Only GPT Image or offiagy" in caught.value.detail
+    assert "Only GPT Image, Google (Gemini) or offiagy" in caught.value.detail
 
 
 def test_a_cancelled_request_stops_the_script(host):

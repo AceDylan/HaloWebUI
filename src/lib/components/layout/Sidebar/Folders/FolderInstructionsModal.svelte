@@ -17,7 +17,6 @@
 	import { translateWithDefault } from '$lib/i18n';
 	import Modal from '$lib/components/common/Modal.svelte';
 	import Spinner from '$lib/components/common/Spinner.svelte';
-	import Knowledge from '$lib/components/workspace/Models/Knowledge.svelte';
 
 	const i18n = getContext('i18n');
 	const dispatch = createEventDispatcher();
@@ -41,7 +40,9 @@
 	let selectedKnowledge: any[] = [];
 	let memories: { id?: string; content: string; created_at?: number }[] = [];
 	let newMemory = '';
-	let knowledgeReady = false;
+	// The picker (and what it pulls in, down to the reply renderer) loads when the dialog
+	// opens: this dialog sits in the sidebar, which is part of the first page load.
+	let Knowledge: any = null;
 	let saving = false;
 	let openedFor: string | null = null;
 
@@ -61,11 +62,19 @@
 
 	// The picker lists $knowledge when it mounts, so it waits for the list.
 	const loadKnowledge = async () => {
-		if (($knowledgeStore ?? []).length === 0) {
-			const list = await getKnowledgeBases(localStorage.token).catch(() => null);
-			if (Array.isArray(list)) knowledgeStore.set(list);
-		}
-		knowledgeReady = true;
+		const [picker] = await Promise.all([
+			Knowledge
+				? Promise.resolve(null)
+				: import('$lib/components/workspace/Models/Knowledge.svelte').catch(() => null),
+			($knowledgeStore ?? []).length === 0
+				? getKnowledgeBases(localStorage.token)
+						.then((list) => {
+							if (Array.isArray(list)) knowledgeStore.set(list);
+						})
+						.catch(() => null)
+				: Promise.resolve()
+		]);
+		if (picker) Knowledge = picker.default;
 	};
 
 	$: chatModels = ($models ?? []).filter((m: any) => m?.id && !m?.info?.meta?.hidden);
@@ -175,8 +184,8 @@
 				</section>
 
 				<section>
-					{#if knowledgeReady}
-						<Knowledge bind:selectedKnowledge />
+					{#if Knowledge}
+						<svelte:component this={Knowledge} bind:selectedKnowledge />
 						<div class="mt-2 text-xs leading-5 text-gray-500 dark:text-gray-400">
 							{tr(
 								'这里挂的知识库，项目里每段对话都会检索（最多 {{count}} 个）。',

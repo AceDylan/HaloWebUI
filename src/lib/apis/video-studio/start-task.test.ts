@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('$lib/constants', () => ({ WEBUI_API_BASE_URL: '/api/v1' }));
 
-import { startVideoTask } from './index';
+import { getVideoReceipt, startVideoTask } from './index';
 
 const form = { brief: '请制作一个视频', idea: '番茄', files: [], maker: '', client_key: 'click-1' };
 const task = { id: 'c1', chatId: 'c1', state: 'running' };
@@ -42,6 +42,24 @@ describe('startVideoTask', () => {
 		);
 		vi.stubGlobal('fetch', fetchMock);
 		await expect(startVideoTask('t', form)).rejects.toBeTruthy();
+		expect(fetchMock).toHaveBeenCalledTimes(1);
+	});
+});
+
+describe('getVideoReceipt', () => {
+	it('looks up only the caller’s submission without caching or sending any draft data', async () => {
+		const fetchMock = vi.fn().mockResolvedValueOnce(new Response(JSON.stringify({status:'pending'})));
+		vi.stubGlobal('fetch',fetchMock);
+		await expect(getVideoReceipt('private-token','click-1')).resolves.toEqual({status:'pending'});
+		const [url, init] = fetchMock.mock.calls[0];
+		expect(url).toBe('/api/v1/video-studio/tasks/receipt?client_key=click-1');
+		expect(init).toMatchObject({method:'GET',cache:'no-store',headers:{authorization:'Bearer private-token'}});
+		expect(init.body).toBeUndefined();
+	});
+	it('never interprets an endpoint failure as a missing receipt', async () => {
+		const fetchMock = vi.fn().mockResolvedValueOnce(new Response('{}',{status:404}));
+		vi.stubGlobal('fetch',fetchMock);
+		await expect(getVideoReceipt('t','click-1')).rejects.toMatchObject({status:404});
 		expect(fetchMock).toHaveBeenCalledTimes(1);
 	});
 });

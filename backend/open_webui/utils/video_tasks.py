@@ -7,7 +7,8 @@ for it the way a runner's notification starts one (hermes_notify.start_follow_up
 workbench stays where it is and lists the task, the chat is an ordinary chat that shows the
 same task as a card on its reply, and either leads to the other.
 
-A task is its chat (``chat.meta.video_task``): no table of its own. Its state is read from the
+A task is its chat (``chat.meta.video_task``); only a small keyed submission receipt is separate.
+Its state is read from the
 chat as it is — the reply's statusHistory while Hermes works (the 提示词增强 that the brief may
 still be waiting for, then the tools it runs), the runner it handed the work to and that
 runner's progress reports, the report coming back, and the videos the library filed for the
@@ -15,6 +16,7 @@ chat (utils/video_library.py). Deleting the chat deletes the task.
 """
 
 import asyncio
+import hashlib
 import html
 import json
 import logging
@@ -23,7 +25,10 @@ import time
 import uuid
 from typing import Any, Optional
 
+from sqlalchemy.exc import IntegrityError
+
 from open_webui.models.chats import ChatForm, Chats
+from open_webui.models.video_task_receipts import VideoTaskReceipt, mark_ready, read_receipt
 
 log = logging.getLogger(__name__)
 
@@ -33,11 +38,10 @@ FILES_MAX = 9  # 8 attachments + the background music
 LIST_LIMIT = 8
 TITLE_MAX_CHARS = 40
 NOW_MAX_CHARS = 140
-# 开始制作 once per click: a phone that loses the response (nginx 499) has the browser send the
-# same POST again while the first goes on — both used to become tasks. A click's key (the
-# workbench sends one) maps to its chat for this long; the server runs one worker process.
-CLIENT_KEY_TTL = 30 * 60
-_STARTED: dict[tuple[str, str], tuple[float, "asyncio.Future[Optional[str]]"]] = {}
+# Only coalesce simultaneous requests in this event loop. Identity lives in the
+# database and survives a worker restart or a retry at a different worker.
+_STARTED: dict[tuple[asyncio.AbstractEventLoop, str], asyncio.Future] = {}
+
 
 # what a reply's status says while nothing specific is going on (i18n keys, model requests)
 _QUIET_STATUS = {"model_request", "web_search", "hermes_start_retry"}
@@ -94,46 +98,68 @@ def _html_mode(user) -> str:
     return value if value in ("off", "auto", "force") else "off"
 
 
+def _digest(value) -> str:
+    return hashlib.sha256(json.dumps(value, ensure_ascii=False, separators=(",", ":"), sort_keys=True).encode()).hexdigest()
+
+
+def _submission(user_id: str, key: str, request_hash: str | None = None) -> dict:
+    receipt = read_receipt(key)
+    if receipt is None:
+        return {"status": "missing"}
+    fingerprint, chat_id, ready = receipt
+    if request_hash is not None and fingerprint != request_hash:
+        raise VideoTaskError(409, "这次提交与原需求不一致，请先找回原任务；另做一版请重新发起")
+    # Recheck ownership even for a known receipt, and never recreate deleted chats.
+    chat = Chats.get_chat_by_id_and_user_id(chat_id, user_id)
+    task = task_of(chat, user_id) if chat else None
+    if task:
+        # If the worker died before recording its ACK, actual progress can still
+        # establish that the original exists. A bare assistant placeholder cannot.
+        reply = ((chat.chat or {}).get("history") or {}).get("messages", {}).get(task["messageId"]) or {}
+        if ready or task["state"] != "failed" or reply.get("error") or task["videos"]:
+            return {"status": "found", "task": task}
+    return {"status": "pending"}
+
+
+def submission_receipt(user_id: str, client_key: str) -> dict:
+    """Read-only; neither an unknown result nor an absent chat starts work."""
+    return _submission(user_id, _digest([user_id, client_key]))
+
+
+def _original(receipt: dict) -> dict:
+    if receipt["status"] == "found":
+        return receipt["task"]
+    raise VideoTaskError(409, "原提交已登记，但结果尚不能确认。请找回原任务；没有再次开始制作")
+
+
 async def start_task(request, user, *, brief: str, idea: str = "", files: Optional[list[dict]] = None,
                      maker: str = "", client_key: str = "", idea_note: str = "") -> dict:
-    """A new chat with the brief and its files, its Hermes turn started. Returns the task.
-
-    The same *client_key* again (a resent request) waits for the first and returns its task."""
+    args = dict(brief=brief, idea=idea, files=files, maker=maker, idea_note=idea_note)
     if not client_key:
-        return await _start_task(request, user, brief=brief, idea=idea, files=files, maker=maker, idea_note=idea_note)
-    now = time.time()
-    for key in [k for k, (at, _) in _STARTED.items() if now - at > CLIENT_KEY_TTL]:
-        _STARTED.pop(key, None)
-    key = (user.id, client_key)
-    held = _STARTED.get(key)
-    if held is not None:
-        chat_id = await asyncio.shield(held[1])
-        chat = Chats.get_chat_by_id_and_user_id(chat_id, user.id) if chat_id else None
-        task = task_of(chat, user.id) if chat else None
-        if task is not None:
-            return task
-        # the first did not get as far as its chat: this one is a fresh start
-    started: "asyncio.Future[Optional[str]]" = asyncio.get_running_loop().create_future()
-    _STARTED[key] = (now, started)
-    created_chat_id = None
-
-    def remember(chat_id: str):
-        nonlocal created_chat_id
-        created_chat_id = chat_id
-
+        return await _start_task(request, user, **args)
+    key = _digest([user.id, client_key])
+    fingerprint = _digest({**args, "files": files or []})
+    loop = asyncio.get_running_loop()
+    local_key = (loop, key)
+    if (held := _STARTED.get(local_key)) is not None:
+        try:
+            await asyncio.wait_for(asyncio.shield(held), timeout=3.0)
+        except asyncio.TimeoutError:
+            raise VideoTaskError(409, "原提交仍在处理中，请稍后找回原任务") from None
+    existing = _submission(user.id, key, fingerprint)
+    if existing["status"] != "missing":
+        return _original(existing)
+    started = _STARTED[local_key] = loop.create_future()
     try:
-        return await _start_task(request, user, brief=brief, idea=idea, files=files, maker=maker,
-                                 idea_note=idea_note, created=remember)
+        return await _start_task(request, user, **args, receipt=(key, fingerprint))
     finally:
-        # Do not expose a half-initialized chat to a duplicate POST: it has neither
-        # a live Hermes turn nor its failure yet, and would read as "interrupted".
-        started.set_result(created_chat_id)
-        if created_chat_id is None:
-            _STARTED.pop(key, None)
+        started.set_result(None)
+        if _STARTED.get(local_key) is started:
+            _STARTED.pop(local_key)
 
 
 async def _start_task(request, user, *, brief: str, idea: str, files: Optional[list[dict]], maker: str,
-                      idea_note: str = "", created=None) -> dict:
+                      idea_note: str = "", receipt: tuple[str, str] | None = None) -> dict:
     from open_webui.main import chat_completion
     from open_webui.utils.hermes_notify import append_follow_up_turn
     from open_webui.utils.hermes_sessions import HermesSessionsError, resolve_hermes_model
@@ -189,16 +215,25 @@ async def _start_task(request, user, *, brief: str, idea: str, files: Optional[l
     task_meta = {"messageId": reply_id, "startedAt": started, "maker": str(maker or "")[:32]}
     if idea_note:
         task_meta["ideaNote"] = idea_note
-    chat = Chats.insert_new_chat(
-        user.id,
-        ChatForm(chat=payload, title_auto_generated=True),
-        meta={TASK_META_KEY: task_meta, CHAT_META_KEY: True},
-    )
+    def claim(db, chat_id):
+        db.add(VideoTaskReceipt(id=receipt[0], request_hash=receipt[1], chat_id=chat_id, ready=False))
+
+    try:
+        chat = Chats.insert_new_chat(
+            user.id, ChatForm(chat=payload, title_auto_generated=True),
+            meta={TASK_META_KEY: task_meta, CHAT_META_KEY: True},
+            on_insert=claim if receipt else None,
+        )
+    except IntegrityError:
+        # A concurrent worker that won the PK owns the one chat and the one
+        # dispatch. Its transaction is visible now; our chat was rolled back.
+        existing = _submission(user.id, *receipt) if receipt else {"status": "missing"}
+        if existing["status"] == "missing":
+            raise
+        return _original(existing)
     if chat is None:
         raise VideoTaskError(500, "对话没能建立，请稍后再试")
     _dual_write(chat.id, user.id, [messages[user_id], messages[reply_id]])
-    if created is not None:
-        created(chat.id)  # preserve identity even if the request ends early
 
     images = [f for f in attached if f["type"] == "image"]
     content: Any = brief
@@ -228,6 +263,8 @@ async def _start_task(request, user, *, brief: str, idea: str, files: Optional[l
             chat.id, reply_id, {"done": True, "completedAt": int(time.time()), "error": {"content": str(detail)}},
             set_current=False,
         )
+    if receipt:
+        mark_ready(receipt[0])
     await emit_chat_event(user.id, chat.id, "chat:title", title)
     schedule_chat_metadata(request, user, chat.id, model_id=info["model"],
                            messages=[{"role": "user", "content": idea or title}], message_id=reply_id)

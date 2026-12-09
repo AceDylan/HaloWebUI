@@ -6,6 +6,10 @@ Throwaway SQLite database, schema from the app's own migrations (as test_video_l
 
 import asyncio
 import os
+import json
+import subprocess
+import threading
+from concurrent.futures import ThreadPoolExecutor
 import sys
 import tempfile
 import time
@@ -244,7 +248,75 @@ def test_a_start_that_failed_does_not_hold_its_key(hermes, monkeypatch):
         return task
 
     assert asyncio.run(run())["state"] == "running"
-    assert video_tasks._STARTED[("vt-dup2", "k")][1].result()
+    assert not video_tasks._STARTED
+    assert video_tasks.submission_receipt("vt-dup2", "k")["status"] == "found"
+
+
+def test_lost_reply_and_fresh_process_find_same_submission(hermes):
+    from open_webui.internal.db import engine
+
+    user, key = "vt-offline", "retained-click"
+    url = "/api/v1/video-studio/tasks"
+    client = _client(user)
+    form = {"brief": BRIEF, "client_key": key}
+    empty = client.get(url + "/receipt", params={"client_key": key})
+    assert empty.json() == {"status": "missing"} and "no-store" in empty.headers["cache-control"]
+    original = client.post(url, json=form).json()  # client lost this response
+    # Read it from a completely fresh interpreter using the same isolated DB:
+    # no first worker's event loop, _STARTED, model, or request context exists.
+    code = ("import json; from open_webui.utils.video_tasks import submission_receipt; "
+            f"print(json.dumps(submission_receipt({user!r}, {key!r})))")
+    env = {**os.environ, "DATABASE_URL": str(engine.url), "OFFLINE_MODE": "true",
+           "PYTHONPATH": os.pathsep.join(sys.path)}
+    probe = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
+                           env=env, check=True, timeout=45)
+    found = json.loads(probe.stdout.strip().splitlines()[-1])
+    assert found["status"] == "found" and found["task"]["chatId"] == original["chatId"]
+    assert client.get(url + "/receipt", params={"client_key": key}).json()["task"]["chatId"] == original["chatId"]
+    assert client.post(url, json=form).json()["chatId"] == original["chatId"]
+    assert client.post(url, json={**form, "idea": "另一个版本"}).status_code == 409
+    # The lookup always returns results in the authenticated user's namespace.
+    assert _client("vt-offline-other").get(url + "/receipt", params={"client_key": key}).json() == {"status": "missing"}
+    assert len(hermes) == 1
+    assert Chats.delete_chat_by_id_and_user_id(original["chatId"], user)
+    assert client.post(url, json=form).status_code == 409
+    assert client.get(url + "/receipt", params={"client_key": key}).json()["status"] == "pending"
+    assert len(hermes) == 1
+
+
+def test_concurrent_workers_cannot_dispatch_two_videos(hermes, monkeypatch):
+    """Two independent loops see 'missing' before either reaches the unique database claim."""
+    gate = threading.Barrier(2)
+    async def resolve(_request, _user):
+        await asyncio.to_thread(gate.wait, 8)
+        return {"id": "hermes.hermes-agent", "name": "Hermes"}
+    monkeypatch.setattr("open_webui.utils.hermes_sessions.resolve_hermes_model", resolve)
+    user, key = "vt-two-workers", "simultaneous"
+    def submit():
+        return _client(user).post("/api/v1/video-studio/tasks", json={"brief": BRIEF, "client_key": key})
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        responses = list(executor.map(lambda _: submit(), range(2)))
+    assert any(r.status_code == 200 for r in responses)
+    assert all(r.status_code in (200, 409) for r in responses)
+    assert len(hermes) == 1
+    result = video_tasks.submission_receipt(user, key)
+    assert result["status"] == "found" and result["task"]["chatId"] == hermes[0]["chat_id"]
+    assert len(video_tasks.list_tasks(user)) == 1
+
+
+def test_interrupted_after_claim_does_not_relaunch(hermes, monkeypatch):
+    user, key = "vt-uncertain", "crash-before-dispatch"
+    url = "/api/v1/video-studio/tasks"
+    form = {"brief": BRIEF, "client_key": key}
+    client = _client(user)
+    def interrupted(*args):
+        raise RuntimeError("simulated worker interruption after database commit")
+    monkeypatch.setattr("open_webui.utils.team_chats._dual_write", interrupted)
+    with pytest.raises(RuntimeError, match="simulated worker interruption"):
+        client.post(url, json=form)
+    assert client.get(url + "/receipt", params={"client_key": key}).json() == {"status": "pending"}
+    assert client.post(url, json=form).status_code == 409
+    assert len(video_tasks.list_tasks(user)) == 1 and hermes == []
 
 
 # ---- reading ----------------------------------------------------------------------------------

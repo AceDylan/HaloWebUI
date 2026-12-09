@@ -7,7 +7,7 @@ import uuid
 import weakref
 from contextlib import contextmanager
 from copy import deepcopy
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 from open_webui.internal.db import Base, get_db
 from open_webui.models.tags import TagModel, Tag, Tags
@@ -20,6 +20,7 @@ from open_webui.utils.image_generation_options import (
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import BigInteger, Boolean, Column, Integer, String, Text, JSON, Index
 from sqlalchemy import or_, func, select, and_, text, cast
+from sqlalchemy.orm import Session as DBSession
 from sqlalchemy.orm.attributes import flag_modified
 from sqlalchemy.sql import exists
 
@@ -587,6 +588,7 @@ class ChatTable:
         meta: Optional[dict] = None,
         created_at: Optional[int] = None,
         updated_at: Optional[int] = None,
+        on_insert: Optional[Callable[[DBSession, str], None]] = None,
     ) -> Optional[ChatModel]:
         """``meta``: extra keys for chat.meta. ``created_at`` / ``updated_at``: a chat written for
         something that happened earlier (a 协作台 team from before teams had chats) takes its
@@ -614,6 +616,9 @@ class ChatTable:
             if updated_at and int(updated_at) > now:
                 result.updated_at = int(updated_at)
             db.add(result)
+            if on_insert is not None:
+                # A submission receipt must commit or roll back with the chat it names.
+                on_insert(db, result.id)
             db.commit()
             db.refresh(result)
             return ChatModel.model_validate(result) if result else None

@@ -44,6 +44,7 @@
 		getVideoPage,
 		videoPoster,
 		getVideoTask,
+		getVideoReceipt,
 		getVideoTasks,
 		startVideoTask,
 		stopVideoTask,
@@ -52,6 +53,7 @@
 		type LibraryVideo,
 		type MusicFile,
 		type PcStatus,
+		type VideoStartForm,
 		type VideoTask
 	} from '$lib/apis/video-studio';
 	import { uploadFileReliably } from '$lib/utils/reliable-upload';
@@ -98,6 +100,7 @@
 	import VideoParams from './VideoParams.svelte';
 	import VideoReviewNotes from './VideoReviewNotes.svelte';
 	import { videoLaunchNodes } from './video-launch';
+	import { draftHash, readSubmission, replaceSubmission, submissionKey, type VideoSubmission } from './video-submission';
 	import DeckPanel from '$lib/components/teams/deck/DeckPanel.svelte';
 	import PipelineStrip from '$lib/components/teams/deck/PipelineStrip.svelte';
 	import HandoffBack from '$lib/components/common/HandoffBack.svelte';
@@ -397,14 +400,14 @@
 
 	/** ✨ 增强: the enhanced request into the box, to read and change before 开始制作. */
 	const enhance = async () => {
-		if (preparing || starting || !idea.trim()) return;
+		if (preparing || starting || checkingReceipt || launch || badReceipt || !sameOwner() || !idea.trim()) return;
 		if ((await runPrep()) === 'failed' && prepJob?.error) toast.error(prepJob.error);
 	};
 
 	/** 「按意见改」: the writer revises the script in the box as the user asks. */
 	const reviseScript = async () => {
 		const feedback = scriptFeedback.trim();
-		if (preparing || starting || !prepared || !feedback || !idea.trim()) return;
+		if (preparing || starting || checkingReceipt || launch || badReceipt || !sameOwner() || !prepared || !feedback || !idea.trim()) return;
 		const how = await runPrep({ draft: idea.trim().slice(0, 6000), feedback, previous: prepared.result });
 		if (how === 'done') {
 			scriptFeedback = '';
@@ -608,18 +611,129 @@
 	};
 
 	let starting = false;
+	let launch: VideoSubmission | null = null;
+	let badReceipt = false;
+	let checkingReceipt = false;
+	let launchNotice = '';
+	let confirmAnother = false;
+	const sameOwner = () => !!draftOwner && draftOwner === $user?.id;
+	function syncLaunch() {
+		if (destroyed || !sameOwner()) return;
+		try {
+			launch = readSubmission(draftOwner);
+			badReceipt = false;
+		} catch {
+			badReceipt = true;
+			launchNotice = '本地提交记录不可读取；请先在制作任务里核对。';
+		}
+	}
+	function record(old: VideoSubmission | null, next: VideoSubmission | null) {
+		if (!sameOwner()) return false;
+		try {
+			const changed = replaceSubmission(draftOwner, old, next);
+			syncLaunch();
+			return changed;
+		} catch {
+			if (!destroyed) toast.error('无法保存提交回执，为避免重复制作，本次不会继续发送。请检查浏览器存储。');
+			return false;
+		}
+	}
+	function anotherVersion() {
+		if (starting || checkingReceipt || !sameOwner()) return;
+		if (!confirmAnother) { confirmAnother = true; return; }
+		if (badReceipt) {
+			try { sessionStorage.removeItem(submissionKey(draftOwner)); } catch { return; }
+			syncLaunch();
+		} else if (!record(launch, null)) return;
+		confirmAnother = false;
+		launchNotice = '';
+		toast.info('草稿已保留；只有再点开始制作才会提交新任务。');
+	}
+
+	// Resolving an old key never consumes a newer edit, including changed settings or files.
+	async function acceptTask(entry: VideoSubmission, task: VideoTask, recovered: boolean) {
+		if (destroyed || !sameOwner() || !task?.chatId || !record(entry, null)) return;
+		launchNotice = '';
+		confirmAnother = false;
+		if (recovered) focusTask = task.chatId;
+		tasks = [task, ...tasks.filter((t) => t.chatId !== task.chatId)];
+		watchTasks();
+		if (task.state === 'failed' || task.state === 'stopped') {
+			toast.error(`制作未继续：${task.error || task.now || '请打开任务对话查看'}。草稿和素材已保留`);
+			return;
+		}
+		persistDraft();
+		if (entry.draftHash && draftHash(lastWrittenDraft ?? null) === entry.draftHash) {
+			ideaNote = idea = lyrics = scriptFeedback = '';
+			prepared = null;
+			origin = null;
+			restoredDraft = missingUploads = false;
+			retainedMusicId = musicReady?.id || '';
+			attachments.forEach((a) => a.preview?.startsWith('blob:') && URL.revokeObjectURL(a.preview));
+			attachments = [];
+		}
+		toast.success(recovered ? '已找回原任务，没有另开一份' : '已开始制作：进度在「制作任务」里，也可以打开对话看');
+		await tick();
+		document.querySelector(`[data-video-task="${task.chatId}"]`)?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
+	}
+
+	async function postRecorded(entry: VideoSubmission, recovered: boolean) {
+		try {
+			const task = await startVideoTask(localStorage.token, entry.form);
+			if (!task?.chatId || !task.state) throw new Error('未收到有效任务回执');
+			await acceptTask(entry, task, recovered);
+		} catch (error) {
+			if (destroyed || !sameOwner()) return;
+			const status = (error as {status?: number})?.status;
+			if (status && [400, 404, 413, 422].includes(status)) {
+				record(entry, null);
+				toast.error(`没能开始制作：${(error as any)?.detail ?? '请检查需求'}`);
+			} else {
+				launchNotice = '未能确认提交结果。请找回原任务，不要重新制作。';
+				toast.warning(launchNotice);
+			}
+		}
+	}
+
+	/** On mount only look up the key. Resending a missing key is always a user action and
+	 * replays the frozen POST body (including its prep ID), not the current form. */
+	async function recoverLaunch(allowResend = false) {
+		if (destroyed || !sameOwner() || checkingReceipt || starting) return;
+		syncLaunch();
+		const entry = launch;
+		if (!entry || badReceipt) return;
+		if (entry.phase === 'prep' && !allowResend) return;
+		checkingReceipt = true;
+		try {
+			const receipt = await getVideoReceipt(localStorage.token, entry.form.client_key);
+			if (destroyed || !sameOwner()) return;
+			const latest = readSubmission(draftOwner);
+			if (latest?.form.client_key !== entry.form.client_key || latest.phase !== entry.phase) { syncLaunch(); return; }
+			if (receipt?.status === 'found' && receipt.task?.chatId && receipt.task.state && Array.isArray(receipt.task.videos)) {
+				await acceptTask(entry, receipt.task, true);
+			} else if (receipt?.status === 'pending') {
+				launchNotice = '服务端已接单，任务编号尚未确认。稍后再查，不会重复提交。';
+			} else if (receipt?.status === 'missing' && allowResend) {
+				const send: VideoSubmission = { ...entry, phase: 'submit' };
+				if (record(entry, send)) await postRecorded(send, true);
+			} else if (receipt?.status === 'missing') {
+				launchNotice = '尚未查到任务；可用原提交编号继续，不会重复增强。';
+			} else throw new Error('invalid receipt');
+		} catch {
+			if (!destroyed && sameOwner()) launchNotice = '暂时无法查询原任务，本次没有重新提交。';
+		} finally { checkingReceipt = false; }
+	}
+
 	const start = async () => {
-		if (blocked || !hermes || starting) return;
+		if (!sameOwner() || starting || checkingReceipt) return;
+		syncLaunch();
+		// Enter/Ctrl+Enter on an edited draft must not resend an older submission.
+		if (badReceipt || launch) return;
+		if (blocked || !hermes) return;
 		saveSettings();
-		// Capture one request: edits while the start call is in flight belong to the next video.
 		const snapshot = { ...briefOptions, idea, ideaNote: $user?.role === 'admin' ? ideaNote : '' };
-		// this click's key: a resend of its request (a phone losing the response) is the same task
 		const clickKey = globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 		const snapshotFiles = sentFiles;
-		const activeDraftKey = draftOwner ? draftKey() : '';
-		let submittedDraft: string | null = null;
-		try { if (activeDraftKey) submittedDraft = sessionStorage.getItem(activeDraftKey); } catch { /* private mode */ }
-		// an MV is made from the song and its lyrics: nothing to enhance
 		const needsPrep = !isMv && (!prepared || prepStale);
 		const requestIdea = videoPrepIdea(idea, snapshot.prep);
 		if (needsPrep && requestIdea.length > 6000) { toast.error('需求较长，请精简后再增强'); return; }
@@ -627,87 +741,48 @@
 			toast.error('需求较长，请精简后再制作'); return;
 		}
 		if (approveFirst && needsPrep) {
-			// 「我来拍板」: the script first, here; this click does not make the video
 			if (preparing) return;
 			const how = await runPrep();
 			if (how === 'done') toast.success('剧本写好了，在需求框里：可以直接改字或写意见让它改，满意再点「开始制作」');
 			else if (how === 'failed' && prepJob?.error) toast.error(prepJob.error);
 			return;
 		}
+		persistDraft();
+		const form = (prepJob: string | null): VideoStartForm => ({
+			brief: fitVideoBrief({ ...snapshot, prepJob }, HANDOFF_TEXT_MAX),
+			idea: (snapshot.prep?.original || snapshot.idea).trim(),
+			...(snapshot.ideaNote ? { idea_note: snapshot.ideaNote } : {}),
+			files: snapshotFiles, maker: snapshot.maker, client_key: clickKey
+		});
+		let entry: VideoSubmission = { v: 1, phase: needsPrep ? 'prep' : 'submit', form: form(null), draftHash: draftHash(lastWrittenDraft ?? null) };
+		if (!record(null, entry)) return;
 		starting = true;
 		try {
-			// the enhancement starts on the server and the brief goes out at once: the chat's turn
-			// waits for it (nobody has to stay here); the video is made from the words as written
-			// when it fails
-			let prepJobId: string | null = null;
 			if (needsPrep) {
+				let prepId: string | null = null;
 				try {
-					prepJobId = (
-						await startStudioPrep(localStorage.token, {
-							kind: 'video',
-							idea: requestIdea,
-							settings: videoSettingsText(snapshot),
-							research: prepOptions.research,
-							deeper: prepOptions.deeper
-						})
-					).id;
+					const job = await startStudioPrep(localStorage.token, {
+						kind: 'video', idea: requestIdea, settings: videoSettingsText(snapshot),
+						research: prepOptions.research, deeper: prepOptions.deeper
+					});
+					if (!isId(job?.id)) throw new Error('missing prep ID');
+					prepId = job.id;
 				} catch (error) {
-					toast.warning(`${prepErrorText(error)}，按原文制作`);
+					// A lost response does not tell us whether enhancement already started.
+					const status = (error as {status?: number})?.status;
+					if (!status || ![400, 422].includes(status)) {
+						if (!destroyed && sameOwner()) launchNotice = '增强回执未确认，未发送制作请求。可以用原文继续，不会再增强一次。';
+						return;
+					}
+					if (!destroyed) toast.warning(`${prepErrorText(error)}，按原文制作`);
 				}
+				const next: VideoSubmission = { ...entry, phase: 'submit', form: form(prepId) };
+				// Save a late prep acknowledgment, but do not start background work after leaving.
+				if (!record(entry, next)) return;
+				entry = next;
 			}
-			// the chat is written and its Hermes turn started on the server: the video is followed
-			// here (制作任务) and in the chat alike
-			const task = await startVideoTask(localStorage.token, {
-				brief: fitVideoBrief({ ...snapshot, prepJob: prepJobId }, HANDOFF_TEXT_MAX),
-				idea: (snapshot.prep?.original || snapshot.idea).trim(),
-				...(snapshot.ideaNote ? { idea_note: snapshot.ideaNote } : {}),
-				files: snapshotFiles,
-				maker: snapshot.maker,
-				client_key: clickKey
-			});
-			// A chat is retained for diagnostics even when its Hermes turn could not
-			// start. A successful HTTP response is not a successful submission.
-			if (task.state === 'failed' || task.state === 'stopped') {
-				if (!destroyed) {
-					tasks = [task, ...tasks.filter((t) => t.chatId !== task.chatId)];
-					watchTasks();
-					toast.error(`制作未继续：${task.error || task.now || '请打开任务对话查看'}。草稿和素材已保留`);
-				}
-				return;
-			}
-			if (destroyed) {
-				// Submitted while away: do not erase a newer edit from a remounted editor.
-				try { if (activeDraftKey && submittedDraft && sessionStorage.getItem(activeDraftKey) === submittedDraft) sessionStorage.removeItem(activeDraftKey); } catch { /* unavailable storage */ }
-				return;
-			}
-			tasks = [task, ...tasks.filter((t) => t.chatId !== task.chatId)];
-			watchTasks();
-			// what was started is in the list now: the box is free for the next video (the
-			// settings and the music stay)
-			if (idea === snapshot.idea && ideaNote === snapshot.ideaNote) {
-				ideaNote = '';
-				idea = '';
-				prepared = null;
-				scriptFeedback = '';
-				origin = null;
-				restoredDraft = false;
-				missingUploads = false;
-				retainedMusicId = musicReady?.id || '';
-			}
-			if (isMv && lyrics === (snapshot as { lyrics?: string }).lyrics) lyrics = '';
-			const sentIds = new Set(snapshotFiles.map((f) => f.id));
-			attachments.forEach((a) => sentIds.has(a.id) && a.preview?.startsWith('blob:') && URL.revokeObjectURL(a.preview));
-			attachments = attachments.filter((a) => !sentIds.has(a.id));
-			toast.success('已开始制作：进度在「制作任务」里，也可以打开对话看');
-			await tick();
-			document
-				.querySelector(`[data-video-task="${task.chatId}"]`)
-				?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
-		} catch (error) {
-			toast.error(`没能开始制作：${(error as any)?.detail ?? (error as Error)?.message ?? error}`);
-		} finally {
-			starting = false;
-		}
+			if (!destroyed && sameOwner()) await postRecorded(entry, false);
+		} finally { starting = false; }
 	};
 
 	// ---- 制作任务: the videos started here, followed to the end -----------------------------------
@@ -1040,6 +1115,8 @@
 		else if (incoming) useIncoming(incoming);
 		if (!incoming || incomingChoice) void resumePrep();
 		draftReady = true;
+		syncLaunch();
+		if (launch?.phase === 'submit') void recoverLaunch();
 
 		void loadFirst();
 		getStudioFlow(localStorage.token, 'video', false)
@@ -1234,7 +1311,7 @@
 			/>
 
 			{#if restoredDraft}
-				<p class="px-4 text-xs text-gray-500" data-video-draft-restored>已恢复本标签页的剧本草稿，尚未提交制作。
+				<p class="px-4 text-xs text-gray-500" data-video-draft-restored>已恢复本标签页的剧本草稿。
 					<button type="button" disabled={preparing || starting || uploading || music?.uploading} on:click={() => (discardOpen = true)}>丢弃草稿</button>
 				</p>
 			{/if}
@@ -1358,7 +1435,7 @@
 					<button
 						type="button"
 						class="sc-opt"
-						disabled={preparing}
+						disabled={preparing || starting || !!launch || badReceipt}
 						title="按「视频剧本流程」（设置 → 界面 → 对话）把需求写成剧本（需要时先联网查资料、先交给精答或讨论），写好的放回这里"
 						on:click={enhance}
 						data-video-enhance
@@ -1379,7 +1456,7 @@
 				{/if}
 				<div class="ml-auto flex shrink-0 items-center gap-2">
 					<kbd class="hidden rounded-md px-1.5 py-0.5 font-mono text-2xs text-gray-400 sm:inline-block" title="快捷键开始">Ctrl ↵</kbd>
-					<button type="submit" class="tm-btn-primary max-sm:!px-3" disabled={!!blocked || starting} title={blocked} data-video-start>
+					<button type="submit" class="tm-btn-primary max-sm:!px-3" disabled={!!blocked || starting || checkingReceipt || !!launch || badReceipt} title={blocked} data-video-start>
 						<span>{preparing ? (approveFirst ? '写剧本中…' : '增强中…') : starting ? '发出中…' : scriptPending ? '先写剧本' : '开始制作'}</span>
 						<svg class="size-3.5" viewBox="0 0 16 16" fill="none" aria-hidden="true"
 							><path d="M3 8h9.5M8.5 4l4 4-4 4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" /></svg
@@ -1387,6 +1464,23 @@
 					</button>
 				</div>
 			</div>
+
+			{#if (launch || badReceipt) && draftOwner && draftOwner === $user?.id && !starting}
+				<section class="mx-4 mb-2 space-y-2 rounded-xl border border-amber-400/40 p-3 text-sm" aria-label="找回视频任务" data-video-recovery>
+					<p role="status">{launchNotice || (launch?.phase === 'prep' ? '上一次增强尚未取得编号；未确认的增强不会再运行。' : '上次提交尚未确认，可找回原任务。')}</p>
+					<div class="flex flex-wrap gap-2">
+						{#if launch && !badReceipt}
+							<button type="button" class="sc-opt" disabled={checkingReceipt} on:click={() => recoverLaunch(true)} data-video-recover>
+								{checkingReceipt ? '查询中…' : launch.phase === 'prep' ? '用原文继续，不再增强' : '找回原任务'}
+							</button>
+						{/if}
+						<button type="button" class="sc-opt" disabled={checkingReceipt} on:click={anotherVersion} data-video-another>
+							{confirmAnother ? '确认放弃找回，原任务仍可能完成' : '另做一版'}
+						</button>
+						{#if confirmAnother}<button type="button" class="sc-opt" on:click={() => confirmAnother = false}>取消</button>{/if}
+					</div>
+				</section>
+			{/if}
 
 			<!-- read-outs: what this video will be made with -->
 			<div class="vs-foot">

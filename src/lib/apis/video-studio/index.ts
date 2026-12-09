@@ -150,18 +150,24 @@ export type VideoTask = {
 const jsonHeaders = (token: string) => ({ ...headers(token), 'Content-Type': 'application/json' });
 
 /** 开始制作: a new Hermes chat with the brief and its files, started on the server. */
-export const startVideoTask = async (
-	token: string,
-	form: {
-		brief: string;
-		idea_note?: string;
-		idea: string;
-		files: { id: string; name: string; type: string }[];
-		maker: string;
-		/** one per click: the server returns the same task for the same key (a resent request) */
-		client_key: string;
-	}
-): Promise<VideoTask> => {
+export type VideoStartForm = {
+	brief: string;
+	idea_note?: string;
+	idea: string;
+	files: { id: string; name: string; type: string }[];
+	maker: string;
+	client_key: string;
+};
+
+export type VideoReceipt = { status: 'missing' | 'pending' } | { status: 'found'; task: VideoTask };
+
+/** Pure lookup: reading a receipt must never start a task or run an enhancement. */
+export const getVideoReceipt = (token: string, key: string): Promise<VideoReceipt> =>
+	fetch(`${VIDEO_STUDIO_API_BASE_URL}/tasks/receipt?${new URLSearchParams({ client_key: key })}`, {
+		method: 'GET', headers: headers(token), cache: 'no-store'
+	}).then(parseJsonResponse<VideoReceipt>);
+
+export const startVideoTask = async (token: string, form: VideoStartForm): Promise<VideoTask> => {
 	const send = () =>
 		fetch(`${VIDEO_STUDIO_API_BASE_URL}/tasks`, {
 			method: 'POST',

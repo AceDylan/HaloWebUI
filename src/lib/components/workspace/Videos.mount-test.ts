@@ -20,6 +20,7 @@ const api = vi.hoisted(() => ({
 	deleteVideoTask: vi.fn(async () => ({ deleted: true, videos: 1, freed: 4096 })),
 	getMusicFiles: vi.fn(async () => [] as any[]),
 	startVideoTask: vi.fn(),
+	getVideoReceipt: vi.fn(),
 	getVideoTasks: vi.fn(async () => [] as any[]),
 	getVideoTask: vi.fn(),
 	stopVideoTask: vi.fn(),
@@ -129,6 +130,8 @@ beforeAll(async () => {
 beforeEach(() => {
 	nav.goto.mockReset();
 	api.startVideoTask.mockReset();
+	api.getVideoReceipt.mockReset();
+	api.getVideoReceipt.mockResolvedValue({status:'missing'});
 	api.startVideoTask.mockImplementation(async () => videoTask());
 	api.getVideoTasks.mockReset();
 	api.getVideoTasks.mockResolvedValue([]);
@@ -259,7 +262,7 @@ describe('Videos 提示词增强', () => {
 
 	it('goes on from the words as written when the enhancement fails', async () => {
 		api.getVideoPage.mockResolvedValue({ items: [], next: null });
-		prepApi.startStudioPrep.mockRejectedValue({ detail: '没有可用来增强的文本模型' });
+		prepApi.startStudioPrep.mockRejectedValue({ status: 422, detail: '没有可用来增强的文本模型' });
 		const target = await mount();
 		await typeIdea(target, '做个片头');
 		target.querySelector('[data-video-workbench]').dispatchEvent(new Event('submit'));
@@ -692,7 +695,7 @@ describe('Videos art direction (2026-12-06: the maker picks it from the final sc
 		expect(target.querySelector('[data-video-prep-stale]')).toBeFalsy();
 		target.querySelector('[data-video-length="60"]').click();
 		await sleep(10);
-		prepApi.startStudioPrep.mockRejectedValueOnce({ detail: '服务不可用' });
+		prepApi.startStudioPrep.mockRejectedValueOnce({ status: 422, detail: '服务不可用' });
 		target.querySelector('[data-video-workbench]').dispatchEvent(new Event('submit'));
 		await sleep(20);
 		const text = sent().text;
@@ -798,7 +801,7 @@ describe('Videos 制作任务', () => {
 
 	it('says why it could not start, and keeps the words', async () => {
 		api.getVideoPage.mockResolvedValue({ items: [], next: null });
-		api.startVideoTask.mockRejectedValue({ detail: '没有可用的 Hermes 模型' });
+		api.startVideoTask.mockRejectedValue({ status: 422, detail: '没有可用的 Hermes 模型' });
 		const target = await mount();
 		await typeIdea(target, '做个片头');
 		target.querySelector('[data-video-workbench]').dispatchEvent(new Event('submit'));
@@ -1164,11 +1167,121 @@ describe('video drafts and timecoded feedback through the workbench', () => {
 		close();
 		page = await mount();
 		expect(page.querySelector('[data-video-idea]').value).toBe('手改最后一段，别加片尾');
-		page.querySelector('[data-video-workbench]').dispatchEvent(new Event('submit'));
+		page.querySelector('[data-video-recover]').click();
 		await sleep(20);
 		expect(sent().files[0].id).toBe('photo-a');
 		expect(sessionStorage.getItem('halo.videoStudio.scriptDraft.v1::u1')).toBeNull();
 		expect(prepApi.startStudioPrep).toHaveBeenCalledTimes(1);
+	});
+	it('recovers a lost task response after remount with no second production or enhancement, retaining a newer draft', async () => {
+		api.getVideoPage.mockResolvedValue({items:[], next:null});
+		api.startVideoTask.mockRejectedValueOnce(new TypeError('network'));
+		prepApi.startStudioPrep.mockResolvedValueOnce(prepJob({id:'a'.repeat(32)}));
+		let page = await mount();
+		await typeIdea(page, '原请求');
+		page.querySelector('[data-video-workbench]').dispatchEvent(new Event('submit'));
+		await sleep(15);
+		const key = sent().client_key;
+		expect(sent().brief).toContain('a'.repeat(32));
+		expect(page.querySelector('[data-video-recovery]')).toBeTruthy();
+		await typeIdea(page, '另一份待编辑的草稿');
+		close();
+		stores.user.set({id:'u2'});
+		page = await mount();
+		expect(page.querySelector('[data-video-recovery]')).toBeFalsy();
+		expect(api.getVideoReceipt).not.toHaveBeenCalled();
+		close();
+		stores.user.set({id:'u1'});
+		api.getVideoReceipt.mockResolvedValueOnce({status:'found',task:videoTask()});
+		page = await mount();
+		expect(api.getVideoReceipt).toHaveBeenCalledWith('token',key);
+		expect(page.querySelector('[data-video-task="chat-v1"]')).toBeTruthy();
+		expect(page.querySelector('[data-video-recovery]')).toBeFalsy();
+		expect(page.querySelector('[data-video-idea]').value).toBe('另一份待编辑的草稿');
+		expect(api.startVideoTask).toHaveBeenCalledTimes(1);
+		expect(prepApi.startStudioPrep).toHaveBeenCalledTimes(1);
+	});
+
+	it('pending and failed lookups never re-submit; only a confirmed missing receipt resends the exact frozen form', async () => {
+		api.getVideoPage.mockResolvedValue({items:[], next:null});
+		api.startVideoTask.mockRejectedValueOnce({status:409,detail:'pending'});
+		api.getVideoReceipt.mockResolvedValueOnce({status:'pending'}).mockRejectedValueOnce(new TypeError('offline')).mockResolvedValueOnce({status:'missing'});
+		let page = await mount();
+		await typeIdea(page, '原想法');
+		page.querySelector('[data-video-workbench]').dispatchEvent(new Event('submit'));
+		await sleep(15);
+		const original = api.startVideoTask.mock.calls[0][1];
+		close();
+		page = await mount();
+		expect(page.querySelector('[data-video-recovery]').textContent).toContain('服务端已接单');
+		await typeIdea(page, '不应进入原任务的修改');
+		page.querySelector('[data-video-recover]').click();
+		await sleep(10);
+		expect(page.querySelector('[data-video-recovery]').textContent).toContain('没有重新提交');
+		expect(api.startVideoTask).toHaveBeenCalledTimes(1);
+		page.querySelector('[data-video-recover]').click();
+		await sleep(15);
+		expect(api.startVideoTask.mock.calls[1][1]).toEqual(original);
+		expect(prepApi.startStudioPrep).toHaveBeenCalledTimes(1);
+		expect(page.querySelector('[data-video-idea]').value).toBe('不应进入原任务的修改');
+	});
+
+	it('never repeats an enhancement with a lost response: explicitly continue the original without it', async () => {
+		api.getVideoPage.mockResolvedValue({items:[], next:null});
+		prepApi.startStudioPrep.mockRejectedValueOnce(new TypeError('timeout'));
+		let page = await mount();
+		await typeIdea(page,'尚无增强回执');
+		page.querySelector('[data-video-workbench]').dispatchEvent(new Event('submit'));
+		await sleep(15);
+		close();
+		page = await mount();
+		expect(page.querySelector('[data-video-recover]').textContent).toContain('用原文继续');
+		expect(prepApi.startStudioPrep).toHaveBeenCalledTimes(1);
+		expect(api.startVideoTask).not.toHaveBeenCalled();
+		page.querySelector('[data-video-recover]').click();
+		await sleep(20);
+		expect(api.startVideoTask).toHaveBeenCalledTimes(1);
+		expect(prepApi.startStudioPrep).toHaveBeenCalledTimes(1);
+		expect(sent().brief).toContain('尚无增强回执');
+		expect(sent().brief).not.toContain('正在增强需求，编号');
+	});
+
+	it('retains the acknowledged prep ID when its response arrives after the studio was unmounted', async () => {
+		api.getVideoPage.mockResolvedValue({items:[],next:null});
+		let ack!: (job: ReturnType<typeof prepJob>) => void;
+		prepApi.startStudioPrep.mockImplementationOnce(() => new Promise(resolve => { ack = resolve; }));
+		let page = await mount();
+		await typeIdea(page, '离开时正在增强');
+		page.querySelector('[data-video-workbench]').dispatchEvent(new Event('submit'));
+		await sleep(10);
+		close();
+		ack(prepJob({id:'c'.repeat(32)}));
+		await sleep(10);
+		page = await mount();
+		expect(api.startVideoTask).not.toHaveBeenCalled();
+		page.querySelector('[data-video-recover]').click();
+		await sleep(20);
+		expect(sent().brief).toContain('c'.repeat(32));
+		expect(prepApi.startStudioPrep).toHaveBeenCalledTimes(1);
+	});
+	it('requires a separate explicit decision to abandon an uncertain submission, without starting on confirmation', async () => {
+		api.getVideoPage.mockResolvedValue({items:[], next:null});
+		api.startVideoTask.mockRejectedValueOnce(new TypeError('network'));
+		const page = await mount();
+		await typeIdea(page,'先做第一版');
+		page.querySelector('[data-video-workbench]').dispatchEvent(new Event('submit'));
+		await sleep(15);
+		const first = sent().client_key;
+		page.querySelector('[data-video-another]').click();
+		await sleep(5);
+		expect(page.querySelector('[data-video-another]').textContent).toContain('确认放弃找回');
+		page.querySelector('[data-video-another]').click();
+		await sleep(5);
+		expect(api.startVideoTask).toHaveBeenCalledTimes(1);
+		expect(page.querySelector('[data-video-idea]').value).toBe('先做第一版');
+		page.querySelector('[data-video-workbench]').dispatchEvent(new Event('submit'));
+		await sleep(15);
+		expect(sent().client_key).not.toBe(first);
 	});
 	it('resumes the same enhancement after refresh and keeps the job across a temporary network error', async () => {
 		api.getVideoPage.mockResolvedValue({items:[], next:null});

@@ -364,6 +364,17 @@ async def list_video_tasks(limit: int = Query(default=video_tasks.LIST_LIMIT, ge
     return video_tasks.list_tasks(user.id, limit)
 
 
+@router.get("/tasks/receipt")
+async def find_video_submission(
+    response: Response,
+    client_key: str = Query(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$"),
+    user=Depends(get_verified_user),
+):
+    """Find a submitted click without launching a task, even after a process restart."""
+    response.headers["Cache-Control"] = "private, no-store"
+    return video_tasks.submission_receipt(user.id, client_key)
+
+
 @router.get("/tasks/{chat_id}")
 async def get_video_task(chat_id: str, user=Depends(get_verified_user)):
     task = video_tasks.get_task(user.id, chat_id) if len(chat_id) <= 128 else None

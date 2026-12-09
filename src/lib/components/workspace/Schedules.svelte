@@ -1200,9 +1200,17 @@
 	{/if}
 
 	{#if teamSourceError}
-		<div class="rounded-xl border border-amber-500/20 bg-amber-500/[0.07] px-4 py-3 text-sm" role="status" data-team-source-error>
-			协作定时未能读取：{teamSourceError}。{teamLastRead ? `显示上次读取（${scheduleWhen(teamLastRead / 1000)}）的结果。` : '尚无已确认的数据。'}
-			<button type="button" class="underline" on:click={loadTeamSchedules}>重试协作定时</button>
+		<div
+			class="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-amber-500/20 bg-amber-500/[0.07] px-4 py-3 text-sm text-amber-800 dark:text-amber-200"
+			role="status"
+			data-team-source-error
+		>
+			<span class="min-w-0 flex-1 basis-56">
+				协作定时未能读取：{teamSourceError}。{teamLastRead
+					? `显示上次读取（${scheduleWhen(teamLastRead / 1000)}）的结果。`
+					: '尚无已确认的数据。'}
+			</span>
+			<button type="button" class="sch-action" on:click={loadTeamSchedules}>重试协作定时</button>
 		</div>
 	{/if}
 	{#if teamSchedules.length}
@@ -1266,27 +1274,40 @@
 								</div>
 							{/if}
 						</dl>
-						<details class="mt-2 text-xs text-gray-600 dark:text-gray-300" data-team-schedule-history>
-							<summary class="cursor-pointer py-1.5 font-semibold">最近自动执行记录</summary>
-							{#if item.occurrences === undefined}
-								<p>当前服务未提供每次执行的记录。</p>
-							{:else if !item.occurrences.length}
-								<p>暂无自动触发记录。手动运行不计入，旧记录不补写。</p>
-							{:else}
-								<ul class="space-y-1.5 py-1">
-									{#each item.occurrences as occurrence (occurrence.due_at)}
-										<li>
-											<span class="tabular-nums">{scheduleWhen(occurrence.due_at)}</span> · {occurrenceLabels[occurrence.outcome] ?? '待核实'}
-											{#if occurrence.team_id}
-												<a class="underline" href="/teams/{encodeURIComponent(occurrence.team_id)}">查看本次协作</a>
-											{/if}
-											{#if occurrence.detail || occurrence.outcome === 'unknown'}
-												<div>{occurrence.detail || '已领取，但尚无明确启动结果；不会自动重试本次。'}</div>
-											{/if}
-										</li>
-									{/each}
-								</ul>
-							{/if}
+						<details class="sch-output mt-2" data-team-schedule-history>
+							<summary class="sch-output-sum">
+								<ChevronRight class="sch-output-chevron size-3.5" strokeWidth={2.25} />
+								<span>最近自动执行记录</span>
+							</summary>
+							<div class="sch-output-body text-xs text-gray-600 dark:text-gray-300">
+								{#if item.occurrences === undefined}
+									<p>当前服务未提供每次执行的记录。</p>
+								{:else if !item.occurrences.length}
+									<p>暂无自动触发记录。手动运行不计入，旧记录不补写。</p>
+								{:else}
+									<ul class="space-y-1.5">
+										{#each item.occurrences as occurrence (occurrence.due_at)}
+											<li>
+												<span class="tabular-nums">{scheduleWhen(occurrence.due_at)}</span> · {occurrenceLabels[
+													occurrence.outcome
+												] ?? '待核实'}
+												{#if occurrence.team_id}
+													· <a
+														class="hover:underline"
+														href="/teams/{encodeURIComponent(occurrence.team_id)}">查看本次协作</a
+													>
+												{/if}
+												{#if occurrence.detail || occurrence.outcome === 'unknown'}
+													<div class="text-gray-500 dark:text-gray-400">
+														{occurrence.detail ||
+															'已领取，但尚无明确启动结果；不会自动重试本次。'}
+													</div>
+												{/if}
+											</li>
+										{/each}
+									</ul>
+								{/if}
+							</div>
 						</details>
 						<div class="sch-actions">
 							<button

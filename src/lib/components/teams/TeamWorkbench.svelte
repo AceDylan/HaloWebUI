@@ -66,6 +66,7 @@
 		openParents,
 		PHASE_LABEL,
 		phaseAt,
+		runnerLabel,
 		statusLabel,
 		taskRunner,
 		vaultArchivePending,
@@ -869,12 +870,24 @@
 
 	<div class="tm-scroll min-h-0 flex-1 overflow-y-auto px-3 pb-6 sm:px-4" data-deck-scroll>
 		{#if stopPending}
-			<div class="mx-auto max-w-4xl rounded-lg border border-amber-500/20 bg-amber-500/[0.07] p-3 text-sm" role="status" data-stop-unconfirmed>
-				<p>派发已停止，{pendingMembers.length ? `${pendingMembers.length} 个成员仍待确认` : '未收到成员停止回执'}。</p>
-				{#each pendingMembers as member}
-					<div>{keyOf.get(member.task_id) ?? member.task_id} · {member.runner}{member.runner_run_id ? ` · ${member.runner_run_id}` : ''}</div>
-				{/each}
-				<button class="tm-btn-ghost" disabled={busy} on:click={stopAll}>重新确认停止</button>
+			<div
+				class="mx-auto mt-3 flex max-w-4xl flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-amber-500/20 bg-amber-500/[0.07] px-3 py-2 text-xs text-amber-800 dark:text-amber-200"
+				role="status"
+				data-stop-unconfirmed
+			>
+				<div class="min-w-0 flex-1 basis-56">
+					<p>派发已停止，{pendingMembers.length ? `${pendingMembers.length} 个成员仍待确认` : '未收到成员停止回执'}。</p>
+					{#each pendingMembers as member (member.task_id)}
+						<div class="mt-0.5 break-words text-2xs opacity-80">
+							{keyOf.has(member.task_id) ? `#${keyOf.get(member.task_id)}` : member.task_id} · {runnerLabel(
+								member.runner
+							)}{member.runner_run_id ? ` · ${member.runner_run_id}` : ''}
+						</div>
+					{/each}
+				</div>
+				<button type="button" class="tm-btn-ghost shrink-0" disabled={busy} on:click={stopAll}
+					>重新确认停止</button
+				>
 			</div>
 		{/if}
 		<div class="mx-auto max-w-4xl"><AutoRouteNotice mode="team" targetId={teamId} /></div>

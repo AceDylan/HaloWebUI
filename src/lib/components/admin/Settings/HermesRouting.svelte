@@ -922,49 +922,64 @@
 				hidden={tab !== 'work'}
 			>
 				{#if workConflict || conflictReadFailed}
-					<div
-						class="rounded-lg border border-amber-500/20 bg-amber-500/[0.07] p-3 text-sm"
-						data-work-conflict
-						role="status"
-					>
-						<strong>另一处已修改 /work 策略，本页草稿还在。</strong>
+					<div class="hr-sync-preview hr-work-conflict" data-work-conflict role="status">
+						<div class="hr-sync-preview-head">
+							<span class="hr-model-name">另一处已修改 /work 策略，本页草稿还在</span>
+							<span class="hr-tag hr-tag-warn">未保存</span>
+						</div>
 						{#if workConflict && rebase}
-							<p>其他设备的改动：</p>
-							<ul>
-								{#each remoteChanges as line}<li>{line}</li>{/each}
-							</ul>
-							<p>本页未保存的改动：</p>
-							<ul>
-								{#each strategyDiff.lines as line}<li>{line}</li>{/each}
-							</ul>
+							<div class="hr-sync-groups">
+								<div class="hr-sync-group">
+									<div class="hr-sync-group-title">
+										<span class="hr-tag hr-tag-halo">其他设备的改动 {remoteChanges.length}</span>
+									</div>
+									<ul class="hr-sync-list">
+										{#each remoteChanges as line}<li class="hr-sync-item">{line}</li>{/each}
+									</ul>
+								</div>
+								<div class="hr-sync-group">
+									<div class="hr-sync-group-title">
+										<span class="hr-tag">本页未保存的改动 {strategyDiff.lines.length}</span>
+									</div>
+									<ul class="hr-sync-list">
+										{#each strategyDiff.lines as line}<li class="hr-sync-item">{line}</li>{/each}
+									</ul>
+								</div>
+							</div>
 							{#if rebase.overlaps.length}
-								<p>
+								<p class="hr-note hr-note-warn">
 									以下设置两边都改了，合并时采用其他设备的值：{rebase.overlaps.join(
 										'、'
 									)}。可在合并后重新编辑。
 								</p>
 							{/if}
-							<button
-								class="hr-mini-btn"
-								type="button"
-								data-work-rebase
-								on:click={() => resolveConflict(true)}>合并未冲突的改动到草稿</button
-							>
-							<button
-								class="hr-mini-btn"
-								type="button"
-								data-work-take-latest
-								on:click={() => resolveConflict(false)}>放弃本页策略改动，采用新版</button
-							>
+							<div class="hr-sync-actions">
+								<button
+									class="hr-mini-btn"
+									type="button"
+									data-work-take-latest
+									on:click={() => resolveConflict(false)}>放弃本页策略改动，采用新版</button
+								>
+								<button
+									class="halo-wb-opt hr-nowrap"
+									type="button"
+									data-work-rebase
+									on:click={() => resolveConflict(true)}>合并未冲突的改动到草稿</button
+								>
+							</div>
 						{:else}
-							<button class="hr-mini-btn" type="button" on:click={readConflict}
-								>重新读取新版以比较</button
-							>
+							<div class="hr-sync-actions">
+								<button class="hr-mini-btn" type="button" on:click={readConflict}
+									>重新读取新版以比较</button
+								>
+							</div>
 						{/if}
 					</div>
 				{/if}
 				{#if workRes && !hasStrategy(workRes)}
-					<p class="text-xs opacity-75">旧版工作流不支持跨设备保存校验，请勿同时在其他设备编辑。</p>
+					<p class="hr-note hr-note-warn">
+						旧版工作流不支持跨设备保存校验，请勿同时在其他设备编辑。
+					</p>
 				{/if}
 				<WorkStrategyTab
 					response={workRes}

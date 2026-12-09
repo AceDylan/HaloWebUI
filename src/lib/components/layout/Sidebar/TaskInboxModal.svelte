@@ -549,14 +549,20 @@
 									{#if canStop(item)}
 										<button type="button" data-halo-task-inbox-stop={item.id}
 											aria-label={`停止 ${item.title}`}
-											class="rounded-md px-2 py-1 text-2xs text-red-600 hover:bg-red-50 disabled:opacity-50 dark:text-red-400 dark:hover:bg-red-950/40"
+											class="rounded-md px-2 py-1 text-2xs font-medium transition disabled:opacity-50 {armedAction ===
+											'stop:' + item.id
+												? 'bg-red-50 text-red-600 dark:bg-red-950/40 dark:text-red-400'
+												: 'text-gray-400 hover:bg-gray-100 hover:text-red-600 dark:hover:bg-gray-800 dark:hover:text-red-400'}"
 											disabled={!!removingId} on:click={() => actOnItem(item, 'stop')}>
 											{pendingAction === 'stop' && removingId === item.id ? '停止中…' : armedAction === 'stop:' + item.id ? '确认停止' : uncertainIds.has(item.id) ? '重试停止' : '停止'}
 										</button>
 									{/if}
 									<button type="button" data-halo-task-inbox-hide={item.id}
 										aria-label={`仅隐藏 ${item.title}`}
-										class="rounded-md px-2 py-1 text-2xs text-gray-500 hover:bg-gray-100 disabled:opacity-50 dark:text-gray-400 dark:hover:bg-gray-800"
+										class="rounded-md px-2 py-1 text-2xs font-medium transition disabled:opacity-50 {armedAction ===
+										'hide:' + item.id
+											? 'bg-gray-100 text-gray-700 dark:bg-gray-800 dark:text-gray-200'
+											: 'text-gray-400 hover:bg-gray-100 hover:text-gray-700 dark:hover:bg-gray-800 dark:hover:text-gray-200'}"
 										disabled={!!removingId} on:click={() => actOnItem(item, 'hide')}>
 										{pendingAction === 'hide' && removingId === item.id ? '隐藏中…' : armedAction === 'hide:' + item.id ? '确认仅隐藏' : '仅隐藏'}
 									</button>

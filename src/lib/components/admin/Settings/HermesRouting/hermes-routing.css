@@ -1052,6 +1052,11 @@ html.halo-scifi.dark .hr-page {
 	flex-direction: column;
 	gap: 0.55rem;
 }
+.hr-page .hr-work-conflict {
+	margin: 0 0 0.7rem;
+	border-color: color-mix(in srgb, var(--hr-amber) 35%, transparent);
+	background: color-mix(in srgb, var(--hr-amber) 8%, var(--hr-well));
+}
 .hr-page .hr-sync-preview-head {
 	display: flex;
 	align-items: center;

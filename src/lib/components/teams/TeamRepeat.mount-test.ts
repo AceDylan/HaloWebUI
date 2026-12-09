@@ -160,7 +160,10 @@ describe('定时任务 page: 协作台定时', () => {
 		card.querySelector('[data-team-schedule-run]').click();
 		await until(() => teams.repeatTeam.mock.calls.length === 1);
 		expect(teams.repeatTeam).toHaveBeenCalledWith('tok', 't1', true);
-		card.querySelector('[data-team-schedule-toggle]').click();
+		// one action at a time per team: the run's receipt shows and the buttons free up first
+		await until(() => !!q('[data-team-manual-receipt]') && !q('[data-team-schedule-toggle]').disabled);
+		expect(q('[data-team-manual-receipt]').textContent).toContain('查看本次协作');
+		q('[data-team-schedule-toggle]').click();
 		await until(() => teams.setTeamSchedule.mock.calls.length === 1);
 		expect(teams.setTeamSchedule.mock.calls[0][2]).toMatchObject({ freq: 'weekly', weekday: 0, enabled: false });
 		config.set(undefined as any);

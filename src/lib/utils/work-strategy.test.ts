@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { HermesWorkConfigResponse, WorkStrategy } from '$lib/apis/hermes';
+import { rebaseStrategy } from './work-strategy-rebase';
 import fixture from './work-strategy.fixture.json';
 import {
 	addSeat,
@@ -332,5 +333,38 @@ describe('route map lanes', () => {
 				.slice(-3)
 				.map((i) => `${i.title}:${i.runner}`)
 		).toEqual(['审阅:officlaude', '原作者修:codex + offiagy', '独立审查:cchclaude']);
+	});
+});
+
+describe('merge after a stale save', () => {
+	it('keeps unrelated edits in different seats and the same profile; does not mutate either draft', () => {
+		const base = draft(),
+			mine = draft(),
+			theirs = draft();
+		mine.seats[0].model = 'mine';
+		theirs.seats[1].model = 'theirs';
+		mine.presets.deep.audit.split = 'separate';
+		theirs.presets.deep.review.fix_by = 'author';
+		const { merged, overlaps } = rebaseStrategy(base, mine, theirs);
+		expect(overlaps).toEqual([]);
+		expect(merged.seats.slice(0, 2).map((s) => s.model)).toEqual(['mine', 'theirs']);
+		expect(merged.presets.deep.audit.split).toBe('separate');
+		expect(merged.presets.deep.review.fix_by).toBe('author');
+		expect(mine.seats[1].model).toBe(base.seats[1].model);
+	});
+	it('surfaces a changed runner vs a model edit, and deletion vs edit, without losing the remote values', () => {
+		const base = draft(),
+			mine = draft(),
+			theirs = draft();
+		mine.seats[0].model = 'local';
+		theirs.seats[0].runner = 'other-runner';
+		mine.seats[1].label = 'renamed';
+		theirs.seats.splice(1, 1);
+		const { merged, overlaps } = rebaseStrategy(base, mine, theirs);
+		expect(overlaps).toEqual(
+			expect.arrayContaining([`seats.${base.seats[0].id}`, `seats.${base.seats[1].id}`])
+		);
+		expect(merged.seats[0]).toEqual(theirs.seats[0]);
+		expect(merged.seats.find((s) => s.id === base.seats[1].id)).toBeUndefined();
 	});
 });

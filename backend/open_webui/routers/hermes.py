@@ -850,6 +850,19 @@ async def save_hermes_work_config(
         raise _job_error(e)
 
 
+class HermesCheckedWorkForm(BaseModel):
+    revision: str = Field(pattern=r"^[0-9a-f]{64}$")
+    config: HermesWorkConfigForm
+
+
+@router.put("/work-config/checked")
+async def save_checked_work_config(request: Request, form: HermesCheckedWorkForm, user=Depends(get_admin_user)):
+    try:
+        return await hermes_routing.save_checked_work_config(request, user, form.model_dump(exclude_none=True))
+    except HermesSessionsError as e:
+        raise _job_error(e)
+
+
 @router.post("/work-config/preview")
 async def preview_hermes_work_config(
     request: Request, form_data: HermesWorkPreviewForm, user=Depends(get_admin_user)

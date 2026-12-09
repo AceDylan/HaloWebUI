@@ -46,6 +46,7 @@ vi.mock('svelte-sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } })
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v));
 const response = (over: Partial<HermesWorkConfigResponse> = {}): HermesWorkConfigResponse => ({
 	...(clone(fixture) as unknown as HermesWorkConfigResponse),
+	save_revision: 'a'.repeat(64),
 	...over
 });
 const legacyResponse = () => {
@@ -157,6 +158,46 @@ describe('/work strategy editor', () => {
 		expect(text(old.querySelector('[data-lane="work"]'))).toContain('codex');
 	});
 
+	it('keeps a stale draft, compares changes, and only saves the rebased strategy after another click', async () => {
+		const root = await mount();
+		click(root, '[data-work-flag="dual_plan"]');
+		await waitFor(() => workTabCount(root), 'local edit');
+		const latest = response({ save_revision: 'b'.repeat(64) });
+		latest.strategy!.review.fix_by = 'author';
+		api.getHermesWorkConfig.mockResolvedValue(latest);
+		api.saveHermesWorkStrategy.mockRejectedValueOnce(
+			Object.assign(new Error('已变化'), { status: 409 })
+		);
+		click(root, '.hr-save');
+		await waitFor(() => root.querySelector('[data-work-conflict]'), 'conflict');
+		expect(text(root.querySelector('[data-work-conflict]'))).toContain('原作者修');
+		expect(root.querySelector('[data-work-flag="dual_plan"]')?.getAttribute('aria-checked')).toBe(
+			'true'
+		);
+		expect(root.querySelector<HTMLButtonElement>('.hr-save')!.disabled).toBe(true);
+		click(root, '[data-work-rebase]');
+		await waitFor(() => !root.querySelector('[data-work-conflict]'), 'rebased');
+		expect(api.saveHermesWorkStrategy).toHaveBeenCalledTimes(1);
+		click(root, '.hr-save');
+		await waitFor(() => api.saveHermesWorkStrategy.mock.calls.length === 2, 'explicit save');
+		const [, cfg, rev] = api.saveHermesWorkStrategy.mock.calls[1];
+		expect(cfg.dual_plan).toBe(true);
+		expect(cfg.review.fix_by).toBe('author');
+		expect(rev).toBe('b'.repeat(64));
+	});
+
+	it('never silently sends a v2 draft without a checked-save revision', async () => {
+		api.getHermesWorkConfig.mockResolvedValue(response({ save_revision: undefined }));
+		const root = await mount();
+		click(root, '[data-work-flag="dual_plan"]');
+		await waitFor(() => workTabCount(root), 'dirty');
+		click(root, '.hr-save');
+		await waitFor(() => root.querySelector('[data-save-error]'), 'notice');
+		expect(text(root.querySelector('[data-save-error]'))).toContain('更新插件');
+		expect(api.saveHermesWorkStrategy).not.toHaveBeenCalled();
+		expect(api.saveHermesWorkConfig).not.toHaveBeenCalled();
+	});
+
 	it('switches presets: each has its own switches and substeps', async () => {
 		const root = await mount();
 		const flag = (key: string) =>
@@ -203,6 +244,7 @@ describe('/work strategy editor', () => {
 		await waitFor(() => api.saveHermesWorkStrategy.mock.calls.length, 'save');
 		const sent = api.saveHermesWorkStrategy.mock.calls[0][1] as WorkStrategy;
 		expect(sent.version).toBe(2);
+		expect(api.saveHermesWorkStrategy.mock.calls[0][2]).toBe('a'.repeat(64));
 		expect(sent.steps.dev).toEqual({ seat: 'backend' });
 		expect(sent.seats.find((s) => s.id === 'backend')!.runner).toBe('cchclaude');
 		expect(api.saveHermesWorkConfig).not.toHaveBeenCalled();

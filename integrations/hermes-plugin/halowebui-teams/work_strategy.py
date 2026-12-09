@@ -1485,7 +1485,17 @@ def remembered_models() -> dict:
     return raw if isinstance(raw, dict) else {}
 
 
-def save(payload: Any) -> dict:
+class StaleStrategy(StrategyError):
+    """The strategy changed after this editor read it."""
+
+
+def save_checked(payload: Any, revision: Any) -> dict:
+    if not isinstance(revision, str) or not re.fullmatch(r"[0-9a-f]{64}", revision):
+        raise StrategyError("缺少有效的策略版本，请重新读取")
+    return save(payload, expected=revision)
+
+
+def save(payload: Any, *, expected: Optional[str] = None) -> dict:
     """Save a version-2 strategy (``version: 2``) or an old-shape config; the version it replaces is
     kept for ``rollback``. A config equal to the built-in one removes the ``work`` key."""
     if not isinstance(payload, dict):
@@ -1493,6 +1503,8 @@ def save(payload: Any) -> dict:
     with runners._override_lock:
         data = runners._read_override_for_write()
         saved_raw = data.get("work")
+        if expected is not None and expected != _version_id(_snapshot(saved_raw)):
+            raise StaleStrategy("另一处已修改 /work 策略，本页草稿未保存")
         if is_v2(payload):
             check_deleted_seats(payload, _saved_strategy(saved_raw))
             strategy = normalize(payload, strict=True)
@@ -1555,6 +1567,8 @@ def public(*, availability: Optional[dict] = None) -> dict:
         "steps_meta": [dict(meta) for meta in runners.WORK_STEP_META],
         "presets_meta": [dict(meta) for meta in runners.WORK_PRESETS_META],
         "version": VERSION,
+        # Present even if the history file cannot be read; never serialize the revision into the strategy.
+        "save_revision": _version_id(_snapshot(saved_raw)),
         "strategy": external(strategy),
         "strategy_defaults": external(defaults()),
         "substeps_meta": [dict(meta, inherits_label=STEP_LABELS[meta["inherits"]]) for meta in SUBSTEP_META],

@@ -58,6 +58,7 @@
 		type WorkStrategy,
 		type WorkWorkflowConfig
 	} from '$lib/apis/hermes';
+	import { rebaseStrategy } from '$lib/utils/work-strategy-rebase';
 	import { getHaloClawConfig } from '$lib/apis/haloclaw';
 	import Spinner from '$lib/components/common/Spinner.svelte';
 	import HaloSegTabs from '$lib/components/common/HaloSegTabs.svelte';
@@ -147,6 +148,8 @@
 	// and the place a jump opened in its editor
 	let strategyDraft: WorkStrategy | null = null;
 	let workSaveError = '';
+	let workConflict: HermesWorkConfigResponse | null = null;
+	let conflictReadFailed = false;
 	let workFocus: { jump: string; n: number } | null = null;
 	let selectedOAuthModel = '';
 	// UI state that outlives a tab switch: the /work preset being edited, the open
@@ -215,6 +218,8 @@
 		hasStrategy(res) && res.strategy ? strategyDraftFrom(res.strategy) : null;
 
 	const adoptWork = (next: HermesWorkConfigResponse) => {
+		workConflict = null;
+		conflictReadFailed = false;
 		workDraft = workDraftFrom(next);
 		strategyDraft = strategyOf(next);
 		workSaveError = '';
@@ -234,9 +239,24 @@
 	const changeHistory = async (action: 'restore' | 'mark', id: string, revision: string) => {
 		const next = await workHistory(localStorage.token, action, id, revision);
 		if (action === 'restore') adoptWork(next);
-		else workRes = next; // changing a label must not discard an unsaved draft
+		else if (strategyDirty && next.save_revision !== workRes?.save_revision) {
+			// Another writer may have saved between marking and reading back the label.
+			// Don't replace the draft's base revision under it.
+			workConflict = next;
+		} else workRes = next; // changing a label must not discard an unsaved draft
 	};
 
+	// Reading a conflicting version must not adopt it (that would erase the unsaved draft).
+	const readConflict = async () => {
+		try {
+			const next = await getHermesWorkConfig(localStorage.token);
+			if (!next.save_revision || !strategyOf(next)) throw new Error('当前网关不支持版本校验');
+			workConflict = next;
+			conflictReadFailed = false;
+		} catch {
+			conflictReadFailed = true;
+		}
+	};
 	const loadWork = async () => {
 		if (workLoading) return;
 		workLoading = true;
@@ -358,7 +378,9 @@
 			if (res.added.length) parts.push(`新增 ${res.added.length} 个`);
 			if (res.updated.length) parts.push(`更新 ${res.updated.length} 个`);
 			if (res.removed.length) parts.push(`删除 ${res.removed.length} 个`);
-			const summaryText = parts.length ? `已同步：${parts.join('、')}` : 'Hermes 已与 HaloWebUI 保持一致';
+			const summaryText = parts.length
+				? `已同步：${parts.join('、')}`
+				: 'Hermes 已与 HaloWebUI 保持一致';
 			const protectedNote = res.protected.length
 				? `（${res.protected.length} 个因仍在使用已保留）`
 				: '';
@@ -434,6 +456,19 @@
 			? strategyChanges(savedStrategy, strategyDraft)
 			: { changed: false, lines: [] as string[], items: [] };
 	$: strategyDirty = strategyDiff.changed;
+	$: conflictStrategy = workConflict ? strategyOf(workConflict) : null;
+	$: remoteChanges =
+		savedStrategy && conflictStrategy ? strategyChanges(savedStrategy, conflictStrategy).lines : [];
+	$: rebase =
+		savedStrategy && strategyDraft && conflictStrategy
+			? rebaseStrategy(savedStrategy, strategyDraft, conflictStrategy)
+			: null;
+	const resolveConflict = (keep: boolean) => {
+		if (!workConflict || !rebase) return;
+		const nextDraft = rebase.merged;
+		adoptWork(workConflict);
+		if (keep) strategyDraft = nextDraft; // still needs a new explicit, revision-checked save
+	};
 	$: dirty = routingDirty || agyDirty || workDirty || strategyDirty;
 	// every unsaved change with its tab and block: the save bar's list, the tabs' marks, the
 	// route map's changed lanes, the auxiliary rows' marks
@@ -499,18 +534,23 @@
 	const discard = () => {
 		if (baseline) draft = clone(baseline);
 		if (agyPrefs) agyDraft = agyDraftFrom(agyPrefs);
-		if (workRes) {
-			workDraft = workDraftFrom(workRes);
-			strategyDraft = strategyOf(workRes);
-			workSaveError = '';
-		}
+		if (workConflict || workRes) adoptWork((workConflict ?? workRes)!);
 	};
 
 	const errorStatus = (e: unknown) =>
 		e && typeof e === 'object' && 'status' in e ? Number(e.status) || 0 : 0;
 
 	const save = async () => {
-		if (!snap || !draft || !dirty || mediaTimeoutInvalid) return;
+		if (
+			!snap ||
+			!draft ||
+			!dirty ||
+			mediaTimeoutInvalid ||
+			saving ||
+			workConflict ||
+			conflictReadFailed
+		)
+			return;
 		saving = true;
 		let saved = 0;
 		const savedSections: string[] = [];
@@ -542,7 +582,15 @@
 				savingSection = '/work 策略';
 				const n = strategyDiff.lines.length;
 				workSaveError = '';
-				adoptWork(await saveHermesWorkStrategy(localStorage.token, strategyPayload(strategyDraft)));
+				if (!workRes?.save_revision)
+					throw new Error('当前 Hermes 不支持跨端保存校验；请更新插件并重载网关，草稿未发送');
+				adoptWork(
+					await saveHermesWorkStrategy(
+						localStorage.token,
+						strategyPayload(strategyDraft),
+						workRes.save_revision
+					)
+				);
 				saved += n;
 				savedSections.push(savingSection);
 			}
@@ -552,7 +600,8 @@
 			const msg = `${(e as Error)?.message ?? e}`;
 			if (savingSection === '/work 策略' && strategyDraft) {
 				// Hermes says which profile and step: show it there
-				workSaveError = msg;
+				workSaveError = errorStatus(e) === 409 ? '' : msg;
+				if (errorStatus(e) === 409) await readConflict();
 				const spot = locateStrategyError(msg, strategyDraft.seats);
 				void jumpTo(workSpot(spot.preset, spot.jump ?? 'work-strategy'));
 			}
@@ -872,6 +921,51 @@
 				data-tab-panel="work"
 				hidden={tab !== 'work'}
 			>
+				{#if workConflict || conflictReadFailed}
+					<div
+						class="rounded-lg border border-amber-500/20 bg-amber-500/[0.07] p-3 text-sm"
+						data-work-conflict
+						role="status"
+					>
+						<strong>另一处已修改 /work 策略，本页草稿还在。</strong>
+						{#if workConflict && rebase}
+							<p>其他设备的改动：</p>
+							<ul>
+								{#each remoteChanges as line}<li>{line}</li>{/each}
+							</ul>
+							<p>本页未保存的改动：</p>
+							<ul>
+								{#each strategyDiff.lines as line}<li>{line}</li>{/each}
+							</ul>
+							{#if rebase.overlaps.length}
+								<p>
+									以下设置两边都改了，合并时采用其他设备的值：{rebase.overlaps.join(
+										'、'
+									)}。可在合并后重新编辑。
+								</p>
+							{/if}
+							<button
+								class="hr-mini-btn"
+								type="button"
+								data-work-rebase
+								on:click={() => resolveConflict(true)}>合并未冲突的改动到草稿</button
+							>
+							<button
+								class="hr-mini-btn"
+								type="button"
+								data-work-take-latest
+								on:click={() => resolveConflict(false)}>放弃本页策略改动，采用新版</button
+							>
+						{:else}
+							<button class="hr-mini-btn" type="button" on:click={readConflict}
+								>重新读取新版以比较</button
+							>
+						{/if}
+					</div>
+				{/if}
+				{#if workRes && !hasStrategy(workRes)}
+					<p class="text-xs opacity-75">旧版工作流不支持跨设备保存校验，请勿同时在其他设备编辑。</p>
+				{/if}
 				<WorkStrategyTab
 					response={workRes}
 					bind:draft={workDraft}
@@ -931,6 +1025,7 @@
 			{saving}
 			{conflict}
 			{mediaTimeoutInvalid}
+			workConflict={Boolean(workConflict || conflictReadFailed)}
 			on:save={save}
 			on:discard={discard}
 			on:reload={reloadAll}

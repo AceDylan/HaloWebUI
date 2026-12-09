@@ -454,6 +454,17 @@ async def _work_config_put(request):
     return _json_response(await asyncio.to_thread(runners.save_work_config, await _body(request)))
 
 
+async def _work_config_checked(request):
+    from . import work_strategy
+
+    body = await _body(request)
+    try:
+        result = await asyncio.to_thread(work_strategy.save_checked, body.get("config"), body.get("revision"))
+    except work_strategy.StaleStrategy as exc:
+        return _error(409, str(exc))
+    return _json_response(result)
+
+
 async def _work_config_preview(request):
     from . import work_strategy
 
@@ -698,6 +709,7 @@ def install(app: Any, adapter: Any) -> None:
     router.add_post(base + "/model-sync/apply", _wrap(adapter, _model_sync_apply))
     router.add_get(base + "/work-config", _wrap(adapter, _work_config_get))
     router.add_put(base + "/work-config", _wrap(adapter, _work_config_put))
+    router.add_put(base + "/work-config/checked", _wrap(adapter, _work_config_checked))
     router.add_post(base + "/work-config/preview", _wrap(adapter, _work_config_preview))
     router.add_post(base + "/work-config/history", _wrap(adapter, _work_config_history))
     router.add_post(base + "/work-config/rollback", _wrap(adapter, _work_config_rollback))

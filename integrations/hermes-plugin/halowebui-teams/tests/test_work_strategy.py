@@ -618,3 +618,56 @@ def test_history_migrates_previous_sidecar_without_changing_current(pkg, ws):
     assert row["saved_at"] == 123 and not row["builtin"]
     assert ws.history_action("mark", row["id"], got["history"]["current"])["strategy"] == got["strategy"]
     assert ws.rollback()["source"] == "legacy"
+
+
+def test_conditional_http_save_conflicts_without_losing_other_edits_or_history(pkg, ws):
+    import asyncio
+    from types import SimpleNamespace
+    from halowebui_teams import api
+
+    initial = ws.public()
+    rev = initial["save_revision"]
+    assert rev == initial["history"]["current"]
+    a, b = (copy.deepcopy(initial["strategy"]) for _ in range(2))
+    a["review"]["fix_by"] = "author"
+    b["dual_plan"] = not a["dual_plan"]
+
+    async def put(config, revision):
+        async def body():
+            return {"config": config, "revision": revision}
+        return await api._work_config_checked(SimpleNamespace(json=body))
+
+    assert asyncio.run(put(a, rev)).status == 200
+    history_before = ws._previous_path().read_bytes()
+    conflict = asyncio.run(put(b, rev))
+    assert conflict.status == 409 and "未保存" in conflict.text
+    assert ws._previous_path().read_bytes() == history_before
+    current = ws.public()
+    assert current["strategy"]["review"]["fix_by"] == "author"
+    assert current["strategy"]["dual_plan"] == a["dual_plan"]
+    merged = copy.deepcopy(current["strategy"])
+    merged["dual_plan"] = b["dual_plan"]
+    res = asyncio.run(put(merged, current["save_revision"]))
+    assert res.status == 200
+    assert json.loads(res.text)["strategy"]["review"]["fix_by"] == "author"
+
+
+def test_racing_checked_saves_from_same_revision_have_only_one_winner(pkg, ws):
+    from concurrent.futures import ThreadPoolExecutor
+    import threading
+
+    first = ws.public()
+    gate = threading.Barrier(2)
+
+    def try_save(flag):
+        cfg = copy.deepcopy(first["strategy"])
+        cfg[flag] = not cfg[flag]
+        gate.wait(timeout=5)
+        try:
+            ws.save_checked(cfg, first["save_revision"])
+            return "saved"
+        except ws.StaleStrategy:
+            return "stale"
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        assert sorted(executor.map(try_save, ["plan_review", "codex_review"])) == ["saved", "stale"]

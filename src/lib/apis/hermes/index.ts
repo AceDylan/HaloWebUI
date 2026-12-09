@@ -1048,6 +1048,7 @@ export type HermesWorkConfigResponse = {
 	seat_usage?: Record<string, string[]>;
 	source?: 'builtin' | 'legacy' | 'v2';
 	previous?: { saved_at: number; builtin?: boolean } | null;
+	save_revision?: string; // atomic checked saves are supported only when the plugin advertises this
 	history_error?: string;
 	history?: {
 		current: string;
@@ -1215,11 +1216,11 @@ const workDetail = async (res: Response) => {
 };
 
 /** Save a version-2 /work strategy (the whole of it, `version: 2`); returns the same as the GET. */
-export const saveHermesWorkStrategy = async (token: string, strategy: WorkStrategy) => {
-	const res = await fetch(`${WEBUI_API_BASE_URL}/hermes/work-config`, {
+export const saveHermesWorkStrategy = async (token: string, strategy: WorkStrategy, revision: string) => {
+	const res = await fetch(`${WEBUI_API_BASE_URL}/hermes/work-config/checked`, {
 		method: 'PUT',
 		headers: jsonHeaders(token),
-		body: JSON.stringify(strategy)
+		body: JSON.stringify({ config: strategy, revision })
 	});
 	if (!res.ok) {
 		throw Object.assign(new Error(await workDetail(res)), { status: res.status });

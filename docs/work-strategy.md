@@ -307,3 +307,13 @@ role brief：`{key, label, runner, fallback, model, effort, on_fail, seat, seat_
 - **旧版回退配置**：`POST …/work-config/rollback`。上一版存在 `halo-teams-runners.work-prev.json`（与配置文件同目录，每次内容有变化的保存前写入）；回退时两者互换，所以再回退一次会回到回退前。
 - **手动恢复旧格式**：删掉 `halo-teams-runners.json` 里的 `work` 键 = 内置默认；或把 `work-prev.json` 里的 `work` 拷回去。
 - **回滚代码**：新格式文件里每个环节都同时写了解析后的 `runner` / `fallback`，旧代码读得懂（按每档每步的执行器和兜底照常工作）；席位、按次模型 / 强度、细分环节、审修策略、独立审查配置在旧代码里不生效。已在运行的团队计划里多出的字段旧代码会忽略。
+
+### 两个设备同时编辑
+新版插件在 GET 中返回 `save_revision`（与历史版本的 `current` 同一个内容指纹）。新版策略编辑器调用
+`PUT /work-config/checked`，请求为 `{revision, config}`。网关在写配置的同一把锁内校验旧版本；
+不匹配返回 409，不写配置或历史记录。页面保留草稿，对照此后发生的改动，可放弃本页策略改动，
+或只将未冲突的编辑合到最新草稿，之后还需明确保存。别的页签的草稿不会因此丢失。
+此保护面向同一 Hermes 网关；不协调多个独立网关或手工编辑配置文件。
+
+旧调用方的裸 PUT 仍保留原语义，不提供冲突保护。新策略编辑器不会在旧插件上降级为裸写，
+需同时更新 HaloWebUI 后端及 Hermes 插件；仅有旧工作流（无 v2 策略）的兼容卡会提示避免跨设备编辑。

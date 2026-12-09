@@ -9,6 +9,7 @@
 	export let items: HermesChangeItem[] = [];
 	export let saving = false;
 	export let conflict = false;
+	export let workConflict = false;
 	export let mediaTimeoutInvalid = false;
 
 	const dispatch = createEventDispatcher<{
@@ -70,6 +71,8 @@
 			<button type="button" class="hr-link-text" on:click={() => dispatch('reload')}
 				>重新读取</button
 			>
+		{:else if workConflict}
+			<span class="hr-bar-alert">请先比较 /work 策略改动</span>
 		{:else if mediaTimeoutInvalid}
 			<span class="hr-bar-alert"
 				>媒体识别超时需为 {MEDIA_TIMEOUT_MIN}–{MEDIA_TIMEOUT_MAX} 秒的整数</span
@@ -100,7 +103,7 @@
 	<button
 		type="button"
 		class="workspace-primary-button hr-save"
-		disabled={!dirty || saving || conflict || mediaTimeoutInvalid}
+		disabled={!dirty || saving || conflict || workConflict || mediaTimeoutInvalid}
 		on:click={() => dispatch('save')}
 	>
 		{saving ? '保存中…' : '保存并生效'}

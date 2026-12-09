@@ -271,6 +271,13 @@ def test_work_config_v2_fields_pass_through_and_new_routes_are_admin_only(monkey
     assert client.post("/work-config/history", json={**action, "action": "delete"}).status_code == 422
     assert client.post("/work-config/history", json={**action, "revision": "bad"}).status_code == 422
     assert client.post("/work-config/history", json=action).json() == {"ok": True}
+    checked = {"revision": "d"*64, "config": payload}
+    monkeypatch.setattr(hermes_routing, "save_checked_work_config", save_config)
+    assert client.put("/work-config/checked", json=checked).json()["config"] == {"revision": "d"*64, "config": sent}
+    assert client.put("/work-config/checked", json={"config": payload}).status_code == 422
+    app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(role="user")
+    assert client.put("/work-config/checked", json=checked).status_code in (401, 403)
+
 
 
 # ---- AGY 优先 ----
@@ -496,3 +503,12 @@ def test_gateway_routes_are_admin_only_and_check_the_platform(monkeypatch):
     assert client.post("/gateway/platforms/telegram/toggle").status_code == 422
     assert client.post("/gateway/restart").json() == {"restarting": True, "active": 0}
     assert calls == [("GET", "admin"), ("SWITCH", "telegram", False), ("SWITCH", "qqbot", True), ("RESTART",)]
+
+
+def test_checked_strategy_conflict_is_forwarded_without_retrying_unconditional_put(monkeypatch):
+    calls = _world(monkeypatch, (409, {"error": {"message": "草稿未保存"}}))
+    data = {"config": {}, "revision": "c"*64}
+    with pytest.raises(HermesSessionsError) as error:
+        asyncio.run(hermes_routing.save_checked_work_config(None, USER, data))
+    assert error.value.status_code == 409
+    assert calls == [("PUT", "http://hermes.test/v1/halo-teams/work-config/checked", data)]

@@ -242,6 +242,11 @@ async def save_work_config(request, user, payload: dict) -> dict:
     return await _routing_call(request, user, "PUT", base=TEAMS_WORK_CONFIG_PATH, json=payload)
 
 
+async def save_checked_work_config(request, user, payload: dict) -> dict:
+    # Never fall back to the old unconditional endpoint, including on a mixed-version rollout.
+    return await _routing_call(request, user, "PUT", "/checked", base=TEAMS_WORK_CONFIG_PATH, json=payload)
+
+
 async def preview_work_config(request, user, payload: dict) -> dict:
     """Who does each step of a draft /work config (nothing saved; no model call on Hermes)."""
     return await _routing_call(request, user, "POST", "/preview", base=TEAMS_WORK_CONFIG_PATH, json=payload)

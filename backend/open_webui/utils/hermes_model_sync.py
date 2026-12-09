@@ -322,15 +322,17 @@ def _lookup_base_override(
 
 
 def _extract_vision_and_context(row: Any) -> tuple[Optional[bool], Optional[int], bool]:
-    """Return ``(supports_vision, context_length, skip_disabled_or_hidden)`` for a DB base model."""
+    """Return ``(supports_vision, context_length, skip_disabled)`` for a DB base model.
+
+    Only a disabled model is left out. A hidden one is merely kept out of HaloWebUI's model
+    picker and still goes to Hermes (it may be one only Hermes uses, e.g. for media).
+    """
     if row is None:
         return None, None, False
     if getattr(row, "is_active", True) is False:
         return None, None, True
 
     meta = _dump_model_sub(getattr(row, "meta", None))
-    if meta.get("hidden") is True:
-        return None, None, True
 
     supports_vision: Optional[bool] = None
     caps = meta.get("capabilities")

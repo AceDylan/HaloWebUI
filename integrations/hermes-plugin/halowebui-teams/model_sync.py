@@ -78,6 +78,9 @@ _PROVIDER_OVERRIDE_KEYS = (
     "ssl_ca_cert",
 )
 
+# Entry keys only Hermes sets (never derived from HaloWebUI): a hand edit to one is kept.
+_HERMES_ONLY_ENTRY_KEYS = ("extra_body", "rate_limit_delay", "ssl_verify", "ssl_ca_cert")
+
 _FIELD_CHANGE_LABELS = {
     "base_url": "接口地址",
     "api_mode": "接口协议",
@@ -385,16 +388,170 @@ def _build_entry(
     return entry, model_attrs
 
 
+def _plain_headers(headers: Any) -> Dict[str, str]:
+    """Non-User-Agent headers (the UA is HaloWebUI's; everything else is Hermes')."""
+    if not isinstance(headers, dict):
+        return {}
+    return {
+        k: v.strip()
+        for k, v in headers.items()
+        if isinstance(k, str) and k.lower() != "user-agent" and isinstance(v, str) and v.strip()
+    }
+
+
+def _adopt_manual_edits(
+    existing_entry: Dict[str, Any],
+    baseline_attrs: Any,
+    override: Dict[str, Any],
+) -> Tuple[Dict[str, Any], List[str]]:
+    """Fold hand edits made to a managed ``custom_providers`` entry into its Hermes-only overlay.
+
+    Model attributes are compared with what the last sync wrote (``baseline_attrs``, stored in
+    ``halowebui_models.managed.<name>.attrs``); without that baseline (written before this check
+    existed) they are left alone. Hermes-only entry keys and non-UA headers are always the
+    overlay's, so any difference there is a hand edit.
+    """
+    out = copy.deepcopy(override) if isinstance(override, dict) else {}
+    kept: List[str] = []
+
+    if isinstance(baseline_attrs, dict):
+        current = _extract_model_attrs(existing_entry)
+        for k in sorted(set(current) | set(baseline_attrs)):
+            if current.get(k) == baseline_attrs.get(k):
+                continue
+            if k in _MODEL_OVERRIDE_KEYS:
+                target = out
+            else:
+                target = out.setdefault("model_params", {})
+                if not isinstance(target, dict):
+                    target = out["model_params"] = {}
+            before = copy.deepcopy(target.get(k))
+            if k in current:
+                target[k] = copy.deepcopy(current[k])
+            else:  # removed by hand; a value HaloWebUI itself sends comes back on its own
+                target.pop(k, None)
+            if target.get(k) != before:
+                kept.append(k)
+        if out.get("model_params") == {}:
+            out.pop("model_params")
+
+    for k in _HERMES_ONLY_ENTRY_KEYS:
+        if k in existing_entry and existing_entry[k] != out.get(k):
+            out[k] = copy.deepcopy(existing_entry[k])
+            kept.append(k)
+        elif k not in existing_entry and k in out:
+            out.pop(k)
+            kept.append(k)
+
+    current_headers = _plain_headers(existing_entry.get("extra_headers"))
+    if current_headers != _plain_headers(out.get("extra_headers")):
+        if current_headers:
+            out["extra_headers"] = current_headers
+        else:
+            out.pop("extra_headers", None)
+        kept.append("extra_headers")
+    return out, kept
+
+
+def _norm_url(value: Any) -> str:
+    return str(value or "").strip().rstrip("/").lower()
+
+
+def _iter_route_slots(cfg: Dict[str, Any]):
+    """Yield ``(label, entry, model_key)`` for every routing slot that may hold an inline endpoint."""
+
+    def chain(raw: Any, label: str):
+        for item in [raw] if isinstance(raw, dict) else raw if isinstance(raw, list) else []:
+            if isinstance(item, dict):
+                yield label, item, "model"
+
+    if isinstance(cfg.get("model"), dict):
+        yield "主模型", cfg["model"], "default"
+    yield from chain(cfg.get("fallback_providers"), "主模型兜底链")
+    yield from chain(cfg.get("fallback_model"), "主模型兜底链")
+    deleg = cfg.get("delegation")
+    if isinstance(deleg, dict):
+        yield "子代理", deleg, "model"
+        yield from chain(deleg.get("fallback_providers"), "子代理兜底链")
+    aux = cfg.get("auxiliary")
+    if isinstance(aux, dict):
+        for task, entry in aux.items():
+            if isinstance(entry, dict):
+                yield f"辅助任务 {task}", entry, "model"
+                yield from chain(entry.get("fallback_chain"), f"辅助任务 {task} 兜底链")
+    if isinstance(cfg.get("media_understanding"), dict):
+        yield "媒体识别", cfg["media_understanding"], "model"
+
+
+def _retarget_inline_routes(
+    cfg: Dict[str, Any],
+    old_entries: Dict[str, Dict[str, Any]],
+    new_entries: Dict[str, Dict[str, Any]],
+) -> List[Dict[str, Any]]:
+    """Make inline copies of a managed model follow it (in place).
+
+    The 「Hermes 模型」 page writes fallback chains as ``provider: custom`` + ``base_url`` +
+    ``api_mode`` copies instead of ``custom:<name>``; without this they keep the old endpoint,
+    protocol and key after HaloWebUI changes a connection, and only fail once the main model does.
+    A copy is recognised by the managed entry's previous model + base_url. Without ``key_env`` it
+    is sent with ``OPENAI_API_KEY``, so ``key_env`` is written when the model's key lives elsewhere.
+    """
+    targets: Dict[Tuple[str, str], Optional[str]] = {}
+    for name, old in old_entries.items():
+        if name not in new_entries:
+            continue
+        key = (str(old.get("model") or name).strip().lower(), _norm_url(old.get("base_url")))
+        if not key[1]:
+            continue
+        targets[key] = None if key in targets else name  # ambiguous: leave such copies alone
+
+    changes: List[Dict[str, Any]] = []
+    for label, entry, model_key in _iter_route_slots(cfg):
+        if str(entry.get("provider") or "").strip().lower() not in ("custom", ""):
+            continue
+        url = _norm_url(entry.get("base_url"))
+        model = str(entry.get(model_key) or "").strip().lower()
+        name = targets.get((model, url)) if url and model else None
+        if not name:
+            continue
+        new = new_entries[name]
+        fields: List[str] = []
+        if _norm_url(new["base_url"]) != url:
+            entry["base_url"] = new["base_url"]
+            fields.append("接口地址")
+        if str(entry.get(model_key) or "").strip() != new["model"]:
+            entry[model_key] = new["model"]
+            fields.append("上游模型名")
+        if "api_mode" in entry and entry.get("api_mode") != new["api_mode"]:
+            entry["api_mode"] = new["api_mode"]
+            fields.append("接口协议")
+        wanted_env = str(new.get("key_env") or "").strip()
+        current_env = str(entry.get("key_env") or entry.get("api_key_env") or "").strip()
+        if wanted_env and (
+            "api_key" in entry
+            or ((current_env or wanted_env != "OPENAI_API_KEY") and current_env != wanted_env)
+        ):
+            entry.pop("api_key", None)
+            entry.pop("api_key_env", None)
+            entry["key_env"] = wanted_env
+            fields.append("密钥变量")
+        if fields:
+            changes.append({"where": label, "id": name, "changes": fields})
+    return changes
+
+
 # ---------------------------------------------------------------------------
 # Core planning & apply
 # ---------------------------------------------------------------------------
 
 
 # Hermes' image engines and the HaloWebUI provider whose image models feed each one:
-# (provider, image_gen sub-key, model field, engine name shown to the user).
+# (provider, image_gen sub-key, model field, engine name shown to the user, model ids it can draw
+# with). The gpt-image engine speaks OpenAI's images API with gpt-image options, so another
+# vendor's image model on an OpenAI-compatible connection must never be pointed at it.
 _IMAGE_ENGINES = (
-    ("openai", "openai", "api_model", "gpt-image"),
-    ("gemini", "google", "model", "google"),
+    ("openai", "openai", "api_model", "gpt-image", lambda mid: "gpt-image" in mid or "dall-e" in mid),
+    ("gemini", "google", "model", "google", lambda mid: True),
 )
 _ENV_REF = re.compile(r"^\$\{([A-Za-z_][A-Za-z0-9_]*)\}$")
 
@@ -427,8 +584,8 @@ def _plan_image_engines(
         if isinstance(i, dict) and i.get("default") is True
     }
     changes: List[Dict[str, Any]] = []
-    for provider, key, model_field, engine_name in _IMAGE_ENGINES:
-        pool = [m for m in images if m["provider"] == provider]
+    for provider, key, model_field, engine_name, draws in _IMAGE_ENGINES:
+        pool = [m for m in images if m["provider"] == provider and draws(m["model_id"].lower())]
         engine = section.get(key)
         if not pool or (engine is not None and not isinstance(engine, dict)):
             continue
@@ -557,6 +714,7 @@ def plan_sync(
     added_summary: List[Dict[str, Any]] = []
     updated_summary: List[Dict[str, Any]] = []
     unchanged_names: List[str] = []
+    manual_kept: List[Dict[str, Any]] = []
 
     for item in incoming:
         src_key = item["source_key"]
@@ -594,6 +752,19 @@ def plan_sync(
             existing_attrs = _extract_model_attrs(existing_entry)
             if existing_attrs:
                 overrides[hermes_name] = existing_attrs
+        # Hand edits to a managed entry in config.yaml since the last sync are kept, not overwritten.
+        if existing_entry is not None and hermes_name in prev_managed:
+            adopted, kept_keys = _adopt_manual_edits(
+                existing_entry,
+                prev_managed[hermes_name].get("attrs"),
+                overrides.get(hermes_name, {}),
+            )
+            if kept_keys:
+                if adopted:
+                    overrides[hermes_name] = adopted
+                else:
+                    overrides.pop(hermes_name, None)
+                manual_kept.append({"id": hermes_name, "keys": kept_keys})
 
         key_env, env_action = _resolve_key_env(
             item["api_key"],
@@ -623,6 +794,8 @@ def plan_sync(
             "connection_id": item["connection_id"],
             "connection_name": item["connection_name"],
             "model": model_id,
+            # what this sync wrote, so a later hand edit can be told apart (see _adopt_manual_edits)
+            "attrs": copy.deepcopy(model_attrs),
         }
         desired_order.append(hermes_name)
 
@@ -688,6 +861,13 @@ def plan_sync(
         else:
             deleted_names.add(old_name)
             removed_summary.append({"id": old_name, "model": old_model})
+
+    # Inline copies of managed models in routing slots follow their new endpoint / protocol / key.
+    routes_retargeted = _retarget_inline_routes(
+        next_cfg,
+        {n: e for n, e in existing_by_name.items() if n in desired_entries},
+        desired_entries,
+    )
 
     # Rebuild custom_providers preserving existing order, then appending new ones.
     new_cp_list: List[Dict[str, Any]] = []
@@ -856,6 +1036,8 @@ def plan_sync(
         "unchanged": unchanged_names,
         "ua_changes": ua_changes,
         "image_changes": image_changes,
+        "routes_retargeted": routes_retargeted,
+        "manual_kept": manual_kept,
         "env_writes": [
             {"var": var, "action": env_write_actions[var]}
             for var in sorted(env_write_actions)
@@ -894,6 +1076,22 @@ def _history_changes(summary: Dict[str, Any]) -> List[Dict[str, Any]]:
                 "after": [c["key"] for c in summary["ua_changes"] if c.get("after")],
             }
         )
+    if summary.get("routes_retargeted"):
+        changes.append(
+            {
+                "path": "routes.retargeted",
+                "before": [],
+                "after": [f"{c['where']}: {c['id']}" for c in summary["routes_retargeted"]],
+            }
+        )
+    if summary.get("manual_kept"):
+        changes.append(
+            {
+                "path": "models.manual_kept",
+                "before": [],
+                "after": [f"{c['id']}: {'、'.join(c['keys'])}" for c in summary["manual_kept"]],
+            }
+        )
     if summary.get("image_changes"):
         changes.append(
             {
@@ -910,9 +1108,9 @@ def _history_changes(summary: Dict[str, Any]) -> List[Dict[str, Any]]:
 def preview(body: Dict[str, Any]) -> Dict[str, Any]:
     """Dry-run sync: return the diff without writing ``config.yaml`` or ``.env``."""
     from hermes_cli.config import load_env
-    from .gateway_ctl import _read_raw
+    from .gateway_ctl import _read_raw, config_lock
 
-    with _SYNC_LOCK:
+    with _SYNC_LOCK, config_lock():
         cfg = _read_raw()
         env_map = load_env()
         _, summary, _ = plan_sync(cfg, env_map, body or {})
@@ -929,10 +1127,10 @@ def apply(body: Dict[str, Any]) -> Dict[str, Any]:
         require_readable_config_before_write,
         save_env_value,
     )
-    from .gateway_ctl import _read_raw
+    from .gateway_ctl import _read_raw, config_lock
 
     source = str((body or {}).get("source") or "halowebui-sync").strip()[:40] or "halowebui-sync"
-    with _SYNC_LOCK:
+    with _SYNC_LOCK, config_lock():
         path = get_config_path()
         require_readable_config_before_write(path)
         cfg = _read_raw()

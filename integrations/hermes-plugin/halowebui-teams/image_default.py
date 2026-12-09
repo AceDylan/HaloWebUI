@@ -40,6 +40,13 @@ def get() -> dict:
 
 
 def put(body: dict) -> dict:
+    from .gateway_ctl import config_lock
+
+    with config_lock():
+        return _put(body)
+
+
+def _put(body: dict) -> dict:
     from .gateway_ctl import _read_raw, _write_raw
 
     engine = str((body or {}).get("engine") or "").strip().lower()

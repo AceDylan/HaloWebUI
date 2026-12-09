@@ -1094,7 +1094,11 @@ describe('Hermes 模型 tabs', () => {
 			ua_changes: [],
 			image_changes: [
 				{ engine: 'google', model: 'gemini-new-image', connection_name: 'studio', changes: ['地址', '模型'] }
-			]
+			],
+			routes_retargeted: [
+				{ where: '主模型兜底链', id: 'gpt-chat', changes: ['接口地址', '接口协议'] }
+			],
+			manual_kept: [{ id: 'gpt-chat', keys: ['context_length'] }]
 		});
 		api.applyHermesModelSync.mockResolvedValue({
 			applied: true,
@@ -1156,6 +1160,13 @@ describe('Hermes 模型 tabs', () => {
 		expect(text(root.querySelector('[data-model-sync-image]'))).toContain(
 			'google 改用 studio/gemini-new-image（地址、模型）'
 		);
+		expect(text(root.querySelector('[data-model-sync-routes]'))).toContain(
+			'主模型兜底链 的 gpt-chat（接口地址、接口协议）'
+		);
+		expect(text(root.querySelector('[data-model-sync-manual]'))).toContain(
+			'gpt-chat（context_length）'
+		);
+		expect(root.querySelector('[data-model-sync-bookkeeping]')).toBeFalsy();
 
 		// Confirm -> apply runs, preview closes, pending clears, grok-chat appears in list
 		(root.querySelector('[data-model-sync-confirm]') as HTMLButtonElement).click();
@@ -1164,5 +1175,64 @@ describe('Hermes 模型 tabs', () => {
 		expect(root.querySelector('[data-model-sync-preview]')).toBeFalsy();
 		expect(root.querySelector('[data-model-sync-pending]')).toBeFalsy();
 		expect(toast.success).toHaveBeenCalledWith(expect.stringContaining('新增 1 个'));
+	});
+	it('says a preview that only refreshes the sync record changes no model', async () => {
+		api.previewHermesModelSync.mockResolvedValue({
+			applied: false,
+			has_changes: true,
+			added: [],
+			updated: [],
+			removed: [],
+			protected: [],
+			unchanged: ['gpt-chat'],
+			ua_changes: [],
+			image_changes: [],
+			routes_retargeted: [],
+			manual_kept: [],
+			env_writes: []
+		});
+		const root = await mount();
+		tabButton(root, '模型库')!.click();
+		await sleep(20);
+		(root.querySelector('[data-model-sync-btn]') as HTMLButtonElement).click();
+		await waitFor(() => root.querySelector('[data-model-sync-preview]'), 'sync preview');
+		expect(text(root.querySelector('[data-model-sync-bookkeeping]'))).toContain('模型不变');
+		expect(root.querySelector('[data-model-sync-confirm]')).toBeTruthy();
+	});
+
+	it('warns that rolling back a sync lasts only until HaloWebUI syncs again', async () => {
+		api.getHermesRouting.mockResolvedValue(
+			snapshot({
+				history: [
+					{
+						id: '20261209-120000-000001',
+						at: 1765252800,
+						source: 'halowebui-auto-sync',
+						kind: 'model_sync',
+						changes: [{ path: 'models.added', before: [], after: ['grok-chat'] }]
+					},
+					{
+						id: '20261123-140000-000001',
+						at: 1763877600,
+						source: 'halowebui',
+						changes: [{ path: 'main', before: 'gpt-chat', after: 'deepseek-chat' }]
+					}
+				]
+			})
+		);
+		const root = await mount();
+		tabButton(root, '模型库')!.click();
+		await sleep(20);
+		const syncRow = () => root.querySelector('[data-history="20261209-120000-000001"]')!;
+		expect(syncRow().querySelector('[data-rollback-sync-note]')).toBeFalsy();
+		(syncRow().querySelector('button') as HTMLButtonElement).click();
+		await sleep(20);
+		expect(text(syncRow().querySelector('[data-rollback-sync-note]'))).toContain(
+			'HaloWebUI 的连接也要改回'
+		);
+		const routingRow = root.querySelector('[data-history="20261123-140000-000001"]')!;
+		(routingRow.querySelector('button') as HTMLButtonElement).click();
+		await sleep(20);
+		expect(routingRow.querySelector('[data-rollback-sync-note]')).toBeFalsy();
 	});
 });

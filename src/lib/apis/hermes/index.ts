@@ -811,6 +811,18 @@ export type HermesModelSyncImageChange = {
 	changes: string[];
 };
 
+/** an inline copy of a model in a routing slot (e.g. a fallback chain) moved along with it */
+export type HermesModelSyncRouteChange = {
+	/** 主模型兜底链 / 子代理兜底链 / 辅助任务 x … */
+	where: string;
+	id: string;
+	/** 接口地址 / 接口协议 / 上游模型名 / 密钥变量 */
+	changes: string[];
+};
+
+/** parameters edited by hand in Hermes' config.yaml, kept instead of overwritten */
+export type HermesModelSyncManualKept = { id: string; keys: string[] };
+
 export type HermesModelSyncResult = {
 	applied: boolean;
 	has_changes: boolean;
@@ -822,6 +834,8 @@ export type HermesModelSyncResult = {
 	ua_changes: HermesModelSyncUaChange[];
 	/** Hermes' image engines (gpt-image / google) re-pointed at HaloWebUI's image models */
 	image_changes?: HermesModelSyncImageChange[];
+	routes_retargeted?: HermesModelSyncRouteChange[];
+	manual_kept?: HermesModelSyncManualKept[];
 	env_writes?: { var: string; action: string }[];
 	history_id?: string;
 	sync_state?: HermesModelSyncState;

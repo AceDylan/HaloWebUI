@@ -48,6 +48,19 @@
 	$: oauthModels = models.filter((m) => m.auth_kind === 'oauth');
 	$: anyProbing = Object.values(probes).some((p) => p.state === 'run');
 	$: failed = models.filter((m) => probes[m.id]?.state === 'fail');
+	$: hasVisibleSyncChanges =
+		!!syncPreview &&
+		[
+			syncPreview.added,
+			syncPreview.updated,
+			syncPreview.removed,
+			syncPreview.protected,
+			syncPreview.ua_changes,
+			syncPreview.image_changes,
+			syncPreview.routes_retargeted,
+			syncPreview.manual_kept,
+			syncPreview.env_writes
+		].some((list) => !!list?.length);
 
 	const probeText = (p?: ProbeState) =>
 		!p
@@ -205,6 +218,23 @@
 							.join('、')}
 					</p>
 				{/if}
+				{#if syncPreview.routes_retargeted?.length}
+					<p class="hr-sync-ua-note" data-model-sync-routes>
+						兜底链跟着改：{syncPreview.routes_retargeted
+							.map((c) => `${c.where} 的 ${c.id}（${c.changes.join('、')}）`)
+							.join('；')}
+					</p>
+				{/if}
+				{#if syncPreview.manual_kept?.length}
+					<p class="hr-sync-ua-note" data-model-sync-manual>
+						保留 Hermes 里手改的参数：{syncPreview.manual_kept
+							.map((c) => `${c.id}（${c.keys.join('、')}）`)
+							.join('；')}
+					</p>
+				{/if}
+				{#if !hasVisibleSyncChanges}
+					<p class="hr-note" data-model-sync-bookkeeping>模型不变，只更新同步记录。</p>
+				{/if}
 				{#if syncPreview.image_changes?.length}
 					<p class="hr-sync-ua-note" data-model-sync-image>
 						生图引擎：{syncPreview.image_changes
@@ -334,6 +364,11 @@
 						{#each h.changes as c}<span>{describeChange(c)}</span>{/each}
 					</span>
 					{#if confirmRollback === h.id}
+						{#if h.kind === 'model_sync'}
+							<span class="hr-sync-reason" data-rollback-sync-note
+								>只改 Hermes：HaloWebUI 的连接也要改回，否则下次同步又会恢复</span
+							>
+						{/if}
 						<button
 							type="button"
 							class="hr-mini-btn hr-danger"

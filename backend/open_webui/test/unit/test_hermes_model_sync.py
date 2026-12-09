@@ -151,6 +151,13 @@ def test_build_sync_payload_filters_hermes_image_ollama_disabled_and_reads_capab
             meta={"capabilities": {"vision": True}},
             params={},
         ),
+        # hidden only keeps it out of HaloWebUI's picker: Hermes still gets it
+        "modelref::openai::personal::id:c153e2d2::kimi-chat": SimpleNamespace(
+            id="modelref::openai::personal::id:c153e2d2::kimi-chat",
+            is_active=True,
+            meta={"hidden": True},
+            params={"num_ctx": 131072},
+        ),
     }
     monkeypatch.setattr(hms, "_load_base_model_overrides", lambda: (base_rows, {}))
 
@@ -172,6 +179,7 @@ def test_build_sync_payload_filters_hermes_image_ollama_disabled_and_reads_capab
     assert by_id["gpt-chat"]["supports_vision"] is None
     assert by_id["deepseek-chat"]["use_responses_api"] is False
     assert by_id["grok-chat"]["supports_vision"] is True
+    assert by_id["kimi-chat"]["context_length"] == 131072
     assert by_id["gemini-3.5-flash-lite"]["connection_name"] == "cpa"
     assert by_id["claude-chat"]["provider"] == "anthropic"
     assert payload["user_agents"] == {

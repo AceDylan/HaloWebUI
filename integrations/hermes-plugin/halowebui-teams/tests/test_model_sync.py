@@ -397,3 +397,106 @@ def test_image_engines_untouched_without_image_models_or_section(hermes_home):
     model_sync.apply(_full_payload())
     cfg = _read_cfg(hermes_home)
     assert cfg["image_gen"] == IMAGE_GEN  # removed from HaloWebUI: Hermes keeps its engines
+
+
+def _moved_payload(url="http://host.docker.internal:9091/v1", key="sk-cch-secret", responses=True):
+    payload = _full_payload()
+    for m in payload["models"]:
+        if m["connection_name"] == "cch":
+            m["base_url"] = url + ("beta" if m["provider"] == "gemini" else "")
+            m["api_key"] = key
+            if m["model_id"] == "gpt-chat":
+                m["use_responses_api"] = responses
+    return payload
+
+
+def test_inline_fallback_copies_follow_a_moved_connection(hermes_home):
+    model_sync.apply(_full_payload())
+    out = model_sync.apply(_moved_payload(responses=False))
+    cfg = _read_cfg(hermes_home)
+    for entry in cfg["fallback_providers"] + cfg["delegation"]["fallback_providers"]:
+        assert entry["base_url"].startswith("http://172.17.0.1:9091/"), entry
+        assert "key_env" not in entry  # still OPENAI_API_KEY, the default for inline copies
+    gpt = next(e for e in cfg["fallback_providers"] if e["model"] == "gpt-chat")
+    assert gpt["api_mode"] == "chat_completions"
+    # named references follow by name and are left alone
+    assert cfg["delegation"]["provider"] == "custom:deepseek-chat"
+    assert cfg["auxiliary"]["video"]["fallback_chain"] == [{"provider": "custom:gemini-chat", "model": "gemini-chat"}]
+    where = {(c["where"], c["id"]) for c in out["routes_retargeted"]}
+    assert ("主模型兜底链", "gpt-chat") in where and ("子代理兜底链", "gemini-chat") in where
+    assert next(c for c in out["routes_retargeted"] if c["id"] == "gpt-chat")["changes"] == ["接口地址", "接口协议"]
+    # a referenced model removed later is still recognised at its new address
+    reduced = _moved_payload(responses=False)
+    reduced["models"] = [m for m in reduced["models"] if m["model_id"] != "gpt-chat"]
+    assert [p["id"] for p in model_sync.preview(reduced)["protected"]] == ["gpt-chat"]
+
+
+def test_inline_fallback_copies_follow_a_rotated_key(hermes_home):
+    model_sync.apply(_full_payload())
+    out = model_sync.apply(_moved_payload(url="http://host.docker.internal:8081/v1", key="sk-rotated"))
+    cfg = _read_cfg(hermes_home)
+    by_name = {e["name"]: e for e in cfg["custom_providers"]}
+    assert by_name["gpt-chat"]["key_env"] == "HALO_MODEL_KEY_13C104EB"
+    assert by_name["deepseek-chat"]["key_env"] == "HALO_MODEL_KEY_13C104EB"  # same secret, one variable
+    for entry in cfg["fallback_providers"] + cfg["delegation"]["fallback_providers"]:
+        assert entry["key_env"] == "HALO_MODEL_KEY_13C104EB", entry
+        assert entry["base_url"].startswith("http://172.17.0.1:8081/")
+    assert all(c["changes"] == ["密钥变量"] for c in out["routes_retargeted"])
+    assert "sk-rotated" not in (hermes_home / "config.yaml").read_text(encoding="utf-8")
+
+
+def test_hand_edits_to_managed_entries_are_kept(hermes_home):
+    model_sync.apply(_full_payload())  # first sync records what it wrote
+    cfg = _read_cfg(hermes_home)
+    by_name = {e["name"]: e for e in cfg["custom_providers"]}
+    by_name["gpt-chat"]["models"]["gpt-chat"]["context_length"] = 400000
+    by_name["deepseek-chat"]["models"] = {"deepseek-chat": {"max_tokens": 8192}}
+    by_name["deepseek-chat"]["rate_limit_delay"] = 2
+    by_name["claude-chat"]["models"] = ["claude-chat"]  # context_length removed by hand
+    (hermes_home / "config.yaml").write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
+
+    out = model_sync.apply(_full_payload())
+    kept = {c["id"]: c["keys"] for c in out["manual_kept"]}
+    assert kept == {
+        "gpt-chat": ["context_length"],
+        "deepseek-chat": ["max_tokens", "rate_limit_delay"],
+        "claude-chat": ["context_length"],
+    }
+    assert out["updated"] == []  # nothing in custom_providers is overwritten
+    cfg = _read_cfg(hermes_home)
+    by_name = {e["name"]: e for e in cfg["custom_providers"]}
+    assert by_name["gpt-chat"]["models"]["gpt-chat"]["context_length"] == 400000
+    assert by_name["deepseek-chat"]["models"] == {"deepseek-chat": {"max_tokens": 8192}}
+    assert by_name["deepseek-chat"]["rate_limit_delay"] == 2
+    assert by_name["claude-chat"]["models"] == ["claude-chat"]
+    overrides = cfg["halowebui_models"]["overrides"]
+    assert overrides["gpt-chat"]["context_length"] == 400000
+    assert overrides["deepseek-chat"] == {"max_tokens": 8192, "rate_limit_delay": 2}
+    assert "claude-chat" not in overrides
+    assert model_sync.apply(_full_payload())["has_changes"] is False
+
+
+def test_halowebui_side_changes_are_not_taken_for_hand_edits(hermes_home):
+    payload = _full_payload()
+    model_sync.apply(payload)
+    payload["models"][1]["context_length"] = 64000  # deepseek-chat, set in HaloWebUI
+    out = model_sync.apply(payload)
+    assert out["manual_kept"] == []
+    assert [u["id"] for u in out["updated"]] == ["deepseek-chat"]
+    payload["models"][1]["context_length"] = 128000
+    out = model_sync.apply(payload)
+    assert out["manual_kept"] == []
+    cfg = _read_cfg(hermes_home)
+    assert "deepseek-chat" not in cfg["halowebui_models"]["overrides"]
+    by_name = {e["name"]: e for e in cfg["custom_providers"]}
+    assert by_name["deepseek-chat"]["models"] == {"deepseek-chat": {"context_length": 128000}}
+
+
+def test_gpt_image_engine_only_takes_openai_image_models(hermes_home):
+    _with_image_gen(hermes_home)
+    model_sync.apply(_full_payload())
+    flux = {**CCH_IMAGE, "model_id": "flux-pro-image", "default": True}
+    payload = {**_full_payload(), "image_models": [flux, dict(CCH_IMAGE), dict(CPA_IMAGE)]}
+    assert model_sync.preview(payload)["image_changes"] == []
+    only_flux = {**_full_payload(), "image_models": [flux]}
+    assert model_sync.preview(only_flux)["image_changes"] == []

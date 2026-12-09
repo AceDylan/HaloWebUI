@@ -23,6 +23,7 @@ from __future__ import annotations
 import asyncio
 import copy
 import os
+import threading
 import re
 import time
 from typing import Any, Optional
@@ -90,6 +91,21 @@ def _config_path():
     return get_config_path()
 
 
+_FALLBACK_CONFIG_LOCK = threading.RLock()
+
+
+def config_lock():
+    """Hermes' own config lock (``hermes_cli.config._CONFIG_LOCK``), held around every
+    read-modify-write of config.yaml so concurrent writers (routing page, model sync, gateway
+    switches, image default) never drop each other's change. Re-entrant."""
+    try:
+        from hermes_cli.config import _CONFIG_LOCK
+
+        return _CONFIG_LOCK
+    except Exception:  # noqa: BLE001 — older Hermes without it
+        return _FALLBACK_CONFIG_LOCK
+
+
 def _read_raw() -> dict:
     import yaml
 
@@ -139,6 +155,11 @@ def _has_credential(platform, cfg) -> bool:
 
 
 def write_switch(platform, on: bool):
+    with config_lock():
+        return _write_switch(platform, on)
+
+
+def _write_switch(platform, on: bool):
     """Persist the switch; for "on" also return the platform's freshly loaded config.
 
     "on" first just drops our ``enabled: false`` (the .env credentials enable it as before); a

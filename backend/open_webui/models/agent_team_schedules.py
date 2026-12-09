@@ -12,7 +12,7 @@ from typing import Optional
 
 from open_webui.internal.db import Base, get_db
 from pydantic import BaseModel, ConfigDict
-from sqlalchemy import BigInteger, Boolean, Column, Index, Integer, String, Text
+from sqlalchemy import BigInteger, Boolean, Column, ForeignKey, Index, Integer, String, Text, and_
 
 
 class AgentTeamSchedule(Base):
@@ -41,6 +41,19 @@ class AgentTeamSchedule(Base):
         Index("ix_agent_team_schedule_team", "team_id", unique=True),
         Index("ix_agent_team_schedule_due", "enabled", "next_run_at"),
     )
+
+
+# Bound both the list response and retained rows. No historic events are invented on upgrade.
+OCCURRENCE_LIMIT = 20
+
+
+class TeamScheduleOccurrence(Base):
+    __tablename__ = "agent_team_schedule_occurrence"
+    schedule_id = Column(String, ForeignKey("agent_team_schedule.id", ondelete="CASCADE"), primary_key=True)
+    due_at = Column(BigInteger, primary_key=True)
+    outcome = Column(String, nullable=False)
+    run_team_id = Column(String, nullable=True)
+    detail = Column(Text, nullable=True)
 
 
 class AgentTeamScheduleModel(BaseModel):
@@ -108,8 +121,61 @@ class AgentTeamSchedulesTable:
                      .filter_by(id=schedule_id, enabled=True, next_run_at=due_at)
                      .update({"next_run_at": next_run_at, "updated_at": int(time.time())},
                              synchronize_session=False))
+            if not count:
+                return False
+            occurrence = db.get(TeamScheduleOccurrence, (schedule_id, due_at))
+            if occurrence is not None:
+                db.commit()  # An edited clock can revisit an old due time: advance but don't replay.
+                return False
+            db.add(TeamScheduleOccurrence(schedule_id=schedule_id, due_at=due_at, outcome="unknown"))
+            db.flush()
+            rows = db.query(TeamScheduleOccurrence).filter_by(schedule_id=schedule_id)
+            # A range DELETE instead of a growing IN list or a DELETE with LIMIT (not portable).
+            cutoff = rows.order_by(TeamScheduleOccurrence.due_at.desc()).offset(OCCURRENCE_LIMIT - 1).first()
+            if cutoff is not None:
+                rows.filter(TeamScheduleOccurrence.due_at < cutoff.due_at).delete(synchronize_session=False)
+            db.commit()
+            return True
+
+    def link_run(self, schedule_id: str, due_at: int, next_at: int, team_id: str) -> bool:
+        """Record the *actual newly created* local team before any external dispatch."""
+        with get_db() as db:
+            count = (db.query(TeamScheduleOccurrence)
+                     .filter_by(schedule_id=schedule_id, due_at=due_at, outcome="unknown")
+                     .update({"run_team_id": team_id}, synchronize_session=False))
+            if count:
+                db.query(AgentTeamSchedule).filter_by(id=schedule_id, next_run_at=next_at).update(
+                    {"last_team_id": team_id}, synchronize_session=False)
             db.commit()
             return count == 1
+
+    def finish(self, schedule_id: str, due_at: int, next_at: int, outcome: str,
+               detail: Optional[str] = None, **summary) -> None:
+        with get_db() as db:
+            # Keep an already linked team even if dispatch timed out or didn't return.
+            db.query(TeamScheduleOccurrence).filter_by(schedule_id=schedule_id, due_at=due_at).update(
+                {"outcome": outcome, "detail": (detail or "")[:400] or None}, synchronize_session=False)
+            # A late reply from an older occurrence can't overwrite a later run, edit, or pause.
+            db.query(AgentTeamSchedule).filter_by(id=schedule_id, next_run_at=next_at).update(
+                {**summary, "last_error": (detail or "")[:400] or None, "updated_at": int(time.time())},
+                synchronize_session=False)
+            db.commit()
+
+    def histories(self, user_id: str) -> dict[str, list[dict]]:
+        from open_webui.models.agent_teams import AgentTeam
+
+        with get_db() as db:
+            rows = (db.query(TeamScheduleOccurrence, AgentTeam.id)
+                    .join(AgentTeamSchedule, AgentTeamSchedule.id == TeamScheduleOccurrence.schedule_id)
+                    .outerjoin(AgentTeam, and_(AgentTeam.id == TeamScheduleOccurrence.run_team_id,
+                                               AgentTeam.user_id == user_id))
+                    .filter(AgentTeamSchedule.user_id == user_id)
+                    .order_by(TeamScheduleOccurrence.schedule_id, TeamScheduleOccurrence.due_at.desc()))
+            result: dict[str, list[dict]] = {}
+            for item, actual_id in rows:
+                result.setdefault(item.schedule_id, []).append(
+                    {"due_at": item.due_at, "outcome": item.outcome, "detail": item.detail, "team_id": actual_id})
+            return result
 
     def record(self, schedule_id: str, **fields) -> None:
         fields["updated_at"] = int(time.time())
@@ -119,6 +185,11 @@ class AgentTeamSchedulesTable:
 
     def delete_for_team(self, team_id: str, user_id: str) -> bool:
         with get_db() as db:
+            # Some SQLite hosts don't enable FK cascades.
+            schedule = db.query(AgentTeamSchedule.id).filter_by(team_id=team_id, user_id=user_id).scalar()
+            if schedule is None:
+                return False
+            db.query(TeamScheduleOccurrence).filter_by(schedule_id=schedule).delete(synchronize_session=False)
             count = (db.query(AgentTeamSchedule).filter_by(team_id=team_id, user_id=user_id)
                      .delete(synchronize_session=False))
             db.commit()

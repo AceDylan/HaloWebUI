@@ -382,7 +382,15 @@ export type TeamScheduleInput = {
 	tz?: string;
 	enabled?: boolean;
 };
+export type TeamScheduleOccurrence = {
+	due_at: number;
+	outcome: 'unknown' | 'started' | 'failed' | 'waiting' | 'planning' | 'skipped';
+	team_id: string | null;
+	detail: string | null;
+};
 export type TeamScheduleListItem = TeamSchedule & {
+	/** Automatic triggers only. Absent on older servers: they never claimed to track history. */
+	occurrences?: TeamScheduleOccurrence[];
 	team: { id: string; title: string; goal: string };
 	last_team: { id: string; title: string; status: TeamStatus; phase: string | null; chat_id: string | null } | null;
 };

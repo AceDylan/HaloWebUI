@@ -192,6 +192,7 @@ async def check_runners(request: Request, form: RunnerCheckForm, user=Depends(ge
 async def list_schedules(user=Depends(get_verified_user)):
     """The user's 协作台定时 (for the 定时任务 page): each with its team and its last run."""
     out = []
+    histories = AgentTeamSchedules.histories(user.id)
     for schedule in AgentTeamSchedules.list_for_user(user.id):
         team = AgentTeams.get(schedule.team_id, user.id)
         if team is None:
@@ -199,6 +200,7 @@ async def list_schedules(user=Depends(get_verified_user)):
         last = AgentTeams.get(schedule.last_team_id, user.id) if schedule.last_team_id else None
         out.append({
             **team_repeat.public_schedule(schedule),
+            "occurrences": histories.get(schedule.id, []),
             "team": {"id": team.id, "title": team.title, "goal": team.goal[:300]},
             "last_team": {"id": last.id, "title": last.title, "status": last.status, "phase": last.phase,
                           "chat_id": last.chat_id} if last else None,

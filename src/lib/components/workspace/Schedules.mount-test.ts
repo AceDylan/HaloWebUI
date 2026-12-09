@@ -447,3 +447,37 @@ describe('schedule receipts', () => {
 		} finally { config.set(undefined as never); }
 	});
 });
+
+it('shows automatic receipts separately, retries only a failed team source, and never reruns a job', async () => {
+	const { config } = await import('$lib/stores');
+	config.set({ features: { enable_agent_teams: true } } as never);
+	teams.listTeamSchedules.mockReset().mockRejectedValueOnce(new Error('协作来源超时')).mockResolvedValue({
+		schedules: [{
+			team_id: 'source', enabled: true, label: '每天 08:00', team: { id: 'source', title: '早报' },
+			last_team: { id: 'old', status: 'running' }, last_run_at: 100,
+			occurrences: [
+				{ due_at: 300, outcome: 'unknown', detail: null, team_id: null },
+				{ due_at: 200, outcome: 'skipped', detail: '上一次还没结束', team_id: null },
+				{ due_at: 100, outcome: 'started', detail: null, team_id: 'real-run' }
+			]
+		}]
+	});
+	teams.repeatTeam.mockClear();
+	try {
+		await mount();
+		await until(() => !!target.querySelector('[data-team-source-error]'));
+		expect(card(JOBS[0].id)).toBeTruthy();
+		target.querySelector('[data-team-source-error] button').click();
+		await until(() => !!target.querySelector('[data-team-schedule-history]'));
+		const history = target.querySelector('[data-team-schedule-history]');
+		expect(history.textContent).toContain('待核实');
+		expect(history.textContent).toContain('已跳过');
+		expect(history.textContent).toContain('已启动');
+		expect(history.querySelectorAll('a')).toHaveLength(1);
+		expect(history.querySelector('a').getAttribute('href')).toBe('/teams/real-run');
+		expect(target.querySelector('a[href="/teams/old"]')).toBeFalsy();
+		expect(target.querySelector('[data-team-source-error]')).toBeFalsy();
+		expect(api.listHermesJobs).toHaveBeenCalledTimes(1);
+		expect(teams.repeatTeam).not.toHaveBeenCalled();
+	} finally { config.set(undefined as never); }
+});

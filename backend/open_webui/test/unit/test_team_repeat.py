@@ -210,3 +210,105 @@ def test_a_repeat_chat_says_it_reuses_the_plan():
     assert "再来一次" in team_chats.card_text(again) and "等你批准后开始" in team_chats.card_text(again)
     fresh = AgentTeams.insert("u1", "目标", None, "新闻")
     assert "负责人在制定计划" in team_chats.card_text(fresh)
+
+
+def _schedule(uid, due):
+    source = _source(uid)
+    schedule = AgentTeamSchedules.upsert(uid, source.id, freq="daily", time="09:00", weekday=None,
+                                         day=None, tz="Asia/Shanghai", enabled=True, next_run_at=due)
+    return source, schedule
+
+
+def test_two_sweep_workers_record_and_start_only_one_actual_team(hermes):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    source, schedule = _schedule("sched-concurrent", 7000)
+    barrier = Barrier(2)
+
+    def worker():
+        barrier.wait(timeout=5)
+        return asyncio.run(team_repeat.run_schedule(None, schedule, 7100))
+
+    with ThreadPoolExecutor(2) as pool:
+        results = list(pool.map(lambda _: worker(), range(2)))
+    actual, = [team for team in results if team]
+    assert len([c for c in hermes if c[0:2] == ("POST", "")]) == 1
+    client = _client(schedule.user_id)
+    listed = client.get("/api/v1/teams/schedules").json()["schedules"]
+    assert listed[0]["occurrences"] == [{"due_at": 7000, "outcome": "started", "detail": None, "team_id": actual.id}]
+    assert _client("sched-other").get("/api/v1/teams/schedules").json()["schedules"] == []
+    again = AgentTeamSchedules.get_for_team(source.id, schedule.user_id)
+    assert asyncio.run(team_repeat.run_schedule(None, again, again.next_run_at)) is None
+    second = client.get("/api/v1/teams/schedules").json()["schedules"][0]["occurrences"]
+    assert [(v["outcome"], v["team_id"]) for v in second] == [("skipped", None), ("started", actual.id)]
+
+
+def test_claim_persists_unconfirmed_across_restart_and_is_not_replayed(hermes):
+    _, schedule = _schedule("sched-aborted", 8000)
+    assert AgentTeamSchedules.claim(schedule.id, 8000, 9000)
+    assert not AgentTeamSchedules.claim(schedule.id, 8000, 9000)
+    assert asyncio.run(team_repeat.run_schedule(None, schedule, 8100)) is None
+    assert AgentTeamSchedules.histories(schedule.user_id)[schedule.id] == [
+        {"due_at": 8000, "outcome": "unknown", "detail": None, "team_id": None}]
+    assert hermes == []
+    # A schedule edited to a previously claimed due time still advances without dispatch.
+    AgentTeamSchedules.record(schedule.id, next_run_at=8000)
+    assert asyncio.run(team_repeat.run_schedule(None, schedule, 8100)) is None
+    assert len(AgentTeamSchedules.histories(schedule.user_id)[schedule.id]) == 1 and hermes == []
+
+
+@pytest.mark.parametrize(("status", "outcome"), [(504, "unknown"), (409, "failed")])
+def test_dispatch_receipt_links_real_team_on_refusal_or_lost_response(hermes, monkeypatch, status, outcome):
+    _, schedule = _schedule(f"sched-error-{status}", 9000)
+    async def fail(target, method, path, **kwargs):
+        raise teams_utils.TeamsError(status, "fake upstream response")
+    monkeypatch.setattr(teams_utils, "hermes_call", fail)
+    asyncio.run(team_repeat.run_schedule(None, schedule, 9100))
+    receipt, = AgentTeamSchedules.histories(schedule.user_id)[schedule.id]
+    assert receipt["outcome"] == outcome and receipt["team_id"]
+    assert AgentTeams.get(receipt["team_id"], schedule.user_id).meta["repeat_of"] == schedule.team_id
+    assert asyncio.run(team_repeat.run_schedule(None, schedule, 9100)) is None
+    AgentTeams.delete(receipt["team_id"], schedule.user_id)
+    assert AgentTeamSchedules.histories(schedule.user_id)[schedule.id][0]["team_id"] is None
+
+
+def test_occurrence_history_bounded_and_removed_with_schedule(hermes):
+    from open_webui.models.agent_team_schedules import OCCURRENCE_LIMIT, TeamScheduleOccurrence
+    from open_webui.internal.db import get_db
+
+    source, schedule = _schedule("sched-retention", 1)
+    for due in range(1, OCCURRENCE_LIMIT + 6):
+        assert AgentTeamSchedules.claim(schedule.id, due, due + 1)
+    rows = AgentTeamSchedules.histories(schedule.user_id)[schedule.id]
+    assert len(rows) == OCCURRENCE_LIMIT and rows[-1]["due_at"] == 6
+    assert _client(schedule.user_id).delete(f"/api/v1/teams/{source.id}/schedule").status_code == 200
+    with get_db() as db:
+        assert not db.query(TeamScheduleOccurrence).filter_by(schedule_id=schedule.id).count()
+
+
+def test_claim_rolls_back_next_time_if_receipt_cannot_be_written(hermes):
+    from open_webui.models.agent_team_schedules import TeamScheduleOccurrence
+
+    source, schedule = _schedule("sched-rollback", 5000)
+    def reject_insert(mapper, connection, target):
+        raise RuntimeError("simulated receipt failure")
+    sa.event.listen(TeamScheduleOccurrence, "before_insert", reject_insert)
+    try:
+        with pytest.raises(RuntimeError, match="simulated receipt"):
+            AgentTeamSchedules.claim(schedule.id, 5000, 6000)
+    finally:
+        sa.event.remove(TeamScheduleOccurrence, "before_insert", reject_insert)
+    assert AgentTeamSchedules.get_for_team(source.id, schedule.user_id).next_run_at == 5000
+    assert not AgentTeamSchedules.histories(schedule.user_id)
+
+
+def test_late_old_receipt_never_replaces_the_newer_summary(hermes):
+    source, schedule = _schedule("sched-late", 1000)
+    assert AgentTeamSchedules.claim(schedule.id, 1000, 2000)
+    assert AgentTeamSchedules.claim(schedule.id, 2000, 3000)
+    for due, run in [(2000, "latest"), (1000, "late")]:
+        assert AgentTeamSchedules.link_run(schedule.id, due, due + 1000, run)
+        AgentTeamSchedules.finish(schedule.id, due, due + 1000, "started", last_run_at=due, last_team_id=run)
+    saved = AgentTeamSchedules.get_for_team(source.id, schedule.user_id)
+    assert (saved.last_run_at, saved.last_team_id) == (2000, "latest")

@@ -19,7 +19,7 @@ import logging
 import re
 import time
 from datetime import datetime, timedelta
-from typing import Optional
+from typing import Callable, Optional
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from open_webui.env import SRC_LOG_LEVELS
@@ -55,7 +55,8 @@ def repeatable(team: AgentTeamModel) -> bool:
 
 
 async def repeat_team(request, user, source: AgentTeamModel, *, auto_start: bool,
-                      schedule_id: Optional[str] = None) -> AgentTeamModel:
+                      schedule_id: Optional[str] = None,
+                      on_created: Optional[Callable[[str], None]] = None) -> AgentTeamModel:
     """A new team from ``source``: its own chat, the same plan, ready for approval (or started).
     A team of the retired 「快速研发」 (``dev_lite``) is planned afresh as ``/work`` 快速 instead (its
     template is gone); ``auto_start`` then starts it once that plan is ready."""
@@ -70,13 +71,16 @@ async def repeat_team(request, user, source: AgentTeamModel, *, auto_start: bool
         meta["schedule_id"] = schedule_id
     if auto_start:
         meta["auto_start"] = True
-    if meta.get("workflow") == "dev_lite" and meta.get("project"):
+    replan = meta.get("workflow") == "dev_lite" and meta.get("project")
+    if replan:
         meta.update(workflow="work", work_preset="fast")
-        team = AgentTeams.insert(user.id, source.goal, None, source.title, meta=meta)
+    team = AgentTeams.insert(user.id, source.goal, None, source.title, meta=meta)
+    if on_created:
+        on_created(team.id)
+    if replan:
         team = await team_chats.attach(request, user, team)
         start_planning(team, target, access=AssistantAccess(request, user))
         return team
-    team = AgentTeams.insert(user.id, source.goal, None, source.title, meta=meta)
     team = AgentTeams.update(team.id, user.id, expect_status=("planning",), status="plan_ready",
                              plan=copy.deepcopy(source.plan), title=source.title) or team
     team = await team_chats.attach(request, user, team)
@@ -84,6 +88,8 @@ async def repeat_team(request, user, source: AgentTeamModel, *, auto_start: bool
         try:
             team = await start_team(team, target, AssistantAccess(request, user))
         except TeamsError as exc:  # start_failed is recorded on the team, with the reason
+            if on_created and (exc.status_code >= 500 or exc.status_code == 408):
+                raise  # a lost upstream acknowledgment does not prove that a scheduled dispatch failed
             log.info("teams: the repeat %s of %s did not start (%s)", team.id, source.id, exc.detail)
             team = AgentTeams.get(team.id, user.id) or team
     return team
@@ -162,28 +168,50 @@ async def run_schedule(app, schedule: AgentTeamScheduleModel, now: int) -> Optio
     """Start one due occurrence (once: the claim moves it forward before anything runs)."""
     from open_webui.models.users import Users
 
-    if not AgentTeamSchedules.claim(schedule.id, schedule.next_run_at, next_run_at(schedule, now)):
+    due = schedule.next_run_at
+    following = next_run_at(schedule, now)
+    if due is None or not AgentTeamSchedules.claim(schedule.id, due, following):
         return None
-    user = Users.get_user_by_id(schedule.user_id)
-    source = AgentTeams.get(schedule.team_id, schedule.user_id)
-    if user is None or source is None:
-        AgentTeamSchedules.record(schedule.id, enabled=False, last_error="原来的协作已删除，定时已停用")
-        return None
-    previous = AgentTeams.get(schedule.last_team_id, schedule.user_id) if schedule.last_team_id else None
-    if busy(previous):
-        AgentTeamSchedules.record(schedule.id, last_error="上一次还没结束（或在等批准），这次跳过")
-        return None
+
+    def finish(outcome: str, detail: Optional[str] = None, **summary):
+        AgentTeamSchedules.finish(schedule.id, due, following, outcome, detail, **summary)
+
+    def link(team_id: str):
+        if not AgentTeamSchedules.link_run(schedule.id, due, following, team_id):
+            raise TeamsError(409, "定时已取消，未派发")
+
     try:
-        team = await repeat_team(_background_request(app), user, source, auto_start=True, schedule_id=schedule.id)
+        user = Users.get_user_by_id(schedule.user_id)
+        source = AgentTeams.get(schedule.team_id, schedule.user_id)
+        if user is None or source is None:
+            finish("failed", "原来的协作已删除，定时已停用", enabled=False)
+            return None
+        previous = AgentTeams.get(schedule.last_team_id, schedule.user_id) if schedule.last_team_id else None
+        if busy(previous):
+            finish("skipped", "上一次还没结束（或在等批准），这次跳过")
+            return None
+        team = await repeat_team(_background_request(app), user, source, auto_start=True,
+                                 schedule_id=schedule.id, on_created=link)
     except TeamsError as exc:
-        AgentTeamSchedules.record(schedule.id, last_run_at=now, last_error=exc.detail)
+        if exc.status_code >= 500 or exc.status_code == 408:
+            finish("unknown", "未收到明确的启动结果；不会自动重试本次", last_run_at=now)
+        else:
+            finish("failed", exc.detail, last_run_at=now)
         return None
-    error = None
-    if team.status == "start_failed":
-        error = team.error or "启动失败"
+    except Exception:
+        log.exception("teams: scheduled occurrence %s/%s did not confirm its result", schedule.id, due)
+        finish("unknown", "本次启动结果待核实；不会自动重试本次", last_run_at=now)
+        return None
+    outcome, detail = "unknown", None
+    if team.status == "running":
+        outcome = "started"
+    elif team.status in ("start_failed", "plan_failed"):
+        outcome, detail = "failed", team.error or "启动失败"
     elif team.status == "plan_ready":
-        error = "有成员现在没有可用的执行器，这次的计划在等你批准"
-    AgentTeamSchedules.record(schedule.id, last_run_at=now, last_team_id=team.id, last_error=error)
+        outcome, detail = "waiting", "有成员现在没有可用的执行器，这次的计划在等你批准"
+    elif team.status == "planning":
+        outcome, detail = "planning", "已创建协作，正在制定计划"
+    finish(outcome, detail, last_run_at=now, last_team_id=team.id)
     return team
 
 

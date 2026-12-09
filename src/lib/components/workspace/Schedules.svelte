@@ -34,6 +34,7 @@
 		repeatTeam,
 		setTeamSchedule,
 		type TeamScheduleListItem,
+		type TeamScheduleOccurrence,
 		type Team
 	} from '$lib/apis/teams';
 	import { config, models } from '$lib/stores';
@@ -189,12 +190,38 @@
 	let manualRuns: Record<string, Pick<Team, 'id' | 'status' | 'phase'> | undefined> = {};
 	let removingTeam: TeamScheduleListItem | null = null;
 	let showRemoveTeam = false;
+	let teamSourceError = '';
+	let teamSourceLoaded = false;
+	let teamSourceRequest = 0;
+	let teamSourceOwner = '';
+	let teamLastRead = 0;
+	const occurrenceLabels: Record<TeamScheduleOccurrence['outcome'], string> = {
+		started: '已启动', skipped: '已跳过', failed: '启动失败', unknown: '待核实',
+		waiting: '等你批准', planning: '制定计划中'
+	};
 	const loadTeamSchedules = async () => {
+		const request = ++teamSourceRequest;
+		const token = localStorage.token;
+		if (teamSourceOwner !== token || !$config?.features?.enable_agent_teams) {
+			teamSourceOwner = token;
+			teamSchedules = [];
+			manualRuns = {};
+			teamLastRead = 0;
+			teamSourceError = '';
+			teamSourceLoaded = false;
+		}
 		if (!$config?.features?.enable_agent_teams) return;
 		try {
-			teamSchedules = (await listTeamSchedules(localStorage.token)).schedules;
-		} catch {
-			// the Hermes jobs above still show; this list comes back with the next refresh
+			const next = await listTeamSchedules(token);
+			if (request !== teamSourceRequest || localStorage.token !== token) return;
+			teamSchedules = next.schedules;
+			teamSourceError = '';
+			teamLastRead = Date.now();
+		} catch (err) {
+			if (request !== teamSourceRequest || localStorage.token !== token) return;
+			teamSourceError = formatError(err) || '读取失败';
+		} finally {
+			if (request === teamSourceRequest && localStorage.token === token) teamSourceLoaded = true;
 		}
 	};
 	const teamAct = async (item: TeamScheduleListItem, key: string, fn: () => Promise<unknown>, ok?: string) => {
@@ -593,7 +620,7 @@
 				</div>
 			{:else}
 				<div class="sch-countdown"><span class="sch-countdown-value">—</span></div>
-				<div class="mt-1 text-sm text-gray-500 dark:text-gray-400">没有在排队的任务</div>
+				<div class="mt-1 text-sm text-gray-500 dark:text-gray-400">{loadError || teamSourceError ? '定时任务未能全部读取' : jobs === null || ($config?.features?.enable_agent_teams && !teamSourceLoaded) ? '正在读取定时任务…' : '没有在排队的任务'}</div>
 			{/if}
 		</div>
 		<div class="sch-hero-side">
@@ -881,7 +908,7 @@
 		{#if !active.length && !loadError}
 			<div class="sch-panel py-10 text-center" data-schedule-empty>
 				<p class="text-sm text-gray-500 dark:text-gray-400">
-					还没有定时任务。点「新建」，或在 Telegram / 对话里对 Hermes 说「每天早上 8 点给我…」。
+					还没有 Hermes 定时任务。点「新建」，或在 Telegram / 对话里对 Hermes 说「每天早上 8 点给我…」。
 				</p>
 			</div>
 		{/if}
@@ -1172,6 +1199,12 @@
 		{/if}
 	{/if}
 
+	{#if teamSourceError}
+		<div class="rounded-xl border border-amber-500/20 bg-amber-500/[0.07] px-4 py-3 text-sm" role="status" data-team-source-error>
+			协作定时未能读取：{teamSourceError}。{teamLastRead ? `显示上次读取（${scheduleWhen(teamLastRead / 1000)}）的结果。` : '尚无已确认的数据。'}
+			<button type="button" class="underline" on:click={loadTeamSchedules}>重试协作定时</button>
+		</div>
+	{/if}
 	{#if teamSchedules.length}
 		<section class="space-y-3" data-team-schedules>
 			<div class="sch-eyebrow">协作定时</div>
@@ -1179,7 +1212,7 @@
 				{#each teamSchedules as item (item.team_id)}
 					{@const state = item.enabled ? 'scheduled' : 'paused'}
 					{@const manual = manualRuns[item.team_id]}
-					<article class="sch-panel sch-card min-w-0" class:is-failed={!!item.last_error} data-team-schedule={item.team_id}>
+					<article class="sch-panel sch-card min-w-0" class:is-failed={item.occurrences?.length ? item.occurrences[0].outcome === 'failed' : !!item.last_error} data-team-schedule={item.team_id}>
 						<div class="flex items-start gap-2">
 							<a
 								href="/teams/{item.team_id}"
@@ -1204,7 +1237,13 @@
 							<div>
 								<dt>上次</dt>
 								<dd class="tabular-nums">
-									{#if item.last_run_at}
+									{#if item.occurrences?.length}
+										{@const latest = item.occurrences[0]}
+										{scheduleWhen(latest.due_at)} · {occurrenceLabels[latest.outcome] ?? '待核实'}
+										{#if latest.team_id}
+											· <a class="hover:underline" href="/teams/{encodeURIComponent(latest.team_id)}">查看本次协作</a>
+										{/if}
+									{:else if item.last_run_at}
 										{scheduleWhen(item.last_run_at)}
 										{#if item.last_team}
 											· <a class="hover:underline" href="/teams/{item.last_team.id}">{teamRunState(item.last_team)}</a>
@@ -1227,6 +1266,28 @@
 								</div>
 							{/if}
 						</dl>
+						<details class="mt-2 text-xs text-gray-600 dark:text-gray-300" data-team-schedule-history>
+							<summary class="cursor-pointer py-1.5 font-semibold">最近自动执行记录</summary>
+							{#if item.occurrences === undefined}
+								<p>当前服务未提供每次执行的记录。</p>
+							{:else if !item.occurrences.length}
+								<p>暂无自动触发记录。手动运行不计入，旧记录不补写。</p>
+							{:else}
+								<ul class="space-y-1.5 py-1">
+									{#each item.occurrences as occurrence (occurrence.due_at)}
+										<li>
+											<span class="tabular-nums">{scheduleWhen(occurrence.due_at)}</span> · {occurrenceLabels[occurrence.outcome] ?? '待核实'}
+											{#if occurrence.team_id}
+												<a class="underline" href="/teams/{encodeURIComponent(occurrence.team_id)}">查看本次协作</a>
+											{/if}
+											{#if occurrence.detail || occurrence.outcome === 'unknown'}
+												<div>{occurrence.detail || '已领取，但尚无明确启动结果；不会自动重试本次。'}</div>
+											{/if}
+										</li>
+									{/each}
+								</ul>
+							{/if}
+						</details>
 						<div class="sch-actions">
 							<button
 								type="button"

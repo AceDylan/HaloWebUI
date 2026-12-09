@@ -996,10 +996,10 @@
 		);
 
 	const removeMusic = (m: MusicFile) =>
-		confirmThen('删除这首音乐', `彻底删除上传的「${m.name}」（${formatFileSize(m.size)}，同名同大小的重复上传一起删），删除后不能恢复。`, async () => {
+		confirmThen('删除这首音乐', `仅删除这次上传的「${musicLabel(m, recentMusic)}」（${formatFileSize(m.size)}）。其他同名文件不受影响，删除后不能恢复。`, async () => {
 			try {
 				const res = await deleteMusicFile(localStorage.token, m.id);
-				recentMusic = recentMusic.filter((r) => !(r.id === m.id || (r.name === m.name && r.size === m.size)));
+				recentMusic = recentMusic.filter((r) => r.id !== m.id);
 				if (music?.id === m.id) dropMusic();
 				toast.success(`已删除${freedLabel(res.freed)}`);
 			} catch (error) {
@@ -1039,6 +1039,12 @@
 		const d = new Date(ms);
 		return Number.isNaN(d.getTime()) ? '' : d.toLocaleString(undefined, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 	};
+
+	// Names alone cannot distinguish separate uploads. Only show the version hint for siblings.
+	const musicLabel = (file: MusicFile, files: MusicFile[]) =>
+		files.some((other) => other.id !== file.id && other.name === file.name)
+			? `${file.name} · ${dateLabel(file.createdAt)} · ${file.id.slice(-6)}`
+			: file.name;
 
 	// A tile shows a picture (the cover, else the first frame the server cut once), never the video:
 	// a <video> asked for a first frame buffers megabytes, and a page of them filled a slow link so
@@ -1611,8 +1617,8 @@
 									<div class="flex flex-wrap gap-1.5">
 										{#each recentMusic.slice(0, 6) as m (m.id)}
 											<span class="sc-opt !gap-0 !p-0 max-w-[16rem]">
-												<button type="button" class="min-w-0 truncate py-1 pl-2.5 pr-1 text-left" title={m.name} on:click={() => pickMusic(m)} data-video-music-pick={m.id}>♪ {m.name}</button>
-												<button type="button" class="shrink-0 rounded-full px-2 py-1 text-gray-400 hover:text-red-600 dark:hover:text-red-400" aria-label="删除 {m.name}" title="删除这首音乐（文件一起删）" on:click={() => removeMusic(m)} data-video-music-delete={m.id}>×</button>
+												<button type="button" class="min-w-0 truncate py-1 pl-2.5 pr-1 text-left" title={musicLabel(m, recentMusic)} on:click={() => pickMusic(m)} data-video-music-pick={m.id}>♪ {musicLabel(m, recentMusic)}</button>
+												<button type="button" class="shrink-0 rounded-full px-2 py-1 text-gray-400 hover:text-red-600 dark:hover:text-red-400" aria-label="删除 {musicLabel(m, recentMusic)}" title="删除这首音乐（文件一起删）" on:click={() => removeMusic(m)} data-video-music-delete={m.id}>×</button>
 											</span>
 										{/each}
 									</div>

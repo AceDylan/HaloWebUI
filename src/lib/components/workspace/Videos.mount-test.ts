@@ -946,7 +946,10 @@ describe('Videos 制作任务', () => {
 
 	it('deletes an uploaded MP3 and a finished task for good, after asking', async () => {
 		api.getVideoPage.mockResolvedValue({ items: [], next: null });
-		api.getMusicFiles.mockResolvedValue([{ id: 'old1', name: '旧歌.mp3', size: 1000, createdAt: 1 }]);
+		api.getMusicFiles.mockResolvedValue([
+			{ id: 'old1', name: '旧歌.mp3', size: 1000, createdAt: 1 },
+			{ id: 'mix2', name: '旧歌.mp3', size: 1000, createdAt: 2 }
+		]);
 		api.getVideoTasks.mockResolvedValue([
 			videoTask({ chatId: 'ok1', id: 'ok1', state: 'done', now: '成片 1 个', endedAt: Math.floor(Date.now() / 1000), videos: [video(7)] }),
 			videoTask({ chatId: 'run1', id: 'run1', state: 'running' })
@@ -959,6 +962,7 @@ describe('Videos 制作任务', () => {
 		await confirmDelete();
 		expect(api.deleteMusicFile).toHaveBeenCalledWith('token', 'old1');
 		expect(target.querySelector('[data-video-music-pick="old1"]')).toBeFalsy();
+		expect(target.querySelector('[data-video-music-pick="mix2"]')).toBeTruthy();
 		// a task at work has 停止, not 删除
 		expect(target.querySelector('[data-video-task="run1"] [data-video-task-delete]')).toBeFalsy();
 		target.querySelector('[data-video-task-history-toggle]').click();

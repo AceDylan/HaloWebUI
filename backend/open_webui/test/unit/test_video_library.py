@@ -3,6 +3,7 @@
 Throwaway SQLite database, schema from the app's own migrations (as test_image_studio_items).
 """
 
+import hashlib
 import io
 import os
 import sys
@@ -28,7 +29,7 @@ from open_webui.models.chats import Chat  # noqa: E402
 from open_webui.models.image_studio import ImageStudioItems  # noqa: E402
 from open_webui.routers import video_studio  # noqa: E402
 from open_webui.utils.auth import get_verified_user  # noqa: E402
-from open_webui.utils.video_library import is_video_brief, mark_video_chat, record_video, video_item_id  # noqa: E402
+from open_webui.utils.video_library import is_video_brief, mark_video_chat, record_video  # noqa: E402
 
 
 class _User:
@@ -54,12 +55,12 @@ def test_a_video_fetched_twice_is_listed_once_with_its_latest_copy():
     for file_id in ("f-1", "f-2"):
         assert record_video(
             "vid-ann", file_id=file_id, name="/root/out/片头.mp4", size=1234,
-            content_type="video/mp4", chat_id="chat-a", origin="runner",
+            content_type="video/mp4", chat_id="chat-a", origin="runner", message_id="answer-1",
+            content_sha256=hashlib.sha256(b"file").hexdigest(),
         )
     rows = ImageStudioItems.get_items_by_user_id("vid-ann", kind="video")
     assert len(rows) == 1
     data = rows[0].data
-    assert rows[0].id == video_item_id("片头.mp4", 1234)
     assert data["fileId"] == "f-2" and data["url"] == "/api/v1/files/f-2/content"
     assert data["name"] == "片头.mp4" and data["title"] == "片头"
     assert data["origin"] == "runner" and data["chatId"] == "chat-a"
@@ -90,8 +91,7 @@ def test_the_library_comes_a_page_at_a_time_with_titles_and_search():
 
 
 def test_taking_a_video_out_touches_only_the_library():
-    record_video("vid-cat", file_id="c1", name="a.mp4", size=9, content_type="video/mp4")
-    item_id = video_item_id("a.mp4", 9)
+    item_id = record_video("vid-cat", file_id="c1", name="a.mp4", size=9, content_type="video/mp4")
     assert _client("vid-eve").delete(f"/api/v1/video-studio/items/{item_id}").status_code == 404
     assert _client("vid-cat").delete("/api/v1/video-studio/items/gallery_x").status_code == 404
     assert _client("vid-cat").delete(f"/api/v1/video-studio/items/{item_id}").json() == {"deleted": True, "freed": 0}
@@ -112,6 +112,47 @@ def test_hermes_files_record_videos_but_not_other_files(monkeypatch):
     assert len(rows) == 1
     assert rows[0].data["url"] == url
     assert rows[0].data["origin"] == "runner" and rows[0].data["chatId"] == "chat-d"
+
+
+def test_hermes_delivery_separates_versions_and_keeps_the_cover_only_for_an_exact_replay(monkeypatch):
+    from open_webui.models.image_studio import ImageStudioItemForm
+    from open_webui.storage.provider import Storage
+    from open_webui.utils import hermes_agent, video_cover
+    from open_webui.utils.video_library import set_video_fields
+
+    user = _User("vid-direct-revisions")
+    # Do not adopt a pre-upgrade row merely because name and length match.
+    legacy = "video_" + hashlib.sha1("final.mp4\x004".encode()).hexdigest()[:24]
+    ImageStudioItems.upsert_items(user.id, [ImageStudioItemForm(id=legacy, kind="video",
+        data={"fileId": "legacy", "name": "final.mp4", "size": 4, "cover": "legacy-cover"})])
+    uploaded = []
+    def store(stream, name):
+        # Assert that the bytes hashed are the same bytes handed to storage.
+        uploaded.append(b"".join(iter(lambda: stream.read(2), b"")))
+        return len(uploaded[-1]), f"/fake/{name}"
+    covers = []
+    monkeypatch.setattr(Storage, "upload_file", store)
+    monkeypatch.setattr(video_cover, "start", lambda req, user, item: covers.append(item))
+
+    def deliver(chat, msg, body):
+        file_url = hermes_agent._store_generated_file(None, user, {"chat_id": chat, "message_id": msg},
+                                                      "final.mp4", io.BytesIO(body), "video/mp4")
+        assert uploaded[-1] == body
+        row = ImageStudioItems.get_item(user.id, covers[-1], kind="video")
+        assert row.data["url"] == file_url
+        return row
+    first = deliver("chat-1", "reply-1", b"aaaa")
+    set_video_fields(user.id, first.id, {"cover": "first-cover", "coverStatus": "ready"})
+    second = deliver("chat-1", "reply-1", b"bbbb")
+    assert second.id != first.id and not second.data.get("cover")
+    assert deliver("chat-1", "reply-2", b"aaaa").id != first.id
+    assert deliver("chat-2", "reply-1", b"aaaa").id != first.id
+    replay = deliver("chat-1", "reply-1", b"aaaa")
+    assert replay.id == first.id and replay.data["cover"] == "first-cover"
+    assert len(ImageStudioItems.get_items_by_user_id(user.id, kind="video")) == 5
+    assert ImageStudioItems.get_item(user.id, legacy, kind="video").data["fileId"] == "legacy"
+    # No reliable delivery identity: don't risk sharing a row based on name/length alone.
+    assert deliver(None, None, b"aaaa").id != deliver(None, None, b"aaaa").id
 
 
 def test_a_telegram_run_files_its_videos_once_with_where_they_came_from(monkeypatch):
@@ -220,12 +261,12 @@ def _add_file(file_id: str, user_id: str, name: str, size: int, created_at: int,
 def test_the_workbench_lists_only_the_users_own_mp3_uploads_newest_first():
     _add_file("mus-1", "mus-ann", "旧歌.mp3", 100, 10)
     _add_file("mus-2", "mus-ann", "新歌.MP3", 200, 30)
-    _add_file("mus-3", "mus-ann", "新歌.MP3", 200, 20)  # the same song uploaded again: listed once
+    _add_file("mus-3", "mus-ann", "新歌.MP3", 200, 20)  # same name and length need not mean the same mix
     _add_file("mus-4", "mus-ann", "notes.pdf", 300, 40)
     _add_file("mus-5", "mus-ann", "lost.mp3", 300, 50, path=None)
     _add_file("mus-6", "mus-bob", "bob.mp3", 400, 60)
     listed = _client("mus-ann").get("/api/v1/video-studio/music").json()
-    assert [m["id"] for m in listed] == ["mus-2", "mus-1"]
+    assert [m["id"] for m in listed] == ["mus-2", "mus-3", "mus-1"]
     assert listed[0] == {"id": "mus-2", "name": "新歌.MP3", "size": 200, "createdAt": 30_000}
     assert [m["id"] for m in _client("mus-ann").get("/api/v1/video-studio/music?limit=1").json()] == ["mus-2"]
     assert _client("mus-ann").get("/api/v1/video-studio/music?limit=500").status_code == 422
@@ -309,14 +350,15 @@ def test_a_video_deleted_with_its_files_frees_the_space():
     assert ImageStudioItems.get_items_by_user_id("vid-hd", kind="video") == []
 
 
-def test_an_uploaded_mp3_is_deleted_for_good_with_its_copies():
+def test_only_the_selected_mp3_is_deleted_even_for_matching_names_and_lengths():
     a = _stored("vid-mu", "mu-1", "夏日.mp3", 1000)
-    b = _stored("vid-mu", "mu-2", "夏日.mp3", 1000)   # the same song uploaded again
+    b = _stored("vid-mu", "mu-2", "夏日.mp3", 1000)
+    Path(b).write_bytes(b"y" * 1000)  # a different mix with exactly the same name and length
     c = _stored("vid-mu", "mu-3", "别的.mp3", 700)
     client = _client("vid-mu")
     assert {m["name"] for m in client.get("/api/v1/video-studio/music").json()} == {"夏日.mp3", "别的.mp3"}
     assert _client("vid-x").delete("/api/v1/video-studio/music/mu-1").status_code == 404
-    assert client.delete("/api/v1/video-studio/music/mu-1").json() == {"deleted": 2, "freed": 2000}
-    assert not os.path.exists(a) and not os.path.exists(b) and os.path.exists(c)
-    assert [m["name"] for m in client.get("/api/v1/video-studio/music").json()] == ["别的.mp3"]
+    assert client.delete("/api/v1/video-studio/music/mu-1").json() == {"deleted": 1, "freed": 1000}
+    assert not os.path.exists(a) and Path(b).read_bytes() == b"y" * 1000 and os.path.exists(c)
+    assert {m["id"] for m in client.get("/api/v1/video-studio/music").json()} == {"mu-2", "mu-3"}
     assert client.delete("/api/v1/video-studio/music/mu-1").status_code == 404

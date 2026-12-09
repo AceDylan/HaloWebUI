@@ -136,26 +136,21 @@ class MusicFile(BaseModel):
 @router.get("/music", response_model=list[MusicFile])
 async def get_music(limit: int = Query(default=12, ge=1, le=50), user=Depends(get_verified_user)):
     """The user's own MP3 uploads, newest first (an admin too sees only theirs): the music the
-    workbench can pick again. The same name and size uploaded twice is listed once."""
+    workbench can pick again. Each row is one specific upload, even for matching names/sizes."""
     with get_db() as db:
         rows = (
             db.query(File.id, File.filename, File.meta, File.created_at)
             .filter(File.user_id == user.id, File.path.isnot(None), File.filename.ilike("%.mp3"))
             .order_by(File.created_at.desc(), File.id.desc())
-            .limit(limit * 3)
+            .limit(limit)
             .all()
         )
-    music, seen = [], set()
+    music = []
     for row in rows:
         meta = row.meta if isinstance(row.meta, dict) else {}
         name = str(meta.get("name") or row.filename)
         size = int(meta.get("size") or 0)
-        if (name, size) in seen:
-            continue
-        seen.add((name, size))
         music.append(MusicFile(id=row.id, name=name, size=size, createdAt=int(row.created_at or 0) * 1000))
-        if len(music) >= limit:
-            break
     return music
 
 
@@ -176,24 +171,14 @@ async def delete_video(item_id: str, files: bool = False, user=Depends(get_verif
 
 @router.delete("/music/{file_id}")
 async def delete_music(file_id: str, user=Depends(get_verified_user)):
-    """Deletes an MP3 the user uploaded (「用以前上传的」), with its copies of the same name and
-    size, for good. Returns ``{"deleted": <files>, "freed": <bytes>}``."""
+    """Delete exactly the selected upload, never another mix with matching name/size."""
     from open_webui.utils.video_library import delete_owned_file
 
     with get_db() as db:
-        row = db.query(File.id, File.filename, File.meta).filter(File.id == file_id, File.user_id == user.id).first()
-        if row is None or not str(row.filename or "").lower().endswith(".mp3"):
+        row = db.query(File.id).filter(File.id == file_id, File.user_id == user.id, File.filename.ilike("%.mp3")).first()
+        if row is None:
             raise HTTPException(404, "音乐不存在")
-        meta = row.meta if isinstance(row.meta, dict) else {}
-        name, size = str(meta.get("name") or row.filename), int(meta.get("size") or 0)
-        same = [
-            r.id
-            for r in db.query(File.id, File.filename, File.meta).filter(File.user_id == user.id, File.filename.ilike("%.mp3")).all()
-            if str(((r.meta if isinstance(r.meta, dict) else {}) or {}).get("name") or r.filename) == name
-            and int(((r.meta if isinstance(r.meta, dict) else {}) or {}).get("size") or 0) == size
-        ]
-    freed = sum(delete_owned_file(user.id, fid) for fid in dict.fromkeys([file_id, *same]))
-    return {"deleted": len(set([file_id, *same])), "freed": freed}
+    return {"deleted": 1, "freed": delete_owned_file(user.id, file_id)}
 
 
 THUMB_CACHE_SECONDS = 7 * 24 * 3600

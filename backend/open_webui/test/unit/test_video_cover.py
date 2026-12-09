@@ -4,6 +4,7 @@ Throwaway SQLite database, schema from the app's own migrations (as test_video_l
 """
 
 import asyncio
+import hashlib
 import io
 import os
 import sys
@@ -30,7 +31,7 @@ from open_webui.models.image_studio import ImageStudioItemForm, ImageStudioItems
 from open_webui.routers import video_studio  # noqa: E402
 from open_webui.utils import video_cover  # noqa: E402
 from open_webui.utils.auth import get_verified_user  # noqa: E402
-from open_webui.utils.video_library import record_video, video_item_id  # noqa: E402
+from open_webui.utils.video_library import record_video  # noqa: E402
 
 
 class _User:
@@ -40,8 +41,9 @@ class _User:
 
 
 def _file(user_id: str, name: str = "笑一笑_歌词MV.mp4", size: int = 100) -> str:
-    item_id = record_video(user_id, file_id="f1", name=name, size=size, content_type="video/mp4", chat_id="c1")
-    assert item_id == video_item_id(name, size)
+    item_id = record_video(user_id, file_id="f1", name=name, size=size, content_type="video/mp4", chat_id="c1",
+                           message_id="m1", content_sha256=hashlib.sha256(b"test clip").hexdigest())
+    assert item_id
     return item_id
 
 
@@ -135,7 +137,8 @@ def test_a_cover_is_drawn_once_and_kept_when_the_video_is_filed_again(monkeypatc
     assert asyncio.run(video_cover.make(None, user, item_id)) is None
     assert calls == [item_id]
     # the same video fetched again (a reconnect) keeps its cover, with the newest file
-    record_video("vc-ann", file_id="f2", name="笑一笑_歌词MV.mp4", size=100, content_type="video/mp4", chat_id="c1")
+    record_video("vc-ann", file_id="f2", name="笑一笑_歌词MV.mp4", size=100, content_type="video/mp4", chat_id="c1",
+                           message_id="m1", content_sha256=hashlib.sha256(b"test clip").hexdigest())
     data = _data("vc-ann", item_id)
     assert data["fileId"] == "f2" and data["cover"] == "/api/v1/files/cover1/content"
     # 重新生成封面

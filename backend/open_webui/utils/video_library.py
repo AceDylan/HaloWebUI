@@ -8,12 +8,13 @@ them a page at a time however many pile up. The file stays where the chat shows 
 a video out of the library leaves the chat alone.
 
 One row per video, not per stored copy: a reply recovered after a reconnect fetches the
-same file again. Chat replies use name and size; runner imports also distinguish run,
-source path and content revision without exposing a host path in the library.
+same file again. New chat deliveries distinguish reply and uploaded bytes; runner imports
+retain their run/path/revision identity. Existing legacy name/size rows stay untouched.
 """
 
 import asyncio
 import hashlib
+import json
 import logging
 import os
 import re
@@ -29,9 +30,29 @@ VIDEO_KIND = "video"
 VIDEO_ORIGINS = ("hermes", "runner")
 
 
-def video_item_id(name: str, size: int) -> str:
-    digest = hashlib.sha1(f"{name}\0{int(size or 0)}".encode("utf-8")).hexdigest()
-    return f"video_{digest[:24]}"
+class DigestingUpload:
+    """Hash bytes as storage reads the upload in chunks; no second read or full-video copy."""
+
+    def __init__(self, stream):
+        self.stream = stream
+        self.digest = hashlib.sha256()
+
+    def read(self, size=-1):
+        data = self.stream.read(size)
+        self.digest.update(data)
+        return data
+
+
+def _delivery_id(*, file_id, name, chat_id, message_id, origin, run, content_sha256):
+    run_id = (run or {}).get("run_id")
+    # Only deliveries that can be attributed to the same reply/run may share a cover.
+    # For incomplete provenance a second row is safer than overwriting a different cut.
+    if (run_id or (chat_id and message_id)) and re.fullmatch(r"[0-9a-f]{64}", content_sha256 or ""):
+        parts = ["delivery-v1", origin, chat_id, message_id, run_id, name, content_sha256]
+    else:
+        parts = ["file-v1", file_id]
+    payload = json.dumps(parts, separators=(",", ":"), ensure_ascii=False).encode()
+    return "video_" + hashlib.sha256(payload).hexdigest()
 
 
 def _run_fields(run: Optional[dict]) -> dict:
@@ -58,11 +79,17 @@ def video_form(
     origin: str = "hermes",
     created_at_ms: Optional[int] = None,
     run: Optional[dict] = None,
+    message_id: Optional[str] = None,
+    content_sha256: Optional[str] = None,
 ) -> ImageStudioItemForm:
     name = os.path.basename(str(name or "").strip()) or "video.mp4"
     # Only the authenticated runner importer supplies this server-computed identity.
     source_key = (run or {}).get("_artifact_key", "") if origin == "runner" else ""
-    item_id = f"video_{source_key}" if re.fullmatch(r"[a-f0-9]{40}", source_key or "") else video_item_id(name, size)
+    if isinstance(source_key, str) and re.fullmatch(r"[a-f0-9]{40}", source_key):
+        item_id = f"video_{source_key}"
+    else:
+        item_id = _delivery_id(file_id=file_id, name=name, chat_id=chat_id, message_id=message_id,
+                               origin=origin, run=run, content_sha256=content_sha256)
     data = {
         "id": item_id,
         "fileId": file_id,

@@ -2025,8 +2025,15 @@ def _store_generated_file(request, user, metadata, name: str, data, content_type
     name = os.path.basename(str(name or "").strip()) or "file"
     file_id = str(uuid.uuid4())
     stream = data if hasattr(data, "read") else io.BytesIO(data)
-    size, path = Storage.upload_file(stream, f"{file_id}_{name}")
+    is_video = media_kind(content_type, name) == "video"
     origin = metadata.get("media_origin") or "hermes"
+    run = metadata.get("video_run") or {}
+    digesting = None
+    if is_video and not (origin == "runner" and run.get("_artifact_key")):
+        from open_webui.utils.video_library import DigestingUpload
+
+        digesting = DigestingUpload(stream)
+    size, path = Storage.upload_file(digesting or stream, f"{file_id}_{name}")
     Files.insert_new_file(
         user.id,
         FileForm(
@@ -2045,7 +2052,7 @@ def _store_generated_file(request, user, metadata, name: str, data, content_type
             },
         ),
     )
-    if media_kind(content_type, name) == "video":
+    if is_video:
         from open_webui.utils import video_cover
         from open_webui.utils.video_library import record_video
 
@@ -2057,7 +2064,9 @@ def _store_generated_file(request, user, metadata, name: str, data, content_type
             content_type=content_type,
             chat_id=metadata.get("chat_id"),
             origin=origin,
-            run=metadata.get("video_run"),
+            run=run,
+            message_id=metadata.get("message_id"),
+            content_sha256=digesting.digest.hexdigest() if digesting else None,
         )
         video_cover.start(request, user, item_id)
     return f"/api/v1/files/{file_id}/content"

@@ -2,7 +2,7 @@
 	/**
 	 * 参数舱: what only the user knows about the video — frame, length, voice, subtitles — and who
 	 * makes it where, as one instrument table (a label column, the options beside it). Everything
-	 * else (做法, pace, hook, choreography, JIZURA, MV form) is the maker's call (video-brief.ts).
+	 * else (做法, hook, choreography, JIZURA, MV form) is the maker's call (video-brief.ts).
 	 */
 	import './studio-deck.css';
 	import type { PcState, PcStatus } from '$lib/apis/video-studio';
@@ -11,6 +11,7 @@
 		VIDEO_LENGTHS,
 		VIDEO_MAKERS,
 		VIDEO_PLACES,
+		VIDEO_RHYTHMS,
 		VIDEO_SUBTITLE_STYLES,
 		VIDEO_VOICES,
 		clockLabel,
@@ -63,13 +64,23 @@
 		<div class="vp-opts">
 			{#each VIDEO_FRAMES as f (f.key)}
 				<button type="button" class={settings.frame === f.key ? chipOn : chip} on:click={() => set({ frame: f.key })} title={f.size} data-video-frame={f.key}>
-					{f.label} <span class="vp-num">{f.key}</span>{#if f.tag}<span class="opacity-70">· {f.tag}</span>{/if}
+					{f.label} <span class="vp-num">{f.key}</span>
 				</button>
 			{/each}
 		</div>
 	</div>
 
 	{#if !mv}
+		<div class="vp-row">
+			<span class="vp-label">剪辑节奏</span>
+			<div class="vp-opts" role="group" aria-label="剪辑节奏">
+				{#each VIDEO_RHYTHMS as rhythm (rhythm.key)}
+					<button type="button" class={(settings.rhythm ?? 'auto') === rhythm.key ? chipOn : chip}
+						aria-pressed={(settings.rhythm ?? 'auto') === rhythm.key} title={rhythm.hint}
+						on:click={() => set({ rhythm: rhythm.key })} data-video-rhythm={rhythm.key}>{rhythm.label}</button>
+				{/each}
+			</div>
+		</div>
 		<div class="vp-row">
 			<span class="vp-label">时长</span>
 			<div class="vp-opts">
@@ -180,7 +191,9 @@
 	<p class="vp-note" data-video-auto-note>
 		{mv
 			? '画风、分屏还是全屏动画、JIZURA 动效基调由制作者按歌词和歌曲情绪自动选。'
-			: `做法、节奏、开场钩子、动画编排和画风由制作者按剧本自动选${settings.frame === '9:16' ? '；竖屏自动按抖音爆款规格做（双钩子、快切、安全区）' : ''}。`}
+			: settings.rhythm === 'calm' || settings.rhythm === 'brisk'
+				? VIDEO_RHYTHMS.find((r) => r.key === settings.rhythm)?.hint
+				: `做法、节奏、开场钩子、动画编排和画风由制作者按剧本自动选${settings.frame === '9:16' ? '；竖屏自动按抖音爆款规格做（双钩子、快切、安全区）' : ''}。`}
 	</p>
 </div>
 

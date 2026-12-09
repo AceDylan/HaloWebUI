@@ -2,7 +2,7 @@
 	// 变更与部署: what a team working on a project changed on its own branch — commits per task,
 	// files with +/−, a file's diff on demand — plus one-click & automatic merge → push → CI →
 	// deploy → cleanup, and granular manual actions.
-	import { onDestroy } from 'svelte';
+	import { onMount } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import ConfirmDialog from '$lib/components/common/ConfirmDialog.svelte';
 	import {
@@ -29,8 +29,12 @@
 	let error = '';
 	let loading = false;
 	let busy = '';
-	let open: Record<string, string | null> = {};
-	let loadingDiff: Record<string, boolean> = {};
+	type DiffRow = { text?: string; newer?: string; error?: string; request?: number };
+	let open = new Map<string, DiffRow>();
+	let requestId = 0;
+	let loadId = 0;
+	let activeTeam: string;
+	let mounted = false;
 	let confirmMerge = false;
 	let confirmPushBase = false;
 	let confirmDiscard = false;
@@ -58,52 +62,117 @@
 		!!project?.base_branch &&
 		(deploy?.status === 'interrupted' || (!!data?.available && hasChanges) || (!!project?.merged_at && deploy?.status === 'failed'));
 
-	const load = async () => {
-		loading = true;
-		try {
-			data = await getTeamChanges(localStorage.token, teamId);
-			error = '';
-		} catch (e) {
-			error = `${e?.message ?? e}`;
-		} finally {
-			loading = false;
-		}
-		if (timer) clearTimeout(timer);
-		// Poll briskly while pushing/deploying; gently while members are still editing.
-		if (data?.deploy?.status === 'running') {
-			timer = setTimeout(load, 3000);
-		} else if (!finished) {
-			timer = setTimeout(load, 20000);
-		}
+	const put = (path: string, row: DiffRow) => {
+		open = new Map(open).set(path, row);
 	};
 
-	$: teamId, phase, load();
-	onDestroy(() => timer && clearTimeout(timer));
-
-	const toggle = async (path: string) => {
-		if (open[path] !== undefined && open[path] !== null) {
-			open = { ...open, [path]: null };
-			return;
-		}
-		loadingDiff = { ...loadingDiff, [path]: true };
+	// Keep the reviewer's place: a poll stages a changed patch; an explicit refresh applies it.
+	const readDiff = async (path: string, apply: boolean) => {
+		const row = open.get(path);
+		if (!row || (row.request && !apply)) return;
+		const request = ++requestId;
+		put(path, { ...row, request });
 		try {
 			const res = await getTeamChangeDiff(localStorage.token, teamId, path);
-			open = { ...open, [path]: res.diff || '（没有文本差异）' };
+			const current = open.get(path);
+			if (!mounted || current?.request !== request) return;
+			const text = res.diff || '（没有文本差异）';
+			put(path, apply || current.text === undefined
+				? { text }
+				: { text: current.text, newer: text === current.text ? undefined : text });
 		} catch (e) {
-			toast.error(`${e?.message ?? e}`);
-		} finally {
-			loadingDiff = { ...loadingDiff, [path]: false };
+			const current = open.get(path);
+			if (mounted && current?.request === request) {
+				put(path, { ...current, request: undefined, error: e instanceof Error ? e.message : String(e) });
+			}
 		}
 	};
+
+	const toggle = (path: string) => {
+		if (open.has(path)) {
+			open.delete(path);
+			open = new Map(open);
+		} else {
+			put(path, {});
+			void readDiff(path, true);
+		}
+	};
+
+	const clearTimer = () => {
+		if (timer !== null) clearTimeout(timer);
+		timer = null;
+	};
+
+	const hidden = () => document.visibilityState === 'hidden';
+
+	const load = async (applyDiffs = false) => {
+		clearTimer();
+		if (!mounted || hidden()) return;
+		const seq = ++loadId;
+		const current = () => mounted && seq === loadId;
+		loading = true;
+		try {
+			const next = await getTeamChanges(localStorage.token, teamId);
+			if (!current()) return;
+			data = next;
+			error = '';
+			const paths = new Set(next.available ? next.files?.map((file) => file.path) : []);
+			open = new Map([...open].filter(([path]) => paths.has(path)));
+			// Numstat can stay identical across edits. Check only expanded files, one at a time.
+			for (const path of [...open.keys()]) {
+				if (!current() || hidden()) break;
+				await readDiff(path, applyDiffs);
+			}
+		} catch (e) {
+			if (current()) error = e instanceof Error ? e.message : String(e);
+		} finally {
+			if (current()) {
+				loading = false;
+				const delay = data?.deploy?.status === 'running' ? 3000 : finished ? 0 : 20000;
+				if (delay && !hidden()) timer = setTimeout(() => load(), delay);
+			}
+		}
+	};
+
+	const syncTeam = (id: string) => {
+		if (id !== activeTeam) {
+			++loadId;
+			activeTeam = id;
+			data = null;
+			error = '';
+			open = new Map();
+		}
+		void load();
+	};
+
+	// Re-read the same team's final state on a phase transition without closing its diffs.
+	$: if (mounted) {
+		phase;
+		syncTeam(teamId);
+	}
+
+	onMount(() => {
+		mounted = true;
+		const visibilityChanged = () => {
+			if (hidden()) clearTimer();
+			else void load();
+		};
+		document.addEventListener('visibilitychange', visibilityChanged);
+		return () => {
+			mounted = false;
+			clearTimer();
+			document.removeEventListener('visibilitychange', visibilityChanged);
+		};
+	});
 
 	const act = async (name: string, fn: () => Promise<unknown>, ok: string) => {
 		busy = name;
 		try {
 			await fn();
 			toast.success(ok);
-			await load();
+			await load(true);
 		} catch (e) {
-			toast.error(`${e?.message ?? e}`);
+			toast.error(e instanceof Error ? e.message : String(e));
 		} finally {
 			busy = '';
 		}
@@ -469,7 +538,8 @@
 						type="button"
 						class="tm-btn-ghost ml-auto !py-1.5 !text-xs"
 						disabled={loading}
-						on:click={load}>{loading ? '刷新中…' : '刷新'}</button
+						data-changes-refresh
+						on:click={() => load(true)}>{loading ? '刷新中…' : '刷新'}</button
 					>
 				</div>
 			{/if}
@@ -508,11 +578,12 @@
 				{:else}
 					<ul class="flex flex-col gap-1" data-changes-files>
 						{#each files as f (f.path)}
+							{@const row = open.get(f.path)}
 							<li class="tm-card-quiet overflow-hidden">
 								<button
 									type="button"
 									class="flex w-full min-w-0 items-center gap-2 px-3 py-2 text-left text-xsm"
-									aria-expanded={!!open[f.path]}
+									aria-expanded={!!row}
 									on:click={() => toggle(f.path)}
 									data-changes-file={f.path}
 								>
@@ -530,13 +601,25 @@
 											>−{f.removed}</span
 										>
 									{/if}
-									{#if loadingDiff[f.path]}<span class="tm-shimmer shrink-0 text-2xs">…</span
+									{#if row?.request}<span class="tm-shimmer shrink-0 text-2xs">…</span
 										>{/if}
 								</button>
-								{#if open[f.path]}
+								{#if row?.error}
+									<div class="px-3 py-1 text-xs text-amber-700 dark:text-amber-300" role="status">
+										差异刷新失败：{row.error}
+										<button class="underline" type="button" on:click={() => readDiff(f.path, true)}>重试</button>
+									</div>
+								{/if}
+								{#if row?.newer !== undefined}
+									<button type="button" class="px-3 py-1 text-xs text-sky-700 hover:underline dark:text-sky-300"
+										data-changes-new-diff on:click={() => put(f.path, { ...row, text: row.newer, newer: undefined })}>
+										有新修改，查看最新差异
+									</button>
+								{/if}
+								{#if row?.text}
 									<pre
 										class="tm-scroll max-h-[28rem] overflow-auto border-t px-0 py-1 font-mono text-[11.5px] leading-[1.55] tm-hairline"
-										data-changes-diff>{#each open[f.path]?.split('\n') ?? [] as line}<div
+										data-changes-diff>{#each row.text.split('\n') as line}<div
 												class="whitespace-pre px-3 {lineClass(line)}">{line ||
 													' '}</div>{/each}</pre>
 								{/if}

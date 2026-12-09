@@ -113,6 +113,89 @@ describe('ChangesView', () => {
 		expect(lines[2].className).toContain('emerald');
 	});
 
+	it('the refresh button rereads expanded files even when numstat stays the same', async () => {
+		api.getTeamChangeDiff.mockResolvedValueOnce({ diff: '+first' }).mockResolvedValue({ diff: '+second' });
+		await mount({ teamId: 'team-1', phase: 'completed' });
+		target.querySelector('[data-changes-file="app.py"]').click();
+		await sleep(0);
+		target.querySelector('[data-changes-refresh]').click();
+		await sleep(0);
+		expect(target.querySelector('[data-changes-diff]').textContent).toBe('+second');
+		expect(api.getTeamChangeDiff.mock.calls).toEqual([
+			['tok', 'team-1', 'app.py'],
+			['tok', 'team-1', 'app.py']
+		]);
+	});
+
+	it('stages a fresh diff while reading and stops polling in a hidden tab', async () => {
+		api.getTeamChangeDiff.mockResolvedValue({ diff: '+old' });
+		await mount({ teamId: 'team-1', phase: 'completed' });
+		target.querySelector('[data-changes-file="app.py"]').click();
+		await sleep(0);
+		const visibility = Object.getOwnPropertyDescriptor(document, 'visibilityState');
+		const setVisible = (state: 'visible' | 'hidden') => {
+			Object.defineProperty(document, 'visibilityState', { value: state, configurable: true });
+			document.dispatchEvent(new (window as any).Event('visibilitychange'));
+		};
+		vi.useFakeTimers();
+		try {
+			app.$set({ phase: 'running' });
+			await vi.advanceTimersByTimeAsync(0);
+			api.getTeamChangeDiff.mockResolvedValue({ diff: '+new' });
+			await vi.advanceTimersByTimeAsync(20000);
+			expect(target.querySelector('[data-changes-diff]').textContent).toBe('+old');
+			target.querySelector('[data-changes-new-diff]').click();
+			await vi.advanceTimersByTimeAsync(0);
+			expect(target.querySelector('[data-changes-diff]').textContent).toBe('+new');
+			setVisible('hidden');
+			const count = api.getTeamChanges.mock.calls.length;
+			await vi.advanceTimersByTimeAsync(60000);
+			expect(api.getTeamChanges).toHaveBeenCalledTimes(count);
+			setVisible('visible');
+			await vi.advanceTimersByTimeAsync(0);
+			expect(api.getTeamChanges).toHaveBeenCalledTimes(count + 1);
+			expect(api.getTeamChangeDiff.mock.calls.every((args) => args[2] === 'app.py')).toBe(true);
+		} finally {
+			app.$destroy();
+			app = null;
+			if (visibility) Object.defineProperty(document, 'visibilityState', visibility);
+			else Reflect.deleteProperty(document, 'visibilityState');
+			vi.useRealTimers();
+		}
+	});
+
+	it('a late diff cannot reopen a collapsed row or overwrite the next team', async () => {
+		let finish!: (value: { diff: string }) => void;
+		api.getTeamChangeDiff.mockImplementation(() => new Promise((r) => { finish = r; }));
+		await mount({ teamId: 'old', phase: 'completed' });
+		const select = () => target.querySelector('[data-changes-file="app.py"]').click();
+		select();
+		select();
+		finish({ diff: '+collapsed' });
+		await sleep(0);
+		expect(target.querySelector('[data-changes-diff]')).toBeFalsy();
+		select();
+		const finishOld = finish;
+		app.$set({ teamId: 'next' });
+		await sleep(0);
+		select();
+		finish({ diff: '+current' });
+		finishOld({ diff: '+obsolete' });
+		await sleep(0);
+		expect(target.querySelector('[data-changes-diff]').textContent).toBe('+current');
+	});
+
+	it('keeps the last readable patch and labels it when refreshing the file fails', async () => {
+		api.getTeamChangeDiff.mockResolvedValueOnce({ diff: '+last good' }).mockRejectedValueOnce(new Error('offline'));
+		await mount({ teamId: 'team-1', phase: 'completed' });
+		target.querySelector('[data-changes-file="app.py"]').click();
+		await sleep(0);
+		target.querySelector('[data-changes-refresh]').click();
+		await sleep(0);
+		expect(target.querySelector('[data-changes-diff]').textContent).toBe('+last good');
+		expect(target.textContent).toContain('差异刷新失败：offline');
+	});
+
 	it('offers merge / push only once the team is over, and merges only after confirming', async () => {
 		await mount({ teamId: 'team-1', phase: 'running' });
 		expect(target.querySelector('[data-changes-merge]')).toBeFalsy();

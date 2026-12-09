@@ -220,6 +220,7 @@ describe('normalizeVideoSettings', () => {
 				v: 2
 			})
 		).toEqual({
+			rhythm: 'auto',
 			frame: '1:1',
 			seconds: 90,
 			voice: '',
@@ -549,7 +550,7 @@ describe('publishing standard, split-jizura and MP3 做 MV', () => {
 		});
 	});
 
-	it('packages every 9:16 video for Douyin, picking the hook itself, and no other frame', () => {
+	it('keeps legacy auto rhythm: only portrait receives Douyin packaging', () => {
 		expect(VIDEO_LENGTHS).toContain(45);
 		const onSub = buildVideoBrief({ ...base, frame: '9:16', subtitles: true });
 		expect(onSub).toContain('## 抖音爆款规格');
@@ -568,6 +569,27 @@ describe('publishing standard, split-jizura and MP3 做 MV', () => {
 		}
 		// a v2 「抖音优化 off」 on a 9:16 video is no longer a choice
 		expect(normalizeVideoSettings({ douyin: false, hook: 'pain' })).toEqual(DEFAULT_VIDEO_SETTINGS);
+	});
+
+	it('decouples an explicit rhythm from composition across enhancement and maker prompts', () => {
+		const music = { name: '雨声.mp3', seconds: 90 };
+		for (const frame of ['9:16', '16:9', '1:1'] as const) {
+			const calm = { ...base, frame, rhythm: 'calm' as const, music };
+			for (const text of [videoSettingsText(calm), buildVideoBrief(calm), buildVideoBrief(calm, true)]) {
+				expect(text).toContain('节奏密度：舒缓（已指定）');
+				expect(text).not.toMatch(/抖音爆款|双钩子|防划走|1.5–3 秒|快节奏饱满|快节奏按约 4 字/);
+				expect(text.includes('竖屏安全区')).toBe(frame === '9:16');
+			}
+			const brisk = { ...calm, rhythm: 'brisk' as const };
+			expect(videoSettingsText(brisk)).toContain('抖音爆款优化：用户选短视频快剪');
+			const brief = buildVideoBrief(brisk);
+			expect(brief).toContain('黄金 3 秒双钩子');
+			expect(brief.includes('抖音 9:16 安全区')).toBe(frame === '9:16');
+		}
+		const mv = { ...base, music, kind: 'mv' as const };
+		expect(buildVideoBrief({ ...mv, rhythm: 'calm' })).toBe(buildVideoBrief(mv));
+		expect(normalizeVideoSettings({ rhythm: 'slowish' }).rhythm).toBe('auto');
+		expect(normalizeVideoSettings(JSON.parse(serializeVideoSettings({ ...DEFAULT_VIDEO_SETTINGS, rhythm: 'calm' }))).rhythm).toBe('calm');
 	});
 
 	it('defaults to fast, dense pacing and director-grade choreography, chosen by the maker, fitting 3600-char drafts under 8000 chars', () => {

@@ -450,6 +450,22 @@ def test_video_enhance_prompt_covers_douyin_viral_optimization():
     assert "【动画封面建议】" in system
 
 
+def test_explicit_calm_rhythm_reaches_both_the_writer_and_reviewer_for_any_frame():
+    for frame in ("9:16", "16:9", "1:1"):
+        settings = f"- 画幅：{frame}\n- 节奏密度：舒缓（已指定）。用长镜头、慢运镜和有意的留白。"
+        writer = prep.enhance_messages("video", "拍一碗面", settings, sources=[], conclusion="")
+        reviewer = prep.review_messages("拍一碗面", settings, "热气慢慢升起")
+        for messages in (writer, reviewer):
+            system = messages[0]["content"]
+            assert "Give shots time to develop" in system and "not a fixed shot count" in system
+            assert not any(term in system for term in ("DUAL HOOK", "FAST CUTS", "1.5–3 s", "INTERACTION CTA", "a real 0–3 s hook"))
+            assert settings in messages[1]["content"]
+    assert "intentional pauses" in reviewer[0]["content"]
+    # Looking up the setting must never be triggered by the idea, or a previously generated draft.
+    legacy = prep.review_messages(settings, "- 画幅：竖屏 9:16", settings)
+    assert "a real 0–3 s hook" in legacy[0]["content"]
+
+
 def test_video_enhanced_limit_allows_complete_long_form_director_brief():
     assert prep.ENHANCED_MAX_CHARS["video"] == 3600
     long_brief = "【核心创意与视觉母题】\n" + ("分镜内容" * 800) + "\n【动画封面建议】别怕没发生的事"

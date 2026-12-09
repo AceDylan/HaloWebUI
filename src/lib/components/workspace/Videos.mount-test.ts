@@ -970,7 +970,7 @@ describe('Videos 制作任务', () => {
 		expect(block.querySelector(`[data-video-task-pc-copy]`)).toBeTruthy();
 	});
 
-	it('asks only what the user knows: 做法, pace, hook, choreography, JIZURA and Douyin packaging are automatic', async () => {
+	it('defaults to automatic rhythm and ignores the legacy control values', async () => {
 		api.getVideoPage.mockResolvedValue({ items: [], next: null });
 		// choices stored by the old page are dropped, not shown or sent
 		localStorage.setItem(
@@ -1016,6 +1016,26 @@ describe('Videos 制作任务', () => {
 		await sleep(10);
 		expect(brief()).not.toContain('## 抖音爆款规格');
 		expect(target.querySelector('[data-video-launch]').textContent).not.toContain('抖音优化');
+	});
+
+	it('submits a calm portrait from the workbench without adding fast hooks in enhancement or handoff', async () => {
+		api.getVideoPage.mockResolvedValue({ items: [], next: null });
+		const target = await mount();
+		await typeIdea(target, '睡前听雨');
+		expect(target.querySelectorAll('[data-video-rhythm]')).toHaveLength(3);
+		target.querySelector('[data-video-rhythm="calm"]').click();
+		await sleep(10);
+		expect(target.querySelector('[data-video-rhythm="calm"]').getAttribute('aria-pressed')).toBe('true');
+		expect(target.querySelector('[data-video-launch]').textContent).not.toContain('抖音优化');
+		const preview = target.querySelector('[data-video-brief] pre').textContent;
+		target.querySelector('[data-video-workbench]').dispatchEvent(new Event('submit'));
+		await sleep(30);
+		for (const text of [preview, prepApi.startStudioPrep.mock.calls[0][1].settings, sent().text]) {
+			expect(text).toContain('9:16');
+			expect(text).toContain('节奏密度：舒缓（已指定）');
+			expect(text).not.toMatch(/抖音爆款|双钩子|1.5–3 秒|防划走/);
+		}
+		expect(JSON.parse(localStorage.getItem('halo.videoStudio.settings')).rhythm).toBe('calm');
 	});
 
 	it('offers the old boxed subtitles next to the default cinema style', async () => {

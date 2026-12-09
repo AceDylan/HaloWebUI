@@ -1,6 +1,6 @@
 // The video studio (/workspace/videos): what you want, how it should look and who makes it,
 // written as one brief for Hermes or a runner. The page asks only what the user alone knows —
-// the request, files and music, frame, length, voice, subtitles, who makes it and where
+// the request, files and music, frame, an optional pacing override, length, voice, subtitles, who makes it and where
 // (2026-12-05). Everything a model judges better from the content is written as 自动 and decided by
 // 提示词增强 or the maker: 做法, pace, the opening hook, the choreography, JIZURA, the MV's layout and
 // — since 2026-12-06 — the art direction, which the maker picks from the final script (no style
@@ -17,6 +17,15 @@ export const VIDEO_SUBTITLE_STYLES: { key: VideoSubtitleStyle; label: string }[]
 ];
 
 export type VideoFrameKey = '16:9' | '9:16' | '1:1';
+export type VideoRhythm = 'auto' | 'brisk' | 'calm';
+export const VIDEO_RHYTHMS: { key: VideoRhythm; label: string; hint: string }[] = [
+	{ key: 'auto', label: '沿用默认', hint: '保持原有制作规则：竖屏按短视频包装，其他画幅按内容选节奏' },
+	{ key: 'brisk', label: '短视频快剪', hint: '任何画幅都用快剪节奏：开场钩子、紧凑转场' },
+	{ key: 'calm', label: '舒缓', hint: '任何画幅都允许长镜头、慢运镜和自然留白' }
+];
+type RhythmSelection = { rhythm?: VideoRhythm; frame: VideoFrameKey };
+export const usesShortFormPacing = ({ rhythm = 'auto', frame }: RhythmSelection) =>
+	rhythm === 'brisk' || (rhythm === 'auto' && frame === '9:16');
 /** 配音: 自动 (the maker picks the voice from the content), a male or a female voice, none. */
 export type VideoVoice = 'auto' | 'male' | 'female' | '';
 /** '' is Hermes itself; the rest are runners, started by the command in front of the brief. */
@@ -35,8 +44,8 @@ export type VideoMusicFit = 'full' | 'trim';
  * off — the skill's `pc-video`), or the server. Pictures, narration and the chat stay on the server. */
 export type VideoPlace = 'pc' | 'server';
 
-export const VIDEO_FRAMES: { key: VideoFrameKey; label: string; size: string; tag?: string }[] = [
-	{ key: '9:16', label: '竖屏', size: '1080×1920', tag: '抖音' },
+export const VIDEO_FRAMES: { key: VideoFrameKey; label: string; size: string }[] = [
+	{ key: '9:16', label: '竖屏', size: '1080×1920' },
 	{ key: '16:9', label: '横屏', size: '1920×1080' },
 	{ key: '1:1', label: '方形', size: '1080×1080' }
 ];
@@ -88,7 +97,16 @@ export const MV_LYRICS_MAX = 4000;
 
 /** 发布标准: every video is animation-first and made to be published — never pure text motion,
  * never simplistic stills, holding people from frame 0 to the end. */
-export const publishLines = (place: VideoPlace, compact = false) => compact ? [
+const coverLine = (place: VideoPlace) => place === 'server'
+		? '- 封面：交付前按技能 video-studio「封面」一节运行 scripts/cover.py all，依据首帧画好与本片画风一致的封面并放进视频第 0 帧'
+		: '- 封面：交付前按技能 video-studio「封面」一节，依据首帧画好与本片画风一致的封面并放进视频第 0 帧（pc-video deliver 会自动做；改在服务器做时运行 scripts/cover.py all，技能「生成位置」说明怎样再同步到电脑）';
+
+export const publishLines = (place: VideoPlace, compact = false, calm = false) => calm ? [
+	'',
+	'## 发布标准（舒缓）',
+	'- 从一个明确、缓慢变化的画面起笔，允许呼吸与停留；镜头和声音随主题自然过渡、收束，不以切镜频率、互动引导或台词密度验收。技能中默认的快节奏与此设置冲突时以本次舒缓为准；画质、可读性、封面和交付规范照常。',
+	coverLine(place)
+] : compact ? [
 	'',
 	'## 发布标准（默认要求，每个视频都要做到）',
 	'- 按技能 video-studio「发布标准」逐条做到：动画优先、不做纯文字动效或单图干放大、0.5 秒内钩人、旁白写足、快节奏变景别、高潮与利落收尾；交付前按技能「封面」把封面放进视频第 0 帧'
@@ -101,9 +119,7 @@ export const publishLines = (place: VideoPlace, compact = false) => compact ? [
 	'- 快节奏饱满推进（拒绝慢拖与注水）：除非按题材改用舒缓节奏，否则按时长把旁白与内容写足，任何画面静止不超过 1.5 秒、同一构图停留不超过 3 秒（舒缓模式不超过 4 秒），严禁 >1.5 秒冷场空白或机械均分等长镜头',
 	'- 动画要贴内容与景别跳跃：每 1.5–3 秒通过特写/中景/全景切换、双世界反差或物件运转推进叙事，每 10–15 秒给一个小反转或新场景，中段（35–45%）埋防划走微悬念',
 	'- 高潮与利落收尾：节奏紧咬音乐鼓点或旁白，约 60–75% 处放最有冲击力的动画反转高潮；结尾 2–3 秒内回扣开场意象并收在一个仍有微动的完整构图上（带一句自然评论/收藏引导，戛然而止不拖泥带水）',
-	place === 'server'
-		? '- 封面：交付前按技能 video-studio「封面」一节运行 scripts/cover.py all，依据首帧画好与本片画风一致的封面并放进视频第 0 帧'
-		: '- 封面：交付前按技能 video-studio「封面」一节，依据首帧画好与本片画风一致的封面并放进视频第 0 帧（pc-video deliver 会自动做；改在服务器做时运行 scripts/cover.py all，技能「生成位置」说明怎样再同步到电脑）'
+	coverLine(place)
 ];
 
 /** 做法, decided from the content (提示词增强 or the maker) and named in the delivery. */
@@ -112,14 +128,17 @@ const recipeLine = (forMaker: boolean) =>
 		? '- 做法：自动——按技能「Recipes」选一种并在交付说明写明：剧情动画（默认）、绘本动画、动态图解（原理与数据）、素材精剪（要剪进成片的视频）、分屏混搭（强节奏短片）'
 		: '- 做法：自动（剧情动画、绘本动画、动态图解、素材精剪或分屏混搭，按内容选）';
 
-/** Pace: fast and dense by default (the user's rule, 2026-11-22); calm only when the subject is.
- * A 9:16 video's opening and cut rhythm are in 抖音爆款规格, so they are not repeated here. */
-export const paceLines = (forMaker = false, douyin = false): string[] =>
-	forMaker
+/** Explicit rhythm applies to every frame; auto retains the previous content/portrait defaults. */
+export const paceLines = (forMaker = false, douyin = false, rhythm: VideoRhythm = 'auto'): string[] => {
+	// This settings label also selects the matching writer/reviewer policy in studio_prep.py.
+	if (rhythm === 'calm') return ['- 节奏密度：舒缓（已指定）。用长镜头、慢运镜和有意的留白，按情绪而非固定秒数换景；不按画幅改变节奏。'];
+	if (rhythm === 'brisk') return ['- 节奏密度：短视频快剪（已指定）。以紧凑的镜头和清晰的开场推动内容，所有画幅执行相同节奏。'];
+	return forMaker
 		? [
 				`- 节奏密度（自动，默认快节奏 · 爆款高密）：${douyin ? '' : '① 零前奏空等：0.3–0.8 秒内第一句钩子台词与动态画面同步爆发，严禁 3–10 秒无台词空开场；'}② 旁白写足不注水：配音密度约 3.8–4.8 字/秒（30秒约120–145字、60秒约230–280字、2分40秒约580–720字），语速 "+0%"（最多 "+5%"，Gemini TTS / CosyVoice 本身约 5 字/秒，再提速会变平），每个场景的 say 写成以。？！结尾的完整句，film.py 启用 "tight": true（保留句间自然停顿、不额外加空白），句间停顿 ≤ 0.4 秒、全片严禁 >1.5 秒无声空白段；${douyin ? '' : '③ 每 1.5–3 秒切换景别，每 10–15 秒一个小案例/小反转，中段（35–45%）埋防划走微悬念；'}只有题材明显是抒情、治愈或睡前时才改舒缓（3–5 秒运镜、语速 "+0%"、允许 1.5–2.5 秒留白），并写明`
 			]
 		: ['- 节奏密度：自动（默认快节奏：0.5s开声、1.5–3s换景、约4字/秒无>1.5s空白；抒情治愈题材可舒缓）'];
+};
 
 /** Choreography: the director picks the device that fits the subject. */
 export const creativeLines = (forMaker = false): string[] =>
@@ -129,16 +148,17 @@ export const creativeLines = (forMaker = false): string[] =>
 			]
 		: ['- 动画编排：自动（视觉隐喻、反差双世界、多幕共鸣或一镜变形，按题材选）'];
 
-/** 抖音爆款规格 for a vertical video (9:16 is made for Douyin): the hook is chosen from the content;
+/** 抖音爆款规格 for a selected short-form edit (also the legacy automatic portrait default): the hook is chosen from the content;
  * burned-in subtitles keep on-screen text minimal. */
 export const douyinLines = (
-	opts: Pick<VideoBriefOptions, 'frame' | 'subtitles'>,
+	opts: Pick<VideoBriefOptions, 'frame' | 'subtitles' | 'rhythm'>,
 	forMaker = false
 ): string[] => {
-	if (opts.frame !== '9:16') return [];
+	if (!usesShortFormPacing(opts)) return opts.frame === '9:16' ? ['- 竖屏安全区：主体、字幕避开右侧按钮和底部操作栏。'] : [];
+	const portrait = opts.frame === '9:16';
 	if (!forMaker) {
 		return [
-			`- 抖音爆款优化：竖屏自动开启（0–3秒双钩子按题材自动选；1.5–3秒快切、旁白饱满；中段防流失悬念；9:16 安全区；${opts.subtitles ? '已有字幕不堆文字动效；' : '动画为主短标题克制；'}拟 6–10 字动画封面标题）`
+			`- 抖音爆款优化：${opts.rhythm === 'brisk' ? '用户选短视频快剪' : '竖屏自动开启'}（0–3秒双钩子按题材自动选；1.5–3秒快切、旁白饱满；中段防流失悬念；${portrait ? '9:16 安全区；' : ''}${opts.subtitles ? '已有字幕不堆文字动效；' : '动画为主短标题克制；'}拟 6–10 字动画封面标题）`
 		];
 	}
 	return [
@@ -153,7 +173,7 @@ export const douyinLines = (
 			: [
 					'- 无字幕轻排版：未开烧录字幕时，仅把极少量关键短句克制融入动画构图，画面主体仍必须是生动动画场景，绝不退化成纯文字视频'
 				]),
-		'- 抖音 9:16 安全区（硬规范）：顶部留 12%（状态/搜索栏）、右侧留 14%（点赞/评论/收藏/转发按钮列）、底部留 22%（作者名/标题/进度条）；动画主角焦点与字幕严格放在安全区内（X: 6%–84%，Y: 14%–76%），字幕清晰易读不挡角色表情',
+		...(portrait ? ['- 抖音 9:16 安全区（硬规范）：顶部留 12%（状态/搜索栏）、右侧留 14%（点赞/评论/收藏/转发按钮列）、底部留 22%（作者名/标题/进度条）；动画主角焦点与字幕严格放在安全区内（X: 6%–84%，Y: 14%–76%），字幕清晰易读不挡角色表情'] : []),
 		'- 闭环收尾与高点击封面：结尾 2–3 秒用一组回扣开场意象的动画画面利落收束（鼓励首尾呼应提升复播，配一句自然评论/收藏提问，不做丑陋文字墙）；第 0 帧封面延用本片动画画风，构图集中、配 6–10 字高反差短标题'
 	];
 };
@@ -194,6 +214,7 @@ export type VideoPrep = {
 export type VideoBriefOptions = {
 	idea: string;
 	frame: VideoFrameKey;
+	rhythm?: VideoRhythm;
 	seconds: number;
 	voice: VideoVoice;
 	subtitles: boolean;
@@ -224,6 +245,7 @@ export const prepMarkLine = (id: string) => `（制作前准备：HaloWebUI 正�
 
 export const DEFAULT_VIDEO_SETTINGS: VideoSettings = {
 	frame: '9:16',
+	rhythm: 'auto',
 	seconds: 30,
 	voice: 'auto',
 	subtitles: true,
@@ -253,6 +275,7 @@ export const normalizeVideoSettings = (value: unknown): VideoSettings => {
 	const seconds = Number(raw.seconds);
 	const voice = typeof raw.voice === 'string' ? raw.voice : null;
 	return {
+		rhythm: pick(raw.rhythm, VIDEO_RHYTHMS.map((r) => r.key), 'auto'),
 		frame: pick(
 			raw.frame,
 			VIDEO_FRAMES.map((f) => f.key),
@@ -392,8 +415,8 @@ const requirementLines = (opts: Omit<VideoBriefOptions, 'idea'>, forMaker = fals
 			: `- 时长：约 ${lengthLabel(opts.seconds)}`,
 		voiceLine(opts.voice, forMaker),
 		`- 字幕：${opts.subtitles ? `烧录中文字幕（${opts.subtitleStyle === 'box' ? (forMaker ? '用户选黑底条样式，film.py subtitle_style: "box"；' : '黑底条；') : ''}已有字幕，画面不必凸显文字动效）` : '不要字幕'}`,
-		...paceLines(forMaker, opts.frame === '9:16'),
-		...creativeLines(forMaker),
+		...paceLines(forMaker, usesShortFormPacing(opts), opts.rhythm),
+		...(opts.rhythm === 'calm' ? ['- 动画编排：用一个清晰的主体和连续动作承接情绪，景别和转场自然变化。'] : creativeLines(forMaker)),
 		...jizuraLines(opts.place, forMaker)
 	];
 };
@@ -411,7 +434,7 @@ export const videoSettingsText = (opts: Omit<VideoBriefOptions, 'idea'>): string
 	lines.push(...douyinLines(opts, false));
 	lines.push(...artDirectionLines({ forMaker: false }));
 	if (opts.music)
-		lines.push(`- 背景音乐：用户指定（${plainName(opts.music.name)}），视频按音乐的节拍和长度做`);
+		lines.push(`- 背景音乐：用户指定（${plainName(opts.music.name)}），${opts.rhythm === 'calm' ? '画面随音乐情绪自然推进' : '视频按音乐的节拍和长度做'}`);
 	// The server accepts 1500 characters. Bound names after the essential constraints.
 	if (attachments.length)
 		lines.push(
@@ -457,10 +480,10 @@ const prepLines = (prep: VideoPrep, idea: string): string[] => {
 
 /** The delivery paragraph's last instruction: where the finished video goes. */
 const MEDIA_DELIVERY = '最后单独一行写「MEDIA:」紧跟成片 mp4 的绝对路径（这一行不要放进代码块）';
-const deliveryLine = (place: VideoPlace) =>
+const deliveryLine = (place: VideoPlace, rhythm: VideoRhythm = 'auto') =>
 	place === 'server'
-		? `完成后用一小段话说明自动选定的做法与节奏、美术方向（选了什么、为什么）、时长、分镜和审美自检结果；先用 scripts/cover.py all 放好封面，${MEDIA_DELIVERY}。`
-		: `完成后用一小段话说明自动选定的做法与节奏、美术方向（选了什么、为什么）、是否联动 JIZURA、时长、分镜和审美自检结果。在家里电脑做的：按技能用 pc-video deliver 交付（自动放封面、存到 D:\\HermesWork\\视频\\），回复里只写 Windows 路径，不写 MEDIA；家里电脑不在线、改在服务器做的：先用 scripts/cover.py all 放好封面，${MEDIA_DELIVERY}。`;
+		? `完成后用一小段话说明${rhythm === 'auto' ? '自动选定的做法与节奏' : '做法与所选节奏'}、美术方向（选了什么、为什么）、时长、分镜和审美自检结果；先用 scripts/cover.py all 放好封面，${MEDIA_DELIVERY}。`
+		: `完成后用一小段话说明${rhythm === 'auto' ? '自动选定的做法与节奏' : '做法与所选节奏'}、美术方向（选了什么、为什么）、是否联动 JIZURA、时长、分镜和审美自检结果。在家里电脑做的：按技能用 pc-video deliver 交付（自动放封面、存到 D:\\HermesWork\\视频\\），回复里只写 Windows 路径，不写 MEDIA；家里电脑不在线、改在服务器做的：先用 scripts/cover.py all 放好封面，${MEDIA_DELIVERY}。`;
 
 const REFERENCE_VIDEO_LINE =
 	'- 附件里的视频：描述说要剪进成片时按素材精剪；否则只当风格参考——抽帧看构图、配色、字体、节奏和转场，用自己做的动画重现这种风格（技能「A reference video」），不要直接使用原片画面、水印或角色形象';
@@ -568,9 +591,11 @@ export const buildVideoBrief = (opts: VideoBriefOptions, compact = false): strin
 			'## 背景音乐（用户指定：先定音乐，再按音乐做视频）',
 			`- 音乐文件：${plainName(music.name)}${musicClock ? `（${musicClock}）` : ''}，随消息附上，原文件路径见消息末尾的附件原文件；这是成片唯一的背景音乐，不要换、不要另加配乐或合成音`,
 			fullLength
-				? '- 长度与内容饱满度：视频和这首音乐一样长（film.py 用 "music_fit": "full"），旁白必须放得进并写足整段音乐（严禁用十几句稀疏台词拉长注水或留大段无声空白，快节奏按约 4 字/秒写足多组案例/反转与递进内容）'
+				? opts.rhythm === 'calm'
+					? '- 长度：视频和这首音乐一样长（film.py 用 "music_fit": "full"），让音乐和画面自然呼吸，不要求用旁白填满每秒。'
+					: '- 长度与内容饱满度：视频和这首音乐一样长（film.py 用 "music_fit": "full"），旁白必须放得进并写足整段音乐（严禁用十几句稀疏台词拉长注水或留大段无声空白，快节奏按约 4 字/秒写足多组案例/反转与递进内容）'
 				: `- 长度：视频约 ${lengthLabel(opts.seconds)}，音乐从开头截取、结尾淡出（film.py 用 "music_fit": "trim", "seconds": ${opts.seconds}）${loops ? '；音乐比视频短，会循环播放' : ''}`,
-			`- 先听音乐再分镜：python3 ${VIDEO_FILM_SCRIPT} --music-info <音乐路径>，得到时长、节拍（beats）、每秒能量和高潮位置；转场卡在节拍上，最有冲击力的动画画面放在高潮，结尾落在音乐结尾`,
+			`- 先听音乐再分镜：python3 ${VIDEO_FILM_SCRIPT} --music-info <音乐路径>，得到时长、节拍（beats）、每秒能量和高潮位置；${opts.rhythm === 'calm' ? '让运镜和音乐情绪相合，不必逐拍转场' : '转场卡在节拍上，最有冲击力的动画画面放在高潮'}，结尾落在音乐结尾`,
 			'- 用 film.py 出片（"music" 写这首音乐的路径；Remotion 画面用 --picture 交给它混音）：音乐从 0 秒开始，有配音时自动压低',
 			`- 交付前核验：python3 ${VIDEO_FILM_SCRIPT} --check-music <成片.mp4> <音乐路径>，必须输出 "music_found": true，否则修好再交付`
 		);
@@ -585,11 +610,11 @@ export const buildVideoBrief = (opts: VideoBriefOptions, compact = false): strin
 	lines.push(
 		...douyinLines(opts, true),
 		...artLines(compact),
-		...publishLines(opts.place, compact),
+		...publishLines(opts.place, compact, opts.rhythm === 'calm'),
 		'',
 		'## 怎么做',
 		`先读技能 video-studio（${VIDEO_SKILL_PATH}），按其中选定做法的流程制作。`,
-		deliveryLine(opts.place)
+		deliveryLine(opts.place, opts.rhythm)
 	);
 	const brief = lines.join('\n');
 	return opts.maker ? `/${opts.maker} ${brief}` : brief;

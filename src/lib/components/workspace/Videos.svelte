@@ -73,6 +73,7 @@
 	import {
 		VIDEO_MAKERS,
 		VIDEO_KINDS,
+		usesShortFormPacing,
 		MV_LYRICS_MAX,
 		VIDEO_PLACES,
 		VIDEO_VOICES,
@@ -222,7 +223,7 @@
 	// what 开始制作 will do (the read-outs beside it say with what)
 	$: nextStep = isMv
 		? '动画 MV（画风随歌、形式自动）· 跟歌一样长 · 同时记成一个对话'
-		: `${scriptPending ? '先写剧本给你确认，确定后再制作' : !prepared || prepStale ? '开始后先增强需求再制作' : '按框里的需求制作'} · 做法、节奏与画风按剧本自动选 · 同时记成一个对话`;
+		: `${scriptPending ? '先写剧本给你确认，确定后再制作' : !prepared || prepStale ? '开始后先增强需求再制作' : '按框里的需求制作'} · ${settings.rhythm && settings.rhythm !== 'auto' ? '使用所选剪辑节奏，画风按剧本自动选' : '做法、节奏与画风按剧本自动选'} · 同时记成一个对话`;
 	$: liveTasks = tasks.filter((t) => videoTaskLive(t)).length;
 
 	// 家里电脑在不在线: read when the page opens, when returning to the tab (>=30 s throttle), or on click;
@@ -1242,7 +1243,7 @@
 					{#if !isMv}
 						<span class="dk-chip">{lengthSummary}{musicReady ? ' · 配乐已定' : ''}</span>
 						<span class="dk-chip" data-tone="hue" data-video-art-auto title="剧本定稿后由制作者按剧本选画风">画风随剧本</span>
-						{#if settings.frame === '9:16'}<span class="dk-chip" data-tone="hue">抖音优化</span>{/if}
+						{#if usesShortFormPacing(settings)}<span class="dk-chip" data-tone="hue">抖音优化</span>{:else if settings.rhythm === 'calm'}<span class="dk-chip">舒缓节奏</span>{/if}
 						<span class="dk-chip">{activeVoiceLabel}</span>
 					{:else}
 						<span class="dk-chip" data-tone="hue" data-video-art-auto title="由制作者按歌词与歌曲情绪选画风">动画 MV · 画风随歌</span>

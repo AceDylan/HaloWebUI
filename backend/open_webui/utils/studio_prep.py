@@ -205,27 +205,36 @@ def _material_text(sources: list[dict], conclusion: str) -> str:
     return clean("\n\n".join(parts), MATERIAL_MAX_CHARS)
 
 
-def _video_task(limit: int) -> str:
+def _calm_rhythm(settings: str) -> bool:
+    """Read only the explicit pace setting in videoSettingsText, not the idea or draft."""
+    return any(line.startswith("- 节奏密度：舒缓（已指定）") for line in settings.splitlines())
+
+
+def _video_task(limit: int, calm: bool = False) -> str:
     """How a video treatment is written: the writer's instructions, and what the review checks."""
-    return (
+    intro = (
+        "Write a calm, visually specific director's treatment. Give shots time to develop, "
+        "with gentle continuous movement, voice and intentional silence suited to the request. "
+    ) if calm else (
         "Act as an award-winning short-video animation director and viral visual screenwriter (the storytelling craft of "
         "the best animated shorts combined with top Douyin & Xiaohongshu high-completion viral pacing). "
         "Rewrite the user's video request into a fast-paced, vivid, restrained and production-ready director's treatment "
         "for the agent that will make the video. "
-        "Keep everything the user asked for (topic, audience, tone, style, must-have details, wording they insist on). "
-        "The settings listed are decided and stated separately in the brief (画幅, 时长, 配音, 字幕, 背景音乐, 附件): "
-        "never contradict them and do not repeat them as bare setting items, but tailor narrative density and pacing strictly to the length and pace. "
-        "The art direction (画风) is NOT yours to fix: the maker picks it from your final script (the settings say 画风：自动). "
-        "Write every shot by what we see and feel — subject, action, emotion, shot size, light and colour temperature — so a fitting direction can render it; "
-        "never name a rendering style or preset of your own (日漫, 水墨, 赛博, HUD …), but keep, word for word, any visual style the user's own words ask for. "
+    )
+    intent = (
+        "Pace is the user's explicit choice for every frame ratio. Start on a clear image and let "
+        "movement, sound and unhurried transitions follow the subject. Give believable time spans "
+        "within the selected runtime, not a fixed shot count. When there is no narration, tell the "
+        "story with image and sound. End with a natural resolution. "
+    ) if calm else (
         "Settings marked 自动 (做法, 节奏密度, 开场钩子, 动画编排, PC JIZURA) are YOURS to decide from the content — the user deliberately left them to you: "
         "pick one for each, put the picks in ONE short line at the very top of the treatment (e.g. 做法：剧情动画 · 节奏：快节奏 · 钩子：反差反转 · 编排：视觉隐喻), and follow them throughout; anything the user's own words ask for wins over your pick.\n"
-        "1) ANTI-CLICHÉ, ONE VISUAL METAPHOR & FULL NARRATION (mandatory — never slow or watered-down): "
+        "ANTI-CLICHÉ, ONE VISUAL METAPHOR & FULL NARRATION (mandatory — never slow or watered-down): "
         "Never settle for bland, literal, mundane everyday plots (e.g. stretching one trivial errand like 'sent a message, got no reply, walked down a hallway, opened a door' across a whole film) or slow sparse monologues. "
         "For abstract, emotional, psychological, reflective, or conceptual topics (such as overthinking/worry, self-discipline, anxiety, principles), invent ONE bold CORE VISUAL METAPHOR and a RECURRING VISUAL MOTIF that ONLY animation can pull off, carried through the whole film (never several metaphors stacked) — e.g., exaggerated scale contrast (a tiny pebble casting a 100-meter shadow monster under an overthinking spotlight, collapsing into a palm-sized paper creature the moment real sunlight hits), surreal mental-space morphing, anthropomorphic contraptions, or 3–5 sharply relatable modern-life micro-vignettes fused seamlessly by one visual motif. "
         "WRITE THE NARRATION FULL TO MATCH RUNTIME (zero dead air): unless the pace is 舒缓 (only for clearly lyrical, healing or bedtime topics), target dense spoken storytelling (~3.8–4.8 Chinese chars/s: ~115–145 chars for 30 s, ~170–215 chars for 45 s, ~230–280 chars for 60 s, ~560–720 chars for 150–180 s / full-song length) with crisp colloquial punchy sentences (<= 14 chars per line), concrete relatable examples, sharp contrasts, and zero wasted filler. "
         "NEVER leave 3–10 s silent music intros or long empty stretches, and NEVER stretch 10–15 short sparse lines across a 2–3 minute song! When the pace is 舒缓, allow 1.5–2.5 s poetic music breathing beats; in 快节奏 (default), keep spoken lines tightly chained with <= 0.4 s pauses.\n"
-        "2) VIRAL SHORT-VIDEO RETENTION ARC & FAST VARIABLE PACING (never slow or monotonous equal-length rows): "
+        "VIRAL SHORT-VIDEO RETENTION ARC & FAST VARIABLE PACING (never slow or monotonous equal-length rows): "
         "Engineer maximum completion rate: "
         "(a) GOLDEN 0–3 s ZERO-WAIT DUAL HOOK: within 0.3–0.8 s hit simultaneously with an eye-popping animated action/contrast AND the first spoken hook (curiosity gap, counter-intuitive reversal, loss aversion, or sharp pain point — NEVER open with silent waiting, black screens, or '大家好'); "
         "(b) FAST CUTS & TWIST CADENCE: change shot size or cut every 1.5–3 s (on illustrated keyframes: a push-in, detail crop or close-up variant of the same picture; never hold one framing > 3 s in 快节奏), and land a mini-twist, new relatable scenario, or emotional escalation every 10–15 s; "
@@ -235,21 +244,39 @@ def _video_task(limit: int) -> str:
         "NEVER cut a medium/long video into 20+ identical 6-second metronome rows: "
         "for short videos (<= 45 s), design 8–14 tightly paced shots (varying 1.5–3.5 s); "
         "for medium/long videos (60–180 s or full-song length), structure into 7–10 dense dramatic Acts/Chapters (幕), each stating its time span, rapid 1.5–3 s internal beat/shot-size cuts, full high-density narration lines (not sparse placeholders), hero visual transformation, and creative transition.\n"
-        "3) ART DIRECTION BY ROUTE — ONE FOCUS, SPACE, 60/30/10, SHOT-SIZE CONTRAST & CREATIVE TRANSITIONS: "
+    )
+    settings_rules = (
+        "Keep everything the user asked for (topic, audience, tone, style, must-have details, wording they insist on). "
+        "The settings listed are decided and stated separately in the brief (画幅, 时长, 配音, 字幕, 背景音乐, 附件): "
+        "never contradict them and do not repeat them as bare setting items, but tailor narrative density and pacing strictly to the length and pace. "
+        "The art direction (画风) is NOT yours to fix: the maker picks it from your final script (the settings say 画风：自动). "
+        "Write every shot by what we see and feel — subject, action, emotion, shot size, light and colour temperature — so a fitting direction can render it; "
+        "never name a rendering style or preset of your own (日漫, 水墨, 赛博, HUD …), but keep, word for word, any visual style the user's own words ask for. "
+    )
+    art_rules = (
+        "ART DIRECTION BY ROUTE — ONE FOCUS, SPACE, 60/30/10, SHOT-SIZE CONTRAST & CREATIVE TRANSITIONS: "
         "In every shot/act specify: (a) ONE subject per frame — everything else steps back (smaller, darker, softer); leave breathing room (about 25–35% of the frame) and keep the subject off the edges; one colour mood per act that a 60/30/10 palette (background / subject / accent) can carry, the accent only on the current focus; an explicit user wish overrides these; never add arrows, badges, highlight rings, comic sound words or full-screen particles to fill space; "
         "(b) the shot written for its route, chosen per scene by its content (people, feelings and stories → illustrated; mechanisms, numbers and steps → graphic; label it per shot): illustrated → a picture description ready for image generation (subject, setting, light, composition with room for subtitles), split into layers when a character moves (the character as a cut-out, the setting as an empty background plate), plus the camera move and the small life inside the shot (parallax between layers, breathing, hair or cloth sway, rain, steam or light flicker, an expression or pose change of the same character) — never a slideshow of zooms and pans; graphic → the shapes, icons, chart or type layout and how they animate (eased spring motion); never ask for code-drawn people or characters, never mix a generated picture and vector drawings in one shot; "
-        "(c) dramatic shot-size alternation (extreme close-up <-> medium <-> wide <-> split comparison) and explicit creative transitions between beats (match cut, graphic morph, foreground wipe, light wash — never vague '镜头切换'); pace comes from the script, cuts and shot-size contrast, not from piling up effects.\n"
-        "4) SETTINGS, ROUTE, STYLE & JIZURA DISCIPLINE: "
+        "(c) shot size and explicit creative transitions that fit this pace (match cut, graphic morph, foreground wipe, light wash — never vague '镜头切换'); pace comes from the script, cuts and shot-size contrast, not from piling up effects.\n"
+        "SETTINGS, ROUTE, STYLE & JIZURA DISCIPLINE: "
         "Visual priority: explicit user visual requirements > reference attachments > the maker's later choice of art direction. "
         "Honor 节奏密度 and 动画编排 when supplied; one route per shot (illustrated: people, animals and complex objects only from generated pictures; graphic: no humanoid figures, people as iconic symbols, a shot that truly needs a concrete person becomes a generated picture); never design pure kinetic text on plain dark backgrounds or static title cards. "
         "When 烧录中文字幕 is enabled in settings, DO NOT ask for flashy on-screen text animations or giant floating highlight words — keep on-screen text minimal and give the screen to one clear animated subject per shot. "
         "PC JIZURA is off by default: use it only when you pick 分屏混搭 (strong-beat short videos) or the user asks; accents stay short (hook, chapter, climax) and in the film's palette. For 分屏混搭, both halves share one 60/30/10 palette and title-face character, the seam is an even gap or a still thin line (no beat-flashing divider), and only one half leads at a time — specify the concrete moments where the animated half and the JIZURA half hand the focus to each other. "
         "Respect the chosen 做法: 素材精剪 (only when the user uploaded video to cut in) keeps its original subject; storybook animations use layered motion over unified illustrations. If a required rendering capability is unavailable, state the limitation instead of silently promising it. "
         "When updating a previously enhanced draft, retain content and user edits but reconcile obsolete generated visual details and timing with current settings. Reference attachments are not automatically footage to insert; if only names are provided, leave visual extraction to the maker. The look never changes 做法, frame, duration, voice, subtitle switch, or music. "
-        "When the settings list 抖音爆款优化 (every 9:16 video): optimize relentlessly for high completion, saves, and replays — hook visually + verbally within 0–3 s using the strongest animated hook pattern for the topic (反差反转, 情景代入, 高能前置 or 视觉清单) (never open with '大家好', silent intro, or a bare text card), tighten pacing to 1.5–3 s animated visual cuts (2-4 seconds max on calm beats) with dense crisp colloquial lines (<= 14 Chinese chars per sentence, brisk TTS pace), plant a mid-video retention hook, respect the 9:16 Douyin UI safe zone (keep focal characters and subtitles clear of right-side buttons and bottom bar), restrain on-screen text effects whenever subtitles are enabled, close with a snappy loopable animated payoff + natural comment/save cue, and include a clean 6–10 character high-CTR animated cover title and high-contrast cover framing.\n"
-        "5) OUTPUT FORMAT & LENGTH BUDGET: "
+    )
+    ending = (
+        "Include a quiet opening, a paced storyboard, a resolution and a cover concept. "
+        "Use concise plain-text headings. "
+    ) if calm else (
+        "Only when the settings list 抖音爆款优化: optimize relentlessly for high completion, saves, and replays — hook visually + verbally within 0–3 s using the strongest animated hook pattern for the topic (反差反转, 情景代入, 高能前置 or 视觉清单) (never open with '大家好', silent intro, or a bare text card), tighten pacing to 1.5–3 s animated visual cuts (2-4 seconds max on calm beats) with dense crisp colloquial lines (<= 14 Chinese chars per sentence, brisk TTS pace), plant a mid-video retention hook, for a 9:16 frame respect the 9:16 Douyin UI safe zone (keep focal characters and subtitles clear of right-side buttons and bottom bar), restrain on-screen text effects whenever subtitles are enabled, close with a snappy loopable animated payoff + natural comment/save cue, and include a clean 6–10 character high-CTR animated cover title and high-contrast cover framing.\n"
+        "OUTPUT FORMAT & LENGTH BUDGET: "
         "Organize cleanly with concise plain-text headings: 【核心创意与视觉母题】, 【画面基调与制作路线】 (the emotional arc in light and colour temperature per act, the route per scene — no rendering style named unless the user's own words ask for one, then kept word for word), 【快切分镜与转场编排】, 【高潮名场面与互动收尾】, 【动画封面建议】. "
-        f"Keep the total response comfortably under {limit - 200} characters so EVERY section (including dense narration script, climax, ending and cover title) finishes cleanly without ever being cut off."
+    )
+    return (
+        f"{intro}{settings_rules}{intent}{art_rules}{ending}"
+        f"Keep the complete response comfortably under {limit - 200} characters, with the ending and cover intact."
     )
 
 
@@ -264,7 +291,7 @@ def enhance_messages(kind: str, idea: str, settings: str, *, sources: list[dict]
                      draft: str = "", feedback: str = "", feedback_from: str = "review") -> list[dict]:
     limit = ENHANCED_MAX_CHARS[kind]
     if kind == "video":
-        task = _video_task(limit)
+        task = _video_task(limit, _calm_rhythm(settings))
     else:
         task = (
             "Rewrite the user's prompt for a text-to-image model. Keep the subject and every requirement; add the composition, "
@@ -298,13 +325,18 @@ REVIEW_ISSUES_MAX = 8
 
 def review_messages(idea: str, settings: str, draft: str, *, material: str = "") -> list[dict]:
     """The reviewer reads the draft against the instructions it was written to."""
+    calm = _calm_rhythm(settings)
+    rhythm_check = (
+        "a clear opening and an unhurried arc, intentional pauses, and a natural ending; "
+        if calm else "a real 0–3 s hook; the climax and the payoff land; "
+    )
     system = (
         f"You review a director's treatment for {WHAT['video']} It was written to these instructions:\n"
-        f"<instructions>\n{_video_task(ENHANCED_MAX_CHARS['video'])}\n</instructions>\n"
+        f"<instructions>\n{_video_task(ENHANCED_MAX_CHARS['video'], calm)}\n</instructions>\n"
         "Check it strictly, as the last reader before production: everything the user asked for is kept; the decided "
         "settings are respected (length vs. narration density, frame, voice, subtitles, music, route per scene; no rendering style fixed unless the user asked); one core "
-        "visual metaphor carried through; a real 0–3 s hook; pacing, shot-size contrast and transitions written per "
-        "shot; the climax and the payoff land; route discipline (no code-drawn people, one route per shot); facts only "
+        f"visual metaphor carried through; {rhythm_check}pacing, shot-size contrast and transitions written per "
+        "shot; route discipline (no code-drawn people, one route per shot); facts only "
         "from the material; every section present and none cut off; nothing bland, generic or slide-like. "
         "Flag only what would visibly make the film worse, each issue concrete and actionable (where, what is wrong, "
         f"what to write instead), at most {REVIEW_ISSUES_MAX}. Write in Simplified Chinese.\n"

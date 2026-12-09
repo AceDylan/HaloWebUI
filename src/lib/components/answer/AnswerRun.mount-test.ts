@@ -265,6 +265,12 @@ describe('AnswerRun', () => {
 		expect(handed.text).toBe('租房合同里押金条款有什么风险？');
 		expect(handed.context).toContain('「合同审查」的回答：\n竞业限制要有补偿。');
 		expect(handed.from).toEqual({ kind: 'answer', id: 'chat1', title: '新精答' });
+
+		(target.querySelector('[data-answer-to-teams]') as HTMLElement).click();
+		expect(nav.goto).toHaveBeenLastCalledWith('/teams');
+		const team = JSON.parse(sessionStorage.getItem('halo.handoff')!);
+		expect(team).toMatchObject({ to: 'teams', from: handed.from, send: false,
+			text: '按这个回答去做：租房合同里押金条款有什么风险？', context: '「合同审查」的回答：\n竞业限制要有补偿。' });
 	}, 90000);
 
 	it('a finished answer shows its picture being drawn, then the picture (结论配图)', async () => {

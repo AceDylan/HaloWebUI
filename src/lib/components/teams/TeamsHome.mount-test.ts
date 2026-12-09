@@ -117,7 +117,7 @@ describe('TeamsHome handoff', () => {
 		target.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
 		await until(() => api.createTeam.mock.calls.length === 1);
 		const goal = api.createTeam.mock.calls[0][1];
-		expect(goal.length).toBeLessThanOrEqual(8000);
+		expect(goal.length).toBeLessThanOrEqual(4000);
 		expect(goal).toContain('项目目标');
 		expect(goal).toContain('原问题中段已省略');
 		expect(goal).toContain('最终约束');

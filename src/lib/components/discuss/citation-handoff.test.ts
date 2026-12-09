@@ -53,8 +53,9 @@ it('reserves complete, cited rows for a long answer passed to either destination
 	const map = new Map<string, string>();
 	const storage = { getItem: (k: string) => map.get(k) ?? null, removeItem: (k: string) => map.delete(k), setItem: (k: string,v: string) => { map.set(k,v); } };
 	for (const to of ['discuss', 'teams'] as const) {
-		const entry = answerContinuation(run as import('$lib/apis/answers').AnswerRun, to);
-		handOff(storage, { to, ...entry, from: { kind: 'answer', id: 'abc', title: '精答' } });
+		const from = { kind: 'answer' as const, id: 'abc', title: '精答'.repeat(100) };
+		const entry = answerContinuation(run as import('$lib/apis/answers').AnswerRun, to, from);
+		handOff(storage, { to, ...entry, from });
 		const got = takeHandoff(storage, to)!;
 		expect(got.send).toBe(false);
 		expect(got.context.length).toBeLessThanOrEqual(HANDOFF_CONTEXT_MAX);
@@ -62,7 +63,11 @@ it('reserves complete, cited rows for a long answer passed to either destination
 		expect(got.context).not.toContain('unused.example');
 		expect(got.context).toContain('全文见原精答');
 		expect(got.from?.id).toBe('abc');
-		if (to === 'teams') expect(goalWithBackground(got.text, got.context, got.from)).toContain(got.context);
+		if (to === 'teams') {
+			const boardGoal = goalWithBackground(got.text, got.context, got.from);
+			expect(boardGoal.length).toBeLessThanOrEqual(4000);
+			expect(boardGoal).toContain(got.context);
+		}
 	}
 });
 
@@ -78,13 +83,13 @@ it('matches a prose link by exact URL only when its original number is unique', 
 it('uses spare team goal space for the original question without dropping a short conclusion', async () => {
 	const { goalWithBackground } = await import('$lib/utils/handoff');
 	const from = { kind: 'discuss' as const, id: 'd', title: '选型' };
-	for (const length of [6500, 8000]) {
+	for (const length of [3000, 8000]) {
 		const ask = { ...make('采用标准方案。'), question: '问'.repeat(length) };
 		const { text, context } = discussionTeamDraft(ask, from);
 		const goal = goalWithBackground(text, context, from);
-		expect(goal.length).toBeLessThanOrEqual(8000);
+		expect(goal.length).toBeLessThanOrEqual(4000);
 		expect(goal).toContain('讨论结论：\n采用标准方案。');
-		if (length === 6500) expect(text).toContain(ask.question);
+		if (length === 3000) expect(text).toContain(ask.question);
 		else expect(text).toContain('原问题中段已省略');
 	}
 });

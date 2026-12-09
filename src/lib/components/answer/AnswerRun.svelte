@@ -342,11 +342,12 @@
 	// 「接下来」: follow up in the chat (it is one), or hand the answer to the other modes
 	const toMode = (to: 'discuss' | 'teams' | 'studio') => {
 		if (!run) return;
+		const from = { kind: 'answer' as const, id: chatId, title };
 		const gist = (run.answer.content ?? '').replace(/\s+/g, ' ').trim().slice(0, 600);
 		handOff(typeof sessionStorage === 'undefined' ? null : sessionStorage, {
 			to,
-			...(to === 'studio' ? { text: `一张清晰的说明图，讲清「${title || run.question}」：${gist}`, context: '' } : answerContinuation(run, to)),
-			from: { kind: 'answer', id: chatId, title }
+			...(to === 'studio' ? { text: `一张清晰的说明图，讲清「${title || run.question}」：${gist}`, context: '' } : answerContinuation(run, to, from)),
+			from
 		});
 		goto(HANDOFF_PATH[to]);
 	};

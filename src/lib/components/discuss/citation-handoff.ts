@@ -2,7 +2,7 @@
 import type { DiscussAsk, ResearchSource, VaultNote } from '$lib/apis/discussions';
 import type { AnswerRun } from '$lib/apis/answers';
 import type { ArchiveEvidence } from '$lib/apis/vault';
-import { HANDOFF_CONTEXT_MAX, HANDOFF_TEXT_MAX, TEAM_GOAL_MAX, teamBackgroundHeading, type HandoffOrigin } from '$lib/utils/handoff';
+import { HANDOFF_CONTEXT_MAX, HANDOFF_TEXT_MAX, teamBackgroundHeading, type HandoffOrigin } from '$lib/utils/handoff';
 import { vaultVerificationLabel } from '$lib/utils/vault-verification';
 
 const short = (text: string, max: number) =>
@@ -78,12 +78,12 @@ export function citationEvidence(body: string, sources: ResearchSource[] = [], n
 	return evidence;
 }
 
-function evidenceDraft(head: string, body: string, evidence: ArchiveEvidence, budget: number, end: string, origin: string, heading: string) {
+function evidenceDraft(head: string, body: string, evidence: ArchiveEvidence, budget: number, end: string, origin: string, heading: string, minBody = 1200) {
 	const rows = [...evidence.web.map((s) => [`[${s.n}]`, s.title, s.url].filter(Boolean).join(' ')),
 		...evidence.notes.map((n) => [`《${n.title}》`, vaultVerificationLabel(n.verificationStatus), n.path].filter(Boolean).join(' · '))];
 	const notice = `\n（部分引用未附可用链接或路径，请查看原${origin}。）`;
 	const available = budget - head.length - end.length;
-	let left = available - Math.min(body.length, 1200) - heading.length - notice.length;
+	let left = available - Math.min(body.length, minBody) - heading.length - notice.length;
 	const kept: string[] = [];
 	for (const row of rows) {
 		if (row.length + 1 > left) continue;
@@ -106,22 +106,30 @@ export const discussionDraft = (ask: DiscussAsk, to: 'chat' | 'answer'): string 
 		chat ? '\n\n我想继续问：' : '', '讨论', '\n\n结论引用的资料：');
 };
 
-/** The receiving team submits one field: reserve whole evidence rows before filling it with the question. */
-export const discussionTeamDraft = (ask: DiscussAsk, from: HandoffOrigin) => {
-	const prefix = '按讨论结论去做：';
-	const room = TEAM_GOAL_MAX - teamBackgroundHeading(from).length - prefix.length;
-	const question = ask.question.trim();
-	const body = ask.conclusion?.content?.trim() ?? '';
-	const context = evidenceDraft('讨论结论：\n', body, citationEvidence(body, ask.research?.sources, ask.notes),
-		room - Math.min(1600, question.length), '', '讨论', '\n\n结论引用的资料：');
+// The form accepts 8k, but the Hermes planning prompt takes 6k (plan.py) and the
+// board shared with members takes 4k (teams.create_team). Fit the *whole* draft there.
+const TEAM_BOARD_GOAL_MAX = 4000;
+
+function teamEvidenceDraft(from: HandoffOrigin, question: string, prefix: string, head: string,
+	body: string, evidence: ArchiveEvidence, origin: string) {
+	const room = TEAM_BOARD_GOAL_MAX - teamBackgroundHeading(from).length - prefix.length;
+	question = question.trim();
+	const context = evidenceDraft(head, body, evidence, room - Math.min(800, question.length),
+		'', origin, '\n\n结论引用的资料：', 800);
 	const questionRoom = room - context.length;
 	if (question.length <= questionRoom) return { text: prefix + question, context };
 	// Preserve both the request and constraints often written at the end, with a way back to the full text.
-	const gap = '\n（原问题中段已省略，全文见原讨论。）\n';
+	const gap = `\n（原问题中段已省略，全文见原${origin}。）\n`;
 	const kept = questionRoom - gap.length;
 	const start = question.slice(0, Math.ceil(kept / 2)).replace(/[\uD800-\uDBFF]$/, '');
 	const end = question.slice(-Math.floor(kept / 2)).replace(/^[\uDC00-\uDFFF]/, '');
 	return { text: prefix + start + gap + end, context };
+}
+
+export const discussionTeamDraft = (ask: DiscussAsk, from: HandoffOrigin) => {
+	const body = ask.conclusion?.content?.trim() ?? '';
+	return teamEvidenceDraft(from, ask.question, '按讨论结论去做：', '讨论结论：\n', body,
+		citationEvidence(body, ask.research?.sources, ask.notes), '讨论');
 };
 
 export const answerDraft = (run: AnswerRun, budget = HANDOFF_CONTEXT_MAX): string => {
@@ -131,10 +139,11 @@ export const answerDraft = (run: AnswerRun, budget = HANDOFF_CONTEXT_MAX): strin
 		citationEvidence(body, run.research?.sources, run.notes), budget, '', '精答', '\n\n资料：');
 };
 
-// Teams combines the goal, origin label and context into one 8k field. Reserve
-// space for the evidence here rather than let the receiving form slice its rows.
-export const answerContinuation = (run: AnswerRun, to: 'teams' | 'discuss') => {
-	const team = to === 'teams';
-	const text = team ? `按这个回答去做：${short(run.question, 1600)}` : run.question;
-	return { text, context: answerDraft(run, team ? TEAM_GOAL_MAX - text.length - 180 : HANDOFF_CONTEXT_MAX) };
+export const answerContinuation = (run: AnswerRun, to: 'teams' | 'discuss', from: HandoffOrigin) => {
+	if (to === 'discuss') return { text: run.question, context: answerDraft(run) };
+	// The question goes in the goal; don't repeat it in a space-limited team background.
+	const who = run.assistant ? `「${short(oneLine(run.assistant.name), 180)}」` : '助手';
+	const body = run.answer.content ?? '';
+	return teamEvidenceDraft(from, run.question, '按这个回答去做：', `${who}的回答：\n`, body,
+		citationEvidence(body, run.research?.sources, run.notes), '精答');
 };

@@ -1322,7 +1322,7 @@
 				</p>
 			{/if}
 			{#if missingUploads}
-				<p class="px-4 text-xs text-amber-600">有素材在刷新前未上传完成，请重新选择。
+				<p class="px-4 text-xs text-amber-700 dark:text-amber-300">有素材在刷新前未上传完成，请重新选择。
 					<button type="button" on:click={() => (missingUploads = false)}>知道了</button>
 				</p>
 			{/if}
@@ -1466,7 +1466,7 @@
 			</div>
 
 			{#if (launch || badReceipt) && draftOwner && draftOwner === $user?.id && !starting}
-				<section class="mx-4 mb-2 space-y-2 rounded-xl border border-amber-400/40 p-3 text-sm" aria-label="找回视频任务" data-video-recovery>
+				<section class="mx-4 mb-2 space-y-2 rounded-xl border border-amber-500/20 bg-amber-500/[0.07] p-3 text-sm text-amber-900 dark:text-amber-100" aria-label="找回视频任务" data-video-recovery>
 					<p role="status">{launchNotice || (launch?.phase === 'prep' ? '上一次增强尚未取得编号；未确认的增强不会再运行。' : '上次提交尚未确认，可找回原任务。')}</p>
 					<div class="flex flex-wrap gap-2">
 						{#if launch && !badReceipt}

@@ -59,7 +59,7 @@
 	};
 </script>
 
-<section class="space-y-2 rounded-lg border border-gray-200 p-3 text-sm dark:border-gray-700" aria-label="时间码批注" data-video-notes>
+<section class="sc-well space-y-2 text-sm" aria-label="时间码批注" data-video-notes>
 	<div class="flex flex-wrap items-center justify-between gap-2">
 		<span class="font-medium">时间码批注</span>
 		<button type="button" class="workspace-secondary-button text-xs" disabled={!owner || at !== null} on:click={capture} data-video-note-capture>记下当前时间</button>
@@ -68,17 +68,17 @@
 		<label class="block">在 {clockLabel(at)} 的意见
 			<textarea bind:value={text} rows="2" maxlength="1000" class="vs-well w-full p-2" data-video-note-editor></textarea>
 		</label>
-		<button type="button" class="workspace-secondary-button" disabled={!text.trim()} on:click={save} data-video-note-save>保存批注</button>
+		<button type="button" class="workspace-secondary-button text-xs" disabled={!text.trim()} on:click={save} data-video-note-save>保存批注</button>
 		<button type="button" on:click={() => { at = null; text = ''; }}>取消</button>
 	{/if}
 	{#each notes as note}
 		<div class="flex flex-wrap items-center gap-2">
-			<button type="button" class="workspace-secondary-button" on:click={() => jump(note.at)} data-video-note-jump>{clockLabel(note.at)}</button>
+			<button type="button" class="workspace-secondary-button text-xs" on:click={() => jump(note.at)} data-video-note-jump>{clockLabel(note.at)}</button>
 			<span class="min-w-0 break-words">{note.text}</span>
 			{#if video.chatId}
-				<button type="button" class="workspace-secondary-button" on:click={() => toChat(note)} data-video-note-chat>带入原对话草稿</button>
+				<button type="button" class="workspace-secondary-button text-xs" on:click={() => toChat(note)} data-video-note-chat>带入原对话草稿</button>
 			{/if}
 		</div>
 	{/each}
-	<p class="text-xs text-gray-500">{video.chatId ? '批注保存在此设备；带入草稿不会发送或重新制作。' : '这版视频没有关联对话；批注保存在此设备。'}</p>
+	<p class="text-xs text-gray-500 dark:text-gray-400">{video.chatId ? '批注保存在此设备；带入草稿不会发送或重新制作。' : '这版视频没有关联对话；批注保存在此设备。'}</p>
 </section>

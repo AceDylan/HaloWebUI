@@ -820,7 +820,7 @@
 
 			<div class="flex-1 overflow-y-auto px-6 py-4 space-y-4">
 				{#if conflict}
-					<section role="alert" class="min-w-0 space-y-2 rounded-lg border border-amber-500 p-3 text-sm">
+					<section role="alert" class="min-w-0 space-y-2 rounded-xl border border-amber-500/20 bg-amber-500/[0.07] px-3 py-2 text-sm text-amber-900 dark:text-amber-100">
 						<strong>笔记在其他设备或窗口有更新，你的草稿仍保留在下方。</strong>
 						{#if conflict.latest}
 							<details>
@@ -1105,7 +1105,7 @@
 						{$i18n.t('Cancel')}
 					</button>
 					<button
-						class="px-4 py-2 text-sm rounded-lg bg-blue-600 hover:bg-blue-700 text-white transition"
+						class="px-4 py-2 text-sm rounded-lg bg-blue-600 hover:bg-blue-700 text-white transition disabled:cursor-not-allowed disabled:opacity-50"
 						disabled={savingNote || !!conflict || generatingTitle || uploadingImage}
 						on:click={saveNote}
 					>

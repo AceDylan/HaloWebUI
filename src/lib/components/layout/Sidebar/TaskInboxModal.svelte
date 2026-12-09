@@ -400,7 +400,7 @@
 		<hr class="border-gray-100 dark:border-gray-850" />
 
 		{#if inbox && !error && unavailable.length}
-			<div role="status" class="mx-3 mt-2 rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:bg-amber-950/40 dark:text-amber-200" data-halo-task-inbox-partial>
+			<div role="status" class="mx-3 mt-2 rounded-xl border border-amber-500/20 bg-amber-500/[0.07] px-3 py-2 text-xs text-amber-800 dark:text-amber-200" data-halo-task-inbox-partial>
 				<div class="flex flex-wrap items-baseline justify-between gap-2">
 					<span>部分来源未能读取，下方只显示已查到的任务。</span>
 					<button type="button" class="font-medium underline disabled:opacity-50" disabled={loading} on:click={() => load(false)} data-halo-task-inbox-retry>重试</button>

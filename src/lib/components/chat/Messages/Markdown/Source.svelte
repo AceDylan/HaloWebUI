@@ -1,6 +1,8 @@
 <script lang="ts">
 	export let id;
 	export let token;
+	import { claimBeforeCitation } from '$lib/utils/cited-paragraph';
+
 	export let onClick: Function = () => {};
 
 	let attributes: Record<string, string | undefined> = {};
@@ -40,8 +42,8 @@
 	<button
 		data-inline-citation="true"
 		class="text-xs font-medium w-fit translate-y-[2px] px-2 py-0.5 dark:bg-white/5 dark:text-white/60 dark:hover:text-white bg-gray-50 text-black/60 hover:text-black transition rounded-lg"
-		on:click={() => {
-			onClick(id, attributes.data);
+		on:click={(event) => {
+			onClick(id, attributes.data, claimBeforeCitation(event.currentTarget));
 		}}
 	>
 		<span class="line-clamp-1">

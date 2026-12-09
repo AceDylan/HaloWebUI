@@ -6,6 +6,7 @@
 	import Document from '$lib/components/icons/Document.svelte';
 	import { getCitationList } from '$lib/utils/citations';
 	import { getDisplayTitle, decodeString } from '$lib/utils/marked/citation-extension';
+	import { citationPane, citationPaneAvailable, showControls } from '$lib/stores';
 
 	const i18n = getContext('i18n');
 
@@ -18,6 +19,7 @@
 
 	let showCitationModal = false;
 	let selectedCitation: any = null;
+	let selectedClaim = '';
 	let showCitations = false;
 
 	let buttonEl: HTMLElement;
@@ -148,7 +150,10 @@
 		return null;
 	}
 
-	export function openCitationByIndex(indexOrIdentifier: number | string | null | undefined): boolean {
+	export function openCitationByIndex(
+		indexOrIdentifier: number | string | null | undefined,
+		claim = ''
+	): boolean {
 		const index = normalizeCitationIndex(indexOrIdentifier);
 		if (index === null || index < 1) {
 			return false;
@@ -159,15 +164,27 @@
 			return false;
 		}
 
-		selectedCitation = citation;
-		showCitationModal = true;
+		openCitation(citation, claim);
 		return true;
+	}
+
+	// Beside the chat at desktop width (the answer stays readable), else a dialog.
+	function openCitation(citation: any, claim = '') {
+		if ($citationPaneAvailable) {
+			citationPane.set({ citation, claim, showPercentage, showRelevance });
+			showControls.set(true);
+			return;
+		}
+		selectedCitation = citation;
+		selectedClaim = claim;
+		showCitationModal = true;
 	}
 </script>
 
 <CitationsModal
 	bind:show={showCitationModal}
 	citation={selectedCitation}
+	claim={selectedClaim}
 	{showPercentage}
 	{showRelevance}
 />
@@ -222,8 +239,7 @@
 							rounded-lg hover:bg-gray-50 dark:hover:bg-gray-850 transition
 							w-full text-left group"
 						on:click={() => {
-							selectedCitation = citation;
-							showCitationModal = true;
+							openCitation(citation);
 							closeDropdown();
 						}}
 					>

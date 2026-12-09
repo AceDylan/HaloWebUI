@@ -112,4 +112,38 @@ describe('Citations', () => {
 
 		expect(app.openCitationByIndex(4)).toBe(false);
 	});
+
+	it('shows the paragraph the sentence cites first, linked into the page', async () => {
+		await mount();
+
+		expect(app.openCitationByIndex(2, 'Text of page two')).toBe(true);
+		await waitFor(
+			() => document.body.textContent?.includes('The passage this sentence cites'),
+			'cited passage'
+		);
+		const jump = Array.from(document.body.querySelectorAll('a')).find(
+			(a: any) => a.textContent.trim() === 'Open at this passage'
+		) as any;
+		expect(jump?.getAttribute('href')).toBe(
+			`https://b.example/two#:~:text=${encodeURIComponent('Text of page two')}`
+		);
+	});
+
+	it('opens beside the chat when the side pane is available', async () => {
+		const stores = await import('$lib/stores');
+		stores.citationPaneAvailable.set(true);
+		try {
+			await mount();
+			expect(app.openCitationByIndex(1, 'Text of page one')).toBe(true);
+			const { get } = await import('svelte/store');
+			expect(get(stores.citationPane)?.claim).toBe('Text of page one');
+			expect(get(stores.citationPane)?.citation?.source?.name).toBeTruthy();
+			expect(get(stores.showControls)).toBe(true);
+			expect(document.body.textContent).not.toContain('Text of page one');
+		} finally {
+			stores.citationPaneAvailable.set(false);
+			stores.citationPane.set(null);
+			stores.showControls.set(false);
+		}
+	});
 });

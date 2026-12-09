@@ -57,6 +57,7 @@
 		showOverview,
 		chatTitle,
 		showArtifacts,
+		citationPane,
 		tools,
 		skills as skillsStore,
 		toolServers,
@@ -3484,6 +3485,7 @@
 				showCallOverlay.set(false);
 				showOverview.set(false);
 				showArtifacts.set(false);
+				citationPane.set(null);
 			}
 		});
 

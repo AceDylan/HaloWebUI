@@ -2130,8 +2130,8 @@
 												onTaskClick={async (e) => {
 													console.log(e);
 												}}
-												onSourceClick={async (_id, idx) => {
-													citationsRef?.openCitationByIndex?.(idx);
+												onSourceClick={async (_id, idx, claim = '') => {
+													citationsRef?.openCitationByIndex?.(idx, claim);
 												}}
 												onAddMessages={({ modelId, parentId, messages }) => {
 													addMessages({ modelId, parentId, messages });

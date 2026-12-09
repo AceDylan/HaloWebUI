@@ -195,6 +195,16 @@ export const showChangelog = writable(false);
 
 export const showControls = writable(false);
 export const showOverview = writable(false);
+// A citation opened beside the chat (desktop side pane) instead of in a dialog.
+export type CitationPaneState = {
+	citation: any;
+	claim: string;
+	showPercentage: boolean;
+	showRelevance: boolean;
+};
+export const citationPane: Writable<CitationPaneState | null> = writable(null);
+// The chat's side pane can show it (a chat page at desktop width).
+export const citationPaneAvailable = writable(false);
 export const overviewFocusedMessageId: Writable<string | null> = writable(null);
 // Open a chat at one message (a search hit, a bookmark): set before navigating;
 // Chat.svelte scrolls to it once that chat is on screen, then clears it.

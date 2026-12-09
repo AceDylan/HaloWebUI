@@ -2,6 +2,7 @@
 	import { onDestroy } from 'svelte';
 	import tippy from 'tippy.js';
 	import { getDisplayTitle, decodeString } from '$lib/utils/marked/citation-extension';
+	import { claimBeforeCitation } from '$lib/utils/cited-paragraph';
 
 	export let id: string;
 	export let token: any;
@@ -40,7 +41,7 @@
 			item.appendChild(badge);
 			item.appendChild(label);
 			item.addEventListener('click', () => {
-				onClick(id, c.identifier ?? c.index);
+				onClick(id, c.identifier ?? c.index, claimBeforeCitation(buttonElement));
 				tippyInstance?.hide();
 			});
 			container.appendChild(item);
@@ -88,8 +89,12 @@
 		<button
 			data-inline-citation="true"
 			class="inline-flex items-center text-2xs font-medium w-fit translate-y-[2px] px-2 py-0.5 dark:bg-white/5 dark:text-white/80 dark:hover:text-white bg-gray-50 text-black/80 hover:text-black transition rounded-xl"
-			on:click={() => {
-				onClick(id, firstCitation.identifier ?? firstCitation.index);
+			on:click={(event) => {
+				onClick(
+					id,
+					firstCitation.identifier ?? firstCitation.index,
+					claimBeforeCitation(event.currentTarget)
+				);
 			}}
 		>
 			<span class="line-clamp-1 max-w-[200px]">

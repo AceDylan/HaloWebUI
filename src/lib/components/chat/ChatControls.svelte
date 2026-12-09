@@ -8,7 +8,9 @@
 		showControls,
 		showCallOverlay,
 		showOverview,
-		showArtifacts
+		showArtifacts,
+		citationPane,
+		citationPaneAvailable
 	} from '$lib/stores';
 
 	import Controls from './Controls/Controls.svelte';
@@ -27,6 +29,7 @@
 	}
 	import EllipsisVertical from '../icons/EllipsisVertical.svelte';
 	import Artifacts from './Artifacts.svelte';
+	import CitationDetail from './Messages/CitationDetail.svelte';
 
 	export let history;
 	export let models: any[] = [];
@@ -309,8 +312,13 @@
 		document.addEventListener('mouseup', onMouseUp);
 	});
 
+	// Citations open here (beside the answer) only on a chat page at desktop width.
+	$: citationPaneAvailable.set(viewportMode === 'desktop' && Boolean(chatId));
+
 	onDestroy(() => {
 		showControls.set(false);
+		citationPaneAvailable.set(false);
+		citationPane.set(null);
 
 		window.removeEventListener('resize', syncViewportMode);
 		resizeObserver?.disconnect();
@@ -327,6 +335,7 @@
 		showControls.set(false);
 		showOverview.set(false);
 		showArtifacts.set(false);
+		citationPane.set(null);
 
 		if ($showCallOverlay) {
 			showCallOverlay.set(false);
@@ -457,7 +466,9 @@
 						<div
 							class="w-full {($showOverview || $showArtifacts) && !$showCallOverlay
 								? ' '
-								: 'px-5 py-5 bg-white/90 dark:bg-gray-900/80 backdrop-blur-xl border border-gray-200/40 dark:border-gray-700/30 shadow-sm'} z-40 pointer-events-auto overflow-y-auto scrollbar-hidden"
+								: $citationPane && !$showCallOverlay
+									? 'pt-1 bg-white/95 dark:bg-gray-900/90 border-l border-gray-200/40 dark:border-gray-700/30'
+									: 'px-5 py-5 bg-white/90 dark:bg-gray-900/80 backdrop-blur-xl border border-gray-200/40 dark:border-gray-700/30 shadow-sm'} z-40 pointer-events-auto overflow-y-auto scrollbar-hidden"
 						>
 							{#if $showCallOverlay}
 								<div class="w-full h-full flex justify-center">
@@ -495,6 +506,19 @@
 									}}
 								/>
 								{/if}
+							{:else if $citationPane}
+								{#key $citationPane}
+									<CitationDetail
+										inPane
+										citation={$citationPane.citation}
+										claim={$citationPane.claim}
+										showPercentage={$citationPane.showPercentage}
+										showRelevance={$citationPane.showRelevance}
+										onClose={() => {
+											showControls.set(false);
+										}}
+									/>
+								{/key}
 							{:else}
 								<Controls
 									on:close={() => {

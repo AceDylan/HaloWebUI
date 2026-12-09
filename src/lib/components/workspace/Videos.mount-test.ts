@@ -533,6 +533,22 @@ describe('Videos', () => {
 		expect(target.querySelector('[data-handoff-back="chat"]').getAttribute('href')).toBe('/c/c1');
 	});
 
+	it('searches the server by the displayed video title, not just cards on screen', async () => {
+		api.getVideoPage
+			.mockResolvedValueOnce({ items: [video(2)], next: 'older-page' })
+			.mockResolvedValueOnce({ items: [video(1, { name: 'final.mp4', runTitle: '睡眠质量' })], next: null });
+		const target = await mount();
+		target.querySelector<HTMLButtonElement>('[data-video-tab="library"]')!.click();
+		await vi.waitFor(() => expect(target.querySelector('[data-video-card="video_2"]')).toBeTruthy());
+		const search = target.querySelector<HTMLInputElement>('[data-video-search]')!;
+		expect(search.getAttribute('aria-label')).toContain('标题或文件名');
+		search.value = ' 睡眠质量 ';
+		search.dispatchEvent(new Event('input'));
+		await vi.waitFor(() => expect(target.querySelector('[data-video-card="video_1"]')?.textContent).toContain('睡眠质量'));
+		expect(api.getVideoPage).toHaveBeenLastCalledWith('token', { limit: 24, q: '睡眠质量' });
+		expect(target.querySelector('[data-video-card="video_2"]')).toBeFalsy();
+	});
+
 	it('lists the library a page at a time and takes a video out', async () => {
 		api.getVideoPage
 			.mockResolvedValueOnce({ items: [video(3, { chatId: 'c9', chatTitle: '番茄工作法', origin: 'runner' }), video(2)], next: 'cursor-1' })

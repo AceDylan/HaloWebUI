@@ -22,11 +22,12 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
+from sqlalchemy import and_, func, or_
 
 from open_webui.internal.db import get_db
 from open_webui.models.chats import Chat
 from open_webui.models.files import File
-from open_webui.models.image_studio import ImageStudioItemModel, ImageStudioItems
+from open_webui.models.image_studio import ImageStudioItem, ImageStudioItemModel, ImageStudioItems
 from open_webui.models.users import Users
 from open_webui.utils.auth import get_verified_user
 from open_webui.utils.hermes_notify import notify_token_configured, verify_notify_token
@@ -44,24 +45,6 @@ class VideoPage(BaseModel):
     next: Optional[str] = None
 
 
-def _chat_titles(user_id: str, chat_ids: set[str]) -> dict[str, str]:
-    """The current titles of the user's chats the videos were made in (a chat named after
-    its first reply has no title yet when the video arrives)."""
-    if not chat_ids:
-        return {}
-    try:
-        with get_db() as db:
-            rows = (
-                db.query(Chat.id, Chat.title)
-                .filter(Chat.user_id == user_id, Chat.id.in_(list(chat_ids)))
-                .all()
-            )
-        return {row.id: row.title or "" for row in rows}
-    except Exception as e:  # noqa: BLE001 — titles are a nicety
-        log.warning("video library chat titles unavailable: %s", e)
-        return {}
-
-
 @router.get("/items", response_model=VideoPage)
 async def get_video_page(
     limit: int = Query(default=24, ge=1, le=100),
@@ -69,33 +52,46 @@ async def get_video_page(
     q: Optional[str] = None,
     user=Depends(get_verified_user),
 ):
-    """One page of the library, newest first; ``q`` searches the video's name. Each item
-    carries ``chatTitle`` (the chat it came from, as it is called now) when that chat is
-    still there; a chat deleted since leaves the video without a way back."""
+    """Newest-first keyset page. Search the card title as currently displayed, or the filename."""
     at, _, last_id = str(before or "").partition(":")
     try:
         cursor = (int(at), last_id) if last_id else None
     except ValueError:
         cursor = None
-    items, more = ImageStudioItems.page_items(
-        user.id, VIDEO_KIND, limit=limit, before=cursor, query=q
-    )
-    titles = _chat_titles(
-        user.id, {str(item.data.get("chatId")) for item in items if item.data.get("chatId")}
-    )
-    shown = []
-    for item in items:
-        data = dict(item.data)
-        chat_id = data.get("chatId")
-        if chat_id and chat_id in titles:
-            data["chatTitle"] = titles[chat_id]
-        elif chat_id:
-            data.pop("chatId", None)
-        shown.append(item.model_copy(update={"data": data}))
-    return {
-        "items": shown,
-        "next": f"{items[-1].created_at}:{items[-1].id}" if more and items else None,
-    }
+
+    item = ImageStudioItem
+    filename = item.data["name"].as_string()
+    with get_db() as db:
+        rows = (
+            db.query(item, Chat.id, Chat.title)
+            .outerjoin(Chat, and_(Chat.id == item.data["chatId"].as_string(), Chat.user_id == item.user_id))
+            .filter(item.user_id == user.id, item.kind == VIDEO_KIND)
+        )
+        needle = (q or "").strip()[:200]
+        if needle:
+            # Match Videos.svelte's videoTitle fallback. Never trust a cached chat title:
+            # renames take effect at once, and deleted/foreign chats cannot supply a label.
+            card_title = func.coalesce(
+                func.nullif(Chat.title, ""), func.nullif(item.data["runTitle"].as_string(), ""),
+                func.nullif(item.data["title"].as_string(), ""), filename,
+            )
+            rows = rows.filter(or_(card_title.icontains(needle, autoescape=True),
+                                   filename.icontains(needle, autoescape=True)))
+        if cursor:
+            stamp, key = cursor
+            rows = rows.filter(or_(item.created_at < stamp, and_(item.created_at == stamp, item.id < key)))
+        page = rows.order_by(item.created_at.desc(), item.id.desc()).limit(limit + 1).all()
+        shown = []
+        for row, chat_id, chat_title in page[:limit]:
+            model = ImageStudioItemModel.model_validate(row)
+            data = dict(model.data)
+            if chat_id is not None:
+                data["chatTitle"] = chat_title or ""
+            else:
+                data.pop("chatId", None)
+                data.pop("chatTitle", None)
+            shown.append(model.model_copy(update={"data": data}))
+    return {"items": shown, "next": f"{shown[-1].created_at}:{shown[-1].id}" if len(page) > limit else None}
 
 
 # The home PC's state, published by the host (pc-status-publish.timer runs `pc status` every 30 s

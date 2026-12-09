@@ -90,6 +90,68 @@ def test_the_library_comes_a_page_at_a_time_with_titles_and_search():
     assert _client("vid-eve").get("/api/v1/video-studio/items").json()["items"] == []
 
 
+def test_card_title_search_keeps_filename_matches_and_pages_only_matching_videos():
+    user = "vid-title-search"
+    chat_id = "vid-title-chat"
+    _add_chat(chat_id, user, "睡眠质量 Sleep%_ 访谈")
+    for index, metadata in enumerate((
+        {"chat_id": chat_id},
+        {"origin": "runner", "run": {"title": "睡眠质量 sLeEp%_ 剪辑", "run_id": "r"}},
+        {"origin": "runner", "run": {"title": "SleepXX (different title)", "run_id": "s"}},
+        {},
+    )):
+        record_video(user, file_id=f"search-{index}", name="final.mp4", size=100,
+                     content_type="video/mp4", created_at_ms=1_700_000_000_000 + index * 1000, **metadata)
+    client = _client(user)
+
+    def page(**params):
+        result = client.get("/api/v1/video-studio/items", params=params)
+        assert result.status_code == 200
+        return result.json()
+
+    assert page(limit=1)["items"][0]["data"]["fileId"] == "search-3"
+    first = page(q=" 睡眠质量 SLEEP%_ ", limit=1)
+    assert [(row["data"]["fileId"], row["data"]["runTitle"]) for row in first["items"]] == [
+        ("search-1", "睡眠质量 sLeEp%_ 剪辑")]
+    assert first["next"]
+    second = page(q="睡眠质量 SLEEP%_", limit=1, before=first["next"])
+    assert [(row["data"]["fileId"], row["data"]["chatTitle"]) for row in second["items"]] == [
+        ("search-0", "睡眠质量 Sleep%_ 访谈")]
+    assert second["next"] is None
+    assert len(page(q="SLEEP%_")["items"]) == 2
+    assert len(page(q="FINAL.MP4")["items"]) == 4  # filename remains searchable under a different card title
+
+    with get_db() as db:
+        db.get(Chat, chat_id).title = "新的对话标题"
+        db.commit()
+    assert [row["data"]["chatTitle"] for row in page(q="新的对话")["items"]] == ["新的对话标题"]
+    assert not page(q="访谈")["items"]
+
+
+def test_deleted_or_other_users_chat_never_provides_a_search_match_or_returned_title():
+    from open_webui.models.image_studio import ImageStudioItemForm
+
+    owner, other, foreign_chat = "vid-title-owned", "vid-title-other", "vid-title-foreign"
+    _add_chat(foreign_chat, other, "绝不能展示的外部标题")
+    client = _client(owner)
+    for index, chat_id in enumerate((foreign_chat, "vid-title-deleted")):
+        ImageStudioItems.upsert_items(owner, [ImageStudioItemForm(
+            id=f"vid-title-legacy-{index}", kind="video", data={
+                "fileId": f"vid-title-{index}", "name": "common.mp4", "chatId": chat_id,
+                "chatTitle": "过期的缓存标题", "runTitle": "仍属于我的任务",
+            },
+        )])
+    record_video(other, file_id="foreign-vid", name="common.mp4", size=10,
+                 content_type="video/mp4", chat_id=foreign_chat)
+    url = "/api/v1/video-studio/items"
+    for private_or_stale in ("外部标题", "过期的缓存"):
+        assert client.get(url, params={"q": private_or_stale}).json()["items"] == []
+    results = client.get(url, params={"q": "属于我的任务"}).json()["items"]
+    assert len(results) == 2
+    assert all("chatTitle" not in row["data"] and "chatId" not in row["data"] for row in results)
+    assert not _client(other).get(url, params={"q": "属于我的任务"}).json()["items"]
+
+
 def test_taking_a_video_out_touches_only_the_library():
     item_id = record_video("vid-cat", file_id="c1", name="a.mp4", size=9, content_type="video/mp4")
     assert _client("vid-eve").delete(f"/api/v1/video-studio/items/{item_id}").status_code == 404

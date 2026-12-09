@@ -131,20 +131,19 @@ def list_task_ids_by_chat_id(id, *, blocks_completion_only: bool = False):
 async def stop_task(task_id: str):
     """
     Cancel a running task and remove it from the global task list.
+
+    ``status`` is True once the task is really over, however it took the cancel: a streamed
+    reply saves what it wrote and returns instead of raising CancelledError, which used to be
+    reported as "Failed to stop" (callers only act on a confirmed stop).
     """
     task = tasks.get(task_id)
     if not task:
         raise ValueError(f"Task with ID {task_id} not found.")
 
     task.cancel()  # Request task cancellation
-    try:
-        await task  # Wait for the task to handle the cancellation
-    except asyncio.CancelledError:
-        # Task successfully canceled
-        tasks.pop(task_id, None)  # Remove it from the dictionary
-        return {"status": True, "message": f"Task {task_id} successfully stopped."}
-
-    return {"status": False, "message": f"Failed to stop task {task_id}."}
+    await asyncio.wait({task})  # its own errors stay in the task; ours (a dropped request) propagate
+    tasks.pop(task_id, None)  # Remove it from the dictionary
+    return {"status": True, "message": f"Task {task_id} successfully stopped."}
 
 
 async def stop_tasks_for_shutdown(timeout: float = 8.0) -> int:

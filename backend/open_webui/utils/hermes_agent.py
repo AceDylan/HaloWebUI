@@ -2065,7 +2065,6 @@ def _store_generated_file(request, user, metadata, name: str, data, content_type
             chat_id=metadata.get("chat_id"),
             origin=origin,
             run=run,
-            message_id=metadata.get("message_id"),
             content_sha256=digesting.digest.hexdigest() if digesting else None,
         )
         video_cover.start(request, user, item_id)
@@ -3058,6 +3057,10 @@ async def run_hermes_agent(request, form_data, user, metadata, model, events, ta
                     {
                         "content": content,
                         "done": True,
+                        # as a plain reply records it: a page that did not start the run
+                        # learns from here that it was stopped, not finished
+                        "stopped": True,
+                        "stoppedByUser": True,
                         "completedAt": int(time.time()),
                         "hermes_run": _run_state(),
                     }

@@ -48,6 +48,7 @@ function fixture(ids = ['a']) {
 		clearPendingGeminiImages: vi.fn(),
 		releaseResponseAnimationController: vi.fn(),
 		ownedResponseMessageIds: new Set(ids),
+		submittingReplyIds: new Set<string>(),
 		liveChatSync: { request: vi.fn() },
 		stopNotice: null,
 		history: {
@@ -193,6 +194,38 @@ describe('chat stop confirmation', () => {
 		await vi.waitFor(() => expect(c.history.messages.a.stoppedByUser).toBe(true));
 		expect(c.stopTask).toHaveBeenCalledTimes(1);
 		expect(c.stopNotice).toBeNull();
+	});
+	it('closes what the server no longer runs, once the chat is read again', async () => {
+		// A picture stopped from a reopened chat: its task ended, and nobody wrote the reply's end.
+		const c = fixture();
+		c.taskIds = ['picture'];
+		expect(await c.stopResponse()).toBe(false);
+		await c.responseStops.settle(['picture']); // still listed: an older read
+		expect(c.history.messages.a.done).toBe(false);
+		await c.responseStops.settle([]);
+		expect(c.history.messages.a).toMatchObject({ done: true, stoppedByUser: true });
+		expect(c.stopNotice).toBeNull();
+	});
+	it('a reply with no task at all is closed only after it had time to be listed', async () => {
+		vi.useFakeTimers();
+		try {
+			const c = fixture();
+			c.submittingReplyIds.add('a');
+			expect(await c.stopResponse()).toBe(false);
+			vi.advanceTimersByTime(3500); // reads the chat again by itself
+			expect(c.liveChatSync.request).toHaveBeenCalledTimes(2);
+			await c.responseStops.settle([]); // our own request is still on its way to a task
+			expect(c.history.messages.a.done).toBe(false);
+			c.submittingReplyIds.clear();
+			await c.responseStops.settle([]);
+			expect(c.history.messages.a.stopped).toBe(true);
+			const fresh = fixture();
+			await fresh.stopResponse();
+			await fresh.responseStops.settle([]);
+			expect(fresh.history.messages.a.done).toBe(false);
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 	it('never patches the newly opened chat from an old cancellation receipt', async () => {
 		const c = fixture();

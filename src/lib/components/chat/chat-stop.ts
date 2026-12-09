@@ -1,6 +1,7 @@
 // A stop is scoped to the replies on screen when pressed. Context reads on a
 // reopened chat provide task IDs but no task→reply mapping; don't guess one.
 export type StopNotice = 'sending' | 'unconfirmed' | null;
+const SETTLE_AFTER_MS = 3000;
 export function createChatStop(io: {
 	scope: () => string;
 	activeReplies: () => string[];
@@ -9,6 +10,8 @@ export function createChatStop(io: {
 	cancel: (id: string) => Promise<unknown>;
 	acknowledge: (messageId: string, stillCurrent: () => boolean) => Promise<void>;
 	forgetTask: (id: string) => void;
+	/** A reply of this page whose request has not come back with its task yet. */
+	submitting: () => boolean;
 	refresh: () => void;
 	notice: (value: StopNotice) => void;
 }) {
@@ -20,6 +23,7 @@ export function createChatStop(io: {
 	const busy = new Map<string, Promise<void>>();
 	let batch = 0;
 	let active = false;
+	let pressedAt = 0;
 
 	function align() {
 		if (scope === io.scope()) return;
@@ -104,6 +108,7 @@ export function createChatStop(io: {
 		if (!active) {
 			if (!ids.length && !io.activeTasks().length) return true;
 			active = true;
+			pressedAt = Date.now();
 			replies = new Set(ids);
 		}
 		const targets = new Set([
@@ -119,8 +124,32 @@ export function createChatStop(io: {
 		if (io.scope() !== startScope) return false;
 		reconcile();
 		const finished = !active;
-		if (!finished) io.refresh();
+		if (!finished) {
+			io.refresh();
+			const epoch = batch;
+			setTimeout(() => {
+				if (active && epoch === batch) io.refresh();
+			}, SETTLE_AFTER_MS + 200);
+		}
 		return finished;
+	}
+	// The chat was just read from the server, which lists every task still generating for it.
+	// None left, and no request of ours on its way to one: nothing is running, so the replies
+	// nobody else will close (a stopped picture, a request that was lost) are closed here
+	// instead of saying "may still be running" until the page is reloaded.
+	async function settle(serverTasks: string[]) {
+		reconcile();
+		if (!active || serverTasks.length || busy.size || io.submitting()) return;
+		// Another device may have sent the reply a moment ago and its task not be listed yet.
+		if (!confirmed.size && Date.now() - pressedAt < SETTLE_AFTER_MS) return;
+		const epoch = batch;
+		const current = () => epoch === batch && scope === io.scope();
+		for (const id of [...replies]) {
+			if (current() && !io.isFinished(id)) await io.acknowledge(id, current);
+		}
+		if (!current()) return;
+		unconfirmed.clear();
+		reconcile();
 	}
 	function register(message: string, task: string) {
 		align();
@@ -129,5 +158,5 @@ export function createChatStop(io: {
 		// Stop pressed before the completion POST returned its task ID.
 		if (replies.has(message)) void send(task).catch(() => io.refresh());
 	}
-	return { stop, register, reconcile };
+	return { stop, register, reconcile, settle };
 }

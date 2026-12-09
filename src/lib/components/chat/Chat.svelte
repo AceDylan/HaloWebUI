@@ -2,6 +2,7 @@
 	import { v4 as uuidv4 } from 'uuid';
 	import { toast } from 'svelte-sonner';
 	import { createChatStop, type StopNotice } from './chat-stop';
+	import StopConfirmNotice from './StopConfirmNotice.svelte';
 	import { formatError } from '$lib/utils/format-error';
 	import { PaneGroup, Pane, PaneResizer } from 'paneforge';
 
@@ -903,6 +904,8 @@
 
 	let taskIds: string[] | null = null;
 	let stopNotice: StopNotice = null;
+	// Replies whose request has not answered with a task id yet.
+	const submittingReplyIds = new Set<string>();
 	const responseStops = createChatStop({
 		// Creating the first turn assigns its server chat ID after the stop may
 		// already have been pressed. Navigation (unlike ID assignment) changes the load token.
@@ -915,6 +918,7 @@
 		forgetTask: (id) => {
 			if (taskIds?.includes(id)) taskIds = taskIds.filter((task) => task !== id);
 		},
+		submitting: () => submittingReplyIds.size > 0,
 		refresh: () => liveChatSync.request(),
 		notice: (value) => (stopNotice = value)
 	});
@@ -3154,6 +3158,7 @@
 					else next.delete($chatId);
 					return next;
 				});
+				void responseStops.settle(taskIds);
 				if (!taskIds.length) void drainQueuedMessage($chatId);
 			}
 			if (shouldAutoScrollOnStreaming()) scrollToBottom();
@@ -6539,6 +6544,7 @@
 				return message?.content?.trim();
 			});
 
+		submittingReplyIds.add(responseMessageId);
 		const res = await generateOpenAIChatCompletion(
 			localStorage.token,
 			{
@@ -6663,7 +6669,7 @@
 
 			await handleOpenAIError(error, responseMessage);
 			return null;
-		});
+		}).finally(() => submittingReplyIds.delete(responseMessageId));
 
 		if (res) {
 			if (res.error) {
@@ -7337,16 +7343,7 @@
 								{handingOff}
 								onHandoff={continueInNewChat}
 							/>
-							{#if stopNotice}
-								<div class="mx-auto mb-2 flex items-center gap-2 text-xs text-gray-600 dark:text-gray-300" role="status">
-									{#if stopNotice === 'sending'}
-										{$i18n.t('Waiting for stop confirmation…')}
-									{:else}
-										{$i18n.t('Stop not confirmed. The reply may still be running.')}
-										<button type="button" class="underline" on:click={stopResponse}>{$i18n.t('Retry')}</button>
-									{/if}
-								</div>
-							{/if}
+							<StopConfirmNotice notice={stopNotice} onRetry={stopResponse} />
 							<MessageQueue
 								queue={currentChatQueue}
 								onEdit={editQueuedMessage}

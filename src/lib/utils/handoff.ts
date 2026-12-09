@@ -14,6 +14,8 @@ export type HandoffFile = { id: string; name: string; type: 'image' | 'file' };
 
 export type Handoff = {
 	to: HandoffTarget;
+	/** If present, only the account that left this entry may take it. */
+	ownerId?: string;
 	/** The question / goal / prompt / draft. */
 	text: string;
 	/** Seats for a discussion, or the model for a chat. */
@@ -44,6 +46,7 @@ const clean = (value: unknown, max: number) => (typeof value === 'string' ? valu
 
 const normalize = (value: any, now: number): Handoff | null => {
 	if (!value || typeof value !== 'object' || !TARGETS.includes(value.to)) return null;
+	if (value.ownerId !== undefined && (typeof value.ownerId !== 'string' || !value.ownerId.trim())) return null;
 	const at = Number(value.at);
 	if (!Number.isFinite(at) || now - at > TTL_MS || at - now > 60_000) return null;
 	const files: HandoffFile[] = (Array.isArray(value.files) ? value.files : [])
@@ -60,6 +63,7 @@ const normalize = (value: any, now: number): Handoff | null => {
 			: null;
 	return {
 		to: value.to,
+		...(value.ownerId === undefined ? {} : { ownerId: value.ownerId }),
 		text: clean(value.text, HANDOFF_TEXT_MAX),
 		models,
 		files,
@@ -101,7 +105,7 @@ export const handOff = (
 export const takeHandoff = (
 	storage: Store | null | undefined,
 	to: HandoffTarget,
-	now = Date.now()
+	options: number | { ownerId: string; now?: number } = Date.now()
 ): Handoff | null => {
 	if (!storage) return null;
 	try {
@@ -116,7 +120,9 @@ export const takeHandoff = (
 		}
 		if (parsed?.to !== to) return null;
 		storage.removeItem(HANDOFF_KEY);
-		return normalize(parsed, now);
+		const ownerId = typeof options === 'number' ? undefined : options.ownerId;
+		if (parsed.ownerId !== undefined && parsed.ownerId !== ownerId) return null;
+		return normalize(parsed, typeof options === 'number' ? options : options.now ?? Date.now());
 	} catch {
 		return null;
 	}

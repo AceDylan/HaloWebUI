@@ -51,6 +51,18 @@ describe('handOff / takeHandoff', () => {
 		expect(takeHandoff(store, 'discuss', 2000)).toBeNull();
 	});
 
+	it('only lets the same signed-in account consume an owner-bound handoff, and drops mismatches once', () => {
+		const store = memory();
+		const put = () => handOff(store, { to: 'video', ownerId: 'u1', files:[{id:'B',name:'B.webp',type:'image'}] });
+		put();
+		expect(takeHandoff(store, 'video')).toBeNull();
+		put();
+		expect(takeHandoff(store, 'video', {ownerId:'u2'})).toBeNull();
+		expect(store.getItem(HANDOFF_KEY)).toBeNull();
+		put();
+		expect(takeHandoff(store, 'video', {ownerId:'u1'})?.files[0].id).toBe('B');
+	});
+
 	it('drops a stale entry and a broken one', () => {
 		const store = memory();
 		handOff(store, { to: 'chat', text: 'hi' }, 0);

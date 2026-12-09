@@ -1110,7 +1110,7 @@
 		// Work handed over from a chat or another mode (the dock, 「交给…」): the draft is the idea,
 		// its files the attachments, its conversation background the brief keeps.
 		readDraft();
-		const incoming = takeHandoff(typeof sessionStorage === 'undefined' ? null : sessionStorage, 'video');
+		const incoming = takeHandoff(typeof sessionStorage === 'undefined' ? null : sessionStorage, 'video', { ownerId: draftOwner });
 		if (incoming && restoredDraft) incomingChoice = incoming;
 		else if (incoming) useIncoming(incoming);
 		if (!incoming || incomingChoice) void resumePrep();

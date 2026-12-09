@@ -5,6 +5,7 @@ import {
 	CHAT_IMAGE_HANDOFF_KEY,
 	chatImageFileFromHandoff,
 	imageFileIdFromUrl,
+	ownedStudioImage,
 	parseChatImageHandoff,
 	readStudioRequest,
 	requestChatImageEdit,
@@ -25,6 +26,20 @@ describe('image file addresses', () => {
 		expect(imageFileIdFromUrl('/api/v1/files/../users/content')).toBe('');
 		expect(imageFileIdFromUrl('/api/v1/files/abc/content?x=1')).toBe('');
 		expect(imageFileIdFromUrl(null)).toBe('');
+	});
+});
+
+describe('video studio image attachment', () => {
+	const file = { id: 'chosen', user_id: 'u1', path: 'local/image', filename: 'cat.webp', meta: {content_type: 'image/webp'} };
+	it('keeps only the selected file ID, display name and attachment kind', () => {
+		expect(ownedStudioImage(file, 'chosen', 'u1')).toEqual({id:'chosen', name:'cat.webp', type:'image'});
+	});
+	it('requires a stored image record owned by the active account', () => {
+		for (const row of [null, {...file, id:'other'}, {...file, user_id:'other'}, {...file, path:null},
+			{...file, meta:{content_type:'video/mp4'}}, {...file, meta:null}]) {
+			expect(ownedStudioImage(row, 'chosen', 'u1')).toBeNull();
+		}
+		expect(ownedStudioImage(file, 'chosen', '')).toBeNull();
 	});
 });
 

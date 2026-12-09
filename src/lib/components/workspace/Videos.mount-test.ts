@@ -1136,6 +1136,44 @@ describe('Videos 制作任务', () => {
 
 describe('video drafts and timecoded feedback through the workbench', () => {
 	const close = () => { apps.splice(0).forEach(app => app.$destroy()); document.body.innerHTML = ''; };
+	it('accepts a selected studio original once, but never replaces an existing video draft without a choice', async () => {
+		api.getVideoPage.mockResolvedValue({items:[], next:null});
+		stores.user.set({id:'u1'});
+		const send = () => sessionStorage.setItem('halo.handoff', JSON.stringify({
+			to:'video', text:'', ownerId:'u1', from:{kind:'studio',id:'images',title:''},
+			files:[{id:'B-file',name:'B.webp',type:'image'}], at:Date.now()
+		}));
+		let page = await mount();
+		await typeIdea(page, '保留我的开场白');
+		close();
+		send();
+		page = await mount();
+		expect(page.querySelector('[data-video-idea]').value).toBe('保留我的开场白');
+		expect(page.querySelector('[data-video-attachments] img')).toBeFalsy();
+		const keep = Array.from(page.querySelectorAll('button')).find(b => b.textContent?.trim() === '保留当前草稿');
+		keep!.click();
+		close();
+		page = await mount();
+		expect(page.querySelector('[data-video-idea]').value).toBe('保留我的开场白');
+		close();
+		send();
+		stores.user.set({id:'u2'});
+		page = await mount();
+		expect(page.querySelector('[data-video-attachments] img')).toBeFalsy();
+		expect(sessionStorage.getItem('halo.handoff')).toBeNull();
+		close();
+		send();
+		stores.user.set({id:'u1'});
+		page = await mount();
+		const replace = Array.from(page.querySelectorAll('button')).find(b => b.textContent?.trim() === '替换草稿');
+		replace!.click();
+		await sleep(15);
+		expect(page.querySelector('[data-video-idea]').value).toBe('');
+		expect(page.querySelector('[data-video-attachments] img').src).toContain('/files/B-file/content');
+		expect(upload.uploadFileReliably).not.toHaveBeenCalled();
+		expect(prepApi.startStudioPrep).not.toHaveBeenCalled();
+		expect(api.startVideoTask).not.toHaveBeenCalled();
+	});
 	it('restores the original, enhancement, manual edits and file references for just their owner until submitted', async () => {
 		api.getVideoPage.mockResolvedValue({ items: [], next: null });
 		prepApi.startStudioPrep.mockResolvedValue(prepJob());

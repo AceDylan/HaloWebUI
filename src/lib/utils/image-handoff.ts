@@ -4,6 +4,17 @@
 // Only this server's own files travel: a link to anything else is ignored, so a
 // crafted address cannot make the image model fetch an outside URL.
 
+import type { HandoffFile } from './handoff';
+
+/** Convert authenticated file metadata into a video attachment, never an external URL or byte payload. */
+export const ownedStudioImage = (value: unknown, id: string, ownerId: string): HandoffFile | null => {
+	const f = value as { id?: unknown; user_id?: unknown; filename?: unknown; path?: unknown;
+		meta?: { content_type?: unknown } } | null;
+	if (!ownerId || !id || f?.id !== id || f.user_id !== ownerId || typeof f.path !== 'string' || !f.path ||
+		typeof f.meta?.content_type !== 'string' || !f.meta.content_type.startsWith('image/')) return null;
+	return { id, type: 'image', name: typeof f.filename === 'string' && f.filename.trim() ? f.filename.trim() : 'image' };
+};
+
 const FILE_CONTENT_PATH = /^(?:\/[^?#]*)?\/api\/v1\/files\/([A-Za-z0-9_-]{1,128})\/content$/;
 
 /** The file id behind a file's content address (relative, or absolute on `origin`); '' otherwise. */

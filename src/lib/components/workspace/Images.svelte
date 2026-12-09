@@ -120,10 +120,14 @@
 	} from '$lib/utils/image-studio-run';
 	import {
 		CHAT_IMAGE_HANDOFF_KEY,
+		imageFileIdFromUrl,
+		ownedStudioImage,
 		readStudioRequest,
 		serializeChatImageHandoff
 	} from '$lib/utils/image-handoff';
-	import { takeHandoff, type HandoffOrigin } from '$lib/utils/handoff';
+	import { handOff, HANDOFF_KEY, HANDOFF_PATH, takeHandoff, type HandoffOrigin } from '$lib/utils/handoff';
+	import { getFileById } from '$lib/apis/files';
+	import SidebarModeIcon from '$lib/components/layout/Sidebar/SidebarModeIcon.svelte';
 	import {
 		cancelStudioPrep,
 		getStudioFlow,
@@ -1674,6 +1678,46 @@
 		await goto('/');
 	};
 
+	// Hand over the output clicked, not the editor's prompt or its input references.
+	let sendingToVideo = false;
+	const sendImageToVideo = async (url: string) => {
+		if (sendingToVideo) return;
+		const id = imageFileIdFromUrl(url, window.location.origin);
+		const ownerId = $user?.id;
+		if (!id || !ownerId) {
+			toast.error(trText('只能使用当前账号已保存的图片。', 'Choose an image saved to this account.'));
+			return;
+		}
+		const stillHere = () => !prepDestroyed && ownerId === $user?.id;
+		sendingToVideo = true;
+		try {
+			// Verify the original still belongs to this user. Never fetch its bytes or re-upload it.
+			const file = ownedStudioImage(await getFileById(localStorage.token, id), id, ownerId);
+			if (!stillHere()) return;
+			if (!file) {
+				toast.error(trText('找不到当前账号的原图，请换一张。', 'The original image is unavailable for this account. Choose another.'));
+				return;
+			}
+			const storage = window.sessionStorage;
+			if (!handOff(storage, {
+				to: 'video', ownerId, from: { kind: 'studio', id: 'images', title: '' },
+				files: [file]
+			})) throw new Error('handoff unavailable');
+			const entry = storage.getItem(HANDOFF_KEY);
+			try {
+				await goto(HANDOFF_PATH.video);
+			} catch (error) {
+				if (entry && entry === storage.getItem(HANDOFF_KEY)) storage.removeItem(HANDOFF_KEY);
+				throw error;
+			}
+		} catch {
+			if (stillHere())
+				toast.error(trText('未能把这张图带到视频工作台，请检查原图是否可用后重试。', 'Could not send this image to the video studio. Check the original and try again.'));
+		} finally {
+			sendingToVideo = false;
+		}
+	};
+
 	$: previewActions = previewSrc
 		? [
 				{
@@ -3071,6 +3115,16 @@
 									type="button"
 									class="sc-slot-pill"
 									data-icon
+									data-image-result-video={index}
+									disabled={sendingToVideo}
+									on:click|stopPropagation={() => void sendImageToVideo(item.image.url)}
+									aria-label={trText('用这张图做视频', 'Make a video with this image')}
+									title={trText('用这张图做视频', 'Make a video with this image')}
+								><SidebarModeIcon mode="video" className="size-4" /></button>
+								<button
+									type="button"
+									class="sc-slot-pill"
+									data-icon
 									data-image-result-download
 									on:click|stopPropagation={() => downloadImage(item.image.url, index)}
 									aria-label={$i18n.t('Save image')}
@@ -3451,7 +3505,7 @@
 									<div class="text-xs text-gray-600 dark:text-gray-400 line-clamp-2">
 										{image.title || image.prompt}
 									</div>
-									<div class="mt-1 flex items-center justify-between gap-2 text-xs text-gray-500 dark:text-gray-500">
+									<div class="mt-1 flex flex-wrap items-center justify-between gap-2 text-xs text-gray-500 dark:text-gray-500">
 										<span class="flex min-w-0 items-center gap-1.5">
 											<span>{new Date(image.createdAt).toLocaleDateString()}</span>
 											{#if image.chatId}
@@ -3474,17 +3528,27 @@
 												</a>
 											{/if}
 										</span>
-										<button
-											type="button"
-											class="rounded-full px-2 py-0.5 font-medium text-gray-700 transition hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-gray-800"
-											data-image-gallery-reference
-											on:click={() => {
-												addReferenceUrl(image.url);
-												activeTab = 'workbench';
-											}}
-										>
-											{$i18n.t('Use as reference')}
-										</button>
+										<div class="flex flex-wrap items-center gap-1">
+											<button
+												type="button"
+												class="rounded-full px-2 py-0.5 font-medium text-gray-700 transition hover:bg-gray-100 disabled:opacity-50 dark:text-gray-200 dark:hover:bg-gray-800"
+												data-image-gallery-video={image.id}
+												disabled={sendingToVideo}
+												title={trText('用这张图做视频', 'Make a video with this image')}
+												on:click={() => void sendImageToVideo(image.url)}
+											>{trText('做视频', 'Make a video')}</button>
+											<button
+												type="button"
+												class="rounded-full px-2 py-0.5 font-medium text-gray-700 transition hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-gray-800"
+												data-image-gallery-reference
+												on:click={() => {
+													addReferenceUrl(image.url);
+													activeTab = 'workbench';
+												}}
+											>
+												{$i18n.t('Use as reference')}
+											</button>
+										</div>
 									</div>
 								</div>
 							</div>

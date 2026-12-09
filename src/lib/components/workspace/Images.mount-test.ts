@@ -22,7 +22,10 @@ const studio = vi.hoisted(() => ({
 }));
 vi.mock('$lib/apis/image-studio', () => studio);
 vi.mock('$lib/utils/reliable-upload', () => ({ uploadFileReliably: vi.fn() }));
-vi.mock('$app/navigation', () => ({ goto: vi.fn(), replaceState: vi.fn(), afterNavigate: vi.fn() }));
+const goto = vi.hoisted(() => vi.fn());
+const fileApi = vi.hoisted(() => ({ getFileById: vi.fn() }));
+vi.mock('$lib/apis/files', () => fileApi);
+vi.mock('$app/navigation', () => ({ goto, replaceState: vi.fn(), afterNavigate: vi.fn() }));
 const toasts = vi.hoisted(() => ({
 	success: vi.fn(),
 	error: vi.fn(),
@@ -65,6 +68,9 @@ beforeEach(() => {
 	Object.values(studio).forEach((fn: any) => fn.mockReset());
 	Object.values(toasts).forEach((fn: any) => fn.mockReset());
 	Object.values(prepApi).forEach((fn: any) => fn.mockReset());
+	goto.mockReset();
+	fileApi.getFileById.mockReset();
+	sessionStorage.clear();
 	prepApi.getStudioFlow.mockResolvedValue({ flow: { writer: '', reviewer: '', approval: 'manual' } });
 	defaultModelApi.getImageDefaultModelBrief.mockReset();
 	defaultModelApi.getImageDefaultModelBrief.mockResolvedValue({ model: null });
@@ -761,6 +767,74 @@ describe('Image studio gallery and history tiles', () => {
 		expect(target.querySelector('[data-image-history-delete="h2"]')).not.toBeNull();
 		await sleep(30);
 		expect(toasts.error).not.toHaveBeenCalled();
+	});
+
+	it('takes just the selected gallery original (B of A/B/C) to video, without the image editor prompt or re-upload', async () => {
+		withRows([galleryRow('A', 3000), galleryRow('B', 2000), galleryRow('C', 1000)]);
+		fileApi.getFileById.mockResolvedValue({ id: 'B-file', user_id: 'u1', path: 'stored/B', filename: 'B.webp', meta: {content_type: 'image/webp'} });
+		const target = await mount();
+		await openTab(target, 'Gallery');
+		await until(() => !!target.querySelector('[data-image-gallery-video="B"]'));
+		(target.querySelector('[data-image-gallery-video="B"]') as HTMLButtonElement).click();
+		await until(() => goto.mock.calls.length > 0);
+		expect(fileApi.getFileById.mock.calls).toEqual([['t', 'B-file']]);
+		expect(goto.mock.calls).toEqual([['/workspace/videos']]);
+		const entry = JSON.parse(sessionStorage.getItem('halo.handoff')!);
+		expect(entry).toMatchObject({ to:'video', ownerId:'u1', text:'', context:'', send:false, files:[{id:'B-file',name:'B.webp',type:'image'}] });
+		expect((await import('$lib/utils/reliable-upload')).uploadFileReliably).not.toHaveBeenCalled();
+		expect(images.imageGenerations).not.toHaveBeenCalled();
+		expect(prepApi.startStudioPrep).not.toHaveBeenCalled();
+	});
+
+	it('keeps the gallery open for an unsaved, missing or non-owned image', async () => {
+		const unsaved = galleryRow('unsaved', 100);
+		unsaved.data.url = 'data:image/png;base64,AA==';
+		withRows([unsaved, galleryRow('missing', 200), galleryRow('shared', 300)]);
+		fileApi.getFileById
+			.mockRejectedValueOnce(new Error('not found'))
+			.mockResolvedValueOnce({ id:'shared-file', user_id:'u2', path:'stored/X', filename:'X.webp', meta:{content_type:'image/webp'} });
+		const target = await mount();
+		await openTab(target, 'Gallery');
+		for (const [i, id] of ['unsaved','missing','shared'].entries()) {
+			const selector = `[data-image-gallery-video="${id}"]`;
+			await until(() => !!target.querySelector(selector));
+			(target.querySelector(selector) as HTMLButtonElement).click();
+			await until(() => toasts.error.mock.calls.length === i + 1);
+		}
+		expect(fileApi.getFileById.mock.calls).toEqual([['t','missing-file'], ['t','shared-file']]);
+		expect(goto).not.toHaveBeenCalled();
+		expect(sessionStorage.getItem('halo.handoff')).toBeNull();
+		expect(images.imageGenerations).not.toHaveBeenCalled();
+	});
+
+	it('does not leave an image waiting to replace a later draft after navigation fails', async () => {
+		withRows([galleryRow('B', 2000)]);
+		fileApi.getFileById.mockResolvedValue({id:'B-file', user_id:'u1', path:'stored/B', filename:'B.webp', meta:{content_type:'image/webp'}});
+		goto.mockRejectedValueOnce(new Error('navigation unavailable'));
+		const target = await mount();
+		await openTab(target, 'Gallery');
+		const selector = '[data-image-gallery-video="B"]';
+		await until(() => !!target.querySelector(selector));
+		(target.querySelector(selector) as HTMLButtonElement).click();
+		await until(() => toasts.error.mock.calls.length === 1);
+		expect(sessionStorage.getItem('halo.handoff')).toBeNull();
+		expect(images.imageGenerations).not.toHaveBeenCalled();
+	});
+	it('leaves no pending handoff if the account changes while checking the selected file', async () => {
+		withRows([galleryRow('B', 2000)]);
+		let finish!: (file: unknown) => void;
+		fileApi.getFileById.mockImplementation(() => new Promise((resolve) => {finish = resolve;}));
+		const target = await mount();
+		await openTab(target, 'Gallery');
+		const selector = '[data-image-gallery-video="B"]';
+		await until(() => !!target.querySelector(selector));
+		(target.querySelector(selector) as HTMLButtonElement).click();
+		await until(() => fileApi.getFileById.mock.calls.length === 1);
+		stores.user.set({ id: 'u2' });
+		finish({id:'B-file',user_id:'u1',path:'stored/B',filename:'B.png',meta:{content_type:'image/png'}});
+		await sleep(10);
+		expect(sessionStorage.getItem('halo.handoff')).toBeNull();
+		expect(goto).not.toHaveBeenCalled();
 	});
 });
 

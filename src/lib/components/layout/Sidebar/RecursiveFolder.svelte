@@ -11,7 +11,9 @@
 		updateFolderNameById
 	} from '$lib/apis/folders';
 	import { getChatsByFolderId } from '$lib/apis/chats';
-	import { chatId, selectedAssistantScene } from '$lib/stores';
+	import { chatId, requestNewChat, selectedAssistantScene } from '$lib/stores';
+	import { goto } from '$app/navigation';
+	import { page } from '$app/stores';
 	import { getFolderColor } from '$lib/utils/folder-color';
 
 	import FolderOpen from '$lib/components/icons/FolderOpen.svelte';
@@ -77,7 +79,18 @@
 
 	$: folder = folders[folderId] ?? {};
 	$: folderIcon = folder?.meta?.icon || '';
-	$: hasInstructions = Boolean((folder?.system_prompt ?? '').trim());
+	$: hasInstructions = Boolean(
+		(folder?.system_prompt ?? '').trim() || Object.keys(folder?.meta?.project ?? {}).length
+	);
+
+	// 在此分组新建对话: Chat files the new chat here and starts it with the project's model.
+	const newChatHere = async () => {
+		selectedAssistantScene.set(null);
+		requestNewChat({ source: 'sidebar', folderId });
+		if (!$page.url.pathname.startsWith('/c/') && $page.url.pathname !== '/') {
+			await goto('/');
+		}
+	};
 	$: chatCount = getFolderChatCount(folders, folderId);
 	$: hasActiveChat = folderContainsChat(folders, folderId, $chatId);
 	$: folderColor = getFolderColor(folderId, folders);
@@ -216,9 +229,11 @@
 	{folderId}
 	folderName={folder.name ?? ''}
 	systemPrompt={folder.system_prompt ?? null}
+	project={folder?.meta?.project ?? null}
 	on:save={(e) => {
 		if (folders[folderId]) {
 			folders[folderId].system_prompt = e.detail.systemPrompt;
+			folders[folderId].meta = { ...(folders[folderId].meta ?? {}), project: e.detail.project };
 		}
 	}}
 />
@@ -300,7 +315,7 @@
 							class="flex size-5 shrink-0 items-center justify-center rounded-md {hasActiveChat
 								? 'text-[var(--sidebar-active-fg)]'
 								: 'text-gray-400 dark:text-gray-500'}"
-							aria-label={tr('分组指令', 'Instructions')}
+							aria-label={tr('项目设置', 'Project settings')}
 							on:pointerup={(e) => {
 								e.stopPropagation();
 							}}
@@ -346,6 +361,7 @@
 						on:instructions={() => {
 							showInstructions = true;
 						}}
+						on:newChat={newChatHere}
 					>
 						<button
 							class="flex size-6 items-center justify-center rounded-md touch-auto"

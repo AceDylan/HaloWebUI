@@ -192,6 +192,7 @@
 		updateChatById,
 		updateChatComposerStateById
 	} from '$lib/apis/chats';
+	import { getFolderById } from '$lib/apis/folders';
 	import { getModelById as getWorkspaceModelById } from '$lib/apis/models';
 	import { generateOpenAIChatCompletion } from '$lib/apis/openai';
 	import { processWeb, processWebSearch, processYoutubeVideo } from '$lib/apis/retrieval';
@@ -967,7 +968,9 @@
 	// Chat Input
 	let prompt = '';
 	let chatFiles = [];
-	let files = [];
+	let files: any[] = [];
+	// The new chat goes into this project folder (在此分组新建对话).
+	let pendingFolder: { id: string; name: string } | null = null;
 	// A send is waiting for its attachments to finish uploading.
 	let waitingForUploads = false;
 
@@ -3837,7 +3840,7 @@
 	// Web functions
 	//////////////////////////
 
-	const initNewChat = async (options: { fresh?: boolean } = {}) => {
+	const initNewChat = async (options: { fresh?: boolean; folderId?: string | null } = {}) => {
 		flushHistoryCommits();
 		const fresh = options.fresh ?? false;
 		const inheritNewChatState = !fresh && getNewChatStateInheritanceEnabled();
@@ -3861,6 +3864,18 @@
 		// 里的 $page.url 一直停在落地地址上:之后每次 initNewChat 都会再读到同一个 q、同一个 models,
 		// 下面那句 pathname.includes('/c/') 也永远为假,地址栏就留在旧对话的 /c/<id> 上。
 		const landing = new URL(window.location.href);
+
+		// 在此分组新建对话: the folder's project picks the model and keeps the chat.
+		pendingFolder = null;
+		let folderModel: string | null = null;
+		if (options.folderId) {
+			const folder: any = await getFolderById(localStorage.token, options.folderId).catch(() => null);
+			if (isStale()) return;
+			if (folder) {
+				pendingFolder = { id: folder.id, name: folder.name };
+				folderModel = folder?.meta?.project?.model ?? null;
+			}
+		}
 
 		if (landing.searchParams.get('models')) {
 			selectedModels = landing.searchParams.get('models')?.split(',');
@@ -3890,6 +3905,8 @@
 			} else {
 				selectedModels = urlModels.map((id) => getCanonicalModelId(id)).filter(Boolean);
 			}
+		} else if (folderModel) {
+			selectedModels = [folderModel];
 		} else if (!fresh && $selectedAssistantScene?.id) {
 			selectedModels = [$selectedAssistantScene.id];
 		} else if (!fresh && inheritNewChatState) {
@@ -4262,19 +4279,19 @@
 	// history before its first await, so started right there it ran after `$: hasMessages`
 	// had already been worked out for that update: a new chat opened from a chat kept the
 	// old chat's hasMessages and showed the plain chat greeting instead of the home page.
-	const startRequestedNewChat = async (fresh: boolean) => {
+	const startRequestedNewChat = async (fresh: boolean, folderId: string | null = null) => {
 		const loadToken = activeChatLoadToken;
 		await tick();
 		// A chat opened in the meantime wins over the new chat.
 		if (loadToken !== activeChatLoadToken) return;
-		await initNewChat({ fresh });
+		await initNewChat({ fresh, folderId });
 	};
 
 	$: if ($newChatRequest && $newChatRequest.id !== lastHandledNewChatRequestId) {
 		const request = $newChatRequest;
 		lastHandledNewChatRequestId = request.id;
 		newChatRequest.set(null);
-		void startRequestedNewChat(request.fresh ?? false);
+		void startRequestedNewChat(request.fresh ?? false, request.folderId ?? null);
 	}
 
 	const initializeFreshChat = async (requestKey: string) => {
@@ -7135,7 +7152,8 @@
 				tags: [],
 				timestamp: Date.now(),
 				...buildPersistedChatData(history)
-			}, null, $selectedAssistantScene?.id ?? null, true);
+			}, (pendingFolder as { id: string } | null)?.id ?? null, $selectedAssistantScene?.id ?? null, true);
+			pendingFolder = null;
 
 			_chatId = chat.id;
 			persistedChatSnapshot = structuredClone(chat.chat);
@@ -7468,7 +7486,26 @@
 							</div>
 						</div>
 					{:else}
-						<div class="overflow-auto w-full h-full flex items-center">
+						<div class="relative overflow-auto w-full h-full flex items-center">
+							{#if pendingFolder}
+								<div class="absolute inset-x-0 top-3 z-20 flex justify-center px-4">
+									<div
+										class="flex max-w-full items-center gap-1.5 rounded-full border border-gray-200/70 bg-white/90 py-1 pl-3 pr-1 text-xs text-gray-600 shadow-sm dark:border-gray-700/50 dark:bg-gray-900/90 dark:text-gray-300"
+									>
+										<span class="truncate">
+											{$i18n.t('New chat in project {{name}}', { name: pendingFolder.name })}
+										</span>
+										<button
+											type="button"
+											class="shrink-0 rounded-full px-1.5 py-0.5 hover:bg-gray-100 dark:hover:bg-gray-800"
+											aria-label={$i18n.t('Do not file it in the project')}
+											on:click={() => (pendingFolder = null)}
+										>
+											✕
+										</button>
+									</div>
+								</div>
+							{/if}
 							<Placeholder
 								{history}
 								{selectedModels}

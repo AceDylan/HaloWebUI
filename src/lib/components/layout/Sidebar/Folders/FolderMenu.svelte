@@ -8,6 +8,7 @@
 	import Pencil from '$lib/components/icons/Pencil.svelte';
 	import Download from '$lib/components/icons/Download.svelte';
 	import Document from '$lib/components/icons/Document.svelte';
+	import ChatBubblePlus from '$lib/components/icons/ChatBubblePlus.svelte';
 	import { translateWithDefault } from '$lib/i18n';
 	import { flyAndScale } from '$lib/utils/transitions';
 
@@ -41,6 +42,16 @@
 			<DropdownMenu.Item
 				class="flex gap-2 items-center px-3 py-2 text-sm cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-800 rounded-md"
 				on:click={() => {
+					dispatch('newChat');
+				}}
+			>
+				<ChatBubblePlus strokeWidth="2" />
+				<div class="flex items-center">{tr('在此分组新建对话', 'New chat here')}</div>
+			</DropdownMenu.Item>
+
+			<DropdownMenu.Item
+				class="flex gap-2 items-center px-3 py-2 text-sm cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-800 rounded-md"
+				on:click={() => {
 					dispatch('rename');
 				}}
 			>
@@ -55,7 +66,7 @@
 				}}
 			>
 				<Document strokeWidth="2" />
-				<div class="flex items-center">{tr('分组指令', 'Instructions')}</div>
+				<div class="flex items-center">{tr('项目设置', 'Project settings')}</div>
 			</DropdownMenu.Item>
 
 			<DropdownMenu.Item

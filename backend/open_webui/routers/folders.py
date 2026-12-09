@@ -1,6 +1,7 @@
 import logging
 import os
 import shutil
+import time
 import uuid
 from pathlib import Path
 from typing import Optional
@@ -26,7 +27,13 @@ from fastapi.responses import FileResponse, StreamingResponse
 
 
 from open_webui.utils.auth import get_admin_user, get_verified_user
-from open_webui.utils.access_control import has_permission
+from open_webui.utils.access_control import has_access, has_permission
+from open_webui.models.knowledge import Knowledges
+from open_webui.utils.folder_instructions import (
+    MAX_MEMORY_CHARS,
+    MAX_PROJECT_KNOWLEDGE,
+    MAX_PROJECT_MEMORIES,
+)
 
 
 log = logging.getLogger(__name__)
@@ -269,6 +276,104 @@ async def update_folder_icon_by_id(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=ERROR_MESSAGES.NOT_FOUND,
         )
+
+
+############################
+# Update Folder Project By Id
+############################
+
+
+class FolderProjectKnowledge(BaseModel):
+    id: str = Field(max_length=128)
+    name: Optional[str] = Field(default=None, max_length=256)
+    description: Optional[str] = Field(default=None, max_length=1_000)
+    type: str = "collection"
+
+
+class FolderProjectMemory(BaseModel):
+    id: Optional[str] = Field(default=None, max_length=64)
+    content: str = Field(min_length=1, max_length=MAX_MEMORY_CHARS)
+    created_at: Optional[int] = None
+
+
+class FolderProjectForm(BaseModel):
+    # 项目设置 (utils/folder_instructions.py): the model a new chat here starts with,
+    # knowledge searched for every chat in the folder, and the project's memories.
+    model: Optional[str] = Field(default=None, max_length=256)
+    knowledge: list[FolderProjectKnowledge] = Field(
+        default_factory=list, max_length=MAX_PROJECT_KNOWLEDGE
+    )
+    memories: list[FolderProjectMemory] = Field(
+        default_factory=list, max_length=MAX_PROJECT_MEMORIES
+    )
+
+
+def _readable_knowledge(item: FolderProjectKnowledge, user) -> Optional[dict]:
+    knowledge = Knowledges.get_knowledge_by_id(item.id)
+    if knowledge is None:
+        return None
+    if not (
+        user.role == "admin"
+        or knowledge.user_id == user.id
+        or has_access(user.id, "read", knowledge.access_control)
+    ):
+        return None
+    return {
+        "id": knowledge.id,
+        "name": knowledge.name,
+        "description": knowledge.description,
+        "type": "collection",
+    }
+
+
+@router.post("/{id}/update/project")
+async def update_folder_project_by_id(
+    id: str, form_data: FolderProjectForm, user=Depends(get_verified_user)
+):
+    folder = Folders.get_folder_by_id_and_user_id(id, user.id)
+    if not folder:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=ERROR_MESSAGES.NOT_FOUND,
+        )
+
+    knowledge = []
+    for item in form_data.knowledge:
+        readable = _readable_knowledge(item, user)
+        if readable is None:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=ERROR_MESSAGES.DEFAULT(f"Knowledge not available: {item.name or item.id}"),
+            )
+        if all(k["id"] != readable["id"] for k in knowledge):
+            knowledge.append(readable)
+
+    now = int(time.time())
+    memories = [
+        {
+            "id": memory.id or str(uuid.uuid4()),
+            "content": " ".join(memory.content.split()),
+            "created_at": memory.created_at or now,
+        }
+        for memory in form_data.memories
+        if memory.content.strip()
+    ]
+    project = {
+        key: value
+        for key, value in {
+            "model": (form_data.model or "").strip() or None,
+            "knowledge": knowledge,
+            "memories": memories,
+        }.items()
+        if value
+    }
+    updated = Folders.update_folder_project_by_id_and_user_id(id, user.id, project)
+    if updated is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=ERROR_MESSAGES.DEFAULT("Error updating folder project"),
+        )
+    return updated
 
 
 ############################

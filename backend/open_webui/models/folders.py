@@ -295,6 +295,33 @@ class FolderTable:
             log.error(f"update_folder_system_prompt: {e}")
             return
 
+    def update_folder_project_by_id_and_user_id(
+        self, id: str, user_id: str, project: Optional[dict]
+    ) -> Optional[FolderModel]:
+        """Store the folder's project settings in ``meta.project`` (utils/folder_instructions.py)."""
+        try:
+            with get_db() as db:
+                folder = db.query(Folder).filter_by(id=id, user_id=user_id).first()
+
+                if not folder:
+                    return None
+
+                # A new dict: SQLAlchemy does not see in-place changes to a JSON column.
+                meta = dict(folder.meta or {})
+                if project:
+                    meta["project"] = project
+                else:
+                    meta.pop("project", None)
+                folder.meta = meta
+                folder.updated_at = int(time.time())
+
+                db.commit()
+
+                return FolderModel.model_validate(folder)
+        except Exception as e:
+            log.error(f"update_folder_project: {e}")
+            return
+
     def delete_folder_by_id_and_user_id(
         self, id: str, user_id: str, delete_chats=True
     ) -> bool:

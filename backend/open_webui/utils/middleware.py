@@ -149,7 +149,10 @@ from open_webui.utils.task import (
     rag_template,
     tools_function_calling_generation_template,
 )
-from open_webui.utils.folder_instructions import apply_folder_instructions_to_body
+from open_webui.utils.folder_instructions import (
+    apply_folder_instructions_to_body,
+    folder_knowledge_for_chat,
+)
 from open_webui.utils.misc import (
     deep_update,
     get_message_list,
@@ -5600,6 +5603,11 @@ async def process_chat_payload(request, form_data, user, metadata, model, tasks=
 
     user_message = get_last_user_message(form_data["messages"])
     model_knowledge = model.get("info", {}).get("meta", {}).get("knowledge", False)
+    # The chat's project folder brings its own knowledge (项目设置), searched the same way.
+    if not is_dedicated_image_generation_model(model):
+        project_knowledge = folder_knowledge_for_chat(metadata.get("chat_id"), user.id)
+        if project_knowledge:
+            model_knowledge = list(model_knowledge or []) + project_knowledge
 
     if model_knowledge:
         await event_emitter(

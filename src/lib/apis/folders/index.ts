@@ -268,3 +268,40 @@ export const updateFolderSystemPromptById = async (
 
 	return res;
 };
+
+export type FolderProject = {
+	model?: string | null;
+	knowledge?: { id: string; name?: string; description?: string; type?: string }[];
+	memories?: { id?: string; content: string; created_at?: number }[];
+};
+
+// 项目设置: the folder's default model, knowledge and project memories (meta.project).
+export const updateFolderProjectById = async (token: string, id: string, project: FolderProject) => {
+	let error = null;
+
+	const res = await fetch(`${WEBUI_API_BASE_URL}/folders/${id}/update/project`, {
+		method: 'POST',
+		headers: {
+			Accept: 'application/json',
+			'Content-Type': 'application/json',
+			authorization: `Bearer ${token}`
+		},
+		body: JSON.stringify({
+			model: project.model ?? null,
+			knowledge: project.knowledge ?? [],
+			memories: project.memories ?? []
+		})
+	})
+		.then(parseJsonResponse)
+		.catch((err) => {
+			error = err.detail;
+			console.log(err);
+			return null;
+		});
+
+	if (error) {
+		throw error;
+	}
+
+	return res;
+};

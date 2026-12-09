@@ -3300,5 +3300,7 @@
 	"Sending was cancelled because you left the chat.": "已离开对话，这条消息没有发送。",
 	"The passage this sentence cites": "这句话引用的段落",
 	"Open at this passage": "在原文中定位这段",
-	"Cited for": "对应回答"
+	"Cited for": "对应回答",
+	"New chat in project {{name}}": "新对话将存入项目「{{name}}」",
+	"Do not file it in the project": "不存入这个项目"
 }

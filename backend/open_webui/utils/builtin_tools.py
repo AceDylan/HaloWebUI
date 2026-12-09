@@ -19,6 +19,7 @@ from urllib.parse import urlparse
 
 from fastapi import Request
 
+from open_webui.utils.folder_instructions import add_project_memory, folder_id_for_chat
 from open_webui.models.chats import Chats
 from open_webui.models.channels import Channels
 from open_webui.models.files import Files
@@ -1037,6 +1038,45 @@ def get_builtin_tools(
                         },
                     },
                     "required": ["image_url", "prompt"],
+                },
+            ),
+        }
+
+    # -------------------------
+    # Project memory (a chat filed in a folder: 项目设置 → 项目记忆)
+    # -------------------------
+    project_folder_id = (
+        folder_id_for_chat(metadata.get("chat_id"), user.id)
+        if bool((native_cfg or {}).get("ENABLE_MEMORY_TOOLS", False))
+        else None
+    )
+    if project_folder_id:
+
+        async def remember_for_project(content: str) -> dict:
+            memory = add_project_memory(project_folder_id, user.id, str(content))
+            if memory is None:
+                raise RuntimeError("The project folder no longer exists")
+            return {"saved": True, "memory": memory}
+
+        tools["remember_for_project"] = {
+            "tool_id": "builtin:project_memory",
+            "callable": remember_for_project,
+            "spec": _tool_spec(
+                "remember_for_project",
+                "Save a short, durable note for this project (the folder this chat is in); "
+                "every later chat in the project reads it. Use it when the user asks to "
+                "remember something for the project, or settles a lasting project "
+                "convention or fact (stack, naming, decisions). Not for personal "
+                "preferences (add_memory) or one-off details.",
+                {
+                    "type": "object",
+                    "properties": {
+                        "content": {
+                            "type": "string",
+                            "description": "One self-contained sentence, under 300 characters.",
+                        }
+                    },
+                    "required": ["content"],
                 },
             ),
         }

@@ -74,6 +74,8 @@ export type NewChatRequest = {
 	id: string;
 	fresh?: boolean;
 	source?: NewChatRequestSource;
+	// 在此分组新建对话: the chat is filed in this folder and starts with its project's model.
+	folderId?: string;
 };
 
 export const newChatRequest: Writable<NewChatRequest | null> = writable(null);

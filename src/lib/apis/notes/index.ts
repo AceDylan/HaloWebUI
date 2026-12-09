@@ -10,6 +10,15 @@ export const getNotes = async (token: string = '') => {
 	return rows;
 };
 
+/** A note as the API returns it; meta.version is the compare-and-swap revision. */
+export type NoteRecord = {
+	id: string;
+	title: string;
+	content: string;
+	meta?: { version?: number; order?: number; [key: string]: unknown } | null;
+	[key: string]: unknown;
+};
+
 export const getNoteById = async (token: string, noteId: string) => {
 	const response = await fetch(`${WEBUI_API_BASE_URL}/notes/${noteId}`, {
 		method: 'GET',
@@ -18,7 +27,7 @@ export const getNoteById = async (token: string, noteId: string) => {
 			authorization: `Bearer ${token}`
 		}
 	});
-	return parseJsonResponse<any>(response);
+	return parseJsonResponse<NoteRecord>(response);
 };
 
 export const createNewNote = async (token: string, note: object) => {
@@ -31,7 +40,7 @@ export const createNewNote = async (token: string, note: object) => {
 		},
 		body: JSON.stringify({ ...note })
 	});
-	return parseJsonResponse<any>(response);
+	return parseJsonResponse<NoteRecord>(response);
 };
 
 export const updateNoteById = async (token: string, noteId: string, note: object) => {
@@ -44,7 +53,7 @@ export const updateNoteById = async (token: string, noteId: string, note: object
 		},
 		body: JSON.stringify({ ...note })
 	});
-	return parseJsonResponse<any>(response);
+	return parseJsonResponse<NoteRecord>(response);
 };
 
 export const deleteNoteById = async (token: string, noteId: string) => {

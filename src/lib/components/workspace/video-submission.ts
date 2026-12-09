@@ -20,8 +20,8 @@ export const readSubmission = (owner: string): VideoSubmission | null => {
 		typeof f?.client_key !== 'string' || !/^[\w-]{1,64}$/.test(f.client_key) ||
 		typeof f?.brief !== 'string' || !f.brief || typeof f.idea !== 'string' ||
 		typeof f.maker !== 'string' || (f.idea_note != null && typeof f.idea_note !== 'string') ||
-		!Array.isArray(f.files) || !f.files.every((a: any) => typeof a?.id === 'string' &&
-			typeof a.name === 'string' && typeof a.type === 'string') || typeof entry.draftHash !== 'string') {
+		!Array.isArray(f.files) || !f.files.every((a: { id?: unknown; name?: unknown; type?: unknown } | null) => typeof a?.id === 'string' &&
+			typeof a?.name === 'string' && typeof a?.type === 'string') || typeof entry.draftHash !== 'string') {
 		throw new Error('无效的本地提交记录');
 	}
 	return entry;

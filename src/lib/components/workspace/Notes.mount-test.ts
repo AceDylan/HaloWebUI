@@ -37,14 +37,14 @@ const button = (label: string) => Array.from(document.querySelectorAll('button')
 const editor = () => document.querySelector('#note-content-textarea') as HTMLTextAreaElement;
 const type = (el: HTMLTextAreaElement, text: string) => {
 	el.value = text;
-	el.dispatchEvent(new (window as any).Event('input'));
+	el.dispatchEvent(new Event('input'));
 };
 
 async function openTestEditor() {
 	const { default: Notes } = await import('./Notes.svelte');
 	const { socket, user } = await import('$lib/stores');
 	let remote = { id: 'n', title: 'Example', content: 'original', meta: { version: 1 } };
-	const saved: any[] = [];
+	const saved: Record<string, unknown>[] = [];
 	const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status });
 	const fakeFetch = vi.fn(async (url: string, init?: RequestInit) => {
 		if (url.endsWith('/notes/')) return json([remote]);
@@ -59,10 +59,10 @@ async function openTestEditor() {
 		throw new Error('unexpected request: ' + url);
 	});
 	vi.stubGlobal('fetch', fakeFetch);
-	let receive: ((event: any) => Promise<void>) | undefined;
+	let receive: ((event: unknown) => Promise<void>) | undefined;
 	const fakeSocket = { emit: vi.fn(), on: (_: string, cb: typeof receive) => { receive = cb; }, off: vi.fn() };
-	socket.set(fakeSocket as any);
-	user.set({ id: 'me' } as any);
+	socket.set(fakeSocket as unknown as Parameters<typeof socket.set>[0]);
+	user.set({ id: 'me' } as unknown as Parameters<typeof user.set>[0]);
 	const app = new Notes({ target: document.body, context: new Map([['i18n', writable({ t: (key: string) => key })]]) });
 	await vi.waitFor(() => expect(document.querySelector('[draggable="true"]')).toBeTruthy());
 	(document.querySelector('[draggable="true"]') as HTMLElement).click();

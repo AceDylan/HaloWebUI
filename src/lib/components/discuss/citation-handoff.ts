@@ -6,10 +6,13 @@ import { vaultVerificationLabel } from '$lib/utils/vault-verification';
 
 const short = (text: string, max: number) =>
 	text.length <= max ? text : text.slice(0, Math.max(0, max - 1)).trimEnd() + '…';
-const oneLine = (text: string) => text.replace(/[\s\u0000-\u001f\u007f]+/g, ' ').trim();
+// Control characters (U+0000–U+001F, U+007F) count as whitespace here.
+const isControl = (ch: string) => ch.charCodeAt(0) < 0x20 || ch.charCodeAt(0) === 0x7f;
+const oneLine = (text: string) =>
+	Array.from(text, (ch) => (isControl(ch) ? ' ' : ch)).join('').replace(/\s+/g, ' ').trim();
 
 function sourceUrl(value: string): string | null {
-	if (typeof value !== 'string' || !/^https?:\/\//i.test(value) || /[\u0000-\u0020\u007f\\]/.test(value)) return null;
+	if (typeof value !== 'string' || !/^https?:\/\//i.test(value) || Array.from(value).some((ch) => ch === ' ' || ch === '\\' || isControl(ch))) return null;
 	try {
 		const u = new URL(value);
 		return u.hostname && !u.username && !u.password ? value : null;
@@ -21,7 +24,7 @@ function sourceUrl(value: string): string | null {
 function citedRows(ask: DiscussAsk, body: string): { rows: string[]; omitted: boolean } {
 	// Match the numbered citation syntax used by linkCitations; skip code and Markdown link labels.
 	const prose = body.split(/(```[\s\S]*?(?:```|$)|`[^`\n]*`)/).filter((_, i) => i % 2 === 0).join('\n');
-	const refs = new Set(Array.from(prose.matchAll(/(?<![\\\[])\[(\d{1,2})\](?![(:\]])/g), (m) => Number(m[1])));
+	const refs = new Set(Array.from(prose.matchAll(/(?<![\\[])\[(\d{1,2})\](?![(:\]])/g), (m) => Number(m[1])));
 	const sources = ask.research?.sources ?? [];
 	// Pre-linked Markdown is already evidence in the text. Include it in the bounded appendix
 	// only when both its original number and URL agree with this round's research.

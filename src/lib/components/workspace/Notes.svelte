@@ -321,7 +321,7 @@
 		showEditor = true;
 	};
 
-	const openEditModal = async (note: any) => {
+	const openEditModal = async (note: { id: string }) => {
 		if (openingNoteId) return;
 		openingNoteId = note.id;
 		try {
@@ -435,7 +435,7 @@
 		}
 	};
 
-	const handleCopyContent = async (note: any) => {
+	const handleCopyContent = async (note: { id: string }) => {
 		try {
 			const fullNote = await fetchFullNote(note);
 			await navigator.clipboard.writeText(fullNote.content || '');

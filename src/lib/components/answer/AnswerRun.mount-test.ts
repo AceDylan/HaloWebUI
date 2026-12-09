@@ -474,7 +474,7 @@ describe('AnswerRun', () => {
 });
 
 it('asks before saving an illustrated revision from the finished answer', async () => {
-	const bodies: any[] = [];
+	const bodies: Record<string, unknown>[] = [];
 	const cert = 'a'.repeat(64);
 	const fetcher = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
 		if (!String(url).endsWith('/vault/save')) throw new Error('unexpected test request');
@@ -489,8 +489,8 @@ it('asks before saving an illustrated revision from the finished answer', async 
 			...(change && !accepted ? { confirmation: cert } : {})
 		}), { status: 200 });
 	});
-	let oldUser: any;
-	stores.user.subscribe((value: any) => (oldUser = value))();
+	let oldUser: unknown;
+	stores.user.subscribe((value: unknown) => (oldUser = value))();
 	try {
 		stores.user.set({ role: 'admin', id: 'u1' });
 		const done = created({ status: 'done', answer: { status: 'done', content: '第一版', endedAt: 8000 } });

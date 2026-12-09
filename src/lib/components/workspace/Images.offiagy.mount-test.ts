@@ -20,9 +20,12 @@ const studio = vi.hoisted(() => ({
 	getImageStudioItemPage: vi.fn(),
 	getImageStudioItems: vi.fn(),
 	importLegacyImageStudioItems: vi.fn(),
+	titleImageStudioItems: vi.fn(async () => ({ ids: [], title: '' })),
 	upsertImageStudioItems: vi.fn()
 }));
 vi.mock('$lib/apis/image-studio', () => studio);
+// Every run first checks whose token it is sent with.
+vi.mock('$lib/apis/auths', () => ({ getSessionUser: vi.fn(async () => ({ id: 'u1' })) }));
 vi.mock('$lib/utils/reliable-upload', () => ({ uploadFileReliably: vi.fn() }));
 vi.mock('$app/navigation', () => ({ goto: vi.fn(), replaceState: vi.fn(), afterNavigate: vi.fn() }));
 vi.mock('svelte-sonner', () => ({
@@ -84,6 +87,7 @@ beforeEach(() => {
 	studio.getImageStudioItems.mockResolvedValue([]);
 	studio.getImageStudioItemPage.mockResolvedValue({ items: [], next: null });
 	studio.upsertImageStudioItems.mockResolvedValue([]);
+	studio.titleImageStudioItems.mockResolvedValue({ ids: [], title: '' });
 });
 
 afterEach(() => {

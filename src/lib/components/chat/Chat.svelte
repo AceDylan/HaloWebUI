@@ -274,6 +274,7 @@
 		isFailedUploadFile,
 		localizeFileUploadError
 	} from '$lib/utils/file-upload-errors';
+	import { hasUploadingFiles, waitForUploads } from '$lib/utils/send-after-upload';
 
 	const MESSAGE_OUTLINE_IDLE_MS = 900;
 	const MESSAGE_OUTLINE_SCROLL_INTENT_WINDOW_MS = 220;
@@ -966,6 +967,8 @@
 	let prompt = '';
 	let chatFiles = [];
 	let files = [];
+	// A send is waiting for its attachments to finish uploading.
+	let waitingForUploads = false;
 
 	// A draft handed over (「带去新对话」 from 讨论台): the new chat's composer mounts after this and its
 	// editor starts out empty, writing '' back; so the draft is set again once it is on screen.
@@ -5666,6 +5669,38 @@
 		} = {}
 	) => {
 		const fromQueue = Array.isArray(queuedFiles);
+		// Attachments still uploading: the text leaves the composer now and goes
+		// out once they settle (failed ones are dropped as usual). Switching chats
+		// or a stuck upload puts the text back.
+		if (!fromQueue && hasUploadingFiles(files)) {
+			if (waitingForUploads) {
+				toast.info($i18n.t('The previous message is still waiting for its attachments to upload.'));
+				return;
+			}
+			waitingForUploads = true;
+			const startedIn = $chatId;
+			prompt = '';
+			toast.info($i18n.t('Sending once the attachments finish uploading.'));
+			const outcome = await waitForUploads(
+				() => files,
+				() => $chatId !== startedIn
+			);
+			waitingForUploads = false;
+			if (outcome !== 'ready') {
+				if (prompt === '') prompt = userPrompt;
+				toast.warning(
+					outcome === 'timeout'
+						? $i18n.t('The attachments did not finish uploading. Your text is back in the input.')
+						: $i18n.t('Sending was cancelled because you left the chat.')
+				);
+				return;
+			}
+			return submitPrompt(userPrompt, {
+				_raw,
+				referenceFiles: referenceFilesOverride,
+				hermesOptions: hermesOptionsOverride
+			});
+		}
 		const messages = createMessagesList(history, history.currentId);
 		const blockingSelection = findBlockingSelectedModelResolution();
 		const _selectedModels = selectedModels.map((modelId, index) => {

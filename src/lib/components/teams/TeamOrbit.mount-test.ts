@@ -551,6 +551,29 @@ describe('TeamWorkbench (mission track + log)', () => {
 		}
 	});
 
+	it('opens the standalone /work result page with measured times and actual reassignments', async () => {
+		const fixture = teamFixture();
+		api.getTeam.mockResolvedValue({
+			...fixture, team: { ...fixture.team, workflow: 'work', finished_at: 1790901000 },
+			live: { ...fixture.live,
+				team: { ...fixture.live.team, workflow: 'work', phase: 'completed', completed_at: 1790900151 },
+				tasks: SAMPLE_TASKS.map((t, i) => ({ ...t, status: 'done', sub_status: 'done',
+					started_at: 1790900001, completed_at: i ? 1790900145 : 1790900095,
+					attempts: i + 1, trail: i ? [{ from: 'hermes', to: 'codex', phase: 'user' }] : [] })) }
+		});
+		api.getTeamConclusion.mockResolvedValue({ status: 'none', tasks: [], files: [], markdown: '' });
+		const { default: Page } = await import('./ConclusionPage.svelte');
+		await mount(Page, { teamId: 'team-1' });
+		await vi.waitFor(() => expect(q('[data-work-recap]')?.textContent).toContain('2m 30s'));
+		const card = q('[data-work-recap]');
+		expect(card.textContent).toContain('T2 · 实现测试');
+		expect(card.textContent).toContain('2m 24s');
+		expect(card.querySelector('details li')?.textContent).toContain('重跑 1 次');
+		expect(card.querySelector('details li')?.textContent).toContain('Hermes → codex');
+		expect(q('[data-readout="took"]')).toBeFalsy();
+		expect(api.getTeam).toHaveBeenCalledWith('tok', 'team-1');
+	});
+
 	it('opens the same /work recap from the workbench conclusion tab', async () => {
 		const f = teamFixture();
 		api.getTeam.mockResolvedValue({

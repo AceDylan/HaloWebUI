@@ -14,7 +14,7 @@
 		{#each downloads as file (file.key)}
 			{#if file.href}
 				<a data-generated-download href={file.href} download={file.name} target="_blank" rel="noopener noreferrer" title="下载 {file.name}"
-					class="{chip} text-gray-700 transition hover:bg-gray-50 dark:text-gray-200 dark:hover:bg-gray-850">
+					class="{chip} !text-gray-700 !no-underline transition hover:bg-gray-50 dark:!text-gray-200 dark:hover:bg-gray-850">
 					<ArrowDownTray className="size-3.5 shrink-0" />
 					<span class="truncate">{file.name}</span>
 				</a>

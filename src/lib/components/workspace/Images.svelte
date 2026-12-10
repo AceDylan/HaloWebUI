@@ -85,6 +85,7 @@
 	import {
 		clearImageStudioItems,
 		deleteImageStudioItem,
+		fileImageGeneration,
 		getImageStudioItemPage,
 		titleImageStudioItems,
 		setGalleryFavorite,
@@ -342,6 +343,8 @@
 	// 历史记录相关 (a page at a time too)
 	let generationHistory: GenerationHistory[] = [];
 	let historyNext: string | null = null;
+	let historyWriteRevision = 0;
+	const historyDeleting = new Set<string>();
 	let historyLoadingMore = false;
 
 	let generatedImages: GeneratedImage[] = [];
@@ -359,7 +362,7 @@
 		startedAt: number;
 		endedAt: number | null;
 		render: 'active' | 'done' | 'failed';
-		save: 'pending' | 'active' | 'done' | 'failed';
+		save: 'pending' | 'active' | 'done' | 'handled' | 'failed';
 		error: string;
 		hint: string;
 	};
@@ -1381,10 +1384,11 @@
 		}
 	});
 
-	const buildGalleryImages = (record: RunRecord, images: GeneratedImage[]): GalleryImage[] => {
+	const buildGalleryImages = (run: StudioRun, images: GeneratedImage[]): GalleryImage[] => {
+		const record = run.record;
 		const now = Date.now();
-		return images.map((img) => ({
-			id: `gallery_${now}_${Math.random().toString(36).substr(2, 9)}`,
+		return images.map((img, i) => ({
+			id: `gallery_workbench_${run.id}_${i}`,
 			url: img.url,
 			prompt: record.prompt,
 			negativePrompt: record.negativePrompt,
@@ -1395,20 +1399,20 @@
 	};
 
 	const buildHistoryEntry = (
-		record: RunRecord,
+		run: StudioRun,
 		status: 'success' | 'failed',
 		images?: string[],
 		error?: string
 	): GenerationHistory => ({
-		id: `history_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
-		prompt: record.prompt,
-		negativePrompt: record.negativePrompt,
-		model: record.model,
-		parameters: record.parameters,
+		id: `history_workbench_${run.id}`,
+		prompt: run.record.prompt,
+		negativePrompt: run.record.negativePrompt,
+		model: run.record.model,
+		parameters: run.record.parameters,
 		status,
 		images,
 		error,
-		createdAt: generationStartedAt || Date.now(),
+		createdAt: run.startedAt,
 		completedAt: Date.now()
 	});
 
@@ -1460,40 +1464,59 @@
 		else toast.success($i18n.t('Settings restored from history'));
 	};
 
-	// Adds the run to the gallery (successful images) and to the history, then
-	// syncs both to the server in a single request.
-	const recordGeneration = (
+	// Only the tab that wins the server's durable run claim requests a title.
+	// Every tab displays the server rows, not its unstarred (possibly deleted) draft.
+	const recordGeneration = async (
 		session: RunSession,
-		record: RunRecord,
+		run: StudioRun,
 		status: 'success' | 'failed',
 		images?: GeneratedImage[],
 		error?: string
-	) => {
-		if (!sameSession(session)) return Promise.resolve(false);
-		const galleryEntries = images?.length ? buildGalleryImages(record, images) : [];
-		const historyEntry = buildHistoryEntry(
-			record,
-			status,
-			images?.length ? images.map((img) => img.url) : undefined,
-			error
-		);
-		galleryImages = [...galleryEntries, ...galleryImages];
-		generationHistory = [historyEntry, ...generationHistory].slice(0, IMAGE_STUDIO_HISTORY_LIMIT);
-        const saving = persistStudioItems([
-            ...toImageStudioItemForms('gallery', galleryEntries),
-            ...toImageStudioItemForms('history', [historyEntry])
-        ], session.token);
-        void saving.then(async (saved) => {
-            if (!saved || status !== 'success' || !sameSession(session)) return;
-            try {
-                const result = await titleImageStudioItems(session.token, [historyEntry.id, ...galleryEntries.map((img) => img.id)]);
-                if (!sameSession(session)) return;
-                const ids = new Set(result.ids);
-                galleryImages = galleryImages.map((img) => ids.has(img.id) ? { ...img, title: result.title } : img);
-                generationHistory = generationHistory.map((item) => ids.has(item.id) ? { ...item, title: result.title } : item);
-            } catch { /* The image and prompt are already saved; naming is best effort. */ }
-        });
-        return saving;
+	): Promise<'done' | 'handled' | 'failed'> => {
+		if (!sameSession(session)) return 'failed';
+		const forms = [
+			...toImageStudioItemForms('gallery', buildGalleryImages(run, images ?? [])),
+			...toImageStudioItemForms('history', [buildHistoryEntry(
+				run, status, images?.length ? images.map(img => img.url) : undefined, error
+			)])
+		];
+		const galleryRevision = galleryWriteRevision;
+		const historyRevision = historyWriteRevision;
+		try {
+			const result = await fileImageGeneration(session.token, run.id, forms);
+			if (!sameSession(session)) return 'failed';
+			const rows = partitionImageStudioItems(result.items);
+			const ids = new Set([...forms, ...result.items].map(item => item.id));
+			if (galleryRevision === galleryWriteRevision) {
+				galleryWriteRevision++;
+				galleryImages = [
+					...rows.gallery.filter(item => !galleryDeleting.has(item.id)),
+					...galleryImages.filter(item => !ids.has(item.id))
+				];
+			} else {
+				// A local star/delete landed after this archive read. Refresh the current query
+				// rather than guessing ordering (or leaving the new picture out of the view).
+				void readGalleryPage(galleryAsked);
+			}
+			if (historyRevision === historyWriteRevision) {
+				generationHistory = [
+					...rows.history.filter(item => !historyDeleting.has(item.id)),
+					...generationHistory.filter(item => !ids.has(item.id))
+				].sort((a, b) => b.createdAt - a.createdAt).slice(0, IMAGE_STUDIO_HISTORY_LIMIT);
+			}
+			if (result.created && status === 'success') {
+				void titleImageStudioItems(session.token, result.items.map(item => item.id)).then(result => {
+					if (!sameSession(session)) return;
+					const titled = new Set(result.ids);
+					galleryImages = galleryImages.map(img => titled.has(img.id) ? { ...img, title: result.title } : img);
+					generationHistory = generationHistory.map(item => titled.has(item.id) ? { ...item, title: result.title } : item);
+				}).catch(() => { /* Filing is already complete; a title is optional. */ });
+			}
+			return result.created ? 'done' : 'handled';
+		} catch (error) {
+			if (sameSession(session)) toast.error($i18n.t('Failed to sync to the server'));
+			return 'failed';
+		}
 	};
 
 	const toggleFavorite = async (id: string) => {
@@ -1539,12 +1562,14 @@
 			galleryDeleting.add(id);
 			galleryImages = galleryImages.filter((item) => item.id !== id);
 		} else {
+			historyDeleting.add(id);
 			generationHistory = generationHistory.filter((item) => item.id !== id);
 		}
 		try {
 			// false = not on the server (any more): gone either way.
 			await deleteImageStudioItem(localStorage.token, id);
 			if (kind === 'gallery') galleryWriteRevision++;
+			else historyWriteRevision++;
 		} catch (error) {
 			if (kind === 'gallery' && (!sameSession(gallerySession) || prepDestroyed)) return;
 			console.warn(`Failed to delete ${kind} item`, error);
@@ -1557,6 +1582,7 @@
 			toast.error($i18n.t('Failed to delete'));
 		} finally {
 			if (kind === 'gallery') galleryDeleting.delete(id);
+			else historyDeleting.delete(id);
 		}
 	};
 
@@ -1564,6 +1590,7 @@
 		if (!confirm($i18n.t('Are you sure you want to clear all history?'))) return;
 		try {
 			await clearImageStudioItems(localStorage.token, 'history');
+			historyWriteRevision++;
 			generationHistory = [];
 			historyNext = null;
 			toast.success($i18n.t('History cleared'));
@@ -2086,9 +2113,8 @@
 						save: 'active',
 						...(drawn ? { ratio: drawn.aspectValue } : {})
 					};
-				void recordGeneration(session, run.record, 'success', response).then((saved) => {
-					if (sameSession(session) && runView?.id === run.id) runView = { ...runView, save: saved ? 'done' : 'failed' };
-				});
+				const save = await recordGeneration(session, run, 'success', response);
+				if (sameSession(session) && runView?.id === run.id) runView = { ...runView, save };
 				await tick();
 				resultsSectionElement?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 			} else {
@@ -2096,7 +2122,7 @@
 					$i18n.t('Model returned an empty response. Try resending or switching models.')
 				);
 				failRun(run, $i18n.t('Model returned an empty response. Try resending or switching models.'));
-				recordGeneration(session, run.record, 'failed', undefined, 'Empty response');
+				await recordGeneration(session, run, 'failed', undefined, 'Empty response');
 			}
 		} catch (error) {
 			if (!sameSession(session)) return;
@@ -2116,8 +2142,8 @@
 						: 'The saved image model connection is no longer available. Please reselect the correct image model with its connection suffix.'
 				);
 				failRun(run, resolutionDetail.message || formatError(error));
-				recordGeneration(
-					session, run.record,
+				await recordGeneration(
+					session, run,
 					'failed',
 					undefined,
 					resolutionDetail.message || formatError(error)
@@ -2137,7 +2163,7 @@
 				toast.error(formatError(error));
 			}
 			failRun(run, formatError(error));
-			recordGeneration(session, run.record, 'failed', undefined, formatError(error));
+			await recordGeneration(session, run, 'failed', undefined, formatError(error));
 		} finally {
 			if (!unconfirmed && sameSession(session)) clearPendingImageRun(localStorage, run.ownerId, run.id);
 			stopElapsedTimer();
@@ -2241,7 +2267,7 @@
 					{
 						key: 'save',
 						label: '入图库',
-						state: runView.save === 'done' ? 'done' : runView.save === 'active' ? 'active' : runView.save === 'failed' ? 'failed' : 'pending'
+						state: ['done', 'handled'].includes(runView.save) ? 'done' : runView.save === 'active' ? 'active' : runView.save === 'failed' ? 'failed' : 'pending'
 					}
 				]
 			: []
@@ -2278,7 +2304,7 @@
 										? '入图库中'
 										: runView.save === 'failed'
 											? '没存进图库'
-											: '已入图库',
+											: runView.save === 'handled' ? '已处理过入库' : '已入图库',
 						lamp: chamberTone,
 						tone: chamberTone === 'attention' ? 'attention' : 'hue'
 					},
@@ -2290,7 +2316,7 @@
 								? `在等 ${runView.model || '模型'} 出图`
 								: runView.render === 'failed'
 									? runView.error
-									: `出了 ${generatedImages.length} 张${runView.save === 'done' ? '，已存进图库' : ''}`,
+									: `出了 ${generatedImages.length} 张${runView.save === 'done' ? '，已存进图库' : runView.save === 'handled' ? '，保留图库后续改动' : ''}`,
 						wide: true,
 						live: runView.render === 'active',
 						...(runView.render === 'failed' ? { tone: 'attention' } : {}),

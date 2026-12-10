@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('$lib/constants', () => ({ WEBUI_API_BASE_URL: '/api/v1' }));
 
-import { importLegacyImageStudioItems, setGalleryFavorite } from './index';
+import { fileImageGeneration, importLegacyImageStudioItems, setGalleryFavorite } from './index';
 
 const jsonResponse = (body: unknown, status = 200) =>
 	new Response(JSON.stringify(body), {
@@ -101,5 +101,21 @@ describe('setGalleryFavorite', () => {
 		await expect(setGalleryFavorite('t', 'g2', true)).resolves.toBe(false);
 		await expect(setGalleryFavorite('t', 'g2', true)).rejects.toMatchObject({ status: 503 });
 		await expect(setGalleryFavorite('t', 'g2', true)).rejects.toThrow();
+	});
+});
+
+describe('fileImageGeneration', () => {
+	afterEach(() => vi.unstubAllGlobals());
+	it('uses the create-once route and treats an empty replay differently from an invalid receipt', async () => {
+		const request = vi.fn().mockResolvedValueOnce(jsonResponse({ created: false, items: [] }))
+			.mockResolvedValueOnce(jsonResponse(null));
+		vi.stubGlobal('fetch', request);
+		const items = [{ id: 'history_workbench_r1', kind: 'history' as const, data: { id: 'history_workbench_r1' } }];
+		await expect(fileImageGeneration('t', 'r1', items)).resolves.toEqual({ created: false, items: [] });
+		expect(request.mock.calls[0]).toEqual(['/api/v1/image-studio/generations/file', {
+			method: 'POST', headers: expect.objectContaining({ authorization: 'Bearer t' }),
+			body: JSON.stringify({ run_id: 'r1', items })
+		}]);
+		await expect(fileImageGeneration('t', 'r1', items)).rejects.toThrow();
 	});
 });

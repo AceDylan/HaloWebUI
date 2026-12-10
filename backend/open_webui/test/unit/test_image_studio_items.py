@@ -340,3 +340,83 @@ def test_image_title_endpoint_reuses_chat_title_service_once_per_generation(monk
     assert all(r.data["prompt"] == "夕阳" and r.data["title"] == "海边夕照"
                for r in ImageStudioItems.title_items("smart-image-user", [f.id for f in forms]))
     assert _client("another-user").post("/api/v1/image-studio/items/title", json={"ids": [f.id for f in forms]}).status_code == 404
+
+
+def test_two_tabs_file_one_run_without_overwriting_edits_or_reviving_deleted_rows():
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    from open_webui.models.image_studio import ImageStudioArchiveReceipt
+    from open_webui.internal.db import get_db
+
+    owner, key = "archive-owner", "same-run"
+    prefix = "/api/v1/image-studio"
+    url = prefix + "/generations/file"
+    a, b = _client(owner), _client(owner)
+    ids = [f"gallery_workbench_{key}_{i}" for i in range(2)] + [f"history_workbench_{key}"]
+
+    def payload(browser):
+        return {"run_id": key, "items": [
+            {"id": id, "kind": kind, "data": {"id": id, "url": "/picture", "source": browser, "prompt": "picture"}}
+            for id, kind in zip(ids, ("gallery", "gallery", "history"))
+        ]}
+
+    gate = Barrier(2)
+    def file(client, browser):
+        gate.wait(timeout=10)
+        response = client.post(url, json=payload(browser))
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    # Independent HTTP sessions and DB transactions, not a shared JavaScript promise.
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [pool.submit(file, client, name) for client, name in [(a, "A"), (b, "B")]]
+        results = [f.result(timeout=20) for f in futures]
+    assert sorted(r["created"] for r in results) == [False, True]
+    assert results[0]["items"] == results[1]["items"]
+    assert [row["id"] for row in results[0]["items"]] == ids
+    assert len({row["data"]["source"] for row in results[0]["items"]}) == 1
+    assert a.patch(prefix + "/items/" + ids[0] + "/favorite", json={"favorite": True}).json() is True
+    ImageStudioItems.title_items(owner, ids, title="edited", prompt="picture")
+    assert a.delete(prefix + "/items/" + ids[1]).json() is True
+    assert a.post(prefix + "/items/clear", json={"kind": "history"}).json() is True
+    replay = b.post(url, json=payload("stale")).json()
+    assert replay["created"] is False
+    assert [row["id"] for row in replay["items"]] == [ids[0]]
+    assert replay["items"][0]["data"]["favorite"] is True
+    assert replay["items"][0]["data"]["title"] == "edited"
+    assert a.delete(prefix + "/items/" + ids[0]).json() is True
+    assert b.post(url, json=payload("all deleted")).json() == {"created": False, "items": []}
+
+    # Other accounts and intentional new runs keep independent claims.
+    assert _client("separate-owner").post(url, json=payload("other")).json()["created"] is True
+    second = payload("intentional")
+    second["run_id"] += "-2"
+    assert a.post(url, json=second).status_code == 422  # cannot provide another run's ids
+    for item in second["items"]:
+        item["id"] = item["data"]["id"] = item["id"].replace(key, second["run_id"])
+    assert a.post(url, json=second).json()["created"] is True
+    assert ImageStudioItems.delete_items_by_user_id(owner)
+    with get_db() as db:
+        assert not db.query(ImageStudioArchiveReceipt).filter_by(user_id=owner).count()
+
+
+def test_uncommitted_archive_claim_does_not_block_retry():
+    from sqlalchemy import event
+    owner = "archive-write-failed"
+    client = _client(owner)
+    key, item = "failed-storage", "history_workbench_failed-storage"
+    form = {"run_id": key, "items": [{"id": item, "kind": "history", "data": {"id": item}}]}
+
+    def fail_insert(conn, cursor, statement, parameters, *args):
+        if statement.startswith("INSERT INTO image_studio_item "):
+            raise RuntimeError("storage full")
+
+    event.listen(engine, "before_cursor_execute", fail_insert)
+    try:
+        import pytest
+        with pytest.raises(RuntimeError, match="storage full"):
+            client.post("/api/v1/image-studio/generations/file", json=form)
+    finally:
+        event.remove(engine, "before_cursor_execute", fail_insert)
+    retry = client.post("/api/v1/image-studio/generations/file", json=form).json()
+    assert retry["created"] and [row["id"] for row in retry["items"]] == [item]

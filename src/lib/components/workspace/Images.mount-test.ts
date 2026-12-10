@@ -17,6 +17,7 @@ vi.mock('$lib/apis/images', () => images);
 const studio = vi.hoisted(() => ({
 	clearImageStudioItems: vi.fn(),
 	deleteImageStudioItem: vi.fn(),
+	fileImageGeneration: vi.fn(),
 	getImageStudioItemPage: vi.fn(),
 	getImageStudioItems: vi.fn(),
 	importLegacyImageStudioItems: vi.fn(),
@@ -103,6 +104,8 @@ beforeEach(() => {
 	studio.getImageStudioItems.mockResolvedValue([]);
 	studio.getImageStudioItemPage.mockResolvedValue({ items: [], next: null });
 	studio.upsertImageStudioItems.mockResolvedValue([]);
+	studio.fileImageGeneration.mockImplementation(async (_token, _runId, items) => ({ created: true, items }));
+	studio.titleImageStudioItems.mockResolvedValue({ title: '', ids: [] });
 });
 
 afterEach(() => {
@@ -137,7 +140,7 @@ const pendingRun = (startedAt: number) => ({
 	}
 });
 
-const upserted = () => studio.upsertImageStudioItems.mock.calls.flatMap((call: any[]) => call[1]);
+const filed = () => studio.fileImageGeneration.mock.calls.flatMap((call: any[]) => call[2]);
 
 describe('Image studio run that outlives the page', () => {
 	it('picks up the unfinished run after a reload, with the same id, and records it once', async () => {
@@ -146,14 +149,14 @@ describe('Image studio run that outlives the page', () => {
 		images.joinImageGeneration.mockResolvedValue([{ url: '/api/v1/files/new/content' }]);
 
 		await mount();
-		await until(() => upserted().length > 0);
+		await until(() => filed().length > 0);
 
 		expect(images.joinImageGeneration).toHaveBeenCalledTimes(1);
 		expect(images.joinImageGeneration.mock.calls[0][1]).toEqual('run-1');
 		expect(images.imageGenerations).not.toHaveBeenCalled();
 		expect(toasts.info).toHaveBeenCalledWith('Picking up the image you started generating');
 
-		const items = upserted();
+		const items = filed();
 		const history = items.find((item: any) => item.kind === 'history');
 		const gallery = items.find((item: any) => item.kind === 'gallery');
 		expect(history.data).toMatchObject({
@@ -167,6 +170,45 @@ describe('Image studio run that outlives the page', () => {
 		expect(localStorage.getItem(PENDING_KEY)).toBeNull();
 	});
 
+	it('independent resumptions use the same output slots and a replay shows just the surviving, starred rows', async () => {
+		const pending = JSON.stringify(pendingRun(Date.now() - 1000));
+		localStorage.setItem(PENDING_KEY, pending);
+		images.joinImageGeneration.mockResolvedValue([{ url: '/a' }, { url: '/b' }]);
+		await mount();
+		await until(() => studio.titleImageStudioItems.mock.calls.length === 1);
+		const original = filed();
+		expect(original.map(row => row.id)).toEqual([
+			'gallery_workbench_run-1_0', 'gallery_workbench_run-1_1', 'history_workbench_run-1'
+		]);
+
+		// A separate page retained the same pending run and an outdated first page.
+		app.$destroy();
+		document.body.innerHTML = '';
+		localStorage.setItem(PENDING_KEY, pending);
+		studio.getImageStudioItemPage.mockImplementation(async (_, kind) => ({
+			items: original.filter(row => row.kind === kind), next: null
+		}));
+		studio.fileImageGeneration.mockResolvedValueOnce({ created: false, items: [
+			{ ...original[0], data: { ...original[0].data, favorite: true, title: '用户改的标题' } }
+		] });
+		const target = await mount();
+		await until(() => studio.fileImageGeneration.mock.calls.length === 2 && !localStorage.getItem(PENDING_KEY));
+		expect(filed().slice(3).map(row => row.id)).toEqual(original.map(row => row.id));
+		expect(studio.fileImageGeneration.mock.calls.map(call => call[1])).toEqual(['run-1', 'run-1']);
+		expect(images.imageGenerations).not.toHaveBeenCalled();
+		expect(studio.titleImageStudioItems).toHaveBeenCalledTimes(1);
+		const open = (label: string) =>
+			([...target.querySelectorAll('[role="tab"]')].find(t => t.textContent?.includes(label)) as HTMLElement).click();
+		open('Gallery');
+		await until(() => !!target.querySelector('[data-image-gallery-preview]'));
+		expect(target.querySelectorAll('[data-image-gallery-preview]')).toHaveLength(1);
+		expect(target.querySelector('[aria-label="Favorite"]')?.getAttribute('aria-pressed')).toBe('true');
+		expect(target.textContent).toContain('用户改的标题');
+		open('History');
+		await sleep(20);
+		expect(target.querySelector('[data-image-history-reuse]')).toBeFalsy();
+	});
+
 	it('records the pixels the upstream really drew, not the size that was asked', async () => {
 		localStorage.setItem(PENDING_KEY, JSON.stringify(pendingRun(Date.now() - 50_000)));
 		images.joinImageGeneration.mockResolvedValue([
@@ -174,9 +216,9 @@ describe('Image studio run that outlives the page', () => {
 		]);
 
 		await mount();
-		await until(() => upserted().length > 0);
+		await until(() => filed().length > 0);
 
-		const gallery = upserted().find((item: any) => item.kind === 'gallery');
+		const gallery = filed().find((item: any) => item.kind === 'gallery');
 		expect(gallery.data).toMatchObject({ url: '/api/v1/files/new/content', size: '1254x1254' });
 	});
 
@@ -187,13 +229,13 @@ describe('Image studio run that outlives the page', () => {
 			.mockResolvedValueOnce([{ url: '/api/v1/files/again/content' }]);
 
 		await mount();
-		await until(() => upserted().length > 0, 10000);
+		await until(() => filed().length > 0, 10000);
 
 		expect(images.joinImageGeneration).toHaveBeenCalledTimes(2);
 		const ids = images.joinImageGeneration.mock.calls.map((call: any[]) => call[1]);
 		expect(ids).toEqual(['run-1', 'run-1']);
 		expect(toasts.error).not.toHaveBeenCalled();
-		expect(upserted().find((item: any) => item.kind === 'history').data.status).toBe('success');
+		expect(filed().find((item: any) => item.kind === 'history').data.status).toBe('success');
 	});
 
 	it('on an exhausted disconnect leaves the receipt unresolved; checking it cannot launch a fresh render', async () => {
@@ -210,12 +252,12 @@ describe('Image studio run that outlives the page', () => {
 		const id = images.imageGenerations.mock.calls[0][1].client_request_id;
 		expect(images.joinImageGeneration.mock.calls.map(c => c[1])).toEqual(Array(4).fill(id));
 		expect(JSON.parse(localStorage.getItem(PENDING_KEY)!)).toMatchObject({ id, ownerId: 'u1', unconfirmed: true });
-		expect(upserted()).toHaveLength(0);
+		expect(filed()).toHaveLength(0);
 		expect(target.querySelector('[data-image-studio-retry]')).toBeFalsy();
 		expect(target.querySelector('[data-halo-image-generate]')!.hasAttribute('disabled')).toBe(true);
 		images.joinImageGeneration.mockResolvedValue([{ url: '/found' }]);
 		(target.querySelector('[data-image-check-receipt]') as HTMLElement).click();
-		await until(() => upserted().length > 0);
+		await until(() => filed().length > 0);
 		expect(images.joinImageGeneration).toHaveBeenLastCalledWith('t', id, expect.any(Number));
 		expect(images.imageGenerations).toHaveBeenCalledTimes(1);
 		expect(localStorage.getItem(PENDING_KEY)).toBeNull();
@@ -227,7 +269,7 @@ describe('Image studio run that outlives the page', () => {
 		images.joinImageGeneration.mockRejectedValue(RECEIPT_ABSENT);
 		images.imageGenerations.mockResolvedValue([{ url: '/api/v1/files/late/content' }]);
 		const target = await mount();
-		await until(() => upserted().length > 0);
+		await until(() => filed().length > 0);
 		expect(images.imageGenerations).toHaveBeenCalledTimes(1);
 		expect(images.imageGenerations.mock.calls[0][1]).toEqual(run.payload);
 		expect(target.querySelector('[data-image-unconfirmed]')).toBeFalsy();
@@ -269,9 +311,9 @@ describe('Image studio run that outlives the page', () => {
 		expect(images.joinImageGeneration).toHaveBeenCalledTimes(1);
 
 		finish([{ url: '/api/v1/files/once/content' }]);
-		await until(() => upserted().length > 0);
+		await until(() => filed().length > 0);
 		await sleep(200);
-		expect(upserted().filter((item: any) => item.kind === 'history')).toHaveLength(1);
+		expect(filed().filter((item: any) => item.kind === 'history')).toHaveLength(1);
 	});
 
 	it('the render chamber: one slot per picture asked for, the real stages, then the pictures', async () => {
@@ -345,7 +387,7 @@ describe('Image studio run that outlives the page', () => {
 		await until(() => authApi.getSessionUser.mock.calls.length > 0);
 		await sleep(30);
 		expect(images.joinImageGeneration).not.toHaveBeenCalled();
-		expect(studio.upsertImageStudioItems).not.toHaveBeenCalled();
+		expect(studio.fileImageGeneration).not.toHaveBeenCalled();
 		expect(localStorage.getItem(PENDING_KEY)).not.toBeNull();
 	});
 
@@ -360,7 +402,7 @@ describe('Image studio run that outlives the page', () => {
 		localStorage.token = 't2';
 		finish([{url:'/api/v1/files/previous-account/content'}]);
 		await sleep(50);
-		expect(studio.upsertImageStudioItems).not.toHaveBeenCalled();
+		expect(studio.fileImageGeneration).not.toHaveBeenCalled();
 		expect(target.textContent).not.toContain(a.record.prompt);
 		expect(localStorage.getItem(PENDING_KEY)).toBe(JSON.stringify(a));
 	});
@@ -369,10 +411,10 @@ describe('Image studio run that outlives the page', () => {
 		localStorage.setItem(PENDING_KEY, JSON.stringify(pendingRun(Date.now())));
 		images.joinImageGeneration.mockResolvedValue([{ url: '/api/v1/files/own/content' }]);
 		let finish!: (value: unknown) => void;
-		studio.upsertImageStudioItems.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+		studio.fileImageGeneration.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
 		await mount();
-		await until(() => studio.upsertImageStudioItems.mock.calls.length > 0);
-		expect(studio.upsertImageStudioItems.mock.calls[0][0]).toBe('t');
+		await until(() => studio.fileImageGeneration.mock.calls.length > 0);
+		expect(studio.fileImageGeneration.mock.calls[0][0]).toBe('t');
 		expect(authApi.getSessionUser).toHaveBeenCalledWith('t', 'omit');
 		localStorage.token = 't2';
 		stores.user.set({id:'u2', role:'admin'});
@@ -392,7 +434,7 @@ describe('Image studio run that outlives the page', () => {
 		await until(() => images.joinImageGeneration.mock.calls.length === 1);
 		await sleep(1650);
 		expect(images.joinImageGeneration).toHaveBeenCalledTimes(1);
-		expect(studio.upsertImageStudioItems).not.toHaveBeenCalled();
+		expect(studio.fileImageGeneration).not.toHaveBeenCalled();
 		expect(localStorage.getItem(PENDING_KEY)).not.toBeNull();
 	});
 
@@ -650,7 +692,7 @@ describe('Image studio 画幅 (frame)', () => {
 		await until(() => target.querySelector('[data-image-studio-run]')?.getAttribute('data-image-studio-run') === 'done');
 		expect(target.querySelector('[data-sc-eyebrow]').textContent).toContain('自动');
 		expect(target.querySelector('[data-render-slot-actions] [data-meta]').textContent).toBe('1536x1024');
-		const history = upserted().find((item: any) => item.kind === 'history');
+		const history = filed().find((item: any) => item.kind === 'history');
 		expect(history.data.parameters.size).toBeUndefined();
 		expect(history.data.parameters.aspectRatio).toBeUndefined();
 	});

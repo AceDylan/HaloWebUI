@@ -17,6 +17,7 @@ from open_webui.models.image_studio import (
     ImageStudioKind,
     ImageStudioMigrationModel,
     ImageStudioMigrations,
+    archive_ids,
     image_studio_item_size,
 )
 from open_webui.utils.auth import get_verified_user
@@ -144,6 +145,28 @@ async def upsert_image_studio_items(
             status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=ERROR_MESSAGES.DEFAULT("Error saving image studio items"),
         )
+
+
+class GenerationArchiveForm(BaseModel):
+    run_id: str = Field(min_length=1, max_length=80, pattern=r"^[A-Za-z0-9_-]+$")
+    items: list[ImageStudioItemForm] = Field(min_length=1, max_length=IMAGE_STUDIO_MAX_ITEMS_PER_REQUEST)
+
+
+class GenerationArchiveResult(BaseModel):
+    created: bool
+    items: list[ImageStudioItemModel]
+
+
+@router.post("/generations/file", response_model=GenerationArchiveResult)
+async def file_generation(form: GenerationArchiveForm, user=Depends(get_verified_user)):
+    """File one settled workbench run; replay only returns what still exists."""
+    ids = archive_ids(form.run_id, len(form.items) - 1)
+    for i, item in enumerate(form.items):
+        kind = "history" if i == len(ids) - 1 else "gallery"
+        if item.id != ids[i] or item.data.get("id") != item.id or item.kind != kind:
+            raise HTTPException(422, "Unexpected item identity in generation archive")
+    _reject_oversized(form.items)
+    return ImageStudioItems.file_generation(user.id, form.run_id, form.items)
 
 
 class ImageTitleForm(BaseModel):

@@ -60,6 +60,19 @@ class ImageStudioItem(Base):
     )
 
 
+class ImageStudioArchiveReceipt(Base):
+    # Kept until account deletion. No prompts/URLs: just enough to distinguish
+    # "already filed, later deleted/trimmed" from "never filed".
+    __tablename__ = "image_studio_archive_receipt"
+    user_id = Column(String, primary_key=True)
+    run_id = Column(String, primary_key=True)
+    gallery_count = Column(Integer, nullable=False)
+
+
+def archive_ids(run_id: str, count: int) -> list[str]:
+    return [f"gallery_workbench_{run_id}_{i}" for i in range(count)] + [f"history_workbench_{run_id}"]
+
+
 class ImageStudioItemModel(BaseModel):
     id: str
     user_id: str
@@ -171,6 +184,17 @@ def _upsert_rows(
             db.add(item)
         rows.append(item)
     return rows
+
+
+def _trim_rows(db, user_id: str, kind: str, keep: int) -> list[str]:
+    query = db.query(ImageStudioItem).filter_by(user_id=user_id, kind=kind)
+    stale = query.with_entities(ImageStudioItem.id).order_by(
+        ImageStudioItem.created_at.desc(), ImageStudioItem.id.desc()
+    ).offset(max(0, int(keep))).all()
+    ids = [row.id for row in stale]
+    if ids:
+        query.filter(ImageStudioItem.id.in_(ids)).delete(synchronize_session=False)
+    return ids
 
 
 def _patch_data_field(db, key: str, value: str | bool):
@@ -289,6 +313,41 @@ class ImageStudioItemsTable:
                 db.refresh(item)
             return [ImageStudioItemModel.model_validate(item) for item in rows]
 
+    def file_generation(self, user_id: str, run_id: str, forms: list[ImageStudioItemForm]):
+        """Claim the completed run and insert its original rows in one transaction.
+        A second tab (including one on another worker) can only read surviving rows."""
+        now = int(time.time())
+        with get_db() as db:
+            key = {"user_id": user_id, "run_id": run_id}
+            receipt = ImageStudioArchiveReceipt(**key, gallery_count=len(forms) - 1)
+            db.add(receipt)
+            try:
+                db.flush()  # unique user/run decides the winner BEFORE any gallery write
+                created = True
+            except IntegrityError:
+                db.rollback()
+                receipt = db.get(ImageStudioArchiveReceipt, key)
+                if receipt is None:
+                    raise
+                created = False
+
+            ids = archive_ids(run_id, receipt.gallery_count)
+            if created:
+                for form in forms:
+                    db.add(ImageStudioItem(
+                        id=form.id, user_id=user_id, kind=form.kind, data=form.data,
+                        created_at=_created_at_from_data(form.data, now), updated_at=now,
+                    ))
+                db.flush()
+                _trim_rows(db, user_id, "history", IMAGE_STUDIO_HISTORY_LIMIT)
+            rows = db.query(ImageStudioItem).filter(
+                ImageStudioItem.user_id == user_id, ImageStudioItem.id.in_(ids)
+            ).all()
+            found = {row.id: ImageStudioItemModel.model_validate(row) for row in rows}
+            if created:
+                db.commit()
+            return {"created": created, "items": [found[item_id] for item_id in ids if item_id in found]}
+
     def set_gallery_favorite(self, user_id: str, item_id: str, favorite: bool) -> bool:
         with get_db() as db:
             query = db.query(ImageStudioItem).filter_by(user_id=user_id, id=item_id, kind="gallery")
@@ -319,23 +378,9 @@ class ImageStudioItemsTable:
             return rows
 
     def trim_items(self, user_id: str, kind: str, keep: int) -> list[str]:
-        """Delete everything but the newest ``keep`` items of ``kind``; returns deleted ids."""
-        keep = max(0, int(keep))
         with get_db() as db:
-            stale = (
-                db.query(ImageStudioItem.id)
-                .filter_by(user_id=user_id, kind=kind)
-                .order_by(ImageStudioItem.created_at.desc(), ImageStudioItem.id.desc())
-                .offset(keep)
-                .all()
-            )
-            ids = [row.id for row in stale]
+            ids = _trim_rows(db, user_id, kind, keep)
             if ids:
-                db.query(ImageStudioItem).filter(
-                    ImageStudioItem.user_id == user_id,
-                    ImageStudioItem.kind == kind,
-                    ImageStudioItem.id.in_(ids),
-                ).delete(synchronize_session=False)
                 db.commit()
             return ids
 
@@ -360,6 +405,7 @@ class ImageStudioItemsTable:
     def delete_items_by_user_id(self, user_id: str) -> bool:
         try:
             with get_db() as db:
+                db.query(ImageStudioArchiveReceipt).filter_by(user_id=user_id).delete()
                 db.query(ImageStudioItem).filter_by(user_id=user_id).delete()
                 db.commit()
                 return True

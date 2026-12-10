@@ -62,6 +62,17 @@ export const upsertImageStudioItems = async (
 	return Array.isArray(res) ? res : [];
 };
 
+/** Unlike template upserts, filing a generation is create-once. A replay returns
+ * only the surviving rows with today's favorite/title, not the tab's stale copy. */
+export const fileImageGeneration = async (token: string, runId: string, items: ImageStudioItemForm[]) => {
+	const result = await fetch(`${IMAGE_STUDIO_API_BASE_URL}/generations/file`, {
+		method: 'POST', headers: headers(token, true), body: JSON.stringify({ run_id: runId, items })
+	}).then(parseJsonResponse<{ created: boolean; items: ImageStudioServerItem[] }>);
+	if (typeof result?.created !== 'boolean' || !Array.isArray(result.items))
+		throw new Error('Invalid generation archive receipt');
+	return result;
+};
+
 /** False means the owned gallery entry no longer exists; never recreate it from a stale tile. */
 export const setGalleryFavorite = async (token: string, id: string, favorite: boolean): Promise<boolean> => {
 	const res = await fetch(`${IMAGE_STUDIO_API_BASE_URL}/items/${encodeURIComponent(id)}/favorite`, {

@@ -295,6 +295,10 @@ def send(chat_id: Any, text: str, buttons: Optional[list] = None, *, thread_id: 
     return _from_thread(lambda: asend(chat_id, text, buttons, thread_id=thread_id, silent=silent, delivery_key=delivery_key))
 
 
+def receipt_unconfirmed(key: str) -> bool:
+    return notice_receipts.state_for(_store_path(), key) == "sending"
+
+
 def edit(chat_id: Any, message_id: Any, text: str, buttons: Optional[list] = None) -> str:
     return _from_thread(lambda: aedit(chat_id, message_id, text, buttons)) or "failed"
 

@@ -34,11 +34,10 @@ def test_segmented_notice_after_partial_send(tmp_path, monkeypatch, rejected):
         tg.remember_message("777", 3, {"kind": "done"})
         assert tg.lookup("777", 1)["kind"] == tg.lookup("777", 3)["kind"] == "done"
     else:
-        assert replay() is None and seen == chunks  # an ambiguous delivery is not repeated right away
-        # but it must not hold back the team's later notices for good
-        clock = tg.notice_receipts.time.time() + tg.notice_receipts.RESEND_AFTER + 1
+        assert replay() is None and seen == chunks
+        clock = tg.notice_receipts.time.time() + 3600  # waiting cannot confirm rejection
         monkeypatch.setattr(tg.notice_receipts, "time", NS(time=lambda: clock))
-        assert replay() == replay() == 3 and seen == [*chunks, chunks[1]]
+        assert replay() is None and seen == chunks
 
 
 def test_a_notice_reworded_between_its_parts_goes_out_whole(tmp_path):
@@ -90,3 +89,36 @@ def test_stale_bot_reply_cannot_append_note_or_restart(pkg, monkeypatch, case):
     with pytest.raises(teams.TeamError) as exc:
         teams.post_message("team", "task", "old answer", author_name="user", owner="me", expected=expected)
     assert exc.value.status == 409 and not changes
+
+def test_board_delivers_independent_notice_past_an_unknown_one(tmp_path, monkeypatch):
+    from halowebui_teams import notify, teams, tg
+
+    monkeypatch.setenv("HALO_TEAMS_TG_STORE", str(tmp_path / "messages.json"))
+    team = {"owner": "me", "team_id": "team1", "state": "running", "notified": []}
+    monkeypatch.setattr(notify, "read_team", lambda *_: team)
+    monkeypatch.setattr(teams, "snapshot", lambda *_: {})
+    monkeypatch.setattr(tg, "ready", lambda: True)
+    monkeypatch.setattr(notify, "target_for", lambda *_: {"chat_id": "11"})
+    monkeypatch.setattr(notify, "watching", lambda *_: False)
+    monkeypatch.setattr(notify, "pending", lambda *_: [(k, "ask", {"id": k}) for k in ("one", "two")])
+    monkeypatch.setattr(notify, "ask_message", lambda team, task: (task["id"], []))
+    monkeypatch.setattr(notify, "_remember", lambda slug, keys: team["notified"].extend(keys))
+    monkeypatch.setattr(notify, "_tick_progress", lambda *_: None)
+    monkeypatch.setattr(tg, "markup", lambda *_: None)
+    monkeypatch.setattr(tg, "remember_message", lambda *_: None)
+    monkeypatch.setattr(tg, "_from_thread", lambda make: asyncio.run(make()))
+    delivered = []
+
+    async def send_message(**kw):
+        delivered.append(kw["text"])
+        if kw["text"] == "one":
+            raise TimeoutError()
+        return NS(message_id=2)
+
+    monkeypatch.setitem(tg._state, "app", NS(bot=NS(send_message=send_message)))
+    notify.tick_board("slug", team)
+    now = tg.notice_receipts.time.time() + 7200
+    monkeypatch.setattr(tg.notice_receipts, "time", NS(time=lambda: now))
+    notify.tick_board("slug", team)
+    assert delivered == ["one", "two"]
+    assert team["notified"] == ["two"]

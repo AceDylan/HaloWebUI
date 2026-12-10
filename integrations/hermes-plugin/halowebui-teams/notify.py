@@ -824,6 +824,10 @@ def tick_board(slug: str, team: dict) -> None:
         message_id = telegram.send(target["chat_id"], text, buttons, thread_id=target.get("thread_id"),
                                    delivery_key=delivery)
         if message_id is None:
+            if telegram.receipt_unconfirmed(delivery):
+                # A timeout is neither delivery nor rejection. Do not replay it, mark it
+                # notified, or let it keep independent events for this chat behind it.
+                continue
             logger.warning("halowebui-teams: Telegram notice %s for %s not sent; will retry", key, slug)
             break
         from .teams import notice_ref

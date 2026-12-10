@@ -77,6 +77,8 @@ function fixture() {
 		prompt: 'guide',
 		files: [] as Attachment[],
 		steerDraftRevision: 1,
+		composerTextRevision: 1,
+		waitingForUploads: false,
 		messageQueue: [],
 		taskIds: [],
 		hermesRunActive: true,

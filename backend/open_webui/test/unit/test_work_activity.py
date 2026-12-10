@@ -54,7 +54,7 @@ def test_every_mode_at_work_is_listed_once(monkeypatch):
     by = {row["id"]: row for row in rows}
     assert [row["id"] for row in rows] == ["team-1", "team-2", "a1", "chat-1", "chat-2", "studio:img-1", "d1", "r1"]
     assert by["chat-1"] == {"kind": "chat", "id": "chat-1", "chat_id": "chat-1", "href": "/c/chat-1",
-                            "started_at": now - 30, "state": "running", "title": "周报"}
+                            "started_at": now - 30, "state": "running", "title": "周报", "stop_ref": "t-chat"}
     assert by["chat-2"]["kind"] == "image"
     assert by["a1"]["href"] == "/answer/a1" and by["a1"]["title"] == "押金"
     assert by["d1"]["href"] == "/discuss/d1" and by["d1"]["title"] == "选哪个库"

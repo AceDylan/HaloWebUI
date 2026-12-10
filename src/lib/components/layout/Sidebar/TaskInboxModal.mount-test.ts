@@ -273,6 +273,30 @@ describe('TaskInboxModal', () => {
 		expect(api.actOnTaskInboxItem.mock.calls).toEqual([['tok', row.id, 'stop'], ['tok', row.id, 'stop']]);
 	});
 
+	it('does not reuse an armed stop after refresh replaces the turn in the same chat', async () => {
+		const list = (stop_ref?: string) => ({ days: 7, attention: [], ended: [],
+			running: [{ id: 'chat:c', kind: 'chat', source: 'web', bucket: 'running', status: 'running',
+				title: '任务', status_label: '进行中', timestamp: 10, stop_ref }],
+			counts: { attention: 0, running: 1, ended: 0 } });
+		api.getTaskInbox.mockResolvedValueOnce(list('first')).mockResolvedValueOnce(list('next')).mockResolvedValueOnce(list());
+		api.actOnTaskInboxItem.mockResolvedValue({ outcome: 'unconfirmed' });
+		await mount();
+		const button = (key: string) => document.querySelector<HTMLButtonElement>(`[data-halo-task-inbox-${key}]`);
+		await until(() => !!button('stop'));
+		button('stop')!.click();
+		await until(() => button('stop')!.textContent.trim() === '确认停止');
+		button('refresh')!.click();
+		await until(() => button('stop')?.textContent.trim() === '停止');
+		button('stop')!.click();
+		await until(() => button('stop')!.textContent.trim() === '确认停止');
+		expect(api.actOnTaskInboxItem).not.toHaveBeenCalled();
+		button('stop')!.click();
+		await until(() => api.actOnTaskInboxItem.mock.calls.length === 1);
+		expect(api.actOnTaskInboxItem).toHaveBeenCalledWith('tok', 'chat:c', 'stop', 'next');
+		button('refresh')!.click();
+		await until(() => !button('stop') && !!button('hide'));
+	});
+
 	it('shows what a Telegram runner is doing and opens its conversation on click', async () => {
 		const now = Math.floor(Date.now() / 1000);
 		const sid = '20261206_203339_a2435e94';

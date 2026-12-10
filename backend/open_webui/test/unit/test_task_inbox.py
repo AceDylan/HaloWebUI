@@ -4,6 +4,8 @@ import asyncio
 import time
 from types import SimpleNamespace
 
+import pytest
+
 from open_webui.models import agent_teams, auto_routes
 from open_webui.models.chats import Chats
 from open_webui.utils import (
@@ -19,6 +21,11 @@ from open_webui.utils import (
 
 
 def test_task_inbox_aggregates_buckets_recovery_and_cross_channel(monkeypatch):
+    from open_webui import tasks
+
+    monkeypatch.setattr(tasks, "chat_tasks", {"c-live": ["old", "live"]})
+    monkeypatch.setattr(tasks, "task_metadata", {key: {"chat_id": "c-live", "kind": "hermes",
+                        "owner_id": "u1", "message_id": key + "-message"} for key in ("old", "live")})
     now = time.time()
 
     monkeypatch.setattr(
@@ -37,6 +44,7 @@ def test_task_inbox_aggregates_buckets_recovery_and_cross_channel(monkeypatch):
             {
                 "chat_id": "c-live",
                 "run_id": "h2",
+                "message_id": "live-message",
                 "title": "写周报",
                 "started_at": now - 20,
                 "steers": 1,
@@ -189,7 +197,8 @@ def test_task_inbox_aggregates_buckets_recovery_and_cross_channel(monkeypatch):
     assert "runner-stat:20261120-210000-bbbb2222" in att_ids
 
     run_ids = [i["id"] for i in result["running"]]
-    assert "hermes:c-live" in run_ids
+    assert next(row for row in result["running"] if row["id"] == "hermes:c-live")["stop_ref"] == "live"
+    assert next(row for row in result["attention"] if row["id"] == "hermes:c-approval")["stop_ref"] is None
     assert "runner:20261121-180000-aaaa1111" in run_ids
 
     ended_by_id = {i["id"]: i for i in result["ended"]}
@@ -705,24 +714,139 @@ def test_inbox_stop_and_hide_http(monkeypatch):
         assert updates[-1]["status"] == "cancelled" and len(calls) == request_count + 1
 
 
-def test_false_or_partial_local_task_stop_keeps_item(monkeypatch):
+@pytest.mark.parametrize("kind", ["chat", "image", "hermes"])
+def test_inbox_card_only_stops_its_own_reply(monkeypatch, kind):
+    from open_webui import tasks
+
+    owner = SimpleNamespace(id="owner")
+    monkeypatch.setattr(task_inbox, "_save_dismissed", lambda *args: pytest.fail("stop must not hide"))
+
+    async def check():
+        def start(message):
+            return tasks.create_task(asyncio.Event().wait(), id="chat-c", owner_id=owner.id,
+                                     message_id=message, kind=None if kind == "chat" else kind)
+
+        def card(message):
+            if kind == "hermes":
+                return tasks.hermes_task_for_message(owner.id, "chat-c", message)
+            return work_activity._chat_replies(owner.id, set())[0]["stop_ref"]
+
+        async def stop(ref, uid=owner.id, chat="chat-c", prefix=kind):
+            return await task_inbox.remove_inbox_item(None, SimpleNamespace(id=uid), item_id=f"{prefix}:{chat}",
+                                                     action="stop", stop_ref=ref)
+
+        old_id, old_task = start("first")
+        old_ref = card("first")
+        assert old_ref == old_id and (await stop(old_ref))["stopped"] and old_task.cancelled()
+        new_id, new_task = start("next")
+        assert card("next") == new_id != old_ref
+        for args in [(old_ref,), (None,), (new_id, "not-owner"), (new_id, owner.id, "not-this-chat"),
+                     (new_id, owner.id, "chat-c", "image" if kind != "image" else "chat")]:
+            res = await stop(*args)
+            assert res["outcome"] == "unconfirmed" and not res["dismissed"]
+            assert not new_task.done()
+        assert (await stop(new_id))["stopped"] and new_task.cancelled()
+
+    asyncio.run(check())
+
+
+@pytest.mark.parametrize("kind", ["answer", "discuss"])
+def test_desk_ref_bound_to_live_task_not_chat(monkeypatch, kind):
+    from open_webui import tasks
+    from open_webui.utils import answer_desk, discussion_room
+
+    module = answer_desk if kind == "answer" else discussion_room
+    monkeypatch.setattr(Chats, "get_chat_by_id_and_user_id", lambda *args: SimpleNamespace(meta={}))
+    monkeypatch.setattr(module, "LIVE", {})
+
+    async def check():
+        tid, task = tasks.create_task(asyncio.Event().wait(), id="c", kind=kind, owner_id="u")
+        live = SimpleNamespace(user_id="u", task=task, run={}, ask={})
+        module.LIVE["c"] = live
+        row = next(item for item in work_activity._desks("u") if item["id"] == "c")
+        assert row["stop_ref"] == tid
+        async def stop(ref):
+            return await task_inbox.remove_inbox_item(None, SimpleNamespace(id="u"), item_id=f"{kind}:c",
+                                                      action="stop", stop_ref=ref)
+        assert (await stop("previous-id"))["outcome"] == "unconfirmed" and not task.done()
+        assert (await stop(tid))["stopped"] and task.cancelled()
+
+    asyncio.run(check())
+
+
+def test_video_stop_checks_message_and_exact_task_not_all_chat_tasks(monkeypatch):
     from open_webui import tasks
 
     user = SimpleNamespace(id="u")
-    monkeypatch.setattr(Chats, "get_chat_by_id_and_user_id", lambda cid, uid: cid == "c" and uid == "u")
-    monkeypatch.setattr(tasks, "list_task_ids_by_chat_id", lambda cid, **kw: ["yes", "no"])
-    monkeypatch.setattr(task_inbox, "_save_dismissed", lambda *args: (_ for _ in ()).throw(AssertionError()))
-    stopped = []
+    task = {"state": "running", "messageId": "video", "chatId": "c"}
+    monkeypatch.setattr(video_tasks, "get_task", lambda *args: task)
+    monkeypatch.setattr(Chats, "get_chat_by_id_and_user_id", lambda *args: SimpleNamespace(meta={"video_task": {"messageId": "video"}}))
+    def mark_stopped(*args):
+        task["state"] = "stopped"
+    monkeypatch.setattr(Chats, "set_chat_meta_value_by_id", mark_stopped)
 
+    async def check():
+        other, newer = tasks.create_task(asyncio.Event().wait(), id="c", owner_id="u", kind="hermes", message_id="new")
+        vid, video = tasks.create_task(asyncio.Event().wait(), id="c", owner_id="u", kind="hermes", message_id="video")
+        assert video_tasks.inbox_stop_ref(task, "u") == vid != other
+        async def stop(ref):
+            return await task_inbox.remove_inbox_item(None, user, item_id="video:c", action="stop", stop_ref=ref)
+        assert (await stop(other))["outcome"] == "unconfirmed"
+        assert not newer.done() and not video.done()
+        assert (await stop(vid))["stopped"] and video.cancelled() and not newer.done()
+        await tasks.stop_task(other)
+    asyncio.run(check())
+
+
+def test_video_stop_does_not_follow_new_runner_or_hide_handoff(monkeypatch):
+    user = SimpleNamespace(id="u")
+    task = {"state": "background", "runner": {"runId": "first"}, "messageId": "v", "chatId": "c"}
+    monkeypatch.setattr(video_tasks, "get_task", lambda *args: task.copy())
+    monkeypatch.setattr(Chats, "set_chat_meta_value_by_id", lambda *args: pytest.fail("new runner must stay visible"))
+    calls = []
+    async def stop_runner(req, usr, rid):
+        calls.append(rid)
+        task["runner"] = {"runId": "next"}
+        return {"stopped": True}
+
+    monkeypatch.setattr(hermes_sessions, "stop_background_runner", stop_runner)
+    async def check():
+        ref = video_tasks.inbox_stop_ref(task, user.id)
+        for _ in range(2):
+            res = await task_inbox.remove_inbox_item(None, user, item_id="video:c", action="stop", stop_ref=ref)
+            assert res["outcome"] == "unconfirmed" and not res["dismissed"]
+        assert calls == ["first"]
+
+    asyncio.run(check())
+
+
+def test_scoped_stop_transport_and_legacy_compatibility(monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from open_webui.routers import hermes
+    from open_webui.utils.auth import get_verified_user
+    from open_webui import tasks
+
+    app = FastAPI()
+    app.include_router(hermes.router)
+    app.dependency_overrides[get_verified_user] = lambda: SimpleNamespace(id="u")
+    monkeypatch.setattr(tasks, "task_metadata", {"live": {"chat_id": "c", "owner_id": "u", "kind": None}})
+    calls = []
     async def stop(tid):
-        stopped.append(tid)
-        return {"status": tid == "yes"}
-
+        calls.append(tid)
+        return {"status": True}
     monkeypatch.setattr(tasks, "stop_task", stop)
-    for kind in ("chat", "image", "hermes"):
-        res = asyncio.run(task_inbox.remove_inbox_item(None, user, item_id=f"{kind}:c", action="stop"))
-        assert res["outcome"] == "unconfirmed" and res["stopped"] is False and res["dismissed"] is False
-    assert stopped == ["yes", "no"] * 3
+    monkeypatch.setattr(task_inbox, "_save_dismissed", lambda *args: True)
+    with TestClient(app) as client:
+        row = {"id": "chat:c"}
+        assert client.post("/inbox/remove", json=row).status_code == 409
+        assert client.post("/inbox/action", json={**row, "action": "stop"}).json()["outcome"] == "unconfirmed"
+        assert client.post("/inbox/action", json={**row, "action": "hide"}).json()["dismissed"]
+        assert client.post("/inbox/stop-instance", json=row).status_code == 422
+        assert client.post("/inbox/stop-instance", json={**row, "stop_ref": "stale"}).json()["outcome"] == "unconfirmed"
+        assert not calls
+        assert client.post("/inbox/stop-instance", json={**row, "stop_ref": "live"}).json()["stopped"]
+        assert calls == ["live"]
 
 
 def test_inbox_does_not_confuse_completed_video_or_detached_drawing_with_stop(monkeypatch):
@@ -731,11 +855,11 @@ def test_inbox_does_not_confuse_completed_video_or_detached_drawing_with_stop(mo
     user = SimpleNamespace(id="u")
     monkeypatch.setattr(video_tasks, "get_task", lambda *a: {"state": "running"})
 
-    async def completed(*a):
+    async def completed(*a, **kw):
         return {"state": "done"}
 
     monkeypatch.setattr(video_tasks, "stop", completed)
-    res = asyncio.run(task_inbox.remove_inbox_item(None, user, item_id="video:v", action="stop"))
+    res = asyncio.run(task_inbox.remove_inbox_item(None, user, item_id="video:v", action="stop", stop_ref="stage"))
     assert res["outcome"] == "ended" and not res["stopped"] and not res["dismissed"]
     monkeypatch.setattr(Chats, "get_chat_by_id_and_user_id", lambda *a: SimpleNamespace(meta={}))
     marker = {"kind": "answer", "user_id": "u"}

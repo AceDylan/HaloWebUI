@@ -128,4 +128,14 @@ describe('explicit inbox action', () => {
 		expect(JSON.parse((fetch.mock.calls[0] as unknown as [string, RequestInit])[1].body as string))
 			.toEqual({ id: 'team:t1', action: 'hide' });
 	});
+	it('never sends a chat-only stop, even to servers that ignore unknown fields', async () => {
+		const fetch = stubFetch({ detail: 'Not Found' }, 404);
+		await expect(actOnTaskInboxItem('tok', 'chat:c', 'stop')).rejects.toThrow('刷新');
+		expect(fetch).not.toHaveBeenCalled();
+		await expect(actOnTaskInboxItem('tok', 'chat:c', 'stop', 'original-task')).rejects.toBe('Not Found');
+		expect(fetch).toHaveBeenCalledTimes(1);
+		expect(urlOf(fetch).pathname).toBe('/api/v1/hermes/inbox/stop-instance');
+		expect(JSON.parse((fetch.mock.calls[0] as unknown as [string, RequestInit])[1].body as string))
+			.toEqual({ id: 'chat:c', stop_ref: 'original-task' });
+	});
 });

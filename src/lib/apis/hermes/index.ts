@@ -174,6 +174,8 @@ export const searchHermesSessions = async (
 
 export type TaskInboxItem = {
 	id: string;
+	/** Execution handle for this card only. Never infer it from a chat ID. */
+	stop_ref?: string | null;
 	bucket: 'attention' | 'running' | 'ended';
 	kind: 'hermes' | 'runner' | 'team' | 'answer' | 'discuss' | 'video' | 'auto' | 'chat' | 'image' | 'session';
 	source: 'web' | 'telegram' | 'qqbot' | 'cli';
@@ -253,10 +255,14 @@ export type TaskInboxActionResult = {
 
 /** Do not fall back to /remove: older servers interpreted that as stop *and* hide. */
 export const actOnTaskInboxItem = async (
-	token: string, id: string, action: TaskInboxAction
+	token: string, id: string, action: TaskInboxAction, stopRef?: string
 ): Promise<TaskInboxActionResult> => {
-	const res = await fetch(`${WEBUI_API_BASE_URL}/hermes/inbox/action`, {
-		method: 'POST', headers: jsonHeaders(token), body: JSON.stringify({ id, action })
+	const scoped = action === 'stop' && !!stopRef;
+	if (action === 'stop' && !scoped && !/^(runner|team|auto):/.test(id)) {
+		throw new Error('当前执行未核实，请刷新后再试');
+	}
+	const res = await fetch(`${WEBUI_API_BASE_URL}/hermes/inbox/${scoped ? 'stop-instance' : 'action'}`, {
+		method: 'POST', headers: jsonHeaders(token), body: JSON.stringify(scoped ? { id, stop_ref: stopRef } : { id, action })
 	});
 	if (res.status === 401) throw new HermesSessionExpiredError();
 	if (!res.ok) throw await detailOf(res);

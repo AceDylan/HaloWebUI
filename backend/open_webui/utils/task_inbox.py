@@ -212,6 +212,7 @@ def _chat_summaries(chat_ids: set[str], user_id: str) -> dict[str, dict]:
 
 def _collect_local(user_id: str, days: int, now: float) -> tuple[list[dict], list[dict], list[dict], set[str]]:
     """Collect attention, running, and ended items from local memory & SQLite DB."""
+    from open_webui.tasks import hermes_task_for_message
     from open_webui.utils.hermes_agent import list_active_runs
     from open_webui.utils.hermes_runner_progress import list_runner_progress
     from open_webui.utils.hermes_unread import list_unread_chat_ids
@@ -247,11 +248,13 @@ def _collect_local(user_id: str, days: int, now: float) -> tuple[list[dict], lis
         cid = run.get("chat_id")
         if not cid or not claim(f"hermes:{cid}", cid):
             continue
+        stop_ref = hermes_task_for_message(user_id, cid, run.get("message_id"))
         if run.get("awaiting_approval"):
             approval = run.get("approval") or {}
             attention.append({
                 "id": f"hermes:{cid}",
                 "bucket": "attention",
+                "stop_ref": stop_ref,
                 "kind": "hermes",
                 "source": "web",
                 "title": run.get("title") or "Hermes 任务",
@@ -266,6 +269,7 @@ def _collect_local(user_id: str, days: int, now: float) -> tuple[list[dict], lis
             running.append({
                 "id": f"hermes:{cid}",
                 "bucket": "running",
+                "stop_ref": stop_ref,
                 "kind": "hermes",
                 "source": "web",
                 "title": run.get("title") or "Hermes 任务",
@@ -327,6 +331,7 @@ def _collect_local(user_id: str, days: int, now: float) -> tuple[list[dict], lis
                 "id": f"{kind}:{row_id}",
                 "bucket": bucket,
                 "kind": kind,
+                "stop_ref": row.get("stop_ref"),
                 "source": "web",
                 "title": row.get("title") or "进行中的任务",
                 "status": "waiting" if is_waiting else "running",
@@ -831,8 +836,13 @@ async def _collect_upstream_hermes(
     return attention, running, ended, health
 
 
-async def _stop_inbox_work(request, user, prefix: str, target: str) -> str:
+async def _stop_inbox_work(request, user, prefix: str, target: str, stop_ref: Optional[str]) -> str:
     """Return stopped only on affirmative evidence; neither hiding nor lack of a handle is proof."""
+    # A chat id is a navigation/dismissal key, never an execution identity.
+    if prefix == "image" and target.startswith("studio:"):
+        return "unsupported"  # no cancellable local chat task
+    if prefix in _CHAT_KEYED_PREFIXES and not stop_ref:
+        return "unconfirmed"
     if prefix in ("runner", "runner-stat"):
         from open_webui.utils.hermes_runner_progress import get_runner_progress, clear_runner_progress
         from open_webui.utils.hermes_sessions import stop_background_runner
@@ -880,7 +890,7 @@ async def _stop_inbox_work(request, user, prefix: str, target: str) -> str:
             return "unconfirmed"
         if task.get("state") in ("done", "replied", "failed", "stopped"):
             return "ended"
-        result = await video_tasks.stop(request, user, target)
+        result = await video_tasks.stop(request, user, target, expected_ref=stop_ref)
         state = result.get("state")
         return "stopped" if state == "stopped" else "ended" if state in ("done", "replied", "failed") else "unconfirmed"
 
@@ -888,13 +898,17 @@ async def _stop_inbox_work(request, user, prefix: str, target: str) -> str:
         from open_webui.models.chats import Chats
         from open_webui.utils import answer_desk, discussion_room
         from open_webui.utils.mode_illustrate import DRAWING
+        from open_webui.tasks import get_task
 
         chat = Chats.get_chat_by_id_and_user_id(target, user.id)
         if not chat:
             return "unconfirmed"
         module, key = (answer_desk, "answer_desk") if prefix == "answer" else (discussion_room, "discussion_room")
         live = module.LIVE.get(target)
-        acknowledged = bool(live and live.user_id == user.id and await module.stop_live(target))
+
+        if live and (live.user_id != user.id or not live.task or get_task(stop_ref) is not live.task):
+            return "unconfirmed"
+        acknowledged = bool(live and await module.stop_live(target))
         # A drawing marker is not a task handle. Removing it would only mask a running job.
         drawing = DRAWING.get(target) or {}
         if drawing.get("user_id") == user.id and drawing.get("kind") == prefix:
@@ -918,34 +932,21 @@ async def _stop_inbox_work(request, user, prefix: str, target: str) -> str:
         return "ended" if row and row.get("status") in ("dispatched", "error", "interrupted", "cancelled") else "unconfirmed"
 
     if prefix in ("hermes", "chat", "image"):
-        if prefix == "image" and target.startswith("studio:"):
-            return "unsupported"  # no cancellable local chat task
-        from open_webui.models.chats import Chats
-        from open_webui.tasks import list_task_ids_by_chat_id, stop_task
+        from open_webui.tasks import task_metadata, stop_task
 
-        owned = bool(Chats.get_chat_by_id_and_user_id(target, user.id))
-        if not owned and prefix == "hermes":
-            from open_webui.utils.hermes_agent import list_active_runs
-
-            owned = any(r.get("chat_id") == target for r in list_active_runs(user.id))
-        if not owned:
+        meta = task_metadata.get(stop_ref) or {}
+        kinds = {"chat": (None, "hermes"), "hermes": ("hermes",), "image": ("image",)}
+        if (meta.get("chat_id") != target or meta.get("owner_id") != user.id
+                or meta.get("kind") not in kinds[prefix] or not meta.get("blocks_completion", True)):
             return "unconfirmed"
-        ids = list_task_ids_by_chat_id(target, blocks_completion_only=True)
-        confirmed = bool(ids)
-        for tid in ids:
-            try:
-                receipt = await stop_task(tid)
-                if receipt.get("status") is not True:
-                    confirmed = False
-            except Exception:
-                confirmed = False
-        return "stopped" if confirmed else "unconfirmed"
+        receipt = await stop_task(stop_ref)
+        return "stopped" if receipt.get("status") is True else "unconfirmed"
     return "unsupported"
 
 
 async def remove_inbox_item(
     request, user, *, item_id: str, kind: Optional[str] = None, chat_id: Optional[str] = None,
-    run_id: Optional[str] = None, action: str = "legacy",
+    run_id: Optional[str] = None, action: str = "legacy", stop_ref: Optional[str] = None,
 ) -> dict:
     """Stop and hide are independent. The legacy combined operation fails closed on uncertainty."""
     item_id = str(item_id or "").strip()
@@ -961,7 +962,7 @@ async def remove_inbox_item(
     outcome = "not_requested"
     if action != "hide":
         try:
-            outcome = await _stop_inbox_work(request, user, prefix, target)
+            outcome = await _stop_inbox_work(request, user, prefix, target, stop_ref)
         except Exception:
             log.debug("task_inbox: stop not confirmed for %s", item_id, exc_info=True)
             outcome = "unconfirmed"

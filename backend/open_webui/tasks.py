@@ -30,6 +30,7 @@ def create_task(
     *,
     blocks_completion: bool = True,
     owner_id=None,
+    message_id=None,
     kind=None,
     stop_on_shutdown: bool = False,
 ):
@@ -51,6 +52,7 @@ def create_task(
         "chat_id": id,
         "blocks_completion": blocks_completion,
         "owner_id": owner_id,
+        "message_id": message_id,
         "kind": kind,
         "started_at": time.time(),
         "stop_on_shutdown": stop_on_shutdown,
@@ -89,6 +91,19 @@ def get_task(task_id: str):
     Retrieve a task by its task ID.
     """
     return tasks.get(task_id)
+
+
+def hermes_task_for_message(user_id, chat_id, message_id):
+    """A single local cancellation handle bound to this exact Hermes reply, never its successor."""
+    if not message_id:
+        return None
+    matches = [
+        tid for tid in chat_tasks.get(chat_id, ())
+        if (meta := task_metadata.get(tid)) and meta.get("kind") == "hermes"
+        and meta.get("owner_id") == user_id and meta.get("chat_id") == chat_id
+        and meta.get("message_id") == message_id and meta.get("blocks_completion", True)
+    ]
+    return matches[0] if len(matches) == 1 else None
 
 
 def list_tasks():

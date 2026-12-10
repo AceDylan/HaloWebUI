@@ -480,7 +480,17 @@ def list_tasks(user_id: str, limit: int = LIST_LIMIT, since: Optional[int] = Non
     return [task for task in (task_of(chat, user_id, videos) for chat in chats) if task]
 
 
-async def stop(request, user, chat_id: str) -> dict:
+def inbox_stop_ref(task: dict, user_id: str) -> Optional[str]:
+    """The handle for this exact video stage. A stale card must not follow a handoff."""
+    if task.get("state") == "running":
+        from open_webui.tasks import hermes_task_for_message
+
+        return hermes_task_for_message(user_id, task.get("chatId"), task.get("messageId"))
+    rid = (task.get("runner") or {}).get("runId")
+    return f"runner:{rid}" if task.get("state") == "background" and rid else None
+
+
+async def stop(request, user, chat_id: str, *, expected_ref: Optional[str] = None) -> dict:
     """Stops the task: the Hermes turn still working, or the runner it handed the work to."""
     from open_webui.tasks import list_task_ids_by_chat_id, stop_task
     from open_webui.utils.hermes_sessions import HermesSessionsError, stop_background_runner
@@ -488,9 +498,13 @@ async def stop(request, user, chat_id: str) -> dict:
     task = get_task(user.id, chat_id)
     if task is None:
         raise VideoTaskError(404, "这个视频任务不存在")
+    if expected_ref is not None and inbox_stop_ref(task, user.id) != expected_ref:
+        raise VideoTaskError(409, "任务已变化，请刷新后查看")
     if task["state"] == "running":
         cancelled = False
-        for task_id in list_task_ids_by_chat_id(chat_id, blocks_completion_only=True):
+        ids = ([expected_ref] if expected_ref is not None
+               else list_task_ids_by_chat_id(chat_id, blocks_completion_only=True))
+        for task_id in ids:
             try:
                 result = await stop_task(task_id)
                 cancelled = bool(result.get("status")) or cancelled
@@ -506,13 +520,24 @@ async def stop(request, user, chat_id: str) -> dict:
         await asyncio.sleep(0)  # the stopped turn's cleanup (tasks.cleanup_task) runs first
     elif task["state"] == "background" and (task.get("runner") or {}).get("runId"):
         try:
-            await stop_background_runner(request, user, task["runner"]["runId"])
+            receipt = await stop_background_runner(request, user, task["runner"]["runId"])
+            if expected_ref is not None and receipt.get("stopped") is not True:
+                raise VideoTaskError(409, "后台停止尚未确认")
         except HermesSessionsError as exc:
             raise VideoTaskError(exc.status_code, exc.detail)
     else:
         return task
+    if expected_ref is not None:
+        # A runner may have taken over while the original stop waited on I/O.
+        # A valid old receipt must not hide that different live execution.
+        latest = get_task(user.id, chat_id)
+        latest_ref = inbox_stop_ref(latest or {}, user.id)
+        if latest_ref and latest_ref != expected_ref:
+            raise VideoTaskError(409, "视频任务已进入新的执行阶段，请刷新")
     chat = Chats.get_chat_by_id_and_user_id(chat_id, user.id)
     meta = dict(((chat.meta or {}) if chat else {}).get(TASK_META_KEY) or {})
+    if expected_ref is not None and meta.get("messageId") != task.get("messageId"):
+        raise VideoTaskError(409, "任务已变化，请刷新后查看")
     if meta:
         Chats.set_chat_meta_value_by_id(chat_id, TASK_META_KEY, {**meta, "stoppedAt": int(time.time())})
     return get_task(user.id, chat_id) or task

@@ -287,6 +287,20 @@ async def act_on_hermes_task_inbox_item(request: Request, form_data: TaskInboxAc
         raise HTTPException(400, str(e))
 
 
+class TaskInboxStopForm(BaseModel):
+    id: str = Field(min_length=1, max_length=160)
+    stop_ref: str = Field(min_length=1, max_length=160)
+
+
+@router.post("/inbox/stop-instance")
+async def stop_hermes_task_inbox_instance(request: Request, form_data: TaskInboxStopForm, user=Depends(get_verified_user)):
+    # Distinct endpoint: an older server would ignore stop_ref and stop the chat's latest task.
+    try:
+        return await remove_inbox_item(request, user, item_id=form_data.id, action="stop", stop_ref=form_data.stop_ref)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
 @router.get("/model-options")
 async def get_hermes_model_options(
     request: Request, model_id: Optional[str] = None, user=Depends(get_verified_user)

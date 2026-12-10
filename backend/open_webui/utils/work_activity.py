@@ -43,7 +43,7 @@ def _chat_replies(user_id: str, skip: set[str]) -> list[dict]:
     from open_webui.tasks import task_metadata
 
     rows: dict[str, dict] = {}
-    for meta in list(task_metadata.values()):
+    for task_id, meta in list(task_metadata.items()):
         chat_id = meta.get("chat_id")
         if meta.get("owner_id") != user_id or not chat_id or chat_id == "local" or chat_id in skip:
             continue
@@ -55,6 +55,7 @@ def _chat_replies(user_id: str, skip: set[str]) -> list[dict]:
         known = rows.get(chat_id)
         if known is None or started < known["started_at"]:
             rows[chat_id] = {"kind": kind, "id": chat_id, "chat_id": chat_id, "href": f"/c/{chat_id}",
+                             "stop_ref": task_id,
                              "started_at": started, "state": "running"}
     return list(rows.values())
 
@@ -68,6 +69,9 @@ def _desks(user_id: str) -> list[dict]:
     from open_webui.utils.mode_illustrate import DRAWING
 
     rows = []
+    from open_webui.tasks import tasks
+
+    task_ids = {task: tid for tid, task in tasks.items()}
     paths = {"answer": "/answer/", "discuss": "/discuss/"}
     for kind, live_map in (("answer", answer_desk.LIVE), ("discuss", discussion_room.LIVE)):
         for chat_id, live in list(live_map.items()):
@@ -76,7 +80,7 @@ def _desks(user_id: str) -> list[dict]:
             run = (live.run if kind == "answer" else live.ask) or {}
             started = run.get("startedAt")
             rows.append({"kind": kind, "id": chat_id, "chat_id": chat_id, "href": paths[kind] + chat_id,
-                         "title": _question(run.get("question")),
+                         "title": _question(run.get("question")), "stop_ref": task_ids.get(getattr(live, "task", None)),
                          "started_at": started / 1000 if started else time.time(), "state": "running"})
     # a finished answer / conclusion whose picture is being drawn (asked for) stays here until it is drawn
     shown = {row["id"] for row in rows}
@@ -136,10 +140,11 @@ def _studio(user_id: str) -> list[dict]:
 def _video_studio(user_id: str) -> list[dict]:
     """Video tasks as the workbench reads them: the brief waiting for its 提示词增强, and a runner
     between progress reports (a restart forgets the reports until the next one comes)."""
-    from open_webui.utils.video_tasks import list_tasks
+    from open_webui.utils.video_tasks import list_tasks, inbox_stop_ref
 
     return [{"kind": "video", "id": task["chatId"], "chat_id": task["chatId"],
              "href": f"/c/{task['chatId']}", "title": task["title"],
+             "stop_ref": inbox_stop_ref(task, user_id),
              "started_at": task["startedAt"], "state": "running",
              "note": "后台制作中" if task["state"] == "background" else
                      ("增强需求中" if task["prep"] == "running" else "制作中")}

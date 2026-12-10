@@ -246,13 +246,16 @@
 	};
 
 	const canStop = (item: TaskInboxItem) =>
-		item.bucket !== 'ended' && !item.id.startsWith('runner-stat:') &&
+		item.bucket !== 'ended' && (item.stop_ref || /^(runner|team|auto):/.test(item.id)) &&
 		!item.id.startsWith('image:studio:') && item.kind !== 'session' &&
 		!(item.bucket === 'attention' && item.kind === 'video');
 
+	const actionKey = (item: TaskInboxItem, action: TaskInboxAction) =>
+		JSON.stringify([action, item.id, action === 'stop' ? item.stop_ref : null]);
+
 	const actOnItem = async (item: TaskInboxItem, action: TaskInboxAction) => {
 		if (removingId) return;
-		const key = action + ':' + item.id;
+		const key = actionKey(item, action);
 		if (armedAction !== key) {
 			clearArm();
 			armedAction = key;
@@ -265,7 +268,9 @@
 		const token = localStorage.token;
 		const epoch = modalEpoch;
 		try {
-			const res = await actOnTaskInboxItem(token, item.id, action);
+			const res = action === 'stop' && item.stop_ref
+				? await actOnTaskInboxItem(token, item.id, action, item.stop_ref)
+				: await actOnTaskInboxItem(token, item.id, action);
 			if (!show || modalEpoch !== epoch || localStorage.token !== token) return;
 			if (action === 'hide') {
 				if (!res.dismissed) throw new Error('未能保存隐藏设置');
@@ -281,19 +286,19 @@
 				}
 				toast.success('仅从收件箱隐藏，未停止任务');
 			} else if (res.outcome === 'stopped' || res.outcome === 'ended') {
-				uncertainIds.delete(item.id);
+				uncertainIds.delete(key);
 				uncertainIds = new Set(uncertainIds);
 				if (item.run_id) hermesBackgroundRuns.update((runs) => runs.filter((r) => r.run_id !== item.run_id));
 				toast.success(res.outcome === 'ended' ? '任务已结束，无需停止' : '已确认停止');
 				refreshHermesActivitySoon(100);
 				await load(); // reload the truthful state, not an optimistic removal
 			} else {
-				uncertainIds = new Set([...uncertainIds, item.id]);
+				uncertainIds = new Set([...uncertainIds, key]);
 				toast.warning(res.outcome === 'unsupported' ? '请到发起端停止，或在这里只隐藏' : '停止尚未确认，任务已保留，可刷新或重试');
 			}
 		} catch (e) {
 			if (!show || modalEpoch !== epoch || localStorage.token !== token) return;
-			if (action === 'stop') uncertainIds = new Set([...uncertainIds, item.id]);
+			if (action === 'stop') uncertainIds = new Set([...uncertainIds, key]);
 			toast.error(`${action === 'stop' ? '停止未确认' : '未能隐藏'}：${formatError(e)}`);
 		} finally {
 			if (modalEpoch === epoch) {
@@ -568,21 +573,23 @@
 										<button type="button" data-halo-task-inbox-stop={item.id}
 											aria-label={`停止 ${item.title}`}
 											class="rounded-md px-2 py-1 text-2xs font-medium transition disabled:opacity-50 {armedAction ===
-											'stop:' + item.id
+											actionKey(item, 'stop')
 												? 'bg-red-50 text-red-600 dark:bg-red-950/40 dark:text-red-400'
 												: 'text-gray-400 hover:bg-gray-100 hover:text-red-600 dark:hover:bg-gray-800 dark:hover:text-red-400'}"
 											disabled={!!removingId} on:click={() => actOnItem(item, 'stop')}>
-											{pendingAction === 'stop' && removingId === item.id ? '停止中…' : armedAction === 'stop:' + item.id ? '确认停止' : uncertainIds.has(item.id) ? '重试停止' : '停止'}
+											{pendingAction === 'stop' && removingId === item.id ? '停止中…' : armedAction === actionKey(item, 'stop') ? '确认停止' : uncertainIds.has(actionKey(item, 'stop')) ? '重试停止' : '停止'}
 										</button>
+									{:else if item.bucket === 'running' && !item.stop_ref && ['chat', 'hermes', 'answer', 'discuss', 'video'].includes(item.kind)}
+										<span class="text-2xs text-gray-500">请打开任务核实</span>
 									{/if}
 									<button type="button" data-halo-task-inbox-hide={item.id}
 										aria-label={`仅隐藏 ${item.title}`}
 										class="rounded-md px-2 py-1 text-2xs font-medium transition disabled:opacity-50 {armedAction ===
-										'hide:' + item.id
+										actionKey(item, 'hide')
 											? 'bg-gray-100 text-gray-700 dark:bg-gray-800 dark:text-gray-200'
 											: 'text-gray-400 hover:bg-gray-100 hover:text-gray-700 dark:hover:bg-gray-800 dark:hover:text-gray-200'}"
 										disabled={!!removingId} on:click={() => actOnItem(item, 'hide')}>
-										{pendingAction === 'hide' && removingId === item.id ? '隐藏中…' : armedAction === 'hide:' + item.id ? '确认仅隐藏' : '仅隐藏'}
+										{pendingAction === 'hide' && removingId === item.id ? '隐藏中…' : armedAction === actionKey(item, 'hide') ? '确认仅隐藏' : '仅隐藏'}
 									</button>
 								</div>
 							{/if}

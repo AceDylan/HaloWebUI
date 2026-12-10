@@ -156,8 +156,14 @@ def test_join_only_receipt_never_creates_work_including_for_a_missing_or_foreign
     async def scenario():
         key = ("u1", "r1")
         user = _user()
-        missing = await images_router.join_image_generation("r1", Response(), user=user)
-        assert missing == {"state": "unknown"} and not images_router._image_runs
+        missing = {"state": "unknown"}
+
+        async def absent(user_id):
+            seen = await images_router.join_image_generation("r1", Response(), user=_user(user_id))
+            covers = seen.pop("covers_seconds")
+            return seen == missing and 0 <= covers <= images_router._IMAGE_RUN_KEEP_SECONDS
+
+        assert await absent("u1") and not images_router._image_runs
         gate = asyncio.Event()
 
         async def draw():
@@ -166,7 +172,7 @@ def test_join_only_receipt_never_creates_work_including_for_a_missing_or_foreign
 
         first = asyncio.create_task(_run_image_generation_once(key, draw))
         await asyncio.sleep(0)
-        assert await images_router.join_image_generation("r1", Response(), user=_user("u2")) == missing
+        assert await absent("u2")
         assert await images_router.join_image_generation("r/1", Response(), user=user) == missing
         waiting = asyncio.create_task(images_router.join_image_generation("r1", Response(), user=user))
         await asyncio.sleep(0)
@@ -181,3 +187,15 @@ def test_join_only_receipt_never_creates_work_including_for_a_missing_or_foreign
         assert key not in images_router._image_runs
 
     asyncio.run(scenario())
+
+
+def test_a_missing_receipt_says_how_far_back_it_proves_the_request_never_arrived(monkeypatch):
+    now = images_router.time.monotonic()
+    monkeypatch.setattr(images_router, "UVICORN_WORKERS", 1)
+    monkeypatch.setattr(images_router, "_IMAGE_RUNS_SINCE", now - 90)
+    assert 90 <= images_router._image_runs_cover_seconds() <= 92
+    monkeypatch.setattr(images_router, "_IMAGE_RUNS_SINCE", now - 10**6)
+    assert images_router._image_runs_cover_seconds() == images_router._IMAGE_RUN_KEEP_SECONDS
+    # with several workers another one may hold the run: prove nothing
+    monkeypatch.setattr(images_router, "UVICORN_WORKERS", 2)
+    assert images_router._image_runs_cover_seconds() == 0

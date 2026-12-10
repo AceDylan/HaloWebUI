@@ -20,6 +20,12 @@ export const PENDING_RUN_MAX_AGE_MS = 30 * 60 * 1000;
 // What imageGenerations throws when no HTTP response arrived at all.
 export const CONNECTION_LOST = 'Server connection failed';
 export const RECEIPT_UNKNOWN = Symbol('image-receipt-unknown');
+// The server has kept every run since before this one began and never saw it: the request was
+// lost on the way, so sending it again (same id) cannot draw a second picture.
+export const RECEIPT_ABSENT = Symbol('image-receipt-absent');
+const ABSENT_MARGIN_MS = 5000;
+export const receiptAbsent = (coversSeconds: unknown, startedAt: number, now = Date.now()) =>
+	typeof coversSeconds === 'number' && now >= startedAt && coversSeconds * 1000 > now - startedAt + ABSENT_MARGIN_MS;
 
 export type PendingImageRun<P, R> = {
 	ownerId: string;

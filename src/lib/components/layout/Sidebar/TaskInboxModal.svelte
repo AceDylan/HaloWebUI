@@ -580,7 +580,7 @@
 											{pendingAction === 'stop' && removingId === item.id ? '停止中…' : armedAction === actionKey(item, 'stop') ? '确认停止' : uncertainIds.has(actionKey(item, 'stop')) ? '重试停止' : '停止'}
 										</button>
 									{:else if item.bucket === 'running' && !item.stop_ref && ['chat', 'hermes', 'answer', 'discuss', 'video'].includes(item.kind)}
-										<span class="text-2xs text-gray-500">请打开任务核实</span>
+										<span class="px-2 py-1 text-2xs text-gray-400">打开任务后再停止</span>
 									{/if}
 									<button type="button" data-halo-task-inbox-hide={item.id}
 										aria-label={`仅隐藏 ${item.title}`}

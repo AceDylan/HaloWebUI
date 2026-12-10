@@ -115,6 +115,7 @@
 	import {
 		clearPendingImageRun,
 		CONNECTION_LOST,
+		RECEIPT_ABSENT,
 		RECEIPT_UNKNOWN,
 		isImageRunInFlight,
 		newImageRunId,
@@ -1967,8 +1968,8 @@
 		await runGeneration(run);
 	};
 
-	// A fresh run POSTs once. Reconnects and page reloads only read its receipt;
-	// missing or unverifiable results are not generation failures.
+	// A fresh run POSTs once. Reconnects and page reloads read its receipt, and POST again (same id)
+	// only when the server proves the request never arrived; unverifiable results are not failures.
 	const ratioOf = (payload: ImageGenerationRequest): number => {
 		const size = String(payload.size ?? '').match(/^(\d+)\s*[x×*]\s*(\d+)$/i);
 		if (size && +size[2]) return +size[1] / +size[2];
@@ -2058,9 +2059,17 @@
 		}, 1000);
 
 		try {
-			const response = await sendSurvivingDisconnects((attempt) => {
+			const response = await sendSurvivingDisconnects(async (attempt) => {
 				if (!sameSession(session)) throw authChanged;
-				return resume || attempt > 1 ? joinImageGeneration(session.token, run.id) : imageGenerations(session.token, run.payload);
+				if (resume || attempt > 1) {
+					try {
+						return await joinImageGeneration(session.token, run.id, run.startedAt);
+					} catch (error) {
+						if (error !== RECEIPT_ABSENT) throw error;
+						if (!sameSession(session)) throw authChanged;
+					}
+				}
+				return imageGenerations(session.token, run.payload);
 			});
 			if (!sameSession(session)) return;
 
@@ -2133,6 +2142,22 @@
 			if (!unconfirmed && sameSession(session)) clearPendingImageRun(localStorage, run.ownerId, run.id);
 			stopElapsedTimer();
 		}
+	};
+
+	const forgetUnconfirmed = () => {
+		if (
+			!unconfirmed ||
+			!confirm(
+				trText(
+					'不再等这张图？这不会取消生成；重新出图可能会多计一次费用。',
+					'Stop waiting for this image? This does not cancel it. Drawing again may cost you a second time.'
+				)
+			)
+		)
+			return;
+		clearPendingImageRun(localStorage, unconfirmed.ownerId, unconfirmed.id);
+		unconfirmed = null;
+		lastRun = null;
 	};
 
 	// 重试 from the chamber: the same request again (a new run id), or without its reference
@@ -2957,11 +2982,14 @@
 							data-image-studio-status
 						>
 							{blockedReason || nextLine}
-						{#if flowLoadFailed}
-							<button class="underline" type="button" data-image-reload-flow on:click={() => void loadPromptFlow()}>
-								{trText('重新读取设置', 'Reload approval settings')}
-							</button>
-						{/if}
+							{#if flowLoadFailed}
+								<button
+									type="button"
+									class="ml-1 font-medium underline underline-offset-2"
+									data-image-reload-flow
+									on:click={() => void loadPromptFlow()}>{trText('重新读取', 'Reload')}</button
+								>
+							{/if}
 						</p>
 					</div>
 				</div>
@@ -3196,19 +3224,34 @@
 					</svelte:fragment>
 
 					{#if unconfirmed}
-						<div class="p-4 text-sm" role="status">
-							<p>{trText('暂时无法确认生成结果，原任务可能仍在运行。查询只读取原任务，不会再次出图。', 'The result is unknown. The original run may still be working. Checking does not generate another image.')}</p>
-							<code class="break-all">{unconfirmed.id}</code>
-							<div class="mt-2 flex flex-wrap gap-2">
-								<button type="button" class="tm-btn-ghost" data-image-check-receipt on:click={() => unconfirmed && runGeneration(unconfirmed, true)}>{trText('查询原任务', 'Check original run')}</button>
-								<button type="button" class="tm-btn-ghost" on:click={() => {
-									if (!unconfirmed || !window.confirm(trText('放弃核对原任务？这不会取消生成；再次出图可能重复计费。', 'Forget this receipt? This does not cancel the generation. A new image may cost you again.'))) return;
-									clearPendingImageRun(localStorage, unconfirmed.ownerId, unconfirmed.id);
-									unconfirmed = null;
-									lastRun = null;
-								}}>{trText('放弃核对', 'Forget receipt')}</button>
+						<section
+							role="status"
+							class="space-y-2 rounded-xl border border-amber-500/20 bg-amber-500/[0.07] p-3 text-sm text-amber-900 dark:text-amber-100"
+							data-image-unconfirmed
+						>
+							<p class="leading-6">
+								{trText(
+									'暂时确认不了这张图的结果，它可能还在生成。「查询结果」只读取原来那次，不会再出一张图。',
+									'The result is not confirmed yet; it may still be rendering. Checking only reads the original run and never draws another image.'
+								)}
+							</p>
+							<div class="flex flex-wrap items-center gap-1.5">
+								<button
+									type="button"
+									class="tm-btn-ghost !px-2.5 !py-1 !text-xs"
+									data-image-check-receipt
+									on:click={() => unconfirmed && runGeneration(unconfirmed, true)}
+									>{trText('查询结果', 'Check result')}</button
+								>
+								<button
+									type="button"
+									class="tm-btn-ghost !px-2.5 !py-1 !text-xs"
+									data-image-forget-receipt
+									on:click={forgetUnconfirmed}>{trText('不再等它', 'Stop waiting')}</button
+								>
+								<span class="font-mono text-2xs opacity-70">{shortId(unconfirmed.id)}</span>
 							</div>
-						</div>
+						</section>
 					{:else if runView}
 						<RenderBay
 							items={chamberItems}

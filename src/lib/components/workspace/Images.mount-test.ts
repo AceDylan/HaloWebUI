@@ -3,6 +3,7 @@
 // connection is asked again with that id instead of being shown as a failure.
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { installDominoDom } from '$lib/test-support/domino-dom';
+import { RECEIPT_ABSENT, RECEIPT_UNKNOWN } from '$lib/utils/image-studio-run';
 
 installDominoDom('http://localhost/workspace/images');
 
@@ -215,10 +216,42 @@ describe('Image studio run that outlives the page', () => {
 		images.joinImageGeneration.mockResolvedValue([{ url: '/found' }]);
 		(target.querySelector('[data-image-check-receipt]') as HTMLElement).click();
 		await until(() => upserted().length > 0);
-		expect(images.joinImageGeneration).toHaveBeenLastCalledWith('t', id);
+		expect(images.joinImageGeneration).toHaveBeenLastCalledWith('t', id, expect.any(Number));
 		expect(images.imageGenerations).toHaveBeenCalledTimes(1);
 		expect(localStorage.getItem(PENDING_KEY)).toBeNull();
 	}, 30000);
+
+	it('a request that provably never reached the server is sent again by itself, with the same id', async () => {
+		const run = pendingRun(Date.now());
+		localStorage.setItem(PENDING_KEY, JSON.stringify(run));
+		images.joinImageGeneration.mockRejectedValue(RECEIPT_ABSENT);
+		images.imageGenerations.mockResolvedValue([{ url: '/api/v1/files/late/content' }]);
+		const target = await mount();
+		await until(() => upserted().length > 0);
+		expect(images.imageGenerations).toHaveBeenCalledTimes(1);
+		expect(images.imageGenerations.mock.calls[0][1]).toEqual(run.payload);
+		expect(target.querySelector('[data-image-unconfirmed]')).toBeFalsy();
+		expect(localStorage.getItem(PENDING_KEY)).toBeNull();
+	});
+
+	it('an unconfirmed picture is only let go after a confirmation, and then drawing is possible again', async () => {
+		localStorage.setItem(PENDING_KEY, JSON.stringify(pendingRun(Date.now())));
+		images.joinImageGeneration.mockRejectedValue(RECEIPT_UNKNOWN);
+		const target = await mount();
+		await until(() => !!target.querySelector('[data-image-unconfirmed]'));
+		expect(images.imageGenerations).not.toHaveBeenCalled();
+		const answer = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true);
+		vi.stubGlobal('confirm', answer);
+		const forget = () => (target.querySelector('[data-image-forget-receipt]') as HTMLElement).click();
+		forget();
+		await sleep(20);
+		expect(localStorage.getItem(PENDING_KEY)).not.toBeNull();
+		forget();
+		await until(() => !target.querySelector('[data-image-unconfirmed]'));
+		expect(answer).toHaveBeenCalledTimes(2);
+		expect(localStorage.getItem(PENDING_KEY)).toBeNull();
+		vi.unstubAllGlobals();
+	});
 
 	it('opened again while this page still waits for the run: sent and recorded once', async () => {
 		localStorage.setItem(PENDING_KEY, JSON.stringify(pendingRun(Date.now())));

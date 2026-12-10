@@ -1388,7 +1388,8 @@ async def ask_again(request: Request, chat_id: str, form: AskForm, user=Depends(
     if last.get("id") != expected:
         raise HTTPException(status_code=409, detail="讨论已有新的追问；草稿未发送，请查看最新内容再决定")
     _check_capacity(user)
-    setup = _setup_of(chat)
+    # A stand-in edits the seats in place; chat.chat must stay the untouched merge base below.
+    setup = deepcopy(_setup_of(chat))
     swaps = _stand_in(setup, models_map, ambiguous, user)
     data = dict((chat.chat or {}).get(CHAT_KEY) or {})
     if swaps:

@@ -24,6 +24,7 @@ from open_webui.env import (
     ENABLE_FORWARD_USER_INFO_HEADERS,
     REQUESTS_VERIFY,
     SRC_LOG_LEVELS,
+    UVICORN_WORKERS,
 )
 from open_webui.models.files import Files
 from open_webui.routers import gemini as gemini_router
@@ -7624,6 +7625,15 @@ _IMAGE_RUN_KEEP_SECONDS = 30 * 60
 _image_runs: dict[tuple[str, str], tuple[float, asyncio.Future]] = {}
 # what 运行中 shows of a studio run while it is being made: {"prompt", "started_at"}
 _image_run_info: dict[tuple[str, str], dict] = {}
+_IMAGE_RUNS_SINCE = time.monotonic()
+
+
+def _image_runs_cover_seconds() -> int:
+    """How far back a missing id proves its request never got here: nothing started within this
+    time was dropped. 0 when another worker may hold the run."""
+    if UVICORN_WORKERS != 1:
+        return 0
+    return int(min(time.monotonic() - _IMAGE_RUNS_SINCE, _IMAGE_RUN_KEEP_SECONDS))
 
 
 def active_image_runs(user_id: str) -> list[dict]:
@@ -7721,9 +7731,11 @@ async def join_image_generation(run_id: str, response: Response, user=Depends(ge
     """Read an existing, account-scoped receipt. Never start a generation on a cache miss."""
     response.headers["Cache-Control"] = "private, no-store"
     key = _image_run_key(user, run_id)
-    entry = _image_runs.get(key) if key and key[1] == run_id else None
-    if entry is None:
+    if key is None or key[1] != run_id:
         return {"state": "unknown"}
+    entry = _image_runs.get(key)
+    if entry is None:
+        return {"state": "unknown", "covers_seconds": _image_runs_cover_seconds()}
     started_at, run = entry
     if run.done() and time.monotonic() - started_at > _IMAGE_RUN_KEEP_SECONDS:
         _image_runs.pop(key, None)

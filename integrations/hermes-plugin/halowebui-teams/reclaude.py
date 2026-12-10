@@ -61,6 +61,7 @@ from .common import (
     redact,
     task_key,
     team_boards,
+    update_team,
 )
 
 TASK_DIR = Path(os.environ.get("HALO_TEAMS_TASK_DIR", "/root/.hermes/halo-teams/tasks"))
@@ -464,6 +465,105 @@ def _answer(rn: Runner, conn: Any, task_id: str, run_row: int, rmeta: dict, runn
     return next_id
 
 
+def _quota_intent(slug: str, tid: str, previous: Optional[dict], new: Optional[dict]) -> bool:
+    """Journal the exact attempt before its external stop; don't erase a newer decision."""
+    changed = False
+
+    def mutate(team: dict) -> None:
+        nonlocal changed
+        entry = (team.get("tasks") or {}).get(tid)
+        if entry is None or entry.get("quota_stop") != previous:
+            return
+        if new is None:
+            entry.pop("quota_stop", None)
+        else:
+            entry["quota_stop"] = new
+        changed = True
+
+    update_team(slug, mutate)
+    return changed
+
+
+def _owns_quota_run(conn: Any, intent: dict) -> bool:
+    task = kb().get_task(conn, intent["task_id"])
+    return bool(task and task.status == "running" and task.claim_lock == CLAIMER
+                and task.assignee == intent["runner"] and task.current_run_id == intent["attempt"]
+                and _run_meta(conn, intent["attempt"]).get("runner_run_id") == intent["run_id"])
+
+
+def _finish_quota_stop(slug: str, conn: Any, intent: dict, *, close: bool = True) -> None:
+    """The stop receipt survives a crash between blocking the attempt and recording the switch."""
+    tid, attempt, name = intent["task_id"], intent["attempt"], intent["runner"]
+    rn = RUNNERS[name]
+    reason = f"{rn.fail_prefix}：额度用完，要到 {intent['resume_at'] or '很久以后'} 才能续跑"
+
+    def entry() -> dict:
+        return ((read_team(slug) or {}).get("tasks") or {}).get(tid) or {}
+
+    def handed_off(current: dict) -> bool:
+        return bool(current.get("pending_fallback") or any(
+            s.get("run_row") == attempt and s.get("phase") == "runtime" for s in current.get("trail") or []))
+
+    if entry().get("quota_stop") != intent:
+        return
+    if close and _owns_quota_run(conn, intent):
+        kb().heartbeat_claim(conn, tid, ttl_seconds=CLAIM_TTL, claimer=CLAIMER)
+        # Don't repeat a stop call here or emit a failure event for a no-op block.
+        try:
+            close_preserving(conn, attempt, lambda: kb().block_task(conn, tid, reason=redact(reason, 400)))
+        except Exception:
+            logger.warning("halowebui-teams: quota block not confirmed for %s", tid, exc_info=True)
+    task = kb().get_task(conn, tid)
+    if task and task.status == "running" and task.current_run_id == attempt and task.assignee == name:
+        return  # Blocking was not confirmed: leave the journal for the next poll.
+    if (task and task.status == "blocked" and not task.claim_lock and task.assignee == name
+            and fallback._attempt(conn, tid) == attempt and not handed_off(entry())):
+        with kbc().write_txn(conn, allow_nested=True):
+            if _run_meta(conn, attempt).get("fail_kind") != "quota":
+                _set_run_meta(conn, attempt, {"runner_phase": "failed", "fail_kind": "quota",
+                                             "runner": name, "runner_run_id": intent["run_id"]})
+                append_event(conn, tid, "halo_runner", {"phase": "failed", "runner": name, "text": reason,
+                                                         "fail_kind": "quota"}, run_id=attempt)
+        why = f"{runner_registry.FAIL_KINDS['quota']}：{reason.split('：', 1)[-1]}"
+        fallback.reroute(slug, conn, tid, name, why, phase="runtime", fail_kind="quota", run_row=attempt)
+        if not handed_off(entry()):
+            return  # No handoff or explicit no-backup decision has been durably recorded.
+    _quota_intent(slug, tid, intent, None)
+
+
+def _reconcile_quota_stop(rn: Runner, slug: str, conn: Any, intent: dict, meta: dict) -> bool:
+    """Return False only for a genuine alternative outcome to process via the normal follow path."""
+    if not _owns_quota_run(conn, intent):
+        return True
+    tid, run_id = intent["task_id"], intent["run_id"]
+    kb().heartbeat_claim(conn, tid, ttl_seconds=CLAIM_TTL, claimer=CLAIMER)
+    status, auto = meta.get("status"), meta.get("auto_resume")
+    if intent.get("confirmed"):
+        if _quota_stopped(meta):
+            _finish_quota_stop(slug, conn, intent)
+            return True
+        # A newer observation contradicts the saved receipt; don't close a live attempt on replay.
+        pending = {k: v for k, v in intent.items() if k != "confirmed"}
+        if not _quota_intent(slug, tid, intent, pending):
+            return True
+        intent = pending
+    if _quota_stopped(meta):
+        confirmed = True
+    elif auto == "scheduled" and status not in ("running", "success", "question"):
+        confirmed = _stop_runner_run(rn, run_id)
+    elif (auto not in ("scheduled", "started") and not _pid_alive(meta.get("auto_resume_pid"))
+          and not _pid_alive(meta.get("runner_pid")) and status in ("success", "question", "error", "no_result", "quota_blocked", "interrupted")):
+        # A different terminal result won the race. Don't relabel it as our requested stop.
+        return not _quota_intent(slug, tid, intent, None)
+    else:
+        return True  # Still running, metadata missing, or a continuation is starting.
+    if confirmed:
+        receipt = {**intent, "confirmed": True}
+        if _quota_intent(slug, tid, intent, receipt):
+            _finish_quota_stop(slug, conn, receipt)
+    return True
+
+
 def follow(rn: Runner, slug: str, conn: Any, team: dict, task: Any) -> None:
     run_row = task.current_run_id
     rmeta = _run_meta(conn, run_row)
@@ -489,7 +589,16 @@ def follow(rn: Runner, slug: str, conn: Any, team: dict, task: Any) -> None:
                                                      "text": f"runner 自动续跑同一会话（run {child}）"}, run_id=run_row)
         runner_run = child
     live_id, meta = chain[-1]
+    intent = ((team.get("tasks") or {}).get(task.id) or {}).get("quota_stop")
+    if intent and (intent["task_id"], intent["attempt"], intent["runner"], intent["run_id"]) != (
+            task.id, run_row, rn.name, live_id):
+        # An independently resumed child/new attempt is not the target. Follow its own state.
+        _quota_intent(slug, task.id, intent, None)
+        intent = None
     if not meta:
+        if intent:
+            kb().heartbeat_claim(conn, task.id, ttl_seconds=CLAIM_TTL, claimer=CLAIMER)
+            return  # Missing or partially written metadata is not a stop receipt.
         # A continuation's metadata can appear after the parent's "started" marker. Its grace
         # starts at discovery, not the original claim; keep launched_at for pending user notes.
         wait_since = rmeta.get("runner_meta_wait_since") or rmeta.get("launched_at") or now()
@@ -515,6 +624,8 @@ def follow(rn: Runner, slug: str, conn: Any, team: dict, task: Any) -> None:
     auto = str(meta.get("auto_resume") or "")
     if team.get("state") == "stopped":
         return
+    if intent and _reconcile_quota_stop(rn, slug, conn, intent, meta):
+        return
     if status == "running":
         if alive:
             kb().heartbeat_claim(conn, task.id, ttl_seconds=CLAIM_TTL, claimer=CLAIMER)
@@ -523,14 +634,13 @@ def follow(rn: Runner, slug: str, conn: Any, team: dict, task: Any) -> None:
             return
         status = "interrupted"
     if auto == "scheduled":
-        kb().heartbeat_claim(conn, task.id, ttl_seconds=CLAIM_TTL, claimer=CLAIMER)
         if _pid_alive(meta.get("auto_resume_pid")) and _wait_too_long(meta):
-            resume_at = str(meta.get("auto_resume_at") or "")
-            if not _stop_runner_run(rn, live_id, meta):
-                return  # A pending timer or raced continuation still owns this task.
-            _fail(rn, conn, task.id, run_row, f"{rn.fail_prefix}：额度用完，要到 {resume_at or '很久以后'} 才能续跑",
-                  fail_kind="quota", slug=slug)
+            intent = {"task_id": task.id, "attempt": run_row, "runner": rn.name, "run_id": live_id,
+                      "resume_at": redact(meta.get("auto_resume_at"), 80)}
+            if _quota_intent(slug, task.id, None, intent):
+                _reconcile_quota_stop(rn, slug, conn, intent, meta)
             return
+        kb().heartbeat_claim(conn, task.id, ttl_seconds=CLAIM_TTL, claimer=CLAIMER)
         if _pid_alive(meta.get("auto_resume_pid")):
             if rmeta.get("runner_phase") != "quota_wait":
                 resume_at = str(meta.get("auto_resume_at") or "")
@@ -611,19 +721,26 @@ def _wait_too_long(meta: dict) -> bool:
     return resume - time.time() > runner_registry.quota_wait_max()
 
 
-def _stop_runner_run(rn: Runner, run_id: str, meta: dict) -> bool:
+def _quota_stopped(meta: dict) -> bool:
+    return (meta.get("status") == "stopped" and meta.get("auto_resume") not in ("scheduled", "started")
+            and not _pid_alive(meta.get("auto_resume_pid")) and not _pid_alive(meta.get("runner_pid")))
+
+
+def _stop_runner_run(rn: Runner, run_id: str) -> bool:
     """Confirm this exact suspended run cannot resume before freeing its board claim."""
     try:
         from gateway.runner_dispatch import stop_run
 
+        live_id, meta = _effective_run(rn, run_id)
+        if live_id != run_id or meta.get("auto_resume") != "scheduled" or meta.get("status") in (
+                "success", "question", "running"):
+            return live_id == run_id and _quota_stopped(meta)
         why = asyncio.run(asyncio.wait_for(stop_run(
             {**meta, "run_id": run_id, "_agent": rn.name, "_dir": str(rn.runs_root / run_id)},
             stopped_by="HaloWebUI 协作台（改用下一个执行来源）"), timeout=10))
         if not why:
             live_id, after = _effective_run(rn, run_id)
-            return bool(live_id == run_id and after.get("status") in ("stopped", "error", "quota_blocked", "interrupted")
-                        and after.get("auto_resume") not in ("scheduled", "started")
-                        and not _pid_alive(after.get("auto_resume_pid")))
+            return live_id == run_id and _quota_stopped(after)
     except Exception:
         logger.warning("halowebui-teams: stop %s not confirmed", run_id, exc_info=True)
     return False
@@ -643,6 +760,11 @@ def _tick_board(slug: str, team: dict) -> None:
     held = fallback.reconcile_pending(slug, team)
     fallback.reroute_native_work(slug, team)
     with board_conn(slug) as conn:
+        # Recovery also covers a crash after the old claim closed, when follow() no longer sees it.
+        for tid, entry in (team.get("tasks") or {}).items():
+            intent = entry.get("quota_stop") or {}
+            if intent.get("confirmed") and intent.get("task_id") == tid:
+                _finish_quota_stop(slug, conn, intent, close=False)
         running = conn.execute(
             "SELECT id, assignee FROM tasks WHERE status = 'running' AND assignee IN " + _ASSIGNEES_SQL
         ).fetchall()

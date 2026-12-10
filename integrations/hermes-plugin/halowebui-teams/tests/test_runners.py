@@ -384,7 +384,7 @@ def bridge(pkg, monkeypatch):
     monkeypatch.setitem(pkg.reclaude._launcher, "fn", fake)
     monkeypatch.setattr(pkg.reclaude, "_host_cap", lambda: None)
     stopped = []
-    monkeypatch.setattr(pkg.reclaude, "_stop_runner_run", lambda rn, run_id, meta: stopped.append(run_id) is None)
+    monkeypatch.setattr(pkg.reclaude, "_stop_runner_run", lambda rn, run_id: stopped.append(run_id) is None)
     mine = []
     monkeypatch.setattr(pkg.reclaude, "team_boards", lambda: list(mine))
 

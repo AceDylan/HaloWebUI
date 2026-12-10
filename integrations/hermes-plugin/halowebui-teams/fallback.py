@@ -190,6 +190,7 @@ def reroute(slug: str, conn: Any, task_id: str, current: str, reason: str, *, ph
     target = picked["executor"]
     stamp = now()
     reason = redact(reason, 300)
+    attempt_ref = {"run_row": run_row} if run_row is not None else {}
     if target is None:
         others = "；".join(s["reason"] for s in picked["skipped"])
         if entry.get("on_fail") == "pause":
@@ -200,7 +201,7 @@ def reroute(slug: str, conn: Any, task_id: str, current: str, reason: str, *, ph
             prefix = unavailable_prefix(chosen, picked["chain"] if chain else None)
             text = f"{prefix}：{reason}" + (f"；{others}" if others else "")
         _record(slug, task_id, {"from": current, "to": None, "reason": text, "at": stamp, "phase": phase,
-                                "fail_kind": fail_kind}, None)
+                                "fail_kind": fail_kind, **attempt_ref}, None)
         task = kb().get_task(conn, task_id)
         if task is not None and task.status != "blocked":
             try:
@@ -214,7 +215,8 @@ def reroute(slug: str, conn: Any, task_id: str, current: str, reason: str, *, ph
     skipped = [s["name"] for s in picked["skipped"]]
     via = f"（也跳过了 {'、'.join(skipped)}）" if skipped else ""
     label = {"launch": "启动前检查", "runtime": "运行中", "retry": "重试时", "plan": "批准时"}.get(phase, "")
-    step = {"from": current, "to": target, "reason": reason, "at": stamp, "phase": phase, "fail_kind": fail_kind}
+    step = {"from": current, "to": target, "reason": reason, "at": stamp, "phase": phase,
+            "fail_kind": fail_kind, **attempt_ref}
     event = {"phase": "fallback", "runner": current, "to": target, "reason": reason, "fail_kind": fail_kind,
              "text": f"{label}发现 {current} 不可用（{reason}），改由 {target} 执行{via}"}
     try:

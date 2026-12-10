@@ -196,8 +196,11 @@
 	};
 
 	const copyCode = async () => {
-		copied = true;
-		await copyToClipboard(code);
+		copied = await copyToClipboard(code);
+		if (!copied) {
+			toast.error($i18n.t('Failed to copy'));
+			return;
+		}
 
 		setTimeout(() => {
 			copied = false;

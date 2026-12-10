@@ -112,7 +112,6 @@
 	import { DropdownMenu } from 'bits-ui';
 	import { flyAndScale } from '$lib/utils/transitions';
 	import Dropdown from '$lib/components/common/Dropdown.svelte';
-	import DeleteConfirmDialog from '$lib/components/common/ConfirmDialog.svelte';
 
 	import Error from './Error.svelte';
 	import HermesErrorRecovery, { showsHermesRecovery } from './HermesErrorRecovery.svelte';
@@ -132,6 +131,7 @@
 	import DiscussionPanel from './DiscussionPanel.svelte';
 	import { KokoroWorker } from '$lib/workers/KokoroWorker';
 	import FileItem from '$lib/components/common/FileItem.svelte';
+	import GeneratedDownloads from './GeneratedDownloads.svelte';
 	import { getModelChatDisplayName, getModelDisplayParts } from '$lib/utils/model-display';
 	import { findModelByIdentity, getModelSelectionId } from '$lib/utils/model-identity';
 	import {
@@ -803,7 +803,6 @@
 	$: if (buttonsContainerElement) {
 		setupButtonsScroll();
 	}
-	let showDeleteConfirm = false;
 	let showRegenerateMenu = false;
 	let regenerateInput = '';
 
@@ -1135,6 +1134,8 @@
 
 		if (res) {
 			toast.success($i18n.t('Copying to clipboard was successful!'));
+		} else {
+			toast.error($i18n.t('Failed to copy'));
 		}
 	};
 
@@ -1505,13 +1506,7 @@
 	<BranchCompare bind:show={showCompare} {history} messageId={message.id} />
 {/if}
 
-<DeleteConfirmDialog
-	bind:show={showDeleteConfirm}
-	title={$i18n.t('Delete message?')}
-	on:confirm={() => {
-		deleteMessageHandler();
-	}}
-/>
+
 
 <!-- [REACTION_FEATURE] Commented out - reaction picker disabled for now
 {#if showReactionPicker}
@@ -1936,6 +1931,10 @@
 									{/if}
 								</svelte:fragment>
 							</ImageGenerationRun>
+						{/if}
+
+						{#if message.done && message.files?.length}
+							<GeneratedDownloads files={message.files} content={renderedContent ?? ''} />
 						{/if}
 
 						{#if otherVisibleMessageFiles.filter((f) => f.type === 'image').length > 0}
@@ -2572,7 +2571,7 @@
 													class="{menuItemClass} text-red-600 dark:text-red-400"
 													on:click={() => {
 														showMoreMenu = false;
-														showDeleteConfirm = true;
+														deleteMessageHandler();
 													}}
 												>
 													<Trash2 class="w-4 h-4 shrink-0" strokeWidth={1.75} />
@@ -3126,7 +3125,7 @@
 														class="{menuItemClass} text-red-600 dark:text-red-400"
 														on:click={() => {
 															showMoreMenu = false;
-															showDeleteConfirm = true;
+															deleteMessageHandler();
 														}}
 													>
 														<Trash2 class="w-4 h-4 shrink-0" strokeWidth={1.75} />

@@ -86,6 +86,7 @@
 
 	const copy = async () => {
 		if (await copyToClipboard(turn.content)) toast.success('已复制这段发言');
+		else toast.error('复制失败，可以选中正文手动复制');
 	};
 
 </script>

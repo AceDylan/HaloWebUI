@@ -64,7 +64,6 @@
 	import { formatFileSize } from '$lib/utils';
 	import { HANDOFF_TEXT_MAX, takeHandoff, type Handoff, type HandoffOrigin } from '$lib/utils/handoff';
 	import {
-		cancelStudioPrep,
 		getStudioPrep,
 		getStudioFlow,
 		startStudioPrep,
@@ -109,6 +108,9 @@
 	import LoadMore from '$lib/components/common/LoadMore.svelte';
 	import Modal from '$lib/components/common/Modal.svelte';
 	import UploadProgress from '$lib/components/common/UploadProgress.svelte';
+	import { createStudioCancel } from '$lib/utils/studio-cancel';
+	import MusicLibraryPicker from './MusicLibraryPicker.svelte';
+	import StudioCancelNotice from '$lib/components/common/StudioCancelNotice.svelte';
 	import StudioPrepPanel from '$lib/components/common/StudioPrepPanel.svelte';
 	import Sparkles from '$lib/components/icons/Sparkles.svelte';
 	import SidebarModeIcon from '$lib/components/layout/Sidebar/SidebarModeIcon.svelte';
@@ -171,6 +173,21 @@
 	let music: Music | null = null;
 	let musicInput: HTMLInputElement;
 	let recentMusic: MusicFile[] = [];
+	let recentLoading = false;
+	let recentError = false;
+	let recentRevision = 0;
+	const loadRecentMusic = async () => {
+		if (!sameOwner()) return;
+		const rev = ++recentRevision;
+		recentLoading = true;
+		recentError = false;
+		try {
+			const list = await getMusicFiles(localStorage.token, 6);
+			if (!destroyed && sameOwner() && recentRevision === rev) recentMusic = list;
+		} catch {
+			if (!destroyed && sameOwner() && recentRevision === rev) recentError = true;
+		} finally { if (recentRevision === rev) recentLoading = false; }
+	};
 
 	// ---- 提示词增强 ------------------------------------------------------------------------------
 	let prepJob: StudioPrepJob | null = null;
@@ -179,7 +196,10 @@
 	let prepStarting = false;
 	let resuming = false;
 	let destroyed = false;
-	$: preparing = resuming || prepStarting || prepJob?.status === 'running';
+	let prepFollowEpoch = 0;
+	const cancelReceipt = createStudioCancel('video', () => !destroyed && sameOwner() ? draftOwner : '',
+		() => localStorage.token, message => { prepJob = null; rememberJob(null); toast.info(message); });
+	$: preparing = !!$cancelReceipt || resuming || prepStarting || prepJob?.status === 'running';
 	// 视频剧本流程 (设置 → 界面 → 对话): who writes / reviews the script; 'user' approval: 开始制作
 	// first writes it into the box, the user changes it (by hand or by asking) and 开始制作 again
 	// is the go-ahead
@@ -382,14 +402,15 @@
 	/** The job read until it ends; its text into the box when it is done. Returns how it ended
 	 * ('stopped': cancelled here, or the page went away). */
 	const followPrep = async (job: StudioPrepJob, original: string, fingerprint: string): Promise<'done' | 'failed' | 'stopped'> => {
+		const epoch = ++prepFollowEpoch;
 		prepJob = job;
 		const ended = await waitForPrep(localStorage.token, job, {
 			onUpdate: (current) => {
-				if (prepJob?.id === job.id) prepJob = current;
+				if (epoch === prepFollowEpoch && prepJob?.id === job.id) prepJob = current;
 			},
-			stopped: () => destroyed || prepJob?.id !== job.id
+			stopped: () => destroyed || epoch !== prepFollowEpoch || prepJob?.id !== job.id
 		});
-		if (destroyed || prepJob?.id !== job.id) return 'stopped';
+		if (destroyed || epoch !== prepFollowEpoch || prepJob?.id !== job.id) return 'stopped';
 		rememberJob(null);
 		if (ended.status === 'cancelled') return 'stopped';
 		if (ended.status === 'done' && ended.result) {
@@ -450,10 +471,9 @@
 	};
 
 	const cancelPrep = () => {
-		const job = prepJob;
-		prepJob = null;
-		rememberJob(null);
-		if (job?.id) void cancelStudioPrep(localStorage.token, job.id).catch(() => {});
+		if (!prepJob?.id) return;
+		prepFollowEpoch++;
+		cancelReceipt.begin(prepJob.id, idea);
 	};
 
 	const undoPrep = () => {
@@ -590,6 +610,7 @@
 			item.uploading = false;
 			delete item.progress;
 			music = item;
+			recentRevision++; recentLoading = recentError = false;
 			recentMusic = [
 				{ id: stored.id, name: file.name, size: file.size, createdAt: Date.now() },
 				...recentMusic.filter((m) => m.id !== stored.id)
@@ -611,6 +632,7 @@
 	 * browser never opens two concurrent range requests for the same URL (which hits Chromium's
 	 * 20 s HTTP cache lock timeout and makes a second probe time out). */
 	const pickMusic = (picked: MusicFile) => {
+		if (!sameOwner()) return;
 		dropMusic();
 		const key = musicPick;
 		music = {
@@ -1100,6 +1122,7 @@
 			try {
 				const res = await deleteMusicFile(localStorage.token, m.id);
 				recentMusic = recentMusic.filter((r) => r.id !== m.id);
+				recentRevision++; recentLoading = false;
 				if (music?.id === m.id) dropMusic();
 				toast.success(`已删除${freedLabel(res.freed)}`);
 			} catch (error) {
@@ -1218,10 +1241,12 @@
 		// Work handed over from a chat or another mode (the dock, 「交给…」): the draft is the idea,
 		// its files the attachments, its conversation background the brief keeps.
 		readDraft();
+		const pendingCancel = cancelReceipt.restore();
+		if (pendingCancel && !idea.trim()) idea = pendingCancel.original;
 		const incoming = takeHandoff(typeof sessionStorage === 'undefined' ? null : sessionStorage, 'video', { ownerId: draftOwner });
-		if (incoming && restoredDraft) incomingChoice = incoming;
+		if (incoming && (restoredDraft || pendingCancel)) incomingChoice = incoming;
 		else if (incoming) useIncoming(incoming);
-		if ((!incoming || incomingChoice) && scriptMode !== 'original') void resumePrep();
+		if (!pendingCancel && (!incoming || incomingChoice) && scriptMode !== 'original') void resumePrep();
 		draftReady = true;
 		syncLaunch();
 		if (launch?.phase === 'submit') void recoverLaunch();
@@ -1236,9 +1261,7 @@
 				console.warn('video script flow unavailable', error);
 				flowReadFailed = true;
 			});
-		getMusicFiles(localStorage.token)
-			.then((list) => (recentMusic = list))
-			.catch((error) => console.warn('earlier music unavailable', error));
+		void loadRecentMusic();
 		if (($models ?? []).length === 0) await ensureModels(localStorage.token, { reason: 'video-studio' }).catch(() => {});
 		modelsChecked = true;
 		if (tab === 'workbench') ideaBox?.focus();
@@ -1486,7 +1509,7 @@
 				<p class="px-5 pb-1 text-xs text-amber-700 dark:text-amber-300" role="status" data-video-prep-stale>制作设置已变更，文字修改已保留，开始制作时会按新设置重新增强。</p>
 			{/if}
 
-			{#if !useOriginal}<div class="px-4 empty:hidden"><StudioPrepPanel job={prepJob} result={prepared?.result ?? null} model={prepared?.model ?? ''} onCancel={cancelPrep} onUndo={undoPrep} /></div>{/if}
+			{#if $cancelReceipt}<StudioCancelNotice receipt={cancelReceipt} />{:else if !useOriginal}<div class="px-4 empty:hidden"><StudioPrepPanel job={prepJob} result={prepared?.result ?? null} model={prepared?.model ?? ''} onCancel={cancelPrep} onUndo={undoPrep} /></div>{/if}
 
 			{#if !useOriginal && approveFirst && prepared && !prepStale && !preparing}
 				<div class="vs-sub space-y-2" data-video-script-review>
@@ -1744,7 +1767,9 @@
 									</span>
 								</span>
 							</button>
-							{#if recentMusic.length}
+							{#if draftOwner === $user?.id && recentLoading}<p role="status" class="text-xs">正在读取最近的音乐…</p>{/if}
+							{#if draftOwner === $user?.id && recentError}<p role="status" class="text-xs">最近的音乐暂时无法读取。 <button type="button" class="sc-opt" on:click={loadRecentMusic}>重试读取</button></p>{/if}
+							{#if draftOwner === $user?.id && recentMusic.length}
 								<div class="space-y-1.5" data-video-music-recent>
 									<div class="dk-code dk-code-dim">用以前上传的</div>
 									<div class="flex flex-wrap gap-1.5">
@@ -1758,6 +1783,7 @@
 								</div>
 							{/if}
 						{/if}
+						{#if draftOwner && draftOwner === $user?.id}<MusicLibraryPicker owner={draftOwner} onPick={pickMusic} />{/if}
 						<input
 							bind:this={musicInput}
 							type="file"

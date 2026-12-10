@@ -1,4 +1,6 @@
 <script lang="ts">
+	import type { i18n as I18n } from 'i18next';
+	import type { Readable } from 'svelte/store';
 	// "改这张", "工作台" and "下载" on an image in a reply. The parent is a `.halo-image-card`
 	// (the buttons show on its hover / focus, always on touch screens), or — `bare` — a starcore
 	// render slot, whose action bar places and shows them (the same as the image studio's).
@@ -10,9 +12,9 @@
 	import Photo from '$lib/components/icons/Photo.svelte';
 	import ArrowDownTray from '$lib/components/icons/ArrowDownTray.svelte';
 	import { requestChatImageEdit, studioUrlForImage } from '$lib/utils/image-handoff';
-	import { downloadImageFile } from '$lib/utils/image-download';
+	import { downloadImageFile, imageDownloadErrorKey } from '$lib/utils/image-download';
 
-	const i18n = getContext('i18n');
+	const i18n = getContext<Readable<I18n>>('i18n');
 
 	export let url = '';
 	export let name = '';
@@ -30,7 +32,7 @@
 	};
 	const openInStudio = () => void goto(studioUrlForImage(url, prompt));
 	const download = () =>
-		void downloadImageFile(url, name).catch(() => toast.error(tr('下载失败', 'Download failed')));
+		void downloadImageFile(url, name).catch((error) => toast.error($i18n.t(imageDownloadErrorKey(error))));
 </script>
 
 <div class="{bare ? 'flex flex-wrap justify-end' : 'halo-image-actions absolute right-2 bottom-2 flex'} gap-1.5" data-image-actions>

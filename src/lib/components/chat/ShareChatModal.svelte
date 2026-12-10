@@ -1,36 +1,127 @@
 <script lang="ts">
-	import HaloDialogHeader from '$lib/components/common/HaloDialogHeader.svelte';
-	import { getContext, onMount } from 'svelte';
-	import { models, config } from '$lib/stores';
-
+	import { getContext, onDestroy } from 'svelte';
+	import type { Writable } from 'svelte/store';
+	import type { i18n as I18n } from 'i18next';
 	import { toast } from 'svelte-sonner';
+	import { models, config } from '$lib/stores';
 	import { deleteSharedChatById, getChatById, shareChatById } from '$lib/apis/chats';
 	import { copyToClipboard } from '$lib/utils';
 	import { findModelByIdentity } from '$lib/utils/model-identity';
 
 	import Modal from '../common/Modal.svelte';
+	import HaloDialogHeader from '$lib/components/common/HaloDialogHeader.svelte';
 	import Link from '../icons/Link.svelte';
 
-	export let chatId;
+	export let chatId: string;
+	export let show = false;
 
-	let chat = null;
-	let shareUrl = null;
-	const i18n = getContext('i18n');
-
-	const shareLocalChat = async () => {
-		const _chat = chat;
-
-		const sharedChat = await shareChatById(localStorage.token, chatId);
-		shareUrl = `${window.location.origin}/s/${sharedChat.id}`;
-		console.log(shareUrl);
-		chat = await getChatById(localStorage.token, chatId);
-
-		return shareUrl;
+	const i18n = getContext<Writable<I18n>>('i18n');
+	type ChatRecord = { id: string; share_id?: string | null; chat: { models: string[] } };
+	const isRecord = (value: unknown): value is Record<string, unknown> =>
+		value !== null && typeof value === 'object' && !Array.isArray(value);
+	const readRecord = (value: unknown): ChatRecord | null => {
+		if (!isRecord(value) || typeof value.id !== 'string' || !isRecord(value.chat)) return null;
+		const shareId = value.share_id;
+		if (shareId != null && typeof shareId !== 'string') return null;
+		const models = Array.isArray(value.chat.models)
+			? value.chat.models.filter((model): model is string => typeof model === 'string')
+			: [];
+		return { id: value.id, share_id: shareId, chat: { ...value.chat, models } };
 	};
+	let chat: ChatRecord | null = null;
+	let shareUrl = '';
+	let state: 'idle' | 'loading' | 'copying' | 'saving' | 'revoking' = 'idle';
+	let notice = '';
+	let needsReload = false;
+	let generation = 0;
+	// Closing the modal does not cancel an already dispatched write. On reopening the
+	// same chat, wait for that request before reading its snapshot or offering another write.
+	const mutations = new Map<string, Promise<unknown>>();
+	const active = (g: number, id: string) => g === generation && show && chatId === id;
+	const urlOf = (id: string) => new URL('/s/' + encodeURIComponent(id), window.location.href).href;
+
+	async function load(open: boolean, id: string) {
+		const g = ++generation;
+		chat = null;
+		shareUrl = '';
+		notice = '';
+		needsReload = false;
+		state = 'idle';
+		if (!open || !id) return;
+		state = 'loading';
+		try {
+			await mutations.get(id)?.catch(() => {});
+			if (!active(g, id)) return;
+			const found = readRecord(await getChatById(localStorage.token, id));
+			if (!active(g, id)) return;
+			if (!found || found.id !== id) throw new Error();
+			chat = found;
+			shareUrl = found.share_id ? urlOf(found.share_id) : '';
+		} catch {
+			if (active(g, id)) {
+				needsReload = true;
+				notice = 'Could not confirm the shared link. Check its status before trying again.';
+			}
+		} finally {
+			if (active(g, id)) state = 'idle';
+		}
+	}
+
+	async function copy(url: string, g: number, id: string) {
+		state = 'copying';
+		const ok = await copyToClipboard(url).catch(() => false);
+		if (!active(g, id)) return;
+		if (ok) {
+			notice = '';
+			toast.success($i18n.t('Copied shared chat URL to clipboard!'));
+		} else {
+			notice = 'The link is active, but copying failed. Select it to copy manually or try copying again.';
+		}
+		state = 'idle';
+	}
+
+	async function change(kind: 'share' | 'revoke') {
+		if (!chat || state !== 'idle' || needsReload) return;
+		const g = generation;
+		const id = chatId;
+		state = kind === 'revoke' ? 'revoking' : 'saving';
+		notice = '';
+		const request = kind === 'revoke' ? deleteSharedChatById(localStorage.token, id) : shareChatById(localStorage.token, id);
+		mutations.set(id, request);
+		try {
+			const result = await request;
+			if (!active(g, id)) return;
+			if (kind === 'revoke') {
+				if (result !== true) throw new Error();
+				shareUrl = '';
+				chat = { ...chat, share_id: null };
+				notice = 'Shared link revoked.';
+			} else {
+				if (!isRecord(result) || typeof result.id !== 'string' || !result.id) throw new Error();
+				shareUrl = urlOf(result.id);
+				chat = { ...chat, share_id: result.id };
+				await copy(shareUrl, g, id);
+			}
+		} catch {
+			if (active(g, id)) {
+				needsReload = true;
+				notice = 'Could not confirm the shared link. Check its status before trying again.';
+			}
+		} finally {
+			if (mutations.get(id) === request) mutations.delete(id);
+			if (active(g, id)) state = 'idle';
+		}
+	}
+
+	function copyOrCreate() {
+		if (state !== 'idle' || needsReload) return;
+		if (shareUrl) void copy(shareUrl, generation, chatId);
+		else void change('share');
+	}
 
 	const shareChat = async () => {
+		if (!chat) return;
 		const _chat = chat.chat;
-		console.log('share', _chat);
 
 		toast.success($i18n.t('Redirecting you to Open WebUI Community'));
 		const url = 'https://openwebui.com';
@@ -40,7 +131,7 @@
 		window.addEventListener(
 			'message',
 			(event) => {
-				if (event.origin !== url) return;
+				if (!tab || event.origin !== url || event.source !== tab) return;
 				if (event.data === 'loaded') {
 					tab.postMessage(
 						JSON.stringify({
@@ -49,7 +140,7 @@
 								.map((id) => findModelByIdentity($models, id))
 								.filter(Boolean)
 						}),
-						'*'
+						url
 					);
 				}
 			},
@@ -57,132 +148,41 @@
 		);
 	};
 
-	export let show = false;
-
-	const isDifferentChat = (_chat) => {
-		if (!chat) {
-			return true;
-		}
-		if (!_chat) {
-			return false;
-		}
-		return chat.id !== _chat.id || chat.share_id !== _chat.share_id;
-	};
-
-	$: if (show) {
-		(async () => {
-			if (chatId) {
-				const _chat = await getChatById(localStorage.token, chatId);
-				if (isDifferentChat(_chat)) {
-					chat = _chat;
-				}
-			} else {
-				chat = null;
-				console.log(chat);
-			}
-		})();
-	}
+	$: void load(show, chatId);
+	onDestroy(() => { generation++; });
 </script>
 
 <Modal bind:show size="md">
-	<div>
-		<HaloDialogHeader onClose={() => {
-					show = false;
-				}}>{$i18n.t('Share Chat')}</HaloDialogHeader>
-
-		{#if chat}
-			<div class="px-5 pt-4 pb-5 w-full flex flex-col justify-center">
-				<div class=" text-sm dark:text-gray-300 mb-1">
-					{#if chat.share_id}
-						<a href="/s/{chat.share_id}" target="_blank"
-							>{$i18n.t('You have shared this chat')}
-							<span class=" underline">{$i18n.t('before')}</span>.</a
-						>
-						{$i18n.t('Click here to')}
-						<button
-							class="underline"
-							on:click={async () => {
-								const res = await deleteSharedChatById(localStorage.token, chatId);
-
-								if (res) {
-									chat = await getChatById(localStorage.token, chatId);
-								}
-							}}
-							>{$i18n.t('delete this link')}
-						</button>
-						{$i18n.t('and create a new shared link.')}
-					{:else}
-						{$i18n.t(
-							"Messages you send after creating your link won't be shared. Anyone with the link can read this chat without signing in, and nothing else."
-						)}
-					{/if}
-				</div>
-
-				<div class="flex justify-end">
-					<div class="flex flex-col items-end space-x-1 mt-3">
-						<div class="flex gap-1">
-							{#if $config?.features.enable_community_sharing}
-								<button
-									class="self-center flex items-center gap-1 px-3.5 py-2 text-sm font-medium bg-gray-100 hover:bg-gray-200 text-gray-800 dark:bg-gray-850 dark:text-white dark:hover:bg-gray-800 transition rounded-full"
-									type="button"
-									on:click={() => {
-										shareChat();
-										show = false;
-									}}
-								>
-									{$i18n.t('Share to Open WebUI Community')}
-								</button>
-							{/if}
-
-							<button
-								class="halo-button halo-button--primary self-center flex items-center gap-1"
-								type="button"
-								id="copy-and-share-chat-button"
-								on:click={async () => {
-									const isSafari = /^((?!chrome|android).)*safari/i.test(navigator.userAgent);
-
-									if (isSafari) {
-										// Oh, Safari, you're so special, let's give you some extra love and attention
-										console.log('isSafari');
-
-										const getUrlPromise = async () => {
-											const url = await shareLocalChat();
-											return new Blob([url], { type: 'text/plain' });
-										};
-
-										navigator.clipboard
-											.write([
-												new ClipboardItem({
-													'text/plain': getUrlPromise()
-												})
-											])
-											.then(() => {
-												console.log('Async: Copying to clipboard was successful!');
-												return true;
-											})
-											.catch((error) => {
-												console.error('Async: Could not copy text: ', error);
-												return false;
-											});
-									} else {
-										copyToClipboard(await shareLocalChat());
-									}
-
-									toast.success($i18n.t('Copied shared chat URL to clipboard!'));
-									show = false;
-								}}
-							>
-								<Link />
-
-								{#if chat.share_id}
-									{$i18n.t('Update and Copy Link')}
-								{:else}
-									{$i18n.t('Copy Link')}
-								{/if}
-							</button>
-						</div>
-					</div>
-				</div>
+	<HaloDialogHeader onClose={() => (show = false)}>{$i18n.t('Share Chat')}</HaloDialogHeader>
+	<div class="px-5 pt-4 pb-5 text-sm">
+		{#if state === 'loading'}<p role="status">{$i18n.t('Loading...')}</p>{/if}
+		{#if notice}<p class="mb-2" role="status" data-share-notice>{$i18n.t(notice)}</p>{/if}
+		{#if needsReload}
+			<button type="button" class="halo-button" on:click={() => load(show, chatId)}>{$i18n.t('Retry')}</button>
+		{:else if chat}
+			<p class="dark:text-gray-300">{$i18n.t("Messages you send after creating your link won't be shared. Anyone with the link can read this chat without signing in, and nothing else.")}</p>
+			{#if shareUrl}
+				<label class="mt-3 block">
+					<span>{$i18n.t('Shared link')}</span>
+					<input class="halo-input mt-1 w-full" type="text" readonly value={shareUrl}
+						on:focus={(event) => event.currentTarget.select()} data-share-url />
+				</label>
+			{/if}
+			<div class="mt-4 flex flex-wrap justify-end gap-2">
+				{#if shareUrl}
+					<button type="button" class="halo-button" disabled={state !== 'idle'} data-share-revoke
+						on:click={() => change('revoke')}>{$i18n.t('delete this link')}</button>
+					<button type="button" class="halo-button" disabled={state !== 'idle'} data-share-update
+						on:click={() => change('share')}>{$i18n.t('Update and Copy Link')}</button>
+				{/if}
+				{#if $config?.features.enable_community_sharing}
+					<button type="button" class="halo-button" disabled={state !== 'idle'}
+						on:click={() => { shareChat(); show = false; }}>{$i18n.t('Share to Open WebUI Community')}</button>
+				{/if}
+				<button type="button" class="halo-button halo-button--primary flex items-center gap-1"
+					id="copy-and-share-chat-button" disabled={state !== 'idle'} on:click={copyOrCreate}>
+					<Link />{$i18n.t(shareUrl ? 'Copy Link' : 'Create and Copy Link')}
+				</button>
 			</div>
 		{/if}
 	</div>

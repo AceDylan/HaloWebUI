@@ -1,9 +1,10 @@
 <script lang="ts">
+	import { toast } from 'svelte-sonner';
 	import { getContext, onDestroy } from 'svelte';
 	import type { Writable } from 'svelte/store';
 	import panzoom, { type PanZoom } from 'panzoom';
 	import { lockBodyScroll, unlockBodyScroll } from '$lib/utils/body-scroll-lock';
-	import { downloadImageFile } from '$lib/utils/image-download';
+	import { downloadImageFile, imageDownloadErrorKey } from '$lib/utils/image-download';
 
 	const i18n: Writable<any> = getContext('i18n');
 
@@ -49,7 +50,7 @@
 	};
 
 	const downloadImage = () => {
-		downloadImageFile(src, alt).catch((error) => console.error('Error downloading image:', error));
+		downloadImageFile(src, alt).catch((error) => toast.error($i18n.t(imageDownloadErrorKey(error))));
 	};
 
 	const handleKeyDown = (event: KeyboardEvent) => {

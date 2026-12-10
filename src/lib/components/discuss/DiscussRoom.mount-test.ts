@@ -720,3 +720,38 @@ it('archives only this round’s actual citations with an 8000 character questio
 		stores.user.set(prior);
 	}
 }, 30000);
+
+it('offers the identical downloadable Markdown when the full transcript cannot be copied', async () => {
+	const ask = runningAsk();
+	ask.status = 'stopped';
+	ask.turns[0].content = '部分发言';
+	ask.turns[0].status = 'stopped';
+	api.getDiscussion.mockResolvedValue(discussion(ask));
+	const target = await mount();
+	await until(() => target.textContent?.includes('部分发言') === true);
+	const old = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+	const writeText = vi.fn().mockRejectedValue(new Error('blocked'));
+	Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+	let copiedBlob: Blob | undefined;
+	const makeUrl = vi.spyOn(URL, 'createObjectURL').mockImplementation((blob) => {
+		copiedBlob = blob as Blob;
+		return 'blob:discussion';
+	});
+	const menu = async () => {
+		target.querySelector<HTMLButtonElement>('button[aria-label="更多"]')!.click();
+		await until(() => !!target.querySelector('[role="menu"]'));
+	};
+	const item = (name: string) => Array.from(target.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')).find(b => b.textContent === name)!;
+	try {
+		await menu(); item('复制整个讨论').click();
+		await until(() => toasts.error.mock.calls.some(call => String(call[0]).includes('下载 Markdown')));
+		expect(toasts.success).not.toHaveBeenCalledWith('已复制整个讨论（Markdown）');
+		await menu(); item('下载 Markdown 文件').click();
+		expect(makeUrl).toHaveBeenCalledOnce();
+		expect(await copiedBlob!.text()).toBe(writeText.mock.calls[0][0]);
+	} finally {
+		makeUrl.mockRestore();
+		if (old) Object.defineProperty(navigator, 'clipboard', old);
+		else Reflect.deleteProperty(navigator, 'clipboard');
+	}
+});

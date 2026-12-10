@@ -1,13 +1,13 @@
 <script lang="ts">
 	import HaloDialogHeader from '$lib/components/common/HaloDialogHeader.svelte';
-	import { createEventDispatcher, getContext } from 'svelte';
-	import { goto } from '$app/navigation';
+	import { createEventDispatcher, getContext, onDestroy } from 'svelte';
+	import { beforeNavigate, goto } from '$app/navigation';
 	import { toast } from 'svelte-sonner';
 	import { formatError } from '$lib/utils/format-error';
 	import dayjs from 'dayjs';
 	import relativeTime from 'dayjs/plugin/relativeTime';
 
-	import { mobile, showSidebar } from '$lib/stores';
+	import { mobile, showSidebar, user } from '$lib/stores';
 	import {
 		getHermesSessions,
 		importHermesSession,
@@ -46,14 +46,28 @@
 	let loadingMore = false;
 	let error = '';
 	let loadedFor = '';
-	let importing: string | null = null;
+	// The same row can be reopened while its first import is still completing.
+	// Object identity keeps the newer click from being released by the older one.
+	let importing: { id: string } | null = null;
+	let destroyed = false;
+	let listOwner = $user?.id;
 	// Only the newest request may write to the list: switching tabs mid-flight
 	// must not let the previous surface's rows land on the new one.
 	let requestId = 0;
+	beforeNavigate(() => { importing = null; });
+	onDestroy(() => {
+		destroyed = true;
+		importing = null;
+		requestId++;
+		if (searchTimer) clearTimeout(searchTimer);
+	});
 
 	const load = async (append = false) => {
 		const wanted = source;
 		const seq = ++requestId;
+		const token = localStorage.token, owner = $user?.id;
+		const current = () => seq === requestId && !destroyed && show &&
+			source === wanted && localStorage.token === token && $user?.id === owner;
 		const offset = append ? nextOffset : 0;
 		if (append) {
 			loadingMore = true;
@@ -67,23 +81,23 @@
 		try {
 			const trimmed = query.trim();
 			if (trimmed) {
-				const found = await searchHermesSessions(localStorage.token, trimmed, {
+				const found = await searchHermesSessions(token, trimmed, {
 					source: wanted,
 					limit: 30,
 					includeImported: true
 				});
-				if (seq !== requestId) return;
+				if (!current()) return;
 				sessions = found;
 				nextOffset = found.length;
 				hasMore = false;
 				error = '';
 				return;
 			}
-			const page = await getHermesSessions(localStorage.token, wanted, {
+			const page = await getHermesSessions(token, wanted, {
 				limit: PAGE_SIZE,
 				offset
 			});
-			if (seq !== requestId) return;
+			if (!current()) return;
 			// hermes repeats pinned conversations across windows, and a repeated
 			// id would also break the keyed #each below.
 			const seen = new Set<string>();
@@ -96,7 +110,7 @@
 			hasMore = page.has_more;
 			error = '';
 		} catch (e) {
-			if (seq !== requestId) return;
+			if (!current()) return;
 			if (append) {
 				// Keep the rows already on screen; only the next page failed.
 				hasMore = true;
@@ -125,6 +139,7 @@
 	};
 
 	const onQueryInput = () => {
+		importing = null;
 		if (searchTimer) clearTimeout(searchTimer);
 		searchTimer = setTimeout(() => {
 			searchTimer = null;
@@ -135,7 +150,15 @@
 	// Fetch on open and whenever the source tab changes; forget on close so the
 	// next open shows fresh data. `loadedFor` is claimed before awaiting so this
 	// statement cannot fire the same load twice.
+	$: if ($user?.id !== listOwner) {
+		listOwner = $user?.id;
+		importing = null;
+		loadedFor = '';
+		query = '';
+		sessions = [];
+	}
 	$: if (!show && loadedFor) {
+		importing = null;
 		loadedFor = '';
 		query = '';
 		if (searchTimer) {
@@ -144,6 +167,7 @@
 		}
 	}
 	$: if (show && loadedFor !== source) {
+		importing = null;
 		loadedFor = source;
 		load();
 	}
@@ -169,23 +193,37 @@
 	};
 
 	const openSession = async (session: HermesSession) => {
-		importing = session.id;
+		if (importing || !show) return;
+		const claim = { id: session.id };
+		const token = localStorage.token, owner = $user?.id, selected = source;
+		const sameLogin = () => !destroyed && token === localStorage.token && owner === $user?.id;
+		const stillOpen = () => sameLogin() && show && source === selected && importing === claim;
+		importing = claim;
+		let result: Awaited<ReturnType<typeof importHermesSession>>;
 		try {
-			const result = await importHermesSession(localStorage.token, session.id);
-			// `updated`: an imported chat nobody continued here, rebuilt from the
-			// session's transcript (open tabs of it reload on chat:reload).
-			if (result?.created || (result && 'updated' in result && result.updated)) {
-				dispatch('change');
-			}
-			show = false;
-			if ($mobile) {
-				showSidebar.set(false);
-			}
+			result = await importHermesSession(token, session.id);
+		} catch (e) {
+			if (stillOpen()) toast.error(formatError(e));
+			if (importing === claim) importing = null;
+			return;
+		}
+		// Closing or switching abandons navigation, not the already-submitted import.
+		if (sameLogin() && (result.created || result.updated)) dispatch('change');
+		if (!stillOpen()) {
+			if (importing === claim) importing = null;
+			return;
+		}
+		importing = null;
+		if (result.continued_here) {
+			const label = SOURCES.find((item) => item.id === selected)?.label ?? 'Hermes';
+			toast.info(`打开的是网页里续聊过的版本，未用 ${label} 的会话记录覆盖。`);
+		}
+		show = false;
+		if ($mobile) showSidebar.set(false);
+		try {
 			await goto(`/c/${result.chat_id}`);
 		} catch (e) {
-			toast.error(formatError(e));
-		} finally {
-			importing = null;
+			if (sameLogin()) toast.error(formatError(e));
 		}
 	};
 </script>
@@ -264,7 +302,7 @@
 							type="button"
 							class="flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left transition hover:bg-gray-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500/50 disabled:cursor-wait dark:hover:bg-gray-850"
 							disabled={importing !== null}
-							aria-busy={importing === session.id}
+							aria-busy={importing?.id === session.id}
 							on:click={() => openSession(session)}
 						>
 							<div class="min-w-0 flex-1">
@@ -292,7 +330,7 @@
 									? 'text-gray-500 dark:text-gray-400'
 									: 'text-primary-700 ring-1 ring-inset ring-primary-200 dark:text-primary-300 dark:ring-primary-800'}"
 							>
-								{#if importing === session.id}
+								{#if importing?.id === session.id}
 									<Spinner className="size-3" />
 								{:else if session.imported}
 									{$i18n.t('Open')}

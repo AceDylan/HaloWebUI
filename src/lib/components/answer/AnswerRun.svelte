@@ -366,7 +366,9 @@
 
 	const copyAnswer = async () => {
 		showMenu = false;
-		if (run?.answer.content && (await copyToClipboard(run.answer.content))) toast.success('已复制回答');
+		if (!run?.answer.content) return;
+		if (await copyToClipboard(run.answer.content)) toast.success('已复制回答');
+		else toast.error('复制失败，可以选中回答手动复制');
 	};
 	const remove = async () => {
 		try {

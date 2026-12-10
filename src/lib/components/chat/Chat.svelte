@@ -5579,7 +5579,9 @@
 			}
 
 			if ($settings.responseAutoCopy) {
-				copyToClipboard(message.content);
+				void copyToClipboard(message.content).then((ok) => {
+					if (!ok) toast.error($i18n.t('Failed to copy'));
+				});
 			}
 
 			if ($settings.responseAutoPlayback && !$showCallOverlay) {
@@ -7416,7 +7418,6 @@
 									{selectedModels}
 									{atSelectedModel}
 									{sendPrompt}
-									{showMessage}
 									{submitMessage}
 									{stopResponse}
 									{continueResponse}

@@ -1,4 +1,6 @@
 <script lang="ts">
+	import type { i18n as I18n } from 'i18next';
+	import type { Readable } from 'svelte/store';
 	import { afterUpdate, getContext, onDestroy, onMount, tick } from 'svelte';
 	import '$lib/components/starcore/starcore.css';
 	import '$lib/components/teams/teams.css';
@@ -113,7 +115,7 @@
 		type ImageStudioMigrationMarker
 	} from '$lib/utils/image-studio-storage';
 	import { forgetArchive, readArchives, rememberArchive, type ImageArchive } from '$lib/utils/image-archive-outbox';
-	import { downloadImageFile } from '$lib/utils/image-download';
+	import { downloadImageFile, imageDownloadErrorKey } from '$lib/utils/image-download';
 	import {
 		clearPendingImageRun,
 		CONNECTION_LOST,
@@ -138,7 +140,6 @@
 	import { getFileById } from '$lib/apis/files';
 	import SidebarModeIcon from '$lib/components/layout/Sidebar/SidebarModeIcon.svelte';
 	import {
-		cancelStudioPrep,
 		getStudioFlow,
 		startStudioPrep,
 		type StudioFlow,
@@ -148,6 +149,8 @@
 	} from '$lib/apis/studio-prep';
 	import { flowName, imageFlowSummary, prepErrorText, waitForPrep } from '$lib/utils/studio-prep';
 	import HandoffBack from '$lib/components/common/HandoffBack.svelte';
+	import { createStudioCancel } from '$lib/utils/studio-cancel';
+	import StudioCancelNotice from '$lib/components/common/StudioCancelNotice.svelte';
 	import StudioPrepPanel from '$lib/components/common/StudioPrepPanel.svelte';
 	import LoadMore from '$lib/components/common/LoadMore.svelte';
 	import { warp } from '$lib/components/scifi/scifi';
@@ -199,7 +202,7 @@
 	const WORKSPACE_IMAGE_GALLERY_KEY = 'workspace:image-studio:gallery:v1';
 	const WORKSPACE_IMAGE_HISTORY_KEY = 'workspace:image-studio:history:v1';
 	const WORKSPACE_IMAGE_ACTIVE_TAB_KEY = 'workspace:image-studio:active-tab:v1';
-	const i18n = getContext('i18n');
+	const i18n = getContext<Readable<I18n>>('i18n');
 
 	let loaded = false;
 	let loading = false;
@@ -263,7 +266,9 @@
 	let prepEpoch = 0;
 	let prepStarting = false;
 	const PROMPT_FEEDBACK_MAX = 2000;
-	$: preparing = prepStarting || prepJob?.status === 'running';
+	const cancelReceipt = createStudioCancel('image', () => !prepDestroyed && pageOwner === $user?.id ? pageOwner : '',
+		() => localStorage.token, message => { prepJob = null; toast.info(message); });
+	$: preparing = !!$cancelReceipt || prepStarting || prepJob?.status === 'running';
 	$: if (prepared && !prompt.trim()) prepared = null;
 	$: confirmFirst = promptFlow?.approval === 'user';
 	// 生成 would enhance first: nothing enhanced is in the box yet
@@ -1871,7 +1876,7 @@
 
 	const downloadImage = (url: string, index: number) => {
 		downloadImageFile(url, '', `generated-image-${index + 1}`).catch((error) =>
-			console.error('Error downloading image:', error)
+			toast.error($i18n.t(imageDownloadErrorKey(error)))
 		);
 	};
 
@@ -2433,6 +2438,8 @@
 
 	onMount(async () => {
 		pageOwner = $user?.id || '';
+		const cancelledPrep = cancelReceipt.restore();
+		if (cancelledPrep && !prompt.trim()) prompt = cancelledPrep.original;
 		gallerySession = { ownerId: pageOwner, token: localStorage.token };
 		warp(520);
 		loadWorkspacePrefs();
@@ -2593,11 +2600,11 @@
 		prepJob = job;
 		const ended = await waitForPrep(localStorage.token, job, {
 			onUpdate: (latest) => {
-				if (prepJob?.id === job.id) prepJob = latest;
+				if (epoch === prepEpoch && prepJob?.id === job.id) prepJob = latest;
 			},
-			stopped: () => prepDestroyed || prepJob?.id !== job.id
+			stopped: () => prepDestroyed || epoch !== prepEpoch || prepJob?.id !== job.id
 		});
-		if (prepDestroyed || prepJob?.id !== job.id || ended.status === 'cancelled') return 'stopped';
+		if (prepDestroyed || epoch !== prepEpoch || prepJob?.id !== job.id || ended.status === 'cancelled') return 'stopped';
 		if (ended.status === 'done' && ended.result) {
 			prepared = { result: ended.result, original, model: ended.model };
 			prompt = ended.result.idea;
@@ -2623,10 +2630,9 @@
 	};
 
 	const cancelPrompt = () => {
+		if (!prepJob?.id) return;
 		prepEpoch++;
-		const job = prepJob;
-		prepJob = null;
-		if (job?.id) void cancelStudioPrep(localStorage.token, job.id).catch(() => {});
+		cancelReceipt.begin(prepJob.id, prompt);
 	};
 
 	const undoPrompt = () => {
@@ -2839,13 +2845,13 @@
 					/>
 
 					<div class="px-4 empty:hidden">
-						<StudioPrepPanel
+						{#if $cancelReceipt}<StudioCancelNotice receipt={cancelReceipt} />{:else}<StudioPrepPanel
 							job={prepJob}
 							result={prepared?.result ?? null}
 							model={prepared?.model ?? ''}
 							onCancel={cancelPrompt}
 							onUndo={undoPrompt}
-						/>
+						/>{/if}
 					</div>
 
 					{#if confirmFirst && prepared && !preparing}

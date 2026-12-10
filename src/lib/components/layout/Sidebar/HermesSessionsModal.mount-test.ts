@@ -10,7 +10,7 @@ installDominoDom('http://localhost/');
 vi.mock('svelte-sonner', () => ({
 	toast: { success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() }
 }));
-vi.mock('$app/navigation', () => ({ goto: vi.fn(async () => {}) }));
+vi.mock('$app/navigation', () => ({ goto: vi.fn(async () => {}), beforeNavigate: vi.fn() }));
 vi.mock('$lib/apis/hermes', () => ({
 	getHermesSessions: vi.fn(),
 	importHermesSession: vi.fn()
@@ -389,5 +389,145 @@ describe('HermesSessionsModal: each surface is read one page at a time', () => {
 			target.remove();
 			app = null;
 		}
+	});
+});
+
+describe('HermesSessionsModal: import belongs to the click, not the next page', () => {
+	const startDelayed = async () => {
+		let resolve!: (outcome: unknown) => void;
+		let reject!: (error: Error) => void;
+		api.importHermesSession.mockImplementationOnce(() => new Promise((ok, fail) => {
+			resolve = ok;
+			reject = fail;
+		}));
+		(rows()[0] as HTMLElement).click();
+		await waitFor(() => resolve, 'the import to start');
+		return { resolve, reject };
+	};
+	const created = { created: true, chat_id: 'web-chat', imported_turns: 2 };
+	const done = async () => { await Promise.resolve(); await (await import('svelte')).tick(); };
+
+	it('closed import refreshes the history, but does not reopen a chat or close the mobile sidebar again', async () => {
+		const { goto } = await import('$app/navigation');
+		const { mobile, showSidebar } = await import('$lib/stores');
+		const { get } = await import('svelte/store');
+		mobile.set(true);
+		showSidebar.set(true);
+		try {
+			await openModal();
+			const changes = vi.fn();
+			app.$on('change', changes);
+			const first = await startDelayed();
+			(document.body.querySelector('.halo-dialog-header__close') as HTMLElement).click();
+			await done();
+			first.resolve(created);
+			await done();
+			expect(changes).toHaveBeenCalledTimes(1);
+			expect(goto).not.toHaveBeenCalled();
+			expect(get(showSidebar)).toBe(true);
+		} finally {
+			mobile.set(false);
+			showSidebar.set(false);
+		}
+	});
+
+	it.each(['success', 'error'])('reopening and clicking the same row keeps the second import in charge: %s', async (outcome) => {
+		const { goto } = await import('$app/navigation');
+		const { toast } = await import('svelte-sonner');
+		await openModal();
+		const first = await startDelayed();
+		(document.body.querySelector('.halo-dialog-header__close') as HTMLElement).click();
+		await done();
+		app.$set({ show: true });
+		await waitFor(() => rows().length === PAGE_SIZE, 'reopened Telegram rows');
+		const second = await startDelayed();
+		if (outcome === 'success') first.resolve({ ...created, created: false, imported_turns: 0, continued_here: true });
+		else first.reject(new Error('old request'));
+		await done();
+		expect(goto).not.toHaveBeenCalled();
+		expect(toast.info).not.toHaveBeenCalled();
+		expect(toast.error).not.toHaveBeenCalled();
+		expect(rows()[0].getAttribute('aria-busy')).toBe('true');
+		second.resolve({ ...created, chat_id: 'chosen' });
+		await waitFor(() => vi.mocked(goto).mock.calls.length > 0, 'second navigation');
+		expect(vi.mocked(goto).mock.calls).toEqual([['/c/chosen']]);
+	});
+
+	it('switching away and back to the same source does not revive an abandoned import', async () => {
+		const { goto } = await import('$app/navigation');
+		await openModal();
+		const first = await startDelayed();
+		await switchTo('QQ');
+		await waitFor(() => rowTitles()[0] === 'qqbot 0', 'QQ');
+		await switchTo('Telegram');
+		await waitFor(() => rowTitles()[0] === 'telegram 0', 'Telegram');
+		first.resolve(created);
+		await done();
+		expect(goto).not.toHaveBeenCalled();
+		expect((rows()[0] as HTMLButtonElement).disabled).toBe(false);
+	});
+
+	it.each(['account', 'token', 'route', 'destroy'])('%s change cancels pending navigation and outdated notices', async (reason) => {
+		const { beforeNavigate, goto } = await import('$app/navigation');
+		const { toast } = await import('svelte-sonner');
+		const { get } = await import('svelte/store');
+		const { user } = await import('$lib/stores');
+		const prior = get(user);
+		try {
+			await openModal();
+			const changes = vi.fn();
+			app.$on('change', changes);
+			const first = await startDelayed();
+			if (reason === 'account') user.set({ id: 'second' } as typeof prior);
+			if (reason === 'token') globalThis.localStorage.token = 'other';
+			if (reason === 'route') vi.mocked(beforeNavigate).mock.calls.at(-1)![0]({
+				from: null, to: null, type: 'goto', willUnload: false,
+				complete: Promise.resolve(), cancel: vi.fn()
+			});
+			if (reason === 'destroy') { app.$destroy(); app = null; }
+			first.resolve(created);
+			await done();
+			expect(goto).not.toHaveBeenCalled();
+			expect(changes).toHaveBeenCalledTimes(reason === 'route' ? 1 : 0);
+			expect(toast.info).not.toHaveBeenCalled();
+			expect(toast.error).not.toHaveBeenCalled();
+		} finally { user.set(prior); }
+	});
+
+	it('a delayed list response cannot put old account sessions into a newly signed-in picker', async () => {
+		const { get } = await import('svelte/store');
+		const { user } = await import('$lib/stores');
+		const prior = get(user);
+		try {
+			await openModal();
+			let release!: (data: unknown) => void;
+			api.getHermesSessions.mockImplementationOnce(() => new Promise((ok) => { release = ok; }));
+			byText('button', 'Refresh').click();
+			await waitFor(() => release, 'old account refresh');
+			store.telegram = makeSessions('new-account', 2);
+			globalThis.localStorage.token = 'new-token';
+			user.set({ id: 'other-user' } as typeof prior);
+			await waitFor(() => rowTitles()[0] === 'new-account 0', 'new account rows');
+			release({ sessions: makeSessions('old-account', 3), next_offset: 3, has_more: false });
+			await done();
+			expect(rowTitles()).toEqual(['new-account 0', 'new-account 1']);
+		} finally { user.set(prior); }
+	});
+
+	it.each([true, false])('explains only a genuinely diverged web copy: %s', async (diverged) => {
+		const { toast } = await import('svelte-sonner');
+		const { goto } = await import('$app/navigation');
+		await openModal();
+		await switchTo('CLI');
+		await waitFor(() => rowTitles()[0] === 'cli 0', 'CLI');
+		const changes = vi.fn();
+		app.$on('change', changes);
+		const first = await startDelayed();
+		first.resolve({ chat_id: 'existing', created: false, updated: false, imported_turns: 0, continued_here: diverged });
+		await waitFor(() => vi.mocked(goto).mock.calls.length > 0, 'existing web chat');
+		expect(goto).toHaveBeenCalledWith('/c/existing');
+		expect(changes).not.toHaveBeenCalled();
+		expect(toast.info).toHaveBeenCalledTimes(diverged ? 1 : 0);
+		if (diverged) expect(toast.info).toHaveBeenCalledWith(expect.stringContaining('未用 CLI 的会话记录覆盖'));
 	});
 });

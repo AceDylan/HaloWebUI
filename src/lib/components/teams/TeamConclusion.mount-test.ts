@@ -198,6 +198,36 @@ describe('ConclusionView', () => {
 		expect(marker().textContent).toContain(label);
 	});
 
+	it('opens artifacts past both preview limits and searches the whole returned inventory', async () => {
+		const files = Array.from({ length: 200 }, (_, i) => {
+			const kind = i < 30 ? 'image' : 'text';
+			return { kind, path: `out/item-${i}.${kind === 'image' ? 'png' : 'txt'}`, size: i, mtime: i };
+		});
+		api.getTeamConclusion.mockResolvedValue({ ...CONCLUSION, files });
+		await mount(ConclusionView, { teamId: 'team-1', phase: 'completed', variant: 'page' });
+		const section = target.querySelector('[data-conclusion-files]');
+		const linkFor = (i: number) => section.querySelector(`a[href="/api/v1/teams/team-1/files/${files[i].path}"]`);
+		expect(section.textContent).toContain('仅列出服务返回的 200 项');
+		expect(linkFor(29)).toBeFalsy();
+		expect(linkFor(199)).toBeFalsy();
+		section.querySelector('[data-conclusion-show-images]').click();
+		section.querySelector('[data-conclusion-show-files]').click();
+		await until(() => Boolean(linkFor(29)) && Boolean(linkFor(199)));
+		section.querySelector('[data-conclusion-show-images]').click();
+		section.querySelector('[data-conclusion-show-files]').click();
+		await until(() => !linkFor(29) && !linkFor(199));
+		const search = section.querySelector('input[type="search"]');
+		search.value = 'OUT/ITEM-199';
+		search.dispatchEvent(new Event('input'));
+		await until(() => Boolean(linkFor(199)));
+		expect(section.querySelectorAll('a').length).toBe(1);
+		search.value = 'no-such-file';
+		search.dispatchEvent(new Event('input'));
+		await until(() => section.textContent.includes('没有匹配项'));
+		section.querySelector('[role="status"] button').click();
+		await until(() => section.querySelectorAll('a').length === 84);
+	});
+
 	it('renders a mixed report with workspace images, a table, code, files and task results', async () => {
 		api.getTeamConclusion.mockResolvedValue(CONCLUSION);
 		await mount(ConclusionView, {

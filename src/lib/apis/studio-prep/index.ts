@@ -114,16 +114,16 @@ export const startStudioPrep = async (token: string, form: StudioPrepForm): Prom
 		body: JSON.stringify(form)
 	}).then(parseJsonResponse<StudioPrepJob>);
 
-export const getStudioPrep = async (token: string, id: string): Promise<StudioPrepJob> =>
+export const getStudioPrep = async (token: string, id: string, signal?: AbortSignal): Promise<StudioPrepJob> =>
 	fetch(`${STUDIO_PREP_API_BASE_URL}/${encodeURIComponent(id)}`, {
 		method: 'GET',
-		headers: headers(token)
+		headers: headers(token), signal
 	}).then(parseJsonResponse<StudioPrepJob>);
 
-export const cancelStudioPrep = async (token: string, id: string): Promise<StudioPrepJob> =>
+export const cancelStudioPrep = async (token: string, id: string, signal?: AbortSignal): Promise<StudioPrepJob> =>
 	fetch(`${STUDIO_PREP_API_BASE_URL}/${encodeURIComponent(id)}/cancel`, {
 		method: 'POST',
-		headers: headers(token)
+		headers: headers(token), signal
 	}).then(parseJsonResponse<StudioPrepJob>);
 
 /** A studio's flow setting; `options`: with what can be picked (slower: asks Hermes). */

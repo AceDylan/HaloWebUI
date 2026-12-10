@@ -457,6 +457,17 @@
 	const copyAll = async () => {
 		showMenu = false;
 		if (await copyToClipboard(discussionMarkdown(title, asks))) toast.success('已复制整个讨论（Markdown）');
+		else toast.error('复制失败，可以在菜单里下载 Markdown 文件');
+	};
+
+	const downloadAll = () => {
+		showMenu = false;
+		const a = document.createElement('a');
+		const url = URL.createObjectURL(new Blob([discussionMarkdown(title, asks)], { type: 'text/markdown;charset=utf-8' }));
+		a.href = url;
+		a.download = `${(title || '讨论').replace(/[\\/:*?"<>|]+/g, ' ').trim().slice(0, 100) || '讨论'}.md`;
+		a.click();
+		setTimeout(() => URL.revokeObjectURL(url), 1000);
 	};
 
 	const remove = async () => {
@@ -616,6 +627,7 @@
 					role="menu"
 				>
 					<button type="button" role="menuitem" class="rounded-lg px-3 py-2 text-left hover:bg-gray-500/10" on:click={copyAll}>复制整个讨论</button>
+					<button type="button" role="menuitem" class="rounded-lg px-3 py-2 text-left hover:bg-gray-500/10" on:click={downloadAll}>下载 Markdown 文件</button>
 					<button type="button" role="menuitem" class="rounded-lg px-3 py-2 text-left hover:bg-gray-500/10" on:click={newWithSeats}>用这些席位开新讨论</button>
 					<button
 						type="button"

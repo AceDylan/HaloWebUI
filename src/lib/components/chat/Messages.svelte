@@ -13,10 +13,12 @@
 	const dispatch = createEventDispatcher();
 
 	import { toast } from 'svelte-sonner';
-	import { getChatList, updateChatById } from '$lib/apis/chats';
+	import { deleteChatBranch, getChatList, updateChatById } from '$lib/apis/chats';
 	import { copyToClipboard, extractCurlyBraceWords } from '$lib/utils';
 
 	import Message from './Messages/Message.svelte';
+	import ConfirmDialog from '../common/ConfirmDialog.svelte';
+	import { previewBranch, removeLocalBranch, type BranchHistory, type DeletePreview } from '$lib/utils/chat-branch-delete';
 	import Loader from '../common/Loader.svelte';
 	import Spinner from '../common/Spinner.svelte';
 
@@ -42,7 +44,6 @@
 	export let mergeResponses: Function;
 
 	export let chatActionHandler: Function;
-	export let showMessage: Function = () => {};
 	export let submitMessage: Function = () => {};
 	export let stopResponse: Function = async () => {};
 	export let addMessages: Function = () => {};
@@ -406,42 +407,64 @@
 		await updateChat();
 	};
 
-	const deleteMessage = async (messageId) => {
-		const messageToDelete = history.messages[messageId];
-		const parentMessageId = messageToDelete.parentId;
-		const childMessageIds = messageToDelete.childrenIds ?? [];
+	let branchDialogOpen = false;
+	let deletingBranch = false;
+	let pendingBranch: { chatId: string; preview: DeletePreview } | null = null;
+	$: if (pendingBranch && pendingBranch.chatId !== chatId) {
+		pendingBranch = null;
+		branchDialogOpen = false;
+	}
 
-		// Collect all grandchildren
-		const grandchildrenIds = childMessageIds.flatMap(
-			(childId) => history.messages[childId]?.childrenIds ?? []
-		);
-
-		// Update parent's children
-		if (parentMessageId && history.messages[parentMessageId]) {
-			history.messages[parentMessageId].childrenIds = [
-				...history.messages[parentMessageId].childrenIds.filter((id) => id !== messageId),
-				...grandchildrenIds
-			];
+	// Buttons only request a preview. Changes are committed after confirming this exact set of ids.
+	const deleteMessage = (id: string) => {
+		if (readOnly || deletingBranch) return;
+		const preview = previewBranch(history as BranchHistory, id);
+		if (!preview) return;
+		if (preview.running) { toast.error('分支中有正在生成的回复，请先停止或等待结束。'); return; }
+		pendingBranch = { chatId, preview };
+		branchDialogOpen = true;
+	};
+	const confirmBranchDeletion = async () => {
+		if (!pendingBranch || pendingBranch.chatId !== chatId || readOnly || deletingBranch) {
+			throw new Error('No active confirmation');
 		}
-
-		// Update grandchildren's parent
-		grandchildrenIds.forEach((grandchildId) => {
-			if (history.messages[grandchildId]) {
-				history.messages[grandchildId].parentId = parentMessageId;
+		const pending = pendingBranch;
+		const fresh = previewBranch(history as BranchHistory, pending.preview.root);
+		if (!fresh || fresh.running || fresh.ids.length !== pending.preview.ids.length || fresh.ids.some((id,i) => id !== pending.preview.ids[i])) {
+			branchDialogOpen = false;
+			pendingBranch = null;
+			toast.error('对话已改变，未删除任何消息；请重新选择并确认。');
+			throw new Error('Changed branch');
+		}
+		deletingBranch = true;
+		try {
+			if (!$temporaryChatEnabled) {
+				const receipt = (await deleteChatBranch(localStorage.token, pending.chatId, pending.preview.root, pending.preview.ids)).chat.history;
+				if (!receipt?.messages || pending.preview.ids.some((id) => receipt.messages[id])) throw new Error('未收到确认');
 			}
-		});
-
-		// Delete the message and its children
-		[messageId, ...childMessageIds].forEach((id) => {
-			delete history.messages[id];
-		});
-
-		await tick();
-
-		showMessage({ id: parentMessageId });
-
-		// Update the chat
-		await updateChat();
+			if (chatId === pending.chatId && pendingBranch === pending) {
+				// A sibling may have streamed, or the reader switched branches during the request.
+				// Apply only the confirmed deletion to this view, not an older whole-chat snapshot.
+				const local = history as BranchHistory;
+				const remaining = previewBranch(local, pending.preview.root);
+				if (remaining && pending.preview.ids.length === remaining.ids.length
+					&& pending.preview.ids.every((id,i) => remaining.ids[i] === id)) {
+					history = removeLocalBranch(local, pending.preview);
+				} else if (remaining) {
+					toast.info('删除已确认；本地分支随后发生变化，请刷新核对。');
+				}
+				branchDialogOpen = false;
+				pendingBranch = null;
+			}
+		} catch (error) {
+			if (chatId === pending.chatId) {
+				const detail = error && typeof error === 'object' && 'detail' in error ? error.detail : null;
+				toast.error(typeof detail === 'string' ? detail : '删除结果未确认；保留当前内容，请刷新核对后重试。');
+			}
+			throw error; // ConfirmDialog keeps the preview open for retry.
+		} finally {
+			deletingBranch = false;
+		}
 	};
 
 	const triggerScroll = () => {
@@ -454,6 +477,18 @@
 		}
 	};
 </script>
+
+{#if pendingBranch}
+	<ConfirmDialog bind:show={branchDialogOpen}
+		title={pendingBranch.preview.ids.length === 1 ? '删除这条消息？' : '删除从这里开始的分支？'}
+		confirmLabel={`删除 ${pendingBranch.preview.ids.length} 条消息`}
+		closeOnConfirm={false} confirmDisabled={deletingBranch} cancelDisabled={deletingBranch}
+		onConfirm={confirmBranchDeletion}>
+		<p data-delete-branch-preview class="text-sm">
+			本次将删除所选消息及从它延伸的所有后续消息，共 {pendingBranch.preview.ids.length} 条（含 {pendingBranch.preview.questions} 条用户提问）。其他分支保留，不会把回答接到另一条提问下。此操作不能撤销。
+		</p>
+	</ConfirmDialog>
+{/if}
 
 <div class={className}>
 	{#if Object.keys(history?.messages ?? {}).length == 0}

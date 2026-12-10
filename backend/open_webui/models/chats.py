@@ -13,6 +13,7 @@ from open_webui.internal.db import Base, get_db
 from open_webui.models.tags import TagModel, Tag, Tags
 from open_webui.env import SRC_LOG_LEVELS
 from open_webui.utils.chat_snapshot import merge_chat_snapshot
+from open_webui.utils.chat_branch_delete import remove_chat_branch
 from open_webui.utils.image_generation_options import (
     sanitize_chat_payload_image_generation_options,
 )
@@ -754,6 +755,31 @@ class ChatTable:
         except Exception:
             log.exception("ChatTable.update_chat_by_id failed (id=%s)", id)
             return None
+
+    @_one_writer_per_chat
+    def delete_confirmed_branch(self, id: str, user_id: str, root: str, expected: list[str]):
+        # Apply the user's reviewed ids to today's row under a lock, never a stale client snapshot.
+        with get_db() as db:
+            if db.get_bind().dialect.name == "sqlite":
+                # FOR UPDATE is a no-op on SQLite. Reserve the write before taking the preview
+                # snapshot, including when a second process writes this database.
+                db.execute(text("BEGIN IMMEDIATE"))
+            item = db.query(Chat).filter(Chat.id == id, Chat.user_id == user_id).with_for_update().first()
+            if item is None:
+                return None
+            item.chat, _ = remove_chat_branch(item.chat or {}, root, expected)
+            flag_modified(item, "chat")
+            # The message index also accounts for historical model usage. Remove the message
+            # text and auxiliary content, not the recorded model, timestamps or token counts.
+            for start in range(0, len(expected), 300):
+                db.query(ChatMessage).filter(
+                    ChatMessage.chat_id == id, ChatMessage.id.in_(expected[start:start + 300])
+                ).update({ChatMessage.content: "", ChatMessage.meta: None, ChatMessage.parent_id: None},
+                         synchronize_session=False)
+            item.updated_at = self._next_user_chat_timestamp(db, user_id)
+            db.commit()
+            db.refresh(item)
+            return ChatModel.model_validate(item)
 
     def update_chat_composer_state_by_id(
         self, id: str, composer_state: dict

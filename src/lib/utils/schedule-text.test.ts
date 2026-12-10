@@ -82,7 +82,7 @@ describe('buildSchedule', () => {
 
 describe('deliverText', () => {
 	it('names where a result goes', () => {
-		expect(deliverText('telegram:5231')).toBe('发到 Telegram');
+		expect(deliverText('telegram:5231')).toBe('发到 Telegram · 私聊 …5231');
 		expect(deliverText('local')).toBe('只保存在 Hermes');
 		expect(deliverText('origin')).toBe('发回创建它的会话');
 	});

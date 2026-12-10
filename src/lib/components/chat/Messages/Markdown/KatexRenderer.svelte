@@ -1,4 +1,6 @@
 <script lang="ts">
+	import type { i18n as I18n } from 'i18next';
+	import type { Readable } from 'svelte/store';
 	import { getContext, onMount } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import { Copy } from 'lucide-svelte';
@@ -9,7 +11,7 @@
 	import { katexNow, katexReady, loadKatex } from '$lib/utils/katex-loader';
 	import { settings } from '$lib/stores';
 
-	const i18n = getContext('i18n');
+	const i18n = getContext<Readable<I18n>>('i18n');
 
 	export let content: string;
 	export let displayMode: boolean = false;
@@ -26,6 +28,8 @@
 
 		if (copied) {
 			toast.success($i18n.t('Copying to clipboard was successful!'));
+		} else {
+			toast.error($i18n.t('Failed to copy'));
 		}
 	};
 

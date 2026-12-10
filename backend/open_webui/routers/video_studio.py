@@ -18,6 +18,7 @@ or picks again from their earlier ones: ``/music`` lists those.
 
 import asyncio
 import logging
+import re
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
@@ -145,25 +146,50 @@ class MusicFile(BaseModel):
     createdAt: int = 0
 
 
-@router.get("/music", response_model=list[MusicFile])
-async def get_music(limit: int = Query(default=12, ge=1, le=50), user=Depends(get_verified_user)):
-    """The user's own MP3 uploads, newest first (an admin too sees only theirs): the music the
-    workbench can pick again. Each row is one specific upload, even for matching names/sizes."""
+class MusicPage(BaseModel):
+    items: list[MusicFile]
+    next: Optional[str] = None
+
+
+def _music_page(user_id, limit, before=None, q=None):
     with get_db() as db:
-        rows = (
-            db.query(File.id, File.filename, File.meta, File.created_at)
-            .filter(File.user_id == user.id, File.path.isnot(None), File.filename.ilike("%.mp3"))
-            .order_by(File.created_at.desc(), File.id.desc())
-            .limit(limit)
-            .all()
+        rows = db.query(File.id, File.filename, File.meta, File.created_at).filter(
+            File.user_id == user_id, File.path.isnot(None), File.filename.ilike("%.mp3")
         )
-    music = []
-    for row in rows:
+        needle = (q or "").strip()
+        if needle:
+            display = func.coalesce(func.nullif(File.meta["name"].as_string(), ""), File.filename)
+            rows = rows.filter(display.icontains(needle, autoescape=True))
+        if before is not None:
+            match = re.fullmatch(r"([0-9]{1,15}):([A-Za-z0-9_-]{1,128})", before)
+            if not match:
+                raise HTTPException(400, "无效的音乐分页位置，请刷新重试")
+            stamp, key = int(match[1]), match[2]
+            rows = rows.filter(or_(File.created_at < stamp, and_(File.created_at == stamp, File.id < key)))
+        page = rows.order_by(File.created_at.desc(), File.id.desc()).limit(limit + 1).all()
+    items = []
+    for row in page[:limit]:
         meta = row.meta if isinstance(row.meta, dict) else {}
         name = str(meta.get("name") or row.filename)
-        size = int(meta.get("size") or 0)
-        music.append(MusicFile(id=row.id, name=name, size=size, createdAt=int(row.created_at or 0) * 1000))
-    return music
+        items.append(MusicFile(id=row.id, name=name, size=int(meta.get("size") or 0),
+                               createdAt=int(row.created_at or 0) * 1000))
+    last = page[limit - 1] if len(page) > limit else None
+    return MusicPage(items=items, next=f"{last.created_at}:{last.id}" if last else None)
+
+
+@router.get("/music", response_model=list[MusicFile])
+async def get_music(limit: int = Query(default=12, ge=1, le=50), user=Depends(get_verified_user)):
+    """Recent own MP3 uploads, kept for older clients."""
+    return _music_page(user.id, limit).items
+
+
+@router.get("/music/page", response_model=MusicPage)
+async def get_music_page(limit: int = Query(default=24, ge=1, le=50),
+                         before: Optional[str] = Query(default=None, max_length=150),
+                         q: Optional[str] = Query(default=None, max_length=200), user=Depends(get_verified_user)):
+    """Search all earlier uploads, not just names on the first page."""
+    return _music_page(user.id, limit, before, q)
+
 
 
 def _delete_incomplete(freed: int):

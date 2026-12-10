@@ -19,6 +19,7 @@ const api = vi.hoisted(() => ({
 	deleteLibraryVideo: vi.fn(async () => ({ deleted: true, freed: 2048 })),
 	deleteMusicFile: vi.fn(async () => ({ deleted: 1, freed: 1000 })),
 	deleteVideoTask: vi.fn(async () => ({ deleted: true, videos: 1, freed: 4096 })),
+	getMusicPage: vi.fn(),
 	getMusicFiles: vi.fn(async () => [] as any[]),
 	startVideoTask: vi.fn(),
 	getVideoReceipt: vi.fn(),
@@ -147,6 +148,7 @@ beforeEach(() => {
 	api.deleteLibraryVideo.mockClear();
 	api.deleteMusicFile.mockClear();
 	api.deleteVideoTask.mockClear();
+	api.getMusicPage.mockReset();
 	api.getMusicFiles.mockReset();
 	api.getMusicFiles.mockResolvedValue([]);
 	upload.uploadFileReliably.mockReset();
@@ -1758,4 +1760,55 @@ it('the video library distinguishes an unread list from empty and retries just t
 	p.querySelector<HTMLButtonElement>('[data-video-library-retry]')!.click();
 	await vi.waitFor(()=>expect(p.querySelector('[data-video-card="video_42"]')).toBeTruthy());
 	expect(api.startVideoTask).not.toHaveBeenCalled();
+});
+
+describe('video studio read-only recovery and soundtrack picker', () => {
+	it('keeps a cancelled enhancement pending after a lost reply, blocks duplicate starts and only POSTs again on explicit retry', async () => {
+		api.getVideoPage.mockResolvedValue({items: [], next: null});
+		const job = prepJob({status:'running', result:null});
+		prepApi.startStudioPrep.mockResolvedValue(job);
+		prepApi.getStudioPrep.mockResolvedValue(job);
+		prepApi.cancelStudioPrep.mockRejectedValueOnce(new Error('offline'));
+		const page = await mount();
+		await typeIdea(page, '保留原稿'); page.querySelector<HTMLButtonElement>('[data-video-enhance]')!.click(); await sleep(20);
+		page.querySelector<HTMLButtonElement>('[data-studio-prep-cancel]')!.click(); await sleep(20);
+		expect(page.querySelector('[data-studio-cancel-pending]')!.textContent).toContain('仍显示增强在运行');
+		expect(page.querySelector<HTMLButtonElement>('[data-video-start]')!.disabled).toBe(true);
+		page.querySelector('form')!.dispatchEvent(new Event('submit'));
+		expect(api.startVideoTask).not.toHaveBeenCalled();
+		prepApi.cancelStudioPrep.mockResolvedValueOnce({...job,status:'cancelled'});
+		page.querySelector<HTMLButtonElement>('[data-studio-cancel-retry]')!.click(); await sleep(20);
+		expect(page.querySelector('[data-studio-cancel-pending]')).toBeFalsy();
+		expect(page.querySelector<HTMLTextAreaElement>('[data-video-idea]')!.value).toBe('保留原稿');
+		expect(prepApi.startStudioPrep).toHaveBeenCalledTimes(1);
+		expect(prepApi.cancelStudioPrep).toHaveBeenCalledTimes(2);
+	});
+
+	it('finds older tracks, retries a failed next page, and ignores a superseded search response', async () => {
+		api.getVideoPage.mockResolvedValue({items: [], next: null});
+		const tune=(id: string) => ({id,name:id+'.mp3',size:100,createdAt:100});
+		api.getMusicFiles.mockResolvedValue(Array.from({length:6},(_,i)=>tune('recent'+i)));
+		api.getMusicPage.mockResolvedValueOnce({items:[tune('first')],next:'stamp'})
+			.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce({items:[tune('older')],next:null});
+		const page = await mount();
+		expect(page.querySelectorAll('[data-video-music-pick]').length).toBe(6);
+		page.querySelector<HTMLButtonElement>('[data-music-library-toggle]')!.click(); await sleep(20);
+		page.querySelector<HTMLButtonElement>('[data-music-more]')!.click(); await sleep(20);
+		expect(page.querySelector('[data-music-library-pick="first"]')).toBeTruthy();
+		page.querySelector<HTMLButtonElement>('[data-music-retry]')!.click(); await sleep(20);
+		expect(page.querySelector('[data-music-library-pick="older"]')).toBeTruthy();
+		let ack!: (r: unknown) => void;
+		api.getMusicPage.mockImplementationOnce(()=>new Promise(resolve=>{ack=resolve;}))
+			.mockResolvedValueOnce({items:[tune('selected')],next:null});
+		const input=page.querySelector<HTMLInputElement>('[data-music-search]')!;
+		for (const term of ['old','new']) {
+			input.value=term; input.dispatchEvent(new Event('input'));
+			page.querySelector<HTMLButtonElement>('[data-music-search-submit]')!.click(); await sleep(10);
+		}
+		ack({items:[tune('stale')],next:null}); await sleep(15);
+		expect(page.querySelector('[data-music-library-pick="stale"]')).toBeFalsy();
+		page.querySelector<HTMLButtonElement>('[data-music-library-pick="selected"]')!.click(); await sleep(15);
+		expect(page.querySelector('[data-video-music-picked]')!.getAttribute('data-video-music-picked')).toBe('selected');
+		expect(upload.uploadFileReliably).not.toHaveBeenCalled();
+	});
 });

@@ -516,3 +516,20 @@ def test_cloud_cache_retry_ignores_only_an_already_absent_object(tmp_path, monke
     gcs.bucket.exists.return_value = True
     assert gcs.delete_file("gs://bucket/movie.mp4") == 5
     assert not cached.exists()
+
+
+def test_music_pages_search_before_limit_order_ties_and_keep_each_owner_isolated():
+    for i in range(10):
+        _add_file(f"pick-{i}", "pick-a", f"song-{i}.mp3", 80, 40)
+    _add_file("pick-hidden", "pick-b", "unshared.mp3", 50, 100)
+    _add_file("pick-old", "pick-a", "sun_100%.mp3", 32, 10)
+    _add_file("pick-unrelated", "pick-a", "sunX100Y.mp3", 32, 10)
+    client, url = _client("pick-a"), "/api/v1/video-studio/music/page"
+    first = client.get(url, params={"limit": 6}).json()
+    assert [x["id"] for x in first["items"]] == [f"pick-{i}" for i in range(9, 3, -1)]
+    second = client.get(url, params={"before": first["next"], "limit": 6}).json()
+    assert len(second["items"]) == 6 and not second["next"]
+    assert not ({x["id"] for x in first["items"]} & {x["id"] for x in second["items"]})
+    assert [x["id"] for x in client.get(url, params={"q": "_100%"}).json()["items"]] == ["pick-old"]
+    assert not client.get(url, params={"q": "unshared"}).json()["items"]
+    assert client.get(url, params={"before": "bad"}).status_code == 400

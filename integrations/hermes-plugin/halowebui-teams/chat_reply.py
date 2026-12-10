@@ -77,9 +77,10 @@ async def continue_chat(source: Any, owner: str, chat_id: str, text: str, event:
 
     quoted = str(getattr(event, "reply_to_text", "") or "")
     key = f"telegram:{source.chat_id}:{getattr(event, 'message_id', '') or int(time.time())}"
+    marker = re.match(r"^\s*⏳\s*Hermes 请求执行命令 \[([0-9a-f]{32})\]", quoted)
     try:
         started = await asyncio.to_thread(link.chat_reply, owner, chat_id, text, key,
-                                          approval=is_approval_push(quoted))
+                                          approval=is_approval_push(quoted), **({"approval_ref": marker.group(1)} if marker else {}))
     except link.HaloError as exc:
         await remote._say(source, f"⚠️ {exc.message}" + _link_tail(chat_id), event)
         return
@@ -88,9 +89,8 @@ async def continue_chat(source: Any, owner: str, chat_id: str, text: str, event:
     title = clip(started.get("title") or "网页对话", 40)
     kind = started.get("kind")
     if kind == "approval":
-        icon = "⛔" if started.get("choice") == "deny" else "✅"
-        await remote._say(source, f"{icon} 已{started.get('label') or '处理'}：「{title}」里的命令审批。"
-                                  "命令跑完的回答会照常推送到这里。", event)
+        await remote._say(source, f"已提交「{started.get('label') or '处理'}」给「{title}」的这次审批，"
+                                  "以 Hermes 确认结果为准。", event)
         return
     if kind == "steer":
         await remote._say(source, f"➕ 已补充给「{title}」正在回答的这一轮，答好了照常推送到这里。", event)

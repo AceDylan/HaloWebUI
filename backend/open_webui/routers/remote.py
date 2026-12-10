@@ -72,6 +72,7 @@ class ChatReplyForm(BaseModel):
     platform: str = Field(default="telegram", max_length=32)
     # the message replied to is an approval's push: 「允许」 after it ended is not a new turn
     approval: bool = False
+    approval_ref: str = Field(default="", max_length=64)
 
 
 # declared before ``/{kind}``, which would take "chat" for a kind
@@ -98,7 +99,9 @@ async def chat_reply(request: Request, chat_id: str, form: ChatReplyForm,
         approval = pending_approval(chat_id, user.id)
         choice = replies.approval_word(text)
         if approval is not None:
-            if choice is None or answer_approval(chat_id, user.id, choice) is None:
+            if choice and (not form.approval or form.approval_ref != approval.get("approval_ref") or not form.approval_ref):
+                raise HTTPException(status_code=409, detail="这条消息不能确认当前审批；请回复最新审批通知或打开网页核对。")
+            if choice is None or answer_approval(chat_id, user.id, choice, form.approval_ref) is None:
                 left = max(0, int(float(approval.get("deadline") or 0) - time.time()))
                 raise HTTPException(
                     status_code=409,

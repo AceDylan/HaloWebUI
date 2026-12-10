@@ -513,7 +513,7 @@ def _run(monkeypatch, hermes, content="hi", form_extra=None, saved=True):
         for event in emitted
         if event.get("type") == "chat:completion" and event["data"].get("done")
     ]
-    return final[-1], emitted, upserts
+    return final[-1] if final else {}, emitted, upserts
 
 
 def _statuses(emitted):
@@ -554,7 +554,7 @@ def test_a_reply_that_was_not_saved_stays_owed_to_the_next_start(monkeypatch, ca
     with caplog.at_level("ERROR", logger=hermes_agent.log.name):
         final, _emitted, upserts = _run(monkeypatch, hermes, saved=refused)
 
-    assert final["done"] is True and upserts[-1]["done"] is True
+    assert not final and upserts[-1]["done"] is True
     # kept, so resume_inflight_runs picks the run up again after a restart
     assert hermes_agent._load_inflight()["chat-1"]["run_id"] == "run-1"
     assert "NOT saved" in caplog.text and "chat-1" in caplog.text
@@ -729,14 +729,16 @@ def test_an_approval_seen_only_while_polling_is_still_asked(monkeypatch):
     monkeypatch.setattr(hermes_agent, "APPROVAL_RETRY_DELAY_SECONDS", 0)
     monkeypatch.setattr(hermes_agent, "_schedule_approval_webhook",
                         lambda _r, _u, _m, approval: asked.append(approval))
-    # 30s minimum timeout inside _request_approval: make time jump.
+    # The pre-submit GET verifies the waiting approval that the user actually saw.
+    hermes.statuses.insert(1, hermes.statuses[0])
+    # 30s minimum timeout in the approval dialog: make time jump.
     clock = itertools.count(1_000_000, 100)
     monkeypatch.setattr(hermes_agent.time, "time", lambda: float(next(clock)))
     final, _, _ = _run(monkeypatch, hermes)
     assert final["content"] == "done"
     assert asked and asked[0]["description"] == "递归删除"
     approval_posts = [kwargs["json"] for url, kwargs in hermes.posts if url.endswith("/approval")]
-    assert approval_posts == [{"choice": "deny"}]
+    assert approval_posts == [{"choice": "deny", "request_id": "req-1"}]
 
 
 def test_a_shutdown_keeps_the_run_for_the_next_start(monkeypatch):
@@ -789,7 +791,7 @@ def test_a_restart_finishes_the_reply_it_left_behind(monkeypatch):
     monkeypatch.setattr(
         hermes_agent.Chats,
         "upsert_message_to_chat_by_id_and_message_id",
-        lambda chat_id, message_id, payload, **kwargs: upserts.append(payload),
+        lambda chat_id, message_id, payload, **kwargs: upserts.append(payload) or SimpleNamespace(id=chat_id),
     )
     monkeypatch.setattr(hermes_agent, "get_event_emitter", lambda _metadata: event_emitter)
     monkeypatch.setattr(hermes_agent, "_api_key_for_base_url", lambda *_args: "")
@@ -855,7 +857,7 @@ def _recover(monkeypatch, record, outcome, saved=None):
     monkeypatch.setattr(
         hermes_agent.Chats,
         "upsert_message_to_chat_by_id_and_message_id",
-        lambda chat_id, message_id, payload, **kwargs: upserts.append(payload),
+        lambda chat_id, message_id, payload, **kwargs: upserts.append(payload) or SimpleNamespace(id=chat_id),
     )
     monkeypatch.setattr(hermes_agent, "get_event_emitter", lambda _metadata: event_emitter)
     monkeypatch.setattr(hermes_agent, "_api_key_for_base_url", lambda *_args: "")

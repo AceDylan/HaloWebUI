@@ -42,6 +42,7 @@ import time
 from urllib.parse import urlparse, urlunparse
 
 import aiohttp
+from fastapi import HTTPException
 
 from open_webui.env import (
     AIOHTTP_CLIENT_SESSION_SSL,
@@ -474,9 +475,9 @@ def _unregister_run(chat_id: str, run_id) -> None:
         _ACTIVE_RUNS.pop(chat_id, None)
 
 
-# request_id -> the answer to a pending approval given outside the page: a Telegram reply to
+# (user, chat, approval fingerprint) -> the answer to a pending approval given outside the page: a Telegram reply to
 # its push (routers/remote.py). The run waits on it and on the page's dialog, first one wins.
-_REMOTE_APPROVAL_ANSWERS: dict[str, asyncio.Future] = {}
+_REMOTE_APPROVAL_ANSWERS: dict[tuple, asyncio.Future] = {}
 
 
 def pending_approval(chat_id: str, user_id: str) -> dict | None:
@@ -488,19 +489,19 @@ def pending_approval(chat_id: str, user_id: str) -> dict | None:
     approval = entry.get("approval")
     if not isinstance(approval, dict):
         return None
-    future = _REMOTE_APPROVAL_ANSWERS.get(approval.get("request_id"))
+    future = _REMOTE_APPROVAL_ANSWERS.get((user_id, chat_id, approval.get("approval_ref")))
     if future is None or future.done():
         return None
     return dict(approval)
 
 
-def answer_approval(chat_id: str, user_id: str, choice: str) -> dict | None:
+def answer_approval(chat_id: str, user_id: str, choice: str, expected_ref: str) -> dict | None:
     """Answer the pending approval of *chat_id* with *choice* (one of its ``choices``);
     the approval answered, or None when there is none to answer (any more)."""
     approval = pending_approval(chat_id, user_id)
-    if approval is None or choice not in (approval.get("choices") or ()):
+    if not expected_ref or approval is None or expected_ref != approval.get("approval_ref") or choice not in (approval.get("choices") or ()):
         return None
-    future = _REMOTE_APPROVAL_ANSWERS.get(approval["request_id"])
+    future = _REMOTE_APPROVAL_ANSWERS.get((user_id, chat_id, expected_ref))
     if future is None or future.done():
         return None
     future.get_loop().call_soon_threadsafe(
@@ -990,7 +991,7 @@ def _schedule_approval_webhook(request, user, metadata, approval: dict):
 
         def compose():
             remaining = max(0, int(deadline - time.time()))
-            lines = [f"⏳ {APPROVAL_TITLE}", f"{title} - {chat_url}" if title else chat_url, ""]
+            lines = [f"⏳ {APPROVAL_TITLE}" + (f" [{approval['approval_ref']}]" if approval.get("approval_ref") else ""), f"{title} - {chat_url}" if title else chat_url, ""]
             if approval.get("description"):
                 lines.append(str(approval["description"]))
             if approval.get("command"):
@@ -2050,7 +2051,6 @@ async def _await_run_outcome(
     deadline = time.time() + max_seconds
     attempt = 0
     announced = False
-    answered_approvals = set()
     unknown_since = None
     while True:
         status_code, body = await _fetch_run_status(base_url, headers, run_id)
@@ -2071,12 +2071,7 @@ async def _await_run_outcome(
                 and on_approval is not None
                 and isinstance(approval, dict)
             ):
-                key = str(approval.get("request_id") or approval.get("command") or "")
-                if key not in answered_approvals:
-                    answered_approvals.add(key)
-                    await on_approval(approval)
-                    attempt = 0
-                    continue
+                await on_approval(approval)
         if not announced and on_waiting is not None:
             announced = True
             try:
@@ -2354,6 +2349,151 @@ async def _studio_prep_brief(run_payload: dict, metadata: dict, user, emit_statu
     return {**run_payload, "input": studio_prep.fill_brief(run_payload.get("input"), result)}
 
 
+def _approval_ref(run_id: str, event: dict) -> str:
+    """Bind a choice to the exact command presented, not just a chat or a reusable label."""
+    values = [run_id, str(event.get("request_id") or ""), str(event.get("command") or ""),
+              str(event.get("description") or ""), _approval_choices(event)]
+    return hashlib.sha256(json.dumps(values, ensure_ascii=False).encode()).hexdigest()[:32]
+
+
+def _approval_handler(request, user, metadata, base_url, headers, event_emitter, emit_status):
+    """One approval protocol for streaming, reconnection and restart. No stored positive choice
+    is ever replayed. After an uncertain POST read the run first, then ask the human again."""
+    confirmed = set()
+
+    async def _ask_user_sessions(approval_data: dict, deadline: float):
+        """Show the approval dialog in every live tab of the user; the first
+        answer wins. Returns None when no tab answered this round (no tab at
+        all, or none of them has this chat open so the call timed out)."""
+        sids = _approval_target_sids(user.id, metadata.get("session_id"))
+        if not sids:
+            await asyncio.sleep(APPROVAL_RETRY_DELAY_SECONDS)
+            return None
+        payload = {
+            "chat_id": metadata["chat_id"],
+            "message_id": metadata["message_id"],
+            "data": {"type": APPROVAL_EVENT_TYPE, "data": approval_data},
+        }
+        timeout = max(1, min(WEBSOCKET_EVENT_CALLER_TIMEOUT, int(deadline - time.time())))
+        calls = [
+            asyncio.create_task(sio.call("chat-events", payload, to=sid, timeout=timeout))
+            for sid in sids
+        ]
+        answer = None
+        try:
+            for finished in asyncio.as_completed(calls):
+                try:
+                    result = await finished
+                except Exception:
+                    continue
+                if result is not None:
+                    answer = result
+                    break
+        finally:
+            for call in calls:
+                if not call.done():
+                    call.cancel()
+        if answer is None:
+            await asyncio.sleep(APPROVAL_RETRY_DELAY_SECONDS)
+        return answer
+
+    async def handle(run_id, event):
+        request_id = str(event.get("request_id") or "")
+        ref = _approval_ref(run_id, event)
+        if ref in confirmed:
+            return True
+        if not request_id or event.get("run_id", run_id) != run_id:
+            await emit_status("无法核实 Hermes 审批编号；没有提交决定，请在 Hermes 中核对。", False,
+                              action="hermes_approval")
+            return False
+        entry = _ACTIVE_RUNS.get(metadata["chat_id"])
+        if not entry or entry.get("run_id") != run_id or entry.get("user_id") != user.id:
+            return False
+        requested_at = time.time()
+        timeout = max(HERMES_AGENT_APPROVAL_TIMEOUT, 30)
+        deadline = requested_at + timeout
+        choices = _approval_choices(event)
+        data = {"request_id": request_id, "run_id": run_id, "chat_id": metadata["chat_id"],
+                "title": APPROVAL_TITLE, "description": _approval_description_zh(event.get("description") or ""),
+                "command": str(event.get("command") or ""), "choices": choices,
+                "timeout": timeout, "requested_at": requested_at, "approval_ref": ref}
+        waiting = asyncio.get_running_loop().create_future()
+        answer_key = (user.id, metadata["chat_id"], ref)
+        _REMOTE_APPROVAL_ANSWERS[answer_key] = waiting
+        entry["approval"] = {**data, "since": requested_at, "deadline": deadline}
+        ask = None
+        choice = "deny"
+        accepted = False
+        try:
+            await emit_status("等待你批准命令审批...", False, action="hermes_approval")
+            _schedule_approval_webhook(request, user, metadata, data)
+            while time.time() < deadline:
+                ask = asyncio.create_task(_ask_user_sessions(data, deadline))
+                await asyncio.wait({ask, waiting}, return_when=asyncio.FIRST_COMPLETED)
+                if waiting.done():
+                    choice = _normalize_approval_choice(waiting.result(), choices)
+                    break
+                if ask.result() is not None:
+                    choice = _normalize_approval_choice(ask.result(), choices)
+                    break
+
+            # A dialog can remain open while the gateway expires or replaces the request.
+            # Never apply an answer to a successor or retry the POST automatically.
+            code, status = await _fetch_run_status(base_url, headers, run_id)
+            current = (status or {}).get("approval") if isinstance(status, dict) else None
+            if (code == 200 and _matches_run(status, run_id)
+                    and status.get("status") == "waiting_for_approval" and isinstance(current, dict)
+                    and current.get("run_id", run_id) == run_id and _approval_ref(run_id, current) == ref
+                    and _ACTIVE_RUNS.get(metadata["chat_id"]) is entry):
+                try:
+                    timeout_cfg = aiohttp.ClientTimeout(total=15)
+                    async with aiohttp.ClientSession(trust_env=True, timeout=timeout_cfg) as session:
+                        async with session.post(
+                            f"{base_url}/runs/{run_id}/approval", json={"choice": choice, "request_id": request_id},
+                            headers=headers, ssl=AIOHTTP_CLIENT_SESSION_SSL,
+                        ) as response:
+                            accepted = response.status in (200, 204)
+                            if response.status == 200:
+                                try:
+                                    receipt = await response.json()
+                                except (ValueError, aiohttp.ContentTypeError):
+                                    receipt = None
+                                accepted = (isinstance(receipt, dict)
+                                            and receipt.get("accepted", True) is True
+                                            and receipt.get("ok", True) is True and not receipt.get("error")
+                                            and receipt.get("run_id", run_id) == run_id
+                                            and receipt.get("request_id", request_id) == request_id
+                                            and receipt.get("choice", choice) == choice)
+                except (aiohttp.ClientError, TimeoutError, OSError):
+                    log.warning("Hermes approval receipt unavailable run=%s", run_id)
+            if accepted:
+                confirmed.add(ref)
+            text = ({"once": "命令已批准，继续执行...", "session": "命令已批准（本对话内不再询问），继续执行...",
+                     "always": "命令已批准（始终允许），继续执行..."}.get(choice, "命令已拒绝") if accepted
+                    else "未确认本次审批，正在核对 Hermes 状态；不会自动重发决定。")
+            await emit_status(text, accepted, action="hermes_approval")
+            return accepted
+        finally:
+            if ask and not ask.done():
+                ask.cancel()
+            _REMOTE_APPROVAL_ANSWERS.pop(answer_key, None)
+            if not waiting.done():
+                waiting.cancel()
+            if (entry.get("approval") or {}).get("approval_ref") == ref:
+                entry.pop("approval", None)
+            # Close the old prompt even when obsolete; this is NOT a receipt. A verified
+            # still-pending request gets a fresh prompt, never an automatic re-send.
+            try:
+                await event_emitter({"type": APPROVAL_RESOLVED_EVENT_TYPE, "data": {
+                    "request_id": request_id, "run_id": run_id, "confirmed": accepted,
+                    **({"choice": choice} if accepted else {}),
+                }})
+            except Exception:
+                pass
+
+    return handle
+
+
 async def run_hermes_agent(request, form_data, user, metadata, model, events, tasks=None):
     """
     Execute the chat via hermes's runs API, streaming results over the chat
@@ -2400,6 +2540,25 @@ async def run_hermes_agent(request, form_data, user, metadata, model, events, ta
         return await run_mode_dispatch(request, form_data, user, metadata, model_id, mode)
 
     from open_webui.utils.video_library import mark_video_chat
+    from open_webui.tasks import get_task, list_task_ids_by_chat_id, task_metadata
+
+    def existing_task(request_key):
+        chat_id = metadata["chat_id"]
+        for tid in list_task_ids_by_chat_id(chat_id, blocks_completion_only=True):
+            info = task_metadata.get(tid, {})
+            if info.get("kind") != "hermes" or info.get("owner_id") != user.id:
+                continue
+            if info.get("message_id") == metadata["message_id"] and getattr(get_task(tid), "hermes_request_key", None) == request_key:
+                return {"status": True, "task_id": tid}
+            raise HTTPException(409, "这个对话已有 Hermes 回复在运行；请等它结束，再发送这一条。")
+        record = None if is_temporary_chat_id(chat_id) else _load_inflight().get(chat_id)
+        if record:
+            # Terminal reply with a transient final-save failure, or a restart before
+            # its first poll. Reattach only to this owner's recorded ID, never re-launch.
+            if record.get("user_id") == user.id:
+                _start_recovery(request.app, chat_id, record)
+            raise HTTPException(409, "这个对话上一条 Hermes 回复仍待恢复；请在恢复完成后再发送。")
+        return None
 
     if mark_video_chat(metadata["chat_id"], form_data.get("messages")):
         # the sidebar reads its list again: the chat's 视频 mark
@@ -2420,14 +2579,6 @@ async def run_hermes_agent(request, form_data, user, metadata, model, events, ta
     # but Hermes is dispatched before that path. Materialize the current input
     # only; replaying prior images would inflate later turns with base64 data.
     run_payload = _build_run_payload(form_data, metadata, upstream_model_id, user)
-    # Before the run starts, so the reasoning-sync plugin's first model request reads it.
-    if run_payload.get("session_id"):
-        await run_chat_db(
-            remember_chat_effort,
-            run_payload["session_id"],
-            user.id,
-            _hermes_run_options(form_data).get("effort"),
-        )
     run_payload = _materialize_run_input_image_refs(
         run_payload,
         user_id=user.id,
@@ -2449,7 +2600,6 @@ async def run_hermes_agent(request, form_data, user, metadata, model, events, ta
         writes of this run can follow them)."""
         return await run_chat_db(upsert_response_message, message)
 
-    await save_response_message({"model": model_id})
 
     async def _emit_completion(data: dict):
         await event_emitter({"type": "chat:completion", "data": data})
@@ -2469,138 +2619,7 @@ async def run_hermes_agent(request, form_data, user, metadata, model, events, ta
         except Exception:
             pass
 
-    async def _ask_user_sessions(approval_data: dict, deadline: float):
-        """Show the approval dialog in every live tab of the user; the first
-        answer wins. Returns None when no tab answered this round (no tab at
-        all, or none of them has this chat open so the call timed out)."""
-        sids = _approval_target_sids(user.id, metadata.get("session_id"))
-        if not sids:
-            await asyncio.sleep(APPROVAL_RETRY_DELAY_SECONDS)
-            return None
-        payload = {
-            "chat_id": metadata["chat_id"],
-            "message_id": metadata["message_id"],
-            "data": {"type": APPROVAL_EVENT_TYPE, "data": approval_data},
-        }
-        timeout = max(1, min(WEBSOCKET_EVENT_CALLER_TIMEOUT, int(deadline - time.time())))
-        calls = [
-            asyncio.create_task(sio.call("chat-events", payload, to=sid, timeout=timeout))
-            for sid in sids
-        ]
-        answer = None
-        try:
-            for finished in asyncio.as_completed(calls):
-                try:
-                    result = await finished
-                except Exception:
-                    continue
-                if result is not None:
-                    answer = result
-                    break
-        finally:
-            for call in calls:
-                if not call.done():
-                    call.cancel()
-        if answer is None:
-            await asyncio.sleep(APPROVAL_RETRY_DELAY_SECONDS)
-        return answer
-
-    async def _request_approval(session, run_id, event):
-        command = str(event.get("command") or "")
-        description = _approval_description_zh(event.get("description") or "")
-        choices = _approval_choices(event)
-        timeout_seconds = max(HERMES_AGENT_APPROVAL_TIMEOUT, 30)
-        requested_at = time.time()
-        deadline = requested_at + timeout_seconds
-        request_id = str(
-            event.get("request_id") or f"{run_id}:{int(requested_at * 1000)}"
-        )
-        approval_data = {
-            "request_id": request_id,
-            "run_id": run_id,
-            "chat_id": metadata["chat_id"],
-            "title": APPROVAL_TITLE,
-            "description": description,
-            "command": command,
-            "choices": choices,
-            "timeout": timeout_seconds,
-            "requested_at": requested_at,
-        }
-
-        entry = _ACTIVE_RUNS.get(metadata["chat_id"])
-        remote_answer = asyncio.get_running_loop().create_future()
-        _REMOTE_APPROVAL_ANSWERS[request_id] = remote_answer
-        if entry is not None and entry.get("run_id") == run_id:
-            entry["approval"] = {
-                "request_id": request_id,
-                "command": command,
-                "description": description,
-                "since": requested_at,
-                "choices": choices,
-                "deadline": deadline,
-            }
-
-        await _emit_status("等待你批准命令审批...", False, action="hermes_approval")
-        _schedule_approval_webhook(request, user, metadata, approval_data)
-
-        choice = "deny"
-        try:
-            while time.time() < deadline:
-                ask = asyncio.ensure_future(_ask_user_sessions(approval_data, deadline))
-                await asyncio.wait({ask, remote_answer}, return_when=asyncio.FIRST_COMPLETED)
-                if remote_answer.done():
-                    # answered from Telegram (a reply to the approval's push)
-                    ask.cancel()
-                    choice = _normalize_approval_choice(remote_answer.result(), choices)
-                    break
-                result = ask.result()
-                if result is None:
-                    continue
-                choice = _normalize_approval_choice(result, choices)
-                break
-        finally:
-            _REMOTE_APPROVAL_ANSWERS.pop(request_id, None)
-            if not remote_answer.done():
-                remote_answer.cancel()
-            if entry is not None and entry.get("run_id") == run_id:
-                entry.pop("approval", None)
-
-        # Close the dialog in every other tab that still shows it.
-        try:
-            await event_emitter(
-                {
-                    "type": APPROVAL_RESOLVED_EVENT_TYPE,
-                    "data": {"request_id": request_id, "choice": choice},
-                }
-            )
-        except Exception:
-            pass
-
-        try:
-            async with session.post(
-                f"{base_url}/runs/{run_id}/approval",
-                json={"choice": choice},
-                headers=headers,
-                ssl=AIOHTTP_CLIENT_SESSION_SSL,
-            ) as resp:
-                if resp.status >= 400:
-                    body = await resp.text()
-                    log.warning(
-                        f"hermes approval post failed ({resp.status}): {body[:500]}"
-                    )
-        except Exception as e:
-            log.warning(f"hermes approval post error: {e}")
-
-        await _emit_status(
-            {
-                "once": "命令已批准，继续执行...",
-                "session": "命令已批准（本对话内不再询问），继续执行...",
-                "always": "命令已批准（始终允许），继续执行...",
-            }.get(choice, "命令已拒绝"),
-            True,
-            action="hermes_approval",
-        )
-
+    approvals = _approval_handler(request, user, metadata, base_url, headers, event_emitter, _emit_status)
     stop_control = _RunStop(metadata["chat_id"])
 
     run_options = _hermes_run_options(form_data)
@@ -2803,8 +2822,6 @@ async def run_hermes_agent(request, form_data, user, metadata, model, events, ta
             # finished while nobody was looking (the client clears it on open).
             # A temporary chat has no sidebar entry to open.
             temporary = is_temporary_chat_id(metadata["chat_id"])
-            if not temporary and not stopped:
-                mark_unread(metadata["chat_id"], user.id)
             saved = None
             try:
                 saved = await save_response_message(
@@ -2832,12 +2849,17 @@ async def run_hermes_agent(request, form_data, user, metadata, model, events, ta
                 # Not saved (the database refused, or the chat is gone): the reply
                 # lives only in the open tabs now. Keep the in-flight record so the
                 # next start recovers it from hermes; that path drops the record
-                # whatever happens, so this cannot loop.
+                # only after a confirmed save or deletion.
                 log.error(
                     "hermes reply NOT saved chat=%s message=%s run=%s (%d chars); "
                     "in-flight record kept for recovery on restart",
                     metadata["chat_id"], metadata["message_id"], run_id, len(content or ""),
                 )
+                await _emit_completion({"content": content, "hermes_run": run_state})
+                await _emit_status("回复尚未保存；已保留恢复记录，不会重复执行命令。", False, action="hermes_recovering")
+                return
+            if not temporary and not stopped:
+                mark_unread(metadata["chat_id"], user.id)
             try:
                 await _emit_completion(data)
             except Exception as e:
@@ -2848,7 +2870,7 @@ async def run_hermes_agent(request, form_data, user, metadata, model, events, ta
             if stopped:
                 return  # a requested stop is not a completed-answer notification
             # The push links to the chat; a temporary one cannot be reopened.
-            if not temporary:
+            if not temporary and saved is not None:
                 _schedule_completion_webhook(request, user, metadata, title, content)
 
             async def _background_tasks():
@@ -2876,11 +2898,7 @@ async def run_hermes_agent(request, form_data, user, metadata, model, events, ta
                 )
 
             async def _approve_while_polling(approval_event):
-                timeout = aiohttp.ClientTimeout(total=30)
-                async with aiohttp.ClientSession(
-                    trust_env=True, timeout=timeout
-                ) as approval_session:
-                    await _request_approval(approval_session, run_id, approval_event)
+                return await approvals(run_id, approval_event)
 
             outcome = await _await_run_outcome(
                 base_url,
@@ -2952,6 +2970,15 @@ async def run_hermes_agent(request, form_data, user, metadata, model, events, ta
             await _emit_content()
 
         try:
+            # Before the run starts, so the reasoning-sync plugin's first model request reads it.
+            if run_payload.get("session_id"):
+                await run_chat_db(
+                    remember_chat_effort,
+                    run_payload["session_id"],
+                    user.id,
+                    _hermes_run_options(form_data).get("effort"),
+                )
+            await save_response_message({"model": model_id})
             for event in events or []:
                 await _emit_completion(event)
                 await save_response_message({**event})
@@ -3193,7 +3220,8 @@ async def run_hermes_agent(request, form_data, user, metadata, model, events, ta
                                 # would duplicate the answer as a "thinking" block.
                                 pass
                             elif event_type == "approval.request":
-                                await _request_approval(session, run_id, event)
+                                if not await approvals(run_id, event):
+                                    break  # re-read the run before re-prompting
                             elif event_type == "approval.responded":
                                 pass
                             elif event_type == "run.completed":
@@ -3254,8 +3282,16 @@ async def run_hermes_agent(request, form_data, user, metadata, model, events, ta
             _cancel_pending_flush()
             _unregister_run(metadata["chat_id"], run_id)
 
-    task_id, _ = create_task(_run_handler(), id=metadata["chat_id"], owner_id=user.id,
+    request_key = _start_idempotency_key(metadata["message_id"], run_payload)
+    # No await between checking and registering the worker, including the period
+    # before the gateway has allocated an upstream ID. Preserve the original turn.
+    reuse = existing_task(request_key)
+    if reuse:
+        return reuse
+    task_id, task = create_task(_run_handler(), id=metadata["chat_id"], owner_id=user.id,
                              message_id=metadata["message_id"], kind="hermes", remote_stop=stop_control.request)
+    if isinstance(task, asyncio.Task):
+        task.hermes_request_key = request_key
     return {"status": True, "task_id": task_id}
 
 
@@ -3308,6 +3344,20 @@ def _background_request(app):
     )
 
 
+def _recorded_reply_is_absent(chat_id, user_id, message_id) -> bool:
+    """ChatTable reads can return None after transient DB errors. Only a successful
+    owner-scoped query may prove deletion; failures leave the recovery receipt."""
+    from open_webui.internal.db import get_db
+    from open_webui.models.chats import Chat
+    try:
+        with get_db() as db:
+            row = db.query(Chat.chat).filter(Chat.id == chat_id, Chat.user_id == user_id).first()
+            return row is None or message_id not in ((row[0] or {}).get("history") or {}).get("messages", {})
+    except Exception:
+        log.exception("Hermes recovery could not verify stored reply chat=%s", chat_id)
+        return False
+
+
 async def _recover_inflight_run(app, chat_id: str, record: dict, stop_control=None) -> None:
     """Finish a reply whose run was still going when this process stopped."""
     from open_webui.models.users import Users
@@ -3316,10 +3366,17 @@ async def _recover_inflight_run(app, chat_id: str, record: dict, stop_control=No
     message_id = str(record.get("message_id") or "")
     user = Users.get_user_by_id(str(record.get("user_id") or ""))
     base_url = str(record.get("base_url") or "")
-    if not (run_id and message_id and user and base_url):
+    if not (run_id and message_id and record.get("user_id") and base_url):
         _forget_inflight(chat_id, run_id)
         return
-    message = Chats.get_message_by_id_and_message_id(chat_id, message_id) or {}
+    if not user:
+        # User model lookup can also return None on a transient DB error.
+        return
+    message = Chats.get_message_by_id_and_message_id(chat_id, message_id)
+    if not message:
+        if _recorded_reply_is_absent(chat_id, user.id, message_id):
+            _forget_inflight(chat_id, run_id)
+        return
     if message.get("done") or message.get("stoppedByUser") or message.get("stopped"):
         _forget_inflight(chat_id, run_id)
         return
@@ -3334,13 +3391,13 @@ async def _recover_inflight_run(app, chat_id: str, record: dict, stop_control=No
     emitter = get_event_emitter(metadata)
     request = _background_request(app)
 
-    async def _status(description: str, done: bool):
+    async def _status(description: str, done: bool, action="hermes_recovering"):
         try:
             await emitter(
                 {
                     "type": "status",
                     "data": {
-                        "action": "hermes_recovering",
+                        "action": action,
                         "description": description,
                         "done": done,
                     },
@@ -3385,7 +3442,9 @@ async def _recover_inflight_run(app, chat_id: str, record: dict, stop_control=No
     stop_control = stop_control or _RunStop(chat_id, bool(record.get("stop_pending")))
     stop_control.bind(base_url, headers, run_id)
     try:
-        outcome = await _await_run_outcome(base_url, headers, run_id, stop_control=stop_control)
+        approvals = _approval_handler(request, user, metadata, base_url, headers, emitter, _status)
+        outcome = await _await_run_outcome(base_url, headers, run_id, on_approval=lambda event: approvals(run_id, event),
+                                         stop_control=stop_control)
     except asyncio.CancelledError:
         if stop_control.outcome is None:
             _unregister_run(chat_id, run_id)
@@ -3459,19 +3518,22 @@ async def _recover_inflight_run(app, chat_id: str, record: dict, stop_control=No
     saved = None
     try:
         saved = Chats.upsert_message_to_chat_by_id_and_message_id(
-            chat_id, message_id, update, guard_stopped=True, set_current=False
+            chat_id, message_id, update, guard_stopped=True, set_current=False, require_existing=True
         )
     except Exception:
         log.exception(f"hermes recovered reply persist raised chat={chat_id} run={run_id}")
     if saved is not None:
         stop_control.saved.set()
     if saved is None:
+        if _recorded_reply_is_absent(chat_id, user.id, message_id):
+            _forget_inflight(chat_id, run_id)
+            return
         log.error(
             f"hermes recovered reply NOT saved chat={chat_id} message={message_id} run={run_id}"
         )
-    if saved is not None or not stop_control.pending:
-        # A failed write after a stop request is still owed to the chat.
-        _forget_inflight(chat_id, run_id)
+        await _status("回复尚未保存；已保留恢复记录，不会重复执行命令。", False)
+        return
+    _forget_inflight(chat_id, run_id)
     if not update.get("stoppedByUser"):
         mark_unread(chat_id, user.id)
     title = Chats.get_chat_title_by_id(chat_id)
@@ -3501,6 +3563,12 @@ async def _recover_inflight_run(app, chat_id: str, record: dict, stop_control=No
             log.warning(f"hermes recovered reply background tasks failed: {e}")
 
 
+def _start_recovery(app, chat_id, record):
+    control = _RunStop(chat_id, bool(record.get("stop_pending")))
+    return create_task(_recover_inflight_run(app, chat_id, record, control), id=chat_id, kind="hermes",
+                       remote_stop=control.request, owner_id=record.get("user_id"), message_id=record.get("message_id"))
+
+
 def resume_inflight_runs(app) -> int:
     """Pick up every run this process was streaming when it last stopped.
 
@@ -3513,9 +3581,7 @@ def resume_inflight_runs(app) -> int:
             _forget_inflight(chat_id, None)
             continue
         try:
-            control = _RunStop(chat_id, bool(record.get("stop_pending")))
-            create_task(_recover_inflight_run(app, chat_id, record, control), id=chat_id, kind="hermes",
-                        remote_stop=control.request, owner_id=record.get("user_id"), message_id=record.get("message_id"))
+            _start_recovery(app, chat_id, record)
             resumed += 1
         except Exception as e:
             log.warning(f"hermes run recovery for chat {chat_id} failed to start: {e}")

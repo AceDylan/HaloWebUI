@@ -254,12 +254,12 @@ def remote_picture(owner: str, kind: str, run_id: str) -> bytes:
 
 # --- a reply to a HaloWebUI push (chat_reply.py) ---------------------------------------------------
 
-def chat_reply(owner: str, chat_id: str, text: str, key: str, *, approval: bool = False) -> dict:
+def chat_reply(owner: str, chat_id: str, text: str, key: str, *, approval: bool = False, approval_ref: str = "") -> dict:
     """Hand a Telegram reply over to the chat it answers: {"kind": "approval" | "steer" | "chat", ...}
     (``message_id`` of the answer to read back for "chat"). ``approval``: the message replied to is
     an approval's push."""
     body = {"text": text[:8000], "key": key[:512], "platform": "telegram",
-            **({"approval": True} if approval else {})}
+            **({"approval": True, "approval_ref": approval_ref} if approval else {})}
     return call("POST", f"/chat/{chat_id}/reply", owner, body, timeout=60, prefix=REMOTE_PREFIX)
 
 

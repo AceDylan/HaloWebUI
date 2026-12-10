@@ -923,6 +923,7 @@ class ChatTable:
         message: dict,
         guard_stopped: bool = False,
         set_current: bool = True,
+        require_existing: bool = False,
     ) -> Optional[ChatModel]:
         chat = self.get_chat_by_id(id)
         if chat is None:
@@ -934,6 +935,8 @@ class ChatTable:
         history = chat_dict.get("history", {})
         messages = history.setdefault("messages", {})
         existing_message = messages.get(message_id)
+        if require_existing and existing_message is None:
+            return None  # a recovery that finished late must not resurrect a deleted reply
         incoming_stopped = (
             message.get("stopped") is True or message.get("stoppedByUser") is True
         )

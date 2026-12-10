@@ -131,14 +131,14 @@ def test_a_reply_goes_on_in_the_chat_and_its_answer_comes_back(linked, monkeypat
 def test_an_approval_push_is_answered_from_telegram(linked, monkeypatch):
     calls = []
 
-    def reply(owner, chat_id, text, key, approval=False):
-        calls.append((text, approval))
+    def reply(owner, chat_id, text, key, approval=False, approval_ref=""):
+        calls.append((text, approval, approval_ref))
         return {"kind": "approval", "chat_id": chat_id, "title": "清理构建", "choice": "once", "label": "允许（这一次）"}
 
     monkeypatch.setattr(linked.link, "chat_reply", reply)
-    _run(linked, _event("允许", f"⏳ Hermes 请求执行命令\n清理构建 - {URL}\n\n命令: rm -rf build"))
-    assert calls == [("允许", True)]
-    assert linked.sent[-1]["text"].startswith("✅ 已允许（这一次）") and linked.remote.jobs() == {}
+    _run(linked, _event("允许", f"⏳ Hermes 请求执行命令 [{'a' * 32}]\n清理构建 - {URL}\n\n命令: rm -rf build"))
+    assert calls == [("允许", True, "a" * 32)]
+    assert linked.sent[-1]["text"].startswith("已提交「允许（这一次）」") and linked.remote.jobs() == {}
 
 
 def test_what_halowebui_refuses_is_said_with_the_chats_link(linked, monkeypatch):
@@ -162,3 +162,20 @@ def test_a_failed_turn_is_told_and_others_pass_through(linked, monkeypatch):
     assert linked.tg.on_pre_gateway_dispatch(event=_event("继续", "Hermes 的普通回答")) is None
     assert linked.tg.on_pre_gateway_dispatch(event=_event("继续", f"t - {URL}", user="999")) is None
     assert linked.tg.on_pre_gateway_dispatch(event=_event("继续", f"t - {URL}", reply_to=None)) is None
+
+
+@pytest.mark.parametrize("stamp", ["b" * 32, ""])
+def test_approval_handoff_preserves_exact_push_or_leaves_legacy_unbound(linked, monkeypatch, stamp):
+    """Exercise the actual bridge without a real Telegram gateway transport."""
+    captured = []
+    def submit(owner, cid, text, key, *, approval, approval_ref=""):
+        captured.append((owner, cid, approval, approval_ref))
+        return {"kind": "approval", "title": "test", "label": "允许一次"}
+
+    monkeypatch.setattr(linked.link, "chat_reply", submit)
+    source = SimpleNamespace(chat_id=TG_USER, platform=SimpleNamespace(value="telegram"))
+    marker = f" [{stamp}]" if stamp else ""
+    event = SimpleNamespace(message_id="91", reply_to_text=f"⏳ Hermes 请求执行命令{marker}\ntitle - {URL}")
+    asyncio.run(linked.chat_reply.continue_chat(source, OWNER, CHAT, "允许", event))
+    assert captured == [(OWNER, CHAT, True, stamp)]
+    assert "以 Hermes 确认结果为准" in linked.sent[-1]["text"]

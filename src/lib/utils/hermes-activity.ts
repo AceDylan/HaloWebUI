@@ -292,7 +292,9 @@ export const applyHermesChatEvent = (event: ChatEvent | null | undefined) => {
 			const next = runs.map((item) => {
 				if (
 					item.awaiting_approval &&
-					(item.approval?.request_id === data?.request_id || item.chat_id === eventChatId)
+					item.chat_id === eventChatId &&
+					item.approval?.request_id === data?.request_id &&
+					(!data?.run_id || item.run_id === data.run_id)
 				) {
 					changed = true;
 					return { ...item, awaiting_approval: false, approval: null };

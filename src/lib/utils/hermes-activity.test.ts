@@ -213,6 +213,13 @@ describe('applyHermesChatEvent', () => {
 				data: { request_id: 'q1', run_id: 'run-a', command: 'rm -rf x', requested_at: 5 }
 			}
 		});
+		// A delayed close from another run (or a different approval on this run)
+		// must leave the current prompt visible.
+		for (const [run_id, request_id] of [['previous', 'q1'], ['run-a', 'previous']]) {
+			applyHermesChatEvent({
+				chat_id: 'a', data: { type: 'hermes:approval:resolved', data: { run_id, request_id } }
+			});
+		}
 		let runs = get(hermesActiveRuns);
 		expect(runs).toHaveLength(1);
 		expect(runs[0].awaiting_approval).toBe(true);

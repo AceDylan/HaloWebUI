@@ -3328,7 +3328,8 @@
 					shouldCommitMessage = false;
 				} else if (type === 'hermes:approval:resolved') {
 					// Answered from another tab (or timed out server-side).
-					if (hermesApprovalRequest?.request_id === data?.request_id) {
+					if (hermesApprovalRequest?.request_id === data?.request_id &&
+						(!data?.run_id || hermesApprovalRequest?.run_id === data.run_id)) {
 						showHermesApproval = false;
 						hermesApprovalRequest = null;
 						hermesApprovalCallback = null;

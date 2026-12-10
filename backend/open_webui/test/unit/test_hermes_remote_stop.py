@@ -285,3 +285,129 @@ def test_stopped_run_hermes_no_longer_knows_does_not_generate_forever(monkeypatc
         assert outcome == {"status": "lost"}
         assert len(gateway.requests) > 1  # a passing 404 is not enough
     asyncio.run(scenario())
+
+
+def test_two_windows_cannot_replace_a_hermes_run_before_or_after_gateway_launch(monkeypatch, tmp_path):
+    from fastapi import HTTPException
+
+    async def scenario():
+        gateway, user, cid = install(monkeypatch, tmp_path)
+        gateway.launch_gate = asyncio.Event()
+        tid = (await launch(user, cid))["task_id"]
+        worker = tasks.get_task(tid)
+        while not gateway.requests:
+            await asyncio.sleep(0)
+        async def other():
+            return await agent.run_hermes_agent(
+                SimpleNamespace(), {"messages": [{"role": "user", "content": "different"}], "model": "hermes-agent"},
+                user, {"chat_id": cid, "message_id": "other", "session_id": "another-window"},
+                {"id": "hermes-agent"}, [], {})
+        for launched in (False, True):
+            if launched:
+                gateway.launch_gate.set()
+                await asyncio.wait_for(gateway.stream.wait(), 2)
+            # A retransmission of the same turn gets the same in-process handle.
+            assert (await launch(user, cid))["task_id"] == tid
+            with pytest.raises(HTTPException) as conflict:
+                await other()
+            assert conflict.value.status_code == 409
+        assert agent._load_inflight()[cid]["message_id"] == "m"
+        assert sum(url.endswith("/runs") for _, url in gateway.requests) == 1
+        gateway.status = (200, {"status": "completed", "output": "first answer"})
+        await tasks.stop_task(tid)
+        await worker
+        assert Chats.get_message_by_id_and_message_id(cid, "m")["content"] == "first answer"
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("unconfirmed", [503, "timeout", "wrong_receipt", "malformed", "wrong_choice"])
+def test_recovered_command_asks_again_only_after_recheck_and_fresh_human_choice(monkeypatch, tmp_path, unconfirmed):
+    async def scenario():
+        gateway, user, cid = install(monkeypatch, tmp_path)
+        record = {"run_id": "run-first", "message_id": "m", "user_id": user.id, "base_url": "http://fake/v1"}
+        agent._remember_inflight(cid, record)
+        prompt = {"request_id": "req1", "command": "echo hello", "description": "confirm",
+                  "choices": ["once", "deny"]}
+        waiting = (200, {"run_id": "run-first", "status": "waiting_for_approval", "approval": prompt})
+        gateway.after_stop = [waiting] * 4
+        gateway.status = (200, {"run_id": "run-first", "status": "completed", "output": "answer"})
+        emits, choices, receipts = [], [], []
+        async def emit(event):
+            emits.append(event)
+        monkeypatch.setattr(agent, "get_event_emitter", lambda *_: emit)
+        monkeypatch.setattr(agent, "_schedule_approval_webhook", lambda *_: None)
+        monkeypatch.setattr(agent, "_approval_target_sids", lambda *_: ["sid"])
+        monkeypatch.setattr(agent, "RECOVERY_POLL_DELAYS", (0,))
+        async def choose(event, payload, **_):
+            choices.append(payload["data"]["data"]["request_id"])
+            return "once" if len(choices) == 1 else "deny"
+        monkeypatch.setattr(agent.sio, "call", choose)
+        def post(url, *, json, **_):
+            assert url.endswith("/run-first/approval") and json["request_id"] == "req1"
+            receipts.append(dict(json))
+            if len(receipts) == 1:
+                if unconfirmed == "timeout":
+                    raise TimeoutError
+                if unconfirmed == "malformed":
+                    return gateway.Response(200, "unexpected response")
+                if unconfirmed == "wrong_choice":
+                    return gateway.Response(200, {"accepted": True, "choice": "deny"})
+                if unconfirmed == "wrong_receipt":
+                    return gateway.Response(200, {"request_id": "other", "accepted": True})
+                return gateway.Response(unconfirmed, {})
+            return gateway.Response(200, {"accepted": True})
+        monkeypatch.setattr(gateway, "post", post)
+        await agent._recover_inflight_run(SimpleNamespace(state=SimpleNamespace()), cid, record)
+        assert choices == ["req1", "req1"] and [r["choice"] for r in receipts] == ["once", "deny"]
+        status = [e["data"]["description"] for e in emits if e["type"] == "status"]
+        assert any("未确认本次审批" in d for d in status) and not any("命令已批准" in d for d in status)
+        assert [e["data"]["confirmed"] for e in emits if e["type"] == agent.APPROVAL_RESOLVED_EVENT_TYPE] == [False, True]
+        assert Chats.get_message_by_id_and_message_id(cid, "m")["content"] == "answer"
+    asyncio.run(scenario())
+
+
+def test_stale_approval_does_not_send_grant_to_successor(monkeypatch, tmp_path):
+    async def scenario():
+        gateway, user, cid = install(monkeypatch, tmp_path)
+        record = {"run_id": "run-first", "message_id": "m", "user_id": user.id, "base_url": "http://fake/v1"}
+        monkeypatch.setattr(agent, "RECOVERY_POLL_DELAYS", (0,))
+        monkeypatch.setattr(agent, "_approval_target_sids", lambda *_: ["sid"])
+        monkeypatch.setattr(agent.sio, "call", AsyncMock(return_value="always"))
+        monkeypatch.setattr(agent, "_schedule_approval_webhook", lambda *_: None)
+        gateway.after_stop = [(200, {"status": "waiting_for_approval", "approval": {
+            "request_id": rid, "command": cmd, "choices": ["always"]}}) for rid, cmd in
+            [("A", "echo first"), ("B", "echo second")]]
+        gateway.status = (200, {"status": "completed", "output": "done"})
+        await agent._recover_inflight_run(SimpleNamespace(state=SimpleNamespace()), cid, record)
+        assert not any(method == "POST" for method, _ in gateway.requests)
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("persist_error", ["return_none", "raised"])
+def test_recovered_save_failure_not_notified_until_saved(monkeypatch, tmp_path, persist_error):
+    async def scenario():
+        gateway, user, cid = install(monkeypatch, tmp_path)
+        record = {"run_id": "run-first", "message_id": "m", "user_id": user.id, "base_url": "http://fake/v1"}
+        app = SimpleNamespace(state=SimpleNamespace())
+        agent._remember_inflight(cid, record)
+        gateway.status = (200, {"status": "completed", "output": "完整回复"})
+        notices, events = [], []
+        async def emit(event):
+            events.append(event)
+        monkeypatch.setattr(agent, "get_event_emitter", lambda *_: emit)
+        monkeypatch.setattr(agent, "_schedule_completion_webhook", lambda *_: notices.append(cid))
+        save = Chats.upsert_message_to_chat_by_id_and_message_id
+        def not_saved(*args, **kwargs):
+            if persist_error == "raised":
+                raise RuntimeError("temporary write failure")
+            return None
+        monkeypatch.setattr(Chats, "upsert_message_to_chat_by_id_and_message_id", not_saved)
+        await agent._recover_inflight_run(app, cid, record)
+        assert not notices and not any(e["type"] == "chat:completion" for e in events)
+        assert agent._load_inflight()[cid] == record
+        monkeypatch.setattr(Chats, "upsert_message_to_chat_by_id_and_message_id", save)
+        await agent._recover_inflight_run(app, cid, record)
+        assert cid not in agent._load_inflight() and notices == [cid]
+        await agent._recover_inflight_run(app, cid, record)
+        assert notices == [cid] and Chats.get_message_by_id_and_message_id(cid, "m")["content"] == "完整回复"
+    asyncio.run(scenario())

@@ -104,10 +104,10 @@ def test_a_busy_chat_takes_the_reply_into_its_run(client, monkeypatch):
 def _pending_approval(choices=("once", "session", "deny")):
     loop = asyncio.new_event_loop()
     future = loop.create_future()
-    hermes_agent._REMOTE_APPROVAL_ANSWERS["req-1"] = future
+    hermes_agent._REMOTE_APPROVAL_ANSWERS["u1", CHAT, "this-ref"] = future
     hermes_agent._ACTIVE_RUNS[CHAT] = {
         "user_id": "u1", "run_id": "run-1",
-        "approval": {"request_id": "req-1", "command": "rm -rf build", "description": "删除目录",
+        "approval": {"approval_ref": "this-ref", "request_id": "req-1", "command": "rm -rf build", "description": "删除目录",
                      "since": time.time(), "choices": list(choices), "deadline": time.time() + 120},
     }
     return loop, future
@@ -126,7 +126,11 @@ def test_a_reply_answers_the_approval_its_run_waits_on(client, monkeypatch):
         assert not future.done()
         # 「总是允许」 is not offered here: not widened
         assert _reply(client, "总是允许", key="telegram:1:21").status_code == 409
-        answered = _reply(client, "允许！", key="telegram:1:22").json()
+        assert _reply(client, "允许！", key="k-old", approval=True, approval_ref="old-ref").status_code == 409
+        assert _reply(client, "允许！", key="k-no-ref", approval=True).status_code == 409
+        assert _reply(client, "允许！", key="k-unquoted").status_code == 409
+        assert not future.done()
+        answered = _reply(client, "允许！", key="telegram:1:22", approval=True, approval_ref="this-ref").json()
         assert answered["kind"] == "approval" and answered["choice"] == "once" and answered["command"] == "rm -rf build"
         loop.run_until_complete(asyncio.sleep(0))
         assert future.result() == "once"
@@ -189,11 +193,11 @@ def test_remote_approval_answer_wins_over_the_dialog():
         hermes_agent._REMOTE_APPROVAL_ANSWERS.clear()
         hermes_agent._ACTIVE_RUNS.clear()
         future = asyncio.get_running_loop().create_future()
-        hermes_agent._REMOTE_APPROVAL_ANSWERS["r"] = future
-        hermes_agent._ACTIVE_RUNS["c"] = {"user_id": "u", "approval": {"request_id": "r", "choices": ["once", "deny"]}}
+        hermes_agent._REMOTE_APPROVAL_ANSWERS["u", "c", "r"] = future
+        hermes_agent._ACTIVE_RUNS["c"] = {"user_id": "u", "approval": {"approval_ref": "r", "request_id": "r", "choices": ["once", "deny"]}}
         assert hermes_agent.pending_approval("c", "other") is None
-        assert hermes_agent.answer_approval("c", "u", "always") is None  # not offered
-        assert hermes_agent.answer_approval("c", "u", "deny") is not None
+        assert hermes_agent.answer_approval("c", "u", "always", "r") is None  # not offered
+        assert hermes_agent.answer_approval("c", "u", "deny", "r") is not None
         assert await asyncio.wait_for(future, 1) == "deny"
         assert hermes_agent.pending_approval("c", "u") is None  # answered: not again
 

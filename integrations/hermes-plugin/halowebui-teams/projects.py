@@ -38,6 +38,8 @@ EXCLUDE = ":(exclude,glob)**/.halo/**"
 # installing packages leaves behind (members run tests in the worktree).
 JUNK = (EXCLUDE, ":(exclude,glob)**/__pycache__/**", ":(exclude,glob)**/*.py[co]", ":(exclude,glob)**/.pytest_cache/**",
         ":(exclude,glob)**/node_modules/**", ":(exclude,glob)**/.DS_Store")
+# Rebuilt by the next run, so never a reason to keep a released worktree (``clean_shipped``).
+LEFTOVERS = ("__pycache__", ".pytest_cache", ".ruff_cache", ".mypy_cache", ".svelte-kit", ".venv", "node_modules")
 AUTHOR = ("Halo Team", "halo-team@localhost")
 _BRANCH_RE = re.compile(r"^[A-Za-z0-9._/-]{1,120}$")
 PICKER_MAX = 12  # projects offered by the web page's picker
@@ -572,10 +574,11 @@ def clean_shipped(slug: str, team: dict, branch: str, sha: str) -> str:
                 or git(workspace, "merge-base", "--is-ancestor", head.stdout.strip(), sha).returncode):
             return keep_note
         # Check tracked changes (including staged files), and ALL untracked files,
-        # even when the repo's .gitignore would hide them. Preserve ambiguous work.
+        # even when the repo's .gitignore would hide them. Preserve ambiguous work; only what
+        # running tests or installing packages leaves behind does not count.
         dirty = git(workspace, "diff", "--quiet", "HEAD", "--")
-        extra = git(workspace, "ls-files", "--others", "--directory", "--no-empty-directory",
-                    "--", ".", ":(exclude,top).halo")
+        extra = git(workspace, "ls-files", "--others", "--", ".", ":(exclude,top).halo", *JUNK,
+                    *(f":(exclude,glob)**/{name}{rest}" for name in LEFTOVERS for rest in ("", "/**")))
         if dirty.returncode or extra.returncode or extra.stdout:
             return keep_note
 
@@ -585,7 +588,7 @@ def clean_shipped(slug: str, team: dict, branch: str, sha: str) -> str:
         keep = folder / ".halo"
         with tempfile.TemporaryDirectory(prefix="halo-clean-") as tmp:
             ignore = Path(tmp) / "keep.ignore"
-            ignore.write_text("/.halo/\n", encoding="utf-8")
+            ignore.write_text("\n".join(["/.halo/", "*.py[co]", ".DS_Store", *LEFTOVERS, ""]), encoding="utf-8")
             # Keep this copy even if the filesystem fails during restoration.
             saved = None
             if keep.is_symlink():

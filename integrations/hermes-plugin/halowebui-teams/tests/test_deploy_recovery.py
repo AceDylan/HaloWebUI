@@ -342,7 +342,7 @@ def test_other_push_failures_are_not_retried(monkeypatch):
 
 
 @pytest.mark.parametrize("resume", [False, True], ids=["ship", "resume"])
-@pytest.mark.parametrize("late", ["clean", "dirty", "staged", "untracked", "ignored", "commit", "switch", "removal-race"])
+@pytest.mark.parametrize("late", ["clean", "leftovers", "dirty", "staged", "untracked", "ignored", "commit", "switch", "removal-race"])
 def test_ship_only_cleans_work_in_shipped_sha(tmp_path, monkeypatch, resume, late):
     """Real Git, simulate a user's edit after CI, right before normal/resumed cleanup."""
     from halowebui_teams import common
@@ -395,6 +395,11 @@ def test_ship_only_cleans_work_in_shipped_sha(tmp_path, monkeypatch, resume, lat
             (ws / ("notes.local" if late == "ignored" else "new-file")).write_text("unsaved draft")
         elif late == "switch":
             git(ws, "switch", "-qc", "new-work")
+        elif late == "leftovers":  # what the members' test runs leave; this repository ignores none of it
+            for path in ("pkg/__pycache__/a.cpython-311.pyc", ".pytest_cache/v/x", "web/node_modules/d/i.js", ".venv/bin/x"):
+                (ws / path).parent.mkdir(parents=True, exist_ok=True)
+                (ws / path).write_text("generated")
+            (ws / "node_modules").symlink_to(repo)
 
     if late == "removal-race":
         run_git = deploy.projects.git
@@ -409,7 +414,7 @@ def test_ship_only_cleans_work_in_shipped_sha(tmp_path, monkeypatch, resume, lat
     deploy._run_ship("board", profile, "user", cleanup=True, resume=resume)
     assert entry["status"] == "succeeded"  # never replay deployment over skipped cleanup
     assert events.call_args.args == ("board", "deploy_succeeded")
-    cleaned = late == "clean"
+    cleaned = late in {"clean", "leftovers"}
     assert events.call_args.kwargs["cleanup"] == entry["cleanup"] == cleaned
     step, = [s for s in entry["steps"] if s["key"] == "cleanup"]
     assert step["status"] == ("done" if cleaned else "skipped")

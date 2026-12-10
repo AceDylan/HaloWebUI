@@ -36,6 +36,7 @@ ENABLE_AGENT_TEAMS = os.environ.get("ENABLE_AGENT_TEAMS", "true").strip().lower(
 PLAN_TIMEOUT_SECONDS = 240
 CALL_TIMEOUT_SECONDS = 30
 PLANNING_STALE_SECONDS = 600     # a planning row this old lost its background job (restart)
+STARTING_STALE_SECONDS = 120     # an approve this old has no POST left on its way (60 s timeout)
 GOAL_MAX_CHARS = 8000
 FEEDBACK_MAX_CHARS = 2000
 _background: set = set()
@@ -50,7 +51,8 @@ class TeamsError(Exception):
 
 
 class StartUnconfirmed(TeamsError):
-    """The board POST may already have taken effect; do not issue a new team ID."""
+    """The board POST may already have taken effect: it can be repeated for this team's own ID
+    (Hermes returns the board it made), never under a new one."""
 
 
 class HermesTarget:
@@ -707,6 +709,13 @@ async def reconcile(team: AgentTeamModel, target: Optional[HermesTarget]) -> tup
     try:
         snap = await hermes_call(target, "GET", f"/{team.id}")
     except TeamsError as exc:
+        if (exc.status_code in (404, 425) and team.status == "starting" and not scheduled
+                and now - team.updated_at > STARTING_STALE_SECONDS):
+            # Hermes itself says there is no (complete) board and no request is on its way any more:
+            # let the user approve again. Same team ID, so even a late board is reused, not doubled.
+            team = AgentTeams.update(team.id, team.user_id, expect_status=("starting",), status="start_failed",
+                                     expect_updated_at=team.updated_at,
+                                     error="启动没有完成，请重新批准以补齐团队任务") or AgentTeams.get(team.id, team.user_id) or team
         return team, None, exc.detail
     live = snap.get("team") if isinstance(snap, dict) else None
     if live is not None and not isinstance(live, dict):

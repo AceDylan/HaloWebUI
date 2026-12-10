@@ -209,7 +209,7 @@ describe('Image studio run that outlives the page', () => {
 		expect(target.querySelector('[data-image-history-reuse]')).toBeFalsy();
 	});
 
-	it('after a lost filing receipt, reload and retry file the original rows only', async () => {
+	it('after a lost filing receipt, a reload files the original rows on its own, the button is the fallback', async () => {
 		const page = await mount();
 		await until(() => Boolean(page.querySelector('textarea')));
 		const box = page.querySelector('textarea')!;
@@ -224,13 +224,17 @@ describe('Image studio run that outlives the page', () => {
 		expect(localStorage.getItem(PENDING_KEY)).toBeNull();
 		app.$destroy();
 		document.body.innerHTML = '';
+		// Still unreachable on the next visit: tried once on its own, then left to the button.
+		studio.fileImageGeneration.mockRejectedValueOnce(new Error('503'));
+		let reopened = await mount();
+		await until(() => studio.fileImageGeneration.mock.calls.length === 2);
+		await until(() => reopened.querySelector<HTMLButtonElement>('[data-image-archive-retry]')?.disabled === false);
+		expect(reopened.querySelector('[data-image-archive-pending]')?.className).toContain('border-amber-500/20');
 		// Server applied the first filing; the user since deleted all corresponding gallery rows.
 		studio.fileImageGeneration.mockResolvedValueOnce({ created: false, items: [] });
-		let reopened = await mount();
-		await until(() => Boolean(reopened.querySelector('[data-image-archive-retry]')));
 		(reopened.querySelector('[data-image-archive-retry]') as HTMLElement).click();
 		await until(() => !reopened.querySelector('[data-image-archive-retry]'));
-		expect(studio.fileImageGeneration.mock.calls[1]).toEqual(original);
+		expect(studio.fileImageGeneration.mock.calls[2]).toEqual(original);
 		expect(studio.titleImageStudioItems).not.toHaveBeenCalled();
 		expect(studio.upsertImageStudioItems).not.toHaveBeenCalled();
 		app.$destroy();
@@ -238,7 +242,7 @@ describe('Image studio run that outlives the page', () => {
 		reopened = await mount();
 		await sleep(60);
 		expect(reopened.querySelector('[data-image-archive-retry]')).toBeFalsy();
-		expect(studio.fileImageGeneration).toHaveBeenCalledTimes(2);
+		expect(studio.fileImageGeneration).toHaveBeenCalledTimes(3);
 		expect(images.imageGenerations).toHaveBeenCalledTimes(1);
 		expect(images.joinImageGeneration).not.toHaveBeenCalled();
 	});

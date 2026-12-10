@@ -1494,7 +1494,7 @@
 
 	let archiveQueue: ImageArchive[] = [];
 	let archiving = new Set<string>();
-	const fileArchive = async (session: RunSession, entry: ImageArchive, status: 'success' | 'failed', requestTitle = true): Promise<'done' | 'handled' | 'failed'> => {
+	const fileArchive = async (session: RunSession, entry: ImageArchive, status: 'success' | 'failed'): Promise<'done' | 'handled' | 'failed'> => {
 		if (!sameSession(session) || session.ownerId !== entry.ownerId) return 'failed';
 		const { forms, runId } = entry;
 		const galleryRevision = galleryWriteRevision;
@@ -1521,7 +1521,7 @@
 					...generationHistory.filter(item => !ids.has(item.id))
 				].sort((a, b) => b.createdAt - a.createdAt).slice(0, IMAGE_STUDIO_HISTORY_LIMIT);
 			}
-			if (requestTitle && result.created && status === 'success') {
+			if (result.created && status === 'success') {
 				void titleImageStudioItems(session.token, result.items.map(item => item.id)).then(result => {
 					if (!sameSession(session)) return;
 					const titled = new Set(result.ids);
@@ -2068,7 +2068,7 @@
 		archiving = new Set([...archiving, entry.runId]);
 		try {
 			await verifyRunSession(session);
-			const save = await fileArchive(session, entry, 'success', false);
+			const save = await fileArchive(session, entry, 'success');
 			if (sameSession(session) && runView?.id === entry.runId) runView = { ...runView, save };
 		} catch {
 			if (sameSession(session)) toast.error(trText('未能确认归档账号，请刷新后重试。', 'Could not verify the archiving account.'));
@@ -2531,6 +2531,16 @@
 			if (!pageOwner || pageOwner !== get(user)?.id || prepDestroyed) return;
 			void runGeneration(pendingRun, true);
 		}
+
+		// Drawn but not known to be filed (the phone reloaded the page in between): file it on
+		// its own. The server keeps one filing per run; the notice stays only if this fails too.
+		if (archiveQueue.length) {
+			await studioDataLoading.catch(() => undefined);
+			for (const entry of archiveQueue) {
+				if (prepDestroyed || pageOwner !== get(user)?.id) return;
+				await retryArchive(entry);
+			}
+		}
 	});
 
 	/** One enhancement into the box: a fresh one, or (``revision``) the text in the box revised as
@@ -2698,10 +2708,25 @@
 	</div>
 
 	{#each archiveQueue.filter(a => a.ownerId === $user?.id) as entry (entry.runId)}
-		<section role="status" class="mb-2 flex flex-wrap items-center gap-2 rounded-xl border p-3 text-sm" data-image-archive-pending>
-			<span>{trText('已出图，图库保存待确认', 'Image rendered; filing not confirmed')} · {shortId(entry.runId)}</span>
-			<button type="button" class="tm-btn-ghost !text-xs" disabled={archiving.has(entry.runId)}
-				data-image-archive-retry on:click={() => retryArchive(entry)}>{trText('只补存，不重新生成', 'Retry filing without redrawing')}</button>
+		<section
+			role="status"
+			class="mb-2 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-amber-500/20 bg-amber-500/[0.07] px-4 py-3 text-sm text-amber-900 dark:text-amber-100"
+			data-image-archive-pending
+		>
+			<span class="min-w-0 flex-1 basis-56">
+				{trText('图已经画好，还没确认存进图库', 'The image is ready, but not confirmed in the gallery yet')} · {shortId(entry.runId)}
+			</span>
+			<button
+				type="button"
+				class="tm-btn-ghost !text-xs"
+				disabled={archiving.has(entry.runId)}
+				data-image-archive-retry
+				on:click={() => retryArchive(entry)}
+			>
+				{archiving.has(entry.runId)
+					? trText('正在存入图库…', 'Saving…')
+					: trText('存入图库（不重新出图）', 'Save to gallery (no redraw)')}
+			</button>
 		</section>
 	{/each}
 
@@ -3286,7 +3311,7 @@
 						{#if runView}
 							<StatusChip
 								status={chamberLive ? 'running' : runView.render === 'failed' ? 'failed' : 'done'}
-								label={runView.save === 'failed' && runView.render === 'done' ? '已出图，待补存' : runView.render === 'active'
+								label={runView.save === 'failed' && runView.render === 'done' ? '已出图，待入库' : runView.render === 'active'
 									? '渲染中'
 									: runView.render === 'failed'
 										? '失败'

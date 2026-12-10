@@ -77,7 +77,7 @@ async def continue_chat(source: Any, owner: str, chat_id: str, text: str, event:
 
     quoted = str(getattr(event, "reply_to_text", "") or "")
     key = f"telegram:{source.chat_id}:{getattr(event, 'message_id', '') or int(time.time())}"
-    marker = re.match(r"^\s*⏳\s*Hermes 请求执行命令 \[([0-9a-f]{32})\]", quoted)
+    marker = re.match(r"^\s*⏳\s*Hermes 请求执行命令 \[([0-9a-f]{8})\]", quoted)
     try:
         started = await asyncio.to_thread(link.chat_reply, owner, chat_id, text, key,
                                           approval=is_approval_push(quoted), **({"approval_ref": marker.group(1)} if marker else {}))

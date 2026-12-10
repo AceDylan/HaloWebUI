@@ -136,8 +136,8 @@ def test_an_approval_push_is_answered_from_telegram(linked, monkeypatch):
         return {"kind": "approval", "chat_id": chat_id, "title": "清理构建", "choice": "once", "label": "允许（这一次）"}
 
     monkeypatch.setattr(linked.link, "chat_reply", reply)
-    _run(linked, _event("允许", f"⏳ Hermes 请求执行命令 [{'a' * 32}]\n清理构建 - {URL}\n\n命令: rm -rf build"))
-    assert calls == [("允许", True, "a" * 32)]
+    _run(linked, _event("允许", f"⏳ Hermes 请求执行命令 [{'a' * 8}]\n清理构建 - {URL}\n\n命令: rm -rf build"))
+    assert calls == [("允许", True, "a" * 8)]
     assert linked.sent[-1]["text"].startswith("已提交「允许（这一次）」") and linked.remote.jobs() == {}
 
 
@@ -164,7 +164,7 @@ def test_a_failed_turn_is_told_and_others_pass_through(linked, monkeypatch):
     assert linked.tg.on_pre_gateway_dispatch(event=_event("继续", f"t - {URL}", reply_to=None)) is None
 
 
-@pytest.mark.parametrize("stamp", ["b" * 32, ""])
+@pytest.mark.parametrize("stamp", ["b" * 8, ""])
 def test_approval_handoff_preserves_exact_push_or_leaves_legacy_unbound(linked, monkeypatch, stamp):
     """Exercise the actual bridge without a real Telegram gateway transport."""
     captured = []

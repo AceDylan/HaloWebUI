@@ -2,7 +2,13 @@
 import hashlib
 import json
 import sqlite3
+import time
 from contextlib import contextmanager
+
+# A send whose answer never came may or may not have arrived. Not repeated right away, but a notice
+# that stays unsent also holds back every later one of its team: after this long it goes again (at
+# worst the part in doubt shows twice).
+RESEND_AFTER = 180
 
 
 @contextmanager
@@ -12,7 +18,7 @@ def _db(store):
     db = sqlite3.connect(path, timeout=5)
     try:
         db.execute("CREATE TABLE IF NOT EXISTS delivery (key TEXT PRIMARY KEY, ids TEXT NOT NULL, "
-                   "prefix TEXT NOT NULL, state TEXT NOT NULL)")
+                   "prefix TEXT NOT NULL, state TEXT NOT NULL, at INTEGER NOT NULL)")
         db.execute("CREATE TABLE IF NOT EXISTS number (key TEXT PRIMARY KEY, n INTEGER NOT NULL)")
         db.execute("BEGIN IMMEDIATE")
         yield db
@@ -40,15 +46,19 @@ def _prefix(chunks):
 
 
 def reserve(store, key, chunks):
-    """An interrupted in-flight send is uncertain, not permission to send a second copy."""
+    """What to do with a notice now: ``send`` the part after ``ids``, ``done``, or ``uncertain`` (a part
+    is in flight or its answer was lost: wait ``RESEND_AFTER`` before sending it again)."""
+    at = int(time.time())
     with _db(store) as db:
-        row = db.execute("SELECT ids, prefix, state FROM delivery WHERE key=?", (key,)).fetchone()
+        row = db.execute("SELECT ids, prefix, state, at FROM delivery WHERE key=?", (key,)).fetchone()
         ids, prefix, state = (json.loads(row[0]), row[1], row[2]) if row else ([], _prefix([]), "ready")
         if state == "done":
             return "done", ids
-        if state != "ready" or len(ids) >= len(chunks) or prefix != _prefix(chunks[:len(ids)]):
+        if state == "sending" and 0 <= at - row[3] < RESEND_AFTER:
             return "uncertain", ids
-        db.execute("INSERT OR REPLACE INTO delivery VALUES (?,?,?,?)", (key, json.dumps(ids), prefix, "sending"))
+        if len(ids) >= len(chunks) or prefix != _prefix(chunks[:len(ids)]):
+            ids, prefix = [], _prefix([])  # reworded since its first parts went out: whole again
+        db.execute("INSERT OR REPLACE INTO delivery VALUES (?,?,?,?,?)", (key, json.dumps(ids), prefix, "sending", at))
         return "send", ids
 
 

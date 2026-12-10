@@ -1,6 +1,7 @@
 """Stop through the same task and Inbox entry points as a browser. Real task
 registration, chat SQLite writes and recovery file; no network or inference."""
 import asyncio
+import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -369,6 +370,13 @@ def test_recovered_command_asks_again_only_after_recheck_and_fresh_human_choice(
 def test_stale_approval_does_not_send_grant_to_successor(monkeypatch, tmp_path):
     async def scenario():
         gateway, user, cid = install(monkeypatch, tmp_path)
+        named = []
+
+        def post(url, *, json, **_):
+            assert url.endswith("/run-first/approval")
+            named.append(json["request_id"])
+            return gateway.Response(409, {"error": {"code": "approval_not_pending"}})  # as hermes does
+        monkeypatch.setattr(gateway, "post", post)
         record = {"run_id": "run-first", "message_id": "m", "user_id": user.id, "base_url": "http://fake/v1"}
         monkeypatch.setattr(agent, "RECOVERY_POLL_DELAYS", (0,))
         monkeypatch.setattr(agent, "_approval_target_sids", lambda *_: ["sid"])
@@ -379,7 +387,65 @@ def test_stale_approval_does_not_send_grant_to_successor(monkeypatch, tmp_path):
             [("A", "echo first"), ("B", "echo second")]]
         gateway.status = (200, {"status": "completed", "output": "done"})
         await agent._recover_inflight_run(SimpleNamespace(state=SimpleNamespace()), cid, record)
-        assert not any(method == "POST" for method, _ in gateway.requests)
+        assert named == ["A"]  # only the request that was shown is ever named
+    asyncio.run(scenario())
+
+
+def test_parallel_approvals_of_one_run_are_each_answered(monkeypatch, tmp_path):
+    """Parallel steps wait at once: the run's status names only the newest, and says "running"
+    again as soon as one is answered, while the other still waits."""
+    async def scenario():
+        gateway, user, cid = install(monkeypatch, tmp_path)
+        asked = {rid: {"event": "approval.request", "run_id": "run-first", "request_id": rid,
+                       "command": f"echo {rid}", "choices": ["once", "deny"]} for rid in ("A", "B")}
+        lines = [b"data: " + json.dumps(event).encode() + b"\n" for event in
+                 [*asked.values(), {"event": "run.completed", "run_id": "run-first", "output": "both ran"}]]
+        answered = []
+
+        def get(url, **_):
+            if url.endswith("/events"):
+                response = gateway.Response(200, {})
+
+                async def readline():
+                    return lines.pop(0) if lines else b""
+                response.content = SimpleNamespace(readline=readline)
+                return response
+            return gateway.Response(200, {"run_id": "run-first", "status": "running"} if answered else {
+                "run_id": "run-first", "status": "waiting_for_approval", "approval": asked["B"]})
+        launch_post = gateway.post
+
+        def post(url, **kwargs):
+            if not url.endswith("/approval"):
+                return launch_post(url, **kwargs)
+            answered.append((kwargs["json"]["request_id"], kwargs["json"]["choice"]))
+            return gateway.Response(200, {"run_id": "run-first", **kwargs["json"], "resolved": 1})
+        monkeypatch.setattr(gateway, "get", get)
+        monkeypatch.setattr(gateway, "post", post)
+        monkeypatch.setattr(agent, "_approval_target_sids", lambda *_: ["sid"])
+        monkeypatch.setattr(agent.sio, "call", AsyncMock(return_value="once"))
+        monkeypatch.setattr(agent, "_schedule_approval_webhook", lambda *_: None)
+        worker = tasks.get_task((await launch(user, cid))["task_id"])
+        await asyncio.wait_for(worker, 5)
+        assert answered == [("A", "once"), ("B", "once")]
+        assert Chats.get_message_by_id_and_message_id(cid, "m")["content"] == "both ran"
+    asyncio.run(scenario())
+
+
+def test_a_message_queued_behind_a_reply_is_not_refused_as_busy(monkeypatch, tmp_path):
+    async def scenario():
+        gateway, user, cid = install(monkeypatch, tmp_path)
+        busy = []
+
+        async def emit(event):
+            if event.get("type") == "chat:completion" and event["data"].get("done"):
+                busy.append((tasks.list_task_ids_by_chat_id(cid, blocks_completion_only=True), agent._load_inflight()))
+        monkeypatch.setattr(agent, "get_event_emitter", lambda *_: emit)
+        tid = await start(user, cid, gateway)
+        worker = tasks.get_task(tid)
+        gateway.status = (200, {"status": "completed", "output": "answer"})
+        await tasks.stop_task(tid)
+        await worker
+        assert busy == [([], {})]  # when the page hears "done" and sends what waits
     asyncio.run(scenario())
 
 

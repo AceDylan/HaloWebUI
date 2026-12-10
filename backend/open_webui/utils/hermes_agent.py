@@ -2353,7 +2353,7 @@ def _approval_ref(run_id: str, event: dict) -> str:
     """Bind a choice to the exact command presented, not just a chat or a reusable label."""
     values = [run_id, str(event.get("request_id") or ""), str(event.get("command") or ""),
               str(event.get("description") or ""), _approval_choices(event)]
-    return hashlib.sha256(json.dumps(values, ensure_ascii=False).encode()).hexdigest()[:32]
+    return hashlib.sha256(json.dumps(values, ensure_ascii=False).encode()).hexdigest()[:8]
 
 
 def _approval_handler(request, user, metadata, base_url, headers, event_emitter, emit_status):
@@ -2437,13 +2437,17 @@ def _approval_handler(request, user, metadata, base_url, headers, event_emitter,
                     choice = _normalize_approval_choice(ask.result(), choices)
                     break
 
-            # A dialog can remain open while the gateway expires or replaces the request.
-            # Never apply an answer to a successor or retry the POST automatically.
+            # A dialog can remain open while the gateway expires or replaces the request. The POST
+            # names this exact request and hermes refuses one that no longer waits (409), so an
+            # answer never reaches a successor; it is never retried automatically. The run's status
+            # shows only its newest request: parallel steps can have several waiting at once, so
+            # another one there does not make this one stale.
             code, status = await _fetch_run_status(base_url, headers, run_id)
             current = (status or {}).get("approval") if isinstance(status, dict) else None
-            if (code == 200 and _matches_run(status, run_id)
-                    and status.get("status") == "waiting_for_approval" and isinstance(current, dict)
-                    and current.get("run_id", run_id) == run_id and _approval_ref(run_id, current) == ref
+            rewritten = (isinstance(current, dict) and str(current.get("request_id") or "") == request_id
+                         and _approval_ref(run_id, current) != ref)
+            if (code == 200 and _matches_run(status, run_id) and not rewritten
+                    and status.get("status") not in TERMINAL_RUN_STATUSES
                     and _ACTIVE_RUNS.get(metadata["chat_id"]) is entry):
                 try:
                     timeout_cfg = aiohttp.ClientTimeout(total=15)
@@ -2860,13 +2864,14 @@ async def run_hermes_agent(request, form_data, user, metadata, model, events, ta
                 return
             if not temporary and not stopped:
                 mark_unread(metadata["chat_id"], user.id)
+            # Finished from the user's point of view; what follows is
+            # post-processing that must not keep the chat looking busy. Before the tabs
+            # hear it: a queued message is sent at once and must not be refused as busy.
+            set_current_task_blocks_completion(False)
             try:
                 await _emit_completion(data)
             except Exception as e:
                 log.warning(f"hermes completion emit failed: {e}")
-            # Finished from the user's point of view; what follows is
-            # post-processing that must not keep the chat looking busy.
-            set_current_task_blocks_completion(False)
             if stopped:
                 return  # a requested stop is not a completed-answer notification
             # The push links to the chat; a temporary one cannot be reopened.

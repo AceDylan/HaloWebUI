@@ -34,7 +34,22 @@ def test_segmented_notice_after_partial_send(tmp_path, monkeypatch, rejected):
         tg.remember_message("777", 3, {"kind": "done"})
         assert tg.lookup("777", 1)["kind"] == tg.lookup("777", 3)["kind"] == "done"
     else:
-        assert replay() is None and seen == chunks  # never retransmit an ambiguous delivery
+        assert replay() is None and seen == chunks  # an ambiguous delivery is not repeated right away
+        # but it must not hold back the team's later notices for good
+        clock = tg.notice_receipts.time.time() + tg.notice_receipts.RESEND_AFTER + 1
+        monkeypatch.setattr(tg.notice_receipts, "time", NS(time=lambda: clock))
+        assert replay() == replay() == 3 and seen == [*chunks, chunks[1]]
+
+
+def test_a_notice_reworded_between_its_parts_goes_out_whole(tmp_path):
+    from halowebui_teams import notice_receipts as receipts
+
+    store = tmp_path / "messages.json"
+    assert receipts.reserve(store, "k", ["a", "b"]) == ("send", [])
+    receipts.record(store, "k", [1], ["a", "b"], "ready")
+    assert receipts.reserve(store, "k", ["a", "b"]) == ("send", [1])
+    receipts.record(store, "k", [1], ["a", "b"], "ready")
+    assert receipts.reserve(store, "k", ["A", "b"]) == ("send", [])
 
 
 def test_superseded_plan_is_not_sent_but_current_receipt_has_its_revision(monkeypatch):

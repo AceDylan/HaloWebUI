@@ -576,7 +576,7 @@ def test_release_defers_archive_and_notifies_with_terminal_evidence(
         monkeypatch.setattr(projects, "push", lambda *a: None)
         monkeypatch.setattr(deploy, "_wait_for_ci", lambda *a, **kw: ("https://example.test/ci", 123))
         monkeypatch.setattr(deploy, "_run_deploy_command", lambda *a, **kw: None)
-        monkeypatch.setattr(projects, "discard", lambda *a, **kw: calls.append("cleanup"))
+        monkeypatch.setattr(projects, "clean_shipped", lambda *a, **kw: calls.append("cleanup") or "")
 
         def verify(*args):
             calls.append("verify")

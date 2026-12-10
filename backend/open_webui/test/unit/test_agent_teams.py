@@ -76,6 +76,8 @@ class FakeHermes:
         for key, value in self.responses.items():
             if hit(key):
                 return value
+        if (method, path) == ("POST", ""):  # what the plugin answers once the board is made
+            return {"board": "halo-x", "created": True, "tasks": {}}
         return {}
 
 
@@ -1815,9 +1817,11 @@ def test_original_board_receipt_survives_a_manual_lost_start(hermes, monkeypatch
     resp = client.post(base + "/approve")
     assert resp.status_code >= 500 and "待核实" in resp.json()["detail"]
     assert AgentTeams.get(tid, uid).status == "starting"
+    hermes.fail[("GET", tid)] = (404, "not seen")
+    assert client.get(base).json()["team"]["status"] == "starting"  # the POST may still be on its way
     with engine.begin() as conn:
         conn.execute(sa.text("UPDATE agent_team SET updated_at = 1 WHERE id = :id"), {"id": tid})
-    hermes.fail[("GET", tid)] = (404, "not seen")
+    hermes.fail[("GET", tid)] = (502, "Hermes 不可用")
     assert client.get(base).json()["team"]["status"] == "starting"
     del hermes.fail[("GET", tid)]
     live = {"team_id": tid, "board": "original", "phase": "running"}
@@ -1834,6 +1838,26 @@ def test_original_board_receipt_survives_a_manual_lost_start(hermes, monkeypatch
     row = client.get(base).json()["team"]
     assert row["status"] == "running" and row["board"] == "original"
     assert not [c for c in hermes.calls if c[0] != uid]
+
+
+@pytest.mark.parametrize("missing", [404, 425])
+def test_a_start_hermes_never_got_can_be_approved_again_under_the_same_id(hermes, missing):
+    """The gateway was restarting when the plan was approved: not a dead end."""
+    uid = f"manual-start-never-arrived-{missing}"
+    client = _client(uid)
+    tid = _ready_team(client, hermes, uid)
+    base = f"/api/v1/teams/{tid}"
+    hermes.fail[("POST", "")] = (502, "Hermes 网关正在重启")
+    assert client.post(base + "/approve").status_code == 502
+    hermes.fail = {("GET", tid): (missing, "team not found")}
+    assert client.get(base).json()["team"]["status"] == "starting"
+    with engine.begin() as conn:
+        conn.execute(sa.text("UPDATE agent_team SET updated_at = 1 WHERE id = :id"), {"id": tid})
+    team = client.get(base).json()["team"]
+    assert team["status"] == "start_failed" and "重新批准" in team["error"]
+    hermes.fail.clear()
+    assert client.post(base + "/approve").json()["status"] == "running"
+    assert [c[3]["team_id"] for c in hermes.calls if c[1:3] == ("POST", "")] == [tid, tid]
 
 
 def test_delete_checks_the_same_state_in_the_write(hermes, monkeypatch):

@@ -57,8 +57,7 @@ def env(monkeypatch):
 
         def start(request, u, chat, run, *, history=None, api=api):
             starts.append(chat.id)
-            if api is discussions:
-                run["executionId"] = f"fixture-{len(starts)}"
+            run["executionId"] = f"fixture-{len(starts)}"
             api.LIVE[chat.id] = SimpleNamespace(user_id=u.id, run=run, ask=run)
 
         monkeypatch.setattr(api, "_start", start)
@@ -256,7 +255,7 @@ def test_stop_endpoints_refuse_to_confirm_a_missing_worker_handle(env, kind):
     client, starts, _ = env
     detail = client.post(f"/{kind}/", json=BASE[kind]).json()
     cid = detail["id"]
-    target = _stop_target(detail) if kind == "discussions" else None
+    target = _stop_target(detail) if kind == "discussions" else {"execution_id": detail["run"]["executionId"]}
     # The fake run registration has state, but no cancellable task handle.
     receipt = client.post(f"/{kind}/{cid}/stop", json=target).json()
     assert receipt["running"] is True and not receipt["stopped"] and receipt["stop_state"] == "unconfirmed"

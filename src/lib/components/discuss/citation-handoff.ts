@@ -22,12 +22,14 @@ function sourceUrl(value: string): string | null {
 	}
 }
 
-function safeNotePath(p: string) {
+function safeNotePath(p: string, literal: boolean) {
 	return typeof p === 'string' && p.length <= 1024 && p.endsWith('.md') && !Array.from(p).some(isControl)
-		&& !/[\\:|`<>#^[\]]/.test(p) && !p.split('/').some((s) => !s || s === '..' || s === '.');
+		&& (literal ? !/[\\:]/.test(p) : !/[\\:|`<>#^[\]]/.test(p)) && !p.split('/').some((s) => !s || s === '..' || s === '.');
 }
 
-export function citationEvidence(body: string, sources: ResearchSource[] = [], notes: VaultNote[] = []): ArchiveEvidence {
+export function citationEvidence(body: string, sources: ResearchSource[] = [], notes: VaultNote[] = [], target: 'bounded-draft' | 'markdown-export' = 'bounded-draft'): ArchiveEvidence {
+	// A portable Markdown export prints paths as literal code spans, not editable Hub/wiki links.
+	const literal = target === 'markdown-export';
 	const prose = body.split(/(```[\s\S]*?(?:```|$)|`[^`\n]*`)/).filter((_, i) => i % 2 === 0).join('\n');
 	const refs = new Set(Array.from(prose.matchAll(/(?<![\\[])\[(\d{1,2})\](?![(:\]])/g), (m) => Number(m[1])));
 	const evidence: ArchiveEvidence = { web: [], notes: [], background: [], omitted: false };
@@ -65,13 +67,13 @@ export function citationEvidence(body: string, sources: ResearchSource[] = [], n
 		if (!title || !prose.includes(`《${title}》`)) continue;
 		const matches = notes.filter((n) => n.title === title);
 		const n = matches[0];
-		if (!safeNotePath(n.path) || matches.some((m) => m.path !== n.path) || evidence.notes.length >= 24) {
+		if (!safeNotePath(n.path, literal) || matches.some((m) => m.path !== n.path) || evidence.notes.length >= 24) {
 			evidence.omitted = true;
 			continue;
 		}
 		const status = n.verificationStatus;
 		evidence.notes.push({
-			title: short(oneLine(title), 120), path: n.path,
+			title: literal ? title : short(oneLine(title), 120), path: n.path,
 			...(status && matches.every((m) => m.verificationStatus === status) && vaultVerificationLabel(status) ? { verificationStatus: status } : {})
 		});
 	}

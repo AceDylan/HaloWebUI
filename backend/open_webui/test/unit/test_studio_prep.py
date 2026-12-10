@@ -586,3 +586,16 @@ def test_review_answers_are_normalized():
     assert prep.normalize_review({"verdict": "revise", "issues": []})["verdict"] == "pass"
     assert prep.normalize_review({"verdict": "revise", "issues": ["a"] * 20})["issues"] == ["a"] * prep.REVIEW_ISSUES_MAX
     assert prep.normalize_review("garbage") == {"verdict": "pass", "summary": "", "issues": []}
+
+
+def test_cancel_before_first_yield_still_has_terminal_receipt():
+    async def run():
+        job = prep.start_job("cancel-early", kind="image", idea="draft", settings="", research=False,
+                             deeper=False, tools=prep.Tools(ask=Model()))
+        assert prep.cancel_job(job)
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        assert prep.get_job(job.id, "cancel-early").public()["status"] == "cancelled"
+        assert job.ended_at and job.id not in prep._tasks
+
+    asyncio.run(run())

@@ -926,6 +926,17 @@ def test_an_admins_telegram_save_goes_into_the_obsidian_vault(hermes, monkeypatc
     assert body["title"] == "计算器设计" and "# 结论" in body["content"]
     # the web page's key for the same version: one note whichever button was pressed
     assert body["idempotency_key"] == f"team:{team_id}:1700000123:knowledge"
+    complete = "甲" * 31999 + "尾"
+    hermes.responses[("GET", "/conclusion")] = {**CONCLUSION, "markdown": complete}
+    url = f"/api/v1/teams/hermes/teams/{team_id}/knowledge"
+    auth = {"X-Hermes-Key": "k", "X-Halo-Owner": "u-vault"}
+    assert bare.post(url, headers=auth).status_code == 200
+    assert hermes.calls[-1][3]["content"] == complete
+    before = sum(path == "/vault-save" for _, _, path, _, _ in hermes.calls)
+    hermes.responses[("GET", "/conclusion")] = {**CONCLUSION, "markdown": complete + "！"}
+    resp = bare.post(url, headers=auth)
+    assert resp.status_code == 422 and "完整 Markdown" in resp.json()["detail"]
+    assert sum(path == "/vault-save" for _, _, path, _, _ in hermes.calls) == before
 
 
 # --- stage: where the team is, what happens now, how long it may still take ----------------------

@@ -36,6 +36,11 @@ function fixture() {
 		composerTextRevision: 0,
 		activeImageGenerationReferenceFiles: [],
 		selectedModels: ['model'],
+		$models: [{id:'model'}, {id:'other'}],
+		getModelSelectionId:(m: {id:string}) => m.id,
+		getModelChatDisplayName:(m: {id:string}) => m.id,
+		hermesRunActive:false,
+		queueFeatureIntent:()=>'features',
 		findBlockingSelectedModelResolution: () => null,
 		resolveSelectedModel: (value: string) => ({ value, status: 'resolved' }),
 		chatFiles: [],
@@ -48,7 +53,7 @@ function fixture() {
 		hermesOptions: {},
 		multiModelDiscussionEnabled: false,
 		parseWorkCommand: () => null,
-		taskIds: [],
+		taskIds: [] as string[],
 		drainingQueue: false,
 		messageQueue: [] as Queued[],
 		captureFirstMessage: () => null,
@@ -114,6 +119,23 @@ describe('composer submission owns the draft it observed', () => {
 		}
 	);
 
+	it.each(['unchanged','missing','changed tools'])('locks the queued route (%s)', async (scenario) => {
+		const {s} = fixture();
+		s.files=[]; s.taskIds=['busy'];
+		await s.submitPrompt('first');
+		expect(s.messageQueue[0]).toMatchObject({route:{ids:['model'],labels:['model'],discussion:false}});
+		s.selectedModels=['other']; s.taskIds=[];
+		if(scenario === 'missing') s.$models=[{id:'other'}];
+		if(scenario === 'changed tools') s.queueFeatureIntent=()=> 'other-tools';
+		await s.drainQueuedMessage('chat');
+		if(scenario !== 'unchanged') {
+			expect(s.sendPrompt).not.toHaveBeenCalled(); expect(s.messageQueue[0].state).toBe('blocked');
+		} else {
+			expect(s.history.messages.turn).toMatchObject({models:['model']});
+			expect(s.sendPrompt.mock.calls[0][3].queuedRoute.ids).toEqual(['model']);
+			expect(s.selectedModels).toEqual(['other']);
+		}
+	});
 	it('keeps a queued message that fails actual max-files validation; manual retry admits it once', async () => {
 		const { s, a, b } = fixture();
 		s.$config.file = { max_count: 0 };

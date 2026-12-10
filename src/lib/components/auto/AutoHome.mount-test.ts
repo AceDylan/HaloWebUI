@@ -191,3 +191,49 @@ it('says when each way fits, Hermes first, and opens Hermes in its chat', async 
 	await until(() => nav.goto.mock.calls.length === 1);
 	expect(nav.goto.mock.calls[0][0]).toBe('/c/hc1');
 });
+
+describe('installed app system share draft', () => {
+	// Mount the very route declared by the installed app manifest.
+	const owner = { id: 'owner1', role: 'user' };
+	const mountShare = async (search: string) => {
+		const targetUrl = new URL('/auto/share' + search, 'http://localhost');
+		Object.defineProperty(window, 'location', { configurable: true, value: targetUrl });
+		const Page = (await import('../../../routes/(app)/auto/share/+page.svelte')).default;
+		app = new Page({ target });
+		await tick();
+		await wait();
+	};
+	const unmount = () => { app.$destroy(); app = null; target.innerHTML = ''; };
+	const input = () => target.querySelector('[aria-label="问题或任务"]') as HTMLTextAreaElement;
+	it('captures title, text and URL as plain editable content, isolated from ordinary drafts', async () => {
+		stores.user.set(owner);
+		sessionStorage.setItem('halo.auto.draft', JSON.stringify({ question: 'ordinary draft', attachments: [{id:'private-file'}] }));
+		await mountShare('?' + new URLSearchParams({title:'标题', text:'<b>原文</b>', url:'https://example.test/post', q:'not a Hub question'}));
+		expect(input().value).toBe('标题\n\n<b>原文</b>\n\nhttps://example.test/post');
+		expect(api.createAutoRoute).not.toHaveBeenCalled();
+		expect(nav.goto).not.toHaveBeenCalled();
+		const path = nav.replaceState.mock.calls[0][0];
+		expect(path).toMatch(/^\/auto\/share\?draft=[a-f0-9-]+$/);
+		await typeQuestion('请总结这一段，先不联网');
+		unmount();
+		await mountShare(new URL(path, 'http://localhost').search);
+		expect(input().value).toBe('请总结这一段，先不联网');
+		expect(api.createAutoRoute).not.toHaveBeenCalled();
+		await submit();
+		expect(api.createAutoRoute).toHaveBeenCalledTimes(1);
+		expect(api.createAutoRoute.mock.calls[0][1]).toMatchObject({question:'请总结这一段，先不联网', files:[]});
+		expect(JSON.parse(sessionStorage.getItem('halo.auto.draft')!).question).toBe('ordinary draft');
+		unmount();
+		stores.user.set({id:'another'});
+		await mountShare(new URL(path, 'http://localhost').search);
+		expect(input().value).toBe('');
+	});
+	it('preserves a long share for editing but blocks accidental truncated dispatch', async () => {
+		stores.user.set(owner);
+		await mountShare('?text=' + 'a'.repeat(8001));
+		expect(input().value.length).toBe(8001);
+		expect(target.textContent).toContain('精简至 8000');
+		await submit();
+		expect(api.createAutoRoute).not.toHaveBeenCalled();
+	});
+});

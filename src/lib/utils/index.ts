@@ -15,7 +15,7 @@ dayjs.extend(localizedFormat);
 import { WEBUI_BASE_URL } from '$lib/constants';
 import { TTS_RESPONSE_SPLIT } from '$lib/types';
 
-import { buildFormattedCopyHtml } from '$lib/utils/formatted-copy';
+export { copyToClipboard } from './clipboard';
 // (formatted copy: formatted-copy.ts; it no longer loads highlight.js)
 
 //////////////////////////
@@ -381,73 +381,6 @@ export const generateInitialsImage = (name) => {
 export const formatDate = (inputDate) => {
 	const date = dayjs(inputDate);
 	return date.format('YYYY-MM-DD HH:mm:ss');
-};
-
-export const copyToClipboard = async (text, formatted = false) => {
-	if (formatted) {
-		// its own marked (formatted-copy.ts): the global one is shared by the reply renderer's
-		// nested parsing and must not gain these extensions
-		const styledHtml = buildFormattedCopyHtml(text);
-
-		// Create a blob with HTML content
-		const blob = new Blob([styledHtml], { type: 'text/html' });
-
-		try {
-			// Create a ClipboardItem with HTML content
-			const data = new ClipboardItem({
-				'text/html': blob,
-				'text/plain': new Blob([text], { type: 'text/plain' })
-			});
-
-			// Write to clipboard
-			await navigator.clipboard.write([data]);
-			return true;
-		} catch (err) {
-			console.error('Error copying formatted content:', err);
-			// Fallback to plain text
-			return await copyToClipboard(text);
-		}
-	} else {
-		let result = false;
-		if (!navigator.clipboard) {
-			const textArea = document.createElement('textarea');
-			textArea.value = text;
-
-			// Avoid scrolling to bottom
-			textArea.style.top = '0';
-			textArea.style.left = '0';
-			textArea.style.position = 'fixed';
-
-			document.body.appendChild(textArea);
-			textArea.focus();
-			textArea.select();
-
-			try {
-				const successful = document.execCommand('copy');
-				const msg = successful ? 'successful' : 'unsuccessful';
-				console.log('Fallback: Copying text command was ' + msg);
-				result = true;
-			} catch (err) {
-				console.error('Fallback: Oops, unable to copy', err);
-			}
-
-			document.body.removeChild(textArea);
-			return result;
-		}
-
-		result = await navigator.clipboard
-			.writeText(text)
-			.then(() => {
-				console.log('Async: Copying to clipboard was successful!');
-				return true;
-			})
-			.catch((error) => {
-				console.error('Async: Could not copy text: ', error);
-				return false;
-			});
-
-		return result;
-	}
 };
 
 export const compareVersion = (latest, current) => {

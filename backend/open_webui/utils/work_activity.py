@@ -94,6 +94,11 @@ def _desks(user_id: str) -> list[dict]:
     return rows
 
 
+def _origin_platform(origin):
+    # Only expose the platform label, never private origin chat/user IDs.
+    return origin.get("platform") if isinstance(origin, dict) else None
+
+
 def _teams(user_id: str) -> list[dict]:
     from open_webui.models.agent_teams import AgentTeams
 
@@ -101,6 +106,7 @@ def _teams(user_id: str) -> list[dict]:
     for team in AgentTeams.list_working_for_user(user_id, TEAM_LIMIT):
         waiting = team.status == "plan_ready" or team.phase == "attention"
         rows.append({"kind": "team", "id": team.id, "chat_id": team.chat_id, "href": f"/teams/{team.id}",
+                     "source": _origin_platform((getattr(team, "meta", None) or {}).get("origin")),
                      "title": team.title or None,
                      "started_at": team.approved_at or team.created_at,
                      "state": "waiting" if waiting else "running",
@@ -109,6 +115,7 @@ def _teams(user_id: str) -> list[dict]:
     # (``settled``, kept by the team list's reads of Hermes; bounded like the list's own window)
     for team in AgentTeams.list_finishing_for_user(user_id, int(time.time()) - TEAM_FINISHING_SECONDS, TEAM_LIMIT):
         rows.append({"kind": "team", "id": team.id, "chat_id": team.chat_id, "href": f"/teams/{team.id}",
+                     "source": _origin_platform((getattr(team, "meta", None) or {}).get("origin")),
                      "title": team.title or None, "started_at": team.approved_at or team.created_at,
                      "state": "running", "note": "收尾中"})
     return rows
@@ -122,6 +129,7 @@ def _routes(user_id: str) -> list[dict]:
         question = str(((route.get("data") or {}).get("input") or {}).get("question") or "")
         origin = (route.get("data") or {}).get("origin") or {}
         rows.append({"kind": "auto", "id": route["id"], "chat_id": origin.get("chatId"),
+                     "source": _origin_platform((route.get("data") or {}).get("remote")),
                      "href": f"/c/{origin['chatId']}" if origin.get("chatId") else f"/auto?request={route['id']}",
                      "title": " ".join(question.split())[:80] or None,
                      "started_at": route["created_at"], "state": "running"})

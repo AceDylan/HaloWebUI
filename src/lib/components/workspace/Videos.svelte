@@ -46,7 +46,7 @@
 		videoPoster,
 		getVideoTask,
 		getVideoReceipt,
-		getVideoTasks,
+		getVideoTaskPage,
 		startVideoTask,
 		stopVideoTask,
 		videoTaskCovering,
@@ -57,13 +57,13 @@
 		type VideoStartForm,
 		type VideoTask
 	} from '$lib/apis/video-studio';
+	import { loadVideoTaskSnapshot } from './video-task-snapshot';
 	import { uploadFileReliably } from '$lib/utils/reliable-upload';
 	import ConfirmDialog from '$lib/components/common/ConfirmDialog.svelte';
 	import { isHermesAgentModel } from '$lib/utils/hermes';
 	import { formatFileSize } from '$lib/utils';
 	import { HANDOFF_TEXT_MAX, takeHandoff, type Handoff, type HandoffOrigin } from '$lib/utils/handoff';
 	import {
-		cancelStudioPrep,
 		getStudioPrep,
 		getStudioFlow,
 		startStudioPrep,
@@ -108,6 +108,9 @@
 	import LoadMore from '$lib/components/common/LoadMore.svelte';
 	import Modal from '$lib/components/common/Modal.svelte';
 	import UploadProgress from '$lib/components/common/UploadProgress.svelte';
+	import { createStudioCancel } from '$lib/utils/studio-cancel';
+	import MusicLibraryPicker from './MusicLibraryPicker.svelte';
+	import StudioCancelNotice from '$lib/components/common/StudioCancelNotice.svelte';
 	import StudioPrepPanel from '$lib/components/common/StudioPrepPanel.svelte';
 	import Sparkles from '$lib/components/icons/Sparkles.svelte';
 	import SidebarModeIcon from '$lib/components/layout/Sidebar/SidebarModeIcon.svelte';
@@ -170,6 +173,21 @@
 	let music: Music | null = null;
 	let musicInput: HTMLInputElement;
 	let recentMusic: MusicFile[] = [];
+	let recentLoading = false;
+	let recentError = false;
+	let recentRevision = 0;
+	const loadRecentMusic = async () => {
+		if (!sameOwner()) return;
+		const rev = ++recentRevision;
+		recentLoading = true;
+		recentError = false;
+		try {
+			const list = await getMusicFiles(localStorage.token, 6);
+			if (!destroyed && sameOwner() && recentRevision === rev) recentMusic = list;
+		} catch {
+			if (!destroyed && sameOwner() && recentRevision === rev) recentError = true;
+		} finally { if (recentRevision === rev) recentLoading = false; }
+	};
 
 	// ---- 提示词增强 ------------------------------------------------------------------------------
 	let prepJob: StudioPrepJob | null = null;
@@ -178,18 +196,37 @@
 	let prepStarting = false;
 	let resuming = false;
 	let destroyed = false;
-	$: preparing = resuming || prepStarting || prepJob?.status === 'running';
+	let prepFollowEpoch = 0;
+	const cancelReceipt = createStudioCancel('video', () => !destroyed && sameOwner() ? draftOwner : '',
+		() => localStorage.token, message => { prepJob = null; rememberJob(null); toast.info(message); });
+	$: preparing = !!$cancelReceipt || resuming || prepStarting || prepJob?.status === 'running';
 	// 视频剧本流程 (设置 → 界面 → 对话): who writes / reviews the script; 'user' approval: 开始制作
 	// first writes it into the box, the user changes it (by hand or by asking) and 开始制作 again
 	// is the go-ahead
 	let scriptFlow: StudioFlow | null = null;
 	let flowReadFailed = false;
 	let scriptFeedback = '';
+	let scriptMode: 'flow' | 'original' = 'flow';
+	let originalEdit: string | null = null, enhancedEdit: string | null = null;
+	let reviewedOriginal = '';
+	$: useOriginal = !isMv && scriptMode === 'original';
+	function selectScript(mode: 'flow' | 'original') {
+		if (scriptMode === mode || preparing || starting || launch || badReceipt) return;
+		if (prepared) {
+			if (mode === 'original') { enhancedEdit = idea; idea = originalEdit ?? prepared.original; }
+			else { originalEdit = idea; idea = enhancedEdit ?? prepared.result.idea; }
+		}
+		reviewedOriginal = '';
+		scriptMode = mode;
+	}
+	function resetScriptChoice() {
+		scriptMode = 'flow'; reviewedOriginal = ''; originalEdit = enhancedEdit = null;
+	}
 	const SCRIPT_FEEDBACK_MAX = 2000;
 	// A slow or unavailable settings response is not permission to skip script approval.
 	$: waitingForFlow = !isMv && !scriptFlow && !flowReadFailed;
 	$: approveFirst = !isMv && scriptFlow?.approval !== 'auto';
-	$: scriptPending = approveFirst && (!prepared || prepStale);
+	$: scriptPending = approveFirst && !useOriginal && (!prepared || prepStale);
 	$: flowSummaryWriter = flowName(scriptFlow?.writer) || prepared?.result.by || 'gpt-chat';
 	$: if (prepared && !idea.trim()) prepared = null;
 	// a newer pick wins over an older upload or length reading still going
@@ -223,7 +260,8 @@
 	$: briefOptions = {
 		...prepSettings,
 		...(isMv ? { musicFit: 'full' as const, lyrics } : {}),
-		prep: prepared
+		...(useOriginal ? { scriptSource: 'original' as const } : {}),
+		prep: !useOriginal && prepared
 			? {
 					original: prepared.original,
 					stale: prepStale,
@@ -238,17 +276,19 @@
 		...ready.map((a) => ({ id: a.id, name: a.name, type: a.kind === 'image' ? 'image' as const : 'file' as const })),
 		...(musicReady ? [{ id: musicReady.id, name: musicReady.name, type: 'file' as const }] : [])
 	];
+	$: originalKey = JSON.stringify([brief, sentFiles, ideaNote]);
+	$: if (reviewedOriginal && reviewedOriginal !== originalKey) reviewedOriginal = '';
 	$: lengthSummary = followsMusic
 		? `跟音乐${music?.seconds ? ` ${clockLabel(music.seconds)}` : ''}`
 		: `约 ${settings.seconds} 秒`;
 	$: maker = VIDEO_MAKERS.find((m) => m.key === settings.maker) ?? VIDEO_MAKERS[0];
 	$: place = VIDEO_PLACES.find((p) => p.key === settings.place) ?? VIDEO_PLACES[0];
 	$: activeVoiceLabel = settings.voice ? `配音 · ${VIDEO_VOICES.find((v) => v.key === settings.voice)?.label ?? '自动'}` : '不配音';
-	$: launchNodes = videoLaunchNodes({ mv: isMv, flow: scriptFlow, maker, place });
+	$: launchNodes = videoLaunchNodes({ mv: isMv, original: useOriginal, flow: scriptFlow ?? (flowReadFailed ? { approval: 'user' } : null), maker, place });
 	// what 开始制作 will do (the read-outs beside it say with what)
 	$: nextStep = isMv
 		? '动画 MV（画风随歌、形式自动）· 跟歌一样长 · 同时记成一个对话'
-		: `${scriptPending ? '先写剧本给你确认，确定后再制作' : !prepared || prepStale ? '开始后先增强需求再制作' : '按框里的需求制作'} · ${settings.rhythm && settings.rhythm !== 'auto' ? '使用所选剪辑节奏，画风按剧本自动选' : '做法、节奏与画风按剧本自动选'} · 同时记成一个对话`;
+		: `${useOriginal ? (approveFirst ? '确认原稿后制作，不再增强' : '按原脚本制作，不再增强') : scriptPending ? '先写剧本给你确认，确定后再制作' : !prepared || prepStale ? '开始后先增强需求再制作' : '按框里的需求制作'} · ${settings.rhythm && settings.rhythm !== 'auto' ? '使用所选剪辑节奏，画风按剧本自动选' : '做法、节奏与画风按剧本自动选'} · 同时记成一个对话`;
 	$: liveTasks = tasks.filter((t) => videoTaskLive(t)).length;
 
 	// 家里电脑在不在线: read when the page opens, when returning to the tab (>=30 s throttle), or on click;
@@ -313,6 +353,9 @@
 			const d = JSON.parse(sessionStorage.getItem(draftKey()) || 'null');
 			if (!d || d.v !== 1 || typeof d.idea !== 'string') return;
 			idea = d.idea;
+			scriptMode = d.scriptMode === 'original' ? 'original' : 'flow';
+			originalEdit = typeof d.originalEdit === 'string' ? d.originalEdit : null;
+			enhancedEdit = typeof d.enhancedEdit === 'string' ? d.enhancedEdit : null;
 			ideaNote = $user?.role === 'admin' && validIdeaPath(d.ideaNote) ? d.ideaNote : '';
 			scriptFeedback = typeof d.feedback === 'string' ? d.feedback : '';
 			lyrics = typeof d.lyrics === 'string' ? d.lyrics : '';
@@ -339,7 +382,7 @@
 				lastWrittenDraft = null;
 				return;
 			}
-			const next = JSON.stringify({ v: 1, idea, ideaNote, prepared, feedback: scriptFeedback, lyrics, origin,
+			const next = JSON.stringify({ v: 1, idea, ideaNote, prepared, scriptMode, originalEdit, enhancedEdit, feedback: scriptFeedback, lyrics, origin,
 				settings: JSON.parse(serializeVideoSettings(settings)), files, music: song, missing });
 			if (next !== lastWrittenDraft) sessionStorage.setItem(draftKey(), next);
 			lastWrittenDraft = next;
@@ -359,18 +402,20 @@
 	/** The job read until it ends; its text into the box when it is done. Returns how it ended
 	 * ('stopped': cancelled here, or the page went away). */
 	const followPrep = async (job: StudioPrepJob, original: string, fingerprint: string): Promise<'done' | 'failed' | 'stopped'> => {
+		const epoch = ++prepFollowEpoch;
 		prepJob = job;
 		const ended = await waitForPrep(localStorage.token, job, {
 			onUpdate: (current) => {
-				if (prepJob?.id === job.id) prepJob = current;
+				if (epoch === prepFollowEpoch && prepJob?.id === job.id) prepJob = current;
 			},
-			stopped: () => destroyed || prepJob?.id !== job.id
+			stopped: () => destroyed || epoch !== prepFollowEpoch || prepJob?.id !== job.id
 		});
-		if (destroyed || prepJob?.id !== job.id) return 'stopped';
+		if (destroyed || epoch !== prepFollowEpoch || prepJob?.id !== job.id) return 'stopped';
 		rememberJob(null);
 		if (ended.status === 'cancelled') return 'stopped';
 		if (ended.status === 'done' && ended.result) {
 			prepared = { result: ended.result, original, model: ended.model, fingerprint };
+			originalEdit = enhancedEdit = null;
 			idea = ended.result.idea;
 			prepJob = null;
 			return 'done';
@@ -426,10 +471,9 @@
 	};
 
 	const cancelPrep = () => {
-		const job = prepJob;
-		prepJob = null;
-		rememberJob(null);
-		if (job?.id) void cancelStudioPrep(localStorage.token, job.id).catch(() => {});
+		if (!prepJob?.id) return;
+		prepFollowEpoch++;
+		cancelReceipt.begin(prepJob.id, idea);
 	};
 
 	const undoPrep = () => {
@@ -566,6 +610,7 @@
 			item.uploading = false;
 			delete item.progress;
 			music = item;
+			recentRevision++; recentLoading = recentError = false;
 			recentMusic = [
 				{ id: stored.id, name: file.name, size: file.size, createdAt: Date.now() },
 				...recentMusic.filter((m) => m.id !== stored.id)
@@ -587,6 +632,7 @@
 	 * browser never opens two concurrent range requests for the same URL (which hits Chromium's
 	 * 20 s HTTP cache lock timeout and makes a second probe time out). */
 	const pickMusic = (picked: MusicFile) => {
+		if (!sameOwner()) return;
 		dropMusic();
 		const key = musicPick;
 		music = {
@@ -698,6 +744,7 @@
 		}
 		persistDraft();
 		if (entry.draftHash && draftHash(lastWrittenDraft ?? null) === entry.draftHash) {
+			resetScriptChoice();
 			ideaNote = idea = lyrics = scriptFeedback = '';
 			prepared = null;
 			origin = null;
@@ -764,11 +811,15 @@
 		// Enter/Ctrl+Enter on an edited draft must not resend an older submission.
 		if (badReceipt || launch) return;
 		if (blocked || !hermes) return;
+		if (useOriginal && approveFirst && reviewedOriginal !== originalKey) {
+			reviewedOriginal = originalKey;
+			return; // An explicit second confirmation, never a write or a charge.
+		}
 		saveSettings();
 		const snapshot = { ...briefOptions, idea, ideaNote: $user?.role === 'admin' ? ideaNote : '' };
 		const clickKey = globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 		const snapshotFiles = sentFiles;
-		const needsPrep = !isMv && (!prepared || prepStale);
+		const needsPrep = !isMv && !useOriginal && (!prepared || prepStale);
 		const requestIdea = videoPrepIdea(idea, snapshot.prep);
 		if (needsPrep && requestIdea.length > 6000) { toast.error('需求较长，请精简后再增强'); return; }
 		if (fitVideoBrief({ ...snapshot, prepJob: needsPrep ? 'a'.repeat(32) : null }, HANDOFF_TEXT_MAX).length > HANDOFF_TEXT_MAX) {
@@ -827,6 +878,12 @@
 	// ?task=<chat id>: the chat's card led here; that task is shown with a ring
 	let focusTask = '';
 	let showTaskHistory = false;
+	let historyShown = TASKS_SHOWN;
+	let tasksIndexed = false;
+	let taskAnchor: string | null = null;
+	let taskNotice = '';
+	let focusMissing = false;
+	let readingTasks = false;
 	// Keep work that needs attention visible; finished tasks remain available on demand.
 	$: historyTasks = tasks.filter(
 		(t) => (t.state === 'done' || t.state === 'stopped') && t.chatId !== focusTask
@@ -844,33 +901,38 @@
 	};
 
 	let taskRead = 0;
-	const loadTasks = async (): Promise<void> => {
+	const loadTasks = async (rescan = false): Promise<void> => {
 		const read = ++taskRead;
 		const before = tasks;
+		const token = localStorage.token;
+		const current = () => !destroyed && read === taskRead && sameOwner();
+		readingTasks = true;
 		try {
-			const list = await getVideoTasks(localStorage.token, TASKS_SHOWN);
-			if (destroyed || read !== taskRead) return;
-			// the task the chat led to stays in view even when it is older than the list
-			const focused =
-				focusTask && !list.some((t) => t.chatId === focusTask)
-					? await getVideoTask(localStorage.token, focusTask).catch(() => null)
-					: null;
-			if (destroyed || read !== taskRead) return;
+			const result = await loadVideoTaskSnapshot(before, rescan ? null : taskAnchor, focusTask,
+				cursor => getVideoTaskPage(token, cursor), id => getVideoTask(token, id), current);
+			if (!result || !current()) return;
+			const list = result.tasks;
 			// A start/stop/delete receipt replaced our snapshot while this GET was in flight.
 			// Keep the confirmed cards and read the list again; never replay the action.
-			if (tasks !== before) return loadTasks();
+			if (tasks !== before) return loadTasks(rescan);
 			const received = list.some((t) => {
 				const previous = tasks.find((o) => o.chatId === t.chatId);
 				return (previous && previous.state !== 'done' && t.state === 'done') ||
 					t.videos.some((v) => !previous?.videos.some((o) => v.id === o.id));
 			});
-			tasks = focused ? [...list, focused] : list;
+			tasks = list;
+			tasksIndexed = true;
+			taskAnchor = result.anchor;
+			focusMissing = result.focusMissing;
+			taskNotice = result.partial ? '部分任务暂时无法读取，列表可能不完整。' : '';
 			// Imported versions belong in the library even before their final report.
 			if (received && libraryLoaded) void refreshCovers(true);
 			else if (libraryLoaded && list.some((t) => t.videos.some((v) => videos.some((o) => o.id === v.id && o.coverStatus !== v.coverStatus))))
 				void refreshCovers(false, list.flatMap(t => t.videos.filter(v => videos.some(o => o.id === v.id && o.coverStatus !== v.coverStatus)).map(v => v.id)));
 		} catch (error) {
-			if (!destroyed && read === taskRead) console.warn('video tasks unavailable', error);
+			if (current()) taskNotice = '暂时读不到制作任务，不能据此判断是否还在运行。';
+		} finally {
+			if (read === taskRead) readingTasks = false;
 		}
 		if (!destroyed && read === taskRead) watchTasks();
 	};
@@ -894,7 +956,7 @@
 	// back on this tab: refresh live tasks and throttled PC status
 	const onVisibility = () => {
 		if (document.visibilityState !== 'visible') return;
-		if (tasks.some(videoTaskLive)) void loadTasks();
+		void loadTasks(true);
 		void refreshPcStatus();
 	};
 
@@ -910,6 +972,9 @@
 	let next: string | null = null;
 	let loadingMore = false;
 	let libraryLoaded = false;
+	let libraryRead = 0;
+	let libraryError = false;
+	let libraryLoading = false;
 	let query = '';
 	let asked = '';
 	let searchTimer: ReturnType<typeof setTimeout> | null = null;
@@ -931,18 +996,21 @@
 	};
 
 	const loadFirst = async () => {
-		const q = query.trim();
+		const q = query.trim(), read = ++libraryRead;
+		if (q !== asked) { videos = []; next = null; }
 		asked = q;
+		libraryError = false;
+		libraryLoading = true;
+		const current = () => !destroyed && read === libraryRead && query.trim() === q && sameOwner();
 		try {
 			const page = await getVideoPage(localStorage.token, { limit: PAGE, q });
-			if (asked !== q) return; // a newer search went out meanwhile
+			if (!current()) return;
 			videos = page.items;
 			next = page.next;
-		} catch (error) {
-			console.warn('video library unavailable', error);
-			toast.error('视频库读取失败');
+		} catch {
+			if (current()) libraryError = true;
 		} finally {
-			libraryLoaded = true;
+			if (read === libraryRead && !destroyed) { libraryLoading = false; libraryLoaded = true; }
 		}
 	};
 
@@ -1054,6 +1122,7 @@
 			try {
 				const res = await deleteMusicFile(localStorage.token, m.id);
 				recentMusic = recentMusic.filter((r) => r.id !== m.id);
+				recentRevision++; recentLoading = false;
 				if (music?.id === m.id) dropMusic();
 				toast.success(`已删除${freedLabel(res.freed)}`);
 			} catch (error) {
@@ -1124,6 +1193,7 @@
 
 	const discardDraft = () => {
 		if (preparing || starting || uploading || validatingMusic || music?.uploading) return;
+		resetScriptChoice();
 		ideaNote = idea = lyrics = scriptFeedback = '';
 		prepared = origin = null;
 		prepJob = null;
@@ -1171,10 +1241,12 @@
 		// Work handed over from a chat or another mode (the dock, 「交给…」): the draft is the idea,
 		// its files the attachments, its conversation background the brief keeps.
 		readDraft();
+		const pendingCancel = cancelReceipt.restore();
+		if (pendingCancel && !idea.trim()) idea = pendingCancel.original;
 		const incoming = takeHandoff(typeof sessionStorage === 'undefined' ? null : sessionStorage, 'video', { ownerId: draftOwner });
-		if (incoming && restoredDraft) incomingChoice = incoming;
+		if (incoming && (restoredDraft || pendingCancel)) incomingChoice = incoming;
 		else if (incoming) useIncoming(incoming);
-		if (!incoming || incomingChoice) void resumePrep();
+		if (!pendingCancel && (!incoming || incomingChoice) && scriptMode !== 'original') void resumePrep();
 		draftReady = true;
 		syncLaunch();
 		if (launch?.phase === 'submit') void recoverLaunch();
@@ -1189,9 +1261,7 @@
 				console.warn('video script flow unavailable', error);
 				flowReadFailed = true;
 			});
-		getMusicFiles(localStorage.token)
-			.then((list) => (recentMusic = list))
-			.catch((error) => console.warn('earlier music unavailable', error));
+		void loadRecentMusic();
 		if (($models ?? []).length === 0) await ensureModels(localStorage.token, { reason: 'video-studio' }).catch(() => {});
 		modelsChecked = true;
 		if (tab === 'workbench') ideaBox?.focus();
@@ -1325,7 +1395,7 @@
 							href="/settings/interface?tab=chat"
 							class="text-2xs text-gray-500 underline-offset-2 hover:text-gray-900 hover:underline dark:text-gray-400 dark:hover:text-white"
 							title="在 设置 → 界面 → 对话 里改谁写剧本、谁复核、谁拍板"
-							data-video-script-flow>{flowSummary(scriptFlow)}</a
+							data-video-script-flow>{useOriginal ? '本次使用原稿 · 不调用增强' : flowSummary(scriptFlow)}</a
 						>
 					{:else}
 						<span class="text-2xs text-gray-500 dark:text-gray-400">{isMv ? '歌就是成片：先识别并对齐歌词，再按节拍做动画' : flowReadFailed ? '未能读取剧本设置，本次先由你确认剧本，再开始制作。' : '正在读取剧本流程…'}</span>
@@ -1413,13 +1483,35 @@
 				</div>
 			{/if}
 
-			{#if prepStale}
+			{#if !isMv}
+				<div class="vs-sub space-y-2" data-video-script-choice>
+					<span class="dk-code">本次剧本</span>
+					<div class="flex flex-wrap gap-2">
+						<button type="button" class={useOriginal ? chip : chipOn} aria-pressed={!useOriginal} disabled={preparing || starting || checkingReceipt || !!launch || badReceipt} on:click={() => selectScript('flow')} data-video-mode-flow>按增强流程</button>
+						<button type="button" class={useOriginal ? chipOn : chip} aria-pressed={useOriginal} disabled={preparing || starting || checkingReceipt || !!launch || badReceipt} on:click={() => selectScript('original')} data-video-mode-original>按原脚本制作</button>
+					</div>
+					{#if useOriginal}<p class="text-xs">不调用剧本增强或生成第二份成片；只将输入框里的原稿交给制作者。</p>{/if}
+					{#if prepared}
+						<details data-video-script-compare>
+							<summary class="cursor-pointer text-sm">对照原稿与增强稿</summary>
+							<div class="grid gap-2 sm:grid-cols-2">
+								<div><strong>原稿</strong><p class="whitespace-pre-wrap break-words">{useOriginal ? idea : originalEdit ?? prepared.original}</p></div>
+								<div><strong>增强稿</strong><p class="whitespace-pre-wrap break-words">{useOriginal ? enhancedEdit ?? prepared.result.idea : idea}</p></div>
+							</div>
+						</details>
+					{/if}
+					{#if useOriginal && approveFirst && reviewedOriginal}
+						<div role="status" data-video-original-preview><strong>请确认要制作的原稿</strong><p class="whitespace-pre-wrap break-words">{idea}</p><span class="text-xs">确认前不会创建任务；修改原稿或素材后需要重新确认。</span></div>
+					{/if}
+				</div>
+			{/if}
+			{#if !useOriginal && prepStale}
 				<p class="px-5 pb-1 text-xs text-amber-700 dark:text-amber-300" role="status" data-video-prep-stale>制作设置已变更，文字修改已保留，开始制作时会按新设置重新增强。</p>
 			{/if}
 
-			<div class="px-4 empty:hidden"><StudioPrepPanel job={prepJob} result={prepared?.result ?? null} model={prepared?.model ?? ''} onCancel={cancelPrep} onUndo={undoPrep} /></div>
+			{#if $cancelReceipt}<StudioCancelNotice receipt={cancelReceipt} />{:else if !useOriginal}<div class="px-4 empty:hidden"><StudioPrepPanel job={prepJob} result={prepared?.result ?? null} model={prepared?.model ?? ''} onCancel={cancelPrep} onUndo={undoPrep} /></div>{/if}
 
-			{#if approveFirst && prepared && !prepStale && !preparing}
+			{#if !useOriginal && approveFirst && prepared && !prepStale && !preparing}
 				<div class="vs-sub space-y-2" data-video-script-review>
 					<span class="dk-code" style="color: hsl(var(--tm-violet))">剧本由你拍板</span>
 					<p class="text-xs leading-5 text-gray-500 dark:text-gray-400">上面就是要交给制作者的剧本。可以直接改字；想让 {flowSummaryWriter} 重写哪里，写在下面。满意就点「开始制作」。</p>
@@ -1500,7 +1592,7 @@
 						>{isMv ? '歌词文件' : '参考附件'}{attachments.length ? ` ${attachments.length}` : ''}
 					</button>
 				{/if}
-				{#if idea.trim() && !isMv}
+				{#if idea.trim() && !isMv && !useOriginal}
 					<button
 						type="button"
 						class="sc-opt"
@@ -1526,7 +1618,7 @@
 				<div class="ml-auto flex shrink-0 items-center gap-2">
 					<kbd class="hidden rounded-md px-1.5 py-0.5 font-mono text-2xs text-gray-400 sm:inline-block" title="快捷键开始">Ctrl ↵</kbd>
 					<button type="submit" class="tm-btn-primary max-sm:!px-3" disabled={!!blocked || starting || checkingReceipt || !!launch || badReceipt} title={blocked} data-video-start>
-						<span>{waitingForFlow ? '读取流程中…' : preparing ? (approveFirst ? '写剧本中…' : '增强中…') : starting ? '发出中…' : scriptPending ? '先写剧本' : '开始制作'}</span>
+						<span>{waitingForFlow ? '读取流程中…' : preparing ? (approveFirst ? '写剧本中…' : '增强中…') : starting ? '发出中…' : useOriginal && approveFirst ? (reviewedOriginal ? '确认原稿并开始制作' : '预览并确认原稿') : scriptPending ? '先写剧本' : '开始制作'}</span>
 						<svg class="size-3.5" viewBox="0 0 16 16" fill="none" aria-hidden="true"
 							><path d="M3 8h9.5M8.5 4l4 4-4 4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" /></svg
 						>
@@ -1675,7 +1767,9 @@
 									</span>
 								</span>
 							</button>
-							{#if recentMusic.length}
+							{#if draftOwner === $user?.id && recentLoading}<p role="status" class="text-xs">正在读取最近的音乐…</p>{/if}
+							{#if draftOwner === $user?.id && recentError}<p role="status" class="text-xs">最近的音乐暂时无法读取。 <button type="button" class="sc-opt" on:click={loadRecentMusic}>重试读取</button></p>{/if}
+							{#if draftOwner === $user?.id && recentMusic.length}
 								<div class="space-y-1.5" data-video-music-recent>
 									<div class="dk-code dk-code-dim">用以前上传的</div>
 									<div class="flex flex-wrap gap-1.5">
@@ -1689,6 +1783,7 @@
 								</div>
 							{/if}
 						{/if}
+						{#if draftOwner && draftOwner === $user?.id}<MusicLibraryPicker owner={draftOwner} onPick={pickMusic} />{/if}
 						<input
 							bind:this={musicInput}
 							type="file"
@@ -1706,10 +1801,18 @@
 			</div>
 		</div>
 
-		{#if tasks.length}
+		{#if tasks.length || taskNotice || focusMissing || (readingTasks && !tasksIndexed)}
 			<DeckPanel kind="video" code="RUN" title="制作任务" tone={liveTasks ? 'run' : null} data-video-tasks>
 				<span slot="meta" class="truncate text-2xs text-gray-500 dark:text-gray-400 max-sm:hidden">可以离开这页，做好后自动进视频库</span>
 				<div class="dk-panel-body space-y-3">
+					{#if taskNotice}
+						<p role="status" class="text-sm" data-video-task-read-error>{taskNotice}
+							<button type="button" class="sc-opt" disabled={readingTasks} on:click={() => loadTasks(true)} data-video-task-retry>重新读取</button>
+						</p>
+					{:else if readingTasks && !tasksIndexed}
+						<p role="status" class="text-sm">正在读取制作任务…</p>
+					{/if}
+					{#if focusMissing}<p role="status">这个视频任务不存在或已删除。</p>{/if}
 					{#each visibleTasks as task (task.chatId)}
 						<VideoTaskCard
 							{task}
@@ -1738,9 +1841,12 @@
 						</div>
 						<div id="video-task-history" class="space-y-3" hidden={!showTaskHistory}>
 							{#if showTaskHistory}
-								{#each historyTasks as task (task.chatId)}
+								{#each historyTasks.slice(0, historyShown) as task (task.chatId)}
 									<VideoTaskCard {task} where="studio" deleting={deletingTask === task.chatId} on:delete={(event) => removeTask(event.detail)} />
 								{/each}
+								{#if historyTasks.length > historyShown}
+									<button type="button" class="sc-opt" data-video-task-more on:click={() => (historyShown += TASKS_SHOWN)}>查看更多已结束任务（{historyShown}/{historyTasks.length}）</button>
+								{/if}
 							{/if}
 						</div>
 					{/if}
@@ -1800,7 +1906,12 @@
 			<input bind:value={query} placeholder="按视频标题或文件名搜索…" aria-label="按视频标题或文件名搜索" class="flex-1 bg-transparent text-sm outline-none" data-video-search />
 		</div>
 
-		{#if videos.length}
+		{#if libraryError}
+				<p role="status" class="text-sm" data-video-library-error>视频库暂时无法读取，不能确定是否有匹配的视频。
+					<button type="button" class="sc-opt" on:click={loadFirst} data-video-library-retry>重新读取</button>
+				</p>
+			{/if}
+			{#if videos.length}
 			<div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3" data-video-grid>
 				{#each videos as video (video.id)}
 					<div class="glass-item group p-1.5" data-video-card={video.id}>
@@ -1850,18 +1961,18 @@
 				{/each}
 			</div>
 			<LoadMore more={!!next} loading={loadingMore} onMore={loadMore} shown={videos.length} />
-		{:else}
+		{:else if !libraryError}
 			<div class="workspace-empty-state">
 				<div class="mx-auto flex size-14 items-center justify-center rounded-2xl bg-gray-100 text-gray-400 dark:bg-gray-800 dark:text-gray-500">
 					<SidebarModeIcon mode="video" className="size-7" />
 				</div>
 				<div class="mt-4 text-base font-semibold text-gray-900 dark:text-gray-100">
-					{!libraryLoaded ? '正在读取…' : asked ? '没有找到匹配的视频' : '还没有视频'}
+					{libraryLoading || !libraryLoaded ? '正在读取…' : asked ? '没有找到匹配的视频' : '还没有视频'}
 				</div>
 				<div class="mt-2 text-sm text-gray-500 dark:text-gray-400">
-					{asked ? '换个关键词试试' : '在工作台交给 Hermes 或 runner 做一个，或者在对话里让它们做；交付的视频会自动出现在这里。'}
+					{libraryLoading || !libraryLoaded ? '' : asked ? '换个关键词试试' : '在工作台交给 Hermes 或 runner 做一个，或者在对话里让它们做；交付的视频会自动出现在这里。'}
 				</div>
-				{#if libraryLoaded && !asked}
+				{#if libraryLoaded && !libraryLoading && !asked}
 					<button type="button" class="workspace-secondary-button mt-5 text-xs" on:click={() => setTab('workbench')}>去工作台</button>
 				{/if}
 			</div>

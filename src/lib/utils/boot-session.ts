@@ -1,4 +1,5 @@
 import { readBootSession, type BootSessionUser } from '$lib/apis/auths';
+import { shareSignInReturn } from './system-share';
 import { isPublicSharePath } from './public-share';
 
 // Config is fetched before the login check and, on some deployments, again after it.
@@ -36,7 +37,7 @@ export async function restoreBootSession(options: BootOptions): Promise<'ready' 
 	const optional = location.pathname === '/auth' || isPublicSharePath(location.pathname);
 	const redirect = () =>
 		options.redirect(
-			'/auth?redirect=' + encodeURIComponent(location.pathname + location.search + location.hash)
+			'/auth?redirect=' + encodeURIComponent(shareSignInReturn(location))
 		);
 	if (!checked) {
 		if (!optional) await redirect();

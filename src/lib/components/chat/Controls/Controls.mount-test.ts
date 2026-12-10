@@ -7,7 +7,7 @@ import { installDominoDom } from '$lib/test-support/domino-dom';
 
 installDominoDom('http://localhost/');
 
-vi.mock('$lib/apis', () => ({ getBackendConfig: vi.fn() }));
+vi.mock('$lib/apis', () => ({ getAuthenticatedBackendConfig: vi.fn() }));
 vi.mock('$lib/apis/configs', () => ({
 	getNativeToolsConfig: vi.fn(),
 	setNativeToolsConfig: vi.fn()

@@ -76,6 +76,7 @@
 
 	const copy = async () => {
 		if (await copyToClipboard(conclusion.content)) toast.success('已复制结论');
+		else toast.error('复制失败，可以选中正文手动复制');
 	};
 </script>
 

@@ -729,7 +729,19 @@ def start_job(user_id: str, *, kind: str, idea: str, settings: str, research: bo
         model=tools.model_name,
     )
     JOBS[job.id] = job
-    _tasks[job.id] = asyncio.create_task(run_job(job, tools))
+    task = asyncio.create_task(run_job(job, tools))
+    _tasks[job.id] = task
+
+    # A coroutine cancelled before it ever enters run_job cannot reach its own
+    # except/finally. Confirm cancellation only once asyncio says the task ended.
+    def finished(completed):
+        if completed.cancelled() and job.status == "running":
+            job.status = "cancelled"
+            job.ended_at = time.time()
+        if _tasks.get(job.id) is completed:
+            _tasks.pop(job.id, None)
+
+    task.add_done_callback(finished)
     return job
 
 

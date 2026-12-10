@@ -11,6 +11,7 @@ type Flow = { writer?: string | null; reviewer?: string | null; approval?: strin
 
 export type VideoLaunchInput = {
 	mv: boolean;
+	original?: boolean;
 	/** 视频剧本流程 (设置 → 界面 → 对话); null while unread: the default (gpt-chat writes) */
 	flow: Flow;
 	/** the maker's command key ('' = Hermes itself) and its label */
@@ -18,13 +19,13 @@ export type VideoLaunchInput = {
 	place: { key: string; label: string };
 };
 
-export const videoLaunchNodes = ({ mv, flow, maker, place }: VideoLaunchInput): PipeNode[] => {
+export const videoLaunchNodes = ({ mv, original, flow, maker, place }: VideoLaunchInput): PipeNode[] => {
 	const nodes: PipeNode[] = [];
 	if (mv) nodes.push({ key: 'brief', label: '歌和歌词', sub: '识别并对齐人声', state: 'pending' });
 	else {
-		nodes.push({ key: 'brief', label: '写需求', sub: '你写', state: 'pending' });
+		nodes.push({ key: 'brief', label: original ? '使用原稿' : '写需求', sub: '你写', state: 'pending' });
 		const reviewer = flowName(flow?.reviewer);
-		nodes.push({
+		if (!original) nodes.push({
 			key: 'script',
 			label: '写剧本',
 			sub: `${flowName(flow?.writer) || 'gpt-chat'} 写${reviewer ? ` · ${reviewer} 复核` : ''}`,

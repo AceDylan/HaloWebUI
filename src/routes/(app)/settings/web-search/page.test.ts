@@ -26,12 +26,10 @@ describe('web search settings save', () => {
 				web_search_engine: 'smart_search'
 			}
 		};
-		const getBackendConfig = vi.fn(async (token?: string) =>
-			token === 'session-token' ? authenticatedConfig : { features: {} }
-		);
+		const getAuthenticatedBackendConfig = vi.fn(async () => authenticatedConfig);
 		const config = { set: vi.fn() };
 		const handler = new Function(
-			'getBackendConfig',
+			'getAuthenticatedBackendConfig',
 			'localStorage',
 			'config',
 			'tick',
@@ -39,7 +37,7 @@ describe('web search settings save', () => {
 			'$i18n',
 			`return (${handlerSource});`
 		)(
-			getBackendConfig,
+			getAuthenticatedBackendConfig,
 			{ token: 'session-token' },
 			config,
 			async () => {},
@@ -49,7 +47,7 @@ describe('web search settings save', () => {
 
 		await handler();
 
-		expect(getBackendConfig).toHaveBeenCalledWith('session-token');
+		expect(getAuthenticatedBackendConfig).toHaveBeenCalledOnce();
 		expect(config.set).toHaveBeenCalledWith(authenticatedConfig);
 		expect(
 			resolveModelBuiltinWebSearchState(

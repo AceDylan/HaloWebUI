@@ -4,7 +4,7 @@
 	import { createEventDispatcher, onMount, getContext, tick } from 'svelte';
 	const dispatch = createEventDispatcher();
 
-	import { getBackendConfig } from '$lib/apis';
+	import { getAuthenticatedBackendConfig } from '$lib/apis';
 	import {
 		getAudioConfig,
 		updateAudioConfig,
@@ -325,7 +325,7 @@
 			if (res) {
 				await tick();
 				syncBaseline();
-				config.set(await getBackendConfig());
+				config.set(await getAuthenticatedBackendConfig());
 			}
 
 			return !!res;

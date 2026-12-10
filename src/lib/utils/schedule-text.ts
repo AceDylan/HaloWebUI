@@ -186,14 +186,49 @@ export const scheduleFormOf = (schedule: ScheduleLike): ScheduleForm => {
 	return { ...form, frequency: 'custom', custom: schedule.display ?? '' };
 };
 
-/** Where a job's result goes, in words. */
+// The jobs API returns an address, not a verified contact name. Keep the address unchanged
+// on the wire; only label explicit types and mask identifiers in the human-readable list.
+const tail = (text: string) => `…${Array.from(text).slice(-4).join('')}`;
 export const deliverText = (deliver: string | null | undefined) => {
 	const value = String(deliver ?? '').trim();
 	if (!value || value === 'local') return '只保存在 Hermes';
 	if (value === 'origin') return '发回创建它的会话';
-	const platform = value.split(':')[0];
-	const names: Record<string, string> = { telegram: 'Telegram', qqbot: 'QQ', discord: 'Discord', slack: 'Slack' };
-	return `发到 ${names[platform] ?? platform}`;
+	const [rawPlatform, ...parts] = value.split(':');
+	const platform = rawPlatform.toLowerCase();
+	const names: Record<string, string> = { telegram: 'Telegram', qqbot: 'QQ', qq: 'QQ', discord: 'Discord', slack: 'Slack' };
+	const name = names[platform] ?? (/^[a-z][a-z0-9_-]{0,24}$/.test(platform) ? platform : '外部渠道');
+	const prefix = `发到 ${name}`;
+	if (!parts.length) return `${prefix} · 默认目的地（以 Hermes 配置为准）`;
+	if (platform === 'telegram' && /^-?\d+$/.test(parts[0]) &&
+		(parts.length === 1 || (parts.length === 2 && /^\d+$/.test(parts[1])))) {
+		const place = parts[0].startsWith('-') ? '群组/频道' : '私聊';
+		return `${prefix} · ${place} ${tail(parts[0])}${parts[1] ? ` · 话题 ${tail(parts[1])}` : ''}`;
+	}
+	const kind: Record<string, string> = { group: '群组', dm: '私聊', c2c: '私聊', user: '私聊', channel: '频道' };
+	if ((platform === 'qqbot' || platform === 'qq') && parts.length === 2 && kind[parts[0].toLowerCase()]) {
+		return `${prefix} · ${kind[parts[0].toLowerCase()]} ${tail(parts[1])}`;
+	}
+	return `${prefix} · 目的地 ${tail(parts.join(':'))}`;
+};
+
+export const deliveryOptions = (jobs: { deliver: string; name: string }[], current = '') => {
+	// "origin" is scoped to the job that was created in that conversation, not a global address.
+	const values = [...new Set(['local', ...jobs.map((j) => j.deliver).filter((v) => v && v !== 'origin'), ...(current ? [current] : [])])];
+	const labels = values.map(deliverText);
+	return values.map((value, index) => {
+		const label = labels[index];
+		const peers = values.filter((_, i) => labels[i] === label).sort();
+		let number = '';
+		if (peers.length > 1) {
+			let at = 0;
+			while (at < value.length && peers.every((p) => p[at] === value[at])) at++;
+			const fragment = value.slice(at, at + 3);
+			number = ` · 区分码 ${fragment ? `…${fragment}…` : '短地址'}（${peers.indexOf(value) + 1}/${peers.length}）`;
+		}
+		const job = jobs.find((j) => j.deliver === value && j.name);
+		const example = value !== 'origin' && value !== 'local' && job ? `现用于「${job.name}」` : '';
+		return { value, label: label + number, description: example || undefined };
+	});
 };
 
 // ---- the page's dials and countdown ----

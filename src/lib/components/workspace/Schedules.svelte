@@ -26,6 +26,7 @@
 		listHermesJobs,
 		updateHermesJob,
 		type HermesJob,
+		type HermesJobFields,
 		type HermesJobOutput
 	} from '$lib/apis/hermes';
 	import {
@@ -41,9 +42,10 @@
 	import { handOff, HANDOFF_PATH } from '$lib/utils/handoff';
 	import { isHermesAgentModel } from '$lib/utils/hermes';
 	import { getModelSelectionId } from '$lib/utils/model-identity';
+	import { changedFields, fieldNames, preflightChanges } from './schedule-edit';
 	import { scheduleOutputDraft } from './schedule-handoff';
 	import { scheduleOutcomes, teamRunState } from './schedule-outcomes';
-	import { scheduleWhen } from '$lib/components/teams/repeat';
+	import { manualRepeatIntent, scheduleWhen } from '$lib/components/teams/repeat';
 	import ConfirmDialog from '$lib/components/common/ConfirmDialog.svelte';
 	import HaloSelect from '$lib/components/common/HaloSelect.svelte';
 	import Spinner from '$lib/components/common/Spinner.svelte';
@@ -55,6 +57,7 @@
 		cycleProgress,
 		defaultScheduleForm,
 		deliverText,
+		deliveryOptions,
 		dialText,
 		scheduleFormOf,
 		scheduleText,
@@ -79,18 +82,19 @@
 
 	type Draft = {
 		id: string | null;
+		owner: PageOwner;
 		name: string;
 		prompt: string;
 		deliver: string;
 		script: string | null;
 		skills: string[];
 		repeat: number | undefined;
-		originalLimit: number | null;
-		originalSkills: string[];
+		original: HermesJob | null;
 		form: ScheduleForm;
 	};
 	let draft: Draft | null = null;
 	let saving = false;
+	let editConflict: { latest: HermesJob; fields: string } | null = null;
 	let installedSkills: HermesInstalledSkill[] | null = null;
 	let skillsLoading = false;
 	let skillError = false;
@@ -102,15 +106,17 @@
 	const outputRequests = new Map<string, symbol>();
 
 	async function loadSkills() {
-		if (installedSkills || skillsLoading) return;
+		const owner = checkedOwner();
+		if (!owner || installedSkills || skillsLoading) return;
 		skillsLoading = true;
 		skillError = false;
 		try {
-			installedSkills = await getHermesSkills(localStorage.token);
+			const skills = await getHermesSkills(owner.token);
+			if (current(owner)) installedSkills = skills;
 		} catch {
-			skillError = true;
+			if (current(owner)) skillError = true;
 		} finally {
-			skillsLoading = false;
+			if (current(owner)) skillsLoading = false;
 		}
 	}
 	function addSkills(names: string[]) {
@@ -161,23 +167,84 @@
 		}
 	}
 
+	// The entire visible list, not just an editor, belongs to the account that fetched it.
+	// Object identity also invalidates old A promises after a quick A -> B -> A switch.
+	type PageOwner = { token: string };
+	let pageOwner: PageOwner | null = null;
+	const rowOwners = new WeakMap<object, PageOwner>();
+	let destroyed = false;
 	let listRequest = 0;
+	function current(owner: PageOwner | null): owner is PageOwner {
+		return !!owner && !destroyed && owner === pageOwner && owner.token === localStorage.token;
+	}
+	function alignOwner(): boolean {
+		const token = localStorage.token || '';
+		if (pageOwner?.token === token) return false;
+		pageOwner = { token };
+		listRequest++;
+		jobs = token ? null : [];
+		loadError = token ? '' : '请登录后查看定时任务';
+		draft = null;
+		editConflict = null;
+		saving = false;
+		busy = {};
+		outputs = {};
+		open = {};
+		outputRequests.clear();
+		showEnded = false;
+		deleting = null;
+		showDelete = false;
+		installedSkills = null;
+		skillsLoading = false;
+		skillError = false;
+		manualSkills = '';
+		skillPick = '';
+		repeatCleared = false;
+		teamSourceRequest++;
+		teamSourceOwner = '';
+		teamSchedules = [];
+		manualRuns = {};
+		teamBusy = {};
+		teamLastRead = 0;
+		teamSourceLoaded = false;
+		teamSourceError = '';
+		removingTeam = null;
+		showRemoveTeam = false;
+		return true;
+	}
+	function checkedOwner() {
+		if (destroyed) return null;
+		if (alignOwner()) {
+			void load();
+			return null; // reject the action from the old DOM
+		}
+		return pageOwner?.token ? pageOwner : null;
+	}
+	function jobOwner(job: HermesJob) {
+		const owner = checkedOwner();
+		return owner && rowOwners.get(job) === owner ? owner : null;
+	}
 	const load = async () => {
+		if (destroyed) return;
+		alignOwner();
+		const owner = pageOwner;
+		if (!owner?.token) return;
 		const request = ++listRequest;
 		void loadTeamSchedules();
 		try {
-			const next = await listHermesJobs(localStorage.token);
-			if (request !== listRequest) return;
+			const next = await listHermesJobs(owner.token);
+			if (request !== listRequest || !current(owner)) return;
 			const previous = new Map(jobs?.map((job) => [job.id, job]));
 			jobs = next;
 			for (const job of next) {
+				rowOwners.set(job, owner);
 				const prior = previous.get(job.id);
 				if (prior && job.id in outputs && (job.last_run_at !== prior.last_run_at ||
 					job.latest_execution?.finished_at !== prior.latest_execution?.finished_at)) invalidateOutputs(job.id);
 			}
 			loadError = '';
 		} catch (e) {
-			if (request !== listRequest) return;
+			if (request !== listRequest || !current(owner)) return;
 			loadError = formatError(e);
 			jobs = jobs ?? [];
 		}
@@ -200,8 +267,10 @@
 		waiting: '等你批准', planning: '制定计划中'
 	};
 	const loadTeamSchedules = async () => {
+		const owner = checkedOwner();
+		if (!owner) return;
 		const request = ++teamSourceRequest;
-		const token = localStorage.token;
+		const token = owner.token;
 		if (teamSourceOwner !== token || !$config?.features?.enable_agent_teams) {
 			teamSourceOwner = token;
 			teamSchedules = [];
@@ -213,54 +282,61 @@
 		if (!$config?.features?.enable_agent_teams) return;
 		try {
 			const next = await listTeamSchedules(token);
-			if (request !== teamSourceRequest || localStorage.token !== token) return;
+			if (request !== teamSourceRequest || !current(owner)) return;
 			teamSchedules = next.schedules;
+			for (const item of teamSchedules) rowOwners.set(item, owner);
 			teamSourceError = '';
 			teamLastRead = Date.now();
 		} catch (err) {
-			if (request !== teamSourceRequest || localStorage.token !== token) return;
+			if (request !== teamSourceRequest || !current(owner)) return;
 			teamSourceError = formatError(err) || '读取失败';
 		} finally {
-			if (request === teamSourceRequest && localStorage.token === token) teamSourceLoaded = true;
+			if (request === teamSourceRequest && current(owner)) teamSourceLoaded = true;
 		}
 	};
-	const teamAct = async (item: TeamScheduleListItem, key: string, fn: () => Promise<unknown>, ok?: string) => {
-		if (teamBusy[item.team_id]) return;
+	const teamAct = async (item: TeamScheduleListItem, key: string, fn: (owner: PageOwner) => Promise<unknown>, ok?: string) => {
+		const owner = checkedOwner();
+		if (!owner || rowOwners.get(item) !== owner || teamBusy[item.team_id]) return;
 		teamBusy = { ...teamBusy, [item.team_id]: key };
 		try {
-			await fn();
+			await fn(owner);
+			if (!current(owner)) return;
 			if (ok) toast.success(ok);
 			await loadTeamSchedules();
 		} catch (e) {
+			if (!current(owner)) return;
 			if ((key === 'toggle' || key === 'remove') && (e as { status?: number })?.status === 409) {
 				await loadTeamSchedules();
 			}
-			toast.error(`${(e as Error)?.message ?? e}`);
+			if (current(owner)) toast.error(`${(e as Error)?.message ?? e}`);
 		} finally {
-			teamBusy = { ...teamBusy, [item.team_id]: '' };
+			if (current(owner)) teamBusy = { ...teamBusy, [item.team_id]: '' };
 		}
 	};
 	const runTeamNow = (item: TeamScheduleListItem) =>
-		teamAct(item, 'run', async () => {
+		teamAct(item, 'run', async (owner) => {
 			manualRuns = { ...manualRuns, [item.team_id]: undefined };
-			const run = await repeatTeam(localStorage.token, item.team_id, true);
+			const intent = manualRepeatIntent(item.team_id, true);
+			const run = await repeatTeam(owner.token, item.team_id, true, intent.key);
+			if (!current(owner)) return;
 			manualRuns = { ...manualRuns, [item.team_id]: { id: run.id, status: run.status, phase: run.phase } };
 			const message = `本次协作：${teamRunState(run)}`;
 			if (run.status === 'start_failed' || run.status === 'plan_failed') toast.error(message);
 			else toast.info(message);
+			intent.received();
 		});
 	const toggleTeam = (item: TeamScheduleListItem) =>
 		teamAct(
 			item,
 			'toggle',
-			() => setTeamScheduleEnabled(localStorage.token, item.team_id, item.schedule_id, !item.enabled),
+			(owner) => setTeamScheduleEnabled(owner.token, item.team_id, item.schedule_id, !item.enabled),
 			item.enabled ? '定时已暂停' : '定时已恢复'
 		);
 	const removeTeam = () => {
 		const item = removingTeam;
 		removingTeam = null;
 		if (item) void teamAct(
-			item, 'remove', () => deleteTeamSchedule(localStorage.token, item.team_id, item.schedule_id, item.rule_revision), '已取消定时'
+			item, 'remove', (owner) => deleteTeamSchedule(owner.token, item.team_id, item.schedule_id, item.rule_revision), '已取消定时'
 		);
 	};
 
@@ -270,15 +346,25 @@
 	let now = Date.now();
 	onMount(() => {
 		void load();
+		const notice = () => { checkedOwner(); };
+		window.addEventListener('storage', notice);
+		window.addEventListener('focus', notice);
+		document.addEventListener('visibilitychange', notice);
 		// A job set to run in a minute, or one started with 立即运行, changes state on its own.
 		timer = setInterval(() => {
 			if (document.visibilityState === 'visible' && !draft) void load();
 		}, 30_000);
 		clock = setInterval(() => {
-			if (document.visibilityState === 'visible') now = Date.now();
+			if (document.visibilityState === 'visible') { notice(); now = Date.now(); }
 		}, 1000);
+		return () => {
+			window.removeEventListener('storage', notice);
+			window.removeEventListener('focus', notice);
+			document.removeEventListener('visibilitychange', notice);
+		};
 	});
 	onDestroy(() => {
+		destroyed = true;
 		if (timer) clearInterval(timer);
 		if (clock) clearInterval(clock);
 	});
@@ -322,9 +408,7 @@
 
 	// Where results can go: the places the existing jobs deliver to (the Telegram chat they were
 	// made from), and keeping the result in hermes only.
-	$: deliverOptions = Array.from(
-		new Set([...(jobs ?? []).map((job) => job.deliver).filter((d) => d && d !== 'local'), 'local'])
-	);
+	$: deliverOptions = deliveryOptions(jobs ?? [], draft?.original?.deliver);
 
 	const pad = (n: number) => String(n).padStart(2, '0');
 	const rtf = new Intl.RelativeTimeFormat('zh-CN', { numeric: 'auto' });
@@ -346,9 +430,12 @@
 	};
 
 	const act = async (job: HermesJob, action: 'pause' | 'resume' | 'run') => {
+		const owner = jobOwner(job);
+		if (!owner) return;
 		busy = { ...busy, [job.id]: action };
 		try {
-			await hermesJobAction(localStorage.token, job.id, action);
+			await hermesJobAction(owner.token, job.id, action);
+			if (!current(owner)) return;
 			if (action === 'run') invalidateOutputs(job.id);
 			toast.success(
 				action === 'run'
@@ -359,22 +446,26 @@
 			);
 			await load();
 		} catch (e) {
-			toast.error(formatError(e));
+			if (current(owner)) toast.error(formatError(e));
 		} finally {
-			const { [job.id]: _done, ...rest } = busy;
-			busy = rest;
+			if (current(owner)) {
+				const { [job.id]: _done, ...rest } = busy;
+				busy = rest;
+			}
 		}
 	};
 
 	async function refreshOutputs(id: string) {
+		const owner = checkedOwner();
+		if (!owner || !jobs?.some((job) => job.id === id)) return;
 		const request = Symbol();
 		outputRequests.set(id, request);
 		outputs = { ...outputs, [id]: 'loading' };
 		try {
-			const result = await getHermesJobOutputs(localStorage.token, id, 3);
-			if (outputRequests.get(id) === request) outputs = { ...outputs, [id]: result };
+			const result = await getHermesJobOutputs(owner.token, id, 3);
+			if (current(owner) && outputRequests.get(id) === request) outputs = { ...outputs, [id]: result };
 		} catch (e) {
-			if (outputRequests.get(id) === request) outputs = { ...outputs, [id]: formatError(e) };
+			if (current(owner) && outputRequests.get(id) === request) outputs = { ...outputs, [id]: formatError(e) };
 		} finally {
 			if (outputRequests.get(id) === request) outputRequests.delete(id);
 		}
@@ -389,6 +480,7 @@
 	}
 
 	function toggleOutputs(job: HermesJob) {
+		if (!jobOwner(job)) return;
 		open = { ...open, [job.id]: !open[job.id] };
 		if (open[job.id] && !Array.isArray(outputs[job.id]) && !outputRequests.has(job.id)) {
 			void refreshOutputs(job.id);
@@ -409,6 +501,7 @@
 		return hermes ? getModelSelectionId(hermes) : ($config?.hermes_agent_model_ids?.[0] ?? '');
 	})();
 	const chatAbout = (job: HermesJob, item: HermesJobOutput) => {
+		if (!jobOwner(job)) return;
 		const stored = handOff(typeof sessionStorage === 'undefined' ? null : sessionStorage, {
 			to: 'chat',
 			text: scheduleOutputDraft({
@@ -427,38 +520,44 @@
 	};
 
 	const startNew = () => {
+		const owner = checkedOwner();
+		if (!owner) return;
 		void loadSkills();
+		editConflict = null;
 		manualSkills = '';
 		repeatCleared = false;
 		draft = {
 			id: null,
+			owner,
 			name: '',
 			prompt: '',
-			deliver: deliverOptions[0] ?? 'local',
+			deliver: 'local',
 			script: null,
 			skills: [],
-			originalSkills: [],
 			repeat: undefined,
-			originalLimit: null,
+			original: null,
 			form: defaultScheduleForm()
 		};
 	};
 
 	const startEdit = (job: HermesJob) => {
+		const owner = checkedOwner();
+		if (!owner || !(rowOwners.get(job) === owner || (draft?.owner === owner && editConflict?.latest === job))) return;
 		if (!(job.no_agent && job.script)) void loadSkills();
+		editConflict = null;
 		manualSkills = '';
 		repeatCleared = false;
 		draft = {
 			id: job.id,
+			owner,
 			name: job.name,
 			prompt: job.prompt ?? '',
 			deliver: job.deliver || 'local',
 			script: job.no_agent ? job.script : null,
 			skills: [...(job.skills ?? [])],
-			originalSkills: job.skills ?? [],
 			// a one-shot's limit (1) is its own: the field stays empty for it
 			repeat: job.schedule?.kind === 'once' ? undefined : (job.repeat?.times ?? undefined),
-			originalLimit: job.repeat?.times ?? null,
+			original: job,
 			form: scheduleFormOf(job.schedule)
 		};
 	};
@@ -484,6 +583,9 @@
 
 	const save = async () => {
 		if (!draft || saving) return;
+		const owner = checkedOwner();
+		if (!owner || draft?.owner !== owner) return;
+		const token = owner.token;
 		const name = draft.name.trim();
 		if (!name) return toast.error('起个名字');
 		if (!draft.script && manualSkills.trim() && !addSkills(manualSkills.split(/[,，]/))) return;
@@ -491,45 +593,64 @@
 		const once = draft.form.frequency === 'once';
 		if (!once && draft.repeat != null && (!Number.isInteger(draft.repeat) || draft.repeat < 1 || draft.repeat > 10000))
 			return toast.error('最多运行次数必须是 1 至 10000 的整数');
-		if (!built || 'error' in built) return toast.error(built && 'error' in built ? built.error : '时间不对');
+		const original = draft.original;
+		// A completed/unknown schedule can be unrepresentable by the picker. A rename
+		// must not validate or reserialize that untouched schedule (including its zone).
+		const validated = buildSchedule(draft.form);
+		const sameForm = original && JSON.stringify(draft.form) === JSON.stringify(scheduleFormOf(original.schedule));
+		if ('error' in validated && !sameForm) return toast.error(validated.error);
 		saving = true;
 		try {
 			const fields = {
-				name,
-				schedule: built.schedule,
-				deliver: draft.deliver,
-				...(draft.script ? {} : { prompt: draft.prompt.trim() }),
-				...(!draft.script && JSON.stringify(draft.skills) !== JSON.stringify(draft.originalSkills)
-					? { skills: draft.skills } : {}),
-				...(!once && (draft.repeat ?? null) !== draft.originalLimit ? { repeat: draft.repeat ?? null } : {})
+				name, deliver: draft.deliver,
+				...(!draft.script ? { prompt: draft.prompt.trim() } : {}),
+				...(!draft.script && (original || draft.skills.length) ? { skills: [...draft.skills] } : {}),
+				...(!once && (original || draft.repeat != null) ? { repeat: draft.repeat ?? null } : {})
 			};
-			if (draft.id) {
-				await updateHermesJob(localStorage.token, draft.id, fields);
-				toast.success(`已保存「${name}」`);
-			} else {
-				await createHermesJob(localStorage.token, fields);
+			if (original) {
+				const desired: Partial<HermesJobFields> = { ...fields };
+				if (!sameForm && 'schedule' in validated) desired.schedule = validated.schedule.trim().replace(/\s+/g, ' ');
+				const changed = changedFields(original, desired);
+				if (Object.keys(changed).length) {
+					const latest = (await listHermesJobs(token)).find((j) => j.id === original.id);
+					if (!current(owner)) return;
+					if (!latest) return toast.error('该定时任务已不存在；本次没有保存。');
+					const { patch, conflicts } = preflightChanges(original, latest, changed);
+					if (conflicts.length) {
+						editConflict = { latest, fields: conflicts.map((k) => fieldNames[k]).join('、') };
+						return;
+					}
+					if (Object.keys(patch).length) await updateHermesJob(token, original.id, patch);
+				}
+				if (!current(owner)) return;
+				toast.success(Object.keys(changed).length ? `已保存「${name}」` : '没有需要保存的改动');
+			} else if ('schedule' in validated) {
+				await createHermesJob(token, { ...fields, schedule: validated.schedule });
+				if (!current(owner)) return;
 				toast.success(`已创建「${name}」`);
 			}
 			draft = null;
 			await load();
 		} catch (e) {
-			toast.error(formatError(e));
+			if (current(owner)) toast.error(formatError(e));
 		} finally {
-			saving = false;
+			if (current(owner)) saving = false;
 		}
 	};
 
 	const remove = async () => {
 		const job = deleting;
-		if (!job) return;
+		const owner = job && jobOwner(job);
+		if (!owner || !job) return;
 		try {
-			await deleteHermesJob(localStorage.token, job.id);
+			await deleteHermesJob(owner.token, job.id);
+			if (!current(owner)) return;
 			toast.success(`已删除「${job.name}」`);
 			await load();
 		} catch (e) {
-			toast.error(formatError(e));
+			if (current(owner)) toast.error(formatError(e));
 		} finally {
-			deleting = null;
+			if (current(owner)) deleting = null;
 		}
 	};
 
@@ -646,6 +767,7 @@
 
 	{#if draft}
 		<form class="sch-panel sch-form" on:submit|preventDefault={save} data-schedule-form>
+			<fieldset class="contents" disabled={saving}>
 			<div class="flex items-center justify-between gap-3">
 				<div class="text-[15px] font-semibold text-gray-900 dark:text-gray-100">
 					{draft.id ? '修改定时任务' : '新建定时任务'}
@@ -865,14 +987,19 @@
 							<span class="sch-label">结果</span>
 							<HaloSelect
 								value={draft.deliver}
-								options={(deliverOptions.includes(draft.deliver)
-									? deliverOptions
-									: [draft.deliver, ...deliverOptions]
-								).map((option) => ({ value: option, label: deliverText(option) }))}
+								options={deliverOptions}
 								className="h-11 w-full"
 								contentAlign="start"
 								on:change={(e) => draft && (draft.deliver = e.detail.value)}
 							/>
+							{#if /^(?:telegram:-?\d+(?::\d+)?|(?:qqbot|qq):[A-Za-z0-9_:-]+)$/.test(draft.deliver)}
+								{#key draft.deliver}
+									<details class="text-xs text-gray-500">
+										<summary class="cursor-pointer">核对已选收件地址</summary>
+										<code class="break-all">{draft.deliver}</code>
+									</details>
+								{/key}
+							{/if}
 						</div>
 					</div>
 					{#if repeatCleared}
@@ -882,12 +1009,21 @@
 					{/if}
 				</div>
 			</div>
+			{#if editConflict}
+				<div class="sch-field-note" role="alert" data-schedule-edit-conflict>
+					其他设备已改动「{editConflict.fields}」。本次没有保存，草稿仍在。
+					<button class="ml-2 underline" type="button" on:click={() => editConflict && startEdit(editConflict.latest)}>
+						载入服务端版本（替换草稿）
+					</button>
+				</div>
+			{/if}
 			<div class="flex justify-end gap-2 border-t border-[var(--surface-border)] pt-3">
 				<button type="button" class="halo-btn-secondary" on:click={() => (draft = null)}>取消</button>
 				<button type="submit" class="halo-btn-primary" disabled={saving} data-schedule-save>
 					{saving ? '保存中…' : draft.id ? '保存' : '创建'}
 				</button>
 			</div>
+			</fieldset>
 		</form>
 	{/if}
 
@@ -1094,7 +1230,7 @@
 								<svelte:component this={isPaused(job) ? Play : Pause} class="size-3.5" strokeWidth={2.25} />
 								<span>{isPaused(job) ? '恢复' : '暂停'}</span>
 							</button>
-							<button type="button" class="sch-action" on:click={() => startEdit(job)} data-schedule-edit>
+							<button type="button" class="sch-action" disabled={!!draft} on:click={() => startEdit(job)} data-schedule-edit>
 								<Pencil class="size-3.5" strokeWidth={2.25} />
 								<span>修改</span>
 							</button>
@@ -1116,6 +1252,7 @@
 							aria-label="删除"
 							title="删除"
 							on:click={() => {
+								if (!jobOwner(job)) return;
 								deleting = job;
 								showDelete = true;
 							}}
@@ -1139,7 +1276,7 @@
 									aria-label="刷新产出"
 									title="刷新产出"
 									disabled={out === 'loading'}
-									on:click={() => refreshOutputs(job.id)}
+									on:click={() => jobOwner(job) && refreshOutputs(job.id)}
 									data-schedule-outputs-refresh
 								>
 									<RefreshCw class="size-3.5" strokeWidth={2.25} />
@@ -1337,6 +1474,7 @@
 								aria-label="取消定时"
 								title="取消定时"
 								on:click={() => {
+									if (!checkedOwner() || !teamSchedules.includes(item)) return;
 									removingTeam = item;
 									showRemoveTeam = true;
 								}}

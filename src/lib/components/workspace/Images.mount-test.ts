@@ -1190,6 +1190,27 @@ describe('Image studio gallery and history tiles', () => {
 		expect(toasts.error).toHaveBeenCalled();
 	});
 
+	it('ignores the older history page that returns after the user clears history', async () => {
+		let resolve!: (page: { items: ReturnType<typeof historyRow>[]; next: string | null }) => void;
+		studio.getImageStudioItemPage.mockImplementation(async (_t,kind,opts) =>
+			kind !== 'history' ? {items:[],next:null} : opts.before
+				? new Promise(done => {resolve=done;}) : {items:[historyRow('newest',3)],next:'older'});
+		studio.clearImageStudioItems.mockResolvedValue(true);
+		const p = await mount();
+		await openTab(p,'History');
+		await until(() => !!p.querySelector('[data-image-history-reuse="newest"]'));
+		p.querySelector<HTMLButtonElement>('[data-load-more-button]')!.click();
+		await until(() => !!resolve);
+		vi.stubGlobal('confirm', () => true);
+		try {
+			p.querySelector<HTMLButtonElement>('[data-image-history-clear]')!.click();
+			await until(() => !p.querySelector('[data-image-history-reuse="newest"]'));
+			resolve({items:[historyRow('ghost',2)],next:'older2'}); await sleep(20);
+			expect(p.querySelector('[data-image-history-reuse="ghost"]')).toBeFalsy();
+			expect(p.querySelector('[data-load-more-button]')).toBeFalsy();
+		} finally { vi.unstubAllGlobals(); }
+	});
+
 	it('removes a history entry at once; its thumbnails are small too', async () => {
 		withRows([historyRow('h1', 3000), historyRow('h2', 2000)]);
 		studio.deleteImageStudioItem.mockResolvedValue(true);
@@ -1316,5 +1337,33 @@ describe('默认生图模型', () => {
 		defaultModelApi.getImageDefaultModelBrief.mockResolvedValue({ model: 'm-removed' });
 		images.imageGenerations.mockResolvedValue([{ url: '/api/v1/files/cat/content' }]);
 		expect((await drawOnce(await mount())).model).toBe('m-img');
+	});
+});
+
+describe('image enhancement cancellation', () => {
+	it('keeps a lost cancellation through a reload; lookup resolves without starting a second job or image', async () => {
+		const job = { id:'img-ack',kind:'image',status:'running',idea:'长草稿',steps:[],run:null,result:null,model:'',error:'',createdAt:1 };
+		prepApi.startStudioPrep.mockResolvedValue(job);
+		prepApi.cancelStudioPrep.mockRejectedValue(new Error('offline'));
+		prepApi.getStudioPrep.mockRejectedValue(new Error('offline'));
+		let page = await mount();
+		await until(()=>!!page.querySelector('textarea'));
+		const box=page.querySelector('textarea')!; box.value='长草稿'; box.dispatchEvent(new Event('input')); await sleep(15);
+		page.querySelector<HTMLButtonElement>('[data-image-studio-enhance]')!.click();
+		await until(()=>!!page.querySelector('[data-studio-prep-cancel]'));
+		page.querySelector<HTMLButtonElement>('[data-studio-prep-cancel]')!.click();
+		await until(()=>page.querySelector('[data-studio-cancel-pending]')?.textContent?.includes('暂时读不到') ?? false);
+		app.$destroy(); document.body.innerHTML='';
+		page=await mount();
+		await until(()=>!!page.querySelector('[data-studio-cancel-read]'));
+		expect(page.querySelector('textarea')!.value).toBe('长草稿');
+		expect(page.querySelector<HTMLButtonElement>('[data-image-studio-enhance]')!.disabled).toBe(true);
+		prepApi.getStudioPrep.mockResolvedValue({...job,status:'done', result:{idea:'迟到的增强稿'}});
+		page.querySelector<HTMLButtonElement>('[data-studio-cancel-read]')!.click();
+		await until(()=>!page.querySelector('[data-studio-cancel-pending]'));
+		expect(page.querySelector('textarea')!.value).toBe('长草稿');
+		expect(prepApi.startStudioPrep).toHaveBeenCalledTimes(1);
+		expect(prepApi.cancelStudioPrep).toHaveBeenCalledTimes(1);
+		expect(images.imageGenerations).not.toHaveBeenCalled();
 	});
 });

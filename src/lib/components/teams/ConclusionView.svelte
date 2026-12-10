@@ -85,8 +85,13 @@
 	$: finished = phase === 'completed' || phase === 'stopped';
 	$: doneTasks = data?.tasks.filter((t) => t.status === 'done').length ?? progress?.done ?? 0;
 	$: fileList = data?.files ?? [];
-	$: images = fileList.filter((f) => f.kind === 'image');
-	$: others = fileList.filter((f) => f.kind !== 'image');
+	let fileSearch = '';
+	let showAllImages = false;
+	let showAllOthers = false;
+	$: fileQuery = fileSearch.trim().toLowerCase();
+	$: matches = fileQuery ? fileList.filter((f) => f.path.toLowerCase().includes(fileQuery)) : fileList;
+	$: images = matches.filter((f) => f.kind === 'image');
+	$: others = matches.filter((f) => f.kind !== 'image');
 	// Files the lead placed in the result in full (format 2: the conclusion is the complete result).
 	$: included = new Set(entry.included ?? []);
 	$: oldFormat = status === 'ready' && entry.source === 'lead' && !entry.format;
@@ -403,7 +408,7 @@
 					</button>
 					<button
 						type="button"
-						class="tm-btn-ghost !hidden sm:!inline-flex"
+						class="tm-btn-ghost"
 						on:click={download}
 						title="下载 Markdown 文件">下载</button
 					>
@@ -618,13 +623,29 @@
 				<h3 class="tm-eyebrow mb-3">
 					产出文件 <span class="tm-num ml-1 font-normal normal-case">{fileList.length}</span>
 				</h3>
+				{#if fileList.length > 1}
+					<label class="mb-2 block">
+						<span class="sr-only">按文件名或路径筛选本次产出</span>
+						<input type="search" class="halo-input w-full" bind:value={fileSearch}
+							placeholder="按文件名或路径筛选" data-conclusion-file-search />
+					</label>
+				{/if}
+				{#if fileList.length >= 200}
+					<p class="mb-2 text-xs text-gray-500">这里仅列出服务返回的 {fileList.length} 项，工作区可能还有其他文件。</p>
+				{/if}
+				{#if fileQuery}
+					<p class="mb-2 text-xs text-gray-500" role="status">
+						{matches.length ? `匹配 ${matches.length} 项` : '已返回的文件中没有匹配项'}
+						<button type="button" class="ml-2 underline" on:click={() => (fileSearch = '')}>清除筛选</button>
+					</p>
+				{/if}
 				{#if images.length}
 					<ul
 						class="mb-3 grid grid-cols-2 gap-2 sm:grid-cols-3 {variant === 'page'
 							? 'xl:grid-cols-4'
 							: ''}"
 					>
-						{#each images.slice(0, 24) as f (f.path)}
+						{#each (showAllImages || fileQuery ? images : images.slice(0, 24)) as f (f.path)}
 							<li>
 								<a
 									href={teamFileUrl(teamId, f.path)}
@@ -645,10 +666,16 @@
 							</li>
 						{/each}
 					</ul>
+					{#if images.length > 24 && !fileQuery}
+						<button type="button" class="mb-3 text-xs underline" aria-expanded={showAllImages}
+							on:click={() => (showAllImages = !showAllImages)} data-conclusion-show-images>
+							{showAllImages ? '收起图片' : `再显示 ${images.length - 24} 张图片`}
+						</button>
+					{/if}
 				{/if}
 				{#if others.length}
 					<ul class="tm-card files divide-y overflow-hidden !rounded-xl">
-						{#each others.slice(0, 60) as f (f.path)}
+						{#each (showAllOthers || fileQuery ? others : others.slice(0, 60)) as f (f.path)}
 							<li>
 								<a
 									href={teamFileUrl(teamId, f.path)}
@@ -674,9 +701,12 @@
 							</li>
 						{/each}
 					</ul>
-					{#if others.length > 60}<div class="mt-1 text-2xs text-gray-400">
-							还有 {others.length - 60} 个文件没有列出
-						</div>{/if}
+					{#if others.length > 60 && !fileQuery}
+						<button type="button" class="mt-2 text-xs underline" aria-expanded={showAllOthers}
+							on:click={() => (showAllOthers = !showAllOthers)} data-conclusion-show-files>
+							{showAllOthers ? '收起文件' : `再显示 ${others.length - 60} 个文件`}
+						</button>
+					{/if}
 				{/if}
 			</section>
 		{/if}

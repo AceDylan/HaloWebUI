@@ -540,6 +540,11 @@ async def save_to_knowledge(request, user, team: AgentTeamModel, target: HermesT
     return {**result, "duplicate": False, "generated_at": generated_at}
 
 
+# Older deployed Hermes vault plugins clip long note bodies at this boundary.
+TEAM_NOTE_MAX_CHARS = 32000
+TEAM_NOTE_TOO_LONG = "未写入笔记库：协作结论超过 32,000 字符，请在结论页下载完整 Markdown"
+
+
 def vault_save_key(team_id: str, generated_at: int, category: str) -> str:
     """One save per conclusion version and category, whichever button (web or Telegram) asks."""
     return f"team:{team_id}:{generated_at}:{category}"
@@ -552,8 +557,10 @@ async def save_to_vault(target: HermesTarget, team: AgentTeamModel, category: st
     if not markdown:
         raise TeamsError(409, "还没有结论可以存")
     generated_at = _generated_at(conclusion)
+    if len(markdown) > TEAM_NOTE_MAX_CHARS:
+        raise TeamsError(422, TEAM_NOTE_TOO_LONG)
     out = await agent_teams.hermes_call(target, "POST", "/vault-save", timeout=30, json_body={
-        "title": (team.title or "协作结论")[:200], "content": markdown[:36000], "category": category,
+        "title": (team.title or "协作结论")[:200], "content": markdown, "category": category,
         "source_kind": "team", "source_id": team.id,
         "idempotency_key": vault_save_key(team.id, generated_at, category)})
     out = out if isinstance(out, dict) else {}

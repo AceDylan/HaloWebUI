@@ -61,3 +61,14 @@ describe('ImageHandoffActions', () => {
 		expect(sonner.toast.error).toHaveBeenCalledTimes(1);
 	});
 });
+
+it('explains an expired session after a download click instead of saving a fake image', async () => {
+	vi.stubGlobal('fetch',async()=>new Response('expired',{status:401}));
+	try {
+		await mount({url:'/api/v1/files/123/content'});
+		target.querySelector('[data-image-action="download"]').click();
+		await new Promise(resolve=>setTimeout(resolve,15));
+		expect(sonner.toast.error).toHaveBeenCalledWith(expect.stringContaining('Sign in again'));
+		expect(nav.goto).not.toHaveBeenCalled();
+	} finally { vi.unstubAllGlobals(); }
+});

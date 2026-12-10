@@ -5,7 +5,7 @@
 
 	import Documents from '$lib/components/admin/Settings/Documents.svelte';
 	import { config, user } from '$lib/stores';
-	import { getBackendConfig } from '$lib/apis';
+	import { getAuthenticatedBackendConfig } from '$lib/apis';
 
 	const i18n: Writable<any> = getContext('i18n');
 </script>
@@ -15,7 +15,7 @@
 		on:save={async () => {
 			toast.success($i18n.t('Settings saved successfully!'));
 			await tick();
-			await config.set(await getBackendConfig());
+			await config.set(await getAuthenticatedBackendConfig());
 		}}
 	/>
 {/if}

@@ -87,3 +87,74 @@ describe('ChatHistoryModal', () => {
 		expect(document.body.querySelector('[data-halo-open-archived-from-history]')).toBeFalsy();
 	}, 90_000);
 });
+
+const openHistory = async () => {
+	const { writable } = await import('svelte/store');
+	const { default: Modal } = await import('./ChatHistoryModal.svelte');
+	target = document.createElement('div');
+	document.body.appendChild(target);
+	app = new Modal({
+		target, props: { show: true },
+		context: new Map([['i18n', writable({ t: (s: string) => s })]])
+	});
+	return await waitFor(() => document.body.querySelector<HTMLInputElement>('input[placeholder="Search Chats"]'));
+};
+
+it('keeps results of the last query when an older one responds late', async () => {
+	const { getChatListBySearchText } = await import('$lib/apis/chats');
+	let release!: (rows: { id: string; title: string }[]) => void;
+	vi.mocked(getChatListBySearchText).mockImplementationOnce(() => new Promise((r) => { release = r; }))
+		.mockResolvedValueOnce([{ id: 'b', title: 'new result' }]);
+	const field = await openHistory();
+	const typeIn = (q: string) => {
+		field.value = q;
+		const event = document.createEvent('Event');
+		event.initEvent('input', true, true);
+		field.dispatchEvent(event);
+	};
+	typeIn('old'); await waitFor(() => typeof release === 'function');
+	typeIn('new'); await waitFor(() => document.body.textContent?.includes('new result'));
+	release([{ id: 'a', title: 'stale result' }]);
+	await sleep(25);
+	expect(document.body.textContent).not.toContain('stale result');
+	expect(document.body.textContent).toContain('new result');
+});
+
+it('distinguishes initial failure from empty and retries the same page', async () => {
+	const { getChatList } = await import('$lib/apis/chats');
+	vi.mocked(getChatList).mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce([]);
+	await openHistory();
+	const retry = await waitFor(() => document.body.querySelector<HTMLButtonElement>('[data-history-retry]'));
+	expect(document.body.textContent).not.toContain('No results found');
+	retry.click();
+	await waitFor(() => document.body.textContent?.includes('No results found'));
+	expect(vi.mocked(getChatList).mock.calls.slice(-2).map(args => args[1])).toEqual([1, 1]);
+});
+
+it('keeps page one visible and retries page two instead of advancing after failure', async () => {
+	const { getChatList } = await import('$lib/apis/chats');
+	const row = (id: string) => ({ id, title: id, updated_at: 1760000000 });
+	vi.mocked(getChatList).mockResolvedValueOnce([row('first-page')])
+		.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce([row('second-page')]);
+	const Original = globalThis.IntersectionObserver;
+	let showLoader!: () => void;
+	class Observer {
+		constructor(private cb: (entries: { isIntersecting: boolean }[]) => void) {}
+		observe(el: Element) {
+			if (el.textContent?.includes('Loading...')) showLoader = () => this.cb([{ isIntersecting: true }]);
+		}
+		disconnect() {}
+		unobserve() {}
+	}
+	try {
+		globalThis.IntersectionObserver = Observer as unknown as typeof IntersectionObserver;
+		await openHistory(); await waitFor(() => typeof showLoader === 'function');
+		showLoader();
+		const retry = await waitFor(() => document.body.querySelector<HTMLButtonElement>('[data-history-retry]'));
+		expect(document.body.textContent).toContain('first-page');
+		retry.click();
+		await waitFor(() => document.body.textContent?.includes('second-page'));
+		expect(document.body.textContent).toContain('first-page');
+		expect(vi.mocked(getChatList).mock.calls.slice(-3).map(args => args[1])).toEqual([1, 2, 2]);
+	} finally { globalThis.IntersectionObserver = Original; }
+});

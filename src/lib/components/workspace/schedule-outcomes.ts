@@ -36,7 +36,7 @@ export function scheduleOutcomes(job: HermesJob) {
 }
 
 const TEAM_STATES: Record<string, string> = {
-	planning: '规划中', plan_failed: '规划失败', plan_ready: '等你批准', starting: '启动中',
+	planning: '规划中', plan_failed: '规划失败', plan_ready: '等你批准', starting: '启动待确认',
 	start_failed: '启动失败', running: '进行中', attention: '需要处理', paused: '已暂停',
 	completed: '已完成', done: '已完成', cancelled: '已取消', stopped: '已停止'
 };

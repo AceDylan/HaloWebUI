@@ -384,3 +384,62 @@ describe('DiscussHome', () => {
 		expect(JSON.parse(localStorage.getItem('halo.discuss.last')!)).toMatchObject({ autoMatch: false });
 	});
 });
+
+it('restores only the owner’s unsent discuss form; never auto-starts or resurrects a submitted draft', async () => {
+	const key = 'halo.unsent.v1.owner.discuss';
+	sessionStorage.removeItem(key); stores.user.set({id:'owner',role:'admin'});
+	let target=await mount();
+	let input=target.querySelector('#discuss-question') as HTMLTextAreaElement;
+	input.value='检查长草稿'; input.dispatchEvent(new Event('input'));
+	await until(() => !!sessionStorage.getItem(key));
+	app.$destroy(); stores.user.set({id:'other',role:'user'});
+	target=await mount(); expect((target.querySelector('#discuss-question') as HTMLTextAreaElement).value).toBe('');
+	expect(api.createDiscussion).not.toHaveBeenCalled(); app.$destroy(); stores.user.set({id:'owner',role:'admin'});
+	target=await mount(); input=target.querySelector('#discuss-question') as HTMLTextAreaElement;
+	expect(input.value).toBe('检查长草稿'); expect(target.textContent).toContain('已恢复');
+	api.createDiscussion.mockResolvedValue({id:'saved',asks:[]});
+	target.querySelector('[data-discuss-composer]')!.dispatchEvent(new Event('submit',{cancelable:true}));
+	await until(() => nav.goto.mock.calls.length > 0);
+	expect(sessionStorage.getItem(key)).toBeNull(); app.$destroy(); target=await mount();
+	expect((target.querySelector('#discuss-question') as HTMLTextAreaElement).value).toBe('');
+	stores.user.set(undefined);
+});
+
+it('does not spend discussion rounds with a missing attachment, and retries from its own chip', async () => {
+	files.uploadFileReliably.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce({file:{id:'retry-id'}});
+	const target=await mount(), input=target.querySelector('#discuss-question') as HTMLTextAreaElement;
+	input.value='评审这个文件'; input.dispatchEvent(new Event('input'));
+	const drop = Object.assign(new Event('drop', { cancelable: true }), {
+		dataTransfer: { files: [new File(['only synthetic'], 'spec.txt', { type: 'text/plain' })] }
+	});
+	const form=target.querySelector('[data-discuss-composer]')!;
+	form.dispatchEvent(drop); await until(() => !!target.querySelector('[data-attachment-state="failed"]'));
+	expect((target.querySelector('[data-discuss-start]') as HTMLButtonElement).disabled).toBe(true);
+	form.dispatchEvent(new Event('submit',{cancelable:true})); expect(api.createDiscussion).not.toHaveBeenCalled();
+	(target.querySelector('[title="offline"]') as HTMLButtonElement).click();
+	await until(() => !!target.querySelector('[data-attachment-state="ready"]'));
+	api.createDiscussion.mockResolvedValue({id:'restored',asks:[]});
+	form.dispatchEvent(new Event('submit',{cancelable:true}));
+	await until(() => !!api.createDiscussion.mock.calls.length);
+	expect(api.createDiscussion.mock.calls[0][1].files).toEqual(['retry-id']);
+});
+
+it('reopens a saved lineup with exact roles, duties and explicitly chosen assistants in the create form', async () => {
+	const {storeRepeatSeats} = await import('$lib/utils/mode-form-draft');
+	const origWindow=window;
+	stores.user.set({id:'lineup-owner',role:'admin'});
+	storeRepeatSeats('lineup-owner','round-1',{
+		mode:'debate',rounds:3,moderator:'m-claude', autoMatch:false,
+		seats:[{model:'m-gpt',role:'投资人',duty:'核算成本',assist:'pick',assistant:'model:a1'},{model:'m-ds',role:'反方',duty:'找风险',assist:'generic'}]
+	});
+	vi.stubGlobal('window', new Proxy(origWindow,{get:(o,k) => k==='location'? new URL('http://localhost/discuss?repeat=round-1') : Reflect.get(o,k)}));
+	try {
+		const target=await mount(); const question=target.querySelector('#discuss-question') as HTMLTextAreaElement;
+		question.value='新问题'; question.dispatchEvent(new Event('input')); await sleep(20);
+		api.createDiscussion.mockResolvedValue({id:'new-room',asks:[]});
+		target.querySelector('[data-discuss-composer]')!.dispatchEvent(new Event('submit',{cancelable:true}));
+		await until(() => !!api.createDiscussion.mock.calls.length);
+		expect(api.createDiscussion.mock.calls[0][1]).toMatchObject({smart:false, mode:'debate', moderator:'m-claude',auto_match:false,
+			seats:[{model:'m-gpt',role:'投资人',duty:'核算成本',assistant:'model:a1',assist:'pick'},{model:'m-ds',role:'反方',duty:'找风险',assist:'generic'}]});
+	} finally { vi.unstubAllGlobals(); stores.user.set(undefined); }
+});

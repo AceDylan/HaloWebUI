@@ -10,6 +10,7 @@ from typing import Literal, Optional
 from open_webui.socket.main import get_event_emitter
 from open_webui.utils.chat_kinds import with_kinds
 from open_webui.utils.chat_search import find_search_match
+from open_webui.utils.chat_branch_delete import BranchChanged
 from open_webui.models.chats import (
     ChatForm,
     ChatComposerStateForm,
@@ -1031,6 +1032,30 @@ async def get_chat_context_by_id(id: str, user=Depends(get_verified_user)):
 ############################
 # UpdateChatById
 ############################
+
+
+class DeleteBranchForm(BaseModel):
+    root: str
+    expected_ids: list[str]
+
+
+@router.post("/{id}/delete-branch", response_model=ChatResponse)
+async def delete_confirmed_branch(id: str, form: DeleteBranchForm, user=Depends(get_verified_user)):
+    try:
+        chat = await run_in_threadpool(
+            Chats.delete_confirmed_branch, id, user.id, form.root, form.expected_ids
+        )
+    except BranchChanged as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if chat is None:
+        raise HTTPException(status_code=404, detail=ERROR_MESSAGES.NOT_FOUND)
+    try:
+        await get_event_emitter({"user_id": user.id, "chat_id": id}, update_db=False)(
+            {"type": "chat:reload", "data": {"reason": "chat_saved"}}
+        )
+    except Exception:
+        log.warning("Could not broadcast branch deletion for chat %s", id)
+    return _chat_response(chat)
 
 
 @router.post("/{id}/title", response_model=Optional[ChatResponse])

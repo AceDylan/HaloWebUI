@@ -165,7 +165,7 @@ describe('Schedules', () => {
 		expect(toast.success.mock.calls[0][0]).toContain('已开始运行');
 	});
 
-	it('creates a job from the picker, delivered where the others go', async () => {
+	it('creates a job from the picker, local only even when other jobs deliver externally', async () => {
 		api.createHermesJob.mockResolvedValue(JOBS[1]);
 		await mount();
 		(target.querySelector('[data-schedule-new]') as any).click();
@@ -184,7 +184,7 @@ describe('Schedules', () => {
 		expect(api.createHermesJob.mock.calls[0][1]).toEqual({
 			name: '工作日早报',
 			schedule: '30 8 * * 1-5',
-			deliver: 'telegram:5231',
+			deliver: 'local',
 			prompt: '汇总 AI 新闻'
 		});
 		await until(() => !target.querySelector('[data-schedule-form]'));
@@ -207,8 +207,156 @@ describe('Schedules', () => {
 		await until(() => api.updateHermesJob.mock.calls.length === 1);
 		expect(api.updateHermesJob.mock.calls[0].slice(1)).toEqual([
 			'c5a0e24a8ec9',
-			{ name: '每周更新 CLI', schedule: '0 6 * * 1', deliver: 'telegram:5231' }
+			{ schedule: '0 6 * * 1' }
 		]);
+	});
+
+	it('distinguishes saved chats and topics and sends only the exact explicitly selected endpoint', async () => {
+		const routes = ['telegram:31234567890', 'telegram:-41234567890:45', 'telegram:-51234567890:45',
+			'telegram:-41234567890:46', 'qqbot:group:masked123456', 'qqbot:c2c:masked123456', 'origin'];
+		api.listHermesJobs.mockResolvedValue(routes.map((deliver, n) => ({ ...JOBS[0], id: 'a' + n, deliver })));
+		await mount();
+		target.querySelector('[data-schedule-new]').click();
+		await until(() => !!target.querySelector('[data-schedule-deliver] select'));
+		const selector = target.querySelector('[data-schedule-deliver] select');
+		const options = Array.from<HTMLOptionElement>(selector.querySelectorAll('option'));
+		const texts = options.map((o) => o.textContent);
+		expect(texts[0]).toContain('只保存在 Hermes');
+		expect(texts.join(' ')).toMatch(/群组\/频道.*话题/);
+		expect(texts.join(' ')).toContain('QQ · 私聊');
+		expect(texts.join(' ')).toContain('QQ · 群组');
+		expect(new Set(texts).size).toBe(texts.length);
+		expect(options.map(o => o.value)).not.toContain('origin');
+		expect(texts.join(' ')).not.toContain('41234567890');
+		for (const option of options) option.selected = option.value === routes[2];
+		selector.dispatchEvent(new Event('change'));
+		setValue(target.querySelector('[data-schedule-name]'), '我的备忘');
+		setValue(target.querySelector('[data-schedule-prompt]'), '准备周报');
+		target.querySelector('[data-schedule-form]').dispatchEvent(new Event('submit', { cancelable: true }));
+		await until(() => api.createHermesJob.mock.calls.length === 1);
+		expect(api.createHermesJob.mock.calls[0][1].deliver).toBe(routes[2]);
+	});
+	it('renaming an old draft never writes changed delivery, content or time, and retains an existing origin', async () => {
+		const original = { ...JOBS[1], deliver: 'origin' };
+		api.listHermesJobs.mockResolvedValueOnce([original]).mockResolvedValue([{
+			...original, deliver: 'local', prompt: '手机端的新内容', schedule: { kind: 'interval', minutes: 30 }
+		}]);
+		await mount();
+		card(original.id).querySelector('[data-schedule-edit]').click();
+		await until(() => !!target.querySelector('[data-schedule-form]'));
+		expect(target.querySelector('[data-schedule-deliver] option[value="origin"]')).toBeTruthy();
+		setValue(target.querySelector('[data-schedule-name]'), '  新名称 ');
+		target.querySelector('[data-schedule-form]').dispatchEvent(new Event('submit', { cancelable: true }));
+		await until(() => api.updateHermesJob.mock.calls.length === 1);
+		expect(api.updateHermesJob).toHaveBeenCalledWith('tok', original.id, { name: '新名称' });
+	});
+	it('keeps the draft on a same-field conflict and only discards it after explicit reload', async () => {
+		const original = JOBS[1];
+		api.listHermesJobs.mockResolvedValueOnce([original]).mockResolvedValue([{ ...original, name: '手机端的新名称' }]);
+		await mount();
+		card(original.id).querySelector('[data-schedule-edit]').click();
+		await until(() => !!target.querySelector('[data-schedule-form]'));
+		setValue(target.querySelector('[data-schedule-name]'), '电脑上的草稿');
+		target.querySelector('[data-schedule-form]').dispatchEvent(new Event('submit', { cancelable: true }));
+		await until(() => !!target.querySelector('[data-schedule-edit-conflict]'));
+		expect(target.querySelector('[data-schedule-edit-conflict]').textContent).toContain('「名称」');
+		expect(target.querySelector('[data-schedule-name]').value).toBe('电脑上的草稿');
+		expect(api.updateHermesJob).not.toHaveBeenCalled();
+		target.querySelector('[data-schedule-edit-conflict] button').click();
+		await until(() => target.querySelector('[data-schedule-name]').value === '手机端的新名称');
+	});
+	it('leaves the draft untouched on a failed preflight rather than posting blind', async () => {
+		api.listHermesJobs.mockResolvedValueOnce([JOBS[1]]).mockRejectedValueOnce('网关暂不可用');
+		await mount();
+		card(JOBS[1].id).querySelector('[data-schedule-edit]').click();
+		await until(() => !!target.querySelector('[data-schedule-form]'));
+		setValue(target.querySelector('[data-schedule-name]'), '草稿');
+		target.querySelector('[data-schedule-form]').dispatchEvent(new Event('submit', { cancelable: true }));
+		await until(() => toast.error.mock.calls.length > 0);
+		expect(api.updateHermesJob).not.toHaveBeenCalled();
+		expect(target.querySelector('[data-schedule-name]').value).toBe('草稿');
+	});
+
+	it('never imports A’s conflict or destinations into B even if the storage event has not fired', async () => {
+		const a = { ...JOBS[1], name: 'A 的提醒', deliver: 'telegram:12345678' };
+		const b = { ...JOBS[1], name: 'B 的提醒', deliver: 'qqbot:group:b2222' }; // same upstream job ID
+		api.listHermesJobs.mockResolvedValueOnce([a]).mockImplementation(async (token) => token === 'tok'
+			? [{ ...a, name: 'A 的其他设备修改' }] : [b]);
+		await mount();
+		card(a.id).querySelector('[data-schedule-edit]').click();
+		await until(() => !!target.querySelector('[data-schedule-form]'));
+		setValue(target.querySelector('[data-schedule-name]'), 'A 的草稿');
+		target.querySelector('[data-schedule-form]').dispatchEvent(new Event('submit', { cancelable: true }));
+		await until(() => !!target.querySelector('[data-schedule-edit-conflict]'));
+		const staleReload = target.querySelector('[data-schedule-edit-conflict] button');
+		localStorage.token = 'b';
+		staleReload.click();
+		await until(() => card(b.id)?.textContent.includes(b.name));
+		expect(target.querySelector('[data-schedule-form]')).toBeFalsy();
+		target.querySelector('[data-schedule-new]').click();
+		await until(() => !!target.querySelector('[data-schedule-deliver] select'));
+		const values = Array.from<HTMLOptionElement>(target.querySelectorAll('[data-schedule-deliver] option')).map(o => o.value);
+		expect(values).toEqual(['local', b.deliver]);
+		expect(target.textContent).not.toContain(a.name);
+		expect(api.updateHermesJob).not.toHaveBeenCalled();
+	});
+
+	it('late save from A cannot close the new draft or announce A’s results in B', async () => {
+		const a = { ...JOBS[1], name: 'A 的列表' }, b = { ...JOBS[1], name: 'B 的列表' };
+		let finish!: () => void;
+		api.listHermesJobs.mockImplementation(async (token) => token === 'tok' ? [a] : [b]);
+		api.updateHermesJob.mockImplementation(() => new Promise<void>((resolve) => finish = resolve));
+		await mount();
+		card(a.id).querySelector('[data-schedule-edit]').click();
+		await until(() => !!target.querySelector('[data-schedule-form]'));
+		setValue(target.querySelector('[data-schedule-name]'), 'A 已提交的更改');
+		target.querySelector('[data-schedule-form]').dispatchEvent(new Event('submit', { cancelable: true }));
+		await until(() => !!finish);
+		localStorage.token = 'b';
+		window.dispatchEvent(new Event('storage'));
+		await until(() => card(b.id)?.textContent.includes(b.name));
+		card(b.id).querySelector('[data-schedule-edit]').click();
+		await until(() => !!target.querySelector('[data-schedule-name]'));
+		setValue(target.querySelector('[data-schedule-name]'), 'B 正在写的草稿');
+		finish(); await sleep(15);
+		expect(target.querySelector('[data-schedule-name]').value).toBe('B 正在写的草稿');
+		expect(toast.success).not.toHaveBeenCalled();
+		expect(api.updateHermesJob.mock.calls[0].slice(0, 2)).toEqual(['tok', a.id]);
+	});
+
+	it('late list response from A never replaces B’s job cards after focus returns', async () => {
+		let release!: (v: unknown) => void;
+		const a = { ...JOBS[1], name: '旧返回 A' }, b = { ...JOBS[1], name: '当前 B' };
+		api.listHermesJobs.mockImplementation(async (token) => token === 'tok'
+			? await new Promise((r) => { release = r; }) : [b]);
+		const mounting = mount();
+		await until(() => !!release);
+		localStorage.token = 'b';
+		window.dispatchEvent(new Event('focus'));
+		await mounting;
+		expect(card(b.id).textContent).toContain(b.name);
+		release([a]); await sleep(15);
+		expect(card(b.id).textContent).toContain(b.name);
+		expect(target.textContent).not.toContain(a.name);
+	});
+
+	it('does not reserialize an expired one-shot when renaming or issue an empty PATCH', async () => {
+		const original = { ...JOBS[2], state: 'paused', enabled: false };
+		api.listHermesJobs.mockResolvedValue([original]);
+		await mount();
+		const edit = () => card(original.id).querySelector('[data-schedule-edit]').click();
+		const submit = () => target.querySelector('[data-schedule-form]').dispatchEvent(new Event('submit', { cancelable: true }));
+		edit();
+		await until(() => !!target.querySelector('[data-schedule-form]'));
+		submit();
+		await until(() => !target.querySelector('[data-schedule-form]'));
+		expect(api.updateHermesJob).not.toHaveBeenCalled();
+		edit();
+		await until(() => !!target.querySelector('[data-schedule-form]'));
+		setValue(target.querySelector('[data-schedule-name]'), '已过期的备忘');
+		submit();
+		await until(() => api.updateHermesJob.mock.calls.length === 1);
+		expect(api.updateHermesJob.mock.calls[0][2]).toEqual({ name: '已过期的备忘' });
 	});
 
 	it('says why the list could not be read', async () => {
@@ -436,7 +584,8 @@ describe('schedule receipts', () => {
 			expect(receipt.textContent).toContain(label);
 			expect(receipt.querySelector('a').getAttribute('href')).toBe('/teams/manual-instance');
 			expect(row.querySelector('a[href="/teams/previous-auto-instance"]')).toBeTruthy();
-			expect(teams.repeatTeam).toHaveBeenCalledWith('tok', 'template', true);
+			expect(teams.repeatTeam).toHaveBeenCalledWith('tok', 'template', true, expect.stringMatching(/^[\da-f-]{36}$/i));
+			const confirmedKey = teams.repeatTeam.mock.calls[0][3];
 			expect(toast.success).not.toHaveBeenCalled();
 			if (status === 'start_failed') expect(toast.error).toHaveBeenCalledWith('本次协作：启动失败');
 			// A second click that never created a team has no fresh ID; don't display the prior manual link.
@@ -444,6 +593,11 @@ describe('schedule receipts', () => {
 			row.querySelector('[data-team-schedule-run]').click();
 			await until(() => toast.error.mock.calls.some(([msg]) => msg === '没有创建'));
 			expect(row.querySelector('[data-team-manual-receipt] a')).toBeFalsy();
+			const pendingKey = teams.repeatTeam.mock.calls[1][3];
+			expect(pendingKey).not.toBe(confirmedKey);
+			row.querySelector('[data-team-schedule-run]').click();
+			await until(() => !!row.querySelector('[data-team-manual-receipt] a'));
+			expect(teams.repeatTeam.mock.calls[2][3]).toBe(pendingKey);
 		} finally { config.set(undefined as never); }
 	});
 });

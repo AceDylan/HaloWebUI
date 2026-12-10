@@ -143,6 +143,21 @@ class AgentTeamsTable:
                 raise
             return existing, False
 
+    @staticmethod
+    def repeat_id(user_id: str, source_id: str, key: str) -> str:
+        # Separate from chat dispatch IDs. The DB primary key is the cross-worker claim.
+        payload = json.dumps([user_id, source_id, key], ensure_ascii=True, separators=(",", ":"))
+        return str(uuid.uuid5(uuid.NAMESPACE_URL, "halowebui/manual-repeat/v1/" + payload))
+
+    def claim_repeat(self, team_id, source, meta):
+        try:
+            return self._insert(team_id, source.user_id, source.goal, None, source.title, meta), True
+        except IntegrityError:
+            existing = self.get(team_id, source.user_id)
+            if existing is None or (existing.meta or {}).get("repeat_of") != source.id:
+                raise
+            return existing, False
+
     def get(self, team_id: str, user_id: str) -> Optional[AgentTeamModel]:
         with get_db() as db:
             row = db.query(AgentTeam).filter_by(id=team_id, user_id=user_id).first()

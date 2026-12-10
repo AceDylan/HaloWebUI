@@ -198,6 +198,36 @@ describe('ConclusionView', () => {
 		expect(marker().textContent).toContain(label);
 	});
 
+	it('opens artifacts past both preview limits and searches the whole returned inventory', async () => {
+		const files = Array.from({ length: 200 }, (_, i) => {
+			const kind = i < 30 ? 'image' : 'text';
+			return { kind, path: `out/item-${i}.${kind === 'image' ? 'png' : 'txt'}`, size: i, mtime: i };
+		});
+		api.getTeamConclusion.mockResolvedValue({ ...CONCLUSION, files });
+		await mount(ConclusionView, { teamId: 'team-1', phase: 'completed', variant: 'page' });
+		const section = target.querySelector('[data-conclusion-files]');
+		const linkFor = (i: number) => section.querySelector(`a[href="/api/v1/teams/team-1/files/${files[i].path}"]`);
+		expect(section.textContent).toContain('仅列出服务返回的 200 项');
+		expect(linkFor(29)).toBeFalsy();
+		expect(linkFor(199)).toBeFalsy();
+		section.querySelector('[data-conclusion-show-images]').click();
+		section.querySelector('[data-conclusion-show-files]').click();
+		await until(() => Boolean(linkFor(29)) && Boolean(linkFor(199)));
+		section.querySelector('[data-conclusion-show-images]').click();
+		section.querySelector('[data-conclusion-show-files]').click();
+		await until(() => !linkFor(29) && !linkFor(199));
+		const search = section.querySelector('input[type="search"]');
+		search.value = 'OUT/ITEM-199';
+		search.dispatchEvent(new Event('input'));
+		await until(() => Boolean(linkFor(199)));
+		expect(section.querySelectorAll('a').length).toBe(1);
+		search.value = 'no-such-file';
+		search.dispatchEvent(new Event('input'));
+		await until(() => section.textContent.includes('没有匹配项'));
+		section.querySelector('[role="status"] button').click();
+		await until(() => section.querySelectorAll('a').length === 84);
+	});
+
 	it('renders a mixed report with workspace images, a table, code, files and task results', async () => {
 		api.getTeamConclusion.mockResolvedValue(CONCLUSION);
 		await mount(ConclusionView, {
@@ -342,6 +372,17 @@ describe('ConclusionView', () => {
 		expect(entry.context.length).toBeGreaterThan(20);
 		expect(entry.from).toEqual({ kind: 'team', id: 'team-1', title: '看板调研' });
 		sessionStorage.removeItem('halo.handoff');
+		nav.goto.mockReset();
+		const old = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage');
+		try {
+			Object.defineProperty(globalThis, 'sessionStorage', { configurable: true, get() { throw new Error('denied'); } });
+			(next.querySelector('[data-conclusion-discuss]') as HTMLButtonElement).click();
+			const { toast } = await import('svelte-sonner');
+			expect(toast.error).toHaveBeenCalledWith(expect.stringContaining('留在当前页'));
+			expect(nav.goto).not.toHaveBeenCalled();
+		} finally {
+			if (old) Object.defineProperty(globalThis, 'sessionStorage', old);
+		}
 	});
 
 	it('接下来 for an admin: the conclusion goes into the Obsidian vault, in the category picked', async () => {
@@ -380,6 +421,24 @@ describe('ConclusionView', () => {
 		} finally {
 			user.set(undefined);
 		}
+	});
+
+	it('does not mark a too-long team note saved; full download remains reachable on mobile', async () => {
+		const { user } = await import('$lib/stores');
+		user.set({ role: 'admin' } as Parameters<typeof user.set>[0]);
+		vault.saveVaultNote.mockClear();
+		try {
+			api.getTeamConclusion.mockResolvedValue({ ...CONCLUSION, markdown: '字'.repeat(32000) + '尾' });
+			await mount(ConclusionView, { teamId: 'team-1', title: '大报告', phase: 'completed', variant: 'page' });
+			await until(() => !!target.querySelector('[data-conclusion-vault]'));
+			const card = target.querySelector('[data-conclusion-vault]');
+			expect(card.textContent).toContain('未写入');
+			expect(card.querySelector('button').disabled).toBe(true);
+			const download = target.querySelector('[title="下载 Markdown 文件"]');
+			expect(download).toBeTruthy();
+			expect(download.className).not.toContain('hidden');
+			expect(vault.saveVaultNote).not.toHaveBeenCalled();
+		} finally { user.set(undefined); }
 	});
 
 	it('a team started from a chat goes back there; nothing to do while it is rewritten', async () => {

@@ -333,7 +333,7 @@ def _collect_local(user_id: str, days: int, now: float) -> tuple[list[dict], lis
                 "bucket": bucket,
                 "kind": kind,
                 "stop_ref": row.get("stop_ref"),
-                "source": "web",
+                "source": _normalize_source(row.get("source")),
                 "title": row.get("title") or "进行中的任务",
                 "status": "waiting" if is_waiting else "running",
                 "status_label": row.get("note") or ("等你处理" if is_waiting else "进行中"),

@@ -288,8 +288,8 @@
 		if (!iframeElement?.contentWindow || event.source !== iframeElement.contentWindow) return;
 		const data = event.data;
 		if (isInlineHtmlPreviewCopyMessage(data)) {
-			await copyToClipboard(data.text);
-			toast.success($i18n.t('Copied'));
+			if (await copyToClipboard(data.text)) toast.success($i18n.t('Copied'));
+			else toast.error($i18n.t('Failed to copy'));
 			return;
 		}
 		if (isInlineHtmlPreviewImageMessage(data)) {
@@ -403,9 +403,12 @@
 					<div class="flex items-center gap-1">
 						<button
 							class="copy-code-button bg-none border-none text-xs bg-gray-50 hover:bg-gray-100 dark:bg-gray-850 dark:hover:bg-gray-800 transition rounded-md px-1.5 py-0.5"
-							on:click={() => {
-								copyToClipboard(contents[selectedContentIdx].content);
-								copied = true;
+							on:click={async () => {
+								copied = await copyToClipboard(contents[selectedContentIdx].content);
+								if (!copied) {
+									toast.error($i18n.t('Failed to copy'));
+									return;
+								}
 
 								setTimeout(() => {
 									copied = false;

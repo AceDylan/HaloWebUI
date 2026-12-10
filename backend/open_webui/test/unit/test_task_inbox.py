@@ -74,7 +74,7 @@ def test_task_inbox_aggregates_buckets_recovery_and_cross_channel(monkeypatch):
         "list_work",
         lambda uid, skip: [
             {
-                "kind": "team", "id": "t-running", "chat_id": "c-team-wait", "title": "另一个执行",
+                "kind": "team", "id": "t-running", "chat_id": "c-team-wait", "title": "另一个执行", "source": "qq",
                 "href": "/teams/t-running", "started_at": now - 100, "state": "running",
             },
             {
@@ -85,7 +85,7 @@ def test_task_inbox_aggregates_buckets_recovery_and_cross_channel(monkeypatch):
                 "kind": "team",
                 "id": "t-wait",
                 "chat_id": "c-team-wait",
-                "title": "审批计划",
+                "title": "审批计划", "source": "telegram",
                 "href": "/teams/t-wait",
                 "started_at": now - 50,
                 "state": "waiting",
@@ -202,6 +202,8 @@ def test_task_inbox_aggregates_buckets_recovery_and_cross_channel(monkeypatch):
     assert "hermes:c-approval" in att_ids
     assert att_ids.count("team:t-wait") == 1
     assert [r["href"] for r in result["running"] if r["id"] == "team:t-running"] == ["/teams/t-running"]
+    assert next(r for r in result["attention"] if r["id"] == "team:t-wait")["source"] == "telegram"
+    assert next(r for r in result["running"] if r["id"] == "team:t-running")["source"] == "qqbot"
     assert "video:c-vid-reply" in att_ids
     assert "runner-stat:20261120-210000-bbbb2222" in att_ids
 
@@ -221,6 +223,22 @@ def test_task_inbox_aggregates_buckets_recovery_and_cross_channel(monkeypatch):
     assert ended_by_id["session:tg-yesterday"]["source"] == "telegram"
     assert ended_by_id["session:tg-yesterday"]["imported"] is False
     assert ended_by_id["runner-stat:20261120-200000-cccc3333"]["source"] == "telegram"
+
+
+def test_collaborations_keep_their_public_origin_through_finish(monkeypatch):
+    row = dict(id="telegram-team", title="题目", chat_id="web-origin", status="plan_ready", phase=None,
+               created_at=1, approved_at=None, meta={"origin": {"platform": "telegram", "chat_id": "not-public"}})
+    monkeypatch.setattr(agent_teams.AgentTeams, "list_working_for_user",
+                        lambda *_: [SimpleNamespace(**row)])
+    monkeypatch.setattr(agent_teams.AgentTeams, "list_finishing_for_user", lambda *_: [])
+    assert work_activity._teams("u1")[0]["source"] == "telegram"
+    row.update(status="running", phase="attention", meta={"origin": {"platform": "qqbot", "chat_id": "not-public"}})
+    assert work_activity._teams("u1")[0]["source"] == "qqbot"
+    row.update(phase="completed")
+    monkeypatch.setattr(agent_teams.AgentTeams, "list_working_for_user", lambda *_: [])
+    monkeypatch.setattr(agent_teams.AgentTeams, "list_finishing_for_user", lambda *_: [SimpleNamespace(**row)])
+    finishing, = work_activity._teams("u1")
+    assert finishing["source"] == "qqbot" and "not-public" not in str(finishing)
 
 
 def test_task_inbox_degrades_gracefully_when_hermes_fails(monkeypatch):

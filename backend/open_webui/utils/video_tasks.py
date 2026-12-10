@@ -463,23 +463,33 @@ def get_task(user_id: str, chat_id: str) -> Optional[dict]:
 
 
 def list_tasks(user_id: str, limit: int = LIST_LIMIT, since: Optional[int] = None) -> list[dict]:
-    """The user's newest tasks (started at or after ``since``), newest first."""
-    from sqlalchemy import String, cast
+    return task_page(user_id, limit, since=since)["items"]
+
+
+def task_page(user_id: str, limit: int, before: Optional[str] = None, since: Optional[int] = None) -> dict:
+    """Newest-first keyset page. Cursor includes the id because chat timestamps have second precision."""
+    from sqlalchemy import String, and_, cast, or_
 
     from open_webui.internal.db import get_db
     from open_webui.models.chats import Chat, ChatModel
 
+    size = max(1, min(int(limit), 30))
     with get_db() as db:
         query = db.query(Chat).filter(Chat.user_id == user_id,
                                       cast(Chat.meta, String).like(f'%"{TASK_META_KEY}"%'))
         if since is not None:
             query = query.filter(Chat.created_at >= since)
-        rows = query.order_by(Chat.created_at.desc()).limit(max(1, min(int(limit), 30))).all()
-        chats = [ChatModel.model_validate(row) for row in rows]
-    if not chats:
-        return []
-    videos = _videos_by_chat(user_id, [chat.id for chat in chats])
-    return [task for task in (task_of(chat, user_id, videos) for chat in chats) if task]
+        if before is not None:
+            match = re.fullmatch(r"([0-9]{1,15}):([A-Za-z0-9_-]{1,128})", before)
+            if not match:
+                raise VideoTaskError(400, "任务翻页标记无效，请刷新")
+            stamp, key = int(match[1]), match[2]
+            query = query.filter(or_(Chat.created_at < stamp, and_(Chat.created_at == stamp, Chat.id < key)))
+        rows = query.order_by(Chat.created_at.desc(), Chat.id.desc()).limit(size + 1).all()
+        chats = [ChatModel.model_validate(row) for row in rows[:size]]
+        cursor = f"{chats[-1].created_at}:{chats[-1].id}" if len(rows) > size else None
+    videos = _videos_by_chat(user_id, [chat.id for chat in chats]) if chats else {}
+    return {"items": [task for task in (task_of(chat, user_id, videos) for chat in chats) if task], "next": cursor}
 
 
 def inbox_stop_ref(task: dict, user_id: str) -> Optional[str]:

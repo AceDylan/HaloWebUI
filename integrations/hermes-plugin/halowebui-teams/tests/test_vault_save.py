@@ -16,6 +16,13 @@ def vs():
     return vault_save
 
 
+def test_oversized_team_note_is_not_written_or_reported_saved(vs, tmp_path):
+    with pytest.raises(vs.TeamError, match="完整 Markdown"):
+        vs.save_conclusion({"source_kind": "team", "content": "甲" * 32001}, owner="owner", run_dir=tmp_path,
+                           runner=lambda *_a, **_kw: pytest.fail("must not invoke helper"))
+    assert not list(tmp_path.iterdir())
+
+
 def test_save_creates_note_with_search_first_and_dedupes(vs, tmp_path):
     calls: list[tuple[list[str], str | None]] = []
 

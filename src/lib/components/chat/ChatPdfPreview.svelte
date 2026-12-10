@@ -38,7 +38,6 @@
 				selectedModels={[]}
 				atSelectedModel={null}
 				sendPrompt={noop}
-				showMessage={noop}
 				submitMessage={noop}
 				continueResponse={noop}
 				regenerateResponse={noop}

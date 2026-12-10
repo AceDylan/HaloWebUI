@@ -13,7 +13,7 @@
 	import UserAgent from '$lib/components/admin/Settings/UserAgent.svelte';
 	import InlineDirtyActions from '$lib/components/admin/Settings/InlineDirtyActions.svelte';
 	import { config } from '$lib/stores';
-	import { getBackendConfig } from '$lib/apis';
+	import { getAuthenticatedBackendConfig } from '$lib/apis';
 	import { MODELS_SETTINGS_TABS, MODELS_TAB_QUERY_KEY, type ModelsSettingsTab } from './settings-nav';
 
 	const i18n: Writable<{ t: (key: string) => string }> = getContext('i18n');
@@ -92,7 +92,7 @@
 				saveHandler={async () => {
 					saved();
 					await tick();
-					await config.set(await getBackendConfig());
+					await config.set(await getAuthenticatedBackendConfig());
 				}}
 			/>
 		{/if}

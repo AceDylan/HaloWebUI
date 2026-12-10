@@ -155,6 +155,8 @@ class RunnerCheckForm(BaseModel):
 class RepeatForm(BaseModel):
     # 「直接开始」: start as soon as it is made (when every member can run now); else wait for approval.
     auto_start: bool = False
+    # Optional for older clients; new clients keep this ID until the confirmation is seen.
+    operation_id: Optional[str] = Field(default=None, pattern=r"^[a-zA-Z0-9_-]{8,64}$")
 
 
 class ScheduleForm(BaseModel):
@@ -593,7 +595,7 @@ async def repeat(request: Request, team_id: str, form: RepeatForm, user=Depends(
     """再来一次: a new team with this one's goal, plan and settings (no new planning)."""
     source = _own(team_id, user)
     try:
-        team = await team_repeat.repeat_team(request, user, source, auto_start=form.auto_start)
+        team = await team_repeat.repeat_team(request, user, source, auto_start=form.auto_start, operation_id=form.operation_id)
     except TeamsError as exc:
         _raise(exc)
     return public_team(team)

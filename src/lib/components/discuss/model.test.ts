@@ -164,6 +164,39 @@ describe('helpers', () => {
 	});
 });
 
+describe('discussion Markdown snapshot', () => {
+	it.each(['stopped', 'interrupted', 'error'] as const)('preserves partial text and provenance in a %s question', (status) => {
+		const partial = ask({
+			status,
+			turns: [
+				{ id: 'r1-s1', round: 1, seat: 's1', status: 'stopped', content: '这段被停止：《项目》 [9]。' },
+				{ id: 'r1-s2', round: 1, seat: 's2', status: 'error', content: '这段中途失败。', error: 'offline' }
+			],
+			interjections: [{ afterRound: 1, at: 1, text: '我的补充。' }],
+			conclusion: { status: 'stopped', name: '主持', model: 'm', content: '只写了开头：《重名》。' },
+			research: { status: 'done', queries: [], sources: [{ n: 9, title: '实际出处', url: 'https://example.com/nine', excerpt: '网页私密正文' }] },
+			notes: [
+				{ n: 1, title: '项目', path: '生活/项目.md', excerpt: '不要分享笔记正文' },
+				{ n: 2, title: '未引用', path: '私有/未引用.md' },
+				{ n: 3, title: '重名', path: '甲/重名.md' },
+				{ n: 4, title: '重名', path: '乙/重名.md' }
+			]
+		});
+		const text = discussionMarkdown('主题', [partial]);
+		for (const s of ['发言不完整','这段被停止','中途出错：offline','这段中途失败','我的补充','主持人结论（主持 · 未完成）',
+			'只写了开头','[9] [实际出处](https://example.com/nine)','生活/项目.md','无法唯一对应']) expect(text).toContain(s);
+		for (const s of ['网页私密正文','不要分享笔记正文','私有/','甲/','乙/']) expect(text).not.toContain(s);
+	});
+
+	it('marks an in-progress snapshot and does not invent a conclusion', () => {
+		const text = discussionMarkdown('主题', [ask()]);
+		expect(text).toContain('讨论中（未完成）');
+		expect(text).toContain('发言中；发言不完整');
+		expect(text).toContain('Post');
+		expect(text).toContain('尚无结论正文');
+	});
+});
+
 describe('section separators', () => {
 	it('drops --- lines between sections', () => {
 		const sections = parseSections('## 结论\n好\n\n---\n## 共识\n- a\n***\n');
@@ -221,7 +254,8 @@ describe('hand-off to Hermes and the Markdown copy', () => {
 		const text = hermesHandoffPrompt(done(research));
 		expect(text).toContain('讨论时查到的资料（结论里的 [n] 指这些）：\n[1] PostgreSQL 文档 https://www.postgresql.org/docs/\n[2] example.com https://example.com/a');
 		const md = discussionMarkdown('选型', [done(research)]);
-		expect(md).toContain('### 资料\n\n- [1] [PostgreSQL 文档](https://www.postgresql.org/docs/)\n- [2] [example.com](https://example.com/a)');
+		expect(md).toContain('### 引用的网页\n\n- [1] [PostgreSQL 文档](https://www.postgresql.org/docs/)');
+		expect(md).not.toContain('example.com/a');
 	});
 });
 
@@ -438,4 +472,32 @@ describe('defaultLead', () => {
 		expect(defaultLead(models, (x) => x.id === 'gpt-chat')?.id).toBe('claude-chat');
 		expect(defaultLead(models, () => true)?.id).toBe('gpt-chat');
 	});
+});
+
+it('keeps other seats outside a stopped code fence and prints legal note-path punctuation literally', () => {
+	const partial = ask({
+		status: 'interrupted',
+		turns: [
+			{ id: '1', round: 1, seat: 's1', status: 'stopped', content: '代码：\n```ts\nlet n = 1;' },
+			{ id: '2', round: 1, seat: 's2', status: 'done', content: '参考《版本#2》。' }
+		],
+		notes: [{ n: 7, title: '版本#2', path: '设计/版本#2 [新]`修订`.md', excerpt: '隐藏正文' }]
+	});
+	const md = discussionMarkdown('话题', [partial]);
+	expect(md).toContain('let n = 1;\n```\n\n**b**');
+	expect(md).toContain('`` 设计/版本#2 [新]`修订`.md ``');
+	expect(md).not.toContain('隐藏正文');
+});
+
+it('does not export a private note path or research URL mentioned only in a tilde code sample', () => {
+	const text = discussionMarkdown('主题', [ask({
+		turns: [{ id:'1', round: 1, seat:'s1', status:'stopped', content:'~~~md\n《私人笔记》 [1]' }],
+		interjections: [{text: '准备阶段补充', afterRound: 0, at: 1}],
+		notes: [{n:1, title:'私人笔记', path:'秘密/私人.md'}],
+		research: {status:'done', queries:[], sources:[{n:1, title:'未引用', url:'https://example.com/private', excerpt:''}]}
+	})]);
+	expect(text).not.toContain('秘密/');
+	expect(text).not.toContain('https://example.com/private');
+	expect(text.indexOf('准备阶段补充')).toBeGreaterThan(-1);
+	expect(text.indexOf('准备阶段补充')).toBeLessThan(text.indexOf('第 1 轮'));
 });

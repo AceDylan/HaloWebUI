@@ -1,4 +1,5 @@
 <script lang="ts">
+	import VaultNoteAction from '$lib/components/common/VaultNoteAction.svelte';
 	import { toast } from 'svelte-sonner';
 
 	import type { ModeCard, ModeIllustration } from '$lib/apis/discussions';
@@ -124,6 +125,7 @@
 		<span class="inline-flex flex-wrap items-center gap-1 text-xs" role="group" aria-label="确认另存新版" data-save-vault-revision>
 			<span class="break-all">{versionPrompt.uncertain ? '归档回执与原位置不符，请先核对：' : '已有归档或同主题笔记：'}{versionPrompt.path}。另存新版不会改动原笔记。</span>
 			<button type="button" class="dc-chip" disabled={savingVault} on:click={() => versionPrompt && saveTo(versionPrompt.category, versionPrompt.token)}>另存新版</button>
+			<VaultNoteAction path={versionPrompt.path} />
 			<button type="button" class="dc-chip" disabled={savingVault} on:click={() => { versionPrompt = null; pickingVault = false; }}>取消</button>
 		</span>
 	{:else if pickingVault}
@@ -160,5 +162,6 @@
 		>
 			{savingVault ? '存入中…' : savedPath ? '再存笔记' : vaultFailed ? '重试存笔记' : '存进笔记库'}
 		</button>
+		{#if savedPath}<VaultNoteAction path={savedPath} />{/if}
 	{/if}
 {/if}

@@ -1041,8 +1041,8 @@ export const cancelTeam = (token: string, teamId: string) =>
 	request<Team>(token, 'POST', `/${id(teamId)}/cancel`);
 
 /** 再来一次: a new team with this one's goal, plan and settings; ``autoStart`` = 直接开始. */
-export const repeatTeam = (token: string, teamId: string, autoStart = false) =>
-	request<Team>(token, 'POST', `/${id(teamId)}/repeat`, { auto_start: autoStart });
+export const repeatTeam = (token: string, teamId: string, autoStart: boolean, operationId: string) =>
+	request<Team>(token, 'POST', `/${id(teamId)}/repeat`, { auto_start: autoStart, operation_id: operationId });
 
 export const getTeamSchedule = (token: string, teamId: string) =>
 	request<{ schedule: TeamSchedule | null; repeatable: boolean }>(token, 'GET', `/${id(teamId)}/schedule`);

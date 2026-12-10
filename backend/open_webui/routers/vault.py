@@ -14,6 +14,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from open_webui.models.agent_teams import AgentTeams
+from open_webui.utils.agent_team_outputs import TEAM_NOTE_MAX_CHARS, TEAM_NOTE_TOO_LONG
 from open_webui.utils.agent_teams import TeamsError, hermes_call, hermes_target
 from open_webui.utils.auth import get_admin_user
 from open_webui.utils.vault_notes import VaultError, read_note, search_notes, team_vault_mode, vault_dir
@@ -97,6 +98,8 @@ async def save_vault_note(request: Request, form_data: SaveVaultNoteForm, user=D
             raise HTTPException(status_code=404, detail="协作任务不存在")
         if team_vault_mode(team.meta) != "legacy":
             raise HTTPException(status_code=403, detail="本次协作已关闭 Obsidian 写回")
+        if len(form_data.content.strip()) > TEAM_NOTE_MAX_CHARS:
+            raise HTTPException(status_code=422, detail=TEAM_NOTE_TOO_LONG)
     try:
         target = await hermes_target(request, user)
         return await hermes_call(

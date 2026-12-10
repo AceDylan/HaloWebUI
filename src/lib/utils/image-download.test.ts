@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { imageDownloadName } from './image-download';
+import { downloadImageFile, imageDownloadName, readImageDownload } from './image-download';
 
 describe('imageDownloadName', () => {
 	it('names a generated image after its caption with the real extension', () => {
@@ -24,5 +24,23 @@ describe('imageDownloadName', () => {
 			'generated-image-2.png'
 		);
 		expect(imageDownloadName('/c', 'x'.repeat(100), 'image/svg+xml')).toBe(`${'x'.repeat(60)}.svg`);
+	});
+});
+
+describe('fetch the original before saving', () => {
+	afterEach(() => { vi.unstubAllGlobals(); });
+	it.each([[401,'auth'],[403,'auth'],[404,'missing'],[502,'network']])('does not save HTTP %i', async (status,problem) => {
+		vi.stubGlobal('fetch', async()=>new Response('error',{status:Number(status)}));
+		await expect(downloadImageFile('/img')).rejects.toMatchObject({problem});
+	});
+	it.each(['text/html','application/json','application/octet-stream','image/png'])('rejects a 200 error document (%s) before any anchor click', async type => {
+		vi.stubGlobal('fetch', async()=>new Response('<html>sign in</html>',{headers:{'Content-Type':type}}));
+		await expect(downloadImageFile('/img')).rejects.toMatchObject({problem:'format'});
+	});
+	it('recognizes a generic binary image response without changing original bytes', async () => {
+		const bytes=new Uint8Array([0x89,80,78,71,13,10,26,10,0,0]);
+		vi.stubGlobal('fetch',async()=>new Response(bytes,{headers:{'Content-Type':'application/octet-stream'}}));
+		const {blob,type}=await readImageDownload('/img');
+		expect(type).toBe('image/png'); expect(new Uint8Array(await blob.arrayBuffer())).toEqual(bytes);
 	});
 });

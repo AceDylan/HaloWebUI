@@ -2,7 +2,8 @@
 	import { afterUpdate, onDestroy, onMount, tick } from 'svelte';
 	import { goto, replaceState } from '$app/navigation';
 	import { v4 as uuidv4 } from 'uuid';
-	import { config, mobile, showSidebar } from '$lib/stores';
+	import { openShareDraft } from '$lib/utils/system-share';
+	import { config, mobile, showSidebar, user } from '$lib/stores';
 	import {
 		createAutoRoute,
 		getAutoRoute,
@@ -37,7 +38,11 @@
 		progress: number;
 		error?: string;
 	};
-	const DRAFT_KEY = 'halo.auto.draft';
+	export let systemShare = false;
+	let draftKey = 'halo.auto.draft';
+	let draftPath = '/auto';
+	let shareWarning = '';
+	const requestPath = (id: string) => draftPath + (draftPath.includes('?') ? '&' : '?') + 'request=' + encodeURIComponent(id);
 	let question = '';
 	let context = '';
 	let origin: HandoffOrigin | null = null;
@@ -67,6 +72,7 @@
 	let follow = false;
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	let attempt: { payload: string; key: string } | null = null;
+	$: shareTooLong = systemShare && question.length > 8000;
 	$: uploading = attachments.some((f) => !f.id && !f.error);
 	$: busy = submitting || (!!active && routePending(active));
 	$: teamsEnabled = !!$config?.features?.enable_agent_teams;
@@ -151,9 +157,9 @@
 			from: origin,
 			files: attachments.filter((f) => f.id).map((f) => ({ id: f.id!, name: f.name, type: f.type }))
 		});
-		if (ready) {
+		if (ready && draftKey) {
 			try {
-				sessionStorage.setItem(DRAFT_KEY, JSON.stringify(draft()));
+				sessionStorage.setItem(draftKey, JSON.stringify(draft()));
 			} catch {}
 		}
 	});
@@ -243,7 +249,7 @@
 	}
 
 	async function start() {
-		if (busy || uploading || failedUpload || !question.trim()) return;
+		if (busy || uploading || failedUpload || !question.trim() || shareTooLong) return;
 		submitting = true;
 		error = '';
 		const input = {
@@ -259,12 +265,12 @@
 		if (attempt?.payload !== payload) attempt = { payload, key: uuidv4() };
 		try {
 			// Persist the key before the request, including when the response is lost.
-			sessionStorage.setItem(DRAFT_KEY, JSON.stringify(draft()));
+			if (draftKey) sessionStorage.setItem(draftKey, JSON.stringify(draft()));
 		} catch {}
 		try {
 			active = await createAutoRoute(localStorage.token, { ...input, client_key: attempt.key });
 			follow = true;
-			replaceState(`/auto?request=${encodeURIComponent(active.id)}`, {});
+			replaceState(requestPath(active.id), {});
 			await poll();
 		} catch (e: any) {
 			error = `${e.message || '连接失败'}；再次提交会复用本次请求`;
@@ -288,14 +294,22 @@
 		error = '';
 		follow = false;
 		clearTimeout(timer);
-		replaceState('/auto', {});
+		replaceState(draftPath, {});
 	}
 
 	onMount(() => {
+		const params = new URLSearchParams(window.location.search);
+		let shared: ReturnType<typeof openShareDraft> | null = null;
+		if (systemShare) {
+			shared = openShareDraft(window.location.search, $user?.id ?? '', sessionStorage);
+			draftKey = shared.key;
+			draftPath = shared.path;
+			if (shared.missing) shareWarning = '分享内容已失效，请从原应用再分享一次。';
+		}
 		try {
-			const saved = JSON.parse(sessionStorage.getItem(DRAFT_KEY) || 'null');
+			const saved = shared?.text != null || !draftKey ? null : JSON.parse(sessionStorage.getItem(draftKey) || 'null');
 			if (saved) {
-				question = typeof saved.question === 'string' ? saved.question.slice(0, 8000) : '';
+				question = typeof saved.question === 'string' ? (systemShare ? saved.question : saved.question.slice(0, 8000)) : '';
 				context = typeof saved.context === 'string' ? saved.context.slice(0, 12000) : '';
 				research = saved.research !== false;
 				preference = saved.preference === 'economy' ? 'economy' : 'standard';
@@ -310,7 +324,17 @@
 				attempt = saved.attempt ?? null;
 			}
 		} catch {}
-		const incoming = takeHandoff(sessionStorage, 'auto');
+		if (shared?.text != null) {
+			question = shared.text;
+			try {
+				if (!draftKey) throw new Error('no owner');
+				sessionStorage.setItem(draftKey, JSON.stringify(draft()));
+				replaceState(draftPath, {});
+			} catch { shareWarning = '无法保存到此标签页，关闭前请先复制草稿。'; }
+		} else if (systemShare && !params.has('draft')) {
+			replaceState(draftPath, {});
+		}
+		const incoming = systemShare ? null : takeHandoff(sessionStorage, 'auto');
 		if (incoming) {
 			question = incoming.text;
 			context = incoming.context;
@@ -323,7 +347,7 @@
 		warp(520);
 		loadHistory();
 		tick().then(resize);
-		const id = new URLSearchParams(window.location.search).get('request');
+		const id = shared?.text != null || shared?.missing ? null : params.get('request');
 		if (id) {
 			getAutoRoute(localStorage.token, id)
 				.then((row) => {
@@ -356,7 +380,7 @@
 				on:click={() => showSidebar.set(!$showSidebar)}><MenuLines /></button
 			>{/if}
 		<h1 class="sr-only">自动分流工作台</h1>
-		<ModeDock current="auto" />
+		{#if !shareTooLong}<ModeDock current="auto" />{/if}
 		{#if origin}<HandoffBack {origin} />{/if}
 	</nav>
 	<div class="tm-scroll flex-1 overflow-y-auto px-4 pb-16">
@@ -365,13 +389,15 @@
 				mode="auto"
 				kind="auto"
 				code="Halo Auto"
-				tagline="按目标智能分流"
-				title="一个入口，找到合适的解法"
+				tagline={systemShare ? '来自系统分享' : '按目标智能分流'}
+				title={systemShare ? (active ? '查看这份分享的处理进度' : '先看看这份分享草稿') : '一个入口，找到合适的解法'}
 				flowLabel="自动分流怎么处理"
 				steps={['理解目标与约束', 'Hermes · 精答 · 讨论 · 协作', '查看结果，接着追问']}
-				description="日常和本机小事交给 Hermes 直接做；知识与表达交给精答；多方权衡展开讨论；要拆计划分工的大活交给协作台，依据与进度全程可查。"
+				description={systemShare ? '可以改文字、补问题，再选择处理方式。只有点「开始处理」或使用发送快捷键才会提交。' : '日常和本机小事交给 Hermes 直接做；知识与表达交给精答；多方权衡展开讨论；要拆计划分工的大活交给协作台，依据与进度全程可查。'}
 				stats={[{ key: 'routes', label: '可分流方式', value: String(teamsEnabled ? 4 : 3), num: true }]}
 			/>
+			{#if shareWarning}<p role="status" class="mb-2 text-sm">{shareWarning}</p>{/if}
+			{#if shareTooLong}<p role="status" class="mb-2 text-sm">分享全文已保留，共 {question.length} 字。请精简至 8000 字以内再开始处理。</p>{/if}
 			<form
 				class="tm-rise composer tm-card relative flex flex-col"
 				style="--i:1"
@@ -510,7 +536,7 @@
 						<button
 							type="submit"
 							class="tm-btn-primary"
-							disabled={busy || uploading || failedUpload || !question.trim()}
+							disabled={busy || uploading || failedUpload || !question.trim() || shareTooLong}
 							>{#if busy}<span
 									class="size-3.5 animate-spin rounded-full border-2 border-current border-r-transparent"
 									aria-hidden="true"
@@ -764,7 +790,7 @@
 										e.preventDefault();
 										active = row;
 										follow = false;
-										replaceState(`/auto?request=${row.id}`, {});
+										replaceState(requestPath(row.id), {});
 										poll();
 									}
 								}}

@@ -14,7 +14,8 @@
 		type TeamScheduleFreq
 	} from '$lib/apis/teams';
 	import Modal from '$lib/components/common/Modal.svelte';
-	import { scheduleWhen } from './repeat';
+	import { manualRepeatIntent, scheduleWhen } from './repeat';
+	import { teamRunState } from '../workspace/schedule-outcomes';
 
 	/**
 	 * 再来一次 / 定时 for a team that has a plan: a new team with the same goal and members (no new
@@ -88,14 +89,14 @@
 
 	const again = (autoStart: boolean) =>
 		run(autoStart ? 'start' : 'review', async () => {
-			const made = await repeatTeam(localStorage.token, team.id, autoStart);
-			show = false;
-			toast.success(
-				made.status === 'running' || made.status === 'starting'
-					? '已再来一次，成员开始工作'
-					: '已按原来的计划新建，批准后开始'
-			);
+			const intent = manualRepeatIntent(team.id, autoStart);
+			const made = await repeatTeam(localStorage.token, team.id, autoStart, intent.key);
+			const label = `本次协作：${teamRunState(made)}`;
+			if (made.status === 'start_failed' || made.status === 'plan_failed') toast.error(label);
+			else toast.info(label);
 			await goto(`/teams/${made.id}`);
+			intent.received();
+			show = false;
 		});
 
 	const save = () =>

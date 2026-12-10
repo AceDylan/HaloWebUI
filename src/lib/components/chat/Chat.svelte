@@ -459,10 +459,10 @@
 		return Math.max(1, Math.min(Math.trunc(parsed), MULTI_MODEL_DISCUSSION_MAX_ROUNDS));
 	};
 
-	let selectedToolIds = [];
+	let selectedToolIds: string[] = [];
 	let toolSelectionTouched = false;
 	let toolAutoSelectActive = false;
-	let selectedSkillIds = [];
+	let selectedSkillIds: string[] = [];
 	let skillSelectionTouched = false;
 	let imageGenerationEnabled = false;
 	type ImageGenerationOptions = {
@@ -930,7 +930,13 @@
 	// Messages typed while a reply runs, sent when it finishes. Each belongs
 	// to the chat it was typed in: one list for the whole page sent a message
 	// queued in chat A into chat B once B's reply ended.
+	type QueueRoute = { ids: string[]; labels: string[]; discussion: boolean; mentioned: boolean; features: string };
+	const queueFeatureIntent = () => JSON.stringify([
+		canUseChatImageGeneration() && isImageGenerationActiveForRequest(), webSearchMode,
+		selectedToolIds, selectedSkillIds, codeInterpreterEnabled
+	]);
 	let messageQueue: {
+		route?: QueueRoute;
 		id: string;
 		chatId: string;
 		state?: 'sending' | 'blocked';
@@ -963,6 +969,7 @@
 				referenceFiles: next.referenceFiles ?? [],
 				hermesOptions: next.hermesOptions,
 				queuedFiles: next.files ?? [],
+				...(next.route ? {queuedRoute: next.route} : {}),
 				onAdmitted: () => {
 					messageQueue = messageQueue.filter((item) => item.id !== next.id);
 				}
@@ -4132,14 +4139,14 @@
 				.get('tools')
 				?.split(',')
 				.map((id) => id.trim())
-				.filter((id) => id);
+				.filter((id) => id) ?? [];
 			toolSelectionTouched = true;
 		} else if (landing.searchParams.get('tool-ids')) {
 			selectedToolIds = landing.searchParams
 				.get('tool-ids')
 				?.split(',')
 				.map((id) => id.trim())
-				.filter((id) => id);
+				.filter((id) => id) ?? [];
 			toolSelectionTouched = true;
 		}
 
@@ -4148,14 +4155,14 @@
 				.get('skills')
 				?.split(',')
 				.map((id) => id.trim())
-				.filter((id) => id);
+				.filter((id) => id) ?? [];
 			skillSelectionTouched = true;
 		} else if (landing.searchParams.get('skill-ids')) {
 			selectedSkillIds = landing.searchParams
 				.get('skill-ids')
 				?.split(',')
 				.map((id) => id.trim())
-				.filter((id) => id);
+				.filter((id) => id) ?? [];
 			skillSelectionTouched = true;
 		}
 
@@ -5572,7 +5579,9 @@
 			}
 
 			if ($settings.responseAutoCopy) {
-				copyToClipboard(message.content);
+				void copyToClipboard(message.content).then((ok) => {
+					if (!ok) toast.error($i18n.t('Failed to copy'));
+				});
 			}
 
 			if ($settings.responseAutoPlayback && !$showCallOverlay) {
@@ -5763,6 +5772,7 @@
 			referenceFiles: referenceFilesOverride = null,
 			hermesOptions: hermesOptionsOverride = undefined,
 			queuedFiles = null,
+			queuedRoute = null,
 			onAdmitted = undefined
 		}: {
 			referenceFiles?: any[] | null;
@@ -5771,6 +5781,7 @@
 			// A queued message going out: its own files, and the input (what the
 			// person is typing meanwhile) is left alone.
 			queuedFiles?: any[] | null;
+			queuedRoute?: QueueRoute | null;
 			onAdmitted?: () => void;
 		} = {}
 	) => {
@@ -5807,8 +5818,17 @@
 			}
 		}
 		const messages = createMessagesList(history, history.currentId);
-		const blockingSelection = findBlockingSelectedModelResolution();
-		const _selectedModels = selectedModels.map((modelId, index) => {
+		// Queue items keep their resolved selection IDs; never guess another provider by display name.
+		if (queuedRoute && queuedRoute.features !== queueFeatureIntent()) {
+			toast.warning('排队时的联网、工具或生图模式已改变；消息未发送。请编辑后确认，或恢复原设置再重试。');
+			return;
+		}
+		if (queuedRoute && (!queuedRoute.ids.length || queuedRoute.ids.some((id) =>
+			!($models ?? []).some((m) => getModelSelectionId(m) === id)))) {
+			toast.warning('排队时选择的模型已不可用；消息未发送。请编辑并重新选择模型。'); return;
+		}
+		const blockingSelection = queuedRoute ? null : findBlockingSelectedModelResolution();
+		const _selectedModels = queuedRoute?.ids ?? selectedModels.map((modelId, index) => {
 			const resolution = resolveSelectedModel(modelId, index);
 			return resolution.status === 'resolved' ? resolution.value : '';
 		});
@@ -5838,17 +5858,17 @@
 			await promptModelResolution(blockingSelection.resolution, blockingSelection.index);
 			return;
 		}
-		if (JSON.stringify(selectedModels) !== JSON.stringify(_selectedModels)) {
+		if (!queuedRoute && JSON.stringify(selectedModels) !== JSON.stringify(_selectedModels)) {
 			selectedModels = _selectedModels;
 		}
-		if (multiModelDiscussionEnabled && atSelectedModel === undefined) {
+		if (queuedRoute ? queuedRoute.discussion : multiModelDiscussionEnabled && atSelectedModel === undefined) {
 			const discussionSelectionIds = getUniqueModelIds(_selectedModels);
 			if (_selectedModels.includes('') || discussionSelectionIds.length < 2) {
 				toast.error($i18n.t('Select at least 2 models to start a discussion'));
 				return;
 			}
 		}
-		if (selectedModels.includes('')) {
+		if (_selectedModels.includes('')) {
 			toast.error($i18n.t('Model not selected'));
 			return;
 		}
@@ -5911,6 +5931,11 @@
 				return; // Even an ambiguous receipt must never queue or replay this guidance.
 			}
 			if ($settings?.enableMessageQueue ?? true) {
+				const ids = atSelectedModel !== undefined ? [getModelSelectionId(atSelectedModel)] : [..._selectedModels];
+				const route: QueueRoute = {ids, features:queueFeatureIntent(), labels: ids.map((id) => {
+					const model = ($models ?? []).find((m) => getModelSelectionId(m) === id);
+					return model ? getModelChatDisplayName(model) || id : id;
+				}), discussion: atSelectedModel === undefined && multiModelDiscussionEnabled, mentioned: atSelectedModel !== undefined};
 				const queuedFiles = validFiles.map((file) => normalizeInputFileForMessage(file));
 				if (failedFiles.length > 0) {
 					toast.warning(buildIgnoredFailedFilesMessage(failedFiles, $i18n.t.bind($i18n)));
@@ -5919,6 +5944,7 @@
 					...messageQueue,
 					{
 						id: uuidv4(),
+						route,
 						chatId: $chatId || '',
 						prompt: userPrompt,
 						files: queuedFiles,
@@ -5986,7 +6012,7 @@
 			content: userPrompt,
 			files: _files.length > 0 ? _files : undefined,
 			timestamp: Math.floor(Date.now() / 1000), // Unix epoch
-			models: selectedModels,
+			models: queuedRoute?.ids ?? selectedModels,
 			...(sentHermesOptions ? { hermesOptions: sentHermesOptions } : {}),
 			// Sent to the image model: the earlier images this message edits (none
 			// when the reference was dismissed). Regenerating uses them again, and
@@ -6019,7 +6045,7 @@
 		saveSessionSelectedModels();
 
 		try {
-			await sendPrompt(history, userPrompt, userMessageId, { newChat: true, referenceFiles });
+			await sendPrompt(history, userPrompt, userMessageId, { newChat: true, referenceFiles, ...(queuedRoute ? { queuedRoute } : {}) });
 		} catch (error) {
 			await recoverFromFailedSend(error, userMessageId, userPrompt, validFiles);
 		}
@@ -6087,7 +6113,7 @@
 		_history,
 		prompt: string,
 		parentId: string,
-		{ modelId = null, modelIdx = null, newChat = false, referenceFiles = [] } = {}
+		{ modelId = null, modelIdx = null, newChat = false, referenceFiles = [], queuedRoute = null as QueueRoute | null } = {}
 	) => {
 		if (autoScroll) {
 			scrollToBottom();
@@ -6131,6 +6157,8 @@
 				return;
 			}
 			selectedModelIds = [resolution.value];
+		} else if (queuedRoute) {
+			selectedModelIds = [...queuedRoute.ids];
 		} else {
 			const rawSelectedModelIds =
 				atSelectedModel !== undefined ? [getModelSelectionId(atSelectedModel)] : selectedModels;
@@ -6154,7 +6182,7 @@
 		}
 
 		const shouldUseMultiModelDiscussion =
-			!modelId && atSelectedModel === undefined && multiModelDiscussionEnabled;
+			!modelId && (queuedRoute ? queuedRoute.discussion : atSelectedModel === undefined && multiModelDiscussionEnabled);
 		if (shouldUseMultiModelDiscussion) {
 			const discussionParticipantIds = getDiscussionParticipantIds(selectedModelIds);
 			if (discussionParticipantIds.length < 2) {
@@ -7390,7 +7418,6 @@
 									{selectedModels}
 									{atSelectedModel}
 									{sendPrompt}
-									{showMessage}
 									{submitMessage}
 									{stopResponse}
 									{continueResponse}

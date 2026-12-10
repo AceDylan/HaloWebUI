@@ -19,10 +19,12 @@ const api = vi.hoisted(() => ({
 	deleteLibraryVideo: vi.fn(async () => ({ deleted: true, freed: 2048 })),
 	deleteMusicFile: vi.fn(async () => ({ deleted: 1, freed: 1000 })),
 	deleteVideoTask: vi.fn(async () => ({ deleted: true, videos: 1, freed: 4096 })),
+	getMusicPage: vi.fn(),
 	getMusicFiles: vi.fn(async () => [] as any[]),
 	startVideoTask: vi.fn(),
 	getVideoReceipt: vi.fn(),
 	getVideoTasks: vi.fn(async () => [] as any[]),
+	getVideoTaskPage: vi.fn(),
 	getVideoTask: vi.fn(),
 	stopVideoTask: vi.fn(),
 	redrawVideoCover: vi.fn(),
@@ -136,6 +138,7 @@ beforeEach(() => {
 	api.getVideoReceipt.mockResolvedValue({status:'missing'});
 	api.startVideoTask.mockImplementation(async () => videoTask());
 	api.getVideoTasks.mockReset();
+	api.getVideoTaskPage.mockReset().mockImplementation(async () => ({items: await api.getVideoTasks(), next: null}));
 	api.getVideoTasks.mockResolvedValue([]);
 	api.getVideoTask.mockReset();
 	api.stopVideoTask.mockReset();
@@ -145,6 +148,7 @@ beforeEach(() => {
 	api.deleteLibraryVideo.mockClear();
 	api.deleteMusicFile.mockClear();
 	api.deleteVideoTask.mockClear();
+	api.getMusicPage.mockReset();
 	api.getMusicFiles.mockReset();
 	api.getMusicFiles.mockResolvedValue([]);
 	upload.uploadFileReliably.mockReset();
@@ -1682,5 +1686,129 @@ describe('explicit source idea → draft → task → finished files', () => {
 			if (old) Object.defineProperty(navigator,'clipboard',old);
 			else Reflect.deleteProperty(navigator,'clipboard');
 		}
+	});
+});
+
+describe('ordinary video script choice and task discovery', () => {
+	const submit = (p: HTMLElement) => p.querySelector('[data-video-workbench]')!.dispatchEvent(new Event('submit'));
+	it('lets an author keep both edited variants and render only the chosen original without a second enhancement', async () => {
+		api.getVideoPage.mockResolvedValue({items:[],next:null});
+		prepApi.startStudioPrep.mockResolvedValue(prepJob());
+		const p = await mount();
+		await typeIdea(p,'原稿：镜头 1 留白');
+		p.querySelector<HTMLButtonElement>('[data-video-enhance]')!.click();
+		await vi.waitFor(() => expect(p.querySelector('[data-video-script-compare]')).toBeTruthy());
+		await typeIdea(p,'增强稿手改版');
+		p.querySelector<HTMLButtonElement>('[data-video-mode-original]')!.click();
+		await sleep(10);
+		expect(p.querySelector<HTMLTextAreaElement>('[data-video-idea]')!.value).toBe('原稿：镜头 1 留白');
+		await typeIdea(p,'原稿：静止 5 秒');
+		p.querySelector<HTMLButtonElement>('[data-video-mode-flow]')!.click();
+		await sleep(10);
+		expect(p.querySelector<HTMLTextAreaElement>('[data-video-idea]')!.value).toBe('增强稿手改版');
+		p.querySelector<HTMLButtonElement>('[data-video-mode-original]')!.click();
+		await sleep(10);
+		expect(p.querySelector('[data-video-script-compare]')?.textContent).toContain('增强稿手改版');
+		submit(p); await vi.waitFor(() => expect(api.startVideoTask).toHaveBeenCalledTimes(1));
+		expect(prepApi.startStudioPrep).toHaveBeenCalledTimes(1); // only the manual preview
+		expect(sent().text).toContain('原稿：静止 5 秒');
+		expect(sent().text).not.toContain('增强稿手改版');
+		expect(sent().text).not.toContain('## 资料与依据');
+	});
+	it('requires confirmation of the exact original under user approval, including edits after preview', async () => {
+		api.getVideoPage.mockResolvedValue({items:[],next:null});
+		prepApi.getStudioFlow.mockResolvedValue({flow:{writer:'test',approval:'user'}});
+		const p = await mount();
+		await typeIdea(p,'原稿 A');
+		p.querySelector<HTMLButtonElement>('[data-video-mode-original]')!.click();
+		await sleep(10); submit(p); await sleep(10);
+		expect(p.querySelector('[data-video-original-preview]')?.textContent).toContain('原稿 A');
+		expect(api.startVideoTask).not.toHaveBeenCalled();
+		await typeIdea(p,'原稿 B');
+		expect(p.querySelector('[data-video-original-preview]')).toBeFalsy();
+		submit(p); await sleep(10);
+		expect(api.startVideoTask).not.toHaveBeenCalled();
+		submit(p); await vi.waitFor(() => expect(api.startVideoTask).toHaveBeenCalledTimes(1));
+		expect(prepApi.startStudioPrep).not.toHaveBeenCalled();
+		expect(sent().text).toContain('原稿 B');
+	});
+	it('retries failed discovery, keeps an older live and failed card, and pages closed tasks independently', async () => {
+		api.getVideoPage.mockResolvedValue({items:[],next:null});
+		const ended = Array.from({length:9},(_,i)=>videoTask({chatId:'done-'+i,state:'done'}));
+		const old = videoTask({chatId:'older-running'}), failed = videoTask({chatId:'older-failed',state:'failed'});
+		api.getVideoTaskPage.mockRejectedValueOnce(new Error('offline')).mockImplementation(async (_token, cursor) =>
+			cursor ? {items:[old,failed],next:null} : {items:ended,next:'after-head'});
+		const p = await mount();
+		await vi.waitFor(() => expect(p.querySelector('[data-video-task-read-error]')).toBeTruthy());
+		p.querySelector<HTMLButtonElement>('[data-video-task-retry]')!.click();
+		await vi.waitFor(() => expect(p.querySelector('[data-video-task="older-running"]')).toBeTruthy());
+		expect(p.querySelector('[data-video-task="older-failed"]')).toBeTruthy();
+		p.querySelector<HTMLButtonElement>('[data-video-task-history-toggle]')!.click(); await sleep(10);
+		expect(p.querySelector('[data-video-task="done-8"]')).toBeFalsy();
+		p.querySelector<HTMLButtonElement>('[data-video-task-more]')!.click(); await sleep(10);
+		expect(p.querySelector('[data-video-task="done-8"]')).toBeTruthy();
+		expect(api.startVideoTask).not.toHaveBeenCalled();
+	});
+});
+
+it('the video library distinguishes an unread list from empty and retries just the read', async () => {
+	api.getVideoPage.mockRejectedValueOnce(new Error('offline')).mockResolvedValue({items:[video(42)],next:null});
+	const p=await mount();
+	p.querySelector<HTMLButtonElement>('[data-video-tab="library"]')!.click(); await sleep(10);
+	expect(p.querySelector('[data-video-library-error]')).toBeTruthy();
+	expect(p.textContent).not.toContain('还没有视频');
+	p.querySelector<HTMLButtonElement>('[data-video-library-retry]')!.click();
+	await vi.waitFor(()=>expect(p.querySelector('[data-video-card="video_42"]')).toBeTruthy());
+	expect(api.startVideoTask).not.toHaveBeenCalled();
+});
+
+describe('video studio read-only recovery and soundtrack picker', () => {
+	it('keeps a cancelled enhancement pending after a lost reply, blocks duplicate starts and only POSTs again on explicit retry', async () => {
+		api.getVideoPage.mockResolvedValue({items: [], next: null});
+		const job = prepJob({status:'running', result:null});
+		prepApi.startStudioPrep.mockResolvedValue(job);
+		prepApi.getStudioPrep.mockResolvedValue(job);
+		prepApi.cancelStudioPrep.mockRejectedValueOnce(new Error('offline'));
+		const page = await mount();
+		await typeIdea(page, '保留原稿'); page.querySelector<HTMLButtonElement>('[data-video-enhance]')!.click(); await sleep(20);
+		page.querySelector<HTMLButtonElement>('[data-studio-prep-cancel]')!.click(); await sleep(20);
+		expect(page.querySelector('[data-studio-cancel-pending]')!.textContent).toContain('仍显示增强在运行');
+		expect(page.querySelector<HTMLButtonElement>('[data-video-start]')!.disabled).toBe(true);
+		page.querySelector('form')!.dispatchEvent(new Event('submit'));
+		expect(api.startVideoTask).not.toHaveBeenCalled();
+		prepApi.cancelStudioPrep.mockResolvedValueOnce({...job,status:'cancelled'});
+		page.querySelector<HTMLButtonElement>('[data-studio-cancel-retry]')!.click(); await sleep(20);
+		expect(page.querySelector('[data-studio-cancel-pending]')).toBeFalsy();
+		expect(page.querySelector<HTMLTextAreaElement>('[data-video-idea]')!.value).toBe('保留原稿');
+		expect(prepApi.startStudioPrep).toHaveBeenCalledTimes(1);
+		expect(prepApi.cancelStudioPrep).toHaveBeenCalledTimes(2);
+	});
+
+	it('finds older tracks, retries a failed next page, and ignores a superseded search response', async () => {
+		api.getVideoPage.mockResolvedValue({items: [], next: null});
+		const tune=(id: string) => ({id,name:id+'.mp3',size:100,createdAt:100});
+		api.getMusicFiles.mockResolvedValue(Array.from({length:6},(_,i)=>tune('recent'+i)));
+		api.getMusicPage.mockResolvedValueOnce({items:[tune('first')],next:'stamp'})
+			.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce({items:[tune('older')],next:null});
+		const page = await mount();
+		expect(page.querySelectorAll('[data-video-music-pick]').length).toBe(6);
+		page.querySelector<HTMLButtonElement>('[data-music-library-toggle]')!.click(); await sleep(20);
+		page.querySelector<HTMLButtonElement>('[data-music-more]')!.click(); await sleep(20);
+		expect(page.querySelector('[data-music-library-pick="first"]')).toBeTruthy();
+		page.querySelector<HTMLButtonElement>('[data-music-retry]')!.click(); await sleep(20);
+		expect(page.querySelector('[data-music-library-pick="older"]')).toBeTruthy();
+		let ack!: (r: unknown) => void;
+		api.getMusicPage.mockImplementationOnce(()=>new Promise(resolve=>{ack=resolve;}))
+			.mockResolvedValueOnce({items:[tune('selected')],next:null});
+		const input=page.querySelector<HTMLInputElement>('[data-music-search]')!;
+		for (const term of ['old','new']) {
+			input.value=term; input.dispatchEvent(new Event('input'));
+			page.querySelector<HTMLButtonElement>('[data-music-search-submit]')!.click(); await sleep(10);
+		}
+		ack({items:[tune('stale')],next:null}); await sleep(15);
+		expect(page.querySelector('[data-music-library-pick="stale"]')).toBeFalsy();
+		page.querySelector<HTMLButtonElement>('[data-music-library-pick="selected"]')!.click(); await sleep(15);
+		expect(page.querySelector('[data-video-music-picked]')!.getAttribute('data-video-music-picked')).toBe('selected');
+		expect(upload.uploadFileReliably).not.toHaveBeenCalled();
 	});
 });

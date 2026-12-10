@@ -2665,10 +2665,12 @@ async def get_manifest_json():
         "theme_color": "#0a0b10",
         "orientation": "natural",
         "share_target": {
-            "action": "/",
+            "action": "/auto/share",
             "method": "GET",
             "params": {
-                "text": "q",
+                "title": "title",
+                "text": "text",
+                "url": "url",
             },
         },
         "icons": [

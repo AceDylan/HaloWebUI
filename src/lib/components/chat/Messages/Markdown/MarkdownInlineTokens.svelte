@@ -212,9 +212,9 @@
 		<!-- svelte-ignore a11y-no-noninteractive-element-interactions -->
 		<code
 			class="codespan cursor-pointer"
-			on:click={() => {
-				copyToClipboard(decodeHtmlText(token.text));
-				toast.success($i18n.t('Copied to clipboard'));
+			on:click={async () => {
+				if (await copyToClipboard(decodeHtmlText(token.text))) toast.success($i18n.t('Copied to clipboard'));
+				else toast.error($i18n.t('Failed to copy'));
 			}}>{decodeHtmlText(token.text)}</code
 		>{#if vaultRoot && !inLink}{@const notePath = vaultNotePath(
 				decodeHtmlText(token.text),

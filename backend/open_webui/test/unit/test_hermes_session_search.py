@@ -91,3 +91,47 @@ def test_search_sessions_rejects_unknown_source():
             )
         )
     assert exc.value.status_code == 400
+
+
+def test_partial_search_reports_failed_channels_and_retries_only_missing(monkeypatch):
+    from collections import Counter
+
+    hermes_sessions._SEARCH_POOL_CACHE.clear()
+    calls = Counter()
+
+    async def resolve(request, user, model_id):
+        return {"id": "hermes"}
+
+    async def fetch(url, headers, params):
+        src = params["source"]
+        calls[src] += 1
+        if src == "qqbot" and calls[src] == 1:
+            raise TimeoutError()
+        if src == "cli" and calls[src] == 1:
+            return {"unexpected": []}
+        return {"data": [{"id": src, "source": src, "title": "标记", "message_count": 1}]}
+
+    monkeypatch.setattr(hermes_sessions, "resolve_hermes_model", resolve)
+    monkeypatch.setattr(hermes_sessions, "_connection", lambda *a: ("http://hermes", {}))
+    monkeypatch.setattr(hermes_sessions, "_get_json", fetch)
+    monkeypatch.setattr(hermes_sessions.Chats, "get_existing_chat_ids_by_user_id", lambda ids, uid: set())
+    args = (SimpleNamespace(), SimpleNamespace(id="partial-search"))
+
+    first = asyncio.run(hermes_sessions.search_sessions(*args, query="标记"))
+    assert [s["id"] for s in first["sessions"]] == ["telegram"]
+    assert first["unavailable_sources"] == ["qqbot", "cli"]
+    result = asyncio.run(hermes_sessions.search_sessions(*args, query="标记"))
+    assert {s["id"] for s in result["sessions"]} == {"telegram", "qqbot", "cli"}
+    assert result["unavailable_sources"] == []
+    assert calls == {"telegram": 1, "qqbot": 2, "cli": 2}
+
+
+def test_no_hermes_model_is_not_a_search_failure_for_web_only_users(monkeypatch):
+    async def unavailable(*args, **kwargs):
+        raise hermes_sessions.HermesNotConfigured(422, "no model")
+    monkeypatch.setattr(hermes_sessions, "_fetch_search_pool", unavailable)
+    assert asyncio.run(hermes_sessions.search_sessions(None, None, query="x")) == {
+        "sessions": [], "query": "x", "unavailable_sources": []
+    }
+    with pytest.raises(hermes_sessions.HermesNotConfigured):
+        asyncio.run(hermes_sessions.search_sessions(None, None, query="x", source="telegram"))

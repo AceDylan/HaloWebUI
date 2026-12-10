@@ -12,6 +12,7 @@ import type {
 	ModeIllustration,
 	TurnStatus
 } from '$lib/apis/discussions';
+import { citationEvidence } from './citation-handoff';
 import { settleSteps, workedSeconds, type RunStep, type Span } from '$lib/components/starcore/run-model';
 
 /** 讨论台: the formats, the seat colours and the reducer for the live events. */
@@ -570,6 +571,32 @@ export const applyEvent = (
 	return { asks: next, stale };
 };
 
+/** Partial assistant Markdown can stop in an open fence. Close just that fence in the
+ * rendered export so the next speaker and the reference list don't become its code. */
+function speakerMarkdown(text: string, justProse = false) {
+	const prose: string[] = [];
+	let fence = '';
+	for (const line of text.split(/\r?\n/)) {
+		const match = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+		if (!match) {
+			if (justProse && !fence) prose.push(line);
+			continue;
+		}
+		const [, mark, tail] = match;
+		if (!fence) {
+			if (mark[0] !== '`' || !tail.includes('`')) fence = mark;
+		} else if (mark[0] === fence[0] && mark.length >= fence.length && !tail.trim()) fence = '';
+	}
+	if (justProse) return prose.join('\n');
+	return fence ? text + '\n' + fence : text;
+}
+
+function literalPath(path: string) {
+	const runs = path.match(/`+/g) ?? [];
+	const fence = '`'.repeat(Math.max(0, ...runs.map(run => run.length)) + 1);
+	return runs.length ? `${fence} ${path} ${fence}` : `${fence}${path}${fence}`;
+}
+
 /** Markdown of a whole discussion, for copying / saving. */
 export const discussionMarkdown = (title: string, asks: DiscussAsk[]): string => {
 	const out: string[] = [`# ${title}`];
@@ -579,19 +606,54 @@ export const discussionMarkdown = (title: string, asks: DiscussAsk[]): string =>
 		out.push(
 			`\n> ${spec.label} · ${ask.seats.map((s) => s.label + (s.role && !s.label.includes(s.role) ? `（${s.role}）` : '')).join('、')} · 主持人 ${ask.moderator.name}`
 		);
-		for (const { round, turns } of roundsOf(ask)) {
-			out.push(`\n### 第 ${round} 轮 · ${spec.roundName(round, ask.rounds)}`);
+		if (ask.status !== 'done') out.push(`\n> 本问题状态：${STATUS_LABEL[ask.status] ?? ask.status}（未完成）`);
+		const bodies: string[] = [];
+		const rounds = new Map(roundsOf(ask).map(r => [r.round, r.turns]));
+		for (const note of ask.interjections ?? []) if (!rounds.has(note.afterRound)) rounds.set(note.afterRound, []);
+		for (const [round, turns] of [...rounds].sort(([a], [b]) => a - b)) {
+			if (round > 0) out.push(`\n### 第 ${round} 轮 · ${spec.roundName(round, ask.rounds)}`);
 			for (const turn of turns) {
 				const seat = ask.seats.find((s) => s.id === turn.seat);
-				const body = turn.status === 'done' ? turn.content : `（${turnStatusText(turn) || turn.status}${turn.error ? '：' + turn.error : ''}）`;
-				out.push(`\n**${seat?.label ?? turn.seat}**\n\n${body}`);
+				out.push(`\n**${seat?.label ?? turn.seat}**`);
+				if (turn.status !== 'done') {
+					const state = turn.status === 'error' && turn.content ? '中途出错' : turnStatusText(turn) || turn.status;
+					out.push(`\n（${state}${turn.error ? '：' + turn.error : ''}${turn.content ? '；发言不完整' : ''}）`);
+				}
+				if (turn.content) {
+					out.push('\n' + speakerMarkdown(turn.content));
+					bodies.push(turn.content);
+				}
+			}
+			for (const note of (ask.interjections ?? []).filter((note) => note.afterRound === round)) {
+				out.push(`\n**你插话**\n\n${note.text}`);
+				bodies.push(note.text);
 			}
 		}
-		if (ask.conclusion?.content) out.push(`\n### 主持人结论（${ask.conclusion.name}）\n\n${ask.conclusion.content}`);
-		const sources = ask.research?.sources ?? [];
-		if (sources.length) {
-			out.push(`\n### 资料\n\n${sources.map((s) => `- [${s.n}] [${s.title || domainOf(s.url)}](${s.url})`).join('\n')}`);
+		const conclusion = ask.conclusion;
+		if (conclusion) {
+			const state = conclusion.status === 'done' ? '' : ' · 未完成';
+			out.push(`\n### 主持人结论（${conclusion.name}${state}）`);
+			if (conclusion.content) {
+				out.push('\n' + speakerMarkdown(conclusion.content));
+				bodies.push(conclusion.content);
+			} else {
+				out.push('\n（尚无结论正文）');
+			}
 		}
+		// Resolve each speaker independently: an unclosed code fence in an interrupted
+		// turn must not swallow later citations. Never append unrelated candidate notes.
+		const web = new Map<number, string>();
+		const notes = new Map<string, string>();
+		let omitted = false;
+		for (const body of bodies) {
+			const evidence = citationEvidence(speakerMarkdown(body, true), ask.research?.sources, ask.notes, 'markdown-export');
+			for (const ref of evidence.web) web.set(ref.n, `- [${ref.n}] [${ref.title || domainOf(ref.url)}](${ref.url})`);
+			for (const ref of evidence.notes) notes.set(ref.path, `- 《${ref.title}》：${literalPath(ref.path)}`);
+			omitted ||= evidence.omitted;
+		}
+		if (web.size) out.push(`\n### 引用的网页\n\n${[...web.values()].join('\n')}`);
+		if (notes.size) out.push(`\n### 引用的笔记\n\n${[...notes.values()].join('\n')}`);
+		if (omitted) out.push('\n> 部分出处无法唯一对应到原资料，请在原讨论中核对。');
 	}
 	return out.join('\n') + '\n';
 };

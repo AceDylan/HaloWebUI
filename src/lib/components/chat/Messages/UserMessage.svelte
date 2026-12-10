@@ -20,7 +20,6 @@
 	import FileItem from '$lib/components/common/FileItem.svelte';
 	import Markdown from './Markdown.svelte';
 	import Image from '$lib/components/common/Image.svelte';
-	import DeleteConfirmDialog from '$lib/components/common/ConfirmDialog.svelte';
 	import {
 		ChevronLeft,
 		ChevronRight,
@@ -59,7 +58,6 @@
 	export let isFirstMessage: boolean;
 	export let readOnly: boolean;
 
-	let showDeleteConfirm = false;
 
 	let messageIndexEdit = false;
 
@@ -118,6 +116,8 @@
 		const res = await _copyToClipboard(text);
 		if (res) {
 			toast.success($i18n.t('Copying to clipboard was successful!'));
+		} else {
+			toast.error($i18n.t('Failed to copy'));
 		}
 	};
 
@@ -347,13 +347,7 @@
 	});
 </script>
 
-<DeleteConfirmDialog
-	bind:show={showDeleteConfirm}
-	title={$i18n.t('Delete message?')}
-	on:confirm={() => {
-		deleteMessageHandler();
-	}}
-/>
+
 
 <div class=" flex w-full user-message" dir={$settings.chatDirection} id="message-{message.id}">
 	{#if !($settings?.chatBubble ?? true)}
@@ -727,7 +721,7 @@
 									aria-label={$i18n.t('Delete')}
 									class="p-1.5 hover:bg-black/5 dark:hover:bg-white/5 rounded-xl dark:hover:text-white hover:text-black transition-all duration-200 hover:scale-110 active:scale-95"
 									on:click={() => {
-										showDeleteConfirm = true;
+										deleteMessageHandler();
 									}}
 								>
 									<Trash2 class="w-4 h-4" strokeWidth={2} />

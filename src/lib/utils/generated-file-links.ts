@@ -1,3 +1,5 @@
+import { resolveSafeMarkdownUrl } from './html-safety';
+
 export type GeneratedMessageFile = {
 	id?: string;
 	name?: string;
@@ -264,3 +266,35 @@ export const rewriteGeneratedFileHtmlLinks = (
 
 	return template.innerHTML;
 };
+
+export type GeneratedDownload = { key: string; name: string; href: string | null };
+
+/** The renderer resolves links appearing in prose, but a successful tool may return no prose at all. */
+export function unlinkedGeneratedDownloads(files: GeneratedMessageFile[] = [], content = ''): GeneratedDownload[] {
+	const items = new Map<string, GeneratedDownload>();
+	const linked = new Set<string>();
+	// Only actual destinations count. Mentioning a filename in prose is not a way to download it.
+	for (const match of content.matchAll(/\]\(<?([^\s)>]+)>?(?:\s+["'][^"']*["'])?\)|\b(?:href|src)=["']([^"']+)["']/gi)) {
+		const dest = match[1] || match[2];
+		linked.add(dest);
+		const fileUrl = resolveGeneratedFileDownloadUrl(dest, files);
+		if (fileUrl) linked.add(fileUrl);
+	}
+	for (const file of files) {
+		if (!file || !isGeneratedFile(file)) continue;
+		const id = file.id?.trim();
+		// Registered outputs have an account-checked /files/<id>/content endpoint. Prefer it over
+		// incidental metadata. Unregistered references only reuse a provided web URL; never open a
+		// local sandbox/file path, invent a public link or put a token in a link.
+		const given = file.url?.trim() || file.content_url?.trim();
+		const safe = given && !given.includes('\\') && (/^\/(?!\/)/.test(given) || /^https?:\/\//i.test(given))
+			? resolveSafeMarkdownUrl(given, {allowRelative:true, allowHash:false}) : null;
+		const href = id ? `/api/v1/files/${encodeURIComponent(id)}/content?attachment=true` : safe;
+		const name = file.name || file.filename || file.path?.split('/').at(-1) || id || '文件';
+		const key = id || href || name;
+		if (items.has(key) || (href && linked.has(href)) || (given && linked.has(given))
+			|| (file.content_url && linked.has(file.content_url))) continue;
+		items.set(key, {key, name, href});
+	}
+	return [...items.values()];
+}

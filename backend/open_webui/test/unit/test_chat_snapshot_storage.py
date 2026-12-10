@@ -133,3 +133,44 @@ def test_server_partial_update_cannot_drop_a_concurrently_appended_turn(
         stored["history"]["messages"]["notification"]["content"] == "background result"
     )
     assert stored["history"]["currentId"] == "notification"
+
+
+def test_confirmed_deletion_is_scoped_atomic_and_preserves_actual_usage(table, monkeypatch):
+    from open_webui.utils.chat_branch_delete import BranchChanged
+    from sqlalchemy import event
+
+    with chats_mod.get_db() as db:
+        engine = db.get_bind()
+        chats_mod.ChatMessage.__table__.create(engine)
+        item = db.get(chats_mod.Chat, "chat")
+        item.chat = {"history": {"currentId": "a", "messages": {
+            "q": {"id": "q", "role": "user", "childrenIds": ["a", "b"]},
+            "a": {"id": "a", "parentId": "q", "role": "assistant", "done": True, "content": "delete me"},
+            "b": {"id": "b", "parentId": "q", "role": "assistant", "done": True, "content": "keep"}
+        }}}
+        db.add(chats_mod.ChatMessage(id="a", chat_id="chat", user_id="owner", role="assistant",
+                                     content="delete me", meta={"originalContent": "early"},
+                                     prompt_tokens=90, completion_tokens=20, created_at=1, updated_at=1))
+        db.commit()
+    assert table.delete_confirmed_branch("chat", "another", "a", ["a"]) is None
+    with pytest.raises(BranchChanged):
+        table.delete_confirmed_branch("chat", "owner", "a", ["a", "ghost"])
+    with chats_mod.get_db() as db:
+        assert db.get(chats_mod.ChatMessage, "a").content == "delete me"
+    def fail_redaction(conn, cursor, statement, parameters, context, executemany):
+        if "UPDATE chat_message" in statement:
+            raise RuntimeError("synthetic disk failure")
+    event.listen(engine, "before_cursor_execute", fail_redaction)
+    try:
+        with pytest.raises(RuntimeError):
+            table.delete_confirmed_branch("chat", "owner", "a", ["a"])
+    finally:
+        event.remove(engine, "before_cursor_execute", fail_redaction)
+    assert "a" in table.get_chat_by_id("chat").chat["history"]["messages"]
+    saved = table.delete_confirmed_branch("chat", "owner", "a", ["a"])
+    assert saved.chat["history"]["currentId"] == "b"
+    assert set(saved.chat["history"]["messages"]) == {"q", "b"}
+    with chats_mod.get_db() as db:
+        row = db.get(chats_mod.ChatMessage, "a")
+        assert row.content == "" and row.meta is None
+        assert (row.prompt_tokens, row.completion_tokens) == (90, 20)

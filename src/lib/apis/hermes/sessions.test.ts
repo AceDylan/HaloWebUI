@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('$lib/constants', () => ({ WEBUI_API_BASE_URL: '/api/v1' }));
 
-import { actOnTaskInboxItem, getHermesSessions, getTaskInbox } from './index';
+import { actOnTaskInboxItem, getHermesSessions, getTaskInbox, searchHermesSessionPage, searchHermesSessions } from './index';
 
 const jsonResponse = (body: unknown, status = 200) =>
 	new Response(JSON.stringify(body), {
@@ -99,7 +99,7 @@ describe('getHermesSessions', () => {
 });
 
 describe('getTaskInbox', () => {
-	afterEach(() => vi.unstubAllGlobals());
+	afterEach(() => { vi.unstubAllGlobals(); });
 
 	it('preserves independent source health alongside the usual counts', async () => {
 		const source_status = { telegram: 'unavailable', qqbot: 'ok', runner: 'not_applicable' };
@@ -118,7 +118,7 @@ describe('getTaskInbox', () => {
 });
 
 describe('explicit inbox action', () => {
-	afterEach(() => vi.unstubAllGlobals());
+	afterEach(() => { vi.unstubAllGlobals(); });
 
 	it('never calls the legacy combined stop-and-hide route when the backend lacks hide', async () => {
 		const fetch = stubFetch({ detail: 'Not Found' }, 404);
@@ -137,5 +137,21 @@ describe('explicit inbox action', () => {
 		expect(urlOf(fetch).pathname).toBe('/api/v1/hermes/inbox/stop-instance');
 		expect(JSON.parse((fetch.mock.calls[0] as unknown as [string, RequestInit])[1].body as string))
 			.toEqual({ id: 'chat:c', stop_ref: 'original-task' });
+	});
+});
+
+describe('cross-channel search coverage', () => {
+	afterEach(() => { vi.unstubAllGlobals(); });
+	it('keeps healthy channels while reporting a missing source; older complete responses still work', async () => {
+		stubFetch({ sessions: [session('one')], unavailable_sources: ['qqbot'] });
+		expect(await searchHermesSessionPage('tok', 'one')).toEqual({ sessions: [session('one')], unavailable: ['qqbot'] });
+		stubFetch({ sessions: [session('one')] });
+		expect(await searchHermesSessionPage('tok', 'one')).toEqual({ sessions: [session('one')], unavailable: [] });
+	});
+	it('rejects unavailable individual sources and malformed success envelopes instead of returning empty', async () => {
+		stubFetch({ sessions: [], unavailable_sources: ['qqbot'] });
+		await expect(searchHermesSessions('tok', 'q', { source: 'qqbot' })).rejects.toThrow('暂不可用');
+		stubFetch({});
+		await expect(searchHermesSessionPage('tok', 'q')).rejects.toThrow('响应异常');
 	});
 });

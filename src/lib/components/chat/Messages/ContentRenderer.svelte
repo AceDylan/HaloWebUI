@@ -379,28 +379,10 @@
 			setTimeout(() => trigger.removeAttribute('data-halo-copied'), 1400);
 		};
 
-		const fallbackCopy = () => {
-			const textarea = document.createElement('textarea');
-			textarea.value = code;
-			textarea.style.position = 'fixed';
-			textarea.style.left = '-99999px';
-			textarea.style.opacity = '0';
-			document.body.appendChild(textarea);
-			textarea.select();
-			try {
-				document.execCommand('copy');
-				flashSuccess();
-			} catch (_) {
-				/* swallow */
-			}
-			textarea.remove();
-		};
-
-		if (navigator.clipboard?.writeText) {
-			navigator.clipboard.writeText(code).then(flashSuccess).catch(fallbackCopy);
-		} else {
-			fallbackCopy();
-		}
+		void copyToClipboard(code).then((ok) => {
+			if (ok) flashSuccess();
+			else toast.error($i18n.t('Failed to copy'));
+		});
 	};
 
 	const handleHaloImagePreviewClick = (event: MouseEvent) => {
@@ -641,7 +623,10 @@
 		if (!inlineHtmlArtifactSource) {
 			return;
 		}
-		await copyToClipboard(withHtmlVisualKitStyles(inlineHtmlArtifactSource));
+		if (!(await copyToClipboard(withHtmlVisualKitStyles(inlineHtmlArtifactSource)))) {
+			toast.error($i18n.t('Failed to copy'));
+			return;
+		}
 		toast.success($i18n.t('Copied'));
 		copiedInlineHtmlArtifactSource = true;
 		if (copiedInlineHtmlArtifactSourceTimer) {
@@ -757,7 +742,10 @@
 		}
 
 		if (isInlineHtmlPreviewCopyMessage(event.data)) {
-			void copyToClipboard(event.data.text).then(() => toast.success($i18n.t('Copied')));
+			void copyToClipboard(event.data.text).then((ok) => {
+				if (ok) toast.success($i18n.t('Copied'));
+				else toast.error($i18n.t('Failed to copy'));
+			});
 			return;
 		}
 

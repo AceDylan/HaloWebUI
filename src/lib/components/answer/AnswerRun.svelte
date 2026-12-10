@@ -1,4 +1,5 @@
 <script lang="ts">
+	import UnsentHandoff from '$lib/components/common/UnsentHandoff.svelte';
 	import { stopNotice } from '$lib/utils/mode-stop';
 	import AnswerAttribution from '$lib/components/discuss/AnswerAttribution.svelte';
 	import AutoRouteNotice from '$lib/components/auto/AutoRouteNotice.svelte';
@@ -365,7 +366,9 @@
 
 	const copyAnswer = async () => {
 		showMenu = false;
-		if (run?.answer.content && (await copyToClipboard(run.answer.content))) toast.success('已复制回答');
+		if (!run?.answer.content) return;
+		if (await copyToClipboard(run.answer.content)) toast.success('已复制回答');
+		else toast.error('复制失败，可以选中回答手动复制');
 	};
 	const remove = async () => {
 		try {
@@ -378,16 +381,23 @@
 	};
 
 	// 「接下来」: follow up in the chat (it is one), or hand the answer to the other modes
+	let unsentHandoff = '';
+	const leaveHandoff = (entry: Parameters<typeof handOff>[1]) => {
+		let ok = false;
+		try { ok = handOff(sessionStorage, entry); } catch { /* storage can be disabled */ }
+		if (!ok) { unsentHandoff = [entry.text, entry.context].filter(Boolean).join('\n\n') || '交接未保存'; return; }
+		unsentHandoff = '';
+		goto(HANDOFF_PATH[entry.to]);
+	};
 	const toMode = (to: 'discuss' | 'teams' | 'studio') => {
 		if (!run) return;
 		const from = { kind: 'answer' as const, id: chatId, title };
 		const gist = (run.answer.content ?? '').replace(/\s+/g, ' ').trim().slice(0, 600);
-		handOff(typeof sessionStorage === 'undefined' ? null : sessionStorage, {
+		leaveHandoff({
 			to,
 			...(to === 'studio' ? { text: `一张清晰的说明图，讲清「${title || run.question}」：${gist}`, context: '' } : answerContinuation(run, to, from)),
 			from
 		});
-		goto(HANDOFF_PATH[to]);
 	};
 
 	onMount(async () => {
@@ -458,6 +468,7 @@
 		</div>
 	</nav>
 
+	<UnsentHandoff bind:text={unsentHandoff} />
 	<div class="tm-scroll flex-1 overflow-y-auto px-4" style="padding-bottom: {Math.max(96, dockHeight + 24)}px">
 		<div class="mx-auto flex max-w-3xl flex-col gap-6 pt-4 sm:pt-8">
 			{#if loadError}

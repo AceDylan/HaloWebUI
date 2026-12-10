@@ -825,6 +825,62 @@ describe('Videos style edge cases', () => {
 });
 
 describe('Videos 制作任务', () => {
+	it('keeps a new task receipt when the initial task list arrives late', async () => {
+		api.getVideoPage.mockResolvedValue({ items: [], next: null });
+		let finish!: (tasks: ReturnType<typeof videoTask>[]) => void;
+		const oldTask = videoTask({ chatId: 'older', state: 'failed' });
+		api.getVideoTasks.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }))
+			.mockResolvedValue([videoTask(), oldTask]);
+		const page = await mount();
+		await typeIdea(page, '做个新片头');
+		page.querySelector('form[data-video-workbench]')!.dispatchEvent(new Event('submit'));
+		await vi.waitFor(() => expect(page.querySelector('[data-video-task="chat-v1"]')).toBeTruthy());
+		finish([oldTask]);
+		await vi.waitFor(() => expect(page.querySelector('[data-video-task="older"]')).toBeTruthy());
+		expect(page.querySelector('[data-video-task="chat-v1"]')?.getAttribute('data-video-task-state')).toBe('running');
+		expect(api.startVideoTask).toHaveBeenCalledTimes(1);
+	});
+
+	it('keeps a confirmed stop when a visibility refresh returns the older running state', async () => {
+		api.getVideoPage.mockResolvedValue({ items: [], next: null });
+		let finish!: (tasks: ReturnType<typeof videoTask>[]) => void;
+		const running = videoTask();
+		const stopped = videoTask({ state: 'stopped' });
+		api.getVideoTasks.mockResolvedValueOnce([running])
+			.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }))
+			.mockResolvedValue([stopped]);
+		api.stopVideoTask.mockResolvedValue(stopped);
+		const page = await mount();
+		Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+		document.dispatchEvent(new Event('visibilitychange'));
+		expect(api.getVideoTasks).toHaveBeenCalledTimes(2);
+		page.querySelector<HTMLButtonElement>('[data-video-task-stop]')!.click();
+		await vi.waitFor(() => expect(page.querySelector('[data-video-task-history-toggle]')).toBeTruthy());
+		page.querySelector<HTMLButtonElement>('[data-video-task-history-toggle]')!.click();
+		finish([running]);
+		await sleep(20);
+		expect(page.querySelector('[data-video-task="chat-v1"]')?.getAttribute('data-video-task-state')).toBe('stopped');
+		expect(api.stopVideoTask).toHaveBeenCalledTimes(1);
+	});
+
+	it('does not regress the task card when two visibility refreshes finish out of order', async () => {
+		api.getVideoPage.mockResolvedValue({ items: [], next: null });
+		let finish!: (tasks: ReturnType<typeof videoTask>[]) => void;
+		api.getVideoTasks.mockResolvedValueOnce([videoTask()])
+			.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }))
+			.mockResolvedValueOnce([videoTask({ state: 'failed' })]);
+		const page = await mount();
+		Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+		document.dispatchEvent(new Event('visibilitychange'));
+		document.dispatchEvent(new Event('visibilitychange'));
+		const state = () => page.querySelector('[data-video-task="chat-v1"]')?.getAttribute('data-video-task-state');
+		await vi.waitFor(() => expect(state()).toBe('failed'));
+		finish([videoTask()]);
+		await sleep(20);
+		expect(state()).toBe('failed');
+		expect(api.getVideoTasks).toHaveBeenCalledTimes(3);
+	});
+
 	it('stays on the workbench: the task is followed here and leads to its chat', async () => {
 		api.getVideoPage.mockResolvedValue({ items: [], next: null });
 		const target = await mount();

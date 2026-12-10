@@ -814,15 +814,22 @@
 		tasksTimer = setTimeout(loadTasks, hidden ? 30000 : quiet ? 10000 : 3000);
 	};
 
-	const loadTasks = async () => {
+	let taskRead = 0;
+	const loadTasks = async (): Promise<void> => {
+		const read = ++taskRead;
+		const before = tasks;
 		try {
 			const list = await getVideoTasks(localStorage.token, TASKS_SHOWN);
+			if (destroyed || read !== taskRead) return;
 			// the task the chat led to stays in view even when it is older than the list
 			const focused =
 				focusTask && !list.some((t) => t.chatId === focusTask)
 					? await getVideoTask(localStorage.token, focusTask).catch(() => null)
 					: null;
-			if (destroyed) return;
+			if (destroyed || read !== taskRead) return;
+			// A start/stop/delete receipt replaced our snapshot while this GET was in flight.
+			// Keep the confirmed cards and read the list again; never replay the action.
+			if (tasks !== before) return loadTasks();
 			const received = list.some((t) => {
 				const previous = tasks.find((o) => o.chatId === t.chatId);
 				return (previous && previous.state !== 'done' && t.state === 'done') ||
@@ -834,9 +841,9 @@
 			else if (libraryLoaded && list.some((t) => t.videos.some((v) => videos.some((o) => o.id === v.id && o.coverStatus !== v.coverStatus))))
 				void refreshCovers();
 		} catch (error) {
-			console.warn('video tasks unavailable', error);
+			if (!destroyed && read === taskRead) console.warn('video tasks unavailable', error);
 		}
-		watchTasks();
+		if (!destroyed && read === taskRead) watchTasks();
 	};
 
 	const stopTask = async (task: VideoTask) => {

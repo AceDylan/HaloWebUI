@@ -2,7 +2,7 @@
 	import { toast } from 'svelte-sonner';
 	import dayjs from 'dayjs';
 
-	import { onMount, getContext, createEventDispatcher } from 'svelte';
+	import { getContext, createEventDispatcher } from 'svelte';
 	const i18n = getContext('i18n');
 	const dispatch = createEventDispatcher();
 
@@ -18,6 +18,7 @@
 	let content = '';
 
 	let voiceInput = false;
+	$: if (!show) voiceInput = false;
 </script>
 
 <Modal size="full" containerClassName="" className="h-full bg-white dark:bg-gray-900" bind:show>
@@ -89,7 +90,7 @@
 									voiceInput = false;
 								}}
 								on:confirm={(e) => {
-									const { text, filename } = e.detail;
+									const { text } = e.detail;
 									content = `${content}${text} `;
 
 									voiceInput = false;
@@ -101,29 +102,8 @@
 							<button
 								class=" p-2 bg-gray-50 text-gray-700 dark:bg-gray-700 dark:text-white transition rounded-full"
 								type="button"
-								on:click={async () => {
-									try {
-										let stream = await navigator.mediaDevices
-											.getUserMedia({ audio: true })
-											.catch(function (err) {
-												toast.error(
-													$i18n.t(`Permission denied when accessing microphone: {{error}}`, {
-														error: err
-													})
-												);
-												return null;
-											});
-
-										if (stream) {
-											voiceInput = true;
-											const tracks = stream.getTracks();
-											tracks.forEach((track) => track.stop());
-										}
-										stream = null;
-									} catch {
-										toast.error($i18n.t('Permission denied when accessing microphone'));
-									}
-								}}
+								aria-label={$i18n.t('Voice Input')}
+								on:click={() => (voiceInput = true)}
 							>
 								<Mic className="size-5" />
 							</button>

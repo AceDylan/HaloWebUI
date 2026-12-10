@@ -362,13 +362,16 @@ def test_stop_targets_ask_and_execution_even_after_resume_or_followup(env, monke
             first = (await api.post("/discussions/", json=BASE["discussions"])).json()
             cid = first["id"]
             url = f"/discussions/{cid}/stop"
+            resume_url = f"/discussions/{cid}/resume"
             initial_target = _stop_target(first)
             assert initial_target["execution_id"]
             assert (await api.post(url)).status_code == 422
             assert (await api.post(url, json={"ask_id": initial_target["ask_id"]})).status_code == 422
             assert (await api.post(url, json=initial_target)).json()["stopped"]
-            resumed = (await api.post(f"/discussions/{cid}/resume")).json()
-            resumed_target = _stop_target(resumed)
+            assert (await api.post(resume_url)).status_code == 422
+            resumed = await api.post(resume_url, json=initial_target)
+            assert resumed.status_code == 200, resumed.text
+            resumed_target = _stop_target(resumed.json())
             assert initial_target["ask_id"] == resumed_target["ask_id"]
             assert initial_target["execution_id"] != resumed_target["execution_id"]
             worker = discussions.LIVE[cid]
@@ -377,6 +380,9 @@ def test_stop_targets_ask_and_execution_even_after_resume_or_followup(env, monke
             assert (await api.post(url, json=resumed_target)).json()["stopped"]
             # Confirm a lost-response retry only for the exact stored terminal execution.
             assert (await api.post(url, json=resumed_target)).json()["stopped"]
+            # The ask is unchanged, but a tab showing its first execution cannot resume it.
+            assert (await api.post(resume_url, json=initial_target)).status_code == 409
+            assert cid not in discussions.LIVE
             second = (await api.post(f"/discussions/{cid}/ask", json={"question": "追问", "parent_ask_id": resumed_target["ask_id"]})).json()
             active = _stop_target(second)
             assert active["ask_id"] != resumed_target["ask_id"]
@@ -400,11 +406,13 @@ def test_stop_targets_ask_and_execution_even_after_resume_or_followup(env, monke
             pending = asyncio.create_task(api.post(url, json=active))
             await asyncio.wait_for(stopped.wait(), 2)
             try:
-                latest = (await api.post(f"/discussions/{cid}/resume")).json()
+                latest = await api.post(resume_url, json=active)
             finally:
                 reply.set()
-            assert (await pending).status_code == 409
+            stop_receipt = await pending
+            assert latest.status_code == 200, latest.text
+            assert stop_receipt.status_code == 409
             assert not discussions.LIVE[cid].task.cancelling()
-            assert (await api.post(url, json=_stop_target(latest))).json()["stopped"]
+            assert (await api.post(url, json=_stop_target(latest.json()))).json()["stopped"]
 
     asyncio.run(scenario())

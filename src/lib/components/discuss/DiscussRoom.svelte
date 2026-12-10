@@ -373,9 +373,10 @@
 			stopWatch = notice.pending ? { executionId, message: notice.message } : null;
 			if (notice.stopped) toast.success(notice.message);
 			else toast.info(notice.message);
-		} catch (e: any) {
+		} catch (e: unknown) {
 			// Refresh without ever replaying the stop against the replacement.
-			if (e?.status === 409 || e?.status === 422) {
+			const status = e && typeof e === 'object' && 'status' in e ? e.status : undefined;
+			if (status === 409 || status === 422) {
 				stopWatch = null;
 				toast.warning('讨论已变化，请查看最新状态再决定是否停止');
 				await load();

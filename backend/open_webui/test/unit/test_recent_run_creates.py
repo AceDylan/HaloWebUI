@@ -14,6 +14,8 @@ from open_webui.models import chats
 from open_webui.routers import answers, discussions
 from open_webui.utils.auth import get_verified_user
 
+_REAL_DISCUSS_START = discussions._start
+
 
 @pytest.fixture
 def env(monkeypatch):
@@ -55,6 +57,8 @@ def env(monkeypatch):
 
         def start(request, u, chat, run, *, history=None, api=api):
             starts.append(chat.id)
+            if api is discussions:
+                run["executionId"] = f"fixture-{len(starts)}"
             api.LIVE[chat.id] = SimpleNamespace(user_id=u.id, run=run, ask=run)
 
         monkeypatch.setattr(api, "_start", start)
@@ -250,9 +254,158 @@ def test_followup_store_failure_does_not_launch_a_worker(env, monkeypatch):
 @pytest.mark.parametrize("kind", BASE)
 def test_stop_endpoints_refuse_to_confirm_a_missing_worker_handle(env, kind):
     client, starts, _ = env
-    cid = client.post(f"/{kind}/", json=BASE[kind]).json()["id"]
+    detail = client.post(f"/{kind}/", json=BASE[kind]).json()
+    cid = detail["id"]
+    target = _stop_target(detail) if kind == "discussions" else None
     # The fake run registration has state, but no cancellable task handle.
-    receipt = client.post(f"/{kind}/{cid}/stop").json()
+    receipt = client.post(f"/{kind}/{cid}/stop", json=target).json()
     assert receipt["running"] is True and not receipt["stopped"] and receipt["stop_state"] == "unconfirmed"
     assert client.delete(f"/{kind}/{cid}").status_code == 409
     assert client.get(f"/{kind}/{cid}").status_code == 200
+
+def _stop_target(detail):
+    ask = detail["asks"][-1]
+    return {"ask_id": ask["id"], "execution_id": ask["executionId"]}
+
+
+def test_two_answer_retries_cannot_pass_the_catalog_yield_for_the_same_run(env, monkeypatch):
+    import httpx
+
+    client, starts, _ = env
+    cid = client.post("/answers/", json=BASE["answers"]).json()["id"]
+    answers.LIVE.pop(cid)
+    starts.clear()
+    monkeypatch.setattr(answers, "_stand_in_gone", lambda *args: None)
+
+    async def race():
+        entered, release = asyncio.Event(), asyncio.Event()
+
+        async def catalog(*_):
+            if not entered.is_set():
+                entered.set()
+                await release.wait()
+            return {}, set()
+
+        monkeypatch.setattr(answers, "_models", catalog)
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=client.app), base_url="http://test") as api:
+            first = asyncio.create_task(api.post(f"/answers/{cid}/retry"))
+            await asyncio.wait_for(entered.wait(), 2)
+            try:
+                duplicate = await api.post(f"/answers/{cid}/retry")
+            finally:
+                release.set()
+            return await first, duplicate
+
+    winner, rejected = asyncio.run(race())
+    assert (winner.status_code, rejected.status_code) == (200, 409)
+    assert starts == [cid] and answers.LIVE[cid].run["id"] == winner.json()["run"]["id"]
+
+
+@pytest.mark.parametrize("change", ["capacity", "deleted", "cancelled"])
+def test_answer_retry_rechecks_capacity_owner_and_releases_failed_claim(env, monkeypatch, change):
+    client, starts, user = env
+    cid = client.post("/answers/", json=BASE["answers"]).json()["id"]
+    answers.LIVE.pop(cid)
+    starts.clear()
+    monkeypatch.setattr(answers, "_stand_in_gone", lambda *args: None)
+
+    async def scenario():
+        entered, release = asyncio.Event(), asyncio.Event()
+        async def catalog(*_):
+            entered.set()
+            await release.wait()
+            return {}, set()
+
+        monkeypatch.setattr(answers, "_models", catalog)
+        task = asyncio.create_task(answers.retry_answer(None, cid, user))
+        await asyncio.wait_for(entered.wait(), 2)
+        holders = {}
+        if change == "deleted":
+            chats.Chats.delete_chat_by_id_and_user_id(cid, user.id)
+        elif change == "capacity":
+            holders = {f"test-holder-{n}": SimpleNamespace(user_id=user.id) for n in range(answers.desk.MAX_RUNNING_PER_USER)}
+            answers.LIVE.update(holders)
+        else:
+            task.cancel()
+        release.set()
+        try:
+            if change == "cancelled":
+                with pytest.raises(asyncio.CancelledError):
+                    await task
+            else:
+                with pytest.raises(HTTPException) as exc:
+                    await task
+                assert exc.value.status_code == (404 if change == "deleted" else 429)
+        finally:
+            for key in holders:
+                answers.LIVE.pop(key, None)
+        assert not starts and cid not in answers.LIVE
+        if change != "deleted":
+            assert (await answers.retry_answer(None, cid, user))["running"] and starts == [cid]
+
+    asyncio.run(scenario())
+
+
+def test_stop_targets_ask_and_execution_even_after_resume_or_followup(env, monkeypatch):
+    import httpx
+
+    client, _, _ = env
+    monkeypatch.setattr(discussions, "_start", _REAL_DISCUSS_START)
+    monkeypatch.setattr(discussions, "_stand_in", lambda *args: [])
+
+    async def idle(self):
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(discussions.room.LiveDiscussion, "run", idle)
+
+    async def scenario():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=client.app), base_url="http://test") as api:
+            first = (await api.post("/discussions/", json=BASE["discussions"])).json()
+            cid = first["id"]
+            url = f"/discussions/{cid}/stop"
+            initial_target = _stop_target(first)
+            assert initial_target["execution_id"]
+            assert (await api.post(url)).status_code == 422
+            assert (await api.post(url, json={"ask_id": initial_target["ask_id"]})).status_code == 422
+            assert (await api.post(url, json=initial_target)).json()["stopped"]
+            resumed = (await api.post(f"/discussions/{cid}/resume")).json()
+            resumed_target = _stop_target(resumed)
+            assert initial_target["ask_id"] == resumed_target["ask_id"]
+            assert initial_target["execution_id"] != resumed_target["execution_id"]
+            worker = discussions.LIVE[cid]
+            assert (await api.post(url, json=initial_target)).status_code == 409
+            assert not worker.task.done() and not worker.task.cancelling()
+            assert (await api.post(url, json=resumed_target)).json()["stopped"]
+            # Confirm a lost-response retry only for the exact stored terminal execution.
+            assert (await api.post(url, json=resumed_target)).json()["stopped"]
+            second = (await api.post(f"/discussions/{cid}/ask", json={"question": "追问", "parent_ask_id": resumed_target["ask_id"]})).json()
+            active = _stop_target(second)
+            assert active["ask_id"] != resumed_target["ask_id"]
+            for wrong in (resumed_target, {**active, "ask_id": resumed_target["ask_id"]}):
+                assert (await api.post(url, json=wrong)).status_code == 409
+            assert not discussions.LIVE[cid].task.cancelling()
+            assert [ask["question"] for ask in second["asks"]] == ["问题", "追问"]
+
+            # A different tab resumes while the first response waits on cancellation cleanup.
+            # Neither claim success for the replacement nor accidentally cancel it.
+            stopped, reply = asyncio.Event(), asyncio.Event()
+            original = discussions.mode_stop.request_stop
+
+            async def delayed_receipt(*args):
+                outcome = await original(*args)
+                stopped.set()
+                await reply.wait()
+                return outcome
+
+            monkeypatch.setattr(discussions.mode_stop, "request_stop", delayed_receipt)
+            pending = asyncio.create_task(api.post(url, json=active))
+            await asyncio.wait_for(stopped.wait(), 2)
+            try:
+                latest = (await api.post(f"/discussions/{cid}/resume")).json()
+            finally:
+                reply.set()
+            assert (await pending).status_code == 409
+            assert not discussions.LIVE[cid].task.cancelling()
+            assert (await api.post(url, json=_stop_target(latest))).json()["stopped"]
+
+    asyncio.run(scenario())

@@ -319,13 +319,18 @@
 		acting = what;
 		try {
 			const token = localStorage.token;
-			if (what === 'stop') await (kind === 'answer' ? stopAnswer : stopDiscussion)(token, chatId);
+			if (what === 'stop') {
+				if (kind === 'answer') await stopAnswer(token, chatId);
+				else if (ask?.executionId) await stopDiscussion(token, chatId, ask.id, ask.executionId);
+				else throw new Error('缺少本次执行标识，请查看最新状态再停止');
+			}
 			else if (what === 'conclude') await concludeDiscussion(token, chatId);
 			else await (kind === 'answer' ? retryAnswer : resumeDiscussion)(token, chatId);
 			if (what !== 'stop') toast.success('已接着开始，结果照样发回这个对话');
 			await load();
 		} catch (e) {
 			toast.error(`${(e as Error)?.message ?? e}`);
+			if (what === 'stop' && kind === 'discuss') await load(); // re-read, never replay
 		} finally {
 			acting = '';
 		}

@@ -82,6 +82,11 @@ class InterjectForm(BaseModel):
     text: str
 
 
+class StopForm(BaseModel):
+    ask_id: str
+    execution_id: str
+
+
 class RetryForm(BaseModel):
     turn: str
 
@@ -1451,12 +1456,21 @@ async def interject(chat_id: str, form: InterjectForm, user=Depends(get_verified
 
 
 @router.post("/{chat_id}/stop")
-async def stop(chat_id: str, user=Depends(get_verified_user)):
-    _own(chat_id, user)
-    had_worker = chat_id in LIVE
+async def stop(chat_id: str, form: StopForm, user=Depends(get_verified_user)):
+    chat = _own(chat_id, user)
+
+    def check_target(ask: dict) -> None:
+        if not form.execution_id or (ask.get("id"), ask.get("executionId")) != (form.ask_id, form.execution_id):
+            raise HTTPException(status_code=409, detail="讨论已变化，请查看最新状态再决定是否停止")
+
+    live = LIVE.get(chat_id)
+    check_target(live.ask if live is not None else (_asks_of(chat) or [{}])[-1])
+    # No yield between the comparison and request_stop capturing/cancelling the worker.
     outcome = await mode_stop.request_stop(LIVE, chat_id, "ask")
     detail = _detail(chat_id, user)
-    return mode_stop.receipt(outcome, detail, (detail["asks"] or [{}])[-1].get("status"), had_worker=had_worker)
+    current = (detail["asks"] or [{}])[-1]
+    check_target(current)  # don't attribute this receipt to a replacement that started during the wait
+    return mode_stop.receipt(outcome, detail, current.get("status"), had_worker=live is not None)
 
 
 def _last_settled_ask(chat_id: str, user) -> tuple[Any, dict]:

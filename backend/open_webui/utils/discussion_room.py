@@ -2243,6 +2243,8 @@ def start_live(live: LiveDiscussion) -> LiveDiscussion:
 
     LIVE[live.chat_id] = live
     task_id, task = create_task(live.run(), id=live.chat_id, owner_id=live.user_id, kind="discuss")
+    # The ask survives resume, conclude, extra rounds and turn retries; the task id does not.
+    live.ask["executionId"] = task_id
     live.task = task
     task.add_done_callback(lambda t: settle_cancelled(LIVE, live, live.ask, t))
     return live

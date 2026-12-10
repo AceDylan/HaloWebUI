@@ -268,6 +268,7 @@ describe('ModeDispatchCard', () => {
 			asks: [
 				{
 					id: 'm-1',
+					executionId: 'worker-1',
 					question: '该用哪个库？',
 					mode: 'roundtable',
 					rounds: 2,
@@ -316,6 +317,9 @@ describe('ModeDispatchCard', () => {
 			'/discuss/room-1'
 		);
 		expect(target.querySelectorAll('.dc-ring')).toHaveLength(2);
+		target.querySelector('[data-mode-dispatch-stop]').click();
+		await until(() => discussions.stopDiscussion.mock.calls.length === 1, 'bound stop');
+		expect(discussions.stopDiscussion.mock.calls[0].slice(1)).toEqual(['room-1', 'm-1', 'worker-1']);
 		app.$destroy();
 		target.remove();
 

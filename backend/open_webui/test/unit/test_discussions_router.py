@@ -125,6 +125,11 @@ def _create(env, **overrides):
     return api.create_discussion(env.request, form, USER)
 
 
+def _stop_shown(detail):
+    ask = detail["asks"][-1]
+    return api.stop(detail["id"], api.StopForm(ask_id=ask["id"], execution_id=ask["executionId"]), USER)
+
+
 async def _settle(chat_id):
     live = room.LIVE.get(chat_id)
     if live and live.task:
@@ -214,8 +219,8 @@ def test_one_question_at_a_time_and_a_cap_per_user(env):
         with pytest.raises(HTTPException) as cap:
             await _create(env, question="第三个问题")
         assert cap.value.status_code == 429
-        await api.stop(first["id"], USER)
-        await api.stop(second["id"], USER)
+        await _stop_shown(first)
+        await _stop_shown(second)
 
     asyncio.run(scenario())
 
@@ -234,7 +239,7 @@ def test_interject_stop_then_conclude_and_continue(env):
         assert live.ask["round"] == 2
         said = await api.interject(chat_id, api.InterjectForm(text="预算只有 100 元"), USER)
         assert said["interjections"][0]["text"] == "预算只有 100 元"
-        stopped = await api.stop(chat_id, USER)
+        stopped = await _stop_shown(detail)
         assert stopped["stopped"] is True
         assert stopped["asks"][0]["status"] == "stopped"
         with pytest.raises(HTTPException):
@@ -1191,7 +1196,7 @@ def test_the_list_comes_a_page_at_a_time_with_search_and_the_live_filter(env):
         detail = await _create(env, question="正在讨论的问题")
         live = await api.list_discussions(USER, status="live")
         ended = await api.list_discussions(USER, status="ended")
-        await api.stop(detail["id"], USER)
+        await _stop_shown(detail)
         return detail["id"], live, ended
 
     live_id, live, ended = asyncio.run(live_one())

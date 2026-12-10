@@ -43,6 +43,7 @@ const seats = [
 ];
 const runningAsk = () => ({
 	id: 'ask1',
+	executionId: 'worker1',
 	userMessageId: 'u1',
 	question: '小团队的内部工具用 Postgres 还是 MongoDB？',
 	lang: 'zh',
@@ -140,7 +141,25 @@ describe('DiscussRoom', () => {
 		expect(toasts.success).not.toHaveBeenCalledWith('已停止');
 		expect(target.querySelector('[data-discuss-status]')?.textContent).toContain('等待任务结束');
 		await until(() => target.querySelector('[data-discuss-status]')?.getAttribute('data-discuss-status') === 'done', 6000);
-		expect(api.stopDiscussion).toHaveBeenCalledTimes(1);
+		expect(api.stopDiscussion.mock.calls).toEqual([['t', 'chat1', 'ask1', 'worker1']]);
+	}, 90000);
+
+	it('refreshes rather than stopping the resumed execution after a stale stop', async () => {
+		const resumed = { ...runningAsk(), executionId: 'worker2' };
+		api.getDiscussion.mockResolvedValueOnce(discussion(runningAsk())).mockResolvedValue(discussion(resumed));
+		api.stopDiscussion.mockRejectedValueOnce(Object.assign(new Error('讨论已变化'), { status: 409 }));
+		const target = await mount();
+		await until(() => !!target.querySelector('[data-discuss-stop]'));
+		target.querySelector<HTMLButtonElement>('[data-discuss-stop]')!.click();
+		await until(() => api.getDiscussion.mock.calls.length === 2);
+		expect(api.stopDiscussion.mock.calls).toEqual([['t', 'chat1', 'ask1', 'worker1']]);
+		expect(toasts.success).not.toHaveBeenCalled();
+		expect(target.querySelector('[data-discuss-status]')?.textContent).not.toContain('已停止');
+		// A fresh, explicit click on the refreshed view is required to target worker2.
+		api.stopDiscussion.mockResolvedValue({ ...discussion({ ...resumed, status: 'stopped' }), stopped: true });
+		target.querySelector<HTMLButtonElement>('[data-discuss-stop]')!.click();
+		await until(() => toasts.success.mock.calls.length === 1);
+		expect(api.stopDiscussion.mock.calls[1]).toEqual(['t', 'chat1', 'ask1', 'worker2']);
 	}, 90000);
 
 	it('updates a finished dispatched discussion when its delivery receipt arrives', async () => {

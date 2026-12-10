@@ -75,7 +75,7 @@
 	let discussion: Discussion | null = null;
 	let asks: DiscussAsk[] = [];
 	let loadError = '';
-	let stopWatch = '';
+	let stopWatch: { executionId: string; message: string } | null = null;
 	let input = '';
 	let heldFollowup = false;
 	$: if (!input) heldFollowup = false;
@@ -230,9 +230,9 @@
 			discussion = res;
 			asks = res.asks;
 			loadError = '';
-			if (!res.running && res.asks.length && !isLive(res.asks.at(-1)?.status)) stopWatch = '';
+			if (!res.running || res.asks.at(-1)?.executionId !== stopWatch?.executionId) stopWatch = null;
 		} catch (e: any) {
-			if (e?.status === 404) stopWatch = '';
+			if (e?.status === 404) stopWatch = null;
 			if (!stopWatch) loadError = e?.status === 404 ? '这个讨论不存在或已删除' : e?.message || '加载失败';
 		}
 	};
@@ -352,21 +352,37 @@
 		scrollToBottom();
 	};
 
-	const stop = async () => {
+	const stop = async (target: DiscussAsk) => {
 		if (busy) return;
 		busy = true;
+		const executionId = target.executionId;
 		try {
-			const res = await stopDiscussion(localStorage.token, chatId);
+			if (!executionId) {
+				toast.warning('缺少本次执行标识，请刷新后再停止');
+				await load();
+				return;
+			}
+			const res = await stopDiscussion(localStorage.token, chatId, target.id, executionId);
+			if (last?.id !== target.id || last?.executionId !== executionId) {
+				await load();
+				return;
+			}
 			discussion = res;
 			asks = res.asks;
 			const notice = stopNotice(res, res.asks.at(-1)?.status);
-			stopWatch = notice.pending ? notice.message : '';
+			stopWatch = notice.pending ? { executionId, message: notice.message } : null;
 			if (notice.stopped) toast.success(notice.message);
 			else toast.info(notice.message);
-		} catch {
-			// A dropped response can follow a successful cancellation. Never replay automatically.
-			stopWatch = '尚未确认停止，正在核对状态';
-			toast.warning(stopWatch);
+		} catch (e: any) {
+			// Refresh without ever replaying the stop against the replacement.
+			if (e?.status === 409 || e?.status === 422) {
+				stopWatch = null;
+				toast.warning('讨论已变化，请查看最新状态再决定是否停止');
+				await load();
+			} else if (executionId) {
+				stopWatch = { executionId, message: '尚未确认停止，正在核对状态' };
+				toast.warning(stopWatch.message);
+			}
 		} finally {
 			busy = false;
 		}
@@ -645,7 +661,7 @@
 							<svelte:fragment slot="status">
 								{#if isLast}
 									<span data-discuss-status={drawing ? 'drawing' : ask.status}
-										><StatusChip status={chipOf(ask, isLast, $now)} label={stopWatch || statusOf(ask, isLast, $now)} size="sm" /></span
+										><StatusChip status={chipOf(ask, isLast, $now)} label={(stopWatch && stopWatch.executionId === ask.executionId ? stopWatch.message : null) || statusOf(ask, isLast, $now)} size="sm" /></span
 									>
 								{:else}
 									<StatusChip status={chipOf(ask, isLast, $now)} label={statusOf(ask, isLast, $now)} size="sm" />
@@ -737,7 +753,7 @@
 							<!-- the question's controls, where its card in a chat has them -->
 							<svelte:fragment slot="actions">
 								{#if isLast && liveNow}
-									<button type="button" class="tm-btn-ghost tm-btn-danger sc-stop" disabled={busy} on:click={stop} data-discuss-console-stop>停止</button>
+									<button type="button" class="tm-btn-ghost tm-btn-danger sc-stop" disabled={busy} on:click={() => stop(ask)} data-discuss-console-stop>停止</button>
 								{:else if ask.status === 'error' || ask.status === 'interrupted' || ask.status === 'stopped'}
 									<!-- why it ended is the read-out above (as on its card); here, picking it up -->
 									<div
@@ -938,7 +954,7 @@
 							type="button"
 							class="tm-btn-ghost shrink-0 !px-3"
 							disabled={busy}
-							on:click={stop}
+							on:click={() => last && stop(last)}
 							aria-label="停止讨论"
 							data-discuss-stop
 							><span class="size-2.5 rounded-[2px] bg-current" aria-hidden="true" />停止</button

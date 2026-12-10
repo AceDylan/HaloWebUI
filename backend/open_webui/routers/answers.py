@@ -32,6 +32,8 @@ router = APIRouter()
 
 DEFAULT_TITLE = "新精答"
 _recent = RecentCreates(CHAT_KEY, META_KEY, LIVE)
+# Like LIVE, scoped to this worker/event loop. Covers the yield while resolving the catalog.
+_preparing_retries: set[str] = set()
 
 
 class CreateForm(BaseModel):
@@ -760,26 +762,34 @@ async def stop_answer(chat_id: str, user=Depends(get_verified_user)):
 async def retry_answer(request: Request, chat_id: str, user=Depends(get_verified_user)):
     """Run it again from where it failed, stopped or was cut off: the dispatcher if it never
     decided, else the same assistant answers again."""
-    chat = _own(chat_id, user)
-    if chat_id in LIVE:
-        raise HTTPException(status_code=409, detail="还在回答")
-    _settle_interrupted(chat)
-    chat = _own(chat_id, user)
-    run = _stored_run(chat)
-    if run is None:
-        raise HTTPException(status_code=404, detail="这条精答没有记录")
-    if run.get("status") == "done":
-        raise HTTPException(status_code=400, detail="已经答完；可以到对话里继续追问")
-    _check_capacity(user)
-    models_map, ambiguous = await _models(request, user)
-    run = dict(run)
-    if (run.get("plan") or {}).get("status") != "done":
-        run["assistant"] = None
-    _stand_in_gone(run, models_map, ambiguous, user)
-    run["answer"] = {**(run.get("answer") or {}), "status": "waiting", "content": "", "error": None, "retry": None, "startedAt": None, "endedAt": None}
-    run.update({"status": "routing" if not run.get("assistant") else "answering", "endedAt": None, "error": None})
-    _start(request, user, chat, run)
-    return _detail(chat_id, user)
+    _own(chat_id, user)
+    if chat_id in LIVE or chat_id in _preparing_retries:
+        raise HTTPException(status_code=409, detail="已经在准备或执行这次精答")
+    _preparing_retries.add(chat_id)
+    try:
+        models_map, ambiguous = await _models(request, user)
+        # Fresh owner, state and per-user capacity after the yield; no await before registration.
+        chat = _own(chat_id, user)
+        if chat_id in LIVE:
+            raise HTTPException(status_code=409, detail="还在回答")
+        _settle_interrupted(chat)
+        chat = _own(chat_id, user)
+        run = _stored_run(chat)
+        if run is None:
+            raise HTTPException(status_code=404, detail="这条精答没有记录")
+        if run.get("status") == "done":
+            raise HTTPException(status_code=400, detail="已经答完；可以到对话里继续追问")
+        _check_capacity(user)
+        run = dict(run)
+        if (run.get("plan") or {}).get("status") != "done":
+            run["assistant"] = None
+        _stand_in_gone(run, models_map, ambiguous, user)
+        run["answer"] = {**(run.get("answer") or {}), "status": "waiting", "content": "", "error": None, "retry": None, "startedAt": None, "endedAt": None}
+        run.update({"status": "routing" if not run.get("assistant") else "answering", "endedAt": None, "error": None})
+        _start(request, user, chat, run)
+        return _detail(chat_id, user)
+    finally:
+        _preparing_retries.discard(chat_id)
 
 
 @router.post("/{chat_id}/revert")

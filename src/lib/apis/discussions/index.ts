@@ -210,6 +210,8 @@ export type AskStatus = 'running' | 'concluding' | 'done' | 'stopped' | 'error' 
 /** One question asked in a discussion and everything said about it. */
 export type DiscussAsk = {
 	id: string;
+	/** Each worker has its own identity even if it resumes this same ask. Absent on old records. */
+	executionId?: string;
 	/** seats (or the moderator) whose model was gone when this question ran again: who took over */
 	swaps?: string[];
 	userMessageId: string;
@@ -361,8 +363,8 @@ export const askDiscussion = (token: string, chatId: string, question: string, r
 export const interjectDiscussion = (token: string, chatId: string, text: string) =>
 	request<{ ok: boolean }>(token, 'POST', `/${id(chatId)}/interject`, { text });
 
-export const stopDiscussion = (token: string, chatId: string) =>
-	request<Discussion & ModeStopReceipt>(token, 'POST', `/${id(chatId)}/stop`);
+export const stopDiscussion = (token: string, chatId: string, askId: string, executionId: string) =>
+	request<Discussion & ModeStopReceipt>(token, 'POST', `/${id(chatId)}/stop`, { ask_id: askId, execution_id: executionId });
 
 export const concludeDiscussion = (token: string, chatId: string) =>
 	request<Discussion>(token, 'POST', `/${id(chatId)}/conclude`);

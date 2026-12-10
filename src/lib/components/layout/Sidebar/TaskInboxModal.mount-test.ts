@@ -2,6 +2,7 @@
 // Telegram/QQ, distinguishes continue vs restart recovery on failed tasks, stops background
 // runners with two-press confirm, and imports unimported Telegram sessions on click.
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { tick } from 'svelte';
 import { writable } from 'svelte/store';
 import { installDominoDom } from '$lib/test-support/domino-dom';
 
@@ -322,6 +323,78 @@ describe('TaskInboxModal', () => {
 		expect(api.importHermesSession).toHaveBeenCalledWith('tok', sid);
 		expect(nav.goto).toHaveBeenCalledWith(`/c/${sid}`);
 		expect(toast.info).toHaveBeenCalled();
+	});
+
+	describe('slow cross-channel imports', () => {
+		const sid = 'tg-1';
+		const row = { id: 'session:' + sid, bucket: 'ended', kind: 'session', source: 'telegram',
+			title: 'Telegram 会话', status_label: '点开导入', session_id: sid, timestamp: 1 };
+		const button = () => document.body.querySelector<HTMLButtonElement>('[data-halo-task-inbox-item] button');
+		const pick = async () => {
+			await until(() => !!button());
+			button()!.click();
+			await tick();
+		};
+		const pending = () => {
+			let resolve!: (result: typeof imported & { continued_here?: boolean }) => void;
+			let reject!: (err: Error) => void;
+			const promise = new Promise<typeof imported & { continued_here?: boolean }>((ok, fail) => { resolve = ok; reject = fail; });
+			return { promise, resolve, reject };
+		};
+		const imported = { chat_id: 'imported-chat', created: true, imported_turns: 3 };
+
+		beforeEach(() => {
+			api.getTaskInbox.mockResolvedValue({ days: 7, attention: [], running: [], ended: [row],
+				counts: { attention: 0, running: 0, ended: 1 } });
+			toast.info.mockClear();
+		});
+
+		it.each(['success', 'failure'])('ignores stale %s after closing and reopening, even for the same row', async (outcome) => {
+			const first = pending(), next = pending();
+			api.importHermesSession.mockReturnValueOnce(first.promise).mockReturnValueOnce(next.promise);
+			await mount();
+			const changed = vi.fn();
+			app.$on('change', changed);
+			await pick();
+			expect(api.importHermesSession).toHaveBeenCalledTimes(1);
+			document.body.querySelector<HTMLButtonElement>('button[aria-label="Close"]')!.click();
+			await tick();
+			app.$set({ show: true });
+			await until(() => !!button());
+
+			// A closed opening cannot lock the row in a new opening.
+			expect(button()!.disabled).toBe(false);
+			await pick();
+			expect(api.importHermesSession).toHaveBeenCalledTimes(2);
+			if (outcome === 'success') first.resolve({ ...imported, continued_here: true });
+			else first.reject(new Error('stale import failed'));
+			await sleep(0); // let the mocked API promise and Svelte state both settle
+			expect(nav.goto).not.toHaveBeenCalled();
+			expect(toast.info).not.toHaveBeenCalled();
+			expect(toast.error).not.toHaveBeenCalled();
+			// An import the server actually completed still refreshes the list for this login.
+			expect(changed).toHaveBeenCalledTimes(outcome === 'success' ? 1 : 0);
+			expect(button()?.disabled).toBe(true); // the second import still owns the busy state
+			next.resolve(imported);
+			await until(() => nav.goto.mock.calls.length === 1);
+			expect(nav.goto).toHaveBeenCalledWith('/c/imported-chat');
+		});
+
+		it.each(['unmount', 'changed login'])('ignores a late completion after %s', async (leave) => {
+			const first = pending();
+			api.importHermesSession.mockReturnValueOnce(first.promise);
+			await mount();
+			const changed = vi.fn();
+			app.$on('change', changed);
+			await pick();
+			if (leave === 'unmount') { app.$destroy(); app = null; }
+			else localStorage.token = 'another-login';
+			first.resolve({ ...imported, continued_here: true });
+			await sleep(0);
+			expect(nav.goto).not.toHaveBeenCalled();
+			expect(changed).not.toHaveBeenCalled();
+			expect(toast.info).not.toHaveBeenCalled();
+		});
 	});
 
 	it('keeps healthy rows, labels an incomplete empty tab, and clears the warning on retry', async () => {

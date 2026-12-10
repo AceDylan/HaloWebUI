@@ -79,6 +79,7 @@
 	let armedAction = '';
 	let pendingAction: TaskInboxAction | null = null;
 	let modalEpoch = 0;
+	let destroyed = false;
 	let uncertainIds = new Set<string>();
 	let removingId: string | null = null;
 	let armTimer: ReturnType<typeof setTimeout> | null = null;
@@ -92,6 +93,8 @@
 	};
 
 	onDestroy(() => {
+		destroyed = true;
+		modalEpoch++;
 		clearArm();
 	});
 
@@ -132,6 +135,7 @@
 	$: if (!show && loaded) {
 		loaded = false;
 		modalEpoch++;
+		importingId = null;
 		removingId = null;
 		pendingAction = null;
 		requestSeq++;
@@ -205,20 +209,34 @@
 			return;
 		}
 		if (item.session_id) {
+			const epoch = modalEpoch, token = localStorage.token;
+			const sameLogin = () => !destroyed && localStorage.token === token;
+			const stillOpen = () => sameLogin() && show && modalEpoch === epoch;
 			importingId = item.id;
+			let result: Awaited<ReturnType<typeof importHermesSession>>;
 			try {
-				const result = await importHermesSession(localStorage.token, item.session_id);
-				if (result?.created) dispatch('change');
-				if (result?.continued_here) {
-					toast.info('这条对话已在网页里续聊过，没有用 Telegram / QQ 的新内容覆盖');
-				}
-				show = false;
-				if ($mobile) showSidebar.set(false);
+				result = await importHermesSession(token, item.session_id);
+			} catch (e) {
+				if (stillOpen()) toast.error(formatError(e));
+				return;
+			} finally {
+				// Closing and reopening can start another import, even for this same row.
+				if (modalEpoch === epoch) importingId = null;
+			}
+			if (!sameLogin()) return;
+			// A completed import may still change the sidebar list. Closing the dialog
+			// abandons only the intent to switch pages, not the server-side import.
+			if (result.created || result.updated) dispatch('change');
+			if (!stillOpen()) return;
+			if (result.continued_here) {
+				toast.info('这条对话已在网页里续聊过，没有用 Telegram / QQ 的新内容覆盖');
+			}
+			show = false;
+			if ($mobile) showSidebar.set(false);
+			try {
 				await goto(`/c/${result.chat_id}`);
 			} catch (e) {
-				toast.error(formatError(e));
-			} finally {
-				importingId = null;
+				if (sameLogin()) toast.error(formatError(e));
 			}
 			return;
 		}

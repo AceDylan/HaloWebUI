@@ -459,14 +459,19 @@ def test_telegram_team_runs_the_same_plan_and_approve_flow(hermes, monkeypatch):
     target = teams_utils.HermesTarget("http://hermes", {}, "u1")
     hermes.responses[("POST", "/plan")] = {"ok": True, "plan": PLAN}
     asyncio.run(teams_utils._plan_job(row, target, "", None))
-    notice = next(c for c in hermes.calls if c[2] == "/notify")
+    notice = next(c for c in hermes.calls if c[2] == "/notify/plan-v2")
     assert notice[3]["event"] == "plan_ready" and notice[3]["team"]["plan"]["title"] == "计算器设计"
     assert notice[3]["origin"]["chat_id"] == "5550001"
     got = client.get(f"/api/v1/teams/hermes/teams/{team['id']}", headers=h).json()
     assert got["status"] == "plan_ready" and got["plan"]["tasks"][0]["key"] == "T1"
     # approve from Telegram: same start, origin handed to Hermes for the team's notices
     hermes.responses[("POST", "")] = {"board": "halo-tg", "created": True, "tasks": {}}
-    approved = client.post(f"/api/v1/teams/hermes/teams/{team['id']}/approve", headers=h)
+    revision = got["plan_revision"]
+    for bad in ({}, {"plan_revision": "outdated"}):
+        assert client.post(f"/api/v1/teams/hermes/teams/{team['id']}/approve", headers=h, json=bad).status_code == 409
+    assert not any(c[1:3] == ("POST", "") for c in hermes.calls)
+    approved = client.post(f"/api/v1/teams/hermes/teams/{team['id']}/approve", headers=h,
+                           json={"plan_revision": revision})
     assert approved.status_code == 200 and approved.json()["status"] == "running"
     start = next(c for c in hermes.calls if c[1] == "POST" and c[2] == "")
     assert start[3]["origin"]["platform"] == "telegram"
@@ -1930,3 +1935,26 @@ def test_replay_of_pre_upgrade_work_card_reuses_its_original_team(hermes, monkey
     asyncio.run(collected[0])
     assert delivered[0]["team_dispatch"]["team_id"] == team.id
     assert len(AgentTeams.list_for_user(uid, chat_id)) == 1
+
+
+def test_only_current_telegram_plan_receipt_clears_pending_without_replanning(hermes):
+    target = teams_utils.HermesTarget("http://hermes", {}, "u1")
+    row = AgentTeams.insert("u1", "plan", None, "topic", meta={"origin": {"platform": "telegram", "chat_id": "555"}})
+    hermes.responses[("POST", "/plan")] = {"ok": True, "plan": PLAN}
+    asyncio.run(teams_utils._plan_job(row, target, "", None))
+    first = AgentTeams.get(row.id, row.user_id)
+    assert any(t.id == row.id for t in AgentTeams.pending_telegram_plans(limit=100))
+    next_plan = AgentTeams.update(row.id, row.user_id, meta_patch=teams_utils.telegram_plan_marker(first, PLAN))
+    endpoint = ("POST", "/notify/plan-v2")
+    before = len(hermes.calls)
+    asyncio.run(teams_utils._tell_origin(first, target))
+    assert len(hermes.calls) == before  # outdated queued plan never sent
+    for receipt in ({"sent": False}, {"sent": True, "revision": first.meta["tg_plan_revision"]}):
+        hermes.responses[endpoint] = receipt
+        asyncio.run(teams_utils._tell_origin(next_plan, target))
+        assert AgentTeams.get(row.id, row.user_id).meta["tg_plan_pending"] is True
+    hermes.responses[endpoint] = {"sent": True, "revision": next_plan.meta["tg_plan_revision"]}
+    asyncio.run(teams_utils._tell_origin(next_plan, target))
+    assert row.id not in [t.id for t in AgentTeams.pending_telegram_plans(limit=100)]
+    assert AgentTeams.get(row.id, row.user_id).status == "plan_ready"
+    assert [c[2] for c in hermes.calls].count("/plan") == 1 and "" not in [c[2] for c in hermes.calls]

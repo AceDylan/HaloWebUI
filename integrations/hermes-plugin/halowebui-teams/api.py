@@ -727,6 +727,7 @@ def install(app: Any, adapter: Any) -> None:
     router.add_post(base + "/vault-save", _wrap(adapter, _vault_save))
     router.add_post(base + "/vault-save/v3", _wrap(adapter, _vault_save_v3))
     router.add_post(base + "/notify", _wrap(adapter, _notify))
+    router.add_post(base + "/notify/plan-v2", _wrap(adapter, _notify))
     router.add_post(base + "/studio-ask", _wrap(adapter, _studio_ask_start))
     router.add_get(base + "/studio-ask/{job_id:[0-9a-f]{32}}", _wrap(adapter, _studio_ask_get))
     router.add_post(base + "/studio-ask/{job_id:[0-9a-f]{32}}/cancel", _wrap(adapter, _studio_ask_cancel))

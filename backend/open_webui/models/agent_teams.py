@@ -230,8 +230,16 @@ class AgentTeamsTable:
             rows = q.order_by(AgentTeam.updated_at.desc()).limit(max(1, limit)).all()
             return [AgentTeamModel.model_validate(row) for row in rows]
 
+    def pending_telegram_plans(self, after: str = "", limit: int = 32) -> list[AgentTeamModel]:
+        with get_db() as db:
+            rows = (db.query(AgentTeam).filter(AgentTeam.status == "plan_ready", AgentTeam.id > after,
+                                           AgentTeam.meta["tg_plan_pending"].as_boolean().is_(True))
+                    .order_by(AgentTeam.id).limit(limit).all())
+            return [AgentTeamModel.model_validate(row) for row in rows]
+
     def update(self, team_id: str, user_id: str, *, expect_status: Optional[tuple] = None,
-               meta_patch: Optional[dict] = None, expect_updated_at: Optional[int] = None, **fields) -> Optional[AgentTeamModel]:
+               meta_patch: Optional[dict] = None, expect_updated_at: Optional[int] = None,
+               expect_plan_revision: Optional[str] = None, **fields) -> Optional[AgentTeamModel]:
         """Update the user's team; with ``expect_status`` only while its status is one of those
         (None when the team is gone or its status moved on — a concurrent click lost)."""
         with get_db() as db:
@@ -240,6 +248,8 @@ class AgentTeamsTable:
                 query = query.filter(AgentTeam.status.in_(list(expect_status)))
             if expect_updated_at is not None:
                 query = query.filter_by(updated_at=expect_updated_at)
+            if expect_plan_revision is not None:
+                query = query.filter(AgentTeam.meta["tg_plan_revision"].as_string() == expect_plan_revision)
             if meta_patch:
                 # SQLite and PostgreSQL both evaluate this expression on the locked current row.
                 base = func.coalesce(func.nullif(cast(AgentTeam.meta, Text), "null"), "{}")

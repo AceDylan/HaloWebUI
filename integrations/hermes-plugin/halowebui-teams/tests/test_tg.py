@@ -46,7 +46,7 @@ def linked(tmp_path, monkeypatch):
     link._cache.update(mtime=None, data={})
     sent = []
 
-    def fake_send(chat_id, text, buttons=None, *, thread_id=None, silent=False):
+    def fake_send(chat_id, text, buttons=None, *, thread_id=None, silent=False, delivery_key=None):
         sent.append({"chat": str(chat_id), "text": text, "buttons": buttons or [], "silent": silent})
         return 1000 + len(sent)
 
@@ -410,10 +410,11 @@ def test_reply_to_question_answers_the_member(linked, monkeypatch):
 
     posted = []
     monkeypatch.setattr(teams, "post_message", lambda *a, **k: posted.append((a, k)) or {})
+    expected = {"task": "t_abc", "attempt": 2, "run_id": 9, "kind": "ask"}
     linked.telegram.remember_message(TG_USER, 601, {"team": "t-1", "kind": "ask", "task": "t_abc", "owner": OWNER,
-                                                    "member": "writer"})
+                                                    "member": "writer", "expected": expected})
     assert _run(lambda: linked.telegram.on_pre_gateway_dispatch(event=_event("用 A 方案", reply_to="601")))
-    assert posted == [(("t-1", "t_abc", "用 A 方案"), {"author_name": "Ace", "owner": OWNER})]
+    assert posted == [(("t-1", "t_abc", "用 A 方案"), {"author_name": "Ace", "owner": OWNER, "expected": expected})]
     assert "writer" in linked.sent[-1]["text"]
 
 
@@ -438,6 +439,9 @@ def test_buttons_approve_and_retry(linked, monkeypatch):
             edits.append(kw["text"])
 
     asyncio.run(linked.telegram._handle_callback(Query("ht:ap:team-1", TG_USER)))
+    linked.telegram.remember_message(TG_USER, 9, {"kind": "fail", "owner": OWNER, "team": "team-1",
+                                                 "task": "t_9", "expected": {"kind": "fail", "task": "t_9",
+                                                                              "run_id": 9, "attempt": 1}})
     asyncio.run(linked.telegram._handle_callback(Query("ht:rt:team-1:t_9", TG_USER)))
     asyncio.run(linked.telegram._handle_callback(Query("ht:ap:team-1", "999")))
     assert calls == [("approve", OWNER, "team-1"), ("retry", "team-1", "t_9", OWNER)]

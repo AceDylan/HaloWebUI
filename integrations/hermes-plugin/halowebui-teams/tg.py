@@ -35,7 +35,7 @@ import time
 from pathlib import Path
 from typing import Any, Optional
 
-from . import card_text, chat_progress, chat_reply, link, notify, runners, workflow
+from . import card_text, chat_progress, chat_reply, link, notice_receipts, notify, runners, workflow
 from .common import COMMAND_SEPARATORS, logger, read_team
 from .notify import clip, esc
 
@@ -78,6 +78,8 @@ def _chat(chat_id: Any) -> Any:
 
 def markup(buttons: Optional[list]):
     """Rows of (label, "cb:<data>" | "url:<url>") → InlineKeyboardMarkup (None when empty)."""
+    if not buttons:
+        return None
     from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 
     rows = []
@@ -172,7 +174,7 @@ _parts: dict[tuple[str, int], list[int]] = {}
 
 
 async def asend(chat_id: Any, text: str, buttons: Optional[list] = None, *, thread_id: Any = None,
-                reply_to: Any = None, silent: bool = False) -> Optional[int]:
+                reply_to: Any = None, silent: bool = False, delivery_key: Optional[str] = None) -> Optional[int]:
     """Send on the gateway loop, in several messages when it is long (the buttons under the last);
     the last message's id, or None when it failed."""
     app = _state.get("app")
@@ -181,6 +183,15 @@ async def asend(chat_id: Any, text: str, buttons: Optional[list] = None, *, thre
     chunks = split_html(text)
     sent: list[int] = []
     for i, chunk in enumerate(chunks):
+        if delivery_key:
+            state, sent = notice_receipts.reserve(_store_path(), delivery_key, chunks)
+            if state == "uncertain":
+                return None
+            if state == "done":
+                if len(sent) > 1:
+                    _parts[(str(chat_id), sent[-1])] = sent[:-1]
+                return sent[-1]
+            i, chunk = len(sent), chunks[len(sent)]
         last = i == len(chunks) - 1
         kwargs: dict = {"chat_id": _chat(chat_id), "text": chunk, "parse_mode": "HTML",
                         "disable_web_page_preview": True, "reply_markup": markup(buttons) if last else None}
@@ -195,9 +206,20 @@ async def asend(chat_id: Any, text: str, buttons: Optional[list] = None, *, thre
         try:
             message = await app.bot.send_message(**kwargs)
         except Exception as exc:  # noqa: BLE001 — a notice must never break the caller
+            if delivery_key:
+                # The Telegram SDK uses these classes only for an explicit API rejection.
+                # Timeouts, connection losses, cancelled calls and crashes remain unconfirmed.
+                definite = type(exc).__name__ in {"BadRequest", "Forbidden", "RetryAfter", "ChatMigrated",
+                                                  "InvalidToken", "Conflict", "EndPointNotFound"}
+                if definite:
+                    notice_receipts.record(_store_path(), delivery_key, sent, chunks, "ready")
             logger.warning("halowebui-teams: Telegram send failed: %s", type(exc).__name__)
             return None
         sent.append(int(message.message_id))
+        if delivery_key:
+            notice_receipts.record(_store_path(), delivery_key, sent, chunks, "done" if last else "ready")
+        if last:
+            break
     if len(sent) > 1:
         _parts[(str(chat_id), sent[-1])] = sent[:-1]
         while len(_parts) > STORE_KEEP:
@@ -268,9 +290,9 @@ def _from_thread(make):
 
 
 def send(chat_id: Any, text: str, buttons: Optional[list] = None, *, thread_id: Any = None,
-         silent: bool = False) -> Optional[int]:
+         silent: bool = False, delivery_key: Optional[str] = None) -> Optional[int]:
     """``asend`` from a worker thread."""
-    return _from_thread(lambda: asend(chat_id, text, buttons, thread_id=thread_id, silent=silent))
+    return _from_thread(lambda: asend(chat_id, text, buttons, thread_id=thread_id, silent=silent, delivery_key=delivery_key))
 
 
 def edit(chat_id: Any, message_id: Any, text: str, buttons: Optional[list] = None) -> str:
@@ -832,18 +854,21 @@ async def _reply(source: Any, owner: str, entry: dict, message_id: str, text: st
     kind = entry.get("kind")
     team_id = entry.get("team")
     try:
+        expected = entry.get("expected") or {}
+        if kind in ("ask", "fail") and (entry.get("owner") != owner or not expected):
+            raise TeamError(409, "旧卡片缺少任务轮次，未处理。请打开当前任务。")
         if kind in ("plan", "plan_failed"):
-            await asyncio.to_thread(link.replan, owner, team_id, text)
+            await asyncio.to_thread(link.replan, owner, team_id, text, **_plan_guard(entry))
             mark_acted(source.chat_id, message_id, "replan")
             await _say(source, "🔄 已把你的意见交给负责人，新计划好了发到这里。", None, event)
         elif kind == "ask":
             await asyncio.to_thread(post_message, team_id, entry["task"], text, author_name=_author(event, source),
-                                    owner=owner)
+                                    owner=owner, expected=expected)
             await _say(source, f"✅ 已转给 {esc(entry.get('member') or '成员')}，它会接着做。", None, event)
         elif kind == "fail":
             await asyncio.to_thread(post_message, team_id, entry["task"], text, author_name=_author(event, source),
-                                    owner=owner)
-            await asyncio.to_thread(retry, team_id, entry["task"], owner=owner, actor=_author(event, source))
+                                    owner=owner, expected=expected)
+            await asyncio.to_thread(retry, team_id, entry["task"], owner=owner, actor=_author(event, source), expected=expected)
             mark_acted(source.chat_id, message_id, "retry")
             await _say(source, "🔁 已带着你的说明重试。", None, event)
         elif kind in ("done", "change"):
@@ -868,9 +893,13 @@ def _reply_target(source: Any) -> dict:
     return target
 
 
+def _plan_guard(entry):
+    return {"revision": entry["plan_revision"]} if entry and entry.get("plan_revision") else {}
+
+
 async def _approve_by_text(source: Any, owner: str, message_id: str, entry: dict, event: Any) -> None:
     try:
-        team = await asyncio.to_thread(link.approve, owner, entry["team"])
+        team = await asyncio.to_thread(link.approve, owner, entry["team"], **_plan_guard(entry))
     except link.HaloError as exc:
         mark_acted(source.chat_id, message_id, "approve-failed")
         await _say(source, f"⚠️ 没能批准：{esc(exc.message)}", None, event)
@@ -911,21 +940,35 @@ async def _handle_callback(query: Any) -> None:
     task_id = parts[3] if len(parts) > 3 else ""
     saved: Any = None
     try:
+        expected = None
+        if action in ("rt", "dx"):
+            entry = lookup(query.message.chat_id, query.message.message_id) or {}
+            expected = entry.get("expected")
+            if (not expected or entry.get("owner") != owner or entry.get("team") != team_id
+                    or entry.get("task") != task_id or entry.get("kind") not in (("ask", "fail") if action == "dx" else ("fail",))
+                    or expected.get("kind") != entry.get("kind")):
+                raise TeamError(409, "旧卡片缺少任务轮次，未处理。请打开当前任务。")
         if action in ("pg", "pr"):
             await _progress_callback(query, owner, team_id, refresh=action == "pr")
             return
+        plan_guard = {}
+        if action in ("ap", "cx", "rp"):
+            entry = lookup(query.message.chat_id, query.message.message_id)
+            if entry and (entry.get("owner") != owner or entry.get("team") != team_id or entry.get("acted")):
+                raise TeamError(409, "计划卡片已过期")
+            plan_guard = _plan_guard(entry)
         if action == "ap":
-            await asyncio.to_thread(link.approve, owner, team_id)
+            await asyncio.to_thread(link.approve, owner, team_id, **plan_guard)
         elif action == "cx":
-            await asyncio.to_thread(link.cancel, owner, team_id)
+            await asyncio.to_thread(link.cancel, owner, team_id, **plan_guard)
         elif action == "rp":
-            await asyncio.to_thread(link.replan, owner, team_id, "")
+            await asyncio.to_thread(link.replan, owner, team_id, "", **plan_guard)
         elif action == "rt" and task_id:
-            await asyncio.to_thread(retry, team_id, task_id, owner=owner, actor=str(query.from_user.first_name or ""))
+            await asyncio.to_thread(retry, team_id, task_id, owner=owner, actor=str(query.from_user.first_name or ""), expected=expected)
         elif action == "dx" and task_id:
             from .lead import apply_diagnosis
 
-            await asyncio.to_thread(apply_diagnosis, team_id, task_id, owner=owner, actor=str(query.from_user.first_name or ""))
+            await asyncio.to_thread(apply_diagnosis, team_id, task_id, owner=owner, actor=str(query.from_user.first_name or ""), expected=expected)
         elif action == "fx":
             from .lead import fill_gaps
 

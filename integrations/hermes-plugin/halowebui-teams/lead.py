@@ -897,10 +897,20 @@ def request_diagnosis(team_id: str, task_id: str, *, owner: Optional[str] = None
     return public_diagnosis(read_team(slug) or team, task) or {"status": "thinking"}
 
 
-def apply_diagnosis(team_id: str, task_id: str, *, owner: Optional[str] = None, actor: str = "") -> dict:
+def apply_diagnosis(team_id: str, task_id: str, *, owner: Optional[str] = None, actor: str = "",
+                    expected: Optional[dict] = None) -> dict:
+    from .common import dispatch_gate
+    from .teams import _require_team
+
+    slug, _ = _require_team(team_id, owner)
+    with dispatch_gate(slug):
+        return _apply_diagnosis(team_id, task_id, owner=owner, actor=actor, expected=expected)
+
+
+def _apply_diagnosis(team_id, task_id, *, owner, actor, expected):
     """Do what the lead suggested for a failed task."""
     from . import fallback
-    from .teams import TeamError, _require_team, retry, snapshot
+    from .teams import TeamError, _require_team, check_notice, retry, snapshot
 
     slug, team = _require_team(team_id, owner)
     snap = snapshot(team_id, owner)
@@ -918,6 +928,11 @@ def apply_diagnosis(team_id: str, task_id: str, *, owner: Optional[str] = None, 
     if action == "ask_user":
         raise TeamError(409, "这一步需要你来决定：回答负责人的问题后再重试")
     with board_conn(slug) as conn:
+        if expected is not None:
+            row = kb().get_task(conn, task_id)
+            if row is None:
+                raise TeamError(409, "这张卡片已过期")
+            check_notice(conn, row, team, expected)
         if action == "retry_with_note" and diagnosis.get("note"):
             kb().add_comment(conn, task_id, LEAD_NOTE_AUTHOR, diagnosis["note"])
         if action == "switch_runner" and diagnosis.get("runner") in EXECUTORS:
@@ -949,7 +964,7 @@ def apply_diagnosis(team_id: str, task_id: str, *, owner: Optional[str] = None, 
 
     update_team(slug, mark)
     if action != "skip":
-        retry(team_id, task_id, owner=owner, actor=actor or LEAD_NAME)
+        retry(team_id, task_id, owner=owner, actor=actor or LEAD_NAME, expected=expected)
     else:
         from .teams import nudge_dispatch
 

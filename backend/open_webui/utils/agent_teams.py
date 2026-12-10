@@ -20,6 +20,7 @@ import logging
 import os
 import re
 import time
+import uuid
 from typing import Any, Optional
 
 import aiohttp
@@ -210,7 +211,8 @@ async def _plan_job(team: AgentTeamModel, target: HermesTarget, feedback: str, p
                 except Exception:  # noqa: BLE001 — never lose the lead's plan to the decision step
                     log.warning("teams: decision step for %s failed; keeping the lead's plan", team.id, exc_info=True)
             updated = AgentTeams.update(team.id, team.user_id, expect_status=("planning",), status="plan_ready",
-                                        plan=plan, error=None, title=(plan.get("title") or team.title)[:60])
+                                        plan=plan, error=None, title=(plan.get("title") or team.title)[:60],
+                                        meta_patch=telegram_plan_marker(team, plan))
             from open_webui.utils.team_chats import follow_title
 
             await follow_title(team, updated)  # the team's chat takes the lead's name for it
@@ -248,15 +250,53 @@ def _decision_model_set(access: Optional["AssistantAccess"]) -> bool:
         return False
 
 
+def telegram_plan_marker(team, plan):
+    if (team_origin(team) or {}).get("platform") != "telegram":
+        return None
+    return {"tg_plan_revision": uuid.uuid4().hex,
+            "tg_plan_pending": not ((team.meta or {}).get("auto_start") and auto_startable(plan))}
+
+
 async def _tell_origin(team: AgentTeamModel, target: HermesTarget) -> None:
-    """A team started from a chat outside HaloWebUI (Telegram): Hermes sends the plan (or why
-    there is none) back there, with buttons to approve or cancel. Best effort."""
+    """A pending plan is an outbox entry, written atomically with the plan itself."""
+    revision = (team.meta or {}).get("tg_plan_revision")
+    if team.status == "plan_ready" and revision:
+        current = AgentTeams.get(team.id, team.user_id)
+        if (not current or current.status != "plan_ready" or not (current.meta or {}).get("tg_plan_pending")
+                or current.meta.get("tg_plan_revision") != revision):
+            return
     try:
-        await hermes_call(target, "POST", "/notify", json_body={"event": team.status, "team": public_team(team),
-                                                              "origin": team_origin(team)},
-                          timeout=CALL_TIMEOUT_SECONDS)
+        receipt = await hermes_call(target, "POST", "/notify/plan-v2" if revision and team.status == "plan_ready" else "/notify",
+                                    json_body={"event": team.status, "team": public_team(team),
+                                               "origin": team_origin(team)}, timeout=CALL_TIMEOUT_SECONDS)
+        if (team.status == "plan_ready" and revision and isinstance(receipt, dict)
+                and receipt.get("sent") is True and receipt.get("revision") == revision):
+            AgentTeams.update(team.id, team.user_id, expect_status=("plan_ready",), expect_plan_revision=revision,
+                              meta_patch={"tg_plan_pending": False})
     except TeamsError as exc:
         log.info("teams: could not hand the plan of %s to Hermes for its chat (%s)", team.id, exc.detail)
+
+
+async def periodic_telegram_plans(app):
+    if not ENABLE_AGENT_TEAMS:
+        return
+    from open_webui.utils.team_repeat import _background_request
+
+    cursor = ""
+    while True:
+        await asyncio.sleep(45)
+        try:
+            batch = AgentTeams.pending_telegram_plans(cursor)
+            cursor = batch[-1].id if len(batch) == 32 else ""
+            for team in batch:
+                try:
+                    user = Users.get_user_by_id(team.user_id)
+                    if user:
+                        await _tell_origin(team, await hermes_target(_background_request(app), user))
+                except TeamsError:
+                    continue
+        except Exception:
+            log.exception("teams: pending Telegram plan check failed")
 
 
 def auto_startable(plan: dict) -> bool:
@@ -336,7 +376,7 @@ async def start_team(team: AgentTeamModel, target: HermesTarget,
     if not team.plan:
         raise TeamsError(409, "还没有可批准的计划")
     starting = AgentTeams.update(team.id, team.user_id, expect_status=("plan_ready", "start_failed"),
-                                 status="starting", error=None)
+                                 expect_plan_revision=(team.meta or {}).get("tg_plan_revision"), status="starting", error=None)
     if starting is None:
         raise TeamsError(409, "这个计划已经批准过或状态已变化")
     team = starting
@@ -879,6 +919,8 @@ def public_team(team: AgentTeamModel, *, with_plan: bool = True) -> dict:
     meta = data.pop("meta", None) or {}
     if isinstance(data.get("plan"), dict) and "assistants_applied" in data["plan"]:
         data["plan"] = {**data["plan"], "assistants_applied": public_assistants_applied(data["plan"]["assistants_applied"])}
+    if meta.get("tg_plan_revision"):
+        data["plan_revision"] = meta["tg_plan_revision"]
     data["preferred_assistants"] = preferred_refs(meta.get("assistants"))
     data["lead_model"] = meta.get("lead_model")
     plan = data.get("plan") or {}

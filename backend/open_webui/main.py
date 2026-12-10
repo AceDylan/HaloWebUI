@@ -687,6 +687,9 @@ async def lifespan(app: FastAPI):
     from open_webui.utils.team_repeat import periodic_team_schedules
 
     asyncio.create_task(periodic_team_schedules(app))
+    from open_webui.utils.agent_teams import periodic_telegram_plans
+
+    asyncio.create_task(periodic_telegram_plans(app))
 
     # HaloClaw: start messaging gateway adapters
     from open_webui.haloclaw.lifecycle import startup_haloclaw, shutdown_haloclaw

@@ -290,7 +290,7 @@ def test_failure_notice_waits_for_the_diagnosis_and_offers_it(pkg, team_id, plan
         def __init__(self, data):
             self.data = data
             self.from_user = SimpleNamespace(id=int(TG_USER), first_name="Ace")
-            self.message = SimpleNamespace(chat_id=int(TG_USER), message_id=9, text_html="卡片", reply_markup=None,
+            self.message = SimpleNamespace(chat_id=int(TG_USER), message_id=1000 + len(linked.sent), text_html="卡片", reply_markup=None,
                                            message_thread_id=None)
             self.answers = []
 

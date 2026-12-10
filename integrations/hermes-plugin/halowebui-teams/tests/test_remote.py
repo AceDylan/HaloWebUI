@@ -462,14 +462,14 @@ def test_qq_team_question_comes_in_full_and_an_answer_goes_to_the_member(remote,
     asks = [m for m in remote.sent if "在任务「合成方案」里问你" in m["text"]]
     assert len(asks) == 1
     text = asks[0]["text"]
-    assert text.split("\n")[:2] == ["◈ TEAM #9a8b7c", "【#1】🟣 加按钮 · 等你回复"]  # the number under the eyebrow
+    assert text.split("\n")[:2] == ["◈ TEAM #9a8b7c", "【#1000】🟣 加按钮 · 等你回复"]  # the number under the eyebrow
     assert "│ 方案 A 还是方案 B" in text and "回「答 你的回答」" in text
     assert "<b>" not in text and "回复这条消息" not in text and "请到网页看" not in text
 
     posted = []
     import halowebui_teams.teams as teams
 
-    monkeypatch.setattr(teams, "post_message", lambda team_id, task_id, body, author_name, owner=None:
+    monkeypatch.setattr(teams, "post_message", lambda team_id, task_id, body, author_name, owner=None, expected=None:
                         posted.append((team_id, task_id, body, owner)) or {})
     assert _dispatch(remote.remote, _event("qqbot", QQ_USER, "答 用 B", "80")) == {
         "action": "skip", "reason": "answer a team notice (QQ)"}
@@ -499,19 +499,19 @@ def test_qq_team_failure_retries_with_a_note_or_the_leads_advice(remote, monkeyp
     _qq_team_board(monkeypatch, [fail, other])
     remote.remote.tick()
     fails = [m["text"] for m in remote.sent if "失败" in m["text"]]
-    assert [t.split("\n")[1][:4] for t in fails] == ["【#1】", "【#2】"]
+    assert [t.split("\n")[1].split("】")[0] for t in fails] == ["【#1000", "【#1001"]
     assert "「按建议」" in fails[0] and "「按建议」" not in fails[1] and "address already in use" in fails[0]
 
     import halowebui_teams.teams as teams
     import halowebui_teams.lead as lead
 
     calls = []
-    monkeypatch.setattr(teams, "post_message", lambda team_id, task_id, body, author_name, owner=None:
+    monkeypatch.setattr(teams, "post_message", lambda team_id, task_id, body, author_name, owner=None, expected=None:
                         calls.append(("note", task_id, body)) or {})
-    monkeypatch.setattr(teams, "retry", lambda team_id, task_id, owner=None, actor="": calls.append(("retry", task_id)) or {})
-    monkeypatch.setattr(lead, "apply_diagnosis", lambda team_id, task_id, owner=None, actor="":
+    monkeypatch.setattr(teams, "retry", lambda team_id, task_id, owner=None, actor="", expected=None: calls.append(("retry", task_id)) or {})
+    monkeypatch.setattr(lead, "apply_diagnosis", lambda team_id, task_id, owner=None, actor="", expected=None:
                         calls.append(("advice", task_id)) or {})
-    _dispatch(remote.remote, _event("qqbot", QQ_USER, "重试#1 换个端口", "82"))
+    _dispatch(remote.remote, _event("qqbot", QQ_USER, "重试#1000 换个端口", "82"))
     assert calls == [("note", "t_bbbb", "换个端口"), ("retry", "t_bbbb")] and "带着你的说明重试" in remote.sent[-1]["text"]
     # 按建议: only the failure with advice; #1 is settled, #2 has none → an ordinary message
     assert _dispatch(remote.remote, _event("qqbot", QQ_USER, "按建议", "83")) is None
@@ -638,3 +638,33 @@ def test_qq_team_receives_deploy_notice_without_notifying_telegram(remote, monke
     text = remote.sent[0]["text"]
     assert "推送部署完成" in text and "<b>" not in text and "https://github.com/AceDylan/calc/actions/runs/1" in text
     assert remembered == ["deploy:succeeded:1700000000"]
+
+
+def test_qq_closed_numbers_are_not_reused_and_multiple_unqualified_answers_do_not_choose(remote, monkeypatch):
+    import halowebui_teams.teams as teams
+
+    job = {"kind": "team", "id": "9a8b7c6d-team-a", "owner": OWNER, "platform": "qqbot",
+           "chat_id": QQ_USER, "question": "g", "at": time.time(), "approved": True}
+    remote.remote.put_job(job)
+    ask = {"id": "t_a", "title": "选方案", "member": "lead", "sub_status": "waiting_user",
+           "attempts": 1, "current_run": {"id": "r1", "question": "选哪个？"}}
+    snap = _qq_team_board(monkeypatch, [ask])
+    key = "team:" + job["id"]
+    def tick():
+        return remote.remote._tick_prompts(key, remote.remote.jobs()[key], snap)
+    assert tick()
+    old = next(iter(remote.remote.jobs()[key]["prompts"].values()))["n"]
+    snap["tasks"] = []
+    assert not tick()
+    snap["tasks"] = [{**ask, "id": "t_b"}, {**ask, "id": "t_c"}]
+    assert tick()
+    current = [p["n"] for p in remote.remote.jobs()[key]["prompts"].values()]
+    assert len(set(current)) == 2 and min(current) > old
+    calls = []
+    monkeypatch.setattr(teams, "post_message", lambda *args, **kw: calls.append((args, kw)))
+    _dispatch(remote.remote, _event("qqbot", QQ_USER, f"答#{old} A", "80"))
+    assert "已过期" in remote.sent[-1]["text"] and not calls
+    _dispatch(remote.remote, _event("qqbot", QQ_USER, "答 A", "81"))
+    assert "带上" in remote.sent[-1]["text"] and not calls
+    _dispatch(remote.remote, _event("qqbot", QQ_USER, f"答#{current[0]} A", "82"))
+    assert len(calls) == 1 and calls[0][1]["expected"] == {"kind": "ask", "task": "t_b", "attempt": 1, "run_id": "r1"}

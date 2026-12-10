@@ -108,7 +108,11 @@ class CreateTeamForm(BaseModel):
     assistants: list[str] = Field(default_factory=list, max_length=3)
 
 
-class ReplanForm(BaseModel):
+class PlanNoticeForm(BaseModel):
+    plan_revision: Optional[str] = Field(default=None, max_length=64)
+
+
+class ReplanForm(PlanNoticeForm):
     feedback: str = Field(default="", max_length=FEEDBACK_MAX_CHARS)
     # None = keep the plan's project; "none" = a fresh directory; a path = that repository.
     project: Optional[str] = Field(default=None, max_length=500)
@@ -423,7 +427,12 @@ def _replan(team, user, target, feedback: str, project: Optional[str] = None, ac
     fields: dict = {}
     if project is not None:  # the user picked another place to work: the next plan uses it
         fields["meta_patch"] = {"project": project.strip() or "none"}
+    if (team.meta or {}).get("tg_plan_revision"):
+        import uuid
+
+        fields.setdefault("meta_patch", {}).update(tg_plan_pending=False, tg_plan_revision=uuid.uuid4().hex)
     updated = AgentTeams.update(team.id, user.id, expect_status=("plan_ready", "plan_failed", "start_failed"),
+                                expect_plan_revision=(team.meta or {}).get("tg_plan_revision"),
                                 status="planning", error=None, **fields)
     if updated is None:
         raise HTTPException(status_code=409, detail="现在不能重新规划（计划已批准或正在规划）")
@@ -495,7 +504,11 @@ async def edit_plan(request: Request, team_id: str, form: PlanEditForm, user=Dep
             member["runner"] = member.get("executor")
             member["runner_note"] = ""
     plan["executors"] = sorted({m.get("runner") or m.get("executor") or "hermes" for m in plan["members"]})
-    updated = AgentTeams.update(team.id, user.id, expect_status=("plan_ready", "start_failed"), plan=plan)
+    from open_webui.utils.agent_teams import telegram_plan_marker
+
+    updated = AgentTeams.update(team.id, user.id, expect_status=("plan_ready", "start_failed"), plan=plan,
+                                meta_patch=telegram_plan_marker(team, plan),
+                                expect_plan_revision=(team.meta or {}).get("tg_plan_revision"))
     if updated is None:
         raise HTTPException(status_code=409, detail="计划状态已变化，请刷新")
     return public_team(updated)
@@ -554,7 +567,7 @@ def _cancel(team, user):
         if recovered is None or recovered.status != "start_failed":
             raise HTTPException(status_code=409, detail="原协作启动结果待核实，不能仅在本地取消；请刷新后查看状态")
     updated = AgentTeams.update(team.id, user.id, expect_status=("planning", "plan_ready", "plan_failed", "start_failed"),
-                                status="cancelled")
+                                expect_plan_revision=(team.meta or {}).get("tg_plan_revision"), status="cancelled")
     if updated is None:
         raise HTTPException(status_code=409, detail="已经开始执行的协作任务请用「停止」")
     return updated
@@ -1205,20 +1218,28 @@ async def hermes_knowledge(request: Request, team_id: str, caller=Depends(_herme
         _raise(exc)
 
 
+def _notice_team(team_id, user, form):
+    team = _own(team_id, user)
+    revision = (team.meta or {}).get("tg_plan_revision")
+    if (revision or getattr(form, "plan_revision", None)) and revision != getattr(form, "plan_revision", None):
+        raise HTTPException(status_code=409, detail="计划已更新，旧卡片未执行，请查看新计划")
+    return team
+
+
 @router.post("/hermes/teams/{team_id}/approve")
-async def hermes_approve(request: Request, team_id: str, caller=Depends(_hermes_caller)):
+async def hermes_approve(request: Request, team_id: str, form: Optional[PlanNoticeForm] = None, caller=Depends(_hermes_caller)):
     user, target = caller
-    return public_team(await _approve(_own(team_id, user), user, target, AssistantAccess(request, user)))
+    return public_team(await _approve(_notice_team(team_id, user, form), user, target, AssistantAccess(request, user)))
 
 
 @router.post("/hermes/teams/{team_id}/cancel")
-async def hermes_cancel(request: Request, team_id: str, caller=Depends(_hermes_caller)):
+async def hermes_cancel(request: Request, team_id: str, form: Optional[PlanNoticeForm] = None, caller=Depends(_hermes_caller)):
     user, _target = caller
-    return public_team(_cancel(_own(team_id, user), user))
+    return public_team(_cancel(_notice_team(team_id, user, form), user))
 
 
 @router.post("/hermes/teams/{team_id}/replan")
 async def hermes_replan(request: Request, team_id: str, form: ReplanForm, caller=Depends(_hermes_caller)):
     user, target = caller
-    return public_team(_replan(_own(team_id, user), user, target, form.feedback, form.project,
+    return public_team(_replan(_notice_team(team_id, user, form), user, target, form.feedback, form.project,
                                access=AssistantAccess(request, user)))

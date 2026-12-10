@@ -24,7 +24,7 @@ import time
 from pathlib import Path
 from typing import Any, Optional
 
-from . import card_text, link
+from . import card_text, link, notice_receipts
 from .common import logger, now, read_team, update_team
 from .runners import with_effort
 
@@ -819,11 +819,17 @@ def tick_board(slug: str, team: dict) -> None:
             text, buttons = fail_message(team, task)
         else:
             text, buttons = done_message(team, snap, _conclusion_markdown(team))
-        message_id = telegram.send(target["chat_id"], text, buttons, thread_id=target.get("thread_id"))
+        delivery = notice_receipts.delivery_key(team.get("owner"), team["team_id"], target["chat_id"],
+                                               target.get("thread_id"), key)
+        message_id = telegram.send(target["chat_id"], text, buttons, thread_id=target.get("thread_id"),
+                                   delivery_key=delivery)
         if message_id is None:
             logger.warning("halowebui-teams: Telegram notice %s for %s not sent; will retry", key, slug)
             break
+        from .teams import notice_ref
+
         telegram.remember_message(target["chat_id"], message_id, {
+            **({"expected": notice_ref(task, kind)} if task is not None else {}),
             "team": team["team_id"], "kind": kind, "task": (task or {}).get("id"), "owner": team.get("owner"),
             "member": (task or {}).get("member")})
         sent.append(key)
@@ -858,8 +864,17 @@ def plan_notice(owner: str, event: str, team: dict, origin: dict) -> dict:
     else:
         return {"sent": False, "reason": f"unknown event {event}"}
     chat = str(origin["chat_id"])
-    message_id = telegram.send(chat, text, buttons, thread_id=origin.get("thread_id"))
+    revision = team.get("plan_revision")
+    kwargs = {}
+    if revision and event == "plan_ready":
+        live = link.get(owner, team["id"])
+        if live.get("status") != "plan_ready" or live.get("plan_revision") != revision:
+            return {"sent": False, "reason": "superseded plan"}
+        kwargs["delivery_key"] = notice_receipts.delivery_key(owner, team["id"], chat, origin.get("thread_id"),
+                                                             "plan:" + revision)
+    message_id = telegram.send(chat, text, buttons, thread_id=origin.get("thread_id"), **kwargs)
     if message_id is None:
         return {"sent": False, "reason": "send failed"}
-    telegram.remember_message(chat, message_id, {"team": team["id"], "kind": kind, "owner": owner})
-    return {"sent": True, "message_id": message_id}
+    telegram.remember_message(chat, message_id, {"team": team["id"], "kind": kind, "owner": owner,
+                                                 "plan_revision": revision})
+    return {"sent": True, "message_id": message_id, "revision": revision}

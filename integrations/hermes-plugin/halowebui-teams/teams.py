@@ -1497,7 +1497,33 @@ def worker_log(slug: str, team: dict, task_id: str, runs: list, assignee: Option
 
 # --- messages / control / retry ---------------------------------------------------------------
 
-def post_message(team_id: str, task_id: str, body: str, *, author_name: str, owner: Optional[str] = None) -> dict:
+def notice_ref(task: dict, kind: str) -> dict:
+    return {"task": task["id"], "attempt": task.get("attempts") or 0, "kind": kind,
+            "run_id": (task.get("current_run") or {}).get("id")}
+
+
+def check_notice(conn, task, team: dict, expected: dict) -> None:
+    """Check the waiting row immediately before a bot reply mutates it (no snapshot/dispatch)."""
+    runs = kb().list_runs(conn, task.id)
+    last = runs[-1] if runs else None
+    actual = _sub_status(task, team, None, _json(last.metadata) if last else {})
+    allowed = {"ask": {"waiting_user"}, "fail": {"blocked", "failed", "triage"}}
+    if (not isinstance(expected, dict) or expected.get("task") != task.id
+            or type(expected.get("attempt")) is not int or expected["attempt"] != len(runs)
+            or expected.get("run_id") != (last.id if last else None)
+            or actual not in allowed.get(expected.get("kind"), set())
+            or team.get("state") in ("stopped", "completed")):
+        raise TeamError(409, "这张卡片已过期，未改动任务。请查看当前问题。")
+
+
+def post_message(team_id: str, task_id: str, body: str, *, author_name: str, owner: Optional[str] = None,
+                 expected: Optional[dict] = None) -> dict:
+    slug, _ = _require_team(team_id, owner)
+    with dispatch_gate(slug):
+        return _post_message(team_id, task_id, body, author_name=author_name, owner=owner, expected=expected)
+
+
+def _post_message(team_id, task_id, body, *, author_name, owner, expected):
     slug, team = _require_team(team_id, owner)
     if task_id not in (team.get("tasks") or {}):
         raise TeamError(404, "task not found")
@@ -1512,6 +1538,8 @@ def post_message(team_id: str, task_id: str, body: str, *, author_name: str, own
         task = kb().get_task(conn, task_id)
         if task is None:
             raise TeamError(404, "task not found")
+        if expected is not None:
+            check_notice(conn, task, team, expected)
         if task.status in ("done", "archived"):
             raise TeamError(409, "这个任务已经结束，说明不会再被读到")
         author = USER_AUTHOR_PREFIX + (redact(author_name, 40) or "用户")
@@ -1520,7 +1548,7 @@ def post_message(team_id: str, task_id: str, body: str, *, author_name: str, own
     if task.status == "blocked" and (task.block_kind or "") == "needs_input":
         # The member stopped to ask: the answer resumes it (a new attempt reads the note).
         try:
-            retry(team_id, task_id, owner=owner, actor=author_name)
+            retry(team_id, task_id, owner=owner, actor=author_name, expected=expected)
             return {"comment_id": comment_id, "delivery": "queued", "resumed": True,
                     "expect": "成员停下来在等你：已带着你的回答重新开始，新的执行会读到它"}
         except TeamError as exc:
@@ -1680,7 +1708,13 @@ def _settle_member_stop(slug: str, conn: Any, entry: dict, actor: str) -> str:
 
 
 def retry(team_id: str, task_id: str, *, owner: Optional[str] = None, actor: str = "",
-          executor: Optional[str] = None) -> dict:
+          executor: Optional[str] = None, expected: Optional[dict] = None) -> dict:
+    slug, _ = _require_team(team_id, owner)
+    with dispatch_gate(slug):
+        return _retry(team_id, task_id, owner=owner, actor=actor, executor=executor, expected=expected)
+
+
+def _retry(team_id, task_id, *, owner, actor, executor, expected):
     slug, team = _require_team(team_id, owner)
     if task_id not in (team.get("tasks") or {}):
         raise TeamError(404, "task not found")
@@ -1693,6 +1727,8 @@ def retry(team_id: str, task_id: str, *, owner: Optional[str] = None, actor: str
         task = kb().get_task(conn, task_id)
         if task is None:
             raise TeamError(404, "task not found")
+        if expected is not None:
+            check_notice(conn, task, team, expected)
         if task.status not in ("blocked", "triage"):
             raise TeamError(409, "只有失败或受阻的任务可以重试")
         if task.status == "triage":

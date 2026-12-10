@@ -198,16 +198,16 @@ def recent(owner: str) -> list:
     return body.get("teams") or [] if isinstance(body, dict) else []
 
 
-def approve(owner: str, team_id: str) -> dict:
-    return call("POST", f"/teams/{team_id}/approve", owner, {}, timeout=90)
+def approve(owner: str, team_id: str, *, revision: str = "") -> dict:
+    return call("POST", f"/teams/{team_id}/approve", owner, {"plan_revision": revision} if revision else {}, timeout=90)
 
 
-def cancel(owner: str, team_id: str) -> dict:
-    return call("POST", f"/teams/{team_id}/cancel", owner, {})
+def cancel(owner: str, team_id: str, *, revision: str = "") -> dict:
+    return call("POST", f"/teams/{team_id}/cancel", owner, {"plan_revision": revision} if revision else {})
 
 
-def replan(owner: str, team_id: str, feedback: str) -> dict:
-    return call("POST", f"/teams/{team_id}/replan", owner, {"feedback": feedback[:2000]})
+def replan(owner: str, team_id: str, feedback: str, *, revision: str = "") -> dict:
+    return call("POST", f"/teams/{team_id}/replan", owner, {"feedback": feedback[:2000], **({"plan_revision": revision} if revision else {})})
 
 
 def sync(owner: str, team_id: str) -> dict:

@@ -31,6 +31,7 @@ from typing import Any, Optional
 from . import card_text, chat_progress, link
 from .common import logger, valid_team_id
 from .notify import clip, plain
+from . import notice_receipts
 
 PLATFORMS = ("telegram", "qqbot")
 KINDS = ("answer", "discuss", "auto")
@@ -280,9 +281,12 @@ def _dispatch(event: Any) -> Optional[dict]:
         return {"action": "skip", "reason": "halo work command (QQ)"}
     if not command:
         said = prompt_reply(getattr(event, "text", "") or "")
-        if said and pick_prompt(platform, source.chat_id, said[0], said[1]):
-            _spawn(_answer_prompt(source, owner, *said, event))
-            return {"action": "skip", "reason": "answer a team notice (QQ)"}
+        if said:
+            matches = _prompt_matches(platform, source.chat_id, said[0], said[1])
+            if matches or said[1] is not None:
+                # Bind at message arrival; never reinterpret a bare reply when another prompt arrives.
+                _spawn(_answer_prompt(source, owner, *said, event, matches[0] if len(matches) == 1 else None))
+                return {"action": "skip", "reason": "answer a team notice (QQ)"}
     word = (getattr(event, "text", "") or "").strip().rstrip("。.!！ ").lower()
     if not command and word in chat_progress.QQ_SHORTCUT_WORDS:
         _refresh_chat_reply_to(platform, source.chat_id, getattr(event, "message_id", None))
@@ -820,15 +824,16 @@ def _team_done(key: str, job: dict, team: dict) -> None:
 ANSWER_WORDS = ("回答", "答")
 RETRY_WORDS = ("重试",)
 ADVICE_WORDS = {"按建议", "按建议处理", "照建议"}
-_PROMPT_RE = re.compile(r"^(回答|答|重试)\s*(?:[#＃](\d{1,3}))?(?:$|[\s：:，,]+)(.*)$", re.S)
+_PROMPT_RE = re.compile(r"^(回答|答|重试)\s*(?:[#＃](\d{1,14}))?(?:$|[\s：:，,]+)(.*)$", re.S)
 
 
 def prompt_reply(text: str) -> Optional[tuple[str, Optional[int], str]]:
     """「答 …」 / 「答#2 …」 / 「重试 [说明]」 / 「按建议」 → (verb, number, text); None: not one of ours.
     A word counts only with a separator (or a number) after it: 「答案是…」 is a message."""
     text = (text or "").strip()
-    if text.rstrip("。.!！ ") in ADVICE_WORDS:
-        return "advice", None, ""
+    advice = re.fullmatch(r"(按建议(?:处理)?|照建议)(?:[#＃](\d{1,14}))?[。.!！ ]*", text)
+    if advice:
+        return "advice", int(advice[2]) if advice[2] else None, ""
     m = _PROMPT_RE.match(text)
     if not m:
         return None
@@ -843,8 +848,11 @@ VERB_KIND = {"answer": "ask", "retry": "fail", "advice": "fail"}
 
 
 def pick_prompt(platform: str, chat_id: Any, verb: str, number: Optional[int]) -> Optional[tuple[str, str, dict]]:
-    """The open notice a reply is for: (job key, prompt key, prompt) — the numbered one, else the newest
-    of its kind (a question for 「答」, a failure for 「重试」 / 「按建议」)."""
+    matches = _prompt_matches(platform, chat_id, verb, number)
+    return matches[0] if len(matches) == 1 else None
+
+
+def _prompt_matches(platform, chat_id, verb, number):
     kind = VERB_KIND[verb]
     found = []
     for job in chat_jobs(platform, chat_id):
@@ -857,7 +865,7 @@ def pick_prompt(platform: str, chat_id: Any, verb: str, number: Optional[int]) -
                 continue
             if number is None or prompt.get("n") == number:
                 found.append((f"team:{job['id']}", pkey, prompt))
-    return max(found, key=lambda f: f[2].get("at") or 0) if found else None
+    return found
 
 
 def _chat_numbers(platform: str, chat_id: Any) -> list[int]:
@@ -877,13 +885,13 @@ def _tick_prompts(key: str, job: dict, snap: Optional[dict] = None) -> bool:
     if not board:
         return False
     found = [(k, kind, task) for k, kind, task in pending(board, snap) if kind in ("ask", "fail")]
-    prompts = {k: p for k, p in (job.get("prompts") or {}).items() if k in {f[0] for f in found}}
+    prompts = {k: p for k, p in (job.get("prompts") or {}).items() if k in {f[0] for f in found} and p.get("expected")}
     changed = prompts != (job.get("prompts") or {})
     for pkey, kind, task in found:
         if pkey in prompts:
             continue
-        number = max(_chat_numbers(job["platform"], job["chat_id"]) + [int(p.get("n") or 0) for p in prompts.values()],
-                     default=0) + 1
+        number = notice_receipts.next_number(_store_path(), job["platform"], job["chat_id"],
+                                             max(_chat_numbers(job["platform"], job["chat_id"]), default=0))
         diagnosis = task.get("diagnosis") or {}
         advice = diagnosis.get("status") == "ready" and diagnosis.get("action") not in (None, "", "ask_user")
         if kind == "ask":
@@ -898,7 +906,9 @@ def _tick_prompts(key: str, job: dict, snap: Optional[dict] = None) -> bool:
         body = f"{brow}\n【#{number}】{rest}" if brow.startswith(card_text.QQ_MARK) and rest else f"【#{number}】{full}"
         if not send(job, f"{body}\n\n{hint}"):
             break
-        prompts[pkey] = {"kind": kind, "task": task["id"], "member": task.get("member") or "", "n": number,
+        from .teams import notice_ref
+
+        prompts[pkey] = {"expected": notice_ref(task, kind), "kind": kind, "task": task["id"], "member": task.get("member") or "", "n": number,
                          "at": time.time(), **({"advice": True} if advice else {})}
         changed = True
     if changed:
@@ -908,29 +918,34 @@ def _tick_prompts(key: str, job: dict, snap: Optional[dict] = None) -> bool:
     return bool(prompts) or held
 
 
-async def _answer_prompt(source: Any, owner: str, verb: str, number: Optional[int], text: str, event: Any) -> None:
+async def _answer_prompt(source: Any, owner: str, verb: str, number: Optional[int], text: str, event: Any,
+                         picked: Optional[tuple[str, str, dict]]) -> None:
     from .teams import TeamError, post_message, retry
 
-    picked = pick_prompt(_platform(source), source.chat_id, verb, number)
     if picked is None:
+        await _say(source, "有多个待处理项，请带上当前卡片编号。" if number is None else "这个编号已过期，未改动任务。", event)
         return
     _refresh_chat_reply_to(_platform(source), source.chat_id, getattr(event, "message_id", None))
     job_key, pkey, prompt = picked
     team_id = job_key.split(":", 1)[1]
     author = str(getattr(source, "user_name", None) or "你")[:40]
+    expected = prompt.get("expected") or {}
+    if not expected:
+        await _say(source, "旧卡片缺少任务轮次，未处理。请打开当前任务。", event)
+        return
     try:
         if verb == "answer":
-            await asyncio.to_thread(post_message, team_id, prompt["task"], text, author_name=author, owner=owner)
+            await asyncio.to_thread(post_message, team_id, prompt["task"], text, author_name=author, owner=owner, expected=expected)
             reply = f"✅ 已转给 {prompt.get('member') or '成员'}，它会接着做。"
         elif verb == "advice":
             from .lead import apply_diagnosis
 
-            await asyncio.to_thread(apply_diagnosis, team_id, prompt["task"], owner=owner, actor=author)
+            await asyncio.to_thread(apply_diagnosis, team_id, prompt["task"], owner=owner, actor=author, expected=expected)
             reply = "✅ 已按负责人的建议处理。"
         else:
             if text:
-                await asyncio.to_thread(post_message, team_id, prompt["task"], text, author_name=author, owner=owner)
-            await asyncio.to_thread(retry, team_id, prompt["task"], owner=owner, actor=author)
+                await asyncio.to_thread(post_message, team_id, prompt["task"], text, author_name=author, owner=owner, expected=expected)
+            await asyncio.to_thread(retry, team_id, prompt["task"], owner=owner, actor=author, expected=expected)
             reply = "🔁 已带着你的说明重试。" if text else "🔁 已重试。"
     except (link.HaloError, TeamError) as exc:
         await _say(source, f"⚠️ {exc.message}", event)

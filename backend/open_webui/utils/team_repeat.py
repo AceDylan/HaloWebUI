@@ -28,6 +28,7 @@ from open_webui.models.agent_teams import AgentTeamModel, AgentTeams, bucket_of
 from open_webui.utils.agent_teams import (
     ENABLE_AGENT_TEAMS,
     AssistantAccess,
+    StartUnconfirmed,
     TeamsError,
     auto_startable,
     hermes_target,
@@ -67,7 +68,8 @@ async def repeat_team(request, user, source: AgentTeamModel, *, auto_start: bool
     if not repeatable(source):
         raise TeamsError(409, "这个协作还没有计划，不能再来一次")
     target = await hermes_target(request, user)
-    meta = {key: copy.deepcopy(source.meta[key]) for key in _KEPT_META if (source.meta or {}).get(key)}
+    settings = source.meta or {}
+    meta = {key: copy.deepcopy(settings[key]) for key in _KEPT_META if key in settings}
     meta["repeat_of"] = source.id
     if schedule_id:
         meta["schedule_id"] = schedule_id
@@ -89,9 +91,9 @@ async def repeat_team(request, user, source: AgentTeamModel, *, auto_start: bool
     if auto_start and auto_startable(team.plan or {}):
         try:
             team = await start_team(team, target, AssistantAccess(request, user))
+        except StartUnconfirmed:
+            raise  # keep the actual scheduled team linked for read-only reconciliation
         except TeamsError as exc:  # start_failed is recorded on the team, with the reason
-            if on_created and (exc.status_code >= 500 or exc.status_code == 408):
-                raise  # a lost upstream acknowledgment does not prove that a scheduled dispatch failed
             log.info("teams: the repeat %s of %s did not start (%s)", team.id, source.id, exc.detail)
             team = AgentTeams.get(team.id, user.id) or team
     return team
@@ -162,23 +164,36 @@ def busy(team: Optional[AgentTeamModel]) -> bool:
     return team is not None and bucket_of(team.status, team.phase) in ("active", "review")
 
 
-async def _previous_skip_reason(app, user, previous: Optional[AgentTeamModel]) -> Optional[str]:
-    if previous is None or not busy(previous):
+async def _previous_skip_reason(app, user, previous: Optional[AgentTeamModel], *,
+                                missing_run_id: Optional[str] = None) -> Optional[str]:
+    if not missing_run_id and not busy(previous):
         return None
     still_busy = "上一次还没结束（或在等批准），这次跳过"
-    if previous.status != "running":
-        return still_busy  # planning, awaiting approval or starting locally: don't dispatch another
+    if previous and previous.status not in ("running", "starting"):
+        return still_busy  # planning or waiting for approval: don't dispatch another
     # The board lives on Hermes. Without someone visiting the team page, the local phase may
     # still be "running" long after completion. Check only this owner's last run, after claim.
     unverified = "未能确认上一次协作是否已结束，为避免重复运行，这次跳过"
     try:
         async with asyncio.timeout(PREVIOUS_CHECK_SECONDS):
             target = await hermes_target(_background_request(app), user)
+            if missing_run_id:
+                # Older versions allowed deleting a local start_failed row with an unknown
+                # receipt. The owner-scoped original board is then our only evidence.
+                from open_webui.utils.agent_teams import hermes_call
+
+                snap = await hermes_call(target, "GET", f"/{missing_run_id}")
+                live = snap.get("team") if isinstance(snap, dict) else None
+                if not isinstance(live, dict) or live.get("team_id") != missing_run_id:
+                    return unverified
+                if live.get("phase") == "completed" or (live.get("phase") == "stopped" and live.get("stop_confirmed") is True):
+                    return None
+                return still_busy if live.get("phase") else unverified
             fresh, snap, error = await reconcile(previous, target)
     except (TeamsError, TimeoutError):
         return unverified
     except Exception:
-        log.exception("teams: could not refresh previous scheduled team %s", previous.id)
+        log.exception("teams: could not refresh previous scheduled team %s", missing_run_id or previous.id)
         return unverified
     live = snap.get("team") if isinstance(snap, dict) else None
     if error or not isinstance(live, dict) or not live.get("phase"):
@@ -208,7 +223,8 @@ async def run_schedule(app, schedule: AgentTeamScheduleModel, now: int) -> Optio
 
     def link(team_id: str):
         if not AgentTeamSchedules.link_run(schedule.id, due, following, team_id):
-            raise TeamsError(409, "定时已取消，未派发")
+            AgentTeams.update(team_id, schedule.user_id, expect_status=("planning",), status="cancelled")
+            raise TeamsError(409, "定时已取消或变更，未派发")
 
     try:
         user = Users.get_user_by_id(schedule.user_id)
@@ -216,18 +232,34 @@ async def run_schedule(app, schedule: AgentTeamScheduleModel, now: int) -> Optio
         if user is None or source is None:
             finish("failed", "原来的协作已删除，定时已停用", enabled=False)
             return None
-        previous = AgentTeams.get(schedule.last_team_id, schedule.user_id) if schedule.last_team_id else None
-        skip_reason = await _previous_skip_reason(app, user, previous)
+        # A previous worker may have linked its run after due() read this schedule.
+        current = AgentTeamSchedules.get_for_team(schedule.team_id, schedule.user_id)
+        if not current or current.id != schedule.id or current.next_run_at != following:
+            finish("skipped", "定时已变更，这次跳过")
+            return None
+        previous = AgentTeams.get(current.last_team_id, schedule.user_id) if current.last_team_id else None
+        # Before this fix, lost POST acknowledgments were recorded as start_failed locally,
+        # despite the durable receipt being unknown. Recover those identities on first use.
+        missing_run_id = None
+        if current.last_team_id and (not previous or previous.status == "start_failed"):
+            outcome = AgentTeamSchedules.run_outcome(schedule.id, current.last_team_id)
+            if previous and outcome == "unknown":
+                previous = (AgentTeams.update(previous.id, schedule.user_id, expect_status=("start_failed",),
+                                              status="starting", error="上次启动结果待核实")
+                            or AgentTeams.get(previous.id, schedule.user_id))
+            if previous is None and outcome in (None, "unknown"):
+                missing_run_id = current.last_team_id
+        skip_reason = await _previous_skip_reason(app, user, previous, missing_run_id=missing_run_id)
         if skip_reason:
             finish("skipped", skip_reason)
             return None
         team = await repeat_team(_background_request(app), user, source, auto_start=True,
                                  schedule_id=schedule.id, on_created=link)
+    except StartUnconfirmed:
+        finish("unknown", "未收到明确的启动结果；不会自动重试本次", last_run_at=now)
+        return None
     except TeamsError as exc:
-        if exc.status_code >= 500 or exc.status_code == 408:
-            finish("unknown", "未收到明确的启动结果；不会自动重试本次", last_run_at=now)
-        else:
-            finish("failed", exc.detail, last_run_at=now)
+        finish("failed", exc.detail, last_run_at=now)
         return None
     except Exception:
         log.exception("teams: scheduled occurrence %s/%s did not confirm its result", schedule.id, due)

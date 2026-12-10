@@ -195,21 +195,46 @@ class AgentTeamSchedulesTable:
     def link_run(self, schedule_id: str, due_at: int, next_at: int, team_id: str) -> bool:
         """Record the *actual newly created* local team before any external dispatch."""
         with get_db() as db:
-            count = (db.query(TeamScheduleOccurrence)
-                     .filter_by(schedule_id=schedule_id, due_at=due_at, outcome="unknown")
-                     .update({"run_team_id": team_id}, synchronize_session=False))
-            if count:
-                db.query(AgentTeamSchedule).filter_by(id=schedule_id, next_run_at=next_at).update(
-                    {"last_team_id": team_id}, synchronize_session=False)
+            schedule = db.query(AgentTeamSchedule).filter_by(id=schedule_id, enabled=True, next_run_at=next_at)
+            newer = db.query(TeamScheduleOccurrence).filter(
+                TeamScheduleOccurrence.schedule_id == schedule_id, TeamScheduleOccurrence.due_at > due_at
+            ).exists()
+            if not schedule.filter(~newer).update({"last_team_id": team_id}, synchronize_session=False):
+                return False  # a newer claim/edit won before dispatch: never start an untracked run
+            linked = (db.query(TeamScheduleOccurrence)
+                      .filter_by(schedule_id=schedule_id, due_at=due_at, outcome="unknown", run_team_id=None)
+                      .update({"run_team_id": team_id}, synchronize_session=False))
+            if not linked:
+                db.rollback()
+                return False
             db.commit()
-            return count == 1
+            return True
+
+    def run_outcome(self, schedule_id: str, team_id: str) -> Optional[str]:
+        with get_db() as db:
+            return db.query(TeamScheduleOccurrence.outcome).filter_by(
+                schedule_id=schedule_id, run_team_id=team_id
+            ).scalar()
+
+    def confirm_started(self, schedule_id: str, team_id: str) -> None:
+        # A live snapshot can resolve a lost POST receipt without rewriting later skips/summary.
+        with get_db() as db:
+            db.query(TeamScheduleOccurrence).filter_by(schedule_id=schedule_id, run_team_id=team_id,
+                                                       outcome="unknown").update(
+                {"outcome": "started", "detail": "已通过原协作的看板核实启动"}, synchronize_session=False
+            )
+            db.commit()
 
     def finish(self, schedule_id: str, due_at: int, next_at: int, outcome: str,
                detail: Optional[str] = None, **summary) -> None:
         with get_db() as db:
-            # Keep an already linked team even if dispatch timed out or didn't return.
-            db.query(TeamScheduleOccurrence).filter_by(schedule_id=schedule_id, due_at=due_at).update(
-                {"outcome": outcome, "detail": (detail or "")[:400] or None}, synchronize_session=False)
+            # Don't demote a start that a concurrent board refresh already verified.
+            receipt = db.query(TeamScheduleOccurrence).filter_by(schedule_id=schedule_id, due_at=due_at)
+            if outcome == "unknown":
+                receipt = receipt.filter_by(outcome="unknown")
+            if not receipt.update({"outcome": outcome, "detail": (detail or "")[:400] or None},
+                                  synchronize_session=False):
+                return
             # A late reply from an older occurrence can't overwrite a later run, edit, or pause.
             db.query(AgentTeamSchedule).filter_by(id=schedule_id, next_run_at=next_at).update(
                 {**summary, "last_error": (detail or "")[:400] or None, "updated_at": int(time.time())},

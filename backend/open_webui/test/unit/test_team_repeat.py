@@ -538,7 +538,185 @@ def test_late_old_receipt_never_replaces_the_newer_summary(hermes):
     assert AgentTeamSchedules.claim(schedule.id, 1000, 2000)
     assert AgentTeamSchedules.claim(schedule.id, 2000, 3000)
     for due, run in [(2000, "latest"), (1000, "late")]:
-        assert AgentTeamSchedules.link_run(schedule.id, due, due + 1000, run)
+        assert AgentTeamSchedules.link_run(schedule.id, due, due + 1000, run) is (due == 2000)
         AgentTeamSchedules.finish(schedule.id, due, due + 1000, "started", last_run_at=due, last_team_id=run)
     saved = AgentTeamSchedules.get_for_team(source.id, schedule.user_id)
     assert (saved.last_run_at, saved.last_team_id) == (2000, "latest")
+
+
+@pytest.mark.parametrize("enabled", [False, True, None])
+def test_project_repeat_inherits_explicit_deploy_switch_manual_and_scheduled(hermes, monkeypatch, enabled):
+    uid = f"repeat-deploy-{enabled}"
+    project = {"path": "/fixture/project"}
+    src = _source(uid, workflow="work", project=project, progress={"done": 7})
+    src = AgentTeams.update(src.id, uid, plan={**src.plan, "project": project, "repo_change": True})
+    client = _client(uid)
+    route = f"/api/v1/teams/{src.id}"
+    monkeypatch.setattr(teams_router, "hermes_target", team_repeat.hermes_target)
+    monkeypatch.setattr(teams_router, "hermes_call", teams_utils.hermes_call)
+    if enabled is not None:
+        assert client.post(route + "/changes/auto-deploy", json={"enabled": enabled}).json() == {"auto_deploy": enabled}
+    manual = client.post(route + "/repeat", json={"auto_start": True}).json()
+    schedule = client.put(route + "/schedule", json={"schedule_id": None, "freq": "daily", "time": "09:00"}).json()["schedule"]
+    current = AgentTeamSchedules.get_for_team(src.id, uid)
+    scheduled = asyncio.run(team_repeat.run_schedule(None, current, schedule["next_run_at"]))
+    expected = enabled is not False  # absent on a project with repo_change=true still inherits the plan default
+    assert [(c[2]["team_id"], c[2]["auto_deploy"]) for c in hermes if c[:2] == ("POST", "")] == [
+        (manual["id"], expected), (scheduled.id, expected)]
+    for team_id in (manual["id"], scheduled.id):
+        meta = AgentTeams.get(team_id, uid).meta
+        assert "progress" not in meta and meta.get("auto_deploy") is enabled
+        assert ("auto_deploy" in meta) == (enabled is not None)
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_accepted_post_with_lost_ack_blocks_new_ids_until_original_board_finishes(hermes, monkeypatch, legacy):
+    uid = f"sched-lost-ack-{legacy}"
+    src, schedule = _schedule(uid, 1000)
+    posted, reads = [], []
+    board = {}
+
+    async def transport(target, method, path, *, json_body=None, **kwargs):
+        assert target.headers["X-Halo-Owner"] == uid
+        if (method, path) == ("POST", ""):
+            posted.append(json_body["team_id"])
+            if len(posted) == 1:
+                raise teams_utils.TeamsError(504, "board POST acknowledgement timed out")
+            return {"board": "new-board", "tasks": {"T1": "t1"}}
+        assert (method, path) == ("GET", f"/{posted[0]}")
+        reads.append(path)
+        return {"team": {"team_id": posted[0], "board": "original-board", **board}, "tasks": [{"id": "T1"}]}
+
+    monkeypatch.setattr(teams_utils, "hermes_call", transport)
+    assert not asyncio.run(team_repeat.run_schedule(None, schedule, 1000))
+    first, = posted
+    assert AgentTeams.get(first, uid).status == "starting"
+    if legacy:
+        AgentTeams.update(first, uid, status="start_failed", error="启动失败：旧版本遗留记录")
+    client = _client(uid)
+    def receipts():
+        return client.get("/api/v1/teams/schedules").json()["schedules"][0]["occurrences"]
+    def next_tick():
+        saved = AgentTeamSchedules.get_for_team(src.id, uid)
+        return asyncio.run(team_repeat.run_schedule(None, saved, saved.next_run_at))
+    assert [(r["outcome"], r["team_id"]) for r in receipts()] == [("unknown", first)]
+    board.update(state="running", phase="running")
+    assert next_tick() is None
+    assert AgentTeams.get(first, uid).status == "running" and AgentTeams.get(first, uid).board == "original-board"
+    assert [(r["outcome"], r["team_id"]) for r in receipts()] == [("skipped", None), ("started", first)]
+    # Even an old lost-POST callback arriving *after* reconciliation cannot demote it.
+    AgentTeamSchedules.finish(schedule.id, 1000, team_repeat.next_run_at(schedule, 1000), "unknown", "late")
+    assert receipts()[-1]["outcome"] == "started"
+    board.update(state="paused", phase="paused")
+    assert next_tick() is None
+    assert posted == [first] and reads == [f"/{first}"] * 2
+    board.update(state="stopped", phase="stopped")  # an old plugin may assert this before its workers exit
+    assert next_tick() is None and posted == [first]
+    board.update(state="completed", phase="completed")
+    new = next_tick()
+    assert new and new.id != first and posted == [first, new.id] and reads == [f"/{first}"] * 4
+    assert receipts()[0]["team_id"] == new.id
+
+
+@pytest.mark.parametrize("reply", ["offline", "absent", "partial", "malformed", "different-id"])
+def test_unverified_original_board_stays_pending_across_due_ticks_even_when_stale(hermes, monkeypatch, reply):
+    uid = f"sched-unverified-{reply}"
+    src, schedule = _schedule(uid, 1000)
+    writes, reads = [], []
+
+    async def transport(target, method, path, *, json_body=None, **kwargs):
+        assert target.headers["X-Halo-Owner"] == uid
+        if method == "POST":
+            writes.append(json_body["team_id"])
+            raise teams_utils.TeamsError(502, "connection lost")
+        reads.append(path)
+        if reply in ("absent", "offline"):
+            raise teams_utils.TeamsError(404 if reply == "absent" else 502, "failed to find original board")
+        team = {"board": "board", "team_id": "other" if reply == "different-id" else writes[0], "phase": "completed"}
+        return {"team": "bad" if reply == "malformed" else team, "tasks": [] if reply == "partial" else [{"id": "t"}]}
+
+    monkeypatch.setattr(teams_utils, "hermes_call", transport)
+    assert not asyncio.run(team_repeat.run_schedule(None, schedule, 1000))
+    original, = writes
+    with engine.begin() as conn:
+        conn.execute(sa.text("UPDATE agent_team SET updated_at = 1 WHERE id = :team"), {"team": original})
+    for _ in range(2):
+        current = AgentTeamSchedules.get_for_team(src.id, uid)
+        assert asyncio.run(team_repeat.run_schedule(None, current, current.next_run_at)) is None
+    assert reads == [f"/{original}"] * 2 and writes == [original]
+    assert AgentTeams.get(original, uid).status == "starting"
+    assert [(r["outcome"], r["team_id"]) for r in AgentTeamSchedules.histories(uid)[schedule.id]] == [
+        ("skipped", None), ("skipped", None), ("unknown", original)]
+
+
+@pytest.mark.parametrize("failure", ["refusal", "preflight", "not-connected"])
+def test_definite_start_failure_does_not_hold_next_occurrence(hermes, monkeypatch, failure):
+    uid = f"sched-definite-{failure}"
+    src, schedule = _schedule(uid, 1000)
+    posted, checked = [], []
+    async def transport(target, method, path, *, json_body=None, **kwargs):
+        assert (method, path) == ("POST", "")
+        posted.append(json_body["team_id"])
+        if len(posted) == 1 and failure != "preflight":
+            if failure == "refusal":
+                raise teams_utils.TeamsError(409, "plan rejected")
+            raise teams_utils.TeamsError(502, "could not connect", uncertain=False)
+        return {"board": "started"}
+    def templates(*args, **kwargs):
+        checked.append(True)
+        if len(checked) == 1 and failure == "preflight":
+            raise teams_utils.TeamsError(502, "pre-dispatch lookup failed")
+        return []
+    monkeypatch.setattr(teams_utils, "hermes_call", transport)
+    monkeypatch.setattr(teams_utils, "image_templates", templates)
+    asyncio.run(team_repeat.run_schedule(None, schedule, 1000))
+    current = AgentTeamSchedules.get_for_team(src.id, uid)
+    first = AgentTeams.get(current.last_team_id, uid)
+    assert first.status == "start_failed" and AgentTeamSchedules.histories(uid)[schedule.id][0]["outcome"] == "failed"
+    new = asyncio.run(team_repeat.run_schedule(None, current, current.next_run_at))
+    assert new and new.id != first.id and new.status == "running"
+    assert posted == ([new.id] if failure == "preflight" else [first.id, new.id])
+
+
+def test_unknown_deleted_legacy_run_uses_original_owned_board_not_a_new_id(hermes, monkeypatch):
+    uid = "legacy-removed-start"
+    source, first = _schedule(uid, 1000)
+    posts, reads = [], []
+    phase = "running"
+    async def transport(target, method, path, *, json_body=None, **kwargs):
+        assert target.headers["X-Halo-Owner"] == uid
+        if method == "POST":
+            posts.append(json_body["team_id"])
+            if len(posts) == 1:
+                raise teams_utils.TeamsError(504, "ack lost")
+            return {"board": "new-board"}
+        reads.append(path)
+        return {"team": {"team_id": posts[0], "phase": phase, "board": "original"}, "tasks": [{"id": "t1"}]}
+    monkeypatch.setattr(teams_utils, "hermes_call", transport)
+    assert asyncio.run(team_repeat.run_schedule(None, first, 1000)) is None
+    original, = posts
+    AgentTeams.delete(original, uid)  # old version accepted deletion of a local 'start_failed'
+    def tick():
+        current = AgentTeamSchedules.get_for_team(source.id, uid)
+        return asyncio.run(team_repeat.run_schedule(None, current, current.next_run_at))
+    assert tick() is None and posts == [original]
+    phase = "completed"
+    new = tick()
+    assert new and posts == [original, new.id] and reads == [f"/{original}"] * 2
+
+
+def test_rule_change_before_link_prevents_untracked_dispatch(hermes, monkeypatch):
+    uid = "sched-late-link"
+    src, schedule = _schedule(uid, 1000)
+    real_link = AgentTeamSchedules.link_run
+    def pause_before_link(rule_id, due, following, team_id):
+        current = AgentTeamSchedules.get_for_team(src.id, uid)
+        assert AgentTeamSchedules.compare_set_enabled(current, False, None)
+        return real_link(rule_id, due, following, team_id)
+    monkeypatch.setattr(AgentTeamSchedules, "link_run", pause_before_link)
+    assert asyncio.run(team_repeat.run_schedule(None, schedule, 1000)) is None
+    assert not hermes
+    current = AgentTeamSchedules.get_for_team(src.id, uid)
+    assert not current.enabled and current.last_team_id is None
+    receipt, = AgentTeamSchedules.histories(uid)[schedule.id]
+    assert receipt["team_id"] is None and receipt["outcome"] == "failed"

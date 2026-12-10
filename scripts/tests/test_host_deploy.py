@@ -148,12 +148,16 @@ esac
     for tool in (docker, gh, curl, df):
         tool.chmod(0o755)
 
-    def deploy(sha, *, verify=False, ci_run_id="", **flags):
+    def deploy(sha, *, verify=False, ci_run_id="", board_entry=None, **flags):
         env = {**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}",
                "HALO_SOURCE_DIR": str(tmp_path), "HALO_COMPOSE_DIR": str(tmp_path),
                "HALO_DEPLOY_CI_RUN_ID": ci_run_id, "FAKE_ACTIONS_RUN_ID": RUN_ID,
                "HALO_READY_TRIES": "1", "HALO_READY_WAIT": "0", **flags}
         cmd = ["sh", str(SCRIPT), *(["--verify"] if verify else []), sha]
+        if board_entry is not None:
+            dispatch = SCRIPT.parents[1] / "integrations/hermes-plugin/halowebui-teams/host_release.sh"
+            env["HALO_DEPLOY_REPO"] = str(tmp_path)
+            cmd = ["sh", str(dispatch), str(board_entry), "verify" if verify else "deploy", sha]
         return subprocess.Popen(cmd, cwd=tmp_path, env=env)
 
     git("checkout", "-q", "--orphan", "side")
@@ -404,3 +408,33 @@ def test_fallback_docker_stop_can_confirm_rollback(host, tmp_path):
     assert deploy(target, MIGRATE="1", UNHEALTHY=target, COMPOSE_STOP_FAILS="1").wait() == 2
     assert "stop halowebui" in (tmp_path / "docker-calls").read_text().splitlines()
     assert _db(tmp_path) == ("old_rev", ["before-deploy"])
+
+def test_board_upgrades_a_legacy_entry_and_checks_a_superseded_release_without_mutation(host, tmp_path):
+    (_, middle, newest), deploy = host
+    def git(*args):
+        return subprocess.check_output(["git", "-C", str(tmp_path), "-c", "user.name=t",
+                                        "-c", "user.email=t@localhost", *args], text=True).strip()
+    git("checkout", "--detach", "-q", newest)
+    script = tmp_path / "scripts" / "deploy.sh"
+    script.parent.mkdir()
+    script.write_bytes(SCRIPT.read_bytes())
+    git("add", "scripts/deploy.sh")
+    git("commit", "-qm", "lock-aware release")
+    b = git("rev-parse", "HEAD")
+    entry = tmp_path / "deploy.sh"
+    entry.write_text("exit 0  # legacy verifier would miss a DB failure")
+    first = deploy(b, board_entry=entry, SWITCH_DELAY=".2")
+    deadline = time.monotonic() + 5
+    while not (tmp_path / "switches").exists() and time.monotonic() < deadline:
+        time.sleep(.01)
+    late = deploy(middle, board_entry=entry, BAD_DB_SHA=b)
+    assert first.wait(timeout=10) == 0 and late.wait(timeout=10) != 0
+    assert entry.read_bytes() == SCRIPT.read_bytes()
+    backup = tmp_path / "backups" / "db"
+    before = {p.name: p.read_bytes() for p in backup.iterdir()}
+    inode = entry.stat().st_ino
+    assert deploy(middle, board_entry=entry).wait(timeout=5) == 0
+    assert entry.stat().st_ino == inode
+    assert (tmp_path / "switches").read_text().splitlines() == [b]
+    assert (tmp_path / "ready-calls").read_text().splitlines() == [b, b, b]
+    assert {p.name: p.read_bytes() for p in backup.iterdir()} == before

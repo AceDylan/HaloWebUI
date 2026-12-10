@@ -1,15 +1,23 @@
 #!/bin/sh
 # Deploy the digest published by the successful main workflow for this commit.
+# halo-board-lock-v1
 set -eu
 repo=${HALO_SOURCE_DIR:-/root/HaloWebUI}
 cd "${HALO_COMPOSE_DIR:-/root/halowebui}"
 image=dylanha009/halowebui
+# Board dispatch has already opened the host lock. Confirm the inode, then still
+# call flock on the inherited open description; an argument alone cannot bypass it.
+if [ "${1:-}" = --board-locked ]; then
+    shift
+    [ .deploy.lock -ef "/proc/$$/fd/9" ] || { echo "Missing inherited deployment lock" >&2; exit 3; }
+else
+    exec 9>.deploy.lock
+fi
 verify=false
 if [ "${1:-}" = --verify ]; then verify=true; shift; fi
 case "${1:-}" in ''|*[!0-9a-f]*) echo "expected commit prefix" >&2; exit 1;; esac
 [ "${#1}" -ge 7 ]
 sha=$(git -C "$repo" rev-parse --verify "$1^{commit}")
-exec 9>.deploy.lock
 flock -x 9
 tmp=$(mktemp -d .deploy.XXXXXX)
 trap 'rm -rf "$tmp"' EXIT

@@ -427,38 +427,20 @@ def _run_verify_command(slug: str, repo_path: str, sha: str, base_branch: str, b
                            int(profile.get("verify_timeout") or DEFAULT_VERIFY_TIMEOUT), "线上核实")
 
 
-def _install_host_script(slug: str, repo_path: str, sha: str) -> None:
-    """Run the host entry point of the commit CI passed, as a manual release does (AGENTS.md).
-
-    Without this a release that fixes ``scripts/deploy.sh`` still ships through the old copy
-    (2026-12-03: the run-ID fix went live but the host kept the racy list lookup).
-    A commit without the script leaves the installed one alone."""
-    shown = subprocess.run(["git", "-C", repo_path, "show", f"{sha}:scripts/deploy.sh"],
-                           capture_output=True, timeout=30)
-    if shown.returncode != 0 or not shown.stdout.strip():
-        return
-    target = Path(HALOWEBUI_DEPLOY_SCRIPT)
-    try:
-        if target.read_bytes() == shown.stdout:
-            return
-    except OSError:
-        pass
-    # Same directory, then rename: a deploy.sh already running keeps reading the old file.
-    tmp = target.with_name(f".{target.name}.{os.getpid()}.tmp")
-    tmp.write_bytes(shown.stdout)
-    tmp.chmod(0o755)
-    os.replace(tmp, target)
-    _append_log(slug, f"=== 部署入口 ===\n已从 {sha[:8]} 安装 scripts/deploy.sh 到 {target}")
-
-
 def _host_deploy(profile: dict) -> bool:
     return profile["command"] in (f"sh {HALOWEBUI_DEPLOY_SCRIPT} {{sha}}",
                                   f"sh {HALOWEBUI_DEPLOY_SCRIPT} {{short_sha}}")
 
 
-def _verify_host(slug: str, repo: str, sha: str, base: str, branch: str, *, ci_run_id: Optional[int]) -> None:
-    _run_shell_step(slug, repo, f"sh {HALOWEBUI_DEPLOY_SCRIPT} --verify {{sha}}", sha, base, branch,
-                    DEFAULT_VERIFY_TIMEOUT, "核对线上镜像", ci_run_id=ci_run_id)
+def _host_release(slug: str, repo: str, sha: str, base: str, branch: str, *, verify: bool,
+                  timeout: int, ci_run_id: Optional[int]) -> bool:
+    """Return whether a strictly newer release was verified instead of switching."""
+    dispatcher = Path(__file__).with_name("host_release.sh")
+    mode = "verify" if verify else "deploy"
+    cmd = f"sh {shlex.quote(str(dispatcher))} {shlex.quote(HALOWEBUI_DEPLOY_SCRIPT)} {mode} {{sha}}"
+    out = _run_shell_step(slug, repo, cmd, sha, base, branch, timeout,
+                          "核对线上镜像" if verify else "部署命令", ci_run_id=ci_run_id)
+    return "HALO_RELEASE_ALREADY_CONTAINED" in out.splitlines()
 
 
 def _run_runner(spec: Any, argv: list[str], workspace: str, timeout: int,
@@ -929,36 +911,39 @@ def _run_ship(slug: str, profile: dict, by: str, cleanup: bool, codex_review: bo
                 _update_deploy(slug, lambda d: d.update({"ci_url": ci_url, "ci_run_id": ci_run_id}))
 
         # 4. Deploy command (optional)
+        contained = False
         if profile["command"]:
-            if _host_deploy(profile):
-                _install_host_script(slug, repo, sha)
             deploy_step = next((s for s in entry.get("steps") or [] if s.get("key") == "deploy"), {})
             previously_started = deploy_step.get("status") != "pending"
-            if resume and previously_started:
-                _set_step(slug, "deploy", "running", "核对目标镜像是否已上线")
-                if not _host_deploy(profile):
-                    raise projects.ProjectError(409, "部署命令已启动，需人工核对线上目标 SHA 后再清理")
-                try:
-                    _verify_host(slug, repo, sha, base_branch, branch, ci_run_id=ci_run_id)
-                except projects.ProjectError:
-                    # deploy.sh is safe to repeat: it never goes back past the live release and
-                    # restores the previous image when the switch fails.
-                    _set_step(slug, "deploy", "running", "线上不是目标版本，重新执行部署脚本")
-                    _run_deploy_command(slug, repo, sha, base_branch, branch, profile, ci_run_id=ci_run_id)
+            _set_step(slug, "deploy", "running", "核对目标并部署" if _host_deploy(profile) else "正在执行部署命令")
+            if _host_deploy(profile):
+                # The host transaction is idempotent for the same live digest; health
+                # failures are not evidence that the image needs installing again.
+                contained = _host_release(slug, repo, sha, base_branch, branch, verify=False,
+                                          timeout=int(profile["timeout"]), ci_run_id=ci_run_id)
+            elif resume and previously_started:
+                raise projects.ProjectError(409, "部署命令已启动，需人工核对线上目标 SHA 后再清理")
             else:
-                _set_step(slug, "deploy", "running", "正在执行部署命令")
                 _run_deploy_command(slug, repo, sha, base_branch, branch, profile, ci_run_id=ci_run_id)
-            _set_step(slug, "deploy", "done", "部署完成")
+            _set_step(slug, "deploy", "done", "已由更新版本包含，未切换" if contained else "部署完成")
 
         # The new plugin is live on disk from here, whatever the remaining steps say.
-        need_gateway_restart = any(p.startswith(pref) for pref in profile.get("restart_gateway_paths") or [] for p in touched)
+        need_gateway_restart = not contained and any(
+            p.startswith(pref) for pref in profile.get("restart_gateway_paths") or [] for p in touched
+        )
         defer_archive = need_gateway_restart and os.environ.get("HALO_TEAMS_NO_GATEWAY_RESTART") != "1"
 
         # 5. Online verification (optional)
         if profile.get("verify_command"):
             _set_step(slug, "verify", "running", "正在核实线上状态")
             if _host_deploy(profile):
-                _verify_host(slug, repo, sha, base_branch, branch, ci_run_id=ci_run_id)
+                # Another board may have overtaken this release after its deploy step.
+                # If verification cannot establish the live state, do not restart a gateway.
+                restart_if_current, defer_if_current = need_gateway_restart, defer_archive
+                need_gateway_restart = defer_archive = False
+                if not _host_release(slug, repo, sha, base_branch, branch, verify=True,
+                                     timeout=DEFAULT_VERIFY_TIMEOUT, ci_run_id=ci_run_id):
+                    need_gateway_restart, defer_archive = restart_if_current, defer_if_current
             _run_verify_command(slug, repo, sha, base_branch, branch, profile)
             _set_step(slug, "verify", "done", "线上核实通过")
 

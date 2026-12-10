@@ -1,6 +1,8 @@
 """Gateway restart with a durable board and an empty process-local worker registry."""
 import copy
 import json
+import os
+from pathlib import Path
 import subprocess
 import time
 from unittest.mock import Mock, call
@@ -14,24 +16,60 @@ NEWER = "c" * 40
 RUN_ID = 47123928776
 
 
+def _command(path, contents):
+    path.write_text("#!/bin/sh\nset -eu\n" + contents)
+    path.chmod(0o755)
+
+
+def _fake_host_tools(monkeypatch, tmp_path):
+    monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ["PATH"])
+    _command(tmp_path / "docker", '''case "$*" in
+        *Config.Env*) printf 'WEBUI_BUILD_VERSION=%s\\n' "$(cat live)";;
+        *Health.Status*) echo healthy;;
+        *) exit 9;;
+    esac''')
+    _command(tmp_path / "curl", '''case "$*" in
+        *health/ready*) echo checked >> probes; cat ready;;
+        *health) :;;
+        *) exit 9;;
+    esac''')
+    (tmp_path / "ready").write_text('{"database":"ok","hermes":"error"}')
+
+
 def _setup(monkeypatch, tmp_path, entry, *, remote, contains=True, live_matches=True, merged=None):
     """``remote``: origin's head; ``contains``: whether it has SHA; ``merged``: what a replayed merge returns."""
     target = entry.get("sha") or merged
     script = tmp_path / "deploy.sh"
     script.write_text("""#!/bin/sh
+# halo-board-lock-v1
+set -eu
+[ "$1" = --board-locked ] && [ .deploy.lock -ef "/proc/$$/fd/9" ]
+shift
 printf '%s %s\\n' "$HALO_DEPLOY_CI_RUN_ID" "$*" >> host-calls
 if [ "$1" = --verify ]; then
     test "$(cat live)" = "$2"
-else
+elif [ "$(cat live)" != "$1" ]; then
+    printf '%s\\n' "$1" >> switches
     printf '%s\\n' "$1" > live
 fi
 """)
-    (tmp_path / "live").write_text(target if live_matches else NEWER)
+    (tmp_path / "live").write_text(target if live_matches else "1" * 40)
+    _fake_host_tools(monkeypatch, tmp_path)
+    # This board fixture uses synthetic SHAs; real Git and the real host script
+    # exercise dispatch and interleaved releases in the integration fixture below.
+    _command(tmp_path / "git", '''case "$3" in
+        merge-base) [ "$5" = "$6" ] || [ "$5" = "$OLDER" ] || [ "$6" = "$NEWER" ];;
+        cat-file) test -f candidate;;
+        show) cat candidate;;
+        *) exit 9;;
+    esac''')
+    monkeypatch.setenv("OLDER", "1" * 40)
+    monkeypatch.setenv("NEWER", NEWER)
     monkeypatch.setattr(deploy, "HALOWEBUI_DEPLOY_SCRIPT", str(script))
     profile = deploy._normalize_profile({
         "command": f"sh {deploy.HALOWEBUI_DEPLOY_SCRIPT} {{sha}}",
         "verify_command": "true",
-        "wait_ci": True, "ci_workflow": "Docker Image CI", "cleanup": False,
+        "wait_ci": True, "ci_workflow": "Docker Image CI", "cleanup": False, "restart_gateway_paths": ["plugin/"],
     }, "test")
     board = {"project": {"deploy": entry, "path": str(tmp_path), "branch": "team", "base_branch": "main"}}
     calls = {"merge": 0, "git": []}
@@ -100,8 +138,9 @@ def test_resume_after_push_observes_and_repeats_only_the_host_deploy(monkeypatch
     assert dep["status"] == "succeeded" and dep["started_at"] == 123 and dep["log"] == "old output"
     assert calls["merge"] == 0 and dep["ci_run_id"] == RUN_ID
     assert (tmp_path / "host-calls").read_text().splitlines() == [
-        f"{RUN_ID} --verify {SHA}", *([f"{RUN_ID} {SHA}"] if deploys else []), f"{RUN_ID} --verify {SHA}",
+        f"{RUN_ID} {SHA}", f"{RUN_ID} --verify {SHA}",
     ]
+    assert (tmp_path / "switches").exists() == bool(deploys)
     assert phases == ["in_progress", "completed"]
     assert ("merge-base" in calls["git"]) == (remote != SHA)
 
@@ -170,41 +209,105 @@ def test_rejected_workflow_push_preserves_failure_before_ci(monkeypatch):
     after_push.assert_not_called()
 
 
-def test_host_entry_point_is_installed_from_the_released_commit(monkeypatch, tmp_path):
+@pytest.mark.parametrize("pending", [True, False], ids=["late-after-ci", "resumed-after-switch"])
+@pytest.mark.parametrize("db_ready", [True, False])
+def test_contained_release_never_installs_or_executes_its_entry(monkeypatch, tmp_path, pending, db_ready):
+    entry = {"status": "running", "step": "deploy", "sha": SHA, "started_at": 123,
+             "touched_files": ["plugin/old.py"],
+             "steps": _steps([("merge", "done"), ("push", "done"), ("ci", "done"),
+                              ("deploy", "pending" if pending else "running")])}
+    board, _, _ = _setup(monkeypatch, tmp_path, entry, remote=NEWER)
+    (tmp_path / "live").write_text(NEWER)
+    host = tmp_path / "deploy.sh"
+    original = host.read_bytes()
+    # Weaker historical verifier would report success and damage the next release's entry.
+    (tmp_path / "candidate").write_text("touch ran-old-script\nexit 0\n")
+    if not db_ready:
+        (tmp_path / "ready").write_text('{"database":"error","nested":{"database":"ok"}}')
+    restart = Mock()
+    monkeypatch.setattr(deploy, "_schedule_gateway_restart", restart)
+    dep = _resume(board)
+    assert dep["status"] == ("succeeded" if db_ready else "failed")
+    assert host.read_bytes() == original and (tmp_path / "live").read_text() == NEWER
+    assert (tmp_path / "probes").is_file() and not (tmp_path / "host-calls").exists()
+    assert not (tmp_path / "switches").exists() and not (tmp_path / "ran-old-script").exists()
+    restart.assert_not_called()
+
+
+@pytest.mark.parametrize("live", [SHA, "unknown"])
+def test_legacy_pair_or_unknown_live_sha_blocks_without_replacing_entry(monkeypatch, tmp_path, live):
+    entry = {"status": "running", "step": "deploy", "sha": SHA,
+             "steps": _steps([("deploy", "pending")])}
+    board, _, _ = _setup(monkeypatch, tmp_path, entry, remote=SHA)
+    host = tmp_path / "deploy.sh"
+    host.write_text("echo ran >> legacy-calls")
+    (tmp_path / "candidate").write_text("echo ran-other >> legacy-calls")
+    (tmp_path / "live").write_text(live)
+    dep = _resume(board)
+    assert dep["status"] == "failed"
+    assert ("lock-aware deploy.sh" if live == SHA else "Cannot identify") in dep["error"]
+    assert host.read_text() == "echo ran >> legacy-calls" and not (tmp_path / "legacy-calls").exists()
+
+
+def test_concurrent_releases_promote_only_the_successful_live_entry(monkeypatch, tmp_path):
+    # Real Git, flock, process scheduling, and host_release.sh. Only Docker, HTTP,
+    # and the actual app switch are fakes. No external network or host service.
+    _fake_host_tools(monkeypatch, tmp_path)
     repo = tmp_path / "repo"
     (repo / "scripts").mkdir(parents=True)
-
     def git(*args):
-        return subprocess.check_output(["git", "-C", str(repo), "-c", "user.email=t@localhost", "-c", "user.name=t",
-                                        *args], text=True).strip()
-
+        return subprocess.check_output(["git", "-C", str(repo), "-c", "user.email=t@localhost",
+                                        "-c", "user.name=t", *args], text=True).strip()
     git("init", "-q")
-    git("commit", "-q", "--allow-empty", "-m", "no script")
-    bare = git("rev-parse", "HEAD")
-    (repo / "scripts" / "deploy.sh").write_text("#!/bin/sh\n# 新版\necho new\n")
+    git("commit", "-q", "--allow-empty", "-m", "base")
+    base = git("rev-parse", "HEAD")
+    host = tmp_path / "deploy.sh"
+    host.write_text("previous installed entry")
+    source = repo / "scripts" / "deploy.sh"
+    source.write_text("echo old-weak-script >> switches\nexit 0\n")
     git("add", "scripts/deploy.sh")
-    git("commit", "-q", "-m", "script")
-    release = git("rev-parse", "HEAD")
-    (repo / "scripts" / "deploy.sh").write_text("uncommitted\n")
-
-    host = tmp_path / "host" / "deploy.sh"
-    host.parent.mkdir()
-    host.write_text("#!/bin/sh\necho old\n")
-    monkeypatch.setattr(deploy, "HALOWEBUI_DEPLOY_SCRIPT", str(host))
-    logs = []
-    monkeypatch.setattr(deploy, "_append_log", lambda slug, text: logs.append(text))
-
-    deploy._install_host_script("test", str(repo), bare)  # a commit without the script keeps the host's
-    assert host.read_text() == "#!/bin/sh\necho old\n" and logs == []
-
-    deploy._install_host_script("test", str(repo), release)
-    assert host.read_text() == "#!/bin/sh\n# 新版\necho new\n"  # the commit's copy, not the work tree's
-    assert host.stat().st_mode & 0o777 == 0o755
-    assert sorted(p.name for p in host.parent.iterdir()) == ["deploy.sh"]
-    assert len(logs) == 1 and release[:8] in logs[0]
-
-    deploy._install_host_script("test", str(repo), release)  # unchanged: nothing written or logged
-    assert len(logs) == 1
+    git("commit", "-qm", "legacy A")
+    a = git("rev-parse", "HEAD")
+    new = """#!/bin/sh
+# halo-board-lock-v1
+set -eu
+[ "$1" = --board-locked ] && [ .deploy.lock -ef "/proc/$$/fd/9" ]
+flock -x 9
+[ "$(cat live)" != "$2" ] || exit 0
+touch entering
+while [ ! -f continue ]; do sleep .02; done
+echo "$2" >> switches
+echo "$2" > live
+"""
+    source.write_text(new)
+    git("commit", "-qam", "lock-aware B")
+    b = git("rev-parse", "HEAD")
+    source.write_text("echo not-the-committed-script")
+    (tmp_path / "live").write_text(base)
+    monkeypatch.setenv("HALO_DEPLOY_REPO", str(repo))
+    dispatch = Path(deploy.__file__).with_name("host_release.sh")
+    def run(sha):
+        return subprocess.Popen(["sh", str(dispatch), str(host), "deploy", sha], cwd=tmp_path)
+    first = run(b)
+    try:
+        deadline = time.monotonic() + 4
+        while not (tmp_path / "entering").exists() and time.monotonic() < deadline:
+            time.sleep(.01)
+        assert (tmp_path / "entering").exists() and host.read_text() == "previous installed entry"
+        late = run(a)
+        (tmp_path / "continue").touch()
+        assert first.wait(timeout=5) == 0 and late.wait(timeout=5) == 0
+    finally:
+        (tmp_path / "continue").touch()
+        first.wait(timeout=5)
+    assert (tmp_path / "switches").read_text().splitlines() == [b]
+    assert (tmp_path / "probes").read_text().splitlines() == ["checked"]
+    assert host.read_text() == new and host.stat().st_mode & 0o777 == 0o755
+    assert not list(tmp_path.glob("deploy.sh.stage.*"))
+    # Simulate a crash after the app went live but before the entry rename.
+    host.write_text("previous installed entry")
+    assert run(b).wait(timeout=5) == 0 and host.read_text() == new
+    assert (tmp_path / "switches").read_text().splitlines() == [b]
 
 
 def test_workflow_scope_rejection_is_pushed_again_with_gh_login(monkeypatch):

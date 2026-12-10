@@ -241,3 +241,43 @@ def test_export_status_survives_truncation_and_is_not_written_back(vault):
                                      {"title": "部署", "path": "d.md", "verificationStatus": "marked_verified"}])
     assert "核实" not in quiet and "· " not in quiet
     assert draft.read_text(encoding="utf-8") == data
+
+
+def test_related_notes_follow_same_size_synced_replacement_with_preserved_mtime(vault):
+    path = vault / "旅行清单.md"
+    old = "---\nhalo_review: human_verified\n---\njourney 旧方案"
+    new = "---\nstatus: draft\nsource: halowebui answer\n---\njourney 新方案"
+    # Same size and same mtime: a sync/restore may preserve both when replacing the file.
+    path.write_text(old.ljust(len(new)), encoding="utf-8")
+    stamp = path.stat()
+    admin = SimpleNamespace(role="admin")
+    before, = vault_notes.notes_for(admin, "journey")
+    assert before["verificationStatus"] == "human_verified" and "旧方案" in before["excerpt"]
+    replacement = vault / "sync.tmp"
+    replacement.write_text(new, encoding="utf-8")
+    assert replacement.stat().st_size == stamp.st_size
+    os.utime(replacement, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+    replacement.replace(path)
+    for query, exact in (("journey", False), ("《旅行清单》", True)):
+        hit, = vault_notes.notes_for(admin, query, prefer_exact_title=exact)
+        assert hit["verificationStatus"] == "ai_draft"
+        assert "新方案" in hit["excerpt"] and "旧方案" not in hit["excerpt"]
+
+
+def test_related_notes_retry_a_transient_read_failure_without_file_changes(vault, monkeypatch):
+    path = vault / "旅行计划.md"
+    path.write_text("journey 行程。", encoding="utf-8")
+    admin = SimpleNamespace(role="admin")
+    with monkeypatch.context() as patch:
+        open_file = type(path).open
+
+        def flaky_open(self, *args, **kwargs):
+            if self == path:
+                raise OSError("temporary mount error")
+            return open_file(self, *args, **kwargs)
+
+        patch.setattr(type(path), "open", flaky_open)
+        assert not vault_notes.notes_for(admin, "journey")
+        assert not vault_notes.notes_for(admin, "《旅行计划》", prefer_exact_title=True)
+    hit, = vault_notes.notes_for(admin, "journey")
+    assert hit["path"] == path.name and "行程" in hit["excerpt"]

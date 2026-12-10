@@ -13,7 +13,7 @@ import os
 import re
 import unicodedata
 from pathlib import Path
-from typing import Literal, Optional
+from typing import Literal, NamedTuple, Optional
 from urllib.parse import quote
 
 import yaml
@@ -104,8 +104,8 @@ def vault_dir() -> Optional[Path]:
     return path if path.is_dir() else None
 
 
-def _notes(root: Path, *, video_ideas_only: bool = False) -> list[tuple[str, Path, float]]:
-    """(vault-relative path, file, mtime) of every note; hidden folders (.obsidian, .trash,
+def _notes(root: Path, *, video_ideas_only: bool = False) -> list[tuple[str, Path, os.stat_result]]:
+    """(vault-relative path, file, stat) of every note; hidden folders (.obsidian, .trash,
     .git) are not notes."""
     start = root
     if video_ideas_only:
@@ -125,7 +125,7 @@ def _notes(root: Path, *, video_ideas_only: bool = False) -> list[tuple[str, Pat
             try:
                 if path.is_symlink():
                     continue
-                found.append((path.relative_to(root).as_posix(), path, path.stat().st_mtime))
+                found.append((path.relative_to(root).as_posix(), path, path.stat()))
             except OSError:
                 continue
             if len(found) >= MAX_NOTES:
@@ -152,7 +152,8 @@ def search_notes(query: str, limit: int = SEARCH_LIMIT, *, video_ideas_only: boo
         return []
     q = (query or "").strip().lower()
     scored = []
-    for rel, path, mtime in _notes(root, video_ideas_only=video_ideas_only):
+    for rel, path, stat in _notes(root, video_ideas_only=video_ideas_only):
+        mtime = stat.st_mtime
         if not q:
             scored.append((0, mtime, rel, ""))
             continue
@@ -252,7 +253,15 @@ _STOP = {
     "当前", "现在", "帮我", "请问", "需要", "问题", "一些", "哪些", "哪个", "以及", "还是", "或者",
     "the", "and", "for", "how", "what", "why", "is", "are", "my", "to", "of", "in", "a", "an",
 }
-_text_cache: dict[str, tuple[float, str, str]] = {}
+
+
+class _NoteRecord(NamedTuple):
+    revision: tuple[int, ...]
+    body: str
+    status: str
+
+
+_text_cache: dict[str, _NoteRecord] = {}
 
 
 def _modes_enabled() -> bool:
@@ -287,17 +296,28 @@ def _bridges(runs: list[str], known) -> set[str]:
     return out
 
 
-def _note_record(path: Path, mtime: float) -> tuple[float, str, str]:
-    # A different configured vault may have the same relative name and mtime.
+def _revision(stat: os.stat_result) -> tuple[int, ...]:
+    # Sync/restore commonly preserves mtime; a replaced inode or an in-place edit is a new revision.
+    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+
+
+def _note_record(path: Path, stat: os.stat_result) -> _NoteRecord | None:
     key = str(path.absolute())
+    revision = _revision(stat)
     cached = _text_cache.get(key)
-    if cached and cached[0] == mtime:
+    if cached and cached.revision == revision:
         return cached
     try:
-        raw = path.read_text(encoding="utf-8", errors="replace")
+        with path.open(encoding="utf-8", errors="replace") as stream:
+            if _revision(os.fstat(stream.fileno())) != revision:
+                return None
+            raw = stream.read()
+            if _revision(os.fstat(stream.fileno())) != revision:
+                return None
     except OSError:
-        raw = ""
-    record = (mtime, _FRONTMATTER_RE.sub("", raw, count=1), _verification(raw))
+        # A temporarily missing/unreadable file isn't an empty note. Retry on the next lookup.
+        return None
+    record = _NoteRecord(revision, _FRONTMATTER_RE.sub("", raw, count=1), _verification(raw))
     _text_cache[key] = record
     return record
 
@@ -325,14 +345,13 @@ def _title_key(text: str) -> str:
     return " ".join(unicodedata.normalize("NFC", text).casefold().split())
 
 
-def _related_hit(rel: str, path: Path, mtime: float, weights: dict, host: str | None, n: int) -> dict:
-    _, body, status = _note_record(path, mtime)
+def _related_hit(rel: str, record: _NoteRecord, weights: dict, host: str | None, n: int) -> dict:
     return {
         "n": n,
         "path": rel,
         "title": _title(rel),
-        "excerpt": _excerpt(body, weights),
-        "verificationStatus": status,
+        "excerpt": _excerpt(record.body, weights),
+        "verificationStatus": record.status,
         "hostPath": f"{host}/{rel}" if host else None,
     }
 
@@ -353,22 +372,29 @@ def related_notes(question: str, limit: int = RELATED_LIMIT, *, prefer_exact_tit
         key = _title_key(question or "")
         if key.startswith("《") and key.endswith("》"):
             key = key[1:-1].strip()
-        exact = [(rel, path, mtime) for rel, path, mtime in entries if key and _title_key(_title(rel)) == key]
+        exact = [(rel, path, stat) for rel, path, stat in entries if key and _title_key(_title(rel)) == key]
         if exact:
             # A deliberate title lookup does not need corpus-wide term statistics.
             from open_webui.utils.hub_embed import vault_root
 
             host = vault_root()
             weights = dict.fromkeys(terms, 1.0)
-            return [
-                _related_hit(rel, path, mt, weights, host, i)
-                for i, (rel, path, mt) in enumerate(exact[:limit], 1)
-            ]
+            out = []
+            for rel, path, stat in exact:
+                if len(out) >= limit:
+                    break
+                record = _note_record(path, stat)
+                if record is not None:
+                    out.append(_related_hit(rel, record, weights, host, len(out) + 1))
+            return out
     if not terms:
         return []
-    notes = [(rel, _title(rel).lower() + " " + rel.lower(), _note_record(path, mtime)[1].lower())
-             for rel, path, mtime in entries]
-    df = {t: sum(1 for _, name, body in notes if t in name or t in body) for t in terms}
+    # Rank and render the same snapshots: don't reread a different revision for the excerpt.
+    notes = [
+        (rel, _title(rel).lower() + " " + rel.lower(), record.body.lower(), record)
+        for rel, path, stat in entries if (record := _note_record(path, stat)) is not None
+    ]
+    df = {t: sum(1 for _, name, body, _record in notes if t in name or t in body) for t in terms}
     terms -= _bridges(runs, lambda pair: pair in _STOP or df.get(pair, 0) > 0)
     df = {t: df[t] for t in terms}
     total = len(notes)
@@ -379,13 +405,13 @@ def related_notes(question: str, limit: int = RELATED_LIMIT, *, prefer_exact_tit
     if not any(df[t] for t in weights):
         return []
     scored = []
-    for rel, name, body in notes:
+    for rel, name, body, record in notes:
         found = [t for t in weights if df[t] and (t in name or t in body)]
         coverage = sum(weights[t] for t in found) / whole
         if coverage < RELATED_MIN_COVERAGE:
             continue
         score = sum(weights[t] * (3 if t in name else 1) * min(body.count(t), 9) ** 0.5 for t in found)
-        scored.append((score, rel))
+        scored.append((score, rel, record))
     scored.sort(reverse=True)
     if not scored:
         return []
@@ -393,11 +419,10 @@ def related_notes(question: str, limit: int = RELATED_LIMIT, *, prefer_exact_tit
 
     host_root = vault_root()
     out = []
-    for score, rel in scored[:limit]:
+    for score, rel, record in scored[:limit]:
         if score < scored[0][0] * 0.3:
             break
-        path = root / rel
-        out.append(_related_hit(rel, path, path.stat().st_mtime, weights, host_root, len(out) + 1))
+        out.append(_related_hit(rel, record, weights, host_root, len(out) + 1))
     return out
 
 

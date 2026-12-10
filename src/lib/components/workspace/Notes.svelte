@@ -4,7 +4,7 @@
 	import { onMount, onDestroy, getContext } from 'svelte';
 	import { user, models, socket } from '$lib/stores';
 	import {
-		getNotes,
+		getNotes, searchNotes,
 		getNoteById,
 		createNewNote,
 		updateNoteById,
@@ -272,13 +272,37 @@
 		}
 	};
 
-	$: filteredItems = notes
-		.filter(
-			(n: any) =>
-				query === '' ||
-				n.title.toLowerCase().includes(query.toLowerCase()) ||
-				n.content.toLowerCase().includes(query.toLowerCase())
-		)
+	let matches: any[] = [];
+	let moreMatches = false;
+	let searchError = '';
+	let searching = false;
+	let generation = 0;
+	let searchTimer: ReturnType<typeof setTimeout>;
+	let ready = false;
+
+	async function runSearch(term: string, sort: string, gen: number, append = false) {
+		if (gen !== generation) return;
+		searching = true;
+		searchError = '';
+		try {
+			const page = await searchNotes(localStorage.token, term, append ? matches.length : 0, sort);
+			if (gen !== generation) return;
+			matches = append ? [...matches, ...page.items] : page.items;
+			moreMatches = page.has_more;
+		} catch (err) {
+			if (gen === generation) searchError = formatError(err);
+		} finally {
+			if (gen === generation) searching = false;
+		}
+	}
+	function queueSearch(term: string, sort: string) {
+		const gen = ++generation;
+		clearTimeout(searchTimer);
+		matches = []; moreMatches = false; searchError = ''; searching = !!term;
+		if (term) searchTimer = setTimeout(() => runSearch(term, sort, gen), 200);
+	}
+	$: if (ready) queueSearch(query.trim(), sortBy);
+	$: filteredItems = query.trim() ? matches : [...notes]
 		.sort((a: any, b: any) => {
 			if (sortBy === 'name') return (a.title || '').localeCompare(b.title || '');
 			if (sortBy === 'created') return (b.created_at || 0) - (a.created_at || 0);
@@ -293,6 +317,7 @@
 		loading = true;
 		try {
 			notes = await getNotes(localStorage.token);
+			if (ready && query.trim()) queueSearch(query.trim(), sortBy);
 			loadError = '';
 		} catch (err) {
 			const detail = err?.detail ?? err?.message;
@@ -602,10 +627,14 @@
 	};
 
 	onMount(async () => {
+		ready = true;
 		await loadNotes();
 	});
 
 	onDestroy(() => {
+		ready = false;
+		clearTimeout(searchTimer);
+		generation++;
 		editorSession++;
 		if (typingTimer) clearTimeout(typingTimer);
 		if (snapshotTimer) clearTimeout(snapshotTimer);
@@ -635,6 +664,7 @@
 					<input
 						class="w-full bg-transparent text-sm outline-none"
 						bind:value={query}
+						maxlength="512"
 						placeholder={$i18n.t('Search Notes')}
 					/>
 				</div>
@@ -667,7 +697,7 @@
 				<div
 					class="flex justify-between items-start w-full px-3 py-3 my-1 rounded-xl hover:bg-gray-50 dark:hover:bg-gray-850 transition group cursor-pointer
 					{dropIndex === i && dragIndex !== null && dragIndex !== i ? 'border-t-2 border-blue-400' : ''}"
-					draggable="true"
+					draggable={!query.trim()}
 					on:dragstart={() => handleDragStart(i)}
 					on:dragover|preventDefault={() => handleDragOver(i)}
 					on:drop|preventDefault={handleDrop}
@@ -747,7 +777,7 @@
 					</div>
 				</div>
 			{:else}
-				{#if !loadError}
+				{#if !loadError && !searchError && !searching}
 				<StarcoreEmpty
 					message={query
 						? $i18n.t('No notes found matching your search')
@@ -757,6 +787,13 @@
 				/>
 				{/if}
 			{/each}
+			{#if searchError}
+				<button class="workspace-secondary-button" on:click={() => runSearch(query.trim(), sortBy, generation, !!matches.length)}>搜索失败，点击重试</button>
+			{:else if searching}
+				<p role="status">正在搜索…</p>
+			{:else if moreMatches}
+				<button class="workspace-secondary-button" on:click={() => runSearch(query.trim(), sortBy, generation, true)}>显示更多匹配</button>
+			{/if}
 		</section>
 	</div>
 {:else}

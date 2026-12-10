@@ -73,3 +73,13 @@ export const deleteNoteById = async (token: string, noteId: string) => {
 	if (error) throw error;
 	return res;
 };
+
+export async function searchNotes(token: string, query: string, offset: number, sort: string) {
+	const params = new URLSearchParams({ q: query, offset: String(offset), sort });
+	const res = await fetch(`${WEBUI_API_BASE_URL}/notes/search?${params}`, {
+		headers: { Accept: 'application/json', authorization: `Bearer ${token}` }
+	});
+	const page = await parseJsonResponse<{ items: NoteRecord[]; has_more: boolean }>(res);
+	if (!Array.isArray(page?.items) || typeof page.has_more !== 'boolean') throw new Error('笔记搜索结果异常');
+	return page;
+}

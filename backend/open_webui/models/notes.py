@@ -6,7 +6,7 @@ from typing import Optional
 from open_webui.internal.db import Base, get_db
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import BigInteger, Boolean, Column, String, Text
-from sqlalchemy import JSON, Index, func
+from sqlalchemy import JSON, Index, func, or_
 
 log = logging.getLogger(__name__)
 
@@ -134,6 +134,36 @@ class NotesTable:
                 )
                 for r in rows
             ]
+
+    def search_previews(self, query, offset, limit, sort, visible):
+        """Match the original body in SQL; return short previews only after ACL filtering."""
+        sort_by = {
+            "name": (func.lower(Note.title),),
+            "created": (Note.created_at.desc(),),
+            "updated": (func.coalesce(Note.meta["order"].as_integer(), 0).desc(), Note.updated_at.desc()),
+        }[sort]
+        term = query.strip().lower()
+        if not term:
+            return [], False
+        with get_db() as db:
+            rows = db.query(
+                Note.id, Note.user_id, Note.title, func.coalesce(func.substr(Note.content, 1, 200), "").label("content"),
+                Note.meta, Note.access_control, Note.updated_at, Note.created_at,
+            ).filter(or_(
+                func.lower(Note.content).contains(term, autoescape=True),
+                func.lower(Note.title).contains(term, autoescape=True),
+            )).order_by(*sort_by, Note.id).yield_per(128)
+            items = []
+            for row in rows:
+                if not visible(row):
+                    continue
+                if offset:
+                    offset -= 1
+                    continue
+                if len(items) == limit:
+                    return items, True
+                items.append(NoteModel.model_validate(row))
+            return items, False
 
     def get_notes_by_user_id(self, user_id: str) -> list[NoteModel]:
         with get_db() as db:

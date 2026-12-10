@@ -376,6 +376,7 @@ export type TeamSchedule = {
 	label: string;
 };
 export type TeamScheduleInput = {
+	schedule_id: string | null;
 	freq: TeamScheduleFreq;
 	time: string;
 	weekday?: number | null;
@@ -1063,8 +1064,8 @@ export const setTeamScheduleEnabled = (token: string, teamId: string, scheduleId
 		enabled
 	});
 
-export const deleteTeamSchedule = (token: string, teamId: string) =>
-	request<{ ok: boolean }>(token, 'DELETE', `/${id(teamId)}/schedule`);
+export const deleteTeamSchedule = (token: string, teamId: string, scheduleId: string) =>
+	request<{ ok: boolean }>(token, 'DELETE', `/${id(teamId)}/schedule?schedule_id=${id(scheduleId)}`);
 
 export const listTeamSchedules = (token: string) =>
 	request<{ schedules: TeamScheduleListItem[] }>(token, 'GET', '/schedules');

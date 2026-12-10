@@ -62,6 +62,10 @@
 		try {
 			await fn();
 		} catch (error) {
+			// On a save conflict keep the unsaved draft; never reapply it to a different schedule.
+			if (['resume', 'pause', 'remove'].includes(key) && (error as { status?: number })?.status === 409) {
+				await getTeamSchedule(localStorage.token, team.id).then(({ schedule }) => fill(schedule), () => {});
+			}
 			toast.error(`${(error as Error)?.message ?? error}`);
 		} finally {
 			busy = '';
@@ -82,7 +86,10 @@
 
 	const save = () =>
 		run('save', async () => {
-			const input = { freq, time, enabled: true, weekday: freq === 'weekly' ? weekday : null, day: freq === 'monthly' ? day : null };
+			const input = {
+				schedule_id: schedule?.schedule_id ?? null, freq, time, enabled: true,
+				weekday: freq === 'weekly' ? weekday : null, day: freq === 'monthly' ? day : null
+			};
 			fill((await setTeamSchedule(localStorage.token, team.id, input)).schedule);
 			toast.success(`已设定时：${schedule?.label}`);
 		});
@@ -90,20 +97,14 @@
 	const setEnabled = (enabled: boolean) =>
 		run(enabled ? 'resume' : 'pause', async () => {
 			if (!schedule) return;
-			try {
-				fill((await setTeamScheduleEnabled(localStorage.token, team.id, schedule.schedule_id, enabled)).schedule);
-			} catch (error) {
-				if ((error as { status?: number })?.status === 409) {
-					await getTeamSchedule(localStorage.token, team.id).then(({ schedule }) => fill(schedule), () => {});
-				}
-				throw error;
-			}
+			fill((await setTeamScheduleEnabled(localStorage.token, team.id, schedule.schedule_id, enabled)).schedule);
 			toast.success(enabled ? '定时已恢复' : '定时已暂停');
 		});
 
 	const remove = () =>
 		run('remove', async () => {
-			await deleteTeamSchedule(localStorage.token, team.id);
+			if (!schedule) return;
+			await deleteTeamSchedule(localStorage.token, team.id, schedule.schedule_id);
 			schedule = null;
 			toast.success('已取消定时');
 		});

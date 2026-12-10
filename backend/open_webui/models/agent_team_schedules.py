@@ -13,6 +13,7 @@ from typing import Optional
 from open_webui.internal.db import Base, get_db
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import BigInteger, Boolean, Column, ForeignKey, Index, Integer, String, Text, and_
+from sqlalchemy.exc import IntegrityError
 
 
 class AgentTeamSchedule(Base):
@@ -97,21 +98,32 @@ class AgentTeamSchedulesTable:
                     .order_by(AgentTeamSchedule.next_run_at.asc()).limit(limit).all())
             return [AgentTeamScheduleModel.model_validate(row) for row in rows]
 
-    def upsert(self, user_id: str, team_id: str, **fields) -> AgentTeamScheduleModel:
+    def save_rule(
+        self, user_id: str, team_id: str, schedule_id: Optional[str], **fields
+    ) -> Optional[AgentTeamScheduleModel]:
+        """Create only if absent, or edit only the instance the caller saw. Preserve run receipts."""
         now = int(time.time())
         with get_db() as db:
-            row = db.query(AgentTeamSchedule).filter_by(team_id=team_id, user_id=user_id).first()
-            if row is None:
+            query = db.query(AgentTeamSchedule).filter_by(team_id=team_id, user_id=user_id)
+            if schedule_id is None:
                 row = AgentTeamSchedule(id=str(uuid.uuid4()), user_id=user_id, team_id=team_id,
                                         created_at=now, updated_at=now, **fields)
                 db.add(row)
+                try:
+                    db.flush()  # unique team_id arbitrates simultaneous creates across workers
+                except IntegrityError:
+                    db.rollback()
+                    if query.first() is not None:
+                        return None
+                    raise
             else:
-                for key, value in fields.items():
-                    setattr(row, key, value)
-                row.updated_at = now
+                query = query.filter_by(id=schedule_id)
+                if not query.update({**fields, "updated_at": now}, synchronize_session=False):
+                    return None
+                row = query.one()
+            result = AgentTeamScheduleModel.model_validate(row)
             db.commit()
-            db.refresh(row)
-            return AgentTeamScheduleModel.model_validate(row)
+            return result
 
     def compare_set_enabled(self, current: AgentTeamScheduleModel, enabled: bool,
                             next_at: Optional[int]) -> Optional[AgentTeamScheduleModel]:
@@ -201,17 +213,17 @@ class AgentTeamSchedulesTable:
             db.query(AgentTeamSchedule).filter_by(id=schedule_id).update(fields, synchronize_session=False)
             db.commit()
 
-    def delete_for_team(self, team_id: str, user_id: str) -> bool:
+    def delete_for_team(self, team_id: str, user_id: str, schedule_id: Optional[str] = None) -> bool:
         with get_db() as db:
-            # Some SQLite hosts don't enable FK cascades.
-            schedule = db.query(AgentTeamSchedule.id).filter_by(team_id=team_id, user_id=user_id).scalar()
-            if schedule is None:
+            query = db.query(AgentTeamSchedule).filter_by(team_id=team_id, user_id=user_id)
+            if schedule_id is None:  # internal cleanup when deleting the source team itself
+                schedule_id = query.with_entities(AgentTeamSchedule.id).scalar()
+            if schedule_id is None or not query.filter_by(id=schedule_id).delete(synchronize_session=False):
                 return False
-            db.query(TeamScheduleOccurrence).filter_by(schedule_id=schedule).delete(synchronize_session=False)
-            count = (db.query(AgentTeamSchedule).filter_by(team_id=team_id, user_id=user_id)
-                     .delete(synchronize_session=False))
+            # For SQLite hosts without FK cascades. Only ever delete receipts of the matched row.
+            db.query(TeamScheduleOccurrence).filter_by(schedule_id=schedule_id).delete(synchronize_session=False)
             db.commit()
-            return count == 1
+            return True
 
 
 AgentTeamSchedules = AgentTeamSchedulesTable()

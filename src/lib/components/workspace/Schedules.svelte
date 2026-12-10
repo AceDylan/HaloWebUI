@@ -232,6 +232,9 @@
 			if (ok) toast.success(ok);
 			await loadTeamSchedules();
 		} catch (e) {
+			if ((key === 'toggle' || key === 'remove') && (e as { status?: number })?.status === 409) {
+				await loadTeamSchedules();
+			}
 			toast.error(`${(e as Error)?.message ?? e}`);
 		} finally {
 			teamBusy = { ...teamBusy, [item.team_id]: '' };
@@ -250,20 +253,15 @@
 		teamAct(
 			item,
 			'toggle',
-			async () => {
-				try {
-					await setTeamScheduleEnabled(localStorage.token, item.team_id, item.schedule_id, !item.enabled);
-				} catch (error) {
-					if ((error as { status?: number })?.status === 409) await loadTeamSchedules();
-					throw error;
-				}
-			},
+			() => setTeamScheduleEnabled(localStorage.token, item.team_id, item.schedule_id, !item.enabled),
 			item.enabled ? '定时已暂停' : '定时已恢复'
 		);
 	const removeTeam = () => {
 		const item = removingTeam;
 		removingTeam = null;
-		if (item) void teamAct(item, 'remove', () => deleteTeamSchedule(localStorage.token, item.team_id), '已取消定时');
+		if (item) void teamAct(
+			item, 'remove', () => deleteTeamSchedule(localStorage.token, item.team_id, item.schedule_id), '已取消定时'
+		);
 	};
 
 	let timer: ReturnType<typeof setInterval> | null = null;

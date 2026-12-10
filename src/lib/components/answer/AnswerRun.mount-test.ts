@@ -134,7 +134,7 @@ describe('AnswerRun', () => {
 		api.stopAnswer.mockResolvedValue({ ...detail(routing()), stopped: false, stop_state: 'accepted' });
 		const target = await mount();
 		await until(() => !!target.querySelector('[data-answer-stop]'));
-		(target.querySelector('[data-answer-stop]') as any).click();
+		target.querySelector<HTMLButtonElement>('[data-answer-stop]')!.click();
 		await until(() => toasts.info.mock.calls.length > 0);
 		expect(toasts.success).not.toHaveBeenCalledWith('已停止');
 		expect(target.querySelector('[data-answer-status]')?.textContent).toContain('等待任务结束');
@@ -429,7 +429,7 @@ describe('AnswerRun', () => {
 		expect(text(target, '[data-answer-attribution]')).toContain('已使用本机取证');
 		expect(text(target, '[data-local-inspect-toggle]')).toContain('本机取证 · 2 项（只读已脱敏）');
 		expect(target.querySelector('[data-local-inspect-detail]')).toBeFalsy();
-		(target.querySelector('[data-local-inspect-toggle]') as any).click();
+		target.querySelector<HTMLButtonElement>('[data-local-inspect-toggle]')!.click();
 		await until(() => !!target.querySelector('[data-local-inspect-detail]'));
 		expect(text(target, '[data-local-inspect-detail]')).toContain('nginx 监听 3001');
 	}, 90000);

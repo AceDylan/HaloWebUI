@@ -135,7 +135,7 @@ describe('DiscussRoom', () => {
 		api.stopDiscussion.mockResolvedValue({ ...discussion(runningAsk()), stopped: false, stop_state: 'accepted' });
 		const target = await mount();
 		await until(() => !!target.querySelector('[data-discuss-stop]'));
-		(target.querySelector('[data-discuss-stop]') as any).click();
+		target.querySelector<HTMLButtonElement>('[data-discuss-stop]')!.click();
 		await until(() => toasts.info.mock.calls.length > 0);
 		expect(toasts.success).not.toHaveBeenCalledWith('已停止');
 		expect(target.querySelector('[data-discuss-status]')?.textContent).toContain('等待任务结束');
@@ -402,7 +402,7 @@ describe('DiscussRoom', () => {
 
 		await until(() => toasts.success.mock.calls.some((c: any[]) => String(c[0]).startsWith('已插话')));
 		await sleep(20);
-		(target.querySelector('[data-discuss-stop]') as any).click();
+		target.querySelector<HTMLButtonElement>('[data-discuss-stop]')!.click();
 		await until(() => !!target.querySelector('[data-discuss-conclude]'));
 		expect(target.querySelector('[data-discuss-status]')!.getAttribute('data-discuss-status')).toBe('stopped');
 		expect(target.querySelector('[data-discuss-stop]')).toBeFalsy();
@@ -427,9 +427,9 @@ describe('DiscussRoom', () => {
 		api.askDiscussion.mockRejectedValue({ status: 409, message: '讨论已有新的追问' });
 		const target = await mount();
 		await until(() => !!target.querySelector('[data-discuss-input]'));
-		const box = target.querySelector('[data-discuss-input]') as any;
+		const box = target.querySelector<HTMLTextAreaElement>('[data-discuss-input]')!;
 		box.value = '我自己的追问';
-		box.dispatchEvent(new (globalThis as any).Event('input'));
+		box.dispatchEvent(new Event('input'));
 		submit(target);
 		await until(() => target.querySelectorAll('[data-discuss-ask]').length === 2);
 		expect(api.askDiscussion).toHaveBeenCalledWith('t', 'chat1', '我自己的追问', undefined, first.id);
@@ -501,7 +501,7 @@ describe('DiscussRoom', () => {
 		expect(target.querySelector('[data-discuss-next]')!.textContent).toContain('带去新对话');
 		expect(target.querySelector('[data-discuss-hermes]')).toBeTruthy();
 
-		(target.querySelector('[data-discuss-to-chat]') as any).click();
+		target.querySelector<HTMLButtonElement>('[data-discuss-to-chat]')!.click();
 		expect(nav.goto).toHaveBeenLastCalledWith('/');
 		const toChat = JSON.parse(sessionStorage.getItem('halo.handoff')!);
 		expect(toChat.to).toBe('chat');
@@ -513,7 +513,7 @@ describe('DiscussRoom', () => {
 		expect(toChat.text).toContain('《选型》 · AI 整理 · 待核实');
 		expect(target.querySelector('[data-vault-review]')?.textContent).toBe('AI 整理 · 待核实');
 
-		(target.querySelector('[data-discuss-to-answer]') as any).click();
+		target.querySelector<HTMLButtonElement>('[data-discuss-to-answer]')!.click();
 		expect(nav.goto).toHaveBeenLastCalledWith('/answer');
 		const toAnswer = JSON.parse(sessionStorage.getItem('halo.handoff')!);
 		expect(toAnswer).toMatchObject({ to: 'answer', send: false, text: ask.question });
@@ -522,7 +522,7 @@ describe('DiscussRoom', () => {
 		expect(toAnswer.context).toContain('《选型》 · AI 整理 · 待核实');
 		expect(toChat.from).toEqual({ kind: 'discuss', id: 'chat1', title: '数据库选型' });
 
-		(target.querySelector('[data-discuss-to-team]') as any).click();
+		target.querySelector<HTMLButtonElement>('[data-discuss-to-team]')!.click();
 		expect(nav.goto).toHaveBeenLastCalledWith('/teams');
 		const toTeam = JSON.parse(sessionStorage.getItem('halo.handoff')!);
 		expect(toTeam).toMatchObject({ to: 'teams', text: '按讨论结论去做：小团队的内部工具用 Postgres 还是 MongoDB？' });

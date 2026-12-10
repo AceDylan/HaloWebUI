@@ -82,6 +82,16 @@ export const importChat = async (
 	return res;
 };
 
+export const getChatBackup = async (token: string) => {
+    const response = await fetch(`${WEBUI_API_BASE_URL}/chats/backup`, {
+        headers: { authorization: `Bearer ${token}` }
+    });
+    const backup = await parseJsonResponse<{ format?: string; version?: number; chats?: unknown[] } | null>(response);
+    if (backup?.format !== 'halowebui.chat-backup' || backup.version !== 1 || !Array.isArray(backup.chats))
+        throw new Error('未收到有效的聊天备份。');
+    return { ...backup, chats:backup.chats };
+};
+
 export const importChatsBatch = async (
 	token: string,
 	items: Array<{
@@ -91,7 +101,10 @@ export const importChatsBatch = async (
 		folder_id?: string | null;
 		assistant_id?: string | null;
 	}>,
-	mode: 'merge' | 'replace' = 'merge'
+	mode: 'merge' | 'replace' = 'merge',
+	skipped_count = 0,
+	allow_partial = false,
+	source_scope: 'account' | 'folder' = 'account'
 ) => {
 	let error = null;
 
@@ -104,10 +117,10 @@ export const importChatsBatch = async (
 		},
 		body: JSON.stringify({
 			items,
-			mode
+			mode, skipped_count, allow_partial, source_scope
 		})
 	})
-		.then(parseJsonResponse)
+		.then(response => parseJsonResponse<{imported:number; failed:number}>(response))
 		.catch((err) => {
 			error = err;
 			console.log(err);
@@ -118,7 +131,9 @@ export const importChatsBatch = async (
 		throw error;
 	}
 
-	return res;
+	if (!res || !Number.isSafeInteger(res.imported) || !Number.isSafeInteger(res.failed))
+        throw new Error('未能核对导入结果。请先刷新对话列表，再决定是否重试。');
+    return res;
 };
 
 /** The sidebar's "all chats" switch (localStorage `showAllChats`); on by default. */

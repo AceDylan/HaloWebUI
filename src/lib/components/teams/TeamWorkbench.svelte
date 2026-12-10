@@ -1,4 +1,5 @@
 <script lang="ts">
+	import TeamInputRepair from './TeamInputRepair.svelte';
 	import AutoRouteNotice from '$lib/components/auto/AutoRouteNotice.svelte';
 	import { getContext, onDestroy, onMount, tick } from 'svelte';
 	import { goto } from '$app/navigation';
@@ -846,6 +847,16 @@
 					<StrategyDetail strategy={workStrategy} />
 				</div>
 			{/if}
+			{#if team?.inputs?.length}
+				<details class="dk-row text-sm" data-team-input-list>
+					<summary class="cursor-pointer">
+						{team.input_receipt?.state === 'delivered' ? `成员工作区已收 ${team.input_receipt.received} / ${team.input_receipt.expected} 份材料` :
+						  team.input_receipt?.state === 'blocked' ? `材料尚未交付（0 / ${team.input_receipt.expected}）` :
+						  `计划携带 ${team.inputs.length} 份材料（未核实交付）`}
+					</summary>
+					<ol class="ml-5 list-decimal">{#each team.inputs as name}<li class="break-all">{name}</li>{/each}</ol>
+				</details>
+			{/if}
 			{#if team && team.status !== 'running'}
 				<!-- before it runs: where the team is (计划 → 批准 → 执行 …) and the goal it was given -->
 				{#if stage}
@@ -979,6 +990,11 @@
 				{/if}
 				{#if team.status === 'cancelled'}
 					<div class="text-sm text-gray-500">这个协作任务已取消，没有执行任何成员。</div>
+				{/if}
+				{#if team.status === 'start_failed' && team.input_receipt?.state === 'blocked' && team.input_receipt.key}
+					{#key `${team.id}:${team.input_receipt.key}`}
+						<TeamInputRepair teamId={team.id} receipt={team.input_receipt} on:repaired={restart} />
+					{/key}
 				{/if}
 				{#if team.plan && ['plan_ready', 'start_failed', 'cancelled'].includes(team.status)}
 					<PlanReview

@@ -237,7 +237,9 @@
 		team?.member_count ? `负责人 + ${team.member_count} 位成员` : '负责人在组队',
 		team?.task_count ? `${team.task_count} 个任务` : '',
 		team?.project?.name ? `在 ${team.project.name} 里做` : '',
-		team?.inputs?.length ? `附带 ${team.inputs.length} 个文件` : ''
+		team?.input_receipt?.state === 'delivered' ? `成员工作区已收 ${team.input_receipt.received} 个文件`
+			: team?.input_receipt?.state === 'blocked' ? `材料未交齐（0/${team.input_receipt.expected}），未开工`
+			: team?.inputs?.length ? `计划携带 ${team.inputs.length} 个文件（未核实交付）` : ''
 	].filter(Boolean);
 
 	// The team's result posted into this chat: the reply under its 「协作任务结论」 notice (the

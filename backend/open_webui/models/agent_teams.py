@@ -254,7 +254,7 @@ class AgentTeamsTable:
 
     def update(self, team_id: str, user_id: str, *, expect_status: Optional[tuple] = None,
                meta_patch: Optional[dict] = None, expect_updated_at: Optional[int] = None,
-               expect_plan_revision: Optional[str] = None, **fields) -> Optional[AgentTeamModel]:
+               expect_plan_revision: Optional[str] = None, expect_input_receipt_key: Optional[str] = None, **fields) -> Optional[AgentTeamModel]:
         """Update the user's team; with ``expect_status`` only while its status is one of those
         (None when the team is gone or its status moved on — a concurrent click lost)."""
         with get_db() as db:
@@ -263,6 +263,8 @@ class AgentTeamsTable:
                 query = query.filter(AgentTeam.status.in_(list(expect_status)))
             if expect_updated_at is not None:
                 query = query.filter_by(updated_at=expect_updated_at)
+            if expect_input_receipt_key is not None:
+                query = query.filter(AgentTeam.meta["input_receipt_key"].as_string() == expect_input_receipt_key)
             if expect_plan_revision is not None:
                 query = query.filter(AgentTeam.meta["tg_plan_revision"].as_string() == expect_plan_revision)
             if meta_patch:

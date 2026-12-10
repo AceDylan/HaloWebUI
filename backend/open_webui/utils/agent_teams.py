@@ -43,10 +43,11 @@ _background: set = set()
 
 
 class TeamsError(Exception):
-    def __init__(self, status_code: int, detail: str, *, uncertain: Optional[bool] = None):
+    def __init__(self, status_code: int, detail: str, *, uncertain: Optional[bool] = None, remote_status: Optional[int] = None):
         super().__init__(detail)
         self.status_code = status_code
         self.detail = detail
+        self.remote_status = remote_status
         self.uncertain = (status_code >= 500 or status_code == 408) if uncertain is None else uncertain
 
 
@@ -103,10 +104,10 @@ async def hermes_call(target: HermesTarget, method: str, path: str, *, json_body
                 except Exception:
                     body = await resp.text()
                 if resp.status == 404 and isinstance(body, str) and "halo-teams" not in body:
-                    raise TeamsError(503, "Hermes 上没有协作台插件（halowebui-teams 未启用）", uncertain=False)
+                    raise TeamsError(503, "Hermes 上没有协作台插件（halowebui-teams 未启用）", uncertain=False, remote_status=404)
                 if resp.status >= 400:
                     raise TeamsError(resp.status if resp.status in (400, 404, 409) else 502, _message(body, resp.status),
-                                     uncertain=resp.status >= 500 or resp.status == 408)
+                                     uncertain=resp.status >= 500 or resp.status == 408, remote_status=resp.status)
                 return body
     except TeamsError:
         raise
@@ -171,6 +172,34 @@ def input_files(file_ids: Any, user) -> list[dict]:
 def team_inputs(team: AgentTeamModel) -> list[dict]:
     inputs = (team.meta or {}).get("inputs")
     return [i for i in inputs if isinstance(i, dict) and i.get("path")] if isinstance(inputs, list) else []
+
+
+def input_label(row: dict) -> str:
+    return re.sub(r"[\x00-\x1f\x7f]", "", str(row.get("name") or "").replace("\\", "/").split("/")[-1])[:120] or "附件"
+
+
+def delivery_receipt(result: dict, inputs: list[dict]) -> Optional[dict]:
+    """Check every slot against our own list, never use upstream display names or paths."""
+    proof = result.get("input_delivery_v1")
+    if not isinstance(proof, dict) or not isinstance(proof.get("missing"), list):
+        return None
+    copied, missing = proof.get("copied"), proof["missing"]
+    if not isinstance(copied, list) or any(type(i) is not int for i in copied):
+        return None
+    if result.get("board") and copied == list(range(len(inputs))) and not missing:
+        return {"state": "delivered", "expected": len(inputs), "received": len(inputs)}
+    if result.get("board") or result.get("blocked") is not True or copied or not missing:
+        return None
+    blocked, seen = [], set()
+    for row in missing:
+        if not isinstance(row, dict):
+            return None
+        idx = row.get("slot")
+        if type(idx) is not int or not 0 <= idx < len(inputs) or idx in seen or row.get("reason") not in ("missing", "size", "copy"):
+            return None
+        seen.add(idx)
+        blocked.append({"slot": idx, "name": input_label(inputs[idx]), "reason": row["reason"]})
+    return {"state": "blocked", "expected": len(inputs), "received": 0, "missing": blocked}
 
 
 # --- planning ---------------------------------------------------------------------------------
@@ -378,11 +407,14 @@ async def start_team(team: AgentTeamModel, target: HermesTarget,
     if not team.plan:
         raise TeamsError(409, "还没有可批准的计划")
     starting = AgentTeams.update(team.id, team.user_id, expect_status=("plan_ready", "start_failed"),
-                                 expect_plan_revision=(team.meta or {}).get("tg_plan_revision"), status="starting", error=None)
+                                 expect_plan_revision=(team.meta or {}).get("tg_plan_revision"), status="starting", error=None,
+                                 meta_patch={"input_receipt": None, "input_receipt_key": None} if team_inputs(team) else None)
     if starting is None:
         raise TeamsError(409, "这个计划已经批准过或状态已变化")
     team = starting
     dispatching = False
+    receipt = None
+    inputs = team_inputs(team)
     try:
         plan = dict(team.plan or {})
         snapshots = None
@@ -410,10 +442,22 @@ async def start_team(team: AgentTeamModel, target: HermesTarget,
         picture = conclusion_template(templates)
         if picture:
             body["conclusion_template"] = picture
-        if team_inputs(team):
-            body["inputs"] = team_inputs(team)
+        if inputs:
+            body["inputs"] = inputs
         dispatching = True
-        result = await hermes_call(target, "POST", "", json_body=body, timeout=60)
+        try:
+            result = await hermes_call(target, "POST", "/start/inputs-v1" if inputs else "", json_body=body, timeout=60)
+        except TeamsError as exc:
+            if inputs and exc.remote_status in (404, 405):
+                raise TeamsError(409, "Hermes 没有协作材料回执入口，请先升级 halowebui-teams 插件；未退回旧入口", uncertain=False) from exc
+            raise
+        if inputs:
+            receipt = delivery_receipt(result, inputs) if isinstance(result, dict) and result.get("team_id", team.id) == team.id else None
+            if not receipt:
+                raise TeamsError(502, "未收到可核对的逐份材料回执，请核实原看板，不要另开任务")
+            if receipt["state"] == "blocked":
+                names = "、".join(x["name"] for x in receipt["missing"])
+                raise TeamsError(409, f"材料未交齐，成员未开工。未收到：{names}。请到协作台补件或明确忽略。")
         if not isinstance(result, dict) or not result.get("board") or result.get("team_id", team.id) != team.id:
             raise TeamsError(502, "Hermes 未返回启动看板")
     except TeamsError as exc:
@@ -422,10 +466,12 @@ async def start_team(team: AgentTeamModel, target: HermesTarget,
             AgentTeams.update(team.id, team.user_id, expect_status=("starting",), error=detail)
             raise StartUnconfirmed(exc.status_code, detail) from exc
         AgentTeams.update(team.id, team.user_id, expect_status=("starting",), status="start_failed",
+                          meta_patch={"input_receipt": receipt, "input_receipt_key": uuid.uuid4().hex if receipt else None},
                           error=f"启动失败：{exc.detail}")
         raise TeamsError(exc.status_code if exc.status_code < 500 else 502, f"启动失败：{exc.detail}")
     updated = AgentTeams.update(team.id, team.user_id, expect_status=("starting",), status="running", phase="running",
-                                board=(result or {}).get("board"), approved_at=int(time.time()), error=None)
+                                board=(result or {}).get("board"), approved_at=int(time.time()), error=None,
+                                meta_patch={"input_receipt": receipt, "input_receipt_key": None} if inputs else None)
     return updated or team
 
 
@@ -745,6 +791,10 @@ async def reconcile(team: AgentTeamModel, target: Optional[HermesTarget]) -> tup
     progress = snapshot_progress(snap)
     meta = team.meta or {}
     patch = {}
+    if team_inputs(team) and (meta.get("input_receipt") or {}).get("state") != "delivered":
+        proof = delivery_receipt({"board": (live or {}).get("board"), "input_delivery_v1": (live or {}).get("input_delivery_v1")}, team_inputs(team))
+        if proof and proof["state"] == "delivered":
+            patch.update(input_receipt=proof, input_receipt_key=None)
     if team.status == "starting" and (live or {}).get("stop_confirmed") is False:
         patch["stop_verification_pending"] = True
     if meta.get("stop_verification_pending") and (live or {}).get("stop_confirmed") is True:
@@ -956,7 +1006,9 @@ def public_team(team: AgentTeamModel, *, with_plan: bool = True) -> dict:
     data["origin"] = (meta.get("origin") or {}).get("platform") if isinstance(meta.get("origin"), dict) else None
     data["project"] = {"name": project.get("name"), "path": project.get("path")} if project else None
     data["deletable"] = deletable(team)
-    data["inputs"] = [str(i.get("name") or "")[:120] for i in team_inputs(team)]
+    data["inputs"] = [input_label(i) for i in team_inputs(team)]
+    if isinstance(meta.get("input_receipt"), dict):
+        data["input_receipt"] = {**meta["input_receipt"], "key": meta.get("input_receipt_key")}
     # Where the conclusion went (the chat it was posted to, the knowledge base it was saved in).
     knowledge = meta.get("knowledge") if isinstance(meta.get("knowledge"), dict) else None
     posted = meta.get("chat_posted") if isinstance(meta.get("chat_posted"), dict) else None

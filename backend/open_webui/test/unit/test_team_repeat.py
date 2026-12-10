@@ -807,3 +807,28 @@ def test_due_after_interrupted_local_planning_needs_no_visit(hermes, prior_state
         assert [c[2]["team_id"] for c in hermes if c[:2] == ("POST", "")] == [new.id]
     else:
         assert not [c for c in hermes if c[:2] == ("POST", "")]
+
+
+def test_manual_and_scheduled_repeat_stop_on_missing_inputs_not_started(hermes, monkeypatch):
+    user_id = "material-owner"
+    items = [{"name": "brief.md", "path": "/example/missing"}]
+    source = _source(user_id, inputs=items)
+    calls = []
+    async def unreachable_file(target, method, path, **kwargs):
+        calls.append((method, path))
+        assert (method, path) == ("POST", "/start/inputs-v1")
+        return {"blocked": True, "input_delivery_v1": {"copied": [], "missing": [{"slot": 0, "reason": "missing"}]}}
+    monkeypatch.setattr(teams_utils, "hermes_call", unreachable_file)
+    user = _User(user_id)
+    run = asyncio.run(team_repeat.repeat_team(None, user, source, auto_start=True, operation_id="fresh-material-run"))
+    assert run.status == "start_failed" and run.meta["input_receipt"]["missing"][0]["name"] == "brief.md"
+    same = asyncio.run(team_repeat.repeat_team(None, user, source, auto_start=True, operation_id="fresh-material-run"))
+    assert same.id == run.id and len(calls) == 1
+    schedule = AgentTeamSchedules.save_rule(user_id, source.id, None, freq="daily", time="09:00", weekday=None, day=None,
+                                           tz="Asia/Shanghai", enabled=True, next_run_at=1000)
+    scheduled = asyncio.run(team_repeat.run_schedule(None, schedule, now=1001))
+    assert scheduled and scheduled.status == "start_failed" and scheduled.id != run.id
+    assert scheduled.meta["input_receipt"]["expected"] == 1
+    record = AgentTeamSchedules.get_for_team(source.id, user_id)
+    assert record.last_team_id == scheduled.id and "brief.md" in record.last_error and len(calls) == 2
+    assert AgentTeams.get(source.id, user_id).meta["inputs"] == items

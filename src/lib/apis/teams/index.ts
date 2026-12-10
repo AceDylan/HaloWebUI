@@ -345,6 +345,7 @@ export type Team = {
 	stage?: StageBrief;
 	/** Names of the files given with the goal (in the workspace's inputs/ once it starts). */
 	inputs?: string[];
+	input_receipt?: { state: 'blocked' | 'delivered'; key?: string | null; expected: number; received: number; missing?: { slot: number; name: string; reason: string }[] };
 	/** 「用于协作」: assistants the user asked a member to use (model:<id> / builtin:<id>). */
 	preferred_assistants?: string[];
 	/** 再来一次: the team this one repeats (its goal and plan, no new planning). */
@@ -1033,6 +1034,9 @@ export const teamFileUrl = (teamId: string, path: string) =>
 /** After 「撤销升级」 (undoAssistantRun with `team:<id>`): record on the team that it was undone. */
 export const markTeamAssistantReverted = (token: string, teamId: string, assistantId: string) =>
 	request<Team>(token, 'POST', `/${id(teamId)}/assistants/reverted`, { id: assistantId });
+
+export const repairTeamInputs = (token: string, teamId: string, key: string, replacements: Record<number, string | null>) =>
+	request<Team>(token, 'POST', `/${id(teamId)}/inputs/repair`, { key, replacements });
 
 export const approveTeam = (token: string, teamId: string) =>
 	request<Team>(token, 'POST', `/${id(teamId)}/approve`);

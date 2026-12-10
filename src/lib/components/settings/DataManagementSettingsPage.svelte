@@ -12,11 +12,11 @@
 	import DataManagementStatus from '$lib/components/settings/DataManagementStatus.svelte';
 	import { getAuthenticatedBackendConfig } from '$lib/apis';
 	import { getErrorDetail } from '$lib/apis/response';
-	import { chats, config, currentChatPage, scrollPaginationEnabled, user } from '$lib/stores';
+	import { bookmarksState, chatBookmarkIds, chats, config, currentChatPage, scrollPaginationEnabled, user } from '$lib/stores';
 	import {
 		archiveAllChats,
 		deleteAllChats,
-		getAllChats,
+		getChatBackup,
 		getAllUserChats,
 		getChatList,
 		importChatsBatch
@@ -31,10 +31,10 @@
 		type DatabaseBackupKind,
 		type DatabaseMergePlan
 	} from '$lib/apis/utils';
-	import { convertOpenAIChats, getImportOrigin } from '$lib/utils';
+	import { inspectChatBackup, type ImportItem } from '$lib/utils/chat-backup';
 
 	const { saveAs } = fileSaver;
-	const i18n = getContext('i18n');
+	const i18n = getContext<import('svelte/store').Readable<{ t: (key:string, vars?: Record<string,unknown>) => string }>>('i18n');
 
 	type DataManagementTab = 'chatManagement' | 'backups' | 'dangerZone';
 	type ImportMode = 'merge' | 'replace';
@@ -59,19 +59,14 @@
 		updatedAt: number | null;
 	};
 
-	type NormalizedChatImportItem = {
-		chat: Record<string, any>;
-		meta: Record<string, any>;
-		pinned: boolean;
-		folder_id: string | null;
-		assistant_id: string | null;
-		title: string;
-	};
-
 	type ChatImportDraft = {
 		fileName: string;
 		origin: 'openai' | 'webui';
-		items: NormalizedChatImportItem[];
+		items: ImportItem[];
+		owner: string;
+		scope: 'folder' | 'account';
+		rejected: string[];
+		confirmPartial: boolean;
 		count: number;
 		invalidCount: number;
 		mode: ImportMode;
@@ -268,73 +263,6 @@
 		});
 	};
 
-	const normalizeChatImportItems = (
-		raw: unknown
-	): {
-		items: NormalizedChatImportItem[];
-		origin: 'openai' | 'webui';
-		invalidCount: number;
-	} => {
-		if (!Array.isArray(raw)) {
-			throw new Error($i18n.t('Invalid JSON'));
-		}
-
-		let origin: 'openai' | 'webui' = 'webui';
-		if (raw.length > 0) {
-			try {
-				origin = getImportOrigin(raw) === 'openai' ? 'openai' : 'webui';
-			} catch {
-				origin = 'webui';
-			}
-		}
-
-		let sourceItems: any[] = raw;
-		let invalidCount = 0;
-		if (origin === 'openai') {
-			sourceItems = convertOpenAIChats(raw);
-			invalidCount = raw.length - sourceItems.length;
-		}
-
-		const items = sourceItems
-			.map((item) => {
-				if (isRecord(item) && isRecord(item.chat)) {
-					return {
-						chat: item.chat,
-						meta: isRecord(item.meta) ? item.meta : {},
-						pinned: Boolean(item.pinned),
-						folder_id: typeof item.folder_id === 'string' ? item.folder_id : null,
-						assistant_id: typeof item.assistant_id === 'string' ? item.assistant_id : null,
-						title:
-							typeof item.title === 'string'
-								? item.title
-								: typeof item.chat.title === 'string'
-									? item.chat.title
-									: 'New Chat'
-					} satisfies NormalizedChatImportItem;
-				}
-
-				if (isRecord(item)) {
-					return {
-						chat: item,
-						meta: {},
-						pinned: false,
-						folder_id: null,
-						assistant_id: null,
-						title: typeof item.title === 'string' ? item.title : 'New Chat'
-					} satisfies NormalizedChatImportItem;
-				}
-
-				return null;
-			})
-			.filter(Boolean) as NormalizedChatImportItem[];
-
-		if (origin === 'webui') {
-			invalidCount += sourceItems.length - items.length;
-		}
-
-		return { items, origin, invalidCount };
-	};
-
 	const refreshChatList = async () => {
 		currentChatPage.set(1);
 		await chats.set(await getChatList(localStorage.token, $currentChatPage));
@@ -381,19 +309,24 @@
 		await refreshChatList();
 	};
 
+	let importEpoch = 0;
 	const handleChatImportFileChange = async (event: Event) => {
 		const target = event.currentTarget as HTMLInputElement | null;
 		const file = target?.files?.[0];
 		if (!file) return;
 
+		const epoch = ++importEpoch;
+		const owner = $user?.id;
+		chatImportDraft = null;
 		setOperationState('chatImport', 'validating', $i18n.t('Checking chat file...'), file.name);
 
 		try {
 			const rawContent = JSON.parse(await readFileText(file));
-			const { items, origin, invalidCount } = normalizeChatImportItems(rawContent);
+			if (epoch !== importEpoch || !owner || owner !== $user?.id) return;
+			const { items, origin, invalidCount, rejected, scope } = inspectChatBackup(rawContent);
 
 			chatImportDraft = {
-				fileName: file.name,
+				fileName: file.name, owner, rejected, scope, confirmPartial:false,
 				origin,
 				items,
 				count: items.length,
@@ -418,6 +351,7 @@
 
 			setOperationState('chatImport', phase, $i18n.t('Chat file is ready to import.'), detail);
 		} catch (error) {
+			if (epoch !== importEpoch || owner !== $user?.id) return;
 			chatImportDraft = null;
 			setOperationState(
 				'chatImport',
@@ -434,7 +368,10 @@
 	};
 
 	const runChatImport = async () => {
-		if (!chatImportDraft) return;
+		if (!chatImportDraft || chatImportDraft.owner !== $user?.id ||
+            (chatImportDraft.scope === 'folder' && chatImportDraft.mode === 'replace') ||
+            operationStates.chatImport.phase === 'running' ||
+            (chatImportDraft.invalidCount && !chatImportDraft.confirmPartial)) return;
 
 		if (chatImportDraft.mode === 'replace' && !chatImportDraft.confirmReplace) {
 			setOperationState(
@@ -461,10 +398,12 @@
 			const response = await importChatsBatch(
 				localStorage.token,
 				chatImportDraft.items,
-				chatImportDraft.mode
+				chatImportDraft.mode, chatImportDraft.invalidCount, chatImportDraft.confirmPartial, chatImportDraft.scope
 			);
 
-			await refreshChatList();
+			bookmarksState.set('unknown');
+			chatBookmarkIds.set({ chatId:'', ids:new Set() });
+			await refreshChatList().catch(() => {}); // A committed import must never look retryable.
 
 			const detail =
 				response.failed > 0
@@ -506,12 +445,12 @@
 		);
 
 		try {
-			const allChats = await getAllChats(localStorage.token);
-			const blob = new Blob([JSON.stringify(allChats)], { type: 'application/json' });
+			const backup = await getChatBackup(localStorage.token);
+			const blob = new Blob([JSON.stringify(backup)], { type: 'application/json' });
 			saveAs(blob, `chat-export-${Date.now()}.json`);
 
 			const detail = $i18n.t('Chat export download started for {{count}} chats.', {
-				count: allChats.length
+				count: backup.chats.length
 			});
 			setOperationState('chatExport', 'success', $i18n.t('Export Chats'), detail);
 			toast.info(detail);
@@ -1587,7 +1526,7 @@
 								</button>
 							</div>
 
-							{#if chatImportDraft}
+							{#if chatImportDraft && chatImportDraft.owner === $user?.id}
 								<div
 									class="rounded-2xl border border-gray-200/70 bg-white/70 p-3 space-y-3 dark:border-gray-800/40 dark:bg-gray-900/40"
 								>
@@ -1596,7 +1535,7 @@
 											{$i18n.t('Selected file')}
 										</div>
 										<div class="text-sm font-medium text-gray-800 dark:text-gray-100">
-											{chatImportDraft.fileName}
+											{chatImportDraft.fileName}{chatImportDraft.scope === 'folder' ? ' · 项目备份，仅可合并' : ''}
 										</div>
 										<div class="text-xs text-gray-500 dark:text-gray-400">
 											{$i18n.t('Source')}: {chatImportDraft.origin === 'openai'
@@ -1615,6 +1554,7 @@
 												type="button"
 												class={`${modeButtonBase} ${chatImportDraft.mode === 'merge' ? 'border-blue-200 bg-blue-50 text-blue-700 dark:border-blue-800/40 dark:bg-blue-950/20 dark:text-blue-300' : 'border-gray-200 bg-white text-gray-600 dark:border-gray-800/40 dark:bg-gray-900/40 dark:text-gray-300'}`}
 												on:click={() => {
+													if (!chatImportDraft) return;
 													chatImportDraft = {
 														...chatImportDraft,
 														mode: 'merge',
@@ -1626,9 +1566,11 @@
 											</button>
 											<button
 												type="button"
-												class={`${modeButtonBase} ${chatImportDraft.mode === 'replace' ? 'border-orange-200 bg-orange-50 text-orange-700 dark:border-orange-800/40 dark:bg-orange-950/20 dark:text-orange-300' : 'border-gray-200 bg-white text-gray-600 dark:border-gray-800/40 dark:bg-gray-900/40 dark:text-gray-300'}`}
+												disabled={chatImportDraft.scope === 'folder'}
+                                        title={chatImportDraft.scope === 'folder' ? '项目导出只含部分对话，只能合并。' : ''}
+                                        class={`${modeButtonBase} ${chatImportDraft.mode === 'replace' ? 'border-orange-200 bg-orange-50 text-orange-700 dark:border-orange-800/40 dark:bg-orange-950/20 dark:text-orange-300' : 'border-gray-200 bg-white text-gray-600 dark:border-gray-800/40 dark:bg-gray-900/40 dark:text-gray-300'}`}
 												on:click={() => {
-													chatImportDraft = { ...chatImportDraft, mode: 'replace' };
+													if (chatImportDraft) chatImportDraft = { ...chatImportDraft, mode: 'replace' };
 												}}
 											>
 												{$i18n.t('Replace current chats')}
@@ -1643,7 +1585,9 @@
 											{$i18n.t('Skipped {{count}} invalid entries during precheck.', {
 												count: chatImportDraft.invalidCount
 											})}
-										</div>
+										<div class="mt-1 max-h-24 overflow-auto">{chatImportDraft.rejected.join('、')}</div>
+                                        <label class="mt-2 flex items-center gap-2"><input type="checkbox" bind:checked={chatImportDraft.confirmPartial} />仅导入通过检查的对话，跳过以上条目</label>
+                                    </div>
 									{/if}
 
 									{#if chatImportDraft.mode === 'replace'}
@@ -1651,7 +1595,7 @@
 											class="rounded-xl border border-orange-200/70 bg-orange-50/80 px-3 py-2 space-y-2 dark:border-orange-800/40 dark:bg-orange-950/20"
 										>
 											<div class="text-xs font-medium text-orange-700 dark:text-orange-300">
-												{$i18n.t('This will replace all current chats for your account.')}
+												{$i18n.t('This will replace all current chats for your account.')} 旧的公开分享链接将失效。
 											</div>
 											<label
 												class="flex items-center gap-2 text-xs text-orange-700 dark:text-orange-300"
@@ -1659,7 +1603,7 @@
 												<input
 													type="checkbox"
 													class="rounded border-orange-300 text-orange-600 focus:ring-orange-200 dark:border-orange-700 dark:bg-gray-900"
-													bind:checked={chatImportDraft.confirmReplace}
+													disabled={operationStates.chatImport.phase === 'running'} bind:checked={chatImportDraft.confirmReplace}
 												/>
 												<span
 													>{$i18n.t(
@@ -1678,7 +1622,7 @@
 											class={chatImportDraft.mode === 'replace' ? btnWarn : btnNeutral}
 											type="button"
 											on:click={runChatImport}
-											disabled={operationStates.chatImport.phase === 'running'}
+											disabled={operationStates.chatImport.phase === 'running' || (chatImportDraft.invalidCount > 0 && !chatImportDraft.confirmPartial) || (chatImportDraft.mode === 'replace' && !chatImportDraft.confirmReplace)}
 										>
 											{$i18n.t(
 												chatImportDraft.mode === 'replace' ? 'Start restore' : 'Start import'

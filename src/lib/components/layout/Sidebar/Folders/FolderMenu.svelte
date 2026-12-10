@@ -76,7 +76,7 @@
 				}}
 			>
 				<Download strokeWidth="2" />
-				<div class="flex items-center">{$i18n.t('Export')}</div>
+				<div class="flex items-center">{tr('导出全部对话', 'Export all chats')}</div>
 			</DropdownMenu.Item>
 
 			<hr class="border-gray-100 dark:border-gray-800 my-1" />

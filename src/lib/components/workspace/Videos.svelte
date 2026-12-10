@@ -194,6 +194,8 @@
 	$: if (prepared && !idea.trim()) prepared = null;
 	// a newer pick wins over an older upload or length reading still going
 	let musicPick = 0;
+	let validatingMusic = '';
+	let musicRequest: AbortController | null = null;
 	const fileUrl = (id: string) => `${WEBUI_API_BASE_URL}/files/${encodeURIComponent(id)}/content`;
 
 	$: hermes = (($models ?? []) as any[]).find((m) => isHermesAgentModel(m, $config?.hermes_agent_model_ids)) ?? null;
@@ -280,6 +282,8 @@
 			? '正在增强需求…'
 		: uploading
 			? '附件还在上传'
+			: validatingMusic
+				? '正在检查 MP3，请稍候'
 			: music?.uploading
 				? (isMv ? '歌曲还在上传' : '背景音乐还在上传')
 				: isMv && !musicReady
@@ -329,7 +333,7 @@
 		try {
 			const files = attachments.filter(a => !a.uploading && isId(a.id)).map(({id, name, kind}) => ({id, name, kind}));
 			const song = music && !music.uploading && isId(music.id) ? {id: music.id, name: music.name, size: music.size, seconds: music.seconds} : null;
-			const missing = missingUploads || attachments.some(a => a.uploading) || !!music?.uploading;
+			const missing = missingUploads || attachments.some(a => a.uploading) || !!validatingMusic || !!music?.uploading;
 			if (!(ideaNote || idea || lyrics || scriptFeedback || prepared || files.length || missing || (song && song.id !== retainedMusicId))) {
 				if (lastWrittenDraft !== null) sessionStorage.removeItem(draftKey());
 				lastWrittenDraft = null;
@@ -406,14 +410,14 @@
 
 	/** ✨ 增强: the enhanced request into the box, to read and change before 开始制作. */
 	const enhance = async () => {
-		if (preparing || starting || checkingReceipt || launch || badReceipt || !sameOwner() || !idea.trim()) return;
+		if (validatingMusic || music?.uploading || preparing || starting || checkingReceipt || launch || badReceipt || !sameOwner() || !idea.trim()) return;
 		if ((await runPrep()) === 'failed' && prepJob?.error) toast.error(prepJob.error);
 	};
 
 	/** 「按意见改」: the writer revises the script in the box as the user asks. */
 	const reviseScript = async () => {
 		const feedback = scriptFeedback.trim();
-		if (preparing || starting || checkingReceipt || launch || badReceipt || !sameOwner() || !prepared || !feedback || !idea.trim()) return;
+		if (validatingMusic || music?.uploading || preparing || starting || checkingReceipt || launch || badReceipt || !sameOwner() || !prepared || !feedback || !idea.trim()) return;
 		const how = await runPrep({ draft: idea.trim().slice(0, 6000), feedback, previous: prepared.result });
 		if (how === 'done') {
 			scriptFeedback = '';
@@ -479,7 +483,7 @@
 	};
 
 	/** Whether the browser can play *src*, and its length when it says. */
-	const readAudio = (src: string, ms = 15_000): Promise<{ playable: boolean; seconds: number | null }> =>
+	const readAudio = (src: string, signal: AbortSignal, ms = 15_000): Promise<{ playable: boolean; seconds: number | null }> =>
 		new Promise((resolve) => {
 			if (typeof Audio === 'undefined') return resolve({ playable: true, seconds: null });
 			const audio = new Audio();
@@ -488,6 +492,7 @@
 				if (settled) return;
 				settled = true;
 				clearTimeout(timer);
+				signal.removeEventListener('abort', abort);
 				const seconds = playable && Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : null;
 				audio.onloadedmetadata = null;
 				audio.onerror = null;
@@ -495,51 +500,68 @@
 				audio.load?.();
 				resolve({ playable, seconds });
 			};
-			const timer = setTimeout(() => done(false), ms);
+			const abort = () => done(false);
+			const timer = setTimeout(abort, ms);
+			signal.addEventListener('abort', abort, { once: true });
+			if (signal.aborted) return abort();
 			audio.preload = 'metadata';
 			audio.onloadedmetadata = () => done(true);
 			audio.onerror = () => done(false);
 			audio.src = src;
 		});
 
-	const dropMusic = () => {
-		musicPick += 1;
+	const clearMusic = () => {
 		if (music?.url.startsWith('blob:')) URL.revokeObjectURL(music.url);
 		music = null;
 	};
 
-	/** A new MP3 from the computer: checked (MP3 by name, type and first bytes, ≤ 100 MB, plays in
-	 * the browser), then uploaded as is for Hermes to read on the host. */
+	const dropMusic = () => {
+		musicPick++;
+		musicRequest?.abort();
+		musicRequest = null;
+		validatingMusic = '';
+		clearMusic();
+	};
+	$: if (draftOwner && draftOwner !== $user?.id && (music || validatingMusic)) dropMusic();
+
+	/** Reserve the selection before the first await. An older read/upload cannot become the
+	 * current song, even if it finishes after a newer local or library selection. */
 	const uploadMusic = async (file: File | null | undefined) => {
-		if (!file) return;
-		const head = new Uint8Array(await file.slice(0, 4).arrayBuffer().catch(() => new ArrayBuffer(0)));
-		const problem = musicFileProblem(file, head);
-		if (problem) {
-			toast.error(problem);
-			return;
-		}
-		const local = URL.createObjectURL(file);
-		const { playable, seconds } = await readAudio(local);
-		if (!playable) {
-			URL.revokeObjectURL(local);
-			toast.error(`「${file.name}」放不出来，换一个 MP3 试试`);
-			return;
-		}
-		dropMusic();
-		const pick = musicPick;
-		const item: Music = { key: pick, id: '', name: file.name, size: file.size, seconds, url: local, uploading: true, progress: 0 };
-		music = item;
+		if (!file || !sameOwner()) return;
+		const pick = ++musicPick;
+		musicRequest?.abort();
+		if (music?.uploading) clearMusic();
+		const controller = (musicRequest = new AbortController());
+		const current = () => pick === musicPick && !destroyed && sameOwner();
+		validatingMusic = file.name || 'MP3';
+		let probeUrl = '';
 		try {
+			const head = new Uint8Array(await file.slice(0, 4).arrayBuffer().catch(() => new ArrayBuffer(0)));
+			if (!current()) return;
+			const problem = musicFileProblem(file, head);
+			if (problem) { toast.error(problem); return; }
+
+			probeUrl = URL.createObjectURL(file);
+			const { playable, seconds } = await readAudio(probeUrl, controller.signal);
+			if (!current()) return;
+			if (!playable) { toast.error(`「${file.name}」放不出来，换一个 MP3 试试`); return; }
+
+			clearMusic();
+			const item: Music = { key: pick, id: '', name: file.name, size: file.size, seconds, url: probeUrl, uploading: true, progress: 0 };
+			music = item;
+			probeUrl = ''; // preview ownership transferred to the selected item
+			validatingMusic = '';
 			const { file: stored } = await uploadFileReliably(localStorage.token, file, {
 				process: false,
+				signal: controller.signal,
 				onProgress: ({ percent }) => {
-					if (pick !== musicPick || item.progress === percent) return;
+					if (!current() || item.progress === percent) return;
 					item.progress = percent;
 					music = item;
 				}
 			});
+			if (!current()) return;
 			if (!stored?.id) throw new Error('upload failed');
-			if (pick !== musicPick) return; // removed or replaced meanwhile
 			item.id = stored.id;
 			item.uploading = false;
 			delete item.progress;
@@ -548,11 +570,16 @@
 				{ id: stored.id, name: file.name, size: file.size, createdAt: Date.now() },
 				...recentMusic.filter((m) => m.id !== stored.id)
 			];
-		} catch (error) {
-			console.warn('video studio music upload failed', error);
-			if (pick !== musicPick) return;
-			dropMusic();
+		} catch {
+			if (!current()) return;
+			if (music?.key === pick) clearMusic();
 			toast.error(`「${file.name}」上传失败`);
+		} finally {
+			if (probeUrl) URL.revokeObjectURL(probeUrl);
+			if (musicRequest === controller) {
+				validatingMusic = '';
+				musicRequest = null;
+			}
 		}
 	};
 
@@ -583,6 +610,7 @@
 	const onMusicError = (key: number) => {
 		if (!music || music.key !== key || music.url.startsWith('blob:')) return;
 		const name = music.name;
+		if (validatingMusic) { clearMusic(); return; }
 		dropMusic();
 		toast.error(`「${name}」读不出来，换一首或重新上传`);
 	};
@@ -731,7 +759,7 @@
 	}
 
 	const start = async () => {
-		if (!sameOwner() || starting || checkingReceipt) return;
+		if (validatingMusic || music?.uploading || !sameOwner() || starting || checkingReceipt) return;
 		syncLaunch();
 		// Enter/Ctrl+Enter on an edited draft must not resend an older submission.
 		if (badReceipt || launch) return;
@@ -1095,7 +1123,7 @@
 	});
 
 	const discardDraft = () => {
-		if (preparing || starting || uploading || music?.uploading) return;
+		if (preparing || starting || uploading || validatingMusic || music?.uploading) return;
 		ideaNote = idea = lyrics = scriptFeedback = '';
 		prepared = origin = null;
 		prepJob = null;
@@ -1218,7 +1246,7 @@
 		clearModeDraft('video');
 		if (searchTimer) clearTimeout(searchTimer);
 		attachments.forEach((a) => a.preview?.startsWith('blob:') && URL.revokeObjectURL(a.preview));
-		if (music?.url.startsWith('blob:')) URL.revokeObjectURL(music.url);
+		dropMusic();
 	});
 
 	// option pills: the same selected-state language as every mode page (starcore.css: the mode's
@@ -1353,12 +1381,12 @@
 
 			{#if restoredDraft}
 				<p class="px-4 text-xs text-gray-500" data-video-draft-restored>已恢复本标签页的剧本草稿。
-					<button type="button" disabled={preparing || starting || uploading || music?.uploading} on:click={() => (discardOpen = true)}>丢弃草稿</button>
+					<button type="button" disabled={preparing || starting || uploading || !!validatingMusic || music?.uploading} on:click={() => (discardOpen = true)}>丢弃草稿</button>
 				</p>
 			{/if}
 			{#if incomingChoice}
 				<p class="px-4 text-xs">收到转交内容，是否替换当前草稿？
-					<button type="button" disabled={preparing || starting || uploading || music?.uploading} on:click={() => incomingChoice && useIncoming(incomingChoice)}>替换草稿</button>
+					<button type="button" disabled={preparing || starting || uploading || !!validatingMusic || music?.uploading} on:click={() => incomingChoice && useIncoming(incomingChoice)}>替换草稿</button>
 					<button type="button" on:click={() => (incomingChoice = null)}>保留当前草稿</button>
 				</p>
 			{/if}
@@ -1407,7 +1435,7 @@
 						<button
 							type="button"
 							class="sc-opt shrink-0 justify-center !py-1.5"
-							disabled={!scriptFeedback.trim() || starting}
+							disabled={!scriptFeedback.trim() || starting || !!validatingMusic || music?.uploading}
 							on:click={reviseScript}
 							data-video-script-revise
 						>
@@ -1476,7 +1504,7 @@
 					<button
 						type="button"
 						class="sc-opt"
-						disabled={preparing || starting || !!launch || badReceipt}
+						disabled={preparing || starting || !!validatingMusic || music?.uploading || !!launch || badReceipt}
 						title="按「视频剧本流程」（设置 → 界面 → 对话）把需求写成剧本（需要时先联网查资料、先交给精答或讨论），写好的放回这里"
 						on:click={enhance}
 						data-video-enhance
@@ -1587,6 +1615,7 @@
 						{/if}
 					</svelte:fragment>
 					<div class="dk-panel-body space-y-3">
+						{#if validatingMusic}<p role="status" class="text-xs text-gray-500">正在检查 {validatingMusic}…</p>{/if}
 						{#if music}
 							{@const key = music.key}
 							<div class="vs-track" data-video-music-picked={music.id || 'uploading'}>

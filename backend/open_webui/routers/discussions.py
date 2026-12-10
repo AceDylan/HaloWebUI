@@ -70,6 +70,8 @@ class CreateForm(BaseModel):
 
 
 class AskForm(BaseModel):
+    # The last ask shown to this client, so replaying an old draft cannot append twice.
+    parent_ask_id: Optional[str] = None
     question: str
     rounds: Optional[int] = None
     files: list[str] = []
@@ -1375,15 +1377,18 @@ async def ask_again(request: Request, chat_id: str, form: AskForm, user=Depends(
     chat = _own(chat_id, user)
     if chat_id in LIVE:
         raise HTTPException(status_code=409, detail="讨论还在进行，等它结束或先停止")
-    _check_capacity(user)
-    _settle_interrupted(chat)
-    chat = _own(chat_id, user)
-    setup = _setup_of(chat)
+    old_ids = ((chat.chat or {}).get(CHAT_KEY) or {}).get("asks") or []
+    expected = form.parent_ask_id if form.parent_ask_id is not None else (old_ids[-1] if old_ids else None)
     models_map, ambiguous = await _models(request, user)
-    # the models may have gone away since the discussion started: the moderator's model sits in
-    swaps = _stand_in(setup, models_map, ambiguous, user)
-
     files = await asyncio.to_thread(_load_files, form.files, user)
+    # Recheck owner, latest history, worker and capacity after ALL awaits. No yield from
+    # here through append and startup. Even a worker that already finished changed the parent.
+    chat, last = _last_settled_ask(chat_id, user)
+    if last.get("id") != expected:
+        raise HTTPException(status_code=409, detail="讨论已有新的追问；草稿未发送，请查看最新内容再决定")
+    _check_capacity(user)
+    setup = _setup_of(chat)
+    swaps = _stand_in(setup, models_map, ambiguous, user)
     data = dict((chat.chat or {}).get(CHAT_KEY) or {})
     if swaps:
         data.update({"seats": setup["seats"], "moderator": setup["moderator"]})
@@ -1464,11 +1469,12 @@ def _last_settled_ask(chat_id: str, user) -> tuple[Any, dict]:
 @router.post("/{chat_id}/conclude")
 async def conclude_now(request: Request, chat_id: str, user=Depends(get_verified_user)):
     """Write the conclusion from what was said (after a stop, an error or an interruption)."""
+    _own(chat_id, user)
+    await _models(request, user)
     chat, ask = _last_settled_ask(chat_id, user)
     if not any(turn.get("status") == "done" for turn in ask.get("turns") or []):
         raise HTTPException(status_code=400, detail="还没有任何人发言，没法总结")
     _check_capacity(user)
-    await _models(request, user)
     ask = dict(ask)
     ask.update({"status": "concluding", "endedAt": None, "error": None})
     _start(request, user, chat, ask, history=_history(chat, ask["id"]), conclude_only=True)
@@ -1478,6 +1484,8 @@ async def conclude_now(request: Request, chat_id: str, user=Depends(get_verified
 @router.post("/{chat_id}/continue")
 async def continue_discussion(request: Request, chat_id: str, user=Depends(get_verified_user)):
     """One more round on the last question, then a fresh conclusion."""
+    _own(chat_id, user)
+    models_map, ambiguous = await _models(request, user)
     chat, ask = _last_settled_ask(chat_id, user)
     if not ask.get("seats"):
         raise HTTPException(status_code=400, detail="主持人还没安排好席位；点「从停下的地方继续」")
@@ -1487,7 +1495,6 @@ async def continue_discussion(request: Request, chat_id: str, user=Depends(get_v
     if done_rounds >= room.MAX_ROUNDS + 2:
         raise HTTPException(status_code=400, detail="这一问已经讨论很多轮了；可以追问")
     _check_capacity(user)
-    models_map, ambiguous = await _models(request, user)
     ask = deepcopy(ask)
     chat = _swap_gone(chat, ask, models_map, ambiguous, user)
     # drop turns of an unfinished round: it is run again from the start
@@ -1508,6 +1515,8 @@ async def continue_discussion(request: Request, chat_id: str, user=Depends(get_v
 async def resume_discussion(request: Request, chat_id: str, user=Depends(get_verified_user)):
     """Pick the last question up where it failed, stopped or was cut off: the unfinished turns of
     the last round reached run again, then the rounds still to come, then the conclusion."""
+    _own(chat_id, user)
+    models_map, ambiguous = await _models(request, user)
     chat, ask = _last_settled_ask(chat_id, user)
     turns = ask.get("turns") or []
     finished = (
@@ -1517,7 +1526,6 @@ async def resume_discussion(request: Request, chat_id: str, user=Depends(get_ver
     if ask.get("status") == "done" or finished:
         raise HTTPException(status_code=400, detail="这一问已经完成；可以追问或再讨论一轮")
     _check_capacity(user)
-    models_map, ambiguous = await _models(request, user)
     ask = deepcopy(ask)
     chat = _swap_gone(chat, ask, models_map, ambiguous, user)
     ask.update({"status": "running", "endedAt": None, "error": None})
@@ -1528,6 +1536,8 @@ async def resume_discussion(request: Request, chat_id: str, user=Depends(get_ver
 @router.post("/{chat_id}/retry")
 async def retry_turn(request: Request, chat_id: str, form: RetryForm, user=Depends(get_verified_user)):
     """Run one seat's failed or stopped turn again, then a fresh conclusion."""
+    _own(chat_id, user)
+    models_map, ambiguous = await _models(request, user)
     chat, ask = _last_settled_ask(chat_id, user)
     turn = next((t for t in ask.get("turns") or [] if t.get("id") == form.turn), None)
     if turn is None:
@@ -1535,7 +1545,6 @@ async def retry_turn(request: Request, chat_id: str, form: RetryForm, user=Depen
     if turn.get("status") not in {"error", "stopped"}:
         raise HTTPException(status_code=400, detail="这段发言已经完成")
     _check_capacity(user)
-    models_map, ambiguous = await _models(request, user)
     ask = deepcopy(ask)
     chat = _swap_gone(chat, ask, models_map, ambiguous, user)
     ask.update({"status": "running", "endedAt": None, "error": None})

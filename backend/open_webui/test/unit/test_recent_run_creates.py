@@ -1,9 +1,10 @@
 """Exercise both HTTP create endpoints against isolated SQLite; never call a model or a vault."""
+import asyncio
 from contextlib import contextmanager
 from types import SimpleNamespace
 
 import pytest
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
@@ -191,3 +192,44 @@ def test_no_receipt_does_not_guess_at_older_chat(env, kind):
     api._recent.clear()
     assert client.post(f"/{kind}/", json=BASE[kind]).json()["id"] != first
     assert len(starts) == 2
+
+def test_simultaneous_followups_never_overwrite_history_or_start_two_workers(env, monkeypatch):
+    client, starts, user = env
+    detail = client.post("/discussions/", json=BASE["discussions"]).json()
+    cid, parent = detail["id"], detail["asks"][0]["id"]
+    discussions.LIVE.pop(cid)
+    starts.clear()
+    monkeypatch.setattr(discussions, "_stand_in", lambda *args: [])
+
+    async def scenario():
+        # Two requests read a settled thread. One finishes preparing AND its worker finishes
+        # before the other's model lookup returns: checking LIVE alone still loses history.
+        readiness, release = asyncio.Event(), asyncio.Event()
+        async def catalog(*_):
+            if not readiness.is_set():
+                readiness.set()
+                await release.wait()
+            return {}, set()
+        monkeypatch.setattr(discussions, "_models", catalog)
+        def send(question):
+            return discussions.ask_again(None, cid, discussions.AskForm(question=question), user)
+        slow = asyncio.create_task(send("draft A"))
+        await readiness.wait()
+        try:
+            winner = await send("draft B")
+            assert winner["asks"][-1]["question"] == "draft B"
+            discussions.LIVE.pop(cid)
+        finally:
+            release.set()
+        with pytest.raises(HTTPException) as rejected:
+            await slow
+        assert rejected.value.status_code == 409
+    asyncio.run(scenario())
+    assert starts == [cid]
+    detail = client.get(f"/discussions/{cid}").json()
+    assert [a["question"] for a in detail["asks"]] == ["问题", "draft B"]
+    messages = chats.Chats.get_chat_by_id(cid).chat["history"]["messages"]
+    assert len(messages) == 4 and messages[parent]["childrenIds"] == [detail["asks"][-1]["userMessageId"]]
+    # A delayed replay from another tab must not act as an intentional new follow-up.
+    old = client.post(f"/discussions/{cid}/ask", json={"question": "draft A", "parent_ask_id": parent})
+    assert old.status_code == 409 and starts == [cid]

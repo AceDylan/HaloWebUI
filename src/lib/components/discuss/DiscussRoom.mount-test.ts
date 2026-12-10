@@ -406,6 +406,26 @@ describe('DiscussRoom', () => {
 		expect(api.askDiscussion.mock.calls[0].slice(1, 3)).toEqual(['chat1', '那备份呢？']);
 		expect(target.textContent).toContain('追问 1');
 	}, 90000);
+	it('keeps a 409 follow-up draft and never resubmits it as an interjection', async () => {
+		const first = { ...runningAsk(), status: 'done' };
+		api.getDiscussion.mockResolvedValueOnce(discussion(first)).mockResolvedValue({
+			...discussion(first), running: true, asks: [first, { ...runningAsk(), id: 'other-tab' }]
+		});
+		api.askDiscussion.mockRejectedValue({ status: 409, message: '讨论已有新的追问' });
+		const target = await mount();
+		await until(() => !!target.querySelector('[data-discuss-input]'));
+		const box = target.querySelector('[data-discuss-input]') as any;
+		box.value = '我自己的追问';
+		box.dispatchEvent(new (globalThis as any).Event('input'));
+		submit(target);
+		await until(() => target.querySelectorAll('[data-discuss-ask]').length === 2);
+		expect(api.askDiscussion).toHaveBeenCalledWith('t', 'chat1', '我自己的追问', undefined, first.id);
+		expect(box.value).toBe('我自己的追问');
+		expect(target.querySelector('[data-discuss-send]')!.hasAttribute('disabled')).toBe(true);
+		submit(target);
+		expect(api.interjectDiscussion).not.toHaveBeenCalled();
+	});
+
 	it('each question has its console: earlier ones folded to the rail, the latest with its controls', async () => {
 		const first = {
 			...runningAsk(),

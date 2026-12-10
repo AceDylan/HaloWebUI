@@ -354,8 +354,8 @@ export const createDiscussion = (
 export const getDiscussion = (token: string, chatId: string) =>
 	request<Discussion>(token, 'GET', `/${id(chatId)}`);
 
-export const askDiscussion = (token: string, chatId: string, question: string, rounds?: number) =>
-	request<Discussion>(token, 'POST', `/${id(chatId)}/ask`, { question, rounds: rounds ?? null });
+export const askDiscussion = (token: string, chatId: string, question: string, rounds?: number, parentAskId?: string) =>
+	request<Discussion>(token, 'POST', `/${id(chatId)}/ask`, { question, rounds: rounds ?? null, parent_ask_id: parentAskId });
 
 export const interjectDiscussion = (token: string, chatId: string, text: string) =>
 	request<{ ok: boolean }>(token, 'POST', `/${id(chatId)}/interject`, { text });

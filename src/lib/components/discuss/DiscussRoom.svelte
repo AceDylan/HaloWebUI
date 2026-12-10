@@ -75,6 +75,8 @@
 	let asks: DiscussAsk[] = [];
 	let loadError = '';
 	let input = '';
+	let heldFollowup = false;
+	$: if (!input) heldFollowup = false;
 	let busy = false;
 	let scroller: HTMLDivElement;
 	let follow = true;
@@ -325,21 +327,25 @@
 	});
 
 	const submit = async () => {
-		const text = input.trim();
+		const draft = input;
+		const text = draft.trim();
 		if (!text || busy) return;
 		if (liveNow) {
-			if (concluding) return;
+			if (concluding || heldFollowup) return;
 			const res = await run(() => interjectDiscussion(localStorage.token, chatId, text), '已插话：下一轮的发言和主持人都会看到');
-			if (res) input = '';
+			if (res && input === draft) input = '';
 			return;
 		}
-		const res = await run(() => askDiscussion(localStorage.token, chatId, text));
-		if (res) {
-			input = '';
-			follow = true;
-			await tick();
-			scrollToBottom();
+		heldFollowup = true;
+		const res = await run(() => askDiscussion(localStorage.token, chatId, text, undefined, last?.id));
+		if (!res) {
+			await load(); // keep the draft; never silently turn a rejected follow-up into an interjection
+			return;
 		}
+		if (input === draft) input = '';
+		follow = true;
+		await tick();
+		scrollToBottom();
 	};
 
 	const stop = () => run(() => stopDiscussion(localStorage.token, chatId), '已停止');
@@ -888,10 +894,10 @@
 						bind:this={inputEl}
 						bind:value={input}
 						rows="1"
-						maxlength={liveNow ? 1000 : 8000}
+						maxlength={liveNow && !heldFollowup ? 1000 : 8000}
 						disabled={concluding}
 						class="tm-scroll max-h-40 min-w-0 flex-1 resize-none bg-transparent py-1.5 text-[14px] leading-relaxed text-gray-900 outline-none placeholder:text-gray-400 disabled:opacity-60 dark:text-gray-100 dark:placeholder:text-gray-500"
-						placeholder={concluding
+						placeholder={heldFollowup && liveNow ? '追问草稿已保留，等当前讨论结束后可发送' : concluding
 							? '主持人正在写结论…'
 							: liveNow
 								? '插话：补充信息或要求，下一轮的发言会看到'
@@ -916,8 +922,8 @@
 							><span class="size-2.5 rounded-[2px] bg-current" aria-hidden="true" />停止</button
 						>
 					{/if}
-					<button type="submit" class="tm-btn-primary shrink-0 !px-3.5" disabled={busy || !input.trim() || concluding} data-discuss-send>
-						{liveNow ? '插话' : '追问'}
+					<button type="submit" class="tm-btn-primary shrink-0 !px-3.5" disabled={busy || !input.trim() || concluding || (heldFollowup && liveNow)} data-discuss-send>
+						{liveNow && !heldFollowup ? '插话' : '追问'}
 					</button>
 				</form>
 			</div>

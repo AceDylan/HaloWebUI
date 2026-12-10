@@ -21,11 +21,12 @@ import shlex
 import subprocess
 import threading
 import time
+from functools import partial
 from pathlib import Path
 from typing import Any, Callable, Optional
 from urllib.parse import urlencode
 
-from . import projects, release_repair, vault_archive
+from . import gateway_release, projects, release_repair, vault_archive
 from .common import TEAM_EVENT_TASK, append_event, board_conn, logger, now, read_team, redact, update_team
 
 CI_POLL_INTERVAL = 15
@@ -827,6 +828,26 @@ def _remote_contains(project: dict, sha: str) -> bool:
     return projects.git(repo, "merge-base", "--is-ancestor", sha, remote, timeout=30).returncode == 0
 
 
+def _restart_matches(profile: dict, paths: list) -> list:
+    return [prefix for prefix in profile.get("restart_gateway_paths") or []
+            if any(path.startswith(prefix) for path in paths)]
+
+
+def _record_touched(slug: str, profile: dict, paths: list) -> None:
+    # Only the human-facing sample is capped; persist decisions from the entire diff for resume.
+    _update_deploy(slug, lambda d: d.update(touched_files=paths[:80],
+                                           restart_path_matches=_restart_matches(profile, paths)))
+
+
+_GATEWAY_NOTES = {
+    "pending": "当前网关尚未加载本次插件，通知后将重新核对线上版本并请求平滑重载",
+    "requested": "已请求 Hermes 网关平滑重载，尚未确认加载完成",
+    "source-mismatch": "磁盘插件与线上提交不一致，未重载；请核对后重新发布",
+    "unverified": "未能核实插件或提交重载请求，请核对 Hermes 网关",
+    "superseded": "线上版本已更新，本次未重载网关",
+}
+
+
 def _merge_and_push(slug: str, team: dict, profile: dict, codex_review: bool) -> tuple[str, list]:
     project = team["project"]
     repo, branch, base_branch = (project[k] for k in ("path", "branch", "base_branch"))
@@ -834,7 +855,7 @@ def _merge_and_push(slug: str, team: dict, profile: dict, codex_review: bool) ->
     # 0. The review before release (交付前独立审查: up to N rounds + fixes, optional)
     if codex_review:
         before_review = projects.changed_paths(team) or []
-        _update_deploy(slug, lambda d: d.update({"touched_files": before_review[:80]}))
+        _record_touched(slug, profile, before_review)
         info_pre = projects.changes(team)
         if info_pre.get("merged"):
             _set_step(slug, "review", "done", "分支已合并，跳过审查")
@@ -845,7 +866,7 @@ def _merge_and_push(slug: str, team: dict, profile: dict, codex_review: bool) ->
 
     # Record touched paths before merge/cleanup so we know if plugin files changed.
     touched = projects.changed_paths(team) or []
-    _update_deploy(slug, lambda d: d.update({"touched_files": touched[:80]}))
+    _record_touched(slug, profile, touched)
 
     # 1. Merge
     _set_step(slug, "merge", "running", f"合并 {branch} 到 {base_branch}")
@@ -875,6 +896,8 @@ def _merge_and_push(slug: str, team: dict, profile: dict, codex_review: bool) ->
 def _run_ship(slug: str, profile: dict, by: str, cleanup: bool, codex_review: bool = False, resume: bool = False) -> None:
     started = now()
     need_gateway_restart = False
+    host_gateway = None
+    gateway_state = ""
     defer_archive = False
     try:
         team = read_team(slug)
@@ -892,12 +915,15 @@ def _run_ship(slug: str, profile: dict, by: str, cleanup: bool, codex_review: bo
             pushed_before = bool(re.fullmatch(r"[0-9a-f]{40}", sha)) and _remote_contains(project, sha)
         if pushed_before:
             _update_deploy(slug, lambda d: d.update(sha=sha))
-            touched = entry.get("touched_files") or []
+            matches = entry.get("restart_path_matches")
+            if not isinstance(matches, list):  # before the full-path decision was persisted
+                matches = _restart_matches(profile, entry.get("touched_files") or [])
             _set_step(slug, "merge", "done", f"核对目标提交 {sha[:8]}")
             _set_step(slug, "push", "done", f"origin/{base_branch} 已包含 {sha[:8]}")
         else:
             # Fresh, or interrupted before the merge reached origin: merge and push skip what already happened.
             sha, touched = _merge_and_push(slug, team, profile, codex_review)
+            matches = _restart_matches(profile, touched)
             if resume and not _remote_contains(project, sha):
                 raise projects.ProjectError(409, f"origin/{base_branch} 不包含 {sha[:8]}，请核对推送记录")
 
@@ -927,23 +953,30 @@ def _run_ship(slug: str, profile: dict, by: str, cleanup: bool, codex_review: bo
                 _run_deploy_command(slug, repo, sha, base_branch, branch, profile, ci_run_id=ci_run_id)
             _set_step(slug, "deploy", "done", "已由更新版本包含，未切换" if contained else "部署完成")
 
-        # The new plugin is live on disk from here, whatever the remaining steps say.
-        need_gateway_restart = not contained and any(
-            p.startswith(pref) for pref in profile.get("restart_gateway_paths") or [] for p in touched
-        )
-        defer_archive = need_gateway_restart and os.environ.get("HALO_TEAMS_NO_GATEWAY_RESTART") != "1"
+        # Custom, non-host recipes retain their path-triggered reload. The managed
+        # host compares the actual loaded subtree even if only another board touched it.
+        managed = _host_deploy(profile)
+        prefixes = profile.get("restart_gateway_paths") or []
+        if managed and prefixes and not contained:
+            canonical = [p for p in prefixes if p.rstrip("/") == gateway_release.PLUGIN]
+            extra_change = any(p in prefixes and p not in canonical for p in matches)
+            if canonical or extra_change:
+                host_gateway = partial(gateway_release.reconcile, repo, sha, HALOWEBUI_DEPLOY_SCRIPT,
+                                       track_plugin=bool(canonical), extra_change=extra_change)
+        elif not managed:
+            need_gateway_restart = bool(matches)
+            defer_archive = need_gateway_restart and os.environ.get("HALO_TEAMS_NO_GATEWAY_RESTART") != "1"
 
         # 5. Online verification (optional)
         if profile.get("verify_command"):
             _set_step(slug, "verify", "running", "正在核实线上状态")
-            if _host_deploy(profile):
-                # Another board may have overtaken this release after its deploy step.
-                # If verification cannot establish the live state, do not restart a gateway.
-                restart_if_current, defer_if_current = need_gateway_restart, defer_archive
-                need_gateway_restart = defer_archive = False
-                if not _host_release(slug, repo, sha, base_branch, branch, verify=True,
-                                     timeout=DEFAULT_VERIFY_TIMEOUT, ci_run_id=ci_run_id):
-                    need_gateway_restart, defer_archive = restart_if_current, defer_if_current
+            if managed and _host_release(slug, repo, sha, base_branch, branch, verify=True,
+                                         timeout=DEFAULT_VERIFY_TIMEOUT, ci_run_id=ci_run_id):
+                host_gateway = None  # A newer board won between deploy and verify.
+        if host_gateway:
+            gateway_state = host_gateway()
+            need_gateway_restart = defer_archive = gateway_state == "pending"
+        if profile.get("verify_command"):
             _run_verify_command(slug, repo, sha, base_branch, branch, profile)
             _set_step(slug, "verify", "done", "线上核实通过")
 
@@ -966,6 +999,8 @@ def _run_ship(slug: str, profile: dict, by: str, cleanup: bool, codex_review: bo
 
         finished = now()
         note = "检测到协作台插件改动，将在数秒后平滑重启 Hermes 网关加载新版插件" if defer_archive else ""
+        if host_gateway:
+            note = _GATEWAY_NOTES.get(gateway_state, "")
         _update_deploy(slug, lambda d: d.update({
             "status": "succeeded",
             "step": "done",
@@ -987,9 +1022,15 @@ def _run_ship(slug: str, profile: dict, by: str, cleanup: bool, codex_review: bo
         try:
             _mark_attempt(slug)
             _notify_finished(slug, defer_archive=defer_archive)
-            if (need_gateway_restart and not _schedule_gateway_restart() and defer_archive
-                    and vault_archive.release_deferred(slug)):
-                vault_archive.run_bounded(slug)
+            if need_gateway_restart:
+                if host_gateway:
+                    gateway_state = host_gateway(dispatch=True)
+                    scheduled = gateway_state == "requested"
+                    _update_deploy(slug, lambda d: d.update(note=_GATEWAY_NOTES.get(gateway_state, "")))
+                else:
+                    scheduled = _schedule_gateway_restart()
+                if not scheduled and defer_archive and vault_archive.release_deferred(slug):
+                    vault_archive.run_bounded(slug)
         finally:
             with _lock:
                 _inflight.discard(slug)

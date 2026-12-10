@@ -5,6 +5,7 @@ cd "$(dirname "$0")/.."
 python -m pytest -q -p no:cacheprovider scripts/tests/test_host_deploy.py
 cd integrations/hermes-plugin/halowebui-teams
 exec python -m pytest -q -p no:cacheprovider \
+    tests/test_gateway_release.py \
     tests/test_deploy_recovery.py \
     tests/test_local_inspect.py \
     tests/test_log_polling.py \

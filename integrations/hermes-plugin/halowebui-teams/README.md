@@ -239,6 +239,14 @@ hermes gateway restart
 `auto_decompose: false` because a task that keeps getting blocked lands in `triage`, and the
 gateway would otherwise ask a model to split it into new tasks on the team's board.
 
+For the built-in HaloWebUI release recipe the gateway records its plugin Git tree when
+it loads. The board that actually serves the verified SHA compares that tree with its
+release, even when a different board made the plugin change. Before requesting a reload
+it checks the live SHA again under the host deploy lock. A dirty plugin checkout or
+one already containing a different tree must be reconciled first; the board records a
+note and does not reload it. A reload request is not confirmation of loading. On first
+upgrade from a gateway without this check, reload the gateway once to start tracking.
+
 Environment knobs: `HALO_TEAMS_BRIDGE=0` (no bridge loop), `HALO_TEAMS_BRIDGE_INTERVAL`
 (8 s), `HALO_TEAMS_RUNNER_MAX` (1 concurrent member per runner kind; old name `HALO_TEAMS_RECLAUDE_MAX`), `HALO_TEAMS_WORKSPACE_ROOT`
 (`/root/work/agent-teams`), `HALO_TEAMS_NATIVE_MAX_RUNTIME` (3600 s per Hermes attempt),

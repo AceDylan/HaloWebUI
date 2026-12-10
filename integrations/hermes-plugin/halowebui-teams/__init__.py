@@ -6,6 +6,8 @@ from typing import Any
 
 
 def register(ctx: Any) -> None:
+    # Snapshot the installed plugin before loading handlers, not when a team deploys.
+    from . import gateway_release  # noqa: F401
     from . import api, hooks, local_inspect, remote, tg, gallery
 
     ctx.register_hook("image_generated", gallery.on_image_generated)

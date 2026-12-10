@@ -549,6 +549,10 @@ async def cancel(team_id: str, user=Depends(get_verified_user)):
 
 
 def _cancel(team, user):
+    if team.status == "start_failed":
+        recovered = team_repeat.recover_legacy_start(team, (team.meta or {}).get("schedule_id"))
+        if recovered is None or recovered.status != "start_failed":
+            raise HTTPException(status_code=409, detail="原协作启动结果待核实，不能仅在本地取消；请刷新后查看状态")
     updated = AgentTeams.update(team.id, user.id, expect_status=("planning", "plan_ready", "plan_failed", "start_failed"),
                                 status="cancelled")
     if updated is None:

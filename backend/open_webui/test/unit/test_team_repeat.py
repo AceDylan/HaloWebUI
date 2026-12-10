@@ -569,9 +569,9 @@ def test_project_repeat_inherits_explicit_deploy_switch_manual_and_scheduled(her
         assert ("auto_deploy" in meta) == (enabled is not None)
 
 
-@pytest.mark.parametrize("legacy", [False, True])
-def test_accepted_post_with_lost_ack_blocks_new_ids_until_original_board_finishes(hermes, monkeypatch, legacy):
-    uid = f"sched-lost-ack-{legacy}"
+@pytest.mark.parametrize("initial", ["new", "legacy-failed", "legacy-cancelled", "legacy-cancel-click"])
+def test_accepted_post_with_lost_ack_blocks_new_ids_until_original_board_finishes(hermes, monkeypatch, initial):
+    uid = f"sched-lost-ack-{initial}"
     src, schedule = _schedule(uid, 1000)
     posted, reads = [], []
     board = {}
@@ -591,9 +591,15 @@ def test_accepted_post_with_lost_ack_blocks_new_ids_until_original_board_finishe
     assert not asyncio.run(team_repeat.run_schedule(None, schedule, 1000))
     first, = posted
     assert AgentTeams.get(first, uid).status == "starting"
-    if legacy:
-        AgentTeams.update(first, uid, status="start_failed", error="启动失败：旧版本遗留记录")
     client = _client(uid)
+    if initial != "new":
+        AgentTeams.update(first, uid, status="start_failed", error="启动失败：旧版本遗留记录")
+    if initial == "legacy-cancelled":
+        # Persisted by a previous version's local-only cancel, not an upstream stop.
+        AgentTeams.update(first, uid, status="cancelled")
+    elif initial == "legacy-cancel-click":
+        assert client.post(f"/api/v1/teams/{first}/cancel").status_code == 409
+        assert AgentTeams.get(first, uid).status == "starting" and not reads
     def receipts():
         return client.get("/api/v1/teams/schedules").json()["schedules"][0]["occurrences"]
     def next_tick():
@@ -619,8 +625,9 @@ def test_accepted_post_with_lost_ack_blocks_new_ids_until_original_board_finishe
 
 
 @pytest.mark.parametrize("reply", ["offline", "absent", "partial", "malformed", "different-id"])
-def test_unverified_original_board_stays_pending_across_due_ticks_even_when_stale(hermes, monkeypatch, reply):
-    uid = f"sched-unverified-{reply}"
+@pytest.mark.parametrize("legacy_cancelled", [False, True])
+def test_unverified_original_board_stays_pending_across_due_ticks_even_when_stale(hermes, monkeypatch, reply, legacy_cancelled):
+    uid = f"sched-unverified-{reply}-{legacy_cancelled}"
     src, schedule = _schedule(uid, 1000)
     writes, reads = [], []
 
@@ -638,6 +645,8 @@ def test_unverified_original_board_stays_pending_across_due_ticks_even_when_stal
     monkeypatch.setattr(teams_utils, "hermes_call", transport)
     assert not asyncio.run(team_repeat.run_schedule(None, schedule, 1000))
     original, = writes
+    if legacy_cancelled:
+        AgentTeams.update(original, uid, status="cancelled")
     with engine.begin() as conn:
         conn.execute(sa.text("UPDATE agent_team SET updated_at = 1 WHERE id = :team"), {"team": original})
     for _ in range(2):
@@ -673,6 +682,9 @@ def test_definite_start_failure_does_not_hold_next_occurrence(hermes, monkeypatc
     current = AgentTeamSchedules.get_for_team(src.id, uid)
     first = AgentTeams.get(current.last_team_id, uid)
     assert first.status == "start_failed" and AgentTeamSchedules.histories(uid)[schedule.id][0]["outcome"] == "failed"
+    if failure == "refusal":  # cancelling a definite rejection still doesn't require a board lookup
+        response = _client(uid).post(f"/api/v1/teams/{first.id}/cancel")
+        assert response.status_code == 200 and response.json()["status"] == "cancelled"
     new = asyncio.run(team_repeat.run_schedule(None, current, current.next_run_at))
     assert new and new.id != first.id and new.status == "running"
     assert posted == ([new.id] if failure == "preflight" else [first.id, new.id])

@@ -164,6 +164,18 @@ def busy(team: Optional[AgentTeamModel]) -> bool:
     return team is not None and bucket_of(team.status, team.phase) in ("active", "review")
 
 
+def recover_legacy_start(team: AgentTeamModel, schedule_id: Optional[str]) -> Optional[AgentTeamModel]:
+    """Older clients could cancel an apparent start failure without contacting Hermes.
+    An unknown receipt is still tied to that original board; a definitive failure isn't."""
+    legacy_states = ("start_failed", "cancelled")
+    if (not schedule_id or team.status not in legacy_states
+            or AgentTeamSchedules.run_outcome(schedule_id, team.id) != "unknown"):
+        return team
+    return (AgentTeams.update(team.id, team.user_id, expect_status=legacy_states,
+                              status="starting", error="上次启动结果待核实")
+            or AgentTeams.get(team.id, team.user_id))
+
+
 async def _previous_skip_reason(app, user, previous: Optional[AgentTeamModel], *,
                                 missing_run_id: Optional[str] = None) -> Optional[str]:
     if not missing_run_id and not busy(previous):
@@ -238,17 +250,12 @@ async def run_schedule(app, schedule: AgentTeamScheduleModel, now: int) -> Optio
             finish("skipped", "定时已变更，这次跳过")
             return None
         previous = AgentTeams.get(current.last_team_id, schedule.user_id) if current.last_team_id else None
-        # Before this fix, lost POST acknowledgments were recorded as start_failed locally,
-        # despite the durable receipt being unknown. Recover those identities on first use.
+        if previous:
+            previous = recover_legacy_start(previous, current.id)
         missing_run_id = None
-        if current.last_team_id and (not previous or previous.status == "start_failed"):
-            outcome = AgentTeamSchedules.run_outcome(schedule.id, current.last_team_id)
-            if previous and outcome == "unknown":
-                previous = (AgentTeams.update(previous.id, schedule.user_id, expect_status=("start_failed",),
-                                              status="starting", error="上次启动结果待核实")
-                            or AgentTeams.get(previous.id, schedule.user_id))
-            if previous is None and outcome in (None, "unknown"):
-                missing_run_id = current.last_team_id
+        if (previous is None and current.last_team_id
+                and AgentTeamSchedules.run_outcome(current.id, current.last_team_id) in (None, "unknown")):
+            missing_run_id = current.last_team_id
         skip_reason = await _previous_skip_reason(app, user, previous, missing_run_id=missing_run_id)
         if skip_reason:
             finish("skipped", skip_reason)

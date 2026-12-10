@@ -486,3 +486,104 @@ def test_background_cleanup_requires_exact_empty_tree(tmp_path, monkeypatch, cha
     assert bool(git(repo, "branch", "--list", "halo/empty")) != cleaned
     assert (ws / ".git").exists() != cleaned
     assert bool(team["project"].get("auto_cleaned")) == cleaned
+
+
+@pytest.mark.parametrize("fault", ["ref-lock", "list", "advanced", "occupied", "legacy", "complete"])
+def test_empty_cleanup_split_then_apply_followup(tmp_path, monkeypatch, fault):
+    """Real Git/board.json: apply either adds the task on the right tree or leaves the board untouched."""
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+
+    from halowebui_teams import common, lead, projects, teams
+
+    repo, ws, other = tmp_path / "repo", tmp_path / "team", tmp_path / "other"
+    repo.mkdir()
+
+    def git(folder, *args):
+        return subprocess.check_output(["git", "-C", str(folder), *args], text=True).strip()
+
+    git(repo, "init", "-q", "-b", "main")
+    git(repo, "config", "user.email", "test@localhost")
+    git(repo, "config", "user.name", "test")
+    (repo / "app").write_text("original")
+    git(repo, "add", ".")
+    git(repo, "commit", "-qm", "base")
+    sha = git(repo, "rev-parse", "HEAD")
+    team_id, branch = "12345678abcd", "halo/empty"
+    slug = common.board_slug(team_id)
+    git(repo, "worktree", "add", "-qb", branch, str(ws), sha)
+    (ws / ".halo").mkdir()
+    receipt = ws / ".halo" / "conclusion.md"
+    receipt.write_text("important receipt")
+    board = {"team_id": team_id, "owner": "owner", "workspace": str(ws), "state": "completed",
+             "conclusion": {"status": "ready", "generated_at": 3}, "members": [{"name": "dev"}],
+             "change": {"id": "change", "status": "ready", "proposal": {"add_tasks": [{"key": "N1", "member": "dev"}]}},
+             "project": {"path": str(repo), "base_sha": sha, "base_branch": "main", "branch": branch}}
+    monkeypatch.setattr(common, "kb", lambda: SimpleNamespace(board_metadata_path=lambda _: tmp_path / "board.json"))
+    common.update_team(slug, lambda rec: rec.update(board))
+    ref_lock = repo / ".git" / "refs" / "heads" / (branch + ".lock")
+    if fault == "list":
+        orig = projects.git
+
+        def no_list(folder, *args, **kw):
+            if args[:2] == ("worktree", "list"):
+                # The durable removal receipt must precede even this first ref-cleanup operation.
+                assert common.read_team(slug)["project"]["auto_cleaned"]
+                return subprocess.CompletedProcess(args, 1, "", "unavailable")
+            return orig(folder, *args, **kw)
+        monkeypatch.setattr(projects, "git", no_list)
+    elif fault != "complete":
+        ref_lock.touch()  # real update-ref -d <ref> <old> fails after a successful worktree remove
+    assert projects.clean_if_empty(slug, common.read_team(slug)) is (fault == "complete")
+    rec = common.read_team(slug)
+    assert not (ws / ".git").exists() and receipt.read_text() == "important receipt"
+    if fault == "complete":
+        assert not git(repo, "branch", "--list", branch)
+        git(repo, "commit", "--allow-empty", "-qm", "main moved")
+        sha = git(repo, "rev-parse", "HEAD")  # normal full cleanup revives from current main
+    else:
+        assert git(repo, "rev-parse", branch) == sha
+    assert rec["project"]["auto_cleaned"] and rec["project"]["discarded_at"]
+    assert not projects.clean_if_empty(slug, rec)  # a bridge restart does not delete the remaining ref
+    if ref_lock.exists():
+        ref_lock.unlink()
+    if fault == "legacy":  # older binaries saved only clean_checked, not proof of removal
+        common.update_team(slug, lambda row: row.update(project={**board["project"], "clean_checked": 3}))
+    if fault in ("advanced", "occupied"):
+        git(repo, "worktree", "add", "-q", str(other), branch)
+        if fault == "advanced":
+            git(other, "commit", "--allow-empty", "-qm", "unshipped")
+            git(repo, "worktree", "remove", str(other))  # unoccupied but has new work: do not reset it
+    branch_sha = git(repo, "rev-parse", branch) if fault != "complete" else None
+    # Stub only Kanban/external dispatch; exercise the user's actual apply handler, project
+    # recovery, reopening and durable team state with a fresh read of board.json.
+    monkeypatch.setattr(teams, "snapshot", lambda team_id: {"tasks": []})
+    monkeypatch.setattr(lead, "board_conn", lambda _: nullcontext(None))
+    monkeypatch.setattr(lead, "set_board_archived", Mock())
+    monkeypatch.setattr(lead, "append_event", Mock())
+    monkeypatch.setattr(lead, "_close_cards", Mock())
+    monkeypatch.setattr(teams, "nudge_dispatch", Mock())
+
+    def add_task(conn, slug, team, task, member, **kwargs):
+        assert (ws / "app").read_text() == "original" and git(ws, "branch", "--show-current") == branch
+        return "task-id", {"key": task["key"], "member": member["name"]}
+
+    monkeypatch.setattr(teams, "add_board_task", add_task)
+    if fault in ("advanced", "occupied", "legacy"):
+        with pytest.raises(teams.TeamError) as exc:
+            lead.apply_change(team_id, "change", owner="owner")
+        assert exc.value.status == 409
+        after = common.read_team(slug)
+        assert after["state"] == "completed" and after["change"]["status"] == "ready" and not after.get("tasks")
+        assert not (ws / ".git").exists() and git(repo, "rev-parse", branch) == branch_sha
+        if fault == "occupied":
+            assert git(other, "branch", "--show-current") == branch
+        teams.nudge_dispatch.assert_not_called()
+    else:
+        assert lead.apply_change(team_id, "change", owner="owner")["reopened"]
+        after = common.read_team(slug)
+        assert after["state"] == "running" and after["tasks"]["task-id"]["key"] == "N1"
+        assert not after["project"].get("auto_cleaned") and not after["project"].get("cleanup_ref_head")
+        assert git(ws, "rev-parse", "HEAD") == sha and git(repo, "branch", "--show-current") == "main"
+        teams.nudge_dispatch.assert_called_once_with(slug)
+    assert receipt.read_text() == "important receipt"

@@ -632,26 +632,29 @@ def apply_change(team_id: str, change_id: str, *, owner: Optional[str] = None, a
                 skipped.append(f"{item['key']} 已经{STATE_WORD.get(sub, sub or '变了')}")
         if skipped:
             raise TeamError(409, "计划在这期间变了：" + "；".join(skipped) + "。再对负责人说一次，让它按现在的状态重新提")
-        if (team.get("project") or {}).get("auto_cleaned"):
-            from . import projects
-
-            try:  # the team changed nothing before and its branch was cleaned up: it gets it back
-                projects.revive(slug, team)
-            except projects.ProjectError as exc:
-                raise TeamError(exc.status, "没能重建团队分支：" + exc.message) from None
-            team = read_team(slug) or team
         new_members = [dict(m) for m in proposal.get("add_members") or []]
         if new_members:
             assign_runners(new_members)
-        reopened = team.get("state") == "completed"
-        stamp = now()
+        from . import projects
+        from .vault_archive import workspace_lock
 
-        def mutate_members(rec: dict) -> None:
-            rec["members"] = [*(rec.get("members") or []), *new_members]
-            if reopened:
-                teams.reopen(rec, stamp)
+        with workspace_lock(slug):
+            # The bridge may have removed the worktree since the earlier snapshot.
+            team = read_team(slug) or team
+            _check_open(team)
+            try:
+                projects.prepare_followup_locked(slug, team)
+            except projects.ProjectError as exc:
+                raise TeamError(exc.status, "没能恢复团队工作区：" + exc.message) from None
+            reopened = team.get("state") == "completed"
+            stamp = now()
 
-        update_team(slug, mutate_members)
+            def mutate_members(rec: dict) -> None:
+                rec["members"] = [*(rec.get("members") or []), *new_members]
+                if reopened:
+                    teams.reopen(rec, stamp)
+
+            update_team(slug, mutate_members)
         if reopened:
             set_board_archived(slug, False)  # finished boards are archived (teams._mark_completed)
         team = read_team(slug) or team

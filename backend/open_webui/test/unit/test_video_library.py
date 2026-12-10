@@ -425,3 +425,94 @@ def test_only_the_selected_mp3_is_deleted_even_for_matching_names_and_lengths():
     assert not os.path.exists(a) and Path(b).read_bytes() == b"y" * 1000 and os.path.exists(c)
     assert {m["id"] for m in client.get("/api/v1/video-studio/music").json()} == {"mu-2", "mu-3"}
     assert client.delete("/api/v1/video-studio/music/mu-1").status_code == 404
+
+
+def test_music_delete_failure_preserves_the_row_and_reports_only_bytes_really_removed(monkeypatch):
+    from open_webui.models.files import Files
+    from open_webui.storage.provider import Storage
+
+    path = Path(_stored("mu-retry", "retry-mp3", "mix.mp3", 99))
+    path.write_bytes(b"changed")  # stale metadata must not be counted
+    client, url = _client("mu-retry"), "/api/v1/video-studio/music/retry-mp3"
+    with monkeypatch.context() as patch:
+        def denied(_):
+            raise PermissionError("read-only volume")
+        patch.setattr(Storage, "delete_file", denied)
+        failed = client.delete(url)
+    assert failed.status_code == 503
+    assert failed.json()["freed"] == 0 and failed.json()["deleted"] is False
+    assert Files.get_file_by_id("retry-mp3") and path.is_file()
+    assert client.delete(url).json() == {"deleted": 1, "freed": 7}
+    assert not path.exists() and Files.get_file_by_id("retry-mp3") is None
+
+
+def test_a_missing_music_file_frees_zero_bytes():
+    path = Path(_stored("mu-missing", "missing-mp3", "mix.mp3", 9999))
+    path.unlink()
+    res = _client("mu-missing").delete("/api/v1/video-studio/music/missing-mp3")
+    assert res.json() == {"deleted": 1, "freed": 0}
+
+
+def test_video_and_cover_partial_failure_retains_the_library_handle_for_retry(monkeypatch):
+    from open_webui.models.files import Files
+    from open_webui.storage.provider import Storage
+    from open_webui.utils.video_library import set_video_fields
+
+    owner = "partial-delete"
+    path = _stored(owner, "partial-mp4", "movie.mp4", 43)
+    cover = _stored(owner, "partial-cover", "cover.jpg", 12)
+    item = record_video(owner, file_id="partial-mp4", name="movie.mp4", size=999, content_type="video/mp4")
+    set_video_fields(owner, item, {"coverFileId": "partial-cover"})
+    client, url = _client(owner), f"/api/v1/video-studio/items/{item}?files=true"
+    unlink = Storage.delete_file
+    with monkeypatch.context() as patch:
+        def fail_cover(p):
+            if p == cover:
+                raise PermissionError("volume unavailable")
+            return unlink(p)
+        patch.setattr(Storage, "delete_file", fail_cover)
+        failed = client.delete(url)
+    assert failed.status_code == 503 and failed.json()["freed"] == 43
+    assert not Path(path).exists() and Files.get_file_by_id("partial-mp4") is None
+    assert Path(cover).exists() and Files.get_file_by_id("partial-cover")
+    assert ImageStudioItems.get_item(owner, item, "video")
+    assert client.delete(url).json() == {"deleted": True, "freed": 12}
+    assert not Path(cover).exists() and ImageStudioItems.get_item(owner, item, "video") is None
+
+
+def test_cloud_cache_retry_ignores_only_an_already_absent_object(tmp_path, monkeypatch):
+    from unittest.mock import Mock
+    from open_webui.storage import provider
+
+    class Absent(Exception):
+        def __init__(self, code):
+            self.error_code = code
+
+    monkeypatch.setattr(provider, "UPLOAD_DIR", str(tmp_path))
+    cached = tmp_path / "movie.mp4"
+    cached.write_bytes(b"cache")
+    azure = object.__new__(provider.AzureStorageProvider)
+    azure.resource_not_found_error = Absent
+    azure.container_client = Mock()
+    blob = azure.container_client.get_blob_client.return_value
+    blob.delete_blob.side_effect = Absent("ContainerNotFound")
+    import pytest
+    with pytest.raises(Absent):
+        azure.delete_file("https://invalid/container/movie.mp4")
+    assert cached.exists()
+    blob.delete_blob.side_effect = Absent("BlobNotFound")
+    assert azure.delete_file("https://invalid/container/movie.mp4") == 5
+    assert azure.delete_file("https://invalid/container/movie.mp4") == 0
+
+    gcs = object.__new__(provider.GCSStorageProvider)
+    gcs.not_found_error = Absent
+    gcs.bucket = Mock()
+    gcs.bucket.get_blob.return_value = None
+    gcs.bucket.exists.return_value = False
+    cached.write_bytes(b"local")
+    with pytest.raises(RuntimeError):
+        gcs.delete_file("gs://bucket/movie.mp4")
+    assert cached.exists()
+    gcs.bucket.exists.return_value = True
+    assert gcs.delete_file("gs://bucket/movie.mp4") == 5
+    assert not cached.exists()

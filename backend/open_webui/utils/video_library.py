@@ -181,30 +181,40 @@ def mark_video_chat(chat_id: str, messages) -> bool:
         return False
 
 
+class MediaDeleteError(Exception):
+    """The delete is incomplete. Only bytes positively removed in this attempt are counted."""
+
+    def __init__(self, freed: int = 0):
+        super().__init__("媒体删除未完成，保留记录以便重试")
+        self.freed = freed
+
+
 def delete_owned_file(user_id: str, file_id: str) -> int:
-    """Deletes one of the user's files for good (the stored bytes and the row); its size in bytes,
-    0 when it is not theirs or not there. A chat that showed it no longer can."""
-    from open_webui.models.files import Files
+    """Remove exactly one owned file. Storage must confirm deletion before its row is removed."""
+    from open_webui.internal.db import get_db
+    from open_webui.models.files import File
     from open_webui.storage.provider import Storage
+    from open_webui.utils.video_cover import drop_thumb
 
     if not file_id:
         return 0
-    file = Files.get_file_by_id(file_id)
-    if file is None or file.user_id != user_id:
-        return 0
-    size = int((file.meta or {}).get("size") or 0)
-    if file.path:
-        try:
-            if not size and os.path.isfile(file.path):
-                size = os.path.getsize(file.path)
-            Storage.delete_file(file.path)
-        except Exception:  # noqa: BLE001 — the row still goes: nothing left to show
-            log.warning("could not delete the stored bytes of %s", file_id, exc_info=True)
-    Files.delete_file_by_id(file_id)
-    from open_webui.utils.video_cover import drop_thumb
-
+    freed = 0
+    try:
+        # Don't turn a failed database read into "file already gone". A missing row really is
+        # normal on a retry, as is a missing local file after a successful unlink + failed commit.
+        with get_db() as db:
+            row = db.query(File).filter_by(id=file_id, user_id=user_id).first()
+            if row is None:
+                return 0
+            if row.path:
+                freed = Storage.delete_file(row.path)
+            db.delete(row)
+            db.commit()
+    except Exception as exc:
+        log.warning("media delete incomplete for %s", file_id, exc_info=True)
+        raise MediaDeleteError(freed) from exc
     drop_thumb(file_id)
-    return size
+    return freed
 
 
 def delete_video(user_id: str, item_id: str, files: bool = True) -> Optional[int]:
@@ -215,11 +225,16 @@ def delete_video(user_id: str, item_id: str, files: bool = True) -> Optional[int
     if row is None:
         return None
     freed = 0
-    if files:
-        data = row.data or {}
-        for key in ("fileId", "coverFileId"):
-            freed += delete_owned_file(user_id, str(data.get(key) or ""))
-    ImageStudioItems.delete_item_by_id_and_user_id(item_id, user_id)
+    try:
+        if files:
+            data = row.data or {}
+            for key in ("fileId", "coverFileId"):
+                freed += delete_owned_file(user_id, str(data.get(key) or ""))
+        ImageStudioItems.delete_item_by_id_and_user_id(item_id, user_id)
+    except MediaDeleteError as exc:
+        raise MediaDeleteError(freed + exc.freed) from exc
+    except Exception as exc:
+        raise MediaDeleteError(freed) from exc
     return freed
 
 

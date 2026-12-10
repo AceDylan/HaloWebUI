@@ -638,3 +638,35 @@ def test_old_task_keeps_all_its_versions_beyond_the_latest_library_page():
     ImageStudioItems.upsert_items(owner, [row(n, task.id if n < 2 else "unrelated") for n in range(305)])
     ImageStudioItems.upsert_items("other", [row(99, task.id)])
     assert [v["fileId"] for v in video_tasks.get_task(owner, task.id)["videos"]] == ["fv0", "fv1"]
+
+
+def test_partial_task_delete_retains_the_chat_and_can_retry(monkeypatch):
+    from open_webui.config import UPLOAD_DIR
+    from open_webui.storage.provider import Storage
+    from open_webui.utils.video_library import set_video_fields
+
+    owner = "task-partial"
+    task = _task_chat(owner, {"done": True, "completedAt": int(time.time())})
+    paths = []
+    Path(UPLOAD_DIR).mkdir(parents=True, exist_ok=True)
+    for file_id, name in (("task-partial-mp4", "task.mp4"), ("task-partial-cover", "task.jpg")):
+        path = Path(UPLOAD_DIR) / name
+        path.write_bytes(b"kept" * 4)
+        Files.insert_new_file(owner, FileForm(id=file_id, filename=name, path=str(path), meta={"size": 999}))
+        paths.append(str(path))
+    item = record_video(owner, file_id="task-partial-mp4", name="task.mp4", size=16,
+                        content_type="video/mp4", chat_id=task.id)
+    set_video_fields(owner, item, {"coverFileId": "task-partial-cover"})
+    client, url = _client(owner), f"/api/v1/video-studio/tasks/{task.id}"
+    unlink = Storage.delete_file
+    with monkeypatch.context() as patch:
+        def fail_cover(path):
+            if path == paths[1]:
+                raise PermissionError("read-only cover")
+            return unlink(path)
+        patch.setattr(Storage, "delete_file", fail_cover)
+        res = client.delete(url)
+    assert res.status_code == 503 and res.json()["freed"] == 16 and not res.json()["deleted"]
+    assert Chats.get_chat_by_id(task.id) and Files.get_file_by_id("task-partial-cover")
+    assert client.delete(url).json() == {"deleted": True, "videos": 1, "freed": 16}
+    assert not any(Path(path).exists() for path in paths)

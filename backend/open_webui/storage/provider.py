@@ -75,7 +75,7 @@ class StorageProvider(ABC):
         pass
 
     @abstractmethod
-    def delete_file(self, file_path: str) -> None:
+    def delete_file(self, file_path: str) -> int:
         pass
 
 
@@ -92,7 +92,7 @@ class UnavailableStorageProvider(StorageProvider):
     def delete_all_files(self) -> None:
         raise RuntimeError(self.error)
 
-    def delete_file(self, file_path: str) -> None:
+    def delete_file(self, file_path: str) -> int:
         raise RuntimeError(self.error)
 
 
@@ -109,14 +109,18 @@ class LocalStorageProvider(StorageProvider):
         return file_path
 
     @staticmethod
-    def delete_file(file_path: str) -> None:
+    def delete_file(file_path: str) -> int:
         """Handles deletion of the file from local storage."""
         filename = file_path.split("/")[-1]
         file_path = f"{UPLOAD_DIR}/{filename}"
-        if os.path.isfile(file_path):
+        # Count only local bytes actually unlinked, not stale DB metadata or unknown
+        # remote/versioned storage. A second attempt after a partial delete counts zero.
+        try:
+            info = os.lstat(file_path)
             os.remove(file_path)
-        else:
-            log.warning(f"File {file_path} not found in local storage.")
+        except FileNotFoundError:
+            return 0
+        return info.st_size if info.st_nlink == 1 else 0
 
     @staticmethod
     def delete_all_files() -> None:
@@ -210,7 +214,7 @@ class S3StorageProvider(StorageProvider):
         except self.client_error as e:
             raise RuntimeError(f"Error downloading file from S3: {e}")
 
-    def delete_file(self, file_path: str) -> None:
+    def delete_file(self, file_path: str) -> int:
         """Handles deletion of the file from S3 storage."""
         try:
             s3_key = self._extract_s3_key(file_path)
@@ -219,7 +223,7 @@ class S3StorageProvider(StorageProvider):
             raise RuntimeError(f"Error deleting file from S3: {e}")
 
         # Always delete from local storage
-        LocalStorageProvider.delete_file(file_path)
+        return LocalStorageProvider.delete_file(file_path)
 
     def delete_all_files(self) -> None:
         """Handles deletion of all files from S3 storage."""
@@ -300,17 +304,22 @@ class GCSStorageProvider(StorageProvider):
         except self.not_found_error as e:
             raise RuntimeError(f"Error downloading file from GCS: {e}")
 
-    def delete_file(self, file_path: str) -> None:
+    def delete_file(self, file_path: str) -> int:
         """Handles deletion of the file from GCS storage."""
         try:
             filename = file_path.removeprefix("gs://").split("/")[1]
             blob = self.bucket.get_blob(filename)
-            blob.delete()
-        except self.not_found_error as e:
-            raise RuntimeError(f"Error deleting file from GCS: {e}")
+            if blob is not None:
+                blob.delete()
+            elif not self.bucket.exists():
+                raise RuntimeError("GCS bucket unavailable")
+        except self.not_found_error:
+            if not self.bucket.exists():
+                raise
+            # The addressable bucket no longer has this blob. Finish removing its local copy.
 
         # Always delete from local storage
-        LocalStorageProvider.delete_file(file_path)
+        return LocalStorageProvider.delete_file(file_path)
 
     def delete_all_files(self) -> None:
         """Handles deletion of all files from GCS storage."""
@@ -392,17 +401,19 @@ class AzureStorageProvider(StorageProvider):
         except self.resource_not_found_error as e:
             raise RuntimeError(f"Error downloading file from Azure Blob Storage: {e}")
 
-    def delete_file(self, file_path: str) -> None:
+    def delete_file(self, file_path: str) -> int:
         """Handles deletion of the file from Azure Blob Storage."""
         try:
             filename = file_path.split("/")[-1]
             blob_client = self.container_client.get_blob_client(filename)
             blob_client.delete_blob()
-        except self.resource_not_found_error as e:
-            raise RuntimeError(f"Error deleting file from Azure Blob Storage: {e}")
+        except self.resource_not_found_error as exc:
+            if getattr(exc, "error_code", None) != "BlobNotFound":
+                raise
+            # An earlier partial attempt removed the blob but not its local copy.
 
         # Always delete from local storage
-        LocalStorageProvider.delete_file(file_path)
+        return LocalStorageProvider.delete_file(file_path)
 
     def delete_all_files(self) -> None:
         """Handles deletion of all files from Azure Blob Storage."""

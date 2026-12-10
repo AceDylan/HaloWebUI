@@ -21,6 +21,7 @@ import logging
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import and_, func, or_
 
@@ -31,7 +32,7 @@ from open_webui.models.image_studio import ImageStudioItem, ImageStudioItemModel
 from open_webui.models.users import Users
 from open_webui.utils.auth import get_verified_user
 from open_webui.utils.hermes_notify import notify_token_configured, verify_notify_token
-from open_webui.utils.video_library import RUN_VIDEOS_MAX, VIDEO_KIND, import_run_videos
+from open_webui.utils.video_library import MediaDeleteError, RUN_VIDEOS_MAX, VIDEO_KIND, import_run_videos
 from open_webui.utils import video_tasks
 
 log = logging.getLogger(__name__)
@@ -150,6 +151,11 @@ async def get_music(limit: int = Query(default=12, ge=1, le=50), user=Depends(ge
     return music
 
 
+def _delete_incomplete(freed: int):
+    detail = f"已移除 {freed} 字节；其余删除未完成，保留记录，可重试。" if freed else "删除未完成，保留记录，可重试。"
+    return JSONResponse(status_code=503, content={"deleted": False, "freed": freed, "detail": detail})
+
+
 @router.delete("/items/{item_id}")
 async def delete_video(item_id: str, files: bool = False, user=Depends(get_verified_user)):
     """Takes a video out of the library; ``files=true`` also deletes the video file and its cover
@@ -159,7 +165,10 @@ async def delete_video(item_id: str, files: bool = False, user=Depends(get_verif
 
     if not item_id.startswith("video_"):
         raise HTTPException(404, "视频不存在")
-    freed = remove(user.id, item_id, files=files)
+    try:
+        freed = remove(user.id, item_id, files=files)
+    except MediaDeleteError as exc:
+        return _delete_incomplete(exc.freed)
     if freed is None:
         raise HTTPException(404, "视频不存在")
     return {"deleted": True, "freed": freed}
@@ -174,7 +183,10 @@ async def delete_music(file_id: str, user=Depends(get_verified_user)):
         row = db.query(File.id).filter(File.id == file_id, File.user_id == user.id, File.filename.ilike("%.mp3")).first()
         if row is None:
             raise HTTPException(404, "音乐不存在")
-    return {"deleted": 1, "freed": delete_owned_file(user.id, file_id)}
+    try:
+        return {"deleted": 1, "freed": delete_owned_file(user.id, file_id)}
+    except MediaDeleteError as exc:
+        return _delete_incomplete(exc.freed)
 
 
 THUMB_CACHE_SECONDS = 7 * 24 * 3600
@@ -379,7 +391,10 @@ async def delete_video_task(chat_id: str, user=Depends(get_verified_user)):
         raise HTTPException(409, "还在制作，先停止再删除")
     freed, count = 0, 0
     for video in task.get("videos") or []:
-        gone = remove(user.id, video["id"], files=True)
+        try:
+            gone = remove(user.id, video["id"], files=True)
+        except MediaDeleteError as exc:
+            return _delete_incomplete(freed + exc.freed)
         if gone is not None:
             freed += gone
             count += 1

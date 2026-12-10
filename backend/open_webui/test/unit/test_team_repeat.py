@@ -732,3 +732,28 @@ def test_rule_change_before_link_prevents_untracked_dispatch(hermes, monkeypatch
     assert not current.enabled and current.last_team_id is None
     receipt, = AgentTeamSchedules.histories(uid)[schedule.id]
     assert receipt["team_id"] is None and receipt["outcome"] == "failed"
+
+
+@pytest.mark.parametrize("prior_state,old,expect_new", [
+    ("planning", True, True), ("planning", False, False),
+    ("plan_ready", True, False), ("starting", True, False),
+])
+def test_due_after_interrupted_local_planning_needs_no_visit(hermes, prior_state, old, expect_new):
+    uid = f"rescue-{prior_state}-{old}"
+    src, schedule = _schedule(uid, 3000)
+    next_at = team_repeat.next_run_at(schedule, 3000)
+    assert AgentTeamSchedules.claim(schedule.id, 3000, next_at)
+    previous = AgentTeams.insert(uid, src.goal, None, "old", meta={"schedule_id": schedule.id})
+    assert AgentTeamSchedules.link_run(schedule.id, 3000, next_at, previous.id)
+    AgentTeams.update(previous.id, uid, status=prior_state)
+    if old:
+        with engine.begin() as conn:
+            conn.execute(sa.text("UPDATE agent_team SET updated_at = 1 WHERE id = :id"), {"id": previous.id})
+    current = AgentTeamSchedules.get_for_team(src.id, uid)
+    new = asyncio.run(team_repeat.run_schedule(None, current, next_at))
+    assert bool(new) == expect_new
+    if expect_new:
+        assert AgentTeams.get(previous.id, uid).status == "plan_failed"
+        assert [c[2]["team_id"] for c in hermes if c[:2] == ("POST", "")] == [new.id]
+    else:
+        assert not [c for c in hermes if c[:2] == ("POST", "")]

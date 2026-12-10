@@ -11,6 +11,7 @@ reply carries ``team_dispatch: {team_id}`` for the card.
 import logging
 import re
 import time
+from pathlib import Path
 from typing import Any, Optional
 
 from open_webui.models.agent_teams import AgentTeams
@@ -141,13 +142,51 @@ def work_dispatch(form_data: Any) -> Optional[tuple[str, str, dict]]:
 
 def attachments(metadata: dict, user) -> list[dict]:
     """The files attached to this message (images too), as the Hermes host sees them."""
-    from open_webui.utils.hermes_agent import _attachment_host_paths
+    from open_webui.utils.hermes_agent import DATA_DIR, _attachment_host_paths, _host_data_dir
 
     try:
-        return [{"name": name, "path": path} for name, path in _attachment_host_paths(metadata, user, images=True)]
-    except Exception:  # noqa: BLE001 — a team without its files is better than none
+        host_root = _host_data_dir()
+        paths = _attachment_host_paths(metadata, user, images=True)
+        # A file record can outlive its uploaded bytes; Hermes needs the actual shared file.
+        return [{"name": name, "path": path} for name, path in paths if host_root
+                and Path(DATA_DIR, Path(path).relative_to(host_root)).is_file()]
+    except Exception:  # caller rejects unresolved files explicitly attached to this turn
         log.warning("teams: could not resolve the attachments of a chat dispatch", exc_info=True)
         return []
+
+
+def _unresolved_current_attachment(metadata, last_user):
+    """An inline/external image or a file without a local id cannot be staged on Hermes.
+    Never fetch external URLs; the user can upload the file and send again."""
+    from open_webui.utils.chat_image_refs import extract_chat_image_file_id
+    from open_webui.utils.dispatch_files import message_file_ids
+
+    for entry in metadata.get("files") or []:
+        if isinstance(entry, dict) and entry.get("type") in (None, "file", "image"):
+            if not message_file_ids({"files": [entry]}):
+                return True
+    content = last_user.get("content")
+    for part in content if isinstance(content, list) else []:
+        if isinstance(part, dict) and part.get("type") == "image_url":
+            ref = part.get("image_url")
+            if not extract_chat_image_file_id(ref.get("url") if isinstance(ref, dict) else ref):
+                return True
+    return False
+
+
+def dispatch_inputs(metadata, messages, user):
+    """The current turn is required; older images are optional context only."""
+    last_user = next((row for row in reversed(messages)
+                      if isinstance(row, dict) and row.get("role") == "user"), {})
+    required = conversation_file_ids(metadata, [last_user])
+    inputs = attachments({"files": [{"type": "file", "id": fid} for fid in required]}, user)
+    if len(inputs) < len(required) or _unresolved_current_attachment(metadata, last_user):
+        raise TeamsError(404, "本轮附件找不到或无法交给协作台，未开始。请重新上传附件后重试")
+    ids = set(required)
+    history = [fid for fid in conversation_file_ids({}, messages) if fid not in ids]
+    if history:
+        inputs.extend(attachments({"files": [{"type": "file", "id": fid} for fid in history]}, user))
+    return inputs
 
 
 async def run_team_dispatch(
@@ -162,34 +201,50 @@ async def run_team_dispatch(
     chat_id, message_id = metadata["chat_id"], metadata["message_id"]
     emitter = get_event_emitter(metadata)
     goal, ask = goal_from(form_data.get("messages"), work[1] if work else None)
-    file_ids = conversation_file_ids(metadata, form_data.get("messages"))
-    inputs = attachments({**metadata, "files": [{"type": "file", "id": id} for id in file_ids]}, user)
+    messages = form_data.get("messages") or []
 
     async def handler():
         team = None
+        created = False
         error = None
         if not ENABLE_AGENT_TEAMS:
             error = "协作台没有开启"
         elif is_temporary_chat_id(chat_id):
             error = "临时对话不保存，结果没处发回；关掉临时对话再试"
-        elif not ask and not inputs:
-            error = "/work 后面写上要做的事，例如「/work 快速 修一下登录页」" if work else "消息是空的"
         else:
             try:
-                target = await hermes_target(request, user)
-                title = default_title(ask or "附件里的任务")
-                meta: dict = {"auto_start": True, "from_chat": True}
-                if work:
-                    meta["workflow"] = "work"
-                    if work[0]:
-                        meta["work_preset"] = work[0]
-                    if work[2]:
-                        meta["runner_prefs"] = dict(work[2])
-                if inputs:
-                    meta["inputs"] = inputs
-                full_goal = with_goal_notes(goal or "处理附带的文件", user, ask, GOAL_MAX_CHARS)
-                team = AgentTeams.insert(user.id, full_goal, chat_id, title, meta=meta)
-                start_planning(team, target, access=AssistantAccess(request, user))
+                dispatch_id = AgentTeams.dispatch_id(user.id, chat_id, message_id)
+                team = AgentTeams.get(dispatch_id, user.id)
+                if team is None:
+                    previous = Chats.get_message_by_id_and_message_id(chat_id, message_id) or {}
+                    # Pre-upgrade cards have random team IDs. A replay of the same reply
+                    # must reopen that original owner's team, not submit new paid work.
+                    card = previous.get("team_dispatch")
+                    prior_id = card.get("team_id") if isinstance(card, dict) else None
+                    if isinstance(prior_id, str) and prior_id:
+                        team = AgentTeams.get(prior_id, user.id)
+                        if team is None or team.chat_id != chat_id:
+                            team = None
+                            raise TeamsError(409, "原协作已经删除或不再属于本对话；如需重新开始，请发送一条新消息")
+                if team is None:
+                    inputs = dispatch_inputs(metadata, messages, user)
+                    if not ask and not inputs:
+                        raise TeamsError(400, "/work 后面写上要做的事，例如「/work 快速 修一下登录页」" if work else "消息是空的")
+                    target = await hermes_target(request, user)
+                    title = default_title(ask or "附件里的任务")
+                    meta: dict = {"auto_start": True, "from_chat": True}
+                    if work:
+                        meta["workflow"] = "work"
+                        if work[0]:
+                            meta["work_preset"] = work[0]
+                        if work[2]:
+                            meta["runner_prefs"] = dict(work[2])
+                    if inputs:
+                        meta["inputs"] = inputs
+                    full_goal = with_goal_notes(goal or "处理附带的文件", user, ask, GOAL_MAX_CHARS)
+                    team, created = AgentTeams.claim_dispatch(user.id, chat_id, message_id, full_goal, title, meta)
+                    if created:
+                        start_planning(team, target, access=AssistantAccess(request, user))
             except TeamsError as exc:
                 error = exc.detail
             except Exception as exc:  # noqa: BLE001
@@ -222,7 +277,7 @@ async def run_team_dispatch(
                 await emitter({"type": "chat:title", "data": title})
         except Exception:  # noqa: BLE001
             log.debug("teams: dispatch reply emit failed", exc_info=True)
-        if team is not None:
+        if created:
             # no model turn ran, so nothing sorted the chat into a folder (对话分组): as an ordinary
             # chat would be at this turn
             from open_webui.utils.mode_chats import schedule_chat_metadata

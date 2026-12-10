@@ -35,7 +35,6 @@ ENABLE_AGENT_TEAMS = os.environ.get("ENABLE_AGENT_TEAMS", "true").strip().lower(
 PLAN_TIMEOUT_SECONDS = 240
 CALL_TIMEOUT_SECONDS = 30
 PLANNING_STALE_SECONDS = 600     # a planning row this old lost its background job (restart)
-STARTING_STALE_SECONDS = 120     # an approve that never recorded its outcome
 GOAL_MAX_CHARS = 8000
 FEEDBACK_MAX_CHARS = 2000
 _background: set = set()
@@ -50,7 +49,7 @@ class TeamsError(Exception):
 
 
 class StartUnconfirmed(TeamsError):
-    """The board POST may already have taken effect; do not issue a fresh scheduled team ID."""
+    """The board POST may already have taken effect; do not issue a new team ID."""
 
 
 class HermesTarget:
@@ -341,7 +340,6 @@ async def start_team(team: AgentTeamModel, target: HermesTarget,
     if starting is None:
         raise TeamsError(409, "这个计划已经批准过或状态已变化")
     team = starting
-    scheduled = bool((team.meta or {}).get("schedule_id"))
     dispatching = False
     try:
         plan = dict(team.plan or {})
@@ -374,10 +372,10 @@ async def start_team(team: AgentTeamModel, target: HermesTarget,
             body["inputs"] = team_inputs(team)
         dispatching = True
         result = await hermes_call(target, "POST", "", json_body=body, timeout=60)
-        if scheduled and (not isinstance(result, dict) or not result.get("board")):
+        if not isinstance(result, dict) or not result.get("board") or result.get("team_id", team.id) != team.id:
             raise TeamsError(502, "Hermes 未返回启动看板")
     except TeamsError as exc:
-        if scheduled and dispatching and exc.uncertain:
+        if dispatching and exc.uncertain:
             detail = f"启动结果待核实：{exc.detail}"
             AgentTeams.update(team.id, team.user_id, expect_status=("starting",), error=detail)
             raise StartUnconfirmed(exc.status_code, detail) from exc
@@ -656,29 +654,28 @@ async def reconcile(team: AgentTeamModel, target: Optional[HermesTarget]) -> tup
 
     Returns (team, snapshot or None, live error or None)."""
     now = int(time.time())
-    if team.status == "planning" and now - team.updated_at > PLANNING_STALE_SECONDS:
+    if (team.status == "planning" and not team.board and not team.approved_at and not team.phase
+            and now - team.updated_at > PLANNING_STALE_SECONDS):
         team = AgentTeams.update(team.id, team.user_id, expect_status=("planning",), status="plan_failed",
-                                 error="规划被中断（服务重启或超时），请重新生成计划") or team
+                                 expect_updated_at=team.updated_at,
+                                 error="规划被中断（服务重启或超时），请重新生成计划") or AgentTeams.get(team.id, team.user_id) or team
     if team.status not in ("running", "starting") or target is None:
         return team, None, None
-    # Once an automatic board POST may have left the process, age alone can't prove it
+    # Once a board POST may have left the process, age alone cannot prove it
     # failed. A missing/partial board on a subsequent read is not permission for a new ID.
     scheduled = (team.meta or {}).get("schedule_id")
-    stale_start = team.status == "starting" and not scheduled and now - team.updated_at > STARTING_STALE_SECONDS
     try:
         snap = await hermes_call(target, "GET", f"/{team.id}")
     except TeamsError as exc:
-        if stale_start and exc.status_code in (404, 425):
-            team = AgentTeams.update(team.id, team.user_id, expect_status=("starting",), status="start_failed",
-                                     error="启动没有完成，请重新批准以补齐团队任务") or team
         return team, None, exc.detail
     live = snap.get("team") if isinstance(snap, dict) else None
     if live is not None and not isinstance(live, dict):
         return team, None, "Hermes 返回的看板格式无法核实"
-    if live and live.get("team_id") and live["team_id"] != team.id:
+    if live and (live.get("team_id") or team.status == "starting") and live.get("team_id") != team.id:
         return team, None, "Hermes 返回的看板与原协作不一致"
     if (live and (live.get("state") == "stopped" or live.get("phase") == "stopped")
-            and (scheduled or (team.meta or {}).get("stop_verification_pending")) and live.get("stop_confirmed") is not True):
+            and (scheduled or team.status == "starting" or (team.meta or {}).get("stop_verification_pending"))
+            and live.get("stop_confirmed") is not True):
         # An older plugin reports only dispatch state. Don't green-light a new scheduled run
         # until shutdown of the old workers was actually confirmed.
         live = {**live, "phase": "attention", "stop_confirmed": False}
@@ -686,10 +683,8 @@ async def reconcile(team: AgentTeamModel, target: Optional[HermesTarget]) -> tup
     phase = (live or {}).get("phase")
     fields: dict = {}
     if team.status == "starting":
-        if not (live or {}).get("board") or not isinstance((snap or {}).get("tasks"), list) or not snap["tasks"]:
-            if stale_start:
-                team = AgentTeams.update(team.id, team.user_id, expect_status=("starting",), status="start_failed",
-                                         error="看板任务尚未就绪，请重新批准以补齐团队任务") or team
+        if (not phase or not (live or {}).get("board") or not isinstance((snap or {}).get("tasks"), list)
+                or not snap["tasks"]):
             return team, None, "看板任务尚未就绪"
         fields.update(status="running", board=(live or {}).get("board"), approved_at=team.approved_at or now, error=None)
     if phase and phase != team.phase:
@@ -701,6 +696,8 @@ async def reconcile(team: AgentTeamModel, target: Optional[HermesTarget]) -> tup
     progress = snapshot_progress(snap)
     meta = team.meta or {}
     patch = {}
+    if team.status == "starting" and (live or {}).get("stop_confirmed") is False:
+        patch["stop_verification_pending"] = True
     if meta.get("stop_verification_pending") and (live or {}).get("stop_confirmed") is True:
         patch["stop_verification_pending"] = False
     if progress is not None and progress != meta.get("progress"):

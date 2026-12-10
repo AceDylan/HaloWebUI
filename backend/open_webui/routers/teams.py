@@ -569,7 +569,8 @@ async def delete_team(team_id: str, user=Depends(get_verified_user)):
         raise HTTPException(status_code=409, detail="负责人正在制定计划，等计划出来再删除")
     if not deletable(team):
         raise HTTPException(status_code=409, detail="正在执行的协作任务要先停止才能删除")
-    AgentTeams.delete(team.id, user.id)
+    if not AgentTeams.delete(team.id, user.id, observed=team):
+        raise HTTPException(status_code=409, detail="任务状态已变化，未删除；请刷新后查看")
     AgentTeamSchedules.delete_for_team(team.id, user.id)
     return {"ok": True, "id": team.id}
 

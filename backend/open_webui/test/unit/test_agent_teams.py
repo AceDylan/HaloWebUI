@@ -70,6 +70,8 @@ class FakeHermes:
 
         for key, err in self.fail.items():
             if hit(key):
+                if isinstance(err, Exception):
+                    raise err
                 raise teams_utils.TeamsError(*err)
         for key, value in self.responses.items():
             if hit(key):
@@ -158,7 +160,7 @@ def test_planning_job_records_plan_or_real_error(hermes):
 def test_approve_starts_once_and_failure_is_not_a_fake_running_state(hermes):
     client = _client("u1")
     team_id = _ready_team(client, hermes)
-    hermes.fail[("POST", "")] = (502, "Hermes 上没有协作台插件")
+    hermes.fail[("POST", "")] = teams_utils.TeamsError(502, "Hermes 上没有协作台插件", uncertain=False)
     resp = client.post(f"/api/v1/teams/{team_id}/approve")
     assert resp.status_code == 502 and "启动失败" in resp.json()["detail"]
     row = AgentTeams.get(team_id, "u1")
@@ -296,7 +298,7 @@ def test_reconcile_fixes_rows_left_behind_by_a_restart(hermes):
     AgentTeams.update(team_id, "u1", status="starting")
     hermes.responses[("GET", team_id)] = {"team": {"phase": "running", "board": "halo-x"}, "tasks": []}
     assert client.get(f"/api/v1/teams/{team_id}").json()["team"]["status"] == "starting"
-    hermes.responses[("GET", team_id)] = {"team": {"phase": "completed", "board": "halo-x"},
+    hermes.responses[("GET", team_id)] = {"team": {"team_id": team_id, "phase": "completed", "board": "halo-x"},
                                           "tasks": [{"id": "t1", "status": "done"}]}
     data = client.get(f"/api/v1/teams/{team_id}").json()
     assert data["team"]["status"] == "running" and data["team"]["phase"] == "completed"
@@ -360,7 +362,7 @@ def test_list_reads_running_teams_live_and_carries_progress_and_roster(hermes):
     assert listed["deletable"] is False and "plan" not in listed
 
     # Hermes down: the list still loads with the last recorded progress.
-    hermes.fail[("GET", team_id)] = (502, "Hermes 不可用")
+    hermes.fail[("GET", team_id)] = teams_utils.TeamsError(502, "Hermes 不可用", uncertain=False)
     listed = {t["id"]: t for t in client.get("/api/v1/teams/").json()["teams"]}[team_id]
     assert listed["progress"]["done"] == 1
 
@@ -639,7 +641,7 @@ def test_auto_start_skips_approval_only_when_every_member_can_run(hermes, monkey
     team4 = AgentTeams.get(client.post("/api/v1/teams/", json={"goal": "目标四", "auto_start": True}).json()["id"], "u1")
     AgentTeams.update(team4.id, "u1", meta={**(team4.meta or {}), "origin": {"platform": "telegram", "chat_id": "5"}})
     team4 = AgentTeams.get(team4.id, "u1")
-    hermes.fail[("POST", "")] = (502, "Hermes 不可用")
+    hermes.fail[("POST", "")] = teams_utils.TeamsError(502, "Hermes 不可用", uncertain=False)
     asyncio.run(teams_utils._plan_job(team4, target, "", None))
     row4 = AgentTeams.get(team4.id, "u1")
     assert row4.status == "start_failed" and "启动失败" in row4.error
@@ -1362,7 +1364,7 @@ def test_approval_writes_once_and_a_retried_start_reuses_it(hermes, library_writ
     client = _client("u1")
     team_id = _ready_team(client, hermes)
     AgentTeams.update(team_id, "u1", plan=LIB_PLAN)
-    hermes.fail[("POST", "")] = (502, "Hermes 不可用")
+    hermes.fail[("POST", "")] = teams_utils.TeamsError(502, "Hermes 不可用", uncertain=False)
     assert client.post(f"/api/v1/teams/{team_id}/approve").status_code == 502
     row = AgentTeams.get(team_id, "u1")
     assert row.status == "start_failed"
@@ -1793,3 +1795,138 @@ def test_public_team_carries_the_work_strategy_brief():
         "audit": {"enabled": True, "rounds": 2, "text": "交付前独立审查（Codex，最多 2 轮）", "reviewer": "codex",
                   "model": "gpt-6.2-astra"},
     }
+
+
+@pytest.mark.parametrize("mode", ["timeout", "partial", "wrong_ack"])
+def test_original_board_receipt_survives_a_manual_lost_start(hermes, monkeypatch, mode):
+    uid = f"manual-lost-ack-{mode}"
+    client = _client(uid)
+    tid = _ready_team(client, hermes, uid)
+    base = f"/api/v1/teams/{tid}"
+    if mode == "timeout":
+        hermes.fail[("POST", "")] = (504, "lost response")
+    else:
+        hermes.responses[("POST", "")] = {} if mode == "partial" else {"board": "wrong", "team_id": "other"}
+    resp = client.post(base + "/approve")
+    assert resp.status_code >= 500 and "待核实" in resp.json()["detail"]
+    assert AgentTeams.get(tid, uid).status == "starting"
+    with engine.begin() as conn:
+        conn.execute(sa.text("UPDATE agent_team SET updated_at = 1 WHERE id = :id"), {"id": tid})
+    hermes.fail[("GET", tid)] = (404, "not seen")
+    assert client.get(base).json()["team"]["status"] == "starting"
+    del hermes.fail[("GET", tid)]
+    live = {"team_id": tid, "board": "original", "phase": "running"}
+    for body in ({"team": live, "tasks": []}, {"team": {**live, "team_id": "other"}, "tasks": [{"id": "x"}]},
+                 {"team": {"board": "lacks-id", "phase": "completed"}, "tasks": [{"id": "x"}]}):
+        hermes.responses[("GET", tid)] = body
+        assert client.get(base).json()["team"]["status"] == "starting"
+    assert client.delete(base).status_code == 409
+    assert client.post(base + "/cancel").status_code == 409
+    assert client.post(base + "/approve").status_code == 409
+    assert client.post(base + "/repeat", json={"auto_start": True}).status_code == 409
+    assert len([c for c in hermes.calls if c[1:3] == ("POST", "")]) == 1
+    hermes.responses[("GET", tid)] = {"team": live, "tasks": [{"id": "t"}]}
+    row = client.get(base).json()["team"]
+    assert row["status"] == "running" and row["board"] == "original"
+    assert not [c for c in hermes.calls if c[0] != uid]
+
+
+def test_delete_checks_the_same_state_in_the_write(hermes, monkeypatch):
+    uid = "delete-racing-approve"
+    client = _client(uid)
+    tid = _ready_team(client, hermes, uid)
+    real_delete = AgentTeams.delete
+
+    def after_approve(team_id, user_id, **kw):
+        AgentTeams.update(tid, uid, status="starting")
+        return real_delete(team_id, user_id, **kw)
+
+    monkeypatch.setattr(AgentTeams, "delete", after_approve)
+    assert client.delete(f"/api/v1/teams/{tid}").status_code == 409
+    assert AgentTeams.get(tid, uid).status == "starting"
+
+
+def test_replayed_work_dispatch_claims_one_team_and_keeps_missing_inputs_from_launch(hermes, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    from open_webui.utils import agent_team_dispatch as dispatch, mode_chats
+    from open_webui import tasks
+
+    uid = "work-replay"
+    messages = [{"role": "user", "content": "/work 做一张清单"}]
+    metadata = {"chat_id": "chat-replay", "message_id": "reply-1"}
+    target = teams_utils.HermesTarget("http://offline", {}, uid)
+    received, planned, registered, saved, meta_jobs = [], [], [], {}, []
+    barrier = Barrier(2)
+
+    async def target_together(*args):
+        if len(registered) <= 2:
+            barrier.wait(timeout=3)
+        return target
+
+    async def emitter(event):
+        received.append(event)
+    monkeypatch.setattr("open_webui.socket.main.get_event_emitter", lambda _: emitter)
+    monkeypatch.setattr(tasks, "create_task", lambda coro, **kw: (registered.append(coro) or "task", None))
+    monkeypatch.setattr(dispatch, "hermes_target", target_together)
+    monkeypatch.setattr(dispatch, "start_planning", lambda team, *a, **kw: planned.append(team.id))
+    monkeypatch.setattr(dispatch, "with_goal_notes", lambda goal, *args: goal)
+    monkeypatch.setattr(dispatch.Chats, "get_message_by_id_and_message_id", lambda cid, mid: saved.get((cid, mid)))
+    monkeypatch.setattr(dispatch.Chats, "upsert_message_to_chat_by_id_and_message_id",
+                        lambda cid, mid, fields: saved.setdefault((cid, mid), {}).update(fields))
+    monkeypatch.setattr(dispatch.Chats, "get_chat_title_by_id", lambda _: None)
+    monkeypatch.setattr(mode_chats, "schedule_chat_metadata", lambda *a, **kw: meta_jobs.append(True))
+
+    def register(meta):
+        asyncio.run(dispatch.run_team_dispatch(None, {"messages": messages}, _User(uid), meta,
+                                               "hermes-agent", work=("", "做一张清单", {})))
+    register(metadata)
+    register(metadata)
+    with ThreadPoolExecutor(2) as pool:
+        list(pool.map(asyncio.run, registered[:2]))
+    tid, = planned
+    assert len(AgentTeams.list_for_user(uid, "chat-replay")) == len(meta_jobs) == 1
+    assert [e["data"]["team_dispatch"]["team_id"] for e in received] == [tid, tid]
+    # Even if the file or gateway later disappears, successful retries return the same team.
+    register({**metadata, "files": [{"id": "missing"}]})
+    asyncio.run(registered[-1])
+    assert received[-1]["data"]["team_dispatch"]["team_id"] == tid and planned == [tid]
+    assert AgentTeams.delete(tid, uid)
+    register(metadata)
+    asyncio.run(registered[-1])
+    assert "已经删除" in received[-1]["data"]["error"]["content"] and planned == [tid]
+    # New reply is an explicit new operation; missing current input must leave the ask intact.
+    another = {**metadata, "message_id": "reply-2"}
+    register({**another, "files": [{"id": "missing"}]})
+    asyncio.run(registered[-1])
+    assert "附件" in received[-1]["data"]["error"]["content"] and planned == [tid]
+    assert messages == [{"role": "user", "content": "/work 做一张清单"}]
+    register(another)
+    asyncio.run(registered[-1])
+    assert len(planned) == 2 and planned[-1] != tid
+    assert AgentTeams.dispatch_id("other-owner", metadata["chat_id"], metadata["message_id"]) != tid
+
+
+def test_replay_of_pre_upgrade_work_card_reuses_its_original_team(hermes, monkeypatch):
+    from open_webui import tasks
+    from open_webui.utils import agent_team_dispatch as dispatch
+
+    uid = "legacy-chat-work"
+    chat_id = "legacy-chat-work-replay"
+    team = AgentTeams.insert(uid, "original goal", chat_id, "old card")
+    collected, delivered = [], []
+    async def emitter(event):
+        delivered.append(event["data"])
+    monkeypatch.setattr("open_webui.socket.main.get_event_emitter", lambda _: emitter)
+    monkeypatch.setattr(tasks, "create_task", lambda coro, **kw: (collected.append(coro) or "local", None))
+    monkeypatch.setattr(dispatch.Chats, "get_message_by_id_and_message_id",
+                        lambda *_: {"team_dispatch": {"team_id": team.id}})
+    monkeypatch.setattr(dispatch.Chats, "upsert_message_to_chat_by_id_and_message_id", lambda *_: None)
+    monkeypatch.setattr(dispatch.Chats, "get_chat_title_by_id", lambda *_: None)
+    monkeypatch.setattr(dispatch, "start_planning", lambda *a, **kw: pytest.fail("old card created a new run"))
+    asyncio.run(dispatch.run_team_dispatch(None, {"messages": [{"role": "user", "content": "/work goal"}]},
+                                           _User(uid), {"chat_id": chat_id, "message_id": "old-reply"},
+                                           "hermes-agent", work=("", "goal", {})))
+    asyncio.run(collected[0])
+    assert delivered[0]["team_dispatch"]["team_id"] == team.id
+    assert len(AgentTeams.list_for_user(uid, chat_id)) == 1

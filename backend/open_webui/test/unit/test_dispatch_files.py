@@ -1,4 +1,3 @@
-import asyncio
 from types import SimpleNamespace
 
 import pytest
@@ -25,40 +24,30 @@ def test_current_documents_and_user_images_from_active_history_are_deduplicated(
     assert conversation_file_ids({"files": []}, messages) == ["photo"]
 
 
-def test_team_dispatch_receives_historical_images_as_owned_host_files(monkeypatch):
-    from open_webui import tasks
+def test_team_dispatch_receives_historical_images_as_owned_host_files(tmp_path, monkeypatch):
     from open_webui.models.files import Files
     from open_webui.utils import agent_team_dispatch as dispatch, hermes_agent
 
     user = SimpleNamespace(id="u1", role="user")
-    record = SimpleNamespace(id="photo", user_id="u1", filename="photo.png",
-                             path=f"{hermes_agent.DATA_DIR}/uploads/photo.png")
+    path = tmp_path / "uploads/photo.png"
+    path.parent.mkdir()
+    path.write_bytes(b"fixture")
+    record = SimpleNamespace(id="photo", user_id="u1", filename="photo.png", path=str(path))
+    monkeypatch.setattr(hermes_agent, "DATA_DIR", str(tmp_path))
     monkeypatch.setattr(Files, "get_file_by_id", lambda id: record if id == "photo" else None)
     monkeypatch.setattr(hermes_agent, "_host_data_dir", lambda: "/host/data")
-    captured = []
-    original = dispatch.attachments
-
-    def attachments(metadata, user):
-        captured.extend(original(metadata, user))
-        return captured
-
-    monkeypatch.setattr(dispatch, "attachments", attachments)
-    monkeypatch.setattr("open_webui.socket.main.get_event_emitter", lambda _: None)
-
-    def close_task(coro, **kwargs):
-        coro.close()
-        return "task", None
-
-    monkeypatch.setattr(tasks, "create_task", close_task)
     messages = [{"role": "user", "content": [{"type": "image_url", "image_url": {
         "url": "/api/v1/files/photo/content"}}]}, {"role": "user", "content": "分析附件"}]
     metadata = {"chat_id": "chat", "message_id": "reply", "files": []}
-    asyncio.run(dispatch.run_team_dispatch(None, {"messages": messages}, user, metadata, "hermes-agent"))
-    assert captured == [{"name": "photo.png", "path": "/host/data/uploads/photo.png"}]
+    assert dispatch.dispatch_inputs(metadata, messages, user) == [{"name": "photo.png", "path": "/host/data/uploads/photo.png"}]
     record.user_id = "other"
-    captured.clear()
-    asyncio.run(dispatch.run_team_dispatch(None, {"messages": messages}, user, metadata, "hermes-agent"))
-    assert captured == []
+    assert dispatch.dispatch_inputs(metadata, messages, user) == []
+    with pytest.raises(dispatch.TeamsError):
+        dispatch.dispatch_inputs(metadata, messages[:1], user)
+    record.user_id = "u1"
+    path.unlink()
+    with pytest.raises(dispatch.TeamsError, match="未开始"):
+        dispatch.dispatch_inputs({**metadata, "files": [{"id": "photo"}]}, messages, user)
 
 
 def test_raw_document_text_limits_and_unreadable_files(tmp_path, monkeypatch):

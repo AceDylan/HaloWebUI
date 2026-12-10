@@ -16,6 +16,7 @@ from pydantic import BaseModel, ConfigDict
 from sqlalchemy import JSON, BigInteger, Column, Index, String, Text, and_, cast, func, not_, or_
 
 from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.exc import IntegrityError
 
 
 # planning → plan_ready | plan_failed → (approve) starting → running | start_failed; cancelled
@@ -113,23 +114,34 @@ def _search_condition(query: str):
 class AgentTeamsTable:
     def insert(self, user_id: str, goal: str, chat_id: Optional[str], title: str,
                meta: Optional[dict] = None) -> AgentTeamModel:
+        return self._insert(str(uuid.uuid4()), user_id, goal, chat_id, title, meta)
+
+    def _insert(self, team_id, user_id, goal, chat_id, title, meta):
         now = int(time.time())
         with get_db() as db:
-            row = AgentTeam(
-                id=str(uuid.uuid4()),
-                user_id=user_id,
-                chat_id=chat_id or None,
-                title=title,
-                goal=goal,
-                status="planning",
-                created_at=now,
-                    updated_at=now,
-                    meta=meta or {},
-                )
+            row = AgentTeam(id=team_id, user_id=user_id, chat_id=chat_id or None, title=title,
+                            goal=goal, status="planning", created_at=now, updated_at=now, meta=meta or {})
             db.add(row)
             db.commit()
             db.refresh(row)
             return AgentTeamModel.model_validate(row)
+
+    @staticmethod
+    def dispatch_id(user_id: str, chat_id: str, reply_id: str) -> str:
+        # The PK itself is the durable unique claim, also across workers. Explicitly sending
+        # again/regenerating creates a *new reply*, hence a new team. No prompt text is hashed.
+        key = json.dumps([user_id, chat_id, reply_id], ensure_ascii=True, separators=(",", ":"))
+        return str(uuid.uuid5(uuid.NAMESPACE_URL, "halowebui/team-dispatch/v1/" + key))
+
+    def claim_dispatch(self, user_id, chat_id, reply_id, goal, title, meta):
+        team_id = self.dispatch_id(user_id, chat_id, reply_id)
+        try:
+            return self._insert(team_id, user_id, goal, chat_id, title, meta), True
+        except IntegrityError:
+            existing = self.get(team_id, user_id)
+            if existing is None or existing.chat_id != chat_id:
+                raise
+            return existing, False
 
     def get(self, team_id: str, user_id: str) -> Optional[AgentTeamModel]:
         with get_db() as db:
@@ -219,13 +231,15 @@ class AgentTeamsTable:
             return [AgentTeamModel.model_validate(row) for row in rows]
 
     def update(self, team_id: str, user_id: str, *, expect_status: Optional[tuple] = None,
-               meta_patch: Optional[dict] = None, **fields) -> Optional[AgentTeamModel]:
+               meta_patch: Optional[dict] = None, expect_updated_at: Optional[int] = None, **fields) -> Optional[AgentTeamModel]:
         """Update the user's team; with ``expect_status`` only while its status is one of those
         (None when the team is gone or its status moved on — a concurrent click lost)."""
         with get_db() as db:
             query = db.query(AgentTeam).filter_by(id=team_id, user_id=user_id)
             if expect_status:
                 query = query.filter(AgentTeam.status.in_(list(expect_status)))
+            if expect_updated_at is not None:
+                query = query.filter_by(updated_at=expect_updated_at)
             if meta_patch:
                 # SQLite and PostgreSQL both evaluate this expression on the locked current row.
                 base = func.coalesce(func.nullif(cast(AgentTeam.meta, Text), "null"), "{}")
@@ -244,9 +258,12 @@ class AgentTeamsTable:
             row = db.query(AgentTeam).filter_by(id=team_id, user_id=user_id).first()
             return AgentTeamModel.model_validate(row) if row else None
 
-    def delete(self, team_id: str, user_id: str) -> bool:
+    def delete(self, team_id: str, user_id: str, *, observed: Optional[AgentTeamModel] = None) -> bool:
         with get_db() as db:
-            count = db.query(AgentTeam).filter_by(id=team_id, user_id=user_id).delete(synchronize_session=False)
+            query = db.query(AgentTeam).filter_by(id=team_id, user_id=user_id)
+            if observed is not None:
+                query = query.filter_by(status=observed.status, phase=observed.phase)
+            count = query.delete(synchronize_session=False)
             db.commit()
             return count == 1
 

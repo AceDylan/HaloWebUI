@@ -53,6 +53,8 @@ _KEPT_META = ("lead_model", "project", "assistants", "inputs", "auto_deploy", "w
 
 
 def repeatable(team: AgentTeamModel) -> bool:
+    if team.status == "starting":  # the original board may already be executing
+        return False
     plan = team.plan if isinstance(team.plan, dict) else {}
     return bool(plan.get("members")) and bool(plan.get("tasks"))
 
@@ -65,6 +67,8 @@ async def repeat_team(request, user, source: AgentTeamModel, *, auto_start: bool
     template is gone); ``auto_start`` then starts it once that plan is ready."""
     from open_webui.utils import team_chats
 
+    if source.status == "starting":
+        raise TeamsError(409, "原协作启动结果待核实，暂不另开任务；请查看原协作")
     if not repeatable(source):
         raise TeamsError(409, "这个协作还没有计划，不能再来一次")
     target = await hermes_target(request, user)
@@ -178,6 +182,10 @@ def recover_legacy_start(team: AgentTeamModel, schedule_id: Optional[str]) -> Op
 
 async def _previous_skip_reason(app, user, previous: Optional[AgentTeamModel], *,
                                 missing_run_id: Optional[str] = None) -> Optional[str]:
+    if previous and previous.status == "planning":
+        # A linked pre-dispatch row can outlive the planning worker. Use the same guarded
+        # local timeout as the detail page, not a new board lookup or an automatic retry.
+        previous, _, _ = await reconcile(previous, None)
     if not missing_run_id and not busy(previous):
         return None
     still_busy = "上一次还没结束（或在等批准），这次跳过"

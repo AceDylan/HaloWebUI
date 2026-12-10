@@ -329,9 +329,17 @@ def test_a_work_team_gets_the_workflow_and_the_goal_without_the_command(monkeypa
 
     class FakeTeams:
         @staticmethod
-        def insert(user_id, goal, chat_id, title, meta=None):
+        def dispatch_id(*args):
+            return "team-1"
+
+        @staticmethod
+        def get(*args):
+            return None
+
+        @staticmethod
+        def claim_dispatch(user_id, chat_id, reply_id, goal, title, meta):
             inserted.append((goal, title, meta))
-            return SimpleNamespace(id="team-1")
+            return SimpleNamespace(id="team-1"), True
 
     async def fake_target(request, user):
         return object()

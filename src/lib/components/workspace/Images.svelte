@@ -241,6 +241,18 @@
 	let prepared: { result: StudioPrepResult; original: string; model: string } | null = null;
 	let prepDestroyed = false;
 	let promptFlow: StudioFlow | null = null;
+	let flowLoadFailed = false;
+	const loadPromptFlow = async () => {
+		promptFlow = null;
+		flowLoadFailed = false;
+		try {
+			const { flow } = await getStudioFlow(localStorage.token, 'image', false);
+			if (!flow || !['manual', 'user'].includes(flow.approval)) throw new Error('Unknown image approval mode');
+			if (!prepDestroyed) promptFlow = flow;
+		} catch {
+			if (!prepDestroyed) flowLoadFailed = true;
+		}
+	};
 	let promptFeedback = '';
 	let prepEpoch = 0;
 	const PROMPT_FEEDBACK_MAX = 2000;
@@ -775,6 +787,10 @@
 				: viewState === 'disabled'
 					? $i18n.t('Image generation is disabled by the administrator.')
 					: loadError || $i18n.t('Failed to load image generation settings.')
+			: !promptFlow
+				? (flowLoadFailed
+					? trText('未读到提示词确认设置，暂不能生成。', 'Approval settings unavailable. Generation is paused.')
+					: trText('正在读取提示词确认设置…', 'Loading prompt approval settings…'))
 			: workspaceNoModels
 				? $i18n.t('Image models are unavailable right now. Check your image settings.')
 				: selectedModelNeedsReselection || !selectedModel
@@ -800,6 +816,7 @@
 	$: canSubmit =
 		!loading &&
 		!preparing &&
+		!!promptFlow &&
 		viewState === 'ready' &&
 		imageModels.length > 0 &&
 		Boolean(selectedModel) &&
@@ -2121,7 +2138,7 @@
 	);
 
 	const retryRun = async (withoutReferences = false) => {
-		if (!lastRun || loading) return;
+		if (!lastRun || !promptFlow || loading) return;
 		const id = newImageRunId();
 		const payload: ImageGenerationRequest = { ...lastRun.payload, client_request_id: id };
 		let record = lastRun.record;
@@ -2135,7 +2152,7 @@
 	};
 
 	const retryWithFallbackModel = async () => {
-		if (!lastRun || loading || !offiagyFallbackModel) return;
+		if (!lastRun || !promptFlow || loading || !offiagyFallbackModel) return;
 		const target = offiagyFallbackModel;
 		const targetValue = getModelOptionValue(target);
 		const targetLabel =
@@ -2301,11 +2318,7 @@
 		gallerySession = { ownerId: pageOwner, token: localStorage.token };
 		warp(520);
 		loadWorkspacePrefs();
-		// never in the way of the rest of the page: without it, 生成 draws as before (手动)
-		Promise.resolve()
-			.then(() => getStudioFlow(localStorage.token, 'image', false))
-			.then((state) => (promptFlow = state.flow))
-			.catch((error) => console.warn('image prompt flow unavailable', error));
+		void loadPromptFlow();
 		loadActiveTab();
 		// `/workspace/images?tab=prompts` (linked from the chat composer) wins over
 		// the remembered tab.
@@ -2923,6 +2936,11 @@
 							data-image-studio-status
 						>
 							{blockedReason || nextLine}
+						{#if flowLoadFailed}
+							<button class="underline" type="button" data-image-reload-flow on:click={() => void loadPromptFlow()}>
+								{trText('重新读取设置', 'Reload approval settings')}
+							</button>
+						{/if}
 						</p>
 					</div>
 				</div>
@@ -3228,7 +3246,7 @@
 										<button
 											type="button"
 											class="tm-btn-ghost !px-2.5 !py-1 !text-xs"
-											disabled={loading}
+											disabled={loading || !promptFlow}
 											data-image-studio-retry
 											on:click={() => void retryRun()}>重试</button
 										>
@@ -3236,7 +3254,7 @@
 											<button
 												type="button"
 												class="tm-btn-ghost !px-2.5 !py-1 !text-xs"
-												disabled={loading}
+												disabled={loading || !promptFlow}
 												data-image-studio-retry-fallback
 												on:click={() => void retryWithFallbackModel()}
 												>{trText(
@@ -3249,7 +3267,7 @@
 											<button
 												type="button"
 												class="tm-btn-ghost !px-2.5 !py-1 !text-xs"
-												disabled={loading}
+												disabled={loading || !promptFlow}
 												data-image-studio-retry-without-references
 												on:click={() => void retryRun(true)}>不带参考图重试</button
 											>

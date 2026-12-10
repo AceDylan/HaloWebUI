@@ -346,6 +346,32 @@ describe('Image studio run that outlives the page', () => {
 });
 
 describe('Image studio 提示词增强', () => {
+	it('does not submit while approval is loading or unavailable, and can reload without losing the draft', async () => {
+		let reject!: (error: Error) => void;
+		prepApi.getStudioFlow.mockReturnValueOnce(new Promise((_, r) => reject = r))
+			.mockResolvedValueOnce({ flow: { approval: 'user', writer: '', reviewer: '' } });
+		const target = await mount();
+		await until(() => !!target.querySelector('textarea'));
+		const box = target.querySelector('textarea')!;
+		box.value = '猫';
+		box.dispatchEvent(new Event('input'));
+		const submit = () => target.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+		await sleep(30);
+		expect(target.querySelector('[data-halo-image-generate]')!.hasAttribute('disabled')).toBe(true);
+		submit();
+		reject(new Error('offline'));
+		await until(() => !!target.querySelector('[data-image-reload-flow]'));
+		submit();
+		expect(images.imageGenerations).not.toHaveBeenCalled();
+		expect(prepApi.startStudioPrep).not.toHaveBeenCalled();
+		(target.querySelector('[data-image-reload-flow]') as HTMLElement).click();
+		await until(() => !target.querySelector('[data-halo-image-generate]')!.hasAttribute('disabled'));
+		expect(box.value).toBe('猫');
+		expect(target.querySelector('[data-halo-image-generate]')!.textContent).toContain('先增强');
+		submit();
+		await until(() => prepApi.startStudioPrep.mock.calls.length === 1);
+		expect(images.imageGenerations).not.toHaveBeenCalled();
+	});
 	it('「增强」 rewrites the prompt with gpt-chat (no 精答 / 讨论 for one picture), with a way back', async () => {
 		prepApi.startStudioPrep.mockResolvedValue({
 			id: 'job1',

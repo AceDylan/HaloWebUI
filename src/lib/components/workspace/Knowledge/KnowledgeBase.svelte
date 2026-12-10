@@ -259,6 +259,7 @@
 		const token = localStorage.token;
 		const expected = [...(knowledge.data?.file_ids ?? [])];
 		const stillCurrent = () => knowledge?.id === target && localStorage.token === token;
+		let uploaded = 0;
 		syncInProgress = true;
 		try {
 			const result = await replaceFromDirectory({
@@ -268,10 +269,14 @@
 				upload: async file => {
 					const receipt = await uploadFile(token, file);
 					if (!receipt || typeof receipt !== 'object' || !('id' in receipt) || typeof receipt.id !== 'string') return null;
+					toast.info(`已上传 ${++uploaded} 个文件`, { id: 'knowledge-directory-sync' });
 					return { id: receipt.id, error: 'error' in receipt ? receipt.error : undefined };
 				},
 				release: fid => deleteFileById(token, fid),
-				publish: ids => syncKnowledgeDirectory<Knowledge>(token, target, expected, ids)
+				publish: ids => {
+					toast.info(`正在为 ${ids.length} 个文件建立索引…`, { id: 'knowledge-directory-sync' });
+					return syncKnowledgeDirectory<Knowledge>(token, target, expected, ids);
+				}
 			});
 			if (result && stillCurrent()) {
 				knowledge = result;

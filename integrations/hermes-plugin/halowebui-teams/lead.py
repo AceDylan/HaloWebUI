@@ -941,20 +941,8 @@ def _apply_diagnosis(team_id, task_id, *, owner, actor, expected):
         if action == "switch_runner" and diagnosis.get("runner") in EXECUTORS:
             row = kb().get_task(conn, task_id)
             current = task_executor(team, task_id, row.assignee if row else None)
-            runner = diagnosis["runner"]
-
-            def choose(rec: dict) -> None:
-                entry = rec.setdefault("tasks", {}).setdefault(task_id, {})
-                entry["chosen"] = runner
-                entry["chosen_by"] = "lead"
-
-            update_team(slug, choose)
-            fallback._record(slug, task_id, {"from": current, "to": runner, "reason": "负责人建议：" + redact(diagnosis.get("cause"), 200),
-                                             "at": now(), "phase": "lead"}, runner)
-            fallback._assign(conn, task_id, runner)
-            append_event(conn, task_id, "halo_runner", {
-                "phase": "fallback", "runner": current, "to": runner, "reason": "负责人建议",
-                "text": f"负责人建议换执行器：{current} → {runner}"})
+            if not fallback.switch_by_lead(slug, conn, task_id, current, diagnosis["runner"], diagnosis.get("cause")):
+                raise TeamError(409, "未确认换好执行器，已保留任务；请刷新后重试")
         if action == "skip":
             kb().archive_task(conn, task_id)
         append_event(conn, task_id, "halo_team", {"action": "diagnosis_applied", "suggestion": action,

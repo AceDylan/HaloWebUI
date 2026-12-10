@@ -787,12 +787,16 @@
 				/>
 				{/if}
 			{/each}
-			{#if searchError}
-				<button class="workspace-secondary-button" on:click={() => runSearch(query.trim(), sortBy, generation, !!matches.length)}>搜索失败，点击重试</button>
-			{:else if searching}
-				<p role="status">正在搜索…</p>
-			{:else if moreMatches}
-				<button class="workspace-secondary-button" on:click={() => runSearch(query.trim(), sortBy, generation, true)}>显示更多匹配</button>
+			{#if searchError || searching || moreMatches}
+				<div class="flex justify-center py-2">
+					{#if searchError}
+						<button class="workspace-secondary-button" on:click={() => runSearch(query.trim(), sortBy, generation, !!matches.length)}>搜索失败，点击重试</button>
+					{:else if searching}
+						<p role="status" class="text-xs text-gray-500 dark:text-gray-400">正在搜索…</p>
+					{:else}
+						<button class="workspace-secondary-button" on:click={() => runSearch(query.trim(), sortBy, generation, true)}>显示更多匹配</button>
+					{/if}
+				</div>
 			{/if}
 		</section>
 	</div>

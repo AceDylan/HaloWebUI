@@ -29,7 +29,9 @@ HANDOFF_PROMPT = """下面是一段对话的记录。之后会开一个新对话
 DEFAULT_CONTEXT_TOKENS = 300_000
 MAX_TRANSCRIPT_TOKENS = 600_000
 MAX_MESSAGE_CHARS = 24_000
-UNKNOWN_MODEL_WINDOW = 8192
+# A relay rarely says how much its model takes. A summary writer that is not the chat's own model
+# gets this much; the chat's own model gets what the page counts with.
+UNKNOWN_MODEL_WINDOW = 128_000
 _MIDDLE = "\n…（中间省略）…\n"
 
 _DETAILS_RE = re.compile(r"<details\b[^>]*>.*?</details>", re.S | re.I)
@@ -84,7 +86,8 @@ def branch_messages(chat: dict) -> list[dict]:
 
 
 def summary_context_window(model: dict, screen_hint: Optional[int] = None) -> int:
-    """Use the selected writer's declared window. A hint from that same model may only lower it."""
+    """The selected writer's declared window, which a hint for that same model may only lower;
+    the hint itself when the model declares none."""
     def field(value, key):
         return value.get(key) if isinstance(value, Mapping) else None
 
@@ -95,14 +98,13 @@ def summary_context_window(model: dict, screen_hint: Optional[int] = None) -> in
         field(model, "context_window"), field(model, "context_length"),
         field(field(model, "top_provider"), "context_length"), field(field(model, "openai"), "context_length"),
     )
-    window = UNKNOWN_MODEL_WINDOW
+    hint = screen_hint if type(screen_hint) is int and screen_hint > 0 else None
     for value in candidates:
         if isinstance(value, str) and re.fullmatch(r"[0-9]{1,15}", value.strip()):
             value = int(value)
         if type(value) is int and value > 0:
-            window = value
-            break
-    return min(window, screen_hint) if type(screen_hint) is int and screen_hint > 0 else window
+            return min(value, hint) if hint else value
+    return hint or UNKNOWN_MODEL_WINDOW
 
 
 def _fit_latest(prefix: str, text: str, budget: int) -> str:

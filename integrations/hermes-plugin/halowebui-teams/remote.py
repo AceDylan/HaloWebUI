@@ -657,7 +657,7 @@ def _deliver_pictured_result(key, job, state):
     def deliver(part, make):
         step, _ = notice_receipts.reserve(store, part, ["single"])
         if step != "send":
-            return step  # already done, or held until there is evidence of rejection
+            return step  # already done, or held while its answer is missing
         outcome = _from_thread(make)
         if outcome == "sent":
             notice_receipts.record(store, part, [], [], "done")
@@ -671,12 +671,11 @@ def _deliver_pictured_result(key, job, state):
                              thread_id=job.get("thread_id"), reply_to=job.get("reply_to"))
     if deliver(text, send_text) != "done":
         return
-    picture_state = notice_receipts.state_for(store, photo)
-    if picture_state == "done":
+    if notice_receipts.state_for(store, photo) == "done":
         drop_job(key, expected=job)
         return
-    if picture_state == "sending":
-        return  # don't re-download a picture with no confirmed rejection
+    if notice_receipts.held(store, photo):
+        return  # don't download a picture that cannot go out now
     try:
         image = link.remote_picture(job["owner"], job["kind"], job["id"])
     except link.HaloError as exc:

@@ -5,6 +5,13 @@ import sqlite3
 import time
 from contextlib import contextmanager
 
+# A send whose answer never came may or may not have arrived. It is not repeated right away and never
+# holds back other notices, but a question or a result that was lost must not stay lost: after this
+# long it goes out once more (at worst it shows twice). A second lost answer is final.
+RESEND_AFTER = 180
+UNANSWERED = ("sending", "resending")
+
+
 @contextmanager
 def _db(store):
     path = store.with_name(store.name + ".receipts.sqlite")
@@ -39,11 +46,22 @@ def _prefix(chunks):
     return hashlib.sha256(json.dumps(chunks, ensure_ascii=False).encode()).hexdigest()
 
 
+def _held(state, at):
+    return state == "resending" or (state == "sending" and time.time() - at < RESEND_AFTER)
+
+
 def state_for(store, key):
     """Inspect a single receipt without claiming or retrying its outbound message."""
     with _db(store) as db:
         row = db.execute("SELECT state FROM delivery WHERE key=?", (key,)).fetchone()
         return row[0] if row else None
+
+
+def held(store, key):
+    """Whether ``reserve`` would answer ``uncertain`` now."""
+    with _db(store) as db:
+        row = db.execute("SELECT state, at FROM delivery WHERE key=?", (key,)).fetchone()
+        return bool(row) and _held(*row)
 
 
 def completion_deployment(store, key, *, pin=False, include=None):
@@ -58,7 +76,7 @@ def completion_deployment(store, key, *, pin=False, include=None):
         if row is not None:
             return "pinned", row[0]
         legacy = db.execute("SELECT state FROM delivery WHERE key=?", (key,)).fetchone()
-        if legacy and legacy[0] in ("sending", "done"):
+        if legacy and legacy[0] in (*UNANSWERED, "done"):
             return "legacy", None
         if pin:
             db.execute("INSERT INTO completion_deploy VALUES (?,?)", (key, include))
@@ -68,22 +86,23 @@ def completion_deployment(store, key, *, pin=False, include=None):
 
 def reserve(store, key, chunks):
     """What to do with a notice now: ``send`` the part after ``ids``, ``done``, or ``uncertain`` (a part
-    is in flight or its answer was lost). Elapsed time alone cannot confirm rejection."""
+    is in flight or its answer was lost: repeated once, ``RESEND_AFTER`` later)."""
     at = int(time.time())
     with _db(store) as db:
-        row = db.execute("SELECT ids, prefix, state FROM delivery WHERE key=?", (key,)).fetchone()
+        row = db.execute("SELECT ids, prefix, state, at FROM delivery WHERE key=?", (key,)).fetchone()
         ids, prefix, state = (json.loads(row[0]), row[1], row[2]) if row else ([], _prefix([]), "ready")
         if state == "done":
             return "done", ids
-        if state == "sending":
+        if row and _held(state, row[3]):
             return "uncertain", ids
+        claim = "resending" if state == "sending" else "sending"
         if len(ids) >= len(chunks) or prefix != _prefix(chunks[:len(ids)]):
             ids, prefix = [], _prefix([])  # reworded since its first parts went out: whole again
-        db.execute("INSERT OR REPLACE INTO delivery VALUES (?,?,?,?,?)", (key, json.dumps(ids), prefix, "sending", at))
+        db.execute("INSERT OR REPLACE INTO delivery VALUES (?,?,?,?,?)", (key, json.dumps(ids), prefix, claim, at))
         return "send", ids
 
 
 def record(store, key, ids, chunks, state):
     with _db(store) as db:
-        db.execute("UPDATE delivery SET ids=?, prefix=?, state=? WHERE key=? AND state='sending'",
+        db.execute("UPDATE delivery SET ids=?, prefix=?, state=? WHERE key=? AND state IN ('sending', 'resending')",
                    (json.dumps(ids), _prefix(chunks[:len(ids)]), state, key))

@@ -557,7 +557,7 @@ def test_release_defers_archive_and_notifies_with_terminal_evidence(
     monkeypatch.setattr(notify, "target_for", lambda _team: {"chat_id": "tg-chat", "thread_id": "thread"})
     monkeypatch.setattr(tg, "ready", lambda: True)
 
-    def send(chat, message, _buttons, *, thread_id):
+    def send(chat, message, _buttons, *, thread_id, delivery_key=None):
         assert (chat, thread_id) == ("tg-chat", "thread")
         if message.split("\n")[1].startswith("📚"):  # under the TEAM eyebrow
             assert "Obsidian：未写入知识库（没有可补充的知识）" in message

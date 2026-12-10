@@ -37,10 +37,11 @@ def test_segmented_notice_after_partial_send(tmp_path, monkeypatch, rejected):
         tg.remember_message("777", 3, {"kind": "done"})
         assert tg.lookup("777", 1)["kind"] == tg.lookup("777", 3)["kind"] == "done"
     else:
-        assert replay() is None and seen == chunks
-        clock = tg.notice_receipts.time.time() + 3600  # waiting cannot confirm rejection
+        assert replay() is None and seen == chunks  # an ambiguous delivery is not repeated right away
+        # but what was lost (a question, a result) still has to arrive: once more, later
+        clock = tg.notice_receipts.time.time() + tg.notice_receipts.RESEND_AFTER + 1
         monkeypatch.setattr(tg.notice_receipts, "time", NS(time=lambda: clock))
-        assert replay() is None and seen == chunks
+        assert replay() == replay() == 3 and seen == [*chunks, chunks[1]]
 
 
 def test_a_notice_reworded_between_its_parts_goes_out_whole(tmp_path):
@@ -120,10 +121,13 @@ def test_board_delivers_independent_notice_past_an_unknown_one(tmp_path, monkeyp
 
     monkeypatch.setitem(tg._state, "app", NS(bot=NS(send_message=send_message)))
     notify.tick_board("slug", team)
-    now = tg.notice_receipts.time.time() + 7200
-    monkeypatch.setattr(tg.notice_receipts, "time", NS(time=lambda: now))
     notify.tick_board("slug", team)
     assert delivered == ["one", "two"]
+    start = tg.notice_receipts.time.time()
+    for hours in (1, 2):  # sent once more; a second lost answer is final
+        monkeypatch.setattr(tg.notice_receipts, "time", NS(time=lambda: start + hours * 3600))
+        notify.tick_board("slug", team)
+        assert delivered == ["one", "two", "one"]
     assert team["notified"] == ["two"]
 
 
@@ -163,7 +167,7 @@ def test_pictured_result_retries_only_explicitly_rejected_photo(remote, monkeypa
 
 
 @pytest.mark.parametrize("part", ["photo", "text"])
-def test_ambiguous_picture_delivery_is_not_replayed_even_later(remote, monkeypatch, part):
+def test_ambiguous_picture_delivery_is_repeated_once_later(remote, monkeypatch, part):
     job, state, adapter = pictured_run(remote, monkeypatch)
     calls = []
 
@@ -178,9 +182,14 @@ def test_ambiguous_picture_delivery_is_not_replayed_even_later(remote, monkeypat
     assert "发送回执尚未确认" in remote.remote.usage_text(job["platform"], job["chat_id"])
     remote.remote.tick()
     assert calls == [part] and len(remote.sent) == int(part == "photo")
+    receipts, start = remote.remote.notice_receipts, time.time()
+    for hours in (1, 2):
+        monkeypatch.setattr(receipts, "time", NS(time=lambda: start + hours * 3600))
+        remote.remote.tick()
+        assert calls == [part, part] and len(remote.sent) == int(part == "photo")
     state["status"] = "gone"
     remote.remote.tick()
-    assert calls == [part] and not remote.remote.jobs()
+    assert calls == [part, part] and not remote.remote.jobs()
 
 
 def test_picture_fetch_failure_and_stale_job_do_not_resend_text_or_remove_replacement(remote, monkeypatch):

@@ -72,11 +72,13 @@ def test_the_newest_message_is_kept_even_when_it_alone_is_too_long():
     assert estimate_tokens(handoff_request_messages(transcript, omitted)[0]["content"]) <= 700
 
 
-def test_resolved_summary_model_window_uses_metadata_and_never_an_unverified_larger_hint():
+def test_summary_window_is_the_declared_one_else_what_the_page_counts_with():
     assert summary_context_window({"info": {"params": {"num_ctx": "8192"}}}, 300_000) == 8192
     assert summary_context_window({"top_provider": {"context_length": 8192}}, 4096) == 4096
     assert summary_context_window({"context_length": True, "openai": {"context_length": 1024}}) == 1024
-    assert summary_context_window({"info": None}, 300_000) == 8192
+    # no model behind a relay declares one: the summary must still see the conversation
+    assert summary_context_window({"info": None}, 300_000) == 300_000
+    assert summary_context_window({"info": None}) == 128_000
 
 
 def test_estimate_counts_cjk_as_a_token_each():

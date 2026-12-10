@@ -1743,7 +1743,9 @@ def _retry(team_id, task_id, *, owner, actor, executor, expected):
             logger.warning("halowebui-teams: runner reselect on retry failed for %s", task_id, exc_info=True)
             raise TeamError(409, "未确认切换到所选执行来源，已保留任务；请刷新后重试") from exc
         if not kb().unblock_task(conn, task_id):
-            raise TeamError(409, "任务状态已变化，请刷新后再试")
+            fresh = kb().get_task(conn, task_id)  # finishing an interrupted switch may have freed it already
+            if fresh is None or fresh.status not in ("todo", "ready", "running"):
+                raise TeamError(409, "任务状态已变化，请刷新后再试")
         append_event(conn, TEAM_EVENT_TASK, "halo_team",
                      {"action": "retry", "task_id": task_id, "by": actor,
                       **({"executor": picked_exec} if picked_exec else {})})

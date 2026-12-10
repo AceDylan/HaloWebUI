@@ -69,6 +69,10 @@ def _record(slug: str, task_id: str, step: dict, executor: Optional[str]) -> Non
     update_team(slug, mutate)
 
 
+# Not running and not finished. ``triage`` is where Kanban puts a task that kept getting blocked.
+SWITCHABLE = ("ready", "blocked", "triage")
+
+
 def _attempt(conn: Any, task_id: str) -> Optional[int]:
     latest = kb().latest_run(conn, task_id)
     return latest.id if latest else None
@@ -86,7 +90,7 @@ def _confirm_switch(slug: str, conn: Any, task_id: str, pending: dict) -> Option
     if task is None:
         return None
     if task.assignee != dest:
-        if (task.assignee != src or task.claim_lock or task.status not in ("ready", "blocked")
+        if (task.assignee != src or task.claim_lock or task.status not in SWITCHABLE
                 or _attempt(conn, task_id) != pending["attempt"]):
             return None
         kb().assign_task(conn, task_id, dest)
@@ -95,13 +99,13 @@ def _confirm_switch(slug: str, conn: Any, task_id: str, pending: dict) -> Option
             return None  # false/no-op or missing acknowledgement is not success
     # Already claimed/completed on the target? The assignment really happened; don't
     # reassign it, clear its claim, or unblock a newer failed attempt on replay.
-    if (current != target and not task.claim_lock and task.status in ("ready", "blocked")
+    if (current != target and not task.claim_lock and task.status in SWITCHABLE
             and _attempt(conn, task_id) == pending["attempt"]):
         from .teams import NATIVE_MAX_RUNTIME
 
         with kbc().write_txn(conn, allow_nested=True):
             conn.execute("UPDATE tasks SET max_runtime_seconds = ?, block_kind = NULL, block_recurrences = 0 "
-                         "WHERE id = ? AND assignee = ? AND claim_lock IS NULL AND status IN ('ready', 'blocked')",
+                         "WHERE id = ? AND assignee = ? AND claim_lock IS NULL AND status IN ('ready', 'blocked', 'triage')",
                          (NATIVE_MAX_RUNTIME if target == "hermes" else None, task_id, dest))
         if pending["unblock"] and task.status == "blocked":
             kb().unblock_task(conn, task_id)
@@ -120,8 +124,10 @@ def _confirm_switch(slug: str, conn: Any, task_id: str, pending: dict) -> Option
         entry.setdefault("chosen", current)
         entry["executor"] = target
         if pending["manual"]:
-            entry.update(chosen=target, chosen_by="user")
-            entry.pop("chain", None)
+            by = pending.get("by") or "user"
+            entry.update(chosen=target, chosen_by=by)
+            if by == "user":
+                entry.pop("chain", None)
         if current != target:
             entry["trail"] = list(entry.get("trail") or []) + [step]
         changed = True
@@ -133,8 +139,9 @@ def _confirm_switch(slug: str, conn: Any, task_id: str, pending: dict) -> Option
 
 
 def _switch(slug: str, conn: Any, task_id: str, step: dict, event: dict, *,
-            unblock: bool = False, manual: bool = False, run_row: Optional[int] = None) -> Optional[str]:
-    intent = dict(step=step, event=event, unblock=unblock, manual=manual, run_row=run_row,
+            unblock: bool = False, manual: bool = False, by: str = "user",
+            run_row: Optional[int] = None) -> Optional[str]:
+    intent = dict(step=step, event=event, unblock=unblock, manual=manual, by=by, run_row=run_row,
                   attempt=_attempt(conn, task_id))
 
     def prepare(rec: dict) -> None:
@@ -149,6 +156,14 @@ def _switch(slug: str, conn: Any, task_id: str, step: dict, event: dict, *,
     recorded = update_team(slug, prepare)
     pending = recorded["tasks"][task_id]["pending_fallback"]
     return _confirm_switch(slug, conn, task_id, pending)
+
+
+def switch_by_lead(slug: str, conn: Any, task_id: str, current: str, executor: str, cause: Any) -> bool:
+    """The user took the lead's suggestion to run the task on another runner."""
+    return _switch(slug, conn, task_id,
+                   {"from": current, "to": executor, "reason": "负责人建议：" + redact(cause, 200), "at": now(), "phase": "lead"},
+                   {"phase": "fallback", "runner": current, "to": executor, "reason": "负责人建议",
+                    "text": f"负责人建议换执行器：{current} → {executor}"}, manual=True, by="lead") is not None
 
 
 def reconcile_pending(slug: str, team: dict) -> set[str]:

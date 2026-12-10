@@ -258,6 +258,22 @@ def test_failed_task_is_diagnosed_and_the_suggestion_applies_in_one_click(pkg, t
     assert any(line.startswith("- T2") and "采纳了负责人「跳过」" in line and "页面写不出来" in line for line in story)
 
 
+def test_a_task_kanban_moved_to_triage_can_still_change_its_runner(pkg, team_id, plan_dict, lead):
+    from halowebui_teams import fallback
+
+    first = _create(pkg, team_id, plan_dict)
+    slug = pkg.common.board_slug(team_id)
+    t1 = first["tasks"]["T1"]
+    _fail(pkg, slug, t1)
+    with pkg.common.board_conn(slug) as conn:
+        conn.execute("UPDATE tasks SET status = 'triage' WHERE id = ?", (t1,))
+        conn.commit()
+        assert fallback.switch_by_lead(slug, conn, t1, "hermes", "codex", "额度用完")
+    entry = pkg.common.read_team(slug)["tasks"][t1]
+    assert entry["executor"] == entry["chosen"] == "codex" and entry["chosen_by"] == "lead"
+    assert "pending_fallback" not in entry
+
+
 def test_ask_user_suggestion_is_not_applied_by_a_click(pkg, team_id, plan_dict, lead):
     first = _create(pkg, team_id, plan_dict)
     slug = pkg.common.board_slug(team_id)

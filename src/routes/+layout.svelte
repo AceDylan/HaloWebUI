@@ -925,9 +925,14 @@
 </svelte:head>
 
 {#if loaded && bootUnavailable}
-	<main class="min-h-screen grid place-content-center px-6 text-center" data-session-unavailable>
-		<p role="status">{$i18n.t('Could not verify your session. Your sign-in has been kept.')}</p>
-		<button type="button" class="halo-button mt-4" on:click={() => window.location.reload()}>
+	<main
+		class="min-h-[100dvh] grid place-content-center justify-items-center bg-gray-50 px-6 text-center dark:bg-gray-900"
+		data-session-unavailable
+	>
+		<p role="status" class="text-sm text-gray-500 dark:text-gray-400">
+			{$i18n.t('Could not verify your session. Your sign-in has been kept.')}
+		</p>
+		<button type="button" class="halo-button halo-button--primary mt-5" on:click={() => window.location.reload()}>
 			{$i18n.t('Retry')}
 		</button>
 	</main>

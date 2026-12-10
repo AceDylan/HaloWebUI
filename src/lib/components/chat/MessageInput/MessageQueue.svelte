@@ -42,8 +42,13 @@
 					</div>
 
 					{#if item.state === 'blocked'}
-						<span class="text-xs shrink-0 text-amber-600" role="status">{$i18n.t('Not sent')}</span>
-						<button class="text-xs shrink-0 underline" on:click={() => onRetry(item.id)}>{$i18n.t('Retry')}</button>
+						<span class="text-xs shrink-0 text-amber-700 dark:text-amber-300" role="status">{$i18n.t('Not sent')}</span>
+						<button
+							class="text-xs shrink-0 text-gray-500 dark:text-gray-400 hover:text-blue-500 dark:hover:text-blue-400 transition-colors max-sm:px-2 max-sm:py-1.5"
+							on:click={() => onRetry(item.id)}
+						>
+							{$i18n.t('Retry')}
+						</button>
 					{/if}
 
 					<!-- 附件计数 -->

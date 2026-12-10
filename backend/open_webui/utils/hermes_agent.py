@@ -2544,15 +2544,17 @@ async def run_hermes_agent(request, form_data, user, metadata, model, events, ta
         return await run_mode_dispatch(request, form_data, user, metadata, model_id, mode)
 
     from open_webui.utils.video_library import mark_video_chat
-    from open_webui.tasks import get_task, list_task_ids_by_chat_id, task_metadata
+    from open_webui.tasks import list_task_ids_by_chat_id, task_metadata
 
-    def existing_task(request_key):
+    def existing_task():
         chat_id = metadata["chat_id"]
         for tid in list_task_ids_by_chat_id(chat_id, blocks_completion_only=True):
             info = task_metadata.get(tid, {})
             if info.get("kind") != "hermes" or info.get("owner_id") != user.id:
                 continue
-            if info.get("message_id") == metadata["message_id"] and getattr(get_task(tid), "hermes_request_key", None) == request_key:
+            if info.get("message_id") == metadata["message_id"]:
+                # The same reply asked for again (a request the browser re-sent). Its payload is not
+                # compared: it is built anew each time and differs (the saved chat moved on).
                 return {"status": True, "task_id": tid}
             raise HTTPException(409, "这个对话已有 Hermes 回复在运行；请等它结束，再发送这一条。")
         record = None if is_temporary_chat_id(chat_id) else _load_inflight().get(chat_id)
@@ -3287,16 +3289,13 @@ async def run_hermes_agent(request, form_data, user, metadata, model, events, ta
             _cancel_pending_flush()
             _unregister_run(metadata["chat_id"], run_id)
 
-    request_key = _start_idempotency_key(metadata["message_id"], run_payload)
     # No await between checking and registering the worker, including the period
     # before the gateway has allocated an upstream ID. Preserve the original turn.
-    reuse = existing_task(request_key)
+    reuse = existing_task()
     if reuse:
         return reuse
-    task_id, task = create_task(_run_handler(), id=metadata["chat_id"], owner_id=user.id,
+    task_id, _ = create_task(_run_handler(), id=metadata["chat_id"], owner_id=user.id,
                              message_id=metadata["message_id"], kind="hermes", remote_stop=stop_control.request)
-    if isinstance(task, asyncio.Task):
-        task.hermes_request_key = request_key
     return {"status": True, "task_id": task_id}
 
 

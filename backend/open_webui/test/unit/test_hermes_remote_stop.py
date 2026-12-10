@@ -90,9 +90,9 @@ def install(monkeypatch, tmp_path):
     return gateway, user, chat.id
 
 
-async def launch(user, cid):
+async def launch(user, cid, said="test"):
     return await agent.run_hermes_agent(
-        SimpleNamespace(), {"messages": [{"role": "user", "content": "test"}], "model": "hermes-agent"},
+        SimpleNamespace(), {"messages": [{"role": "user", "content": said}], "model": "hermes-agent"},
         user, {"chat_id": cid, "message_id": "m", "session_id": "s", "features": {}},
         {"id": "hermes-agent"}, [], {})
 
@@ -309,6 +309,8 @@ def test_two_windows_cannot_replace_a_hermes_run_before_or_after_gateway_launch(
                 await asyncio.wait_for(gateway.stream.wait(), 2)
             # A retransmission of the same turn gets the same in-process handle.
             assert (await launch(user, cid))["task_id"] == tid
+            # ... also when its payload was built from a chat that has moved on meanwhile
+            assert (await launch(user, cid, said="test, with the clock in it"))["task_id"] == tid
             with pytest.raises(HTTPException) as conflict:
                 await other()
             assert conflict.value.status_code == 409

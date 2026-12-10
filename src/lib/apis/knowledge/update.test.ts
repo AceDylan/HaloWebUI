@@ -5,7 +5,7 @@ vi.mock('$lib/constants', () => ({ WEBUI_API_BASE_URL: '/api/v1' }));
 afterEach(() => vi.unstubAllGlobals());
 
 it('never sends server-owned membership or generation from an old knowledge object', async () => {
-	const fetchMock = vi.fn(async (_url: string, _init: RequestInit) => Response.json({}));
+	const fetchMock = vi.fn<[string, RequestInit], Promise<Response>>(async () => Response.json({}));
 	vi.stubGlobal('fetch', fetchMock);
 	const oldPage = { name: 'renamed', data: { file_ids: ['old'] }, meta: { active_index: 'old' } };
 	await updateKnowledgeById('token', 'folder', oldPage);

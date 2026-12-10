@@ -1,9 +1,12 @@
 """Gateway message receipts. Real handlers and temporary receipt stores, no network or live models."""
 import asyncio
+import time
 from contextlib import nullcontext
 from types import SimpleNamespace as NS
 
 import pytest
+
+from test_remote import OWNER, QQ_USER, TG_USER, remote  # noqa: F401 — shared offline adapter fixture
 
 
 @pytest.mark.parametrize("rejected", [True, False], ids=["explicit-reject", "lost-receipt"])
@@ -122,3 +125,91 @@ def test_board_delivers_independent_notice_past_an_unknown_one(tmp_path, monkeyp
     notify.tick_board("slug", team)
     assert delivered == ["one", "two"]
     assert team["notified"] == ["two"]
+
+
+def pictured_run(remote, monkeypatch, platform="telegram"):
+    job = {"kind": "answer", "id": "pictured", "owner": OWNER, "platform": platform,
+           "chat_id": TG_USER if platform == "telegram" else QQ_USER,
+           "thread_id": "7", "reply_to": "77", "question": "q", "at": time.time()}
+    state = {"status": "done", "text": "result body", "picture": True, "url": "/answer/pictured"}
+    remote.remote.put_job(job)
+    monkeypatch.setattr(remote.link, "remote_state", lambda *a: state)
+    monkeypatch.setattr(remote.link, "remote_picture", lambda *a: b"png")
+    return job, state, remote.remote._state["adapters"][platform]
+
+
+@pytest.mark.parametrize("platform", ["telegram", "qqbot"])
+def test_pictured_result_retries_only_explicitly_rejected_photo(remote, monkeypatch, platform):
+    job, _, adapter = pictured_run(remote, monkeypatch, platform)
+    photos = []
+
+    async def send_image_file(chat, path, caption=None, metadata=None):
+        photos.append((chat, metadata))
+        if len(photos) == 1:
+            return NS(success=False, status_code=429)
+        return NS(success=True)
+
+    monkeypatch.setattr(adapter, "send_image_file", send_image_file)
+    remote.remote.tick()
+    assert remote.remote.jobs()["answer:pictured"]["result_delivery"]
+    # Simulate another gateway tick loading the JSON + SQLite receipts from disk.
+    remote.remote.tick()
+    assert len(remote.sent) == 1 and len(photos) == 2 and not remote.remote.jobs()
+    assert photos[0] == photos[1] == (job["chat_id"], {"thread_id": "7"})
+    # Even if the original inbound command was redelivered after success.
+    remote.remote.put_job(job)
+    remote.remote.tick()
+    assert len(remote.sent) == 1 and len(photos) == 2 and not remote.remote.jobs()
+
+
+@pytest.mark.parametrize("part", ["photo", "text"])
+def test_ambiguous_picture_delivery_is_not_replayed_even_later(remote, monkeypatch, part):
+    job, state, adapter = pictured_run(remote, monkeypatch)
+    calls = []
+
+    async def lost(*a, **kw):
+        calls.append(part)
+        if part == "photo":
+            return NS(success=False, error="network error")  # adapter cannot prove rejection
+        raise TimeoutError()
+
+    monkeypatch.setattr(adapter, "send_image_file" if part == "photo" else "send", lost)
+    remote.remote.tick()
+    assert "发送回执尚未确认" in remote.remote.usage_text(job["platform"], job["chat_id"])
+    remote.remote.tick()
+    assert calls == [part] and len(remote.sent) == int(part == "photo")
+    state["status"] = "gone"
+    remote.remote.tick()
+    assert calls == [part] and not remote.remote.jobs()
+
+
+def test_picture_fetch_failure_and_stale_job_do_not_resend_text_or_remove_replacement(remote, monkeypatch):
+    job, _, _ = pictured_run(remote, monkeypatch)
+    calls = []
+
+    def image(*args):
+        calls.append(args)
+        if len(calls) == 1:
+            raise remote.link.HaloError(503, "try later")  # no outbound photo yet
+        remote.remote.put_job({**job, "owner": "new-owner", "chat_id": "new-chat"})
+        return b"stale"
+
+    monkeypatch.setattr(remote.link, "remote_picture", image)
+    remote.remote.tick()
+    remote.remote.tick()
+    assert len(remote.sent) == 1 and "photo" not in remote.sent[0]
+    assert remote.remote.jobs()["answer:pictured"]["owner"] == "new-owner"
+
+
+def test_missing_picture_or_expired_pending_delivery_clears_silently(remote, monkeypatch):
+    job, _, _ = pictured_run(remote, monkeypatch)
+
+    def missing(*a):
+        raise remote.link.HaloError(404, "gone")
+
+    monkeypatch.setattr(remote.link, "remote_picture", missing)
+    remote.remote.tick()
+    assert not remote.remote.jobs() and len(remote.sent) == 1
+    remote.remote.put_job({**job, "at": time.time() - 86400, "result_delivery": True})
+    remote.remote.tick()
+    assert not remote.remote.jobs() and len(remote.sent) == 1

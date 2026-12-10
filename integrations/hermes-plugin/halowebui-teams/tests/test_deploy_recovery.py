@@ -394,7 +394,8 @@ def test_ship_only_cleans_work_in_shipped_sha(tmp_path, monkeypatch, resume, lat
         elif late in {"untracked", "ignored"}:
             (ws / ("notes.local" if late == "ignored" else "new-file")).write_text("unsaved draft")
         elif late == "switch":
-            git(ws, "switch", "-qc", "new-work")
+            git(ws, "commit", "--allow-empty", "-qm", "not shipped")
+            git(ws, "switch", "-qc", "new-work", sha)
         elif late == "leftovers":  # what the members' test runs leave; this repository ignores none of it
             for path in ("pkg/__pycache__/a.cpython-311.pyc", ".pytest_cache/v/x", "web/node_modules/d/i.js", ".venv/bin/x"):
                 (ws / path).parent.mkdir(parents=True, exist_ok=True)
@@ -430,5 +431,58 @@ def test_ship_only_cleans_work_in_shipped_sha(tmp_path, monkeypatch, resume, lat
         assert git(ws, "rev-parse", "HEAD") != sha
     if late in {"untracked", "ignored"}:
         assert (ws / ("notes.local" if late == "ignored" else "new-file")).is_file()
+    if late == "switch":
+        board.update(state="completed", conclusion={"status": "ready", "generated_at": 500})
+        board["project"]["base_sha"] = sha
+        # Even after restarting the bridge, retained work is not an orphaned empty tree.
+        assert not deploy.projects.clean_if_empty("board", board)
+        assert git(ws, "branch", "--show-current") == "new-work"
+        assert git(repo, "rev-parse", "halo/board") != sha
     if late == "removal-race":
         assert (ws / "late-untracked").read_text() == "last-minute draft"
+
+
+@pytest.mark.parametrize("change", ["none", "switched", "ignored", "new-deploy", "edited-at-remove"])
+def test_background_cleanup_requires_exact_empty_tree(tmp_path, monkeypatch, change):
+    from halowebui_teams import common, projects
+
+    repo, ws = tmp_path / "repo", tmp_path / "ws"
+    repo.mkdir()
+
+    def git(folder, *args):
+        return subprocess.check_output(["git", "-C", str(folder), *args], text=True).strip()
+
+    git(repo, "init", "-q", "-b", "main")
+    (repo / ".gitignore").write_text("draft.local\n")
+    git(repo, "add", ".")
+    git(repo, "-c", "user.email=test@localhost", "-c", "user.name=test", "commit", "-qm", "base")
+    sha = git(repo, "rev-parse", "HEAD")
+    git(repo, "worktree", "add", "-qb", "halo/empty", str(ws), sha)
+    (ws / ".halo").mkdir()
+    (ws / ".halo" / "receipt").write_text("record")
+    team = {"workspace": str(ws), "state": "completed", "conclusion": {"status": "ready", "generated_at": 3},
+            "project": {"path": str(repo), "base_sha": sha, "branch": "halo/empty"}}
+    snapshot = {**team, "project": team["project"].copy()}
+    monkeypatch.setattr(common, "update_team", lambda _, fn: fn(team))
+    monkeypatch.setattr(common, "read_team", lambda _: team)
+    if change == "switched":
+        git(ws, "switch", "-qc", "unrelated")
+    elif change == "ignored":
+        (ws / "draft.local").write_text("don't remove")
+    elif change == "new-deploy":
+        team["project"]["deploy"] = {"status": "running"}
+    elif change == "edited-at-remove":
+        run_git = projects.git
+
+        def edit(folder, *args, **kwargs):
+            if "worktree" in args and "remove" in args:
+                (ws / "draft").write_text("late")
+            return run_git(folder, *args, **kwargs)
+
+        monkeypatch.setattr(projects, "git", edit)
+    cleaned = change == "none"
+    assert projects.clean_if_empty("board", snapshot) is cleaned
+    assert (ws / ".halo" / "receipt").read_text() == "record"
+    assert bool(git(repo, "branch", "--list", "halo/empty")) != cleaned
+    assert (ws / ".git").exists() != cleaned
+    assert bool(team["project"].get("auto_cleaned")) == cleaned

@@ -1,3 +1,4 @@
+import type { ModeStopReceipt } from '$lib/utils/mode-stop';
 import { WEBUI_API_BASE_URL } from '$lib/constants';
 import type { VaultVerification } from '$lib/utils/vault-verification';
 import type { DecisionTrace } from '$lib/apis/decision-model';
@@ -361,7 +362,7 @@ export const interjectDiscussion = (token: string, chatId: string, text: string)
 	request<{ ok: boolean }>(token, 'POST', `/${id(chatId)}/interject`, { text });
 
 export const stopDiscussion = (token: string, chatId: string) =>
-	request<Discussion & { stopped: boolean }>(token, 'POST', `/${id(chatId)}/stop`);
+	request<Discussion & ModeStopReceipt>(token, 'POST', `/${id(chatId)}/stop`);
 
 export const concludeDiscussion = (token: string, chatId: string) =>
 	request<Discussion>(token, 'POST', `/${id(chatId)}/conclude`);

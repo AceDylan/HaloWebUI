@@ -14,6 +14,7 @@ from pydantic import BaseModel
 
 from open_webui.models.chats import DISPATCHED_FROM_META_KEY, ChatForm, Chats
 from open_webui.socket.main import get_event_emitter
+from open_webui.utils import mode_stop
 from open_webui.utils.vault_notes import notes_for
 from open_webui.utils.local_inspect import inspect_host, may_inspect
 from open_webui.utils.auth import get_verified_user
@@ -749,8 +750,10 @@ async def get_answer(chat_id: str, user=Depends(get_verified_user)):
 @router.post("/{chat_id}/stop")
 async def stop_answer(chat_id: str, user=Depends(get_verified_user)):
     _own(chat_id, user)
-    stopped = await desk.stop_live(chat_id)
-    return {"ok": True, "stopped": stopped, **_detail(chat_id, user)}
+    had_worker = chat_id in LIVE
+    outcome = await mode_stop.request_stop(LIVE, chat_id, "run")
+    detail = _detail(chat_id, user)
+    return mode_stop.receipt(outcome, detail, (detail.get("run") or {}).get("status"), had_worker=had_worker)
 
 
 @router.post("/{chat_id}/retry")
@@ -837,5 +840,8 @@ async def make_picture(request: Request, chat_id: str, user=Depends(get_verified
 @router.delete("/{chat_id}")
 async def delete_answer(chat_id: str, user=Depends(get_verified_user)):
     _own(chat_id, user)
-    await desk.stop_live(chat_id)
+    if chat_id in LIVE:
+        confirmed = await desk.stop_live(chat_id)
+        if not confirmed or chat_id in LIVE:
+            raise HTTPException(status_code=409, detail="尚未确认任务已结束，记录未删除")
     return {"ok": bool(Chats.delete_chat_by_id_and_user_id(chat_id, user.id))}

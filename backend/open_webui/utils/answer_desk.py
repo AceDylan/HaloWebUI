@@ -834,10 +834,11 @@ class LiveAnswer:
             except Exception:
                 pass
             run["endedAt"] = now_ms()
-            LIVE.pop(self.chat_id, None)
             self.save()
             await self.send_state()
             await self.send("end", status=run["status"])
+            if LIVE.get(self.chat_id) is self:
+                LIVE.pop(self.chat_id)
             if run["status"] == "done" and self.after_done is not None:
                 try:
                     await self.after_done(run)
@@ -865,21 +866,17 @@ def running_for_user(user_id: str) -> int:
 
 def start_live(live: LiveAnswer) -> LiveAnswer:
     from open_webui.tasks import create_task
+    from open_webui.utils.mode_stop import settle_cancelled
 
     LIVE[live.chat_id] = live
     _, task = create_task(live.run_all(), id=f"answer-{live.chat_id}", owner_id=live.user_id, kind="answer")
     live.task = task
+    task.add_done_callback(lambda t: settle_cancelled(LIVE, live, live.run, t))
     return live
 
 
 async def stop_live(chat_id: str) -> bool:
-    live = LIVE.get(chat_id)
-    if not live or not live.task:
-        return False
-    if not live.task.cancelling():
-        live.task.cancel()
-    try:
-        await asyncio.wait_for(asyncio.shield(live.task), 10)
-    except (asyncio.CancelledError, asyncio.TimeoutError, Exception):
-        pass
-    return True
+    """Compatibility for Task Inbox: only a terminal local worker is acknowledged."""
+    from open_webui.utils.mode_stop import request_stop
+
+    return await request_stop(LIVE, chat_id, "run") in {"stopped", "ended"}

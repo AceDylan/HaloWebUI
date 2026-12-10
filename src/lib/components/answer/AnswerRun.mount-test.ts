@@ -129,6 +129,19 @@ const mount = async () => {
 };
 
 describe('AnswerRun', () => {
+	it('keeps checking a pending stop even with a connected silent socket', async () => {
+		api.getAnswer.mockResolvedValueOnce(detail(routing())).mockResolvedValue(detail({ ...routing(), status: 'done' }, { running: false }));
+		api.stopAnswer.mockResolvedValue({ ...detail(routing()), stopped: false, stop_state: 'accepted' });
+		const target = await mount();
+		await until(() => !!target.querySelector('[data-answer-stop]'));
+		(target.querySelector('[data-answer-stop]') as any).click();
+		await until(() => toasts.info.mock.calls.length > 0);
+		expect(toasts.success).not.toHaveBeenCalledWith('已停止');
+		expect(target.querySelector('[data-answer-status]')?.textContent).toContain('等待任务结束');
+		await until(() => target.querySelector('[data-answer-status]')?.getAttribute('data-answer-status') === 'done', 6000);
+		expect(api.stopAnswer).toHaveBeenCalledTimes(1);
+	}, 90000);
+
 	it('updates a finished dispatched answer when its delivery receipt arrives', async () => {
 		const done = created({ status: 'done', origin: { chatId: 'source' } });
 		api.getAnswer.mockResolvedValue(detail(done, { running: false }));

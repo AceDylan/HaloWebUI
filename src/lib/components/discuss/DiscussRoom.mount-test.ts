@@ -130,6 +130,19 @@ const mount = async () => {
 };
 
 describe('DiscussRoom', () => {
+	it('keeps checking a pending stop even with a connected silent socket', async () => {
+		api.getDiscussion.mockResolvedValueOnce(discussion(runningAsk())).mockResolvedValue(discussion({ ...runningAsk(), status: 'done' }));
+		api.stopDiscussion.mockResolvedValue({ ...discussion(runningAsk()), stopped: false, stop_state: 'accepted' });
+		const target = await mount();
+		await until(() => !!target.querySelector('[data-discuss-stop]'));
+		(target.querySelector('[data-discuss-stop]') as any).click();
+		await until(() => toasts.info.mock.calls.length > 0);
+		expect(toasts.success).not.toHaveBeenCalledWith('已停止');
+		expect(target.querySelector('[data-discuss-status]')?.textContent).toContain('等待任务结束');
+		await until(() => target.querySelector('[data-discuss-status]')?.getAttribute('data-discuss-status') === 'done', 6000);
+		expect(api.stopDiscussion).toHaveBeenCalledTimes(1);
+	}, 90000);
+
 	it('updates a finished dispatched discussion when its delivery receipt arrives', async () => {
 		const done = {
 			...runningAsk(),

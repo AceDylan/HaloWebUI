@@ -1,3 +1,4 @@
+import type { ModeStopReceipt } from '$lib/utils/mode-stop';
 import { WEBUI_API_BASE_URL } from '$lib/constants';
 import type { DecisionTrace } from '$lib/apis/decision-model';
 import { pageQuery, type PageQuery } from '$lib/apis/paging';
@@ -217,7 +218,7 @@ export const createAnswer = (
 
 export const getAnswer = (token: string, chatId: string) => request<AnswerDetail>(token, 'GET', `/${id(chatId)}`);
 
-export const stopAnswer = (token: string, chatId: string) => request<AnswerDetail>(token, 'POST', `/${id(chatId)}/stop`);
+export const stopAnswer = (token: string, chatId: string) => request<AnswerDetail & ModeStopReceipt>(token, 'POST', `/${id(chatId)}/stop`);
 
 export const retryAnswer = (token: string, chatId: string) => request<AnswerDetail>(token, 'POST', `/${id(chatId)}/retry`);
 

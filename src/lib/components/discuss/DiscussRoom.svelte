@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { stopNotice } from '$lib/utils/mode-stop';
 	import AutoRouteNotice from '$lib/components/auto/AutoRouteNotice.svelte';
 	import { afterUpdate, onDestroy, onMount, tick } from 'svelte';
 	import { goto } from '$app/navigation';
@@ -74,6 +75,7 @@
 	let discussion: Discussion | null = null;
 	let asks: DiscussAsk[] = [];
 	let loadError = '';
+	let stopWatch = '';
 	let input = '';
 	let heldFollowup = false;
 	$: if (!input) heldFollowup = false;
@@ -228,8 +230,10 @@
 			discussion = res;
 			asks = res.asks;
 			loadError = '';
+			if (!res.running && res.asks.length && !isLive(res.asks.at(-1)?.status)) stopWatch = '';
 		} catch (e: any) {
-			loadError = e?.status === 404 ? '这个讨论不存在或已删除' : e?.message || '加载失败';
+			if (e?.status === 404) stopWatch = '';
+			if (!stopWatch) loadError = e?.status === 404 ? '这个讨论不存在或已删除' : e?.message || '加载失败';
 		}
 	};
 
@@ -348,7 +352,25 @@
 		scrollToBottom();
 	};
 
-	const stop = () => run(() => stopDiscussion(localStorage.token, chatId), '已停止');
+	const stop = async () => {
+		if (busy) return;
+		busy = true;
+		try {
+			const res = await stopDiscussion(localStorage.token, chatId);
+			discussion = res;
+			asks = res.asks;
+			const notice = stopNotice(res, res.asks.at(-1)?.status);
+			stopWatch = notice.pending ? notice.message : '';
+			if (notice.stopped) toast.success(notice.message);
+			else toast.info(notice.message);
+		} catch {
+			// A dropped response can follow a successful cancellation. Never replay automatically.
+			stopWatch = '尚未确认停止，正在核对状态';
+			toast.warning(stopWatch);
+		} finally {
+			busy = false;
+		}
+	};
 	// 「看结果」: the reply the conclusion became in the chat it was sent from
 	const openResult = () => {
 		const origin = last?.origin?.chatId;
@@ -511,7 +533,7 @@
 		document.addEventListener('visibilitychange', onVisible);
 		// the socket carries every token; this only catches up when it is down or a tab slept
 		pollTimer = setInterval(() => {
-			if (!document.hidden && (liveNow || awaitingDelivery) && !$socket?.connected) load();
+			if (!document.hidden && (stopWatch || ((liveNow || awaitingDelivery) && !$socket?.connected))) load();
 		}, 3000);
 	});
 	onDestroy(() => {
@@ -623,7 +645,7 @@
 							<svelte:fragment slot="status">
 								{#if isLast}
 									<span data-discuss-status={drawing ? 'drawing' : ask.status}
-										><StatusChip status={chipOf(ask, isLast, $now)} label={statusOf(ask, isLast, $now)} size="sm" /></span
+										><StatusChip status={chipOf(ask, isLast, $now)} label={stopWatch || statusOf(ask, isLast, $now)} size="sm" /></span
 									>
 								{:else}
 									<StatusChip status={chipOf(ask, isLast, $now)} label={statusOf(ask, isLast, $now)} size="sm" />

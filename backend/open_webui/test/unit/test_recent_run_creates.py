@@ -246,3 +246,13 @@ def test_followup_store_failure_does_not_launch_a_worker(env, monkeypatch):
     assert client.post(f"/discussions/{cid}/ask", json={"question": "draft"}).status_code == 503
     assert not starts and len(client.get(f"/discussions/{cid}").json()["asks"]) == 1
 
+
+@pytest.mark.parametrize("kind", BASE)
+def test_stop_endpoints_refuse_to_confirm_a_missing_worker_handle(env, kind):
+    client, starts, _ = env
+    cid = client.post(f"/{kind}/", json=BASE[kind]).json()["id"]
+    # The fake run registration has state, but no cancellable task handle.
+    receipt = client.post(f"/{kind}/{cid}/stop").json()
+    assert receipt["running"] is True and not receipt["stopped"] and receipt["stop_state"] == "unconfirmed"
+    assert client.delete(f"/{kind}/{cid}").status_code == 409
+    assert client.get(f"/{kind}/{cid}").status_code == 200

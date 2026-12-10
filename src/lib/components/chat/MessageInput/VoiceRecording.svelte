@@ -16,7 +16,7 @@
 	type Recognition = {
 		continuous: boolean;
 		lang: string;
-		onresult: ((event: { results: SpeechRecognitionResultList }) => void) | null;
+		onresult: ((event: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
 		onend: (() => void) | null;
 		onerror: ((event: { error: string }) => void) | null;
 		start(): void;

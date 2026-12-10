@@ -899,6 +899,7 @@ def _run_ship(slug: str, profile: dict, by: str, cleanup: bool, codex_review: bo
     host_gateway = None
     gateway_state = ""
     defer_archive = False
+    cleanup_note = ""
     try:
         team = read_team(slug)
         if not team:
@@ -987,29 +988,32 @@ def _run_ship(slug: str, profile: dict, by: str, cleanup: bool, codex_review: bo
             if (team.get("project") or {}).get("discarded_at"):
                 _set_step(slug, "cleanup", "done", "分支已清理")
             else:
-                if resume:
-                    ws = team.get("workspace") or ""
-                    checked_out = projects.git(ws, "symbolic-ref", "--short", "HEAD", check=True).stdout.strip()
-                    dirty = projects.git(ws, "status", "--porcelain", "--", ".", *projects.JUNK, check=True)
-                    if (checked_out != branch or dirty.stdout.strip()
-                            or projects.git(ws, "merge-base", "--is-ancestor", "HEAD", sha).returncode):
-                        raise projects.ProjectError(409, "工作区有未发布的改动或分支已变化，保留现场")
-                projects.discard(slug, team, auto=False, shipped=True)
-                _set_step(slug, "cleanup", "done", "已清理工作区与分支")
+                # CI/verification may have taken minutes: the live checkout is no
+                # longer necessarily the one that entered either launch path.
+                try:
+                    cleanup_note = projects.clean_shipped(slug, team, branch, sha)
+                except (OSError, subprocess.SubprocessError, projects.ProjectError):
+                    logger.warning("halowebui-teams: cannot confirm cleanup for %s", slug, exc_info=True)
+                    cleanup_note = "未能确认清理结果，请核对工作区与分支；无需重新发布"
+                _set_step(slug, "cleanup", "skipped" if cleanup_note else "done",
+                          cleanup_note or "已清理工作区与分支")
 
         finished = now()
         note = "检测到协作台插件改动，将在数秒后平滑重启 Hermes 网关加载新版插件" if defer_archive else ""
         if host_gateway:
             note = _GATEWAY_NOTES.get(gateway_state, "")
+        note = "；".join(filter(None, [cleanup_note, note]))
+        cleaned = cleanup and not cleanup_note
         _update_deploy(slug, lambda d: d.update({
             "status": "succeeded",
+            "cleanup": cleaned,
             "step": "done",
             "finished_at": finished,
             "seconds": max(1, finished - started),
             "error": "",
             **({"note": note} if note else {}),
         }), defer_archive=defer_archive)
-        _append_team_event(slug, "deploy_succeeded", sha=sha[:10], by=by, cleanup=cleanup)
+        _append_team_event(slug, "deploy_succeeded", sha=sha[:10], by=by, cleanup=cleaned)
         update_team(slug, release_repair.reset)
         logger.info("halowebui-teams: %s shipped %s (%s)", slug, sha[:10], profile["label"])
     except projects.ProjectError as exc:
@@ -1026,7 +1030,8 @@ def _run_ship(slug: str, profile: dict, by: str, cleanup: bool, codex_review: bo
                 if host_gateway:
                     gateway_state = host_gateway(dispatch=True)
                     scheduled = gateway_state == "requested"
-                    _update_deploy(slug, lambda d: d.update(note=_GATEWAY_NOTES.get(gateway_state, "")))
+                    _update_deploy(slug, lambda d: d.update(note="；".join(
+                        filter(None, [cleanup_note, _GATEWAY_NOTES.get(gateway_state, "")]))))
                 else:
                     scheduled = _schedule_gateway_restart()
                 if not scheduled and defer_archive and vault_archive.release_deferred(slug):

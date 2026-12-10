@@ -339,3 +339,91 @@ def test_other_push_failures_are_not_retried(monkeypatch):
     with pytest.raises(deploy.projects.ProjectError) as err:
         deploy.projects.push("test", team, "base", SHA)
     assert git.call_count == 2 and "fetch first" in err.value.message and "gh auth" not in err.value.message
+
+
+@pytest.mark.parametrize("resume", [False, True], ids=["ship", "resume"])
+@pytest.mark.parametrize("late", ["clean", "dirty", "staged", "untracked", "ignored", "commit", "switch", "removal-race"])
+def test_ship_only_cleans_work_in_shipped_sha(tmp_path, monkeypatch, resume, late):
+    """Real Git, simulate a user's edit after CI, right before normal/resumed cleanup."""
+    from halowebui_teams import common
+
+    repo, ws = tmp_path / "repo", tmp_path / "board"
+    repo.mkdir()
+
+    def git(folder, *args):
+        return subprocess.check_output(["git", "-C", str(folder), *args], text=True).strip()
+
+    git(repo, "init", "-q", "-b", "main")
+    git(repo, "config", "user.email", "test@localhost")
+    git(repo, "config", "user.name", "test")
+    (repo / "src").write_text("shipped")
+    (repo / ".gitignore").write_text("notes.local\n")
+    git(repo, "add", ".")
+    git(repo, "commit", "-qm", "release")
+    sha = git(repo, "rev-parse", "HEAD")
+    git(repo, "worktree", "add", "-qb", "halo/board", str(ws), sha)
+    (ws / ".halo").mkdir()
+    (ws / ".halo" / "conclusion.md").write_text("keep")
+    profile = deploy._normalize_profile({"verify_command": "test-only", "cleanup": True}, "test")
+    entry = {"status": "running", "step": "ci", "started_at": 100, "sha": sha,
+             "steps": deploy._initial_steps(profile, True)}
+    board = {"workspace": str(ws), "project": {"path": str(repo), "branch": "halo/board",
+             "base_branch": "main", "merged_sha": sha, "deploy": entry}}
+
+    def update(_, mutate):
+        mutate(board)
+        return board
+
+    monkeypatch.setattr(deploy, "read_team", lambda _: board)
+    monkeypatch.setattr(deploy, "update_team", update)
+    monkeypatch.setattr(common, "update_team", update)
+    monkeypatch.setattr(deploy, "_remote_contains", lambda *args: True)
+    monkeypatch.setattr(deploy, "_merge_and_push", lambda *args: (sha, []))
+    monkeypatch.setattr(deploy.vault_archive, "pre_mark", lambda *args, **kw: None)
+    monkeypatch.setattr(deploy, "_notify_finished", lambda *args, **kw: None)
+    events = Mock()
+    monkeypatch.setattr(deploy, "_append_team_event", events)
+
+    def after_ci(*_):
+        if late in {"dirty", "staged", "commit"}:
+            (ws / "src").write_text("new work")
+            if late != "dirty":
+                git(ws, "add", "src")
+            if late == "commit":
+                git(ws, "commit", "-qm", "not shipped")
+        elif late in {"untracked", "ignored"}:
+            (ws / ("notes.local" if late == "ignored" else "new-file")).write_text("unsaved draft")
+        elif late == "switch":
+            git(ws, "switch", "-qc", "new-work")
+
+    if late == "removal-race":
+        run_git = deploy.projects.git
+
+        def just_before_remove(folder, *args, **kwargs):
+            if "worktree" in args and "remove" in args:
+                (ws / "late-untracked").write_text("last-minute draft")
+            return run_git(folder, *args, **kwargs)
+
+        monkeypatch.setattr(deploy.projects, "git", just_before_remove)
+    monkeypatch.setattr(deploy, "_run_verify_command", after_ci)
+    deploy._run_ship("board", profile, "user", cleanup=True, resume=resume)
+    assert entry["status"] == "succeeded"  # never replay deployment over skipped cleanup
+    assert events.call_args.args == ("board", "deploy_succeeded")
+    cleaned = late == "clean"
+    assert events.call_args.kwargs["cleanup"] == entry["cleanup"] == cleaned
+    step, = [s for s in entry["steps"] if s["key"] == "cleanup"]
+    assert step["status"] == ("done" if cleaned else "skipped")
+    assert (ws / ".halo" / "conclusion.md").read_text() == "keep"
+    assert bool(git(repo, "branch", "--list", "halo/board")) != cleaned
+    assert (ws / ".git").exists() != cleaned
+    assert bool(board["project"].get("discarded_at")) == cleaned
+    if not cleaned:
+        assert "保留" in entry["note"]
+    if late in {"dirty", "staged", "commit"}:
+        assert (ws / "src").read_text() == "new work"
+    if late == "commit":
+        assert git(ws, "rev-parse", "HEAD") != sha
+    if late in {"untracked", "ignored"}:
+        assert (ws / ("notes.local" if late == "ignored" else "new-file")).is_file()
+    if late == "removal-race":
+        assert (ws / "late-untracked").read_text() == "last-minute draft"

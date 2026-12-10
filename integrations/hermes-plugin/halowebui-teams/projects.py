@@ -548,9 +548,74 @@ def push(slug: str, team: dict, what: str, sha: Optional[str] = None) -> dict:
     return {"pushed": True, "ref": ref}
 
 
-def discard(slug: str, team: dict, *, auto: bool = False, shipped: bool = False) -> dict:
-    """Remove the team's worktree and branch (after the team is over; explicit action, ``auto``
-    for a branch with nothing on it, or ``shipped`` after push/deploy)."""
+def clean_shipped(slug: str, team: dict, branch: str, sha: str) -> str:
+    """Remove only the worktree/ref covered by this delivery. Empty result means cleaned.
+    Never run a forced discard in a publication path, including after a restart."""
+    import shutil
+    import tempfile
+
+    from .common import update_team
+    from .vault_archive import workspace_lock
+
+    workspace = team.get("workspace") or ""
+    project = team.get("project") or {}
+    repo = project.get("path") or ""
+    keep_note = "工作区或分支有变化，已保留；无需重新发布"
+    with workspace_lock(slug):
+        if (not branch or branch != project.get("branch") or not os.path.isdir(workspace)
+                or not repo or (team.get("conclusion") or {}).get("status") == "generating"):
+            return keep_note
+        ref = f"refs/heads/{branch}"
+        curr = git(workspace, "symbolic-ref", "-q", "HEAD")
+        head = git(workspace, "rev-parse", "--verify", "HEAD")
+        if (curr.returncode or curr.stdout.strip() != ref or head.returncode
+                or git(workspace, "merge-base", "--is-ancestor", head.stdout.strip(), sha).returncode):
+            return keep_note
+        # Check tracked changes (including staged files), and ALL untracked files,
+        # even when the repo's .gitignore would hide them. Preserve ambiguous work.
+        dirty = git(workspace, "diff", "--quiet", "HEAD", "--")
+        extra = git(workspace, "ls-files", "--others", "--directory", "--no-empty-directory",
+                    "--", ".", ":(exclude,top).halo")
+        if dirty.returncode or extra.returncode or extra.stdout:
+            return keep_note
+
+        # Preserve the team's receipts. Avoid --force: let Git recheck for edits at
+        # removal time as well. Only the already-backed-up, root .halo/ is exempt.
+        folder = Path(workspace)
+        keep = folder / ".halo"
+        with tempfile.TemporaryDirectory(prefix="halo-clean-") as tmp:
+            ignore = Path(tmp) / "keep.ignore"
+            ignore.write_text("/.halo/\n", encoding="utf-8")
+            # Keep this copy even if the filesystem fails during restoration.
+            saved = None
+            if keep.is_symlink():
+                return keep_note
+            if keep.is_dir():
+                saved = Path(tempfile.mkdtemp(prefix="halo-receipts-", dir=folder.parent)) / ".halo"
+                shutil.copytree(keep, saved, symlinks=True)
+            result = git(repo, "-c", f"core.excludesFile={ignore}", "worktree", "remove", workspace)
+            if result.returncode:
+                if saved is not None and keep.is_dir():
+                    shutil.rmtree(saved.parent)
+                return keep_note
+            folder.mkdir(parents=True, exist_ok=True)
+            if saved is not None:
+                saved.rename(keep)
+                saved.parent.rmdir()
+        # A new commit between inspection and removal must not be deleted. Do
+        # not delete the branch if it has since been checked out elsewhere.
+        trees = git(repo, "worktree", "list", "--porcelain")
+        if (trees.returncode or f"branch {ref}" in trees.stdout.splitlines()
+                or git(repo, "update-ref", "-d", ref, head.stdout.strip()).returncode):
+            return "原工作区已清理，但分支无法安全删除，已保留分支；无需重新发布"
+        update_team(slug, lambda rec: rec.setdefault("project", {}).update(
+            {"discarded_at": now(), "auto_cleaned": False, "shipped_cleaned": True}))
+    return ""
+
+
+def discard(slug: str, team: dict, *, auto: bool = False) -> dict:
+    """Explicitly discard an ended team's worktree, or auto-clean an empty project.
+    Publication uses clean_shipped instead and never force-removes work."""
     project = team.get("project") or {}
     repo, branch = project.get("path"), project.get("branch")
     if not repo or not branch:
@@ -581,7 +646,7 @@ def discard(slug: str, team: dict, *, auto: bool = False, shipped: bool = False)
     from .common import update_team
 
     update_team(slug, lambda rec: rec.setdefault("project", {}).update(
-        {"discarded_at": now(), "auto_cleaned": auto, "shipped_cleaned": shipped}))
+        {"discarded_at": now(), "auto_cleaned": auto, "shipped_cleaned": False}))
     return {"discarded": True}
 
 

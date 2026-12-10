@@ -511,6 +511,7 @@ async def _read_import_rows(root: str, headers: dict, session_id: str, session: 
     expected = session.get("message_count")
     expected = expected if type(expected) is int and expected >= 0 else 0
     offset = 0
+    next_page_promised = False
     seen_ids = set()
     seen_pages = set()
     kept = []
@@ -534,9 +535,11 @@ async def _read_import_rows(root: str, headers: dict, session_id: str, session: 
         if has_more is not None and not isinstance(has_more, bool):
             raise HermesSessionsError(502, incomplete)
         if not rows:
-            if has_more or offset < expected:
+            # An empty probe is EOF only if the previous page did not promise more rows.
+            if next_page_promised or has_more or offset < expected:
                 raise HermesSessionsError(502, incomplete)
             return kept
+        next_page_promised = has_more is True
         offset += len(rows)
         if offset > IMPORT_MAX_MESSAGES or (offset == IMPORT_MAX_MESSAGES and (has_more or expected > offset)):
             raise HermesSessionsError(413, too_large)

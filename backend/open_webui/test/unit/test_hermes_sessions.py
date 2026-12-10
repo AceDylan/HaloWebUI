@@ -1174,6 +1174,48 @@ def test_import_api_never_commits_an_unverified_prefix(monkeypatch, chat_db, sit
     assert unchanged.chat == legacy and unchanged.meta == meta and unchanged.updated_at == 10
 
 
+@pytest.mark.parametrize("eof_metadata", [{"has_more": False}, {}], ids=["false", "absent"])
+def test_reimport_rejects_empty_page_after_promised_messages(monkeypatch, chat_db, eof_metadata):
+    sid = "tg-promised-page"
+    rows = [{"id": i, "role": "user", "timestamp": i, "content": f"question {i}"} for i in range(3)]
+    hs = _hermes_world(monkeypatch, rows)
+    path = f"/api/v1/hermes/sessions/{sid}/import"
+    offsets = []
+
+    async def interrupted(url, headers, params=None):
+        if not url.endswith("/messages"):
+            return {"session": {"id": sid, "source": "telegram"}}
+        offset = int(params["offset"])
+        offsets.append(offset)
+        return {"data": rows[:2], "has_more": True} if not offset else {"data": [], **eof_metadata}
+
+    with _import_client() as client:
+        assert client.post(path, json={}).json()["imported_turns"] == 3
+        before = chat_db.get(sid, "u1")
+        monkeypatch.setattr(hs, "IMPORT_MESSAGE_LIMIT", 2)
+        monkeypatch.setattr(hs, "_get_json", interrupted)
+        response = client.post(path, json={})
+    assert offsets == [0, 2]
+    assert response.status_code == 502, response.text
+    assert chat_db.get(sid, "u1") == before  # history, fingerprints and all other stored fields
+
+
+def test_eof_probe_after_a_promised_page_was_fulfilled(monkeypatch):
+    hs = _hermes_world(monkeypatch, [])
+    rows = [{"id": i, "role": "user", "content": str(i)} for i in range(4)]
+    offsets = []
+
+    async def paged(url, headers, params):
+        offset, limit = int(params["offset"]), int(params["limit"])
+        offsets.append(offset)
+        return {"data": rows[offset:offset + limit], "has_more": offset == 0}
+
+    monkeypatch.setattr(hs, "IMPORT_MESSAGE_LIMIT", 2)
+    monkeypatch.setattr(hs, "_get_json", paged)
+    assert asyncio.run(hs._read_import_rows("http://fixture", {}, "full", {})) == rows
+    assert offsets == [0, 2, 4]
+
+
 def test_import_old_gateway_clamps_pages_and_emits_no_has_more(monkeypatch):
     hs = _hermes_world(monkeypatch, [])
     rows = [{"role": "user", "content": str(i)} for i in range(6)]

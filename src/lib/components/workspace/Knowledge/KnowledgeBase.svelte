@@ -19,7 +19,7 @@
 		getKnowledgeById,
 		getKnowledgeBases,
 		removeFileFromKnowledgeById,
-		resetKnowledgeById,
+		syncKnowledgeDirectory,
 		updateFileFromKnowledgeById,
 		updateKnowledgeById
 	} from '$lib/apis/knowledge';
@@ -40,6 +40,7 @@
 	import AddContentMenu from './KnowledgeBase/AddContentMenu.svelte';
 	import AddTextContentModal from './KnowledgeBase/AddTextContentModal.svelte';
 
+	import { pickDirectoryFiles, replaceFromDirectory } from './directory-sync';
 	import SyncConfirmDialog from '../../common/ConfirmDialog.svelte';
 	import RichTextInput from '$lib/components/common/RichTextInput.svelte';
 	import EllipsisVertical from '$lib/components/icons/EllipsisVertical.svelte';
@@ -239,183 +240,50 @@
 	};
 
 	const uploadDirectoryHandler = async () => {
-		// Check if File System Access API is supported
-		const isFileSystemAccessSupported = 'showDirectoryPicker' in window;
-
 		try {
-			if (isFileSystemAccessSupported) {
-				// Modern browsers (Chrome, Edge) implementation
-				await handleModernBrowserUpload();
-			} else {
-				// Firefox fallback
-				await handleFirefoxUpload();
+			const files = await pickDirectoryFiles();
+			for (const [index, file] of files.entries()) {
+				await uploadFileHandler(file);
+				toast.info(`Upload Progress: ${index + 1}/${files.length}`);
 			}
 		} catch (error) {
-			handleUploadError(error);
+			if (error?.name !== 'AbortError') toast.error(formatError(error));
 		}
 	};
 
-	// Helper function to check if a path contains hidden folders
-	const hasHiddenFolder = (path) => {
-		return path.split('/').some((part) => part.startsWith('.'));
-	};
-
-	// Modern browsers implementation using File System Access API
-	const handleModernBrowserUpload = async () => {
-		const dirHandle = await window.showDirectoryPicker();
-		let totalFiles = 0;
-		let uploadedFiles = 0;
-
-		// Function to update the UI with the progress
-		const updateProgress = () => {
-			const percentage = (uploadedFiles / totalFiles) * 100;
-			toast.info(`Upload Progress: ${uploadedFiles}/${totalFiles} (${percentage.toFixed(2)}%)`);
-		};
-
-		// Recursive function to count all files excluding hidden ones
-		async function countFiles(dirHandle) {
-			for await (const entry of dirHandle.values()) {
-				// Skip hidden files and directories
-				if (entry.name.startsWith('.')) continue;
-
-				if (entry.kind === 'file') {
-					totalFiles++;
-				} else if (entry.kind === 'directory') {
-					// Only process non-hidden directories
-					if (!entry.name.startsWith('.')) {
-						await countFiles(entry);
-					}
-				}
-			}
-		}
-
-		// Recursive function to process directories excluding hidden files and folders
-		async function processDirectory(dirHandle, path = '') {
-			for await (const entry of dirHandle.values()) {
-				// Skip hidden files and directories
-				if (entry.name.startsWith('.')) continue;
-
-				const entryPath = path ? `${path}/${entry.name}` : entry.name;
-
-				// Skip if the path contains any hidden folders
-				if (hasHiddenFolder(entryPath)) continue;
-
-				if (entry.kind === 'file') {
-					const file = await entry.getFile();
-					const fileWithPath = new File([file], entryPath, { type: file.type });
-
-					await uploadFileHandler(fileWithPath);
-					uploadedFiles++;
-					updateProgress();
-				} else if (entry.kind === 'directory') {
-					// Only process non-hidden directories
-					if (!entry.name.startsWith('.')) {
-						await processDirectory(entry, entryPath);
-					}
-				}
-			}
-		}
-
-		await countFiles(dirHandle);
-		updateProgress();
-
-		if (totalFiles > 0) {
-			await processDirectory(dirHandle);
-		} else {
-			console.log('No files to upload.');
-		}
-	};
-
-	// Firefox fallback implementation using traditional file input
-	const handleFirefoxUpload = async () => {
-		return new Promise((resolve, reject) => {
-			// Create hidden file input
-			const input = document.createElement('input');
-			input.type = 'file';
-			input.webkitdirectory = true;
-			input.directory = true;
-			input.multiple = true;
-			input.style.display = 'none';
-
-			// Add input to DOM temporarily
-			document.body.appendChild(input);
-
-			input.onchange = async () => {
-				try {
-					const files = Array.from(input.files)
-						// Filter out files from hidden folders
-						.filter((file) => !hasHiddenFolder(file.webkitRelativePath));
-
-					let totalFiles = files.length;
-					let uploadedFiles = 0;
-
-					// Function to update the UI with the progress
-					const updateProgress = () => {
-						const percentage = (uploadedFiles / totalFiles) * 100;
-						toast.info(
-							`Upload Progress: ${uploadedFiles}/${totalFiles} (${percentage.toFixed(2)}%)`
-						);
-					};
-
-					updateProgress();
-
-					// Process all files
-					for (const file of files) {
-						// Skip hidden files (additional check)
-						if (!file.name.startsWith('.')) {
-							const relativePath = file.webkitRelativePath || file.name;
-							const fileWithPath = new File([file], relativePath, { type: file.type });
-
-							await uploadFileHandler(fileWithPath);
-							uploadedFiles++;
-							updateProgress();
-						}
-					}
-
-					// Clean up
-					document.body.removeChild(input);
-					resolve();
-				} catch (error) {
-					reject(error);
-				}
-			};
-
-			input.onerror = (error) => {
-				document.body.removeChild(input);
-				reject(error);
-			};
-
-			// Trigger file picker
-			input.click();
-		});
-	};
-
-	// Error handler
-	const handleUploadError = (error) => {
-		if (error.name === 'AbortError') {
-			toast.info('Directory selection was cancelled');
-		} else {
-			toast.error('Error accessing directory');
-			console.error('Directory access error:', error);
-		}
-	};
-
-	// Helper function to maintain file paths within zip
+	let syncInProgress = false;
 	const syncDirectoryHandler = async () => {
-		if ((knowledge?.files ?? []).length > 0) {
-			const res = await resetKnowledgeById(localStorage.token, id).catch((e) => {
-				toast.error(formatError(e));
+		if (!knowledge || syncInProgress) return;
+		const target = knowledge.id;
+		const token = localStorage.token;
+		const expected = [...(knowledge.data?.file_ids ?? [])];
+		const stillCurrent = () => knowledge?.id === target && localStorage.token === token;
+		syncInProgress = true;
+		try {
+			const result = await replaceFromDirectory({
+				pick: pickDirectoryFiles,
+				maxBytes: $config?.file?.max_size == null ? undefined : $config.file.max_size * 1024 * 1024,
+				stillCurrent,
+				upload: async file => {
+					const receipt = await uploadFile(token, file);
+					if (!receipt || typeof receipt !== 'object' || !('id' in receipt) || typeof receipt.id !== 'string') return null;
+					return { id: receipt.id, error: 'error' in receipt ? receipt.error : undefined };
+				},
+				release: fid => deleteFileById(token, fid),
+				publish: ids => syncKnowledgeDirectory<Knowledge>(token, target, expected, ids)
 			});
-
-			if (res) {
-				knowledge = res;
-				toast.success($i18n.t('Knowledge reset successfully.'));
-
-				// Upload directory
-				uploadDirectoryHandler();
+			if (result && stillCurrent()) {
+				knowledge = result;
+				selectedFileId = null;
+				selectedFile = null;
+				toast.success('目录同步完成');
+			} else if (!result && stillCurrent()) {
+				toast.info('未选择可同步的文件，知识库未更改');
 			}
-		} else {
-			uploadDirectoryHandler();
+		} catch (error) {
+			if (stillCurrent() && error?.name !== 'AbortError') toast.error(formatError(error));
+		} finally {
+			syncInProgress = false;
 		}
 	};
 
@@ -668,7 +536,7 @@
 <SyncConfirmDialog
 	bind:show={showSyncConfirmModal}
 	message={$i18n.t(
-		'This will reset the knowledge base and sync all files. Do you wish to continue?'
+		'选择目录后，只有全部文件成功建立索引才会替换原有文件列表。继续吗？'
 	)}
 	on:confirm={() => {
 		syncDirectoryHandler();

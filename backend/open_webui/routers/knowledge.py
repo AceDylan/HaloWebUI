@@ -42,7 +42,10 @@ from open_webui.retrieval.document_processing import FILE_PROCESSING_MODE_RETRIE
 log = logging.getLogger(__name__)
 log.setLevel(SRC_LOG_LEVELS["MODELS"])
 
+from open_webui.routers.knowledge_sync import router as sync_router
+
 router = APIRouter()
+router.include_router(sync_router)
 
 
 class KnowledgeFilesResponse(KnowledgeResponse):

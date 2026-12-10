@@ -1,3 +1,5 @@
+from uuid import UUID
+
 from open_webui.config import VECTOR_DB
 from open_webui.utils.optional_dependencies import format_optional_dependency_error
 
@@ -41,7 +43,9 @@ def _build_vector_db_client():
 
             return PgvectorClient()
         if VECTOR_DB == "elasticsearch":
-            from open_webui.retrieval.vector.dbs.elasticsearch import ElasticsearchClient
+            from open_webui.retrieval.vector.dbs.elasticsearch import (
+                ElasticsearchClient,
+            )
 
             return ElasticsearchClient()
 
@@ -63,4 +67,61 @@ def _build_vector_db_client():
         raise exc
 
 
-VECTOR_DB_CLIENT = _build_vector_db_client()
+def _resolve_collection(name):
+    # Knowledge IDs are canonical UUIDs; other collection names (file-*, web-*,
+    # staged ks_*) never need a database lookup.
+    try:
+        if str(UUID(name)) != name:
+            return name
+    except (ValueError, TypeError, AttributeError):
+        return name
+    from open_webui.models.knowledge import Knowledges
+
+    return Knowledges.active_index(name)
+
+
+class KnowledgeVectorClient:
+    """Existing callers can keep using stable knowledge IDs after a directory sync."""
+
+    def __init__(self, raw):
+        self.raw = raw
+
+    def __getattr__(self, method):
+        target = getattr(self.raw, method)
+        if method not in {
+            "has_collection",
+            "delete_collection",
+            "search",
+            "query",
+            "get",
+            "insert",
+            "upsert",
+            "delete",
+        }:
+            return target
+
+        def call(collection_name, *args, **kwargs):
+            physical = _resolve_collection(collection_name)
+            reading = method in {"has_collection", "search", "query", "get"}
+            try:
+                result = target(physical, *args, **kwargs)
+            except Exception:
+                if reading:
+                    current = _resolve_collection(collection_name)
+                    if current != physical:
+                        return target(current, *args, **kwargs)
+                raise
+            # An in-flight reader may have resolved the old pointer just before
+            # it was retired. Retry a miss only if a different generation is live.
+            if reading and (
+                not result or (hasattr(result, "ids") and not any(result.ids or []))
+            ):
+                current = _resolve_collection(collection_name)
+                if current != physical:
+                    return target(current, *args, **kwargs)
+            return result
+
+        return call
+
+
+VECTOR_DB_CLIENT = KnowledgeVectorClient(_build_vector_db_client())

@@ -1,5 +1,6 @@
 import json
 import logging
+import re
 import time
 from typing import Optional
 import uuid
@@ -7,7 +8,7 @@ import uuid
 from open_webui.internal.db import Base, get_db
 from open_webui.env import SRC_LOG_LEVELS
 
-from open_webui.models.files import FileMetadataResponse
+from open_webui.models.files import File, FileMetadataResponse
 from open_webui.models.users import Users, UserResponse
 
 
@@ -101,7 +102,82 @@ class KnowledgeForm(BaseModel):
     access_control: Optional[dict] = None
 
 
+def published_index(id: str, meta) -> str:
+    name = (meta or {}).get("active_index")
+    return name if isinstance(name, str) and re.fullmatch(r"ks_[0-9a-f]{32}", name) else id
+
+
+class KnowledgeSyncConflict(Exception):
+    """The collection or files changed while the directory was being indexed."""
+
+
 class KnowledgeTable:
+    def readable_file_ids(self, id: str, user) -> list[str]:
+        from open_webui.utils.access_control import can_read_resource
+        row = self.get_knowledge_by_id(id)
+        return (row.data or {}).get("file_ids", []) if row and user and can_read_resource(user, row) else []
+
+    def active_index(self, id: str) -> str:
+        with get_db() as db:
+            row = db.query(Knowledge.meta).filter_by(id=id).first()
+            return published_index(id, row.meta if row else None)
+
+    def publish_directory(self, snapshot: KnowledgeModel, file_ids: list[str], generation: str,
+                          user_id: str) -> KnowledgeModel:
+        """Publish the validated index and membership together. Never edit the live index."""
+        with get_db() as db:
+            # Read exact database text for a portable JSON compare-and-swap (including
+            # SQL NULL vs JSON null). Second-resolution timestamps alone can collide.
+            row = db.query(Knowledge, Knowledge.data.cast(Text), Knowledge.meta.cast(Text),
+                           Knowledge.access_control.cast(Text)).filter(Knowledge.id == snapshot.id).first()
+            if row is None:
+                raise KnowledgeSyncConflict()
+            current, raw_data, raw_meta, raw_acl = row
+            if (current.data != snapshot.data or current.meta != snapshot.meta
+                    or current.access_control != snapshot.access_control or current.user_id != snapshot.user_id):
+                raise KnowledgeSyncConflict()
+            count = db.query(Knowledge).filter(
+                Knowledge.id == snapshot.id, Knowledge.user_id == snapshot.user_id,
+                Knowledge.data.cast(Text).is_not_distinct_from(raw_data),
+                Knowledge.meta.cast(Text).is_not_distinct_from(raw_meta),
+                Knowledge.access_control.cast(Text).is_not_distinct_from(raw_acl),
+            ).update({
+                Knowledge.data: {**(current.data or {}), "file_ids": file_ids},
+                Knowledge.meta: {**(current.meta or {}), "active_index": generation},
+                Knowledge.updated_at: int(time.time()),
+            }, synchronize_session=False)
+            if count != 1:
+                raise KnowledgeSyncConflict()
+            # Claim only the caller's own staged uploads (not files shared from
+            # another collection). Failure here rolls back the pointer as well.
+            for fid in file_ids:
+                row = db.query(File, File.meta.cast(Text)).filter_by(id=fid, user_id=user_id).first()
+                if not row or (row[0].meta or {}).get("collection_name") not in (None, f"file-{fid}"):
+                    raise KnowledgeSyncConflict()
+                changed = db.query(File).filter(
+                    File.id == fid, File.user_id == user_id,
+                    File.meta.cast(Text).is_not_distinct_from(row[1]),
+                ).update({File.meta: {**(row[0].meta or {}), "collection_name": snapshot.id}},
+                         synchronize_session=False)
+                if changed != 1:
+                    raise KnowledgeSyncConflict()
+            # A superseded file belongs to its uploader; a stale collection_name
+            # would keep granting this knowledge base's readers access to removed files.
+            old_ids = (snapshot.data or {}).get("file_ids", [])
+            if old_ids:
+                for old, raw in db.query(File, File.meta.cast(Text)).filter(File.id.in_(old_ids)):
+                    if (old.meta or {}).get("collection_name") == snapshot.id:
+                        updated = db.query(File).filter(File.id == old.id,
+                            File.meta.cast(Text).is_not_distinct_from(raw)).update({
+                                File.meta: {**old.meta, "collection_name": None},
+                            }, synchronize_session=False)
+                        if updated != 1:
+                            raise KnowledgeSyncConflict()
+            db.refresh(current)
+            result = KnowledgeModel.model_validate(current)
+            db.commit()
+            return result
+
     def insert_new_knowledge(
         self, user_id: str, form_data: KnowledgeForm
     ) -> Optional[KnowledgeModel]:

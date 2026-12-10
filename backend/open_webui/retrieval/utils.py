@@ -568,6 +568,7 @@ def get_sources_from_files(
     full_context=False,
     bm25_weight: float = 0.5,
     enable_enriched_texts: bool = False,
+    user=None,
 ):
     log.debug(
         f"files: {files} {queries} {embedding_function} {reranking_function} {full_context}"
@@ -610,7 +611,10 @@ def get_sources_from_files(
         ):
             # BYPASS_EMBEDDING_AND_RETRIEVAL
             if file.get("type") == "collection":
-                file_ids = file.get("data", {}).get("file_ids", [])
+                # A saved chat may carry a stale membership snapshot from before a
+                # directory swap. Resolve current membership and read ACL on the server.
+                from open_webui.models.knowledge import Knowledges
+                file_ids = Knowledges.readable_file_ids(file.get("id"), user) if file.get("id") else []
 
                 documents = []
                 metadatas = []

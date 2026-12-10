@@ -446,3 +446,19 @@ export const exportKnowledgeById = async (token: string, id: string, name: strin
 	document.body.removeChild(a);
 	URL.revokeObjectURL(url);
 };
+
+export async function syncKnowledgeDirectory<T extends { id: string; data: { file_ids: string[] } }>(
+	token: string, id: string, expectedFileIds: string[], fileIds: string[]
+): Promise<T> {
+	const response = await fetch(`${WEBUI_API_BASE_URL}/knowledge/${id}/directory/sync`, {
+		method: 'POST',
+		headers: { 'Content-Type': 'application/json', authorization: `Bearer ${token}` },
+		body: JSON.stringify({ expected_file_ids: expectedFileIds, file_ids: fileIds })
+	});
+	const result = await parseJsonResponse<T>(response);
+	if (result?.id !== id || !Array.isArray(result.data?.file_ids) ||
+		result.data.file_ids.length !== fileIds.length || fileIds.some((fid, i) => fid !== result.data.file_ids[i])) {
+		throw new Error('未能确认目录同步结果，请刷新知识库核对');
+	}
+	return result;
+}

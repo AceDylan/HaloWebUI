@@ -2082,6 +2082,10 @@ def process_file(
     form_data: ProcessFileForm,
     user=Depends(get_verified_user),
 ):
+    return _process_file(request, form_data, user)
+
+
+def _process_file(request, form_data, user, *, staging=False):
     file = None
     try:
         file = Files.get_file_by_id(form_data.file_id)
@@ -2238,7 +2242,7 @@ def process_file(
                 Files.update_file_metadata_by_id(
                     file.id,
                     {
-                        "collection_name": collection_name,
+                        **({} if staging else {"collection_name": collection_name}),
                         "processing_mode": processing_mode,
                         "resolved_processing_mode": processing_mode,
                         "processing_provider": resolved_provider,

@@ -318,6 +318,8 @@
 	let galleryNext: string | null = null;
 	let galleryLoadingMore = false;
 	let favoritesSaving = new Set<string>();
+	const galleryDeleting = new Set<string>();
+	let galleryWriteRevision = 0;
 	let galleryAsked = { q: '', favorites: false };
 	let gallerySearchTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -961,50 +963,55 @@
 
 	const galleryOf = (rows: unknown[]) => partitionImageStudioItems(rows).gallery;
 	const historyOf = (rows: unknown[]) => partitionImageStudioItems(rows).history;
-	const galleryQuery = () => ({ q: gallerySearchQuery.trim(), favorites: gallerySortBy === 'favorites' });
-
-	// The gallery's first page again for a new search or 收藏, a moment after typing.
-	const reloadGallery = async () => {
-		const asked = galleryQuery();
-		galleryAsked = asked;
+	// A cursor belongs to one query. A page read that overlapped a confirmed write
+	// needs a fresh snapshot (including membership in 收藏), not just patched tiles.
+	const readGalleryPage = async (asked: typeof galleryAsked, before: string | null = null) => {
+		const current = () => galleryAsked === asked && !prepDestroyed && sameSession(gallerySession);
 		try {
-			const page = await getImageStudioItemPage(localStorage.token, 'gallery', {
-				limit: GALLERY_PAGE,
-				...asked
-			});
-			if (galleryAsked !== asked) return; // a newer search went out meanwhile
-			galleryImages = galleryOf(page.items);
-			galleryNext = page.next;
+			while (current()) {
+				const revision = galleryWriteRevision;
+				const page = await getImageStudioItemPage(gallerySession.token, 'gallery', {
+					limit: GALLERY_PAGE, ...asked, before
+				});
+				if (!current()) return;
+				if (revision !== galleryWriteRevision) continue;
+				const rows = galleryOf(page.items).filter((image) => !galleryDeleting.has(image.id));
+				if (before) {
+					const seen = new Set(galleryImages.map((image) => image.id));
+					galleryImages = [...galleryImages, ...rows.filter((image) => !seen.has(image.id))];
+				} else {
+					galleryImages = rows;
+				}
+				galleryNext = page.next;
+				return;
+			}
 		} catch (error) {
-			console.warn('Failed to search the gallery', error);
+			if (!current()) return;
+			console.warn('Failed to load the gallery', error);
+			toast.error($i18n.t('Failed to load'));
 		}
 	};
-	$: if (studioDataLoaded) {
-		const wanted = { q: gallerySearchQuery.trim(), favorites: gallerySortBy === 'favorites' };
-		if (wanted.q !== galleryAsked.q || wanted.favorites !== galleryAsked.favorites) {
-			if (gallerySearchTimer) clearTimeout(gallerySearchTimer);
-			gallerySearchTimer = setTimeout(reloadGallery, wanted.favorites !== galleryAsked.favorites ? 0 : 300);
-		}
-	}
+
+	const queueGallerySearch = (q: string, favorites: boolean) => {
+		if (q === galleryAsked.q && favorites === galleryAsked.favorites) return;
+		const delay = favorites !== galleryAsked.favorites ? 0 : 300;
+		const asked = { q, favorites };
+		galleryAsked = asked;
+		galleryNext = null;
+		galleryLoadingMore = false;
+		if (gallerySearchTimer) clearTimeout(gallerySearchTimer);
+		gallerySearchTimer = setTimeout(() => readGalleryPage(asked), delay);
+	};
+	$: if (studioDataLoaded) queueGallerySearch(gallerySearchQuery.trim(), gallerySortBy === 'favorites');
+
 	const loadMoreGallery = async () => {
 		if (galleryLoadingMore || !galleryNext) return;
-		galleryLoadingMore = true;
 		const asked = galleryAsked;
+		galleryLoadingMore = true;
 		try {
-			const page = await getImageStudioItemPage(localStorage.token, 'gallery', {
-				limit: GALLERY_PAGE,
-				before: galleryNext,
-				...asked
-			});
-			if (galleryAsked !== asked) return;
-			const seen = new Set(galleryImages.map((image) => image.id));
-			galleryImages = [...galleryImages, ...galleryOf(page.items).filter((image) => !seen.has(image.id))];
-			galleryNext = page.next;
-		} catch (error) {
-			console.warn('Failed to load more of the gallery', error);
-			toast.error($i18n.t('Failed to load'));
+			await readGalleryPage(asked, galleryNext);
 		} finally {
-			galleryLoadingMore = false;
+			if (asked === galleryAsked) galleryLoadingMore = false;
 		}
 	};
 	const loadMoreHistory = async () => {
@@ -1476,6 +1483,7 @@
 		try {
 			const exists = await setGalleryFavorite(gallerySession.token, id, favorite);
 			if (!sameSession(gallerySession) || prepDestroyed) return;
+			galleryWriteRevision++;
 			if (exists) {
 				galleryImages = galleryImages.map((entry) => entry.id === id ? { ...entry, favorite } : entry);
 			} else {
@@ -1499,6 +1507,11 @@
 		if (index < 0) return;
 		const removed = list[index];
 		if (kind === 'gallery') {
+			if (!sameSession(gallerySession)) {
+				toast.info(trText('登录状态已变化，请刷新图库后再删除。', 'Your session changed. Reload the gallery before deleting.'));
+				return;
+			}
+			galleryDeleting.add(id);
 			galleryImages = galleryImages.filter((item) => item.id !== id);
 		} else {
 			generationHistory = generationHistory.filter((item) => item.id !== id);
@@ -1506,7 +1519,9 @@
 		try {
 			// false = not on the server (any more): gone either way.
 			await deleteImageStudioItem(localStorage.token, id);
+			if (kind === 'gallery') galleryWriteRevision++;
 		} catch (error) {
+			if (kind === 'gallery' && (!sameSession(gallerySession) || prepDestroyed)) return;
 			console.warn(`Failed to delete ${kind} item`, error);
 			const putBack = <T extends { id: string }>(items: T[]) =>
 				items.some((item) => item.id === id)
@@ -1515,6 +1530,8 @@
 			if (kind === 'gallery') galleryImages = putBack(galleryImages);
 			else generationHistory = putBack(generationHistory);
 			toast.error($i18n.t('Failed to delete'));
+		} finally {
+			if (kind === 'gallery') galleryDeleting.delete(id);
 		}
 	};
 

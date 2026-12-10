@@ -856,6 +856,81 @@ describe('Image studio gallery and history tiles', () => {
 		expect(galleryCall?.[2]).toMatchObject({ limit: 24 });
 	});
 
+	const searchGallery = (target: HTMLElement, text: string) => {
+		const input = target.querySelector('input[placeholder="Search images..."]') as HTMLInputElement;
+		input.value = text;
+		input.dispatchEvent(new Event('input', { bubbles: true }));
+	};
+
+	it('a delayed search cannot undo a confirmed star or bring back a deleted tile', async () => {
+		const a = galleryRow('a', 3000), b = galleryRow('b', 2000), c = galleryRow('c', 1000);
+		let respond!: (page: { items: Row[]; next: null }) => void;
+		studio.getImageStudioItemPage.mockImplementation((_token, kind, { q }) => {
+			if (kind !== 'gallery') return { items: [], next: null };
+			if (!q) return { items: [a, b], next: null };
+			if (!respond) return new Promise((resolve) => { respond = resolve; });
+			return { items: [{ ...b, data: { ...b.data, favorite: true } }, c], next: null };
+		});
+		studio.deleteImageStudioItem.mockResolvedValue(true);
+		studio.setGalleryFavorite.mockResolvedValue(true);
+		const target = await mount();
+		await openTab(target, 'Gallery');
+		await until(() => !!target.querySelector('[data-image-gallery-delete="a"]'));
+		searchGallery(target, '画');
+		await until(() => !!respond);
+		(target.querySelector('[data-image-gallery-delete="a"]') as HTMLButtonElement).click();
+		await until(() => !target.querySelector('[data-image-gallery-preview="a"]'));
+		(target.querySelector('[aria-label="Favorite"]') as HTMLButtonElement).click();
+		await until(() => target.querySelector('[aria-label="Favorite"]')?.getAttribute('aria-pressed') === 'true');
+		respond({ items: [a, b, c], next: null });
+		await until(() => !!target.querySelector('[data-image-gallery-preview="c"]'));
+		expect(target.querySelector('[data-image-gallery-preview="a"]')).toBeFalsy();
+		expect(target.querySelector('[aria-label="Favorite"]')?.getAttribute('aria-pressed')).toBe('true');
+	});
+
+	it('a search cannot show a tile pending deletion; a failed delete still restores it', async () => {
+		const a = galleryRow('a', 3000), b = galleryRow('b', 2000);
+		let fail!: (error: Error) => void;
+		studio.deleteImageStudioItem.mockReturnValue(new Promise((_resolve, reject) => { fail = reject; }));
+		studio.getImageStudioItemPage.mockImplementation((_token, kind, { q }) => ({
+			items: kind === 'gallery' ? (q ? [a, b] : [a]) : [], next: null
+		}));
+		const target = await mount();
+		await openTab(target, 'Gallery');
+		await until(() => !!target.querySelector('[data-image-gallery-delete="a"]'));
+		(target.querySelector('[data-image-gallery-delete="a"]') as HTMLButtonElement).click();
+		await until(() => !target.querySelector('[data-image-gallery-preview="a"]'));
+		searchGallery(target, '画');
+		await until(() => !!target.querySelector('[data-image-gallery-preview="b"]'));
+		expect(target.querySelector('[data-image-gallery-preview="a"]')).toBeFalsy();
+		fail(new Error('offline'));
+		await until(() => !!target.querySelector('[data-image-gallery-preview="a"]'));
+		expect(target.querySelector('[data-image-gallery-preview="b"]')).toBeTruthy();
+	});
+
+	it('does not page a new search with the previous list cursor while its first page is pending', async () => {
+		const a = galleryRow('a', 3000), b = galleryRow('b', 1000);
+		let respond!: (page: { items: Row[]; next: string }) => void;
+		studio.getImageStudioItemPage.mockImplementation((_token, kind, { q, before }) => {
+			if (kind !== 'gallery') return { items: [], next: null };
+			if (!q) return { items: [a], next: 'old-cursor' };
+			if (before) return { items: [b], next: null };
+			return new Promise((resolve) => { respond = resolve; });
+		});
+		const target = await mount();
+		await openTab(target, 'Gallery');
+		await until(() => !!target.querySelector('[data-load-more-button]'));
+		searchGallery(target, '画');
+		await until(() => !!respond);
+		(target.querySelector('[data-load-more-button]') as HTMLButtonElement | null)?.click();
+		expect(studio.getImageStudioItemPage.mock.calls.some(([, , opts]) => opts.before === 'old-cursor')).toBe(false);
+		respond({ items: [a], next: 'new-cursor' });
+		await until(() => !!target.querySelector('[data-load-more-button]'));
+		(target.querySelector('[data-load-more-button]') as HTMLButtonElement).click();
+		await until(() => !!target.querySelector('[data-image-gallery-preview="b"]'));
+		expect(studio.getImageStudioItemPage).toHaveBeenCalledWith('t', 'gallery', expect.objectContaining({ q: '画', before: 'new-cursor' }));
+	});
+
 	it('a stale favorite never re-uploads the picture and removes only the missing tile', async () => {
 		withRows([galleryRow('g1', 2000), galleryRow('g2', 1000)]);
 		studio.setGalleryFavorite.mockResolvedValue(false); // deleted on another device

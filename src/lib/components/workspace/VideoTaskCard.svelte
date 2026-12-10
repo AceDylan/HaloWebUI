@@ -112,7 +112,8 @@
 				<button
 					type="button"
 					class="tm-btn-ghost tm-btn-danger sc-stop !px-2.5 !py-1 !text-xs"
-					disabled={stopping}
+					disabled={stopping || !task.stopRef}
+					title={!task.stopRef ? '尚未取得当前阶段的停止凭据，等待刷新或打开对话查看' : undefined}
 					on:click={() => dispatch('stop', task)}
 					data-video-task-stop>{stopping ? '停止中…' : '停止'}</button
 				>

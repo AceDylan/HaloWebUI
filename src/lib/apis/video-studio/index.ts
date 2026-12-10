@@ -58,6 +58,19 @@ export const getVideoPage = async (
 	return { items, next: res?.next ?? null };
 };
 
+export type VideoCover = Pick<LibraryVideo, 'id' | 'cover' | 'coverStatus' | 'coverError'>;
+
+export const getVideoCovers = async (token: string, ids: string[]): Promise<VideoCover[]> => {
+	const rows: VideoCover[] = [];
+	for (let i = 0; i < ids.length; i += 100) {
+		const batch = await fetch(`${VIDEO_STUDIO_API_BASE_URL}/items/cover-status`, {
+			method: 'POST', headers: jsonHeaders(token), body: JSON.stringify({ ids: ids.slice(i, i + 100) })
+		}).then(parseJsonResponse<VideoCover[]>);
+		rows.push(...batch);
+	}
+	return rows;
+};
+
 export type Deleted = { deleted: boolean | number; freed: number; videos?: number };
 
 /** Takes a video out of the library; `files` also deletes the video file and its cover for good
@@ -120,6 +133,7 @@ export type VideoTask = {
 	id: string;
 	chatId: string;
 	messageId: string;
+	stopRef?: string | null; // exact owner-scoped execution visible in this card
 	title: string;
 	/** Hermes, or the runner the brief named (codex, reclaude …). */
 	maker: string;
@@ -200,10 +214,11 @@ export const getVideoTask = async (token: string, chatId: string): Promise<Video
 	}).then(parseJsonResponse<VideoTask>);
 
 /** Stops the Hermes turn at work on it, or the runner it handed the work to. */
-export const stopVideoTask = async (token: string, chatId: string): Promise<VideoTask> =>
+export const stopVideoTask = async (token: string, chatId: string, expectedRef: string): Promise<VideoTask> =>
 	fetch(`${VIDEO_STUDIO_API_BASE_URL}/tasks/${encodeURIComponent(chatId)}/stop`, {
 		method: 'POST',
-		headers: headers(token)
+		headers: jsonHeaders(token),
+		body: JSON.stringify({ expected_ref: expectedRef })
 	}).then(parseJsonResponse<VideoTask>);
 
 /** Still moving: worth reading again. */

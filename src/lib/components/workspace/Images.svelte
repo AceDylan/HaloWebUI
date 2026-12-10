@@ -112,6 +112,7 @@
 		type ImageStudioItemForm,
 		type ImageStudioMigrationMarker
 	} from '$lib/utils/image-studio-storage';
+	import { forgetArchive, readArchives, rememberArchive, type ImageArchive } from '$lib/utils/image-archive-outbox';
 	import { downloadImageFile } from '$lib/utils/image-download';
 	import {
 		clearPendingImageRun,
@@ -260,8 +261,9 @@
 	};
 	let promptFeedback = '';
 	let prepEpoch = 0;
+	let prepStarting = false;
 	const PROMPT_FEEDBACK_MAX = 2000;
-	$: preparing = prepJob?.status === 'running';
+	$: preparing = prepStarting || prepJob?.status === 'running';
 	$: if (prepared && !prompt.trim()) prepared = null;
 	$: confirmFirst = promptFlow?.approval === 'user';
 	// 生成 would enhance first: nothing enhanced is in the box yet
@@ -1480,10 +1482,25 @@
 				run, status, images?.length ? images.map(img => img.url) : undefined, error
 			)])
 		];
+		const entry: ImageArchive = { ownerId: session.ownerId, runId: run.id, forms };
+		if (status === 'success') {
+			if (!rememberArchive(localStorage, entry))
+				toast.warning(trText('浏览器未能保存补存记录，请先留在本页。', 'Browser storage is unavailable. Stay on this page to retry filing.'));
+			// Once the output exists, a refresh must never take the generation/rejoin path.
+			clearPendingImageRun(localStorage, run.ownerId, run.id);
+		}
+		return fileArchive(session, entry, status);
+	};
+
+	let archiveQueue: ImageArchive[] = [];
+	let archiving = new Set<string>();
+	const fileArchive = async (session: RunSession, entry: ImageArchive, status: 'success' | 'failed', requestTitle = true): Promise<'done' | 'handled' | 'failed'> => {
+		if (!sameSession(session) || session.ownerId !== entry.ownerId) return 'failed';
+		const { forms, runId } = entry;
 		const galleryRevision = galleryWriteRevision;
 		const historyRevision = historyWriteRevision;
 		try {
-			const result = await fileImageGeneration(session.token, run.id, forms);
+			const result = await fileImageGeneration(session.token, runId, forms);
 			if (!sameSession(session)) return 'failed';
 			const rows = partitionImageStudioItems(result.items);
 			const ids = new Set([...forms, ...result.items].map(item => item.id));
@@ -1504,7 +1521,7 @@
 					...generationHistory.filter(item => !ids.has(item.id))
 				].sort((a, b) => b.createdAt - a.createdAt).slice(0, IMAGE_STUDIO_HISTORY_LIMIT);
 			}
-			if (result.created && status === 'success') {
+			if (requestTitle && result.created && status === 'success') {
 				void titleImageStudioItems(session.token, result.items.map(item => item.id)).then(result => {
 					if (!sameSession(session)) return;
 					const titled = new Set(result.ids);
@@ -1512,9 +1529,16 @@
 					generationHistory = generationHistory.map(item => titled.has(item.id) ? { ...item, title: result.title } : item);
 				}).catch(() => { /* Filing is already complete; a title is optional. */ });
 			}
+			if (status === 'success') {
+				forgetArchive(localStorage, entry);
+				archiveQueue = archiveQueue.filter(a => a.runId !== runId);
+			}
 			return result.created ? 'done' : 'handled';
 		} catch (error) {
-			if (sameSession(session)) toast.error($i18n.t('Failed to sync to the server'));
+			if (sameSession(session)) {
+				if (status === 'success') archiveQueue = [...archiveQueue.filter(a => a.runId !== runId), entry];
+				toast.error($i18n.t('Failed to sync to the server'));
+			}
 			return 'failed';
 		}
 	};
@@ -2029,18 +2053,37 @@
 		s.ownerId === get(user)?.id && s.token === localStorage.token);
 	const authChanged = Symbol('image-run-auth-changed');
 
+	const verifyRunSession = async (session: RunSession) => {
+		if (!verifiedSession || verifiedSession.token !== session.token || verifiedSession.ownerId !== session.ownerId) {
+			const account = await getSessionUser(session.token, 'omit');
+			if (!account || typeof account !== 'object' || !('id' in account) ||
+				account.id !== session.ownerId || !sameSession(session)) throw authChanged;
+			verifiedSession = session;
+		}
+	};
+
+	const retryArchive = async (entry: ImageArchive) => {
+		const session: RunSession = { ownerId: entry.ownerId, token: localStorage.token };
+		if (!sameSession(session) || archiving.has(entry.runId)) return;
+		archiving = new Set([...archiving, entry.runId]);
+		try {
+			await verifyRunSession(session);
+			const save = await fileArchive(session, entry, 'success', false);
+			if (sameSession(session) && runView?.id === entry.runId) runView = { ...runView, save };
+		} catch {
+			if (sameSession(session)) toast.error(trText('未能确认归档账号，请刷新后重试。', 'Could not verify the archiving account.'));
+		} finally {
+			archiving = new Set([...archiving].filter(id => id !== entry.runId));
+		}
+	};
+
 	const runGeneration = async (run: StudioRun, resume = false) => {
 		const session: RunSession = { ownerId: run.ownerId, token: localStorage.token };
 		if (!sameSession(session) || loading) return;
 		loading = true;
 		try {
 			await trackImageRun(run.ownerId, run.id, async () => {
-				if (!verifiedSession || verifiedSession.token !== session.token || verifiedSession.ownerId !== session.ownerId) {
-					const account = await getSessionUser(session.token, 'omit');
-					if (!account || typeof account !== 'object' || !('id' in account) ||
-						account.id !== session.ownerId || !sameSession(session)) throw authChanged;
-					verifiedSession = session;
-				}
+				await verifyRunSession(session);
 				if (!sameSession(session)) return;
 				savePendingImageRun(localStorage, resume ? run : { ...run, unconfirmed: true });
 				if (resume) {
@@ -2438,6 +2481,7 @@
 			return;
 		}
 
+		archiveQueue = readArchives(localStorage, pageOwner);
 		viewState = 'loading';
 		loaded = true;
 		// Awaited before a run is picked up, so the loaded list cannot replace its new entries.
@@ -2480,7 +2524,9 @@
 		// Left mid-run (the phone reloaded the page, or it was closed): finish
 		// that run instead of losing the image the server is making for it.
 		const pendingRun = readPendingImageRun<ImageGenerationRequest, RunRecord>(localStorage, pageOwner);
-		if (pendingRun && !loading && !isImageRunInFlight(pendingRun.ownerId, pendingRun.id)) {
+		if (pendingRun && archiveQueue.some(a => a.runId === pendingRun.id)) {
+			clearPendingImageRun(localStorage, pageOwner, pendingRun.id);
+		} else if (pendingRun && !loading && !isImageRunInFlight(pendingRun.ownerId, pendingRun.id)) {
 			await studioDataLoading.catch(() => undefined);
 			if (!pageOwner || pageOwner !== get(user)?.id || prepDestroyed) return;
 			void runGeneration(pendingRun, true);
@@ -2493,7 +2539,7 @@
 		revision?: Pick<StudioPrepForm, 'draft' | 'feedback' | 'previous'>
 	): Promise<'done' | 'failed' | 'stopped'> => {
 		const current = prompt.trim();
-		if (preparing || !current) return 'stopped';
+		if (prepStarting || preparing || !current) return 'stopped';
 		const epoch = ++prepEpoch;
 		// a revision keeps the words the user started from (撤回 goes back to them)
 		const original = revision && prepared ? prepared.original : current;
@@ -2514,6 +2560,7 @@
 			.filter(Boolean)
 			.join('\n');
 		let job: StudioPrepJob;
+		prepStarting = true;
 		try {
 			job = await startStudioPrep(localStorage.token, {
 				kind: 'image',
@@ -2526,6 +2573,8 @@
 		} catch (error) {
 			toast.error(prepErrorText(error));
 			return 'failed';
+		} finally {
+			prepStarting = false;
 		}
 		if (epoch !== prepEpoch || prepDestroyed) return 'stopped';
 		prepJob = job;
@@ -2647,6 +2696,14 @@
 			</div>
 		{/if}
 	</div>
+
+	{#each archiveQueue.filter(a => a.ownerId === $user?.id) as entry (entry.runId)}
+		<section role="status" class="mb-2 flex flex-wrap items-center gap-2 rounded-xl border p-3 text-sm" data-image-archive-pending>
+			<span>{trText('已出图，图库保存待确认', 'Image rendered; filing not confirmed')} · {shortId(entry.runId)}</span>
+			<button type="button" class="tm-btn-ghost !text-xs" disabled={archiving.has(entry.runId)}
+				data-image-archive-retry on:click={() => retryArchive(entry)}>{trText('只补存，不重新生成', 'Retry filing without redrawing')}</button>
+		</section>
+	{/each}
 
 	{#if viewState !== 'ready' || workspaceNoModels}
 		<div class="space-y-4">
@@ -3229,7 +3286,7 @@
 						{#if runView}
 							<StatusChip
 								status={chamberLive ? 'running' : runView.render === 'failed' ? 'failed' : 'done'}
-								label={runView.render === 'active'
+								label={runView.save === 'failed' && runView.render === 'done' ? '已出图，待补存' : runView.render === 'active'
 									? '渲染中'
 									: runView.render === 'failed'
 										? '失败'

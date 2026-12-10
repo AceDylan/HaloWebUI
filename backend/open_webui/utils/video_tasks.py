@@ -417,6 +417,7 @@ def task_of(chat, user_id: str, videos: Optional[dict[str, list[dict]]] = None) 
         return task
     if not replied and (working or run.get("active")):
         task["state"] = "running"
+        task["stopRef"] = inbox_stop_ref(task, user_id)
         if task["prep"] == "running":
             task["now"] = now_line or "正在增强需求"
         elif last_tool and last_tool["running"]:
@@ -442,6 +443,7 @@ def task_of(chat, user_id: str, videos: Optional[dict[str, list[dict]]] = None) 
         else:
             task["runner"] = {"runId": runner_run_id, "agent": runner}
             task["now"] = f"{task['maker']} 在后台制作，做好后报告会发回对话"
+        task["stopRef"] = inbox_stop_ref(task, user_id)
         return task
     task["endedAt"] = (report or {}).get("at") or int(reply.get("completedAt") or 0) or None
     pc = [] if made else _pc_videos((report or {}).get("content"), reply.get("content"))
@@ -532,7 +534,9 @@ async def stop(request, user, chat_id: str, *, expected_ref: Optional[str] = Non
         # A valid old receipt must not hide that different live execution.
         latest = get_task(user.id, chat_id)
         latest_ref = inbox_stop_ref(latest or {}, user.id)
-        if latest_ref and latest_ref != expected_ref:
+        if latest and latest.get("state") in ("background", "running") and (
+            latest["state"] != task["state"] or (latest_ref and latest_ref != expected_ref)
+        ):
             raise VideoTaskError(409, "视频任务已进入新的执行阶段，请刷新")
     chat = Chats.get_chat_by_id_and_user_id(chat_id, user.id)
     meta = dict(((chat.meta or {}) if chat else {}).get(TASK_META_KEY) or {})

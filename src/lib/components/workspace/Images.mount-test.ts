@@ -209,6 +209,58 @@ describe('Image studio run that outlives the page', () => {
 		expect(target.querySelector('[data-image-history-reuse]')).toBeFalsy();
 	});
 
+	it('after a lost filing receipt, reload and retry file the original rows only', async () => {
+		const page = await mount();
+		await until(() => Boolean(page.querySelector('textarea')));
+		const box = page.querySelector('textarea')!;
+		box.value = 'only generate once';
+		box.dispatchEvent(new Event('input'));
+		await sleep(30);
+		images.imageGenerations.mockResolvedValue([{ url: '/api/v1/files/finished/content' }]);
+		studio.fileImageGeneration.mockRejectedValueOnce(new Error('503'));
+		page.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+		await until(() => Boolean(page.querySelector('[data-image-archive-retry]')));
+		const original = studio.fileImageGeneration.mock.calls[0];
+		expect(localStorage.getItem(PENDING_KEY)).toBeNull();
+		app.$destroy();
+		document.body.innerHTML = '';
+		// Server applied the first filing; the user since deleted all corresponding gallery rows.
+		studio.fileImageGeneration.mockResolvedValueOnce({ created: false, items: [] });
+		let reopened = await mount();
+		await until(() => Boolean(reopened.querySelector('[data-image-archive-retry]')));
+		(reopened.querySelector('[data-image-archive-retry]') as HTMLElement).click();
+		await until(() => !reopened.querySelector('[data-image-archive-retry]'));
+		expect(studio.fileImageGeneration.mock.calls[1]).toEqual(original);
+		expect(studio.titleImageStudioItems).not.toHaveBeenCalled();
+		expect(studio.upsertImageStudioItems).not.toHaveBeenCalled();
+		app.$destroy();
+		document.body.innerHTML = '';
+		reopened = await mount();
+		await sleep(60);
+		expect(reopened.querySelector('[data-image-archive-retry]')).toBeFalsy();
+		expect(studio.fileImageGeneration).toHaveBeenCalledTimes(2);
+		expect(images.imageGenerations).toHaveBeenCalledTimes(1);
+		expect(images.joinImageGeneration).not.toHaveBeenCalled();
+	});
+
+	it('does not dispatch two prompt enhancements before the first returns a job ID', async () => {
+		const page = await mount();
+		await until(() => Boolean(page.querySelector('textarea')));
+		const box = page.querySelector('textarea')!;
+		box.value = 'enhance this';
+		box.dispatchEvent(new Event('input'));
+		await until(() => Boolean(page.querySelector('[data-image-studio-enhance]')));
+		let finish!: (value: unknown) => void;
+		prepApi.startStudioPrep.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+		const button = page.querySelector<HTMLButtonElement>('[data-image-studio-enhance]')!;
+		button.click();
+		button.click(); // same tick; the reactive disabled attribute has not rendered yet
+		expect(prepApi.startStudioPrep).toHaveBeenCalledTimes(1);
+		finish({ id: 'prep-once', status: 'done', result: { idea: 'enhanced once', notes: '', sources: [] }, steps: [] });
+		await until(() => box.value === 'enhanced once');
+		expect(images.imageGenerations).not.toHaveBeenCalled();
+	});
+
 	it('records the pixels the upstream really drew, not the size that was asked', async () => {
 		localStorage.setItem(PENDING_KEY, JSON.stringify(pendingRun(Date.now() - 50_000)));
 		images.joinImageGeneration.mockResolvedValue([

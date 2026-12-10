@@ -42,6 +42,7 @@
 		getPcStatus,
 		getMusicFiles,
 		getVideoPage,
+		getVideoCovers,
 		videoPoster,
 		getVideoTask,
 		getVideoReceipt,
@@ -839,7 +840,7 @@
 			// Imported versions belong in the library even before their final report.
 			if (received && libraryLoaded) void refreshCovers(true);
 			else if (libraryLoaded && list.some((t) => t.videos.some((v) => videos.some((o) => o.id === v.id && o.coverStatus !== v.coverStatus))))
-				void refreshCovers();
+				void refreshCovers(false, list.flatMap(t => t.videos.filter(v => videos.some(o => o.id === v.id && o.coverStatus !== v.coverStatus)).map(v => v.id)));
 		} catch (error) {
 			if (!destroyed && read === taskRead) console.warn('video tasks unavailable', error);
 		}
@@ -847,13 +848,15 @@
 	};
 
 	const stopTask = async (task: VideoTask) => {
-		if (stoppingTask) return;
+		if (stoppingTask || !task.stopRef) return;
 		stoppingTask = task.chatId;
 		try {
-			const stopped = await stopVideoTask(localStorage.token, task.chatId);
+			const stopped = await stopVideoTask(localStorage.token, task.chatId, task.stopRef);
 			tasks = tasks.map((t) => (t.chatId === stopped.chatId ? stopped : t));
 		} catch (error) {
-			toast.error(`${(error as any)?.detail ?? (error as Error)?.message ?? error}`);
+			const detail = error && typeof error === 'object' && 'detail' in error ? error.detail : error;
+			toast.error(String(detail));
+			void loadTasks();
 		} finally {
 			stoppingTask = '';
 		}
@@ -915,26 +918,37 @@
 		}
 	};
 
-	// 封面: a cover being drawn shows up on its own (the newest videos, the first page)
+	// A delivered video may appear on the first page; a redrawn cover can be on any page.
 	let coversTimer: ReturnType<typeof setTimeout> | null = null;
-	const refreshCovers = async (includeNew = false) => {
+	const refreshCovers = async (includeNew = false, changed: string[] = []) => {
 		const q = asked;
 		try {
-			const page = await getVideoPage(localStorage.token, { limit: PAGE, q });
-			if (asked !== q || destroyed) return;
-			const fresh = new Map(page.items.map((v) => [v.id, v]));
 			if (includeNew) {
-				if (!videos.some((v) => fresh.has(v.id))) next = page.next;
-				videos = [...page.items, ...videos.filter((v) => !fresh.has(v.id))];
-			} else videos = videos.map((v) => {
-				const f = fresh.get(v.id);
-				return f ? { ...v, cover: f.cover, coverStatus: f.coverStatus, coverError: f.coverError } : v;
-			});
-			if (playing) playing = videos.find((v) => v.id === playing?.id) ?? playing;
+				const page = await getVideoPage(localStorage.token, { limit: PAGE, q });
+				if (asked !== q || destroyed) return;
+				const ids = new Set(page.items.map(v => v.id));
+				if (!videos.some(v => ids.has(v.id))) next = page.next;
+				videos = [...page.items, ...videos.filter(v => !ids.has(v.id))];
+			} else {
+				const updates = new Set(changed);
+				const pending = new Map(videos.filter(v => v.coverStatus === 'generating' || updates.has(v.id)).map(v => [v.id, v]));
+				if (!pending.size) return;
+				const rows = await getVideoCovers(localStorage.token, [...pending.keys()]);
+				if (asked !== q || destroyed) return;
+				const fresh = new Map(rows.map(row => [row.id, row]));
+				videos = videos.flatMap(v => {
+					if (pending.get(v.id) !== v) return [v]; // redrawn again/replaced since the read
+					const row = fresh.get(v.id);
+					return row ? [{ ...v, cover: row.cover, coverStatus: row.coverStatus, coverError: row.coverError }] : [];
+				});
+			}
+			if (playing) {
+				playing = videos.find(v => v.id === playing?.id) ?? null;
+				if (!playing) playerOpen = false;
+			}
 		} catch (error) {
 			console.warn('video covers unavailable', error);
-		}
-		watchCovers();
+		} finally { watchCovers(); }
 	};
 	const watchCovers = () => {
 		if (coversTimer) clearTimeout(coversTimer);

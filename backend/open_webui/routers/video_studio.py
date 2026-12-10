@@ -95,6 +95,21 @@ async def get_video_page(
     return {"items": shown, "next": f"{shown[-1].created_at}:{shown[-1].id}" if len(page) > limit else None}
 
 
+class CoverLookup(BaseModel):
+    ids: list[str] = Field(min_length=1, max_length=100)
+
+
+@router.post("/items/cover-status")
+async def video_cover_status(form: CoverLookup, user=Depends(get_verified_user)):
+    """Read only the requested covers, independent of their current keyset page."""
+    with get_db() as db:
+        rows = (db.query(ImageStudioItem.id, ImageStudioItem.data)
+                .filter(ImageStudioItem.user_id == user.id, ImageStudioItem.kind == VIDEO_KIND,
+                        ImageStudioItem.id.in_(form.ids)).all())
+    return [{"id": row.id, **{k: row.data[k] for k in ("cover", "coverStatus", "coverError")
+                              if k in (row.data or {})}} for row in rows]
+
+
 # The home PC's state, published by the host (pc-status-publish.timer runs `pc status` every 30 s
 # and writes it into the data volume): this container cannot reach the PC itself.
 PC_STATUS_FILE = "pc-status.json"
@@ -412,12 +427,16 @@ async def delete_video_task(chat_id: str, user=Depends(get_verified_user)):
     return {"deleted": True, "videos": count, "freed": freed}
 
 
+class VideoStopForm(BaseModel):
+    expected_ref: str = Field(min_length=1, max_length=256)
+
+
 @router.post("/tasks/{chat_id}/stop")
-async def stop_video_task(request: Request, chat_id: str, user=Depends(get_verified_user)):
+async def stop_video_task(request: Request, chat_id: str, form: VideoStopForm, user=Depends(get_verified_user)):
     """Stops the Hermes turn still working on it, or the runner it handed the work to."""
     if len(chat_id) > 128:
         raise HTTPException(404, "这个视频任务不存在")
     try:
-        return await video_tasks.stop(request, user, chat_id)
+        return await video_tasks.stop(request, user, chat_id, expected_ref=form.expected_ref)
     except video_tasks.VideoTaskError as exc:
         raise _task_error(exc)

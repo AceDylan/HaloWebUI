@@ -36,13 +36,16 @@
 		schedule();
 	};
 
-	const stop = async () => {
-		if (stopping) return;
+	const stop = async (event: CustomEvent<VideoTask>) => {
+		const seen = event.detail;
+		if (stopping || !seen.stopRef || seen.chatId !== chatId) return;
 		stopping = true;
 		try {
-			task = await stopVideoTask(localStorage.token, chatId);
+			task = await stopVideoTask(localStorage.token, seen.chatId, seen.stopRef);
 		} catch (error) {
-			toast.error(`${(error as any)?.detail ?? (error as Error)?.message ?? error}`);
+			const detail = error && typeof error === 'object' && 'detail' in error ? error.detail : error;
+			toast.error(String(detail));
+			void load();
 		} finally {
 			stopping = false;
 		}

@@ -703,3 +703,45 @@ def test_final_task_record_delete_rolls_back_and_only_counts_bytes_once():
     assert not path.exists() and client.get(url).status_code == 200
     assert client.delete(url).json() == {"deleted": True, "videos": 0, "freed": 0}
     assert client.get(url).status_code == 404
+
+
+def test_studio_stop_requires_the_displayed_stage_and_preserves_new_runner(monkeypatch):
+    from open_webui.utils import hermes_sessions
+
+    user = "vt-stage-receipt"
+    chat = _task_chat(user, {"done": True, "hermes_run": {"dispatch": "codex", "runner_run_id": "one"}})
+    client = _client(user)
+    url = f"/api/v1/video-studio/tasks/{chat.id}"
+    handle = client.get(url).json()["stopRef"]
+    assert handle == "runner:one"
+    calls = []
+
+    async def stop_runner(_req, _user, rid):
+        calls.append(rid)
+        Chats.upsert_message_to_chat_by_id_and_message_id(chat.id, "r1", {
+            "done": True, "hermes_run": {"dispatch": "codex", "runner_run_id": "two"},
+        })
+        return {"stopped": True}
+
+    monkeypatch.setattr(hermes_sessions, "stop_background_runner", stop_runner)
+    assert client.post(url + "/stop").status_code == 422
+    assert client.post(url + "/stop", json={"expected_ref": "old-task-id"}).status_code == 409
+    assert not calls
+    assert client.post(url + "/stop", json={"expected_ref": handle}).status_code == 409
+    assert calls == ["one"]
+    assert client.get(url).json()["stopRef"] == "runner:two"
+    assert "stoppedAt" not in Chats.get_chat_by_id(chat.id).meta[video_tasks.TASK_META_KEY]
+
+
+def test_cover_status_is_scoped_to_owner_and_requested_ids():
+    user = "vt-cover-refresh"
+    def add(owner, i):
+        row = record_video(owner, file_id=f"lookup-{i}", name="v.mp4", size=10,
+                           content_type="video/mp4", origin="hermes")
+        return row
+    first, later, foreign = add(user, 1), add(user, 25), add("vt-cover-other", 26)
+    response = _client(user).post("/api/v1/video-studio/items/cover-status",
+                                  json={"ids": [later, foreign, "missing"]})
+    assert first != later
+    assert response.status_code == 200
+    assert [row["id"] for row in response.json()] == [later]

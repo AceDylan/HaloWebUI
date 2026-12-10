@@ -15,6 +15,7 @@ vi.mock('$app/stores', async () => {
 });
 const api = vi.hoisted(() => ({
 	getVideoPage: vi.fn(),
+	getVideoCovers: vi.fn(),
 	deleteLibraryVideo: vi.fn(async () => ({ deleted: true, freed: 2048 })),
 	deleteMusicFile: vi.fn(async () => ({ deleted: 1, freed: 1000 })),
 	deleteVideoTask: vi.fn(async () => ({ deleted: true, videos: 1, freed: 4096 })),
@@ -93,6 +94,7 @@ const videoTask = (extra: Record<string, unknown> = {}) => ({
 	id: 'chat-v1',
 	chatId: 'chat-v1',
 	messageId: 'm2',
+	stopRef: extra.runner ? 'runner:' + (extra.runner as { runId: string }).runId : 'hermes-task-1',
 	title: '番茄工作法',
 	maker: 'Hermes',
 	state: 'running',
@@ -139,6 +141,7 @@ beforeEach(() => {
 	api.stopVideoTask.mockReset();
 	api.redrawVideoCover.mockClear();
 	api.getVideoPage.mockReset();
+	api.getVideoCovers.mockReset().mockResolvedValue([]);
 	api.deleteLibraryVideo.mockClear();
 	api.deleteMusicFile.mockClear();
 	api.deleteVideoTask.mockClear();
@@ -636,6 +639,27 @@ describe('Videos', () => {
 		expect(api.getVideoPage).toHaveBeenLastCalledWith(expect.anything(), { limit: 24, before: 'second', q: '' });
 	});
 
+	it('polls a pending cover on page two by ID and stops after its terminal receipt', async () => {
+		api.getVideoPage.mockResolvedValueOnce({ items: Array.from({length: 24}, (_, i) => video(i+1)), next: 'page2' })
+			.mockResolvedValueOnce({ items: [video(25, {coverStatus: 'generating'})], next: null });
+		api.getVideoCovers.mockResolvedValue([{id:'video_25', cover:'/poster25', coverStatus:'ready'}]);
+		const target = await mount();
+		target.querySelector('[data-video-tab="library"]').click();
+		await sleep(25);
+		vi.useFakeTimers();
+		try {
+			target.querySelector('[data-load-more-button]').click();
+			await vi.advanceTimersByTimeAsync(50);
+			expect(target.querySelector('[data-video-cover-drawing="video_25"]')).toBeTruthy();
+			await vi.advanceTimersByTimeAsync(8001);
+			expect(api.getVideoCovers).toHaveBeenCalledWith('token', ['video_25']);
+			expect(target.querySelector('[data-video-cover="video_25"]')?.getAttribute('src')).toBe('/poster25');
+			await vi.advanceTimersByTimeAsync(16001);
+			expect(api.getVideoCovers).toHaveBeenCalledTimes(1);
+			expect(api.getVideoPage).toHaveBeenCalledTimes(2);
+		} finally { vi.useRealTimers(); }
+	});
+
 	it('shows a video by its cover, plays it with the cover as poster and draws a new one', async () => {
 		api.getVideoPage.mockResolvedValue({
 			items: [
@@ -1001,7 +1025,7 @@ describe('Videos 制作任务', () => {
 		expect(done.querySelector('[data-video-task-stop]')).toBeFalsy();
 		background.querySelector('[data-video-task-stop]').click();
 		await sleep(20);
-		expect(api.stopVideoTask).toHaveBeenCalledWith('token', 'run1');
+		expect(api.stopVideoTask).toHaveBeenCalledWith('token', 'run1', 'runner:r1');
 		const stopped = target.querySelector('[data-video-task="run1"]');
 		expect(stopped.getAttribute('data-video-task-state')).toBe('stopped');
 		// stopped where it was: the step says stopped (not failed)

@@ -233,33 +233,84 @@ def safe_input_name(name: Any) -> str:
     return base[:120] or "file"
 
 
-def copy_inputs(workspace: str, inputs: Any, *, project: Any = None) -> list[str]:
-    """Copy the files given with the goal (HaloWebUI uploads, host paths) into the workspace.
-    Returns their paths relative to the workspace; missing / oversized / non-regular files skipped."""
-    import shutil
+class InputsBlocked(Exception):
+    def __init__(self, missing):
+        self.missing = missing  # slots only; never expose host paths
 
-    rows = [i for i in (inputs or []) if isinstance(i, dict) and i.get("path")][:INPUTS_MAX]
-    if not rows or not workspace:
+
+def input_preflight(inputs: Any) -> list[dict]:
+    if not inputs:
         return []
-    folder = Path(workspace) / inputs_dir(project)
-    out: list[str] = []
-    for row in rows:
-        src = Path(str(row["path"]))
+    if not isinstance(inputs, list) or len(inputs) > INPUTS_MAX:
+        raise TeamError(400, "协作材料数量无效")
+    missing = []
+    for idx, row in enumerate(inputs):
+        src = Path(str(row.get("path") or "")) if isinstance(row, dict) else Path()
         try:
-            if not src.is_absolute() or src.is_symlink() or not src.is_file() or src.stat().st_size > INPUT_MAX_BYTES:
-                logger.info("halowebui-teams: input %s skipped (missing, not a file or too big)", src.name)
-                continue
-            folder.mkdir(parents=True, exist_ok=True)
-            name = safe_input_name(row.get("name") or src.name)
-            stem, ext = os.path.splitext(name)
-            dest, n = folder / name, 2
-            while dest.exists():
-                dest, n = folder / f"{stem} ({n}){ext}", n + 1
-            shutil.copyfile(src, dest)
-            out.append(dest.relative_to(Path(workspace)).as_posix())
+            reason = ("missing" if not src.is_absolute() or src.is_symlink() or not src.is_file()
+                      else "size" if src.stat().st_size > INPUT_MAX_BYTES else None)
         except OSError:
-            logger.warning("halowebui-teams: could not copy an input into %s", workspace, exc_info=True)
-    return out
+            reason = "copy"
+        if reason:
+            missing.append({"slot": idx, "reason": reason})
+    return missing
+
+
+def copy_inputs(workspace: str, inputs: Any, *, project: Any = None) -> list[str]:
+    """All materials or no dispatch. Never modify a pre-existing workspace file."""
+    rows = inputs or []
+    if not rows:
+        return []
+    if not isinstance(rows, list) or len(rows) > INPUTS_MAX:
+        raise TeamError(400, "协作材料数量无效")
+    folder = Path(workspace) / inputs_dir(project)
+    out, made, missing = [], [], []
+    try:
+        for idx, row in enumerate(rows):
+            try:
+                src = Path(str(row.get("path") or "")) if isinstance(row, dict) else Path()
+                if not src.is_absolute() or src.is_symlink() or not src.is_file():
+                    missing.append({"slot": idx, "reason": "missing"})
+                    continue
+                with src.open("rb") as source:
+                    size = os.fstat(source.fileno()).st_size
+                    if size > INPUT_MAX_BYTES:
+                        missing.append({"slot": idx, "reason": "size"})
+                        continue
+                    folder.mkdir(parents=True, exist_ok=True)
+                    name = safe_input_name(row.get("name") or src.name)
+                    stem, ext = os.path.splitext(name)
+                    n = 1
+                    while True:  # exclusive: a same-name input or workspace file stays untouched
+                        dest = folder / (name if n == 1 else f"{stem} ({n}){ext}")
+                        try:
+                            writer = dest.open("xb")
+                            break
+                        except FileExistsError:
+                            n += 1
+                    made.append(dest)
+                    with writer:
+                        written = 0
+                        while chunk := source.read(1024 * 1024):
+                            written += len(chunk)
+                            if written > size:
+                                raise OSError("input changed during transfer")
+                            writer.write(chunk)
+                        if written != size:
+                            raise OSError("input changed during transfer")
+                    out.append(dest.relative_to(Path(workspace)).as_posix())
+            except OSError:
+                missing.append({"slot": idx, "reason": "copy"})
+        if missing:
+            raise InputsBlocked(missing)
+        return out
+    except BaseException:
+        for dest in made:  # remove only scratch copies created by this attempt
+            try:
+                dest.unlink(missing_ok=True)
+            except OSError:
+                logger.warning("halowebui-teams: an unfinished input copy could not be removed")
+        raise
 
 
 IMAGE_TEMPLATES_FILE = ".halo/image-templates.md"
@@ -337,7 +388,7 @@ def create_team(team_id: str, plan: dict, *, owner: str, chat_id: str = "", goal
                 title: str = "", origin: Optional[dict] = None, image_templates: Optional[list] = None,
                 inputs: Optional[list] = None, conclusion_template: Optional[dict] = None,
                 member_assistants: Optional[dict] = None, auto_deploy: Optional[bool] = None,
-                vault_archive: bool = False, vault_mode: str = "legacy") -> dict:
+                vault_archive: bool = False, vault_mode: str = "legacy", strict_inputs: bool = False) -> dict:
     """Create (or return) the board for *team_id* from a validated *plan*; idempotent.
     ``image_templates``: the owner's HaloWebUI image templates, offered to image members.
     ``conclusion_template``: the one the result's picture is drawn in once it is written.
@@ -353,16 +404,24 @@ def create_team(team_id: str, plan: dict, *, owner: str, chat_id: str = "", goal
             raise TeamError(409, "board already belongs to another team")
         if existing and existing.get("owner") != str(owner):
             raise TeamError(404, "team not found")
+        if strict_inputs and existing and not existing.get("input_delivery_v1"):
+            # This board may already be working. Do not present it as a failed/no-work start,
+            # invent a receipt from old paths, or have this POST dispatch its workers again.
+            return {"board": slug, "created": False, "receipt_unknown": True}
+        proof = {"input_delivery_v1": existing["input_delivery_v1"]} if existing and existing.get("input_delivery_v1") else {}
         if existing and existing.get("tasks"):
-            return {"board": slug, "created": False, "tasks": existing.get("keys") or {}}
+            return {"board": slug, "created": False, "tasks": existing.get("keys") or {}, **proof}
         if existing and existing.get("startup_plan"):
             keys = _finish_start(slug, existing, existing["startup_plan"])
             nudge_dispatch(slug)
-            return {"board": slug, "created": False, "tasks": keys}
+            return {"board": slug, "created": False, "tasks": keys, **proof}
         checked, errors = validate_plan(plan)
         if checked is None:
             raise TeamError(400, "计划没有通过检查：" + "；".join(errors))
         apply_member_assistants(checked["members"], member_assistants)
+        # Definitive missing/oversized files should not even leave a project branch behind.
+        if problems := input_preflight(inputs):
+            raise InputsBlocked(problems)
         workspace = default_workspace(slug)
         project = None
         if isinstance(checked.get("project"), dict) and checked["project"].get("path"):
@@ -377,6 +436,7 @@ def create_team(team_id: str, plan: dict, *, owner: str, chat_id: str = "", goal
         template_names = (write_image_templates(workspace, image_templates)
                           if any(m.get("kind") == "image" for m in checked["members"]) else [])
         input_paths = copy_inputs(workspace, inputs, project=project)
+        proof = {"input_delivery_v1": {"copied": list(range(len(input_paths))), "missing": []}} if inputs else {}
         team_title = redact(title or checked["title"], 60) or "协作任务"
         team = {
             "team_id": team_id,
@@ -413,6 +473,7 @@ def create_team(team_id: str, plan: dict, *, owner: str, chat_id: str = "", goal
             "image_templates": template_names,
             "illustrate_template": clean_template(conclusion_template),
             "inputs": input_paths,
+            **proof,
             "startup_plan": checked,
             "state": "running",
             "created_at": now(),
@@ -430,7 +491,7 @@ def create_team(team_id: str, plan: dict, *, owner: str, chat_id: str = "", goal
         close_plan_cards(team_id, "approved")
     except Exception:  # noqa: BLE001
         logger.debug("halowebui-teams: could not close the plan cards of %s", team_id, exc_info=True)
-    return {"board": slug, "created": True, "tasks": keys}
+    return {"board": slug, "created": True, "tasks": keys, **proof}
 
 
 def _finish_start(slug: str, team: dict, checked: dict) -> dict:
@@ -770,6 +831,7 @@ def snapshot(team_id: str, owner: Optional[str] = None) -> dict:
             "team_id": team_id,
             "board": slug,
             "title": team.get("title"),
+            **({"input_delivery_v1": team["input_delivery_v1"]} if team.get("input_delivery_v1") else {}),
             "goal": team.get("goal"),
             "summary": team.get("summary"),
             "chat_id": team.get("chat_id"),

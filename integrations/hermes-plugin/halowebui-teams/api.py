@@ -174,8 +174,8 @@ async def _inspect(request):
     return _json_response(result)
 
 
-async def _create(request):
-    from .teams import create_team
+async def _create(request, *, strict=False):
+    from .teams import create_team, InputsBlocked
 
     data = await _body(request)
     team_id = str(data.get("team_id") or "")
@@ -186,19 +186,30 @@ async def _create(request):
         return _error(400, "X-Halo-Owner is required")
     if not isinstance(data.get("plan"), dict):
         return _error(400, "plan is required")
-    result = await asyncio.to_thread(
-        create_team, team_id, data["plan"], owner=owner, chat_id=str(data.get("chat_id") or ""),
-        goal=str(data.get("goal") or ""), title=str(data.get("title") or ""),
-        origin=data.get("origin") if isinstance(data.get("origin"), dict) else None,
-        image_templates=data.get("image_templates") if isinstance(data.get("image_templates"), list) else None,
-        inputs=data.get("inputs") if isinstance(data.get("inputs"), list) else None,
-        conclusion_template=data.get("conclusion_template") if isinstance(data.get("conclusion_template"), dict) else None,
-        member_assistants=data.get("member_assistants") if isinstance(data.get("member_assistants"), dict) else None,
-        auto_deploy=None if data.get("auto_deploy") is None else bool(data.get("auto_deploy")),
-        vault_archive=data.get("vault_archive") is True,
-        vault_mode=data.get("vault_mode", "legacy"),
-    )
+    if strict and (not isinstance(data.get("inputs"), list) or not data["inputs"]):
+        return _error(400, "此入口需要明确的材料清单")
+    try:
+        result = await asyncio.to_thread(
+            create_team, team_id, data["plan"], owner=owner, chat_id=str(data.get("chat_id") or ""),
+            goal=str(data.get("goal") or ""), title=str(data.get("title") or ""),
+            origin=data.get("origin") if isinstance(data.get("origin"), dict) else None,
+            image_templates=data.get("image_templates") if isinstance(data.get("image_templates"), list) else None,
+            inputs=data.get("inputs") if isinstance(data.get("inputs"), list) else None,
+            conclusion_template=data.get("conclusion_template") if isinstance(data.get("conclusion_template"), dict) else None,
+            member_assistants=data.get("member_assistants") if isinstance(data.get("member_assistants"), dict) else None,
+            auto_deploy=None if data.get("auto_deploy") is None else bool(data.get("auto_deploy")),
+            vault_archive=data.get("vault_archive") is True,
+            vault_mode=data.get("vault_mode", "legacy"), strict_inputs=strict,
+        )
+    except InputsBlocked as exc:
+        if not strict:
+            return _error(409, "材料未交齐，未启动协作；升级 HaloWebUI 查看逐份回执")
+        return _json_response({"team_id": team_id, "blocked": True, "input_delivery_v1": {"copied": [], "missing": exc.missing}})
     return _json_response(result, status=201 if result.get("created") else 200)
+
+
+async def _create_with_inputs(request):
+    return await _create(request, strict=True)
 
 
 async def _notify(request):
@@ -732,6 +743,7 @@ def install(app: Any, adapter: Any) -> None:
     router.add_get(base + "/studio-ask/{job_id:[0-9a-f]{32}}", _wrap(adapter, _studio_ask_get))
     router.add_post(base + "/studio-ask/{job_id:[0-9a-f]{32}}/cancel", _wrap(adapter, _studio_ask_cancel))
     router.add_post(base, _wrap(adapter, _create))
+    router.add_post(base + "/start/inputs-v1", _wrap(adapter, _create_with_inputs))
     router.add_get(base + "/{team_id}", _wrap(adapter, _snapshot))
     router.add_get(base + "/{team_id}/events", _wrap(adapter, _events))
     router.add_get(base + "/{team_id}/tasks/{task_id}", _wrap(adapter, _task))

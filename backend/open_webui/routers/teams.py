@@ -9,6 +9,7 @@ import asyncio
 import hmac
 import logging
 import time
+import uuid
 from types import SimpleNamespace
 from typing import Literal, Optional
 
@@ -513,6 +514,41 @@ async def edit_plan(request: Request, team_id: str, form: PlanEditForm, user=Dep
                                 expect_plan_revision=(team.meta or {}).get("tg_plan_revision"))
     if updated is None:
         raise HTTPException(status_code=409, detail="计划状态已变化，请刷新")
+    return public_team(updated)
+
+
+class RepairInputsForm(BaseModel):
+    key: str = Field(min_length=1, max_length=64)
+    # Every missing slot needs an explicit choice: file ID from the owner, or null to omit.
+    replacements: dict[int, Optional[str]]
+
+
+@router.post("/{team_id}/inputs/repair", dependencies=[Depends(_enabled)])
+async def repair_team_inputs(team_id: str, form: RepairInputsForm, user=Depends(get_verified_user)):
+    team = _own(team_id, user)
+    meta = team.meta or {}
+    receipt = meta.get("input_receipt") or {}
+    if team.status != "start_failed" or receipt.get("state") != "blocked" or meta.get("input_receipt_key") != form.key:
+        raise HTTPException(status_code=409, detail="材料回执已变化，请刷新后重试")
+    slots = {row["slot"] for row in receipt["missing"]}
+    if set(form.replacements) != slots:
+        raise HTTPException(status_code=400, detail="只能补齐或明确忽略本次回执标出的每一项")
+    inputs = []
+    for idx, old in enumerate(meta["inputs"]):
+        if idx not in slots:
+            inputs.append(old)
+        elif (fid := form.replacements[idx]) is not None:
+            new = input_files([fid], user)
+            if len(new) != 1:
+                raise HTTPException(status_code=404, detail="补传材料不可用，请重新选择自己的文件")
+            inputs.extend(new)
+    # No remote call: return to approval, even for a scheduled/manual auto-start team.
+    updated = AgentTeams.update(team.id, user.id, expect_status=("start_failed",), expect_input_receipt_key=form.key,
+                                meta_patch={"inputs": inputs, "input_receipt": None, "input_receipt_key": None,
+                                            **({"tg_plan_revision": uuid.uuid4().hex} if meta.get("tg_plan_revision") else {})},
+                                status="plan_ready", error=None)
+    if not updated:
+        raise HTTPException(status_code=409, detail="材料回执已变化，请刷新后重试")
     return public_team(updated)
 
 

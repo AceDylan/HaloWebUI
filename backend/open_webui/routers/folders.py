@@ -10,6 +10,8 @@ import mimetypes
 
 
 from open_webui.models.folders import (
+    FolderScopeChanged,
+    FolderDeletePreview,
     FolderForm,
     FolderModel,
     Folders,
@@ -415,10 +417,34 @@ async def update_folder_system_prompt_by_id(
 ############################
 
 
-@router.delete("/{id}")
-async def delete_folder_by_id(
-    request: Request, id: str, user=Depends(get_verified_user)
-):
+def _folder_not_found():
+    return HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=ERROR_MESSAGES.NOT_FOUND)
+
+
+def _scope_changed():
+    return HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Folder contents changed; review the updated preview.")
+
+
+@router.get("/{id}/delete-preview", response_model=FolderDeletePreview)
+def get_folder_delete_preview(id: str, user=Depends(get_verified_user)):
+    preview = Folders.get_delete_preview(id, user.id)
+    if preview is None:
+        raise _folder_not_found()
+    return preview
+
+
+@router.get("/{id}/export")
+def export_folder_chats(id: str, expected_revision: Optional[str] = None, user=Depends(get_verified_user)):
+    try:
+        backup = Folders.export_subtree_chats(id, user.id, expected_revision)
+    except FolderScopeChanged:
+        raise _scope_changed()
+    if backup is None:
+        raise _folder_not_found()
+    return backup
+
+
+def _delete_folder(request: Request, id: str, user, expected_revision: Optional[str] = None):
     chat_delete_permission = has_permission(
         user.id, "chat.delete", request.app.state.config.USER_PERMISSIONS
     )
@@ -429,23 +455,25 @@ async def delete_folder_by_id(
             detail=ERROR_MESSAGES.ACCESS_PROHIBITED,
         )
 
-    folder = Folders.get_folder_by_id_and_user_id(id, user.id)
-    if folder:
-        try:
-            result = Folders.delete_folder_by_id_and_user_id(id, user.id)
-            if result:
-                return result
-            else:
-                raise Exception("Error deleting folder")
-        except Exception as e:
-            log.exception(e)
-            log.error(f"Error deleting folder: {id}")
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=ERROR_MESSAGES.DEFAULT("Error deleting folder"),
-            )
-    else:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=ERROR_MESSAGES.NOT_FOUND,
-        )
+    try:
+        if Folders.delete_folder_by_id_and_user_id(id, user.id, expected_revision=expected_revision):
+            return True
+    except FolderScopeChanged:
+        raise _scope_changed()
+    raise _folder_not_found()
+
+
+class FolderDeleteConfirmation(BaseModel):
+    expected_revision: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+@router.post("/{id}/delete-reviewed")
+def delete_reviewed_folder(request: Request, id: str, form: FolderDeleteConfirmation, user=Depends(get_verified_user)):
+    # Dedicated endpoint: an old/mixed-version server cannot ignore our precondition.
+    return _delete_folder(request, id, user, form.expected_revision)
+
+
+@router.delete("/{id}")
+def delete_folder_by_id(request: Request, id: str, user=Depends(get_verified_user)):
+    # Preserve callers of the legacy endpoint. The sidebar only offers the guarded endpoint.
+    return _delete_folder(request, id, user)

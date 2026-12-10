@@ -76,6 +76,8 @@ class FakeHermes:
         for key, value in self.responses.items():
             if hit(key):
                 return value
+        if (method, path) == ("POST", "/start/inputs-v1"):
+            return {"board": "halo-x", "input_delivery_v1": {"copied": list(range(len(json_body["inputs"]))), "missing": []}}
         if (method, path) == ("POST", ""):  # what the plugin answers once the board is made
             return {"board": "halo-x", "created": True, "tasks": {}}
         return {}
@@ -1183,9 +1185,8 @@ def test_files_given_with_the_goal_reach_the_lead_and_the_team(hermes, monkeypat
     asyncio.run(teams_utils._plan_job(row, teams_utils.HermesTarget("http://h", {}, "u-files"), "", None))
     plan_call = [c for c in hermes.calls if c[2] == "/plan"][-1]
     assert plan_call[3]["inputs"] == ["体检报告.pdf", "舌苔.png"]
-    hermes.responses[("POST", "")] = {"board": "halo-f", "created": True, "tasks": {}}
     assert client.post(f"/api/v1/teams/{team['id']}/approve").status_code == 200
-    body = [c for c in hermes.calls if c[1] == "POST" and c[2] == ""][-1][3]
+    body = [c for c in hermes.calls if c[1] == "POST" and c[2] == "/start/inputs-v1"][-1][3]
     assert [i["name"] for i in body["inputs"]] == ["体检报告.pdf", "舌苔.png"]
     hermes_agent._HOST_DATA_DIR_CACHE.clear()
 
@@ -1993,3 +1994,52 @@ def test_only_current_telegram_plan_receipt_clears_pending_without_replanning(he
     assert row.id not in [t.id for t in AgentTeams.pending_telegram_plans(limit=100)]
     assert AgentTeams.get(row.id, row.user_id).status == "plan_ready"
     assert [c[2] for c in hermes.calls].count("/plan") == 1 and "" not in [c[2] for c in hermes.calls]
+
+
+def test_material_delivery_blocks_repair_without_dispatch_and_preserves_good(hermes, monkeypatch):
+    a = _client("receipts")
+    t = _ready_team(a, hermes, "receipts")
+    path = f"/api/v1/teams/{t}"
+    inputs = [{"name": "ok.txt", "path": "/fake/one"}, {"name": "ok.txt", "path": "/fake/two"},
+              {"name": "private/gone.txt", "path": "/fake/three"}]
+    AgentTeams.update(t, "receipts", meta_patch={"inputs": inputs})
+    endpoint = ("POST", "/start/inputs-v1")
+    hermes.responses[endpoint] = {"blocked": True, "input_delivery_v1": {"copied": [], "missing": [
+        {"slot": 1, "reason": "missing"}, {"slot": 2, "reason": "size"}]}}
+    denied = a.post(path + "/approve")
+    assert denied.status_code == 409
+    assert not any(call[1:3] == ("POST", "") for call in hermes.calls)
+    stored = AgentTeams.get(t, "receipts")
+    receipt = teams_utils.public_team(stored)["input_receipt"]
+    assert stored.status == "start_failed" and receipt["received"] == 0 and receipt["expected"] == 3
+    assert [x["name"] for x in receipt["missing"]] == ["ok.txt", "gone.txt"]
+    assert "/fake" not in denied.text and "private/" not in denied.text
+    key = receipt["key"]
+    assert _client("other").post(path + "/inputs/repair", json={"key": key, "replacements": {"1": None, "2": None}}).status_code == 404
+    assert a.post(path + "/inputs/repair", json={"key": key, "replacements": {"0": None, "2": None}}).status_code == 400
+    monkeypatch.setattr(teams_router, "input_files", lambda ids, user: [{"name": "new.txt", "path": "/mock/new"}] if ids == ["mine"] else [])
+    assert a.post(path + "/inputs/repair", json={"key": key, "replacements": {"1": "not-mine", "2": None}}).status_code == 404
+    n = len(hermes.calls)
+    decision = {"key": key, "replacements": {"1": "mine", "2": None}}
+    result = a.post(path + "/inputs/repair", json=decision)
+    assert result.status_code == 200 and result.json()["status"] == "plan_ready"
+    assert result.json()["inputs"] == ["ok.txt", "new.txt"] and len(hermes.calls) == n
+    assert a.post(path + "/inputs/repair", json=decision).status_code == 409
+    hermes.responses[endpoint] = {"board": "halo-x", "input_delivery_v1": {"copied": [0, 1], "missing": []}}
+    confirmed = a.post(path + "/approve").json()
+    assert confirmed["status"] == "running" and confirmed["input_receipt"]["received"] == 2
+
+
+def test_attachment_protocol_no_fallback_to_old_or_malformed_start(hermes):
+    user = "old-plugin"; a = _client(user)
+    t = _ready_team(a, hermes, user)
+    AgentTeams.update(t, user, meta_patch={"inputs": [{"name":"f", "path":"/mock/f"}]})
+    endpoint = ("POST", "/start/inputs-v1")
+    hermes.fail[endpoint] = teams_utils.TeamsError(502, "method unavailable", uncertain=False, remote_status=405)
+    fail = a.post(f"/api/v1/teams/{t}/approve")
+    assert fail.status_code == 409 and "升级" in fail.text
+    del hermes.fail[endpoint]
+    hermes.responses[endpoint] = {"board":"exists", "input_delivery_v1":{"copied":[False], "missing":[]}}
+    fail = a.post(f"/api/v1/teams/{t}/approve")
+    assert AgentTeams.get(t, user).status == "starting"
+    assert not any(call[1:3] == ("POST", "") for call in hermes.calls)

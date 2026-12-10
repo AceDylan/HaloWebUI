@@ -357,7 +357,7 @@ describe('TeamChatCard (派发方式「协作台」 in a chat)', () => {
 		const el = target.querySelector('[data-team-chat-card]');
 		expect(el.getAttribute('data-team-chat-state')).toBe('done');
 		expect(el.textContent).toContain('负责人 + 2 位成员');
-		expect(el.textContent).toContain('附带 1 个文件');
+		expect(el.textContent).toContain('计划携带 1 个文件（未核实交付）');
 		expect(target.querySelector('[data-team-chat-bring]')).toBeFalsy();
 		// The reply may be outside the rendered window or on another branch. Ask the
 		// chat to reveal the newest result through its shared navigation boundary.

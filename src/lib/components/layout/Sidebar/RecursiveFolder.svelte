@@ -1,17 +1,15 @@
 <script>
-	import DOMPurify from 'dompurify';
 	import fileSaver from 'file-saver';
 	import { getContext, createEventDispatcher, onMount, onDestroy, tick } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import { formatError } from '$lib/utils/format-error';
 
 	import {
-		deleteFolderById,
 		updateFolderIsExpandedById,
 		updateFolderNameById
 	} from '$lib/apis/folders';
-	import { getChatsByFolderId } from '$lib/apis/chats';
-	import { chatId, requestNewChat, selectedAssistantScene } from '$lib/stores';
+	import { exportFolderChats } from '$lib/apis/folders/contents';
+	import { chatId, requestNewChat, selectedAssistantScene, user } from '$lib/stores';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/stores';
 	import { getFolderColor } from '$lib/utils/folder-color';
@@ -26,7 +24,7 @@
 	import Document from '$lib/components/icons/Document.svelte';
 	import Tooltip from '$lib/components/common/Tooltip.svelte';
 	import { translateWithDefault } from '$lib/i18n';
-	import DeleteConfirmDialog from '$lib/components/common/ConfirmDialog.svelte';
+	import FolderDeleteDialog from './Folders/FolderDeleteDialog.svelte';
 
 	const { saveAs } = fileSaver;
 	const i18n = getContext('i18n');
@@ -45,6 +43,7 @@
 	let edit = false;
 	let name = '';
 	let showDeleteConfirm = false;
+	let alive = true;
 	let showInstructions = false;
 	let isExpandedUpdateTimeout;
 	// The expanded state the server has. Only a change the person made is
@@ -107,20 +106,9 @@
 	});
 
 	onDestroy(() => {
+		alive = false;
 		clearTimeout(isExpandedUpdateTimeout);
 	});
-
-	const deleteHandler = async () => {
-		const res = await deleteFolderById(localStorage.token, folderId).catch((error) => {
-			toast.error(formatError(error));
-			return null;
-		});
-
-		if (res) {
-			toast.success($i18n.t('Folder deleted successfully'));
-			dispatch('update');
-		}
-	};
 
 	const nameUpdateHandler = async () => {
 		name = name.trim();
@@ -185,20 +173,14 @@
 		document.getElementById(`folder-${folderId}-input`)?.focus();
 	};
 
-	const exportHandler = async () => {
-		const chats = await getChatsByFolderId(localStorage.token, folderId).catch((error) => {
-			toast.error(formatError(error));
-			return null;
-		});
-		if (!chats) {
-			return;
+	/** @param {string} [revision] */
+	const downloadChats = async (revision = undefined) => {
+		const token = localStorage.token, id = folderId, owner = $user?.id, label = folder.name;
+		const backup = await exportFolderChats(token, id, revision);
+		if (!alive || token !== localStorage.token || owner !== $user?.id || id !== folderId) {
+			throw new Error(tr('分组或账号已切换，下载已取消。', 'Folder or account changed; download cancelled.'));
 		}
-
-		const blob = new Blob([JSON.stringify(chats)], {
-			type: 'application/json'
-		});
-
-		saveAs(blob, `folder-${folder.name}-export-${Date.now()}.json`);
+		saveAs(new Blob([JSON.stringify(backup)], { type: 'application/json' }), `folder-${label}-export-${Date.now()}.json`);
 	};
 
 	const selectFolderChat = (assistantId) => {
@@ -208,21 +190,20 @@
 	};
 </script>
 
-<DeleteConfirmDialog
-	bind:show={showDeleteConfirm}
-	title={$i18n.t('Delete folder?')}
-	on:confirm={() => {
-		deleteHandler();
-	}}
->
-	<div class=" text-sm text-gray-700 dark:text-gray-300 flex-1 line-clamp-3">
-		{@html DOMPurify.sanitize(
-			$i18n.t('This will delete <strong>{{NAME}}</strong> and <strong>all its contents</strong>.', {
-				NAME: folder.name
-			})
-		)}
-	</div>
-</DeleteConfirmDialog>
+{#if showDeleteConfirm}
+	{#key `${$user?.id ?? ''}:${folderId}`}
+		<FolderDeleteDialog
+			{folderId}
+			download={downloadChats}
+			on:close={() => (showDeleteConfirm = false)}
+			on:deleted={() => {
+				showDeleteConfirm = false;
+				toast.success($i18n.t('Folder deleted successfully'));
+				dispatch('update');
+			}}
+		/>
+	{/key}
+{/if}
 
 <FolderInstructionsModal
 	bind:show={showInstructions}
@@ -356,7 +337,7 @@
 							showDeleteConfirm = true;
 						}}
 						on:export={() => {
-							exportHandler();
+							downloadChats().catch((error) => toast.error(formatError(error)));
 						}}
 						on:instructions={() => {
 							showInstructions = true;

@@ -9,6 +9,7 @@ from typing import Literal, Optional
 
 from open_webui.socket.main import get_event_emitter
 from open_webui.utils.chat_kinds import with_kinds
+from open_webui.utils.chat_backup import ActiveChats, RestoreDetails, apply_import, encode_native_backup, valid_chat
 from open_webui.utils.chat_search import find_search_match
 from open_webui.utils.chat_branch_delete import BranchChanged
 from open_webui.models.chats import (
@@ -99,11 +100,15 @@ class ChatImportItemForm(BaseModel):
     pinned: Optional[bool] = False
     folder_id: Optional[str] = None
     assistant_id: Optional[str] = None
+    restore: Optional[RestoreDetails] = None
 
 
 class ChatBatchImportForm(BaseModel):
     items: list[ChatImportItemForm] = Field(default_factory=list)
     mode: Literal["merge", "replace"] = "merge"
+    skipped_count: int = Field(default=0, ge=0)
+    allow_partial: bool = False
+    source_scope: Literal["folder", "account"] = "account"
 
 
 class ChatImportFailure(BaseModel):
@@ -489,98 +494,50 @@ async def import_chat(form_data: ChatImportForm, user=Depends(get_verified_user)
 
 @router.post("/import/batch", response_model=ChatBatchImportResponse)
 async def import_chats_batch(
-    form_data: ChatBatchImportForm, user=Depends(get_verified_user)
+    form_data: ChatBatchImportForm, request: Request = None, user=Depends(get_verified_user)
 ):
     total = len(form_data.items)
 
+    if form_data.mode == "replace" and form_data.source_scope == "folder":
+        raise HTTPException(422, detail="项目备份只含部分对话，请用合并模式导入。")
+    if not total or (form_data.skipped_count and not form_data.allow_partial):
+        raise HTTPException(422, detail="没有可导入的对话，或尚未确认跳过无效条目。")
+    invalid = [i + 1 for i, item in enumerate(form_data.items) if not valid_chat(item.chat)]
+    if invalid:
+        raise HTTPException(422, detail=f"无法识别对话条目：{invalid[:20]}。原数据未更改。")
+
+    if form_data.mode == "replace" and user.role != "admin" and (
+        request is None or not has_permission(user.id, "chat.delete", request.app.state.config.USER_PERMISSIONS)
+    ):
+        raise HTTPException(403, detail="没有替换全部对话的权限，仍可使用合并模式。")
+
+    async def normalize(item):
+        payload, _changed = await _normalize_chat_payload_images(item.chat, user)
+        return item.model_copy(update={"chat": payload})
+
     if form_data.mode == "replace":
         try:
-            import_forms = []
-            normalized_entries: list[tuple[dict, set[str]]] = []
-            for item in form_data.items:
-                normalized_chat, changed_message_ids = await _normalize_chat_payload_images(
-                    item.chat, user
-                )
-                import_forms.append(
-                    ChatImportForm(
-                        chat=normalized_chat,
-                        meta=item.meta,
-                        pinned=item.pinned,
-                        folder_id=item.folder_id,
-                        assistant_id=item.assistant_id,
-                    )
-                )
-                normalized_entries.append((normalized_chat, changed_message_ids))
-            chats = Chats.replace_chats_by_user_id(user.id, import_forms)
-            for idx, chat in enumerate(chats):
-                normalized_chat, changed_message_ids = normalized_entries[idx]
-                if changed_message_ids:
-                    await run_in_threadpool(
-                        lambda chat_id=chat.id, payload=normalized_chat, changed_ids=changed_message_ids: _sync_changed_chat_messages(
-                            chat_id, user.id, payload, changed_ids
-                        )
-                    )
-                _sync_imported_chat_tags(chat, user.id)
-
-            return ChatBatchImportResponse(
-                mode=form_data.mode,
-                total=total,
-                imported=len(chats),
-                failed=0,
-                failures=[],
-            )
-        except Exception as e:
-            log.exception(e)
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=str(e) or ERROR_MESSAGES.DEFAULT(),
-            )
+            entries = [await normalize(item) for item in form_data.items]
+            imported = await run_in_threadpool(lambda: apply_import(user.id, entries, replace=True))
+            return ChatBatchImportResponse(mode="replace", total=total, imported=imported, failed=0)
+        except ActiveChats as exc:
+            raise HTTPException(409, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(422, detail=str(exc)) from exc
+        except Exception as exc:
+            log.exception("Chat restore rolled back")
+            raise HTTPException(400, detail="还原失败，现有对话未被替换。") from exc
 
     imported = 0
-    failures: list[ChatImportFailure] = []
-
+    failures = []
     for index, item in enumerate(form_data.items):
         try:
-            normalized_chat, changed_message_ids = await _normalize_chat_payload_images(
-                item.chat, user
-            )
-            chat = Chats.import_chat(
-                user.id,
-                ChatImportForm(
-                    chat=normalized_chat,
-                    meta=item.meta,
-                    pinned=item.pinned,
-                    folder_id=item.folder_id,
-                    assistant_id=item.assistant_id,
-                ),
-            )
-            if chat is None:
-                failures.append(
-                    ChatImportFailure(
-                        index=index,
-                        title=item.chat.get("title", "New Chat"),
-                        detail=ERROR_MESSAGES.DEFAULT(),
-                    )
-                )
-                continue
-
-            if changed_message_ids:
-                await run_in_threadpool(
-                    lambda: _sync_changed_chat_messages(
-                        chat.id, user.id, normalized_chat, changed_message_ids
-                    )
-                )
-            _sync_imported_chat_tags(chat, user.id)
-            imported += 1
-        except Exception as e:
-            log.exception(e)
-            failures.append(
-                ChatImportFailure(
-                    index=index,
-                    title=item.chat.get("title", "New Chat"),
-                    detail=str(e) or ERROR_MESSAGES.DEFAULT(),
-                )
-            )
+            entry = await normalize(item)
+            imported += await run_in_threadpool(lambda: apply_import(user.id, [entry], replace=False))
+        except Exception:
+            log.exception("Chat import failed")
+            failures.append(ChatImportFailure(index=index, title=str(item.chat.get("title", "New Chat")),
+                                             detail="本条未导入，原对话不受影响。"))
 
     return ChatBatchImportResponse(
         mode=form_data.mode,
@@ -718,6 +675,18 @@ async def get_user_pinned_chats(user=Depends(get_verified_user)):
 ############################
 # GetChats
 ############################
+
+
+@router.get("/backup")
+def export_chat_backup(user=Depends(get_verified_user)):
+    from open_webui.models.bookmarks import MessageBookmark
+    from open_webui.models.chats import Chat
+    from open_webui.internal.db import get_db
+
+    with get_db() as db:
+        chats = db.query(Chat).filter_by(user_id=user.id).order_by(Chat.updated_at.desc()).all()
+        marks = db.query(MessageBookmark).filter_by(user_id=user.id).all()
+        return encode_native_backup(user.id, chats, marks)
 
 
 @router.get("/all", response_model=list[ChatResponse])

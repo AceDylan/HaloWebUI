@@ -53,13 +53,24 @@ DEFAULT_CHAT_TITLE = "New Chat"
 CHAT_ID_CHUNK = 500
 
 
+def _not_dispatched_predicate():
+    return or_(
+        Chat.meta.is_(None),
+        ~cast(Chat.meta, Text).like(f'%"{DISPATCHED_FROM_META_KEY}"%'),
+    )
+
+
 def _not_dispatched(query):
-    """Leave out the chats of runs sent from another chat (DISPATCHED_FROM_META_KEY)."""
-    return query.filter(
-        or_(
-            Chat.meta.is_(None),
-            ~cast(Chat.meta, Text).like(f'%"{DISPATCHED_FROM_META_KEY}"%'),
-        )
+    """Leave out chats of runs sent from another chat."""
+    return query.filter(_not_dispatched_predicate())
+
+
+def folder_list_visibility():
+    """The sidebar's definition of a visible conversation; backups include the rest too."""
+    return and_(
+        or_(Chat.pinned.is_(False), Chat.pinned.is_(None)),
+        Chat.archived.is_(False),
+        _not_dispatched_predicate(),
     )
 
 
@@ -1823,12 +1834,9 @@ class ChatTable:
         with get_db() as db:
             for start in range(0, len(folder_ids), CHAT_ID_CHUNK):
                 chunk = folder_ids[start : start + CHAT_ID_CHUNK]
-                query = _not_dispatched(
-                    db.query(*(getattr(Chat, column) for column in self._LIST_ITEM_COLUMNS))
-                    .filter(Chat.folder_id.in_(chunk), Chat.user_id == user_id)
+                query = db.query(*(getattr(Chat, column) for column in self._LIST_ITEM_COLUMNS)).filter(
+                    Chat.folder_id.in_(chunk), Chat.user_id == user_id, folder_list_visibility()
                 )
-                query = query.filter(or_(Chat.pinned == False, Chat.pinned == None))
-                query = query.filter(Chat.archived == False)
                 for row in query.order_by(Chat.updated_at.desc()).all():
                     item = self._list_item(row)
                     lists.setdefault(item.folder_id, []).append(item)
@@ -2022,9 +2030,7 @@ class ChatTable:
         limit: Optional[int] = None,
     ) -> list[ChatModel]:
         with get_db() as db:
-            query = _not_dispatched(db.query(Chat).filter_by(folder_id=folder_id, user_id=user_id))
-            query = query.filter(or_(Chat.pinned == False, Chat.pinned == None))
-            query = query.filter_by(archived=False)
+            query = db.query(Chat).filter_by(folder_id=folder_id, user_id=user_id).filter(folder_list_visibility())
 
             query = query.order_by(Chat.updated_at.desc())
 
@@ -2453,6 +2459,77 @@ Chats = ChatTable()
 ####################
 
 
+def project_message(chat_id, user_id, message_id, message, now):
+    """Build a normalized message without committing; usable inside an import transaction."""
+    role = message.get("role", "")
+    content = message.get("content", "")
+
+    # Handle content that might be a list (multimodal format)
+    if isinstance(content, list):
+        text_parts = []
+        for part in content:
+            if isinstance(part, dict) and part.get("type") == "text":
+                text_parts.append(part.get("text", ""))
+            elif isinstance(part, str):
+                text_parts.append(part)
+        content = "\n".join(text_parts)
+    elif not isinstance(content, str):
+        content = str(content) if content is not None else ""
+
+    parent_id = message.get("parentId")
+    model = message.get("model")
+
+    # Extract usage tokens
+    usage = message.get("usage", {}) or {}
+    if not isinstance(usage, dict):
+        usage = {}
+    prompt_tokens = usage.get("prompt_tokens")
+    completion_tokens = usage.get("completion_tokens")
+
+    # Collect non-core fields into meta
+    meta_keys = {
+        "files",
+        "sources",
+        "code_executions",
+        "statusHistory",
+        "childrenIds",
+        "models",
+        "modelName",
+        "modelIdx",
+        "model_ref",
+        "done",
+        "stopped",
+        "stoppedByUser",
+        "error",
+        "info",
+        "completedAt",
+        "userContext",
+        "merged",
+        "lastSentence",
+        "originalContent",
+    }
+    meta = {
+        k: v for k, v in message.items() if k in meta_keys and v is not None
+    }
+
+    created_at = message.get("timestamp", now)
+
+    return ChatMessage(
+        id=message_id,
+        chat_id=chat_id,
+        user_id=user_id,
+        role=role,
+        content=content,
+        parent_id=parent_id,
+        model=model,
+        prompt_tokens=prompt_tokens,
+        completion_tokens=completion_tokens,
+        meta=meta if meta else None,
+        created_at=created_at,
+        updated_at=now,
+    )
+
+
 class ChatMessageTable:
     def upsert_message(
         self,
@@ -2467,87 +2544,23 @@ class ChatMessageTable:
         """
         try:
             now = int(time.time())
-            role = message.get("role", "")
-            content = message.get("content", "")
-
-            # Handle content that might be a list (multimodal format)
-            if isinstance(content, list):
-                text_parts = []
-                for part in content:
-                    if isinstance(part, dict) and part.get("type") == "text":
-                        text_parts.append(part.get("text", ""))
-                    elif isinstance(part, str):
-                        text_parts.append(part)
-                content = "\n".join(text_parts)
-            elif not isinstance(content, str):
-                content = str(content) if content is not None else ""
-
-            parent_id = message.get("parentId")
-            model = message.get("model")
-
-            # Extract usage tokens
-            usage = message.get("usage", {}) or {}
-            if not isinstance(usage, dict):
-                usage = {}
-            prompt_tokens = usage.get("prompt_tokens")
-            completion_tokens = usage.get("completion_tokens")
-
-            # Collect non-core fields into meta
-            meta_keys = {
-                "files",
-                "sources",
-                "code_executions",
-                "statusHistory",
-                "childrenIds",
-                "models",
-                "modelName",
-                "modelIdx",
-                "model_ref",
-                "done",
-                "stopped",
-                "stoppedByUser",
-                "error",
-                "info",
-                "completedAt",
-                "userContext",
-                "merged",
-                "lastSentence",
-                "originalContent",
-            }
-            meta = {
-                k: v for k, v in message.items() if k in meta_keys and v is not None
-            }
-
-            created_at = message.get("timestamp", now)
-
+            new_msg = project_message(chat_id, user_id, message_id, message, now)
             with get_db() as db:
                 existing = db.query(ChatMessage).filter_by(id=message_id).first()
                 if existing:
-                    existing.content = content
-                    existing.parent_id = parent_id
-                    existing.model = model
-                    existing.prompt_tokens = prompt_tokens
-                    existing.completion_tokens = completion_tokens
-                    existing.meta = meta if meta else existing.meta
+                    if existing.chat_id != chat_id or existing.user_id != user_id:
+                        return None
+                    existing.content = new_msg.content
+                    existing.parent_id = new_msg.parent_id
+                    existing.model = new_msg.model
+                    existing.prompt_tokens = new_msg.prompt_tokens
+                    existing.completion_tokens = new_msg.completion_tokens
+                    existing.meta = new_msg.meta or existing.meta
                     existing.updated_at = now
                     db.commit()
                     db.refresh(existing)
                     return ChatMessageModel.model_validate(existing)
                 else:
-                    new_msg = ChatMessage(
-                        id=message_id,
-                        chat_id=chat_id,
-                        user_id=user_id,
-                        role=role,
-                        content=content,
-                        parent_id=parent_id,
-                        model=model,
-                        prompt_tokens=prompt_tokens,
-                        completion_tokens=completion_tokens,
-                        meta=meta if meta else None,
-                        created_at=created_at,
-                        updated_at=now,
-                    )
                     db.add(new_msg)
                     db.commit()
                     db.refresh(new_msg)

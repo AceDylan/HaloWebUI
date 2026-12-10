@@ -1,0 +1,166 @@
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { tick } from 'svelte';
+import { installDominoDom } from '$lib/test-support/domino-dom';
+import type { LibraryVideo } from '$lib/apis/video-studio';
+
+installDominoDom('http://localhost/workspace/videos');
+const action = vi.hoisted(() => ({
+	goto: vi.fn(),
+	copy: vi.fn(),
+	success: vi.fn(),
+	error: vi.fn(),
+	warning: vi.fn()
+}));
+vi.mock('$app/navigation', () => ({ goto: action.goto }));
+vi.mock('$lib/utils/clipboard', () => ({ copyToClipboard: action.copy }));
+vi.mock('svelte-sonner', () => ({ toast: action }));
+
+const base: LibraryVideo = {
+	id: 'result',
+	fileId: 'file-A',
+	name: '样片.mp4',
+	chatId: 'chat-A',
+	url: '/local',
+	title: '',
+	size: 0,
+	contentType: 'video/mp4',
+	origin: 'hermes',
+	createdAt: 0
+};
+const key = 'halo.videoStudio.notes.v1::alice::result::file-A';
+const draftKey = 'chat-input-chat-A::alice';
+const old = [
+	{ at: 14.8, text: '最后的转场' },
+	{ at: 2.3, text: '先补标题\n再居中' }
+];
+const player = { currentTime: 10, duration: 60, pause: vi.fn() } as unknown as HTMLVideoElement;
+let app: { $destroy(): void } | undefined;
+const mount = async (owner = 'alice', video: LibraryVideo = base) => {
+	const Notes = (await import('./VideoReviewNotes.svelte')).default;
+	app = new Notes({ target: document.body, props: { owner, video, player } });
+	await tick();
+};
+const end = () => {
+	app?.$destroy();
+	app = undefined;
+	document.body.innerHTML = '';
+};
+const rows = (name: string) =>
+	Array.from(document.querySelectorAll<HTMLElement>(`[data-video-note-${name}]`));
+const click = async (name: string, i = 0) => {
+	rows(name)[i].click();
+	await tick();
+};
+const input = async (name: string, value: string) => {
+	const field = rows(name)[0] as HTMLInputElement;
+	field.value = value;
+	field.dispatchEvent(new Event('input'));
+	await tick();
+};
+const select = async (index: number, value: boolean) => {
+	const field = rows('select')[index] as HTMLInputElement;
+	field.checked = value;
+	field.dispatchEvent(new Event('change'));
+	await tick();
+};
+
+beforeEach(() => {
+	localStorage.clear();
+	localStorage.setItem(key, JSON.stringify(old));
+	action.goto.mockResolvedValue(undefined);
+});
+afterEach(() => {
+	end();
+	vi.resetAllMocks();
+});
+
+it('edits a legacy row and its time, retains other rows, confirms deletion, and reloads only this version/account', async () => {
+	await mount();
+	expect(rows('jump').map((b) => b.textContent)).toEqual(['0:02.3', '0:14.8']);
+	await click('edit');
+	await input('time', '5.9');
+	await input('editor', '起始改为近景');
+	await click('save');
+	await click('jump');
+	expect(player.currentTime).toBe(5.9);
+	const saved = JSON.parse(localStorage.getItem(key)!);
+	expect(saved).toMatchObject([
+		{ at: 14.8, text: '最后的转场' },
+		{ at: 5.9, text: '起始改为近景' }
+	]);
+	expect(saved[0].id).not.toBe(saved[1].id);
+	await click('delete', 1);
+	expect(JSON.parse(localStorage.getItem(key)!)).toHaveLength(2);
+	await click('confirm-delete');
+	end();
+	await mount();
+	expect(rows('jump').map((b) => b.textContent)).toEqual(['0:05.9']);
+	expect(document.body.textContent).toContain('起始改为近景');
+	end();
+	await mount('bob');
+	expect(rows('jump')).toHaveLength(0);
+	end();
+	await mount('alice', { ...base, fileId: 'file-B' });
+	expect(rows('jump')).toHaveLength(0);
+	expect(action.goto).not.toHaveBeenCalled();
+});
+
+it('appends only selected entries in time order to the original unsent draft; repeated and overlapping selections are idempotent', async () => {
+	localStorage.setItem(key, JSON.stringify([...old, { at: 23.5, text: '不要带入' }]));
+	const draft = { prompt: '原话\n\n ', files: [{ id: 'img' }], selected_tool_ids: ['existing'] };
+	localStorage.setItem(draftKey, JSON.stringify(draft));
+	await mount();
+	await select(1, true);
+	await select(0, true);
+	await click('chat');
+	const first = JSON.parse(localStorage.getItem(draftKey)!);
+	expect(first.prompt).toBe(
+		draft.prompt +
+			'\n\n- [ ] 视频「样片.mp4」 · 0:02.3（文件 file-A）：先补标题\n  再居中\n- [ ] 视频「样片.mp4」 · 0:14.8（文件 file-A）：最后的转场'
+	);
+	expect(first).toEqual({ ...draft, prompt: first.prompt });
+	expect(action.goto).toHaveBeenCalledWith('/c/chat-A');
+	await click('chat');
+	await select(1, false);
+	await click('chat');
+	expect(JSON.parse(localStorage.getItem(draftKey)!)).toEqual(first);
+	expect(localStorage.getItem('chat-input-chat-A::bob')).toBeNull();
+});
+
+it('offers manual selection on denied copy with no source chat, and only reports success after a successful retry', async () => {
+	action.copy.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+	await mount('alice', { ...base, chatId: undefined });
+	expect(rows('chat')).toHaveLength(0);
+	await click('all');
+	await click('copy');
+	await vi.waitFor(() => expect(rows('manual')).toHaveLength(1));
+	const list = action.copy.mock.calls[0][0];
+	expect(list).toContain('0:02.3');
+	expect(list).toContain('0:14.8');
+	expect((rows('manual')[0] as HTMLTextAreaElement).value).toBe(list);
+	expect(action.success).not.toHaveBeenCalled();
+	await click('copy');
+	await vi.waitFor(() => expect(action.success).toHaveBeenCalledOnce());
+	expect(rows('manual')).toHaveLength(0);
+	expect(action.goto).not.toHaveBeenCalled();
+	expect(localStorage.getItem(draftKey)).toBeNull();
+});
+
+it('never overwrites an unscoped old draft or a malformed scoped draft, or discards a conflicting edit', async () => {
+	await mount();
+	localStorage.setItem('chat-input-chat-A', 'legacy draft');
+	await click('all');
+	await click('chat');
+	expect(action.warning).toHaveBeenCalled();
+	expect(localStorage.getItem(draftKey)).toBeNull();
+	localStorage.setItem(draftKey, '{invalid');
+	await click('chat');
+	expect(action.goto).not.toHaveBeenCalled();
+	expect(localStorage.getItem(draftKey)).toBe('{invalid');
+	await click('edit');
+	await input('editor', '我的改动');
+	localStorage.setItem(key, JSON.stringify([old[0], { ...old[1], text: '另一窗口的改动' }]));
+	await click('save');
+	expect(localStorage.getItem(key)).toContain('另一窗口的改动');
+	expect((rows('editor')[0] as HTMLTextAreaElement).value).toBe('我的改动');
+});

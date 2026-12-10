@@ -252,12 +252,14 @@
 				{/if}
 			</div>
 			{#if saveConflict}
-				<div class="mt-3 text-xs" role="status">
-					此次未保存，草稿仍在。请先核对最新定时。
-					<button type="button" class="tm-btn-ghost" disabled={!!busy} data-team-schedule-reload
-						on:click={discardAndReload}>
-						放弃草稿，载入最新定时
-					</button>
+				<div
+					class="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-amber-500/20 bg-amber-500/[0.07] px-3 py-2 text-xs text-amber-900 dark:text-amber-100"
+					role="status"
+				>
+					<span class="min-w-0 flex-1">此次未保存，草稿仍在。请先核对最新定时。</span>
+					<button type="button" class="tm-btn-ghost !py-1 !text-xs" disabled={!!busy} data-team-schedule-reload
+						on:click={discardAndReload}>放弃草稿，载入最新定时</button
+					>
 				</div>
 			{/if}
 			<div class="mt-3 flex flex-wrap items-center gap-2">

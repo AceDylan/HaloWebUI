@@ -200,7 +200,7 @@
 						</div>
 					</MissionHeader>
 				</div>
-				{#if recap}<WorkRunRecap {recap} />{/if}
+				{#if recap}<WorkRunRecap {recap} class="mb-4" />{/if}
 				<ConclusionView
 					bind:this={view}
 					{teamId}

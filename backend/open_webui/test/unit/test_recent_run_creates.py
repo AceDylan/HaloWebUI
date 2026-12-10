@@ -233,3 +233,16 @@ def test_simultaneous_followups_never_overwrite_history_or_start_two_workers(env
     # A delayed replay from another tab must not act as an intentional new follow-up.
     old = client.post(f"/discussions/{cid}/ask", json={"question": "draft A", "parent_ask_id": parent})
     assert old.status_code == 409 and starts == [cid]
+
+
+def test_followup_store_failure_does_not_launch_a_worker(env, monkeypatch):
+    client, starts, _ = env
+    cid = client.post("/discussions/", json=BASE["discussions"]).json()["id"]
+    discussions.LIVE.pop(cid)
+    starts.clear()
+    client.get(f"/discussions/{cid}")
+    monkeypatch.setattr(discussions, "_stand_in", lambda *args: [])
+    monkeypatch.setattr(chats.Chats, "update_chat_by_id", lambda *args, **kwargs: None)
+    assert client.post(f"/discussions/{cid}/ask", json={"question": "draft"}).status_code == 503
+    assert not starts and len(client.get(f"/discussions/{cid}").json()["asks"]) == 1
+

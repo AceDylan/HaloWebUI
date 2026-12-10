@@ -1419,7 +1419,8 @@ async def ask_again(request: Request, chat_id: str, form: AskForm, user=Depends(
     chat_payload["history"] = {"messages": messages, "currentId": assistant_message_id}
     data["asks"] = [*(data.get("asks") or []), assistant_message_id]
     chat_payload[CHAT_KEY] = data
-    Chats.update_chat_by_id(chat_id, chat_payload, update_title=False)
+    if Chats.update_chat_by_id(chat_id, chat_payload, update_title=False, base_chat=chat.chat) is None:
+        raise HTTPException(status_code=503, detail="未能保存追问，未启动讨论；草稿已保留")
     for message_id in (user_message_id, assistant_message_id):
         Chats.upsert_message_to_chat_by_id_and_message_id(chat_id, message_id, messages[message_id])
     chat = _own(chat_id, user)

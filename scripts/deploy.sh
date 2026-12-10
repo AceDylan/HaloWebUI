@@ -82,7 +82,7 @@ prune_old() {
 # Database snapshot (SQLite in the open-webui volume). A new image upgrades the schema
 # when it starts (alembic); the previous image refuses a schema version it does not
 # know, so a rollback has to bring the database back too — but only when this
-# deployment changed that version: otherwise the rollback keeps what was written.
+# deployment changed its revision or structure: otherwise keep ordinary writes.
 # backups/db/ keeps one snapshot (webui-<sha it was taken from>.db + .alembic) and,
 # after a restore, the database the failed release left (failed-*, for inspection);
 # the next successful deployment removes both kinds of older files.
@@ -91,13 +91,18 @@ db_in_container=/app/backend/data/webui.db
 datadir=
 snapshot=
 snapshot_version=
-# Prints the schema version of a stopped / host-side database.
-db_version() {
-    python3 -c 'import sqlite3, sys
-db = sqlite3.connect(sys.argv[1], timeout=30)
-row = db.execute("select version_num from alembic_version").fetchone()
-db.close()
-print(row[0] if row else "")' "$1"
+# Read-only, including any pending WAL. Ignore page layout, schema cookies and
+# row data; compare the recorded DDL of tables, indexes, triggers and views.
+db_signature() {
+    python3 -c 'import hashlib, json, sqlite3, sys
+from pathlib import Path
+uri = Path(sys.argv[1]).resolve().as_uri() + "?mode=ro"
+with sqlite3.connect(uri, uri=True, timeout=30) as db:
+    db.execute("begin")
+    revisions = db.execute("select version_num from alembic_version order by version_num").fetchall()
+    ddl = db.execute("select type, name, tbl_name, sql from sqlite_master "
+                     "where substr(name, 1, 7) != ? order by type, name", ("sqlite_",)).fetchall()
+print(hashlib.sha256(json.dumps([revisions, ddl], separators=(",", ":")).encode()).hexdigest())' "$1"
 }
 kib() { df -Pk "$1" | awk 'NR == 2 {print $4}'; }
 take_snapshot() {
@@ -143,9 +148,10 @@ print(row[0] if row else "")' "$db_in_container" "${db_in_container%/*}/.deploy-
 # Container stopped. Back to the snapshot when the failed release moved the schema.
 restore_db() {
     [ -n "$snapshot" ] && [ -f "$snapshot" ] || return 1
-    current=$(db_version "$datadir/webui.db") || current=unreadable
-    if [ "$current" = "$snapshot_version" ]; then
-        echo "database schema unchanged ($current): kept as it is" >&2
+    baseline=$(db_signature "$snapshot") || { echo "Cannot inspect database snapshot" >&2; return 1; }
+    current=$(db_signature "$datadir/webui.db") || current=unreadable
+    if [ "$current" = "$baseline" ]; then
+        echo "database schema unchanged ($snapshot_version): kept as it is" >&2
         return 0
     fi
     stamp=$(date -u +%Y%m%d-%H%M%S)
@@ -158,7 +164,7 @@ restore_db() {
         if [ -e "$datadir/webui.db$suffix" ]; then mv "$datadir/webui.db$suffix" "$failed$suffix" || return 1; fi
     done
     mv "$datadir/.deploy-restore.tmp" "$datadir/webui.db" || return 1
-    echo "database restored to $snapshot_version (was $current); failed copy: $failed" >&2
+    echo "database restored to $snapshot_version (schema changed or unreadable); failed copy: $failed" >&2
 }
 # After a successful deployment: only this deployment's snapshot stays.
 prune_snapshots() {

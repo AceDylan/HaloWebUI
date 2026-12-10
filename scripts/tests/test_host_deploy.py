@@ -116,6 +116,7 @@ case "$1 $2" in
     *@sha256:*)
         # the new release: writes a chat, and migrates when MIGRATE is set
         sql "insert into chat values ('during-deploy')"
+        if [ -n "${PARTIAL_DDL:-}" ]; then sql "$PARTIAL_DDL"; fi
         if [ -n "${MIGRATE:-}" ]; then sql "update alembic_version set version_num = 'new_rev'"; fi;;
     *)
         # the previous release refuses a schema it does not know (as alembic does)
@@ -298,9 +299,32 @@ def test_a_failed_release_that_migrated_is_rolled_back_with_the_snapshot(host, t
     assert not (tmp_path / "removed").exists()
 
 
-def test_a_failed_release_that_did_not_migrate_keeps_what_was_written(host, tmp_path):
+@pytest.mark.parametrize("ddl", [
+    "create table image_archive_receipt (id text primary key)",
+    "alter table chat add column interrupted text",
+    "create index interrupted_idx on chat(id)",
+    "create view interrupted_view as select id from chat",
+    "create trigger interrupted_trigger after insert on chat begin select 1; end",
+])
+def test_rollback_after_ddl_before_revision_preserves_failed_copy(host, tmp_path, ddl):
     (old, target, _), deploy = host
-    assert deploy(target, UNHEALTHY=target).wait() == 2
+    assert deploy(target, PARTIAL_DDL=ddl, UNHEALTHY=target).wait() == 2
+    assert (tmp_path / "switches").read_text().splitlines() == [target, old]
+    assert _db(tmp_path) == ("old_rev", ["before-deploy"])
+    failed, = (tmp_path / "backups" / "db").glob(f"failed-{target}-*.db")
+    assert _db(tmp_path, failed) == ("old_rev", ["before-deploy", "during-deploy"])
+    # The failed file has the new structure (the problem would recur on rerun).
+    with sqlite3.connect(failed) as db:
+        with pytest.raises(sqlite3.OperationalError):
+            db.execute(ddl)
+    # The target migration can now be retried, not just reported healthy.
+    assert deploy(target, PARTIAL_DDL=ddl).wait() == 0
+
+
+@pytest.mark.parametrize("maintenance", ["", "analyze"])
+def test_a_failed_release_that_did_not_migrate_keeps_what_was_written(host, tmp_path, maintenance):
+    (old, target, _), deploy = host
+    assert deploy(target, UNHEALTHY=target, PARTIAL_DDL=maintenance).wait() == 2
     assert _db(tmp_path) == ("old_rev", ["before-deploy", "during-deploy"])
     assert not list((tmp_path / "backups" / "db").glob("failed-*"))
     assert (tmp_path / "live").read_text().strip() == old

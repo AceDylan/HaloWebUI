@@ -200,7 +200,7 @@ def _stub_import_dependencies(monkeypatch, session_row):
     async def fake_get_json(url, headers, params=None):
         urls.append(url)
         if url.endswith("/messages"):
-            return {"object": "list", "data": _telegram_transcript()}
+            return {"object": "list", "data": _telegram_transcript(), "total": len(_telegram_transcript()), "has_more": False}
         # exactly what hermes answers GET /api/sessions/{id} with today
         return {"object": "hermes.session", "session": session_row}
 
@@ -732,12 +732,13 @@ def _legacy_import(session_id):
     """The chat an import before this fix wrote: two messages a turn, the last reply empty."""
     model = {"id": "hermes"}
     messages, parent, order = {}, None, []
-    for user_text, reply in (("/reclaude 梳理", "已交给 reclaude。"), (_session_notice(), "")):
+    for user_text, reply, stamp in (("/reclaude 梳理 halowebui", "已交给 reclaude 在后台做。", 100),
+                                    (_session_notice(), "", 200)):
         u, a = f"u{len(order)}", f"a{len(order)}"
         messages[u] = {"id": u, "parentId": parent, "childrenIds": [a], "role": "user",
-                       "content": user_text, "timestamp": 1, "models": ["hermes"]}
+                       "content": user_text, "timestamp": stamp, "models": ["hermes"]}
         messages[a] = {"id": a, "parentId": u, "childrenIds": [], "role": "assistant",
-                       "content": reply, "model": model["id"], "timestamp": 1, "done": True}
+                       "content": reply, "model": model["id"], "timestamp": stamp, "done": True}
         if parent:
             messages[parent]["childrenIds"].append(u)
         parent = a
@@ -802,7 +803,7 @@ def _hermes_world(monkeypatch, transcript):
 
     async def fake_get_json(url, headers, params=None):
         if url.endswith("/messages"):
-            return {"object": "list", "data": transcript}
+            return {"object": "list", "data": transcript, "total": len(transcript), "has_more": False}
         return {"object": "hermes.session", "session": {"id": "x", "source": "telegram"}}
 
     async def fake_resolve(request, user, model_id=None):
@@ -840,6 +841,7 @@ def test_reimport_rebuilds_an_imported_chat_nobody_continued(monkeypatch, chat_d
         "/reclaude 梳理 halowebui", "已交给 reclaude 在后台做。", NOTICE_LINE, REPORT,
         "按你推荐修复", "已交回 reclaude 接着做。",
     ]
+    assert list(chat["history"]["messages"]) == [m["id"] for m in chain[:4]]
     # what the person set on the chat stays
     assert stored.title == "/reclaude 梳理"
     assert stored.chat["composer_state"] == {"web_search_mode": "off"}
@@ -1076,3 +1078,186 @@ def test_an_imported_reply_shows_the_file_it_hands_over_and_a_refresh_stores_it_
     replies = [m["content"] for m in chat_db.get(sid, "u1").chat["history"]["messages"].values()
                if m["role"] == "assistant"]
     assert "/api/v1/files/f1/content" in replies[0]
+
+
+def _import_client():
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from open_webui.routers.hermes import router
+    from open_webui.utils.auth import get_verified_user
+
+    app = FastAPI()
+    app.include_router(router, prefix="/api/v1/hermes")
+    app.dependency_overrides[get_verified_user] = lambda: SimpleNamespace(id="u1")
+    return TestClient(app)
+
+
+def test_import_api_pages_beyond_500_keeps_previous_bookmark_ids_and_folds_across_pages(monkeypatch, chat_db):
+    sid = "tg-long"
+    # The old importer stopped after the user row at offset 499, before its reply.
+    rows = [{"id": 0, "role": "system", "content": "preface", "timestamp": 1}]
+    rows.extend({"id": i, "role": "user" if i % 2 else "assistant",
+                 "content": f"row {i}", "timestamp": i} for i in range(1, 505))
+    hs = _hermes_world(monkeypatch, [])
+    legacy = hs.fold_transcript([{k: v for k, v in row.items() if k != "id"} for row in rows[:500]])
+    old = hs.build_chat_payload({"id": sid}, legacy, {"id": "hermes"})
+    entry = hs._import_meta_entry(sid, {"source": "telegram"}, legacy, old, hs._transcript_fingerprint(legacy))
+    chat_db.seed(sid, old, {hs.HERMES_SESSION_META_KEY: entry})
+    saved_id = next(m["id"] for m in old["messages"] if m["content"] == "row 498")
+    pending = old["history"]["currentId"]
+    offsets = []
+
+    async def page(url, headers, params=None):
+        if not url.endswith("/messages"):
+            return {"session": {"id": sid, "source": "telegram", "message_count": len(rows)}}
+        offset, limit = int(params["offset"]), int(params["limit"])
+        assert params["order"] == "oldest"
+        offsets.append(offset)
+        return {"offset": offset, "data": rows[offset:offset + limit], "has_more": offset + limit < len(rows)}
+
+    monkeypatch.setattr(hs, "_get_json", page)
+    with _import_client() as client:
+        path = f"/api/v1/hermes/sessions/{sid}/import"
+        response = client.post(path, json={})
+        assert response.status_code == 200, response.text
+        assert response.json()["updated"] and response.json()["imported_turns"] == 252
+        assert offsets == [0, 500]
+        stored = chat_db.get(sid, "u1").chat
+        nodes = stored["history"]["messages"]
+        assert nodes[saved_id]["content"] == "row 498"  # the URL /c/{sid}#message-{saved_id} still works
+        assert nodes[pending]["content"] == "row 499"
+        assert nodes[nodes[pending]["childrenIds"][0]]["content"] == "row 500"
+        assert set(old["history"]["messages"]) <= nodes.keys()
+        assert [node["content"] for node in _walk(stored)] == [f"row {i}" for i in range(1, 505)]
+        assert client.post(path, json={}).json()["updated"] is False
+
+
+@pytest.mark.parametrize(("situation", "expected"), [
+    ("cap", 413), ("bad_page", 502), ("empty_page_with_more", 502), ("repeated", 502),
+    ("upstream_unavailable", 502), ("missing_rows_from_total", 502), ("page_budget", 502),
+])
+def test_import_api_never_commits_an_unverified_prefix(monkeypatch, chat_db, situation, expected):
+    sid = "qq-long"
+    hs = _hermes_world(monkeypatch, [])
+    legacy, meta = _legacy_import(sid)
+    chat_db.seed(sid, legacy, meta)
+    monkeypatch.setattr(hs, "IMPORT_MESSAGE_LIMIT", 2)
+    monkeypatch.setattr(hs, "IMPORT_MAX_MESSAGES", 4)
+    monkeypatch.setattr(hs, "IMPORT_MAX_PAGES", 1 if situation == "page_budget" else 3)
+    rows = [{"role": "user", "timestamp": i, "id": i, "content": str(i)} for i in range(5)]
+    offsets = []
+
+    async def page(url, headers, params=None):
+        if not url.endswith("/messages"):
+            return {"session": {"id": sid, "source": "qqbot"}}
+        offset, limit = int(params["offset"]), int(params["limit"])
+        offsets.append(offset)
+        if offset:
+            if situation == "bad_page":
+                return {"error": "store offline"}
+            if situation == "empty_page_with_more":
+                return {"data": [], "has_more": True}
+            if situation == "repeated":
+                return {"data": rows[:2]}
+            if situation == "upstream_unavailable":
+                raise TimeoutError()
+            if situation == "missing_rows_from_total":
+                return {"data": [], "total": 99}
+        return {"data": rows[offset:offset + limit]}  # no paging metadata
+
+    monkeypatch.setattr(hs, "_get_json", page)
+    with _import_client() as client:
+        r = client.post(f"/api/v1/hermes/sessions/{sid}/import", json={})
+    assert r.status_code == expected, r.text
+    assert offsets == ([0, 2, 4] if situation == "cap" else [0] if situation == "page_budget" else [0, 2])
+    unchanged = chat_db.get(sid, "u1")
+    assert unchanged.chat == legacy and unchanged.meta == meta and unchanged.updated_at == 10
+
+
+def test_import_old_gateway_clamps_pages_and_emits_no_has_more(monkeypatch):
+    hs = _hermes_world(monkeypatch, [])
+    rows = [{"role": "user", "content": str(i)} for i in range(6)]
+    seen = []
+
+    async def small_window(url, headers, params):
+        offset, requested = int(params["offset"]), int(params["limit"])
+        seen.append((offset, requested))
+        return {"data": rows[offset:offset + min(requested, 2)]}
+
+    monkeypatch.setattr(hs, "IMPORT_MAX_MESSAGES", 6)
+    monkeypatch.setattr(hs, "_get_json", small_window)
+    actual = asyncio.run(hs._read_import_rows("http://fixture", {}, "small", {}))
+    assert actual == rows and seen == [(0, 6), (2, 4), (4, 2), (6, 1)]
+
+
+def test_known_source_ids_never_rebind_a_bookmark_by_position_or_same_text(monkeypatch):
+    hs = _hermes_world(monkeypatch, [])
+    def pair(n):
+        return [
+            {"id": n, "role": "user", "content": "继续", "timestamp": 100},
+            {"id": n + 1, "role": "assistant", "content": "完成", "timestamp": 100},
+        ]
+
+    def build(rows, previous=None):
+        return hs.build_chat_payload({"id": "qq"}, hs.fold_transcript(rows), {"id": "m"}, previous)
+
+    before = build(pair(11) + pair(21))
+    ids = [m["id"] for m in before["messages"]]
+    rows = pair(31) + pair(21)
+    rows[-1]["content"] = "完成，补上结果"
+    after = build(rows, before)
+    updated = [m["id"] for m in after["messages"]]
+    assert set(ids[:2]).isdisjoint(updated)
+    assert set(updated[:2]).isdisjoint(ids)
+    assert ids[2:] == updated[2:]
+
+
+def test_import_retains_an_unambiguous_unstamped_legacy_exchange(monkeypatch):
+    hs = _hermes_world(monkeypatch, [])
+    rows = [{"role": "user", "content": "是什么"}, {"role": "assistant", "content": "说明"}]
+    monkeypatch.setattr(hs.time, "time", lambda: 10)
+    old = hs.build_chat_payload({"id": "s"}, hs.fold_transcript(rows), {"id": "m"})
+    monkeypatch.setattr(hs.time, "time", lambda: 20)
+    fresh = hs.build_chat_payload({"id": "s"}, hs.fold_transcript(rows), {"id": "m"}, old)
+    assert [m["id"] for m in old["messages"]] == [m["id"] for m in fresh["messages"]]
+
+
+def test_import_detects_local_continuation_during_transcript_fetch(monkeypatch, chat_db):
+    from open_webui.models.chats import Chat
+
+    sid = "tg-local-wins"
+    hs = _hermes_world(monkeypatch, _telegram_transcript())
+    path = f"/api/v1/hermes/sessions/{sid}/import"
+    with _import_client() as client:
+        assert client.post(path, json={}).json()["created"] is True
+        before = chat_db.get(sid, "u1").chat
+
+        async def interleaved(url, headers, params=None):
+            if not url.endswith("/messages"):
+                return {"session": {"source": "telegram"}}
+            with chat_db.get_db() as db:
+                row = db.query(Chat).filter_by(id=sid, user_id="u1").one()
+                nodes = dict(row.chat["history"]["messages"])
+                nodes["local"] = {"id": "local", "parentId": row.chat["history"]["currentId"],
+                                  "role": "user", "content": "本地续聊"}
+                row.chat = {**row.chat, "history": {"messages": nodes, "currentId": "local"}}
+                db.commit()
+            rows = _telegram_transcript() + [{"role": "user", "content": "remote"}]
+            return {"data": rows, "total": len(rows), "has_more": False}
+
+        monkeypatch.setattr(hs, "_get_json", interleaved)
+        result = client.post(path, json={})
+        assert result.status_code == 200 and result.json()["continued_here"] is True
+    current = chat_db.get(sid, "u1").chat["history"]
+    assert current["currentId"] == "local" and current["messages"]["local"]["content"] == "本地续聊"
+    assert before["history"]["messages"].keys() <= current["messages"].keys()
+
+def test_pre_fingerprint_import_with_same_count_local_edit_is_not_overwritten(monkeypatch, chat_db):
+    sid = "legacy-local"
+    chat, meta = _legacy_import(sid)
+    next(m for m in chat["history"]["messages"].values() if m["role"] == "assistant")["content"] = "网页里改过"
+    chat_db.seed(sid, chat, meta)
+    hs = _hermes_world(monkeypatch, _runner_transcript())
+    result = asyncio.run(hs.import_session(None, SimpleNamespace(id="u1"), session_id=sid))
+    assert result["continued_here"] is True and result["updated"] is False
+    assert chat_db.get(sid, "u1").chat == chat

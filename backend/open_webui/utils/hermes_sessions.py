@@ -15,15 +15,17 @@ import logging
 import re
 import time
 import uuid
+from collections import Counter
 from typing import Any, Optional
 
 import aiohttp
 from fastapi import HTTPException
+from sqlalchemy import text as sql_text
 from sqlalchemy.orm.attributes import flag_modified
 
 from open_webui.env import AIOHTTP_CLIENT_SESSION_SSL, SRC_LOG_LEVELS
 from open_webui.internal.db import get_db
-from open_webui.models.chats import Chat, ChatModel, Chats
+from open_webui.models.chats import Chat, ChatModel, Chats, chat_write_lock
 from open_webui.utils.hermes_agent import (
     _resolve_hermes_connection,
     _serialize_blocks,
@@ -53,7 +55,9 @@ LIST_OFFSET_MAX = 1_000_000
 # them cannot turn one request into an unbounded fan-out: the short page comes
 # back with has_more set and the caller asks again.
 LIST_MAX_UPSTREAM_ROUNDS = 5
-IMPORT_MESSAGE_LIMIT = 500
+IMPORT_MESSAGE_LIMIT = 500  # Hermes window size, not the transcript length
+IMPORT_MAX_MESSAGES = 5_000
+IMPORT_MAX_PAGES = 11  # ten full windows plus one end-of-stream probe
 TOOL_PREVIEW_MAX_CHARS = 200
 HERMES_SESSION_META_KEY = "hermes_session"
 SESSION_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$")
@@ -491,6 +495,67 @@ def split_run_notice(text: str) -> Optional[dict]:
     }
 
 
+def _row_id(row: dict) -> Optional[str]:
+    value = row.get("id")
+    return str(value) if type(value) in (str, int) and str(value) else None
+
+
+async def _read_import_rows(root: str, headers: dict, session_id: str, session: dict) -> list[dict]:
+    """Read in ascending order and fold *after* paging: a reply may start on the next page.
+
+    A bounded partial prefix must never replace an existing conversation, or be cached as
+    its current fingerprint. Older gateways without paging metadata get an explicit EOF
+    probe, including when they silently clamp the requested page size.
+    """
+    url = f"{root}/api/sessions/{session_id}/messages"
+    expected = session.get("message_count")
+    expected = expected if type(expected) is int and expected >= 0 else 0
+    offset = 0
+    seen_ids = set()
+    seen_pages = set()
+    kept = []
+    incomplete = "未能确认 Hermes 会话记录完整，对话没有更新，请重试"
+    too_large = f"Hermes 会话超过单次导入上限（{IMPORT_MAX_MESSAGES} 条原始消息），未导入或覆盖对话"
+    for _ in range(IMPORT_MAX_PAGES):
+        limit = min(IMPORT_MESSAGE_LIMIT, IMPORT_MAX_MESSAGES - offset) or 1
+        try:
+            page = await _get_json(url, headers, {"order": "oldest", "limit": str(limit), "offset": str(offset)})
+        except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as e:
+            raise HermesSessionsError(502, incomplete) from e
+        rows = page.get("data") if isinstance(page, dict) else None
+        if (not isinstance(rows, list) or len(rows) > limit
+                or not all(isinstance(row, dict) and isinstance(row.get("role"), str) for row in rows)
+                or ("offset" in page and page["offset"] != offset)):
+            raise HermesSessionsError(502, incomplete)
+        total = page.get("total")
+        if type(total) is int:
+            expected = max(expected, total)
+        has_more = page.get("has_more")
+        if has_more is not None and not isinstance(has_more, bool):
+            raise HermesSessionsError(502, incomplete)
+        if not rows:
+            if has_more or offset < expected:
+                raise HermesSessionsError(502, incomplete)
+            return kept
+        offset += len(rows)
+        if offset > IMPORT_MAX_MESSAGES or (offset == IMPORT_MAX_MESSAGES and (has_more or expected > offset)):
+            raise HermesSessionsError(413, too_large)
+        ids = [key for row in rows if (key := _row_id(row)) is not None]
+        if len(set(ids)) != len(ids) or seen_ids.intersection(ids):
+            raise HermesSessionsError(502, incomplete)
+        seen_ids.update(ids)
+        if not ids:  # older gateways may not expose row IDs; catch one ignoring offset
+            signature = _digest(rows)
+            if signature in seen_pages:
+                raise HermesSessionsError(502, incomplete)
+            seen_pages.add(signature)
+        # Tool results can be large and are never shown by fold_transcript.
+        kept.extend(row for row in rows if row["role"] in ("user", "assistant") and row.get("display_kind") != "hidden")
+        if has_more is False and offset == expected and len(rows) < limit:
+            return kept
+    raise HermesSessionsError(502, f"达到 Hermes 分页次数上限，{incomplete}")
+
+
 def fold_transcript(messages: list[dict]) -> list[dict]:
     """One chat turn per user message.
 
@@ -542,6 +607,10 @@ def fold_transcript(messages: list[dict]) -> list[dict]:
                 "timestamp": _timestamp(message),
                 "completed_at": None,
             }
+            if message.get("timestamp") is None:
+                current["missing_timestamp"] = True
+            if (key := _row_id(message)) is not None:
+                current["source_turn_id"] = f"user:{key}"
             if notice:
                 current["notice"] = {
                     "source": f"{notice['agent']}-runner"[:64],
@@ -564,6 +633,10 @@ def fold_transcript(messages: list[dict]) -> list[dict]:
                     "timestamp": _timestamp(message),
                     "completed_at": None,
                 }
+                if message.get("timestamp") is None:
+                    current["missing_timestamp"] = True
+                if (key := _row_id(message)) is not None:
+                    current["source_turn_id"] = f"assistant:{key}"
                 turns.append(current)
             text = _text(message.get("content"))
             if text:
@@ -575,7 +648,69 @@ def fold_transcript(messages: list[dict]) -> list[dict]:
     return [turn for turn in turns if turn["user"] or turn["assistant"]]
 
 
-def build_chat_payload(session: dict, turns: list[dict], model: dict) -> dict:
+def _previous_ids(turns: list[dict], previous: Optional[dict]) -> dict[int, tuple[str, Optional[str]]]:
+    """Keep anchors (including pre-upgrade UUIDs) without handing a bookmark to some
+    other reply merely because it occupies the old row number. The upstream user row
+    identifies its whole folded turn, even as the assistant adds text. For legacy
+    imports use unambiguous timestamp + question matches, never two distinct source IDs.
+    """
+    history = (previous or {}).get("history") or {}
+    nodes = history.get("messages") or {}
+    if not nodes:
+        return {}
+
+    def options(source_id, stamp, question, answer):
+        return [
+            ("source", source_id) if source_id else None,
+            ("exchange", stamp, question, answer),
+            ("question", stamp, question),
+            ("unstamped_exchange", question, answer),
+        ]
+
+    old = {}
+    source_ids = {}
+    for uid, node in nodes.items():
+        if node.get("role") != "user":
+            continue
+        child_ids = node.get("childrenIds") or []
+        aid = child_ids[0] if len(child_ids) == 1 else None
+        reply = nodes.get(aid) or {}
+        if reply.get("role") != "assistant" or reply.get("parentId") != uid:
+            aid, reply = None, {}
+        src = node.get("hermes_turn_id")
+        content = _text(node.get("content"))
+        notice = split_run_notice(content) or internal_notice(content)
+        question = notice["notice"] if notice else unwrap_user_text(content)
+        for k in options(src, node.get("timestamp"), question, _text(reply.get("content"))):
+            if k is not None:
+                old[k] = (uid, aid) if k not in old else None
+        source_ids[uid] = src
+
+    candidates = [
+        options(t.get("source_turn_id"), t["timestamp"], t["user"],
+                "\n\n".join(part for part in t["assistant"] if part).strip()) for t in turns
+    ]
+    counts = Counter(k for keys in candidates for k in keys if k is not None)
+    matches = {}
+    occupied = set()
+    # Reserve strong matches first, so a weaker legacy match cannot steal one.
+    for rank in range(4):
+        for i, keys in enumerate(candidates):
+            if rank == 3 and not turns[i].get("missing_timestamp"):
+                continue
+            k = keys[rank]
+            pair = old.get(k)
+            if i in matches or not pair or counts[k] != 1 or pair[0] in occupied:
+                continue
+            prior_source, new_source = source_ids[pair[0]], turns[i].get("source_turn_id")
+            if prior_source and new_source and prior_source != new_source:
+                continue
+            matches[i] = pair
+            occupied.add(pair[0])
+    return matches
+
+
+def build_chat_payload(session: dict, turns: list[dict], model: dict, previous: Optional[dict] = None) -> dict:
     """The chat JSON the web client would have produced for these turns.
 
     Never an assistant message without content: the page shows a finished
@@ -601,15 +736,19 @@ def build_chat_payload(session: dict, turns: list[dict], model: dict) -> dict:
         order.append(message["id"])
         parent_id = message["id"]
 
-    for turn in turns:
+    prior_ids = _previous_ids(turns, previous)
+    for i, turn in enumerate(turns):
+        user_id, assistant_id = prior_ids.get(i, (None, None))
         reply = "\n\n".join(part for part in turn["assistant"] if part).strip()
         user = {
-            "id": str(uuid.uuid4()),
+            "id": user_id or str(uuid.uuid4()),
             "role": "user",
             "content": turn["user"],
             "timestamp": turn["timestamp"],
             "models": [model_id],
         }
+        if turn.get("source_turn_id"):
+            user["hermes_turn_id"] = turn["source_turn_id"]
         if turn.get("notice"):
             user["hermes_notice"] = dict(turn["notice"])
         if not reply:
@@ -618,7 +757,7 @@ def build_chat_payload(session: dict, turns: list[dict], model: dict) -> dict:
         if not reply:
             continue
         assistant = {
-            "id": str(uuid.uuid4()),
+            "id": assistant_id or str(uuid.uuid4()),
             "role": "assistant",
             "content": reply,
             "model": model_id,
@@ -706,8 +845,8 @@ def imported_chat_untouched(chat: Optional[dict], meta: Optional[dict]) -> bool:
     a new import must not replace it. Imports since this check record the
     fingerprint of what they wrote; earlier ones always wrote exactly two
     messages per imported turn, so for those the message count is the
-    evidence (an in-place edit of one of those messages is the case it
-    cannot see).
+    preliminary check. Before replacing those older imports we also verify
+    their content against the fetched transcript (_legacy_matches_remote).
     """
     entry = (meta or {}).get(HERMES_SESSION_META_KEY) if isinstance(meta, dict) else None
     if not isinstance(entry, dict):
@@ -724,6 +863,38 @@ def imported_chat_untouched(chat: Optional[dict], meta: Optional[dict]) -> bool:
         isinstance(message, dict) and message.get("hermes_notice")
         for message in messages.values()
     )
+
+
+def _legacy_matches_remote(chat: dict, turns: list[dict]) -> bool:
+    """Pre-fingerprint imports can pass the count check after an in-place edit.
+    Replay their one saved branch through the current normalizer and require its
+    content to match the upstream prefix before migrating it. Do not guess when
+    Hermes has rewritten history either.
+    """
+    history = chat.get("history") or {}
+    nodes = history.get("messages") or {}
+    current = history.get("currentId")
+    branch, visited = [], set()
+    while current and current in nodes and current not in visited:
+        node = nodes[current]
+        if not isinstance(node, dict):
+            return False
+        visited.add(current)
+        branch.append(node)
+        current = node.get("parentId")
+    if current or len(visited) != len(nodes):
+        return False
+    old = fold_transcript(list(reversed(branch)))
+    if not old or len(old) > len(turns):
+        return False
+    for i, (left, right) in enumerate(zip(old, turns)):
+        if left["user"] != right["user"]:
+            return False
+        before = "\n\n".join(left["assistant"])
+        after = "\n\n".join(right["assistant"])
+        if before != after and not (i == len(old) - 1 and (not before or after.startswith(before + "\n\n"))):
+            return False
+    return True
 
 
 def _strip_result_header(body: str, agent: str, run_id: str) -> str:
@@ -889,24 +1060,33 @@ async def _show_imported_media(
 
 
 def _replace_imported_chat(
-    user_id: str, chat_id: str, payload: dict, entry: dict
+    user_id: str, chat_id: str, payload: dict, entry: dict, expected_history: str
 ) -> Optional[ChatModel]:
     """Swap an untouched imported chat's messages for a fresh import.
 
     The check is repeated under the row lock, so a message sent from the page
     between reading the chat and writing it wins over the import. The title,
-    folder, pins, tags and composer settings stay; None when the chat is gone
-    or was continued meanwhile.
+    folder, pins, tags and composer settings stay; None when the chat was continued
+    meanwhile. A competing refresh or deletion is an explicit conflict or not-found.
     """
-    with get_db() as db:
+    with chat_write_lock(chat_id), get_db() as db:
+        # SQLite ignores FOR UPDATE. Take its write reservation before reading the
+        # current history; another worker must not insert a local reply between
+        # this check and the replacement. No upstream I/O is done in this block.
+        if db.get_bind().dialect.name == "sqlite":
+            db.execute(sql_text("BEGIN IMMEDIATE"))
         row = (
             db.query(Chat)
             .filter(Chat.id == chat_id, Chat.user_id == user_id)
             .with_for_update()
             .first()
         )
-        if row is None or not imported_chat_untouched(row.chat, row.meta):
+        if row is None:
+            raise HermesSessionsError(404, "导入期间对话已被删除")
+        if not imported_chat_untouched(row.chat, row.meta):
             return None
+        if history_fingerprint(row.chat) != expected_history:
+            raise HermesSessionsError(409, "另一项导入已更新这条对话，请重新打开以同步")
         chat = dict(row.chat or {})
         chat.pop("messages", None)
         chat["history"] = payload["history"]
@@ -989,19 +1169,15 @@ async def _import_session(
             "only Telegram, QQ and CLI sessions can be imported "
             f"(this one is {source or 'unknown'})",
         )
-    page = await _get_json(
-        f"{root}/api/sessions/{session_id}/messages",
-        headers,
-        {"order": "oldest", "limit": str(IMPORT_MESSAGE_LIMIT), "offset": "0"},
-    )
-    turns = fold_transcript(page.get("data") or [])
+    rows = await _read_import_rows(root, headers, session_id, session)
+    turns = fold_transcript(rows)
     if not turns:
-        if existing is not None:
-            return unchanged
-        raise HermesSessionsError(422, "hermes session has no conversation to import")
+        raise HermesSessionsError(422, "Hermes 会话没有可导入的消息，对话没有更新")
+    previous = ((existing.meta or {}).get(HERMES_SESSION_META_KEY) or {}) if existing else {}
+    if existing and not previous.get("history_fingerprint") and not _legacy_matches_remote(existing.chat, turns):
+        return {**unchanged, "continued_here": True}
     await complete_truncated_reports(turns, root, headers)
     fingerprint = _transcript_fingerprint(turns)
-    previous = ((existing.meta or {}).get(HERMES_SESSION_META_KEY) or {}) if existing else {}
     has_files = _turns_have_media(turns)
     # An import from before files were shown has no "media" yet: it is imported once more.
     if (existing is not None and previous.get("transcript_fingerprint") == fingerprint
@@ -1012,13 +1188,13 @@ async def _import_session(
         media = dict(previous["media"]) if isinstance(previous.get("media"), dict) else {}
         await _show_imported_media(request, user, session_id, turns, root, headers, media)
 
-    payload = build_chat_payload({**session, "id": session_id}, turns, model)
+    payload = build_chat_payload({**session, "id": session_id}, turns, model, existing.chat if existing else None)
     entry = _import_meta_entry(session_id, session, turns, payload, fingerprint, media)
 
     if existing is not None:
-        chat = _replace_imported_chat(user.id, session_id, payload, entry)
+        chat = _replace_imported_chat(user.id, session_id, payload, entry, history_fingerprint(existing.chat))
         if chat is None:
-            return unchanged
+            return {**unchanged, "continued_here": True}
         await _announce_reimport(user.id, session_id)
         log.info(
             f"re-imported hermes {source} session {session_id} for user {user.id} "

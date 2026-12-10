@@ -96,7 +96,7 @@ def world(monkeypatch, tmp_path):
 
     async def fake_get_json(url, headers, params=None):
         if url.endswith("/messages"):
-            return {"object": "list", "data": state.transcript}
+            return {"object": "list", "data": state.transcript, "total": len(state.transcript), "has_more": False}
         return {"object": "hermes.session", "session": {"id": SID, "source": "telegram", "title": "网关排障"}}
 
     async def fake_resolve(request, user, model_id=None):

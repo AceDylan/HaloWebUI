@@ -290,7 +290,7 @@
 						</span>
 					</span>
 				</button>
-				{#if vaultPath}<VaultNoteAction path={vaultPath} />{/if}
+				{#if vaultPath}<div class="flex flex-wrap items-center gap-2 pl-11"><VaultNoteAction path={vaultPath} buttonClass="tm-btn-ghost" /></div>{/if}
 				{#if pickingVault && !vaultTooLong}
 					<div class="flex flex-wrap items-center gap-2 pl-11" role="group" aria-label="选择存入的分类" data-vault-picker>
 						{#each VAULT_CHOICES as item (item.id)}

@@ -28,7 +28,7 @@ describe('studio cancel receipt',()=>{
 		expect(tracker.restore()).toEqual(saved);
 		await pause(); expect(get(tracker)?.missing).toBe(true);
 		expect(rows.size).toBe(1); expect(done).not.toHaveBeenCalled();
-		tracker.forgetMissing(); expect(rows.size).toBe(0); expect(done).toHaveBeenCalledOnce();
+		tracker.forget(); expect(rows.size).toBe(0); expect(done).toHaveBeenCalledOnce();
 		expect(api.cancelStudioPrep).not.toHaveBeenCalled();
 	});
 	it('rejects a terminal reply for another id, preserves draft and rechecks only its own task',async()=>{
@@ -41,5 +41,24 @@ describe('studio cancel receipt',()=>{
 		api.getStudioPrep.mockResolvedValue({id:'original',kind:'video',status:'cancelled'});
 		await tracker.check(); expect(get(tracker)).toBeNull();
 		expect(api.cancelStudioPrep).toHaveBeenCalledOnce();
+	});
+	it('asks again on its own while the job winds down, then lets go instead of locking the studio',async()=>{
+		vi.useFakeTimers();
+		try {
+			const done=vi.fn(), running={id:'original',kind:'video',status:'running'};
+			api.cancelStudioPrep.mockResolvedValue(running);
+			api.getStudioPrep.mockResolvedValueOnce(running).mockResolvedValueOnce({...running,status:'cancelled'});
+			const tracker=createStudioCancel('video',()=>'alice',()=>'',done);
+			tracker.begin('original','my draft');
+			await vi.advanceTimersByTimeAsync(0); expect(get(tracker)?.stalled).toBe(false);
+			await vi.advanceTimersByTimeAsync(1500); expect(get(tracker)).toBeNull(); expect(done).toHaveBeenCalledOnce();
+
+			api.getStudioPrep.mockRejectedValue(new Error('offline'));
+			tracker.begin('second','my draft');
+			await vi.advanceTimersByTimeAsync(20000);
+			expect(get(tracker)).toMatchObject({stalled:true,missing:false});
+			tracker.forget(); expect(get(tracker)).toBeNull(); expect(rows.size).toBe(0);
+			expect(api.cancelStudioPrep).toHaveBeenCalledTimes(2);
+		} finally { vi.useRealTimers(); }
 	});
 });

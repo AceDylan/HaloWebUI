@@ -1,5 +1,5 @@
 import { get } from 'svelte/store';
-import type { BranchHistory } from '$lib/utils/chat-branch-delete';
+import type { BranchHistory, DeleteScope } from '$lib/utils/chat-branch-delete';
 import { WEBUI_API_BASE_URL } from '$lib/constants';
 import { getTimeRange } from '$lib/utils';
 import { chatListKind, type ChatListKind } from '$lib/utils/chat-kind';
@@ -1097,11 +1097,11 @@ export const updateChatById = async (token: string, id: string, chat: object, ba
 	return res;
 };
 
-export const deleteChatBranch = async (token: string, id: string, root: string, expected: string[]) => {
+export const deleteChatBranch = async (token: string, id: string, root: string, expected: string[], scope: DeleteScope = 'branch') => {
 	const res = await fetch(`${WEBUI_API_BASE_URL}/chats/${encodeURIComponent(id)}/delete-branch`, {
 		method: 'POST',
 		headers: { 'Content-Type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) },
-		body: JSON.stringify({ root, expected_ids: expected })
+		body: JSON.stringify({ root, expected_ids: expected, scope })
 	});
 	return parseJsonResponse<{ chat: { history: BranchHistory } }>(res);
 };

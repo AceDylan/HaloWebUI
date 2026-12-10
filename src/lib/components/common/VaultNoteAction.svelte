@@ -4,6 +4,8 @@
 	import { hubNoteUrl, openNoteInHub } from '$lib/utils/hub-embed';
 
 	export let path: string;
+	/** the buttons of the page it is on (discuss.css is not on every page) */
+	export let buttonClass = 'dc-chip';
 	let copied = '';
 	let manual = '';
 	$: href = path ? hubNoteUrl(path, $config?.hub_origin) : null;
@@ -29,15 +31,15 @@
 
 {#if path}
 	{#if href}
-		<a class="dc-chip inline-flex" {href} title={path} target="_blank" rel="noopener noreferrer" on:click={open} data-open-vault-path>打开笔记</a>
+		<a class={buttonClass} {href} title={path} target="_blank" rel="noopener noreferrer" on:click={open} data-open-vault-path>打开笔记</a>
 	{:else}
-		<button type="button" class="dc-chip" title={path} on:click={copy} data-copy-vault-path>
+		<button type="button" class={buttonClass} title={path} on:click={copy} data-copy-vault-path>
 			{copied === path ? '已复制路径' : '复制笔记路径'}
 		</button>
 		{#if manual === path}
 			<label class="inline-flex flex-wrap items-center gap-1 text-xs">
 				请手动复制路径
-				<input class="min-w-0 max-w-full" readonly value={path} on:focus={(e) => e.currentTarget.select()} />
+				<input class="halo-input !h-8 min-w-0 max-w-full !text-xs" readonly value={path} on:focus={(e) => e.currentTarget.select()} />
 			</label>
 		{/if}
 	{/if}

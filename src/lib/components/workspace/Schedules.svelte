@@ -526,12 +526,14 @@
 		editConflict = null;
 		manualSkills = '';
 		repeatCleared = false;
+		const outside = deliveryOptions(jobs ?? []).filter((option) => option.value !== 'local');
 		draft = {
 			id: null,
 			owner,
 			name: '',
 			prompt: '',
-			deliver: 'local',
+			// where the other jobs go, when that is one place; several: the user picks
+			deliver: outside.length === 1 ? outside[0].value : 'local',
 			script: null,
 			skills: [],
 			repeat: undefined,
@@ -994,7 +996,7 @@
 							/>
 							{#if /^(?:telegram:-?\d+(?::\d+)?|(?:qqbot|qq):[A-Za-z0-9_:-]+)$/.test(draft.deliver)}
 								{#key draft.deliver}
-									<details class="text-xs text-gray-500">
+									<details class="text-xs text-gray-500 dark:text-gray-400">
 										<summary class="cursor-pointer">核对已选收件地址</summary>
 										<code class="break-all">{draft.deliver}</code>
 									</details>
@@ -1010,10 +1012,10 @@
 				</div>
 			</div>
 			{#if editConflict}
-				<div class="sch-field-note" role="alert" data-schedule-edit-conflict>
-					其他设备已改动「{editConflict.fields}」。本次没有保存，草稿仍在。
-					<button class="ml-2 underline" type="button" on:click={() => editConflict && startEdit(editConflict.latest)}>
-						载入服务端版本（替换草稿）
+				<div class="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-amber-500/20 bg-amber-500/[0.07] px-3 py-2 text-xs text-amber-900 dark:text-amber-100" role="alert" data-schedule-edit-conflict>
+					<span>「{editConflict.fields}」刚在别处改过。这次没有保存，草稿还在。</span>
+					<button class="halo-btn-secondary" type="button" on:click={() => editConflict && startEdit(editConflict.latest)}>
+						放弃草稿，载入最新定时
 					</button>
 				</div>
 			{/if}

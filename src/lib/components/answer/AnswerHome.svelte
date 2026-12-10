@@ -188,7 +188,8 @@
 	const pickDefaults = () => {
 		let saved: any = null;
 		try {
-			saved = JSON.parse(localStorage.getItem(settingsKey($user?.id)) || 'null');
+			// (the setup was saved without the account before 2026-12-10)
+			saved = JSON.parse(localStorage.getItem(settingsKey($user?.id)) || localStorage.getItem(LAST_KEY) || 'null');
 		} catch {
 			saved = null;
 		}
@@ -464,7 +465,12 @@
 				]}
 			/>
 
-			{#if restored || attachments.length || background}<div class="mb-2 flex items-center gap-3 text-xs" role="status">{restored ? '已恢复本标签页未发送的草稿' : '未发送草稿'}<button type="button" class="underline" on:click={discardDraft}>丢弃草稿</button></div>{/if}
+			{#if restored && (question || background || attachments.length)}
+				<div class="mb-2 flex flex-wrap items-center gap-2 px-1 text-xs text-gray-500 dark:text-gray-400" role="status" data-mode-draft-restored>
+					<span>已恢复这个标签页里没发出的草稿</span>
+					<button type="button" class="dc-chip" disabled={creating} on:click={discardDraft}>丢弃草稿</button>
+				</div>
+			{/if}
 			<form
 				class="tm-rise composer tm-card relative flex flex-col"
 				style="--i:1"

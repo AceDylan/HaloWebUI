@@ -1,7 +1,7 @@
 import {readFileSync} from 'node:fs';
 import ts from 'typescript';
 import {describe, expect, it, vi} from 'vitest';
-import {previewBranch, removeLocalBranch, type BranchHistory, type DeletePreview} from '$lib/utils/chat-branch-delete';
+import {previewBranch, previewDelete, previewTurn, removeLocalBranch, type BranchHistory, type DeletePreview} from '$lib/utils/chat-branch-delete';
 
 const source = readFileSync('src/lib/components/chat/Messages.svelte','utf8');
 const handlers = source.slice(source.indexOf('const deleteMessage ='), source.indexOf('const triggerScroll'));
@@ -19,7 +19,7 @@ function setup(temp=false) {
 	const ctx = {history:tree(), pendingBranch:null as null | {chatId:string;preview:DeletePreview},
 		chatId:'chat1', readOnly:false, deletingBranch:false, branchDialogOpen:false,
 		deleteChatBranch: vi.fn(), localStorage:{token:'fixture'}, $temporaryChatEnabled:temp,
-		toast:{error:vi.fn()}, previewBranch, removeLocalBranch};
+		toast:{error:vi.fn()}, previewBranch, previewDelete, previewTurn, removeLocalBranch};
 	const actions = new Function('ctx', 'with(ctx) {' + js + '; return {deleteMessage, confirmBranchDeletion}; }')(ctx) as {
 		deleteMessage:(id:string)=>void; confirmBranchDeletion:()=>Promise<void>};
 	return {ctx,...actions};
@@ -47,6 +47,30 @@ describe('message deletion from the real message controls', () => {
 		const empty=removeLocalBranch(removed,previewBranch(removed,'q1')!);
 		expect(empty.currentId).toBeNull();
 	});
+	it('a question in the middle goes alone by default and the conversation after it stays', async() => {
+		const {ctx, deleteMessage, confirmBranchDeletion}=setup();
+		deleteMessage('q1');
+		expect(ctx.pendingBranch?.preview).toMatchObject({ids:['a1','alt','q1'],questions:1,scope:'turn'});
+		const kept=removeLocalBranch(ctx.history,ctx.pendingBranch!.preview);
+		ctx.deleteChatBranch.mockResolvedValueOnce({chat:{history:kept}});
+		await confirmBranchDeletion();
+		expect(ctx.deleteChatBranch).toHaveBeenLastCalledWith('fixture','chat1','q1',['a1','alt','q1'],'turn');
+		expect(ctx.history.messages).toEqual({
+			q2:{role:'user',parentId:null,childrenIds:['a2']}, a2:{role:'assistant',parentId:'q2',childrenIds:[]}
+		});
+		expect(ctx.history.currentId).toBe('a2');
+	});
+	it('the last question has one scope only, and a removed turn keeps its place among its siblings', () => {
+		const t=tree();
+		expect(previewTurn(t,'q2')).toBeNull(); expect(previewTurn(t,'a1')).toBeNull();
+		t.messages.a2.childrenIds=['q3','q3b'];
+		t.messages.q3={role:'user',parentId:'a2',childrenIds:[]}; t.messages.q3b={role:'user',parentId:'a2',childrenIds:[]};
+		t.messages.other={role:'user',parentId:'a1',childrenIds:[]}; t.messages.a1.childrenIds=['q2','other'];
+		t.currentId='a2';
+		const out=removeLocalBranch(t,previewTurn(t,'q2')!);
+		expect(out.messages.a1.childrenIds).toEqual(['q3','q3b','other']);
+		expect(out.messages.q3.parentId).toBe('a1'); expect(out.currentId).toBe('other');
+	});
 	it('keeps the original tree and dialog intact on failed save and retries only the confirmed ids',async() => {
 		const {ctx, deleteMessage, confirmBranchDeletion}=setup(); const initial=structuredClone(ctx.history);
 		deleteMessage('a1'); ctx.deleteChatBranch.mockRejectedValueOnce(new Error('offline'));
@@ -55,7 +79,7 @@ describe('message deletion from the real message controls', () => {
 		const accepted=removeLocalBranch(initial,ctx.pendingBranch!.preview);
 		ctx.deleteChatBranch.mockResolvedValueOnce({chat:{history:accepted}});
 		await confirmBranchDeletion();
-		expect(ctx.deleteChatBranch).toHaveBeenLastCalledWith('fixture','chat1','a1',['a1','a2','q2']);
+		expect(ctx.deleteChatBranch).toHaveBeenLastCalledWith('fixture','chat1','a1',['a1','a2','q2'],undefined);
 		expect(ctx.history).toEqual(accepted); expect(ctx.branchDialogOpen).toBe(false);
 	});
 	it('does not overwrite unrelated local edits or the selected sibling while waiting for a receipt', async()=>{

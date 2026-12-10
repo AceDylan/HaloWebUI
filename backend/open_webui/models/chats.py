@@ -757,7 +757,8 @@ class ChatTable:
             return None
 
     @_one_writer_per_chat
-    def delete_confirmed_branch(self, id: str, user_id: str, root: str, expected: list[str]):
+    def delete_confirmed_branch(self, id: str, user_id: str, root: str, expected: list[str],
+                                scope: str = "branch", generating: bool = False):
         # Apply the user's reviewed ids to today's row under a lock, never a stale client snapshot.
         with get_db() as db:
             if db.get_bind().dialect.name == "sqlite":
@@ -767,7 +768,7 @@ class ChatTable:
             item = db.query(Chat).filter(Chat.id == id, Chat.user_id == user_id).with_for_update().first()
             if item is None:
                 return None
-            item.chat, _ = remove_chat_branch(item.chat or {}, root, expected)
+            item.chat, _ = remove_chat_branch(item.chat or {}, root, expected, scope, generating)
             flag_modified(item, "chat")
             # The message index also accounts for historical model usage. Remove the message
             # text and auxiliary content, not the recorded model, timestamps or token counts.

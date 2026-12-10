@@ -4,12 +4,15 @@ import { get, writable } from 'svelte/store';
 import { cancelStudioPrep, getStudioPrep, type StudioPrepKind } from '$lib/apis/studio-prep';
 
 type Receipt = { id: string; original: string; memoryOnly?: boolean };
-type State = Receipt & { busy: boolean; missing: boolean; message: string };
+// `stalled`: the automatic checks are over without an answer; only then is there anything to decide
+type State = Receipt & { busy: boolean; missing: boolean; stalled: boolean; message: string };
+// A cancelled job ends a moment after the server accepts the cancel
+export const cancelRechecks = { times: 5, ms: 1500 };
 const valid = (value: unknown): value is Receipt => {
 	const v = value as Receipt;
 	return typeof v?.id === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(v.id) && typeof v.original === 'string';
 };
-const waiting = (r: Receipt): State => ({ ...r, busy: false, missing: false, message: '取消待确认，原增强可能仍在运行。' });
+const waiting = (r: Receipt): State => ({ ...r, busy: false, missing: false, stalled: false, message: '取消待确认，原增强可能仍在运行。' });
 
 const bounded = async <T>(request: (signal: AbortSignal) => Promise<T>) => {
 	const controller = new AbortController();
@@ -20,6 +23,14 @@ const bounded = async <T>(request: (signal: AbortSignal) => Promise<T>) => {
 export const createStudioCancel = (kind: StudioPrepKind, owner: () => string, token: () => string,
 	onFinish: (message: string) => void) => {
 	const state = writable<State | null>(null);
+	let rechecks = 0;
+	const unanswered = (next: State) => {
+		const again = !next.missing && rechecks < cancelRechecks.times;
+		state.set({ ...next, stalled: !again });
+		if (!again) return;
+		rechecks++;
+		setTimeout(() => { if (get(state)?.id === next.id) void check(); }, cancelRechecks.ms);
+	};
 	const key = (user: string) => 'halo.studio.cancel.v1:' + kind + ':' + user;
 	const read = (user: string): Receipt | null => {
 		try {
@@ -59,12 +70,12 @@ export const createStudioCancel = (kind: StudioPrepKind, owner: () => string, to
 		try {
 			const job = await bounded(signal => getStudioPrep(token(), receipt.id, signal));
 			if (!current() || accept(job)) return;
-			state.set({ ...waiting(receipt), message: job?.id === receipt.id && job.kind === kind && job.status === 'running'
+			unanswered({ ...waiting(receipt), message: job?.id === receipt.id && job.kind === kind && job.status === 'running'
 				? '服务端仍显示增强在运行，尚未确认取消。' : '暂时无法确认原增强状态。' });
 		} catch (error) {
 			if (!current()) return;
 			const missing = (error as { status?: number })?.status === 404;
-			state.set({ ...waiting(receipt), missing, message: missing ? '服务端找不到原增强，无法确认它是否已取消。'
+			unanswered({ ...waiting(receipt), missing, message: missing ? '服务端找不到原增强，无法确认它是否已取消。'
 				: '暂时读不到原增强；不会另开任务。请检查网络或登录状态后再查。' });
 		}
 	};
@@ -72,6 +83,7 @@ export const createStudioCancel = (kind: StudioPrepKind, owner: () => string, to
 		restore() {
 			const user = owner(), saved = user && read(user);
 			if (!saved) return null;
+			rechecks = 0;
 			state.set(waiting(saved));
 			void check(); // never re-POST on reload
 			return saved;
@@ -81,11 +93,13 @@ export const createStudioCancel = (kind: StudioPrepKind, owner: () => string, to
 			if (!user || !valid(r) || get(state)) return;
 			try { sessionStorage.setItem(key(user), JSON.stringify(r)); } catch { r.memoryOnly = true; }
 			state.set(waiting(r));
+			rechecks = 0;
 			void check(true);
 		},
-		forgetMissing() {
+		/** Never leave the studio locked behind a job nobody can answer for. */
+		forget() {
 			const s = get(state), user = owner();
-			if (s?.missing && !s.busy && user) finish(user, s.id, '仅停止追踪原增强，未重新提交。');
+			if (s?.stalled && !s.busy && user) finish(user, s.id, '不再等待原增强；它如果还在运行，结果不会写进草稿。');
 		}
 	};
 };

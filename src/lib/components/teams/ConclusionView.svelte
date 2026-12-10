@@ -631,12 +631,12 @@
 					</label>
 				{/if}
 				{#if fileList.length >= 200}
-					<p class="mb-2 text-xs text-gray-500">这里仅列出服务返回的 {fileList.length} 项，工作区可能还有其他文件。</p>
+					<p class="mb-2 text-xs text-gray-500 dark:text-gray-400">这里仅列出服务返回的 {fileList.length} 项，工作区可能还有其他文件。</p>
 				{/if}
 				{#if fileQuery}
-					<p class="mb-2 text-xs text-gray-500" role="status">
+					<p class="mb-2 flex flex-wrap items-center gap-2 text-xs text-gray-500 dark:text-gray-400" role="status">
 						{matches.length ? `匹配 ${matches.length} 项` : '已返回的文件中没有匹配项'}
-						<button type="button" class="ml-2 underline" on:click={() => (fileSearch = '')}>清除筛选</button>
+						<button type="button" class="tm-btn-ghost" on:click={() => (fileSearch = '')}>清除筛选</button>
 					</p>
 				{/if}
 				{#if images.length}
@@ -667,7 +667,7 @@
 						{/each}
 					</ul>
 					{#if images.length > 24 && !fileQuery}
-						<button type="button" class="mb-3 text-xs underline" aria-expanded={showAllImages}
+						<button type="button" class="tm-btn-ghost mb-3" aria-expanded={showAllImages}
 							on:click={() => (showAllImages = !showAllImages)} data-conclusion-show-images>
 							{showAllImages ? '收起图片' : `再显示 ${images.length - 24} 张图片`}
 						</button>
@@ -702,7 +702,7 @@
 						{/each}
 					</ul>
 					{#if others.length > 60 && !fileQuery}
-						<button type="button" class="mt-2 text-xs underline" aria-expanded={showAllOthers}
+						<button type="button" class="tm-btn-ghost mt-2" aria-expanded={showAllOthers}
 							on:click={() => (showAllOthers = !showAllOthers)} data-conclusion-show-files>
 							{showAllOthers ? '收起文件' : `再显示 ${others.length - 60} 个文件`}
 						</button>

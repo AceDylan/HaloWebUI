@@ -47,3 +47,35 @@ def test_never_delete_more_than_preview_or_interrupt_a_live_reply(mode):
     with pytest.raises(BranchChanged):
         remove_chat_branch(old, "missing" if mode == "stale-target" else "a1", ["a1","a2","q2"])
     assert old == before
+
+
+def test_one_turn_goes_and_the_questions_after_it_move_up():
+    old = chat()
+    new, removed = remove_chat_branch(old, "q1", ["q1", "a1", "alt"], "turn")
+    assert removed == {"q1", "a1", "alt"}
+    rows = new["history"]["messages"]
+    assert list(rows) == ["q2", "a2"]
+    assert rows["q2"]["parentId"] is None and rows["a2"]["parentId"] == "q2"
+    assert new["history"]["currentId"] == "a2"
+    assert old == chat()
+
+
+def test_a_turn_in_the_middle_keeps_its_place_among_the_siblings():
+    old = chat()
+    rows = old["history"]["messages"]
+    rows["a1"]["childrenIds"] = ["q2", "other"]
+    rows["a2"]["childrenIds"] = ["q3"]
+    rows["other"] = {"role": "user", "parentId": "a1", "childrenIds": []}
+    rows["q3"] = {"role": "user", "parentId": "a2", "childrenIds": []}
+    new, _ = remove_chat_branch(old, "q2", ["q2", "a2"], "turn")
+    out = new["history"]["messages"]
+    assert out["a1"]["childrenIds"] == ["q3", "other"] and out["q3"]["parentId"] == "a1"
+    with pytest.raises(BranchChanged):  # only a question has a turn
+        remove_chat_branch(old, "a1", ["a1", "q2"], "turn")
+
+
+def test_a_reply_not_marked_done_is_kept_only_while_the_chat_generates():
+    ids = ["q2", "a2"]
+    with pytest.raises(BranchChanged):
+        remove_chat_branch(chat(), "q2", ids, generating=True)
+    assert remove_chat_branch(chat(), "q2", ids)[1] == set(ids)

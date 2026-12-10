@@ -165,7 +165,7 @@ describe('Schedules', () => {
 		expect(toast.success.mock.calls[0][0]).toContain('已开始运行');
 	});
 
-	it('creates a job from the picker, local only even when other jobs deliver externally', async () => {
+	it('creates a job from the picker, delivered where the others go when that is one place', async () => {
 		api.createHermesJob.mockResolvedValue(JOBS[1]);
 		await mount();
 		(target.querySelector('[data-schedule-new]') as any).click();
@@ -184,7 +184,7 @@ describe('Schedules', () => {
 		expect(api.createHermesJob.mock.calls[0][1]).toEqual({
 			name: '工作日早报',
 			schedule: '30 8 * * 1-5',
-			deliver: 'local',
+			deliver: 'telegram:5231',
 			prompt: '汇总 AI 新闻'
 		});
 		await until(() => !target.querySelector('[data-schedule-form]'));

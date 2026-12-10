@@ -223,9 +223,9 @@
 					</div>
 				{/if}
 				{#if failedPage !== null}
-					<div role="status" class="py-3 text-sm text-gray-600 dark:text-gray-300" data-history-error>
+					<div role="status" class="flex flex-wrap items-center gap-1 py-3 text-sm text-gray-500 dark:text-gray-400" data-history-error>
 						{failedPage === 1 ? '历史记录加载失败。' : '下一页加载失败，已保留前面的记录。'}
-						<button type="button" class="underline" data-history-retry on:click={() => void loadPage(failedPage ?? 1, searchValue.trim(), generation)}>重试</button>
+						<button type="button" class="rounded-full px-2 py-0.5 text-xs font-medium text-gray-700 transition hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-gray-850" data-history-retry on:click={() => void loadPage(failedPage ?? 1, searchValue.trim(), generation)}>重试</button>
 					</div>
 				{/if}
 			</div>

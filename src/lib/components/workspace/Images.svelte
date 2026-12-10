@@ -2845,13 +2845,17 @@
 					/>
 
 					<div class="px-4 empty:hidden">
-						{#if $cancelReceipt}<StudioCancelNotice receipt={cancelReceipt} />{:else}<StudioPrepPanel
-							job={prepJob}
-							result={prepared?.result ?? null}
-							model={prepared?.model ?? ''}
-							onCancel={cancelPrompt}
-							onUndo={undoPrompt}
-						/>{/if}
+						{#if $cancelReceipt}
+							<StudioCancelNotice receipt={cancelReceipt} />
+						{:else}
+							<StudioPrepPanel
+								job={prepJob}
+								result={prepared?.result ?? null}
+								model={prepared?.model ?? ''}
+								onCancel={cancelPrompt}
+								onUndo={undoPrompt}
+							/>
+						{/if}
 					</div>
 
 					{#if confirmFirst && prepared && !preparing}
@@ -3896,7 +3900,7 @@
 							type="button"
 							class="workspace-secondary-button text-xs"
 							data-image-history-clear
-								on:click={clearHistory}
+							on:click={clearHistory}
 						>
 							{$i18n.t('Clear History')}
 						</button>

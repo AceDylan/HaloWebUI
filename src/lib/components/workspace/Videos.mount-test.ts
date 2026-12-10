@@ -1764,6 +1764,7 @@ it('the video library distinguishes an unread list from empty and retries just t
 
 describe('video studio read-only recovery and soundtrack picker', () => {
 	it('keeps a cancelled enhancement pending after a lost reply, blocks duplicate starts and only POSTs again on explicit retry', async () => {
+		(await import('$lib/utils/studio-cancel')).cancelRechecks.times = 0; // its own checks: studio-cancel.test.ts
 		api.getVideoPage.mockResolvedValue({items: [], next: null});
 		const job = prepJob({status:'running', result:null});
 		prepApi.startStudioPrep.mockResolvedValue(job);

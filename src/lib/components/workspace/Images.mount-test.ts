@@ -1342,6 +1342,7 @@ describe('默认生图模型', () => {
 
 describe('image enhancement cancellation', () => {
 	it('keeps a lost cancellation through a reload; lookup resolves without starting a second job or image', async () => {
+		(await import('$lib/utils/studio-cancel')).cancelRechecks.times = 0; // its own checks: studio-cancel.test.ts
 		const job = { id:'img-ack',kind:'image',status:'running',idea:'长草稿',steps:[],run:null,result:null,model:'',error:'',createdAt:1 };
 		prepApi.startStudioPrep.mockResolvedValue(job);
 		prepApi.cancelStudioPrep.mockRejectedValue(new Error('offline'));

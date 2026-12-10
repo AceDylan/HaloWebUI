@@ -1037,13 +1037,16 @@ async def get_chat_context_by_id(id: str, user=Depends(get_verified_user)):
 class DeleteBranchForm(BaseModel):
     root: str
     expected_ids: list[str]
+    # branch: the message and everything after it; turn: one question with its answers
+    scope: Literal["branch", "turn"] = "branch"
 
 
 @router.post("/{id}/delete-branch", response_model=ChatResponse)
 async def delete_confirmed_branch(id: str, form: DeleteBranchForm, user=Depends(get_verified_user)):
     try:
         chat = await run_in_threadpool(
-            Chats.delete_confirmed_branch, id, user.id, form.root, form.expected_ids
+            Chats.delete_confirmed_branch, id, user.id, form.root, form.expected_ids, form.scope,
+            bool(list_task_ids_by_chat_id(id, blocks_completion_only=True)),
         )
     except BranchChanged as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc

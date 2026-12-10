@@ -325,13 +325,13 @@
 				{/each}
 			</ul>
 			{#if query.trim() && (sourceState.chats !== 'ready' || sourceState.hermes !== 'ready')}
-				<div class="flex flex-wrap gap-2 px-3 py-2 text-xs text-gray-600 dark:text-gray-300" role="status" aria-live="polite">
+				<div class="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2 text-xs text-gray-500 dark:text-gray-400" role="status" aria-live="polite">
 					{#each sources as source}
 						{#if sourceState[source] === 'loading'}
 							<span>{source === 'chats' ? '对话' : '其他端会话'}搜索中…</span>
 						{:else if sourceState[source] === 'failed'}
 							<span>{source === 'hermes' && unavailableChannels.length ? unavailableChannels.map((s) => REMOTE_SOURCE_LABEL[s]).join('、') + ' 暂不可用。' : (source === 'chats' ? '对话' : '其他端会话') + '搜索失败。'}
-								<button type="button" class="underline" data-search-retry={source} aria-label={'重试' + (source === 'chats' ? '对话' : '其他端会话') + '搜索'} on:click={() => retrySource(source)}>重试</button>
+								<button type="button" class="rounded-full px-2 py-0.5 text-xs font-medium text-gray-700 transition hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-gray-850" data-search-retry={source} aria-label={'重试' + (source === 'chats' ? '对话' : '其他端会话') + '搜索'} on:click={() => retrySource(source)}>重试</button>
 							</span>
 						{/if}
 					{/each}

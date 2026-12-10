@@ -154,29 +154,29 @@
 
 <Modal bind:show size="md">
 	<HaloDialogHeader onClose={() => (show = false)}>{$i18n.t('Share Chat')}</HaloDialogHeader>
-	<div class="px-5 pt-4 pb-5 text-sm">
-		{#if state === 'loading'}<p role="status">{$i18n.t('Loading...')}</p>{/if}
-		{#if notice}<p class="mb-2" role="status" data-share-notice>{$i18n.t(notice)}</p>{/if}
+	<div class="px-5 pt-4 pb-5 text-sm text-gray-600 dark:text-gray-300">
+		{#if state === 'loading'}<p role="status" class="text-gray-500 dark:text-gray-400">{$i18n.t('Loading...')}</p>{/if}
+		{#if notice}<p class="mb-3 rounded-xl bg-gray-50 px-3 py-2 text-xs leading-5 text-gray-700 ring-1 ring-gray-200/70 dark:bg-white/[0.04] dark:text-gray-200 dark:ring-white/10" role="status" data-share-notice>{$i18n.t(notice)}</p>{/if}
 		{#if needsReload}
-			<button type="button" class="halo-button" on:click={() => load(show, chatId)}>{$i18n.t('Retry')}</button>
+			<button type="button" class="halo-button halo-button--secondary" on:click={() => load(show, chatId)}>{$i18n.t('Retry')}</button>
 		{:else if chat}
-			<p class="dark:text-gray-300">{$i18n.t("Messages you send after creating your link won't be shared. Anyone with the link can read this chat without signing in, and nothing else.")}</p>
+			<p class="leading-6">{$i18n.t("Messages you send after creating your link won't be shared. Anyone with the link can read this chat without signing in, and nothing else.")}</p>
 			{#if shareUrl}
 				<label class="mt-3 block">
-					<span>{$i18n.t('Shared link')}</span>
+					<span class="text-xs text-gray-500 dark:text-gray-400">{$i18n.t('Shared link')}</span>
 					<input class="halo-input mt-1 w-full" type="text" readonly value={shareUrl}
 						on:focus={(event) => event.currentTarget.select()} data-share-url />
 				</label>
 			{/if}
 			<div class="mt-4 flex flex-wrap justify-end gap-2">
 				{#if shareUrl}
-					<button type="button" class="halo-button" disabled={state !== 'idle'} data-share-revoke
+					<button type="button" class="halo-button halo-button--ghost" disabled={state !== 'idle'} data-share-revoke
 						on:click={() => change('revoke')}>{$i18n.t('delete this link')}</button>
-					<button type="button" class="halo-button" disabled={state !== 'idle'} data-share-update
+					<button type="button" class="halo-button halo-button--secondary" disabled={state !== 'idle'} data-share-update
 						on:click={() => change('share')}>{$i18n.t('Update and Copy Link')}</button>
 				{/if}
 				{#if $config?.features.enable_community_sharing}
-					<button type="button" class="halo-button" disabled={state !== 'idle'}
+					<button type="button" class="halo-button halo-button--secondary" disabled={state !== 'idle'}
 						on:click={() => { shareChat(); show = false; }}>{$i18n.t('Share to Open WebUI Community')}</button>
 				{/if}
 				<button type="button" class="halo-button halo-button--primary flex items-center gap-1"

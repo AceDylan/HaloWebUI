@@ -18,7 +18,7 @@
 
 	import Message from './Messages/Message.svelte';
 	import ConfirmDialog from '../common/ConfirmDialog.svelte';
-	import { previewBranch, removeLocalBranch, type BranchHistory, type DeletePreview } from '$lib/utils/chat-branch-delete';
+	import { previewBranch, previewDelete, previewTurn, removeLocalBranch, type BranchHistory, type DeletePreview } from '$lib/utils/chat-branch-delete';
 	import Loader from '../common/Loader.svelte';
 	import Spinner from '../common/Spinner.svelte';
 
@@ -409,7 +409,8 @@
 
 	let branchDialogOpen = false;
 	let deletingBranch = false;
-	let pendingBranch: { chatId: string; preview: DeletePreview } | null = null;
+	// `turn`: this question can also go alone, keeping the conversation after it
+	let pendingBranch: { chatId: string; preview: DeletePreview; turn?: DeletePreview | null; branch?: DeletePreview } | null = null;
 	$: if (pendingBranch && pendingBranch.chatId !== chatId) {
 		pendingBranch = null;
 		branchDialogOpen = false;
@@ -420,8 +421,9 @@
 		if (readOnly || deletingBranch) return;
 		const preview = previewBranch(history as BranchHistory, id);
 		if (!preview) return;
-		if (preview.running) { toast.error('分支中有正在生成的回复，请先停止或等待结束。'); return; }
-		pendingBranch = { chatId, preview };
+		const turn = previewTurn(history as BranchHistory, id);
+		if (turn ? turn.running : preview.running) { toast.error('分支中有正在生成的回复，请先停止或等待结束。'); return; }
+		pendingBranch = { chatId, preview: turn ?? preview, turn, branch: preview };
 		branchDialogOpen = true;
 	};
 	const confirmBranchDeletion = async () => {
@@ -429,7 +431,7 @@
 			throw new Error('No active confirmation');
 		}
 		const pending = pendingBranch;
-		const fresh = previewBranch(history as BranchHistory, pending.preview.root);
+		const fresh = previewDelete(history as BranchHistory, pending.preview.root, pending.preview.scope);
 		if (!fresh || fresh.running || fresh.ids.length !== pending.preview.ids.length || fresh.ids.some((id,i) => id !== pending.preview.ids[i])) {
 			branchDialogOpen = false;
 			pendingBranch = null;
@@ -439,18 +441,18 @@
 		deletingBranch = true;
 		try {
 			if (!$temporaryChatEnabled) {
-				const receipt = (await deleteChatBranch(localStorage.token, pending.chatId, pending.preview.root, pending.preview.ids)).chat.history;
+				const receipt = (await deleteChatBranch(localStorage.token, pending.chatId, pending.preview.root, pending.preview.ids, pending.preview.scope)).chat.history;
 				if (!receipt?.messages || pending.preview.ids.some((id) => receipt.messages[id])) throw new Error('未收到确认');
 			}
 			if (chatId === pending.chatId && pendingBranch === pending) {
 				// A sibling may have streamed, or the reader switched branches during the request.
 				// Apply only the confirmed deletion to this view, not an older whole-chat snapshot.
 				const local = history as BranchHistory;
-				const remaining = previewBranch(local, pending.preview.root);
+				const remaining = previewDelete(local, pending.preview.root, pending.preview.scope);
 				if (remaining && pending.preview.ids.length === remaining.ids.length
 					&& pending.preview.ids.every((id,i) => remaining.ids[i] === id)) {
 					history = removeLocalBranch(local, pending.preview);
-				} else if (remaining) {
+				} else if (local.messages[pending.preview.root]) {
 					toast.info('删除已确认；本地分支随后发生变化，请刷新核对。');
 				}
 				branchDialogOpen = false;
@@ -480,13 +482,42 @@
 
 {#if pendingBranch}
 	<ConfirmDialog bind:show={branchDialogOpen}
-		title={pendingBranch.preview.ids.length === 1 ? '删除这条消息？' : '删除从这里开始的分支？'}
+		title={pendingBranch.turn ? '删除这条提问？' : pendingBranch.preview.ids.length === 1 ? '删除这条消息？' : '删除这条消息和后面的内容？'}
 		confirmLabel={`删除 ${pendingBranch.preview.ids.length} 条消息`}
 		closeOnConfirm={false} confirmDisabled={deletingBranch} cancelDisabled={deletingBranch}
 		onConfirm={confirmBranchDeletion}>
-		<p data-delete-branch-preview class="text-sm">
-			本次将删除所选消息及从它延伸的所有后续消息，共 {pendingBranch.preview.ids.length} 条（含 {pendingBranch.preview.questions} 条用户提问）。其他分支保留，不会把回答接到另一条提问下。此操作不能撤销。
-		</p>
+		<div data-delete-branch-preview class="flex-1 space-y-3 text-sm leading-6 text-gray-500 dark:text-gray-400">
+			{#if pendingBranch.turn && pendingBranch.branch}
+				<div class="space-y-2" role="radiogroup" aria-label="删除范围">
+					{#each [
+						{ preview: pendingBranch.turn, label: '只删这一轮', note: `这条提问和它的回答，共 ${pendingBranch.turn.ids.length} 条；后面的对话保留` },
+						{ preview: pendingBranch.branch, label: '连同后面的对话一起删除', note: `共 ${pendingBranch.branch.ids.length} 条（含 ${pendingBranch.branch.questions} 条提问）` }
+					] as option (option.label)}
+						{@const on = pendingBranch.preview === option.preview}
+						<button type="button" role="radio" aria-checked={on} disabled={deletingBranch}
+							class="flex w-full items-start gap-2.5 rounded-xl border px-3 py-2.5 text-left transition {on
+								? 'border-gray-400 bg-gray-50 dark:border-gray-500 dark:bg-white/[0.06]'
+								: 'border-gray-200 hover:bg-gray-50 dark:border-gray-800 dark:hover:bg-white/[0.04]'}"
+							data-delete-scope={option.preview.scope ?? 'branch'}
+							on:keydown={(event) => event.key === 'Enter' && event.stopPropagation()}
+							on:click={() => pendingBranch && (pendingBranch = { ...pendingBranch, preview: option.preview })}>
+							<span class="mt-1 grid size-4 shrink-0 place-items-center rounded-full border {on ? 'border-gray-900 dark:border-gray-100' : 'border-gray-300 dark:border-gray-600'}" aria-hidden="true">
+								{#if on}<span class="size-2 rounded-full bg-gray-900 dark:bg-gray-100"></span>{/if}
+							</span>
+							<span class="min-w-0">
+								<span class="block font-medium text-gray-900 dark:text-gray-100">{option.label}</span>
+								<span class="block text-xs leading-5">{option.note}</span>
+							</span>
+						</button>
+					{/each}
+				</div>
+				<p>其他分支不受影响。删除后不能恢复。</p>
+			{:else if pendingBranch.preview.ids.length === 1}
+				<p>删除后不能恢复。</p>
+			{:else}
+				<p>会删除这条消息和它后面的所有消息，共 {pendingBranch.preview.ids.length} 条（含 {pendingBranch.preview.questions} 条提问）。其他分支不受影响。删除后不能恢复。</p>
+			{/if}
+		</div>
 	</ConfirmDialog>
 {/if}
 

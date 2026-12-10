@@ -1490,18 +1490,29 @@
 						<button type="button" class={useOriginal ? chip : chipOn} aria-pressed={!useOriginal} disabled={preparing || starting || checkingReceipt || !!launch || badReceipt} on:click={() => selectScript('flow')} data-video-mode-flow>按增强流程</button>
 						<button type="button" class={useOriginal ? chipOn : chip} aria-pressed={useOriginal} disabled={preparing || starting || checkingReceipt || !!launch || badReceipt} on:click={() => selectScript('original')} data-video-mode-original>按原脚本制作</button>
 					</div>
-					{#if useOriginal}<p class="text-xs">不调用剧本增强或生成第二份成片；只将输入框里的原稿交给制作者。</p>{/if}
+					{#if useOriginal}<p class="text-xs leading-5 text-gray-500 dark:text-gray-400">不再增强，输入框里的原稿直接交给制作者。</p>{/if}
 					{#if prepared}
-						<details data-video-script-compare>
-							<summary class="cursor-pointer text-sm">对照原稿与增强稿</summary>
-							<div class="grid gap-2 sm:grid-cols-2">
-								<div><strong>原稿</strong><p class="whitespace-pre-wrap break-words">{useOriginal ? idea : originalEdit ?? prepared.original}</p></div>
-								<div><strong>增强稿</strong><p class="whitespace-pre-wrap break-words">{useOriginal ? enhancedEdit ?? prepared.result.idea : idea}</p></div>
+						<details class="text-xs" data-video-script-compare>
+							<summary class="cursor-pointer select-none text-gray-500 hover:text-gray-900 dark:text-gray-400 dark:hover:text-white">对照原稿与增强稿</summary>
+							<div class="mt-2 grid gap-2 sm:grid-cols-2">
+								{#each [
+									{ label: '原稿', text: useOriginal ? idea : (originalEdit ?? prepared.original) },
+									{ label: '增强稿', text: useOriginal ? (enhancedEdit ?? prepared.result.idea) : idea }
+								] as side (side.label)}
+									<div class="vs-well tm-scroll max-h-[40vh] min-w-0 overflow-y-auto p-3">
+										<span class="dk-code dk-code-dim">{side.label}</span>
+										<p class="mt-1 whitespace-pre-wrap break-words leading-5">{side.text}</p>
+									</div>
+								{/each}
 							</div>
 						</details>
 					{/if}
 					{#if useOriginal && approveFirst && reviewedOriginal}
-						<div role="status" data-video-original-preview><strong>请确认要制作的原稿</strong><p class="whitespace-pre-wrap break-words">{idea}</p><span class="text-xs">确认前不会创建任务；修改原稿或素材后需要重新确认。</span></div>
+						<div role="status" class="space-y-1.5" data-video-original-preview>
+							<span class="dk-code" style="color: hsl(var(--tm-violet))">请确认要制作的原稿</span>
+							<p class="vs-well tm-scroll max-h-[40vh] overflow-y-auto whitespace-pre-wrap break-words p-3 text-sm leading-6">{idea}</p>
+							<p class="text-xs leading-5 text-gray-500 dark:text-gray-400">确认前不会创建任务；改了原稿或素材要重新确认。</p>
+						</div>
 					{/if}
 				</div>
 			{/if}
@@ -1509,7 +1520,11 @@
 				<p class="px-5 pb-1 text-xs text-amber-700 dark:text-amber-300" role="status" data-video-prep-stale>制作设置已变更，文字修改已保留，开始制作时会按新设置重新增强。</p>
 			{/if}
 
-			{#if $cancelReceipt}<StudioCancelNotice receipt={cancelReceipt} />{:else if !useOriginal}<div class="px-4 empty:hidden"><StudioPrepPanel job={prepJob} result={prepared?.result ?? null} model={prepared?.model ?? ''} onCancel={cancelPrep} onUndo={undoPrep} /></div>{/if}
+			{#if $cancelReceipt}
+				<div class="px-4 pb-2"><StudioCancelNotice receipt={cancelReceipt} /></div>
+			{:else if !useOriginal}
+				<div class="px-4 empty:hidden"><StudioPrepPanel job={prepJob} result={prepared?.result ?? null} model={prepared?.model ?? ''} onCancel={cancelPrep} onUndo={undoPrep} /></div>
+			{/if}
 
 			{#if !useOriginal && approveFirst && prepared && !prepStale && !preparing}
 				<div class="vs-sub space-y-2" data-video-script-review>
@@ -1767,8 +1782,10 @@
 									</span>
 								</span>
 							</button>
-							{#if draftOwner === $user?.id && recentLoading}<p role="status" class="text-xs">正在读取最近的音乐…</p>{/if}
-							{#if draftOwner === $user?.id && recentError}<p role="status" class="text-xs">最近的音乐暂时无法读取。 <button type="button" class="sc-opt" on:click={loadRecentMusic}>重试读取</button></p>{/if}
+							{#if draftOwner === $user?.id && recentLoading && !recentMusic.length}<p role="status" class="text-xs text-gray-500 dark:text-gray-400">正在读取最近的音乐…</p>{/if}
+							{#if draftOwner === $user?.id && recentError}
+								<p role="status" class="flex flex-wrap items-center gap-2 text-xs text-gray-500 dark:text-gray-400">最近的音乐暂时读不到。 <button type="button" class="sc-opt" on:click={loadRecentMusic}>重新读取</button></p>
+							{/if}
 							{#if draftOwner === $user?.id && recentMusic.length}
 								<div class="space-y-1.5" data-video-music-recent>
 									<div class="dk-code dk-code-dim">用以前上传的</div>
@@ -1806,13 +1823,13 @@
 				<span slot="meta" class="truncate text-2xs text-gray-500 dark:text-gray-400 max-sm:hidden">可以离开这页，做好后自动进视频库</span>
 				<div class="dk-panel-body space-y-3">
 					{#if taskNotice}
-						<p role="status" class="text-sm" data-video-task-read-error>{taskNotice}
+						<p role="status" class="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-amber-500/20 bg-amber-500/[0.07] px-3 py-2 text-xs text-amber-900 dark:text-amber-100" data-video-task-read-error>{taskNotice}
 							<button type="button" class="sc-opt" disabled={readingTasks} on:click={() => loadTasks(true)} data-video-task-retry>重新读取</button>
 						</p>
 					{:else if readingTasks && !tasksIndexed}
-						<p role="status" class="text-sm">正在读取制作任务…</p>
+						<p role="status" class="text-xs text-gray-500 dark:text-gray-400">正在读取制作任务…</p>
 					{/if}
-					{#if focusMissing}<p role="status">这个视频任务不存在或已删除。</p>{/if}
+					{#if focusMissing}<p role="status" class="text-xs text-gray-500 dark:text-gray-400">这个视频任务不存在或已删除。</p>{/if}
 					{#each visibleTasks as task (task.chatId)}
 						<VideoTaskCard
 							{task}
@@ -1907,11 +1924,11 @@
 		</div>
 
 		{#if libraryError}
-				<p role="status" class="text-sm" data-video-library-error>视频库暂时无法读取，不能确定是否有匹配的视频。
-					<button type="button" class="sc-opt" on:click={loadFirst} data-video-library-retry>重新读取</button>
-				</p>
-			{/if}
-			{#if videos.length}
+			<p role="status" class="mb-3 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-amber-500/20 bg-amber-500/[0.07] px-3 py-2 text-xs text-amber-900 dark:text-amber-100" data-video-library-error>视频库暂时读不到，不能确定有没有匹配的视频。
+				<button type="button" class="sc-opt" on:click={loadFirst} data-video-library-retry>重新读取</button>
+			</p>
+		{/if}
+		{#if videos.length}
 			<div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3" data-video-grid>
 				{#each videos as video (video.id)}
 					<div class="glass-item group p-1.5" data-video-card={video.id}>

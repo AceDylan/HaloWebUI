@@ -396,8 +396,8 @@
 				description={systemShare ? '可以改文字、补问题，再选择处理方式。只有点「开始处理」或使用发送快捷键才会提交。' : '日常和本机小事交给 Hermes 直接做；知识与表达交给精答；多方权衡展开讨论；要拆计划分工的大活交给协作台，依据与进度全程可查。'}
 				stats={[{ key: 'routes', label: '可分流方式', value: String(teamsEnabled ? 4 : 3), num: true }]}
 			/>
-			{#if shareWarning}<p role="status" class="mb-2 text-sm">{shareWarning}</p>{/if}
-			{#if shareTooLong}<p role="status" class="mb-2 text-sm">分享全文已保留，共 {question.length} 字。请精简至 8000 字以内再开始处理。</p>{/if}
+			{#if shareWarning}<p role="status" class="mb-2 rounded-xl border border-amber-500/20 bg-amber-500/[0.07] px-3 py-2 text-xs text-amber-900 dark:text-amber-100">{shareWarning}</p>{/if}
+			{#if shareTooLong}<p role="status" class="mb-2 rounded-xl border border-amber-500/20 bg-amber-500/[0.07] px-3 py-2 text-xs text-amber-900 dark:text-amber-100">分享的全文都在，共 {question.length} 字；精简至 8000 字以内才能开始处理。</p>{/if}
 			<form
 				class="tm-rise composer tm-card relative flex flex-col"
 				style="--i:1"

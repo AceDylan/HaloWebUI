@@ -61,13 +61,14 @@ if [ "$1" = api ]; then
 else
     [ "$1 $2 $3 $4 $5 $6 $8" = "run download $FAKE_ACTIONS_RUN_ID -R AceDylan/HaloWebUI -n -D" ]
     printf '%s %s\\n' "$3" "$7" >> downloads
-    printf 'sha256:%s%024d' "${7#image-}" 0 > "$9/digest"
+    printf 'sha256:%s%024d' "${7#image-}" "${DIGEST_VARIANT:-0}" > "$9/digest"
 fi
 """)
     docker = tmp_path / "docker"
     docker.write_text("""#!/bin/sh
 set -eu
 live=$(cat live)
+echo "$1 $2" >> docker-calls
 sql() { python3 -c 'import sqlite3, sys
 db = sqlite3.connect(sys.argv[1]); db.execute(sys.argv[2]); db.commit(); db.close()' data/webui.db "$1"; }
 if [ "$1" = exec ]; then
@@ -88,11 +89,16 @@ case "$1 $2" in
         *Config.Env*) echo "WEBUI_BUILD_VERSION=$live";;
         *Health*) if [ -e refused ] || [ "$live" = "${UNHEALTHY:-none}" ]; then echo unhealthy; else echo healthy; fi;;
         *Mounts*) echo "$PWD/data";;
-        *Config.Image*) echo test:old;;
+        *Config.Image*) if [ -f live-ref ]; then cat live-ref; else echo test:old; fi;;
+        *State.Running*) if [ -e stopped ]; then echo false; else echo true; fi;;
         *Image*) echo "$live";;
         *) exit 8;;
     esac;;
-'compose stop') echo stopped >> stops;;
+'compose stop'|'stop halowebui')
+    [ "$1" != compose ] || [ -z "${COMPOSE_STOP_FAILS:-}" ] || exit 1
+    [ -z "${STOP_FAILS:-}" ] || exit 1
+    [ -n "${STILL_RUNNING:-}" ] || touch stopped
+    echo stopped >> stops;;
 'image inspect')
     sha=$(echo "${5##*:}" | cut -c1-40)
     case "$4" in *Config.Env*) echo "WEBUI_BUILD_VERSION=${WRONG:-$sha}";; *) echo "$sha";; esac;;
@@ -102,6 +108,8 @@ case "$1 $2" in
 'compose up')
     ref=$(awk '/image:/ {print $2}' docker-compose.override.yaml)
     case "$ref" in *@sha256:*) sha=$(echo "${ref##*:}" | cut -c1-40);; *) sha=${ref##*rollback-};; esac
+    rm -f stopped
+    echo "$ref" > live-ref
     echo "$sha" >> switches
     sleep "${SWITCH_DELAY:-0}"
     case "$ref" in
@@ -120,10 +128,20 @@ case "$1 $2" in
 esac
 """)
     curl = tmp_path / "curl"
-    # /health/ready answers like the app; READY_DB=error plays a release whose database fails
-    curl.write_text("#!/bin/sh\ncase \"$*\" in *health/ready*) "
-                    "echo '{\"status\":true,\"database\":\"'\"${READY_DB:-ok}\"'\",\"hermes\":\"error\"}';; esac\n"
-                    "exit 0\n")
+    # Hermes is down even on success. Select DB failures by the actual running version
+    # so a failed target and a healthy (or independently failed) rollback are distinguishable.
+    curl.write_text("""#!/bin/sh
+case "$*" in
+    *health/ready*)
+        echo "$(cat live)" >> ready-calls
+        if [ "$(cat live)" = "${BAD_DB_SHA:-none}" ]; then
+            echo '{"status":false,"database":"error","hermes":"error"}'
+        else
+            [ -z "${READY_BODY:-}" ] &&
+                echo '{"status":true,"database":"ok","hermes":"error"}' || echo "$READY_BODY"
+        fi;;
+esac
+""")
     df = tmp_path / "df"
     df.write_text("#!/bin/sh\necho 'Filesystem 1024-blocks Used Available Capacity Mounted'\n"
                   "echo \"/dev/x 100 0 ${DF_AVAIL:-999999999} 1% /\"\n")
@@ -133,7 +151,8 @@ esac
     def deploy(sha, *, verify=False, ci_run_id="", **flags):
         env = {**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}",
                "HALO_SOURCE_DIR": str(tmp_path), "HALO_COMPOSE_DIR": str(tmp_path),
-               "HALO_DEPLOY_CI_RUN_ID": ci_run_id, "FAKE_ACTIONS_RUN_ID": RUN_ID, **flags}
+               "HALO_DEPLOY_CI_RUN_ID": ci_run_id, "FAKE_ACTIONS_RUN_ID": RUN_ID,
+               "HALO_READY_TRIES": "1", "HALO_READY_WAIT": "0", **flags}
         cmd = ["sh", str(SCRIPT), *(["--verify"] if verify else []), sha]
         return subprocess.Popen(cmd, cwd=tmp_path, env=env)
 
@@ -301,8 +320,87 @@ def test_a_failed_snapshot_stops_before_anything_switches(host, tmp_path):
 def test_a_release_whose_database_is_not_ready_is_rolled_back(host, tmp_path):
     (old, target, _), deploy = host
     # Hermes "error" in the readiness answer never matters; the database does.
-    proc = deploy(target, READY_DB="error", HALO_READY_TRIES="2", HALO_READY_WAIT="0")
+    proc = deploy(target, BAD_DB_SHA=target, HALO_READY_TRIES="2")
     assert proc.wait(timeout=120) == 2
     assert (tmp_path / "switches").read_text().splitlines() == [target, old]
     assert (tmp_path / "live").read_text().strip() == old
+    assert (tmp_path / "ready-calls").read_text().splitlines() == [target, target, old]
 
+
+def test_retry_of_same_digest_preserves_previous_snapshot_and_does_not_switch(host, tmp_path):
+    (old, target, _), deploy = host
+    assert deploy(target, MIGRATE="1").wait() == 0
+    backup = tmp_path / "backups/db"
+    before = {path.name: path.read_bytes() for path in backup.iterdir()}
+    assert _db(tmp_path, f"backups/db/webui-{old}.db") == ("old_rev", ["before-deploy"])
+    (tmp_path / "docker-calls").write_text("")
+    assert deploy(target, SNAPSHOT_FAILS="1").wait() == 0
+    assert {path.name: path.read_bytes() for path in backup.iterdir()} == before
+    assert (tmp_path / "switches").read_text().splitlines() == [target]
+    assert all(line in {"container inspect", "image inspect"}
+               for line in (tmp_path / "docker-calls").read_text().splitlines())
+
+
+def test_same_commit_different_ci_digest_is_not_the_live_artifact(host, tmp_path):
+    (_, target, _), deploy = host
+    assert deploy(target).wait() == 0
+    assert deploy(target, verify=True, DIGEST_VARIANT="1").wait() == 1
+    assert deploy(target, DIGEST_VARIANT="1").wait() == 0
+    assert (tmp_path / "switches").read_text().splitlines() == [target, target]
+
+
+@pytest.mark.parametrize("verify", [True, False])
+def test_unready_or_malformed_response_on_live_artifact_fails_without_switching(host, tmp_path, verify):
+    (_, target, _), deploy = host
+    assert deploy(target).wait() == 0
+    assert deploy(target, verify=verify, BAD_DB_SHA=target).wait() == 1
+    # Nested fields that look like a good database are not the top-level readiness answer.
+    assert deploy(target, verify=verify, READY_BODY='{"detail":{"database":"ok"}}').wait() == 1
+    assert (tmp_path / "switches").read_text().splitlines() == [target]
+
+
+def test_newer_live_release_containing_the_target_still_needs_database_readiness(host, tmp_path):
+    (_, target, newer), deploy = host
+    assert deploy(newer).wait() == 0
+    assert deploy(target, verify=True, BAD_DB_SHA=newer).wait() == 1
+    assert (tmp_path / "switches").read_text().splitlines() == [newer]
+
+
+def test_unready_rollback_is_not_reported_healthy(host, tmp_path, capfd):
+    (old, target, _), deploy = host
+    assert deploy(target, UNHEALTHY=target, BAD_DB_SHA=old).wait() == 4
+    err = capfd.readouterr().err
+    assert "ROLLBACK FAILED" in err and "Rollback healthy" not in err
+    assert (tmp_path / "switches").read_text().splitlines() == [target, old]
+
+
+@pytest.mark.parametrize("flags", [{"STOP_FAILS": "1"}, {"STILL_RUNNING": "1"}])
+def test_rollback_refuses_to_touch_database_without_a_confirmed_stop(host, tmp_path, capfd, flags):
+    (old, target, _), deploy = host
+    assert deploy(target, MIGRATE="1", UNHEALTHY=target, **flags).wait() == 4
+    err = capfd.readouterr().err
+    assert "ROLLBACK FAILED" in err and "database untouched" in err and "Rollback healthy" not in err
+    assert (tmp_path / "switches").read_text().splitlines() == [target]
+    assert _db(tmp_path) == ("new_rev", ["before-deploy", "during-deploy"])
+    assert _db(tmp_path, f"backups/db/webui-{old}.db") == ("old_rev", ["before-deploy"])
+
+
+def test_failed_restore_does_not_start_old_image_on_wrong_schema(host, tmp_path, capfd):
+    (old, target, _), deploy = host
+    # Fail only the snapshot -> data copy, with the new container already stopped.
+    cp = tmp_path / "cp"
+    cp.write_text("#!/bin/sh\nexit 1\n")
+    cp.chmod(0o755)
+    assert deploy(target, MIGRATE="1", UNHEALTHY=target).wait() == 4
+    err = capfd.readouterr().err
+    assert "DATABASE RESTORE FAILED" in err and "Rollback healthy" not in err
+    assert (tmp_path / "stopped").exists()
+    assert (tmp_path / "switches").read_text().splitlines() == [target]
+    assert _db(tmp_path, f"backups/db/webui-{old}.db") == ("old_rev", ["before-deploy"])
+
+
+def test_fallback_docker_stop_can_confirm_rollback(host, tmp_path):
+    (_, target, _), deploy = host
+    assert deploy(target, MIGRATE="1", UNHEALTHY=target, COMPOSE_STOP_FAILS="1").wait() == 2
+    assert "stop halowebui" in (tmp_path / "docker-calls").read_text().splitlines()
+    assert _db(tmp_path) == ("old_rev", ["before-deploy"])

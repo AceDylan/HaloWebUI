@@ -20,8 +20,8 @@ if [ -e "$override" ] && [ "$(head -n1 "$override")" != "$marker" ]; then
     exit 1
 fi
 pin() {
-    printf '%s\nservices:\n  halowebui:\n    image: %s\n' "$marker" "$1" > "$tmp/override"
-    mv "$tmp/override" "$override"
+    printf '%s\nservices:\n  halowebui:\n    image: %s\n' "$marker" "$1" > "$tmp/override" &&
+        mv "$tmp/override" "$override"
 }
 version() {
     docker "$1" inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$2" |
@@ -48,12 +48,20 @@ up() {
 # reason to roll HaloWebUI back).
 database_ready() {
     for i in $(seq 1 "${HALO_READY_TRIES:-12}"); do
-        curl -fsS --max-time 10 http://127.0.0.1:3000/health/ready 2>/dev/null |
-            grep -q '"database": *"ok"' && return 0
+        if body=$(curl -fsS --max-time 10 http://127.0.0.1:3000/health/ready 2>/dev/null) &&
+            printf '%s' "$body" | python3 -c 'import json, sys
+sys.exit(0 if json.load(sys.stdin).get("database") == "ok" else 1)' 2>/dev/null; then
+            return 0
+        fi
         sleep "${HALO_READY_WAIT:-5}"
     done
-    echo "database not ready after the switch" >&2
+    echo "database not ready at /health/ready" >&2
     return 1
+}
+live_ready() {
+    healthy "$1" "$2" &&
+        curl -fsS --max-time 10 http://127.0.0.1:3000/health >/dev/null &&
+        database_ready
 }
 # Only this repository's images: other services keep their own rollback images.
 # An older release is pulled again by its CI digest (AGENTS.md).
@@ -126,7 +134,7 @@ print(row[0] if row else "")' "$db_in_container" "${db_in_container%/*}/.deploy-
 }
 # Container stopped. Back to the snapshot when the failed release moved the schema.
 restore_db() {
-    [ -n "$snapshot" ] && [ -f "$snapshot" ] || return 0
+    [ -n "$snapshot" ] && [ -f "$snapshot" ] || return 1
     current=$(db_version "$datadir/webui.db") || current=unreadable
     if [ "$current" = "$snapshot_version" ]; then
         echo "database schema unchanged ($current): kept as it is" >&2
@@ -136,7 +144,7 @@ restore_db() {
     failed="$snapdir/failed-$sha-$stamp.db"
     cp "$snapshot" "$datadir/.deploy-restore.tmp" || { rm -f "$datadir/.deploy-restore.tmp"; return 1; }
     # Same owner and mode as the file it replaces (the app runs as another user).
-    chown --reference="$datadir/webui.db" "$datadir/.deploy-restore.tmp" 2>/dev/null || true
+    chown --reference="$datadir/webui.db" "$datadir/.deploy-restore.tmp" || return 1
     chmod --reference="$datadir/webui.db" "$datadir/.deploy-restore.tmp" || return 1
     for suffix in "" -wal -shm; do
         if [ -e "$datadir/webui.db$suffix" ]; then mv "$datadir/webui.db$suffix" "$failed$suffix" || return 1; fi
@@ -161,8 +169,8 @@ old_sha=$(version container halowebui)
 # A newer live release already contains this commit: nothing to switch (and never go back).
 if [ -n "$old_sha" ] && [ "$old_sha" != "$sha" ] &&
     git -C "$repo" merge-base --is-ancestor "$sha" "$old_sha" 2>/dev/null; then
-    healthy "$previous" "$old_sha" && curl -fsS http://127.0.0.1:3000/health >/dev/null ||
-        { echo "Live $old_sha (includes $sha) is not healthy" >&2; exit 1; }
+    live_ready "$previous" "$old_sha" ||
+        { echo "Live $old_sha (includes $sha) is not ready" >&2; exit 1; }
     echo "health=healthy version=$old_sha (includes $sha)"
     exit 0
 fi
@@ -198,11 +206,16 @@ gh run download "$run" -R "$github_repo" -n "image-$sha" -D "$tmp"
 digest=$(cat "$tmp/digest")
 printf '%s\n' "$digest" | grep -Eq '^sha256:[0-9a-f]{64}$'
 target="$image@$digest"
-if "$verify"; then
+old_ref=$(docker container inspect --format '{{.Config.Image}}' halowebui)
+# A retry of the live CI artifact is verification ONLY. Do not replace the previous
+# release's snapshot, tag/prune images or restart a degraded DB just to "verify" it.
+if "$verify" || { [ "$old_sha" = "$sha" ] && [ "$old_ref" = "$target" ]; }; then
     id=$(docker image inspect --format '{{.Id}}' "$target")
-    [ "$previous" = "$id" ] && [ "$old_sha" = "$sha" ] && healthy "$id" "$sha" &&
-        curl -fsS http://127.0.0.1:3000/health >/dev/null
-    exit $?
+    [ "$old_ref" = "$target" ] && [ "$previous" = "$id" ] && [ "$old_sha" = "$sha" ] &&
+        live_ready "$id" "$sha" ||
+        { echo "Live release does not match $sha at $digest or is not ready" >&2; exit 1; }
+    echo "health=healthy version=$sha digest=$digest (already live)"
+    exit 0
 fi
 docker pull -q "$target"
 [ "$(version image "$target")" = "$sha" ] || { echo "VERSION MISMATCH before switch" >&2; exit 3; }
@@ -210,24 +223,30 @@ id=$(docker image inspect --format '{{.Id}}' "$target")
 rollback="$image:rollback-$old_sha"
 docker image tag "$previous" "$rollback"
 # Keep the previous exact digest if the prior deployment already pinned one.
-old_ref=$(docker container inspect --format '{{.Config.Image}}' halowebui)
 case "$old_ref" in "$image"@sha256:*) rollback="$old_ref";; esac
+rollback_failed() {
+    echo "ROLLBACK FAILED for $old_sha ($previous): $1. Database snapshot: $snapshot" >&2
+    exit 4
+}
 restore() {
     trap - HUP INT TERM
-    docker compose stop halowebui >/dev/null 2>&1 || docker stop halowebui >/dev/null 2>&1 || true
-    restore_db || echo "DATABASE RESTORE FAILED: the snapshot is $snapshot" >&2
-    pin "$rollback"
-    if up && healthy "$previous" "$old_sha"; then
+    if ! docker compose stop halowebui && ! docker stop halowebui; then
+        rollback_failed "cannot stop halowebui; database untouched"
+    fi
+    [ "$(docker container inspect --format '{{.State.Running}}' halowebui)" = false ] ||
+        rollback_failed "container not confirmed stopped; database untouched"
+    restore_db || rollback_failed "DATABASE RESTORE FAILED; not starting previous image"
+    pin "$rollback" || rollback_failed "cannot pin previous image"
+    if up && live_ready "$previous" "$old_sha"; then
         echo "Rollback healthy: $old_sha" >&2
         exit 2
     fi
-    echo "ROLLBACK FAILED for $old_sha ($previous)" >&2
-    exit 4
+    rollback_failed "previous release is not ready"
 }
 take_snapshot || { echo "Deployment stopped before switching: no database snapshot" >&2; exit 5; }
 trap restore HUP INT TERM
 pin "$target"
-if up && healthy "$id" "$sha" && database_ready; then
+if up && live_ready "$id" "$sha"; then
     trap - HUP INT TERM
     echo "health=healthy version=$sha digest=$digest"
     prune_old "$id"

@@ -73,8 +73,4 @@ jobs:
           mkdir -p "$DATA_DIR"
           python -m pytest -p no:cacheprovider -q open_webui/test/unit
       - name: Run offline release and Hermes plugin regressions
-        env:
-          PLUGIN_TESTS: integrations/hermes-plugin/halowebui-teams/tests
-        run: |
-          python -m pytest -q scripts/tests/test_host_deploy.py
-          python -m pytest -q -p no:cacheprovider "$PLUGIN_TESTS"/{test_deploy_recovery,test_review_gate,test_local_inspect,test_studio_ask,test_vault_save,test_work_legacy}.py
+        run: sh scripts/test-release-offline.sh

@@ -13,7 +13,7 @@
    - 前端组件挂载测试：`npx vitest run --config vitest.dom-mount.config.ts <受影响的 .mount-test.ts>`
    - 类型检查：`npx svelte-check --tsconfig ./tsconfig.json --threshold error`（仅在需要时）
    - 后端单测：使用隔离临时目录 / 隔离容器跑受影响的 `pytest` 文件，禁止直连生产数据库。CI 跑后端全量单测（`backend/open_webui/test/unit`，pytest 8.3.5）和 `ruff check backend scripts integrations`（只查语法错误与未定义名，配置在 `pyproject.toml`）；已知失败写在 `backend/open_webui/test/known_failures.txt`（每条带原因，由 `test/conftest.py` 取消选择），修好就删掉那一行，新增失败会让 CI 挂。
-   - Hermes 插件（`integrations/hermes-plugin/halowebui-teams`）：改了插件就在本机用 Hermes 的 venv 跑全量 `cd integrations/hermes-plugin/halowebui-teams && /usr/local/lib/hermes-agent/venv/bin/python -m pytest tests -q -p no:cacheprovider`（约 2 分钟）。CI 拿不到 Hermes 定制源码，只跑不依赖 Hermes 的 6 个文件，其余要靠这一步把关。
+   - Hermes 插件（`integrations/hermes-plugin/halowebui-teams`）：改了插件就在本机用 Hermes 的 venv 跑全量 `cd integrations/hermes-plugin/halowebui-teams && /usr/local/lib/hermes-agent/venv/bin/python -m pytest tests -q -p no:cacheprovider`（约 2 分钟）。CI 拿不到 Hermes 定制源码，只跑 `scripts/test-release-offline.sh` 列出的离线插件测试，其余要靠这一步把关。
    - 若确实需要发布前完整试编且家里电脑在线（`pc status` 为 `ready`），通过 `pc-repo` 分流到 PC，不在本机跑。
 2. **构建镜像**：推送到 `origin/main`，由 GitHub Actions `Docker Image CI`（`.github/workflows/docker-image.yml`）自动执行测试并构建推送完整提交 SHA、`custom` 和 `latest` 标签，并上传该提交的镜像 digest。
 3. **部署上线**（仅在用户明确要求「按发布流程做」或明确授权部署时）：

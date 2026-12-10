@@ -7,7 +7,19 @@ import { HermesSteerError } from '$lib/apis/hermes';
 // Exercise the real submission path, including the branch after /steer. Only
 // transport and unrelated composer services are faked; nothing leaves this test.
 type Decl = { id: { name?: string }; init: { start: number; end: number } };
-let install: (s: Record<string, any>) => void;
+type Attachment = { id: string; failed?: boolean };
+type LiveReply = {
+	id: string;
+	role: string;
+	done: boolean;
+	hermesRun?: { active: boolean; run_id?: string };
+};
+type ActiveRun = { chat_id: string; message_id: string; run_id: string };
+type Installed = {
+	submitPrompt: (text: string, options?: { queuedFiles?: Attachment[] }) => Promise<void>;
+	flushDraftEdit: () => void;
+};
+let install: (s: object) => Installed;
 beforeAll(async () => {
 	const filename = 'src/lib/components/chat/Chat.svelte';
 	const { code } = await preprocess(readFileSync(filename, 'utf8'), vitePreprocess(), { filename });
@@ -19,24 +31,19 @@ beforeAll(async () => {
 	}>;
 	const declarations = body.flatMap((n) => n.declarations ?? []);
 	install = (s) => {
-		for (const name of [
-			'getHistoryMessage',
-			'isResponseStopped',
-			'steerRunningReply',
-			'submitPrompt'
-		]) {
+		const load = (name: string) => {
 			const { init } = declarations.find((n) => n.id.name === name)!;
-			s[name] = new Function('s', `with (s) { return (${code.slice(init.start, init.end)}) }`)(s);
-		}
+			return new Function('s', `with (s) { return (${code.slice(init.start, init.end)}) }`)(s);
+		};
+		for (const name of ['getHistoryMessage', 'isResponseStopped', 'steerRunningReply'])
+			Object.assign(s, { [name]: load(name) });
 		const update = body.find(
 			(n) =>
 				n.type === 'LabeledStatement' &&
 				code.slice(n.start, n.end).includes('steerDraftRevision += 1')
 		)!;
-		s.flushDraftEdit = new Function(
-			's',
-			`with (s) { ${code.slice(update.start, update.end)} }`
-		).bind(null, s);
+		const flush = new Function('s', `with (s) { ${code.slice(update.start, update.end)} }`);
+		return { submitPrompt: load('submitPrompt'), flushDraftEdit: () => flush(s) };
 	};
 });
 function fixture() {
@@ -52,11 +59,12 @@ function fixture() {
 		done: false,
 		hermesRun: { active: true, run_id: 'run-a' }
 	};
-	const s: Record<string, any> = {
+	const messages: Record<string, LiveReply> = { a: reply };
+	const state = {
 		activeChatLoadToken: 1,
 		$user: { id: 'owner' },
 		$chatId: 'origin',
-		$hermesActiveRuns: [],
+		$hermesActiveRuns: [] as ActiveRun[],
 		$settings: {},
 		$config: {},
 		localStorage: { token: 'test' },
@@ -65,9 +73,9 @@ function fixture() {
 		HermesSteerError,
 		steerHermesRun: vi.fn(() => receipt),
 		commitHistoryMessage: vi.fn(),
-		history: { messages: { a: reply }, currentId: 'a' },
+		history: { messages, currentId: 'a' },
 		prompt: 'guide',
-		files: [],
+		files: [] as Attachment[],
 		steerDraftRevision: 1,
 		messageQueue: [],
 		taskIds: [],
@@ -78,12 +86,12 @@ function fixture() {
 		multiModelDiscussionEnabled: false,
 		parseWorkCommand: () => null,
 		hasUploadingFiles: () => false,
-		isFailedUploadFile: (f: any) => f.failed,
+		isFailedUploadFile: (f: Attachment) => f.failed,
 		resolveSelectedModel: (m: string) => ({ status: 'resolved', value: m }),
 		createMessagesList: () => [reply],
 		findBlockingSelectedModelResolution: () => null
 	};
-	install(s);
+	const s = Object.assign(state, install(state));
 	return { s, reply, resolve, reject };
 }
 
@@ -209,7 +217,7 @@ describe('running Hermes guidance receipts', () => {
 		async (failure) => {
 			const { s, resolve, reject } = fixture();
 			if (['newly observed run', 'non-string run id'].includes(failure))
-				delete s.history.messages.a.hermesRun.run_id;
+				delete s.history.messages.a.hermesRun?.run_id;
 			const sent = s.submitPrompt('guide');
 			if (failure === 'timeout') reject(new TypeError('network timeout'));
 			else if (failure === 'newly observed run') {

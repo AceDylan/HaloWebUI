@@ -281,3 +281,23 @@ def test_related_notes_retry_a_transient_read_failure_without_file_changes(vault
         assert not vault_notes.notes_for(admin, "《旅行计划》", prefer_exact_title=True)
     hit, = vault_notes.notes_for(admin, "journey")
     assert hit["path"] == path.name and "行程" in hit["excerpt"]
+
+
+@pytest.mark.parametrize("prefix", ["# Inventory\n\n" + "| Rack | Other |\n" * 140, "x" * 2600], ids=["table", "paragraph"])
+def test_late_match_survives_each_consumers_excerpt_budget(kb, prefix):
+    path = kb / "inventory.md"
+    path.write_text("General overview. " * 65 + "\n\n" + prefix + "| lunarzebra | Shelf 19 |" + "y" * 1400)
+    admin = SimpleNamespace(role="admin")
+    notes = vault_notes.notes_for(admin, "lunarzebra")
+    assert notes[0]["path"] == path.name
+    assert "| lunarzebra | Shelf 19 |" in notes[0]["excerpt"]
+    assert len(notes[0]["excerpt"]) <= vault_notes.RELATED_NOTE_CHARS
+    assert "| lunarzebra | Shelf 19 |" in vault_notes.notes_block(notes)
+    reference = vault_notes.reference_goal("lunarzebra", admin, 4000)
+    assert "| lunarzebra | Shelf 19 |" in reference.split("摘录：", 1)[1]
+    assert len(reference.split("摘录：", 1)[1]) <= 500
+
+def test_matching_late_heading_includes_its_answer_before_unrelated_paragraphs(kb):
+    (kb / "procedures.md").write_text("Intro material. " * 150 + "\n\n## SearchBeacon\n\nUse the blue button. " + "x" * 800)
+    reference = vault_notes.reference_goal("searchbeacon", SimpleNamespace(role="admin"), 4000)
+    assert "## SearchBeacon" in reference and "Use the blue button." in reference

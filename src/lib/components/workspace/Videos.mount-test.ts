@@ -1080,6 +1080,13 @@ describe('Videos 制作任务', () => {
 		target.querySelector('[data-video-task="ok1"] [data-video-task-delete]').click();
 		await sleep(10);
 		expect(document.body.textContent).toContain('删除任务');
+		api.deleteVideoTask.mockRejectedValueOnce({ detail: '已移除 6 字节；其余删除未完成，保留记录，可重试。' });
+		await confirmDelete();
+		expect(toasts.error).toHaveBeenCalledWith(expect.stringContaining('已移除 6 字节'));
+		const retry = target.querySelector('[data-video-task="ok1"] [data-video-task-delete]');
+		expect(retry).toBeTruthy();
+		retry.click();
+		await sleep(10);
 		await confirmDelete();
 		expect(api.deleteVideoTask).toHaveBeenCalledWith('token', 'ok1');
 		expect(target.querySelector('[data-video-task="ok1"]')).toBeFalsy();

@@ -1028,6 +1028,7 @@
 				deletingTask = task.chatId;
 				try {
 					const res = await deleteVideoTask(localStorage.token, task.chatId);
+					if (res?.deleted !== true) throw new Error('未确认任务已删除，请刷新后重试。');
 					tasks = tasks.filter((t) => t.chatId !== task.chatId);
 					videos = videos.filter((v) => v.chatId !== task.chatId);
 					toast.success(`已删除${freedLabel(res.freed)}`);

@@ -670,3 +670,36 @@ def test_partial_task_delete_retains_the_chat_and_can_retry(monkeypatch):
     assert Chats.get_chat_by_id(task.id) and Files.get_file_by_id("task-partial-cover")
     assert client.delete(url).json() == {"deleted": True, "videos": 1, "freed": 16}
     assert not any(Path(path).exists() for path in paths)
+
+
+def test_final_task_record_delete_rolls_back_and_only_counts_bytes_once():
+    from sqlalchemy import event
+    from open_webui.config import UPLOAD_DIR
+    from open_webui.internal.db import engine
+
+    owner = "task-final-delete"
+    task = _task_chat(owner, {"done": True, "completedAt": int(time.time())})
+    path = Path(UPLOAD_DIR) / "final-delete.mp4"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"actual")
+    file_id = "file-final-delete"
+    Files.insert_new_file(owner, FileForm(id=file_id, filename=path.name, path=str(path), meta={"size": 999}))
+    record_video(owner, file_id=file_id, name=path.name, size=999, content_type="video/mp4", chat_id=task.id)
+    client, url = _client(owner), f"/api/v1/video-studio/tasks/{task.id}"
+
+    # Fail *after* DELETE chat has run but before its transaction commits.
+    def fail_share_cleanup(conn, cursor, statement, parameters, *args):
+        if statement.startswith("DELETE FROM chat WHERE") and parameters == (f"shared-{task.id}",):
+            raise RuntimeError("could not delete the shared copy")
+
+    event.listen(engine, "before_cursor_execute", fail_share_cleanup)
+    try:
+        res = client.delete(url)
+    finally:
+        event.remove(engine, "before_cursor_execute", fail_share_cleanup)
+    assert res.status_code == 503
+    assert res.json()["deleted"] is False and res.json()["freed"] == len(b"actual")
+    assert str(len(b"actual")) in res.json()["detail"]
+    assert not path.exists() and client.get(url).status_code == 200
+    assert client.delete(url).json() == {"deleted": True, "videos": 0, "freed": 0}
+    assert client.get(url).status_code == 404

@@ -26,7 +26,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import and_, func, or_
 
 from open_webui.internal.db import get_db
-from open_webui.models.chats import Chat
+from open_webui.models.chats import Chat, ChatMessage
 from open_webui.models.files import File
 from open_webui.models.image_studio import ImageStudioItem, ImageStudioItemModel, ImageStudioItems
 from open_webui.models.users import Users
@@ -381,7 +381,6 @@ async def delete_video_task(chat_id: str, user=Depends(get_verified_user)):
     """删除任务: the task's chat and the videos it made (their files and covers, for good). Refused
     while it is still being made (stop it first). Videos left on the home PC are not touched.
     Returns ``{"deleted": true, "videos": <n>, "freed": <bytes>}``."""
-    from open_webui.models.chats import Chats
     from open_webui.utils.video_library import delete_video as remove
 
     task = video_tasks.get_task(user.id, chat_id)
@@ -398,7 +397,18 @@ async def delete_video_task(chat_id: str, user=Depends(get_verified_user)):
         if gone is not None:
             freed += gone
             count += 1
-    Chats.delete_chat_by_id_and_user_id(chat_id, user.id)
+    # The generic chat deletion commits message, chat and share cleanup separately.
+    # Here the chat is the retry handle: commit all three deletes or leave it intact.
+    try:
+        with get_db() as db:
+            if db.query(Chat).filter_by(id=chat_id, user_id=user.id).delete() != 1:
+                return _delete_incomplete(freed)
+            db.query(ChatMessage).filter_by(chat_id=chat_id).delete()
+            db.query(Chat).filter_by(user_id=f"shared-{chat_id}").delete()
+            db.commit()
+    except Exception:
+        log.exception("Video task record cleanup failed for %s", chat_id)
+        return _delete_incomplete(freed)
     return {"deleted": True, "videos": count, "freed": freed}
 
 

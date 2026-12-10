@@ -752,6 +752,8 @@ def test_inbox_card_only_stops_its_own_reply(monkeypatch, kind):
 
 @pytest.mark.parametrize("kind", ["answer", "discuss"])
 def test_desk_ref_bound_to_live_task_not_chat(monkeypatch, kind):
+    from unittest.mock import AsyncMock
+
     from open_webui import tasks
     from open_webui.utils import answer_desk, discussion_room
 
@@ -760,16 +762,40 @@ def test_desk_ref_bound_to_live_task_not_chat(monkeypatch, kind):
     monkeypatch.setattr(module, "LIVE", {})
 
     async def check():
-        tid, task = tasks.create_task(asyncio.Event().wait(), id="c", kind=kind, owner_id="u")
-        live = SimpleNamespace(user_id="u", task=task, run={}, ask={})
-        module.LIVE["c"] = live
-        row = next(item for item in work_activity._desks("u") if item["id"] == "c")
-        assert row["stop_ref"] == tid
+        saved = []
+
+        def start(run_id):
+            state = {"id": run_id, "status": "answering" if kind == "answer" else "running"}
+            common = dict(chat_id="c", user_id="u", emit=AsyncMock(), call_model=AsyncMock(),
+                          persist=lambda data: saved.append((data["id"], data["status"])))
+            # Exercise actual registration and cancellation bookkeeping, without starting inference.
+            if kind == "answer":
+                live = answer_desk.LiveAnswer(run=state, route=AsyncMock(), **common)
+                monkeypatch.setattr(live, "run_all", asyncio.Event().wait)
+            else:
+                live = discussion_room.LiveDiscussion(ask=state, setup={}, history=[], **common)
+                monkeypatch.setattr(live, "run", asyncio.Event().wait)
+            module.start_live(live)
+            row = next(item for item in work_activity._desks("u") if item["id"] == "c" and item["kind"] == kind)
+            ref = row["stop_ref"]
+            assert tasks.get_task(ref) is live.task
+            return ref, live
+
         async def stop(ref):
             return await task_inbox.remove_inbox_item(None, SimpleNamespace(id="u"), item_id=f"{kind}:c",
                                                       action="stop", stop_ref=ref)
-        assert (await stop("previous-id"))["outcome"] == "unconfirmed" and not task.done()
-        assert (await stop(tid))["stopped"] and task.cancelled()
+
+        old_ref, old_live = start("first")
+        assert (await stop(old_ref))["stopped"] and old_live.task.cancelled()
+
+        ref, live = start("next")
+        assert ref != old_ref
+        assert (await stop(old_ref))["outcome"] == "unconfirmed"
+        assert module.LIVE["c"] is live and not live.task.done()
+        assert saved == [("first", "stopped")]
+        assert (await stop(ref))["stopped"] and live.task.cancelled()
+        assert "c" not in module.LIVE
+        assert saved == [("first", "stopped"), ("next", "stopped")]
 
     asyncio.run(check())
 

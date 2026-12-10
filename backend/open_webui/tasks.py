@@ -33,6 +33,7 @@ def create_task(
     message_id=None,
     kind=None,
     stop_on_shutdown: bool = False,
+    remote_stop=None,
 ):
     """
     Create a new asyncio task and add it to the global task dictionary.
@@ -56,6 +57,7 @@ def create_task(
         "kind": kind,
         "started_at": time.time(),
         "stop_on_shutdown": stop_on_shutdown,
+        "remote_stop": remote_stop,
     }
 
     # If an ID is provided, associate the task with that ID
@@ -154,6 +156,15 @@ async def stop_task(task_id: str):
     task = tasks.get(task_id)
     if not task:
         raise ValueError(f"Task with ID {task_id} not found.")
+
+    # A remote execution outlives its streaming coroutine. Only its own
+    # handle may confirm its stop; keep the local worker alive on uncertainty.
+    remote_stop = (task_metadata.get(task_id) or {}).get("remote_stop")
+    if remote_stop is not None:
+        outcome = await remote_stop()
+        # Legacy chat clients use status=True to write "stopped by user".
+        # Natural completion must be delivered by the worker, not overwritten.
+        return {"status": outcome == "stopped", "outcome": outcome}
 
     task.cancel()  # Request task cancellation
     await asyncio.wait({task})  # its own errors stay in the task; ours (a dropped request) propagate

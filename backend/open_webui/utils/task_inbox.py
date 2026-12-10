@@ -940,6 +940,8 @@ async def _stop_inbox_work(request, user, prefix: str, target: str, stop_ref: Op
                 or meta.get("kind") not in kinds[prefix] or not meta.get("blocks_completion", True)):
             return "unconfirmed"
         receipt = await stop_task(stop_ref)
+        if receipt.get("outcome") == "ended":
+            return "ended"
         return "stopped" if receipt.get("status") is True else "unconfirmed"
     return "unsupported"
 

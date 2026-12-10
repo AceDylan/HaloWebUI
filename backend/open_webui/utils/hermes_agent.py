@@ -1853,6 +1853,94 @@ def _forget_inflight(chat_id: str, run_id) -> None:
 # Statuses GET /v1/runs/{id} reports once a run is over.
 TERMINAL_RUN_STATUSES = {"completed", "failed", "cancelled", "interrupted"}
 
+
+class _RunStop:
+    """One control per local task, bound once to its actual upstream run.
+    Never resolve a stop through a chat's current run (which can change).
+    """
+
+    def __init__(self, chat_id, pending=False):
+        self.chat_id = chat_id
+        self.pending = pending
+        self.target = None
+        self.worker = None
+        self.outcome = None
+        self.terminal = None
+        self.lock = asyncio.Lock()
+        self.saved = asyncio.Event()
+
+    def bind(self, base_url, headers, run_id):
+        self.target = (base_url, headers, run_id)
+        self.worker = asyncio.current_task()
+
+    def finish(self, status):
+        # Terminal processing may itself await media storage / DB writes:
+        # a racing GET must never interrupt it or replace its result.
+        self.terminal = status
+        self.worker = None
+
+    async def request(self):
+        async with self.lock:
+            if self.worker is not None and not self.worker.done() and not self.terminal:
+                if self.target is None:
+                    # Still preparing the local brief; no POST /runs has begun.
+                    self.pending = True
+                    body = {"status": "cancelled"}
+                else:
+                    base_url, headers, run_id = self.target
+                    if not self.pending:
+                        self.pending = True
+                        record = _load_inflight().get(self.chat_id)
+                        if isinstance(record, dict) and record.get("run_id") == run_id:
+                            _remember_inflight(self.chat_id, {**record, "stop_pending": True})
+                    body = await _stop_and_check(base_url, headers, run_id)
+                if self.worker is not None and not self.worker.done() and body is not None:
+                    # Wake the existing stream/poller with the authoritative
+                    # outcome. It alone persists the stopped reply or the
+                    # normal output/error if it finished before the stop.
+                    self.outcome = body
+                    self.terminal = body["status"]
+                    self.worker.cancel()
+            if self.terminal == "cancelled" and self.pending:
+                # Legacy clients persist their own "stopped" marker on a positive
+                # receipt. Let the worker save its partial transcript FIRST.
+                try:
+                    await asyncio.wait_for(self.saved.wait(), timeout=1.5)
+                except TimeoutError:
+                    return "unconfirmed"
+                return "stopped"
+            return "ended" if self.terminal in TERMINAL_RUN_STATUSES else "unconfirmed"
+
+
+async def _stop_and_check(base_url, headers, run_id):
+    """A POST (even 200/202) need only acknowledge dispatch. Even after a lost
+    POST reply the exact run's GET can prove what actually happened."""
+    try:
+        timeout = aiohttp.ClientTimeout(total=4)
+        async with aiohttp.ClientSession(trust_env=True, timeout=timeout) as session:
+            async with session.post(f"{base_url}/runs/{run_id}/stop", json={},
+                                    headers=headers, ssl=AIOHTTP_CLIENT_SESSION_SSL):
+                pass
+    except Exception as e:
+        log.debug("Hermes stop request for %s: %r", run_id, e)
+    try:
+        async with asyncio.timeout(4):
+            code, body = await _fetch_run_status(base_url, headers, run_id)
+    except TimeoutError:
+        return None
+    if (code is not None and 200 <= code < 300 and _matches_run(body, run_id)
+            and str(body.get("status")) in TERMINAL_RUN_STATUSES):
+        return body
+    return None
+
+
+def _matches_run(body, run_id):
+    # Older gateways omit the id on a response to GET /runs/{run_id}.
+    return isinstance(body, dict) and all(
+        key not in body or body[key] == run_id for key in ("run_id", "id")
+    )
+
+
 RECOVERY_MESSAGES = {
     "waiting": "与 Hermes 的实时连接断开了，任务仍在运行，正在等它结束…",
     "interrupted": (
@@ -1899,6 +1987,7 @@ async def _await_run_outcome(
     max_seconds: float = None,
     on_waiting=None,
     on_approval=None,
+    stop_control=None,
 ) -> dict:
     """Poll GET /v1/runs/{id} until the run is over.
 
@@ -1906,6 +1995,8 @@ async def _await_run_outcome(
     when hermes no longer knows the run (it restarted without a durable
     record, or forgot it) and ``{"status": "timeout"}`` after `max_seconds`.
     An unreachable gateway (restarting) is waited out like a running run.
+    A pending explicit stop keeps its handle, even after a 404 or deadline;
+    only an upstream terminal state may settle it.
     ``on_approval(event)`` is awaited for an approval the run is blocked on."""
     max_seconds = HERMES_AGENT_RECOVERY_MAX_SECONDS if max_seconds is None else max_seconds
     deadline = time.time() + max_seconds
@@ -1914,9 +2005,10 @@ async def _await_run_outcome(
     answered_approvals = set()
     while True:
         status_code, body = await _fetch_run_status(base_url, headers, run_id)
-        if status_code == 404:
+        stop_pending = stop_control is not None and stop_control.pending
+        if status_code == 404 and not stop_pending:
             return {"status": "lost"}
-        if isinstance(body, dict):
+        if status_code is not None and 200 <= status_code < 300 and _matches_run(body, run_id):
             status = str(body.get("status") or "")
             if status in TERMINAL_RUN_STATUSES:
                 return body
@@ -1938,9 +2030,10 @@ async def _await_run_outcome(
                 await on_waiting()
             except Exception:
                 pass
-        if time.time() >= deadline:
+        expired = time.time() >= deadline
+        if expired and not (stop_control and stop_control.pending):
             return {"status": "timeout"}
-        await asyncio.sleep(_recovery_delay(attempt))
+        await asyncio.sleep(120 if expired else _recovery_delay(attempt))
         attempt += 1
 
 
@@ -2455,20 +2548,7 @@ async def run_hermes_agent(request, form_data, user, metadata, model, events, ta
             action="hermes_approval",
         )
 
-    async def _post_stop(run_id):
-        try:
-            timeout = aiohttp.ClientTimeout(total=10)
-            async with aiohttp.ClientSession(
-                trust_env=True, timeout=timeout
-            ) as session:
-                await session.post(
-                    f"{base_url}/runs/{run_id}/stop",
-                    json={},
-                    headers=headers,
-                    ssl=AIOHTTP_CLIENT_SESSION_SSL,
-                )
-        except Exception as e:
-            log.debug(f"hermes stop post error: {e}")
+    stop_control = _RunStop(metadata["chat_id"])
 
     run_options = _hermes_run_options(form_data)
     requested_dispatch = (run_payload.get("dispatch") or {}).get("runner") or _dispatch_runner(
@@ -2481,6 +2561,8 @@ async def run_hermes_agent(request, form_data, user, metadata, model, events, ta
         run_id = None
         finalized = False
         handler_started_at = time.monotonic()
+        run_started_at = time.time()
+        stop_control.worker = asyncio.current_task()  # before the first launch attempt
         bind_log_chat(metadata.get("chat_id"))
         # How the run actually went (model used, fallback, fast dispatch);
         # recorded on the reply next to what was asked for.
@@ -2593,12 +2675,13 @@ async def run_hermes_agent(request, form_data, user, metadata, model, events, ta
             return state
 
         async def _finalize(
-            error=None, usage=None, successful=False, pending_steer=None
+            error=None, usage=None, successful=False, pending_steer=None, stopped=False
         ):
             nonlocal finalized
             if finalized:
                 return
             finalized = True
+            stop_control.worker = None
             mapped_for_log = _map_usage(usage) or {}
             log.info(
                 "hermes run finished chat=%s run=%s model=%s dispatch=%s took=%.1fs outcome=%s "
@@ -2620,7 +2703,7 @@ async def run_hermes_agent(request, form_data, user, metadata, model, events, ta
             _settle_unfinished_tools(
                 blocks,
                 interrupted=bool(error) or not successful,
-                reason=(error or "")[:200] if error else "",
+                reason="已手动停止" if stopped else (error or "")[:200],
             )
             # hermes stopped reading input the moment the run ended. Tell the
             # composer now so its send button turns from "steer" into "queue"
@@ -2652,6 +2735,8 @@ async def run_hermes_agent(request, form_data, user, metadata, model, events, ta
                 "completedAt": completed_at,
                 "hermes_run": run_state,
             }
+            if stopped:
+                data.update(stopped=True, stoppedByUser=True)
             mapped_usage = _map_usage(usage)
             if mapped_usage:
                 data["usage"] = mapped_usage
@@ -2664,7 +2749,7 @@ async def run_hermes_agent(request, form_data, user, metadata, model, events, ta
             # finished while nobody was looking (the client clears it on open).
             # A temporary chat has no sidebar entry to open.
             temporary = is_temporary_chat_id(metadata["chat_id"])
-            if not temporary:
+            if not temporary and not stopped:
                 mark_unread(metadata["chat_id"], user.id)
             saved = None
             try:
@@ -2674,6 +2759,7 @@ async def run_hermes_agent(request, form_data, user, metadata, model, events, ta
                         "done": True,
                         "completedAt": completed_at,
                         "hermes_run": run_state,
+                        **({"stopped": True, "stoppedByUser": True} if stopped else {}),
                         **({"usage": mapped_usage} if mapped_usage else {}),
                         **({"error": {"content": error}} if error else {}),
                     }
@@ -2685,7 +2771,9 @@ async def run_hermes_agent(request, form_data, user, metadata, model, events, ta
                 )
             if saved is not None or temporary:
                 # A temporary chat is never stored (and has no in-flight record).
-                _forget_inflight(metadata["chat_id"], run_id)
+                if run_id:
+                    _forget_inflight(metadata["chat_id"], run_id)
+                stop_control.saved.set()
             else:
                 # Not saved (the database refused, or the chat is gone): the reply
                 # lives only in the open tabs now. Keep the in-flight record so the
@@ -2703,6 +2791,8 @@ async def run_hermes_agent(request, form_data, user, metadata, model, events, ta
             # Finished from the user's point of view; what follows is
             # post-processing that must not keep the chat looking busy.
             set_current_task_blocks_completion(False)
+            if stopped:
+                return  # a requested stop is not a completed-answer notification
             # The push links to the chat; a temporary one cannot be reopened.
             if not temporary:
                 _schedule_completion_webhook(request, user, metadata, title, content)
@@ -2744,15 +2834,21 @@ async def run_hermes_agent(request, form_data, user, metadata, model, events, ta
                 run_id,
                 on_waiting=_announce_waiting,
                 on_approval=_approve_while_polling,
+                stop_control=stop_control,
             )
+            stop_control.finish(outcome.get("status"))
             status = str(outcome.get("status") or "")
-            runtime.update(_runtime_from_event(outcome))
             if announced:
                 await _emit_status(
                     "已取回 Hermes 的结果" if status in ("completed", "lost") else "Hermes 任务已结束",
-                    True,
-                    action="hermes_recovering",
+                    True, action="hermes_recovering",
                 )
+            await _apply_outcome(outcome, run_started_at)
+
+        async def _apply_outcome(outcome, run_started_at):
+            status = str(outcome.get("status") or "")
+            stop_control.finish(status)
+            runtime.update(_runtime_from_event(outcome))
             if status == "completed":
                 await _apply_final_output(outcome.get("output") or "", recovered=True)
                 await _finalize(
@@ -2763,7 +2859,7 @@ async def run_hermes_agent(request, form_data, user, metadata, model, events, ta
             elif status == "failed":
                 await _finalize(error=_describe_run_failure(outcome.get("error")))
             elif status == "cancelled":
-                await _finalize()
+                await _finalize(stopped=stop_control.pending)
             elif status == "interrupted":
                 await _finalize(error=RECOVERY_MESSAGES["interrupted"])
             elif status == "lost":
@@ -2809,6 +2905,9 @@ async def run_hermes_agent(request, form_data, user, metadata, model, events, ta
             # 视频工作台「开始制作」: the brief's enhancement finishes here first
             run_payload = await _studio_prep_brief(run_payload, metadata, user, _emit_status)
 
+            # Until the create response gives us its exact run ID, we cannot
+            # know whether a lost/slow POST launched remote work. Fail closed.
+            stop_control.worker = None
             timeout = aiohttp.ClientTimeout(total=None, connect=30, sock_read=120)
             start_headers = {
                 **headers,
@@ -2878,6 +2977,7 @@ async def run_hermes_agent(request, form_data, user, metadata, model, events, ta
                     model_id,
                 )
                 run_started_at = time.time()
+                stop_control.bind(base_url, headers, run_id)
                 _register_run(
                     metadata["chat_id"],
                     {
@@ -2926,11 +3026,7 @@ async def run_hermes_agent(request, form_data, user, metadata, model, events, ta
                         read_bufsize=HERMES_EVENTS_READ_BUFSIZE,
                     ) as resp:
                         if resp.status >= 400:
-                            body = await resp.text()
-                            await _finalize(
-                                error=f"无法读取 Hermes 任务进度（HTTP {resp.status}）：{body[:300]}"
-                            )
-                            return
+                            raise ConnectionError(f"Hermes events unavailable (HTTP {resp.status})")
 
                         while True:
                             try:
@@ -2954,6 +3050,8 @@ async def run_hermes_agent(request, form_data, user, metadata, model, events, ta
                             except Exception:
                                 continue
 
+                            if not isinstance(event, dict) or event.get("run_id", run_id) != run_id:
+                                continue
                             event_type = event.get("event")
 
                             if event_type == "message.delta":
@@ -3023,6 +3121,7 @@ async def run_hermes_agent(request, form_data, user, metadata, model, events, ta
                             elif event_type == "approval.responded":
                                 pass
                             elif event_type == "run.completed":
+                                stop_control.finish("completed")
                                 runtime.update(_runtime_from_event(event))
                                 await _apply_final_output(event.get("output") or "")
                                 await _finalize(
@@ -3031,11 +3130,13 @@ async def run_hermes_agent(request, form_data, user, metadata, model, events, ta
                                     pending_steer=event.get("pending_steer"),
                                 )
                             elif event_type == "run.failed":
+                                stop_control.finish("failed")
                                 await _finalize(
                                     error=_describe_run_failure(event.get("error"))
                                 )
                             elif event_type == "run.cancelled":
-                                await _finalize()
+                                stop_control.finish("cancelled")
+                                await _finalize(stopped=stop_control.pending)
                 except (aiohttp.ClientError, asyncio.TimeoutError, ConnectionError) as e:
                     if finalized:
                         raise
@@ -3050,50 +3151,35 @@ async def run_hermes_agent(request, form_data, user, metadata, model, events, ta
                 await _conclude_after_stream_loss(run_started_at)
         except asyncio.CancelledError:
             _cancel_pending_flush()
-            if _SHUTTING_DOWN and run_id:
-                # This process is going away, not the person stopping the
-                # run: hermes keeps working. Save what arrived so far; after
-                # the restart the run is picked up again from the registry.
+            if stop_control.outcome is not None and not finalized:
+                # request() woke the worker only after a terminal GET. Completion
+                # may have won; persist the real output rather than marking stopped.
+                await _apply_outcome(stop_control.outcome, run_started_at)
+                return
+            # Shutdown or a detached local listener is NOT evidence that the
+            # remote run stopped. Leave the record for restart recovery.
+            if run_id and not finalized:
                 try:
                     upsert_response_message({"content": _serialize_blocks(blocks)})
                 except Exception:
                     pass
-                raise
-            if run_id:
-                try:
-                    await asyncio.shield(_post_stop(run_id))
-                except Exception:
-                    pass
-                _forget_inflight(metadata["chat_id"], run_id)
-            try:
-                _settle_unfinished_tools(blocks, interrupted=True, reason="已手动停止")
-                content = _serialize_blocks(blocks)
-                upsert_response_message(
-                    {
-                        "content": content,
-                        "done": True,
-                        # as a plain reply records it: a page that did not start the run
-                        # learns from here that it was stopped, not finished
-                        "stopped": True,
-                        "stoppedByUser": True,
-                        "completedAt": int(time.time()),
-                        "hermes_run": _run_state(),
-                    }
-                )
-            except Exception:
-                pass
             raise
         except Exception as e:
             log.exception(
                 "hermes agent run failed chat=%s run=%s", metadata.get("chat_id"), run_id
             )
-            await _finalize(error=_describe_run_error(e, base_url))
+            if run_id and stop_control.pending and not stop_control.terminal:
+                # A broken local listener cannot convert an unconfirmed stop
+                # to a terminal error. Reconcile using the remote run instead.
+                await _conclude_after_stream_loss(run_started_at)
+            else:
+                await _finalize(error=_describe_run_error(e, base_url))
         finally:
             _cancel_pending_flush()
             _unregister_run(metadata["chat_id"], run_id)
 
     task_id, _ = create_task(_run_handler(), id=metadata["chat_id"], owner_id=user.id,
-                             message_id=metadata["message_id"], kind="hermes")
+                             message_id=metadata["message_id"], kind="hermes", remote_stop=stop_control.request)
     return {"status": True, "task_id": task_id}
 
 
@@ -3146,7 +3232,7 @@ def _background_request(app):
     )
 
 
-async def _recover_inflight_run(app, chat_id: str, record: dict) -> None:
+async def _recover_inflight_run(app, chat_id: str, record: dict, stop_control=None) -> None:
     """Finish a reply whose run was still going when this process stopped."""
     from open_webui.models.users import Users
 
@@ -3220,28 +3306,19 @@ async def _recover_inflight_run(app, chat_id: str, record: dict) -> None:
             "steer": _steer,
         },
     )
+    stop_control = stop_control or _RunStop(chat_id, bool(record.get("stop_pending")))
+    stop_control.bind(base_url, headers, run_id)
     try:
-        outcome = await _await_run_outcome(base_url, headers, run_id)
+        outcome = await _await_run_outcome(base_url, headers, run_id, stop_control=stop_control)
     except asyncio.CancelledError:
-        _unregister_run(chat_id, run_id)
-        if not _SHUTTING_DOWN:
-            # Stopped from the chat while waiting: stop hermes too.
-            try:
-                timeout = aiohttp.ClientTimeout(total=10)
-                async with aiohttp.ClientSession(trust_env=True, timeout=timeout) as session:
-                    await session.post(
-                        f"{base_url}/runs/{run_id}/stop",
-                        json={},
-                        headers=headers,
-                        ssl=AIOHTTP_CLIENT_SESSION_SSL,
-                    )
-            except Exception:
-                pass
-            _forget_inflight(chat_id, run_id)
-        raise
+        if stop_control.outcome is None:
+            _unregister_run(chat_id, run_id)
+            raise  # local cancellation: do not discard the durable handle
+        outcome = stop_control.outcome
     except BaseException:
         _unregister_run(chat_id, run_id)
         raise
+    stop_control.finish(outcome.get("status"))
     _unregister_run(chat_id, run_id)
 
     status = str(outcome.get("status") or "")
@@ -3299,6 +3376,7 @@ async def _recover_inflight_run(app, chat_id: str, record: dict) -> None:
         "done": True,
         "completedAt": completed_at,
         "hermes_run": run_state,
+        **({"stopped": True, "stoppedByUser": True} if status == "cancelled" and stop_control.pending else {}),
         **({"usage": usage} if usage else {}),
         **({"error": {"content": error}} if error else {}),
     }
@@ -3309,13 +3387,17 @@ async def _recover_inflight_run(app, chat_id: str, record: dict) -> None:
         )
     except Exception:
         log.exception(f"hermes recovered reply persist raised chat={chat_id} run={run_id}")
+    if saved is not None:
+        stop_control.saved.set()
     if saved is None:
-        # Dropped all the same: one recovery per run, never a loop across restarts.
         log.error(
             f"hermes recovered reply NOT saved chat={chat_id} message={message_id} run={run_id}"
         )
-    _forget_inflight(chat_id, run_id)
-    mark_unread(chat_id, user.id)
+    if saved is not None or not stop_control.pending:
+        # A failed write after a stop request is still owed to the chat.
+        _forget_inflight(chat_id, run_id)
+    if not update.get("stoppedByUser"):
+        mark_unread(chat_id, user.id)
     title = Chats.get_chat_title_by_id(chat_id)
     await _status("已取回 Hermes 的结果" if output else "Hermes 任务已结束", True)
     try:
@@ -3327,6 +3409,8 @@ async def _recover_inflight_run(app, chat_id: str, record: dict) -> None:
         )
     except Exception as e:
         log.debug(f"hermes recovered reply emit failed: {e}")
+    if update.get("stoppedByUser"):
+        return
     try:
         _schedule_completion_webhook(request, user, metadata, title, content)
     except Exception:
@@ -3353,8 +3437,9 @@ def resume_inflight_runs(app) -> int:
             _forget_inflight(chat_id, None)
             continue
         try:
-            create_task(_recover_inflight_run(app, chat_id, record), id=chat_id, kind="hermes",
-                        owner_id=record.get("user_id"), message_id=record.get("message_id"))
+            control = _RunStop(chat_id, bool(record.get("stop_pending")))
+            create_task(_recover_inflight_run(app, chat_id, record, control), id=chat_id, kind="hermes",
+                        remote_stop=control.request, owner_id=record.get("user_id"), message_id=record.get("message_id"))
             resumed += 1
         except Exception as e:
             log.warning(f"hermes run recovery for chat {chat_id} failed to start: {e}")

@@ -192,3 +192,132 @@ def test_follow_keeps_live_claim_and_finishes_with_final_log_events(bridge, monk
     reclaude.follow(runner, "slug", None, {}, task)
     assert [e["name"] for e in events] == ["first", "last"]
     assert board.complete_task.call_args.kwargs["result"] == "完成" and saved["runner_phase"] == "done"
+
+
+@pytest.mark.parametrize("rotate", [False, True])
+def test_writer_changes_path_after_poller_opens_snapshot(bridge, monkeypatch, rotate):
+    path, saved, events, tick = bridge
+    path.write_text("12:00:00 [tool#1] before: 已写入\n")
+    inode = path.stat().st_ino
+    real_stat, changed = os.fstat, False
+
+    def stat_and_write(fd):
+        nonlocal changed
+        st = real_stat(fd)
+        if st.st_ino == inode and not changed:
+            changed = True
+            if rotate:
+                path.rename(path.with_suffix(".old"))
+            with path.open("ab") as writer:
+                writer.write("12:00:01 [tool#2] after: 新一轮\n".encode())
+        return st
+
+    monkeypatch.setattr(os, "fstat", stat_and_write)
+    tick()
+    assert changed and [e["name"] for e in events] == ["before"]
+    tick()
+    tick()
+    assert [(e["name"], e["preview"]) for e in events] == [("before", "已写入"), ("after", "新一轮")]
+    assert saved["tool_events"] == 2
+
+
+@pytest.mark.parametrize("limit", [3, 400])
+def test_follow_drains_parents_before_promoting_auto_continuations(bridge, monkeypatch, limit):
+    """Two automatic continuations can have completed before the gateway's next tick."""
+    path, saved, events, _ = bridge
+    runner = reclaude.RUNNERS["codex"]._replace(runs_root=path.parent.parent)
+    saved.update(runner_run_id=RUN, runner_model_final=True, runner_phase="running",
+                 runner_runs=[{"kind": "launch", "run_id": RUN}])
+    task = SimpleNamespace(current_run_id=42, id="task")
+    board = Mock()
+    monkeypatch.setattr(reclaude, "MAX_PROGRESS_EVENTS", limit)
+    monkeypatch.setattr(reclaude, "_run_meta", lambda *_: saved)
+    monkeypatch.setattr(reclaude, "_set_run_meta", lambda _, __, patch: (saved.update(patch) or saved))
+    monkeypatch.setattr(reclaude, "kb", lambda: board)
+
+    def follow():
+        reclaude.follow(runner, "slug", None, {}, task)
+
+    def meta(run_id, **values):
+        directory = runner.runs_root / run_id
+        directory.mkdir(exist_ok=True)
+        (directory / "meta.json").write_text(json.dumps(values))
+        return directory / "progress.log"
+
+    mid, live = RUN + "-a1", RUN + "-a1-a1"
+    meta(RUN, status="running", runner_pid=os.getpid())
+    path.write_bytes(b"12:00:00 [tool#1] first: ok\n" + b"unused line\n" * 30000
+                     + "12:00:50 [tool#2] parent: 尾部记录".encode())
+    follow()
+    assert [e["name"] for e in events] == ["first"]
+
+    meta(RUN, status="error", auto_resume="started", auto_resume_run=mid)
+    meta(mid, status="error", auto_resume="started", auto_resume_run=live).write_text(
+        "12:01:00 [tool#1] middle: 中间记录\n")
+    meta(live, status="running", runner_pid=os.getpid()).write_text("12:02:00 [tool#1] live: 新记录\n")
+    follow()
+    follow()  # no replay on the next tick
+    tools = [(e["runner_run_id"], e["name"], e["preview"]) for e in events if "name" in e]
+    assert tools == [(RUN, "first", "ok"), (RUN, "parent", "尾部记录"),
+                     (mid, "middle", "中间记录"), (live, "live", "新记录")][:limit]
+    assert saved["tool_events"] == len(tools) and saved["runner_run_id"] == live
+    assert [(r["run_id"], r.get("parent")) for r in saved["runner_runs"]] == [
+        (RUN, None), (mid, RUN), (live, mid)]
+    assert board.heartbeat_claim.call_count == 3
+
+
+@pytest.mark.parametrize("partial_json", [False, True])
+def test_follow_waits_for_announced_child_metadata(bridge, monkeypatch, partial_json):
+    path, saved, events, _ = bridge
+    runner = reclaude.RUNNERS["codex"]._replace(runs_root=path.parent.parent)
+    saved.update(runner_run_id=RUN, launched_at=1, runner_model_final=True)
+    task, board, fail = SimpleNamespace(current_run_id=42, id="task"), Mock(), Mock()
+    monkeypatch.setattr(reclaude, "_run_meta", lambda *_: saved)
+    monkeypatch.setattr(reclaude, "_set_run_meta", lambda _, __, patch: (saved.update(patch) or saved))
+    monkeypatch.setattr(reclaude, "kb", lambda: board)
+    monkeypatch.setattr(reclaude, "_fail", fail)
+    monkeypatch.setattr(reclaude, "now", lambda: 500)
+    child = RUN + "-a1"
+    path.with_name("meta.json").write_text(json.dumps({"status": "error", "auto_resume": "started",
+                                                       "auto_resume_run": child}))
+    path.write_text("12:00:59 [tool#1] parent\n")
+    child_meta = runner.runs_root / child / "meta.json"
+    child_meta.parent.mkdir()
+    if partial_json:
+        child_meta.write_text('{"status":')
+    reclaude.follow(runner, "slug", None, {}, task)
+    fail.assert_not_called()
+    assert saved["runner_run_id"] == child and saved["launched_at"] == 1
+    assert [e["name"] for e in events if "name" in e] == ["parent"]
+
+    # Neither crash immediately against the old launch time, nor restart the grace every tick.
+    monkeypatch.setattr(reclaude, "now", lambda: 500 + reclaude.LAUNCH_GRACE)
+    reclaude.follow(runner, "slug", None, {}, task)
+    fail.assert_not_called()
+    if partial_json:
+        monkeypatch.setattr(reclaude, "now", lambda: 501 + reclaude.LAUNCH_GRACE)
+        reclaude.follow(runner, "slug", None, {}, task)
+        assert fail.call_args.kwargs["fail_kind"] == "missing"
+    else:
+        child_meta.write_text(json.dumps({"status": "running", "runner_pid": os.getpid()}))
+        reclaude.follow(runner, "slug", None, {}, task)
+        fail.assert_not_called()
+        assert board.heartbeat_claim.call_count == 3
+
+
+def test_automatic_chain_stays_with_attempt_and_stops_at_repeated_id(bridge):
+    path, _, _, _ = bridge
+    runner = reclaude.RUNNERS["codex"]._replace(runs_root=path.parent.parent)
+    child, unrelated = RUN + "-a1", "20261209-050000-aaaaaaaa-a1"
+
+    def link(run_id, next_id):
+        run_dir = runner.runs_root / run_id
+        run_dir.mkdir(exist_ok=True)
+        (run_dir / "meta.json").write_text(json.dumps({"auto_resume": "started", "auto_resume_run": next_id}))
+
+    link(RUN, child)
+    link(child, unrelated)
+    link(unrelated, unrelated)
+    assert [run_id for run_id, _ in reclaude._run_chain(runner, RUN)] == [RUN, child]
+    link(child, child)
+    assert reclaude._effective_run(runner, RUN)[0] == child

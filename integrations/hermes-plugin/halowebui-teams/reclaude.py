@@ -334,18 +334,23 @@ def _fail(rn: Runner, conn: Any, task_id: str, run_row: Optional[int], reason: s
 
 # --- follow -------------------------------------------------------------------------------------
 
-def _effective_run(rn: Runner, run_id: str) -> tuple[str, dict]:
-    """Follow the runner's own continuations (<id>-aN started by auto_resume) to the live run."""
-    seen = set()
-    meta = _read_meta(rn, run_id)
-    while meta and run_id not in seen:
+def _run_chain(rn: Runner, run_id: str) -> list[tuple[str, dict]]:
+    """Snapshot each automatic continuation in order, including an announced but not yet ready child."""
+    chain, seen = [], set()
+    family = "-".join(run_id.split("-")[:3]) + "-a"  # base id; continuations may be nested
+    while True:
+        meta = _read_meta(rn, run_id)
+        chain.append((run_id, meta))
         seen.add(run_id)
         nxt = str(meta.get("auto_resume_run") or "")
-        if meta.get("auto_resume") in ("started",) and nxt and (rn.runs_root / nxt / "meta.json").exists():
-            run_id, meta = nxt, _read_meta(rn, nxt)
-            continue
-        break
-    return run_id, meta
+        if (meta.get("auto_resume") != "started" or not _RUN_ID_RE.fullmatch(nxt)
+                or not nxt.startswith(family) or nxt in seen):
+            return chain
+        run_id = nxt
+
+
+def _effective_run(rn: Runner, run_id: str) -> tuple[str, dict]:
+    return _run_chain(rn, run_id)[-1]
 
 
 def _copy_progress(rn: Runner, conn: Any, task_id: str, run_row: int, rmeta: dict, runner_run: str,
@@ -468,18 +473,27 @@ def follow(rn: Runner, slug: str, conn: Any, team: dict, task: Any) -> None:
         if task.claim_lock == CLAIMER and now() - int(task.started_at or now()) > LAUNCH_GRACE:
             _fail(rn, conn, task.id, run_row, f"{rn.fail_prefix}：认领后没有启动记录")
         return
-    live_id, meta = _effective_run(rn, runner_run)
-    if live_id != runner_run:
+    chain = _run_chain(rn, runner_run)
+    for child, child_meta in chain[1:]:
+        # The previous poll may have left a budget-limited backlog. No later tick will visit this
+        # parent after promotion, so finish its snapshot before moving on to the next segment.
+        drained = _copy_progress(rn, conn, task.id, run_row, rmeta, runner_run, final=True)
         runs = list(rmeta.get("runner_runs") or [])
-        if not any(r.get("run_id") == live_id for r in runs):
-            runs.append({"run_id": live_id, "kind": "auto_continue", "parent": runner_run})
-        rmeta = _set_run_meta(conn, run_row, {"runner_run_id": live_id, "runner_runs": runs, "runner_phase": "running",
-                                              "resume_at": None})
-        append_event(conn, task.id, "halo_runner", {"phase": "continued", "runner": rn.name, "runner_run_id": live_id,
-                                                     "text": f"runner 自动续跑同一会话（run {live_id}）"}, run_id=run_row)
-        runner_run = live_id
+        if not any(r.get("run_id") == child for r in runs):
+            runs.append({"run_id": child, "kind": "auto_continue", "parent": runner_run})
+        rmeta = _set_run_meta(conn, run_row, {
+            **drained, "runner_run_id": child, "runner_runs": runs, "runner_phase": "running" if child_meta else "starting",
+            "resume_at": None, "runner_meta_wait_since": None if child_meta else now(),
+        })
+        append_event(conn, task.id, "halo_runner", {"phase": "continued", "runner": rn.name, "runner_run_id": child,
+                                                     "text": f"runner 自动续跑同一会话（run {child}）"}, run_id=run_row)
+        runner_run = child
+    live_id, meta = chain[-1]
     if not meta:
-        if now() - int(rmeta.get("launched_at") or now()) > LAUNCH_GRACE:
+        # A continuation's metadata can appear after the parent's "started" marker. Its grace
+        # starts at discovery, not the original claim; keep launched_at for pending user notes.
+        wait_since = rmeta.get("runner_meta_wait_since") or rmeta.get("launched_at") or now()
+        if now() - int(wait_since) > LAUNCH_GRACE:
             _fail(rn, conn, task.id, run_row, f"{rn.fail_prefix}：run {runner_run} 没有生成运行目录", fail_kind="missing",
                   slug=slug)
         else:
@@ -488,6 +502,8 @@ def follow(rn: Runner, slug: str, conn: Any, team: dict, task: Any) -> None:
     status = str(meta.get("status") or "")
     alive = status == "running" and _pid_alive(meta.get("runner_pid"))
     updates = _copy_progress(rn, conn, task.id, run_row, rmeta, runner_run, final=not alive)
+    if rmeta.get("runner_meta_wait_since") is not None:
+        updates["runner_meta_wait_since"] = None
     if not rmeta.get("runner_model_final"):  # the model the run reports (Claude: its first event)
         started = rmeta.get("runner_args") or {}
         label, final = runner_registry.model_label(rn.name, rn.runs_root / runner_run, model=started.get("model") or "",

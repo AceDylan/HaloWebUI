@@ -46,6 +46,26 @@ def state_for(store, key):
         return row[0] if row else None
 
 
+def completion_deployment(store, key, *, pin=False, include=None):
+    """Which deployment (if any) the first Telegram completion attempt carries.
+
+    Pin the association before transport: its response, or the process itself, can be lost.
+    A pre-upgrade in-flight/accepted receipt cannot promise to carry a new deployment.
+    """
+    with _db(store) as db:
+        db.execute("CREATE TABLE IF NOT EXISTS completion_deploy (key TEXT PRIMARY KEY, event TEXT)")
+        row = db.execute("SELECT event FROM completion_deploy WHERE key=?", (key,)).fetchone()
+        if row is not None:
+            return "pinned", row[0]
+        legacy = db.execute("SELECT state FROM delivery WHERE key=?", (key,)).fetchone()
+        if legacy and legacy[0] in ("sending", "done"):
+            return "legacy", None
+        if pin:
+            db.execute("INSERT INTO completion_deploy VALUES (?,?)", (key, include))
+            return "pinned", include
+        return "new", None
+
+
 def reserve(store, key, chunks):
     """What to do with a notice now: ``send`` the part after ``ids``, ``done``, or ``uncertain`` (a part
     is in flight or its answer was lost). Elapsed time alone cannot confirm rejection."""

@@ -295,6 +295,10 @@ def send(chat_id: Any, text: str, buttons: Optional[list] = None, *, thread_id: 
     return _from_thread(lambda: asend(chat_id, text, buttons, thread_id=thread_id, silent=silent, delivery_key=delivery_key))
 
 
+def completion_deployment(key: str, *, pin: bool = False, include: Optional[str] = None) -> tuple[str, Optional[str]]:
+    return notice_receipts.completion_deployment(_store_path(), key, pin=pin, include=include)
+
+
 def receipt_unconfirmed(key: str) -> bool:
     return notice_receipts.state_for(_store_path(), key) == "sending"
 

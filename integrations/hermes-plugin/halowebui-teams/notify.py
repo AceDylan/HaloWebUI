@@ -298,7 +298,7 @@ def fail_message(team: dict, task: dict) -> tuple[str, list]:
     return text, buttons
 
 
-def done_message(team: dict, snap: dict, markdown: str) -> tuple[str, list]:
+def done_message(team: dict, snap: dict, markdown: str, *, separate_deploy: bool = False) -> tuple[str, list]:
     from . import vault_archive
 
     tasks = snap.get("tasks") or []
@@ -325,10 +325,12 @@ def done_message(team: dict, snap: dict, markdown: str) -> tuple[str, list]:
                          for g in (acceptance.get("gaps") or [])[:5]]
     project = team.get("project") or {}
     can_deploy_btn = False
-    shipped = deploy_lines(team)  # one message for the result and its deployment (see waits_for_deploy)
+    shipped = [] if separate_deploy else deploy_lines(team)
     deploy_action = _deploy_section(team)[3] if shipped else []
     if shipped:
         sections += shipped
+    elif separate_deploy:
+        sections.append("🚀 部署结果另行通知")
     elif project.get("branch"):
         from . import projects
 
@@ -494,7 +496,8 @@ def waits_for_deploy(team: dict) -> bool:
     if status == "running":
         return now() - int(dep.get("started_at") or now()) < DEPLOY_WAIT
     if status in chat_progress.DEPLOY_TERMINAL:
-        return (_deploy_key(dep) not in (team.get("notified") or [])
+        key = _deploy_key(dep)
+        return (key != team.get("tg_deploy_ready") and key not in (team.get("notified") or [])
                 and now() - int(dep.get("finished_at") or now()) < DEPLOY_NOTICE_WAIT)
     project = team.get("project") or {}
     if not (team.get("auto_deploy") and project.get("branch") and not project.get("discarded_at")):
@@ -505,8 +508,8 @@ def waits_for_deploy(team: dict) -> bool:
     return bool(settled) and now() - settled < chat_progress.AUTO_DEPLOY_GRACE  # yet to start (never: no diff)
 
 
-def _done_notice_to_come(team: dict) -> bool:
-    """The done notice of this round has not gone out yet and will (it then carries the deployment)."""
+def _qq_done_notice_to_come(team: dict) -> bool:
+    """QQ's job still expects to send the combined completion."""
     if done_key(team) in (team.get("notified") or []) or watching(team["team_id"]):
         return False
     origin = team.get("origin") if isinstance(team.get("origin"), dict) else {}
@@ -515,7 +518,27 @@ def _done_notice_to_come(team: dict) -> bool:
 
         job = remote.jobs().get(f"team:{team['team_id']}") or {}
         return bool(job) and not job.get("done_sent")
-    return target_for(team) is not None
+    return False
+
+
+def _tg_delivery(team: dict, target: dict, key: str) -> str:
+    return notice_receipts.delivery_key(team.get("owner"), team["team_id"], target["chat_id"],
+                                        target.get("thread_id"), key)
+
+
+def _standalone_deploy(team: dict, target: dict, key: str) -> bool:
+    """Only this exact result can ride with a not-yet-attempted completion of the same round."""
+    from . import tg as telegram
+
+    if team.get("state") != "completed" or not _round_deployment(team):
+        return True
+    done = done_key(team)
+    # A visible page or an already-acknowledged completion will not send a new combined card.
+    # Pin a standalone route in that case; a concurrent tick must not include it as well.
+    separate = (done in (team.get("notified") or []) or watching(team["team_id"])
+                or now() - int(team.get("completed_at") or 0) > RECENT)
+    state, included = telegram.completion_deployment(_tg_delivery(team, target, done), pin=separate)
+    return state != "new" and included != key
 
 
 def deploy_notice(slug: str, team: dict) -> Optional[int]:
@@ -525,10 +548,43 @@ def deploy_notice(slug: str, team: dict) -> Optional[int]:
     if dep.get("status") not in ("succeeded", "failed", "skipped"):
         return None
     key = _deploy_key(dep)
-    if team.get("state") == "completed" and _done_notice_to_come(team):
-        _remember(slug, [key])  # handed over: the done notice goes out now (waits_for_deploy)
+    if key in (team.get("notified") or []):
+        return None
+    target = target_for(team)
+    if target is not None:
+        # Handoff readiness is not a delivery receipt. The tick can retry an explicit
+        # rejection after this one-shot callback returns (or acknowledge a combined notice).
+        if team.get("tg_deploy_ready") != key:
+            update_team(slug, lambda rec: rec.update(tg_deploy_ready=key))
+        if not _standalone_deploy(team, target, key):
+            return None
+    elif team.get("state") == "completed" and _qq_done_notice_to_come(team):
+        _remember(slug, [key])  # QQ retains its own job-based handoff
         return None
     return _send_team_notice(slug, team, key, deploy_message(team), ci_url=dep.get("ci_url"))
+
+
+def _tick_deploy_handoff(slug: str, team: dict, target: dict) -> None:
+    """Retry independently of completion, even if the archive callback was interrupted."""
+    from . import tg as telegram
+
+    dep = _deployment(team)
+    if dep.get("status") not in ("succeeded", "failed", "skipped"):
+        return
+    key = _deploy_key(dep)
+    if key in (team.get("notified") or []):
+        return
+    if key != team.get("tg_deploy_ready"):
+        # Give the archive callback a chance first. No backfill of historical releases:
+        # only recover the follow-up of a completion already attempted on this route.
+        age = now() - int(dep.get("finished_at") or now())
+        if not DEPLOY_NOTICE_WAIT <= age < RECENT:
+            return
+        state, included = telegram.completion_deployment(_tg_delivery(team, target, done_key(team)))
+        if state != "pinned" or included == key:
+            return
+    if _standalone_deploy(team, target, key):
+        _send_team_notice(slug, team, key, deploy_message(team), ci_url=dep.get("ci_url"))
 
 
 def archive_notice(slug: str, team: dict) -> Optional[int]:
@@ -577,7 +633,8 @@ def _send_team_notice(slug: str, team: dict, key: str, message: tuple[str, list]
     target = target_for(team)
     if target is None:
         return None
-    message_id = telegram.send(target["chat_id"], text, buttons, thread_id=target.get("thread_id"))
+    kwargs = {"delivery_key": _tg_delivery(team, target, key)} if key.startswith("deploy:") else {}
+    message_id = telegram.send(target["chat_id"], text, buttons, thread_id=target.get("thread_id"), **kwargs)
     if message_id is not None:
         _remember(slug, [key])
     return message_id
@@ -790,37 +847,44 @@ def tick_board(slug: str, team: dict) -> None:
     deploy = (team.get("project") or {}).get("deploy") or {}
     if state == "stopped" and (not pg.get("message_id") or pg.get("finalized")):
         return
+    target = target_for(team)
+    if target is None:
+        return
     if state == "completed" and now() - int(team.get("completed_at") or 0) > RECENT and not (
         deploy.get("status") == "running" or (pg.get("message_id") and not pg.get("finalized"))
     ):
-        return
-    target = target_for(team)
-    if target is None:
+        if now() - int(deploy.get("finished_at") or 0) < RECENT:
+            _tick_deploy_handoff(slug, team, target)
         return
     from .teams import snapshot
 
     snap = snapshot(team["team_id"])
     team = read_team(slug) or team  # the snapshot may just have marked it completed
     found = pending(team, snap) if state != "stopped" else []
+    dep = _round_deployment(team)
+    bundled = _deploy_key(dep) if dep.get("status") in ("succeeded", "failed", "skipped") else None
     if "notified" not in team:
         _remember(slug, [key for key, _kind, _task in found])
         return
     known = set(team.get("notified") or [])
     new = [(key, kind, task) for key, kind, task in found if key not in known]
+    _tick_deploy_handoff(slug, team, target)
     if watching(team["team_id"]):
         if new:
             _remember(slug, [key for key, _kind, _task in new])
         return
     sent = []
     for key, kind, task in new:
+        delivery = _tg_delivery(team, target, key)
+        included = None
         if kind == "ask":
             text, buttons = ask_message(team, task)
         elif kind == "fail":
             text, buttons = fail_message(team, task)
         else:
-            text, buttons = done_message(team, snap, _conclusion_markdown(team))
-        delivery = notice_receipts.delivery_key(team.get("owner"), team["team_id"], target["chat_id"],
-                                               target.get("thread_id"), key)
+            _, included = telegram.completion_deployment(delivery, pin=True, include=bundled)
+            kwargs = {"separate_deploy": True} if bundled and bundled != included else {}
+            text, buttons = done_message(team, snap, _conclusion_markdown(team), **kwargs)
         message_id = telegram.send(target["chat_id"], text, buttons, thread_id=target.get("thread_id"),
                                    delivery_key=delivery)
         if message_id is None:
@@ -837,6 +901,8 @@ def tick_board(slug: str, team: dict) -> None:
             "team": team["team_id"], "kind": kind, "task": (task or {}).get("id"), "owner": team.get("owner"),
             "member": (task or {}).get("member")})
         sent.append(key)
+        if included and included == bundled:
+            sent.append(included)
         picture = picture_of(team) if kind == "done" else None
         if picture is not None:  # under the notice it belongs to; best effort
             telegram.send_photo(target["chat_id"], picture, f"🖼 结果配图 · {esc(clip(team.get('title'), 60))}",

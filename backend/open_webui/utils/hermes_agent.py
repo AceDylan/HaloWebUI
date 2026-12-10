@@ -450,10 +450,11 @@ def _approval_description_zh(description: str) -> str:
 class HermesSteerError(Exception):
     """A steer that cannot be honoured; carries the HTTP status to answer with."""
 
-    def __init__(self, status_code: int, detail: str):
+    def __init__(self, status_code: int, detail: str, *, code: str = ""):
         super().__init__(detail)
         self.status_code = status_code
         self.detail = detail
+        self.code = code
 
 
 # chat_id -> the hermes run streaming into that chat right now. A chat has at
@@ -541,12 +542,19 @@ def list_active_runs(user_id: str) -> list:
     return runs
 
 
-async def steer_active_run(*, chat_id: str, user_id: str, text: str) -> dict:
-    """Inject `text` into the run streaming in `chat_id`."""
+async def steer_active_run(
+    *, chat_id: str, user_id: str, text: str, expected_target: tuple[str, str] | None = None
+) -> dict:
+    """Ordinary composer requests pin (message, run). Only chat-level remote replies
+    intentionally target whatever is answering the chat at dispatch time."""
     entry = _ACTIVE_RUNS.get(chat_id)
     # Another user's chat must look exactly like "no run": do not confirm it.
     if entry is None or entry.get("user_id") != user_id:
         raise HermesSteerError(404, "no hermes run is active for this chat")
+    # Check and select the exact callback before the first await. A successor
+    # can replace the registry entry but cannot replace this run's callback.
+    if expected_target is not None and expected_target != (entry.get("message_id"), entry.get("run_id")):
+        raise HermesSteerError(409, "the selected Hermes turn has changed", code="steer_target_changed")
     text = str(text or "").strip()
     if not text:
         raise HermesSteerError(400, "steer text is empty")
@@ -2900,6 +2908,13 @@ async def run_hermes_agent(request, form_data, user, metadata, model, events, ta
                             ),
                         },
                     )
+
+                # Publish the identity with the reply, so guidance need not wait
+                # for the sidebar's next poll. A missed socket event can use that poll.
+                try:
+                    await _emit_completion({"hermes_run": {"active": True, "run_id": run_id}})
+                except Exception:
+                    log.debug("could not announce active Hermes run %s", run_id, exc_info=True)
 
                 # A broken connection (gateway restart, network drop) is not
                 # the end of the run: fall through to the outcome poll below.

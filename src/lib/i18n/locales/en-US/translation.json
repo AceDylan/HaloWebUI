@@ -2376,6 +2376,8 @@
 	"Tool ran with an error": "",
 	"Running tool": "",
 	"Guidance not delivered: the task is no longer taking input. Your text is kept; send it again to queue it as a new message.": "Guidance not delivered: the task is no longer taking input. Your text is kept; send it again to queue it as a new message.",
+	"Guidance not sent: waiting for the task ID. Your text is kept.": "Guidance not sent: waiting for the task ID. Your text is kept.",
+	"Guidance not sent: the task changed. Your text is kept. Refresh the chat before sending again.": "Guidance not sent: the task changed. Your text is kept. Refresh the chat before sending again.",
 	"Guidance could not be sent: {{error}}": "Guidance could not be sent: {{error}}",
 	"Message not sent: {{error}}": "Message not sent: {{error}}",
 	"This chat could not be opened. It may have been deleted, or the server could not be reached.": "This chat could not be opened. It may have been deleted, or the server could not be reached.",

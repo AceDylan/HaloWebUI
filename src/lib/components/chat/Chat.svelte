@@ -5493,9 +5493,8 @@
 		}
 
 		if (hermes_run && typeof hermes_run === 'object') {
-			// The hermes run behind this reply ended: the composer stops offering
-			// to steer it even while the message keeps streaming through the
-			// post-processing step.
+			// The start event binds guidance to this run. The end event disables
+			// steering even while the reply streams its post-processing step.
 			message.hermesRun = { ...(message.hermesRun ?? {}), ...hermes_run };
 		}
 
@@ -5669,6 +5668,10 @@
 			$hermesActiveRuns.find((run) => run.chat_id === chat && run.message_id === replyId)?.run_id ??
 			null;
 		const runId = runIdFor(getHistoryMessage(replyId));
+		if (!chat || !replyId || typeof runId !== 'string' || !runId.trim()) {
+			toast.error($i18n.t('Guidance not sent: waiting for the task ID. Your text is kept.'));
+			return;
+		}
 		const originatingReply = () => {
 			if (
 				$chatId !== chat ||
@@ -5685,21 +5688,14 @@
 				isResponseStopped(reply)
 			)
 				return null;
-			const currentRunId = runIdFor(reply);
-			return runId && currentRunId && runId !== currentRunId ? null : reply;
+			return runIdFor(reply) === runId ? reply : null;
 		};
 
 		try {
-			const receipt = await steerHermesRun(localStorage.token, chat, text);
+			const receipt = await steerHermesRun(localStorage.token, chat, replyId, runId, text);
 			const reply = originatingReply();
 			if (!reply) return;
-			const expectedRunId = runId ?? runIdFor(reply);
-			if (
-				receipt?.accepted !== true ||
-				typeof receipt.run_id !== 'string' ||
-				!receipt.run_id.trim() ||
-				(expectedRunId && receipt.run_id !== expectedRunId)
-			) {
+			if (receipt?.accepted !== true || receipt.run_id !== runId) {
 				throw new Error('Unexpected Hermes /steer receipt');
 			}
 			// Text-only guidance consumes no attachments (including failed ones).
@@ -5718,7 +5714,15 @@
 			const reply = originatingReply();
 			// Errors carry no run ID. If the observed run changed, they cannot be
 			// attributed to the reply now on screen, even when its ID is unchanged.
-			if (!reply || runIdFor(reply) !== runId) return;
+			if (!reply) return;
+			if (error instanceof HermesSteerError && error.code === 'steer_target_changed') {
+				toast.error(
+					$i18n.t(
+						'Guidance not sent: the task changed. Your text is kept. Refresh the chat before sending again.'
+					)
+				);
+				return;
+			}
 			// A timeout or malformed receipt does not prove that the run ended.
 			if (error instanceof HermesSteerError && error.runEnded) {
 				reply.hermesRun = { ...(reply.hermesRun ?? {}), active: false, reason: 'steer_rejected' };

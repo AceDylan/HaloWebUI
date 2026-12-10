@@ -1776,6 +1776,8 @@
 	"Invalid template file": "模板檔案格式無效：需要 JSON 陣列或匯出檔案",
 	"Imported {{added}} templates, skipped {{skipped}} duplicates": "已匯入 {{added}} 個模板，略過 {{skipped}} 個重複項",
 	"Guidance not delivered: the task is no longer taking input. Your text is kept; send it again to queue it as a new message.": "指引未送達：任務已不再接受輸入。輸入已保留，再次送出會作為新訊息排隊。",
+	"Guidance not sent: waiting for the task ID. Your text is kept.": "指引未送出：正在等待任務 ID。輸入已保留，請稍後手動送出。",
+	"Guidance not sent: the task changed. Your text is kept. Refresh the chat before sending again.": "指引未送出：目前任務已變更。輸入已保留，請重新整理對話，確認任務後再送出。",
 	"Guidance could not be sent: {{error}}": "指引傳送失敗：{{error}}",
 	"Message not sent: {{error}}": "訊息未送出：{{error}}",
 	"This chat could not be opened. It may have been deleted, or the server could not be reached.": "無法開啟這個對話：它可能已被刪除，或暫時連不上伺服器。",

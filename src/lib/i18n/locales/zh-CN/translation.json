@@ -3073,6 +3073,8 @@
 	"Tool ran with an error": "工具执行出错",
 	"Running tool": "正在执行工具",
 	"Guidance not delivered: the task is no longer taking input. Your text is kept; send it again to queue it as a new message.": "指引未送达：任务已不再接受输入。输入已保留，再次发送会作为新消息排队。",
+	"Guidance not sent: waiting for the task ID. Your text is kept.": "指引未发送：正在等待任务 ID。输入已保留，请稍后手动发送。",
+	"Guidance not sent: the task changed. Your text is kept. Refresh the chat before sending again.": "指引未发送：当前任务已变更。输入已保留，请刷新对话，确认任务后再发送。",
 	"Guidance could not be sent: {{error}}": "指引发送失败：{{error}}",
 	"Message not sent: {{error}}": "消息未发出：{{error}}",
 	"This chat could not be opened. It may have been deleted, or the server could not be reached.": "无法打开这个对话：它可能已被删除，或暂时连不上服务器。",

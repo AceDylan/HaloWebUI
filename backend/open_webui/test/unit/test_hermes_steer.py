@@ -18,7 +18,7 @@ def _clean_registry():
     hermes_agent._ACTIVE_RUNS.clear()
 
 
-def _register(chat_id="chat-1", user_id="user-1", run_id="run-1", steer=None):
+def _register(chat_id="chat-1", user_id="user-1", run_id="run-1", steer=None, message_id="msg-1"):
     calls = []
 
     async def _default_steer(text):
@@ -28,7 +28,7 @@ def _register(chat_id="chat-1", user_id="user-1", run_id="run-1", steer=None):
         chat_id,
         {
             "user_id": user_id,
-            "message_id": "msg-1",
+            "message_id": message_id,
             "run_id": run_id,
             "started_at": 100.0,
             "steers": 0,
@@ -74,6 +74,65 @@ def test_steer_rejects_blank_text_before_touching_hermes():
 
     assert blank.value.status_code == 400
     assert calls == []
+
+
+def test_page_steer_pins_the_run_and_reply_before_dispatch():
+    from types import SimpleNamespace
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from open_webui.routers import hermes as router
+
+    app = FastAPI()
+    app.include_router(router.router, prefix="/api/v1/hermes")
+    user = SimpleNamespace(id="user-1")
+    app.dependency_overrides[router.get_verified_user] = lambda: user
+    path = "/api/v1/hermes/steer"
+    old = _register()
+    payload = {"chat_id": "chat-1", "message_id": "msg-1", "run_id": "run-1", "text": "guide"}
+    # Captured by the old page, processed only after replacement, even if it
+    # was a rerun of the exact same assistant reply.
+    successor = _register(run_id="run-2")
+    with TestClient(app) as client:
+        for req in (payload, {**payload, "run_id": "run-2", "message_id": "wrong"}):
+            res = client.post(path, json=req)
+            assert res.status_code == 409
+            assert res.json()["detail"]["code"] == "steer_target_changed"
+        for key in ("run_id", "message_id"):
+            assert client.post(path, json={k: v for k, v in payload.items() if k != key}).status_code == 422
+        user.id = "another-user"
+        assert client.post(path, json=payload).status_code == 404
+        user.id = "user-1"
+        assert old == successor == []
+        assert hermes_agent._ACTIVE_RUNS["chat-1"]["steers"] == 0
+        res = client.post(path, json={**payload, "run_id": "run-2"})
+        assert res.status_code == 200
+        assert res.json()["accepted"] is True and res.json()["run_id"] == "run-2"
+        assert successor == ["guide"] and old == []
+
+
+def test_replacement_during_delivery_cannot_change_the_callback_or_receipt():
+    async def scenario():
+        started, release = asyncio.Event(), asyncio.Event()
+        delivered = []
+
+        async def forward(text):
+            started.set()
+            await release.wait()
+            delivered.append(text)
+
+        _register(steer=forward)
+        steer = asyncio.create_task(steer_active_run(
+            chat_id="chat-1", user_id="user-1", text="guide", expected_target=("msg-1", "run-1"),
+        ))
+        await started.wait()
+        successor = _register(run_id="run-2")
+        release.set()
+        receipt = await steer
+        assert receipt["run_id"] == "run-1" and delivered == ["guide"]
+        assert successor == [] and hermes_agent._ACTIVE_RUNS["chat-1"]["steers"] == 0
+
+    asyncio.run(scenario())
 
 
 def test_unregister_only_removes_the_matching_run():

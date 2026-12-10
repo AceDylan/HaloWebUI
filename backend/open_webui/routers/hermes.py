@@ -1,8 +1,8 @@
 """Hermes integration endpoints.
 
 POST /api/v1/hermes/steer — inject guidance into the hermes run streaming in a
-chat (hermes ``POST /v1/runs/{run_id}/steer``). Signed-in user; the run must be
-one of their own chats.
+chat (hermes ``POST /v1/runs/{run_id}/steer``). The signed-in user's chat,
+assistant message and run IDs must all match the running turn.
 
 GET /api/v1/hermes/runs — the signed-in user's hermes runs executing right now.
 
@@ -203,6 +203,8 @@ async def receive_hermes_notification(request: Request, form_data: HermesNotific
 
 class HermesSteerForm(BaseModel):
     chat_id: str = Field(min_length=1, max_length=128)
+    message_id: str = Field(min_length=1, max_length=128)
+    run_id: str = Field(min_length=1, max_length=256)
     text: str = Field(min_length=1, max_length=STEER_TEXT_MAX_CHARS)
 
 
@@ -210,10 +212,14 @@ class HermesSteerForm(BaseModel):
 async def steer_hermes_run(form_data: HermesSteerForm, user=Depends(get_verified_user)):
     try:
         return await steer_active_run(
-            chat_id=form_data.chat_id, user_id=user.id, text=form_data.text
+            chat_id=form_data.chat_id,
+            user_id=user.id,
+            text=form_data.text,
+            expected_target=(form_data.message_id, form_data.run_id),
         )
     except HermesSteerError as e:
-        raise HTTPException(status_code=e.status_code, detail=e.detail)
+        detail = {"code": e.code, "message": e.detail} if e.code else e.detail
+        raise HTTPException(status_code=e.status_code, detail=detail)
 
 
 @router.get("/runs")

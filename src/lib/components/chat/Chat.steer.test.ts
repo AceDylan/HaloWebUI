@@ -103,7 +103,7 @@ describe('running Hermes guidance receipts', () => {
 		s.files = failed;
 		s.prompt = 'one\n\ntwo';
 		const sent = s.submitPrompt('one\ntwo');
-		expect(s.steerHermesRun).toHaveBeenCalledWith('test', 'origin', 'one\ntwo');
+		expect(s.steerHermesRun).toHaveBeenCalledWith('test', 'origin', 'a', 'run-a', 'one\ntwo');
 		expect(s.prompt).toBe('one\n\ntwo');
 		resolve(accepted);
 		await sent;
@@ -177,14 +177,40 @@ describe('running Hermes guidance receipts', () => {
 		});
 	}
 
-	it('accepts the receipt for the same reply before the sidebar poll has learned its run id', async () => {
+	it('waits for a known run ID without sending or auto-replaying a draft', async () => {
+		const { s } = fixture();
+		delete s.history.messages.a.hermesRun;
+		s.$hermesActiveRuns = [{ chat_id: 'origin', message_id: 'other', run_id: 'run-b' }];
+		await s.submitPrompt('guide');
+		expect(s.toast.error).toHaveBeenCalledOnce();
+		s.$hermesActiveRuns = [{ chat_id: 'origin', message_id: 'a', run_id: 'run-a' }];
+		expect(s.steerHermesRun).not.toHaveBeenCalled();
+		expect(s.prompt).toBe('guide');
+		expect(s.messageQueue).toEqual([]);
+	});
+
+	it('pins a sidebar ID only when the chat and assistant reply match', async () => {
 		const { s, resolve } = fixture();
 		delete s.history.messages.a.hermesRun;
+		s.$hermesActiveRuns = [{ chat_id: 'origin', message_id: 'a', run_id: 'run-a' }];
 		const sent = s.submitPrompt('guide');
+		expect(s.steerHermesRun).toHaveBeenCalledWith('test', 'origin', 'a', 'run-a', 'guide');
 		resolve(accepted);
 		await sent;
 		expect(s.prompt).toBe('');
-		expect(s.toast.success).toHaveBeenCalledTimes(1);
+		expect(s.toast.success).toHaveBeenCalledOnce();
+	});
+
+	it('keeps the draft on a target conflict; never retries, queues or ends the successor', async () => {
+		const { s, reject } = fixture();
+		const sent = s.submitPrompt('guide');
+		reject(new HermesSteerError(409, 'changed', 'steer_target_changed'));
+		await sent;
+		expect(s.toast.error).toHaveBeenCalledOnce();
+		expect(s.steerHermesRun).toHaveBeenCalledOnce();
+		expect(s.commitHistoryMessage).not.toHaveBeenCalled();
+		expect(s.prompt).toBe('guide');
+		expect(s.messageQueue).toEqual([]);
 	});
 
 	it.each([404, 409])(
@@ -210,20 +236,14 @@ describe('running Hermes guidance receipts', () => {
 		'refused receipt',
 		'missing run id',
 		'non-string run id',
-		'different run receipt',
-		'newly observed run'
+		'different run receipt'
 	])(
 		'handles an uncertain receipt without ending, requeueing or replaying: %s',
 		async (failure) => {
 			const { s, resolve, reject } = fixture();
-			if (['newly observed run', 'non-string run id'].includes(failure))
-				delete s.history.messages.a.hermesRun?.run_id;
 			const sent = s.submitPrompt('guide');
 			if (failure === 'timeout') reject(new TypeError('network timeout'));
-			else if (failure === 'newly observed run') {
-				s.$hermesActiveRuns = [{ chat_id: 'origin', message_id: 'a', run_id: 'fresh' }];
-				reject(new HermesSteerError(409, 'ended'));
-			} else
+			else
 				resolve(
 					failure === 'missing run id'
 						? { accepted: true }
@@ -234,7 +254,7 @@ describe('running Hermes guidance receipts', () => {
 								: { accepted: false }
 				);
 			await sent;
-			expect(s.toast.error).toHaveBeenCalledTimes(failure === 'newly observed run' ? 0 : 1);
+			expect(s.toast.error).toHaveBeenCalledTimes(1);
 			expect(s.steerHermesRun).toHaveBeenCalledTimes(1);
 			expect(s.commitHistoryMessage).not.toHaveBeenCalled();
 			expect(s.prompt).toBe('guide');

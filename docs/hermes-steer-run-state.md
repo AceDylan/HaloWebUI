@@ -4,6 +4,8 @@
 
 ## 后端
 
+普通对话的 `POST /api/v1/hermes/steer` 必传 `chat_id`、`message_id`、`run_id` 和 `text`。注册新 run 后，后端通过该条回复的 `chat:completion` 公布 `{"hermes_run":{"active":true,"run_id":"…"}}`。接收指引时先核对用户，再匹配注册表中的消息 ID 和 run ID，之后只调用匹配项自己的回调。即使原请求晚于同一对话的下一次运行到达，也不会把指引发给新任务。旧网页不带目标 ID 会收到 422，需要刷新。
+
 `backend/open_webui/utils/hermes_agent.py` 的 `_finalize`：
 
 1. 收到终态事件后照旧立刻 `_unregister_run`（hermes 已结束，不假装它还能接受指引）。
@@ -16,5 +18,6 @@
 
 - `src/lib/utils/hermes.ts` 的 `isHermesRunSteerable(message, ids, fallbackModel)`：助手消息未完成、模型是 hermes、且 `message.hermesRun.active !== false` 才可 steer。`Chat.svelte` 的 `hermesRunActive` 直接用它。
 - `chatCompletionEventHandler` 把 `hermes_run` 合并进 `message.hermesRun`；`done` 时若带 `pending_steer`，把文本放回输入框（输入框为空时）并提示。
-- `submitPrompt`：只有输入框正显示"注入指引"时才调 `/api/v1/hermes/steer`；hermes 拒绝（404/409）时**不再静默入队**——提示"指引未送达，输入已保留"，把当前消息本地标记为 `hermesRun.active = false`，下一次发送按钮就变成"加入队列"。
-- `src/lib/apis/hermes/index.ts` 的 `steerHermesRun` 失败时抛 `HermesSteerError`（带 `status`、`detail`、`runEnded`），不再返回 `null`。
+- `submitPrompt`：只有输入框正显示"注入指引"时才调 `/api/v1/hermes/steer`；原任务明确不再接受输入（404 或普通 409）时**不再静默入队**——提示"指引未送达，输入已保留"，把当前消息本地标记为 `hermesRun.active = false`，下一次发送按钮就变成"加入队列"。
+- `src/lib/apis/hermes/index.ts` 的 `steerHermesRun` 失败时抛 `HermesSteerError`（带 `status`、`detail`、`code`、`runEnded`），不再返回 `null`。
+- 如果尚未收到本条回复的任务 ID（消息和侧栏都没有），不发送指引，只保留输入；若后端返回 409 `steer_target_changed`，不标记新任务结束，也不自动重试或入队。刷新确认当前任务后可手动发送。

@@ -28,41 +28,46 @@ const jsonHeaders = (token: string) => ({
 export class HermesSteerError extends Error {
 	status: number;
 	detail: string;
+	code: string;
 
-	constructor(status: number, detail: string) {
+	constructor(status: number, detail: string, code = '') {
 		super(detail);
 		this.name = 'HermesSteerError';
 		this.status = status;
 		this.detail = detail;
+		this.code = code;
 	}
 
 	/** 404: no run is registered for the chat (it finished, or the server restarted). */
 	get runEnded(): boolean {
-		return this.status === 404 || this.status === 409;
+		return this.status === 404 || (this.status === 409 && this.code !== 'steer_target_changed');
 	}
 }
 
 /**
- * Inject guidance into the hermes run currently streaming in `chatId`.
- * Throws a HermesSteerError when hermes did not take the text: 404 when no
- * run is active for the chat, 409 when the run stopped accepting input, so
- * the caller can tell the person instead of silently doing something else.
+ * Inject guidance only into the selected reply/run, never its successor.
+ * A target conflict is distinct from a run that stopped accepting input.
  */
 export const steerHermesRun = async (
 	token: string,
 	chatId: string,
+	messageId: string,
+	runId: string,
 	text: string
 ): Promise<{ accepted: boolean; run_id: string }> => {
 	const res = await fetch(`${WEBUI_API_BASE_URL}/hermes/steer`, {
 		method: 'POST',
 		headers: jsonHeaders(token),
-		body: JSON.stringify({ chat_id: chatId, text })
+		body: JSON.stringify({ chat_id: chatId, message_id: messageId, run_id: runId, text })
 	});
 	if (!res.ok) {
 		const body = await res.json().catch(() => ({}));
-		const detail =
-			typeof body?.detail === 'string' ? body.detail : `${res.status} ${res.statusText}`;
-		throw new HermesSteerError(res.status, detail);
+		const detail = body?.detail;
+		throw new HermesSteerError(
+			res.status,
+			(typeof detail === 'string' ? detail : detail?.message) ?? `${res.status} ${res.statusText}`,
+			detail?.code
+		);
 	}
 	return await res.json();
 };

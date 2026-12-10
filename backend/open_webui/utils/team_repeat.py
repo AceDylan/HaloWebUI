@@ -23,7 +23,7 @@ from typing import Callable, Optional
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from open_webui.env import SRC_LOG_LEVELS
-from open_webui.models.agent_team_schedules import AgentTeamScheduleModel, AgentTeamSchedules
+from open_webui.models.agent_team_schedules import AgentTeamScheduleModel, AgentTeamSchedules, rule_revision
 from open_webui.models.agent_teams import AgentTeamModel, AgentTeams, bucket_of
 from open_webui.utils.agent_teams import (
     ENABLE_AGENT_TEAMS,
@@ -152,6 +152,7 @@ def public_schedule(schedule: Optional[AgentTeamScheduleModel]) -> Optional[dict
         return None
     out = schedule.model_dump(exclude={"user_id", "id", "created_at", "updated_at"})
     out["schedule_id"] = schedule.id
+    out["rule_revision"] = rule_revision(schedule)
     out["label"] = describe(schedule)
     return out
 

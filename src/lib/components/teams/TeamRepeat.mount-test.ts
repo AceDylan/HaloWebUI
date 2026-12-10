@@ -50,6 +50,7 @@ const TEAM = {
 };
 const SCHEDULE = {
 	schedule_id: 's1',
+	rule_revision: 'revision1',
 	team_id: 't1',
 	freq: 'weekly',
 	time: '09:00',
@@ -152,16 +153,39 @@ describe('TeamRepeat schedule replacement', () => {
 		q('[data-team-schedule-save]').click();
 		await until(() => toast.error.mock.calls.length === 1);
 		expect(teams.setTeamSchedule).toHaveBeenCalledWith(
-			'tok', 't1', expect.objectContaining({ schedule_id: 's1', time: '08:00' })
+			'tok', 't1', expect.objectContaining({ schedule_id: 's1', rule_revision: 'revision1', tz: 'Asia/Shanghai', time: '08:00' })
 		);
 		expect(time.value).toBe('08:00'); // leave unsaved edits visible on conflict
 		q('[data-team-schedule-delete]').click();
 		await until(() => toast.error.mock.calls.length === 2);
-		expect(teams.deleteTeamSchedule.mock.calls).toEqual([['tok', 't1', 's1']]);
+		expect(teams.deleteTeamSchedule.mock.calls).toEqual([['tok', 't1', 's1', 'revision1']]);
 		expect(q('[data-team-schedule-state]').textContent).toContain('17:30');
 		expect(teams.setTeamSchedule).toHaveBeenCalledTimes(1);
 		expect(toast.success).not.toHaveBeenCalled();
 	});
+});
+
+it('keeps a conflicted same-ID draft until the user discards it and never resubmits automatically', async () => {
+	const newer = { ...SCHEDULE, rule_revision: 'revision2', time: '17:30', label: '每周一 17:30' };
+	teams.getTeamSchedule.mockResolvedValueOnce({ schedule: SCHEDULE }).mockResolvedValue({ schedule: newer });
+	teams.setTeamSchedule.mockRejectedValueOnce(Object.assign(new Error('定时已在别处变更'), { status: 409 }));
+	await mount(TeamRepeat, { team: TEAM });
+	await until(() => q('[data-team-repeat]').textContent.includes('09:00'));
+	q('[data-team-repeat]').click();
+	await until(() => !!q('[data-team-schedule-save]'));
+	const time = q('[data-team-schedule-time]');
+	time.value = '13:00';
+	time.dispatchEvent(new window.Event('input', { bubbles: true }));
+	q('[data-team-schedule-save]').click();
+	await until(() => !!q('[data-team-schedule-reload]'));
+	expect(time.value).toBe('13:00');
+	expect(q('[data-team-schedule-save]').disabled).toBe(true);
+	expect(teams.getTeamSchedule).toHaveBeenCalledTimes(1);
+	q('[data-team-schedule-reload]').click();
+	await until(() => !q('[data-team-schedule-reload]'));
+	expect(time.value).toBe('17:30');
+	expect(teams.setTeamSchedule).toHaveBeenCalledTimes(1);
+	expect(toast.success).not.toHaveBeenCalled();
 });
 
 describe('TeamRepeat schedule toggle', () => {
@@ -230,7 +254,7 @@ describe('定时任务 page: 协作台定时', () => {
 		teams.listTeamSchedules.mockResolvedValue({ schedules: [replacement] });
 		q('[role="dialog"] button:last-child').click();
 		await until(() => q('[data-team-schedule="t1"]').textContent.includes('每天 22:00'));
-		expect(teams.deleteTeamSchedule.mock.calls).toEqual([['tok', 't1', 's1']]);
+		expect(teams.deleteTeamSchedule.mock.calls).toEqual([['tok', 't1', 's1', 'revision1']]);
 		expect(toast.success).not.toHaveBeenCalledWith('已取消定时');
 		config.set(undefined as any);
 	});

@@ -26,6 +26,7 @@
 	let show = false;
 	let schedule: TeamSchedule | null = null;
 	let busy = '';
+	let saveConflict = false;
 	let freq: TeamScheduleFreq = 'weekly';
 	let weekday = (new Date().getDay() + 6) % 7;
 	let day = Math.min(new Date().getDate(), 28);
@@ -38,9 +39,17 @@
 	];
 	const WEEKDAYS = ['一', '二', '三', '四', '五', '六', '日'];
 
-	const fill = (s: TeamSchedule | null) => {
+	const fill = (s: TeamSchedule | null, discardDraft = false) => {
 		schedule = s;
-		if (!s) return;
+		saveConflict = false;
+		if (!s) {
+			if (!discardDraft) return;
+			freq = 'weekly';
+			weekday = (new Date().getDay() + 6) % 7;
+			day = Math.min(new Date().getDate(), 28);
+			time = '09:00';
+			return;
+		}
 		freq = s.freq;
 		time = s.time;
 		if (s.weekday !== null) weekday = s.weekday;
@@ -63,14 +72,19 @@
 			await fn();
 		} catch (error) {
 			// On a save conflict keep the unsaved draft; never reapply it to a different schedule.
-			if (['resume', 'pause', 'remove'].includes(key) && (error as { status?: number })?.status === 409) {
-				await getTeamSchedule(localStorage.token, team.id).then(({ schedule }) => fill(schedule), () => {});
+			if ((error as { status?: number })?.status === 409) {
+				if (key === 'save') saveConflict = true;
+				else if (['resume', 'pause', 'remove'].includes(key))
+					await getTeamSchedule(localStorage.token, team.id).then(({ schedule }) => fill(schedule), () => {});
 			}
 			toast.error(`${(error as Error)?.message ?? error}`);
 		} finally {
 			busy = '';
 		}
 	};
+
+	const discardAndReload = () =>
+		run('reload', async () => fill((await getTeamSchedule(localStorage.token, team.id)).schedule, true));
 
 	const again = (autoStart: boolean) =>
 		run(autoStart ? 'start' : 'review', async () => {
@@ -87,7 +101,10 @@
 	const save = () =>
 		run('save', async () => {
 			const input = {
-				schedule_id: schedule?.schedule_id ?? null, freq, time, enabled: true,
+				...(schedule
+					? { schedule_id: schedule.schedule_id, rule_revision: schedule.rule_revision, tz: schedule.tz }
+					: { schedule_id: null }),
+				freq, time, enabled: true,
 				weekday: freq === 'weekly' ? weekday : null, day: freq === 'monthly' ? day : null
 			};
 			fill((await setTeamSchedule(localStorage.token, team.id, input)).schedule);
@@ -104,8 +121,8 @@
 	const remove = () =>
 		run('remove', async () => {
 			if (!schedule) return;
-			await deleteTeamSchedule(localStorage.token, team.id, schedule.schedule_id);
-			schedule = null;
+			await deleteTeamSchedule(localStorage.token, team.id, schedule.schedule_id, schedule.rule_revision);
+			fill(null, true);
 			toast.success('已取消定时');
 		});
 
@@ -234,11 +251,20 @@
 					</div>
 				{/if}
 			</div>
+			{#if saveConflict}
+				<div class="mt-3 text-xs" role="status">
+					此次未保存，草稿仍在。请先核对最新定时。
+					<button type="button" class="tm-btn-ghost" disabled={!!busy} data-team-schedule-reload
+						on:click={discardAndReload}>
+						放弃草稿，载入最新定时
+					</button>
+				</div>
+			{/if}
 			<div class="mt-3 flex flex-wrap items-center gap-2">
 				<button
 					type="button"
 					class="tm-btn-primary"
-					disabled={!!busy || !time}
+					disabled={!!busy || !time || saveConflict}
 					on:click={save}
 					data-team-schedule-save>{busy === 'save' ? '保存中…' : active ? '保存' : schedule ? '保存并开启' : '开启定时'}</button
 				>

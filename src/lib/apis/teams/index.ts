@@ -357,6 +357,7 @@ export type Team = {
 export type TeamScheduleFreq = 'daily' | 'weekly' | 'monthly';
 export type TeamSchedule = {
 	schedule_id: string;
+	rule_revision: string;
 	team_id: string;
 	freq: TeamScheduleFreq;
 	/** "HH:MM" in ``tz`` */
@@ -375,8 +376,10 @@ export type TeamSchedule = {
 	/** 每天 09:00 / 每周一 09:00 / 每月 1 号 09:00 */
 	label: string;
 };
-export type TeamScheduleInput = {
-	schedule_id: string | null;
+export type TeamScheduleInput = (
+	| { schedule_id: null; rule_revision?: never }
+	| { schedule_id: string; rule_revision: string }
+) & {
 	freq: TeamScheduleFreq;
 	time: string;
 	weekday?: number | null;
@@ -1064,8 +1067,10 @@ export const setTeamScheduleEnabled = (token: string, teamId: string, scheduleId
 		enabled
 	});
 
-export const deleteTeamSchedule = (token: string, teamId: string, scheduleId: string) =>
-	request<{ ok: boolean }>(token, 'DELETE', `/${id(teamId)}/schedule?schedule_id=${id(scheduleId)}`);
+export const deleteTeamSchedule = (token: string, teamId: string, scheduleId: string, ruleRevision: string) =>
+	request<{ ok: boolean }>(
+		token, 'DELETE', `/${id(teamId)}/schedule?schedule_id=${id(scheduleId)}&rule_revision=${id(ruleRevision)}`
+	);
 
 export const listTeamSchedules = (token: string) =>
 	request<{ schedules: TeamScheduleListItem[] }>(token, 'GET', '/schedules');

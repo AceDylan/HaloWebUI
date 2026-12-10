@@ -260,7 +260,7 @@
 		const item = removingTeam;
 		removingTeam = null;
 		if (item) void teamAct(
-			item, 'remove', () => deleteTeamSchedule(localStorage.token, item.team_id, item.schedule_id), '已取消定时'
+			item, 'remove', () => deleteTeamSchedule(localStorage.token, item.team_id, item.schedule_id, item.rule_revision), '已取消定时'
 		);
 	};
 

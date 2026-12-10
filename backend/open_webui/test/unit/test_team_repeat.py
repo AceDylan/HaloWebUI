@@ -26,7 +26,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 import open_webui.config  # noqa: E402,F401  (runs the Alembic migrations)
 from open_webui.internal.db import engine  # noqa: E402
-from open_webui.models.agent_team_schedules import AgentTeamSchedules  # noqa: E402
+from open_webui.models.agent_team_schedules import AgentTeamSchedules, rule_revision  # noqa: E402
 from open_webui.models.agent_teams import AgentTeams  # noqa: E402
 from open_webui.routers import teams as teams_router  # noqa: E402
 from open_webui.utils import agent_teams as teams_utils  # noqa: E402
@@ -162,7 +162,8 @@ def test_schedule_routes_validate_list_and_go_with_the_team(hermes):
     assert [s["team"]["id"] for s in listed] == [source.id]
     assert _client("u2").get("/api/v1/teams/schedules").json()["schedules"] == []
     paused = client.put(f"/api/v1/teams/{source.id}/schedule",
-                        json={"schedule_id": schedule["schedule_id"], "freq": "weekly", "time": "09:00",
+                        json={"schedule_id": schedule["schedule_id"], "rule_revision": schedule["rule_revision"],
+                              "freq": "weekly", "time": "09:00",
                               "weekday": 0, "enabled": False}).json()["schedule"]
     assert paused["enabled"] is False and paused["next_run_at"] is None
     assert client.delete(f"/api/v1/teams/{source.id}").status_code == 200
@@ -173,7 +174,8 @@ def test_toggle_uses_current_rule_and_refuses_cancelled_or_replaced_schedule(her
     client = _client("u1")
     route = f"/api/v1/teams/{_source().id}/schedule"
     old = client.put(route, json={"schedule_id": None, "freq": "daily", "time": "09:00"}).json()["schedule"]
-    new = client.put(route, json={"schedule_id": old["schedule_id"], "freq": "weekly", "time": "17:30", "weekday": 3,
+    new = client.put(route, json={"schedule_id": old["schedule_id"], "rule_revision": old["rule_revision"],
+                                  "freq": "weekly", "time": "17:30", "weekday": 3,
                                   "tz": "Asia/Tokyo"}).json()["schedule"]
     assert new["schedule_id"] == old["schedule_id"]
     args = {"schedule_id": old["schedule_id"]}
@@ -187,7 +189,7 @@ def test_toggle_uses_current_rule_and_refuses_cancelled_or_replaced_schedule(her
     assert (next_at.weekday(), next_at.hour, next_at.minute) == (3, 17, 30)
     assert client.patch(route, json={**args, "enabled": True}).json()["schedule"] == resumed
 
-    assert client.delete(route, params=args).status_code == 200
+    assert client.delete(route, params={**args, "rule_revision": resumed["rule_revision"]}).status_code == 200
     assert client.patch(route, json={**args, "enabled": True}).status_code == 409
     assert client.get(route).json()["schedule"] is None
     replacement = client.put(route, json={"schedule_id": None, "freq": "daily", "time": "10:00"}).json()["schedule"]
@@ -202,9 +204,10 @@ def test_stale_rule_edits_and_cancels_do_not_touch_a_replacement_or_its_receipts
     source = _source(uid)
     route = f"/api/v1/teams/{source.id}/schedule"
     old_rule = {"schedule_id": None, "freq": "daily", "time": "09:00"}
-    old = client.put(route, json=old_rule).json()["schedule"]["schedule_id"]
-    assert client.delete(route, params={"schedule_id": old}).status_code == 200
-    stale_edit = {**old_rule, "schedule_id": old}
+    old = client.put(route, json=old_rule).json()["schedule"]
+    seen = {"schedule_id": old["schedule_id"], "rule_revision": old["rule_revision"]}
+    assert client.delete(route, params=seen).status_code == 200
+    stale_edit = {**old_rule, **seen}
     assert client.put(route, json=stale_edit).status_code == 409
     assert client.get(route).json()["schedule"] is None  # do not resurrect it
 
@@ -212,14 +215,14 @@ def test_stale_rule_edits_and_cancels_do_not_touch_a_replacement_or_its_receipts
     replacement = client.put(route, json=rule).json()["schedule"]
     new = replacement["schedule_id"]
     due = replacement["next_run_at"]
-    assert new != old and AgentTeamSchedules.claim(new, due, due + 60)
+    assert new != old["schedule_id"] and AgentTeamSchedules.claim(new, due, due + 60)
     before = client.get(route).json()
     receipts = AgentTeamSchedules.histories(uid)
     assert len(receipts[new]) == 1
     assert client.put(route, json=old_rule).status_code == 409  # stale empty form, not an update
     assert client.put(route, json={"freq": "daily", "time": "07:30"}).status_code == 422
     assert client.put(route, json=stale_edit).status_code == 409
-    assert client.delete(route, params={"schedule_id": old}).status_code == 409
+    assert client.delete(route, params=seen).status_code == 409
     assert client.delete(route).status_code == 422  # unqualified deletion is unsafe
     assert _client("other").delete(route, params={"schedule_id": new}).status_code == 404
     assert client.get(route).json() == before and AgentTeamSchedules.histories(uid) == receipts
@@ -247,6 +250,56 @@ def test_two_empty_forms_do_not_replace_each_others_new_rule(hermes):
     assert _client(uid).get(route).json()["schedule"] == winner and hermes == []
 
 
+def test_same_schedule_two_timing_edits_have_one_winner_and_a_stale_cancel_cannot_delete_it(hermes):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    uid = "sched-edit-race"
+    source, saved = _schedule(uid, 7000)
+    route = f"/api/v1/teams/{source.id}/schedule"
+    client = _client(uid)
+    both_ready = Barrier(2)
+
+    def submit(at):
+        device = _client(uid)
+        shown = device.get(route).json()["schedule"]
+        precondition = {"schedule_id": shown["schedule_id"], "rule_revision": shown["rule_revision"]}
+        both_ready.wait(timeout=5)
+        return device.put(route, json={**precondition, "freq": "daily", "time": at}), precondition
+
+    assert AgentTeamSchedules.claim(saved.id, 7000, 8000)
+    receipts = AgentTeamSchedules.histories(uid)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(submit, ["08:30", "19:45"]))
+    assert sorted(response.status_code for response, _ in results) == [200, 409]
+    winner = next(response.json()["schedule"] for response, _ in results if response.status_code == 200)
+    stale = results[0][1]
+    assert client.delete(route, params=stale).status_code == 409
+    assert client.get(route).json()["schedule"] == winner and AgentTeamSchedules.histories(uid) == receipts
+
+
+def test_runtime_updates_do_not_invalidate_an_edit_but_a_pause_does(hermes):
+    uid = "sched-runtime"
+    source, saved = _schedule(uid, 7000)
+    route = f"/api/v1/teams/{source.id}/schedule"
+    client = _client(uid)
+    before = client.get(route).json()["schedule"]
+    edit = {"schedule_id": saved.id, "rule_revision": before["rule_revision"], "freq": "daily", "time": "11:25"}
+    assert AgentTeamSchedules.claim(saved.id, 7000, 8000)
+    AgentTeamSchedules.finish(saved.id, 7000, 8000, "skipped", "another run", last_run_at=7000)
+    assert client.get(route).json()["schedule"]["rule_revision"] == before["rule_revision"]
+    fresh = client.put(route, json=edit).json()["schedule"]
+    assert (fresh["time"], fresh["last_run_at"], fresh["last_error"]) == ("11:25", 7000, "another run")
+    paused = client.patch(route, json={"schedule_id": saved.id, "enabled": False}).json()["schedule"]
+    assert paused["rule_revision"] != fresh["rule_revision"]
+    assert client.put(route, json={**edit, "rule_revision": fresh["rule_revision"]}).status_code == 409
+    assert client.put(route, json={"schedule_id": saved.id, "freq": "daily", "time": "07:15"}).status_code == 409
+    assert client.delete(route, params={"schedule_id": saved.id}).status_code == 409
+    assert client.get(route).json()["schedule"] == paused
+    receipt, = AgentTeamSchedules.histories(uid)[saved.id]
+    assert receipt["outcome"] == "skipped" and receipt["detail"] == "another run"
+
+
 def test_resume_recalculates_when_another_device_changes_the_rule_before_update(hermes, monkeypatch):
     client = _client("u1")
     source = _source()
@@ -258,7 +311,8 @@ def test_resume_recalculates_when_another_device_changes_the_rule_before_update(
 
     def concurrent_edit(snapshot, after):
         if not attempted:
-            AgentTeamSchedules.save_rule("u1", source.id, paused["schedule_id"], freq="weekly", time="14:10", day=None,
+            AgentTeamSchedules.save_rule("u1", source.id, paused["schedule_id"], expected_revision=paused["rule_revision"],
+                                         freq="weekly", time="14:10", day=None,
                                          weekday=2, tz="Asia/Shanghai", enabled=False, next_run_at=None)
         attempted.append(snapshot.time)
         return calculate(snapshot, after)
@@ -458,7 +512,7 @@ def test_occurrence_history_bounded_and_removed_with_schedule(hermes):
     rows = AgentTeamSchedules.histories(schedule.user_id)[schedule.id]
     assert len(rows) == OCCURRENCE_LIMIT and rows[-1]["due_at"] == 6
     assert _client(schedule.user_id).delete(f"/api/v1/teams/{source.id}/schedule",
-                                            params={"schedule_id": schedule.id}).status_code == 200
+                                            params={"schedule_id": schedule.id, "rule_revision": rule_revision(schedule)}).status_code == 200
     with get_db() as db:
         assert not db.query(TeamScheduleOccurrence).filter_by(schedule_id=schedule.id).count()
 

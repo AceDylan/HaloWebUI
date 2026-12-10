@@ -156,6 +156,7 @@ class RepeatForm(BaseModel):
 class ScheduleForm(BaseModel):
     # Explicit null means "I saw no schedule". Older clients missing this precondition must reload.
     schedule_id: Optional[str] = Field(min_length=1, max_length=64)
+    rule_revision: Optional[str] = Field(default=None, min_length=64, max_length=64)
     freq: Literal["daily", "weekly", "monthly"]
     time: str = Field(min_length=5, max_length=5)
     # weekly: 0 = Monday … 6 = Sunday; monthly: 1-28
@@ -598,10 +599,10 @@ async def set_schedule(team_id: str, form: ScheduleForm, user=Depends(get_verifi
     except TeamsError as exc:
         _raise(exc)
     next_at = team_repeat.next_run_at(SimpleNamespace(**fields), time.time()) if form.enabled else None
-    schedule = AgentTeamSchedules.save_rule(user.id, team.id, form.schedule_id, **fields, enabled=form.enabled,
-                                           next_run_at=next_at, last_error=None)
+    schedule = AgentTeamSchedules.save_rule(user.id, team.id, form.schedule_id, expected_revision=form.rule_revision,
+                                           **fields, enabled=form.enabled, next_run_at=next_at)
     if schedule is None:
-        raise HTTPException(status_code=409, detail="定时已在别处变更，未保存。请刷新页面核对后再操作")
+        raise HTTPException(status_code=409, detail="无法确认定时规则与所见一致，未保存。请载入最新定时后核对")
     return {"schedule": team_repeat.public_schedule(schedule)}
 
 
@@ -624,10 +625,11 @@ async def set_schedule_enabled(team_id: str, form: ScheduleEnabledForm, user=Dep
 
 
 @router.delete("/{team_id}/schedule", dependencies=[Depends(_enabled)])
-async def delete_schedule(team_id: str, schedule_id: str, user=Depends(get_verified_user)):
+async def delete_schedule(team_id: str, schedule_id: str, rule_revision: Optional[str] = None,
+                          user=Depends(get_verified_user)):
     team = _own(team_id, user)
-    if not AgentTeamSchedules.delete_for_team(team.id, user.id, schedule_id):
-        raise HTTPException(status_code=409, detail="原定时已取消或被替换，未删除任何定时。请核对当前定时")
+    if not AgentTeamSchedules.delete_for_team(team.id, user.id, schedule_id, expected_revision=rule_revision):
+        raise HTTPException(status_code=409, detail="无法确认当前规则与所见一致，未取消定时。请重新载入后核对")
     return {"ok": True}
 
 

@@ -6,6 +6,8 @@ team's meta is rewritten whole by the live sync, which would undo a moved ``next
 and run the same occurrence twice.
 """
 
+import hashlib
+import json
 import time
 import uuid
 from typing import Optional
@@ -77,6 +79,25 @@ class AgentTeamScheduleModel(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+# Only user-editable state. A sweep advances next_run_at and writes receipts, not a new rule.
+_RULE_FIELDS = ("freq", "time", "weekday", "day", "tz", "enabled")
+
+
+def rule_revision(rule) -> str:
+    state = [getattr(rule, field) for field in _RULE_FIELDS]
+    return hashlib.sha256(json.dumps(state, separators=(",", ":")).encode()).hexdigest()
+
+
+def _matching_rule(query, revision):
+    """Match the actual fields again *in the mutation*, not just in this read (multi-worker)."""
+    if not revision:
+        return None
+    row = query.with_entities(*(getattr(AgentTeamSchedule, field) for field in _RULE_FIELDS)).first()
+    if row is None or rule_revision(row) != revision:
+        return None
+    return query.filter_by(**{field: getattr(row, field) for field in _RULE_FIELDS})
+
+
 class AgentTeamSchedulesTable:
     def get_for_team(self, team_id: str, user_id: str) -> Optional[AgentTeamScheduleModel]:
         with get_db() as db:
@@ -99,13 +120,16 @@ class AgentTeamSchedulesTable:
             return [AgentTeamScheduleModel.model_validate(row) for row in rows]
 
     def save_rule(
-        self, user_id: str, team_id: str, schedule_id: Optional[str], **fields
+        self, user_id: str, team_id: str, schedule_id: Optional[str], *,
+        expected_revision: Optional[str] = None, **fields
     ) -> Optional[AgentTeamScheduleModel]:
-        """Create only if absent, or edit only the instance the caller saw. Preserve run receipts."""
+        """Create only if absent, or edit only the same instance and rule the caller saw."""
         now = int(time.time())
         with get_db() as db:
             query = db.query(AgentTeamSchedule).filter_by(team_id=team_id, user_id=user_id)
             if schedule_id is None:
+                if expected_revision is not None:
+                    return None
                 row = AgentTeamSchedule(id=str(uuid.uuid4()), user_id=user_id, team_id=team_id,
                                         created_at=now, updated_at=now, **fields)
                 db.add(row)
@@ -118,7 +142,8 @@ class AgentTeamSchedulesTable:
                     raise
             else:
                 query = query.filter_by(id=schedule_id)
-                if not query.update({**fields, "updated_at": now}, synchronize_session=False):
+                seen = _matching_rule(query, expected_revision)
+                if seen is None or not seen.update({**fields, "updated_at": now}, synchronize_session=False):
                     return None
                 row = query.one()
             result = AgentTeamScheduleModel.model_validate(row)
@@ -213,12 +238,16 @@ class AgentTeamSchedulesTable:
             db.query(AgentTeamSchedule).filter_by(id=schedule_id).update(fields, synchronize_session=False)
             db.commit()
 
-    def delete_for_team(self, team_id: str, user_id: str, schedule_id: Optional[str] = None) -> bool:
+    def delete_for_team(self, team_id: str, user_id: str, schedule_id: Optional[str] = None,
+                        *, expected_revision: Optional[str] = None) -> bool:
         with get_db() as db:
             query = db.query(AgentTeamSchedule).filter_by(team_id=team_id, user_id=user_id)
             if schedule_id is None:  # internal cleanup when deleting the source team itself
                 schedule_id = query.with_entities(AgentTeamSchedule.id).scalar()
-            if schedule_id is None or not query.filter_by(id=schedule_id).delete(synchronize_session=False):
+                seen = query.filter_by(id=schedule_id)
+            else:
+                seen = _matching_rule(query.filter_by(id=schedule_id), expected_revision)
+            if seen is None or not seen.delete(synchronize_session=False):
                 return False
             # For SQLite hosts without FK cascades. Only ever delete receipts of the matched row.
             db.query(TeamScheduleOccurrence).filter_by(schedule_id=schedule_id).delete(synchronize_session=False)

@@ -19,12 +19,18 @@ class Gateway:
         self.stop_code = 202
         self.status = (200, {"status": "running"})
         self.requests = []
+        self.after_stop = []  # what GET says next, one per poll; then `status`
+        self.launches = []  # answers to POST /runs before the one that works
+        self.launch_gate = None
 
     class Response:
-        def __init__(self, status, body):
-            self.status, self.body = status, body
+        def __init__(self, status, body, gate=None):
+            self.status, self.body, self.gate = status, body, gate
+            self.headers = {}
 
         async def __aenter__(self):
+            if self.gate is not None:
+                await self.gate.wait()
             return self
 
         async def __aexit__(self, *_):
@@ -42,7 +48,9 @@ class Gateway:
     def post(self, url, **_):
         self.requests.append(("POST", url))
         if url.endswith("/runs"):
-            return self.Response(200, {"run_id": "run-first"})
+            if self.launches:
+                return self.Response(self.launches.pop(0), {})
+            return self.Response(200, {"run_id": "run-first"}, self.launch_gate)
         assert url.endswith("/runs/run-first/stop")
         if self.stop_code is None:
             raise asyncio.TimeoutError
@@ -59,13 +67,15 @@ class Gateway:
             return resp
         assert url.endswith("/runs/run-first")
         self.resume_poll.set()
-        return self.Response(*self.status)
+        return self.Response(*(self.after_stop.pop(0) if self.after_stop else self.status))
 
 
 def install(monkeypatch, tmp_path):
     gateway = Gateway()
     user = SimpleNamespace(id="stop-owner", role="user", settings=None)
     monkeypatch.setattr(agent, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(agent, "STOP_CONFIRM_SECONDS", 0.3)
+    monkeypatch.setattr(agent, "STOP_POLL_SECONDS", 0.01)
     monkeypatch.setattr(agent, "get_event_emitter", lambda *_: AsyncMock())
     monkeypatch.setattr(agent, "get_event_call", lambda *_: AsyncMock())
     monkeypatch.setattr(agent, "_schedule_completion_webhook", lambda *_: None)
@@ -192,4 +202,86 @@ def test_local_brief_can_stop_before_any_remote_launch(monkeypatch, tmp_path):
         assert (await tasks.stop_task(tid))["outcome"] == "stopped"
         await asyncio.wait_for(worker, 2)
         assert not gateway.requests and Chats.get_message_by_id_and_message_id(cid, "m")["stoppedByUser"]
+    asyncio.run(scenario())
+
+
+def test_one_press_follows_hermes_from_stopping_to_cancelled(monkeypatch, tmp_path):
+    """POST /stop and the first polls only say "stopping"; that is the normal case, not a doubt."""
+    async def scenario():
+        gateway, user, cid = install(monkeypatch, tmp_path)
+        monkeypatch.setattr(agent, "STOP_CONFIRM_SECONDS", 5)
+        tid = await start(user, cid, gateway)
+        worker = tasks.get_task(tid)
+        gateway.after_stop = [(200, {"run_id": "run-first", "status": "stopping"})] * 3
+        gateway.status = (200, {"run_id": "run-first", "status": "cancelled"})
+        result = await inbox(user, cid, tid)
+        assert result["outcome"] == "stopped" and result["stopped"]
+        assert sum(url.endswith("/stop") for _, url in gateway.requests) == 1
+        await asyncio.wait_for(worker, 2)
+        assert Chats.get_message_by_id_and_message_id(cid, "m")["stoppedByUser"]
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("patient", [True, False])
+def test_stop_pressed_while_launching_reaches_the_run_once_it_is_known(monkeypatch, tmp_path, patient):
+    async def scenario():
+        gateway, user, cid = install(monkeypatch, tmp_path)
+        gateway.launch_gate = asyncio.Event()
+        gateway.status = (200, {"run_id": "run-first", "status": "cancelled"})
+        monkeypatch.setattr(agent, "STOP_CONFIRM_SECONDS", 5 if patient else 0.05)
+        tid = (await launch(user, cid))["task_id"]
+        worker = tasks.get_task(tid)
+        while not gateway.requests:
+            await asyncio.sleep(0)
+        press = asyncio.create_task(tasks.stop_task(tid))
+        if not patient:  # the launch outlives the press: still owed, never reported as stopped
+            assert (await press) == {"status": False, "outcome": "unconfirmed"}
+        else:
+            await asyncio.sleep(0.02)
+        assert not any(url.endswith("/stop") for _, url in gateway.requests)
+        gateway.launch_gate.set()
+        if patient:
+            assert (await asyncio.wait_for(press, 2)) == {"status": True, "outcome": "stopped"}
+        await asyncio.wait_for(worker, 2)
+        assert ("POST", "http://fake/v1/runs/run-first/stop") in gateway.requests
+        assert Chats.get_message_by_id_and_message_id(cid, "m")["stoppedByUser"]
+        assert cid not in agent._load_inflight()
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("answer,launched", [(429, False), (503, False), (504, True)])
+def test_stop_between_launch_attempts(monkeypatch, tmp_path, answer, launched):
+    """Refused so far: nothing to stop, close the reply now. An ambiguous answer may have
+    started a run: learn its id first, then stop it."""
+    async def scenario():
+        gateway, user, cid = install(monkeypatch, tmp_path)
+        gateway.launches = [answer]
+        gateway.status = (200, {"run_id": "run-first", "status": "cancelled"})
+        monkeypatch.setattr(agent, "STOP_CONFIRM_SECONDS", 5)
+        monkeypatch.setattr(agent, "_retry_after_seconds", lambda *_: 0.1 if launched else 30)
+        tid = (await launch(user, cid))["task_id"]
+        worker = tasks.get_task(tid)
+        while gateway.launches:
+            await asyncio.sleep(0)
+        assert (await asyncio.wait_for(tasks.stop_task(tid), 2))["outcome"] == "stopped"
+        await asyncio.wait_for(worker, 2)
+        posts = [url for method, url in gateway.requests if method == "POST"]
+        assert len(posts) == (3 if launched else 1) and posts[-1].endswith("/stop") is launched
+        final = Chats.get_message_by_id_and_message_id(cid, "m")
+        assert final["done"] and final["stoppedByUser"] and not final.get("error")
+    asyncio.run(scenario())
+
+
+def test_stopped_run_hermes_no_longer_knows_does_not_generate_forever(monkeypatch):
+    async def scenario():
+        gateway = Gateway()
+        monkeypatch.setattr(agent.aiohttp, "ClientSession", lambda **_: gateway)
+        monkeypatch.setattr(agent, "STOP_LOST_SECONDS", 0.05)
+        monkeypatch.setattr(agent, "_recovery_delay", lambda _: 0.02)
+        gateway.status = (404, {})
+        control = agent._RunStop("c", pending=True)
+        outcome = await asyncio.wait_for(
+            agent._await_run_outcome("http://fake/v1", {}, "run-first", stop_control=control), 2)
+        assert outcome == {"status": "lost"}
+        assert len(gateway.requests) > 1  # a passing 404 is not enough
     asyncio.run(scenario())

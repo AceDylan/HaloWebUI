@@ -1854,6 +1854,16 @@ def _forget_inflight(chat_id: str, run_id) -> None:
 TERMINAL_RUN_STATUSES = {"completed", "failed", "cancelled", "interrupted"}
 
 
+# How long a stop waits for hermes to wind the run down. POST /stop only answers "stopping":
+# the status turns "cancelled" once the agent leaves its current step. Below the browser's
+# 12 s request timeout, the final save included.
+STOP_CONFIRM_SECONDS = 8
+STOP_POLL_SECONDS = 0.3
+# A run hermes has had no record of for this long is gone; a requested stop must not keep
+# its reply "generating" forever.
+STOP_LOST_SECONDS = 60
+
+
 class _RunStop:
     """One control per local task, bound once to its actual upstream run.
     Never resolve a stop through a chat's current run (which can change).
@@ -1861,40 +1871,65 @@ class _RunStop:
 
     def __init__(self, chat_id, pending=False):
         self.chat_id = chat_id
-        self.pending = pending
+        self.asked = asyncio.Event()
+        if pending:
+            self.asked.set()
         self.target = None
         self.worker = None
+        self.launching = False
+        self.settled = asyncio.Event()  # the launch was answered: bound to a run, or over
         self.outcome = None
         self.terminal = None
         self.lock = asyncio.Lock()
         self.saved = asyncio.Event()
+        self._late = None
+
+    @property
+    def pending(self):
+        return self.asked.is_set()
+
+    def launch(self):
+        """POST /runs goes out: until it answers, nobody knows whether remote work exists."""
+        self.launching = True
 
     def bind(self, base_url, headers, run_id):
+        late = self.launching and self.pending
         self.target = (base_url, headers, run_id)
         self.worker = asyncio.current_task()
+        self.launching = False
+        self.settled.set()
+        if late:  # pressed while the run was being launched: carry it out now
+            self._late = asyncio.create_task(self.request())
 
     def finish(self, status):
         # Terminal processing may itself await media storage / DB writes:
         # a racing GET must never interrupt it or replace its result.
         self.terminal = status
         self.worker = None
+        self.launching = False
+        self.settled.set()
+
+    def _running(self):
+        return self.worker is not None and not self.worker.done() and not self.terminal
 
     async def request(self):
         async with self.lock:
-            if self.worker is not None and not self.worker.done() and not self.terminal:
+            deadline = time.monotonic() + STOP_CONFIRM_SECONDS
+            if self.launching:
+                self.asked.set()
+                try:
+                    await asyncio.wait_for(self.settled.wait(), STOP_CONFIRM_SECONDS)
+                except TimeoutError:
+                    return "unconfirmed"  # still owed: bind() carries it out
+            if self._running():
+                self.asked.set()
                 if self.target is None:
                     # Still preparing the local brief; no POST /runs has begun.
-                    self.pending = True
                     body = {"status": "cancelled"}
                 else:
-                    base_url, headers, run_id = self.target
-                    if not self.pending:
-                        self.pending = True
-                        record = _load_inflight().get(self.chat_id)
-                        if isinstance(record, dict) and record.get("run_id") == run_id:
-                            _remember_inflight(self.chat_id, {**record, "stop_pending": True})
-                    body = await _stop_and_check(base_url, headers, run_id)
-                if self.worker is not None and not self.worker.done() and body is not None:
+                    self._remember()
+                    body = await self._wind_down(deadline)
+                if self._running() and body is not None:
                     # Wake the existing stream/poller with the authoritative
                     # outcome. It alone persists the stopped reply or the
                     # normal output/error if it finished before the stop.
@@ -1911,27 +1946,39 @@ class _RunStop:
                 return "stopped"
             return "ended" if self.terminal in TERMINAL_RUN_STATUSES else "unconfirmed"
 
+    def _remember(self):
+        record = _load_inflight().get(self.chat_id)
+        if (isinstance(record, dict) and record.get("run_id") == self.target[2]
+                and not record.get("stop_pending")):
+            _remember_inflight(self.chat_id, {**record, "stop_pending": True})
 
-async def _stop_and_check(base_url, headers, run_id):
-    """A POST (even 200/202) need only acknowledge dispatch. Even after a lost
-    POST reply the exact run's GET can prove what actually happened."""
-    try:
-        timeout = aiohttp.ClientTimeout(total=4)
-        async with aiohttp.ClientSession(trust_env=True, timeout=timeout) as session:
-            async with session.post(f"{base_url}/runs/{run_id}/stop", json={},
-                                    headers=headers, ssl=AIOHTTP_CLIENT_SESSION_SSL):
-                pass
-    except Exception as e:
-        log.debug("Hermes stop request for %s: %r", run_id, e)
-    try:
-        async with asyncio.timeout(4):
-            code, body = await _fetch_run_status(base_url, headers, run_id)
-    except TimeoutError:
+    async def _wind_down(self, deadline):
+        """Ask hermes to stop this run and follow it to its end. Its terminal status, or None
+        when the worker heard the end first or it could not be confirmed in time.
+        Even after a lost POST reply the exact run's GET can prove what actually happened."""
+        base_url, headers, run_id = self.target
+        try:
+            timeout = aiohttp.ClientTimeout(total=4)
+            async with aiohttp.ClientSession(trust_env=True, timeout=timeout) as session:
+                async with session.post(f"{base_url}/runs/{run_id}/stop", json={},
+                                        headers=headers, ssl=AIOHTTP_CLIENT_SESSION_SSL):
+                    pass
+        except Exception as e:
+            log.debug("Hermes stop request for %s: %r", run_id, e)
+        while self._running():
+            try:
+                async with asyncio.timeout(max(0.5, min(4, deadline - time.monotonic()))):
+                    code, body = await _fetch_run_status(base_url, headers, run_id)
+            except TimeoutError:
+                return None
+            if code is None or not 200 <= code < 300 or not _matches_run(body, run_id):
+                return None
+            if str(body.get("status")) in TERMINAL_RUN_STATUSES:
+                return body
+            if time.monotonic() + STOP_POLL_SECONDS >= deadline:
+                return None
+            await asyncio.sleep(STOP_POLL_SECONDS)
         return None
-    if (code is not None and 200 <= code < 300 and _matches_run(body, run_id)
-            and str(body.get("status")) in TERMINAL_RUN_STATUSES):
-        return body
-    return None
 
 
 def _matches_run(body, run_id):
@@ -1995,19 +2042,25 @@ async def _await_run_outcome(
     when hermes no longer knows the run (it restarted without a durable
     record, or forgot it) and ``{"status": "timeout"}`` after `max_seconds`.
     An unreachable gateway (restarting) is waited out like a running run.
-    A pending explicit stop keeps its handle, even after a 404 or deadline;
-    only an upstream terminal state may settle it.
+    A pending explicit stop keeps its handle past a passing 404 or the deadline;
+    only an upstream terminal state, or hermes having no record of the run for
+    STOP_LOST_SECONDS, may settle it.
     ``on_approval(event)`` is awaited for an approval the run is blocked on."""
     max_seconds = HERMES_AGENT_RECOVERY_MAX_SECONDS if max_seconds is None else max_seconds
     deadline = time.time() + max_seconds
     attempt = 0
     announced = False
     answered_approvals = set()
+    unknown_since = None
     while True:
         status_code, body = await _fetch_run_status(base_url, headers, run_id)
         stop_pending = stop_control is not None and stop_control.pending
-        if status_code == 404 and not stop_pending:
-            return {"status": "lost"}
+        if status_code == 404:
+            unknown_since = unknown_since or time.monotonic()
+            if not stop_pending or time.monotonic() - unknown_since >= STOP_LOST_SECONDS:
+                return {"status": "lost"}
+        else:
+            unknown_since = None
         if status_code is not None and 200 <= status_code < 300 and _matches_run(body, run_id):
             status = str(body.get("status") or "")
             if status in TERMINAL_RUN_STATUSES:
@@ -2681,7 +2734,8 @@ async def run_hermes_agent(request, form_data, user, metadata, model, events, ta
             if finalized:
                 return
             finalized = True
-            stop_control.worker = None
+            if not stop_control.terminal:
+                stop_control.finish("completed" if successful else "failed")
             mapped_for_log = _map_usage(usage) or {}
             log.info(
                 "hermes run finished chat=%s run=%s model=%s dispatch=%s took=%.1fs outcome=%s "
@@ -2906,8 +2960,25 @@ async def run_hermes_agent(request, form_data, user, metadata, model, events, ta
             run_payload = await _studio_prep_brief(run_payload, metadata, user, _emit_status)
 
             # Until the create response gives us its exact run ID, we cannot
-            # know whether a lost/slow POST launched remote work. Fail closed.
-            stop_control.worker = None
+            # know whether a lost/slow POST launched remote work. A stop pressed
+            # now is kept and carried out once the run is known.
+            stop_control.launch()
+            maybe_started = False  # an attempt may have reached hermes without an answer
+
+            async def _wait_to_retry(delay) -> bool:
+                """Pause before the next attempt. True when a stop closed the reply instead:
+                every attempt so far was refused, so there is no run to stop."""
+                if maybe_started:
+                    await asyncio.sleep(delay)
+                    return False
+                try:
+                    await asyncio.wait_for(stop_control.asked.wait(), delay)
+                except TimeoutError:
+                    return False
+                stop_control.finish("cancelled")
+                await _finalize(stopped=True)
+                return True
+
             timeout = aiohttp.ClientTimeout(total=None, connect=30, sock_read=120)
             start_headers = {
                 **headers,
@@ -2937,7 +3008,10 @@ async def run_hermes_agent(request, form_data, user, metadata, model, events, ta
                                     False,
                                     action="hermes_start_retry",
                                 )
-                                await asyncio.sleep(delay)
+                                # 429 and 503 are hermes refusing; a proxy's 502/504 is not
+                                maybe_started = maybe_started or resp.status not in (429, 503)
+                                if await _wait_to_retry(delay):
+                                    return
                                 continue
                             if resp.status >= 400:
                                 body = await resp.text()
@@ -2947,7 +3021,7 @@ async def run_hermes_agent(request, form_data, user, metadata, model, events, ta
                                 return
                             run_data = await resp.json()
                             break
-                    except (aiohttp.ClientConnectionError, asyncio.TimeoutError):
+                    except (aiohttp.ClientConnectionError, asyncio.TimeoutError) as e:
                         # The gateway is restarting (or the answer was lost):
                         # the same key makes the re-post replay, never a
                         # second run.
@@ -2962,7 +3036,9 @@ async def run_hermes_agent(request, form_data, user, metadata, model, events, ta
                             False,
                             action="hermes_start_retry",
                         )
-                        await asyncio.sleep(delay)
+                        maybe_started = maybe_started or not isinstance(e, aiohttp.ClientConnectorError)
+                        if await _wait_to_retry(delay):
+                            return
                 if attempt:
                     await _emit_status("Hermes 已开始执行", True, action="hermes_start_retry")
                 run_id = run_data.get("run_id")

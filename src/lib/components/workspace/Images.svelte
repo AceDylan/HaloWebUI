@@ -2304,7 +2304,7 @@
 										? '入图库中'
 										: runView.save === 'failed'
 											? '没存进图库'
-											: runView.save === 'handled' ? '已处理过入库' : '已入图库',
+											: runView.save === 'handled' ? '已入过图库' : '已入图库',
 						lamp: chamberTone,
 						tone: chamberTone === 'attention' ? 'attention' : 'hue'
 					},
@@ -2316,7 +2316,7 @@
 								? `在等 ${runView.model || '模型'} 出图`
 								: runView.render === 'failed'
 									? runView.error
-									: `出了 ${generatedImages.length} 张${runView.save === 'done' ? '，已存进图库' : runView.save === 'handled' ? '，保留图库后续改动' : ''}`,
+									: `出了 ${generatedImages.length} 张${runView.save === 'done' ? '，已存进图库' : runView.save === 'handled' ? '，之前已入过图库' : ''}`,
 						wide: true,
 						live: runView.render === 'active',
 						...(runView.render === 'failed' ? { tone: 'attention' } : {}),

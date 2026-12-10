@@ -65,7 +65,7 @@
 	let detail: AnswerDetail | null = null;
 	let run: AnswerRun | null = null;
 	let loadError = '';
-	let stopWatch = '';
+	let stopWatch: { executionId: string; message: string } | null = null;
 	let busy = false;
 	let showMenu = false;
 	let showDelete = false;
@@ -217,9 +217,9 @@
 			detail = res;
 			run = res.run;
 			loadError = '';
-			if (!res.running && res.run?.status && !isLive(res.run?.status)) stopWatch = '';
+			if (!res.running || res.run?.executionId !== stopWatch?.executionId) stopWatch = null;
 		} catch (e: any) {
-			if (e?.status === 404) stopWatch = '';
+			if (e?.status === 404) stopWatch = null;
 			if (!stopWatch) loadError = e?.status === 404 ? '这条精答不存在或已删除' : e?.message || '加载失败';
 		}
 	};
@@ -281,19 +281,35 @@
 	};
 	const stop = async () => {
 		if (busy) return;
+		const executionId = run?.executionId;
 		busy = true;
 		try {
-			const res = await stopAnswer(localStorage.token, chatId);
+			if (!executionId) {
+				toast.warning('缺少本次执行标识，请刷新后再停止');
+				await load();
+				return;
+			}
+			const res = await stopAnswer(localStorage.token, chatId, executionId);
+			if (run?.executionId !== executionId) {
+				await load();
+				return;
+			}
 			detail = res;
 			run = res.run;
 			const notice = stopNotice(res, res.run?.status);
-			stopWatch = notice.pending ? notice.message : '';
+			stopWatch = notice.pending ? { executionId, message: notice.message } : null;
 			if (notice.stopped) toast.success(notice.message);
 			else toast.info(notice.message);
-		} catch {
-			// A dropped response can follow a successful cancellation. Never replay automatically.
-			stopWatch = '尚未确认停止，正在核对状态';
-			toast.warning(stopWatch);
+		} catch (e: unknown) {
+			const status = e && typeof e === 'object' && 'status' in e ? e.status : undefined;
+			if (status === 409 || status === 422) {
+				toast.warning('精答已变化，请查看最新状态再决定是否停止');
+				stopWatch = null;
+				await load();
+			} else if (executionId) {
+				stopWatch = { executionId, message: '尚未确认停止，正在核对状态' };
+				toast.warning(stopWatch.message);
+			}
 		} finally {
 			busy = false;
 		}
@@ -482,7 +498,7 @@
 						</div>
 					</svelte:fragment>
 					<span slot="status" data-answer-status={drawing ? 'drawing' : run.status}
-						><StatusChip status={chipStatus} label={stopWatch || statusText} size="sm" /></span
+						><StatusChip status={chipStatus} label={(stopWatch && stopWatch.executionId === run?.executionId ? stopWatch.message : '') || statusText} size="sm" /></span
 					>
 					<svelte:fragment slot="facts">
 						{#if run.context?.text || run.origin?.chatId || run.files?.length}

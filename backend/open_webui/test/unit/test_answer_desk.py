@@ -754,11 +754,16 @@ def test_stop_then_retry_answers_again_with_the_same_assistant(env):
             await asyncio.sleep(0.02)
             if (desk.LIVE[detail["id"]].run["answer"]["content"]):
                 break
-        stopped = await api.stop_answer(detail["id"], USER)
+        stopped = await api.stop_answer(detail["id"], api.StopForm(execution_id=detail["run"]["executionId"]), USER)
         assert stopped["run"]["status"] == "stopped" and stopped["run"]["answer"]["status"] == "stopped"
         env.state["delay"] = 0.0
         planner_calls = sum(1 for _, m in env.calls if _is_plan(m))
-        await api.retry_answer(env.request, detail["id"], USER)
+        retry = await api.retry_answer(env.request, detail["id"], USER)
+        assert retry["run"]["id"] == detail["run"]["id"]
+        assert retry["run"]["executionId"] != detail["run"]["executionId"]
+        with pytest.raises(HTTPException) as stale:
+            await api.stop_answer(detail["id"], api.StopForm(execution_id=detail["run"]["executionId"]), USER)
+        assert stale.value.status_code == 409
         await _settle(detail["id"])
         assert sum(1 for _, m in env.calls if _is_plan(m)) == planner_calls  # not dispatched again
         return detail["id"]
@@ -1338,7 +1343,7 @@ def test_a_retry_after_the_assistants_model_is_gone_goes_to_the_dispatchers_mode
             await asyncio.sleep(0.02)
             if desk.LIVE[detail["id"]].run["answer"]["content"]:
                 break
-        await api.stop_answer(detail["id"], USER)
+        await api.stop_answer(detail["id"], api.StopForm(execution_id=detail["run"]["executionId"]), USER)
         env.state["delay"] = 0.0
         # the assistant's model goes away before the retry
         _without_deepseek(monkeypatch)
@@ -1353,3 +1358,35 @@ def test_a_retry_after_the_assistants_model_is_gone_goes_to_the_dispatchers_mode
     assert [model for model, _ in env.calls] == ["conn.gpt-chat"]  # not dispatched again; the dispatcher's model answers
     assert env.calls[0][1][0] == {"role": "system", "content": LAWYER_PROMPT}
     assert run["assistant"]["saved"] is False and "已不可用" in run["plan"]["note"]
+
+
+def test_slow_vault_lookup_does_not_block_loop_or_admit_duplicate(env, monkeypatch):
+    import threading
+
+    async def scenario():
+        loop = asyncio.get_running_loop()
+        entered, release = asyncio.Event(), threading.Event()
+        calls = 0
+        lock = threading.Lock()
+
+        def read_notes(user, question):
+            nonlocal calls
+            assert threading.current_thread() is not threading.main_thread()
+            with lock:
+                calls += 1
+                if calls == 2:
+                    loop.call_soon_threadsafe(entered.set)
+            assert release.wait(5)
+            return []
+
+        monkeypatch.setattr(api, "notes_for", read_notes)
+        creates = [asyncio.create_task(_ask(env, client_key="shared")) for _ in range(2)]
+        try:
+            await asyncio.wait_for(entered.wait(), 2)
+        finally:
+            release.set()
+        one, two = await asyncio.gather(*creates)
+        assert one["id"] == two["id"] and bool(one.get("deduplicated")) != bool(two.get("deduplicated"))
+        await _settle(one["id"])
+
+    asyncio.run(scenario())

@@ -73,6 +73,7 @@ export type AnswerPart = {
 
 export type AnswerRun = {
 	id: string;
+	executionId?: string;
 	userMessageId: string;
 	question: string;
 	files?: DiscussFile[];
@@ -218,7 +219,8 @@ export const createAnswer = (
 
 export const getAnswer = (token: string, chatId: string) => request<AnswerDetail>(token, 'GET', `/${id(chatId)}`);
 
-export const stopAnswer = (token: string, chatId: string) => request<AnswerDetail & ModeStopReceipt>(token, 'POST', `/${id(chatId)}/stop`);
+export const stopAnswer = (token: string, chatId: string, executionId: string) =>
+	request<AnswerDetail & ModeStopReceipt>(token, 'POST', `/${id(chatId)}/stop`, { execution_id: executionId });
 
 export const retryAnswer = (token: string, chatId: string) => request<AnswerDetail>(token, 'POST', `/${id(chatId)}/retry`);
 

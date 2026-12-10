@@ -38,6 +38,7 @@ const until = async (check: () => boolean, ms = 60000) => {
 
 const routing = () => ({
 	id: 'm1',
+	executionId: 'worker1',
 	userMessageId: 'u1',
 	question: '租房合同里押金条款有什么风险？',
 	lang: 'zh',
@@ -140,6 +141,7 @@ describe('AnswerRun', () => {
 		expect(target.querySelector('[data-answer-status]')?.textContent).toContain('等待任务结束');
 		await until(() => target.querySelector('[data-answer-status]')?.getAttribute('data-answer-status') === 'done', 6000);
 		expect(api.stopAnswer).toHaveBeenCalledTimes(1);
+		expect(api.stopAnswer.mock.calls[0].slice(1)).toEqual(['chat1', 'worker1']);
 	}, 90000);
 
 	it('updates a finished dispatched answer when its delivery receipt arrives', async () => {

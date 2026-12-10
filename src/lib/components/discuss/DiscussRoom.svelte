@@ -291,6 +291,7 @@
 			return res;
 		} catch (e: any) {
 			toast.error(e?.message || '操作失败');
+			if (e?.status === 409 || e?.status === 422) await load();
 		} finally {
 			busy = false;
 		}
@@ -336,7 +337,10 @@
 		if (!text || busy) return;
 		if (liveNow) {
 			if (concluding || heldFollowup) return;
-			const res = await run(() => interjectDiscussion(localStorage.token, chatId, text), '已插话：下一轮的发言和主持人都会看到');
+			const target = last;
+			if (!target?.executionId) { await load(); return; }
+			const executionId = target.executionId;
+			const res = await run(() => interjectDiscussion(localStorage.token, chatId, text, target.id, executionId), '已插话：下一轮的发言和主持人都会看到');
 			if (res && input === draft) input = '';
 			return;
 		}
@@ -422,7 +426,13 @@
 		await run(() => retryDiscussionTurn(localStorage.token, chatId, turnId));
 		retrying = '';
 	};
-	const conclude = () => run(() => concludeDiscussion(localStorage.token, chatId));
+	const forShownAsk = (action: typeof concludeDiscussion) => {
+		const target = last;
+		if (!target?.executionId) { toast.warning('缺少本次执行标识，请刷新后再操作'); return load(); }
+		const executionId = target.executionId;
+		return run(() => action(localStorage.token, chatId, target.id, executionId));
+	};
+	const conclude = () => forShownAsk(concludeDiscussion);
 	const undoAssistant = (seat: string) =>
 		run(() => undoSeatAssistant(localStorage.token, chatId, seat), '已撤销这次升级，助手恢复到之前的设定');
 	const resume = async () => {
@@ -434,7 +444,7 @@
 		}
 	};
 	const more = async () => {
-		const res = await run(() => continueDiscussion(localStorage.token, chatId));
+		const res = await forShownAsk(continueDiscussion);
 		if (res) {
 			follow = true;
 			await tick();

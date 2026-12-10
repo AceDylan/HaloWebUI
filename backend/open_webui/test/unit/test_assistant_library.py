@@ -354,7 +354,7 @@ def test_auto_seats_are_matched_once_and_speak_with_the_full_settings(env):
     assert len(_plan_calls(env)) == 1
 
     # resume / continue on the same question: no new matching, no new writes
-    asyncio.run(api.continue_discussion(env.request, chat_id, USER))
+    asyncio.run(api.continue_discussion(env.request, chat_id, api.StopForm(ask_id=ask["id"], execution_id=ask["executionId"]), USER))
     asyncio.run(_settle(chat_id))
     assert len(_plan_calls(env)) == 1 and len(_assistants()) == 2
 

@@ -869,7 +869,8 @@ def start_live(live: LiveAnswer) -> LiveAnswer:
     from open_webui.utils.mode_stop import settle_cancelled
 
     LIVE[live.chat_id] = live
-    _, task = create_task(live.run_all(), id=f"answer-{live.chat_id}", owner_id=live.user_id, kind="answer")
+    task_id, task = create_task(live.run_all(), id=f"answer-{live.chat_id}", owner_id=live.user_id, kind="answer")
+    live.run["executionId"] = task_id
     live.task = task
     task.add_done_callback(lambda t: settle_cancelled(LIVE, live, live.run, t))
     return live

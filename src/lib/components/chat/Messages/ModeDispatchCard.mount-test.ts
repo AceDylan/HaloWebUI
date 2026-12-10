@@ -57,6 +57,7 @@ afterEach(() => {
 
 const run = (over: Record<string, unknown> = {}) => ({
 	id: 'm-1',
+	executionId: 'worker-1',
 	userMessageId: 'u-1',
 	question: '押金多久退？',
 	lang: 'zh',
@@ -255,7 +256,7 @@ describe('ModeDispatchCard', () => {
 		expect(text('[data-mode-dispatch-open]')).toBe('在精答看 ↗');
 		target.querySelector('[data-mode-dispatch-stop]').click();
 		await until(() => answers.stopAnswer.mock.calls.length === 1, 'stop');
-		expect(answers.stopAnswer.mock.calls[0].slice(1)).toEqual(['run-4']);
+		expect(answers.stopAnswer.mock.calls[0].slice(1)).toEqual(['run-4', 'worker-1']);
 	});
 
 	it('讨论: the table, the round and who speaks; deleted on its page, a quiet line', async () => {
@@ -335,6 +336,7 @@ describe('ModeDispatchCard', () => {
 		const seats = [{ id: 's1', model: 'a', name: 'a', label: 'a', role: '' }];
 		const stopped = {
 			id: 'm-1',
+			executionId: 'worker-2',
 			question: '该用哪个库？',
 			mode: 'roundtable',
 			rounds: 2,
@@ -352,7 +354,7 @@ describe('ModeDispatchCard', () => {
 		expect(target.querySelector('[data-mode-dispatch-resume]')).toBeTruthy();
 		target.querySelector('[data-mode-dispatch-conclude]').click();
 		await until(() => discussions.concludeDiscussion.mock.calls.length === 1, 'conclude');
-		expect(discussions.concludeDiscussion.mock.calls[0].slice(1)).toEqual(['room-2']);
+		expect(discussions.concludeDiscussion.mock.calls[0].slice(1)).toEqual(['room-2', 'm-1', 'worker-2']);
 		app.$destroy();
 		target.remove();
 

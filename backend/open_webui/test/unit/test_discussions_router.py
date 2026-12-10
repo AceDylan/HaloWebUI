@@ -125,6 +125,10 @@ def _create(env, **overrides):
     return api.create_discussion(env.request, form, USER)
 
 
+def _target(ask):
+    return api.StopForm(ask_id=ask["id"], execution_id=ask["executionId"])
+
+
 def _stop_shown(detail):
     ask = detail["asks"][-1]
     return api.stop(detail["id"], api.StopForm(ask_id=ask["id"], execution_id=ask["executionId"]), USER)
@@ -237,13 +241,13 @@ def test_interject_stop_then_conclude_and_continue(env):
                 break
             await asyncio.sleep(0.01)
         assert live.ask["round"] == 2
-        said = await api.interject(chat_id, api.InterjectForm(text="预算只有 100 元"), USER)
+        said = await api.interject(chat_id, api.InterjectForm(text="预算只有 100 元", **_target(detail["asks"][-1]).model_dump()), USER)
         assert said["interjections"][0]["text"] == "预算只有 100 元"
         stopped = await _stop_shown(detail)
         assert stopped["stopped"] is True
         assert stopped["asks"][0]["status"] == "stopped"
         with pytest.raises(HTTPException):
-            await api.interject(chat_id, api.InterjectForm(text="晚了"), USER)
+            await api.interject(chat_id, api.InterjectForm(text="晚了", **_target(detail["asks"][-1]).model_dump()), USER)
         return chat_id
 
     chat_id = asyncio.run(scenario())
@@ -253,7 +257,7 @@ def test_interject_stop_then_conclude_and_continue(env):
     assert {t["status"] for t in ask["turns"] if t["round"] == 2} == {"stopped"}
 
     async def conclude():
-        await api.conclude_now(env.request, chat_id, USER)
+        await api.conclude_now(env.request, chat_id, _target(ask), USER)
         await _settle(chat_id)
 
     asyncio.run(conclude())
@@ -263,7 +267,7 @@ def test_interject_stop_then_conclude_and_continue(env):
     assert "预算只有 100 元" in moderator_prompt
 
     async def more():
-        await api.continue_discussion(env.request, chat_id, USER)
+        await api.continue_discussion(env.request, chat_id, _target(ask), USER)
         await _settle(chat_id)
 
     asyncio.run(more())
@@ -1406,3 +1410,131 @@ def test_redoing_a_turn_puts_the_moderators_model_in_a_gone_seat(env):
     assert [s["model"] for s in ask["seats"]] == ["a", "c"] and ask["swaps"] == ["b 已不可用，由主持人的模型 c 代席"]
     assert "b" not in {model for model, _ in env.calls}
     assert all(turn["status"] == "done" for turn in ask["turns"])
+
+
+def test_stale_execution_cannot_interject_conclude_or_add_a_round(env):
+    async def scenario():
+        first = await _create(env)
+        chat_id = first["id"]
+        old = _target(first["asks"][0])
+        await _settle(chat_id)
+        new = await api.continue_discussion(env.request, chat_id, old, USER)
+        assert new["asks"][0]["executionId"] != old.execution_id
+        with pytest.raises(HTTPException) as stale:
+            await api.interject(chat_id, api.InterjectForm(text="旧草稿", **old.model_dump()), USER)
+        assert stale.value.status_code == 409
+        await _settle(chat_id)
+        before = (await api.get_discussion(chat_id, USER))["asks"][0]
+        assert before["interjections"] == []
+        for action in (api.conclude_now, api.continue_discussion):
+            with pytest.raises(HTTPException) as stale:
+                await action(env.request, chat_id, old, USER)
+            assert stale.value.status_code == 409 and chat_id not in room.LIVE
+        assert (await api.get_discussion(chat_id, USER))["asks"][0] == before
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("change_execution", [False, True])
+def test_late_card_does_not_replace_new_conclusion_or_new_card_request(env, monkeypatch, change_execution):
+    from open_webui.utils import mode_card
+
+    async def scenario():
+        started, release = asyncio.Event(), asyncio.Event()
+        n = 0
+
+        async def design(text, **kwargs):
+            nonlocal n
+            n += 1
+            current = n
+            if current == 1:
+                started.set()
+                await release.wait()
+            return {"status": "ready", "html": f"<b>version-{current}</b>"}
+
+        monkeypatch.setattr(mode_card, "design", design)
+        detail = await _create(env)
+        chat_id = detail["id"]
+        await _settle(chat_id)
+        target = _target((await api.get_discussion(chat_id, USER))["asks"][0])
+        first = api.start_card(USER, chat_id, target.ask_id)
+        await asyncio.wait_for(started.wait(), 2)
+        if change_execution:
+            await api.continue_discussion(env.request, chat_id, target, USER)
+            await _settle(chat_id)
+        else:
+            # A stuck designer is considered expired and the user requests another card.
+            monkeypatch.setattr(mode_card, "busy", lambda entry: False)
+        second = api.start_card(USER, chat_id, target.ask_id)
+        assert second["requestId"] != first["requestId"]
+        release.set()
+        await mode_card.settle()
+        saved = (await api.get_discussion(chat_id, USER))["asks"][0]["card"]
+        assert saved["requestId"] == second["requestId"] and saved["html"] == "<b>version-2</b>"
+        assert not any("version-1" in str(event) for event in env.events)
+
+    asyncio.run(scenario())
+
+
+def test_picture_finishing_after_new_execution_is_not_filed_or_attached(env, monkeypatch):
+    from open_webui.utils import mode_illustrate
+
+    async def scenario():
+        seen = _fake_drawing(monkeypatch)
+        draw = mode_illustrate.draw
+        started, release = asyncio.Event(), asyncio.Event()
+
+        async def slow_draw(*args):
+            started.set()
+            await release.wait()
+            return await draw(*args)
+
+        monkeypatch.setattr(mode_illustrate, "draw", slow_draw)
+        chat_id = (await _create(env))["id"]
+        await _settle(chat_id)
+        target = _target((await api.get_discussion(chat_id, USER))["asks"][0])
+        api.start_picture(env.request, USER, chat_id, target.ask_id)
+        await asyncio.wait_for(started.wait(), 2)
+        await api.continue_discussion(env.request, chat_id, target, USER)
+        await _settle(chat_id)
+        release.set()
+        await mode_illustrate.settle()
+        assert seen["draw"] and not seen["gallery"]
+        assert not (await api.get_discussion(chat_id, USER))["asks"][0].get("illustration")
+
+    asyncio.run(scenario())
+
+
+def test_slow_vault_lookup_rechecks_parent_before_followup(env, monkeypatch):
+    import threading
+
+    async def scenario():
+        chat_id = (await _create(env))["id"]
+        await _settle(chat_id)
+        loop = asyncio.get_running_loop()
+        old_parent = (await api.get_discussion(chat_id, USER))["asks"][-1]["id"]
+        entered, release = asyncio.Event(), threading.Event()
+
+        def read_notes(user, text):
+            assert threading.current_thread() is not threading.main_thread()
+            if text == "较慢的草稿":
+                loop.call_soon_threadsafe(entered.set)
+                assert release.wait(5)
+            return []
+
+        monkeypatch.setattr(api, "notes_for", read_notes)
+        def follow(q):
+            return api.ask_again(env.request, chat_id, api.AskForm(question=q, parent_ask_id=old_parent), USER)
+        blocked = asyncio.create_task(follow("较慢的草稿"))
+        try:
+            await asyncio.wait_for(entered.wait(), 2)
+            await follow("另一台的追问")
+            await _settle(chat_id)
+        finally:
+            release.set()
+        with pytest.raises(HTTPException) as stale:
+            await blocked
+        assert stale.value.status_code == 409
+        assert [a["question"] for a in (await api.get_discussion(chat_id, USER))["asks"]][1:] == ["另一台的追问"]
+
+    asyncio.run(scenario())

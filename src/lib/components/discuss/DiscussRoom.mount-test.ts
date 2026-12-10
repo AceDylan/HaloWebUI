@@ -417,7 +417,7 @@ describe('DiscussRoom', () => {
 		await sleep(10);
 		submit(target);
 		await until(() => api.interjectDiscussion.mock.calls.length === 1);
-		expect(api.interjectDiscussion.mock.calls[0].slice(1)).toEqual(['chat1', '预算只有 100 元']);
+		expect(api.interjectDiscussion.mock.calls[0].slice(1)).toEqual(['chat1', '预算只有 100 元', 'ask1', 'worker1']);
 
 		await until(() => toasts.success.mock.calls.some((c: any[]) => String(c[0]).startsWith('已插话')));
 		await sleep(20);
@@ -438,6 +438,22 @@ describe('DiscussRoom', () => {
 		expect(api.askDiscussion.mock.calls[0].slice(1, 3)).toEqual(['chat1', '那备份呢？']);
 		expect(target.textContent).toContain('追问 1');
 	}, 90000);
+	it('retains an interjection draft when another device advanced the question', async () => {
+		const old = runningAsk();
+		const newer = { ...old, id: 'ask2', executionId: 'worker2' };
+		api.getDiscussion.mockResolvedValueOnce(discussion(old)).mockResolvedValue(discussion(newer));
+		api.interjectDiscussion.mockRejectedValueOnce({ status: 409, message: '讨论已变化' });
+		const target = await mount();
+		await until(() => !!target.querySelector('[data-discuss-input]'));
+		const input = target.querySelector<HTMLTextAreaElement>('[data-discuss-input]')!;
+		input.value = '给原问题的一条补充';
+		input.dispatchEvent(new Event('input'));
+		submit(target);
+		await until(() => api.getDiscussion.mock.calls.length >= 2);
+		expect(api.interjectDiscussion.mock.calls).toEqual([['t', 'chat1', '给原问题的一条补充', old.id, old.executionId]]);
+		expect(input.value).toBe('给原问题的一条补充');
+		expect(toasts.success).not.toHaveBeenCalled();
+	});
 	it('keeps a 409 follow-up draft and never resubmits it as an interjection', async () => {
 		const first = { ...runningAsk(), status: 'done' };
 		api.getDiscussion.mockResolvedValueOnce(discussion(first)).mockResolvedValue({

@@ -78,13 +78,17 @@ class AskForm(BaseModel):
     files: list[str] = []
 
 
-class InterjectForm(BaseModel):
-    text: str
-
-
 class StopForm(BaseModel):
     ask_id: str
     execution_id: str
+
+    def require(self, ask):
+        if not self.execution_id or (self.ask_id, self.execution_id) != (ask.get("id"), ask.get("executionId")):
+            raise HTTPException(409, "讨论已变化，请查看最新状态后再操作")
+
+
+class InterjectForm(StopForm):
+    text: str
 
 
 class RetryForm(BaseModel):
@@ -143,7 +147,9 @@ def _asks_of(chat) -> list[dict]:
         message = messages.get(message_id) or {}
         ask = message.get(MESSAGE_KEY)
         if isinstance(ask, dict):
-            asks.append(ask)
+            # Historical questions predate execution IDs. This only targets that stored snapshot;
+            # starting any worker (including on the same question) replaces it with a fresh ID.
+            asks.append(ask if ask.get("executionId") else {**ask, "executionId": f"stored:{message_id}"})
     return asks
 
 
@@ -413,17 +419,26 @@ async def _name(request: Request, user, chat_id: str, chat, ask: dict) -> str:
         pass
     return title
 
-async def _keep(user, chat_id: str, ask: dict, key: str, entry: dict) -> None:
-    """Where a finishing step (``illustration``, ``card``) stands: kept on the ask and in the
-    chat's message, and told to the room."""
+def _artifact_parent(user, chat_id: str, ask: dict, key: str):
+    """Match both the conclusion's execution and this particular background request."""
     chat = Chats.get_chat_by_id_and_user_id(chat_id, user.id)
     messages = (((chat.chat or {}).get("history") or {}).get("messages") or {}) if chat is not None else {}
-    stored = (messages.get(ask["id"]) or {}).get(MESSAGE_KEY)
+    stored = (messages.get(ask["id"]) or {}).get(MESSAGE_KEY) or {}
+    request_id = (ask.get(key) or {}).get("requestId")
     live = LIVE.get(chat_id)
-    if not isinstance(stored, dict) or stored.get("status") != "done" or (live and live.ask.get("id") == ask["id"]):
-        return  # deleted or taken up again meanwhile
+    if (not request_id or stored.get("status") != "done" or stored.get("executionId") != ask.get("executionId")
+            or (stored.get(key) or {}).get("requestId") != request_id or (live and live.ask.get("id") == ask["id"])):
+        return None
+    return chat, stored
+
+
+async def _keep(user, chat_id: str, ask: dict, key: str, entry: dict) -> None:
+    parent = _artifact_parent(user, chat_id, ask, key)
+    if not parent:
+        return
+    chat, stored = parent
+    entry = {**entry, "requestId": ask[key]["requestId"]}
     stored[key] = entry
-    ask[key] = entry
     _persist_ask(chat_id, stored, _setup_of(chat))
     await _emitter(user, chat_id, ask["id"])(
         {"type": "discuss", "data": {"kind": "state", "chatId": chat_id, "askId": ask["id"], "ask": room.public_ask(stored)}}
@@ -431,7 +446,8 @@ async def _keep(user, chat_id: str, ask: dict, key: str, entry: dict) -> None:
     # the reply in the chat view: its content (picture / card in it), and the card's state
     from open_webui.utils import message_card
 
-    await message_card.tell(user.id, chat_id, ask["id"], entry if key == "card" else None, room.stored_content(stored))
+    if _artifact_parent(user, chat_id, ask, key):
+        await message_card.tell(user.id, chat_id, ask["id"], entry if key == "card" else None, room.stored_content(stored))
 
 
 async def _illustrate(request: Request, user, chat_id: str, ask: dict, held: Optional[dict] = None) -> None:
@@ -450,6 +466,7 @@ async def _illustrate(request: Request, user, chat_id: str, ask: dict, held: Opt
         text=(ask.get("conclusion") or {}).get("content") or "",
         model_id=(ask.get("conclusion") or {}).get("model") or (ask.get("moderator") or {}).get("model") or "",
         task="discussion_room_illustration",
+        still_current=lambda: _artifact_parent(user, chat_id, ask, "illustration") is not None,
         on_change=on_change,
         held=held,
     )
@@ -491,7 +508,7 @@ def start_card(user, chat_id: str, ask_id: Optional[str] = None) -> dict:
     chat, ask = _finished_ask(user, chat_id, ask_id)
     if mode_card.busy(ask.get("card")):
         return ask["card"]
-    ask["card"] = {"status": "designing", "startedAt": room.now_ms()}
+    ask["card"] = {"status": "designing", "startedAt": room.now_ms(), "requestId": room.new_id()}
     _persist_ask(chat_id, ask, _setup_of(chat))
     mode_card.later(_card(user, chat_id, ask))
     return ask["card"]
@@ -508,7 +525,7 @@ def start_picture(request: Request, user, chat_id: str, ask_id: Optional[str] = 
         # 运行中 shows the discussion while its picture is drawn
         held = mode_illustrate.hold(request, user, chat_id, {
             "kind": "discuss", "title": chat.title or ask.get("question"), "started_at": time.time()})
-        ask["illustration"] = {"status": "generating", "startedAt": room.now_ms()}
+        ask["illustration"] = {"status": "generating", "startedAt": room.now_ms(), "requestId": room.new_id()}
         _persist_ask(chat_id, ask, _setup_of(chat))
         mode_illustrate.later(_illustrate(request, user, chat_id, ask, held))
     return room.public_ask(ask)
@@ -1177,6 +1194,7 @@ def _open(
     user,
     *,
     question: str,
+    notes: list[dict],
     setup: dict,
     files: list[dict],
     context: Optional[dict] = None,
@@ -1193,7 +1211,7 @@ def _open(
         files=files,
         context=context,
         origin=origin,
-        notes=notes_for(user, question),
+        notes=notes,
     )
     messages = {
         user_message_id: _user_message(user_message_id, question, None, assistant_message_id, ask["moderator"]["model"], files),
@@ -1320,8 +1338,10 @@ async def open_for_chat(
             loaded += await asyncio.to_thread(_load_files, [file_id], user)
         except HTTPException:
             continue  # a file that is gone: the discussion goes ahead without it
+    notes = await asyncio.to_thread(notes_for, user, question)
+    _check_capacity(user)
     return _open(
-        request, user, question=question, setup=setup, files=loaded, context=room.clean_context(context), origin=origin
+        request, user, question=question, notes=notes, setup=setup, files=loaded, context=room.clean_context(context), origin=origin
     ).id
 
 
@@ -1356,6 +1376,7 @@ async def create_discussion(request: Request, form: CreateForm, user=Depends(get
         _raise(exc)
 
     files = await asyncio.to_thread(_load_files, form.files, user)
+    notes = await asyncio.to_thread(notes_for, user, question)
     # checked again after the awaits above (no await from here to the insert): two requests that
     # arrived together cannot both get past it
     effective = digest([question, setup, files, context])
@@ -1364,7 +1385,7 @@ async def create_discussion(request: Request, form: CreateForm, user=Depends(get
         return {**_detail(existing, user), "deduplicated": True}
     _check_capacity(user)
     chat = _open(
-        request, user, question=question, setup=setup, files=files, context=context,
+        request, user, question=question, notes=notes, setup=setup, files=files, context=context,
         on_created=_recent.on_create(user.id, key, submitted, effective),
     )
     return _detail(chat.id, user)
@@ -1387,6 +1408,7 @@ async def ask_again(request: Request, chat_id: str, form: AskForm, user=Depends(
     expected = form.parent_ask_id if form.parent_ask_id is not None else (old_ids[-1] if old_ids else None)
     models_map, ambiguous = await _models(request, user)
     files = await asyncio.to_thread(_load_files, form.files, user)
+    notes = await asyncio.to_thread(notes_for, user, question)
     # Recheck owner, latest history, worker and capacity after ALL awaits. No yield from
     # here through append and startup. Even a worker that already finished changed the parent.
     chat, last = _last_settled_ask(chat_id, user)
@@ -1408,7 +1430,7 @@ async def ask_again(request: Request, chat_id: str, form: AskForm, user=Depends(
         message_id=assistant_message_id,
         rounds=form.rounds,
         files=files,
-        notes=notes_for(user, question),
+        notes=notes,
     )
     if swaps:
         ask["swaps"] = swaps
@@ -1444,6 +1466,7 @@ async def interject(chat_id: str, form: InterjectForm, user=Depends(get_verified
     live = LIVE.get(chat_id)
     if not live:
         raise HTTPException(status_code=409, detail="讨论已经结束；可以直接追问")
+    form.require(live.ask)
     if live.ask.get("status") == "concluding":
         raise HTTPException(status_code=409, detail="主持人正在总结；结束后可以追问")
     items = live.ask.setdefault("interjections", [])
@@ -1459,17 +1482,13 @@ async def interject(chat_id: str, form: InterjectForm, user=Depends(get_verified
 async def stop(chat_id: str, form: StopForm, user=Depends(get_verified_user)):
     chat = _own(chat_id, user)
 
-    def check_target(ask: dict) -> None:
-        if not form.execution_id or (ask.get("id"), ask.get("executionId")) != (form.ask_id, form.execution_id):
-            raise HTTPException(status_code=409, detail="讨论已变化，请查看最新状态再决定是否停止")
-
     live = LIVE.get(chat_id)
-    check_target(live.ask if live is not None else (_asks_of(chat) or [{}])[-1])
+    form.require(live.ask if live is not None else (_asks_of(chat) or [{}])[-1])
     # No yield between the comparison and request_stop capturing/cancelling the worker.
     outcome = await mode_stop.request_stop(LIVE, chat_id, "ask")
     detail = _detail(chat_id, user)
     current = (detail["asks"] or [{}])[-1]
-    check_target(current)  # don't attribute this receipt to a replacement that started during the wait
+    form.require(current)  # don't attribute this receipt to a replacement that started during the wait
     return mode_stop.receipt(outcome, detail, current.get("status"), had_worker=live is not None)
 
 
@@ -1486,11 +1505,12 @@ def _last_settled_ask(chat_id: str, user) -> tuple[Any, dict]:
 
 
 @router.post("/{chat_id}/conclude")
-async def conclude_now(request: Request, chat_id: str, user=Depends(get_verified_user)):
+async def conclude_now(request: Request, chat_id: str, form: StopForm, user=Depends(get_verified_user)):
     """Write the conclusion from what was said (after a stop, an error or an interruption)."""
     _own(chat_id, user)
     await _models(request, user)
     chat, ask = _last_settled_ask(chat_id, user)
+    form.require(ask)
     if not any(turn.get("status") == "done" for turn in ask.get("turns") or []):
         raise HTTPException(status_code=400, detail="还没有任何人发言，没法总结")
     _check_capacity(user)
@@ -1501,11 +1521,12 @@ async def conclude_now(request: Request, chat_id: str, user=Depends(get_verified
 
 
 @router.post("/{chat_id}/continue")
-async def continue_discussion(request: Request, chat_id: str, user=Depends(get_verified_user)):
+async def continue_discussion(request: Request, chat_id: str, form: StopForm, user=Depends(get_verified_user)):
     """One more round on the last question, then a fresh conclusion."""
     _own(chat_id, user)
     models_map, ambiguous = await _models(request, user)
     chat, ask = _last_settled_ask(chat_id, user)
+    form.require(ask)
     if not ask.get("seats"):
         raise HTTPException(status_code=400, detail="主持人还没安排好席位；点「从停下的地方继续」")
     if ask.get("mode") == "review":

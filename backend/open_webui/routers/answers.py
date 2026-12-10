@@ -36,6 +36,10 @@ _recent = RecentCreates(CHAT_KEY, META_KEY, LIVE)
 _preparing_retries: set[str] = set()
 
 
+class StopForm(BaseModel):
+    execution_id: str
+
+
 class CreateForm(BaseModel):
     question: str
     files: list[str] = []
@@ -608,6 +612,7 @@ def _open(
     user,
     *,
     question: str,
+    notes: list[dict],
     planner: dict,
     web_allowed: bool,
     local_inspect: bool = False,
@@ -629,7 +634,7 @@ def _open(
         context=context,
         origin=origin,
         files=files,
-        notes=notes_for(user, question),
+        notes=notes,
     )
     if chosen.startswith(("model:", "builtin:")):
         run["chosen"] = chosen
@@ -700,11 +705,13 @@ async def open_for_chat(
         raise HTTPException(status_code=400, detail="先写下要问的问题")
     loaded = await asyncio.to_thread(_load_files, files or [], user)
     planner, web_allowed = await _prepare(request, user, None, True)
+    notes = await asyncio.to_thread(notes_for, user, question)
     _check_capacity(user)
     return _open(
         request,
         user,
         question=question,
+        notes=notes,
         planner=planner,
         web_allowed=web_allowed,
         local_inspect=local_inspect,
@@ -731,13 +738,14 @@ async def create_answer(request: Request, form: CreateForm, user=Depends(get_ver
     chosen = chosen if chosen.startswith(("model:", "builtin:")) else ""
     inspect = bool(form.local_inspect) and may_inspect(user)
     effective = digest([question, files, planner, chosen, web_allowed, inspect, context])
+    notes = await asyncio.to_thread(notes_for, user, question)
     # No await from this final check through insert/receipt, also for simultaneous clicks.
     existing = _recent.find(user.id, key, submitted, effective)
     if existing:
         return {**_detail(existing, user), "deduplicated": True}
     _check_capacity(user)
     chat = _open(
-        request, user, question=question, planner=planner, web_allowed=web_allowed,
+        request, user, question=question, notes=notes, planner=planner, web_allowed=web_allowed,
         local_inspect=inspect, context=context, chosen=chosen, files=files,
         on_created=_recent.on_create(user.id, key, submitted, effective),
     )
@@ -750,11 +758,19 @@ async def get_answer(chat_id: str, user=Depends(get_verified_user)):
 
 
 @router.post("/{chat_id}/stop")
-async def stop_answer(chat_id: str, user=Depends(get_verified_user)):
-    _own(chat_id, user)
-    had_worker = chat_id in LIVE
+async def stop_answer(chat_id: str, form: StopForm, user=Depends(get_verified_user)):
+    chat = _own(chat_id, user)
+
+    def check_target(run):
+        if not form.execution_id or (run or {}).get("executionId") != form.execution_id:
+            raise HTTPException(409, "精答已变化，请查看最新状态再决定是否停止")
+
+    live = LIVE.get(chat_id)
+    check_target(live.run if live else _stored_run(chat))
+    had_worker = live is not None
     outcome = await mode_stop.request_stop(LIVE, chat_id, "run")
     detail = _detail(chat_id, user)
+    check_target(detail.get("run"))
     return mode_stop.receipt(outcome, detail, (detail.get("run") or {}).get("status"), had_worker=had_worker)
 
 

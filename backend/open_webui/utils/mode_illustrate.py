@@ -199,6 +199,7 @@ async def illustrate(
     model_id: str,
     task: str,
     on_change: OnChange,
+    still_current: Optional[Callable[[], bool]] = None,
     held: Optional[dict] = None,
 ) -> Optional[dict]:
     """Draw the picture for a finished answer / conclusion. ``on_change`` gets the illustration
@@ -206,9 +207,9 @@ async def illustrate(
     ``hold``, let go once the picture is there (or none is drawn). Never raises; None when no
     picture is drawn for this user at all."""
     try:
-        if not text.strip() or not may_illustrate(request, user):
+        if not text.strip() or not may_illustrate(request, user) or (still_current and not still_current()):
             return None
-        return await _illustrate(request, user, chat_id, message_id, text, model_id, task, on_change)
+        return await _illustrate(request, user, chat_id, message_id, text, model_id, task, on_change, still_current)
     finally:
         release(chat_id, held)
 
@@ -229,7 +230,7 @@ def release(chat_id: str, row: Optional[dict]) -> None:
         DRAWING.pop(chat_id, None)
 
 
-async def _illustrate(request, user, chat_id, message_id, text, model_id, task, on_change) -> dict:
+async def _illustrate(request, user, chat_id, message_id, text, model_id, task, on_change, still_current=None) -> Optional[dict]:
     template = picture_template(user.id)
     started = now_ms()
     entry: dict = {"status": "generating", "startedAt": started, "template": (template or {}).get("name") or FALLBACK_NAME}
@@ -243,7 +244,7 @@ async def _illustrate(request, user, chat_id, message_id, text, model_id, task, 
 
     await change({"step": "condense"})
 
-    async def run() -> dict:
+    async def run() -> Optional[dict]:
         try:
             content = await condense(request, user, model_id, text, {"chat_id": chat_id, "message_id": message_id, "task": task})
         except asyncio.CancelledError:
@@ -252,6 +253,8 @@ async def _illustrate(request, user, chat_id, message_id, text, model_id, task, 
             log.warning("illustrate: %s condense for %s failed (%r); drawing from the text", task, chat_id, exc)
             content = digest(text)
         await change({"step": "draw"})
+        if still_current and not still_current():
+            return None
         return await draw(request, user, template, content)
 
     try:
@@ -262,6 +265,9 @@ async def _illustrate(request, user, chat_id, message_id, text, model_id, task, 
         log.warning("illustrate: %s picture for %s failed: %r", task, chat_id, exc)
         await change({"status": "failed", "error": _error_text(exc), "step": "", "endedAt": now_ms()})
         return dict(entry)
+
+    if picture is None or (still_current and not still_current()):
+        return None  # a newer conclusion/request won while drawing; do not file the stale image
 
     from open_webui.utils.image_studio_record import record_chat_images_in_studio
 

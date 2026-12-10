@@ -360,21 +360,21 @@ export const getDiscussion = (token: string, chatId: string) =>
 export const askDiscussion = (token: string, chatId: string, question: string, rounds?: number, parentAskId?: string) =>
 	request<Discussion>(token, 'POST', `/${id(chatId)}/ask`, { question, rounds: rounds ?? null, parent_ask_id: parentAskId });
 
-export const interjectDiscussion = (token: string, chatId: string, text: string) =>
-	request<{ ok: boolean }>(token, 'POST', `/${id(chatId)}/interject`, { text });
+export const interjectDiscussion = (token: string, chatId: string, text: string, askId: string, executionId: string) =>
+	request<{ ok: boolean }>(token, 'POST', `/${id(chatId)}/interject`, { text, ask_id: askId, execution_id: executionId });
 
 export const stopDiscussion = (token: string, chatId: string, askId: string, executionId: string) =>
 	request<Discussion & ModeStopReceipt>(token, 'POST', `/${id(chatId)}/stop`, { ask_id: askId, execution_id: executionId });
 
-export const concludeDiscussion = (token: string, chatId: string) =>
-	request<Discussion>(token, 'POST', `/${id(chatId)}/conclude`);
+export const concludeDiscussion = (token: string, chatId: string, askId: string, executionId: string) =>
+	request<Discussion>(token, 'POST', `/${id(chatId)}/conclude`, { ask_id: askId, execution_id: executionId });
 
 /** Pick the last question up where it failed, stopped or was cut off. */
 export const resumeDiscussion = (token: string, chatId: string) =>
 	request<Discussion>(token, 'POST', `/${id(chatId)}/resume`);
 
-export const continueDiscussion = (token: string, chatId: string) =>
-	request<Discussion>(token, 'POST', `/${id(chatId)}/continue`);
+export const continueDiscussion = (token: string, chatId: string, askId: string, executionId: string) =>
+	request<Discussion>(token, 'POST', `/${id(chatId)}/continue`, { ask_id: askId, execution_id: executionId });
 
 /** Run a seat's failed or stopped turn again (then a fresh conclusion). */
 export const retryDiscussionTurn = (token: string, chatId: string, turn: string) =>

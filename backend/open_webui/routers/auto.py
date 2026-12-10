@@ -470,11 +470,12 @@ async def dispatch(request, user, row, form, decision, models, ambiguous, bases,
                 access=AssistantAccess(request, user), on_created=bind)
     else:
         loaded = await asyncio.to_thread(discussions._load_files, form.files, user)
+        notes = await asyncio.to_thread(discussions.notes_for, user, form.question)
         web = form.research and bool(getattr(request.app.state.config, "ENABLE_WEB_SEARCH", True))
         use_local_inspect = bool(decision.get("local_inspect")) and may_inspect(user)
         if mode == "answer":
             answers._check_capacity(user)
-            answers._open(request, user, question=form.question, planner=planner, web_allowed=web,
+            answers._open(request, user, question=form.question, notes=notes, planner=planner, web_allowed=web,
                 local_inspect=use_local_inspect, context=context, origin=origin, files=loaded, on_created=bind)
         else:
             discussions._check_capacity(user)
@@ -482,7 +483,7 @@ async def dispatch(request, user, row, form, decision, models, ambiguous, bases,
             setup = room.normalize_setup({"mode": "compare", "rounds": 1,
                 "seats": [{"model": b["id"]} for b in chosen], "moderator": planner["model"],
                 "research": web, "localInspect": use_local_inspect, "autoMatch": True}, models, ambiguous, user)
-            discussions._open(request, user, question=form.question, setup=setup, files=loaded,
+            discussions._open(request, user, question=form.question, notes=notes, setup=setup, files=loaded,
                 context=context, origin=origin, on_created=bind)
         if origin:
             from open_webui.utils.mode_dispatch import mark_chat

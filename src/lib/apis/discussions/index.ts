@@ -370,8 +370,8 @@ export const concludeDiscussion = (token: string, chatId: string, askId: string,
 	request<Discussion>(token, 'POST', `/${id(chatId)}/conclude`, { ask_id: askId, execution_id: executionId });
 
 /** Pick the last question up where it failed, stopped or was cut off. */
-export const resumeDiscussion = (token: string, chatId: string) =>
-	request<Discussion>(token, 'POST', `/${id(chatId)}/resume`);
+export const resumeDiscussion = (token: string, chatId: string, askId: string, executionId: string) =>
+	request<Discussion>(token, 'POST', `/${id(chatId)}/resume`, { ask_id: askId, execution_id: executionId });
 
 export const continueDiscussion = (token: string, chatId: string, askId: string, executionId: string) =>
 	request<Discussion>(token, 'POST', `/${id(chatId)}/continue`, { ask_id: askId, execution_id: executionId });

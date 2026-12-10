@@ -105,7 +105,7 @@ describe('editQueuedMessage', () => {
 
 describe('drainQueuedMessage', () => {
 	const drainer = (state: Record<string, any> = {}) => {
-		const submitPrompt = vi.fn(async () => {});
+		const submitPrompt = vi.fn(async (_text: string, options: { onAdmitted: () => void }) => options.onAdmitted());
 		const store: Record<string, any> = {
 			$chatId: 'c',
 			taskIds: [],
@@ -141,17 +141,34 @@ describe('drainQueuedMessage', () => {
 		expect(submitPrompt).toHaveBeenCalledWith('queued', {
 			referenceFiles: [],
 			hermesOptions: null,
-			queuedFiles: [{ id: 'f' }]
+			queuedFiles: [{ id: 'f' }],
+			onAdmitted: expect.any(Function)
 		});
 		expect(store.prompt).toBe('half-typed thought');
 		expect(store.files).toEqual([{ id: 'draft' }]);
 		expect(store.messageQueue.map((item: any) => item.id)).toEqual(['q2']);
 	});
 
+	it('retains a refused head for explicit retry without replaying on sync or dispatching the next', async () => {
+		const { store, submitPrompt, drain } = drainer();
+		submitPrompt.mockImplementationOnce(async () => {});
+		await drain('c');
+		expect(store.messageQueue[0]).toMatchObject({ id: 'q1', state: 'blocked', files: [{ id: 'f' }] });
+		await drain('c');
+		expect(submitPrompt).toHaveBeenCalledTimes(1);
+		store.messageQueue[0].state = undefined;
+		await drain('c');
+		expect(submitPrompt).toHaveBeenCalledTimes(2);
+		expect(store.messageQueue.map((m: {id: string}) => m.id)).toEqual(['q2']);
+	});
+
 	it('sends one message at a time and waits while a reply runs', async () => {
 		let release!: () => void;
 		const { store, drain, submitPrompt } = drainer();
-		submitPrompt.mockImplementation(() => new Promise<void>((resolve) => (release = resolve)));
+		submitPrompt.mockImplementation(async (_text, options) => {
+			await new Promise<void>((resolve) => (release = resolve));
+			options.onAdmitted();
+		});
 
 		const first = drain('c');
 		await drain('c'); // a sync lands while the first is still going out

@@ -440,6 +440,7 @@ export type LiveTask = {
 	chosen?: TeamExecutor;
 	chosen_by?: 'auto' | 'goal' | 'user' | 'lead';
 	trail?: RunnerStep[];
+	pending_fallback?: RunnerStep | null;
 	/** The lead's reading of a failed / blocked task's current attempt, with one suggested action. */
 	diagnosis?: TaskDiagnosis;
 };

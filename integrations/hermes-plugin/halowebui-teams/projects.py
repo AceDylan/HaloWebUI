@@ -553,17 +553,27 @@ def push(slug: str, team: dict, what: str, sha: Optional[str] = None) -> dict:
 def clean_shipped(slug: str, team: dict, branch: str, sha: str) -> str:
     """Remove only the worktree/ref covered by this delivery. Empty result means cleaned.
     Never run a forced discard in a publication path, including after a restart."""
+    return _clean_matching_tree(slug, team, branch, sha)
+
+
+def _clean_matching_tree(slug: str, team: dict, branch: str, sha: str, *, empty_version=None) -> str:
     import shutil
     import tempfile
 
-    from .common import update_team
+    from .common import read_team, update_team
     from .vault_archive import workspace_lock
 
-    workspace = team.get("workspace") or ""
-    project = team.get("project") or {}
-    repo = project.get("path") or ""
+    empty = empty_version is not None
     keep_note = "工作区或分支有变化，已保留；无需重新发布"
     with workspace_lock(slug):
+        if empty:
+            # The bridge snapshot could predate a new task or an explicit release decision.
+            team = read_team(slug) or {}
+            if _empty_candidate(team) != empty_version:
+                return keep_note
+        workspace = team.get("workspace") or ""
+        project = team.get("project") or {}
+        repo = project.get("path") or ""
         if (not branch or branch != project.get("branch") or not os.path.isdir(workspace)
                 or not repo or (team.get("conclusion") or {}).get("status") == "generating"):
             return keep_note
@@ -571,14 +581,16 @@ def clean_shipped(slug: str, team: dict, branch: str, sha: str) -> str:
         curr = git(workspace, "symbolic-ref", "-q", "HEAD")
         head = git(workspace, "rev-parse", "--verify", "HEAD")
         if (curr.returncode or curr.stdout.strip() != ref or head.returncode
+                or (empty and (head.stdout.strip() != sha or project.get("base_sha") != sha))
                 or git(workspace, "merge-base", "--is-ancestor", head.stdout.strip(), sha).returncode):
             return keep_note
         # Check tracked changes (including staged files), and ALL untracked files,
         # even when the repo's .gitignore would hide them. Preserve ambiguous work; only what
         # running tests or installing packages leaves behind does not count.
         dirty = git(workspace, "diff", "--quiet", "HEAD", "--")
+        leftovers = () if empty else LEFTOVERS
         extra = git(workspace, "ls-files", "--others", "--", ".", ":(exclude,top).halo", *JUNK,
-                    *(f":(exclude,glob)**/{name}{rest}" for name in LEFTOVERS for rest in ("", "/**")))
+                    *(f":(exclude,glob)**/{name}{rest}" for name in leftovers for rest in ("", "/**")))
         if dirty.returncode or extra.returncode or extra.stdout:
             return keep_note
 
@@ -588,7 +600,7 @@ def clean_shipped(slug: str, team: dict, branch: str, sha: str) -> str:
         keep = folder / ".halo"
         with tempfile.TemporaryDirectory(prefix="halo-clean-") as tmp:
             ignore = Path(tmp) / "keep.ignore"
-            ignore.write_text("\n".join(["/.halo/", "*.py[co]", ".DS_Store", *LEFTOVERS, ""]), encoding="utf-8")
+            ignore.write_text("\n".join(["/.halo/", "*.py[co]", ".DS_Store", *leftovers, ""]), encoding="utf-8")
             # Keep this copy even if the filesystem fails during restoration.
             saved = None
             if keep.is_symlink():
@@ -601,23 +613,35 @@ def clean_shipped(slug: str, team: dict, branch: str, sha: str) -> str:
                 if saved is not None and keep.is_dir():
                     shutil.rmtree(saved.parent)
                 return keep_note
+            # Removing the checkout and deleting its ref are separate Git operations.
+            # The bridge/next process must not mistake this directory for a live checkout
+            # if restoring receipts, listing worktrees or the compare-and-delete fails.
+            if empty:
+                update_team(slug, lambda rec: rec["project"].update(
+                    discarded_at=now(), auto_cleaned=True, shipped_cleaned=False,
+                    cleanup_ref_head=head.stdout.strip(), cleanup_receipts_pending=saved is not None))
             folder.mkdir(parents=True, exist_ok=True)
             if saved is not None:
                 saved.rename(keep)
                 saved.parent.rmdir()
+                if empty:
+                    update_team(slug, lambda rec: rec["project"].pop("cleanup_receipts_pending", None))
         # A new commit between inspection and removal must not be deleted. Do
         # not delete the branch if it has since been checked out elsewhere.
         trees = git(repo, "worktree", "list", "--porcelain")
         if (trees.returncode or f"branch {ref}" in trees.stdout.splitlines()
                 or git(repo, "update-ref", "-d", ref, head.stdout.strip()).returncode):
             return "原工作区已清理，但分支无法安全删除，已保留分支；无需重新发布"
-        update_team(slug, lambda rec: rec.setdefault("project", {}).update(
-            {"discarded_at": now(), "auto_cleaned": False, "shipped_cleaned": True}))
+        if empty:
+            update_team(slug, lambda rec: rec["project"].pop("cleanup_ref_head", None))
+        else:
+            update_team(slug, lambda rec: rec["project"].update(
+                discarded_at=now(), auto_cleaned=False, shipped_cleaned=True))
     return ""
 
 
-def discard(slug: str, team: dict, *, auto: bool = False) -> dict:
-    """Explicitly discard an ended team's worktree, or auto-clean an empty project.
+def discard(slug: str, team: dict) -> dict:
+    """Explicitly discard an ended team's worktree.
     Publication uses clean_shipped instead and never force-removes work."""
     project = team.get("project") or {}
     repo, branch = project.get("path"), project.get("branch")
@@ -649,79 +673,134 @@ def discard(slug: str, team: dict, *, auto: bool = False) -> dict:
     from .common import update_team
 
     update_team(slug, lambda rec: rec.setdefault("project", {}).update(
-        {"discarded_at": now(), "auto_cleaned": auto, "shipped_cleaned": False}))
+        {"discarded_at": now(), "auto_cleaned": False, "shipped_cleaned": False}))
     return {"discarded": True}
 
 
-def clean_if_empty(slug: str, team: dict) -> bool:
-    """A finished team that changed nothing in the project (no commit, no file — not even an ignored
-    one) leaves no branch and worktree behind in the user's repository. Waits for the conclusion and
-    the lead's acceptance; checked once per written conclusion (bridge loop)."""
+def _empty_candidate(team: dict) -> Optional[int]:
     project = team.get("project") or {}
     entry = team.get("conclusion") or {}
-    workspace = team.get("workspace") or ""
-    if team.get("state") != "completed" or not project.get("branch") or project.get("discarded_at"):
-        return False
-    if entry.get("status") not in ("ready", "failed") or (entry.get("acceptance") or {}).get("status") == "checking":
-        return False
-    if ((entry.get("illustration") or {}).get("status")) == "generating":
-        return False
+    # Publication owns cleanup once started. In particular a skipped/not-requested
+    # cleanup is a durable decision, even with older receipts and after restart.
+    if (project.get("deploy") or team.get("state") != "completed" or not project.get("branch")
+            or project.get("discarded_at") or entry.get("status") not in ("ready", "failed")
+            or (entry.get("acceptance") or {}).get("status") == "checking"
+            or (entry.get("illustration") or {}).get("status") == "generating"):
+        return None
     version = entry.get("generated_at") or entry.get("finished_at") or 0
-    if project.get("clean_checked") == version or not os.path.isdir(workspace):
+    return None if project.get("clean_checked") == version else version
+
+
+def clean_if_empty(slug: str, team: dict) -> bool:
+    """Remove an unchanged team's own worktree, never using forced discard in the bridge."""
+    project = team.get("project") or {}
+    version = _empty_candidate(team)
+    if version is None or not os.path.isdir(team.get("workspace") or ""):
         return False
-    commits = git(workspace, "rev-list", "--count", f"{project.get('base_sha')}..HEAD", timeout=20)
-    left = git(workspace, "status", "--porcelain", "--ignored", "--", ".", *JUNK, timeout=30)
-    if commits.returncode != 0 or commits.stdout.strip() != "0" or left.returncode != 0 or left.stdout.strip():
+    note = _clean_matching_tree(slug, team, project["branch"], project.get("base_sha") or "", empty_version=version)
+    if note:
         from .common import update_team
 
-        update_team(slug, lambda rec: rec.setdefault("project", {}).update({"clean_checked": version}))
+        def checked(rec: dict) -> None:
+            if _empty_candidate(rec) == version:
+                rec["project"]["clean_checked"] = version
+
+        update_team(slug, checked)
         return False
-    discard(slug, team, auto=True)
     logger.info("halowebui-teams: %s changed nothing in %s, its branch %s was cleaned up", slug,
                 project.get("name"), project.get("branch"))
     return True
 
 
+def _require_team_tree(team: dict) -> None:
+    """Fail closed on legacy receipt-only directories and foreign/detached checkouts."""
+    project = team["project"]
+    workspace = team.get("workspace") or ""
+    repo = project.get("path") or ""
+    if workspace and os.path.isfile(os.path.join(workspace, ".git")) and os.path.isdir(repo):
+        curr = git(workspace, "symbolic-ref", "-q", "HEAD", timeout=10)
+        paths = git(workspace, "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir", timeout=10)
+        if (not curr.returncode and curr.stdout.strip() == f"refs/heads/{project['branch']}" and not paths.returncode
+                and paths.stdout.splitlines() == [os.path.realpath(workspace), _common_dir(repo)]):
+            return
+    raise ProjectError(409, "无法确认工作区属于原团队分支；请先恢复该工作区，再追加任务")
+
+
 def revive(slug: str, team: dict) -> None:
-    """New work for a team whose empty branch was cleaned up: the branch again, from the base
-    branch as it is now, checked out at the team's workspace (its .halo kept)."""
+    """Recreate an empty team's checkout while preserving its receipts."""
+    from .vault_archive import workspace_lock
+
+    with workspace_lock(slug):
+        _revive_locked(slug, team)
+
+
+def _revive_locked(slug: str, team: dict) -> None:
     project = team.get("project") or {}
-    if not project.get("auto_cleaned") or not project.get("discarded_at"):
+    if not project.get("auto_cleaned"):
         return
+    if not project.get("discarded_at"):
+        raise ProjectError(409, "工作区清理记录不完整，请先核对原团队分支")
     import shutil
     import tempfile
+
+    from .common import update_team
 
     repo, branch, workspace = project.get("path") or "", project.get("branch") or "", team.get("workspace") or ""
     top = toplevel(repo)
     if top is None or not branch or not workspace:
         raise ProjectError(409, f"{repo} 已经不是可以协作的 git 仓库，不能再在里面追加工作")
-    base_sha = git(top, "rev-parse", project.get("base_branch") or project.get("base_sha") or "HEAD",
-                   timeout=10, check=True).stdout.strip()
-    if git(top, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}", timeout=10).returncode == 0:
-        raise ProjectError(409, f"分支 {branch} 已经存在，不能重建团队分支")
+    if project.get("cleanup_receipts_pending"):
+        raise ProjectError(409, "工作区的回执尚未确认恢复；请先核对 .halo 备份和团队的清理记录")
+    ref = f"refs/heads/{branch}"
+    retained = git(top, "rev-parse", "--verify", "--quiet", ref, timeout=10)
+    if retained.returncode == 0:
+        # A split cleanup left our original ref behind. Never reset or delete it.
+        # Git refuses a branch checked out elsewhere. A later/unrelated tip needs a person.
+        base_sha = retained.stdout.strip()
+        if base_sha != project.get("cleanup_ref_head") or base_sha != project.get("base_sha"):
+            raise ProjectError(409, f"分支 {branch} 已存在且无法确认仍是清理时的提交，已保留；请先核对分支")
+        add = ("worktree", "add", "--no-guess-remote", workspace, branch)
+    elif retained.returncode == 1:
+        base_sha = git(top, "rev-parse", project.get("base_branch") or project.get("base_sha") or "HEAD",
+                       timeout=10, check=True).stdout.strip()
+        add = ("worktree", "add", "-b", branch, workspace, base_sha)
+    else:
+        raise ProjectError(409, f"无法确认分支 {branch} 是否存在；请稍后重试")
     entries = os.listdir(workspace) if os.path.isdir(workspace) else []
     if set(entries) - {".halo"}:
         raise ProjectError(409, f"{workspace} 里有别的文件，不能重建团队分支")
-    from .vault_archive import workspace_lock
+    saved = None
+    if (Path(workspace) / ".halo").exists():
+        saved = Path(tempfile.mkdtemp(prefix="halo-keep-")) / ".halo"
+        shutil.move(str(Path(workspace) / ".halo"), saved)
+    try:
+        if os.path.isdir(workspace):
+            os.rmdir(workspace)
+        git(top, *add, check=True)
+    finally:
+        if saved is not None:
+            Path(workspace).mkdir(parents=True, exist_ok=True)
+            shutil.move(str(saved), Path(workspace) / ".halo")
+            shutil.rmtree(saved.parent, ignore_errors=True)
+    _require_team_tree(team)
+    if git(workspace, "rev-parse", "--verify", "HEAD", check=True).stdout.strip() != base_sha:
+        raise ProjectError(409, f"恢复期间分支 {branch} 有变化，已保留；请先核对分支")
 
-    with workspace_lock(slug):
-        saved = None
-        if (Path(workspace) / ".halo").exists():
-            saved = Path(tempfile.mkdtemp(prefix="halo-keep-")) / ".halo"
-            shutil.move(str(Path(workspace) / ".halo"), saved)
-        try:
-            if os.path.isdir(workspace):
-                os.rmdir(workspace)
-            git(top, "worktree", "add", "-b", branch, workspace, base_sha, check=True)
-        finally:
-            if saved is not None:
-                Path(workspace).mkdir(parents=True, exist_ok=True)
-                shutil.move(str(saved), Path(workspace) / ".halo")
-                shutil.rmtree(saved.parent, ignore_errors=True)
-    from .common import update_team
+    def record(rec: dict) -> None:
+        item = rec["project"]
+        item.pop("cleanup_ref_head", None)
+        item.pop("cleanup_receipts_pending", None)
+        item.update(discarded_at=None, auto_cleaned=False, shipped_cleaned=False, clean_checked=None,
+                    base_sha=base_sha, last_head=base_sha, task_commits={}, merged_at=None, merged_sha=None, pushed=None)
 
-    update_team(slug, lambda rec: rec.setdefault("project", {}).update({
-        "discarded_at": None, "auto_cleaned": False, "shipped_cleaned": False, "clean_checked": None,
-        "base_sha": base_sha, "last_head": base_sha, "task_commits": {},
-        "merged_at": None, "merged_sha": None, "pushed": None}))
+    update_team(slug, record)
     logger.info("halowebui-teams: %s got new work, branch %s again from %s", slug, branch, base_sha[:10])
+
+
+def prepare_followup_locked(slug: str, team: dict) -> None:
+    """Caller holds workspace_lock until the board is reopened (no empty cleanup in between)."""
+    project = team.get("project") or {}
+    if project.get("auto_cleaned"):
+        _revive_locked(slug, team)
+    elif project.get("branch"):
+        _require_team_tree(team)

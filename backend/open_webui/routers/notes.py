@@ -1,5 +1,5 @@
 import logging
-from typing import Optional
+from typing import Literal, Optional
 
 from open_webui.models.notes import (
     NoteForm,
@@ -10,7 +10,8 @@ from open_webui.models.notes import (
 )
 from open_webui.models.users import UserNameResponse
 from open_webui.constants import ERROR_MESSAGES
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from pydantic import BaseModel
 from open_webui.utils.auth import get_verified_user
 from open_webui.utils.access_control import has_access
 from open_webui.env import SRC_LOG_LEVELS
@@ -46,6 +47,21 @@ async def get_notes(request: Request, user=Depends(get_verified_user)):
 ############################
 # CreateNote
 ############################
+
+
+class NoteSearchPage(BaseModel):
+    items: list[NoteModel]
+    has_more: bool
+
+
+@router.get("/search", response_model=NoteSearchPage)
+def search_notes(q: str = Query(min_length=1, max_length=512), offset: int = Query(0, ge=0),
+                 limit: int = Query(40, ge=1, le=100), sort: Literal["updated", "name", "created"] = "updated",
+                 user=Depends(get_verified_user)):
+    def visible(row):
+        return user.role == "admin" or row.user_id == user.id or has_access(user.id, "read", row.access_control)
+    items, has_more = Notes.search_previews(q, offset, limit, sort, visible)
+    return NoteSearchPage(items=items, has_more=has_more)
 
 
 @router.post("/create", response_model=NoteModel)

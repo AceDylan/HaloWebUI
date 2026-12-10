@@ -80,32 +80,50 @@ def _metadata(thread_id: Any) -> Optional[dict]:
     return {"thread_id": str(thread_id)} if thread_id else None
 
 
-async def asend(platform: str, chat_id: Any, text: str, *, thread_id: Any = None, reply_to: Any = None) -> bool:
+def _receipt(result) -> str:
+    if getattr(result, "success", None) is True:
+        return "sent"
+    # An adapter may wrap a timeout or disconnect in success=False. Only a structured
+    # rejection from the API is safe to retry; don't guess from translated error text.
+    status = getattr(result, "status_code", None) or getattr(result, "error_code", None)
+    if status in (400, 401, 403, 404, 413, 422, 429) or type(result).__name__ in {
+        "BadRequest", "Forbidden", "RetryAfter", "ChatMigrated", "InvalidToken", "EndPointNotFound"
+    }:
+        return "rejected"
+    return "unknown"
+
+
+async def _adapter_receipt(platform, make) -> str:
     adapter = _state["adapters"].get(platform)
-    if adapter is None or not text.strip():
-        return False
-    if platform == "qqbot":  # QQ shows Markdown as it is typed
-        text = plain(text)
+    if adapter is None:
+        return "rejected"  # no send was even attempted
     try:
-        result = await adapter.send(str(chat_id), text, reply_to=str(reply_to) if reply_to else None,
-                                    metadata=_metadata(thread_id))
-    except Exception as exc:  # noqa: BLE001 — a notice must never break the caller
+        return _receipt(await make(adapter))
+    except Exception as exc:  # noqa: BLE001
         logger.warning("halowebui-teams: %s send failed: %s", platform, type(exc).__name__)
-        return False
-    return bool(getattr(result, "success", False))
+        return _receipt(exc)
+
+
+async def _text_receipt(platform, chat_id, text, *, thread_id=None, reply_to=None):
+    if not text.strip():
+        return "rejected"
+    if platform == "qqbot":
+        text = plain(text)
+    return await _adapter_receipt(platform, lambda adapter: adapter.send(
+        str(chat_id), text, reply_to=str(reply_to) if reply_to else None, metadata=_metadata(thread_id)))
+
+
+async def asend(platform: str, chat_id: Any, text: str, *, thread_id: Any = None, reply_to: Any = None) -> bool:
+    return await _text_receipt(platform, chat_id, text, thread_id=thread_id, reply_to=reply_to) == "sent"
+
+
+async def _picture_receipt(platform, chat_id, path, caption, *, thread_id=None):
+    return await _adapter_receipt(platform, lambda adapter: adapter.send_image_file(
+        str(chat_id), str(path), caption=caption or None, metadata=_metadata(thread_id)))
 
 
 async def asend_picture(platform: str, chat_id: Any, path: Path, caption: str = "", *, thread_id: Any = None) -> bool:
-    adapter = _state["adapters"].get(platform)
-    if adapter is None:
-        return False
-    try:
-        result = await adapter.send_image_file(str(chat_id), str(path), caption=caption or None,
-                                               metadata=_metadata(thread_id))
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("halowebui-teams: %s picture failed: %s", platform, type(exc).__name__)
-        return False
-    return bool(getattr(result, "success", False))
+    return await _picture_receipt(platform, chat_id, path, caption, thread_id=thread_id) == "sent"
 
 
 async def asend_media(platform: str, chat_id: Any, path: Path, content_type: str, caption: str = "", *,
@@ -126,32 +144,32 @@ async def asend_media(platform: str, chat_id: Any, path: Path, content_type: str
     return bool(getattr(result, "success", False))
 
 
-def _from_thread(make) -> bool:
+def _from_thread(make):
     """Run ``make()``'s coroutine on the gateway loop from the bridge thread and wait for it."""
     loop = _state.get("loop")
     if loop is None or not loop.is_running():
         return False
     future = asyncio.run_coroutine_threadsafe(make(), loop)
     try:
-        return bool(future.result(timeout=SEND_TIMEOUT))
+        return future.result(timeout=SEND_TIMEOUT)
     except Exception:  # noqa: BLE001
         future.cancel()
-        return False
+        return None  # dispatched, but no trustworthy acknowledgement
 
 
 def send(job: dict, text: str) -> bool:
-    return _from_thread(lambda: asend(job["platform"], job["chat_id"], text, thread_id=job.get("thread_id"),
-                                      reply_to=job.get("reply_to")))
+    return bool(_from_thread(lambda: asend(job["platform"], job["chat_id"], text, thread_id=job.get("thread_id"),
+                                           reply_to=job.get("reply_to"))))
 
 
 def send_picture(job: dict, path: Path, caption: str) -> bool:
-    return _from_thread(lambda: asend_picture(job["platform"], job["chat_id"], path, caption,
-                                              thread_id=job.get("thread_id")))
+    return bool(_from_thread(lambda: asend_picture(job["platform"], job["chat_id"], path, caption,
+                                                   thread_id=job.get("thread_id"))))
 
 
 def send_media(job: dict, path: Path, content_type: str, caption: str) -> bool:
-    return _from_thread(lambda: asend_media(job["platform"], job["chat_id"], path, content_type, caption,
-                                            thread_id=job.get("thread_id")))
+    return bool(_from_thread(lambda: asend_media(job["platform"], job["chat_id"], path, content_type, caption,
+                                                 thread_id=job.get("thread_id"))))
 
 
 # --- the runs we are waiting for -------------------------------------------------------------------
@@ -193,9 +211,11 @@ def put_job(job: dict) -> None:
         _save(data)
 
 
-def drop_job(key: str) -> None:
+def drop_job(key: str, expected: Optional[dict] = None) -> None:
     with _store_lock:
         data = _load()
+        if expected is not None and data.get(key) != expected:
+            return
         if data.pop(key, None) is not None:
             _save(data)
 
@@ -354,6 +374,10 @@ def usage_text(platform: str, chat_id: Any) -> str:
         lines.append("")
         lines.append("**还在进行的**")
         for job in going[-6:]:
+            if job.get("result_delivery"):
+                url = _job_url(job)
+                lines.append(f"• {LABEL[job['kind']]}：发送回执尚未确认，请查看网页结果" + (f" {url}" if url else ""))
+                continue
             minutes = max(0, int((time.time() - (job.get("at") or time.time())) / 60))
             lines.append(f"• {LABEL[job['kind']]}：{clip(job.get('question') or job.get('title'), 40)}（{minutes} 分钟前）")
     return "\n".join(lines)
@@ -529,6 +553,9 @@ def tick() -> None:
         if not ready(job["platform"]):
             continue
         if time.time() - (job.get("at") or 0) > JOB_MAX_AGE[job["kind"]]:
+            if job.get("result_delivery"):
+                drop_job(key, expected=job)  # the run did finish; do not send a false timeout
+                continue
             url = _job_url(job)
             send(job, f"⏳ {LABEL[job['kind']]}「{clip(job.get('question'), 40)}」很久还没好，不再等了，结果请到网页看。"
                       + (f"\n🌐 {url}" if url else ""))
@@ -546,7 +573,7 @@ def tick() -> None:
         except link.HaloError as exc:
             if exc.status in (401, 403, 404):
                 logger.info("halowebui-teams: %s %s is gone for us (%s)", job["kind"], job["id"], exc.message)
-                drop_job(key)
+                drop_job(key, expected=job)
             else:
                 logger.info("halowebui-teams: %s %s not read (%s); trying again", job["kind"], job["id"], exc.message)
         except Exception:  # noqa: BLE001
@@ -564,10 +591,14 @@ def _job_url(job: dict) -> str:
 def _tick_run(key: str, job: dict) -> None:
     state = link.remote_state(job["owner"], job["kind"], job["id"])
     status = state.get("status")
-    if status == "running":
-        return
     if status == "gone":
-        drop_job(key)
+        drop_job(key, expected=job)
+        return
+    if job.get("result_delivery") and (status != "done" or state.get("picture") is not True):
+        if status in ("running", "stopped", "failed") or (status == "done" and state.get("picture") is False):
+            drop_job(key, expected=job)  # explicit change; an incomplete snapshot proves nothing
+        return
+    if status == "running":
         return
     if job["kind"] == "auto":
         _after_routing(key, job, state)
@@ -581,11 +612,12 @@ def _tick_run(key: str, job: dict) -> None:
                      + (f"\n🌐 {url}" if url else "")):
             drop_job(key)
         return
+    if state.get("picture"):
+        _deliver_pictured_result(key, job, state)
+        return
     if not send(job, result_message(job, state)):
         return  # not sent: tried again on the next tick
     drop_job(key)
-    if state.get("picture"):
-        _send_run_picture(job, state)
 
 
 def whole(body: str) -> str:
@@ -606,16 +638,61 @@ def result_message(job: dict, state: dict) -> str:
     return f"{head}\n\n{body}{tail}"
 
 
-def _send_run_picture(job: dict, state: dict) -> None:
-    try:
-        data = link.remote_picture(job["owner"], job["kind"], job["id"])
-    except link.HaloError as exc:
-        logger.info("halowebui-teams: no picture for %s %s (%s)", job["kind"], job["id"], exc.message)
+def _deliver_pictured_result(key, job, state):
+    # Record intents *before* outbound calls. The durable keys are independent of the
+    # polling process and of a chat adapter redelivering the same command.
+    with _store_lock:
+        data = _load()
+        if data.get(key) != job:
+            return
+        if not job.get("result_delivery"):
+            job = {**job, "result_delivery": True}
+            data[key] = job
+            _save(data)
+    store = _store_path()
+    target = (job["owner"], job["platform"], job["chat_id"], job.get("thread_id"), job["kind"], job["id"])
+    text = json.dumps(["result-text", *target])
+    photo = json.dumps(["result-photo", *target])
+
+    def deliver(part, make):
+        step, _ = notice_receipts.reserve(store, part, ["single"])
+        if step != "send":
+            return step  # already done, or held until there is evidence of rejection
+        outcome = _from_thread(make)
+        if outcome == "sent":
+            notice_receipts.record(store, part, [], [], "done")
+            return "done"
+        if outcome == "rejected" or outcome is False:  # False: no gateway loop to dispatch to
+            notice_receipts.record(store, part, [], [], "ready")
+        return "pending"
+
+    def send_text():
+        return _text_receipt(job["platform"], job["chat_id"], result_message(job, state),
+                             thread_id=job.get("thread_id"), reply_to=job.get("reply_to"))
+    if deliver(text, send_text) != "done":
         return
+    picture_state = notice_receipts.state_for(store, photo)
+    if picture_state == "done":
+        drop_job(key, expected=job)
+        return
+    if picture_state == "sending":
+        return  # don't re-download a picture with no confirmed rejection
+    try:
+        image = link.remote_picture(job["owner"], job["kind"], job["id"])
+    except link.HaloError as exc:
+        if exc.status in (401, 403, 404, 410):
+            drop_job(key, expected=job)
+        return  # an unread upstream can be fetched again; no outbound photo was attempted
     with tempfile.TemporaryDirectory(prefix="halo-remote-") as folder:
         path = Path(folder) / "picture.png"
-        path.write_bytes(data)
-        send_picture(job, path, f"🖼 结论配图 · {clip(state.get('title') or job.get('question'), 60)}")
+        path.write_bytes(image)
+        # The job could have been replaced/cleared while its bytes were downloading.
+        if jobs().get(key) != job:
+            return
+        caption = f"🖼 结论配图 · {clip(state.get('title') or job.get('question'), 60)}"
+        if deliver(photo, lambda: _picture_receipt(job["platform"], job["chat_id"], path, caption,
+                                                  thread_id=job.get("thread_id"))) == "done":
+            drop_job(key, expected=job)
 
 
 def _after_routing(key: str, job: dict, state: dict) -> None:

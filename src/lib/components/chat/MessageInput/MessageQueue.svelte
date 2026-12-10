@@ -8,7 +8,8 @@
 
 	const i18n = getContext('i18n');
 
-	export let queue: { id: string; prompt: string; files: any[] }[] = [];
+	export let queue: { id: string; prompt: string; files: any[]; state?: 'sending' | 'blocked' }[] = [];
+	export let onRetry: (id: string) => void = () => {};
 	export let onEdit: (id: string) => void = () => {};
 	export let onDelete: (id: string) => void = () => {};
 	export let onClearAll: () => void = () => {};
@@ -40,6 +41,11 @@
 						{item.prompt.split('\n')[0].slice(0, 80)}
 					</div>
 
+					{#if item.state === 'blocked'}
+						<span class="text-xs shrink-0 text-amber-600" role="status">{$i18n.t('Not sent')}</span>
+						<button class="text-xs shrink-0 underline" on:click={() => onRetry(item.id)}>{$i18n.t('Retry')}</button>
+					{/if}
+
 					<!-- 附件计数 -->
 					{#if item.files?.length > 0}
 						<span class="text-xs text-gray-400 shrink-0">
@@ -52,6 +58,7 @@
 					<Tooltip content={$i18n.t('Edit')}>
 						<button
 							class="text-gray-400 hover:text-blue-500 dark:hover:text-blue-400 transition-colors p-0.5 max-sm:p-2"
+							disabled={item.state === 'sending'}
 							on:click={() => onEdit(item.id)}
 						>
 							<Pencil className="size-3.5" />
@@ -62,6 +69,7 @@
 					<Tooltip content={$i18n.t('Remove')}>
 						<button
 							class="text-gray-400 hover:text-red-500 dark:hover:text-red-400 transition-colors p-0.5 max-sm:p-2"
+							disabled={item.state === 'sending'}
 							on:click={() => onDelete(item.id)}
 						>
 							<XMark className="size-3.5" />

@@ -5376,6 +5376,7 @@ async def chat_completion_files_handler(
                 sources = await loop.run_in_executor(
                     executor,
                     lambda: get_sources_from_files(
+                        user=user,
                         request=request,
                         files=files,
                         queries=queries,

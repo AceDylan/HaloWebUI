@@ -722,6 +722,7 @@ def snapshot(team_id: str, owner: Optional[str] = None) -> dict:
                 "chosen": entry.get("chosen") or entry.get("executor"),
                 "chosen_by": entry.get("chosen_by") or "auto",
                 "trail": entry.get("trail") or [],
+                "pending_fallback": (entry.get("pending_fallback") or {}).get("step"),
                 "status": task.status,
                 "sub_status": sub,
                 "parents": parents.get(task.id, []),
@@ -1738,8 +1739,9 @@ def _retry(team_id, task_id, *, owner, actor, executor, expected):
 
         try:
             reselect_for_retry(slug, conn, task_id, executor=picked_exec)
-        except Exception:
+        except Exception as exc:
             logger.warning("halowebui-teams: runner reselect on retry failed for %s", task_id, exc_info=True)
+            raise TeamError(409, "未确认切换到所选执行来源，已保留任务；请刷新后重试") from exc
         if not kb().unblock_task(conn, task_id):
             raise TeamError(409, "任务状态已变化，请刷新后再试")
         append_event(conn, TEAM_EVENT_TASK, "halo_team",

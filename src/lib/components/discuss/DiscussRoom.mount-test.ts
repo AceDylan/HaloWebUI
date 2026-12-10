@@ -634,7 +634,7 @@ describe('DiscussRoom', () => {
 		expect(third.querySelector('[data-discuss-conclusion="error"] .dc-skeleton')).toBeFalsy();
 		(third.querySelector('[data-discuss-resume-inline]') as HTMLButtonElement).click();
 		await until(() => api.resumeDiscussion.mock.calls.length === 1);
-		expect(api.resumeDiscussion.mock.calls[0].slice(1)).toEqual(['chat1']);
+		expect(api.resumeDiscussion.mock.calls[0].slice(1)).toEqual(['chat1', failed.id, failed.executionId]);
 	}, 90000);
 
 	it('renders live research progress and partial-completion note in the room', async () => {

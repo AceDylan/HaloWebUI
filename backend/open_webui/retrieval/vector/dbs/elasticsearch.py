@@ -1,7 +1,4 @@
-from elasticsearch import Elasticsearch, BadRequestError
 from typing import Optional
-import ssl
-from elasticsearch.helpers import bulk, scan
 from open_webui.retrieval.vector.main import VectorItem, SearchResult, GetResult
 from open_webui.retrieval.vector.utils import process_metadata
 from open_webui.config import (
@@ -25,6 +22,11 @@ class ElasticsearchClient:
     """
 
     def __init__(self):
+        from elasticsearch import Elasticsearch
+        from elasticsearch.helpers import bulk, scan
+
+        self._bulk = bulk
+        self._scan = scan
         self.index_prefix = ELASTICSEARCH_INDEX_PREFIX
         self.client = Elasticsearch(
             hosts=[ELASTICSEARCH_URL],
@@ -177,16 +179,13 @@ class ElasticsearchClient:
     def query(
         self, collection_name: str, filter: dict, limit: Optional[int] = None
     ) -> Optional[GetResult]:
-        if not self.has_collection(collection_name):
-            return None
-
         query_body = {
             "query": {"bool": {"filter": []}},
             "_source": ["text", "metadata"],
         }
 
         for field, value in filter.items():
-            query_body["query"]["bool"]["filter"].append({"term": {field: value}})
+            query_body["query"]["bool"]["filter"].append({"term": {f"metadata.{field}": value}})
         query_body["query"]["bool"]["filter"].append(
             {"term": {"collection": collection_name}}
         )
@@ -221,7 +220,7 @@ class ElasticsearchClient:
             "query": {"bool": {"filter": [{"term": {"collection": collection_name}}]}},
             "_source": ["text", "metadata"],
         }
-        results = list(scan(self.client, index=f"{self.index_prefix}*", query=query))
+        results = list(self._scan(self.client, index=f"{self.index_prefix}*", query=query))
 
         return self._scan_result_to_get_result(results)
 
@@ -244,7 +243,14 @@ class ElasticsearchClient:
                 }
                 for item in batch
             ]
-            bulk(self.client, actions)
+            self._bulk(self.client, actions)
+
+    def insert_for_readback(self, collection_name: str, items: list[VectorItem]):
+        # Directory publication requires a search-visible receipt, not just a
+        # bulk acknowledgement. Refresh only the dimension index we wrote,
+        # once after all batches; ordinary writes keep their existing policy.
+        self.insert(collection_name, items)
+        self.client.indices.refresh(index=self._get_index_name(len(items[0]["vector"])))
 
     # Upsert documents using the update API with doc_as_upsert=True.
     def upsert(self, collection_name: str, items: list[VectorItem]):
@@ -266,7 +272,7 @@ class ElasticsearchClient:
                 }
                 for item in batch
             ]
-            bulk(self.client, actions)
+            self._bulk(self.client, actions)
 
     # Delete specific documents from a collection by filtering on both collection and document IDs.
     def delete(

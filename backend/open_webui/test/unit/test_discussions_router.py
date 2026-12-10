@@ -830,6 +830,19 @@ def test_after_a_failure_the_same_question_starts_afresh(env):
     assert second["id"] != first["id"]
 
 
+def test_resume_http_requires_both_identifiers_before_any_work(monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    app = FastAPI()
+    app.include_router(api.router)
+    app.dependency_overrides[api.get_verified_user] = lambda: USER
+    monkeypatch.setattr(api, "_own", lambda *args: pytest.fail("invalid body entered the handler"))
+    with TestClient(app) as client:
+        for body in (None, {}, {"ask_id": "a"}, {"execution_id": "e"}):
+            assert client.post("/c/resume", json=body).status_code == 422
+
+
 def test_resume_picks_a_failed_question_up(env):
     env.state["fail"] = {"c"}
 
@@ -845,7 +858,7 @@ def test_resume_picks_a_failed_question_up(env):
 
     env.state["fail"] = {"a", "b", "c"}
     with pytest.raises(HTTPException) as finished:
-        asyncio.run(api.resume_discussion(env.request, chat_id, USER))
+        asyncio.run(api.resume_discussion(env.request, chat_id, _target(ask), USER))
     assert finished.value.status_code == 400
 
     async def broken_then_resumed():
@@ -854,7 +867,15 @@ def test_resume_picks_a_failed_question_up(env):
         failed = (await api.get_discussion(detail["id"], USER))["asks"][0]
         assert failed["status"] == "error" and "第一轮" in failed["error"]
         env.state["fail"] = set()
-        await api.resume_discussion(env.request, detail["id"], USER)
+        # An older question and an older execution of the same question must never start the latest.
+        for ask_id, execution_id in ((ask["id"], ask["executionId"]), (failed["id"], "older-attempt")):
+            with pytest.raises(HTTPException) as conflict:
+                await api.resume_discussion(env.request, detail["id"], api.StopForm(
+                    ask_id=ask_id, execution_id=execution_id), USER)
+            assert conflict.value.status_code == 409
+            assert detail["id"] not in api.LIVE
+            assert (await api.get_discussion(detail["id"], USER))["asks"][0] == failed
+        await api.resume_discussion(env.request, detail["id"], _target(failed), USER)
         await _settle(detail["id"])
         return detail["id"]
 

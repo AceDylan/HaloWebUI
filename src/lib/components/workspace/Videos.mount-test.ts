@@ -519,6 +519,76 @@ describe('Videos', () => {
 		expect(target.querySelector('[data-video-start]').disabled).toBe(false);
 	});
 
+	it('blocks launch and script prep during validation and only uploads the newest selection', async () => {
+		api.getVideoPage.mockResolvedValue({ items: [], next: null });
+		upload.uploadFileReliably.mockImplementation(async (_token, file: File) => ({ file: { id: file.name === 'B.mp3' ? 'chosen-b' : 'wrong' } }));
+		const finish: (() => void)[] = [];
+		const AudioBefore = globalThis.Audio;
+		globalThis.Audio = class extends FakeAudio {
+			set src(_src: string) {
+				const complete = this.onloadedmetadata;
+				finish.push(() => { this.duration = 20; complete?.(); });
+			}
+		} as unknown as typeof Audio;
+		try {
+			const target = await mount();
+			await typeIdea(target, '配乐测试');
+			const area = target.querySelector('[data-video-music]')!;
+			await dropOn(area, mp3('A.mp3'));
+			expect(finish).toHaveLength(1);
+			expect(target.querySelector<HTMLButtonElement>('[data-video-start]')!.disabled).toBe(true);
+			expect(target.querySelector<HTMLButtonElement>('[data-video-enhance]')!.disabled).toBe(true);
+			target.querySelector('[data-video-workbench]')!.dispatchEvent(new Event('submit'));
+			expect(prepApi.startStudioPrep).not.toHaveBeenCalled();
+			expect(api.startVideoTask).not.toHaveBeenCalled();
+
+			await dropOn(area, mp3('B.mp3'));
+			expect(finish).toHaveLength(2);
+			finish[1]();
+			await sleep(10);
+			finish[0]();
+			await sleep(10);
+			expect(upload.uploadFileReliably.mock.calls.map((call) => call[1].name)).toEqual(['B.mp3']);
+			expect(target.querySelector('[data-video-music-picked]')?.getAttribute('data-video-music-picked')).toBe('chosen-b');
+			expect(target.querySelector<HTMLButtonElement>('[data-video-start]')!.disabled).toBe(false);
+			expect(toasts.error).not.toHaveBeenCalled();
+		} finally { globalThis.Audio = AudioBefore; }
+	});
+
+	it('removing a busy upload and choosing a library song aborts an old upload and ignores a late successful response', async () => {
+		api.getVideoPage.mockResolvedValue({ items: [], next: null });
+		api.getMusicFiles.mockResolvedValue([{ id: 'saved', name: 'saved.mp3', size: 64, createdAt: 1 }]);
+		let settleUpload!: (value: { file: { id: string } }) => void;
+		upload.uploadFileReliably.mockImplementation(() => new Promise((resolve) => { settleUpload = resolve; }));
+		const target = await mount();
+		await dropOn(target.querySelector('[data-video-music]'), mp3('old.mp3'));
+		const signal = upload.uploadFileReliably.mock.calls[0][2].signal as AbortSignal;
+		(target.querySelector('[data-video-music-remove]') as HTMLButtonElement).click();
+		await sleep(10);
+		(target.querySelector('[data-video-music-pick="saved"]') as HTMLButtonElement).click();
+		expect(signal.aborted).toBe(true);
+		settleUpload({ file: { id: 'obsolete' } });
+		await sleep(15);
+		expect(target.querySelector('[data-video-music-picked]')?.getAttribute('data-video-music-picked')).toBe('saved');
+		expect(toasts.error).not.toHaveBeenCalled();
+	});
+
+	it.each(['leave', 'switch account'])('drops a file still being read on %s', async (action) => {
+		api.getVideoPage.mockResolvedValue({ items: [], next: null });
+		const target = await mount();
+		const file = mp3('slow.mp3');
+		let finish!: (value: ArrayBuffer) => void;
+		const bytes = new Promise<ArrayBuffer>((resolve) => { finish = resolve; });
+		Object.defineProperty(file, 'slice', { value: () => ({ arrayBuffer: () => bytes }) });
+		await dropOn(target.querySelector('[data-video-music]'), file);
+		if (action === 'leave') apps.pop().$destroy();
+		else stores.user.set({ id: 'u2', role: 'admin' });
+		finish(new Uint8Array([0x49, 0x44, 0x33, 4]).buffer);
+		await sleep(10);
+		expect(upload.uploadFileReliably).not.toHaveBeenCalled();
+		expect(toasts.error).not.toHaveBeenCalled();
+	});
+
 	it('picks music uploaded before without a second audio probe, reads metadata from the player, and handles errors', async () => {
 		api.getVideoPage.mockResolvedValue({ items: [], next: null });
 		api.getMusicFiles.mockResolvedValue([

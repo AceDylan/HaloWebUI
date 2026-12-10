@@ -10,6 +10,7 @@ keeps the folder, assistant, models and chat settings of the old one.
 import re
 import time
 import uuid
+from collections.abc import Mapping
 from typing import Any, Optional
 
 HANDOFF_PROMPT = """下面是一段对话的记录。之后会开一个新对话接着做，新对话只能看到你写的这份交接摘要，看不到原对话。
@@ -25,10 +26,11 @@ HANDOFF_PROMPT = """下面是一段对话的记录。之后会开一个新对话
 
 # What fits: the transcript gets this share of the model's context window,
 # the prompt and the summary itself need the rest.
-TRANSCRIPT_SHARE = 0.7
 DEFAULT_CONTEXT_TOKENS = 300_000
 MAX_TRANSCRIPT_TOKENS = 600_000
 MAX_MESSAGE_CHARS = 24_000
+UNKNOWN_MODEL_WINDOW = 8192
+_MIDDLE = "\n…（中间省略）…\n"
 
 _DETAILS_RE = re.compile(r"<details\b[^>]*>.*?</details>", re.S | re.I)
 _IMAGE_RE = re.compile(r"!\[[^\]]*\]\((?:data:[^)]*|[^)]{0,2000})\)")
@@ -55,7 +57,7 @@ def _message_text(message: dict) -> str:
     text = _IMAGE_RE.sub("[图片]", _DETAILS_RE.sub("", str(content or ""))).strip()
     if len(text) > MAX_MESSAGE_CHARS:
         half = MAX_MESSAGE_CHARS // 2
-        text = text[:half] + "\n…（中间省略）…\n" + text[-half:]
+        text = text[:half] + _MIDDLE + text[-half:]
     return text
 
 
@@ -81,24 +83,72 @@ def branch_messages(chat: dict) -> list[dict]:
     return branch
 
 
+def summary_context_window(model: dict, screen_hint: Optional[int] = None) -> int:
+    """Use the selected writer's declared window. A hint from that same model may only lower it."""
+    def field(value, key):
+        return value.get(key) if isinstance(value, Mapping) else None
+
+    info = field(model, "info")
+    meta, params = field(info, "meta"), field(info, "params")
+    candidates = (
+        field(meta, "context_window"), field(meta, "context_length"), field(params, "num_ctx"),
+        field(model, "context_window"), field(model, "context_length"),
+        field(field(model, "top_provider"), "context_length"), field(field(model, "openai"), "context_length"),
+    )
+    window = UNKNOWN_MODEL_WINDOW
+    for value in candidates:
+        if isinstance(value, str) and re.fullmatch(r"[0-9]{1,15}", value.strip()):
+            value = int(value)
+        if type(value) is int and value > 0:
+            window = value
+            break
+    return min(window, screen_hint) if type(screen_hint) is int and screen_hint > 0 else window
+
+
+def _fit_latest(prefix: str, text: str, budget: int) -> str:
+    """Preserve both the instruction and the end of a long log. Never pass an oversize row."""
+    if estimate_tokens(prefix + _MIDDLE) >= budget:
+        return ""
+    def clipped(n):
+        tail = n // 2
+        return prefix + text[:n - tail] + _MIDDLE + (text[-tail:] if tail else "")
+
+    lo, hi = 0, len(text)
+    while lo < hi:
+        n = (lo + hi + 1) // 2
+        if estimate_tokens(clipped(n)) <= budget:
+            lo = n
+        else:
+            hi = n - 1
+    return clipped(lo) if lo else ""
+
+
 def build_transcript(messages: list[dict], context_tokens: Optional[int] = None) -> tuple[str, int]:
     """(transcript, number of older messages left out). Newest messages are
     kept first; whatever no longer fits is left out from the oldest end."""
     window = context_tokens if isinstance(context_tokens, int) and context_tokens > 0 else DEFAULT_CONTEXT_TOKENS
-    budget = min(int(window * TRANSCRIPT_SHARE), MAX_TRANSCRIPT_TOKENS)
+    budget = min(window * 7 // 10, MAX_TRANSCRIPT_TOKENS)
 
     rows: list[str] = []
     used = 0
     kept = 0
     candidates = [m for m in messages if m.get("role") in ("user", "assistant")]
+    # Reserve the instruction, a worst-case omission notice, and room for the generated summary.
+    budget -= estimate_tokens(handoff_request_messages("", len(candidates))[0]["content"])
     for message in reversed(candidates):
         text = _message_text(message)
         if not text:
             kept += 1
             continue
-        row = f"{'用户' if message.get('role') == 'user' else '助手'}：{text}"
-        cost = estimate_tokens(row)
-        if rows and used + cost > budget:
+        prefix = "用户：" if message.get("role") == "user" else "助手："
+        row = prefix + text
+        cost = estimate_tokens(row) + (1 if rows else 0)  # include the row separator
+        if used + cost > budget:
+            if not rows:
+                row = _fit_latest(prefix, text, budget)
+                if row:
+                    rows.append(row)
+                    kept += 1
             break
         rows.append(row)
         used += cost

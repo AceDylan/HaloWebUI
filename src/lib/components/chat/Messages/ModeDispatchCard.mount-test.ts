@@ -351,7 +351,11 @@ describe('ModeDispatchCard', () => {
 		discussions.concludeDiscussion.mockResolvedValue({});
 		await mount({ kind: 'discuss', chatId: 'room-2', history: { messages: {} } });
 		await until(() => state() === 'stopped', 'the stopped discussion');
-		expect(target.querySelector('[data-mode-dispatch-resume]')).toBeTruthy();
+		discussions.resumeDiscussion.mockRejectedValueOnce(Object.assign(new Error('讨论已变化'), { status: 409 }));
+		const readsBefore = discussions.getDiscussion.mock.calls.length;
+		target.querySelector('[data-mode-dispatch-resume]').click();
+		await until(() => discussions.getDiscussion.mock.calls.length > readsBefore, 'read after stale resume');
+		expect(discussions.resumeDiscussion.mock.calls.map((args) => args.slice(1))).toEqual([['room-2', 'm-1', 'worker-2']]);
 		target.querySelector('[data-mode-dispatch-conclude]').click();
 		await until(() => discussions.concludeDiscussion.mock.calls.length === 1, 'conclude');
 		expect(discussions.concludeDiscussion.mock.calls[0].slice(1)).toEqual(['room-2', 'm-1', 'worker-2']);

@@ -59,7 +59,7 @@ export const updateAudioConfig = async (token: string, payload: OpenAIConfigForm
 	return res;
 };
 
-export const transcribeAudio = async (token: string, file: File, language?: string) => {
+export const transcribeAudio = async (token: string, file: File, language?: string, signal?: AbortSignal) => {
 	const data = new FormData();
 	data.append('file', file);
 	if (language) {
@@ -68,6 +68,7 @@ export const transcribeAudio = async (token: string, file: File, language?: stri
 
 	let error = null;
 	const res = await fetch(`${AUDIO_API_BASE_URL}/transcriptions`, {
+		signal,
 		method: 'POST',
 		headers: {
 			Accept: 'application/json',

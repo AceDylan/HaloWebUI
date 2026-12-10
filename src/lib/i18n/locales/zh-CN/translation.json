@@ -1,4 +1,7 @@
 {
+	"Not sent": "未发送",
+	"Attachments did not finish uploading. Review your draft and send again.": "附件上传超时，请检查草稿后重新发送。",
+	"The attachments or send settings changed. Review your draft and send again.": "附件或发送设置已变更，请检查草稿后重新发送。",
 	"Waiting for stop confirmation…": "正在等待后台确认停止…",
 	"Stop not confirmed. The reply may still be running.": "尚未确认停止，回复可能仍在生成。",
 	" (editing)": "（编辑中）",
@@ -1722,6 +1725,7 @@
 	"Result": "结果",
 	"Retrieval": "检索",
 	"Retrieval Query Generation": "检索查询生成",
+	"Could not verify your session. Your sign-in has been kept.": "暂时无法验证登录状态，已保留登录凭据。",
 	"Retry": "重试",
 	"Rich Text Input for Chat": "富文本对话框",
 	"RK": "排名",

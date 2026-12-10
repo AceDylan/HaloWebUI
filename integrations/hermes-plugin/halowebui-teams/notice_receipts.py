@@ -5,12 +5,6 @@ import sqlite3
 import time
 from contextlib import contextmanager
 
-# A send whose answer never came may or may not have arrived. Not repeated right away, but a notice
-# that stays unsent also holds back every later one of its team: after this long it goes again (at
-# worst the part in doubt shows twice).
-RESEND_AFTER = 180
-
-
 @contextmanager
 def _db(store):
     path = store.with_name(store.name + ".receipts.sqlite")
@@ -45,16 +39,43 @@ def _prefix(chunks):
     return hashlib.sha256(json.dumps(chunks, ensure_ascii=False).encode()).hexdigest()
 
 
+def state_for(store, key):
+    """Inspect a single receipt without claiming or retrying its outbound message."""
+    with _db(store) as db:
+        row = db.execute("SELECT state FROM delivery WHERE key=?", (key,)).fetchone()
+        return row[0] if row else None
+
+
+def completion_deployment(store, key, *, pin=False, include=None):
+    """Which deployment (if any) the first Telegram completion attempt carries.
+
+    Pin the association before transport: its response, or the process itself, can be lost.
+    A pre-upgrade in-flight/accepted receipt cannot promise to carry a new deployment.
+    """
+    with _db(store) as db:
+        db.execute("CREATE TABLE IF NOT EXISTS completion_deploy (key TEXT PRIMARY KEY, event TEXT)")
+        row = db.execute("SELECT event FROM completion_deploy WHERE key=?", (key,)).fetchone()
+        if row is not None:
+            return "pinned", row[0]
+        legacy = db.execute("SELECT state FROM delivery WHERE key=?", (key,)).fetchone()
+        if legacy and legacy[0] in ("sending", "done"):
+            return "legacy", None
+        if pin:
+            db.execute("INSERT INTO completion_deploy VALUES (?,?)", (key, include))
+            return "pinned", include
+        return "new", None
+
+
 def reserve(store, key, chunks):
     """What to do with a notice now: ``send`` the part after ``ids``, ``done``, or ``uncertain`` (a part
-    is in flight or its answer was lost: wait ``RESEND_AFTER`` before sending it again)."""
+    is in flight or its answer was lost). Elapsed time alone cannot confirm rejection."""
     at = int(time.time())
     with _db(store) as db:
-        row = db.execute("SELECT ids, prefix, state, at FROM delivery WHERE key=?", (key,)).fetchone()
+        row = db.execute("SELECT ids, prefix, state FROM delivery WHERE key=?", (key,)).fetchone()
         ids, prefix, state = (json.loads(row[0]), row[1], row[2]) if row else ([], _prefix([]), "ready")
         if state == "done":
             return "done", ids
-        if state == "sending" and 0 <= at - row[3] < RESEND_AFTER:
+        if state == "sending":
             return "uncertain", ids
         if len(ids) >= len(chunks) or prefix != _prefix(chunks[:len(ids)]):
             ids, prefix = [], _prefix([])  # reworded since its first parts went out: whole again

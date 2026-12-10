@@ -481,6 +481,11 @@
 							: ''}
 					</div>
 				{/if}
+				{#if task?.pending_fallback?.to}
+					<p class="mt-1 text-amber-800 dark:text-amber-200" role="status">
+						正核对是否已切换到 {runnerLabel(task.pending_fallback.to)}。确认前不会重复派发。
+					</p>
+				{/if}
 				{#if trail.length}
 					<ol class="mt-1.5 space-y-0.5 border-t tm-hairline pt-1.5" aria-label="改派记录">
 						{#each trail as step}

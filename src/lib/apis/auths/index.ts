@@ -74,18 +74,56 @@ export const updateAdminConfig = async (token: string, body: object) => {
 	return res;
 };
 
-// A bearer-only ownership check must not read or update the login cookie.
-export const getSessionUser = async (token: string, credentials: RequestCredentials = 'include') => {
-	let error = null;
-
-	const res = await fetch(`${WEBUI_API_BASE_URL}/auths/`, {
+const requestSessionUser = (token: string, credentials: RequestCredentials, signal?: AbortSignal) =>
+	fetch(`${WEBUI_API_BASE_URL}/auths/`, {
 		method: 'GET',
 		headers: {
 			'Content-Type': 'application/json',
 			Authorization: `Bearer ${token}`
 		},
-		credentials
-	})
+		credentials,
+		signal
+	});
+
+// Only a refused credential (401), not a gateway failure, decides the returning user's login.
+// A 200 with an incomplete body (including an HTML proxy page) is not a signed-in user.
+export type BootSessionUser = {
+	id: string;
+	role: string;
+	name: string;
+	email: string;
+	profile_image_url: string;
+	token?: string;
+};
+
+export const readBootSession = async (token: string) => {
+	const controller = new AbortController();
+	const timeout = setTimeout(() => controller.abort(), 15000);
+	try {
+		const res = await requestSessionUser(token, 'include', controller.signal);
+		if (res.status === 401) return { state: 'unauthorized' } as const;
+		if (!res.ok) return { state: 'unavailable' } as const;
+		const session = await res.json();
+		if (typeof session?.id !== 'string' || !session.id.trim() ||
+			typeof session.role !== 'string' || !session.role.trim() ||
+			typeof session.name !== 'string' || typeof session.email !== 'string' ||
+			typeof session.profile_image_url !== 'string' ||
+			(session.token != null && (typeof session.token !== 'string' || !session.token.trim()))) {
+			return { state: 'unavailable' } as const;
+		}
+		return { state: 'verified', session: session as BootSessionUser } as const;
+	} catch {
+		return { state: 'unavailable' } as const;
+	} finally {
+		clearTimeout(timeout);
+	}
+};
+
+// A bearer-only ownership check must not read or update the login cookie.
+export const getSessionUser = async (token: string, credentials: RequestCredentials = 'include') => {
+	let error = null;
+
+	const res = await requestSessionUser(token, credentials)
 		.then(parseJsonResponse)
 		.catch((err) => {
 			console.log(err);

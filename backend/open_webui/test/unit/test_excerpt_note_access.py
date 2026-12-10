@@ -120,3 +120,19 @@ def test_simultaneous_saves_from_the_same_baseline_have_exactly_one_winner(note,
     winner = model.Notes.get_note_by_id(note.id)
     assert winner.content in answers and winner.meta["version"] == 1
     send.assert_awaited_once()
+
+
+def test_search_matches_tail_without_exposing_it_or_inaccessible_rows(note):
+    for owner, name, body, acl in [
+        ("alice", "A hidden", "x" * 210 + "needle%", {}),
+        ("bob", "B own", "x" * 240 + "Needle%", {}),
+        ("alice", "C shared", "x" * 240 + "needle%", {"read": {"user_ids": ["bob"]}}),
+        ("bob", "D not a match", "needle!", {}),
+    ]:
+        model.Notes.insert_new_note(owner, model.NoteForm(title=name, content=body, access_control=acl))
+    def page(offset):
+        return api.search_notes("needle%", offset, 1, "name", actor("bob"))
+    first, second = page(0), page(1)
+    assert [n.title for n in first.items + second.items] == ["B own", "C shared"]
+    assert all(n.content == "x" * 200 and n.data is None for n in first.items + second.items)
+    assert first.has_more and not second.has_more and not page(2).items

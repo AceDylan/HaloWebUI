@@ -853,6 +853,7 @@ async def create_chat_handoff(
         build_handoff_chat,
         build_transcript,
         handoff_request_messages,
+        summary_context_window,
     )
     from open_webui.utils.folder_assignment import parse_completion_text
     from open_webui.utils.hermes_agent import is_hermes_agent_model
@@ -861,16 +862,9 @@ async def create_chat_handoff(
     if not chat or not isinstance(chat.chat, dict):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Chat not found")
 
-    transcript, omitted = build_transcript(
-        branch_messages(chat.chat), form_data.context_tokens
-    )
-    if not transcript.strip():
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST, detail="这段对话还没有可以总结的内容"
-        )
-
     models = await _get_request_models(request, user)
     model_id = _resolve_task_model_id(request, models, form_data.model)
+    source_model_id = model_id
     # An agent run or an image model cannot write the summary; the task model can.
     if is_hermes_agent_model(models.get(model_id) or model_id) or is_dedicated_image_generation_model(
         models.get(model_id)
@@ -889,6 +883,16 @@ async def create_chat_handoff(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="当前模型不能写摘要，请在管理设置里配置一个文本任务模型",
             )
+
+    # A composer hint describes the source model, not its fallback summary writer.
+    window = summary_context_window(
+        models.get(model_id) or {}, form_data.context_tokens if model_id == source_model_id else None
+    )
+    transcript, omitted = build_transcript(branch_messages(chat.chat), window)
+    if not transcript.strip():
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="没有可用于摘要的对话内容，或摘要模型上下文过小"
+        )
 
     payload = {
         "model": model_id,

@@ -1,0 +1,135 @@
+import { readFileSync } from 'node:fs';
+import { parse, preprocess } from 'svelte/compiler';
+import { vitePreprocess } from '@sveltejs/vite-plugin-svelte';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { hasUploadingFiles } from '$lib/utils/send-after-upload';
+
+// Actual composer submit + queue drain, with the upload clock and send boundary replaced.
+type Decl = { id: { name?: string }; init: { start: number; end: number } };
+type Attachment = { id: string; status: string; type: string };
+type Queued = { id: string; chatId: string; prompt: string; files: Attachment[]; state?: string };
+type Invoke = (text: string) => Promise<void>;
+let install: (context: object, name: string) => Invoke;
+beforeAll(async () => {
+	const filename = 'src/lib/components/chat/Chat.svelte';
+	const { code } = await preprocess(readFileSync(filename, 'utf8'), vitePreprocess(), { filename });
+	const declarations = (
+		parse(code).instance!.content.body as Array<{ declarations?: Decl[] }>
+	).flatMap((n) => n.declarations ?? []);
+	install = (ctx, name) => {
+		const { init } = declarations.find((n) => n.id.name === name)!;
+		return new Function('s', `with(s) {return (${code.slice(init.start, init.end)})}`)(ctx);
+	};
+});
+
+function fixture() {
+	const a = { id: 'A', status: 'uploading', type: 'file' };
+	const b = { id: 'B', status: 'uploading', type: 'file' };
+	const s = {
+		prompt: 'first',
+		files: [a],
+		$chatId: 'chat',
+		$user: { id: 'user' },
+		$settings: {},
+		$config: { file: { max_count: 10 } },
+		activeChatLoadToken: 0,
+		composerTextRevision: 0,
+		activeImageGenerationReferenceFiles: [],
+		selectedModels: ['model'],
+		findBlockingSelectedModelResolution: () => null,
+		resolveSelectedModel: (value: string) => ({ value, status: 'resolved' }),
+		chatFiles: [],
+		hasUploadingFiles,
+		waitingForUploads: false,
+		createMessagesList: () => [],
+		isFailedUploadFile: (f: { status: string }) => f.status === 'failed',
+		normalizeInputFileForMessage: (f: Record<string, unknown>) => ({ ...f }),
+		atSelectedModel: undefined,
+		hermesOptions: {},
+		multiModelDiscussionEnabled: false,
+		parseWorkCommand: () => null,
+		taskIds: [],
+		drainingQueue: false,
+		messageQueue: [] as Queued[],
+		captureFirstMessage: () => null,
+		takeHermesOptionsForMessage: () => null,
+		canUseChatImageGeneration: () => false,
+		showHermesOptions: false,
+		uuidv4: () => 'turn',
+		saveSessionSelectedModels: vi.fn(),
+		history: { messages: {} as Record<string, unknown>, currentId: null },
+		document: { getElementById: () => null },
+		sendPrompt: vi.fn(),
+		toast: { info: vi.fn(), warning: vi.fn(), error: vi.fn() },
+		$i18n: { t: (msg: string) => msg }
+	};
+	let poll!: () => void;
+	const waitForUploads = (read: () => Attachment[], cancelled: () => boolean) =>
+		new Promise((resolve) => {
+			poll = () =>
+				resolve(cancelled() ? 'cancelled' : hasUploadingFiles(read()) ? 'timeout' : 'ready');
+		});
+	const withActions = Object.assign(s, {
+		waitForUploads,
+		submitPrompt: install(s, 'submitPrompt'),
+		drainQueuedMessage: install(s, 'drainQueuedMessage'),
+		retryQueuedMessage: install(s, 'retryQueuedMessage')
+	});
+	return { s: withActions, a, b, poll: () => poll() };
+}
+
+describe('composer submission owns the draft it observed', () => {
+	it('sends only the original upload, never waits for B or consumes the next draft', async () => {
+		const { s, a, b, poll } = fixture();
+		const sent = s.submitPrompt('first');
+		s.prompt = 'next';
+		s.composerTextRevision++;
+		s.files = [a, b];
+		await s.submitPrompt('next'); // Do not admit the same pending upload twice.
+		a.status = 'uploaded';
+		poll();
+		await sent;
+		expect(s.sendPrompt).toHaveBeenCalledTimes(1);
+		expect(s.history.messages.turn).toMatchObject({ content: 'first', files: [a] });
+		expect(s.prompt).toBe('next');
+		expect(s.files).toEqual([b]);
+	});
+
+	it.each(['leave and return', 'remove attachment', 'switch model', 'timeout'])(
+		'does not send or replace a draft after %s',
+		async (action) => {
+			const { s, a, b, poll } = fixture();
+			const sent = s.submitPrompt('first');
+			if (action === 'leave and return') s.activeChatLoadToken++;
+			if (action === 'remove attachment') s.files = [b];
+			if (action === 'switch model') s.selectedModels = ['other'];
+			if (action !== 'timeout') a.status = 'uploaded';
+			s.prompt = 'different';
+			s.composerTextRevision++;
+			poll();
+			await sent;
+			expect(s.sendPrompt).not.toHaveBeenCalled();
+			expect(s.prompt).toBe('different');
+			expect(s.waitingForUploads).toBe(false);
+		}
+	);
+
+	it('keeps a queued message that fails actual max-files validation; manual retry admits it once', async () => {
+		const { s, a, b } = fixture();
+		s.$config.file = { max_count: 0 };
+		a.status = 'uploaded';
+		s.files = [b];
+		s.messageQueue = [{ id: 'q1', chatId: 'chat', prompt: 'queued', files: [a] }];
+		await s.drainQueuedMessage('chat');
+		expect(s.messageQueue[0]).toMatchObject({ id: 'q1', state: 'blocked', files: [a] });
+		s.$config.file.max_count = 2;
+		await s.drainQueuedMessage('chat');
+		expect(s.sendPrompt).not.toHaveBeenCalled();
+		await s.retryQueuedMessage('q1');
+		expect(s.messageQueue).toEqual([]);
+		expect(s.history.messages.turn).toMatchObject({ content: 'queued', files: [a] });
+		expect(s.sendPrompt).toHaveBeenCalledTimes(1);
+		expect(s.prompt).toBe('first');
+		expect(s.files).toEqual([b]);
+	});
+});

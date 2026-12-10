@@ -2356,6 +2356,26 @@ def _approval_ref(run_id: str, event: dict) -> str:
     return hashlib.sha256(json.dumps(values, ensure_ascii=False).encode()).hexdigest()[:8]
 
 
+def _confirmed_approval_receipt(receipt, run_id, request_id, choice) -> bool:
+    """A successful transport is not proof of a decision. The gateway's resolved count
+    answers the named request; some versions instead return an explicit accepted flag."""
+    if not isinstance(receipt, dict) or receipt.get("error") or receipt.get("pending"):
+        return False
+    if any(receipt.get(key, expected) != expected for key, expected in (
+        ("run_id", run_id), ("request_id", request_id), ("choice", choice)
+    )):
+        return False
+    if any(key in receipt and receipt[key] is not True for key in ("accepted", "ok")):
+        return False
+    if "status" in receipt and receipt["status"] not in ("accepted", "resolved", "completed"):
+        return False
+    if "resolved" in receipt:
+        # The gateway can resolve zero waiters; bools and strings are not counts.
+        return (type(receipt["resolved"]) is int and receipt["resolved"] == 1
+                and all(key in receipt for key in ("run_id", "request_id", "choice")))
+    return receipt.get("accepted") is True
+
+
 def _approval_handler(request, user, metadata, base_url, headers, event_emitter, emit_status):
     """One approval protocol for streaming, reconnection and restart. No stored positive choice
     is ever replayed. After an uncertain POST read the run first, then ask the human again."""
@@ -2462,12 +2482,7 @@ def _approval_handler(request, user, metadata, base_url, headers, event_emitter,
                                     receipt = await response.json()
                                 except (ValueError, aiohttp.ContentTypeError):
                                     receipt = None
-                                accepted = (isinstance(receipt, dict)
-                                            and receipt.get("accepted", True) is True
-                                            and receipt.get("ok", True) is True and not receipt.get("error")
-                                            and receipt.get("run_id", run_id) == run_id
-                                            and receipt.get("request_id", request_id) == request_id
-                                            and receipt.get("choice", choice) == choice)
+                                accepted = _confirmed_approval_receipt(receipt, run_id, request_id, choice)
                 except (aiohttp.ClientError, TimeoutError, OSError):
                     log.warning("Hermes approval receipt unavailable run=%s", run_id)
             if accepted:

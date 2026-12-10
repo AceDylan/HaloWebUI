@@ -1,337 +1,251 @@
 <script lang="ts">
 	import { toast } from 'svelte-sonner';
 	import { formatError } from '$lib/utils/format-error';
-	import { createEventDispatcher, tick, getContext, onMount, onDestroy } from 'svelte';
+	import { createEventDispatcher, getContext, onMount, onDestroy } from 'svelte';
+	import type { Readable } from 'svelte/store';
+	import type { i18n as I18n } from 'i18next';
 	import { config, settings } from '$lib/stores';
-	import { blobToFile, calculateSHA256, extractCurlyBraceWords } from '$lib/utils';
-
+	import { blobToFile } from '$lib/utils';
 	import { transcribeAudio } from '$lib/apis/audio';
 
-	const i18n = getContext('i18n');
-
+	const i18n = getContext<Readable<I18n>>('i18n');
 	const dispatch = createEventDispatcher();
-
 	export let recording = false;
 	export let className = ' p-2.5 w-full max-w-full';
 
-	let loading = false;
-	let confirmed = false;
+	// Older profiles may not have speech options. Capture the active engine and language
+	// together for this recording instead of changing engine halfway through a session.
+	type SpeechPreferences = { audio?: { stt?: { engine?: string; language?: string } } };
+	const speechOptions = (value: unknown) => (value as SpeechPreferences | undefined)?.audio?.stt;
 
-	let durationSeconds = 0;
-	let durationCounter = null;
-
-	let transcription = '';
-
-	const startDurationCounter = () => {
-		durationCounter = setInterval(() => {
-			durationSeconds++;
-		}, 1000);
+	type Recognition = {
+		continuous: boolean;
+		lang: string;
+		onresult: ((event: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
+		onend: (() => void) | null;
+		onerror: ((event: { error: string }) => void) | null;
+		start(): void;
+		stop(): void;
+		abort(): void;
 	};
+	type Session = {
+		controller: AbortController;
+		confirming: boolean;
+		stream?: MediaStream;
+		recorder?: MediaRecorder;
+		speech?: Recognition;
+		context?: AudioContext;
+		source?: MediaStreamAudioSourceNode;
+		analyser?: AnalyserNode;
+		frame?: number;
+		timer?: ReturnType<typeof setInterval>;
+		silence?: ReturnType<typeof setTimeout>;
+	};
+	let session: Session | null = null;
+	let mounted = false;
+	let loading = false;
+	let durationSeconds = 0;
+	let visualizerLength = 300;
+	let visualizerData: number[] = Array(visualizerLength).fill(0);
+	const formatSeconds = (seconds: number) =>
+		`${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
 
-	const stopDurationCounter = () => {
-		clearInterval(durationCounter);
+	const releaseInput = (s: Session) => {
+		clearInterval(s.timer);
+		clearTimeout(s.silence);
+		if (s.frame !== undefined) window.cancelAnimationFrame(s.frame);
+		s.frame = undefined;
+		s.source?.disconnect();
+		s.analyser?.disconnect();
+		s.source = undefined;
+		s.analyser = undefined;
+		if (s.context && s.context.state !== 'closed') void s.context.close().catch(() => {});
+		s.context = undefined;
+		s.stream?.getTracks().forEach((track) => track.stop());
+		s.stream = undefined;
+	};
+	const dispose = () => {
+		const s = session;
+		session = null; // Invalidate pending permission, recorder events and transcription first.
+		if (!s) return;
+		s.controller.abort();
+		releaseInput(s);
+		if (s.speech) {
+			s.speech.onend = s.speech.onresult = s.speech.onerror = null;
+			try {
+				s.speech.abort();
+			} catch {
+				/* already stopped */
+			}
+		}
+		if (s.recorder) {
+			s.recorder.onstart =
+				s.recorder.onstop =
+				s.recorder.ondataavailable =
+				s.recorder.onerror =
+					null;
+			if (s.recorder.state !== 'inactive') s.recorder.stop();
+		}
+		loading = false;
 		durationSeconds = 0;
 	};
-
-	$: if (recording) {
-		startRecording();
-	} else {
-		stopRecording();
-	}
-
-	const formatSeconds = (seconds) => {
-		const minutes = Math.floor(seconds / 60);
-		const remainingSeconds = seconds % 60;
-		const formattedSeconds = remainingSeconds < 10 ? `0${remainingSeconds}` : remainingSeconds;
-		return `${minutes}:${formattedSeconds}`;
+	const cancelRecording = () => {
+		dispose();
+		recording = false;
+		dispatch('cancel');
 	};
 
-	let stream;
-	let speechRecognition;
-
-	let mediaRecorder;
-	let audioChunks = [];
-
-	const MIN_DECIBELS = -45;
-	let VISUALIZER_BUFFER_LENGTH = 300;
-
-	let visualizerData = Array(VISUALIZER_BUFFER_LENGTH).fill(0);
-
-	// Function to calculate the RMS level from time domain data
-	const calculateRMS = (data: Uint8Array) => {
-		let sumSquares = 0;
-		for (let i = 0; i < data.length; i++) {
-			const normalizedValue = (data[i] - 128) / 128; // Normalize the data
-			sumSquares += normalizedValue * normalizedValue;
-		}
-		return Math.sqrt(sumSquares / data.length);
-	};
-
-	const normalizeRMS = (rms) => {
-		rms = rms * 10;
-		const exp = 1.5; // Adjust exponent value; values greater than 1 expand larger numbers more and compress smaller numbers more
-		const scaledRMS = Math.pow(rms, exp);
-
-		// Scale between 0.01 (1%) and 1.0 (100%)
-		return Math.min(1.0, Math.max(0.01, scaledRMS));
-	};
-
-	const analyseAudio = (stream) => {
-		const audioContext = new AudioContext();
-		const audioStreamSource = audioContext.createMediaStreamSource(stream);
-
-		const analyser = audioContext.createAnalyser();
-		analyser.minDecibels = MIN_DECIBELS;
-		audioStreamSource.connect(analyser);
-
-		const bufferLength = analyser.frequencyBinCount;
-
-		const domainData = new Uint8Array(bufferLength);
-		const timeDomainData = new Uint8Array(analyser.fftSize);
-
-		let lastSoundTime = Date.now();
-
-		const detectSound = () => {
-			const processFrame = () => {
-				if (!recording || loading) return;
-
-				if (recording && !loading) {
-					analyser.getByteTimeDomainData(timeDomainData);
-					analyser.getByteFrequencyData(domainData);
-
-					// Calculate RMS level from time domain data
-					const rmsLevel = calculateRMS(timeDomainData);
-					// Push the calculated decibel level to visualizerData
-					visualizerData.push(normalizeRMS(rmsLevel));
-
-					// Ensure visualizerData array stays within the buffer length
-					if (visualizerData.length >= VISUALIZER_BUFFER_LENGTH) {
-						visualizerData.shift();
-					}
-
-					visualizerData = visualizerData;
-
-					// if (domainData.some((value) => value > 0)) {
-					// 	lastSoundTime = Date.now();
-					// }
-
-					// if (recording && Date.now() - lastSoundTime > 3000) {
-					// 	if ($settings?.speechAutoSend ?? false) {
-					// 		confirmRecording();
-					// 	}
-					// }
-				}
-
-				window.requestAnimationFrame(processFrame);
-			};
-
-			window.requestAnimationFrame(processFrame);
+	const analyseAudio = (s: Session, stream: MediaStream) => {
+		s.context = new AudioContext();
+		s.source = s.context.createMediaStreamSource(stream);
+		const analyser = (s.analyser = s.context.createAnalyser());
+		analyser.minDecibels = -45;
+		s.source.connect(analyser);
+		const samples = new Uint8Array(analyser.fftSize);
+		const draw = () => {
+			if (session !== s || s.confirming) return;
+			analyser.getByteTimeDomainData(samples);
+			let squares = 0;
+			for (const value of samples) squares += ((value - 128) / 128) ** 2;
+			const amplitude = Math.sqrt(squares / samples.length) * 10;
+			visualizerData = [...visualizerData, Math.min(1, Math.max(0.01, amplitude ** 1.5))].slice(
+				-visualizerLength
+			);
+			s.frame = window.requestAnimationFrame(draw);
 		};
-
-		detectSound();
-	};
-
-	const transcribeHandler = async (audioBlob) => {
-		// Create a blob from the audio chunks
-
-		await tick();
-		const file = blobToFile(audioBlob, 'recording.wav');
-		const sttLanguage = $settings?.audio?.stt?.language ?? '';
-
-		const res = await transcribeAudio(localStorage.token, file, sttLanguage || undefined).catch(
-			(error) => {
-				toast.error(formatError(error));
-				return null;
-			}
-		);
-
-		if (res) {
-			console.log(res);
-			dispatch('confirm', res);
-		}
-	};
-
-	const saveRecording = (blob) => {
-		const url = URL.createObjectURL(blob);
-		const a = document.createElement('a');
-		document.body.appendChild(a);
-		a.style = 'display: none';
-		a.href = url;
-		a.download = 'recording.wav';
-		a.click();
-		window.URL.revokeObjectURL(url);
+		s.frame = window.requestAnimationFrame(draw);
 	};
 
 	const startRecording = async () => {
+		if (session) return;
+		const s: Session = { controller: new AbortController(), confirming: false };
+		session = s;
 		loading = true;
-
-		stream = await navigator.mediaDevices.getUserMedia({
-			audio: {
-				echoCancellation: true,
-				noiseSuppression: true,
-				autoGainControl: true
-			}
-		});
-		mediaRecorder = new MediaRecorder(stream);
-		mediaRecorder.onstart = () => {
-			console.log('Recording started');
-			loading = false;
-			startDurationCounter();
-
-			audioChunks = [];
-			analyseAudio(stream);
+		const fail = (error: unknown) => {
+			if (s !== session) return;
+			toast.error(formatError(error));
+			cancelRecording();
 		};
-		mediaRecorder.ondataavailable = (event) => audioChunks.push(event.data);
-		mediaRecorder.onstop = async () => {
-			console.log('Recording stopped');
-			if ($config.audio.stt.engine === 'web' || ($settings?.audio?.stt?.engine ?? '') === 'web') {
-				audioChunks = [];
-			} else {
-				if (confirmed) {
-					const audioBlob = new Blob(audioChunks, { type: 'audio/wav' });
-
-					await transcribeHandler(audioBlob);
-
-					confirmed = false;
-					loading = false;
-				}
-				audioChunks = [];
-				recording = false;
+		try {
+			const stream = await navigator.mediaDevices.getUserMedia({
+				audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
+			});
+			if (session !== s || !recording || !mounted) {
+				stream.getTracks().forEach((track) => track.stop());
+				return;
 			}
-		};
-		mediaRecorder.start();
-		if ($config.audio.stt.engine === 'web' || ($settings?.audio?.stt?.engine ?? '') === 'web') {
-			if ('SpeechRecognition' in window || 'webkitSpeechRecognition' in window) {
-				// Create a SpeechRecognition object
-				speechRecognition = new (window.SpeechRecognition || window.webkitSpeechRecognition)();
-
-				// Set continuous to true for continuous recognition
-				speechRecognition.continuous = true;
-
-				// Set language if configured
-				const sttLanguage = $settings?.audio?.stt?.language ?? '';
-				if (sttLanguage) {
-					speechRecognition.lang = sttLanguage;
+			s.stream = stream;
+			const recorder = (s.recorder = new MediaRecorder(stream));
+			const preferences = speechOptions($settings);
+			const web = speechOptions($config)?.engine === 'web' || preferences?.engine === 'web';
+			const chunks: Blob[] = [];
+			recorder.onstart = () => {
+				if (session !== s || s.confirming) return;
+				loading = false;
+				s.timer = setInterval(() => durationSeconds++, 1000);
+				try {
+					analyseAudio(s, stream);
+				} catch {
+					/* waveform is optional */
 				}
-
-				// Set the timeout for turning off the recognition after inactivity (in milliseconds)
-				const inactivityTimeout = 2000; // 3 seconds
-
-				let timeoutId;
-				// Start recognition
-				speechRecognition.start();
-
-				// Event triggered when speech is recognized
-				speechRecognition.onresult = async (event) => {
-					// Clear the inactivity timeout
-					clearTimeout(timeoutId);
-
-					// Handle recognized speech
-					console.log(event);
-					const transcript = event.results[Object.keys(event.results).length - 1][0].transcript;
-
-					transcription = `${transcription}${transcript}`;
-
-					await tick();
-					document.getElementById('chat-input')?.focus();
-
-					// Restart the inactivity timeout
-					timeoutId = setTimeout(() => {
-						console.log('Speech recognition turned off due to inactivity.');
-						speechRecognition.stop();
-					}, inactivityTimeout);
+			};
+			recorder.onerror = fail;
+			recorder.ondataavailable = (event) => {
+				if (!web && session === s) chunks.push(event.data);
+			};
+			recorder.onstop = async () => {
+				if (session !== s || web) return;
+				if (!s.confirming) {
+					cancelRecording();
+					return;
+				}
+				try {
+					const file = blobToFile(new Blob(chunks, { type: 'audio/wav' }), 'recording.wav');
+					const result = await transcribeAudio(
+						localStorage.token,
+						file,
+						preferences?.language || undefined,
+						s.controller.signal
+					);
+					if (session !== s) return;
+					if (result) dispatch('confirm', result);
+					else dispatch('cancel');
+					dispose();
+					recording = false;
+				} catch (error) {
+					fail(error);
+				}
+			};
+			recorder.start();
+			if (web) {
+				const api = window as Window & {
+					SpeechRecognition?: new () => Recognition;
+					webkitSpeechRecognition?: new () => Recognition;
 				};
-
-				// Event triggered when recognition is ended
-				speechRecognition.onend = function () {
-					// Restart recognition after it ends
-					console.log('recognition ended');
-
-					confirmRecording();
-					dispatch('confirm', { text: transcription });
-					confirmed = false;
-					loading = false;
+				const Engine = api.SpeechRecognition || api.webkitSpeechRecognition;
+				if (!Engine)
+					throw new Error($i18n.t('Speech recognition is not supported in this browser.'));
+				const speech = (s.speech = new Engine());
+				speech.continuous = true;
+				if (preferences?.language) speech.lang = preferences.language;
+				let transcript = '';
+				speech.onresult = (event) => {
+					if (session !== s) return;
+					const { results } = event;
+					transcript += results[results.length - 1][0].transcript;
+					clearTimeout(s.silence);
+					if (!s.confirming)
+						s.silence = setTimeout(() => {
+							if (session === s) confirmRecording();
+						}, 2000);
 				};
-
-				// Event triggered when an error occurs
-				speechRecognition.onerror = function (event) {
-					console.log(event);
-					toast.error($i18n.t(`Speech recognition error: {{error}}`, { error: event.error }));
-					dispatch('cancel');
-
-					stopRecording();
+				speech.onerror = (event) =>
+					fail($i18n.t('Speech recognition error: {{error}}', { error: event.error }));
+				speech.onend = () => {
+					if (session !== s) return;
+					dispatch('confirm', { text: transcript });
+					dispose();
+					recording = false;
 				};
+				speech.start();
 			}
+		} catch (error) {
+			fail(error);
 		}
 	};
 
-	const stopRecording = async () => {
-		if (recording && mediaRecorder) {
-			await mediaRecorder.stop();
-		}
-
-		if (speechRecognition) {
-			speechRecognition.stop();
-		}
-
-		stopDurationCounter();
-		audioChunks = [];
-
-		if (stream) {
-			const tracks = stream.getTracks();
-			tracks.forEach((track) => track.stop());
-		}
-
-		stream = null;
-	};
-
-	const confirmRecording = async () => {
+	const confirmRecording = () => {
+		const s = session;
+		if (!s?.recorder || s.confirming) return;
+		s.confirming = true;
 		loading = true;
-		confirmed = true;
-
-		if (recording && mediaRecorder) {
-			await mediaRecorder.stop();
-		}
-		clearInterval(durationCounter);
-
-		if (stream) {
-			const tracks = stream.getTracks();
-			tracks.forEach((track) => track.stop());
-		}
-
-		stream = null;
+		if (s.recorder.state !== 'inactive') s.recorder.stop();
+		releaseInput(s);
+		s.speech?.stop(); // let the final Web Speech result arrive before emitting confirm
 	};
 
-	let resizeObserver;
-	let containerWidth;
-
-	let maxVisibleItems = 300;
-	$: maxVisibleItems = Math.floor(containerWidth / 5); // 2px width + 0.5px gap
-
+	$: if (mounted && recording) startRecording();
+	else dispose();
 	onMount(() => {
-		// listen to width changes
-		resizeObserver = new ResizeObserver(() => {
-			VISUALIZER_BUFFER_LENGTH = Math.floor(window.innerWidth / 4);
-			if (visualizerData.length > VISUALIZER_BUFFER_LENGTH) {
-				visualizerData = visualizerData.slice(visualizerData.length - VISUALIZER_BUFFER_LENGTH);
-			} else {
-				visualizerData = Array(VISUALIZER_BUFFER_LENGTH - visualizerData.length)
-					.fill(0)
-					.concat(visualizerData);
-			}
+		mounted = true;
+		const observer = new ResizeObserver(() => {
+			visualizerLength = Math.max(1, Math.floor(window.innerWidth / 4));
+			visualizerData = visualizerData.slice(-visualizerLength);
 		});
-
-		resizeObserver.observe(document.body);
+		observer.observe(document.body);
+		window.addEventListener('pagehide', cancelRecording);
+		return () => {
+			observer.disconnect();
+			window.removeEventListener('pagehide', cancelRecording);
+		};
 	});
-
 	onDestroy(() => {
-		// remove resize observer
-		resizeObserver.disconnect();
+		mounted = false;
+		dispose();
 	});
 </script>
 
 <div
-	bind:clientWidth={containerWidth}
 	class="{loading
 		? ' bg-gray-100/50 dark:bg-gray-850/50'
 		: 'bg-indigo-300/10 dark:bg-indigo-500/10 '} rounded-full flex justify-between {className}"
@@ -347,10 +261,7 @@
 
 
              rounded-full"
-			on:click={async () => {
-				stopRecording();
-				dispatch('cancel');
-			}}
+			on:click={cancelRecording}
 		>
 			<svg
 				xmlns="http://www.w3.org/2000/svg"
@@ -498,9 +409,7 @@
 				<button
 					type="button"
 					class="p-[7px] bg-indigo-500 text-white dark:bg-indigo-500 dark:text-blue-950 rounded-full"
-					on:click={async () => {
-						await confirmRecording();
-					}}
+					on:click={confirmRecording}
 				>
 					<svg
 						xmlns="http://www.w3.org/2000/svg"

@@ -26,6 +26,11 @@
    - **切换失败的回滚**：先停容器；比对当前库与快照的 Alembic 版本和 SQLite 表、索引、视图、触发器定义；版本或结构改变（包括迁移未写入版本号就中断）或当前库不可读时还原快照——失败现场的库连同 `-wal`/`-shm` 另存为 `backups/db/failed-<目标sha>-<UTC时间>.db*`（下次成功部署时清掉），快照按原文件的属主和权限放回；版本和结构均未改变就保留现库，不丢部署窗口内写入的对话。然后切回旧镜像并核验健康和数据库就绪（exit 2，Hermes 可暂时不可用）。不能确认容器已停止时不动库；还原失败时不启动旧镜像；两者或回滚就绪检查失败均报 exit 4，保留快照供人工处理。
    - **紧急回退到旧版本**：从旧提交 CI 的 `image-<完整sha>` artifact 取 digest（`gh run download <RUN_ID> -R AceDylan/HaloWebUI -n image-<sha>`），把 `/root/halowebui/docker-compose.override.yaml` 的 `image:` 改成 `dylanha009/halowebui@<digest>`（第一行管理标记保留），再 `docker compose up -d --no-deps --no-build halowebui` 并核验健康与 `WEBUI_BUILD_VERSION`；之后再用 `deploy.sh` 只能发布该旧版本的后续提交。若回退跨过了数据库迁移（`.alembic` 里的版本与现库 `select version_num from alembic_version` 不同，旧镜像日志报找不到 revision），先 `docker compose stop halowebui`，把 `/var/lib/docker/volumes/open-webui/_data/webui.db`（及 `-wal`/`-shm`）挪到 `backups/db/` 另存，再把 `backups/db/webui-<sha>.db` 拷回该位置（`chown --reference`/`chmod --reference` 对齐原文件），然后再启动旧镜像；这会丢掉快照之后的写入。
 
+## 知识库目录同步与版本回退
+
+- 目录同步先把新文件写入临时向量索引，确认可检索后才切换同一知识库 ID 的成员和索引指向。混合版本的 WebUI 实例不能同时服务同一份数据库和向量存储；先升级全部实例，再执行目录同步。
+- 此改动不新增数据库迁移，但首次成功同步后，旧程序不认识新的索引指向。需要降级时，在隔离环境先用发布前的配对数据库和向量存储快照验证恢复，或在旧版按当前文件重新建索引；不要指望发布脚本的 SQLite 快照单独还原知识检索。
+
 ## 折叠屏 / 小平板（vivo X Fold6 内屏）适配
 
 - 内屏接近正方形（物理 2312×2504），按 **小平板** 设计：不要当放大的手机，也不要直接套 PC 横屏布局。以 CSS px 布局，按**可用宽度**判断，不按横竖屏判断（Hub 内嵌、分屏和小窗时可用宽度可能只有手机那么宽）。

@@ -117,3 +117,27 @@ it.each(['me', 'another editor'])('handles %s invalidation without overwriting d
 		state.destroy();
 	}
 });
+
+it('finds a match outside the preview and appends the next server-filtered page', async () => {
+	const { default: Notes } = await import('./Notes.svelte');
+	const record = (id: string) => ({ id, title: 'Hit ' + id, content: 'x'.repeat(200), meta: {} });
+	vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+		if (url.endsWith('/notes/')) return new Response('[]');
+		const request = new URL(url, 'http://localhost');
+		expect(request.searchParams.get('q')).toBe('needle');
+		const first = request.searchParams.get('offset') === '0';
+		return new Response(JSON.stringify({ items: [record(first ? 'A' : 'B')], has_more: first }));
+	}));
+	const app = new Notes({ target: document.body, context: new Map([['i18n', writable({ t: (s: string) => s })]]) });
+	try {
+		await vi.waitFor(() => expect(document.querySelector('input[placeholder="Search Notes"]')).toBeTruthy());
+		const input = document.querySelector('input[placeholder="Search Notes"]') as HTMLInputElement;
+		input.value = 'needle';
+		input.dispatchEvent(new Event('input'));
+		await vi.waitFor(() => expect(document.body.textContent).toContain('Hit A'));
+		button('显示更多匹配').click();
+		await vi.waitFor(() => expect(document.body.textContent).toContain('Hit B'));
+		expect(document.body.textContent).toContain('Hit A');
+		expect(button('显示更多匹配')).toBeUndefined();
+	} finally { app.$destroy(); }
+});

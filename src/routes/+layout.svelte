@@ -26,9 +26,9 @@
 	import { Toaster, toast } from 'svelte-sonner';
 
 	import { executeToolServer, getBackendConfig } from '$lib/apis';
-	import { checkSessionToken, getSessionUser } from '$lib/apis/auths';
+	import { checkSessionToken } from '$lib/apis/auths';
 	import { createSessionRenewal } from '$lib/utils/session-renewal';
-	import { isPublicSharePath } from '$lib/utils/public-share';
+	import { readBootConfig, restoreBootSession } from '$lib/utils/boot-session';
 	import { APP_NAME } from '$lib/constants';
 
 	import '../tailwind.css';
@@ -58,7 +58,6 @@
 		hasPyodideConsent,
 		usesRemotePyodideRuntime
 	} from '$lib/utils/browser-ai-assets';
-	import { localizeCommonError } from '$lib/utils/common-errors';
 	import { initScrollbarAutohide } from '$lib/utils/scrollbars';
 	import { setTextScale, TEXT_SCALE_DEFAULT } from '$lib/utils/text-scale';
 	import { getAllTags } from '$lib/apis/chats';
@@ -98,6 +97,8 @@
 	const CHAT_COMPLETION_NOTIFICATION_TTL = 60 * 1000;
 
 	let loaded = false;
+	let bootUnavailable = false;
+	let bootDisposed = false;
 	let currentSocket = null;
 	let unsubscribeUser = null;
 	const notifiedChatCompletions = new Map();
@@ -109,19 +110,16 @@
 	const hasAuthenticatedConfig = (backendConfig) =>
 		backendConfig?.default_prompt_suggestions !== undefined;
 
-	const applyBackendConfig = async (backendConfig) => {
-		if (!backendConfig) {
+	const applyBackendConfig = (backendConfig) => {
+		if (backendConfig?.status !== true) {
 			return;
 		}
 
 		// Branding: treat APP_NAME as source of truth for frontend identity.
 		// Backend config name may still be the upstream default ("Open WebUI"), which causes title flicker.
-		await config.set({ ...backendConfig, name: APP_NAME });
-		await WEBUI_NAME.set(APP_NAME);
+		config.set({ ...backendConfig, name: APP_NAME });
+		WEBUI_NAME.set(APP_NAME);
 	};
-
-	const formatError = (error) =>
-		localizeCommonError(error, (key, options) => $i18n.t(key, options));
 
 	const normalizeTheme = (rawTheme) => {
 		if (rawTheme === 'system' || rawTheme === 'dark' || rawTheme === 'light') return rawTheme;
@@ -692,7 +690,10 @@
 	};
 
 	let teardownLayout = null;
-	onDestroy(() => teardownLayout?.());
+	onDestroy(() => {
+		bootDisposed = true;
+		teardownLayout?.();
+	});
 
 	onMount(async () => {
 		initScrollbarAutohide();
@@ -798,10 +799,27 @@
 			}
 		});
 
+		// (an async onMount's returned function is ignored by Svelte: onDestroy calls this)
+		teardownLayout = () => {
+			stopNotificationClicks();
+			cleanupPWA?.();
+			unsubscribeUser?.();
+			unsubscribeUser = null;
+			document.removeEventListener('visibilitychange', handleVisibilityChange);
+			bc.onmessage = null;
+			bc.close();
+			teardownSocket(currentSocket);
+			connectionWatch.dispose();
+			sessionRenewal.stop();
+			window.removeEventListener('resize', onResize);
+			window.removeEventListener('message', onHubTheme);
+		};
+		if (bootDisposed) { teardownLayout(); return; }
+
+		const configToken = localStorage.getItem('token');
 		let backendConfig = null;
 		try {
-			backendConfig = await getBackendConfig(localStorage.token);
-			console.log('Backend config:', backendConfig);
+			backendConfig = await readBootConfig(configToken ?? '', getBackendConfig);
 		} catch (error) {
 			console.error('Error loading backend config:', error);
 		}
@@ -820,97 +838,41 @@
 			await changeLanguage(lang);
 		}
 
-		if (backendConfig) {
+		if (bootDisposed) return;
+		if (localStorage.getItem('token') !== configToken) {
+			bootUnavailable = true;
+		} else if (backendConfig?.status === true) {
 			// Save Backend Status to Store
-			await applyBackendConfig(backendConfig);
+			applyBackendConfig(backendConfig);
 
 			if ($config) {
 				await setupSocket($config.features?.enable_websocket ?? true);
 
-				// The fragment too (a message anchor in a shared link); /auth never redirects
-				// (signInOptional), so its OAuth token / Hub ticket fragment is not carried along.
-				const currentUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
-				const encodedUrl = encodeURIComponent(currentUrl);
-				const onAuthPage = $page.url.pathname === '/auth';
-				// A shared-chat link is readable signed out: no sign-in redirect there.
-				const signInOptional = onAuthPage || isPublicSharePath(window.location.pathname);
-
-				if (localStorage.token) {
-					// Get Session User Info
-					const sessionUser = await getSessionUser(localStorage.token).catch((error) => {
-						// The sign-in page is already where an expired session leads; saying so
-						// there is noise (and, framed by the Hub, reads as if its ticket failed).
-						if (!signInOptional) {
-							toast.error(formatError(error));
-						}
-						return null;
-					});
-
-					if (sessionUser) {
-						// Save Session User to Store
-						if (sessionUser.token) {
-							localStorage.token = sessionUser.token;
-						}
-
-						if (!hasAuthenticatedConfig($config)) {
-							const authenticatedBackendConfig = await getBackendConfig(
-								sessionUser.token ?? localStorage.token
-							).catch((error) => {
-								console.error('Error loading authenticated backend config:', error);
-								return null;
-							});
-							await applyBackendConfig(authenticatedBackendConfig);
-						}
-
-						$socket.emit('user-join', { auth: { token: sessionUser.token } });
-
-						await user.set(sessionUser);
-					} else {
-						// Redirect Invalid Session User to /auth Page
-						localStorage.removeItem('token');
-						// Framed by the Bookmark Hub (it signed this tab in before): it signs us in
-						// again and reopens this chat, replacing the sign-in page shown meanwhile.
-						if (!signInOptional) requestHubReauth(null, window.location.pathname);
-						// Same rule as without a token: already on /auth, stay. Navigating
-						// drops the URL fragment, and with it an OAuth token or the Bookmark
-						// Hub's single-use ticket — which is how a stale token left behind by
-						// an expired Hub session made the first framed sign-in fail.
-						if (!signInOptional) {
-							await goto(`/auth?redirect=${encodedUrl}`, { replaceState: true });
-						}
-					}
-				} else {
-					// Don't redirect if we're already on the auth page
-					// Needed because we pass in tokens from OAuth logins via URL fragments
-					if (!signInOptional) {
-						await goto(`/auth?redirect=${encodedUrl}`, { replaceState: true });
-					}
-				}
+				bootUnavailable = (await restoreBootSession({
+					configToken, storage: localStorage, location: window.location,
+					isDisposed: () => bootDisposed,
+					loadConfig: async (token) => hasAuthenticatedConfig($config) ? null : readBootConfig(token, getBackendConfig),
+					accept: (sessionUser, token, authenticatedConfig) => {
+						applyBackendConfig(authenticatedConfig);
+						$socket?.emit('user-join', { auth: { token } });
+						user.set(sessionUser);
+					},
+					reauth: () => requestHubReauth(null, window.location.pathname),
+					redirect: (url) => goto(url, { replaceState: true })
+				})) === 'retry';
 			}
+		} else if (localStorage.token) {
+			// A cold network can fail before the session check; keep the original URL for retry.
+			bootUnavailable = true;
 		} else {
 			// Redirect to /error when Backend Not Detected
 			await goto(`/error`);
 		}
 
+		if (bootDisposed) return;
 		await tick();
 		document.getElementById('splash-screen')?.remove();
 		loaded = true;
-
-		// (an async onMount's returned function is ignored by Svelte: onDestroy calls this)
-		teardownLayout = () => {
-			stopNotificationClicks();
-			cleanupPWA?.();
-			unsubscribeUser?.();
-			unsubscribeUser = null;
-			document.removeEventListener('visibilitychange', handleVisibilityChange);
-			bc.onmessage = null;
-			bc.close();
-			teardownSocket(currentSocket);
-			connectionWatch.dispose();
-			sessionRenewal.stop();
-			window.removeEventListener('resize', onResize);
-			window.removeEventListener('message', onHubTheme);
-		};
 	});
 
 	// A reply running, or finished while the tab was in the background, puts a
@@ -962,7 +924,14 @@
 	<link rel="stylesheet" type="text/css" href="/themes/rosepine-dawn.css" /> -->
 </svelte:head>
 
-{#if loaded}
+{#if loaded && bootUnavailable}
+	<main class="min-h-screen grid place-content-center px-6 text-center" data-session-unavailable>
+		<p role="status">{$i18n.t('Could not verify your session. Your sign-in has been kept.')}</p>
+		<button type="button" class="halo-button mt-4" on:click={() => window.location.reload()}>
+			{$i18n.t('Retry')}
+		</button>
+	</main>
+{:else if loaded}
 	<a
 		href="#main-content"
 		class="sr-only focus:not-sr-only focus:absolute focus:z-[9999] focus:top-2 focus:left-2 focus:px-4 focus:py-2 focus:bg-white focus:dark:bg-gray-900 focus:text-sm focus:rounded-lg focus:shadow-lg"

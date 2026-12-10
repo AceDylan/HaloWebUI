@@ -933,6 +933,7 @@
 	let messageQueue: {
 		id: string;
 		chatId: string;
+		state?: 'sending' | 'blocked';
 		prompt: string;
 		files: any[];
 		referenceFiles?: any[];
@@ -951,25 +952,39 @@
 		const currentMessage = history?.currentId ? history.messages?.[history.currentId] : null;
 		if ((taskIds?.length ?? 0) > 0 || (currentMessage && currentMessage.done === false)) return;
 		const next = messageQueue.find((item) => item.chatId === forChatId);
-		if (!next) return;
-		messageQueue = messageQueue.filter((item) => item.id !== next.id);
+		if (!next || next.state) return;
+		const mark = (state: 'sending' | 'blocked') => {
+			messageQueue = messageQueue.map((item) => item.id === next.id ? { ...item, state } : item);
+		};
+		mark('sending');
 		drainingQueue = true;
 		try {
 			await submitPrompt(next.prompt, {
 				referenceFiles: next.referenceFiles ?? [],
 				hermesOptions: next.hermesOptions,
-				queuedFiles: next.files ?? []
+				queuedFiles: next.files ?? [],
+				onAdmitted: () => {
+					messageQueue = messageQueue.filter((item) => item.id !== next.id);
+				}
 			});
 		} finally {
+			// Still here = no local turn was admitted. Do not retry on the next sync.
+			if (messageQueue.some((item) => item.id === next.id)) mark('blocked');
 			drainingQueue = false;
 		}
+	};
+	const retryQueuedMessage = (id: string) => {
+		const item = messageQueue.find((m) => m.id === id && m.chatId === ($chatId || '') && m.state === 'blocked');
+		if (!item) return;
+		messageQueue = messageQueue.map((m) => m.id === id ? { ...m, state: undefined } : m);
+		return drainQueuedMessage(item.chatId);
 	};
 	// Take a queued message back into the input to edit it. Its dispatch was
 	// taken off the panel when it was queued; it comes back with the text, as an
 	// unsent message's does.
 	const editQueuedMessage = (id: string) => {
 		const item = messageQueue.find((m) => m.id === id);
-		if (!item) return;
+		if (!item || item.state === 'sending') return;
 		// Whatever is in the input already stays, after the queued text.
 		const draft = `${prompt ?? ''}`;
 		prompt = draft.trim() ? `${item.prompt}\n\n${draft}` : item.prompt;
@@ -996,6 +1011,8 @@
 	let files = [];
 	// A replacement draft can have the same text/attachments as the submitted one.
 	// Count edits (including in-place file changes) rather than equating those drafts.
+	let composerTextRevision = 0;
+	$: { prompt; composerTextRevision += 1; }
 	let steerDraftRevision = 0;
 	$: {
 		prompt; files;
@@ -5613,7 +5630,8 @@
 	const startWorkCommand = async (
 		work: NonNullable<ReturnType<typeof parseWorkCommand>>,
 		sendFiles: any[],
-		failedFiles: any[]
+		consume: () => void,
+		sameVisit: () => boolean
 	) => {
 		if (!work.goal) {
 			toast.info(WORK_USAGE);
@@ -5636,13 +5654,12 @@
 				work.runnerPrefs,
 				work.preset ?? ''
 			);
-			prompt = '';
-			files = structuredClone(failedFiles);
+			consume();
 			chatListRefreshRevision.update((value) => value + 1);
 			const presetNote =
 				work.preset === 'deep' ? '（深度多模型）' : work.preset === 'fast' ? '（快速精简）' : '';
 			toast.success(`已交给工作流${presetNote}「${team.title}」，进度在对话里的卡片上`);
-			if (!$chatId && team.chat_id) await goto(`/c/${team.chat_id}`);
+			if (sameVisit() && !$chatId && !prompt && !files.length && team.chat_id) await goto(`/c/${team.chat_id}`);
 		} catch (error) {
 			toast.error(`没能发起工作流：${(error as any)?.message ?? error}`);
 		} finally {
@@ -5743,52 +5760,51 @@
 	const submitPrompt = async (
 		userPrompt,
 		{
-			_raw = false,
 			referenceFiles: referenceFilesOverride = null,
 			hermesOptions: hermesOptionsOverride = undefined,
-			queuedFiles = null
+			queuedFiles = null,
+			onAdmitted = undefined
 		}: {
-			_raw?: boolean;
 			referenceFiles?: any[] | null;
 			// Taken when the message was queued.
 			hermesOptions?: HermesRunOptions | null;
 			// A queued message going out: its own files, and the input (what the
 			// person is typing meanwhile) is left alone.
 			queuedFiles?: any[] | null;
+			onAdmitted?: () => void;
 		} = {}
 	) => {
 		const fromQueue = Array.isArray(queuedFiles);
-		// Attachments still uploading: the text leaves the composer now and goes
-		// out once they settle (failed ones are dropped as usual). Switching chats
-		// or a stuck upload puts the text back.
-		if (!fromQueue && hasUploadingFiles(files)) {
-			if (waitingForUploads) {
-				toast.info($i18n.t('The previous message is still waiting for its attachments to upload.'));
-				return;
-			}
+		const sendFiles = [...(fromQueue ? queuedFiles! : files)];
+		const chat = $chatId, owner = $user?.id, visit = activeChatLoadToken;
+		const sameVisit = () => chat === $chatId && owner === $user?.id && visit === activeChatLoadToken;
+		const draft = prompt, textRevision = composerTextRevision;
+		const belongsToDraft = userPrompt === draft ||
+			(($settings?.richTextInput ?? true) && userPrompt === draft.replaceAll('\n\n', '\n'));
+		const capturedReferences = (referenceFilesOverride ?? activeImageGenerationReferenceFiles)
+			.map((file) => normalizeInputFileForMessage(file));
+		if (!fromQueue && waitingForUploads) {
+			toast.info($i18n.t('The previous message is still waiting for its attachments to upload.'));
+			return;
+		}
+		if (!fromQueue && hasUploadingFiles(sendFiles)) {
 			waitingForUploads = true;
-			const startedIn = $chatId;
-			prompt = '';
 			toast.info($i18n.t('Sending once the attachments finish uploading.'));
-			const outcome = await waitForUploads(
-				() => files,
-				() => $chatId !== startedIn
-			);
-			waitingForUploads = false;
-			if (outcome !== 'ready') {
-				if (prompt === '') prompt = userPrompt;
-				toast.warning(
-					outcome === 'timeout'
-						? $i18n.t('The attachments did not finish uploading. Your text is back in the input.')
-						: $i18n.t('Sending was cancelled because you left the chat.')
-				);
-				return;
+			try {
+				const modelOptions = () => JSON.stringify([selectedModels, atSelectedModel, multiModelDiscussionEnabled, hermesOptions]);
+				const target = modelOptions();
+				const cancelled = () => !sameVisit() || target !== modelOptions() ||
+					sendFiles.some((file) => !files.includes(file));
+				const outcome = await waitForUploads(() => sendFiles, cancelled);
+				if (outcome !== 'ready' || cancelled()) {
+					if (sameVisit()) toast.warning($i18n.t(outcome === 'timeout'
+						? 'Attachments did not finish uploading. Review your draft and send again.'
+						: 'The attachments or send settings changed. Review your draft and send again.'));
+					return;
+				}
+			} finally {
+				waitingForUploads = false;
 			}
-			return submitPrompt(userPrompt, {
-				_raw,
-				referenceFiles: referenceFilesOverride,
-				hermesOptions: hermesOptionsOverride
-			});
 		}
 		const messages = createMessagesList(history, history.currentId);
 		const blockingSelection = findBlockingSelectedModelResolution();
@@ -5797,14 +5813,14 @@
 			return resolution.status === 'resolved' ? resolution.value : '';
 		});
 
-		const sendFiles = fromQueue ? queuedFiles : files;
 		const failedFiles = sendFiles.filter((file) => isFailedUploadFile(file));
 		const validFiles = sendFiles.filter((file) => !isFailedUploadFile(file));
-		const referenceFiles = Array.isArray(referenceFilesOverride)
-			? referenceFilesOverride
-			: validFiles.length === 0
-				? activeImageGenerationReferenceFiles.map((file) => normalizeInputFileForMessage(file))
-				: [];
+		const referenceFiles = referenceFilesOverride !== null || validFiles.length === 0 ? capturedReferences : [];
+		const consume = () => {
+			if (fromQueue || !sameVisit()) return;
+			if (belongsToDraft && textRevision === composerTextRevision && prompt === draft) prompt = '';
+			files = files.filter((item) => !validFiles.includes(item));
+		};
 
 		if (userPrompt === '' && validFiles.length === 0 && referenceFiles.length === 0) {
 			if (failedFiles.length > 0) {
@@ -5874,13 +5890,14 @@
 		// `/work 需求`: the 协作台's work workflow, its card in this chat (a new chat when none is open).
 		const work = fromQueue ? null : parseWorkCommand(userPrompt);
 		if (work) {
-			await startWorkCommand(work, validFiles, failedFiles);
+			await startWorkCommand(work, validFiles, consume, sameVisit);
 			return;
 		}
 
 		const hasPendingTask = Array.isArray(taskIds) && taskIds.length > 0;
 		const hasRunningResponse = messages.length !== 0 && messages.at(-1).done != true;
 		if (hasPendingTask || hasRunningResponse) {
+			if (onAdmitted) return; // A drained item cannot be steered or queued a second time.
 			// The composer offered "steer" (a hermes run is executing): send the
 			// text into that run. Text with files, or a reply that is not a
 			// steerable hermes run, is queued for after the reply as before.
@@ -5890,7 +5907,7 @@
 				validFiles.length === 0 &&
 				referenceFiles.length === 0
 			) {
-				await steerRunningReply(userPrompt, fromQueue);
+				await steerRunningReply(userPrompt, fromQueue || textRevision !== composerTextRevision);
 				return; // Even an ambiguous receipt must never queue or replay this guidance.
 			}
 			if ($settings?.enableMessageQueue ?? true) {
@@ -5911,10 +5928,7 @@
 							: takeHermesOptionsForMessage(userPrompt)
 					}
 				];
-				if (!fromQueue) {
-					prompt = '';
-					files = structuredClone(failedFiles);
-				}
+				consume();
 				return;
 			}
 
@@ -5922,7 +5936,6 @@
 			await tick();
 		}
 
-		if (!fromQueue) prompt = '';
 
 		// Reset chat input textarea
 		if (!fromQueue && !($settings?.richTextInput ?? true)) {
@@ -5934,6 +5947,7 @@
 			}
 		}
 
+		if (!sameVisit()) return;
 		if (failedFiles.length > 0) {
 			toast.warning(buildIgnoredFailedFilesMessage(failedFiles, $i18n.t.bind($i18n)));
 		}
@@ -5949,10 +5963,6 @@
 				array.findIndex((i) => JSON.stringify(i) === JSON.stringify(item)) === index
 		);
 
-		if (!fromQueue) {
-			files = structuredClone(failedFiles);
-			prompt = '';
-		}
 
 		const finishFirstMessageMotion = messages.length === 0 && !fromQueue ? captureFirstMessage() : null;
 
@@ -5989,7 +5999,13 @@
 		// Add message to history and Set currentId to messageId
 		history.messages[userMessageId] = userMessage;
 		history.currentId = userMessageId;
-		if (finishFirstMessageMotion) { await tick(); finishFirstMessageMotion(); }
+		onAdmitted?.();
+		consume();
+		if (finishFirstMessageMotion) {
+			await tick();
+			if (!sameVisit()) return;
+			finishFirstMessageMotion();
+		}
 
 		// Append messageId to childrenIds of parent message
 		if (messages.length !== 0) {
@@ -6045,10 +6061,10 @@
 			delete history.messages[userMessageId];
 			history.currentId = null;
 			history = history;
-			prompt = userPrompt;
-			files = [...sentFiles, ...files];
+			prompt = prompt.trim() ? [userPrompt, prompt].filter(Boolean).join('\n\n') : userPrompt;
+			files = [...sentFiles.filter((item) => !files.includes(item)), ...files];
 			// The dispatch went with the message; it comes back with the prompt.
-			if (userMessage.hermesOptions?.dispatch) {
+			if (userMessage.hermesOptions?.dispatch && !hermesOptions.dispatch) {
 				hermesOptions = {
 					...hermesOptions,
 					dispatch: hermesDispatchToRestore(userMessage.hermesOptions)
@@ -7409,12 +7425,13 @@
 							<MessageQueue
 								queue={currentChatQueue}
 								onEdit={editQueuedMessage}
+								onRetry={retryQueuedMessage}
 								onDelete={(id) => {
-									messageQueue = messageQueue.filter((m) => m.id !== id);
+									messageQueue = messageQueue.filter((m) => m.id !== id || m.state === 'sending');
 								}}
 								onClearAll={() => {
 									messageQueue = messageQueue.filter(
-										(item) => item.chatId !== ($chatId || '')
+										(item) => item.chatId !== ($chatId || '') || item.state === 'sending'
 									);
 								}}
 							/>

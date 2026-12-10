@@ -323,7 +323,12 @@ def test_two_windows_cannot_replace_a_hermes_run_before_or_after_gateway_launch(
     asyncio.run(scenario())
 
 
-@pytest.mark.parametrize("unconfirmed", [503, "timeout", "wrong_receipt", "malformed", "wrong_choice"])
+@pytest.mark.parametrize("unconfirmed", [
+    503, "timeout", "wrong_receipt", "malformed", "wrong_choice",
+    {}, {"ok": True}, {"status": "pending"}, {"accepted": True, "status": "pending"},
+    {"run_id": "run-first", "request_id": "req1", "choice": "once", "resolved": 0},
+    {"resolved": 1}, {"accepted": True, "resolved": 0},
+])
 def test_recovered_command_asks_again_only_after_recheck_and_fresh_human_choice(monkeypatch, tmp_path, unconfirmed):
     async def scenario():
         gateway, user, cid = install(monkeypatch, tmp_path)
@@ -349,6 +354,8 @@ def test_recovered_command_asks_again_only_after_recheck_and_fresh_human_choice(
             assert url.endswith("/run-first/approval") and json["request_id"] == "req1"
             receipts.append(dict(json))
             if len(receipts) == 1:
+                if isinstance(unconfirmed, dict):
+                    return gateway.Response(200, unconfirmed)
                 if unconfirmed == "timeout":
                     raise TimeoutError
                 if unconfirmed == "malformed":

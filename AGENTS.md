@@ -15,7 +15,7 @@
    - 后端单测：使用隔离临时目录 / 隔离容器跑受影响的 `pytest` 文件，禁止直连生产数据库。CI 跑后端全量单测（`backend/open_webui/test/unit`，pytest 8.3.5）和 `ruff check backend scripts integrations`（只查语法错误与未定义名，配置在 `pyproject.toml`）；已知失败写在 `backend/open_webui/test/known_failures.txt`（每条带原因，由 `test/conftest.py` 取消选择），修好就删掉那一行，新增失败会让 CI 挂。
    - Hermes 插件（`integrations/hermes-plugin/halowebui-teams`）：改了插件就在本机用 Hermes 的 venv 跑全量 `cd integrations/hermes-plugin/halowebui-teams && /usr/local/lib/hermes-agent/venv/bin/python -m pytest tests -q -p no:cacheprovider`（约 2 分钟）。CI 拿不到 Hermes 定制源码，只跑 `scripts/test-release-offline.sh` 列出的离线插件测试，其余要靠这一步把关。
    - 若确实需要发布前完整试编且家里电脑在线（`pc status` 为 `ready`），通过 `pc-repo` 分流到 PC，不在本机跑。
-2. **构建镜像**：推送到 `origin/main`，由 GitHub Actions `Docker Image CI`（`.github/workflows/docker-image.yml`）自动执行测试并构建推送完整提交 SHA、`custom` 和 `latest` 标签，并上传该提交的镜像 digest。
+2. **构建镜像**：推送到 `origin/main`，由 GitHub Actions `Docker Image CI`（`.github/workflows/docker-image.yml`）自动执行测试，推送完整提交 SHA 标签并上传镜像 digest。浮动标签 `custom` 和 `latest` 在单独的串行步骤中，仅当远端 main 仍是该提交时按 digest 更新；晚完成的旧提交保留自己的镜像和 digest，不覆盖浮动标签。首次切换此工作流前，应等仍使用旧工作流的 main 构建结束，避免它们绕过新的发布锁。
 3. **部署上线**（仅在用户明确要求「按发布流程做」或明确授权部署时）：
    - `gh run watch -R AceDylan/HaloWebUI <RUN_ID> --exit-status --interval 15` 等待 CI 全绿；
    - 手工发布若改了 `scripts/deploy.sh`，只在确认目标是向前发布时，才把 CI 通过的同一提交脚本原子安装到宿主入口。协作台自动发布会在宿主部署锁内核对线上 SHA，从目标提交暂存脚本并在成功后原子更新入口；旧发布已被线上包含时只核验健康、数据库就绪，不安装旧入口、不重启。既有旧入口可直接升级到支持锁交接的新目标；若目标和宿主脚本均不支持锁交接，且仍需同版或向前部署，需先手工安装经审查的兼容入口。无法识别线上 SHA 时不自动切换。执行 `sh /root/halowebui/deploy.sh <short_sha>` 按 CI digest 拉取，切换前核对完整 SHA，切换失败自动恢复原镜像，并核验 `health=healthy`、`WEBUI_BUILD_VERSION` 与 `/health/ready` 的 `database` 为 `ok`（就绪检查也报告 Hermes，但 Hermes 不通不算部署失败；该脚本在 cold-archive 保护名单里；不要把部署入口放进 `/root/work/*`，那里超过 14 天未改会被冷归档删除）；

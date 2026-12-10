@@ -2,7 +2,7 @@
 # Shared by PR and main CI; no Hermes installation or live Docker/CI service needed.
 set -eu
 cd "$(dirname "$0")/.."
-python -m pytest -q -p no:cacheprovider scripts/tests/test_host_deploy.py
+python -m pytest -q -p no:cacheprovider scripts/tests/test_host_deploy.py scripts/tests/test_image_promotion.py
 cd integrations/hermes-plugin/halowebui-teams
 exec python -m pytest -q -p no:cacheprovider \
     tests/test_gateway_release.py \

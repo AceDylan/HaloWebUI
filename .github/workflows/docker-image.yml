@@ -97,6 +97,8 @@ jobs:
   build:
     needs: [frontend-test, backend-test]
     runs-on: ubuntu-latest
+    outputs:
+      digest: ${{ steps.image.outputs.digest }}
 
     steps:
       - name: Checkout code
@@ -123,10 +125,8 @@ jobs:
           # the code layers instead of ~1 GB.
           cache-from: type=registry,ref=dylanha009/halowebui:buildcache
           cache-to: type=registry,ref=dylanha009/halowebui:buildcache,mode=max
-          tags: |
-            dylanha009/halowebui:${{ github.sha }}
-            dylanha009/halowebui:custom
-            dylanha009/halowebui:latest
+          # Every successful build remains independently deployable by SHA and digest.
+          tags: dylanha009/halowebui:${{ github.sha }}
           # docs-full = base + document loaders/OCR/cv2 (+ pandoc, ffmpeg). No torch/sentence-transformers:
           # local models stay off (ENABLE_LOCAL_MODEL_RUNTIME=false, retrieval bypassed), and with torch
           # installed langchain_core → transformers loaded it into every worker (~200+ MB resident).
@@ -145,3 +145,41 @@ jobs:
           name: image-${{ github.sha }}
           path: digest
           if-no-files-found: error
+
+  promote:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    # Only the short alias write is serialized. Keep pending promotions: an older
+    # build finishing late must neither cancel the winner nor overwrite its tags.
+    concurrency:
+      group: halowebui-dockerhub-main-aliases
+      queue: max
+    steps:
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKER_USERNAME }}
+          password: ${{ secrets.DOCKER_PASSWORD }}
+      - name: Promote current main digest
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IMAGE_DIGEST: ${{ needs.build.outputs.digest }}
+        run: |
+          set -euo pipefail
+          # Read the ref from GitHub inside this job's concurrency lock, not from
+          # the checkout or the original push event. A stale run remains successful.
+          head=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')
+          [[ "$head" =~ ^[0-9a-f]{40}$ && "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]] || {
+            echo "Cannot verify main or the build SHA" >&2; exit 1;
+          }
+          if [[ "$head" != "$GITHUB_SHA" ]]; then
+            echo "Skipping floating tags: main is $head; kept image for $GITHUB_SHA."
+            exit 0
+          fi
+          [[ "$IMAGE_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "Invalid build digest" >&2; exit 1; }
+          image=dylanha009/halowebui
+          docker buildx imagetools create --prefer-index=false \
+            --tag "$image:custom" --tag "$image:latest" "$image@$IMAGE_DIGEST"

@@ -13,7 +13,7 @@ from types import SimpleNamespace
 from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
 from open_webui.models.agent_teams import AgentTeams
 from open_webui.models.chats import Chats
@@ -162,6 +162,13 @@ class ScheduleForm(BaseModel):
     # the browser's IANA time zone; the occurrences are wall-clock times there
     tz: str = Field(default=team_repeat.DEFAULT_TZ, max_length=64)
     enabled: bool = True
+
+
+class ScheduleEnabledForm(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    schedule_id: str = Field(min_length=1, max_length=64)
+    enabled: StrictBool
 
 
 @router.get("/meta", dependencies=[Depends(_enabled)])
@@ -592,6 +599,24 @@ async def set_schedule(team_id: str, form: ScheduleForm, user=Depends(get_verifi
     schedule = AgentTeamSchedules.upsert(user.id, team.id, **fields, enabled=form.enabled, next_run_at=next_at,
                                          last_error=None)
     return {"schedule": team_repeat.public_schedule(schedule)}
+
+
+@router.patch("/{team_id}/schedule", dependencies=[Depends(_enabled)])
+async def set_schedule_enabled(team_id: str, form: ScheduleEnabledForm, user=Depends(get_verified_user)):
+    team = _own(team_id, user)
+    for _ in range(4):
+        current = AgentTeamSchedules.get_for_team(team.id, user.id)
+        if current is None or current.id != form.schedule_id:
+            raise HTTPException(status_code=409, detail="该定时已取消或被替换，请重新选择")
+        if current.enabled == form.enabled:
+            return {"schedule": team_repeat.public_schedule(current)}
+        if form.enabled and not team_repeat.repeatable(team):
+            raise HTTPException(status_code=409, detail="这个协作还没有计划，不能定时")
+        next_at = team_repeat.next_run_at(current, time.time()) if form.enabled else None
+        updated = AgentTeamSchedules.compare_set_enabled(current, form.enabled, next_at)
+        if updated is not None:
+            return {"schedule": team_repeat.public_schedule(updated)}
+    raise HTTPException(status_code=409, detail="定时刚在别处更新，请刷新后重试")
 
 
 @router.delete("/{team_id}/schedule", dependencies=[Depends(_enabled)])

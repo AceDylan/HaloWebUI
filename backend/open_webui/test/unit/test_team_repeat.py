@@ -168,6 +168,57 @@ def test_schedule_routes_validate_list_and_go_with_the_team(hermes):
     assert AgentTeamSchedules.get_for_team(source.id, "u1") is None
 
 
+def test_toggle_uses_current_rule_and_refuses_cancelled_or_replaced_schedule(hermes):
+    client = _client("u1")
+    route = f"/api/v1/teams/{_source().id}/schedule"
+    old = client.put(route, json={"freq": "daily", "time": "09:00"}).json()["schedule"]
+    new = client.put(route, json={"freq": "weekly", "time": "17:30", "weekday": 3,
+                                  "tz": "Asia/Tokyo"}).json()["schedule"]
+    assert new["schedule_id"] == old["schedule_id"]
+    args = {"schedule_id": old["schedule_id"]}
+    assert _client("u2").patch(route, json={**args, "enabled": False}).status_code == 404
+    assert client.patch(route, json={**args, "enabled": False, "time": "09:00"}).status_code == 422
+    paused = client.patch(route, json={**args, "enabled": False}).json()["schedule"]
+    assert (paused["time"], paused["weekday"], paused["tz"]) == ("17:30", 3, "Asia/Tokyo")
+    assert paused["enabled"] is False and paused["next_run_at"] is None
+    resumed = client.patch(route, json={**args, "enabled": True}).json()["schedule"]
+    next_at = datetime.fromtimestamp(resumed["next_run_at"], ZoneInfo("Asia/Tokyo"))
+    assert (next_at.weekday(), next_at.hour, next_at.minute) == (3, 17, 30)
+    assert client.patch(route, json={**args, "enabled": True}).json()["schedule"] == resumed
+
+    assert client.delete(route).status_code == 200
+    assert client.patch(route, json={**args, "enabled": True}).status_code == 409
+    assert client.get(route).json()["schedule"] is None
+    replacement = client.put(route, json={"freq": "daily", "time": "10:00"}).json()["schedule"]
+    assert replacement["schedule_id"] != old["schedule_id"]
+    assert client.patch(route, json={**args, "enabled": False}).status_code == 409
+    assert client.get(route).json()["schedule"] == replacement
+
+
+def test_resume_recalculates_when_another_device_changes_the_rule_before_update(hermes, monkeypatch):
+    client = _client("u1")
+    source = _source()
+    route = f"/api/v1/teams/{source.id}/schedule"
+    paused = client.put(route, json={"freq": "daily", "time": "09:00", "enabled": False}).json()["schedule"]
+    calculate = team_repeat.next_run_at
+    attempted = []
+
+    def concurrent_edit(snapshot, after):
+        if not attempted:
+            AgentTeamSchedules.upsert("u1", source.id, freq="weekly", time="14:10", day=None,
+                                      weekday=2, tz="Asia/Shanghai", enabled=False, next_run_at=None)
+        attempted.append(snapshot.time)
+        return calculate(snapshot, after)
+
+    monkeypatch.setattr(team_repeat, "next_run_at", concurrent_edit)
+    result = client.patch(route, json={"schedule_id": paused["schedule_id"], "enabled": True})
+    assert result.status_code == 200
+    schedule = result.json()["schedule"]
+    next_at = datetime.fromtimestamp(schedule["next_run_at"], SHANGHAI)
+    assert attempted == ["09:00", "14:10"]
+    assert schedule["time"] == "14:10" and (next_at.weekday(), next_at.hour, next_at.minute) == (2, 14, 10)
+
+
 def test_a_due_schedule_starts_one_run_and_skips_while_it_is_at_work(hermes):
     source = _source()
     schedule = AgentTeamSchedules.upsert("u1", source.id, freq="daily", time="09:00", weekday=None, day=None,

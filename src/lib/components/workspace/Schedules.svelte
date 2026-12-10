@@ -32,7 +32,7 @@
 		deleteTeamSchedule,
 		listTeamSchedules,
 		repeatTeam,
-		setTeamSchedule,
+		setTeamScheduleEnabled,
 		type TeamScheduleListItem,
 		type TeamScheduleOccurrence,
 		type Team
@@ -250,15 +250,14 @@
 		teamAct(
 			item,
 			'toggle',
-			() =>
-				setTeamSchedule(localStorage.token, item.team_id, {
-					freq: item.freq,
-					time: item.time,
-					weekday: item.weekday,
-					day: item.day,
-					tz: item.tz,
-					enabled: !item.enabled
-				}),
+			async () => {
+				try {
+					await setTeamScheduleEnabled(localStorage.token, item.team_id, item.schedule_id, !item.enabled);
+				} catch (error) {
+					if ((error as { status?: number })?.status === 409) await loadTeamSchedules();
+					throw error;
+				}
+			},
 			item.enabled ? '定时已暂停' : '定时已恢复'
 		);
 	const removeTeam = () => {

@@ -356,6 +356,7 @@ export type Team = {
 /** 协作台定时: the team runs again (直接开始) every day / week / month at a time. */
 export type TeamScheduleFreq = 'daily' | 'weekly' | 'monthly';
 export type TeamSchedule = {
+	schedule_id: string;
 	team_id: string;
 	freq: TeamScheduleFreq;
 	/** "HH:MM" in ``tz`` */
@@ -1054,6 +1055,12 @@ export const setTeamSchedule = (token: string, teamId: string, input: TeamSchedu
 	request<{ schedule: TeamSchedule }>(token, 'PUT', `/${id(teamId)}/schedule`, {
 		tz: browserTimeZone(),
 		...input
+	});
+
+export const setTeamScheduleEnabled = (token: string, teamId: string, scheduleId: string, enabled: boolean) =>
+	request<{ schedule: TeamSchedule }>(token, 'PATCH', `/${id(teamId)}/schedule`, {
+		schedule_id: scheduleId,
+		enabled
 	});
 
 export const deleteTeamSchedule = (token: string, teamId: string) =>

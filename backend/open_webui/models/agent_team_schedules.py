@@ -113,6 +113,24 @@ class AgentTeamSchedulesTable:
             db.refresh(row)
             return AgentTeamScheduleModel.model_validate(row)
 
+    def compare_set_enabled(self, current: AgentTeamScheduleModel, enabled: bool,
+                            next_at: Optional[int]) -> Optional[AgentTeamScheduleModel]:
+        """Don't overwrite concurrent timing edits, a scheduler claim or a replacement row."""
+        with get_db() as db:
+            query = db.query(AgentTeamSchedule).filter_by(
+                id=current.id, team_id=current.team_id, user_id=current.user_id,
+            )
+            changed = query.filter_by(
+                enabled=current.enabled, next_run_at=current.next_run_at,
+                freq=current.freq, time=current.time, weekday=current.weekday, day=current.day, tz=current.tz,
+            ).update({"enabled": enabled, "next_run_at": next_at, "updated_at": int(time.time())},
+                     synchronize_session=False)
+            if not changed:
+                return None
+            result = AgentTeamScheduleModel.model_validate(query.one())
+            db.commit()
+            return result
+
     def claim(self, schedule_id: str, due_at: int, next_run_at: int) -> bool:
         """Move a due schedule to its next occurrence; False when another sweep (or an edit)
         already moved it — so one occurrence starts one run."""

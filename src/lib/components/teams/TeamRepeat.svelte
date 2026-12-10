@@ -8,6 +8,7 @@
 		getTeamSchedule,
 		repeatTeam,
 		setTeamSchedule,
+		setTeamScheduleEnabled,
 		type Team,
 		type TeamSchedule,
 		type TeamScheduleFreq
@@ -79,11 +80,25 @@
 			await goto(`/teams/${made.id}`);
 		});
 
-	const save = (enabled = true) =>
-		run(enabled ? 'save' : 'pause', async () => {
-			const input = { freq, time, enabled, weekday: freq === 'weekly' ? weekday : null, day: freq === 'monthly' ? day : null };
+	const save = () =>
+		run('save', async () => {
+			const input = { freq, time, enabled: true, weekday: freq === 'weekly' ? weekday : null, day: freq === 'monthly' ? day : null };
 			fill((await setTeamSchedule(localStorage.token, team.id, input)).schedule);
-			toast.success(enabled ? `已设定时：${schedule?.label}` : '定时已暂停');
+			toast.success(`已设定时：${schedule?.label}`);
+		});
+
+	const setEnabled = (enabled: boolean) =>
+		run(enabled ? 'resume' : 'pause', async () => {
+			if (!schedule) return;
+			try {
+				fill((await setTeamScheduleEnabled(localStorage.token, team.id, schedule.schedule_id, enabled)).schedule);
+			} catch (error) {
+				if ((error as { status?: number })?.status === 409) {
+					await getTeamSchedule(localStorage.token, team.id).then(({ schedule }) => fill(schedule), () => {});
+				}
+				throw error;
+			}
+			toast.success(enabled ? '定时已恢复' : '定时已暂停');
 		});
 
 	const remove = () =>
@@ -223,12 +238,12 @@
 					type="button"
 					class="tm-btn-primary"
 					disabled={!!busy || !time}
-					on:click={() => save(true)}
+					on:click={save}
 					data-team-schedule-save>{busy === 'save' ? '保存中…' : active ? '保存' : schedule ? '保存并开启' : '开启定时'}</button
 				>
-				{#if active}
-					<button type="button" class="tm-btn-ghost" disabled={!!busy} on:click={() => save(false)}
-						>暂停</button
+				{#if schedule}
+					<button type="button" class="tm-btn-ghost" disabled={!!busy} on:click={() => setEnabled(!active)}
+						data-team-repeat-toggle>{active ? '暂停' : '恢复'}</button
 					>
 				{/if}
 				{#if schedule}

@@ -16,7 +16,7 @@ const api = vi.hoisted(() => ({
 }));
 vi.mock('$lib/apis/hermes', () => api);
 const teams = vi.hoisted(() => ({
-	listTeamSchedules: vi.fn(), repeatTeam: vi.fn(), setTeamSchedule: vi.fn(), deleteTeamSchedule: vi.fn()
+	listTeamSchedules: vi.fn(), repeatTeam: vi.fn(), setTeamScheduleEnabled: vi.fn(), deleteTeamSchedule: vi.fn()
 }));
 vi.mock('$lib/apis/teams', () => teams);
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() }));

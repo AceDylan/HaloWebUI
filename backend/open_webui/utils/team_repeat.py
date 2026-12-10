@@ -151,6 +151,7 @@ def public_schedule(schedule: Optional[AgentTeamScheduleModel]) -> Optional[dict
     if schedule is None:
         return None
     out = schedule.model_dump(exclude={"user_id", "id", "created_at", "updated_at"})
+    out["schedule_id"] = schedule.id
     out["label"] = describe(schedule)
     return out
 

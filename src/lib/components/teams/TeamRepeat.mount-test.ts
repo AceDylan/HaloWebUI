@@ -9,6 +9,7 @@ const teams = vi.hoisted(() => ({
 	repeatTeam: vi.fn(),
 	getTeamSchedule: vi.fn(),
 	setTeamSchedule: vi.fn(),
+	setTeamScheduleEnabled: vi.fn(),
 	deleteTeamSchedule: vi.fn(),
 	listTeamSchedules: vi.fn()
 }));
@@ -48,6 +49,7 @@ const TEAM = {
 	plan: { members: [{}, {}], tasks: [{}, {}, {}] }
 };
 const SCHEDULE = {
+	schedule_id: 's1',
 	team_id: 't1',
 	freq: 'weekly',
 	time: '09:00',
@@ -133,6 +135,30 @@ describe('TeamRepeat', () => {
 	});
 });
 
+describe('TeamRepeat schedule toggle', () => {
+	it('uses the saved rule to pause and resume without submitting local edits', async () => {
+		teams.getTeamSchedule.mockResolvedValue({ schedule: SCHEDULE, repeatable: true });
+		const latest = { ...SCHEDULE, time: '17:30', label: '每周一 17:30' };
+		teams.setTeamScheduleEnabled.mockResolvedValueOnce({ schedule: { ...latest, enabled: false, next_run_at: null } })
+			.mockResolvedValueOnce({ schedule: latest });
+		await mount(TeamRepeat, { team: TEAM });
+		await until(() => q('[data-team-repeat]').textContent.includes('09:00'));
+		q('[data-team-repeat]').click();
+		await until(() => !!q('[data-team-repeat-toggle]'));
+		const time = q('[data-team-schedule-time]');
+		time.value = '08:00';
+		time.dispatchEvent(new window.Event('input', { bubbles: true }));
+		q('[data-team-repeat-toggle]').click();
+		await until(() => q('[data-team-repeat-toggle]').textContent.includes('恢复'));
+		expect(teams.setTeamScheduleEnabled).toHaveBeenNthCalledWith(1, 'tok', 't1', 's1', false);
+		expect(q('[data-team-schedule-time]').value).toBe('17:30');
+		q('[data-team-repeat-toggle]').click();
+		await until(() => q('[data-team-schedule-state]').textContent.includes('17:30'));
+		expect(teams.setTeamScheduleEnabled).toHaveBeenNthCalledWith(2, 'tok', 't1', 's1', true);
+		expect(teams.setTeamSchedule).not.toHaveBeenCalled();
+	});
+});
+
 describe('定时任务 page: 协作台定时', () => {
 	it('lists team schedules and runs, pauses or cancels them', async () => {
 		const { config } = await import('$lib/stores');
@@ -148,7 +174,7 @@ describe('定时任务 page: 协作台定时', () => {
 			]
 		});
 		teams.repeatTeam.mockResolvedValue({ ...TEAM, id: 't3' });
-		teams.setTeamSchedule.mockResolvedValue({ schedule: { ...SCHEDULE, enabled: false } });
+		teams.setTeamScheduleEnabled.mockResolvedValue({ schedule: { ...SCHEDULE, enabled: false } });
 		await mount(Schedules);
 		await until(() => !!q('[data-team-schedule="t1"]'));
 		const card = q('[data-team-schedule="t1"]');
@@ -164,8 +190,9 @@ describe('定时任务 page: 协作台定时', () => {
 		await until(() => !!q('[data-team-manual-receipt]') && !q('[data-team-schedule-toggle]').disabled);
 		expect(q('[data-team-manual-receipt]').textContent).toContain('查看本次协作');
 		q('[data-team-schedule-toggle]').click();
-		await until(() => teams.setTeamSchedule.mock.calls.length === 1);
-		expect(teams.setTeamSchedule.mock.calls[0][2]).toMatchObject({ freq: 'weekly', weekday: 0, enabled: false });
+		await until(() => teams.setTeamScheduleEnabled.mock.calls.length === 1);
+		expect(teams.setTeamScheduleEnabled).toHaveBeenCalledWith('tok', 't1', 's1', false);
+		expect(teams.setTeamSchedule).not.toHaveBeenCalled();
 		config.set(undefined as any);
 	});
 });

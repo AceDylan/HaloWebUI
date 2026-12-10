@@ -13,6 +13,11 @@
 	export let recording = false;
 	export let className = ' p-2.5 w-full max-w-full';
 
+	// Older profiles may not have speech options. Capture the active engine and language
+	// together for this recording instead of changing engine halfway through a session.
+	type SpeechPreferences = { audio?: { stt?: { engine?: string; language?: string } } };
+	const speechOptions = (value: unknown) => (value as SpeechPreferences | undefined)?.audio?.stt;
+
 	type Recognition = {
 		continuous: boolean;
 		lang: string;
@@ -131,7 +136,8 @@
 			}
 			s.stream = stream;
 			const recorder = (s.recorder = new MediaRecorder(stream));
-			const web = $config?.audio?.stt?.engine === 'web' || $settings?.audio?.stt?.engine === 'web';
+			const preferences = speechOptions($settings);
+			const web = speechOptions($config)?.engine === 'web' || preferences?.engine === 'web';
 			const chunks: Blob[] = [];
 			recorder.onstart = () => {
 				if (session !== s || s.confirming) return;
@@ -158,7 +164,7 @@
 					const result = await transcribeAudio(
 						localStorage.token,
 						file,
-						$settings?.audio?.stt?.language || undefined,
+						preferences?.language || undefined,
 						s.controller.signal
 					);
 					if (session !== s) return;
@@ -181,7 +187,7 @@
 					throw new Error($i18n.t('Speech recognition is not supported in this browser.'));
 				const speech = (s.speech = new Engine());
 				speech.continuous = true;
-				if ($settings?.audio?.stt?.language) speech.lang = $settings.audio.stt.language;
+				if (preferences?.language) speech.lang = preferences.language;
 				let transcript = '';
 				speech.onresult = (event) => {
 					if (session !== s) return;

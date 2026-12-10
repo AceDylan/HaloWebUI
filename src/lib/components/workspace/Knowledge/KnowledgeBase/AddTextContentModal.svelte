@@ -3,7 +3,9 @@
 	import dayjs from 'dayjs';
 
 	import { getContext, createEventDispatcher } from 'svelte';
-	const i18n = getContext('i18n');
+	import type { Readable } from 'svelte/store';
+	import type { i18n as I18n } from 'i18next';
+	const i18n = getContext<Readable<I18n>>('i18n');
 	const dispatch = createEventDispatcher();
 
 	import Modal from '$lib/components/common/Modal.svelte';

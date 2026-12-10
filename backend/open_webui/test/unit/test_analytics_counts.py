@@ -87,3 +87,23 @@ def test_daily_series_has_a_bucket_for_every_day(db):
     assert [r["date"] for r in daily] == sorted(r["date"] for r in daily)
     assert sum(1 for r in daily if r["message_count"]) == 2
     assert sum(r["message_count"] for r in daily) == 2
+
+
+@pytest.mark.parametrize("model,user_ids,expected", [
+    (MODEL, ["alice"], "a1"), (None, ["alice"], "a2"), (MODEL, None, "b3"), (MODEL, [], None),
+])
+def test_missing_usage_repair_filters_before_page(db, model, user_ids, expected):
+    rows = [("a0", "alice", MODEL), ("a1", "alice", MODEL), ("a2", "alice", "other"), ("b3", "bob", MODEL)]
+    with analytics.get_db() as s:
+        for ts, (mid, uid, name) in enumerate(rows, 1):
+            s.add(chats_mod.Chat(id=mid, user_id=uid, chat={"history": {"messages": {
+                mid: {"usage": {"prompt_tokens": 12, "completion_tokens": 3}},
+            }}}))
+            s.add(chats_mod.ChatMessage(id=mid, chat_id=mid, user_id=uid, role="assistant",
+                                        content="", model=name, created_at=ts, updated_at=ts))
+        s.commit()
+        assert analytics._backfill_missing_message_tokens(s, 0, model, user_ids, limit=1) == int(expected is not None)
+        s.commit()
+        observed = {r.id: (r.prompt_tokens, r.completion_tokens) for r in s.query(chats_mod.ChatMessage)
+                    .filter(chats_mod.ChatMessage.id.in_([mid for mid, *_ in rows]))}
+        assert observed == {mid: (12, 3) if mid == expected else (None, None) for mid, *_ in rows}

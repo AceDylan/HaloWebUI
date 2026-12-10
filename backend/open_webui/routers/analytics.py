@@ -186,8 +186,6 @@ def _backfill_missing_message_tokens(
                 ChatMessage.completion_tokens.is_(None),
             ),
         )
-        .order_by(ChatMessage.created_at.desc())
-        .limit(limit)
     )
 
     if model:
@@ -195,7 +193,7 @@ def _backfill_missing_message_tokens(
     if user_ids is not None:
         missing_q = missing_q.filter(ChatMessage.user_id.in_(user_ids))
 
-    missing_rows = missing_q.all()
+    missing_rows = missing_q.order_by(ChatMessage.created_at.desc(), ChatMessage.id.desc()).limit(limit).all()
     if not missing_rows:
         return 0
 

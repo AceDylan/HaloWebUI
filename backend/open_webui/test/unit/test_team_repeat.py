@@ -244,6 +244,77 @@ def test_two_sweep_workers_record_and_start_only_one_actual_team(hermes):
     assert [(v["outcome"], v["team_id"]) for v in second] == [("skipped", None), ("started", actual.id)]
 
 
+@pytest.mark.parametrize("phase", ["completed", "stopped"])
+def test_unattended_schedule_refreshes_terminal_previous_run_before_skipping(hermes, monkeypatch, phase):
+    source, first = _schedule("sched-no-browser", 1000)
+    previous = asyncio.run(team_repeat.run_schedule(None, first, 1000))
+    schedule = AgentTeamSchedules.get_for_team(source.id, first.user_id)
+    assert previous.phase == "running"
+    real_call = teams_utils.hermes_call
+    reads = []
+
+    async def call(target, method, path, **kwargs):
+        if method == "GET":
+            reads.append((target.headers["X-Halo-Owner"], path))
+            return {"team": {"team_id": previous.id, "phase": phase, "state": phase, "stop_confirmed": True}}
+        return await real_call(target, method, path, **kwargs)
+
+    monkeypatch.setattr(teams_utils, "hermes_call", call)
+    current = asyncio.run(team_repeat.run_schedule(None, schedule, schedule.next_run_at))
+    assert current and current.id != previous.id
+    assert reads == [(schedule.user_id, f"/{previous.id}")]
+    assert AgentTeams.get(previous.id, schedule.user_id).phase == phase
+    assert asyncio.run(team_repeat.run_schedule(None, schedule, schedule.next_run_at)) is None
+    assert len([c for c in hermes if c[:2] == ("POST", "")]) == 2
+    assert [(o["outcome"], o["team_id"]) for o in AgentTeamSchedules.histories(schedule.user_id)[schedule.id]] == [
+        ("started", current.id), ("started", previous.id)]
+
+
+@pytest.mark.parametrize(("reply", "detail"), [
+    ({"state": "running", "phase": "running"}, "还没结束"),
+    ({"state": "paused", "phase": "paused"}, "还没结束"),
+    ({"state": "stopped", "phase": "stopped"}, "还没结束"),  # unconfirmed legacy stop response
+    (None, "未能确认"),
+    ({}, "未能确认"),
+    ("timeout", "未能确认"),
+])
+def test_previous_run_still_busy_or_unverified_never_starts_another(hermes, monkeypatch, reply, detail):
+    source, first = _schedule("sched-check-previous", 1000)
+    previous = asyncio.run(team_repeat.run_schedule(None, first, 1000))
+    schedule = AgentTeamSchedules.get_for_team(source.id, first.user_id)
+    if isinstance(reply, dict) and reply.get("state") == "stopped":
+        AgentTeams.update(previous.id, first.user_id, meta_patch={"stop_verification_pending": True})
+    reads = []
+
+    async def call(target, method, path, **kwargs):
+        reads.append((method, path))
+        if reply is None:
+            raise teams_utils.TeamsError(502, "connection unavailable")
+        if reply == "timeout":
+            await asyncio.sleep(5)
+        return {"team": {"team_id": previous.id, **reply}}
+
+    monkeypatch.setattr(teams_utils, "hermes_call", call)
+    monkeypatch.setattr(team_repeat, "PREVIOUS_CHECK_SECONDS", 0.05 if reply == "timeout" else 4)
+    assert asyncio.run(team_repeat.run_schedule(None, schedule, schedule.next_run_at)) is None
+    assert reads == [("GET", f"/{previous.id}")]
+    latest = AgentTeamSchedules.histories(schedule.user_id)[schedule.id][0]
+    assert latest["outcome"] == "skipped" and latest["team_id"] is None and detail in latest["detail"]
+    assert AgentTeamSchedules.get_for_team(source.id, first.user_id).last_team_id == previous.id
+
+
+def test_previous_plan_still_waiting_for_approval_needs_no_hermes_read(hermes):
+    source, schedule = _schedule("sched-approval", 1200)
+    waiting = AgentTeams.insert(schedule.user_id, "等待批准", None, "等待批准")
+    AgentTeams.update(waiting.id, schedule.user_id, status="plan_ready", plan=PLAN)
+    AgentTeamSchedules.record(schedule.id, last_team_id=waiting.id)
+    schedule = AgentTeamSchedules.get_for_team(source.id, schedule.user_id)
+    assert asyncio.run(team_repeat.run_schedule(None, schedule, 1210)) is None
+    receipt, = AgentTeamSchedules.histories(schedule.user_id)[schedule.id]
+    assert receipt["outcome"] == "skipped" and receipt["team_id"] is None and "等批准" in receipt["detail"]
+    assert not hermes
+
+
 def test_claim_persists_unconfirmed_across_restart_and_is_not_replayed(hermes):
     _, schedule = _schedule("sched-aborted", 8000)
     assert AgentTeamSchedules.claim(schedule.id, 8000, 9000)

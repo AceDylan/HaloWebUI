@@ -31,6 +31,7 @@ from open_webui.utils.agent_teams import (
     TeamsError,
     auto_startable,
     hermes_target,
+    reconcile,
     start_planning,
     start_team,
 )
@@ -41,6 +42,7 @@ log.setLevel(SRC_LOG_LEVELS.get("MAIN", logging.INFO))
 FREQS = ("daily", "weekly", "monthly")
 DEFAULT_TZ = "Asia/Shanghai"
 SWEEP_SECONDS = 60
+PREVIOUS_CHECK_SECONDS = 4  # only on a due occurrence, never let an offline owner stall the sweep
 TIME_RE = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
 # The settings of the source team a new run keeps (see utils/agent_teams.py _start).
 _KEPT_META = ("lead_model", "project", "assistants", "inputs", "auto_deploy", "workflow", "work_preset", "runner_prefs", "vault_mode")
@@ -158,6 +160,32 @@ def busy(team: Optional[AgentTeamModel]) -> bool:
     return team is not None and bucket_of(team.status, team.phase) in ("active", "review")
 
 
+async def _previous_skip_reason(app, user, previous: Optional[AgentTeamModel]) -> Optional[str]:
+    if previous is None or not busy(previous):
+        return None
+    still_busy = "上一次还没结束（或在等批准），这次跳过"
+    if previous.status != "running":
+        return still_busy  # planning, awaiting approval or starting locally: don't dispatch another
+    # The board lives on Hermes. Without someone visiting the team page, the local phase may
+    # still be "running" long after completion. Check only this owner's last run, after claim.
+    unverified = "未能确认上一次协作是否已结束，为避免重复运行，这次跳过"
+    try:
+        async with asyncio.timeout(PREVIOUS_CHECK_SECONDS):
+            target = await hermes_target(_background_request(app), user)
+            fresh, snap, error = await reconcile(previous, target)
+    except (TeamsError, TimeoutError):
+        return unverified
+    except Exception:
+        log.exception("teams: could not refresh previous scheduled team %s", previous.id)
+        return unverified
+    live = snap.get("team") if isinstance(snap, dict) else None
+    if error or not isinstance(live, dict) or not live.get("phase"):
+        return unverified
+    if live["phase"] in ("completed", "stopped") and fresh.phase == live["phase"] and not busy(fresh):
+        return None
+    return still_busy
+
+
 def _background_request(app):
     from open_webui.utils.hermes_agent import _background_request as make
 
@@ -187,8 +215,9 @@ async def run_schedule(app, schedule: AgentTeamScheduleModel, now: int) -> Optio
             finish("failed", "原来的协作已删除，定时已停用", enabled=False)
             return None
         previous = AgentTeams.get(schedule.last_team_id, schedule.user_id) if schedule.last_team_id else None
-        if busy(previous):
-            finish("skipped", "上一次还没结束（或在等批准），这次跳过")
+        skip_reason = await _previous_skip_reason(app, user, previous)
+        if skip_reason:
+            finish("skipped", skip_reason)
             return None
         team = await repeat_team(_background_request(app), user, source, auto_start=True,
                                  schedule_id=schedule.id, on_created=link)

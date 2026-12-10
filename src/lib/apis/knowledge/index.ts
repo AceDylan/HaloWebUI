@@ -207,10 +207,9 @@ export const getKnowledgeById = async (token: string, id: string) => {
 	return res;
 };
 
-type KnowledgeUpdateForm = {
+export type KnowledgeUpdateForm = {
 	name?: string;
 	description?: string;
-	data?: object;
 	access_control?: null | object;
 };
 
@@ -225,9 +224,8 @@ export const updateKnowledgeById = async (token: string, id: string, form: Knowl
 			authorization: `Bearer ${token}`
 		},
 		body: JSON.stringify({
-			name: form?.name ? form.name : undefined,
-			description: form?.description ? form.description : undefined,
-			data: form?.data ? form.data : undefined,
+			name: form.name,
+			description: form.description,
 			access_control: form.access_control
 		})
 	})

@@ -17,6 +17,7 @@
 	import {
 		addFileToKnowledgeById,
 		getKnowledgeById,
+		type KnowledgeUpdateForm,
 		getKnowledgeBases,
 		removeFileFromKnowledgeById,
 		syncKnowledgeDirectory,
@@ -367,24 +368,29 @@
 		}
 	};
 
-	const changeDebounceHandler = () => {
-		console.log('debounce');
+	const pendingFields = new Set<keyof KnowledgeUpdateForm>();
+	const changeDebounceHandler = (field: keyof KnowledgeUpdateForm) => {
+		pendingFields.add(field);
 		if (debounceTimeout) {
 			clearTimeout(debounceTimeout);
 		}
 
 		debounceTimeout = setTimeout(async () => {
-			if (knowledge.name.trim() === '' || knowledge.description.trim() === '') {
+			if (!knowledge) return;
+			if (
+				(pendingFields.has('name') && !knowledge.name.trim()) ||
+				(pendingFields.has('description') && !knowledge.description.trim())
+			) {
 				toast.error($i18n.t('Please fill in all fields.'));
 				return;
 			}
 
-			const res = await updateKnowledgeById(localStorage.token, id, {
-				...knowledge,
-				name: knowledge.name,
-				description: knowledge.description,
-				access_control: knowledge.access_control
-			}).catch((e) => {
+			const changes: KnowledgeUpdateForm = {};
+			if (pendingFields.has('name')) changes.name = knowledge.name;
+			if (pendingFields.has('description')) changes.description = knowledge.description;
+			if (pendingFields.has('access_control')) changes.access_control = knowledge.access_control;
+			pendingFields.clear();
+			const res = await updateKnowledgeById(localStorage.token, id, changes).catch((e) => {
 				toast.error(formatError(e));
 			});
 
@@ -584,7 +590,7 @@
 				allowUserSelection={$user?.role === 'admin'}
 				readOnly={!canManageAcl}
 				onChange={() => {
-					changeDebounceHandler();
+					changeDebounceHandler('access_control');
 				}}
 				accessRoles={['read', 'write']}
 			/>
@@ -599,7 +605,7 @@
 								bind:value={knowledge.name}
 								placeholder="Knowledge Name"
 								on:input={() => {
-									changeDebounceHandler();
+									changeDebounceHandler('name');
 								}}
 							/>
 						</div>
@@ -627,7 +633,7 @@
 							bind:value={knowledge.description}
 							placeholder="Knowledge Description"
 							on:input={() => {
-								changeDebounceHandler();
+								changeDebounceHandler('description');
 							}}
 						/>
 					</div>

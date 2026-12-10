@@ -102,6 +102,15 @@ class KnowledgeForm(BaseModel):
     access_control: Optional[dict] = None
 
 
+class KnowledgeMetadataForm(BaseModel):
+    # Older clients also post the full knowledge object. Ignore server-owned
+    # fields (especially membership and the published index) and patch only
+    # the fields explicitly present, including null for a public ACL.
+    name: str = ""
+    description: str = ""
+    access_control: Optional[dict] = None
+
+
 def published_index(id: str, meta) -> str:
     name = (meta or {}).get("active_index")
     return name if isinstance(name, str) and re.fullmatch(r"ks_[0-9a-f]{32}", name) else id
@@ -252,19 +261,20 @@ class KnowledgeTable:
             return None
 
     def update_knowledge_by_id(
-        self, id: str, form_data: KnowledgeForm, overwrite: bool = False
+        self, id: str, form_data: KnowledgeMetadataForm
     ) -> Optional[KnowledgeModel]:
         try:
+            changes = form_data.model_dump(
+                include={"name", "description", "access_control"}, exclude_unset=True
+            )
             with get_db() as db:
-                knowledge = self.get_knowledge_by_id(id=id)
-                db.query(Knowledge).filter_by(id=id).update(
-                    {
-                        **form_data.model_dump(),
-                        "updated_at": int(time.time()),
-                    }
-                )
-                db.commit()
-                return self.get_knowledge_by_id(id=id)
+                if changes:
+                    db.query(Knowledge).filter_by(id=id).update(
+                        {**changes, "updated_at": int(time.time())}
+                    )
+                    db.commit()
+                knowledge = db.get(Knowledge, id)
+                return KnowledgeModel.model_validate(knowledge) if knowledge else None
         except Exception as e:
             log.exception(e)
             return None

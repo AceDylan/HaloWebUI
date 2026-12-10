@@ -1683,6 +1683,8 @@ def save_docs_to_vector_db(
     split: bool = True,
     add: bool = False,
     user=None,
+    *,
+    require_readback: bool = False,
 ) -> bool:
     def _get_docs_info(docs: list[Document]) -> str:
         docs_info = set()
@@ -1874,10 +1876,10 @@ def save_docs_to_vector_db(
             for idx, text in enumerate(texts)
         ]
 
-        VECTOR_DB_CLIENT.insert(
-            collection_name=collection_name,
-            items=items,
+        write = (
+            VECTOR_DB_CLIENT.insert_for_readback if require_readback else VECTOR_DB_CLIENT.insert
         )
+        write(collection_name=collection_name, items=items)
 
         return True
     except Exception as e:
@@ -2236,6 +2238,7 @@ def _process_file(request, form_data, user, *, staging=False):
                 overwrite=form_data.overwrite,
                 add=(True if form_data.collection_name else False),
                 user=user,
+                require_readback=staging,
             )
 
             if result:

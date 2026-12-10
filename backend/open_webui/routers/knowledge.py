@@ -6,17 +6,12 @@ import logging
 from open_webui.models.knowledge import (
     Knowledges,
     KnowledgeForm,
+    KnowledgeMetadataForm,
     KnowledgeResponse,
     KnowledgeUserResponse,
 )
 from open_webui.models.files import Files, FileModel
 from open_webui.retrieval.vector.connector import VECTOR_DB_CLIENT
-from open_webui.routers.retrieval import (
-    process_file,
-    ProcessFileForm,
-    process_files_batch,
-    BatchProcessFilesForm,
-)
 from open_webui.storage.provider import Storage
 
 from open_webui.constants import ERROR_MESSAGES
@@ -36,7 +31,7 @@ from open_webui.utils.file_upload_diagnostics import (
 
 from open_webui.env import SRC_LOG_LEVELS
 from open_webui.models.models import Models, ModelForm
-from open_webui.retrieval.document_processing import FILE_PROCESSING_MODE_RETRIEVAL
+from open_webui.retrieval.document_processing_shared import FILE_PROCESSING_MODE_RETRIEVAL
 
 
 log = logging.getLogger(__name__)
@@ -298,6 +293,8 @@ async def create_new_knowledge(
 
 @router.post("/reindex", response_model=bool)
 async def reindex_knowledge_files(request: Request, user=Depends(get_verified_user)):
+    from open_webui.routers.retrieval import ProcessFileForm, process_file
+
     if user.role != "admin":
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -395,7 +392,7 @@ async def get_knowledge_by_id(id: str, user=Depends(get_verified_user)):
 async def update_knowledge_by_id(
     request: Request,
     id: str,
-    form_data: KnowledgeForm,
+    form_data: KnowledgeMetadataForm,
     user=Depends(get_verified_user),
 ):
     knowledge = Knowledges.get_knowledge_by_id(id=id)
@@ -410,16 +407,14 @@ async def update_knowledge_by_id(
             detail=ERROR_MESSAGES.ACCESS_PROHIBITED,
         )
 
-    if "access_control" not in getattr(form_data, "model_fields_set", set()):
-        form_data.access_control = knowledge.access_control
-
-    ensure_resource_acl_change_allowed(
-        request,
-        user,
-        knowledge,
-        form_data.access_control,
-        public_permission_key="sharing.public_knowledge",
-    )
+    if "access_control" in form_data.model_fields_set:
+        ensure_resource_acl_change_allowed(
+            request,
+            user,
+            knowledge,
+            form_data.access_control,
+            public_permission_key="sharing.public_knowledge",
+        )
 
     knowledge = Knowledges.update_knowledge_by_id(id=id, form_data=form_data)
     if knowledge:
@@ -454,6 +449,8 @@ def add_file_to_knowledge_by_id(
     form_data: KnowledgeFileIdForm,
     user=Depends(get_verified_user),
 ):
+    from open_webui.routers.retrieval import ProcessFileForm, process_file
+
     knowledge = Knowledges.get_knowledge_by_id(id=id)
 
     if not knowledge:
@@ -553,6 +550,8 @@ def update_file_from_knowledge_by_id(
     form_data: KnowledgeFileIdForm,
     user=Depends(get_verified_user),
 ):
+    from open_webui.routers.retrieval import ProcessFileForm, process_file
+
     knowledge = Knowledges.get_knowledge_by_id(id=id)
     if not knowledge:
         raise HTTPException(
@@ -810,9 +809,9 @@ def add_files_to_knowledge_batch(
     form_data: list[KnowledgeFileIdForm],
     user=Depends(get_verified_user),
 ):
-    """
-    Add multiple files to a knowledge base
-    """
+    """Add multiple files to a knowledge base."""
+    from open_webui.routers.retrieval import BatchProcessFilesForm, process_files_batch
+
     knowledge = Knowledges.get_knowledge_by_id(id=id)
     if not knowledge:
         raise HTTPException(

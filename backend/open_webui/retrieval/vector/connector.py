@@ -86,6 +86,12 @@ class KnowledgeVectorClient:
     def __init__(self, raw):
         self.raw = raw
 
+    def insert_for_readback(self, collection_name, items):
+        # Most adapters already make an acknowledged write queryable. Only
+        # adapters with different visibility guarantees need a special write.
+        write = getattr(self.raw, "insert_for_readback", self.raw.insert)
+        return write(_resolve_collection(collection_name), items=items)
+
     def __getattr__(self, method):
         target = getattr(self.raw, method)
         if method not in {

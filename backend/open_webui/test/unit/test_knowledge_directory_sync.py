@@ -241,3 +241,148 @@ def test_qdrant_local_filtered_readback_and_semantic_search(folder, monkeypatch)
         }
     finally:
         raw.client.close()
+
+
+def test_old_tab_metadata_save_cannot_undo_a_published_directory(folder):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from open_webui.routers import knowledge as metadata_api
+
+    app = FastAPI()
+    app.include_router(metadata_api.router, prefix="/knowledge")
+    app.dependency_overrides[metadata_api.get_verified_user] = lambda: SimpleNamespace(
+        id="owner", role="user"
+    )
+    url = f"/knowledge/{folder.public}"
+    with TestClient(app) as client:
+        # Capture the whole old page before another tab replaces the directory.
+        old = client.get(url).json()
+        sync = client.post(
+            url + "/directory/sync",
+            json={"expected_file_ids": ["old"], "file_ids": ["a", "b"]},
+        )
+        assert sync.status_code == 200
+        published = sync.json()["meta"]["active_index"]
+
+        # New UI only submits changed fields. Preserve an explicit ACL edit
+        # and new description when a different tab submits just the name.
+        acl = {"read": {"user_ids": ["reader"]}}
+        response = client.post(
+            url + "/update", json={"description": "updated", "access_control": acl}
+        )
+        assert response.status_code == 200
+        response = client.post(url + "/update", json={"name": "renamed"})
+        assert response.status_code == 200
+        assert response.json()["description"] == "updated"
+        assert response.json()["access_control"] == acl
+        assert response.json()["data"] == {"file_ids": ["a", "b"], "keep": "extra"}
+
+        # Legacy full-object request (or one without data) must never replace
+        # server-owned columns. Assert the persisted row, receipt and file list.
+        old.update(
+            name="legacy rename",
+            data={"file_ids": ["old"]},
+            meta={"active_index": f"ks_{'f' * 32}"},
+        )
+        result = client.post(url + "/update", json=old)
+        assert result.status_code == 200
+        assert result.json()["name"] == "legacy rename"
+        assert {f["id"] for f in result.json()["files"]} == {"a", "b"}
+        state = client.get(url).json()
+        assert state["data"] == {"file_ids": ["a", "b"], "keep": "extra"}
+        assert state["meta"]["active_index"] == published
+        assert folder.client.query(folder.public).ids == [["a", "b"]]
+
+
+def test_elasticsearch_staging_reads_its_own_writes_without_refreshing_ordinary_writes(
+    folder, monkeypatch
+):
+    from open_webui.retrieval.vector.dbs.elasticsearch import ElasticsearchClient
+
+    # Near-real-time fake: bulk only acknowledges writes; search can see them
+    # only after their dimension index has been refreshed.
+    pending = {}
+    visible = {}
+    refreshes = []
+    searches = []
+    retired = []
+
+    def count(index, body):
+        coll = body["query"]["bool"]["filter"][0]["term"]["collection"]
+        return SimpleNamespace(
+            body={"count": sum(s["collection"] == coll for s in visible.values())}
+        )
+
+    def delete_by_query(index, body):
+        coll = body["query"]["term"]["collection"]
+        retired.append(coll)
+        for key, source in list(visible.items()):
+            if source["collection"] == coll:
+                visible.pop(key)
+                pending.pop(key)
+
+    def bulk(_, actions):
+        for action in actions:
+            pending[(action["_index"], action["_id"])] = action["_source"]
+
+    def refresh(index):
+        refreshes.append(index)
+        visible.update({k: v for k, v in pending.items() if k[0] == index})
+
+    def search(index, body, size):
+        filters = [
+            next(iter(f["term"].items())) for f in body["query"]["bool"]["filter"]
+        ]
+        searches.append((index, filters, size))
+        hits = []
+        for (_, doc_id), source in visible.items():
+
+            def matches(path, value):
+                node = source
+                for part in path.split("."):
+                    node = node.get(part, {}) if isinstance(node, dict) else None
+                return node == value
+
+            if all(matches(field, value) for field, value in filters):
+                hits.append({"_id": doc_id, "_source": source})
+        return {"hits": {"hits": hits[:size]}}
+
+    raw = ElasticsearchClient.__new__(ElasticsearchClient)
+    raw.index_prefix = "fixture"
+    raw.client = SimpleNamespace(
+        indices=SimpleNamespace(exists=lambda index: True, refresh=refresh),
+        search=search,
+        count=count,
+        delete_by_query=delete_by_query,
+    )
+    raw._bulk = bulk
+    client = KnowledgeVectorClient(raw)
+    chunk = lambda doc_id, fid: {
+        "id": doc_id,
+        "text": fid,
+        "vector": [0.5, 0.5],
+        "metadata": {"file_id": fid, "hash": f"h:{fid}"},
+    }
+    client.insert(folder.public, [chunk("old", "old")])
+    client.insert("ordinary", [chunk("other-collection", "a")])
+    assert not refreshes and not raw.query("ordinary", {"file_id": "a"})
+
+    monkeypatch.setattr(api, "VECTOR_DB_CLIENT", client)
+
+    def stage(_request, fid, generation, _actor):
+        client.insert_for_readback(generation, [chunk(fid, fid)])
+        return {"status": True, "collection_name": generation}
+
+    monkeypatch.setattr(api, "stage_file", stage)
+    saved = folder.sync("a", "b")
+    generation = saved.meta["active_index"]
+    assert refreshes == ["fixture_d2", "fixture_d2"]
+    assert retired == [folder.public]
+    assert searches[-2:] == [
+        ("fixture*", [("metadata.file_id", fid), ("collection", generation)], 1)
+        for fid in ("a", "b")
+    ]
+    assert client.query(folder.public, {"file_id": "a"}, limit=1).ids == [["a"]]
+    assert raw.query("ordinary", {"hash": "h:a"}, limit=1).ids == [["other-collection"]]
+    assert not raw.query(generation, {"file_id": "missing"}, limit=1)
+    assert refreshes == ["fixture_d2", "fixture_d2"]

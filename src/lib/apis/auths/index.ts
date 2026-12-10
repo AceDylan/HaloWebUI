@@ -87,6 +87,15 @@ const requestSessionUser = (token: string, credentials: RequestCredentials, sign
 
 // Only a refused credential (401), not a gateway failure, decides the returning user's login.
 // A 200 with an incomplete body (including an HTML proxy page) is not a signed-in user.
+export type BootSessionUser = {
+	id: string;
+	role: string;
+	name: string;
+	email: string;
+	profile_image_url: string;
+	token?: string;
+};
+
 export const readBootSession = async (token: string) => {
 	const controller = new AbortController();
 	const timeout = setTimeout(() => controller.abort(), 15000);
@@ -97,10 +106,12 @@ export const readBootSession = async (token: string) => {
 		const session = await res.json();
 		if (typeof session?.id !== 'string' || !session.id.trim() ||
 			typeof session.role !== 'string' || !session.role.trim() ||
+			typeof session.name !== 'string' || typeof session.email !== 'string' ||
+			typeof session.profile_image_url !== 'string' ||
 			(session.token != null && (typeof session.token !== 'string' || !session.token.trim()))) {
 			return { state: 'unavailable' } as const;
 		}
-		return { state: 'verified', session } as const;
+		return { state: 'verified', session: session as BootSessionUser } as const;
 	} catch {
 		return { state: 'unavailable' } as const;
 	} finally {

@@ -2,7 +2,15 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { readBootConfig, restoreBootSession } from './boot-session';
 
 vi.mock('$lib/constants', () => ({ WEBUI_API_BASE_URL: '/api/v1' }));
-const valid = () => Response.json({ id: 'alice', role: 'user', token: 'renewed' });
+const valid = () =>
+	Response.json({
+		id: 'alice',
+		role: 'user',
+		name: 'Alice',
+		email: 'alice@example.test',
+		profile_image_url: '',
+		token: 'renewed'
+	});
 function boot(pathname = '/c/chat') {
 	const values = new Map([['token', 'old']]);
 	const options = {

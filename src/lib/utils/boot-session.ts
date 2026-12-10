@@ -1,4 +1,4 @@
-import { readBootSession } from '$lib/apis/auths';
+import { readBootSession, type BootSessionUser } from '$lib/apis/auths';
 import { isPublicSharePath } from './public-share';
 
 // Config is fetched before the login check and, on some deployments, again after it.
@@ -22,7 +22,7 @@ type BootOptions = {
 	location: Pick<Location, 'pathname' | 'search' | 'hash'>;
 	isDisposed: () => boolean;
 	loadConfig: (token: string) => Promise<unknown>;
-	accept: (user: Record<string, any>, token: string, config: unknown) => void;
+	accept: (user: BootSessionUser, token: string, config: unknown) => void;
 	reauth: () => void;
 	redirect: (url: string) => Promise<unknown>;
 };

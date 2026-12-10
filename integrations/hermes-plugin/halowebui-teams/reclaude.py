@@ -526,7 +526,8 @@ def follow(rn: Runner, slug: str, conn: Any, team: dict, task: Any) -> None:
         kb().heartbeat_claim(conn, task.id, ttl_seconds=CLAIM_TTL, claimer=CLAIMER)
         if _pid_alive(meta.get("auto_resume_pid")) and _wait_too_long(meta):
             resume_at = str(meta.get("auto_resume_at") or "")
-            _stop_runner_run(rn, live_id, meta)
+            if not _stop_runner_run(rn, live_id, meta):
+                return  # A pending timer or raced continuation still owns this task.
             _fail(rn, conn, task.id, run_row, f"{rn.fail_prefix}：额度用完，要到 {resume_at or '很久以后'} 才能续跑",
                   fail_kind="quota", slug=slug)
             return
@@ -610,14 +611,22 @@ def _wait_too_long(meta: dict) -> bool:
     return resume - time.time() > runner_registry.quota_wait_max()
 
 
-def _stop_runner_run(rn: Runner, run_id: str, meta: dict) -> None:
+def _stop_runner_run(rn: Runner, run_id: str, meta: dict) -> bool:
+    """Confirm this exact suspended run cannot resume before freeing its board claim."""
     try:
         from gateway.runner_dispatch import stop_run
 
-        asyncio.run(stop_run({**meta, "run_id": run_id, "_agent": rn.name, "_dir": str(rn.runs_root / run_id)},
-                             stopped_by="HaloWebUI 协作台（改用下一个执行来源）"))
+        why = asyncio.run(asyncio.wait_for(stop_run(
+            {**meta, "run_id": run_id, "_agent": rn.name, "_dir": str(rn.runs_root / run_id)},
+            stopped_by="HaloWebUI 协作台（改用下一个执行来源）"), timeout=10))
+        if not why:
+            live_id, after = _effective_run(rn, run_id)
+            return bool(live_id == run_id and after.get("status") in ("stopped", "error", "quota_blocked", "interrupted")
+                        and after.get("auto_resume") not in ("scheduled", "started")
+                        and not _pid_alive(after.get("auto_resume_pid")))
     except Exception:
-        logger.warning("halowebui-teams: stop %s failed", run_id, exc_info=True)
+        logger.warning("halowebui-teams: stop %s not confirmed", run_id, exc_info=True)
+    return False
 
 
 # --- board tick / stop --------------------------------------------------------------------------
@@ -631,6 +640,7 @@ def tick_board(slug: str, team: dict) -> None:
 
 
 def _tick_board(slug: str, team: dict) -> None:
+    held = fallback.reconcile_pending(slug, team)
     fallback.reroute_native_work(slug, team)
     with board_conn(slug) as conn:
         running = conn.execute(
@@ -655,7 +665,12 @@ def _tick_board(slug: str, team: dict) -> None:
         ).fetchall()
     if not ready:
         return
+    # A failure in follow() above may have created a new pending handoff in this tick.
+    fresh = read_team(slug) or team
+    held.update(tid for tid, entry in (fresh.get("tasks") or {}).items() if entry.get("pending_fallback"))
     for task_id, assignee in ready:
+        if task_id in held:
+            continue
         info = runner_registry.check([assignee]).get(assignee) or {}
         if not info.get("available"):
             with board_conn(slug) as conn:

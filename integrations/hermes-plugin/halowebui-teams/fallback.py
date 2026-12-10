@@ -16,6 +16,7 @@ runner after the current one is available the task is blocked with every reason 
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 from typing import Any, Optional
 
 from . import runners
@@ -68,15 +69,108 @@ def _record(slug: str, task_id: str, step: dict, executor: Optional[str]) -> Non
     update_team(slug, mutate)
 
 
-def _assign(conn: Any, task_id: str, executor: str) -> None:
-    kb().assign_task(conn, task_id, EXECUTOR_ASSIGNEE[executor])
-    from .teams import NATIVE_MAX_RUNTIME
+def _attempt(conn: Any, task_id: str) -> Optional[int]:
+    latest = kb().latest_run(conn, task_id)
+    return latest.id if latest else None
 
-    # A new runner starts fresh, like Kanban's own reassignment does for the failure streak: the
-    # outage that moved the task here must not count toward the block-loop breaker (triage).
-    with kbc().write_txn(conn, allow_nested=True):
-        conn.execute("UPDATE tasks SET max_runtime_seconds = ?, block_kind = NULL, block_recurrences = 0 WHERE id = ?",
-                     (NATIVE_MAX_RUNTIME if executor == "hermes" else None, task_id))
+
+def _confirm_switch(slug: str, conn: Any, task_id: str, pending: dict) -> Optional[str]:
+    """Reconcile intent with the *actual* Kanban assignee. Never start a worker here."""
+    step = pending["step"]
+    current, target = step["from"], step["to"]
+    src, dest = EXECUTOR_ASSIGNEE[current], EXECUTOR_ASSIGNEE[target]
+    entry = ((read_team(slug) or {}).get("tasks") or {}).get(task_id) or {}
+    if entry.get("pending_fallback") != pending:
+        return None  # A newer user decision or a completed receipt supersedes this snapshot.
+    task = kb().get_task(conn, task_id)
+    if task is None:
+        return None
+    if task.assignee != dest:
+        if (task.assignee != src or task.claim_lock or task.status not in ("ready", "blocked")
+                or _attempt(conn, task_id) != pending["attempt"]):
+            return None
+        kb().assign_task(conn, task_id, dest)
+        task = kb().get_task(conn, task_id)
+        if task is None or task.assignee != dest:
+            return None  # false/no-op or missing acknowledgement is not success
+    # Already claimed/completed on the target? The assignment really happened; don't
+    # reassign it, clear its claim, or unblock a newer failed attempt on replay.
+    if (current != target and not task.claim_lock and task.status in ("ready", "blocked")
+            and _attempt(conn, task_id) == pending["attempt"]):
+        from .teams import NATIVE_MAX_RUNTIME
+
+        with kbc().write_txn(conn, allow_nested=True):
+            conn.execute("UPDATE tasks SET max_runtime_seconds = ?, block_kind = NULL, block_recurrences = 0 "
+                         "WHERE id = ? AND assignee = ? AND claim_lock IS NULL AND status IN ('ready', 'blocked')",
+                         (NATIVE_MAX_RUNTIME if target == "hermes" else None, task_id, dest))
+        if pending["unblock"] and task.status == "blocked":
+            kb().unblock_task(conn, task_id)
+            task = kb().get_task(conn, task_id)
+            if task is None or task.assignee != dest or task.status == "blocked":
+                return None
+
+    changed = False
+
+    def confirm(rec: dict) -> None:
+        nonlocal changed
+        entry = (rec.get("tasks") or {}).get(task_id) or {}
+        if entry.get("pending_fallback") != pending:
+            return
+        entry.pop("pending_fallback")
+        entry.setdefault("chosen", current)
+        entry["executor"] = target
+        if pending["manual"]:
+            entry.update(chosen=target, chosen_by="user")
+            entry.pop("chain", None)
+        if current != target:
+            entry["trail"] = list(entry.get("trail") or []) + [step]
+        changed = True
+
+    update_team(slug, confirm)
+    if changed and current != target:
+        append_event(conn, task_id, "halo_runner", pending["event"], run_id=pending["run_row"])
+    return target if changed else None
+
+
+def _switch(slug: str, conn: Any, task_id: str, step: dict, event: dict, *,
+            unblock: bool = False, manual: bool = False, run_row: Optional[int] = None) -> Optional[str]:
+    intent = dict(step=step, event=event, unblock=unblock, manual=manual, run_row=run_row,
+                  attempt=_attempt(conn, task_id))
+
+    def prepare(rec: dict) -> None:
+        entry = rec.setdefault("tasks", {}).setdefault(task_id, {})
+        # A blocked task may be explicitly redirected after a failed handoff; routine
+        # polling, however, must never replace the original destination with yet another.
+        if manual:
+            entry["pending_fallback"] = intent
+        else:
+            entry.setdefault("pending_fallback", intent)
+
+    recorded = update_team(slug, prepare)
+    pending = recorded["tasks"][task_id]["pending_fallback"]
+    return _confirm_switch(slug, conn, task_id, pending)
+
+
+def reconcile_pending(slug: str, team: dict) -> set[str]:
+    """Finish interrupted handoffs before dispatch. Unconfirmed tasks are not launchable."""
+    held = set()
+    intents = [(tid, entry["pending_fallback"]) for tid, entry in (team.get("tasks") or {}).items()
+               if entry.get("pending_fallback")]
+    if not intents or team.get("archived") or team.get("state") != "running":
+        return held
+    with board_conn(slug) as conn:
+        for tid, pending in intents:
+            try:
+                # The native scheduler can claim a ready Hermes task outside our bridge gate.
+                gate = (kbc()._dispatch_tick_lock(kb().kanban_db_path(board=slug))
+                        if pending["step"]["from"] == "hermes" else nullcontext(True))
+                with gate as available:
+                    if available and _confirm_switch(slug, conn, tid, pending):
+                        continue
+            except Exception:
+                logger.warning("halowebui-teams: pending runner change for %s", tid, exc_info=True)
+            held.add(tid)
+    return held
 
 
 def reroute(slug: str, conn: Any, task_id: str, current: str, reason: str, *, phase: str,
@@ -117,23 +211,17 @@ def reroute(slug: str, conn: Any, task_id: str, current: str, reason: str, *, ph
             "phase": "unavailable", "runner": current, "reason": text, "fail_kind": fail_kind,
             "text": redact(text, 600)}, run_id=run_row)
         return None
-    _record(slug, task_id, {"from": current, "to": target, "reason": reason, "at": stamp, "phase": phase,
-                            "fail_kind": fail_kind}, target)
-    task = kb().get_task(conn, task_id)
-    try:
-        _assign(conn, task_id, target)
-        if task is not None and task.status == "blocked":
-            kb().unblock_task(conn, task_id)
-    except Exception:
-        logger.warning("halowebui-teams: reassign %s → %s failed", task_id, target, exc_info=True)
-        return None
     skipped = [s["name"] for s in picked["skipped"]]
     via = f"（也跳过了 {'、'.join(skipped)}）" if skipped else ""
     label = {"launch": "启动前检查", "runtime": "运行中", "retry": "重试时", "plan": "批准时"}.get(phase, "")
-    append_event(conn, task_id, "halo_runner", {
-        "phase": "fallback", "runner": current, "to": target, "reason": reason, "fail_kind": fail_kind,
-        "text": f"{label}发现 {current} 不可用（{reason}），改由 {target} 执行{via}"}, run_id=run_row)
-    return target
+    step = {"from": current, "to": target, "reason": reason, "at": stamp, "phase": phase, "fail_kind": fail_kind}
+    event = {"phase": "fallback", "runner": current, "to": target, "reason": reason, "fail_kind": fail_kind,
+             "text": f"{label}发现 {current} 不可用（{reason}），改由 {target} 执行{via}"}
+    try:
+        return _switch(slug, conn, task_id, step, event, unblock=True, run_row=run_row)
+    except Exception:
+        logger.warning("halowebui-teams: reassign %s → %s not confirmed", task_id, target, exc_info=True)
+        return None
 
 
 def reroute_native_work(slug: str, team: dict) -> None:
@@ -141,7 +229,7 @@ def reroute_native_work(slug: str, team: dict) -> None:
     if team.get("workflow") != "work" or team.get("archived") or team.get("state") != "running":
         return
     tasks = {tid: entry for tid, entry in (team.get("tasks") or {}).items()
-             if entry.get("chain") and entry.get("executor") == "hermes"}
+             if entry.get("chain") and entry.get("executor") == "hermes" and not entry.get("pending_fallback")}
     if not tasks:
         return
     # The native dispatcher also uses this lock. Don't take a task it is about to claim.
@@ -181,23 +269,19 @@ def reselect_for_retry(slug: str, conn: Any, task_id: str, *, executor: Optional
     task = kb().get_task(conn, task_id)
     current = task_executor(team, task_id, task.assignee if task else None)
     if executor and executor in EXECUTOR_ASSIGNEE:
-        def choose(rec: dict) -> None:
-            t_entry = rec.setdefault("tasks", {}).setdefault(task_id, {})
-            t_entry["chosen"] = executor
-            t_entry["chosen_by"] = "user"
-            t_entry["executor"] = executor
-            t_entry.pop("chain", None)
-
-        update_team(slug, choose)
-        if executor != current:
-            reason = f"用户手动切换为 {executor}"
-            _record(slug, task_id, {"from": current, "to": executor, "reason": reason, "at": now(), "phase": "user"},
-                    executor)
-            _assign(conn, task_id, executor)
-            append_event(conn, task_id, "halo_runner", {
-                "phase": "fallback", "runner": current, "to": executor, "reason": reason,
-                "text": f"用户手动换执行来源：{current} → {executor}"})
-        return executor
+        reason = f"用户手动切换为 {executor}"
+        target = _switch(slug, conn, task_id, {"from": current, "to": executor, "reason": reason,
+                                               "at": now(), "phase": "user"},
+                         {"phase": "fallback", "runner": current, "to": executor, "reason": reason,
+                          "text": f"用户手动换执行来源：{current} → {executor}"}, manual=True)
+        if target is None:
+            raise RuntimeError("未确认执行来源已切换")
+        return target
+    if pending := entry.get("pending_fallback"):
+        target = _confirm_switch(slug, conn, task_id, pending)
+        if target is None:
+            raise RuntimeError("未确认此前的执行来源切换")
+        return target
     chosen = entry.get("chosen") or current
     chain = entry.get("chain")
     picked = runners.select(chosen, auto=runners.is_auto(entry.get("chosen_by")),
@@ -211,9 +295,10 @@ def reselect_for_retry(slug: str, conn: Any, task_id: str, *, executor: Optional
     else:
         reason = runners.fallback_reason(picked) or f"{chosen} 不可用"
         text = f"重试：{reason}，改由 {target} 执行"
-    _record(slug, task_id, {"from": current, "to": target, "reason": redact(reason, 300), "at": now(), "phase": "retry"},
-            target)
-    _assign(conn, task_id, target)
-    append_event(conn, task_id, "halo_runner", {
-        "phase": "fallback", "runner": current, "to": target, "reason": redact(reason, 300), "text": redact(text, 600)})
-    return target
+    result = _switch(slug, conn, task_id, {"from": current, "to": target, "reason": redact(reason, 300),
+                                            "at": now(), "phase": "retry"},
+                     {"phase": "fallback", "runner": current, "to": target,
+                      "reason": redact(reason, 300), "text": redact(text, 600)})
+    if result is None:
+        raise RuntimeError("未确认执行来源已切换")
+    return result

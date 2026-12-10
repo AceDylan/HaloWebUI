@@ -801,12 +801,13 @@ export const generateMoACompletion = async (
 	return [res, controller];
 };
 
-export const getBackendConfig = async (token: string = '') => {
+export const getBackendConfig = async (token: string = '', signal?: AbortSignal) => {
 	let error = null;
 
 	const res = await fetch(`${WEBUI_BASE_URL}/api/config`, {
 		method: 'GET',
 		credentials: 'include',
+		signal,
 		headers: {
 			'Content-Type': 'application/json',
 			...(token && { authorization: `Bearer ${token}` })

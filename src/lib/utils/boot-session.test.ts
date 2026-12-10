@@ -1,11 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { restoreBootSession } from './boot-session';
+import { readBootConfig, restoreBootSession } from './boot-session';
 
 vi.mock('$lib/constants', () => ({ WEBUI_API_BASE_URL: '/api/v1' }));
 const valid = () => Response.json({ id: 'alice', role: 'user', token: 'renewed' });
 function boot(pathname = '/c/chat') {
 	const values = new Map([['token', 'old']]);
 	const options = {
+		configToken: values.get('token') ?? null,
 		storage: {
 			getItem: (k: string) => values.get(k) ?? null,
 			removeItem: (k: string) => values.delete(k),
@@ -115,6 +116,30 @@ describe('root layout session restoration', () => {
 			expect(f.accept).not.toHaveBeenCalled();
 		}
 	);
+	it('never opens a session using configuration fetched for an earlier account', async () => {
+		const f = boot();
+		f.values.set('token', 'another-account');
+		const fetch = vi.fn();
+		vi.stubGlobal('fetch', fetch);
+		expect(await f.run()).toBe('retry');
+		expect(f.accept).not.toHaveBeenCalled();
+		expect(fetch).not.toHaveBeenCalled();
+	});
+
+	it('bounds the cold config request before the login check', async () => {
+		vi.useFakeTimers();
+		const request = vi.fn(
+			(token: string, signal: AbortSignal) =>
+				new Promise((_ok, fail) => {
+					signal.addEventListener('abort', () => fail(new Error('aborted')));
+				})
+		);
+		const pending = expect(readBootConfig('presented', request)).rejects.toThrow('aborted');
+		await vi.advanceTimersByTimeAsync(15000);
+		await pending;
+		expect(request.mock.calls[0][0]).toBe('presented');
+	});
+
 	it('rechecks the credential after authenticated config lookup', async () => {
 		const f = boot();
 		vi.stubGlobal(

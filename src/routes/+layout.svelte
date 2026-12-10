@@ -28,7 +28,7 @@
 	import { executeToolServer, getBackendConfig } from '$lib/apis';
 	import { checkSessionToken } from '$lib/apis/auths';
 	import { createSessionRenewal } from '$lib/utils/session-renewal';
-	import { restoreBootSession } from '$lib/utils/boot-session';
+	import { readBootConfig, restoreBootSession } from '$lib/utils/boot-session';
 	import { APP_NAME } from '$lib/constants';
 
 	import '../tailwind.css';
@@ -111,7 +111,7 @@
 		backendConfig?.default_prompt_suggestions !== undefined;
 
 	const applyBackendConfig = (backendConfig) => {
-		if (!backendConfig) {
+		if (backendConfig?.status !== true) {
 			return;
 		}
 
@@ -816,10 +816,10 @@
 		};
 		if (bootDisposed) { teardownLayout(); return; }
 
+		const configToken = localStorage.getItem('token');
 		let backendConfig = null;
 		try {
-			backendConfig = await getBackendConfig(localStorage.token);
-			console.log('Backend config:', backendConfig);
+			backendConfig = await readBootConfig(configToken ?? '', getBackendConfig);
 		} catch (error) {
 			console.error('Error loading backend config:', error);
 		}
@@ -839,7 +839,9 @@
 		}
 
 		if (bootDisposed) return;
-		if (backendConfig) {
+		if (localStorage.getItem('token') !== configToken) {
+			bootUnavailable = true;
+		} else if (backendConfig?.status === true) {
 			// Save Backend Status to Store
 			applyBackendConfig(backendConfig);
 
@@ -847,9 +849,9 @@
 				await setupSocket($config.features?.enable_websocket ?? true);
 
 				bootUnavailable = (await restoreBootSession({
-					storage: localStorage, location: window.location,
+					configToken, storage: localStorage, location: window.location,
 					isDisposed: () => bootDisposed,
-					loadConfig: async (token) => hasAuthenticatedConfig($config) ? null : getBackendConfig(token),
+					loadConfig: async (token) => hasAuthenticatedConfig($config) ? null : readBootConfig(token, getBackendConfig),
 					accept: (sessionUser, token, authenticatedConfig) => {
 						applyBackendConfig(authenticatedConfig);
 						$socket?.emit('user-join', { auth: { token } });
@@ -871,8 +873,6 @@
 		await tick();
 		document.getElementById('splash-screen')?.remove();
 		loaded = true;
-
-
 	});
 
 	// A reply running, or finished while the tab was in the background, puts a

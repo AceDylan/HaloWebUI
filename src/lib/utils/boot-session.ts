@@ -1,7 +1,23 @@
 import { readBootSession } from '$lib/apis/auths';
 import { isPublicSharePath } from './public-share';
 
+// Config is fetched before the login check and, on some deployments, again after it.
+// Both must also have a deadline or a cold tab can stay on its splash screen forever.
+export async function readBootConfig<T>(
+	token: string,
+	fetchConfig: (token: string, signal: AbortSignal) => Promise<T>
+): Promise<T> {
+	const controller = new AbortController();
+	const timeout = setTimeout(() => controller.abort(), 15000);
+	try {
+		return await fetchConfig(token, controller.signal);
+	} finally {
+		clearTimeout(timeout);
+	}
+}
+
 type BootOptions = {
+	configToken: string | null;
 	storage: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 	location: Pick<Location, 'pathname' | 'search' | 'hash'>;
 	isDisposed: () => boolean;
@@ -16,6 +32,7 @@ type BootOptions = {
 export async function restoreBootSession(options: BootOptions): Promise<'ready' | 'retry'> {
 	const { storage, location, isDisposed } = options;
 	const checked = storage.getItem('token');
+	if (checked !== options.configToken || isDisposed()) return 'retry';
 	const optional = location.pathname === '/auth' || isPublicSharePath(location.pathname);
 	const redirect = () =>
 		options.redirect(

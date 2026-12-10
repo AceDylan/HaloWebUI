@@ -994,6 +994,13 @@
 	let prompt = '';
 	let chatFiles = [];
 	let files = [];
+	// A replacement draft can have the same text/attachments as the submitted one.
+	// Count edits (including in-place file changes) rather than equating those drafts.
+	let steerDraftRevision = 0;
+	$: {
+		prompt; files;
+		steerDraftRevision += 1;
+	}
 	// The new chat goes into this project folder (在此分组新建对话).
 	let pendingFolder: { id: string; name: string } | null = null;
 	// A send is waiting for its attachments to finish uploading.
@@ -5643,6 +5650,91 @@
 		}
 	};
 
+	// /steer may answer after navigation, a branch switch, a natural finish or
+	// a new draft. The receipt belongs only to this visit, reply and run.
+	const steerRunningReply = async (text: string, fromQueue: boolean) => {
+		const chat = $chatId;
+		const owner = $user?.id;
+		const visit = activeChatLoadToken;
+		const replyId = history.currentId;
+		const draft = prompt;
+		const draftRevision = steerDraftRevision;
+		const draftFiles = [...files];
+		const submittedDraft =
+			!fromQueue &&
+			(text === draft ||
+				(($settings?.richTextInput ?? true) && text === draft.replaceAll('\n\n', '\n')));
+		const runIdFor = (message: { hermesRun?: { run_id?: string | null } } | null) =>
+			message?.hermesRun?.run_id ??
+			$hermesActiveRuns.find((run) => run.chat_id === chat && run.message_id === replyId)?.run_id ??
+			null;
+		const runId = runIdFor(getHistoryMessage(replyId));
+		const originatingReply = () => {
+			if (
+				$chatId !== chat ||
+				$user?.id !== owner ||
+				activeChatLoadToken !== visit ||
+				history.currentId !== replyId
+			)
+				return null;
+			const reply = getHistoryMessage(replyId);
+			if (
+				reply?.role !== 'assistant' ||
+				reply.done ||
+				reply.hermesRun?.active === false ||
+				isResponseStopped(reply)
+			)
+				return null;
+			const currentRunId = runIdFor(reply);
+			return runId && currentRunId && runId !== currentRunId ? null : reply;
+		};
+
+		try {
+			const receipt = await steerHermesRun(localStorage.token, chat, text);
+			const reply = originatingReply();
+			if (!reply) return;
+			const expectedRunId = runId ?? runIdFor(reply);
+			if (
+				receipt?.accepted !== true ||
+				typeof receipt.run_id !== 'string' ||
+				!receipt.run_id.trim() ||
+				(expectedRunId && receipt.run_id !== expectedRunId)
+			) {
+				throw new Error('Unexpected Hermes /steer receipt');
+			}
+			// Text-only guidance consumes no attachments (including failed ones).
+			// A queued or external send can also differ from the visible composer.
+			if (
+				submittedDraft &&
+				steerDraftRevision === draftRevision &&
+				prompt === draft &&
+				files.length === draftFiles.length &&
+				files.every((file, i) => file === draftFiles[i])
+			) {
+				prompt = '';
+			}
+			toast.success($i18n.t('Guidance sent to the running task'));
+		} catch (error) {
+			const reply = originatingReply();
+			// Errors carry no run ID. If the observed run changed, they cannot be
+			// attributed to the reply now on screen, even when its ID is unchanged.
+			if (!reply || runIdFor(reply) !== runId) return;
+			// A timeout or malformed receipt does not prove that the run ended.
+			if (error instanceof HermesSteerError && error.runEnded) {
+				reply.hermesRun = { ...(reply.hermesRun ?? {}), active: false, reason: 'steer_rejected' };
+				commitHistoryMessage(reply);
+				toast.error(
+					$i18n.t(
+						'Guidance not delivered: the task is no longer taking input. Your text is kept; send it again to queue it as a new message.'
+					)
+				);
+			} else {
+				const detail = error instanceof HermesSteerError ? error.detail : String(error);
+				toast.error($i18n.t('Guidance could not be sent: {{error}}', { error: detail }));
+			}
+		}
+	};
+
 	const submitPrompt = async (
 		userPrompt,
 		{
@@ -5793,43 +5885,8 @@
 				validFiles.length === 0 &&
 				referenceFiles.length === 0
 			) {
-				try {
-					const steered = await steerHermesRun(localStorage.token, $chatId, userPrompt);
-					if (steered?.accepted) {
-						if (!fromQueue) {
-							prompt = '';
-							files = structuredClone(failedFiles);
-						}
-						toast.success($i18n.t('Guidance sent to the running task'));
-						return;
-					}
-				} catch (error) {
-					// hermes refused the text: the run ended between the last
-					// update and this send, or it stopped taking input. Say so and
-					// keep the text — nothing is queued behind the person's back.
-					// The reply is marked as no longer steerable, so the next send
-					// offers "queue" instead.
-					const current = history.currentId ? history.messages?.[history.currentId] : null;
-					if (current && current.role === 'assistant') {
-						current.hermesRun = {
-							...(current.hermesRun ?? {}),
-							active: false,
-							reason: 'steer_rejected'
-						};
-						commitHistoryMessage(current);
-					}
-					if (error instanceof HermesSteerError && error.runEnded) {
-						toast.error(
-							$i18n.t(
-								'Guidance not delivered: the task is no longer taking input. Your text is kept; send it again to queue it as a new message.'
-							)
-						);
-					} else {
-						const detail = error instanceof HermesSteerError ? error.detail : `${error}`;
-						toast.error($i18n.t('Guidance could not be sent: {{error}}', { error: detail }));
-					}
-					return;
-				}
+				await steerRunningReply(userPrompt, fromQueue);
+				return; // Even an ambiguous receipt must never queue or replay this guidance.
 			}
 			if ($settings?.enableMessageQueue ?? true) {
 				const queuedFiles = validFiles.map((file) => normalizeInputFileForMessage(file));

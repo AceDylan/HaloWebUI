@@ -74,6 +74,14 @@ def test_task_inbox_aggregates_buckets_recovery_and_cross_channel(monkeypatch):
         "list_work",
         lambda uid, skip: [
             {
+                "kind": "team", "id": "t-running", "chat_id": "c-team-wait", "title": "另一个执行",
+                "href": "/teams/t-running", "started_at": now - 100, "state": "running",
+            },
+            {
+                "kind": "team", "id": "t-running", "chat_id": "c-team-wait", "title": "同一执行的镜像",
+                "href": "/teams/t-running", "started_at": now - 100, "state": "running",
+            },
+            {
                 "kind": "team",
                 "id": "t-wait",
                 "chat_id": "c-team-wait",
@@ -192,7 +200,8 @@ def test_task_inbox_aggregates_buckets_recovery_and_cross_channel(monkeypatch):
 
     att_ids = [i["id"] for i in result["attention"]]
     assert "hermes:c-approval" in att_ids
-    assert "team:t-wait" in att_ids
+    assert att_ids.count("team:t-wait") == 1
+    assert [r["href"] for r in result["running"] if r["id"] == "team:t-running"] == ["/teams/t-running"]
     assert "video:c-vid-reply" in att_ids
     assert "runner-stat:20261120-210000-bbbb2222" in att_ids
 

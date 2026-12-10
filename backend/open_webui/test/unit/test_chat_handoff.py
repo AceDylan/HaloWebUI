@@ -1,6 +1,8 @@
 """总结后在新对话继续: the transcript keeps the newest messages that fit, and the
 new chat starts with the request and the summary on a valid one-branch history."""
 
+import pytest
+
 from open_webui.utils.chat_handoff import (
     DEFAULT_CONTEXT_TOKENS,
     branch_messages,
@@ -8,6 +10,7 @@ from open_webui.utils.chat_handoff import (
     build_transcript,
     estimate_tokens,
     handoff_request_messages,
+    summary_context_window,
 )
 
 
@@ -66,6 +69,14 @@ def test_the_newest_message_is_kept_even_when_it_alone_is_too_long():
     transcript, omitted = build_transcript([_msg("u", None, "user", "x" * 200_000)], 1_000)
     assert omitted == 0
     assert "中间省略" in transcript
+    assert estimate_tokens(handoff_request_messages(transcript, omitted)[0]["content"]) <= 700
+
+
+def test_resolved_summary_model_window_uses_metadata_and_never_an_unverified_larger_hint():
+    assert summary_context_window({"info": {"params": {"num_ctx": "8192"}}}, 300_000) == 8192
+    assert summary_context_window({"top_provider": {"context_length": 8192}}, 4096) == 4096
+    assert summary_context_window({"context_length": True, "openai": {"context_length": 1024}}) == 1024
+    assert summary_context_window({"info": None}, 300_000) == 8192
 
 
 def test_estimate_counts_cjk_as_a_token_each():
@@ -89,7 +100,8 @@ def test_new_chat_starts_with_the_request_and_the_summary():
     assert chat["handoffFrom"] == {"chatId": "src-1", "title": "部署问题"}
 
 
-def test_endpoint_opens_a_new_chat_in_the_same_folder(monkeypatch):
+@pytest.mark.parametrize("fallback", [False, True])
+def test_endpoint_opens_a_new_chat_in_the_same_folder(monkeypatch, fallback):
     import asyncio
     import uuid
     from types import SimpleNamespace
@@ -100,13 +112,19 @@ def test_endpoint_opens_a_new_chat_in_the_same_folder(monkeypatch):
 
     user_id = f"handoff-{uuid.uuid4().hex[:8]}"
     folder = Folders.insert_new_folder(user_id, "运维")
-    source = Chats.insert_new_chat(user_id, ChatForm(chat=_chat()))
+    source_data = _chat()
+    if fallback:
+        source_data["history"]["messages"]["a2"]["content"] = "日志开头" + "长" * 20_000 + "日志结尾"
+    source = Chats.insert_new_chat(user_id, ChatForm(chat=source_data))
     Chats.update_chat_folder_id_by_id_and_user_id(source.id, user_id, folder.id)
 
     seen = {}
 
     async def fake_models(request, user):
-        return {"gpt-x": {"id": "gpt-x", "name": "gpt-x", "owned_by": "openai"}}
+        return {
+            "gpt-x": {"id": "gpt-x", "name": "gpt-x", "owned_by": "openai", "context_length": 8192},
+            "hermes-agent": {"id": "hermes-agent", "context_length": 300_000},
+        }
 
     async def fake_completion(request, form_data, user):
         seen["payload"] = form_data
@@ -114,18 +132,24 @@ def test_endpoint_opens_a_new_chat_in_the_same_folder(monkeypatch):
 
     monkeypatch.setattr(tasks, "_get_request_models", fake_models)
     monkeypatch.setattr(tasks, "generate_chat_completion", fake_completion)
-    request = SimpleNamespace(state=SimpleNamespace(), app=SimpleNamespace(state=SimpleNamespace(config=None)))
+    config = SimpleNamespace(TASK_MODEL=None, TASK_MODEL_EXTERNAL="gpt-x")
+    request = SimpleNamespace(state=SimpleNamespace(), app=SimpleNamespace(state=SimpleNamespace(config=config)))
 
     result = asyncio.run(
         tasks.create_chat_handoff(
             request,
-            tasks.ChatHandoffForm(chat_id=source.id, model="gpt-x", context_tokens=128_000),
+            tasks.ChatHandoffForm(chat_id=source.id, model="hermes-agent" if fallback else "gpt-x", context_tokens=300_000),
             user=SimpleNamespace(id=user_id),
         )
     )
 
     assert seen["payload"]["model"] == "gpt-x"
-    assert "停掉 apache2 再启动" in seen["payload"]["messages"][0]["content"]
+    content = seen["payload"]["messages"][0]["content"]
+    if fallback:
+        assert result["omitted"] == 3 and "日志开头" in content and content.endswith("日志结尾")
+        assert "中间省略" in content and estimate_tokens(content) <= 8192 * 0.7
+    else:
+        assert "停掉 apache2 再启动" in content
     new_chat = Chats.get_chat_by_id_and_user_id(result["id"], user_id)
     assert new_chat.folder_id == folder.id
     assert new_chat.title == "部署问题（续）"

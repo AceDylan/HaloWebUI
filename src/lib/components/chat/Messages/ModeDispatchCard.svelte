@@ -328,12 +328,16 @@
 				if (!ask?.executionId) throw new Error('缺少本次执行标识，请刷新后再总结');
 				await concludeDiscussion(token, chatId, ask.id, ask.executionId);
 			}
-			else await (kind === 'answer' ? retryAnswer : resumeDiscussion)(token, chatId);
+			else if (kind === 'answer') await retryAnswer(token, chatId);
+			else {
+				if (!ask?.executionId) throw new Error('缺少本次执行标识，请刷新后再继续');
+				await resumeDiscussion(token, chatId, ask.id, ask.executionId);
+			}
 			if (what !== 'stop') toast.success('已接着开始，结果照样发回这个对话');
 			await load();
 		} catch (e) {
 			toast.error(`${(e as Error)?.message ?? e}`);
-			if (what === 'stop' || what === 'conclude') await load(); // re-read, never replay
+			if (what === 'stop' || kind === 'discuss') await load(); // re-read, never replay
 		} finally {
 			acting = '';
 		}

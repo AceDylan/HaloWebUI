@@ -323,7 +323,8 @@ def _collect_local(user_id: str, days: int, now: float) -> tuple[list[dict], lis
             kind = row.get("kind") or "chat"
             row_id = str(row.get("id") or "")
             cid = row.get("chat_id")
-            if not claim(f"{kind}:{row_id}", cid):
+            # The chat is only a team's origin. Multiple independent /work executions can share it.
+            if not claim(f"{kind}:{row_id}", None if kind == "team" else cid):
                 continue
             is_waiting = row.get("state") == "waiting"
             bucket = "attention" if is_waiting else "running"

@@ -1492,10 +1492,14 @@ async def stop(chat_id: str, form: StopForm, user=Depends(get_verified_user)):
     return mode_stop.receipt(outcome, detail, current.get("status"), had_worker=live is not None)
 
 
-def _last_settled_ask(chat_id: str, user) -> tuple[Any, dict]:
+def _last_settled_ask(chat_id: str, user, target: Optional[StopForm] = None) -> tuple[Any, dict]:
     chat = _own(chat_id, user)
     if chat_id in LIVE:
         raise HTTPException(status_code=409, detail="讨论还在进行")
+    if target is not None:
+        # Settling an interrupted worker writes to storage. Reject a stale action before that write.
+        observed = _asks_of(chat)
+        target.require(observed[-1] if observed else {})
     _settle_interrupted(chat)
     chat = _own(chat_id, user)
     asks = _asks_of(chat)
@@ -1552,12 +1556,13 @@ async def continue_discussion(request: Request, chat_id: str, form: StopForm, us
 
 
 @router.post("/{chat_id}/resume")
-async def resume_discussion(request: Request, chat_id: str, user=Depends(get_verified_user)):
+async def resume_discussion(request: Request, chat_id: str, form: StopForm, user=Depends(get_verified_user)):
     """Pick the last question up where it failed, stopped or was cut off: the unfinished turns of
     the last round reached run again, then the rounds still to come, then the conclusion."""
     _own(chat_id, user)
     models_map, ambiguous = await _models(request, user)
-    chat, ask = _last_settled_ask(chat_id, user)
+    chat, ask = _last_settled_ask(chat_id, user, form)
+    form.require(ask)
     turns = ask.get("turns") or []
     finished = (
         (ask.get("conclusion") or {}).get("status") == "done"

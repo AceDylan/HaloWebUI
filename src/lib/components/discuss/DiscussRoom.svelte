@@ -436,7 +436,7 @@
 	const undoAssistant = (seat: string) =>
 		run(() => undoSeatAssistant(localStorage.token, chatId, seat), '已撤销这次升级，助手恢复到之前的设定');
 	const resume = async () => {
-		const res = await run(() => resumeDiscussion(localStorage.token, chatId));
+		const res = await forShownAsk(resumeDiscussion);
 		if (res) {
 			follow = true;
 			await tick();

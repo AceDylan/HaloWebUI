@@ -9,6 +9,7 @@ installDominoDom('http://localhost/workspace/images');
 const images = vi.hoisted(() => ({
 	getImageGenerationModels: vi.fn(),
 	getImageUsageConfig: vi.fn(),
+	joinImageGeneration: vi.fn(),
 	imageGenerations: vi.fn()
 }));
 vi.mock('$lib/apis/images', () => images);
@@ -141,13 +142,14 @@ describe('Image studio run that outlives the page', () => {
 	it('picks up the unfinished run after a reload, with the same id, and records it once', async () => {
 		const startedAt = Date.now() - 50_000;
 		localStorage.setItem(PENDING_KEY, JSON.stringify(pendingRun(startedAt)));
-		images.imageGenerations.mockResolvedValue([{ url: '/api/v1/files/new/content' }]);
+		images.joinImageGeneration.mockResolvedValue([{ url: '/api/v1/files/new/content' }]);
 
 		await mount();
 		await until(() => upserted().length > 0);
 
-		expect(images.imageGenerations).toHaveBeenCalledTimes(1);
-		expect(images.imageGenerations.mock.calls[0][1]).toEqual(pendingRun(startedAt).payload);
+		expect(images.joinImageGeneration).toHaveBeenCalledTimes(1);
+		expect(images.joinImageGeneration.mock.calls[0][1]).toEqual('run-1');
+		expect(images.imageGenerations).not.toHaveBeenCalled();
 		expect(toasts.info).toHaveBeenCalledWith('Picking up the image you started generating');
 
 		const items = upserted();
@@ -166,7 +168,7 @@ describe('Image studio run that outlives the page', () => {
 
 	it('records the pixels the upstream really drew, not the size that was asked', async () => {
 		localStorage.setItem(PENDING_KEY, JSON.stringify(pendingRun(Date.now() - 50_000)));
-		images.imageGenerations.mockResolvedValue([
+		images.joinImageGeneration.mockResolvedValue([
 			{ url: '/api/v1/files/new/content', size: '1254x1254' }
 		]);
 
@@ -179,34 +181,59 @@ describe('Image studio run that outlives the page', () => {
 
 	it('asks again when the connection is lost instead of failing', async () => {
 		localStorage.setItem(PENDING_KEY, JSON.stringify(pendingRun(Date.now())));
-		images.imageGenerations
+		images.joinImageGeneration
 			.mockRejectedValueOnce('Server connection failed')
 			.mockResolvedValueOnce([{ url: '/api/v1/files/again/content' }]);
 
 		await mount();
 		await until(() => upserted().length > 0, 10000);
 
-		expect(images.imageGenerations).toHaveBeenCalledTimes(2);
-		const ids = images.imageGenerations.mock.calls.map((call: any[]) => call[1].client_request_id);
+		expect(images.joinImageGeneration).toHaveBeenCalledTimes(2);
+		const ids = images.joinImageGeneration.mock.calls.map((call: any[]) => call[1]);
 		expect(ids).toEqual(['run-1', 'run-1']);
 		expect(toasts.error).not.toHaveBeenCalled();
 		expect(upserted().find((item: any) => item.kind === 'history').data.status).toBe('success');
 	});
 
+	it('on an exhausted disconnect leaves the receipt unresolved; checking it cannot launch a fresh render', async () => {
+		const target = await mount();
+		await until(() => !!target.querySelector('textarea'));
+		const box = target.querySelector('textarea')!;
+		box.value = '窗台上的猫';
+		box.dispatchEvent(new Event('input'));
+		await sleep(30);
+		images.imageGenerations.mockRejectedValue('Server connection failed');
+		images.joinImageGeneration.mockRejectedValue('Server connection failed');
+		target.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+		await until(() => !!target.querySelector('[data-image-check-receipt]'), 22000);
+		const id = images.imageGenerations.mock.calls[0][1].client_request_id;
+		expect(images.joinImageGeneration.mock.calls.map(c => c[1])).toEqual(Array(4).fill(id));
+		expect(JSON.parse(localStorage.getItem(PENDING_KEY)!)).toMatchObject({ id, ownerId: 'u1', unconfirmed: true });
+		expect(upserted()).toHaveLength(0);
+		expect(target.querySelector('[data-image-studio-retry]')).toBeFalsy();
+		expect(target.querySelector('[data-halo-image-generate]')!.hasAttribute('disabled')).toBe(true);
+		images.joinImageGeneration.mockResolvedValue([{ url: '/found' }]);
+		(target.querySelector('[data-image-check-receipt]') as HTMLElement).click();
+		await until(() => upserted().length > 0);
+		expect(images.joinImageGeneration).toHaveBeenLastCalledWith('t', id);
+		expect(images.imageGenerations).toHaveBeenCalledTimes(1);
+		expect(localStorage.getItem(PENDING_KEY)).toBeNull();
+	}, 30000);
+
 	it('opened again while this page still waits for the run: sent and recorded once', async () => {
 		localStorage.setItem(PENDING_KEY, JSON.stringify(pendingRun(Date.now())));
 		let finish: (value: unknown) => void = () => {};
-		images.imageGenerations.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)));
+		images.joinImageGeneration.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)));
 
 		await mount();
-		await until(() => images.imageGenerations.mock.calls.length === 1);
+		await until(() => images.joinImageGeneration.mock.calls.length === 1);
 		// Leave for a chat and come back while the image is still being made.
 		app.$destroy();
 		document.body.innerHTML = '';
 		await mount();
 		await until(() => images.getImageGenerationModels.mock.calls.length === 2);
 		await sleep(200);
-		expect(images.imageGenerations).toHaveBeenCalledTimes(1);
+		expect(images.joinImageGeneration).toHaveBeenCalledTimes(1);
 
 		finish([{ url: '/api/v1/files/once/content' }]);
 		await until(() => upserted().length > 0);
@@ -218,7 +245,7 @@ describe('Image studio run that outlives the page', () => {
 		const run = pendingRun(Date.now());
 		localStorage.setItem(PENDING_KEY, JSON.stringify({ ...run, payload: { ...run.payload, n: 2 } }));
 		let finish: (value: unknown) => void = () => {};
-		images.imageGenerations.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)));
+		images.joinImageGeneration.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)));
 		const target = await mount();
 		await until(() => target.querySelector('[data-image-studio-run]')?.getAttribute('data-image-studio-run') === 'rendering');
 		const steps = () =>
@@ -243,7 +270,8 @@ describe('Image studio run that outlives the page', () => {
 
 	it('a failed run says why in its slots and is tried again from there, also without the references', async () => {
 		localStorage.setItem(PENDING_KEY, JSON.stringify(pendingRun(Date.now())));
-		images.imageGenerations.mockRejectedValueOnce('429 Too Many Requests').mockResolvedValueOnce([{ url: '/api/v1/files/c/content' }]);
+		images.joinImageGeneration.mockRejectedValueOnce('429 Too Many Requests');
+		images.imageGenerations.mockResolvedValueOnce([{ url: '/api/v1/files/c/content' }]);
 		const target = await mount();
 		await until(() => target.querySelector('[data-image-studio-run]')?.getAttribute('data-image-studio-run') === 'failed');
 		expect(target.querySelector('[data-render-slot]').getAttribute('data-state')).toBe('failed');
@@ -251,8 +279,8 @@ describe('Image studio run that outlives the page', () => {
 		expect(target.querySelector('[data-render-slot]').textContent).toContain('请求太频繁');
 		expect(target.querySelector('[data-image-studio-retry-without-references]')).toBeTruthy();
 		target.querySelector('[data-image-studio-retry-without-references]').click();
-		await until(() => images.imageGenerations.mock.calls.length === 2);
-		const again = images.imageGenerations.mock.calls[1][1];
+		await until(() => images.imageGenerations.mock.calls.length === 1);
+		const again = images.imageGenerations.mock.calls[0][1];
 		expect(again.prompt).toBe('第二世界海报');
 		expect(again.client_request_id).not.toBe('run-1');
 		expect(again.image_url).toBeUndefined();
@@ -269,7 +297,7 @@ describe('Image studio run that outlives the page', () => {
 		await mount();
 		await until(() => images.getImageGenerationModels.mock.calls.length > 0);
 		await sleep(80);
-		expect(images.imageGenerations).not.toHaveBeenCalled();
+		expect(images.joinImageGeneration).not.toHaveBeenCalled();
 		expect(localStorage.getItem(PENDING_KEY)).not.toBeNull();
 	});
 
@@ -283,7 +311,7 @@ describe('Image studio run that outlives the page', () => {
 		await mount();
 		await until(() => authApi.getSessionUser.mock.calls.length > 0);
 		await sleep(30);
-		expect(images.imageGenerations).not.toHaveBeenCalled();
+		expect(images.joinImageGeneration).not.toHaveBeenCalled();
 		expect(studio.upsertImageStudioItems).not.toHaveBeenCalled();
 		expect(localStorage.getItem(PENDING_KEY)).not.toBeNull();
 	});
@@ -292,9 +320,9 @@ describe('Image studio run that outlives the page', () => {
 		const a = pendingRun(Date.now());
 		localStorage.setItem(PENDING_KEY, JSON.stringify(a));
 		let finish!: (value: unknown) => void;
-		images.imageGenerations.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+		images.joinImageGeneration.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
 		const target = await mount();
-		await until(() => images.imageGenerations.mock.calls.length === 1);
+		await until(() => images.joinImageGeneration.mock.calls.length === 1);
 		stores.user.set({id:'u2', role:'admin'});
 		localStorage.token = 't2';
 		finish([{url:'/api/v1/files/previous-account/content'}]);
@@ -306,7 +334,7 @@ describe('Image studio run that outlives the page', () => {
 
 	it('an archive already sent uses its captured credential, and no title request follows a session change', async () => {
 		localStorage.setItem(PENDING_KEY, JSON.stringify(pendingRun(Date.now())));
-		images.imageGenerations.mockResolvedValue([{ url: '/api/v1/files/own/content' }]);
+		images.joinImageGeneration.mockResolvedValue([{ url: '/api/v1/files/own/content' }]);
 		let finish!: (value: unknown) => void;
 		studio.upsertImageStudioItems.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
 		await mount();
@@ -323,14 +351,14 @@ describe('Image studio run that outlives the page', () => {
 	it('a token switch between retries never sends the stored form under the new token', async () => {
 		const a = pendingRun(Date.now());
 		localStorage.setItem(PENDING_KEY, JSON.stringify(a));
-		images.imageGenerations.mockImplementationOnce(async () => {
+		images.joinImageGeneration.mockImplementationOnce(async () => {
 			localStorage.token = 'new-account-token';
 			throw 'Server connection failed';
 		});
 		await mount();
-		await until(() => images.imageGenerations.mock.calls.length === 1);
+		await until(() => images.joinImageGeneration.mock.calls.length === 1);
 		await sleep(1650);
-		expect(images.imageGenerations).toHaveBeenCalledTimes(1);
+		expect(images.joinImageGeneration).toHaveBeenCalledTimes(1);
 		expect(studio.upsertImageStudioItems).not.toHaveBeenCalled();
 		expect(localStorage.getItem(PENDING_KEY)).not.toBeNull();
 	});
@@ -340,7 +368,7 @@ describe('Image studio run that outlives the page', () => {
 		await mount();
 		await until(() => images.getImageGenerationModels.mock.calls.length > 0);
 		await sleep(200);
-		expect(images.imageGenerations).not.toHaveBeenCalled();
+		expect(images.joinImageGeneration).not.toHaveBeenCalled();
 		expect(localStorage.getItem(PENDING_KEY)).toBeNull();
 	});
 });
@@ -367,6 +395,7 @@ describe('Image studio 提示词增强', () => {
 		(target.querySelector('[data-image-reload-flow]') as HTMLElement).click();
 		await until(() => !target.querySelector('[data-halo-image-generate]')!.hasAttribute('disabled'));
 		expect(box.value).toBe('猫');
+		prepApi.startStudioPrep.mockRejectedValueOnce({ detail: 'offline' });
 		expect(target.querySelector('[data-halo-image-generate]')!.textContent).toContain('先增强');
 		submit();
 		await until(() => prepApi.startStudioPrep.mock.calls.length === 1);
@@ -498,6 +527,7 @@ describe('Image studio 提示词增强', () => {
 		await sleep(30);
 		expect(toasts.error).toHaveBeenCalledWith('已有 2 个增强在进行，等它们完成再试');
 		expect(box.value).toBe('猫');
+		prepApi.startStudioPrep.mockRejectedValueOnce({ detail: 'offline' });
 	});
 });
 

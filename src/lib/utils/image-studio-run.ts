@@ -19,12 +19,15 @@ export const PENDING_RUN_MAX_AGE_MS = 30 * 60 * 1000;
 
 // What imageGenerations throws when no HTTP response arrived at all.
 export const CONNECTION_LOST = 'Server connection failed';
+export const RECEIPT_UNKNOWN = Symbol('image-receipt-unknown');
 
 export type PendingImageRun<P, R> = {
 	ownerId: string;
 	id: string;
 	startedAt: number;
-	// The request body, sent again unchanged.
+	// An explicitly unconfirmed outcome survives the normal auto-resume window until dismissed.
+	unconfirmed?: boolean;
+	// The original request body, retained for a new explicit retry after a confirmed failure.
 	payload: P;
 	// What the gallery and history entries are written from.
 	record: R;
@@ -62,7 +65,7 @@ export const readPendingImageRun = <P, R>(
 			run.payload &&
 			run.record &&
 			run.payload.client_request_id === run.id &&
-			0 <= now - run.startedAt && now - run.startedAt < PENDING_RUN_MAX_AGE_MS
+			0 <= now - run.startedAt && (run.unconfirmed === true || now - run.startedAt < PENDING_RUN_MAX_AGE_MS)
 		) {
 			return run;
 		}
@@ -116,11 +119,10 @@ const pageVisible = () =>
 
 const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
-// Sends the request again while the connection keeps getting lost (the server
-// joins the repeats to the one run), up to `attempts` times in all. Any real
-// answer — an image or an error from the server — ends it.
+// One initial attempt and bounded reconnects; the caller uses a read-only receipt lookup
+// after the first attempt. A confirmed result (including a job error) ends the loop.
 export const sendSurvivingDisconnects = async <T>(
-	send: () => Promise<T>,
+	send: (attempt: number) => Promise<T>,
 	{
 		attempts = 5,
 		waitBeforeRetry = async (attempt: number) => {
@@ -131,7 +133,7 @@ export const sendSurvivingDisconnects = async <T>(
 ): Promise<T> => {
 	for (let attempt = 1; ; attempt += 1) {
 		try {
-			return await send();
+			return await send(attempt);
 		} catch (error) {
 			if (error !== CONNECTION_LOST || attempt >= attempts) throw error;
 			await waitBeforeRetry(attempt);

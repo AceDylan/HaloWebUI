@@ -4,6 +4,7 @@ import sys
 from types import SimpleNamespace
 
 import pytest
+from fastapi import Response
 
 _BACKEND_DIR = pathlib.Path(__file__).resolve().parents[3]
 if str(_BACKEND_DIR) not in sys.path:
@@ -149,3 +150,34 @@ def test_the_route_runs_once_per_client_request_id(monkeypatch):
 
     asyncio.run(scenario())
     assert calls == ["a cat", "a dog", "a dog"]
+
+
+def test_join_only_receipt_never_creates_work_including_for_a_missing_or_foreign_id():
+    async def scenario():
+        key = ("u1", "r1")
+        user = _user()
+        missing = await images_router.join_image_generation("r1", Response(), user=user)
+        assert missing == {"state": "unknown"} and not images_router._image_runs
+        gate = asyncio.Event()
+
+        async def draw():
+            await gate.wait()
+            return [{"url": "/owned"}]
+
+        first = asyncio.create_task(_run_image_generation_once(key, draw))
+        await asyncio.sleep(0)
+        assert await images_router.join_image_generation("r1", Response(), user=_user("u2")) == missing
+        assert await images_router.join_image_generation("r/1", Response(), user=user) == missing
+        waiting = asyncio.create_task(images_router.join_image_generation("r1", Response(), user=user))
+        await asyncio.sleep(0)
+        gate.set()
+        assert await waiting == {"state": "done", "images": await first}
+        response = Response()
+        assert await images_router.join_image_generation("r1", response, user=user) == await waiting
+        assert response.headers["Cache-Control"] == "private, no-store"
+        started_at, run = images_router._image_runs[key]
+        images_router._image_runs[key] = (started_at - images_router._IMAGE_RUN_KEEP_SECONDS - 1, run)
+        assert await images_router.join_image_generation("r1", response, user=user) == missing
+        assert key not in images_router._image_runs
+
+    asyncio.run(scenario())

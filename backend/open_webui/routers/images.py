@@ -14,7 +14,7 @@ from urllib.parse import urlparse
 import aiohttp
 import httpx
 import requests
-from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, UploadFile, status
 from open_webui.config import CACHE_DIR
 from open_webui.constants import ERROR_MESSAGES
 from open_webui.env import (
@@ -7714,6 +7714,28 @@ async def _generate_via_offiagy(
         await _openai_image_result_async(request, metadata, data, mime_type, user, None)
         for data, mime_type in images
     ]
+
+
+@router.get("/generations/{run_id}")
+async def join_image_generation(run_id: str, response: Response, user=Depends(get_verified_user)):
+    """Read an existing, account-scoped receipt. Never start a generation on a cache miss."""
+    response.headers["Cache-Control"] = "private, no-store"
+    key = _image_run_key(user, run_id)
+    entry = _image_runs.get(key) if key and key[1] == run_id else None
+    if entry is None:
+        return {"state": "unknown"}
+    started_at, run = entry
+    if run.done() and time.monotonic() - started_at > _IMAGE_RUN_KEEP_SECONDS:
+        _image_runs.pop(key, None)
+        _image_run_info.pop(key, None)
+        return {"state": "unknown"}
+    try:
+        return {"state": "done", "images": await asyncio.shield(run)}
+    except HTTPException as exc:
+        # This error came from the original job, not from trying to look up its receipt.
+        return {"state": "failed", "detail": exc.detail}
+    except Exception:
+        return {"state": "failed", "detail": "Image generation failed"}
 
 
 @router.post("/generations")

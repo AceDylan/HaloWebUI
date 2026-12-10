@@ -12,6 +12,7 @@
 	import {
 		getImageGenerationModels,
 		getImageUsageConfig,
+		joinImageGeneration,
 		imageGenerations
 	} from '$lib/apis/images';
 	import type {
@@ -113,6 +114,8 @@
 	import { downloadImageFile } from '$lib/utils/image-download';
 	import {
 		clearPendingImageRun,
+		CONNECTION_LOST,
+		RECEIPT_UNKNOWN,
 		isImageRunInFlight,
 		newImageRunId,
 		readPendingImageRun,
@@ -360,6 +363,7 @@
 		hint: string;
 	};
 	let runView: RunView | null = null;
+	let unconfirmed: StudioRun | null = null;
 	let lastRun: PendingImageRun<ImageGenerationRequest, RunRecord> | null = null;
 	// pictures that arrived while this page waited for them: they develop once
 	let freshResults = false;
@@ -787,6 +791,8 @@
 				: viewState === 'disabled'
 					? $i18n.t('Image generation is disabled by the administrator.')
 					: loadError || $i18n.t('Failed to load image generation settings.')
+			: unconfirmed
+				? trText('上一张图的结果尚未确认。', 'The previous image result is not confirmed.')
 			: !promptFlow
 				? (flowLoadFailed
 					? trText('未读到提示词确认设置，暂不能生成。', 'Approval settings unavailable. Generation is paused.')
@@ -817,6 +823,7 @@
 		!loading &&
 		!preparing &&
 		!!promptFlow &&
+		!unconfirmed &&
 		viewState === 'ready' &&
 		imageModels.length > 0 &&
 		Boolean(selectedModel) &&
@@ -1916,6 +1923,13 @@
 			return;
 		}
 
+		// Another tab, or the previous mount, may still own the single saved receipt.
+		const existing = readPendingImageRun<ImageGenerationRequest, RunRecord>(localStorage, pageOwner);
+		if (existing) {
+			if (!isImageRunInFlight(existing.ownerId, existing.id)) await runGeneration(existing, true);
+			else toast.info(trText('上一张图还在等待结果。', 'The previous image is still pending.'));
+			return;
+		}
 		lastPrompt = trimmedPrompt;
 		const runId = newImageRunId();
 		const run: StudioRun = {
@@ -1953,9 +1967,8 @@
 		await runGeneration(run);
 	};
 
-	// Sends one run and records how it ended. A lost connection is asked again
-	// with the same id (the server joins it to the run already going); a page
-	// reloaded mid-run calls this again from onMount with the saved run.
+	// A fresh run POSTs once. Reconnects and page reloads only read its receipt;
+	// missing or unverifiable results are not generation failures.
 	const ratioOf = (payload: ImageGenerationRequest): number => {
 		const size = String(payload.size ?? '').match(/^(\d+)\s*[x×*]\s*(\d+)$/i);
 		if (size && +size[2]) return +size[1] / +size[2];
@@ -2001,12 +2014,12 @@
 					verifiedSession = session;
 				}
 				if (!sameSession(session)) return;
-				savePendingImageRun(localStorage, run);
+				savePendingImageRun(localStorage, resume ? run : { ...run, unconfirmed: true });
 				if (resume) {
 					activeTab = 'workbench';
 					toast.info($i18n.t('Picking up the image you started generating'));
 				}
-				await renderVerified(run, session);
+				await renderVerified(run, session, resume);
 			});
 		} catch {
 			if (sameSession(session)) toast.error(trText('未能确认生成任务所属账号，请刷新后重试。', 'Could not confirm the account for this run. Reload to try again.'));
@@ -2015,7 +2028,8 @@
 		}
 	};
 
-	const renderVerified = async (run: StudioRun, session: RunSession) => {
+	const renderVerified = async (run: StudioRun, session: RunSession, resume: boolean) => {
+		unconfirmed = null;
 		generatedImages = [];
 		lastRun = run;
 		freshResults = false;
@@ -2044,9 +2058,9 @@
 		}, 1000);
 
 		try {
-			const response = await sendSurvivingDisconnects(() => {
+			const response = await sendSurvivingDisconnects((attempt) => {
 				if (!sameSession(session)) throw authChanged;
-				return imageGenerations(session.token, run.payload);
+				return resume || attempt > 1 ? joinImageGeneration(session.token, run.id) : imageGenerations(session.token, run.payload);
 			});
 			if (!sameSession(session)) return;
 
@@ -2078,6 +2092,13 @@
 		} catch (error) {
 			if (!sameSession(session)) return;
 			if (error === authChanged) return;
+			if (error === CONNECTION_LOST || error === RECEIPT_UNKNOWN) {
+				// Do not write failed history, offer a fresh-id retry, or throw away the receipt.
+				unconfirmed = { ...run, unconfirmed: true };
+				savePendingImageRun(localStorage, unconfirmed);
+				runView = null;
+				return;
+			}
 			const resolutionDetail = getModelResolutionDetail(error);
 			if (resolutionDetail) {
 				requireImageModelReselection(
@@ -2109,7 +2130,7 @@
 			failRun(run, formatError(error));
 			recordGeneration(session, run.record, 'failed', undefined, formatError(error));
 		} finally {
-			if (sameSession(session)) clearPendingImageRun(localStorage, run.ownerId, run.id);
+			if (!unconfirmed && sameSession(session)) clearPendingImageRun(localStorage, run.ownerId, run.id);
 			stopElapsedTimer();
 		}
 	};
@@ -3134,7 +3155,7 @@
 				bind:this={resultsSectionElement}
 				class="order-2 min-w-0 fold:sticky fold:top-4"
 				data-image-studio-results
-				data-image-studio-run={runView ? (chamberLive ? 'rendering' : runView.render === 'failed' ? 'failed' : 'done') : 'idle'}
+				data-image-studio-run={unconfirmed ? 'unknown' : runView ? (chamberLive ? 'rendering' : runView.render === 'failed' ? 'failed' : 'done') : 'idle'}
 			>
 				<!-- 渲染舱: the last run as its console — the same render slots as an image reply in a chat -->
 				<RunConsole
@@ -3174,7 +3195,21 @@
 						{/if}
 					</svelte:fragment>
 
-					{#if runView}
+					{#if unconfirmed}
+						<div class="p-4 text-sm" role="status">
+							<p>{trText('暂时无法确认生成结果，原任务可能仍在运行。查询只读取原任务，不会再次出图。', 'The result is unknown. The original run may still be working. Checking does not generate another image.')}</p>
+							<code class="break-all">{unconfirmed.id}</code>
+							<div class="mt-2 flex flex-wrap gap-2">
+								<button type="button" class="tm-btn-ghost" data-image-check-receipt on:click={() => unconfirmed && runGeneration(unconfirmed, true)}>{trText('查询原任务', 'Check original run')}</button>
+								<button type="button" class="tm-btn-ghost" on:click={() => {
+									if (!unconfirmed || !window.confirm(trText('放弃核对原任务？这不会取消生成；再次出图可能重复计费。', 'Forget this receipt? This does not cancel the generation. A new image may cost you again.'))) return;
+									clearPendingImageRun(localStorage, unconfirmed.ownerId, unconfirmed.id);
+									unconfirmed = null;
+									lastRun = null;
+								}}>{trText('放弃核对', 'Forget receipt')}</button>
+							</div>
+						</div>
+					{:else if runView}
 						<RenderBay
 							items={chamberItems}
 							ratio={runView.ratio}

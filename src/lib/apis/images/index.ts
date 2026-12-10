@@ -1,5 +1,6 @@
 import { IMAGES_API_BASE_URL } from '$lib/constants';
 import { parseJsonResponse } from '../response';
+import { CONNECTION_LOST, RECEIPT_UNKNOWN } from '$lib/utils/image-studio-run';
 
 export type ImageGenerationRequest = {
 	prompt: string;
@@ -343,10 +344,13 @@ export const imageGenerations = async (
 		},
 		body: JSON.stringify(payload)
 	})
-		.then(parseJsonResponse)
+		.then(parseJsonResponse<{ url: string; size?: string }[]>)
 		.catch((err) => {
 			console.log(err);
-			if ('detail' in err) {
+			if (typeof request === 'object' && request.client_request_id &&
+				[502, 503, 504, 408].includes(err?.status)) {
+				error = CONNECTION_LOST;
+			} else if (err && typeof err === 'object' && 'detail' in err) {
 				error = err.detail;
 			} else {
 				error = 'Server connection failed';
@@ -358,5 +362,19 @@ export const imageGenerations = async (
 		throw error;
 	}
 
+	if (typeof request === 'object' && request.client_request_id && !Array.isArray(res)) throw CONNECTION_LOST;
 	return res;
+};
+
+// A timeout, a different worker or a restart may lose the receipt. A lookup never submits
+// the payload, even when the original generation cannot be found.
+export const joinImageGeneration = async (token: string, runId: string) => {
+	const receipt = await fetch(`${IMAGES_API_BASE_URL}/generations/${encodeURIComponent(runId)}`, {
+		cache: 'no-store',
+		headers: { Accept: 'application/json', authorization: `Bearer ${token}` }
+	}).then(parseJsonResponse<{ state: string; images?: { url: string; size?: string }[]; detail?: unknown }>)
+		.catch(() => { throw CONNECTION_LOST; });
+	if (receipt?.state === 'failed') throw receipt.detail ?? 'Image generation failed';
+	if (receipt?.state === 'done' && Array.isArray(receipt.images)) return receipt.images;
+	throw RECEIPT_UNKNOWN;
 };

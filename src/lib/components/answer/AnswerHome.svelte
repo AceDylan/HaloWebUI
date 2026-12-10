@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { readFormDraft, writeFormDraft, type FormDraft } from '$lib/utils/mode-form-draft';
 	import { afterUpdate, onDestroy, onMount, tick } from 'svelte';
 	import { goto, replaceState } from '$app/navigation';
 	import { toast } from 'svelte-sonner';
@@ -41,6 +42,7 @@
 	import { ACTION_LABEL, isLive, QUICK, STATUS_LABEL } from './model';
 
 	const LAST_KEY = 'halo.answer.last';
+	const settingsKey = (owner: string | undefined) => owner ? LAST_KEY + '.' + encodeURIComponent(owner) : LAST_KEY;
 
 	let question = '';
 	let planner = '';
@@ -56,14 +58,29 @@
 	let fileInput: HTMLInputElement;
 	let preparing = 0;
 	$: uploading = preparing > 0 || attachments.some((a) => !a.id && !a.error);
-	// the dock takes the question, its uploaded files and its background to another mode
-	afterUpdate(() =>
-		setModeDraft('answer', question, {
-			context: background,
-			from: origin,
-			files: attachments.filter((a) => a.id).map((a) => ({ id: a.id!, name: a.name, type: a.image ? ('image' as const) : ('file' as const) }))
-		})
-	);
+	// A component belongs to one account. An explicit handoff or deep link wins over a saved form.
+	let draftOwner = '';
+	let draftHydrated = false;
+	let submitted = false;
+	let alive = true;
+	let restored = false;
+	const snapshot = (): FormDraft => ({
+		question, background, origin,
+		files: attachments.filter((a) => a.id).map((a) => ({id:a.id!, name:a.name, type:a.image ? 'image' : 'file'})),
+		options: { planner, research, localInspect, chosen }
+	});
+	afterUpdate(() => {
+		const draft = snapshot();
+		setModeDraft('answer', question, {context:background, from:origin, files:draft.files});
+		if (!draftHydrated || !draftOwner || draftOwner !== $user?.id || submitted) return;
+		writeFormDraft(draftOwner, 'answer', question || background || draft.files.length ? draft : null);
+	});
+	const discardDraft = () => {
+		for (const a of attachments) if (a.preview?.startsWith('blob:')) URL.revokeObjectURL(a.preview);
+		question = ''; background = ''; origin = null; attachments = []; restored = false;
+		writeFormDraft(draftOwner, 'answer', null);
+	};
+
 	const attach = async (list: FileList | File[] | null | undefined) => {
 		if (creating) return;
 		preparing += 1;
@@ -171,7 +188,7 @@
 	const pickDefaults = () => {
 		let saved: any = null;
 		try {
-			saved = JSON.parse(localStorage.getItem(LAST_KEY) || 'null');
+			saved = JSON.parse(localStorage.getItem(settingsKey($user?.id)) || 'null');
 		} catch {
 			saved = null;
 		}
@@ -207,6 +224,19 @@
 				// before the router is ready: harmless, the parameter is only read here
 			}
 		}
+		draftOwner = $user?.id || '';
+		const d = readFormDraft(draftOwner, 'answer');
+		if (d && !incoming && !params.has('q') && !params.has('models') && !params.has('assistant') && !params.has('repeat')) {
+			question = d.question; background = d.background; origin = d.origin;
+			attachments = d.files.map((f) => ({key:'saved-' + f.id, name:f.name, image:f.type === 'image', id:f.id, progress:100,
+				preview:f.type === 'image' ? WEBUI_API_BASE_URL + '/files/' + encodeURIComponent(f.id) + '/content' : undefined}));
+			const o = d.options;
+			research = o.research === true; localInspect = o.localInspect === true;
+			if (typeof o.planner === 'string' && modelById(choices,o.planner)) planner=o.planner;
+			if (o.chosen && typeof o.chosen.ref === 'string') chosen = {ref:o.chosen.ref, name:String(o.chosen.name || '')};
+			restored = true;
+		}
+		draftHydrated = true;
 		tick().then(resize);
 	};
 	let defaultsPicked = false;
@@ -245,6 +275,8 @@
 	const start = async () => {
 		if (creating || uploading || attachments.some((a) => a.error) || !question.trim() || !planner) return;
 		creating = true;
+		const sentDraft = JSON.stringify(snapshot());
+		const sendingToken = localStorage.token;
 		const form = {
 			question: question.trim(),
 			files: attachments.filter((a) => a.id).map((a) => a.id!),
@@ -259,8 +291,9 @@
 		try {
 			const key = attempt.key;
 			const send = async (tries: number): Promise<AnswerDetail> => {
+				if (!alive || draftOwner !== ($user?.id || '')) throw new Error('页面已关闭');
 				try {
-					return await createAnswer(localStorage.token, { ...form, client_key: key });
+					return await createAnswer(sendingToken, { ...form, client_key: key });
 				} catch (e: any) {
 					if (e instanceof AnswerApiError || tries >= 2) throw e;
 					await sleep(1500 * (tries + 1));
@@ -268,15 +301,24 @@
 				}
 			};
 			const res = await send(0);
+			if (!alive || draftOwner !== ($user?.id || '')) {
+				const retained = readFormDraft(draftOwner, 'answer');
+				if (retained && JSON.stringify(retained) === sentDraft) writeFormDraft(draftOwner,'answer',null);
+				return;
+			}
 			attempt = null;
+			const changed = JSON.stringify(snapshot()) !== sentDraft;
+			if (changed) { toast.info('上一条已开始，当前编辑保留在草稿中，可在历史记录中打开结果'); return; }
 			if (res.deduplicated) toast.info('这个问题刚刚已经在答了，直接打开它');
 			try {
-				localStorage.setItem(LAST_KEY, JSON.stringify({ planner, research }));
+				localStorage.setItem(settingsKey(draftOwner), JSON.stringify({ planner, research }));
 			} catch {
 				// storage unavailable: defaults next time
 			}
+			submitted = true; writeFormDraft(draftOwner, 'answer', null);
 			await goto(`/answer/${res.id}`);
 		} catch (e: any) {
+			if (!alive || draftOwner !== ($user?.id || '')) return;
 			toast.error(e instanceof AnswerApiError ? e.message || '没能开始' : '网络不稳，没能开始；再点一次不会重复创建');
 		} finally {
 			creating = false;
@@ -382,6 +424,7 @@
 		tick().then(resize);
 	});
 	onDestroy(() => {
+		alive = false;
 		if (timer) clearInterval(timer);
 		if (searchTimer) clearTimeout(searchTimer);
 		for (const a of attachments) if (a.preview?.startsWith('blob:')) URL.revokeObjectURL(a.preview);
@@ -421,6 +464,7 @@
 				]}
 			/>
 
+			{#if restored || attachments.length || background}<div class="mb-2 flex items-center gap-3 text-xs" role="status">{restored ? '已恢复本标签页未发送的草稿' : '未发送草稿'}<button type="button" class="underline" on:click={discardDraft}>丢弃草稿</button></div>{/if}
 			<form
 				class="tm-rise composer tm-card relative flex flex-col"
 				style="--i:1"

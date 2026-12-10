@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { readFormDraft, writeFormDraft, takeRepeatSeats, type FormDraft } from '$lib/utils/mode-form-draft';
 	import { afterUpdate, onDestroy, onMount, tick } from 'svelte';
 	import { goto, replaceState } from '$app/navigation';
 	import { toast } from 'svelte-sonner';
@@ -52,6 +53,7 @@
 	} from './model';
 
 	const LAST_KEY = 'halo.discuss.last';
+	const settingsKey = (owner: string | undefined) => owner ? LAST_KEY + '.' + encodeURIComponent(owner) : LAST_KEY;
 
 	let question = '';
 	let mode: DiscussMode = 'roundtable';
@@ -73,65 +75,67 @@
 	let origin: HandoffOrigin | null = null;
 	// Files for the question: images (for the models that read images) and documents (their text
 	// goes to every seat). Uploaded as soon as they are picked, with a progress ring.
-	type Attachment = { key: string; name: string; image: boolean; preview?: string; progress: number; id?: string; error?: string };
+	type Attachment = { key: string; name: string; image: boolean; preview?: string; progress: number; id?: string; error?: string; source?: File };
 	const MAX_FILES = 4;
 	let attachments: Attachment[] = [];
 	let fileInput: HTMLInputElement;
-	$: uploading = attachments.some((a) => !a.id && !a.error);
-	// the dock takes the question, its uploaded files and its background to another mode
-	afterUpdate(() =>
-		setModeDraft('discuss', question, {
-			context: background,
-			from: origin,
-			files: attachments
-				.filter((a) => a.id)
-				.map((a) => ({ id: a.id!, name: a.name, type: a.image ? ('image' as const) : ('file' as const) }))
-		})
-	);
+	let preparing = 0;
+	$: uploading = preparing > 0 || attachments.some((a) => !a.id && !a.error);
+	// A component belongs to one account. An explicit handoff or deep link wins over a saved form.
+	let draftOwner = '';
+	let draftHydrated = false;
+	let submitted = false;
+	let alive = true;
+	let restored = false;
+	const snapshot = (): FormDraft => ({
+		question, background, origin,
+		files: attachments.filter((a) => a.id).map((a) => ({id:a.id!, name:a.name, type:a.image ? 'image' : 'file'})),
+		options: { mode, seats, rounds, moderator, research, localInspect, autoMatch, smart }
+	});
+	afterUpdate(() => {
+		const draft = snapshot();
+		setModeDraft('discuss', question, {context:background, from:origin, files:draft.files});
+		if (!draftHydrated || !draftOwner || draftOwner !== $user?.id || submitted) return;
+		writeFormDraft(draftOwner, 'discuss', question || background || draft.files.length ? draft : null);
+	});
+	const discardDraft = () => {
+		for (const a of attachments) if (a.preview?.startsWith('blob:')) URL.revokeObjectURL(a.preview);
+		question = ''; background = ''; origin = null; attachments = []; restored = false;
+		writeFormDraft(draftOwner, 'discuss', null);
+	};
+
+	const upload = async (item: Attachment, file: File) => {
+		item.error = undefined; item.progress = 0; attachments = attachments;
+		try {
+			const { file: result } = await uploadFileReliably(localStorage.token, file, {
+				...(item.image ? { process: false } : {}),
+				onProgress: ({percent}) => { item.progress = percent; attachments = attachments; }
+			});
+			if (!result?.id) throw new Error('上传失败');
+			item.id = result.id; item.source = undefined;
+		} catch (e) { item.error = uploadErrorText(e); }
+		attachments = attachments;
+	};
 	const attach = async (list: FileList | File[] | null | undefined) => {
-		// A video also brings its frames as one picture, for the seats that read images.
-		const files = (
-			await Promise.all(
-				Array.from(list ?? []).map(async (file) =>
-					isVideoFile(file) ? [file, await videoContactSheet(file)] : [file]
-				)
-			)
-		)
-			.flat()
-			.filter((file): file is File => !!file);
-		const room = MAX_FILES - attachments.length;
-		if (files.length > room) toast.info(`最多 ${MAX_FILES} 个附件`);
-		await Promise.all(
-			files.slice(0, Math.max(0, room)).map(async (file) => {
-				const image = file.type.startsWith('image/');
-				const item: Attachment = {
-					key: `${Date.now()}-${Math.random()}`,
-					name: file.name,
-					image,
-					preview: image ? URL.createObjectURL(file) : undefined,
-					progress: 0
-				};
-				attachments = [...attachments, item];
-				try {
-					const { file: res } = await uploadFileReliably(localStorage.token, file, {
-						...(image ? { process: false } : {}),
-						onProgress: ({ percent }) => {
-							item.progress = percent;
-							attachments = attachments;
-						}
-					});
-					if (!res?.id) throw new Error('上传失败');
-					item.id = res.id;
-				} catch (e: any) {
-					item.error = uploadErrorText(e);
-				}
-				attachments = attachments;
-			})
-		);
+		if (creating) return;
+		preparing += 1;
+		try {
+			const files = (await Promise.all(Array.from(list ?? []).map(async (f) =>
+				isVideoFile(f) ? [f, await videoContactSheet(f)] : [f]))).flat().filter((f): f is File => !!f);
+			const room = Math.max(0, MAX_FILES - attachments.length);
+			if (files.length > room) toast.info(`最多 ${MAX_FILES} 个附件`);
+			await Promise.all(files.slice(0,room).map((file) => {
+				const image=file.type.startsWith('image/');
+				const item: Attachment = {key:uuidv4(), name:file.name, source:file, image,
+					preview:image ? URL.createObjectURL(file) : undefined, progress:0};
+				attachments = [...attachments, item]; return upload(item,file);
+			}));
+		} catch(e) { toast.error(uploadErrorText(e)); }
+		finally { preparing -= 1; }
 	};
 	const detach = (key: string) => {
 		const item = attachments.find((a) => a.key === key);
-		if (item?.preview) URL.revokeObjectURL(item.preview);
+		if (item?.preview?.startsWith('blob:')) URL.revokeObjectURL(item.preview);
 		attachments = attachments.filter((a) => a.key !== key);
 	};
 	let composer: HTMLTextAreaElement;
@@ -168,7 +172,7 @@
 	$: spec = modeSpec(mode);
 	$: if (spec.fixedRounds) rounds = spec.rounds;
 	$: seatsValid = seats.length >= MIN_SEATS && seats.length <= MAX_SEATS && seats.every((s) => modelById(choices, s.model));
-	$: canStart = !creating && !uploading && !!question.trim() && (smart || seatsValid) && !!moderator;
+	$: canStart = !creating && !uploading && !attachments.some((a) => a.error) && !!question.trim() && (smart || seatsValid) && !!moderator;
 	$: moderatorChoices = choices;
 	// 自选席位: a moderator that also speaks tends to side with itself when it sums up
 	$: moderatorSeated =
@@ -180,7 +184,7 @@
 		if (!choices.length) return;
 		let saved: any = null;
 		try {
-			saved = JSON.parse(localStorage.getItem(LAST_KEY) || 'null');
+			saved = JSON.parse(localStorage.getItem(settingsKey($user?.id)) || 'null');
 		} catch {
 			saved = null;
 		}
@@ -257,13 +261,44 @@
 		const q = params.get('q');
 		if (q && !question) question = q.slice(0, 8000);
 		// read once: a reload or a later visit starts from the saved setup, not these
-		if (params.has('q') || params.has('models') || params.has('assistant')) {
+		const repeat = takeRepeatSeats($user?.id || '', params.get('repeat'));
+		if (repeat) {
+			smart = false;
+			seats = repeat.seats.slice(0,MAX_SEATS).map((s) => ({
+				model: typeof s.model === 'string' ? s.model : '', role: String(s.role || ''),
+				duty: String(s.duty || ''), assist: s.assist === 'generic' || s.assist === 'pick' ? s.assist : 'auto',
+				...(s.assist === 'pick' && s.assistant ? {assistant:s.assistant} : {})
+			}));
+			if (repeat.mode && MODES.some((m) => m.value === repeat.mode)) mode = repeat.mode;
+			if (typeof repeat.rounds === 'number' && Number.isInteger(repeat.rounds)) rounds=Math.max(1,Math.min(MAX_ROUNDS,repeat.rounds));
+			if (repeat.moderator && modelById(choices,repeat.moderator)) moderator = repeat.moderator;
+			autoMatch = repeat.autoMatch !== false; research = repeat.research === true;
+			if (seats.some((s) => !modelById(choices,s.model))) toast.error('部分席位模型已不可用，请重新选择后开始');
+			resolveNames();
+		}
+		if (params.has('q') || params.has('models') || params.has('assistant') || params.has('repeat')) {
 			try {
 				replaceState('/discuss', {});
 			} catch {
 				// before the router is ready: harmless, the parameters are only read here
 			}
 		}
+		draftOwner = $user?.id || '';
+		const d = readFormDraft(draftOwner, 'discuss');
+		if (d && !incoming && !params.has('q') && !params.has('models') && !params.has('assistant') && !params.has('repeat')) {
+			question = d.question; background = d.background; origin = d.origin;
+			attachments = d.files.map((f) => ({key:'saved-' + f.id, name:f.name, image:f.type === 'image', id:f.id, progress:100,
+				preview:f.type === 'image' ? WEBUI_API_BASE_URL + '/files/' + encodeURIComponent(f.id) + '/content' : undefined}));
+			const o = d.options;
+			research = o.research === true; localInspect = o.localInspect === true;
+			if (o.mode && MODES.some((m) => m.value === o.mode)) mode = o.mode;
+			if (Array.isArray(o.seats)) seats = o.seats.filter((a) => a && modelById(choices,a.model)).slice(0,MAX_SEATS);
+			if (o.moderator && modelById(choices,o.moderator)) moderator = o.moderator;
+			if (typeof o.rounds === 'number' && Number.isInteger(o.rounds)) rounds = Math.max(1,Math.min(MAX_ROUNDS,o.rounds));
+			smart = o.smart === true; autoMatch = o.autoMatch !== false;
+			restored = true;
+		}
+		draftHydrated = true;
 	};
 	/** Names of picked assistants the page does not know yet (a link from the library, a saved setup). */
 	const resolveNames = async () => {
@@ -308,6 +343,8 @@
 	const start = async () => {
 		if (!canStart) return;
 		creating = true;
+		const sentDraft = JSON.stringify(snapshot());
+		const sendingToken = localStorage.token;
 		const form = {
 			question: question.trim(),
 			mode,
@@ -338,8 +375,9 @@
 			const key = attempt.key;
 			// a dropped connection (a phone between networks) is tried again with the same key
 			const send = async (tries: number): Promise<Discussion> => {
+				if (!alive || draftOwner !== ($user?.id || '')) throw new Error('页面已关闭');
 				try {
-					return await createDiscussion(localStorage.token, { ...form, client_key: key });
+					return await createDiscussion(sendingToken, { ...form, client_key: key });
 				} catch (e: any) {
 					if (e instanceof DiscussApiError || tries >= 2) throw e;
 					await sleep(1500 * (tries + 1));
@@ -347,17 +385,26 @@
 				}
 			};
 			const res = await send(0);
+			if (!alive || draftOwner !== ($user?.id || '')) {
+				const retained = readFormDraft(draftOwner, 'discuss');
+				if (retained && JSON.stringify(retained) === sentDraft) writeFormDraft(draftOwner,'discuss',null);
+				return;
+			}
 			attempt = null;
+			const changed = JSON.stringify(snapshot()) !== sentDraft;
+			if (changed) { toast.info('上一条已开始，当前编辑保留在草稿中，可在历史记录中打开结果'); return; }
 			if (res.deduplicated) toast.info('这个问题刚刚已经开始讨论了，直接打开它');
 			attachments.forEach((a) => a.preview && URL.revokeObjectURL(a.preview));
 			attachments = [];
 			try {
-				localStorage.setItem(LAST_KEY, JSON.stringify({ mode, seats, rounds, moderator, research, autoMatch, smart }));
+				localStorage.setItem(settingsKey(draftOwner), JSON.stringify({ mode, seats, rounds, moderator, research, autoMatch, smart }));
 			} catch {
 				// storage unavailable: defaults next time
 			}
+			submitted = true; writeFormDraft(draftOwner, 'discuss', null);
 			await goto(`/discuss/${res.id}`);
 		} catch (e: any) {
+			if (!alive || draftOwner !== ($user?.id || '')) return;
 			toast.error(e instanceof DiscussApiError ? e.message || '没能开始讨论' : '网络不稳，没能开始讨论；再点一次不会重复创建');
 		} finally {
 			creating = false;
@@ -485,8 +532,10 @@
 		tick().then(resize);
 	});
 	onDestroy(() => {
+		alive = false;
 		if (timer) clearInterval(timer);
 		if (searchTimer) clearTimeout(searchTimer);
+		for (const a of attachments) if (a.preview?.startsWith('blob:')) URL.revokeObjectURL(a.preview);
 		clearModeDraft('discuss');
 	});
 </script>
@@ -526,6 +575,7 @@
 				]}
 			/>
 
+			{#if restored || attachments.length || background}<div class="mb-2 flex items-center gap-3 text-xs" role="status">{restored ? '已恢复本标签页未发送的草稿' : '未发送草稿'}<button type="button" class="underline" on:click={discardDraft}>丢弃草稿</button></div>{/if}
 			<form
 				class="tm-rise composer tm-card relative flex flex-col"
 				style="--i:1"
@@ -585,7 +635,7 @@
 										type="button"
 										class="absolute inset-x-0 -bottom-4 truncate text-left text-2xs text-red-500"
 										title={a.error}
-										on:click={() => toast.error(a.error)}>{a.error}</button
+										on:click={() => { if (a.source) upload(a, a.source); }}>重试：{a.error}</button
 									>
 								{/if}
 								<button
@@ -661,7 +711,7 @@
 						<button
 							type="button"
 							class="dc-chip"
-							disabled={attachments.length >= MAX_FILES}
+							disabled={creating || attachments.length >= MAX_FILES}
 							title="附带文件或图片：文档的文字给每位参与者，图片给能看图的模型（也可以粘贴或拖进来）"
 							on:click={() => fileInput?.click()}
 							data-discuss-attach

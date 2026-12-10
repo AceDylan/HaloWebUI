@@ -331,3 +331,23 @@ describe('AnswerHome', () => {
 		expect(api.createAnswer.mock.calls[0][1].assistant).toBe('model:answer-1');
 	});
 });
+
+it('restores only the owner’s unsent answer form; never auto-starts or resurrects a submitted draft', async () => {
+	const key = 'halo.unsent.v1.owner.answer';
+	sessionStorage.removeItem(key); stores.user.set({id:'owner',role:'admin'});
+	let target=await mount();
+	let input=target.querySelector('#answer-question') as HTMLTextAreaElement;
+	input.value='检查长草稿'; input.dispatchEvent(new Event('input'));
+	await until(() => !!sessionStorage.getItem(key));
+	app.$destroy(); stores.user.set({id:'other',role:'user'});
+	target=await mount(); expect((target.querySelector('#answer-question') as HTMLTextAreaElement).value).toBe('');
+	expect(api.createAnswer).not.toHaveBeenCalled(); app.$destroy(); stores.user.set({id:'owner',role:'admin'});
+	target=await mount(); input=target.querySelector('#answer-question') as HTMLTextAreaElement;
+	expect(input.value).toBe('检查长草稿'); expect(target.textContent).toContain('已恢复');
+	api.createAnswer.mockResolvedValue({id:'saved',asks:[]});
+	target.querySelector('[data-answer-composer]')!.dispatchEvent(new Event('submit',{cancelable:true}));
+	await until(() => nav.goto.mock.calls.length > 0);
+	expect(sessionStorage.getItem(key)).toBeNull(); app.$destroy(); target=await mount();
+	expect((target.querySelector('#answer-question') as HTMLTextAreaElement).value).toBe('');
+	stores.user.set(undefined);
+});

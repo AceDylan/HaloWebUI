@@ -745,3 +745,26 @@ def test_cover_status_is_scoped_to_owner_and_requested_ids():
     assert first != later
     assert response.status_code == 200
     assert [row["id"] for row in response.json()] == [later]
+
+
+def test_paginated_task_archive_owner_and_stable_ties():
+    from open_webui.internal.db import get_db
+    from open_webui.models.chats import Chat
+
+    owner = "vt-archive-page"
+    made = [_task_chat(owner, {"done": True}) for _ in range(8)]
+    _task_chat("vt-unrelated-to-archive", {"done": True})
+    with get_db() as db:
+        db.query(Chat).filter(Chat.user_id == owner).update({"created_at": 123456})
+        db.commit()
+    client = _client(owner)
+    url = "/api/v1/video-studio/tasks/page"
+    ids, cursor = [], None
+    for _ in range(3):
+        response = client.get(url, params={"limit": 3, **({"before": cursor} if cursor else {})})
+        assert response.status_code == 200
+        data = response.json()
+        ids += [task["chatId"] for task in data["items"]]
+        cursor = data["next"]
+    assert cursor is None and ids == sorted((chat.id for chat in made), reverse=True)
+    assert client.get(url, params={"before": "not-a-cursor"}).status_code == 400

@@ -13,7 +13,7 @@ const chatsApi = vi.hoisted(() => ({
 }));
 vi.mock('$lib/apis/chats', () => chatsApi);
 const hermesApi = vi.hoisted(() => ({
-	searchHermesSessions: vi.fn(async () => []),
+	searchHermesSessionPage: vi.fn(async () => ({ sessions: [] as Array<{ id: string; source: string; title: string; preview: string; message_count: number; imported: boolean }>, unavailable: [] as string[] })),
 	importHermesSession: vi.fn()
 }));
 vi.mock('$lib/apis/hermes', () => hermesApi);
@@ -47,8 +47,8 @@ beforeEach(async () => {
 	chatsApi.getChatListBySearchText.mockResolvedValue([]);
 	chatsApi.getChatList.mockReset();
 	chatsApi.getChatList.mockResolvedValue([]);
-	hermesApi.searchHermesSessions.mockReset();
-	hermesApi.searchHermesSessions.mockResolvedValue([]);
+	hermesApi.searchHermesSessionPage.mockReset();
+	hermesApi.searchHermesSessionPage.mockResolvedValue({ sessions: [], unavailable: [] });
 	hermesApi.importHermesSession.mockReset();
 	bookmarksApi.getBookmarks.mockReset();
 	bookmarksApi.getBookmarks.mockResolvedValue([]);
@@ -187,7 +187,7 @@ describe('CommandPalette', () => {
 
 	it('finds unimported Telegram/QQ sessions, labels source, and imports on click', async () => {
 		chatsApi.getChatListBySearchText.mockResolvedValue([]);
-		hermesApi.searchHermesSessions.mockResolvedValue([
+		hermesApi.searchHermesSessionPage.mockResolvedValue({ unavailable: [], sessions: [
 			{
 				id: '20261120_100000_abcd',
 				source: 'telegram',
@@ -196,7 +196,7 @@ describe('CommandPalette', () => {
 				message_count: 8,
 				imported: false
 			}
-		]);
+		] });
 		hermesApi.importHermesSession.mockResolvedValue({
 			chat_id: '20261120_100000_abcd',
 			title: '折叠屏体验清单',
@@ -205,7 +205,7 @@ describe('CommandPalette', () => {
 		});
 		await type('折叠屏');
 		await until(() => ids().includes('remote:20261120_100000_abcd'));
-		expect(hermesApi.searchHermesSessions).toHaveBeenCalledWith('tok', '折叠屏', {
+		expect(hermesApi.searchHermesSessionPage).toHaveBeenCalledWith('tok', '折叠屏', {
 			limit: 6,
 			includeImported: false
 		});
@@ -278,4 +278,45 @@ describe('CommandPalette', () => {
 		await until(() => ids().includes('go:bookmarks'));
 		expect(bookmarksApi.getBookmarks).toHaveBeenCalledWith('tok');
 	});
+});
+
+it('shows a ready source before a slow one finishes, then retries only the failed source', async () => {
+	let fail!: (reason: Error) => void;
+	hermesApi.searchHermesSessionPage.mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }));
+	chatsApi.getChatListBySearchText.mockResolvedValue([{ id: 'quick', title: 'quick' }]);
+	await type('xyz');
+	await until(() => ids().includes('chat:quick'));
+	expect(target.textContent).toContain('其他端会话搜索中');
+	fail(new Error('offline'));
+	await until(() => !!target.querySelector('[data-search-retry="hermes"]'));
+	expect(ids()).toContain('chat:quick');
+	target.querySelector('[data-search-retry="hermes"]').click();
+	await until(() => !target.querySelector('[role="status"]'));
+	expect(hermesApi.searchHermesSessionPage).toHaveBeenCalledTimes(2);
+	expect(chatsApi.getChatListBySearchText).toHaveBeenCalledTimes(1);
+});
+
+it('reports failed chat search, not loading or no results, until retry really returns empty', async () => {
+	chatsApi.getChatListBySearchText.mockRejectedValueOnce(new Error('offline'));
+	await type('xyz_zzz');
+	await until(() => !!target.querySelector('[data-search-retry="chats"]'));
+	expect(target.textContent).not.toContain('没有找到');
+	expect(target.textContent).not.toContain('搜索中');
+	target.querySelector('[data-search-retry="chats"]').click();
+	await until(() => target.textContent.includes('没有找到'));
+	expect(hermesApi.searchHermesSessionPage).toHaveBeenCalledTimes(1);
+});
+
+it('retains Telegram hits when QQ is unavailable and can recover without redoing chat search', async () => {
+	hermesApi.searchHermesSessionPage.mockResolvedValueOnce({
+		unavailable: ['qqbot'],
+		sessions: [{ id: 'tg', source: 'telegram', title: 'match', preview: 'a', message_count: 1, imported: false }]
+	});
+	await type('match');
+	await until(() => ids().includes('remote:tg') && !!target.querySelector('[data-search-retry="hermes"]'));
+	expect(target.textContent).toContain('QQ 暂不可用');
+	expect(target.textContent).not.toContain('没有找到');
+	target.querySelector('[data-search-retry="hermes"]').click();
+	await until(() => !target.querySelector('[data-search-retry="hermes"]') && target.textContent.includes('没有找到'));
+	expect(chatsApi.getChatListBySearchText).toHaveBeenCalledTimes(1);
 });

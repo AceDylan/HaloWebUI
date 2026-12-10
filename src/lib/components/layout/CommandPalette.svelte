@@ -5,7 +5,7 @@
 	import { formatError } from '$lib/utils/format-error';
 
 	import { getChatList, getChatListBySearchText } from '$lib/apis/chats';
-	import { importHermesSession, searchHermesSessions } from '$lib/apis/hermes';
+	import { importHermesSession, searchHermesSessionPage } from '$lib/apis/hermes';
 	import {
 		bookmarksState,
 		chats,
@@ -45,7 +45,12 @@
 	let index = 0;
 	let input: HTMLInputElement | null = null;
 	let hits: PaletteChat[] | null = null;
+	const sources = ['chats', 'hermes'] as const;
+	type Source = typeof sources[number];
+	type State = 'idle' | 'loading' | 'ready' | 'failed';
+	let sourceState: Record<Source, State> = { chats: 'idle', hermes: 'idle' };
 	let remoteSessions: PaletteRemoteSession[] | null = null;
+	let unavailableChannels: string[] = [];
 	let importingSessionId: string | null = null;
 	let searchTimer: ReturnType<typeof setTimeout> | null = null;
 	let searchSeq = 0;
@@ -93,24 +98,51 @@
 		searchTimer = null;
 	};
 	onDestroy(cancelSearch);
+	const loadSource = async (source: Source, q: string, seq: number) => {
+		sourceState = { ...sourceState, [source]: 'loading' };
+		try {
+			if (source === 'chats') {
+				const found = await getChatListBySearchText(localStorage.token, q, 1);
+				if (seq !== searchSeq) return;
+				if (!Array.isArray(found)) throw new Error('Invalid search response');
+				hits = found;
+			} else {
+				const found = await searchHermesSessionPage(localStorage.token, q, { limit: 6, includeImported: false });
+				if (seq !== searchSeq) return;
+				remoteSessions = found.sessions;
+				unavailableChannels = found.unavailable;
+				if (unavailableChannels.length) {
+					sourceState = { ...sourceState, hermes: 'failed' };
+					return;
+				}
+			}
+			sourceState = { ...sourceState, [source]: 'ready' };
+		} catch {
+			if (seq === searchSeq) {
+				if (source === 'hermes') unavailableChannels = [];
+				sourceState = { ...sourceState, [source]: 'failed' };
+			}
+		}
+	};
+	const retrySource = (source: Source) => {
+		if (sourceState[source] === 'failed' && query.trim() && $showCommandPalette) {
+			void loadSource(source, query.trim(), searchSeq);
+		}
+	};
 	const search = (text: string, visible: boolean) => {
 		cancelSearch();
 		hits = null;
 		remoteSessions = null;
+		unavailableChannels = [];
 		const q = text.trim();
-		if (!visible || !q) return;
+		const active = visible && !!q;
+		sourceState = { chats: active ? 'loading' : 'idle', hermes: active ? 'loading' : 'idle' };
+		if (!active) return;
 		const seq = searchSeq;
-		searchTimer = setTimeout(async () => {
+		searchTimer = setTimeout(() => {
 			searchTimer = null;
-			const [found, remote] = await Promise.all([
-				getChatListBySearchText(localStorage.token, q, 1).catch(() => null),
-				searchHermesSessions(localStorage.token, q, { limit: 6, includeImported: false }).catch(
-					() => []
-				)
-			]);
-			if (seq !== searchSeq) return;
-			if (Array.isArray(found)) hits = found;
-			remoteSessions = Array.isArray(remote) ? remote : [];
+			void loadSource('chats', q, seq);
+			void loadSource('hermes', q, seq);
 		}, 200);
 	};
 	$: search(query, $showCommandPalette);
@@ -234,7 +266,7 @@
 							role="presentation"
 							data-command-palette-section
 						>
-							{item.section}{item.section === '对话' && query.trim() && hits === null ? ' · 搜索中…' : ''}
+							{item.section}
 						</li>
 					{/if}
 					<!-- svelte-ignore a11y-click-events-have-key-events -->
@@ -287,11 +319,24 @@
 						{/if}
 					</li>
 				{:else}
-					<li class="px-3 py-6 text-center text-sm text-gray-500 dark:text-gray-400" role="presentation">
-						{hits === null && query.trim() ? '搜索中…' : '没有找到'}
-					</li>
+					{#if !query.trim() || (sourceState.chats === 'ready' && sourceState.hermes === 'ready')}
+						<li class="px-3 py-6 text-center text-sm text-gray-500 dark:text-gray-400" role="presentation">没有找到</li>
+					{/if}
 				{/each}
 			</ul>
+			{#if query.trim() && (sourceState.chats !== 'ready' || sourceState.hermes !== 'ready')}
+				<div class="flex flex-wrap gap-2 px-3 py-2 text-xs text-gray-600 dark:text-gray-300" role="status" aria-live="polite">
+					{#each sources as source}
+						{#if sourceState[source] === 'loading'}
+							<span>{source === 'chats' ? '对话' : '其他端会话'}搜索中…</span>
+						{:else if sourceState[source] === 'failed'}
+							<span>{source === 'hermes' && unavailableChannels.length ? unavailableChannels.map((s) => REMOTE_SOURCE_LABEL[s]).join('、') + ' 暂不可用。' : (source === 'chats' ? '对话' : '其他端会话') + '搜索失败。'}
+								<button type="button" class="underline" data-search-retry={source} aria-label={'重试' + (source === 'chats' ? '对话' : '其他端会话') + '搜索'} on:click={() => retrySource(source)}>重试</button>
+							</span>
+						{/if}
+					{/each}
+				</div>
+			{/if}
 			<div
 				class="hidden items-center gap-3 border-t border-gray-100 px-4 py-2 text-2xs text-gray-400 sm:flex dark:border-gray-800"
 				data-command-palette-keys

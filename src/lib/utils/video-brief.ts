@@ -226,6 +226,8 @@ export type VideoBriefOptions = {
 	attachments?: { name: string; kind: 'image' | 'video' | 'audio' | 'file' }[];
 	music?: VideoMusic | null;
 	prep?: VideoPrep | null;
+	/** This submission intentionally uses the script as written, without a writer pass. */
+	scriptSource?: 'original';
 	/** 提示词增强 still going on the server: the chat's Hermes turn waits for it and puts its result
 	 * in place of this line (backend utils/studio_prep.py PREP_MARK). */
 	prepJob?: string | null;
@@ -237,7 +239,7 @@ export type VideoBriefOptions = {
 
 export type VideoSettings = Omit<
 	VideoBriefOptions,
-	'idea' | 'attachments' | 'music' | 'prep' | 'prepJob' | 'lyrics'
+	'idea' | 'attachments' | 'music' | 'prep' | 'prepJob' | 'lyrics' | 'scriptSource'
 >;
 
 /** The brief's line for an enhancement still going (backend utils/studio_prep.py PREP_MARK). */
@@ -563,6 +565,7 @@ export const buildVideoBrief = (opts: VideoBriefOptions, compact = false): strin
 		'',
 		opts.prep?.stale ? '## 待更新的增强草稿（旧视觉与节奏须按当前设置调整）' : '## 想要的视频',
 		opts.idea.trim(),
+		...(opts.scriptSource === 'original' ? ['', '剧本选择：按本次确认的原稿制作，保留原有分镜顺序与台词，不再增强或改写剧本。'] : []),
 		...(opts.prepJob && /^[0-9a-f]{32}$/.test(opts.prepJob)
 			? ['', prepMarkLine(opts.prepJob)]
 			: []),

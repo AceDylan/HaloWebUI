@@ -1,7 +1,7 @@
 <script lang="ts">
 	import HaloDialogHeader from '$lib/components/common/HaloDialogHeader.svelte';
 	import dayjs from 'dayjs';
-	import { getContext } from 'svelte';
+	import { getContext, onDestroy } from 'svelte';
 	import localizedFormat from 'dayjs/plugin/localizedFormat';
 
 	dayjs.extend(localizedFormat);
@@ -23,7 +23,9 @@
 	export let show = false;
 
 	let chats: Array<Record<string, any>> | null = null;
-	let page = 1;
+	let page = 0;
+	let generation = 0;
+	let failedPage: number | null = null;
 	let searchValue = '';
 	let allChatsLoaded = false;
 	let chatListLoading = false;
@@ -31,52 +33,51 @@
 
 	// History means everything: chats inside folders are listed too, with the
 	// folder name next to them, whatever kind the sidebar's list is filtered to.
-	const fetchChatPage = async (targetPage: number) => {
-		const query = searchValue.trim();
-		return query
-			? await getChatListBySearchText(localStorage.token, query, targetPage).catch(() => [])
-			: await getChatList(localStorage.token, targetPage, { includeFolders: true, kind: null }).catch(
-					() => []
-				);
-	};
-
 	const folderNameOf = (folderId: string | null | undefined): string | null => {
 		if (!folderId) return null;
 		return ($folderStore ?? []).find((folder) => folder.id === folderId)?.name ?? null;
 	};
 
-	const initList = async () => {
-		chatListLoading = true;
-		page = 1;
-		allChatsLoaded = false;
+	const invalidate = () => {
+		++generation;
+		if (searchDebounceTimeout) clearTimeout(searchDebounceTimeout);
+		searchDebounceTimeout = null;
+	};
+	onDestroy(invalidate);
 
-		const newChats = await fetchChatPage(page);
-		allChatsLoaded = newChats.length === 0;
-		chats = newChats;
-		chatListLoading = false;
+	const loadPage = async (targetPage: number, query: string, seq: number) => {
+		if (seq !== generation || !show || chatListLoading) return;
+		failedPage = null;
+		chatListLoading = true;
+		try {
+			const rows = query
+				? await getChatListBySearchText(localStorage.token, query, targetPage)
+				: await getChatList(localStorage.token, targetPage, { includeFolders: true, kind: null });
+			if (seq !== generation || !show) return;
+			if (!Array.isArray(rows)) throw new Error('Invalid history page');
+			page = targetPage; // Advance only when this exact page has arrived.
+			chats = targetPage === 1 ? rows : [...(chats ?? []), ...rows];
+			allChatsLoaded = rows.length === 0;
+		} catch {
+			if (seq === generation && show) failedPage = targetPage;
+		} finally {
+			if (seq === generation) chatListLoading = false;
+		}
 	};
 
-	const loadMoreChats = async () => {
-		if (chatListLoading || allChatsLoaded) {
-			return;
-		}
-		chatListLoading = true;
-		page += 1;
-
-		const newChats = await fetchChatPage(page);
-		allChatsLoaded = newChats.length === 0;
-		chats = [...(chats ?? []), ...newChats];
-		chatListLoading = false;
-	};
-
-	const searchHandler = () => {
-		if (searchDebounceTimeout) {
-			clearTimeout(searchDebounceTimeout);
-		}
+	const resetList = (query: string, delay = 0) => {
+		invalidate();
+		const seq = generation;
+		page = 0;
 		chats = null;
-		searchDebounceTimeout = setTimeout(() => {
-			void initList();
-		}, 500);
+		chatListLoading = false;
+		failedPage = null;
+		allChatsLoaded = false;
+		if (!delay) void loadPage(1, query.trim(), seq);
+		else searchDebounceTimeout = setTimeout(() => {
+			searchDebounceTimeout = null;
+			void loadPage(1, query.trim(), seq);
+		}, delay);
 	};
 
 	const openChat = async (chat: Record<string, any>) => {
@@ -92,9 +93,8 @@
 
 	$: if (show) {
 		searchValue = '';
-		chats = null;
-		void initList();
-	}
+		resetList('');
+	} else invalidate();
 </script>
 
 <Modal size="lg" bind:show>
@@ -137,7 +137,7 @@
 					<input
 						class=" w-full text-sm pr-4 py-1 rounded-r-xl outline-hidden bg-transparent"
 						bind:value={searchValue}
-						on:input={searchHandler}
+						on:input={(event) => resetList(event.currentTarget.value, 500)}
 						placeholder={$i18n.t('Search Chats')}
 					/>
 				</div>
@@ -145,16 +145,16 @@
 			<hr class="border-gray-100 dark:border-gray-850 my-2" />
 
 			<div class="max-h-[22rem] overflow-y-auto">
-				{#if chats === null}
+				{#if chats === null && failedPage === null}
 					<div class="w-full flex justify-center py-4 text-xs animate-pulse items-center gap-2">
 						<Spinner className=" size-4" />
 						<div class=" ">Loading...</div>
 					</div>
-				{:else if chats.length === 0}
+				{:else if chats?.length === 0}
 					<div class="text-left text-sm w-full my-4 text-gray-500 dark:text-gray-400">
 						{$i18n.t('No results found')}
 					</div>
-				{:else}
+				{:else if chats}
 					<div class="flex flex-col gap-0.5 pr-1 pb-2">
 						{#each chats as chat}
 							<a
@@ -204,11 +204,11 @@
 							</a>
 						{/each}
 
-						{#if !allChatsLoaded}
+						{#if !allChatsLoaded && failedPage === null}
 							<Loader
 								on:visible={() => {
 									if (!chatListLoading) {
-										void loadMoreChats();
+										void loadPage(page + 1, searchValue.trim(), generation);
 									}
 								}}
 							>
@@ -220,6 +220,12 @@
 								</div>
 							</Loader>
 						{/if}
+					</div>
+				{/if}
+				{#if failedPage !== null}
+					<div role="status" class="py-3 text-sm text-gray-600 dark:text-gray-300" data-history-error>
+						{failedPage === 1 ? '历史记录加载失败。' : '下一页加载失败，已保留前面的记录。'}
+						<button type="button" class="underline" data-history-retry on:click={() => void loadPage(failedPage ?? 1, searchValue.trim(), generation)}>重试</button>
 					</div>
 				{/if}
 			</div>

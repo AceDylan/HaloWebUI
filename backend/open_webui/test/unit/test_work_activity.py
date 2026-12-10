@@ -36,7 +36,7 @@ def test_every_mode_at_work_is_listed_once(monkeypatch):
     })
     teams = [
         SimpleNamespace(id="team-1", chat_id="chat-3", title="重构登录", status="plan_ready", phase=None,
-                        approved_at=None, created_at=now - 60),
+                        approved_at=None, created_at=now - 60, meta={"origin": {"platform": "telegram", "chat_id": "private"}}),
         SimpleNamespace(id="team-2", chat_id=None, title="迁移", status="running", phase="attention",
                         approved_at=now - 45, created_at=now - 100),
     ]
@@ -59,6 +59,7 @@ def test_every_mode_at_work_is_listed_once(monkeypatch):
     assert by["a1"]["href"] == "/answer/a1" and by["a1"]["title"] == "押金"
     assert by["d1"]["href"] == "/discuss/d1" and by["d1"]["title"] == "选哪个库"
     assert by["team-1"]["state"] == "waiting" and by["team-1"]["note"] == "等你批准"
+    assert by["team-1"]["source"] == "telegram" and "private" not in str(by["team-1"])
     assert by["team-2"]["state"] == "waiting" and by["team-2"]["started_at"] == now - 45
     assert by["r1"]["href"] == "/auto?request=r1" and by["r1"]["title"] == "解释 报错"
     assert by["studio:img-1"]["href"] == "/workspace/images?tab=workbench"

@@ -10,7 +10,7 @@
 	import Spinner from '$lib/components/common/Spinner.svelte';
 	import Modal from '$lib/components/common/Modal.svelte';
 	import DataManagementStatus from '$lib/components/settings/DataManagementStatus.svelte';
-	import { getBackendConfig } from '$lib/apis';
+	import { getAuthenticatedBackendConfig } from '$lib/apis';
 	import { getErrorDetail } from '$lib/apis/response';
 	import { chats, config, currentChatPage, scrollPaginationEnabled, user } from '$lib/stores';
 	import {
@@ -342,7 +342,7 @@
 	};
 
 	const refreshBackendConfig = async () => {
-		await config.set(await getBackendConfig());
+		await config.set(await getAuthenticatedBackendConfig());
 	};
 
 	const resetChatImportDraft = () => {

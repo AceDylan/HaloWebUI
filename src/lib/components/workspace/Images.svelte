@@ -1047,11 +1047,14 @@
 	const loadMoreHistory = async () => {
 		if (historyLoadingMore || !historyNext) return;
 		historyLoadingMore = true;
+		const revision = historyWriteRevision;
+		const session = gallerySession;
 		try {
 			const page = await getImageStudioItemPage(localStorage.token, 'history', {
 				limit: HISTORY_PAGE,
 				before: historyNext
 			});
+			if (prepDestroyed || !sameSession(session) || revision !== historyWriteRevision) return;
 			const seen = new Set(generationHistory.map((item) => item.id));
 			generationHistory = [
 				...generationHistory,
@@ -3886,7 +3889,8 @@
 						<button
 							type="button"
 							class="workspace-secondary-button text-xs"
-							on:click={clearHistory}
+							data-image-history-clear
+								on:click={clearHistory}
 						>
 							{$i18n.t('Clear History')}
 						</button>

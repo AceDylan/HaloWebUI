@@ -14,7 +14,7 @@
 	import SteppedSlider from '$lib/components/common/SteppedSlider.svelte';
 
 	import { config, settings, user } from '$lib/stores';
-	import { getBackendConfig } from '$lib/apis';
+	import { getAuthenticatedBackendConfig } from '$lib/apis';
 	import { getNativeToolsConfig, setNativeToolsConfig } from '$lib/apis/configs';
 	import { cloneSettingsSnapshot, isSettingsSnapshotEqual } from '$lib/utils/settings-dirty';
 	import { isHermesAgentModel } from '$lib/utils/hermes';
@@ -232,7 +232,7 @@
 			await setNativeToolsConfig(localStorage.token, current);
 		} catch (err) {
 			console.error('Failed to update global tool calling mode', err);
-			const backendConfig = await getBackendConfig().catch(() => null);
+			const backendConfig = await getAuthenticatedBackendConfig().catch(() => null);
 			if (backendConfig) config.set(backendConfig as any);
 		}
 	};

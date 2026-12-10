@@ -372,6 +372,15 @@ async def list_video_tasks(limit: int = Query(default=video_tasks.LIST_LIMIT, ge
     return video_tasks.list_tasks(user.id, limit)
 
 
+@router.get("/tasks/page")
+def page_video_tasks(limit: int = Query(default=24, ge=1, le=30),
+                     before: Optional[str] = Query(default=None, max_length=150), user=Depends(get_verified_user)):
+    try:
+        return video_tasks.task_page(user.id, limit, before)
+    except video_tasks.VideoTaskError as exc:
+        raise _task_error(exc)
+
+
 @router.get("/tasks/receipt")
 async def find_video_submission(
     response: Response,

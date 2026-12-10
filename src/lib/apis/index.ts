@@ -1,3 +1,4 @@
+import type { Config } from '$lib/stores';
 import { WEBUI_API_BASE_URL, WEBUI_BASE_URL } from '$lib/constants';
 import { convertOpenApiToToolPayload } from '$lib/utils';
 import { applyModelIcons } from '$lib/utils/model-icons';
@@ -825,6 +826,19 @@ export const getBackendConfig = async (token: string = '', signal?: AbortSignal)
 	}
 
 	return res;
+};
+
+// /api/config also serves the sign-in screen: a 200 without a session is a valid
+// PUBLIC response, but cannot replace the capabilities in a signed-in UI.
+export const getAuthenticatedBackendConfig = async () => {
+	const token = localStorage.getItem('token');
+	if (!token) throw new Error('无法刷新功能配置，请重新确认登录状态。');
+	const result = (await getBackendConfig(token)) as Partial<Config> | null;
+	if (localStorage.getItem('token') !== token ||
+		result?.status !== true || !result.features || result.default_prompt_suggestions === undefined) {
+		throw new Error('未能确认当前账号的功能配置，请刷新页面重试。');
+	}
+	return result as Config;
 };
 
 export const getChangelog = async () => {

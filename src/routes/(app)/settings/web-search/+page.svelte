@@ -5,7 +5,7 @@
 
 	import WebSearch from '$lib/components/admin/Settings/WebSearch.svelte';
 	import { config, user } from '$lib/stores';
-	import { getBackendConfig } from '$lib/apis';
+	import { getAuthenticatedBackendConfig } from '$lib/apis';
 
 	const i18n: Writable<any> = getContext('i18n');
 </script>
@@ -15,7 +15,7 @@
 		saveHandler={async () => {
 			toast.success($i18n.t('Settings saved successfully!'));
 			await tick();
-			await config.set(await getBackendConfig(localStorage.token));
+			await config.set(await getAuthenticatedBackendConfig());
 		}}
 	/>
 {/if}

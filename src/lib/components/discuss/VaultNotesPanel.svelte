@@ -1,4 +1,5 @@
 <script lang="ts">
+	import VaultNoteAction from '$lib/components/common/VaultNoteAction.svelte';
 	import { vaultVerificationLabel } from '$lib/utils/vault-verification';
 	import { slide } from 'svelte/transition';
 
@@ -51,6 +52,7 @@
 							<span class="font-medium text-gray-800 dark:text-gray-100">《{note.title}》</span>
 							<span class="ml-1 text-gray-400">{note.path}</span>
 						</div>
+						<div><VaultNoteAction path={note.path} /></div>
 						{#if note.excerpt}
 							<div class="dc-excerpt line-clamp-4 whitespace-pre-line text-gray-500 dark:text-gray-400">{note.excerpt}</div>
 						{/if}

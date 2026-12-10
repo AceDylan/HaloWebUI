@@ -26,3 +26,17 @@ def test_main_py_fallback_uses_the_same_colours():
     assert fallback["background_color"] and fallback["theme_color"]
     assert set(fallback["background_color"]) == {frontend["background_color"]}
     assert set(fallback["theme_color"]) == {frontend["theme_color"]}
+
+
+def test_share_target_opens_a_draft_in_every_served_manifest():
+    import ast
+
+    source = ast.parse((BACKEND_PKG / "main.py").read_text("utf-8"))
+    endpoint = next(node for node in source.body if getattr(node, "name", "") == "get_manifest_json")
+    fallback = ast.literal_eval(endpoint.body[-1].value)
+    frontend = json.loads((REPO_ROOT / "static" / "manifest.json").read_text("utf-8"))
+    assert fallback["share_target"] == frontend["share_target"] == {
+        "action": "/auto/share",
+        "method": "GET",
+        "params": {"title": "title", "text": "text", "url": "url"},
+    }

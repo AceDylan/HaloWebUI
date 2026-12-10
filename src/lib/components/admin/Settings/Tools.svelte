@@ -5,7 +5,7 @@
 	import { onMount, getContext, createEventDispatcher } from 'svelte';
 	import type { Writable } from 'svelte/store';
 	import { config, tools as toolsStore, user } from '$lib/stores';
-	import { getBackendConfig } from '$lib/apis';
+	import { getAuthenticatedBackendConfig } from '$lib/apis';
 	import { translateWithDefault } from '$lib/i18n';
 
 	const dispatch = createEventDispatcher();
@@ -380,7 +380,7 @@
 
 			// Keep the global config store in sync so chat UI reflects changes immediately.
 			try {
-				const backendConfig = await getBackendConfig();
+				const backendConfig = await getAuthenticatedBackendConfig();
 				if (backendConfig) config.set(backendConfig);
 			} catch (e) {
 				// Non-fatal; the setting is saved server-side already.

@@ -8,7 +8,7 @@
 
 	const i18n = getContext('i18n');
 
-	export let queue: { id: string; prompt: string; files: any[]; state?: 'sending' | 'blocked' }[] = [];
+	export let queue: { id: string; prompt: string; files: any[]; state?: 'sending' | 'blocked'; route?: {labels: string[]; discussion:boolean; mentioned:boolean}; hermesOptions?: {dispatch?: string} | null }[] = [];
 	export let onRetry: (id: string) => void = () => {};
 	export let onEdit: (id: string) => void = () => {};
 	export let onDelete: (id: string) => void = () => {};
@@ -38,6 +38,9 @@
 				>
 					<!-- 预览文本 -->
 					<div class="flex-1 truncate text-gray-600 dark:text-gray-300">
+						{#if item.route}<span class="block truncate text-xs text-gray-500 dark:text-gray-400" data-queued-route>
+							{item.route.discussion ? '讨论：' : item.route.mentioned ? '@' : ''}{item.route.labels.join('、')}{item.hermesOptions?.dispatch ? ' · '+item.hermesOptions.dispatch : ''}
+						</span>{/if}
 						{item.prompt.split('\n')[0].slice(0, 80)}
 					</div>
 

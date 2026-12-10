@@ -403,7 +403,7 @@
 					</button>
 					<button
 						type="button"
-						class="tm-btn-ghost !hidden sm:!inline-flex"
+						class="tm-btn-ghost"
 						on:click={download}
 						title="下载 Markdown 文件">下载</button
 					>

@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { storeRepeatSeats } from '$lib/utils/mode-form-draft';
+	import UnsentHandoff from '$lib/components/common/UnsentHandoff.svelte';
 	import { stopNotice } from '$lib/utils/mode-stop';
 	import AutoRouteNotice from '$lib/components/auto/AutoRouteNotice.svelte';
 	import { afterUpdate, onDestroy, onMount, tick } from 'svelte';
@@ -475,22 +477,28 @@
 	$: teamsEnabled = !!$config?.features?.enable_agent_teams;
 	// 「带去新对话」: a new chat with the conclusion in its composer (not sent), and a way back here
 	// in what it says. 「带去协作」: a team goal with the conclusion as background (not started).
+	let unsentHandoff = '';
+	const leaveHandoff = (entry: Parameters<typeof handOff>[1]) => {
+		let ok = false;
+		try { ok = handOff(sessionStorage, entry); } catch { /* storage can be disabled */ }
+		if (!ok) { unsentHandoff = [entry.text, entry.context].filter(Boolean).join('\n\n') || '交接未保存'; return; }
+		unsentHandoff = '';
+		goto(HANDOFF_PATH[entry.to]);
+	};
 	const continueInChat = () => {
 		if (!last) return;
-		handOff(typeof sessionStorage === 'undefined' ? null : sessionStorage, {
+		leaveHandoff({
 			to: 'chat',
 			text: discussionDraft(last, 'chat'),
 			from: { kind: 'discuss', id: chatId, title }
 		});
-		goto(HANDOFF_PATH.chat);
 	};
 	const toTeams = () => {
 		if (!last) return;
 		const from = { kind: 'discuss' as const, id: chatId, title };
-		handOff(typeof sessionStorage === 'undefined' ? null : sessionStorage, {
+		leaveHandoff({
 			to: 'teams', ...discussionTeamDraft(last, from), from
 		});
-		goto(HANDOFF_PATH.teams);
 	};
 	$: studioAllowed =
 		!!$config?.features?.enable_image_generation &&
@@ -499,23 +507,21 @@
 	// background. 「带去生图」: the image studio with the conclusion as its brief. All only prefill.
 	const toAnswer = () => {
 		if (!last) return;
-		handOff(typeof sessionStorage === 'undefined' ? null : sessionStorage, {
+		leaveHandoff({
 			to: 'answer',
 			text: last.question,
 			context: discussionDraft(last, 'answer'),
 			from: { kind: 'discuss', id: chatId, title }
 		});
-		goto(HANDOFF_PATH.answer);
 	};
 	const toStudio = () => {
 		if (!last) return;
 		const gist = last.conclusion.content.replace(/\s+/g, ' ').trim().slice(0, 600);
-		handOff(typeof sessionStorage === 'undefined' ? null : sessionStorage, {
+		leaveHandoff({
 			to: 'studio',
 			text: `一张清晰的信息图，讲清「${title || last.question}」的结论：${gist}`,
 			from: { kind: 'discuss', id: chatId, title }
 		});
-		goto(HANDOFF_PATH.studio);
 	};
 	const sendToHermes = () => {
 		if (!hermes || !hermesPrompt.trim()) return;
@@ -524,10 +530,14 @@
 	};
 
 	const newWithSeats = () => {
-		// a table its moderator set is the last question's until the page reloads
-		const seats = discussion?.setup?.seats?.length ? discussion.setup.seats : (asks[asks.length - 1]?.seats ?? []);
-		const refs = seats.map((s) => s.model).join(',');
-		goto(`/discuss?models=${encodeURIComponent(refs)}`);
+		const setup = discussion?.setup;
+		const seats = setup?.seats?.length ? setup.seats : (last?.seats ?? []);
+		if (!seats.length) return;
+		if (!storeRepeatSeats($user?.id || '', chatId, {seats, mode:setup?.mode ?? last?.mode,
+			rounds:setup?.rounds, moderator:setup?.moderator?.model, autoMatch:setup?.autoMatch, research:setup?.research})) {
+			toast.error('没能保存席位，仍在当前讨论'); return;
+		}
+		goto('/discuss?repeat=' + encodeURIComponent(chatId));
 	};
 
 	// ---- scrolling ----------------------------------------------------------------------------
@@ -621,6 +631,7 @@
 		</div>
 	</nav>
 
+	<UnsentHandoff bind:text={unsentHandoff} />
 	<div bind:this={scroller} class="tm-scroll flex-1 overflow-y-auto px-4" style="padding-bottom: {Math.max(192, dockHeight + 24)}px" on:scroll={onScroll}>
 		<div class="mx-auto flex max-w-5xl flex-col gap-12 pt-4 sm:pt-8">
 			{#if loadError}

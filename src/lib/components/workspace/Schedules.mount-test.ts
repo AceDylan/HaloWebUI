@@ -436,7 +436,8 @@ describe('schedule receipts', () => {
 			expect(receipt.textContent).toContain(label);
 			expect(receipt.querySelector('a').getAttribute('href')).toBe('/teams/manual-instance');
 			expect(row.querySelector('a[href="/teams/previous-auto-instance"]')).toBeTruthy();
-			expect(teams.repeatTeam).toHaveBeenCalledWith('tok', 'template', true);
+			expect(teams.repeatTeam).toHaveBeenCalledWith('tok', 'template', true, expect.stringMatching(/^[\da-f-]{36}$/i));
+			const confirmedKey = teams.repeatTeam.mock.calls[0][3];
 			expect(toast.success).not.toHaveBeenCalled();
 			if (status === 'start_failed') expect(toast.error).toHaveBeenCalledWith('本次协作：启动失败');
 			// A second click that never created a team has no fresh ID; don't display the prior manual link.
@@ -444,6 +445,11 @@ describe('schedule receipts', () => {
 			row.querySelector('[data-team-schedule-run]').click();
 			await until(() => toast.error.mock.calls.some(([msg]) => msg === '没有创建'));
 			expect(row.querySelector('[data-team-manual-receipt] a')).toBeFalsy();
+			const pendingKey = teams.repeatTeam.mock.calls[1][3];
+			expect(pendingKey).not.toBe(confirmedKey);
+			row.querySelector('[data-team-schedule-run]').click();
+			await until(() => !!row.querySelector('[data-team-manual-receipt] a'));
+			expect(teams.repeatTeam.mock.calls[2][3]).toBe(pendingKey);
 		} finally { config.set(undefined as never); }
 	});
 });

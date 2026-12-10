@@ -5,6 +5,7 @@
 	import { createEventDispatcher } from 'svelte';
 
 	import { user } from '$lib/stores';
+	import VaultNoteAction from '$lib/components/common/VaultNoteAction.svelte';
 	import { saveVaultNote, type VaultSaveCategory } from '$lib/apis/vault';
 
 	import {
@@ -123,12 +124,17 @@
 
 	// A second opinion on the result: 讨论台 with the conclusion as background, and a way back here.
 	const discuss = () => {
-		handOff(typeof sessionStorage === 'undefined' ? null : sessionStorage, {
+		let storage: Storage | null = null;
+		try { storage = sessionStorage; } catch { /* private browsers can deny access */ }
+		if (!handOff(storage, {
 			to: 'discuss',
 			text: `关于「${title || '这次协作'}」的结果：哪些地方站得住，哪些有问题、有风险，或有更好的做法？`,
 			context: markdown,
 			from: { kind: 'team', id: teamId, title }
-		});
+		})) {
+			toast.error('没能将结论带去讨论，已留在当前页。可以复制结论后手动发起讨论。');
+			return;
+		}
 		goto(HANDOFF_PATH.discuss);
 	};
 
@@ -141,22 +147,25 @@
 	];
 	$: toVault = $user?.role === 'admin';
 	let pickingVault = false;
+	// Match the limit of deployed vault plugins; count Unicode code points, not UTF-16 units.
+	$: vaultTooLong = [...markdown.trim()].length > 32000;
 	// Saved for the version on screen only: a rewritten conclusion can be saved again.
 	let vaultSaved: { path: string; version: number | undefined } | null = null;
 	$: vaultPath = vaultSaved && vaultSaved.version === generatedAt ? vaultSaved.path : '';
 	const saveToVault = async (category: VaultSaveCategory) => {
-		if (saving || !markdown) return;
+		if (saving || !markdown || vaultTooLong) return;
+		const version = generatedAt;
 		saving = true;
 		try {
 			const out = await saveVaultNote(localStorage.token, {
 				title: title || '协作结论',
-				content: markdown.slice(0, 36000),
+				content: markdown.trim(),
 				category,
 				source_kind: 'team',
 				source_id: teamId,
 				idempotency_key: `team:${teamId}:${generatedAt ?? 0}:${category}`
 			});
-			vaultSaved = { path: out.path, version: generatedAt };
+			vaultSaved = { path: out.path, version };
 			pickingVault = false;
 			toast.success(out.action === 'deduped' ? `已在笔记库中：${out.path}` : `已存进笔记库：${out.path}`);
 		} catch (e) {
@@ -256,7 +265,7 @@
 				<button
 					type="button"
 					class="flex items-start gap-3 text-left disabled:opacity-60"
-					disabled={saving || !markdown}
+					disabled={saving || !markdown || vaultTooLong}
 					on:click={() => (pickingVault = !pickingVault)}
 					aria-expanded={pickingVault}
 				>
@@ -275,13 +284,14 @@
 							{saving ? '正在存入…' : vaultPath ? '已存进笔记库' : '存进笔记库'}
 						</span>
 						<span class="mt-0.5 block break-all text-xs leading-relaxed text-gray-500 dark:text-gray-400">
-							{vaultPath
+							{vaultTooLong ? '未写入：超过笔记库单篇 32,000 字符上限，请用结论顶部的「下载」保存完整 Markdown。' : vaultPath
 								? `${vaultPath} · 可以再存到别的分类`
 								: '写进 Obsidian 笔记库（先选分类），以后在任何对话里输入 # 就能引用'}
 						</span>
 					</span>
 				</button>
-				{#if pickingVault}
+				{#if vaultPath}<VaultNoteAction path={vaultPath} />{/if}
+				{#if pickingVault && !vaultTooLong}
 					<div class="flex flex-wrap items-center gap-2 pl-11" role="group" aria-label="选择存入的分类" data-vault-picker>
 						{#each VAULT_CHOICES as item (item.id)}
 							<button

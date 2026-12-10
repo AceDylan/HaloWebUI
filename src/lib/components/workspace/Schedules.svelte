@@ -43,7 +43,7 @@
 	import { getModelSelectionId } from '$lib/utils/model-identity';
 	import { scheduleOutputDraft } from './schedule-handoff';
 	import { scheduleOutcomes, teamRunState } from './schedule-outcomes';
-	import { scheduleWhen } from '$lib/components/teams/repeat';
+	import { manualRepeatIntent, scheduleWhen } from '$lib/components/teams/repeat';
 	import ConfirmDialog from '$lib/components/common/ConfirmDialog.svelte';
 	import HaloSelect from '$lib/components/common/HaloSelect.svelte';
 	import Spinner from '$lib/components/common/Spinner.svelte';
@@ -243,11 +243,13 @@
 	const runTeamNow = (item: TeamScheduleListItem) =>
 		teamAct(item, 'run', async () => {
 			manualRuns = { ...manualRuns, [item.team_id]: undefined };
-			const run = await repeatTeam(localStorage.token, item.team_id, true);
+			const intent = manualRepeatIntent(item.team_id, true);
+			const run = await repeatTeam(localStorage.token, item.team_id, true, intent.key);
 			manualRuns = { ...manualRuns, [item.team_id]: { id: run.id, status: run.status, phase: run.phase } };
 			const message = `本次协作：${teamRunState(run)}`;
 			if (run.status === 'start_failed' || run.status === 'plan_failed') toast.error(message);
 			else toast.info(message);
+			intent.received();
 		});
 	const toggleTeam = (item: TeamScheduleListItem) =>
 		teamAct(

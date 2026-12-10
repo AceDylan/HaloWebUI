@@ -293,6 +293,8 @@ def save_conclusion(
     raw_content = payload.get("content")
     if not isinstance(raw_content, str) or not raw_content.strip():
         raise TeamError(400, "结论正文不能为空")
+    if source_kind == "team" and len(raw_content.strip()) > MAX_CONTENT_CHARS:
+        raise TeamError(422, "未写入笔记库：协作结论超过 32,000 字符，请在结论页下载完整 Markdown")
 
     raw_title = str(payload.get("title") or payload.get("question") or "").strip()
     title = sanitize_title(raw_title)

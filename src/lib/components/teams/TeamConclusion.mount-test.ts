@@ -342,6 +342,17 @@ describe('ConclusionView', () => {
 		expect(entry.context.length).toBeGreaterThan(20);
 		expect(entry.from).toEqual({ kind: 'team', id: 'team-1', title: '看板调研' });
 		sessionStorage.removeItem('halo.handoff');
+		nav.goto.mockReset();
+		const old = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage');
+		try {
+			Object.defineProperty(globalThis, 'sessionStorage', { configurable: true, get() { throw new Error('denied'); } });
+			(next.querySelector('[data-conclusion-discuss]') as HTMLButtonElement).click();
+			const { toast } = await import('svelte-sonner');
+			expect(toast.error).toHaveBeenCalledWith(expect.stringContaining('留在当前页'));
+			expect(nav.goto).not.toHaveBeenCalled();
+		} finally {
+			if (old) Object.defineProperty(globalThis, 'sessionStorage', old);
+		}
 	});
 
 	it('接下来 for an admin: the conclusion goes into the Obsidian vault, in the category picked', async () => {
@@ -380,6 +391,24 @@ describe('ConclusionView', () => {
 		} finally {
 			user.set(undefined);
 		}
+	});
+
+	it('does not mark a too-long team note saved; full download remains reachable on mobile', async () => {
+		const { user } = await import('$lib/stores');
+		user.set({ role: 'admin' } as Parameters<typeof user.set>[0]);
+		vault.saveVaultNote.mockClear();
+		try {
+			api.getTeamConclusion.mockResolvedValue({ ...CONCLUSION, markdown: '字'.repeat(32000) + '尾' });
+			await mount(ConclusionView, { teamId: 'team-1', title: '大报告', phase: 'completed', variant: 'page' });
+			await until(() => !!target.querySelector('[data-conclusion-vault]'));
+			const card = target.querySelector('[data-conclusion-vault]');
+			expect(card.textContent).toContain('未写入');
+			expect(card.querySelector('button').disabled).toBe(true);
+			const download = target.querySelector('[title="下载 Markdown 文件"]');
+			expect(download).toBeTruthy();
+			expect(download.className).not.toContain('hidden');
+			expect(vault.saveVaultNote).not.toHaveBeenCalled();
+		} finally { user.set(undefined); }
 	});
 
 	it('a team started from a chat goes back there; nothing to do while it is rewritten', async () => {

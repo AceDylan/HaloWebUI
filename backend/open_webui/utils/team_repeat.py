@@ -60,13 +60,25 @@ def repeatable(team: AgentTeamModel) -> bool:
 
 
 async def repeat_team(request, user, source: AgentTeamModel, *, auto_start: bool,
-                      schedule_id: Optional[str] = None,
+                      schedule_id: Optional[str] = None, operation_id: Optional[str] = None,
                       on_created: Optional[Callable[[str], None]] = None) -> AgentTeamModel:
     """A new team from ``source``: its own chat, the same plan, ready for approval (or started).
     A team of the retired 「快速研发」 (``dev_lite``) is planned afresh as ``/work`` 快速 instead (its
     template is gone); ``auto_start`` then starts it once that plan is ready."""
     from open_webui.utils import team_chats
 
+    manual_id = AgentTeams.repeat_id(user.id, source.id, operation_id) if operation_id else None
+
+    def receipt(existing):
+        if bool((existing.meta or {}).get("auto_start")) != auto_start:
+            raise TeamsError(409, "这次操作的启动方式已变化，请先查看已创建的协作")
+        return existing
+
+    # Recovery is a read: it also works while Hermes is unavailable or the source has changed.
+    if manual_id:
+        existing = AgentTeams.get(manual_id, user.id)
+        if existing:
+            return receipt(existing)
     if source.status == "starting":
         raise TeamsError(409, "原协作启动结果待核实，暂不另开任务；请查看原协作")
     if not repeatable(source):
@@ -82,7 +94,12 @@ async def repeat_team(request, user, source: AgentTeamModel, *, auto_start: bool
     replan = meta.get("workflow") == "dev_lite" and meta.get("project")
     if replan:
         meta.update(workflow="work", work_preset="fast")
-    team = AgentTeams.insert(user.id, source.goal, None, source.title, meta=meta)
+    if manual_id:
+        team, claimed = AgentTeams.claim_repeat(manual_id, source, meta)
+        if not claimed:
+            return receipt(team)
+    else:
+        team = AgentTeams.insert(user.id, source.goal, None, source.title, meta=meta)
     if on_created:
         on_created(team.id)
     if replan:
@@ -96,7 +113,10 @@ async def repeat_team(request, user, source: AgentTeamModel, *, auto_start: bool
         try:
             team = await start_team(team, target, AssistantAccess(request, user))
         except StartUnconfirmed:
-            raise  # keep the actual scheduled team linked for read-only reconciliation
+            # This manual caller can open the actual team and reconcile it without dispatching again.
+            if manual_id:
+                return AgentTeams.get(team.id, user.id) or team
+            raise  # the schedule sweep uses this exception for its occurrence receipt
         except TeamsError as exc:  # start_failed is recorded on the team, with the reason
             log.info("teams: the repeat %s of %s did not start (%s)", team.id, source.id, exc.detail)
             team = AgentTeams.get(team.id, user.id) or team

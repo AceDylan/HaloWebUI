@@ -567,6 +567,15 @@ describe('DiscussRoom', () => {
 		expect(toTeam.context).toContain('《选型》 · AI 整理 · 待核实 · 项目/选型.md');
 		expect(toTeam.send).toBe(false);
 		sessionStorage.removeItem('halo.handoff');
+		const navigations = nav.goto.mock.calls.length;
+		vi.stubGlobal('sessionStorage', {setItem() { throw new Error('private storage blocked'); }});
+		try {
+			(target.querySelector('[data-discuss-to-team]') as HTMLButtonElement).click();
+			await until(() => !!target.querySelector('[data-unsent-handoff]'));
+			expect(nav.goto.mock.calls.length).toBe(navigations);
+			expect((target.querySelector('[data-unsent-handoff] textarea') as HTMLTextAreaElement).value).toContain('Postgres');
+		} finally { vi.unstubAllGlobals(); }
+
 	}, 90000);
 
 	it('shows a rate-limited call waiting to be made again, a stand-in moderator, and resumes a failed question', async () => {

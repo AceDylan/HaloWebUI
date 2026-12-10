@@ -206,6 +206,16 @@ export const getVideoTasks = async (token: string, limit = 8): Promise<VideoTask
 	return Array.isArray(res) ? res.filter((t) => t?.chatId) : [];
 };
 
+export const getVideoTaskPage = async (token: string, before: string | null = null): Promise<{ items: VideoTask[]; next: string | null }> => {
+	const params = new URLSearchParams({ limit: '24' });
+	if (before) params.set('before', before);
+	const page = await fetch(`${VIDEO_STUDIO_API_BASE_URL}/tasks/page?${params}`, { headers: headers(token) })
+		.then(parseJsonResponse<{ items: VideoTask[]; next: string | null }>);
+	if (!Array.isArray(page?.items) || page.items.some(t => !t?.chatId || !t.state) ||
+		(page.next !== null && typeof page.next !== 'string')) throw new Error('视频任务列表格式无效');
+	return page;
+};
+
 /** One task (its chat's card). 404 once the chat is deleted. */
 export const getVideoTask = async (token: string, chatId: string): Promise<VideoTask> =>
 	fetch(`${VIDEO_STUDIO_API_BASE_URL}/tasks/${encodeURIComponent(chatId)}`, {

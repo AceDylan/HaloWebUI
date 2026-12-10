@@ -281,7 +281,7 @@ SEARCH_POOL_TTL_SECONDS = 30
 SEARCH_POOL_PER_SOURCE = 80
 SEARCH_LIMIT_DEFAULT = 8
 SEARCH_LIMIT_MAX = 30
-_SEARCH_POOL_CACHE: dict[str, tuple[float, list[dict]]] = {}
+_SEARCH_POOL_CACHE: dict[tuple[str, str, str], tuple[float, list[dict]]] = {}
 
 
 def _session_sort_ts(item: dict) -> float:
@@ -302,26 +302,29 @@ def _session_sort_ts(item: dict) -> float:
     return 0.0
 
 
-async def _fetch_search_pool(request, user, model_id: Optional[str] = None) -> list[dict]:
+async def _fetch_search_pool(request, user, model_id: Optional[str] = None, source: Optional[str] = None) -> tuple[list[dict], list[str]]:
     """Fetch recent sessions across Telegram, QQ, CLI in parallel with a short per-user TTL."""
     now = time.time()
-    cached = _SEARCH_POOL_CACHE.get(user.id)
-    if cached and cached[0] > now:
-        return cached[1]
 
     model = await resolve_hermes_model(request, user, model_id)
     root, headers = _connection(request, user, model)
 
-    async def fetch_source(src: str) -> list[dict]:
+    async def fetch_source(src: str) -> Optional[list[dict]]:
+        key = (user.id, model["id"], src)
+        cached = _SEARCH_POOL_CACHE.get(key)
+        if cached and cached[0] > now:
+            return cached[1]
         try:
             data = await _get_json(
                 f"{root}/api/sessions",
                 headers,
                 {"source": src, "limit": str(SEARCH_POOL_PER_SOURCE), "offset": "0"},
             )
+            if not isinstance(data, dict) or not isinstance(data.get("data"), list):
+                raise ValueError("Unexpected session list")
         except Exception:
             log.debug("hermes session search: source %s unavailable", src, exc_info=True)
-            return []
+            return None
         out: list[dict] = []
         seen: set[str] = set()
         for item in data.get("data") or []:
@@ -345,20 +348,22 @@ async def _fetch_search_pool(request, user, model_id: Optional[str] = None) -> l
                     "model": item.get("model"),
                 }
             )
+        _SEARCH_POOL_CACHE[key] = (now + SEARCH_POOL_TTL_SECONDS, out)
         return out
 
-    pages = await asyncio.gather(*(fetch_source(src) for src in SOURCES))
+    wanted = (source,) if source else SOURCES
+    pages = await asyncio.gather(*(fetch_source(src) for src in wanted))
+    unavailable = [src for src, rows in zip(wanted, pages) if rows is None]
     pool: list[dict] = []
     seen_all: set[str] = set()
     for page in pages:
-        for item in page:
+        for item in page or []:
             if item["id"] in seen_all:
                 continue
             seen_all.add(item["id"])
             pool.append(item)
     pool.sort(key=_session_sort_ts, reverse=True)
-    _SEARCH_POOL_CACHE[user.id] = (now + SEARCH_POOL_TTL_SECONDS, pool)
-    return pool
+    return pool, unavailable
 
 
 async def search_sessions(
@@ -385,7 +390,13 @@ async def search_sessions(
         raise HermesSessionsError(400, f"source must be one of: {', '.join(SOURCES)}")
     limit = max(1, min(int(limit), SEARCH_LIMIT_MAX))
 
-    pool = await _fetch_search_pool(request, user, model_id=model_id)
+    try:
+        pool, unavailable = await _fetch_search_pool(request, user, model_id=model_id, source=source)
+    except HermesNotConfigured as exc:
+        if not source and not model_id and exc.status_code == 422:
+            # Unified search is also used in installations without a Hermes model.
+            return {"sessions": [], "query": q, "unavailable_sources": []}
+        raise
     tokens = [tok.lower() for tok in q.split() if tok]
 
     matched: list[dict] = []
@@ -397,7 +408,7 @@ async def search_sessions(
             matched.append(item)
 
     if not matched:
-        return {"sessions": [], "query": q}
+        return {"sessions": [], "query": q, "unavailable_sources": unavailable}
 
     imported_ids = Chats.get_existing_chat_ids_by_user_id(
         [item["id"] for item in matched], user.id
@@ -410,7 +421,7 @@ async def search_sessions(
         results.append({**item, "imported": imported})
         if len(results) >= limit:
             break
-    return {"sessions": results, "query": q}
+    return {"sessions": results, "query": q, "unavailable_sources": unavailable}
 
 
 # ---------------------------------------------------------------- transcript

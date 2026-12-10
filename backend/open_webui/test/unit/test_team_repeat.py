@@ -112,6 +112,56 @@ def test_repeat_can_start_at_once(hermes):
     assert sent["team_id"] == team["id"] and sent["goal"] == source.goal
 
 
+def test_manual_repeat_retry_returns_existing_team_across_clients_and_offline(hermes, monkeypatch):
+    source = _source("u-manual-receipt")
+    url = f"/api/v1/teams/{source.id}/repeat"
+    payload = {"auto_start": True, "operation_id": "intent-one"}
+    first = _client(source.user_id).post(url, json=payload).json()
+    assert first["status"] == "running"
+    # Browser lost the first response, backend request/session is new, and Hermes is now offline.
+    with monkeypatch.context() as scoped:
+        async def offline(*args): raise AssertionError("recovery must not reconnect or dispatch")
+        scoped.setattr(team_repeat, "hermes_target", offline)
+        recovered = _client(source.user_id).post(url, json=payload)
+        assert recovered.status_code == 200 and recovered.json()["id"] == first["id"]
+        assert _client(source.user_id).post(url, json={**payload, "auto_start": False}).status_code == 409
+        assert _client("different-owner").post(url, json=payload).status_code == 404
+    fresh = _client(source.user_id).post(url, json={**payload, "operation_id": "intent-two"}).json()
+    assert fresh["id"] != first["id"] and fresh["status"] == "running"
+    assert [call[2]["team_id"] for call in hermes if call[1] == ""] == [first["id"], fresh["id"]]
+
+
+def test_manual_repeat_concurrent_insert_only_one_claim(hermes):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    source = _source("u-race")
+    intended = AgentTeams.repeat_id(source.user_id, source.id, "concurrent-1")
+    barrier = Barrier(2)
+    def claim():
+        barrier.wait(timeout=10)
+        row, owner = AgentTeams.claim_repeat(intended, source, {"repeat_of": source.id, "auto_start": True})
+        return row.id, owner
+    with ThreadPoolExecutor(2) as ex:
+        results = list(ex.map(lambda retry: claim(), (1, 2)))
+    assert sorted(results) == [(intended, False), (intended, True)]
+
+
+def test_manual_repeat_unconfirmed_returns_same_starting_receipt(hermes, monkeypatch):
+    source = _source("u-uncertain-repeat")
+    url = f"/api/v1/teams/{source.id}/repeat"
+    starts = []
+    async def uncertain(row, *args):
+        starts.append(row.id)
+        AgentTeams.update(row.id, source.user_id, status="starting")
+        raise teams_utils.StartUnconfirmed(502, "没有收到回执")
+    monkeypatch.setattr(team_repeat, "start_team", uncertain)
+    payload = {"auto_start": True, "operation_id": "lost-receipt"}
+    first = _client(source.user_id).post(url, json=payload).json()
+    after = _client(source.user_id).post(url, json=payload).json()
+    assert first["status"] == after["status"] == "starting"
+    assert starts == [first["id"]] == [after["id"]]
+
+
 def test_repeating_a_retired_quick_dev_team_plans_it_as_work_fast(hermes, monkeypatch):
     planned = []
     monkeypatch.setattr(team_repeat, "start_planning", lambda team, target, access=None: planned.append(team))

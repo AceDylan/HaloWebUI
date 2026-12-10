@@ -23,6 +23,7 @@ const api = vi.hoisted(() => ({
 	startVideoTask: vi.fn(),
 	getVideoReceipt: vi.fn(),
 	getVideoTasks: vi.fn(async () => [] as any[]),
+	getVideoTaskPage: vi.fn(),
 	getVideoTask: vi.fn(),
 	stopVideoTask: vi.fn(),
 	redrawVideoCover: vi.fn(),
@@ -136,6 +137,7 @@ beforeEach(() => {
 	api.getVideoReceipt.mockResolvedValue({status:'missing'});
 	api.startVideoTask.mockImplementation(async () => videoTask());
 	api.getVideoTasks.mockReset();
+	api.getVideoTaskPage.mockReset().mockImplementation(async () => ({items: await api.getVideoTasks(), next: null}));
 	api.getVideoTasks.mockResolvedValue([]);
 	api.getVideoTask.mockReset();
 	api.stopVideoTask.mockReset();
@@ -1683,4 +1685,77 @@ describe('explicit source idea → draft → task → finished files', () => {
 			else Reflect.deleteProperty(navigator,'clipboard');
 		}
 	});
+});
+
+describe('ordinary video script choice and task discovery', () => {
+	const submit = (p: HTMLElement) => p.querySelector('[data-video-workbench]')!.dispatchEvent(new Event('submit'));
+	it('lets an author keep both edited variants and render only the chosen original without a second enhancement', async () => {
+		api.getVideoPage.mockResolvedValue({items:[],next:null});
+		prepApi.startStudioPrep.mockResolvedValue(prepJob());
+		const p = await mount();
+		await typeIdea(p,'原稿：镜头 1 留白');
+		p.querySelector<HTMLButtonElement>('[data-video-enhance]')!.click();
+		await vi.waitFor(() => expect(p.querySelector('[data-video-script-compare]')).toBeTruthy());
+		await typeIdea(p,'增强稿手改版');
+		p.querySelector<HTMLButtonElement>('[data-video-mode-original]')!.click();
+		await sleep(10);
+		expect(p.querySelector<HTMLTextAreaElement>('[data-video-idea]')!.value).toBe('原稿：镜头 1 留白');
+		await typeIdea(p,'原稿：静止 5 秒');
+		p.querySelector<HTMLButtonElement>('[data-video-mode-flow]')!.click();
+		await sleep(10);
+		expect(p.querySelector<HTMLTextAreaElement>('[data-video-idea]')!.value).toBe('增强稿手改版');
+		p.querySelector<HTMLButtonElement>('[data-video-mode-original]')!.click();
+		await sleep(10);
+		expect(p.querySelector('[data-video-script-compare]')?.textContent).toContain('增强稿手改版');
+		submit(p); await vi.waitFor(() => expect(api.startVideoTask).toHaveBeenCalledTimes(1));
+		expect(prepApi.startStudioPrep).toHaveBeenCalledTimes(1); // only the manual preview
+		expect(sent().text).toContain('原稿：静止 5 秒');
+		expect(sent().text).not.toContain('增强稿手改版');
+		expect(sent().text).not.toContain('## 资料与依据');
+	});
+	it('requires confirmation of the exact original under user approval, including edits after preview', async () => {
+		api.getVideoPage.mockResolvedValue({items:[],next:null});
+		prepApi.getStudioFlow.mockResolvedValue({flow:{writer:'test',approval:'user'}});
+		const p = await mount();
+		await typeIdea(p,'原稿 A');
+		p.querySelector<HTMLButtonElement>('[data-video-mode-original]')!.click();
+		await sleep(10); submit(p); await sleep(10);
+		expect(p.querySelector('[data-video-original-preview]')?.textContent).toContain('原稿 A');
+		expect(api.startVideoTask).not.toHaveBeenCalled();
+		await typeIdea(p,'原稿 B');
+		expect(p.querySelector('[data-video-original-preview]')).toBeFalsy();
+		submit(p); await sleep(10);
+		expect(api.startVideoTask).not.toHaveBeenCalled();
+		submit(p); await vi.waitFor(() => expect(api.startVideoTask).toHaveBeenCalledTimes(1));
+		expect(prepApi.startStudioPrep).not.toHaveBeenCalled();
+		expect(sent().text).toContain('原稿 B');
+	});
+	it('retries failed discovery, keeps an older live and failed card, and pages closed tasks independently', async () => {
+		api.getVideoPage.mockResolvedValue({items:[],next:null});
+		const ended = Array.from({length:9},(_,i)=>videoTask({chatId:'done-'+i,state:'done'}));
+		const old = videoTask({chatId:'older-running'}), failed = videoTask({chatId:'older-failed',state:'failed'});
+		api.getVideoTaskPage.mockRejectedValueOnce(new Error('offline')).mockImplementation(async (_token, cursor) =>
+			cursor ? {items:[old,failed],next:null} : {items:ended,next:'after-head'});
+		const p = await mount();
+		await vi.waitFor(() => expect(p.querySelector('[data-video-task-read-error]')).toBeTruthy());
+		p.querySelector<HTMLButtonElement>('[data-video-task-retry]')!.click();
+		await vi.waitFor(() => expect(p.querySelector('[data-video-task="older-running"]')).toBeTruthy());
+		expect(p.querySelector('[data-video-task="older-failed"]')).toBeTruthy();
+		p.querySelector<HTMLButtonElement>('[data-video-task-history-toggle]')!.click(); await sleep(10);
+		expect(p.querySelector('[data-video-task="done-8"]')).toBeFalsy();
+		p.querySelector<HTMLButtonElement>('[data-video-task-more]')!.click(); await sleep(10);
+		expect(p.querySelector('[data-video-task="done-8"]')).toBeTruthy();
+		expect(api.startVideoTask).not.toHaveBeenCalled();
+	});
+});
+
+it('the video library distinguishes an unread list from empty and retries just the read', async () => {
+	api.getVideoPage.mockRejectedValueOnce(new Error('offline')).mockResolvedValue({items:[video(42)],next:null});
+	const p=await mount();
+	p.querySelector<HTMLButtonElement>('[data-video-tab="library"]')!.click(); await sleep(10);
+	expect(p.querySelector('[data-video-library-error]')).toBeTruthy();
+	expect(p.textContent).not.toContain('还没有视频');
+	p.querySelector<HTMLButtonElement>('[data-video-library-retry]')!.click();
+	await vi.waitFor(()=>expect(p.querySelector('[data-video-card="video_42"]')).toBeTruthy());
+	expect(api.startVideoTask).not.toHaveBeenCalled();
 });

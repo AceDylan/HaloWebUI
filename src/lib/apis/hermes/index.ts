@@ -149,7 +149,7 @@ export const getHermesSessions = async (
 /**
  * Search recent hermes sessions across Telegram / QQ / CLI (unimported by default, for ⌘K).
  */
-export const searchHermesSessions = async (
+export const searchHermesSessionPage = async (
 	token: string,
 	query: string,
 	{
@@ -157,9 +157,9 @@ export const searchHermesSessions = async (
 		includeImported = false,
 		source
 	}: { limit?: number; includeImported?: boolean; source?: string } = {}
-): Promise<HermesSession[]> => {
+): Promise<{ sessions: HermesSession[]; unavailable: string[] }> => {
 	const q = query.trim();
-	if (!q) return [];
+	if (!q) return { sessions: [], unavailable: [] };
 	const params = new URLSearchParams({
 		q,
 		limit: `${limit}`,
@@ -174,7 +174,20 @@ export const searchHermesSessions = async (
 		throw await detailOf(res);
 	}
 	const data = await res.json();
-	return Array.isArray(data?.sessions) ? data.sessions : [];
+	if (!Array.isArray(data?.sessions)) throw new Error('会话搜索响应异常');
+	return {
+		sessions: data.sessions,
+		unavailable: Array.isArray(data.unavailable_sources)
+			? data.unavailable_sources.filter((s: unknown): s is string => typeof s === 'string' && ['telegram', 'qqbot', 'cli'].includes(s))
+			: []
+	};
+};
+
+// Single-source session picker: an unavailable selected channel is a failed request, not zero hits.
+export const searchHermesSessions = async (...args: Parameters<typeof searchHermesSessionPage>): Promise<HermesSession[]> => {
+	const page = await searchHermesSessionPage(...args);
+	if (page.unavailable.length) throw new Error('会话来源暂不可用，请重试');
+	return page.sessions;
 };
 
 export type TaskInboxItem = {

@@ -3,7 +3,7 @@
 	import { toast } from 'svelte-sonner';
 	import { createEventDispatcher, getContext, onMount, tick } from 'svelte';
 	import { config as backendConfig, user } from '$lib/stores';
-	import { getBackendConfig } from '$lib/apis';
+	import { getAuthenticatedBackendConfig } from '$lib/apis';
 	import { getConfig, updateConfig, getImageGenerationConfig, updateImageGenerationConfig } from '$lib/apis/images';
 	import Switch from '$lib/components/common/Switch.svelte';
 	import Tooltip from '$lib/components/common/Tooltip.svelte';
@@ -214,7 +214,7 @@
 				updatedImageGenerationConfig?.IMAGES_MODEL_CAPABILITY_OVERRIDES
 			)
 		};
-		backendConfig.set(await getBackendConfig());
+		backendConfig.set(await getAuthenticatedBackendConfig());
 		await tick();
 		syncBaseline(config, imageGenerationConfig);
 		dispatch('save');

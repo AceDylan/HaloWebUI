@@ -107,8 +107,37 @@ describe('TeamRepeat', () => {
 		expect(q('[data-team-repeat-dialog]').textContent).toContain('2 人、3 个任务');
 		q('[data-team-repeat-start]').click();
 		await until(() => nav.goto.mock.calls.length === 1);
-		expect(teams.repeatTeam).toHaveBeenCalledWith('tok', 't1', true);
+		expect(teams.repeatTeam).toHaveBeenCalledWith('tok', 't1', true, expect.any(String));
 		expect(nav.goto).toHaveBeenCalledWith('/teams/t2');
+	});
+
+	it('reuses a lost manual receipt after reopening and never calls an uncertain launch successful', async () => {
+		teams.getTeamSchedule.mockResolvedValue({ schedule: null, repeatable: true });
+		teams.repeatTeam.mockRejectedValueOnce(new Error('请求响应丢失'))
+			.mockResolvedValueOnce({ ...TEAM, id: 'same', status: 'starting' })
+			.mockResolvedValueOnce({ ...TEAM, id: 'later', status: 'start_failed' });
+		await mount(TeamRepeat, { team: TEAM });
+		q('[data-team-repeat]').click();
+		await until(() => !!q('[data-team-repeat-start]'));
+		q('[data-team-repeat-start]').click();
+		await until(() => toast.error.mock.calls.length === 1);
+		const firstKey = teams.repeatTeam.mock.calls[0][3];
+		app.$destroy(); target.remove();
+		await mount(TeamRepeat, { team: TEAM });
+		q('[data-team-repeat]').click();
+		await until(() => !!q('[data-team-repeat-start]'));
+		q('[data-team-repeat-start]').click();
+		await until(() => nav.goto.mock.calls.length === 1 && !q('[data-team-repeat-start]'));
+		expect(teams.repeatTeam.mock.calls[1][3]).toBe(firstKey);
+		expect(nav.goto).toHaveBeenCalledWith('/teams/same');
+		expect(toast.info).toHaveBeenCalledWith('本次协作：启动待确认');
+		expect(toast.success).not.toHaveBeenCalled();
+		q('[data-team-repeat]').click();
+		await until(() => !!q('[data-team-repeat-start]'));
+		q('[data-team-repeat-start]').click();
+		await until(() => nav.goto.mock.calls.length === 2);
+		expect(teams.repeatTeam.mock.calls[2][3]).not.toBe(firstKey);
+		expect(toast.error).toHaveBeenCalledWith('本次协作：启动失败');
 	});
 
 	it('sets a weekly schedule and the button then reads it', async () => {
@@ -238,7 +267,7 @@ describe('定时任务 page: 协作台定时', () => {
 		expect(q('[data-schedule-next-up]').textContent).toContain('协作 · 每周新闻汇总');
 		card.querySelector('[data-team-schedule-run]').click();
 		await until(() => teams.repeatTeam.mock.calls.length === 1);
-		expect(teams.repeatTeam).toHaveBeenCalledWith('tok', 't1', true);
+		expect(teams.repeatTeam).toHaveBeenCalledWith('tok', 't1', true, expect.any(String));
 		// one action at a time per team: the run's receipt shows and the buttons free up first
 		await until(() => !!q('[data-team-manual-receipt]') && !q('[data-team-schedule-toggle]').disabled);
 		expect(q('[data-team-manual-receipt]').textContent).toContain('查看本次协作');

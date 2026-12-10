@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { getBackendConfig, getTaskConfig, updateTaskConfig } from '$lib/apis';
+	import { getAuthenticatedBackendConfig, getTaskConfig, updateTaskConfig } from '$lib/apis';
 	import { config, models } from '$lib/stores';
 	import { createEventDispatcher, onDestroy, onMount, getContext, tick } from 'svelte';
 
@@ -108,7 +108,7 @@
 
 	const updateInterfaceHandler = async () => {
 		taskConfig = await updateTaskConfig(localStorage.token, getEditableTaskConfig());
-		await config.set(await getBackendConfig());
+		await config.set(await getAuthenticatedBackendConfig());
 		await tick();
 		startBaselineSync();
 		initialSnapshot = cloneSettingsSnapshot(buildSnapshot());

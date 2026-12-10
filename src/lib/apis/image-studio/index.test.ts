@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('$lib/constants', () => ({ WEBUI_API_BASE_URL: '/api/v1' }));
 
-import { importLegacyImageStudioItems } from './index';
+import { importLegacyImageStudioItems, setGalleryFavorite } from './index';
 
 const jsonResponse = (body: unknown, status = 200) =>
 	new Response(JSON.stringify(body), {
@@ -81,5 +81,25 @@ describe('importLegacyImageStudioItems', () => {
 		await expect(
 			importLegacyImageStudioItems('tok', [{ id: 'template_1', kind: 'template', data: {} }])
 		).rejects.toBeTruthy();
+	});
+});
+
+describe('setGalleryFavorite', () => {
+	afterEach(() => vi.unstubAllGlobals());
+	it('sends just the chosen star; an absent entry is distinct from a failed request', async () => {
+		const request = vi.fn()
+			.mockResolvedValueOnce(jsonResponse(true))
+			.mockResolvedValueOnce(jsonResponse(false))
+			.mockResolvedValueOnce(jsonResponse({ detail: 'offline' }, 503))
+			.mockResolvedValueOnce(jsonResponse(null));
+		vi.stubGlobal('fetch', request);
+		await expect(setGalleryFavorite('t', 'g 1', false)).resolves.toBe(true);
+		expect(request.mock.calls[0]).toEqual(['/api/v1/image-studio/items/g%201/favorite', {
+			method: 'PATCH', headers: expect.objectContaining({ authorization: 'Bearer t' }),
+			body: JSON.stringify({ favorite: false })
+		}]);
+		await expect(setGalleryFavorite('t', 'g2', true)).resolves.toBe(false);
+		await expect(setGalleryFavorite('t', 'g2', true)).rejects.toMatchObject({ status: 503 });
+		await expect(setGalleryFavorite('t', 'g2', true)).rejects.toThrow();
 	});
 });

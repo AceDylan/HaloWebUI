@@ -277,6 +277,34 @@ def test_the_gallery_comes_a_page_at_a_time_with_search_and_favorites():
     assert client.get("/api/v1/image-studio/items/page?kind=template").status_code == 422
 
 
+def test_favorite_is_a_field_patch_on_an_existing_owned_gallery_row():
+    alice, bob = _client("favorite-alice"), _client("favorite-bob")
+    base = "/api/v1/image-studio/items"
+    data = {"id": "photo", "prompt": "城外的一幅画", "url": "/file", "tags": ["画"], "source_meta": {"v": 1}}
+    forms = [ImageStudioItemForm(id="photo", kind="gallery", data=data),
+             ImageStudioItemForm(id="history", kind="history", data={"prompt": data["prompt"]})]
+    for owner in ("favorite-alice", "favorite-bob"):
+        ImageStudioItems.upsert_items(owner, forms)
+    # Another device assigned this title after the old gallery opened.
+    ImageStudioItems.title_items("favorite-alice", ["photo"], title="落霞", prompt=data["prompt"])
+    for _ in range(2):  # replaying the same write is not a toggle
+        assert alice.patch(f"{base}/photo/favorite", json={"favorite": True}).json() is True
+    assert ImageStudioItems.get_item("favorite-alice", "photo").data == {**data, "title": "落霞", "favorite": True}
+    assert ImageStudioItems.get_item("favorite-bob", "photo").data == data
+    # A late title write must preserve the star, and must still match its source prompt.
+    assert ImageStudioItems.title_items("favorite-alice", ["photo"], title="错图", prompt="other") == []
+    ImageStudioItems.title_items("favorite-alice", ["photo"], title="霞光", prompt=data["prompt"])
+    matching = alice.get(f"{base}/page", params={"kind": "gallery", "favorites": True, "q": "霞光"}).json()["items"]
+    assert len(matching) == 1 and matching[0]["data"]["favorite"] is True
+    assert alice.patch(f"{base}/photo/favorite", json={"favorite": False}).json() is True
+    assert ImageStudioItems.get_item("favorite-alice", "photo").data["favorite"] is False
+    assert alice.delete(f"{base}/photo").json() is True
+    assert alice.patch(f"{base}/photo/favorite", json={"favorite": True}).json() is False
+    assert ImageStudioItems.get_item("favorite-alice", "photo") is None
+    assert bob.patch(f"{base}/history/favorite", json={"favorite": True}).json() is False
+    assert "favorite" not in ImageStudioItems.get_item("favorite-bob", "history").data
+
+
 def test_title_updates_keep_favorites_and_never_resurrect_deleted_rows():
     forms = [ImageStudioItemForm(id="title-gallery", kind="gallery", data={"prompt": "夕阳", "favorite": True}),
              ImageStudioItemForm(id="title-history", kind="history", data={"prompt": "夕阳"})]

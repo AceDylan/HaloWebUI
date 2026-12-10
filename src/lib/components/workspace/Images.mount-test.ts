@@ -19,6 +19,7 @@ const studio = vi.hoisted(() => ({
 	getImageStudioItems: vi.fn(),
 	importLegacyImageStudioItems: vi.fn(),
 	titleImageStudioItems: vi.fn(),
+	setGalleryFavorite: vi.fn(),
 	upsertImageStudioItems: vi.fn()
 }));
 vi.mock('$lib/apis/image-studio', () => studio);
@@ -853,6 +854,59 @@ describe('Image studio gallery and history tiles', () => {
 		expect(tile.getAttribute('loading')).toBe('lazy');
 		const galleryCall = studio.getImageStudioItemPage.mock.calls.find((call: unknown[]) => call[1] === 'gallery');
 		expect(galleryCall?.[2]).toMatchObject({ limit: 24 });
+	});
+
+	it('a stale favorite never re-uploads the picture and removes only the missing tile', async () => {
+		withRows([galleryRow('g1', 2000), galleryRow('g2', 1000)]);
+		studio.setGalleryFavorite.mockResolvedValue(false); // deleted on another device
+		const target = await mount();
+		await openTab(target, 'Gallery');
+		await until(() => !!target.querySelector('[aria-label="Favorite"]'));
+		(target.querySelector('[aria-label="Favorite"]') as HTMLButtonElement).click();
+		await sleep(40);
+		expect(studio.upsertImageStudioItems).not.toHaveBeenCalled();
+		expect(studio.setGalleryFavorite).toHaveBeenCalledWith('t', 'g1', true);
+		expect(target.querySelector('[data-image-gallery-preview="g1"]')).toBeFalsy();
+		expect(target.querySelector('[data-image-gallery-preview="g2"]')).toBeTruthy();
+	});
+
+	it('a star toggles only after its write succeeds, and an old login cannot change it', async () => {
+		withRows([galleryRow('g1', 2000)]);
+		studio.setGalleryFavorite.mockResolvedValue(true);
+		const target = await mount();
+		await openTab(target, 'Gallery');
+		await until(() => !!target.querySelector('[aria-label="Favorite"]'));
+		const star = target.querySelector('[aria-label="Favorite"]') as HTMLButtonElement;
+		star.click();
+		await until(() => star.getAttribute('aria-pressed') === 'true');
+		star.click();
+		await until(() => star.getAttribute('aria-pressed') === 'false');
+		localStorage.token = 'another-session';
+		star.click();
+		expect(studio.setGalleryFavorite.mock.calls).toEqual([['t', 'g1', true], ['t', 'g1', false]]);
+		expect(toasts.info).toHaveBeenCalled();
+	});
+
+	it('a failed star does not restore an unrelated tile deleted while it was saving', async () => {
+		withRows([galleryRow('g1', 2000), galleryRow('g2', 1000)]);
+		let fail!: (reason: Error) => void;
+		studio.setGalleryFavorite.mockReturnValueOnce(new Promise((_resolve, reject) => { fail = reject; }));
+		studio.deleteImageStudioItem.mockResolvedValue(true);
+		const target = await mount();
+		await openTab(target, 'Gallery');
+		await until(() => !!target.querySelector('[aria-label="Favorite"]'));
+		const star = target.querySelector('[aria-label="Favorite"]') as HTMLButtonElement;
+		star.click();
+		star.click(); // only one outstanding write per tile
+		await until(() => star.disabled);
+		(target.querySelector('[data-image-gallery-delete="g2"]') as HTMLButtonElement).click();
+		await until(() => !target.querySelector('[data-image-gallery-preview="g2"]'));
+		fail(new Error('offline'));
+		await until(() => !star.disabled);
+		expect(target.querySelector('[data-image-gallery-preview="g2"]')).toBeFalsy();
+		expect(star.getAttribute('aria-pressed')).toBe('false');
+		expect(studio.setGalleryFavorite).toHaveBeenCalledTimes(1);
+		expect(toasts.error).toHaveBeenCalled();
 	});
 
 	it('removes a gallery tile before the server answers and puts it back when the delete fails', async () => {

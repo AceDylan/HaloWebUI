@@ -174,6 +174,16 @@ async def title_image_items(request: Request, form: ImageTitleForm, user=Depends
     return {"title": title, "ids": [row.id for row in updated]}
 
 
+class GalleryFavoriteForm(BaseModel):
+    favorite: bool
+
+
+@router.patch("/items/{item_id}/favorite", response_model=bool)
+async def set_gallery_favorite(item_id: str, form: GalleryFavoriteForm, user=Depends(get_verified_user)):
+    """Set the star on an existing owned gallery entry. False means the entry no longer exists."""
+    return ImageStudioItems.set_gallery_favorite(user.id, item_id, form.favorite)
+
+
 @router.delete("/items/{item_id}", response_model=bool)
 async def delete_image_studio_item(item_id: str, user=Depends(get_verified_user)):
     try:

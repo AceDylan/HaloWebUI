@@ -86,6 +86,7 @@
 		deleteImageStudioItem,
 		getImageStudioItemPage,
 		titleImageStudioItems,
+		setGalleryFavorite,
 		getImageStudioItems,
 		importLegacyImageStudioItems,
 		upsertImageStudioItems,
@@ -316,6 +317,7 @@
 	let gallerySortBy = 'recent';
 	let galleryNext: string | null = null;
 	let galleryLoadingMore = false;
+	let favoritesSaving = new Set<string>();
 	let galleryAsked = { q: '', favorites: false };
 	let gallerySearchTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -843,6 +845,7 @@
 	}
 
 	$: filteredGalleryImages = galleryImages.filter((img) => {
+		if (gallerySortBy === 'favorites' && !img.favorite) return false;
 		if (!gallerySearchQuery.trim()) return true;
 		const query = gallerySearchQuery.toLowerCase();
 		return (
@@ -1462,14 +1465,28 @@
 	};
 
 	const toggleFavorite = async (id: string) => {
-		const previous = galleryImages;
-		galleryImages = galleryImages.map((img) =>
-			img.id === id ? { ...img, favorite: !img.favorite } : img
-		);
-		const updated = galleryImages.find((img) => img.id === id);
-		if (!updated) return;
-		if (!(await persistStudioItems(toImageStudioItemForms('gallery', [updated])))) {
-			galleryImages = previous;
+		const image = galleryImages.find((entry) => entry.id === id);
+		if (!image || favoritesSaving.has(id)) return;
+		if (!sameSession(gallerySession)) {
+			toast.info(trText('登录状态已变化，请刷新图库后再收藏。', 'Your session changed. Reload the gallery before updating favorites.'));
+			return;
+		}
+		const favorite = !image.favorite;
+		favoritesSaving = new Set(favoritesSaving).add(id);
+		try {
+			const exists = await setGalleryFavorite(gallerySession.token, id, favorite);
+			if (!sameSession(gallerySession) || prepDestroyed) return;
+			if (exists) {
+				galleryImages = galleryImages.map((entry) => entry.id === id ? { ...entry, favorite } : entry);
+			} else {
+				galleryImages = galleryImages.filter((entry) => entry.id !== id);
+				toast.info(trText('这张图已不在图库中。', 'This image is no longer in the gallery.'));
+			}
+		} catch {
+			if (sameSession(gallerySession) && !prepDestroyed) toast.error($i18n.t('Failed to sync to the server'));
+		} finally {
+			favoritesSaving.delete(id);
+			favoritesSaving = new Set(favoritesSaving);
 		}
 	};
 
@@ -1932,6 +1949,7 @@
 	type RunSession = { ownerId: string; token: string };
 	let pageOwner = '';
 	let verifiedSession: RunSession | null = null;
+	let gallerySession: RunSession = { ownerId: '', token: '' };
 	const sameSession = (s: RunSession) => Boolean(s.ownerId && s.token && s.ownerId === pageOwner &&
 		s.ownerId === get(user)?.id && s.token === localStorage.token);
 	const authChanged = Symbol('image-run-auth-changed');
@@ -2263,6 +2281,7 @@
 
 	onMount(async () => {
 		pageOwner = $user?.id || '';
+		gallerySession = { ownerId: pageOwner, token: localStorage.token };
 		warp(520);
 		loadWorkspacePrefs();
 		// never in the way of the rest of the page: without it, 生成 draws as before (手动)
@@ -3496,7 +3515,7 @@
 					/>
 				</div>
 
-				{#if sortedGalleryImages.length > 0}
+				{#if sortedGalleryImages.length > 0 || galleryNext}
 					<div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
 						{#each sortedGalleryImages as image (image.id)}
 							<div class="glass-item p-1.5 group">
@@ -3536,6 +3555,8 @@
 											type="button"
 											class="rounded-lg bg-white/90 dark:bg-gray-900/90 p-1.5 backdrop-blur transition hover:bg-white dark:hover:bg-gray-900"
 											aria-label={$i18n.t('Favorite')}
+											aria-pressed={Boolean(image.favorite)}
+											disabled={favoritesSaving.has(image.id)}
 											on:click={() => toggleFavorite(image.id)}
 										>
 											<svg

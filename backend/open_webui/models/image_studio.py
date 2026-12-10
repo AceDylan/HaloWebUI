@@ -14,7 +14,10 @@ from typing import Literal, Optional
 
 from open_webui.internal.db import Base, get_db
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import JSON, BigInteger, Column, Index, Integer, String, Text, and_, cast, or_
+from sqlalchemy import (
+    JSON, BigInteger, Column, Index, Integer, String, Text, and_, cast, func, literal, or_
+)
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.exc import IntegrityError
 
 log = logging.getLogger(__name__)
@@ -170,6 +173,15 @@ def _upsert_rows(
     return rows
 
 
+def _patch_data_field(db, key: str, value: str | bool):
+    """Merge one studio-owned field into the current row inside UPDATE, never a stale copy."""
+    if db.get_bind().dialect.name == "postgresql":
+        return cast(ImageStudioItem.data, JSONB).op("||")(literal({key: value}, type_=JSONB))
+    return func.json_set(
+        ImageStudioItem.data, f"$.{key}", func.json(json.dumps(value, ensure_ascii=False))
+    )
+
+
 class ImageStudioItemsTable:
     def get_items_by_user_id(
         self,
@@ -277,18 +289,34 @@ class ImageStudioItemsTable:
                 db.refresh(item)
             return [ImageStudioItemModel.model_validate(item) for item in rows]
 
+    def set_gallery_favorite(self, user_id: str, item_id: str, favorite: bool) -> bool:
+        with get_db() as db:
+            query = db.query(ImageStudioItem).filter_by(user_id=user_id, id=item_id, kind="gallery")
+            count = query.update(
+                {
+                    ImageStudioItem.data: _patch_data_field(db, "favorite", favorite),
+                    ImageStudioItem.updated_at: int(time.time()),
+                },
+                synchronize_session=False,
+            )
+            db.commit()
+            return count == 1
+
     def title_items(self, user_id: str, ids: list[str], *, title=None, prompt=None):
         """Read bounded owned items, or update just their title without resurrecting deletes."""
         with get_db() as db:
             query = db.query(ImageStudioItem).filter(ImageStudioItem.user_id == user_id,
                 ImageStudioItem.id.in_(ids), ImageStudioItem.kind.in_(("gallery", "history")))
-            rows = query.with_for_update().all() if title is not None else query.all()
             if title is not None:
-                rows = [row for row in rows if (row.data or {}).get("prompt") == prompt]
-                for row in rows:
-                    row.data = {**row.data, "title": title}
+                query = query.filter(ImageStudioItem.data["prompt"].as_string() == prompt)
+                query.update(
+                    {ImageStudioItem.data: _patch_data_field(db, "title", title)},
+                    synchronize_session=False,
+                )
+            rows = [ImageStudioItemModel.model_validate(row) for row in query.all()]
+            if title is not None:
                 db.commit()
-            return [ImageStudioItemModel.model_validate(row) for row in rows]
+            return rows
 
     def trim_items(self, user_id: str, kind: str, keep: int) -> list[str]:
         """Delete everything but the newest ``keep`` items of ``kind``; returns deleted ids."""

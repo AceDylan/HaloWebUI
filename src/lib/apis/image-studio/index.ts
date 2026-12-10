@@ -62,6 +62,17 @@ export const upsertImageStudioItems = async (
 	return Array.isArray(res) ? res : [];
 };
 
+/** False means the owned gallery entry no longer exists; never recreate it from a stale tile. */
+export const setGalleryFavorite = async (token: string, id: string, favorite: boolean): Promise<boolean> => {
+	const res = await fetch(`${IMAGE_STUDIO_API_BASE_URL}/items/${encodeURIComponent(id)}/favorite`, {
+		method: 'PATCH',
+		headers: headers(token, true),
+		body: JSON.stringify({ favorite })
+	}).then(parseJsonResponse<boolean>);
+	if (typeof res !== 'boolean') throw new Error('Invalid favorite response');
+	return res;
+};
+
 export const deleteImageStudioItem = async (token: string, id: string): Promise<boolean> => {
 	const res = await fetch(`${IMAGE_STUDIO_API_BASE_URL}/items/${encodeURIComponent(id)}`, {
 		method: 'DELETE',

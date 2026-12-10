@@ -65,17 +65,22 @@ def encode_native_backup(user_id, chats, bookmark_rows):
     return {"format": FORMAT, "version": 1, "chats": entries}
 
 
+def _are_messages(rows):
+    """Real conversations can hold a leftover reply stub that never got a role (a run that ended
+    after its message was replaced). One of those must not cost the whole conversation."""
+    return all(isinstance(m, dict) for m in rows) and any(isinstance(m.get("role"), str) for m in rows)
+
+
 def valid_chat(chat):
     if not isinstance(chat, dict):
         return False
     history = chat.get("history")
     if isinstance(history, dict) and isinstance(history.get("messages"), dict):
         # An intentionally empty native conversation carries an explicit history container.
-        return all(isinstance(m, dict) and isinstance(m.get("role"), str)
-                   for m in history["messages"].values())
+        rows = list(history["messages"].values())
+        return not rows or _are_messages(rows)
     messages = chat.get("messages")
-    return isinstance(messages, list) and bool(messages) and all(
-        isinstance(m, dict) and isinstance(m.get("role"), str) for m in messages)
+    return isinstance(messages, list) and _are_messages(messages)
 
 
 def _scoped_history(chat, keep_ids, used, occupied, source_id):
@@ -163,7 +168,7 @@ def apply_import(user_id, items, *, replace):
                     seen.add(new_id)
                     msg = row.chat["history"]["messages"][new_id]
                     marks.append(MessageBookmark(id=str(uuid.uuid4()), user_id=user_id, chat_id=row.id,
-                                                 message_id=new_id, role=msg.get("role"), created_at=book.created_at,
+                                                 message_id=new_id, role=msg.get("role") or "", created_at=book.created_at,
                                                  excerpt=(book.excerpt or "")[:281]))
             for tag in (item.meta or {}).get("tags", []):
                 if not isinstance(tag, str):
@@ -178,7 +183,8 @@ def apply_import(user_id, items, *, replace):
         if replace:
             db.query(MessageBookmark).filter_by(user_id=user_id).delete(synchronize_session=False)
             db.query(ChatMessage).filter_by(user_id=user_id).delete(synchronize_session=False)
-            db.query(Tag).filter_by(user_id=user_id).delete(synchronize_session=False)
+            # A tag still in use keeps its row: its name is not recoverable from the id ("API" → "Api").
+            db.query(Tag).filter(Tag.user_id == user_id, Tag.id.notin_(list(tags))).delete(synchronize_session=False)
             sorted_owned = sorted(owned)
             for start in range(0, len(owned), 400):
                 shared_owners = [f"shared-{cid}" for cid in sorted_owned[start:start + 400]]

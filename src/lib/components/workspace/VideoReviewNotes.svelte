@@ -168,6 +168,10 @@
 		if (ok) toast.success('已复制修改清单');
 		else toast.error('没能复制，请选中清单手动复制');
 	};
+
+	// Row actions stay quiet text next to the note; the bordered buttons are for the panel's own steps.
+	const quiet =
+		'rounded-md px-1.5 py-1 text-xs text-gray-500 transition hover:bg-gray-500/10 hover:text-gray-800 disabled:opacity-40 dark:text-gray-400 dark:hover:text-gray-100';
 </script>
 
 <section class="sc-well space-y-2 text-sm" aria-label="时间码批注" data-video-notes>
@@ -182,132 +186,146 @@
 		>
 	</div>
 	{#if editing}
-		<label class="block"
-			>时间点（秒）
-			<input
-				class="vs-well w-24 p-1"
-				type="number"
-				min="0"
-				max={Number.isFinite(player?.duration) ? player.duration : undefined}
-				step="0.1"
-				bind:value={at}
-				data-video-note-time
-			/>
-		</label>
-		<label class="block"
-			>{validTime && at !== undefined ? `在 ${noteTime(at)} 的意见` : '修改意见'}
+		<div class="space-y-2">
+			<label class="flex items-center gap-2 text-xs text-gray-500 dark:text-gray-400"
+				>第
+				<input
+					class="vs-well tm-num w-20 px-2 py-1 text-sm"
+					type="number"
+					min="0"
+					max={Number.isFinite(player?.duration) ? player.duration : undefined}
+					step="0.1"
+					aria-label="时间点（秒）"
+					bind:value={at}
+					data-video-note-time
+				/>
+				秒{validTime && at !== undefined ? `（${noteTime(at)}）` : ''}
+			</label>
 			<textarea
 				bind:value={text}
 				rows="2"
 				maxlength="1000"
-				class="vs-well w-full p-2"
+				class="vs-well block w-full p-2"
+				aria-label="修改意见"
+				placeholder="这里要怎么改"
 				data-video-note-editor
 			></textarea>
-		</label>
-		<button
-			type="button"
-			class="workspace-secondary-button text-xs"
-			disabled={!validTime || !text.trim()}
-			on:click={save}
-			data-video-note-save>保存批注</button
-		>
-		<button
-			type="button"
-			on:click={() => {
-				editing = null;
-				text = '';
-			}}>取消编辑</button
-		>
-	{/if}
-	{#each ordered as note (note.id)}
-		<div class="flex flex-wrap items-center gap-2">
-			<label class="inline-flex min-h-9 min-w-9 cursor-pointer items-center justify-center">
-				<input
-					type="checkbox"
-					aria-label={`选择 ${noteTime(note.at)}：${note.text}`}
-					checked={selected.includes(note.id)}
-					disabled={busy}
-					on:change={(e) =>
-						choose(
-							e.currentTarget.checked
-								? [...selected, note.id]
-								: selected.filter((id) => id !== note.id)
-						)}
-					data-video-note-select
-				/>
-			</label>
-			<button
-				type="button"
-				class="workspace-secondary-button text-xs"
-				on:click={() => jump(note.at)}
-				data-video-note-jump>{noteTime(note.at)}</button
-			>
-			<span class="min-w-0 whitespace-pre-wrap break-words">{note.text}</span>
-			<button
-				type="button"
-				class="workspace-secondary-button text-xs"
-				disabled={!!editing || busy}
-				aria-label={`编辑 ${noteTime(note.at)} 的批注`}
-				on:click={() => edit(note)}
-				data-video-note-edit>编辑</button
-			>
-			{#if deleting?.id === note.id}
+			<div class="flex items-center gap-2">
 				<button
 					type="button"
 					class="workspace-secondary-button text-xs"
+					disabled={!validTime || !text.trim()}
+					on:click={save}
+					data-video-note-save>保存批注</button
+				>
+				<button
+					type="button"
+					class={quiet}
 					on:click={() => {
-						if (deleting && change(deleting, null)) deleting = null;
-					}}
-					data-video-note-confirm-delete>确认删除批注</button
+						editing = null;
+						text = '';
+					}}>取消</button
 				>
-				<button type="button" on:click={() => (deleting = null)}>取消删除</button>
-			{:else}
-				<button
-					type="button"
-					class="workspace-secondary-button text-xs"
-					disabled={!!editing || busy}
-					aria-label={`删除 ${noteTime(note.at)} 的批注`}
-					on:click={() => (deleting = note)}
-					data-video-note-delete>删除</button
-				>
-			{/if}
+			</div>
 		</div>
-	{/each}
+	{/if}
 	{#if ordered.length}
+		<ul class="space-y-1">
+			{#each ordered as note (note.id)}
+				<li class="flex flex-wrap items-center gap-x-2 gap-y-1">
+					<label class="-ml-1.5 inline-flex size-8 shrink-0 cursor-pointer items-center justify-center">
+						<input
+							type="checkbox"
+							class="size-3.5 rounded accent-sky-600"
+							aria-label={`选择 ${noteTime(note.at)}：${note.text}`}
+							checked={selected.includes(note.id)}
+							disabled={busy}
+							on:change={(e) =>
+								choose(
+									e.currentTarget.checked
+										? [...selected, note.id]
+										: selected.filter((id) => id !== note.id)
+								)}
+							data-video-note-select
+						/>
+					</label>
+					<button
+						type="button"
+						class="workspace-secondary-button tm-num text-xs"
+						title="跳到这里"
+						on:click={() => jump(note.at)}
+						data-video-note-jump>{noteTime(note.at)}</button
+					>
+					<span class="min-w-0 flex-1 basis-40 whitespace-pre-wrap break-words">{note.text}</span>
+					<span class="ml-auto flex shrink-0 items-center">
+						{#if deleting?.id === note.id}
+							<button
+								type="button"
+								class="{quiet} !text-red-600 dark:!text-red-400"
+								on:click={() => {
+									if (deleting && change(deleting, null)) deleting = null;
+								}}
+								data-video-note-confirm-delete>确认删除</button
+							>
+							<button type="button" class={quiet} on:click={() => (deleting = null)}>取消</button>
+						{:else}
+							<button
+								type="button"
+								class={quiet}
+								disabled={!!editing || busy}
+								aria-label={`编辑 ${noteTime(note.at)} 的批注`}
+								on:click={() => edit(note)}
+								data-video-note-edit>编辑</button
+							>
+							<button
+								type="button"
+								class={quiet}
+								disabled={!!editing || busy}
+								aria-label={`删除 ${noteTime(note.at)} 的批注`}
+								on:click={() => (deleting = note)}
+								data-video-note-delete>删除</button
+							>
+						{/if}
+					</span>
+				</li>
+			{/each}
+		</ul>
 		<div class="flex flex-wrap items-center gap-2 text-xs">
 			<button
 				type="button"
-				class="workspace-secondary-button"
+				class={quiet}
 				disabled={busy}
 				on:click={() => choose(chosen.length === ordered.length ? [] : ordered.map((n) => n.id))}
 				data-video-note-all>{chosen.length === ordered.length ? '取消全选' : '全选'}</button
 			>
-			<span>已选 {chosen.length} 条</span>
-			{#if video.chatId}
+			<span class="text-gray-500 dark:text-gray-400">已选 {chosen.length} 条</span>
+			<span class="ml-auto flex flex-wrap items-center gap-2">
 				<button
 					type="button"
-					class="workspace-secondary-button"
+					class="workspace-secondary-button text-xs"
 					disabled={!chosen.length || !!editing || busy}
-					on:click={toChat}
-					data-video-note-chat>将修改清单带入原对话草稿</button
+					on:click={copy}
+					data-video-note-copy>复制修改清单</button
 				>
-			{/if}
-			<button
-				type="button"
-				class="workspace-secondary-button"
-				disabled={!chosen.length || !!editing || busy}
-				on:click={copy}
-				data-video-note-copy>复制修改清单</button
-			>
+				{#if video.chatId}
+					<button
+						type="button"
+						class="workspace-secondary-button text-xs"
+						disabled={!chosen.length || !!editing || busy}
+						on:click={toChat}
+						data-video-note-chat>带入原对话草稿</button
+					>
+				{/if}
+			</span>
 		</div>
 	{/if}
 	{#if manual}
 		<label class="block text-xs"
-			>手动复制修改清单<textarea
+			>没能自动复制，请手动复制<textarea
 				readonly
 				value={manual}
 				rows="4"
-				class="vs-well w-full p-2"
+				class="vs-well mt-1 block w-full p-2"
 				data-video-note-manual
 			></textarea></label
 		>
@@ -315,6 +333,6 @@
 	<p class="text-xs text-gray-500 dark:text-gray-400">
 		{video.chatId
 			? '批注保存在此设备；带入草稿不会发送或重新制作。'
-			: '这版视频没有关联对话；可勾选批注复制清单，批注仍保存在此设备。'}
+			: '这版视频没有关联对话；批注保存在此设备，可以复制清单。'}
 	</p>
 </section>

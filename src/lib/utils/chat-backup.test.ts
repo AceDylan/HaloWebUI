@@ -44,3 +44,9 @@ it('reads the previous native JSON array and external message-list forms', () =>
 	expect(result.items[0].restore?.source_id).toBe('');
 	expect(result.items[0].restore?.archived).toBe(true);
 });
+it('keeps a conversation that holds a leftover reply stub without a role', () => {
+	const messages = { ...good.history.messages, y: { content: 'late', done: true } };
+	const result = inspectChatBackup([{ chat: { ...good, history: { currentId: 'x', messages } } }]);
+	expect(result.invalidCount).toBe(0);
+	expect(() => inspectChatBackup([{ chat: { history: { messages: { y: { done: true } } } } }])).toThrow();
+});

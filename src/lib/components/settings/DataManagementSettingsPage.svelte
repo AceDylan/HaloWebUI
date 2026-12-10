@@ -34,7 +34,11 @@
 	import { inspectChatBackup, type ImportItem } from '$lib/utils/chat-backup';
 
 	const { saveAs } = fileSaver;
-	const i18n = getContext<import('svelte/store').Readable<{ t: (key:string, vars?: Record<string,unknown>) => string }>>('i18n');
+	const i18n = getContext<
+		import('svelte/store').Readable<{
+			t: (key: string, vars?: Record<string, unknown>) => string;
+		}>
+	>('i18n');
 
 	type DataManagementTab = 'chatManagement' | 'backups' | 'dangerZone';
 	type ImportMode = 'merge' | 'replace';
@@ -1535,7 +1539,7 @@
 											{$i18n.t('Selected file')}
 										</div>
 										<div class="text-sm font-medium text-gray-800 dark:text-gray-100">
-											{chatImportDraft.fileName}{chatImportDraft.scope === 'folder' ? ' · 项目备份，仅可合并' : ''}
+											{chatImportDraft.fileName}{chatImportDraft.scope === 'folder' ? ' · 分组备份，只能合并' : ''}
 										</div>
 										<div class="text-xs text-gray-500 dark:text-gray-400">
 											{$i18n.t('Source')}: {chatImportDraft.origin === 'openai'
@@ -1567,8 +1571,10 @@
 											<button
 												type="button"
 												disabled={chatImportDraft.scope === 'folder'}
-                                        title={chatImportDraft.scope === 'folder' ? '项目导出只含部分对话，只能合并。' : ''}
-                                        class={`${modeButtonBase} ${chatImportDraft.mode === 'replace' ? 'border-orange-200 bg-orange-50 text-orange-700 dark:border-orange-800/40 dark:bg-orange-950/20 dark:text-orange-300' : 'border-gray-200 bg-white text-gray-600 dark:border-gray-800/40 dark:bg-gray-900/40 dark:text-gray-300'}`}
+												title={chatImportDraft.scope === 'folder'
+													? '这份文件只含一个分组的对话，只能合并导入'
+													: undefined}
+												class={`${modeButtonBase} disabled:cursor-not-allowed disabled:opacity-50 ${chatImportDraft.mode === 'replace' ? 'border-orange-200 bg-orange-50 text-orange-700 dark:border-orange-800/40 dark:bg-orange-950/20 dark:text-orange-300' : 'border-gray-200 bg-white text-gray-600 dark:border-gray-800/40 dark:bg-gray-900/40 dark:text-gray-300'}`}
 												on:click={() => {
 													if (chatImportDraft) chatImportDraft = { ...chatImportDraft, mode: 'replace' };
 												}}
@@ -1585,9 +1591,17 @@
 											{$i18n.t('Skipped {{count}} invalid entries during precheck.', {
 												count: chatImportDraft.invalidCount
 											})}
-										<div class="mt-1 max-h-24 overflow-auto">{chatImportDraft.rejected.join('、')}</div>
-                                        <label class="mt-2 flex items-center gap-2"><input type="checkbox" bind:checked={chatImportDraft.confirmPartial} />仅导入通过检查的对话，跳过以上条目</label>
-                                    </div>
+											<div class="mt-1 max-h-24 overflow-auto">{chatImportDraft.rejected.join('、')}</div>
+											<label class="mt-2 flex items-center gap-2">
+												<input
+													type="checkbox"
+													class="rounded border-amber-300 text-amber-600 focus:ring-amber-200 dark:border-amber-700 dark:bg-gray-900"
+													disabled={operationStates.chatImport.phase === 'running'}
+													bind:checked={chatImportDraft.confirmPartial}
+												/>
+												<span>跳过这些条目，只导入其余对话</span>
+											</label>
+										</div>
 									{/if}
 
 									{#if chatImportDraft.mode === 'replace'}
@@ -1595,7 +1609,7 @@
 											class="rounded-xl border border-orange-200/70 bg-orange-50/80 px-3 py-2 space-y-2 dark:border-orange-800/40 dark:bg-orange-950/20"
 										>
 											<div class="text-xs font-medium text-orange-700 dark:text-orange-300">
-												{$i18n.t('This will replace all current chats for your account.')} 旧的公开分享链接将失效。
+												{$i18n.t('This will replace all current chats for your account.')} 已有的分享链接会失效。
 											</div>
 											<label
 												class="flex items-center gap-2 text-xs text-orange-700 dark:text-orange-300"
@@ -1603,7 +1617,8 @@
 												<input
 													type="checkbox"
 													class="rounded border-orange-300 text-orange-600 focus:ring-orange-200 dark:border-orange-700 dark:bg-gray-900"
-													disabled={operationStates.chatImport.phase === 'running'} bind:checked={chatImportDraft.confirmReplace}
+													disabled={operationStates.chatImport.phase === 'running'}
+													bind:checked={chatImportDraft.confirmReplace}
 												/>
 												<span
 													>{$i18n.t(
@@ -1622,7 +1637,9 @@
 											class={chatImportDraft.mode === 'replace' ? btnWarn : btnNeutral}
 											type="button"
 											on:click={runChatImport}
-											disabled={operationStates.chatImport.phase === 'running' || (chatImportDraft.invalidCount > 0 && !chatImportDraft.confirmPartial) || (chatImportDraft.mode === 'replace' && !chatImportDraft.confirmReplace)}
+											disabled={operationStates.chatImport.phase === 'running' ||
+												(chatImportDraft.invalidCount > 0 && !chatImportDraft.confirmPartial) ||
+												(chatImportDraft.mode === 'replace' && !chatImportDraft.confirmReplace)}
 										>
 											{$i18n.t(
 												chatImportDraft.mode === 'replace' ? 'Start restore' : 'Start import'

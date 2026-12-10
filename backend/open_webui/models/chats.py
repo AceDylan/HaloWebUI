@@ -2461,7 +2461,7 @@ Chats = ChatTable()
 
 def project_message(chat_id, user_id, message_id, message, now):
     """Build a normalized message without committing; usable inside an import transaction."""
-    role = message.get("role", "")
+    role = message.get("role") or ""
     content = message.get("content", "")
 
     # Handle content that might be a list (multimodal format)
@@ -2512,7 +2512,9 @@ def project_message(chat_id, user_id, message_id, message, now):
         k: v for k, v in message.items() if k in meta_keys and v is not None
     }
 
-    created_at = message.get("timestamp", now)
+    created_at = message.get("timestamp")
+    if not isinstance(created_at, (int, float)):
+        created_at = now
 
     return ChatMessage(
         id=message_id,

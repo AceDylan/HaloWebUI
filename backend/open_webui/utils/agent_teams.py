@@ -449,15 +449,15 @@ async def start_team(team: AgentTeamModel, target: HermesTarget,
             result = await hermes_call(target, "POST", "/start/inputs-v1" if inputs else "", json_body=body, timeout=60)
         except TeamsError as exc:
             if inputs and exc.remote_status in (404, 405):
-                raise TeamsError(409, "Hermes 没有协作材料回执入口，请先升级 halowebui-teams 插件；未退回旧入口", uncertain=False) from exc
+                raise TeamsError(409, "Hermes 上的 halowebui-teams 插件版本太旧，收不了附带的文件；请先升级插件再开始", uncertain=False) from exc
             raise
         if inputs:
             receipt = delivery_receipt(result, inputs) if isinstance(result, dict) and result.get("team_id", team.id) == team.id else None
             if not receipt:
-                raise TeamsError(502, "未收到可核对的逐份材料回执，请核实原看板，不要另开任务")
+                raise TeamsError(502, "没收到附带文件的交付回执，请先看看原来的看板，不要另开任务")
             if receipt["state"] == "blocked":
                 names = "、".join(x["name"] for x in receipt["missing"])
-                raise TeamsError(409, f"材料未交齐，成员未开工。未收到：{names}。请到协作台补件或明确忽略。")
+                raise TeamsError(409, f"附带的文件没交齐，成员还没开工。没收到：{names}。请到协作台补传，或选择不用它。")
         if not isinstance(result, dict) or not result.get("board") or result.get("team_id", team.id) != team.id:
             raise TeamsError(502, "Hermes 未返回启动看板")
     except TeamsError as exc:

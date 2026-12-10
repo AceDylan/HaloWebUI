@@ -7,11 +7,12 @@
 	export let receipt: NonNullable<Team['input_receipt']>;
 	const dispatch = createEventDispatcher<{ repaired: void }>();
 	const reasons: Record<string, string> = {
-		missing: '文件不可读或已移走',
-		size: '超过 100 MiB',
-		copy: '复制失败'
+		missing: '原文件已经找不到',
+		size: '超过 100 MB',
+		copy: '复制时出错'
 	};
 	let picks: Record<number, { file?: File; omit?: boolean }> = {};
+	const inputs: Record<number, HTMLInputElement> = {};
 	let busy = false,
 		destroyed = false,
 		saving = false;
@@ -22,7 +23,7 @@
 	$: ready = rows.length > 0 && rows.every((r) => picks[r.slot]?.file || picks[r.slot]?.omit);
 	function set(slot: number, value: { file?: File; omit?: boolean }) {
 		if (value.file && value.file.size > 100 * 1024 * 1024) {
-			toast.error('单份材料不能超过 100 MiB');
+			toast.error('单个文件不能超过 100 MB');
 			value = {};
 		}
 		picks = { ...picks, [slot]: value };
@@ -39,7 +40,7 @@
 				const file = picks[row.slot]?.file;
 				if (file) {
 					const upload = await uploadFileReliably(token, file, { process: false });
-					if (!upload.file?.id) throw new Error('补传没有返回有效文件');
+					if (!upload.file?.id) throw new Error('文件没有传上去，请再试一次');
 					replacements[row.slot] = upload.file.id;
 				} else if (picks[row.slot]?.omit) replacements[row.slot] = null;
 				else return;
@@ -48,7 +49,7 @@
 			saving = true;
 			await repairTeamInputs(token, teamId, key, replacements);
 			if (destroyed) return;
-			toast.success('材料清单已更新，批准后才会重新检查并开工');
+			toast.success('已更新附带的文件，批准后开工');
 			dispatch('repaired');
 		} catch (error) {
 			if (!destroyed)
@@ -60,38 +61,62 @@
 </script>
 
 <section
-	class="tm-panel my-3 space-y-3 rounded-lg border border-amber-500/40 p-3 text-sm"
-	aria-label="协作材料交付回执"
+	class="space-y-3 rounded-xl border border-amber-500/20 bg-amber-500/[0.07] px-4 py-3 text-xs text-amber-900 dark:text-amber-100"
+	aria-label="没交齐的附带文件"
+	data-team-input-repair
 >
-	<strong>材料未交齐，成员未开工</strong>
-	<p>
-		本次确认交付 0 / {receipt.expected} 份。请为以下每项选择替代文件，或明确忽略。其他材料保留，重新批准时会全部核对。
-	</p>
-	{#each rows as row (row.slot)}
-		<div class="space-y-1">
-			<div>{row.slot + 1}. {row.name} · {reasons[row.reason] ?? '未交付'}</div>
-			<label class="block"
-				>补传
-				{#key !!picks[row.slot]?.omit}
-					<input
-						type="file"
-						disabled={busy}
-						on:change={(e) => set(row.slot, { file: e.currentTarget.files?.[0] })}
-					/>
-				{/key}
-			</label>
-			<label
-				><input
-					type="checkbox"
+	<div>
+		<div class="text-sm font-medium">附带的文件没交齐，成员还没开工</div>
+		<p class="mt-1 leading-5">
+			{receipt.expected} 个文件里有 {rows.length} 个没收到。逐个补传，或选择不用它；保存后再批准就会开工。
+		</p>
+	</div>
+	<ul class="space-y-2">
+		{#each rows as row (row.slot)}
+			{@const pick = picks[row.slot]}
+			<li class="flex flex-wrap items-center gap-x-3 gap-y-2">
+				<span class="min-w-0 flex-1 basis-48">
+					<span class="block truncate font-medium" title={row.name}>{row.name}</span>
+					<span class="block truncate opacity-80"
+						>{pick?.file
+							? `换成：${pick.file.name}`
+							: pick?.omit
+								? '这次不用它'
+								: (reasons[row.reason] ?? '没有收到')}</span
+					>
+				</span>
+				<input
+					bind:this={inputs[row.slot]}
+					type="file"
+					class="hidden"
 					disabled={busy}
-					checked={!!picks[row.slot]?.omit}
-					on:change={(e) => set(row.slot, { omit: e.currentTarget.checked })}
-				/> 明确忽略这份材料</label
-			>
-			{#if picks[row.slot]?.file}<span>将使用：{picks[row.slot].file?.name}</span>{/if}
-		</div>
-	{/each}
-	<button type="button" class="tm-btn-ghost" disabled={busy || !ready} on:click={apply}>
-		{busy ? '正在处理…' : '保存材料选择（不启动）'}
+					on:change={(e) => {
+						const file = e.currentTarget.files?.[0];
+						if (file) set(row.slot, { file });
+						e.currentTarget.value = '';
+					}}
+				/>
+				<button
+					type="button"
+					class="tm-btn-ghost"
+					disabled={busy}
+					aria-label={`补传 ${row.name}`}
+					on:click={() => inputs[row.slot]?.click()}>{pick?.file ? '重新选择' : '补传文件'}</button
+				>
+				<label class="inline-flex cursor-pointer select-none items-center gap-2">
+					<input
+						type="checkbox"
+						class="size-3.5 rounded accent-sky-600"
+						disabled={busy}
+						checked={!!pick?.omit}
+						on:change={(e) => set(row.slot, { omit: e.currentTarget.checked })}
+					/>
+					<span>不用它</span>
+				</label>
+			</li>
+		{/each}
+	</ul>
+	<button type="button" class="tm-btn-ghost" disabled={busy || !ready} on:click={apply} data-team-input-save>
+		{busy ? '正在保存…' : '保存'}
 	</button>
 </section>

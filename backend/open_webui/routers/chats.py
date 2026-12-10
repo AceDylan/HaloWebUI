@@ -36,7 +36,7 @@ from open_webui.constants import ERROR_MESSAGES
 from open_webui.env import SRC_LOG_LEVELS, FOLDER_MAX_ITEM_COUNT
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 
 
@@ -499,7 +499,7 @@ async def import_chats_batch(
     total = len(form_data.items)
 
     if form_data.mode == "replace" and form_data.source_scope == "folder":
-        raise HTTPException(422, detail="项目备份只含部分对话，请用合并模式导入。")
+        raise HTTPException(422, detail="分组备份只含部分对话，请用合并模式导入。")
     if not total or (form_data.skipped_count and not form_data.allow_partial):
         raise HTTPException(422, detail="没有可导入的对话，或尚未确认跳过无效条目。")
     invalid = [i + 1 for i, item in enumerate(form_data.items) if not valid_chat(item.chat)]
@@ -677,8 +677,7 @@ async def get_user_pinned_chats(user=Depends(get_verified_user)):
 ############################
 
 
-@router.get("/backup")
-def export_chat_backup(user=Depends(get_verified_user)):
+def export_chat_backup(user) -> dict:
     from open_webui.models.bookmarks import MessageBookmark
     from open_webui.models.chats import Chat
     from open_webui.internal.db import get_db
@@ -687,6 +686,12 @@ def export_chat_backup(user=Depends(get_verified_user)):
         chats = db.query(Chat).filter_by(user_id=user.id).order_by(Chat.updated_at.desc()).all()
         marks = db.query(MessageBookmark).filter_by(user_id=user.id).all()
         return encode_native_backup(user.id, chats, marks)
+
+
+@router.get("/backup")
+def get_chat_backup(user=Depends(get_verified_user)):
+    # Every chat in one answer: encode it here, in the worker thread, not on the event loop.
+    return JSONResponse(export_chat_backup(user))
 
 
 @router.get("/all", response_model=list[ChatResponse])

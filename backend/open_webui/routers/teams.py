@@ -529,10 +529,10 @@ async def repair_team_inputs(team_id: str, form: RepairInputsForm, user=Depends(
     meta = team.meta or {}
     receipt = meta.get("input_receipt") or {}
     if team.status != "start_failed" or receipt.get("state") != "blocked" or meta.get("input_receipt_key") != form.key:
-        raise HTTPException(status_code=409, detail="材料回执已变化，请刷新后重试")
+        raise HTTPException(status_code=409, detail="这份清单已经变了，请刷新后再试")
     slots = {row["slot"] for row in receipt["missing"]}
     if set(form.replacements) != slots:
-        raise HTTPException(status_code=400, detail="只能补齐或明确忽略本次回执标出的每一项")
+        raise HTTPException(status_code=400, detail="每一份没收到的文件都要补传，或选择不用它")
     inputs = []
     for idx, old in enumerate(meta["inputs"]):
         if idx not in slots:
@@ -540,7 +540,7 @@ async def repair_team_inputs(team_id: str, form: RepairInputsForm, user=Depends(
         elif (fid := form.replacements[idx]) is not None:
             new = input_files([fid], user)
             if len(new) != 1:
-                raise HTTPException(status_code=404, detail="补传材料不可用，请重新选择自己的文件")
+                raise HTTPException(status_code=404, detail="补传的文件用不了，请重新选择")
             inputs.extend(new)
     # No remote call: return to approval, even for a scheduled/manual auto-start team.
     updated = AgentTeams.update(team.id, user.id, expect_status=("start_failed",), expect_input_receipt_key=form.key,
@@ -548,7 +548,7 @@ async def repair_team_inputs(team_id: str, form: RepairInputsForm, user=Depends(
                                             **({"tg_plan_revision": uuid.uuid4().hex} if meta.get("tg_plan_revision") else {})},
                                 status="plan_ready", error=None)
     if not updated:
-        raise HTTPException(status_code=409, detail="材料回执已变化，请刷新后重试")
+        raise HTTPException(status_code=409, detail="这份清单已经变了，请刷新后再试")
     return public_team(updated)
 
 

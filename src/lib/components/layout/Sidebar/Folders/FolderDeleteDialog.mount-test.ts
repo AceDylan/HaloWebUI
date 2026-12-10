@@ -46,11 +46,11 @@ describe('reviewing a folder deletion', () => {
 		expect(document.querySelector('[role="alert"]')?.textContent).toBe('offline');
 		expect(button('Delete permanently').disabled).toBe(true);
 		api.getFolderDeletePreview.mockResolvedValueOnce(sample);
-		button('Reload preview').click();
+		button('Check again').click();
 		await wait();
-		expect(document.body.textContent).toContain('7 chats in total, including 4 in subfolders');
-		expect(document.body.textContent).toContain('5 visible in folder lists; 2 hidden');
-		button('Export chats first').click();
+		expect(document.body.textContent).toContain('3 subfolders and the 7 chats in them');
+		expect(document.body.textContent).toContain('2 of them are not shown');
+		button('Export these chats first').click();
 		await wait();
 		expect(download).toHaveBeenCalledWith(sample.revision);
 		expect(api.deleteReviewedFolder).not.toHaveBeenCalled();
@@ -79,7 +79,7 @@ describe('reviewing a folder deletion', () => {
 		await mount();
 		localStorage.token = 'new-account';
 		button('Delete permanently').click();
-		button('Export chats first').click();
+		button('Export these chats first').click();
 		await wait();
 		expect(api.deleteReviewedFolder).not.toHaveBeenCalled();
 		expect(download).not.toHaveBeenCalled();

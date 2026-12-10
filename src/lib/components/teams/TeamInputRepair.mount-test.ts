@@ -41,7 +41,7 @@ it('requires a choice for every missing material and only saves those slots with
 			}
 		}
 	});
-	const btn = document.querySelector('button') as HTMLButtonElement;
+	const btn = document.querySelector('[data-team-input-save]') as HTMLButtonElement;
 	const check = document.querySelector('input[type=checkbox]') as HTMLInputElement;
 	expect(btn.disabled).toBe(true);
 	check.checked = true;

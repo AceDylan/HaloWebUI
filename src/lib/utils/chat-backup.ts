@@ -5,12 +5,15 @@ const obj = (v: unknown): v is Record<string, unknown> =>
 	!!v && typeof v === 'object' && !Array.isArray(v);
 const stamp = (v: unknown) =>
 	typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 && v <= 253402300799;
-const validMessage = (v: unknown) => obj(v) && typeof v.role === 'string';
+// A real conversation can hold a leftover reply stub that never got a role; it must not cost the
+// whole conversation. Keep in step with valid_chat in backend/open_webui/utils/chat_backup.py.
+const areMessages = (rows: unknown[]) =>
+	rows.every(obj) && rows.some((m) => typeof (m as Record<string, unknown>).role === 'string');
 const validChat = (c: unknown) =>
 	obj(c) &&
 	(obj(c.history) && obj(c.history.messages)
-		? Object.values(c.history.messages).every(validMessage)
-		: Array.isArray(c.messages) && c.messages.length > 0 && c.messages.every(validMessage));
+		? !Object.keys(c.history.messages).length || areMessages(Object.values(c.history.messages))
+		: Array.isArray(c.messages) && areMessages(c.messages));
 
 export type ImportItem = {
 	chat: Record<string, unknown>;

@@ -11,6 +11,7 @@ from open_webui.internal.db import get_db
 from open_webui.models.bookmarks import MessageBookmarks
 from open_webui.models.chats import Chat, ChatForm, Chats
 from open_webui.routers.chats import ChatBatchImportForm, export_chat_backup, import_chats_batch
+from open_webui.models.tags import Tag
 from open_webui.tasks import chat_tasks
 
 
@@ -143,3 +144,20 @@ def test_replace_honors_delete_permission_but_merge_remains_available():
         restore(user, items, delete_permission=False)
     assert exc.value.status_code == 403 and Chats.get_chat_by_id(cid)
     assert restore(user, items, mode="merge", delete_permission=False).imported == 1
+
+
+def test_a_reply_stub_without_a_role_and_the_names_of_tags_survive_a_restore():
+    user = owner()
+    cid, mid = seed(user)
+    with get_db() as db:
+        row = db.get(Chat, cid)
+        chat = deepcopy(row.chat)
+        chat["history"]["messages"]["stub"] = {"content": "late", "done": True, "timestamp": None}
+        row.chat, row.meta = chat, {"tags": ["api_网关"]}
+        db.add(Tag(id="api_网关", name="API 网关", user_id=user.id))
+        db.add(Tag(id="unused", name="Unused", user_id=user.id))
+        db.commit()
+    assert restore(user, export_chat_backup(user)["chats"]).imported == 1
+    assert set(Chats.get_chat_by_id(cid).chat["history"]["messages"]) == {mid, "stub"}
+    with get_db() as db:
+        assert [t.name for t in db.query(Tag).filter_by(user_id=user.id)] == ["API 网关"]

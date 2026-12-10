@@ -580,6 +580,11 @@
 			registryError = `${error?.message ?? error}`;
 		}
 	};
+	// 材料没交齐: the repair panel says what is missing and what to do, so it replaces the error box.
+	$: needsInputs =
+		team?.status === 'start_failed' &&
+		team.input_receipt?.state === 'blocked' &&
+		!!team.input_receipt.key;
 	$: if (!metaRequested && team && ['planning', 'plan_ready', 'start_failed'].includes(team.status))
 		loadMeta();
 
@@ -848,13 +853,24 @@
 				</div>
 			{/if}
 			{#if team?.inputs?.length}
-				<details class="dk-row text-sm" data-team-input-list>
-					<summary class="cursor-pointer">
-						{team.input_receipt?.state === 'delivered' ? `成员工作区已收 ${team.input_receipt.received} / ${team.input_receipt.expected} 份材料` :
-						  team.input_receipt?.state === 'blocked' ? `材料尚未交付（0 / ${team.input_receipt.expected}）` :
-						  `计划携带 ${team.inputs.length} 份材料（未核实交付）`}
+				<details class="dk-row text-xs text-gray-500 dark:text-gray-400" data-team-input-list>
+					<summary class="cursor-pointer select-none hover:text-gray-800 dark:hover:text-gray-200">
+						附带 {team.inputs.length} 个文件{team.input_receipt?.state === 'delivered'
+							? ' · 成员已收到'
+							: team.input_receipt?.state === 'blocked'
+								? ' · 还没交给成员'
+								: ''}
 					</summary>
-					<ol class="ml-5 list-decimal">{#each team.inputs as name}<li class="break-all">{name}</li>{/each}</ol>
+					<ul class="mt-2 flex flex-wrap gap-1.5">
+						{#each team.inputs as name, i (i)}
+							<li
+								class="max-w-full truncate rounded-full bg-gray-500/10 px-2.5 py-0.5 text-gray-700 dark:text-gray-200"
+								title={name}
+							>
+								{name}
+							</li>
+						{/each}
+					</ul>
 				</details>
 			{/if}
 			{#if team && team.status !== 'running'}
@@ -970,7 +986,7 @@
 						<span class="tm-shimmer font-medium">正在启动成员…</span>
 					</section>
 				{/if}
-				{#if team.error}
+				{#if team.error && !needsInputs}
 					<div
 						class="whitespace-pre-wrap break-words rounded-2xl border border-red-500/20 bg-red-500/[0.06] px-4 py-3 text-sm text-red-800 dark:text-red-200"
 						role="alert"
@@ -991,7 +1007,7 @@
 				{#if team.status === 'cancelled'}
 					<div class="text-sm text-gray-500">这个协作任务已取消，没有执行任何成员。</div>
 				{/if}
-				{#if team.status === 'start_failed' && team.input_receipt?.state === 'blocked' && team.input_receipt.key}
+				{#if needsInputs && team.input_receipt}
 					{#key `${team.id}:${team.input_receipt.key}`}
 						<TeamInputRepair teamId={team.id} receipt={team.input_receipt} on:repaired={restart} />
 					{/key}

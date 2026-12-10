@@ -25,7 +25,7 @@ from open_webui.constants import ERROR_MESSAGES
 
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status, Request
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 
 
 from open_webui.utils.auth import get_admin_user, get_verified_user
@@ -441,7 +441,7 @@ def export_folder_chats(id: str, expected_revision: Optional[str] = None, user=D
         raise _scope_changed()
     if backup is None:
         raise _folder_not_found()
-    return backup
+    return JSONResponse(backup)
 
 
 def _delete_folder(request: Request, id: str, user, expected_revision: Optional[str] = None):

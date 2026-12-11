@@ -49,6 +49,7 @@ from open_webui.routers.images import (
 from open_webui.routers.retrieval import search_web as _search_web
 from open_webui.utils.access_control import has_access, has_permission
 from open_webui.utils.error_handling import build_error_detail
+from open_webui.utils.memory_index import find_memories, index_memory, unindex_memory
 from open_webui.utils.skill_runtime import (
     SkillRuntimeError,
     execute_skill_entrypoint,
@@ -1102,58 +1103,17 @@ def get_builtin_tools(
             if not memory:
                 raise RuntimeError("Failed to create memory")
 
-            VECTOR_DB_CLIENT.upsert(
-                collection_name=f"user-memory-{user.id}",
-                items=[
-                    {
-                        "id": memory.id,
-                        "text": memory.content,
-                        "vector": request.app.state.EMBEDDING_FUNCTION(
-                            memory.content, user=user
-                        ),
-                        "metadata": {"created_at": memory.created_at},
-                    }
-                ],
-            )
-
+            index_memory(request, user, memory)
             return memory.model_dump()
 
         async def search_memories(query: str, k: int = 3) -> dict:
             limit = max(1, min(int(k or 3), 10))
-            result = (
-                VECTOR_DB_CLIENT.search(
-                    collection_name=f"user-memory-{user.id}",
-                    vectors=[
-                        request.app.state.EMBEDDING_FUNCTION(str(query), user=user)
-                    ],
-                    limit=limit,
-                )
-                if Memories.user_has_memories(user.id)
-                else None
-            )
-            if result is None:
-                return {
-                    "ids": [[]],
-                    "documents": [[]],
-                    "metadatas": [[]],
-                    "distances": [[]],
-                }
-            if hasattr(result, "model_dump"):
-                return result.model_dump()
-            if hasattr(result, "dict"):
-                return result.dict()
-            return result
+            return find_memories(request, user, str(query), limit)
 
         async def forget_memory(memory_id: str) -> bool:
             ok = Memories.delete_memory_by_id_and_user_id(memory_id, user.id)
             if ok:
-                try:
-                    VECTOR_DB_CLIENT.delete(
-                        collection_name=f"user-memory-{user.id}",
-                        ids=[memory_id],
-                    )
-                except Exception:
-                    pass
+                unindex_memory(user.id, memory_id)
             return bool(ok)
 
         tools["add_memory"] = {

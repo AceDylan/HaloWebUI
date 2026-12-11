@@ -6,6 +6,7 @@ from typing import Optional
 from open_webui.models.memories import Memories, MemoryModel
 from open_webui.retrieval.vector.connector import VECTOR_DB_CLIENT
 from open_webui.utils.auth import get_verified_user
+from open_webui.utils.memory_index import find_memories, index_memory, unindex_memory
 from open_webui.env import SRC_LOG_LEVELS
 
 
@@ -13,15 +14,6 @@ log = logging.getLogger(__name__)
 log.setLevel(SRC_LOG_LEVELS["MODELS"])
 
 router = APIRouter()
-
-
-def _empty_memory_search_result() -> dict:
-    return {
-        "ids": [[]],
-        "documents": [[]],
-        "metadatas": [[]],
-        "distances": [[]],
-    }
 
 
 @router.get("/ef")
@@ -60,19 +52,9 @@ async def add_memory(
 ):
     memory = Memories.insert_new_memory(user.id, form_data.content)
 
-    VECTOR_DB_CLIENT.upsert(
-        collection_name=f"user-memory-{user.id}",
-        items=[
-            {
-                "id": memory.id,
-                "text": memory.content,
-                "vector": request.app.state.EMBEDDING_FUNCTION(
-                    memory.content, user=user
-                ),
-                "metadata": {"created_at": memory.created_at},
-            }
-        ],
-    )
+    if memory is None:
+        raise HTTPException(status_code=500, detail="Failed to save memory")
+    index_memory(request, user, memory)
 
     return memory
 
@@ -91,29 +73,8 @@ class QueryMemoryForm(BaseModel):
 async def query_memory(
     request: Request, form_data: QueryMemoryForm, user=Depends(get_verified_user)
 ):
-    # The chat asks before every message while memory is on. With nothing
-    # saved there is nothing to find, and embedding the question would load
-    # the embedding model first (about 10 s on the first message after a
-    # restart).
-    if not Memories.user_has_memories(user.id):
-        return _empty_memory_search_result()
-    try:
-        results = VECTOR_DB_CLIENT.search(
-            collection_name=f"user-memory-{user.id}",
-            vectors=[request.app.state.EMBEDDING_FUNCTION(form_data.content, user=user)],
-            limit=form_data.k,
-        )
-    except Exception as e:
-        log.exception("Memory query failed for user %s: %s", user.id, e)
-        return _empty_memory_search_result()
-
-    if results is None:
-        return _empty_memory_search_result()
-    if hasattr(results, "model_dump"):
-        return results.model_dump()
-    if hasattr(results, "dict"):
-        return results.dict()
-    return results
+    # The chat asks before every message while memory is on.
+    return find_memories(request, user, form_data.content, form_data.k or 1)
 
 
 ############################
@@ -185,22 +146,7 @@ async def update_memory_by_id(
         raise HTTPException(status_code=404, detail="Memory not found")
 
     if form_data.content is not None:
-        VECTOR_DB_CLIENT.upsert(
-            collection_name=f"user-memory-{user.id}",
-            items=[
-                {
-                    "id": memory.id,
-                    "text": memory.content,
-                    "vector": request.app.state.EMBEDDING_FUNCTION(
-                        memory.content, user=user
-                    ),
-                    "metadata": {
-                        "created_at": memory.created_at,
-                        "updated_at": memory.updated_at,
-                    },
-                }
-            ],
-        )
+        index_memory(request, user, memory)
 
     return memory
 
@@ -215,9 +161,7 @@ async def delete_memory_by_id(memory_id: str, user=Depends(get_verified_user)):
     result = Memories.delete_memory_by_id_and_user_id(memory_id, user.id)
 
     if result:
-        VECTOR_DB_CLIENT.delete(
-            collection_name=f"user-memory-{user.id}", ids=[memory_id]
-        )
+        unindex_memory(user.id, memory_id)
         return True
 
     return False

@@ -1,0 +1,92 @@
+"""A person's saved memories and their vector index.
+
+The memory table is what counts; the index only ranks memories by how close they are to a
+question. An instance without an embedding model cannot build the index: saving, changing
+and deleting a memory still work there, and a search answers with the latest memories
+instead of none, so what was saved is used in later chats.
+"""
+
+import logging
+
+from open_webui.env import SRC_LOG_LEVELS
+from open_webui.models.memories import Memories
+from open_webui.retrieval.vector.connector import VECTOR_DB_CLIENT
+
+log = logging.getLogger(__name__)
+log.setLevel(SRC_LOG_LEVELS["MODELS"])
+
+# Memories are one-line notes: this many fit in a prompt without ranking them.
+RECENT_LIMIT = 20
+
+
+def _collection(user_id: str) -> str:
+    return f"user-memory-{user_id}"
+
+
+def _embed(request, text: str, user):
+    return request.app.state.EMBEDDING_FUNCTION(text, user=user)
+
+
+def index_memory(request, user, memory) -> bool:
+    """Add or replace one memory in the index; False when it could not be indexed."""
+    metadata = {"created_at": memory.created_at, "updated_at": memory.updated_at}
+    try:
+        VECTOR_DB_CLIENT.upsert(
+            collection_name=_collection(user.id),
+            items=[
+                {
+                    "id": memory.id,
+                    "text": memory.content,
+                    "vector": _embed(request, memory.content, user),
+                    "metadata": metadata,
+                }
+            ],
+        )
+        return True
+    except Exception as e:
+        log.warning("Memory %s saved but not indexed: %s", memory.id, e)
+        return False
+
+
+def unindex_memory(user_id: str, memory_id: str) -> None:
+    try:
+        VECTOR_DB_CLIENT.delete(collection_name=_collection(user_id), ids=[memory_id])
+    except Exception as e:
+        log.warning("Memory %s deleted but still indexed: %s", memory_id, e)
+
+
+def _recent(user_id: str) -> dict:
+    memories = sorted(
+        Memories.get_memories_by_user_id(user_id) or [],
+        key=lambda m: m.updated_at or m.created_at or 0,
+        reverse=True,
+    )[:RECENT_LIMIT]
+    return {
+        "ids": [[m.id for m in memories]],
+        "documents": [[m.content for m in memories]],
+        "metadatas": [
+            [{"created_at": m.created_at, "updated_at": m.updated_at} for m in memories]
+        ],
+        "distances": [[]],
+    }
+
+
+def find_memories(request, user, query: str, limit: int) -> dict:
+    """The ``limit`` memories closest to ``query``; the latest ones when the index has no answer."""
+    # With nothing saved there is nothing to find, and embedding the question would load
+    # the embedding model first (about 10 s on the first message after a restart).
+    if not Memories.user_has_memories(user.id):
+        return {"ids": [[]], "documents": [[]], "metadatas": [[]], "distances": [[]]}
+    try:
+        result = VECTOR_DB_CLIENT.search(
+            collection_name=_collection(user.id),
+            vectors=[_embed(request, query, user)],
+            limit=limit,
+        )
+        if hasattr(result, "model_dump"):
+            result = result.model_dump()
+        if result and (result.get("ids") or [[]])[0]:
+            return result
+    except Exception as e:
+        log.warning("Memory search for user %s uses the latest memories: %s", user.id, e)
+    return _recent(user.id)

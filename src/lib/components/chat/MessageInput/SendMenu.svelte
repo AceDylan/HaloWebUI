@@ -21,7 +21,7 @@
 		type="button"
 		class="text-gray-400 hover:text-gray-600 dark:hover:text-gray-300
 			   transition p-1 rounded-full opacity-0 group-hover:opacity-100
-			   focus:opacity-100"
+			   focus:opacity-100 halo-touch-reveal"
 		aria-label={$i18n.t('Send options')}
 	>
 		<svg
@@ -56,7 +56,7 @@
 			>
 				<span>{$i18n.t('Send')}</span>
 				<kbd
-					class="text-2xs text-gray-400 bg-gray-100 dark:bg-gray-700 px-1.5 py-0.5 rounded font-mono"
+					class="halo-touch-hide text-2xs text-gray-400 bg-gray-100 dark:bg-gray-700 px-1.5 py-0.5 rounded font-mono"
 					>Enter</kbd
 				>
 			</DropdownMenu.Item>
@@ -89,15 +89,15 @@
 			>
 				<span>{$i18n.t('New Chat')}</span>
 				<kbd
-					class="text-2xs text-gray-400 bg-gray-100 dark:bg-gray-700 px-1.5 py-0.5 rounded font-mono"
+					class="halo-touch-hide text-2xs text-gray-400 bg-gray-100 dark:bg-gray-700 px-1.5 py-0.5 rounded font-mono"
 					>⌘⇧↵</kbd
 				>
 			</DropdownMenu.Item>
 
-			<hr class="border-black/5 dark:border-white/5 my-1" />
+			<hr class="halo-touch-hide border-black/5 dark:border-white/5 my-1" />
 
 			<!-- 快捷键提示 -->
-			<div class="px-3 py-2 text-2xs text-gray-400 dark:text-gray-500 space-y-1">
+			<div class="halo-touch-hide px-3 py-2 text-2xs text-gray-400 dark:text-gray-500 space-y-1">
 				<div class="flex justify-between">
 					<span>{$i18n.t('New line')}</span>
 					<kbd class="font-mono">Shift + Enter</kbd>

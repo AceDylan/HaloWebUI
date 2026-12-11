@@ -1,6 +1,7 @@
 // 精答 run page: the relay of steps, the assistant introduced (new / upgraded, with its prompt
 // and the undo), the answer streaming from the socket, retry, and the hand-offs afterwards.
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { get } from 'svelte/store';
 import { installDominoDom } from '$lib/test-support/domino-dom';
 
 installDominoDom('http://localhost/answer/chat1');
@@ -238,7 +239,13 @@ describe('AnswerRun', () => {
 		(target.querySelector('[data-answer-show-prompt]') as any).click();
 		await until(() => !!target.querySelector('[data-answer-prompt]'));
 		expect(text(target, '[data-answer-prompt]')).toContain('合同审查律师');
+		// a family member who can't open the assistant manager gets no link to it
+		expect(target.querySelector('[data-answer-edit]')).toBeFalsy();
+		const previousUser = get(stores.user);
+		stores.user.set({ role: 'admin', id: 'u1' } as never);
+		await until(() => !!target.querySelector('[data-answer-edit]'));
 		expect(target.querySelector('[data-answer-edit]')!.getAttribute('href')).toBe('/workspace/models/edit?id=answer-1');
+		stores.user.set(previousUser as never);
 
 		emit({ kind: 'delta', chatId: 'chat1', runId: 'm1', v: 3, offset: 0, text: '押金**退还期限**' });
 		emit({ kind: 'delta', chatId: 'chat1', runId: 'm1', v: 4, offset: 10, text: '要写清。' });

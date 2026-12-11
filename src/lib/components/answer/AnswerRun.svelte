@@ -80,6 +80,9 @@
 	// the floating dock's height: the scroller keeps that much room under the last lines
 	let dockHeight = 0;
 
+	// The 「在「助手」里编辑」 link opens the assistant manager: only for those who may open it.
+	$: mayManageAssistants =
+		$user?.role === 'admin' || !!($user?.permissions as any)?.workspace?.models;
 	$: delivered = Boolean(run?.origin?.chatId && run.status === 'done' && detail?.report?.run_id === run.id && detail.report?.message_id);
 	$: awaitingDelivery = Boolean(run?.origin?.chatId && run.status === 'done' && !delivered);
 	$: deliveryLabel = delivered ? '已完成 · 已送达' : awaitingDelivery ? '已完成 · 待送达' : '';
@@ -663,7 +666,7 @@
 								<p class="text-xs text-amber-600 dark:text-amber-300" title={run.plan.error}>调度出错：{run.plan.error}</p>
 							{/if}
 						</div>
-						{#if assistant.system || canRevert || (assistant.saved && assistant.action !== 'direct')}
+						{#if assistant.system || canRevert || (assistant.saved && assistant.action !== 'direct' && mayManageAssistants)}
 							<div class="flex flex-wrap items-center gap-1.5">
 								{#if assistant.system}
 									<button type="button" class="dc-chip" aria-expanded={showPrompt} on:click={() => (showPrompt = !showPrompt)} data-answer-show-prompt
@@ -673,7 +676,7 @@
 								{#if canRevert}
 									<button type="button" class="dc-chip" disabled={busy} on:click={revert} data-answer-revert>撤销这次升级</button>
 								{/if}
-								{#if assistant.saved && assistant.action !== 'direct'}
+								{#if assistant.saved && assistant.action !== 'direct' && mayManageAssistants}
 									<a class="dc-chip" href="/workspace/models/edit?id={encodeURIComponent(assistant.id)}" data-answer-edit>在「助手」里编辑</a>
 								{/if}
 							</div>

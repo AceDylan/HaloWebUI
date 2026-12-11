@@ -162,6 +162,10 @@
 	let searchTimer: ReturnType<typeof setTimeout> | null = null;
 	let library: LibraryAssistant[] = [];
 	let mayCreate = true;
+	// 「管理助手」 opens the assistant manager, which only admins and accounts allowed to manage
+	// models can open: anyone else was sent home from there without a word.
+	$: mayManageAssistants =
+		$user?.role === 'admin' || !!($user?.permissions as any)?.workspace?.models;
 	let loaded = false;
 	let loadError = '';
 	let query = '';
@@ -753,7 +757,9 @@
 					{#if library.length && !chosen}
 						<span class="hidden text-2xs text-gray-400 sm:inline">· 点选可指定作答助手</span>
 					{/if}
-					<a href="/workspace/models" class="ml-auto text-2xs text-gray-400 hover:text-gray-700 dark:hover:text-gray-200">管理助手 →</a>
+					{#if mayManageAssistants}
+						<a href="/workspace/models" class="ml-auto text-2xs text-gray-400 hover:text-gray-700 dark:hover:text-gray-200">管理助手 →</a>
+					{/if}
 				</div>
 				{#if library.length}
 					<div class="flex flex-wrap gap-1.5">
@@ -779,7 +785,9 @@
 					</div>
 				{:else}
 					<p class="text-xs leading-relaxed text-gray-400 dark:text-gray-500">
-						还没有助手。第一次提问时，会按问题的类型新建一位专家助手，以后同类问题都交给它。
+						{mayCreate
+							? '还没有助手。第一次提问时，会按问题的类型新建一位专家助手，以后同类问题都交给它。'
+							: '还没有助手。提问时会临时组合专家来回答，不会保存成助手。'}
 					</p>
 				{/if}
 			</section>

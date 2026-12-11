@@ -2007,6 +2007,30 @@
 													? message.content
 													: renderableMessageError}
 											/>
+											{#if !hermesRecovery && isLastMessage && message?.done && !readOnly}
+												<!-- The card suggests retrying or switching models: the keys to do it sit right here,
+												     not behind the toolbar's regenerate menu. -->
+												<div class="-mt-1 mb-2 flex flex-wrap items-center gap-1.5" data-halo-error-retry>
+													<button
+														type="button"
+														class="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-white px-2.5 py-1 text-xs font-medium text-red-700 transition hover:bg-red-50 dark:border-red-800/40 dark:bg-transparent dark:text-red-200 dark:hover:bg-red-950/40"
+														on:click={() => regenerateResponse(message)}
+													>
+														<RefreshCw class="size-3.5" strokeWidth={2} />
+														{tr('重试', 'Retry')}
+													</button>
+													{#each regenerateModelOptions.slice(0, 2) as candidate (getModelSelectionId(candidate))}
+														<button
+															type="button"
+															class="inline-flex max-w-[12rem] items-center gap-1 rounded-lg border border-gray-200 px-2.5 py-1 text-xs text-gray-700 transition hover:bg-gray-50 dark:border-gray-700 dark:text-gray-200 dark:hover:bg-gray-800"
+															data-halo-error-switch={getModelSelectionId(candidate)}
+															on:click={() => regenerateWithModel(candidate)}
+														>
+															<span class="truncate">{tr('换成 {{name}}', 'Use {{name}}', { name: regenerateModelName(candidate) })}</span>
+														</button>
+													{/each}
+												</div>
+											{/if}
 											{#if hermesRecovery}
 												<HermesErrorRecovery
 													usedModel={hermesUsedModel}

@@ -883,7 +883,7 @@ async def _match(request: Request, user, chat_id: str, ask: dict, call_model) ->
                     notes[seat["id"]] = "没匹配到合适的助手，用通用角色"
         except Exception as exc:
             log.info("discussion %s: dispatcher failed: %s", chat_id, exc)
-            error = f"匹配助手失败（{room._short_error(exc)[:120]}），自动席位用通用角色"
+            error = f"匹配助手失败（{room._user_error(exc, 120)}），自动席位用通用角色"
 
     automatic = [seat["id"] for seat in seats if seat.get("assist") == "auto"]
     first = next((decisions[key] for key in automatic if decisions.get(key)), None)
@@ -956,7 +956,7 @@ async def _plan(request: Request, user, ask: dict, call_model, history: list[dic
     except asyncio.CancelledError:
         raise
     except Exception as exc:
-        reason = "超时" if isinstance(exc, asyncio.TimeoutError) else room._short_error(exc)[:120]
+        reason = "超时" if isinstance(exc, asyncio.TimeoutError) else room._user_error(exc, 120)
         log.info("discussion %s: planning failed: %s", ask.get("id"), reason)
         error = f"主持人没能安排（{reason}），用默认阵容"
         draft = {

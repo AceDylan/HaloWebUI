@@ -475,7 +475,9 @@
 				<TwoStepSignIn />
 			{/if}
 
-			<!-- JWT Token -->
+			<!-- JWT Token: a full sign-in credential, for the admin's scripts only. Family members
+			     have no use for it, and a copied token could be pasted somewhere it shouldn't. -->
+			{#if $user?.role === 'admin'}
 			<div class="glass-item p-4">
 				<div class="text-xs font-medium text-gray-500 dark:text-gray-400 mb-1.5">
 					{$i18n.t('JWT Token')}
@@ -499,11 +501,12 @@
 					</Tooltip>
 				</div>
 			</div>
+			{/if}
 		</div>
 	</section>
 
-	<!-- API Access Section -->
-	{#if $config?.features?.enable_api_key ?? true}
+	<!-- API Access Section (admin only, like the JWT above) -->
+	{#if ($config?.features?.enable_api_key ?? true) && $user?.role === 'admin'}
 	<section class="glass-section p-5 space-y-5">
 		<div class="flex items-center gap-3">
 			<div class="glass-icon-badge bg-emerald-50 dark:bg-emerald-950/30">

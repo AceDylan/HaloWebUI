@@ -6902,9 +6902,7 @@
 			innerError.type === 'api_error' &&
 			('title' in innerError || 'content' in innerError)
 		) {
-			toast.error(
-				`${innerError.title ?? innerError.content ?? $i18n.t('error.title.upstream_service_error_no_status')}`
-			);
+			// shown as the card under the reply; a toast too only said it twice
 			responseMessage.error = innerError;
 			responseMessage.done = true;
 
@@ -6921,15 +6919,18 @@
 		if (isNetworkFailure(innerError)) {
 			// The request never reached the server (offline, server restarting): say
 			// so rather than describing an upstream failure.
-			const content = `${$i18n.t('Network Problem')}: ${innerError.message}`;
-			toast.error(content);
-			responseMessage.error = { content };
+			// The card under the reply says it (with 重试 beside it): no toast on top of it covering
+			// the box, and no browser English ("Failed to fetch", "Load failed") in the words.
+			responseMessage.error = {
+				type: 'network',
+				title: $i18n.t('网络中断了，回复没有送达。请检查网络后点「重试」。'),
+				raw_message: `${innerError?.message ?? ''}`
+			};
 		} else {
 			const errorMessage = extractOpenAIErrorMessage(innerError);
 			const localizedError = buildLocalizedOpenAIError(errorMessage);
 
 			if (localizedError) {
-				toast.error(localizedError.content.split('\n')[0]);
 				responseMessage.error = localizedError;
 			} else {
 				if (errorMessage) {

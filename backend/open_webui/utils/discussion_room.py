@@ -1590,7 +1590,7 @@ class LiveDiscussion:
                         {
                             "status": "waiting",
                             "thinking": False,
-                            "retry": {"n": tries, "of": len(delays), "reason": reason, "until": now_ms() + int(wait * 1000), "error": _short_error(exc)[:160]},
+                            "retry": {"n": tries, "of": len(delays), "reason": reason, "until": now_ms() + int(wait * 1000), "error": _user_error(exc, 160)},
                         }
                     )
                     await self.send("turn", turn=_brief(target, key))
@@ -1638,7 +1638,7 @@ class LiveDiscussion:
             turn["error"] = f"超过 {TURN_TIMEOUT_SECONDS // 60} 分钟没有答完"
         except Exception as exc:  # the model's own failure: this seat sits the round out
             turn["status"] = "error"
-            turn["error"] = _short_error(exc)
+            turn["error"] = _user_error(exc)
         finally:
             turn["endedAt"] = now_ms()
             turn["thinking"] = False
@@ -1715,7 +1715,7 @@ class LiveDiscussion:
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
-                item.update({"status": "error", "error": _short_error(exc)[:160]})
+                item.update({"status": "error", "error": _user_error(exc, 160)})
 
         try:
             await asyncio.gather(*(check(seat, item) for seat, item in zip(seats, items)))
@@ -1789,7 +1789,7 @@ class LiveDiscussion:
                             "model": writer["model"],
                             "name": writer["name"],
                             "imagesDropped": False,
-                            "standIn": {"for": moderator["name"], "reason": reason, "error": _short_error(failure)[:160]},
+                            "standIn": {"for": moderator["name"], "reason": reason, "error": _user_error(failure, 160)},
                         }
                     )
                     log.info("discussion %s: moderator %s failed (%s), %s concludes", self.chat_id, moderator["model"], reason, writer["model"])
@@ -1813,7 +1813,7 @@ class LiveDiscussion:
             conclusion["error"] = f"主持人超过 {TURN_TIMEOUT_SECONDS // 60} 分钟没有写完"
         except Exception as exc:
             conclusion["status"] = "error"
-            conclusion["error"] = _short_error(exc)
+            conclusion["error"] = _user_error(exc)
         finally:
             conclusion["endedAt"] = now_ms()
             conclusion["thinking"] = False
@@ -1844,7 +1844,7 @@ class LiveDiscussion:
             planning["status"] = "stopped"
             raise
         except Exception as exc:
-            planning.update({"status": "error", "error": f"主持人没能安排席位（{_short_error(exc)[:120]}）"})
+            planning.update({"status": "error", "error": f"主持人没能安排席位（{_user_error(exc, 120)}）"})
             raise ValueError(planning["error"]) from exc
         finally:
             planning["endedAt"] = now_ms()
@@ -1875,7 +1875,7 @@ class LiveDiscussion:
             matching.update({"status": "error", "error": f"超过 {MATCH_TIMEOUT_SECONDS} 秒没匹配完，用各自的角色讨论"})
         except Exception as exc:
             log.warning("discussion %s: matching failed: %s", self.chat_id, exc)
-            matching.update({"status": "error", "error": f"匹配助手失败（{_short_error(exc)[:120]}），用各自的角色讨论"})
+            matching.update({"status": "error", "error": f"匹配助手失败（{_user_error(exc, 120)}），用各自的角色讨论"})
         finally:
             matching["endedAt"] = now_ms()
             self.save()
@@ -1905,7 +1905,7 @@ class LiveDiscussion:
             local["error"] = f"超过 {INSPECT_TIMEOUT_SECONDS} 秒没取证完，讨论照常进行"
         except Exception as exc:
             local["status"] = "error"
-            local["error"] = _short_error(exc)[:200]
+            local["error"] = _user_error(exc, 200)
         finally:
             local["endedAt"] = now_ms()
             self.save()
@@ -1949,7 +1949,7 @@ class LiveDiscussion:
             research["error"] = f"超过 {RESEARCH_TIMEOUT_SECONDS} 秒没查完，讨论照常进行"
         except Exception as exc:
             research["status"] = "error"
-            research["error"] = _short_error(exc)
+            research["error"] = _user_error(exc)
         finally:
             research["endedAt"] = now_ms()
             await self.send_state()
@@ -1999,7 +1999,7 @@ class LiveDiscussion:
         except asyncio.TimeoutError:
             entry.update({"status": "error", "error": f"超过 {LOOKUP_TIMEOUT_SECONDS} 秒没查完"})
         except Exception as exc:
-            entry.update({"status": "error", "error": _short_error(exc)[:200]})
+            entry.update({"status": "error", "error": _user_error(exc, 200)})
         finally:
             entry["endedAt"] = now_ms()
             for turn in asking:
@@ -2142,7 +2142,7 @@ class LiveDiscussion:
         except Exception as exc:
             log.exception("discussion %s failed", self.chat_id)
             self.ask["status"] = "error"
-            self.ask["error"] = _short_error(exc)
+            self.ask["error"] = _user_error(exc)
         finally:
             if self.flusher:
                 self.flusher.cancel()
@@ -2187,6 +2187,33 @@ def _brief(target: dict, key: str, with_content: bool = False) -> dict:
 def _short_error(exc: BaseException) -> str:
     text = str(getattr(exc, "detail", None) or exc or exc.__class__.__name__).strip()
     return (text or exc.__class__.__name__)[:300]
+
+
+# What a failure means, in words a family member can act on. The upstream text stays after it,
+# short, for whoever has to look into it.
+_USER_ERROR_RULES = (
+    (re.compile(r"insufficient_quota|billing|quota|余额|欠费|credit", re.I), "模型额度用完了，换个模型或请管理员充值"),
+    (re.compile(r"invalid.?api.?key|incorrect api key|unauthori[sz]ed|\b401\b|api key", re.I), "模型的密钥无效或已过期，请联系管理员"),
+    (re.compile(r"context.?length|too long|maximum context|max_tokens|token limit|超出.*长度", re.I), "内容太长，超出了模型能处理的长度，缩短一些或换个模型"),
+    (re.compile(r"rate.?limit|too many requests|\b429\b|限流|频率", re.I), "请求太频繁，被模型限流了，稍后重试"),
+    (re.compile(r"forbidden|\b403\b|permission", re.I), "没有权限使用这个模型，请联系管理员"),
+    (re.compile(r"model.?not.?found|model[^.]{0,40}does not exist|\b404\b", re.I), "找不到这个模型，可能已下线，换一个试试"),
+    (re.compile(r"overload|capacity|unavailable|bad gateway|\b50[0234]\b|internal server error|繁忙", re.I), "模型服务暂时繁忙，稍后重试"),
+    (re.compile(r"timed? ?out|timeout|connect|reset by peer|server disconnected|broken pipe|\beof\b", re.I), "连不上模型服务（网络或超时），稍后重试"),
+)
+
+
+def _user_error(exc: BaseException, limit: int = 300) -> str:
+    """The error as shown on the page: a Chinese line saying what happened and what to do,
+    then the upstream text in brackets. Unrecognised errors are shown as they came."""
+    raw = _short_error(exc)
+    if isinstance(exc, asyncio.TimeoutError) and raw in ("", "TimeoutError"):
+        return "等模型回复超时了，稍后重试"[:limit]
+    for pattern, label in _USER_ERROR_RULES:
+        if pattern.search(raw):
+            room = max(0, limit - len(label) - 3)
+            return f"{label}（{raw[:room]}）" if room >= 12 else label[:limit]
+    return raw[:limit]
 
 
 TRANSIENT_STATUS = {408, 425, 429, 500, 502, 503, 504, 529}

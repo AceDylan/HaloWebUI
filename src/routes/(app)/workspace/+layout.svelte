@@ -10,38 +10,20 @@
 	import ModeDock from '$lib/components/scifi/ModeDock.svelte';
 	import ModeHero from '$lib/components/starcore/ModeHero.svelte';
 	import { getActiveWorkspaceTab } from '$lib/components/workspace/shell/meta';
+	import { toast } from 'svelte-sonner';
+	import { deniedWorkspaceMessage, deniedWorkspacePage } from '$lib/utils/workspace-access';
 
 	const i18n: Writable<any> = getContext('i18n');
 
 	let loaded = false;
 
 	onMount(async () => {
-		if ($user?.role !== 'admin') {
-			if ($page.url.pathname.includes('/models') && !$user?.permissions?.workspace?.models) {
-				goto('/');
-			} else if (
-				$page.url.pathname.includes('/knowledge') &&
-				!$user?.permissions?.workspace?.knowledge
-			) {
-				goto('/');
-			} else if (
-				$page.url.pathname.includes('/prompts') &&
-				!$user?.permissions?.workspace?.prompts
-			) {
-				goto('/');
-			} else if ($page.url.pathname.includes('/tools') && !$user?.permissions?.workspace?.tools) {
-				goto('/');
-			} else if (
-				$page.url.pathname.includes('/functions') ||
-				$page.url.pathname.includes('/schedules')
-			) {
-				goto('/');
-			} else if (
-				$page.url.pathname.includes('/images') &&
-				!$user?.permissions?.features?.image_generation
-			) {
-				goto('/');
-			}
+		// A page this account can't use: say so, then go home (it used to go home without a word).
+		const denied = deniedWorkspacePage($page.url.pathname, $user);
+		if (denied) {
+			toast.info(deniedWorkspaceMessage(denied));
+			goto('/');
+			return;
 		}
 
 		loaded = true;

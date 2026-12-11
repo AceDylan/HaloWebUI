@@ -1174,7 +1174,7 @@
 										: $i18n.t('Set as default')}
 									class="p-1.5 rounded-lg {defaultModelId === item.value
 										? 'text-amber-500 dark:text-amber-400 bg-amber-50/90 dark:bg-amber-900/20'
-										: 'opacity-0 group-hover/item:opacity-100 text-gray-400 hover:text-amber-500 dark:hover:text-amber-300 hover:bg-amber-50/80 dark:hover:bg-amber-900/15'} cursor-pointer transition-colors duration-150"
+										: 'opacity-0 group-hover/item:opacity-100 halo-touch-reveal text-gray-400 hover:text-amber-500 dark:hover:text-amber-300 hover:bg-amber-50/80 dark:hover:bg-amber-900/15'} cursor-pointer transition-colors duration-150"
 									on:click|stopPropagation={async () => {
 										selectedModelIdx = index;
 										if (userDefaultModelId === item.value) {
@@ -1200,7 +1200,7 @@
 								title={pinnedModelSet.has(item.value) ? $i18n.t('取消置顶') : $i18n.t('置顶模型')}
 								class="p-1.5 rounded-lg {pinnedModelSet.has(item.value)
 									? 'text-blue-500 dark:text-blue-400 bg-blue-50/90 dark:bg-blue-900/20'
-									: 'opacity-0 group-hover/item:opacity-100 text-gray-400 hover:text-blue-500 dark:hover:text-blue-300 hover:bg-blue-50/70 dark:hover:bg-blue-900/15'} cursor-pointer transition-colors duration-150"
+									: 'opacity-0 group-hover/item:opacity-100 halo-touch-reveal text-gray-400 hover:text-blue-500 dark:hover:text-blue-300 hover:bg-blue-50/70 dark:hover:bg-blue-900/15'} cursor-pointer transition-colors duration-150"
 								on:click|stopPropagation={() => {
 									togglePinModel(item.value);
 								}}
@@ -1238,7 +1238,7 @@
 								<a
 									href={getAdminEditHref(item)}
 									title={$i18n.t('编辑模型')}
-									class="p-1.5 rounded-lg opacity-0 group-hover/item:opacity-100 text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700"
+									class="p-1.5 rounded-lg opacity-0 group-hover/item:opacity-100 halo-touch-reveal text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700"
 									on:click|stopPropagation={() => {
 										show = false;
 									}}

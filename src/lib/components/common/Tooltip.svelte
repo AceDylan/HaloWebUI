@@ -17,20 +17,26 @@
 	let tooltipElement;
 	let tooltipInstance;
 
-	// Lazy: only create tippy on first hover, not on mount
-	function initTooltip() {
+	// Lazy: only create tippy on first hover, not on mount.
+	// A finger's tap also fires pointerenter: shown at once, the tip would then stay on screen until
+	// the next tap elsewhere (the 发送 key's tip covering the box). On touch it shows on a long press
+	// instead, and goes when the finger lifts.
+	function initTooltip(event?: PointerEvent | FocusEvent) {
 		if (tooltipInstance || !tooltipElement || !content) return;
+		const byTouch =
+			(event as PointerEvent | undefined)?.pointerType === 'touch' ||
+			(typeof window !== 'undefined' && !!window.matchMedia?.('(hover: none)').matches);
 		tooltipInstance = tippy(tooltipElement, {
 			content: DOMPurify.sanitize(content),
 			placement,
 			allowHTML,
-			touch,
+			touch: touch && byTouch ? ['hold', 500] : touch,
 			...(theme !== '' ? { theme } : { theme: 'dark' }),
 			arrow: false,
 			offset,
 			appendTo: () => document.body,
 			zIndex: 11001,
-			showOnCreate: true,
+			showOnCreate: !byTouch,
 			...tippyOptions
 		});
 	}

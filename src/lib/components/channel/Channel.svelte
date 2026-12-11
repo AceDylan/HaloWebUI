@@ -65,6 +65,8 @@
 				}
 			}
 		} else {
+			// gone, or not open to this account: say so before leaving
+			toast.info('这个频道打不开：可能已被删除，或你还没有加入。');
 			goto('/');
 		}
 	};

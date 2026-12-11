@@ -414,6 +414,7 @@ from open_webui.config import (
     OAUTH_GROUP_DEFAULT_SHARE,
     DEFAULT_USER_ROLE,
     DEFAULT_PROMPT_SUGGESTIONS,
+    shown_prompt_suggestions,
     DEFAULT_MODELS,
     MODEL_ORDER_LIST,
     # WebUI (OAuth)
@@ -2484,7 +2485,9 @@ async def get_app_config(request: Request):
         **(
             {
                 "default_models": "",
-                "default_prompt_suggestions": app.state.config.DEFAULT_PROMPT_SUGGESTIONS,
+                "default_prompt_suggestions": shown_prompt_suggestions(
+                    app.state.config.DEFAULT_PROMPT_SUGGESTIONS
+                ),
                 "user_count": user_count,
                 "tools": {
                     "calling_mode": _get_user_tool_calling_mode(request, user),

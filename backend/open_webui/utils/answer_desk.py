@@ -33,6 +33,7 @@ from open_webui.utils.discussion_room import (
     Search,
     _search_with_progress,
     _short_error,
+    _user_error,
     detect_lang,
     iterate_completion,
     now_ms,
@@ -581,7 +582,7 @@ class LiveAnswer:
             planner = run["planner"]
             log.info("answer %s: dispatch failed (%s), %s answers directly", self.chat_id, exc, planner["model"])
             run["plan"].update(
-                {"status": "error", "action": "direct", "error": _short_error(exc)[:200], "reason": f"调度没成功，直接由 {planner['name']} 回答", "webSearch": False}
+                {"status": "error", "action": "direct", "error": _user_error(exc, 200), "reason": f"调度没成功，直接由 {planner['name']} 回答", "webSearch": False}
             )
             assistant = {"id": planner["model"], "name": planner["name"], "emoji": "", "action": "direct", "saved": True, "base": planner["model"], "baseName": planner["name"]}
         run["plan"]["endedAt"] = now_ms()
@@ -615,7 +616,7 @@ class LiveAnswer:
         except asyncio.TimeoutError:
             local.update({"status": "error", "error": f"超过 {INSPECT_TIMEOUT_SECONDS} 秒没取证完，直接回答"})
         except Exception as exc:
-            local.update({"status": "error", "error": _short_error(exc)[:200]})
+            local.update({"status": "error", "error": _user_error(exc, 200)})
         finally:
             local["endedAt"] = now_ms()
             self.save()
@@ -680,7 +681,7 @@ class LiveAnswer:
         except asyncio.TimeoutError:
             research.update({"status": "error", "error": f"超过 {RESEARCH_TIMEOUT_SECONDS} 秒没查完，直接回答"})
         except Exception as exc:
-            research.update({"status": "error", "error": _short_error(exc)[:200]})
+            research.update({"status": "error", "error": _user_error(exc, 200)})
         finally:
             await self._cancel_task(prefetch)
             research["endedAt"] = now_ms()
@@ -755,7 +756,7 @@ class LiveAnswer:
                     {
                         "status": "waiting",
                         "thinking": False,
-                        "retry": {"n": tries, "of": len(self.retry_delays), "reason": reason, "until": now_ms() + int(wait * 1000), "error": _short_error(exc)[:160]},
+                        "retry": {"n": tries, "of": len(self.retry_delays), "reason": reason, "until": now_ms() + int(wait * 1000), "error": _user_error(exc, 160)},
                     }
                 )
                 self.pending = None
@@ -821,7 +822,7 @@ class LiveAnswer:
         except Exception as exc:
             log.warning("answer %s failed: %s", self.chat_id, exc)
             run["status"] = "error"
-            run["error"] = _short_error(exc)[:300]
+            run["error"] = _user_error(exc, 300)
             if run.get("plan", {}).get("status") == "running":
                 run["plan"].update({"status": "error", "error": run["error"], "endedAt": now_ms()})
             if isinstance(run.get("localInspect"), dict) and run["localInspect"].get("status") == "running":

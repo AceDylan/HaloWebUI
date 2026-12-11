@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Spinner from '$lib/components/common/Spinner.svelte';
 	import { onMount, tick, getContext } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/stores';
@@ -55,9 +56,9 @@
 			if (await loadSharedChat()) {
 				await tick();
 				loaded = true;
-			} else if ($sessionUser) {
-				await goto('/');
 			} else {
+				// signed in or not, a link that no longer works says so (it used to send a signed-in
+				// reader home without a word)
 				notFound = true;
 			}
 		})();
@@ -119,10 +120,7 @@
 
 		void ensureModels(localStorage.token, { reason: 'shared-chat' }).catch(() => {});
 		await chatId.set($page.params.id);
-		chat = await getChatByShareId(localStorage.token, $chatId).catch(async (error) => {
-			await goto('/');
-			return null;
-		});
+		chat = await getChatByShareId(localStorage.token, $chatId).catch(() => null);
 
 		if (chat) {
 			user = await getUserById(localStorage.token, chat.user_id).catch((error) => {
@@ -222,6 +220,19 @@
 		class="h-screen max-h-[100dvh] w-full flex items-center justify-center px-6 text-center text-sm text-gray-500 dark:text-gray-400 bg-white dark:bg-gray-900"
 		data-shared-chat-not-found
 	>
-		{$i18n.t('This shared link is invalid or has been removed.')}
+		<div>
+			<p>{$i18n.t('This shared link is invalid or has been removed.')}</p>
+			{#if $sessionUser}
+				<a href="/" class="mt-3 inline-block text-xs font-medium text-gray-700 underline underline-offset-2 dark:text-gray-200">回到首页</a>
+			{/if}
+		</div>
+	</div>
+{:else}
+	<div
+		class="h-screen max-h-[100dvh] w-full flex items-center justify-center bg-white dark:bg-gray-900"
+		data-shared-chat-loading
+		aria-busy="true"
+	>
+		<Spinner className="size-5 text-gray-400" />
 	</div>
 {/if}

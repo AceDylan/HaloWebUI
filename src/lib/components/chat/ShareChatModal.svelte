@@ -3,7 +3,7 @@
 	import type { Writable } from 'svelte/store';
 	import type { i18n as I18n } from 'i18next';
 	import { toast } from 'svelte-sonner';
-	import { models, config } from '$lib/stores';
+	import { models, config, user } from '$lib/stores';
 	import { deleteSharedChatById, getChatById, shareChatById } from '$lib/apis/chats';
 	import { copyToClipboard } from '$lib/utils';
 	import { findModelByIdentity } from '$lib/utils/model-identity';
@@ -175,7 +175,7 @@
 					<button type="button" class="halo-button halo-button--secondary" disabled={state !== 'idle'} data-share-update
 						on:click={() => change('share')}>{$i18n.t('Update and Copy Link')}</button>
 				{/if}
-				{#if $config?.features.enable_community_sharing}
+				{#if $config?.features.enable_community_sharing && $user?.role === 'admin'}
 					<button type="button" class="halo-button halo-button--secondary" disabled={state !== 'idle'}
 						on:click={() => { shareChat(); show = false; }}>{$i18n.t('Share to Open WebUI Community')}</button>
 				{/if}

@@ -1607,39 +1607,74 @@ DEFAULT_MODELS = PersistentConfig(
     "",
 )
 
+HALO_PROMPT_SUGGESTIONS = (
+    # Everyday asks a family member might start with (the upstream defaults were English
+    # examples: Roman Empire trivia, a CSS sticky header). An admin can change them in settings.
+    [
+        {
+            "title": ["帮我规划周末", "带孩子去哪儿玩"],
+            "content": "这个周末想带孩子出去玩一天，帮我列 3 个适合的安排，写清楚大概花费、路上要多久和要带什么。",
+        },
+        {
+            "title": ["今晚吃什么", "按冰箱里的食材出菜谱"],
+            "content": "我冰箱里有鸡蛋、番茄、土豆和一点猪肉，帮我想 2 道家常菜，写出做法和需要多久。",
+        },
+        {
+            "title": ["帮我写一段话", "给老师或同事的消息"],
+            "content": "帮我写一段礼貌、简短的消息，说明情况并提出请求。我先告诉你要说的内容：",
+        },
+        {
+            "title": ["讲清楚一个概念", "用孩子能听懂的话"],
+            "content": "用小学生能听懂的话，解释一下为什么天空是蓝色的，最后出一道小问题考考我。",
+        },
+        {
+            "title": ["帮我比较一下", "买哪个更划算"],
+            "content": "我想买一样东西，在几款之间犹豫。我把型号和价格发给你，帮我按性价比、口碑和适合谁比较一下，最后给个建议。",
+        },
+        {
+            "title": ["看看这张照片", "说说上面写了什么"],
+            "content": "我发一张照片给你，帮我把上面的文字整理出来，再用一两句话说说重点。",
+        },
+    ]
+)
+
+# The English cards Open WebUI ships (also in DEFAULT_CONFIG, which an instance without a saved
+# config reads). Where the saved list is still exactly those, show the Chinese ones instead; a
+# list an admin edited is left as it is.
+_UPSTREAM_SUGGESTION_TITLES = {
+    "Help me study",
+    "Give me ideas",
+    "Tell me a fun fact",
+    "Show me a code snippet",
+    "Explain options trading",
+    "Overcome procrastination",
+    "Grammar check",
+}
+
+
+def _is_upstream_suggestions(value) -> bool:
+    if not isinstance(value, list) or not value:
+        return False
+    for item in value:
+        title = item.get("title") if isinstance(item, dict) else None
+        first = title[0].strip() if isinstance(title, list) and title else None
+        if first not in _UPSTREAM_SUGGESTION_TITLES:
+            return False
+    return True
+
+
+def shown_prompt_suggestions(value):
+    """The home-page cards to send: the saved list, or the Chinese ones while it is upstream's."""
+    return HALO_PROMPT_SUGGESTIONS if _is_upstream_suggestions(value) else value
+
+
 DEFAULT_PROMPT_SUGGESTIONS = PersistentConfig(
     "DEFAULT_PROMPT_SUGGESTIONS",
     "ui.prompt_suggestions",
-    [
-        {
-            "title": ["Help me study", "vocabulary for a college entrance exam"],
-            "content": "Help me study vocabulary: write a sentence for me to fill in the blank, and I'll try to pick the correct option.",
-        },
-        {
-            "title": ["Give me ideas", "for what to do with my kids' art"],
-            "content": "What are 5 creative things I could do with my kids' art? I don't want to throw them away, but it's also so much clutter.",
-        },
-        {
-            "title": ["Tell me a fun fact", "about the Roman Empire"],
-            "content": "Tell me a random fun fact about the Roman Empire",
-        },
-        {
-            "title": ["Show me a code snippet", "of a website's sticky header"],
-            "content": "Show me a code snippet of a website's sticky header in CSS and JavaScript.",
-        },
-        {
-            "title": [
-                "Explain options trading",
-                "if I'm familiar with buying and selling stocks",
-            ],
-            "content": "Explain options trading in simple terms if I'm familiar with buying and selling stocks.",
-        },
-        {
-            "title": ["Overcome procrastination", "give me tips"],
-            "content": "Could you start by asking me about instances when I procrastinate the most and then give me some suggestions to overcome it?",
-        },
-    ],
+    HALO_PROMPT_SUGGESTIONS,
 )
+if _is_upstream_suggestions(DEFAULT_PROMPT_SUGGESTIONS.value):
+    DEFAULT_PROMPT_SUGGESTIONS.value = HALO_PROMPT_SUGGESTIONS
 
 MODEL_ORDER_LIST = PersistentConfig(
     "MODEL_ORDER_LIST",
@@ -1866,7 +1901,7 @@ ENABLE_ADMIN_CHAT_ACCESS = (
 ENABLE_COMMUNITY_SHARING = PersistentConfig(
     "ENABLE_COMMUNITY_SHARING",
     "ui.enable_community_sharing",
-    os.environ.get("ENABLE_COMMUNITY_SHARING", "True").lower() == "true",
+    os.environ.get("ENABLE_COMMUNITY_SHARING", "False").lower() == "true",
 )
 
 ENABLE_USER_WEBHOOKS = PersistentConfig(

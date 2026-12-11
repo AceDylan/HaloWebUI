@@ -161,6 +161,10 @@ body {
 		visibility: visible !important;
 		opacity: 1 !important;
 	}
+	/* Keyboard hints (Enter, Esc, ⌘⇧↵) mean nothing on a touch screen. */
+	.halo-touch-hide {
+		display: none !important;
+	}
 }
 
 /* Small icon keys (a 16px ×, an 18px switch) get a 40px tap area on touch screens without

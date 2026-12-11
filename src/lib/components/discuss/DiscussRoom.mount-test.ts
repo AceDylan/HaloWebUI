@@ -308,6 +308,9 @@ describe('DiscussRoom', () => {
 		const target = await mount();
 		await until(() => (target.querySelector('[data-discuss-answer]')?.textContent ?? '').includes('Postgres'));
 		expect(target.querySelector('[data-discuss-title]')!.textContent).toBe('数据库选型');
+		const speakBtn = target.querySelector('[data-discuss-conclusion] [data-halo-speak-button]');
+		expect(speakBtn?.className).toContain('max-md:min-h-10');
+		expect(speakBtn?.className).toContain('[@media(hover:none)_and_(pointer:coarse)]:min-h-10');
 		const kinds = [...target.querySelectorAll('.dc-section')].map((el: any) => el.getAttribute('data-kind'));
 		expect(kinds).toEqual(['agree', 'disagree', 'positions']);
 		// 结论配图 above the answer, the conclusion's text untouched

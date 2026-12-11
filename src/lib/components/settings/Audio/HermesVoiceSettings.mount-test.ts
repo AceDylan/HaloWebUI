@@ -197,17 +197,30 @@ describe('HermesVoiceSettings', () => {
 		expect(previewBtn.disabled).toBe(false);
 	});
 
-	it('preserves user edits and shows refresh action on 409 revision conflict', async () => {
-		apiMock.getHermesVoiceConfig.mockResolvedValueOnce(sampleConfig());
-		apiMock.updateHermesVoiceConfig.mockRejectedValueOnce(
-			new AudioApiError('Hermes 的语音配置或上传状态已改变', { status: 409 })
-		);
+	it('preserves user edits across 409 conflict refresh and saves with the new revision', async () => {
+		const updatedServer = sampleConfig({ revision: 'rev-2' });
+		updatedServer.tts.providers.gemini.voice = 'Puck';
+		const savedResult = sampleConfig({ revision: 'rev-3' });
+		savedResult.stt.language = 'zh';
+		savedResult.tts.providers.gemini.voice = 'Puck';
+
+		apiMock.getHermesVoiceConfig
+			.mockResolvedValueOnce(sampleConfig())
+			.mockResolvedValueOnce(updatedServer);
+		apiMock.updateHermesVoiceConfig
+			.mockRejectedValueOnce(new AudioApiError('Hermes 的语音配置或上传状态已改变', { status: 409 }))
+			.mockResolvedValueOnce(savedResult);
 
 		await mount();
 
 		const langInput = target.querySelector('#hermes-stt-language') as HTMLInputElement;
 		langInput.value = 'zh';
 		langInput.dispatchEvent(new Event('input', { bubbles: true }));
+		const sttKeyInput = target.querySelector(
+			'[data-hermes-stt-provider="gemini"] input.password'
+		) as HTMLInputElement;
+		sttKeyInput.value = 'sk-fresh-stt-key';
+		sttKeyInput.dispatchEvent(new Event('input', { bubbles: true }));
 		await tick();
 
 		await expect(app!.save()).rejects.toThrow('已为你保留输入');
@@ -215,6 +228,35 @@ describe('HermesVoiceSettings', () => {
 
 		expect(target.querySelector('[data-hermes-voice-conflict]')).toBeTruthy();
 		expect(langInput.value).toBe('zh');
+		expect(sttKeyInput.value).toBe('sk-fresh-stt-key');
+
+		const refreshBtn = target.querySelector('[data-hermes-voice-refresh]') as HTMLButtonElement;
+		refreshBtn.click();
+		await wait();
+
+		expect(target.querySelector('[data-hermes-voice-conflict]')).toBeFalsy();
+		expect((target.querySelector('#hermes-stt-language') as HTMLInputElement).value).toBe('zh');
+		expect(
+			(target.querySelector('[data-hermes-stt-provider="gemini"] input.password') as HTMLInputElement)
+				.value
+		).toBe('sk-fresh-stt-key');
+		expect((target.querySelector('#hermes-tts-gemini-voice') as HTMLInputElement).value).toBe(
+			'Puck'
+		);
+
+		await app!.save();
+		expect(apiMock.updateHermesVoiceConfig).toHaveBeenCalledTimes(2);
+		expect(apiMock.updateHermesVoiceConfig).toHaveBeenLastCalledWith('admin-token', {
+			revision: 'rev-2',
+			stt: {
+				language: 'zh',
+				providers: {
+					gemini: {
+						api_key: 'sk-fresh-stt-key'
+					}
+				}
+			}
+		});
 	});
 
 	it('shows error details and allows retry when initial load fails', async () => {

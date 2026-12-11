@@ -170,6 +170,9 @@ describe('ConclusionView', () => {
 				}
 			});
 		await mount(ConclusionView, { teamId: 'team-1', phase: 'completed' });
+		const speakBtn = target.querySelector('[data-halo-speak-button]');
+		expect(speakBtn?.className).toContain('max-md:min-h-10');
+		expect(speakBtn?.className).toContain('[@media(hover:none)_and_(pointer:coarse)]:min-h-10');
 		const marker = () => target.querySelector('[data-vault-archive]');
 		expect(marker().getAttribute('data-vault-archive')).toBe('running');
 		expect(marker().textContent).toContain('正在判断是否更新 Obsidian 知识库');

@@ -34,6 +34,7 @@
 	};
 
 	let loading = true;
+	let refreshingConflict = false;
 	let loadError = '';
 	let conflictError = '';
 	let serverConfig: HermesVoiceConfig | null = null;
@@ -79,16 +80,97 @@
 		conflictError = '';
 	};
 
-	export const reload = async () => {
-		loading = true;
-		loadError = '';
+	const applyPendingEdits = (patch: HermesVoiceConfigPatch, data: HermesVoiceConfig) => {
+		if (patch.stt) {
+			if (patch.stt.enabled !== undefined) {
+				sttEnabled = patch.stt.enabled;
+			}
+			if (
+				patch.stt.provider !== undefined &&
+				(patch.stt.provider === '' || Boolean(data.stt.providers?.[patch.stt.provider]))
+			) {
+				sttProvider = patch.stt.provider;
+				sttFallbacks = sttFallbacks.filter((name) => name !== sttProvider);
+			}
+			if (patch.stt.fallback_providers !== undefined) {
+				sttFallbacks = patch.stt.fallback_providers.filter(
+					(name) => Boolean(data.stt.providers?.[name]) && name !== sttProvider
+				);
+			}
+			if (patch.stt.language !== undefined) {
+				sttLanguage = patch.stt.language;
+			}
+			if (patch.stt.providers) {
+				for (const [name, providerPatch] of Object.entries(patch.stt.providers)) {
+					const freshInfo = data.stt.providers?.[name];
+					const draft = sttProviders[name];
+					if (!freshInfo || !draft) continue;
+					for (const field of ['model', 'voice', 'base_url', 'api_key'] as const) {
+						const nextVal = providerPatch[field];
+						if (nextVal !== undefined && freshInfo.editable.includes(field)) {
+							draft[field] = nextVal;
+						}
+					}
+				}
+				sttProviders = { ...sttProviders };
+			}
+		}
+
+		if (patch.tts) {
+			if (patch.tts.provider !== undefined && Boolean(data.tts.providers?.[patch.tts.provider])) {
+				ttsProvider = patch.tts.provider;
+				ttsFallbacks = ttsFallbacks.filter((name) => name !== ttsProvider);
+			}
+			if (patch.tts.fallback_providers !== undefined) {
+				ttsFallbacks = patch.tts.fallback_providers.filter(
+					(name) => Boolean(data.tts.providers?.[name]) && name !== ttsProvider
+				);
+			}
+			if (patch.tts.providers) {
+				for (const [name, providerPatch] of Object.entries(patch.tts.providers)) {
+					const freshInfo = data.tts.providers?.[name];
+					const draft = ttsProviders[name];
+					if (!freshInfo || !draft) continue;
+					for (const field of ['model', 'voice', 'base_url', 'api_key'] as const) {
+						const nextVal = providerPatch[field];
+						if (nextVal !== undefined && freshInfo.editable.includes(field)) {
+							draft[field] = nextVal;
+						}
+					}
+				}
+				ttsProviders = { ...ttsProviders };
+			}
+		}
+	};
+
+	export const reload = async (options?: { preserveEdits?: boolean }) => {
+		const preserveEdits = Boolean(options?.preserveEdits && serverConfig);
+		const pendingEdits = preserveEdits ? buildPatch() : null;
+		if (preserveEdits) {
+			refreshingConflict = true;
+		} else {
+			loading = true;
+			loadError = '';
+		}
 		try {
 			const data = await getHermesVoiceConfig(localStorage.token);
 			hydrate(data);
+			if (pendingEdits) {
+				applyPendingEdits(pendingEdits, data);
+			}
 		} catch (err) {
-			loadError = formatError(err, '读取 Hermes 语音配置失败');
+			const message = formatError(err, '读取 Hermes 语音配置失败');
+			if (preserveEdits) {
+				toast.error(message);
+			} else {
+				loadError = message;
+			}
 		} finally {
-			loading = false;
+			if (preserveEdits) {
+				refreshingConflict = false;
+			} else {
+				loading = false;
+			}
 		}
 	};
 
@@ -302,7 +384,7 @@
 			type="button"
 			class="rounded-xl bg-red-600/10 px-3 py-1.5 text-xs font-medium text-red-700 hover:bg-red-600/20 dark:text-red-200 transition"
 			data-hermes-voice-retry
-			on:click={reload}
+			on:click={() => reload()}
 		>
 			重试
 		</button>
@@ -318,11 +400,12 @@
 				<span class="text-xs text-amber-800 dark:text-amber-200">{conflictError}</span>
 				<button
 					type="button"
-					class="rounded-xl bg-amber-500/20 px-3 py-1.5 text-xs font-medium text-amber-900 dark:text-amber-100 hover:bg-amber-500/30 transition"
+					disabled={refreshingConflict}
+					class="rounded-xl bg-amber-500/20 px-3 py-1.5 text-xs font-medium text-amber-900 dark:text-amber-100 hover:bg-amber-500/30 disabled:opacity-60 transition"
 					data-hermes-voice-refresh
-					on:click={reload}
+					on:click={() => reload({ preserveEdits: true })}
 				>
-					刷新配置
+					{refreshingConflict ? '正在刷新…' : '刷新配置'}
 				</button>
 			</div>
 		{/if}

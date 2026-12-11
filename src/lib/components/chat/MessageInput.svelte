@@ -2040,7 +2040,12 @@
 
 										<!-- Keep both prompt pickers reachable on narrow toolbars. -->
 										<div
-											class="flex gap-1 items-center overflow-x-auto scrollbar-none flex-1 min-w-0 sm:min-w-[10rem]"
+											class="flex gap-1 items-center overflow-x-auto scrollbar-none flex-1 {isChatImageMode(
+												imageGenerationEnabled,
+												primarySelectedModel
+											)
+												? 'min-w-[10rem]'
+												: 'min-w-0'}"
 										>
 											<QuickCommands
 												imageMode={isChatImageMode(imageGenerationEnabled, primarySelectedModel)}

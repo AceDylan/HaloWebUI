@@ -538,6 +538,9 @@ it('asks before saving an illustrated revision from the finished answer', async 
 		const save = async () => { await click('[data-save-vault]'); await click('[data-save-vault-cat="knowledge"]'); };
 		await save();
 		await until(() => root.querySelector('[data-save-vault]')?.getAttribute('data-save-vault') === 'saved', 5000);
+		const speakBtn = root.querySelector('[data-halo-speak-button]');
+		expect(speakBtn?.className).toContain('max-md:min-h-10');
+		expect(speakBtn?.className).toContain('[@media(hover:none)_and_(pointer:coarse)]:min-h-10');
 		emit({ kind: 'state', chatId: 'chat1', runId: 'm1', v: 2, run: { ...done, illustration: {
 			status: 'ready', url: '/api/v1/files/p1/content', model: 'test', startedAt: 1
 		} } });

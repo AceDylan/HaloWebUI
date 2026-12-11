@@ -79,6 +79,25 @@ describe('stripNonSpoken', () => {
 		expect(prepareSpeechText(input)).toBe('');
 		expect(hasSpokenContent(input)).toBe(false);
 	});
+
+	it.each([
+		['> a ` b', '可以用 `npm i` 安装。'],
+		['> 看 <!-- 注释', '这是答案。'],
+		['> ```js', '请运行示例。\n```js\nrun()\n```'],
+		['> 示例 </details>\n> 仍是思考', '这是答案。'],
+		['> 示例 <details>\n<details>内层</details>仍是思考', '这是答案。'],
+		['<!-- 未闭合', '这是答案。'],
+		['<!-- 示例 </details> -->仍是思考', '这是答案。'],
+		['```xml\n</details>\n```\n仍是思考', '这是答案。'],
+		['```html\n<!--\n```', '示例结束符是 `-->`。']
+	])(
+		'keeps answer after hidden details even when reasoning contains tricky syntax: %s',
+		(hidden, answer) => {
+			const source = `<details type="reasoning" done="true">\n${hidden}\n</details>\n${answer}`;
+			expect(stripNonSpoken(source)).toBe(`\n${answer}`);
+			expect(hasSpokenContent(source)).toBe(true);
+		}
+	);
 });
 
 describe('prepareSpeechText', () => {
@@ -120,6 +139,67 @@ describe('prepareSpeechText', () => {
 		expect(out).not.toContain('---');
 		expect(out).not.toContain('🚀');
 	});
+
+	it('strips bare URLs without swallowing adjacent Chinese punctuation or prose', () => {
+		const stepText = prepareSpeechText(
+			'详见 https://example.com/a。接下来分三步：先备份，再升级，最后核对。'
+		);
+		expect(stepText).not.toContain('https://');
+		expect(stepText).toContain('详见');
+		expect(stepText).toContain('接下来分三步：先备份，再升级，最后核对。');
+
+		const parenText = prepareSpeechText('参考（https://b.com），已确认。');
+		expect(parenText).not.toContain('https://');
+		expect(parenText).toContain('参考（');
+		expect(parenText).toContain('），已确认。');
+
+		const asciiText = prepareSpeechText('See https://example.com/a?x=1&y=2. Next step!');
+		expect(asciiText).not.toContain('https://');
+		expect(asciiText).toContain('See');
+		expect(asciiText).toContain('.');
+		expect(asciiText).toContain('Next step!');
+	});
+
+	it('neutralizes markup tokens restored from inline code so downstream stripNonSpoken is idempotent', () => {
+		const samples = [
+			{
+				input: 'DeepSeek 用 `<think>` 标签包住思考。后面还有一句。',
+				mustContain: ['DeepSeek 用 think 标签包住思考。后面还有一句。']
+			},
+			{
+				input: '模型少输出了 `</think>` 标签，所以出错。',
+				mustContain: ['模型少输出了 think 标签，所以出错。']
+			},
+			{
+				input: '`<think>` 标签没有闭合，所以回答会中断。',
+				mustContain: ['think 标签没有闭合，所以回答会中断。']
+			},
+			{
+				input: 'HTML 注释以 `<!--` 开头，以 `-->` 结尾。后面正文。',
+				mustContain: ['HTML 注释以', '开头，以', '结尾。后面正文。']
+			},
+			{
+				input: '标记 `<|begin_of_thought|>` 与 `<details type="reasoning">` 和 `<<think>>` 以及 `<think` 后面正文。',
+				mustContain: ['begin_of_thought', 'details type="reasoning"', 'think', '后面正文。']
+			}
+		];
+
+		for (const { input, mustContain } of samples) {
+			const prepared = prepareSpeechText(input);
+			for (const fragment of mustContain) {
+				expect(prepared).toContain(fragment);
+			}
+			expect(stripNonSpoken(prepared)).toBe(prepared);
+			expect(prepared).not.toMatch(/<think[\s>]/i);
+			expect(prepared).not.toContain('<!--');
+			expect(prepared).not.toContain('-->');
+
+			for (const chunk of splitSpeechChunks(prepared)) {
+				expect(stripNonSpoken(chunk)).toBe(chunk);
+				expect(chunk).not.toMatch(/<think[\s>]/i);
+			}
+		}
+	});
 });
 
 describe('splitSpeechChunks', () => {
@@ -157,6 +237,44 @@ describe('splitSpeechChunks', () => {
 			expect(chunk.length).toBeLessThanOrEqual(400);
 		}
 		expect(chunks.join('')).toBe(wall);
+	});
+
+	it('preserves line breaks across headings, list items and tables when splitting long answers', () => {
+		const markdown = [
+			'## 结论',
+			'今天的部署已经完成，全部核心服务都已经通过健康检查与在线校验，可以正常提供访问。详细记录已同步到团队日志。',
+			'',
+			'## 待办',
+			'- 苹果核对清单与库存状态',
+			'- 香蕉同步到仓库记录并通知值班同事',
+			'- 检查日志确认没有异常报错与超时告警',
+			'',
+			'| 项目 | 金额 |',
+			'| --- | --- |',
+			'| 合计 | 100 |',
+			'| 税 | 5 |',
+			'| 实付 | 105 |'
+		].join('\n');
+
+		const prepared = prepareSpeechText(markdown);
+		expect(prepared.length).toBeGreaterThan(120);
+
+		const chunks = splitSpeechChunks(prepared);
+		expect(chunks.length).toBeGreaterThanOrEqual(2);
+		for (const chunk of chunks) {
+			expect(stripNonSpoken(chunk)).toBe(chunk);
+		}
+
+		// Verify newlines are preserved within chunks as well as across chunk boundaries.
+		expect(chunks.some((chunk) => chunk.includes('\n'))).toBe(true);
+		const joined = chunks.join('\n');
+		expect(joined).toContain('结论\n今天的部署已经完成');
+		expect(joined).toContain('待办\n苹果核对清单与库存状态\n香蕉同步到仓库记录并通知值班同事\n检查日志确认没有异常报错与超时告警');
+		expect(joined).toContain('项目，金额\n合计，100\n税，5\n实付，105');
+		expect(joined).not.toContain('结论今天的部署');
+		expect(joined).not.toContain('待办苹果');
+		expect(joined).not.toContain('项目，金额合计，100');
+		expect(joined).not.toContain('合计，100税，5');
 	});
 });
 

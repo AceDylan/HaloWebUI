@@ -5,10 +5,35 @@
  * and drops markdown tables).
  */
 
-const TOKEN_RE =
-	/(?<fence>^[ \t]{0,3}(?:`{3,}|~{3,})[^\n]*)|(?<ticks>`+)|(?<comment><!--)|(?<endcomment>-->)|(?<tag><\/?(?:details|thinking|think|reasoning|reason|thought|tool_calls)(?=[\s/>])(?:[^<>'"]|"[^"]*"|'[^']*')*>)|(?<marker><\|(?:begin|end)_of_(?:thought|solution)\|>)/gim;
+const TOKEN_SOURCE =
+	/(?<fence>^[ \t]{0,3}(?:`{3,}|~{3,})[^\n]*)|(?<ticks>`+)|(?<comment><!--)|(?<endcomment>-->)|(?<tag><\/?(?:details|thinking|think|reasoning|reason|thought|tool_calls)(?=[\s/>])(?:[^<>'"]|"[^"]*"|'[^']*')*>)|(?<marker><\|(?:begin|end)_of_(?:thought|solution)\|>)/
+		.source;
+const TOKEN_RE = new RegExp(TOKEN_SOURCE, 'gim');
+// Halo quotes each line of reasoning. Its contents cannot open or close markup.
+const DETAILS_TOKEN_RE = new RegExp(`(?<quoted_line>^[ \\t]*>[^\\n]*)|${TOKEN_SOURCE}`, 'gim');
+const COMMENT_DELIMITER_RE = /<!--|-->/g;
 
 const ATTR_RE = /([^\s=/>]+)(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+))?/g;
+
+const NON_SPOKEN_TAG_NAMES = '(?:details|thinking|think|reasoning|reason|thought|tool_calls)';
+const NON_SPOKEN_FULL_TAG_RE = new RegExp(
+	`<\\/?(${NON_SPOKEN_TAG_NAMES}(?=[\\s/>])(?:[^<>'"]|"[^"]*"|'[^']*')*?)\\s*\\/?>`,
+	'gi'
+);
+const NON_SPOKEN_OPEN_TAG_RE = new RegExp(`<\\/?(${NON_SPOKEN_TAG_NAMES}(?=[\\s/>]|$))`, 'gi');
+
+const neutralizeNonSpokenMarkers = (raw: string, includeEndComment: boolean): string => {
+	let out = raw;
+	let prev = '';
+	while (out !== prev) {
+		prev = out;
+		out = out.replace(/<\|([^|<>\n]+)\|>/g, '$1');
+		out = out.replace(includeEndComment ? /<!--|-->/g : /<!--/g, '');
+		out = out.replace(NON_SPOKEN_FULL_TAG_RE, '$1');
+		out = out.replace(NON_SPOKEN_OPEN_TAG_RE, '$1');
+	}
+	return out;
+};
 
 const hasMatchingInlineTicks = (text: string, fromIndex: number, token: string): boolean => {
 	const paragraphEnd = text.indexOf('\n\n', fromIndex);
@@ -55,13 +80,23 @@ export const stripNonSpoken = (text: string): string => {
 	let inline = '';
 	let commentStart: number | null = null;
 
-	TOKEN_RE.lastIndex = 0;
+	let position = 0;
 	let match: RegExpExecArray | null;
-	while ((match = TOKEN_RE.exec(text)) !== null) {
+	while (position <= text.length) {
+		const activeRe = details.length > 0 ? DETAILS_TOKEN_RE : TOKEN_RE;
+		activeRe.lastIndex = position;
+		match = activeRe.exec(text);
+		if (!match) break;
+
 		const token = match[0];
 		const groups = match.groups ?? {};
 		const start = match.index;
 		const end = start + token.length;
+		position = end;
+
+		if (groups.quoted_line !== undefined) {
+			continue;
+		}
 
 		if (commentStart !== null) {
 			if (groups.endcomment !== undefined) {
@@ -99,7 +134,17 @@ export const stripNonSpoken = (text: string): string => {
 		}
 
 		if (groups.comment !== undefined) {
-			commentStart = start;
+			if (details.length > 0) {
+				// Skip complete comments (which can quote </details>) without
+				// letting an unfinished one put the answer into comment state.
+				COMMENT_DELIMITER_RE.lastIndex = end;
+				const delimiter = COMMENT_DELIMITER_RE.exec(text);
+				if (delimiter && delimiter[0] === '-->') {
+					position = delimiter.index + delimiter[0].length;
+				}
+			} else {
+				commentStart = start;
+			}
 			continue;
 		}
 
@@ -115,6 +160,8 @@ export const stripNonSpoken = (text: string): string => {
 			closing = token.startsWith('</');
 
 			if (name === 'details') {
+				fence = '';
+				inline = '';
 				if (closing && details.length > 0) {
 					const openStart = details.pop()!;
 					spans.push([openStart, end]);
@@ -295,8 +342,13 @@ export const prepareSpeechText = (content: string): string => {
 	text = text.replace(/\[([^\]]+)\]\[[^\]]*\]/g, '$1');
 
 	// Drop autolinks and bare URLs so TTS does not spell out addresses.
+	// Restrict bare URLs to ASCII URL characters and keep trailing ASCII sentence punctuation
+	// so adjacent Chinese punctuation/prose (e.g. `https://example.com/a。接下来…`) is preserved.
 	text = text.replace(/<https?:\/\/[^>\s]+>/gi, '');
-	text = text.replace(/https?:\/\/[^\s)<>\]"']+/gi, '');
+	text = text.replace(/https?:\/\/[A-Za-z0-9\-._~:/?#@!$&*+,;=%]+/gi, (url) => {
+		const trailing = /[.,;:!?]+$/.exec(url);
+		return trailing ? trailing[0] : '';
+	});
 
 	// Convert remaining block/summary HTML tags to spacing and drop inline HTML tags.
 	text = text.replace(/<\/?(?:br|p|div|li|tr|h[1-6]|summary|details|section|article|blockquote)\b[^>]*\/?>/gi, '\n');
@@ -330,8 +382,12 @@ export const prepareSpeechText = (content: string): string => {
 	// Remove emojis (Extended_Pictographic avoids matching ASCII digits, #, and *).
 	text = text.replace(/\p{Extended_Pictographic}(?:\uFE0F|\u200D\p{Extended_Pictographic})*/gu, '');
 
-	// Restore inline code content.
-	text = text.replace(/\uE000(\d+)\uE001/g, (_m, idx) => inlineCodeSlots[Number(idx)] ?? '');
+	// Restore inline code content while neutralizing markup tokens so downstream
+	// backend/Hermes strip_non_spoken passes never misclassify restored examples as hidden blocks.
+	text = text.replace(/\uE000(\d+)\uE001/g, (_m, idx) =>
+		neutralizeNonSpokenMarkers(inlineCodeSlots[Number(idx)] ?? '', true).trim()
+	);
+	text = neutralizeNonSpokenMarkers(text, false);
 
 	// Normalize whitespace per line and drop empty lines.
 	const cleanedLines = text
@@ -410,12 +466,18 @@ const hardSplitByWhitespaceOrChars = (segment: string, maxLen: number): string[]
 	return result;
 };
 
-const splitIntoSentences = (text: string): string[] => {
-	const sentences: string[] = [];
+type SpeechSentence = {
+	text: string;
+	newLine: boolean;
+};
+
+const splitIntoSentences = (text: string): SpeechSentence[] => {
+	const sentences: SpeechSentence[] = [];
 	const lines = text.split('\n').map((l) => l.trim()).filter(Boolean);
 
 	for (const line of lines) {
 		let start = 0;
+		let lineFirst = true;
 		for (let i = 0; i < line.length; i++) {
 			const ch = line[i];
 			const isCjkEnd = ch === '。' || ch === '！' || ch === '？' || ch === '；';
@@ -435,13 +497,18 @@ const splitIntoSentences = (text: string): string[] => {
 				end += 1;
 			}
 			const piece = line.slice(start, end).trim();
-			if (piece) sentences.push(piece);
+			if (piece) {
+				sentences.push({ text: piece, newLine: lineFirst });
+				lineFirst = false;
+			}
 			start = end;
 			i = end - 1;
 		}
 		if (start < line.length) {
 			const tail = line.slice(start).trim();
-			if (tail) sentences.push(tail);
+			if (tail) {
+				sentences.push({ text: tail, newLine: lineFirst });
+			}
 		}
 	}
 
@@ -467,8 +534,9 @@ export const splitSpeechChunks = (text: string): string[] => {
 	const chunks: string[] = [];
 	let current = '';
 
-	const joinSentences = (a: string, b: string) => {
+	const joinSentences = (a: string, b: string, newLine: boolean) => {
 		if (!a) return b;
+		if (newLine) return `${a}\n${b}`;
 		const needsSpace = /[A-Za-z0-9]$/.test(a) && /^[A-Za-z0-9]/.test(b);
 		return needsSpace ? `${a} ${b}` : `${a}${b}`;
 	};
@@ -477,13 +545,13 @@ export const splitSpeechChunks = (text: string): string[] => {
 		const target = targetLengthForChunk(chunks.length);
 		const hardLimit = Math.min(3500, Math.round(target * 1.5));
 
-		if (sentence.length > hardLimit) {
+		if (sentence.text.length > hardLimit) {
 			if (current) {
 				chunks.push(current);
 				current = '';
 			}
 			const nextTarget = targetLengthForChunk(chunks.length);
-			const parts = hardSplitSegment(sentence, nextTarget);
+			const parts = hardSplitSegment(sentence.text, nextTarget);
 			for (let i = 0; i < parts.length; i++) {
 				if (i === parts.length - 1) {
 					current = parts[i];
@@ -495,18 +563,18 @@ export const splitSpeechChunks = (text: string): string[] => {
 		}
 
 		if (!current) {
-			current = sentence;
+			current = sentence.text;
 			continue;
 		}
 
-		const candidate = joinSentences(current, sentence);
+		const candidate = joinSentences(current, sentence.text, sentence.newLine);
 		if (candidate.length <= target) {
 			current = candidate;
 		} else if (current.length < target * 0.45 && candidate.length <= hardLimit) {
 			current = candidate;
 		} else {
 			chunks.push(current);
-			current = sentence;
+			current = sentence.text;
 		}
 	}
 

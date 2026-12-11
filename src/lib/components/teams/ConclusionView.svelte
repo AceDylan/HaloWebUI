@@ -382,12 +382,12 @@
 				</span>
 			</div>
 			{#if data?.markdown}
-				<div class="flex items-center gap-1">
+				<div class="flex flex-wrap items-center gap-1">
 					{#if canSpeakConclusion && data?.markdown}
 						<SpeakButton
 							speechId="team:{teamId}"
 							content={data.markdown}
-							className="tm-btn-ghost"
+							className="tm-btn-ghost max-md:min-h-10 max-md:min-w-10 [@media(hover:none)_and_(pointer:coarse)]:min-h-10 [@media(hover:none)_and_(pointer:coarse)]:min-w-10"
 							iconClassName="size-3.5"
 						/>
 					{/if}

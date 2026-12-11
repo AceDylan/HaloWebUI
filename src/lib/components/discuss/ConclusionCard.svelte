@@ -151,7 +151,7 @@
 				<SpeakButton
 					speechId="discuss:{ask.id}"
 					content={conclusion.content}
-					className="dc-chip"
+					className="dc-chip max-md:min-h-10 max-md:min-w-10 [@media(hover:none)_and_(pointer:coarse)]:min-h-10 [@media(hover:none)_and_(pointer:coarse)]:min-w-10"
 					iconClassName="size-3.5"
 				/>
 			{/if}

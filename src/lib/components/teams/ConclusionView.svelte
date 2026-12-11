@@ -14,6 +14,9 @@
 		type TeamStage
 	} from '$lib/apis/teams';
 	import ConfirmDialog from '$lib/components/common/ConfirmDialog.svelte';
+	import SpeakButton from '$lib/components/common/SpeakButton.svelte';
+	import { user } from '$lib/stores';
+	import { hasSpokenContent } from '$lib/utils/speech-text';
 	import { copyToClipboard } from '$lib/utils';
 	import type { HeadingItem } from '$lib/utils/headings';
 	import ConclusionBody from '$lib/components/discuss/ConclusionBody.svelte';
@@ -102,6 +105,13 @@
 	};
 	$: prepared = data?.markdown ? prepareReport(data.markdown, reportOpts) : '';
 	$: words = (data?.markdown ?? '').replace(/\s+/g, '').length;
+	$: canSpeakConclusion =
+		Boolean(data?.markdown) &&
+		!generating &&
+		status !== 'failed' &&
+		status !== 'none' &&
+		(!$user || $user.role === 'admin' || ($user.permissions?.chat?.tts ?? true)) &&
+		hasSpokenContent(data?.markdown ?? '');
 
 	const load = async () => {
 		try {
@@ -373,6 +383,14 @@
 			</div>
 			{#if data?.markdown}
 				<div class="flex items-center gap-1">
+					{#if canSpeakConclusion && data?.markdown}
+						<SpeakButton
+							speechId="team:{teamId}"
+							content={data.markdown}
+							className="tm-btn-ghost"
+							iconClassName="size-3.5"
+						/>
+					{/if}
 					<button type="button" class="tm-btn-ghost" on:click={copy} aria-live="polite">
 						{#if copied}
 							<svg

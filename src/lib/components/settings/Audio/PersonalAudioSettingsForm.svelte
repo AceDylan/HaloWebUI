@@ -23,6 +23,7 @@
 
 	let voices: any[] = [];
 	let voice = '';
+	let storedDefaultVoice = '';
 
 	// Per-model voice overrides ({ modelId: voiceName }): no control here any more, but the stored
 	// map is read by the chat and written back as it was.
@@ -37,8 +38,13 @@
 	let lastDirtyState: boolean | null = null;
 
 	$: canUseTTS = $user?.role === 'admin' || ($user?.permissions?.chat?.tts ?? true);
+	$: isHermesMode =
+		Boolean($config?.audio?.use_hermes_config) || $config?.audio?.tts?.engine === 'hermes';
 
 	const getVoices = async () => {
+		if (isHermesMode) {
+			return;
+		}
 		if ($config?.audio?.tts?.engine === '') {
 			const getVoicesLoop = setInterval(async () => {
 				voices = await speechSynthesis.getVoices();
@@ -77,12 +83,18 @@
 				// The server deep-merges the patch: audio.stt is left as stored. engine is '' on
 				// purpose: the browser Kokoro.js engine is gone, so an old choice falls back to the
 				// default (the server's engine, else the browser's own voices).
+				// Under Hermes mode, keep the previously stored voice / defaultVoice / modelVoices
+				// untouched so switching back to standalone mode restores them.
 				tts: {
 					engine: '',
 					playbackRate: normalizePlaybackRate(playbackRate),
 					voice,
-					defaultVoice: $config?.audio?.tts?.voice ?? '',
-					nonLocalVoices: $config?.audio?.tts?.engine === '' ? nonLocalVoices : undefined,
+					defaultVoice: isHermesMode ? storedDefaultVoice : ($config?.audio?.tts?.voice ?? ''),
+					nonLocalVoices: isHermesMode
+						? $settings?.audio?.tts?.nonLocalVoices
+						: $config?.audio?.tts?.engine === ''
+							? nonLocalVoices
+							: undefined,
 					modelVoices: cleanedModelVoices
 				}
 			},
@@ -151,8 +163,11 @@
 	onMount(async () => {
 		playbackRate = String($settings.audio?.tts?.playbackRate ?? 1);
 		responseAutoPlayback = $settings.responseAutoPlayback ?? false;
+		storedDefaultVoice = $settings?.audio?.tts?.defaultVoice ?? '';
 
-		if ($settings?.audio?.tts?.defaultVoice === $config?.audio?.tts?.voice) {
+		if (isHermesMode) {
+			voice = $settings?.audio?.tts?.voice ?? '';
+		} else if ($settings?.audio?.tts?.defaultVoice === $config?.audio?.tts?.voice) {
 			voice = $settings?.audio?.tts?.voice ?? $config?.audio?.tts?.voice ?? '';
 		} else {
 			voice = $config?.audio?.tts?.voice ?? '';
@@ -162,7 +177,9 @@
 		modelVoices = $settings?.audio?.tts?.modelVoices ?? {};
 
 		syncBaseline();
-		await getVoices();
+		if (!isHermesMode) {
+			await getVoices();
+		}
 		await tick();
 	});
 
@@ -207,7 +224,16 @@
 			{$i18n.t('Set Voice')}
 		</div>
 
-		{#if $config?.audio?.tts?.engine === ''}
+		{#if isHermesMode}
+			<div class="glass-item p-4" data-personal-audio-hermes-note>
+				<div class="text-sm font-medium text-gray-800 dark:text-gray-100">
+					音色跟随 Hermes 配置
+				</div>
+				<p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+					在「全局设置」或宿主机 Hermes 中修改朗读音色后，网页端与其他渠道会同步生效。
+				</p>
+			</div>
+		{:else if $config?.audio?.tts?.engine === ''}
 			<div class="glass-item p-4">
 				<div class="text-xs font-medium text-gray-500 dark:text-gray-400 mb-1.5">
 					{$i18n.t('Voice')}

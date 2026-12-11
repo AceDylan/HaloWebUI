@@ -24,6 +24,7 @@
 		showSidebar,
 		models,
 		config,
+		chatId,
 		showCallOverlay,
 		tools,
 		user as _user,
@@ -53,7 +54,7 @@
 		localizeFileUploadError
 	} from '$lib/utils/file-upload-errors';
 	import { findModelByIdentity, getModelSelectionId } from '$lib/utils/model-identity';
-	import { transcribeAudio } from '$lib/apis/audio';
+	import { appendTranscript } from '$lib/utils/speech-text';
 	import { isUploadCancelled, uploadFileReliably } from '$lib/utils/reliable-upload';
 	import { generateAutoCompletion } from '$lib/apis';
 	import { deleteFileById } from '$lib/apis/files';
@@ -62,6 +63,7 @@
 	import { WEBUI_BASE_URL, WEBUI_API_BASE_URL, PASTED_TEXT_CHARACTER_LIMIT } from '$lib/constants';
 
 	import InputMenu from './MessageInput/InputMenu.svelte';
+	import VoiceRecording from './MessageInput/VoiceRecording.svelte';
 	import { lazy } from '$lib/utils/lazy-load';
 	import FilesOverlay from './MessageInput/FilesOverlay.svelte';
 	import Commands from './MessageInput/Commands.svelte';
@@ -98,6 +100,7 @@
 	import { saveUserSettingsPatch } from '$lib/utils/user-settings';
 
 	import XMark from '../icons/XMark.svelte';
+	import Mic from '../icons/Mic.svelte';
 	import ArrowPath from '../icons/ArrowPath.svelte';
 	import Headphone from '../icons/Headphone.svelte';
 	import GlobeAlt from '../icons/GlobeAlt.svelte';
@@ -259,6 +262,13 @@
 
 	let suggestions = null;
 	let command = '';
+	let recording = false;
+	let lastVoiceChatId = $chatId;
+	$: if ($chatId !== lastVoiceChatId) {
+		lastVoiceChatId = $chatId;
+		if (recording) recording = false;
+	}
+	$: canUseSTT = !$_user || $_user.role === 'admin' || ($_user?.permissions?.chat?.stt ?? true);
 	let showInputVariablesModal = false;
 	let inputVariables = {};
 	let inputVariableValues = {};
@@ -1866,9 +1876,38 @@
 									{/if}
 								</div>
 
+								{#if recording}
+									<div class="mt-1.5 mb-2.5 mx-1.5 max-w-full" dir="ltr">
+										<VoiceRecording
+											bind:recording
+											className="p-1.5 w-full max-w-full"
+											on:cancel={async () => {
+												recording = false;
+												await tick();
+												document.getElementById('chat-input')?.focus();
+											}}
+											on:confirm={async (e) => {
+												const text = String(e.detail?.text ?? '').trim();
+												if (text) {
+													prompt = appendTranscript(prompt, text).text;
+												}
+												recording = false;
+												await tick();
+												const chatInput = document.getElementById('chat-input');
+												if (chatInput instanceof HTMLTextAreaElement) {
+													chatInput.style.height = '';
+													chatInput.style.height = Math.min(chatInput.scrollHeight, 320) + 'px';
+													const end = chatInput.value.length;
+													chatInput.setSelectionRange(end, end);
+												}
+												chatInput?.focus();
+											}}
+										/>
+									</div>
+								{:else}
 								<div class=" flex justify-between mt-1.5 mb-3 mx-0.5 max-w-full" dir="ltr">
 									<div
-										class="ml-1 self-end flex items-center flex-1 max-w-[80%] gap-1"
+										class="ml-1 self-end flex items-center flex-1 min-w-0 gap-1"
 										class:flex-wrap={isChatImageMode(imageGenerationEnabled, primarySelectedModel)}
 									>
 										<InputMenu
@@ -2001,7 +2040,7 @@
 
 										<!-- Keep both prompt pickers reachable on narrow toolbars. -->
 										<div
-											class="flex gap-1 items-center overflow-x-auto scrollbar-none flex-1 min-w-[10rem]"
+											class="flex gap-1 items-center overflow-x-auto scrollbar-none flex-1 min-w-0 sm:min-w-[10rem]"
 										>
 											<QuickCommands
 												imageMode={isChatImageMode(imageGenerationEnabled, primarySelectedModel)}
@@ -2163,7 +2202,7 @@
 											</div>
 											</div>
 
-									<div class="self-end flex space-x-1 mr-1 shrink-0">
+									<div class="self-end flex items-center gap-1 max-sm:gap-1.5 mr-1 shrink-0">
 										<!-- Phones have little room here: the ring shows once it is worth a look. -->
 										{#if contextUsage && (!$mobile || contextUsage.ratio >= CONTEXT_WARN_RATIO)}
 											<div class="flex items-center self-center">
@@ -2175,9 +2214,24 @@
 												/>
 											</div>
 										{/if}
+										{#if canUseSTT}
+											<Tooltip content={$i18n.t('Voice Input')}>
+												<button
+													id="voice-input-button"
+													type="button"
+													class="text-gray-600 dark:text-gray-300 hover:text-gray-800 dark:hover:text-white hover:bg-gray-100 dark:hover:bg-gray-800 transition rounded-full p-[7px] max-sm:p-2.5 max-md:min-w-10 max-md:min-h-10 [@media(hover:none)_and_(pointer:coarse)]:min-w-10 [@media(hover:none)_and_(pointer:coarse)]:min-h-10 inline-flex items-center justify-center focus-visible:ring-2 focus-visible:ring-primary-500/50"
+													aria-label={$i18n.t('Voice Input')}
+													on:click={() => {
+														recording = true;
+													}}
+												>
+													<Mic className="size-5" />
+												</button>
+											</Tooltip>
+										{/if}
 										{#if isResponding}
-											<!-- Wider apart on phones: steer and stop sat 4px apart. -->
-											<div class=" flex items-center gap-1 max-sm:gap-3">
+											<!-- Wider apart on phones while keeping 3 buttons within 373px. -->
+											<div class=" flex items-center gap-1 max-sm:gap-1.5">
 												{#if hasSubmittableContent}
 													<!-- Send while a reply runs: guidance into a hermes run, else queued
 													     for after the reply. Only Enter could do this before; on a phone
@@ -2309,6 +2363,7 @@
 										{/if}
 									</div>
 								</div>
+								{/if}
 							</div>
 						</form>
 				</div>

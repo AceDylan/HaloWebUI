@@ -2,6 +2,7 @@
 	import HaloSegTabs from '$lib/components/common/HaloSegTabs.svelte';
 	import { getContext } from 'svelte';
 	import { toast } from 'svelte-sonner';
+	import { formatError } from '$lib/utils/format-error';
 	import PersonalAudioSettingsForm from '$lib/components/settings/Audio/PersonalAudioSettingsForm.svelte';
 	import GlobalAudioSettingsForm from '$lib/components/settings/Audio/GlobalAudioSettingsForm.svelte';
 	import InlineDirtyActions from '$lib/components/admin/Settings/InlineDirtyActions.svelte';
@@ -32,14 +33,14 @@
 
 	const tabMeta = {
 		personal: {
-			label: 'Personal Settings',
-			description: '朗读回答的速度、声音和是否自动朗读',
+			label: '语音与朗读 · 个人偏好',
+			description: '朗读回答的速度、音色偏好与是否自动朗读',
 			badgeColor: 'bg-blue-50 dark:bg-blue-950/30',
 			iconColor: 'text-blue-500 dark:text-blue-400'
 		},
 		global: {
-			label: 'Global Settings',
-			description: '所有账号共用的语音识别和朗读服务，上传音频转写也用它',
+			label: '语音与朗读 · 全局配置',
+			description: '语音输入、音频附件转写与回答朗读；默认复用 Hermes 配置并双向生效',
 			badgeColor: 'bg-amber-50 dark:bg-amber-950/30',
 			iconColor: 'text-amber-500 dark:text-amber-400'
 		}
@@ -80,7 +81,7 @@
 			toast.success($i18n.t('Settings saved successfully!'));
 		} catch (error) {
 			console.error(error);
-			toast.error($i18n.t('Failed to save global audio settings.'));
+			toast.error(formatError(error, $i18n.t('Failed to save global audio settings.')));
 		} finally {
 			globalSaving = false;
 		}

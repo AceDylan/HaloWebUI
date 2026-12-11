@@ -11,11 +11,12 @@
 		getModels as _getModels,
 		getVoices as _getVoices
 	} from '$lib/apis/audio';
-	import { config, settings } from '$lib/stores';
+	import { config } from '$lib/stores';
 
 	import SensitiveInput from '$lib/components/common/SensitiveInput.svelte';
 	import Spinner from '$lib/components/common/Spinner.svelte';
 	import HaloSelect from '$lib/components/common/HaloSelect.svelte';
+	import HermesVoiceSettings from './HermesVoiceSettings.svelte';
 	import { cloneSettingsSnapshot, isSettingsSnapshotEqual } from '$lib/utils/settings-dirty';
 
 	import { TTS_RESPONSE_SPLIT } from '$lib/types';
@@ -50,6 +51,11 @@
 	let isSaving = false;
 	let initialSnapshot = null;
 	let isInitialized = false;
+	let useHermesConfig = false;
+	let initialUseHermesConfig: boolean | null = null;
+	let hermesDirty = false;
+	let hermesForm: { save?: () => Promise<boolean>; reset?: () => Promise<void> } | null = null;
+	let standaloneListsLoaded = false;
 
 	export let isDirty = false;
 	let lastDirtyState: boolean | null = null;
@@ -148,7 +154,10 @@
 				tts: !isSettingsSnapshotEqual(snapshot.tts, initialSnapshot.tts)
 			}
 		: { stt: false, tts: false };
-	$: isDirty = dirtySections.stt || dirtySections.tts;
+	$: modeDirty = initialUseHermesConfig !== null && useHermesConfig !== initialUseHermesConfig;
+	$: standaloneDirty = !useHermesConfig && (dirtySections.stt || dirtySections.tts);
+	$: isDirty = modeDirty || (useHermesConfig ? hermesDirty : standaloneDirty);
+	$: if (!useHermesConfig) hermesDirty = false;
 	$: if (lastDirtyState !== isDirty) {
 		lastDirtyState = isDirty;
 		dispatch('dirtyChange', { value: isDirty });
@@ -246,15 +255,11 @@
 		} else if (TTS_ENGINE === 'mimo') {
 			models = MIMO_TTS_MODELS;
 		} else {
-			const res = await _getModels(
-				localStorage.token,
-				$config?.features?.enable_direct_connections && ($settings?.directConnections ?? null)
-			).catch((e) => {
+			const res = await _getModels(localStorage.token).catch((e) => {
 				toast.error(formatError(e));
 			});
 
 			if (res) {
-				console.log(res);
 				models = res.models;
 			}
 		}
@@ -288,6 +293,7 @@
 
 	const buildGlobalPatch = () => {
 		return {
+			use_hermes_config: useHermesConfig,
 			tts: {
 				OPENAI_API_BASE_URL: TTS_OPENAI_API_BASE_URL,
 				OPENAI_API_KEY: TTS_OPENAI_API_KEY,
@@ -313,6 +319,15 @@
 		};
 	};
 
+	const selectAudioMode = async (nextHermes: boolean) => {
+		if (useHermesConfig === nextHermes) return;
+		useHermesConfig = nextHermes;
+		if (!nextHermes && !standaloneListsLoaded) {
+			standaloneListsLoaded = true;
+			await Promise.all([getVoices(), getModels()]);
+		}
+	};
+
 	const updateConfigHandler = async () => {
 		if (isSaving) {
 			return false;
@@ -320,15 +335,21 @@
 
 		isSaving = true;
 		try {
-			const res = await updateAudioConfig(localStorage.token, buildGlobalPatch());
-
-			if (res) {
+			if (modeDirty || !useHermesConfig) {
+				const res = await updateAudioConfig(localStorage.token, buildGlobalPatch());
+				if (!res) return false;
+				initialUseHermesConfig = useHermesConfig;
 				await tick();
 				syncBaseline();
-				config.set(await getAuthenticatedBackendConfig());
 			}
 
-			return !!res;
+			if (useHermesConfig && hermesForm && hermesDirty) {
+				const savedHermes = await hermesForm.save?.();
+				if (savedHermes === false) return false;
+			}
+
+			config.set(await getAuthenticatedBackendConfig());
+			return true;
 		} finally {
 			isSaving = false;
 		}
@@ -342,7 +363,8 @@
 		const res = await getAudioConfig(localStorage.token);
 
 		if (res) {
-			console.log(res);
+			useHermesConfig = Boolean(res.use_hermes_config);
+			initialUseHermesConfig = useHermesConfig;
 			TTS_OPENAI_API_BASE_URL = normalizeText(res.tts.OPENAI_API_BASE_URL);
 			TTS_OPENAI_API_KEY = normalizeText(res.tts.OPENAI_API_KEY);
 			TTS_API_KEY = normalizeText(res.tts.API_KEY);
@@ -370,7 +392,10 @@
 
 		syncBaseline();
 		isInitialized = true;
-		await Promise.all([getVoices(), getModels()]);
+		if (!useHermesConfig) {
+			standaloneListsLoaded = true;
+			await Promise.all([getVoices(), getModels()]);
+		}
 		await tick();
 	});
 
@@ -403,10 +428,16 @@
 	};
 
 	export const reset = async () => {
+		if (initialUseHermesConfig !== null) {
+			useHermesConfig = initialUseHermesConfig;
+		}
 		resetSectionChanges('stt');
 		resetSectionChanges('tts');
-		await getVoices();
-		await getModels();
+		await hermesForm?.reset?.();
+		if (!useHermesConfig) {
+			await getVoices();
+			await getModels();
+		}
 	};
 </script>
 
@@ -416,7 +447,59 @@
 		<span>{$i18n.t('Loading audio settings...')}</span>
 	</div>
 {:else}
-	<div class="space-y-3">
+	<div class="space-y-4">
+		<!-- Voice configuration source -->
+		<div class="space-y-2">
+			<div class="text-sm font-medium text-gray-500 dark:text-gray-400 pl-1">
+				语音配置来源
+			</div>
+			<div class="grid grid-cols-1 min-[600px]:grid-cols-2 gap-2.5">
+				<button
+					type="button"
+					aria-pressed={useHermesConfig}
+					data-audio-mode="hermes"
+					class="glass-item p-3.5 text-left transition border {useHermesConfig
+						? 'border-primary-500/60 bg-primary-500/[0.08]'
+						: 'border-transparent hover:border-gray-300/60 dark:hover:border-gray-700/80'}"
+					on:click={() => selectAudioMode(true)}
+				>
+					<div class="text-sm font-medium text-gray-900 dark:text-gray-100">
+						复用 Hermes 配置
+					</div>
+					<p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+						与宿主机 Hermes 共用同一份识别与朗读配置，两边修改即时生效
+					</p>
+				</button>
+
+				<button
+					type="button"
+					aria-pressed={!useHermesConfig}
+					data-audio-mode="standalone"
+					class="glass-item p-3.5 text-left transition border {!useHermesConfig
+						? 'border-primary-500/60 bg-primary-500/[0.08]'
+						: 'border-transparent hover:border-gray-300/60 dark:hover:border-gray-700/80'}"
+					on:click={() => selectAudioMode(false)}
+				>
+					<div class="text-sm font-medium text-gray-900 dark:text-gray-100">
+						HaloWebUI 独立配置
+					</div>
+					<p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+						仅在 HaloWebUI 内独立配置语音引擎，不读写宿主机 Hermes
+					</p>
+				</button>
+			</div>
+		</div>
+
+		{#if useHermesConfig}
+			<HermesVoiceSettings
+				bind:this={hermesForm}
+				parentDirty={modeDirty}
+				on:dirtyChange={(event) => {
+					hermesDirty = !!event.detail?.value;
+				}}
+			/>
+		{:else}
+			<div class="space-y-3">
 		<!-- STT -->
 		<div class="text-sm font-medium text-gray-500 dark:text-gray-400 pl-1">
 			{$i18n.t('STT Settings')}
@@ -672,5 +755,7 @@
 		<div class="text-xs text-gray-400 dark:text-gray-500 pl-1">
 			{$i18n.t("Control how message text is split for TTS requests. 'Punctuation' splits into sentences, 'paragraphs' splits into paragraphs, and 'none' keeps the message as a single string.")}
 		</div>
+			</div>
+		{/if}
 	</div>
 {/if}

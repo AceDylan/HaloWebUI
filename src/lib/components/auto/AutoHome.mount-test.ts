@@ -16,6 +16,20 @@ const files = vi.hoisted(() => ({
 	uploadErrorText: (e: any) => e.message
 }));
 vi.mock('$lib/utils/reliable-upload', () => files);
+const audioApi = vi.hoisted(() => ({
+	transcribeAudio: vi.fn()
+}));
+vi.mock('$lib/apis/audio', async (original) => ({
+	...(await original<typeof import('$lib/apis/audio')>()),
+	...audioApi
+}));
+const toastMock = vi.hoisted(() => ({
+	info: vi.fn(),
+	error: vi.fn(),
+	success: vi.fn(),
+	warning: vi.fn()
+}));
+vi.mock('svelte-sonner', () => ({ toast: toastMock }));
 let Home: any, stores: any, app: any, target: HTMLElement;
 const wait = () => new Promise((resolve) => setTimeout(resolve, 20));
 const until = async (fn: () => boolean) => {
@@ -42,6 +56,9 @@ beforeAll(async () => {
 });
 beforeEach(() => {
 	Object.values(api).forEach((fn) => fn.mockReset());
+	audioApi.transcribeAudio.mockReset();
+	toastMock.info.mockReset();
+	toastMock.error.mockReset();
 	nav.goto.mockReset();
 	nav.replaceState.mockReset();
 	sessionStorage.clear();
@@ -235,5 +252,84 @@ describe('installed app system share draft', () => {
 		expect(target.textContent).toContain('精简至 8000');
 		await submit();
 		expect(api.createAutoRoute).not.toHaveBeenCalled();
+	});
+});
+
+describe('auto voice input', () => {
+	class MockRecorder {
+		state = 'inactive';
+		mimeType = 'audio/webm';
+		onstart: (() => void) | null = null;
+		onstop: (() => void) | null = null;
+		ondataavailable: ((e: { data: Blob }) => void) | null = null;
+		start() {
+			this.state = 'recording';
+			this.onstart?.();
+		}
+		stop() {
+			this.state = 'inactive';
+			queueMicrotask(() => {
+				this.ondataavailable?.({ data: new Blob(['audio'], { type: 'audio/webm' }) });
+				this.onstop?.();
+			});
+		}
+	}
+
+	it('appends voice transcript to draft, enforces 8000 char cap, and disables while busy', async () => {
+		const track = { stop: vi.fn() };
+		vi.stubGlobal('navigator', {
+			platform: 'Linux',
+			userAgent: 'test',
+			mediaDevices: { getUserMedia: vi.fn(async () => ({ getTracks: () => [track] })) }
+		});
+		vi.stubGlobal('MediaRecorder', MockRecorder);
+		try {
+			stores.config.set({
+				features: { enable_agent_teams: true, enable_web_search: true },
+				audio: { use_hermes_config: true, stt: { engine: 'hermes' } }
+			});
+			audioApi.transcribeAudio.mockResolvedValueOnce({ text: '补充语音内容', no_speech: false });
+
+			await mount();
+			await typeQuestion('已有草稿');
+
+			const micBtn = target.querySelector('[data-auto-voice-input]') as HTMLButtonElement;
+			expect(micBtn).toBeTruthy();
+			expect(micBtn.disabled).toBe(false);
+			micBtn.click();
+			await tick();
+			await wait();
+
+			const confirmBtn = target.querySelector(
+				'button[aria-label="完成录音"]'
+			) as HTMLButtonElement;
+			expect(confirmBtn).toBeTruthy();
+			confirmBtn.click();
+			await until(() => audioApi.transcribeAudio.mock.calls.length === 1);
+			await wait();
+
+			const textarea = target.querySelector('[aria-label="问题或任务"]') as HTMLTextAreaElement;
+			expect(textarea.value).toBe('已有草稿补充语音内容');
+
+			// Near 8000-char limit -> truncates cleanly and notifies user.
+			await typeQuestion('a'.repeat(7995));
+			audioApi.transcribeAudio.mockResolvedValueOnce({ text: '1234567890', no_speech: false });
+			(target.querySelector('[data-auto-voice-input]') as HTMLButtonElement).click();
+			await tick();
+			await wait();
+			(target.querySelector('button[aria-label="完成录音"]') as HTMLButtonElement).click();
+			await until(() => audioApi.transcribeAudio.mock.calls.length === 2);
+			await wait();
+
+			expect(textarea.value.length).toBe(8000);
+			expect(toastMock.info).toHaveBeenCalledWith('已达到 8000 字上限，仅保留能放下的部分');
+
+			// When routing is busy, microphone button is disabled.
+			await submit();
+			const busyMic = target.querySelector('[data-auto-voice-input]') as HTMLButtonElement;
+			expect(busyMic.disabled).toBe(true);
+		} finally {
+			vi.unstubAllGlobals();
+		}
 	});
 });

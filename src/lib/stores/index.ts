@@ -62,10 +62,6 @@ export const shortCodesToEmojis: Readable<Record<string, string>> = readable<Rec
 
 export const TTSWorker = writable(null);
 
-// Global audio queue: prevents overlapping TTS playback across messages.
-// Only one message's TTS plays at a time.
-export const activeAudioId = writable<string | null>(null);
-
 export const chatId = writable('');
 export const chatTitle = writable('');
 
@@ -457,6 +453,22 @@ type AudioSettings = {
 	speaker?: string;
 	model?: string;
 	nonLocalVoices?: boolean;
+	stt?: {
+		engine?: string;
+		language?: string;
+	};
+	tts?: {
+		engine?: string;
+		voice?: string;
+		defaultVoice?: string;
+		playbackRate?: number;
+		nonLocalVoices?: boolean;
+		modelVoices?: Record<string, string>;
+		engineConfig?: {
+			dtype?: string;
+			[key: string]: unknown;
+		};
+	};
 };
 
 type TitleSettings = {
@@ -492,6 +504,17 @@ export type Config = {
 	default_locale: string;
 	default_models: string;
 	default_prompt_suggestions: PromptSuggestion[];
+	audio?: {
+		use_hermes_config?: boolean;
+		tts?: {
+			engine?: string;
+			voice?: string;
+			split_on?: string;
+		};
+		stt?: {
+			engine?: string;
+		};
+	};
 	hermes_agent_model_ids?: string[];
 	/** The Bookmark Hub allowed to frame this page (signed-in users only). */
 	hub_origin?: string;
@@ -539,6 +562,8 @@ type SessionUser = {
 	permissions?: {
 		chat?: {
 			temporary?: boolean;
+			stt?: boolean;
+			tts?: boolean;
 			[key: string]: unknown;
 		};
 		[key: string]: unknown;

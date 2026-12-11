@@ -5,6 +5,9 @@
 	import type { DiscussAsk } from '$lib/apis/discussions';
 	import type { VaultSaveCategory } from '$lib/apis/vault';
 	import { copyToClipboard } from '$lib/utils';
+	import { user } from '$lib/stores';
+	import SpeakButton from '$lib/components/common/SpeakButton.svelte';
+	import { hasSpokenContent } from '$lib/utils/speech-text';
 	import ReportMarkdown from '$lib/components/teams/ReportMarkdown.svelte';
 	import { now } from '$lib/components/teams/clock';
 	import ConclusionBody from './ConclusionBody.svelte';
@@ -72,6 +75,12 @@
 		state === 'streaming' ? (conclusion.thinking && !conclusion.content ? 'thinking' : 'streaming') : state
 	) as 'thinking' | 'streaming' | 'waiting' | 'done' | 'error' | 'stopped';
 
+	$: canSpeakConclusion =
+		Boolean(conclusion.content) &&
+		state === 'done' &&
+		(!$user || $user.role === 'admin' || ($user.permissions?.chat?.tts ?? true)) &&
+		hasSpokenContent(conclusion.content ?? '');
+
 	const MARK: Record<string, string> = { agree: '✓', disagree: '≠', positions: '◎', next: '→', check: '!', other: '·' };
 
 	const copy = async () => {
@@ -136,6 +145,14 @@
 					onPicture={finish.picture}
 					vaultAllowed={Boolean(finish.vaultAllowed)}
 					onSaveVault={finish.saveVault ?? null}
+				/>
+			{/if}
+			{#if canSpeakConclusion}
+				<SpeakButton
+					speechId="discuss:{ask.id}"
+					content={conclusion.content}
+					className="dc-chip"
+					iconClassName="size-3.5"
 				/>
 			{/if}
 			{#if conclusion.content && state !== 'streaming'}

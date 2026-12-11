@@ -8,15 +8,97 @@
 	import { blobToFile } from '$lib/utils';
 	import { transcribeAudio } from '$lib/apis/audio';
 
-	const i18n = getContext<Readable<I18n>>('i18n');
+	const i18n = getContext<Readable<I18n> | undefined>('i18n');
 	const dispatch = createEventDispatcher();
 	export let recording = false;
-	export let className = ' p-2.5 w-full max-w-full';
+	export let className = ' p-2 w-full max-w-full';
+
+	const tr = (zhKey: string, enDefault: string, opts?: Record<string, unknown>) => {
+		const instance = i18n ? $i18n : undefined;
+		if (!instance) return zhKey;
+		const lang = `${instance.resolvedLanguage ?? instance.language ?? ''}`.trim();
+		const fallback = lang && !lang.startsWith('zh') ? enDefault : zhKey;
+		const text = instance.t(zhKey, { defaultValue: fallback, ...(opts ?? {}) });
+		return text || fallback;
+	};
+
+	const MIME_CANDIDATES = [
+		'audio/webm;codecs=opus',
+		'audio/webm',
+		'audio/mp4',
+		'audio/ogg;codecs=opus'
+	];
+
+	const extensionForMime = (mime: string): string => {
+		const base = mime.split(';')[0].trim().toLowerCase();
+		if (base === 'audio/mp4' || base === 'video/mp4') return 'mp4';
+		if (base === 'audio/x-m4a' || base === 'audio/m4a') return 'm4a';
+		if (base === 'audio/ogg') return 'ogg';
+		if (base === 'audio/wav' || base === 'audio/wave' || base === 'audio/x-wav') return 'wav';
+		if (base === 'audio/mpeg' || base === 'audio/mp3') return 'mp3';
+		if (base === 'audio/webm' || base === 'video/webm') return 'webm';
+		return 'webm';
+	};
+
+	const pickSupportedMime = (): string => {
+		if (typeof MediaRecorder === 'undefined' || typeof MediaRecorder.isTypeSupported !== 'function') {
+			return '';
+		}
+		for (const candidate of MIME_CANDIDATES) {
+			try {
+				if (MediaRecorder.isTypeSupported(candidate)) return candidate;
+			} catch {
+				/* ignore unsupported query */
+			}
+		}
+		return '';
+	};
+
+	const isLowMotionEnvironment = () =>
+		typeof window !== 'undefined' &&
+		typeof window.matchMedia === 'function' &&
+		window.matchMedia(
+			'(prefers-reduced-motion: reduce), (max-width: 767px), (hover: none) and (pointer: coarse)'
+		).matches;
+
+	const isAbortError = (error: unknown): boolean =>
+		Boolean(
+			error &&
+				typeof error === 'object' &&
+				'name' in error &&
+				(error as { name?: unknown }).name === 'AbortError'
+		);
+
+	const describeCaptureError = (error: unknown): string => {
+		const name =
+			error && typeof error === 'object' && 'name' in error
+				? String((error as { name?: unknown }).name ?? '')
+				: '';
+		if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
+			return tr('未获得麦克风权限，请在浏览器设置中允许访问麦克风', 'Microphone permission denied');
+		}
+		if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+			return tr('未检测到可用的麦克风设备', 'No microphone found');
+		}
+		if (name === 'NotReadableError' || name === 'TrackStartError') {
+			return tr('麦克风正被其他应用占用，无法启动录音', 'Microphone is busy');
+		}
+		return formatError(error, '无法启动录音，请稍后重试');
+	};
 
 	// Older profiles may not have speech options. Capture the active engine and language
 	// together for this recording instead of changing engine halfway through a session.
-	type SpeechPreferences = { audio?: { stt?: { engine?: string; language?: string } } };
+	type SpeechPreferences = {
+		audio?: {
+			use_hermes_config?: boolean;
+			stt?: { engine?: string; language?: string };
+		};
+	};
 	const speechOptions = (value: unknown) => (value as SpeechPreferences | undefined)?.audio?.stt;
+	const isHermesVoiceEnabled = (value: unknown) => {
+		const audio = (value as SpeechPreferences | undefined)?.audio;
+		return Boolean(audio?.use_hermes_config) || audio?.stt?.engine === 'hermes';
+	};
 
 	type Recognition = {
 		continuous: boolean;
@@ -31,6 +113,8 @@
 	type Session = {
 		controller: AbortController;
 		confirming: boolean;
+		language?: string;
+		pendingFile?: File;
 		stream?: MediaStream;
 		recorder?: MediaRecorder;
 		speech?: Recognition;
@@ -38,12 +122,14 @@
 		source?: MediaStreamAudioSourceNode;
 		analyser?: AnalyserNode;
 		frame?: number;
+		waveTimer?: ReturnType<typeof setInterval>;
 		timer?: ReturnType<typeof setInterval>;
 		silence?: ReturnType<typeof setTimeout>;
 	};
 	let session: Session | null = null;
 	let mounted = false;
 	let loading = false;
+	let retryError = '';
 	let durationSeconds = 0;
 	let visualizerLength = 300;
 	let visualizerData: number[] = Array(visualizerLength).fill(0);
@@ -52,9 +138,11 @@
 
 	const releaseInput = (s: Session) => {
 		clearInterval(s.timer);
+		clearInterval(s.waveTimer);
 		clearTimeout(s.silence);
 		if (s.frame !== undefined) window.cancelAnimationFrame(s.frame);
 		s.frame = undefined;
+		s.waveTimer = undefined;
 		s.source?.disconnect();
 		s.analyser?.disconnect();
 		s.source = undefined;
@@ -67,6 +155,7 @@
 	const dispose = () => {
 		const s = session;
 		session = null; // Invalidate pending permission, recorder events and transcription first.
+		retryError = '';
 		if (!s) return;
 		s.controller.abort();
 		releaseInput(s);
@@ -102,7 +191,7 @@
 		analyser.minDecibels = -45;
 		s.source.connect(analyser);
 		const samples = new Uint8Array(analyser.fftSize);
-		const draw = () => {
+		const sampleOnce = () => {
 			if (session !== s || s.confirming) return;
 			analyser.getByteTimeDomainData(samples);
 			let squares = 0;
@@ -111,9 +200,53 @@
 			visualizerData = [...visualizerData, Math.min(1, Math.max(0.01, amplitude ** 1.5))].slice(
 				-visualizerLength
 			);
+		};
+		if (isLowMotionEnvironment()) {
+			// Cap updates to 4 Hz on touch / Fold6 / narrow / reduced-motion viewports.
+			s.waveTimer = setInterval(sampleOnce, 250);
+			return;
+		}
+		const draw = () => {
+			if (session !== s || s.confirming) return;
+			sampleOnce();
 			s.frame = window.requestAnimationFrame(draw);
 		};
 		s.frame = window.requestAnimationFrame(draw);
+	};
+
+	const submitTranscription = async (s: Session, file: File) => {
+		s.controller = new AbortController();
+		loading = true;
+		retryError = '';
+		try {
+			const result = await transcribeAudio(
+				localStorage.token,
+				file,
+				s.language,
+				s.controller.signal
+			);
+			if (session !== s) return;
+			const transcript = String(result?.text ?? '').trim();
+			if (!result || result.no_speech || !transcript) {
+				toast.info(tr('没听清，请再说一次', 'Could not hear clearly, please try again'));
+				cancelRecording();
+				return;
+			}
+			dispatch('confirm', { ...result, text: transcript });
+			dispose();
+			recording = false;
+		} catch (error) {
+			if (session !== s || isAbortError(error)) return;
+			loading = false;
+			retryError = formatError(error, '语音识别失败，请重试');
+			toast.error(retryError);
+		}
+	};
+
+	const retryTranscription = () => {
+		const s = session;
+		if (!s?.pendingFile || loading) return;
+		void submitTranscription(s, s.pendingFile);
 	};
 
 	const startRecording = async () => {
@@ -121,12 +254,33 @@
 		const s: Session = { controller: new AbortController(), confirming: false };
 		session = s;
 		loading = true;
+		retryError = '';
 		const fail = (error: unknown) => {
 			if (s !== session) return;
-			toast.error(formatError(error));
+			toast.error(describeCaptureError(error));
 			cancelRecording();
 		};
 		try {
+			if (typeof window !== 'undefined' && window.isSecureContext === false) {
+				toast.error(
+					tr(
+						'当前页面不是 HTTPS 安全连接，无法使用麦克风',
+						'HTTPS is required to use the microphone'
+					)
+				);
+				cancelRecording();
+				return;
+			}
+			if (
+				typeof navigator === 'undefined' ||
+				!navigator.mediaDevices?.getUserMedia ||
+				typeof MediaRecorder === 'undefined'
+			) {
+				toast.error(tr('当前浏览器不支持录音', 'Audio recording is not supported in this browser'));
+				cancelRecording();
+				return;
+			}
+
 			const stream = await navigator.mediaDevices.getUserMedia({
 				audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
 			});
@@ -135,9 +289,26 @@
 				return;
 			}
 			s.stream = stream;
-			const recorder = (s.recorder = new MediaRecorder(stream));
+			const preferredMime = pickSupportedMime();
+			const recorderOptions: { mimeType?: string; audioBitsPerSecond?: number } = {
+				audioBitsPerSecond: 48000
+			};
+			if (preferredMime) recorderOptions.mimeType = preferredMime;
+			let recorder: MediaRecorder;
+			try {
+				recorder = new MediaRecorder(stream, recorderOptions);
+			} catch {
+				recorder = new MediaRecorder(stream);
+			}
+			s.recorder = recorder;
+
+			const useHermes = isHermesVoiceEnabled($config);
+			const serverSttEngine = speechOptions($config)?.engine;
 			const preferences = speechOptions($settings);
-			const web = speechOptions($config)?.engine === 'web' || preferences?.engine === 'web';
+			// When server uses Hermes, ignore stale personal web/language preferences.
+			const web = !useHermes && (serverSttEngine === 'web' || preferences?.engine === 'web');
+			s.language = useHermes ? undefined : preferences?.language || undefined;
+
 			const chunks: Blob[] = [];
 			recorder.onstart = () => {
 				if (session !== s || s.confirming) return;
@@ -151,7 +322,7 @@
 			};
 			recorder.onerror = fail;
 			recorder.ondataavailable = (event) => {
-				if (!web && session === s) chunks.push(event.data);
+				if (!web && session === s && event.data && event.data.size > 0) chunks.push(event.data);
 			};
 			recorder.onstop = async () => {
 				if (session !== s || web) return;
@@ -159,22 +330,21 @@
 					cancelRecording();
 					return;
 				}
-				try {
-					const file = blobToFile(new Blob(chunks, { type: 'audio/wav' }), 'recording.wav');
-					const result = await transcribeAudio(
-						localStorage.token,
-						file,
-						preferences?.language || undefined,
-						s.controller.signal
-					);
-					if (session !== s) return;
-					if (result) dispatch('confirm', result);
-					else dispatch('cancel');
-					dispose();
-					recording = false;
-				} catch (error) {
-					fail(error);
+				const rawMime =
+					recorder.mimeType ||
+					preferredMime ||
+					chunks.find((chunk) => chunk.type)?.type ||
+					'audio/webm';
+				const blob = new Blob(chunks, { type: rawMime });
+				if (blob.size === 0) {
+					toast.info(tr('没听清，请再说一次', 'Could not hear clearly, please try again'));
+					cancelRecording();
+					return;
 				}
+				const ext = extensionForMime(rawMime);
+				const file = blobToFile(blob, `recording.${ext}`);
+				s.pendingFile = file;
+				await submitTranscription(s, file);
 			};
 			recorder.start();
 			if (web) {
@@ -184,10 +354,12 @@
 				};
 				const Engine = api.SpeechRecognition || api.webkitSpeechRecognition;
 				if (!Engine)
-					throw new Error($i18n.t('Speech recognition is not supported in this browser.'));
+					throw new Error(
+						tr('当前浏览器不支持语音识别', 'Speech recognition is not supported in this browser.')
+					);
 				const speech = (s.speech = new Engine());
 				speech.continuous = true;
-				if (preferences?.language) speech.lang = preferences.language;
+				if (s.language) speech.lang = s.language;
 				let transcript = '';
 				speech.onresult = (event) => {
 					if (session !== s) return;
@@ -200,10 +372,20 @@
 						}, 2000);
 				};
 				speech.onerror = (event) =>
-					fail($i18n.t('Speech recognition error: {{error}}', { error: event.error }));
+					fail(
+						tr('语音识别出错：{{error}}', 'Speech recognition error: {{error}}', {
+							error: event.error
+						})
+					);
 				speech.onend = () => {
 					if (session !== s) return;
-					dispatch('confirm', { text: transcript });
+					const trimmed = transcript.trim();
+					if (!trimmed) {
+						toast.info(tr('没听清，请再说一次', 'Could not hear clearly, please try again'));
+						cancelRecording();
+						return;
+					}
+					dispatch('confirm', { text: trimmed });
 					dispose();
 					recording = false;
 				};
@@ -246,21 +428,22 @@
 </script>
 
 <div
-	class="{loading
-		? ' bg-gray-100/50 dark:bg-gray-850/50'
-		: 'bg-indigo-300/10 dark:bg-indigo-500/10 '} rounded-full flex justify-between {className}"
+	class="{retryError
+		? 'bg-red-500/10 dark:bg-red-500/15'
+		: loading
+			? 'bg-gray-100/70 dark:bg-gray-850/70'
+			: 'bg-indigo-300/10 dark:bg-indigo-500/10'} rounded-full flex items-center justify-between gap-1.5 {className}"
+	data-halo-voice-bar
 >
-	<div class="flex items-center mr-1">
+	<div class="flex items-center shrink-0">
 		<button
 			type="button"
-			class="p-[7px]
-
-            {loading
-				? ' bg-gray-200 dark:bg-gray-700/50'
-				: 'bg-indigo-400/20 text-indigo-600 dark:text-indigo-300 '} 
-
-
-             rounded-full"
+			aria-label={tr('取消录音', 'Cancel recording')}
+			class="min-w-10 min-h-10 sm:min-w-8 sm:min-h-8 [@media(hover:none)_and_(pointer:coarse)]:min-w-10 [@media(hover:none)_and_(pointer:coarse)]:min-h-10 inline-flex items-center justify-center p-2 {loading
+				? 'bg-gray-200 text-gray-700 dark:bg-gray-700/70 dark:text-gray-200'
+				: retryError
+					? 'bg-red-500/15 text-red-600 dark:text-red-300'
+					: 'bg-indigo-400/20 text-indigo-600 dark:text-indigo-300'} rounded-full transition"
 			on:click={cancelRecording}
 		>
 			<svg
@@ -270,171 +453,118 @@
 				stroke-width="3"
 				stroke="currentColor"
 				class="size-4"
+				aria-hidden="true"
 			>
 				<path stroke-linecap="round" stroke-linejoin="round" d="M6 18 18 6M6 6l12 12" />
 			</svg>
 		</button>
 	</div>
 
-	<div
-		class="flex flex-1 self-center items-center justify-between ml-2 mx-1 overflow-hidden h-6"
-		dir="rtl"
-	>
+	{#if retryError && !loading}
 		<div
-			class="flex items-center gap-0.5 h-6 w-full max-w-full overflow-hidden overflow-x-hidden flex-wrap"
+			class="min-w-0 flex-1 truncate px-1 text-xs text-red-700 dark:text-red-300"
+			title={retryError}
+			role="alert"
 		>
-			{#each visualizerData.slice().reverse() as rms}
-				<div class="flex items-center h-full">
-					<div
-						class="w-[2px] shrink-0
-                    
-                    {loading
-							? ' bg-gray-500 dark:bg-gray-400   '
-							: 'bg-indigo-500 dark:bg-indigo-400  '} 
-                    
-                    inline-block h-full"
-						style="height: {Math.min(100, Math.max(14, rms * 100))}%;"
-					/>
-				</div>
-			{/each}
+			{retryError}
 		</div>
-	</div>
 
-	<div class="flex">
-		<div class="  mx-1.5 pr-1 flex justify-center items-center">
-			<div
-				class="text-sm
-        
-        
-        {loading ? ' text-gray-500  dark:text-gray-400  ' : ' text-indigo-400 '} 
-       font-medium flex-1 mx-auto text-center"
+		<div class="flex items-center shrink-0">
+			<button
+				type="button"
+				aria-label={tr('重试识别', 'Retry transcription')}
+				data-halo-voice-retry
+				class="min-h-10 sm:min-h-8 [@media(hover:none)_and_(pointer:coarse)]:min-h-10 rounded-full bg-indigo-500 px-3.5 text-xs font-medium text-white hover:bg-indigo-600 transition"
+				on:click={retryTranscription}
 			>
-				{formatSeconds(durationSeconds)}
+				{tr('重试', 'Retry')}
+			</button>
+		</div>
+	{:else}
+		<div
+			class="flex flex-1 self-center items-center justify-between ml-1 mx-1 overflow-hidden h-6"
+			dir="rtl"
+		>
+			<div
+				class="flex items-center gap-0.5 h-6 w-full max-w-full overflow-hidden overflow-x-hidden flex-wrap"
+			>
+				{#each visualizerData.slice().reverse() as rms}
+					<div class="flex items-center h-full">
+						<div
+							class="w-[2px] shrink-0 {loading
+								? 'bg-gray-500 dark:bg-gray-400'
+								: 'bg-indigo-500 dark:bg-indigo-400'} inline-block h-full"
+							style="height: {Math.min(100, Math.max(14, rms * 100))}%;"
+						/>
+					</div>
+				{/each}
 			</div>
 		</div>
 
-		<div class="flex items-center">
-			{#if loading}
-				<div class=" text-gray-500 rounded-full cursor-not-allowed">
-					<svg
-						width="24"
-						height="24"
-						viewBox="0 0 24 24"
-						xmlns="http://www.w3.org/2000/svg"
-						fill="currentColor"
-						><style>
-							.spinner_OSmW {
-								transform-origin: center;
-								animation: spinner_T6mA 0.75s step-end infinite;
-							}
-							@keyframes spinner_T6mA {
-								8.3% {
-									transform: rotate(30deg);
-								}
-								16.6% {
-									transform: rotate(60deg);
-								}
-								25% {
-									transform: rotate(90deg);
-								}
-								33.3% {
-									transform: rotate(120deg);
-								}
-								41.6% {
-									transform: rotate(150deg);
-								}
-								50% {
-									transform: rotate(180deg);
-								}
-								58.3% {
-									transform: rotate(210deg);
-								}
-								66.6% {
-									transform: rotate(240deg);
-								}
-								75% {
-									transform: rotate(270deg);
-								}
-								83.3% {
-									transform: rotate(300deg);
-								}
-								91.6% {
-									transform: rotate(330deg);
-								}
-								100% {
-									transform: rotate(360deg);
-								}
-							}
-						</style><g class="spinner_OSmW"
-							><rect x="11" y="1" width="2" height="5" opacity=".14" /><rect
-								x="11"
-								y="1"
-								width="2"
-								height="5"
-								transform="rotate(30 12 12)"
-								opacity=".29"
-							/><rect
-								x="11"
-								y="1"
-								width="2"
-								height="5"
-								transform="rotate(60 12 12)"
-								opacity=".43"
-							/><rect
-								x="11"
-								y="1"
-								width="2"
-								height="5"
-								transform="rotate(90 12 12)"
-								opacity=".57"
-							/><rect
-								x="11"
-								y="1"
-								width="2"
-								height="5"
-								transform="rotate(120 12 12)"
-								opacity=".71"
-							/><rect
-								x="11"
-								y="1"
-								width="2"
-								height="5"
-								transform="rotate(150 12 12)"
-								opacity=".86"
-							/><rect x="11" y="1" width="2" height="5" transform="rotate(180 12 12)" /></g
-						></svg
-					>
-				</div>
-			{:else}
-				<button
-					type="button"
-					class="p-[7px] bg-indigo-500 text-white dark:bg-indigo-500 dark:text-blue-950 rounded-full"
-					on:click={confirmRecording}
+		<div class="flex items-center shrink-0">
+			<div class="mx-1.5 pr-1 flex justify-center items-center">
+				<div
+					class="text-sm tabular-nums {loading
+						? 'text-gray-500 dark:text-gray-400'
+						: 'text-indigo-500 dark:text-indigo-300'} font-medium flex-1 mx-auto text-center"
 				>
-					<svg
-						xmlns="http://www.w3.org/2000/svg"
-						fill="none"
-						viewBox="0 0 24 24"
-						stroke-width="2.5"
-						stroke="currentColor"
-						class="size-4"
+					{formatSeconds(durationSeconds)}
+				</div>
+			</div>
+
+			<div class="flex items-center">
+				{#if loading}
+					<div
+						class="min-w-10 min-h-10 sm:min-w-8 sm:min-h-8 inline-flex items-center justify-center text-gray-500 rounded-full"
+						aria-label={tr('正在识别', 'Transcribing')}
 					>
-						<path stroke-linecap="round" stroke-linejoin="round" d="m4.5 12.75 6 6 9-13.5" />
-					</svg>
-				</button>
-			{/if}
+						<span class="halo-voice-loader size-4" aria-hidden="true" />
+					</div>
+				{:else}
+					<button
+						type="button"
+						aria-label={tr('完成录音', 'Confirm recording')}
+						class="min-w-10 min-h-10 sm:min-w-8 sm:min-h-8 [@media(hover:none)_and_(pointer:coarse)]:min-w-10 [@media(hover:none)_and_(pointer:coarse)]:min-h-10 inline-flex items-center justify-center p-2 bg-indigo-500 text-white hover:bg-indigo-600 rounded-full transition"
+						on:click={confirmRecording}
+					>
+						<svg
+							xmlns="http://www.w3.org/2000/svg"
+							fill="none"
+							viewBox="0 0 24 24"
+							stroke-width="2.5"
+							stroke="currentColor"
+							class="size-4"
+							aria-hidden="true"
+						>
+							<path stroke-linecap="round" stroke-linejoin="round" d="m4.5 12.75 6 6 9-13.5" />
+						</svg>
+					</button>
+				{/if}
+			</div>
 		</div>
-	</div>
+	{/if}
 </div>
 
 <style>
-	.visualizer {
-		display: flex;
-		height: 100%;
+	.halo-voice-loader {
+		display: inline-block;
+		border-radius: 9999px;
+		border: 2px solid currentColor;
+		border-right-color: transparent;
+		animation: halo-voice-spin 0.8s linear infinite;
 	}
 
-	.visualizer-bar {
-		width: 2px;
-		background-color: #4a5aba; /* or whatever color you need */
+	@keyframes halo-voice-spin {
+		to {
+			transform: rotate(360deg);
+		}
+	}
+
+	@media (prefers-reduced-motion: reduce), (max-width: 767px), (hover: none) and (pointer: coarse) {
+		.halo-voice-loader {
+			animation: none;
+			border-style: dotted;
+			border-right-color: currentColor;
+		}
 	}
 </style>

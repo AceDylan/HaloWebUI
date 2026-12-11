@@ -2,7 +2,9 @@
 	import { afterUpdate, onDestroy, onMount, tick } from 'svelte';
 	import { goto, replaceState } from '$app/navigation';
 	import { v4 as uuidv4 } from 'uuid';
+	import { toast } from 'svelte-sonner';
 	import { openShareDraft } from '$lib/utils/system-share';
+	import { appendTranscript } from '$lib/utils/speech-text';
 	import { config, mobile, showSidebar, user } from '$lib/stores';
 	import {
 		createAutoRoute,
@@ -26,6 +28,8 @@
 	import ModeHero from '$lib/components/starcore/ModeHero.svelte';
 	import SidebarModeIcon from '$lib/components/layout/Sidebar/SidebarModeIcon.svelte';
 	import MenuLines from '$lib/components/icons/MenuLines.svelte';
+	import Mic from '$lib/components/icons/Mic.svelte';
+	import VoiceRecording from '$lib/components/chat/MessageInput/VoiceRecording.svelte';
 	import HandoffBack from '$lib/components/common/HandoffBack.svelte';
 	import '$lib/components/teams/teams.css';
 	import '$lib/components/discuss/discuss.css';
@@ -70,11 +74,14 @@
 	let ready = false;
 	let destroyed = false;
 	let follow = false;
+	let recording = false;
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	let attempt: { payload: string; key: string } | null = null;
 	$: shareTooLong = systemShare && question.length > 8000;
 	$: uploading = attachments.some((f) => !f.id && !f.error);
 	$: busy = submitting || (!!active && routePending(active));
+	$: if (busy && recording) recording = false;
+	$: canUseSTT = !$user || $user.role === 'admin' || ($user.permissions?.chat?.stt ?? true);
 	$: teamsEnabled = !!$config?.features?.enable_agent_teams;
 	$: webEnabled = $config?.features?.enable_web_search !== false;
 	$: failedUpload = attachments.some((f) => f.error);
@@ -455,6 +462,33 @@
 								>
 							</li>{/each}
 					</ul>{/if}
+				{#if recording}
+					<div class="border-t border-gray-100 px-3 py-2.5 dark:border-gray-800/70">
+						<VoiceRecording
+							bind:recording
+							className="p-1.5 w-full max-w-full"
+							on:cancel={async () => {
+								recording = false;
+								await tick();
+								composer?.focus();
+							}}
+							on:confirm={async (e) => {
+								const text = String(e.detail?.text ?? '').trim();
+								if (text) {
+									const nextDraft = appendTranscript(question, text, 8000);
+									question = nextDraft.text;
+									if (nextDraft.truncated) {
+										toast.info('已达到 8000 字上限，仅保留能放下的部分');
+									}
+								}
+								recording = false;
+								await tick();
+								resize();
+								composer?.focus();
+							}}
+						/>
+					</div>
+				{:else}
 				<div
 					class="flex flex-wrap items-center gap-2 border-t border-gray-100 px-4 py-3 dark:border-gray-800/70"
 				>
@@ -529,6 +563,21 @@
 						>
 					{/if}
 					<div class="ml-auto flex items-center gap-2">
+						{#if canUseSTT}
+							<button
+								type="button"
+								class="dc-chip min-w-10 min-h-10 sm:min-w-8 sm:min-h-8 [@media(hover:none)_and_(pointer:coarse)]:min-w-10 [@media(hover:none)_and_(pointer:coarse)]:min-h-10 !px-2 justify-center"
+								aria-label="语音输入"
+								title="语音输入"
+								data-auto-voice-input
+								disabled={busy}
+								on:click={() => {
+									recording = true;
+								}}
+							>
+								<Mic className="size-4" />
+							</button>
+						{/if}
 						<kbd
 							class="hidden rounded-md px-1.5 py-0.5 font-mono text-2xs text-gray-400 sm:inline-block"
 							>{isMac ? '⌘' : 'Ctrl'} ↵</kbd
@@ -556,6 +605,7 @@
 						>
 					</div>
 				</div>
+				{/if}
 			</form>
 			<details class="auto-more group mt-2.5 text-sm text-gray-600 dark:text-gray-400" data-auto-more>
 				<summary

@@ -73,7 +73,7 @@ afterEach(() => {
 describe('settings layout navigation', () => {
 	it('gives a family member six personal pages and no group headings', async () => {
 		await mountLayout('user', '/settings/interface');
-		expect(sideLinks()).toEqual(['外观与交互', '账号与通知', '对话与数据', '语音朗读', '模型接口', '工具与 MCP']);
+		expect(sideLinks()).toEqual(['外观与交互', '账号与通知', '对话与数据', '语音与朗读', '模型接口', '工具与 MCP']);
 		expect(target.textContent).not.toContain('AI 能力');
 	});
 

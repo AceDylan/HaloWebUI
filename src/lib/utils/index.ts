@@ -14,6 +14,7 @@ dayjs.extend(localizedFormat);
 
 import { WEBUI_BASE_URL } from '$lib/constants';
 import { TTS_RESPONSE_SPLIT } from '$lib/types';
+import { stripNonSpoken } from './speech-text';
 
 export { copyToClipboard } from './clipboard';
 // (formatted copy: formatted-copy.ts; it no longer loads highlight.js)
@@ -855,6 +856,7 @@ export const extractSentencesForAudio = (text: string) => {
 };
 
 export const getMessageContentParts = (content: string, split_on: string = 'punctuation') => {
+	content = stripNonSpoken(content);
 	content = removeDetails(content, ['reasoning', 'code_interpreter', 'tool_calls']);
 	content = stripThinkingBlocks(content);
 	const messageContentParts: string[] = [];

@@ -17,9 +17,10 @@ vi.mock('dompurify', () => ({ default: { sanitize: (html: unknown) => String(htm
 vi.mock('svelte-sonner', () => ({
 	toast: { success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() }
 }));
+const getVoicesMock = vi.hoisted(() => vi.fn(async () => ({ voices: [] })));
 vi.mock('$lib/apis/audio', async (importOriginal) => ({
 	...(await importOriginal<any>()),
-	getVoices: vi.fn(async () => ({ voices: [] }))
+	getVoices: getVoicesMock
 }));
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -92,5 +93,67 @@ describe('personal audio settings: "Default" is saved, not dropped', () => {
 			expect(text).not.toContain(label);
 		}
 		expect(text).toContain('Speech Playback Speed');
+	});
+});
+
+describe('personal audio settings in Hermes voice mode', () => {
+	it('hides voice input, skips getVoices, and preserves stored voice/defaultVoice/modelVoices on save', async () => {
+		getVoicesMock.mockClear();
+		const { writable } = await import('svelte/store');
+		const stores = await import('$lib/stores');
+		stores.user.set({ id: 'u-hermes', role: 'admin', permissions: {} } as never);
+		stores.config.set({
+			audio: {
+				use_hermes_config: true,
+				stt: { engine: 'hermes' },
+				tts: { engine: 'hermes', voice: '' }
+			}
+		} as never);
+		stores.settings.set({
+			audio: {
+				tts: {
+					engine: '',
+					playbackRate: 1.25,
+					voice: 'Google 普通话（中国大陆）',
+					defaultVoice: 'alloy',
+					modelVoices: { 'gpt-5': 'nova' }
+				}
+			},
+			responseAutoPlayback: false
+		} as never);
+		const i18n = writable({
+			language: 'zh-CN',
+			t: (key: string, opts?: Record<string, unknown>) =>
+				typeof opts?.defaultValue === 'string' ? opts.defaultValue : key,
+			exists: () => false,
+			on: () => {},
+			off: () => {}
+		});
+		const saveHermes = vi.fn(async () => {});
+		const { default: Form } = await import('./PersonalAudioSettingsForm.svelte');
+		const hermesTarget = document.createElement('div');
+		document.body.appendChild(hermesTarget);
+		const hermesApp = new Form({
+			target: hermesTarget,
+			props: { saveSettings: saveHermes },
+			context: new Map<string, unknown>([['i18n', i18n]])
+		});
+		try {
+			await sleep(200);
+			expect(getVoicesMock).not.toHaveBeenCalled();
+			expect(hermesTarget.querySelector('input[list="voice-list"]')).toBeFalsy();
+			expect(hermesTarget.textContent).toContain('音色跟随 Hermes 配置');
+
+			await hermesApp.save();
+			expect(saveHermes).toHaveBeenCalledTimes(1);
+			const patch = saveHermes.mock.calls[0][0];
+			expect(patch.audio.tts.voice).toBe('Google 普通话（中国大陆）');
+			expect(patch.audio.tts.defaultVoice).toBe('alloy');
+			expect(patch.audio.tts.modelVoices).toEqual({ 'gpt-5': 'nova' });
+			expect(patch.audio.tts.playbackRate).toBe(1.25);
+		} finally {
+			hermesApp.$destroy();
+			hermesTarget.remove();
+		}
 	});
 });

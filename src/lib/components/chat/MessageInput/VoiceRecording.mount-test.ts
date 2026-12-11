@@ -5,7 +5,7 @@ installDominoDom();
 const transcribe = vi.hoisted(() => vi.fn());
 vi.mock('$lib/apis/audio', () => ({ transcribeAudio: transcribe }));
 vi.mock('$lib/utils', () => ({ blobToFile: (blob: Blob, name: string) => new File([blob], name) }));
-vi.mock('svelte-sonner', () => ({ toast: { error: vi.fn() } }));
+vi.mock('svelte-sonner', () => ({ toast: { error: vi.fn(), info: vi.fn() } }));
 vi.mock('$lib/stores', async () => {
 	const { writable } = await import('svelte/store');
 	return { config: writable({}), settings: writable({}) };
@@ -21,17 +21,25 @@ vi.mock(
 const { default: NoteModal } = await import(
 	'$lib/components/workspace/Knowledge/KnowledgeBase/AddTextContentModal.svelte'
 );
-const { config } = await import('$lib/stores');
+const { config, settings } = await import('$lib/stores');
+const { toast } = await import('svelte-sonner');
 const { writable } = await import('svelte/store');
 const { tick } = await import('svelte');
 const { default: Voice } = await import('./VoiceRecording.svelte');
 
 class Recorder {
+	static supportedTypes = new Set<string>();
+	static isTypeSupported = vi.fn((type: string) => Recorder.supportedTypes.has(type));
+	static nextChunk: Blob | null = null;
 	state = 'inactive';
+	mimeType = '';
+	options?: MediaRecorderOptions;
 	onstart: (() => void) | null = null;
 	onstop: (() => void) | null = null;
 	ondataavailable: ((event: { data: Blob }) => void) | null = null;
-	constructor() {
+	constructor(_stream?: MediaStream, options?: MediaRecorderOptions) {
+		this.options = options;
+		this.mimeType = options?.mimeType ?? '';
 		recorders.push(this);
 	}
 	start() {
@@ -41,7 +49,8 @@ class Recorder {
 	stop = vi.fn(() => {
 		this.state = 'inactive';
 		queueMicrotask(() => {
-			this.ondataavailable?.({ data: new Blob(['final bytes']) });
+			const chunk = Recorder.nextChunk ?? new Blob(['final bytes'], { type: this.mimeType });
+			this.ondataavailable?.({ data: chunk });
 			this.onstop?.();
 		});
 	});
@@ -69,6 +78,7 @@ let target: HTMLDivElement;
 const settle = async () => {
 	await tick();
 	await Promise.resolve();
+	await Promise.resolve();
 	await tick();
 };
 const mount = async (web = false) => {
@@ -88,6 +98,9 @@ const destroy = () => {
 beforeEach(() => {
 	vi.useFakeTimers();
 	vi.clearAllMocks();
+	Recorder.supportedTypes = new Set();
+	Recorder.nextChunk = null;
+	settings.set({});
 	recorders.length = recognizers.length = 0;
 	target = document.createElement('div');
 	document.body.appendChild(target);
@@ -233,4 +246,85 @@ describe('voice input lifetime', () => {
 			expect(vi.getTimerCount()).toBe(0);
 		}
 	);
+
+	it.each([
+		['audio/webm;codecs=opus', 'recording.webm'],
+		['audio/mp4', 'recording.mp4']
+	])('uses real container extension for %s (%s) with 48kbps bitrate', async (mime, expectedName) => {
+		Recorder.supportedTypes = new Set([mime]);
+		await mount();
+		expect(recorders[0].options).toMatchObject({ mimeType: mime, audioBitsPerSecond: 48000 });
+		target.querySelectorAll('button')[1].click();
+		await settle();
+		expect(transcribe).toHaveBeenCalledOnce();
+		const uploaded = transcribe.mock.calls[0][1] as File;
+		expect(uploaded.name).toBe(expectedName);
+	});
+
+	it('treats an empty recording as no speech without uploading', async () => {
+		Recorder.nextChunk = new Blob([]);
+		const cancel = vi.fn();
+		await mount();
+		app!.$on('cancel', cancel);
+		target.querySelectorAll('button')[1].click();
+		await settle();
+		expect(transcribe).not.toHaveBeenCalled();
+		expect(confirm).not.toHaveBeenCalled();
+		expect(cancel).toHaveBeenCalledOnce();
+		expect(toast.info).toHaveBeenCalledWith('没听清，请再说一次');
+	});
+
+	it('treats no_speech response as unheard without confirming empty text', async () => {
+		transcribe.mockResolvedValueOnce({ text: '', no_speech: true, provider: 'gemini' });
+		const cancel = vi.fn();
+		await mount();
+		app!.$on('cancel', cancel);
+		target.querySelectorAll('button')[1].click();
+		await settle();
+		expect(confirm).not.toHaveBeenCalled();
+		expect(cancel).toHaveBeenCalledOnce();
+		expect(toast.info).toHaveBeenCalledWith('没听清，请再说一次');
+	});
+
+	it('keeps the recording bar open on network error and retries with the exact same recording', async () => {
+		transcribe
+			.mockRejectedValueOnce(new Error('网络连接失败'))
+			.mockResolvedValueOnce({ text: '重试成功', no_speech: false });
+		await mount();
+		target.querySelectorAll('button')[1].click();
+		await settle();
+		expect(confirm).not.toHaveBeenCalled();
+		expect(toast.error).toHaveBeenCalledWith('网络连接失败');
+		const firstFile = transcribe.mock.calls[0][1] as File;
+
+		const retryBtn = target.querySelector('[data-halo-voice-retry]') as HTMLButtonElement;
+		expect(retryBtn).toBeTruthy();
+		retryBtn.click();
+		await settle();
+
+		expect(permission).toHaveBeenCalledOnce();
+		expect(transcribe).toHaveBeenCalledTimes(2);
+		expect(transcribe.mock.calls[1][1]).toBe(firstFile);
+		expect(confirm).toHaveBeenCalledWith({ text: '重试成功', no_speech: false });
+	});
+
+	it('ignores stale personal web STT engine and language when server uses Hermes', async () => {
+		settings.set({ audio: { stt: { engine: 'web', language: 'en-US' } } } as never);
+		config.set({
+			audio: { use_hermes_config: true, stt: { engine: 'hermes' }, tts: { engine: 'hermes' } }
+		} as never);
+		app = new Voice({
+			target,
+			props: { recording: true },
+			context: new Map([['i18n', writable({ t: (s: string) => s })]])
+		});
+		app.$on('confirm', (event) => confirm(event.detail));
+		await settle();
+		expect(recognizers).toHaveLength(0);
+		target.querySelectorAll('button')[1].click();
+		await settle();
+		expect(transcribe).toHaveBeenCalledOnce();
+		expect(transcribe.mock.calls[0][2]).toBeUndefined();
+		expect(confirm).toHaveBeenCalledWith({ text: 'confirmed' });
+	});
 });

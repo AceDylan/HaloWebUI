@@ -1,6 +1,5 @@
 <script lang="ts">
 	import { toast } from 'svelte-sonner';
-	import { formatError } from '$lib/utils/format-error';
 	import dayjs from 'dayjs';
 
 	import { createEventDispatcher } from 'svelte';
@@ -17,8 +16,6 @@
 		mobile,
 		models,
 		settings,
-		TTSWorker,
-		activeAudioId,
 		chatTitle,
 		user,
 		chatBookmarkIds,
@@ -38,7 +35,9 @@
 		splitRunReport,
 		splitTeamReport
 	} from '$lib/utils/hermes';
-	import { synthesizeOpenAISpeech } from '$lib/apis/audio';
+	import SpeakButton from '$lib/components/common/SpeakButton.svelte';
+	import { speechState } from '$lib/utils/speech-player';
+	import { hasSpokenContent } from '$lib/utils/speech-text';
 	// [REACTION_FEATURE] Commented out - reaction feature disabled for now
 	// import {
 	// 	addChatMessageReaction,
@@ -48,7 +47,6 @@
 	import {
 		copyToClipboard as _copyToClipboard,
 		approximateToHumanReadable,
-		getMessageContentParts,
 		sanitizeResponseContent,
 		formatDate,
 		removeAllDetails,
@@ -89,8 +87,6 @@
 		PencilLine,
 		Copy,
 		GitBranchPlus,
-		Volume2,
-		VolumeX,
 		Info,
 		PlayCircle,
 		RefreshCw,
@@ -129,7 +125,6 @@
 	import ThinkingIndicator from './ThinkingIndicator.svelte';
 	import GenerationElapsed from './GenerationElapsed.svelte';
 	import DiscussionPanel from './DiscussionPanel.svelte';
-	import { KokoroWorker } from '$lib/workers/KokoroWorker';
 	import FileItem from '$lib/components/common/FileItem.svelte';
 	import GeneratedDownloads from './GeneratedDownloads.svelte';
 	import { getModelChatDisplayName, getModelDisplayParts } from '$lib/utils/model-display';
@@ -1100,24 +1095,34 @@
 
 	let messageIndexEdit = false;
 
-	let audioParts: Record<number, HTMLAudioElement | null> = {};
-	let speaking = false;
-	let speakingIdx: number | undefined;
-
-	let loadingSpeech = false;
-
-	// Global audio queue: stop this message's TTS if another message starts playing
-	$: if (speaking && $activeAudioId !== null && $activeAudioId !== messageId) {
-		try {
-			speechSynthesis.cancel();
-			if (speakingIdx !== undefined && audioParts[speakingIdx]) {
-				audioParts[speakingIdx]!.pause();
-				audioParts[speakingIdx]!.currentTime = 0;
-			}
-		} catch {}
-		speaking = false;
-		speakingIdx = undefined;
+	let spokenCheckedKey = '';
+	let hasSpoken = false;
+	$: if (message?.done) {
+		const content = message.content ?? '';
+		const key = `${message.id}:${content.length}:${content.slice(-32)}`;
+		if (key !== spokenCheckedKey) {
+			spokenCheckedKey = key;
+			hasSpoken = hasSpokenContent(content);
+		}
+	} else if (spokenCheckedKey) {
+		spokenCheckedKey = '';
+		hasSpoken = false;
 	}
+	$: canSpeakMessage =
+		Boolean(message?.done) &&
+		!readOnly &&
+		($user?.role === 'admin' || ($user?.permissions?.chat?.tts ?? true)) &&
+		hasSpoken;
+	$: isSpeakingThisMessage =
+		Boolean(message?.id) &&
+		$speechState.id === message.id &&
+		$speechState.status !== 'idle';
+
+	const handleSpeechEnded = () => {
+		if ($settings?.conversationMode) {
+			document.getElementById('voice-input-button')?.click();
+		}
+	};
 
 	const setInputText = (prompt: string) => {
 		window.dispatchEvent(
@@ -1157,199 +1162,6 @@
 		} catch (error) {
 			settings.set(optimisticSettings);
 			toast.error(tr('正文引用显示偏好保存失败', 'Failed to save inline citation preference.'));
-		}
-	};
-
-	const playAudio = (idx: number) => {
-		return new Promise<void>((res) => {
-			speakingIdx = idx;
-			const audio = audioParts[idx];
-
-			if (!audio) {
-				return res();
-			}
-
-			audio.play();
-			audio.onended = async () => {
-				await new Promise((r) => setTimeout(r, 300));
-
-				if (Object.keys(audioParts).length - 1 === idx) {
-					speaking = false;
-					activeAudioId.set(null);
-				}
-
-				res();
-			};
-		});
-	};
-
-	const toggleSpeakMessage = async () => {
-		if (speaking) {
-			try {
-				speechSynthesis.cancel();
-
-				if (speakingIdx !== undefined && audioParts[speakingIdx]) {
-					audioParts[speakingIdx]!.pause();
-					audioParts[speakingIdx]!.currentTime = 0;
-				}
-			} catch {}
-
-			speaking = false;
-			speakingIdx = undefined;
-			activeAudioId.set(null);
-			return;
-		}
-
-		if (!(message?.content ?? '').trim().length) {
-			toast.info($i18n.t('No content to speak'));
-			return;
-		}
-
-		// Claim global audio — this stops any other message's TTS
-		activeAudioId.set(messageId);
-
-		speaking = true;
-
-		if ($config.audio.tts.engine === '') {
-			let voices = [];
-			const getVoicesLoop = setInterval(() => {
-				voices = speechSynthesis.getVoices();
-				if (voices.length > 0) {
-					clearInterval(getVoicesLoop);
-
-					// Per-model voice override, fallback to global
-					const modelVoices = $settings?.audio?.tts?.modelVoices ?? {};
-					const targetVoice =
-						modelVoices[message.model] ||
-						$settings?.audio?.tts?.voice ||
-						$config?.audio?.tts?.voice;
-
-					const voice = voices?.filter((v) => v.voiceURI === targetVoice)?.at(0) ?? undefined;
-
-					console.log(voice);
-
-					const speak = new SpeechSynthesisUtterance(stripThinkingBlocks(message.content));
-					speak.rate = $settings.audio?.tts?.playbackRate ?? 1;
-
-					console.log(speak);
-
-					speak.onend = () => {
-						speaking = false;
-						activeAudioId.set(null);
-						if ($settings.conversationMode) {
-							document.getElementById('voice-input-button')?.click();
-						}
-					};
-
-					if (voice) {
-						speak.voice = voice;
-					}
-
-					speechSynthesis.speak(speak);
-				}
-			}, 100);
-		} else {
-			loadingSpeech = true;
-
-			const messageContentParts: string[] = getMessageContentParts(
-				message.content,
-				$config?.audio?.tts?.split_on ?? 'punctuation'
-			);
-
-			if (!messageContentParts.length) {
-				console.log('No content to speak');
-				toast.info($i18n.t('No content to speak'));
-
-				speaking = false;
-				loadingSpeech = false;
-				return;
-			}
-
-			console.debug('Prepared message content for TTS', messageContentParts);
-
-			audioParts = messageContentParts.reduce(
-				(acc, _sentence, idx) => {
-					acc[idx] = null;
-					return acc;
-				},
-				{} as typeof audioParts
-			);
-
-			let lastPlayedAudioPromise = Promise.resolve(); // Initialize a promise that resolves immediately
-
-			if ($settings.audio?.tts?.engine === 'browser-kokoro') {
-				if (!$TTSWorker) {
-					await TTSWorker.set(
-						new KokoroWorker({
-							dtype: $settings.audio?.tts?.engineConfig?.dtype ?? 'fp32'
-						})
-					);
-
-					await $TTSWorker.init();
-				}
-
-				for (const [idx, sentence] of messageContentParts.entries()) {
-					const kokoroModelVoices = $settings?.audio?.tts?.modelVoices ?? {};
-					const kokoroVoice =
-						kokoroModelVoices[message.model] ||
-						$settings?.audio?.tts?.voice ||
-						$config?.audio?.tts?.voice;
-					const blob = await $TTSWorker
-						.generate({
-							text: sentence,
-							voice: kokoroVoice
-						})
-						.catch((error) => {
-							console.error(error);
-							toast.error(formatError(error));
-
-							speaking = false;
-							loadingSpeech = false;
-						});
-
-					if (blob) {
-						const audio = new Audio(blob);
-						audio.playbackRate = $settings.audio?.tts?.playbackRate ?? 1;
-
-						audioParts[idx] = audio;
-						loadingSpeech = false;
-						lastPlayedAudioPromise = lastPlayedAudioPromise.then(() => playAudio(idx));
-					}
-				}
-			} else {
-				for (const [idx, sentence] of messageContentParts.entries()) {
-					// Per-model voice override for OpenAI TTS
-					const openaiModelVoices = $settings?.audio?.tts?.modelVoices ?? {};
-					let openaiVoice: string;
-					if (openaiModelVoices[message.model]) {
-						openaiVoice = openaiModelVoices[message.model];
-					} else if ($settings?.audio?.tts?.defaultVoice === $config.audio.tts.voice) {
-						openaiVoice = $settings?.audio?.tts?.voice ?? $config?.audio?.tts?.voice;
-					} else {
-						openaiVoice = $config?.audio?.tts?.voice;
-					}
-					const res = await synthesizeOpenAISpeech(localStorage.token, openaiVoice, sentence).catch(
-						(error) => {
-							console.error(error);
-							toast.error(formatError(error));
-
-							speaking = false;
-							loadingSpeech = false;
-						}
-					);
-
-					if (res) {
-						const blob = await res.blob();
-						const blobUrl = URL.createObjectURL(blob);
-						const audio = new Audio(blobUrl);
-						audio.playbackRate = $settings.audio?.tts?.playbackRate ?? 1;
-
-						audioParts[idx] = audio;
-						loadingSpeech = false;
-						lastPlayedAudioPromise = lastPlayedAudioPromise.then(() => playAudio(idx));
-					}
-				}
-			}
 		}
 	};
 
@@ -2303,20 +2115,6 @@
 									</button>
 								{/if}
 
-								<!-- Auto playback (Chat.svelte) clicks this, same as the desktop bar. -->
-								<button
-									id="speak-button-{message.id}"
-									type="button"
-									class="hidden"
-									tabindex="-1"
-									aria-hidden="true"
-									on:click={() => {
-										if (!loadingSpeech) {
-											toggleSpeakMessage();
-										}
-									}}
-								></button>
-
 								<button
 									type="button"
 									class="{mobileActionButtonClass} copy-response-button"
@@ -2327,6 +2125,21 @@
 								>
 									<Copy class="w-4 h-4" strokeWidth={2} />
 								</button>
+
+								{#if canSpeakMessage}
+									<SpeakButton
+										id="speak-button-{message.id}"
+										speechId={message.id}
+										content={message.content}
+										model={message.model}
+										iconOnly={true}
+										iconClassName="w-4 h-4"
+										className="{mobileActionButtonClass} min-w-10 min-h-10 inline-flex items-center justify-center {isSpeakingThisMessage
+											? 'text-primary-600 dark:text-primary-400'
+											: ''}"
+										onEnded={handleSpeechEnded}
+									/>
+								{/if}
 
 								{#if canMakeCard}
 									<HtmlCardButton {chatId} {message} buttonClass={mobileActionButtonClass} />
@@ -2354,25 +2167,6 @@
 										}}
 									>
 										<RefreshCw class="w-4 h-4" strokeWidth={2} />
-									</button>
-								{/if}
-
-								{#if loadingSpeech || speaking}
-									<button
-										type="button"
-										class={mobileActionButtonClass}
-										aria-label={$i18n.t('Stop')}
-										on:click={() => {
-											if (!loadingSpeech) {
-												toggleSpeakMessage();
-											}
-										}}
-									>
-										{#if loadingSpeech}
-											<Spinner className="size-4" />
-										{:else}
-											<VolumeX class="w-4 h-4" strokeWidth={2} />
-										{/if}
 									</button>
 								{/if}
 
@@ -2464,26 +2258,6 @@
 														fill={bookmarked ? 'currentColor' : 'none'}
 													/>
 													<span>{bookmarked ? '取消收藏' : '收藏'}</span>
-												</DropdownMenu.Item>
-											{/if}
-
-											{#if $user?.role === 'admin' || ($user?.permissions?.chat?.tts ?? true)}
-												<DropdownMenu.Item
-													class={menuItemClass}
-													on:click={() => {
-														showMoreMenu = false;
-														if (!loadingSpeech) {
-															toggleSpeakMessage();
-														}
-													}}
-												>
-													{#if speaking}
-														<VolumeX class="w-4 h-4 shrink-0" strokeWidth={1.75} />
-														<span>{$i18n.t('Stop')}</span>
-													{:else}
-														<Volume2 class="w-4 h-4 shrink-0" strokeWidth={1.75} />
-														<span>{$i18n.t('Read Aloud')}</span>
-													{/if}
 												</DropdownMenu.Item>
 											{/if}
 
@@ -2585,7 +2359,8 @@
 						{:else if message.done || siblings.length > 1}
 							<div
 								bind:this={buttonsContainerElement}
-								class="flex items-center gap-0.5 overflow-x-auto buttons text-gray-600 dark:text-gray-300 px-0.5 h-[37px] {isLastMessage
+								class="flex items-center gap-0.5 overflow-x-auto buttons text-gray-600 dark:text-gray-300 px-0.5 h-[37px] {isLastMessage ||
+								isSpeakingThisMessage
 									? 'visible opacity-100'
 									: 'invisible group-hover/message:visible opacity-0 group-hover/message:opacity-100'} transition-all duration-300 w-fit min-w-0 max-w-full toolbar-appear"
 							>
@@ -2691,20 +2466,6 @@
 											</button>
 										</Tooltip>
 									{/if}
-									<!-- Auto playback (Chat.svelte) clicks this; read aloud itself is in "More". -->
-									<button
-										id="speak-button-{message.id}"
-										type="button"
-										class="hidden"
-										tabindex="-1"
-										aria-hidden="true"
-										on:click={() => {
-											if (!loadingSpeech) {
-												toggleSpeakMessage();
-											}
-										}}
-									></button>
-
 									<Tooltip content={$i18n.t('Copy')} placement="bottom">
 										<button
 											aria-label={$i18n.t('Copy')}
@@ -2718,6 +2479,23 @@
 											<Copy class="w-4 h-4" strokeWidth={2} />
 										</button>
 									</Tooltip>
+
+									{#if canSpeakMessage}
+										<SpeakButton
+											id="speak-button-{message.id}"
+											speechId={message.id}
+											content={message.content}
+											model={message.model}
+											iconOnly={true}
+											iconClassName="w-4 h-4"
+											className="{isLastMessage || isSpeakingThisMessage
+												? 'visible'
+												: 'invisible group-hover:visible'} p-1.5 hover:bg-black/5 dark:hover:bg-white/5 rounded-xl dark:hover:text-white hover:text-black transition-all duration-200 hover:scale-110 active:scale-95 inline-flex items-center justify-center {isSpeakingThisMessage
+												? 'text-primary-600 dark:text-primary-400'
+												: ''}"
+											onEnded={handleSpeechEnded}
+										/>
+									{/if}
 
 									{#if canMakeCard}
 										<HtmlCardButton
@@ -2921,27 +2699,6 @@
 										{/if}
 									{/if}
 
-									{#if loadingSpeech || speaking}
-										<Tooltip content={$i18n.t('Stop')} placement="bottom">
-											<button
-												type="button"
-												aria-label={$i18n.t('Stop')}
-												class="p-1.5 hover:bg-black/5 dark:hover:bg-white/5 rounded-xl dark:hover:text-white hover:text-black transition-all duration-200 hover:scale-110 active:scale-95"
-												on:click={() => {
-													if (!loadingSpeech) {
-														toggleSpeakMessage();
-													}
-												}}
-											>
-												{#if loadingSpeech}
-													<Spinner className="size-4" />
-												{:else}
-													<VolumeX class="w-4 h-4" strokeWidth={2} />
-												{/if}
-											</button>
-										</Tooltip>
-									{/if}
-
 									<Dropdown bind:show={showMoreMenu} side="top" align="start">
 										<Tooltip content={$i18n.t('More')} placement="bottom">
 											<button
@@ -3034,26 +2791,6 @@
 															fill={bookmarked ? 'currentColor' : 'none'}
 														/>
 														<span>{bookmarked ? '取消收藏' : '收藏'}</span>
-													</DropdownMenu.Item>
-												{/if}
-
-												{#if $user?.role === 'admin' || ($user?.permissions?.chat?.tts ?? true)}
-													<DropdownMenu.Item
-														class={menuItemClass}
-														on:click={() => {
-															showMoreMenu = false;
-															if (!loadingSpeech) {
-																toggleSpeakMessage();
-															}
-														}}
-													>
-														{#if speaking}
-															<VolumeX class="w-4 h-4 shrink-0" strokeWidth={1.75} />
-															<span>{$i18n.t('Stop')}</span>
-														{:else}
-															<Volume2 class="w-4 h-4 shrink-0" strokeWidth={1.75} />
-															<span>{$i18n.t('Read Aloud')}</span>
-														{/if}
 													</DropdownMenu.Item>
 												{/if}
 

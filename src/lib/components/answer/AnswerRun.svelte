@@ -31,6 +31,8 @@
 	import { copyToClipboard } from '$lib/utils';
 	import { handOff, HANDOFF_PATH } from '$lib/utils/handoff';
 	import ConfirmDialog from '$lib/components/common/ConfirmDialog.svelte';
+	import SpeakButton from '$lib/components/common/SpeakButton.svelte';
+	import { hasSpokenContent } from '$lib/utils/speech-text';
 	import MenuLines from '$lib/components/icons/MenuLines.svelte';
 	import { elapsed, now, timeAgo } from '$lib/components/teams/clock';
 	import StatusChip from '$lib/components/teams/StatusChip.svelte';
@@ -200,6 +202,13 @@
 	$: teamsEnabled = !!$config?.features?.enable_agent_teams;
 	$: studioAllowed = !!$config?.features?.enable_image_generation && ($user?.role === 'admin' || !!($user as any)?.permissions?.features?.image_generation);
 	$: knownAssistant = assistant?.saved ? modelById($models as any[], assistant.id) : undefined;
+	$: canSpeakAnswer =
+		Boolean(answer?.content) &&
+		answerState === 'done' &&
+		run?.status === 'done' &&
+		!liveNow &&
+		(!$user || $user.role === 'admin' || ($user.permissions?.chat?.tts ?? true)) &&
+		hasSpokenContent(answer?.content ?? '');
 
 	// A new or upgraded assistant is not in the app's model list yet: fetch it once, so the chat
 	// (and the model menu) know it when the user follows up.
@@ -728,6 +737,14 @@
 									onPicture={makePicture}
 									vaultAllowed={$user?.role === 'admin'}
 									onSaveVault={saveToVault}
+								/>
+							{/if}
+							{#if canSpeakAnswer && run && answer?.content}
+								<SpeakButton
+									speechId="answer:{run.id}"
+									content={answer.content}
+									className="dc-chip"
+									iconClassName="size-3.5"
 								/>
 							{/if}
 							{#if answer?.content && answerState !== 'streaming'}

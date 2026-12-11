@@ -1,5 +1,6 @@
 <script lang="ts">
 	import AccountDraft from '$lib/components/common/AccountDraft.svelte';
+	import SubmitShortcutHint from '$lib/components/common/SubmitShortcutHint.svelte';
 	import { readFormDraft, writeFormDraft, type FormDraft } from '$lib/utils/mode-form-draft';
 	import { afterUpdate, onDestroy, onMount, tick } from 'svelte';
 	import { goto, replaceState } from '$app/navigation';
@@ -13,7 +14,8 @@
 	import { uploadErrorText, uploadFileReliably } from '$lib/utils/reliable-upload';
 	import { isVideoFile, videoContactSheet } from '$lib/utils/video-contact-sheet';
 	import UploadProgress from '$lib/components/common/UploadProgress.svelte';
-	import { config, mobile, models, showSidebar, user } from '$lib/stores';
+	import { config, mobile, models, modelsStatus, showSidebar, user } from '$lib/stores';
+	import { CONNECTIONS_SETTINGS_HREF, noModelsMessage } from '$lib/utils/no-models';
 	import {
 		AnswerApiError,
 		createAnswer,
@@ -146,7 +148,6 @@
 		attachments = attachments.filter((a) => a.key !== key);
 	};
 	let composer: HTMLTextAreaElement;
-	let isMac = false;
 
 	// the history a page at a time (newest first); the search and the live count come from the server
 	const PAGE = 30;
@@ -173,6 +174,19 @@
 
 	// the dispatcher: any text model the discussion room would seat (not Hermes, not image models)
 	$: choices = discussionSeatModels(($models ?? []) as any[], $config?.hermes_agent_model_ids).filter((m: any) => !m?.info?.base_model_id);
+	// no model to dispatch with (the list is in and holds none): say what to do, and why 精答 is off
+	$: noChoices = ($modelsStatus === 'ready' || ($models ?? []).length > 0) && choices.length === 0;
+	$: startReason = noChoices
+		? noModelsMessage($user)
+		: uploading
+			? '附件还在上传'
+			: attachments.some((a) => a.error)
+				? '有附件没传上去，先移除再开始'
+				: !question.trim()
+					? '先写下要问的问题'
+					: !planner
+						? '先选一个调度模型'
+						: '';
 	$: webSearchEnabled = $config?.features?.enable_web_search !== false;
 	$: canLocalInspect = $user?.role === 'admin';
 	$: shownAssistants = showAllAssistants ? library : library.slice(0, 10);
@@ -425,7 +439,6 @@
 	};
 
 	onMount(() => {
-		isMac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent || '');
 		warp(520);
 		load();
 		loadLibrary();
@@ -685,11 +698,12 @@
 						>
 					{/if}
 					<div class="ml-auto flex items-center gap-2">
-						<kbd class="hidden rounded-md px-1.5 py-0.5 font-mono text-2xs text-gray-400 sm:inline-block">{isMac ? '⌘' : 'Ctrl'} ↵</kbd>
+						<SubmitShortcutHint />
 						<button
 							type="submit"
 							class="tm-btn-primary"
 							disabled={creating || uploading || attachments.some((a) => a.error) || !question.trim() || !planner}
+							title={creating ? undefined : startReason || undefined}
 							data-answer-start
 						>
 							{#if creating}
@@ -704,6 +718,18 @@
 					</div>
 				</div>
 			</form>
+			{#if noChoices}
+				<p
+					class="mt-2 rounded-xl border border-amber-500/25 bg-amber-500/[0.07] px-3.5 py-2 text-xs leading-5 text-amber-900 dark:text-amber-100"
+					role="status"
+					data-answer-no-models
+				>
+					{noModelsMessage($user)}{#if $user?.role === 'admin'}<a
+							href={CONNECTIONS_SETTINGS_HREF}
+							class="ml-1.5 font-medium underline underline-offset-2">去添加</a
+						>{/if}
+				</p>
+			{/if}
 			{#if draftHydrated}
 				<AccountDraft bind:this={accountDraft} mode="answer" {snapshot} restore={applyDraft}
 					hasContent={!!(question || background || attachments.length)}

@@ -24,8 +24,10 @@ Rules (kept deliberately small and testable):
   it) is made up at the next turn that runs the background tasks.
 * The model only ever chooses among the caller's own existing folders; it
   cannot create folders. Sub-folders are not candidates in this first version.
-* The six default folders are created once per user, the first time the
+* The default folders are created once per user, the first time the
   feature runs for a user who has no folders at all. Deleting them is final.
+  The two about running this server (Hermes ops, HaloWebUI development) are
+  for admins only; other members get the four everyday ones.
 * Importing a Hermes session (``on_import``, utils/hermes_sessions.py) is an
   evaluation point of its own, whatever turn count the session has; every
   other rule stays. An import never creates folders and, without any,
@@ -64,17 +66,20 @@ PRESETS_VERSION = 1
 # Fixed top-level folders. Names are what the model sees and must echo back;
 # descriptions are stored in ``folder.meta.description`` and shown to the
 # model as the folder's purpose. Renaming a folder later is fine: candidates
-# are always read back from the database.
+# are always read back from the database. ``admin_only`` folders are about
+# running this server and only made for admins.
 DEFAULT_FOLDER_PRESETS = (
     {
         "key": "ops",
         "name": "服务器与 Hermes 运维",
         "description": "服务状态、reclaude、YCE、CCG、定时任务、配置与密钥、额度与故障排查",
+        "admin_only": True,
     },
     {
         "key": "halowebui",
         "name": "HaloWebUI 开发",
         "description": "本项目 HaloWebUI 的修复、同步、功能改造、构建与部署",
+        "admin_only": True,
     },
     {
         "key": "coding",
@@ -430,6 +435,8 @@ class FolderAssignmentDeps:
     commit_assignment: Callable[..., Any]
     get_user_info: Callable[[str], dict]
     patch_user_info: Callable[[str, dict], Any]
+    # Whether the user is an admin (gets the ``admin_only`` preset folders too).
+    is_admin: Callable[[str], bool] = lambda _user_id: False
     enabled: bool = True
     timeout: float = FOLDER_AUTO_ASSIGNMENT_TIMEOUT
     max_item_count: int = FOLDER_MAX_ITEM_COUNT
@@ -446,6 +453,10 @@ def build_default_deps(
         info = getattr(user, "info", None) if user else None
         return info if isinstance(info, dict) else {}
 
+    def is_admin(user_id: str) -> bool:
+        user = Users.get_user_by_id(user_id)
+        return getattr(user, "role", None) == "admin"
+
     return FolderAssignmentDeps(
         call_model=call_model,
         get_chat=Chats.get_chat_by_id_and_user_id,
@@ -458,6 +469,7 @@ def build_default_deps(
         commit_assignment=Chats.update_chat_folder_assignment_by_id_and_user_id,
         get_user_info=get_user_info,
         patch_user_info=Users.patch_user_info_by_id,
+        is_admin=is_admin,
         enabled=enabled,
     )
 
@@ -487,6 +499,11 @@ def _presets_initialized(info: Optional[dict]) -> bool:
     return isinstance(marker, dict) and bool(marker.get("presets_initialized_at"))
 
 
+def presets_for(admin: bool) -> list[dict]:
+    """The preset folders a user gets: all of them for an admin, the everyday ones otherwise."""
+    return [preset for preset in DEFAULT_FOLDER_PRESETS if admin or not preset.get("admin_only")]
+
+
 def preset_folder_meta(preset: dict) -> dict:
     return {
         "description": preset["description"],
@@ -508,7 +525,7 @@ async def ensure_default_folders(user_id: str, deps: FolderAssignmentDeps) -> in
         created = 0
         if not (deps.get_folders(user_id) or []):
             existing = set()
-            for preset in DEFAULT_FOLDER_PRESETS:
+            for preset in presets_for(bool(deps.is_admin(user_id))):
                 key = preset["name"].casefold()
                 if key in existing:
                     continue

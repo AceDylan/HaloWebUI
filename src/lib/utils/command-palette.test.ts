@@ -5,7 +5,8 @@ import { paletteDestinations } from './destinations';
 const admin = { role: 'admin' };
 const destinations = paletteDestinations(
 	{ features: { enable_agent_teams: true, enable_image_generation: true } },
-	admin
+	admin,
+	[]
 );
 const recent = [
 	{ id: 'c1', title: '部署 HaloWebUI', kind: null },
@@ -88,7 +89,7 @@ describe('paletteItems', () => {
 		const items = paletteItems({
 			...base,
 			admin: false,
-			destinations: paletteDestinations({ features: {} }, user),
+			destinations: paletteDestinations({ features: {} }, user, []),
 			query: ''
 		});
 		const labels = items.filter((i) => i.section === '跳转').map((i) => i.label);

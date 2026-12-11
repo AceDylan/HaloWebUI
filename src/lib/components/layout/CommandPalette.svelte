@@ -16,6 +16,7 @@
 		currentChatPage,
 		mobile,
 		models,
+		modelsStatus,
 		pendingMessageReveal,
 		showArchivedChats,
 		showBookmarks,
@@ -33,7 +34,7 @@
 		type PaletteItem,
 		type PaletteRemoteSession
 	} from '$lib/utils/command-palette';
-	import { paletteDestinations } from '$lib/utils/destinations';
+	import { knownModels, paletteDestinations } from '$lib/utils/destinations';
 	import { snippetParts } from '$lib/utils/search-snippet';
 	import SidebarModeIcon from './Sidebar/SidebarModeIcon.svelte';
 
@@ -176,7 +177,7 @@
 
 	$: items = paletteItems({
 		query,
-		destinations: paletteDestinations($config, $user),
+		destinations: paletteDestinations($config, $user, knownModels($models, $modelsStatus)),
 		admin: $user?.role === 'admin',
 		recent,
 		hits,

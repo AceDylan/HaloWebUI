@@ -1,7 +1,8 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import { onMount, tick } from 'svelte';
-	import { config, user, workActivity } from '$lib/stores';
+	import { config, models, modelsStatus, user, workActivity } from '$lib/stores';
+	import { canUseHermes, knownModels } from '$lib/utils/destinations';
 	import { handOff, HANDOFF_PATH } from '$lib/utils/handoff';
 	import SidebarModeIcon from '$lib/components/layout/Sidebar/SidebarModeIcon.svelte';
 	import { carries, MODE_LABEL, modeDraft, modeLive, type ModeKey } from './mode-relay';
@@ -30,6 +31,8 @@
 	$: studioAllowed =
 		!!$config?.features?.enable_image_generation &&
 		($user?.role === 'admin' || !!($user as any)?.permissions?.features?.image_generation);
+	// 协作 and 视频 need Hermes: hidden from an account without it (the page you are on still shows).
+	$: hermesOk = canUseHermes($config, $user, knownModels($models, $modelsStatus));
 	$: stations = (
 		[
 			{ key: 'chat', label: '对话', hint: '和一个模型直接聊', show: true },
@@ -45,7 +48,8 @@
 				key: 'teams',
 				label: '协作',
 				hint: '一支 AI 团队拆任务、并行完成',
-				show: !!($config?.features as any)?.enable_agent_teams
+				show:
+					(!!($config?.features as any)?.enable_agent_teams && hermesOk) || current === 'teams'
 			},
 			{
 				key: 'studio',
@@ -53,7 +57,12 @@
 				hint: '提示词、参考图、图库',
 				show: studioAllowed || current === 'studio'
 			},
-			{ key: 'video', label: '视频', hint: 'Hermes 或 runner 做视频、视频库', show: true }
+			{
+				key: 'video',
+				label: '视频',
+				hint: 'Hermes 或 runner 做视频、视频库',
+				show: hermesOk || current === 'video'
+			}
 		] as { key: ModeKey; label: string; hint: string; show: boolean }[]
 	).filter((s) => s.show);
 

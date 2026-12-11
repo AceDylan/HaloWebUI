@@ -1,7 +1,8 @@
 <script lang="ts">
 	import { onDestroy, tick } from 'svelte';
 
-	import { config } from '$lib/stores';
+	import { config, models, modelsStatus, user } from '$lib/stores';
+	import { canUseHermes, knownModels } from '$lib/utils/destinations';
 	import SidebarModeIcon from '$lib/components/layout/Sidebar/SidebarModeIcon.svelte';
 	import XMark from '$lib/components/icons/XMark.svelte';
 	import {
@@ -84,7 +85,10 @@
 	let selected: '' | Mode = '';
 	$: selected = isModeDispatch(current.dispatch) ? current.dispatch : '';
 	$: active = selected ? MODES[selected] : null;
-	$: teamsEnabled = Boolean($config?.features?.enable_agent_teams);
+	// 协作 runs on Hermes: offered only to an account that has it (or while it is already picked).
+	$: teamsEnabled =
+		Boolean($config?.features?.enable_agent_teams) &&
+		(canUseHermes($config, $user, knownModels($models, $modelsStatus)) || selected === 'team');
 	$: choices = [
 		{
 			value: '',

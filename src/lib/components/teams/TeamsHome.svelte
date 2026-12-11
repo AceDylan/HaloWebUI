@@ -20,6 +20,7 @@
 		type WorkPreset
 	} from '$lib/apis/teams';
 	import ConfirmDialog from '$lib/components/common/ConfirmDialog.svelte';
+	import SubmitShortcutHint from '$lib/components/common/SubmitShortcutHint.svelte';
 	import MenuLines from '$lib/components/icons/MenuLines.svelte';
 	import ModeDock from '$lib/components/scifi/ModeDock.svelte';
 	import ModeHero from '$lib/components/starcore/ModeHero.svelte';
@@ -91,6 +92,9 @@
 	let chatId: string | null = null;
 	let meta: TeamsMeta | null = null;
 	let metaError = '';
+	// The server refuses 协作台 to an account without a Hermes model (403): say so before anything is
+	// written, and keep 提交 off, rather than letting the error surface only after submitting.
+	let noHermes = false;
 	let checking = false;
 	let leadModel = '';
 	// Where the team works: "" = the project the goal names (if any), "none" = a fresh directory,
@@ -201,7 +205,6 @@
 	let pendingDelete: Team | null = null;
 	let showDelete = false;
 	let refreshTimer: ReturnType<typeof setInterval> | null = null;
-	let isMac = false;
 
 	// The lead follows Hermes' default model unless this team picks another configured one.
 	$: defaultModel = meta?.lead_model?.choices?.[0] ?? meta?.lead_model?.model ?? '';
@@ -378,8 +381,10 @@
 		try {
 			meta = await getTeamsMeta(localStorage.token);
 			metaError = '';
+			noHermes = false;
 		} catch (e) {
 			metaError = `${e?.message ?? e}`;
+			noHermes = (e as { status?: number })?.status === 403;
 		}
 	};
 
@@ -391,8 +396,10 @@
 			meta = meta ? { ...meta, registry } : meta;
 			if (!meta) await loadMeta();
 			metaError = '';
+			noHermes = false;
 		} catch (e) {
 			metaError = `${e?.message ?? e}`;
+			noHermes = (e as { status?: number })?.status === 403;
 		} finally {
 			checking = false;
 		}
@@ -486,7 +493,7 @@
 
 	const create = async () => {
 		const text = goal.trim() ? goalWithBackground(goal, background, origin) : '';
-		if (!text || creating || uploading) return;
+		if (!text || creating || uploading || noHermes) return;
 		creating = true;
 		try {
 			const team = await createTeam(
@@ -576,7 +583,6 @@
 			background = incoming.context;
 			attached = incoming.files.map((f) => ({ id: f.id, name: f.name, size: 0 }));
 		}
-		isMac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent || '');
 		load();
 		loadMeta();
 		startRefresh();
@@ -791,6 +797,24 @@
 				</div>
 			</section>
 
+			{#if noHermes}
+				<p
+					class="tm-rise mb-3 rounded-xl border border-amber-500/25 bg-amber-500/[0.07] px-3.5 py-2.5 text-sm leading-6 text-amber-900 dark:text-amber-100"
+					style="--i:1"
+					role="status"
+					data-teams-no-hermes
+				>
+					{#if $user?.role === 'admin'}
+						还没有可用的 Hermes 连接，协作台暂时用不了。到<a
+							href="/settings/connections"
+							class="mx-0.5 font-medium underline underline-offset-2">设置 → 模型接口</a
+						>添加 Hermes 后再来。
+					{:else}
+						协作台需要管理员为你开通 Hermes，开通前不能提交。
+					{/if}
+				</p>
+			{/if}
+
 			<!-- composer -->
 			<form
 				class="tm-rise composer tm-card relative flex flex-col"
@@ -1001,6 +1025,8 @@
 						</span>
 						{#if !meta && !metaError}
 							检测执行来源…
+						{:else if noHermes}
+							未开通 Hermes
 						{:else if metaError}
 							执行来源检测失败
 						{:else}
@@ -1069,14 +1095,12 @@
 						>
 					{/if}
 					<div class="ml-auto flex shrink-0 items-center gap-2">
-						<kbd
-							class="hidden rounded-md px-1.5 py-0.5 font-mono text-2xs text-gray-400 sm:inline-block"
-							title="快捷键提交">{isMac ? '⌘' : 'Ctrl'} ↵</kbd
-						>
+						<SubmitShortcutHint />
 						<button
 							type="submit"
 							class="tm-btn-primary max-sm:!px-3"
-							disabled={creating || uploading || !goal.trim()}
+							disabled={creating || uploading || !goal.trim() || noHermes}
+							title={noHermes ? ($user?.role === 'admin' ? '还没有可用的 Hermes 连接' : '需要管理员开通 Hermes') : undefined}
 							aria-label="让负责人做计划"
 							data-create-team
 						>

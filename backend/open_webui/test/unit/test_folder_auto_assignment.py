@@ -69,6 +69,7 @@ def make_deps(
     folder_counts=None,
     timeout=5.0,
     get_folder_override=None,
+    admin=True,
 ):
     state = {
         "chat": chat,
@@ -184,6 +185,7 @@ def make_deps(
         commit_assignment=commit,
         get_user_info=get_user_info,
         patch_user_info=patch_user_info,
+        is_admin=lambda user_id: admin,
         enabled=enabled,
         timeout=timeout,
         max_item_count=max_item_count,
@@ -426,6 +428,26 @@ def test_presets_are_created_once_for_a_user_without_folders():
 
     assert asyncio.run(fa.ensure_default_folders("user-1", deps)) == 0
     assert len(state["inserted"]) == 6
+
+
+def test_members_get_only_the_everyday_presets():
+    deps, state = make_deps(chat=_chat(), admin=False)
+
+    created = asyncio.run(fa.ensure_default_folders("user-1", deps))
+
+    names = [folder.name for folder in state["inserted"]]
+    assert created == 4
+    assert "服务器与 Hermes 运维" not in names
+    assert "HaloWebUI 开发" not in names
+    assert names == ["编程与技术问答", "图片生成", "资讯与热点", "生活与闲聊"]
+    assert state["info"][fa.USER_INFO_KEY]["presets_created"] == 4
+
+
+def test_presets_default_to_member_when_role_is_unknown():
+    deps, _ = make_deps(chat=_chat())
+    deps.is_admin = fa.FolderAssignmentDeps.__dataclass_fields__["is_admin"].default
+
+    assert asyncio.run(fa.ensure_default_folders("user-1", deps)) == 4
 
 
 def test_presets_are_not_created_when_user_already_has_folders():

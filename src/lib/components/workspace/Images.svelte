@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { i18n as I18n } from 'i18next';
+	import SubmitShortcutHint from '$lib/components/common/SubmitShortcutHint.svelte';
 	import type { Readable } from 'svelte/store';
 	import { afterUpdate, getContext, onDestroy, onMount, tick } from 'svelte';
 	import '$lib/components/starcore/starcore.css';
@@ -3048,7 +3049,7 @@
 							</button>
 						{/if}
 						<div class="ml-auto flex shrink-0 items-center gap-2">
-							<kbd class="hidden rounded-md px-1.5 py-0.5 font-mono text-2xs text-gray-400 sm:inline-block" title="快捷键生成">Ctrl ↵</kbd>
+							<SubmitShortcutHint title="快捷键生成" />
 							<button
 								type="submit"
 								class="tm-btn-primary max-sm:!px-3"

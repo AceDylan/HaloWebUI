@@ -665,6 +665,18 @@ describe('Videos', () => {
 		await typeIdea(target, '做个片头');
 		expect(target.querySelector('[data-video-start]').disabled).toBe(true);
 		expect(target.querySelector('[data-video-blocked]').textContent).toContain('没有可用的 Hermes 模型');
+		expect(target.querySelector('[data-video-no-hermes]').textContent).toContain('设置 → 模型接口');
+	});
+
+	it('tells a member without Hermes that the admin has to turn it on', async () => {
+		api.getVideoPage.mockResolvedValue({ items: [], next: null });
+		stores.user.set({ id: 'u2', role: 'user' } as any);
+		stores.models.set([{ id: 'openai.gpt-chat', name: 'gpt-chat' }] as any);
+		const target = await mount();
+		await typeIdea(target, '做个片头');
+		expect(target.querySelector('[data-video-start]').disabled).toBe(true);
+		expect(target.querySelector('[data-video-no-hermes]').textContent).toContain('需要管理员为你开通 Hermes');
+		expect(target.querySelector('[data-video-blocked]').textContent).toContain('需要管理员为你开通 Hermes');
 	});
 
 	it('takes over a draft and its files handed from a chat', async () => {

@@ -24,6 +24,7 @@
 	 * to read the result first.
 	 */
 	import { afterUpdate, onDestroy, onMount, tick } from 'svelte';
+	import SubmitShortcutHint from '$lib/components/common/SubmitShortcutHint.svelte';
 	import '$lib/components/starcore/starcore.css';
 	import '$lib/components/teams/teams.css';
 	import '$lib/components/teams/deck/deck.css';
@@ -316,7 +317,9 @@
 	};
 	$: blocked = !hermes
 		? modelsChecked
-			? '没有可用的 Hermes 模型：视频由 Hermes 或 runner 制作'
+			? $user?.role === 'admin'
+				? '还没有可用的 Hermes 模型：到「设置 → 模型接口」添加 Hermes 后才能做视频'
+				: '视频需要管理员为你开通 Hermes，开通前不能提交'
 			: '正在读取模型…'
 		: waitingForFlow
 			? '正在读取剧本流程…'
@@ -1380,6 +1383,22 @@
 
 {#if tab === 'workbench'}
 	<form class="flex flex-col gap-3" on:submit|preventDefault={start} data-video-workbench>
+		{#if !hermes && modelsChecked}
+			<p
+				class="rounded-xl border border-amber-500/25 bg-amber-500/[0.07] px-3.5 py-2.5 text-sm leading-6 text-amber-900 dark:text-amber-100"
+				role="status"
+				data-video-no-hermes
+			>
+				{#if $user?.role === 'admin'}
+					还没有可用的 Hermes 模型，视频暂时做不了。到<a
+						href="/settings/connections"
+						class="mx-0.5 font-medium underline underline-offset-2">设置 → 模型接口</a
+					>添加 Hermes 后再来。
+				{:else}
+					视频需要管理员为你开通 Hermes，开通前不能提交。
+				{/if}
+			</p>
+		{/if}
 		<!-- 发射台: the two kinds as bays, then the chain this video will run -->
 		<DeckPanel as="section" kind="video" label="视频类型与流程" class="vs-launch">
 			<div class="tm-wf-grid vs-modes" role="radiogroup" aria-label="视频类型" data-video-kinds>
@@ -1656,7 +1675,7 @@
 					>
 				{/if}
 				<div class="ml-auto flex shrink-0 items-center gap-2">
-					<kbd class="hidden rounded-md px-1.5 py-0.5 font-mono text-2xs text-gray-400 sm:inline-block" title="快捷键开始">Ctrl ↵</kbd>
+					<SubmitShortcutHint title="快捷键开始" />
 					<button type="submit" class="tm-btn-primary max-sm:!px-3" disabled={!!blocked || starting || checkingReceipt || !!launch || badReceipt} title={blocked} data-video-start>
 						<span>{waitingForFlow ? '读取流程中…' : preparing ? (approveFirst ? '写剧本中…' : '增强中…') : starting ? '发出中…' : useOriginal && approveFirst ? (reviewedOriginal ? '确认原稿并开始制作' : '预览并确认原稿') : scriptPending ? '先写剧本' : '开始制作'}</span>
 						<svg class="size-3.5" viewBox="0 0 16 16" fill="none" aria-hidden="true"

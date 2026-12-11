@@ -2,10 +2,15 @@
 	import { onDestroy, tick } from 'svelte';
 	import { afterNavigate } from '$app/navigation';
 	import { page } from '$app/stores';
-	import { config, user } from '$lib/stores';
+	import { config, models, modelsStatus, user } from '$lib/stores';
 	import Tooltip from '$lib/components/common/Tooltip.svelte';
 	import SidebarModeIcon from './SidebarModeIcon.svelte';
-	import { isAt, libraryDestinations, type Destination } from '$lib/utils/destinations';
+	import {
+		isAt,
+		knownModels,
+		libraryDestinations,
+		type Destination
+	} from '$lib/utils/destinations';
 	import { computeSidePopoverPosition } from '$lib/utils/sidebar-layout';
 
 	/**
@@ -21,7 +26,7 @@
 	export let onOpen: () => void = () => {};
 
 	$: path = $page?.url?.pathname ?? '';
-	$: links = libraryDestinations($config, $user).map((link) => ({
+	$: links = libraryDestinations($config, $user, knownModels($models, $modelsStatus)).map((link) => ({
 		...link,
 		active: isAt(link, path)
 	}));

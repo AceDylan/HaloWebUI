@@ -1,5 +1,6 @@
 <script lang="ts">
 	import AccountDraft from '$lib/components/common/AccountDraft.svelte';
+	import SubmitShortcutHint from '$lib/components/common/SubmitShortcutHint.svelte';
 	import { readFormDraft, writeFormDraft, takeRepeatSeats, type FormDraft } from '$lib/utils/mode-form-draft';
 	import { afterUpdate, onDestroy, onMount, tick } from 'svelte';
 	import { goto, replaceState } from '$app/navigation';
@@ -7,7 +8,8 @@
 
 	import '$lib/components/teams/teams.css';
 	import './discuss.css';
-	import { config, mobile, models, showSidebar, user } from '$lib/stores';
+	import { config, mobile, models, modelsStatus, showSidebar, user } from '$lib/stores';
+	import { CONNECTIONS_SETTINGS_HREF, noModelsMessage } from '$lib/utils/no-models';
 	import {
 		createDiscussion,
 		DiscussApiError,
@@ -158,7 +160,6 @@
 		attachments = attachments.filter((a) => a.key !== key);
 	};
 	let composer: HTMLTextAreaElement;
-	let isMac = false;
 
 	// the history a page at a time (newest first); filter, search and the live count on the server
 	const PAGE = 30;
@@ -192,6 +193,21 @@
 	$: if (spec.fixedRounds) rounds = spec.rounds;
 	$: seatsValid = seats.length >= MIN_SEATS && seats.length <= MAX_SEATS && seats.every((s) => modelById(choices, s.model));
 	$: canStart = !creating && !uploading && !attachments.some((a) => a.error) && !!question.trim() && (smart || seatsValid) && !!moderator;
+	// no model to seat (the list is in and holds none): say what to do, and why 开始讨论 is off
+	$: noChoices = ($modelsStatus === 'ready' || ($models ?? []).length > 0) && choices.length === 0;
+	$: startReason = noChoices
+		? noModelsMessage($user)
+		: uploading
+			? '附件还在上传'
+			: attachments.some((a) => a.error)
+				? '有附件没传上去，先移除再开始'
+				: !question.trim()
+					? '先写下要讨论的问题'
+					: !smart && !seatsValid
+						? `先选好 ${MIN_SEATS}–${MAX_SEATS} 个席位模型`
+						: !moderator
+							? '先选一个主持人'
+							: '';
 	$: moderatorChoices = choices;
 	// 自选席位: a moderator that also speaks tends to side with itself when it sums up
 	$: moderatorSeated =
@@ -533,7 +549,6 @@
 	};
 
 	onMount(() => {
-		isMac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent || '');
 		warp(520);
 		load();
 		loadLibrary();
@@ -847,8 +862,8 @@
 							>
 						{/if}
 						<div class="ml-auto flex items-center gap-2">
-							<kbd class="hidden rounded-md px-1.5 py-0.5 font-mono text-2xs text-gray-400 sm:inline-block">{isMac ? '⌘' : 'Ctrl'} ↵</kbd>
-							<button type="submit" class="tm-btn-primary" disabled={!canStart} data-discuss-start>
+							<SubmitShortcutHint />
+							<button type="submit" class="tm-btn-primary" disabled={!canStart} title={creating ? undefined : startReason || undefined} data-discuss-start>
 								{#if creating}
 									<span class="size-3.5 animate-spin rounded-full border-2 border-current border-r-transparent" aria-hidden="true" />开始中…
 								{:else}
@@ -862,6 +877,18 @@
 					</div>
 				</div>
 			</form>
+			{#if noChoices}
+				<p
+					class="mt-2 rounded-xl border border-amber-500/25 bg-amber-500/[0.07] px-3.5 py-2 text-xs leading-5 text-amber-900 dark:text-amber-100"
+					role="status"
+					data-discuss-no-models
+				>
+					{noModelsMessage($user)}{#if $user?.role === 'admin'}<a
+							href={CONNECTIONS_SETTINGS_HREF}
+							class="ml-1.5 font-medium underline underline-offset-2">去添加</a
+						>{/if}
+				</p>
+			{/if}
 			{#if draftHydrated}
 				<AccountDraft bind:this={accountDraft} mode="discuss" {snapshot} restore={applyDraft}
 					hasContent={!!(question || background || attachments.length)}

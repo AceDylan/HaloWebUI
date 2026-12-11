@@ -44,6 +44,7 @@
 		hermesActiveRuns,
 		type Model,
 		models,
+		modelsStatus,
 		tags as allTags,
 		settings,
 		showSidebar,
@@ -100,6 +101,7 @@
 		getModelSelectionId,
 		resolveModelSelectionId
 	} from '$lib/utils/model-identity';
+	import { hasNoModels, noModelsMessage } from '$lib/utils/no-models';
 	import {
 		buildModelSelectionHint,
 		resolveAvailableChatModelSelectionValues,
@@ -5188,7 +5190,11 @@
 	const createMessagePair = async (userPrompt) => {
 		prompt = '';
 		if (selectedModels.length === 0) {
-			toast.error($i18n.t('Model not selected'));
+			toast.error(
+				hasNoModels($models, $modelsStatus)
+					? noModelsMessage($user)
+					: $i18n.t('Model not selected')
+			);
 		} else {
 			const modelId = selectedModels[0];
 			const model = getModelById(modelId);
@@ -5869,7 +5875,11 @@
 			}
 		}
 		if (_selectedModels.includes('')) {
-			toast.error($i18n.t('Model not selected'));
+			toast.error(
+				hasNoModels($models, $modelsStatus)
+					? noModelsMessage($user)
+					: $i18n.t('Model not selected')
+			);
 			return;
 		}
 

@@ -1,21 +1,22 @@
 <script lang="ts">
 	import { page } from '$app/stores';
-	import { config } from '$lib/stores';
+	import { config, models, modelsStatus, user } from '$lib/stores';
 	import Tooltip from '$lib/components/common/Tooltip.svelte';
 	import TeamsBadge from '$lib/components/teams/TeamsBadge.svelte';
 	import SidebarModeIcon from './SidebarModeIcon.svelte';
-	import { isAt, teamsDestination } from '$lib/utils/destinations';
+	import { isAt, knownModels, teamsDestination } from '$lib/utils/destinations';
 
 	/**
 	 * 协作 (协作台) next to 新对话: teams work for a while and wait for your approval, so their page
 	 * keeps an entry, with the live count of teams at work. Asking for one is the composer's 方式.
-	 * A pill beside 新对话 in the open sidebar, an icon in the rail; nothing when teams are off.
+	 * A pill beside 新对话 in the open sidebar, an icon in the rail; nothing when teams are off or
+	 * this account has no Hermes model to run them.
 	 */
 	export let compact = false;
 	export let buttonClass = '';
 	export let onNavigate: () => void = () => {};
 
-	$: teams = teamsDestination($config);
+	$: teams = teamsDestination($config, $user, knownModels($models, $modelsStatus));
 	$: active = !!teams && isAt(teams, $page?.url?.pathname ?? '');
 </script>
 

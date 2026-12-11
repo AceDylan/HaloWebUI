@@ -321,6 +321,24 @@ describe('AnswerHome', () => {
 		expect(api.createAnswer.mock.calls[0][1]).toMatchObject({ question: '押金多久退？', planner: 'm-claude' });
 	});
 
+	it('with no model at all says who can fix it and why 精答 is off', async () => {
+		stores.models.set([]);
+		stores.modelsStatus.set('ready');
+		stores.user.set({ id: 'kid', role: 'user' });
+		try {
+			const target = await mount();
+			await tick();
+			const button = target.querySelector('[data-answer-start]') as HTMLButtonElement;
+			expect(button.disabled).toBe(true);
+			expect(button.getAttribute('title')).toContain('请联系管理员开通');
+			expect(target.querySelector('[data-answer-no-models]')!.textContent).toContain('请联系管理员开通');
+			expect(target.querySelector('[data-answer-no-models] a')).toBeFalsy();
+		} finally {
+			stores.modelsStatus.set('idle');
+			stores.user.set(undefined);
+		}
+	});
+
 	it('a tap on a library assistant makes it the one that answers', async () => {
 		api.createAnswer.mockResolvedValueOnce({ id: 'new3', run: null });
 		const target = await mount();

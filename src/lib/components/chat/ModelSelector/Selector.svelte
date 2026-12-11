@@ -26,6 +26,7 @@
 		user,
 		MODEL_DOWNLOAD_POOL,
 		models,
+		modelsStatus,
 		mobile,
 		temporaryChatEnabled,
 		settings,
@@ -37,6 +38,7 @@
 	import { localizeCommonError } from '$lib/utils/common-errors';
 	import { getModelChatDisplayName, getModelDisplayParts } from '$lib/utils/model-display';
 	import { resolveModelSelectionId } from '$lib/utils/model-identity';
+	import { CONNECTIONS_SETTINGS_HREF, hasNoModels, noModelsMessage } from '$lib/utils/no-models';
 	import {
 		getTemporaryChatAccess,
 		getTemporaryChatNavigationPath,
@@ -1248,9 +1250,24 @@
 					</button>
 				{:else}
 					<div class="">
-						<div class="block px-3 py-2 text-sm text-gray-700 dark:text-gray-100">
-							{$i18n.t('No results found')}
-						</div>
+						{#if !searchValue && hasNoModels($models, $modelsStatus)}
+							<div class="block px-3 py-2 text-sm text-gray-700 dark:text-gray-100" data-no-models>
+								{noModelsMessage($user)}
+								{#if $user?.role === 'admin'}
+									<a
+										href={CONNECTIONS_SETTINGS_HREF}
+										class="mt-1 block font-medium text-sky-700 underline underline-offset-2 dark:text-sky-300"
+										on:click={() => {
+											show = false;
+										}}>去添加</a
+									>
+								{/if}
+							</div>
+						{:else}
+							<div class="block px-3 py-2 text-sm text-gray-700 dark:text-gray-100">
+								{$i18n.t('No results found')}
+							</div>
+						{/if}
 					</div>
 				{/each}
 				{#if !(searchValue.trim() in $MODEL_DOWNLOAD_POOL) && searchValue && ollamaVersion && $user?.role === 'admin'}

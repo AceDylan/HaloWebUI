@@ -28,6 +28,8 @@ beforeEach(() => {
 		features: { enable_agent_teams: true, enable_image_generation: true }
 	} as any);
 	stores.user.set({ id: 'u1', role: 'admin' } as any);
+	stores.models.set([]);
+	stores.modelsStatus.set('ready');
 });
 
 afterEach(() => {
@@ -88,7 +90,34 @@ describe('ModeDock', () => {
 			[...target.querySelectorAll('[data-halo-dock-station]')].map((el: any) =>
 				el.getAttribute('data-halo-dock-station')
 			)
-		).toEqual(['chat', 'answer', 'discuss', 'video']);
+		).toEqual(['chat', 'answer', 'discuss']);
+	});
+
+	it('shows 协作 and 视频 to a member only with a Hermes model', async () => {
+		stores.config.set({
+			features: { enable_agent_teams: true },
+			hermes_agent_model_ids: ['hermes-agent']
+		} as any);
+		stores.user.set({ id: 'u2', role: 'user' } as any);
+		const stationsOf = (target: any) =>
+			[...target.querySelectorAll('[data-halo-dock-station]')].map((el: any) =>
+				el.getAttribute('data-halo-dock-station')
+			);
+
+		stores.models.set([{ id: 'openai.gpt-chat', name: 'gpt-chat' }] as any);
+		expect(stationsOf(await mount({ current: 'answer' }))).toEqual(['chat', 'answer', 'discuss']);
+
+		stores.models.set([
+			{ id: 'openai.gpt-chat', name: 'gpt-chat' },
+			{ id: 'hermes.hermes-agent', name: 'Hermes', original_id: 'hermes-agent' }
+		] as any);
+		expect(stationsOf(await mount({ current: 'answer' }))).toEqual([
+			'chat',
+			'answer',
+			'discuss',
+			'teams',
+			'video'
+		]);
 	});
 
 	it('shows 自动 only on its own page (no way there from the other modes)', async () => {

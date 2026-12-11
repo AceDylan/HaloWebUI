@@ -6,6 +6,11 @@
 //
 // /auto (自动分流工作台) has no entry of its own any more: the address still opens it, and records
 // link there. 图库 / 视频库 are tabs inside the 生图 / 视频 workbenches.
+//
+// 协作 and 视频 are done by Hermes, which the server finds in the caller's own model list: a family
+// member without a Hermes model would only meet an error there, so those entries follow the list.
+
+import { isHermesAgentModel } from './hermes';
 
 export type Destination = {
 	key: string;
@@ -17,14 +22,38 @@ export type Destination = {
 };
 
 type UserLike = { role?: string; permissions?: any } | null | undefined;
-type ConfigLike = { features?: Record<string, any> } | null | undefined;
+type ConfigLike =
+	| { features?: Record<string, any>; hermes_agent_model_ids?: string[] }
+	| null
+	| undefined;
+/** The account's model list, or null while it is still loading. */
+type ModelsLike = readonly any[] | null | undefined;
+
+/** The model list once it is known: a list on hand (even while it refreshes), or an empty one the
+ *  server confirmed; null while the first load is still on its way or failed. */
+export const knownModels = (models: ModelsLike, status: string | null | undefined): ModelsLike =>
+	(models && models.length > 0) || status === 'ready' ? (models ?? []) : null;
+
+/**
+ * Whether 协作 and 视频 can work for this account: admins always (their page says how to add a
+ * Hermes connection when there is none), others once their model list is in and holds a Hermes
+ * model. Nothing is promised while the list is loading.
+ */
+export const canUseHermes = (config: ConfigLike, user: UserLike, models: ModelsLike): boolean =>
+	user?.role === 'admin' ||
+	(!!models &&
+		models.some((model) => isHermesAgentModel(model, config?.hermes_agent_model_ids)));
 
 const shown = (list: (Destination & { show: unknown })[]): Destination[] =>
 	list.filter((d) => !!d.show).map(({ show: _show, ...d }) => d);
 
-/** 协作 (协作台): next to 新对话, when agent teams are on. */
-export const teamsDestination = (config: ConfigLike): Destination | null =>
-	config?.features?.enable_agent_teams
+/** 协作 (协作台): next to 新对话, when agent teams are on and this account can reach Hermes. */
+export const teamsDestination = (
+	config: ConfigLike,
+	user: UserLike,
+	models: ModelsLike
+): Destination | null =>
+	config?.features?.enable_agent_teams && canUseHermes(config, user, models)
 		? {
 				key: 'teams',
 				href: '/teams',
@@ -35,7 +64,11 @@ export const teamsDestination = (config: ConfigLike): Destination | null =>
 		: null;
 
 /** The library: the workbenches (精答 / 讨论 / 生图 / 视频), then what is kept for reuse (助手 / 提示词 / 定时). */
-export const libraryDestinations = (config: ConfigLike, user: UserLike): Destination[] => {
+export const libraryDestinations = (
+	config: ConfigLike,
+	user: UserLike,
+	models: ModelsLike
+): Destination[] => {
 	const admin = user?.role === 'admin';
 	const perms = user?.permissions?.workspace ?? {};
 	const images =
@@ -72,7 +105,7 @@ export const libraryDestinations = (config: ConfigLike, user: UserLike): Destina
 			label: '视频',
 			title: '视频工作台：交给 Hermes 或 runner 做视频，视频库也在这里',
 			match: ['/workspace/videos'],
-			show: true
+			show: canUseHermes(config, user, models)
 		},
 		{
 			key: 'assistants',
@@ -102,9 +135,13 @@ export const libraryDestinations = (config: ConfigLike, user: UserLike): Destina
 };
 
 /** ⌘K: 协作 and every page of the library. */
-export const paletteDestinations = (config: ConfigLike, user: UserLike): Destination[] => {
-	const teams = teamsDestination(config);
-	return [...(teams ? [teams] : []), ...libraryDestinations(config, user)];
+export const paletteDestinations = (
+	config: ConfigLike,
+	user: UserLike,
+	models: ModelsLike
+): Destination[] => {
+	const teams = teamsDestination(config, user, models);
+	return [...(teams ? [teams] : []), ...libraryDestinations(config, user, models)];
 };
 
 export const isAt = (destination: Destination, path: string) =>

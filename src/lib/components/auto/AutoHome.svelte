@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { afterUpdate, onDestroy, onMount, tick } from 'svelte';
+	import SubmitShortcutHint from '$lib/components/common/SubmitShortcutHint.svelte';
 	import { goto, replaceState } from '$app/navigation';
 	import { v4 as uuidv4 } from 'uuid';
 	import { toast } from 'svelte-sonner';
@@ -57,7 +58,6 @@
 	let attachments: Attachment[] = [];
 	let fileInput: HTMLInputElement;
 	let composer: HTMLTextAreaElement;
-	let isMac = false;
 	let active: AutoRoute | null = null;
 	let items: AutoRoute[] = [];
 	let more = false;
@@ -350,7 +350,6 @@
 			attachments = incoming.files.map((f) => ({ ...f, key: uuidv4(), progress: 100 }));
 		}
 		ready = true;
-		isMac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent || '');
 		warp(520);
 		loadHistory();
 		tick().then(resize);
@@ -578,10 +577,7 @@
 								<Mic className="size-4" />
 							</button>
 						{/if}
-						<kbd
-							class="hidden rounded-md px-1.5 py-0.5 font-mono text-2xs text-gray-400 sm:inline-block"
-							>{isMac ? '⌘' : 'Ctrl'} ↵</kbd
-						>
+						<SubmitShortcutHint />
 						<button
 							type="submit"
 							class="tm-btn-primary"

@@ -177,7 +177,7 @@
 						type="password"
 						bind:value={_user.password}
 						autocomplete="new-password"
-						placeholder={$i18n.t('Leave empty to keep current')}
+						placeholder="留空则不改；新密码至少 8 个字符"
 					/>
 				</div>
 

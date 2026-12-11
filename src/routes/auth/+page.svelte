@@ -418,7 +418,10 @@
 										bind:value={password}
 										type="password"
 										class="halo-input"
-										placeholder={$i18n.t('Enter Your Password')}
+										placeholder={mode === 'signup'
+											? '设一个密码，至少 8 个字符'
+											: $i18n.t('Enter Your Password')}
+										minlength={mode === 'signup' ? 8 : undefined}
 										autocomplete="current-password"
 										name="current-password"
 										required

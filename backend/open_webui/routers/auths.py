@@ -72,6 +72,7 @@ from open_webui.utils.auth import (
     session_needs_renewal,
 )
 from open_webui.utils.session_revocation import revoke_session, revoke_user_sessions
+from open_webui.utils.password_policy import password_problem
 from open_webui.utils import login_throttle
 from open_webui.utils.webhook import post_webhook
 from open_webui.utils.access_control import get_permissions
@@ -246,11 +247,9 @@ async def update_password(
     if WEBUI_AUTH_TRUSTED_EMAIL_HEADER:
         raise HTTPException(400, detail=ERROR_MESSAGES.ACTION_PROHIBITED)
 
-    if len(form_data.new_password.encode("utf-8")) > 72:
-        raise HTTPException(
-            status.HTTP_400_BAD_REQUEST,
-            detail=ERROR_MESSAGES.PASSWORD_TOO_LONG,
-        )
+    problem = password_problem(form_data.new_password)
+    if problem:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=problem)
 
     if session_user:
         # The current password is the same secret a sign-in guesses.
@@ -789,11 +788,9 @@ async def signup(request: Request, response: Response, form_data: SignupForm):
             status.HTTP_400_BAD_REQUEST, detail=ERROR_MESSAGES.INVALID_EMAIL_FORMAT
         )
 
-    if len(form_data.password.encode("utf-8")) > 72:
-        raise HTTPException(
-            status.HTTP_400_BAD_REQUEST,
-            detail=ERROR_MESSAGES.PASSWORD_TOO_LONG,
-        )
+    problem = password_problem(form_data.password)
+    if problem:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=problem)
 
     # Use lock to prevent race condition where multiple concurrent requests
     # could each see user_count==0 and all create admin accounts
@@ -947,6 +944,10 @@ async def add_user(form_data: AddUserForm, user=Depends(get_admin_user)):
 
     if Users.get_user_by_email(form_data.email.lower()):
         raise HTTPException(400, detail=ERROR_MESSAGES.EMAIL_TAKEN)
+
+    problem = password_problem(form_data.password)
+    if problem:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=problem)
 
     try:
         hashed = get_password_hash(form_data.password)

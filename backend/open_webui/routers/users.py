@@ -21,6 +21,7 @@ from open_webui.models.users import (
 from open_webui.socket.main import get_active_status_by_user_id
 from open_webui.constants import ERROR_MESSAGES
 from open_webui.env import SRC_LOG_LEVELS
+from open_webui.utils.password_policy import password_problem
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
@@ -503,6 +504,9 @@ async def update_user_by_id(
                 )
 
         if form_data.password:
+            problem = password_problem(form_data.password)
+            if problem:
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=problem)
             hashed = get_password_hash(form_data.password)
             if Auths.update_user_password_by_id(user_id, hashed):
                 # An administrator set a new password: every sign-in of that

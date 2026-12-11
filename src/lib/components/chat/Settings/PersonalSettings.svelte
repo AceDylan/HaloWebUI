@@ -455,7 +455,7 @@
 						<div class="grid grid-cols-1 md:grid-cols-2 gap-3">
 							<div>
 								<div class="text-xs font-medium text-gray-500 dark:text-gray-400 mb-1.5">{$i18n.t('New Password')}</div>
-								<input type="password" class="w-full py-2 px-3 text-sm dark:text-gray-300 glass-input" bind:value={newPassword} placeholder={$i18n.t('Enter your new password')} autocomplete="new-password" />
+								<input type="password" class="w-full py-2 px-3 text-sm dark:text-gray-300 glass-input" bind:value={newPassword} placeholder="新密码，至少 8 个字符" minlength="8" autocomplete="new-password" />
 							</div>
 							<div>
 								<div class="text-xs font-medium text-gray-500 dark:text-gray-400 mb-1.5">{$i18n.t('Confirm Password')}</div>

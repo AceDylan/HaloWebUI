@@ -224,7 +224,7 @@
 							class="w-full py-2 px-3 text-sm dark:text-gray-300 glass-input"
 							type="password"
 							bind:value={_user.password}
-							placeholder={$i18n.t('Enter Your Password')}
+							placeholder="至少 8 个字符"
 							autocomplete="off"
 						/>
 					</div>

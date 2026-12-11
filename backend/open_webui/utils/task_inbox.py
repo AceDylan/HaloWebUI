@@ -236,7 +236,9 @@ class HistoryWindow:
         self.more = True
 
 
-async def _collect_local(user_id: str, days: int, now: float, history: HistoryWindow) -> tuple[list[dict], list[dict], list[dict], set[str]]:
+async def _collect_local(
+    user_id: str, days: int, now: float, history: HistoryWindow
+) -> tuple[list[dict], list[dict], list[dict], set[str]]:
     """Collect attention, running, and ended items from local memory & SQLite DB."""
     from open_webui.tasks import hermes_task_for_message
     from open_webui.utils.hermes_agent import list_active_runs
@@ -530,7 +532,7 @@ def _collect_history(user_id, since, now, history, claim, attention, ended):
 
             if history.page == 1:
                 rows, more = Chats.page_chats_with_meta_key(user_id, meta_key, limit=12)
-                history.more |= more
+                history.more |= bool(more and rows and rows[-1]["updated_at"] >= since)
             else:
                 rows = history.pages(mode_page)
             for row in rows:
@@ -588,13 +590,13 @@ def _collect_history(user_id, since, now, history, claim, attention, ended):
         from open_webui.models.auto_routes import AutoRoutes
 
         route_limit = 10 if history.page == 1 else history.limit
-        for route in history.sample(AutoRoutes.page(user_id, limit=route_limit + 1, since_updated=int(since)), route_limit):
+        routes = AutoRoutes.page(user_id, limit=route_limit + 1, since_updated=int(since),
+                                 statuses=("error", "interrupted", "cancelled"))
+        for route in history.sample(routes, route_limit):
             ts = _epoch(route.get("updated_at") or route.get("created_at"))
             if ts < since:
                 continue
             rstatus = str(route.get("status") or "")
-            if rstatus not in ("error", "interrupted", "cancelled"):
-                continue
             rid = route["id"]
             if not claim(f"auto:{rid}"):
                 continue
@@ -709,7 +711,8 @@ def _is_dismissed(item: dict, dismissed: dict[str, float]) -> bool:
 
 
 async def _collect_upstream_hermes(
-    request, user, days: int, since: float, now: float, active_run_ids: set[str], seen_chat_ids: set[str], history: HistoryWindow
+    request, user, days: int, since: float, now: float, active_run_ids: set[str], seen_chat_ids: set[str],
+    history: HistoryWindow,
 ) -> tuple[list[dict], list[dict], list[dict], dict[str, str]]:
     """Fetch cross-channel Telegram/QQ sessions and (for admins) runner runs from Hermes.
 
@@ -742,21 +745,27 @@ async def _collect_upstream_hermes(
         rows = []
         offset = 0
         budget = 12 if history.page == 1 else history.limit
-        while len(rows) < budget:
-            page = await list_sessions(request, user, source=source, limit=min(100, budget - len(rows)), offset=offset)
+        # Stop early enough to keep what was read: past the deadline `bounded` drops the source.
+        stop_at = time.monotonic() + UPSTREAM_TIMEOUT_SECONDS / 2
+        while True:
+            size = min(100, max(12, budget - len(rows)))
+            page = await list_sessions(request, user, source=source, limit=size, offset=offset)
             batch = page["sessions"]
             rows.extend(batch)
-            # Hermes returns sessions newest first, with pinned exceptions on its first page.
-            if batch and all(0 < _epoch(r.get("last_active") or r.get("started_at")) < since for r in batch):
-                break
-            if not page.get("has_more"):
+            # Newest first, so one row older than the window ends it. Pinned sessions are the
+            # exception: hermes puts them on the first page whatever their age.
+            if not page.get("has_more") or any(
+                not r.get("pinned") and 0 < _epoch(r.get("last_active") or r.get("started_at")) < since
+                for r in batch
+            ):
                 break
             next_offset = page["next_offset"]
             if next_offset <= offset:
                 raise ValueError("Invalid session cursor")
             offset = next_offset
-            if len(rows) >= budget:
+            if history.page == 1 or len(rows) >= budget or time.monotonic() > stop_at:
                 history.more = True
+                break
         return {"sessions": rows}
 
     tg, qq, runners = await asyncio.gather(

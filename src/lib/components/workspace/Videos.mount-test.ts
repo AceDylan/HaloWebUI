@@ -192,6 +192,22 @@ const mount = async (linkedItem = '') => {
 	return target;
 };
 
+it('opens the same linked video again after its link was used up', async () => {
+	api.getVideoPage.mockImplementation(async (_token, opts) => ({
+		items: opts.id === 'again' ? [{ id: 'again', title: 'clip', name: 'a.mp4', url: '/again.mp4' }] : [], next: null
+	}));
+	await mount('again');
+	const player = () => document.querySelector('video[src="/again.mp4"]');
+	await vi.waitFor(() => expect(player()).toBeTruthy());
+	document.querySelector<HTMLButtonElement>('button[aria-label="关闭"]')!.click();
+	await vi.waitFor(() => expect(player()).toBeFalsy());
+	const app = apps[apps.length - 1];
+	app.$set({ linkedItem: '' });
+	await sleep(10);
+	app.$set({ linkedItem: 'again' });
+	await vi.waitFor(() => expect(player()).toBeTruthy());
+});
+
 it('opens a linked finished video even when it is outside the first library page', async () => {
 	api.getVideoPage.mockImplementation(async (_token, opts) => ({
 		items: opts.id === 'older' ? [{ id: 'older', title: 'older clip', name: 'old.mp4', url: '/old.mp4' }] : [], next: null

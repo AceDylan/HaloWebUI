@@ -575,11 +575,11 @@
 			});
 		}
 
+		// Enable pagination (also for a search that started while this list was being read)
+		scrollPaginationEnabled.set(true);
 		if (generation !== listGeneration) return;
 		await chats.set(promoteChatToTop($chatListRefreshTarget, nextChats));
 
-		// Enable pagination
-		scrollPaginationEnabled.set(true);
 		for (const result of await metadata) {
 			if (result.status === 'rejected') console.warn('Sidebar metadata unavailable', result.reason);
 		}
@@ -1636,7 +1636,11 @@
 
 								{#if search && $chats.length === 0}
 									<div class="px-3 py-2 text-xs text-gray-500 dark:text-gray-400">
-										{#if searchFailed}<button type="button" class="underline" on:click={searchDebounceHandler}>搜索失败，重试</button>{:else}{$i18n.t('No chats found')}{/if}
+										{#if searchFailed}
+											搜索失败。<button type="button" class="rounded-full px-2 py-0.5 text-xs font-medium text-gray-700 transition hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-gray-850" on:click={searchDebounceHandler}>重试</button>
+										{:else}
+											{$i18n.t('No chats found')}
+										{/if}
 									</div>
 								{:else if listKind && listedCount === 0}
 									<div

@@ -184,6 +184,7 @@
 		models: ($models ?? []) as any[],
 		bookmarks: $bookmarksState === 'some'
 	}).concat(workspaceHits.videos ?? [], workspaceHits.notes ?? [], workspaceHits.bookmarks ?? []);
+	$: loadingSources = sources.filter((source) => sourceState[source] === 'loading');
 	$: if (index >= items.length) index = Math.max(0, items.length - 1);
 
 	const choose = async (item: PaletteItem | undefined) => {
@@ -240,8 +241,8 @@
 	const iconOf = (item: PaletteItem) => {
 		if (item.section === '对话') return item.kind === 'discuss' || item.kind === 'discuss_dispatch' ? 'discuss' : 'chat';
 		if (item.section === '成片') return 'video';
-		if (item.section === '工作区笔记') return 'prompts';
-		if (item.section === '收藏的回复') return 'chat';
+		if (item.section === '工作区笔记') return 'notes';
+		if (item.section === '收藏的回复') return 'bookmarks';
 		if (item.section === '其他端会话') return 'chat';
 		if (item.section === '用模型开新对话') return 'chat';
 		const key = item.id.slice('go:'.length);
@@ -356,10 +357,11 @@
 			</ul>
 			{#if query.trim() && sources.some(s => sourceState[s] !== 'ready')}
 				<div class="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2 text-xs text-gray-500 dark:text-gray-400" role="status" aria-live="polite">
+					{#if loadingSources.length}
+						<span>{loadingSources.map((s) => sourceLabel[s]).join('、')}搜索中…</span>
+					{/if}
 					{#each sources as source}
-						{#if sourceState[source] === 'loading'}
-							<span>{sourceLabel[source]}搜索中…</span>
-						{:else if sourceState[source] === 'failed'}
+						{#if sourceState[source] === 'failed'}
 							<span>{source === 'hermes' && unavailableChannels.length ? unavailableChannels.map((s) => REMOTE_SOURCE_LABEL[s]).join('、') + ' 暂不可用。' : sourceLabel[source] + '搜索失败。'}
 								<button type="button" class="rounded-full px-2 py-0.5 text-xs font-medium text-gray-700 transition hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-gray-850" data-search-retry={source} aria-label={'重试' + sourceLabel[source] + '搜索'} on:click={() => retrySource(source)}>重试</button>
 							</span>

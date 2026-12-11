@@ -115,6 +115,7 @@
 		if (typeof o.rounds === 'number' && Number.isInteger(o.rounds)) rounds = Math.max(1,Math.min(MAX_ROUNDS,o.rounds));
 		smart = o.smart === true; autoMatch = o.autoMatch !== false;
 		restored = false;
+		void tick().then(() => resize());
 	};
 	const discardDraft = () => {
 		for (const a of attachments) if (a.preview?.startsWith('blob:')) URL.revokeObjectURL(a.preview);
@@ -586,11 +587,6 @@
 				]}
 			/>
 
-			{#if draftHydrated}
-				<AccountDraft bind:this={accountDraft} mode="discuss" {snapshot} restore={applyDraft}
-					hasContent={!!(question || background || attachments.length)}
-					blocked={creating || uploading || attachments.some(a => !!a.error)} />
-			{/if}
 			{#if restored && (question || background || attachments.length)}
 				<div class="mb-2 flex flex-wrap items-center gap-2 px-1 text-xs text-gray-500 dark:text-gray-400" role="status" data-mode-draft-restored>
 					<span>已恢复这个标签页里没发出的草稿</span>
@@ -866,6 +862,11 @@
 					</div>
 				</div>
 			</form>
+			{#if draftHydrated}
+				<AccountDraft bind:this={accountDraft} mode="discuss" {snapshot} restore={applyDraft}
+					hasContent={!!(question || background || attachments.length)}
+					blocked={creating || uploading || attachments.some(a => !!a.error)} />
+			{/if}
 			<p class="mt-2 px-1 text-2xs leading-relaxed text-gray-400 dark:text-gray-500">
 				{#if smart}
 					主持人按问题复杂度动态定 2–5 席与轮数；结论完成后可一键「交给 Hermes」核查或执行。

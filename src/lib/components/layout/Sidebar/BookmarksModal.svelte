@@ -28,6 +28,7 @@
 	let removing: string | null = null;
 
 	let generation = 0;
+	let reading = false;
 	let timer: ReturnType<typeof setTimeout>;
 	const invalidate = () => {
 		clearTimeout(timer);
@@ -35,17 +36,21 @@
 	};
 	const load = (visible: boolean, term: string) => {
 		const seq = invalidate();
-		if (!visible) return;
-		bookmarks = null;
+		// rows on screen stay while the next ones are read
+		if (!visible || !bookmarks?.length) bookmarks = null;
 		error = '';
+		reading = visible;
+		if (!visible) return;
 		const read = async () => {
 			try {
 				const rows = term ? await searchBookmarks(localStorage.token, term) : await getBookmarks(localStorage.token);
 				if (seq !== generation) return;
+				reading = false;
 				bookmarks = rows;
 				if (!term) bookmarksState.set(rows.length ? 'some' : 'none');
 			} catch {
 				if (seq !== generation) return;
+				reading = false;
 				bookmarks = [];
 				error = '收藏没有加载出来';
 			}
@@ -71,7 +76,7 @@
 		removing = bookmark.id;
 		try {
 			await removeBookmark(localStorage.token, bookmark.id);
-			if (seq === generation) bookmarks = (bookmarks ?? []).filter((item) => item.id !== bookmark.id);
+			if (seq === generation && !reading) bookmarks = (bookmarks ?? []).filter((item) => item.id !== bookmark.id);
 			else if (show) load(show, needle);
 			// the last one gone: 收藏 leaves the user menu
 			if (bookmarks?.length === 0) bookmarksState.set(needle ? 'unknown' : 'none');
@@ -122,7 +127,7 @@
 				{#if bookmarks === null}
 					<div class="flex justify-center py-8"><Spinner className="size-5" /></div>
 				{:else if error}
-					<div class="py-8 text-center text-sm text-gray-500">{error} <button type="button" class="underline" on:click={() => load(show, needle)}>重试</button></div>
+					<div class="py-8 text-center text-sm text-gray-500">{error} <button type="button" class="rounded-full px-2 py-0.5 text-xs font-medium text-gray-700 transition hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-gray-850" on:click={() => load(show, needle)}>重试</button></div>
 				{:else if !needle && bookmarks.length === 0}
 					<div class="py-8 text-center text-sm leading-6 text-gray-500 dark:text-gray-400">
 						还没有收藏。<br />在回复下方的「更多」菜单里点「收藏」，好的回答就会留在这里。

@@ -604,15 +604,17 @@
 				</div>
 			{/if}
 			{#if tab === 'ended' && inbox?.has_more_ended}
-				<div class="flex flex-wrap items-center justify-center gap-3 py-3 text-xs">
-					<span>已显示 {endedItems.length} 条</span>
-					<button type="button" class="rounded-lg px-2 py-1 underline" disabled={loading}
-						on:click={() => load(false, endedPage + 1)} data-inbox-more>
-						{loading ? '正在读取…' : pageError ? '读取失败，重试' : '加载更早记录'}
-					</button>
+				<div class="flex justify-center py-3">
+					<button
+						type="button"
+						class="rounded-full px-3 py-1.5 text-xs text-gray-500 transition hover:bg-gray-500/10 hover:text-gray-800 disabled:opacity-60 dark:text-gray-400 dark:hover:text-gray-200"
+						disabled={loading}
+						on:click={() => load(false, endedPage + 1)}
+						data-inbox-more>{loading ? '正在加载…' : pageError ? '加载失败，重试' : '加载更早记录'}</button
+					>
 				</div>
 			{:else if tab === 'ended' && inbox?.ended_window_full}
-				<p class="px-3 py-2 text-center text-xs text-gray-500">已达本次查询上限，更早记录可到对应工作台或会话查看。</p>
+				<p class="py-3 text-center text-2xs text-gray-400 dark:text-gray-500">已达本次查询上限，更早记录可到对应工作台或会话查看。</p>
 			{/if}
 		</div>
 	</div>

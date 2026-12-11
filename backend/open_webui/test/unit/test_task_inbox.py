@@ -2,6 +2,7 @@
 
 import asyncio
 import time
+import uuid
 from types import SimpleNamespace
 
 import pytest
@@ -951,3 +952,59 @@ def test_ended_window_reads_past_a_single_sources_first_page(monkeypatch):
     monkeypatch.setattr(task_inbox, "MAX_ENDED_PAGES", 2)
     bounded = asyncio.run(task_inbox.get_task_inbox(None, user, ended_page=2))
     assert bounded["ended_window_full"] and not bounded["has_more_ended"]
+
+
+def test_older_records_are_offered_only_when_the_window_really_holds_more(monkeypatch):
+    """A long history outside the window must not leave a button that loads nothing."""
+    from open_webui.models.chats import Chats
+    from open_webui.utils import hermes_sessions
+
+    user = SimpleNamespace(id="window-edge", role="user")
+    stamp = int(time.time())
+    old = stamp - 20 * 86400
+    chats = [{"id": f"a{i}", "updated_at": stamp - i if i < 10 else old - i, "meta": {"answer_desk": {"status": "done"}}}
+             for i in range(60)]
+    sessions = [{"id": f"s{i}", "title": f"s{i}", "last_active": stamp - i if i < 20 else old - i} for i in range(300)]
+    calls = []
+
+    def page(owner, key, *, limit, before=None):
+        if key != "answer_desk":
+            return [], False
+        start = next((i + 1 for i, r in enumerate(chats) if before and r["id"] == before[1]), 0)
+        return chats[start:start + limit], start + limit < len(chats)
+
+    async def list_sessions(request, user, *, source, limit, offset):
+        if source != "telegram":
+            return {"sessions": [], "has_more": False, "next_offset": limit}
+        calls.append((limit, offset))
+        rows = sessions[offset:offset + limit]
+        if not offset:
+            rows = rows + [{"id": "pin", "title": "pin", "last_active": old, "pinned": True}]
+        return {"sessions": rows, "has_more": True, "next_offset": offset + limit}
+
+    monkeypatch.setattr(Chats, "page_chats_with_meta_key", page)
+    monkeypatch.setattr(hermes_sessions, "list_sessions", list_sessions)
+
+    first = asyncio.run(task_inbox.get_task_inbox(None, user))
+    assert calls == [(12, 0)] and first["has_more_ended"]  # 12 of the 20 recent sessions so far
+    second = asyncio.run(task_inbox.get_task_inbox(None, user, ended_page=2))
+    assert not second["has_more_ended"]
+    ids = {row["chat_id"] for row in second["ended"]} | {row["id"].partition(":")[2] for row in second["ended"]}
+    assert {f"a{i}" for i in range(10)} <= ids and {f"s{i}" for i in range(20)} <= ids
+    assert "a10" not in ids and "s20" not in ids
+
+    sessions[12:] = [{**row, "last_active": old - i} for i, row in enumerate(sessions[12:])]
+    sessions[11]["last_active"] = old
+    assert not asyncio.run(task_inbox.get_task_inbox(None, user))["has_more_ended"]
+
+
+def test_a_failed_route_is_not_crowded_out_by_the_ones_that_went_through():
+    import open_webui.config  # noqa: F401  (creates the tables)
+    from open_webui.models.auto_routes import AutoRoutes
+
+    owner = uuid.uuid4().hex
+    for i in range(12):
+        row, _ = AutoRoutes.create(owner, f"k{i}", "f", {"input": {"question": f"q{i}"}})
+        assert AutoRoutes.update(row["id"], owner, status="error" if i == 0 else "dispatched")
+    found = AutoRoutes.page(owner, limit=11, statuses=("error", "interrupted", "cancelled"))
+    assert [row["data"]["input"]["question"] for row in found] == ["q0"]

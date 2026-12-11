@@ -89,6 +89,7 @@
 		if (typeof o.planner === 'string' && modelById(choices,o.planner)) planner=o.planner;
 		chosen = o.chosen && typeof o.chosen.ref === 'string' ? {ref:o.chosen.ref, name:String(o.chosen.name || '')} : null;
 		restored = false;
+		void tick().then(() => resize());
 	};
 	const discardDraft = () => {
 		for (const a of attachments) if (a.preview?.startsWith('blob:')) URL.revokeObjectURL(a.preview);
@@ -475,11 +476,6 @@
 				]}
 			/>
 
-			{#if draftHydrated}
-				<AccountDraft bind:this={accountDraft} mode="answer" {snapshot} restore={applyDraft}
-					hasContent={!!(question || background || attachments.length)}
-					blocked={creating || uploading || attachments.some(a => !!a.error)} />
-			{/if}
 			{#if restored && (question || background || attachments.length)}
 				<div class="mb-2 flex flex-wrap items-center gap-2 px-1 text-xs text-gray-500 dark:text-gray-400" role="status" data-mode-draft-restored>
 					<span>已恢复这个标签页里没发出的草稿</span>
@@ -708,6 +704,11 @@
 					</div>
 				</div>
 			</form>
+			{#if draftHydrated}
+				<AccountDraft bind:this={accountDraft} mode="answer" {snapshot} restore={applyDraft}
+					hasContent={!!(question || background || attachments.length)}
+					blocked={creating || uploading || attachments.some(a => !!a.error)} />
+			{/if}
 			<p
 				class="mt-2 px-1 text-2xs leading-relaxed text-gray-400 dark:text-gray-500"
 				title={mayCreate

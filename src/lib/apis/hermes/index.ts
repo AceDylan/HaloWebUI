@@ -218,9 +218,11 @@ export type TaskInboxItem = {
 export type InboxSource = 'telegram' | 'qqbot' | 'runner';
 export type InboxSourceStatus = 'ok' | 'unavailable' | 'not_configured' | 'not_applicable';
 export type TaskInboxResponse = {
-	/** Absent on older backends. Counts still refer only to returned items. */
+	/** Older ended rows exist: ask for the next `endedPage` (each page returns the whole wider window). */
 	has_more_ended?: boolean;
+	/** Older rows exist but the server will not read further back. */
 	ended_window_full?: boolean;
+	/** Absent on older backends. Counts still refer only to returned items. */
 	source_status?: Partial<Record<InboxSource, InboxSourceStatus>>;
 	days: number;
 	attention: TaskInboxItem[];
@@ -233,7 +235,11 @@ export type TaskInboxResponse = {
  * Unified Task Inbox: waiting-for-user, running, and recently ended tasks across web workbenches,
  * background runners, and Telegram/QQ Hermes sessions.
  */
-export const getTaskInbox = async (token: string, days = 7, endedPage = 1): Promise<TaskInboxResponse> => {
+export const getTaskInbox = async (
+	token: string,
+	days = 7,
+	endedPage = 1
+): Promise<TaskInboxResponse> => {
 	const res = await fetch(`${WEBUI_API_BASE_URL}/hermes/inbox?days=${days}&ended_page=${endedPage}`, {
 		method: 'GET',
 		cache: 'no-store',
@@ -253,8 +259,8 @@ export const getTaskInbox = async (token: string, days = 7, endedPage = 1): Prom
 	return {
 		days: typeof data?.days === 'number' ? data.days : days,
 		source_status: data?.source_status,
-		has_more_ended: data.has_more_ended === true,
-		ended_window_full: data.ended_window_full === true,
+		has_more_ended: data?.has_more_ended === true,
+		ended_window_full: data?.ended_window_full === true,
 		attention,
 		running,
 		ended,

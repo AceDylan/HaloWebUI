@@ -264,6 +264,7 @@ async def list_sessions(
             "last_active": item.get("last_active"),
             "model": item.get("model"),
             "imported": item["id"] in imported_ids,
+            "pinned": bool(item.get("pinned")),
         }
         for item in kept
     ]

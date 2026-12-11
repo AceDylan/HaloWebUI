@@ -13,6 +13,9 @@ _TOKEN = re.compile(
     r"|(?P<marker><\|(?:begin|end)_of_(?:thought|solution)\|>)",
     re.I | re.M,
 )
+# Halo quotes each line of reasoning. Its contents cannot open or close markup.
+_DETAILS_TOKEN = re.compile(r"(?P<quoted_line>^[ \t]*>[^\n]*)|" + _TOKEN.pattern, _TOKEN.flags)
+_COMMENT_DELIMITER = re.compile(r"<!--|-->")
 _ATTR = re.compile(r"""([^\s=/>]+)(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+))?""")
 
 
@@ -24,7 +27,11 @@ def strip_non_spoken(text: str) -> str:
     thoughts = []
     fence = inline = ""
     comment = None
-    for match in _TOKEN.finditer(text):
+    position = 0
+    while match := (_DETAILS_TOKEN if details else _TOKEN).search(text, position):
+        position = match.end()
+        if match.lastgroup == "quoted_line":
+            continue
         token = match[0]
         if comment is not None:
             if match.lastgroup == "endcomment":
@@ -53,13 +60,21 @@ def strip_non_spoken(text: str) -> str:
 
         start, end = match.span()
         if match.lastgroup == "comment":
-            comment = start
+            if details:
+                # Skip complete comments (which can quote </details>) without
+                # letting an unfinished one put the answer into comment state.
+                delimiter = _COMMENT_DELIMITER.search(text, end)
+                if delimiter and delimiter[0] == "-->":
+                    position = delimiter.end()
+            else:
+                comment = start
             continue
         line_start = not text[text.rfind("\n", 0, start) + 1 : start].strip()
         if match.lastgroup == "tag":
             name = re.match(r"</?(\w+)", token)[1].lower()
             closing = token.startswith("</")
             if name == "details":
+                fence = inline = ""
                 if closing and details:
                     spans.append((details.pop(), end))
                 elif not closing and (

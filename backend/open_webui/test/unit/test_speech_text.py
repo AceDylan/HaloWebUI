@@ -56,5 +56,24 @@ def test_strip_blocks(source, expected):
     assert strip_non_spoken(source).strip() == expected
 
 
+@pytest.mark.parametrize(
+    ("hidden", "answer"),
+    [
+        ("> a ` b", "可以用 `npm i` 安装。"),
+        ("> 看 <!-- 注释", "这是答案。"),
+        ("> ```js", "请运行示例。\n```js\nrun()\n```"),
+        ("> 示例 </details>\n> 仍是思考", "这是答案。"),
+        ("> 示例 <details>\n<details>内层</details>仍是思考", "这是答案。"),
+        ("<!-- 未闭合", "这是答案。"),
+        ("<!-- 示例 </details> -->仍是思考", "这是答案。"),
+        ("```xml\n</details>\n```\n仍是思考", "这是答案。"),
+        ("```html\n<!--\n```", "示例结束符是 `-->`。"),
+    ],
+)
+def test_hidden_details_do_not_consume_answer(hidden, answer):
+    source = f'<details type="reasoning" done="true">\n{hidden}\n</details>\n{answer}'
+    assert strip_non_spoken(source) == "\n" + answer
+
+
 def test_plain_text_preserves_exact_cache_input():
     assert strip_non_spoken("  普通正文\n") == "  普通正文\n"

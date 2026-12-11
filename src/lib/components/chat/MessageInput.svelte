@@ -33,7 +33,6 @@
 	} from '$lib/stores';
 
 	import {
-		compressImage,
 		convertHeicToJpeg,
 		createMessagesList,
 		extractInputVariables,
@@ -48,6 +47,7 @@
 		isAnimatedImage,
 		isHeicFile
 	} from '$lib/utils';
+	import { compressImageForUpload, imageCompressionPlan } from '$lib/utils/image-compression';
 	import {
 		getFileUploadDiagnostic,
 		getLocalizedFileUploadDiagnostic,
@@ -1015,19 +1015,8 @@
 					toast.error($i18n.t('Selected model(s) do not support image inputs'));
 					continue;
 				}
-				if (($settings?.imageCompression ?? false) && !isAnimatedImage(file)) {
-					const width = $settings?.imageCompressionSize?.width ?? null;
-					const height = $settings?.imageCompressionSize?.height ?? null;
-
-					if (width || height) {
-						const tempPreviewUrl = URL.createObjectURL(file);
-						const imageUrl = await compressImage(tempPreviewUrl, width, height).finally(() => {
-							revokePreviewUrl(tempPreviewUrl);
-						});
-						const response = await fetch(imageUrl);
-						const imageBlob = await response.blob();
-						file = createNamedImageFile(imageBlob, file.name.replace(/\.[^.]+$/, '') || 'Image');
-					}
+				if (!isAnimatedImage(file)) {
+					file = await compressImageForUpload(file, imageCompressionPlan($settings), 'Image');
 				}
 
 				await uploadImageFileHandler(file);

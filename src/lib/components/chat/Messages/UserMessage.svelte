@@ -6,13 +6,13 @@
 	import { config, models, settings } from '$lib/stores';
 	import { user as _user } from '$lib/stores';
 	import {
-		compressImage,
 		convertHeicToJpeg,
 		copyToClipboard as _copyToClipboard,
 		formatDate,
 		isAnimatedImage,
 		isHeicFile
 	} from '$lib/utils';
+	import { compressImageForUpload, imageCompressionPlan } from '$lib/utils/image-compression';
 
 	import Name from './Name.svelte';
 	import ProfileImage from './ProfileImage.svelte';
@@ -104,14 +104,6 @@
 		}
 	};
 
-	const createNamedImageFile = (blob: Blob, namePrefix: string) => {
-		const mimeType = blob.type || 'image/png';
-		const extension = mimeType.split('/').at(1)?.split('+').at(0) || 'png';
-		const existingName = blob instanceof File ? blob.name : '';
-		const filename = existingName || `${namePrefix}_${Date.now()}.${extension}`;
-		return new File([blob], filename, { type: mimeType });
-	};
-
 	const copyToClipboard = async (text) => {
 		const res = await _copyToClipboard(text);
 		if (res) {
@@ -177,22 +169,8 @@
 			return null;
 		}
 
-		if (($settings?.imageCompression ?? false) && !isAnimatedImage(imageFile)) {
-			const width = $settings?.imageCompressionSize?.width ?? null;
-			const height = $settings?.imageCompressionSize?.height ?? null;
-
-			if (width || height) {
-				const tempPreviewUrl = URL.createObjectURL(imageFile);
-				const imageUrl = await compressImage(tempPreviewUrl, width, height).finally(() => {
-					revokePreviewUrl(tempPreviewUrl);
-				});
-				const response = await fetch(imageUrl);
-				const imageBlob = await response.blob();
-				imageFile = createNamedImageFile(
-					imageBlob,
-					imageFile.name.replace(/\.[^.]+$/, '') || 'Image'
-				);
-			}
+		if (!isAnimatedImage(imageFile)) {
+			imageFile = await compressImageForUpload(imageFile, imageCompressionPlan($settings), 'Image');
 		}
 
 		return imageFile;

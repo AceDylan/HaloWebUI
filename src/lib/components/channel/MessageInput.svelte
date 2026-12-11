@@ -10,7 +10,6 @@
 	import { config, mobile, settings, socket, user } from '$lib/stores';
 	import {
 		blobToFile,
-		compressImage,
 		convertHeicToJpeg,
 		extractInputVariables,
 		getAge,
@@ -23,6 +22,7 @@
 		isAnimatedImage,
 		isHeicFile
 	} from '$lib/utils';
+	import { compressImageForUpload, imageCompressionPlan } from '$lib/utils/image-compression';
 	import {
 		buildIgnoredFailedFilesMessage,
 		getFileUploadDiagnostic,
@@ -331,26 +331,12 @@
 			}
 
 			if (IMAGE_INPUT_MIME_TYPES.includes(file['type'])) {
-				if (
-					($settings?.imageCompression ?? false) &&
-					($settings?.imageCompressionInChannels ?? true) &&
-					!isAnimatedImage(file)
-				) {
-					const width = $settings?.imageCompressionSize?.width ?? null;
-					const height = $settings?.imageCompressionSize?.height ?? null;
-
-					if (width || height) {
-						const tempPreviewUrl = URL.createObjectURL(file);
-						const imageUrl = await compressImage(tempPreviewUrl, width, height).finally(() => {
-							revokePreviewUrl(tempPreviewUrl);
-						});
-						const response = await fetch(imageUrl);
-						const imageBlob = await response.blob();
-						file = createNamedImageFile(
-							imageBlob,
-							file.name.replace(/\.[^.]+$/, '') || 'Channel_Image'
-						);
-					}
+				if (!isAnimatedImage(file)) {
+					file = await compressImageForUpload(
+						file,
+						imageCompressionPlan($settings, { channel: true }),
+						'Channel_Image'
+					);
 				}
 
 				await uploadImageFileHandler(file);

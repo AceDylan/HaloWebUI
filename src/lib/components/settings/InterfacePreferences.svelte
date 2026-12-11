@@ -1184,7 +1184,8 @@
 		hapticFeedback = $settings?.hapticFeedback ?? false;
 		ctrlEnterToSend = $settings?.ctrlEnterToSend ?? false;
 
-		imageCompression = $settings?.imageCompression ?? false;
+		// Never set means the default: big photos are made smaller (utils/image-compression.ts).
+		imageCompression = $settings?.imageCompression ?? true;
 		imageCompressionSize = normalizeImageCompressionSize($settings?.imageCompressionSize);
 		imageCompressionPreset = detectPreset(imageCompressionSize);
 
@@ -2250,8 +2251,8 @@
 									{
 										value: 'auto',
 										label: tr(
-											'自动（仅压缩文件大小）',
-											'Auto (compress file size only)'
+											'自动（大照片缩到长边 2048）',
+											'Auto (large photos to 2048 px)'
 										)
 									},
 									{

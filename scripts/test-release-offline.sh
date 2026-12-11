@@ -15,4 +15,5 @@ exec python -m pytest -q -p no:cacheprovider \
     tests/test_fallback_receipts.py \
     tests/test_studio_ask.py \
     tests/test_vault_save.py \
+    tests/test_voice_offline.py \
     tests/test_work_legacy.py

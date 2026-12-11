@@ -625,14 +625,17 @@ def _normalize_base_url(url: str) -> str:
 def _resolve_hermes_connection(request, user, model, model_id):
     """Return (base_url, api_key, upstream_model_id) for the hermes connection,
     or (None, None, None) when it cannot be resolved."""
-    upstream_model_id = _model_upstream_id(model) or model_id
-
     if HERMES_AGENT_BASE_URL:
         return (
             _normalize_base_url(HERMES_AGENT_BASE_URL),
             HERMES_AGENT_API_KEY,
-            upstream_model_id,
+            _model_upstream_id(model) or model_id,
         )
+    return _user_hermes_connection(request, user, model, model_id)
+
+
+def _user_hermes_connection(request, user, model, model_id):
+    upstream_model_id = _model_upstream_id(model) or model_id
 
     try:
         from open_webui.routers.openai import (

@@ -30,7 +30,7 @@ from open_webui.models.knowledge import Knowledges
 
 from open_webui.routers.knowledge import get_knowledge, get_knowledge_list
 from open_webui.routers.retrieval import ProcessFileForm, process_file
-from open_webui.routers.audio import transcribe
+from open_webui.routers.audio import transcribe, transcribe_hermes_stream, use_hermes_voice
 from open_webui.retrieval.document_processing import (
     get_file_effective_processing_mode,
     resolve_file_processing_mode_from_config,
@@ -238,14 +238,19 @@ def upload_file(
         if process:
             try:
                 warning_message = None
-                if file.content_type in [
+                hermes_audio = use_hermes_voice(request) and str(file.content_type or "").lower().startswith("audio/")
+                if hermes_audio or file.content_type in [
                     "audio/mpeg",
                     "audio/wav",
                     "audio/ogg",
                     "audio/x-m4a",
                 ]:
                     file_path = Storage.get_file(file_path)
-                    result = transcribe(request, file_path)
+                    if hermes_audio:
+                        with open(file_path, "rb") as stream:
+                            result = transcribe_hermes_stream(request, user, stream)
+                    else:
+                        result = transcribe(request, file_path)
 
                     process_file(
                         request,

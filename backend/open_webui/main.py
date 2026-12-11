@@ -235,6 +235,7 @@ from open_webui.config import (
     IMAGES_GROK_API_KEY,
     IMAGES_MODEL_CAPABILITY_OVERRIDES,
     # Audio
+    AUDIO_USE_HERMES_CONFIG,
     AUDIO_STT_ENGINE,
     AUDIO_STT_MODEL,
     AUDIO_STT_OPENAI_API_BASE_URL,
@@ -1278,6 +1279,7 @@ app.state.config.IMAGE_STEPS = IMAGE_STEPS
 
 app.state.config.STT_OPENAI_API_BASE_URL = AUDIO_STT_OPENAI_API_BASE_URL
 app.state.config.STT_OPENAI_API_KEY = AUDIO_STT_OPENAI_API_KEY
+app.state.config.AUDIO_USE_HERMES_CONFIG = AUDIO_USE_HERMES_CONFIG
 app.state.config.STT_ENGINE = AUDIO_STT_ENGINE
 app.state.config.STT_MODEL = AUDIO_STT_MODEL
 
@@ -2494,16 +2496,7 @@ async def get_app_config(request: Request):
                 "code": {
                     "engine": app.state.config.CODE_EXECUTION_ENGINE,
                 },
-                "audio": {
-                    "tts": {
-                        "engine": app.state.config.TTS_ENGINE,
-                        "voice": app.state.config.TTS_VOICE,
-                        "split_on": app.state.config.TTS_SPLIT_ON,
-                    },
-                    "stt": {
-                        "engine": app.state.config.STT_ENGINE,
-                    },
-                },
+                "audio": audio.public_audio_config(request),
                 "file": {
                     "max_size": app.state.config.FILE_MAX_SIZE,
                     "max_count": app.state.config.FILE_MAX_COUNT,

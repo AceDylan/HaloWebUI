@@ -3752,6 +3752,12 @@ DEEPGRAM_API_KEY = PersistentConfig(
 )
 
 
+AUDIO_USE_HERMES_CONFIG = PersistentConfig(
+    "AUDIO_USE_HERMES_CONFIG",
+    "audio.use_hermes_config",
+    preset_env("AUDIO_USE_HERMES_CONFIG", "True").lower() == "true",
+)
+
 AUDIO_STT_OPENAI_API_BASE_URL = PersistentConfig(
     "AUDIO_STT_OPENAI_API_BASE_URL",
     "audio.stt.openai.api_base_url",

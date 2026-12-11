@@ -134,10 +134,11 @@ def _api_root(base_url: str) -> str:
     return base_url[: -len("/v1")] if base_url.endswith("/v1") else base_url
 
 
-def _connection(request, user, model) -> tuple[str, dict]:
-    base_url, api_key, _ = _resolve_hermes_connection(
-        request, user, model, model.get("id")
-    )
+def _connection(request, user, model, *, user_only=False) -> tuple[str, dict]:
+    from open_webui.utils.hermes_agent import _user_hermes_connection
+
+    resolve = _user_hermes_connection if user_only else _resolve_hermes_connection
+    base_url, api_key, _ = resolve(request, user, model, model.get("id"))
     if not base_url:
         raise HermesNotConfigured(503, "hermes connection is not configured")
     headers = {"Accept": "application/json"}

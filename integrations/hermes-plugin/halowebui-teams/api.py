@@ -50,6 +50,9 @@ or drive another user's team through this API either.
   POST /v1/halo-teams/gateway/restart               drain and restart the gateway, like /restart (see gateway_ctl.py)
   GET|PUT /v1/halo-teams/image-default              the engine image_generate uses when a call names none
                                                     (HaloWebUI 「默认生图模型」, see image_default.py)
+  GET|PUT /v1/halo-teams/voice/config               read or patch the shared Hermes voice settings
+  POST /v1/halo-teams/voice/transcribe              raw audio, Content-Range parts for large files
+  POST /v1/halo-teams/voice/speech                  {text} → audio bytes
   POST /v1/halo-teams/model-sync/preview|apply      one-way model & UA sync from HaloWebUI (see model_sync.py)
 """
 
@@ -57,8 +60,11 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
+import uuid
 import time
 from typing import Any, Callable
+from urllib.parse import quote
 
 from .common import board_slug, logger, valid_team_id
 from .teams import TeamError, default_workspace
@@ -89,7 +95,7 @@ def _owner(request) -> str | None:
     return owner or None
 
 
-def _wrap(adapter: Any, handler: Callable):
+def _wrap(adapter: Any, handler: Callable, *, private_errors=False):
     async def route(request):
         denied = adapter._check_auth(request)
         if denied is not None:
@@ -102,8 +108,12 @@ def _wrap(adapter: Any, handler: Callable):
         except TeamError as exc:
             return _error(exc.status, exc.message)
         except ValueError as exc:
-            return _error(400, str(exc)[:300])
+            return _error(400, "语音请求或配置无效" if private_errors else str(exc)[:300])
         except Exception:
+            if private_errors:
+                # YAML parsing and provider errors can quote a line containing credentials.
+                logger.warning("halowebui-teams: voice request failed (%s)", request.path)
+                return _error(502, "Hermes 语音服务处理失败，请检查语音配置")
             logger.exception("halowebui-teams: %s %s failed", request.method, request.path)
             return _error(500, "internal error")
 
@@ -706,12 +716,95 @@ async def _files(request):
     return _json_response(await asyncio.to_thread(build))
 
 
+def _install_voice(router, base, adapter):
+    from aiohttp import web
+    from . import voice
+
+    slots = asyncio.Semaphore(3)
+    uploads = {}
+
+    async def run_worker(fn, *args):
+        # A disconnected client cannot cancel synchronous provider work already in flight.
+        task = asyncio.create_task(asyncio.to_thread(fn, *args))
+        try:
+            return await asyncio.shield(task)
+        except asyncio.CancelledError:
+            await task
+            raise
+
+    async def config(request):
+        if request.method == "GET":
+            return _json_response(await asyncio.to_thread(voice.get_config))
+        try:
+            patch = await request.json()
+        except (ValueError, UnicodeError):
+            return _error(400, "语音配置必须是 JSON 对象")
+        return _json_response(await asyncio.to_thread(voice.put_config, patch))
+
+    async def transcribe(request):
+        # Every part is an ordinary bounded Hermes request. The first response issues
+        # an upload ID, bound to the owner. The final part consumes it exactly once.
+        async with slots:
+            try:
+                data = await request.read()
+            except web.HTTPRequestEntityTooLarge:
+                return _error(413, "音频分块超过请求上限")
+            if len(data) > voice.MAX_AUDIO_BYTES:
+                return _error(413, "音频超过 25 MB")
+            if "Content-Range" in request.headers:
+                span = re.fullmatch(r"bytes (\d{1,9})-(\d{1,9})/(\d{1,9})", request.headers["Content-Range"])
+                if not span:
+                    return _error(400, "音频分块范围无效")
+                start, end, total = map(int, span.groups())
+                if total > voice.MAX_AUDIO_BYTES:
+                    return _error(413, "音频超过 25 MB")
+                if not (start <= end < total and end - start + 1 == len(data)):
+                    return _error(400, "音频分块长度不符")
+                owner = _owner(request)
+                upload_id = request.headers.get("X-Halo-Upload")
+                if not owner:
+                    return _error(400, "音频分块缺少用户标识")
+                if start == 0 and not upload_id:
+                    if len(uploads) >= 3:
+                        return _error(429, "正在处理其他录音，请稍后重试")
+                    upload_id = uuid.uuid4().hex
+                    timer = asyncio.get_running_loop().call_later(180, uploads.pop, upload_id, None)
+                    uploads[upload_id] = (owner, total, bytearray(), timer)
+                entry = uploads.get(upload_id)
+                if not entry or entry[:2] != (owner, total) or len(entry[2]) != start:
+                    return _error(409, "音频分块已失效，请重新上传")
+                entry[2].extend(data)
+                if end + 1 < total:
+                    return _json_response({"upload_id": upload_id}, 202)
+                uploads.pop(upload_id)
+                entry[3].cancel()
+                data = entry[2]
+            return _json_response(await run_worker(voice.transcribe, data))
+
+    async def speech(request):
+        data = await _body(request)
+        if set(data) != {"text"}:
+            return _error(400, "朗读接口只接受正文字段 text")
+        async with slots:
+            content, mime, meta = await run_worker(voice.synthesize, data["text"])
+        headers = {"X-Hermes-TTS-Provider": quote(meta["provider"], safe=""), "X-Hermes-TTS-Cached": str(int(meta["cached"]))}
+        if meta.get("fallback_from"):
+            headers["X-Hermes-TTS-Fallback-From"] = quote(meta["fallback_from"], safe="")
+        return web.Response(body=content, content_type=mime, headers=headers)
+
+    router.add_get(base + "/voice/config", _wrap(adapter, config, private_errors=True))
+    router.add_put(base + "/voice/config", _wrap(adapter, config, private_errors=True))
+    router.add_post(base + "/voice/transcribe", _wrap(adapter, transcribe, private_errors=True))
+    router.add_post(base + "/voice/speech", _wrap(adapter, speech, private_errors=True))
+
+
 def install(app: Any, adapter: Any) -> None:
     """api_server platform handler factory: add the routes, start the bridge (gateway only)."""
     if app is None or adapter is None:
         return
     router = app.router
     base = "/v1/halo-teams"
+    _install_voice(router, base, adapter)
     router.add_get(base + "/meta", _wrap(adapter, _meta))
     router.add_post(base + "/runners/check", _wrap(adapter, _runners_check))
     router.add_get(base + "/agy-prefs", _wrap(adapter, _agy_prefs_get))

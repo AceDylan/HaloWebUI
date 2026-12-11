@@ -93,19 +93,20 @@ def _message(body: Any, status: int) -> str:
 
 
 async def hermes_call(target: HermesTarget, method: str, path: str, *, json_body: Any = None,
-                      params: Optional[dict] = None, timeout: int = CALL_TIMEOUT_SECONDS) -> Any:
+                      params: Optional[dict] = None, timeout: int = CALL_TIMEOUT_SECONDS,
+                      allow_redirects: bool = True) -> Any:
     """One call to the plugin API; TeamsError with Hermes' own message on any failure."""
     try:
         async with aiohttp.ClientSession(trust_env=True, timeout=aiohttp.ClientTimeout(total=timeout)) as session:
             async with session.request(method, target.url(path), headers=target.headers, json=json_body,
-                                       params=params, ssl=AIOHTTP_CLIENT_SESSION_SSL) as resp:
+                                       params=params, ssl=AIOHTTP_CLIENT_SESSION_SSL, allow_redirects=allow_redirects) as resp:
                 try:
                     body = await resp.json(content_type=None)
                 except Exception:
                     body = await resp.text()
                 if resp.status == 404 and isinstance(body, str) and "halo-teams" not in body:
                     raise TeamsError(503, "Hermes 上没有协作台插件（halowebui-teams 未启用）", uncertain=False, remote_status=404)
-                if resp.status >= 400:
+                if resp.status >= 400 or (not allow_redirects and 300 <= resp.status < 400):
                     raise TeamsError(resp.status if resp.status in (400, 404, 409) else 502, _message(body, resp.status),
                                      uncertain=resp.status >= 500 or resp.status == 408, remote_status=resp.status)
                 return body

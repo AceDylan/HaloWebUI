@@ -11,6 +11,7 @@ from typing import Optional
 from pydub import AudioSegment
 from pydub.silence import split_on_silence
 
+import anyio
 import aiohttp
 import aiofiles
 import requests
@@ -28,10 +29,13 @@ from fastapi import (
     APIRouter,
 )
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel
 
 
+from open_webui.utils import hermes_voice
+from open_webui.utils.access_control import has_permission
+from open_webui.utils.speech_text import strip_non_spoken
 from open_webui.utils.auth import get_admin_user, get_verified_user
 from open_webui.config import (
     WHISPER_MODEL_AUTO_UPDATE,
@@ -304,7 +308,49 @@ class STTConfigForm(BaseModel):
     AZURE_LOCALES: str
 
 
+def use_hermes_voice(request) -> bool:
+    return bool(getattr(request.app.state.config, "AUDIO_USE_HERMES_CONFIG", False))
+
+
+def public_audio_config(request):
+    config = request.app.state.config
+    if use_hermes_voice(request):
+        return {"use_hermes_config": True, "tts": {"engine": "hermes", "voice": "", "split_on": "punctuation"},
+                "stt": {"engine": "hermes"}}
+    return {"use_hermes_config": False,
+            "tts": {"engine": config.TTS_ENGINE, "voice": config.TTS_VOICE, "split_on": config.TTS_SPLIT_ON},
+            "stt": {"engine": config.STT_ENGINE}}
+
+
+def _require_voice_permission(request, user, permission):
+    if user.role != "admin" and not has_permission(user.id, permission, getattr(request.app.state.config, "USER_PERMISSIONS", {})):
+        raise HTTPException(403, "没有使用这项语音功能的权限")
+
+
+@router.get("/hermes-config")
+async def get_hermes_config(request: Request, user=Depends(get_admin_user)):
+    try:
+        return await hermes_voice.get_config(request, user)
+    except hermes_voice.HermesVoiceError as exc:
+        raise HTTPException(exc.status_code, exc.detail) from None
+
+
+@router.put("/hermes-config")
+async def put_hermes_config(request: Request, user=Depends(get_admin_user)):
+    try:
+        body = await request.json()
+    except (ValueError, UnicodeError):
+        raise HTTPException(400, "语音配置必须是 JSON 对象") from None
+    if not isinstance(body, dict):
+        raise HTTPException(400, "语音配置必须是 JSON 对象")
+    try:
+        return await hermes_voice.put_config(request, user, body)
+    except hermes_voice.HermesVoiceError as exc:
+        raise HTTPException(exc.status_code, exc.detail) from None
+
+
 class AudioConfigUpdateForm(BaseModel):
+    use_hermes_config: Optional[bool] = None
     tts: TTSConfigForm
     stt: STTConfigForm
 
@@ -312,6 +358,7 @@ class AudioConfigUpdateForm(BaseModel):
 @router.get("/config")
 async def get_audio_config(request: Request, user=Depends(get_admin_user)):
     return {
+        "use_hermes_config": use_hermes_voice(request),
         "tts": {
             "OPENAI_API_BASE_URL": request.app.state.config.TTS_OPENAI_API_BASE_URL,
             "OPENAI_API_KEY": request.app.state.config.TTS_OPENAI_API_KEY,
@@ -363,7 +410,9 @@ async def update_audio_config(
     request.app.state.config.AUDIO_STT_AZURE_REGION = form_data.stt.AZURE_REGION
     request.app.state.config.AUDIO_STT_AZURE_LOCALES = form_data.stt.AZURE_LOCALES
 
-    if request.app.state.config.STT_ENGINE == "":
+    if form_data.use_hermes_config is not None:
+        request.app.state.config.AUDIO_USE_HERMES_CONFIG = form_data.use_hermes_config
+    if not use_hermes_voice(request) and request.app.state.config.STT_ENGINE == "":
         try:
             request.app.state.faster_whisper_model = set_faster_whisper_model(
                 form_data.stt.WHISPER_MODEL, WHISPER_MODEL_AUTO_UPDATE
@@ -374,30 +423,7 @@ async def update_audio_config(
                 detail=str(e),
             )
 
-    return {
-        "tts": {
-            "OPENAI_API_BASE_URL": request.app.state.config.TTS_OPENAI_API_BASE_URL,
-            "OPENAI_API_KEY": request.app.state.config.TTS_OPENAI_API_KEY,
-            "API_KEY": request.app.state.config.TTS_API_KEY,
-            "ENGINE": request.app.state.config.TTS_ENGINE,
-            "MODEL": request.app.state.config.TTS_MODEL,
-            "VOICE": request.app.state.config.TTS_VOICE,
-            "SPLIT_ON": request.app.state.config.TTS_SPLIT_ON,
-            "AZURE_SPEECH_REGION": request.app.state.config.TTS_AZURE_SPEECH_REGION,
-            "AZURE_SPEECH_OUTPUT_FORMAT": request.app.state.config.TTS_AZURE_SPEECH_OUTPUT_FORMAT,
-        },
-        "stt": {
-            "OPENAI_API_BASE_URL": request.app.state.config.STT_OPENAI_API_BASE_URL,
-            "OPENAI_API_KEY": request.app.state.config.STT_OPENAI_API_KEY,
-            "ENGINE": request.app.state.config.STT_ENGINE,
-            "MODEL": request.app.state.config.STT_MODEL,
-            "WHISPER_MODEL": request.app.state.config.WHISPER_MODEL,
-            "DEEPGRAM_API_KEY": request.app.state.config.DEEPGRAM_API_KEY,
-            "AZURE_API_KEY": request.app.state.config.AUDIO_STT_AZURE_API_KEY,
-            "AZURE_REGION": request.app.state.config.AUDIO_STT_AZURE_REGION,
-            "AZURE_LOCALES": request.app.state.config.AUDIO_STT_AZURE_LOCALES,
-        },
-    }
+    return await get_audio_config(request, user)
 
 
 def load_speech_pipeline(request):
@@ -417,6 +443,7 @@ def load_speech_pipeline(request):
 
 @router.post("/speech")
 async def speech(request: Request, user=Depends(get_verified_user)):
+    _require_voice_permission(request, user, "chat.tts")
     body = await request.body()
     payload = None
     try:
@@ -424,6 +451,22 @@ async def speech(request: Request, user=Depends(get_verified_user)):
     except Exception as e:
         log.exception(e)
         raise HTTPException(status_code=400, detail="Invalid JSON payload")
+
+    original = payload.get("input") if isinstance(payload, dict) else None
+    spoken = strip_non_spoken(original) if isinstance(original, str) else ""
+    if not spoken.strip():
+        raise HTTPException(400, "没有可朗读的正文")
+    if use_hermes_voice(request):
+        if len(spoken) > 4000:
+            raise HTTPException(400, "每段朗读正文最多 4000 个字符")
+        try:
+            content, mime, provider = await hermes_voice.synthesize(request, user, spoken)
+        except hermes_voice.HermesVoiceError as exc:
+            raise HTTPException(exc.status_code, exc.detail) from None
+        return Response(content, media_type=mime, headers={"X-Hermes-TTS-Provider": provider})
+    if spoken != original:
+        payload["input"] = spoken
+        body = json.dumps(payload, ensure_ascii=False).encode()
 
     if request.app.state.config.TTS_ENGINE == "mimo":
         cache_key_parts = [
@@ -1032,6 +1075,14 @@ def compress_audio(file_path):
         return file_path
 
 
+def transcribe_hermes_stream(request, user, stream):
+    data = stream.read(hermes_voice.MAX_AUDIO_BYTES + 1)
+    try:
+        return anyio.from_thread.run(hermes_voice.transcribe, request, user, data)
+    except hermes_voice.HermesVoiceError as exc:
+        raise HTTPException(exc.status_code, exc.detail) from None
+
+
 @router.post("/transcriptions")
 def transcription(
     request: Request,
@@ -1039,11 +1090,17 @@ def transcription(
     language: str = Form(""),
     user=Depends(get_verified_user),
 ):
+    _require_voice_permission(request, user, "chat.stt")
+    mime = (file.content_type or "").split(";", 1)[0].strip().lower()
+    if use_hermes_voice(request):
+        if mime and not (mime.startswith("audio/") or mime in {"video/webm", "video/mp4", "application/octet-stream"}):
+            raise HTTPException(400, "不支持这种录音格式")
+        return transcribe_hermes_stream(request, user, file.file)
     log.info(f"file.content_type: {file.content_type}")
 
     supported_filetypes = ("audio/mpeg", "audio/wav", "audio/ogg", "audio/x-m4a")
 
-    if not file.content_type.startswith(supported_filetypes):
+    if not mime.startswith(supported_filetypes):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=ERROR_MESSAGES.FILE_NOT_SUPPORTED,

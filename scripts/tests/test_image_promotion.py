@@ -18,12 +18,13 @@ def _jobs():
 def test_build_keeps_sha_digest_and_only_alias_writer_is_serialized():
     jobs = _jobs()
     build, promote = jobs["build"], jobs["promote"]
-    assert set(build["needs"]) == {"frontend-test", "backend-test"} and "concurrency" not in build
+    assert "needs" not in build and "concurrency" not in build  # built while the tests run
     image = next(step for step in build["steps"] if step.get("id") == "image")
     assert image["with"]["tags"].strip() == "dylanha009/halowebui:${{ github.sha }}"
     assert build["outputs"]["digest"] == "${{ steps.image.outputs.digest }}"
     assert any(step.get("with", {}).get("name") == "image-${{ github.sha }}" for step in build["steps"])
-    assert promote["needs"] == "build"
+    assert set(promote["needs"]) == {"frontend-test", "backend-test", "build"}  # tests still gate the tags
+    assert "if" not in promote and not any(job.get("continue-on-error") for job in jobs.values())
     lock = promote["concurrency"]
     assert lock["group"] and "${{" not in lock["group"]
     assert not lock.get("cancel-in-progress") and lock["queue"] == "max"

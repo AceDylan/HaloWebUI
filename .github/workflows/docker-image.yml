@@ -5,7 +5,9 @@ on:
     branches: [ "main" ]
 
 jobs:
-  # Gate: the image is only built and pushed when these pass.
+  # Tests and the image build run side by side. The gate is the whole run: `promote` moves the
+  # floating tags only when the tests and the build passed, and scripts/deploy.sh takes the digest of
+  # a successful run only. An image pushed by a run whose tests failed is never deployed.
   frontend-test:
     runs-on: ubuntu-latest
 
@@ -95,7 +97,6 @@ jobs:
         run: sh scripts/test-release-offline.sh
 
   build:
-    needs: [frontend-test, backend-test]
     runs-on: ubuntu-latest
     outputs:
       digest: ${{ steps.image.outputs.digest }}
@@ -147,7 +148,7 @@ jobs:
           if-no-files-found: error
 
   promote:
-    needs: build
+    needs: [frontend-test, backend-test, build]
     runs-on: ubuntu-latest
     permissions:
       contents: read

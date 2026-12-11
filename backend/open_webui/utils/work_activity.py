@@ -184,3 +184,53 @@ def list_work(user_id: str, hermes_chat_ids: set[str]) -> list[dict]:
         row["title"] = titles.get(row["id"]) or row.get("title")
     rows.sort(key=lambda row: row.get("started_at") or 0)
     return rows
+
+
+def busy_counts() -> dict:
+    """Work in this process that a restart would cut short, for everyone: ordinary replies and
+    pictures drawn in a chat, 精答, 讨论台, their pictures, and image-studio generations.
+    scripts/deploy.sh waits for these to reach zero before it switches releases (GET
+    /health/busy). Hermes runs are left out: they carry on in Hermes and are picked up again
+    after a restart (hermes_agent.resume_inflight_runs). Each part is counted on its own, so
+    one that cannot be read leaves the others."""
+    counts = {"replies": 0, "answers": 0, "discussions": 0, "drawings": 0, "studio": 0}
+
+    def part(name, read):
+        try:
+            counts[name] = int(read())
+        except Exception as e:
+            log.debug("busy count %s unavailable: %s", name, e)
+
+    def replies():
+        from open_webui.tasks import task_metadata, tasks
+
+        return sum(
+            1
+            for task_id, meta in list(task_metadata.items())
+            if meta.get("blocks_completion", True)
+            and meta.get("kind") in (None, "image")
+            and task_id in tasks
+            and not tasks[task_id].done()
+        )
+
+    def desks(kind):
+        from open_webui.utils import answer_desk, discussion_room
+
+        return len((answer_desk if kind == "answer" else discussion_room).LIVE)
+
+    def drawings():
+        from open_webui.utils.mode_illustrate import DRAWING
+
+        return len(DRAWING)
+
+    def studio():
+        from open_webui.routers.images import _image_runs
+
+        return sum(1 for _, run in list(_image_runs.values()) if not run.done())
+
+    part("replies", replies)
+    part("answers", lambda: desks("answer"))
+    part("discussions", lambda: desks("discuss"))
+    part("drawings", drawings)
+    part("studio", studio)
+    return {"busy": sum(counts.values()), **counts}

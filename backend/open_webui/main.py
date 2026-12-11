@@ -2821,6 +2821,31 @@ async def healthcheck_ready():
     return JSONResponse(body, status_code=200 if database == "ok" else 503)
 
 
+def _is_private_client(request: Request) -> bool:
+    import ipaddress
+
+    host = request.client.host if request.client else ""
+    try:
+        return ipaddress.ip_address(host).is_private
+    except ValueError:
+        return host in ("localhost", "testclient")
+
+
+@app.get("/health/busy")
+async def healthcheck_busy(request: Request):
+    """``{"busy": n, "replies", "answers", "discussions", "drawings", "studio"}``: work a
+    restart would cut short right now (utils/work_activity.busy_counts). scripts/deploy.sh
+    waits for ``busy`` to reach 0 before it switches. Counts only, and only to the host
+    itself or the private network (deploy.sh asks on 127.0.0.1:3000, which reaches the
+    container from Docker's bridge). A visitor through the public proxy gets 404 when
+    FORWARDED_ALLOW_IPS trusts that proxy, so the visitor's own address is seen."""
+    if not _is_private_client(request):
+        raise HTTPException(status_code=404)
+    from open_webui.utils.work_activity import busy_counts
+
+    return busy_counts()
+
+
 app.mount("/static", StaticFilesWithCache(directory=STATIC_DIR), name="static")
 
 

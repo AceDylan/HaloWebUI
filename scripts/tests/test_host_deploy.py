@@ -133,6 +133,12 @@ esac
     # so a failed target and a healthy (or independently failed) rollback are distinguishable.
     curl.write_text("""#!/bin/sh
 case "$*" in
+    *health/busy*)
+        # busy-seq: one answer per call, the last one repeated; none = an older release (404)
+        [ -f busy-seq ] || exit 22
+        echo "$(cat live)" >> busy-calls
+        head -n1 busy-seq
+        if [ "$(wc -l < busy-seq)" -gt 1 ]; then tail -n +2 busy-seq > busy-seq.next && mv busy-seq.next busy-seq; fi;;
     *health/ready*)
         echo "$(cat live)" >> ready-calls
         if [ "$(cat live)" = "${BAD_DB_SHA:-none}" ]; then
@@ -462,3 +468,35 @@ def test_board_upgrades_a_legacy_entry_and_checks_a_superseded_release_without_m
     assert (tmp_path / "switches").read_text().splitlines() == [b]
     assert (tmp_path / "ready-calls").read_text().splitlines() == [b, b, b]
     assert {p.name: p.read_bytes() for p in backup.iterdir()} == before
+
+
+def test_waits_for_running_replies_before_switching(host, tmp_path, capfd):
+    (old, target, _), deploy = host
+    (tmp_path / "busy-seq").write_text('{"busy": 2}\n{"busy": 1}\n{"busy": 0}\n')
+    assert deploy(target, ci_run_id=RUN_ID, HALO_BUSY_POLL_SECONDS="1").wait() == 0
+    err = capfd.readouterr().err
+    assert "Waiting for 2 running reply(s) to finish before switching" in err
+    assert "Running replies finished after 2s" in err
+    # every answer came from the release being replaced, before the switch
+    assert (tmp_path / "busy-calls").read_text().splitlines() == [old] * 3
+    assert (tmp_path / "live").read_text().strip() == target
+
+
+def test_switches_anyway_when_replies_keep_running(host, tmp_path, capfd):
+    (_, target, _), deploy = host
+    (tmp_path / "busy-seq").write_text('{"busy": 1}\n')
+    flags = {"HALO_BUSY_POLL_SECONDS": "1", "HALO_BUSY_WAIT_SECONDS": "2"}
+    assert deploy(target, ci_run_id=RUN_ID, **flags).wait() == 0
+    assert "Still 1 running after 2s; switching anyway" in capfd.readouterr().err
+    assert (tmp_path / "busy-calls").read_text().count("\n") == 3
+    assert (tmp_path / "live").read_text().strip() == target
+
+
+@pytest.mark.parametrize("answer", ['{"busy": 0}', "not json", '{"busy": "3"}', '{"busy": true}'])
+def test_an_idle_or_unreadable_answer_does_not_wait(host, tmp_path, capfd, answer):
+    (_, target, _), deploy = host
+    (tmp_path / "busy-seq").write_text(answer + "\n")
+    assert deploy(target, ci_run_id=RUN_ID, HALO_BUSY_POLL_SECONDS="1").wait() == 0
+    assert "Waiting for" not in capfd.readouterr().err
+    assert (tmp_path / "busy-calls").read_text().count("\n") == 1
+    assert (tmp_path / "live").read_text().strip() == target

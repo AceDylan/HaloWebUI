@@ -257,6 +257,34 @@ restore() {
     fi
     rollback_failed "previous release is not ready"
 }
+# Replies being written right now (ordinary chat, 精答, 讨论台, pictures) would be cut short
+# by the switch: wait for /health/busy to report none, up to HALO_BUSY_WAIT_SECONDS (default
+# 300), then switch anyway. A live release without that endpoint (older) answers nothing
+# usable and is not waited for. Hermes runs are not counted: they resume after a restart.
+busy_count() {
+    curl -fsS --max-time 5 http://127.0.0.1:3000/health/busy 2>/dev/null | python3 -c 'import json, sys
+n = json.load(sys.stdin).get("busy")
+if not isinstance(n, int) or isinstance(n, bool) or n < 0:
+    sys.exit(1)
+print(n)' 2>/dev/null
+}
+wait_until_idle() {
+    limit=${HALO_BUSY_WAIT_SECONDS:-300}
+    poll=${HALO_BUSY_POLL_SECONDS:-10}
+    [ "$poll" -ge 1 ] || poll=1
+    waited=0
+    while n=$(busy_count) && [ "$n" -gt 0 ]; do
+        if [ "$waited" -ge "$limit" ]; then
+            echo "Still $n running after ${waited}s; switching anyway" >&2
+            return 0
+        fi
+        [ "$waited" -gt 0 ] || echo "Waiting for $n running reply(s) to finish before switching" >&2
+        sleep "$poll"
+        waited=$((waited + poll))
+    done
+    [ "$waited" -eq 0 ] || echo "Running replies finished after ${waited}s" >&2
+}
+wait_until_idle
 take_snapshot || { echo "Deployment stopped before switching: no database snapshot" >&2; exit 5; }
 trap restore HUP INT TERM
 pin "$target"

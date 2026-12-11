@@ -28,6 +28,73 @@ from fastapi import Request, HTTPException
 from fastapi.concurrency import run_in_threadpool
 from starlette.responses import Response, StreamingResponse
 
+# Split out of this module; imported back so `from open_webui.utils.middleware import X` keeps working.
+from open_webui.utils.chat_reasoning import (  # noqa: F401
+    _REASONING_DETAILS_RE,
+    _REASONING_DETAILS_CAPTURE_RE,
+    _DETAILS_SUMMARY_RE,
+    strip_reasoning_details,
+    _extract_reasoning_content_from_serialized_details,
+    _collect_reasoning_content_from_blocks,
+    _build_tool_call_assistant_message,
+)
+from open_webui.utils.chat_web_search_rules import (  # noqa: F401
+    WEB_SEARCH_MODE_OFF,
+    WEB_SEARCH_MODE_HALO,
+    WEB_SEARCH_MODE_NATIVE,
+    WEB_SEARCH_MODE_AUTO,
+    WEB_SEARCH_RUNTIME_MODES,
+    AUTO_WEB_SEARCH_DECISION_PROMPT,
+    _AUTO_WEB_SEARCH_NEGATIVE_RE,
+    _AUTO_WEB_SEARCH_EXPLICIT_RE,
+    _AUTO_WEB_SEARCH_SMALL_TALK_RE,
+    _NATIVE_WEB_SEARCH_RETRY_PATTERNS,
+    _NATIVE_FILE_INPUT_RETRY_PATTERNS,
+    _NATIVE_FILE_INPUT_STALE_FILE_ID_PATTERNS,
+    _ANTHROPIC_NATIVE_DOCUMENT_MIME_TYPES,
+    _ANTHROPIC_NATIVE_IMAGE_MIME_TYPES,
+    _get_builtin_web_tools_to_suppress,
+    _parse_generation_response_payload,
+    _get_generation_response_error,
+    _get_generation_response_content,
+    _stringify_message_content_for_auto_web_search,
+    _build_auto_web_search_chat_history,
+    _extract_json_object_from_text,
+    _normalize_auto_web_search_queries,
+    _quick_auto_web_search_decision,
+    _describe_auto_web_search_skip,
+    _native_web_search_provider_label,
+    _normalize_web_search_mode,
+    should_retry_native_web_search_with_halo,
+    should_retry_native_file_inputs_with_rag,
+    should_retry_native_file_inputs_after_cache_clear,
+)
+from open_webui.utils.chat_api_errors import (  # noqa: F401
+    _truncate_text,
+    _safe_json_loads,
+    _REQUEST_INCOMPATIBLE_PATTERNS,
+    _API_ERROR_FAMILY_CONFIG,
+    _API_ERROR_STATUS_RE,
+    _API_ERROR_HOST_RE,
+    _API_ERROR_PARAM_RES,
+    _API_ERROR_CODE_RES,
+    _parse_error_message,
+    _extract_api_error_status_from_code,
+    _extract_api_error_status_from_text,
+    _resolve_api_error_status,
+    _is_api_response_disconnected_error,
+    _classify_api_error_family,
+    _extract_api_error_interface_hint,
+    _extract_api_error_host_hint,
+    _extract_api_error_param_hint,
+    _extract_api_error_code_hint,
+    _build_api_error_title,
+    _build_api_error_body,
+    _build_api_error_reasons_and_suggestion,
+    _normalize_api_error,
+    _build_api_error_payload,
+)
+
 
 from open_webui.models.chats import Chats, DISPATCHED_FROM_META_KEY, can_auto_generate_chat_title
 from open_webui.models.files import FileForm, Files
@@ -219,101 +286,6 @@ log = logging.getLogger(__name__)
 log.setLevel(SRC_LOG_LEVELS["MAIN"])
 
 
-# Regex to strip <details type="reasoning"> blocks from stored message content.
-# This prevents thinking/reasoning tokens from leaking into the model's context
-# (KV cache protection for reasoning models).
-_REASONING_DETAILS_RE = re.compile(
-    r"""<details\b(?=[^>]*\btype=["']reasoning["'])[^>]*>.*?</details>""",
-    re.DOTALL | re.IGNORECASE,
-)
-_REASONING_DETAILS_CAPTURE_RE = re.compile(
-    r"""<details\b(?=[^>]*\btype=["']reasoning["'])[^>]*>(.*?)</details>""",
-    re.DOTALL | re.IGNORECASE,
-)
-_DETAILS_SUMMARY_RE = re.compile(
-    r"<summary\b[^>]*>.*?</summary>", re.DOTALL | re.IGNORECASE
-)
-
-
-def strip_reasoning_details(content: str) -> str:
-    """Remove <details type="reasoning"> blocks from message content."""
-    if not content or not isinstance(content, str):
-        return content or ""
-    return _REASONING_DETAILS_RE.sub("", content).strip()
-
-
-def _extract_reasoning_content_from_serialized_details(content: Any) -> str:
-    """Recover raw reasoning text from stored UI <details type="reasoning"> blocks."""
-    if not isinstance(content, str) or not content:
-        return ""
-
-    parts: list[str] = []
-    for match in _REASONING_DETAILS_CAPTURE_RE.finditer(content):
-        body = _DETAILS_SUMMARY_RE.sub("", match.group(1) or "")
-        lines: list[str] = []
-        for line in body.splitlines():
-            stripped = line.strip()
-            if stripped.startswith(">"):
-                stripped = stripped[1:].lstrip()
-            lines.append(stripped)
-        text = html.unescape("\n".join(lines).strip())
-        if text:
-            parts.append(text)
-
-    return "\n".join(parts).strip()
-
-
-def _collect_reasoning_content_from_blocks(content_blocks: Any) -> str:
-    """Collect reasoning text that belongs to the assistant turn before tool_calls."""
-    if not isinstance(content_blocks, list):
-        return ""
-
-    parts: list[str] = []
-    for block in content_blocks:
-        if not isinstance(block, dict):
-            continue
-
-        block_type = block.get("type")
-        block_content = block.get("content")
-
-        if block_type == "reasoning" and block_content:
-            parts.append(str(block_content))
-            continue
-
-        if block_type == "text":
-            text_reasoning = _extract_reasoning_content_from_serialized_details(
-                block_content
-            )
-            if text_reasoning:
-                parts.append(text_reasoning)
-
-    return "\n".join(part for part in parts if str(part).strip()).strip()
-
-
-def _build_tool_call_assistant_message(
-    prefix_blocks: list[dict],
-    tool_calls: Any,
-    serialize_content_blocks: Callable[..., str],
-) -> dict:
-    """Build an OpenAI-compatible assistant tool-call message.
-
-    DeepSeek thinking mode requires the assistant message that contains tool_calls
-    to also carry the original reasoning_content in the next request.
-    """
-    visible_content = serialize_content_blocks(prefix_blocks, include_reasoning=False)
-    reasoning_content = _collect_reasoning_content_from_blocks(prefix_blocks)
-
-    message = {
-        "role": "assistant",
-        "content": visible_content if visible_content else "",
-        "tool_calls": tool_calls,
-    }
-    if reasoning_content:
-        message["reasoning_content"] = reasoning_content
-
-    return message
-
-
 def _summarize_form_data_for_debug(form_data: Any) -> dict[str, Any]:
     if not isinstance(form_data, dict):
         return {"type": type(form_data).__name__}
@@ -328,27 +300,6 @@ def _summarize_form_data_for_debug(form_data: Any) -> dict[str, Any]:
         "file_count": len(files) if isinstance(files, list) else 0,
         "feature_keys": sorted(features.keys()) if isinstance(features, dict) else [],
     }
-
-
-def _truncate_text(value: Any, max_chars: int) -> str:
-    try:
-        text = (
-            value if isinstance(value, str) else ("" if value is None else str(value))
-        )
-    except Exception:
-        text = ""
-    if max_chars > 0 and len(text) > max_chars:
-        return text[:max_chars]
-    return text
-
-
-def _safe_json_loads(value: Any) -> Any:
-    if not isinstance(value, str):
-        return value
-    try:
-        return json.loads(value)
-    except Exception:
-        return value
 
 
 _CURRENT_CHAT_RESOURCES_MAX_ITEMS = 8
@@ -1568,689 +1519,6 @@ def _consume_stream_image_delta(
     return {"type": "image", "url": url}
 
 
-# ── API error payload builder ────────────────────────────────────────
-_REQUEST_INCOMPATIBLE_PATTERNS = (
-    "unknown parameter",
-    "unsupported parameter",
-    "unsupported value",
-    "unsupported type",
-    "invalid value",
-    "invalid_request_error",
-    "schema",
-    "not supported",
-    "not support",
-    "unexpected field",
-    "extra fields",
-    "tool_choice",
-    "stream_options",
-    "response_format",
-    "input_image",
-    "input_file",
-    "messages[",
-    "tools[",
-)
-
-_API_ERROR_FAMILY_CONFIG: dict[str, dict[str, Any]] = {
-    "request_incompatible": {
-        "reasons": [
-            "api_request_interface_mismatch",
-            "api_request_model_mismatch",
-            "api_request_feature_not_supported",
-            "api_proxy_schema_mismatch",
-        ],
-        "suggestion": "check_request_compatibility",
-    },
-    "auth_error": {
-        "reasons": ["api_auth_error"],
-        "suggestion": "check_api_key",
-    },
-    "model_not_found": {
-        "reasons": ["api_model_not_found"],
-        "suggestion": "retry_or_switch",
-    },
-    "rate_limited": {
-        "reasons": ["api_rate_limit", "api_quota_exceeded"],
-        "suggestion": "wait_retry",
-    },
-    "timeout": {
-        "reasons": ["api_request_timeout"],
-        "suggestion": "wait_retry",
-    },
-    "upstream_response_lost": {
-        "reasons": [
-            "api_response_disconnected",
-            "proxy_error",
-            "possible_upstream_billed",
-        ],
-        "suggestion": "check_upstream_before_retry",
-    },
-    "upstream_service_error": {
-        "reasons": ["api_upstream_error", "proxy_error"],
-        "suggestion": "wait_retry",
-    },
-}
-
-_API_ERROR_STATUS_RE = (
-    re.compile(r"Responses API upstream error \((\d{3})\)", re.IGNORECASE),
-    re.compile(r"\bHTTP\s*(\d{3})\b", re.IGNORECASE),
-    re.compile(r"\bstatus\s*[:=]\s*(\d{3})\b", re.IGNORECASE),
-)
-
-_API_ERROR_HOST_RE = re.compile(
-    r"\bfrom\s+([a-z0-9.-]+\.[a-z]{2,})(?::\d+)?\b", re.IGNORECASE
-)
-
-_API_ERROR_PARAM_RES = (
-    re.compile(r"Unknown parameter:\s*['\"]([^'\"]+)['\"]", re.IGNORECASE),
-    re.compile(r"['\"]param['\"]\s*:\s*['\"]([^'\"]+)['\"]", re.IGNORECASE),
-    re.compile(r"\bparameter\s*[:=]?\s*['\"]([^'\"]+)['\"]", re.IGNORECASE),
-)
-
-_API_ERROR_CODE_RES = (
-    re.compile(r"['\"]code['\"]\s*:\s*['\"]([^'\"]+)['\"]", re.IGNORECASE),
-    re.compile(r"\berror code\s*[:=]?\s*([a-z0-9_.-]+)\b", re.IGNORECASE),
-)
-
-
-def _parse_error_message(raw: str) -> str:
-    """Extract a human-readable message from a raw error string.
-
-    Upstream errors are often JSON like:
-      '{"error":{"type":"...","message":"the real message"},"type":"error"}'
-    This helper extracts the inner message field when possible.
-    """
-    if not raw:
-        return ""
-    try:
-        parsed = json.loads(raw)
-        if isinstance(parsed, dict):
-            err = parsed.get("error")
-            if isinstance(err, dict):
-                return err.get("message") or err.get("msg") or raw
-            return parsed.get("message") or parsed.get("msg") or raw
-    except (json.JSONDecodeError, TypeError):
-        pass
-    return raw
-
-
-def _extract_api_error_status_from_code(code: Any) -> int | None:
-    if not isinstance(code, str):
-        return None
-    if not code.startswith("http_"):
-        return None
-    try:
-        status = int(code[5:])
-    except ValueError:
-        return None
-    return status if status >= 400 else None
-
-
-def _extract_api_error_status_from_text(raw: str) -> int | None:
-    if not raw:
-        return None
-
-    for pattern in _API_ERROR_STATUS_RE:
-        match = pattern.search(raw)
-        if not match:
-            continue
-        try:
-            status = int(match.group(1))
-        except (TypeError, ValueError):
-            continue
-        if status >= 400:
-            return status
-    return None
-
-
-def _resolve_api_error_status(
-    error_payload: dict,
-    *,
-    raw_message: str,
-    status_override: int | None = None,
-) -> int | None:
-    raw_status = error_payload.get("status")
-    if isinstance(raw_status, int) and raw_status >= 400:
-        return raw_status
-
-    code_status = _extract_api_error_status_from_code(error_payload.get("code"))
-    if code_status is not None:
-        return code_status
-
-    text_status = _extract_api_error_status_from_text(raw_message)
-    if text_status is not None:
-        return text_status
-
-    if isinstance(status_override, int) and status_override >= 400:
-        return status_override
-
-    return None
-
-
-def _is_api_response_disconnected_error(raw_message: str) -> bool:
-    text = (raw_message or "").lower()
-    return any(
-        marker in text
-        for marker in (
-            "server disconnected without sending a response",
-            "remote protocol error",
-            "connection closed before receiving response",
-            "peer closed connection without sending complete message body",
-        )
-    )
-
-
-def _classify_api_error_family(*, status: int | None, raw_message: str) -> str:
-    text = (raw_message or "").lower()
-
-    if _is_api_response_disconnected_error(raw_message):
-        return "upstream_response_lost"
-    if status in {401, 403}:
-        return "auth_error"
-    if status == 404:
-        return "model_not_found"
-    if status == 429:
-        return "rate_limited"
-    if status in {408, 504}:
-        return "timeout"
-    if status == 400:
-        return "request_incompatible"
-    if status is not None and 500 <= status <= 599:
-        return "upstream_service_error"
-    if any(pattern in text for pattern in _REQUEST_INCOMPATIBLE_PATTERNS):
-        return "request_incompatible"
-    return "upstream_service_error"
-
-
-def _extract_api_error_interface_hint(raw_message: str) -> str | None:
-    text = (raw_message or "").lower()
-    if "responses api" in text or "/responses" in text:
-        return "Responses API"
-    if "chat completions" in text or "/chat/completions" in text:
-        return "Chat Completions API"
-    if "embeddings" in text or "/embeddings" in text:
-        return "Embeddings API"
-    return None
-
-
-def _extract_api_error_host_hint(raw_message: str) -> str | None:
-    if not raw_message:
-        return None
-    match = _API_ERROR_HOST_RE.search(raw_message)
-    return match.group(1) if match else None
-
-
-def _extract_api_error_param_hint(raw_message: str) -> str | None:
-    if not raw_message:
-        return None
-    for pattern in _API_ERROR_PARAM_RES:
-        match = pattern.search(raw_message)
-        if match:
-            return match.group(1)
-    return None
-
-
-def _extract_api_error_code_hint(raw_message: str) -> str | None:
-    if not raw_message:
-        return None
-    for pattern in _API_ERROR_CODE_RES:
-        match = pattern.search(raw_message)
-        if match:
-            return match.group(1)
-    return None
-
-
-def _build_api_error_title(*, family: str, status: int | None) -> str:
-    if family == "request_incompatible":
-        return (
-            f"携带参数与当前接口不兼容，请求被拒绝（HTTP {status}）"
-            if status
-            else "携带参数与当前接口不兼容，请求被拒绝"
-        )
-    if family == "auth_error":
-        return (
-            f"上游服务鉴权失败，请求被拒绝（HTTP {status}）"
-            if status
-            else "上游服务鉴权失败，请求被拒绝"
-        )
-    if family == "model_not_found":
-        return (
-            f"上游模型或接口不存在，请求失败（HTTP {status}）"
-            if status
-            else "上游模型或接口不存在，请求失败"
-        )
-    if family == "rate_limited":
-        return (
-            f"请求过于频繁，已被上游限流（HTTP {status}）"
-            if status
-            else "请求过于频繁，已被上游限流"
-        )
-    if family == "timeout":
-        return (
-            f"上游服务响应超时，请求失败（HTTP {status}）"
-            if status
-            else "上游服务响应超时，请求失败"
-        )
-    if family == "upstream_response_lost":
-        return (
-            f"上游结果没有完整返回，请求失败（HTTP {status}）"
-            if status
-            else "上游结果没有完整返回，请求失败"
-        )
-    return (
-        f"上游服务返回错误，请求失败（HTTP {status}）"
-        if status
-        else "上游服务返回错误，请求失败"
-    )
-
-
-def _build_api_error_body(*, family: str, evidence: dict[str, str]) -> str:
-    summaries = {
-        "request_incompatible": "上游接口已拒绝这次请求。检测到这更像是请求字段、参数或调用方式与当前接口不兼容。",
-        "auth_error": "请求已发送到上游，但鉴权未通过。请检查 API Key、权限或连接配置。",
-        "model_not_found": "上游没有找到当前模型或目标接口。请检查模型名、连接配置，或确认该模型在上游可用。",
-        "rate_limited": "上游在短时间内拒绝了更多请求。通常与速率限制、额度或并发控制有关。",
-        "timeout": "请求已发出，但上游在限定时间内没有完成响应。",
-        "upstream_response_lost": "请求已经发到模型服务，可能已经在上游完成或产生计费，但中转站/反代在把结果返回 HaloWebUI 前断开了。先查上游日志或计费记录，再决定是否重试，避免重复扣费。",
-        "upstream_service_error": "上游服务返回了异常响应。问题可能来自上游服务本身、代理转发，或当前请求与上游能力不完全匹配。",
-    }
-
-    detail_lines: list[str] = []
-    interface_hint = evidence.get("interface")
-    parameter_hint = evidence.get("parameter")
-    host_hint = evidence.get("host")
-    code_hint = evidence.get("code")
-
-    if interface_hint:
-        detail_lines.append(f"接口线索：{interface_hint}")
-    if parameter_hint:
-        detail_lines.append(f"参数线索：{parameter_hint}")
-    elif code_hint:
-        detail_lines.append(f"错误代码：{code_hint}")
-    if host_hint and len(detail_lines) < 2:
-        detail_lines.append(f"上游服务：{host_hint}")
-
-    summary = summaries.get(family, summaries["upstream_service_error"])
-    return "\n".join([summary, *detail_lines]) if detail_lines else summary
-
-
-def _build_api_error_reasons_and_suggestion(
-    *, family: str, status: int | None
-) -> tuple[list[str], str]:
-    config = _API_ERROR_FAMILY_CONFIG.get(
-        family, _API_ERROR_FAMILY_CONFIG["upstream_service_error"]
-    )
-    reasons = list(config.get("reasons", []))
-    suggestion = str(config.get("suggestion", "retry_or_switch"))
-
-    if family == "upstream_service_error":
-        if status == 500:
-            reasons = ["api_server_error", "proxy_error"]
-            suggestion = "retry_or_switch"
-        elif status in {502, 503, 504}:
-            reasons = ["api_upstream_error", "proxy_error"]
-            suggestion = "wait_retry"
-
-    return reasons, suggestion
-
-
-def _normalize_api_error(error: Any, status_override: int | None = None) -> dict:
-    candidate = error
-    if isinstance(candidate, str):
-        candidate = _safe_json_loads(candidate)
-
-    if isinstance(candidate, dict):
-        nested = candidate.get("error")
-        normalized = dict(nested) if isinstance(nested, dict) else dict(candidate)
-    else:
-        normalized = {}
-
-    if not normalized:
-        message = _truncate_text(error, 4000).strip()
-        normalized = {"message": message} if message else {}
-
-    if not normalized.get("message"):
-        for key in ("detail", "msg", "error_description"):
-            value = normalized.get(key)
-            if isinstance(value, str) and value.strip():
-                normalized["message"] = value.strip()
-                break
-
-    if status_override is not None:
-        if status_override >= 400:
-            normalized.setdefault("status", status_override)
-            code_str = str(normalized.get("code", "") or "")
-            if not code_str.startswith("http_"):
-                if code_str:
-                    normalized.setdefault("upstream_code", code_str)
-                normalized["code"] = f"http_{status_override}"
-        else:
-            normalized.setdefault("transport_status", status_override)
-
-    return normalized
-
-
-WEB_SEARCH_MODE_OFF = "off"
-WEB_SEARCH_MODE_HALO = "halo"
-WEB_SEARCH_MODE_NATIVE = "native"
-WEB_SEARCH_MODE_AUTO = "auto"
-WEB_SEARCH_RUNTIME_MODES = {
-    WEB_SEARCH_MODE_HALO,
-    WEB_SEARCH_MODE_NATIVE,
-    WEB_SEARCH_MODE_AUTO,
-}
-
-AUTO_WEB_SEARCH_DECISION_PROMPT = """### Task:
-Decide whether the assistant should use web search before answering the latest user message.
-
-### Rules:
-- Decide from the user's actual intent, not from surface patterns. A message is not a search request just because it contains a link, a keyword, or a question mark.
-- Use web search when the user asks to search, browse, open, verify, or fact-check something, or when a correct answer depends on current, recent, fast-changing, or external facts the assistant cannot reliably know on its own.
-- Use web search for news, weather, prices, schedules, sports, laws, regulations, software/library versions, product availability, company/public figures, and anything explicitly described as latest/current/today/recent.
-- A URL in the message does NOT by itself require web search. Only search when the user clearly wants you to retrieve, open, summarize, or verify the live content of that link. If the link is merely context, an example, part of code, or something the user is just discussing or pasting, do not search.
-- Do not use web search for translation, rewriting, summarizing supplied content, coding from provided context, math, brainstorming, or general knowledge that does not depend on current facts.
-- Do not use web search if the user explicitly asks not to search or not to use the internet.
-- When in doubt and the answer does not actually depend on live external information, prefer NOT searching.
-- When web search is needed, provide 1-3 concise search queries in the user's language.
-
-### Output:
-Return only JSON in this shape:
-{
-  "should_search": true,
-  "queries": ["query1"],
-  "reason": "short reason"
-}
-
-If web search is not needed, return:
-{
-  "should_search": false,
-  "queries": [],
-  "reason": "short reason"
-}
-
-Today's date: {{CURRENT_DATE}}
-
-### Chat History:
-<chat_history>
-{{CHAT_HISTORY}}
-</chat_history>
-"""
-
-_AUTO_WEB_SEARCH_NEGATIVE_RE = re.compile(
-    r"不要(?:联网|搜索|查|检索)|别(?:联网|搜索|查|检索)|不用(?:联网|搜索|查|检索)|"
-    r"无需(?:联网|搜索|查|检索)|不要用网|不要上网|不需要联网|"
-    r"do not (?:search|browse|use (?:the )?(?:web|internet))|"
-    r"don't (?:search|browse|use (?:the )?(?:web|internet))|"
-    r"without (?:searching|browsing|web|internet)",
-    re.IGNORECASE,
-)
-_AUTO_WEB_SEARCH_EXPLICIT_RE = re.compile(
-    r"联网(?:搜|查|搜索)|用(?:一下)?联网|开启联网搜索|搜一下|搜索一下|查一下|查查|帮我搜|帮我查|上网查|网上查|核实一下|验证一下|"
-    r"\b(?:search|browse|web search|look up|google|verify|fact[- ]check)\b",
-    re.IGNORECASE,
-)
-
-# Greetings, thanks and "what can you do": nothing to look up. Each one used to cost a decision
-# call to the chat's own model first (task.auto_web_search_decision.use_main_model), 143 s for
-# claude-chat on "你能做什么" (2026-09-30); 20 of 26 decisions in ten days were "no search".
-_AUTO_WEB_SEARCH_SMALL_TALK_RE = re.compile(
-    r"^(?:(?:你好|您好|hi|hello|hey|嗨|哈喽|早上好|中午好|下午好|晚上好|谢谢你?|多谢|感谢|辛苦了|在吗|在不在|"
-    r"你是谁|你叫什么(?:名字)?|你是(?:什么|哪个)模型|你(?:都)?能(?:做|干)(?:些)?什么|你(?:都)?会(?:做|干)?(?:些)?什么|"
-    r"你(?:更|最)?擅长(?:做)?什么|你有(?:什么|哪些)(?:功能|能力|本事)|(?:请)?介绍(?:一下)?你?自己|自我介绍(?:一下)?)"
-    r"(?:呢|吗|呀|啊|吧|哈)?[\s,，.。!！?？~～、]*)+$",
-    re.IGNORECASE,
-)
-
-_NATIVE_WEB_SEARCH_RETRY_PATTERNS = (
-    "responses api",
-    "/responses",
-    "responses_api_error",
-    "web_search",
-    "web search",
-    "browser_search",
-    "google search",
-    "googlesearch",
-    "tools[",
-    "tool type",
-    "tool_choice",
-    "unsupported",
-    "not support",
-    "unknown parameter",
-    "invalid value",
-    "schema",
-)
-
-_NATIVE_FILE_INPUT_RETRY_PATTERNS = (
-    "native file inputs request failed",
-    "native file inputs",
-    "input_file",
-    "file_id",
-    "files api",
-    "responses api",
-    "/responses",
-    "invalid file",
-    "unsupported file",
-    "unsupported document",
-    "file upload",
-    "purpose",
-    "user_data",
-)
-_NATIVE_FILE_INPUT_STALE_FILE_ID_PATTERNS = (
-    "file not found",
-    "file_not_found",
-    "invalid file_id",
-    "invalid_file_id",
-    "invalid file id",
-    "invalid_file",
-    "no such file",
-    "could not find file",
-    "file id does not exist",
-    "file_id does not exist",
-    "unknown file",
-)
-
-_ANTHROPIC_NATIVE_DOCUMENT_MIME_TYPES = {
-    "application/pdf",
-    "text/plain",
-}
-_ANTHROPIC_NATIVE_IMAGE_MIME_TYPES = {
-    "image/jpeg",
-    "image/png",
-    "image/gif",
-    "image/webp",
-}
-
-
-def _get_builtin_web_tools_to_suppress(effective_mode: Any) -> set[str]:
-    mode = _normalize_web_search_mode(effective_mode, WEB_SEARCH_MODE_OFF)
-
-    if mode == WEB_SEARCH_MODE_HALO:
-        return {"search_web"}
-
-    if mode == WEB_SEARCH_MODE_NATIVE:
-        return {"search_web", "fetch_url", "fetch_url_rendered"}
-
-    return set()
-
-
-def _parse_generation_response_payload(response: Any) -> Optional[dict]:
-    if isinstance(response, dict):
-        return response
-
-    if isinstance(response, Response):
-        body = getattr(response, "body", None)
-        if body is None:
-            return None
-
-        if isinstance(body, memoryview):
-            body = body.tobytes()
-
-        if isinstance(body, bytes):
-            raw = body.decode("utf-8", errors="replace")
-        else:
-            raw = str(body)
-
-        if not raw:
-            return None
-
-        try:
-            parsed = json.loads(raw)
-            return parsed if isinstance(parsed, dict) else None
-        except Exception:
-            return {"detail": raw}
-
-    return None
-
-
-def _get_generation_response_error(payload: Optional[dict]) -> Optional[str]:
-    if not isinstance(payload, dict):
-        return None
-
-    detail = payload.get("detail")
-    if isinstance(detail, str) and detail.strip():
-        return detail.strip()
-
-    error = payload.get("error")
-    if isinstance(error, dict):
-        message = error.get("message") or error.get("detail")
-        if isinstance(message, str) and message.strip():
-            return message.strip()
-
-    return None
-
-
-def _get_generation_response_content(response: Any) -> Optional[str]:
-    payload = _parse_generation_response_payload(response)
-    if not isinstance(payload, dict):
-        return None
-
-    choices = payload.get("choices")
-    if (
-        isinstance(choices, list)
-        and choices
-        and isinstance(choices[0], dict)
-        and isinstance(choices[0].get("message"), dict)
-    ):
-        content = choices[0]["message"].get("content")
-        return content if isinstance(content, str) else None
-
-    error_detail = _get_generation_response_error(payload)
-    if error_detail:
-        raise ValueError(error_detail)
-
-    return None
-
-
-def _stringify_message_content_for_auto_web_search(content: Any) -> str:
-    if isinstance(content, str):
-        return strip_reasoning_details(content)
-
-    if isinstance(content, list):
-        parts = []
-        for item in content:
-            if isinstance(item, str):
-                parts.append(item)
-                continue
-            if not isinstance(item, dict):
-                continue
-            if isinstance(item.get("text"), str):
-                parts.append(item["text"])
-            elif isinstance(item.get("content"), str):
-                parts.append(item["content"])
-        return strip_reasoning_details("\n".join(parts))
-
-    return ""
-
-
-def _build_auto_web_search_chat_history(messages: list[dict]) -> str:
-    lines = []
-    for message in messages[-6:]:
-        if not isinstance(message, dict):
-            continue
-        role = str(message.get("role") or "unknown").upper()
-        content = _stringify_message_content_for_auto_web_search(
-            message.get("content")
-        ).strip()
-        if not content:
-            continue
-        lines.append(f'{role}: """{content[:2000]}"""')
-    return "\n".join(lines).strip()
-
-
-def _extract_json_object_from_text(text: str) -> dict:
-    if not isinstance(text, str) or not text.strip():
-        return {}
-
-    start = text.find("{")
-    end = text.rfind("}") + 1
-    if start < 0 or end <= start:
-        return {}
-
-    try:
-        parsed = json.loads(text[start:end])
-    except Exception:
-        return {}
-
-    return parsed if isinstance(parsed, dict) else {}
-
-
-def _normalize_auto_web_search_queries(value: Any) -> list[str]:
-    if not isinstance(value, list):
-        return []
-
-    queries = []
-    seen = set()
-    for item in value:
-        query = str(item or "").strip()
-        if not query:
-            continue
-        key = query.lower()
-        if key in seen:
-            continue
-        seen.add(key)
-        queries.append(query[:300])
-        if len(queries) >= 3:
-            break
-    return queries
-
-
-def _quick_auto_web_search_decision(messages: list[dict]) -> Optional[dict]:
-    user_message = get_last_user_message(messages)
-    if not isinstance(user_message, str) or not user_message.strip():
-        return {
-            "should_search": False,
-            "queries": [],
-            "reason": "empty_user_message",
-            "source": "heuristic",
-        }
-
-    text = user_message.strip()
-    if _AUTO_WEB_SEARCH_NEGATIVE_RE.search(text):
-        return {
-            "should_search": False,
-            "queries": [],
-            "reason": "user_disabled_web_search",
-            "source": "heuristic",
-        }
-
-    if _AUTO_WEB_SEARCH_EXPLICIT_RE.search(text):
-        return {
-            "should_search": True,
-            "queries": [text[:300]],
-            "reason": "user_requested_current_or_external_info",
-            "source": "heuristic",
-        }
-
-    if len(text) <= 40 and _AUTO_WEB_SEARCH_SMALL_TALK_RE.match(text):
-        return {
-            "should_search": False,
-            "queries": [],
-            "reason": "small_talk",
-            "source": "heuristic",
-        }
-
-    return None
-
-
 async def _resolve_auto_web_search_decision(
     request: Request,
     form_data: dict,
@@ -2342,52 +1610,6 @@ async def _resolve_auto_web_search_decision(
             "reason": "decision_failed",
             "source": "error",
         }
-
-
-def _describe_auto_web_search_skip(reason: Any) -> str:
-    """智能联网判断「无需联网」时给用户的可读提示。
-
-    让用户清楚看到：这次确实没有联网，以及大致原因，避免「以为联网了其实没联网」。
-    """
-    suffix_map = {
-        "user_disabled_web_search": "（你在消息中要求不要联网）",
-        "search_query_generation_disabled": "（搜索词生成功能已关闭）",
-        "decision_failed": "（联网判断出错，已保守跳过）",
-        "empty_user_message": "",
-        "small_talk": "（寒暄或问我能做什么，不用查）",
-    }
-    suffix = suffix_map.get(str(reason or ""), "")
-    return f"智能联网：本次判断无需联网，已直接用模型已有知识回答。{suffix}".strip()
-
-
-def _native_web_search_provider_label(provider: Any) -> str:
-    normalized = str(provider or "").strip().lower()
-    if normalized == "openai":
-        return "OpenAI"
-    if normalized in {"gemini", "google"}:
-        return "Gemini"
-    if normalized == "anthropic":
-        return "Claude"
-    if normalized:
-        return str(provider)
-    return "模型"
-
-
-def _normalize_web_search_mode(value: Any, fallback: str = WEB_SEARCH_MODE_OFF) -> str:
-    if value is True or value == "always":
-        return WEB_SEARCH_MODE_HALO
-
-    if isinstance(value, str):
-        normalized = value.strip().lower()
-        if normalized in {
-            WEB_SEARCH_MODE_OFF,
-            WEB_SEARCH_MODE_HALO,
-            WEB_SEARCH_MODE_NATIVE,
-            WEB_SEARCH_MODE_AUTO,
-        }:
-            return normalized
-
-    return fallback
 
 
 def _resolve_native_web_search_support(
@@ -2599,58 +1821,6 @@ def _resolve_web_search_strategy(
     }
 
 
-def should_retry_native_web_search_with_halo(metadata: dict, error: Any) -> bool:
-    if not isinstance(metadata, dict):
-        return False
-    if not metadata.get("allow_native_web_search_halo_fallback"):
-        return False
-
-    text = str(error or "").strip().lower()
-    if not text:
-        return False
-
-    return any(pattern in text for pattern in _NATIVE_WEB_SEARCH_RETRY_PATTERNS)
-
-
-def should_retry_native_file_inputs_with_rag(metadata: dict, error: Any) -> bool:
-    if not isinstance(metadata, dict):
-        return False
-    if metadata.get("disable_native_file_inputs"):
-        return False
-    if not metadata.get("native_file_input_file_ids"):
-        return False
-
-    text = str(error or "").strip().lower()
-    if not text:
-        return False
-
-    return any(pattern in text for pattern in _NATIVE_FILE_INPUT_RETRY_PATTERNS)
-
-
-def should_retry_native_file_inputs_after_cache_clear(
-    metadata: dict, error: Any
-) -> bool:
-    if not isinstance(metadata, dict):
-        return False
-    if metadata.get("disable_native_file_inputs"):
-        return False
-    if metadata.get("native_file_input_cache_retried"):
-        return False
-    if not metadata.get("native_file_input_file_ids"):
-        return False
-    if not metadata.get("native_file_input_connection_cache_key"):
-        return False
-
-    text = str(error or "").strip().lower()
-    if not text:
-        return False
-
-    if "input_file" not in text and "file_id" not in text and "file id" not in text:
-        return False
-
-    return any(pattern in text for pattern in _NATIVE_FILE_INPUT_STALE_FILE_ID_PATTERNS)
-
-
 def clear_native_file_input_remote_cache(metadata: dict) -> list[str]:
     if not isinstance(metadata, dict):
         return []
@@ -2671,57 +1841,6 @@ def clear_native_file_input_remote_cache(metadata: dict) -> list[str]:
         cleared.append(file_id)
 
     return cleared
-
-
-def _build_api_error_payload(
-    error: dict | str,
-    model_id: str,
-    *,
-    status_override: int | None = None,
-) -> dict:
-    """Build a structured error payload from a stream API error chunk.
-
-    *error* is the dict captured from the SSE error event, e.g.:
-      {"message": "...", "type": "api_error", "code": "http_500"}
-    """
-    error_payload = _normalize_api_error(error, status_override=status_override)
-
-    raw_message = str(error_payload.get("message", ""))
-    raw_message = _truncate_text(raw_message, 4000).strip()
-    parsed_message = _parse_error_message(raw_message)
-    status = _resolve_api_error_status(
-        error_payload, raw_message=raw_message, status_override=status_override
-    )
-    family = _classify_api_error_family(status=status, raw_message=raw_message)
-    evidence = {
-        key: value
-        for key, value in {
-            "interface": _extract_api_error_interface_hint(raw_message),
-            "host": _extract_api_error_host_hint(raw_message),
-            "parameter": _extract_api_error_param_hint(raw_message),
-            "code": _extract_api_error_code_hint(raw_message),
-        }.items()
-        if value
-    }
-    title = _build_api_error_title(family=family, status=status)
-    body = _build_api_error_body(family=family, evidence=evidence)
-    reasons, suggestion = _build_api_error_reasons_and_suggestion(
-        family=family, status=status
-    )
-
-    return {
-        "type": "api_error",
-        "model_id": model_id,
-        "family": family,
-        "status": status,
-        "title": title,
-        "body": body,
-        "content": title,
-        "reasons": list(reasons),
-        "suggestion": suggestion,
-        "raw_message": raw_message or parsed_message,
-        "evidence": evidence,
-    }
 
 
 def _extract_files_from_messages(messages: list[dict]) -> list[dict]:

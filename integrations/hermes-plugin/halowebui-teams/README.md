@@ -118,6 +118,15 @@ is the Hermes side. It adds no service, port or second task store:
   commit, no file, not even an ignored one) has its branch and worktree cleaned up by the bridge
   loop once the conclusion and acceptance are done; new work for it starts the branch again from
   the base branch's tip. The conclusion's picture goes to `.halo/images/` in a worktree.
+* **Side by side** (`lanes.py`): the steps of a `/work` team are planned one after the other, since
+  they share the worktree. Backend and frontend run at the same time when the plan ends with
+  `前后端并行：是` (the planner's call: a complete interface contract, real work on both sides, no
+  shared file); with a design stage the backend then also starts right after the plan. The two fixers
+  do when a review left must-fix items for both sides. The frontend side gets a linked worktree
+  `<workspace>--t<n>` on `halo/<board>--t<n>` (`.halo/` is copied over and back), and a `merge` task
+  joins them: the bridge merges, completes it without a runner and removes the worktree; a conflict
+  starts the backend's member on it, and it cannot complete before the branch is merged. No such
+  line, a Hermes frontend, both sides on one runner, one slot only or no worktree: the planned order.
 * **Telegram** (`tg.py`, `notify.py`, `link.py`): `/team <目标>` starts a team from Telegram
   (HaloWebUI creates and plans it through its `/api/v1/teams/hermes/*` routes; the plan card comes
   back with 批准 / 取消 buttons, a reply re-plans; code-change goals on git projects auto-promote to

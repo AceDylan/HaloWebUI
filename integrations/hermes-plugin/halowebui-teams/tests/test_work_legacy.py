@@ -73,6 +73,10 @@ def _old_scoping_wording(text: str) -> str:
     except ImportError:
         return text
     text = text.replace(SCOPING_RULE, "").replace(REVIEW_SCOPE, "")
+    # the planner says whether backend and frontend may run side by side since 2026-12-12 (lanes.py)
+    from halowebui_teams.lanes import PARALLEL_CHECK, PARALLEL_RULE
+
+    text = text.replace("\n" + PARALLEL_RULE, "").replace(PARALLEL_CHECK, "")
     try:  # the static checks (lint / types) every code-writing task runs since 2026-12-08
         from halowebui_teams.work_strategy import STATIC_GATE
     except ImportError:

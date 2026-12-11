@@ -35,7 +35,7 @@ import tempfile
 from pathlib import Path
 from typing import Any, Optional
 
-from . import runners
+from . import lanes, runners
 
 VERSION = 2
 PROFILES = ("default", "deep", "fast")
@@ -80,6 +80,7 @@ ROLE_LABELS = {
     "fix": "修复", "fix_frontend": "前端修复",
     "audit": "交付前独立审查", "audit_fix": "独立审查后修复", "audit_fix_frontend": "独立审查后修前端",
     "release_fix": "发布失败自动修复",  # release_repair.STEP: a task added after a release failed
+    "merge": "合并并行改动",  # lanes.STEP: a task added when backend and frontend run side by side
 }
 # One seat per main step when an old file is converted (and in the built-in defaults).
 LEGACY_SEATS = {"plan": ("planner", "规划席"), "plan_review": ("plan_reviewer", "规划审阅席"),
@@ -867,6 +868,10 @@ def build(strategy: dict, preset: str = "", *, prefs: Optional[dict] = None, bac
         else ""
     )
 
+    pair = split_dev and need_frontend  # a backend and a frontend step: may they run side by side? (lanes.py)
+    parallel_rule = "\n" + lanes.PARALLEL_RULE if pair else ""
+    parallel_check = lanes.PARALLEL_CHECK if pair else ""
+
     if dual_plan:
         t_ctx = add_task(
             f"{label('plan_merge')} 摸底（查代码 / 查现状）", "plan_merge", [],
@@ -893,6 +898,7 @@ def build(strategy: dict, preset: str = "", *, prefs: Optional[dict] = None, bac
              "写入 `.halo/plan.md`（并把对比记录写入 `.halo/plan-review.md`）。\n"
              "必须在方案里**逐条标清**：① 采纳了谁的方案；② 没采纳的原因；③ 最终改动文件、接口契约、"
              "验收标准（正常路径 + 至少一条失败或边界路径）与轻量测试命令；④ 本期不做（只写用户没要求的延伸项）。"
+             + parallel_rule
              + (approval_gate if plan_approval else "\n" + soft_question_gate)
              + "本步只修改 `.halo/` 中的规划与审阅文件。"))
     else:
@@ -905,7 +911,7 @@ def build(strategy: dict, preset: str = "", *, prefs: Optional[dict] = None, bac
              "② 实现方案与关键取舍（确有取舍时才比较方案），失败后怎么继续；③ 逐个列出要改 / 新增的文件和改法；"
              "④ 接口与数据契约；⑤ 验收标准（正常路径 + 至少一条失败或边界路径）；"
              "⑥ 要跑的测试命令（只用轻量定向测试，不要整站构建）。"
-             + backend_spec_hint
+             + backend_spec_hint + parallel_rule
              + "本步骤只读分析并写规划，不改任何业务代码。"
              + (approval_gate if (plan_approval and not plan_review_on) else "")
              + ctx_tail))
@@ -915,7 +921,7 @@ def build(strategy: dict, preset: str = "", *, prefs: Optional[dict] = None, bac
                 ("通读 `.halo/plan.md`、真实代码以及项目的 `AGENTS.md` / `CLAUDE.md`，核查需求覆盖（有没有擅自裁掉用户点名的功能）、"
                  "文件路径、接口契约、失败与边界路径是否写进验收标准、测试命令。发现明确的问题就直接修订 `.halo/plan.md` 定稿；把审阅结论与改动"
                  "记录在 `.halo/plan-review.md`。"
-                 + backend_spec_hint
+                 + backend_spec_hint + parallel_check
                  + (approval_gate if plan_approval else soft_question_gate)
                  + "本步只修改 `.halo/` 中的规划与审阅文件。"))
         else:
@@ -1055,7 +1061,7 @@ def _review_rounds(add_task, label, review_dep: str, receipt_hint: str, contract
          f"问题清单，交给修复者。{REVIEW_VERDICT_RULE}{review_tail}"))
     fixes: list[str] = []
     for title, step, text in fix_round_tasks(1, split_fix):
-        # one after the other: both fixers work in the same worktree (see fix_round_tasks)
+        # one after the other in the team's worktree; lanes.py starts both when both sides have work
         fixes.append(add_task(f"{label(step)} {title}", step, fixes[-1:] or [add_review], text))
     add_task(f"{label('review')} {rereview_title(1)}", "review", fixes, rereview_text(1, split_fix, ship_tail))
 
@@ -1065,9 +1071,9 @@ FIX_TAIL = "不要 push、不要合并主分支、不要部署。"
 
 def fix_round_tasks(n: int, split_fix: bool) -> list[tuple[str, str, str]]:
     """(title without the runner, step, description) of the fixers of round *n*, in the order they
-    run: split, the frontend fixer waits for the backend one. They share the team's worktree, and a
-    finished task is committed with ``git add -A`` (bridge._commit_finished): run side by side, one
-    fixer's half-done edits would land in the other's commit."""
+    run: split, the frontend fixer waits for the backend one, since they share the team's worktree and
+    a finished task is committed with ``git add -A``. A review with must-fix items for both sides
+    starts both, the frontend one in a worktree of its own (lanes.py)."""
     if split_fix:
         return [(f"修复审阅问题（后端）·第 {n} 轮", "fix", _fix_text("backend", n, FIX_TAIL)),
                 (f"修复审阅问题（前端）·第 {n} 轮", "fix_frontend", _fix_text("frontend", n, FIX_TAIL))]

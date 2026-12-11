@@ -257,6 +257,9 @@ def _task_text(conn: Any, team: dict, task_id: str) -> str:
     except Exception:
         task = kb().get_task(conn, task_id)
         context = (task.body or task.title) if task else ""
+    from . import lanes
+
+    context = lanes.localize(team, task_id, context)  # a lane works in its own worktree
     return (
         "你是 HaloWebUI 协作台里一个协作团队的成员，下面是你在共享任务板上的任务（含前置任务交接和用户留言）。\n"
         "直接完成它，不要再派发给别的代理或 runner。\n"
@@ -282,7 +285,8 @@ def _run_args(rn: Runner, settings: dict, tag: str) -> runner_registry.RunArgs:
     return runner_registry.run_args(rn.name, settings.get("model"), settings.get("effort"), scratch=TASK_DIR, tag=tag)
 
 
-def launch(rn: Runner, slug: str, conn: Any, team: dict, task_id: str, *, previous_run: str = "") -> Optional[str]:
+def launch(rn: Runner, slug: str, conn: Any, team: dict, task_id: str, *, previous_run: str = "",
+           cwd: str = "") -> Optional[str]:
     claimed = kb().claim_task(conn, task_id, ttl_seconds=CLAIM_TTL, claimer=CLAIMER)
     if claimed is None:
         return None
@@ -291,7 +295,7 @@ def launch(rn: Runner, slug: str, conn: Any, team: dict, task_id: str, *, previo
     TASK_DIR.mkdir(parents=True, exist_ok=True)
     task_file = TASK_DIR / f"{slug}-{task_id}-{run_id}.md"
     task_file.write_text(_task_text(conn, team, task_id), encoding="utf-8")
-    cwd = team.get("workspace") or "/root"
+    cwd = cwd or team.get("workspace") or "/root"
     Path(cwd).mkdir(parents=True, exist_ok=True)
     args = _run_args(rn, step_settings(team, task_id, rn.name), run_id)
     argv = args.command([rn.script, "run", "--cwd", cwd, "--task-file", str(task_file), "--run-id", run_id,
@@ -671,6 +675,11 @@ def follow(rn: Runner, slug: str, conn: Any, team: dict, task: Any) -> None:
                              run_id=run_row)
                 return
         answer = _final_answer(rn, runner_run)
+        from . import lanes
+
+        if unmerged := lanes.check_merge(slug, team, task.id):
+            _fail(rn, conn, task.id, run_row, f"{rn.fail_prefix}：{unmerged}")
+            return
         summary = redact(answer, 1500, one_line=False)
         final = _set_run_meta(conn, run_row, {"runner_phase": "done"})
         kb().complete_task(conn, task.id, result=redact(answer, 60000, one_line=False), summary=summary,
@@ -774,12 +783,16 @@ def _tick_board(slug: str, team: dict) -> None:
                 follow(RUNNERS[assignee], slug, conn, team, task)
     if team.get("archived") or team.get("state") != "running":
         return
-    from . import review_loop
+    from . import lanes, review_loop
 
     try:  # a review that just finished: settle the rounds after a pass, add the next one after a fail
         review_loop.tick_board(slug, team)
     except Exception:
         logger.warning("halowebui-teams: review loop failed for %s", slug, exc_info=True)
+    try:  # backend and frontend side by side: merge the pair that is done, open the next one
+        lanes.tick_board(slug, read_team(slug) or team)
+    except Exception:
+        logger.warning("halowebui-teams: parallel steps failed for %s", slug, exc_info=True)
     with board_conn(slug) as conn:
         ready = conn.execute(
             "SELECT id, assignee FROM tasks WHERE status = 'ready' AND assignee IN " + _ASSIGNEES_SQL
@@ -796,6 +809,9 @@ def _tick_board(slug: str, team: dict) -> None:
         info = runner_registry.check([assignee]).get(assignee) or {}
         if not info.get("available"):
             with board_conn(slug) as conn:
+                # it may end on a Hermes worker, which starts on its own: its worktree comes first
+                if lanes.is_open(fresh, task_id) and lanes.workdir(slug, conn, fresh, task_id) is None:
+                    continue
                 fallback.reroute(slug, conn, task_id, assignee, info.get("reason") or f"{assignee} 不可用",
                                  phase="launch")
             continue
@@ -805,11 +821,17 @@ def _tick_board(slug: str, team: dict) -> None:
         if cap is not None and _host_running_count() >= cap:
             return
         with board_conn(slug) as conn:
+            cwd = lanes.workdir(slug, conn, fresh, task_id)
+            if cwd is None:
+                continue
+            if task_id in lanes.lanes_of(fresh):
+                fresh = read_team(slug) or fresh
             previous = ""
             runs = kb().list_runs(conn, task_id)
             if runs:
                 previous = str(_run_meta(conn, runs[-1].id).get("runner_run_id") or "")
-            launch(RUNNERS[assignee], slug, conn, team, task_id, previous_run=previous)
+            # `fresh`: the team as read before this tick does not know a round added in it
+            launch(RUNNERS[assignee], slug, conn, fresh, task_id, previous_run=previous, cwd=cwd)
 
 
 def stop_task(slug: str, conn: Any, task_id: str, *, expected_run: str = "") -> dict:

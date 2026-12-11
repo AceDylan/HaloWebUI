@@ -9,9 +9,9 @@ into the base branch, pushing, and throwing the branch away are explicit user ac
 here pushes on its own. The one exception is a team that finished without changing anything: its
 empty branch is cleaned up (``clean_if_empty``), and new work for it starts a fresh one (``revive``).
 
-Parallel members share the worktree (the plan gives them different files), so a commit holds
-whatever the worktree had when its task finished: the overall diff is exact, the per-task split
-is best effort.
+Parallel members of a free team share the worktree (the plan gives them different files), so a commit
+holds whatever the worktree had when its task finished: the overall diff is exact, the per-task split
+is best effort. /work steps that run side by side get a worktree each (lanes.py).
 """
 
 from __future__ import annotations
@@ -445,6 +445,14 @@ def diff(team: dict, path: str) -> str:
     return text[:DIFF_MAX] + ("\n… （太长，截断）" if len(text) > DIFF_MAX else "")
 
 
+def _land_lanes(slug: str, team: dict) -> None:
+    """A step still on a branch of its own (lanes.py) comes into the team's branch first, or this stops."""
+    from . import lanes
+
+    if lanes.has_active(team):
+        lanes.land_leftovers(slug, team, strict=True)
+
+
 def merge(slug: str, team: dict) -> dict:
     """Merge the team's branch into the base branch of the user's checkout (explicit action)."""
     project = team.get("project") or {}
@@ -454,6 +462,7 @@ def merge(slug: str, team: dict) -> dict:
     if not base_branch:
         raise ProjectError(409, "开始时项目处于分离 HEAD，没有可合并的目标分支；请推送团队分支后自己合并")
     workspace = team.get("workspace") or ""
+    _land_lanes(slug, team)
     if os.path.isdir(workspace):
         commit_all(workspace, f"[收尾] {team.get('title') or ''}")
     current = git(repo, "rev-parse", "--abbrev-ref", "HEAD", timeout=10).stdout.strip()
@@ -523,6 +532,8 @@ def push(slug: str, team: dict, what: str, sha: Optional[str] = None) -> dict:
     if "origin" not in remote:
         raise ProjectError(409, "这个仓库没有 origin 远程")
     workspace = team.get("workspace") or ""
+    if what == "branch":
+        _land_lanes(slug, team)
     if what == "branch" and os.path.isdir(workspace):
         commit_all(workspace, f"[收尾] {team.get('title') or ''}")
     if sha is not None and (what != "base" or not re.fullmatch("[0-9a-f]{40}", sha)):
@@ -652,6 +663,9 @@ def discard(slug: str, team: dict) -> dict:
     from .vault_archive import workspace_lock
 
     workspace = team.get("workspace") or ""
+    from . import lanes
+
+    lanes.discard(slug, team, repo)
     with workspace_lock(slug):
         if os.path.isdir(workspace):
             # The conclusion and archive receipts live in <workspace>/.halo.
@@ -678,8 +692,12 @@ def discard(slug: str, team: dict) -> dict:
 
 
 def _empty_candidate(team: dict) -> Optional[int]:
+    from .lanes import has_active
+
     project = team.get("project") or {}
     entry = team.get("conclusion") or {}
+    if has_active(team):  # work of this team is still on a branch of its own
+        return None
     # Publication owns cleanup once started. In particular a skipped/not-requested
     # cleanup is a durable decision, even with older receipts and after restart.
     if (project.get("deploy") or team.get("state") != "completed" or not project.get("branch")

@@ -59,6 +59,13 @@ def _check_project(slug: str) -> None:
         if not team:
             return
         _commit_finished(slug, team)
+        from . import lanes
+
+        if team.get("lanes"):
+            team = read_team(slug) or team
+            if team.get("state") == "completed":
+                lanes.land_leftovers(slug, team)
+            lanes.clean(slug, read_team(slug) or team)
         team = read_team(slug) or team
         if (team["project"].get("deploy") or {}).get("status") not in ("running", "interrupted"):
             projects.clean_if_empty(slug, team)
@@ -147,6 +154,15 @@ def _commit_finished(slug: str, team: dict) -> None:
         return
     if not (team.get("project") or {}).get("branch") or not team.get("tasks"):
         return
+    from . import lanes
+
+    with lanes.git_lock(slug):  # the runner tick commits too, before it merges (lanes.py)
+        _commit_finished_locked(slug, read_team(slug) or team)
+
+
+def _commit_finished_locked(slug: str, team: dict) -> None:
+    from . import lanes, projects
+
     committed = set(team.get("committed") or [])
     ids = [t for t in team["tasks"] if t not in committed]
     if not ids:
@@ -155,20 +171,27 @@ def _commit_finished(slug: str, team: dict) -> None:
         done = {row[0]: row[1] or "" for row in conn.execute(
             f"SELECT id, title FROM tasks WHERE id IN ({','.join('?' * len(ids))}) AND status IN ('done','archived')",
             ids)}
+        running = {row[0] for row in conn.execute("SELECT id FROM tasks WHERE status = 'running'")}
     if not done:
         return
-    from . import projects
-
-    rows = []
+    busy = any(t in team["tasks"] and not lanes.active(team, t) for t in running)
+    rows, handled = [], []
     for t in ids:
         if t in done:
             entry = team["tasks"][t]
             title = done[t]
             if entry.get("key") and title.startswith(entry["key"] + " "):
                 title = title[len(entry["key"]) + 1:]
-            rows.append({"id": t, **entry, "title": title})
+            row = {"id": t, **entry, "title": title}
+            if lanes.active(team, t):  # its own worktree
+                if lanes.commit_task(team, row):
+                    handled.append(t)
+            elif busy and entry.get("step") in lanes.DOC_STEPS:
+                handled.append(t)  # wrote .halo/ only; what is in the worktree is another member's, half done
+            else:
+                rows.append(row)
     rows.sort(key=lambda r: r.get("seq") or 0)
-    handled = projects.commit_finished(slug, team, rows)
+    handled += projects.commit_finished(slug, team, rows) if rows else []
     if handled:
         update_team(slug, lambda rec: rec.update({"committed": [*(rec.get("committed") or []), *handled]}))
 

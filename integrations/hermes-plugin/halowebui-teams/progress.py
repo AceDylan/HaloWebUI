@@ -469,7 +469,10 @@ def stage(slug: str, team: dict, tasks: list[dict], phase: str, stats: Optional[
         activity = _latest_activity(slug, [t["id"] for t in running])
         workspace = str(team.get("workspace") or "").rstrip("/")
         if workspace:  # "读文件 · inputs/家庭开销.csv", not the whole host path
+            roots = [str(lane.get("path")) for lane in (team.get("lanes") or {}).values() if lane.get("path")]
             for act in activity.values():
+                for root in roots:
+                    act["text"] = act["text"].replace(root + "/", "").replace(root, "工作目录")
                 act["text"] = act["text"].replace(workspace + "/", "").replace(workspace, "工作目录")
         lines = []
         for t in running[:4]:

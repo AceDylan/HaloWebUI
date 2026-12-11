@@ -29,7 +29,7 @@ from typing import Optional
 from .common import TEAM_EVENT_TASK, append_event, board_conn, kb, logger, update_team
 
 FIX_STEPS = ("fix", "fix_frontend")
-LOOP_STEPS = (*FIX_STEPS, "review")
+LOOP_STEPS = (*FIX_STEPS, "merge", "review")
 PENDING = ("todo", "ready")
 _KEY_NUM = re.compile(r"^T(\d+)$")
 
@@ -165,7 +165,7 @@ def _extend(conn, slug: str, team: dict, review_entry: dict, entries: list) -> l
             key = f"T{number}"
             number += 1
             planned.append({"key": key, "title": f"{tag(member)} {title}", "description": text, "member": member["name"],
-                            "depends_on": fix_keys[-1:] or [review_key], "step": step})  # in turn: one worktree
+                            "depends_on": fix_keys[-1:] or [review_key], "step": step})  # in turn; lanes.py may start both
             fix_keys.append(key)
         planned.append({"key": f"T{number}", "title": f"{tag(reviewer)} {ws.rereview_title(n)}",
                         "description": ws.rereview_text(n, split, tail), "member": reviewer["name"],

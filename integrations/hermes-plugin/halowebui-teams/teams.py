@@ -1441,6 +1441,13 @@ def _team_text(payload: dict) -> str:
         "review_side_skip": f"{payload.get('review') or '审阅'} 的必修问题里没有这一侧的，这一步没有启动执行器，自动跳过",
         "review_round_added": f"{payload.get('review') or '审阅'} 结论为需要修复，自动加第 {payload.get('round') or ''} 轮修复与复审"
                               f"（{'、'.join(payload.get('added') or [])}），直到审阅通过",
+        "parallel_started": f"{payload.get('first') or ''} 和 {payload.get('side') or ''} 同时进行（各用一个工作区），"
+                            f"都完成后由 {payload.get('merge') or ''} 合并",
+        "parallel_declined": "前后端先后进行，没有并行" + (f"：{payload['reason']}" if payload.get("reason") else ""),
+        "parallel_merged": f"{payload.get('side') or ''} 的独立工作区已自动合并（{payload.get('files') or 0} 个文件），没有冲突",
+        "parallel_conflict": f"自动合并有冲突，交给 {payload.get('merge') or ''} 处理"
+                             + (f"：{'、'.join(payload['conflicts'])}" if payload.get("conflicts") else ""),
+        "parallel_left": f"{payload.get('side') or ''} 在分支 {payload.get('branch') or ''} 上的改动还没合进团队分支，需要处理",
         "task_edited": "负责人改写了任务说明",
         "diagnosed": f"负责人诊断：{payload.get('cause') or ''}（建议{_suggestion_label(payload.get('suggestion'))}）",
         "diagnosis_applied": f"按负责人的建议处理：{_suggestion_label(payload.get('suggestion'))}",

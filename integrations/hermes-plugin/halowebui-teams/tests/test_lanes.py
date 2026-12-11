@@ -313,7 +313,7 @@ def test_a_frontend_that_falls_back_to_hermes_starts_in_its_own_worktree(team, a
     assert os.path.isfile(os.path.join(row.workspace_path, ".git"))
 
 
-def test_both_fixers_run_when_the_review_has_items_for_both(team):
+def test_both_fixers_run_when_the_review_has_items_for_both(pkg, team):
     b = _planned(team, "前后端并行：否")
     for key, name in (("T2", "app_py"), ("T3", "web__a_ts")):
         b.finish(key, before=_write(**{name: "v2\n"}))
@@ -328,11 +328,16 @@ def test_both_fixers_run_when_the_review_has_items_for_both(team):
     b.finish("T5", before=_write(app_py="v3\n"))
     b.step()
     assert b.status("T8", "T7") == ["done", "running"] and (Path(b.ws) / "web" / "a.ts").read_text() == "v3\n"
-    # another failing review: the next round is planned, and runs side by side again
+    # another failing review: the next round is planned, and runs side by side again — with the model
+    # its step is set to, although the round was added in this very tick
+    pkg.common.update_team(b.slug, lambda rec: next(
+        m for m in rec["members"] if m["name"] == "developer").update(runner_settings={"codex": {"model": "gpt-6.2-astra"}}))
     b.finish("T7", "1. 【后端】a\n2. 【前端】b\n\n结论：需要修复")
     b.step()
     assert b.entry("T9")["step"] == "fix" and b.entry("T10")["step"] == "fix_frontend"
     assert b.status("T9", "T10", "T11") == ["running", "running", "todo"] and b.cwd("T10") == f"{b.ws}--t10"
+    codex = [a for a in b.fake.calls if a[0].endswith("codex-run.sh")][-1]
+    assert codex[codex.index("--model") + 1] == "gpt-6.2-astra"
     assert b.entry("T12")["step"] == "merge" and b.team()["tasks"] and b.entry("T11")["depends_on"] == ["T9", "T10", "T12"]
     b.finish("T10")
     b.finish("T9")

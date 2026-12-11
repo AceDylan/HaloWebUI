@@ -673,6 +673,27 @@ def test_new_archive_logic_rejudges_only_recent_eligible_terminal_failures(
         assert not seen and not sent and current == before
 
 
+@pytest.mark.parametrize("entry, offered", [
+    (None, True),
+    ({"status": "saved", "path": "项目/a.md", "at": 120}, False),
+    ({"status": "saved", "path": "项目/a.md", "at": 80}, True),  # the conclusion was rewritten since
+    ({"status": "skipped", "reason": "只读", "at": 120}, True),
+    ({"status": "failed", "error": "超时", "at": 120}, True),
+    ({"status": "pending", "after_reload": "token"}, False),  # its result comes as a notice of its own
+])
+def test_the_save_button_is_offered_only_when_the_archive_did_not_write(monkeypatch, entry, offered):
+    team = {"team_id": "t-1", "title": "调研", "conclusion": {"status": "ready", "generated_at": 100, "vault_archive": entry}}
+    _text, rows = notify.done_message(team, {"tasks": []}, "结论")
+    assert ("cb:kb:t-1" in [spec for row in rows for _label, spec in row]) is offered
+    if not entry or entry["status"] == "pending":
+        return
+    sent = []
+    monkeypatch.setattr(notify, "_send_team_notice", lambda _slug, _team, _key, message, **_kw: sent.append(message))
+    entry["version_key"] = "100:0"
+    notify.archive_notice("s", team)
+    assert ("cb:kb:t-1" in [spec for row in sent[0][1] for _label, spec in row]) is offered
+
+
 def test_archive_notice_uses_the_qq_thread_and_deduplicates_stale_snapshots(pkg, team_id, plan_dict, vault, monkeypatch):
     slug, _run_dir = completed(pkg, team_id, plan_dict, title="协作台 <复核>")
     origin = {"platform": "qqbot", "chat_id": "qq-chat", "thread_id": "thread", "user_id": "qq-user"}

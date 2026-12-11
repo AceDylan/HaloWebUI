@@ -372,8 +372,8 @@ def done_message(team: dict, snap: dict, markdown: str, *, separate_deploy: bool
         actions.append(("🚀 推送部署", f"cb:dp:{team['team_id']}"))
     if acceptance.get("status") == "ready" and acceptance.get("gaps"):
         actions.append(("🛠 让团队补上", f"cb:fx:{team['team_id']}"))
-    if markdown:
-        actions.append(("📚 存入知识库", f"cb:kb:{team['team_id']}"))
+    if markdown and not vault_archive.kept(team) and not _archive_promised(team):
+        actions.append(_save_button(team))
     buttons = [actions] if actions else []
     buttons.append([*_open_row(team["team_id"], "📄 阅读结论", "/conclusion"), *_open_row(team["team_id"], "🌐 工作台")])
     if shipped:
@@ -448,6 +448,16 @@ def deploy_lines(team: dict) -> list[str]:
     return [f"🚀 {headline}", *lines]
 
 
+def _save_button(team: dict) -> tuple[str, str]:
+    return "📚 存入知识库", f"cb:kb:{team['team_id']}"
+
+
+def _archive_promised(team: dict) -> bool:
+    """The archive runs once the gateway is back; archive_notice then says how it went."""
+    archive = (team.get("conclusion") or {}).get("vault_archive") or {}
+    return archive.get("status") == "pending" and bool(archive.get("after_reload"))
+
+
 def _archive_lines(team: dict) -> list[str]:
     from . import vault_archive
 
@@ -455,7 +465,7 @@ def _archive_lines(team: dict) -> list[str]:
     summary = vault_archive.summary_line(archive, html_mode=True)
     if summary:
         return [summary]
-    if archive.get("status") == "pending" and archive.get("after_reload"):
+    if _archive_promised(team):
         return ["📚 Obsidian：网关重启加载新插件后自动归档，结果另行通知"]
     return []
 
@@ -596,7 +606,8 @@ def archive_notice(slug: str, team: dict) -> Optional[int]:
     if not summary or not version:
         return None
     text = "\n".join(_head(team, summary.removeprefix("📚 "), "📚", html_tail=True))
-    return _send_team_notice(slug, team, f"archive:{version}", (text, []))
+    buttons = [] if vault_archive.kept(team) else [[_save_button(team)]]  # not written: still the user's call
+    return _send_team_notice(slug, team, f"archive:{version}", (text, buttons))
 
 
 def _send_team_notice(slug: str, team: dict, key: str, message: tuple[str, list], *,

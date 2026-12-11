@@ -203,6 +203,15 @@ def is_active(entry: dict | None) -> bool:
                 and now() - int(entry.get("started_at") or 0) < ARCHIVE_WAIT)
 
 
+def kept(team: dict) -> bool:
+    """Whether the conclusion as it stands is in Obsidian already. One rewritten on request since
+    keeps the previous version's entry, and is not archived on its own: it can still be saved."""
+    conclusion = team.get("conclusion") or {}
+    entry = conclusion.get("vault_archive") or {}
+    return (entry.get("status") == "saved" and bool(entry.get("path"))
+            and int(entry.get("at") or 0) >= int(conclusion.get("generated_at") or 0))
+
+
 def _clean_reason(reason: str) -> str:
     reason = reason.strip()
     while match := _REASON_PREFIX.match(reason):

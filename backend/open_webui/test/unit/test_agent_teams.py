@@ -940,6 +940,19 @@ def test_an_admins_telegram_save_goes_into_the_obsidian_vault(hermes, monkeypatc
     assert resp.status_code == 422 and "完整 Markdown" in resp.json()["detail"]
     assert sum(path == "/vault-save" for _, _, path, _, _ in hermes.calls) == before
 
+    # An older notice's button, once the lead archived this version: its note, not a second one.
+    def archived(at):
+        return {**CONCLUSION, "entry": {**CONCLUSION["entry"], "vault_archive": {
+            "status": "saved", "action": "create", "path": "项目/计算器.md", "at": at}}}
+
+    hermes.responses[("GET", "/conclusion")] = archived(1700000200)
+    out = bare.post(url, headers=auth).json()
+    assert out["vault_path"] == "项目/计算器.md" and out["action"] == "deduped"
+    assert sum(path == "/vault-save" for _, _, path, _, _ in hermes.calls) == before
+    hermes.responses[("GET", "/conclusion")] = archived(1700000100)  # rewritten after the archive
+    assert bare.post(url, headers=auth).json()["vault_path"] == "知识库/计算器设计.md"
+    assert sum(path == "/vault-save" for _, _, path, _, _ in hermes.calls) == before + 1
+
 
 # --- stage: where the team is, what happens now, how long it may still take ----------------------
 

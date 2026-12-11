@@ -611,6 +611,7 @@
 		{#if data?.markdown && !generating && status !== 'outdated'}
 			<ConclusionNext
 				{vaultMode}
+				{archive}
 				{teamId}
 				{chatId}
 				{title}

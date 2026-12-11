@@ -16,9 +16,11 @@
 		saveTeamConclusionToKnowledge,
 		type ConclusionIllustration,
 		type ImageTemplateRef,
-		type Team
+		type Team,
+		type VaultArchive
 	} from '$lib/apis/teams';
 	import { elapsed, now } from './clock';
+	import { vaultArchiveKept, vaultArchivePending } from './model';
 	import { handOff, HANDOFF_PATH } from '$lib/utils/handoff';
 	import SidebarModeIcon from '$lib/components/layout/Sidebar/SidebarModeIcon.svelte';
 	import type { ModeCard } from '$lib/apis/discussions';
@@ -32,6 +34,8 @@
 	 */
 	export let teamId: string;
 	export let vaultMode: Team['vault_mode'] = 'legacy';
+	/** The lead's own Obsidian archive of the result: once written there is nothing left to press. */
+	export let archive: VaultArchive | null | undefined = undefined;
 	export let chatId: string | null = null;
 	export let outputs: Team['outputs'] = undefined;
 	/** The version on screen (its generated_at): saved / posted state is per version. */
@@ -152,6 +156,8 @@
 	// Saved for the version on screen only: a rewritten conclusion can be saved again.
 	let vaultSaved: { path: string; version: number | undefined } | null = null;
 	$: vaultPath = vaultSaved && vaultSaved.version === generatedAt ? vaultSaved.path : '';
+	$: autoKept = vaultArchiveKept(archive, generatedAt);
+	$: archiving = vaultArchivePending(archive);
 	const saveToVault = async (category: VaultSaveCategory) => {
 		if (saving || !markdown || vaultTooLong) return;
 		const version = generatedAt;
@@ -260,6 +266,34 @@
 
 		{#if toVault && vaultMode && vaultMode !== 'legacy'}
 			<p class="tm-card px-3.5 py-3 text-sm" role="note">本次协作{vaultMode === 'reference' ? '只引用个人笔记，不写回' : '不使用个人笔记库'}。</p>
+		{:else if toVault && (autoKept || archiving)}
+			<div
+				class="tm-card flex flex-col gap-2 !rounded-xl px-3.5 py-3"
+				data-conclusion-vault={autoKept ? 'auto' : 'pending'}
+				role="status"
+			>
+				<div class="flex items-start gap-3">
+					<span class="icon grid size-8 shrink-0 place-items-center rounded-lg {autoKept ? 'done' : ''}" aria-hidden="true">
+						<svg class="size-4" viewBox="0 0 16 16" fill="none"
+							><path
+								d="M3.25 3.5A1.25 1.25 0 0 1 4.5 2.25h7a1.25 1.25 0 0 1 1.25 1.25v10.25L8 11l-4.75 2.75V3.5Z"
+								stroke="currentColor"
+								stroke-width="1.3"
+								stroke-linejoin="round"
+							/></svg
+						>
+					</span>
+					<span class="min-w-0 flex-1">
+						<span class="block text-sm font-medium text-gray-900 dark:text-gray-100">
+							{autoKept ? '已自动存入笔记库' : '正在判断要不要存入笔记库…'}
+						</span>
+						<span class="mt-0.5 block break-all text-xs leading-relaxed text-gray-500 dark:text-gray-400">
+							{autoKept ? archive?.path : '负责人会自动整理并写入，不用手动存；没写入时这里再给出按钮'}
+						</span>
+					</span>
+				</div>
+				{#if autoKept && archive?.path}<div class="flex flex-wrap items-center gap-2 pl-11"><VaultNoteAction path={archive.path} buttonClass="tm-btn-ghost" /></div>{/if}
+			</div>
 		{:else if toVault}
 			<div class="tm-card flex flex-col gap-2 !rounded-xl px-3.5 py-3" data-conclusion-vault={vaultPath ? 'saved' : 'idle'}>
 				<button

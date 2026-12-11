@@ -426,6 +426,43 @@ describe('ConclusionView', () => {
 		}
 	});
 
+	it('an admin sees the automatic archive instead of a save button, and the button again when it did not write', async () => {
+		const { user } = await import('$lib/stores');
+		user.set({ role: 'admin' } as Parameters<typeof user.set>[0]);
+		const at = CONCLUSION.entry.generated_at;
+		const path = '项目/看板调研.md';
+		const show = async (vault_archive: unknown) => {
+			api.getTeamConclusion.mockResolvedValue({ ...CONCLUSION, entry: { ...CONCLUSION.entry, vault_archive } });
+			await mount(ConclusionView, { teamId: 'team-1', title: '看板调研', phase: 'completed', variant: 'page' });
+			await until(() => !!target.querySelector('[data-conclusion-vault]'));
+			const card = target.querySelector('[data-conclusion-vault]');
+			return { state: card.getAttribute('data-conclusion-vault'), card };
+		};
+		try {
+			const saved = await show({ status: 'saved', action: 'create', path, at: at + 60 });
+			expect(saved.state).toBe('auto');
+			expect(saved.card.textContent).toContain('已自动存入笔记库');
+			expect(saved.card.textContent).toContain(path);
+			expect(saved.card.querySelector('[data-open-vault-path], [data-copy-vault-path]')).toBeTruthy();
+			expect(saved.card.querySelector('[aria-expanded]')).toBeFalsy();
+			const running = await show({ status: 'running', started_at: at });
+			expect(running.state).toBe('pending');
+			expect(running.card.querySelector('button')).toBeFalsy();
+			// not written, failed, or written for the version before this one: the user can still save it
+			for (const entry of [
+				{ status: 'skipped', reason: '只读评估', at: at + 60 },
+				{ status: 'failed', error: '超时', at: at + 60 },
+				{ status: 'saved', action: 'create', path, at: at - 60 }
+			]) {
+				const manual = await show(entry);
+				expect(manual.state).toBe('idle');
+				expect(manual.card.querySelector('[aria-expanded]')).toBeTruthy();
+			}
+		} finally {
+			user.set(undefined);
+		}
+	});
+
 	it('does not mark a too-long team note saved; full download remains reachable on mobile', async () => {
 		const { user } = await import('$lib/stores');
 		user.set({ role: 'admin' } as Parameters<typeof user.set>[0]);

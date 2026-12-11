@@ -750,6 +750,10 @@ export const STAGE_MOVING = new Set([
 export const vaultArchivePending = (archive?: VaultArchive | null) =>
 	archive?.status === 'pending' || archive?.status === 'running';
 
+/** The version on screen is in Obsidian already; one rewritten since the archive is not. */
+export const vaultArchiveKept = (archive?: VaultArchive | null, generatedAt = 0) =>
+	archive?.status === 'saved' && !!archive.path && (archive.at ?? 0) >= generatedAt;
+
 export const vaultArchiveText = (archive: VaultArchive): string => {
 	if (vaultArchivePending(archive)) return '正在判断是否更新 Obsidian 知识库';
 	const detail = archive.status === 'failed' ? archive.error : archive.reason;

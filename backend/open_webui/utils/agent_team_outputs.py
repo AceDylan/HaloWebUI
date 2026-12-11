@@ -557,6 +557,11 @@ async def save_to_vault(target: HermesTarget, team: AgentTeamModel, category: st
     if not markdown:
         raise TeamsError(409, "还没有结论可以存")
     generated_at = _generated_at(conclusion)
+    # Archived on its own since this version was written (a notice sent earlier still has the button).
+    archive = (conclusion.get("entry") or {}).get("vault_archive") or {}
+    if archive.get("status") == "saved" and archive.get("path") and int(archive.get("at") or 0) >= generated_at:
+        return {"ok": True, "action": "deduped", "path": archive["path"], "vault_path": archive["path"],
+                "generated_at": generated_at}
     if len(markdown) > TEAM_NOTE_MAX_CHARS:
         raise TeamsError(422, TEAM_NOTE_TOO_LONG)
     out = await agent_teams.hermes_call(target, "POST", "/vault-save", timeout=30, json_body={

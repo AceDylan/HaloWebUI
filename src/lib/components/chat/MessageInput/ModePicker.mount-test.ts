@@ -30,10 +30,16 @@ const choice = (name: string) => panel().querySelector(`[data-halo-mode-choice="
 const chip = () => target.querySelector('[data-halo-mode-picker]') as any;
 const dispatch = () => app.$$.ctx[app.$$.props.options].dispatch;
 
-const mount = async (props: Record<string, any> = {}, { teams = false } = {}) => {
+const mount = async (
+	props: Record<string, any> = {},
+	{ teams = false, role = 'admin', models = [] as any[] } = {}
+) => {
 	const { writable } = await import('svelte/store');
-	const { config } = await import('$lib/stores');
-	config.set({ features: { enable_agent_teams: teams } } as any);
+	const stores = await import('$lib/stores');
+	stores.config.set({ features: { enable_agent_teams: teams } } as any);
+	stores.user.set({ id: 'u1', role } as any);
+	stores.models.set(models);
+	stores.modelsStatus.set('ready');
 	const { default: ModePicker } = await import('./ModePicker.svelte');
 	target = document.createElement('div');
 	document.body.appendChild(target);
@@ -95,6 +101,23 @@ describe('ModePicker', () => {
 			'/teams'
 		);
 		expect(panel().querySelector('[data-halo-mode-record="auto"]')).toBeFalsy();
+	});
+
+	it('offers 协作 to a member only with a Hermes model', async () => {
+		await mount({}, { teams: true, role: 'user', models: [{ id: 'openai.gpt-chat' }] });
+		await open();
+		expect(choiceIds()).toEqual(['direct', 'answer', 'discuss']);
+		app.$destroy();
+		target.remove();
+		panel()?.remove();
+
+		await mount({}, {
+			teams: true,
+			role: 'user',
+			models: [{ id: 'openai.gpt-chat' }, { id: 'hermes.hermes-agent', original_id: 'hermes-agent' }]
+		});
+		await open();
+		expect(choiceIds()).toEqual(['direct', 'answer', 'discuss', 'team']);
 	});
 
 	it('picking a mode sets the dispatch, closes, and the chip says so with one tap to take it off', async () => {

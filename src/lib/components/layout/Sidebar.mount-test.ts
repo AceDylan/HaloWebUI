@@ -523,7 +523,7 @@ describe('Sidebar entries: 新对话 + 协作, the library (workbenches first), 
 		expect(primaryRow.querySelector('#sidebar-new-chat-button')?.className).toContain('flex-1');
 		expect(
 			keysOf(sidebar, '[data-sidebar-library-row] [data-sidebar-library]', 'data-sidebar-library')
-		).toEqual(['answer', 'discuss', 'video']);
+		).toEqual(['answer', 'discuss']);
 		// no 协作 chip either
 		expect(keysOf(sidebar, '[data-sidebar-kind-chip]', 'data-sidebar-kind-chip')).toEqual([
 			'all',
@@ -532,6 +532,22 @@ describe('Sidebar entries: 新对话 + 协作, the library (workbenches first), 
 			'image',
 			'video'
 		]);
+	});
+
+	it('shows 协作 and 视频 to a member once their models hold Hermes', async () => {
+		const root = await mountSidebar({
+			width: 1440,
+			height: 900,
+			role: 'user',
+			features: { enable_agent_teams: true },
+			permissions: { workspace: {}, features: { image_generation: false } },
+			models: [{ id: 'hermes.hermes-agent', name: 'Hermes', original_id: 'hermes-agent' }]
+		});
+		const sidebar = root.querySelector('#sidebar') as HTMLElement;
+		expect(sidebar.querySelector('[data-sidebar-primary-actions] [data-sidebar-teams]')).toBeTruthy();
+		expect(
+			keysOf(sidebar, '[data-sidebar-library-row] [data-sidebar-library]', 'data-sidebar-library')
+		).toEqual(['answer', 'discuss', 'video']);
 	});
 });
 

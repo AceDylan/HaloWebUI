@@ -77,7 +77,7 @@
 							{$i18n.t(
 								'This channel was created on {{createdAt}}. This is the very beginning of the {{channelName}} channel.',
 								{
-									createdAt: dayjs(channel.created_at / 1000000).format('MMMM D, YYYY'),
+									createdAt: dayjs(channel.created_at / 1000000).format('YYYY 年 M 月 D 日'),
 									channelName: channel.name
 								}
 							)}
@@ -85,7 +85,7 @@
 					</div>
 				{:else}
 					<div class="flex justify-center text-xs items-center gap-2 py-5">
-						<div class=" ">Start of the channel</div>
+						<div class=" ">这里是频道最早的消息</div>
 					</div>
 				{/if}
 

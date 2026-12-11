@@ -1,7 +1,8 @@
 {
-  "name": "Halo WebUI",
+  "name": "HaloWebUI",
   "short_name": "Halo",
-  "description": "Halo WebUI - AI Chat Interface",
+  "description": "HaloWebUI：家里人一起用的 AI 工作台",
+  "lang": "zh-CN",
   "id": "/",
   "scope": "/",
   "start_url": "/",

@@ -98,6 +98,31 @@
 
 	let loaded = false;
 	let bootUnavailable = false;
+	// The boot could not reach the server (network down, server restarting): reload by itself when
+	// the device comes back online, and every BOOT_RETRY_MS while it is online.
+	const BOOT_RETRY_MS = 20000;
+	let bootOffline = false;
+	let bootRetryTimer: ReturnType<typeof setInterval> | null = null;
+	const bootRetry = () => {
+		if (navigator.onLine === false) return;
+		window.location.reload();
+	};
+	const onBootOffline = () => (bootOffline = true);
+	const stopBootRetry = () => {
+		if (bootRetryTimer) clearInterval(bootRetryTimer);
+		bootRetryTimer = null;
+		if (typeof window === 'undefined') return;
+		window.removeEventListener('online', bootRetry);
+		window.removeEventListener('offline', onBootOffline);
+	};
+	$: if (typeof window !== 'undefined' && loaded && bootUnavailable && !bootRetryTimer) {
+		bootOffline = navigator.onLine === false;
+		window.addEventListener('online', bootRetry);
+		window.addEventListener('offline', onBootOffline);
+		bootRetryTimer = setInterval(bootRetry, BOOT_RETRY_MS);
+	}
+	$: if (!bootUnavailable && bootRetryTimer) stopBootRetry();
+	onDestroy(stopBootRetry);
 	let bootDisposed = false;
 	let currentSocket = null;
 	let unsubscribeUser = null;
@@ -930,7 +955,13 @@
 		data-session-unavailable
 	>
 		<p role="status" class="text-sm text-gray-500 dark:text-gray-400">
-			{$i18n.t('Could not verify your session. Your sign-in has been kept.')}
+			{#if bootOffline}
+				网络断开了，连上后会自动重试。登录状态已保留。
+			{:else}
+				{$i18n.t('Could not verify your session. Your sign-in has been kept.')}
+				<br />
+				<span class="text-xs">稍后会自动重试。</span>
+			{/if}
 		</p>
 		<button type="button" class="halo-button halo-button--primary mt-5" on:click={() => window.location.reload()}>
 			{$i18n.t('Retry')}

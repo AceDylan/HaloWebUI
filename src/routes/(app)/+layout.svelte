@@ -43,6 +43,10 @@
 	import { lazy } from '$lib/utils/lazy-load';
 	// what's new (with its confetti) loads when it is shown
 	const changelogModal = lazy(() => import('$lib/components/ChangelogModal.svelte'));
+	// 有什么新变化 for family members (family-news.ts), once per entry
+	const familyNewsModal = lazy(() => import('$lib/components/FamilyNewsModal.svelte'));
+	import { unseenFamilyNews } from '$lib/utils/family-news';
+	let showFamilyNews = false;
 	import CommandPalette from '$lib/components/layout/CommandPalette.svelte';
 	import AccountPending from '$lib/components/layout/Overlay/AccountPending.svelte';
 	import UpdateInfoToast from '$lib/components/layout/UpdateInfoToast.svelte';
@@ -328,6 +332,9 @@
 			if ($user?.role === 'admin' && ($settings?.showChangelog ?? true)) {
 				showChangelog.set($settings?.version !== $config.version);
 			}
+			if ($user?.role === 'user' && unseenFamilyNews(localStorage, $user?.id)) {
+				showFamilyNews = true;
+			}
 
 			const {
 				allowed: temporaryChatAllowed,
@@ -409,6 +416,7 @@
 </script>
 
 <LazyModal modal={changelogModal} bind:show={$showChangelog} />
+<LazyModal modal={familyNewsModal} bind:show={showFamilyNews} />
 <CommandPalette />
 
 {#if version && compareVersion(version.latest, version.current) && ($settings?.showUpdateToast ?? true)}

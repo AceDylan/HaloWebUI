@@ -1259,13 +1259,14 @@
 												`${WEBUI_BASE_URL}/static/favicon.png`}
 										/>
 										<div class="flex min-w-0 translate-y-[0.5px] items-baseline gap-1">
-											<span class="shrink-0">Talking to</span>
+											<span class="shrink-0">这条交给</span>
 											<span
 												class="min-w-0 truncate font-medium"
 												title={getModelChatDisplayName(atSelectedModel)}
 											>
 												{getModelChatDisplayName(atSelectedModel)}
 											</span>
+											<span class="shrink-0">回答</span>
 										</div>
 									</div>
 									<div class="shrink-0">

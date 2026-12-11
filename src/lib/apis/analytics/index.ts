@@ -95,3 +95,30 @@ export const cleanupAnalytics = async (
 	if (error) throw error;
 	return res;
 };
+
+export type MyUsage = {
+	days: number;
+	message_count: number;
+	total_tokens: number;
+	models: { model: string | null; message_count: number; total_tokens: number }[];
+};
+
+/** The signed-in member's own usage (any role): totals and per model for the last `days`. */
+export const getMyUsage = async (token: string, days: number = 30): Promise<MyUsage> => {
+	let error = null;
+	const res = await fetch(`${WEBUI_API_BASE_URL}/analytics/me?days=${days}`, {
+		method: 'GET',
+		headers: {
+			Accept: 'application/json',
+			authorization: `Bearer ${token}`
+		}
+	})
+		.then(parseJsonResponse)
+		.catch((err) => {
+			error = err?.detail ?? err;
+			return null;
+		});
+	if (error) throw error;
+	if (!res) throw 'Failed to read usage';
+	return res as MyUsage;
+};

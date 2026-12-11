@@ -37,6 +37,7 @@ BRIEF_MAX_CHARS = 8000  # the workbench's own limit (handoff.ts HANDOFF_TEXT_MAX
 FILES_MAX = 9  # 8 attachments + the background music
 LIST_LIMIT = 8
 TITLE_MAX_CHARS = 40
+IDEA_KEEP_CHARS = 4000  # what 「用同样需求再做」 puts back in the workbench
 NOW_MAX_CHARS = 140
 # Only coalesce simultaneous requests in this event loop. Identity lives in the
 # database and survives a worker restart or a retry at a different worker.
@@ -215,6 +216,8 @@ async def _start_task(request, user, *, brief: str, idea: str, files: Optional[l
     task_meta = {"messageId": reply_id, "startedAt": started, "maker": str(maker or "")[:32]}
     if idea_note:
         task_meta["ideaNote"] = idea_note
+    if str(idea or "").strip():
+        task_meta["idea"] = str(idea).strip()[:IDEA_KEEP_CHARS]
     def claim(db, chat_id):
         db.add(VideoTaskReceipt(id=receipt[0], request_hash=receipt[1], chat_id=chat_id, ready=False))
 
@@ -407,6 +410,17 @@ def task_of(chat, user_id: str, videos: Optional[dict[str, list[dict]]] = None) 
         "error": "",
         # where a stopped or failed task ended: prep (增强需求), make (Hermes' turn), runner
         "endedIn": None,
+    }
+    # 「用同样需求再做」: what was asked and the files it came with, put back in the workbench.
+    # Tasks from before the idea was kept fall back to the title (the idea's first line).
+    task["again"] = {
+        "idea": str(meta.get("idea") or "").strip() or ((chat.title or "").rstrip("…")),
+        "files": [
+            {"id": f["id"], "name": str(f.get("name") or "")[:200], "type": f.get("type") or "file"}
+            for f in (asked.get("files") or [])
+            if isinstance(f, dict) and isinstance(f.get("id"), str)
+            and re.fullmatch(r"[A-Za-z0-9_-]{1,128}", f["id"])
+        ],
     }
     where = "prep" if task["prep"] == "running" else "make"
     # A successful stop also posts a normal-looking runner receipt. A receipt or

@@ -473,6 +473,14 @@
 										</svg>
 									</button>
 
+									{#if mode === 'signin' && !($config?.onboarding ?? false)}
+										<p class="mt-4 text-xs text-center text-gray-500 dark:text-gray-400" data-signin-help>
+											{totpStep
+												? '手机和恢复码都找不到了？请管理员在「家庭成员」里关掉你的两步验证。'
+												: '忘记密码？请管理员在「家庭成员」里帮你重设。'}
+										</p>
+									{/if}
+
 									{#if $config?.features.enable_signup && !($config?.onboarding ?? false)}
 										<div class="mt-5 text-xsm text-center text-gray-500 dark:text-gray-400">
 											{mode === 'signin'

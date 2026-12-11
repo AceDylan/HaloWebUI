@@ -107,3 +107,25 @@ def test_missing_usage_repair_filters_before_page(db, model, user_ids, expected)
         observed = {r.id: (r.prompt_tokens, r.completion_tokens) for r in s.query(chats_mod.ChatMessage)
                     .filter(chats_mod.ChatMessage.id.in_([mid for mid, *_ in rows]))}
         assert observed == {mid: (12, 3) if mid == expected else (None, None) for mid, *_ in rows}
+
+
+def test_my_usage_counts_only_the_members_own_replies(db):
+    from types import SimpleNamespace
+
+    with analytics.get_db() as s:
+        s.add(
+            chats_mod.ChatMessage(
+                id="other", chat_id="chat2", user_id="someone-else", role="assistant",
+                content="", model=MODEL, prompt_tokens=999, completion_tokens=999,
+                created_at=int(time.time()), updated_at=int(time.time()),
+            )
+        )
+        s.commit()
+
+    mine = _run(analytics.get_my_usage(user=SimpleNamespace(id="owner"), days=7))
+    assert mine["message_count"] == 3
+    assert mine["total_tokens"] == 336
+    assert [m["model"] for m in mine["models"]][0] == MODEL
+
+    theirs = _run(analytics.get_my_usage(user=SimpleNamespace(id="nobody"), days=7))
+    assert theirs == {"days": 7, "message_count": 0, "total_tokens": 0, "models": []}

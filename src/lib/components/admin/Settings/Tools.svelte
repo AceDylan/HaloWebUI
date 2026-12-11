@@ -49,6 +49,11 @@
 		$user?.role === 'admin' ||
 		Boolean($user?.permissions?.features?.direct_tool_servers);
 
+	// The engine knobs (calling mode, interleaved thinking, max rounds) and raw function names are
+	// for the admin: a family member sees plain switches, with the knobs folded under 「高级」 so
+	// one wrong pick (「关闭」) doesn't quietly turn off web search and image generation.
+	$: showEngineKnobs = !roleAware || $user?.role === 'admin';
+
 	let selectedTab: 'native' | 'mcp' | 'openapi' = 'native';
 
 	const tabMeta: Record<
@@ -781,6 +786,16 @@
 					? 'glass-section glass-section-dirty'
 					: 'glass-section'}"
 			>
+						<svelte:element
+							this={showEngineKnobs ? 'div' : 'details'}
+							class={showEngineKnobs ? 'contents' : 'glass-item p-4 space-y-3'}
+							data-tools-advanced={showEngineKnobs ? undefined : ''}
+						>
+						{#if !showEngineKnobs}
+							<summary class="cursor-pointer select-none text-sm font-medium text-gray-600 dark:text-gray-300">
+								高级设置（一般不用改）
+							</summary>
+						{/if}
 						<!-- Tool Calling Mode -->
 						<div
 							class="glass-item p-4"
@@ -850,6 +865,7 @@
 								/>
 							</div>
 						</div>
+						</svelte:element>
 
 						<!-- Web Tools -->
 						<div
@@ -860,7 +876,7 @@
 								<div class="flex items-center justify-between">
 									<div class="text-xs text-gray-500">
 										{$i18n.t('网络搜索')}
-										<code class="text-2xs bg-gray-100/80 dark:bg-gray-800/60 px-1 py-0.5 rounded font-mono">search_web</code
+										<code class="{showEngineKnobs ? '' : 'hidden'} text-2xs bg-gray-100/80 dark:bg-gray-800/60 px-1 py-0.5 rounded font-mono">search_web</code
 										>
 									</div>
 									<Switch bind:state={nativeToolsConfig.ENABLE_WEB_SEARCH_TOOL} />
@@ -868,14 +884,14 @@
 								<div class="flex items-center justify-between">
 									<div class="text-xs text-gray-500">
 										{$i18n.t('网址抓取')}
-										<code class="text-2xs bg-gray-100/80 dark:bg-gray-800/60 px-1 py-0.5 rounded font-mono">fetch_url</code>
+										<code class="{showEngineKnobs ? '' : 'hidden'} text-2xs bg-gray-100/80 dark:bg-gray-800/60 px-1 py-0.5 rounded font-mono">fetch_url</code>
 									</div>
 									<Switch bind:state={nativeToolsConfig.ENABLE_URL_FETCH} />
 								</div>
 								<div class="flex items-center justify-between">
 									<div class="text-xs text-gray-500">
 										{$i18n.t('网址抓取（渲染）')}
-										<code class="text-2xs bg-gray-100/80 dark:bg-gray-800/60 px-1 py-0.5 rounded font-mono"
+										<code class="{showEngineKnobs ? '' : 'hidden'} text-2xs bg-gray-100/80 dark:bg-gray-800/60 px-1 py-0.5 rounded font-mono"
 											>fetch_url_rendered</code
 										>
 									</div>
@@ -893,7 +909,7 @@
 								<div class="flex items-center justify-between">
 									<div class="text-xs text-gray-500">
 										{$i18n.t('生成图像')}
-										<code class="text-2xs bg-gray-100/80 dark:bg-gray-800/60 px-1 py-0.5 rounded font-mono"
+										<code class="{showEngineKnobs ? '' : 'hidden'} text-2xs bg-gray-100/80 dark:bg-gray-800/60 px-1 py-0.5 rounded font-mono"
 											>generate_image</code
 										>
 									</div>
@@ -902,7 +918,7 @@
 								<div class="flex items-center justify-between">
 									<div class="text-xs text-gray-500">
 										{$i18n.t('编辑图像')}
-										<code class="text-2xs bg-gray-100/80 dark:bg-gray-800/60 px-1 py-0.5 rounded font-mono">edit_image</code
+										<code class="{showEngineKnobs ? '' : 'hidden'} text-2xs bg-gray-100/80 dark:bg-gray-800/60 px-1 py-0.5 rounded font-mono">edit_image</code
 										>
 									</div>
 									<Switch bind:state={nativeToolsConfig.ENABLE_IMAGE_EDIT} />
@@ -922,7 +938,7 @@
 								<div class="flex items-center justify-between">
 									<div class="text-xs text-gray-500">
 										{$i18n.t('对话历史')}
-										<code class="text-2xs bg-gray-100/80 dark:bg-gray-800/60 px-1 py-0.5 rounded font-mono"
+										<code class="{showEngineKnobs ? '' : 'hidden'} text-2xs bg-gray-100/80 dark:bg-gray-800/60 px-1 py-0.5 rounded font-mono"
 											>search_chats</code
 										>
 									</div>
@@ -931,13 +947,13 @@
 								<div class="flex items-center justify-between">
 									<div class="text-xs text-gray-500">
 										{$i18n.t('时间与日期')}
-										<code class="text-2xs bg-gray-100/80 dark:bg-gray-800/60 px-1 py-0.5 rounded font-mono"
+										<code class="{showEngineKnobs ? '' : 'hidden'} text-2xs bg-gray-100/80 dark:bg-gray-800/60 px-1 py-0.5 rounded font-mono"
 											>get_current_time</code
 										>
-										<code class="text-2xs bg-gray-100/80 dark:bg-gray-800/60 px-1 py-0.5 rounded font-mono"
+										<code class="{showEngineKnobs ? '' : 'hidden'} text-2xs bg-gray-100/80 dark:bg-gray-800/60 px-1 py-0.5 rounded font-mono"
 											>get_current_date</code
 										>
-										<code class="text-2xs bg-gray-100/80 dark:bg-gray-800/60 px-1 py-0.5 rounded font-mono"
+										<code class="{showEngineKnobs ? '' : 'hidden'} text-2xs bg-gray-100/80 dark:bg-gray-800/60 px-1 py-0.5 rounded font-mono"
 											>get_current_timestamp</code
 										>
 									</div>

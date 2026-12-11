@@ -25,7 +25,6 @@ export const deniedWorkspacePage = (pathname: string, user: UserLike): string | 
 	if (under('prompts') && !ws.prompts) return '提示词';
 	if (under('tools') && !ws.tools) return '工具';
 	if (under('functions')) return '函数';
-	if (under('schedules')) return '定时任务';
 	if (under('images') && !features.image_generation) return '生图';
 	return null;
 };

@@ -391,3 +391,46 @@ export const updateUserById = async (token: string, userId: string, user: UserUp
 
 	return res;
 };
+
+export type NewUserDefaultSettings = {
+	configured: boolean;
+	enabled: boolean;
+	roles: string[];
+	ui: Record<string, unknown>;
+	tools?: Record<string, unknown>;
+};
+
+/** 新成员默认设置: what a new family account starts with (admin only). */
+export const getNewUserDefaultSettings = async (token: string): Promise<NewUserDefaultSettings> => {
+	let error = null;
+	const res = await fetch(`${WEBUI_API_BASE_URL}/users/default/settings`, {
+		method: 'GET',
+		headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }
+	})
+		.then(parseJsonResponse)
+		.catch((err) => {
+			error = err?.detail ?? err;
+			return null;
+		});
+	if (error) throw error;
+	return res as NewUserDefaultSettings;
+};
+
+export const updateNewUserDefaultSettings = async (
+	token: string,
+	form: Pick<NewUserDefaultSettings, 'ui'> & Partial<NewUserDefaultSettings>
+): Promise<NewUserDefaultSettings> => {
+	let error = null;
+	const res = await fetch(`${WEBUI_API_BASE_URL}/users/default/settings`, {
+		method: 'POST',
+		headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+		body: JSON.stringify(form)
+	})
+		.then(parseJsonResponse)
+		.catch((err) => {
+			error = err?.detail ?? err;
+			return null;
+		});
+	if (error) throw error;
+	return res as NewUserDefaultSettings;
+};

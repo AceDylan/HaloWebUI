@@ -525,7 +525,7 @@
 		runtimeActionSkillId = skill.id;
 		try {
 			await installSkillRuntime(localStorage.token, skill.id);
-			toast.success('Skill 运行环境已安装');
+			toast.success('技能运行环境已安装');
 			await refreshData({ silent: true });
 		} catch (error) {
 			toast.error(formatError(error));
@@ -539,7 +539,7 @@
 		runtimeActionSkillId = skill.id;
 		try {
 			await uninstallSkillRuntime(localStorage.token, skill.id);
-			toast.success('Skill 运行环境已移除');
+			toast.success('技能运行环境已移除');
 			await refreshData({ silent: true });
 		} catch (error) {
 			toast.error(formatError(error));
@@ -717,7 +717,7 @@
 					<div class="flex flex-wrap gap-x-4 gap-y-1 text-xs text-gray-500 dark:text-gray-400">
 						<span>运行环境：{getRuntimeProfileLabel(runtimeCapabilities.profile)}</span>
 						<span>
-							{runtimeCapabilities.install_allowed ? '支持可执行 Skill' : '当前仅支持说明型 Skill'}
+							{runtimeCapabilities.install_allowed ? '支持可执行技能' : '当前仅支持说明型技能'}
 						</span>
 						<span>Python：{runtimeCapabilities.python?.available ? '可用' : '不可用'}</span>
 						<span>Node：{runtimeCapabilities.node?.available ? '可用' : '不可用'}</span>

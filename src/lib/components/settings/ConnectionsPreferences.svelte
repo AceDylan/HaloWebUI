@@ -4,7 +4,7 @@
 	import { createEventDispatcher, getContext, onMount } from 'svelte';
 
 	import { toast } from 'svelte-sonner';
-	import { settings } from '$lib/stores';
+	import { settings, user } from '$lib/stores';
 	import Spinner from '$lib/components/common/Spinner.svelte';
 	import ModelIcon from '$lib/components/common/ModelIcon.svelte';
 	import Plus from '$lib/components/icons/Plus.svelte';
@@ -210,6 +210,14 @@
 <div class="h-full min-h-0 overflow-y-auto pr-1 scrollbar-hidden text-sm">
 	{#if connections !== null}
 		<div class="max-w-6xl mx-auto space-y-6">
+			{#if $user?.role !== 'admin'}
+				<div
+					class="glass-item px-4 py-3 text-sm text-gray-600 dark:text-gray-300"
+					data-connections-member-note
+				>
+					这一页一般不用填：管理员已经把能用的模型共享给你了。只有想用你自己的 API 账号时，才需要在这里加接口。
+				</div>
+			{/if}
 			<!-- ==================== Hero Section ==================== -->
 			<section class="halo-settings-head glass-section p-5 space-y-5">
 				<div class="@container flex flex-col gap-5">

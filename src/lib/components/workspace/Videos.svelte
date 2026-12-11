@@ -1247,6 +1247,27 @@
 		incomingChoice = null;
 	};
 
+	// 「用同样需求再做」 on a failed or stopped task: its idea and files go back in the editor, the
+	// same way a hand-over from a chat does (a draft being edited is asked about first).
+	const startAgain = (task: VideoTask) => {
+		const again = task.again;
+		if (!again?.idea?.trim()) return;
+		const incoming: Handoff = {
+			to: 'video',
+			text: again.idea,
+			models: [],
+			context: '',
+			from: null,
+			send: false,
+			at: Date.now(),
+			files: again.files.map((f) => ({ id: f.id, name: f.name, type: f.type === 'image' ? 'image' : 'file' }))
+		};
+		if (idea.trim() || attachments.length || prepared) incomingChoice = incoming;
+		else useIncoming(incoming);
+		tab = 'workbench';
+		void tick().then(() => window.scrollTo?.({ top: 0, behavior: 'smooth' }));
+	};
+
 	onMount(async () => {
 		draftOwner = $user?.id || '';
 		try {
@@ -1883,6 +1904,7 @@
 							on:stop={(event) => stopTask(event.detail)}
 							deleting={deletingTask === task.chatId}
 							on:delete={(event) => removeTask(event.detail)}
+							on:again={(event) => startAgain(event.detail)}
 						/>
 					{/each}
 					{#if historyTasks.length}
@@ -1903,7 +1925,7 @@
 						<div id="video-task-history" class="space-y-3" hidden={!showTaskHistory}>
 							{#if showTaskHistory}
 								{#each historyTasks.slice(0, historyShown) as task (task.chatId)}
-									<VideoTaskCard {task} where="studio" deleting={deletingTask === task.chatId} on:delete={(event) => removeTask(event.detail)} />
+									<VideoTaskCard {task} where="studio" deleting={deletingTask === task.chatId} on:delete={(event) => removeTask(event.detail)} on:again={(event) => startAgain(event.detail)} />
 								{/each}
 								{#if historyTasks.length > historyShown}
 									<button type="button" class="sc-opt" data-video-task-more on:click={() => (historyShown += TASKS_SHOWN)}>查看更多已结束任务（{historyShown}/{historyTasks.length}）</button>

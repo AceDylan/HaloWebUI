@@ -72,6 +72,18 @@
 	$: navGroups = getVisibleSettingsGroups(isAdmin);
 	$: activeKey = resolveSettingsNavKey($page.url.pathname, $page.url.searchParams);
 	$: activeItem = findSettingsNavItem(activeKey);
+	// An admin page opened by address (a bookmark, an old link) renders blank for a member: send
+	// them to their own settings instead. 家庭成员 lives on the account page, which is theirs too.
+	$: if (
+		loaded &&
+		$user &&
+		!isAdmin &&
+		activeItem?.adminOnly &&
+		activeItem.key !== 'users' &&
+		$page.url.pathname !== '/settings/interface'
+	) {
+		goto('/settings/interface', { replaceState: true });
+	}
 	$: activeGroupLabel =
 		SETTINGS_GROUPS.find((group) => group.key === activeItem?.group)?.label ?? '';
 	// The phone picker closes once a page is chosen (any URL change).

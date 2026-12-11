@@ -720,3 +720,35 @@ export const renewTotpRecoveryCodes = (token: string, password: string, code: st
 	totpRequest(token, '/recovery-codes', { password, code }) as Promise<{
 		recovery_codes: string[];
 	}>;
+
+// The admin's view of a member's two-step sign-in: whether it is on, and turning it off for
+// someone who lost both the phone and the recovery codes.
+const memberTotpRequest = async (token: string, userId: string, reset: boolean) => {
+	let error = null;
+	const path = `${WEBUI_API_BASE_URL}/auths/2fa/user/${encodeURIComponent(userId)}${reset ? '/reset' : ''}`;
+	const res = await fetch(path, {
+		method: reset ? 'POST' : 'GET',
+		headers: {
+			'Content-Type': 'application/json',
+			...(token && { authorization: `Bearer ${token}` })
+		}
+	})
+		.then(parseJsonResponse)
+		.catch((err) => {
+			error = err.detail;
+			return null;
+		});
+	if (error) {
+		throw error;
+	}
+	return res;
+};
+
+export const getMemberTotpStatus = (token: string, userId: string) =>
+	memberTotpRequest(token, userId, false) as Promise<{
+		enabled: boolean;
+		recovery_codes_left: number;
+	}>;
+
+export const resetMemberTotp = (token: string, userId: string) =>
+	memberTotpRequest(token, userId, true) as Promise<boolean>;

@@ -6,6 +6,7 @@
 	import { getContext, onMount } from 'svelte';
 
 	import { updateUserById } from '$lib/apis/users';
+	import { getMemberTotpStatus, resetMemberTotp } from '$lib/apis/auths';
 	import { WEBUI_BASE_URL } from '$lib/constants';
 
 	import Modal from '$lib/components/common/Modal.svelte';
@@ -66,9 +67,35 @@
 		}
 	};
 
+	// Two-step sign-in: shown only when it is on, so the admin can turn it off for a member who
+	// lost both the phone and the recovery codes.
+	let totpOn = false;
+	let totpBusy = false;
+	const loadTotp = async (id: string) => {
+		totpOn = false;
+		if (!id) return;
+		const status = await getMemberTotpStatus(localStorage.token, id).catch(() => null);
+		totpOn = !!status?.enabled;
+	};
+	const turnOffTotp = async () => {
+		if (totpBusy || !selectedUser?.id) return;
+		if (!confirm(`关闭 ${selectedUser?.name ?? '这位成员'} 的两步验证？之后用密码就能登录，对方可以再自己重新开启。`)) return;
+		totpBusy = true;
+		try {
+			await resetMemberTotp(localStorage.token, selectedUser.id);
+			totpOn = false;
+			toast.success('已关闭两步验证，现在用密码就能登录');
+		} catch (error) {
+			toast.error(formatError(error));
+		} finally {
+			totpBusy = false;
+		}
+	};
+
 	onMount(() => {
 		if (selectedUser) {
 			_user = createEditableUser(selectedUser);
+			loadTotp(selectedUser.id);
 		}
 	});
 </script>
@@ -153,6 +180,23 @@
 						placeholder={$i18n.t('Leave empty to keep current')}
 					/>
 				</div>
+
+				{#if totpOn && _user.id !== sessionUser?.id}
+					<div class="glass-item flex items-center justify-between gap-3 p-4" data-member-totp>
+						<div class="min-w-0">
+							<div class="text-xs font-medium text-gray-500 dark:text-gray-400">两步验证已开启</div>
+							<div class="mt-0.5 text-2xs leading-5 text-gray-400 dark:text-gray-500">
+								对方手机和恢复码都找不到时，可以在这里关掉，让 TA 先用密码登录。
+							</div>
+						</div>
+						<button
+							type="button"
+							class="halo-button halo-button--secondary shrink-0"
+							disabled={totpBusy}
+							on:click={turnOffTotp}>关闭</button
+						>
+					</div>
+				{/if}
 
 				<div class="glass-item p-4">
 					<div class="text-xs font-medium text-gray-500 dark:text-gray-400 mb-1.5">{$i18n.t('Admin Note')}</div>

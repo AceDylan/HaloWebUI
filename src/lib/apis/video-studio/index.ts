@@ -168,6 +168,8 @@ export type VideoTask = {
 	error: string;
 	/** Where a stopped or failed task ended: the enhancement, Hermes' turn, or the runner. */
 	endedIn: 'prep' | 'make' | 'runner' | null;
+	/** 「用同样需求再做」: what was asked and its files, for the workbench to start from again. */
+	again?: { idea: string; files: { id: string; name: string; type: string }[] };
 };
 
 const jsonHeaders = (token: string) => ({ ...headers(token), 'Content-Type': 'application/json' });

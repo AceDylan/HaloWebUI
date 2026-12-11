@@ -79,7 +79,7 @@ export const libraryDestinations = (
 			key: 'answer',
 			href: '/answer',
 			label: '精答',
-			title: '精答工作台：挑最合适的助手作答，精答记录也在这里',
+			title: '精答：挑最合适的助手作答，精答记录也在这里',
 			match: ['/answer'],
 			show: true
 		},
@@ -87,7 +87,7 @@ export const libraryDestinations = (
 			key: 'discuss',
 			href: '/discuss',
 			label: '讨论',
-			title: '讨论工作台：几个模型轮流发言、给出结论，讨论记录也在这里',
+			title: '讨论台：几个模型轮流发言、给出结论，讨论记录也在这里',
 			match: ['/discuss'],
 			show: true
 		},
@@ -127,21 +127,78 @@ export const libraryDestinations = (
 			key: 'schedules',
 			href: '/workspace/schedules',
 			label: '定时',
-			title: '定时任务：Hermes 按时间自动去做的事',
+			title: '定时任务：按时间自动去做的事',
 			match: ['/workspace/schedules'],
+			// members: their own 协作定时, so only where 协作 itself is open to them
+			show: admin || (!!config?.features?.enable_agent_teams && canUseHermes(config, user, models))
+		}
+	]);
+};
+
+/**
+ * Pages that are kept but have no sidebar tile (笔记 / 知识库 / 技能 / 工具 / 函数): ⌘K (the sidebar's
+ * 搜索 on a phone) finds them, so they are not reachable only by typing the address. Each follows
+ * the same rule its page does (workspace-access.ts).
+ */
+export const toolboxDestinations = (user: UserLike): Destination[] => {
+	const admin = user?.role === 'admin';
+	const perms = user?.permissions?.workspace ?? {};
+	return shown([
+		{
+			key: 'notes',
+			href: '/workspace/notes',
+			label: '笔记',
+			title: '笔记：随手记下的内容，可以带进对话',
+			match: ['/workspace/notes'],
+			show: !!user
+		},
+		{
+			key: 'knowledge',
+			href: '/workspace/knowledge',
+			label: '知识库',
+			title: '知识库：上传资料，让助手按资料回答',
+			match: ['/workspace/knowledge'],
+			show: admin || perms.knowledge
+		},
+		{
+			key: 'skills',
+			href: '/workspace/skills',
+			label: '技能',
+			title: '技能：给助手加上做某类事的步骤和方法',
+			match: ['/workspace/skills'],
+			show: !!user
+		},
+		{
+			key: 'tools',
+			href: '/workspace/tools',
+			label: '工具',
+			title: '工具：助手可以调用的自定义工具',
+			match: ['/workspace/tools'],
+			show: admin || perms.tools
+		},
+		{
+			key: 'functions',
+			href: '/workspace/functions',
+			label: '函数',
+			title: '函数：服务器上的过滤器和动作（管理员）',
+			match: ['/workspace/functions'],
 			show: admin
 		}
 	]);
 };
 
-/** ⌘K: 协作 and every page of the library. */
+/** ⌘K: 协作, every page of the library, then the pages without a sidebar tile. */
 export const paletteDestinations = (
 	config: ConfigLike,
 	user: UserLike,
 	models: ModelsLike
 ): Destination[] => {
 	const teams = teamsDestination(config, user, models);
-	return [...(teams ? [teams] : []), ...libraryDestinations(config, user, models)];
+	return [
+		...(teams ? [teams] : []),
+		...libraryDestinations(config, user, models),
+		...toolboxDestinations(user)
+	];
 };
 
 export const isAt = (destination: Destination, path: string) =>

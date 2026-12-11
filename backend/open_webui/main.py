@@ -2652,11 +2652,12 @@ async def get_manifest_json():
             log.warning(f"Failed to load PWA manifest from {manifest_path}: {exc}")
 
     return {
-        "name": "Halo WebUI",
+        "name": "HaloWebUI",
         "short_name": "Halo",
         "id": "/",
         "scope": "/",
-        "description": "Halo WebUI - AI Chat Interface",
+        "description": "HaloWebUI：家里人一起用的 AI 工作台",
+        "lang": "zh-CN",
         "start_url": "/",
         "display": "standalone",
         "background_color": "#0a0b10",

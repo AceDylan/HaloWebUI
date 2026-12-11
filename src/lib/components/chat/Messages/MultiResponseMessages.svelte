@@ -452,7 +452,7 @@
 
 							<div class="w-full rounded-xl pl-5 pr-2 py-2">
 								<Name>
-									Merged Response
+									合并后的回答
 
 									{#if message.timestamp}
 										<span

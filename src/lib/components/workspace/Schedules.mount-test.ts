@@ -101,7 +101,9 @@ beforeAll(async () => {
 	Page = (await import('./Schedules.svelte')).default;
 }, 120_000);
 
-beforeEach(() => {
+beforeEach(async () => {
+	// the Hermes jobs are the admin's; a member's view is tested on its own below
+	(await import('$lib/stores')).user.set({ id: 'admin1', role: 'admin' } as never);
 	Object.values(api).forEach((fn: any) => fn.mockReset());
 	toast.success.mockReset();
 	toast.error.mockReset();
@@ -634,4 +636,25 @@ it('shows automatic receipts separately, retries only a failed team source, and 
 		expect(api.listHermesJobs).toHaveBeenCalledTimes(1);
 		expect(teams.repeatTeam).not.toHaveBeenCalled();
 	} finally { config.set(undefined as never); }
+});
+
+it('a family member sees only their own 协作定时: no Hermes jobs are read and nothing to create', async () => {
+	const { user, config } = await import('$lib/stores');
+	user.set({ id: 'u1', role: 'user' } as never);
+	config.set({ features: { enable_agent_teams: true } } as never);
+	teams.listTeamSchedules.mockReset().mockResolvedValue({ schedules: [] });
+	try {
+		const { writable } = await import('svelte/store');
+		target = document.createElement('div');
+		document.body.appendChild(target);
+		app = new Page({ target, context: new Map([['i18n', writable({ t: (s: string) => s })]]) });
+		await until(() => !!target.querySelector('[data-team-schedules-hint]'));
+		expect(api.listHermesJobs).not.toHaveBeenCalled();
+		expect(target.querySelector('[data-schedule-job]')).toBeFalsy();
+		expect(document.querySelector('[data-schedule-new]')).toBeFalsy();
+		expect(document.body.textContent).toContain('你还没有定时任务');
+	} finally {
+		config.set(undefined as never);
+		user.set({ id: 'admin1', role: 'admin' } as never);
+	}
 });

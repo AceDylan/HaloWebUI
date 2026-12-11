@@ -165,3 +165,36 @@ def test_turning_it_off_needs_the_password_and_a_code(monkeypatch, tmp_path):
     )
     assert off.status_code == 200 and store["state"] is None
     assert _signin(client).status_code == 200
+
+
+def test_the_admin_can_see_and_turn_off_a_members_two_step_sign_in(monkeypatch, tmp_path):
+    from open_webui.routers import auths
+
+    store: dict = {"state": {"secret": "enc", "recovery": ["a", "b"]}}
+    client = _client(monkeypatch, tmp_path, store)
+    monkeypatch.setattr(auths.Users, "get_user_by_id", lambda uid: SimpleNamespace(id=uid) if uid == "m1" else None)
+    admin = SimpleNamespace(id="u1", email="owner@example.com", name="O", role="admin")
+    client.app.dependency_overrides[auths.get_admin_user] = lambda: admin
+
+    assert client.get("/api/v1/auths/2fa/user/m1").json() == {"enabled": True, "recovery_codes_left": 2}
+    assert client.get("/api/v1/auths/2fa/user/nobody").status_code == 404
+    assert client.post("/api/v1/auths/2fa/user/m1/reset").json() is True
+    assert store["state"] is None
+    assert client.get("/api/v1/auths/2fa/user/m1").json()["enabled"] is False
+    # turning off what is already off is fine
+    assert client.post("/api/v1/auths/2fa/user/m1/reset").json() is True
+
+
+def test_only_an_admin_reaches_a_members_two_step_sign_in(monkeypatch, tmp_path):
+    from fastapi import HTTPException
+
+    from open_webui.routers import auths
+
+    client = _client(monkeypatch, tmp_path, {"state": {"secret": "enc"}})
+
+    def refuse():
+        raise HTTPException(401)
+
+    client.app.dependency_overrides[auths.get_admin_user] = refuse
+    assert client.get("/api/v1/auths/2fa/user/m1").status_code == 401
+    assert client.post("/api/v1/auths/2fa/user/m1/reset").status_code == 401

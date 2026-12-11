@@ -27,7 +27,10 @@
 	/** Opened from the chat's card: shown with a ring until the next look elsewhere. */
 	export let highlight = false;
 
-	const dispatch = createEventDispatcher<{ stop: VideoTask; delete: VideoTask }>();
+	const dispatch = createEventDispatcher<{ stop: VideoTask; delete: VideoTask; again: VideoTask }>();
+
+	// a failed or stopped task can start over from what was asked (no resume: a fresh task)
+	$: canAgain = (task.state === 'failed' || task.state === 'stopped') && !!task.again?.idea?.trim();
 
 	$: live = videoLive(task);
 	$: steps = videoSteps(task);
@@ -118,6 +121,15 @@
 					data-video-task-stop>{stopping ? '停止中…' : '停止'}</button
 				>
 			{:else if where === 'studio'}
+				{#if canAgain}
+					<button
+						type="button"
+						class="tm-btn-ghost !px-2.5 !py-1 !text-xs"
+						title="把这次的需求和附件放回左边，改一改再开始"
+						on:click={() => dispatch('again', task)}
+						data-video-task-again>用同样需求再做</button
+					>
+				{/if}
 				<button
 					type="button"
 					class="rounded-lg px-1 text-2xs text-gray-400 transition hover:text-red-600 disabled:opacity-60 dark:hover:text-red-400"

@@ -1,0 +1,48 @@
+// 有什么新变化 for family members. The changelog (CHANGELOG.md) is written for whoever runs the
+// server and is shown to admins only; this is the short, plain list a member sees once after an
+// update that changes something for them. Add a new entry on top when that happens: its id is
+// what is remembered as seen (per account, in this browser), so each entry shows once.
+
+export type FamilyNews = { id: string; title: string; items: string[] };
+
+export const FAMILY_NEWS: FamilyNews[] = [
+	{
+		id: '2026-12-11',
+		title: '这次更新有这些变化',
+		items: [
+			'回复出错时，错误下面直接有「重试」和「换个模型」按钮，网络断了也会说清楚。',
+			'「设置 → 账号与通知」里可以管理记忆：开关、查看和删除 AI 记住的内容。',
+			'同一页还能把 HaloWebUI 安装成手机或电脑上的 App，并看到自己最近 30 天的用量。',
+			'忘记密码或丢了两步验证的手机，可以请管理员在「家庭成员」里帮你重设或关掉。',
+			'视频做失败或停掉了，可以点「用同样需求再做」，需求和附件会自动填回去。',
+			'定时任务页现在你也能打开，看到自己设置的协作定时。',
+			'网络断开时会提示「网络断开了」，连上后自动重试，不用手动刷新。'
+		]
+	}
+];
+
+export const latestFamilyNews = (): FamilyNews | null => FAMILY_NEWS[0] ?? null;
+
+const seenKey = (userId: string) => `halo.familyNews.seen.${userId}`;
+
+type StorageLike = Pick<Storage, 'getItem' | 'setItem'> | null | undefined;
+
+/** The entry to show this account now, or null when there is none or it was seen. */
+export const unseenFamilyNews = (storage: StorageLike, userId: string | null | undefined): FamilyNews | null => {
+	const latest = latestFamilyNews();
+	if (!latest || !userId || !storage) return null;
+	try {
+		return storage.getItem(seenKey(userId)) === latest.id ? null : latest;
+	} catch {
+		return null;
+	}
+};
+
+export const markFamilyNewsSeen = (storage: StorageLike, userId: string | null | undefined, id: string) => {
+	if (!storage || !userId) return;
+	try {
+		storage.setItem(seenKey(userId), id);
+	} catch {
+		/* private mode: it shows again next time, which is harmless */
+	}
+};

@@ -1,25 +1,74 @@
 <script>
 	import { goto } from '$app/navigation';
 	import { WEBUI_NAME, config } from '$lib/stores';
-	import { onMount, getContext } from 'svelte';
+	import { WEBUI_BASE_URL } from '$lib/constants';
+	import { onDestroy, onMount, getContext } from 'svelte';
 
 	const i18n = getContext('i18n');
 
+	// Reached when the first config read finds no server: almost always the network or the home
+	// server restarting, so the page says that and tries again by itself, at once when the
+	// device comes back online and every RETRY_MS while it is online.
+	const RETRY_MS = 15000;
+
 	let loaded = false;
 	let checking = false;
+	let offline = false;
+	let timer = null;
+
+	const serverAnswers = async () => {
+		try {
+			const res = await fetch(`${WEBUI_BASE_URL}/api/config`, { cache: 'no-store' });
+			return res.ok;
+		} catch {
+			return false;
+		}
+	};
+
+	const tryAgain = async () => {
+		if (checking) return;
+		offline = typeof navigator !== 'undefined' && navigator.onLine === false;
+		if (offline) return;
+		checking = true;
+		if (await serverAnswers()) {
+			location.href = '/';
+			return;
+		}
+		checking = false;
+	};
+
+	const onOnline = () => {
+		offline = false;
+		void tryAgain();
+	};
+	const onOffline = () => (offline = true);
 
 	onMount(async () => {
 		if ($config) {
 			await goto('/');
 		}
+		offline = navigator.onLine === false;
+		window.addEventListener('online', onOnline);
+		window.addEventListener('offline', onOffline);
+		timer = setInterval(() => void tryAgain(), RETRY_MS);
 
 		loaded = true;
 	});
 
+	onDestroy(() => {
+		if (timer) clearInterval(timer);
+		if (typeof window !== 'undefined') {
+			window.removeEventListener('online', onOnline);
+			window.removeEventListener('offline', onOffline);
+		}
+	});
+
 	const handleRetry = async () => {
 		checking = true;
-		await new Promise((r) => setTimeout(r, 1000));
-		location.href = '/';
+		await new Promise((r) => setTimeout(r, 600));
+		checking = false;
+		await tryAgain();
+		if (!checking && !offline) location.href = '/';
 	};
 </script>
 
@@ -78,14 +127,14 @@
 
 			<!-- 标题 -->
 			<h1 class="text-xl font-semibold text-gray-900 dark:text-white text-center mb-2">
-				{$i18n.t('{{webUIName}} Backend Required', { webUIName: $WEBUI_NAME })}
+				{offline ? '网络断开了' : `暂时连不上 ${$WEBUI_NAME}`}
 			</h1>
 
 			<!-- 描述 -->
 			<p class="text-sm text-gray-500 dark:text-gray-400 text-center mb-6">
-				{$i18n.t(
-					"Oops! You're using an unsupported method (frontend only). Please serve the WebUI from the backend."
-				)}
+				{offline
+					? '手机或电脑现在没有网络。连上网后这里会自动重试，不用刷新。'
+					: '可能是网络不稳，或者家里的服务器正在重启。这里会每隔一会儿自动重试，连上后直接回到首页。'}
 			</p>
 
 			<!-- 提示 -->
@@ -103,7 +152,7 @@
 					<path d="M12 16v-4" />
 					<path d="M12 8h.01" />
 				</svg>
-				<span>{$i18n.t('Make sure the backend service is running and try again.')}</span>
+				<span data-error-auto-retry>{checking ? '正在重新连接…' : '一直连不上的话，请联系管理员看看服务器。'}</span>
 			</div>
 
 			<!-- 重试按钮 -->

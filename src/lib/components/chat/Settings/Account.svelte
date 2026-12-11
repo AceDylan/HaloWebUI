@@ -7,6 +7,10 @@
 	import { user } from '$lib/stores';
 	import { getUsers } from '$lib/apis/users';
 
+	import NewMemberDefaults from '$lib/components/admin/Users/NewMemberDefaults.svelte';
+	import MyUsageCard from './MyUsageCard.svelte';
+	import InstallAppCard from './InstallAppCard.svelte';
+	import MemorySettings from './MemorySettings.svelte';
 	import PersonalSettings from './PersonalSettings.svelte';
 	import UserList from '$lib/components/admin/Users/UserList.svelte';
 	import Groups from '$lib/components/admin/Users/Groups.svelte';
@@ -189,9 +193,15 @@
 				<!-- Tab Content -->
 				{#if selectedTab === 'personal'}
 					<PersonalSettings {saveHandler} {saveSettings} />
+					<div class="mt-6 space-y-6">
+						<InstallAppCard />
+						<MyUsageCard />
+						<MemorySettings {saveSettings} />
+					</div>
 				{:else if selectedTab === 'users' && isAdmin}
 					<div class="space-y-6">
 						<UserList {users} {setUsers} />
+						<NewMemberDefaults />
 					</div>
 				{:else if selectedTab === 'groups' && isAdmin}
 					<div class="space-y-6">

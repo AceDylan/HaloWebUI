@@ -148,6 +148,9 @@ def test_start_writes_the_chat_and_starts_hermes_there(hermes):
     assert [f["type"] for f in form["files"]] == ["image", "file"]
     assert form["features"]["html_visual_artifacts"] == "force"
     assert form["background_tasks"]["title_generation"] is False
+    # 「用同样需求再做」 gets the words that were asked, not the long brief, and the same files
+    assert task["again"]["idea"] == "用 30 秒讲讲番茄工作法"
+    assert [(f["id"], f["type"]) for f in task["again"]["files"]] == [("vt-img-1", "image"), ("vt-mus-1", "file")]
 
 
 def test_start_refuses_what_is_not_a_brief_or_not_the_users_file(hermes):

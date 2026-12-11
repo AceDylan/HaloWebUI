@@ -16,7 +16,6 @@ describe('deniedWorkspacePage', () => {
 		expect(deniedWorkspacePage('/workspace/knowledge', member())).toBe('知识库');
 		expect(deniedWorkspacePage('/workspace/functions', member({ tools: true }))).toBe('函数');
 		expect(deniedWorkspacePage('/workspace/images', member())).toBe('生图');
-		expect(deniedWorkspacePage('/workspace/schedules', member())).toBe('定时任务');
 	});
 
 	it('opens a page once the permission is there, and leaves the shared pages open', () => {
@@ -24,6 +23,8 @@ describe('deniedWorkspacePage', () => {
 		expect(deniedWorkspacePage('/workspace/images', member({}, { image_generation: true }))).toBeNull();
 		expect(deniedWorkspacePage('/workspace/assistants', member())).toBeNull();
 		expect(deniedWorkspacePage('/workspace/notes', member())).toBeNull();
+		// 定时任务: a member sees their own 协作定时 there (the Hermes jobs stay admin only)
+		expect(deniedWorkspacePage('/workspace/schedules', member())).toBeNull();
 	});
 
 	it('words the notice in plain Chinese', () => {

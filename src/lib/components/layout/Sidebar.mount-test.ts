@@ -547,7 +547,8 @@ describe('Sidebar entries: 新对话 + 协作, the library (workbenches first), 
 		expect(sidebar.querySelector('[data-sidebar-primary-actions] [data-sidebar-teams]')).toBeTruthy();
 		expect(
 			keysOf(sidebar, '[data-sidebar-library-row] [data-sidebar-library]', 'data-sidebar-library')
-		).toEqual(['answer', 'discuss', 'video']);
+		// 定时 too: a member sees their own 协作定时 there
+		).toEqual(['answer', 'discuss', 'video', 'schedules']);
 	});
 });
 

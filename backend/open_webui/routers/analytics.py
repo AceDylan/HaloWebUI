@@ -11,7 +11,7 @@ from open_webui.models.chats import Chat, ChatMessage
 from open_webui.models.groups import Groups
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status, Query
-from open_webui.utils.auth import get_admin_user
+from open_webui.utils.auth import get_admin_user, get_verified_user
 from open_webui.config import ENABLE_ADMIN_ANALYTICS
 from open_webui.env import SRC_LOG_LEVELS
 from pydantic import BaseModel, Field
@@ -459,6 +459,52 @@ async def get_model_usage_stats(
             }
             for row in rows
         ]
+
+
+############################
+# My Usage (any signed-in member, their own replies only)
+############################
+
+
+@router.get("/me")
+async def get_my_usage(
+    user=Depends(get_verified_user),
+    days: int = Query(default=30, ge=1, le=365),
+):
+    """The signed-in member's own replies in the last `days`: totals and per model. Never anyone
+    else's rows, whatever the role; the admin views stay under /models, /users and /daily."""
+    _require_analytics_enabled()
+    cutoff = int(time.time()) - (days * 86400)
+
+    with get_db() as db:
+        await _ensure_tokens_backfilled(db, cutoff, user_ids=[user.id])
+        rows = (
+            db.query(
+                ChatMessage.model,
+                func.count(ChatMessage.id).label("message_count"),
+                func.coalesce(func.sum(ChatMessage.prompt_tokens), 0).label("prompt_tokens"),
+                func.coalesce(func.sum(ChatMessage.completion_tokens), 0).label("completion_tokens"),
+            )
+            .filter(ChatMessage.user_id == user.id, *_reply_filters(cutoff))
+            .group_by(ChatMessage.model)
+            .order_by(func.count(ChatMessage.id).desc(), ChatMessage.model)
+            .all()
+        )
+
+    models = [
+        {
+            "model": row.model,
+            "message_count": int(row.message_count),
+            "total_tokens": int(row.prompt_tokens) + int(row.completion_tokens),
+        }
+        for row in rows
+    ]
+    return {
+        "days": days,
+        "message_count": sum(m["message_count"] for m in models),
+        "total_tokens": sum(m["total_tokens"] for m in models),
+        "models": models,
+    }
 
 
 ############################

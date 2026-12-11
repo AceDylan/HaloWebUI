@@ -435,6 +435,33 @@ async def regenerate_totp_recovery_codes(
     return TotpRecoveryCodesResponse(recovery_codes=codes)
 
 
+# A family member who turned two-step sign-in on and then lost both the phone and the recovery
+# codes could only be let back in by editing the database: the admin can see whether it is on
+# and turn it off for them (they sign in with the password, then can turn it on again).
+@router.get("/2fa/user/{user_id}", response_model=TotpStatusResponse)
+async def get_user_totp_status(user_id: str, user=Depends(get_admin_user)):
+    if not Users.get_user_by_id(user_id):
+        raise HTTPException(404, detail=ERROR_MESSAGES.NOT_FOUND)
+    state = Auths.get_totp(user_id)
+    if not _totp_on(state):
+        return TotpStatusResponse(enabled=False)
+    return TotpStatusResponse(
+        enabled=True, recovery_codes_left=len(state.get("recovery") or [])
+    )
+
+
+@router.post("/2fa/user/{user_id}/reset", response_model=bool)
+async def reset_user_totp(user_id: str, user=Depends(get_admin_user)):
+    if not Users.get_user_by_id(user_id):
+        raise HTTPException(404, detail=ERROR_MESSAGES.NOT_FOUND)
+    if not _totp_on(Auths.get_totp(user_id)):
+        return True
+    if not Auths.set_totp(user_id, None):
+        raise HTTPException(500, detail=ERROR_MESSAGES.DEFAULT())
+    log.info("two-step sign-in turned off for user %s by admin %s", user_id, user.id)
+    return True
+
+
 ############################
 # LDAP Authentication
 ############################

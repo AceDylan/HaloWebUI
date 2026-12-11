@@ -38,7 +38,7 @@
 		type TeamScheduleOccurrence,
 		type Team
 	} from '$lib/apis/teams';
-	import { config, models } from '$lib/stores';
+	import { config, models, user } from '$lib/stores';
 	import { handOff, HANDOFF_PATH } from '$lib/utils/handoff';
 	import { isHermesAgentModel } from '$lib/utils/hermes';
 	import { getModelSelectionId } from '$lib/utils/model-identity';
@@ -68,8 +68,11 @@
 	 * 定时任务: the jobs hermes runs on a schedule (a Telegram-made reminder, the weekly CLI update
 	 * script, a long task set to start at 08:20), which until now were only reachable by asking
 	 * hermes. See them, run one now, pause, change the time, read what the last runs produced, or
-	 * set up a new one. Admin only (a job runs on the hermes host with its tools).
+	 * set up a new one. The Hermes jobs are admin only (a job runs on the hermes host with its
+	 * tools); a family member sees the page for their own 协作定时 (teams.py /schedules is per user).
 	 */
+
+	$: isAdmin = $user?.role === 'admin';
 
 	let jobs: HermesJob[] | null = null;
 	let loadError = '';
@@ -231,6 +234,12 @@
 		if (!owner?.token) return;
 		const request = ++listRequest;
 		void loadTeamSchedules();
+		if ($user?.role !== 'admin') {
+			// members have no Hermes jobs to read (the list is admin only): only their 协作定时
+			jobs = [];
+			loadError = '';
+			return;
+		}
 		try {
 			const next = await listHermesJobs(owner.token);
 			if (request !== listRequest || !current(owner)) return;
@@ -754,16 +763,18 @@
 					</div>
 				{/each}
 			</dl>
-			<button
-				type="button"
-				class="workspace-primary-button"
-				on:click={startNew}
-				disabled={!!draft}
-				data-schedule-new
-			>
-				<Plus class="size-4" strokeWidth={2.25} />
-				<span>新建</span>
-			</button>
+			{#if isAdmin}
+				<button
+					type="button"
+					class="workspace-primary-button"
+					on:click={startNew}
+					disabled={!!draft}
+					data-schedule-new
+				>
+					<Plus class="size-4" strokeWidth={2.25} />
+					<span>新建</span>
+				</button>
+			{/if}
 		</div>
 	</section>
 
@@ -1029,7 +1040,9 @@
 		</form>
 	{/if}
 
-	{#if jobs === null}
+	{#if !isAdmin}
+		<!-- members: only their own 协作定时 below -->
+	{:else if jobs === null}
 		<div class="flex justify-center py-10"><Spinner className="size-5" /></div>
 	{:else}
 		{#if loadError}
@@ -1490,8 +1503,12 @@
 			</div>
 		</section>
 	{:else if $config?.features?.enable_agent_teams && jobs !== null}
-		<p class="text-xs text-gray-400" data-team-schedules-hint>
-			协作台的协作也能定时：打开一个协作，点右上角「再来一次」→ 定时。
+		<p class="{isAdmin ? 'text-xs text-gray-400' : 'sch-panel py-10 text-center text-sm text-gray-500 dark:text-gray-400'}" data-team-schedules-hint>
+			{isAdmin ? '' : '你还没有定时任务。'}协作台的协作也能定时：打开一个协作，点右上角「再来一次」→ 定时。
+		</p>
+	{:else if !isAdmin && jobs !== null}
+		<p class="sch-panel py-10 text-center text-sm text-gray-500 dark:text-gray-400" data-team-schedules-hint>
+			定时任务目前只能由管理员设置。需要的话请找管理员帮你加一个。
 		</p>
 	{/if}
 </div>

@@ -642,10 +642,13 @@ def _quote_sqlite_identifier(identifier: str) -> str:
 
 
 def _sqlite_user_tables(cursor: sqlite3.Cursor) -> list[str]:
+    # The chat search index (chat_search_doc, the FTS5 table and its shadow tables)
+    # is derived data kept by triggers: copying its rows across would break it, and
+    # merged or remapped chats mark their own entries stale.
     return [
         table
         for table in _read_sqlite_tables(cursor)
-        if not table.startswith("sqlite_")
+        if not table.startswith("sqlite_") and not table.startswith("chat_search_")
     ]
 
 

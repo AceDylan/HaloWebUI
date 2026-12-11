@@ -10,6 +10,7 @@ from copy import deepcopy
 from typing import Any, Callable, Optional
 
 from open_webui.internal.db import Base, get_db
+from open_webui.models import chat_search_index
 from open_webui.models.tags import TagModel, Tag, Tags
 from open_webui.env import SRC_LOG_LEVELS
 from open_webui.utils.chat_snapshot import merge_chat_snapshot
@@ -1904,27 +1905,36 @@ class ChatTable:
             dialect_name = db.bind.dialect.name
             if dialect_name == "sqlite":
                 # SQLite case: using JSON1 extension for JSON searching
-                query = query.filter(
-                    (
-                        Chat.title.ilike(
-                            f"%{search_text}%"
-                        )  # Case-insensitive search in title
-                        | text(
-                            """
-                            EXISTS (
-                                SELECT 1
-                                FROM json_each(Chat.chat, '$.history.messages') AS message
-                                WHERE LOWER(COALESCE(message.value->>'content', '')) LIKE '%' || :search_text || '%'
-                            )
-                            OR EXISTS (
-                                SELECT 1
-                                FROM json_each(Chat.chat, '$.messages') AS message
-                                WHERE LOWER(COALESCE(message.value->>'content', '')) LIKE '%' || :search_text || '%'
-                            )
-                            """
+                old_match = (
+                    Chat.title.ilike(
+                        f"%{search_text}%"
+                    )  # Case-insensitive search in title
+                    | text(
+                        """
+                        EXISTS (
+                            SELECT 1
+                            FROM json_each(Chat.chat, '$.history.messages') AS message
+                            WHERE LOWER(COALESCE(message.value->>'content', '')) LIKE '%' || :search_text || '%'
                         )
-                    ).params(search_text=search_text)
-                )
+                        OR EXISTS (
+                            SELECT 1
+                            FROM json_each(Chat.chat, '$.messages') AS message
+                            WHERE LOWER(COALESCE(message.value->>'content', '')) LIKE '%' || :search_text || '%'
+                        )
+                        """
+                    )
+                ).params(search_text=search_text)
+                # Chats in the full-text index are matched there; the rest, and any
+                # search the index cannot answer, the old way (same results).
+                if chat_search_index.usable_for(
+                    search_text
+                ) and chat_search_index.index_ready(db):
+                    chat_search_index.refresh_for_user(db, user_id)
+                    query = query.filter(
+                        chat_search_index.match_clause(search_text, old_match)
+                    )
+                else:
+                    query = query.filter(old_match)
 
                 # Check if there are any tags to filter, it should have all the tags
                 if "none" in tag_ids:

@@ -1054,7 +1054,7 @@
 			</div>
 		{/if}
 		{#if !active.length && !loadError}
-			<div class="sch-panel py-10 text-center" data-schedule-empty>
+			<div class="sch-panel px-5 py-10 text-center" data-schedule-empty>
 				<p class="text-sm text-gray-500 dark:text-gray-400">
 					还没有 Hermes 定时任务。点「新建」，或在 Telegram / 对话里对 Hermes 说「每天早上 8 点给我…」。
 				</p>
@@ -1503,11 +1503,11 @@
 			</div>
 		</section>
 	{:else if $config?.features?.enable_agent_teams && jobs !== null}
-		<p class="{isAdmin ? 'text-xs text-gray-400' : 'sch-panel py-10 text-center text-sm text-gray-500 dark:text-gray-400'}" data-team-schedules-hint>
+		<p class="{isAdmin ? 'text-xs text-gray-400' : 'sch-panel px-5 py-10 text-center text-sm text-gray-500 dark:text-gray-400'}" data-team-schedules-hint>
 			{isAdmin ? '' : '你还没有定时任务。'}协作台的协作也能定时：打开一个协作，点右上角「再来一次」→ 定时。
 		</p>
 	{:else if !isAdmin && jobs !== null}
-		<p class="sch-panel py-10 text-center text-sm text-gray-500 dark:text-gray-400" data-team-schedules-hint>
+		<p class="sch-panel px-5 py-10 text-center text-sm text-gray-500 dark:text-gray-400" data-team-schedules-hint>
 			定时任务目前只能由管理员设置。需要的话请找管理员帮你加一个。
 		</p>
 	{/if}

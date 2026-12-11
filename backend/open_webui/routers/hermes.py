@@ -86,6 +86,7 @@ from open_webui.utils.hermes_sessions import (
 )
 from open_webui.utils import hermes_admin, hermes_jobs, hermes_model_sync, hermes_routing
 from open_webui.utils.task_inbox import (
+    MAX_ENDED_PAGES,
     DEFAULT_DAYS as INBOX_DEFAULT_DAYS,
     MAX_DAYS as INBOX_MAX_DAYS,
     get_task_inbox,
@@ -241,7 +242,7 @@ async def get_active_hermes_runs(user=Depends(get_verified_user)):
 async def get_hermes_task_inbox(
     request: Request,
     days: int = Query(INBOX_DEFAULT_DAYS, ge=1, le=INBOX_MAX_DAYS),
-    ended_page: int = Query(1, ge=1, le=250),
+    ended_page: int = Query(1, ge=1, le=MAX_ENDED_PAGES),
     user=Depends(get_verified_user),
 ):
     """Unified Task Inbox: attention (waiting on user), running, and recently ended tasks

@@ -26,6 +26,7 @@ DEFAULT_DAYS = 7
 MAX_DAYS = 30
 UPSTREAM_TIMEOUT_SECONDS = 4.0
 MAX_ENDED_ITEMS = 40
+MAX_ENDED_PAGES = 250
 STALE_RUNNER_SECONDS = 6 * 3600
 DISMISSED_INFO_KEY = "task_inbox_dismissed"
 DISMISSED_MAX_ITEMS = 200
@@ -1095,7 +1096,8 @@ async def get_task_inbox(request, user, days: int = DEFAULT_DAYS, ended_page: in
 
     return {
         "days": days,
-        "has_more_ended": has_more,
+        "has_more_ended": has_more and ended_page < MAX_ENDED_PAGES,
+        "ended_window_full": has_more and ended_page >= MAX_ENDED_PAGES,
         "source_status": source_status,
         "attention": attention,
         "running": running,

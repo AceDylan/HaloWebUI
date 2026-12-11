@@ -948,3 +948,6 @@ def test_ended_window_reads_past_a_single_sources_first_page(monkeypatch):
     assert len(second["ended"]) == 80 and second["has_more_ended"]
     assert len(last["ended"]) == 85 and not last["has_more_ended"]
     assert [r["chat_id"] for r in last["ended"]] == [r["id"] for r in records]
+    monkeypatch.setattr(task_inbox, "MAX_ENDED_PAGES", 2)
+    bounded = asyncio.run(task_inbox.get_task_inbox(None, user, ended_page=2))
+    assert bounded["ended_window_full"] and not bounded["has_more_ended"]

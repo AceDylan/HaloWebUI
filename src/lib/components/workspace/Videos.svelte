@@ -1038,7 +1038,7 @@
 	const refreshCovers = async (includeNew = false, changed: string[] = []) => {
 		const q = asked;
 		try {
-			const playingWasListed = playing && videos.some(v => v.id === playing?.id);
+			const viewed = playing;
 			if (includeNew) {
 				const page = await getVideoPage(localStorage.token, { limit: PAGE, q });
 				if (asked !== q || destroyed) return;
@@ -1048,6 +1048,9 @@
 			} else {
 				const updates = new Set(changed);
 				const pending = new Map(videos.filter(v => v.coverStatus === 'generating' || updates.has(v.id)).map(v => [v.id, v]));
+				if (viewed && !pending.has(viewed.id) && (viewed.coverStatus === 'generating' || updates.has(viewed.id))) {
+					pending.set(viewed.id, viewed);
+				}
 				if (!pending.size) return;
 				const rows = await getVideoCovers(localStorage.token, [...pending.keys()]);
 				if (asked !== q || destroyed) return;
@@ -1057,11 +1060,13 @@
 					const row = fresh.get(v.id);
 					return row ? [{ ...v, cover: row.cover, coverStatus: row.coverStatus, coverError: row.coverError }] : [];
 				});
+				if (viewed && playing === viewed && pending.has(viewed.id)) {
+					const cover = fresh.get(viewed.id);
+					if (!cover) playerOpen = false;
+					else playing = { ...viewed, ...cover };
+				}
 			}
-			if (playing && playingWasListed) {
-				playing = videos.find(v => v.id === playing?.id) ?? null;
-				if (!playing) playerOpen = false;
-			}
+			if (viewed && playing === viewed) playing = videos.find(v => v.id === viewed.id) ?? viewed;
 		} catch (error) {
 			console.warn('video covers unavailable', error);
 		} finally { watchCovers(); }
@@ -1069,9 +1074,9 @@
 	const watchCovers = () => {
 		if (coversTimer) clearTimeout(coversTimer);
 		coversTimer = null;
-		if (!destroyed && videos.some((v) => v.coverStatus === 'generating')) coversTimer = setTimeout(refreshCovers, 8000);
+		if (!destroyed && drawingCovers) coversTimer = setTimeout(refreshCovers, 8000);
 	};
-	$: drawingCovers = videos.some((v) => v.coverStatus === 'generating');
+	$: drawingCovers = playing?.coverStatus === 'generating' || videos.some((v) => v.coverStatus === 'generating');
 	$: drawingCovers, watchCovers();
 
 	let redrawing = '';

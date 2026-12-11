@@ -197,7 +197,17 @@ it('opens a linked finished video even when it is outside the first library page
 		items: opts.id === 'older' ? [{ id: 'older', title: 'older clip', name: 'old.mp4', url: '/old.mp4' }] : [], next: null
 	}));
 	await mount('older');
-	await vi.waitFor(() => expect(document.querySelector('video[src="/old.mp4"]')).toBeTruthy());
+	const player = () => document.querySelector<HTMLVideoElement>('video[src="/old.mp4"]');
+	await vi.waitFor(() => expect(player()).toBeTruthy());
+	api.redrawVideoCover.mockResolvedValue({ id: 'older', coverStatus: 'generating' });
+	api.getVideoCovers.mockResolvedValue([{ id: 'older', coverStatus: 'ready', cover: '/older-poster.jpg' }]);
+	vi.useFakeTimers();
+	try {
+		const redraw = Array.from(document.querySelectorAll('button')).find(b => b.textContent?.trim() === '生成封面');
+		redraw!.click();
+		await vi.advanceTimersByTimeAsync(8100);
+		expect(player()?.getAttribute('poster')).toBe('/older-poster.jpg');
+	} finally { vi.useRealTimers(); }
 });
 
 // 谁来做 is a select

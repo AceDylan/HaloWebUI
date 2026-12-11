@@ -611,6 +611,8 @@
 						{loading ? '正在读取…' : pageError ? '读取失败，重试' : '加载更早记录'}
 					</button>
 				</div>
+			{:else if tab === 'ended' && inbox?.ended_window_full}
+				<p class="px-3 py-2 text-center text-xs text-gray-500">已达本次查询上限，更早记录可到对应工作台或会话查看。</p>
 			{/if}
 		</div>
 	</div>

@@ -220,6 +220,7 @@ export type InboxSourceStatus = 'ok' | 'unavailable' | 'not_configured' | 'not_a
 export type TaskInboxResponse = {
 	/** Absent on older backends. Counts still refer only to returned items. */
 	has_more_ended?: boolean;
+	ended_window_full?: boolean;
 	source_status?: Partial<Record<InboxSource, InboxSourceStatus>>;
 	days: number;
 	attention: TaskInboxItem[];
@@ -253,6 +254,7 @@ export const getTaskInbox = async (token: string, days = 7, endedPage = 1): Prom
 		days: typeof data?.days === 'number' ? data.days : days,
 		source_status: data?.source_status,
 		has_more_ended: data.has_more_ended === true,
+		ended_window_full: data.ended_window_full === true,
 		attention,
 		running,
 		ended,

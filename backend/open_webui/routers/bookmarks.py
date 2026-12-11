@@ -63,7 +63,8 @@ def search_bookmarks(q: str = Query(min_length=1, max_length=512), limit: Option
         body = message_text(message.get("content")) if isinstance(message, dict) else item.excerpt or ""
         match = pattern.search(body)
         if match:
-            start = max(0, match.start() - 70)
+            # near the front: the command palette shows one clipped line
+            start = max(0, match.start() - 16)
             end = max(start + EXCERPT_CHARS, match.end())
             item.excerpt = ("…" if start else "") + body[start:end] + ("…" if end < len(body) else "")
         elif not pattern.search(item.chat_title):

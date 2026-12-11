@@ -86,6 +86,6 @@ def test_full_reply_search_returns_the_kept_message_and_visible_hit():
     _run(bookmarks.add_bookmark(bookmarks.BookmarkForm(chat_id=chat, message_id="a1"), user=owner))
     hits = bookmarks.search_bookmarks("末尾关键词", 6, owner)
     assert [(b.chat_id, b.message_id) for b in hits] == [(chat, "a1")]
-    assert "末尾关键词" in hits[0].excerpt
+    assert 0 <= hits[0].excerpt.find("末尾关键词") <= 20
     assert not bookmarks.search_bookmarks("hidden-term", 6, owner)
     assert not bookmarks.search_bookmarks("末尾关键词", 6, other)

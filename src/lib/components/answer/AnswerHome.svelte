@@ -165,7 +165,8 @@
 	// 「管理助手」 opens the assistant manager, which only admins and accounts allowed to manage
 	// models can open: anyone else was sent home from there without a word.
 	$: mayManageAssistants =
-		$user?.role === 'admin' || !!($user?.permissions as any)?.workspace?.models;
+		$user?.role === 'admin' ||
+		!!($user?.permissions as { workspace?: { models?: boolean } } | undefined)?.workspace?.models;
 	let loaded = false;
 	let loadError = '';
 	let query = '';

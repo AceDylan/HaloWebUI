@@ -7,8 +7,8 @@
  * redrawn as a JPEG, at most DEFAULT_PHOTO_MAX_EDGE on its long edge.
  * Redrawing on a canvas also drops the photo's EXIF data, location included.
  *
- * Light pictures (screenshots, stickers) are left exactly as they are, so a transparent PNG
- * keeps its transparency. Someone who picked a size (标准 / 中等 / 小图 / 自定义) keeps the
+ * Light pictures (screenshots, stickers) and very long ones (scrolling screenshots) are left exactly
+ * as they are, so a transparent PNG keeps its transparency and small text stays readable. Someone who picked a size (标准 / 中等 / 小图 / 自定义) keeps the
  * old behaviour: every picture is redrawn at most that size. Switching 图片压缩 off sends
  * originals.
  */
@@ -16,6 +16,9 @@ import { compressImage } from '$lib/utils';
 
 export const DEFAULT_PHOTO_MAX_EDGE = 2048;
 export const DEFAULT_PHOTO_MIN_BYTES = 1.5 * 1024 * 1024;
+// A scrolling screenshot (1080×12000) brought down to 2048 on its long edge would be 184 px wide and
+// unreadable. Phone screens and camera photos stay under this ratio; anything longer goes as it is.
+export const LONG_PICTURE_RATIO = 2.5;
 const SHRINK_JPEG_QUALITY = 0.85;
 
 type SizeValue = string | number | null | undefined;
@@ -67,6 +70,7 @@ export const shrinkTarget = (
 	// Light pictures stay as they are, however large: a tall phone screenshot keeps its text sharp.
 	if (bytes <= minBytes) return null;
 	const longEdge = Math.max(width, height);
+	if (longEdge / Math.min(width, height) > LONG_PICTURE_RATIO) return null;
 	const scale = Math.min(1, maxEdge / longEdge);
 	return {
 		width: Math.max(1, Math.round(width * scale)),

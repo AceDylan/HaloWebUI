@@ -15,7 +15,7 @@
 	let usage: MyUsage | null = null;
 	let state: 'loading' | 'ready' | 'failed' | 'off' = 'loading';
 
-	$: byId = buildModelIdentityLookup(($models ?? []) as any[]).byId;
+	$: byId = buildModelIdentityLookup($models ?? []).byId;
 
 	const modelName = (id: string | null) => {
 		if (!id) return '其他';

@@ -66,6 +66,13 @@ describe('shrinkTarget', () => {
 		expect(shrinkTarget(2048, 1536, 1.5 * MB, 2048, 1.5 * MB)).toBeNull();
 	});
 
+	it('leaves a heavy scrolling screenshot alone: shrunk, its text could not be read', () => {
+		expect(shrinkTarget(1080, 12000, 5 * MB, 2048, 1.5 * MB)).toBeNull();
+		expect(shrinkTarget(9000, 1600, 5 * MB, 2048, 1.5 * MB)).toBeNull();
+		// one phone screen is not a long picture
+		expect(shrinkTarget(1440, 3200, 3 * MB, 2048, 1.5 * MB)).toEqual({ width: 922, height: 2048 });
+	});
+
 	it('brings a camera photo down to the long edge, keeping its shape', () => {
 		expect(shrinkTarget(4080, 3060, 6 * MB, 2048, 1.5 * MB)).toEqual({ width: 2048, height: 1536 });
 		expect(shrinkTarget(3060, 4080, 6 * MB, 2048, 1.5 * MB)).toEqual({ width: 1536, height: 2048 });

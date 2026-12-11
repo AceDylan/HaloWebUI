@@ -37,8 +37,8 @@
 	$: modelOptions = [
 		{ value: '', label: '不指定（用系统默认模型）' },
 		...($models ?? [])
-			.filter((m: any) => m?.id && !m?.info?.meta?.hidden)
-			.map((m: any) => ({ value: m.id, label: getModelChatDisplayName(m) || m.name || m.id }))
+			.filter((m) => m?.id && !m?.info?.meta?.hidden)
+			.map((m) => ({ value: m.id, label: getModelChatDisplayName(m) || m.name || m.id }))
 	];
 
 	const load = async () => {

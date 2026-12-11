@@ -82,7 +82,8 @@
 
 	// The 「在「助手」里编辑」 link opens the assistant manager: only for those who may open it.
 	$: mayManageAssistants =
-		$user?.role === 'admin' || !!($user?.permissions as any)?.workspace?.models;
+		$user?.role === 'admin' ||
+		!!($user?.permissions as { workspace?: { models?: boolean } } | undefined)?.workspace?.models;
 	$: delivered = Boolean(run?.origin?.chatId && run.status === 'done' && detail?.report?.run_id === run.id && detail.report?.message_id);
 	$: awaitingDelivery = Boolean(run?.origin?.chatId && run.status === 'done' && !delivered);
 	$: deliveryLabel = delivered ? '已完成 · 已送达' : awaitingDelivery ? '已完成 · 待送达' : '';

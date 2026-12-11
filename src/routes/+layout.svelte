@@ -102,7 +102,7 @@
 	// the device comes back online, and every BOOT_RETRY_MS while it is online.
 	const BOOT_RETRY_MS = 20000;
 	let bootOffline = false;
-	let bootRetryTimer: ReturnType<typeof setInterval> | null = null;
+	let bootRetryTimer = null;
 	const bootRetry = () => {
 		if (navigator.onLine === false) return;
 		window.location.reload();

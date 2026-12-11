@@ -15,7 +15,7 @@
 	import Switch from '$lib/components/common/Switch.svelte';
 	import ConfirmDialog from '$lib/components/common/ConfirmDialog.svelte';
 
-	export let saveSettings: Function;
+	export let saveSettings: (patch: Record<string, unknown>) => unknown;
 
 	type Memory = { id: string; content: string; updated_at?: number; created_at?: number };
 

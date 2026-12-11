@@ -89,7 +89,9 @@ def _builtin_profiles() -> list[tuple[Callable[[str], bool], Callable[[str], lis
                 "ci_timeout": 1800,
                 "command": f"sh {HALOWEBUI_DEPLOY_SCRIPT} {{sha}}",
                 "verify_command": "test \"$(docker inspect -f '{{.State.Health.Status}}' halowebui 2>/dev/null)\" = healthy && curl -sf http://127.0.0.1:3000/health >/dev/null && echo 'HaloWebUI 线上健康检查通过'",
-                "timeout": 600,
+                # deploy.sh may wait up to 5 minutes for running replies before it switches; killing
+                # it part-way through the switch would leave no rollback
+                "timeout": 900,
                 "cleanup": True,
                 "restart_gateway_paths": ["integrations/hermes-plugin/halowebui-teams/"],
             },

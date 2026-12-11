@@ -566,6 +566,33 @@ describe('Image studio 提示词增强', () => {
 		expect(box.value).toBe('故宫雪景');
 	});
 
+	it('shows the 色卡 of the enhanced prompt and follows edits to it', async () => {
+		prepApi.startStudioPrep.mockResolvedValue({
+			id: 'job-card', kind: 'image', status: 'done', idea: '雪景 #ABCDEF', steps: [], run: null, error: '', model: 'gpt-chat', createdAt: 1,
+			result: { idea: '雪后宫殿\n\n色卡\n- 初雪冷白 #E9EEF2：屋顶与地面\n- 宫墙朱红 #A33A2C：墙面', notes: '', sources: [] }
+		});
+		const target = await mount();
+		await until(() => !!target.querySelector('textarea'));
+		const box = target.querySelector('textarea')!;
+		const type = async (text: string) => {
+			box.value = text;
+			box.dispatchEvent(new Event('input'));
+			await sleep(20);
+		};
+		const card = () => [...target.querySelectorAll('[data-image-prompt-palette] li')].map((li) => li.textContent!.replace(/\s+/g, ' ').trim());
+		await type('雪景 #ABCDEF');
+		// only what the enhancement wrote is shown
+		expect(card()).toEqual([]);
+		target.querySelector<HTMLButtonElement>('[data-image-studio-enhance]')!.click();
+		await until(() => card().length === 2);
+		expect(card()).toEqual(['初雪冷白 #E9EEF2', '宫墙朱红 #A33A2C']);
+		await type(box.value.replace('#A33A2C', '#B5442F'));
+		expect(card()[1]).toBe('宫墙朱红 #B5442F');
+		target.querySelector<HTMLButtonElement>('[data-studio-prep-undo]')!.click();
+		await sleep(20);
+		expect(card()).toEqual([]);
+	});
+
 	it('我来确认: 生成 first enhances with the picked writer, 按意见改 revises, 确认生成 draws', async () => {
 		prepApi.getStudioFlow.mockResolvedValue({ flow: { writer: 'runner:codex', reviewer: '', approval: 'user' } });
 		const job = (idea: string, by = 'codex') => ({

@@ -152,6 +152,7 @@
 	import { createStudioCancel } from '$lib/utils/studio-cancel';
 	import StudioCancelNotice from '$lib/components/common/StudioCancelNotice.svelte';
 	import StudioPrepPanel from '$lib/components/common/StudioPrepPanel.svelte';
+	import { promptPalette } from '$lib/utils/prompt-palette';
 	import LoadMore from '$lib/components/common/LoadMore.svelte';
 	import { warp } from '$lib/components/scifi/scifi';
 	import { clearModeDraft, setModeDraft } from '$lib/components/scifi/mode-relay';
@@ -270,6 +271,8 @@
 		() => localStorage.token, message => { prepJob = null; toast.info(message); });
 	$: preparing = !!$cancelReceipt || prepStarting || prepJob?.status === 'running';
 	$: if (prepared && !prompt.trim()) prepared = null;
+	// the 色卡 of the enhanced prompt, read from the box so it follows the user's edits
+	$: palette = prepared ? promptPalette(prompt) : [];
 	$: confirmFirst = promptFlow?.approval === 'user';
 	// 生成 would enhance first: nothing enhanced is in the box yet
 	$: promptPending = confirmFirst && !prepared;
@@ -2855,6 +2858,20 @@
 								onCancel={cancelPrompt}
 								onUndo={undoPrompt}
 							/>
+						{/if}
+						{#if palette.length && !preparing}
+							<ul class="flex flex-wrap gap-x-3 gap-y-1.5 px-1 pt-2" aria-label="色卡" data-image-prompt-palette>
+								{#each palette as color (color.hex)}
+									<li class="flex min-w-0 items-center gap-1.5 text-xs text-gray-600 dark:text-gray-300">
+										<span
+											class="size-4 shrink-0 rounded ring-1 ring-black/10 dark:ring-white/20"
+											style="background-color: {color.hex}"
+										/>
+										{#if color.role}<span class="truncate">{color.role}</span>{/if}
+										<span class="font-mono text-2xs text-gray-400 dark:text-gray-500">{color.hex}</span>
+									</li>
+								{/each}
+							</ul>
 						{/if}
 					</div>
 

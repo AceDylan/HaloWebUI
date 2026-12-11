@@ -3,6 +3,7 @@
 import asyncio
 import json
 import pathlib
+import re
 import sys
 
 _BACKEND_DIR = pathlib.Path(__file__).resolve().parents[3]
@@ -580,6 +581,27 @@ def test_the_image_flow_writer_writes_the_prompt_and_is_never_reviewed():
     assert job.status == "done" and job.result["by"] == "codex" and reviewer.calls == []
     assert [s["key"] for s in job.steps] == ["enhance"]
     assert "image studio" in writer.calls[0][0]["content"] and "窗台上的猫" in writer.calls[0][1]["content"]
+
+
+def test_the_image_writer_decides_the_colour_card_itself():
+    system = prep.enhance_messages("image", "窗台上的猫", "", sources=[], conclusion="")[0]["content"]
+    assert prep.IMAGE_COLOUR_CARD in system and "色卡" in system
+    # no colours, roles or counts of ours for the writer to copy into every picture
+    assert not re.search(r"#[0-9a-fA-F]{6}", system)
+    for fixed in ("主色", "辅助色", "暗部色", "肤色"):
+        assert fixed not in system
+    # the user's colours win, and some pictures get none
+    assert "stay exactly as given" in system and "Leave the card out" in system
+    # a revision is written to the same rule; a video keeps its own palette rules
+    revised = prep.enhance_messages("image", "猫", "", sources=[], conclusion="", draft="旧", feedback="再暖一点", feedback_from="user")
+    assert prep.IMAGE_COLOUR_CARD in revised[0]["content"]
+    assert prep.IMAGE_COLOUR_CARD not in prep.enhance_messages("video", "猫", "", sources=[], conclusion="")[0]["content"]
+
+
+def test_a_long_image_prompt_keeps_its_card_and_closing_constraints():
+    card = "色卡\n" + "\n".join(f"- 颜色{i} #12345{i}：落在画面某处，约 10%" for i in range(7))
+    text = "画" * 1000 + "\n\n" + card + "\n色值只用于上色，不画色块和色号\n\n约束：画面不含任何文字或水印。"
+    assert prep.normalize_enhanced({"idea": text}, "image", [])["idea"] == text
 
 
 def test_review_answers_are_normalized():

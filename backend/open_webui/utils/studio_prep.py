@@ -37,7 +37,7 @@ IDEA_MAX_CHARS = 6000
 SETTINGS_MAX_CHARS = 1500
 # what the enhanced request and its notes may take (the video brief travels to the chat whole,
 # at most 8000 characters with its fixed parts)
-ENHANCED_MAX_CHARS = {"video": 3600, "image": 1200}
+ENHANCED_MAX_CHARS = {"video": 3600, "image": 1500}
 NOTES_MAX_CHARS = 1200
 # a revision the user asks for: the script in the box and what to change
 DRAFT_MAX_CHARS = 6000
@@ -281,6 +281,24 @@ def _video_task(limit: int, calm: bool = False) -> str:
 
 
 # a revision: the previous draft and what to change in it (the review's issues, or the user's)
+# 生图's 色卡: the writer's own call for each picture, so this says how to decide, never which colours
+# or roles to use (examples here would come back in every card). The studio shows the #RRGGBB it finds.
+IMAGE_COLOUR_CARD = (
+    "Colour card (色卡): you are this picture's colour director as well. Judge from the picture itself — subject, place, hour, "
+    "light, mood, medium — whether a card would make it look better, and if so what belongs in it. There is no standard set: what "
+    "each colour is for, the exact values and their shares all follow from this picture, and unlike pictures get unlike cards. Nor "
+    "is there a usual number: count the colours this picture truly rests on — two or three for a spare or near-monochrome one, "
+    "eight or more for a crowded, festive one — rather than settling on a habitual five. Write it as a section of its own headed 色卡 before any closing constraints (in a structured template: inside its "
+    "colour part), one colour per line: a role named for what it does in this picture, its #RRGGBB, where it falls, its rough share. "
+    "Only roles the picture really has; unequal shares, with a clear dominant and little of the strongest accent. Close the section "
+    "with one line saying the values only guide the colouring and no swatches or colour codes may be drawn. The rest of the prompt "
+    "must agree with the card and not list the colours again.\n"
+    "The user's own colours come first: a card or colours they gave stay exactly as given, never replaced or joined by a second "
+    "card, and a brand, logo or real thing keeps its true colours. Leave the card out when it would hurt: black-and-white, ink or "
+    "line-only work, a cut-out, or an edit of a reference image that should keep its colours. For a realistic photograph make it a "
+    "loose grading guide rather than flat colours."
+)
+
 REVISE_FROM = {
     "review": "复核意见（逐条落实；与用户原话冲突时以用户原话为准）",
     "user": "用户的修改意见（用户最终拍板：逐条照做，优先于你的其他偏好；只有违背已定设置时才在开头一句说明并按设置做；画风不是已定设置，意见里的画风要求照写）",
@@ -297,7 +315,8 @@ def enhance_messages(kind: str, idea: str, settings: str, *, sources: list[dict]
             "Rewrite the user's prompt for a text-to-image model. Keep the subject and every requirement; add the composition, "
             "camera angle and framing, lighting, color palette, medium / style, key details and mood; put any text that must appear "
             "in the picture in quotes, exactly. With reference images, keep the instructions about them. When the prompt is a "
-            "structured template (sections, fields), keep its structure and refine only its content."
+            "structured template (sections, fields), keep its structure and refine only its content.\n"
+            f"{IMAGE_COLOUR_CARD}"
         )
     rules = (
         f"{task}\nWhen material (web findings or a 精答 / 讨论 conclusion) is given: use facts only from it, put the key facts, "

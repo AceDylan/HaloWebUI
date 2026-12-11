@@ -32,13 +32,13 @@ const dispatch = () => app.$$.ctx[app.$$.props.options].dispatch;
 
 const mount = async (
 	props: Record<string, any> = {},
-	{ teams = false, role = 'admin', models = [] as any[] } = {}
+	{ teams = false, role = 'admin', models = [] as { id: string; original_id?: string }[] } = {}
 ) => {
 	const { writable } = await import('svelte/store');
 	const stores = await import('$lib/stores');
 	stores.config.set({ features: { enable_agent_teams: teams } } as any);
-	stores.user.set({ id: 'u1', role } as any);
-	stores.models.set(models);
+	stores.user.set({ id: 'u1', role } as Parameters<typeof stores.user.set>[0]);
+	stores.models.set(models as Parameters<typeof stores.models.set>[0]);
 	stores.modelsStatus.set('ready');
 	const { default: ModePicker } = await import('./ModePicker.svelte');
 	target = document.createElement('div');

@@ -97,20 +97,20 @@ describe('ModeDock', () => {
 		stores.config.set({
 			features: { enable_agent_teams: true },
 			hermes_agent_model_ids: ['hermes-agent']
-		} as any);
-		stores.user.set({ id: 'u2', role: 'user' } as any);
-		const stationsOf = (target: any) =>
-			[...target.querySelectorAll('[data-halo-dock-station]')].map((el: any) =>
+		});
+		stores.user.set({ id: 'u2', role: 'user' });
+		const stationsOf = (target: Element) =>
+			[...target.querySelectorAll('[data-halo-dock-station]')].map((el) =>
 				el.getAttribute('data-halo-dock-station')
 			);
 
-		stores.models.set([{ id: 'openai.gpt-chat', name: 'gpt-chat' }] as any);
+		stores.models.set([{ id: 'openai.gpt-chat', name: 'gpt-chat' }]);
 		expect(stationsOf(await mount({ current: 'answer' }))).toEqual(['chat', 'answer', 'discuss']);
 
 		stores.models.set([
 			{ id: 'openai.gpt-chat', name: 'gpt-chat' },
 			{ id: 'hermes.hermes-agent', name: 'Hermes', original_id: 'hermes-agent' }
-		] as any);
+		]);
 		expect(stationsOf(await mount({ current: 'answer' }))).toEqual([
 			'chat',
 			'answer',

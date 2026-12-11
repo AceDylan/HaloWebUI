@@ -68,7 +68,7 @@ const mount = async () => {
 describe('TeamsHome without Hermes', () => {
 	it('says so before anything is written and keeps 提交 off', async () => {
 		const { user } = await import('$lib/stores');
-		user.set({ id: 'u2', role: 'user' } as any);
+		user.set({ id: 'u2', role: 'user' } as Parameters<typeof user.set>[0]);
 		api.getTeamsMeta.mockRejectedValue(
 			Object.assign(new Error('你的账号没有可用的 Hermes 连接，不能使用协作台'), { status: 403 })
 		);
@@ -76,12 +76,12 @@ describe('TeamsHome without Hermes', () => {
 		await until(() => !!target.querySelector('[data-teams-no-hermes]'));
 		expect(target.querySelector('[data-teams-no-hermes]')!.textContent).toContain('需要管理员为你开通 Hermes');
 		expect(target.querySelector('[data-runner-summary]')!.textContent).toContain('未开通 Hermes');
-		const goal = target.querySelector('#team-goal') as any;
+		const goal = target.querySelector('#team-goal') as HTMLTextAreaElement;
 		goal.value = '整理家里的照片';
-		goal.dispatchEvent(new (globalThis as any).Event('input', { bubbles: true }));
+		goal.dispatchEvent(new Event('input', { bubbles: true }));
 		await sleep(20);
-		expect((target.querySelector('[data-create-team]') as any).disabled).toBe(true);
-		target.querySelector('form')!.dispatchEvent(new (globalThis as any).Event('submit', { cancelable: true }));
+		expect((target.querySelector('[data-create-team]') as HTMLButtonElement).disabled).toBe(true);
+		target.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
 		await sleep(20);
 		expect(api.createTeam).not.toHaveBeenCalled();
 		user.set(undefined);

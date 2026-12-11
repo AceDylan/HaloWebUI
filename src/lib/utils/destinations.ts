@@ -27,7 +27,7 @@ type ConfigLike =
 	| null
 	| undefined;
 /** The account's model list, or null while it is still loading. */
-type ModelsLike = readonly any[] | null | undefined;
+type ModelsLike = readonly Parameters<typeof isHermesAgentModel>[0][] | null | undefined;
 
 /** The model list once it is known: a list on hand (even while it refreshes), or an empty one the
  *  server confirmed; null while the first load is still on its way or failed. */

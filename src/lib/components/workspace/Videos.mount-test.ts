@@ -670,8 +670,8 @@ describe('Videos', () => {
 
 	it('tells a member without Hermes that the admin has to turn it on', async () => {
 		api.getVideoPage.mockResolvedValue({ items: [], next: null });
-		stores.user.set({ id: 'u2', role: 'user' } as any);
-		stores.models.set([{ id: 'openai.gpt-chat', name: 'gpt-chat' }] as any);
+		stores.user.set({ id: 'u2', role: 'user' });
+		stores.models.set([{ id: 'openai.gpt-chat', name: 'gpt-chat' }]);
 		const target = await mount();
 		await typeIdea(target, '做个片头');
 		expect(target.querySelector('[data-video-start]').disabled).toBe(true);

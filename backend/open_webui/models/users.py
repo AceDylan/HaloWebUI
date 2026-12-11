@@ -459,6 +459,7 @@ class UsersTable:
             from open_webui.models.channels import Channels
             from open_webui.models.folders import Folders
             from open_webui.models.tags import Tags
+            from open_webui.models.mode_drafts import ModeDraft
             from open_webui.models.bookmarks import MessageBookmarks
             from open_webui.models.image_studio import (
                 ImageStudioItems,
@@ -487,6 +488,7 @@ class UsersTable:
 
             with get_db() as db:
                 # Delete User
+                db.query(ModeDraft).filter_by(user_id=id).delete()
                 db.query(User).filter_by(id=id).delete()
                 db.commit()
 

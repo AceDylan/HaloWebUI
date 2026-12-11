@@ -6,7 +6,7 @@ import type { Destination } from './destinations';
 
 export type PaletteItem = {
 	id: string;
-	section: '跳转' | '对话' | '其他端会话' | '用模型开新对话';
+	section: '跳转' | '对话' | '其他端会话' | '成片' | '工作区笔记' | '收藏的回复' | '用模型开新对话';
 	label: string;
 	hint?: string;
 	href?: string;
@@ -15,6 +15,7 @@ export type PaletteItem = {
 	kind?: string | null;
 	/** search hit: open the chat at this message */
 	messageId?: string | null;
+	chatId?: string;
 	archived?: boolean;
 	/** unimported Hermes session (Telegram / QQ / CLI): selecting imports then opens */
 	sessionId?: string | null;
@@ -124,6 +125,7 @@ export const paletteItems = ({
 		seenChatIds.add(chat.id);
 		items.push({
 			id: `chat:${chat.id}`,
+			chatId: chat.id,
 			section: '对话',
 			label: chat.title || '新对话',
 			hint: q && chat.snippet ? chat.snippet : undefined,

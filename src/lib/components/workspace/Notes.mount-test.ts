@@ -4,6 +4,8 @@ import { installDominoDom } from '$lib/test-support/domino-dom';
 
 installDominoDom('http://localhost/workspace/notes');
 
+vi.mock('$app/navigation', () => ({ replaceState: vi.fn() }));
+
 afterEach(() => {
 	vi.unstubAllGlobals();
 	document.body.innerHTML = '';
@@ -139,5 +141,18 @@ it('finds a match outside the preview and appends the next server-filtered page'
 		await vi.waitFor(() => expect(document.body.textContent).toContain('Hit B'));
 		expect(document.body.textContent).toContain('Hit A');
 		expect(button('显示更多匹配')).toBeUndefined();
+	} finally { app.$destroy(); }
+});
+
+
+it('opens a linked note by id without requiring it in the current list', async () => {
+	const { default: Notes } = await import('./Notes.svelte');
+	vi.stubGlobal('fetch', vi.fn(async (url: string) => new Response(JSON.stringify(
+		url.endsWith('/notes/older') ? { id: 'older', title: 'older', content: 'full note' } : []
+	))));
+	const app = new Notes({ target: document.body, props: { linkedItem: 'older' },
+		context: new Map([['i18n', writable({ t: (key: string) => key })]]) });
+	try {
+		await vi.waitFor(() => expect(editor()?.value).toBe('full note'));
 	} finally { app.$destroy(); }
 });

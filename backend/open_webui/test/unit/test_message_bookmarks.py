@@ -78,3 +78,14 @@ def test_a_deleted_chat_drops_out_of_the_list():
 
     assert _run(bookmarks.get_bookmarks(user=user)) == []
     assert _run(bookmarks.delete_bookmark(kept.id, user=user)) is False
+
+
+def test_full_reply_search_returns_the_kept_message_and_visible_hit():
+    owner, other = _user(), _user()
+    chat = _chat(owner.id, "plain title", "<details>hidden-term</details>" + "前" * 900 + "末尾关键词")
+    _run(bookmarks.add_bookmark(bookmarks.BookmarkForm(chat_id=chat, message_id="a1"), user=owner))
+    hits = bookmarks.search_bookmarks("末尾关键词", 6, owner)
+    assert [(b.chat_id, b.message_id) for b in hits] == [(chat, "a1")]
+    assert "末尾关键词" in hits[0].excerpt
+    assert not bookmarks.search_bookmarks("hidden-term", 6, owner)
+    assert not bookmarks.search_bookmarks("末尾关键词", 6, other)

@@ -79,6 +79,7 @@ from open_webui.routers import (
     channels,
     chats,
     bookmarks,
+    mode_drafts,
     folders,
     configs,
     groups,
@@ -1549,6 +1550,7 @@ app.include_router(hub.router, prefix="/api/v1/hub", tags=["hub"])
 app.include_router(vault.router, prefix="/api/v1/vault", tags=["vault"])
 app.include_router(teams.router, prefix="/api/v1/teams", tags=["teams"])
 app.include_router(discussions.router, prefix="/api/v1/discussions", tags=["discussions"])
+app.include_router(mode_drafts.router, prefix="/api/v1/mode-drafts", tags=["drafts"])
 app.include_router(answers.router, prefix="/api/v1/answers", tags=["answers"])
 app.include_router(auto.router, prefix="/api/v1/auto", tags=["auto"])
 app.include_router(remote.router, prefix="/api/v1/remote", tags=["remote"])

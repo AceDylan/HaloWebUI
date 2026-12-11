@@ -19,6 +19,7 @@ export type FormDraft = {
 	background: string;
 	origin: HandoffOrigin | null;
 	files: HandoffFile[];
+	missingFiles?: string[];
 	options: DiscussionOptions & {
 		seats?: SeatDraft[];
 		localInspect?: boolean;

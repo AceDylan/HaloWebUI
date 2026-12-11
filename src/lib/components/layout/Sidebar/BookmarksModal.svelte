@@ -1,11 +1,11 @@
 <script lang="ts">
 	import HaloDialogHeader from '$lib/components/common/HaloDialogHeader.svelte';
 	import dayjs from 'dayjs';
-	import { getContext } from 'svelte';
+	import { getContext, onDestroy } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { toast } from 'svelte-sonner';
 
-	import { getBookmarks, removeBookmark, type MessageBookmark } from '$lib/apis/bookmarks';
+	import { getBookmarks, searchBookmarks, removeBookmark, type MessageBookmark } from '$lib/apis/bookmarks';
 	import {
 		bookmarksState,
 		chatBookmarkIds,
@@ -27,30 +27,36 @@
 	let query = '';
 	let removing: string | null = null;
 
-	const load = async () => {
+	let generation = 0;
+	let timer: ReturnType<typeof setTimeout>;
+	const invalidate = () => {
+		clearTimeout(timer);
+		return ++generation;
+	};
+	const load = (visible: boolean, term: string) => {
+		const seq = invalidate();
+		if (!visible) return;
 		bookmarks = null;
 		error = '';
-		try {
-			bookmarks = await getBookmarks(localStorage.token);
-			bookmarksState.set((bookmarks ?? []).length > 0 ? 'some' : 'none');
-		} catch (e) {
-			bookmarks = [];
-			error = typeof e === 'string' && e ? e : '收藏没有加载出来';
-		}
+		const read = async () => {
+			try {
+				const rows = term ? await searchBookmarks(localStorage.token, term) : await getBookmarks(localStorage.token);
+				if (seq !== generation) return;
+				bookmarks = rows;
+				if (!term) bookmarksState.set(rows.length ? 'some' : 'none');
+			} catch {
+				if (seq !== generation) return;
+				bookmarks = [];
+				error = '收藏没有加载出来';
+			}
+		};
+		if (term) timer = setTimeout(read, 200);
+		else void read();
 	};
-
-	$: if (show) {
-		query = '';
-		void load();
-	}
-
-	$: needle = query.trim().toLowerCase();
-	$: shown = (bookmarks ?? []).filter(
-		(bookmark) =>
-			!needle ||
-			(bookmark.excerpt ?? '').toLowerCase().includes(needle) ||
-			bookmark.chat_title.toLowerCase().includes(needle)
-	);
+	onDestroy(invalidate);
+	$: if (!show) query = '';
+	$: needle = query.trim();
+	$: load(show, needle);
 
 	const open = async (bookmark: MessageBookmark) => {
 		show = false;
@@ -61,12 +67,14 @@
 
 	const remove = async (bookmark: MessageBookmark) => {
 		if (removing) return;
+		const seq = generation;
 		removing = bookmark.id;
 		try {
 			await removeBookmark(localStorage.token, bookmark.id);
-			bookmarks = (bookmarks ?? []).filter((item) => item.id !== bookmark.id);
+			if (seq === generation) bookmarks = (bookmarks ?? []).filter((item) => item.id !== bookmark.id);
+			else if (show) load(show, needle);
 			// the last one gone: 收藏 leaves the user menu
-			if (bookmarks.length === 0) bookmarksState.set('none');
+			if (bookmarks?.length === 0) bookmarksState.set(needle ? 'unknown' : 'none');
 			chatBookmarkIds.update((state) => {
 				if (state.chatId !== bookmark.chat_id) return state;
 				const ids = new Set(state.ids);
@@ -114,16 +122,16 @@
 				{#if bookmarks === null}
 					<div class="flex justify-center py-8"><Spinner className="size-5" /></div>
 				{:else if error}
-					<div class="py-8 text-center text-sm text-gray-500">{error}</div>
-				{:else if bookmarks.length === 0}
+					<div class="py-8 text-center text-sm text-gray-500">{error} <button type="button" class="underline" on:click={() => load(show, needle)}>重试</button></div>
+				{:else if !needle && bookmarks.length === 0}
 					<div class="py-8 text-center text-sm leading-6 text-gray-500 dark:text-gray-400">
 						还没有收藏。<br />在回复下方的「更多」菜单里点「收藏」，好的回答就会留在这里。
 					</div>
-				{:else if shown.length === 0}
+				{:else if bookmarks.length === 0}
 					<div class="py-8 text-center text-sm text-gray-500">{$i18n.t('No results found')}</div>
 				{:else}
 					<div class="flex flex-col gap-0.5 pb-1">
-						{#each shown as bookmark (bookmark.id)}
+						{#each bookmarks as bookmark (bookmark.id)}
 							<div
 								class="group flex items-start gap-2 rounded-xl px-3 py-2 transition hover:bg-gray-50 dark:hover:bg-gray-850"
 								data-halo-bookmark={bookmark.id}
@@ -156,7 +164,7 @@
 								</button>
 								<button
 									type="button"
-									class="shrink-0 rounded-lg px-2 py-1 text-xs text-gray-400 opacity-100 transition hover:bg-gray-100 hover:text-gray-700 disabled:opacity-40 sm:opacity-0 sm:group-hover:opacity-100 sm:focus:opacity-100 dark:hover:bg-gray-800 dark:hover:text-gray-200"
+									class="halo-touch-reveal shrink-0 rounded-lg px-2 py-1 text-xs text-gray-400 opacity-100 transition hover:bg-gray-100 hover:text-gray-700 disabled:opacity-40 sm:opacity-0 sm:group-hover:opacity-100 sm:focus:opacity-100 dark:hover:bg-gray-800 dark:hover:text-gray-200"
 									disabled={removing === bookmark.id}
 									aria-label="取消收藏"
 									on:click={() => remove(bookmark)}>取消收藏</button

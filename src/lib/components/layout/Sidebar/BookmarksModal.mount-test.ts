@@ -12,6 +12,7 @@ vi.mock('svelte-sonner', () => ({
 vi.mock('$app/navigation', () => ({ goto: vi.fn(async () => {}) }));
 vi.mock('$lib/apis/bookmarks', () => ({
 	getBookmarks: vi.fn(),
+	searchBookmarks: vi.fn(),
 	removeBookmark: vi.fn()
 }));
 
@@ -115,6 +116,7 @@ describe('收藏', () => {
 		await openDialog();
 
 		const input = document.body.querySelector('input') as any;
+		api.searchBookmarks.mockResolvedValue([KEPT[1]]);
 		input.value = '6379';
 		input.dispatchEvent(new (window as any).Event('input'));
 

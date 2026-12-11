@@ -75,6 +75,23 @@ const mount = async () => {
 };
 
 describe('TaskInboxModal', () => {
+	it('keeps the current history when loading more fails, and retries the same window', async () => {
+		const row = (id: string) => ({ id, bucket: 'ended', source: 'web', kind: 'team', title: id, status: 'done' });
+		const first = { days: 7, attention: [], running: [], ended: [row('first')], counts: { attention: 0, running: 0, ended: 1 }, has_more_ended: true };
+		api.getTaskInbox.mockResolvedValueOnce(first).mockRejectedValueOnce(new Error('offline'))
+			.mockResolvedValueOnce({ ...first, ended: [row('first'), row('older')], has_more_ended: false });
+		await mount();
+		const more = () => document.querySelector<HTMLButtonElement>('[data-inbox-more]');
+		await until(() => !!more());
+		more()!.click();
+		await until(() => !!more()?.textContent?.includes('重试'));
+		expect(document.body.textContent).toContain('first');
+		more()!.click();
+		await until(() => !more());
+		expect(document.body.textContent).toContain('older');
+		expect(api.getTaskInbox.mock.calls.map((call: unknown[]) => call[2])).toEqual([1, 2, 2]);
+	});
+
 	it('auto-selects attention tab, shows explicit recovery cues, and imports Telegram sessions on click', async () => {
 		const now = Math.floor(Date.now() / 1000);
 		api.getTaskInbox.mockResolvedValue({

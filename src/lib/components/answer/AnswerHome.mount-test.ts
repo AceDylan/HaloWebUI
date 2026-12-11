@@ -22,6 +22,10 @@ const api = vi.hoisted(() => ({
 vi.mock('$lib/apis/answers', () => api);
 const files = vi.hoisted(() => ({ uploadFileReliably: vi.fn(), uploadErrorText: (e: any) => e.message }));
 vi.mock('$lib/utils/reliable-upload', () => files);
+const account = vi.hoisted(() => ({
+	getDraft: vi.fn(), saveDraft: vi.fn(), forgetDraft: vi.fn()
+}));
+vi.mock('$lib/apis/mode-drafts', () => account);
 const nav = vi.hoisted(() => ({ goto: vi.fn(), replaceState: vi.fn() }));
 vi.mock('$app/navigation', () => nav);
 const toasts = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() }));
@@ -50,6 +54,7 @@ beforeEach(() => {
 	Object.values(toasts).forEach((fn: any) => fn.mockReset());
 	nav.goto.mockReset();
 	files.uploadFileReliably.mockReset();
+	account.getDraft.mockResolvedValue(null);
 	localStorage.removeItem('halo.answer.last');
 	sessionStorage.removeItem('halo.handoff');
 	localStorage.token = 't';
@@ -349,5 +354,24 @@ it('restores only the owner’s unsent answer form; never auto-starts or resurre
 	await until(() => nav.goto.mock.calls.length > 0);
 	expect(sessionStorage.getItem(key)).toBeNull(); app.$destroy(); target=await mount();
 	expect((target.querySelector('#answer-question') as HTMLTextAreaElement).value).toBe('');
+	stores.user.set(undefined);
+});
+
+
+it('restores an account snapshot only on demand and blocks submission with a missing upload', async () => {
+	stores.user.set({ id: 'second-device', role: 'user' });
+	account.getDraft.mockResolvedValue({ revision: 'r1', missing_files: ['gone'], draft: {
+		question: '跨设备继续', background: '保留背景', origin: null,
+		files: [{ id: 'gone', name: '素材.txt', type: 'file' }], options: { research: true }
+	} });
+	const target = await mount();
+	const resume = () => Array.from(target.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent?.includes('继续账号草稿'));
+	await until(() => !!resume());
+	expect((target.querySelector('#answer-question') as HTMLTextAreaElement).value).toBe('');
+	resume()!.click();
+	await until(() => (target.querySelector('#answer-question') as HTMLTextAreaElement).value === '跨设备继续');
+	submit(target);
+	expect(api.createAnswer).not.toHaveBeenCalled();
+	expect(target.textContent).toContain('附件已失效');
 	stores.user.set(undefined);
 });

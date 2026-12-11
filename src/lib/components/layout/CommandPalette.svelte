@@ -4,6 +4,9 @@
 	import { toast } from 'svelte-sonner';
 	import { formatError } from '$lib/utils/format-error';
 
+	import { getVideoPage } from '$lib/apis/video-studio';
+	import { searchNotes } from '$lib/apis/notes';
+	import { searchBookmarks } from '$lib/apis/bookmarks';
 	import { getChatList, getChatListBySearchText } from '$lib/apis/chats';
 	import { importHermesSession, searchHermesSessionPage } from '$lib/apis/hermes';
 	import {
@@ -45,10 +48,15 @@
 	let index = 0;
 	let input: HTMLInputElement | null = null;
 	let hits: PaletteChat[] | null = null;
-	const sources = ['chats', 'hermes'] as const;
+	const sources = ['chats', 'hermes', 'videos', 'notes', 'bookmarks'] as const;
+	const sourceLabel = { chats: '对话', hermes: '其他端会话', videos: '成片', notes: '工作区笔记', bookmarks: '收藏的回复' };
 	type Source = typeof sources[number];
 	type State = 'idle' | 'loading' | 'ready' | 'failed';
-	let sourceState: Record<Source, State> = { chats: 'idle', hermes: 'idle' };
+	const states = (state: State): Record<Source, State> => ({
+		chats: state, hermes: state, videos: state, notes: state, bookmarks: state
+	});
+	let sourceState = states('idle');
+	let workspaceHits: Partial<Record<Source, PaletteItem[]>> = {};
 	let remoteSessions: PaletteRemoteSession[] | null = null;
 	let unavailableChannels: string[] = [];
 	let importingSessionId: string | null = null;
@@ -106,6 +114,25 @@
 				if (seq !== searchSeq) return;
 				if (!Array.isArray(found)) throw new Error('Invalid search response');
 				hits = found;
+			} else if (source === 'videos' || source === 'notes' || source === 'bookmarks') {
+				let rows: PaletteItem[];
+				if (source === 'videos') {
+					const { items } = await getVideoPage(localStorage.token, { q, limit: 6 });
+					rows = items.map(v => ({ id: 'video:' + v.id, section: '成片',
+						label: v.chatTitle || v.runTitle || v.title || v.name, hint: v.name,
+						href: '/workspace/videos?tab=library&item=' + encodeURIComponent(v.id) }));
+				} else if (source === 'notes') {
+					const { items } = await searchNotes(localStorage.token, q, 0, 'updated', 6);
+					rows = items.map(n => ({ id: 'note:' + n.id, section: '工作区笔记',
+						label: n.title, hint: n.content, href: '/workspace/notes?item=' + encodeURIComponent(n.id) }));
+				} else {
+					const found = await searchBookmarks(localStorage.token, q, 6);
+					rows = found.map(b => ({ id: 'bookmark:' + b.id, section: '收藏的回复',
+						label: b.chat_title, hint: b.excerpt || '', chatId: b.chat_id, messageId: b.message_id,
+						href: '/c/' + encodeURIComponent(b.chat_id) }));
+				}
+				if (seq !== searchSeq) return;
+				workspaceHits = { ...workspaceHits, [source]: rows };
 			} else {
 				const found = await searchHermesSessionPage(localStorage.token, q, { limit: 6, includeImported: false });
 				if (seq !== searchSeq) return;
@@ -129,23 +156,23 @@
 			void loadSource(source, query.trim(), searchSeq);
 		}
 	};
-	const search = (text: string, visible: boolean) => {
+	const search = (text: string, visible: boolean, owner?: string) => {
 		cancelSearch();
 		hits = null;
 		remoteSessions = null;
 		unavailableChannels = [];
 		const q = text.trim();
-		const active = visible && !!q;
-		sourceState = { chats: active ? 'loading' : 'idle', hermes: active ? 'loading' : 'idle' };
+		workspaceHits = {};
+		const active = visible && !!q && !!owner;
+		sourceState = states(active ? 'loading' : 'idle');
 		if (!active) return;
 		const seq = searchSeq;
 		searchTimer = setTimeout(() => {
 			searchTimer = null;
-			void loadSource('chats', q, seq);
-			void loadSource('hermes', q, seq);
+			for (const source of sources) void loadSource(source, q, seq);
 		}, 200);
 	};
-	$: search(query, $showCommandPalette);
+	$: search(query, $showCommandPalette, $user?.id);
 
 	$: items = paletteItems({
 		query,
@@ -156,7 +183,7 @@
 		remoteSessions,
 		models: ($models ?? []) as any[],
 		bookmarks: $bookmarksState === 'some'
-	});
+	}).concat(workspaceHits.videos ?? [], workspaceHits.notes ?? [], workspaceHits.bookmarks ?? []);
 	$: if (index >= items.length) index = Math.max(0, items.length - 1);
 
 	const choose = async (item: PaletteItem | undefined) => {
@@ -188,8 +215,8 @@
 		if (item.open === 'inbox') return showTaskInbox.set(true);
 		if (item.open === 'bookmarks') return showBookmarks.set(true);
 		if (item.open === 'archived') return showArchivedChats.set(true);
-		if (item.messageId) {
-			pendingMessageReveal.set({ chatId: item.id.slice('chat:'.length), messageId: item.messageId });
+		if (item.messageId && item.chatId) {
+			pendingMessageReveal.set({ chatId: item.chatId, messageId: item.messageId });
 		}
 		if (item.href) await goto(item.href);
 	};
@@ -212,6 +239,9 @@
 
 	const iconOf = (item: PaletteItem) => {
 		if (item.section === '对话') return item.kind === 'discuss' || item.kind === 'discuss_dispatch' ? 'discuss' : 'chat';
+		if (item.section === '成片') return 'video';
+		if (item.section === '工作区笔记') return 'prompts';
+		if (item.section === '收藏的回复') return 'chat';
 		if (item.section === '其他端会话') return 'chat';
 		if (item.section === '用模型开新对话') return 'chat';
 		const key = item.id.slice('go:'.length);
@@ -242,7 +272,7 @@
 					bind:value={query}
 					on:keydown={onKeydown}
 					class="min-w-0 flex-1 bg-transparent text-[15px] text-gray-900 outline-hidden placeholder:text-gray-400 dark:text-gray-100"
-					placeholder="搜网页 / Telegram / QQ 会话、去哪个页面、用哪个模型开新对话…"
+					placeholder="搜对话、成片、笔记、收藏，或跳转页面…"
 					role="combobox"
 					aria-expanded="true"
 					aria-controls="command-palette-list"
@@ -287,7 +317,7 @@
 							<span class="block truncate text-gray-900 dark:text-gray-100">{item.label}</span>
 							{#if item.hint}
 								<span class="block truncate text-xs text-gray-500 dark:text-gray-400">
-									{#if item.section === '对话' || item.section === '其他端会话'}
+									{#if item.section !== '跳转' && item.section !== '用模型开新对话'}
 										{#each snippetParts(item.hint, query) as piece}{#if piece.match}<mark
 													class="rounded-sm bg-amber-200/70 px-px text-gray-900 dark:bg-amber-400/30 dark:text-amber-100"
 													>{piece.text}</mark
@@ -319,19 +349,19 @@
 						{/if}
 					</li>
 				{:else}
-					{#if !query.trim() || (sourceState.chats === 'ready' && sourceState.hermes === 'ready')}
+					{#if !query.trim() || sources.every(s => sourceState[s] === 'ready')}
 						<li class="px-3 py-6 text-center text-sm text-gray-500 dark:text-gray-400" role="presentation">没有找到</li>
 					{/if}
 				{/each}
 			</ul>
-			{#if query.trim() && (sourceState.chats !== 'ready' || sourceState.hermes !== 'ready')}
+			{#if query.trim() && sources.some(s => sourceState[s] !== 'ready')}
 				<div class="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2 text-xs text-gray-500 dark:text-gray-400" role="status" aria-live="polite">
 					{#each sources as source}
 						{#if sourceState[source] === 'loading'}
-							<span>{source === 'chats' ? '对话' : '其他端会话'}搜索中…</span>
+							<span>{sourceLabel[source]}搜索中…</span>
 						{:else if sourceState[source] === 'failed'}
-							<span>{source === 'hermes' && unavailableChannels.length ? unavailableChannels.map((s) => REMOTE_SOURCE_LABEL[s]).join('、') + ' 暂不可用。' : (source === 'chats' ? '对话' : '其他端会话') + '搜索失败。'}
-								<button type="button" class="rounded-full px-2 py-0.5 text-xs font-medium text-gray-700 transition hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-gray-850" data-search-retry={source} aria-label={'重试' + (source === 'chats' ? '对话' : '其他端会话') + '搜索'} on:click={() => retrySource(source)}>重试</button>
+							<span>{source === 'hermes' && unavailableChannels.length ? unavailableChannels.map((s) => REMOTE_SOURCE_LABEL[s]).join('、') + ' 暂不可用。' : sourceLabel[source] + '搜索失败。'}
+								<button type="button" class="rounded-full px-2 py-0.5 text-xs font-medium text-gray-700 transition hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-gray-850" data-search-retry={source} aria-label={'重试' + sourceLabel[source] + '搜索'} on:click={() => retrySource(source)}>重试</button>
 							</span>
 						{/if}
 					{/each}

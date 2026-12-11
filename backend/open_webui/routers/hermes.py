@@ -241,11 +241,12 @@ async def get_active_hermes_runs(user=Depends(get_verified_user)):
 async def get_hermes_task_inbox(
     request: Request,
     days: int = Query(INBOX_DEFAULT_DAYS, ge=1, le=INBOX_MAX_DAYS),
+    ended_page: int = Query(1, ge=1, le=250),
     user=Depends(get_verified_user),
 ):
     """Unified Task Inbox: attention (waiting on user), running, and recently ended tasks
     across web workbenches, background runners, and Telegram/QQ Hermes sessions."""
-    return await get_task_inbox(request, user, days=days)
+    return await get_task_inbox(request, user, days=days, ended_page=ended_page)
 
 
 class TaskInboxRemoveForm(BaseModel):

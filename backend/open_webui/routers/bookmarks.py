@@ -4,7 +4,7 @@ import logging
 import re
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel
 
 from open_webui.env import SRC_LOG_LEVELS
@@ -29,7 +29,7 @@ _TAG_RE = re.compile(r"<[^>\n]{1,500}>")
 _WS_RE = re.compile(r"\s+")
 
 
-def message_excerpt(content) -> str:
+def message_text(content) -> str:
     if isinstance(content, list):
         content = " ".join(
             str(part.get("text") or "")
@@ -38,13 +38,40 @@ def message_excerpt(content) -> str:
         )
     text = _DETAILS_RE.sub(" ", str(content or ""))
     text = _IMAGE_RE.sub("[图片]", text)
-    text = _WS_RE.sub(" ", _TAG_RE.sub(" ", text)).strip()
+    return _WS_RE.sub(" ", _TAG_RE.sub(" ", text)).strip()
+
+
+def message_excerpt(content) -> str:
+    text = message_text(content)
     return text if len(text) <= EXCERPT_CHARS else text[:EXCERPT_CHARS].rstrip() + "…"
 
 
 @router.get("/", response_model=list[MessageBookmarkListItem])
 async def get_bookmarks(user=Depends(get_verified_user)):
     return MessageBookmarks.get_list(user.id)
+
+
+@router.get("/search", response_model=list[MessageBookmarkListItem])
+def search_bookmarks(q: str = Query(min_length=1, max_length=512), limit: Optional[int] = Query(None, ge=1, le=100),
+                     user=Depends(get_verified_user)):
+    needle = q.strip()
+    if not needle:
+        return []
+    pattern = re.compile(re.escape(needle), re.I)
+    found = []
+    for item, message in MessageBookmarks.iter_kept_messages(user.id):
+        body = message_text(message.get("content")) if isinstance(message, dict) else item.excerpt or ""
+        match = pattern.search(body)
+        if match:
+            start = max(0, match.start() - 70)
+            end = max(start + EXCERPT_CHARS, match.end())
+            item.excerpt = ("…" if start else "") + body[start:end] + ("…" if end < len(body) else "")
+        elif not pattern.search(item.chat_title):
+            continue
+        found.append(item)
+        if limit and len(found) == limit:
+            break
+    return found
 
 
 @router.get("/chat/{chat_id}", response_model=list[str])

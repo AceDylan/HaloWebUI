@@ -219,6 +219,7 @@ export type InboxSource = 'telegram' | 'qqbot' | 'runner';
 export type InboxSourceStatus = 'ok' | 'unavailable' | 'not_configured' | 'not_applicable';
 export type TaskInboxResponse = {
 	/** Absent on older backends. Counts still refer only to returned items. */
+	has_more_ended?: boolean;
 	source_status?: Partial<Record<InboxSource, InboxSourceStatus>>;
 	days: number;
 	attention: TaskInboxItem[];
@@ -231,8 +232,8 @@ export type TaskInboxResponse = {
  * Unified Task Inbox: waiting-for-user, running, and recently ended tasks across web workbenches,
  * background runners, and Telegram/QQ Hermes sessions.
  */
-export const getTaskInbox = async (token: string, days = 7): Promise<TaskInboxResponse> => {
-	const res = await fetch(`${WEBUI_API_BASE_URL}/hermes/inbox?days=${days}`, {
+export const getTaskInbox = async (token: string, days = 7, endedPage = 1): Promise<TaskInboxResponse> => {
+	const res = await fetch(`${WEBUI_API_BASE_URL}/hermes/inbox?days=${days}&ended_page=${endedPage}`, {
 		method: 'GET',
 		cache: 'no-store',
 		headers: jsonHeaders(token)
@@ -251,6 +252,7 @@ export const getTaskInbox = async (token: string, days = 7): Promise<TaskInboxRe
 	return {
 		days: typeof data?.days === 'number' ? data.days : days,
 		source_status: data?.source_status,
+		has_more_ended: data.has_more_ended === true,
 		attention,
 		running,
 		ended,

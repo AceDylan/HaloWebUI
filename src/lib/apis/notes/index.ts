@@ -74,8 +74,9 @@ export const deleteNoteById = async (token: string, noteId: string) => {
 	return res;
 };
 
-export async function searchNotes(token: string, query: string, offset: number, sort: string) {
+export async function searchNotes(token: string, query: string, offset: number, sort: string, limit?: number) {
 	const params = new URLSearchParams({ q: query, offset: String(offset), sort });
+	if (limit) params.set('limit', String(limit));
 	const res = await fetch(`${WEBUI_API_BASE_URL}/notes/search?${params}`, {
 		headers: { Accept: 'application/json', authorization: `Bearer ${token}` }
 	});

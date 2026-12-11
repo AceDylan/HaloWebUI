@@ -60,9 +60,11 @@ class AutoRoutesTable:
         with get_db() as db:
             return _dict(db.query(AutoRoute).filter_by(user_id=user_id, mode=mode, target_id=target_id).first())
 
-    def page(self, user_id, offset=0, limit=30, *, before=None, query="", mode=None):
+    def page(self, user_id, offset=0, limit=30, *, before=None, query="", mode=None, since_updated=None):
         with get_db() as db:
             stmt = db.query(AutoRoute).filter_by(user_id=user_id)
+            if since_updated is not None:
+                stmt = stmt.filter(AutoRoute.updated_at >= since_updated)
             if before:
                 stamp, id = before
                 stmt = stmt.filter(or_(AutoRoute.created_at < stamp,

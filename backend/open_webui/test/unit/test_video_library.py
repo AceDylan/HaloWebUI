@@ -86,6 +86,9 @@ def test_the_library_comes_a_page_at_a_time_with_titles_and_search():
     found = client.get("/api/v1/video-studio/items?q=CLIP-0").json()
     assert [item["data"]["name"] for item in found["items"]] == ["clip-0.mp4"]
     assert found["next"] is None
+    item_id = found["items"][0]["id"]
+    assert client.get("/api/v1/video-studio/items", params={"item_id": item_id}).json()["items"] == found["items"]
+    assert _client("vid-eve").get("/api/v1/video-studio/items", params={"item_id": item_id}).json()["items"] == []
     # someone else's library is their own
     assert _client("vid-eve").get("/api/v1/video-studio/items").json()["items"] == []
 

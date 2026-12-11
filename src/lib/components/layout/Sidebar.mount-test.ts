@@ -197,6 +197,26 @@ afterEach(() => {
 	document.body.innerHTML = '';
 });
 
+it('keeps the latest sidebar search when an older request finishes after it', async () => {
+	const root = await mountSidebar({ width: 1440, height: 900 });
+	const input = root.querySelector('#chat-search input') as HTMLInputElement;
+	let finishOld: (rows: unknown[]) => void = () => {};
+	chatsApi.getChatListBySearchText.mockImplementation((_token: string, query: string) =>
+		query === '旧词' ? new Promise(resolve => { finishOld = resolve; }) : Promise.resolve([{ id: 'latest', title: '新结果' }]));
+	const type = (value: string) => {
+		input.value = value;
+		input.dispatchEvent(new Event('input', { bubbles: true }));
+	};
+	type('旧词');
+	await vi.waitFor(() => expect(chatsApi.getChatListBySearchText).toHaveBeenCalledWith('test-token', '旧词'));
+	type('新词');
+	await vi.waitFor(() => expect(root.textContent).toContain('新结果'));
+	finishOld([{ id: 'stale', title: '过时结果' }]);
+	await sleep();
+	expect(root.textContent).toContain('新结果');
+	expect(root.textContent).not.toContain('过时结果');
+});
+
 describe('Sidebar responsive layout (Fold6 / tablet / desktop)', () => {
 	it('keeps the rail in a 640px Hub window even when the chat uses its mobile controls', async () => {
 		const root = await mountSidebar({ width: 640, height: 835, isMobile: true });

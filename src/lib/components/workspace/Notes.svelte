@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { consumeWorkspaceItem } from './search-link';
+	export let linkedItem = '';
 	import { toast } from 'svelte-sonner';
 	import { formatError } from '$lib/utils/format-error';
 	import { onMount, onDestroy, getContext } from 'svelte';
@@ -35,7 +37,6 @@
 	let showEditor = false;
 	let editingNote: any = null;
 	let noteForm: any = { title: '', content: '' };
-	let openingNoteId = '';
 
 	let showDeleteConfirm = false;
 	let deletingNoteId = '';
@@ -347,11 +348,15 @@
 	};
 
 	const openEditModal = async (note: { id: string }) => {
-		if (openingNoteId) return;
-		openingNoteId = note.id;
+		if (showEditor) {
+			if (editingNote?.id === note.id) return;
+			closeEditor();
+			if (showEditor) return;
+		}
+		const session = ++editorSession;
 		try {
 			const fullNote = await fetchFullNote(note);
-			editorSession++;
+			if (!ready || session !== editorSession) return;
 			conflict = null;
 			editingNote = fullNote;
 			noteForm = {
@@ -363,10 +368,17 @@
 			joinNoteRoom(fullNote.id);
 		} catch (err) {
 			toast.error(formatError(err));
-		} finally {
-			openingNoteId = '';
 		}
 	};
+
+	let requestedNote = '';
+	const openLinkedNote = async (id: string) => {
+		requestedNote = id;
+		await openEditModal({ id });
+		if (ready && linkedItem === id) consumeWorkspaceItem(id);
+	};
+	$: if (!linkedItem) requestedNote = '';
+	else if (ready && linkedItem !== requestedNote) void openLinkedNote(linkedItem);
 
 	const saveNote = async () => {
 		if (savingNote || conflict) return;

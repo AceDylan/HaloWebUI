@@ -553,7 +553,8 @@
 	};
 
 	const loadChatList = async () => {
-		listGeneration += 1;
+		const generation = ++listGeneration;
+		chatListLoading = false;
 		const metadata = Promise.allSettled([
 			getAllTags(localStorage.token).then((rows) => tags.set(rows)),
 			getPinnedChatList(localStorage.token).then((rows) => pinnedChats.set(rows)),
@@ -574,6 +575,7 @@
 			});
 		}
 
+		if (generation !== listGeneration) return;
 		await chats.set(promoteChatToTop($chatListRefreshTarget, nextChats));
 
 		// Enable pagination
@@ -607,10 +609,7 @@
 		}
 
 		// the list started over meanwhile (another filter): this page belongs to the old one
-		if (generation !== listGeneration) {
-			chatListLoading = false;
-			return;
-		}
+		if (generation !== listGeneration) return;
 
 		// once the bottom of the list has been reached (no results) there is no need to continue querying
 		allChatsLoaded = newChatList.length === 0;
@@ -675,28 +674,34 @@
 		await initChatList();
 	};
 
-	const searchDebounceHandler = async () => {
-		console.log('search', search);
+	let searchFailed = false;
+	const searchDebounceHandler = () => {
+		const generation = ++listGeneration;
+		const query = search;
+		chatListLoading = false;
+		searchFailed = false;
 		chats.set(null);
-
-		if (searchDebounceTimeout) {
-			clearTimeout(searchDebounceTimeout);
-		}
-
-		if (search === '') {
-			await initChatList();
+		if (searchDebounceTimeout) clearTimeout(searchDebounceTimeout);
+		if (!query) {
+			void initChatList();
 			return;
-		} else {
-			searchDebounceTimeout = setTimeout(async () => {
-				allChatsLoaded = false;
-				currentChatPage.set(1);
-				await chats.set(await getChatListBySearchText(localStorage.token, search));
-
-				if ($chats.length === 0) {
-					tags.set(await getAllTags(localStorage.token));
-				}
-			}, 1000);
 		}
+		searchDebounceTimeout = setTimeout(async () => {
+			if (generation !== listGeneration) return;
+			allChatsLoaded = false;
+			currentChatPage.set(1);
+			try {
+				const rows = await getChatListBySearchText(localStorage.token, query);
+				if (generation !== listGeneration) return;
+				allChatsLoaded = rows.length === 0;
+				chats.set(rows);
+			} catch {
+				if (generation !== listGeneration) return;
+				allChatsLoaded = true;
+				searchFailed = true;
+				chats.set([]);
+			}
+		}, 200);
 	};
 
 	$: if (typeof localStorage !== 'undefined') {
@@ -923,6 +928,8 @@
 	});
 
 	onDestroy(() => {
+		listGeneration++;
+		clearTimeout(searchDebounceTimeout);
 		clearPeekTimer();
 		unsubscribeMobile?.();
 		unsubscribeMobile = null;
@@ -1629,7 +1636,7 @@
 
 								{#if search && $chats.length === 0}
 									<div class="px-3 py-2 text-xs text-gray-500 dark:text-gray-400">
-										{$i18n.t('No chats found')}
+										{#if searchFailed}<button type="button" class="underline" on:click={searchDebounceHandler}>搜索失败，重试</button>{:else}{$i18n.t('No chats found')}{/if}
 									</div>
 								{:else if listKind && listedCount === 0}
 									<div

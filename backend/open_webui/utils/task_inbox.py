@@ -210,12 +210,36 @@ def _chat_summaries(chat_ids: set[str], user_id: str) -> dict[str, dict]:
     return out
 
 
-def _collect_local(user_id: str, days: int, now: float) -> tuple[list[dict], list[dict], list[dict], set[str]]:
+class HistoryWindow:
+    """Bound history reads per source as the reader asks for a wider window."""
+    def __init__(self, page: int):
+        self.page = page
+        self.limit = page * MAX_ENDED_ITEMS
+        self.more = False
+
+    def sample(self, rows, limit):
+        self.more |= len(rows) > limit
+        return rows[:limit]
+
+    def pages(self, fetch):
+        cursor = None
+        read = 0
+        while read < self.limit:
+            size = min(30, self.limit - read)
+            rows, cursor = fetch(cursor, size)
+            yield from rows
+            if cursor is None:
+                return
+            # A page can contain rows discarded by its source (e.g. old video metadata).
+            read += size
+        self.more = True
+
+
+async def _collect_local(user_id: str, days: int, now: float, history: HistoryWindow) -> tuple[list[dict], list[dict], list[dict], set[str]]:
     """Collect attention, running, and ended items from local memory & SQLite DB."""
     from open_webui.tasks import hermes_task_for_message
     from open_webui.utils.hermes_agent import list_active_runs
     from open_webui.utils.hermes_runner_progress import list_runner_progress
-    from open_webui.utils.hermes_unread import list_unread_chat_ids
     from open_webui.utils.work_activity import list_work
 
     since = now - days * 86400
@@ -346,9 +370,18 @@ def _collect_local(user_id: str, days: int, now: float) -> tuple[list[dict], lis
     except Exception:
         log.debug("task_inbox: list_work failed", exc_info=True)
 
+    await asyncio.to_thread(_collect_history, user_id, since, now, history, claim, attention, ended)
+    return attention, running, ended, active_run_ids
+
+
+def _collect_history(user_id, since, now, history, claim, attention, ended):
+    """Only database-backed records run off the event loop; live run registries stay on it."""
+    from open_webui.utils.hermes_unread import list_unread_chat_ids
+
     # 4. Unread finished Hermes chats (go to top of ended, with unread=True)
     try:
-        unread_ids = list_unread_chat_ids(user_id, limit=30)
+        unread_limit = 30 if history.page == 1 else history.limit
+        unread_ids = history.sample(list_unread_chat_ids(user_id, limit=unread_limit + 1), unread_limit)
         unread_meta = _chat_summaries(set(unread_ids), user_id)
         for cid in unread_ids:
             if not claim(f"unread:{cid}", cid):
@@ -376,7 +409,15 @@ def _collect_local(user_id: str, days: int, now: float) -> tuple[list[dict], lis
     try:
         from open_webui.models.agent_teams import AgentTeams, bucket_of
 
-        for team in AgentTeams.list_for_user(user_id, limit=25):
+        def team_page(before, size):
+            rows, more = AgentTeams.page_for_user(user_id, limit=size, before=before)
+            last = rows[-1] if rows and more else None
+            return rows, (last.updated_at, last.id) if last and last.updated_at >= since else None
+
+        teams = (history.sample([team for team in AgentTeams.list_for_user(user_id, limit=26)
+                                 if team.updated_at >= since], 25) if history.page == 1
+                 else history.pages(team_page))
+        for team in teams:
             ts = _epoch(team.finished_at or team.updated_at or team.created_at)
             if ts < since:
                 continue
@@ -417,9 +458,18 @@ def _collect_local(user_id: str, days: int, now: float) -> tuple[list[dict], lis
 
     # 6. Recent 视频任务 (replied → attention; done / failed / stopped → ended)
     try:
-        from open_webui.utils.video_tasks import list_tasks as list_video_tasks
+        from open_webui.utils.video_tasks import task_page
 
-        for task in list_video_tasks(user_id, limit=15, since=int(since)):
+        def video_page(before, size):
+            result = task_page(user_id, size, before=before, since=int(since))
+            return result["items"], result["next"]
+
+        if history.page == 1:
+            tasks, next_video = video_page(None, 15)
+            history.more |= next_video is not None
+        else:
+            tasks = history.pages(video_page)
+        for task in tasks:
             cid = task.get("chatId")
             state = task.get("state")
             if state in ("running", "background"):
@@ -472,7 +522,16 @@ def _collect_local(user_id: str, days: int, now: float) -> tuple[list[dict], lis
             ("answer_desk", "answer", "/answer/", "精答"),
             ("discussion_room", "discuss", "/discuss/", "讨论"),
         ):
-            rows, _ = Chats.page_chats_with_meta_key(user_id, meta_key, limit=12)
+            def mode_page(before, size):
+                rows, more = Chats.page_chats_with_meta_key(user_id, meta_key, limit=size, before=before)
+                last = rows[-1] if rows and more else None
+                return rows, (last["updated_at"], last["id"]) if last and last["updated_at"] >= since else None
+
+            if history.page == 1:
+                rows, more = Chats.page_chats_with_meta_key(user_id, meta_key, limit=12)
+                history.more |= more
+            else:
+                rows = history.pages(mode_page)
             for row in rows:
                 cid = row["id"]
                 ts = _epoch(row.get("updated_at") or row.get("created_at"))
@@ -527,7 +586,8 @@ def _collect_local(user_id: str, days: int, now: float) -> tuple[list[dict], lis
     try:
         from open_webui.models.auto_routes import AutoRoutes
 
-        for route in AutoRoutes.page(user_id, limit=10):
+        route_limit = 10 if history.page == 1 else history.limit
+        for route in history.sample(AutoRoutes.page(user_id, limit=route_limit + 1, since_updated=int(since)), route_limit):
             ts = _epoch(route.get("updated_at") or route.get("created_at"))
             if ts < since:
                 continue
@@ -557,8 +617,6 @@ def _collect_local(user_id: str, days: int, now: float) -> tuple[list[dict], lis
             })
     except Exception:
         log.debug("task_inbox: auto_routes failed", exc_info=True)
-
-    return attention, running, ended, active_run_ids
 
 
 def _resolve_runner_title(run: dict, runs_by_id: dict[str, dict]) -> str:
@@ -650,7 +708,7 @@ def _is_dismissed(item: dict, dismissed: dict[str, float]) -> bool:
 
 
 async def _collect_upstream_hermes(
-    request, user, days: int, since: float, now: float, active_run_ids: set[str], seen_chat_ids: set[str]
+    request, user, days: int, since: float, now: float, active_run_ids: set[str], seen_chat_ids: set[str], history: HistoryWindow
 ) -> tuple[list[dict], list[dict], list[dict], dict[str, str]]:
     """Fetch cross-channel Telegram/QQ sessions and (for admins) runner runs from Hermes.
 
@@ -679,9 +737,30 @@ async def _collect_upstream_hermes(
         except Exception:
             return [], "unavailable"
 
+    async def session_window(source):
+        rows = []
+        offset = 0
+        budget = 12 if history.page == 1 else history.limit
+        while len(rows) < budget:
+            page = await list_sessions(request, user, source=source, limit=min(100, budget - len(rows)), offset=offset)
+            batch = page["sessions"]
+            rows.extend(batch)
+            # Hermes returns sessions newest first, with pinned exceptions on its first page.
+            if batch and all(0 < _epoch(r.get("last_active") or r.get("started_at")) < since for r in batch):
+                break
+            if not page.get("has_more"):
+                break
+            next_offset = page["next_offset"]
+            if next_offset <= offset:
+                raise ValueError("Invalid session cursor")
+            offset = next_offset
+            if len(rows) >= budget:
+                history.more = True
+        return {"sessions": rows}
+
     tg, qq, runners = await asyncio.gather(
-        bounded(list_sessions(request, user, source="telegram", limit=12, offset=0), "sessions"),
-        bounded(list_sessions(request, user, source="qqbot", limit=12, offset=0), "sessions"),
+        bounded(session_window("telegram"), "sessions"),
+        bounded(session_window("qqbot"), "sessions"),
         bounded(hermes_jobs.runner_stats(request, user, days=days)
                 if getattr(user, "role", None) == "admin" else None, "runs"),
     )
@@ -977,13 +1056,14 @@ async def remove_inbox_item(
             "cross_channel": prefix == "runner-stat" and outcome == "unsupported"}
 
 
-async def get_task_inbox(request, user, days: int = DEFAULT_DAYS) -> dict:
+async def get_task_inbox(request, user, days: int = DEFAULT_DAYS, ended_page: int = 1) -> dict:
     """Return the user's unified Task Inbox grouped into attention / running / ended."""
     days = max(1, min(int(days), MAX_DAYS))
     now = time.time()
     since = now - days * 86400
 
-    attention, running, ended, active_run_ids = _collect_local(user.id, days, now)
+    history = HistoryWindow(ended_page)
+    attention, running, ended, active_run_ids = await _collect_local(user.id, days, now, history)
     seen_chat_ids = {
         item["chat_id"]
         for item in (*attention, *running, *ended)
@@ -991,7 +1071,7 @@ async def get_task_inbox(request, user, days: int = DEFAULT_DAYS) -> dict:
     }
 
     up_att, up_run, up_end, source_status = await _collect_upstream_hermes(
-        request, user, days, since, now, active_run_ids, seen_chat_ids
+        request, user, days, since, now, active_run_ids, seen_chat_ids, history
     )
     attention.extend(up_att)
     running.extend(up_run)
@@ -1007,13 +1087,15 @@ async def get_task_inbox(request, user, days: int = DEFAULT_DAYS) -> dict:
     attention.sort(key=lambda item: item.get("timestamp") or 0, reverse=True)
     running.sort(key=lambda item: item.get("timestamp") or 0, reverse=True)
     ended.sort(
-        key=lambda item: (1 if item.get("unread") else 0, item.get("timestamp") or 0),
+        key=lambda item: (1 if item.get("unread") else 0, item.get("timestamp") or 0, item["id"]),
         reverse=True,
     )
-    ended = ended[:MAX_ENDED_ITEMS]
+    has_more = history.more or len(ended) > history.limit
+    ended = ended[:history.limit]
 
     return {
         "days": days,
+        "has_more_ended": has_more,
         "source_status": source_status,
         "attention": attention,
         "running": running,

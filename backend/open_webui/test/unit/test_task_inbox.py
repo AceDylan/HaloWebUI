@@ -133,8 +133,8 @@ def test_task_inbox_aggregates_buckets_recovery_and_cross_channel(monkeypatch):
     )
     monkeypatch.setattr(
         video_tasks,
-        "list_tasks",
-        lambda uid, limit=15, since=None: [
+        "task_page",
+        lambda uid, limit, **kwargs: {"next": None, "items": [
             {
                 "chatId": "c-vid-reply",
                 "title": "待确认分镜",
@@ -143,7 +143,7 @@ def test_task_inbox_aggregates_buckets_recovery_and_cross_channel(monkeypatch):
                 "startedAt": int(now - 200),
                 "endedAt": int(now - 150),
             }
-        ],
+        ]},
     )
     monkeypatch.setattr(Chats, "page_chats_with_meta_key", lambda *a, **k: ([], False))
     monkeypatch.setattr(auto_routes.AutoRoutes, "page", lambda *a, **k: [])
@@ -247,7 +247,7 @@ def test_task_inbox_degrades_gracefully_when_hermes_fails(monkeypatch):
     monkeypatch.setattr(work_activity, "list_work", lambda uid, skip: [])
     monkeypatch.setattr(hermes_unread, "list_unread_chat_ids", lambda uid, limit=30: [])
     monkeypatch.setattr(agent_teams.AgentTeams, "list_for_user", lambda uid, limit=25: [])
-    monkeypatch.setattr(video_tasks, "list_tasks", lambda uid, limit=15, since=None: [])
+    monkeypatch.setattr(video_tasks, "task_page", lambda *a, **kw: {"items": [], "next": None})
     monkeypatch.setattr(Chats, "page_chats_with_meta_key", lambda *a, **k: ([], False))
     monkeypatch.setattr(auto_routes.AutoRoutes, "page", lambda *a, **k: [])
 
@@ -272,7 +272,7 @@ def test_task_inbox_excludes_superseded_question_chains_stale_running_and_format
     monkeypatch.setattr(work_activity, "list_work", lambda uid, skip: [])
     monkeypatch.setattr(hermes_unread, "list_unread_chat_ids", lambda uid, limit=30: [])
     monkeypatch.setattr(agent_teams.AgentTeams, "list_for_user", lambda uid, limit=25: [])
-    monkeypatch.setattr(video_tasks, "list_tasks", lambda uid, limit=15, since=None: [])
+    monkeypatch.setattr(video_tasks, "task_page", lambda *a, **kw: {"items": [], "next": None})
     monkeypatch.setattr(auto_routes.AutoRoutes, "page", lambda *a, **k: [])
     monkeypatch.setattr(task_inbox, "_load_dismissed", lambda uid, now: {})
 
@@ -445,7 +445,7 @@ def test_remove_inbox_item_stops_local_work_and_persists_dismissal(monkeypatch):
     monkeypatch.setattr(work_activity, "list_work", lambda uid, skip: [])
     monkeypatch.setattr(hermes_unread, "list_unread_chat_ids", lambda uid, limit=30: [])
     monkeypatch.setattr(agent_teams.AgentTeams, "list_for_user", lambda uid, limit=25: [])
-    monkeypatch.setattr(video_tasks, "list_tasks", lambda uid, limit=15, since=None: [])
+    monkeypatch.setattr(video_tasks, "task_page", lambda *a, **kw: {"items": [], "next": None})
     monkeypatch.setattr(Chats, "page_chats_with_meta_key", lambda *a, **k: ([], False))
     monkeypatch.setattr(auto_routes.AutoRoutes, "page", lambda *a, **k: [])
 
@@ -490,7 +490,7 @@ def test_task_inbox_cross_channel_runner_opens_its_session_and_shows_live_progre
     monkeypatch.setattr(work_activity, "list_work", lambda uid, skip: [])
     monkeypatch.setattr(hermes_unread, "list_unread_chat_ids", lambda uid, limit=30: [])
     monkeypatch.setattr(agent_teams.AgentTeams, "list_for_user", lambda uid, limit=25: [])
-    monkeypatch.setattr(video_tasks, "list_tasks", lambda uid, limit=15, since=None: [])
+    monkeypatch.setattr(video_tasks, "task_page", lambda *a, **kw: {"items": [], "next": None})
     monkeypatch.setattr(auto_routes.AutoRoutes, "page", lambda *a, **k: [])
     monkeypatch.setattr(Chats, "page_chats_with_meta_key", lambda *a, **k: ([], False))
     monkeypatch.setattr(task_inbox, "_load_dismissed", lambda uid, now: {})
@@ -556,7 +556,7 @@ def test_a_slow_runner_scan_does_not_blank_the_telegram_list(monkeypatch):
     monkeypatch.setattr(work_activity, "list_work", lambda uid, skip: [])
     monkeypatch.setattr(hermes_unread, "list_unread_chat_ids", lambda uid, limit=30: [])
     monkeypatch.setattr(agent_teams.AgentTeams, "list_for_user", lambda uid, limit=25: [])
-    monkeypatch.setattr(video_tasks, "list_tasks", lambda uid, limit=15, since=None: [])
+    monkeypatch.setattr(video_tasks, "task_page", lambda *a, **kw: {"items": [], "next": None})
     monkeypatch.setattr(Chats, "page_chats_with_meta_key", lambda *a, **k: ([], False))
     monkeypatch.setattr(auto_routes.AutoRoutes, "page", lambda *a, **k: [])
     monkeypatch.setattr(task_inbox, "_load_dismissed", lambda uid, now: {})
@@ -631,7 +631,10 @@ def test_inbox_http_keeps_healthy_sources_and_recovers(monkeypatch):
     app = FastAPI()
     app.include_router(hermes.router, prefix="/api/v1/hermes")
     app.dependency_overrides[get_verified_user] = lambda: SimpleNamespace(id="inbox-test", role="admin")
-    monkeypatch.setattr(task_inbox, "_collect_local", lambda *args: ([], [], [], set()))
+    async def empty_local(*args):
+        return [], [], [], set()
+
+    monkeypatch.setattr(task_inbox, "_collect_local", empty_local)
     monkeypatch.setattr(task_inbox, "_load_dismissed", lambda *args: {})
     monkeypatch.setattr(task_inbox, "UPSTREAM_TIMEOUT_SECONDS", 0.05)
     status = "timeout"
@@ -919,3 +922,29 @@ def test_inbox_does_not_confuse_completed_video_or_detached_drawing_with_stop(mo
     monkeypatch.setitem(DRAWING, "c", marker)
     res = asyncio.run(task_inbox.remove_inbox_item(None, user, item_id="answer:c", action="stop"))
     assert res["outcome"] == "unconfirmed" and DRAWING["c"] is marker
+
+
+def test_ended_window_reads_past_a_single_sources_first_page(monkeypatch):
+    from open_webui.models.chats import Chats
+    user = SimpleNamespace(id="window-test", role="user")
+    stamp = int(time.time())
+    records = [{"id": f"entry-{i}", "updated_at": stamp - i, "meta": {"answer_desk": {"status": "done"}}}
+               for i in range(85)]
+
+    def page(owner, key, *, limit, before=None):
+        if key != "answer_desk":
+            return [], False
+        offset = stamp - before[0] + 1 if before else 0
+        return records[offset:offset + limit], offset + limit < len(records)
+
+    async def offline(*args):
+        return [], [], [], {}
+    monkeypatch.setattr(task_inbox, "_collect_upstream_hermes", offline)
+    monkeypatch.setattr(Chats, "page_chats_with_meta_key", page)
+    first = asyncio.run(task_inbox.get_task_inbox(None, user))
+    second = asyncio.run(task_inbox.get_task_inbox(None, user, ended_page=2))
+    last = asyncio.run(task_inbox.get_task_inbox(None, user, ended_page=3))
+    assert len(first["ended"]) == 12 and first["has_more_ended"]
+    assert len(second["ended"]) == 80 and second["has_more_ended"]
+    assert len(last["ended"]) == 85 and not last["has_more_ended"]
+    assert [r["chat_id"] for r in last["ended"]] == [r["id"] for r in records]

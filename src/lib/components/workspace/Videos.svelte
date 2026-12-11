@@ -99,6 +99,8 @@
 	import VideoIdeaPlayback from './VideoIdeaPlayback.svelte';
 	import VideoTaskCard from './VideoTaskCard.svelte';
 	import VideoParams from './VideoParams.svelte';
+	import { consumeWorkspaceItem } from './search-link';
+	export let linkedItem = '';
 	import VideoReviewNotes from './VideoReviewNotes.svelte';
 	import { videoLaunchNodes } from './video-launch';
 	import { draftHash, readSubmission, replaceSubmission, submissionKey, type VideoSubmission } from './video-submission';
@@ -995,6 +997,23 @@
 		playerOpen = true;
 	};
 
+	let openingVideo = '';
+	const openLinkedVideo = async (id: string) => {
+		openingVideo = id;
+		try {
+			const { items } = await getVideoPage(localStorage.token, { id, limit: 1 });
+			if (destroyed || !sameOwner() || linkedItem !== id) return;
+			if (items[0]?.id === id) play(items[0]);
+			else toast.error('这部成片已移除或无法访问');
+		} catch {
+			if (!destroyed && linkedItem === id) toast.error('未能打开成片，请重新搜索后重试');
+		} finally {
+			if (!destroyed && linkedItem === id) consumeWorkspaceItem(id);
+		}
+	};
+	$: if (!linkedItem) openingVideo = '';
+	else if (draftOwner && openingVideo !== linkedItem) void openLinkedVideo(linkedItem);
+
 	const loadFirst = async () => {
 		const q = query.trim(), read = ++libraryRead;
 		if (q !== asked) { videos = []; next = null; }
@@ -1019,6 +1038,7 @@
 	const refreshCovers = async (includeNew = false, changed: string[] = []) => {
 		const q = asked;
 		try {
+			const playingWasListed = playing && videos.some(v => v.id === playing?.id);
 			if (includeNew) {
 				const page = await getVideoPage(localStorage.token, { limit: PAGE, q });
 				if (asked !== q || destroyed) return;
@@ -1038,7 +1058,7 @@
 					return row ? [{ ...v, cover: row.cover, coverStatus: row.coverStatus, coverError: row.coverError }] : [];
 				});
 			}
-			if (playing) {
+			if (playing && playingWasListed) {
 				playing = videos.find(v => v.id === playing?.id) ?? null;
 				if (!playing) playerOpen = false;
 			}

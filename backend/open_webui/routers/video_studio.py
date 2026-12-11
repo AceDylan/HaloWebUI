@@ -53,6 +53,7 @@ async def get_video_page(
     before: Optional[str] = None,
     q: Optional[str] = None,
     user=Depends(get_verified_user),
+    item_id: Optional[str] = None,
 ):
     """Newest-first keyset page. Search the card title as currently displayed, or the filename."""
     at, _, last_id = str(before or "").partition(":")
@@ -69,6 +70,8 @@ async def get_video_page(
             .outerjoin(Chat, and_(Chat.id == item.data["chatId"].as_string(), Chat.user_id == item.user_id))
             .filter(item.user_id == user.id, item.kind == VIDEO_KIND)
         )
+        if item_id is not None:
+            rows = rows.filter(item.id == item_id)
         needle = (q or "").strip()[:200]
         if needle:
             # Match Videos.svelte's videoTitle fallback. Never trust a cached chat title:

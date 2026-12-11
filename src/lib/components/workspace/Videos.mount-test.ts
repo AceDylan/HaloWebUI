@@ -182,15 +182,23 @@ afterEach(() => {
 	document.body.innerHTML = '';
 });
 
-const mount = async () => {
+const mount = async (linkedItem = '') => {
 	const { writable } = await import('svelte/store');
 	const { default: Videos } = await import('./Videos.svelte');
 	const target = document.createElement('div');
 	document.body.appendChild(target);
-	apps.push(new Videos({ target, props: {}, context: new Map([['i18n', writable({ t: (s: string) => s })]]) }));
+	apps.push(new Videos({ target, props: { linkedItem }, context: new Map([['i18n', writable({ t: (s: string) => s })]]) }));
 	await sleep(30);
 	return target;
 };
+
+it('opens a linked finished video even when it is outside the first library page', async () => {
+	api.getVideoPage.mockImplementation(async (_token, opts) => ({
+		items: opts.id === 'older' ? [{ id: 'older', title: 'older clip', name: 'old.mp4', url: '/old.mp4' }] : [], next: null
+	}));
+	await mount('older');
+	await vi.waitFor(() => expect(document.querySelector('video[src="/old.mp4"]')).toBeTruthy());
+});
 
 // 谁来做 is a select
 const pickMaker = async (target: any, key: string) => {

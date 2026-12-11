@@ -34,6 +34,12 @@ const request = async <T>(token: string, path: string, init: RequestInit = {}): 
 
 export const getBookmarks = (token: string) => request<MessageBookmark[]>(token, '/');
 
+export const searchBookmarks = (token: string, query: string, limit?: number) => {
+	const params = new URLSearchParams({ q: query });
+	if (limit) params.set('limit', String(limit));
+	return request<MessageBookmark[]>(token, '/search?' + params);
+};
+
 export const getChatBookmarkIds = (token: string, chatId: string) =>
 	request<string[]>(token, `/chat/${encodeURIComponent(chatId)}`);
 

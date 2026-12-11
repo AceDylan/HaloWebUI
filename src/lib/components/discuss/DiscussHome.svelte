@@ -1,4 +1,5 @@
 <script lang="ts">
+	import AccountDraft from '$lib/components/common/AccountDraft.svelte';
 	import { readFormDraft, writeFormDraft, takeRepeatSeats, type FormDraft } from '$lib/utils/mode-form-draft';
 	import { afterUpdate, onDestroy, onMount, tick } from 'svelte';
 	import { goto, replaceState } from '$app/navigation';
@@ -90,6 +91,7 @@
 	const snapshot = (): FormDraft => ({
 		question, background, origin,
 		files: attachments.filter((a) => a.id).map((a) => ({id:a.id!, name:a.name, type:a.image ? 'image' : 'file'})),
+		...(attachments.some(a => a.error && a.id) ? { missingFiles: attachments.filter(a => a.error && a.id).map(a => a.id!) } : {}),
 		options: { mode, seats, rounds, moderator, research, localInspect, autoMatch, smart }
 	});
 	afterUpdate(() => {
@@ -98,6 +100,22 @@
 		if (!draftHydrated || !draftOwner || draftOwner !== $user?.id || submitted) return;
 		writeFormDraft(draftOwner, 'discuss', question || background || draft.files.length ? draft : null);
 	});
+	let accountDraft: AccountDraft;
+	const applyDraft = (d: FormDraft, missing: string[] = d.missingFiles ?? []) => {
+		for (const a of attachments) if (a.preview?.startsWith('blob:')) URL.revokeObjectURL(a.preview);
+		question = d.question; background = d.background; origin = d.origin;
+		attachments = d.files.map((f) => ({key:'saved-' + f.id, name:f.name, image:f.type === 'image', id:f.id, progress:100,
+			error:missing.includes(f.id) ? '附件已失效，请移除或补传' : undefined,
+			preview:f.type === 'image' && !missing.includes(f.id) ? WEBUI_API_BASE_URL + '/files/' + encodeURIComponent(f.id) + '/content' : undefined}));
+		const o = d.options;
+		research = o.research === true; localInspect = o.localInspect === true;
+		if (o.mode && MODES.some((m) => m.value === o.mode)) mode = o.mode;
+		if (Array.isArray(o.seats)) seats = o.seats.filter((a) => a && modelById(choices,a.model)).slice(0,MAX_SEATS);
+		if (o.moderator && modelById(choices,o.moderator)) moderator = o.moderator;
+		if (typeof o.rounds === 'number' && Number.isInteger(o.rounds)) rounds = Math.max(1,Math.min(MAX_ROUNDS,o.rounds));
+		smart = o.smart === true; autoMatch = o.autoMatch !== false;
+		restored = false;
+	};
 	const discardDraft = () => {
 		for (const a of attachments) if (a.preview?.startsWith('blob:')) URL.revokeObjectURL(a.preview);
 		question = ''; background = ''; origin = null; attachments = []; restored = false;
@@ -287,16 +305,7 @@
 		draftOwner = $user?.id || '';
 		const d = readFormDraft(draftOwner, 'discuss');
 		if (d && !incoming && !params.has('q') && !params.has('models') && !params.has('assistant') && !params.has('repeat')) {
-			question = d.question; background = d.background; origin = d.origin;
-			attachments = d.files.map((f) => ({key:'saved-' + f.id, name:f.name, image:f.type === 'image', id:f.id, progress:100,
-				preview:f.type === 'image' ? WEBUI_API_BASE_URL + '/files/' + encodeURIComponent(f.id) + '/content' : undefined}));
-			const o = d.options;
-			research = o.research === true; localInspect = o.localInspect === true;
-			if (o.mode && MODES.some((m) => m.value === o.mode)) mode = o.mode;
-			if (Array.isArray(o.seats)) seats = o.seats.filter((a) => a && modelById(choices,a.model)).slice(0,MAX_SEATS);
-			if (o.moderator && modelById(choices,o.moderator)) moderator = o.moderator;
-			if (typeof o.rounds === 'number' && Number.isInteger(o.rounds)) rounds = Math.max(1,Math.min(MAX_ROUNDS,o.rounds));
-			smart = o.smart === true; autoMatch = o.autoMatch !== false;
+			applyDraft(d);
 			restored = true;
 		}
 		draftHydrated = true;
@@ -402,6 +411,7 @@
 			} catch {
 				// storage unavailable: defaults next time
 			}
+			void accountDraft?.clearSubmitted(sentDraft);
 			submitted = true; writeFormDraft(draftOwner, 'discuss', null);
 			await goto(`/discuss/${res.id}`);
 		} catch (e: any) {
@@ -576,6 +586,11 @@
 				]}
 			/>
 
+			{#if draftHydrated}
+				<AccountDraft bind:this={accountDraft} mode="discuss" {snapshot} restore={applyDraft}
+					hasContent={!!(question || background || attachments.length)}
+					blocked={creating || uploading || attachments.some(a => !!a.error)} />
+			{/if}
 			{#if restored && (question || background || attachments.length)}
 				<div class="mb-2 flex flex-wrap items-center gap-2 px-1 text-xs text-gray-500 dark:text-gray-400" role="status" data-mode-draft-restored>
 					<span>已恢复这个标签页里没发出的草稿</span>

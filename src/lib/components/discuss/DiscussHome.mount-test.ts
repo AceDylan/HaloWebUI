@@ -28,6 +28,8 @@ const files = vi.hoisted(() => ({
 	uploadErrorText: (e: any) => (typeof e === 'string' ? e : e?.message || '上传失败')
 }));
 vi.mock('$lib/utils/reliable-upload', () => files);
+const account = vi.hoisted(() => ({ getDraft: vi.fn(), saveDraft: vi.fn(), forgetDraft: vi.fn() }));
+vi.mock('$lib/apis/mode-drafts', () => account);
 const nav = vi.hoisted(() => ({ goto: vi.fn(), replaceState: vi.fn() }));
 vi.mock('$app/navigation', () => nav);
 const toasts = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() }));
@@ -52,6 +54,7 @@ beforeAll(async () => {
 }, 60000);
 
 beforeEach(() => {
+	account.getDraft.mockResolvedValue(null);
 	[api.listDiscussions, api.createDiscussion, api.deleteDiscussion].forEach((fn: any) => fn.mockReset());
 	library.listLibrary.mockReset().mockResolvedValue({
 		assistants: [{ ref: 'model:a1', id: 'a1', name: '软件架构师', domain: '架构', description: '架构取舍', emoji: '🏗', hidden: true }],
@@ -442,4 +445,32 @@ it('reopens a saved lineup with exact roles, duties and explicitly chosen assist
 		expect(api.createDiscussion.mock.calls[0][1]).toMatchObject({smart:false, mode:'debate', moderator:'m-claude',auto_match:false,
 			seats:[{model:'m-gpt',role:'投资人',duty:'核算成本',assistant:'model:a1',assist:'pick'},{model:'m-ds',role:'反方',duty:'找风险',assist:'generic'}]});
 	} finally { vi.unstubAllGlobals(); stores.user.set(undefined); }
+});
+
+
+it('saves a discussion explicitly and resumes the full form in a fresh session without starting', async () => {
+	const owner = 'two-devices';
+	stores.user.set({ id: owner, role: 'user' });
+	account.saveDraft.mockImplementation(async (_token, _mode, draft) => ({ revision: 'r1', draft, missing_files: [] }));
+	let target = await mount();
+	const input = () => target.querySelector('#discuss-question') as HTMLTextAreaElement;
+	const action = (label: string) => Array.from(target.querySelectorAll<HTMLButtonElement>('[data-account-draft] button'))
+		.find(b => b.textContent?.includes(label));
+	input().value = '下班后继续';
+	input().dispatchEvent(new Event('input'));
+	await until(() => !!action('保存到账号'));
+	action('保存到账号')!.click();
+	await until(() => !!target.textContent?.includes('已保存，可在其他设备继续'));
+	const saved = await account.saveDraft.mock.results[0].value;
+	expect(saved.draft.options.seats.length).toBeGreaterThan(0);
+	app.$destroy();
+	sessionStorage.removeItem('halo.unsent.v1.' + owner + '.discuss');
+	account.getDraft.mockResolvedValue(saved);
+	target = await mount();
+	await until(() => !!action('继续账号草稿'));
+	expect(input().value).toBe('');
+	action('继续账号草稿')!.click();
+	await until(() => input().value === '下班后继续');
+	expect(api.createDiscussion).not.toHaveBeenCalled();
+	stores.user.set(undefined);
 });

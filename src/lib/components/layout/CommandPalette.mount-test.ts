@@ -17,7 +17,13 @@ const hermesApi = vi.hoisted(() => ({
 	importHermesSession: vi.fn()
 }));
 vi.mock('$lib/apis/hermes', () => hermesApi);
-const bookmarksApi = vi.hoisted(() => ({ getBookmarks: vi.fn(async () => [] as any[]) }));
+const workspaceApi = vi.hoisted(() => ({
+	getVideoPage: vi.fn(async () => ({ items: [] as { id: string; name: string; chatTitle: string }[] })),
+	searchNotes: vi.fn(async () => ({ items: [] as { id: string; title: string; content: string }[] }))
+}));
+vi.mock('$lib/apis/video-studio', () => ({ getVideoPage: workspaceApi.getVideoPage }));
+vi.mock('$lib/apis/notes', () => ({ searchNotes: workspaceApi.searchNotes }));
+const bookmarksApi = vi.hoisted(() => ({ getBookmarks: vi.fn(async () => [] as any[]), searchBookmarks: vi.fn(async () => [] as { id: string; chat_id: string; message_id: string; chat_title: string }[]) }));
 vi.mock('$lib/apis/bookmarks', () => bookmarksApi);
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -50,6 +56,9 @@ beforeEach(async () => {
 	hermesApi.searchHermesSessionPage.mockReset();
 	hermesApi.searchHermesSessionPage.mockResolvedValue({ sessions: [], unavailable: [] });
 	hermesApi.importHermesSession.mockReset();
+	workspaceApi.getVideoPage.mockResolvedValue({ items: [] });
+	workspaceApi.searchNotes.mockResolvedValue({ items: [] });
+	bookmarksApi.searchBookmarks.mockResolvedValue([]);
 	bookmarksApi.getBookmarks.mockReset();
 	bookmarksApi.getBookmarks.mockResolvedValue([]);
 	stores.bookmarksState.set('some');
@@ -98,6 +107,22 @@ const ids = () =>
 	Array.from(target.querySelectorAll('[data-command-palette-item]')).map((el: any) =>
 		el.getAttribute('data-command-palette-item')
 	);
+
+it('opens the selected finished video, note or saved reply from the same query', async () => {
+	workspaceApi.getVideoPage.mockResolvedValue({ items: [{ id: 'v1', chatTitle: '项目成片', name: 'clip.mp4' }] });
+	workspaceApi.searchNotes.mockResolvedValue({ items: [{ id: 'n1', title: '项目笔记', content: '项目正文' }] });
+	bookmarksApi.searchBookmarks.mockResolvedValue([{ id: 'b1', chat_id: 'c1', message_id: 'm1', chat_title: '项目对话' }]);
+	for (const [id, href] of [['video:v1', '/workspace/videos?tab=library&item=v1'], ['note:n1', '/workspace/notes?item=n1'], ['bookmark:b1', '/c/c1']]) {
+		stores.showCommandPalette.set(true);
+		await until(() => !!input());
+		await type('项目');
+		const row = () => target.querySelector(`[data-command-palette-item="${id}"]`);
+		await until(() => !!row());
+		row().click();
+		await until(() => nav.goto.mock.calls.some((call: unknown[]) => call[0] === href));
+	}
+	expect((await import('svelte/store')).get(stores.pendingMessageReveal)).toEqual({ chatId: 'c1', messageId: 'm1' });
+});
 
 describe('CommandPalette', () => {
 	it('lists the places and recent chats, and Enter opens the one picked', async () => {

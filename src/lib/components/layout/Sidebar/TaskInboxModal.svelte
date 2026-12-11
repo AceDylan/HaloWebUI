@@ -98,13 +98,17 @@
 		clearArm();
 	});
 
-	const load = async (autoPickTab = false) => {
+	let endedPage = 1;
+	let pageError = false;
+	const load = async (autoPickTab = false, page = endedPage) => {
 		const seq = ++requestSeq;
 		loading = true;
+		pageError = false;
 		error = '';
 		try {
-			const data = await getTaskInbox(localStorage.token, 7);
+			const data = await getTaskInbox(localStorage.token, 7, page);
 			if (seq !== requestSeq) return;
+			endedPage = page;
 			inbox = data;
 			const seen = { ...lastSuccess };
 			for (const src of UPSTREAM_SOURCES) {
@@ -119,6 +123,7 @@
 			}
 		} catch (e) {
 			if (seq !== requestSeq) return;
+			if (page > endedPage && inbox) { pageError = true; return; }
 			error = (e as Error)?.name === 'HermesSessionExpiredError'
 				? '登录已过期，请重新登录。' : '没能读取任务收件箱，请重试。';
 		} finally {
@@ -128,6 +133,7 @@
 
 	$: if (show && !loaded) {
 		loaded = true;
+		endedPage = 1;
 		tabPickedManually = false;
 		sourceFilter = 'all';
 		void load(true);
@@ -595,6 +601,15 @@
 							{/if}
 						</div>
 					{/each}
+				</div>
+			{/if}
+			{#if tab === 'ended' && inbox?.has_more_ended}
+				<div class="flex flex-wrap items-center justify-center gap-3 py-3 text-xs">
+					<span>已显示 {endedItems.length} 条</span>
+					<button type="button" class="rounded-lg px-2 py-1 underline" disabled={loading}
+						on:click={() => load(false, endedPage + 1)} data-inbox-more>
+						{loading ? '正在读取…' : pageError ? '读取失败，重试' : '加载更早记录'}
+					</button>
 				</div>
 			{/if}
 		</div>

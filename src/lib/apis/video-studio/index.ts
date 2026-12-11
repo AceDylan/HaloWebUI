@@ -42,11 +42,12 @@ const headers = (token: string) => ({ Accept: 'application/json', authorization:
 /** One page of the library, newest first (`next`: pass it as `before`, null at the end). */
 export const getVideoPage = async (
 	token: string,
-	opts: { limit?: number; before?: string | null; q?: string } = {}
+	opts: { limit?: number; before?: string | null; q?: string; id?: string } = {}
 ): Promise<{ items: LibraryVideo[]; next: string | null }> => {
 	const params = new URLSearchParams();
 	if (opts.limit) params.set('limit', String(opts.limit));
 	if (opts.before) params.set('before', opts.before);
+	if (opts.id) params.set('item_id', opts.id);
 	if (opts.q?.trim()) params.set('q', opts.q.trim());
 	const res = await fetch(`${VIDEO_STUDIO_API_BASE_URL}/items?${params}`, {
 		method: 'GET',

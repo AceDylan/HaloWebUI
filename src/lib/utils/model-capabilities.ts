@@ -44,6 +44,7 @@ const DEDICATED_IMAGE_MODEL_PATTERNS = [
 ];
 
 const DEDICATED_IMAGE_MODEL_REGEXES = [
+	/(?:^|[.:])gemini-image$/i,
 	/^gemini-3(?:\.\d+)?-(?:flash|pro)-image(?:[-.\w]+)?$/i,
 	/^grok(?:[-.\w]+)?-image(?:[-.\w]+)?$/i,
 	/^sd[-.\w]+$/i

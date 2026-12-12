@@ -49,6 +49,7 @@ DEDICATED_IMAGE_MODEL_HINTS = (
 NEGATIVE_IMAGE_MODEL_TOKENS = ("video",)
 
 IMAGE_ONLY_REGEXES = (
+    re.compile(r"(?:^|[.:])gemini-image$"),
     re.compile(r"^gemini-3(?:\.\d+)?-(?:flash|pro)-image(?:[-.\w]+)?$"),
     re.compile(r"^grok(?:[-.\w]+)?-image(?:[-.\w]+)?$"),
     re.compile(r"^sd[-.\w]+$"),

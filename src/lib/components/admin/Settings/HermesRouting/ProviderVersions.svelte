@@ -12,6 +12,8 @@
 		reason: string;
 	};
 	export let row: VersionRow;
+	export let providerOnly = false;
+	export let onSaved: (provider: string, target: string) => void = () => {};
 	export let version: number;
 	export let close: () => void;
 	export let pending = false;
@@ -95,9 +97,11 @@
 		void run('正在读取历史映射', async () => {
 			const { target } = await request<{ target: string | null }>('history', { revision });
 			if (!target) {
-				feedback = row.target
-					? '这条历史记录未单独指定型号，可选择跟随分组。'
-					: '这条历史记录没有此自动入口。';
+				feedback = providerOnly
+					? '这个历史版本还没有该供应商的映射。'
+					: row.target
+						? '这条历史记录未单独指定型号，可选择跟随分组。'
+						: '这条历史记录没有此自动入口。';
 				return;
 			}
 			candidate = target;
@@ -118,6 +122,7 @@
 			const saved = await request<Route>(action, { target });
 			routes = routes.map((r) => (r.route === saved.route ? saved : r));
 			choose(saved);
+			if (providerOnly && saved.target) onSaved(saved.provider, saved.target);
 			feedback = `${saved.provider} 已${saved.override ? '单独指定' : '跟随分组'} · ${saved.target}`;
 		});
 	}
@@ -132,9 +137,11 @@
 		</div>
 	</div>
 	<p>
-		{row.target
-			? '分组默认 · ' + row.target + '。单独指定的线路不会随分组切换。'
-			: '自动入口按线路独立配置，只能在该线路原有的模型系列内调整。'}
+		{providerOnly
+			? '每次只改一家供应商的这个别名。保存会同步修改 CCHP 供应商的模型重定向。'
+			: row.target
+				? '分组默认 · ' + row.target + '。单独指定的线路不会随分组切换。'
+				: '自动入口按线路独立配置，只能在该线路原有的模型系列内调整。'}
 	</p>
 	{#if routes.length}
 		<div class="lines">
@@ -148,7 +155,13 @@
 				>
 					<span class="line"
 						><strong>{item.provider}</strong><small
-							>{item.reason ? '只读' : item.override ? '单独指定' : '跟随分组'}</small
+							>{item.reason
+								? '只读'
+								: providerOnly
+									? '供应商映射'
+									: item.override
+										? '单独指定'
+										: '跟随分组'}</small
 						></span
 					>
 					<span class="model">{item.target || '自定义规则'}</span>

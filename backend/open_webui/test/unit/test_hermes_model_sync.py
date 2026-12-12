@@ -324,3 +324,15 @@ def test_build_sync_payload_sends_image_models_for_hermes_image_engines(monkeypa
             "default": True,
         },
     ]
+
+
+def test_google_aliases_are_synced_to_the_right_engines(monkeypatch):
+    connections = _sample_connections()
+    connections["gemini"]["GEMINI_API_CONFIGS"]["1"]["model_ids"] = ["gemini-flash", "gemini-image"]
+    admin = _admin_user(connections)
+    monkeypatch.setattr(hms, "_fresh_admin_user", lambda _req, u: u)
+    monkeypatch.setattr(hms, "_load_base_model_overrides", lambda: ({}, {}))
+    payload = hms.build_sync_payload(_fake_request(), admin)
+    assert "gemini-flash" in [m["model_id"] for m in payload["models"]]
+    assert "gemini-image" not in [m["model_id"] for m in payload["models"]]
+    assert "gemini-image" in [m["model_id"] for m in payload["image_models"]]

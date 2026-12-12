@@ -296,3 +296,77 @@ def test_auto_routes_only_allow_same_family_and_cannot_inherit(routes):
         ]
         == "deepseek-v4"
     )
+
+
+def test_provider_mode_has_only_the_shortlist_and_edits_provider_scope(monkeypatch):
+    monkeypatch.setenv("HALO_CCHP_GROUP_ID", "01234567-1234-1234-1234-0123456789ab")
+    scope = versions._scope()
+    group_id = scope.split(":")[1]
+    empty = {"version": 2, "rules": [], "patches": [], "lock_all": False}
+    provider = copy.deepcopy(empty)
+    provider["rules"] = [
+        {
+            "enabled": True,
+            "when": {"field": "model.resolved", "op": "eq", "value": "gemini-flash"},
+            "actions": [
+                {"target": "model", "op": "set", "value": "gemini-3.5-flash-lite"}
+            ],
+        }
+    ]
+    key = copy.deepcopy(empty)
+    docs = {scope: empty, "provider:google": provider, "provider_key:one": key}
+
+    def call(op, *args, body=None, dry=False):
+        if op == "listProviderKeyPage":
+            return {
+                "providers": [{"id": "google", "name": "Google", "enabled": True}],
+                "keys": [{"provider_id": "google", "provider_group_ids": [group_id]}],
+            }
+        if op == "listUsageLogs":
+            return {"page": {"items": []}}
+        assert op == "saveRequestOverrideRuleSet" and args[1] == "provider:google"
+        if not dry:
+            provider.update(body)
+            provider["version"] += 1
+
+    monkeypatch.setattr(versions, "_call", call)
+    monkeypatch.setattr(versions, "_read", lambda s: copy.deepcopy(docs[s]))
+    monkeypatch.setattr(
+        versions,
+        "_routes",
+        lambda *args: {
+            "one": {
+                "providerName": "Google",
+                "providerId": "google",
+                "providerGroupIds": [group_id],
+                "keyId": "one",
+                "selectedEndpointId": "ep",
+            }
+        },
+    )
+    monkeypatch.setattr(
+        versions, "_test_route", lambda *args: {"tested": "gemini-4-flash"}
+    )
+    snap = versions.handle({"action": "list"})
+    assert snap["provider_only"] and [r["alias"] for r in snap["rows"]] == [
+        "gpt-chat",
+        "claude-chat",
+        "gemini-chat",
+        "auto-chat",
+        "gpt-image",
+        "gemini-image",
+        "gemini-flash",
+    ]
+    assert snap["rows"][-1]["providers"] == [
+        {"name": "Google", "target": "gemini-3.5-flash-lite"}
+    ]
+    base = dict(alias="gemini-flash", version=2, route="one", route_version=2)
+    with pytest.raises(versions.TeamError):
+        versions.handle(dict(base, action="route_inherit"))
+    saved = versions.handle(dict(base, action="route_switch", target="gemini-4-flash"))
+    assert saved["target"] == "gemini-4-flash"
+    assert provider["version"] == 3 and key == empty and key["rules"] == []
+    key["rules"] = copy.deepcopy(provider["rules"])
+    assert versions.handle(dict(base, action="route_list"))["routes"][0]["reason"]
+    with pytest.raises(versions.TeamError):
+        versions.handle(dict(base, action="route_list", alias="auto-free"))

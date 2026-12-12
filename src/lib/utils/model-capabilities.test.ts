@@ -7,6 +7,11 @@ import {
 } from './model-capabilities';
 
 describe('image generation model capability inference', () => {
+	it('separates the Gemini image alias from the Flash chat alias', () => {
+		expect(isDedicatedImageGenerationModel('gemini-image')).toBe(true);
+		expect(isDedicatedImageGenerationModel('media.gemini-image')).toBe(true);
+		expect(isDedicatedImageGenerationModel('gemini-flash')).toBe(false);
+	});
 	it('does not classify grok imagine video as image generation', () => {
 		expect(isDedicatedImageGenerationModel('grok-imagine-video')).toBe(false);
 		expect(inferModelCapabilities('grok-imagine-video').imageGen).toBe(false);

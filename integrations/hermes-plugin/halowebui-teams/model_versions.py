@@ -19,6 +19,16 @@ from .teams import TeamError
 FAMILIES = ("gpt", "claude", "gemini", "deepseek", "glm", "kimi", "grok")
 ALIASES = {f"{family}-chat": family for family in FAMILIES}
 AUTO = ("auto-free", "auto-chat")
+PROVIDER_ALIASES = (
+    "gpt-chat",
+    "claude-chat",
+    "gemini-chat",
+    "auto-chat",
+    "gpt-image",
+    "gemini-image",
+    "gemini-flash",
+)
+IMAGE_ALIASES = {"gpt-image", "gemini-image"}
 _LOCK = Lock()
 _MODEL = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,126}")
 
@@ -109,12 +119,37 @@ def _history(scope):
     )["revisions"]
 
 
+def _provider_targets(scope):
+    """Read exact aliases on enabled providers in this group, never enumerate the upstream catalog."""
+    page = _call("listProviderKeyPage", "--status", "active", "--limit", "100")
+    if page.get("partial") or page.get("nextCursor"):
+        raise TeamError(409, "供应商列表不完整，请在 CCHP 核对")
+    group = scope.split(":", 1)[1]
+    members = {
+        k["provider_id"] for k in page["keys"] if group in k["provider_group_ids"]
+    }
+    aliases = {a: [] for a in PROVIDER_ALIASES}
+    for provider in page["providers"]:
+        if provider["id"] not in members or not provider["enabled"]:
+            continue
+        doc = _read("provider:" + provider["id"])
+        for alias, items in aliases.items():
+            try:
+                target = _override(doc, alias)
+            except TeamError:
+                continue
+            if target and _MODEL.fullmatch(target):
+                items.append({"name": provider["name"], "target": target})
+    return aliases
+
+
 def _snapshot(scope):
     current = _read(scope)
     targets = _targets(current)
+    providers = {} if targets else _provider_targets(scope)
     logs = _call("listUsageLogs", "--limit", "100")["page"]["items"]
     rows = []
-    for alias in [*targets, *AUTO]:
+    for alias in [*targets, *AUTO] if targets else PROVIDER_ALIASES:
         hits = [
             r
             for r in logs
@@ -132,6 +167,8 @@ def _snapshot(scope):
             {
                 "alias": alias,
                 "target": targets.get(alias),
+                "providers": providers.get(alias, []),
+                "image": alias in IMAGE_ALIASES,
                 "seen": seen[:6],
                 "mismatch": alias in targets
                 and any(n.split("/")[-1] != targets[alias] for n in seen),
@@ -140,7 +177,10 @@ def _snapshot(scope):
     return {
         "version": current["version"],
         "rows": rows,
-        "history": [
+        "provider_only": not targets,
+        "history": []
+        if not targets
+        else [
             {"version": item["version"], "at": item["createdAt"]}
             for item in _history(scope)
             if 0 < item["version"] < current["version"]
@@ -331,6 +371,7 @@ _PROTOCOLS = {
         "builtin:cl_oh_my_pi:gemini_generate_content",
     ),
 }
+_PROTOCOLS["gemini-flash"] = _PROTOCOLS["gemini-chat"]
 _CHAT = (
     "openai.conversation.chat_completions.create",
     "builtin:cl_hermes_agents:chat_completions",
@@ -430,6 +471,8 @@ def _override(doc, alias):
 
 
 def _route_family(alias, override):
+    if alias == "gemini-flash":
+        return "gemini"
     if alias in ALIASES:
         return ALIASES[alias]
     # The auto pools must never gain a paid or unrelated family from this page.
@@ -574,23 +617,42 @@ def _save_route(scope, doc, alias, target):
 
 def _route_action(scope, form):
     action, alias = form["action"], form.get("alias")
-    if not isinstance(alias, str) or (alias not in ALIASES and alias not in AUTO):
-        raise TeamError(400, "无效的网关别名")
     group = _read(scope)
-    default = _targets(group).get(alias)
-    if (not default and alias not in AUTO) or form.get("version") != group["version"]:
+    targets = _targets(group)
+    provider_mode = not targets
+    allowed = PROVIDER_ALIASES if provider_mode else (*targets, *AUTO)
+    if alias not in allowed or alias in IMAGE_ALIASES:
+        raise TeamError(400, "请选择可管理的聊天别名")
+    default = targets.get(alias)
+    if form.get("version") != group["version"]:
         raise TeamError(409, "分组映射已变更，请刷新")
     routes = _routes(scope, alias)
+
+    def route_doc(entry):
+        if provider_mode:
+            return "provider:" + entry["providerId"]
+        return "provider_key:" + entry["keyId"]
+
+    def inspect(route, entry, doc):
+        item = _route_info(alias, default, route, entry, doc)
+        if provider_mode:
+            # A key override takes precedence. Never claim that a provider edit would change it.
+            try:
+                shadow = _override(_read("provider_key:" + entry["keyId"]), alias)
+            except TeamError:
+                shadow = True
+            if shadow or not item["override"]:
+                item["reason"] = "请在 CCHP 核对供应商重定向或密钥级覆盖"
+            elif (
+                sum(v["providerId"] == entry["providerId"] for v in routes.values()) > 1
+            ):
+                item["reason"] = "有多把密钥匹配这个入口，请在 CCHP 核对"
+        return item
+
     if action == "route_list":
         return {
             "routes": [
-                _route_info(
-                    alias,
-                    default,
-                    route,
-                    entry,
-                    _read("provider_key:" + entry["keyId"]),
-                )
+                inspect(route, entry, _read(route_doc(entry)))
                 for route, entry in routes.items()
             ]
         }
@@ -598,9 +660,9 @@ def _route_action(scope, form):
     entry = routes.get(route) if isinstance(route, str) else None
     if not entry:
         raise TeamError(409, "该线路不在当前分组的可用候选中，请刷新")
-    key_scope = "provider_key:" + entry["keyId"]
-    doc = _read(key_scope)
-    info = _route_info(alias, default, route, entry, doc)
+    edit_scope = route_doc(entry)
+    doc = _read(edit_scope)
+    info = inspect(route, entry, doc)
     if info["reason"] or doc["version"] != form.get("route_version"):
         raise TeamError(409, info["reason"] or "线路映射已变更，请刷新")
     family = _route_family(alias, info["override"])
@@ -610,7 +672,7 @@ def _route_action(scope, form):
             return {
                 "items": [
                     {"version": item["version"], "at": item["createdAt"]}
-                    for item in _history(key_scope)
+                    for item in _history(edit_scope)
                     if 0 < item["version"] < doc["version"]
                 ][:15]
             }
@@ -619,7 +681,7 @@ def _route_action(scope, form):
         previous = _call(
             "getRequestOverrideRevision",
             "--scope",
-            key_scope,
+            edit_scope,
             "--phase",
             "attempt",
             "--version",
@@ -647,11 +709,17 @@ def _route_action(scope, form):
         }
     inherit = action == "route_inherit"
     target = default if inherit else form.get("target")
-    if action not in (
-        "route_test",
-        "route_switch",
-        "route_inherit",
-    ) or not _route_target(family, target):
+    if (
+        (inherit and provider_mode)
+        or target == alias
+        or action
+        not in (
+            "route_test",
+            "route_switch",
+            "route_inherit",
+        )
+        or not _route_target(family, target)
+    ):
         raise TeamError(400, "请选择此线路同系列的聊天型号")
     if not _LOCK.acquire(blocking=False):
         raise TeamError(409, "已有测试或切换正在执行")
@@ -664,7 +732,9 @@ def _route_action(scope, form):
             or _routes(scope, alias).get(route) != entry
         ):
             raise TeamError(409, "测试期间分组或线路已变更，请刷新")
-        fresh = _save_route(key_scope, doc, alias, None if inherit else target)
+        if provider_mode and inspect(route, entry, doc)["reason"]:
+            raise TeamError(409, "测试期间出现新的密钥覆盖，请刷新")
+        fresh = _save_route(edit_scope, doc, alias, None if inherit else target)
         return _route_info(alias, default, route, entry, fresh)
     finally:
         _LOCK.release()

@@ -124,3 +124,79 @@ it('edits only the selected provider and restores its inheritance without touchi
 		target.remove();
 	}
 });
+
+it('shows the provider targets directly when there are no common group redirects', async () => {
+	api.mockReset();
+	const { default: Panel } = await import('./GatewayVersions.svelte');
+	const target = document.createElement('div');
+	document.body.appendChild(target);
+	const app = new Panel({ target });
+	try {
+		api.mockResolvedValueOnce({
+			version: 6,
+			provider_only: true,
+			rows: [
+				{
+					alias: 'gpt-chat',
+					target: null,
+					seen: [],
+					providers: [
+						{ name: 'CPA', target: 'gpt-6.2-sol' },
+						{ name: 'AnyRouter', target: 'gpt-6-astra' }
+					]
+				},
+				{
+					alias: 'gemini-image',
+					image: true,
+					target: null,
+					seen: [],
+					providers: [{ name: 'Google', target: 'gemini-nano-banana-3' }]
+				}
+			],
+			history: []
+		});
+		target.querySelector('button')!.click();
+		await vi.waitFor(() => expect(target.querySelectorAll('.mapping')).toHaveLength(3));
+		expect(target.textContent).toContain('gpt-6-astra');
+		expect(target.textContent).toContain('gemini-nano-banana-3');
+		expect(target.textContent).not.toContain('分组默认');
+		expect(target.textContent).not.toContain('auto-free');
+		expect(target.querySelectorAll('.route-select')).toHaveLength(1);
+		const provider = {
+			route: 'provider-1',
+			provider: 'AnyRouter',
+			endpoint: 'Responses',
+			target: 'gpt-6-astra',
+			override: 'gpt-6-astra',
+			version: 1
+		};
+		const button = (name: string) =>
+			Array.from(target.querySelectorAll('button')).find((b) => b.textContent?.trim() === name);
+		api.mockResolvedValueOnce({ routes: [provider] });
+		button('按供应商管理')!.click();
+		await vi.waitFor(() => expect(target.querySelector('.supplier')).toBeTruthy());
+		(target.querySelector('.supplier') as HTMLButtonElement).click();
+		await vi.waitFor(() => expect(target.querySelector('input')).toBeTruthy());
+		const input = target.querySelector('input')!;
+		input.value = 'gpt-7-sol';
+		input.dispatchEvent(new Event('input'));
+		await vi.waitFor(() => expect(button('单独指定型号')?.disabled).toBe(false));
+		button('单独指定型号')!.click();
+		await vi.waitFor(() => expect(button('确认并复测')).toBeTruthy());
+		api.mockResolvedValueOnce({
+			...provider,
+			version: 2,
+			target: 'gpt-7-sol',
+			override: 'gpt-7-sol'
+		});
+		button('确认并复测')!.click();
+		await vi.waitFor(() =>
+			expect(target.querySelector('.cards')!.textContent).toContain('gpt-7-sol')
+		);
+		expect(target.querySelector('.cards')!.textContent).toContain('gpt-6.2-sol');
+		expect(target.textContent).not.toContain('恢复跟随分组');
+	} finally {
+		app.$destroy();
+		target.remove();
+	}
+});

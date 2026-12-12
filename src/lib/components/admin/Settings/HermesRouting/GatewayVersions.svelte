@@ -44,6 +44,18 @@
 		selected = '';
 	}
 
+	function updateTarget(provider: string, target: string) {
+		if (!snap || !supplier) return;
+		const updated = {
+			...supplier,
+			providers: supplier.providers?.map((item) =>
+				item.name === provider ? { ...item, target } : item
+			)
+		};
+		snap.rows = snap.rows.map((row) => (row.alias === updated.alias ? updated : row));
+		supplier = updated;
+	}
+
 	function edit(row: VersionRow) {
 		supplier = null;
 		selected = row.alias;
@@ -102,8 +114,12 @@
 		<div class="hr-card-heading">
 			<h3 class="hr-card-title">网关模型版本</h3>
 			<p class="hr-card-hint">
-				可按供应商单独指定型号，也可跟随分组。近期回报取自最近 100 次请求，独立登录的 Codex
-				不受影响。
+				{#if snap?.provider_only}
+					每家供应商独立设置。改型号不需要改密钥或白名单，其他供应商保持原样。
+				{:else}
+					查看各供应商的上游型号和近期回报。
+				{/if}
+				近期回报取自最近 100 次请求，独立登录的 Codex 不受影响。
 			</p>
 		</div>
 		<button
@@ -126,27 +142,46 @@
 							>
 						{/if}
 					</div>
-					<div>
-						{row.target ??
-							(row.alias === 'auto-free' ? '免费渠道 · DeepSeek 优先' : '自动选择 · 多系列')}
-					</div>
+					{#if snap.provider_only}
+						<dl>
+							{#each row.providers ?? [] as provider}
+								<div class="mapping">
+									<dt>{provider.name}</dt>
+									<dd>{provider.target}</dd>
+								</div>
+							{:else}
+								<small>未读取到此别名的供应商重定向</small>
+							{/each}
+						</dl>
+					{:else}
+						<div>
+							{row.target ??
+								(row.alias === 'auto-free' ? '免费渠道 · DeepSeek 优先' : '自动选择 · 多系列')}
+						</div>
+					{/if}
 					<small>近期回报 · {row.seen.join('、') || '暂无记录'}</small>
-					<button
-						class="route-select"
-						type="button"
-						disabled={!!busy || pending}
-						on:click={() => {
-							selected = '';
-							error = notice = '';
-							supplier = row;
-						}}>按供应商管理</button
-					>
+					{#if row.image}
+						<small>生图型号在 CCHP 对应供应商的「模型重定向」中修改。</small>
+					{:else}
+						<button
+							class="route-select"
+							type="button"
+							disabled={!!busy || pending}
+							on:click={() => {
+								selected = '';
+								error = notice = '';
+								supplier = row;
+							}}>按供应商管理</button
+						>
+					{/if}
 				</div>
 			{/each}
 		</div>
 		{#if supplier}
 			{#key supplier.alias}
 				<ProviderVersions
+					providerOnly={snap.provider_only ?? false}
+					onSaved={updateTarget}
 					row={supplier}
 					version={snap.version}
 					bind:pending
@@ -266,6 +301,18 @@
 		padding: 0.75rem;
 		border: 1px solid rgb(128 128 128 / 22%);
 		border-radius: 0.9rem;
+	}
+	.mapping {
+		display: grid;
+		grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+		align-items: baseline;
+		gap: 0.5rem;
+		padding: 0.35rem 0;
+		border-top: 1px solid rgb(128 128 128 / 15%);
+	}
+	.mapping dd {
+		text-align: right;
+		font-size: 0.75rem;
 	}
 	.route-select {
 		margin-top: 0.5rem;

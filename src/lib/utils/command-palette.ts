@@ -62,6 +62,7 @@ export const paletteItems = ({
 	admin,
 	recent,
 	hits,
+	chatLimit = MAX_CHATS,
 	remoteSessions = null,
 	models,
 	bookmarks = true
@@ -73,6 +74,7 @@ export const paletteItems = ({
 	recent: PaletteChat[];
 	/** the server's search hits for the query (null while they load) */
 	hits: PaletteChat[] | null;
+	chatLimit?: number;
 	/** unimported Telegram / QQ / CLI sessions matching the query */
 	remoteSessions?: PaletteRemoteSession[] | null;
 	models: PaletteModel[];
@@ -121,7 +123,7 @@ export const paletteItems = ({
 
 	const chats = q ? (hits ?? recent.filter((c) => matches(q, c.title))) : recent;
 	const seenChatIds = new Set<string>();
-	for (const chat of chats.slice(0, MAX_CHATS)) {
+	for (const chat of chats.slice(0, chatLimit)) {
 		seenChatIds.add(chat.id);
 		items.push({
 			id: `chat:${chat.id}`,

@@ -511,3 +511,61 @@ describe('TaskInboxModal', () => {
 		await until(() => !!el('item="session:qqbot"'));
 	});
 });
+
+it('searches across buckets, filters unread, and keeps hidden tasks separate', async () => {
+	const row = (id: string, bucket: string) => ({ id, bucket, title: '报告' + id, source: 'web', kind: 'chat', status: 'done' });
+	api.getTaskInbox.mockResolvedValue({
+		attention: [row('waiting', 'attention')], running: [row('busy', 'running')],
+		ended: [{ ...row('last', 'ended'), unread: true, chat_id: 'unread' }, row('older', 'ended')],
+		hidden: [{ ...row('hidden', 'ended'), source: 'telegram' }], has_more_ended: true
+	});
+	await mount();
+	const pick = (label: string) => Array.from(document.querySelectorAll('button')).find(b => b.textContent?.includes(label))!.click();
+	const items = () => Array.from(document.querySelectorAll('[data-halo-task-inbox-item]')).map(el => el.getAttribute('data-halo-task-inbox-item'));
+	await until(() => items().length === 1);
+	const search = document.querySelector<HTMLInputElement>('[aria-label="搜索已加载任务"]')!;
+	search.value = '报告';
+	search.dispatchEvent(new window.Event('input'));
+	await tick();
+	expect(items()).toEqual(['waiting', 'busy', 'last', 'older']);
+	expect(document.querySelector('[data-inbox-more]')).toBeTruthy();
+	pick('只看未读');
+	await tick();
+	expect(items()).toEqual(['last']);
+	pick('本页标为已读');
+	await until(() => api.markHermesChatRead.mock.calls.length === 1);
+	expect(api.markHermesChatRead).toHaveBeenCalledWith('tok', 'unread');
+	pick('已隐藏');
+	await tick();
+	expect(items()).toEqual(['hidden']);
+	pick('清除筛选');
+	await tick();
+	expect(search.value).toBe('');
+	expect(items()).toHaveLength(4);
+});
+
+it('keeps the last successful rows on refresh failure, disables stopping and recovers', async () => {
+	const data = { attention: [], running: [{ id: 'runner:live', title: '进行中任务', bucket: 'running', source: 'web', kind: 'runner', status: 'running' }], ended: [] };
+	api.getTaskInbox.mockResolvedValueOnce(data).mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(data);
+	await mount();
+	const stop = () => document.querySelector<HTMLButtonElement>('[data-halo-task-inbox-stop]');
+	await until(() => !!stop());
+	document.querySelector<HTMLButtonElement>('[data-halo-task-inbox-refresh]')!.click();
+	await until(() => !!stop()?.disabled);
+	expect(document.body.textContent).toContain('上次读取的记录');
+	Array.from(document.querySelectorAll('button')).find(b => b.textContent === '重试刷新')!.click();
+	await until(() => stop()?.disabled === false);
+	expect(document.body.textContent).not.toContain('上次读取的记录');
+});
+
+it('clears previous results when authentication expires during pagination', async () => {
+	api.getTaskInbox.mockResolvedValueOnce({
+		attention: [], running: [], ended: [{ id: 'chat:id', title: '私有记录', bucket: 'ended', source: 'web', kind: 'chat', status: 'done' }],
+		has_more_ended: true
+	}).mockRejectedValueOnce({ name: 'HermesSessionExpiredError' });
+	await mount();
+	await until(() => !!document.querySelector('[data-inbox-more]'));
+	document.querySelector<HTMLButtonElement>('[data-inbox-more]')!.click();
+	await until(() => !!document.body.textContent?.includes('登录已过期'));
+	expect(document.body.textContent).not.toContain('私有记录');
+});

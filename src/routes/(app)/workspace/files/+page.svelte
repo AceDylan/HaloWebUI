@@ -27,7 +27,21 @@
 		origin = '',
 		favorite = false;
 	let uploading = false;
-	let picked: string[] = [];
+	// Selection belongs to this account and file tab, independent of list pages and filters.
+	let selected: PersonalFile[] = [];
+	let selectionOwner: string | undefined;
+	let expanded = false;
+	function removeSelection(id: string) {
+		selected = selected.filter((file) => file.id !== id);
+	}
+	function addSelection(rows: PersonalFile[]) {
+		const next = new Map(selected.map((file) => [file.id, file]));
+		for (const file of rows) {
+			if (next.size >= 80) break;
+			next.set(file.id, file);
+		}
+		selected = [...next.values()];
+	}
 	let result: Library = { items: [], bytes: 0, total: 0 };
 	let preview: PersonalFile | null = null;
 	let pending = false,
@@ -39,11 +53,18 @@
 	$: tab = ['projects', 'chat', 'template'].includes(section) ? section : 'files';
 	$: entry = $page.url.searchParams.get('entry') || '';
 	$: folder = $page.url.searchParams.get('folder') || '';
-	$: selected = result.items.filter((f) => picked.includes(f.id));
+	$: picked = selected.map((f) => f.id);
+	$: outside = selected.length - result.items.filter((f) => picked.includes(f.id)).length;
+	$: remaining = result.items.filter((f) => !picked.includes(f.id)).length;
+	$: if (!selected.length) expanded = false;
 	$: filtered = !!(q || kind || origin || favorite);
 	$: maxSelection = picked.length >= 80;
 	$: target = $page.url.searchParams.get('item');
-	$: q = $page.url.searchParams.get('q') || '';
+	// Seed the field on navigation only. Edits after opening a search hit belong to the user.
+	function readRoute(url: URL) {
+		q = url.searchParams.get('q') || '';
+	}
+	$: readRoute($page.url);
 	$: allowed = paletteDestinations($config, $user, knownModels($models, $modelsStatus)).map(
 		(d) => d.key
 	);
@@ -63,7 +84,6 @@
 		error = '';
 		if (!more) {
 			missing = false;
-			picked = [];
 			preview = null;
 			result = { items: [], bytes: 0, total: 0 };
 		}
@@ -77,6 +97,9 @@
 				offset: String(more ? offset : 0)
 			});
 			if (rev !== sequence) return;
+			const latest = new Map(data.items.map((f) => [f.id, f]));
+			if (data.preview) latest.set(data.preview.id, data.preview);
+			selected = selected.map((f) => latest.get(f.id) ?? f);
 			offset = (more ? offset : 0) + data.items.length;
 			const known = new Set(result.items.map((f) => f.id));
 			result = { ...data, items: [...result.items, ...data.items.filter((f) => !known.has(f.id))] };
@@ -101,7 +124,8 @@
 		sequence++;
 		clearTimeout(timer);
 		preview = null;
-		picked = [];
+		if (owner !== selectionOwner || tab !== 'files') selected = [];
+		selectionOwner = owner;
 		result = { items: [], bytes: 0, total: 0 };
 		if (tab === 'files' && owner) timer = setTimeout(() => load(false, focus), 200);
 	}
@@ -125,6 +149,7 @@
 				ids.includes(f.id)
 					? { ...f, ...patch, name: patch.name === undefined ? f.name : patch.name || f.original }
 					: f;
+			selected = selected.map(update);
 			if (preview) preview = update(preview);
 			if ((favorite && patch.favorite === false) || (q.trim() && patch.name !== undefined)) {
 				await load(false, preview?.id);
@@ -222,19 +247,40 @@
 				<span class="opacity-70">{result.total} 份 · 已知大小 {size(result.bytes)}</span>
 				{#if result.items.length}
 					<button
-						disabled={editing}
-						on:click={() => (picked = result.items.slice(0, 80).map((f) => f.id))}
+						disabled={editing || maxSelection || !remaining}
+						on:click={() => addSelection(result.items)}
 					>
-						{result.items.length > 80 ? '选中前 80 份' : '全选已加载'}
+						{maxSelection
+							? '已选满 80 份'
+							: remaining + picked.length > 80
+								? '再选 ' + (80 - picked.length) + ' 份'
+								: '全选已加载'}
 					</button>
 				{/if}
 			</div>
 			{#if picked.length}
 				<div
-					class="sticky top-0 z-10 flex flex-wrap gap-2 items-center text-xs p-2 bg-white dark:bg-gray-900 shadow-sm rounded-xl"
+					class="sticky top-0 z-10 max-h-[48dvh] overflow-auto flex flex-wrap gap-2 items-center text-xs p-2 bg-white dark:bg-gray-900 shadow-sm rounded-xl"
 				>
-					<span>已选 {picked.length}</span>
-					<button on:click={() => (picked = [])}>清空选择</button>
+					<button aria-expanded={expanded} on:click={() => (expanded = !expanded)}>
+						已选 {picked.length}{outside ? '（含列表外 ' + outside + ' 份）' : ''} · {expanded
+							? '收起'
+							: '查看'}
+					</button>
+					<button on:click={() => (selected = [])}>清空选择</button>
+					{#if expanded}
+						<div class="flex w-full max-h-[22dvh] flex-wrap gap-1 overflow-auto overscroll-contain">
+							{#each selected as row (row.id)}
+								<button
+									class="flex max-w-full items-center gap-2"
+									aria-label={'取消选择 ' + row.name}
+									on:click={() => removeSelection(row.id)}
+								>
+									<span class="truncate">{row.name}</span><span aria-hidden="true">×</span>
+								</button>
+							{/each}
+						</div>
+					{/if}
 					<button disabled={editing} on:click={() => label(picked, { favorite: true })}
 						>批量收藏</button
 					>
@@ -313,7 +359,9 @@
 							type="checkbox"
 							disabled={maxSelection && !picked.includes(f.id)}
 							aria-label={'选择 ' + f.name}
-							bind:group={picked}
+							checked={picked.includes(f.id)}
+							on:change={(e) =>
+								e.currentTarget.checked ? addSelection([f]) : removeSelection(f.id)}
 							value={f.id}
 						/>
 						<button

@@ -7,6 +7,15 @@ export type FamilyNews = { id: string; title: string; items: string[] };
 
 export const FAMILY_NEWS: FamilyNews[] = [
 	{
+		id: '2026-12-12-search',
+		title: '找回复、查任务和选附件更方便了',
+		items: [
+			'在「对话目录」里搜提问和回复，点结果就能跳到原消息。全局搜索可以先选范围，还能展开更多对话。',
+			'任务收件箱可以跨状态搜索和只看未读。刷新失败时，已读到的记录会留在屏幕上。',
+			'在「我的文件」换关键词或筛选条件，之前选的文件会保留。编辑模板和草稿时也能从这里添加附件。'
+		]
+	},
+	{
 		id: '2026-12-12',
 		title: '文件、模板和草稿更好找了',
 		items: [

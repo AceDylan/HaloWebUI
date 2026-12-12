@@ -28,22 +28,38 @@ vi.mock('$lib/apis/personal', async (read) => ({
 					}
 				]
 			: [],
-	library: async () => ({
-		total: 1,
-		bytes: 1024,
-		items: [
-			{
-				id: 'f1',
-				original: 'photo.png',
-				name: 'photo',
-				size: 1024,
-				created: 1,
-				mime: 'image/png',
-				generated: true,
-				chat: 'c1'
-			}
-		]
-	})
+	library: async (q: string) =>
+		q === '合同'
+			? {
+					total: 1,
+					bytes: 256,
+					items: [
+						{
+							id: 'f2',
+							original: '合同.pdf',
+							name: '合同',
+							size: 256,
+							created: 2,
+							mime: 'application/pdf'
+						}
+					]
+				}
+			: {
+					total: 1,
+					bytes: 1024,
+					items: [
+						{
+							id: 'f1',
+							original: 'photo.png',
+							name: 'photo',
+							size: 1024,
+							created: 1,
+							mime: 'image/png',
+							generated: true,
+							chat: 'c1'
+						}
+					]
+				}
 }));
 
 it('opens a search hit and hands an attachment to the same account without sending', async () => {
@@ -197,6 +213,76 @@ it('uses a template in the current conversation without navigating or sending', 
 		button(target, '带入').click();
 		expect(restore).toHaveBeenCalledWith(expect.objectContaining({ id: 'tpl' }));
 		expect(nav.goto).not.toHaveBeenCalled();
+	} finally {
+		app.$destroy();
+	}
+});
+
+it('collects files across queries, removes individual picks and clears them when the account changes', async () => {
+	const { user } = await import('$lib/stores');
+	const { takeHandoff } = await import('$lib/utils/handoff');
+	const Files = (await import('../../../routes/(app)/workspace/files/+page.svelte')).default;
+	user.set({ id: 'owner', role: 'admin' } as Parameters<typeof user.set>[0]);
+	const target = document.createElement('div');
+	document.body.appendChild(target);
+	const app = new Files({ target });
+	try {
+		await vi.waitFor(() => expect(button(target, '全选已加载')).toBeTruthy());
+		button(target, '全选已加载').click();
+		const search = target.querySelector<HTMLInputElement>('[aria-label="搜索文件"]')!;
+		search.value = '合同';
+		search.dispatchEvent(new window.Event('input'));
+		await vi.waitFor(() => {
+			expect(search.value).toBe('合同');
+			expect(target.querySelector('[aria-label="选择 合同"]')).toBeTruthy();
+		});
+		button(target, '全选已加载').click();
+		await vi.waitFor(() => expect(target.textContent).toContain('已选 2（含列表外 1 份）'));
+		button(target, '带去讨论').click();
+		expect(
+			takeHandoff(sessionStorage, 'discuss', { ownerId: 'owner' })?.files?.map((f) => f.id)
+		).toEqual(['f1', 'f2']);
+		button(target, '已选 2（含列表外 1 份） · 查看').click();
+		await vi.waitFor(() =>
+			expect(target.querySelector('[aria-label="取消选择 photo"]')).toBeTruthy()
+		);
+		target.querySelector<HTMLButtonElement>('[aria-label="取消选择 photo"]')!.click();
+		await vi.waitFor(() => expect(target.textContent).toContain('已选 1'));
+		user.set({ id: 'other', role: 'admin' } as Parameters<typeof user.set>[0]);
+		await vi.waitFor(() => expect(target.textContent).not.toContain('已选 1'));
+	} finally {
+		app.$destroy();
+		target.remove();
+	}
+});
+
+it('adds files from different searches to a new template, prevents duplicates and saves ids only', async () => {
+	const Editor = (await import('./WorkEditor.svelte')).default;
+	const target = document.createElement('div');
+	const close = vi.fn();
+	const app = new Editor({ target, props: { category: 'template', row: null, close } });
+	work.save.mockClear();
+	try {
+		const title = target.querySelector('input')!;
+		title.value = '资料包';
+		title.dispatchEvent(new window.Event('input'));
+		button(target, '从我的文件添加').click();
+		const add = () =>
+			Array.from(target.querySelectorAll('button')).find((b) => b.textContent?.includes('photo'))!;
+		await vi.waitFor(() => expect(add()).toBeTruthy());
+		add().click();
+		await vi.waitFor(() => expect(add().disabled).toBe(true));
+		const search = target.querySelector<HTMLInputElement>('[aria-label="搜索我的文件"]')!;
+		search.value = '合同';
+		search.dispatchEvent(new window.Event('input'));
+		const second = () =>
+			Array.from(target.querySelectorAll('button')).find((b) => b.textContent?.includes('合同'))!;
+		await vi.waitFor(() => expect(second()).toBeTruthy());
+		second().click();
+		await vi.waitFor(() => expect(target.textContent).toContain('2 / 8 个附件'));
+		button(target, '保存').click();
+		await vi.waitFor(() => expect(close).toHaveBeenCalledWith(true));
+		expect(work.save.mock.calls[0][2].files).toEqual(['f1', 'f2']);
 	} finally {
 		app.$destroy();
 	}

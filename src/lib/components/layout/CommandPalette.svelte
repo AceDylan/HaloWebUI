@@ -32,6 +32,7 @@
 	import { askBookmarks } from '$lib/utils/bookmark-presence';
 	import {
 		paletteItems,
+		MAX_CHATS,
 		REMOTE_SOURCE_LABEL,
 		type PaletteChat,
 		type PaletteItem,
@@ -50,10 +51,17 @@
 
 	let query = '';
 	let scope = '';
+	// /chats/search returns 60 rows per page, including archived conversations.
+	const pageSize = 60;
+	let chatPage = 1;
+	let moreChats = false;
+	let paging = false;
+	let pageFailed = false;
+	let opening = 0;
 	let index = 0;
 	let input: HTMLInputElement | null = null;
 	let hits: PaletteChat[] | null = null;
-	const sources = ['chats', 'hermes', 'videos', 'notes', 'bookmarks', 'work', 'files', 'images', 'teams'] as const;
+	const sources = ['chats', 'files', 'work', 'teams', 'hermes', 'bookmarks', 'notes', 'images', 'videos'] as const;
 	const sourceLabel = {
 		files: '文件', work: '项目、模板与草稿', images: '图片', teams: '协作任务',
 		chats: '对话', hermes: '其他端会话', videos: '成片', notes: '工作区笔记', bookmarks: '收藏的回复'
@@ -71,6 +79,7 @@
 	let searchTimer: ReturnType<typeof setTimeout> | null = null;
 	let searchSeq = 0;
 	let listEl: HTMLElement | null = null;
+	let scopeBar: HTMLElement;
 	// the recent chats when the sidebar's list shows one kind only (精答 / 讨论 …): ⌘K lists all
 	let allRecent: PaletteChat[] | null = null;
 	let recentSeq = 0;
@@ -90,6 +99,7 @@
 
 	$: if ($showCommandPalette) void opened();
 	const opened = async () => {
+		opening++;
 		query = '';
 		scope = '';
 		hits = null;
@@ -114,7 +124,7 @@
 		if (searchTimer) clearTimeout(searchTimer);
 		searchTimer = null;
 	};
-	onDestroy(cancelSearch);
+	onDestroy(() => { opening++; cancelSearch(); });
 	const loadSource = async (source: Source, q: string, seq: number) => {
 		sourceState = { ...sourceState, [source]: 'loading' };
 		try {
@@ -123,6 +133,7 @@
 				if (seq !== searchSeq) return;
 				if (!Array.isArray(found)) throw new Error('Invalid search response');
 				hits = found;
+				moreChats = found.length === pageSize;
 			} else if (source === 'work') {
 				const entries = await searchWork(q);
 				if (seq !== searchSeq) return;
@@ -193,32 +204,74 @@
 			void loadSource(source, query.trim(), searchSeq);
 		}
 	};
-	const search = (text: string, visible: boolean, owner?: string) => {
-		cancelSearch();
-		hits = null;
-		remoteSessions = null;
-		unavailableChannels = [];
+	const loadMoreChats = async () => {
+		if (!moreChats || paging || !hits) return;
+		const seq = searchSeq;
+		paging = true;
+		pageFailed = false;
+		try {
+			const page = await getChatListBySearchText(localStorage.token, query.trim(), chatPage + 1);
+			if (seq !== searchSeq) return;
+			if (!Array.isArray(page)) throw new Error('Invalid search response');
+			const known = new Set(hits.map(row => row.id));
+			hits = [...hits, ...page.filter(row => !known.has(row.id))];
+			chatPage++;
+			moreChats = page.length === pageSize;
+		} catch {
+			if (seq === searchSeq) pageFailed = true;
+		} finally {
+			if (seq === searchSeq) paging = false;
+		}
+	};
+
+	$: destinations = paletteDestinations($config, $user, knownModels($models, $modelsStatus));
+	const requires = { images: 'studio', teams: 'teams', videos: 'video' } as Partial<Record<Source, string>>;
+	$: available = sources.filter(s => !requires[s] || destinations.some(d => d.key === requires[s]));
+	$: shownSources = available.filter(s => !scope || sourceLabel[s] === scope);
+
+	// Changing scope keeps completed and in-flight requests for this query. Only request
+	// missing sources, so a scope picked before typing actually limits the work.
+	let previousSearch = '';
+	const search = (text: string, visible: boolean, owner: string | undefined, shown: Source[]) => {
 		const q = text.trim();
-		workspaceHits = {};
-		const active = visible && !!q && !!owner;
-		sourceState = states(active ? 'loading' : 'idle');
-		if (!active) return;
+		const key = JSON.stringify([q, visible, owner]);
+		if (previousSearch !== key) {
+			previousSearch = key;
+			cancelSearch();
+			hits = null;
+			chatPage = 1;
+			paging = moreChats = pageFailed = false;
+			remoteSessions = null;
+			unavailableChannels = [];
+			workspaceHits = {};
+			sourceState = states('idle');
+		}
+		if (!visible || !q || !owner) return;
+		if (searchTimer) clearTimeout(searchTimer);
 		const seq = searchSeq;
 		searchTimer = setTimeout(() => {
 			searchTimer = null;
-			const available = paletteDestinations($config, $user, knownModels($models, $modelsStatus));
-			for (const source of sources) {
-				const key = source==='images'?'studio':source==='teams'?'teams':source==='videos'?'video':'';
-				if(key && !available.some(d=>d.key===key)) sourceState[source]='ready';
-				else void loadSource(source, q, seq);
+			for (const source of shown) {
+				if (sourceState[source] === 'idle') void loadSource(source, q, seq);
 			}
 		}, 200);
 	};
-	$: search(query, $showCommandPalette, $user?.id);
+	$: search(query, $showCommandPalette, $user?.id, shownSources);
 
+	function selectScope(section: string) {
+		scope = section;
+		index = 0;
+		if (listEl) {
+			listEl.scrollTop = 0;
+			void tick().then(() => scopeBar?.querySelector('[aria-pressed="true"]')
+				?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' }));
+		}
+		input?.focus();
+	}
 	$: items = paletteItems({
 		query,
-		destinations: paletteDestinations($config, $user, knownModels($models, $modelsStatus)),
+		destinations,
+		chatLimit: scope === sourceLabel.chats && hits ? hits.length : MAX_CHATS,
 		admin: $user?.role === 'admin',
 		recent,
 		hits,
@@ -227,22 +280,25 @@
 		bookmarks: $bookmarksState === 'some'
 	}).concat(workspaceHits.videos ?? [], workspaceHits.notes ?? [], workspaceHits.bookmarks ?? [],
 		workspaceHits.work ?? [], workspaceHits.files ?? [], workspaceHits.images ?? [], workspaceHits.teams ?? [])
-		.filter(item => !scope || !query.trim() || item.section === scope);
-	$: shownSources = sources.filter((source) => !scope || sourceLabel[source] === scope);
-	$: loadingSources = shownSources.filter((source) => sourceState[source] === 'loading');
+		.filter(item => !scope || item.section === scope);
+	$: loadingSources = shownSources.filter((source) => sourceState[source] === 'loading' || sourceState[source] === 'idle');
 	$: if (index >= items.length) index = Math.max(0, items.length - 1);
 
 	const choose = async (item: PaletteItem | undefined) => {
 		if (!item || importingSessionId) return;
 		if (item.sessionId) {
 			importingSessionId = item.sessionId;
+			const epoch = opening;
+			const token = localStorage.token;
+			const active = () => opening === epoch && $showCommandPalette && localStorage.token === token;
 			try {
-				const result = await importHermesSession(localStorage.token, item.sessionId);
+				const result = await importHermesSession(token, item.sessionId);
+				if (!active()) return;
 				if (result?.created) {
 					currentChatPage.set(1);
 					getChatList(localStorage.token, 1)
 						.then((list) => {
-							if (Array.isArray(list)) chats.set(list);
+							if (localStorage.token === token && Array.isArray(list)) chats.set(list);
 						})
 						.catch(() => {});
 				}
@@ -250,9 +306,9 @@
 				if ($mobile) showSidebar.set(false);
 				await goto(`/c/${result.chat_id}`);
 			} catch (e) {
-				toast.error(formatError(e));
+				if (active()) toast.error(formatError(e));
 			} finally {
-				importingSessionId = null;
+				if (opening === epoch) importingSessionId = null;
 			}
 			return;
 		}
@@ -306,7 +362,7 @@
 		data-command-palette
 	>
 		<div
-			class="flex max-h-[min(70vh,560px)] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-gray-200/70 bg-white/95 shadow-2xl dark:border-gray-800 dark:bg-gray-900/95"
+			class="flex max-h-[min(80dvh,620px)] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-gray-200/70 bg-white/95 shadow-2xl dark:border-gray-800 dark:bg-gray-900/95"
 			role="dialog"
 			aria-modal="true"
 			aria-label="命令面板"
@@ -334,16 +390,16 @@
 					spellcheck="false"
 					data-command-palette-input
 				/>
+				<button type="button" aria-label="关闭搜索" class="px-2 py-1 text-sm text-gray-500 dark:text-gray-300" on:click={close}>关闭</button>
 				<kbd class="hidden rounded border border-gray-200 px-1.5 text-2xs text-gray-400 sm:inline dark:border-gray-700">Esc</kbd>
 			</div>
-			{#if query.trim()}
-				<div class="flex gap-1 overflow-x-auto shrink-0 px-3 py-1.5" aria-label="搜索范围">
-					{#each ['', ...Object.values(sourceLabel)] as section}
-						<button type="button" class="shrink-0 rounded-full px-2 py-1 text-xs {scope===section?'bg-sky-100 text-sky-800':'text-gray-500 dark:text-gray-300'}"
-							aria-pressed={scope===section} on:click={()=>{scope=section;index=0;input?.focus()}}>{section||'全部'}</button>
-					{/each}
-				</div>
-			{/if}
+			<div class="flex gap-1 overflow-x-auto shrink-0 px-3 py-1.5" aria-label="搜索范围" bind:this={scopeBar}>
+				{#each ['', ...available.map(s => sourceLabel[s])] as section}
+					<button type="button"
+						class="shrink-0 rounded-full px-3 py-2 text-xs {scope === section ? 'bg-sky-100 text-sky-800' : 'text-gray-500 dark:text-gray-300'}"
+						aria-pressed={scope === section} on:click={() => selectScope(section)}>{section || '全部'}</button>
+				{/each}
+			</div>
 			<ul
 				id="command-palette-list"
 				class="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 py-2"
@@ -411,10 +467,17 @@
 					</li>
 				{:else}
 					{#if !query.trim() || shownSources.every(s => sourceState[s] === 'ready')}
-						<li class="px-3 py-6 text-center text-sm text-gray-500 dark:text-gray-400" role="presentation">没有找到</li>
+						<li class="px-3 py-6 text-center text-sm text-gray-500 dark:text-gray-400" role="presentation">{!query.trim() && scope ? '输入关键词搜索' + scope : '没有找到'}</li>
 					{/if}
 				{/each}
 			</ul>
+			{#if !scope && hits && hits.length > MAX_CHATS}
+				<button type="button" class="shrink-0 py-2 text-sm text-sky-700 dark:text-sky-300"
+					on:click={() => selectScope(sourceLabel.chats)}>查看更多对话（已加载 {hits.length} 条）</button>
+			{:else if scope === sourceLabel.chats && moreChats}
+				<button type="button" class="shrink-0 py-2 text-sm text-sky-700 dark:text-sky-300"
+					disabled={paging} on:click={loadMoreChats}>{paging ? '正在加载…' : pageFailed ? '加载失败，重试' : '加载更多对话'}</button>
+			{/if}
 			{#if query.trim() && shownSources.some(s => sourceState[s] !== 'ready')}
 				<div class="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2 text-xs text-gray-500 dark:text-gray-400" role="status" aria-live="polite">
 					{#if loadingSources.length}

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import AttachmentPicker from './AttachmentPicker.svelte';
 	import { toast } from 'svelte-sonner';
 	import { saveWork, type SavedWork } from '$lib/apis/personal';
 	import { guardUnsavedChanges, UNSAVED_MESSAGE } from '$lib/utils/unsaved-guard';
@@ -13,6 +14,7 @@
 	let directory = row?.directory ?? '';
 	let delivery = row?.delivery ?? '';
 	let attachments = row?.attachments ?? [];
+	let picking = false;
 	let busy = false;
 	let committed = false;
 	let error = '';
@@ -80,9 +82,17 @@
 	{/if}
 	{#if row && row.files.length !== row.attachments.length}
 		<p role="status">
-			有 {row.files.length - row.attachments.length} 个附件已失效。可保留正文和可用附件，带入对话后再补传。
+			有 {row.files.length - row.attachments.length} 个附件已失效。可从「我的文件」重新选择，保存后移除失效附件。
 		</p>
 	{/if}
+	<div class="flex flex-wrap items-center gap-2 text-xs">
+		<button type="button" aria-expanded={picking} on:click={() => (picking = !picking)}>
+			{picking ? '收起文件列表' : '从我的文件添加'}
+		</button>
+		<span>{attachments.length} / 8 个附件{attachments.length >= 8 ? '，移除后可继续添加' : ''}</span
+		>
+	</div>
+	{#if picking}<AttachmentPicker bind:attachments />{/if}
 	{#each attachments as file, i}
 		<div class="flex gap-2 items-center">
 			<span class="truncate">{file.name}</span>

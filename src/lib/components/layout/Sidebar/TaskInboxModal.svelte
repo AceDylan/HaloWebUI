@@ -35,7 +35,7 @@
 
 	export let show = false;
 
-	type TabKey = 'attention' | 'running' | 'ended';
+	type TabKey = 'all' | 'attention' | 'running' | 'ended';
 	type SourceFilter = 'all' | 'web' | 'telegram' | 'qqbot' | 'cli';
 
 	const KIND_LABEL: Record<string, string> = {
@@ -102,10 +102,22 @@
 	let days = 7;
 	let keyword = '';
 	let failedOnly = false;
+	let unreadOnly = false;
+	function pickTab(next: TabKey) {
+		tab = next;
+		tabPickedManually = true;
+		hiddenOnly = failedOnly = unreadOnly = false;
+		clearArm();
+	}
+	function clearFilters() {
+		keyword = '';
+		sourceFilter = 'all';
+		pickTab('all');
+	}
 	let hiddenOnly = false;
 	let saving = false;
 	const updateInbox = async (restore?:TaskInboxItem) => {
-		if(saving) return;
+		if (saving || stale) return;
 		const epoch=modalEpoch, token=localStorage.token;
 		saving=true;
 		try {
@@ -122,6 +134,7 @@
 		}
 	};
 	let pageError = false;
+	let stale = false;
 	const load = async (autoPickTab = false, page = endedPage) => {
 		const seq = ++requestSeq;
 		loading = true;
@@ -132,6 +145,7 @@
 			if (seq !== requestSeq) return;
 			endedPage = page;
 			inbox = data;
+			stale = false;
 			const seen = { ...lastSuccess };
 			for (const src of UPSTREAM_SOURCES) {
 				if (data.source_status?.[src] === 'ok') seen[src] = Date.now();
@@ -145,8 +159,12 @@
 			}
 		} catch (e) {
 			if (seq !== requestSeq) return;
+			const expired = (e as Error)?.name === 'HermesSessionExpiredError';
+			if (expired) inbox = null;
 			if (page > endedPage && inbox) { pageError = true; return; }
-			error = (e as Error)?.name === 'HermesSessionExpiredError'
+			stale = !!inbox;
+			clearArm();
+			error = expired
 				? '登录已过期，请重新登录。' : '没能读取任务收件箱，请重试。';
 		} finally {
 			if (seq === requestSeq) loading = false;
@@ -156,8 +174,9 @@
 	$: if (show && !loaded) {
 		loaded = true;
 		endedPage = 1;
+		stale = false;
 		tabPickedManually = false;
-		keyword = ''; hiddenOnly = failedOnly = false;
+		keyword = ''; hiddenOnly = failedOnly = unreadOnly = false;
 		sourceFilter = 'all';
 		void load(true);
 	}
@@ -183,7 +202,7 @@
 	$: watchLive = show && Boolean(inbox?.running.some((item) => item.id.startsWith('runner-stat:')));
 	$: if (watchLive && !liveTimer) {
 		liveTimer = setInterval(() => {
-			if (!loading && document.visibilityState === 'visible') void load();
+			if (!loading && !saving && !removingId && document.visibilityState === 'visible') void load();
 		}, LIVE_REFRESH_MS);
 	} else if (!watchLive && liveTimer) {
 		clearInterval(liveTimer);
@@ -193,22 +212,27 @@
 		if (liveTimer) clearInterval(liveTimer);
 	});
 
-	$: allItems = inbox ? [...inbox.attention, ...inbox.running, ...inbox.ended] : [];
-	$: hasCrossChannel = allItems.some((item) => item.source !== 'web');
+	$: allItems = inbox ? [...inbox.attention, ...inbox.running, ...inbox.ended, ...(inbox.hidden ?? [])] : [];
 	$: availableSources = (['all', 'web', 'telegram', 'qqbot', 'cli'] as SourceFilter[]).filter(
 		(src) => src === 'all' || src === sourceFilter || allItems.some((item) => item.source === src)
 	);
+	$: term = keyword.trim().toLowerCase();
+	$: hasFilters = !!term || failedOnly || unreadOnly || hiddenOnly || sourceFilter !== 'all';
+	const matching = (items: TaskInboxItem[], source: SourceFilter, text: string) =>
+		items.filter(i => (source === 'all' || i.source === source) && (!text ||
+			[i.title, i.summary, i.activity, i.status_label, KIND_LABEL[i.kind], SOURCE_LABEL[i.source]]
+				.join(' ').toLowerCase().includes(text)));
 
-	const filterSource = (items: TaskInboxItem[], filter: SourceFilter) =>
-		filter === 'all' ? items : items.filter((item) => item.source === filter);
-
-	$: attentionItems = filterSource(inbox?.attention ?? [], sourceFilter);
-	$: runningItems = filterSource(inbox?.running ?? [], sourceFilter);
-	$: endedItems = filterSource(inbox?.ended ?? [], sourceFilter);
-	$: bucketItems = hiddenOnly ? filterSource(inbox?.hidden ?? [], sourceFilter) :
-		tab === 'attention' ? attentionItems : tab === 'running' ? runningItems : endedItems;
-	$: visibleItems = bucketItems.filter(i => (!failedOnly || i.status === 'failed') &&
-		[i.title,i.summary,i.activity,i.status_label,KIND_LABEL[i.kind]].join(' ').toLowerCase().includes(keyword.trim().toLowerCase()));
+	$: attentionItems = matching(inbox?.attention ?? [], sourceFilter, term);
+	$: runningItems = matching(inbox?.running ?? [], sourceFilter, term);
+	$: endedItems = matching(inbox?.ended ?? [], sourceFilter, term);
+	$: hiddenItems = matching(inbox?.hidden ?? [], sourceFilter, term);
+	$: combined = [...attentionItems, ...runningItems, ...endedItems];
+	$: visibleItems = hiddenOnly ? hiddenItems : unreadOnly ? combined.filter(i => i.unread) :
+		failedOnly ? endedItems.filter(i => i.status === 'failed') :
+		tab === 'all' ? combined : tab === 'attention' ? attentionItems : tab === 'running' ? runningItems : endedItems;
+	$: showHistory = tab === 'ended' || tab === 'all' || hiddenOnly || unreadOnly;
+	$: special = hiddenOnly || failedOnly || unreadOnly;
 
 	const when = (ts: number) => {
 		if (!ts) return '';
@@ -285,7 +309,7 @@
 		JSON.stringify([action, item.id, action === 'stop' ? item.stop_ref : null]);
 
 	const actOnItem = async (item: TaskInboxItem, action: TaskInboxAction) => {
-		if (removingId) return;
+		if (removingId || stale) return;
 		const key = actionKey(item, action);
 		if (armedAction !== key) {
 			clearArm();
@@ -341,7 +365,7 @@
 </script>
 
 <Modal size="lg" bind:show>
-	<div class="flex flex-col" data-halo-task-inbox-modal>
+	<div class="flex max-h-[90dvh] flex-col" data-halo-task-inbox-modal>
 		<div class="flex items-center justify-between px-5 pt-4 pb-2 dark:text-gray-200">
 			<div class="min-w-0">
 				<div class="text-base font-semibold text-gray-900 dark:text-gray-100">任务收件箱</div>
@@ -373,31 +397,53 @@
 		</div>
 
 		<div class="flex flex-wrap items-center gap-2 px-5 pb-2 text-xs dark:text-gray-200">
-			<input type="search" bind:value={keyword} placeholder="在已加载任务中搜索" class="min-w-0 flex-1 rounded-lg bg-gray-100 px-2 py-2 dark:bg-gray-800"/>
-			<select class="bg-transparent" aria-label="查询范围" bind:value={days} disabled={loading}
+			<input type="search" aria-label="搜索已加载任务" value={keyword}
+				on:input={(e) => {
+					const next = e.currentTarget.value;
+					if (!keyword.trim() && next.trim() && !special) pickTab('all');
+					keyword = next;
+					clearArm();
+				}}
+				placeholder="在已加载任务中搜索" class="min-w-0 basis-40 grow rounded-lg bg-gray-100 px-2 py-2 dark:bg-gray-800"/>
+			<select class="bg-transparent py-2" aria-label="查询范围" bind:value={days} disabled={loading}
 				on:change={(e)=>{days=Number(e.currentTarget.value); inbox=null; endedPage=1; void load(false,1)}}>
 				<option value={7}>7 天</option><option value={30}>30 天</option>
 			</select>
-			<button class="py-2" aria-pressed={failedOnly} on:click={()=>{tab='ended';tabPickedManually=true;hiddenOnly=false;failedOnly=!failedOnly}}>{failedOnly?'✓ ':''}只看失败</button>
-			<button class="py-2" aria-pressed={hiddenOnly} on:click={()=>{hiddenOnly=!hiddenOnly;failedOnly=false}}>{hiddenOnly?'✓ ':''}已隐藏 {inbox?.hidden?.length??0}</button>
+			<button class="py-2" aria-pressed={unreadOnly} on:click={() => {
+				const next = !unreadOnly;
+				pickTab('all');
+				unreadOnly = next;
+			}}>{unreadOnly ? '✓ ' : ''}只看未读</button>
+			<button class="py-2" aria-pressed={failedOnly} on:click={() => {
+				const next = !failedOnly;
+				pickTab('ended');
+				failedOnly = next;
+			}}>{failedOnly ? '✓ ' : ''}只看失败</button>
+			<button class="py-2" aria-pressed={hiddenOnly} on:click={() => {
+				const next = !hiddenOnly;
+				pickTab(tab);
+				hiddenOnly = next;
+			}}>{hiddenOnly ? '✓ ' : ''}已隐藏 {hiddenItems.length}</button>
+			{#if hasFilters}<button class="py-2 text-sky-700 dark:text-sky-300" on:click={clearFilters}>清除筛选</button>{/if}
 			{#if !hiddenOnly && visibleItems.some(i=>i.unread && i.chat_id)}
-				<button disabled={saving} on:click={()=>updateInbox()}>本页标为已读</button>
+				<button disabled={saving || stale} on:click={()=>updateInbox()}>本页标为已读</button>
 			{/if}
 		</div>
 		<!-- Bucket tabs -->
 		<div class="flex flex-wrap items-center gap-1.5 px-5 pb-2">
+			<button type="button" class="rounded-full px-3 py-2 text-xs font-medium {!special && tab === 'all'
+				? 'bg-sky-500/15 text-sky-700 dark:text-sky-300' : 'bg-gray-500/10 text-gray-600 dark:text-gray-300'}"
+				aria-pressed={!special && tab === 'all'} data-halo-task-inbox-tab="all"
+				on:click={() => pickTab('all')}>全部 {combined.length}</button>
 			<button
 				type="button"
-				class="inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition {tab ===
+				class="inline-flex items-center gap-1.5 rounded-full px-3 py-2 text-xs font-medium transition {!special && tab ===
 				'attention'
 					? 'bg-amber-500/15 text-amber-800 ring-1 ring-inset ring-amber-500/30 dark:text-amber-300'
 					: 'bg-gray-100 text-gray-600 hover:bg-gray-200 dark:bg-gray-850 dark:text-gray-300 dark:hover:bg-gray-800'}"
-				aria-pressed={tab === 'attention'}
+				aria-pressed={!special && tab === 'attention'}
 				data-halo-task-inbox-tab="attention"
-				on:click={() => {
-					tab = 'attention';
-					tabPickedManually = true; hiddenOnly = failedOnly = false;
-				}}
+				on:click={() => pickTab('attention')}
 			>
 				<span>等我处理</span>
 				{#if attentionItems.length > 0}
@@ -410,16 +456,13 @@
 
 			<button
 				type="button"
-				class="inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition {tab ===
+				class="inline-flex items-center gap-1.5 rounded-full px-3 py-2 text-xs font-medium transition {!special && tab ===
 				'running'
 					? 'bg-blue-500/15 text-blue-700 ring-1 ring-inset ring-blue-500/30 dark:text-blue-300'
 					: 'bg-gray-100 text-gray-600 hover:bg-gray-200 dark:bg-gray-850 dark:text-gray-300 dark:hover:bg-gray-800'}"
-				aria-pressed={tab === 'running'}
+				aria-pressed={!special && tab === 'running'}
 				data-halo-task-inbox-tab="running"
-				on:click={() => {
-					tab = 'running';
-					tabPickedManually = true; hiddenOnly = failedOnly = false;
-				}}
+				on:click={() => pickTab('running')}
 			>
 				<span>进行中</span>
 				{#if runningItems.length > 0}
@@ -431,16 +474,13 @@
 
 			<button
 				type="button"
-				class="inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition {tab ===
+				class="inline-flex items-center gap-1.5 rounded-full px-3 py-2 text-xs font-medium transition {!special && tab ===
 				'ended'
 					? 'bg-[var(--sidebar-active-bg)] text-[var(--sidebar-active-fg)]'
 					: 'bg-gray-100 text-gray-600 hover:bg-gray-200 dark:bg-gray-850 dark:text-gray-300 dark:hover:bg-gray-800'}"
-				aria-pressed={tab === 'ended'}
+				aria-pressed={!special && tab === 'ended'}
 				data-halo-task-inbox-tab="ended"
-				on:click={() => {
-					tab = 'ended';
-					tabPickedManually = true; hiddenOnly = failedOnly = false;
-				}}
+				on:click={() => pickTab('ended')}
 			>
 				<span>已结束</span>
 				{#if endedItems.length > 0}
@@ -451,18 +491,19 @@
 				{/if}
 			</button>
 
-			{#if sourceFilter !== 'all' || (hasCrossChannel && availableSources.length > 2)}
+			{#if sourceFilter !== 'all' || availableSources.length > 2}
 				<div class="ml-auto flex flex-wrap items-center gap-1">
 					{#each availableSources as src (src)}
 						<button
 							type="button"
-							class="rounded-full px-2 py-0.5 text-2xs font-medium transition {sourceFilter === src
+							class="rounded-full px-2 py-2 text-xs font-medium transition {sourceFilter === src
 								? 'bg-gray-900 text-white dark:bg-gray-100 dark:text-gray-900'
 								: 'text-gray-500 hover:bg-gray-100 dark:text-gray-400 dark:hover:bg-gray-850'}"
 							aria-pressed={sourceFilter === src}
 							data-halo-task-inbox-source={src}
 							on:click={() => {
 								sourceFilter = src;
+								clearArm();
 							}}
 						>
 							{src === 'all' ? '全部来源' : SOURCE_LABEL[src] ?? src}
@@ -474,6 +515,12 @@
 
 		<hr class="border-gray-100 dark:border-gray-850" />
 
+		{#if inbox && stale}
+			<div role="status" class="flex flex-wrap items-center gap-2 px-5 py-2 text-xs text-amber-700 dark:text-amber-300">
+				<span>{error || '正在重试…'} 以下为上次读取的记录，刷新成功后可操作。</span>
+				<button type="button" class="underline" disabled={loading} on:click={() => load()}>重试刷新</button>
+			</div>
+		{/if}
 		{#if inbox && !error && unavailable.length}
 			<div role="status" class="mx-3 mt-2 rounded-xl border border-amber-500/20 bg-amber-500/[0.07] px-3 py-2 text-xs text-amber-800 dark:text-amber-200" data-halo-task-inbox-partial>
 				<div class="flex flex-wrap items-baseline justify-between gap-2">
@@ -493,10 +540,10 @@
 			</p>
 		{/if}
 
-		<div class="max-h-[60vh] overflow-y-auto px-3 py-2.5 scrollbar-hidden dark:text-gray-200">
+		<div class="max-h-[55dvh] overflow-y-auto px-3 py-2.5 scrollbar-hidden dark:text-gray-200">
 			{#if loading && !inbox}
 				<div class="flex justify-center py-10"><Spinner className="size-5" /></div>
-			{:else if error}
+			{:else if error && !inbox}
 				<div class="flex flex-col items-center gap-2 py-10 text-sm text-gray-500">
 					<div class="max-w-full truncate">{error}</div>
 					<button
@@ -509,8 +556,10 @@
 				</div>
 			{:else if visibleItems.length === 0}
 				<div class="py-10 text-center text-sm text-gray-500 dark:text-gray-400" data-halo-task-inbox-empty>
-					{#if unavailable.length || keyword || failedOnly || hiddenOnly}
+					{#if unavailable.length || hasFilters}
 						已查到的来源中，没有符合当前筛选的任务。
+					{:else if tab === 'all'}
+						最近 {days} 天没有任务记录
 					{:else if tab === 'attention'}
 						目前没有等你处理的任务
 					{:else if tab === 'running'}
@@ -613,7 +662,7 @@
 							</button>
 
 							{#if hiddenOnly}
-								<button type="button" class="px-2 py-2 text-xs text-sky-600" disabled={saving} on:click={()=>updateInbox(item)}>恢复</button>
+								<button type="button" class="px-2 py-2 text-xs text-sky-600" disabled={saving || stale} on:click={()=>updateInbox(item)}>恢复</button>
 							{:else if item.bucket !== 'ended'}
 								<div class="flex shrink-0 flex-col gap-1">
 									{#if canStop(item)}
@@ -623,7 +672,7 @@
 											actionKey(item, 'stop')
 												? 'bg-red-50 text-red-600 dark:bg-red-950/40 dark:text-red-400'
 												: 'text-gray-400 hover:bg-gray-100 hover:text-red-600 dark:hover:bg-gray-800 dark:hover:text-red-400'}"
-											disabled={!!removingId} on:click={() => actOnItem(item, 'stop')}>
+											disabled={!!removingId || stale} on:click={() => actOnItem(item, 'stop')}>
 											{pendingAction === 'stop' && removingId === item.id ? '停止中…' : armedAction === actionKey(item, 'stop') ? '确认停止' : uncertainIds.has(actionKey(item, 'stop')) ? '重试停止' : '停止'}
 										</button>
 									{:else if item.bucket === 'running' && !item.stop_ref && ['chat', 'hermes', 'answer', 'discuss', 'video'].includes(item.kind)}
@@ -635,7 +684,7 @@
 										actionKey(item, 'hide')
 											? 'bg-gray-100 text-gray-700 dark:bg-gray-800 dark:text-gray-200'
 											: 'text-gray-400 hover:bg-gray-100 hover:text-gray-700 dark:hover:bg-gray-800 dark:hover:text-gray-200'}"
-										disabled={!!removingId} on:click={() => actOnItem(item, 'hide')}>
+										disabled={!!removingId || stale} on:click={() => actOnItem(item, 'hide')}>
 										{pendingAction === 'hide' && removingId === item.id ? '隐藏中…' : armedAction === actionKey(item, 'hide') ? '确认仅隐藏' : '仅隐藏'}
 									</button>
 								</div>
@@ -644,17 +693,17 @@
 					{/each}
 				</div>
 			{/if}
-			{#if (tab === 'ended' || hiddenOnly) && inbox?.has_more_ended}
+			{#if showHistory && inbox?.has_more_ended}
 				<div class="flex justify-center py-3">
 					<button
 						type="button"
 						class="rounded-full px-3 py-1.5 text-xs text-gray-500 transition hover:bg-gray-500/10 hover:text-gray-800 disabled:opacity-60 dark:text-gray-400 dark:hover:text-gray-200"
-						disabled={loading}
+						disabled={loading || stale}
 						on:click={() => load(false, endedPage + 1)}
 						data-inbox-more>{loading ? '正在加载…' : pageError ? '加载失败，重试' : '加载更早记录'}</button
 					>
 				</div>
-			{:else if tab === 'ended' && inbox?.ended_window_full}
+			{:else if showHistory && inbox?.ended_window_full}
 				<p class="py-3 text-center text-2xs text-gray-400 dark:text-gray-500">已达本次查询上限，更早记录可到对应工作台或会话查看。</p>
 			{/if}
 		</div>

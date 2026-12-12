@@ -388,3 +388,53 @@ it('shows an empty selected scope even if an unrelated source failed', async () 
 	await type('报告');
 	await until(() => ids().includes('file:file123'));
 });
+
+const scopeButton = (label: string) => Array.from(target.querySelectorAll('button') as NodeListOf<HTMLButtonElement>)
+	.find(b => b.textContent?.trim() === label)!;
+
+it('chooses a scope before typing and only fetches missing sources when broadened', async () => {
+	scopeButton('文件').click();
+	await type('报告');
+	await until(() => ids().includes('file:file123'));
+	expect(chatsApi.getChatListBySearchText).not.toHaveBeenCalled();
+	expect(hermesApi.searchHermesSessionPage).not.toHaveBeenCalled();
+	scopeButton('全部').click();
+	await until(() => !!chatsApi.getChatListBySearchText.mock.calls.length);
+	expect(ids()).toContain('file:file123');
+});
+
+it('expands all loaded chats, preserves results on failure and deduplicates the next page', async () => {
+	chatsApi.getChatListBySearchText
+		.mockResolvedValueOnce(Array.from({ length: 60 }, (_, i) => ({ id: 'hit' + i, title: '匹配' + i })))
+		.mockRejectedValueOnce(new Error('offline'))
+		.mockResolvedValueOnce([{ id: 'hit59', title: '匹配59' }, { id: 'last', title: '最后', message_id: 'msg' }]);
+	await type('匹配');
+	await until(() => ids().includes('chat:hit7'));
+	expect(ids()).not.toContain('chat:hit8');
+	scopeButton('查看更多对话（已加载 60 条）').click();
+	await until(() => ids().includes('chat:hit59'));
+	scopeButton('加载更多对话').click();
+	await until(() => !!scopeButton('加载失败，重试'));
+	expect(ids()).toContain('chat:hit59');
+	scopeButton('加载失败，重试').click();
+	await until(() => ids().includes('chat:last'));
+	expect(ids()).toHaveLength(61);
+	expect(chatsApi.getChatListBySearchText.mock.calls.map(call => call[2])).toEqual([1, 2, 2]);
+	target.querySelector('[data-command-palette-item="chat:last"]').click();
+	expect((await import('svelte/store')).get(stores.pendingMessageReveal)).toEqual({ chatId: 'last', messageId: 'msg' });
+});
+
+it('abandons navigation when an import finishes after closing', async () => {
+	hermesApi.searchHermesSessionPage.mockResolvedValueOnce({
+		unavailable: [], sessions: [{ id: 'tg', source: 'telegram', title: 'match', preview: 'a', message_count: 1, imported: false }]
+	});
+	let complete!: (result: unknown) => void;
+	hermesApi.importHermesSession.mockImplementationOnce(() => new Promise(resolve => { complete = resolve; }));
+	await type('match');
+	await until(() => ids().includes('remote:tg'));
+	target.querySelector('[data-command-palette-item="remote:tg"]').click();
+	await key('Escape');
+	complete({ chat_id: 'tg' });
+	await sleep(10);
+	expect(nav.goto).not.toHaveBeenCalled();
+});

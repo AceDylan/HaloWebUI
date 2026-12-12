@@ -220,6 +220,7 @@
 	import { getTools } from '$lib/apis/tools';
 	import { getChatBookmarkIds } from '$lib/apis/bookmarks';
 	import { getSkills } from '$lib/apis/skills';
+	import ConversationDirectory from './ConversationDirectory.svelte';
 	import WorkShelf from '$lib/components/workspace/WorkShelf.svelte';
 	import { saved, type SavedWork } from '$lib/apis/personal';
 	import { normalizeHermesRunOptions } from '$lib/utils/hermes';
@@ -445,12 +446,6 @@
 	// stays reachable for as long as the tab is open (the Hub hides its frame, never closes it).
 	let chatDestroyed = false;
 
-	let questionFilter = '';
-	let questions:{id:string;content:string}[]=[];
-	function updateQuestions(){
-		questions = directoryPanel?.open ? createMessagesList(history,history.currentId).filter((m:{role:string})=>m.role==='user') : [];
-	}
-	let directoryPanel: HTMLDetailsElement;
 	let resumeChecked = false;
 	const snapshotWork = ():Partial<SavedWork> => ({
 		text:prompt, files:files.map(f=>f.status==='uploading'||isFailedUploadFile(f)?'':f.id||''),
@@ -7477,18 +7472,9 @@
 				{#if !$temporaryChatEnabled && !loading}
 					<div class="flex shrink-0 items-start justify-end gap-2 px-3 text-xs text-gray-500">
 						{#if $chatId && hasMessages}
-							<details class="relative" bind:this={directoryPanel} on:toggle={updateQuestions}>
-								<summary class="cursor-pointer py-1.5">提问目录</summary>
-								<div class="absolute z-40 top-full right-0 w-[min(72vw,360px)] max-h-[50dvh] overflow-auto bg-white dark:bg-gray-900 shadow-lg rounded-xl p-3">
-									<input placeholder="查找这条分支上的问题" bind:value={questionFilter} class="w-full px-2 py-2 bg-gray-500/10 rounded-lg"/>
-									{#each questions.filter(m=>String(m.content).toLowerCase().includes(questionFilter.trim().toLowerCase())) as m}
-										<button type="button" class="block w-full truncate text-left py-2.5 hover:bg-gray-500/10" on:click={()=>{
-											directoryPanel.open=false;
-											pendingMessageReveal.set({chatId:$chatId,messageId:m.id});
-										}}>{String(m.content||'附件提问').slice(0,140)}</button>
-									{:else}<p class="py-2">没有匹配的问题</p>{/each}
-								</div>
-							</details>
+							{#key $chatId}
+								<ConversationDirectory {history} chatId={$chatId} />
+							{/key}
 						{/if}
 						{#key $chatId}
 							<WorkShelf snapshot={snapshotWork} restore={restoreWork} origin={$chatId||''} hasContent={!!prompt||!!files.length}

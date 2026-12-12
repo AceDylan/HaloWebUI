@@ -45,3 +45,41 @@ def test_manual_and_analysis_never_inherit_auto_shipping():
         assert not auto_deploys(plan,meta)
     assert auto_deploys(plan,{})
     assert not auto_deploys({"repo_change":False,"project":{"path":"demo"}},{})
+
+
+def test_file_link_survives_filter_paging_and_rename_but_respects_owner():
+    owner = uuid.uuid4().hex
+    me, other = client(owner), client(uuid.uuid4().hex)
+    for key in ("a", "b"):
+        assert Files.insert_new_file(owner, FileForm(id=owner + key, filename="same.txt",
+            meta={"data": {"chat_id": "foreign"}}, path="/tmp/sample"))
+    key = owner + "a"
+    assert me.patch("/files", json={"ids": [key], "name": "旧文档"}).is_success
+    page = me.get("/files", params={"limit": 1, "item": key}).json()
+    assert page["items"][0]["id"] != key
+    assert page["preview"]["name"] == "旧文档"
+    assert page["preview"]["chat"] is None
+    assert me.get("/files", params={"order": "oldest", "limit": 1}).json()["items"][0]["id"] == key
+    assert me.get("/files", params={"q": "unrelated", "item": key}).json()["preview"]["id"] == key
+    assert other.get("/files", params={"item": key}).json()["preview"] is None
+
+
+def test_search_matches_private_drafts_templates_and_current_folder_names():
+    from open_webui.models.folders import Folders
+
+    owner = uuid.uuid4().hex
+    me, other = client(owner), client(uuid.uuid4().hex)
+    folder = Folders.insert_new_folder(owner, "复盘 10%")
+    for category in ("template", "chat", "video"):
+        assert me.put(f"/saved/{category}/one", json={
+            "expected": None, "value": {"title": "会议", "text": "RevIEW 10% 正文"}
+        }).is_success
+    assert me.get("/search", params={"q": "10%"}).json() == [
+        {"id": folder.id, "kind": "projects", "title": "复盘 10%"},
+        {"id": "one", "kind": "template", "title": "会议"},
+        {"id": "one", "kind": "chat", "title": "会议"},
+    ]
+    assert len(me.get("/search", params={"q": "review"}).json()) == 2
+    for term in (" ", "_", "10_"):
+        assert me.get("/search", params={"q": term}).json() == []
+    assert other.get("/search", params={"q": "10%"}).json() == []

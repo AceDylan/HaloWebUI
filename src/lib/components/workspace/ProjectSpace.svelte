@@ -7,6 +7,7 @@
 	import { listTeamSchedules, type TeamScheduleListItem } from '$lib/apis/teams';
 	import { personal, saved, saveWork, type SavedWork, type PersonalFile } from '$lib/apis/personal';
 	import { formatError } from '$lib/utils/format-error';
+	import { guardUnsavedChanges, UNSAVED_MESSAGE } from '$lib/utils/unsaved-guard';
 	import { toast } from 'svelte-sonner';
 
 	type Group = {
@@ -30,6 +31,11 @@
 		scheduleWarning = '',
 		busy = false,
 		seq = 0;
+	let conflict = false;
+	let baseline = '';
+	let fetching = false;
+	$: dirty = !!baseline && JSON.stringify([directory, delivery, dispatch, note]) !== baseline;
+	guardUnsavedChanges(() => dirty);
 	$: folder = groups.find((g) => g.id === selected);
 	$: settings = folder?.meta?.project;
 	$: scheduleRows = tasks.filter((s) =>
@@ -38,6 +44,7 @@
 	async function choose(id: string) {
 		const round = ++seq;
 		selected = id;
+		conflict = false;
 		data = null;
 		error = '';
 		const policy = policies.find((p) => p.id === id);
@@ -45,12 +52,16 @@
 		delivery = policy?.delivery || '';
 		dispatch = policy?.dispatch || '';
 		note = policy?.text || '';
+		baseline = JSON.stringify([directory, delivery, dispatch, note]);
 		if (!id) return;
+		fetching = true;
 		try {
 			const info = await personal<Project>('projects/' + encodeURIComponent(id));
 			if (seq === round) data = info;
 		} catch (e) {
 			if (seq === round) error = formatError(e);
+		} finally {
+			if (seq === round) fetching = false;
 		}
 	}
 	async function init(id = '') {
@@ -75,6 +86,7 @@
 			.catch(() => (scheduleWarning = '协作定时暂不可用'));
 	});
 	async function add() {
+		if (dirty && !confirm(UNSAVED_MESSAGE)) return;
 		const name = window.prompt('新项目分组名称')?.trim();
 		if (!name) return;
 		try {
@@ -96,6 +108,7 @@
 			toast.success('项目设置已保存');
 			await init(selected);
 		} catch (e) {
+			conflict = (e as { status?: number })?.status === 409;
 			toast.error(formatError(e));
 		} finally {
 			busy = false;
@@ -114,15 +127,19 @@
 		class="max-w-full"
 		value={selected}
 		disabled={busy}
-		on:change={(e) => choose(e.currentTarget.value)}
+		on:change={(e) => {
+			if (dirty && !confirm(UNSAVED_MESSAGE)) e.currentTarget.value = selected;
+			else void choose(e.currentTarget.value);
+		}}
 	>
 		{#each groups as g}<option value={g.id}>{g.name}</option>{/each}
 	</select>
 	<button disabled={busy} on:click={add}>新建分组</button>
-	{#if folder}<button disabled={busy} on:click={start}>在项目中新建对话</button>{/if}
+	{#if folder}<button disabled={busy || dirty || fetching} on:click={start}>在项目中新建对话</button
+		>{/if}
 </div>
 {#if error}<button on:click={() => init(selected)}>{error} · 重试</button>
-{:else if busy}加载中…
+{:else if busy || fetching}<p role="status">正在读取或保存项目…</p>
 {:else if folder && data}
 	<div class="project">
 		<section>
@@ -139,7 +156,18 @@
 					>{/each}
 			</select>
 			<input bind:value={delivery} placeholder="交付要求，每次发布仍需授权" />
-			<button disabled={busy} on:click={save}>保存项目设置</button>
+			{#if dirty}
+				<p role="status">修改尚未保存。保存后，新对话会带入这些设置。</p>
+				<button disabled={busy} on:click={save}>保存项目设置</button>
+				<button
+					disabled={busy}
+					on:click={() => {
+						if (confirm(UNSAVED_MESSAGE)) void init(selected);
+					}}
+				>
+					{conflict ? '放弃本地修改并读取新版' : '放弃修改'}
+				</button>
+			{/if}
 		</section>
 		<section>
 			<h3>最近对话 · {data.chats.length}</h3>
@@ -156,11 +184,8 @@
 		</section>
 		<section>
 			<h3>最近成果 · {data.files.length}</h3>
-			{#each data.files as f}<a
-					href={'/workspace/files?item=' +
-						encodeURIComponent(f.id) +
-						'&q=' +
-						encodeURIComponent(f.name)}>{f.name}</a
+			{#each data.files as f}<a href={'/workspace/files?item=' + encodeURIComponent(f.id)}
+					>{f.name}</a
 				>{/each}
 			<h3>标题匹配的笔记 · {data.notes.length}</h3>
 			{#each data.notes as n}<a href={'/workspace/notes?item=' + encodeURIComponent(n.id)}
@@ -177,7 +202,7 @@
 		grid-template-columns: minmax(0, 1fr);
 		margin-top: 12px;
 	}
-	@media (min-width: 600px) {
+	@container (min-width: 600px) {
 		.project {
 			grid-template-columns: repeat(2, minmax(0, 1fr));
 		}
@@ -186,7 +211,7 @@
 		padding: 14px;
 		border: 1px solid rgb(140 150 160 / 0.25);
 		border-radius: 18px;
-		max-height: 42dvh;
+		max-height: 54dvh;
 		overflow: auto;
 		overflow-wrap: anywhere;
 	}
@@ -200,6 +225,9 @@
 		background: rgb(120 140 155 / 0.1);
 		border-radius: 10px;
 		padding: 8px;
+	}
+	section:first-child {
+		max-height: none;
 	}
 	section input,
 	section select {

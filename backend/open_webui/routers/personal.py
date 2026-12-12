@@ -38,12 +38,16 @@ def describe(row, label=None):
 @router.get("/files")
 def library(q: str = Query("", max_length=256), offset: int = Query(0, ge=0),
             limit: int = Query(36, ge=1, le=80), favorite: bool = False,
+            item: str = Query("", max_length=128), order: Literal["recent", "oldest"] = "recent",
             kind: Literal["", "image", "video", "audio", "document", "archive"] = "",
             origin: Literal["", "generated", "upload"] = "", user=Depends(get_verified_user)):
     with get_db() as db:
         labels = {key[5:]: data for key, data in db.query(ModeDraft.mode, ModeDraft.data).filter(
             ModeDraft.user_id == user.id, ModeDraft.mode.like("file:%"))}
         rows = owner_files(db, user.id)
+        # A permalink must still work after a rename or when the hit has moved off page one.
+        target = rows.filter(File.id == item).first() if item else None
+        preview = describe(target, labels.get(item)) if target else None
         term = q.strip().casefold()
         if term:
             aliases = [k for k, v in labels.items() if term in v.get("name", "").casefold()]
@@ -52,7 +56,8 @@ def library(q: str = Query("", max_length=256), offset: int = Query(0, ge=0),
             rows = rows.filter(File.id.in_([k for k, v in labels.items() if v.get("favorite")]))
         items = []
         total = size = 0
-        for row in rows.order_by(File.created_at.desc(), File.id.desc()).yield_per(128):
+        ordering = (File.created_at, File.id) if order == "oldest" else (File.created_at.desc(), File.id.desc())
+        for row in rows.order_by(*ordering).yield_per(128):
             info = describe(row, labels.get(row.id))
             if origin and info["generated"] != (origin == "generated"):
                 continue
@@ -66,12 +71,13 @@ def library(q: str = Query("", max_length=256), offset: int = Query(0, ge=0),
             total += 1
             if isinstance(info["size"], int):
                 size += info["size"]
-        ids = [i["chat"] for i in items if i["chat"]]
+        returned = [*items, preview] if preview else items
+        ids = [i["chat"] for i in returned if i["chat"]]
         visible = {v[0] for v in db.query(Chat.id).filter(Chat.user_id == user.id, Chat.id.in_(ids))} if ids else set()
-        for item in items:
-            if item["chat"] not in visible:
-                item["chat"] = None
-        return {"items": items, "total": total, "bytes": size}
+        for entry in returned:
+            if entry["chat"] not in visible:
+                entry["chat"] = None
+        return {"items": items, "total": total, "bytes": size, "preview": preview}
 
 
 class Label(BaseModel):
@@ -117,6 +123,29 @@ class Write(BaseModel):
 
 
 Category = Literal["chat", "video", "template", "project", "studio", "teams"]
+
+
+@router.get("/search")
+def search_work(q: str = Query(min_length=1, max_length=256), user=Depends(get_verified_user)):
+    """Return small hits only. Full draft text, execution settings and files stay in the editor."""
+    term = q.strip().lower()
+    if not term:
+        return []
+    with get_db() as db:
+        folders = db.query(Folder.id, Folder.name).filter(
+            Folder.user_id == user.id, func.lower(Folder.name).contains(term, autoescape=True)
+        ).order_by(Folder.updated_at.desc(), Folder.id).limit(6)
+        hits = [{"kind": "projects", "id": key, "title": name} for key, name in folders]
+        for kind in ("template", "chat"):
+            fields = ("title", "text", "directory", "delivery")
+            matches = db.query(ModeDraft.mode, ModeDraft.data["title"].as_string()).filter(
+                ModeDraft.user_id == user.id, ModeDraft.mode.like(kind + ":%"),
+                or_(*(func.lower(ModeDraft.data[field].as_string()).contains(term, autoescape=True)
+                      for field in fields))
+            ).order_by(ModeDraft.data["at"].as_integer().desc(), ModeDraft.mode).limit(6)
+            hits.extend({"kind": kind, "id": mode.split(":", 1)[1], "title": title}
+                        for mode, title in matches)
+        return hits
 
 
 @router.get("/saved/{category}")
@@ -187,7 +216,10 @@ def project(key: str, user=Depends(get_verified_user)):
             AgentTeam.user_id == user.id, AgentTeam.chat_id.in_(chats.with_entities(Chat.id)))
         notes = db.query(Note.id, Note.title).filter(Note.user_id == user.id, Note.title.contains(folder.name, autoescape=True))
         linked = owner_files(db, user.id).filter(File.meta["data"]["chat_id"].as_string().in_(chats.with_entities(Chat.id)))
+        files = linked.order_by(File.created_at.desc(), File.id.desc()).limit(100).all()
+        labels = {k[5:]: v for k, v in db.query(ModeDraft.mode, ModeDraft.data).filter(
+            ModeDraft.user_id == user.id, ModeDraft.mode.in_(["file:" + f.id for f in files]))}
         return {"chats": [dict(r._mapping) for r in chats.order_by(Chat.updated_at.desc()).limit(100)],
                 "teams": [dict(r._mapping) for r in teams.order_by(AgentTeam.updated_at.desc()).limit(100)],
                 "notes": [dict(r._mapping) for r in notes.order_by(Note.updated_at.desc()).limit(50)],
-                "files": [describe(f) for f in linked.order_by(File.created_at.desc()).limit(100)]}
+                "files": [describe(f, labels.get(f.id)) for f in files]}

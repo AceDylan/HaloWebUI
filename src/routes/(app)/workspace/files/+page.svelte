@@ -4,7 +4,7 @@
 	import { onDestroy } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import { user, models, modelsStatus, config, selectedAssistantScene } from '$lib/stores';
-	import { knownModels, libraryDestinations } from '$lib/utils/destinations';
+	import { knownModels, paletteDestinations } from '$lib/utils/destinations';
 	import { WEBUI_API_BASE_URL } from '$lib/constants';
 	import { handOff, HANDOFF_PATH } from '$lib/utils/handoff';
 	import { formatError } from '$lib/utils/format-error';
@@ -15,13 +15,18 @@
 		type PersonalFile,
 		type Library
 	} from '$lib/apis/personal';
+	import FileUpload from '$lib/components/workspace/FileUpload.svelte';
+	import { readFormDraft } from '$lib/utils/mode-form-draft';
 	import ProjectSpace from '$lib/components/workspace/ProjectSpace.svelte';
 	import WorkShelf from '$lib/components/workspace/WorkShelf.svelte';
 
+	let order = 'recent',
+		missing = false;
 	let q = '',
 		kind = '',
 		origin = '',
 		favorite = false;
+	let uploading = false;
 	let picked: string[] = [];
 	let result: Library = { items: [], bytes: 0, total: 0 };
 	let preview: PersonalFile | null = null;
@@ -30,10 +35,16 @@
 		error = '',
 		sequence = 0;
 	let timer: ReturnType<typeof setTimeout>;
-	$: tab = $page.url.searchParams.get('tab') || 'files';
+	$: section = $page.url.searchParams.get('tab') || '';
+	$: tab = ['projects', 'chat', 'template'].includes(section) ? section : 'files';
+	$: entry = $page.url.searchParams.get('entry') || '';
+	$: folder = $page.url.searchParams.get('folder') || '';
+	$: selected = result.items.filter((f) => picked.includes(f.id));
+	$: filtered = !!(q || kind || origin || favorite);
+	$: maxSelection = picked.length >= 80;
 	$: target = $page.url.searchParams.get('item');
 	$: q = $page.url.searchParams.get('q') || '';
-	$: allowed = libraryDestinations($config, $user, knownModels($models, $modelsStatus)).map(
+	$: allowed = paletteDestinations($config, $user, knownModels($models, $modelsStatus)).map(
 		(d) => d.key
 	);
 	const size = (n: number | null) =>
@@ -46,11 +57,12 @@
 					: (n / 1048576).toFixed(1) + ' MB';
 	const url = (row: PersonalFile) =>
 		WEBUI_API_BASE_URL + '/files/' + encodeURIComponent(row.id) + '/content';
-	async function load(more = false) {
+	async function load(more = false, focus = '') {
 		const rev = ++sequence;
 		pending = true;
 		error = '';
 		if (!more) {
+			missing = false;
 			picked = [];
 			preview = null;
 			result = { items: [], bytes: 0, total: 0 };
@@ -58,31 +70,45 @@
 		try {
 			const data = await library(q.trim(), {
 				kind,
+				order,
+				item: focus,
 				origin,
 				favorite: String(favorite),
-				offset: String(result.items.length)
+				offset: String(more ? offset : 0)
 			});
 			if (rev !== sequence) return;
-			result = { ...data, items: [...result.items, ...data.items] };
-			if (target && !more) preview = data.items.find((f) => f.id === target) ?? null;
+			offset = (more ? offset : 0) + data.items.length;
+			const known = new Set(result.items.map((f) => f.id));
+			result = { ...data, items: [...result.items, ...data.items.filter((f) => !known.has(f.id))] };
+			if (focus) {
+				preview = data.preview ?? data.items.find((f) => f.id === focus) ?? null;
+				missing = !preview;
+			}
 		} catch (e) {
 			if (rev === sequence) error = formatError(e);
 		} finally {
 			if (rev === sequence) pending = false;
 		}
 	}
-	function refresh(owner: string | undefined) {
+	let offset = 0;
+	let lastRoute = '';
+	function refresh(owner: string | undefined, route: string) {
+		const focus = owner && route !== lastRoute ? target || '' : '';
+		lastRoute = owner ? route : '';
+		missing = false;
+		error = '';
+		pending = !!owner && tab === 'files';
 		sequence++;
 		clearTimeout(timer);
 		preview = null;
 		picked = [];
 		result = { items: [], bytes: 0, total: 0 };
-		if (tab === 'files' && owner) timer = setTimeout(() => load(), 200);
+		if (tab === 'files' && owner) timer = setTimeout(() => load(false, focus), 200);
 	}
 	$: {
 		// Changing any of these invalidates pagination and the pending preview.
-		void [q, kind, origin, favorite, tab, target];
-		refresh($user?.id);
+		void [q, kind, origin, favorite, order, tab, target];
+		refresh($user?.id, $page.url.href);
 	}
 	onDestroy(() => {
 		sequence++;
@@ -91,9 +117,20 @@
 	async function label(ids: string[], patch: { name?: string; favorite?: boolean }) {
 		if (editing || !ids.length) return;
 		editing = true;
+		const rev = sequence;
 		try {
 			await personal('files', 'PATCH', { ids, ...patch });
-			await load();
+			if (rev !== sequence) return;
+			const update = (f: PersonalFile): PersonalFile =>
+				ids.includes(f.id)
+					? { ...f, ...patch, name: patch.name === undefined ? f.name : patch.name || f.original }
+					: f;
+			if (preview) preview = update(preview);
+			if ((favorite && patch.favorite === false) || (q.trim() && patch.name !== undefined)) {
+				await load(false, preview?.id);
+			} else {
+				result.items = result.items.map(update);
+			}
 		} catch (e) {
 			toast.error(formatError(e));
 		} finally {
@@ -104,7 +141,26 @@
 		const name = window.prompt('修改显示名称，留空恢复原名', f.name);
 		if (name !== null) void label([f.id], { name: name.trim() });
 	}
-	async function reuse(to: 'chat' | 'studio' | 'video', rows: PersonalFile[]) {
+	function resetFilters() {
+		q = kind = origin = '';
+		favorite = false;
+	}
+	async function reuse(
+		to: 'chat' | 'studio' | 'video' | 'answer' | 'discuss' | 'teams',
+		rows: PersonalFile[]
+	) {
+		if (!$user?.id) return;
+		if (uploading) return toast.info('请等上传结束，或先停止上传');
+		if (['answer', 'discuss', 'studio'].includes(to) && rows.length > 4)
+			return toast.error('这个工作台最多接收 4 个附件，请减少选择');
+		if (to === 'teams' && rows.some((f) => (f.size ?? 0) > 50 * 1024 * 1024))
+			return toast.error('协作台每份附件不能超过 50 MB');
+		if (
+			(to === 'answer' || to === 'discuss') &&
+			readFormDraft($user.id, to) &&
+			!confirm('该工作台有未提交的草稿。确定用所选文件替换本标签页的草稿？')
+		)
+			return;
 		if (!rows.length || rows.length > 8) return toast.error('请选择 1–8 个文件');
 		if (!handOff(sessionStorage, { to, ownerId: $user?.id, files: rows.map(asAttachment) }))
 			return toast.error('无法暂存附件，请检查浏览器存储');
@@ -113,153 +169,205 @@
 	}
 </script>
 
-<div class="personal space-y-4 text-sm text-gray-800 dark:text-gray-100">
-	<nav class="flex flex-wrap items-center gap-2">
-		{#each [['files', '我的文件'], ['projects', '项目空间'], ['template', '任务模板'], ['chat', '对话草稿']] as t}
-			<a
-				class="rounded-xl px-3 py-2 {tab === t[0]
-					? 'bg-gray-900 text-white dark:bg-white dark:text-gray-900'
-					: 'bg-gray-500/10'}"
-				href={'/workspace/files?tab=' + t[0]}>{t[1]}</a
-			>
-		{/each}
-	</nav>
-	{#if tab === 'projects'}
-		<ProjectSpace />
-	{:else if tab === 'template' || tab === 'chat'}
-		{#key tab}<WorkShelf category={tab === 'template' ? 'template' : 'chat'} standalone />{/key}
-	{:else}
-		<div class="flex flex-wrap gap-2 items-center">
-			<input
-				type="search"
-				aria-label="搜索文件"
-				class="min-w-0 grow"
-				placeholder="搜索文件名"
-				bind:value={q}
-				maxlength="256"
-			/>
-			<select aria-label="来源" bind:value={origin}
-				><option value="">全部来源</option><option value="upload">我的上传</option><option
-					value="generated">AI 生成</option
-				></select
-			>
-			<select aria-label="类型" bind:value={kind}>
-				{#each [['', '全部类型'], ['image', '图片'], ['video', '视频'], ['audio', '音频'], ['document', '文档与其他'], ['archive', '压缩包']] as entry}
-					<option value={entry[0]}>{entry[1]}</option>
-				{/each}
-			</select>
-			<button aria-pressed={favorite} on:click={() => (favorite = !favorite)}
-				>{favorite ? '★' : '☆'} 收藏</button
-			>
-		</div>
-		<div class="flex flex-wrap gap-2 items-center text-xs">
-			<span class="opacity-70">最近添加 · {result.total} 份 · 已知大小 {size(result.bytes)}</span>
-			{#if picked.length}
-				<span>已选 {picked.length}</span>
-				<button disabled={editing} on:click={() => label(picked, { favorite: true })}
-					>批量收藏</button
+{#key $user?.id}
+	<div class="personal space-y-4 text-sm text-gray-800 dark:text-gray-100">
+		<nav class="flex flex-wrap items-center gap-2">
+			{#each [['files', '我的文件'], ['projects', '项目空间'], ['template', '任务模板'], ['chat', '对话草稿']] as t}
+				<a
+					class="rounded-xl px-3 py-2 {tab === t[0]
+						? 'bg-gray-900 text-white dark:bg-white dark:text-gray-900'
+						: 'bg-gray-500/10'}"
+					href={'/workspace/files?tab=' + t[0]}>{t[1]}</a
 				>
-				<button disabled={editing} on:click={() => label(picked, { favorite: false })}
-					>取消收藏</button
-				>
-				<button
-					on:click={() =>
-						reuse(
-							'chat',
-							result.items.filter((f) => picked.includes(f.id))
-						)}>带去新对话</button
-				>
-				<button on:click={() => (picked = [])}>清空选择</button>
-			{/if}
-		</div>
-		{#if preview}
-			{@const f = preview}
-			<div class="rounded-2xl border border-gray-400/25 p-3 space-y-2">
-				<div class="flex justify-between items-center gap-2">
-					<strong class="break-all">{f.name}</strong><button on:click={() => (preview = null)}
-						>关闭</button
-					>
-				</div>
-				{#if f.mime.startsWith('image/')}
-					<img
-						src={url(f)}
-						alt={f.name}
-						class="mx-auto max-h-[45dvh] object-contain"
-						on:error={() => toast.error('预览失败，请从原任务恢复或重新上传')}
-					/>
-				{:else if f.mime.startsWith('video/')}
-					<video controls playsinline src={url(f)} class="mx-auto max-h-[45dvh]"
-						><track kind="captions" /></video
-					>
-				{:else if f.mime.startsWith('audio/')}<audio controls src={url(f)} class="max-w-full"
-					></audio>
-				{:else if f.mime === 'application/pdf' || f.mime === 'text/plain'}
-					<iframe title={f.name} sandbox="" src={url(f)} class="w-full h-[40dvh]"></iframe>
-				{:else}<p>请下载原文件查看，或带到对话中分析。</p>{/if}
-				<div class="flex flex-wrap gap-2 text-xs items-center">
-					<a class="underline" href={url(f) + '?download=true'} download={f.original}>下载</a>
-					{#if f.chat}<a class="underline" href={'/c/' + encodeURIComponent(f.chat)}>来源对话</a
-						>{/if}
-					<button on:click={() => rename(f)}>重命名</button>
-					<button on:click={() => reuse('chat', [f])}>发到对话</button>
-					{#if allowed.includes('studio') && f.mime.startsWith('image/')}<button
-							on:click={() => reuse('studio', [f])}>作参考图</button
-						>{/if}
-					{#if allowed.includes('video')}<button on:click={() => reuse('video', [f])}
-							>作视频素材</button
-						>{/if}
-				</div>
-			</div>
-		{/if}
-		<div class="cards">
-			{#each result.items as f (f.id)}
-				<div
-					class="flex items-center gap-2 min-w-0 p-3 rounded-2xl border border-gray-400/25 bg-white/60 dark:bg-gray-900/60"
-				>
-					<input type="checkbox" aria-label={'选择 ' + f.name} bind:group={picked} value={f.id} />
-					<button
-						class="min-w-0 flex-1 text-left flex gap-3 items-center"
-						on:click={() => {
-							preview = f;
-							document.getElementById('workspace-container')?.scrollTo(0, 0);
-						}}
-					>
-						{#if f.mime.startsWith('image/')}<img
-								loading="lazy"
-								class="size-10 rounded-lg object-cover"
-								src={url(f).replace(/content$/, 'thumb')}
-								alt=""
-							/>{/if}
-						<span class="min-w-0"
-							><span class="block truncate">{f.name}</span><small class="opacity-65"
-								>{f.generated ? 'AI 生成' : '上传'} · {size(f.size)} · {new Date(
-									f.created * 1000
-								).toLocaleDateString()}</small
-							></span
-						>
-					</button>
-					<button
-						aria-label={'收藏 ' + f.name}
-						aria-pressed={f.favorite}
-						disabled={editing}
-						on:click={() => label([f.id], { favorite: !f.favorite })}
-						>{f.favorite ? '★' : '☆'}</button
-					>
-				</div>
 			{/each}
-		</div>
-		{#if error}<button on:click={() => load(!!result.items.length)}>{error} · 重试</button>
-		{:else if pending}<p role="status">正在读取…</p>
-		{:else if result.items.length < result.total}<button on:click={() => load(true)}
-				>加载更多</button
-			>
-		{:else if !result.items.length}<p class="text-center py-12 opacity-70">
-				没有匹配的文件，试试更换筛选条件。
-			</p>{/if}
-	{/if}
-</div>
+		</nav>
+		{#if tab === 'projects'}
+			{#key folder}<ProjectSpace />{/key}
+		{:else if tab === 'template' || tab === 'chat'}
+			{#key tab + ':' + entry}<WorkShelf
+					{entry}
+					category={tab === 'template' ? 'template' : 'chat'}
+					standalone
+				/>{/key}
+		{:else}
+			<div class="flex flex-wrap gap-2 items-center">
+				<input
+					type="search"
+					aria-label="搜索文件"
+					class="min-w-0 grow basis-48"
+					placeholder="搜索文件名"
+					bind:value={q}
+					maxlength="256"
+				/>
+				<select aria-label="来源" bind:value={origin}
+					><option value="">全部来源</option><option value="upload">我的上传</option><option
+						value="generated">AI 生成</option
+					></select
+				>
+				<select aria-label="类型" bind:value={kind}>
+					{#each [['', '全部类型'], ['image', '图片'], ['video', '视频'], ['audio', '音频'], ['document', '文档与其他'], ['archive', '压缩包']] as entry}
+						<option value={entry[0]}>{entry[1]}</option>
+					{/each}
+				</select>
+				<button aria-pressed={favorite} on:click={() => (favorite = !favorite)}
+					>{favorite ? '★' : '☆'} 收藏</button
+				>
+				{#if filtered}<button on:click={resetFilters}>清除筛选</button>{/if}
+				<FileUpload bind:uploading finished={() => load(false, preview?.id)} />
+			</div>
+			<div class="flex flex-wrap gap-2 items-center text-xs">
+				<select aria-label="排序" bind:value={order}
+					><option value="recent">最新在前</option><option value="oldest">最早在前</option></select
+				>
+				<span class="opacity-70">{result.total} 份 · 已知大小 {size(result.bytes)}</span>
+				{#if result.items.length}
+					<button
+						disabled={editing}
+						on:click={() => (picked = result.items.slice(0, 80).map((f) => f.id))}
+					>
+						{result.items.length > 80 ? '选中前 80 份' : '全选已加载'}
+					</button>
+				{/if}
+			</div>
+			{#if picked.length}
+				<div
+					class="sticky top-0 z-10 flex flex-wrap gap-2 items-center text-xs p-2 bg-white dark:bg-gray-900 shadow-sm rounded-xl"
+				>
+					<span>已选 {picked.length}</span>
+					<button on:click={() => (picked = [])}>清空选择</button>
+					<button disabled={editing} on:click={() => label(picked, { favorite: true })}
+						>批量收藏</button
+					>
+					<button disabled={editing} on:click={() => label(picked, { favorite: false })}
+						>取消收藏</button
+					>
+					{#if picked.length <= 8}
+						<button on:click={() => reuse('chat', selected)}>带去新对话</button>
+						{#if picked.length <= 4}
+							<button on:click={() => reuse('answer', selected)}>带去精答</button>
+							<button on:click={() => reuse('discuss', selected)}>带去讨论</button>
+							{#if allowed.includes('studio') && selected.every((f) => f.mime.startsWith('image/'))}
+								<button on:click={() => reuse('studio', selected)}>作参考图</button>
+							{/if}
+						{:else}<span>精答、讨论和参考图最多 4 份</span>{/if}
+						{#if allowed.includes('teams')}<button on:click={() => reuse('teams', selected)}
+								>带去协作</button
+							>{/if}
+						{#if allowed.includes('video')}<button on:click={() => reuse('video', selected)}
+								>作视频素材</button
+							>{/if}
+					{:else}<span>转交最多 8 份，批量收藏最多 80 份</span>{/if}
+				</div>
+			{/if}
+			{#if missing}<p role="status">目标文件已移除或当前账号无权查看。</p>{/if}
+			{#if preview}
+				{@const f = preview}
+				<div class="rounded-2xl border border-gray-400/25 p-3 space-y-2">
+					<div class="flex justify-between items-center gap-2">
+						<strong class="break-all">{f.name}</strong><button on:click={() => (preview = null)}
+							>关闭</button
+						>
+					</div>
+					{#if f.mime.startsWith('image/')}
+						<img
+							src={url(f)}
+							alt={f.name}
+							class="mx-auto max-h-[45dvh] object-contain"
+							on:error={() => toast.error('预览失败，请从原任务恢复或重新上传')}
+						/>
+					{:else if f.mime.startsWith('video/')}
+						<video controls playsinline src={url(f)} class="mx-auto max-h-[45dvh]"
+							><track kind="captions" /></video
+						>
+					{:else if f.mime.startsWith('audio/')}<audio controls src={url(f)} class="max-w-full"
+						></audio>
+					{:else if f.mime === 'application/pdf' || f.mime === 'text/plain'}
+						<iframe title={f.name} sandbox="" src={url(f)} class="w-full h-[40dvh]"></iframe>
+					{:else}<p>请下载原文件查看，或带到对话中分析。</p>{/if}
+					<div class="flex flex-wrap gap-2 text-xs items-center">
+						<a class="underline" href={url(f) + '?download=true'} download={f.original}>下载</a>
+						{#if f.chat}<a class="underline" href={'/c/' + encodeURIComponent(f.chat)}>来源对话</a
+							>{/if}
+						<button disabled={editing} on:click={() => rename(f)}>重命名</button>
+						<button on:click={() => reuse('chat', [f])}>发到对话</button>
+						<button on:click={() => reuse('answer', [f])}>带去精答</button>
+						<button on:click={() => reuse('discuss', [f])}>带去讨论</button>
+						{#if allowed.includes('teams')}<button on:click={() => reuse('teams', [f])}
+								>带去协作</button
+							>{/if}
+						{#if allowed.includes('studio') && f.mime.startsWith('image/')}<button
+								on:click={() => reuse('studio', [f])}>作参考图</button
+							>{/if}
+						{#if allowed.includes('video')}<button on:click={() => reuse('video', [f])}
+								>作视频素材</button
+							>{/if}
+					</div>
+				</div>
+			{/if}
+			<div class="cards">
+				{#each result.items as f (f.id)}
+					<div
+						class="flex items-center gap-2 min-w-0 p-3 rounded-2xl border border-gray-400/25 bg-white/60 dark:bg-gray-900/60"
+					>
+						<input
+							type="checkbox"
+							disabled={maxSelection && !picked.includes(f.id)}
+							aria-label={'选择 ' + f.name}
+							bind:group={picked}
+							value={f.id}
+						/>
+						<button
+							class="min-w-0 flex-1 text-left flex gap-3 items-center"
+							on:click={() => {
+								preview = f;
+								document.getElementById('workspace-container')?.scrollTo(0, 0);
+							}}
+						>
+							{#if f.mime.startsWith('image/')}<img
+									loading="lazy"
+									class="size-10 rounded-lg object-cover"
+									src={url(f).replace(/content$/, 'thumb')}
+									alt=""
+								/>{/if}
+							<span class="min-w-0"
+								><span class="block truncate">{f.name}</span><small class="opacity-65"
+									>{f.generated ? 'AI 生成' : '上传'} · {size(f.size)} · {new Date(
+										f.created * 1000
+									).toLocaleDateString()}</small
+								></span
+							>
+						</button>
+						<button
+							aria-label={'收藏 ' + f.name}
+							aria-pressed={f.favorite}
+							disabled={editing}
+							on:click={() => label([f.id], { favorite: !f.favorite })}
+							>{f.favorite ? '★' : '☆'}</button
+						>
+					</div>
+				{/each}
+			</div>
+			{#if error}<button
+					on:click={() => load(!!result.items.length, result.items.length ? '' : target || '')}
+					>{error} · 重试</button
+				>
+			{:else if pending}<p role="status">正在读取…</p>
+			{:else if offset < result.total}<button on:click={() => load(true)}>加载更多</button>
+			{:else if !result.items.length}<p class="text-center py-12 opacity-70">
+					{filtered
+						? '没有匹配的文件，试试清除筛选。'
+						: '还没有文件。上传的资料和生成的作品会显示在这里。'}
+				</p>{/if}
+		{/if}
+	</div>
+{/key}
 
 <style>
+	.personal input[type='checkbox'] {
+		width: 20px;
+		height: 20px;
+		flex: none;
+	}
 	.personal {
 		container-type: inline-size;
 	}

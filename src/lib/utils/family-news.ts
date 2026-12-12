@@ -7,6 +7,15 @@ export type FamilyNews = { id: string; title: string; items: string[] };
 
 export const FAMILY_NEWS: FamilyNews[] = [
 	{
+		id: '2026-12-12',
+		title: '文件、模板和草稿更好找了',
+		items: [
+			'在「文件」里可以多选资料，带去对话、精答或讨论，确认后再发送。',
+			'点放大镜就能查项目名、模板和对话草稿。点开结果可以先看内容。',
+			'在「任务模板」里新建或编辑模板。聊天时点「草稿与模板」，就能直接带入当前对话。'
+		]
+	},
+	{
 		id: '2026-12-11',
 		title: '这次更新有这些变化',
 		items: [

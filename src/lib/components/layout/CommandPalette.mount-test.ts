@@ -26,7 +26,11 @@ vi.mock('$lib/apis/notes', () => ({ searchNotes: workspaceApi.searchNotes }));
 const bookmarksApi = vi.hoisted(() => ({ getBookmarks: vi.fn(async () => [] as any[]), searchBookmarks: vi.fn(async () => [] as { id: string; chat_id: string; message_id: string; chat_title: string }[]) }));
 vi.mock('$lib/apis/bookmarks', () => bookmarksApi);
 
-vi.mock('$lib/apis/personal',()=>({library:async(q:string)=>({items:q==='报告'?[{id:'file123',name:'报告.pdf'}]:[]})}));
+vi.mock('$lib/apis/personal',()=>({
+	searchWork: async (q: string) => q === '日程'
+		? ['projects', 'template', 'chat'].map(kind => ({ kind, title: '日程', id: 'a b' }))
+		: [],
+	library:async(q:string)=>({items:q==='报告'?[{id:'file123',name:'报告.pdf'}]:[]})}));
 vi.mock('$lib/apis/teams',()=>({listTeams:async()=>({teams:[]})}));
 vi.mock('$lib/apis/image-studio',()=>({getImageStudioItemPage:async()=>({items:[]})}));
 
@@ -356,4 +360,31 @@ it('retains Telegram hits when QQ is unavailable and can recover without redoing
 	target.querySelector('[data-search-retry="hermes"]').click();
 	await until(() => !target.querySelector('[data-search-retry="hermes"]') && target.textContent.includes('没有找到'));
 	expect(chatsApi.getChatListBySearchText).toHaveBeenCalledTimes(1);
+});
+
+it('opens the matching project, template or draft for review without starting a chat', async () => {
+	for (const kind of ['projects', 'template', 'chat']) {
+		stores.showCommandPalette.set(true);
+		await until(() => !!input());
+		await type('日程');
+		const row = () => target.querySelector(`[data-command-palette-item="work:${kind}:a b"]`);
+		await until(() => !!row());
+		row().click();
+		expect(nav.goto).toHaveBeenCalledWith('/workspace/files?tab=' + kind +
+			(kind === 'projects' ? '&folder=' : '&entry=') + 'a%20b');
+	}
+});
+
+it('shows an empty selected scope even if an unrelated source failed', async () => {
+	chatsApi.getChatListBySearchText.mockRejectedValueOnce(new Error('offline'));
+	await type('unmatched');
+	await until(() => !!target.querySelector('[data-search-retry="chats"]'));
+	const tab = Array.from(target.querySelectorAll('button') as NodeListOf<HTMLButtonElement>)
+		.find(b => b.textContent === '项目、模板与草稿')!;
+	tab.click();
+	await until(() => target.textContent.includes('没有找到'));
+	expect(target.querySelector('[data-search-retry="chats"]')).toBeFalsy();
+	await type('');
+	await type('报告');
+	await until(() => ids().includes('file:file123'));
 });

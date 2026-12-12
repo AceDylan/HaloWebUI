@@ -575,7 +575,7 @@
 		goal = params.get('goal') ?? '';
 		const assistantRef = params.get('assistant');
 		if (assistantRef) loadPreferred(assistantRef);
-		const incoming = takeHandoff(typeof sessionStorage === 'undefined' ? null : sessionStorage, 'teams');
+		const incoming = takeHandoff(typeof sessionStorage === 'undefined' ? null : sessionStorage, 'teams', { ownerId: $user?.id ?? '' });
 		if (incoming) {
 			if (incoming.text) goal = incoming.text;
 			origin = incoming.from;

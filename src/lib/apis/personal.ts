@@ -36,7 +36,12 @@ export type PersonalFile = {
 	chat: string | null;
 	created: number;
 };
-export type Library = { items: PersonalFile[]; bytes: number; total: number };
+export type Library = {
+	preview?: PersonalFile | null;
+	items: PersonalFile[];
+	bytes: number;
+	total: number;
+};
 export type SavedWork = {
 	id: string;
 	title: string;
@@ -71,3 +76,7 @@ export const personal = async <T>(path: string, method = 'GET', body?: unknown) 
 };
 export const library = (q: string, params: Record<string, string> = {}) =>
 	personal<Library>('files?' + new URLSearchParams({ q, ...params }));
+
+export type WorkHit = { kind: 'projects' | 'template' | 'chat'; id: string; title: string };
+export const searchWork = (q: string) =>
+	personal<WorkHit[]>('search?' + new URLSearchParams({ q }));

@@ -6,7 +6,7 @@ import type { Destination } from './destinations';
 
 export type PaletteItem = {
 	id: string;
-	section: '文件' | '图片' | '协作任务' | '跳转' | '对话' | '其他端会话' | '成片' | '工作区笔记' | '收藏的回复' | '用模型开新对话';
+	section: '项目、模板与草稿' | '文件' | '图片' | '协作任务' | '跳转' | '对话' | '其他端会话' | '成片' | '工作区笔记' | '收藏的回复' | '用模型开新对话';
 	label: string;
 	hint?: string;
 	href?: string;

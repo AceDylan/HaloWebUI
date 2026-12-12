@@ -224,7 +224,7 @@
 		} catch {
 			saved = null;
 		}
-		const incoming = takeHandoff(typeof sessionStorage === 'undefined' ? null : sessionStorage, 'discuss');
+		const incoming = takeHandoff(typeof sessionStorage === 'undefined' ? null : sessionStorage, 'discuss', { ownerId: $user?.id ?? '' });
 		const params = new URLSearchParams(window.location.search);
 		const fromUrl = (params.get('models') || '')
 			.split(',')

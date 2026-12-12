@@ -231,7 +231,7 @@
 		const strong = defaultLead(choices);
 		planner = saved?.planner && modelById(choices, saved.planner) ? saved.planner : strong ? modelRef(strong) : '';
 		research = saved?.research !== false;
-		const incoming = takeHandoff(typeof sessionStorage === 'undefined' ? null : sessionStorage, 'answer');
+		const incoming = takeHandoff(typeof sessionStorage === 'undefined' ? null : sessionStorage, 'answer', { ownerId: $user?.id ?? '' });
 		if (incoming) {
 			question = incoming.text;
 			background = incoming.context;

@@ -18,6 +18,7 @@ from open_webui.config import (
     CHROMA_DATABASE,
     CHROMA_CLIENT_AUTH_PROVIDER,
     CHROMA_CLIENT_AUTH_CREDENTIALS,
+    CHROMA_MEMORY_LIMIT_BYTES,
 )
 from open_webui.env import SRC_LOG_LEVELS
 
@@ -49,6 +50,9 @@ class ChromaClient:
                 settings=Settings(**settings_dict),
             )
         else:
+            if CHROMA_MEMORY_LIMIT_BYTES > 0:
+                settings_dict["chroma_segment_cache_policy"] = "LRU"
+                settings_dict["chroma_memory_limit_bytes"] = CHROMA_MEMORY_LIMIT_BYTES
             self.client = chromadb.PersistentClient(
                 path=CHROMA_DATA_PATH,
                 settings=Settings(**settings_dict),

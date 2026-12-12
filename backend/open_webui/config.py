@@ -2493,6 +2493,16 @@ if VECTOR_DB == "chroma":
     else:
         CHROMA_HTTP_HEADERS = None
     CHROMA_HTTP_SSL = os.environ.get("CHROMA_HTTP_SSL", "false").lower() == "true"
+    # In-process Chroma keeps every collection it has searched in memory until a restart.
+    # Past this many bytes (on-disk size of the loaded indexes) the least recently used
+    # ones are let go and read back when searched again. 0 keeps everything (Chroma's own
+    # default).
+    try:
+        CHROMA_MEMORY_LIMIT_BYTES = max(
+            0, int(os.environ.get("CHROMA_MEMORY_LIMIT_BYTES", str(512 * 1024 * 1024)))
+        )
+    except ValueError:
+        CHROMA_MEMORY_LIMIT_BYTES = 512 * 1024 * 1024
 # this uses the model defined in the Dockerfile ENV variable. If you dont use docker or docker based deployments such as k8s, the default embedding model will be used (sentence-transformers/all-MiniLM-L6-v2)
 
 # Milvus

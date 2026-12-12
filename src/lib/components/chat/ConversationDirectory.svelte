@@ -135,7 +135,7 @@
 			<strong class="mr-auto">当前分支 · 对话目录</strong>
 			<button
 				type="button"
-				class="rounded-lg px-2 py-2 text-sky-700 dark:text-sky-300"
+				class="workspace-chip"
 				aria-pressed={selecting}
 				on:click={() => {
 					selecting = !selecting;
@@ -144,7 +144,7 @@
 			>
 				{selecting ? '取消多选' : '多选摘录'}
 			</button>
-			<button type="button" class="px-2 py-2" on:click={() => (show = false)}>关闭</button>
+			<button type="button" class="workspace-chip" on:click={() => (show = false)}>关闭</button>
 		</div>
 		<input
 			type="search"
@@ -153,7 +153,7 @@
 			maxlength="120"
 			aria-label="搜索当前分支"
 			placeholder="搜索提问和回复"
-			class="rounded-xl bg-gray-500/10 p-3"
+			class="workspace-field w-full"
 			on:keydown={(e) => {
 				if (e.key === 'Enter' && !e.isComposing && matches.length) {
 					e.preventDefault();
@@ -161,23 +161,23 @@
 				}
 			}}
 		/>
-		<div class="flex flex-wrap items-center gap-1 text-xs">
-			{#each filters as option}
-				<button
-					type="button"
-					aria-pressed={filter === option[0]}
-					class="rounded-xl px-2.5 py-2 {filter === option[0]
-						? 'bg-sky-500/15 text-sky-700 dark:text-sky-300'
-						: ''}"
-					on:click={() => (filter = option[0])}
-					>{option[0] === 'auto' && (term || selecting) ? '全部' : option[1]}</button
-				>
-			{/each}
+		<div class="flex flex-wrap items-center gap-2 text-xs">
+			<div class="halo-seg halo-seg-tabs inline-flex max-w-full flex-wrap items-center">
+				{#each filters as option}
+					<button
+						type="button"
+						aria-pressed={filter === option[0]}
+						data-active={filter === option[0] ? '' : undefined}
+						on:click={() => (filter = option[0])}
+						>{option[0] === 'auto' && (term || selecting) ? '全部' : option[1]}</button
+					>
+				{/each}
+			</div>
 			<span class="ml-auto opacity-70" role="status">{matches.length} 条</span>
 		</div>
 		{#if filter === 'kept' && failed}
 			<p role="alert" class="text-center">
-				收藏读取失败 <button type="button" class="px-3 py-2 underline" on:click={readBookmarks}
+				收藏读取失败 <button type="button" class="workspace-chip ml-1" on:click={readBookmarks}
 					>重试</button
 				>
 			</p>
@@ -202,7 +202,7 @@
 					{/if}
 					<span class="shrink-0 pt-0.5 text-xs opacity-70"
 						>{row.role === 'user' ? '提问' : '回复'}{#if row.kept}<span
-								class="block text-sky-700 dark:text-sky-300">收藏</span
+								class="block text-primary-700 dark:text-primary-300">收藏</span
 							>{/if}</span
 					>
 					<span class="break-all"
@@ -229,19 +229,19 @@
 				<div class="flex flex-wrap items-center gap-2">
 					<button
 						type="button"
-						class="rounded-lg bg-gray-500/10 px-2 py-3"
+						class="workspace-chip"
 						on:click={toggleMatches}
 						disabled={!eligible.length}>{allSelected ? '取消匹配项' : '全选匹配项'}</button
 					>
 					<button
 						type="button"
-						class="px-2 py-3"
+						class="workspace-chip"
 						on:click={() => (selection = new Set())}
 						disabled={!selection.size}>清空</button
 					>
 					<button
 						type="button"
-						class="ml-auto rounded-xl bg-sky-700 px-3 py-3 text-white disabled:opacity-50"
+						class="workspace-primary-button ml-auto"
 						disabled={!selectedCount || selectedCount !== selection.size}
 						on:click={() => (excerpt = selectedExcerpt(rows, selection, chatId, $chatTitle))}
 						>预览摘录（{selection.size}）</button
@@ -261,10 +261,10 @@
 		min-height: 36px;
 	}
 	.chosen {
-		background: rgb(14 165 233 / 0.12);
+		background: color-mix(in oklab, var(--color-primary-500) 10%, transparent);
 	}
 	.chosen > span:first-child {
-		background: #0369a1;
+		background: var(--color-primary-600);
 		color: white;
 		border-color: transparent;
 	}

@@ -95,7 +95,7 @@
 				template || copy ? null : (current?.revision ?? null)
 			);
 			toast.success(template ? '已保存到任务模板' : '已保存到账号，可在其他设备继续');
-			if (template) title = '';
+			if (template) title = directory = delivery = '';
 			await load();
 		} catch (e) {
 			error = formatError(e);
@@ -137,7 +137,7 @@
 	{#if !standalone}
 		<button
 			type="button"
-			class="px-2 py-1.5 rounded-lg hover:bg-gray-500/10"
+			class="workspace-chip"
 			aria-expanded={open}
 			on:click={() => {
 				open = !open;
@@ -147,7 +147,7 @@
 	{/if}
 	{#if standalone || open}
 		<div
-			class="space-y-2 rounded-xl bg-gray-500/5 p-3 {standalone
+			class="space-y-2 rounded-xl border border-[var(--surface-border)] bg-[var(--surface-overlay)] p-3 {standalone
 				? ''
 				: 'max-h-[40dvh] overflow-auto'}"
 		>
@@ -169,30 +169,31 @@
 					<div class="flex flex-wrap gap-2">
 						<button
 							type="button"
-							class="action"
+							class="workspace-chip"
 							disabled={busy}
 							aria-pressed={!templates}
 							on:click={() => switchList(false)}>当前草稿</button
 						>
 						<button
 							type="button"
-							class="action"
+							class="workspace-chip"
 							disabled={busy}
 							aria-pressed={templates}
 							on:click={() => switchList(true)}>使用模板</button
 						>
-						{#if templates}<a class="p-2 underline" href="/workspace/files?tab=template">管理模板</a
+						{#if templates}<a class="workspace-chip" href="/workspace/files?tab=template"
+								>管理模板</a
 							>{/if}
 					</div>
 				{/if}
 				{#if entry}
-					<a class="inline-block py-2 underline" href={'/workspace/files?tab=' + category}
+					<a class="workspace-chip" href={'/workspace/files?tab=' + category}
 						>查看全部{category === 'template' ? '模板' : '草稿'}</a
 					>
 				{:else if standalone || templates}
 					<div class="flex gap-2 flex-wrap">
 						<input
-							class="grow"
+							class="workspace-field grow"
 							type="search"
 							aria-label="搜索已保存内容"
 							placeholder="搜索名称、正文或附件"
@@ -200,7 +201,7 @@
 						/>
 						{#if standalone && category === 'template'}<button
 								type="button"
-								class="action"
+								class="workspace-chip"
 								on:click={() => (editing = null)}>新建模板</button
 							>{/if}
 					</div>
@@ -208,13 +209,13 @@
 				{#if !standalone && !templates}
 					<div class="flex flex-wrap gap-2 items-center">
 						<button
-							class="action"
+							class="workspace-chip"
 							type="button"
 							disabled={!loaded || busy || blocked}
 							on:click={() => store()}>保存到账号</button
 						>
 						{#if current}<button
-								class="action"
+								class="workspace-chip"
 								type="button"
 								disabled={busy || blocked}
 								on:click={() => store(false, true)}>另存一份</button
@@ -224,12 +225,25 @@
 						<details>
 							<summary class="cursor-pointer py-1">存为常用任务模板</summary>
 							<div class="flex flex-wrap gap-2 py-2">
-								<input placeholder="模板名称" maxlength="160" bind:value={title} />
-								<input placeholder="工作目录（可选）" bind:value={directory} />
-								<input placeholder="交付要求（可选）" bind:value={delivery} />
+								<input
+									class="workspace-field"
+									placeholder="模板名称"
+									maxlength="160"
+									bind:value={title}
+								/>
+								<input
+									class="workspace-field"
+									placeholder="工作目录（可选）"
+									bind:value={directory}
+								/>
+								<input
+									class="workspace-field"
+									placeholder="交付要求（可选）"
+									bind:value={delivery}
+								/>
 								<button
 									type="button"
-									class="action"
+									class="workspace-chip"
 									disabled={busy || blocked || !loaded}
 									on:click={() => store(true)}>保存模板</button
 								>
@@ -237,8 +251,10 @@
 						</details>
 					{/if}
 				{/if}
-				{#if error}<button type="button" class="text-amber-600" on:click={() => load()}
-						>{error} · 刷新版本</button
+				{#if error}<button
+						type="button"
+						class="workspace-chip text-amber-700 dark:text-amber-300"
+						on:click={() => load()}>{error} · 刷新版本</button
 					>
 				{:else if busy}正在读取或保存…
 				{:else if !visible.length}
@@ -253,7 +269,9 @@
 					</p>
 				{/if}
 				{#each visible as row (row.id)}
-					<div class="flex flex-wrap items-center gap-1 border-t border-gray-400/20 pt-2">
+					<div
+						class="flex flex-wrap items-center gap-1 border-t border-[var(--surface-border)] pt-2"
+					>
 						<button
 							type="button"
 							class="text-left grow basis-40 min-w-0 max-w-full"
@@ -273,19 +291,19 @@
 						</button>
 						<button
 							type="button"
-							class="action"
+							class="workspace-chip"
 							disabled={busy || blocked}
 							on:click={() => use(row)}>带入</button
 						>
 						{#if standalone}<button
 								type="button"
-								class="action"
+								class="workspace-chip"
 								disabled={busy}
 								on:click={() => (editing = row)}>编辑</button
 							>{/if}
 						{#if !templates}<button
 								type="button"
-								class="p-2"
+								class="workspace-chip text-red-600 dark:text-red-400"
 								disabled={busy}
 								on:click={() => discard(row)}>删除</button
 							>{/if}
@@ -300,21 +318,3 @@
 		</div>
 	{/if}
 </div>
-
-<style>
-	input,
-	.action {
-		background: rgb(120 135 160 / 0.12);
-		border-radius: 10px;
-		padding: 9px;
-		min-width: 0;
-		max-width: 100%;
-	}
-	button[aria-pressed='true'] {
-		background: #0369a1;
-		color: white;
-	}
-	button:disabled {
-		opacity: 0.5;
-	}
-</style>

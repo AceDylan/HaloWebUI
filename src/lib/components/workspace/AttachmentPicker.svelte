@@ -59,7 +59,7 @@
 	}
 </script>
 
-<div class="space-y-2 rounded-xl border border-gray-400/20 p-2 text-xs">
+<div class="space-y-2 rounded-xl border border-[var(--surface-border)] p-2 text-xs">
 	<div class="flex flex-wrap items-center gap-2">
 		<input
 			type="search"
@@ -67,9 +67,14 @@
 			aria-label="搜索我的文件"
 			placeholder="搜索我的文件"
 			maxlength="256"
-			class="min-w-0 grow basis-40 rounded-lg bg-gray-500/10 px-3 py-2"
+			class="workspace-field grow basis-40"
 		/>
-		<button type="button" aria-pressed={favorites} on:click={() => (favorites = !favorites)}>
+		<button
+			type="button"
+			class="workspace-chip"
+			aria-pressed={favorites}
+			on:click={() => (favorites = !favorites)}
+		>
 			{favorites ? '★' : '☆'} 只看收藏
 		</button>
 	</div>
@@ -78,18 +83,24 @@
 			{@const added = attachments.some((f) => f.id === file.id)}
 			<button
 				type="button"
-				class="flex w-full items-center gap-2 text-left hover:bg-gray-500/10"
+				class="flex min-h-10 w-full items-center gap-2 rounded-lg px-2 text-left hover:bg-gray-500/10 disabled:opacity-60"
 				disabled={added || attachments.length >= 8}
 				on:click={() => add(file)}
 			>
 				<span class="min-w-0 grow truncate">{file.name}</span>
-				<span class="shrink-0 text-sky-700 dark:text-sky-300">{added ? '已添加' : '添加'}</span>
+				<span class="shrink-0 text-primary-700 dark:text-primary-300"
+					>{added ? '已添加' : '添加'}</span
+				>
 			</button>
 		{/each}
 		{#if loading}
 			<p role="status" class="p-2">正在读取…</p>
 		{:else if error || offset < total}
-			<button type="button" on:click={() => load(query.trim(), favorites)}>
+			<button
+				type="button"
+				class="workspace-chip mt-1"
+				on:click={() => load(query.trim(), favorites)}
+			>
 				{error ? error + ' · 重试' : '加载更多文件'}
 			</button>
 		{:else if !rows.length}
@@ -97,13 +108,3 @@
 		{/if}
 	</div>
 </div>
-
-<style>
-	button {
-		padding: 10px;
-		border-radius: 10px;
-	}
-	button:disabled {
-		opacity: 0.6;
-	}
-</style>

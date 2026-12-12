@@ -184,8 +184,8 @@
 	<div class="line">
 		<strong>{row.alias} · 供应商密钥</strong>
 		<div class="buttons">
-			<button type="button" disabled={pending} on:click={load}>重新读取</button>
-			<button type="button" disabled={pending} on:click={close}>收起</button>
+			<button class="hr-mini-btn" type="button" disabled={pending} on:click={load}>重新读取</button>
+			<button class="hr-mini-btn" type="button" disabled={pending} on:click={close}>收起</button>
 		</div>
 	</div>
 	<p>
@@ -239,6 +239,7 @@
 							<label
 								>优先级
 								<input
+									class="glass-input hr-select"
 									type="number"
 									aria-label="优先级"
 									min="-999"
@@ -254,6 +255,7 @@
 								/>
 							</label>
 							<button
+								class="hr-mini-btn"
 								type="button"
 								disabled={pending ||
 									lowest <= -999 ||
@@ -268,7 +270,7 @@
 							{#if !priorityAsk}
 								<button
 									type="button"
-									class="primary"
+									class="hr-mini-btn hr-primary"
 									disabled={pending || !changedPriority || !validPriority}
 									on:click={() => {
 										priorityAsk = true;
@@ -287,9 +289,11 @@
 								确认将 {selected.provider} 的「{selected.key_name}」从 {selected.priority} 调到 {priority}？上游型号不变。
 							</p>
 							<div class="buttons">
-								<button class="primary" type="button" on:click={savePriority}>确认调整优先级</button
+								<button class="hr-mini-btn hr-primary" type="button" on:click={savePriority}
+									>确认调整优先级</button
 								>
 								<button
+									class="hr-mini-btn"
 									type="button"
 									on:click={() => {
 										priority = selected?.priority;
@@ -299,6 +303,7 @@
 							</div>
 						{:else if changedPriority}
 							<button
+								class="hr-mini-btn"
 								type="button"
 								disabled={pending}
 								on:click={() => (priority = selected?.priority)}>还原优先级</button
@@ -312,6 +317,7 @@
 				<label
 					>该密钥的上游型号
 					<input
+						class="glass-input hr-select"
 						bind:value={candidate}
 						maxlength="127"
 						disabled={pending}
@@ -322,11 +328,16 @@
 					/>
 				</label>
 				<div class="buttons">
-					<button type="button" disabled={pending} on:click={discover}>读取供应商型号</button>
-					<button type="button" disabled={pending} on:click={revisions}>线路历史</button>
+					<button class="hr-mini-btn" type="button" disabled={pending} on:click={discover}
+						>读取供应商型号</button
+					>
+					<button class="hr-mini-btn" type="button" disabled={pending} on:click={revisions}
+						>线路历史</button
+					>
 				</div>
 				{#if models.length}
 					<select
+						class="glass-input hr-select"
 						aria-label="供应商可选型号"
 						disabled={pending}
 						value={candidate}
@@ -343,7 +354,11 @@
 				{#if history.length}
 					<div class="buttons">
 						{#each history as item}
-							<button type="button" disabled={pending} on:click={() => pickRevision(item.version)}
+							<button
+								class="hr-mini-btn"
+								type="button"
+								disabled={pending}
+								on:click={() => pickRevision(item.version)}
 								>#{item.version} · {new Date(item.at).toLocaleString()}</button
 							>
 						{/each}
@@ -362,21 +377,26 @@
 							: '指定为 ' + candidate.trim()}？
 					</p>
 					<div class="buttons">
-						<button type="button" class="primary" on:click={() => confirm && submit(confirm)}
+						<button
+							type="button"
+							class="hr-mini-btn hr-primary"
+							on:click={() => confirm && submit(confirm)}
 							>{row.image ? '确认并校验' : '确认并复测'}</button
 						>
-						<button type="button" on:click={() => (confirm = null)}>取消</button>
+						<button class="hr-mini-btn" type="button" on:click={() => (confirm = null)}>取消</button
+						>
 					</div>
 				{:else}
 					<div class="buttons">
 						<button
+							class="hr-mini-btn"
 							type="button"
 							disabled={pending || !candidate.trim()}
 							on:click={() => submit('test')}>{row.image ? '校验目录' : '测试此线路'}</button
 						>
 						<button
 							type="button"
-							class="primary"
+							class="hr-mini-btn hr-primary"
 							disabled={pending ||
 								changedPriority ||
 								!candidate.trim() ||
@@ -384,6 +404,7 @@
 							on:click={() => (confirm = 'switch')}>单独指定型号</button
 						>
 						{#if selected.override && row.target}<button
+								class="hr-mini-btn"
 								type="button"
 								disabled={pending}
 								on:click={() => (confirm = 'inherit')}>恢复跟随分组</button
@@ -407,7 +428,7 @@
 	}
 	.suppliers {
 		margin-top: 1rem;
-		border-top: 1px solid rgb(128 128 128 / 24%);
+		border-top: 1px solid var(--hr-line);
 		padding-top: 0.9rem;
 	}
 	.line,
@@ -420,28 +441,18 @@
 	.line {
 		justify-content: space-between;
 	}
-	button,
-	input,
-	select {
-		min-width: 0;
-		max-width: 100%;
-		min-height: 2.6rem;
-		background: rgb(128 128 128 / 10%);
-		border-radius: 0.65rem;
-		padding: 0.5rem 0.7rem;
-	}
 	input,
 	select {
 		display: block;
 		width: 100%;
 		margin-top: 0.25rem;
 	}
-	button:disabled {
+	.supplier:disabled {
 		opacity: 0.55;
 	}
 	.supplier,
 	.editor {
-		border: 1px solid rgb(128 128 128 / 24%);
+		border: 1px solid var(--hr-line-2);
 		border-radius: 0.8rem;
 		padding: 0.8rem;
 	}
@@ -453,7 +464,7 @@
 		display: grid;
 		gap: 0.6rem;
 		padding: 0.75rem;
-		background: rgb(128 128 128 / 5%);
+		background: rgb(100 116 139 / 0.06);
 		border-radius: 0.7rem;
 	}
 	.priority-editor .buttons {
@@ -463,12 +474,13 @@
 		width: 7rem;
 	}
 	.supplier {
+		min-width: 0;
 		text-align: left;
 		background: transparent;
 	}
 	.supplier[aria-pressed='true'] {
-		background: rgb(20 184 166 / 10%);
-		border-color: #0d9488;
+		background: rgb(8 145 178 / 0.08);
+		border-color: var(--scifi-cyan, #0891b2);
 	}
 	.model {
 		display: block;
@@ -478,15 +490,8 @@
 		font-size: 0.75rem;
 		opacity: 0.8;
 	}
-	.primary {
-		background: #0f766e;
-		color: white;
-	}
 	.warn {
-		color: #b45309;
-	}
-	:global(.dark) .warn {
-		color: #fbbf24;
+		color: var(--hr-amber);
 	}
 	@container (min-width:600px) {
 		.lines {

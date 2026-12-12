@@ -454,6 +454,32 @@ body {
 :is(.dark .workspace-primary-button) {
 	box-shadow: none;
 }
+.workspace-primary-button:disabled,
+.workspace-secondary-button:disabled,
+.workspace-chip:disabled {
+	cursor: not-allowed;
+	opacity: 0.5;
+}
+
+/* Dense panels (我的文件、项目空间、草稿与模板、对话目录、摘录): the secondary button's surface at a
+   36px touch height; aria-pressed / aria-current marks the choice in the accent colour. */
+.workspace-chip {
+	@apply inline-flex min-h-9 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-[var(--surface-border-strong)] bg-[var(--surface-overlay)] px-3 py-1.5 text-xs font-medium text-gray-700 transition
+	       hover:bg-gray-50 dark:bg-white/[0.035] dark:text-gray-200 dark:hover:bg-white/[0.07];
+}
+.workspace-chip[aria-pressed='true'],
+.workspace-chip[aria-current='page'] {
+	@apply border-primary-500/40 bg-primary-500/10 text-primary-700
+	       dark:border-primary-400/40 dark:bg-primary-400/15 dark:text-primary-200;
+}
+
+/* A text field or select in those panels: the workspace-search look on the control itself. */
+.workspace-field {
+	@apply min-h-9 min-w-0 max-w-full rounded-xl border border-[var(--surface-border-strong)] bg-[var(--surface-overlay)] px-3 py-1.5 text-sm text-gray-800 outline-none
+	       transition-[border-color,box-shadow] duration-150 placeholder:text-gray-400
+	       focus:border-primary-500 focus:ring-3 focus:ring-primary-500/15
+	       dark:bg-white/[0.035] dark:text-gray-100 dark:placeholder:text-gray-600 dark:focus:border-primary-400 dark:focus:ring-primary-400/20;
+}
 
 .workspace-empty-state {
 	@apply rounded-[1.25rem] border border-dashed border-[var(--surface-border-strong)] bg-transparent px-6 py-14 text-center text-gray-500 dark:text-gray-400;

@@ -406,7 +406,7 @@
 					keyword = next;
 					clearArm();
 				}}
-				placeholder="在已加载任务中搜索" class="min-w-0 basis-40 grow rounded-lg bg-gray-100 px-2 py-2 dark:bg-gray-800"/>
+				placeholder="在已加载任务中搜索" class="workspace-field basis-40 grow"/>
 			<select class="bg-transparent py-2" aria-label="查询范围" bind:value={days} disabled={loading}
 				on:change={(e)=>{days=Number(e.currentTarget.value); inbox=null; endedPage=1; void load(false,1)}}>
 				<option value={7}>7 天</option><option value={30}>30 天</option>
@@ -433,8 +433,9 @@
 		</div>
 		<!-- Bucket tabs -->
 		<div class="flex flex-wrap items-center gap-1.5 px-5 pb-2">
-			<button type="button" class="rounded-full px-3 py-2 text-xs font-medium {!special && tab === 'all'
-				? 'bg-sky-500/15 text-sky-700 dark:text-sky-300' : 'bg-gray-500/10 text-gray-600 dark:text-gray-300'}"
+			<button type="button" class="inline-flex items-center gap-1.5 rounded-full px-3 py-2 text-xs font-medium transition {!special && tab === 'all'
+				? 'bg-[var(--sidebar-active-bg)] text-[var(--sidebar-active-fg)]'
+				: 'bg-gray-100 text-gray-600 hover:bg-gray-200 dark:bg-gray-850 dark:text-gray-300 dark:hover:bg-gray-800'}"
 				aria-pressed={!special && tab === 'all'} data-halo-task-inbox-tab="all"
 				on:click={() => pickTab('all')}>全部 {combined.length}</button>
 			<button

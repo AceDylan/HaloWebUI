@@ -396,7 +396,7 @@
 			<div class="flex gap-1 overflow-x-auto shrink-0 px-3 py-1.5" aria-label="搜索范围" bind:this={scopeBar}>
 				{#each ['', ...available.map(s => sourceLabel[s])] as section}
 					<button type="button"
-						class="shrink-0 rounded-full px-3 py-2 text-xs {scope === section ? 'bg-sky-100 text-sky-800' : 'text-gray-500 dark:text-gray-300'}"
+						class="shrink-0 rounded-full px-3 py-2 text-xs {scope === section ? 'bg-primary-500/10 text-primary-700 dark:bg-primary-400/15 dark:text-primary-200' : 'text-gray-500 dark:text-gray-300'}"
 						aria-pressed={scope === section} on:click={() => selectScope(section)}>{section || '全部'}</button>
 				{/each}
 			</div>

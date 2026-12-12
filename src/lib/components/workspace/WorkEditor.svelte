@@ -67,9 +67,17 @@
 	<legend class="font-medium"
 		>{!row ? '新建任务模板' : category === 'chat' ? '编辑对话草稿' : '编辑任务模板'}</legend
 	>
-	<label>名称<input bind:value={title} maxlength="160" placeholder="如：整理周报" /></label>
+	<label
+		>名称<input
+			class="workspace-field"
+			bind:value={title}
+			maxlength="160"
+			placeholder="如：整理周报"
+		/></label
+	>
 	<label
 		>正文<textarea
+			class="workspace-field"
 			rows="6"
 			bind:value={text}
 			maxlength="64000"
@@ -77,8 +85,20 @@
 		></textarea></label
 	>
 	{#if category === 'template'}
-		<label>工作目录（可选）<input bind:value={directory} maxlength="500" /></label>
-		<label>交付要求（可选）<input bind:value={delivery} maxlength="500" /></label>
+		<label
+			>工作目录（可选）<input
+				class="workspace-field"
+				bind:value={directory}
+				maxlength="500"
+			/></label
+		>
+		<label
+			>交付要求（可选）<input
+				class="workspace-field"
+				bind:value={delivery}
+				maxlength="500"
+			/></label
+		>
 	{/if}
 	{#if row && row.files.length !== row.attachments.length}
 		<p role="status">
@@ -86,7 +106,12 @@
 		</p>
 	{/if}
 	<div class="flex flex-wrap items-center gap-2 text-xs">
-		<button type="button" aria-expanded={picking} on:click={() => (picking = !picking)}>
+		<button
+			type="button"
+			class="workspace-chip"
+			aria-expanded={picking}
+			on:click={() => (picking = !picking)}
+		>
 			{picking ? '收起文件列表' : '从我的文件添加'}
 		</button>
 		<span>{attachments.length} / 8 个附件{attachments.length >= 8 ? '，移除后可继续添加' : ''}</span
@@ -97,7 +122,7 @@
 		<div class="flex gap-2 items-center">
 			<span class="truncate">{file.name}</span>
 			<button
-				class="shrink-0"
+				class="workspace-chip"
 				type="button"
 				on:click={() => (attachments = attachments.filter((_, j) => i !== j))}>移除附件</button
 			>
@@ -108,12 +133,15 @@
 			{row ? '可另存一份保留编辑内容。' : ''}
 		</p>{/if}
 	<div class="flex flex-wrap gap-2">
-		<button type="button" class="bg-sky-700 text-white" on:click={() => save()}
+		<button type="button" class="workspace-primary-button" on:click={() => save()}
 			>{busy ? '保存中…' : '保存'}</button
 		>
-		{#if row}<button type="button" on:click={() => save(true)}>另存一份</button>{/if}
+		{#if row}<button type="button" class="workspace-secondary-button" on:click={() => save(true)}
+				>另存一份</button
+			>{/if}
 		<button
 			type="button"
+			class="workspace-secondary-button"
 			on:click={() => {
 				if (!dirty || confirm(UNSAVED_MESSAGE)) close(false);
 			}}>取消</button
@@ -129,17 +157,7 @@
 		width: 100%;
 	}
 	input,
-	textarea,
-	button {
-		padding: 10px 12px;
-		border-radius: 10px;
-	}
-	input,
 	textarea {
 		margin-top: 4px;
-		background: rgb(120 135 160 / 0.12);
-	}
-	button {
-		border: 1px solid rgb(120 135 160 / 0.25);
 	}
 </style>

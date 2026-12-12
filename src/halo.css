@@ -2057,7 +2057,7 @@ body:has(#chat-input:focus) .halo-orb__arc {
 .dark .halo-seg {
 	background-color: oklch(1 0 0 / 0.04);
 }
-.halo-seg > button {
+.halo-seg > :is(button, a) {
 	gap: 0.4rem;
 	padding: 0.375rem 0.75rem;
 	border-radius: 0.5625rem;
@@ -2066,7 +2066,7 @@ body:has(#chat-input:focus) .halo-orb__arc {
 
 /* HaloSegTabs: the selected segment is a raised chip on the well (was a white pill written out
    in each page). */
-.halo-seg-tabs > button {
+.halo-seg-tabs > :is(button, a) {
 	font-weight: 500;
 	color: var(--color-gray-500);
 	transition:
@@ -2074,30 +2074,30 @@ body:has(#chat-input:focus) .halo-orb__arc {
 		color var(--dur-fast) ease,
 		box-shadow var(--dur-fast) ease;
 }
-.halo-seg-tabs > button:hover {
+.halo-seg-tabs > :is(button, a):hover {
 	color: var(--color-gray-800);
 	background-color: oklch(0.3 0.03 268 / 0.04);
 }
-.halo-seg-tabs > button[data-active] {
+.halo-seg-tabs > :is(button, a)[data-active] {
 	color: var(--color-gray-900);
 	background-color: var(--surface-overlay);
 	box-shadow:
 		0 0 0 1px var(--surface-border),
 		0 1px 2px oklch(0.2 0.03 268 / 0.08);
 }
-.dark .halo-seg-tabs > button {
+.dark .halo-seg-tabs > :is(button, a) {
 	color: var(--color-gray-400);
 }
-.dark .halo-seg-tabs > button:hover {
+.dark .halo-seg-tabs > :is(button, a):hover {
 	color: var(--color-gray-100);
 	background-color: oklch(1 0 0 / 0.04);
 }
-.dark .halo-seg-tabs > button[data-active] {
+.dark .halo-seg-tabs > :is(button, a)[data-active] {
 	color: var(--color-gray-50);
 	background-color: oklch(1 0 0 / 0.08);
 	box-shadow: inset 0 0 0 1px oklch(1 0 0 / 0.08);
 }
-html.halo-scifi.dark .halo-seg-tabs > button[data-active] {
+html.halo-scifi.dark .halo-seg-tabs > :is(button, a)[data-active] {
 	color: #e0fbff;
 	background-color: rgb(94 231 255 / 0.1);
 	box-shadow:

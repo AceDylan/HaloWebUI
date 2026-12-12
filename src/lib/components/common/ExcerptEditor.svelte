@@ -91,6 +91,7 @@
 			<strong>整理摘录</strong>
 			<button
 				type="button"
+				class="workspace-chip"
 				disabled={busy}
 				on:click={() => {
 					if (!changed || window.confirm(UNSAVED_MESSAGE)) close();
@@ -98,6 +99,7 @@
 			>
 		</div>
 		<input
+			class="workspace-field w-full"
 			aria-label="摘录标题"
 			placeholder="摘录标题"
 			maxlength="160"
@@ -108,7 +110,7 @@
 			aria-label="摘录正文"
 			bind:value={content}
 			readonly={busy || !!saved}
-			class="min-h-32 h-[34dvh] leading-relaxed"
+			class="workspace-field w-full min-h-32 h-[34dvh] leading-relaxed"
 			dir="auto"
 		></textarea>
 		<p class="text-xs leading-5 opacity-75">
@@ -120,24 +122,31 @@
 				<a
 					href={saved.href}
 					on:click={() => dispatch('open')}
-					class="col-span-2 bg-sky-700 text-center text-white">已保存 · {saved.label} →</a
+					class="workspace-primary-button col-span-2">已保存 · {saved.label} →</a
 				>
 			{:else}
 				<button
 					type="button"
-					class="bg-sky-700 text-white"
+					class="workspace-primary-button"
 					disabled={busy || !valid}
 					on:click={() => save('note')}>存为工作区笔记</button
 				>
 				<button
 					type="button"
+					class="workspace-secondary-button"
 					disabled={busy || !valid || content.length > 64000}
 					on:click={() => save('template')}>存为任务模板</button
 				>
 			{/if}
-			<button type="button" disabled={!content.trim()} on:click={copy}>复制正文</button>
 			<button
 				type="button"
+				class="workspace-secondary-button"
+				disabled={!content.trim()}
+				on:click={copy}>复制正文</button
+			>
+			<button
+				type="button"
+				class="workspace-secondary-button"
 				disabled={!content.trim()}
 				on:click={() =>
 					fileSaver.saveAs(
@@ -155,28 +164,9 @@
 </Modal>
 
 <style>
-	input,
-	textarea {
-		width: 100%;
-		background: rgb(120 135 160 / 0.1);
-		border-radius: 0.75rem;
-		padding: 0.75rem;
-	}
-	button,
-	a {
-		min-height: 40px;
-		border-radius: 0.75rem;
-		padding: 0.5rem;
-	}
 	.actions {
 		display: grid;
 		grid-template-columns: repeat(2, minmax(0, 1fr));
 		gap: 0.5rem;
-	}
-	.actions button {
-		border: 1px solid rgb(120 135 160 / 0.25);
-	}
-	button:disabled {
-		opacity: 0.5;
 	}
 </style>

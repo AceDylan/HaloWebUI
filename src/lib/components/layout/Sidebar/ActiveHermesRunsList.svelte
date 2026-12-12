@@ -54,8 +54,7 @@
 	// Same words as every other duration: "45 秒", "12 分 3 秒". Reactive on `now`, so every
 	// `{elapsed(…)}` in the markup ticks with the clock (a plain function would only be re-read
 	// when its row changes, and an open popup would show the time it was opened at).
-	$: elapsed = (startedAt: number) =>
-		formatToolDuration(Math.max(0, Math.floor(now - startedAt)));
+	$: elapsed = (startedAt: number) => formatToolDuration(Math.max(0, Math.floor(now - startedAt)));
 
 	onMount(() => {
 		clockTimer = setInterval(() => {
@@ -123,7 +122,7 @@
 {#each background as run (run.run_id)}
 	<div class="group relative flex w-full items-center" data-halo-hermes-background-row>
 		<a
-			class="flex min-w-0 flex-1 items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm hover:bg-gray-100 dark:hover:bg-gray-900 {run.chat_id ===
+			class="flex min-w-0 flex-1 items-start gap-2 rounded-lg px-2 py-1.5 text-left text-sm hover:bg-gray-100 dark:hover:bg-gray-900 {run.chat_id ===
 			$chatId
 				? 'bg-gray-100 dark:bg-gray-900'
 				: ''}"
@@ -134,28 +133,36 @@
 			data-halo-hermes-run-state="background"
 			on:click={onNavigate}
 		>
-			<span class="relative flex h-2 w-2 shrink-0">
+			<span class="relative mt-[0.4375rem] flex h-2 w-2 shrink-0">
 				<span
 					class="absolute inline-flex h-full w-full animate-ping rounded-full bg-blue-400 opacity-60"
 				></span>
 				<span class="relative inline-flex h-2 w-2 rounded-full bg-blue-500"></span>
 			</span>
+			<!-- Two lines so the title keeps the row's width in a narrow sidebar: title + time, then
+			     runner + model on one truncated line (full text in the tooltip). -->
 			<span class="min-w-0 flex-1">
-				<span class="block truncate">{run.title ?? $i18n.t('New Chat')}</span>
-				<span class="block text-2xs text-gray-500 dark:text-gray-400 [overflow-wrap:anywhere]" data-runner-model>
-					{runnerModelLabel(run)}
+				<span class="flex min-w-0 items-baseline gap-2">
+					<span class="min-w-0 flex-1 truncate">{run.title ?? $i18n.t('New Chat')}</span>
+					{#if run.started_at}
+						<span class="shrink-0 font-mono text-xs tabular-nums text-gray-500">
+							{elapsed(run.started_at)}
+						</span>
+					{/if}
+				</span>
+				<span
+					class="mt-0.5 flex min-w-0 items-center gap-1.5 text-2xs text-gray-500 dark:text-gray-400"
+				>
+					<span
+						class="shrink-0 rounded bg-blue-50 px-1 py-px font-medium text-blue-700 dark:bg-blue-900/30 dark:text-blue-300"
+					>
+						{run.agent}
+					</span>
+					<span class="min-w-0 truncate" title={runnerModelLabel(run)} data-runner-model>
+						{runnerModelLabel(run)}
+					</span>
 				</span>
 			</span>
-			<span
-				class="shrink-0 rounded bg-blue-50 px-1 py-0.5 text-2xs font-medium text-blue-700 dark:bg-blue-900/30 dark:text-blue-300"
-			>
-				{run.agent}
-			</span>
-			{#if run.started_at}
-				<span class="shrink-0 font-mono text-xs tabular-nums text-gray-500">
-					{elapsed(run.started_at)}
-				</span>
-			{/if}
 		</a>
 		<button
 			type="button"

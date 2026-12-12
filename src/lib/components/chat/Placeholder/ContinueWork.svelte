@@ -16,7 +16,10 @@
 	$: waiting =
 		$hermesActivityRows.runs.filter((r) => r.awaiting_approval).length +
 		$hermesActivityRows.work.filter((w) => w.state === 'waiting').length;
-	$: total = $hermesActivityRows.runs.length + $hermesActivityRows.background.length + $hermesActivityRows.work.length;
+	$: total =
+		$hermesActivityRows.runs.length +
+		$hermesActivityRows.background.length +
+		$hermesActivityRows.work.length;
 </script>
 
 {#if drafts.length || total}
@@ -24,18 +27,16 @@
 		class="mx-auto flex max-w-4xl flex-wrap items-center justify-center gap-2 text-xs text-gray-600 dark:text-gray-300"
 	>
 		<span>继续上次</span>
-		{#if total}<button
-				type="button"
-				class="bg-sky-500/10 rounded-xl px-3 py-2"
-				on:click={() => showTaskInbox.set(true)}>进行中 {total-waiting} · 等你处理 {waiting}</button
+		{#if total}<button type="button" class="workspace-chip" on:click={() => showTaskInbox.set(true)}
+				>进行中 {total - waiting} · 等你处理 {waiting}</button
 			>{/if}
 		{#each drafts.slice(0, total ? 2 : 3) as row}
 			<a
-				class="max-w-[14rem] truncate rounded-xl px-3 py-2 bg-gray-500/10"
+				class="workspace-chip max-w-[14rem]"
 				data-sveltekit-reload={!row.origin}
 				href={(row.origin ? '/c/' + encodeURIComponent(row.origin) : '/') +
 					'?resume=chat&entry=' +
-					encodeURIComponent(row.id)}>草稿 · {row.title}</a
+					encodeURIComponent(row.id)}><span class="truncate">草稿 · {row.title}</span></a
 			>
 		{/each}
 	</div>

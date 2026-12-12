@@ -124,7 +124,7 @@
 <div class="flex flex-wrap gap-2">
 	<select
 		aria-label="项目分组"
-		class="max-w-full"
+		class="workspace-field"
 		value={selected}
 		disabled={busy}
 		on:change={(e) => {
@@ -134,32 +134,48 @@
 	>
 		{#each groups as g}<option value={g.id}>{g.name}</option>{/each}
 	</select>
-	<button disabled={busy} on:click={add}>新建分组</button>
-	{#if folder}<button disabled={busy || dirty || fetching} on:click={start}>在项目中新建对话</button
+	<button class="workspace-chip" disabled={busy} on:click={add}>新建分组</button>
+	{#if folder}<button
+			class="workspace-primary-button"
+			disabled={busy || dirty || fetching}
+			on:click={start}>在项目中新建对话</button
 		>{/if}
 </div>
-{#if error}<button on:click={() => init(selected)}>{error} · 重试</button>
+{#if error}<button class="workspace-chip mt-3" on:click={() => init(selected)}
+		>{error} · 重试</button
+	>
 {:else if busy || fetching}<p role="status">正在读取或保存项目…</p>
 {:else if folder && data}
 	<div class="project">
-		<section>
+		<section class="workspace-section">
 			<h3>项目规则与记忆</h3>
 			<p>{folder.system_prompt || '在侧栏分组的「项目设置」中管理指令、知识和记忆。'}</p>
 			<p>默认模型 · {settings?.model || '跟随对话'}</p>
 			{#each settings?.memories ?? [] as memo}<p>{memo.content}</p>{/each}
 			{#each settings?.knowledge ?? [] as kb}<p>{kb.name || kb.id}</p>{/each}
-			<input bind:value={directory} placeholder="关联仓库路径" />
-			<input bind:value={note} placeholder="Obsidian 相关笔记路径或项目约定" />
-			<select aria-label="项目执行器" bind:value={dispatch}>
+			<input class="workspace-field" bind:value={directory} placeholder="关联仓库路径" />
+			<input
+				class="workspace-field"
+				bind:value={note}
+				placeholder="Obsidian 相关笔记路径或项目约定"
+			/>
+			<select class="workspace-field" aria-label="项目执行器" bind:value={dispatch}>
 				<option value="">默认执行器</option>
 				{#each ['hermes', 'codex', 'officlaude', 'offiagy'] as d}<option value={d}>{d}</option
 					>{/each}
 			</select>
-			<input bind:value={delivery} placeholder="交付要求，每次发布仍需授权" />
+			<input
+				class="workspace-field"
+				bind:value={delivery}
+				placeholder="交付要求，每次发布仍需授权"
+			/>
 			{#if dirty}
 				<p role="status">修改尚未保存。保存后，新对话会带入这些设置。</p>
-				<button disabled={busy} on:click={save}>保存项目设置</button>
+				<button class="workspace-primary-button" disabled={busy} on:click={save}
+					>保存项目设置</button
+				>
 				<button
+					class="workspace-chip"
 					disabled={busy}
 					on:click={() => {
 						if (confirm(UNSAVED_MESSAGE)) void init(selected);
@@ -169,11 +185,11 @@
 				</button>
 			{/if}
 		</section>
-		<section>
+		<section class="workspace-section">
 			<h3>最近对话 · {data.chats.length}</h3>
 			{#each data.chats as c}<a href={'/c/' + encodeURIComponent(c.id)}>{c.title}</a>{/each}
 		</section>
-		<section>
+		<section class="workspace-section">
 			<h3>协作任务 · {data.teams.length}</h3>
 			{#each data.teams as t}<a href={'/teams/' + encodeURIComponent(t.id)}
 					>{t.title} · {t.status}</a
@@ -182,7 +198,7 @@
 			{#each scheduleRows as s}<a href="/workspace/schedules">{s.team.title}</a>{/each}
 			{scheduleWarning}
 		</section>
-		<section>
+		<section class="workspace-section">
 			<h3>最近成果 · {data.files.length}</h3>
 			{#each data.files as f}<a href={'/workspace/files?item=' + encodeURIComponent(f.id)}
 					>{f.name}</a
@@ -193,7 +209,7 @@
 				>{/each}
 		</section>
 	</div>
-{:else}<p>从已有分组开始，或新建一个项目分组。</p>{/if}
+{:else}<p class="workspace-empty-state mt-3">从已有分组开始，或新建一个项目分组。</p>{/if}
 
 <style>
 	.project {
@@ -208,9 +224,6 @@
 		}
 	}
 	section {
-		padding: 14px;
-		border: 1px solid rgb(140 150 160 / 0.25);
-		border-radius: 18px;
 		max-height: 54dvh;
 		overflow: auto;
 		overflow-wrap: anywhere;
@@ -218,13 +231,6 @@
 	h3 {
 		font-weight: 600;
 		margin-bottom: 8px;
-	}
-	input,
-	button,
-	select {
-		background: rgb(120 140 155 / 0.1);
-		border-radius: 10px;
-		padding: 8px;
 	}
 	section:first-child {
 		max-height: none;
@@ -237,6 +243,9 @@
 	a {
 		display: block;
 		padding: 7px 0;
-		color: #0284c7;
+		color: var(--color-primary-700);
+	}
+	:global(.dark) a {
+		color: var(--color-primary-300);
 	}
 </style>

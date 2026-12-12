@@ -94,22 +94,29 @@
 	/>
 	<button
 		type="button"
-		class="rounded-xl bg-sky-700 text-white px-4 py-2 disabled:opacity-50"
+		class="workspace-primary-button"
 		disabled={!!controller}
 		on:click={() => picker.click()}>上传文件</button
 	>
 	{#if entries.length}
-		<div class="w-full rounded-xl bg-gray-500/5 p-3 text-xs space-y-2">
+		<div
+			class="w-full rounded-xl border border-[var(--surface-border)] bg-[var(--surface-overlay)] p-3 text-xs space-y-2"
+		>
 			<div class="flex items-center gap-3">
 				<span role="status">已完成 {entries.filter((r) => r.id).length} / {entries.length}</span>
 				{#if controller}
-					<button type="button" on:click={() => controller?.abort()}>停止上传</button>
+					<button type="button" class="workspace-chip" on:click={() => controller?.abort()}
+						>停止上传</button
+					>
 				{:else}
 					{#if entries.some((r) => r.failed)}<button
 							type="button"
+							class="workspace-chip"
 							on:click={() => upload(entries.filter((r) => r.failed))}>重试未完成项</button
 						>{/if}
-					<button type="button" on:click={() => (entries = [])}>收起记录</button>
+					<button type="button" class="workspace-chip" on:click={() => (entries = [])}
+						>收起记录</button
+					>
 				{/if}
 			</div>
 			<div class="max-h-[24dvh] overflow-auto">
@@ -119,7 +126,7 @@
 						<span class="max-w-[50%] break-all" class:text-amber-600={row.failed}>{row.status}</span
 						>
 						{#if row.id}<a
-								class="underline"
+								class="halo-link"
 								href={'/workspace/files?item=' + encodeURIComponent(row.id)}>查看</a
 							>{/if}
 					</div>

@@ -824,6 +824,21 @@ html.halo-scifi.dark .hr-page {
 .hr-page .hr-mini-btn:disabled {
 	opacity: 0.4;
 }
+/* the one filled action in a card row (save / confirm): ink, like the page's save bar */
+.hr-page .hr-mini-btn.hr-primary {
+	border-color: transparent;
+	color: var(--color-gray-50);
+	background-color: var(--color-gray-950);
+}
+.hr-page .hr-mini-btn.hr-primary:hover:not(:disabled) {
+	color: var(--color-gray-50);
+	background-color: var(--color-gray-800);
+}
+.dark .hr-page .hr-mini-btn.hr-primary,
+.dark .hr-page .hr-mini-btn.hr-primary:hover:not(:disabled) {
+	color: var(--color-gray-950);
+	background-color: var(--color-gray-50);
+}
 .hr-page .hr-danger {
 	border-color: var(--hr-rose) !important;
 	color: var(--hr-rose) !important;

@@ -141,6 +141,7 @@
 			</p>
 		</div>
 		<button
+			class="hr-mini-btn"
 			type="button"
 			disabled={!!busy || pending}
 			on:click={() => run('正在读取各模型的候选线路和重定向', refresh)}
@@ -155,8 +156,11 @@
 					<div class="line">
 						<strong>{row.alias}</strong>
 						{#if row.target}
-							<button type="button" disabled={!!busy || pending} on:click={() => edit(row)}
-								>分组默认</button
+							<button
+								class="hr-mini-btn"
+								type="button"
+								disabled={!!busy || pending}
+								on:click={() => edit(row)}>分组默认</button
 							>
 						{/if}
 					</div>
@@ -170,8 +174,8 @@
 									<dt>
 										{#if snap.strategy === 'manual'}
 											<span
-												class="priority"
-												class:first={provider.priority === row.providers?.[0]?.priority}
+												class="hr-tag"
+												class:hr-tag-on={provider.priority === row.providers?.[0]?.priority}
 												>优先级 {provider.priority}</span
 											>
 											{#if tied}<span class="tie">同级 · 权重 {provider.weight}</span
@@ -198,7 +202,7 @@
 					{/if}
 					<small>近期回报 · {row.seen.join('、') || '暂无记录'}</small>
 					<button
-						class="route-select"
+						class="hr-mini-btn route-select"
 						type="button"
 						disabled={!!busy || pending}
 						on:click={() => {
@@ -227,6 +231,7 @@
 				<div class="line">
 					<strong>{selected} · 当前 {current}</strong>
 					<button
+						class="hr-mini-btn"
 						type="button"
 						disabled={!!busy || pending}
 						on:click={() => {
@@ -239,6 +244,7 @@
 					<label
 						>同系列候选型号
 						<input
+							class="glass-input hr-select"
 							bind:value={candidate}
 							list="gateway-candidates"
 							maxlength="127"
@@ -255,7 +261,12 @@
 					</label>
 					<label
 						>从历史记录选择版本
-						<select bind:value={revision} disabled={!!busy || pending} on:change={previous}>
+						<select
+							class="glass-input hr-select"
+							bind:value={revision}
+							disabled={!!busy || pending}
+							on:change={previous}
+						>
 							<option value={0}>当前版本</option>
 							{#each snap.history as entry}
 								<option value={entry.version}
@@ -290,19 +301,23 @@
 				{/if}
 				<div class="actions">
 					<button
+						class="hr-mini-btn"
 						type="button"
 						disabled={!!busy || !candidate.trim()}
 						on:click={() => submit(false)}>测试</button
 					>
 					<button
-						class="primary"
+						class="hr-mini-btn hr-primary"
 						type="button"
 						disabled={!!busy || !candidate.trim() || candidate.trim() === current}
 						on:click={() => (confirmed ? submit(true) : (confirmed = true))}
 					>
 						{confirmed ? '确认并复测' : revision ? '回退到此版本' : '切换版本'}
 					</button>
-					{#if confirmed}<button type="button" on:click={() => (confirmed = false)}>取消</button
+					{#if confirmed}<button
+							class="hr-mini-btn"
+							type="button"
+							on:click={() => (confirmed = false)}>取消</button
 						>{/if}
 				</div>
 			</div>
@@ -333,7 +348,7 @@
 	.route,
 	.edit {
 		padding: 0.75rem;
-		border: 1px solid rgb(128 128 128 / 22%);
+		border: 1px solid var(--hr-line-2);
 		border-radius: 0.9rem;
 	}
 	.mapping {
@@ -342,31 +357,15 @@
 		align-items: center;
 		gap: 0.5rem;
 		padding: 0.55rem 0;
-		border-top: 1px solid rgb(128 128 128 / 15%);
+		border-top: 1px solid var(--hr-line);
 	}
 	.mapping strong {
 		display: block;
 		margin-top: 0.2rem;
 	}
-	.priority,
 	.tie {
 		display: inline-block;
 		font-size: 0.7rem;
-	}
-	.priority {
-		padding: 0.12rem 0.4rem;
-		border-radius: 0.4rem;
-		background: rgb(128 128 128 / 12%);
-		font-variant-numeric: tabular-nums;
-	}
-	.first {
-		color: #0f766e;
-		background: rgb(20 184 166 / 12%);
-	}
-	:global(.dark) .first {
-		color: #5eead4;
-	}
-	.tie {
 		margin-left: 0.3rem;
 		opacity: 0.85;
 	}
@@ -377,9 +376,10 @@
 	.route-select {
 		margin-top: 0.5rem;
 		width: 100%;
+		justify-content: center;
 	}
 	.chosen {
-		border-color: #14b8a6;
+		border-color: var(--scifi-cyan, #0891b2);
 	}
 	.line,
 	.actions {
@@ -395,29 +395,11 @@
 	label {
 		min-width: 0;
 	}
-	button,
-	input,
-	select {
-		border-radius: 0.65rem;
-		padding: 0.5rem 0.75rem;
-		background: rgb(128 128 128 / 10%);
-		min-height: 2.5rem;
-	}
-	button {
-		flex-shrink: 0;
-	}
 	input,
 	select {
 		display: block;
 		width: 100%;
 		margin-top: 0.25rem;
-	}
-	.primary {
-		background: #0f766e;
-		color: white;
-	}
-	button:disabled {
-		opacity: 0.55;
 	}
 	small {
 		display: block;
@@ -426,10 +408,7 @@
 		margin-top: 0.25rem;
 	}
 	.warn {
-		color: #b45309;
-	}
-	:global(.dark) .warn {
-		color: #fbbf24;
+		color: var(--hr-amber);
 	}
 	@container (min-width: 600px) {
 		.cards,

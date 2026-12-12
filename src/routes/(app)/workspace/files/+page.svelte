@@ -196,12 +196,23 @@
 
 {#key $user?.id}
 	<div class="personal space-y-4 text-sm text-gray-800 dark:text-gray-100">
-		<nav class="flex flex-wrap items-center gap-2">
+		<header class="halo-page-head">
+			<div class="min-w-0 max-w-3xl">
+				<h1 class="halo-page-title">我的文件与项目</h1>
+				<p class="halo-page-desc">
+					上传的资料、AI 生成的作品、项目设置、任务模板和对话草稿都在这里。
+				</p>
+			</div>
+		</header>
+		<nav
+			class="halo-seg halo-seg-tabs inline-flex max-w-full flex-wrap items-center"
+			aria-label="文件与项目"
+		>
 			{#each [['files', '我的文件'], ['projects', '项目空间'], ['template', '任务模板'], ['chat', '对话草稿']] as t}
 				<a
-					class="rounded-xl px-3 py-2 {tab === t[0]
-						? 'bg-gray-900 text-white dark:bg-white dark:text-gray-900'
-						: 'bg-gray-500/10'}"
+					class="flex min-w-0 items-center"
+					data-active={tab === t[0] ? '' : undefined}
+					aria-current={tab === t[0] ? 'page' : undefined}
 					href={'/workspace/files?tab=' + t[0]}>{t[1]}</a
 				>
 			{/each}
@@ -219,34 +230,37 @@
 				<input
 					type="search"
 					aria-label="搜索文件"
-					class="min-w-0 grow basis-48"
+					class="workspace-field grow basis-48"
 					placeholder="搜索文件名"
 					bind:value={q}
 					maxlength="256"
 				/>
-				<select aria-label="来源" bind:value={origin}
+				<select class="workspace-field" aria-label="来源" bind:value={origin}
 					><option value="">全部来源</option><option value="upload">我的上传</option><option
 						value="generated">AI 生成</option
 					></select
 				>
-				<select aria-label="类型" bind:value={kind}>
+				<select class="workspace-field" aria-label="类型" bind:value={kind}>
 					{#each [['', '全部类型'], ['image', '图片'], ['video', '视频'], ['audio', '音频'], ['document', '文档与其他'], ['archive', '压缩包']] as entry}
 						<option value={entry[0]}>{entry[1]}</option>
 					{/each}
 				</select>
-				<button aria-pressed={favorite} on:click={() => (favorite = !favorite)}
-					>{favorite ? '★' : '☆'} 收藏</button
+				<button
+					class="workspace-chip"
+					aria-pressed={favorite}
+					on:click={() => (favorite = !favorite)}>{favorite ? '★' : '☆'} 收藏</button
 				>
-				{#if filtered}<button on:click={resetFilters}>清除筛选</button>{/if}
+				{#if filtered}<button class="workspace-chip" on:click={resetFilters}>清除筛选</button>{/if}
 				<FileUpload bind:uploading finished={() => load(false, preview?.id)} />
 			</div>
 			<div class="flex flex-wrap gap-2 items-center text-xs">
-				<select aria-label="排序" bind:value={order}
+				<select class="workspace-field" aria-label="排序" bind:value={order}
 					><option value="recent">最新在前</option><option value="oldest">最早在前</option></select
 				>
 				<span class="opacity-70">{result.total} 份 · 已知大小 {size(result.bytes)}</span>
 				{#if result.items.length}
 					<button
+						class="workspace-chip"
 						disabled={editing || maxSelection || !remaining}
 						on:click={() => addSelection(result.items)}
 					>
@@ -260,19 +274,23 @@
 			</div>
 			{#if picked.length}
 				<div
-					class="sticky top-0 z-10 max-h-[48dvh] overflow-auto flex flex-wrap gap-2 items-center text-xs p-2 bg-white dark:bg-gray-900 shadow-sm rounded-xl"
+					class="sticky top-0 z-10 max-h-[48dvh] overflow-auto flex flex-wrap gap-2 items-center text-xs p-2 rounded-xl border border-[var(--surface-border)] bg-[var(--surface-overlay)] shadow-sm"
 				>
-					<button aria-expanded={expanded} on:click={() => (expanded = !expanded)}>
+					<button
+						class="workspace-chip"
+						aria-expanded={expanded}
+						on:click={() => (expanded = !expanded)}
+					>
 						已选 {picked.length}{outside ? '（含列表外 ' + outside + ' 份）' : ''} · {expanded
 							? '收起'
 							: '查看'}
 					</button>
-					<button on:click={() => (selected = [])}>清空选择</button>
+					<button class="workspace-chip" on:click={() => (selected = [])}>清空选择</button>
 					{#if expanded}
 						<div class="flex w-full max-h-[22dvh] flex-wrap gap-1 overflow-auto overscroll-contain">
 							{#each selected as row (row.id)}
 								<button
-									class="flex max-w-full items-center gap-2"
+									class="workspace-chip max-w-full"
 									aria-label={'取消选择 ' + row.name}
 									on:click={() => removeSelection(row.id)}
 								>
@@ -281,26 +299,40 @@
 							{/each}
 						</div>
 					{/if}
-					<button disabled={editing} on:click={() => label(picked, { favorite: true })}
-						>批量收藏</button
+					<button
+						class="workspace-chip"
+						disabled={editing}
+						on:click={() => label(picked, { favorite: true })}>批量收藏</button
 					>
-					<button disabled={editing} on:click={() => label(picked, { favorite: false })}
-						>取消收藏</button
+					<button
+						class="workspace-chip"
+						disabled={editing}
+						on:click={() => label(picked, { favorite: false })}>取消收藏</button
 					>
 					{#if picked.length <= 8}
-						<button on:click={() => reuse('chat', selected)}>带去新对话</button>
+						<button class="workspace-chip" on:click={() => reuse('chat', selected)}
+							>带去新对话</button
+						>
 						{#if picked.length <= 4}
-							<button on:click={() => reuse('answer', selected)}>带去精答</button>
-							<button on:click={() => reuse('discuss', selected)}>带去讨论</button>
+							<button class="workspace-chip" on:click={() => reuse('answer', selected)}
+								>带去精答</button
+							>
+							<button class="workspace-chip" on:click={() => reuse('discuss', selected)}
+								>带去讨论</button
+							>
 							{#if allowed.includes('studio') && selected.every((f) => f.mime.startsWith('image/'))}
-								<button on:click={() => reuse('studio', selected)}>作参考图</button>
+								<button class="workspace-chip" on:click={() => reuse('studio', selected)}
+									>作参考图</button
+								>
 							{/if}
 						{:else}<span>精答、讨论和参考图最多 4 份</span>{/if}
-						{#if allowed.includes('teams')}<button on:click={() => reuse('teams', selected)}
-								>带去协作</button
+						{#if allowed.includes('teams')}<button
+								class="workspace-chip"
+								on:click={() => reuse('teams', selected)}>带去协作</button
 							>{/if}
-						{#if allowed.includes('video')}<button on:click={() => reuse('video', selected)}
-								>作视频素材</button
+						{#if allowed.includes('video')}<button
+								class="workspace-chip"
+								on:click={() => reuse('video', selected)}>作视频素材</button
 							>{/if}
 					{:else}<span>转交最多 8 份，批量收藏最多 80 份</span>{/if}
 				</div>
@@ -308,10 +340,11 @@
 			{#if missing}<p role="status">目标文件已移除或当前账号无权查看。</p>{/if}
 			{#if preview}
 				{@const f = preview}
-				<div class="rounded-2xl border border-gray-400/25 p-3 space-y-2">
+				<div class="workspace-section space-y-2">
 					<div class="flex justify-between items-center gap-2">
-						<strong class="break-all">{f.name}</strong><button on:click={() => (preview = null)}
-							>关闭</button
+						<strong class="break-all">{f.name}</strong><button
+							class="workspace-chip"
+							on:click={() => (preview = null)}>关闭</button
 						>
 					</div>
 					{#if f.mime.startsWith('image/')}
@@ -331,30 +364,35 @@
 						<iframe title={f.name} sandbox="" src={url(f)} class="w-full h-[40dvh]"></iframe>
 					{:else}<p>请下载原文件查看，或带到对话中分析。</p>{/if}
 					<div class="flex flex-wrap gap-2 text-xs items-center">
-						<a class="underline" href={url(f) + '?download=true'} download={f.original}>下载</a>
-						{#if f.chat}<a class="underline" href={'/c/' + encodeURIComponent(f.chat)}>来源对话</a
+						<a class="workspace-chip" href={url(f) + '?download=true'} download={f.original}>下载</a
+						>
+						{#if f.chat}<a class="workspace-chip" href={'/c/' + encodeURIComponent(f.chat)}
+								>来源对话</a
 							>{/if}
-						<button disabled={editing} on:click={() => rename(f)}>重命名</button>
-						<button on:click={() => reuse('chat', [f])}>发到对话</button>
-						<button on:click={() => reuse('answer', [f])}>带去精答</button>
-						<button on:click={() => reuse('discuss', [f])}>带去讨论</button>
-						{#if allowed.includes('teams')}<button on:click={() => reuse('teams', [f])}
-								>带去协作</button
+						<button class="workspace-chip" disabled={editing} on:click={() => rename(f)}
+							>重命名</button
+						>
+						<button class="workspace-chip" on:click={() => reuse('chat', [f])}>发到对话</button>
+						<button class="workspace-chip" on:click={() => reuse('answer', [f])}>带去精答</button>
+						<button class="workspace-chip" on:click={() => reuse('discuss', [f])}>带去讨论</button>
+						{#if allowed.includes('teams')}<button
+								class="workspace-chip"
+								on:click={() => reuse('teams', [f])}>带去协作</button
 							>{/if}
 						{#if allowed.includes('studio') && f.mime.startsWith('image/')}<button
+								class="workspace-chip"
 								on:click={() => reuse('studio', [f])}>作参考图</button
 							>{/if}
-						{#if allowed.includes('video')}<button on:click={() => reuse('video', [f])}
-								>作视频素材</button
+						{#if allowed.includes('video')}<button
+								class="workspace-chip"
+								on:click={() => reuse('video', [f])}>作视频素材</button
 							>{/if}
 					</div>
 				</div>
 			{/if}
 			<div class="cards">
 				{#each result.items as f (f.id)}
-					<div
-						class="flex items-center gap-2 min-w-0 p-3 rounded-2xl border border-gray-400/25 bg-white/60 dark:bg-gray-900/60"
-					>
+					<div class="workspace-surface flex items-center gap-2 min-w-0 p-3">
 						<input
 							type="checkbox"
 							disabled={maxSelection && !picked.includes(f.id)}
@@ -386,6 +424,7 @@
 							>
 						</button>
 						<button
+							class="workspace-chip"
 							aria-label={'收藏 ' + f.name}
 							aria-pressed={f.favorite}
 							disabled={editing}
@@ -396,12 +435,15 @@
 				{/each}
 			</div>
 			{#if error}<button
+					class="workspace-chip"
 					on:click={() => load(!!result.items.length, result.items.length ? '' : target || '')}
 					>{error} · 重试</button
 				>
 			{:else if pending}<p role="status">正在读取…</p>
-			{:else if offset < result.total}<button on:click={() => load(true)}>加载更多</button>
-			{:else if !result.items.length}<p class="text-center py-12 opacity-70">
+			{:else if offset < result.total}<button class="workspace-chip" on:click={() => load(true)}
+					>加载更多</button
+				>
+			{:else if !result.items.length}<p class="workspace-empty-state">
 					{filtered
 						? '没有匹配的文件，试试清除筛选。'
 						: '还没有文件。上传的资料和生成的作品会显示在这里。'}
@@ -433,19 +475,5 @@
 		.cards {
 			grid-template-columns: repeat(3, minmax(0, 1fr));
 		}
-	}
-	button,
-	select,
-	input[type='search'] {
-		padding: 8px 10px;
-		border-radius: 12px;
-		background: rgb(125 140 160 / 0.1);
-		min-height: 36px;
-	}
-	button[aria-pressed='true'] {
-		color: #0284c7;
-	}
-	button:disabled {
-		opacity: 0.5;
 	}
 </style>

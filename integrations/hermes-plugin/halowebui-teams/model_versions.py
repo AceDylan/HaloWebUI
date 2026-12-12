@@ -19,7 +19,7 @@ from .teams import TeamError
 FAMILIES = ("gpt", "claude", "gemini", "deepseek", "glm", "kimi", "grok")
 ALIASES = {f"{family}-chat": family for family in FAMILIES}
 AUTO = ("auto-free", "auto-chat")
-PROVIDER_ALIASES = (
+KEY_ALIASES = (
     "gpt-chat",
     "claude-chat",
     "gemini-chat",
@@ -119,37 +119,58 @@ def _history(scope):
     )["revisions"]
 
 
-def _provider_targets(scope):
-    """Read exact aliases on enabled providers in this group, never enumerate the upstream catalog."""
+def _key_identity(key_id, label):
+    # Only expose a local reference and the display name, never a provider key,
+    # its prefix, or last four characters. Discard labels resembling credentials.
+    ref = hashlib.sha256(("halo:key:" + key_id).encode()).hexdigest()[:20]
+    label = label.strip() if isinstance(label, str) else ""
+    if not re.fullmatch(r"[\w .·()（）/+-]{1,48}", label) or re.search(
+        r"(?i)sk-|bearer|[a-z0-9_-]{16,}", label
+    ):
+        label = "密钥 " + ref[:6]
+    return {"key_ref": ref, "key_name": label}
+
+
+def _key_targets(scope):
+    """Only exact redirects owned by active keys in the configured group."""
     page = _call("listProviderKeyPage", "--status", "active", "--limit", "100")
     if page.get("partial") or page.get("nextCursor"):
-        raise TeamError(409, "供应商列表不完整，请在 CCHP 核对")
+        raise TeamError(409, "密钥列表不完整，请在 CCHP 核对")
     group = scope.split(":", 1)[1]
-    members = {
-        k["provider_id"] for k in page["keys"] if group in k["provider_group_ids"]
-    }
-    aliases = {a: [] for a in PROVIDER_ALIASES}
-    for provider in page["providers"]:
-        if provider["id"] not in members or not provider["enabled"]:
+    members = {p["id"]: p["name"] for p in page["providers"] if p["enabled"]}
+    aliases = {a: [] for a in KEY_ALIASES}
+    for key in page["keys"]:
+        name = members.get(key["provider_id"])
+        if (
+            not name
+            or key.get("status") != "active"
+            or group not in key["provider_group_ids"]
+        ):
             continue
-        doc = _read("provider:" + provider["id"])
+        doc = _read("provider_key:" + key["id"])
         for alias, items in aliases.items():
             try:
                 target = _override(doc, alias)
             except TeamError:
                 continue
             if target and _MODEL.fullmatch(target):
-                items.append({"name": provider["name"], "target": target})
+                items.append(
+                    {
+                        "name": name,
+                        "target": target,
+                        **_key_identity(key["id"], key.get("name")),
+                    }
+                )
     return aliases
 
 
 def _snapshot(scope):
     current = _read(scope)
     targets = _targets(current)
-    providers = {} if targets else _provider_targets(scope)
+    providers = {} if targets else _key_targets(scope)
     logs = _call("listUsageLogs", "--limit", "100")["page"]["items"]
     rows = []
-    for alias in [*targets, *AUTO] if targets else PROVIDER_ALIASES:
+    for alias in [*targets, *AUTO] if targets else KEY_ALIASES:
         hits = [
             r
             for r in logs
@@ -177,7 +198,7 @@ def _snapshot(scope):
     return {
         "version": current["version"],
         "rows": rows,
-        "provider_only": not targets,
+        "key_only": not targets,
         "history": []
         if not targets
         else [
@@ -428,10 +449,18 @@ def _key_rule(doc, alias):
             a.get("target") == "model" for a in actions
         ):
             continue
+        # CCHP's "exact" preset matches a catalog UUID. Its literal glob
+        # preset matches an alias by name and is editable in the key dialog.
+        value = when.get("value")
+        literal = (
+            when.get("op") == "glob"
+            and isinstance(value, str)
+            and _MODEL.fullmatch(value)
+        )
         if (
             when.get("field") in ("model.requested", "model.resolved")
-            and when.get("op") == "eq"
-            and when.get("value") != alias
+            and (when.get("op") == "eq" or literal)
+            and value != alias
         ):
             continue
         params = (rule.get("preset") or {}).get("params") or {}
@@ -440,10 +469,11 @@ def _key_rule(doc, alias):
             or rule.get("lock")
             or rule.get("managedBy")
             or when
-            not in [
-                {"field": key, "op": "eq", "value": alias}
-                for key in ("model.requested", "model.resolved")
-            ]
+            not in (
+                {"field": "model.resolved", "op": "glob", "value": alias},
+                {"field": "model.resolved", "op": "eq", "value": alias},
+                {"field": "model.requested", "op": "eq", "value": alias},
+            )
             or actions
             != [{"target": "model", "op": "set", "value": actions[0].get("value")}]
             or not isinstance(actions[0].get("value"), str)
@@ -453,7 +483,7 @@ def _key_rule(doc, alias):
                     rule["preset"].get("id") != "model_redirect"
                     or params
                     != {
-                        "match": "exact",
+                        "match": "glob" if literal else "exact",
                         "source": alias,
                         "upstream": actions[0]["value"],
                     }
@@ -503,6 +533,7 @@ def _route_target(family, name):
 def _route_info(alias, default, route, entry, doc):
     item = {
         "route": route,
+        **_key_identity(entry["keyId"], entry.get("keyName")),
         "provider": entry["providerName"],
         "endpoint": entry.get("selectedEndpointName") or "",
         "version": doc["version"],
@@ -590,11 +621,17 @@ def _save_route(scope, doc, alias, target):
             rule = {
                 "enabled": True,
                 "lock": False,
-                "when": {"field": "model.requested", "op": "eq", "value": alias},
+                "when": {"field": "model.resolved", "op": "glob", "value": alias},
+                "preset": {
+                    "id": "model_redirect",
+                    "version": 1,
+                    "part": "redirect",
+                    "params": {"match": "glob", "source": alias, "upstream": target},
+                },
             }
             changed["rules"].append(rule)
         rule.update(
-            name=f"渠道适配 {alias} → {target}",
+            name=f"模型重定向:{alias} → {target}",
             actions=[{"target": "model", "op": "set", "value": target}],
         )
         if rule.get("preset"):
@@ -619,8 +656,8 @@ def _route_action(scope, form):
     action, alias = form["action"], form.get("alias")
     group = _read(scope)
     targets = _targets(group)
-    provider_mode = not targets
-    allowed = PROVIDER_ALIASES if provider_mode else (*targets, *AUTO)
+    key_only = not targets
+    allowed = KEY_ALIASES if key_only else (*targets, *AUTO)
     if alias not in allowed or alias in IMAGE_ALIASES:
         raise TeamError(400, "请选择可管理的聊天别名")
     default = targets.get(alias)
@@ -628,31 +665,16 @@ def _route_action(scope, form):
         raise TeamError(409, "分组映射已变更，请刷新")
     routes = _routes(scope, alias)
 
-    def route_doc(entry):
-        if provider_mode:
-            return "provider:" + entry["providerId"]
-        return "provider_key:" + entry["keyId"]
-
-    def inspect(route, entry, doc):
-        item = _route_info(alias, default, route, entry, doc)
-        if provider_mode:
-            # A key override takes precedence. Never claim that a provider edit would change it.
-            try:
-                shadow = _override(_read("provider_key:" + entry["keyId"]), alias)
-            except TeamError:
-                shadow = True
-            if shadow or not item["override"]:
-                item["reason"] = "请在 CCHP 核对供应商重定向或密钥级覆盖"
-            elif (
-                sum(v["providerId"] == entry["providerId"] for v in routes.values()) > 1
-            ):
-                item["reason"] = "有多把密钥匹配这个入口，请在 CCHP 核对"
-        return item
-
     if action == "route_list":
         return {
             "routes": [
-                inspect(route, entry, _read(route_doc(entry)))
+                _route_info(
+                    alias,
+                    default,
+                    route,
+                    entry,
+                    _read("provider_key:" + entry["keyId"]),
+                )
                 for route, entry in routes.items()
             ]
         }
@@ -660,9 +682,9 @@ def _route_action(scope, form):
     entry = routes.get(route) if isinstance(route, str) else None
     if not entry:
         raise TeamError(409, "该线路不在当前分组的可用候选中，请刷新")
-    edit_scope = route_doc(entry)
+    edit_scope = "provider_key:" + entry["keyId"]
     doc = _read(edit_scope)
-    info = inspect(route, entry, doc)
+    info = _route_info(alias, default, route, entry, doc)
     if info["reason"] or doc["version"] != form.get("route_version"):
         raise TeamError(409, info["reason"] or "线路映射已变更，请刷新")
     family = _route_family(alias, info["override"])
@@ -710,7 +732,7 @@ def _route_action(scope, form):
     inherit = action == "route_inherit"
     target = default if inherit else form.get("target")
     if (
-        (inherit and provider_mode)
+        (inherit and key_only)
         or target == alias
         or action
         not in (
@@ -732,8 +754,6 @@ def _route_action(scope, form):
             or _routes(scope, alias).get(route) != entry
         ):
             raise TeamError(409, "测试期间分组或线路已变更，请刷新")
-        if provider_mode and inspect(route, entry, doc)["reason"]:
-            raise TeamError(409, "测试期间出现新的密钥覆盖，请刷新")
         fresh = _save_route(edit_scope, doc, alias, None if inherit else target)
         return _route_info(alias, default, route, entry, fresh)
     finally:

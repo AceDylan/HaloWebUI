@@ -195,9 +195,14 @@ def test_switch_one_supplier_and_restore_inheritance(routes, managed):
         and routes["2"]["rules"][0] == before["2"]["rules"][0]
     )
     assert routes["2"]["rules"][1]["when"] == {
-        "field": "model.requested",
-        "op": "eq",
+        "field": "model.resolved",
+        "op": "glob",
         "value": "gpt-chat",
+    }
+    assert routes["2"]["rules"][1]["preset"]["params"] == {
+        "match": "glob",
+        "source": "gpt-chat",
+        "upstream": "gpt-6-astra",
     }
     assert versions._targets(managed) == {"gpt-chat": "gpt-6"}
     rows = versions.handle(dict(base, action="route_list"))["routes"]
@@ -298,57 +303,85 @@ def test_auto_routes_only_allow_same_family_and_cannot_inherit(routes):
     )
 
 
-def test_provider_mode_has_only_the_shortlist_and_edits_provider_scope(monkeypatch):
+def test_key_mode_edits_one_of_two_keys_on_same_provider(monkeypatch):
     monkeypatch.setenv("HALO_CCHP_GROUP_ID", "01234567-1234-1234-1234-0123456789ab")
     scope = versions._scope()
     group_id = scope.split(":")[1]
     empty = {"version": 2, "rules": [], "patches": [], "lock_all": False}
-    provider = copy.deepcopy(empty)
-    provider["rules"] = [
-        {
-            "enabled": True,
-            "when": {"field": "model.resolved", "op": "eq", "value": "gemini-flash"},
-            "actions": [
-                {"target": "model", "op": "set", "value": "gemini-3.5-flash-lite"}
-            ],
+    docs = {scope: empty}
+    keys = []
+    routes = {}
+    for ref, label, target in [
+        ("one", "Flash A", "gemini-3.5-flash-lite"),
+        ("two", "Flash B", "gemini-3.5-flash"),
+    ]:
+        doc = copy.deepcopy(empty)
+        doc["rules"] = [
+            {
+                "enabled": True,
+                "when": {
+                    "field": "model.resolved",
+                    "op": "glob",
+                    "value": "gemini-flash",
+                },
+                "actions": [{"target": "model", "op": "set", "value": target}],
+                "preset": {
+                    "id": "model_redirect",
+                    "part": "redirect",
+                    "version": 1,
+                    "params": {
+                        "match": "glob",
+                        "source": "gemini-flash",
+                        "upstream": target,
+                    },
+                },
+            }
+        ]
+        docs["provider_key:" + ref] = doc
+        keys.append(
+            {
+                "provider_id": "google",
+                "id": ref,
+                "provider_group_ids": [group_id],
+                "status": "active",
+                "name": label,
+                "secret_last_four": "MASK",
+            }
+        )
+        routes[ref] = {
+            "providerName": "Google",
+            "providerId": "google",
+            "providerGroupIds": [group_id],
+            "selectedEndpointId": "ep",
+            "keyId": ref,
+            "keyName": label,
         }
-    ]
-    key = copy.deepcopy(empty)
-    docs = {scope: empty, "provider:google": provider, "provider_key:one": key}
+    keys.append(dict(keys[0], id="archived", status="disabled"))
+    keys.append(dict(keys[0], id="elsewhere", provider_group_ids=["other"]))
+    untouched = copy.deepcopy(docs["provider_key:two"])
 
     def call(op, *args, body=None, dry=False):
         if op == "listProviderKeyPage":
             return {
                 "providers": [{"id": "google", "name": "Google", "enabled": True}],
-                "keys": [{"provider_id": "google", "provider_group_ids": [group_id]}],
+                "keys": keys,
             }
         if op == "listUsageLogs":
             return {"page": {"items": []}}
-        assert op == "saveRequestOverrideRuleSet" and args[1] == "provider:google"
+        assert op == "saveRequestOverrideRuleSet" and args[1] == "provider_key:one"
         if not dry:
-            provider.update(body)
-            provider["version"] += 1
+            doc = docs[args[1]]
+            doc.update(body)
+            doc["version"] += 1
 
     monkeypatch.setattr(versions, "_call", call)
     monkeypatch.setattr(versions, "_read", lambda s: copy.deepcopy(docs[s]))
-    monkeypatch.setattr(
-        versions,
-        "_routes",
-        lambda *args: {
-            "one": {
-                "providerName": "Google",
-                "providerId": "google",
-                "providerGroupIds": [group_id],
-                "keyId": "one",
-                "selectedEndpointId": "ep",
-            }
-        },
-    )
+    monkeypatch.setattr(versions, "_routes", lambda *args: routes)
     monkeypatch.setattr(
         versions, "_test_route", lambda *args: {"tested": "gemini-4-flash"}
     )
     snap = versions.handle({"action": "list"})
-    assert snap["provider_only"] and [r["alias"] for r in snap["rows"]] == [
+    assert snap["key_only"] and [r["alias"] for r in snap["rows"]] == [
         "gpt-chat",
         "claude-chat",
         "gemini-chat",
@@ -357,16 +390,55 @@ def test_provider_mode_has_only_the_shortlist_and_edits_provider_scope(monkeypat
         "gemini-image",
         "gemini-flash",
     ]
-    assert snap["rows"][-1]["providers"] == [
-        {"name": "Google", "target": "gemini-3.5-flash-lite"}
-    ]
+    items = snap["rows"][-1]["providers"]
+    assert [i["key_name"] for i in items] == ["Flash A", "Flash B"]
+    assert items[0]["key_ref"] != items[1]["key_ref"] and "MASK" not in str(snap)
     base = dict(alias="gemini-flash", version=2, route="one", route_version=2)
+    view = versions.handle(dict(base, action="route_list"))["routes"]
+    assert [x["key_ref"] for x in view] == [x["key_ref"] for x in items]
     with pytest.raises(versions.TeamError):
         versions.handle(dict(base, action="route_inherit"))
     saved = versions.handle(dict(base, action="route_switch", target="gemini-4-flash"))
-    assert saved["target"] == "gemini-4-flash"
-    assert provider["version"] == 3 and key == empty and key["rules"] == []
-    key["rules"] = copy.deepcopy(provider["rules"])
-    assert versions.handle(dict(base, action="route_list"))["routes"][0]["reason"]
+    assert (
+        saved["target"] == "gemini-4-flash" and saved["key_ref"] == items[0]["key_ref"]
+    )
+    assert (
+        docs["provider_key:one"]["rules"][0]["preset"]["params"]["upstream"]
+        == "gemini-4-flash"
+    )
+    assert docs["provider_key:two"] == untouched and docs[scope] == empty
     with pytest.raises(versions.TeamError):
         versions.handle(dict(base, action="route_list", alias="auto-free"))
+
+
+def test_key_display_does_not_return_secrets_or_identifiers():
+    for bad in ("sk-example", "Bearer sample", "abcdefghijklmnopqrstuvwxyz", "", None):
+        display = versions._key_identity("sensitive-internal-id", bad)
+        assert display["key_name"].startswith("密钥 ")
+        assert "sensitive-internal-id" not in str(display)
+        assert not bad or bad not in str(display)
+
+
+def test_literal_glob_redirects_for_other_aliases_do_not_block_a_shared_key():
+    def redirect(source, model):
+        return {
+            "enabled": True,
+            "when": {"field": "model.resolved", "op": "glob", "value": source},
+            "actions": [{"target": "model", "op": "set", "value": model}],
+            "preset": {
+                "id": "model_redirect",
+                "params": {"source": source, "match": "glob", "upstream": model},
+            },
+        }
+
+    doc = {
+        "rules": [
+            redirect("gpt-chat", "gpt-6.2-sol"),
+            redirect("gpt-image", "gpt-image-2.6"),
+        ]
+    }
+    assert versions._override(doc, "gpt-chat") == "gpt-6.2-sol"
+    assert versions._override(doc, "gpt-image") == "gpt-image-2.6"
+    doc["rules"].append(redirect("gpt-*", "gpt-5"))
+    with pytest.raises(versions.TeamError, match="自定义规则"):
+        versions._override(doc, "gpt-chat")

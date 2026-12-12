@@ -79,8 +79,8 @@ it('edits only the selected provider and restores its inheritance without touchi
 			})
 			.mockResolvedValueOnce({ routes: [first, backup] });
 		button('查看版本')!.click();
-		await vi.waitFor(() => expect(button('按供应商管理')).toBeTruthy());
-		button('按供应商管理')!.click();
+		await vi.waitFor(() => expect(button('按密钥管理')).toBeTruthy());
+		button('按密钥管理')!.click();
 		await vi.waitFor(() => expect(target.querySelectorAll('.supplier')).toHaveLength(2));
 		(target.querySelectorAll('.supplier')[1] as HTMLButtonElement).click();
 		await vi.waitFor(() => expect(target.querySelector('input')).toBeTruthy());
@@ -125,7 +125,7 @@ it('edits only the selected provider and restores its inheritance without touchi
 	}
 });
 
-it('shows the provider targets directly when there are no common group redirects', async () => {
+it('keeps independent mappings for two keys belonging to the same provider', async () => {
 	api.mockReset();
 	const { default: Panel } = await import('./GatewayVersions.svelte');
 	const target = document.createElement('div');
@@ -134,15 +134,15 @@ it('shows the provider targets directly when there are no common group redirects
 	try {
 		api.mockResolvedValueOnce({
 			version: 6,
-			provider_only: true,
+			key_only: true,
 			rows: [
 				{
 					alias: 'gpt-chat',
 					target: null,
 					seen: [],
 					providers: [
-						{ name: 'CPA', target: 'gpt-6.2-sol' },
-						{ name: 'AnyRouter', target: 'gpt-6-astra' }
+						{ name: 'AnyRouter', key_name: '主线路', key_ref: 'first', target: 'gpt-6.2-sol' },
+						{ name: 'AnyRouter', key_name: '备线路', key_ref: 'second', target: 'gpt-6-astra' }
 					]
 				},
 				{
@@ -159,12 +159,16 @@ it('shows the provider targets directly when there are no common group redirects
 		await vi.waitFor(() => expect(target.querySelectorAll('.mapping')).toHaveLength(3));
 		expect(target.textContent).toContain('gpt-6-astra');
 		expect(target.textContent).toContain('gemini-nano-banana-3');
+		expect(target.textContent).toContain('主线路');
+		expect(target.textContent).toContain('备线路');
 		expect(target.textContent).not.toContain('分组默认');
 		expect(target.textContent).not.toContain('auto-free');
 		expect(target.querySelectorAll('.route-select')).toHaveLength(1);
 		const provider = {
 			route: 'provider-1',
 			provider: 'AnyRouter',
+			key_name: '备线路',
+			key_ref: 'second',
 			endpoint: 'Responses',
 			target: 'gpt-6-astra',
 			override: 'gpt-6-astra',
@@ -173,7 +177,7 @@ it('shows the provider targets directly when there are no common group redirects
 		const button = (name: string) =>
 			Array.from(target.querySelectorAll('button')).find((b) => b.textContent?.trim() === name);
 		api.mockResolvedValueOnce({ routes: [provider] });
-		button('按供应商管理')!.click();
+		button('按密钥管理')!.click();
 		await vi.waitFor(() => expect(target.querySelector('.supplier')).toBeTruthy());
 		(target.querySelector('.supplier') as HTMLButtonElement).click();
 		await vi.waitFor(() => expect(target.querySelector('input')).toBeTruthy());

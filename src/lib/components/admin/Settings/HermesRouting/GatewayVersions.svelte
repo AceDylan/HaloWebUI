@@ -44,12 +44,12 @@
 		selected = '';
 	}
 
-	function updateTarget(provider: string, target: string) {
+	function updateTarget(keyRef: string, target: string) {
 		if (!snap || !supplier) return;
 		const updated = {
 			...supplier,
 			providers: supplier.providers?.map((item) =>
-				item.name === provider ? { ...item, target } : item
+				item.key_ref === keyRef ? { ...item, target } : item
 			)
 		};
 		snap.rows = snap.rows.map((row) => (row.alias === updated.alias ? updated : row));
@@ -114,8 +114,8 @@
 		<div class="hr-card-heading">
 			<h3 class="hr-card-title">网关模型版本</h3>
 			<p class="hr-card-hint">
-				{#if snap?.provider_only}
-					每家供应商独立设置。改型号不需要改密钥或白名单，其他供应商保持原样。
+				{#if snap?.key_only}
+					每把密钥单独设置。修改上游型号不会影响同一供应商的其他密钥。
 				{:else}
 					查看各供应商的上游型号和近期回报。
 				{/if}
@@ -142,15 +142,15 @@
 							>
 						{/if}
 					</div>
-					{#if snap.provider_only}
+					{#if snap.key_only}
 						<dl>
 							{#each row.providers ?? [] as provider}
 								<div class="mapping">
-									<dt>{provider.name}</dt>
+									<dt>{provider.name}<small>{provider.key_name}</small></dt>
 									<dd>{provider.target}</dd>
 								</div>
 							{:else}
-								<small>未读取到此别名的供应商重定向</small>
+								<small>未读取到此别名的密钥重定向</small>
 							{/each}
 						</dl>
 					{:else}
@@ -161,7 +161,7 @@
 					{/if}
 					<small>近期回报 · {row.seen.join('、') || '暂无记录'}</small>
 					{#if row.image}
-						<small>生图型号在 CCHP 对应供应商的「模型重定向」中修改。</small>
+						<small>生图请在 CCHP 的「密钥 → 模型列表 → 模型重定向」修改。</small>
 					{:else}
 						<button
 							class="route-select"
@@ -171,7 +171,7 @@
 								selected = '';
 								error = notice = '';
 								supplier = row;
-							}}>按供应商管理</button
+							}}>按密钥管理</button
 						>
 					{/if}
 				</div>
@@ -180,7 +180,7 @@
 		{#if supplier}
 			{#key supplier.alias}
 				<ProviderVersions
-					providerOnly={snap.provider_only ?? false}
+					keyOnly={snap.key_only ?? false}
 					onSaved={updateTarget}
 					row={supplier}
 					version={snap.version}

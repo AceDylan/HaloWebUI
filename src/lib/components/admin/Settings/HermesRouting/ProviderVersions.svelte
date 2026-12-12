@@ -5,6 +5,8 @@
 	type Route = {
 		route: string;
 		provider: string;
+		key_name: string;
+		key_ref: string;
 		endpoint: string;
 		target: string | null;
 		override: string | null;
@@ -12,8 +14,8 @@
 		reason: string;
 	};
 	export let row: VersionRow;
-	export let providerOnly = false;
-	export let onSaved: (provider: string, target: string) => void = () => {};
+	export let keyOnly = false;
+	export let onSaved: (keyRef: string, target: string) => void = () => {};
 	export let version: number;
 	export let close: () => void;
 	export let pending = false;
@@ -97,8 +99,8 @@
 		void run('正在读取历史映射', async () => {
 			const { target } = await request<{ target: string | null }>('history', { revision });
 			if (!target) {
-				feedback = providerOnly
-					? '这个历史版本还没有该供应商的映射。'
+				feedback = keyOnly
+					? '这条历史记录里没有该密钥的映射。'
 					: row.target
 						? '这条历史记录未单独指定型号，可选择跟随分组。'
 						: '这条历史记录没有此自动入口。';
@@ -116,29 +118,29 @@
 		void run(action === 'test' ? '正在测试指定线路' : '正在复测并保存这条线路', async () => {
 			if (action === 'test') {
 				const { ms } = await request<{ ms: number }>('test', { target });
-				feedback = `${item.provider} · ${target} 测试通过，耗时 ${ms} 毫秒`;
+				feedback = `${item.provider} · ${item.key_name} · ${target} 测试通过，耗时 ${ms} 毫秒`;
 				return;
 			}
 			const saved = await request<Route>(action, { target });
 			routes = routes.map((r) => (r.route === saved.route ? saved : r));
 			choose(saved);
-			if (providerOnly && saved.target) onSaved(saved.provider, saved.target);
-			feedback = `${saved.provider} 已${saved.override ? '单独指定' : '跟随分组'} · ${saved.target}`;
+			if (keyOnly && saved.target) onSaved(saved.key_ref, saved.target);
+			feedback = `${saved.provider} · ${saved.key_name} 已${saved.override ? '单独指定' : '跟随分组'} · ${saved.target}`;
 		});
 	}
 </script>
 
-<section class="suppliers" bind:this={panel} aria-label="供应商线路">
+<section class="suppliers" bind:this={panel} aria-label="供应商密钥">
 	<div class="line">
-		<strong>{row.alias} · 供应商线路</strong>
+		<strong>{row.alias} · 供应商密钥</strong>
 		<div class="buttons">
 			<button type="button" disabled={pending} on:click={load}>重新读取</button>
 			<button type="button" disabled={pending} on:click={close}>收起</button>
 		</div>
 	</div>
 	<p>
-		{providerOnly
-			? '每次只改一家供应商的这个别名。保存会同步修改 CCHP 供应商的模型重定向。'
+		{keyOnly
+			? '选择一把密钥。保存后可在 CCHP 该密钥的「模型列表 → 模型重定向」查看。'
 			: row.target
 				? '分组默认 · ' + row.target + '。单独指定的线路不会随分组切换。'
 				: '自动入口按线路独立配置，只能在该线路原有的模型系列内调整。'}
@@ -157,15 +159,15 @@
 						><strong>{item.provider}</strong><small
 							>{item.reason
 								? '只读'
-								: providerOnly
-									? '供应商映射'
+								: keyOnly
+									? '密钥映射'
 									: item.override
 										? '单独指定'
 										: '跟随分组'}</small
 						></span
 					>
 					<span class="model">{item.target || '自定义规则'}</span>
-					<small>{item.endpoint} · 线路 {i + 1}</small>
+					<small>{item.key_name} · {item.endpoint} · 线路 {i + 1}</small>
 				</button>
 			{/each}
 		</div>
@@ -177,9 +179,9 @@
 			<p>{selected.reason}</p>
 		{:else}
 			<div class="editor">
-				<strong>{selected.provider} · {row.alias} → {selected.target}</strong>
+				<strong>{selected.provider} · {selected.key_name} · {row.alias} → {selected.target}</strong>
 				<label
-					>该线路的上游型号
+					>该密钥的上游型号
 					<input
 						bind:value={candidate}
 						maxlength="127"
@@ -221,7 +223,7 @@
 				<p>测试使用所选线路，可能产生费用。保存前会复测，失败时保留原映射。</p>
 				{#if confirm}
 					<p class="warn">
-						确认只将 {selected.provider} 的 {row.alias}
+						确认只将 {selected.provider} 下「{selected.key_name}」的 {row.alias}
 						{confirm === 'inherit'
 							? '恢复为分组默认 ' + row.target
 							: '指定为 ' + candidate.trim()}？

@@ -44,6 +44,18 @@
 		selected = '';
 	}
 
+	function updatePriority(keyRef: string, priority: number) {
+		if (!snap) return;
+		// CCHP schedules keys. The same key can serve several aliases.
+		snap.rows = snap.rows.map((row) => ({
+			...row,
+			providers: row.providers
+				?.map((item) => (item.key_ref === keyRef ? { ...item, priority } : item))
+				.sort((a, b) => a.priority - b.priority)
+		}));
+		supplier = snap.rows.find((row) => row.alias === supplier?.alias) ?? null;
+	}
+
 	function updateTarget(keyRef: string, target: string) {
 		if (!snap || !supplier) return;
 		const updated = {
@@ -112,10 +124,14 @@
 <section class="glass-item hr-card versions" aria-label="网关模型版本">
 	<header class="hr-card-head">
 		<div class="hr-card-heading">
-			<h3 class="hr-card-title">网关模型版本</h3>
+			<h3 class="hr-card-title">网关模型版本与路由顺序</h3>
 			<p class="hr-card-hint">
 				{#if snap?.key_only}
-					每把密钥单独设置。修改上游型号不会影响同一供应商的其他密钥。
+					{#if snap.strategy === 'manual'}
+						按配置的优先级从小到大尝试，同级按权重分配。限流、会话保持或故障可能改变实际命中。
+					{:else}
+						当前分组由 CCHP 动态调度，密钥优先级不生效。
+					{/if}
 				{:else}
 					查看各供应商的上游型号和近期回报。
 				{/if}
@@ -125,7 +141,7 @@
 		<button
 			type="button"
 			disabled={!!busy || pending}
-			on:click={() => run('正在读取版本', refresh)}
+			on:click={() => run('正在读取各模型的候选线路和重定向', refresh)}
 		>
 			{snap ? '刷新' : '查看版本'}
 		</button>
@@ -144,13 +160,28 @@
 					</div>
 					{#if snap.key_only}
 						<dl>
-							{#each row.providers ?? [] as provider}
+							{#each row.providers ?? [] as provider, index (provider.key_ref)}
+								{@const tied = row.providers?.some(
+									(p) => p.key_ref !== provider.key_ref && p.priority === provider.priority
+								)}
 								<div class="mapping">
-									<dt>{provider.name}<small>{provider.key_name}</small></dt>
+									<dt>
+										{#if snap.strategy === 'manual'}
+											<span
+												class="priority"
+												class:first={provider.priority === row.providers?.[0]?.priority}
+												>优先级 {provider.priority}</span
+											>
+											{#if tied}<span class="tie">同级 · 权重 {provider.weight}</span
+												>{:else if index === 0}<span class="tie">首选</span>{/if}
+										{/if}
+										<strong>{provider.name}</strong>
+										<small>{provider.key_name}</small>
+									</dt>
 									<dd>{provider.target}</dd>
 								</div>
 							{:else}
-								<small>未读取到此别名的密钥重定向</small>
+								<small>未找到可用的密钥线路</small>
 							{/each}
 						</dl>
 					{:else}
@@ -160,20 +191,16 @@
 						</div>
 					{/if}
 					<small>近期回报 · {row.seen.join('、') || '暂无记录'}</small>
-					{#if row.image}
-						<small>生图请在 CCHP 的「密钥 → 模型列表 → 模型重定向」修改。</small>
-					{:else}
-						<button
-							class="route-select"
-							type="button"
-							disabled={!!busy || pending}
-							on:click={() => {
-								selected = '';
-								error = notice = '';
-								supplier = row;
-							}}>按密钥管理</button
-						>
-					{/if}
+					<button
+						class="route-select"
+						type="button"
+						disabled={!!busy || pending}
+						on:click={() => {
+							selected = '';
+							error = notice = '';
+							supplier = row;
+						}}>按密钥管理</button
+					>
 				</div>
 			{/each}
 		</div>
@@ -182,6 +209,7 @@
 				<ProviderVersions
 					keyOnly={snap.key_only ?? false}
 					onSaved={updateTarget}
+					onPrioritySaved={updatePriority}
 					row={supplier}
 					version={snap.version}
 					bind:pending
@@ -305,10 +333,36 @@
 	.mapping {
 		display: grid;
 		grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
-		align-items: baseline;
+		align-items: center;
 		gap: 0.5rem;
-		padding: 0.35rem 0;
+		padding: 0.55rem 0;
 		border-top: 1px solid rgb(128 128 128 / 15%);
+	}
+	.mapping strong {
+		display: block;
+		margin-top: 0.2rem;
+	}
+	.priority,
+	.tie {
+		display: inline-block;
+		font-size: 0.7rem;
+	}
+	.priority {
+		padding: 0.12rem 0.4rem;
+		border-radius: 0.4rem;
+		background: rgb(128 128 128 / 12%);
+		font-variant-numeric: tabular-nums;
+	}
+	.first {
+		color: #0f766e;
+		background: rgb(20 184 166 / 12%);
+	}
+	:global(.dark) .first {
+		color: #5eead4;
+	}
+	.tie {
+		margin-left: 0.3rem;
+		opacity: 0.85;
 	}
 	.mapping dd {
 		text-align: right;

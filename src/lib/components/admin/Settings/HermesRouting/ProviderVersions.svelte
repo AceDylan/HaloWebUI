@@ -11,10 +11,15 @@
 		target: string | null;
 		override: string | null;
 		version: number;
+		priority: number;
+		weight: number;
+		manual: boolean;
+		shared: string[];
 		reason: string;
 	};
 	export let row: VersionRow;
 	export let keyOnly = false;
+	export let onPrioritySaved: (keyRef: string, priority: number) => void = () => {};
 	export let onSaved: (keyRef: string, target: string) => void = () => {};
 	export let version: number;
 	export let close: () => void;
@@ -26,6 +31,15 @@
 	let error = '';
 	let feedback = '';
 	let candidate = '';
+	let priority: number | undefined;
+	let priorityAsk = false;
+	$: lowest = Math.min(...routes.map((item) => item.priority));
+	$: validPriority =
+		typeof priority === 'number' &&
+		Number.isInteger(priority) &&
+		priority >= -999 &&
+		priority <= 999;
+	$: changedPriority = !!selected && priority !== selected.priority;
 	let confirm: 'switch' | 'inherit' | null = null;
 	let models: string[] = [];
 	let history: { version: number; at: string }[] = [];
@@ -37,6 +51,7 @@
 		loading = label;
 		error = feedback = '';
 		confirm = null;
+		priorityAsk = false;
 		try {
 			await fn();
 		} catch (e) {
@@ -59,6 +74,8 @@
 
 	function choose(item: Route | null) {
 		selected = item;
+		priority = item?.priority;
+		priorityAsk = false;
 		candidate = item?.target ?? '';
 		confirm = null;
 		models = [];
@@ -78,6 +95,25 @@
 		panel.scrollIntoView?.({ block: 'nearest' });
 		load();
 	});
+
+	function savePriority() {
+		const item = selected;
+		if (!item || !validPriority || !changedPriority || !item.manual) return;
+		void run('正在保存优先级并核对结果', async () => {
+			const result = await request<{ key_ref: string; priority: number }>('priority', {
+				expected_priority: item.priority,
+				priority
+			});
+			const updated = { ...item, priority: result.priority };
+			routes = routes
+				.map((r) => (r.route === item.route ? updated : r))
+				.sort((a, b) => a.priority - b.priority);
+			selected = updated;
+			priority = result.priority;
+			onPrioritySaved(result.key_ref, result.priority);
+			feedback = `${item.provider} · ${item.key_name} 优先级已更新，使用此密钥的入口已重新排序。`;
+		});
+	}
 
 	function discover() {
 		void run('正在读取该供应商的模型列表', async () => {
@@ -115,9 +151,22 @@
 		const item = selected;
 		if (!item) return;
 		const target = action === 'inherit' ? row.target : candidate.trim();
-		void run(action === 'test' ? '正在测试指定线路' : '正在复测并保存这条线路', async () => {
+		const label = row.image
+			? action === 'test'
+				? '正在核对生图目录'
+				: '正在核对目录并保存'
+			: action === 'test'
+				? '正在测试指定线路'
+				: '正在复测并保存这条线路';
+		void run(label, async () => {
 			if (action === 'test') {
-				const { ms } = await request<{ ms: number }>('test', { target });
+				const { ms, catalog } = await request<{ ms?: number; catalog?: boolean }>('test', {
+					target
+				});
+				if (catalog) {
+					feedback = `上游目录包含 ${target}，未发起绘图。`;
+					return;
+				}
 				feedback = `${item.provider} · ${item.key_name} · ${target} 测试通过，耗时 ${ms} 毫秒`;
 				return;
 			}
@@ -140,7 +189,7 @@
 	</div>
 	<p>
 		{keyOnly
-			? '选择一把密钥。保存后可在 CCHP 该密钥的「模型列表 → 模型重定向」查看。'
+			? '选择线路后可调整密钥优先级或单独修改当前模型的重定向。'
 			: row.target
 				? '分组默认 · ' + row.target + '。单独指定的线路不会随分组切换。'
 				: '自动入口按线路独立配置，只能在该线路原有的模型系列内调整。'}
@@ -166,6 +215,9 @@
 										: '跟随分组'}</small
 						></span
 					>
+					{#if item.manual}
+						<small class="rank">优先级 {item.priority} · 权重 {item.weight}</small>
+					{/if}
 					<span class="model">{item.target || '自定义规则'}</span>
 					<small>{item.key_name} · {item.endpoint} · 线路 {i + 1}</small>
 				</button>
@@ -180,6 +232,79 @@
 		{:else}
 			<div class="editor">
 				<strong>{selected.provider} · {selected.key_name} · {row.alias} → {selected.target}</strong>
+				{#if selected.manual}
+					<section class="priority-editor" aria-label="密钥优先级">
+						<div class="buttons">
+							<label
+								>优先级
+								<input
+									type="number"
+									aria-label="优先级"
+									min="-999"
+									max="999"
+									step="1"
+									bind:value={priority}
+									disabled={pending}
+									on:input={() => {
+										priorityAsk = false;
+										confirm = null;
+										feedback = '';
+									}}
+								/>
+							</label>
+							<button
+								type="button"
+								disabled={pending ||
+									lowest <= -999 ||
+									(selected.priority === lowest &&
+										routes.filter((r) => r.priority === lowest).length === 1)}
+								on:click={() => {
+									priority = lowest - 1;
+									priorityAsk = false;
+									confirm = null;
+								}}>设为首选</button
+							>
+							{#if !priorityAsk}
+								<button
+									type="button"
+									class="primary"
+									disabled={pending || !changedPriority || !validPriority}
+									on:click={() => {
+										priorityAsk = true;
+										confirm = null;
+									}}>保存优先级</button
+								>
+							{/if}
+						</div>
+						<small>数字小的先尝试，同级按权重分配。范围 −999 到 999。</small>
+						{#if selected.shared?.length}
+							<p class="warn">共用这把密钥的 {selected.shared.join('、')} 也会调整优先级。</p>
+						{/if}
+						{#if !validPriority}<p class="warn">请输入范围内的整数。</p>{/if}
+						{#if priorityAsk}
+							<p>
+								确认将 {selected.provider} 的「{selected.key_name}」从 {selected.priority} 调到 {priority}？上游型号不变。
+							</p>
+							<div class="buttons">
+								<button class="primary" type="button" on:click={savePriority}>确认调整优先级</button
+								>
+								<button
+									type="button"
+									on:click={() => {
+										priority = selected?.priority;
+										priorityAsk = false;
+									}}>取消</button
+								>
+							</div>
+						{:else if changedPriority}
+							<button
+								type="button"
+								disabled={pending}
+								on:click={() => (priority = selected?.priority)}>还原优先级</button
+							>
+						{/if}
+					</section>
+				{/if}
 				<label
 					>该密钥的上游型号
 					<input
@@ -220,7 +345,11 @@
 						{/each}
 					</div>
 				{/if}
-				<p>测试使用所选线路，可能产生费用。保存前会复测，失败时保留原映射。</p>
+				<p>
+					{row.image
+						? '生图只核对所选密钥的上游目录，不自动绘图。'
+						: '测试使用所选线路，可能产生费用。保存前会复测，失败时保留原映射。'}
+				</p>
 				{#if confirm}
 					<p class="warn">
 						确认只将 {selected.provider} 下「{selected.key_name}」的 {row.alias}
@@ -230,7 +359,7 @@
 					</p>
 					<div class="buttons">
 						<button type="button" class="primary" on:click={() => confirm && submit(confirm)}
-							>确认并复测</button
+							>{row.image ? '确认并校验' : '确认并复测'}</button
 						>
 						<button type="button" on:click={() => (confirm = null)}>取消</button>
 					</div>
@@ -239,12 +368,15 @@
 						<button
 							type="button"
 							disabled={pending || !candidate.trim()}
-							on:click={() => submit('test')}>测试此线路</button
+							on:click={() => submit('test')}>{row.image ? '校验目录' : '测试此线路'}</button
 						>
 						<button
 							type="button"
 							class="primary"
-							disabled={pending || !candidate.trim() || selected.override === candidate.trim()}
+							disabled={pending ||
+								changedPriority ||
+								!candidate.trim() ||
+								selected.override === candidate.trim()}
 							on:click={() => (confirm = 'switch')}>单独指定型号</button
 						>
 						{#if selected.override && row.target}<button
@@ -308,6 +440,23 @@
 		border: 1px solid rgb(128 128 128 / 24%);
 		border-radius: 0.8rem;
 		padding: 0.8rem;
+	}
+	.rank {
+		display: block;
+		margin-top: 0.35rem;
+	}
+	.priority-editor {
+		display: grid;
+		gap: 0.6rem;
+		padding: 0.75rem;
+		background: rgb(128 128 128 / 5%);
+		border-radius: 0.7rem;
+	}
+	.priority-editor .buttons {
+		align-items: end;
+	}
+	.priority-editor input {
+		width: 7rem;
 	}
 	.supplier {
 		text-align: left;

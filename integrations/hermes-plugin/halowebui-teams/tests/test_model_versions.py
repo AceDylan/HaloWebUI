@@ -345,6 +345,8 @@ def test_key_mode_edits_one_of_two_keys_on_same_provider(monkeypatch):
                 "provider_group_ids": [group_id],
                 "status": "active",
                 "name": label,
+                "priority": 2 if ref == "one" else 7,
+                "weight": 100,
                 "secret_last_four": "MASK",
             }
         )
@@ -361,6 +363,8 @@ def test_key_mode_edits_one_of_two_keys_on_same_provider(monkeypatch):
     untouched = copy.deepcopy(docs["provider_key:two"])
 
     def call(op, *args, body=None, dry=False):
+        if op == "getProviderGroup":
+            return {"routingStrategy": "manual"}
         if op == "listProviderKeyPage":
             return {
                 "providers": [{"id": "google", "name": "Google", "enabled": True}],
@@ -376,7 +380,11 @@ def test_key_mode_edits_one_of_two_keys_on_same_provider(monkeypatch):
 
     monkeypatch.setattr(versions, "_call", call)
     monkeypatch.setattr(versions, "_read", lambda s: copy.deepcopy(docs[s]))
-    monkeypatch.setattr(versions, "_routes", lambda *args: routes)
+    monkeypatch.setattr(
+        versions,
+        "_routes",
+        lambda scope, alias: routes if alias == "gemini-flash" else {},
+    )
     monkeypatch.setattr(
         versions, "_test_route", lambda *args: {"tested": "gemini-4-flash"}
     )
@@ -442,3 +450,163 @@ def test_literal_glob_redirects_for_other_aliases_do_not_block_a_shared_key():
     doc["rules"].append(redirect("gpt-*", "gpt-5"))
     with pytest.raises(versions.TeamError, match="自定义规则"):
         versions._override(doc, "gpt-chat")
+
+
+@pytest.fixture
+def ordered(managed, monkeypatch):
+    scope = versions._scope()
+    managed["rules"] = []
+    group = scope.split(":")[1]
+    strategy = {"routingStrategy": "manual"}
+    keys = [
+        {
+            "id": key,
+            "provider_id": key,
+            "name": "chat",
+            "provider_group_ids": [group],
+            "priority": priority,
+            "weight": weight,
+            "status": "active",
+        }
+        for key, priority, weight in [
+            ("second", 4, 60),
+            ("first", 0, 100),
+            ("tie", 4, 40),
+        ]
+    ]
+    docs = {
+        "provider_key:" + item["id"]: {
+            "version": 2,
+            "rules": [
+                {
+                    "enabled": True,
+                    "when": {"field": "model.resolved", "op": "glob", "value": a},
+                    "actions": [{"target": "model", "op": "set", "value": name}],
+                }
+                for a, name in [("gpt-chat", "gpt-6"), ("gpt-image", "gpt-image-2")]
+            ],
+        }
+        for item in keys
+    }
+    entries = {
+        item["id"]: {
+            "providerName": item["id"],
+            "keyName": item["name"],
+            "providerId": item["provider_id"],
+            "providerGroupIds": item["provider_group_ids"],
+            "keyId": item["id"],
+            "selectedEndpointId": "endpoint",
+        }
+        for item in keys
+    }
+    calls = []
+
+    def call(op, *args, body=None, dry=False):
+        if op == "getProviderGroup":
+            return strategy
+        if op == "listUsageLogs":
+            return {"page": {"items": []}}
+        if op == "listProviderKeyPage":
+            return {
+                "providers": [
+                    {"id": k["id"], "name": k["name"], "enabled": True} for k in keys
+                ],
+                "keys": keys,
+            }
+        if op == "getProviderKey":
+            return {"key": next(k for k in keys if k["id"] == args[-1])}
+        assert op == "batchUpdateProviderKeyPriorities"
+        calls.append((dry, body))
+        if not dry:
+            (item,) = body["items"]
+            k = next(k for k in keys if k["id"] == item["providerKeyId"])
+            assert k["priority"] == item["expectedPriority"]
+            k["priority"] = item["priority"]
+
+    monkeypatch.setattr(versions, "_call", call)
+    monkeypatch.setattr(
+        versions,
+        "_routes",
+        lambda scope, alias: entries if alias in ("gpt-chat", "gpt-image") else {},
+    )
+    monkeypatch.setattr(
+        versions, "_read", lambda ref: managed if ref == scope else docs[ref]
+    )
+    return calls, strategy
+
+
+def test_priority_order_and_shared_key_changes_with_cas(ordered):
+    calls, _ = ordered
+    base = dict(alias="gpt-chat", version=5)
+    rows = versions.handle(dict(base, action="route_list"))["routes"]
+    assert [(r["priority"], r["weight"]) for r in rows] == [(0, 100), (4, 60), (4, 40)]
+    assert rows[0]["shared"] == ["gpt-image"]
+    change = dict(
+        base,
+        action="route_priority",
+        route="second",
+        route_version=2,
+        priority=-1,
+        expected_priority=4,
+    )
+    result = versions.handle(change)
+    assert result["priority"] == -1
+    assert calls == [
+        (
+            dry,
+            {
+                "items": [
+                    {"providerKeyId": "second", "expectedPriority": 4, "priority": -1}
+                ]
+            },
+        )
+        for dry in (True, False)
+    ]
+    with pytest.raises(versions.TeamError, match="变化"):
+        versions.handle(change)
+    assert len(calls) == 2
+    snap = versions.handle({"action": "list"})
+    for row in snap["rows"]:
+        if row["alias"] in ("gpt-chat", "gpt-image"):
+            assert [r["priority"] for r in row["providers"]] == [-1, 0, 4]
+            assert row["providers"][0]["key_ref"] == result["key_ref"]
+
+
+def test_nonmanual_out_of_range_or_wrong_key_cannot_write(ordered):
+    calls, strategy = ordered
+    form = dict(
+        alias="gpt-image",
+        version=5,
+        action="route_priority",
+        route="first",
+        route_version=2,
+        expected_priority=0,
+    )
+    for number in [True, 1.5, -1000, 1000, None]:
+        with pytest.raises(versions.TeamError):
+            versions.handle(dict(form, priority=number))
+    with pytest.raises(versions.TeamError):
+        versions.handle(dict(form, route="missing", priority=1))
+    strategy["routingStrategy"] = "cost"
+    with pytest.raises(versions.TeamError, match="手动"):
+        versions.handle(dict(form, priority=1))
+    assert not calls
+
+
+def test_image_redirect_checks_only_the_selected_key_catalog(ordered, monkeypatch):
+    def catalog(op, body, *args):
+        assert op == "previewProviderModels"
+        assert body == dict(keyId="first", endpointId="endpoint")
+        return {"models": [{"id": "gpt-image-2"}, {"id": "gpt-6"}]}
+
+    monkeypatch.setattr(versions, "_post", catalog)
+    form = dict(alias="gpt-image", version=5, route="first", route_version=2)
+    assert versions.handle(dict(form, action="route_models"))["models"] == [
+        "gpt-image-2"
+    ]
+    assert versions.handle(dict(form, action="route_test", target="gpt-image-2"))[
+        "catalog"
+    ]
+    for name in ("gpt-6", "gpt-image-unlisted", "gemini-nano-banana-3"):
+        with pytest.raises(versions.TeamError):
+            versions.handle(dict(form, action="route_switch", target=name))

@@ -968,7 +968,14 @@ export const probeHermesRoutingModel = (token: string, model: string) =>
 	routingCall<HermesRoutingProbe>(token, 'POST', '/probe', { model });
 
 export type VersionRow = {
-	providers?: { name: string; key_name: string; key_ref: string; target: string }[];
+	providers?: {
+		name: string;
+		key_name: string;
+		key_ref: string;
+		target: string;
+		priority: number;
+		weight: number;
+	}[];
 	image?: boolean;
 	alias: string;
 	target: string | null;
@@ -976,6 +983,7 @@ export type VersionRow = {
 	mismatch: boolean;
 };
 export type VersionSnapshot = {
+	strategy?: string;
 	key_only?: boolean;
 	version: number;
 	rows: VersionRow[];

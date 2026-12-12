@@ -163,7 +163,7 @@ it('keeps independent mappings for two keys belonging to the same provider', asy
 		expect(target.textContent).toContain('备线路');
 		expect(target.textContent).not.toContain('分组默认');
 		expect(target.textContent).not.toContain('auto-free');
-		expect(target.querySelectorAll('.route-select')).toHaveLength(1);
+		expect(target.querySelectorAll('.route-select')).toHaveLength(2);
 		const provider = {
 			route: 'provider-1',
 			provider: 'AnyRouter',
@@ -199,6 +199,76 @@ it('keeps independent mappings for two keys belonging to the same provider', asy
 		);
 		expect(target.querySelector('.cards')!.textContent).toContain('gpt-6.2-sol');
 		expect(target.textContent).not.toContain('恢复跟随分组');
+	} finally {
+		app.$destroy();
+		target.remove();
+	}
+});
+
+it('displays tied weights, confirms the shared key change and reorders both chat and image', async () => {
+	api.mockReset();
+	const { default: Panel } = await import('./GatewayVersions.svelte');
+	const target = document.createElement('div');
+	document.body.appendChild(target);
+	const app = new Panel({ target });
+	const button = (label: string) =>
+		Array.from(target.querySelectorAll('button')).find((b) => b.textContent?.trim() === label);
+	try {
+		const entries = [
+			{ name: 'Primary', key_ref: 'one', key_name: '文本', priority: 0, weight: 100 },
+			{ name: 'Backup', key_ref: 'two', key_name: '共享', priority: 4, weight: 60 },
+			{ name: 'Other', key_ref: 'three', key_name: '备用', priority: 4, weight: 40 }
+		];
+		const rows = ['gpt-chat', 'gpt-image'].map((alias, index) => ({
+			alias,
+			image: !!index,
+			target: null,
+			seen: [],
+			providers: entries.map((item) => ({ ...item, target: index ? 'gpt-image-2' : 'gpt-6' }))
+		}));
+		const routes = rows[1].providers.map((item) => ({
+			...item,
+			provider: item.name,
+			endpoint: '图片生成',
+			route: 'route-' + item.key_ref,
+			override: item.target,
+			version: 3,
+			manual: true,
+			shared: ['gpt-chat']
+		}));
+		api
+			.mockResolvedValueOnce({ version: 2, strategy: 'manual', key_only: true, rows, history: [] })
+			.mockResolvedValueOnce({ routes });
+		button('查看版本')!.click();
+		await vi.waitFor(() => expect(target.textContent).toContain('同级 · 权重 60'));
+		expect(target.querySelectorAll('.mapping')[0].textContent).toContain('优先级 0');
+		(target.querySelectorAll('.route-select')[1] as HTMLButtonElement).click();
+		await vi.waitFor(() => expect(target.querySelectorAll('.supplier')).toHaveLength(3));
+		(target.querySelectorAll('.supplier')[1] as HTMLButtonElement).click();
+		await vi.waitFor(() => expect(button('设为首选')).toBeTruthy());
+		expect(target.querySelector('.priority-editor')?.textContent).toContain('gpt-chat');
+		expect(button('校验目录')).toBeTruthy();
+		button('设为首选')!.click();
+		await vi.waitFor(() => expect(button('保存优先级')?.disabled).toBe(false));
+		button('保存优先级')!.click();
+		await vi.waitFor(() => expect(button('确认调整优先级')).toBeTruthy());
+		expect(api).toHaveBeenCalledTimes(2);
+		api.mockResolvedValueOnce({ key_ref: 'two', priority: -1 });
+		button('确认调整优先级')!.click();
+		await vi.waitFor(() =>
+			expect(target.querySelector('.mapping')?.textContent).toContain('优先级 -1')
+		);
+		expect(api).toHaveBeenLastCalledWith('test', 'route_priority', {
+			alias: 'gpt-image',
+			version: 2,
+			route: 'route-two',
+			route_version: 3,
+			priority: -1,
+			expected_priority: 4
+		});
+		for (const card of Array.from(target.querySelectorAll('.route'))) {
+			expect(card.querySelector('.mapping')?.textContent).toContain('Backup');
+		}
 	} finally {
 		app.$destroy();
 		target.remove();

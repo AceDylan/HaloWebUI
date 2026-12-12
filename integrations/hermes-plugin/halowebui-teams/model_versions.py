@@ -131,43 +131,82 @@ def _key_identity(key_id, label):
     return {"key_ref": ref, "key_name": label}
 
 
-def _key_targets(scope):
-    """Only exact redirects owned by active keys in the configured group."""
+def _inventory(scope):
+    group = scope.split(":", 1)[1]
+    strategy = _call("getProviderGroup", "--group-id", group)["routingStrategy"]
     page = _call("listProviderKeyPage", "--status", "active", "--limit", "100")
     if page.get("partial") or page.get("nextCursor"):
         raise TeamError(409, "密钥列表不完整，请在 CCHP 核对")
-    group = scope.split(":", 1)[1]
-    members = {p["id"]: p["name"] for p in page["providers"] if p["enabled"]}
-    aliases = {a: [] for a in KEY_ALIASES}
-    for key in page["keys"]:
-        name = members.get(key["provider_id"])
-        if (
-            not name
-            or key.get("status") != "active"
-            or group not in key["provider_group_ids"]
-        ):
+    enabled = {p["id"] for p in page["providers"] if p["enabled"]}
+    keys = {
+        k["id"]: k
+        for k in page["keys"]
+        if k["provider_id"] in enabled
+        and k.get("status") == "active"
+        and group in k["provider_group_ids"]
+    }
+    return strategy, keys
+
+
+def _scheduled(scope, alias, inventory):
+    """Use CCHP's own whitelist/endpoint selection. Equal priorities share a tier."""
+    strategy, keys = inventory
+    ordered = []
+    for route, entry in _routes(scope, alias).items():
+        key = keys.get(entry["keyId"])
+        if not key or key["provider_id"] != entry["providerId"]:
             continue
-        doc = _read("provider_key:" + key["id"])
-        for alias, items in aliases.items():
+        ordered.append(
+            (
+                route,
+                {
+                    **entry,
+                    "priority": key["priority"],
+                    "weight": key["weight"],
+                    "strategy": strategy,
+                },
+            )
+        )
+    if strategy == "manual":
+        ordered.sort(
+            key=lambda item: (item[1]["priority"], item[1]["providerName"], item[0])
+        )
+    return dict(ordered)
+
+
+def _key_targets(scope):
+    inventory = _inventory(scope)
+    docs = {}
+    aliases = {}
+    for alias in KEY_ALIASES:
+        items = []
+        for entry in _scheduled(scope, alias, inventory).values():
+            kid = entry["keyId"]
+            if kid not in docs:
+                docs[kid] = _read("provider_key:" + kid)
             try:
-                target = _override(doc, alias)
+                target = _override(docs[kid], alias) or alias
             except TeamError:
-                continue
-            if target and _MODEL.fullmatch(target):
-                items.append(
-                    {
-                        "name": name,
-                        "target": target,
-                        **_key_identity(key["id"], key.get("name")),
-                    }
-                )
-    return aliases
+                target = None
+            items.append(
+                {
+                    "name": entry["providerName"],
+                    "target": target
+                    if target and _MODEL.fullmatch(target)
+                    else "自定义规则",
+                    "priority": entry["priority"],
+                    "weight": entry["weight"],
+                    **_key_identity(kid, entry.get("keyName")),
+                }
+            )
+        aliases[alias] = items
+    return inventory[0], aliases
 
 
 def _snapshot(scope):
     current = _read(scope)
     targets = _targets(current)
-    providers = {} if targets else _key_targets(scope)
+    strategy, providers = (None, {}) if targets else _key_targets(scope)
     logs = _call("listUsageLogs", "--limit", "100")["page"]["items"]
     rows = []
     for alias in [*targets, *AUTO] if targets else KEY_ALIASES:
@@ -199,6 +238,7 @@ def _snapshot(scope):
         "version": current["version"],
         "rows": rows,
         "key_only": not targets,
+        "strategy": strategy,
         "history": []
         if not targets
         else [
@@ -393,6 +433,8 @@ _PROTOCOLS = {
     ),
 }
 _PROTOCOLS["gemini-flash"] = _PROTOCOLS["gemini-chat"]
+_PROTOCOLS["gemini-image"] = _PROTOCOLS["gemini-chat"]
+_PROTOCOLS["gpt-image"] = ("openai.image.generate", None)
 _CHAT = (
     "openai.conversation.chat_completions.create",
     "builtin:cl_hermes_agents:chat_completions",
@@ -501,6 +543,8 @@ def _override(doc, alias):
 
 
 def _route_family(alias, override):
+    if alias in IMAGE_ALIASES:
+        return alias
     if alias == "gemini-flash":
         return "gemini"
     if alias in ALIASES:
@@ -517,6 +561,14 @@ def _route_family(alias, override):
 
 
 def _route_target(family, name):
+    if family in IMAGE_ALIASES:
+        if not isinstance(name, str) or not _MODEL.fullmatch(name) or name == family:
+            return False
+        if family == "gpt-image":
+            return name.startswith("gpt-image-")
+        return name.startswith("gemini-") and bool(
+            re.search(r"-(?:image|nano-banana)(?:-|$)", name)
+        )
     return bool(
         family
         and isinstance(name, str)
@@ -536,6 +588,20 @@ def _route_info(alias, default, route, entry, doc):
         **_key_identity(entry["keyId"], entry.get("keyName")),
         "provider": entry["providerName"],
         "endpoint": entry.get("selectedEndpointName") or "",
+        "priority": entry.get("priority"),
+        "weight": entry.get("weight"),
+        "manual": entry.get("strategy") == "manual",
+        "shared": sorted(
+            {
+                value
+                for rule in doc.get("rules") or []
+                if rule.get("enabled")
+                and any(a.get("target") == "model" for a in rule.get("actions") or [])
+                and isinstance((value := (rule.get("when") or {}).get("value")), str)
+                and value != alias
+                and _MODEL.fullmatch(value)
+            }
+        ),
         "version": doc["version"],
         "override": None,
         "target": None,
@@ -556,7 +622,28 @@ def _route_info(alias, default, route, entry, doc):
     return item
 
 
+def _catalog(entry, family):
+    data = _post(
+        "previewProviderModels",
+        {"keyId": entry["keyId"], "endpointId": entry["selectedEndpointId"]},
+        "--provider-id",
+        entry["providerId"],
+    )
+    return sorted(
+        {
+            m["id"]
+            for m in data.get("models") or []
+            if _route_target(family, m.get("id"))
+        }
+    )
+
+
 def _test_route(entry, alias, target):
+    if alias in IMAGE_ALIASES:
+        # A chat test would be meaningless here; verify the key's model list without a paid draw.
+        if target not in _catalog(entry, alias):
+            raise TeamError(409, "该密钥的上游目录未列出此生图型号，未修改映射")
+        return {"tested": target, "catalog": True}
     _, template = _PROTOCOLS.get(alias, _CHAT)
     spec = {
         "keyId": entry["keyId"],
@@ -652,18 +739,86 @@ def _save_route(scope, doc, alias, target):
     return fresh
 
 
+def _change_priority(scope, alias, route, entry, form):
+    priority, expected = form.get("priority"), form.get("expected_priority")
+    if any(type(p) is not int or not -999 <= p <= 999 for p in (priority, expected)):
+        raise TeamError(400, "优先级必须是 -999 到 999 的整数")
+    if not _LOCK.acquire(blocking=False):
+        raise TeamError(409, "已有操作正在执行")
+    try:
+        strategy, keys = _inventory(scope)
+        key = keys.get(entry["keyId"])
+        if strategy != "manual":
+            raise TeamError(409, "该分组不使用手动优先级")
+        if (
+            not key
+            or key["provider_id"] != entry["providerId"]
+            or len(key["provider_group_ids"]) != 1
+            or key["priority"] != expected
+            or _read("provider_key:" + entry["keyId"])["version"]
+            != form.get("route_version")
+        ):
+            raise TeamError(409, "密钥优先级或映射已变化，请刷新后重试")
+        if priority != expected:
+            op = "batchUpdateProviderKeyPriorities"
+            body = {
+                "items": [
+                    {
+                        "providerKeyId": entry["keyId"],
+                        "expectedPriority": expected,
+                        "priority": priority,
+                    }
+                ]
+            }
+            _call(op, body=body, dry=True)
+            if (
+                _routes(scope, alias).get(route) != entry
+                or _read(scope)["version"] != form.get("version")
+                or _read("provider_key:" + entry["keyId"])["version"]
+                != form.get("route_version")
+            ):
+                raise TeamError(409, "线路已变化，请刷新后重试")
+            try:
+                _call(op, body=body)
+            except TeamError:
+                # Never replay a write after a timeout. Only a read-back can confirm it.
+                pass
+            current = _call(
+                "getProviderKey",
+                "--provider-id",
+                entry["providerId"],
+                "--key-id",
+                entry["keyId"],
+            )["key"]
+            if (
+                current.get("id") != entry["keyId"]
+                or current.get("priority") != priority
+            ):
+                raise TeamError(409, "优先级未确认，请刷新核对，其他密钥未调整")
+        return {
+            "priority": priority,
+            **_key_identity(entry["keyId"], entry.get("keyName")),
+        }
+    finally:
+        _LOCK.release()
+
+
 def _route_action(scope, form):
     action, alias = form["action"], form.get("alias")
     group = _read(scope)
     targets = _targets(group)
     key_only = not targets
     allowed = KEY_ALIASES if key_only else (*targets, *AUTO)
-    if alias not in allowed or alias in IMAGE_ALIASES:
-        raise TeamError(400, "请选择可管理的聊天别名")
+    if alias not in allowed:
+        raise TeamError(400, "请选择可管理的模型别名")
     default = targets.get(alias)
     if form.get("version") != group["version"]:
         raise TeamError(409, "分组映射已变更，请刷新")
-    routes = _routes(scope, alias)
+    routes = (
+        _scheduled(scope, alias, _inventory(scope))
+        if key_only and action == "route_list"
+        else _routes(scope, alias)
+    )
 
     if action == "route_list":
         return {
@@ -687,6 +842,10 @@ def _route_action(scope, form):
     info = _route_info(alias, default, route, entry, doc)
     if info["reason"] or doc["version"] != form.get("route_version"):
         raise TeamError(409, info["reason"] or "线路映射已变更，请刷新")
+    if action == "route_priority":
+        if not key_only:
+            raise TeamError(409, "分组模式请到 CCHP 调整")
+        return _change_priority(scope, alias, route, entry, form)
     family = _route_family(alias, info["override"])
     if action == "route_history":
         version = form.get("revision")
@@ -714,21 +873,7 @@ def _route_action(scope, form):
             raise TeamError(409, "历史型号不属于当前线路的模型系列")
         return {"target": value}
     if action == "route_models":
-        data = _post(
-            "previewProviderModels",
-            {"keyId": entry["keyId"], "endpointId": entry["selectedEndpointId"]},
-            "--provider-id",
-            entry["providerId"],
-        )
-        return {
-            "models": sorted(
-                {
-                    m["id"]
-                    for m in data.get("models") or []
-                    if _route_target(family, m.get("id"))
-                }
-            )
-        }
+        return {"models": _catalog(entry, family)}
     inherit = action == "route_inherit"
     target = default if inherit else form.get("target")
     if (
@@ -742,7 +887,7 @@ def _route_action(scope, form):
         )
         or not _route_target(family, target)
     ):
-        raise TeamError(400, "请选择此线路同系列的聊天型号")
+        raise TeamError(400, "请选择此线路同系列、同用途的型号")
     if not _LOCK.acquire(blocking=False):
         raise TeamError(409, "已有测试或切换正在执行")
     try:
@@ -755,6 +900,17 @@ def _route_action(scope, form):
         ):
             raise TeamError(409, "测试期间分组或线路已变更，请刷新")
         fresh = _save_route(edit_scope, doc, alias, None if inherit else target)
+        if key_only:
+            strategy, keys = _inventory(scope)
+            key = keys.get(entry["keyId"])
+            if not key:
+                raise TeamError(409, "已写入映射，密钥状态已变化，请刷新核对")
+            entry = {
+                **entry,
+                "priority": key["priority"],
+                "weight": key["weight"],
+                "strategy": strategy,
+            }
         return _route_info(alias, default, route, entry, fresh)
     finally:
         _LOCK.release()

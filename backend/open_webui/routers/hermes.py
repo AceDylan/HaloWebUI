@@ -783,6 +783,8 @@ class ModelVersionForm(BaseModel):
     revision: Optional[int] = None
     route: Optional[str] = Field(default=None, max_length=32)
     route_version: Optional[int] = None
+    priority: Optional[int] = Field(default=None, ge=-999, le=999, strict=True)
+    expected_priority: Optional[int] = Field(default=None, ge=-999, le=999, strict=True)
 
 
 @router.post("/routing/versions")

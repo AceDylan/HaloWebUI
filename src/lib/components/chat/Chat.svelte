@@ -7470,7 +7470,9 @@
 				/>
 
 				{#if !$temporaryChatEnabled && !loading}
-					<div class="flex shrink-0 items-start justify-end gap-2 px-3 text-xs text-gray-500">
+					<!-- Navbar overlaps its next sibling by 2rem. Put the clearance before
+					     the controls instead of inside the messages below them. -->
+					<div class="mt-8 flex shrink-0 items-start justify-end gap-2 px-3 text-xs text-gray-500">
 						{#if $chatId && hasMessages}
 							{#key $chatId}
 								<ConversationDirectory {history} chatId={$chatId} />
@@ -7496,6 +7498,7 @@
 						>
 							<div class=" h-full w-full flex flex-col">
 								<Messages
+									className={$temporaryChatEnabled || loading ? 'h-full flex pt-8' : 'h-full flex'}
 									chatId={$chatId}
 									bind:history
 									bind:autoScroll

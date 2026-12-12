@@ -1434,6 +1434,15 @@
 							{/if}
 						</span>
 					</Tooltip>
+					{#if typeof message.usage?.upstream_model === 'string' && !message.model?.endsWith(message.usage.upstream_model)}
+						<span
+							class="min-w-0 max-w-[45%] truncate text-2xs text-gray-500 dark:text-gray-400"
+							title={tr('上游回报型号', 'Reported model') + ' · ' + message.usage.upstream_model}
+							data-halo-upstream-model
+						>
+							{message.usage.upstream_model}
+						</span>
+					{/if}
 					{#if hermesReplyLabel}
 						<Tooltip
 							content={hermesReplyLabel.title.split('\n').join('<br>')}

@@ -335,3 +335,21 @@ def test_responses_events_to_chat_sse_tool_call_delta_and_name():
     assert any('"tool_calls"' in line for line in lines)
     # Name should be emitted at least once.
     assert any('"name": "do"' in line for line in lines)
+
+
+def test_reported_model_survives_conversion_without_replacing_selection():
+    data = {"model": "gpt-6.2-sol", "usage": {"input_tokens": 8}, "output": []}
+    output = convert_responses_to_chat_completions(data, "gpt-chat")
+    assert output["model"] == "gpt-chat"
+    assert output["usage"] == {"input_tokens": 8, "upstream_model": "gpt-6.2-sol"}
+    assert data["usage"] == {"input_tokens": 8}
+
+
+def test_reported_model_ignores_aliases_and_preserves_existing_version():
+    from open_webui.utils.upstream_model import with_upstream_model
+
+    assert with_upstream_model(None, "auto-free") is None
+    assert with_upstream_model({}, "gpt-chat") == {}
+    assert with_upstream_model({}, "not a model") == {}
+    usage = {"upstream_model": "gemini-4-hydrogen"}
+    assert with_upstream_model(usage, "gemini-chat") == usage

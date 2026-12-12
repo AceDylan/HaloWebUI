@@ -775,6 +775,25 @@ async def get_hermes_model_sync_status(
     return state
 
 
+class ModelVersionForm(BaseModel):
+    action: str = Field(max_length=16)
+    alias: Optional[str] = Field(default=None, max_length=32)
+    target: Optional[str] = Field(default=None, max_length=128)
+    version: Optional[int] = None
+    revision: Optional[int] = None
+
+
+@router.post("/routing/versions")
+async def manage_model_versions(request: Request, form: ModelVersionForm, user=Depends(get_admin_user)):
+    try:
+        return await hermes_routing._routing_call(
+            request, user, "POST", "/versions", json=form.model_dump(exclude_none=True),
+            base=hermes_model_sync.TEAMS_MODEL_SYNC_PATH, timeout=150,
+        )
+    except HermesSessionsError as e:
+        raise _job_error(e)
+
+
 @router.post("/model-sync/preview")
 async def preview_hermes_model_sync(request: Request, user=Depends(get_admin_user)):
     try:

@@ -17,6 +17,7 @@ Key features implemented (per official Anthropic docs):
 
 from __future__ import annotations
 
+from open_webui.utils.upstream_model import with_upstream_model
 import asyncio
 import base64
 import codecs
@@ -2355,6 +2356,7 @@ def _anthropic_message_to_openai(
             }
         ],
     }
+    openai_usage = with_upstream_model(openai_usage, message.get("model"))
     if openai_usage:
         response["usage"] = openai_usage
 
@@ -2692,6 +2694,7 @@ async def generate_chat_completion(
             model_for_openai = payload.get("model") or upstream_model_id
 
             # Capture input/output tokens for usage.
+            reported_model = None
             prompt_tokens: Optional[int] = None
             completion_tokens: Optional[int] = None
 
@@ -2833,6 +2836,7 @@ async def generate_chat_completion(
 
                                     if ev_type == "message_start":
                                         msg = ev.get("message") or {}
+                                        reported_model = msg.get("model") if isinstance(msg, dict) else None
                                         usage = msg.get("usage") if isinstance(msg, dict) else {}
                                         if isinstance(usage, dict) and usage.get("input_tokens") is not None:
                                             prompt_tokens = int(usage.get("input_tokens") or 0)
@@ -2925,6 +2929,7 @@ async def generate_chat_completion(
                                                     "total_tokens": prompt_tokens + completion_tokens,
                                                 }
 
+                                            usage_obj = with_upstream_model(usage_obj, reported_model)
                                             fin_chunk = _openai_chunk(stream_id, model_for_openai, {}, finish_reason=finish, usage=usage_obj)
                                             yield f"data: {json.dumps(fin_chunk, ensure_ascii=False)}\n\n"
                                         continue

@@ -6,6 +6,7 @@ It uses the REST v1beta endpoints (generateContent / streamGenerateContent with 
 and converts responses into OpenAI-compatible format for the Open WebUI frontend.
 """
 
+from open_webui.utils.upstream_model import with_upstream_model
 import asyncio
 import base64
 import copy
@@ -993,6 +994,7 @@ def _build_stream_chunks_from_gemini_obj(
         if tool_calls:
             finish = "tool_calls"
         usage = _gemini_usage_to_openai_usage(gemini_obj.get("usageMetadata", {}) or {})
+        usage = with_upstream_model(usage, gemini_obj.get("modelVersion"))
         fin_chunk = _openai_chunk(stream_id, model_id, {}, finish, 0, usage)
         chunks.append(f"data: {json.dumps(fin_chunk, ensure_ascii=False)}\n\n")
         return chunks, next_tool_call_index, True
@@ -2687,7 +2689,7 @@ def convert_gemini_to_openai(gemini_response: dict, model_id: str) -> dict:
         "object": "chat.completion",
         "model": model_id,
         "choices": choices,
-        "usage": usage_dict,
+        "usage": with_upstream_model(usage_dict, gemini_response.get("modelVersion")),
     }
 
 

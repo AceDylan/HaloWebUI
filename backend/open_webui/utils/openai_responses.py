@@ -1,3 +1,4 @@
+from open_webui.utils.upstream_model import with_upstream_model
 import json
 import logging
 import time
@@ -563,7 +564,7 @@ def convert_responses_to_chat_completions(responses_data: Dict[str, Any], model_
                 "finish_reason": "tool_calls" if tool_calls else "stop",
             }
         ],
-        "usage": responses_data.get("usage", {}) or {},
+        "usage": with_upstream_model(responses_data.get("usage") or {}, responses_data.get("model")),
     }
 
 
@@ -1037,6 +1038,9 @@ async def responses_events_to_chat_completions_sse(
                 usage = event["response"].get("usage")
             elif isinstance(event.get("usage"), dict):
                 usage = event.get("usage")
+
+            if isinstance(event.get("response"), dict):
+                usage = with_upstream_model(usage, event["response"].get("model"))
 
             # Emit any remaining tool calls (best-effort) before closing the stream.
             pending_tool_calls: List[dict] = []

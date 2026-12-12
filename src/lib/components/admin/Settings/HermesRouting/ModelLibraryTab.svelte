@@ -1,4 +1,5 @@
 <script lang="ts">
+	import GatewayVersions from './GatewayVersions.svelte';
 	// 「模型库」: the models hermes can route to (its gateway models and the logged-in accounts'
 	// models), each with a real one-request probe, and the history of saved routing changes with
 	// a confirmed rollback. Probes and the draft belong to HermesRouting.svelte.
@@ -79,6 +80,8 @@
 		return `${d.getMonth() + 1}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 	};
 </script>
+
+<GatewayVersions />
 
 <section class="glass-item hr-card" data-section="models" data-jump="models">
 	<header class="hr-card-head">

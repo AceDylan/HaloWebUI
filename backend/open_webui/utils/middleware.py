@@ -1,3 +1,4 @@
+from open_webui.utils.upstream_model import with_upstream_model
 import time
 import logging
 import sys
@@ -5741,6 +5742,7 @@ async def process_chat_response(
         response_usage = (
             response.get("usage") if isinstance(response.get("usage"), dict) else None
         )
+        response_usage = with_upstream_model(response_usage, response.get("model"))
         content = ""
         message_files: list[dict] = []
         if choices and isinstance(choices[0], dict):
@@ -6582,6 +6584,7 @@ async def process_chat_response(
                                     if isinstance(data, dict)
                                     else None
                                 )
+                                _raw_usage = with_upstream_model(_raw_usage, data.get("model"))
                                 if isinstance(_raw_usage, dict) and _raw_usage:
                                     _merge_usage(_raw_usage)
 

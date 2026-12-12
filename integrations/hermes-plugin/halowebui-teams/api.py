@@ -457,6 +457,12 @@ async def _image_default_put(request):
     return _json_response(await asyncio.to_thread(image_default.put, await _body(request)))
 
 
+async def _model_versions(request):
+    from . import model_versions
+
+    return _json_response(await asyncio.to_thread(model_versions.handle, await _body(request)))
+
+
 async def _model_sync_preview(request):
     from . import model_sync
 
@@ -824,6 +830,7 @@ def install(app: Any, adapter: Any) -> None:
     router.add_post(base + "/gateway/restart", _wrap(adapter, _gateway_restart))
     router.add_get(base + "/image-default", _wrap(adapter, _image_default_get))
     router.add_put(base + "/image-default", _wrap(adapter, _image_default_put))
+    router.add_post(base + "/model-sync/versions", _wrap(adapter, _model_versions))
     router.add_post(base + "/model-sync/preview", _wrap(adapter, _model_sync_preview))
     router.add_post(base + "/model-sync/apply", _wrap(adapter, _model_sync_apply))
     router.add_get(base + "/work-config", _wrap(adapter, _work_config_get))

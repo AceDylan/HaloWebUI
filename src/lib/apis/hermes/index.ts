@@ -967,6 +967,27 @@ export const rollbackHermesRouting = (token: string, id: string, revision: strin
 export const probeHermesRoutingModel = (token: string, model: string) =>
 	routingCall<HermesRoutingProbe>(token, 'POST', '/probe', { model });
 
+export type VersionRow = {
+	alias: string;
+	target: string | null;
+	seen: string[];
+	mismatch: boolean;
+};
+export type VersionSnapshot = {
+	version: number;
+	rows: VersionRow[];
+	history: { version: number; at: string }[];
+};
+export type ModelVersionOption = {
+	name: string;
+	context: number | null;
+	vision: boolean;
+	tools: boolean;
+};
+
+export const gatewayVersions = <T>(token: string, action: string, fields: Record<string, unknown> = {}) =>
+	routingCall<T>(token, 'POST', '/versions', { action, ...fields });
+
 const modelSyncCall = async <T>(token: string, method: string, path = ''): Promise<T> => {
 	const res = await fetch(`${WEBUI_API_BASE_URL}/hermes/model-sync${path}`, {
 		method,

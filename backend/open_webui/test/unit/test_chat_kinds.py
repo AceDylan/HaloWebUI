@@ -139,3 +139,34 @@ def test_marks_video_chats_from_the_studio_or_the_library(monkeypatch):
 
     assert mod.chat_kinds("u1", ["brief", "made", "both", "handed"]) == {
         "brief": "video", "made": "video", "both": "video", "handed": "answer_dispatch"}
+
+
+def test_imported_chats_carry_where_they_came_from_whatever_their_kind(monkeypatch):
+    session = _db(monkeypatch)
+    with session() as db:
+        _chat(db, "tg", meta={"hermes_session": {"session_id": "tg", "source": "telegram"}})
+        _chat(db, "qq", meta={"hermes_session": {"source": "qqbot"}, "discussion_room": {}})
+        _chat(db, "cli", meta={"hermes_session": {"source": "cli"}})
+        _chat(db, "odd", meta={"hermes_session": {"source": "api_server"}})
+        _chat(db, "plain")
+        _chat(db, "theirs", user="u2", meta={"hermes_session": {"source": "telegram"}})
+        db.commit()
+
+    ids = ["tg", "qq", "cli", "odd", "plain", "theirs"]
+    assert mod.chat_origins("u1", ids) == {"tg": "telegram", "qq": "qqbot", "cli": "cli"}
+
+    rows = [ChatTitleIdResponse(id=i, title=i, updated_at=1, created_at=1) for i in ids]
+    mod.with_kinds("u1", rows)
+    assert [(r.kind, r.origin) for r in rows] == [
+        (None, "telegram"), ("discuss", "qqbot"), (None, "cli"), (None, None), (None, None), (None, None)
+    ]
+
+
+def test_no_origins_when_the_lookup_fails(monkeypatch):
+    @contextmanager
+    def broken():
+        raise RuntimeError("db down")
+        yield
+
+    monkeypatch.setattr(mod, "get_db", broken)
+    assert mod.chat_origins("u1", ["a"]) == {}

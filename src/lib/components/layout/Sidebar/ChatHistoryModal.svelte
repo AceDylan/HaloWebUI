@@ -7,7 +7,13 @@
 	dayjs.extend(localizedFormat);
 
 	import { goto } from '$app/navigation';
-	import { CHAT_KIND_LABEL, CHAT_KIND_TITLE, chatHref } from '$lib/utils/chat-kind';
+	import {
+		CHAT_KIND_LABEL,
+		CHAT_KIND_TITLE,
+		CHAT_ORIGIN_LABEL,
+		CHAT_ORIGIN_TITLE,
+		chatHref
+	} from '$lib/utils/chat-kind';
 
 	import { getChatList, getChatListBySearchText } from '$lib/apis/chats';
 	import { folders as folderStore, pendingMessageReveal, showArchivedChats } from '$lib/stores';
@@ -181,6 +187,15 @@
 										</div>
 									{/if}
 								</div>
+								{#if chat.origin && CHAT_ORIGIN_LABEL[chat.origin]}
+									<span
+										class="shrink-0 rounded px-1 py-0.5 text-2xs leading-none text-gray-500 ring-1 ring-inset ring-gray-200 dark:text-gray-400 dark:ring-gray-700"
+										title={CHAT_ORIGIN_TITLE[chat.origin]}
+										data-halo-chat-origin={chat.origin}
+									>
+										{CHAT_ORIGIN_LABEL[chat.origin]}
+									</span>
+								{/if}
 								{#if chat.kind && CHAT_KIND_LABEL[chat.kind]}
 									<span
 										class="shrink-0 rounded px-1 py-0.5 text-2xs leading-none text-gray-500 ring-1 ring-inset ring-gray-200 dark:text-gray-400 dark:ring-gray-700"

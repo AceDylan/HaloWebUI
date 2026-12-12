@@ -311,6 +311,7 @@ class ChatResponse(BaseModel):
     assistant_id: Optional[str] = None
     # the sidebar's mark, where a list of whole chats feeds it (pinned): see ChatTitleIdResponse
     kind: Optional[str] = None
+    origin: Optional[str] = None
 
 
 class ChatListItemResponse(BaseModel):
@@ -331,6 +332,7 @@ class ChatListItemResponse(BaseModel):
     folder_id: Optional[str] = None
     assistant_id: Optional[str] = None
     kind: Optional[str] = None
+    origin: Optional[str] = None
 
 
 class ChatTitleIdResponse(BaseModel):
@@ -343,6 +345,8 @@ class ChatTitleIdResponse(BaseModel):
     # 'discuss' | 'answer' | 'team' | 'image' | 'answer_dispatch' | 'discuss_dispatch' for the
     # sidebar's marks (utils/chat_kinds.py); None = a plain chat
     kind: Optional[str] = None
+    # 'telegram' | 'qqbot' | 'cli': imported from that Hermes session (chat_kinds.chat_origins)
+    origin: Optional[str] = None
 
 
 class ChatSearchResultResponse(ChatTitleIdResponse):

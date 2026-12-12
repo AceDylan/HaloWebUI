@@ -1550,6 +1550,7 @@
 											id={chat.id}
 											title={chat.title}
 											kind={chat.kind ?? null}
+											origin={chat.origin ?? null}
 											folderId={chat.folder_id ?? null}
 											folderName={folderNameOf(chat.folder_id)}
 											folderDotClass={folderDotOf(chat.folder_id)}
@@ -1615,6 +1616,7 @@
 										id={chat.id}
 										title={chat.title}
 										kind={chat.kind ?? null}
+										origin={chat.origin ?? null}
 										folderId={chat.folder_id ?? null}
 										folderName={folderNameOf(chat.folder_id)}
 										folderDotClass={folderDotOf(chat.folder_id)}

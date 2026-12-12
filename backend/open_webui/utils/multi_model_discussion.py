@@ -17,7 +17,7 @@ from open_webui.utils.chat import generate_chat_completion
 from open_webui.utils.model_identity import resolve_model_from_lookup
 from open_webui.utils.misc import get_message_list
 from open_webui.utils.models import check_model_access
-from open_webui.utils.task import build_fallback_chat_title
+from open_webui.utils.task import build_fallback_chat_title, parse_generated_title
 
 
 log = logging.getLogger(__name__)
@@ -576,24 +576,7 @@ async def _apply_discussion_chat_title(
             },
             user,
         )
-        if isinstance(res, dict):
-            choices = res.get("choices") or []
-            if choices and isinstance(choices[0], dict):
-                content = (choices[0].get("message") or {}).get("content") or ""
-                content = content.strip()
-                if content:
-                    start = content.find("{")
-                    end = content.rfind("}")
-                    if start != -1 and end >= start:
-                        try:
-                            title = str(
-                                json.loads(content[start : end + 1]).get("title")
-                                or ""
-                            ).strip()
-                        except Exception:
-                            title = ""
-                    if not title:
-                        title = content.strip(" \"'")
+        title = parse_generated_title(res)
     except Exception as exc:
         log.debug("Multi-model discussion title generation failed: %s", exc)
 

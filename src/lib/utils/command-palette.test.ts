@@ -41,6 +41,16 @@ describe('paletteItems', () => {
 		expect(items.some((i) => i.section === '用模型开新对话')).toBe(false);
 	});
 
+	it('carries where an imported chat came from', () => {
+		const items = paletteItems({
+			...base,
+			query: '',
+			recent: [...recent, { id: 'tg1', title: '网关排障', kind: null, origin: 'telegram' }]
+		});
+		const chats = items.filter((i) => i.section === '对话');
+		expect(chats.map((i) => i.origin)).toEqual([null, null, 'telegram']);
+	});
+
 	it('includes unimported remote sessions under 其他端会话 without duplicating chats', () => {
 		const items = paletteItems({
 			...base,

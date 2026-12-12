@@ -4,6 +4,7 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel
 from typing import Optional
 import logging
+import json
 import re
 
 from open_webui.utils.chat import generate_chat_completion
@@ -24,7 +25,7 @@ from open_webui.utils.filter import (
     get_sorted_filter_ids,
     process_filter_functions,
 )
-from open_webui.utils.task import get_task_model_id, is_dedicated_image_generation_model
+from open_webui.utils.task import get_task_model_id, is_dedicated_image_generation_model, parse_generated_title
 from open_webui.utils.folder_assignment import folder_assignment_template
 from open_webui.utils.model_identity import get_model_selection_id, resolve_model_from_lookup
 
@@ -288,13 +289,24 @@ async def generate_title(
     }
 
     try:
-        return await generate_chat_completion(request, form_data=payload, user=user)
+        res = await generate_chat_completion(request, form_data=payload, user=user)
     except Exception as e:
         log.error("Exception occurred", exc_info=True)
         return JSONResponse(
             status_code=status.HTTP_400_BAD_REQUEST,
             content={"detail": "An internal error has occurred."},
         )
+    # Every caller (chats, 精答 / 讨论, image studio, notes) gets the title held to the rule
+    # (Chinese, at most 10 字) whatever the model or a custom template made of it; {"title": ""}
+    # when it broke the rule, and the caller falls back to the question.
+    choices = res.get("choices") if isinstance(res, dict) else None
+    if isinstance(choices, list) and len(choices) == 1 and isinstance(choices[0], dict):
+        message = choices[0].get("message")
+        if isinstance(message, dict):
+            message["content"] = json.dumps(
+                {"title": parse_generated_title(res)}, ensure_ascii=False
+            )
+    return res
 
 
 @router.post("/folder/completions")

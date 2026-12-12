@@ -726,6 +726,23 @@ def _previous_ids(turns: list[dict], previous: Optional[dict]) -> dict[int, tupl
     return matches
 
 
+# An imported chat's title when neither the session nor a question gives one.
+IMPORT_PLACEHOLDER_TITLE = "Hermes session"
+
+
+def _first_question_title(questions) -> str:
+    """The title an import gives a session without one: the first line of the first question
+    (what the person said, not the quote of the message they replied to)."""
+    for text in questions:
+        lines = [
+            line.strip() for line in str(text or "").splitlines()
+            if line.strip() and not line.startswith(REPLY_QUOTE_PREFIX)
+        ]
+        if lines:
+            return lines[0][:60]
+    return ""
+
+
 def build_chat_payload(session: dict, turns: list[dict], model: dict, previous: Optional[dict] = None) -> dict:
     """The chat JSON the web client would have produced for these turns.
 
@@ -788,22 +805,12 @@ def build_chat_payload(session: dict, turns: list[dict], model: dict, previous: 
             assistant["model_ref"] = model["model_ref"]
         add(assistant)
 
-    title = (session.get("title") or "").strip()
-    if not title:
-        for turn in turns:
-            if turn.get("notice"):
-                continue
-            # What the person said, not the quote of the message they replied to.
-            lines = [
-                line.strip() for line in turn["user"].splitlines()
-                if line.strip() and not line.startswith(REPLY_QUOTE_PREFIX)
-            ]
-            if lines:
-                title = lines[0][:60]
-                break
+    title = (session.get("title") or "").strip() or _first_question_title(
+        turn["user"] for turn in turns if not turn.get("notice")
+    )
     return {
         "id": session["id"],
-        "title": title or "Hermes session",
+        "title": title or IMPORT_PLACEHOLDER_TITLE,
         "models": [model_id],
         "params": {},
         "files": [],
@@ -1145,11 +1152,11 @@ async def import_session(
     continued the chat here (:func:`imported_chat_untouched`); a continued
     chat is left as it is.
 
-    Then the chat is sorted into one of the person's folders in the
-    background (:func:`schedule_import_folder`); the answer does not wait.
+    Then the chat is titled and sorted into one of the person's folders in the
+    background (:func:`schedule_import_tasks`); the answer does not wait.
     """
     result = await _import_session(request, user, session_id=session_id, model_id=model_id)
-    schedule_import_folder(
+    schedule_import_tasks(
         request, user, result["chat_id"], refreshed=bool(result["created"] or result["updated"])
     )
     return result
@@ -1250,17 +1257,12 @@ async def _import_session(
 FOLDER_EXCERPT_MESSAGES = 8
 FOLDER_EXCERPT_CHARS = {"user": 300, "assistant": 400}
 _DETAILS_BLOCK_RE = re.compile(r"<details\b[^>]*>.*?</details>", re.S | re.I)
-_import_folder_tasks: dict[str, asyncio.Task] = {}
+_import_tasks: dict[str, asyncio.Task] = {}
 
 
-def folder_inputs(chat: Optional[dict]) -> tuple[list[dict], int, Optional[str]]:
-    """``(messages, user_message_count, leaf id)`` of a chat for the folder classifier.
-
-    Counted like an ordinary chat's background tasks (every user message on
-    the branch), so the milestones of a chat continued here go on from there.
-    """
+def _branch(chat: Optional[dict]) -> tuple[list[dict], Optional[str]]:
+    """The user and assistant messages on the chat's current branch, and its leaf id."""
     from open_webui.utils.misc import get_message_list
-    from open_webui.utils.mode_chats import relevant_excerpt, search_terms
 
     history = chat.get("history") if isinstance(chat, dict) else None
     history = history if isinstance(history, dict) else {}
@@ -1271,6 +1273,18 @@ def folder_inputs(chat: Optional[dict]) -> tuple[list[dict], int, Optional[str]]
         message for message in path
         if isinstance(message, dict) and message.get("role") in FOLDER_EXCERPT_CHARS
     ]
+    return branch, leaf
+
+
+def folder_inputs(chat: Optional[dict]) -> tuple[list[dict], int, Optional[str]]:
+    """``(messages, user_message_count, leaf id)`` of a chat for the folder classifier.
+
+    Counted like an ordinary chat's background tasks (every user message on
+    the branch), so the milestones of a chat continued here go on from there.
+    """
+    from open_webui.utils.mode_chats import relevant_excerpt, search_terms
+
+    branch, leaf = _branch(chat)
     count = sum(1 for message in branch if message["role"] == "user")
     terms = search_terms(
         *(_text(m.get("content")) for m in branch if m["role"] == "user" and not m.get("hermes_notice"))
@@ -1325,28 +1339,131 @@ def schedule_imported_session_refresh(request, chat_id: str) -> Optional[asyncio
     return task
 
 
-def schedule_import_folder(request, user, chat_id: str, *, refreshed: bool) -> Optional[asyncio.Task]:
-    """Sort an imported chat into one of the person's folders in the background,
-    on the ordinary chat's rules (utils/folder_assignment.py, ``on_import``).
+def _titles_enabled(request, user) -> bool:
+    """Automatic titles are on (admin: ENABLE_TITLE_GENERATION; the person: 设置 › 自动生成标题,
+    ``ui.title.auto``)."""
+    config = getattr(getattr(getattr(request, "app", None), "state", None), "config", None)
+    if not getattr(config, "ENABLE_TITLE_GENERATION", True):
+        return False
+    settings = getattr(user, "settings", None)
+    ui = settings.get("ui") if isinstance(settings, dict) else getattr(settings, "ui", None)
+    title = ui.get("title") if isinstance(ui, dict) else None
+    return not (isinstance(title, dict) and title.get("auto") is False)
 
-    ``refreshed``: this import wrote the chat (new, or re-imported with new
-    turns). Otherwise only a chat never sorted is (an import from before this
-    existed, or one continued here): never_sorted_into_folder. One task per
-    chat at a time, referenced until it ends.
+
+def import_title_due(chat: ChatModel, user_message_count: int) -> bool:
+    """Whether the task after an import may (re)title the chat, on an ordinary chat's cadence.
+
+    The title the import gave it (the first question, or the placeholder) gives way to a
+    generated one, which is refreshed at the title milestones (turn 3, 6, 9 ...) as turns come
+    in. A session's own title (Hermes', or one set with /title) and a title renamed here stay.
+    """
+    from open_webui.models.chats import DEFAULT_CHAT_TITLE, get_title_generation_metadata
+    from open_webui.utils.folder_assignment import (
+        is_folder_assignment_milestone,
+        missed_folder_assignment_milestone,
+    )
+
+    marker = get_title_generation_metadata(chat.meta)
+    if not marker:
+        title = (chat.title or "").strip()
+        branch, _leaf = _branch(chat.chat)
+        first = _first_question_title(
+            _text(m.get("content")) for m in branch if m["role"] == "user" and not m.get("hermes_notice")
+        )
+        return title in {"", IMPORT_PLACEHOLDER_TITLE, DEFAULT_CHAT_TITLE} or title == first
+    if marker.get("auto_generated") is not True:
+        return False
+    if marker.get("last_status") != "generated":
+        return True
+    last = marker.get("last_user_message_count")
+    if isinstance(last, bool) or not isinstance(last, int):
+        return True
+    return user_message_count > last and (
+        is_folder_assignment_milestone(user_message_count)
+        or missed_folder_assignment_milestone(last, user_message_count)
+    )
+
+
+def _mark_import_title(chat_id: str, user_id: str, title: str) -> bool:
+    """Record the title an import gave the chat as an automatic one (``last_status``
+    ``fallback``), so a generated title may replace it; False when it was renamed meanwhile."""
+    from open_webui.models.chats import TITLE_GENERATION_META_KEY
+
+    with chat_write_lock(chat_id), get_db() as db:
+        row = db.query(Chat).filter(Chat.id == chat_id, Chat.user_id == user_id).first()
+        if row is None or (row.title or "") != (title or ""):
+            return False
+        meta = dict(row.meta) if isinstance(row.meta, dict) else {}
+        if TITLE_GENERATION_META_KEY in meta:
+            marker = meta[TITLE_GENERATION_META_KEY]
+            return isinstance(marker, dict) and marker.get("auto_generated") is True
+        meta[TITLE_GENERATION_META_KEY] = {"auto_generated": True, "last_status": "fallback"}
+        row.meta = meta
+        flag_modified(row, "meta")
+        db.commit()
+        return True
+
+
+async def _title_imported_chat(
+    request, user, chat: ChatModel, *, messages: list[dict], count: int, leaf: Optional[str], model_id: str
+) -> Optional[str]:
+    """Generate the imported chat's title on the external task model (the title rule of
+    utils/task.py holds); the new title, or None when it stayed (a failure is tried again at
+    the next import)."""
+    from open_webui.env import TITLE_GENERATION_TIMEOUT
+    from open_webui.models.chats import get_title_generation_metadata
+    from open_webui.routers.tasks import generate_title
+    from open_webui.utils.mode_chats import title_from
+
+    if not get_title_generation_metadata(chat.meta) and not _mark_import_title(chat.id, user.id, chat.title):
+        return None
+    try:
+        title = title_from(await asyncio.wait_for(
+            generate_title(request, {
+                "model": model_id,
+                "messages": [dict(message) for message in messages],
+                "chat_id": chat.id,
+                "require_external_task_model": True,
+            }, user),
+            timeout=TITLE_GENERATION_TIMEOUT,
+        ))
+    except Exception as exc:
+        log.info("imported chat %s: title generation failed: %s", chat.id, exc)
+        return None
+    if not title:
+        log.info("imported chat %s: no title fit the title rule", chat.id)
+        return None
+    updated = Chats.update_chat_title_by_id(
+        chat.id, title, auto_generated=True, last_user_message_count=count,
+        source_message_id=leaf, generation_status="generated",
+    )
+    return updated.title if updated else None
+
+
+def schedule_import_tasks(request, user, chat_id: str, *, refreshed: bool) -> Optional[asyncio.Task]:
+    """Title an imported chat and sort it into one of the person's folders in the background,
+    on the ordinary chat's rules (:func:`import_title_due`; utils/folder_assignment.py,
+    ``on_import``).
+
+    ``refreshed``: this import wrote the chat (new, or re-imported with new turns). Otherwise
+    only a chat never sorted is sorted (an import from before this existed, or one continued
+    here: never_sorted_into_folder), and only a title still due is made. One task per chat at a
+    time, referenced until it ends.
     """
     config = getattr(getattr(getattr(request, "app", None), "state", None), "config", None)
-    if not getattr(config, "ENABLE_FOLDER_AUTO_ASSIGNMENT", False):
+    if not (getattr(config, "ENABLE_FOLDER_AUTO_ASSIGNMENT", False) or _titles_enabled(request, user)):
         return None
-    if chat_id in _import_folder_tasks:
-        log.info("imported chat %s: folder assignment already running", chat_id)
+    if chat_id in _import_tasks:
+        log.info("imported chat %s: title and folder already running", chat_id)
         return None
-    task = asyncio.create_task(_sort_imported_chat(request, user, chat_id, refreshed=refreshed))
-    _import_folder_tasks[chat_id] = task
-    task.add_done_callback(lambda _task: _import_folder_tasks.pop(chat_id, None))
+    task = asyncio.create_task(_organize_imported_chat(request, user, chat_id, refreshed=refreshed))
+    _import_tasks[chat_id] = task
+    task.add_done_callback(lambda _task: _import_tasks.pop(chat_id, None))
     return task
 
 
-async def _sort_imported_chat(request, user, chat_id: str, *, refreshed: bool) -> None:
+async def _organize_imported_chat(request, user, chat_id: str, *, refreshed: bool) -> None:
     from open_webui.models.folders import Folders
     from open_webui.routers.tasks import external_task_model_problem
     from open_webui.utils.folder_assignment import build_folder_candidates, never_sorted_into_folder
@@ -1359,33 +1476,49 @@ async def _sort_imported_chat(request, user, chat_id: str, *, refreshed: bool) -
             (chat.meta or {}).get(HERMES_SESSION_META_KEY), dict
         ):
             return
-        if not refreshed and not never_sorted_into_folder(chat.folder_id, chat.meta):
-            return
-        if not build_folder_candidates(Folders.get_folders_by_user_id(user.id)):
-            log.info("imported chat %s: no folders to sort it into", chat_id)
-            return
         messages, count, leaf = folder_inputs(chat.chat)
         models = (chat.chat or {}).get("models") or []
         model_id = str(models[0] or "") if models else ""
         if not messages or not model_id:
             return
+        title_due = _titles_enabled(request, user) and import_title_due(chat, count)
+        config = getattr(getattr(getattr(request, "app", None), "state", None), "config", None)
+        sort_due = (
+            getattr(config, "ENABLE_FOLDER_AUTO_ASSIGNMENT", False)
+            and (refreshed or never_sorted_into_folder(chat.folder_id, chat.meta))
+        )
+        if sort_due and not build_folder_candidates(Folders.get_folders_by_user_id(user.id)):
+            log.info("imported chat %s: no folders to sort it into", chat_id)
+            sort_due = False
+        if not (title_due or sort_due):
+            return
         # The chat's model is a Hermes agent: asking it would start a run. Only an
-        # external text task model classifies; without one, nothing is recorded.
+        # external text task model titles and classifies; without one, nothing is recorded.
         problem = await external_task_model_problem(request, user, model_id)
         if problem:
-            log.info("imported chat %s: not sorted into a folder: %s", chat_id, problem)
+            log.info("imported chat %s: not titled or sorted into a folder: %s", chat_id, problem)
             return
+        if title_due:
+            title = await _title_imported_chat(
+                request, user, chat, messages=messages, count=count, leaf=leaf, model_id=model_id
+            )
+            if title:
+                # The sidebar and an open tab show it at once (+layout.svelte, Chat.svelte).
+                await emit_chat_event(user.id, chat_id, "chat:title", title)
+        if not sort_due:
+            return
+        title = Chats.get_chat_title_by_id(chat_id) or chat.title
         folder_id = await auto_folder(
             request, user, chat, messages=messages, model_id=model_id, message_id=leaf,
-            user_message_count=count, title=chat.title, label="imported chat",
+            user_message_count=count, title=title, label="imported chat",
             on_import=True, require_external_task_model=True,
         )
         if folder_id != chat.folder_id:
             # The sidebar reloads its chats and folders on chat:title (+layout.svelte).
-            title = Chats.get_chat_title_by_id(chat_id) or chat.title
+            title = Chats.get_chat_title_by_id(chat_id) or title
             await emit_chat_event(user.id, chat_id, "chat:title", title)
     except Exception:
-        log.exception("imported chat %s: folder assignment failed", chat_id)
+        log.exception("imported chat %s: title or folder assignment failed", chat_id)
 
 
 # ------------------------------------------------------------ model options

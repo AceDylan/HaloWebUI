@@ -17,7 +17,7 @@ from open_webui.models.folders import (
     Folders,
 )
 from open_webui.models.chats import Chats
-from open_webui.utils.chat_kinds import chat_kinds
+from open_webui.utils.chat_kinds import chat_kinds, chat_origins
 
 from open_webui.config import UPLOAD_DIR
 from open_webui.env import SRC_LOG_LEVELS
@@ -59,9 +59,10 @@ async def get_folders(user=Depends(get_verified_user)):
         [folder.id for folder in folders], user.id
     )
     # the sidebar marks a chat in a folder as it does in the list (精答, 讨论, 协作, 生图)
-    kinds = chat_kinds(
-        user.id, [chat.id for chats in chats_by_folder.values() for chat in chats]
-    )
+    chat_ids = [chat.id for chats in chats_by_folder.values() for chat in chats]
+    kinds = chat_kinds(user.id, chat_ids)
+    # and where an imported chat came from (Telegram / QQ / CLI)
+    origins = chat_origins(user.id, chat_ids)
 
     return [
         {
@@ -74,6 +75,7 @@ async def get_folders(user=Depends(get_verified_user)):
                         "folder_id": chat.folder_id,
                         "assistant_id": chat.assistant_id,
                         "kind": kinds.get(chat.id),
+                        "origin": origins.get(chat.id),
                     }
                     for chat in chats_by_folder.get(folder.id, [])
                 ]

@@ -1,3 +1,4 @@
+import json
 import logging
 import math
 import re
@@ -117,8 +118,64 @@ def is_dedicated_image_generation_model(model: Optional[dict[str, Any]]) -> bool
     return False
 
 
+# Titles (chats, notes, image-studio entries): Chinese, at most TITLE_MAX_UNITS 字. A Chinese
+# character is one 字, an English word or a number one (as a word count reads them); spaces,
+# punctuation and the leading emoji are not counted.
+TITLE_MAX_UNITS = 10
+_CJK_CLASS = "\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff"
+_CJK_CHAR_RE = re.compile(f"[{_CJK_CLASS}]")
+_TITLE_UNIT_RE = re.compile(f"[{_CJK_CLASS}]|[A-Za-z0-9][A-Za-z0-9.+#_'-]*")
+_TITLE_TRIM = " \"'`#*_，,。；;：:、-·|/"
+
+
+def title_units(title: str) -> int:
+    """How many 字 a title has (TITLE_MAX_UNITS)."""
+    return len(_TITLE_UNIT_RE.findall(str(title or "")))
+
+
+def truncate_title(title: str, max_units: int = TITLE_MAX_UNITS) -> str:
+    """The title cut after its ``max_units``-th 字, without a dangling joiner or punctuation."""
+    title = re.sub(r"\s+", " ", str(title or "")).strip()
+    units = list(_TITLE_UNIT_RE.finditer(title))
+    if max_units <= 0 or len(units) <= max_units:
+        return title
+    return title[: units[max_units - 1].end()].rstrip(_TITLE_TRIM + "的了和与及")
+
+
+def normalize_generated_title(title: str) -> str:
+    """A generated title held to the rule: Chinese, at most TITLE_MAX_UNITS 字. One without any
+    Chinese is refused ("": the caller falls back to the question)."""
+    title = re.sub(r"\s+", " ", str(title or "")).strip(_TITLE_TRIM + " ")
+    if not _CJK_CHAR_RE.search(title):
+        return ""
+    return truncate_title(title)
+
+
+def parse_generated_title(res: Any) -> str:
+    """The title in a title-generation response (``{"title": ...}`` JSON, or one plain line),
+    held to the rule (normalize_generated_title); "" when there is none."""
+    if not isinstance(res, dict):
+        return ""
+    choices = res.get("choices") or []
+    if len(choices) != 1 or not isinstance(choices[0], dict):
+        return ""
+    content = str((choices[0].get("message") or {}).get("content") or "").strip()
+    start, end = content.find("{"), content.rfind("}")
+    if start != -1 and end > start:
+        try:
+            parsed = json.loads(content[start : end + 1])
+            if isinstance(parsed, dict):
+                return normalize_generated_title(str(parsed.get("title") or ""))
+        except Exception:
+            pass
+    content = content.strip(" \"'`#*")
+    if content and "\n" not in content and len(content) <= 80:
+        return normalize_generated_title(content)
+    return ""
+
+
 def build_fallback_chat_title(
-    messages: list[dict], default: str = "New Chat", max_length: int = 15
+    messages: list[dict], default: str = "New Chat", max_length: int = TITLE_MAX_UNITS
 ) -> str:
     title = get_last_user_message(messages) or ""
     title = str(title)
@@ -176,8 +233,8 @@ def build_fallback_chat_title(
     if not title:
         return default
 
-    if max_length > 0 and len(title) > max_length:
-        title = title[:max_length].rstrip(" \"'`#*_，,。；;：:、-的了和与及")
+    if max_length > 0:
+        title = truncate_title(title, max_length)
 
     return title or default
 

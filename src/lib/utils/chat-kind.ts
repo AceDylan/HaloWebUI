@@ -30,6 +30,22 @@ export const CHAT_KIND_TITLE: Record<string, string> = {
 	discuss_dispatch: '讨论：交给讨论的对话，进度和结论会发回这里'
 };
 
+/**
+ * Where an imported chat came from (backend chat_kinds.chat_origins: the Hermes session it was
+ * imported from), marked in the lists next to the kind of work it is.
+ */
+export const CHAT_ORIGIN_LABEL: Record<string, string> = {
+	telegram: 'TG',
+	qqbot: 'QQ',
+	cli: 'CLI'
+};
+
+export const CHAT_ORIGIN_TITLE: Record<string, string> = {
+	telegram: '来自 Telegram：从 Hermes 的 Telegram 会话导入',
+	qqbot: '来自 QQ：从 Hermes 的 QQ 会话导入',
+	cli: '来自 CLI：从 Hermes 的命令行会话导入'
+};
+
 export const chatHref = (id: string, kind?: string | null) =>
 	kind === 'discuss' ? `/discuss/${id}` : `/c/${id}`;
 

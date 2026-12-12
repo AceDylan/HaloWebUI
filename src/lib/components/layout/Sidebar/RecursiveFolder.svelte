@@ -398,6 +398,7 @@
 								id={chat.id}
 								title={chat.title}
 								kind={chat.kind ?? null}
+								origin={chat.origin ?? null}
 								assistantId={chat.assistant_id ?? null}
 								folderId={folderId}
 								{folderOptions}

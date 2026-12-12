@@ -1,5 +1,6 @@
-"""Importing a Hermes session sorts the chat into one of the person's folders (对话分组)
-in the background, on the ordinary chat's rules, and only ever through the external task model.
+"""Importing a Hermes session titles the chat and sorts it into one of the person's folders
+(对话分组) in the background, on the ordinary chat's rules, and only ever through the external
+task model.
 
 Imports the task router, so it needs the environment of the other router tests (a writable
 DATA_DIR and a throwaway DATABASE_URL, as CI sets them). The chats live in a private SQLite
@@ -45,12 +46,15 @@ TRANSCRIPT = [
 ]
 
 
-def _request(*, enabled=True, external="task-model", extra_models=None):
+def _request(*, enabled=True, external="task-model", extra_models=None, titles=None):
+    """``enabled``: folder auto-assignment; ``titles``: title generation (default: as ``enabled``)."""
     models = {"hermes": HERMES, "task-model": TASK_MODEL, **(extra_models or {})}
     return SimpleNamespace(
         app=SimpleNamespace(state=SimpleNamespace(config=SimpleNamespace(
             ENABLE_FOLDER_AUTO_ASSIGNMENT=enabled, TASK_MODEL="", TASK_MODEL_EXTERNAL=external,
             FOLDER_AUTO_ASSIGNMENT_PROMPT_TEMPLATE="",
+            ENABLE_TITLE_GENERATION=enabled if titles is None else titles,
+            TITLE_GENERATION_PROMPT_TEMPLATE="",
         ))),
         state=SimpleNamespace(MODELS=models, MODELS_AMBIGUOUS=set()),
     )
@@ -92,12 +96,14 @@ def world(monkeypatch, tmp_path):
     monkeypatch.setattr(chats_mod.Chats, "_next_user_chat_timestamp", lambda db, user_id: 5000)
 
     state = SimpleNamespace(transcript=list(TRANSCRIPT), folders=list(FOLDERS), calls=[], prompts=[],
-                            answer=f'{{"folder": "{OPS}"}}', gate=None, error=None, events=[])
+                            answer=f'{{"folder": "{OPS}"}}', gate=None, error=None, events=[],
+                            session_title="网关排障", title_answer='{"title": "🛠️ 网关端口占用排障"}')
 
     async def fake_get_json(url, headers, params=None):
         if url.endswith("/messages"):
             return {"object": "list", "data": state.transcript, "total": len(state.transcript), "has_more": False}
-        return {"object": "hermes.session", "session": {"id": SID, "source": "telegram", "title": "网关排障"}}
+        return {"object": "hermes.session",
+                "session": {"id": SID, "source": "telegram", "title": state.session_title}}
 
     async def fake_resolve(request, user, model_id=None):
         return HERMES
@@ -109,7 +115,7 @@ def world(monkeypatch, tmp_path):
     monkeypatch.setattr(hs, "resolve_hermes_model", fake_resolve)
     monkeypatch.setattr(hs, "_connection", lambda request, user, model: ("http://hermes", {}))
     monkeypatch.setattr(hs, "_announce_reimport", no_reload)
-    monkeypatch.setattr(hs, "_import_folder_tasks", {})
+    monkeypatch.setattr(hs, "_import_tasks", {})
 
     async def completion(request, form_data, user):
         state.calls.append(form_data["model"])
@@ -118,6 +124,8 @@ def world(monkeypatch, tmp_path):
             await state.gate.wait()
         if state.error is not None:
             raise state.error
+        if form_data["messages"][0]["content"].startswith("### Task:\nGenerate a concise title"):
+            return {"choices": [{"message": {"content": state.title_answer}}]}
         return {"choices": [{"message": {"content": state.answer}}]}
 
     monkeypatch.setattr(tasks_router, "generate_chat_completion", completion)
@@ -153,7 +161,7 @@ def _import(request=None):
     """Import SID, then wait for the background folder task. (result, task or None)"""
     async def go():
         result = await hs.import_session(request or _request(), USER, session_id=SID)
-        task = hs._import_folder_tasks.get(SID)
+        task = hs._import_tasks.get(SID)
         if task is not None:
             await task
             await asyncio.sleep(0)
@@ -173,7 +181,7 @@ def test_a_new_import_answers_at_once_and_is_sorted_in_the_background(world):
     async def go():
         world.gate = asyncio.Event()
         result = await hs.import_session(_request(), USER, session_id=SID)
-        task = hs._import_folder_tasks[SID]
+        task = hs._import_tasks[SID]
         for _ in range(200):
             if world.calls:
                 break
@@ -381,3 +389,123 @@ def test_folder_inputs_keep_the_opening_question_and_cut_long_reports():
     history = format_chat_history(messages)
     assert history.startswith("USER: hermes gateway 起不来") and len(history) <= 3000
     assert hs.folder_inputs({}) == ([], 0, None)
+
+
+# ------------------------------------------------------------ title
+
+
+FIRST_QUESTION = "hermes gateway 起不来，帮我看看"
+
+
+def test_an_import_without_a_session_title_gets_a_generated_one_before_its_folder(world):
+    world.session_title = ""
+
+    result, _task = _import()
+
+    assert result["created"] is True and result["title"] == FIRST_QUESTION
+    chat = world.stored()
+    assert chat.title == "🛠️ 网关端口占用排障"
+    marker = chat.meta["title_generation"]
+    assert marker["auto_generated"] is True and marker["last_status"] == "generated"
+    assert marker["last_user_message_count"] == 2
+    assert marker["last_message_id"] == chat.chat["history"]["currentId"]
+    # one title, one folder, both on the external task model; the folder prompt reads the new title
+    assert world.calls == ["task-model", "task-model"]
+    assert "🛠️ 网关端口占用排障" in world.prompts[1]
+    assert chat.folder_id == "f-ops"
+    assert world.events == [(SID, "chat:title", "🛠️ 网关端口占用排障")] * 2
+
+
+def test_a_title_breaking_the_rule_keeps_the_question_and_is_tried_again(world):
+    world.session_title = ""
+    world.title_answer = '{"title": "Gateway Port Conflict Fix"}'
+
+    _import()
+
+    chat = world.stored()
+    assert chat.title == FIRST_QUESTION
+    assert chat.meta["title_generation"] == {"auto_generated": True, "last_status": "fallback"}
+
+    world.title_answer = '{"title": "🔌 Hermes 网关端口冲突导致无法启动的排查"}'
+    _import()  # nothing new in hermes: only the title still due is made
+    assert world.stored().title == "🔌 Hermes 网关端口冲突导致无"
+
+
+def test_session_titles_and_titles_renamed_here_stay(world):
+    _import()
+    assert world.stored().title == "网关排障" and world.calls == ["task-model"]  # the folder only
+
+    world.session_title = ""
+    world.update(title="我的网关笔记")
+    chats_mod.Chats.update_chat_title_by_id(SID, "我的网关笔记", auto_generated=False)
+    world.transcript = TRANSCRIPT + [
+        {"role": "user", "content": "再确认下开机自启", "timestamp": 300.0},
+        {"role": "assistant", "content": "已 enable。", "timestamp": 301.0},
+    ]
+    _import()
+
+    assert world.stored().title == "我的网关笔记"
+    assert not any(p.startswith("### Task:\nGenerate a concise title") for p in world.prompts)
+
+
+def test_an_earlier_import_is_titled_when_imported_again(world):
+    world.session_title = ""
+    _first_import_without_folders(world)
+    assert world.stored().title == FIRST_QUESTION and "title_generation" not in world.stored().meta
+
+    _import()
+
+    assert world.stored().title == "🛠️ 网关端口占用排障"
+
+
+def test_the_title_follows_new_turns_at_the_title_milestones(world):
+    world.session_title = ""
+    _import()
+    world.title_answer = '{"title": "🛠️ 网关排障与自启"}'
+    world.transcript = TRANSCRIPT + [
+        {"role": "user", "content": "再确认下开机自启", "timestamp": 300.0},
+        {"role": "assistant", "content": "已 enable。", "timestamp": 301.0},
+    ]
+
+    _import()  # turn 3: a milestone
+
+    chat = world.stored()
+    assert chat.title == "🛠️ 网关排障与自启"
+    assert chat.meta["title_generation"]["last_user_message_count"] == 3
+
+    world.title_answer = '{"title": "🧭 不该出现"}'
+    world.transcript = world.transcript + [
+        {"role": "user", "content": "日志要保留多久", "timestamp": 400.0},
+        {"role": "assistant", "content": "7 天。", "timestamp": 401.0},
+    ]
+    _import()  # turn 4: none
+    assert world.stored().title == "🛠️ 网关排障与自启"
+
+
+def test_titles_switched_off_leave_the_question(world):
+    world.session_title = ""
+
+    _import(_request(titles=False))
+
+    assert world.stored().title == FIRST_QUESTION
+    assert world.calls == ["task-model"]  # the folder only
+
+
+def test_the_persons_setting_switches_titles_off():
+    person = SimpleNamespace(settings=SimpleNamespace(ui={"title": {"auto": False}}))
+    assert hs._titles_enabled(_request(), person) is False
+    assert hs._titles_enabled(_request(), USER) is True
+    assert hs._titles_enabled(_request(titles=False), USER) is False
+
+
+def test_the_title_endpoint_holds_every_caller_to_the_rule(world):
+    async def ask(answer):
+        world.title_answer = answer
+        res = await tasks_router.generate_title(
+            _request(), {"model": "hermes", "messages": [{"role": "user", "content": "x"}],
+                         "require_external_task_model": True}, USER)
+        return res["choices"][0]["message"]["content"]
+
+    assert asyncio.run(ask('{"title": "📉 Stock Market Trends"}')) == '{"title": ""}'
+    assert asyncio.run(ask('好的：{"title": "📉 美股科技股本周走势与财报影响"}')) == '{"title": "📉 美股科技股本周走势"}'
+    assert asyncio.run(ask("🚀 HaloWebUI 发布流程")) == '{"title": "🚀 HaloWebUI 发布流程"}'

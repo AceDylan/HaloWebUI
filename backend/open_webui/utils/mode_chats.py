@@ -13,23 +13,10 @@ log = logging.getLogger(__name__)
 
 
 def title_from(res: Any) -> str:
-    """The title out of a title-generation response (JSON ``{"title": ...}`` or one plain line)."""
-    if isinstance(res, dict):
-        choices = res.get("choices") or []
-        if len(choices) == 1 and isinstance(choices[0], dict):
-            content = str((choices[0].get("message") or {}).get("content") or "").strip()
-            start, end = content.find("{"), content.rfind("}")
-            if start != -1 and end > start:
-                try:
-                    title = str(json.loads(content[start : end + 1]).get("title") or "").strip()
-                    if title:
-                        return title[:80]
-                except Exception:
-                    pass
-            content = content.strip(" \"'`#*")
-            if content and "\n" not in content and len(content) <= 80:
-                return content
-    return ""
+    """The title out of a title-generation response, held to the title rule (utils/task.py)."""
+    from open_webui.utils.task import parse_generated_title
+
+    return parse_generated_title(res)
 
 
 async def auto_title_and_folder(

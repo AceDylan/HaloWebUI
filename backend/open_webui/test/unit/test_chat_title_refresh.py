@@ -123,7 +123,7 @@ def test_background_title_refresh_uses_full_chain_and_marks_automatic_metadata(
 
     async def fake_generate_title(_request, form_data, _user):
         generated.append(form_data)
-        return {"choices": [{"message": {"content": '{"title": "Refreshed"}'}}]}
+        return {"choices": [{"message": {"content": '{"title": "刷新后的标题"}'}}]}
 
     def fake_update(chat_id, title, **kwargs):
         updates.append((chat_id, title, kwargs))
@@ -149,7 +149,7 @@ def test_background_title_refresh_uses_full_chain_and_marks_automatic_metadata(
     assert updates == [
         (
             "chat-1",
-            "Refreshed",
+            "刷新后的标题",
             {
                 "auto_generated": True,
                 "last_user_message_count": 3,
@@ -158,7 +158,7 @@ def test_background_title_refresh_uses_full_chain_and_marks_automatic_metadata(
             },
         )
     ]
-    assert events == [{"type": "chat:title", "data": "Refreshed"}]
+    assert events == [{"type": "chat:title", "data": "刷新后的标题"}]
 
 
 def test_default_title_prompt_covers_early_and_recent_history():

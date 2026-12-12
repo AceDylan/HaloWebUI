@@ -28,7 +28,7 @@
 		showTaskInbox,
 		user
 	} from '$lib/stores';
-	import { CHAT_KIND_LABEL, chatListKind } from '$lib/utils/chat-kind';
+	import { CHAT_KIND_LABEL, CHAT_ORIGIN_LABEL, CHAT_ORIGIN_TITLE, chatListKind } from '$lib/utils/chat-kind';
 	import { askBookmarks } from '$lib/utils/bookmark-presence';
 	import {
 		paletteItems,
@@ -454,6 +454,11 @@
 							</span>
 							<span class="shrink-0 text-2xs text-gray-400">
 								{importingSessionId === item.sessionId ? '导入中…' : '点开导入'}
+							</span>
+						{/if}
+						{#if item.origin && CHAT_ORIGIN_LABEL[item.origin]}
+							<span class="shrink-0 rounded px-1 py-0.5 text-2xs leading-none text-gray-500 ring-1 ring-inset ring-gray-200 dark:text-gray-400 dark:ring-gray-700" title={CHAT_ORIGIN_TITLE[item.origin]} data-halo-chat-origin={item.origin}>
+								{CHAT_ORIGIN_LABEL[item.origin]}
 							</span>
 						{/if}
 						{#if item.kind && CHAT_KIND_LABEL[item.kind]}

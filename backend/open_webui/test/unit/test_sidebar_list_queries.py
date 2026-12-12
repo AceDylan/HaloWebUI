@@ -81,6 +81,7 @@ def test_the_routes_answer_what_the_sidebar_reads(db, monkeypatch):
     from open_webui.routers import folders as folders_router
 
     monkeypatch.setattr(folders_router, "chat_kinds", lambda user_id, ids: {"a2": "answer"})
+    monkeypatch.setattr(folders_router, "chat_origins", lambda user_id, ids: {"a1": "telegram"})
     monkeypatch.setattr(chats_router, "with_kinds", lambda user_id, items: items)
     monkeypatch.setattr(folders_router.Folders, "get_folders_by_user_id", lambda user_id: [
         SimpleNamespace(id="f-a", model_dump=lambda: {"id": "f-a", "name": "A"}),
@@ -89,8 +90,9 @@ def test_the_routes_answer_what_the_sidebar_reads(db, monkeypatch):
     user = SimpleNamespace(id="u1", role="user")
     folders = asyncio.run(folders_router.get_folders(user=user))
     assert folders[0]["items"]["chats"] == [
-        {"title": "T a2", "id": "a2", "folder_id": "f-a", "assistant_id": None, "kind": "answer"},
-        {"title": "T a1", "id": "a1", "folder_id": "f-a", "assistant_id": "asst-1", "kind": None},
+        {"title": "T a2", "id": "a2", "folder_id": "f-a", "assistant_id": None, "kind": "answer", "origin": None},
+        {"title": "T a1", "id": "a1", "folder_id": "f-a", "assistant_id": "asst-1", "kind": None,
+         "origin": "telegram"},
     ]
     pinned = asyncio.run(chats_router.get_user_pinned_chats(user=user))
     assert [c.id for c in pinned] == ["p1", "a3"] and pinned[1].folder_id == "f-a"

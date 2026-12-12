@@ -10,7 +10,7 @@ vi.mock('$app/navigation', () => nav);
 vi.mock('$lib/apis/chats', () => ({
 	getChatList: vi.fn(async () => [
 		{ id: 'd1', title: '选数据库', updated_at: 1_760_000_000, created_at: 1, kind: 'discuss' },
-		{ id: 'c1', title: '普通问题', updated_at: 1_760_000_000, created_at: 1, kind: null }
+		{ id: 'c1', title: '普通问题', updated_at: 1_760_000_000, created_at: 1, kind: null, origin: 'qqbot' }
 	]),
 	getChatListBySearchText: vi.fn(async () => [])
 }));
@@ -57,6 +57,11 @@ describe('ChatHistoryModal', () => {
 		expect(plain.getAttribute('href')).toBe('/c/c1');
 		expect(discuss.querySelector('[data-halo-chat-kind]').textContent.trim()).toBe('讨论');
 		expect(plain.querySelectorAll('[data-halo-chat-kind]').length).toBe(0);
+		// an imported chat says where it came from
+		const origin = plain.querySelector('[data-halo-chat-origin]');
+		expect(origin.textContent.trim()).toBe('QQ');
+		expect(origin.getAttribute('title')).toContain('QQ');
+		expect(discuss.querySelectorAll('[data-halo-chat-origin]').length).toBe(0);
 		discuss.click();
 		await sleep(20);
 		expect(nav.goto).toHaveBeenCalledWith('/discuss/d1');

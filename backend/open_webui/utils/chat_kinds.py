@@ -220,11 +220,47 @@ def chat_ids_of_kind(user_id: str, group: str) -> list[str]:
     return [chat_id for chat_id in candidates if kinds.get(chat_id) in wanted]
 
 
+def chat_origins(user_id: str, chat_ids: Iterable[str]) -> dict[str, str]:
+    """``{chat_id: 'telegram' | 'qqbot' | 'cli'}`` for the given chats imported from a Hermes
+    session (utils/hermes_sessions.py, ``meta.hermes_session.source``); the list marks where they
+    came from, whatever kind of work they are. Never raises: none on failure."""
+    from open_webui.models.chats import Chat
+    from open_webui.utils.hermes_sessions import HERMES_SESSION_META_KEY, SOURCES
+
+    ids = [chat_id for chat_id in dict.fromkeys(chat_ids) if chat_id]
+    origins: dict[str, str] = {}
+    try:
+        with get_db() as db:
+            for chunk in _chunks(ids):
+                for chat_id, meta in (
+                    db.query(Chat.id, Chat.meta)
+                    .filter(
+                        Chat.user_id == user_id,
+                        Chat.id.in_(chunk),
+                        cast(Chat.meta, String).like(f'%"{HERMES_SESSION_META_KEY}"%'),
+                    )
+                    .all()
+                ):
+                    entry = (meta or {}).get(HERMES_SESSION_META_KEY) if isinstance(meta, dict) else None
+                    source = entry.get("source") if isinstance(entry, dict) else None
+                    if source in SOURCES:
+                        origins[chat_id] = source
+    except Exception:
+        log.exception("chat origins")
+        return {}
+    return origins
+
+
 def with_kinds(user_id: str, items: list) -> list:
-    """The list rows (ChatTitleIdResponse and kin) with their ``kind`` filled in."""
-    kinds = chat_kinds(user_id, [getattr(item, "id", None) for item in items])
+    """The list rows (ChatTitleIdResponse and kin) with their ``kind`` and ``origin`` filled in."""
+    ids = [getattr(item, "id", None) for item in items]
+    kinds = chat_kinds(user_id, ids)
+    origins = chat_origins(user_id, ids)
     for item in items:
         kind = kinds.get(getattr(item, "id", None))
         if kind:
             item.kind = kind
+        origin = origins.get(getattr(item, "id", None))
+        if origin:
+            item.origin = origin
     return items

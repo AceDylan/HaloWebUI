@@ -2002,22 +2002,23 @@ TITLE_GENERATION_PROMPT_TEMPLATE = PersistentConfig(
 )
 
 DEFAULT_TITLE_GENERATION_PROMPT_TEMPLATE = """### Task:
-Generate a concise, 3-5 word title with an emoji that summarizes the evolving multi-turn chat context.
+Generate a concise title in Simplified Chinese, starting with one emoji, that summarizes the evolving multi-turn chat context.
 ### Guidelines:
+- The title must be in Chinese, whatever language the chat is in. Keep product, project and model names (HaloWebUI, Hermes, GPT) as they are; translate everything else.
+- At most 10 字 after the emoji: each Chinese character counts as one, an English word or a number counts as one. Shorter is better.
 - Consider the conversation as a whole and clearly represent its current sustained theme.
 - If the topic changes, prioritize the latest topic sustained across multiple messages over earlier topics or one-off tangents.
-- Use emojis that enhance understanding of the topic, but avoid quotation marks or special formatting.
-- Write the title in the chat's primary language; default to English if multilingual.
+- Avoid quotation marks, punctuation at the end or special formatting.
 - Prioritize accuracy over excessive creativity; keep it clear and simple.
 ### Output:
 JSON format: { "title": "your concise title here" }
 ### Examples:
-- { "title": "📉 Stock Market Trends" },
-- { "title": "🍪 Perfect Chocolate Chip Recipe" },
-- { "title": "Evolution of Music Streaming" },
-- { "title": "Remote Work Productivity Tips" },
-- { "title": "Artificial Intelligence in Healthcare" },
-- { "title": "🎮 Video Game Development Insights" }
+- { "title": "📉 股市走势分析" },
+- { "title": "🍪 巧克力曲奇做法" },
+- { "title": "🚀 HaloWebUI 发布流程" },
+- { "title": "🔧 Gemini 请求头修复" },
+- { "title": "🩺 AI 医疗应用" },
+- { "title": "🎮 游戏开发心得" }
 ### Chat History:
 <chat_history>
 {{MESSAGES:MIDDLETRUNCATE:12}}

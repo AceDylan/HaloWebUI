@@ -211,6 +211,7 @@ from open_webui.utils.skill_runtime import (
 )
 from open_webui.utils.task import (
     build_fallback_chat_title,
+    parse_generated_title,
     get_task_model_id,
     is_dedicated_image_generation_model,
     prompt_template,
@@ -5527,33 +5528,6 @@ async def background_tasks_handler(request, user, metadata, tasks, event_emitter
                 )
             return result.changed
 
-        def parse_generated_chat_title(res) -> str:
-            if not res or not isinstance(res, dict):
-                return ""
-
-            choices = res.get("choices", [])
-            if len(choices) != 1:
-                return ""
-
-            title_string = (
-                choices[0].get("message", {}).get("content")
-                or message.get("content")
-                or ""
-            ).strip()
-            if not title_string:
-                return ""
-
-            json_start = title_string.find("{")
-            json_end = title_string.rfind("}")
-            if json_start != -1 and json_end >= json_start:
-                title_json = title_string[json_start : json_end + 1]
-                try:
-                    return str(json.loads(title_json).get("title") or "").strip()
-                except Exception:
-                    return ""
-
-            return title_string.strip(" \"'")
-
         async def generate_or_fallback_chat_title() -> tuple[str, str]:
             # Image-only / multi-model-discussion sessions can't dispatch text
             # completion to their primary model. We still try the configured
@@ -5578,7 +5552,7 @@ async def background_tasks_handler(request, user, metadata, tasks, event_emitter
                     generate_title(request, title_form_data, user),
                     timeout=TITLE_GENERATION_TIMEOUT,
                 )
-                title = parse_generated_chat_title(res)
+                title = parse_generated_title(res)
             except Exception as e:
                 log.debug(f"Error generating chat title: {e}")
                 title = ""

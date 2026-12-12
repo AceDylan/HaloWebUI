@@ -91,8 +91,8 @@ def test_fallback_chat_title_trims_to_sidebar_length():
         ]
     )
 
-    assert title == "英伟达最新股价和未来走势"
-    assert len(title) <= 15
+    # at most 10 字 (utils/task.py TITLE_MAX_UNITS), without a dangling joiner
+    assert title == "英伟达最新股价和未来"
 
 
 def test_image_generation_title_falls_back_to_user_prompt_when_title_task_fails(monkeypatch):

@@ -774,7 +774,7 @@ def test_multi_model_discussion_generates_chat_title_via_external_task_model(
             "choices": [
                 {
                     "message": {
-                        "content": '{"title": "讨论：橘猫吃粮的拍照建议"}',
+                        "content": '{"title": "讨论：橘猫拍照建议"}',
                     }
                 }
             ],
@@ -847,13 +847,13 @@ def test_multi_model_discussion_generates_chat_title_via_external_task_model(
         "background_tasks request title_generation"
     )
     assert generate_title_calls[0].get("require_external_task_model") is True
-    assert title_updates == ["讨论：橘猫吃粮的拍照建议"]
+    assert title_updates == ["讨论：橘猫拍照建议"]
     title_event = next(
         (event for event in events if event["type"] == "chat:title"),
         None,
     )
     assert title_event is not None
-    assert title_event["data"] == "讨论：橘猫吃粮的拍照建议"
+    assert title_event["data"] == "讨论：橘猫拍照建议"
 
 
 def test_multi_model_discussion_title_falls_back_when_external_task_model_unavailable(
@@ -1122,7 +1122,7 @@ def test_multi_model_discussion_title_refresh_uses_persisted_chain_and_metadata(
 
     async def fake_generate_title(_request, form_data, _user):
         generated.append(form_data)
-        return {"choices": [{"message": {"content": '{"title": "New topic"}'}}]}
+        return {"choices": [{"message": {"content": '{"title": "新话题"}'}}]}
 
     async def event_emitter(event):
         events.append(event)
@@ -1147,7 +1147,7 @@ def test_multi_model_discussion_title_refresh_uses_persisted_chain_and_metadata(
     assert updates == [
         (
             "chat-1",
-            "New topic",
+            "新话题",
             {
                 "auto_generated": True,
                 "last_user_message_count": 3,
@@ -1155,4 +1155,4 @@ def test_multi_model_discussion_title_refresh_uses_persisted_chain_and_metadata(
             },
         )
     ]
-    assert events == [{"type": "chat:title", "data": "New topic"}]
+    assert events == [{"type": "chat:title", "data": "新话题"}]

@@ -445,7 +445,24 @@ export const generateTitle = async (
 		throw error;
 	}
 
-	return res?.choices[0]?.message?.content.replace(/["']/g, '') ?? 'New Chat';
+	// "" when no title fits the rule: the note keeps its own (Notes.svelte)
+	return titleFromContent(res?.choices?.[0]?.message?.content);
+};
+
+/** The title in a title task's answer: the server sends `{"title": "…"}` ("" when none fits). */
+export const titleFromContent = (content: unknown): string => {
+	const text = typeof content === 'string' ? content.trim() : '';
+	const start = text.indexOf('{');
+	const end = text.lastIndexOf('}');
+	if (start !== -1 && end > start) {
+		try {
+			const title = JSON.parse(text.slice(start, end + 1))?.title;
+			return typeof title === 'string' ? title.trim() : '';
+		} catch {
+			// not JSON: the plain line below
+		}
+	}
+	return text.replace(/["']/g, '');
 };
 
 export type ChatHandoff = {

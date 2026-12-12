@@ -381,7 +381,7 @@ def test_ordinary_title_timeout_does_not_starve_folder_assignment(monkeypatch):
     monkeypatch.setattr(middleware, "generate_title", slow)
     _run_handler(emitter, tasks={TASKS.TITLE_GENERATION: True})
     assert len(calls) == 1
-    assert events[0] == {"type": "chat:title", "data": "hermes gateway"}
+    assert events[0] == {"type": "chat:title", "data": "hermes gateway 起不来"}
     assert order[1] == ("emit", "chat:title")
 
 
@@ -427,5 +427,5 @@ def test_title_disabled_still_allows_folder_assignment(monkeypatch):
     request.app.state.config.ENABLE_TITLE_GENERATION = False
     asyncio.run(middleware.background_tasks_handler(request, SimpleNamespace(id="user-1"),
         {"chat_id": "chat-1", "message_id": "assistant-1"}, {TASKS.TITLE_GENERATION: True}, emitter))
-    assert len(calls) == 1 and calls[0]["title"] == "hermes gateway"
-    assert events == [{"type": "chat:title", "data": "hermes gateway"}]
+    assert len(calls) == 1 and calls[0]["title"] == "hermes gateway 起不来"
+    assert events == [{"type": "chat:title", "data": "hermes gateway 起不来"}]

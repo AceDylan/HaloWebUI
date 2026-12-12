@@ -1,5 +1,11 @@
 <script lang="ts">
-	import { CHAT_KIND_LABEL, CHAT_KIND_TITLE, chatHref } from '$lib/utils/chat-kind';
+	import {
+		CHAT_KIND_LABEL,
+		CHAT_KIND_TITLE,
+		CHAT_ORIGIN_LABEL,
+		CHAT_ORIGIN_TITLE,
+		chatHref
+	} from '$lib/utils/chat-kind';
 	import { toast } from 'svelte-sonner';
 	import { formatError } from '$lib/utils/format-error';
 	import { goto } from '$app/navigation';
@@ -66,6 +72,8 @@
 	 * 讨论 (it stands for the run in the history, as a team's chat does, and opens as a chat).
 	 */
 	export let kind: string | null = null;
+	/** Imported from a Hermes session on 'telegram' | 'qqbot' | 'cli' (utils/chat_kinds.py chat_origins). */
+	export let origin: string | null = null;
 	// A search hit: the words around the match, bolded, and the message to open at.
 	export let snippet: string | null = null;
 	export let searchText = '';
@@ -331,6 +339,15 @@
 				<div dir="auto" class={titleClass}>
 					{title}
 				</div>
+				{#if origin && CHAT_ORIGIN_LABEL[origin]}
+					<span
+						class="ml-1.5 shrink-0 self-center rounded px-1 py-0.5 text-2xs leading-none text-gray-500 ring-1 ring-inset ring-gray-200 dark:text-gray-400 dark:ring-gray-700"
+						title={CHAT_ORIGIN_TITLE[origin]}
+						data-halo-chat-origin={origin}
+					>
+						{CHAT_ORIGIN_LABEL[origin]}
+					</span>
+				{/if}
 				{#if kind && KIND_LABEL[kind]}
 					<span
 						class="ml-1.5 shrink-0 self-center rounded px-1 py-0.5 text-2xs leading-none text-gray-500 ring-1 ring-inset ring-gray-200 dark:text-gray-400 dark:ring-gray-700"

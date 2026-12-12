@@ -13,6 +13,8 @@ export type PaletteItem = {
 	/** a store to flip instead of a page (任务收件箱, 收藏, 已归档) */
 	open?: 'inbox' | 'bookmarks' | 'archived';
 	kind?: string | null;
+	/** a chat imported from a Hermes session: 'telegram' | 'qqbot' | 'cli' */
+	origin?: string | null;
 	/** search hit: open the chat at this message */
 	messageId?: string | null;
 	chatId?: string;
@@ -26,6 +28,7 @@ export type PaletteChat = {
 	id: string;
 	title: string;
 	kind?: string | null;
+	origin?: string | null;
 	snippet?: string | null;
 	message_id?: string | null;
 	archived?: boolean;
@@ -133,6 +136,7 @@ export const paletteItems = ({
 			hint: q && chat.snippet ? chat.snippet : undefined,
 			href: chatHref(chat.id, chat.kind),
 			kind: chat.kind ?? null,
+			origin: chat.origin ?? null,
 			messageId: q && chat.message_id && chat.kind !== 'discuss' ? chat.message_id : null,
 			archived: !!chat.archived
 		});

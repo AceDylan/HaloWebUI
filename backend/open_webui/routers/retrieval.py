@@ -404,8 +404,9 @@ class PlaywrightConfigVerifyForm(BaseModel):
     PLAYWRIGHT_TIMEOUT: Optional[int] = None
 
 
+# 只给管理员:里面是知识库的向量模型、重排模型和提示模板配置。
 @router.get("/")
-async def get_status(request: Request):
+async def get_status(request: Request, user=Depends(get_admin_user)):
     return {
         "status": True,
         "chunk_size": request.app.state.config.CHUNK_SIZE,

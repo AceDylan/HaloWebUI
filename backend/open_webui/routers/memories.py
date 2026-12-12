@@ -5,7 +5,7 @@ from typing import Optional
 
 from open_webui.models.memories import Memories, MemoryModel
 from open_webui.retrieval.vector.connector import VECTOR_DB_CLIENT
-from open_webui.utils.auth import get_verified_user
+from open_webui.utils.auth import get_admin_user, get_verified_user
 from open_webui.utils.memory_index import find_memories, index_memory, unindex_memory
 from open_webui.env import SRC_LOG_LEVELS
 
@@ -16,8 +16,9 @@ log.setLevel(SRC_LOG_LEVELS["MODELS"])
 router = APIRouter()
 
 
+# 只给管理员:每调一次都要花一次向量化接口的额度。
 @router.get("/ef")
-async def get_embeddings(request: Request):
+async def get_embeddings(request: Request, user=Depends(get_admin_user)):
     return {"result": request.app.state.EMBEDDING_FUNCTION("hello world")}
 
 

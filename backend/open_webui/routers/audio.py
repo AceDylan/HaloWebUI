@@ -494,6 +494,11 @@ async def speech(request: Request, user=Depends(get_verified_user)):
 
     # Check if the file already exists in the cache
     if file_path.is_file():
+        # A played clip stays in the cache (utils/audio_cache_sweep.py drops unplayed ones).
+        try:
+            os.utime(file_path)
+        except OSError:
+            pass
         if request.app.state.config.TTS_ENGINE == "mimo":
             return FileResponse(file_path, media_type="audio/wav")
         return FileResponse(file_path)

@@ -687,6 +687,11 @@ async def lifespan(app: FastAPI):
 
     asyncio.create_task(periodic_chat_auto_archive())
 
+    # Read-aloud clips and voice recordings nobody used for 30 days.
+    from open_webui.utils.audio_cache_sweep import periodic_audio_cache_sweep
+
+    asyncio.create_task(periodic_audio_cache_sweep())
+
     # 协作台定时: teams that run again every day / week / month (no-op without schedules).
     from open_webui.utils.team_repeat import periodic_team_schedules
 

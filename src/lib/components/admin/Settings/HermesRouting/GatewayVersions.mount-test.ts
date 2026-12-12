@@ -142,7 +142,13 @@ it('keeps independent mappings for two keys belonging to the same provider', asy
 					seen: [],
 					providers: [
 						{ name: 'AnyRouter', key_name: '主线路', key_ref: 'first', target: 'gpt-6.2-sol' },
-						{ name: 'AnyRouter', key_name: '备线路', key_ref: 'second', target: 'gpt-6-astra' }
+						{
+							name: 'AnyRouter',
+							key_name: '备线路',
+							key_ref: 'second',
+							source: 'gpt*',
+							target: 'gpt-6-astra'
+						}
 					]
 				},
 				{
@@ -166,6 +172,7 @@ it('keeps independent mappings for two keys belonging to the same provider', asy
 		expect(target.querySelectorAll('.route-select')).toHaveLength(2);
 		const provider = {
 			route: 'provider-1',
+			source: 'gpt*',
 			provider: 'AnyRouter',
 			key_name: '备线路',
 			key_ref: 'second',
@@ -181,6 +188,7 @@ it('keeps independent mappings for two keys belonging to the same provider', asy
 		await vi.waitFor(() => expect(target.querySelector('.supplier')).toBeTruthy());
 		(target.querySelector('.supplier') as HTMLButtonElement).click();
 		await vi.waitFor(() => expect(target.querySelector('input')).toBeTruthy());
+		expect(target.textContent).toContain('保存会改变所有匹配该前缀的请求');
 		const input = target.querySelector('input')!;
 		input.value = 'gpt-7-sol';
 		input.dispatchEvent(new Event('input'));

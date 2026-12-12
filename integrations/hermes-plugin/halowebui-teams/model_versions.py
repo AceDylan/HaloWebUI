@@ -185,12 +185,15 @@ def _key_targets(scope):
             if kid not in docs:
                 docs[kid] = _read("provider_key:" + kid)
             try:
-                target = _override(docs[kid], alias) or alias
+                rule = _key_rule(docs[kid], alias)
+                source = rule["when"]["value"] if rule else alias
+                target = rule["actions"][0]["value"] if rule else alias
             except TeamError:
-                target = None
+                target = source = None
             items.append(
                 {
                     "name": entry["providerName"],
+                    "source": source,
                     "target": target
                     if target and _MODEL.fullmatch(target)
                     else "自定义规则",
@@ -482,7 +485,7 @@ def _routes(scope, alias):
 
 
 def _key_rule(doc, alias):
-    """Only modify an unambiguous, enabled exact redirect, never a broad/custom rule."""
+    """Recognize a literal alias or one native trailing-star prefix. Reject overlaps."""
     match = None
     for rule in doc.get("rules") or []:
         when = rule.get("when") or {}
@@ -491,28 +494,37 @@ def _key_rule(doc, alias):
             a.get("target") == "model" for a in actions
         ):
             continue
-        # CCHP's "exact" preset matches a catalog UUID. Its literal glob
-        # preset matches an alias by name and is editable in the key dialog.
+        # CCHP's model-name preset supports both a literal glob and "auto*".
+        # Preserve the whole source when editing. Multiple matching rules are ambiguous.
         value = when.get("value")
-        literal = (
-            when.get("op") == "glob"
+        glob = when.get("op") == "glob"
+        prefix = (
+            glob
             and isinstance(value, str)
-            and _MODEL.fullmatch(value)
+            and value.endswith("*")
+            and _MODEL.fullmatch(value[:-1])
         )
-        if (
-            when.get("field") in ("model.requested", "model.resolved")
-            and (when.get("op") == "eq" or literal)
-            and value != alias
-        ):
-            continue
+        if when.get("field") in ("model.requested", "model.resolved"):
+            if prefix and not alias.startswith(value[:-1]):
+                continue
+            if (
+                when.get("op") == "eq"
+                or (glob and isinstance(value, str) and _MODEL.fullmatch(value))
+            ) and value != alias:
+                continue
         params = (rule.get("preset") or {}).get("params") or {}
         if (
             match
             or rule.get("lock")
             or rule.get("managedBy")
+            or (prefix and not rule.get("preset"))
             or when
             not in (
-                {"field": "model.resolved", "op": "glob", "value": alias},
+                {
+                    "field": "model.resolved",
+                    "op": "glob",
+                    "value": value if prefix else alias,
+                },
                 {"field": "model.resolved", "op": "eq", "value": alias},
                 {"field": "model.requested", "op": "eq", "value": alias},
             )
@@ -525,8 +537,8 @@ def _key_rule(doc, alias):
                     rule["preset"].get("id") != "model_redirect"
                     or params
                     != {
-                        "match": "glob" if literal else "exact",
-                        "source": alias,
+                        "match": "glob" if glob else "exact",
+                        "source": value,
                         "upstream": actions[0]["value"],
                     }
                 )
@@ -547,8 +559,16 @@ def _route_family(alias, override):
         return alias
     if alias == "gemini-flash":
         return "gemini"
+    if (
+        alias == "claude-chat"
+        and (override or "").startswith("gemini-")
+        and override.endswith("-cc-format")
+    ):
+        return "claude-compat"
     if alias in ALIASES:
         return ALIASES[alias]
+    if alias in AUTO and (not override or override == "ark-auto-free"):
+        return "auto-pool"
     # The auto pools must never gain a paid or unrelated family from this page.
     return next(
         (
@@ -561,6 +581,15 @@ def _route_family(alias, override):
 
 
 def _route_target(family, name):
+    if family == "auto-pool":
+        return name == "ark-auto-free" or any(
+            _route_target(f, name)
+            for f in ("deepseek", "grok", "glm", "kimi", "gemini")
+        )
+    if family == "claude-compat":
+        return _route_target("claude", name) or (
+            _route_target("gemini", name) and name.endswith("-cc-format")
+        )
     if family in IMAGE_ALIASES:
         if not isinstance(name, str) or not _MODEL.fullmatch(name) or name == family:
             return False
@@ -599,7 +628,10 @@ def _route_info(alias, default, route, entry, doc):
                 and any(a.get("target") == "model" for a in rule.get("actions") or [])
                 and isinstance((value := (rule.get("when") or {}).get("value")), str)
                 and value != alias
-                and _MODEL.fullmatch(value)
+                and (
+                    _MODEL.fullmatch(value)
+                    or (value.endswith("*") and _MODEL.fullmatch(value[:-1]))
+                )
             }
         ),
         "version": doc["version"],
@@ -608,16 +640,19 @@ def _route_info(alias, default, route, entry, doc):
         "reason": "",
     }
     try:
-        override = _override(doc, alias)
+        rule = _key_rule(doc, alias)
+        override = rule["actions"][0]["value"] if rule else None
+        item["source"] = rule["when"]["value"] if rule else alias
+        item["shared"] = [name for name in item["shared"] if name != item["source"]]
     except TeamError as exc:
         return {**item, "reason": exc.message}
     target = override or default
-    item.update(override=override, target=target)
+    item.update(override=override, target=target or alias)
     if len(entry["providerGroupIds"]) != 1:
         item["reason"] = "跨分组共享的线路，请在 CCHP 核对"
     elif doc.get("lock_all") or doc.get("patches"):
         item["reason"] = "线路含锁定或补丁规则，请在 CCHP 核对"
-    elif not _route_target(_route_family(alias, override), target):
+    elif target and not _route_target(_route_family(alias, override), target):
         item["reason"] = "由上游自动选择或不属于可调整的同系列型号"
     return item
 
@@ -700,6 +735,8 @@ def _save_route(scope, doc, alias, target):
     changed = copy.deepcopy(doc)
     rule = _key_rule(changed, alias)
     if target is None:
+        if rule and rule["when"]["value"] != alias:
+            raise TeamError(409, "前缀规则不能按单个别名删除，请在 CCHP 核对")
         if not rule:
             raise TeamError(409, "此线路已跟随分组")
         changed["rules"].remove(rule)
@@ -718,7 +755,7 @@ def _save_route(scope, doc, alias, target):
             }
             changed["rules"].append(rule)
         rule.update(
-            name=f"模型重定向:{alias} → {target}",
+            name=f"模型重定向:{rule['when']['value']} → {target}",
             actions=[{"target": "model", "op": "set", "value": target}],
         )
         if rule.get("preset"):

@@ -7,6 +7,7 @@
 		provider: string;
 		key_name: string;
 		key_ref: string;
+		source?: string;
 		endpoint: string;
 		target: string | null;
 		override: string | null;
@@ -20,7 +21,7 @@
 	export let row: VersionRow;
 	export let keyOnly = false;
 	export let onPrioritySaved: (keyRef: string, priority: number) => void = () => {};
-	export let onSaved: (keyRef: string, target: string) => void = () => {};
+	export let onSaved: (keyRef: string, target: string, source?: string) => void = () => {};
 	export let version: number;
 	export let close: () => void;
 	export let pending = false;
@@ -143,7 +144,7 @@
 				return;
 			}
 			candidate = target;
-			feedback = '已填入历史型号。保存只影响这条线路的当前别名。';
+			feedback = '已填入历史型号，请核对当前匹配范围后保存。';
 		});
 	}
 
@@ -173,7 +174,7 @@
 			const saved = await request<Route>(action, { target });
 			routes = routes.map((r) => (r.route === saved.route ? saved : r));
 			choose(saved);
-			if (keyOnly && saved.target) onSaved(saved.key_ref, saved.target);
+			if (keyOnly && saved.target) onSaved(saved.key_ref, saved.target, saved.source);
 			feedback = `${saved.provider} · ${saved.key_name} 已${saved.override ? '单独指定' : '跟随分组'} · ${saved.target}`;
 		});
 	}
@@ -305,6 +306,9 @@
 						{/if}
 					</section>
 				{/if}
+				{#if selected.source?.endsWith('*')}
+					<p class="warn">此密钥使用前缀规则 {selected.source}。保存会改变所有匹配该前缀的请求。</p>
+				{/if}
 				<label
 					>该密钥的上游型号
 					<input
@@ -352,7 +356,7 @@
 				</p>
 				{#if confirm}
 					<p class="warn">
-						确认只将 {selected.provider} 下「{selected.key_name}」的 {row.alias}
+						确认将 {selected.provider} 下「{selected.key_name}」的 {selected.source ?? row.alias}
 						{confirm === 'inherit'
 							? '恢复为分组默认 ' + row.target
 							: '指定为 ' + candidate.trim()}？

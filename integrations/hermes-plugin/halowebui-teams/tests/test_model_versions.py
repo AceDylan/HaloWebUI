@@ -610,3 +610,60 @@ def test_image_redirect_checks_only_the_selected_key_catalog(ordered, monkeypatc
     for name in ("gpt-6", "gpt-image-unlisted", "gemini-nano-banana-3"):
         with pytest.raises(versions.TeamError):
             versions.handle(dict(form, action="route_switch", target=name))
+
+
+def test_user_prefix_redirects_are_visible_and_keep_their_scope(routes):
+    def make(source, upstream):
+        return {
+            "enabled": True,
+            "name": source,
+            "when": {"field": "model.resolved", "op": "glob", "value": source},
+            "actions": [{"op": "set", "target": "model", "value": upstream}],
+            "preset": {
+                "id": "model_redirect",
+                "version": 1,
+                "part": "redirect",
+                "params": {"match": "glob", "source": source, "upstream": upstream},
+            },
+        }
+
+    old = make("deepseek*", "deepseek-v4.1-flash")
+    routes["1"]["rules"] = [copy.deepcopy(old), make("auto*", "deepseek-v4.1-flash")]
+    data = dict(alias="auto-chat", version=5, route="1", route_version=3)
+    row = versions.handle(dict(data, action="route_list"))["routes"][0]
+    assert (row["source"], row["target"], row["reason"]) == (
+        "auto*",
+        "deepseek-v4.1-flash",
+        "",
+    )
+    updated = versions.handle(dict(data, action="route_switch", target="deepseek-v5"))
+    assert updated["source"] == "auto*"
+    assert routes["1"]["rules"][0] == old
+    assert routes["1"]["rules"][1]["preset"]["params"] == {
+        "match": "glob",
+        "source": "auto*",
+        "upstream": "deepseek-v5",
+    }
+    assert routes["1"]["rules"][1]["when"]["value"] == "auto*"
+    assert versions._override(routes["1"], "auto-chat") == "deepseek-v5"
+
+
+def test_existing_compatible_claude_route_can_be_changed_back_to_native():
+    family = versions._route_family("claude-chat", "gemini-4-neon-cc-format")
+    assert versions._route_target(family, "gemini-4-neon-cc-format")
+    assert versions._route_target(family, "claude-opus-5")
+    assert not versions._route_target(family, "gemini-4-neon")
+
+
+def test_auto_pool_and_new_passthrough_keys_are_editable_without_allowing_paid_gpt(
+    routes,
+):
+    base = dict(alias="auto-chat", version=5, route="1", route_version=3)
+    initial = versions.handle(dict(base, action="route_list"))["routes"][0]
+    assert initial["target"] == "auto-chat" and not initial["reason"]
+    saved = versions.handle(dict(base, action="route_switch", target="ark-auto-free"))
+    assert saved["target"] == "ark-auto-free" and not saved["reason"]
+    with pytest.raises(versions.TeamError):
+        versions.handle(
+            dict(base, route_version=4, action="route_switch", target="gpt-6")
+        )

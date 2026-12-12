@@ -972,6 +972,7 @@ export type VersionRow = {
 		name: string;
 		key_name: string;
 		key_ref: string;
+		source?: string;
 		target: string;
 		priority: number;
 		weight: number;

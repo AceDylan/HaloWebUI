@@ -56,16 +56,18 @@
 		supplier = snap.rows.find((row) => row.alias === supplier?.alias) ?? null;
 	}
 
-	function updateTarget(keyRef: string, target: string) {
+	function updateTarget(keyRef: string, target: string, source?: string) {
 		if (!snap || !supplier) return;
-		const updated = {
-			...supplier,
-			providers: supplier.providers?.map((item) =>
-				item.key_ref === keyRef ? { ...item, target } : item
+		const alias = supplier.alias;
+		snap.rows = snap.rows.map((row) => ({
+			...row,
+			providers: row.providers?.map((item) =>
+				item.key_ref === keyRef && (row.alias === alias || (source && item.source === source))
+					? { ...item, target }
+					: item
 			)
-		};
-		snap.rows = snap.rows.map((row) => (row.alias === updated.alias ? updated : row));
-		supplier = updated;
+		}));
+		supplier = snap.rows.find((row) => row.alias === alias) ?? null;
 	}
 
 	function edit(row: VersionRow) {
@@ -178,7 +180,11 @@
 										<strong>{provider.name}</strong>
 										<small>{provider.key_name}</small>
 									</dt>
-									<dd>{provider.target}</dd>
+									<dd>
+										{provider.target}{#if provider.source?.endsWith('*')}<small
+												>匹配 {provider.source}</small
+											>{/if}
+									</dd>
 								</div>
 							{:else}
 								<small>未找到可用的密钥线路</small>

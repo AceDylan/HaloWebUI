@@ -35,6 +35,7 @@ def host(tmp_path):
     db.commit()
     db.close()
     (data / "webui.db").chmod(0o640)
+    (data / ".webui_secret_key").write_text("login-key\n")
     (tmp_path / "ci-run.json").write_text(json.dumps({
         "id": int(RUN_ID),
         "path": ".github/workflows/docker-image.yml",
@@ -74,6 +75,10 @@ db = sqlite3.connect(sys.argv[1]); db.execute(sys.argv[2]); db.commit(); db.clos
 if [ "$1" = exec ]; then
     # docker exec halowebui python3 -c CODE <container paths>: run it here, paths mapped.
     shift 2
+    if [ "$1" = sh ]; then
+        # the login-key check: its container paths are inside the script text
+        exec sh -c "$(printf '%s' "$3" | sed "s#/app/backend/data#$PWD/data#g")"
+    fi
     [ "${SNAPSHOT_FAILS:-}" = 1 ] && exit 1
     cmd=$1; shift
     for arg do
@@ -342,6 +347,26 @@ def test_too_little_disk_stops_before_anything_switches(host, tmp_path):
     assert not (tmp_path / "switches").exists()
     assert (tmp_path / "live").read_text().strip() == old
     assert not list((tmp_path / "backups" / "db").glob("webui-*"))
+
+
+def test_a_missing_login_key_stops_before_anything_changes(host, tmp_path, capfd):
+    (old, target, _), deploy = host
+    (tmp_path / "data" / ".webui_secret_key").unlink()
+    assert deploy(target).wait() == 1
+    assert "Login key not in the data volume" in capfd.readouterr().err
+    assert "pull -q" not in (tmp_path / "docker-calls").read_text()
+    assert not (tmp_path / "switches").exists()
+    assert not (tmp_path / "stops").exists()
+    assert not (tmp_path / "docker-compose.override.yaml").exists()
+    assert not (tmp_path / "backups").exists()
+    assert (tmp_path / "live").read_text().strip() == old
+
+
+def test_a_login_key_from_compose_is_enough(host, tmp_path):
+    (_, target, _), deploy = host
+    (tmp_path / "data" / ".webui_secret_key").unlink()
+    assert deploy(target, WEBUI_SECRET_KEY="from-compose").wait() == 0
+    assert (tmp_path / "live").read_text().strip() == target
 
 
 def test_a_failed_snapshot_stops_before_anything_switches(host, tmp_path):

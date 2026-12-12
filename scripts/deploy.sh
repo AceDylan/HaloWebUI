@@ -231,6 +231,15 @@ if "$verify" || { [ "$old_sha" = "$sha" ] && [ "$old_ref" = "$target" ]; }; then
     echo "health=healthy version=$sha digest=$digest (already live)"
     exit 0
 fi
+# The login key must survive the switch: a new container started without it signs
+# everyone out and cannot read two-factor secrets. Stop here, before anything changes,
+# unless compose passes the key or it sits in the data volume (one-time move: AGENTS.md).
+docker exec halowebui sh -c 'test -n "${WEBUI_SECRET_KEY:-}${WEBUI_JWT_SECRET_KEY:-}" ||
+    test -s /app/backend/data/.webui_secret_key' || {
+    echo "Login key not in the data volume (/app/backend/data/.webui_secret_key) and not set by compose;" >&2
+    echo "nothing was changed. Copy it first: docker exec halowebui sh -c 'umask 077 && test -s /app/backend/data/.webui_secret_key || cp /app/backend/.webui_secret_key /app/backend/data/.webui_secret_key'" >&2
+    exit 1
+}
 docker pull -q "$target"
 [ "$(version image "$target")" = "$sha" ] || { echo "VERSION MISMATCH before switch" >&2; exit 3; }
 id=$(docker image inspect --format '{{.Id}}' "$target")

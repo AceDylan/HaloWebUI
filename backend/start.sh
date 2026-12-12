@@ -30,17 +30,34 @@ else:
 PY
 fi
 
-KEY_FILE=.webui_secret_key
+# The secret key signs every login and encrypts two-factor secrets, so it has to
+# outlive the container: keep it in the data directory (the Docker volume), not in
+# the image's working directory, which a new container starts without.
+DATA_DIR_PATH="${DATA_DIR:-./data}"
+KEY_FILE="$DATA_DIR_PATH/.webui_secret_key"
+LEGACY_KEY_FILE=.webui_secret_key
 
 PORT="${PORT:-8080}"
 HOST="${HOST:-0.0.0.0}"
 if test "$WEBUI_SECRET_KEY $WEBUI_JWT_SECRET_KEY" = " "; then
   echo "Loading WEBUI_SECRET_KEY from file, not provided as an environment variable."
 
-  if ! [ -e "$KEY_FILE" ]; then
-    echo "Generating WEBUI_SECRET_KEY"
-    # Generate a random value to use as a WEBUI_SECRET_KEY in case the user didn't provide one.
-    echo $(head -c 12 /dev/random | base64) > "$KEY_FILE"
+  if ! [ -s "$KEY_FILE" ]; then
+    mkdir -p "$DATA_DIR_PATH"
+    if [ -s "$LEGACY_KEY_FILE" ]; then
+      echo "Moving WEBUI_SECRET_KEY from $LEGACY_KEY_FILE to $KEY_FILE"
+      (umask 077 && cp "$LEGACY_KEY_FILE" "$KEY_FILE") || exit 1
+    elif [ -e "$DATA_DIR_PATH/webui.db" ]; then
+      # An existing install lost its key: a new one would sign everyone out and leave
+      # two-factor secrets unreadable. Stop instead of doing that silently.
+      echo "ERROR: $DATA_DIR_PATH/webui.db exists but $KEY_FILE is missing and WEBUI_SECRET_KEY is not set." >&2
+      echo "Put the previous key in $KEY_FILE or set WEBUI_SECRET_KEY. To start over with a new key on purpose, create $KEY_FILE yourself." >&2
+      exit 1
+    else
+      echo "Generating WEBUI_SECRET_KEY"
+      # Generate a random value to use as a WEBUI_SECRET_KEY in case the user didn't provide one.
+      (umask 077 && echo $(head -c 12 /dev/random | base64) > "$KEY_FILE") || exit 1
+    fi
   fi
 
   echo "Loading WEBUI_SECRET_KEY from $KEY_FILE"

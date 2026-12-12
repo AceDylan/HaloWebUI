@@ -40,7 +40,7 @@
 			key: 'USER_AGENT_GEMINI',
 			label: 'Gemini',
 			hint: 'gemini*',
-			placeholder: 'GeminiCLI-tui/0.46.0/gemini-3.1-pro-preview (win32; x64; terminal)'
+			placeholder: 'GeminiCLI-tui/0.46.0 (win32; x64; terminal)'
 		}
 	];
 

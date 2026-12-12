@@ -1410,7 +1410,7 @@ DEFAULT_USER_AGENT_CLAUDE = "claude-cli/2.1.170 (external, cli)"
 DEFAULT_USER_AGENT_GPT = (
     "codex_vscode/0.140.0-alpha.2 (Windows 10.0.26100; x86_64) unknown (VS Code; 26.609.30741)"
 )
-DEFAULT_USER_AGENT_GEMINI = "GeminiCLI-tui/0.46.0/gemini-3.1-pro-preview (win32; x64; terminal)"
+DEFAULT_USER_AGENT_GEMINI = "GeminiCLI-tui/0.46.0 (win32; x64; terminal)"
 
 USER_AGENT_CLAUDE = PersistentConfig(
     "USER_AGENT_CLAUDE",

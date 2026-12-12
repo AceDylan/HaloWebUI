@@ -1,14 +1,15 @@
-fastapi==0.115.7
+fastapi==0.168.0
+starlette==1.10.0
 uvicorn[standard]==0.34.0
 pydantic==2.10.6
-python-multipart==0.0.20
+python-multipart==0.0.34
 
-python-socketio==5.13.0
+python-socketio==5.19.0
 python-jose==3.4.0
 passlib[bcrypt]==1.7.4
 
 requests==2.32.3
-aiohttp==3.11.11
+aiohttp==3.14.5
 async-timeout
 aiocache
 aiofiles
@@ -50,7 +51,7 @@ beautifulsoup4
 chardet==5.2.0
 brotli==1.1.0
 ftfy==6.2.3
-pypdf==4.3.1
+pypdf==6.21.4
 fpdf2==2.8.2
 pymdown-extensions==10.14.2
 docx2txt==0.8

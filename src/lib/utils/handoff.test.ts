@@ -25,6 +25,15 @@ const memory = () => {
 };
 
 describe('handOff / takeHandoff', () => {
+	it.each(['chat','studio','video'] as const)('takes a private file once in %s, only for its owner', to=>{
+		const storage=memory();
+		const entry={to,ownerId:'mine',files:[{id:'pic-1',name:'海边.png',type:'image' as const}]};
+		expect(handOff(storage,entry)).toBe(true);
+		expect(takeHandoff(storage,to,{ownerId:'other'})).toBeNull();
+		expect(handOff(storage,entry)).toBe(true);
+		expect(takeHandoff(storage,to,{ownerId:'mine'})?.files).toEqual(entry.files);
+		expect(takeHandoff(storage,to,{ownerId:'mine'})).toBeNull();
+	});
 	it('carries the draft, the models, the files and where it came from, once', () => {
 		const store = memory();
 		expect(

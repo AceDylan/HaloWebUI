@@ -428,9 +428,13 @@
 			{#if core}
 				<div class="halo-orbit__caption" style="top: {frame.coreY + frame.core / 2}px">
 					<div class="halo-orbit__core-tag halo-rise" style="--i: 1" aria-hidden="true">
-						<span class="halo-orbit__name" data-name={core.name} use:decode={core.name}></span>
+						{#if shows}
+							<span class="halo-orbit__name" data-name={core.name} use:decode={core.name}></span>
+						{:else}
+							<span class="halo-orbit__name">点击选择模型</span>
+						{/if}
 						<span class="halo-orbit__meta">
-							<span class="halo-orbit__kind">{KIND_LABEL[core.kind]}</span>
+							<span class="halo-orbit__kind">{shows ? KIND_LABEL[core.kind] : core.name}</span>
 							{#if core.connection}
 								<span class="halo-chip halo-orbit__conn">{core.connection}</span>
 							{/if}

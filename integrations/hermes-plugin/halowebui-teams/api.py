@@ -805,6 +805,15 @@ def install(app: Any, adapter: Any) -> None:
     router = app.router
     base = "/v1/halo-teams"
     _install_voice(router, base, adapter)
+
+    async def resend_job(request):
+        from .gateway_ctl import _runner
+        from .job_redelivery import redeliver
+
+        result = await asyncio.to_thread(redeliver, await _body(request), _runner().adapters, asyncio.get_running_loop())
+        return _json_response(result)
+
+    router.add_post(base + "/job-redelivery", _wrap(adapter, resend_job))
     router.add_get(base + "/meta", _wrap(adapter, _meta))
     router.add_post(base + "/runners/check", _wrap(adapter, _runners_check))
     router.add_get(base + "/agy-prefs", _wrap(adapter, _agy_prefs_get))

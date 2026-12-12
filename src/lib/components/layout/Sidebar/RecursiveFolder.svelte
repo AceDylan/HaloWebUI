@@ -342,6 +342,7 @@
 						on:instructions={() => {
 							showInstructions = true;
 						}}
+						on:space={()=>goto('/workspace/files?tab=projects&folder='+encodeURIComponent(folderId))}
 						on:newChat={newChatHere}
 					>
 						<button

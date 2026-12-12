@@ -13,6 +13,7 @@ vi.mock('$app/navigation', () => nav);
 
 const api = vi.hoisted(() => ({
 	getTaskInbox: vi.fn(),
+	restoreHidden: vi.fn(), markHermesChatRead:vi.fn(),
 	importHermesSession: vi.fn(),
 	actOnTaskInboxItem: vi.fn(),
 	stopHermesBackgroundRunner: vi.fn()
@@ -90,6 +91,22 @@ describe('TaskInboxModal', () => {
 		await until(() => !more());
 		expect(document.body.textContent).toContain('older');
 		expect(api.getTaskInbox.mock.calls.map((call: unknown[]) => call[2])).toEqual([1, 2, 2]);
+	});
+
+	it('filters failed rows and can restore a hidden task without stopping it',async()=>{
+		const row=(id:string,status:string)=>({id,title:id,status,bucket:'ended',source:'web',kind:'team',status_label:status});
+		api.getTaskInbox.mockResolvedValue({days:7,attention:[],running:[],ended:[row('broken','failed'),row('normal','done')],hidden:[row('private-task','done')]});
+		await mount();
+		await until(()=>document.body.textContent?.includes('normal')===true);
+		const click=(label:string)=>Array.from(document.querySelectorAll('button')).find(b=>b.textContent?.includes(label))!.click();
+		click('只看失败');
+		await tick();
+		expect(document.body.textContent).not.toContain('normal');
+		expect(document.body.textContent).toContain('broken');
+		click('已隐藏');
+		await tick(); click('恢复');
+		await until(()=>api.restoreHidden.mock.calls.length===1);
+		expect(api.restoreHidden.mock.calls[0][1].id).toBe('private-task');
 	});
 
 	it('auto-selects attention tab, shows explicit recovery cues, and imports Telegram sessions on click', async () => {

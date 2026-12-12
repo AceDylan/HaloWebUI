@@ -131,7 +131,8 @@ export const libraryDestinations = (
 			match: ['/workspace/schedules'],
 			// members: their own 协作定时, so only where 协作 itself is open to them
 			show: admin || (!!config?.features?.enable_agent_teams && canUseHermes(config, user, models))
-		}
+		},
+		{ key:'files', href:'/workspace/files', label:'文件', title:'文件：我的文件、项目与常用模板', match:['/workspace/files'], show:true }
 	]);
 };
 

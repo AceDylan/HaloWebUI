@@ -1,0 +1,73 @@
+import { WEBUI_API_BASE_URL } from '$lib/constants';
+import { parseJsonResponse } from './response';
+import type { HandoffFile } from '$lib/utils/handoff';
+
+export type WorkKind = 'chat' | 'template' | 'project' | 'video' | 'studio' | 'teams';
+export const saved = (kind: WorkKind) => personal<SavedWork[]>('saved/' + kind);
+export const saveWork = (
+	kind: WorkKind,
+	key: string,
+	value: Partial<SavedWork>,
+	expected: string | null
+) =>
+	personal<{ revision: string }>('saved/' + kind + '/' + encodeURIComponent(key), 'PUT', {
+		value,
+		expected
+	});
+export const removeWork = (kind: WorkKind, row: SavedWork) =>
+	personal<boolean>(
+		'saved/' +
+			kind +
+			'/' +
+			encodeURIComponent(row.id) +
+			'?revision=' +
+			encodeURIComponent(row.revision),
+		'DELETE'
+	);
+
+export type PersonalFile = {
+	id: string;
+	name: string;
+	original: string;
+	size: number | null;
+	mime: string;
+	favorite: boolean;
+	generated: boolean;
+	chat: string | null;
+	created: number;
+};
+export type Library = { items: PersonalFile[]; bytes: number; total: number };
+export type SavedWork = {
+	id: string;
+	title: string;
+	revision: string;
+	text: string;
+	files: string[];
+	attachments: PersonalFile[];
+	dispatch: string;
+	models: string[];
+	origin: string;
+	directory: string;
+	delivery: string;
+	device: string;
+	at: number;
+};
+export const asAttachment = (f: PersonalFile): HandoffFile => ({
+	id: f.id,
+	name: f.original,
+	type: f.mime.startsWith('image/') ? 'image' : 'file'
+});
+export const personal = async <T>(path: string, method = 'GET', body?: unknown) => {
+	const token = localStorage.token;
+	const response = await fetch(WEBUI_API_BASE_URL + '/personal/' + path, {
+		method,
+		headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+		cache: 'no-store',
+		body: body ? JSON.stringify(body) : undefined
+	});
+	const result = await parseJsonResponse<T>(response);
+	if (token !== localStorage.token) throw new Error('账号已变更，请刷新');
+	return result;
+};
+export const library = (q: string, params: Record<string, string> = {}) =>
+	personal<Library>('files?' + new URLSearchParams({ q, ...params }));

@@ -491,6 +491,16 @@
 	};
 	let resultsSectionElement: HTMLElement | null = null;
 
+	let linkedImage = '';
+	function revealLinkedImage(id:string, rows:GalleryImage[]) {
+		const found = rows.find(image => image.id === id);
+		if (!found) return;
+		previewSrc = found.url;
+		previewAlt = found.prompt;
+		previewOpen = true;
+		linkedImage = '';
+	}
+	$: if (linkedImage && activeTab === 'gallery') revealLinkedImage(linkedImage, galleryImages);
 	let previewOpen = false;
 	let previewSrc = '';
 	let previewAlt = '';
@@ -2437,6 +2447,11 @@
 			requested === 'history'
 		) {
 			activeTab = requested;
+			linkedImage=to.url.searchParams.get('item')??'';
+			if (requested === 'gallery' && to.url.searchParams.has('q')) {
+				gallerySortBy = 'recent';
+				gallerySearchQuery = to.url.searchParams.get('q') ?? '';
+			}
 		}
 	});
 
@@ -2459,6 +2474,8 @@
 			requestedTab === 'history'
 		) {
 			activeTab = requestedTab;
+			linkedImage=new URLSearchParams(window.location.search).get('item')??'';
+			if (requestedTab === 'gallery') gallerySearchQuery = new URLSearchParams(window.location.search).get('q') ?? '';
 		}
 		// "Open in the image studio" from a chat: the image becomes a reference and the
 		// prompt that made it is filled in. The address is cleaned so a reload does not
@@ -2476,7 +2493,7 @@
 			}
 		}
 		// 「交给… 生图工作台」 from a chat's + menu: the draft is the prompt, its images references.
-		const incoming = takeHandoff(typeof sessionStorage === 'undefined' ? null : sessionStorage, 'studio');
+		const incoming = takeHandoff(typeof sessionStorage === 'undefined' ? null : sessionStorage, 'studio', { ownerId: pageOwner });
 		if (incoming) {
 			for (const f of incoming.files.filter((f) => f.type === 'image')) {
 				addReferenceUrl(`${WEBUI_API_BASE_URL}/files/${f.id}/content`);

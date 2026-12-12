@@ -26,6 +26,10 @@ vi.mock('$lib/apis/notes', () => ({ searchNotes: workspaceApi.searchNotes }));
 const bookmarksApi = vi.hoisted(() => ({ getBookmarks: vi.fn(async () => [] as any[]), searchBookmarks: vi.fn(async () => [] as { id: string; chat_id: string; message_id: string; chat_title: string }[]) }));
 vi.mock('$lib/apis/bookmarks', () => bookmarksApi);
 
+vi.mock('$lib/apis/personal',()=>({library:async(q:string)=>({items:q==='报告'?[{id:'file123',name:'报告.pdf'}]:[]})}));
+vi.mock('$lib/apis/teams',()=>({listTeams:async()=>({teams:[]})}));
+vi.mock('$lib/apis/image-studio',()=>({getImageStudioItemPage:async()=>({items:[]})}));
+
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const until = async (check: () => boolean, ms = 10000) => {
 	const end = Date.now() + ms;
@@ -107,6 +111,14 @@ const ids = () =>
 	Array.from(target.querySelectorAll('[data-command-palette-item]')).map((el: any) =>
 		el.getAttribute('data-command-palette-item')
 	);
+
+it('opens an owned file by id and keeps its search term', async()=>{
+	await type('报告');
+	await until(()=>ids().includes('file:file123'));
+	target.querySelector('[data-command-palette-item="file:file123"]').click();
+	await until(()=>nav.goto.mock.calls.length>0);
+	expect(nav.goto).toHaveBeenCalledWith('/workspace/files?q='+encodeURIComponent('报告')+'&item=file123');
+});
 
 it('opens the selected finished video, note or saved reply from the same query', async () => {
 	workspaceApi.getVideoPage.mockResolvedValue({ items: [{ id: 'v1', chatTitle: '项目成片', name: 'clip.mp4' }] });

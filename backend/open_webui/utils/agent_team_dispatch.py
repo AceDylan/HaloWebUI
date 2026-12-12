@@ -241,6 +241,8 @@ async def run_team_dispatch(
                             meta["runner_prefs"] = dict(work[2])
                     if inputs:
                         meta["inputs"] = inputs
+                    from open_webui.utils.agent_teams import set_delivery_policy
+                    set_delivery_policy(meta, ask or goal or "")
                     full_goal = with_goal_notes(goal or "处理附带的文件", user, ask, GOAL_MAX_CHARS)
                     team, created = AgentTeams.claim_dispatch(user.id, chat_id, message_id, full_goal, title, meta)
                     if created:

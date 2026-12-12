@@ -223,6 +223,9 @@ async def _plan_job(team: AgentTeamModel, target: HermesTarget, feedback: str, p
             "runner_prefs": meta.get("runner_prefs") or {},
             **({"work_preset": meta["work_preset"]} if meta.get("work_preset") else {}),
         }
+        if meta.get("delivery_policy") == "analysis":
+            request_body.update(workflow="auto", goal="仅分析，禁止修改仓库或发布，repo_change 必须为 false。\n" + team.goal)
+            request_body.pop("work_preset", None)
         library = await plan_library(team, access) if access is not None else None
         if library is not None:
             request_body["library"] = library
@@ -385,6 +388,19 @@ def plan_draws(plan: Optional[dict]) -> bool:
     return any(isinstance(m, dict) and m.get("kind") == "image" for m in (plan or {}).get("members") or [])
 
 
+def set_delivery_policy(meta: dict, goal: str, policy: str = "") -> None:
+    """One explicit selection. Never infer authorization from a passing mention in the goal."""
+    if not policy:
+        for marker, choice in (("【仅分析】", "analysis"), ("【手动发布】", "manual"), ("【自动发布】", "auto")):
+            if goal.lstrip().startswith(marker):
+                policy = choice
+                break
+    if policy in ("analysis", "manual", "auto"):
+        meta["delivery_policy"] = policy
+        if policy != "auto":
+            meta["auto_deploy"] = False
+
+
 def ships_itself(plan: dict) -> bool:
     """A project team pushes and deploys what it changed once it is done; one the lead judged an
     analysis only (``repo_change`` false) has nothing to ship."""
@@ -396,6 +412,8 @@ def auto_deploys(plan: dict, meta: Optional[dict]) -> bool:
     """Whether the team pushes and deploys on its own: the user's switch once set (the 自动部署
     toggle, or asked for when the team was made), else whether the plan ships itself."""
     meta = meta or {}
+    if meta.get("delivery_policy") == "analysis":
+        return False
     return bool(meta["auto_deploy"]) if "auto_deploy" in meta else ships_itself(plan)
 
 
@@ -407,6 +425,11 @@ async def start_team(team: AgentTeamModel, target: HermesTarget,
     the plan's assistants are not looked at — Hermes uses its template catalog as before)."""
     if not team.plan:
         raise TeamsError(409, "还没有可批准的计划")
+    if (team.meta or {}).get("delivery_policy") == "analysis" and (
+        team.plan.get("workflow") == "work" or team.plan.get("repo_change") is True
+        or (team.plan.get("project") and team.plan.get("repo_change") is not False)
+    ):
+        raise TeamsError(409, "与仅分析范围冲突，请重新规划只读任务")
     starting = AgentTeams.update(team.id, team.user_id, expect_status=("plan_ready", "start_failed"),
                                  expect_plan_revision=(team.meta or {}).get("tg_plan_revision"), status="starting", error=None,
                                  meta_patch={"input_receipt": None, "input_receipt_key": None} if team_inputs(team) else None)
@@ -986,6 +1009,7 @@ def public_team(team: AgentTeamModel, *, with_plan: bool = True) -> dict:
     plan = data.get("plan") or {}
     project = plan.get("project") if isinstance(plan.get("project"), dict) else None
     data["vault_mode"] = team_vault_mode(meta)
+    data["delivery_policy"] = meta.get("delivery_policy")
     data["auto_start"] = bool(meta.get("auto_start"))
     data["auto_deploy"] = auto_deploys(plan, meta)
     # A /work goal that named no project is planned free-form in a fresh directory (Hermes marks the

@@ -1,13 +1,17 @@
 <script lang="ts">
 	// 有什么新变化, for family members (admins get the full changelog instead): the newest entry of
 	// family-news.ts, shown once per account after an update. Closing it marks it seen.
-	import { user } from '$lib/stores';
+	import { libraryDestinations, knownModels } from '$lib/utils/destinations';
+	import { user, config, models, modelsStatus } from '$lib/stores';
 	import { latestFamilyNews, markFamilyNewsSeen } from '$lib/utils/family-news';
 	import Modal from './common/Modal.svelte';
 
 	export let show = false;
 
 	const news = latestFamilyNews();
+	$: allowed = new Set(libraryDestinations($config, $user, knownModels($models, $modelsStatus)).map(d => d.key));
+	$: updates = news?.items.filter(line => (!line.startsWith('视频') || allowed.has('video')) &&
+		(!line.startsWith('定时') || allowed.has('schedules'))) ?? [];
 
 	const close = () => {
 		if (news) markFamilyNewsSeen(typeof localStorage === 'undefined' ? null : localStorage, $user?.id, news.id);
@@ -29,7 +33,7 @@
 			<div class="text-lg font-semibold text-gray-900 dark:text-white">有什么新变化</div>
 			<div class="mt-0.5 text-xs text-gray-500 dark:text-gray-400">{news.title}</div>
 			<ul class="mt-4 space-y-2 text-sm leading-6">
-				{#each news.items as item}
+				{#each updates as item}
 					<li class="flex gap-2"><span class="text-gray-400" aria-hidden="true">·</span><span>{item}</span></li>
 				{/each}
 			</ul>

@@ -46,7 +46,7 @@ SWEEP_SECONDS = 60
 PREVIOUS_CHECK_SECONDS = 4  # only on a due occurrence, never let an offline owner stall the sweep
 TIME_RE = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
 # The settings of the source team a new run keeps (see utils/agent_teams.py _start).
-_KEPT_META = ("lead_model", "project", "assistants", "inputs", "auto_deploy", "workflow", "work_preset", "runner_prefs", "vault_mode")
+_KEPT_META = ("lead_model", "project", "assistants", "inputs", "auto_deploy", "delivery_policy", "workflow", "work_preset", "runner_prefs", "vault_mode")
 
 
 # --- 再来一次 -------------------------------------------------------------------------------------

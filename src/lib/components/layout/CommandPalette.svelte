@@ -4,6 +4,9 @@
 	import { toast } from 'svelte-sonner';
 	import { formatError } from '$lib/utils/format-error';
 
+	import { library } from '$lib/apis/personal';
+	import { getImageStudioItemPage } from '$lib/apis/image-studio';
+	import { listTeams } from '$lib/apis/teams';
 	import { getVideoPage } from '$lib/apis/video-studio';
 	import { searchNotes } from '$lib/apis/notes';
 	import { searchBookmarks } from '$lib/apis/bookmarks';
@@ -46,15 +49,16 @@
 	 */
 
 	let query = '';
+	let scope = '';
 	let index = 0;
 	let input: HTMLInputElement | null = null;
 	let hits: PaletteChat[] | null = null;
-	const sources = ['chats', 'hermes', 'videos', 'notes', 'bookmarks'] as const;
-	const sourceLabel = { chats: '对话', hermes: '其他端会话', videos: '成片', notes: '工作区笔记', bookmarks: '收藏的回复' };
+	const sources = ['chats', 'hermes', 'videos', 'notes', 'bookmarks', 'files', 'images', 'teams'] as const;
+	const sourceLabel = { files:'文件', images:'图片', teams:'协作任务', chats: '对话', hermes: '其他端会话', videos: '成片', notes: '工作区笔记', bookmarks: '收藏的回复' };
 	type Source = typeof sources[number];
 	type State = 'idle' | 'loading' | 'ready' | 'failed';
 	const states = (state: State): Record<Source, State> => ({
-		chats: state, hermes: state, videos: state, notes: state, bookmarks: state
+		images: state, files: state, teams: state, chats: state, hermes: state, videos: state, notes: state, bookmarks: state
 	});
 	let sourceState = states('idle');
 	let workspaceHits: Partial<Record<Source, PaletteItem[]>> = {};
@@ -84,6 +88,7 @@
 	$: if ($showCommandPalette) void opened();
 	const opened = async () => {
 		query = '';
+		scope = '';
 		hits = null;
 		remoteSessions = null;
 		importingSessionId = null;
@@ -115,6 +120,22 @@
 				if (seq !== searchSeq) return;
 				if (!Array.isArray(found)) throw new Error('Invalid search response');
 				hits = found;
+			 } else if (source === 'files') {
+				const { items } = await library(q,{limit:'6'});
+				if(seq!==searchSeq) return;
+				workspaceHits.files=items.map(f=>({id:'file:'+f.id, section:'文件', label:f.name,
+					hint:f.mime,href:'/workspace/files?q='+encodeURIComponent(q)+'&item='+encodeURIComponent(f.id)}));
+			} else if (source === 'images') {
+				const { items } = await getImageStudioItemPage(localStorage.token,'gallery',{q,limit:6});
+				if(seq!==searchSeq) return;
+				workspaceHits.images=items.map(i=>({id:'image:'+i.id,section:'图片',
+					label:String(i.data.title || i.data.prompt || '图库图片').slice(0,100),
+					hint:String(i.data.model || ''),href:'/workspace/images?tab=gallery&q='+encodeURIComponent(q)+'&item='+encodeURIComponent(i.id)}));
+			} else if (source === 'teams') {
+				const { teams } = await listTeams(localStorage.token,{q,limit:6});
+				if(seq!==searchSeq) return;
+				workspaceHits.teams=teams.map(t=>({id:'team:'+t.id,section:'协作任务',label:t.title||t.goal,
+					hint:t.goal,href:'/teams/'+encodeURIComponent(t.id)}));
 			} else if (source === 'videos' || source === 'notes' || source === 'bookmarks') {
 				let rows: PaletteItem[];
 				if (source === 'videos') {
@@ -170,7 +191,12 @@
 		const seq = searchSeq;
 		searchTimer = setTimeout(() => {
 			searchTimer = null;
-			for (const source of sources) void loadSource(source, q, seq);
+			const available = paletteDestinations($config, $user, knownModels($models, $modelsStatus));
+			for (const source of sources) {
+				const key = source==='images'?'studio':source==='teams'?'teams':source==='videos'?'video':'';
+				if(key && !available.some(d=>d.key===key)) sourceState[source]='ready';
+				else void loadSource(source, q, seq);
+			}
 		}, 200);
 	};
 	$: search(query, $showCommandPalette, $user?.id);
@@ -184,7 +210,9 @@
 		remoteSessions,
 		models: ($models ?? []) as any[],
 		bookmarks: $bookmarksState === 'some'
-	}).concat(workspaceHits.videos ?? [], workspaceHits.notes ?? [], workspaceHits.bookmarks ?? []);
+	}).concat(workspaceHits.videos ?? [], workspaceHits.notes ?? [], workspaceHits.bookmarks ?? [],
+		workspaceHits.files ?? [], workspaceHits.images ?? [], workspaceHits.teams ?? [])
+		.filter(item => !scope || !query.trim() || item.section === scope);
 	$: loadingSources = sources.filter((source) => sourceState[source] === 'loading');
 	$: if (index >= items.length) index = Math.max(0, items.length - 1);
 
@@ -240,6 +268,9 @@
 	};
 
 	const iconOf = (item: PaletteItem) => {
+		if(item.section==='图片') return 'studio';
+		if(item.section==='文件') return 'files';
+		if(item.section==='协作任务') return 'teams';
 		if (item.section === '对话') return item.kind === 'discuss' || item.kind === 'discuss_dispatch' ? 'discuss' : 'chat';
 		if (item.section === '成片') return 'video';
 		if (item.section === '工作区笔记') return 'notes';
@@ -274,7 +305,7 @@
 					bind:value={query}
 					on:keydown={onKeydown}
 					class="min-w-0 flex-1 bg-transparent text-[15px] text-gray-900 outline-hidden placeholder:text-gray-400 dark:text-gray-100"
-					placeholder="搜对话、成片、笔记、收藏，或跳转页面…"
+					placeholder="搜对话、文件、图片、视频、任务、笔记…"
 					role="combobox"
 					aria-expanded="true"
 					aria-controls="command-palette-list"
@@ -285,6 +316,14 @@
 				/>
 				<kbd class="hidden rounded border border-gray-200 px-1.5 text-2xs text-gray-400 sm:inline dark:border-gray-700">Esc</kbd>
 			</div>
+			{#if query.trim()}
+				<div class="flex gap-1 overflow-x-auto shrink-0 px-3 py-1.5" aria-label="搜索范围">
+					{#each ['', ...Object.values(sourceLabel)] as section}
+						<button type="button" class="shrink-0 rounded-full px-2 py-1 text-xs {scope===section?'bg-sky-100 text-sky-800':'text-gray-500 dark:text-gray-300'}"
+							aria-pressed={scope===section} on:click={()=>{scope=section;index=0;input?.focus()}}>{section||'全部'}</button>
+					{/each}
+				</div>
+			{/if}
 			<ul
 				id="command-palette-list"
 				class="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 py-2"

@@ -37,7 +37,8 @@
 	// The other pages (助手, 提示词, and the unused ones still open by URL) are reached from the
 	// sidebar: each shows its own name, there is no "workspace" around them any more.
 	$: activeTab = getActiveWorkspaceTab($page.url.pathname);
-	$: pageName = studio
+	$: personal = $page.url.pathname === '/workspace/files';
+	$: pageName = personal ? '我的文件与项目' : studio
 		? '生图工作台'
 		: videoStudio
 			? '视频工作台'
@@ -122,7 +123,7 @@
 							data-video-hero
 						/>
 					</div>
-				{:else}
+				{:else if !personal}
 					<WorkspaceHero {activeTab} />
 				{/if}
 				<div data-halo-layer="2" class="flex-1 min-h-0">

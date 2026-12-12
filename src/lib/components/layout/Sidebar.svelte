@@ -78,6 +78,7 @@
 	import FolderOpen from '../icons/FolderOpen.svelte';
 	import SidebarTeamsLink from './Sidebar/SidebarTeamsLink.svelte';
 	import SidebarLibrary from './Sidebar/SidebarLibrary.svelte';
+	import { libraryDestinations, teamsDestination, knownModels } from '$lib/utils/destinations';
 	import { CHAT_LIST_KINDS, chatListKind, type ChatListKind } from '$lib/utils/chat-kind';
 	import LazyModal from '$lib/components/common/LazyModal.svelte';
 	import { lazy } from '$lib/utils/lazy-load';
@@ -317,9 +318,12 @@
 	// lists one kind across folders and pinned chats (GET /chats/?kind=), so the folders and pinned
 	// sections step aside as they do for a search. A search or an assistant's chats are lists of
 	// their own: the chips are hidden and the filter waits until they are gone. Memory only.
-	$: kindChips = CHAT_LIST_KINDS.filter(
-		(chip) => chip.key !== 'team' || !!$config?.features?.enable_agent_teams
-	);
+	$: availableModels = knownModels($models, $modelsStatus);
+	$: libraryKeys = new Set(libraryDestinations($config, $user, availableModels).map(item => item.key));
+	$: kindChips = CHAT_LIST_KINDS.filter(({key}) =>
+		key === $chatListKind || ($chats as {kind?:string}[] | null)?.some(row => row.kind === key) ||
+		(key === 'team' ? !!teamsDestination($config, $user, availableModels) :
+		 libraryKeys.has(key === 'image' ? 'studio' : key)));
 	$: showKindChips = !search && !$selectedAssistantScene;
 	$: listKind = showKindChips ? $chatListKind : null;
 	// a flat list of results: no channels, assistants, folders, running or pinned sections
@@ -1102,20 +1106,24 @@
 					<span class="halo-wordmark">Halo<span>WebUI</span></span>
 				</a>
 				<div class="flex items-center gap-1">
+					<button type="button" class={headerIconButtonClass} aria-label="全局搜索" title="全局搜索"
+						data-sidebar-global on:click={() => { peek = false; showCommandPalette.set(true); }}>
+						<Search className="size-[18px]" strokeWidth="2" />
+					</button>
 					{#if layout.compactExpanded}
-						<Tooltip content={$i18n.t('Search')}>
+						<Tooltip content="筛选对话">
 							<button
 								type="button"
 								class="{headerIconButtonClass} {showSearchInput
 									? 'bg-[var(--sb-row-hover)] text-gray-900 dark:text-white'
 									: ''}"
 								on:click={toggleSearchInput}
-								aria-label={$i18n.t('Search')}
+								aria-label="筛选对话"
 								aria-expanded={showSearchInput}
 								aria-pressed={showSearchInput}
 								data-sidebar-search-toggle
 							>
-								<Search className="size-[18px]" strokeWidth="2" />
+								<svg class="size-[18px]" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M2 5h16M5 10h10M8 15h4"/></svg>
 							</button>
 						</Tooltip>
 					{/if}
@@ -1320,7 +1328,7 @@
 							searchExpanded = false;
 						}
 					}}
-					placeholder={$i18n.t('Search')}
+					placeholder="筛选对话"
 					showClearButton={true}
 				/>
 			</div>

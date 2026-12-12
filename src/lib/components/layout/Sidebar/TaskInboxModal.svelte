@@ -15,7 +15,7 @@
 		showSidebar
 	} from '$lib/stores';
 	import {
-		getTaskInbox,
+		getTaskInbox, markHermesChatRead, restoreHidden,
 		importHermesSession,
 		actOnTaskInboxItem,
 		type TaskInboxAction,
@@ -99,6 +99,28 @@
 	});
 
 	let endedPage = 1;
+	let days = 7;
+	let keyword = '';
+	let failedOnly = false;
+	let hiddenOnly = false;
+	let saving = false;
+	const updateInbox = async (restore?:TaskInboxItem) => {
+		if(saving) return;
+		const epoch=modalEpoch, token=localStorage.token;
+		saving=true;
+		try {
+			if(restore) await restoreHidden(token,restore);
+			else for (const item of visibleItems.filter(i=>i.unread && i.chat_id)) {
+				if(epoch!==modalEpoch || token!==localStorage.token) return;
+				await markHermesChatRead(token,item.chat_id!);
+			}
+			refreshHermesActivitySoon();
+		} catch(e) { toast.error(formatError(e)); }
+		finally {
+			saving=false;
+			if(show && epoch===modalEpoch) void load();
+		}
+	};
 	let pageError = false;
 	const load = async (autoPickTab = false, page = endedPage) => {
 		const seq = ++requestSeq;
@@ -106,7 +128,7 @@
 		pageError = false;
 		error = '';
 		try {
-			const data = await getTaskInbox(localStorage.token, 7, page);
+			const data = await getTaskInbox(localStorage.token, days, page);
 			if (seq !== requestSeq) return;
 			endedPage = page;
 			inbox = data;
@@ -135,6 +157,7 @@
 		loaded = true;
 		endedPage = 1;
 		tabPickedManually = false;
+		keyword = ''; hiddenOnly = failedOnly = false;
 		sourceFilter = 'all';
 		void load(true);
 	}
@@ -182,8 +205,10 @@
 	$: attentionItems = filterSource(inbox?.attention ?? [], sourceFilter);
 	$: runningItems = filterSource(inbox?.running ?? [], sourceFilter);
 	$: endedItems = filterSource(inbox?.ended ?? [], sourceFilter);
-	$: visibleItems =
+	$: bucketItems = hiddenOnly ? filterSource(inbox?.hidden ?? [], sourceFilter) :
 		tab === 'attention' ? attentionItems : tab === 'running' ? runningItems : endedItems;
+	$: visibleItems = bucketItems.filter(i => (!failedOnly || i.status === 'failed') &&
+		[i.title,i.summary,i.activity,i.status_label,KIND_LABEL[i.kind]].join(' ').toLowerCase().includes(keyword.trim().toLowerCase()));
 
 	const when = (ts: number) => {
 		if (!ts) return '';
@@ -287,7 +312,7 @@
 					const drop = (list: TaskInboxItem[]) => list.filter((entry) =>
 						entry.id !== item.id && !(item.run_id && entry.run_id === item.run_id));
 					const attention = drop(inbox.attention), running = drop(inbox.running), ended = drop(inbox.ended);
-					inbox = { ...inbox, attention, running, ended,
+					inbox = { ...inbox, attention, running, ended, hidden:[item,...(inbox.hidden??[])],
 						counts: { attention: attention.length, running: running.length, ended: ended.length } };
 				}
 				toast.success('仅从收件箱隐藏，未停止任务');
@@ -321,7 +346,7 @@
 			<div class="min-w-0">
 				<div class="text-base font-semibold text-gray-900 dark:text-gray-100">任务收件箱</div>
 				<div class="text-xs text-gray-500 dark:text-gray-400">
-					汇总最近 7 天网页各工作台与 Telegram / QQ 的待处理、进行中与已结束任务
+					汇总最近 {days} 天网页各工作台与 Telegram / QQ 的待处理、进行中与已结束任务
 				</div>
 			</div>
 			<div class="flex shrink-0 items-center gap-1.5">
@@ -347,6 +372,18 @@
 			</div>
 		</div>
 
+		<div class="flex flex-wrap items-center gap-2 px-5 pb-2 text-xs dark:text-gray-200">
+			<input type="search" bind:value={keyword} placeholder="在已加载任务中搜索" class="min-w-0 flex-1 rounded-lg bg-gray-100 px-2 py-2 dark:bg-gray-800"/>
+			<select class="bg-transparent" aria-label="查询范围" bind:value={days} disabled={loading}
+				on:change={(e)=>{days=Number(e.currentTarget.value); inbox=null; endedPage=1; void load(false,1)}}>
+				<option value={7}>7 天</option><option value={30}>30 天</option>
+			</select>
+			<button class="py-2" aria-pressed={failedOnly} on:click={()=>{tab='ended';tabPickedManually=true;hiddenOnly=false;failedOnly=!failedOnly}}>{failedOnly?'✓ ':''}只看失败</button>
+			<button class="py-2" aria-pressed={hiddenOnly} on:click={()=>{hiddenOnly=!hiddenOnly;failedOnly=false}}>{hiddenOnly?'✓ ':''}已隐藏 {inbox?.hidden?.length??0}</button>
+			{#if !hiddenOnly && visibleItems.some(i=>i.unread && i.chat_id)}
+				<button disabled={saving} on:click={()=>updateInbox()}>本页标为已读</button>
+			{/if}
+		</div>
 		<!-- Bucket tabs -->
 		<div class="flex flex-wrap items-center gap-1.5 px-5 pb-2">
 			<button
@@ -359,7 +396,7 @@
 				data-halo-task-inbox-tab="attention"
 				on:click={() => {
 					tab = 'attention';
-					tabPickedManually = true;
+					tabPickedManually = true; hiddenOnly = failedOnly = false;
 				}}
 			>
 				<span>等我处理</span>
@@ -381,7 +418,7 @@
 				data-halo-task-inbox-tab="running"
 				on:click={() => {
 					tab = 'running';
-					tabPickedManually = true;
+					tabPickedManually = true; hiddenOnly = failedOnly = false;
 				}}
 			>
 				<span>进行中</span>
@@ -402,7 +439,7 @@
 				data-halo-task-inbox-tab="ended"
 				on:click={() => {
 					tab = 'ended';
-					tabPickedManually = true;
+					tabPickedManually = true; hiddenOnly = failedOnly = false;
 				}}
 			>
 				<span>已结束</span>
@@ -472,14 +509,14 @@
 				</div>
 			{:else if visibleItems.length === 0}
 				<div class="py-10 text-center text-sm text-gray-500 dark:text-gray-400" data-halo-task-inbox-empty>
-					{#if unavailable.length}
+					{#if unavailable.length || keyword || failedOnly || hiddenOnly}
 						已查到的来源中，没有符合当前筛选的任务。
 					{:else if tab === 'attention'}
 						目前没有等你处理的任务
 					{:else if tab === 'running'}
 						当前没有进行中的任务
 					{:else}
-						最近 7 天没有已结束的任务记录
+						最近 {days} 天没有已结束的任务记录
 					{/if}
 				</div>
 			{:else}
@@ -546,6 +583,8 @@
 												· {recoveryHint(item)}
 											</span>
 										{/if}
+										{#if item.duration_s != null}<span>{Math.round(item.duration_s)} 秒</span>{/if}
+										{#if item.cost_usd != null}<span>{item.cost_partial?'部分 ':''}{item.cost_estimated?'估算 ':''}${item.cost_usd.toFixed(3)}</span>{/if}
 										{#if item.summary}
 											<span class="min-w-0 truncate">· {item.summary}</span>
 										{/if}
@@ -573,7 +612,9 @@
 								</span>
 							</button>
 
-							{#if item.bucket !== 'ended'}
+							{#if hiddenOnly}
+								<button type="button" class="px-2 py-2 text-xs text-sky-600" disabled={saving} on:click={()=>updateInbox(item)}>恢复</button>
+							{:else if item.bucket !== 'ended'}
 								<div class="flex shrink-0 flex-col gap-1">
 									{#if canStop(item)}
 										<button type="button" data-halo-task-inbox-stop={item.id}
@@ -603,7 +644,7 @@
 					{/each}
 				</div>
 			{/if}
-			{#if tab === 'ended' && inbox?.has_more_ended}
+			{#if (tab === 'ended' || hiddenOnly) && inbox?.has_more_ended}
 				<div class="flex justify-center py-3">
 					<button
 						type="button"

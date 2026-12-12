@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { Writable } from 'svelte/store';
+	import ContinueWork from './Placeholder/ContinueWork.svelte';
 	import { toast } from 'svelte-sonner';
 	import { marked } from 'marked';
 
@@ -338,7 +339,12 @@
 		warp(650);
 	});
 </script>
-
+<style>
+	@media(max-width:899px){
+		.halo-hero.writing{max-height:10rem;overflow:hidden}
+		.halo-hero.writing :global(.halo-orbit){transform:scale(.54);transform-origin:top center}
+	}
+</style>
 <div
 	class="m-auto w-full max-w-6xl px-4 @2xl:px-20 translate-y-2 py-16 [@media(max-height:40rem)]:py-6 text-center"
 >
@@ -367,7 +373,7 @@
 				<!-- The assistant sits inside its halo: the ring brightens and the light runs
 				     faster while the prompt box has focus (halo.css, .halo-orb). With models to
 				     pick from, the halo is the core of an orbit and the models ride round it. -->
-				<div class="halo-hero w-full">
+				<div class="halo-hero w-full" class:writing={!!prompt}>
 					{#if hasOrbit}
 					<ModelOrbit selected={models[selectedModelIdx] ?? null} onSelect={(id) => onSelectModel?.(id)} bind:shows={orbitShowsSelected}>
 						<h1 class="halo-greeting halo-rise line-clamp-2 px-2" style="--i: 2">{greeting}</h1>
@@ -517,6 +523,16 @@
 			</div>
 		</div>
 	</div>
+	{#if !$temporaryChatEnabled && !$selectedAssistantScene && !activeAssistant}
+		<ContinueWork />
+		{#if $user?.role==='user' && !prompt}
+			<div class="flex flex-wrap justify-center gap-1 py-2">
+				{#each ['帮我润色这段文字','帮我翻译','总结这个文件','看看这张图片'] as text}
+					<button type="button" class="rounded-full px-3 py-2 bg-gray-500/10 text-xs" on:click={()=>{prompt=text+'：';document.getElementById('chat-input')?.focus()}}>{text}</button>
+				{/each}
+			</div>
+		{/if}
+	{/if}
 	{#if !$selectedAssistantScene && !activeAssistant && onActivateAssistant && ($settings?.showFeaturedAssistantsOnHome ?? true)}
 		<div class="mx-auto mt-1 w-full max-w-4xl px-2.5" in:fade={{ duration: 160, delay: 120 }}>
 			<div class="rounded-3xl border border-gray-200/60 bg-white/80 p-3 text-left shadow-sm md:bg-white/65 md:backdrop-blur-xl dark:border-gray-700/30 dark:bg-white/[0.03]">

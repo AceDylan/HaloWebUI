@@ -190,7 +190,17 @@ export const searchHermesSessions = async (...args: Parameters<typeof searchHerm
 	return page.sessions;
 };
 
+export const restoreHidden = async (token:string, item:TaskInboxItem) => {
+	const response=await fetch(WEBUI_API_BASE_URL+'/hermes/inbox/restore',{method:'POST',headers:jsonHeaders(token),
+		body:JSON.stringify({id:item.id,run_id:item.run_id})});
+	if (!response.ok) throw await detailOf(response);
+};
+
 export type TaskInboxItem = {
+	duration_s?:number;
+	cost_usd?:number;
+	cost_estimated?:boolean;
+	cost_partial?:boolean;
 	id: string;
 	/** Execution handle for this card only. Never infer it from a chat ID. */
 	stop_ref?: string | null;
@@ -218,6 +228,7 @@ export type TaskInboxItem = {
 export type InboxSource = 'telegram' | 'qqbot' | 'runner';
 export type InboxSourceStatus = 'ok' | 'unavailable' | 'not_configured' | 'not_applicable';
 export type TaskInboxResponse = {
+	hidden?: TaskInboxItem[];
 	/** Older ended rows exist: ask for the next `endedPage` (each page returns the whole wider window). */
 	has_more_ended?: boolean;
 	/** Older rows exist but the server will not read further back. */
@@ -259,6 +270,7 @@ export const getTaskInbox = async (
 	return {
 		days: typeof data?.days === 'number' ? data.days : days,
 		source_status: data?.source_status,
+		hidden: Array.isArray(data.hidden) ? data.hidden : [],
 		has_more_ended: data?.has_more_ended === true,
 		ended_window_full: data?.ended_window_full === true,
 		attention,
@@ -648,6 +660,10 @@ export const hermesJobAction = async (
 	action: 'pause' | 'resume' | 'run'
 ) =>
 	(await jobsCall<{ job: HermesJob }>(token, 'POST', `/${encodeURIComponent(id)}/${action}`)).job;
+
+export const resendJobOutput = (token:string, job:HermesJob, output:HermesJobOutput) =>
+	jobsCall<{sent:boolean;existing?:boolean}>(token,'POST','/'+encodeURIComponent(job.id)+'/outputs/resend',
+		{name:output.name,deliver:job.deliver,last_run_at:job.last_run_at});
 
 export const getHermesJobOutputs = async (token: string, id: string, limit = 3) =>
 	(

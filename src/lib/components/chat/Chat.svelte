@@ -220,6 +220,9 @@
 	import { getTools } from '$lib/apis/tools';
 	import { getChatBookmarkIds } from '$lib/apis/bookmarks';
 	import { getSkills } from '$lib/apis/skills';
+	import WorkShelf from '$lib/components/workspace/WorkShelf.svelte';
+	import { saved, type SavedWork } from '$lib/apis/personal';
+	import { normalizeHermesRunOptions } from '$lib/utils/hermes';
 	import DiscussionFollowup from './DiscussionFollowup.svelte';
 	import { HermesSteerError, steerHermesRun } from '$lib/apis/hermes';
 	import { createTeam } from '$lib/apis/teams';
@@ -442,7 +445,57 @@
 	// stays reachable for as long as the tab is open (the Hub hides its frame, never closes it).
 	let chatDestroyed = false;
 
+	let questionFilter = '';
+	let questions:{id:string;content:string}[]=[];
+	function updateQuestions(){
+		questions = directoryPanel?.open ? createMessagesList(history,history.currentId).filter((m:{role:string})=>m.role==='user') : [];
+	}
+	let directoryPanel: HTMLDetailsElement;
+	let resumeChecked = false;
+	const snapshotWork = ():Partial<SavedWork> => ({
+		text:prompt, files:files.map(f=>f.status==='uploading'||isFailedUploadFile(f)?'':f.id||''),
+		models:selectedModels.filter(Boolean), dispatch:hermesOptions.dispatch
+	});
+	const restoreWork = (row:SavedWork) => {
+		if($temporaryChatEnabled || row.files.length!==row.attachments.length){
+			toast.error('无法恢复，请退出临时对话并检查附件'); return;
+		}
+		const resolved=resolveAvailableChatModelSelectionValues($models,row.models);
+		if(resolved.droppedUnavailable || (row.models.length && !resolved.values.length)){
+			toast.warning('原模型不可用，请重新选择后再发送'); selectedModels=[''];
+		} else if(resolved.values.length) selectedModels=resolved.values;
+		files=row.attachments.map(f=>({id:f.id,name:f.original,status:'uploaded',
+			type:f.mime.startsWith('image/')?'image':'file',
+			url:WEBUI_API_BASE_URL+'/files/'+encodeURIComponent(f.id)+(f.mime.startsWith('image/')?'/content':'')}));
+		hermesOptions=normalizeHermesRunOptions({dispatch:row.dispatch});
+		prompt=[row.directory?'工作目录：'+row.directory:'',row.text,row.delivery?'交付要求：'+row.delivery:''].filter(Boolean).join('\n');
+	};
+	async function resumeWork(){
+		resumeChecked=true;
+		const url=new URL(location.href);
+		const category=url.searchParams.get('resume');
+		const key=url.searchParams.get('entry');
+		if(!key || (category!=='template'&&category!=='chat') || $temporaryChatEnabled)return;
+		const id=$chatId;
+		url.searchParams.delete('resume'); url.searchParams.delete('entry');
+		replaceState(url.pathname+url.search+url.hash,$page.state);
+		try{
+			const entry=(await saved(category)).find(row=>row.id===key);
+			if(chatDestroyed||id!==$chatId||$temporaryChatEnabled)return;
+			if(!entry || (category==='chat' && entry.origin!==id))return toast.error('未找到对应的账号草稿');
+			if((prompt||files.length)&&!confirm('替换当前输入和附件？'))return;
+			restoreWork(entry);
+		}catch{toast.error('草稿加载失败，可从「文件」中重新打开')}
+	}
+	$: if(!resumeChecked && composerStateSyncReady && !loading && $modelsStatus==='ready') void resumeWork();
 	let selectedModels = [''];
+	// An unambiguous first visit, never an implicit replacement for an unavailable model.
+	$: if (!loading && !chatIdProp && !$chatId && !$selectedAssistantScene &&
+		$modelsStatus === 'ready' && $models?.length === 1 && !selectedModels.some(Boolean) &&
+		!$settings?.models?.length && !atSelectedModel && !activeAssistant) {
+		const only = getModelSelectionId($models[0]);
+		if (only) selectedModels = [only];
+	}
 	let atSelectedModel: Model | undefined;
 	let selectedModelIds = [];
 	$: selectedModelIds =
@@ -1017,7 +1070,7 @@
 	// Chat Input
 	let prompt = '';
 	let chatFiles = [];
-	let files = [];
+	let files: typeof messageQueue[number]['files'] = [];
 	// A replacement draft can have the same text/attachments as the submitted one.
 	// Count edits (including in-place file changes) rather than equating those drafts.
 	let composerTextRevision = 0;
@@ -4262,7 +4315,7 @@
 		// ?q= above, waits for the model list the same way.
 		const chatHandoffEntry = takeHandoff(
 			typeof sessionStorage === 'undefined' ? null : sessionStorage,
-			'chat'
+			'chat', { ownerId: $user?.id ?? '' }
 		);
 		if (chatHandoffEntry) {
 			const handedModel = chatHandoffEntry.models[0] ?? '';
@@ -4322,6 +4375,19 @@
 			);
 		}
 
+		if (pendingFolder && !$temporaryChatEnabled) {
+			const projectId=pendingFolder.id;
+			try{
+				const rules=(await saved('project')).find(r=>r.id===projectId);
+				if(isStale())return;
+				if(rules && !prompt && !files.length && !$temporaryChatEnabled) {
+					hermesOptions=normalizeHermesRunOptions({dispatch:rules.dispatch});
+					prompt=[rules.directory?'工作目录：'+rules.directory:'',rules.text?'项目参考：'+rules.text:'',
+						rules.delivery?'交付要求：'+rules.delivery:''].filter(Boolean).join('\n');
+				}
+			}catch{if(!isStale())toast.warning('项目附加设置未能读取，请核对后发送')}
+			if(isStale())return;
+		}
 		const chatInput = document.getElementById('chat-input');
 		setTimeout(() => chatInput?.focus(), 0);
 		composerStateSyncReady = true;
@@ -7408,6 +7474,28 @@
 					shareEnabled={!!history.currentId}
 				/>
 
+				{#if !$temporaryChatEnabled && !loading}
+					<div class="flex shrink-0 items-start justify-end gap-2 px-3 text-xs text-gray-500">
+						{#if $chatId && hasMessages}
+							<details class="relative" bind:this={directoryPanel} on:toggle={updateQuestions}>
+								<summary class="cursor-pointer py-1.5">提问目录</summary>
+								<div class="absolute z-40 top-full right-0 w-[min(72vw,360px)] max-h-[50dvh] overflow-auto bg-white dark:bg-gray-900 shadow-lg rounded-xl p-3">
+									<input placeholder="查找这条分支上的问题" bind:value={questionFilter} class="w-full px-2 py-2 bg-gray-500/10 rounded-lg"/>
+									{#each questions.filter(m=>String(m.content).toLowerCase().includes(questionFilter.trim().toLowerCase())) as m}
+										<button type="button" class="block w-full truncate text-left py-2.5 hover:bg-gray-500/10" on:click={()=>{
+											directoryPanel.open=false;
+											pendingMessageReveal.set({chatId:$chatId,messageId:m.id});
+										}}>{String(m.content||'附件提问').slice(0,140)}</button>
+									{:else}<p class="py-2">没有匹配的问题</p>{/each}
+								</div>
+							</details>
+						{/if}
+						{#key $chatId}
+							<WorkShelf snapshot={snapshotWork} restore={restoreWork} origin={$chatId||''} hasContent={!!prompt||!!files.length}
+								blocked={waitingForUploads||files.some(f=>f.status==='uploading')}/>
+						{/key}
+					</div>
+				{/if}
 				<!-- min-h-0: never grow past the pane (which clips), so a tall landing page scrolls. -->
 				<div class="flex flex-col flex-auto z-10 w-full min-w-0 min-h-0 @container">
 					{#if ($settings?.landingPageMode === 'chat' && !$selectedAssistantScene) || hasMessages}

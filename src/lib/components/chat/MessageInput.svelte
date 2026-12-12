@@ -1,5 +1,6 @@
 <script lang="ts">
 	import HermesRunOptions from './MessageInput/HermesRunOptions.svelte';
+	import { parseWorkCommand } from '$lib/utils/work-command';
 	import ModePicker from './MessageInput/ModePicker.svelte';
 	import {
 		EMPTY_HERMES_RUN_OPTIONS,
@@ -274,6 +275,7 @@
 	let inputVariableValues = {};
 	$: hasActiveImageGenerationReference =
 		imageGenerationReferenceFiles.length > 0 && files.length === 0;
+	$: plannedGoal = parseWorkCommand(prompt)?.goal || (hermesOptions.dispatch==='team'? prompt.trim() : '');
 	$: hasSubmittableContent =
 		prompt !== '' || files.length > 0 || hasActiveImageGenerationReference;
 	$: isResponding =
@@ -1491,6 +1493,19 @@
 									</div>
 								{/if}
 
+								{#if hasSubmittableContent && !selectedModelIds.some(Boolean) && !steerNow}
+									<div class="px-4 pt-2 text-xs text-amber-700 dark:text-amber-300" role="status">请先从顶部或星核选择模型，输入会保留</div>
+								{:else if plannedGoal && !steerNow}
+									<div class="px-4 pt-2 text-xs text-sky-700 dark:text-sky-300">
+										协作 · {plannedGoal.startsWith('【仅分析】')?'仅分析，不发布':plannedGoal.startsWith('【手动发布】')?'完成后等待手动发布':'项目改动默认自动发布，可在目标开头写【手动发布】或【仅分析】'}
+									</div>
+								{:else if prompt && (hermesOptions.dispatch || hermesContinuation) && !steerNow}
+									<div class="px-4 pt-2 text-xs text-sky-700 dark:text-sky-300">
+										{#if /^\s*\/[a-z][\w-]*(\s|$)/i.test(prompt)}本次按输入的命令执行
+										{:else if hermesOptions.dispatch}本次 · {dispatchLabel(hermesOptions.dispatch)}
+										{:else if hermesContinuation}接着上次 · {hermesContinuation.runner}{/if}
+									</div>
+								{/if}
 								<!-- The box stops growing at 40% of the viewport (the frame's own height when
 								     embedded in the Bookmark Hub) and scrolls inside, so the toolbar and send
 								     button below it stay on screen however long the prompt gets. -->

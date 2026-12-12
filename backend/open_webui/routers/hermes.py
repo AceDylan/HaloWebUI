@@ -257,6 +257,15 @@ class TaskInboxRemoveForm(BaseModel):
     run_id: Optional[str] = Field(default=None, max_length=128)
 
 
+@router.post("/inbox/restore")
+def restore_task(form: TaskInboxRemoveForm, user=Depends(get_verified_user)):
+    from open_webui.utils.task_inbox import restore_hidden
+
+    if not restore_hidden(user.id, form.id, form.run_id):
+        raise HTTPException(409, "恢复未确认，请刷新")
+    return True
+
+
 @router.post("/inbox/remove")
 async def remove_hermes_task_inbox_item(
     request: Request,
@@ -609,6 +618,31 @@ async def delete_hermes_job(request: Request, job_id: str, user=Depends(get_admi
     except HermesSessionsError as e:
         raise _job_error(e)
     return {"status": True}
+
+
+class ResendJob(BaseModel):
+    name: str = Field(max_length=100)
+    last_run_at: str = Field(max_length=100)
+    deliver: str = Field(max_length=200)
+
+
+@router.post("/jobs/{job_id}/outputs/resend")
+async def resend_output(request: Request, job_id: str, form: ResendJob, user=Depends(get_admin_user)):
+    import hashlib
+    from open_webui.utils.agent_teams import hermes_call, hermes_target, TeamsError
+
+    try:
+        latest = await hermes_jobs.job_outputs(request, user, job_id, 1)
+        if not latest or latest[0].get("name") != form.name or latest[0].get("truncated"):
+            raise HTTPException(409, "结果已变更或预览不完整，请刷新核对")
+        digest = hashlib.sha256(latest[0]["content"].encode()).hexdigest()
+        return await hermes_call(await hermes_target(request, user), "POST", "/job-redelivery",
+                                 json_body={**form.model_dump(), "job": job_id, "digest": digest},
+                                 allow_redirects=False)
+    except TeamsError as exc:
+        raise HTTPException(exc.status_code, exc.detail)
+    except HermesSessionsError as exc:
+        raise _job_error(exc)
 
 
 @router.post("/jobs/{job_id}/{action}")

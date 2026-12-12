@@ -51,6 +51,15 @@ const text = (root: any, selector: string) =>
 	[...root.querySelectorAll(selector)].map((el: any) => el.textContent);
 
 describe('ModelOrbit', () => {
+	it('leaves the first visit visibly unselected',async()=>{
+		stores.models.set(MODELS);
+		stores.config.set({hermes_agent_model_ids:['hermes-agent']});
+		const {target}=mount({selected:null,onSelect:vi.fn()});
+		await Promise.resolve();
+		expect(target.textContent).toContain('点击选择模型');
+		expect(target.querySelectorAll('button[aria-pressed="true"]')).toHaveLength(0);
+	});
+
 	it('puts the chosen model in the core, the rest on the orbit, and swaps on a pick', async () => {
 		stores.models.set(MODELS);
 		stores.config.set({ hermes_agent_model_ids: ['hermes-agent'] });

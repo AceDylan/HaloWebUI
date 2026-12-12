@@ -1,4 +1,5 @@
 <script lang="ts">
+	import WorkShelf from './WorkShelf.svelte';
 	/**
 	 * 视频工作台 (/workspace/videos). The workbench writes a brief — what you want, frame, length,
 	 * voice, subtitles, reference files — and leaves the rest (做法, pace, hook, choreography, the art
@@ -1514,6 +1515,23 @@
 				data-video-idea
 			/>
 
+			<div class="px-4">
+				<WorkShelf category="video" hasContent={!!idea || !!attachments.length || !!lyrics || !!music}
+					blocked={preparing||starting||uploading||!!validatingMusic||!!music?.uploading||!!launch}
+					snapshot={()=>{
+						persistDraft();
+						return {title:idea.slice(0,50)||'剧本草稿', text:lastWrittenDraft||'',
+							files:[...attachments.map(f=>f.id||''), ...(music?.id?[music.id]:[])]};
+					}}
+					restore={(row)=>{
+						try {
+							const draft=JSON.parse(row.text);
+							if(draft.v!==1 || typeof draft.idea!=='string')throw new Error();
+							sessionStorage.setItem(draftKey(),row.text);
+							dropMusic();readDraft(); lastWrittenDraft=row.text;
+						}catch {toast.error('无法恢复剧本，请检查浏览器存储')}
+					}} />
+			</div>
 			{#if restoredDraft}
 				<p class="px-4 text-xs text-gray-500" data-video-draft-restored>已恢复本标签页的剧本草稿。
 					<button type="button" disabled={preparing || starting || uploading || !!validatingMusic || music?.uploading} on:click={() => (discardOpen = true)}>丢弃草稿</button>

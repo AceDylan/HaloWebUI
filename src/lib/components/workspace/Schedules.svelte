@@ -19,7 +19,7 @@
 	import {
 		createHermesJob,
 		deleteHermesJob,
-		getHermesJobOutputs,
+		getHermesJobOutputs, resendJobOutput,
 		getHermesSkills,
 		type HermesInstalledSkill,
 		hermesJobAction,
@@ -488,6 +488,22 @@
 		if (open[id]) void refreshOutputs(id);
 	}
 
+	let sending = '';
+	let confirmed = new Set<string>();
+	async function resend(job:HermesJob, output:HermesJobOutput){
+		const owner=jobOwner(job);
+		if(!owner || sending || !confirm('仅将这份回答补发到 '+deliverText(job.deliver)+'？请先核对收件端，不会重新执行任务。'))return;
+		const key=job.id+output.name;
+		sending=key;
+		try{
+			const result=await resendJobOutput(owner.token,job,output);
+			if(!current(owner))return;
+			if(!result.sent) throw new Error('补发未确认，请检查收件端');
+			confirmed=new Set([...confirmed,key]);
+			toast.success(result.existing?'该结果已补发，没有重复发送':'已补发已有回答');
+		}catch(e){if(current(owner))toast.error(formatError(e))}
+		finally{sending=''}
+	}
 	function toggleOutputs(job: HermesJob) {
 		if (!jobOwner(job)) return;
 		open = { ...open, [job.id]: !open[job.id] };
@@ -1315,6 +1331,11 @@
 											<ReportMarkdown id="schedule-{job.id}-{i}" content={item.content} />
 										</div>
 										<div class="sch-output-foot">
+											{#if i===0 && outcome.execution==='ok' && outcome.delivery==='failed' && !item.truncated && job.last_run_at}
+												<button type="button" class="sch-action" on:click={()=>resend(job,item)} disabled={!!sending||confirmed.has(job.id+item.name)}>
+													{confirmed.has(job.id+item.name)?'已补发':sending===job.id+item.name?'补发中…':'仅补发回答'}
+												</button>
+											{/if}
 											<button
 												type="button"
 												class="sch-action is-primary"

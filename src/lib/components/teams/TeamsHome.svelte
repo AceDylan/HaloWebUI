@@ -100,6 +100,7 @@
 	// Where the team works: "" = the project the goal names (if any), "none" = a fresh directory,
 	// a path = that git repository (the team gets its own branch there).
 	let project = '';
+	let deliveryPolicy:'analysis'|'manual'|'auto'='auto';
 	// Collaboration workflow preset: free-form lead planning vs unified /work.
 	let workflow: TeamWorkflow = 'auto';
 	let workPreset: WorkPreset = '';
@@ -129,7 +130,7 @@
 			badge: '默认',
 			tone: 'blue',
 			flow: '负责人智能拆解 · 多代理协作',
-			hint: '通用任务；若改仓库代码自动转 /work 快速并部署（仍先确认计划）'
+			hint: '通用任务；若改仓库代码按交付选择执行（仍先确认计划）'
 		},
 		{
 			id: 'work',
@@ -509,7 +510,7 @@
 				workflow,
 				runnerPrefs,
 				workflow === 'work' ? workPreset : '',
-				vaultMode
+				vaultMode, deliveryPolicy
 			);
 			// its chat is in the history from now on (the socket says so too; this covers a lost event)
 			chatListRefreshRevision.update((n) => n + 1);
@@ -665,7 +666,13 @@
 							data-wf-mode={mode.id}
 							data-wf-tone={mode.tone}
 							aria-pressed={active}
-							on:click={() => (workflow = mode.id)}
+							on:click={() => {
+								if (mode.id === 'work' && deliveryPolicy === 'analysis') {
+									toast.info('仅分析使用自由协作。如需开发，请先切换交付方式。');
+									return;
+								}
+								workflow = mode.id;
+							}}
 						>
 							<div class="flex w-full items-center gap-2">
 								<span class="tm-wf-icon grid size-7 shrink-0 place-items-center rounded-lg" aria-hidden="true">
@@ -729,7 +736,7 @@
 							<div class="text-[11.5px] font-medium text-gray-700 dark:text-gray-200">{mode.flow}</div>
 							<div class="text-2xs leading-snug text-gray-500 dark:text-gray-400">
 								{mode.id === 'auto' && autoStart
-									? '通用任务；若改仓库代码自动转 /work 快速并部署（已开直接开始）'
+									? '通用任务；若改仓库代码按交付选择执行（已开直接开始）'
 									: mode.hint}
 							</div>
 						</button>
@@ -779,7 +786,25 @@
 							{WORK_PRESET_OPTIONS.find((item) => item.id === workPreset)?.hint}
 						</p>
 					{/if}
-					<p class="mt-2.5 text-2xs leading-relaxed text-gray-400 dark:text-gray-500" data-home-deploy-note>
+					<div class="flex gap-2 items-center flex-wrap mt-3 text-xs">
+						<label>交付方式
+							<select class="pill px-2 py-2" bind:value={deliveryPolicy} aria-label="交付方式"
+								on:change={e=>{if(e.currentTarget.value==='analysis')workflow='auto'}}>
+								<option value="analysis">仅分析，不修改代码</option>
+								<option value="manual">可修改，等我发布</option>
+								<option value="auto">有改动时自动发布</option>
+							</select>
+						</label>
+						<span>{project==='none'?'新目录':project||'自动识别项目'} · {workflow==='work'||autoStart?'直接开始':'等我批准计划'} · {vaultMode==='off'?'不用笔记库':vaultMode==='reference'?'只引用笔记':'笔记按原设置'}</span>
+					</div>
+					<p class="mt-2.5 text-xs leading-relaxed text-gray-600 dark:text-gray-300" data-home-deploy-note>
+				{#if deliveryPolicy==='analysis'}
+					只生成分析结论。涉及仓库改动的计划将被拦截，请重新规划。
+				{:else if project==='none'}
+					在新目录交付结果，不发布仓库。
+				{:else if deliveryPolicy==='manual'}
+					允许在团队分支修改。交付后保留分支，需你在「变更」里手动发布。
+				{:else}
 				{#if workflow === 'work' && workPreview}
 					{previewStrategy?.audit
 						? `这一档包含${previewStrategy.audit.text}`
@@ -787,11 +812,12 @@
 				{:else if workflow === 'auto'}
 					涉及仓库代码变更时自动切入 /work 快速（默认跳过交付前独立审查，按「设置 → Hermes 模型」中快速精简配置），完成后自动合并推送部署并清理分支；纯调研或零改动自动清理空分支。
 				{:else if workPreset === 'deep'}
-					深度多模型档默认包含交付前独立审查（Codex，最多 2 轮；可在「设置 → Hermes 模型」调整），完成后自动合并推送部署并清理分支。
+					深度多模型档默认包含交付前独立审查（按配置执行），完成后自动合并推送部署并清理分支。
 				{:else if workPreset === 'fast'}
 					快速精简档默认跳过交付前独立审查（可在「设置 → Hermes 模型」调整），完成后自动合并推送部署并清理分支。
 				{:else}
 					默认工作流档默认跳过交付前独立审查（可在「设置 → Hermes 模型」中按需开启），完成后自动合并推送部署并清理分支。
+				{/if}
 				{/if}
 			</p>
 				</div>
@@ -966,7 +992,7 @@
 					<label
 						class="pill flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full py-1 pr-1 pl-2.5 text-xs"
 						data-team-project
-						title="团队在哪干活：自动 = 目标里点名了项目就在项目里，否则新目录；项目 = 在这个 git 仓库的独立分支上改（合并、推送由你在协作台决定）；新目录 = 一个空的工作目录"
+						title="团队在哪干活：自动 = 目标里点名了项目就在项目里，否则新目录；项目 = 在这个 git 仓库的独立分支上改（合并与推送按本次交付选择）；新目录 = 一个空的工作目录"
 					>
 						<svg
 							class="size-3.5 shrink-0 text-gray-400"

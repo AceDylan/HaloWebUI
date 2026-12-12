@@ -1,0 +1,193 @@
+"""Private workspace. Never use the administrator's all-users file listing here."""
+import time
+import uuid
+from typing import Literal, Optional
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, Field
+from sqlalchemy import func, or_
+from sqlalchemy.exc import IntegrityError
+
+from open_webui.internal.db import get_db
+from open_webui.models.agent_teams import AgentTeam
+from open_webui.models.chats import Chat
+from open_webui.models.files import File
+from open_webui.models.folders import Folder
+from open_webui.models.mode_drafts import ModeDraft
+from open_webui.models.notes import Note
+from open_webui.utils.auth import get_verified_user
+
+router = APIRouter()
+
+
+def owner_files(db, owner):
+    return db.query(File.id, File.filename, File.meta, File.created_at).filter(File.user_id == owner)
+
+
+def describe(row, label=None):
+    meta = row.meta if isinstance(row.meta, dict) else {}
+    data = meta.get("data") if isinstance(meta.get("data"), dict) else {}
+    label = label or {}
+    return {"id": row.id, "name": label.get("name") or row.filename, "original": row.filename,
+            "favorite": bool(label.get("favorite")), "size": meta.get("size"),
+            "mime": meta.get("content_type") or "", "created": row.created_at,
+            "generated": bool(data.get("source") or data.get("model") or meta.get("model")),
+            "chat": data.get("chat_id") if isinstance(data.get("chat_id"), str) else None}
+
+
+@router.get("/files")
+def library(q: str = Query("", max_length=256), offset: int = Query(0, ge=0),
+            limit: int = Query(36, ge=1, le=80), favorite: bool = False,
+            kind: Literal["", "image", "video", "audio", "document", "archive"] = "",
+            origin: Literal["", "generated", "upload"] = "", user=Depends(get_verified_user)):
+    with get_db() as db:
+        labels = {key[5:]: data for key, data in db.query(ModeDraft.mode, ModeDraft.data).filter(
+            ModeDraft.user_id == user.id, ModeDraft.mode.like("file:%"))}
+        rows = owner_files(db, user.id)
+        term = q.strip().casefold()
+        if term:
+            aliases = [k for k, v in labels.items() if term in v.get("name", "").casefold()]
+            rows = rows.filter(or_(func.lower(File.filename).contains(term, autoescape=True), File.id.in_(aliases)))
+        if favorite:
+            rows = rows.filter(File.id.in_([k for k, v in labels.items() if v.get("favorite")]))
+        items = []
+        total = size = 0
+        for row in rows.order_by(File.created_at.desc(), File.id.desc()).yield_per(128):
+            info = describe(row, labels.get(row.id))
+            if origin and info["generated"] != (origin == "generated"):
+                continue
+            mime = info["mime"].partition("/")[0]
+            group = mime if mime in ("image", "video", "audio") else (
+                "archive" if row.filename.lower().endswith((".zip", ".rar", ".tar", ".gz", ".7z", ".xz")) else "document")
+            if kind and kind != group:
+                continue
+            if offset <= total < offset + limit:
+                items.append(info)
+            total += 1
+            if isinstance(info["size"], int):
+                size += info["size"]
+        ids = [i["chat"] for i in items if i["chat"]]
+        visible = {v[0] for v in db.query(Chat.id).filter(Chat.user_id == user.id, Chat.id.in_(ids))} if ids else set()
+        for item in items:
+            if item["chat"] not in visible:
+                item["chat"] = None
+        return {"items": items, "total": total, "bytes": size}
+
+
+class Label(BaseModel):
+    ids: list[str] = Field(min_length=1, max_length=80)
+    name: Optional[str] = Field(None, max_length=200)
+    favorite: Optional[bool] = None
+
+
+@router.patch("/files")
+def label_files(form: Label, user=Depends(get_verified_user)):
+    ids = set(form.ids)
+    if form.name is not None and (len(ids) != 1 or any(c in form.name for c in "/\\\n\r")):
+        raise HTTPException(400, "请逐个修改显示名称，不能含路径")
+    with get_db() as db:
+        if owner_files(db, user.id).filter(File.id.in_(ids)).count() != len(ids):
+            raise HTTPException(404, "文件已失效，请重新上传或返回原任务")
+        for key in ids:
+            row = db.get(ModeDraft, (user.id, "file:" + key))
+            if not row:
+                row = ModeDraft(user_id=user.id, mode="file:" + key, data={})
+                db.add(row)
+            row.revision = uuid.uuid4().hex
+            row.data = {**row.data, **form.model_dump(exclude={"ids"}, exclude_none=True)}
+        db.commit()
+    return True
+
+
+class Snapshot(BaseModel):
+    title: str = Field(min_length=1, max_length=160)
+    text: str = Field(max_length=64000)
+    models: list[str] = Field(default_factory=list, max_length=8)
+    dispatch: str = Field("", max_length=64)
+    files: list[str] = Field(default_factory=list, max_length=8)
+    directory: str = Field("", max_length=500)
+    delivery: str = Field("", max_length=500)
+    origin: str = Field("", max_length=128)
+    device: str = Field("", max_length=32)
+
+
+class Write(BaseModel):
+    expected: Optional[str]
+    value: Snapshot
+
+
+Category = Literal["chat", "video", "template", "project", "studio", "teams"]
+
+
+@router.get("/saved/{category}")
+def snapshots(category: Category, user=Depends(get_verified_user)):
+    with get_db() as db:
+        result = []
+        for row in db.query(ModeDraft).filter(ModeDraft.user_id == user.id, ModeDraft.mode.like(category + ":%")):
+            result.append({"id": row.mode.split(":", 1)[1], "revision": row.revision, **row.data})
+        ids = {i for r in result for i in r["files"]}
+        by_id = {f.id: describe(f) for f in owner_files(db, user.id).filter(File.id.in_(ids))} if ids else {}
+        for item in result:
+            item["attachments"] = [by_id[i] for i in item["files"] if i in by_id]
+        return sorted(result, key=lambda r: r["at"], reverse=True)
+
+
+def stale():
+    return HTTPException(409, "另一台设备已更改，请刷新后选择版本。本地内容已保留。")
+
+
+@router.put("/saved/{category}/{key}")
+def save_snapshot(category: Category, key: str, form: Write, user=Depends(get_verified_user)):
+    value = form.value.model_dump()
+    value["at"] = int(time.time())
+    if not key or len(key) > 128 or len(form.model_dump_json().encode()) > 300000:
+        raise HTTPException(413, "内容过长")
+    mode = category + ":" + key
+    revision = uuid.uuid4().hex
+    with get_db() as db:
+        if category == "project" and not db.query(Folder.id).filter_by(id=key, user_id=user.id).first():
+            raise HTTPException(404, "分组不存在")
+        ids = set(value["files"])
+        if ids and owner_files(db, user.id).filter(File.id.in_(ids)).count() != len(ids):
+            raise HTTPException(400, "附件已失效，请重新上传")
+        if form.expected is None:
+            db.add(ModeDraft(user_id=user.id, mode=mode, revision=revision, data=value))
+        elif not db.query(ModeDraft).filter_by(user_id=user.id, mode=mode, revision=form.expected).update(
+                {"revision": revision, "data": value}):
+            raise stale()
+        try:
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+            raise stale()
+    return {"revision": revision}
+
+
+@router.delete("/saved/{category}/{key}")
+def forget(category: Category, key: str, revision: str, user=Depends(get_verified_user)):
+    with get_db() as db:
+        if not db.query(ModeDraft).filter_by(user_id=user.id, mode=category + ":" + key, revision=revision).delete():
+            raise stale()
+        db.commit()
+    return True
+
+
+@router.get("/projects/{key}")
+def project(key: str, user=Depends(get_verified_user)):
+    with get_db() as db:
+        folder = db.query(Folder).filter_by(id=key, user_id=user.id).first()
+        if not folder:
+            raise HTTPException(404, "找不到分组")
+        scope = {key}
+        children = db.query(Folder.id, Folder.parent_id).filter_by(user_id=user.id).all()
+        while more := {i for i, parent in children if parent in scope} - scope:
+            scope.update(more)
+        chats = db.query(Chat.id, Chat.title).filter(Chat.user_id == user.id, Chat.folder_id.in_(scope))
+        teams = db.query(AgentTeam.id, AgentTeam.title, AgentTeam.status).filter(
+            AgentTeam.user_id == user.id, AgentTeam.chat_id.in_(chats.with_entities(Chat.id)))
+        notes = db.query(Note.id, Note.title).filter(Note.user_id == user.id, Note.title.contains(folder.name, autoescape=True))
+        linked = owner_files(db, user.id).filter(File.meta["data"]["chat_id"].as_string().in_(chats.with_entities(Chat.id)))
+        return {"chats": [dict(r._mapping) for r in chats.order_by(Chat.updated_at.desc()).limit(100)],
+                "teams": [dict(r._mapping) for r in teams.order_by(AgentTeam.updated_at.desc()).limit(100)],
+                "notes": [dict(r._mapping) for r in notes.order_by(Note.updated_at.desc()).limit(50)],
+                "files": [describe(f) for f in linked.order_by(File.created_at.desc()).limit(100)]}

@@ -345,7 +345,7 @@ describe('TeamsHome workflows', () => {
 				target.querySelector('[data-work-preset-bar]')!.getAttribute('data-selected-work-preset') ===
 				'deep'
 		);
-		expect(target.querySelector('[data-home-deploy-note]')!.textContent).toContain('交付前独立审查（Codex，最多 2 轮');
+		expect(target.querySelector('[data-home-deploy-note]')!.textContent).toContain('交付前独立审查（按配置执行）');
 
 		const claudeSel = target.querySelector('[data-pref-claude]') as any;
 		claudeSel.value = 'cchclaude';
@@ -366,6 +366,23 @@ describe('TeamsHome workflows', () => {
 		expect(call[9]).toBe('work');
 		expect(call[10]).toEqual({ claude: 'cchclaude' });
 		expect(call[11]).toBe('deep');
+	});
+
+	it('keeps automatic start separate from a manual release',async()=>{
+		const target=await mount();
+		await until(()=>!!target.querySelector('[data-wf-mode="work"]'));
+		(target.querySelector('[data-wf-mode="work"]') as HTMLElement).click();
+		const select=target.querySelector('select[aria-label="交付方式"]') as HTMLSelectElement;
+		Array.from(select.options).forEach(o=>{o.selected=o.value==='manual'});
+		select.dispatchEvent(new Event('change'));
+		const box=target.querySelector('#team-goal') as HTMLTextAreaElement;
+		box.value='检查仓库并修复';
+		box.dispatchEvent(new Event('input'));
+		await until(()=>!!target.querySelector('[data-home-deploy-note]')?.textContent?.includes('手动发布'));
+		target.querySelector('form')!.dispatchEvent(new Event('submit',{cancelable:true}));
+		await until(()=>api.createTeam.mock.calls.length>0);
+		expect(api.createTeam.mock.calls[0][5]).toBe(true);
+		expect(api.createTeam.mock.calls[0][13]).toBe('manual');
 	});
 
 	it('starts the /work workflow at once with default preset', async () => {
@@ -453,7 +470,8 @@ it.each(['reference', 'off'])('sends the chosen personal vault mode (%s) with th
 		select.dispatchEvent(new Event('change'));
 		target.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
 		await until(() => api.createTeam.mock.calls.length > 0);
-		expect(api.createTeam.mock.calls[0].at(-1)).toBe(mode);
+		expect(api.createTeam.mock.calls[0][12]).toBe(mode);
+		expect(api.createTeam.mock.calls[0][13]).toBe('auto');
 	} finally {
 		user.set(undefined);
 	}

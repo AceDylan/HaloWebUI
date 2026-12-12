@@ -443,7 +443,7 @@ describe('Sidebar entries: 新对话 + 协作, the library (workbenches first), 
 			'video',
 			'assistants',
 			'prompts',
-			'schedules'
+			'schedules', 'files'
 		]);
 		// equal columns, four a row: the labels stay whole in a 260px sidebar
 		expect(row.getAttribute('style')).toContain('repeat(4, minmax(0, 1fr))');
@@ -457,14 +457,16 @@ describe('Sidebar entries: 新对话 + 协作, the library (workbenches first), 
 			Array.from(row.querySelectorAll('[data-sidebar-library-label]')).map((el) =>
 				el.textContent?.trim()
 			)
-		).toEqual(['精答', '讨论', '生图', '视频', '助手', '提示词', '定时']);
+		).toEqual(['精答', '讨论', '生图', '视频', '助手', '提示词', '定时', '文件']);
+		expect(href('files')).toBe('/workspace/files');
+		expect(sidebar.querySelector('[data-sidebar-global]')).toBeTruthy();
 
 		// nothing leads to /auto
 		expect(sidebar.querySelector('a[href^="/auto"]')).toBeFalsy();
 		expect(sidebar.querySelector('[data-sidebar-modes]')).toBeFalsy();
 	});
 
-	it('lays out the rail: 新对话, 搜索, divider, 协作, 资料库 (a menu of seven), 历史, 运行中', async () => {
+	it('lays out the rail: 新对话, 搜索, divider, 协作, 资料库 (a menu of eight), 历史, 运行中', async () => {
 		const root = await mountSidebar({ width: 1440, height: 900 });
 		const sidebar = root.querySelector('#sidebar') as HTMLElement;
 		(sidebar.querySelector('#sidebar-collapse-button') as HTMLButtonElement).click();
@@ -505,7 +507,7 @@ describe('Sidebar entries: 新对话 + 协作, the library (workbenches first), 
 			'video',
 			'assistants',
 			'prompts',
-			'schedules'
+			'schedules', 'files'
 		]);
 	});
 
@@ -523,14 +525,12 @@ describe('Sidebar entries: 新对话 + 协作, the library (workbenches first), 
 		expect(primaryRow.querySelector('#sidebar-new-chat-button')?.className).toContain('flex-1');
 		expect(
 			keysOf(sidebar, '[data-sidebar-library-row] [data-sidebar-library]', 'data-sidebar-library')
-		).toEqual(['answer', 'discuss']);
+		).toEqual(['answer', 'discuss', 'files']);
 		// no 协作 chip either
 		expect(keysOf(sidebar, '[data-sidebar-kind-chip]', 'data-sidebar-kind-chip')).toEqual([
 			'all',
 			'answer',
-			'discuss',
-			'image',
-			'video'
+			'discuss'
 		]);
 	});
 
@@ -548,7 +548,7 @@ describe('Sidebar entries: 新对话 + 协作, the library (workbenches first), 
 		expect(
 			keysOf(sidebar, '[data-sidebar-library-row] [data-sidebar-library]', 'data-sidebar-library')
 		// 定时 too: a member sees their own 协作定时 there
-		).toEqual(['answer', 'discuss', 'video', 'schedules']);
+		).toEqual(['answer', 'discuss', 'video', 'schedules', 'files']);
 	});
 });
 

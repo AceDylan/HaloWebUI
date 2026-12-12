@@ -687,6 +687,17 @@ def _save_dismissed(user_id: str, keys: list[str], now: float) -> bool:
         return False
 
 
+def restore_hidden(user_id: str, item_id: str, run_id: Optional[str]) -> bool:
+    from open_webui.models.users import Users
+
+    current = _load_dismissed(user_id, time.time())
+    current.pop(item_id, None)
+    if run_id:
+        current.pop("runner:" + run_id, None)
+        current.pop("runner-stat:" + run_id, None)
+    return Users.patch_user_info_by_id(user_id, {DISMISSED_INFO_KEY: current}) is not None
+
+
 def _is_dismissed(item: dict, dismissed: dict[str, float]) -> bool:
     if not dismissed:
         return False
@@ -893,6 +904,13 @@ async def _collect_upstream_hermes(
                 "recovery": None if ok else ("continue" if (stopped or stale_running) else "restart"),
             })
 
+    for item in (*running, *attention, *ended):
+        run = runs_by_id.get(item.get("run_id"))
+        if run:
+            for field in ("cost_usd", "duration_s", "cost_estimated", "cost_partial"):
+                if isinstance(run.get(field), (float, int)):
+                    item[field] = run[field]
+
     # Recent Telegram / QQ sessions (clickable to import & open directly in web!)
     for session in (*tg_sessions, *qq_sessions):
         sid = str(session.get("id") or "")
@@ -1088,6 +1106,7 @@ async def get_task_inbox(request, user, days: int = DEFAULT_DAYS, ended_page: in
     ended.extend(up_end)
 
     dismissed = _load_dismissed(user.id, now)
+    hidden = [item for item in (*attention, *running, *ended) if _is_dismissed(item, dismissed)]
     if dismissed:
         attention = [item for item in attention if not _is_dismissed(item, dismissed)]
         running = [item for item in running if not _is_dismissed(item, dismissed)]
@@ -1105,6 +1124,7 @@ async def get_task_inbox(request, user, days: int = DEFAULT_DAYS, ended_page: in
 
     return {
         "days": days,
+        "hidden": hidden[:DISMISSED_MAX_ITEMS],
         "has_more_ended": has_more and ended_page < MAX_ENDED_PAGES,
         "ended_window_full": has_more and ended_page >= MAX_ENDED_PAGES,
         "source_status": source_status,

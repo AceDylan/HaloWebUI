@@ -486,6 +486,7 @@ async def _say(source: Any, text: str, buttons: Optional[list] = None, event: An
 USAGE = ("<b>协作台</b>\n"
          "/team 目标 —— 交给一个团队：负责人先做计划发给你，批准后成员分工执行，完成后把结论发回来。"
          "默认自由协作，要改仓库时自动转 /work 快速（仍先发计划等你批准）。\n"
+         "/team 【仅分析】目标 或 /team 【手动发布】目标 —— 限定交付范围。未指定时，项目代码变更默认自动发布。\n"
          "/team 直接 目标 —— 计划好就直接开始，不用批准。\n"
          "/team 多模型 目标 —— 多模型研发：Claude 和 AGY 各出方案，合成后问你拍板（回复那条问题消息），再设计、写后端和前端。\n"
          "/team —— 最近的协作任务。\n"
@@ -524,8 +525,11 @@ def team_receipt(team: dict, workflow: str, *, telegram: bool = True) -> list[st
     """The header of the reply to /team: the eyebrow (with the workflow only when it was asked for —
     a free one may still turn into /work once planned) and 「已交给负责人做计划」."""
     mode = card_text.mode_word({"workflow": workflow}) if workflow and workflow != "auto" else ""
-    return card_text.head(team.get("id"), mode, clip(team.get("title"), 60), "已交给负责人做计划",
+    lines = card_text.head(team.get("id"), mode, clip(team.get("title"), 60), "已交给负责人做计划",
                           lamp=card_text.RUNNING, telegram=telegram)
+    policy = team.get("delivery_policy")
+    return [*lines, "仅分析，不发布" if policy == "analysis" else
+            "保留分支，等待手动发布" if policy == "manual" else "涉及项目代码改动时默认自动发布"]
 
 
 _WORK_RUNNER_RE = re.compile(r"([A-Za-z]+)(?=$|[\s：:，,])")
@@ -616,7 +620,8 @@ def work_started(team: dict, prefs: dict, preset: str = "", project: Optional[di
         labels.append("只读结论")
     tag = f"（{' · '.join(labels)}）" if labels else ""
     steps = [step.strip() for step in work_flow(prefs, p, read_only=read_only).split(" → ") if step.strip()]
-    note = ("分析完直接交付结论，不改代码、不提交、不部署。" if read_only
+    note = ("保留分支，等待手动发布。" if team.get("delivery_policy") == "manual" else
+            "分析完直接交付结论，不改代码、不提交、不部署。" if read_only or team.get("delivery_policy") == "analysis"
             else "各环节依次自动开始；需要你处理或做完发布了会发到这里。")
     return "\n".join([
         *card_text.head(team.get("id"), card_text.work_mode(p), clip(team.get("title"), 60), f"已交给工作流{tag}",

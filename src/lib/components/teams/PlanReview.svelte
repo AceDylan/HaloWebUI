@@ -308,7 +308,7 @@
 				<p class="text-xs leading-relaxed text-gray-500 dark:text-gray-400">
 					批准后团队从 <span class="font-mono">{plan.project.branch || 'HEAD'}</span>
 					{plan.project.head ? `（${plan.project.head}）` : ''}开一个自己的分支，在独立的 worktree
-					里改，不碰你正在用的工作区；每个任务完成自动提交。结束后可在「变更」里一键推送部署并清理分支。{#if plan.project.auto}
+					里工作。发布范围见下方，批准后按此执行。{#if plan.project.auto}
 						只是提问、做分析也可以留在项目里（成员能读到代码）；团队结束时如果没有改动任何文件，分支会自动清理。{/if}{#if plan.project.dirty}<span
 							class="text-amber-700 dark:text-amber-300"
 						>
@@ -327,8 +327,9 @@
 					<span
 						class="ml-auto rounded-full bg-sky-500/10 px-2 py-0.5 text-2xs text-sky-700 ring-1 ring-inset ring-sky-500/20 dark:text-sky-300"
 						data-plan-auto-deploy-note
-						>{plan.repo_change === false
+						>{plan.repo_change === false || team.delivery_policy==='analysis'
 							? '只做分析，不改仓库、不部署'
+							: team.auto_deploy===false ? '保留团队分支，等待手动发布'
 							: plan.project.deploy_profile?.codex_review === false ||
 								  plan.codex_review === false ||
 								  (plan.workflow === 'work' && plan.codex_review !== true)

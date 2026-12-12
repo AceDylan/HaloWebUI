@@ -95,6 +95,7 @@ class CreateTeamForm(BaseModel):
     auto_start: bool = False
     # 「自动推送部署」: once a project team finishes and passes acceptance, merge → push → deploy → clean up.
     auto_deploy: bool = False
+    delivery_policy: Literal["", "auto", "manual", "analysis"] = ""
     # Workflow template: "auto" (free-form; git repo changes auto-promote to work/fast) |
     # "work" (``/work``: configurable modular pipeline) | legacy "dev_pipeline".
     workflow: Literal["auto", "dev_pipeline", "work"] = "auto"
@@ -343,7 +344,7 @@ async def create_team(request: Request, form: CreateTeamForm, user=Depends(get_v
         goal = reference_goal(goal, user, GOAL_MAX_CHARS)
     return public_team(await _start(request, user, goal, target, chat_id=chat_id, lead_model=form.lead_model,
                                     title=title, vault_mode=form.vault_mode, project=form.project, auto_start=form.auto_start,
-                                    auto_deploy=form.auto_deploy, workflow=form.workflow,
+                                    auto_deploy=form.auto_deploy, delivery_policy=form.delivery_policy, workflow=form.workflow,
                                     work_preset=form.work_preset,
                                     runner_prefs=form.runner_prefs, inputs=inputs,
                                     assistants=preferred_refs(form.assistants), access=AssistantAccess(request, user)))
@@ -351,7 +352,7 @@ async def create_team(request: Request, form: CreateTeamForm, user=Depends(get_v
 
 async def _start(request: Request, user, goal: str, target, *, chat_id: Optional[str] = None,
                  lead_model: Optional[str] = None, origin: Optional[dict] = None, project: Optional[str] = None,
-                 auto_start: bool = False, auto_deploy: bool = False, workflow: str = "auto",
+                 auto_start: bool = False, auto_deploy: bool = False, delivery_policy: str = "", workflow: str = "auto",
                  work_preset: str = "", vault_mode: TeamVaultMode = "legacy",
                  runner_prefs: Optional[dict] = None, inputs: Optional[list] = None,
                  assistants: Optional[list] = None, access=None, on_created=None, title: Optional[str] = None):
@@ -366,6 +367,10 @@ async def _start(request: Request, user, goal: str, target, *, chat_id: Optional
         meta["auto_start"] = True
     if auto_deploy:
         meta["auto_deploy"] = True
+    from open_webui.utils.agent_teams import set_delivery_policy
+    set_delivery_policy(meta, goal, delivery_policy)
+    if meta.get("delivery_policy") == "analysis":
+        workflow = "auto"
     if workflow in ("dev_pipeline", "dev_lite", "work"):
         meta["workflow"] = workflow
     if workflow == "work" and work_preset in ("deep", "fast"):
@@ -948,9 +953,15 @@ async def get_change_diff(request: Request, team_id: str, path: str, user=Depend
         _raise(exc)
 
 
+def _allow_release(team):
+    if (team.meta or {}).get("delivery_policy") == "analysis":
+        raise HTTPException(409, "仅分析任务不能发布，请另建开发任务")
+
+
 @router.post("/{team_id}/changes/merge", dependencies=[Depends(_enabled)])
 async def merge_changes(request: Request, team_id: str, user=Depends(get_verified_user)):
     team, target = await _running_target(request, team_id, user)
+    _allow_release(team)
     try:
         return await hermes_call(target, "POST", f"/{team.id}/changes/merge", json_body={}, timeout=120)
     except TeamsError as exc:
@@ -960,6 +971,7 @@ async def merge_changes(request: Request, team_id: str, user=Depends(get_verifie
 @router.post("/{team_id}/changes/push", dependencies=[Depends(_enabled)])
 async def push_changes(request: Request, team_id: str, form: PushForm, user=Depends(get_verified_user)):
     team, target = await _running_target(request, team_id, user)
+    _allow_release(team)
     try:
         return await hermes_call(target, "POST", f"/{team.id}/changes/push", json_body={"what": form.what}, timeout=200)
     except TeamsError as exc:
@@ -979,6 +991,7 @@ async def discard_changes(request: Request, team_id: str, user=Depends(get_verif
 async def deploy_changes(request: Request, team_id: str, form: DeployForm, user=Depends(get_verified_user)):
     """One-click [Codex review] → merge → push → CI → deploy → cleanup → [verify] (async, 202)."""
     team, target = await _running_target(request, team_id, user)
+    _allow_release(team)
     payload: dict = {"cleanup": form.cleanup}
     if form.codex_review is not None:
         payload["codex_review"] = form.codex_review
@@ -993,6 +1006,8 @@ async def deploy_changes(request: Request, team_id: str, form: DeployForm, user=
 async def set_auto_deploy(request: Request, team_id: str, form: AutoDeployForm, user=Depends(get_verified_user)):
     """Toggle auto-deploy before approval or while the team runs."""
     team = _own(team_id, user)
+    if form.enabled:
+        _allow_release(team)
     if team.status == "running":
         try:
             target = await hermes_target(request, user)
@@ -1064,6 +1079,7 @@ class HermesCreateForm(BaseModel):
     origin: dict = Field(default_factory=dict)
     auto_start: bool = False
     auto_deploy: bool = False
+    delivery_policy: Literal["", "auto", "manual", "analysis"] = ""
     # ``/team …`` / ``/team 多模型 …`` / ``/work …`` from Telegram / QQ: the same templates as the browser's.
     workflow: Literal["auto", "dev_pipeline", "work"] = "auto"
     work_preset: Literal["", "deep", "fast"] = ""
@@ -1167,7 +1183,7 @@ async def hermes_create(request: Request, form: HermesCreateForm, caller=Depends
         goal = reference_goal(goal, user, GOAL_MAX_CHARS)
     return public_team(await _start(request, user, goal, target, origin=_clean_origin(form.origin),
                                     vault_mode=form.vault_mode, title=title,
-                                    auto_start=form.auto_start, auto_deploy=form.auto_deploy,
+                                    auto_start=form.auto_start, auto_deploy=form.auto_deploy, delivery_policy=form.delivery_policy,
                                     workflow=form.workflow, work_preset=form.work_preset,
                                     runner_prefs=form.runner_prefs,
                                     access=AssistantAccess(request, user)))

@@ -29,10 +29,6 @@
 
 	let selectedIdx = 0;
 
-	// Ctrl+K / ⌘K focuses this box (see (app)/+layout.svelte).
-	const searchShortcut =
-		typeof navigator !== 'undefined' && /mac/i.test(navigator.platform ?? '') ? '⌘K' : 'Ctrl K';
-
 	let lastWord = '';
 	$: lastWord = value ? value.split(' ').at(-1) : value;
 
@@ -196,10 +192,6 @@
 				}
 			}}
 		/>
-
-		{#if !value && uiStyle === 'flat'}
-			<span class="halo-kbd self-center pr-2.5" data-always aria-hidden="true">{searchShortcut}</span>
-		{/if}
 
 		{#if showClearButton && value}
 			<div class="self-center pr-2 pl-1 bg-transparent">

@@ -365,7 +365,7 @@ def usage_text(platform: str, chat_id: Any) -> str:
     if platform == "qqbot":
         from .tg import work_usage
 
-        lines.append("协作台：/team 目标 —— 负责人做计划发到这里，回「批准」开始、「取消」作罢（改仓库代码时自动转 /work 快速，仍先等你批准）；"
+        lines.append("协作台：/team 目标（可在目标前加【仅分析】或【手动发布】，项目改动默认自动发布）—— 负责人做计划发到这里，回「批准」开始、「取消」作罢（改仓库代码时自动转 /work 快速，仍先等你批准）；"
                      "/team 直接 目标 —— 计划好就开始；/team 多模型 目标 —— 多模型研发（可以和「直接」叠着写）。"
                      "成员提问回「答 内容」，任务失败回「重试」或「重试 说明」。发 /team 进度 或「协作进度」查详情。")
         lines.append(html_text(work_usage()))

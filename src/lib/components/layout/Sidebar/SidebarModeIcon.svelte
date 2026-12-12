@@ -8,7 +8,9 @@
 	export let className = 'size-5';
 </script>
 
-{#if mode === 'auto'}
+{#if mode === 'files'}
+	<svg class={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 5h7l2 3h9v12H3zM3 11h18" stroke-linejoin="round"/></svg>
+{:else if mode === 'auto'}
 	<svg class={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h5m0 0 5-7h6M9 12h11M9 12l5 7h6"/><circle cx="3" cy="12" r="1.5"/><path d="m18 3 2 2-2 2m0 3 2 2-2 2m0 3 2 2-2 2"/></svg>
 {:else if mode === 'hermes'}
 	<!-- Hermes: the agent that answers in the chat itself (a winged spark) -->

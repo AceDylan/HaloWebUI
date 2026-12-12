@@ -308,6 +308,7 @@ export type Team = {
 	phase: string | null;
 	plan?: TeamPlan | null;
 	auto_deploy?: boolean;
+	delivery_policy?: 'manual'|'analysis'|'auto'|null;
 	workflow?: TeamWorkflow;
 	promoted_from?: string | null;
 	work_preset?: 'deep' | 'fast' | null;
@@ -853,7 +854,8 @@ export const createTeam = (
 	workflow: TeamWorkflow = 'auto',
 	runnerPrefs: Record<string, string> = {},
 	workPreset: WorkPreset = '',
-	vaultMode: TeamVaultMode = 'legacy'
+	vaultMode: TeamVaultMode = 'legacy',
+	deliveryPolicy: 'analysis'|'manual'|'auto'|''=''
 ) =>
 	request<Team>(token, 'POST', '/', {
 		goal,
@@ -863,6 +865,7 @@ export const createTeam = (
 		project: project || null,
 		auto_start: autoStart,
 		...(autoDeploy ? { auto_deploy: true } : {}),
+		...(deliveryPolicy?{delivery_policy:deliveryPolicy}:{}),
 		...(workflow && workflow !== 'auto' ? { workflow } : {}),
 		...(workflow === 'work' && workPreset ? { work_preset: workPreset } : {}),
 		...(Object.keys(runnerPrefs).length ? { runner_prefs: runnerPrefs } : {}),

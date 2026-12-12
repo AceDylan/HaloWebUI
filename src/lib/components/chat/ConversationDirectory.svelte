@@ -1,62 +1,39 @@
 <script lang="ts">
 	import { tick } from 'svelte';
-	import { pendingMessageReveal } from '$lib/stores';
-	import { removeDetails, stripThinkingBlocks } from '$lib/utils';
+	import { chatBookmarkIds, chatTitle, pendingMessageReveal } from '$lib/stores';
+	import {
+		directoryRows,
+		selectedExcerpt,
+		type DirectoryHistory,
+		type Excerpt
+	} from '$lib/utils/chat-excerpt';
 	import Modal from '$lib/components/common/Modal.svelte';
+	import ExcerptEditor from '$lib/components/common/ExcerptEditor.svelte';
 
-	type Entry = { role: string; parentId?: string | null; content?: unknown };
-	export let history: { currentId: string | null; messages: Record<string, Entry> };
+	export let history: DirectoryHistory;
 	export let chatId: string;
 
 	let show = false;
 	let search: HTMLInputElement;
 	let query = '';
 	let filter = 'auto';
+	let selecting = false;
+	let selection = new Set<string>();
+	let excerpt: Excerpt | null = null;
 	const filters = [
 		['auto', '目录'],
 		['user', '只看提问'],
-		['assistant', '只看回复']
+		['assistant', '只看回复'],
+		['kept', '已收藏']
 	];
 
-	// Walk the current branch only while open. A broken parent link must not loop forever.
-	function branch(state: typeof history) {
-		const seen = new Set<string>();
-		const rows = [];
-		let id = state.currentId;
-		while (id && !seen.has(id)) {
-			seen.add(id);
-			const entry: Entry = state.messages[id];
-			if (!entry) break;
-			const { role, content } = entry;
-			if (role === 'user' || role === 'assistant') {
-				const raw = Array.isArray(content)
-					? content.map((part) => (typeof part?.text === 'string' ? part.text : '')).join(' ')
-					: typeof content === 'string'
-						? content
-						: '';
-				const text = (
-					role === 'assistant'
-						? stripThinkingBlocks(
-								removeDetails(raw, ['reasoning', 'code_interpreter', 'tool_calls'])
-							).replace(
-								/<(?:think|thinking|reasoning)>[\s\S]*$|<details\s+type="(?:reasoning|code_interpreter|tool_calls)"[^>]*>[\s\S]*$/i,
-								''
-							)
-						: raw
-				)
-					.replace(/\s+/g, ' ')
-					.trim();
-				if (text || role === 'user') rows.push({ id, role, text: text || '附件提问' });
-			}
-			id = entry.parentId ?? null;
-		}
-		return rows.reverse();
-	}
-
-	$: rows = show ? branch(history) : [];
+	$: rows = show ? directoryRows(history) : [];
 	$: term = query.trim().replace(/\s+/g, ' ').toLowerCase();
-	$: matches = rows.flatMap(({ id, role, text }) => {
-		if (filter === 'auto' ? !term && role !== 'user' : filter !== role) return [];
+	$: matches = rows.flatMap(({ id, role, text, selectable }) => {
+		const kept = $chatBookmarkIds.chatId === chatId && $chatBookmarkIds.ids.has(id);
+		if (filter === 'kept' && !kept) return [];
+		if (filter === 'auto' && !term && !selecting && role !== 'user') return [];
+		if ((filter === 'user' || filter === 'assistant') && filter !== role) return [];
 		const index = term ? text.toLowerCase().indexOf(term) : 0;
 		if (index < 0) return [];
 		const start = Math.max(0, index - 25);
@@ -65,17 +42,43 @@
 			{
 				id,
 				role,
+				kept,
+				selectable,
 				before: (start ? '…' : '') + text.slice(start, index),
 				hit: text.slice(index, index + term.length),
 				after: text.slice(index + term.length, end) + (text.length > end ? '…' : '')
 			}
 		];
 	});
-
-	function reveal(id: string) {
-		show = false;
-		pendingMessageReveal.set({ chatId, messageId: id });
+	$: eligible = matches.filter((row) => row.selectable);
+	$: allSelected = eligible.length > 0 && eligible.every((row) => selection.has(row.id));
+	$: if (!show) {
+		selecting = false;
+		selection = new Set();
+		excerpt = null;
 	}
+
+	function pick(id: string) {
+		if (selecting) {
+			if (selection.has(id)) selection.delete(id);
+			else selection.add(id);
+			selection = new Set(selection);
+		} else {
+			show = false;
+			pendingMessageReveal.set({ chatId, messageId: id });
+		}
+	}
+
+	function toggleMatches() {
+		for (const row of eligible) {
+			if (allSelected) selection.delete(row.id);
+			else selection.add(row.id);
+		}
+		selection = new Set(selection);
+	}
+
+	// The branch can change while the directory is open. Never quietly omit selected text.
+	$: selectedCount = rows.filter((row) => row.selectable && selection.has(row.id)).length;
 </script>
 
 <button
@@ -87,11 +90,24 @@
 		search?.focus();
 	}}>对话目录</button
 >
-<Modal bind:show>
-	<div class="flex max-h-[80dvh] flex-col gap-3 p-4 text-sm text-gray-800 dark:text-gray-100">
-		<div class="flex items-center justify-between">
-			<strong>当前分支 · 对话目录</strong>
-			<button type="button" class="px-3 py-2" on:click={() => (show = false)}>关闭</button>
+<Modal bind:show dismissible={!excerpt}>
+	<div
+		class="directory flex max-h-[85dvh] flex-col gap-3 p-4 text-sm text-gray-800 dark:text-gray-100"
+	>
+		<div class="flex items-center gap-1">
+			<strong class="mr-auto">当前分支 · 对话目录</strong>
+			<button
+				type="button"
+				class="rounded-lg px-2 py-2 text-sky-700 dark:text-sky-300"
+				aria-pressed={selecting}
+				on:click={() => {
+					selecting = !selecting;
+					selection = new Set();
+				}}
+			>
+				{selecting ? '取消多选' : '多选摘录'}
+			</button>
+			<button type="button" class="px-2 py-2" on:click={() => (show = false)}>关闭</button>
 		</div>
 		<input
 			type="search"
@@ -104,7 +120,7 @@
 			on:keydown={(e) => {
 				if (e.key === 'Enter' && !e.isComposing && matches.length) {
 					e.preventDefault();
-					reveal(matches[0].id);
+					if (!selecting || matches[0].selectable) pick(matches[0].id);
 				}
 			}}
 		/>
@@ -113,11 +129,11 @@
 				<button
 					type="button"
 					aria-pressed={filter === option[0]}
-					class="rounded-xl px-3 py-2 {filter === option[0]
+					class="rounded-xl px-2.5 py-2 {filter === option[0]
 						? 'bg-sky-500/15 text-sky-700 dark:text-sky-300'
 						: ''}"
 					on:click={() => (filter = option[0])}
-					>{option[0] === 'auto' && term ? '全部' : option[1]}</button
+					>{option[0] === 'auto' && (term || selecting) ? '全部' : option[1]}</button
 				>
 			{/each}
 			<span class="ml-auto opacity-70" role="status">{matches.length} 条</span>
@@ -126,11 +142,22 @@
 			{#each matches as row (row.id)}
 				<button
 					type="button"
-					class="flex w-full gap-3 rounded-lg p-2 text-left hover:bg-gray-500/10"
-					on:click={() => reveal(row.id)}
+					class="flex w-full items-start gap-2 rounded-lg p-2 text-left hover:bg-gray-500/10 disabled:opacity-50"
+					class:chosen={selecting && selection.has(row.id)}
+					aria-pressed={selecting ? selection.has(row.id) : undefined}
+					disabled={selecting && !row.selectable}
+					on:click={() => pick(row.id)}
 				>
+					{#if selecting}
+						<span
+							class="shrink-0 mt-0.5 grid size-4 place-content-center rounded border text-xs"
+							aria-hidden="true">{selection.has(row.id) ? '✓' : ''}</span
+						>
+					{/if}
 					<span class="shrink-0 pt-0.5 text-xs opacity-70"
-						>{row.role === 'user' ? '提问' : '回复'}</span
+						>{row.role === 'user' ? '提问' : '回复'}{#if row.kept}<span
+								class="block text-sky-700 dark:text-sky-300">收藏</span
+							>{/if}</span
 					>
 					<span class="break-all"
 						>{row.before}{#if row.hit}<mark class="rounded bg-amber-200 px-0.5 text-gray-900"
@@ -139,8 +166,58 @@
 					>
 				</button>
 			{:else}
-				<p class="py-6 text-center opacity-70">当前分支没有匹配的消息</p>
+				<p class="py-6 text-center opacity-70">
+					{filter === 'kept' && !term ? '当前分支还没有收藏的回复' : '当前分支没有匹配的消息'}
+				</p>
 			{/each}
 		</div>
+		{#if selecting}
+			<div class="text-xs">
+				<p role="status" class="mb-2 opacity-75">
+					{selectedCount !== selection.size
+						? '部分消息已变更，请清空后重选。'
+						: '跨筛选保留选择，按对话顺序摘录已完成的文字。'}
+				</p>
+				<div class="flex flex-wrap items-center gap-2">
+					<button
+						type="button"
+						class="rounded-lg bg-gray-500/10 px-2 py-3"
+						on:click={toggleMatches}
+						disabled={!eligible.length}>{allSelected ? '取消匹配项' : '全选匹配项'}</button
+					>
+					<button
+						type="button"
+						class="px-2 py-3"
+						on:click={() => (selection = new Set())}
+						disabled={!selection.size}>清空</button
+					>
+					<button
+						type="button"
+						class="ml-auto rounded-xl bg-sky-700 px-3 py-3 text-white disabled:opacity-50"
+						disabled={!selectedCount || selectedCount !== selection.size}
+						on:click={() => (excerpt = selectedExcerpt(rows, selection, chatId, $chatTitle))}
+						>预览摘录（{selection.size}）</button
+					>
+				</div>
+			</div>
+		{/if}
 	</div>
 </Modal>
+
+{#if show && excerpt}
+	<ExcerptEditor {excerpt} close={() => (excerpt = null)} on:open={() => (show = false)} />
+{/if}
+
+<style>
+	.directory button {
+		min-height: 36px;
+	}
+	.chosen {
+		background: rgb(14 165 233 / 0.12);
+	}
+	.chosen > span:first-child {
+		background: #0369a1;
+		color: white;
+		border-color: transparent;
+	}
+</style>

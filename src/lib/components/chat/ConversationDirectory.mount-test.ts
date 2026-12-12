@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { installDominoDom } from '$lib/test-support/domino-dom';
 import { get } from 'svelte/store';
 import { tick } from 'svelte';
@@ -46,3 +46,71 @@ it('searches reply text on this branch and reveals the message without including
 		target.remove();
 	}
 }, 30000);
+
+const services = vi.hoisted(() => ({ save: vi.fn(), template: vi.fn(), download: vi.fn() }));
+vi.mock('$app/navigation', () => ({ beforeNavigate: vi.fn() }));
+vi.mock('$lib/apis/notes', () => ({ createNewNote: services.save }));
+vi.mock('$lib/apis/personal', () => ({ saveWork: services.template }));
+vi.mock('file-saver', () => ({ default: { saveAs: services.download } }));
+
+it('selects across filters, keeps edits after failure, then saves only reviewed text and a message pointer', async () => {
+	const Directory = (await import('./ConversationDirectory.svelte')).default;
+	const { chatBookmarkIds, chatTitle, user } = await import('$lib/stores');
+	user.set({ id: 'me' } as Parameters<typeof user.set>[0]);
+	chatTitle.set('测试/摘录');
+	chatBookmarkIds.set({ chatId: 'chat', ids: new Set(['a']) });
+	const target = document.createElement('div');
+	document.body.appendChild(target);
+	const history = {
+		currentId: 'a',
+		messages: {
+			q: { role: 'user', content: '第一问' },
+			a: { role: 'assistant', parentId: 'q', content: '回复文本\n\n    code' },
+			b: { role: 'assistant', parentId: 'q', content: '别的回答' }
+		}
+	};
+	const app = new Directory({ target, props: { history, chatId: 'chat' } });
+	const click = async (text: string) => {
+		const button = Array.from(document.querySelectorAll('button')).find((el) =>
+			el.textContent?.includes(text)
+		);
+		expect(button, text).toBeTruthy();
+		button!.click();
+		await tick();
+	};
+	try {
+		await click('对话目录');
+		await click('已收藏');
+		expect(document.body.textContent).not.toContain('第一问');
+		await click('多选摘录');
+		await click('回复文本');
+		await click('只看提问');
+		await click('全选匹配项');
+		await click('预览摘录（2）');
+		const field = document.querySelector<HTMLTextAreaElement>('[aria-label="摘录正文"]')!;
+		expect(field.value).toBe('## 提问\n\n第一问\n\n## 回复\n\n回复文本\n\n    code');
+		field.value = '整理后的正文';
+		field.dispatchEvent(new window.Event('input'));
+		await tick();
+		await click('下载 Markdown');
+		expect(services.download).toHaveBeenCalledWith(expect.anything(), '测试 摘录.md');
+		services.save.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce({ id: 'note' });
+		await click('存为工作区笔记');
+		await vi.waitFor(() => expect(document.querySelector('[role="alert"]')).toBeTruthy());
+		expect(field.value).toBe('整理后的正文');
+		await click('存为工作区笔记');
+		await vi.waitFor(() =>
+			expect(document.querySelector('a')?.getAttribute('href')).toBe('/workspace/notes?item=note')
+		);
+		expect(services.save.mock.calls[1][1]).toEqual({
+			title: '测试/摘录',
+			content: '整理后的正文',
+			access_control: {},
+			data: { excerpt: { chatId: 'chat', messageId: 'q' } }
+		});
+	} finally {
+		app.$destroy();
+		target.remove();
+		user.set(undefined);
+	}
+});

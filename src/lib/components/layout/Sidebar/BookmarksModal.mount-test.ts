@@ -9,15 +9,20 @@ installDominoDom('http://localhost/');
 vi.mock('svelte-sonner', () => ({
 	toast: { success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() }
 }));
-vi.mock('$app/navigation', () => ({ goto: vi.fn(async () => {}) }));
+vi.mock('$app/navigation', () => ({ goto: vi.fn(async () => {}), beforeNavigate: vi.fn() }));
 vi.mock('$lib/apis/bookmarks', () => ({
 	getBookmarks: vi.fn(),
+	getBookmarkContent: vi.fn(),
 	searchBookmarks: vi.fn(),
 	removeBookmark: vi.fn()
 }));
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-const waitFor = async <T>(probe: () => T | null | undefined | false, label: string, timeout = 8000) => {
+const waitFor = async <T>(
+	probe: () => T | null | undefined | false,
+	label: string,
+	timeout = 8000
+) => {
 	const started = Date.now();
 	for (;;) {
 		const value = probe();
@@ -141,11 +146,68 @@ describe('收藏', () => {
 		const { get } = await import('svelte/store');
 		await openDialog();
 
-		const remove = items()[1].querySelectorAll('button')[1];
+		const remove = items()[1].querySelector('[aria-label="取消收藏"]');
 		remove.click();
 
 		await waitFor(() => items().length === 1, 'the row to go');
 		expect(api.removeBookmark).toHaveBeenCalledWith('tok', 'b1');
-		expect(get(stores.chatBookmarkIds).ids.has('m1')).toBe(false);
+		expect(get((await import('$lib/stores')).chatBookmarkIds).ids.has('m1')).toBe(false);
 	});
+});
+
+it('previews the full current reply and saves it as an independent template without navigating', async () => {
+	stores.user.set({ id: 'me' });
+	const body = 'long text '.repeat(50) + 'end';
+	api.getBookmarkContent.mockResolvedValue({ chat_id: 'chat-1', message_id: 'm1', content: body });
+	const fetch = vi.fn(async () => new Response(JSON.stringify({ revision: 'rev' })));
+	vi.stubGlobal('fetch', fetch);
+	try {
+		await openDialog();
+		const actions = Array.from(items()[1].querySelectorAll('button')) as HTMLButtonElement[];
+		actions.find((el) => el.textContent?.trim() === '摘录')!.click();
+		const field = await waitFor(
+			() => document.querySelector<HTMLTextAreaElement>('[aria-label="摘录正文"]'),
+			'全文'
+		);
+		expect(field.value).toBe(body);
+		expect(api.getBookmarkContent).toHaveBeenCalledWith('tok', 'b1');
+		const save = Array.from(document.querySelectorAll('button')).find(
+			(el) => el.textContent?.trim() === '存为任务模板'
+		)!;
+		save.click();
+		save.click();
+		await waitFor(() => document.querySelector('a[href*="tab=template"]'), '查看模板');
+		expect(fetch).toHaveBeenCalledTimes(1);
+		const [url, init] = fetch.mock.calls[0] as unknown as [string, RequestInit];
+		expect(url).toContain('/personal/saved/template/');
+		expect(JSON.parse(String(init.body))).toMatchObject({
+			value: { text: body, origin: 'chat-1', files: [] },
+			expected: null
+		});
+	} finally {
+		vi.unstubAllGlobals();
+		stores.user.set(undefined);
+	}
+});
+
+it('retains the previous list on a search failure and drops a preview overtaken by that search', async () => {
+	let finish!: (result: unknown) => void;
+	api.getBookmarkContent.mockReturnValue(new Promise((resolve) => (finish = resolve)));
+	api.searchBookmarks
+		.mockRejectedValueOnce(new Error('offline'))
+		.mockRejectedValueOnce({ status: 401 });
+	await openDialog();
+	const actions = Array.from(items()[0].querySelectorAll('button')) as HTMLButtonElement[];
+	actions.find((el) => el.textContent?.trim() === '摘录')!.click();
+	const input = document.querySelector('input')!;
+	input.value = 'changed';
+	input.dispatchEvent(new window.Event('input'));
+	const alert = await waitFor(() => document.querySelector('[role="alert"]'), 'retry');
+	finish({ chat_id: 'chat-2', message_id: 'm2', content: 'late' });
+	await sleep(25);
+	expect(items().length).toBe(2);
+	expect(document.querySelector('textarea')).toBeFalsy();
+	expect(items()[0].querySelector('[aria-label="取消收藏"]').disabled).toBe(true);
+	alert.querySelector('button')!.click();
+	await waitFor(() => items().length === 0, 'expired account cleared');
 });

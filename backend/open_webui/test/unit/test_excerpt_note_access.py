@@ -136,3 +136,28 @@ def test_search_matches_tail_without_exposing_it_or_inaccessible_rows(note):
     assert [n.title for n in first.items + second.items] == ["B own", "C shared"]
     assert all(n.content == "x" * 200 and n.data is None for n in first.items + second.items)
     assert first.has_more and not second.has_more and not page(2).items
+
+
+def test_default_private_and_explicit_legacy_sharing_survive_edits(note, monkeypatch):
+    monkeypatch.setattr(api.sio, "emit", AsyncMock())
+    owner, peer = actor("alice"), actor("bob")
+    private = asyncio.run(api.create_note(None, model.NoteForm(title="new"), owner))
+    public = asyncio.run(api.create_note(None, model.NoteForm(title="old", access_control=None), owner))
+    assert private.access_control == {}
+    saved = asyncio.run(api.update_note_by_id(public.id, model.NoteUpdateForm(content="edited"), owner))
+    assert saved.access_control is None
+    assert [n.id for n in asyncio.run(api.get_notes(None, peer))] == [public.id]
+    asyncio.run(api.update_note_by_id(public.id, model.NoteUpdateForm(access_control={}, expected_version=1), owner))
+    assert asyncio.run(api.get_notes(None, peer)) == []
+    assert asyncio.run(api.get_note_by_id(public.id, owner)).content == "edited"
+
+
+def test_collaborator_can_edit_but_not_publish(note, monkeypatch):
+    monkeypatch.setattr(api.sio, "emit", AsyncMock())
+    peer = actor("bob")
+    scope = {"read": {"user_ids": ["bob"]}, "write": {"user_ids": ["bob"]}}
+    shared = asyncio.run(api.create_note(None, model.NoteForm(title="team", access_control=scope), actor("alice")))
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(api.update_note_by_id(shared.id, model.NoteUpdateForm(access_control=None), peer))
+    assert exc.value.status_code == 403
+    assert asyncio.run(api.update_note_by_id(shared.id, model.NoteUpdateForm(content="edited"), peer)).access_control == scope

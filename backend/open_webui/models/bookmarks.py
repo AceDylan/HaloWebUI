@@ -55,7 +55,7 @@ class MessageBookmarkListItem(MessageBookmarkModel):
 
 
 class MessageBookmarksTable:
-    def iter_kept_messages(self, user_id: str):
+    def iter_kept_messages(self, user_id: str, bookmark_id: Optional[str] = None):
         """Read just the kept message from its owner's current chat, including legacy chats."""
         with get_db() as db:
             if db.get_bind().dialect.name == "sqlite":
@@ -67,10 +67,12 @@ class MessageBookmarksTable:
                 db.query(MessageBookmark, Chat.title, Chat.archived, message)
                 .join(Chat, (Chat.id == MessageBookmark.chat_id) & (Chat.user_id == MessageBookmark.user_id))
                 .filter(MessageBookmark.user_id == user_id)
-                .order_by(MessageBookmark.created_at.desc(), MessageBookmark.id)
-                .yield_per(8)
             )
-            for bookmark, title, archived, raw in rows:
+            if bookmark_id is not None:
+                rows = rows.filter(MessageBookmark.id == bookmark_id)
+            for bookmark, title, archived, raw in rows.order_by(
+                MessageBookmark.created_at.desc(), MessageBookmark.id
+            ).yield_per(8):
                 if isinstance(raw, str):
                     try:
                         raw = json.loads(raw)

@@ -24,19 +24,30 @@ router = APIRouter()
 EXCERPT_CHARS = 280
 
 _DETAILS_RE = re.compile(r"<details\b[^>]*>.*?</details>", re.S | re.I)
+_INTERNAL_RE = re.compile(
+    r"""<details\b(?=[^>]*\btype\s*=\s*["']?(?:reasoning|tool_calls|code_interpreter)\b)[^>]*>.*?(?:</details\s*>|\Z)""",
+    re.S | re.I,
+)
+_THINKING_RE = re.compile(r"<(think|thinking|reasoning)\b[^>]*>.*?(?:</\1\s*>|\Z)", re.S | re.I)
 _IMAGE_RE = re.compile(r"!\[[^\]]*\]\([^)]*\)")
 _TAG_RE = re.compile(r"<[^>\n]{1,500}>")
 _WS_RE = re.compile(r"\s+")
 
 
-def message_text(content) -> str:
+def message_body(content) -> str:
     if isinstance(content, list):
-        content = " ".join(
+        content = "\n".join(
             str(part.get("text") or "")
             for part in content
             if isinstance(part, dict) and part.get("type") == "text"
         )
-    text = _DETAILS_RE.sub(" ", str(content or ""))
+    if not isinstance(content, str):
+        return ""
+    return _THINKING_RE.sub("", _INTERNAL_RE.sub("", content))
+
+
+def message_text(content) -> str:
+    text = _DETAILS_RE.sub(" ", message_body(content))
     text = _IMAGE_RE.sub("[图片]", text)
     return _WS_RE.sub(" ", _TAG_RE.sub(" ", text)).strip()
 
@@ -79,6 +90,26 @@ def search_bookmarks(q: str = Query(min_length=1, max_length=512), limit: Option
 async def get_chat_bookmarks(chat_id: str, user=Depends(get_verified_user)):
     """The message ids kept in one chat, for the marks on its replies."""
     return MessageBookmarks.get_message_ids_by_chat(user.id, chat_id)
+
+
+class BookmarkContent(BaseModel):
+    chat_id: str
+    message_id: str
+    content: str
+
+
+@router.get("/{bookmark_id}/content", response_model=BookmarkContent)
+def get_bookmark_content(bookmark_id: str, user=Depends(get_verified_user)):
+    """Only the requested saved reply. Never substitute a stale, truncated excerpt."""
+    for item, message in MessageBookmarks.iter_kept_messages(user.id, bookmark_id):
+        if not isinstance(message, dict) or message.get("role") not in ("assistant", "user"):
+            break
+        return BookmarkContent(
+            chat_id=item.chat_id,
+            message_id=item.message_id,
+            content=message_body(message.get("content")),
+        )
+    raise HTTPException(status.HTTP_404_NOT_FOUND, detail="收藏或原消息已不存在")
 
 
 class BookmarkForm(BaseModel):

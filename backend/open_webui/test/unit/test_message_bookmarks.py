@@ -89,3 +89,25 @@ def test_full_reply_search_returns_the_kept_message_and_visible_hit():
     assert 0 <= hits[0].excerpt.find("末尾关键词") <= 20
     assert not bookmarks.search_bookmarks("hidden-term", 6, owner)
     assert not bookmarks.search_bookmarks("末尾关键词", 6, other)
+
+
+def test_bookmark_content_is_the_current_full_message_for_its_owner_only():
+    owner, other = _user(), _user()
+    body = "    indented\n\n" + "长文" * 300 + "\n最后一行"
+    chat_id = _chat(owner.id, "标题", "<think>内部推理</think><details type='tool_calls'>trace</details>" + body)
+    form = bookmarks.BookmarkForm(chat_id=chat_id, message_id="a1")
+    kept = _run(bookmarks.add_bookmark(form, user=owner))
+
+    assert "内部推理" not in kept.excerpt
+    result = bookmarks.get_bookmark_content(kept.id, owner)
+    assert result.content == body
+    assert result.chat_id == chat_id and result.message_id == "a1"
+    for user, key in [(other, kept.id), (owner, "missing")]:
+        with pytest.raises(HTTPException) as exc:
+            bookmarks.get_bookmark_content(key, user)
+        assert exc.value.status_code == 404
+
+    Chats.delete_chat_by_id_and_user_id(chat_id, owner.id)
+    with pytest.raises(HTTPException) as exc:
+        bookmarks.get_bookmark_content(kept.id, owner)
+    assert exc.value.status_code == 404

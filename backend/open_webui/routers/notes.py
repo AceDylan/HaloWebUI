@@ -28,20 +28,19 @@ router = APIRouter()
 ############################
 
 
+def _can_read_note(user, note) -> bool:
+    # The common personal scope needs no group lookup for each other member's note.
+    return (
+        user.role == "admin"
+        or note.user_id == user.id
+        or (note.access_control != {} and has_access(user.id, "read", note.access_control))
+    )
+
+
 @router.get("/", response_model=list[NoteModel])
 async def get_notes(request: Request, user=Depends(get_verified_user)):
     """List all notes visible to the current user, with content truncated at DB level."""
-    if user.role == "admin":
-        notes = Notes.get_notes_preview()
-    else:
-        notes = [
-            n
-            for n in Notes.get_notes_preview()
-            if n.user_id == user.id
-            or has_access(user.id, "read", n.access_control)
-        ]
-
-    return notes
+    return [note for note in Notes.get_notes_preview() if _can_read_note(user, note)]
 
 
 ############################
@@ -58,9 +57,7 @@ class NoteSearchPage(BaseModel):
 def search_notes(q: str = Query(min_length=1, max_length=512), offset: int = Query(0, ge=0),
                  limit: int = Query(40, ge=1, le=100), sort: Literal["updated", "name", "created"] = "updated",
                  user=Depends(get_verified_user)):
-    def visible(row):
-        return user.role == "admin" or row.user_id == user.id or has_access(user.id, "read", row.access_control)
-    items, has_more = Notes.search_previews(q, offset, limit, sort, visible)
+    items, has_more = Notes.search_previews(q, offset, limit, sort, lambda note: _can_read_note(user, note))
     return NoteSearchPage(items=items, has_more=has_more)
 
 
@@ -92,12 +89,8 @@ async def get_note_by_id(note_id: str, user=Depends(get_verified_user)):
             status.HTTP_404_NOT_FOUND, detail=ERROR_MESSAGES.NOT_FOUND
         )
 
-    if note.user_id != user.id and user.role != "admin":
-        if not has_access(user.id, "read", note.access_control):
-            raise HTTPException(
-                status.HTTP_403_FORBIDDEN,
-                detail=ERROR_MESSAGES.ACCESS_PROHIBITED,
-            )
+    if not _can_read_note(user, note):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, detail=ERROR_MESSAGES.ACCESS_PROHIBITED)
 
     return note
 
@@ -120,7 +113,11 @@ async def update_note_by_id(
         )
 
     if note.user_id != user.id and user.role != "admin":
-        if not has_access(user.id, "write", note.access_control):
+        # A collaborator may edit the text, but cannot change who can read it.
+        if not has_access(user.id, "write", note.access_control) or (
+            "access_control" in form_data.model_fields_set
+            and form_data.access_control != note.access_control
+        ):
             raise HTTPException(
                 status.HTTP_403_FORBIDDEN,
                 detail=ERROR_MESSAGES.ACCESS_PROHIBITED,

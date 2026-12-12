@@ -4,7 +4,11 @@
 	import { toast } from 'svelte-sonner';
 	import { formatError } from '$lib/utils/format-error';
 	import { onMount, onDestroy, getContext } from 'svelte';
-	import { user, models, socket } from '$lib/stores';
+	import { user, models, socket, pendingMessageReveal } from '$lib/stores';
+	import { goto, beforeNavigate } from '$app/navigation';
+	import { handleLeave } from '$lib/utils/unsaved-guard';
+	import { noteSource, markdownFileName } from '$lib/utils/chat-excerpt';
+	import fileSaver from 'file-saver';
 	import {
 		getNotes, searchNotes,
 		getNoteById,
@@ -24,7 +28,9 @@
 	import StarcoreEmpty from '$lib/components/scifi/StarcoreEmpty.svelte';
 	import HaloSelect from '$lib/components/common/HaloSelect.svelte';
 
-	const i18n = getContext('i18n');
+	import type { Readable } from 'svelte/store';
+	import type { i18n as I18n } from 'i18next';
+	const i18n = getContext<Readable<I18n>>('i18n');
 
 	let loaded = false;
 	let loadError = '';
@@ -61,6 +67,48 @@
 	let conflict: { latest?: any } | null = null;
 	const versionOf = (note: any) => Number(note?.meta?.version ?? 0);
 	const sameText = (a: any, b: any) => a?.title === b?.title && a?.content === b?.content;
+
+	const visibility = (acl: Record<string, unknown> | null) =>
+		acl == null ? '所有成员可读' : Object.keys(acl).length ? '按指定权限共享' : '仅作者和管理员可见';
+	$: source = editingNote && $user?.id && editingNote.user_id === $user.id
+		? noteSource(editingNote.data) : null;
+
+	beforeNavigate((navigation) => {
+		// A link to another note on this page already goes through closeEditor().
+		if (navigation.type !== 'leave' && navigation.to?.url.pathname === '/workspace/notes') return;
+		handleLeave(navigation, showEditor && (savingNote || uploadingImage ||
+			!sameText(noteForm, editingNote ?? { title: '', content: '' })));
+	});
+
+	function returnToSource() {
+		const target = source;
+		if (!target) return;
+		closeEditor();
+		if (showEditor) return;
+		pendingMessageReveal.set(target);
+		void goto('/c/' + encodeURIComponent(target.chatId));
+	}
+
+	async function makePrivate() {
+		const note = editingNote;
+		if (!note || note.user_id !== $user?.id || note.access_control !== null || savingNote || conflict) return;
+		if (!window.confirm('设为私有后，仅作者和管理员可见。正文的未保存修改会留在编辑器中。')) return;
+		savingNote = true;
+		try {
+			const result = await updateNoteById(localStorage.token, note.id, {
+				access_control: {}, expected_version: versionOf(note)
+			});
+			if (result?.id !== note.id || !result.access_control) throw new Error('未确认权限更新，请刷新后核对');
+			editingNote = result;
+			toast.success('已设为私有');
+			await loadNotes();
+		} catch (err) {
+			if ((err as { status?: number })?.status === 409) await refreshEditor(true);
+			else toast.error(formatError(err));
+		} finally {
+			savingNote = false;
+		}
+	}
 
 	async function refreshEditor(mustResolve = false) {
 		if (!showEditor || !editingNote) return;
@@ -189,8 +237,9 @@
 	}
 
 	function handleUndo() {
-		if (undoStack.length === 0) return;
+		// Ctrl+Z may precede the 400 ms snapshot timer.
 		pushUndoSnapshot();
+		if (undoStack.length === 0) return;
 		redoStack = [...redoStack, noteForm.content];
 		noteForm.content = undoStack[undoStack.length - 1];
 		undoStack = undoStack.slice(0, -1);
@@ -381,7 +430,7 @@
 	else if (ready && linkedItem !== requestedNote) void openLinkedNote(linkedItem);
 
 	const saveNote = async () => {
-		if (savingNote || conflict) return;
+		if (savingNote || conflict || generatingTitle || uploadingImage) return;
 		if (!noteForm.title.trim()) {
 			toast.error($i18n.t('Title is required'));
 			return;
@@ -393,7 +442,7 @@
 			const saved = existing
 				? await updateNoteById(localStorage.token, editingNote.id, {
 					...submitted, expected_version: versionOf(editingNote)
-				}) : await createNewNote(localStorage.token, submitted);
+				}) : await createNewNote(localStorage.token, { ...submitted, access_control: {} });
 			if (!saved?.id) throw new Error('未收到保存回执，请重试');
 			toast.success($i18n.t(existing ? 'Note updated' : 'Note created'));
 			// A slow response must not close over edits made after clicking Save.
@@ -405,7 +454,7 @@
 			}
 			await loadNotes();
 		} catch (err) {
-			if (editingNote && err?.status === 409) await refreshEditor(true);
+			if (editingNote && (err as { status?: number })?.status === 409) await refreshEditor(true);
 			else toast.error(formatError(err));
 		} finally {
 			savingNote = false;
@@ -419,11 +468,14 @@
 		editingNote = null;
 		conflict = null;
 		showEditor = false;
+		generatingTitle = false;
+		uploadingImage = false;
+		showFormatMenu = false;
 	};
 
 	const closeEditor = () => {
 		if (savingNote) return;
-		if (!sameText(noteForm, editingNote ?? { title: '', content: '' }) &&
+		if ((uploadingImage || !sameText(noteForm, editingNote ?? { title: '', content: '' })) &&
 			!window.confirm('放弃当前未保存的修改并关闭？')) return;
 		dismissEditor();
 	};
@@ -457,18 +509,22 @@
 		const modelId = modelList[0]?.id;
 		if (!modelId) return;
 
+		const session = editorSession;
+		const original = noteForm.title;
+		const body = noteForm.content;
 		generatingTitle = true;
 		try {
 			const title = await generateTitle(localStorage.token, modelId, [
 				{ role: 'user', content: noteForm.content.slice(0, 2000) }
 			]);
-			if (title && typeof title === 'string') {
+			if (session === editorSession && noteForm.title === original && noteForm.content === body &&
+				title && typeof title === 'string') {
 				noteForm.title = title;
 			}
 		} catch (err) {
-			toast.error($i18n.t('Failed to generate title'));
+			if (session === editorSession) toast.error($i18n.t('Failed to generate title'));
 		} finally {
-			generatingTitle = false;
+			if (session === editorSession) generatingTitle = false;
 		}
 	};
 
@@ -529,19 +585,21 @@
 			toast.error($i18n.t('Image must be smaller than 20MB'));
 			return;
 		}
+		if (uploadingImage) return;
+		const session = editorSession;
 		uploadingImage = true;
 		try {
-			const result = await uploadFile(localStorage.token, file);
-			if (result?.id) {
+			const result = await uploadFile(localStorage.token, file) as { id?: string } | null;
+			if (session === editorSession && typeof result?.id === 'string' && result.id) {
 				const url = `${WEBUI_API_BASE_URL}/files/${result.id}/content`;
 				const alt = file.name.replace(/\.[^.]+$/, '');
 				insertTextAtCursor(`![${alt}](${url})`);
 				scheduleSnapshot();
 			}
 		} catch (err) {
-			toast.error($i18n.t('Failed to upload image'));
+			if (session === editorSession) toast.error($i18n.t('Failed to upload image'));
 		} finally {
-			uploadingImage = false;
+			if (session === editorSession) uploadingImage = false;
 		}
 	};
 
@@ -718,7 +776,12 @@
 						dropIndex = null;
 					}}
 					on:click={() => openEditModal(note)}
-					on:keypress={() => {}}
+					on:keydown={(event) => {
+						if (event.target === event.currentTarget && ['Enter', ' '].includes(event.key)) {
+							event.preventDefault();
+							void openEditModal(note);
+						}
+					}}
 					role="button"
 					tabindex="0"
 				>
@@ -732,7 +795,8 @@
 								{note.content.slice(0, 200)}
 							</div>
 						{/if}
-						<div class="flex items-center gap-2 mt-1">
+						<div class="flex flex-wrap items-center gap-2 mt-1">
+							<span class="text-xs text-gray-500 dark:text-gray-400">{visibility(note.access_control)}</span>
 							<span class="text-xs text-gray-400 dark:text-gray-500">
 								{formatDate(note.updated_at)}
 							</span>
@@ -757,10 +821,11 @@
 						</div>
 					</div>
 
-					<div class="flex gap-1 items-center opacity-0 group-hover:opacity-100 halo-touch-reveal transition ml-2">
+					<div class="flex gap-1 items-center opacity-0 group-hover:opacity-100 focus-within:opacity-100 halo-touch-reveal transition ml-2">
 						<Tooltip content={$i18n.t('Copy')}>
 							<button
 								class="p-1.5 rounded-lg hover:bg-gray-200 dark:hover:bg-gray-700 text-gray-500 transition"
+								aria-label={$i18n.t('Copy')}
 								on:click|stopPropagation={() => handleCopyContent(note)}
 							>
 								<svg
@@ -781,6 +846,7 @@
 						<Tooltip content={$i18n.t('Delete')}>
 							<button
 								class="p-1.5 rounded-lg hover:bg-red-100 dark:hover:bg-red-900/30 text-red-500 transition"
+								aria-label={$i18n.t('Delete')}
 								on:click|stopPropagation={() => confirmDelete(note.id)}
 							>
 								<GarbageBin className="size-4" />
@@ -822,16 +888,16 @@
 {#if showEditor}
 	<div class="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
 		<div
-			class="bg-white dark:bg-gray-900 rounded-2xl shadow-xl w-full max-w-3xl mx-4 max-h-[85vh] flex flex-col"
+			class="bg-white dark:bg-gray-900 rounded-2xl shadow-xl w-full min-w-0 max-w-3xl mx-4 max-h-[88dvh] flex flex-col"
 		>
 			<div class="flex items-center justify-between px-6 py-4 border-b dark:border-gray-800">
-				<div class="flex items-center gap-3">
-					<h3 class="text-lg font-semibold">
+				<div class="flex min-w-0 items-center gap-3">
+					<h3 class="shrink-0 text-lg font-semibold">
 						{editingNote ? $i18n.t('Edit Note') : $i18n.t('Create Note')}
 					</h3>
 
 					{#if activeEditors.length > 0}
-						<div class="flex items-center gap-1">
+						<div class="flex min-w-0 overflow-x-auto items-center gap-1">
 							{#each activeEditors as editor}
 								<Tooltip
 									content={editor.name +
@@ -855,7 +921,8 @@
 					{/if}
 				</div>
 				<button
-					class="p-1 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-800 transition"
+					class="shrink-0 p-2 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-800 transition"
+					aria-label={$i18n.t('Close')}
 					on:click={closeEditor}
 				>
 					<svg
@@ -871,7 +938,16 @@
 				</button>
 			</div>
 
-			<div class="flex-1 overflow-y-auto px-6 py-4 space-y-4">
+			<div class="flex-1 overflow-y-auto px-4 sm:px-6 py-4 space-y-4">
+				<div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-gray-500 dark:text-gray-400">
+					<span>{visibility(editingNote ? editingNote.access_control : {})}</span>
+					{#if editingNote?.access_control === null && $user?.id && editingNote.user_id === $user.id}
+						<button class="py-2 underline" disabled={savingNote || !!conflict} on:click={makePrivate}>设为私有</button>
+					{/if}
+					{#if source}
+						<button class="py-2 text-sky-700 dark:text-sky-300 underline" disabled={savingNote} on:click={returnToSource}>回到原消息</button>
+					{/if}
+				</div>
 				{#if conflict}
 					<section role="alert" class="min-w-0 space-y-2 rounded-xl border border-amber-500/20 bg-amber-500/[0.07] px-3 py-2 text-sm text-amber-900 dark:text-amber-100">
 						<strong>笔记在其他设备或窗口有更新，你的草稿仍保留在下方。</strong>
@@ -896,7 +972,7 @@
 				<div class="flex items-center gap-2">
 					<input
 						dir="auto"
-						class="flex-1 text-xl font-semibold bg-transparent outline-none placeholder:text-gray-400"
+						class="min-w-0 flex-1 text-xl font-semibold bg-transparent outline-none placeholder:text-gray-400"
 						bind:value={noteForm.title}
 						placeholder={$i18n.t('Note title...')}
 					/>
@@ -977,10 +1053,10 @@
 						<Tooltip content={$i18n.t('Undo') + ' (Ctrl+Z)'}>
 							<button
 								class="p-1.5 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-800 transition
-									{undoStack.length > 0
+									{undoStack.length > 0 || noteForm.content !== lastSnapshot
 									? 'text-gray-400 hover:text-gray-600 dark:hover:text-gray-300'
 									: 'text-gray-300 dark:text-gray-700 cursor-not-allowed'}"
-								disabled={undoStack.length === 0}
+								disabled={undoStack.length === 0 && noteForm.content === lastSnapshot}
 								on:click={handleUndo}
 							>
 								<svg
@@ -1038,6 +1114,11 @@
 						on:keyup={checkSelection}
 						on:blur={() => setTimeout(() => (showFormatMenu = false), 200)}
 						on:keydown={(e) => {
+							if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's' && !e.isComposing) {
+								e.preventDefault();
+								void saveNote();
+								return;
+							}
 							// Undo: Ctrl+Z
 							if ((e.ctrlKey || e.metaKey) && e.key === 'z' && !e.shiftKey) {
 								e.preventDefault();
@@ -1136,7 +1217,7 @@
 				</div>
 			</div>
 
-			<div class="flex justify-between items-center px-6 py-4 border-t dark:border-gray-800">
+			<div class="flex flex-wrap gap-2 justify-between items-center px-4 sm:px-6 py-3 border-t dark:border-gray-800">
 				<div class="text-xs text-gray-400 flex items-center gap-2">
 					<span>{noteForm.content.length} {$i18n.t('characters')}</span>
 					{#if countChecklist(noteForm.content)}
@@ -1150,7 +1231,12 @@
 						</span>
 					{/if}
 				</div>
-				<div class="flex gap-2">
+				<div class="ml-auto flex flex-wrap gap-2">
+					<button type="button" class="rounded-lg px-2 py-2 text-xs hover:bg-gray-500/10"
+						disabled={!noteForm.content.trim()}
+						on:click={() => fileSaver.saveAs(new Blob([noteForm.content], {type: 'text/markdown;charset=utf-8'}), markdownFileName(noteForm.title))}>
+						下载 Markdown
+					</button>
 					<button
 						class="px-4 py-2 text-sm rounded-lg hover:bg-gray-100 dark:hover:bg-gray-800 transition"
 						on:click={closeEditor}

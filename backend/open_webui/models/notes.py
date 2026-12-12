@@ -54,7 +54,9 @@ class NoteForm(BaseModel):
     content: str = ""
     data: Optional[dict] = None
     meta: Optional[dict] = None
-    access_control: Optional[dict] = None
+    # An omitted ACL on creation is personal. Explicit null still means readable
+    # by all members. Updates use exclude_unset, so editing never changes sharing.
+    access_control: Optional[dict] = Field(default_factory=dict)
 
 
 class NoteUpdateForm(NoteForm):

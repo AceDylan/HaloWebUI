@@ -1,10 +1,12 @@
+import { tick } from 'svelte';
 import { afterEach, expect, it, vi } from 'vitest';
 import { writable } from 'svelte/store';
 import { installDominoDom } from '$lib/test-support/domino-dom';
 
 installDominoDom('http://localhost/workspace/notes');
 
-vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
+const nav = vi.hoisted(() => ({ goto: vi.fn(), beforeNavigate: vi.fn() }));
+vi.mock('$app/navigation', () => nav);
 
 afterEach(() => {
 	vi.unstubAllGlobals();
@@ -45,7 +47,8 @@ const type = (el: HTMLTextAreaElement, text: string) => {
 async function openTestEditor() {
 	const { default: Notes } = await import('./Notes.svelte');
 	const { socket, user } = await import('$lib/stores');
-	let remote = { id: 'n', title: 'Example', content: 'original', meta: { version: 1 } };
+	let remote = { id: 'n', user_id: 'me', access_control: null,
+		data: { excerpt: { chatId: 'chat', messageId: 'm' } }, title: 'Example', content: 'original', meta: { version: 1 } };
 	const saved: Record<string, unknown>[] = [];
 	const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status });
 	const fakeFetch = vi.fn(async (url: string, init?: RequestInit) => {
@@ -54,7 +57,7 @@ async function openTestEditor() {
 			const patch = JSON.parse(String(init?.body));
 			saved.push(patch);
 			if (patch.expected_version !== remote.meta.version) return json({ detail: 'note_version_conflict' }, 409);
-			remote = { ...remote, title: patch.title, content: patch.content, meta: { version: remote.meta.version + 1 } };
+			remote = { ...remote, ...patch, meta: { version: remote.meta.version + 1 } };
 			return json(remote);
 		}
 		if (url.endsWith('/notes/n')) return json(remote);
@@ -155,4 +158,69 @@ it('opens a linked note by id without requiring it in the current list', async (
 	try {
 		await vi.waitFor(() => expect(editor()?.value).toBe('full note'));
 	} finally { app.$destroy(); }
+});
+
+it('narrows sharing explicitly without saving draft text, and protects the draft on navigation', async () => {
+	const state = await openTestEditor();
+	const original = window.confirm;
+	const confirm = vi.fn(() => true);
+	window.confirm = confirm;
+	try {
+		type(editor(), 'my unsaved edits');
+		button('设为私有').click();
+		await vi.waitFor(() => expect(document.body.textContent).toContain('仅作者和管理员可见'));
+		expect(state.saved).toEqual([{ expected_version: 1, access_control: {} }]);
+		expect(editor().value).toBe('my unsaved edits');
+		expect(state.server().content).toBe('original');
+		const cancel = vi.fn();
+		nav.beforeNavigate.mock.calls.at(-1)![0]({ type: 'leave', cancel });
+		expect(cancel).toHaveBeenCalledOnce();
+		confirm.mockReturnValue(false);
+		button('回到原消息').click();
+		expect(nav.goto).not.toHaveBeenCalledWith('/c/chat');
+		expect(editor().value).toBe('my unsaved edits');
+		confirm.mockReturnValue(true);
+		button('回到原消息').click();
+		expect(nav.goto).toHaveBeenCalledWith('/c/chat');
+	} finally {
+		window.confirm = original;
+		state.destroy();
+	}
+});
+
+it('sends an explicit personal scope on create and lets the user undo a first edit immediately', async () => {
+	const { default: Notes } = await import('./Notes.svelte');
+	const writes: unknown[] = [];
+	vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+		if (url.endsWith('/notes/')) return new Response('[]');
+		if (url.endsWith('/notes/create')) {
+			writes.push(JSON.parse(String(init?.body)));
+			return new Response('{"id":"new"}');
+		}
+		throw new Error('unexpected request');
+	}));
+	const app = new Notes({ target: document.body, context: new Map([['i18n', writable({ t: (key: string) => key })]]) });
+	try {
+		await vi.waitFor(() => expect(button('Create')).toBeTruthy());
+		button('Create').click();
+		await vi.waitFor(() => expect(editor()).toBeTruthy());
+		const title = document.querySelector<HTMLInputElement>('input[placeholder="Note title..."]')!;
+		title.value = '新笔记';
+		title.dispatchEvent(new Event('input'));
+		type(editor(), 'temporary');
+		await tick();
+		const press = (key: string) => {
+			const event = new window.Event('keydown', { cancelable: true });
+			Object.assign(event, { key, ctrlKey: true });
+			editor().dispatchEvent(event);
+		};
+		press('z');
+		await vi.waitFor(() => expect(editor().value).toBe(''));
+		type(editor(), 'ready');
+		press('s');
+		await vi.waitFor(() => expect(editor()).toBeFalsy());
+		expect(writes).toEqual([{ title: '新笔记', content: 'ready', access_control: {} }]);
+	} finally {
+		app.$destroy();
+	}
 });

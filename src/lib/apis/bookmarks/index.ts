@@ -25,7 +25,7 @@ const request = async <T>(token: string, path: string, init: RequestInit = {}): 
 	})
 		.then(parseJsonResponse)
 		.catch((err) => {
-			error = err?.detail ?? err;
+			error = !init.method ? err : (err?.detail ?? err);
 			return null;
 		});
 	if (error) throw error;
@@ -50,11 +50,16 @@ export const addBookmark = (token: string, chatId: string, messageId: string) =>
 	});
 
 export const removeBookmarkByMessage = (token: string, chatId: string, messageId: string) =>
-	request<boolean>(
-		token,
-		`/chat/${encodeURIComponent(chatId)}/${encodeURIComponent(messageId)}`,
-		{ method: 'DELETE' }
-	);
+	request<boolean>(token, `/chat/${encodeURIComponent(chatId)}/${encodeURIComponent(messageId)}`, {
+		method: 'DELETE'
+	});
 
 export const removeBookmark = (token: string, id: string) =>
 	request<boolean>(token, `/${encodeURIComponent(id)}`, { method: 'DELETE' });
+
+export const getBookmarkContent = (token: string, id: string) =>
+	request<{ chat_id: string; message_id: string; content: string }>(
+		token,
+		'/' + encodeURIComponent(id) + '/content',
+		{ cache: 'no-store' }
+	);

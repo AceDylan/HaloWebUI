@@ -7,6 +7,15 @@ export type FamilyNews = { id: string; title: string; items: string[] };
 
 export const FAMILY_NEWS: FamilyNews[] = [
 	{
+		id: '2026-12-12-excerpts',
+		title: '把对话整理成笔记或模板',
+		items: [
+			'在「对话目录」里筛选已收藏的回复，点「多选摘录」就能一起整理几条提问和回复。',
+			'从「收藏」点「摘录」也能查看全文、改写、复制、下载 Markdown，或存成笔记和任务模板。',
+			'新建工作区笔记仅本人和管理员可见。旧笔记保留原权限，作者可将全员可读的笔记设为私有。'
+		]
+	},
+	{
 		id: '2026-12-12-search',
 		title: '找回复、查任务和选附件更方便了',
 		items: [

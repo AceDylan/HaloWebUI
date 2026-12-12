@@ -11,6 +11,7 @@ from typing import Any, Callable, Optional
 
 from open_webui.internal.db import Base, get_db
 from open_webui.models import chat_search_index
+from open_webui.utils import chat_file_cleanup
 from open_webui.models.tags import TagModel, Tag, Tags
 from open_webui.env import SRC_LOG_LEVELS
 from open_webui.utils.chat_snapshot import merge_chat_snapshot
@@ -2367,8 +2368,24 @@ class ChatTable:
             log.exception("ChatTable.delete_all_tags_by_id_and_user_id failed (id=%s, user_id=%s)", id, user_id)
             return False
 
+    def _files_left_by(self, **filters) -> dict[str, set[str]]:
+        """Files the chats matching ``filters`` mention, to clean up once they are gone
+        (utils/chat_file_cleanup.py decides which nothing else still uses)."""
+        try:
+            with get_db() as db:
+                rows = (
+                    db.query(Chat.id, Chat.user_id, Chat.chat, Chat.meta)
+                    .filter_by(**filters)
+                    .all()
+                )
+            return chat_file_cleanup.candidates_from_chats(rows)
+        except Exception:
+            log.exception("ChatTable._files_left_by failed; files stay")
+            return {}
+
     def delete_chat_by_id(self, id: str) -> bool:
         try:
+            files = self._files_left_by(id=id)
             # Clean up chat_message table first
             ChatMessages.delete_messages_by_chat_id(id)
 
@@ -2376,13 +2393,16 @@ class ChatTable:
                 db.query(Chat).filter_by(id=id).delete()
                 db.commit()
 
-                return True and self.delete_shared_chat_by_chat_id(id)
+                result = True and self.delete_shared_chat_by_chat_id(id)
+            chat_file_cleanup.schedule(files)
+            return result
         except Exception:
             log.exception("ChatTable.delete_chat_by_id failed (id=%s)", id)
             return False
 
     def delete_chat_by_id_and_user_id(self, id: str, user_id: str) -> bool:
         try:
+            files = self._files_left_by(id=id, user_id=user_id)
             # Clean up chat_message table first
             ChatMessages.delete_messages_by_chat_id(id)
 
@@ -2390,13 +2410,16 @@ class ChatTable:
                 db.query(Chat).filter_by(id=id, user_id=user_id).delete()
                 db.commit()
 
-                return True and self.delete_shared_chat_by_chat_id(id)
+                result = True and self.delete_shared_chat_by_chat_id(id)
+            chat_file_cleanup.schedule(files)
+            return result
         except Exception:
             log.exception("ChatTable.delete_chat_by_id_and_user_id failed (id=%s, user_id=%s)", id, user_id)
             return False
 
     def delete_chats_by_user_id(self, user_id: str) -> bool:
         try:
+            files = self._files_left_by(user_id=user_id)
             # Clean up chat_message table first
             ChatMessages.delete_messages_by_user_id(user_id)
 
@@ -2406,7 +2429,8 @@ class ChatTable:
                 db.query(Chat).filter_by(user_id=user_id).delete()
                 db.commit()
 
-                return True
+            chat_file_cleanup.schedule(files)
+            return True
         except Exception:
             log.exception("ChatTable.delete_chats_by_user_id failed (user_id=%s)", user_id)
             return False
@@ -2415,6 +2439,7 @@ class ChatTable:
         self, user_id: str, folder_id: str
     ) -> bool:
         try:
+            files = self._files_left_by(user_id=user_id, folder_id=folder_id)
             with get_db() as db:
                 # Clean up chat_message table first
                 chat_ids = [
@@ -2431,7 +2456,8 @@ class ChatTable:
                 db.query(Chat).filter_by(user_id=user_id, folder_id=folder_id).delete()
                 db.commit()
 
-                return True
+            chat_file_cleanup.schedule(files)
+            return True
         except Exception:
             log.exception("ChatTable.delete_chats_by_user_id_and_folder_id failed (user_id=%s, folder_id=%s)", user_id, folder_id)
             return False

@@ -8,6 +8,7 @@ from typing import Optional
 from open_webui.internal.db import Base, get_db
 from open_webui.models.chats import Chat, ChatMessage, ChatModel, folder_list_visibility
 from open_webui.models.bookmarks import MessageBookmark, MessageBookmarkModel
+from open_webui.utils import chat_file_cleanup
 
 from open_webui.env import SRC_LOG_LEVELS
 from pydantic import BaseModel, ConfigDict
@@ -437,8 +438,12 @@ class FolderTable:
             if preview is None:
                 return False
             _match_preview(preview, expected_revision)
+            files = {}
             if delete_chats:
                 owned = (Chat.user_id == user_id, Chat.folder_id.in_(tree))
+                files = chat_file_cleanup.candidates_from_chats(
+                    db.query(Chat.id, Chat.user_id, Chat.chat, Chat.meta).filter(*owned).all()
+                )
                 chat_ids = select(Chat.id).where(*owned)
                 db.query(ChatMessage).filter(ChatMessage.chat_id.in_(chat_ids)).delete(synchronize_session=False)
                 db.query(MessageBookmark).filter(
@@ -447,7 +452,8 @@ class FolderTable:
                 db.query(Chat).filter(*owned).delete(synchronize_session=False)
             db.query(Folder).filter(Folder.user_id == user_id, Folder.id.in_(tree)).delete(synchronize_session=False)
             db.commit()
-            return True
+        chat_file_cleanup.schedule(files)
+        return True
 
     def delete_folders_by_user_id(self, user_id: str) -> bool:
         try:

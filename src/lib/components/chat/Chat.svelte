@@ -67,7 +67,6 @@
 		activeChatIds,
 		overviewFocusedMessageId,
 		pendingMessageReveal,
-		chatBookmarkIds,
 		newChatRequest,
 		selectedAssistantScene
 	} from '$lib/stores';
@@ -218,7 +217,6 @@
 		type ContextUsage
 	} from '$lib/utils/context-usage';
 	import { getTools } from '$lib/apis/tools';
-	import { getChatBookmarkIds } from '$lib/apis/bookmarks';
 	import { getSkills } from '$lib/apis/skills';
 	import ConversationDirectory from './ConversationDirectory.svelte';
 	import WorkShelf from '$lib/components/workspace/WorkShelf.svelte';
@@ -1170,17 +1168,6 @@
 			: dispatchForModel(hermesOptions.dispatch, showHermesOptions);
 		if (kept !== hermesOptions.dispatch) hermesOptions = { ...hermesOptions, dispatch: kept };
 	}
-	// 收藏: which replies of the chat on screen are kept (the marks on them).
-	let bookmarkIdsFor: string | null = null;
-	const loadChatBookmarkIds = async (id: string) => {
-		bookmarkIdsFor = id;
-		chatBookmarkIds.set({ chatId: id, ids: new Set() });
-		if (!id || id.startsWith('local')) return;
-		const ids = await getChatBookmarkIds(localStorage.token, id).catch(() => [] as string[]);
-		if (bookmarkIdsFor === id) chatBookmarkIds.set({ chatId: id, ids: new Set(ids ?? []) });
-	};
-	$: if (($chatId ?? '') !== bookmarkIdsFor) void loadChatBookmarkIds($chatId ?? '');
-
 	// How full the context is (the ring by the send button) and 总结后在新对话继续.
 	// Counted again when the message on screen changes or finishes, not on every
 	// streamed chunk. Hermes keeps its own context; an image model has none to fill.

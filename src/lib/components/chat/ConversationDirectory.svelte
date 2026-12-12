@@ -1,5 +1,6 @@
 <script lang="ts">
-	import { tick } from 'svelte';
+	import { onMount, tick } from 'svelte';
+	import { getChatBookmarkIds } from '$lib/apis/bookmarks';
 	import { chatBookmarkIds, chatTitle, pendingMessageReveal } from '$lib/stores';
 	import {
 		directoryRows,
@@ -26,6 +27,42 @@
 		['assistant', '只看回复'],
 		['kept', '已收藏']
 	];
+
+	// Chat sets the id during its first reactive pass. This component is keyed by
+	// that id and mounts after history has loaded, including on direct /c/ visits.
+	let mounted = false;
+	let reading = false;
+	let failed = false;
+	onMount(() => {
+		mounted = true;
+		chatBookmarkIds.set({ chatId, ids: new Set() });
+		if (chatId && !chatId.startsWith('local')) void readBookmarks();
+		return () => {
+			mounted = false;
+		};
+	});
+
+	async function readBookmarks() {
+		if (reading) return;
+		reading = true;
+		failed = false;
+		const token = localStorage.token;
+		const before = $chatBookmarkIds.ids;
+		try {
+			const result = await getChatBookmarkIds(token, chatId);
+			if (!mounted || token !== localStorage.token || $chatBookmarkIds.chatId !== chatId) return;
+			if (!Array.isArray(result)) throw new Error();
+			const ids = new Set(result);
+			// Preserve a keep/remove made while the request was in flight.
+			for (const id of $chatBookmarkIds.ids) if (!before.has(id)) ids.add(id);
+			for (const id of before) if (!$chatBookmarkIds.ids.has(id)) ids.delete(id);
+			chatBookmarkIds.set({ chatId, ids });
+		} catch {
+			if (mounted) failed = true;
+		} finally {
+			reading = false;
+		}
+	}
 
 	$: rows = show ? directoryRows(history) : [];
 	$: term = query.trim().replace(/\s+/g, ' ').toLowerCase();
@@ -138,6 +175,15 @@
 			{/each}
 			<span class="ml-auto opacity-70" role="status">{matches.length} 条</span>
 		</div>
+		{#if filter === 'kept' && failed}
+			<p role="alert" class="text-center">
+				收藏读取失败 <button type="button" class="px-3 py-2 underline" on:click={readBookmarks}
+					>重试</button
+				>
+			</p>
+		{:else if filter === 'kept' && reading}
+			<p role="status" class="text-center">正在读取收藏…</p>
+		{/if}
 		<div class="min-h-0 overflow-y-auto overscroll-contain">
 			{#each matches as row (row.id)}
 				<button
@@ -166,9 +212,11 @@
 					>
 				</button>
 			{:else}
-				<p class="py-6 text-center opacity-70">
-					{filter === 'kept' && !term ? '当前分支还没有收藏的回复' : '当前分支没有匹配的消息'}
-				</p>
+				{#if filter !== 'kept' || (!reading && !failed)}
+					<p class="py-6 text-center opacity-70">
+						{filter === 'kept' && !term ? '当前分支还没有收藏的回复' : '当前分支没有匹配的消息'}
+					</p>
+				{/if}
 			{/each}
 		</div>
 		{#if selecting}

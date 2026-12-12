@@ -1,3 +1,5 @@
+import type { RunnerModel } from '$lib/apis/hermes';
+import { effortLabel } from './hermes-routing';
 import { formatRunDuration, getToolCallState, getToolLabel } from './tool-call-preview';
 
 /**
@@ -74,4 +76,14 @@ export const describeBackgroundRun = (
 	}
 	if (run.step) parts.push(`第 ${run.step} 步`);
 	return parts.join(' · ');
+};
+
+
+/** A runner uses its own settings, independent of the Hermes composer. */
+export const runnerModelLabel = (run: RunnerModel): string => {
+	const model = run.model?.trim();
+	const effort = run.reasoning_effort?.trim().toLowerCase();
+	const level = effort === 'minimal' ? '极低' : effort === 'auto' ? '自动' : effortLabel(effort, '未上报');
+	const source = run.model_source === 'config' ? '（配置）' : '';
+	return `${model || '模型未上报'} · 思考强度 ${level}${source}`;
 };

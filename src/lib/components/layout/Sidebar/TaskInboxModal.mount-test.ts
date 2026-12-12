@@ -349,6 +349,8 @@ describe('TaskInboxModal', () => {
 					status_label: 'officlaude运行中',
 					summary: 'HaloWebUI · 已运行 12 分钟 · 第 198 步',
 					activity: '正在改收件箱',
+					model: 'claude-example',
+					reasoning_effort: 'max',
 					href: null,
 					session_id: sid,
 					run_id: '20261206-204146-39f8a675',
@@ -374,6 +376,7 @@ describe('TaskInboxModal', () => {
 		const item = modal().querySelector(itemSel) as HTMLElement;
 		expect(item.querySelector('[data-halo-task-inbox-activity]')?.textContent?.trim()).toBe('在做：正在改收件箱');
 		expect(item.textContent).toContain('第 198 步');
+		expect(item.textContent).toContain('claude-example · 思考强度 最大');
 		expect(item.textContent).toContain('打开 →');
 
 		(item.querySelector('button') as HTMLButtonElement).click();

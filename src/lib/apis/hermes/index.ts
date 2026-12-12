@@ -196,7 +196,13 @@ export const restoreHidden = async (token:string, item:TaskInboxItem) => {
 	if (!response.ok) throw await detailOf(response);
 };
 
-export type TaskInboxItem = {
+export type RunnerModel = {
+	model?: string | null;
+	reasoning_effort?: string | null;
+	model_source?: 'runtime' | 'config' | null;
+};
+
+export type TaskInboxItem = RunnerModel & {
 	duration_s?:number;
 	cost_usd?:number;
 	cost_estimated?:boolean;
@@ -359,7 +365,7 @@ export const testNotificationWebhook = async (
 };
 
 /** A background runner (reclaude / codex / agy) as its last progress report described it. */
-export type HermesBackgroundRun = {
+export type HermesBackgroundRun = RunnerModel & {
 	run_id: string;
 	chat_id: string;
 	agent: string;

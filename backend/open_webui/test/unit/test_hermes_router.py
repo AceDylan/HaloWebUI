@@ -158,6 +158,7 @@ def test_progress_reports_show_as_background_runs_until_the_report(monkeypatch):
     form = hermes_router.HermesNotificationForm(
         chat_id="c1", run_id="r1", mode="progress", agent="reclaude",
         started_at=1000.0, step=198, last_activity="Bash: npm   test",
+        model="claude-example", reasoning_effort="xhigh", model_source="runtime",
     )
     result = asyncio.run(hermes_router.receive_hermes_notification(request, form))
     assert result == {"status": True, "chat_id": "c1", "run_id": "r1", "mode": "progress", "active": True,
@@ -165,6 +166,11 @@ def test_progress_reports_show_as_background_runs_until_the_report(monkeypatch):
     runs = progress.list_runner_progress("u1")
     assert runs[0]["agent"] == "reclaude" and runs[0]["step"] == 198
     assert runs[0]["last_activity"] == "Bash: npm test"
+    assert runs[0]["model"] == "claude-example" and runs[0]["reasoning_effort"] == "xhigh"
+    progress.record_runner_progress(chat_id="c1", run_id="r1", step=199)
+    assert progress.list_runner_progress("u1")[0]["reasoning_effort"] == "xhigh"
+    progress.record_runner_progress(chat_id="c1", run_id="r1", model="new-model")
+    assert progress.list_runner_progress("u1")[0]["reasoning_effort"] is None
     assert progress.list_runner_progress("someone-else") == []
 
     # A Telegram / QQ run is over (its reporter / notifier): progress gone, conversation refreshed.

@@ -66,6 +66,9 @@ def test_task_inbox_aggregates_buckets_recovery_and_cross_channel(monkeypatch):
                 "updated_at": now - 5,
                 "step": 7,
                 "last_activity": "跑单测",
+                "model": "Gemini Example (High)",
+                "reasoning_effort": "high",
+                "model_source": "config",
                 "title": "构建前端",
             }
         ],
@@ -212,6 +215,9 @@ def test_task_inbox_aggregates_buckets_recovery_and_cross_channel(monkeypatch):
     assert next(row for row in result["running"] if row["id"] == "hermes:c-live")["stop_ref"] == "live"
     assert next(row for row in result["attention"] if row["id"] == "hermes:c-approval")["stop_ref"] is None
     assert "runner:20261121-180000-aaaa1111" in run_ids
+    runner = next(row for row in result["running"] if row["id"] == "runner:20261121-180000-aaaa1111")
+    assert runner["model"] == "Gemini Example (High)"
+    assert runner["reasoning_effort"] == "high" and runner["model_source"] == "config"
 
     ended_by_id = {i["id"]: i for i in result["ended"]}
     # Unread item is sorted first in ended

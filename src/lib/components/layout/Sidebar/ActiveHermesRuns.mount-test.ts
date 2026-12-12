@@ -22,6 +22,8 @@ const RUN = {
 	chat_id: 'chat-9',
 	title: '部署 HaloWebUI',
 	agent: 'reclaude',
+	model: 'claude-example',
+	reasoning_effort: 'high',
 	status: 'running',
 	started_at: Date.now() / 1000 - 300,
 	step: 4,
@@ -138,6 +140,7 @@ describe('ActiveHermesRuns background row', () => {
 		const stores = await mount();
 		api.stopHermesBackgroundRunner.mockResolvedValue({ stopped: true, report_shown: true });
 		expect(button().getAttribute('data-halo-hermes-background-stop')).toBe(RUN.run_id);
+		expect(target.querySelector('[data-runner-model]').textContent.trim()).toBe('claude-example · 思考强度 高');
 		// The button sits beside the link, not inside it.
 		expect(button().closest('a')).toBeFalsy();
 

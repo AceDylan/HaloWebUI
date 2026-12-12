@@ -2,7 +2,7 @@
 	import { onDestroy, onMount } from 'svelte';
 
 	import { chatId, hermesBackgroundRuns } from '$lib/stores';
-	import { describeBackgroundRun } from '$lib/utils/run-activity';
+	import { describeBackgroundRun, runnerModelLabel } from '$lib/utils/run-activity';
 	import { backgroundRunnerLabel as runnerLabel, createRunStopper } from '$lib/utils/runner-stop';
 
 	// A reclaude / codex / agy runner this chat launched is still working: say
@@ -64,7 +64,7 @@
 		data-halo-background-runner={run.agent}
 	>
 		<span class="halo-runner__ring" aria-hidden="true"><span></span></span>
-		<div class="min-w-0 flex-1">
+		<div class="halo-runner-info min-w-0 flex-1">
 			<div class="flex min-w-0 items-baseline gap-1.5 tabular-nums">
 				<span class="halo-runner__name font-display shrink-0">{runnerLabel(run.agent)}</span>
 				<span class="truncate text-gray-500 dark:text-gray-400"
@@ -72,6 +72,9 @@
 						class="max-sm:hidden">{' · '}后台进行中，做完报告发到这里</span
 					></span
 				>
+			</div>
+			<div class="mt-0.5 break-words text-xs text-gray-700 dark:text-gray-200" data-runner-model>
+				{runnerModelLabel(run)}
 			</div>
 			{#if quiet}
 				<div
@@ -91,38 +94,60 @@
 				</div>
 			{/if}
 		</div>
-		<button
-			type="button"
-			class="halo-runner__stop shrink-0 rounded-full px-3 py-1 text-xs font-medium transition max-sm:px-3.5 max-sm:py-2"
-			data-halo-background-runner-add={run.run_id}
-			title="补充要求，这一轮跑完自动接着做，不用停"
-			aria-label={`给 ${runnerLabel(run.agent)} 补充要求`}
-			on:click={() => compose(run.agent, '补充')}
-		>
-			补充
-		</button>
-		<button
-			type="button"
-			class="halo-runner__stop shrink-0 rounded-full px-3 py-1 text-xs font-medium transition max-sm:px-3.5 max-sm:py-2"
-			data-halo-background-runner-redirect={run.run_id}
-			title="马上改方向：停下这一轮，在同一个会话里按新要求接着做，已经做过的不丢"
-			aria-label={`让 ${runnerLabel(run.agent)} 马上按新要求改`}
-			on:click={() => compose(run.agent, '改')}
-		>
-			马上改
-		</button>
-		<button
-			type="button"
-			class="halo-runner__stop shrink-0 rounded-full px-3 py-1 text-xs font-medium transition max-sm:px-3.5 max-sm:py-2 disabled:opacity-60"
-			class:is-armed={armed === run.run_id}
-			disabled={stopping === run.run_id}
-			data-halo-background-runner-stop={run.run_id}
-			aria-label={armed === run.run_id
-				? `确认停止 ${runnerLabel(run.agent)}`
-				: `停止 ${runnerLabel(run.agent)}`}
-			on:click={() => stop(run)}
-		>
-			{stopping === run.run_id ? '停止中…' : armed === run.run_id ? '确认停止' : '停止'}
-		</button>
+		<div class="runner-actions flex shrink-0 items-center gap-1">
+			<button
+				type="button"
+				class="halo-runner__stop shrink-0 rounded-full px-3 py-1 text-xs font-medium transition max-sm:px-3.5 max-sm:py-2"
+				data-halo-background-runner-add={run.run_id}
+				title="补充要求，这一轮跑完自动接着做，不用停"
+				aria-label={`给 ${runnerLabel(run.agent)} 补充要求`}
+				on:click={() => compose(run.agent, '补充')}
+			>
+				补充
+			</button>
+			<button
+				type="button"
+				class="halo-runner__stop shrink-0 rounded-full px-3 py-1 text-xs font-medium transition max-sm:px-3.5 max-sm:py-2"
+				data-halo-background-runner-redirect={run.run_id}
+				title="马上改方向：停下这一轮，在同一个会话里按新要求接着做，已经做过的不丢"
+				aria-label={`让 ${runnerLabel(run.agent)} 马上按新要求改`}
+				on:click={() => compose(run.agent, '改')}
+			>
+				马上改
+			</button>
+			<button
+				type="button"
+				class="halo-runner__stop shrink-0 rounded-full px-3 py-1 text-xs font-medium transition max-sm:px-3.5 max-sm:py-2 disabled:opacity-60"
+				class:is-armed={armed === run.run_id}
+				disabled={stopping === run.run_id}
+				data-halo-background-runner-stop={run.run_id}
+				aria-label={armed === run.run_id
+					? `确认停止 ${runnerLabel(run.agent)}`
+					: `停止 ${runnerLabel(run.agent)}`}
+				on:click={() => stop(run)}
+			>
+				{stopping === run.run_id ? '停止中…' : armed === run.run_id ? '确认停止' : '停止'}
+			</button>
+		</div>
 	</div>
 {/each}
+
+<style>
+	.halo-runner {
+		flex-wrap: wrap;
+		row-gap: 0.375rem;
+	}
+	.halo-runner-info {
+		flex-basis: min(19rem, calc(100% - 2rem));
+		overflow-wrap: anywhere;
+	}
+	.runner-actions {
+		margin-left: auto;
+	}
+	@media (prefers-reduced-motion: reduce), (max-width: 767px), (hover: none) and (pointer: coarse) {
+		.halo-runner .halo-runner__ring::before,
+		.halo-runner .halo-runner__ring > span {
+			animation: none;
+		}
+	}
+</style>

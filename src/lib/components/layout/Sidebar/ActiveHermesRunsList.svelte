@@ -2,7 +2,7 @@
 	import { onMount, onDestroy, getContext } from 'svelte';
 	import { chatId, chats, mobile, pinnedChats } from '$lib/stores';
 	import { hermesActivityRows } from '$lib/utils/hermes-activity';
-	import { describeBackgroundRun } from '$lib/utils/run-activity';
+	import { describeBackgroundRun, runnerModelLabel } from '$lib/utils/run-activity';
 	import { createRunStopper } from '$lib/utils/runner-stop';
 	import { formatToolDuration } from '$lib/utils/tool-call-preview';
 
@@ -140,7 +140,12 @@
 				></span>
 				<span class="relative inline-flex h-2 w-2 rounded-full bg-blue-500"></span>
 			</span>
-			<span class="min-w-0 flex-1 truncate">{run.title ?? $i18n.t('New Chat')}</span>
+			<span class="min-w-0 flex-1">
+				<span class="block truncate">{run.title ?? $i18n.t('New Chat')}</span>
+				<span class="block text-2xs text-gray-500 dark:text-gray-400 [overflow-wrap:anywhere]" data-runner-model>
+					{runnerModelLabel(run)}
+				</span>
+			</span>
 			<span
 				class="shrink-0 rounded bg-blue-50 px-1 py-0.5 text-2xs font-medium text-blue-700 dark:bg-blue-900/30 dark:text-blue-300"
 			>

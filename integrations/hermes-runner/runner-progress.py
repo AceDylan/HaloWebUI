@@ -46,8 +46,9 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from pathlib import Path
 
-SCRIPT_VERSION = "2026-12-06.1"
+SCRIPT_VERSION = "2026-12-12.1"
 DEFAULT_CONFIG = "/root/.hermes/reclaude-runner.env"
 REQUIRED_KEYS = ("HALOWEBUI_NOTIFY_URL", "HALOWEBUI_NOTIFY_TOKEN")
 RUNNING_STATUSES = {"", "running", "queued", "starting", "waiting", "retrying"}
@@ -193,7 +194,143 @@ def _clock(text):
     return moment.strftime("%H:%M") if moment.date() == today else moment.strftime("%m-%d %H:%M")
 
 
-def build_payload(chat_id, run_id, agent, meta, run_dir, *, final=False):
+_SESSION_ID = re.compile(r"[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}")
+_CLAUDE = {"officlaude": ".claude-official", "cchclaude": ".claude-thirdparty",
+           "anyclaude": ".claude-thirdparty", "reclaude": ".rec/claude/accounts"}
+_EFFORTS = {"none", "minimal", "low", "medium", "high", "xhigh", "max", "auto"}
+
+
+def _model_fields(model, effort, source="runtime"):
+    # Only a model identifier and a known effort level may cross the report boundary.
+    model = str(model or "").strip().removeprefix("gemini-api://models/")
+    effort = str(effort or "").strip().lower()
+    if (not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_./+()\[\] -]{0,127}", model)
+            or redact(model) != model):
+        model = ""
+    if effort not in _EFFORTS:
+        effort = ""
+    if not (model or effort):
+        return {}
+    return {"model": model, "reasoning_effort": effort, "model_source": source}
+
+
+def _session_path(agent, meta):
+    """Resolve only the session the launcher recorded, never the newest session in a project."""
+    home = Path.home()
+    sid = str(meta.get("thread_id") or meta.get("session_id") or "")
+    if not _SESSION_ID.fullmatch(sid):
+        return None
+    if agent == "codex":
+        # Codex uses UUIDv7. The session date is the thread's creation date, even on resume.
+        created = int(sid.replace("-", "")[:12], 16) / 1000
+        sessions = Path(os.environ.get("CODEX_HOME") or home / ".codex") / "sessions"
+        for offset in (0, -86400, 86400):
+            day = datetime.datetime.fromtimestamp(created + offset).strftime("%Y/%m/%d")
+            path = next((sessions / day).glob(f"rollout-*-{sid}.jsonl"), None)
+            if path:
+                return path
+    elif agent in _CLAUDE and meta.get("cwd"):
+        folder = re.sub(r"[^A-Za-z0-9]", "-", str(meta["cwd"]))
+        root = home / _CLAUDE[agent]
+        prefix = "*/config/" if agent == "reclaude" else ""
+        return next(root.glob(f"{prefix}projects/{folder}/{sid}.jsonl"), None)
+    return None
+
+
+class RunModel:
+    """One cursor per run. Read appended metadata only, including a change on resume.
+    The same thread can cover many runs. Never reuse its previous turn or a subagent."""
+    def __init__(self):
+        self.path = None
+        self.offset = 0
+        self.fields = {}
+
+    def read(self, agent, meta, directory):
+        try:
+            return self._read(agent, meta, directory)
+        except (OSError, ValueError, TypeError, OverflowError, AttributeError, RecursionError):
+            # Missing/partial logs must never interrupt the existing progress heartbeat.
+            return self.fields
+
+    def _read(self, agent, meta, directory):
+        if meta.get("phase") == "waiting_quota" or meta.get("status") == "queued":
+            return {}
+        model = meta.get("model")
+        effort = meta.get("reasoning_effort") or meta.get("effort")
+        if agent in ("agy", "offiagy"):
+            source = "runtime"
+            if not model:
+                if self.fields:
+                    return self.fields
+                settings = Path.home() / ".gemini/antigravity-cli/settings.json"
+                model = json.loads(settings.read_text(encoding="utf-8")).get("model")
+                source = "config"
+            match = re.search(r"(?:-|\s+\()([a-z]+)\)?$", str(model), re.I)
+            self.fields = _model_fields(model, effort or (match and match[1]), source)
+            return self.fields
+
+        if agent in _CLAUDE and not self.fields:
+            # Claude's init carries the model before the first assistant message.
+            args = meta.get("provider_extra_args") or []
+            for i, arg in enumerate(args):
+                if arg == "--effort" and i + 1 < len(args):
+                    effort = args[i + 1]
+                elif isinstance(arg, str) and arg.startswith("--effort="):
+                    effort = arg.partition("=")[2]
+            try:
+                with (Path(directory) / "events.jsonl").open("rb") as stream:
+                    init = json.loads(stream.readline(256 * 1024))
+                if init.get("type") == "system" and init.get("subtype") == "init":
+                    model = init.get("model") or model
+            except (OSError, ValueError):
+                pass
+        fallback = _model_fields(model, effort)
+        started = parse_started_at(meta.get("started_at"))
+        self.path = self.path or _session_path(agent, meta)
+        if not self.path or started is None:
+            return fallback
+        with self.path.open("rb") as stream:
+            if os.fstat(stream.fileno()).st_size < self.offset:
+                self.offset, self.fields = 0, {}
+            stream.seek(self.offset)
+            while True:
+                line = stream.readline(1024 * 1024)
+                if not line:
+                    break
+                if not line.endswith(b"\n"):
+                    # Retry a partially written event next time. Skip oversized tool output.
+                    if len(line) < 1024 * 1024:
+                        break
+                    while line and not line.endswith(b"\n"):
+                        line = stream.readline(1024 * 1024)
+                    self.offset = stream.tell()
+                    continue
+                self.offset = stream.tell()
+                if agent == "codex" and b'"turn_context"' not in line[:150]:
+                    continue
+                if agent != "codex" and b'"assistant"' not in line:
+                    continue
+                try:
+                    event = json.loads(line)
+                    stamp = datetime.datetime.fromisoformat(event["timestamp"].replace("Z", "+00:00"))
+                    if stamp.timestamp() < started:
+                        continue
+                    if agent == "codex" and event.get("type") == "turn_context":
+                        info = event["payload"]
+                        fields = _model_fields(info.get("model"), info.get("effort"))
+                    elif (agent in _CLAUDE and event.get("type") == "assistant"
+                          and not event.get("isSidechain") and event.get("sessionId") == meta.get("session_id")):
+                        fields = _model_fields(event["message"].get("model"), event.get("effort") or effort)
+                    else:
+                        continue
+                    if fields.get("model"):
+                        self.fields = fields
+                except (ValueError, KeyError, AttributeError, TypeError, OverflowError, RecursionError):
+                    continue
+        return self.fields or fallback
+
+
+def build_payload(chat_id, run_id, agent, meta, run_dir, *, final=False, model_reader=None):
     status = str((meta or {}).get("status") or "running").strip().lower()
     step, last = read_progress(run_dir)
     if not final and str((meta or {}).get("phase") or "") == "waiting_quota":
@@ -210,6 +347,8 @@ def build_payload(chat_id, run_id, agent, meta, run_dir, *, final=False):
         "started_at": parse_started_at((meta or {}).get("started_at")),
         "last_activity": last,
     }
+    if not final:
+        payload.update((model_reader or RunModel()).read(agent, meta or {}, run_dir))
     if step is not None:
         payload["step"] = step
     if final:
@@ -286,6 +425,7 @@ def run(args, *, sleep=time.sleep, clock=time.monotonic, send=post):
     last_seen = None
     posts = 0
     hops = 0
+    model_reader = RunModel()
     while True:
         elapsed = clock() - started
         meta = read_meta(run_dir)
@@ -304,10 +444,11 @@ def run(args, *, sleep=time.sleep, clock=time.monotonic, send=post):
                 if not wait_for_continuation(run_dir, next_dir, sleep=sleep, clock=clock):
                     return 0
                 run_id, run_dir, hops = following, next_dir, hops + 1
+                model_reader = RunModel()
                 started, last_post, last_seen, posts = clock(), None, None, 0
                 continue
-            payload = build_payload(args.chat_id, run_id, args.agent, meta, run_dir)
-            seen = (payload.get("step"), payload.get("last_activity"))
+            payload = build_payload(args.chat_id, run_id, args.agent, meta, run_dir, model_reader=model_reader)
+            seen = tuple(payload.get(key) for key in ("step", "last_activity", "model", "reasoning_effort", "model_source"))
             since = None if last_post is None else clock() - last_post
             due = (
                 since is None

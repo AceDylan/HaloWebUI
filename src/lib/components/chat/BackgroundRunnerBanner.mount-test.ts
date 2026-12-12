@@ -58,6 +58,18 @@ afterEach(() => {
 });
 
 describe('BackgroundRunnerBanner', () => {
+	it('updates the model and effort per runner, including configuration-only and legacy reports', async () => {
+		const stores = await mount();
+		const label = () => target.querySelector('[data-runner-model]').textContent.trim();
+		expect(label()).toBe('模型未上报 · 思考强度 未上报');
+		stores.hermesBackgroundRuns.set([{ ...RUN, model: 'gpt-example', reasoning_effort: 'xhigh' }]);
+		await sleep(10);
+		expect(label()).toBe('gpt-example · 思考强度 超高');
+		stores.hermesBackgroundRuns.set([{ ...RUN, run_id: 'next', model: 'Gemini', reasoning_effort: 'high', model_source: 'config' }]);
+		await sleep(10);
+		expect(label()).toBe('Gemini · 思考强度 高（配置）');
+		expect(target.textContent).not.toContain('gpt-example');
+	});
 	it('labels the official runner and stops its run with the same id', async () => {
 		const stores = await mount();
 		stores.hermesBackgroundRuns.set([{ ...RUN, agent: 'officlaude' }]);

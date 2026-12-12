@@ -335,6 +335,9 @@ async def _collect_local(
                     if p
                 ),
                 "activity": _clip(bg.get("last_activity"), 160),
+                "model": bg.get("model"),
+                "reasoning_effort": bg.get("reasoning_effort"),
+                "model_source": bg.get("model_source"),
                 "href": f"/c/{cid}" if cid else None,
                 "chat_id": cid,
                 "run_id": rid or None,

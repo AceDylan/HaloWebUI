@@ -123,3 +123,71 @@ def test_reporter_does_nothing_without_config(tmp_path, monkeypatch):
     sent = []
     assert progress.run(args, sleep=lambda s: None, send=lambda *a: sent.append(a)) == 0
     assert sent == []
+
+
+def test_codex_tracks_only_current_turn_even_across_partial_writes(tmp_path, monkeypatch):
+    import json
+    import datetime
+
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path))
+    sid = "018bcfe5-6800-7000-8888-000000000111"
+    day = datetime.datetime.fromtimestamp(1700000000).strftime("%Y/%m/%d")
+    parent = tmp_path / "sessions" / day
+    parent.mkdir(parents=True)
+    log = parent / f"rollout-test-{sid}.jsonl"
+    meta = {"thread_id": sid, "started_at": "2026-12-12T09:00:00+08:00"}
+    reader = progress.RunModel()
+
+    def event(timestamp, model, effort):
+        return json.dumps({"type": "turn_context", "timestamp": timestamp,
+                           "payload": {"model": model, "effort": effort, "instructions": "not exported"}}) + "\n"
+
+    def report():
+        return progress.build_payload("chat", "run", "codex", meta, tmp_path, model_reader=reader)
+
+    log.write_text(event("2026-12-12T00:59:59Z", "old", "high") + '{"partial":')
+    assert "model" not in report()
+    with log.open("a") as stream:
+        stream.write('null}\n' + event("2026-12-12T01:00:04Z", "gpt-example", "xhigh"))
+    current = report()
+    assert (current["model"], current["reasoning_effort"]) == ("gpt-example", "xhigh")
+    assert "not exported" not in json.dumps(current)
+    with log.open("a") as stream:
+        stream.write(event("2026-12-12T01:02:00Z", "gpt-next", "low"))
+    assert report()["model"] == "gpt-next"
+    assert report()["reasoning_effort"] == "low"
+
+
+def test_claude_uses_main_assistant_after_init_and_skips_sidechain(tmp_path, monkeypatch):
+    import json
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    sid = "00000000-1111-2222-3333-444444444444"
+    meta = {"session_id": sid, "cwd": "/repo", "started_at": "2026-12-12T01:00:00Z",
+            "provider_extra_args": ["--effort=low", "--effort", "high"]}
+    (tmp_path / "events.jsonl").write_text(json.dumps({"type": "system", "subtype": "init", "model": "initial"}))
+    reader = progress.RunModel()
+    first = reader.read("officlaude", meta, tmp_path)
+    assert first["model"] == "initial" and first["reasoning_effort"] == "high"
+    directory = tmp_path / ".claude-official/projects/-repo"
+    directory.mkdir(parents=True)
+    event = {"sessionId": sid, "timestamp": "2026-12-12T01:00:05Z", "type": "assistant",
+             "effort": "max", "message": {"model": "claude-example"}}
+    (directory / f"{sid}.jsonl").write_text(json.dumps(event) + "\n" +
+        json.dumps({**event, "isSidechain": True, "effort": "low"}) + "\n")
+    latest = reader.read("officlaude", meta, tmp_path)
+    assert latest["model"] == "claude-example" and latest["reasoning_effort"] == "max"
+
+
+def test_agy_labels_configuration_until_live_model_and_drops_invalid_fields(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    directory = tmp_path / ".gemini/antigravity-cli"
+    directory.mkdir(parents=True)
+    (directory / "settings.json").write_text('{"model":"Gemini Example (XHigh)"}')
+    reader = progress.RunModel()
+    first = reader.read("offiagy", {}, tmp_path)
+    assert first["model_source"] == "config" and first["reasoning_effort"] == "xhigh"
+    assert reader.read("offiagy", {"model": "gemini-example-low"}, tmp_path) == {
+        "model": "gemini-example-low", "reasoning_effort": "low", "model_source": "runtime"}
+    assert not reader.read("offiagy", {"model": "https://bad.example/key", "effort": "unknown"}, tmp_path)
+    assert not reader.read("offiagy", {"phase": "waiting_quota"}, tmp_path)

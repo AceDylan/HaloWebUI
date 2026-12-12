@@ -10,6 +10,7 @@ minutes, at the end - and the chat shows "reclaude · 已运行 12 分钟 · 第
 In memory only: a restart forgets them until the next report arrives.
 """
 
+import re
 import time
 from typing import Optional
 
@@ -45,6 +46,9 @@ def record_runner_progress(
     started_at: Optional[float] = None,
     step: Optional[int] = None,
     last_activity: str = "",
+    model: Optional[str] = None,
+    reasoning_effort: Optional[str] = None,
+    model_source: Optional[str] = None,
     now: Optional[float] = None,
 ) -> Optional[dict]:
     """Store one progress report; returns the entry (None once the run ended
@@ -62,7 +66,22 @@ def record_runner_progress(
     if chat is None:
         return None
     previous = _PROGRESS.get(run_id, {})
+    if previous.get("chat_id") != chat_id or previous.get("user_id") != chat.user_id:
+        previous = {}
+    # A legacy heartbeat (including inbox seeding) has no model fields. Keep the last
+    # snapshot for this run only. A new snapshot replaces both fields as a unit.
+    if model is None and reasoning_effort is None:
+        model = previous.get("model")
+        reasoning_effort = previous.get("reasoning_effort")
+        model_source = previous.get("model_source")
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_./+()\[\] -]{0,127}", model or ""):
+        model = None
+    if reasoning_effort not in {"none", "minimal", "low", "medium", "high", "xhigh", "max", "auto"}:
+        reasoning_effort = None
     entry = {
+        "model": model,
+        "reasoning_effort": reasoning_effort,
+        "model_source": model_source,
         "run_id": run_id,
         "chat_id": chat_id,
         "user_id": chat.user_id,

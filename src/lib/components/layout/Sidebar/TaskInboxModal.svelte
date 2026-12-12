@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { runnerModelLabel } from '$lib/utils/run-activity';
 	import StatusChip from '$lib/components/teams/StatusChip.svelte';
 	import { inboxChipStatus } from '$lib/utils/status-chip-map';
 	import { createEventDispatcher, getContext, onDestroy } from 'svelte';
@@ -220,7 +221,8 @@
 	$: hasFilters = !!term || failedOnly || unreadOnly || hiddenOnly || sourceFilter !== 'all';
 	const matching = (items: TaskInboxItem[], source: SourceFilter, text: string) =>
 		items.filter(i => (source === 'all' || i.source === source) && (!text ||
-			[i.title, i.summary, i.activity, i.status_label, KIND_LABEL[i.kind], SOURCE_LABEL[i.source]]
+			[i.title, i.summary, i.activity, i.status_label, KIND_LABEL[i.kind], SOURCE_LABEL[i.source],
+				i.kind === 'runner' ? i.model : '', i.reasoning_effort]
 				.join(' ').toLowerCase().includes(text)));
 
 	$: attentionItems = matching(inbox?.attention ?? [], sourceFilter, term);
@@ -638,6 +640,11 @@
 											<span class="min-w-0 truncate">· {item.summary}</span>
 										{/if}
 									</div>
+									{#if item.kind === 'runner' && item.bucket === 'running'}
+										<div class="mt-1 text-xs text-gray-600 dark:text-gray-300 [overflow-wrap:anywhere]" data-runner-model>
+											{runnerModelLabel(item)}
+										</div>
+									{/if}
 									{#if item.activity}
 										<div
 											class="mt-0.5 line-clamp-2 break-words text-xs text-gray-600 dark:text-gray-300"

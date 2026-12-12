@@ -1,3 +1,4 @@
+import type { HermesBackgroundRun } from '$lib/apis/hermes';
 import type { ImageTemplate } from '$lib/utils/image-templates';
 import { APP_NAME } from '$lib/constants';
 import { type Readable, type Writable, readable, writable } from 'svelte/store';
@@ -92,19 +93,7 @@ export const activeChatIds: Writable<Set<string>> = writable(new Set());
 export const hermesUnreadChatIds: Writable<Set<string>> = writable(new Set());
 // Background runners (reclaude / codex / agy) a chat launched, from their own
 // progress reports: the sidebar lists them, the chat shows a banner.
-export const hermesBackgroundRuns: Writable<
-	{
-		run_id: string;
-		chat_id: string;
-		agent: string;
-		status: string;
-		started_at: number | null;
-		step: number | null;
-		last_activity: string;
-		updated_at: number;
-		title?: string | null;
-	}[]
-> = writable([]);
+export const hermesBackgroundRuns: Writable<HermesBackgroundRun[]> = writable([]);
 // Everything else at work for the user (same poll): a chat writing its reply or
 // drawing, 精答, 讨论台, 协作台, 自动分流, the image studio. 运行中 lists them.
 export const workActivity: Writable<

@@ -131,6 +131,9 @@ class HermesNotificationForm(BaseModel):
     started_at: Optional[float] = None
     step: Optional[int] = Field(default=None, ge=0)
     last_activity: Optional[str] = Field(default=None, max_length=2000)
+    model: Optional[str] = Field(default=None, max_length=128)
+    reasoning_effort: Optional[str] = Field(default=None, max_length=16)
+    model_source: Optional[Literal["runtime", "config"]] = None
 
 
 @router.post("/notifications")
@@ -152,6 +155,9 @@ async def receive_hermes_notification(request: Request, form_data: HermesNotific
             started_at=form_data.started_at,
             step=form_data.step,
             last_activity=form_data.last_activity or "",
+            model=form_data.model,
+            reasoning_effort=form_data.reasoning_effort,
+            model_source=form_data.model_source,
         )
         refreshing = False
         if entry is None and str(form_data.status or "").strip().lower() in TERMINAL_RUNNER_STATUSES:

@@ -1,4 +1,7 @@
-"""Deleting a chat removes the files only it used, and nothing anything else still uses."""
+"""Deleting a chat removes the files only it used, and nothing anything else still uses.
+
+Most tests set the wait to 0 to check what counts as unused; the last ones check the
+30-day wait itself."""
 
 import uuid
 
@@ -44,6 +47,7 @@ def env(monkeypatch):
         return chat_file_cleanup._run(owners)
 
     monkeypatch.setattr(chat_file_cleanup, "schedule", run_now)
+    monkeypatch.setattr(chat_file_cleanup, "CHAT_FILE_CLEANUP_GRACE_DAYS", 0)
     return vectors, storage, runs
 
 
@@ -193,7 +197,7 @@ def test_schedule_runs_in_the_background_and_joins_waiting_deletes(monkeypatch):
     import threading
 
     gate, seen = threading.Event(), []
-    monkeypatch.setattr(chat_file_cleanup, "cleanup", lambda owners: seen.append(owners) or ["x"])
+    monkeypatch.setattr(chat_file_cleanup, "cleanup", lambda owners, now=None: seen.append(owners) or ["x"])
     blocker = chat_file_cleanup._executor.submit(gate.wait)  # keep the worker busy
     first = chat_file_cleanup.schedule({"u": {"a"}})
     second = chat_file_cleanup.schedule({"u": {"b"}, "v": {"c"}})
@@ -210,3 +214,77 @@ def test_ids_in_reads_json_and_text():
     assert chat_file_cleanup.ids_in({"a": [f"/api/v1/files/{fid}/content"]}) == {fid}
     assert chat_file_cleanup.ids_in(f"x {fid.upper()} y") == {fid}
     assert chat_file_cleanup.ids_in(None) == set()
+
+
+DAY = 86400
+
+
+@pytest.fixture
+def waiting(env, monkeypatch):
+    monkeypatch.setattr(chat_file_cleanup, "CHAT_FILE_CLEANUP_GRACE_DAYS", 30)
+    return env
+
+
+def _due(file_id):
+    return (Files.get_file_by_id(file_id).meta or {}).get(chat_file_cleanup.DUE_KEY)
+
+
+def _sweep(days):
+    import time
+
+    return chat_file_cleanup.sweep(now=time.time() + days * DAY)
+
+
+def test_deleting_a_chat_only_marks_its_files_and_the_sweep_removes_them_after_30_days(waiting):
+    vectors, storage, _ = waiting
+    user = _user()
+    fid = _file(user)
+    chat = _chat(user, fid)
+
+    assert Chats.delete_chat_by_id_and_user_id(chat, user)
+    assert _exists(fid) and _due(fid) is not None
+    assert vectors.deleted == [] and storage.deleted == []
+
+    assert _sweep(29) == []
+    assert _exists(fid)
+
+    assert _sweep(31) == [fid]
+    assert not _exists(fid)
+    assert vectors.deleted == [f"file-{fid}"]
+    assert storage.deleted == [f"/data/uploads/{fid}_a.png"]
+
+
+def test_a_chat_imported_back_keeps_its_files_and_their_mark_goes(waiting):
+    user = _user()
+    fid = _file(user)
+    chat = _chat(user, fid)
+    backup = Chats.get_chat_by_id(chat).chat  # what an export holds
+
+    assert Chats.delete_chats_by_user_id(user)
+    assert _due(fid) is not None
+    Chats.insert_new_chat(user, ChatForm(chat=backup))  # imported back
+
+    assert _sweep(31) == []
+    assert _exists(fid) and _due(fid) is None
+    # Deleting it again starts a new wait instead of removing it at once.
+    assert Chats.delete_chats_by_user_id(user)
+    assert _sweep(0) == [] and _exists(fid)
+    assert _sweep(31) == [fid]
+
+
+def test_a_marked_file_that_is_shared_meanwhile_loses_its_mark(waiting):
+    user = _user()
+    fid = _file(user)
+    chat = _chat(user, fid)
+    assert Chats.delete_chat_by_id(chat)
+    Files.update_file_access_control_by_id(fid, {"read": {"group_ids": ["g"], "user_ids": []}})
+
+    assert _sweep(31) == []
+    assert _exists(fid) and _due(fid) is None
+
+
+def test_files_a_chat_never_marked_are_left_alone_by_the_sweep(waiting):
+    user = _user()
+    leftover = _file(user)
+    assert _sweep(365) == []
+    assert _exists(leftover)

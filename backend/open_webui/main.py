@@ -692,6 +692,11 @@ async def lifespan(app: FastAPI):
 
     asyncio.create_task(periodic_audio_cache_sweep())
 
+    # Attachments of deleted chats, removed 30 days later if nothing uses them again.
+    from open_webui.utils.chat_file_cleanup import periodic_chat_file_sweep
+
+    asyncio.create_task(periodic_chat_file_sweep())
+
     # 协作台定时: teams that run again every day / week / month (no-op without schedules).
     from open_webui.utils.team_repeat import periodic_team_schedules
 

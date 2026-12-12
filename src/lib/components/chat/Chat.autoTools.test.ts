@@ -518,7 +518,7 @@ describe('Chat.svelte lifecycle flags for toolAutoSelectActive', () => {
 		);
 		expect(matches?.length ?? 0).toBeGreaterThanOrEqual(2);
 	});
-	it('initNewChat activates auto-select and still honors URL ?tools= / ?tool-ids= as touched', async () => {
+	it('initNewChat activates auto-select and ignores ?tools= / ?tool-ids= in the address', async () => {
 		const { state, build } = createChatHarness({
 			toolAutoSelectActive: false
 		});
@@ -531,7 +531,7 @@ describe('Chat.svelte lifecycle flags for toolAutoSelectActive', () => {
 		await state.setToolIds();
 		expect(state.selectedToolIds).toEqual([WEBOBSIDIAN_VAULT_TOOL_ID]);
 
-		// URL ?tools= sets selectedToolIds and marks touched so setToolIds leaves it alone
+		// a link must not attach tools to the chat behind the person's back
 		for (const param of ['tools', 'tool-ids']) {
 			const url = new URL(`https://halo.example/?${param}=${OTHER_TOOL.id}`);
 			const { state: urlState, build: urlBuild } = createChatHarness({
@@ -541,11 +541,11 @@ describe('Chat.svelte lifecycle flags for toolAutoSelectActive', () => {
 			});
 			await urlBuild('initNewChat')({ fresh: true });
 			expect(urlState.toolAutoSelectActive).toBe(true);
-			expect(urlState.toolSelectionTouched).toBe(true);
-			expect(urlState.selectedToolIds).toEqual([OTHER_TOOL.id]);
+			expect(urlState.toolSelectionTouched).toBe(false);
+			expect(urlState.selectedToolIds).toEqual([]);
 
 			await urlState.setToolIds();
-			expect(urlState.selectedToolIds).toEqual([OTHER_TOOL.id]);
+			expect(urlState.selectedToolIds).toEqual([WEBOBSIDIAN_VAULT_TOOL_ID]);
 		}
 	});
 

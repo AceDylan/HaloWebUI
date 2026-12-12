@@ -170,31 +170,36 @@ const page = (href: string, overrides: Record<string, any> = {}) => {
 const HUB_LANDING = `https://halo.example/?q=${encodeURIComponent('你能做什么')}&models=${encodeURIComponent(GPT_CHAT.id)}`;
 
 describe('a question landing in the address (?q=, what the Bookmark Hub sends)', () => {
-	it('is sent once, on the model the address names, and taken out of the address', async () => {
+	// Anyone can make such a link, so the question is only put in the input box: the person
+	// sees it (and the model the link picked) and presses send themselves.
+	it('is put in the input box, not sent, on the model the address names, and taken out of the address', async () => {
 		const { store, location } = page(HUB_LANDING);
 		// mounting on "/" ran initNewChat through the chatId subscriber
-		await vi.waitFor(() => expect(store.submitPrompt).toHaveBeenCalledTimes(1));
+		await vi.waitFor(() => expect(store.prompt).toBe('你能做什么'));
+		await vi.waitFor(() => expect(store.getUserSettings).toHaveBeenCalled());
 
-		expect(store.submitPrompt).toHaveBeenCalledWith('你能做什么');
+		expect(store.submitPrompt).not.toHaveBeenCalled();
 		expect(store.selectedModels).toEqual([GPT_CHAT.id]);
 		expect(new URL(location.href).searchParams.get('q')).toBeNull();
 		expect(new URL(location.href).searchParams.get('models')).toBe(GPT_CHAT.id);
-		// the premise of the bug: SvelteKit's $page.url still carries the question
+		// the premise of the old double-send bug: SvelteKit's $page.url still carries the question
 		expect(store.$page.url.searchParams.get('q')).toBe('你能做什么');
 	});
 
-	it('is not sent again by the next new chat in the same page instance', async () => {
+	it('is not put back by the next new chat in the same page instance', async () => {
 		const { store, location, chatId } = page(HUB_LANDING);
-		await vi.waitFor(() => expect(store.submitPrompt).toHaveBeenCalledTimes(1));
+		await vi.waitFor(() => expect(store.prompt).toBe('你能做什么'));
 
 		// what initChatHandler does once the first message created the chat
+		store.prompt = '';
 		chatId.set('chat-1');
 		store.replaceState('/c/chat-1');
 
 		// the sidebar's "New chat" (requestNewChat → initNewChat)
 		await store.initNewChat({ fresh: false });
 
-		expect(store.submitPrompt).toHaveBeenCalledTimes(1);
+		expect(store.prompt).toBe('');
+		expect(store.submitPrompt).not.toHaveBeenCalled();
 		expect(store.chatId.value).toBe('');
 		// the account default is back, not the model the Hub pinned to its one question
 		expect(store.selectedModels).toEqual([HERMES_AGENT.id]);
@@ -202,20 +207,16 @@ describe('a question landing in the address (?q=, what the Bookmark Hub sends)',
 		expect(new URL(location.href).pathname).toBe('/');
 	});
 
-	it('waits for the model list when the page opens with none', async () => {
-		const order: string[] = [];
-		const { store } = page(HUB_LANDING, {
-			$models: [],
-			modelsMap: new Map(),
-			ensureModels: vi.fn(async () => {
-				order.push('models');
-				store.$models = [GPT_CHAT, HERMES_AGENT];
-			}),
-			submitPrompt: vi.fn(() => order.push('submit'))
-		});
-		await vi.waitFor(() => expect(store.submitPrompt).toHaveBeenCalledTimes(1));
+	it('does not pick tools or skills from the address', async () => {
+		const href = `${HUB_LANDING}&tools=shell&tool-ids=shell&skills=ops&skill-ids=ops`;
+		const { store } = page(href);
+		await vi.waitFor(() => expect(store.getUserSettings).toHaveBeenCalled());
 
-		expect(order).toEqual(['models', 'submit']);
+		expect(store.selectedToolIds).toEqual([]);
+		expect(store.toolSelectionTouched).toBe(false);
+		expect(store.selectedSkillIds).toEqual([]);
+		expect(store.skillSelectionTouched).toBe(false);
+		expect(store.submitPrompt).not.toHaveBeenCalled();
 	});
 
 	it('sends nothing when the address has no question', async () => {
@@ -223,6 +224,7 @@ describe('a question landing in the address (?q=, what the Bookmark Hub sends)',
 		await vi.waitFor(() => expect(store.getUserSettings).toHaveBeenCalled());
 
 		expect(store.submitPrompt).not.toHaveBeenCalled();
+		expect(store.prompt).toBe('');
 	});
 });
 

@@ -1,4 +1,5 @@
 from open_webui.utils.upstream_model import with_upstream_model
+from open_webui.utils.upstream_events import upstream_stream_event
 import time
 import logging
 import sys
@@ -6549,8 +6550,9 @@ async def process_chat_response(
                             )
 
                             if data:
-                                if "event" in data:
-                                    await event_emitter(data.get("event", {}))
+                                upstream_event = upstream_stream_event(data)
+                                if upstream_event:
+                                    await event_emitter(upstream_event)
 
                                 # Capture usage before any data reassignment.
                                 _raw_usage = (

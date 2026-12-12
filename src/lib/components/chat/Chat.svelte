@@ -3396,20 +3396,6 @@
 						hermesApprovalCallback = null;
 					}
 					shouldCommitMessage = false;
-				} else if (type === 'execute') {
-					eventCallback = cb;
-
-					try {
-						// Use Function constructor to evaluate code in a safer way
-						const asyncFunction = new Function(`return (async () => { ${data.code} })()`);
-						const result = await asyncFunction(); // Await the result of the async function
-
-						if (cb) {
-							cb(result);
-						}
-					} catch (error) {
-						console.error('Error executing code:', error);
-					}
 				} else if (type === 'input') {
 					eventCallback = cb;
 
@@ -4171,65 +4157,25 @@
 			imageGenerationEnabled = true;
 		}
 
-		if (landing.searchParams.get('tools')) {
-			selectedToolIds = landing.searchParams
-				.get('tools')
-				?.split(',')
-				.map((id) => id.trim())
-				.filter((id) => id) ?? [];
-			toolSelectionTouched = true;
-		} else if (landing.searchParams.get('tool-ids')) {
-			selectedToolIds = landing.searchParams
-				.get('tool-ids')
-				?.split(',')
-				.map((id) => id.trim())
-				.filter((id) => id) ?? [];
-			toolSelectionTouched = true;
-		}
-
-		if (landing.searchParams.get('skills')) {
-			selectedSkillIds = landing.searchParams
-				.get('skills')
-				?.split(',')
-				.map((id) => id.trim())
-				.filter((id) => id) ?? [];
-			skillSelectionTouched = true;
-		} else if (landing.searchParams.get('skill-ids')) {
-			selectedSkillIds = landing.searchParams
-				.get('skill-ids')
-				?.split(',')
-				.map((id) => id.trim())
-				.filter((id) => id) ?? [];
-			skillSelectionTouched = true;
-		}
+		// 地址栏不能替人勾工具和技能(?tools= / ?tool-ids= / ?skills= / ?skill-ids= 一律不认):
+		// 一个链接就能给对话挂上能执行命令的工具,而用户只看见一句问题。模型(?models=)还照旧带,
+		// 因为它就显示在输入框上方,发之前看得见。
 
 		if (landing.searchParams.get('call') === 'true') {
 			showCallOverlay.set(true);
 			showControls.set(true);
 		}
 
-		// ?q= 是「落地就自动发」,而且只发这一次:取到问题的同时就把 q 从地址栏摘掉。
-		// 这里必须现读 window.location、不能用上面的快照,更不能用 $page.url(见上):线上曾出现
-		// 从书签中心带问题落地、建出对话之后,再点一次「新对话」就把同一个问题又发两遍、
-		// 70 毫秒内两条 POST /api/v1/chats/new——就是 $page.url 上那个永远摘不掉的 q。
-		// 发之前必须等模型列表到位:submitPrompt 会把 selectedModels 拿去和 $models 对照,
-		// 列表还空着时连用户自己的默认模型也会被判成 stale,于是弹「模型连接不可用,请重新选择
-		// 模型」、把选择清空、问题一个字都发不出去。手打的提示词撞不上这一幕(人打字的工夫模型
-		// 早回来了),从地址带着问题落地的必撞——页面刚开,onMount 那句 ensureModels 发出的请求
-		// 还在路上。没有 ?q= 时这里一步都不多走,行为与从前一致。
+		// ?q= 只把问题填进输入框,由人自己点发送,不再「落地就自动发」:谁都能做一个带 ?q= 和
+		// ?models= 的链接,点开就以这个账号、用链接指定的模型(包括能执行命令的 hermes-agent)发出
+		// 别人写的指令。书签中心「发送到 AI 聊天」照样把问题和模型带过来,多按一下发送。
+		// 问题只取一次:取到的同时把 q 从地址栏摘掉。这里必须现读 window.location、不能用上面的
+		// 快照,更不能用 $page.url(见上):从书签中心带问题落地、建出对话之后,再点一次「新对话」
+		// 不能又把同一个问题填回来。
 		const landingPrompt = takeLandingPrompt(window.location.href);
 		if (landingPrompt) {
 			replaceState(landingPrompt.path, $page.state);
-			if ($models.length === 0) {
-				await ensureModels(localStorage.token, { reason: 'chat-url-prompt' }).catch(() => {});
-				if (isStale()) return;
-				await tick(); // modelsMap / selectedModels 的响应式更新排在下一拍
-				if (isStale()) return;
-			}
 			prompt = landingPrompt.prompt;
-			await tick();
-			if (isStale()) return;
-			submitPrompt(prompt);
 		}
 
 		// Only validate model IDs when models are actually loaded

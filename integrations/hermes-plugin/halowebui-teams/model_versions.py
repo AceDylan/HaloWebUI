@@ -5,6 +5,7 @@ request contents nor the full CCHP rule documents leave this process.
 """
 
 import copy
+import hashlib
 import http.client
 import json
 import os
@@ -275,6 +276,8 @@ def handle(form):
     action, alias = form.get("action"), form.get("alias")
     if action == "list":
         return _snapshot(scope)
+    if isinstance(action, str) and action.startswith("route_"):
+        return _route_action(scope, form)
     if not isinstance(alias, str) or alias not in ALIASES:
         raise TeamError(400, "仅支持已托管的聊天别名")
     if action == "options":
@@ -311,5 +314,357 @@ def handle(form):
         if action == "test" or target == _targets(current)[alias]:
             return test
         return _switch(scope, current, alias, target)
+    finally:
+        _LOCK.release()
+
+
+# The candidate API understands whitelist patterns, endpoint bindings and conversion
+# policy. Matching them again in Python would disagree with the gateway.
+_PROTOCOLS = {
+    "gpt-chat": ("openai.conversation.responses.create", "builtin:cl_codex:responses"),
+    "claude-chat": (
+        "anthropic.conversation.anthropic_messages.create",
+        "builtin:cl_claude_code:anthropic_messages",
+    ),
+    "gemini-chat": (
+        "google.conversation.gemini_generate_content.create",
+        "builtin:cl_oh_my_pi:gemini_generate_content",
+    ),
+}
+_CHAT = (
+    "openai.conversation.chat_completions.create",
+    "builtin:cl_hermes_agents:chat_completions",
+)
+
+
+def _post(operation, body, *args):
+    _call(operation, *args, body=body, dry=True)
+    return _call(operation, *args, body=body)
+
+
+def _routes(scope, alias):
+    group = scope.split(":", 1)[1]
+    endpoint, _ = _PROTOCOLS.get(alias, _CHAT)
+    data = _post(
+        "listProviderTestTargetCandidates",
+        {
+            "modelName": alias,
+            "catalogEndpointId": endpoint,
+            "groupIds": [group],
+        },
+    )
+    result = {}
+    for entry in data.get("candidates") or []:
+        groups = entry.get("providerGroupIds") or []
+        if (
+            not entry.get("supported")
+            or not entry.get("providerEnabled")
+            or entry.get("keyStatus") != "active"
+            or group not in groups
+            or not entry.get("selectedEndpointId")
+        ):
+            continue
+        identity = "|".join(
+            [
+                scope,
+                alias,
+                entry["providerId"],
+                entry["keyId"],
+                entry["selectedEndpointId"],
+            ]
+        )
+        result[hashlib.sha256(identity.encode()).hexdigest()[:24]] = entry
+    return result
+
+
+def _key_rule(doc, alias):
+    """Only modify an unambiguous, enabled exact redirect, never a broad/custom rule."""
+    match = None
+    for rule in doc.get("rules") or []:
+        when = rule.get("when") or {}
+        actions = rule.get("actions") or []
+        if not rule.get("enabled") or not any(
+            a.get("target") == "model" for a in actions
+        ):
+            continue
+        if (
+            when.get("field") in ("model.requested", "model.resolved")
+            and when.get("op") == "eq"
+            and when.get("value") != alias
+        ):
+            continue
+        params = (rule.get("preset") or {}).get("params") or {}
+        if (
+            match
+            or rule.get("lock")
+            or rule.get("managedBy")
+            or when
+            not in [
+                {"field": key, "op": "eq", "value": alias}
+                for key in ("model.requested", "model.resolved")
+            ]
+            or actions
+            != [{"target": "model", "op": "set", "value": actions[0].get("value")}]
+            or not isinstance(actions[0].get("value"), str)
+            or (
+                rule.get("preset")
+                and (
+                    rule["preset"].get("id") != "model_redirect"
+                    or params
+                    != {
+                        "match": "exact",
+                        "source": alias,
+                        "upstream": actions[0]["value"],
+                    }
+                )
+            )
+        ):
+            raise TeamError(409, "线路有冲突或自定义规则，请在 CCHP 核对")
+        match = rule
+    return match
+
+
+def _override(doc, alias):
+    rule = _key_rule(doc, alias)
+    return rule["actions"][0]["value"] if rule else None
+
+
+def _route_family(alias, override):
+    if alias in ALIASES:
+        return ALIASES[alias]
+    # The auto pools must never gain a paid or unrelated family from this page.
+    return next(
+        (
+            family
+            for family in ("deepseek", "glm", "kimi", "grok", "gemini")
+            if (override or "").startswith(family + "-")
+        ),
+        None,
+    )
+
+
+def _route_target(family, name):
+    return bool(
+        family
+        and isinstance(name, str)
+        and _MODEL.fullmatch(name)
+        and name.startswith(family + "-")
+        and name != family + "-chat"
+        and not re.search(
+            r"(^|[-.])(image|tts|transcribe|embedding|audio|media|banana|realtime)([-.]|$)",
+            name,
+        )
+    )
+
+
+def _route_info(alias, default, route, entry, doc):
+    item = {
+        "route": route,
+        "provider": entry["providerName"],
+        "endpoint": entry.get("selectedEndpointName") or "",
+        "version": doc["version"],
+        "override": None,
+        "target": None,
+        "reason": "",
+    }
+    try:
+        override = _override(doc, alias)
+    except TeamError as exc:
+        return {**item, "reason": exc.message}
+    target = override or default
+    item.update(override=override, target=target)
+    if len(entry["providerGroupIds"]) != 1:
+        item["reason"] = "跨分组共享的线路，请在 CCHP 核对"
+    elif doc.get("lock_all") or doc.get("patches"):
+        item["reason"] = "线路含锁定或补丁规则，请在 CCHP 核对"
+    elif not _route_target(_route_family(alias, override), target):
+        item["reason"] = "由上游自动选择或不属于可调整的同系列型号"
+    return item
+
+
+def _test_route(entry, alias, target):
+    _, template = _PROTOCOLS.get(alias, _CHAT)
+    spec = {
+        "keyId": entry["keyId"],
+        "endpointId": entry["selectedEndpointId"],
+        "templateRef": template,
+        "modelName": target,
+        "turnTimeoutMs": 60000,
+        "prompts": [{"kind": "text", "text": "Answer only OK."}],
+    }
+    run = _post("createProviderTestRun", spec)
+    deadline = time.monotonic() + 75
+    while not run.get("finishedAt"):
+        if time.monotonic() >= deadline:
+            raise TeamError(504, "指定线路测试超时，未修改映射")
+        time.sleep(1.5)
+        run = _call("getProviderTestRun", "--run-id", run["id"])
+    results = run.get("executions") or []
+    if len(results) != 1:
+        raise TeamError(502, "没有唯一的线路测试结果，未修改映射")
+    result = results[0]
+    if (
+        result.get("status") != "passed"
+        or not str(result.get("responseExcerpt") or "").strip()
+        or result.get("providerKeyId") != entry["keyId"]
+        or result.get("endpointId") != entry["selectedEndpointId"]
+        or result.get("modelName") != target
+    ):
+        raise TeamError(
+            502, "指定供应商未通过测试，请检查支持的型号、额度和端点。映射未修改"
+        )
+    turns = (
+        _call("getProviderTestExecution", "--execution-id", result["id"]).get("turns")
+        or []
+    )
+    if len(turns) != 1 or not turns[0].get("requestId"):
+        raise TeamError(502, "缺少线路测试明细，未修改映射")
+    attempts = (
+        _call("listUsageLogAttempts", "--request-id", turns[0]["requestId"]).get(
+            "items"
+        )
+        or []
+    )
+    if not attempts or not all(
+        a.get("providerKeyId") == entry["keyId"]
+        and a.get("endpointId") == entry["selectedEndpointId"]
+        and a.get("upstreamModel") == target
+        for a in attempts
+    ):
+        raise TeamError(409, "请求被转到其他线路或型号，未修改映射")
+    return {"tested": target, "ms": result.get("totalMs")}
+
+
+def _save_route(scope, doc, alias, target):
+    changed = copy.deepcopy(doc)
+    rule = _key_rule(changed, alias)
+    if target is None:
+        if not rule:
+            raise TeamError(409, "此线路已跟随分组")
+        changed["rules"].remove(rule)
+    else:
+        if not rule:
+            rule = {
+                "enabled": True,
+                "lock": False,
+                "when": {"field": "model.requested", "op": "eq", "value": alias},
+            }
+            changed["rules"].append(rule)
+        rule.update(
+            name=f"渠道适配 {alias} → {target}",
+            actions=[{"target": "model", "op": "set", "value": target}],
+        )
+        if rule.get("preset"):
+            rule["preset"]["params"]["upstream"] = target
+    body = {k: changed[k] for k in ("version", "lock_all", "rules", "patches")}
+    args = ("saveRequestOverrideRuleSet", "--scope", scope, "--phase", "attempt")
+    _call(*args, body=body, dry=True)
+    try:
+        _call(*args, body=body)
+    except TeamError:
+        fresh = _read(scope)
+        if _override(fresh, alias) != target:
+            raise
+    else:
+        fresh = _read(scope)
+    if fresh["version"] <= doc["version"] or _override(fresh, alias) != target:
+        raise TeamError(409, "线路映射读回不一致，请刷新后核对")
+    return fresh
+
+
+def _route_action(scope, form):
+    action, alias = form["action"], form.get("alias")
+    if not isinstance(alias, str) or (alias not in ALIASES and alias not in AUTO):
+        raise TeamError(400, "无效的网关别名")
+    group = _read(scope)
+    default = _targets(group).get(alias)
+    if (not default and alias not in AUTO) or form.get("version") != group["version"]:
+        raise TeamError(409, "分组映射已变更，请刷新")
+    routes = _routes(scope, alias)
+    if action == "route_list":
+        return {
+            "routes": [
+                _route_info(
+                    alias,
+                    default,
+                    route,
+                    entry,
+                    _read("provider_key:" + entry["keyId"]),
+                )
+                for route, entry in routes.items()
+            ]
+        }
+    route = form.get("route")
+    entry = routes.get(route) if isinstance(route, str) else None
+    if not entry:
+        raise TeamError(409, "该线路不在当前分组的可用候选中，请刷新")
+    key_scope = "provider_key:" + entry["keyId"]
+    doc = _read(key_scope)
+    info = _route_info(alias, default, route, entry, doc)
+    if info["reason"] or doc["version"] != form.get("route_version"):
+        raise TeamError(409, info["reason"] or "线路映射已变更，请刷新")
+    family = _route_family(alias, info["override"])
+    if action == "route_history":
+        version = form.get("revision")
+        if version is None:
+            return {
+                "items": [
+                    {"version": item["version"], "at": item["createdAt"]}
+                    for item in _history(key_scope)
+                    if 0 < item["version"] < doc["version"]
+                ][:15]
+            }
+        if type(version) is not int or not 0 < version < doc["version"]:
+            raise TeamError(400, "无效的线路历史版本")
+        previous = _call(
+            "getRequestOverrideRevision",
+            "--scope",
+            key_scope,
+            "--phase",
+            "attempt",
+            "--version",
+            str(version),
+        )["document"]
+        value = _override(previous, alias)
+        if value is not None and not _route_target(family, value):
+            raise TeamError(409, "历史型号不属于当前线路的模型系列")
+        return {"target": value}
+    if action == "route_models":
+        data = _post(
+            "previewProviderModels",
+            {"keyId": entry["keyId"], "endpointId": entry["selectedEndpointId"]},
+            "--provider-id",
+            entry["providerId"],
+        )
+        return {
+            "models": sorted(
+                {
+                    m["id"]
+                    for m in data.get("models") or []
+                    if _route_target(family, m.get("id"))
+                }
+            )
+        }
+    inherit = action == "route_inherit"
+    target = default if inherit else form.get("target")
+    if action not in (
+        "route_test",
+        "route_switch",
+        "route_inherit",
+    ) or not _route_target(family, target):
+        raise TeamError(400, "请选择此线路同系列的聊天型号")
+    if not _LOCK.acquire(blocking=False):
+        raise TeamError(409, "已有测试或切换正在执行")
+    try:
+        test = _test_route(entry, alias, target)
+        if action == "route_test":
+            return test
+        if (
+            _read(scope)["version"] != group["version"]
+            or _routes(scope, alias).get(route) != entry
+        ):
+            raise TeamError(409, "测试期间分组或线路已变更，请刷新")
+        fresh = _save_route(key_scope, doc, alias, None if inherit else target)
+        return _route_info(alias, default, route, entry, fresh)
     finally:
         _LOCK.release()

@@ -6,6 +6,10 @@
 		type VersionSnapshot
 	} from '$lib/apis/hermes';
 
+	import ProviderVersions from './ProviderVersions.svelte';
+
+	let supplier: VersionRow | null = null;
+	let pending = false;
 	let snap: VersionSnapshot | undefined;
 	let busy = '';
 	let selected = '';
@@ -36,10 +40,12 @@
 	async function refresh() {
 		const next = await gatewayVersions<VersionSnapshot>(localStorage.token, 'list');
 		snap = next;
+		supplier = null;
 		selected = '';
 	}
 
 	function edit(row: VersionRow) {
+		supplier = null;
 		selected = row.alias;
 		candidate = row.target ?? '';
 		revision = 0;
@@ -96,40 +102,64 @@
 		<div class="hr-card-heading">
 			<h3 class="hr-card-title">网关模型版本</h3>
 			<p class="hr-card-hint">
-				查看 CCHP 分组映射和最近 100 次请求中成功回报的型号。独立登录的 Codex 不受影响。
+				可按供应商单独指定型号，也可跟随分组。近期回报取自最近 100 次请求，独立登录的 Codex
+				不受影响。
 			</p>
 		</div>
-		<button type="button" disabled={!!busy} on:click={() => run('正在读取版本', refresh)}>
+		<button
+			type="button"
+			disabled={!!busy || pending}
+			on:click={() => run('正在读取版本', refresh)}
+		>
 			{snap ? '刷新' : '查看版本'}
 		</button>
 	</header>
 	{#if snap}
 		<div class="cards">
 			{#each snap.rows as row (row.alias)}
-				<div class="route" class:chosen={selected === row.alias}>
+				<div class="route" class:chosen={selected === row.alias || supplier?.alias === row.alias}>
 					<div class="line">
 						<strong>{row.alias}</strong>
 						{#if row.target}
-							<button type="button" disabled={!!busy} on:click={() => edit(row)}>管理</button>
+							<button type="button" disabled={!!busy || pending} on:click={() => edit(row)}
+								>分组默认</button
+							>
 						{/if}
 					</div>
 					<div>
 						{row.target ??
 							(row.alias === 'auto-free' ? '免费渠道 · DeepSeek 优先' : '自动选择 · 多系列')}
 					</div>
-					<small class:warn={row.mismatch}
-						>{row.mismatch ? '回报有差异' : '近期回报'} · {row.seen.join('、') || '暂无记录'}</small
+					<small>近期回报 · {row.seen.join('、') || '暂无记录'}</small>
+					<button
+						class="route-select"
+						type="button"
+						disabled={!!busy || pending}
+						on:click={() => {
+							selected = '';
+							error = notice = '';
+							supplier = row;
+						}}>按供应商管理</button
 					>
 				</div>
 			{/each}
 		</div>
-		{#if selected}
+		{#if supplier}
+			{#key supplier.alias}
+				<ProviderVersions
+					row={supplier}
+					version={snap.version}
+					bind:pending
+					close={() => (supplier = null)}
+				/>
+			{/key}
+		{:else if selected}
 			<div class="edit">
 				<div class="line">
 					<strong>{selected} · 当前 {current}</strong>
 					<button
 						type="button"
-						disabled={!!busy}
+						disabled={!!busy || pending}
 						on:click={() => {
 							selected = '';
 							error = notice = '';
@@ -143,7 +173,7 @@
 							bind:value={candidate}
 							list="gateway-candidates"
 							maxlength="127"
-							disabled={!!busy}
+							disabled={!!busy || pending}
 							on:input={() => {
 								confirmed = false;
 								notice = '';
@@ -156,7 +186,7 @@
 					</label>
 					<label
 						>从历史记录选择版本
-						<select bind:value={revision} disabled={!!busy} on:change={previous}>
+						<select bind:value={revision} disabled={!!busy || pending} on:change={previous}>
 							<option value={0}>当前版本</option>
 							{#each snap.history as entry}
 								<option value={entry.version}
@@ -186,7 +216,7 @@
 				</p>
 				{#if confirmed}
 					<p class="warn">
-						确认将 {selected} 从 {current} 切换到 {candidate}？所有使用此分组的客户端都会生效。
+						确认将 {selected} 从 {current} 切换到 {candidate}？仅跟随分组的供应商生效，单独指定的线路保持原样。
 					</p>
 				{/if}
 				<div class="actions">
@@ -236,6 +266,10 @@
 		padding: 0.75rem;
 		border: 1px solid rgb(128 128 128 / 22%);
 		border-radius: 0.9rem;
+	}
+	.route-select {
+		margin-top: 0.5rem;
+		width: 100%;
 	}
 	.chosen {
 		border-color: #14b8a6;

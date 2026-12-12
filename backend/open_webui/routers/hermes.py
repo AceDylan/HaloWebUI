@@ -781,6 +781,8 @@ class ModelVersionForm(BaseModel):
     target: Optional[str] = Field(default=None, max_length=128)
     version: Optional[int] = None
     revision: Optional[int] = None
+    route: Optional[str] = Field(default=None, max_length=32)
+    route_version: Optional[int] = None
 
 
 @router.post("/routing/versions")

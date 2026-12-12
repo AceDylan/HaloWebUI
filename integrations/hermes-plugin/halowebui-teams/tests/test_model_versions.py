@@ -126,3 +126,173 @@ def test_auto_cannot_be_remapped_and_unrelated_wildcards_are_untouched(
         versions.handle(
             {"action": "switch", "alias": "auto-free", "target": "gpt-7", "version": 5}
         )
+
+
+@pytest.fixture()
+def routes(managed, monkeypatch):
+    scope = versions._scope()
+    entries = {
+        key: {
+            "providerName": name,
+            "keyId": key,
+            "providerId": name,
+            "providerGroupIds": [scope.split(":")[1]],
+            "selectedEndpointId": "endpoint",
+            "selectedEndpointName": "Responses",
+        }
+        for key, name in (("1", "Primary"), ("2", "Backup"))
+    }
+    other = {
+        "enabled": True,
+        "when": {"field": "model.resolved", "op": "eq", "value": "codex"},
+        "actions": [{"target": "model", "op": "set", "value": "gpt-5"}],
+    }
+    docs = {
+        key: {
+            "version": 3,
+            "rules": [copy.deepcopy(other)],
+            "lock_all": False,
+            "patches": [],
+        }
+        for key in entries
+    }
+
+    def read(s):
+        return copy.deepcopy(managed if s == scope else docs[s.split(":")[1]])
+
+    def call(op, *args, body=None, dry=False):
+        assert op == "saveRequestOverrideRuleSet"
+        key = args[1].split(":")[1]
+        assert docs[key]["version"] == body["version"]
+        if not dry:
+            docs[key].update(body)
+            docs[key]["version"] += 1
+
+    monkeypatch.setattr(versions, "_read", read)
+    monkeypatch.setattr(versions, "_call", call)
+    monkeypatch.setattr(versions, "_routes", lambda *args: entries)
+    monkeypatch.setattr(
+        versions, "_test_route", lambda entry, alias, target: {"tested": target}
+    )
+    return docs
+
+
+def test_switch_one_supplier_and_restore_inheritance(routes, managed):
+    base = dict(alias="gpt-chat", version=5)
+    before = copy.deepcopy(routes)
+    update = versions.handle(
+        dict(
+            base,
+            action="route_switch",
+            route="2",
+            route_version=3,
+            target="gpt-6-astra",
+        )
+    )
+    assert update["override"] == "gpt-6-astra"
+    assert (
+        routes["1"] == before["1"]
+        and routes["2"]["rules"][0] == before["2"]["rules"][0]
+    )
+    assert routes["2"]["rules"][1]["when"] == {
+        "field": "model.requested",
+        "op": "eq",
+        "value": "gpt-chat",
+    }
+    assert versions._targets(managed) == {"gpt-chat": "gpt-6"}
+    rows = versions.handle(dict(base, action="route_list"))["routes"]
+    assert [(row["provider"], row["target"]) for row in rows] == [
+        ("Primary", "gpt-6"),
+        ("Backup", "gpt-6-astra"),
+    ]
+    with pytest.raises(versions.TeamError, match="已变更"):
+        versions.handle(
+            dict(
+                base, action="route_switch", route="2", route_version=3, target="gpt-7"
+            )
+        )
+    reset = versions.handle(
+        dict(base, action="route_inherit", route="2", route_version=4)
+    )
+    assert reset["target"] == "gpt-6" and reset["override"] is None
+    assert routes["2"]["rules"] == before["2"]["rules"]
+
+
+def test_route_limits_scope_and_protects_custom_rules(routes):
+    base = dict(
+        alias="gpt-chat",
+        version=5,
+        action="route_switch",
+        route_version=3,
+        target="gpt-7",
+    )
+    with pytest.raises(versions.TeamError, match="不在当前分组"):
+        versions.handle(dict(base, route="wrong"))
+    routes["1"]["rules"][0]["when"] = {
+        "field": "model.resolved",
+        "op": "glob",
+        "value": "gpt-*",
+    }
+    with pytest.raises(versions.TeamError, match="自定义规则"):
+        versions.handle(dict(base, route="1"))
+    assert routes["1"]["version"] == 3
+
+
+def test_pin_rejects_different_key_or_model(monkeypatch):
+    row = {"keyId": "k", "selectedEndpointId": "ep"}
+    result = {
+        "id": "id",
+        "status": "passed",
+        "providerKeyId": "k",
+        "endpointId": "ep",
+        "modelName": "gpt-6",
+        "responseExcerpt": "OK",
+        "totalMs": 120,
+    }
+
+    def post(op, body):
+        assert (
+            op == "createProviderTestRun"
+            and body["keyId"] == "k"
+            and body["endpointId"] == "ep"
+        )
+        return {"finishedAt": "now", "executions": [result]}
+
+    monkeypatch.setattr(versions, "_post", post)
+    attempt = {"providerKeyId": "k", "endpointId": "ep", "upstreamModel": "gpt-6"}
+
+    def read(op, *args):
+        return (
+            {"turns": [{"requestId": "req"}]}
+            if op == "getProviderTestExecution"
+            else {"items": [attempt]}
+        )
+
+    monkeypatch.setattr(versions, "_call", read)
+    assert versions._test_route(row, "gpt-chat", "gpt-6")["ms"] == 120
+    attempt["providerKeyId"] = "other"
+    with pytest.raises(versions.TeamError, match="转到其他"):
+        versions._test_route(row, "gpt-chat", "gpt-6")
+    attempt.update(providerKeyId="k", upstreamModel="gpt-5")
+    with pytest.raises(versions.TeamError, match="转到其他"):
+        versions._test_route(row, "gpt-chat", "gpt-6")
+
+
+def test_auto_routes_only_allow_same_family_and_cannot_inherit(routes):
+    routes["1"]["rules"] = [
+        {
+            "enabled": True,
+            "when": {"field": "model.resolved", "op": "eq", "value": "auto-free"},
+            "actions": [{"target": "model", "op": "set", "value": "deepseek-flash"}],
+        }
+    ]
+    base = dict(alias="auto-free", version=5, route_version=3, route="1")
+    for action in ("route_switch", "route_inherit"):
+        with pytest.raises(versions.TeamError, match="同系列"):
+            versions.handle(dict(base, action=action, target="gpt-6"))
+    assert (
+        versions.handle(dict(base, action="route_switch", target="deepseek-v4"))[
+            "target"
+        ]
+        == "deepseek-v4"
+    )

@@ -1,5 +1,6 @@
 // Mounts the 记忆 block: pinned memories (置顶) are listed first and marked; 置顶 / 取消置顶
-// call the server and move the memory; past the limit it says so without calling.
+// call the server and move the memory; past the limit it says so without calling. The owner
+// also sees the Hermes 画像 (read-only) and that the memories reach Hermes.
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { installDominoDom } from '$lib/test-support/domino-dom';
 
@@ -9,6 +10,7 @@ type Memory = { id: string; content: string; pinned?: boolean; created_at: numbe
 
 const api = vi.hoisted(() => ({
 	memories: [] as Memory[],
+	profile: { entries: [] as string[], updated_at: null as number | null, available: false },
 	setMemoryPinned: vi.fn()
 }));
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), info: vi.fn() }));
@@ -19,7 +21,8 @@ vi.mock('$lib/apis/memories', () => ({
 	addNewMemory: vi.fn(),
 	deleteMemoriesByUserId: vi.fn(),
 	deleteMemoryById: vi.fn(),
-	setMemoryPinned: api.setMemoryPinned
+	setMemoryPinned: api.setMemoryPinned,
+	getHermesProfile: vi.fn(async () => api.profile)
 }));
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -63,6 +66,7 @@ afterEach(() => {
 	document.body.innerHTML = '';
 	vi.clearAllMocks();
 	api.memories = [];
+	api.profile = { entries: [], updated_at: null, available: false };
 });
 
 describe('MemorySettings pinning', () => {
@@ -101,5 +105,34 @@ describe('MemorySettings pinning', () => {
 		await waitFor(() => toast.error.mock.calls.length > 0, 'limit toast');
 		expect(toast.error.mock.calls[0][0]).toContain('最多置顶 10 条');
 		expect(api.setMemoryPinned).not.toHaveBeenCalled();
+	});
+});
+
+describe('MemorySettings Hermes 画像', () => {
+	it('shows the owner the profile read-only and says memories reach Hermes', async () => {
+		api.memories = [{ id: 'a', content: '住在上海', created_at: 1 }];
+		api.profile = { entries: ['身份：中文交流', '回答偏好：先给结论'], updated_at: 1, available: true };
+		await mount();
+		const block = await waitFor(
+			() => document.body.querySelector('[data-hermes-profile]') as HTMLElement | null,
+			'profile block'
+		);
+		expect(block.textContent).toContain('Hermes 画像 · 2 条');
+		expect(Array.from(block.querySelectorAll('li')).map((li) => li.textContent?.trim())).toEqual([
+			'身份：中文交流',
+			'回答偏好：先给结论'
+		]);
+		expect(block.querySelector('button, input')).toBeFalsy();
+		expect(document.body.querySelector('[data-memory-roles]')?.textContent).toContain('同步给 Hermes');
+	});
+
+	it('shows no profile to other accounts', async () => {
+		api.memories = [{ id: 'a', content: '住在上海', created_at: 1 }];
+		await mount();
+		await sleep(30);
+		expect(document.body.querySelector('[data-hermes-profile]')).toBeFalsy();
+		const roles = document.body.querySelector('[data-memory-roles]')?.textContent ?? '';
+		expect(roles).toContain('全局系统提示词');
+		expect(roles).not.toContain('同步给 Hermes');
 	});
 });

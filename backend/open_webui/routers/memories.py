@@ -11,6 +11,7 @@ from open_webui.models.memories import (
 )
 from open_webui.retrieval.vector.connector import VECTOR_DB_CLIENT
 from open_webui.utils.auth import get_admin_user, get_verified_user
+from open_webui.utils import hermes_memory
 from open_webui.utils.memory_index import index_memory, memories_for_chat, unindex_memory
 from open_webui.env import SRC_LOG_LEVELS
 
@@ -35,6 +36,12 @@ async def get_embeddings(request: Request, user=Depends(get_admin_user)):
 @router.get("/", response_model=list[MemoryModel])
 async def get_memories(user=Depends(get_verified_user)):
     return Memories.get_memories_by_user_id(user.id)
+
+
+@router.get("/profile")
+async def get_hermes_profile(request: Request, user=Depends(get_verified_user)):
+    """The owner's Hermes 画像 (read-only here; utils/hermes_memory.py). Others get none."""
+    return await hermes_memory.profile(request, user)
 
 
 ############################
@@ -71,6 +78,7 @@ async def add_memory(
     if memory is None:
         raise HTTPException(status_code=500, detail="Failed to save memory")
     index_memory(request, user, memory)
+    hermes_memory.memories_changed(request, user)
 
     return memory
 
@@ -83,15 +91,21 @@ async def add_memory(
 class QueryMemoryForm(BaseModel):
     content: str
     k: Optional[int] = 1
+    # The model the answer comes from: Hermes injects its own 画像, so it is not sent twice.
+    model_id: Optional[str] = None
 
 
 @router.post("/query")
 async def query_memory(
     request: Request, form_data: QueryMemoryForm, user=Depends(get_verified_user)
 ):
-    # The chat asks before every message while memory is on: the pinned memories and
-    # the closest others.
-    return memories_for_chat(request, user, form_data.content, form_data.k or 1)
+    # The chat asks before every message while memory is on: the owner's Hermes 画像, the
+    # pinned memories and the closest others.
+    from open_webui.utils.hermes_agent import is_hermes_agent_model
+
+    for_hermes = bool(form_data.model_id) and is_hermes_agent_model(form_data.model_id)
+    profile = [] if for_hermes else await hermes_memory.profile_entries(request, user)
+    return memories_for_chat(request, user, form_data.content, form_data.k or 1, profile=profile)
 
 
 ############################
@@ -131,10 +145,11 @@ async def reset_memory_from_vector_db(
 
 
 @router.delete("/delete/user", response_model=bool)
-async def delete_memory_by_user_id(user=Depends(get_verified_user)):
+async def delete_memory_by_user_id(request: Request, user=Depends(get_verified_user)):
     result = Memories.delete_memories_by_user_id(user.id)
 
     if result:
+        hermes_memory.memories_changed(request, user)
         try:
             VECTOR_DB_CLIENT.delete_collection(f"user-memory-{user.id}")
         except Exception as e:
@@ -176,6 +191,7 @@ async def update_memory_by_id(
             raise HTTPException(status_code=404, detail="Memory not found")
         index_memory(request, user, memory)
 
+    hermes_memory.memories_changed(request, user)
     return memory
 
 
@@ -185,11 +201,14 @@ async def update_memory_by_id(
 
 
 @router.delete("/{memory_id}", response_model=bool)
-async def delete_memory_by_id(memory_id: str, user=Depends(get_verified_user)):
+async def delete_memory_by_id(
+    memory_id: str, request: Request, user=Depends(get_verified_user)
+):
     result = Memories.delete_memory_by_id_and_user_id(memory_id, user.id)
 
     if result:
         unindex_memory(user.id, memory_id)
+        hermes_memory.memories_changed(request, user)
         return True
 
     return False

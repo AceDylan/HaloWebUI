@@ -49,6 +49,7 @@ from open_webui.routers.images import (
 from open_webui.routers.retrieval import search_web as _search_web
 from open_webui.utils.access_control import has_access, has_permission
 from open_webui.utils.error_handling import build_error_detail
+from open_webui.utils import hermes_memory
 from open_webui.utils.memory_index import find_memories, index_memory, unindex_memory
 from open_webui.utils.skill_runtime import (
     SkillRuntimeError,
@@ -1113,6 +1114,7 @@ def get_builtin_tools(
                 raise RuntimeError("Failed to create memory")
 
             index_memory(request, user, memory)
+            hermes_memory.memories_changed(request, user)
             return memory.model_dump()
 
         async def update_memory(
@@ -1137,16 +1139,27 @@ def get_builtin_tools(
                     index_memory(request, user, memory)
             if memory is None:
                 raise RuntimeError("Failed to update memory")
+            hermes_memory.memories_changed(request, user)
             return {"updated": True, "memory": memory.model_dump()}
+
+        # The owner's search also reaches Hermes' long-term memory (Hindsight): what was said in
+        # Telegram, QQ and earlier chats. Too slow to send with every message, fine for a tool.
+        shares_hermes_memory = hermes_memory.is_owner(user)
 
         async def search_memories(query: str, k: int = 3) -> dict:
             limit = max(1, min(int(k or 3), 10))
-            return find_memories(request, user, str(query), limit)
+            result = find_memories(request, user, str(query), limit)
+            if shares_hermes_memory:
+                recalled = await hermes_memory.recall(request, user, str(query))
+                if recalled is not None:
+                    result = {**result, "hermes_memories": recalled}
+            return result
 
         async def forget_memory(memory_id: str) -> bool:
             ok = Memories.delete_memory_by_id_and_user_id(memory_id, user.id)
             if ok:
                 unindex_memory(user.id, memory_id)
+                hermes_memory.memories_changed(request, user)
             return bool(ok)
 
         tools["add_memory"] = {
@@ -1204,7 +1217,14 @@ def get_builtin_tools(
             "callable": search_memories,
             "spec": _tool_spec(
                 "search_memories",
-                "Search durable user memories such as preferences, profile facts, and recurring personal context.",
+                "Search durable user memories such as preferences, profile facts, and recurring personal context."
+                + (
+                    " Results also include hermes_memories: facts Hermes remembers from the user's past "
+                    "Telegram, QQ and HaloWebUI conversations (use it when the user refers to something "
+                    "said before)."
+                    if shares_hermes_memory
+                    else ""
+                ),
                 {
                     "type": "object",
                     "properties": {

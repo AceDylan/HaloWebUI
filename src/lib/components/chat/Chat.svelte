@@ -202,6 +202,7 @@
 	import { processWeb, processWebSearch, processYoutubeVideo } from '$lib/apis/retrieval';
 	import { createOpenAITextStream } from '$lib/apis/streaming';
 	import { queryMemory } from '$lib/apis/memories';
+	import { formatMemoryContext } from '$lib/utils/memory-context';
 	import { uploadFile } from '$lib/apis/files';
 	import { getAndUpdateUserLocation, getUserSettings } from '$lib/apis/users';
 	import {
@@ -6344,20 +6345,7 @@
 					toast.error(formatError(error));
 					return null;
 				});
-				if (res) {
-					const memoryDocuments = res?.documents?.[0] ?? [];
-					const memoryMetadatas = res?.metadatas?.[0] ?? [];
-
-					if (memoryDocuments.length > 0) {
-						userContext = memoryDocuments.reduce((acc, doc, index) => {
-							const createdAtTimestamp = memoryMetadatas[index]?.created_at;
-							const createdAtDate = createdAtTimestamp
-								? new Date(createdAtTimestamp * 1000).toISOString().split('T')[0]
-								: null;
-							return `${acc}${index + 1}.${createdAtDate ? ` [${createdAtDate}].` : ''} ${doc}\n`;
-						}, '');
-					}
-				}
+				userContext = formatMemoryContext(res);
 			}
 
 			_history.messages[responseMessageId].userContext = userContext;
@@ -6470,26 +6458,14 @@
 					let userContext = null;
 					if ($settings?.memory ?? false) {
 						if (userContext === null) {
-							const res = await queryMemory(localStorage.token, prompt).catch((error) => {
-								toast.error(formatError(error));
-								return null;
-							});
-							if (res) {
-								const memoryDocuments = res?.documents?.[0] ?? [];
-								const memoryMetadatas = res?.metadatas?.[0] ?? [];
-
-								if (memoryDocuments.length > 0) {
-									userContext = memoryDocuments.reduce((acc, doc, index) => {
-										const createdAtTimestamp = memoryMetadatas[index]?.created_at;
-										const createdAtDate = createdAtTimestamp
-											? new Date(createdAtTimestamp * 1000).toISOString().split('T')[0]
-											: null;
-										return `${acc}${index + 1}.${createdAtDate ? ` [${createdAtDate}].` : ''} ${doc}\n`;
-									}, '');
+							// The model's id: Hermes gets no second copy of its own 画像.
+							const res = await queryMemory(localStorage.token, prompt, model.id).catch(
+								(error) => {
+									toast.error(formatError(error));
+									return null;
 								}
-
-								console.log(userContext);
-							}
+							);
+							userContext = formatMemoryContext(res);
 						}
 					}
 					responseMessage.userContext = userContext;

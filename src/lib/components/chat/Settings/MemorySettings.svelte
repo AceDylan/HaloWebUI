@@ -11,8 +11,10 @@
 		addNewMemory,
 		deleteMemoriesByUserId,
 		deleteMemoryById,
+		getHermesProfile,
 		getMemories,
-		setMemoryPinned
+		setMemoryPinned,
+		type HermesProfile
 	} from '$lib/apis/memories';
 	import Switch from '$lib/components/common/Switch.svelte';
 	import ConfirmDialog from '$lib/components/common/ConfirmDialog.svelte';
@@ -36,6 +38,8 @@
 	let draft = '';
 	let busy = false;
 	let confirmClear = false;
+	// Hermes 画像 (owner only): read here, written by Hermes; goes with direct-model chats too.
+	let profile: HermesProfile | null = null;
 
 	const load = async () => {
 		loadFailed = false;
@@ -131,6 +135,9 @@
 	onMount(() => {
 		enabled = $settings?.memory ?? false;
 		load();
+		getHermesProfile(localStorage.token)
+			.then((value) => (profile = value))
+			.catch(() => (profile = null));
 	});
 </script>
 
@@ -143,6 +150,9 @@
 			</div>
 			<div class="mt-0.5 text-xs leading-5 text-gray-500 dark:text-gray-400">
 				平时每次只带上和问题最相关的一条；要一直遵守的规则（比如「用中文回答」）可以置顶，置顶的每次都会带上，最多 {MAX_PINNED} 条。
+			</div>
+			<div class="mt-0.5 text-xs leading-5 text-gray-500 dark:text-gray-400" data-memory-roles>
+				回答风格写在「界面」的全局系统提示词里，记忆放关于你的事实和偏好；两者冲突时以全局系统提示词为准。{#if profile?.available}这里的记忆会同步给 Hermes，Telegram 和 QQ 上它也记得。{/if}
 			</div>
 		</div>
 		<Switch bind:state={enabled} on:change={toggle} />
@@ -207,6 +217,22 @@
 			class="text-xs text-gray-500 underline underline-offset-2 hover:text-red-600"
 			on:click={() => (confirmClear = true)}>清空全部记忆</button
 		>
+	{/if}
+
+	{#if profile?.entries?.length}
+		<details class="glass-item px-3 py-2" data-hermes-profile>
+			<summary class="cursor-pointer select-none text-sm text-gray-700 dark:text-gray-200">
+				Hermes 画像 · {profile.entries.length} 条<span class="ml-1.5 text-2xs text-gray-400">只读</span>
+			</summary>
+			<p class="mt-1 text-xs leading-5 text-gray-500 dark:text-gray-400">
+				Hermes 每周根据你在 Telegram、QQ 和这里说过的话自动整理。打开记忆后，跟其他模型聊天时也会带上（Hermes 自己本来就带）。想改哪条直接跟 Hermes 说。
+			</p>
+			<ul class="mt-2 space-y-1.5 text-xs leading-5 text-gray-600 dark:text-gray-300">
+				{#each profile.entries as entry}
+					<li class="break-words">{entry}</li>
+				{/each}
+			</ul>
+		</details>
 	{/if}
 </section>
 

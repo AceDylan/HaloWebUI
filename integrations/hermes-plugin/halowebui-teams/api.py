@@ -54,6 +54,10 @@ or drive another user's team through this API either.
   POST /v1/halo-teams/voice/transcribe              raw audio, Content-Range parts for large files
   POST /v1/halo-teams/voice/speech                  {text} → audio bytes
   POST /v1/halo-teams/model-sync/preview|apply      one-way model & UA sync from HaloWebUI (see model_sync.py)
+  GET  /v1/halo-teams/memory/profile                the owner's USER.md entries for HaloWebUI chats (memory.py)
+  POST /v1/halo-teams/memory/recall                 {query, limit?} → Hindsight memories (search_memories)
+  PUT  /v1/halo-teams/memory/halowebui              {memories: [{content, pinned}]} → one Hindsight document
+                                                    per owner (X-Halo-Owner), replaced on every change
 """
 
 from __future__ import annotations
@@ -445,6 +449,29 @@ async def _gateway_restart(request):
     return _json_response(gateway_ctl.restart(), status=202)
 
 
+async def _memory_profile(request):
+    from . import memory
+
+    return _json_response(await asyncio.to_thread(memory.profile))
+
+
+async def _memory_recall(request):
+    from . import memory
+
+    data = await _body(request)
+    return _json_response(await asyncio.to_thread(memory.recall, data.get("query"), data.get("limit") or memory.RECALL_LIMIT))
+
+
+async def _memory_halowebui(request):
+    from . import memory
+
+    owner = _owner(request)
+    if not owner:
+        return _error(400, "X-Halo-Owner is required")
+    data = await _body(request)
+    return _json_response(await asyncio.to_thread(memory.retain_halowebui, owner, data.get("memories")))
+
+
 async def _image_default_get(request):
     from . import image_default
 
@@ -828,6 +855,9 @@ def install(app: Any, adapter: Any) -> None:
     router.add_post(base + "/gateway/platforms/{name:[a-z][a-z0-9_]{0,31}}/{action:enable|disable}",
                     _wrap(adapter, _gateway_switch))
     router.add_post(base + "/gateway/restart", _wrap(adapter, _gateway_restart))
+    router.add_get(base + "/memory/profile", _wrap(adapter, _memory_profile))
+    router.add_post(base + "/memory/recall", _wrap(adapter, _memory_recall))
+    router.add_put(base + "/memory/halowebui", _wrap(adapter, _memory_halowebui))
     router.add_get(base + "/image-default", _wrap(adapter, _image_default_get))
     router.add_put(base + "/image-default", _wrap(adapter, _image_default_put))
     router.add_post(base + "/model-sync/versions", _wrap(adapter, _model_versions))

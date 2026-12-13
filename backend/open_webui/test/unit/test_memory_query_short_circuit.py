@@ -84,5 +84,5 @@ def test_memories_work_without_an_embedding_model():
             saved[1].id, request, memories_router.MemoryUpdateModel(content="住在杭州"), user=user
         )
     )
-    assert asyncio.run(memories_router.delete_memory_by_id(saved[0].id, user=user)) is True
+    assert asyncio.run(memories_router.delete_memory_by_id(saved[0].id, request, user=user)) is True
     assert ask()["documents"] == [["住在杭州"]]

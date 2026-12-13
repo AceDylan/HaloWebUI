@@ -92,20 +92,25 @@ def find_memories(request, user, query: str, limit: int) -> dict:
     return _recent(user.id)
 
 
-def memories_for_chat(request, user, query: str, limit: int) -> dict:
-    """What a chat message carries while memory is on: every pinned memory (置顶), then
-    the others find_memories picks (the ``limit`` closest). Pinned ones go whatever the
-    question is, so a standing rule such as "answer in Chinese" is not left out because
-    another memory matched better."""
+def memories_for_chat(request, user, query: str, limit: int, profile=()) -> dict:
+    """What a chat message carries while memory is on: the owner's Hermes 画像 (``profile``,
+    utils/hermes_memory.py), every pinned memory (置顶), then the others find_memories picks
+    (the ``limit`` closest). Pinned ones go whatever the question is, so a standing rule such as
+    "answer in Chinese" is not left out because another memory matched better. Metadata tells
+    them apart: ``source: profile`` and ``pinned: True``."""
     found = find_memories(request, user, query, limit)
     pinned = Memories.get_pinned_memories_by_user_id(user.id) if found["ids"][0] else []
-    if not pinned:
+    profile = [str(entry) for entry in profile or () if str(entry).strip()]
+    if not pinned and not profile:
         return found
 
+    ids = [f"profile:{index}" for index in range(len(profile))]
+    documents = list(profile)
+    metadatas = [{"source": "profile"} for _ in profile]
     pinned_ids = {m.id for m in pinned}
-    ids = [m.id for m in pinned]
-    documents = [m.content for m in pinned]
-    metadatas = [
+    ids += [m.id for m in pinned]
+    documents += [m.content for m in pinned]
+    metadatas += [
         {"created_at": m.created_at, "updated_at": m.updated_at, "pinned": True}
         for m in pinned
     ]

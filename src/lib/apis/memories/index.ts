@@ -69,7 +69,8 @@ export const addNewMemory = async (token: string, content: string) => {
 			authorization: `Bearer ${token}`
 		},
 		body: JSON.stringify({
-			content: content
+			content: content,
+			...(modelId ? { model_id: modelId } : {})
 		})
 	})
 		.then(async (res) => {
@@ -153,7 +154,8 @@ export const setMemoryPinned = async (token: string, id: string, pinned: boolean
 	return res;
 };
 
-export const queryMemory = async (token: string, content: string) => {
+// modelId: the model that answers — the server leaves out the Hermes 画像 for Hermes itself.
+export const queryMemory = async (token: string, content: string, modelId?: string) => {
 	let error = null;
 
 	const res = await fetch(`${WEBUI_API_BASE_URL}/memories/query`, {
@@ -243,4 +245,16 @@ export const deleteMemoriesByUserId = async (token: string) => {
 	}
 
 	return res;
+};
+
+// Hermes 画像: the owner's profile Hermes keeps (read-only here); empty for everyone else.
+export type HermesProfile = { entries: string[]; updated_at: number | null; available: boolean };
+
+export const getHermesProfile = async (token: string): Promise<HermesProfile> => {
+	const res = await fetch(`${WEBUI_API_BASE_URL}/memories/profile`, {
+		headers: { Accept: 'application/json', authorization: `Bearer ${token}` }
+	});
+	const payload = await parseResponsePayload(res);
+	if (!res.ok) throw getErrorDetail(payload ?? {}, 'Failed to read the Hermes profile');
+	return payload as HermesProfile;
 };

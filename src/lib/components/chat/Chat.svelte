@@ -5252,7 +5252,7 @@
 	const addMessages = async ({ modelId, parentId, messages }) => {
 		const model = getModelById(modelId);
 		// 新对话还没建：第一次写入要先建对话（实时语音可能从空白新对话开始）。
-		const startsChat = createMessagesList(history, history.currentId).length === 0;
+		const startsChat = !$chatId && createMessagesList(history, history.currentId).length === 0;
 
 		let parentMessage = history.messages[parentId];
 		let currentParentId = parentMessage ? parentMessage.id : null;
@@ -5325,16 +5325,46 @@
 			}))
 			.filter((message) => message.content.trim());
 
+	let liveChatInitPromise: Promise<string | null> | null = null;
+
+	const ensureLiveChat = async (): Promise<string | null> => {
+		if ($chatId) return $chatId;
+		if ($temporaryChatEnabled) return null;
+		if (!liveChatInitPromise) {
+			liveChatInitPromise = Promise.resolve(initChatHandler(history))
+				.then((id) => id || $chatId || null)
+				.catch(() => null)
+				.finally(() => {
+					liveChatInitPromise = null;
+				});
+		}
+		return await liveChatInitPromise;
+	};
+
+	const requestLiveChatTitle = (targetChatId: string) => {
+		if (!targetChatId || targetChatId === 'local' || $temporaryChatEnabled) return;
+		void fetch(`${WEBUI_API_BASE_URL}/live/chats/${encodeURIComponent(targetChatId)}/title`, {
+			method: 'POST',
+			headers: {
+				'Content-Type': 'application/json',
+				...(localStorage.token ? { Authorization: `Bearer ${localStorage.token}` } : {})
+			},
+			body: JSON.stringify({ title_auto: $settings?.title?.auto ?? true })
+		}).catch(() => undefined);
+	};
+
 	const appendLiveTurn = async ({ user, assistant }: { user: string; assistant: string }) => {
 		const messages = [];
 		if (user) messages.push({ role: 'user', content: user });
 		if (assistant) messages.push({ role: 'assistant', content: assistant, modelName: 'Gemini Live' });
 		if (!messages.length) return;
+		if (liveChatInitPromise) await liveChatInitPromise;
 		await addMessages({
 			modelId: selectedModels.find(Boolean) ?? '',
 			parentId: history.currentId,
 			messages
 		});
+		requestLiveChatTitle($chatId);
 	};
 
 	const consumeGeminiImageDelta = (
@@ -7706,6 +7736,7 @@
 {#if $showLiveVoice}
 	<LiveVoice
 		getContext={liveVoiceContext}
+		onEnsureChat={ensureLiveChat}
 		onTurn={appendLiveTurn}
 		onClose={() => showLiveVoice.set(false)}
 	/>

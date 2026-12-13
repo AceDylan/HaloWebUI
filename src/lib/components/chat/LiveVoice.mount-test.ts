@@ -44,9 +44,17 @@ vi.mock('$lib/utils/live-voice/session', () => {
 			this.sent.push(payload);
 		}
 	}
-	return { LiveVoiceSession: FakeSession, liveSocketUrl: () => 'ws://test/api/v1/live/ws' };
+	return {
+		LiveVoiceSession: FakeSession,
+		hasMultipleCameras: vi.fn(async () => true),
+		liveSocketUrl: () => 'ws://test/api/v1/live/ws'
+	};
 });
-vi.mock('svelte-sonner', () => ({ toast: { error: vi.fn(), warning: vi.fn() } }));
+vi.mock('svelte-sonner', () => ({ toast: { error: vi.fn(), warning: vi.fn(), info: vi.fn() } }));
+vi.mock(
+	'$lib/components/common/Tooltip.svelte',
+	() => import('$lib/test-support/PassThrough.svelte')
+);
 vi.mock('$lib/stores', async () => {
 	const { writable } = await import('svelte/store');
 	return { chatId: writable('') };
@@ -54,14 +62,18 @@ vi.mock('$lib/stores', async () => {
 vi.mock('lucide-svelte', async () => {
 	const { default: PassThrough } = await import('$lib/test-support/PassThrough.svelte');
 	return {
+		ArrowDown: PassThrough,
 		AudioLines: PassThrough,
+		CircleAlert: PassThrough,
+		CircleCheck: PassThrough,
 		LoaderCircle: PassThrough,
 		Mic: PassThrough,
 		MicOff: PassThrough,
 		PhoneOff: PassThrough,
 		SwitchCamera: PassThrough,
 		Video: PassThrough,
-		VideoOff: PassThrough
+		VideoOff: PassThrough,
+		X: PassThrough
 	};
 });
 
@@ -156,11 +168,72 @@ describe('LiveVoice', () => {
 		});
 		await settle();
 		expect(target.textContent).toContain('rm -rf /tmp/x');
-		button(target, '本对话都允许')!.click();
+		const dock = target.querySelector('[data-testid="live-voice-approvals"]');
+		expect(dock?.textContent).toContain('后自动拒绝');
+		const allowBtn = button(target, '本对话都允许')!;
+		allowBtn.click();
+		await settle();
 		expect(session.sent).toContainEqual({ type: 'approval', ref: 'r1', choice: 'session' });
+		expect(allowBtn.disabled).toBe(true);
 		session.callbacks.onEvent({ type: 'approval_done', ref: 'r1', choice: 'session', accepted: true });
 		await settle();
 		expect(target.textContent).not.toContain('rm -rf /tmp/x');
+	});
+
+	it('updates header status when muted, shows full ended reason, and detaches running jobs', async () => {
+		await settle();
+		const session = sessions[0];
+		session.callbacks.onStatus('listening');
+		session.callbacks.onEvent({ type: 'hermes', id: 'j-run', state: 'running', task: '导出日志' });
+		await settle();
+		button(target, '静音')!.click();
+		await settle();
+		expect(target.textContent).toContain('已静音，点麦克风继续说');
+		expect(target.textContent).not.toContain('在听，直接说');
+
+		session.callbacks.onEnded('连接因网络波动断开，请检查网络后重试');
+		await settle();
+		expect(target.querySelector('[data-testid="live-voice-ended-reason"]')?.textContent).toContain(
+			'连接因网络波动断开'
+		);
+		expect(target.textContent).toContain('Hermes 后台继续处理中');
+		expect(target.textContent).not.toContain('Hermes 处理中');
+	});
+
+	it('ensures chat creation on first transcript and separates barge-in turns', async () => {
+		component?.$destroy();
+		sessions.length = 0;
+		const onEnsureChat = vi.fn(async () => {
+			(chatId as Writable<string>).set('chat-early');
+			return 'chat-early';
+		});
+		component = new LiveVoice({
+			target,
+			props: {
+				getContext: () => [],
+				onEnsureChat,
+				onTurn: (turn: { user: string; assistant: string }) => {
+					turns.push(turn);
+				},
+				onClose
+			}
+		});
+		await settle();
+		const session = sessions[0];
+		session.callbacks.onStatus('listening');
+		session.callbacks.onEvent({ type: 'transcript', role: 'user', text: '讲个故事' });
+		session.callbacks.onEvent({ type: 'transcript', role: 'assistant', text: '从前有座山' });
+		session.callbacks.onEvent({ type: 'transcript', role: 'user', text: '停一下查磁盘' });
+		session.callbacks.onEvent({ type: 'interrupted' });
+		session.callbacks.onEvent({ type: 'transcript', role: 'assistant', text: '好的去查' });
+		session.callbacks.onEvent({ type: 'turn_complete' });
+		await settle();
+		expect(onEnsureChat).toHaveBeenCalledTimes(1);
+		expect(session.sent).toContainEqual({ type: 'chat', chat_id: 'chat-early' });
+		expect(turns).toEqual([
+			{ user: '讲个故事', assistant: '从前有座山' },
+			{ user: '停一下查磁盘', assistant: '好的去查' }
+		]);
 	});
 
 	it('flushes the unfinished turn and closes when the user hangs up', async () => {

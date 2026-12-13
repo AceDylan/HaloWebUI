@@ -2849,7 +2849,7 @@ def _is_private_client(request: Request) -> bool:
 
 @app.get("/health/busy")
 async def healthcheck_busy(request: Request):
-    """``{"busy": n, "replies", "answers", "discussions", "drawings", "studio"}``: work a
+    """``{"busy": n, "replies", "answers", "discussions", "drawings", "studio", "live"}``: work a
     restart would cut short right now (utils/work_activity.busy_counts). scripts/deploy.sh
     waits for ``busy`` to reach 0 before it switches. Counts only, and only to the host
     itself or the private network (deploy.sh asks on 127.0.0.1:3000, which reaches the

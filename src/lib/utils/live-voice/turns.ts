@@ -10,14 +10,19 @@ export type LiveLine = {
 export type HermesJob = {
 	id: string;
 	task: string;
-	state: 'running' | 'done' | 'failed';
+	state: 'running' | 'done' | 'failed' | 'detached';
 	output?: string;
 };
+
+export type LiveFeedItem =
+	| { kind: 'line'; id: number; role: 'user' | 'assistant'; text: string }
+	| { kind: 'job'; id: string; job: HermesJob };
 
 export type LiveTurn = { user: string; assistant: string };
 
 export type LiveTranscript = {
 	lines: LiveLine[];
+	feed: LiveFeedItem[];
 	current: LiveTurn;
 	// 已完成、还没写进对话的 Hermes 结果
 	pendingJobs: HermesJob[];
@@ -28,6 +33,7 @@ export type LiveTranscript = {
 
 export const emptyTranscript = (): LiveTranscript => ({
 	lines: [],
+	feed: [],
 	current: { user: '', assistant: '' },
 	pendingJobs: [],
 	nextId: 1,
@@ -38,24 +44,66 @@ export const emptyTranscript = (): LiveTranscript => ({
 export function addTranscript(state: LiveTranscript, role: 'user' | 'assistant', text: string): LiveTranscript {
 	if (!text) return state;
 	const lines = [...state.lines];
-	const last = lines.at(-1);
-	const join = !!last && last.role === role && !state.sealed;
-	if (join) {
-		lines[lines.length - 1] = { ...last, text: last.text + text };
+	const feed = [...state.feed];
+	const lastLine = lines.at(-1);
+	const lastFeed = feed.at(-1);
+	const joinLine = !!lastLine && lastLine.role === role && !state.sealed;
+	const joinFeed = lastFeed?.kind === 'line' && lastFeed.role === role && !state.sealed;
+	const lineId = joinLine ? lastLine.id : state.nextId;
+	if (joinLine) {
+		lines[lines.length - 1] = { ...lastLine, text: lastLine.text + text };
 	} else {
-		lines.push({ id: state.nextId, role, text });
+		lines.push({ id: lineId, role, text });
 	}
+	if (joinFeed) {
+		feed[feed.length - 1] = { ...lastFeed, text: lastFeed.text + text };
+	} else {
+		const feedId = joinLine ? state.nextId : lineId;
+		feed.push({ kind: 'line', id: feedId, role, text });
+	}
+	const consumedNextId = !joinLine || !joinFeed;
 	return {
 		...state,
 		lines,
-		nextId: join ? state.nextId : state.nextId + 1,
+		feed,
+		nextId: consumedNextId ? state.nextId + 1 : state.nextId,
 		sealed: false,
 		current: { ...state.current, [role]: state.current[role] + text }
 	};
 }
 
 export function addFinishedJob(state: LiveTranscript, job: HermesJob): LiveTranscript {
+	if (state.pendingJobs.some((item) => item.id === job.id)) return state;
 	return { ...state, pendingJobs: [...state.pendingJobs, job] };
+}
+
+/** 按时间顺序记录/更新 Hermes 任务卡片；完成后自动排队随下一轮写进对话。 */
+export function upsertJob(state: LiveTranscript, job: HermesJob): LiveTranscript {
+	const feed = [...state.feed];
+	const existing = feed.findIndex((item) => item.kind === 'job' && item.id === job.id);
+	if (existing >= 0) {
+		feed[existing] = { kind: 'job', id: job.id, job };
+	} else {
+		feed.push({ kind: 'job', id: job.id, job });
+	}
+	let next: LiveTranscript = { ...state, feed };
+	if (job.state === 'done' || job.state === 'failed') {
+		next = addFinishedJob(next, job);
+	}
+	return next;
+}
+
+/** 通话结束时把仍在进行中的任务转为「后台继续」，不再停在转圈态。 */
+export function detachRunningJobs(state: LiveTranscript): LiveTranscript {
+	let changed = false;
+	const feed = state.feed.map((item) => {
+		if (item.kind === 'job' && item.job.state === 'running') {
+			changed = true;
+			return { ...item, job: { ...item.job, state: 'detached' as const } };
+		}
+		return item;
+	});
+	return changed ? { ...state, feed } : state;
 }
 
 export function jobMarkdown(job: HermesJob): string {

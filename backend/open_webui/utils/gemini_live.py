@@ -146,6 +146,10 @@ def audio_message(pcm: bytes) -> dict:
     }
 
 
+def audio_stream_end_message() -> dict:
+    return {"realtimeInput": {"audioStreamEnd": True}}
+
+
 def video_message(jpeg_b64: str) -> dict:
     return {"realtimeInput": {"video": {"data": jpeg_b64, "mimeType": "image/jpeg"}}}
 
@@ -154,11 +158,12 @@ def text_message(text: str) -> dict:
     return {"realtimeInput": {"text": text}}
 
 
-def tool_response(call_id: str, result: str, ok: bool = True) -> dict:
-    body: dict = {"result" if ok else "error": result, "scheduling": "WHEN_IDLE"}
+def tool_response(call_id: str, result: str, ok: bool = True, *, name: str = ASK_HERMES) -> dict:
+    # 省略顶层 scheduling：支持调度的模型默认就是 WHEN_IDLE，也能兼容不支持显式 scheduling 的深度思考模式。
+    body: dict = {"result" if ok else "error": result}
     return {
         "toolResponse": {
-            "functionResponses": [{"id": call_id, "name": ASK_HERMES, "response": body}]
+            "functionResponses": [{"id": call_id, "name": name or ASK_HERMES, "response": body}]
         }
     }
 

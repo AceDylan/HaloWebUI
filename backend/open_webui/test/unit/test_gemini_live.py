@@ -125,10 +125,15 @@ def test_tool_response_and_failure_text():
     assert ok == {
         "id": "c1",
         "name": "ask_hermes",
-        "response": {"result": "done", "scheduling": "WHEN_IDLE"},
+        "response": {"result": "done"},
     }
-    bad = gl.tool_response("c2", "boom", ok=False)["toolResponse"]["functionResponses"][0]
-    assert bad["response"]["error"] == "boom"
+    bad = gl.tool_response("c2", "boom", ok=False, name="unknown_fn")["toolResponse"]["functionResponses"][0]
+    assert bad == {
+        "id": "c2",
+        "name": "unknown_fn",
+        "response": {"error": "boom"},
+    }
+    assert gl.audio_stream_end_message() == {"realtimeInput": {"audioStreamEnd": True}}
     assert gl.run_failure_text({"status": "failed", "error": {"message": "disk"}}) == (
         "Hermes 执行失败了：disk"
     )
@@ -362,6 +367,287 @@ def test_ws_gives_up_when_setup_keeps_failing(app, monkeypatch):
         assert len(fake.received) == live.RECONNECT_ATTEMPTS
     finally:
         fake.stop()
+
+
+def test_ws_clears_bad_handle_and_falls_back_to_history(app, monkeypatch):
+    def script(index, data, messages):
+        if "setup" not in data:
+            return
+        if index == 0:
+            yield {"setupComplete": {}}
+            yield {"sessionResumptionUpdate": {"newHandle": "bad-handle", "resumable": True}}
+            yield {"serverContent": {"inputTranscription": {"text": "你好"}}}
+            yield {"serverContent": {"outputTranscription": {"text": "在的"}}}
+            yield {"serverContent": {"turnComplete": True}}
+            yield {"goAway": {"timeLeft": "1s"}}
+        elif index == 1:
+            # 假装 Google 拒绝坏句柄：未发 setupComplete 就关闭
+            yield "close"
+        else:
+            yield {"setupComplete": {}}
+
+    fake = FakeGemini(script)
+    monkeypatch.setattr(gl, "GEMINI_LIVE_URL", fake.url)
+    monkeypatch.setattr(live, "RECONNECT_DELAY_SECONDS", 0)
+    try:
+        with TestClient(app) as client:
+            with client.websocket_connect("/api/v1/live/ws") as ws:
+                ws.send_json({"type": "start", "token": "good"})
+                _receive_until(ws, "ready")
+                _receive_until(ws, "resumed")
+                ws.send_json({"type": "stop"})
+        assert fake.received[1][0]["setup"]["sessionResumption"] == {"handle": "bad-handle"}
+        assert fake.received[2][0]["setup"]["sessionResumption"] == {}
+        assert "用户：你好" in fake.received[2][0]["setup"]["systemInstruction"]["parts"][0]["text"]
+    finally:
+        fake.stop()
+
+
+def test_ws_stops_after_rapid_post_setup_drops(app, monkeypatch):
+    def script(index, data, messages):
+        if "setup" in data:
+            yield {"setupComplete": {}}
+            yield "close"
+
+    fake = FakeGemini(script)
+    monkeypatch.setattr(gl, "GEMINI_LIVE_URL", fake.url)
+    monkeypatch.setattr(live, "RECONNECT_DELAY_SECONDS", 0)
+    monkeypatch.setattr(live, "HEALTHY_CONNECT_SECONDS", 10.0)
+    try:
+        with TestClient(app) as client:
+            with client.websocket_connect("/api/v1/live/ws") as ws:
+                ws.send_json({"type": "start", "token": "good"})
+                end, _ = _receive_until(ws, "end")
+                assert "Gemini Live 连不上了" in end["reason"]
+        assert len(fake.received) == live.RECONNECT_ATTEMPTS
+    finally:
+        fake.stop()
+
+
+def test_ws_forwards_audio_end_and_separates_interrupted_turns(app, monkeypatch):
+    def script(index, data, messages):
+        if "setup" in data:
+            yield {"setupComplete": {}}
+        elif "realtimeInput" in data and data["realtimeInput"].get("audioStreamEnd"):
+            yield {"serverContent": {"inputTranscription": {"text": "第一句"}}}
+            yield {"serverContent": {"outputTranscription": {"text": "回答前半"}}}
+            yield {"serverContent": {"inputTranscription": {"text": "打断第二句"}}}
+            yield {"serverContent": {"interrupted": True}}
+            yield {"serverContent": {"outputTranscription": {"text": "新回答"}}}
+            yield {"serverContent": {"turnComplete": True}}
+
+    fake = FakeGemini(script)
+    monkeypatch.setattr(gl, "GEMINI_LIVE_URL", fake.url)
+    try:
+        with TestClient(app) as client:
+            with client.websocket_connect("/api/v1/live/ws") as ws:
+                ws.send_json({"type": "start", "token": "good"})
+                _receive_until(ws, "ready")
+                ws.send_json({"type": "audio_end"})
+                _receive_until(ws, "turn_complete")
+                ws.send_json({"type": "stop"})
+        assert any(
+            m.get("realtimeInput") == {"audioStreamEnd": True} for m in fake.received[0]
+        )
+    finally:
+        fake.stop()
+
+
+def test_to_upstream_requeues_backlog_when_send_raises(admin):
+    class BrokenWS:
+        closed = False
+
+        async def send_str(self, _):
+            raise RuntimeError("broken pipe")
+
+    async def run():
+        ws = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace()))
+        session = live.LiveSession(ws, admin, {})
+        session.upstream = BrokenWS()
+        session.ready = True
+        msg = gl.text_message("需要补发")
+        assert await session.to_upstream(msg, keep=True) is False
+        assert session.backlog == [msg]
+
+    asyncio.run(run())
+
+
+def test_live_chat_title_follows_site_rule_and_milestones(monkeypatch, admin):
+    from open_webui.models import chats as chats_mod
+    from open_webui.routers import tasks as tasks_mod
+    from open_webui.utils import models as models_mod
+    from open_webui.utils import team_chats
+
+    emitted: list[tuple] = []
+    title_calls: list[dict] = []
+    stored = SimpleNamespace(
+        id="chat-live-1",
+        user_id=admin.id,
+        title="新对话",
+        archived=False,
+        folder_id=None,
+        meta={},
+        chat={
+            "models": ["hermes-agent"],
+            "history": {
+                "currentId": "a1",
+                "messages": {
+                    "u1": {"id": "u1", "parentId": None, "role": "user", "content": "帮我看下服务器磁盘还有多少空间"},
+                    "a1": {"id": "a1", "parentId": "u1", "role": "assistant", "content": "还剩 40G"},
+                },
+            },
+        },
+    )
+
+    monkeypatch.setattr(chats_mod.Chats, "get_chat_by_id_and_user_id", lambda cid, uid: stored if cid == stored.id else None)
+    monkeypatch.setattr(chats_mod.Chats, "get_chat_title_by_id", lambda cid: stored.title)
+
+    def fake_update_title(cid, title, **kwargs):
+        stored.title = title
+        stored.meta = {
+            **stored.meta,
+            chats_mod.TITLE_GENERATION_META_KEY: {
+                "auto_generated": kwargs.get("auto_generated"),
+                "last_user_message_count": kwargs.get("last_user_message_count"),
+                "last_message_id": kwargs.get("source_message_id"),
+                "last_status": kwargs.get("generation_status"),
+            },
+        }
+        return stored
+
+    monkeypatch.setattr(chats_mod.Chats, "update_chat_title_by_id", fake_update_title)
+
+    async def fake_get_all_models(request, user=None):
+        hermes = {"id": "hermes-agent", "original_id": "hermes-agent", "hermes_agent": True}
+        task_m = {"id": "gemini-flash", "original_id": "gemini-flash"}
+        request.state.MODELS = {"hermes-agent": hermes, "gemini-flash": task_m}
+        request.state.MODELS_AMBIGUOUS = set()
+        return [hermes, task_m]
+
+    monkeypatch.setattr(models_mod, "get_all_models", fake_get_all_models)
+
+    async def fake_problem(request, user, model_id):
+        return None
+
+    monkeypatch.setattr(tasks_mod, "external_task_model_problem", fake_problem)
+
+    async def fake_generate_title(request, payload, user):
+        title_calls.append(payload)
+        return {"choices": [{"message": {"content": json.dumps({"title": "💾 服务器磁盘空间查询"}, ensure_ascii=False)}}]}
+
+    monkeypatch.setattr(tasks_mod, "generate_title", fake_generate_title)
+
+    async def fake_emit(uid, cid, kind, data):
+        emitted.append((uid, cid, kind, data))
+
+    monkeypatch.setattr(team_chats, "emit_chat_event", fake_emit)
+
+    req = SimpleNamespace(
+        app=SimpleNamespace(
+            state=SimpleNamespace(
+                config=SimpleNamespace(
+                    ENABLE_TITLE_GENERATION=True,
+                    ENABLE_FOLDER_AUTO_ASSIGNMENT=False,
+                    TASK_MODEL_EXTERNAL="gemini-flash",
+                )
+            )
+        ),
+        state=SimpleNamespace(),
+    )
+
+    asyncio.run(live._organize_live_chat(req, admin, stored.id, title_auto=True))
+    assert stored.title == "💾 服务器磁盘空间查询"
+    assert title_calls and title_calls[0].get("require_external_task_model") is True
+    assert emitted == [(admin.id, stored.id, "chat:title", "💾 服务器磁盘空间查询")]
+
+    # 第 2 轮不重算，第 3 轮（节点）再刷新；手动改名永不覆盖
+    stored.chat["history"]["messages"]["u2"] = {"id": "u2", "parentId": "a1", "role": "user", "content": "内存呢"}
+    stored.chat["history"]["messages"]["a2"] = {"id": "a2", "parentId": "u2", "role": "assistant", "content": "剩 2G"}
+    stored.chat["history"]["currentId"] = "a2"
+    asyncio.run(live._organize_live_chat(req, admin, stored.id, title_auto=True))
+    assert len(title_calls) == 1
+
+    stored.chat["history"]["messages"]["u3"] = {"id": "u3", "parentId": "a2", "role": "user", "content": "顺便清理缓存"}
+    stored.chat["history"]["messages"]["a3"] = {"id": "a3", "parentId": "u3", "role": "assistant", "content": "已清理"}
+    stored.chat["history"]["currentId"] = "a3"
+    asyncio.run(live._organize_live_chat(req, admin, stored.id, title_auto=True))
+    assert len(title_calls) == 2
+
+    stored.title = "我的自定义标题"
+    stored.meta[chats_mod.TITLE_GENERATION_META_KEY]["auto_generated"] = False
+    stored.chat["history"]["messages"]["u4"] = {"id": "u4", "parentId": "a3", "role": "user", "content": "第四句"}
+    stored.chat["history"]["currentId"] = "u4"
+    asyncio.run(live._organize_live_chat(req, admin, stored.id, title_auto=True))
+    assert stored.title == "我的自定义标题"
+    assert len(title_calls) == 2
+
+
+def test_live_chat_title_falls_back_when_task_model_unavailable(monkeypatch, admin):
+    from open_webui.models import chats as chats_mod
+    from open_webui.utils import models as models_mod
+    from open_webui.utils import team_chats
+
+    stored = SimpleNamespace(
+        id="chat-live-fb",
+        user_id=admin.id,
+        title="新对话",
+        archived=False,
+        folder_id=None,
+        meta={},
+        chat={
+            "models": [""],
+            "history": {
+                "currentId": "u1",
+                "messages": {
+                    "u1": {"id": "u1", "parentId": None, "role": "user", "content": "帮我检查一下明天上海天气怎么样"},
+                },
+            },
+        },
+    )
+    monkeypatch.setattr(chats_mod.Chats, "get_chat_by_id_and_user_id", lambda cid, uid: stored)
+    monkeypatch.setattr(chats_mod.Chats, "get_chat_title_by_id", lambda cid: stored.title)
+
+    def fake_update_title(cid, title, **kwargs):
+        stored.title = title
+        return stored
+
+    monkeypatch.setattr(chats_mod.Chats, "update_chat_title_by_id", fake_update_title)
+
+    async def fake_get_all_models(request, user=None):
+        request.state.MODELS = {}
+        request.state.MODELS_AMBIGUOUS = set()
+        return []
+
+    monkeypatch.setattr(models_mod, "get_all_models", fake_get_all_models)
+
+    async def fake_emit(*_args):
+        return None
+
+    monkeypatch.setattr(team_chats, "emit_chat_event", fake_emit)
+
+    req = SimpleNamespace(
+        app=SimpleNamespace(
+            state=SimpleNamespace(
+                config=SimpleNamespace(
+                    ENABLE_TITLE_GENERATION=True,
+                    ENABLE_FOLDER_AUTO_ASSIGNMENT=False,
+                    TASK_MODEL_EXTERNAL="",
+                )
+            )
+        ),
+        state=SimpleNamespace(),
+    )
+    asyncio.run(live._organize_live_chat(req, admin, stored.id, title_auto=True))
+    assert stored.title != "新对话"
+    assert "明天上海天气" in stored.title
+
+
+def test_busy_counts_includes_active_live_sessions(monkeypatch, admin):
+    from open_webui.utils import work_activity
+
+    monkeypatch.setattr(live, "_ACTIVE", {admin.id: SimpleNamespace()})
+    counts = work_activity.busy_counts()
+    assert counts["live"] == 1 and counts["busy"] >= 1
 
 
 # ---------------------------------------------------------------- Hermes 交接

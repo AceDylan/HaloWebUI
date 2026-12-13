@@ -7,6 +7,7 @@
 协议（浏览器 → 服务器，JSON）：
   {"type":"start","token","chat_id","context":[{role,content}]}   第一条，必须
   {"type":"video","data":<jpeg base64>}   摄像头画面，最多 1 帧/秒
+  {"type":"audio_end"}                    静音时通知服务端冲刷语音活动检测缓冲
   {"type":"chat","chat_id"}               新对话建好后补上对话 ID
   {"type":"approval","ref","choice"}      回答 Hermes 的命令审批
   {"type":"stop"}
@@ -24,13 +25,14 @@ import uuid
 from types import SimpleNamespace
 
 import aiohttp
-from fastapi import APIRouter, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, Depends, HTTPException, Request, WebSocket, WebSocketDisconnect
+from pydantic import BaseModel
 
-from open_webui.env import AIOHTTP_CLIENT_SESSION_SSL, SRC_LOG_LEVELS
+from open_webui.env import AIOHTTP_CLIENT_SESSION_SSL, SRC_LOG_LEVELS, TITLE_GENERATION_TIMEOUT
 from open_webui.models.users import Users
 from open_webui.utils import gemini_live as gl
 from open_webui.utils import hermes_voice
-from open_webui.utils.auth import decode_token
+from open_webui.utils.auth import decode_token, get_verified_user
 
 log = logging.getLogger(__name__)
 log.setLevel(SRC_LOG_LEVELS.get("MAIN", logging.INFO))
@@ -44,9 +46,22 @@ HERMES_MAX_SECONDS = 900
 APPROVAL_WAIT_SECONDS = 300
 RECONNECT_ATTEMPTS = 3
 RECONNECT_DELAY_SECONDS = 1.0
+HEALTHY_CONNECT_SECONDS = 10.0
 CLIENT_OUTPUT_MAX_CHARS = 20000
+PLACEHOLDER_TITLES = {"", "New Chat", "新对话", "新聊天"}
 
 _ACTIVE: dict[str, "LiveSession"] = {}
+_TITLE_TASKS: dict[str, asyncio.Task] = {}
+_TITLE_RERUN: dict[str, bool] = {}
+
+
+def active_session_count() -> int:
+    """当前在线的实时语音通话数（供 /health/busy 避免部署中途掐断通话）。"""
+    return len(_ACTIVE)
+
+
+class LiveTitleForm(BaseModel):
+    title_auto: bool = True
 
 
 class LiveError(Exception):
@@ -112,6 +127,8 @@ class LiveSession:
         self.http: aiohttp.ClientSession | None = None
         self.upstream: aiohttp.ClientWebSocketResponse | None = None
         self.ready = False
+        self.ready_at: float | None = None
+        self.planned_reconnect = False
         self.resumed_once = False
         self.handle: str | None = None
         self.voice = gl.DEFAULT_VOICE
@@ -154,6 +171,8 @@ class LiveSession:
                 await upstream.send_str(json.dumps(payload, ensure_ascii=False))
             return True
         except Exception:
+            if keep:
+                self.backlog.append(payload)
             return False
 
     async def end(self, reason: str) -> None:
@@ -165,8 +184,12 @@ class LiveSession:
             await self.ws.close()
         except Exception:
             pass
-        if self.upstream is not None:
-            await self.upstream.close()
+        upstream = self.upstream
+        if upstream is not None:
+            try:
+                await asyncio.wait_for(upstream.close(), timeout=3)
+            except Exception:
+                pass
 
     async def _resolve_voice(self) -> str:
         try:
@@ -181,6 +204,7 @@ class LiveSession:
     async def connect_upstream(self) -> None:
         """连上 Google 并发 setup；有续接句柄就接着上一段会话，没有就把通话记录带进系统指令。"""
         self.ready = False
+        self.ready_at = None
         self.epoch += 1
         setup = gl.build_setup(
             model=gl.GEMINI_LIVE_MODEL,
@@ -191,7 +215,7 @@ class LiveSession:
             handle=self.handle,
         )
         try:
-            self.upstream = await self.http.ws_connect(
+            upstream = await self.http.ws_connect(
                 gl.GEMINI_LIVE_URL,
                 headers={"x-goog-api-key": gl.GEMINI_LIVE_API_KEY},
                 heartbeat=30,
@@ -202,7 +226,15 @@ class LiveSession:
             raise LiveError(f"连不上 Gemini Live（HTTP {exc.status}）") from None
         except (aiohttp.ClientError, OSError, asyncio.TimeoutError):
             raise LiveError("连不上 Gemini Live，请检查服务器网络") from None
-        await self.upstream.send_str(json.dumps(setup, ensure_ascii=False))
+        try:
+            await upstream.send_str(json.dumps(setup, ensure_ascii=False))
+        except (aiohttp.ClientError, OSError, asyncio.TimeoutError):
+            try:
+                await asyncio.wait_for(upstream.close(), timeout=2)
+            except Exception:
+                pass
+            raise LiveError("连不上 Gemini Live，请检查服务器网络") from None
+        self.upstream = upstream
 
     # ------------------------------------------------------------ main loop
 
@@ -234,6 +266,7 @@ class LiveSession:
                     task.cancel()
                 for future in self.approvals.values():
                     future.cancel()
+                await asyncio.gather(*tasks, *self.hermes_tasks.values(), return_exceptions=True)
                 if not self.closing:
                     await self.end("通话已结束")
                 log.info(
@@ -267,6 +300,8 @@ class LiveSession:
                 frame = event.get("data")
                 if isinstance(frame, str) and 0 < len(frame) <= gl.MAX_VIDEO_FRAME_BYTES:
                     await self.to_upstream(gl.video_message(frame))
+            elif kind == "audio_end":
+                await self.to_upstream(gl.audio_stream_end_message())
             elif kind == "chat":
                 chat_id = str(event.get("chat_id") or "")
                 if chat_id:
@@ -281,7 +316,7 @@ class LiveSession:
         while not self.closing:
             upstream = self.upstream
             close_note = ""
-            while True:
+            while upstream is not None:
                 message = await upstream.receive()
                 if message.type in (aiohttp.WSMsgType.TEXT, aiohttp.WSMsgType.BINARY):
                     raw = message.data
@@ -290,8 +325,6 @@ class LiveSession:
                     except (ValueError, UnicodeDecodeError):
                         continue
                     for event in gl.parse_server_message(payload):
-                        if event[0] == "setup_complete":
-                            failures = 0
                         await self.handle_event(event)
                     continue
                 if message.type == aiohttp.WSMsgType.CLOSE:
@@ -299,27 +332,54 @@ class LiveSession:
                 elif message.type == aiohttp.WSMsgType.ERROR:
                     close_note = "网络出错"
                 break
-            await upstream.close()
+            if upstream is not None:
+                try:
+                    await asyncio.wait_for(upstream.close(), timeout=3)
+                except Exception:
+                    pass
+            self.upstream = None
             if self.closing:
                 return
             log.info("live upstream closed user=%s %s", self.user.id, close_note)
-            if not self.ready:
+            planned = self.planned_reconnect
+            self.planned_reconnect = False
+            healthy = (
+                self.ready
+                and self.ready_at is not None
+                and (time.monotonic() - self.ready_at) >= HEALTHY_CONNECT_SECONDS
+            )
+            if planned or healthy:
+                failures = 0
+            else:
                 failures += 1
+                # 未完成 setup 就断开（多半是续接句柄失效/被拒）：清掉句柄，下次用通话记录重开。
+                if not self.ready:
+                    self.handle = None
+            self.ready = False
+            self.ready_at = None
             if failures >= RECONNECT_ATTEMPTS:
                 await self.end(f"Gemini Live 连不上了（{close_note or '连接被关闭'}），请稍后再试")
                 return
             # 连接到时（约 10 分钟）、空闲被关或网络抖动：带着续接句柄换一条新连接。
             await self.to_client({"type": "reconnecting"})
-            self.reconnects += 1
             self.resumed_once = True
-            await asyncio.sleep(min(failures, 2) * RECONNECT_DELAY_SECONDS)
-            try:
-                await self.connect_upstream()
-            except LiveError as exc:
-                failures += 1
-                if failures >= RECONNECT_ATTEMPTS:
-                    await self.end(str(exc))
+            while not self.closing:
+                delay = 0.0 if planned else max(1, min(failures, 2)) * RECONNECT_DELAY_SECONDS
+                planned = False
+                if delay > 0:
+                    await asyncio.sleep(delay)
+                if self.closing:
                     return
+                self.reconnects += 1
+                try:
+                    await self.connect_upstream()
+                    break
+                except LiveError as exc:
+                    failures += 1
+                    self.handle = None
+                    if failures >= RECONNECT_ATTEMPTS:
+                        await self.end(str(exc))
+                        return
 
     async def watchdog(self) -> None:
         while True:
@@ -333,10 +393,18 @@ class LiveSession:
 
     # ------------------------------------------------------------ events
 
+    def _flush_turn(self) -> None:
+        for role in ("user", "assistant"):
+            text = self.turn[role].strip()
+            if text:
+                self.history.append({"role": role, "content": text})
+        self.turn = {"user": "", "assistant": ""}
+
     async def handle_event(self, event: tuple) -> None:
         kind = event[0]
         if kind == "setup_complete":
             self.ready = True
+            self.ready_at = time.monotonic()
             await self.to_client(
                 {"type": "resumed"} if self.resumed_once else {"type": "ready", "model": gl.GEMINI_LIVE_MODEL}
             )
@@ -347,26 +415,32 @@ class LiveSession:
             await self.to_client(event[1])
         elif kind == "transcript":
             role, text = event[1], event[2]
+            if role == "user" and self.turn["assistant"].strip():
+                self._flush_turn()
             self.turn[role] += text
             self.last_activity = time.monotonic()
             await self.to_client({"type": "transcript", "role": role, "text": text})
         elif kind == "interrupted":
+            if self.turn["assistant"].strip():
+                self._flush_turn()
             await self.to_client({"type": "interrupted"})
         elif kind == "turn_complete":
-            for role in ("user", "assistant"):
-                text = self.turn[role].strip()
-                if text:
-                    self.history.append({"role": role, "content": text})
-            self.turn = {"user": "", "assistant": ""}
+            self._flush_turn()
+            self.last_activity = time.monotonic()
             await self.to_client({"type": "turn_complete"})
         elif kind == "tool_call":
             call_id, name, args = event[1], event[2], event[3]
+            self.last_activity = time.monotonic()
             if name != gl.ASK_HERMES:
-                await self.to_upstream(gl.tool_response(call_id, f"没有叫 {name} 的工具", ok=False))
+                await self.to_upstream(
+                    gl.tool_response(call_id, f"没有叫 {name} 的工具", ok=False, name=name)
+                )
                 return
             task = gl.hermes_task_text(args)
             if not task:
-                await self.to_upstream(gl.tool_response(call_id, "任务是空的，请说清楚要 Hermes 做什么", ok=False))
+                await self.to_upstream(
+                    gl.tool_response(call_id, "任务是空的，请说清楚要 Hermes 做什么", ok=False)
+                )
                 return
             if call_id not in self.hermes_tasks:
                 self.hermes_tasks[call_id] = asyncio.create_task(
@@ -378,7 +452,11 @@ class LiveSession:
         elif kind == "go_away":
             # 收到预告后主动换连接，免得正说着话被掐断后才重连。
             if self.handle and self.upstream is not None:
-                await self.upstream.close()
+                self.planned_reconnect = True
+                try:
+                    await asyncio.wait_for(self.upstream.close(), timeout=3)
+                except Exception:
+                    pass
         elif kind == "handle":
             self.handle = event[1]
 
@@ -408,16 +486,16 @@ class LiveSession:
         )
         spoken = gl.spoken_result(output)
         self.history.append({"role": "assistant", "content": f"[Hermes 结果] {task}\n{spoken}"})
+        fallback_notice = gl.text_message(
+            f"（系统通知，不是用户说的：Hermes 完成了之前交代的任务「{task}」，"
+            f"{'结果' if ok else '失败原因'}：{spoken}。请用一两句话告诉用户。）"
+        )
         if call_id in self.cancelled_calls or epoch != self.epoch or not self.ready:
-            await self.to_upstream(
-                gl.text_message(
-                    f"（系统通知，不是用户说的：Hermes 完成了之前交代的任务「{task}」，"
-                    f"{'结果' if ok else '失败原因'}：{spoken}。请用一两句话告诉用户。）"
-                ),
-                keep=True,
-            )
+            await self.to_upstream(fallback_notice, keep=True)
         else:
-            await self.to_upstream(gl.tool_response(call_id, spoken, ok))
+            sent = await self.to_upstream(gl.tool_response(call_id, spoken, ok))
+            if not sent:
+                await self.to_upstream(fallback_notice, keep=True)
 
     async def run_hermes(self, task: str) -> str:
         from open_webui.utils.hermes_agent import (
@@ -533,3 +611,209 @@ def _close_note(code, reason) -> str:
     if code and reason:
         return f"{code}：{reason}"
     return str(code or reason or "")
+
+
+# ------------------------------------------------------------ 实时语音对话标题与自动分组
+
+
+def _live_title_due(chat, user_message_count: int, leaf_id: str | None) -> bool:
+    """是否该为实时语音对话生成/刷新标题：与普通对话同一套节点（第 1、3、6、9… 问），不覆盖手动改名。"""
+    from open_webui.models.chats import (
+        can_auto_generate_chat_title,
+        get_title_generation_metadata,
+    )
+    from open_webui.utils.folder_assignment import (
+        is_folder_assignment_milestone,
+        missed_folder_assignment_milestone,
+    )
+
+    if not can_auto_generate_chat_title(chat.title, chat.meta, user_message_count, leaf_id):
+        return False
+    title = (chat.title or "").strip()
+    marker = get_title_generation_metadata(chat.meta)
+    if title in PLACEHOLDER_TITLES or not marker or marker.get("last_status") != "generated":
+        return True
+    last = marker.get("last_user_message_count")
+    if isinstance(last, bool) or not isinstance(last, int):
+        return True
+    return user_message_count > last and (
+        is_folder_assignment_milestone(user_message_count)
+        or missed_folder_assignment_milestone(last, user_message_count)
+    )
+
+
+async def _resolve_live_title_model(request, user, chat) -> tuple[str, bool]:
+    """解析用于生成标题/分组的模型 ID 以及是否必须走外部任务模型（避免误触发 Hermes 或生图模型）。"""
+    from open_webui.utils.hermes_agent import is_hermes_agent_model
+    from open_webui.utils.model_identity import get_model_selection_id, resolve_model_from_lookup
+    from open_webui.utils.models import get_all_models
+    from open_webui.utils.task import is_dedicated_image_generation_model
+
+    await get_all_models(request, user=user)
+    lookup = getattr(request.state, "MODELS", None) or {}
+    ambiguous = getattr(request.state, "MODELS_AMBIGUOUS", None) or set()
+
+    chat_models = (chat.chat or {}).get("models") or []
+    raw_model_id = str(chat_models[0] or "").strip() if chat_models else ""
+    resolved = (
+        resolve_model_from_lookup(lookup, ambiguous, raw_model_id) if raw_model_id else None
+    )
+    if resolved is not None:
+        selected = get_model_selection_id(resolved) or raw_model_id
+        unsafe = is_hermes_agent_model(resolved) or is_dedicated_image_generation_model(resolved)
+        return selected, unsafe
+
+    config = getattr(getattr(request, "app", None), "state", None)
+    config = getattr(config, "config", None)
+    configured_external = str(getattr(config, "TASK_MODEL_EXTERNAL", "") or "").strip()
+    if configured_external:
+        ext = resolve_model_from_lookup(lookup, ambiguous, configured_external)
+        if (
+            ext is not None
+            and not is_hermes_agent_model(ext)
+            and not is_dedicated_image_generation_model(ext)
+        ):
+            return get_model_selection_id(ext) or configured_external, False
+    return "", True
+
+
+async def _organize_live_chat(request, user, chat_id: str, *, title_auto: bool = True) -> None:
+    """按全站标题规则（中文、≤10 字、1/3/6/9… 节点刷新）和自动分组整理实时语音对话。"""
+    from open_webui.models.chats import Chats
+    from open_webui.routers.tasks import external_task_model_problem, generate_title
+    from open_webui.utils.hermes_sessions import _titles_enabled, folder_inputs
+    from open_webui.utils.mode_chats import auto_folder, title_from
+    from open_webui.utils.task import build_fallback_chat_title
+    from open_webui.utils.team_chats import emit_chat_event
+
+    try:
+        chat = Chats.get_chat_by_id_and_user_id(chat_id, user.id)
+        if chat is None or chat.archived:
+            return
+        messages, count, leaf = folder_inputs(chat.chat)
+        if not messages or count < 1:
+            return
+        title_due = _live_title_due(chat, count, leaf)
+        config = getattr(getattr(getattr(request, "app", None), "state", None), "config", None)
+        folder_enabled = bool(getattr(config, "ENABLE_FOLDER_AUTO_ASSIGNMENT", False))
+        if not title_due and not folder_enabled:
+            return
+
+        model_id, require_external = await _resolve_live_title_model(request, user, chat)
+        external_ok = True
+        if require_external:
+            if not model_id:
+                external_ok = False
+            else:
+                problem = await external_task_model_problem(request, user, model_id)
+                if problem:
+                    log.info("live chat %s: no external task model (%s)", chat_id, problem)
+                    external_ok = False
+
+        current_title = chat.title
+        if title_due:
+            enabled = title_auto and _titles_enabled(request, user)
+            generated = ""
+            if enabled and model_id and external_ok:
+                payload = {
+                    "model": model_id,
+                    "messages": [dict(m) for m in messages],
+                    "chat_id": chat_id,
+                }
+                if require_external:
+                    payload["require_external_task_model"] = True
+                try:
+                    generated = title_from(
+                        await asyncio.wait_for(
+                            generate_title(request, payload, user),
+                            timeout=TITLE_GENERATION_TIMEOUT,
+                        )
+                    )
+                except Exception as exc:
+                    log.info("live chat %s: title generation failed: %s", chat_id, exc)
+            status = "generated" if generated else ("fallback" if enabled else "disabled")
+            is_placeholder = (chat.title or "").strip() in PLACEHOLDER_TITLES
+            fallback = (
+                build_fallback_chat_title(messages) if (enabled or is_placeholder) else ""
+            )
+            candidate = generated or (fallback if fallback not in PLACEHOLDER_TITLES else "")
+            if candidate and Chats.update_chat_title_by_id(
+                chat_id,
+                candidate,
+                auto_generated=True,
+                last_user_message_count=count,
+                source_message_id=leaf,
+                generation_status=status,
+            ):
+                current_title = candidate
+                await emit_chat_event(user.id, chat_id, "chat:title", candidate)
+
+        if folder_enabled and model_id and external_ok:
+            current_title = Chats.get_chat_title_by_id(chat_id) or current_title
+            folder_id = await auto_folder(
+                request,
+                user,
+                chat,
+                messages=messages,
+                model_id=model_id,
+                message_id=leaf or "",
+                user_message_count=count,
+                title=current_title,
+                label="live chat",
+                require_external_task_model=require_external,
+            )
+            if folder_id != chat.folder_id:
+                current_title = Chats.get_chat_title_by_id(chat_id) or current_title
+                await emit_chat_event(user.id, chat_id, "chat:title", current_title)
+    except Exception:
+        log.exception("live chat %s: title or folder organization failed", chat_id)
+
+
+def schedule_live_chat_organization(
+    app, user, chat_id: str, *, title_auto: bool = True
+) -> asyncio.Task | None:
+    """后台异步整理实时语音对话的标题与分组；同一对话串行去重。"""
+    if not chat_id or chat_id == "local":
+        return None
+    if chat_id in _TITLE_TASKS:
+        _TITLE_RERUN[chat_id] = bool(_TITLE_RERUN.get(chat_id) or title_auto)
+        return _TITLE_TASKS[chat_id]
+
+    async def runner() -> None:
+        current_auto = title_auto
+        while True:
+            _TITLE_RERUN.pop(chat_id, None)
+            isolated = SimpleNamespace(app=app, state=SimpleNamespace())
+            await _organize_live_chat(isolated, user, chat_id, title_auto=current_auto)
+            if chat_id not in _TITLE_RERUN:
+                return
+            current_auto = _TITLE_RERUN.pop(chat_id)
+
+    task = asyncio.create_task(runner())
+    _TITLE_TASKS[chat_id] = task
+    task.add_done_callback(lambda _task: _TITLE_TASKS.pop(chat_id, None))
+    return task
+
+
+@router.post("/chats/{chat_id}/title")
+async def trigger_live_chat_title(
+    chat_id: str,
+    request: Request,
+    form_data: LiveTitleForm | None = None,
+    user=Depends(get_verified_user),
+):
+    """实时语音写入对话后触发按全站规则生成/刷新标题与自动分组（异步不阻塞通话）。"""
+    if user.role != "admin":
+        raise HTTPException(status_code=403, detail="实时语音只对管理员开放")
+    if not chat_id or chat_id == "local":
+        return {"scheduled": False}
+    from open_webui.models.chats import Chats
+
+    chat = Chats.get_chat_by_id_and_user_id(chat_id, user.id)
+    if chat is None or chat.archived:
+        return {"scheduled": False}
+    title_auto = True if form_data is None else bool(form_data.title_auto)
+    scheduled = schedule_live_chat_organization(
+        request.app, user, chat_id, title_auto=title_auto
+    )
+    return {"scheduled": scheduled is not None}

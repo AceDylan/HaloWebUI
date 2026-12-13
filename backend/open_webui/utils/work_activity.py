@@ -193,7 +193,7 @@ def busy_counts() -> dict:
     /health/busy). Hermes runs are left out: they carry on in Hermes and are picked up again
     after a restart (hermes_agent.resume_inflight_runs). Each part is counted on its own, so
     one that cannot be read leaves the others."""
-    counts = {"replies": 0, "answers": 0, "discussions": 0, "drawings": 0, "studio": 0}
+    counts = {"replies": 0, "answers": 0, "discussions": 0, "drawings": 0, "studio": 0, "live": 0}
 
     def part(name, read):
         try:
@@ -228,9 +228,15 @@ def busy_counts() -> dict:
 
         return sum(1 for _, run in list(_image_runs.values()) if not run.done())
 
+    def live_calls():
+        from open_webui.routers.live import active_session_count
+
+        return active_session_count()
+
     part("replies", replies)
     part("answers", lambda: desks("answer"))
     part("discussions", lambda: desks("discuss"))
     part("drawings", drawings)
     part("studio", studio)
+    part("live", live_calls)
     return {"busy": sum(counts.values()), **counts}

@@ -1,7 +1,8 @@
 <script lang="ts">
 	// 实时语音（Gemini Live）浮层：边说边听、随时打断，需要动手时模型交给 Hermes。
 	// 每说完一轮就把转写（和 Hermes 的完整结果）写进当前对话，挂断后可以接着打字聊。
-	import { onDestroy, onMount, tick } from 'svelte';
+	import { getContext as getSvelteContext, onDestroy, onMount, tick } from 'svelte';
+	import type { Readable } from 'svelte/store';
 	import { fade } from 'svelte/transition';
 	import { toast } from 'svelte-sonner';
 	import {
@@ -19,6 +20,8 @@
 		X
 	} from 'lucide-svelte';
 	import Tooltip from '$lib/components/common/Tooltip.svelte';
+	import '$lib/components/teams/teams.css';
+	import '$lib/components/starcore/starcore.css';
 	import { chatId } from '$lib/stores';
 	import { WEBUI_BASE_URL } from '$lib/constants';
 	import { lockBodyScroll, unlockBodyScroll } from '$lib/utils/body-scroll-lock';
@@ -29,7 +32,8 @@
 		hasMultipleCameras,
 		liveSocketUrl,
 		type LiveServerEvent,
-		type LiveStatus
+		type LiveStatus,
+		type MicState
 	} from '$lib/utils/live-voice/session';
 	import {
 		addTranscript,
@@ -55,6 +59,9 @@
 	};
 
 	const APPROVAL_TIMEOUT_MS = 300_000;
+	// 和对话里的 Hermes 批准弹窗一样：刚弹出的一小会儿不认按键，免得正在说话、打字时误按。
+	const APPROVAL_ARMING_MS = 600;
+	const HANGUP_CONFIRM_MS = 4000;
 	const STATUS_TEXT: Record<LiveStatus, string> = {
 		connecting: '正在连接…',
 		listening: '在听，直接说',
@@ -62,12 +69,24 @@
 		reconnecting: '正在续接…',
 		ended: '通话已结束'
 	};
-	const CHOICE_TEXT: Record<string, string> = {
-		once: '允许一次',
-		session: '本对话都允许',
-		always: '始终允许',
-		deny: '拒绝'
+	// 按钮顺序、文案、样式都跟 HermesApprovalDialog 一致，两处看到的是同一套批准。
+	const CHOICE_ORDER = ['deny', 'once', 'session', 'always'];
+	const CHOICE_TEXT: Record<string, [string, string]> = {
+		once: ['Allow once', '允许一次'],
+		session: ['Allow for this chat', '本对话内允许'],
+		always: ['Always allow', '始终允许'],
+		deny: ['Deny', '拒绝']
 	};
+	const i18n = getSvelteContext<Readable<{ t: (key: string) => string }> | undefined>('i18n');
+	const choiceLabel = (choice: string, translate?: { t: (key: string) => string }): string => {
+		const text = CHOICE_TEXT[choice];
+		if (!text) return choice;
+		return translate?.t(text[0]) || text[1];
+	};
+	const orderedChoices = (choices: string[]): string[] => [
+		...CHOICE_ORDER.filter((choice) => choices.includes(choice)),
+		...choices.filter((choice) => !CHOICE_ORDER.includes(choice))
+	];
 
 	let status: LiveStatus = 'connecting';
 	let transcript = emptyTranscript();
@@ -94,6 +113,10 @@
 	let escArmed = false;
 	let escTimer: ReturnType<typeof setTimeout> | null = null;
 	let ensuredChat = false;
+	let micState: MicState = 'ok';
+	let approvalsArmedAt = 0;
+	let hangUpArmed = false;
+	let hangUpTimer: ReturnType<typeof setTimeout> | null = null;
 	let restoreFocus: ((dialog?: HTMLElement | null) => void) | null = null;
 
 	const formatDuration = (totalSeconds: number): string => {
@@ -130,17 +153,24 @@
 	$: runningJobsCount = transcript.feed.filter(
 		(item) => item.kind === 'job' && item.job.state === 'running'
 	).length;
-	$: activeLevel = status === 'speaking' ? outputLevel : muted ? 0 : inputLevel;
-	$: orbScale = 1 + Math.min(0.32, activeLevel * 0.32);
+	$: activeLevel = status === 'speaking' ? outputLevel : muted || micState !== 'ok' ? 0 : inputLevel;
+	$: orbScale = 1 + Math.min(0.2, activeLevel * 0.3);
+	$: liveChat = Boolean($chatId) && $chatId !== 'local';
 	$: statusLabel = endedReason
 		? '通话已结束'
+		: session && micState === 'lost'
+			? '麦克风断开了，点麦克风重试'
+			: session && micState === 'busy'
+				? '麦克风被别的应用占用了，用完会自动接回'
 		: session && muted && status === 'listening'
 			? '已静音，点麦克风继续说'
 			: session && muted && status === 'speaking'
 				? '正在说（已静音）'
 				: STATUS_TEXT[status];
 	$: statusShortLabel =
-		session && muted && status === 'listening'
+		session && micState !== 'ok'
+			? '麦克风断开'
+			: session && muted && status === 'listening'
 			? '已静音'
 			: status === 'speaking'
 				? '正在说'
@@ -149,24 +179,29 @@
 					: status === 'connecting'
 						? '连接中…'
 						: '在听';
-	$: statusDotClass =
+	// 状态色用星核的色板（和协作台、运行台同一套）：在听＝离子蓝，在说＝紫，
+	// 连接/续接/麦克风被占＝琥珀，麦克风断开＝红，静音和已结束＝灰。
+	$: tone =
 		!session || status === 'ended'
-			? 'bg-gray-400 dark:bg-gray-500'
-			: status === 'reconnecting' || status === 'connecting'
-				? 'bg-amber-500'
-				: status === 'speaking'
-					? 'bg-emerald-500'
+			? 'idle'
+			: micState === 'lost'
+				? 'lost'
+				: status === 'reconnecting' || status === 'connecting' || micState === 'busy'
+					? 'wait'
 					: muted
-						? 'bg-red-500'
-						: 'bg-primary-500';
-	$: orbToneClass =
-		!session || status === 'connecting' || status === 'reconnecting' || status === 'ended'
-			? 'bg-gray-500/10 text-gray-500 ring-gray-500/15 dark:text-gray-400'
-			: status === 'speaking'
-				? 'bg-emerald-500/15 text-emerald-600 ring-emerald-500/25 dark:text-emerald-400'
-				: muted
-					? 'bg-red-500/10 text-red-500 ring-red-500/20 dark:text-red-400'
-					: 'bg-primary-500/15 text-primary-600 ring-primary-500/25 dark:text-primary-400';
+						? 'muted'
+						: status === 'speaking'
+							? 'speaking'
+							: 'listening';
+	$: hueVar = {
+		idle: '--tm-muted',
+		lost: '--tm-bad',
+		wait: '--tm-warn',
+		muted: '--tm-muted',
+		speaking: '--tm-violet',
+		listening: '--tm-accent'
+	}[tone];
+	$: sigilState = tone === 'lost' ? 'failed' : tone === 'idle' || tone === 'muted' ? 'idle' : 'live';
 
 	const ensureChatCreated = () => {
 		if (ensuredChat || $chatId || !onEnsureChat) return;
@@ -244,11 +279,15 @@
 				void scrollToEnd();
 				break;
 			}
+			case 'mic':
+				micState = event.state;
+				break;
 			case 'approval':
 				approvals = [
 					...approvals.filter((item) => item.ref !== event.ref),
 					{ ...event, expiresAt: Date.now() + APPROVAL_TIMEOUT_MS }
 				];
+				approvalsArmedAt = Date.now() + APPROVAL_ARMING_MS;
 				nowMs = Date.now();
 				startClock();
 				break;
@@ -268,9 +307,11 @@
 		endedReason = '';
 		status = 'connecting';
 		muted = false;
+		micState = 'ok';
 		connectedAt = null;
 		elapsedSeconds = 0;
 		clearEscArm();
+		clearHangUpArm();
 		stopClock();
 		const next = new LiveVoiceSession(
 			liveSocketUrl(window.location, WEBUI_BASE_URL),
@@ -289,7 +330,9 @@
 					canFlipCamera = false;
 					approvals = [];
 					submittingApprovals = new Set();
+					micState = 'ok';
 					clearEscArm();
+					clearHangUpArm();
 					stopClock();
 					if (session === next) session = null;
 					if (reason) {
@@ -315,14 +358,35 @@
 		}
 	};
 
-	const hangUp = () => {
+	const clearHangUpArm = () => {
+		hangUpArmed = false;
+		if (hangUpTimer) {
+			clearTimeout(hangUpTimer);
+			hangUpTimer = null;
+		}
+	};
+
+	/** 挂断。还有命令等批准时先提醒一次（挂断会让服务器拒绝它们），再按一次才挂。 */
+	const hangUp = (force = false) => {
 		clearEscArm();
+		if (session && approvals.length > 0 && !force && !hangUpArmed) {
+			hangUpArmed = true;
+			hangUpTimer = setTimeout(clearHangUpArm, HANGUP_CONFIRM_MS);
+			return;
+		}
+		clearHangUpArm();
 		if (session) session.hangUp();
 		else void saving.then(onClose);
 	};
 
 	const toggleMute = () => {
 		if (!session) return;
+		if (micState === 'lost') {
+			void session.retryMic().then((ok) => {
+				if (!ok && session) toast.error('还是拿不到麦克风，请检查是否被别的应用占用或权限被关掉');
+			});
+			return;
+		}
 		muted = !muted;
 		session.setMuted(muted);
 	};
@@ -372,7 +436,7 @@
 	};
 
 	const answer = (approval: Approval, choice: string) => {
-		if (submittingApprovals.has(approval.ref)) return;
+		if (submittingApprovals.has(approval.ref) || Date.now() < approvalsArmedAt) return;
 		submittingApprovals.add(approval.ref);
 		submittingApprovals = new Set(submittingApprovals);
 		session?.send({ type: 'approval', ref: approval.ref, choice });
@@ -384,11 +448,15 @@
 	const onKeydown = (event: KeyboardEvent) => {
 		if (event.key === 'Escape') {
 			event.preventDefault();
+			if (event.isComposing) return;
 			if (!session || status === 'connecting') {
-				hangUp();
+				hangUp(true);
 				return;
 			}
+			// 有命令等批准时，Esc 和批准弹窗一样是「拒绝」（最早弹出的那条），不挂断。
 			if (approvals.length > 0) {
+				const oldest = approvals.find((item) => !submittingApprovals.has(item.ref));
+				if (oldest && Date.now() >= approvalsArmedAt) answer(oldest, 'deny');
 				return;
 			}
 			if (escArmed) {
@@ -398,13 +466,19 @@
 				toast.info('再按一次 Esc 挂断通话');
 				escTimer = setTimeout(clearEscArm, 2500);
 			}
+		} else if (event.key === 'Enter' && approvals.length > 0) {
+			// Enter 只认焦点所在的批准按钮，而且刚弹出时不认。
+			const onChoice =
+				event.target instanceof HTMLElement &&
+				event.target.closest('[data-live-approval-choice]') !== null;
+			if (!onChoice || event.isComposing || Date.now() < approvalsArmedAt) event.preventDefault();
 		} else if (dialogEl) {
 			trapTab(event, dialogEl);
 		}
 	};
 
 	// 新对话第一次写入后才有对话 ID：补告诉服务器，Hermes 用它当会话。
-	$: if (session && $chatId) session.send({ type: 'chat', chat_id: $chatId });
+	$: if (session && $chatId) session.setChatId($chatId);
 
 	onMount(() => {
 		restoreFocus = rememberFocus();
@@ -415,6 +489,7 @@
 
 	onDestroy(() => {
 		clearEscArm();
+		clearHangUpArm();
 		stopClock();
 		unlockBodyScroll();
 		// 离开对话页时挂断，并收起浮层，免得回到对话页又自动开始通话。
@@ -438,7 +513,9 @@
 		aria-label="实时语音"
 		tabindex="-1"
 		in:flyAndScale
-		class="flex w-full flex-col bg-[var(--surface-overlay)] text-gray-800 outline-none dark:text-gray-100 h-[100dvh] min-[600px]:halo-modal min-[600px]:h-[min(760px,92dvh)] min-[600px]:max-w-xl min-[600px]:rounded-3xl"
+		data-teams-ui
+		data-sc-kind="live"
+		class="halo-modal relative flex w-full flex-col bg-[var(--surface-overlay)] text-gray-800 outline-none dark:text-gray-100 h-[100dvh] min-[600px]:h-[min(760px,92dvh)] min-[600px]:max-w-xl min-[600px]:rounded-3xl"
 	>
 		<header
 			class="flex items-center gap-2.5 border-b border-[var(--surface-border)] px-4 pt-[max(0.875rem,env(safe-area-inset-top))] pb-3 min-[600px]:pt-4"
@@ -452,7 +529,13 @@
 			<div class="min-w-0 flex-1">
 				<div class="flex items-center gap-2">
 					<span class="text-sm font-semibold">实时语音</span>
-					<span class="size-2 shrink-0 rounded-full {statusDotClass}" aria-hidden="true"></span>
+					<span
+						class="size-2 shrink-0 rounded-full"
+						style="background: hsl(var({hueVar}))"
+						data-testid="live-voice-status-dot"
+						data-tone={tone}
+						aria-hidden="true"
+					></span>
 				</div>
 				<div class="truncate text-xs text-gray-500 dark:text-gray-400" aria-live="polite">
 					{statusLabel}
@@ -500,31 +583,49 @@
 						class="pointer-events-none absolute bottom-2 left-2 flex items-center gap-2 rounded-full bg-black/60 px-2.5 py-1 text-xs text-white backdrop-blur-sm"
 					>
 						<span
-							class="size-2.5 rounded-full transition-transform duration-100 motion-reduce:transition-none {statusDotClass}"
-							style="transform: scale({1 + Math.min(0.6, activeLevel * 0.6)})"
+							class="size-2.5 rounded-full transition-transform duration-100 motion-reduce:transition-none"
+							style="background: hsl(var({hueVar})); transform: scale({1 + Math.min(0.6, activeLevel * 0.6)})"
 						></span>
 						<span>{statusShortLabel}</span>
 					</div>
 				</div>
 			{:else}
+				<!-- 星核印记：外圈刻度环 + 六边形，跟运行台同一个记号；颜色跟状态走，音量只缩放（transform）。 -->
 				<div class="relative flex size-28 items-center justify-center" aria-hidden="true">
-					<div
-						class="absolute inset-0 rounded-full ring-1 transition-transform duration-100 will-change-transform motion-reduce:transition-none {orbToneClass}"
-						style="transform: scale({orbScale})"
-					></div>
-					<div
-						class="relative flex size-20 items-center justify-center rounded-full {orbToneClass}"
+					<span
+						class="sc-sigil transition-transform duration-100 will-change-transform motion-reduce:transition-none"
+						data-sc-kind="live"
+						data-state={sigilState}
+						data-testid="live-voice-sigil"
+						data-tone={tone}
+						style="--sc-size: 104px; --sc-hue: var({hueVar}); transform: scale({orbScale})"
 					>
+						<svg class="sc-sigil-ring" viewBox="0 0 40 40">
+							<circle class="sc-plate" cx="20" cy="20" r="19.5" />
+							<circle cx="20" cy="20" r="18.5" stroke-width="1.2" stroke-dasharray="0.9 2.73" />
+							<circle
+								class="sc-arc"
+								cx="20"
+								cy="20"
+								r="18.5"
+								stroke-width="1"
+								stroke-dasharray="19 97.2"
+								stroke-linecap="round"
+							/>
+						</svg>
+						<svg class="sc-sigil-hex" viewBox="0 0 40 40">
+							<path d="M20 7 L31.26 13.5 L31.26 26.5 L20 33 L8.74 26.5 L8.74 13.5 Z" stroke-width="0.9" />
+						</svg>
 						{#if status === 'connecting' || status === 'reconnecting'}
 							<LoaderCircle
-								class="size-9 animate-spin motion-reduce:animate-none [@media(hover:none)_and_(pointer:coarse)]:animate-none"
+								class="sc-sigil-icon animate-spin motion-reduce:animate-none [@media(hover:none)_and_(pointer:coarse)]:animate-none"
 							/>
-						{:else if muted && session}
-							<MicOff class="size-9" />
+						{:else if session && (muted || micState !== 'ok')}
+							<MicOff class="sc-sigil-icon" />
 						{:else}
-							<AudioLines class="size-9" />
+							<AudioLines class="sc-sigil-icon" />
 						{/if}
-					</div>
+					</span>
 				</div>
 			{/if}
 		</div>
@@ -566,20 +667,32 @@
 						</div>
 					{:else}
 						{@const job = item.job}
+						<!-- Hermes 任务卡：星核的卡片；进行中时亮边 + 顶边流光（只在细指针、无减弱动画的大屏上动）。 -->
 						<div
-							class="rounded-2xl border border-[var(--surface-border)] bg-[var(--surface-raised)] px-3.5 py-2.5 text-sm"
+							class="tm-card relative px-3.5 py-2.5 text-sm {job.state === 'running' ? 'sc-row-live' : ''}"
+							data-sc-kind="live"
+							data-testid="live-voice-job"
+							data-state={job.state}
 						>
+							{#if job.state === 'running'}
+								<span class="sc-edge" aria-hidden="true"><i></i></span>
+							{/if}
 							<div class="flex items-center gap-2">
 								{#if job.state === 'running'}
 									<LoaderCircle
-										class="size-4 shrink-0 text-primary-600 dark:text-primary-400 animate-spin motion-reduce:animate-none [@media(hover:none)_and_(pointer:coarse)]:animate-none"
+										class="size-4 shrink-0 animate-spin motion-reduce:animate-none [@media(hover:none)_and_(pointer:coarse)]:animate-none"
+										style="color: hsl(var(--tm-accent))"
 									/>
 								{:else if job.state === 'done'}
-									<CircleCheck class="size-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+									<CircleCheck class="size-4 shrink-0" style="color: hsl(var(--tm-done))" />
 								{:else if job.state === 'failed'}
-									<CircleAlert class="size-4 shrink-0 text-red-500 dark:text-red-400" />
+									<CircleAlert class="size-4 shrink-0" style="color: hsl(var(--tm-bad))" />
 								{:else}
-									<span class="size-2 shrink-0 rounded-full bg-gray-400" aria-hidden="true"></span>
+									<span
+										class="size-2 shrink-0 rounded-full"
+										style="background: hsl(var(--tm-accent))"
+										aria-hidden="true"
+									></span>
 								{/if}
 								<span class="font-medium">
 									{job.state === 'running'
@@ -594,7 +707,9 @@
 							<div class="mt-1 text-gray-600 dark:text-gray-300">{job.task}</div>
 							{#if job.state === 'detached'}
 								<div class="mt-1 text-xs text-gray-500 dark:text-gray-400">
-									通话已结束，结果会留在 Hermes 会话里
+									{liveChat
+										? '通话已结束，Hermes 做完后会把结果写进这个对话'
+										: '通话已结束，结果会留在 Hermes 会话里'}
 								</div>
 							{:else if job.output}
 								<details class="mt-1.5">
@@ -625,55 +740,89 @@
 
 		{#if approvals.length > 0}
 			<div
-				class="max-h-[38dvh] space-y-2 overflow-y-auto border-t border-amber-300/60 bg-amber-50/75 px-4 py-3 dark:border-amber-700/50 dark:bg-amber-950/30"
+				class="max-h-[38dvh] space-y-2 overflow-y-auto border-t border-[var(--surface-border)] px-4 py-3"
 				data-testid="live-voice-approvals"
 			>
 				{#each approvals as approval (approval.ref)}
 					{@const submitting = submittingApprovals.has(approval.ref)}
 					{@const remaining = remainingApprovalSeconds(approval, nowMs)}
+					<!-- 跟对话里的 Hermes 批准弹窗同一套：琥珀图标、命令框、按钮顺序和样式。 -->
 					<div
-						class="rounded-2xl border border-amber-300 bg-white/85 px-3.5 py-2.5 text-sm shadow-xs dark:border-amber-700/70 dark:bg-gray-900/85"
+						class="tm-card px-3.5 py-3 text-sm"
 						role="alertdialog"
 						aria-label="Hermes 请求执行命令"
 					>
-						<div class="flex items-center justify-between gap-2">
-							<span class="font-semibold text-gray-900 dark:text-gray-100">Hermes 请求执行命令</span>
-							<span class="text-2xs tabular-nums text-amber-700 dark:text-amber-300">
-								{remaining}s 后自动拒绝
-							</span>
+						<div class="flex items-start gap-2.5">
+							<div
+								class="flex size-8 shrink-0 items-center justify-center rounded-xl bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300"
+								aria-hidden="true"
+							>
+								<svg
+									xmlns="http://www.w3.org/2000/svg"
+									viewBox="0 0 24 24"
+									fill="none"
+									stroke="currentColor"
+									stroke-width="2"
+									class="size-4"
+								>
+									<path
+										stroke-linecap="round"
+										stroke-linejoin="round"
+										d="m6.75 7.5 3 2.25-3 2.25m4.5 0h3m-9 8.25h13.5A2.25 2.25 0 0 0 21 18V6a2.25 2.25 0 0 0-2.25-2.25H5.25A2.25 2.25 0 0 0 3 6v12a2.25 2.25 0 0 0 2.25 2.25Z"
+									/>
+								</svg>
+							</div>
+							<div class="min-w-0 flex-1">
+								<div class="font-semibold text-gray-900 dark:text-gray-100">Hermes 请求执行命令</div>
+								<div class="mt-0.5 text-xs text-gray-500 dark:text-gray-400">
+									任务在等你回复 · <span class="tabular-nums">{remaining}s 后自动拒绝</span>
+								</div>
+							</div>
 						</div>
 						{#if approval.description}
-							<div class="mt-1 text-gray-700 dark:text-gray-300">{approval.description}</div>
+							<p class="mt-2 whitespace-pre-wrap text-gray-700 dark:text-gray-300">{approval.description}</p>
 						{/if}
 						{#if approval.command}
 							<pre
-								class="mt-1.5 max-h-28 overflow-auto whitespace-pre-wrap break-all rounded-xl border border-gray-200/70 bg-gray-50 p-2 font-mono text-xs text-gray-800 dark:border-gray-800 dark:bg-gray-950 dark:text-gray-200">{approval.command}</pre>
+								class="mt-2 max-h-28 overflow-auto whitespace-pre-wrap break-all rounded-xl border border-gray-200/70 bg-gray-50 px-3 py-2 font-mono text-xs leading-5 text-gray-800 dark:border-gray-800 dark:bg-gray-900 dark:text-gray-200">{approval.command}</pre>
 						{/if}
-						<div class="mt-2.5 flex flex-wrap gap-2">
-							{#each approval.choices as choice}
+						<div class="mt-3 flex flex-wrap justify-end gap-2">
+							{#each orderedChoices(approval.choices) as choice (choice)}
 								<button
 									type="button"
 									disabled={submitting}
-									class="min-h-10 rounded-full px-4 text-sm font-medium transition focus-visible:ring-2 focus-visible:ring-primary-500/50 disabled:cursor-not-allowed disabled:opacity-60 {choice ===
+									data-live-approval-choice={choice}
+									class="min-h-10 rounded-xl px-4 text-sm font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500/50 disabled:cursor-not-allowed disabled:opacity-60 {choice ===
 									'once'
 										? 'bg-primary-600 text-white hover:bg-primary-700 dark:bg-primary-500 dark:hover:bg-primary-400'
 										: choice === 'deny'
-											? 'bg-gray-200 text-gray-800 hover:bg-gray-300 dark:bg-gray-700 dark:text-gray-100 dark:hover:bg-gray-600'
-											: 'border border-amber-400/80 bg-white text-gray-800 hover:bg-amber-50 dark:border-amber-600/70 dark:bg-gray-900 dark:text-gray-100 dark:hover:bg-amber-950/50'}"
+											? 'bg-gray-100 text-gray-800 hover:bg-gray-200 dark:bg-gray-850 dark:text-white dark:hover:bg-gray-800'
+											: 'border border-gray-200 bg-white text-gray-700 hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-200 dark:hover:bg-gray-800'}"
 									on:click={() => answer(approval, choice)}
 								>
-									{submitting ? '发送中…' : (CHOICE_TEXT[choice] ?? choice)}
+									{submitting ? '发送中…' : choiceLabel(choice, $i18n)}
 								</button>
 							{/each}
 						</div>
 					</div>
 				{/each}
+				<div class="text-right text-2xs text-gray-400 dark:text-gray-500">
+					点按钮作答 · Esc = 拒绝{approvals.length > 1 ? '最早的一条' : ''}
+				</div>
 			</div>
 		{/if}
 
-		{#if session && runningJobsCount > 0}
+		{#if session && hangUpArmed && approvals.length > 0}
+			<div
+				role="status"
+				data-testid="live-voice-hangup-warning"
+				class="px-4 pt-1.5 text-center text-xs font-medium text-amber-700 dark:text-amber-300"
+			>
+				还有 {approvals.length} 条命令等你批准，挂断会拒绝{approvals.length > 1 ? '它们' : '它'}；再按一次挂断
+			</div>
+		{:else if session && runningJobsCount > 0}
 			<div class="px-4 pt-1.5 text-center text-xs text-gray-500 dark:text-gray-400">
-				Hermes 正在处理 {runningJobsCount} 个任务，挂断后它会继续做完
+				Hermes 正在处理 {runningJobsCount} 个任务，挂断后它会继续做完{liveChat ? '，结果会写回这个对话' : ''}
 			</div>
 		{/if}
 
@@ -681,17 +830,21 @@
 			class="flex items-center justify-center gap-4 border-t border-[var(--surface-border)] px-4 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))]"
 		>
 			{#if session}
-				<Tooltip content={muted ? '打开麦克风' : '静音'}>
+				{@const micLabel = micState === 'lost' ? '重新连接麦克风' : muted ? '打开麦克风' : '静音'}
+				<Tooltip content={micLabel}>
 					<button
 						type="button"
-						class="flex size-12 items-center justify-center rounded-full transition active:scale-95 focus-visible:ring-2 focus-visible:ring-primary-500/50 {muted
-							? 'bg-red-100 text-red-600 hover:bg-red-200/80 dark:bg-red-950/60 dark:text-red-400 dark:hover:bg-red-950'
-							: 'bg-gray-100 text-gray-700 hover:bg-gray-200 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700'}"
-						aria-label={muted ? '打开麦克风' : '静音'}
-						aria-pressed={muted}
+						class="flex size-12 items-center justify-center rounded-full transition active:scale-95 focus-visible:ring-2 focus-visible:ring-primary-500/50 {micState ===
+						'lost'
+							? 'bg-amber-100 text-amber-700 ring-2 ring-amber-400/60 hover:bg-amber-200/80 dark:bg-amber-950/60 dark:text-amber-300 dark:hover:bg-amber-950'
+							: muted
+								? 'bg-red-100 text-red-600 hover:bg-red-200/80 dark:bg-red-950/60 dark:text-red-400 dark:hover:bg-red-950'
+								: 'bg-gray-100 text-gray-700 hover:bg-gray-200 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700'}"
+						aria-label={micLabel}
+						aria-pressed={micState === 'lost' ? undefined : muted}
 						on:click={toggleMute}
 					>
-						{#if muted}<MicOff class="size-5" />{:else}<Mic class="size-5" />{/if}
+						{#if muted || micState !== 'ok'}<MicOff class="size-5" />{:else}<Mic class="size-5" />{/if}
 					</button>
 				</Tooltip>
 				<Tooltip content={cameraOn ? '关闭摄像头' : '打开摄像头'}>
@@ -720,12 +873,14 @@
 						</button>
 					</Tooltip>
 				{/if}
-				<Tooltip content="挂断">
+				<Tooltip content={hangUpArmed ? '再按一次挂断' : '挂断'}>
 					<button
 						type="button"
-						class="flex size-14 items-center justify-center rounded-full bg-red-600 text-white shadow-sm transition hover:bg-red-700 active:scale-95 focus-visible:ring-2 focus-visible:ring-red-500/50"
+						class="flex size-14 items-center justify-center rounded-full bg-red-600 text-white shadow-sm transition hover:bg-red-700 active:scale-95 focus-visible:ring-2 focus-visible:ring-red-500/50 {hangUpArmed
+							? 'ring-4 ring-red-500/35'
+							: ''}"
 						aria-label="挂断"
-						on:click={hangUp}
+						on:click={() => hangUp()}
 					>
 						<PhoneOff class="size-6" />
 					</button>

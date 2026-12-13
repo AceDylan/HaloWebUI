@@ -265,3 +265,20 @@ def run_failure_text(outcome: dict) -> str:
     error = outcome.get("error")
     detail = error.get("message") if isinstance(error, dict) else error
     return f"{base}：{_clip(detail, 300)}" if isinstance(detail, str) and detail.strip() else base
+
+
+# 挂断后写回对话的结果：和通话里写进对话的格式一致（turns.ts jobMarkdown），留足后台报告的上限。
+DETACHED_REPORT_MAX_CHARS = 18000
+
+
+def detached_report(task: str, output: str, ok: bool, *, denied: int = 0) -> str:
+    """实时语音挂断后，后台等到的 Hermes 结果写进对话的正文。"""
+    head = "**交给 Hermes：**" if ok else "**交给 Hermes（未完成）：**"
+    body = _clip(output, DETACHED_REPORT_MAX_CHARS) or ("（没有返回文字）" if ok else "（没有结果）")
+    parts = [f"{head}{_clip(task, HERMES_TASK_MAX_CHARS)}", body]
+    if denied:
+        parts.append(
+            f"> 通话已经挂断，Hermes 中途请求执行的 {denied} 条命令没人批准，已自动拒绝。"
+            "需要的话可以在这里让它重新做。"
+        )
+    return "\n\n".join(parts)

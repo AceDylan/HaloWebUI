@@ -6,8 +6,9 @@ import { CAPTURE_WORKLET, OUTPUT_RATE, int16BytesToFloat32, level } from './pcm'
 export type LiveStatus = 'connecting' | 'listening' | 'speaking' | 'reconnecting' | 'ended';
 
 export type LiveServerEvent =
-	| { type: 'ready'; model?: string }
+	| { type: 'ready'; model?: string; resume_id?: string }
 	| { type: 'resumed' }
+	| { type: 'pong' }
 	| { type: 'reconnecting' }
 	| { type: 'transcript'; role: 'user' | 'assistant'; text: string }
 	| { type: 'interrupted' }
@@ -22,7 +23,11 @@ export type LiveServerEvent =
 	  }
 	| { type: 'approval_done'; ref: string; choice: string; accepted: boolean }
 	| { type: 'end'; reason: string }
-	| { type: 'error'; message: string };
+	| { type: 'error'; message: string }
+	// 本地事件（不是服务器发的）：麦克风被系统占用（busy）、断开且没能接回（lost）、恢复（ok）。
+	| { type: 'mic'; state: MicState };
+
+export type MicState = 'ok' | 'busy' | 'lost';
 
 export type LiveCallbacks = {
 	onStatus: (status: LiveStatus) => void;
@@ -41,6 +46,13 @@ export function liveSocketUrl(location: { protocol: string; host: string }, base
 
 const CAMERA_FRAME_MS = 1000;
 const CAMERA_MAX_EDGE = 768;
+// 心跳：每 15 秒发一次 ping；超过 40 秒什么都没收到，就当这条连接已经半死（手机切网时常见），换一条。
+export const HEARTBEAT_MS = 15_000;
+export const STALE_SOCKET_MS = 40_000;
+// 断线后自动重连的间隔（毫秒），加起来约 30 秒，在服务器等待接回的 45 秒以内。
+export const RECONNECT_DELAYS_MS = [500, 1000, 2000, 3000, 5000, 8000, 10000];
+// 服务器说「这通电话已经没有了」（断线太久）的关闭码：不再重试。
+const CALL_GONE_CODE = 4410;
 
 let primedCtx: AudioContext | null = null;
 let primedTimer: ReturnType<typeof setTimeout> | null = null;
@@ -106,6 +118,16 @@ export class LiveVoiceSession {
 	private status: LiveStatus = 'connecting';
 	private ended = false;
 	private outputLevel = 0;
+	private resumeId = '';
+	private reconnectAttempt = 0;
+	private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+	private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+	private lastMessageAt = 0;
+	private micSource: MediaStreamAudioSourceNode | null = null;
+	private micState: MicState = 'ok';
+	private onOnline: (() => void) | null = null;
+	private openTimer: ReturnType<typeof setTimeout> | null = null;
+	private pending: Record<string, unknown>[] = [];
 	muted = false;
 
 	constructor(
@@ -143,6 +165,7 @@ export class LiveVoiceSession {
 			return;
 		}
 		this.mic = mic;
+		this.watchMic(mic);
 		const moduleUrl = URL.createObjectURL(new Blob([CAPTURE_WORKLET], { type: 'text/javascript' }));
 		try {
 			await ctx.audioWorklet.addModule(moduleUrl);
@@ -151,6 +174,7 @@ export class LiveVoiceSession {
 		}
 		if (this.ended) return;
 		const source = ctx.createMediaStreamSource(mic);
+		this.micSource = source;
 		this.captureNode = new AudioWorkletNode(ctx, 'halo-live-capture');
 		this.captureNode.port.onmessage = (event: MessageEvent<ArrayBuffer>) => this.sendAudio(event.data);
 		source.connect(this.captureNode);
@@ -162,8 +186,140 @@ export class LiveVoiceSession {
 			this.outputMeterBuf = new Float32Array(analyser.fftSize);
 		}
 		this.watchVisibility();
+		this.watchNetwork();
 		void this.keepScreenOn();
 		this.connect();
+	}
+
+	// ------------------------------------------------------------ 麦克风
+
+	private watchMic(mic: MediaStream) {
+		const track = mic.getAudioTracks()[0];
+		if (!track) return;
+		// 来电、别的应用占用麦克风、蓝牙耳机切换：轨道会被系统静音（mute）或者直接结束（ended）。
+		track.onmute = () => {
+			if (this.mic === mic && !this.ended) this.setMicState('busy');
+		};
+		track.onunmute = () => {
+			if (this.mic === mic && !this.ended) this.setMicState('ok');
+		};
+		track.onended = () => {
+			if (this.mic === mic && !this.ended) void this.retryMic();
+		};
+	}
+
+	private setMicState(state: MicState) {
+		if (this.micState === state) return;
+		this.micState = state;
+		this.callbacks.onEvent({ type: 'mic', state });
+	}
+
+	get micLost(): boolean {
+		return this.micState === 'lost';
+	}
+
+	/** 麦克风断了：重新要一次（不弹权限框的话很快），接回采集；要不到就标成 lost，等用户点麦克风再试。 */
+	async retryMic(): Promise<boolean> {
+		if (this.ended || !this.ctx || !this.captureNode) return false;
+		let mic: MediaStream;
+		try {
+			mic = await navigator.mediaDevices.getUserMedia({
+				audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 }
+			});
+		} catch {
+			if (!this.ended) this.setMicState('lost');
+			return false;
+		}
+		if (this.ended || !this.ctx || !this.captureNode) {
+			mic.getTracks().forEach((track) => track.stop());
+			return false;
+		}
+		this.micSource?.disconnect();
+		this.mic?.getTracks().forEach((track) => track.stop());
+		this.mic = mic;
+		mic.getAudioTracks().forEach((track) => (track.enabled = !this.muted));
+		this.micSource = this.ctx.createMediaStreamSource(mic);
+		this.micSource.connect(this.captureNode);
+		this.watchMic(mic);
+		this.setMicState('ok');
+		return true;
+	}
+
+	// ------------------------------------------------------------ 连接、心跳、断线重连
+
+	private watchNetwork() {
+		if (typeof window === 'undefined' || this.onOnline) return;
+		// 网络回来了就别等退避计时，马上接。
+		this.onOnline = () => {
+			if (this.ended || !this.reconnectTimer) return;
+			clearTimeout(this.reconnectTimer);
+			this.reconnectTimer = null;
+			this.connect();
+		};
+		window.addEventListener('online', this.onOnline);
+	}
+
+	private startHeartbeat() {
+		this.stopHeartbeat();
+		this.lastMessageAt = Date.now();
+		this.heartbeatTimer = setInterval(() => {
+			const ws = this.ws;
+			if (this.ended || !ws || ws.readyState !== WebSocket.OPEN) return;
+			if (Date.now() - this.lastMessageAt > STALE_SOCKET_MS) {
+				this.dropSocket();
+				return;
+			}
+			ws.send(JSON.stringify({ type: 'ping' }));
+		}, HEARTBEAT_MS);
+	}
+
+	private clearOpenTimer() {
+		if (this.openTimer) clearTimeout(this.openTimer);
+		this.openTimer = null;
+	}
+
+	private stopHeartbeat() {
+		if (this.heartbeatTimer) clearInterval(this.heartbeatTimer);
+		this.heartbeatTimer = null;
+	}
+
+	/** 当前连接坏了：丢掉它（不等关闭握手，半开的连接可能很久才报关闭），能续接就续接。 */
+	private dropSocket(code?: number, fallbackReason = '连接已断开') {
+		const ws = this.ws;
+		if (ws) {
+			ws.onopen = ws.onmessage = ws.onclose = ws.onerror = null;
+			try {
+				ws.close();
+			} catch {
+				// 已经关了
+			}
+		}
+		this.ws = null;
+		this.stopHeartbeat();
+		this.clearOpenTimer();
+		if (this.ended) return;
+		if (!this.resumeId || code === CALL_GONE_CODE) {
+			this.finish(fallbackReason);
+			return;
+		}
+		if (this.reconnectAttempt >= RECONNECT_DELAYS_MS.length) {
+			this.finish('网络断开太久，通话已结束；可以点「重新连接」再开一次');
+			return;
+		}
+		this.stopPlayback();
+		this.setStatus('reconnecting');
+		const delay = RECONNECT_DELAYS_MS[this.reconnectAttempt++];
+		this.reconnectTimer = setTimeout(() => {
+			this.reconnectTimer = null;
+			this.connect();
+		}, delay);
+	}
+
+	/** 新对话建好后补上对话 ID：现在告诉服务器，断线重连时也带上。 */
+	setChatId(chatId: string) {
+		if (!chatId || this.start.chat_id === chatId) return;
+		this.start = { ...this.start, chat_id: chatId };
+		this.send({ type: 'chat', chat_id: chatId });
 	}
 
 	private watchVisibility() {
@@ -174,6 +330,20 @@ export class LiveVoiceSession {
 				void this.ctx.resume().catch(() => undefined);
 			}
 			void this.keepScreenOn();
+			// 切回前台：麦克风在后台被系统收走了就接回来；连接在后台断了就立刻重连。
+			if (this.mic?.getAudioTracks().every((track) => track.readyState === 'ended')) {
+				void this.retryMic();
+			}
+			if (this.reconnectTimer) {
+				clearTimeout(this.reconnectTimer);
+				this.reconnectTimer = null;
+				this.connect();
+			} else if (
+				this.ws?.readyState === WebSocket.OPEN &&
+				Date.now() - this.lastMessageAt > STALE_SOCKET_MS
+			) {
+				this.dropSocket();
+			}
 		};
 		document.addEventListener('visibilitychange', this.onVisibilityChange);
 	}
@@ -183,8 +353,27 @@ export class LiveVoiceSession {
 		const ws = new WebSocket(this.url);
 		ws.binaryType = 'arraybuffer';
 		this.ws = ws;
-		ws.onopen = () => ws.send(JSON.stringify({ type: 'start', ...this.start }));
+		this.clearOpenTimer();
+		if (this.resumeId) {
+			// 重连时连接可能一直卡在「正在连」（手机切网），10 秒没连上就换下一次。
+			this.openTimer = setTimeout(() => {
+				this.openTimer = null;
+				if (this.ws === ws && ws.readyState !== WebSocket.OPEN) this.dropSocket();
+			}, 10_000);
+		}
+		ws.onopen = () => {
+			this.clearOpenTimer();
+			ws.send(
+				JSON.stringify({
+					type: 'start',
+					...this.start,
+					...(this.resumeId ? { resume: this.resumeId } : {})
+				})
+			);
+			this.startHeartbeat();
+		};
 		ws.onmessage = (event) => {
+			this.lastMessageAt = Date.now();
 			if (event.data instanceof ArrayBuffer) {
 				this.play(event.data);
 				return;
@@ -197,16 +386,32 @@ export class LiveVoiceSession {
 			}
 			this.handle(data);
 		};
-		ws.onclose = () => this.finish('连接已断开');
-		ws.onerror = () => this.finish('连不上实时语音服务，请检查网络后重试');
+		// 已经通上话（拿到了 resume_id）之后断开：自动重连回原来的通话；还没通上就直接报错。
+		ws.onclose = (event) => {
+			if (this.ws === ws) this.dropSocket(event.code, '连接已断开');
+		};
+		ws.onerror = () => {
+			if (this.ws === ws && !this.resumeId) this.dropSocket(undefined, '连不上实时语音服务，请检查网络后重试');
+		};
 	}
 
 	private handle(event: LiveServerEvent) {
 		switch (event.type) {
+			case 'pong':
+				return;
 			case 'ready':
-			case 'resumed':
+				if (event.resume_id) this.resumeId = event.resume_id;
+				this.reconnectAttempt = 0;
 				this.setStatus(this.sources.size ? 'speaking' : 'listening');
 				break;
+			case 'resumed': {
+				this.reconnectAttempt = 0;
+				this.setStatus(this.sources.size ? 'speaking' : 'listening');
+				const queued = this.pending;
+				this.pending = [];
+				queued.forEach((payload) => this.send(payload));
+				break;
+			}
 			case 'reconnecting':
 				this.setStatus('reconnecting');
 				break;
@@ -297,7 +502,12 @@ export class LiveVoiceSession {
 	}
 
 	send(payload: Record<string, unknown>) {
-		if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(payload));
+		if (this.ws?.readyState === WebSocket.OPEN) {
+			this.ws.send(JSON.stringify(payload));
+		} else if (!this.ended && this.resumeId && payload.type !== 'audio_end' && payload.type !== 'stop') {
+			// 断线续接中：批准、对话 ID 这类控制消息先存着，接回后补发，免得批准按了却没送到。
+			this.pending = [...this.pending.slice(-19), payload];
+		}
 	}
 
 	async startCamera(video: HTMLVideoElement, facingMode: 'user' | 'environment'): Promise<void> {
@@ -381,6 +591,15 @@ export class LiveVoiceSession {
 		if (this.ended) return;
 		this.ended = true;
 		this.status = 'ended';
+		this.stopHeartbeat();
+		this.clearOpenTimer();
+		this.pending = [];
+		if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+		this.reconnectTimer = null;
+		if (this.onOnline && typeof window !== 'undefined') {
+			window.removeEventListener('online', this.onOnline);
+			this.onOnline = null;
+		}
 		if (this.onVisibilityChange && typeof document !== 'undefined') {
 			document.removeEventListener('visibilitychange', this.onVisibilityChange);
 			this.onVisibilityChange = null;
@@ -389,6 +608,8 @@ export class LiveVoiceSession {
 		this.stopCamera();
 		this.captureNode?.port.close();
 		this.captureNode?.disconnect();
+		this.micSource?.disconnect();
+		this.micSource = null;
 		this.outputAnalyser?.disconnect();
 		this.outputAnalyser = null;
 		this.outputMeterBuf = null;
@@ -397,7 +618,12 @@ export class LiveVoiceSession {
 		const lock = this.wakeLock;
 		this.wakeLock = null;
 		void lock?.release().catch(() => undefined);
-		if (this.ws && this.ws.readyState <= WebSocket.OPEN) this.ws.close();
+		const ws = this.ws;
+		this.ws = null;
+		if (ws) {
+			ws.onclose = ws.onerror = ws.onmessage = null;
+			if (ws.readyState <= WebSocket.OPEN) ws.close();
+		}
 		this.callbacks.onStatus('ended');
 		this.callbacks.onEnded(reason);
 	}

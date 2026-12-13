@@ -10,16 +10,26 @@
   {"type":"audio_end"}                    静音时通知服务端冲刷语音活动检测缓冲
   {"type":"chat","chat_id"}               新对话建好后补上对话 ID
   {"type":"approval","ref","choice"}      回答 Hermes 的命令审批
+  {"type":"ping"}                         心跳（约 15 秒一次），服务器回 pong
   {"type":"stop"}
 服务器 → 浏览器（JSON）：ready / resumed / reconnecting / transcript / interrupted /
-  turn_complete / hermes / approval / approval_done / end / error
+  turn_complete / hermes / approval / approval_done / pong / end / error
+
+浏览器那条连接断了（手机切网、信号抖动）不算挂断：通话在服务器上再等
+RESUME_GRACE_SECONDS，浏览器带上 ready 里给的 resume_id 重新发 start 就接回原通话，
+断开期间的文字事件补发（声音不补）。等不到才真正结束。
+
+挂断时还没做完的 Hermes 任务不丢：服务器在后台接着等，做完把结果写回对话
+（hermes_notify.show_notification_report）。挂断后没人能批准命令，等批准的命令会被拒绝。
 """
 
 from __future__ import annotations
 
 import asyncio
+import hmac
 import json
 import logging
+import secrets
 import time
 import uuid
 from types import SimpleNamespace
@@ -48,9 +58,20 @@ RECONNECT_ATTEMPTS = 3
 RECONNECT_DELAY_SECONDS = 1.0
 HEALTHY_CONNECT_SECONDS = 10.0
 CLIENT_OUTPUT_MAX_CHARS = 20000
+# 浏览器连接断开后，通话在服务器上等它接回来的时间。
+RESUME_GRACE_SECONDS = 45
+# 断开期间攒着的文字事件（转写、Hermes、审批）最多补发这么多条。
+CLIENT_BACKLOG_MAX = 300
+# 挂断后在后台等 Hermes 任务做完的上限，以及结果写回对话时遇到对话正忙的重试。
+DETACHED_RUN_MAX_SECONDS = 3 * 3600
+DETACHED_POST_ATTEMPTS = 6
+DETACHED_POST_RETRY_SECONDS = 20.0
+DETACHED_REPORT_NOTICE = "[实时语音挂断后，Hermes 做完了交代的任务]"
 PLACEHOLDER_TITLES = {"", "New Chat", "新对话", "新聊天"}
 
 _ACTIVE: dict[str, "LiveSession"] = {}
+# 挂断后还在后台等结果的 Hermes 任务（留引用，免得被回收）。
+_DETACHED: set[asyncio.Task] = set()
 _TITLE_TASKS: dict[str, asyncio.Task] = {}
 _TITLE_RERUN: dict[str, bool] = {}
 
@@ -104,6 +125,16 @@ async def live_ws(websocket: WebSocket):
         return await _close(websocket, 4004, "服务器还没有配置 Gemini Live 密钥")
 
     previous = _ACTIVE.get(user.id)
+    resume = str(start.get("resume") or "")
+    if resume:
+        # 断线重连：同一账号、同一通话的凭证对得上，就把这条新连接接到原来的通话上。
+        if (
+            previous is not None
+            and not previous.closing
+            and hmac.compare_digest(previous.resume_id.encode(), resume.encode())
+        ):
+            return await previous.attach(websocket, start)
+        return await _close(websocket, 4410, "这次通话已经结束了（断线太久），可以重新开始")
     if previous is not None:
         await previous.end("你在另一个页面开始了新的实时语音，这里已挂断")
     session = LiveSession(websocket, user, start)
@@ -139,6 +170,15 @@ class LiveSession:
         self.approvals: dict[str, asyncio.Future] = {}
         self.client_lock = asyncio.Lock()
         self.upstream_lock = asyncio.Lock()
+        # 浏览器断线重连：凭证、断开时攒的事件、接回时的通知，以及占着新连接的那个处理函数。
+        self.resume_id = secrets.token_urlsafe(18)
+        self.client_attached = True
+        self.client_backlog: list[dict] = []
+        self.reattached = asyncio.Event()
+        self.holder: asyncio.Event | None = None
+        self.pump_task: asyncio.Task | None = None
+        # 已经在 Hermes 里开始、还没等到结果的任务：run_id → {base_url, headers, task}。
+        self.open_runs: dict[str, dict] = {}
         self.closing = False
         self.reconnects = 0
         # 每换一次上游连接加一；旧连接上的工具调用 ID 不再可靠，结果改用文字告诉模型。
@@ -150,6 +190,12 @@ class LiveSession:
 
     async def to_client(self, payload) -> None:
         if self.closing and not (isinstance(payload, dict) and payload.get("type") in ("end", "error")):
+            return
+        if not self.client_attached:
+            # 浏览器断开了：声音丢掉（接回来时已经过时），文字事件攒着等它回来补发。
+            if isinstance(payload, dict) and payload.get("type") not in ("pong", "end", "error"):
+                self.client_backlog.append(payload)
+                del self.client_backlog[:-CLIENT_BACKLOG_MAX]
             return
         try:
             async with self.client_lock:
@@ -190,6 +236,41 @@ class LiveSession:
                 await asyncio.wait_for(upstream.close(), timeout=3)
             except Exception:
                 pass
+        self._release_holder()
+
+    def _release_holder(self) -> None:
+        holder, self.holder = self.holder, None
+        if holder is not None:
+            holder.set()
+
+    async def attach(self, websocket: WebSocket, start: dict) -> None:
+        """把断线重连的新连接接到这通电话上，补发断开期间的文字事件，然后占着这条连接直到它被换掉或通话结束。"""
+        old = self.ws
+        self._release_holder()
+        holder = asyncio.Event()
+        self.holder = holder
+        self.ws = websocket
+        chat_id = str(start.get("chat_id") or "")
+        if chat_id:
+            self.chat_id = chat_id
+        backlog, self.client_backlog = self.client_backlog, []
+        self.client_attached = True
+        self.last_activity = time.monotonic()
+        await self.to_client({"type": "resumed" if self.ready else "reconnecting"})
+        for payload in backlog:
+            await self.to_client(payload)
+        self.reattached.set()
+        if old is not websocket:
+            # 旧连接可能只是半开着（手机切网时常见）：不再读它，关掉。
+            pump = self.pump_task
+            if pump is not None and not pump.done():
+                pump.cancel()
+            try:
+                await old.close()
+            except Exception:
+                pass
+        log.info("live client reattached user=%s", self.user.id)
+        await holder.wait()
 
     async def _resolve_voice(self) -> str:
         try:
@@ -267,21 +348,61 @@ class LiveSession:
                 for future in self.approvals.values():
                     future.cancel()
                 await asyncio.gather(*tasks, *self.hermes_tasks.values(), return_exceptions=True)
+                self._detach_open_runs()
                 if not self.closing:
                     await self.end("通话已结束")
+                self._release_holder()
                 log.info(
                     "live session end user=%s seconds=%d reconnects=%d",
                     self.user.id, time.monotonic() - self.started, self.reconnects,
                 )
 
     async def pump_client(self) -> None:
+        while not self.closing:
+            ws = self.ws
+            # 每条连接单独读：接回时旧连接可能半开着、读不到断开，attach() 直接取消它的读取。
+            task = asyncio.create_task(self._pump_socket(ws))
+            self.pump_task = task
+            try:
+                await asyncio.wait({task})
+            except asyncio.CancelledError:
+                task.cancel()
+                raise
+            stopped = not task.cancelled() and task.exception() is None and task.result()
+            if stopped:
+                return
+            if self.closing:
+                return
+            if self.ws is not ws:
+                # 新连接已经接上（旧的是被换下来的）：接着读新的。
+                continue
+            if not await self._await_reattach():
+                return
+
+    async def _await_reattach(self) -> bool:
+        """浏览器断开了：等它在 RESUME_GRACE_SECONDS 内带着 resume_id 回来。"""
+        self.client_attached = False
+        self.reattached = asyncio.Event()
+        self._release_holder()
+        log.info("live client dropped user=%s, waiting to resume", self.user.id)
+        try:
+            await asyncio.wait_for(self.reattached.wait(), RESUME_GRACE_SECONDS)
+        except asyncio.TimeoutError:
+            log.info("live client did not come back user=%s", self.user.id)
+            return False
+        return True
+
+    async def _pump_socket(self, ws: WebSocket) -> bool:
+        """读一条浏览器连接直到它断开。用户挂断（stop）返回 True，断开返回 False。"""
         while True:
             try:
-                message = await self.ws.receive()
+                message = await ws.receive()
             except (WebSocketDisconnect, RuntimeError):
-                return
+                return False
             if message.get("type") == "websocket.disconnect":
-                return
+                return False
+            if self.ws is not ws:
+                return False
             data = message.get("bytes")
             if data is not None:
                 if 0 < len(data) <= gl.MAX_AUDIO_FRAME_BYTES:
@@ -295,8 +416,10 @@ class LiveSession:
                 continue
             kind = event.get("type")
             if kind == "stop":
-                return
-            if kind == "video":
+                return True
+            if kind == "ping":
+                await self.to_client({"type": "pong"})
+            elif kind == "video":
                 frame = event.get("data")
                 if isinstance(frame, str) and 0 < len(frame) <= gl.MAX_VIDEO_FRAME_BYTES:
                     await self.to_upstream(gl.video_message(frame))
@@ -406,7 +529,9 @@ class LiveSession:
             self.ready = True
             self.ready_at = time.monotonic()
             await self.to_client(
-                {"type": "resumed"} if self.resumed_once else {"type": "ready", "model": gl.GEMINI_LIVE_MODEL}
+                {"type": "resumed"}
+                if self.resumed_once
+                else {"type": "ready", "model": gl.GEMINI_LIVE_MODEL, "resume_id": self.resume_id}
             )
             backlog, self.backlog = self.backlog, []
             for payload in backlog:
@@ -546,12 +671,49 @@ class LiveSession:
             asked.add(request_id)
             await self.approve(base_url, headers, run_id, event)
 
-        outcome = await _await_run_outcome(
-            base_url, headers, run_id, max_seconds=HERMES_MAX_SECONDS, on_approval=on_approval
-        )
+        # 挂断时（这个协程被取消）还留在这里的任务交给后台接着等，结果写回对话。
+        self.open_runs[run_id] = {"base_url": base_url, "headers": dict(headers), "task": task}
+        try:
+            outcome = await _await_run_outcome(
+                base_url, headers, run_id, max_seconds=HERMES_MAX_SECONDS, on_approval=on_approval
+            )
+        except asyncio.CancelledError:
+            raise
+        except BaseException:
+            self.open_runs.pop(run_id, None)
+            raise
+        if outcome.get("status") == "timeout" and self._follow_in_background(run_id):
+            raise LiveError("Hermes 还在做，等太久了先不等；做完会把结果写进这个对话")
+        self.open_runs.pop(run_id, None)
         if outcome.get("status") == "completed":
             return str(outcome.get("output") or "")
         raise LiveError(gl.run_failure_text(outcome))
+
+    def _follow_in_background(self, run_id: str) -> bool:
+        """把一个还没做完的 Hermes 任务交给后台：做完写回对话。没有保存过的对话就写不回去。"""
+        info = self.open_runs.pop(run_id, None)
+        chat_id = self.chat_id
+        if info is None or not chat_id or chat_id == "local":
+            return False
+        task = asyncio.create_task(
+            follow_detached_run(
+                self.ws.app,
+                self.user,
+                chat_id,
+                info["base_url"],
+                info["headers"],
+                run_id,
+                info["task"],
+            )
+        )
+        _DETACHED.add(task)
+        task.add_done_callback(_DETACHED.discard)
+        return True
+
+    def _detach_open_runs(self) -> None:
+        for run_id in list(self.open_runs):
+            if not self._follow_in_background(run_id):
+                log.info("live hermes run %s left in Hermes only (chat not saved)", run_id)
 
     async def approve(self, base_url: str, headers: dict, run_id: str, event: dict) -> None:
         from open_webui.utils.hermes_agent import (
@@ -603,6 +765,73 @@ class LiveSession:
         await self.to_client(
             {"type": "approval_done", "ref": ref, "choice": choice or "timeout", "accepted": accepted}
         )
+
+
+async def follow_detached_run(
+    app, user, chat_id: str, base_url: str, headers: dict, run_id: str, task: str
+) -> None:
+    """挂断后接着等一个 Hermes 任务，做完把结果写进对话（和后台任务报告同一条路）。
+
+    通话已经挂断，没人能在浮层里批准命令：等批准的命令直接拒绝，并在结果里说明。"""
+    from open_webui.utils.hermes_agent import _await_run_outcome
+    from open_webui.utils.hermes_notify import HermesNotifyError, show_notification_report
+
+    denied: list[str] = []
+
+    async def on_approval(event: dict) -> None:
+        request_id = str(event.get("request_id") or "")
+        if request_id in denied:
+            return
+        denied.append(request_id)
+        try:
+            async with aiohttp.ClientSession(trust_env=True) as http:
+                async with http.post(
+                    f"{base_url}/runs/{run_id}/approval",
+                    json={"choice": "deny", "request_id": request_id},
+                    headers=headers,
+                    ssl=AIOHTTP_CLIENT_SESSION_SSL,
+                    timeout=aiohttp.ClientTimeout(total=15),
+                ) as resp:
+                    await resp.read()
+        except (aiohttp.ClientError, asyncio.TimeoutError):
+            pass
+
+    try:
+        outcome = await _await_run_outcome(
+            base_url, headers, run_id, max_seconds=DETACHED_RUN_MAX_SECONDS, on_approval=on_approval
+        )
+    except asyncio.CancelledError:
+        raise
+    except Exception:
+        log.exception("live detached hermes run %s: waiting failed", run_id)
+        return
+    ok = outcome.get("status") == "completed"
+    output = str(outcome.get("output") or "").strip() if ok else gl.run_failure_text(outcome)
+    content = gl.detached_report(task, output, ok, denied=len(denied))
+    request = SimpleNamespace(app=app, state=SimpleNamespace())
+    for attempt in range(DETACHED_POST_ATTEMPTS):
+        try:
+            await show_notification_report(
+                request,
+                chat_id=chat_id,
+                content=content,
+                notice=DETACHED_REPORT_NOTICE,
+                source="live",
+                run_id=run_id,
+            )
+            log.info("live detached hermes run %s reported into chat %s", run_id, chat_id)
+            return
+        except HermesNotifyError as exc:
+            if exc.status_code != 409 or attempt == DETACHED_POST_ATTEMPTS - 1:
+                log.warning(
+                    "live detached hermes run %s: report not saved (%s %s)",
+                    run_id, exc.status_code, exc.detail,
+                )
+                return
+        except Exception:
+            log.exception("live detached hermes run %s: report failed", run_id)
+            return
+        await asyncio.sleep(DETACHED_POST_RETRY_SECONDS)
 
 
 def _close_note(code, reason) -> str:

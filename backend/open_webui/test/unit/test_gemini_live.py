@@ -764,3 +764,166 @@ def test_hermes_task_asks_for_approval_and_returns_output(monkeypatch, admin):
     done = next(p for p in to_client if p.get("type") == "approval_done")
     assert done["accepted"] is True and done["choice"] == "session"
     assert "批准" in to_upstream[0]["realtimeInput"]["text"]
+
+
+# ---------------------------------------------------------------- 断线重连与挂断后的 Hermes 任务
+
+
+def test_ws_resume_reattaches_to_the_same_call(app, monkeypatch):
+    def script(index, data, messages):
+        if "setup" in data:
+            yield {"setupComplete": {}}
+        elif "realtimeInput" in data and data["realtimeInput"].get("audioStreamEnd"):
+            yield {"serverContent": {"outputTranscription": {"text": "接着说"}}}
+            yield {"serverContent": {"turnComplete": True}}
+
+    fake = FakeGemini(script)
+    monkeypatch.setattr(gl, "GEMINI_LIVE_URL", fake.url)
+    try:
+        with TestClient(app) as client:
+            with client.websocket_connect("/api/v1/live/ws") as first:
+                first.send_json({"type": "start", "token": "good", "chat_id": "c1"})
+                ready, _ = _receive_until(first, "ready")
+                assert ready["resume_id"]
+                with client.websocket_connect("/api/v1/live/ws") as second:
+                    second.send_json(
+                        {"type": "start", "token": "good", "resume": ready["resume_id"], "chat_id": "c2"}
+                    )
+                    _receive_until(second, "resumed")
+                    assert live._ACTIVE["u-admin"].chat_id == "c2"
+                    second.send_json({"type": "ping"})
+                    _receive_until(second, "pong")
+                    second.send_json({"type": "audio_end"})
+                    _receive_until(second, "turn_complete")
+                    second.send_json({"type": "stop"})
+        # 接回的是同一通电话：Google 那边只连过一次。
+        assert len(fake.received) == 1
+    finally:
+        fake.stop()
+
+
+def test_ws_resume_with_unknown_id_says_the_call_is_over(app):
+    with TestClient(app) as client:
+        with client.websocket_connect("/api/v1/live/ws") as ws:
+            ws.send_json({"type": "start", "token": "good", "resume": "nope"})
+            assert "已经结束" in ws.receive_json()["message"]
+            with pytest.raises(WebSocketDisconnect) as exc:
+                ws.receive_json()
+            assert exc.value.code == 4410
+
+
+def test_text_events_wait_for_the_client_and_are_replayed_on_attach(admin):
+    class FakeClient:
+        def __init__(self):
+            self.sent = []
+            self.closed = False
+
+        async def send_json(self, payload):
+            self.sent.append(payload)
+
+        async def send_bytes(self, payload):
+            self.sent.append(payload)
+
+        async def close(self):
+            self.closed = True
+
+    async def run():
+        old = FakeClient()
+        old.app = SimpleNamespace(state=SimpleNamespace())
+        session = live.LiveSession(old, admin, {"chat_id": "c1"})
+        session.client_attached = False
+        line = {"type": "transcript", "role": "assistant", "text": "你好"}
+        await session.to_client(b"\x00\x01")
+        await session.to_client(line)
+        await session.to_client({"type": "pong"})
+        assert old.sent == [] and session.client_backlog == [line]
+
+        new = FakeClient()
+        holder = asyncio.create_task(session.attach(new, {"chat_id": "c9"}))
+        for _ in range(5):
+            await asyncio.sleep(0)
+        assert new.sent == [{"type": "reconnecting"}, line]
+        assert old.closed and session.chat_id == "c9" and session.client_attached
+        assert not holder.done()
+        session._release_holder()
+        await holder
+
+    asyncio.run(run())
+
+
+def test_hangup_hands_unfinished_hermes_runs_to_the_background(monkeypatch, admin):
+    calls = []
+
+    async def fake_follow(app, user, chat_id, base_url, headers, run_id, task):
+        calls.append((chat_id, run_id, task, base_url))
+
+    monkeypatch.setattr(live, "follow_detached_run", fake_follow)
+
+    async def run():
+        ws = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace()))
+        saved = live.LiveSession(ws, admin, {"chat_id": "chat-5"})
+        saved.open_runs = {"r7": {"base_url": "http://h/v1", "headers": {}, "task": "查日志"}}
+        saved._detach_open_runs()
+        await asyncio.gather(*list(live._DETACHED))
+        # 临时对话写不回去：只留在 Hermes 里，不起后台任务。
+        temporary = live.LiveSession(ws, admin, {"chat_id": "local"})
+        temporary.open_runs = {"r8": {"base_url": "http://h/v1", "headers": {}, "task": "x"}}
+        temporary._detach_open_runs()
+        assert temporary.open_runs == {} and not live._DETACHED
+
+    asyncio.run(run())
+    assert calls == [("chat-5", "r7", "查日志", "http://h/v1")]
+
+
+def test_detached_run_denies_pending_command_and_reports_into_chat(monkeypatch, admin):
+    from open_webui.utils import hermes_agent, hermes_notify
+
+    fake = FakeHermes()
+    monkeypatch.setattr(hermes_agent, "RECOVERY_POLL_DELAYS", (0.01,))
+    reports = []
+
+    async def fake_report(request, **kwargs):
+        reports.append(kwargs)
+        return {"status": True}
+
+    monkeypatch.setattr(hermes_notify, "show_notification_report", fake_report)
+    try:
+        asyncio.run(
+            live.follow_detached_run(
+                SimpleNamespace(state=SimpleNamespace()),
+                admin,
+                "chat-3",
+                f"http://127.0.0.1:{fake.port}/v1",
+                {"Authorization": "Bearer hk"},
+                "r1",
+                "清理临时文件",
+            )
+        )
+    finally:
+        fake.stop()
+    assert fake.approvals == [{"choice": "deny", "request_id": "q1"}]
+    report = reports[0]
+    assert report["chat_id"] == "chat-3" and report["run_id"] == "r1" and report["source"] == "live"
+    assert report["content"].startswith("**交给 Hermes：**清理临时文件")
+    assert "已清理" in report["content"] and "自动拒绝" in report["content"]
+
+
+def test_detached_report_retries_while_the_chat_is_busy(monkeypatch, admin):
+    from open_webui.utils import hermes_agent, hermes_notify
+
+    async def fake_outcome(*args, **kwargs):
+        return {"status": "completed", "output": "好了"}
+
+    attempts = []
+
+    async def busy_then_ok(request, **kwargs):
+        attempts.append(kwargs["chat_id"])
+        if len(attempts) < 3:
+            raise hermes_notify.HermesNotifyError(409, "busy")
+        return {"status": True}
+
+    monkeypatch.setattr(hermes_agent, "_await_run_outcome", fake_outcome)
+    monkeypatch.setattr(hermes_notify, "show_notification_report", busy_then_ok)
+    monkeypatch.setattr(live, "DETACHED_POST_RETRY_SECONDS", 0)
+    asyncio.run(live.follow_detached_run(None, admin, "chat-1", "http://h/v1", {}, "r2", "t"))
+    assert attempts == ["chat-1", "chat-1", "chat-1"]

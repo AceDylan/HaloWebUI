@@ -15,6 +15,7 @@ type Fake = {
 	start: Record<string, unknown>;
 	callbacks: Callbacks;
 	hangUp: ReturnType<typeof vi.fn>;
+	retryMic: ReturnType<typeof vi.fn>;
 };
 
 const sessions = vi.hoisted(() => [] as Fake[]);
@@ -30,6 +31,8 @@ vi.mock('$lib/utils/live-voice/session', () => {
 			this.callbacks.onEnded(reason);
 		});
 		setMuted = vi.fn();
+		retryMic = vi.fn(async () => true);
+		setChatId = vi.fn((chatId: string) => this.send({ type: 'chat', chat_id: chatId }));
 		stopCamera = vi.fn();
 		startCamera = vi.fn(async () => undefined);
 		constructor(_url: string, start: Record<string, unknown>, callbacks: Callbacks) {
@@ -81,6 +84,15 @@ const { tick } = await import('svelte');
 const { chatId } = await import('$lib/stores');
 type Writable<T> = import('svelte/store').Writable<T>;
 const { default: LiveVoice } = await import('./LiveVoice.svelte');
+
+// 批准卡刚弹出的 600ms 内不认点击和按键（和对话里的批准弹窗一样）。
+const waitForArming = () => new Promise((resolve) => setTimeout(resolve, 650));
+
+const pressKey = (key: string) => {
+	const event = new Event('keydown', { bubbles: true, cancelable: true }) as KeyboardEvent;
+	Object.defineProperty(event, 'key', { value: key });
+	window.dispatchEvent(event);
+};
 
 const settle = async () => {
 	for (let i = 0; i < 5; i++) {
@@ -170,7 +182,18 @@ describe('LiveVoice', () => {
 		expect(target.textContent).toContain('rm -rf /tmp/x');
 		const dock = target.querySelector('[data-testid="live-voice-approvals"]');
 		expect(dock?.textContent).toContain('后自动拒绝');
-		const allowBtn = button(target, '本对话都允许')!;
+		// 按钮顺序和对话里的批准弹窗一致：拒绝、允许一次、本对话内允许
+		expect(
+			Array.from(dock!.querySelectorAll('[data-live-approval-choice]')).map((el) =>
+				el.getAttribute('data-live-approval-choice')
+			)
+		).toEqual(['deny', 'once', 'session']);
+		const allowBtn = button(target, '本对话内允许')!;
+		allowBtn.click();
+		await settle();
+		// 刚弹出时的点击不算
+		expect(session.sent).not.toContainEqual({ type: 'approval', ref: 'r1', choice: 'session' });
+		await waitForArming();
 		allowBtn.click();
 		await settle();
 		expect(session.sent).toContainEqual({ type: 'approval', ref: 'r1', choice: 'session' });
@@ -198,6 +221,97 @@ describe('LiveVoice', () => {
 		);
 		expect(target.textContent).toContain('Hermes 后台继续处理中');
 		expect(target.textContent).not.toContain('Hermes 处理中');
+		expect(target.textContent).toContain('结果会留在 Hermes 会话里');
+	});
+
+	it('says where a detached Hermes result goes once the chat exists', async () => {
+		await settle();
+		const session = sessions[0];
+		(chatId as Writable<string>).set('chat-2');
+		session.callbacks.onStatus('listening');
+		session.callbacks.onEvent({ type: 'hermes', id: 'j1', state: 'running', task: '导出日志' });
+		await settle();
+		expect(target.textContent).toContain('挂断后它会继续做完，结果会写回这个对话');
+		const card = target.querySelector('[data-testid="live-voice-job"]')!;
+		expect(card.className).toContain('sc-row-live');
+		expect(card.querySelector('.sc-edge')).toBeTruthy();
+		session.callbacks.onEnded('网络断开太久，通话已结束');
+		await settle();
+		expect(target.textContent).toContain('Hermes 做完后会把结果写进这个对话');
+		expect(target.querySelector('[data-testid="live-voice-job"]')!.className).not.toContain('sc-row-live');
+	});
+
+	it('colours the sigil and status dot by state', async () => {
+		await settle();
+		const session = sessions[0];
+		const sigil = () => target.querySelector('[data-testid="live-voice-sigil"]')!;
+		expect(target.querySelector('[role="dialog"]')!.className).toContain('halo-modal');
+		session.callbacks.onStatus('connecting');
+		await settle();
+		expect(sigil().getAttribute('data-tone')).toBe('wait');
+		session.callbacks.onStatus('listening');
+		await settle();
+		expect(sigil().getAttribute('data-tone')).toBe('listening');
+		expect(sigil().getAttribute('data-state')).toBe('live');
+		session.callbacks.onStatus('speaking');
+		await settle();
+		expect(sigil().getAttribute('data-tone')).toBe('speaking');
+		expect(target.querySelector('[data-testid="live-voice-status-dot"]')!.getAttribute('data-tone')).toBe(
+			'speaking'
+		);
+	});
+
+	it('shows a lost microphone and retries it from the mic button', async () => {
+		await settle();
+		const session = sessions[0];
+		session.callbacks.onStatus('listening');
+		session.callbacks.onEvent({ type: 'mic', state: 'lost' });
+		await settle();
+		expect(target.textContent).toContain('麦克风断开了，点麦克风重试');
+		expect(target.querySelector('[data-testid="live-voice-sigil"]')!.getAttribute('data-state')).toBe(
+			'failed'
+		);
+		button(target, '重新连接麦克风')!.click();
+		await settle();
+		expect(session.retryMic).toHaveBeenCalled();
+		session.callbacks.onEvent({ type: 'mic', state: 'ok' });
+		await settle();
+		expect(target.textContent).toContain('在听，直接说');
+	});
+
+	it('denies the oldest approval on Esc instead of hanging up', async () => {
+		await settle();
+		const session = sessions[0];
+		session.callbacks.onStatus('listening');
+		session.callbacks.onEvent({ type: 'approval', ref: 'r1', description: '', command: 'ls', choices: ['once', 'deny'] });
+		session.callbacks.onEvent({ type: 'approval', ref: 'r2', description: '', command: 'pwd', choices: ['once', 'deny'] });
+		await settle();
+		pressKey('Escape');
+		await settle();
+		expect(session.sent).toEqual([]);
+		await waitForArming();
+		pressKey('Escape');
+		await settle();
+		expect(session.sent).toContainEqual({ type: 'approval', ref: 'r1', choice: 'deny' });
+		expect(session.sent).not.toContainEqual({ type: 'approval', ref: 'r2', choice: 'deny' });
+		expect(session.hangUp).not.toHaveBeenCalled();
+	});
+
+	it('warns before hanging up over a pending approval', async () => {
+		await settle();
+		const session = sessions[0];
+		session.callbacks.onStatus('listening');
+		session.callbacks.onEvent({ type: 'approval', ref: 'r1', description: '', command: 'ls', choices: ['once', 'deny'] });
+		await settle();
+		button(target, '挂断')!.click();
+		await settle();
+		expect(session.hangUp).not.toHaveBeenCalled();
+		expect(target.querySelector('[data-testid="live-voice-hangup-warning"]')?.textContent).toContain(
+			'还有 1 条命令等你批准'
+		);
+		button(target, '挂断')!.click();
+		await settle();
+		expect(session.hangUp).toHaveBeenCalled();
 	});
 
 	it('ensures chat creation on first transcript and separates barge-in turns', async () => {

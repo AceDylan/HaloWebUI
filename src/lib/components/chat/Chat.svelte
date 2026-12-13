@@ -5353,10 +5353,22 @@
 		}).catch(() => undefined);
 	};
 
+	const LIVE_VOICE_MODEL_ID = 'gemini-live';
+
 	const appendLiveTurn = async ({ user, assistant }: { user: string; assistant: string }) => {
 		const messages = [];
 		if (user) messages.push({ role: 'user', content: user });
-		if (assistant) messages.push({ role: 'assistant', content: assistant, modelName: 'Gemini Live' });
+		// 实时语音的回复是 Gemini Live 说的，不记成对话里选中的模型（否则看起来像那个模型答的，
+		// 「继续」「重新生成」也会拿它去接）。liveVoice 标记给重新生成、继续用。
+		if (assistant)
+			messages.push({
+				role: 'assistant',
+				content: assistant,
+				model: LIVE_VOICE_MODEL_ID,
+				modelName: 'Gemini Live',
+				model_ref: undefined,
+				liveVoice: true
+			});
 		if (!messages.length) return;
 		if (liveChatInitPromise) await liveChatInitPromise;
 		await addMessages({
@@ -7129,6 +7141,20 @@
 						modelId: options.modelId,
 						modelIdx: message.modelIdx ?? 0
 					});
+				} else if (message?.liveVoice === true) {
+					// 实时语音的回复没法再「用 Gemini Live 打字重答」：用对话当前选中的模型重答这一问。
+					const currentModelId =
+						atSelectedModel !== undefined
+							? getModelSelectionId(atSelectedModel)
+							: (selectedModels ?? []).map((modelId) => `${modelId ?? ''}`.trim()).find(Boolean);
+					if (!currentModelId) {
+						toast.error('先在上方选一个模型，再重新生成这条实时语音的回复');
+						return;
+					}
+					await sendPrompt(history, userPrompt, userMessage.id, {
+						modelId: currentModelId,
+						modelIdx: 0
+					});
 				} else if (message?.discussion?.enabled === true) {
 					const currentModelIds =
 						atSelectedModel !== undefined
@@ -7164,6 +7190,10 @@
 	const continueResponse = async () => {
 		const _chatId = $chatId;
 
+		if (history.currentId && history.messages[history.currentId]?.liveVoice === true) {
+			toast.info('实时语音的回复不能接着写，可以直接打字追问');
+			return;
+		}
 		if (history.currentId && history.messages[history.currentId].done == true) {
 			const responseMessage = history.messages[history.currentId];
 			const responseModelIndex = getMessageModelIndex(responseMessage);

@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { formatHours, formatTokens, formatUsd, summarizeRuns, tokensTitle } from './runner-stats';
+import {
+	formatHours,
+	formatTokens,
+	formatUsd,
+	projectLabels,
+	sortedProjectKeys,
+	summarizeRuns,
+	tokensTitle
+} from './runner-stats';
 
 const now = new Date(2026, 9, 9, 20, 0, 0).getTime() / 1000;
 const run = (patch: object) => ({
@@ -71,7 +79,9 @@ describe('summarizeRuns', () => {
 			['codex', 1, 0],
 			['agy', 1, 0]
 		]);
-		expect(s.byProject.map((g) => g.key)).toEqual(['HaloWebUI', '（不在项目里）']);
+		// An older Hermes sends neither project_root nor project_bucket.
+		expect(s.byProject.map((g) => g.key)).toEqual(['project:HaloWebUI', 'bucket:none']);
+		expect([...projectLabels(runs as any).values()]).toEqual(['HaloWebUI', '（不在项目里）']);
 		expect(s.daily).toHaveLength(7);
 		expect(s.daily.at(-1)).toMatchObject({ day: '2026-10-09', runs: 3, cost: 2 });
 		expect(s.daily.at(-3)).toMatchObject({ day: '2026-10-07', runs: 1, cost: 1 });
@@ -121,5 +131,30 @@ describe('summarizeRuns', () => {
 			now
 		);
 		expect(stats.total).toMatchObject({ failed: 1, quota: 1 });
+	});
+	it('groups projects by directory, names buckets and keeps same-named repositories apart', () => {
+		const runs = [
+			run({ project: 'web', project_root: '/root/work/web' }),
+			run({ project: 'web', project_root: '/opt/web' }),
+			run({ project: 'HaloWebUI', project_root: '/root/HaloWebUI' }),
+			run({ project: '', project_root: '', project_bucket: 'home' }),
+			run({ project: '', project_root: '', project_bucket: 'team' })
+		];
+		const labels = projectLabels(runs as any);
+		expect(Object.fromEntries(labels)).toEqual({
+			'/root/work/web': 'web（/root/work）',
+			'/opt/web': 'web（/opt）',
+			'/root/HaloWebUI': 'HaloWebUI',
+			'bucket:home': '主目录（运维/日常）',
+			'bucket:team': '协作台临时目录'
+		});
+		expect(sortedProjectKeys(labels)).toEqual([
+			'/root/HaloWebUI',
+			'/opt/web',
+			'/root/work/web',
+			'bucket:team',
+			'bucket:home'
+		]);
+		expect(summarizeRuns(runs as any, 7, now).byProject).toHaveLength(5);
 	});
 });

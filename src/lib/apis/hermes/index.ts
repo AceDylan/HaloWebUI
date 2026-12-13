@@ -710,7 +710,14 @@ export type RunnerRun = {
 	tool_calls: number | null;
 	model: string;
 	cwd: string;
+	/** project name ('' outside a project) */
 	project: string;
+	/** the project's directory; '' outside a project or from an older Hermes */
+	project_root?: string;
+	/** where a run outside any project ran: home | temp | team | other */
+	project_bucket?: string;
+	/** how it was decided: git | registry | team | folder | task | home | temp | other */
+	project_source?: string;
 	origin: string;
 	parent_run: string;
 	title: string;

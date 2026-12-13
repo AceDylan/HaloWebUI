@@ -47,6 +47,47 @@ export const STATUS_LABEL: Record<string, string> = {
 	quota_blocked: '额度不足'
 };
 
+/** Runs outside any project, by where they ran (Hermes run_projects.py). */
+export const PROJECT_BUCKET_LABEL: Record<string, string> = {
+	home: '主目录（运维/日常）',
+	temp: '临时目录',
+	team: '协作台临时目录',
+	other: '其他目录'
+};
+const NO_PROJECT = '（不在项目里）';
+
+/** One key per project directory (two same-named repositories stay apart), else per bucket. */
+export const projectKey = (run: RunnerRun) =>
+	run.project_root ||
+	(run.project ? `project:${run.project}` : `bucket:${run.project_bucket || 'none'}`);
+
+/** Display names per project key; a name shared by different directories gets its parent. */
+export const projectLabels = (runs: RunnerRun[]) => {
+	const labels = new Map<string, string>();
+	for (const run of runs) {
+		const key = projectKey(run);
+		if (!labels.has(key)) {
+			labels.set(key, run.project || PROJECT_BUCKET_LABEL[run.project_bucket ?? ''] || NO_PROJECT);
+		}
+	}
+	const seen = new Map<string, number>();
+	for (const label of labels.values()) seen.set(label, (seen.get(label) ?? 0) + 1);
+	for (const [key, label] of labels) {
+		if ((seen.get(label) ?? 0) > 1 && key.startsWith('/')) {
+			labels.set(key, `${label}（${key.slice(0, key.lastIndexOf('/')) || '/'}）`);
+		}
+	}
+	return labels;
+};
+
+/** Project keys for a filter list: projects by name, then the buckets. */
+export const sortedProjectKeys = (labels: Map<string, string>) =>
+	[...labels.keys()].sort(
+		(a, b) =>
+			Number(a.startsWith('bucket:')) - Number(b.startsWith('bucket:')) ||
+			labels.get(a)!.localeCompare(labels.get(b)!, 'zh-CN')
+	);
+
 export const runTokens = (run: RunnerRun) =>
 	run.tokens
 		? run.tokens.input +
@@ -130,7 +171,7 @@ export const summarizeRuns = (runs: RunnerRun[], days: number, now = Date.now() 
 	return {
 		total,
 		byRunner: groupBy(runs, (run) => run.agent),
-		byProject: groupBy(runs, (run) => run.project || '（不在项目里）'),
+		byProject: groupBy(runs, projectKey),
 		daily
 	};
 };

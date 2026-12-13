@@ -20,6 +20,9 @@
 		runnerName,
 		isFailed,
 		isQuotaStop,
+		projectKey,
+		projectLabels,
+		sortedProjectKeys,
 		STATUS_LABEL
 	} from '$lib/utils/runner-stats';
 
@@ -82,7 +85,7 @@
 	$: if (mounted && days) load(days);
 	$: filtered = runs.filter(
 		(run) =>
-			(runner === ALL || run.agent === runner) && (project === ALL || run.project === project)
+			(runner === ALL || run.agent === runner) && (project === ALL || projectKey(run) === project)
 	);
 	$: summary = summarizeRuns(filtered, loadedDays || Math.min(days, 90));
 	$: maxCost = Math.max(...summary.daily.map((day) => day.cost), 0.01);
@@ -95,11 +98,12 @@
 			.sort()
 			.map((key) => ({ value: key, label: runnerName(key) }))
 	];
+	// Every project (and bucket) the runs name: new ones show up on their own.
+	$: labels = projectLabels(runs);
+	$: projectName = (key: string) => labels.get(key) ?? key;
 	$: projectOptions = [
 		{ value: ALL, label: '全部项目' },
-		...[...new Set(runs.map((run) => run.project).filter(Boolean))]
-			.sort()
-			.map((name) => ({ value: name, label: name }))
+		...sortedProjectKeys(labels).map((key) => ({ value: key, label: projectName(key) }))
 	];
 	$: cards = [
 		{ icon: ListChecks, value: summary.total.runs, label: '任务数' },
@@ -109,7 +113,7 @@
 	];
 	$: groups = [
 		{ title: '按执行器', rows: summary.byRunner, name: runnerName },
-		{ title: '按项目', rows: summary.byProject, name: (key: string) => key }
+		{ title: '按项目', rows: summary.byProject, name: projectName }
 	];
 	$: hovered = hoveredDay === null ? null : summary.daily[hoveredDay];
 </script>
@@ -315,7 +319,7 @@
 										<td class="max-w-[12rem] px-4 py-2.5">
 											<div
 												class="truncate font-medium text-gray-800 dark:text-gray-200"
-												title={row.key}
+												title={row.key.startsWith('/') ? row.key : group.name(row.key)}
 											>
 												{group.name(row.key)}
 											</div>
@@ -388,7 +392,7 @@
 										{run.title || run.run_id}
 									</div>
 									<div class="mt-0.5 truncate text-xs text-gray-400 dark:text-gray-500">
-										{run.project || '（不在项目里）'} · {runTime(run.started_at)} · {run.model ||
+										{projectName(projectKey(run))} · {runTime(run.started_at)} · {run.model ||
 											'模型未知'}
 									</div>
 								</td>

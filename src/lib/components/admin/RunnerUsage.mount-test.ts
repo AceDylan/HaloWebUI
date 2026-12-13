@@ -43,7 +43,7 @@ afterEach(() => {
 });
 
 describe('runner usage page', () => {
-	it('shows per-run metrics, quota warnings and a daily table; changing days reloads', async () => {
+	it('shows per-run metrics and a daily table without quota cards; changing days reloads', async () => {
 		api.getRunnerStats.mockImplementation(async (_token: string, days: number) => ({
 			days,
 			runs: [
@@ -70,10 +70,10 @@ describe('runner usage page', () => {
 		}));
 		await mount();
 		expect(target.textContent).toContain('订阅实际账单另计');
-		const quotaAlert = target.querySelector('[role="alert"]');
-		expect(quotaAlert.textContent).toContain('剩余 6%');
-		expect(quotaAlert.textContent).toContain('已用 94%');
-		expect(quotaAlert.textContent).toContain('额度即将用完');
+		// Quotas live only in the sidebar 官方额度 modal; this page never repeats them.
+		expect(target.querySelector('[data-halo-runner-quota]')).toBeFalsy();
+		expect(target.querySelector('[role="alert"]')).toBeFalsy();
+		expect(target.textContent).not.toContain('剩余 6%');
 		expect(target.querySelector('[data-halo-runner-rows]').textContent).toContain('$2.00');
 		expect(target.textContent).toContain('1 次费用缺失');
 		// codex reports tokens only: Hermes' estimate is marked ≈ and explains itself
@@ -96,97 +96,6 @@ describe('runner usage page', () => {
 		app.$set({ days: 30 });
 		await sleep();
 		expect(api.getRunnerStats.mock.calls.at(-1)[1]).toBe(30);
-	});
-	it('shows offiagy Gemini 5-hour window before Weekly Limit Remaining and hides Claude/GPT windows', async () => {
-		const now = Date.now() / 1000;
-		api.getRunnerStats.mockResolvedValue({
-			days: 7,
-			runs: [run('offiagy')],
-			quota: {
-				runner: 'officlaude',
-				available: false,
-				checked_at: now,
-				windows: [],
-				notice: '暂时无法获取官方 Claude的实时额度'
-			},
-			quotas: [
-				{
-					runner: 'officlaude',
-					available: false,
-					checked_at: now,
-					windows: [],
-					notice: '暂时无法获取官方 Claude的实时额度'
-				},
-				{
-					runner: 'offiagy',
-					label: 'offiagy',
-					available: true,
-					checked_at: now,
-					windows: [
-						{ key: 'five_hour', label: 'Claude/GPT 5 小时', utilization: 12, resets_at: null },
-						{ key: 'seven_day', label: 'Claude/GPT 每周', utilization: 3, resets_at: null },
-						{ key: 'gemini_weekly', label: 'Gemini 每周（Weekly Limit）', utilization: 5, resets_at: null },
-						{ key: 'gemini_five_hour', label: 'Gemini 5 小时', utilization: 12, resets_at: null },
-						{ key: 'argon_weekly', label: 'Argon 每周', utilization: 2, resets_at: null },
-						{ key: 'argon_five_hour', label: 'Argon 5 小时', utilization: 8, resets_at: null }
-					]
-				}
-			]
-		});
-		await mount();
-		const card = target.querySelector('[data-halo-runner-quota="offiagy"]');
-		expect(card.textContent).toContain('offiagy（AGY · Google 账号）Gemini 额度');
-		expect(card.textContent).toContain('Gemini 每周（Weekly Limit）');
-		expect(card.textContent).toContain('剩余 95%');
-		expect(card.textContent).toContain('剩余 88%');
-		expect(card.textContent).not.toContain('Claude/GPT');
-		const keys = Array.from(card.querySelectorAll('[data-halo-quota-window]')).map((el: any) =>
-			el.getAttribute('data-halo-quota-window')
-		);
-		expect(keys).toEqual(['gemini_five_hour', 'gemini_weekly', 'argon_five_hour', 'argon_weekly']);
-		expect(target.querySelector('[data-halo-runner-quota="officlaude"]')).toBeFalsy();
-		expect(target.textContent).toContain('暂时无法获取官方 Claude的实时额度');
-		api.getRunnerStats.mockReset();
-	});
-	it('shows Hermes logged-in Codex OAuth quota card with plan and banked resets', async () => {
-		const now = Date.now() / 1000;
-		api.getRunnerStats.mockResolvedValue({
-			days: 7,
-			runs: [run('codex')],
-			quota: {
-				runner: 'officlaude',
-				available: true,
-				checked_at: now,
-				windows: [{ key: 'five_hour', label: '5 小时', utilization: 20, resets_at: null }]
-			},
-			quotas: [
-				{
-					runner: 'officlaude',
-					available: true,
-					checked_at: now,
-					windows: [{ key: 'five_hour', label: '5 小时', utilization: 20, resets_at: null }]
-				},
-				{
-					runner: 'openai-codex',
-					label: 'Hermes Codex',
-					plan: 'Plus',
-					banked_resets: 2,
-					available: true,
-					checked_at: now,
-					windows: [{ key: 'weekly', label: '每周', utilization: 83, resets_at: '2026-11-26T03:04:25+00:00' }]
-				}
-			]
-		});
-		await mount();
-		const codexCard = target.querySelector('[data-halo-runner-quota="openai-codex"]');
-		expect(codexCard).toBeTruthy();
-		expect(codexCard.textContent).toContain('Codex（Hermes 已登录 · Plus）额度');
-		expect(codexCard.textContent).toContain('备用重置 2 次');
-		expect(codexCard.textContent).toContain('每周');
-		expect(codexCard.textContent).toContain('剩余 17%');
-		expect(codexCard.textContent).toContain('已用 83%');
-		expect(codexCard.querySelector('[data-halo-quota-window="weekly"]')).toBeTruthy();
-		expect(target.querySelector('[data-halo-runner-quota="officlaude"]')).toBeTruthy();
 	});
 	it('keeps the latest range when an older request finishes later and shows retryable errors', async () => {
 		let finishOld: (value: any) => void = () => {};

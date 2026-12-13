@@ -9,7 +9,7 @@
 		ChevronLeft,
 		ChevronRight
 	} from 'lucide-svelte';
-	import { getRunnerStats, type RunnerRun, type RunnerQuota } from '$lib/apis/hermes';
+	import { getRunnerStats, type RunnerRun } from '$lib/apis/hermes';
 	import HaloSelect from '$lib/components/common/HaloSelect.svelte';
 	import {
 		summarizeRuns,
@@ -26,8 +26,6 @@
 	export let days = 30;
 	let loadedDays = 0;
 	let runs: RunnerRun[] = [];
-	/** One card per official account (官方 Claude, offiagy, Hermes Codex); older Hermes sends only `quota`. */
-	let quotas: RunnerQuota[] = [];
 	let loading = true;
 	let error = '';
 	const ALL = '__all';
@@ -57,41 +55,6 @@
 			: `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${time}`;
 	};
 	const runTime = (ts: number) => shortTime(new Date(ts * 1000));
-	const resetTime = (value: string | null) => (value ? shortTime(new Date(value)) : '时间未知');
-	const quotaTitle = (q: RunnerQuota) => {
-		if (q.runner === 'offiagy') return 'offiagy（AGY · Google 账号）Gemini 额度';
-		if (q.runner === 'openai-codex') {
-			return q.plan ? `Codex（Hermes 已登录 · ${q.plan}）额度` : 'Codex（Hermes 已登录）额度';
-		}
-		return '官方 Claude 订阅额度';
-	};
-	const quotaWindows = (q: RunnerQuota) => {
-		if (q.runner !== 'offiagy') return q.windows;
-		// offiagy only tracks Gemini windows (5-hour first, Weekly Limit Remaining after); never show Claude/GPT.
-		const filtered = q.windows.filter(
-			(w) =>
-				!/claude|gpt/i.test(`${w.key} ${w.label}`) &&
-				w.key !== 'five_hour' &&
-				w.key !== 'seven_day'
-		);
-		const rank = (w: RunnerQuota['windows'][number]) =>
-			w.key === 'gemini_five_hour' || w.key === 'gemini'
-				? 0
-				: w.key === 'gemini_weekly'
-					? 1
-					: /five_hour|5\s*小时/i.test(`${w.key} ${w.label}`)
-						? 2
-						: /weekly|每周/i.test(`${w.key} ${w.label}`)
-							? 3
-							: 4;
-		return [...filtered].sort((a, b) => rank(a) - rank(b));
-	};
-	const remainingTone = (rem: number) =>
-		rem <= 0
-			? 'bg-red-500 dark:bg-red-400'
-			: rem <= 10
-				? 'bg-amber-400 dark:bg-amber-500'
-				: 'bg-cyan-500 dark:bg-cyan-400';
 
 	const load = async (windowDays = days) => {
 		const id = ++requestId;
@@ -101,7 +64,6 @@
 			const data = await getRunnerStats(localStorage.token, Math.min(windowDays, 90));
 			if (id !== requestId) return;
 			runs = data.runs;
-			quotas = data.quotas ?? (data.quota ? [data.quota] : []);
 			loadedDays = data.days;
 			page = 0;
 		} catch (err) {
@@ -183,87 +145,6 @@
 			<RefreshCw class="size-4 {loading ? 'animate-spin' : ''}" strokeWidth={2} />
 		</button>
 	</div>
-
-	{#each quotas.filter((q) => q.available && quotaWindows(q).length > 0) as quota (quota.runner ?? 'officlaude')}
-		{@const windows = quotaWindows(quota)}
-		{@const isOffiagy = quota.runner === 'offiagy'}
-		<section class="{card} p-4" data-halo-runner-quota={quota.runner ?? 'officlaude'}>
-			<div class="flex flex-wrap items-baseline justify-between gap-2">
-				<h3 class="text-xsm font-medium text-gray-500 dark:text-gray-400">
-					{quotaTitle(quota)}
-				</h3>
-				<div class="flex items-center gap-2 text-2xs tabular-nums text-gray-400 dark:text-gray-500">
-					{#if quota.banked_resets && quota.banked_resets > 0}
-						<span
-							class="rounded-full bg-cyan-500/10 px-2 py-0.5 font-medium text-cyan-700 dark:bg-cyan-400/15 dark:text-cyan-300"
-							data-halo-quota-banked-resets
-							>备用重置 {quota.banked_resets} 次</span
-						>
-					{/if}
-					<span>查询于 {runTime(quota.checked_at)}</span>
-				</div>
-			</div>
-			<div class="mt-3 grid gap-4 {windows.length > 2 ? 'sm:grid-cols-3' : windows.length === 1 ? 'sm:grid-cols-1' : 'sm:grid-cols-2'}">
-				{#each windows as window}
-					{@const pct = Math.max(0, Math.min(100, Math.round(window.utilization)))}
-					{@const rem = Math.max(0, Math.min(100, 100 - pct))}
-					{@const isPrimary = isOffiagy && window.key === 'gemini_weekly'}
-					<div
-						role={rem <= 10 ? 'alert' : undefined}
-						class={isPrimary
-							? 'rounded-xl border border-cyan-500/25 bg-cyan-500/[0.04] p-3 dark:border-cyan-400/25 dark:bg-cyan-400/[0.06]'
-							: 'rounded-xl border border-gray-100/80 bg-gray-50/40 p-3 dark:border-white/[0.06] dark:bg-white/[0.02]'}
-						data-halo-quota-window={window.key}
-					>
-						<div class="flex items-baseline justify-between gap-2 text-sm">
-							<span class="flex min-w-0 items-center gap-1.5 text-gray-700 dark:text-gray-200">
-								<span class="truncate font-medium">{window.label}</span>
-								{#if isPrimary}
-									<span class="shrink-0 rounded-full bg-cyan-500/15 px-1.5 py-0.5 text-2xs font-medium text-cyan-700 dark:bg-cyan-400/15 dark:text-cyan-300"
-										>主要</span
-									>
-								{/if}
-							</span>
-							<span
-								class="shrink-0 font-display font-semibold tabular-nums {rem <= 0
-									? 'text-red-600 dark:text-red-400'
-									: rem <= 10
-										? 'text-amber-600 dark:text-amber-400'
-										: isPrimary
-											? 'text-cyan-700 dark:text-cyan-300'
-											: 'text-gray-900 dark:text-gray-100'}">剩余 {rem}%</span
-							>
-						</div>
-						<div class="mt-1.5 h-1.5 overflow-hidden rounded-full bg-gray-100 dark:bg-zinc-800">
-							<div
-								class="h-full rounded-full transition-all duration-300 {remainingTone(rem)}"
-								style="width: {rem}%"
-							></div>
-						</div>
-						<div class="mt-1 text-xs text-gray-400 dark:text-gray-500">
-							{resetTime(window.resets_at)} 重置 · 已用 {pct}%{#if rem <= 0}<span
-									class="text-red-600 dark:text-red-400"
-								>
-									· 额度已用完</span
-								>{:else if rem <= 10}<span class="text-amber-600 dark:text-amber-400">
-									· 额度即将用完</span
-								>{/if}
-						</div>
-					</div>
-				{/each}
-			</div>
-		</section>
-	{/each}
-	{#if !loading && !error}
-		{#each quotas.filter((q) => !q.available) as quota (quota.runner ?? 'officlaude')}
-			<p class="text-xs text-gray-400 dark:text-gray-500">
-				{quota.notice || `${quotaTitle(quota)}暂时无法获取。`}
-			</p>
-		{/each}
-		{#if quotas.length === 0}
-			<p class="text-xs text-gray-400 dark:text-gray-500">当前执行器未提供实时订阅额度。</p>
-		{/if}
-	{/if}
 
 	{#if loading && runs.length === 0}
 		<p class="py-10 text-center text-sm text-gray-400" role="status">正在读取后台任务…</p>

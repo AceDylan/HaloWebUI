@@ -69,8 +69,7 @@ export const addNewMemory = async (token: string, content: string) => {
 			authorization: `Bearer ${token}`
 		},
 		body: JSON.stringify({
-			content: content,
-			...(modelId ? { model_id: modelId } : {})
+			content: content
 		})
 	})
 		.then(async (res) => {
@@ -166,7 +165,8 @@ export const queryMemory = async (token: string, content: string, modelId?: stri
 			authorization: `Bearer ${token}`
 		},
 		body: JSON.stringify({
-			content: content
+			content: content,
+			...(modelId ? { model_id: modelId } : {})
 		})
 	})
 		.then(async (res) => {

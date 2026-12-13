@@ -54,6 +54,7 @@
 		socket,
 		showControls,
 		showCallOverlay,
+		showLiveVoice,
 		currentChatPage,
 		temporaryChatEnabled,
 		mobile,
@@ -268,6 +269,8 @@
 	import Messages from '$lib/components/chat/Messages.svelte';
 	import Navbar from '$lib/components/chat/Navbar.svelte';
 	import ChatControls from './ChatControls.svelte';
+	import LiveVoice from './LiveVoice.svelte';
+	import { stripNonSpoken } from '$lib/utils/speech-text';
 	import EventConfirmDialog from '../common/ConfirmDialog.svelte';
 	import BackgroundRunnerBanner from './BackgroundRunnerBanner.svelte';
 	import AssistantVersionNotice from './AssistantVersionNotice.svelte';
@@ -4054,6 +4057,7 @@
 		// load its history before this older initialization resumed and erased it.
 		showControls.set(false);
 		showCallOverlay.set(false);
+		showLiveVoice.set(false);
 		showOverview.set(false);
 		showArtifacts.set(false);
 
@@ -5247,6 +5251,8 @@
 
 	const addMessages = async ({ modelId, parentId, messages }) => {
 		const model = getModelById(modelId);
+		// 新对话还没建：第一次写入要先建对话（实时语音可能从空白新对话开始）。
+		const startsChat = createMessagesList(history, history.currentId).length === 0;
 
 		let parentMessage = history.messages[parentId];
 		let currentParentId = parentMessage ? parentMessage.id : null;
@@ -5302,11 +5308,33 @@
 			scrollToBottom();
 		}
 
-		if (messages.length === 0) {
+		if (startsChat) {
 			await initChatHandler(history);
 		} else {
 			await saveChatHandler($chatId, history);
 		}
+	};
+
+	// 实时语音（Gemini Live）：通话前的文字给模型当上下文，每说完一轮写进当前对话。
+	const liveVoiceContext = () =>
+		(createMessagesList(history, history.currentId) as { role: string; content: unknown }[])
+			.filter((message) => message.role === 'user' || message.role === 'assistant')
+			.map((message) => ({
+				role: message.role,
+				content: typeof message.content === 'string' ? stripNonSpoken(message.content) : ''
+			}))
+			.filter((message) => message.content.trim());
+
+	const appendLiveTurn = async ({ user, assistant }: { user: string; assistant: string }) => {
+		const messages = [];
+		if (user) messages.push({ role: 'user', content: user });
+		if (assistant) messages.push({ role: 'assistant', content: assistant, modelName: 'Gemini Live' });
+		if (!messages.length) return;
+		await addMessages({
+			modelId: selectedModels.find(Boolean) ?? '',
+			parentId: history.currentId,
+			messages
+		});
 	};
 
 	const consumeGeminiImageDelta = (
@@ -7674,3 +7702,11 @@
 		</div>
 	{/if}
 </div>
+
+{#if $showLiveVoice}
+	<LiveVoice
+		getContext={liveVoiceContext}
+		onTurn={appendLiveTurn}
+		onClose={() => showLiveVoice.set(false)}
+	/>
+{/if}

@@ -86,6 +86,7 @@ const page = (href: string, overrides: Record<string, any> = {}) => {
 		chatTitle: noopStore(),
 		showControls: noopStore(),
 		showCallOverlay: noopStore(),
+		showLiveVoice: noopStore(),
 		showOverview: noopStore(),
 		showArtifacts: noopStore(),
 		expandedSelectionThreadId: noopStore(),

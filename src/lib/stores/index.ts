@@ -211,6 +211,8 @@ export const bookmarksState: Writable<'unknown' | 'some' | 'none'> = writable('u
 export const showCommandPalette = writable(false);
 export const showArtifacts = writable(false);
 export const showCallOverlay = writable(false);
+// 实时语音（Gemini Live）浮层：输入框的实时语音按钮打开，Chat.svelte 挂载 LiveVoice。
+export const showLiveVoice = writable(false);
 export const artifactAutoOpenDismissedMessageId: Writable<string | null> = writable(null);
 export const artifactPreviewTarget: Writable<{
 	messageId?: string;
@@ -529,6 +531,8 @@ export type Config = {
 		enable_community_sharing: boolean;
 		enable_autocomplete_generation: boolean;
 		enable_tags_generation?: boolean;
+		// 实时语音（Gemini Live）：服务器配了 GEMINI_LIVE_API_KEY 才为 true
+		enable_live_voice?: boolean;
 	};
 	oauth: {
 		providers: {

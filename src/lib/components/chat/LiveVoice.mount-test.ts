@@ -1,0 +1,201 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { installDominoDom } from '$lib/test-support/domino-dom';
+
+installDominoDom();
+
+type Callbacks = {
+	onStatus: (status: string) => void;
+	onEvent: (event: Record<string, unknown>) => void;
+	onLevel: (input: number, output: number) => void;
+	onEnded: (reason: string) => void;
+};
+
+type Fake = {
+	sent: Record<string, unknown>[];
+	start: Record<string, unknown>;
+	callbacks: Callbacks;
+	hangUp: ReturnType<typeof vi.fn>;
+};
+
+const sessions = vi.hoisted(() => [] as Fake[]);
+const openError = vi.hoisted(() => ({ value: null as null | { name: string } }));
+
+vi.mock('$lib/utils/live-voice/session', () => {
+	class FakeSession {
+		sent: Record<string, unknown>[] = [];
+		start: Record<string, unknown>;
+		callbacks: Callbacks;
+		hangUp = vi.fn((reason = '') => {
+			this.callbacks.onStatus('ended');
+			this.callbacks.onEnded(reason);
+		});
+		setMuted = vi.fn();
+		stopCamera = vi.fn();
+		startCamera = vi.fn(async () => undefined);
+		constructor(_url: string, start: Record<string, unknown>, callbacks: Callbacks) {
+			this.start = start;
+			this.callbacks = callbacks;
+			sessions.push(this);
+		}
+		async open() {
+			if (openError.value) throw openError.value;
+		}
+		send(payload: Record<string, unknown>) {
+			this.sent.push(payload);
+		}
+	}
+	return { LiveVoiceSession: FakeSession, liveSocketUrl: () => 'ws://test/api/v1/live/ws' };
+});
+vi.mock('svelte-sonner', () => ({ toast: { error: vi.fn(), warning: vi.fn() } }));
+vi.mock('$lib/stores', async () => {
+	const { writable } = await import('svelte/store');
+	return { chatId: writable('') };
+});
+vi.mock('lucide-svelte', async () => {
+	const { default: PassThrough } = await import('$lib/test-support/PassThrough.svelte');
+	return {
+		AudioLines: PassThrough,
+		LoaderCircle: PassThrough,
+		Mic: PassThrough,
+		MicOff: PassThrough,
+		PhoneOff: PassThrough,
+		SwitchCamera: PassThrough,
+		Video: PassThrough,
+		VideoOff: PassThrough
+	};
+});
+
+const { tick } = await import('svelte');
+const { chatId } = await import('$lib/stores');
+type Writable<T> = import('svelte/store').Writable<T>;
+const { default: LiveVoice } = await import('./LiveVoice.svelte');
+
+const settle = async () => {
+	for (let i = 0; i < 5; i++) {
+		await tick();
+		await Promise.resolve();
+	}
+};
+
+const button = (target: HTMLElement, label: string) =>
+	Array.from(target.querySelectorAll('button')).find(
+		(el) => el.getAttribute('aria-label') === label || el.textContent?.trim() === label
+	) as HTMLButtonElement | undefined;
+
+describe('LiveVoice', () => {
+	let target: HTMLElement;
+	let component: InstanceType<typeof LiveVoice> | null;
+	let turns: { user: string; assistant: string }[];
+	let onClose: ReturnType<typeof vi.fn>;
+
+	beforeEach(() => {
+		sessions.length = 0;
+		openError.value = null;
+		(chatId as Writable<string>).set('');
+		localStorage.setItem('token', 'tok');
+		target = document.createElement('div');
+		document.body.appendChild(target);
+		turns = [];
+		onClose = vi.fn();
+		component = new LiveVoice({
+			target,
+			props: {
+				getContext: () => [{ role: 'user', content: '之前' }],
+				onTurn: (turn: { user: string; assistant: string }) => {
+					turns.push(turn);
+				},
+				onClose
+			}
+		});
+	});
+
+	afterEach(() => {
+		component?.$destroy();
+		component = null;
+		target.remove();
+	});
+
+	it('starts with the chat context and writes each finished turn into the chat', async () => {
+		await settle();
+		const session = sessions[0];
+		expect(session.start).toEqual({ token: 'tok', chat_id: null, context: [{ role: 'user', content: '之前' }] });
+		session.callbacks.onStatus('listening');
+		session.callbacks.onEvent({ type: 'transcript', role: 'user', text: '查下磁盘' });
+		session.callbacks.onEvent({ type: 'transcript', role: 'assistant', text: '交给 Hermes' });
+		session.callbacks.onEvent({ type: 'hermes', id: 'c1', state: 'running', task: '查磁盘' });
+		await settle();
+		expect(target.textContent).toContain('查下磁盘');
+		expect(target.textContent).toContain('Hermes 处理中');
+		expect(target.textContent).toContain('在听');
+		session.callbacks.onEvent({ type: 'turn_complete' });
+		session.callbacks.onEvent({ type: 'hermes', id: 'c1', state: 'done', task: '查磁盘', output: '剩 40G' });
+		session.callbacks.onEvent({ type: 'transcript', role: 'assistant', text: '还剩 40G' });
+		session.callbacks.onEvent({ type: 'turn_complete' });
+		await settle();
+		expect(turns).toEqual([
+			{ user: '查下磁盘', assistant: '交给 Hermes' },
+			{ user: '', assistant: '还剩 40G\n\n---\n\n**交给 Hermes：**查磁盘\n\n剩 40G' }
+		]);
+		expect(target.textContent).toContain('Hermes 已完成');
+
+		// 新对话建好后把对话 ID 补告诉服务器
+		(chatId as Writable<string>).set('chat-1');
+		await settle();
+		expect(session.sent).toContainEqual({ type: 'chat', chat_id: 'chat-1' });
+	});
+
+	it('answers a Hermes approval from the card', async () => {
+		await settle();
+		const session = sessions[0];
+		session.callbacks.onEvent({
+			type: 'approval',
+			ref: 'r1',
+			description: '删除临时文件',
+			command: 'rm -rf /tmp/x',
+			choices: ['once', 'session', 'deny']
+		});
+		await settle();
+		expect(target.textContent).toContain('rm -rf /tmp/x');
+		button(target, '本对话都允许')!.click();
+		expect(session.sent).toContainEqual({ type: 'approval', ref: 'r1', choice: 'session' });
+		session.callbacks.onEvent({ type: 'approval_done', ref: 'r1', choice: 'session', accepted: true });
+		await settle();
+		expect(target.textContent).not.toContain('rm -rf /tmp/x');
+	});
+
+	it('flushes the unfinished turn and closes when the user hangs up', async () => {
+		await settle();
+		const session = sessions[0];
+		session.callbacks.onEvent({ type: 'transcript', role: 'user', text: '再见' });
+		button(target, '挂断')!.click();
+		await settle();
+		expect(session.hangUp).toHaveBeenCalled();
+		expect(turns).toEqual([{ user: '再见', assistant: '' }]);
+		expect(onClose).toHaveBeenCalled();
+	});
+
+	it('keeps the panel open with the reason and reconnects on request', async () => {
+		await settle();
+		sessions[0].callbacks.onEvent({ type: 'end', reason: '10 分钟没有人说话，已自动挂断' });
+		sessions[0].callbacks.onEnded('10 分钟没有人说话，已自动挂断');
+		await settle();
+		expect(target.textContent).toContain('10 分钟没有人说话');
+		expect(onClose).not.toHaveBeenCalled();
+		button(target, '重新连接')!.click();
+		await settle();
+		expect(sessions).toHaveLength(2);
+	});
+
+	it('explains a refused microphone instead of closing', async () => {
+		component?.$destroy();
+		sessions.length = 0;
+		openError.value = { name: 'NotAllowedError' };
+		component = new LiveVoice({
+			target,
+			props: { getContext: () => [], onTurn: () => undefined, onClose }
+		});
+		await settle();
+		expect(target.textContent).toContain('没有麦克风权限');
+		expect(button(target, '重新连接')).toBeTruthy();
+	});
+});

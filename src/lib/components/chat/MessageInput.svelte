@@ -27,6 +27,7 @@
 		config,
 		chatId,
 		showCallOverlay,
+		showLiveVoice,
 		tools,
 		user as _user,
 		showControls,
@@ -110,7 +111,7 @@
 	import ToolServersModal from './ToolServersModal.svelte';
 	import Wrench from '../icons/Wrench.svelte';
 	import Sparkles from '../icons/Sparkles.svelte';
-	import { Image as ImageIcon } from 'lucide-svelte';
+	import { AudioLines, Image as ImageIcon } from 'lucide-svelte';
 
 	const i18n: Writable<any> = getContext('i18n');
 
@@ -2236,6 +2237,20 @@
 													}}
 												>
 													<Mic className="size-5" />
+												</button>
+											</Tooltip>
+										{/if}
+										{#if $config?.features?.enable_live_voice && $_user?.role === 'admin' && !isResponding && !hasSubmittableContent}
+											<!-- 实时语音（Gemini Live）：输入框空着时才出现，有字时让位给发送。 -->
+											<Tooltip content="实时语音">
+												<button
+													id="live-voice-button"
+													type="button"
+													class="text-gray-600 dark:text-gray-300 hover:text-gray-800 dark:hover:text-white hover:bg-gray-100 dark:hover:bg-gray-800 transition rounded-full p-[7px] max-sm:p-2.5 max-md:min-w-10 max-md:min-h-10 [@media(hover:none)_and_(pointer:coarse)]:min-w-10 [@media(hover:none)_and_(pointer:coarse)]:min-h-10 inline-flex items-center justify-center focus-visible:ring-2 focus-visible:ring-primary-500/50"
+													aria-label="实时语音"
+													on:click={() => showLiveVoice.set(true)}
+												>
+													<AudioLines class="size-5" />
 												</button>
 											</Tooltip>
 										{/if}

@@ -56,6 +56,7 @@ const fixture = (overrides: Record<string, any> = {}) => {
 		messageQueue: [],
 		showControls: { set: vi.fn() },
 		showCallOverlay: { set: vi.fn() },
+		showLiveVoice: { set: vi.fn() },
 		showOverview: { set: vi.fn() },
 		showArtifacts: { set: vi.fn() },
 		getTemporaryChatNavigationPath: () => '/',

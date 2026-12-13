@@ -37,6 +37,10 @@ services:
       HALOWEBUI_AGY_COMMAND: "/opt/host-agy/bin/agy --sandbox --disable-slash-commands -p"
       HALOWEBUI_AGY_OAUTH_TOKEN_FILE: "/opt/host-agy/antigravity-cli/antigravity-oauth-token"
       HERMES_AGENT_NOTIFY_TOKEN: "${HERMES_AGENT_NOTIFY_TOKEN:?set in /root/halowebui/.env}"
+      # ---- 实时语音（Gemini Live）----
+      # AI Studio 的密钥写在 /root/halowebui/.env；留空时输入框不显示实时语音入口。
+      # 浏览器只连本站 /api/v1/live/ws，前置代理要给这个路径放行 WebSocket 升级。
+      GEMINI_LIVE_API_KEY: ${GEMINI_LIVE_API_KEY:-}
       HUB_URL: ${HUB_URL}
       HUB_TRUSTED_EMBED_ADMIN_SECRET: ${HUB_TRUSTED_EMBED_ADMIN_SECRET}
       # ---- Smart Search CLI (Admin > Web Search engine "Smart Search (CLI)") ----

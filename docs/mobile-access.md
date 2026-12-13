@@ -99,6 +99,16 @@ location /ws/socket.io {
     proxy_set_header Connection "upgrade";
     proxy_set_header Host $host;
 }
+
+# 实时语音（Gemini Live）也走 WebSocket
+location = /api/v1/live/ws {
+    proxy_pass http://127.0.0.1:8080/api/v1/live/ws;
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection "upgrade";
+    proxy_set_header Host $host;
+    proxy_read_timeout 3700s;
+}
 ```
 
 #### 2. API Key 没开，或客户端填了错误的认证方式

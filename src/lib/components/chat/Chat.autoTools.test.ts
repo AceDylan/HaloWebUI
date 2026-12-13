@@ -254,6 +254,7 @@ const createChatHarness = (overrides: Partial<ChatHarnessState> = {}) => {
 		chatTitle: { set: vi.fn() },
 		showControls: { set: vi.fn() },
 		showCallOverlay: { set: vi.fn() },
+		showLiveVoice: { set: vi.fn() },
 		showOverview: { set: vi.fn() },
 		showArtifacts: { set: vi.fn() },
 		selectedAssistantScene: { set: vi.fn() },

@@ -104,6 +104,7 @@ from open_webui.routers import (
     image_default_model,
     assistant_library,
     terminal,
+    live,
     tools,
     users,
     utils,
@@ -575,7 +576,7 @@ from open_webui.utils.auth import (
 from open_webui.utils.oauth import OAuthManager
 from open_webui.utils.security_headers import SecurityHeadersMiddleware
 from open_webui.utils.log_context import RequestIdMiddleware
-from open_webui.utils import hub_embed
+from open_webui.utils import gemini_live, hub_embed
 
 from open_webui.tasks import (
     list_task_ids_by_chat_id,
@@ -1559,6 +1560,7 @@ app.include_router(functions.router, prefix="/api/v1/functions", tags=["function
 app.include_router(skills.router, prefix="/api/v1/skills", tags=["skills"])
 app.include_router(analytics.router, prefix="/api/v1/analytics", tags=["analytics"])
 app.include_router(terminal.router, prefix="/api/v1/terminal", tags=["terminal"])
+app.include_router(live.router, prefix="/api/v1/live", tags=["live"])
 app.include_router(hermes.router, prefix="/api/v1/hermes", tags=["hermes"])
 app.include_router(hub.router, prefix="/api/v1/hub", tags=["hub"])
 app.include_router(vault.router, prefix="/api/v1/vault", tags=["vault"])
@@ -2460,6 +2462,8 @@ async def get_app_config(request: Request):
             "enable_signup": app.state.config.ENABLE_SIGNUP,
             "enable_login_form": app.state.config.ENABLE_LOGIN_FORM,
             "enable_websocket": ENABLE_WEBSOCKET_SUPPORT,
+            # 实时语音（Gemini Live）：服务器配了密钥才有，入口只给管理员。
+            "enable_live_voice": gemini_live.live_enabled(),
             **(
                 {
                     "enable_direct_connections": app.state.config.ENABLE_DIRECT_CONNECTIONS,

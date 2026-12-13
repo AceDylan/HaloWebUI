@@ -6450,7 +6450,12 @@
 						message.files?.some((file: any) => file.type === 'image')
 					);
 
-					if (hasImages && !(model.info?.meta?.capabilities?.vision ?? true)) {
+					// 看图兜底: with a 看图模型 set, the server turns the images into words instead.
+					if (
+						hasImages &&
+						!(model.info?.meta?.capabilities?.vision ?? true) &&
+						!$config?.features?.vision_fallback
+					) {
 						toast.error(
 							$i18n.t('Model {{modelName}} is not vision capable', {
 								modelName: getModelChatDisplayName(model) || model.id

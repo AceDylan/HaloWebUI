@@ -194,6 +194,11 @@ from open_webui.storage.provider import Storage
 
 from open_webui.utils.access_control import has_permission
 from open_webui.utils.chat import generate_chat_completion
+from open_webui.utils.vision_fallback import (
+    has_images,
+    model_cannot_see,
+    replace_images_with_descriptions,
+)
 from open_webui.utils.native_web_search import (
     build_native_web_search_support,
     resolve_effective_native_web_search_support,
@@ -4670,6 +4675,15 @@ def _citation_context(sources: list, sources_for_ui: list) -> str:
     return context_string.strip()
 
 
+def _is_hermes_model_for_vision(model, model_id) -> bool:
+    from open_webui.utils.hermes_agent import is_hermes_agent_model
+
+    try:
+        return bool(is_hermes_agent_model(model) or is_hermes_agent_model(model_id))
+    except Exception:
+        return False
+
+
 async def process_chat_payload(request, form_data, user, metadata, model, tasks=None):
 
     files_provided = bool(metadata.get("files_provided")) or "files" in form_data
@@ -4891,6 +4905,31 @@ async def process_chat_payload(request, form_data, user, metadata, model, tasks=
 
     if skip_text_enhancements:
         metadata["skip_text_enhancements"] = True
+
+    # 看图兜底: a model that cannot read images gets them as words (utils/vision_fallback.py).
+    # Not for image generation (the images are its references) or Hermes (it opens them itself).
+    if (
+        not skip_text_enhancements
+        and model_cannot_see(model)
+        and has_images(form_data.get("messages"))
+        and not _is_hermes_model_for_vision(model, form_data.get("model"))
+    ):
+
+        async def vision_status(data: dict):
+            try:
+                await event_emitter(
+                    {"type": "status", "data": {"action": "vision_fallback", **data}}
+                )
+            except Exception as exc:  # a status that could not be shown changes nothing
+                log.debug("vision fallback status failed: %s", exc)
+
+        form_data["messages"] = await replace_images_with_descriptions(
+            request,
+            user,
+            form_data["messages"],
+            str(getattr(request.app.state.config, "VISION_FALLBACK_MODEL", "") or ""),
+            on_status=vision_status,
+        )
 
     if features:
         if isinstance(features.get("image_generation_options"), dict):

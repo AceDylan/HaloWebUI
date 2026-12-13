@@ -1015,7 +1015,8 @@
 			}
 
 			if (IMAGE_INPUT_MIME_TYPES.includes(file['type'])) {
-				if (visionCapableModels.length === 0) {
+				// 看图兜底: with a 看图模型 set, the server turns images into words for these models.
+				if (visionCapableModels.length === 0 && !$config?.features?.vision_fallback) {
 					toast.error($i18n.t('Selected model(s) do not support image inputs'));
 					continue;
 				}
@@ -1414,7 +1415,7 @@
 																<ArrowPath className="size-5" strokeWidth="2" />
 															</button>
 														{/if}
-														{#if atSelectedModel ? visionCapableModels.length === 0 : selectedModels.length !== visionCapableModels.length}
+														{#if !$config?.features?.vision_fallback && (atSelectedModel ? visionCapableModels.length === 0 : selectedModels.length !== visionCapableModels.length)}
 															<Tooltip
 																className=" absolute top-1 left-1"
 																content={$i18n.t('{{ models }}', {

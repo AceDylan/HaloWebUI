@@ -533,6 +533,8 @@ export type Config = {
 		enable_tags_generation?: boolean;
 		// 实时语音（Gemini Live）：服务器配了 GEMINI_LIVE_API_KEY 才为 true
 		enable_live_voice?: boolean;
+		// 看图兜底: a 看图模型 describes images for models that cannot read them.
+		vision_fallback?: boolean;
 	};
 	oauth: {
 		providers: {

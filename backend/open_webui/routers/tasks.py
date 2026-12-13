@@ -52,6 +52,7 @@ router = APIRouter()
 TASK_CONFIG_FIELDS = (
     "TASK_MODEL",
     "TASK_MODEL_EXTERNAL",
+    "VISION_FALLBACK_MODEL",
     "TITLE_GENERATION_PROMPT_TEMPLATE",
     "IMAGE_PROMPT_GENERATION_PROMPT_TEMPLATE",
     "ENABLE_AUTOCOMPLETE_GENERATION",
@@ -72,6 +73,7 @@ TASK_CONFIG_FIELDS = (
 TASK_CONFIG_NULLABLE_FIELDS = {
     "TASK_MODEL",
     "TASK_MODEL_EXTERNAL",
+    "VISION_FALLBACK_MODEL",
 }
 
 
@@ -189,6 +191,7 @@ async def get_task_config(request: Request, user=Depends(get_verified_user)):
 class TaskConfigForm(BaseModel):
     TASK_MODEL: Optional[str] = None
     TASK_MODEL_EXTERNAL: Optional[str] = None
+    VISION_FALLBACK_MODEL: Optional[str] = None
     ENABLE_TITLE_GENERATION: Optional[bool] = None
     TITLE_GENERATION_PROMPT_TEMPLATE: Optional[str] = None
     IMAGE_PROMPT_GENERATION_PROMPT_TEMPLATE: Optional[str] = None

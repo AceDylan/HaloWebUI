@@ -19,6 +19,7 @@
 	let taskConfig = {
 		TASK_MODEL: '',
 		TASK_MODEL_EXTERNAL: '',
+		VISION_FALLBACK_MODEL: '',
 		ENABLE_TITLE_GENERATION: true,
 		TITLE_GENERATION_PROMPT_TEMPLATE: '',
 		IMAGE_PROMPT_GENERATION_PROMPT_TEMPLATE: '',
@@ -34,6 +35,7 @@
 	};
 	const editableTaskConfigFields = [
 		'TASK_MODEL_EXTERNAL',
+		'VISION_FALLBACK_MODEL',
 		'TITLE_GENERATION_PROMPT_TEMPLATE',
 		'QUERY_GENERATION_PROMPT_TEMPLATE',
 		'TOOLS_FUNCTION_CALLING_PROMPT_TEMPLATE'
@@ -71,6 +73,19 @@
 			taskConfig = { ...taskConfig, TASK_MODEL_EXTERNAL: resolvedTaskModel };
 		}
 	}
+
+	$: if ($models.length > 0 && taskConfig?.VISION_FALLBACK_MODEL) {
+		const resolvedVisionModel = resolveModelSelectionId($models, taskConfig.VISION_FALLBACK_MODEL);
+		if (resolvedVisionModel && resolvedVisionModel !== taskConfig.VISION_FALLBACK_MODEL) {
+			taskConfig = { ...taskConfig, VISION_FALLBACK_MODEL: resolvedVisionModel };
+		}
+	}
+
+	// 看图兜底: only models that read images can describe them.
+	$: visionModelOptions = $models.filter(
+		(model) =>
+			((model?.info?.meta?.capabilities as { vision?: boolean } | undefined)?.vision ?? true) !== false
+	);
 
 	// Unified dirty / save / reset API for parent page shell
 	let lastDirtyState: boolean | null = null;
@@ -174,6 +189,33 @@
 						options={[
 							{ value: '', label: $i18n.t('Current Model') },
 							...$models.map((model) => ({
+								value: getModelSelectionId(model),
+								label: getModelChatDisplayName(model)
+							}))
+						]}
+						placeholder={$i18n.t('Select a model')}
+						searchEnabled={true}
+						searchPlaceholder={$i18n.t('Search a model')}
+						noResultsText={$i18n.t('No results found')}
+						className="w-full sm:w-72 sm:shrink-0"
+					/>
+				</div>
+			</div>
+
+			<!-- 看图兜底 (utils/vision_fallback.py) -->
+			<div class="glass-item p-4" data-vision-fallback-setting>
+				<div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+					<div class="min-w-0">
+						<div class="text-sm font-medium">看图模型</div>
+						<p class="mt-1 text-xs leading-5 text-gray-500 dark:text-gray-400">
+							用不能看图的模型（比如 DeepSeek）聊天时，发来的图片先交给这个模型转成文字再回答；每张图只转一次。不选就照旧：这类模型不能发图。
+						</p>
+					</div>
+					<HaloSelect
+						bind:value={taskConfig.VISION_FALLBACK_MODEL}
+						options={[
+							{ value: '', label: '不用（不能看图的模型不收图片）' },
+							...visionModelOptions.map((model) => ({
 								value: getModelSelectionId(model),
 								label: getModelChatDisplayName(model)
 							}))

@@ -1995,6 +1995,15 @@ TASK_MODEL_EXTERNAL = PersistentConfig(
     os.environ.get("TASK_MODEL_EXTERNAL", ""),
 )
 
+# 看图兜底 (utils/vision_fallback.py): a model that reads images describes them for chat models
+# that cannot (capabilities.vision false). Empty: such models get a note that the image could
+# not be read, and the composer keeps refusing images for them.
+VISION_FALLBACK_MODEL = PersistentConfig(
+    "VISION_FALLBACK_MODEL",
+    "task.vision_fallback.model",
+    os.environ.get("VISION_FALLBACK_MODEL", ""),
+)
+
 TITLE_GENERATION_PROMPT_TEMPLATE = PersistentConfig(
     "TITLE_GENERATION_PROMPT_TEMPLATE",
     "task.title.prompt_template",

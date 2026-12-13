@@ -94,6 +94,8 @@ describe('LiveVoiceSession connection', () => {
 		expect(ended).toEqual([]);
 		// 断线期间按的批准先存着
 		session.send({ type: 'approval', ref: 'r1', choice: 'deny' });
+		// 过时的画面帧不补发
+		session.send({ type: 'video', data: 'frame' });
 
 		vi.advanceTimersByTime(RECONNECT_DELAYS_MS[0]);
 		expect(FakeSocket.all).toHaveLength(2);
@@ -108,6 +110,7 @@ describe('LiveVoiceSession connection', () => {
 		last().message({ type: 'resumed' });
 		expect(statuses.at(-1)).toBe('listening');
 		expect(last().sent).toContainEqual({ type: 'approval', ref: 'r1', choice: 'deny' });
+		expect(last().sent.some((payload) => payload.type === 'video')).toBe(false);
 		expect(ended).toEqual([]);
 	});
 

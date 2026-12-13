@@ -53,6 +53,8 @@ export const STALE_SOCKET_MS = 40_000;
 export const RECONNECT_DELAYS_MS = [500, 1000, 2000, 3000, 5000, 8000, 10000];
 // 服务器说「这通电话已经没有了」（断线太久）的关闭码：不再重试。
 const CALL_GONE_CODE = 4410;
+// 断线期间要存着、接回后补发的消息类型。
+const RESENT_ON_RESUME = new Set(['approval', 'chat']);
 
 let primedCtx: AudioContext | null = null;
 let primedTimer: ReturnType<typeof setTimeout> | null = null;
@@ -504,8 +506,9 @@ export class LiveVoiceSession {
 	send(payload: Record<string, unknown>) {
 		if (this.ws?.readyState === WebSocket.OPEN) {
 			this.ws.send(JSON.stringify(payload));
-		} else if (!this.ended && this.resumeId && payload.type !== 'audio_end' && payload.type !== 'stop') {
+		} else if (!this.ended && this.resumeId && RESENT_ON_RESUME.has(String(payload.type))) {
 			// 断线续接中：批准、对话 ID 这类控制消息先存着，接回后补发，免得批准按了却没送到。
+			// 画面帧、静音通知过时了就没用，不补。
 			this.pending = [...this.pending.slice(-19), payload];
 		}
 	}

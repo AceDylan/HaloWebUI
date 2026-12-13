@@ -3,10 +3,15 @@ from pydantic import BaseModel
 import logging
 from typing import Optional
 
-from open_webui.models.memories import Memories, MemoryModel
+from open_webui.models.memories import (
+    MAX_PINNED_MEMORIES,
+    Memories,
+    MemoryModel,
+    PinnedMemoryLimit,
+)
 from open_webui.retrieval.vector.connector import VECTOR_DB_CLIENT
 from open_webui.utils.auth import get_admin_user, get_verified_user
-from open_webui.utils.memory_index import find_memories, index_memory, unindex_memory
+from open_webui.utils.memory_index import index_memory, memories_for_chat, unindex_memory
 from open_webui.env import SRC_LOG_LEVELS
 
 
@@ -39,10 +44,15 @@ async def get_memories(user=Depends(get_verified_user)):
 
 class AddMemoryForm(BaseModel):
     content: str
+    pinned: bool = False
 
 
 class MemoryUpdateModel(BaseModel):
     content: Optional[str] = None
+    pinned: Optional[bool] = None
+
+
+PINNED_LIMIT_DETAIL = f"最多只能置顶 {MAX_PINNED_MEMORIES} 条记忆，先取消一条再置顶。"
 
 
 @router.post("/add", response_model=Optional[MemoryModel])
@@ -51,7 +61,12 @@ async def add_memory(
     form_data: AddMemoryForm,
     user=Depends(get_verified_user),
 ):
-    memory = Memories.insert_new_memory(user.id, form_data.content)
+    try:
+        memory = Memories.insert_new_memory(
+            user.id, form_data.content, pinned=form_data.pinned
+        )
+    except PinnedMemoryLimit:
+        raise HTTPException(status_code=400, detail=PINNED_LIMIT_DETAIL)
 
     if memory is None:
         raise HTTPException(status_code=500, detail="Failed to save memory")
@@ -74,8 +89,9 @@ class QueryMemoryForm(BaseModel):
 async def query_memory(
     request: Request, form_data: QueryMemoryForm, user=Depends(get_verified_user)
 ):
-    # The chat asks before every message while memory is on.
-    return find_memories(request, user, form_data.content, form_data.k or 1)
+    # The chat asks before every message while memory is on: the pinned memories and
+    # the closest others.
+    return memories_for_chat(request, user, form_data.content, form_data.k or 1)
 
 
 ############################
@@ -140,13 +156,24 @@ async def update_memory_by_id(
     form_data: MemoryUpdateModel,
     user=Depends(get_verified_user),
 ):
-    memory = Memories.update_memory_by_id_and_user_id(
-        memory_id, user.id, form_data.content
-    )
-    if memory is None:
+    memory = Memories.get_memory_by_id(memory_id)
+    if memory is None or memory.user_id != user.id:
         raise HTTPException(status_code=404, detail="Memory not found")
 
+    if form_data.pinned is not None:
+        try:
+            memory = Memories.set_memory_pinned(memory_id, user.id, form_data.pinned)
+        except PinnedMemoryLimit:
+            raise HTTPException(status_code=400, detail=PINNED_LIMIT_DETAIL)
+        if memory is None:
+            raise HTTPException(status_code=404, detail="Memory not found")
+
     if form_data.content is not None:
+        memory = Memories.update_memory_by_id_and_user_id(
+            memory_id, user.id, form_data.content
+        )
+        if memory is None:
+            raise HTTPException(status_code=404, detail="Memory not found")
         index_memory(request, user, memory)
 
     return memory

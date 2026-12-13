@@ -5,9 +5,13 @@ from typing import Optional
 
 from open_webui.internal.db import Base, get_db
 from pydantic import BaseModel, ConfigDict
-from sqlalchemy import BigInteger, Column, String, Text, Index
+from sqlalchemy import BigInteger, Boolean, Column, String, Text, Index
 
 log = logging.getLogger(__name__)
+
+# 置顶记忆 (pinned): sent with every message while memory is on, whatever the question.
+# Kept few so they stay cheap and the model keeps them in mind.
+MAX_PINNED_MEMORIES = 10
 
 ####################
 # Memory DB Schema
@@ -20,6 +24,7 @@ class Memory(Base):
     id = Column(String, primary_key=True)
     user_id = Column(String)
     content = Column(Text)
+    pinned = Column(Boolean, nullable=False, default=False, server_default="0")
     updated_at = Column(BigInteger)
     created_at = Column(BigInteger)
 
@@ -32,6 +37,7 @@ class MemoryModel(BaseModel):
     id: str
     user_id: str
     content: str
+    pinned: bool = False
     updated_at: int  # timestamp in epoch
     created_at: int  # timestamp in epoch
 
@@ -43,12 +49,19 @@ class MemoryModel(BaseModel):
 ####################
 
 
+class PinnedMemoryLimit(Exception):
+    """The user already has MAX_PINNED_MEMORIES pinned memories."""
+
+
 class MemoriesTable:
     def insert_new_memory(
         self,
         user_id: str,
         content: str,
+        pinned: bool = False,
     ) -> Optional[MemoryModel]:
+        if pinned and self.count_pinned_memories(user_id) >= MAX_PINNED_MEMORIES:
+            raise PinnedMemoryLimit()
         with get_db() as db:
             id = str(uuid.uuid4())
 
@@ -57,6 +70,7 @@ class MemoriesTable:
                     "id": id,
                     "user_id": user_id,
                     "content": content,
+                    "pinned": bool(pinned),
                     "created_at": int(time.time()),
                     "updated_at": int(time.time()),
                 }
@@ -86,6 +100,50 @@ class MemoriesTable:
             except Exception:
                 log.exception("MemoriesTable.update_memory_by_id_and_user_id failed (id=%s, user_id=%s)", id, user_id)
                 return None
+
+    def set_memory_pinned(
+        self, id: str, user_id: str, pinned: bool
+    ) -> Optional[MemoryModel]:
+        """Pin or unpin one of the user's memories; None when it is not theirs.
+        Raises PinnedMemoryLimit when pinning one more would pass the limit."""
+        memory = self.get_memory_by_id(id)
+        if memory is None or memory.user_id != user_id:
+            return None
+        if bool(pinned) == memory.pinned:
+            return memory
+        if pinned and self.count_pinned_memories(user_id) >= MAX_PINNED_MEMORIES:
+            raise PinnedMemoryLimit()
+        with get_db() as db:
+            try:
+                db.query(Memory).filter_by(id=id, user_id=user_id).update(
+                    {"pinned": bool(pinned)}
+                )
+                db.commit()
+            except Exception:
+                log.exception("MemoriesTable.set_memory_pinned failed (id=%s, user_id=%s)", id, user_id)
+                return None
+        return self.get_memory_by_id(id)
+
+    def count_pinned_memories(self, user_id: str) -> int:
+        with get_db() as db:
+            return db.query(Memory).filter_by(user_id=user_id, pinned=True).count()
+
+    def get_pinned_memories_by_user_id(self, user_id: str) -> list[MemoryModel]:
+        """The user's pinned memories, oldest first (the order they were pinned in
+        matters less than staying the same from one message to the next)."""
+        with get_db() as db:
+            try:
+                memories = (
+                    db.query(Memory)
+                    .filter_by(user_id=user_id, pinned=True)
+                    .order_by(Memory.created_at.asc())
+                    .limit(MAX_PINNED_MEMORIES)
+                    .all()
+                )
+                return [MemoryModel.model_validate(memory) for memory in memories]
+            except Exception:
+                log.exception("MemoriesTable.get_pinned_memories_by_user_id failed (user_id=%s)", user_id)
+                return []
 
     def get_memories(self) -> list[MemoryModel]:
         with get_db() as db:

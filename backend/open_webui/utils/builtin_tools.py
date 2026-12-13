@@ -24,7 +24,7 @@ from open_webui.models.chats import Chats
 from open_webui.models.channels import Channels
 from open_webui.models.files import Files
 from open_webui.models.knowledge import Knowledges
-from open_webui.models.memories import Memories
+from open_webui.models.memories import MAX_PINNED_MEMORIES, Memories, PinnedMemoryLimit
 from open_webui.retrieval.runtime import get_safe_reranking_runtime
 from open_webui.models.messages import Messages
 from open_webui.models.users import UserModel
@@ -1098,13 +1098,46 @@ def get_builtin_tools(
         features.get("memory")
     ):
 
-        async def add_memory(content: str) -> dict:
-            memory = Memories.insert_new_memory(user.id, str(content))
+        async def add_memory(content: str, pinned: bool = False) -> dict:
+            try:
+                memory = Memories.insert_new_memory(
+                    user.id, str(content), pinned=bool(pinned)
+                )
+            except PinnedMemoryLimit:
+                return {
+                    "saved": False,
+                    "error": f"Already {MAX_PINNED_MEMORIES} pinned memories. Unpin one "
+                    "with update_memory, or save this one unpinned.",
+                }
             if not memory:
                 raise RuntimeError("Failed to create memory")
 
             index_memory(request, user, memory)
             return memory.model_dump()
+
+        async def update_memory(
+            memory_id: str, content: Optional[str] = None, pinned: Optional[bool] = None
+        ) -> dict:
+            memory = Memories.get_memory_by_id(str(memory_id))
+            if memory is None or memory.user_id != user.id:
+                return {"updated": False, "error": "No such memory."}
+            if pinned is not None:
+                try:
+                    memory = Memories.set_memory_pinned(memory.id, user.id, bool(pinned))
+                except PinnedMemoryLimit:
+                    return {
+                        "updated": False,
+                        "error": f"Already {MAX_PINNED_MEMORIES} pinned memories. "
+                        "Unpin one first.",
+                    }
+            text = str(content).strip() if content is not None else ""
+            if text and memory is not None:
+                memory = Memories.update_memory_by_id_and_user_id(memory.id, user.id, text)
+                if memory is not None:
+                    index_memory(request, user, memory)
+            if memory is None:
+                raise RuntimeError("Failed to update memory")
+            return {"updated": True, "memory": memory.model_dump()}
 
         async def search_memories(query: str, k: int = 3) -> dict:
             limit = max(1, min(int(k or 3), 10))
@@ -1121,13 +1154,47 @@ def get_builtin_tools(
             "callable": add_memory,
             "spec": _tool_spec(
                 "add_memory",
-                "Save a durable user memory such as preferences, profile facts, likes/dislikes, or recurring personal context.",
+                "Save a durable user memory such as preferences, profile facts, likes/dislikes, or recurring personal context. "
+                "Before saving, check search_memories: if one on the same topic exists, change it with update_memory instead.",
                 {
                     "type": "object",
                     "properties": {
-                        "content": {"type": "string", "description": "Memory content."}
+                        "content": {"type": "string", "description": "Memory content."},
+                        "pinned": {
+                            "type": "boolean",
+                            "description": (
+                                "Pin it so it goes with every later message, not only when it matches "
+                                f"the question. Only for standing rules the user wants followed always "
+                                f"(e.g. reply language, answer format). At most {MAX_PINNED_MEMORIES} pinned."
+                            ),
+                        },
                     },
                     "required": ["content"],
+                },
+            ),
+        }
+
+        tools["update_memory"] = {
+            "tool_id": "builtin:memory",
+            "callable": update_memory,
+            "spec": _tool_spec(
+                "update_memory",
+                "Change a saved memory in place (rewrite its content when a fact or preference changed), "
+                "or pin/unpin it. Use the id from search_memories.",
+                {
+                    "type": "object",
+                    "properties": {
+                        "memory_id": {"type": "string", "description": "Memory ID."},
+                        "content": {
+                            "type": "string",
+                            "description": "The new full content; leave out to keep it.",
+                        },
+                        "pinned": {
+                            "type": "boolean",
+                            "description": "true to pin, false to unpin; leave out to keep it.",
+                        },
+                    },
+                    "required": ["memory_id"],
                 },
             ),
         }

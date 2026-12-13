@@ -5299,7 +5299,7 @@ async def process_chat_payload(request, form_data, user, metadata, model, tasks=
                 if "add_memory" in tool_names and "add_note" in tool_names:
                     memory_note_guidance = (
                         "MEMORY_VS_NOTE_GUIDANCE:\n"
-                        "- Use add_memory/search_memories for stable user preferences, personal facts, likes/dislikes, and recurring context.\n"
+                        "- Use add_memory/search_memories for stable user preferences, personal facts, likes/dislikes, and recurring context; change one with update_memory instead of saving a near-duplicate.\n"
                         "- Use add_note/search_notes for note-taking, longer saved content, or when the user explicitly asks to save a note.\n"
                         "\n"
                     )

@@ -122,6 +122,37 @@ export const updateMemoryById = async (token: string, id: string, content: strin
 	return res;
 };
 
+// 置顶: a pinned memory goes with every message while memory is on (the server allows a few).
+export const setMemoryPinned = async (token: string, id: string, pinned: boolean) => {
+	let error = null;
+
+	const res = await fetch(`${WEBUI_API_BASE_URL}/memories/${id}/update`, {
+		method: 'POST',
+		headers: {
+			Accept: 'application/json',
+			'Content-Type': 'application/json',
+			authorization: `Bearer ${token}`
+		},
+		body: JSON.stringify({ pinned })
+	})
+		.then(async (res) => {
+			const payload = await parseResponsePayload(res);
+			if (!res.ok) throw payload ?? { detail: 'Failed to update memory' };
+			return payload;
+		})
+		.catch((err) => {
+			error = getErrorDetail(err, 'Failed to update memory');
+			console.log(err);
+			return null;
+		});
+
+	if (error) {
+		throw error;
+	}
+
+	return res;
+};
+
 export const queryMemory = async (token: string, content: string) => {
 	let error = null;
 

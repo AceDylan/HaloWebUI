@@ -8,9 +8,10 @@ import {
 	summarizeRuns,
 	tokensTitle
 } from './runner-stats';
+import type { RunnerRun } from '$lib/apis/hermes';
 
 const now = new Date(2026, 9, 9, 20, 0, 0).getTime() / 1000;
-const run = (patch: object) => ({
+const run = (patch: Partial<RunnerRun> = {}): RunnerRun => ({
 	run_id: 'r',
 	agent: 'reclaude',
 	status: 'success',
@@ -81,7 +82,7 @@ describe('summarizeRuns', () => {
 		]);
 		// An older Hermes sends neither project_root nor project_bucket.
 		expect(s.byProject.map((g) => g.key)).toEqual(['project:HaloWebUI', 'bucket:none']);
-		expect([...projectLabels(runs as any).values()]).toEqual(['HaloWebUI', '（不在项目里）']);
+		expect([...projectLabels(runs).values()]).toEqual(['HaloWebUI', '（不在项目里）']);
 		expect(s.daily).toHaveLength(7);
 		expect(s.daily.at(-1)).toMatchObject({ day: '2026-10-09', runs: 3, cost: 2 });
 		expect(s.daily.at(-3)).toMatchObject({ day: '2026-10-07', runs: 1, cost: 1 });
@@ -140,7 +141,7 @@ describe('summarizeRuns', () => {
 			run({ project: '', project_root: '', project_bucket: 'home' }),
 			run({ project: '', project_root: '', project_bucket: 'team' })
 		];
-		const labels = projectLabels(runs as any);
+		const labels = projectLabels(runs);
 		expect(Object.fromEntries(labels)).toEqual({
 			'/root/work/web': 'web（/root/work）',
 			'/opt/web': 'web（/opt）',
@@ -155,6 +156,6 @@ describe('summarizeRuns', () => {
 			'bucket:team',
 			'bucket:home'
 		]);
-		expect(summarizeRuns(runs as any, 7, now).byProject).toHaveLength(5);
+		expect(summarizeRuns(runs, 7, now).byProject).toHaveLength(5);
 	});
 });

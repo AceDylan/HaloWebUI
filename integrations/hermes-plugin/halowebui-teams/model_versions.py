@@ -376,6 +376,10 @@ def _switch(scope, current, alias, target):
 
 
 def handle(form):
+    if os.environ.get("HALO_ROUTER") == "llm-gateway":
+        from . import model_versions_gateway
+
+        return model_versions_gateway.handle(form)
     scope = _scope()
     action, alias = form.get("action"), form.get("alias")
     if action == "list":

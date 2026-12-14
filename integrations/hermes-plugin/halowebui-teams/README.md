@@ -264,6 +264,31 @@ Environment knobs: `HALO_TEAMS_BRIDGE=0` (no bridge loop), `HALO_TEAMS_BRIDGE_IN
 drawn on request), `HALO_TEAMS_PROJECT_ROOTS` (where repositories that live here are looked for,
 `:`/`,`/`;` separated; default `~` and `~/work`, empty: nowhere).
 
+## Model versions: CCHP or llm-gateway
+
+`model_versions.py` (POST `/v1/halo-teams/model-sync/versions`, the 模型版本 pages under
+Hermes routing) drives CCHP through `/usr/local/bin/cchp api` by default. With
+`HALO_ROUTER=llm-gateway` it hands every action to `model_versions_gateway.py`, which
+answers the same actions in the same shapes from llm-gateway's `/admin` API:
+
+* `HALO_GATEWAY_URL` (default `http://127.0.0.1:8081`) and `HALO_GATEWAY_ADMIN_KEY` (the
+  gateway's `admin_key`). `HALO_CCHP_GROUP_ID` is not needed.
+* A global gateway alias (`gpt-chat → gpt-6.1`) is the group rule. Without managed
+  aliases the page is in key mode, as with CCHP.
+* A line is one gateway channel (all its keys). Its own version is the channel's
+  `model_map` entry for the alias; 跟随分组 removes that entry. Priority is the channel's.
+* Every write carries the gateway's state version, so a stale page gets 409, and a write
+  whose answer is lost is confirmed by reading back, never sent twice.
+* Tests go through `POST /admin/test` with the alias's own protocol (Responses for
+  `gpt-chat`, Messages for `claude-chat`, Gemini for `gemini-*`); a line's test is pinned
+  to its channel and fails if any attempt went elsewhere or the upstream reported another
+  model. Image lines are checked against the channel's model list, with no paid draw.
+* History is the gateway's revision list (`/admin/revisions`).
+
+Gemini Live through the gateway: `GEMINI_LIVE_URL=ws://127.0.0.1:8081/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent`
+and `GEMINI_LIVE_API_KEY` = a gateway client key. The Live model name in the setup
+message is passed through as is.
+
 ## Web search: `halo-search`
 
 `bin/halo-search "<question>"` is Hermes' first web route (SOUL.md, the `smart-search-cli` skill and

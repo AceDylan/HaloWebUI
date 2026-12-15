@@ -626,10 +626,9 @@ def nudge_dispatch(slug: str) -> None:
         from . import capacity
 
         # The host-wide gate only for the inventory: the free slots are reserved (lease files every
-        # admission path counts) while Kanban claims and spawns on its own, outside the gate. Its
-        # per-board max_spawn = what runs on this board + the reservation: that count cannot drop
-        # under us when another board is archived meanwhile (max_in_progress's other-board count
-        # can). A pause takes this board's nudge lock, so none starts after it returned.
+        # admission path counts) while Kanban claims and spawns on its own outside the gate, at most
+        # max_spawn (= the reservation) new workers. A pause takes this board's nudge lock, so none
+        # starts after it returned.
         with capacity.reserve(f"{slug}-{os.getpid()}-{threading.get_ident()}") as free, \
                 _nudge_lock(slug), board_conn(slug) as conn:
             fresh = read_team(slug)

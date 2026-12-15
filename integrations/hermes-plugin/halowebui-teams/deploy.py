@@ -897,7 +897,7 @@ def _same_release(slug: str, team: dict, workspace: str, reviewed: str) -> None:
     if started is not None and int(started) != int(team.get("round") or 0):
         raise projects.ProjectError(409, "审查期间团队已开始新一轮，这次发布不再合并；新一轮完成后照常发布")
     head = projects.git(workspace, "rev-parse", "HEAD", timeout=10).stdout.strip()
-    dirty = projects.git(workspace, "status", "--porcelain", "--untracked-files=no", timeout=20).stdout.strip()
+    dirty = projects.git(workspace, "status", "--porcelain", "--", ".", *projects.JUNK, timeout=20).stdout.strip()
     if head != reviewed or dirty:
         raise projects.ProjectError(409, "审查通过后团队分支又有改动，这次发布不再合并；请重新推送部署让新改动经过审查")
 
@@ -1183,7 +1183,7 @@ def start(slug: str, *, by: str = "user", cleanup: Optional[bool] = None, auto_k
         release_round = int(team.get("round") or 0)
         if expect_round is not None and not resume and release_round != int(expect_round):
             raise projects.ProjectError(409, "团队已开始新一轮，这次自动重试不再发布")
-        requested_by = (current.get("requested_by") if resume else "") or requested_by or by
+        requested_by = ((current.get("requested_by") or current.get("by")) if resume else "") or requested_by or by
         if resume:
             do_cleanup = bool(current.get("cleanup"))
             do_review = bool(current.get("codex_review"))
@@ -1334,14 +1334,28 @@ def _superseded(slug: str, record: dict, team: dict) -> bool:
     started = record.get("round")
     if started is None or int(started) == int(team.get("round") or 0):
         return False
-    _update_deploy(slug, lambda d: d.update(status="failed", error="发布中断期间团队已开始新一轮，这次发布作废",
-                                            note="新一轮完成并通过验收后照常发布"))
-    return True
+    closed = []
+
+    def close(d: dict) -> None:  # only that very record: never a release started meanwhile
+        if d.get("status") in ("running", "interrupted") and d.get("round") == started:
+            d.update(status="failed", error="发布中断期间团队已开始新一轮，这次发布作废",
+                     note="新一轮完成并通过验收后照常发布")
+            closed.append(1)
+
+    with _lock:
+        if slug in _inflight:
+            return False  # a release thread of this process owns it
+        _update_deploy(slug, close)
+    return bool(closed)
 
 
 def tick_board(slug: str, team: dict) -> bool:
     """Bridge loop hook: automatically ship a completed project team when ``auto_deploy`` is on."""
     existing = (team.get("project") or {}).get("deploy") or {}
+    # A running (orphaned) or interrupted release of an older round, whoever started it and wherever
+    # it stopped: closed as failed, so the newer round ships through its own acceptance.
+    if existing.get("status") in ("running", "interrupted") and _superseded(slug, existing, team):
+        return False
     if existing.get("status") == "running":
         orphan = None
         with _lock:
@@ -1351,8 +1365,7 @@ def tick_board(slug: str, team: dict) -> bool:
                         d.update(status="interrupted", error="发布执行进程已中断，请恢复以核对远端提交和线上状态")
                 orphan = _update_deploy(slug, mark)
         if (orphan and orphan.get("status") == "interrupted" and orphan.get("by") == "auto"
-                and orphan.get("sha") and team.get("auto_deploy") and team.get("state") == "completed"
-                and _superseded(slug, orphan, team) is False):  # a newer round ships through its own acceptance
+                and orphan.get("sha") and team.get("auto_deploy") and team.get("state") == "completed"):
             try:
                 start(slug, by="auto")
                 return True

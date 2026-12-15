@@ -245,8 +245,9 @@ def _retry(slug: str, team: dict, recover: dict) -> bool:
     dep = (team.get("project") or {}).get("deploy") or {}
     # a re-queued release keeps what it was started with (a person may have chosen them) and who
     # asked; every retry is for the round the failed release was started for (start() re-checks)
-    same = ({"cleanup": bool(dep.get("cleanup")), "codex_review": bool(dep.get("codex_review")),
-             "requested_by": recover.get("requested_by") or ""} if recover.get("requeue") else {})
+    same = ({"cleanup": bool(dep.get("cleanup")), "codex_review": bool(dep.get("codex_review"))}
+            if recover.get("requeue") else {})
+    same["requested_by"] = recover.get("requested_by") or dep.get("requested_by") or dep.get("by") or ""
     try:
         deploy.start(slug, by="auto", expect_round=int(recover.get("round") or 0), **same)
         return True

@@ -660,3 +660,30 @@ def test_the_merge_needs_the_reviewed_head_of_the_same_round(monkeypatch):
         out.update({k: v for k, v in change.items() if k != "round"})
         with pytest.raises(projects.ProjectError):
             deploy._same_release("halo-x", current, "/ws", "abc")
+
+
+
+def test_the_merge_check_ignores_what_commit_all_never_commits(tmp_path):
+    """Review F2: a tracked .halo/plan.md rewritten after the review does not block the release; a new
+    untracked file the merge would sweep in does."""
+    import subprocess
+    from halowebui_teams import deploy
+
+    def git(*args):
+        subprocess.run(["git", "-C", str(tmp_path), *args], check=True, capture_output=True)
+
+    git("init", "-q")
+    git("config", "user.email", "t@example.invalid")
+    git("config", "user.name", "t")
+    (tmp_path / ".halo").mkdir()
+    (tmp_path / ".halo" / "plan.md").write_text("v1")
+    (tmp_path / "app.py").write_text("print(1)\n")
+    git("add", "-f", ".")
+    git("commit", "-qm", "init")
+    head = subprocess.run(["git", "-C", str(tmp_path), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+    team = {"round": 0, "project": {"deploy": {"round": 0}}}
+    (tmp_path / ".halo" / "plan.md").write_text("v2")
+    deploy._same_release("halo-x", team, str(tmp_path), head)
+    (tmp_path / "new.py").write_text("x = 1\n")
+    with pytest.raises(projects.ProjectError):
+        deploy._same_release("halo-x", team, str(tmp_path), head)

@@ -119,7 +119,7 @@ def test_a_failure_outside_the_code_is_retried_once(pkg, board, tmp_path, monkey
     monkeypatch.setattr(deploy, "start", lambda slug, **kw: started.append(kw) or {})
     assert rr.tick(b.slug, _team(pkg, b)) is False  # not before RETRY_DELAY
     monkeypatch.setattr(rr, "now", lambda: dep["auto_recover"]["due"] + 1)
-    assert rr.tick(b.slug, _team(pkg, b)) is True and started == [{"by": "auto", "expect_round": 0}]
+    assert rr.tick(b.slug, _team(pkg, b)) is True and started == [{"by": "auto", "expect_round": 0, "requested_by": "auto"}]
     # the same failure again (start() clears the record): a person decides
     pkg.common.update_team(b.slug, lambda rec: rec["project"]["deploy"].pop("auto_recover"))
     rr.plan(b.slug, "ci", error)
@@ -270,3 +270,17 @@ def test_an_interrupted_release_of_an_older_round_is_closed_not_stuck(pkg, board
     monkeypatch.setattr(deploy, "start", lambda slug, **kw: started.append(kw) or {})
     assert deploy.tick_board(b.slug, _team(pkg, b)) is False and not started
     assert _team(pkg, b)["project"]["deploy"]["status"] == "failed"
+
+
+
+def test_an_interrupted_older_release_is_closed_whoever_started_it(pkg, board, tmp_path, monkeypatch):
+    """Review 20261216-055322-f7e0e568 F1: already interrupted, started by a person, team still in its
+    new round: closed once, never a release started meanwhile."""
+    b = _failed_team(pkg, board, tmp_path, monkeypatch)
+    pkg.common.update_team(b.slug, lambda rec: (rec["project"]["deploy"].update(status="interrupted", round=0, by="user"),
+                                                rec.update(round=1, state="running")))
+    assert deploy.tick_board(b.slug, _team(pkg, b)) is False
+    assert _team(pkg, b)["project"]["deploy"]["status"] == "failed"
+    pkg.common.update_team(b.slug, lambda rec: rec["project"]["deploy"].update(status="running", round=1))
+    assert deploy._superseded(b.slug, {"round": 0}, _team(pkg, b)) is False  # the new release stays
+    assert _team(pkg, b)["project"]["deploy"]["status"] == "running"

@@ -659,7 +659,7 @@ def follow(rn: Runner, slug: str, conn: Any, team: dict, task: Any) -> None:
                 return
             if next_id:
                 ids = [int(r[0]) for r in notes]
-                _set_run_meta(conn, run_row, {"delivered_comment_ids": delivered + ids})
+                _set_run_meta(conn, run_row, {"delivered_comment_ids": delivered + ids, "notes_start_failures": 0})
                 append_event(conn, task.id, "halo_comment_delivered", {"comment_ids": ids, "via": "runner_answer"},
                              run_id=run_row)
                 return

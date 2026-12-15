@@ -330,3 +330,91 @@ def test_key_only_mode_and_image_lines_use_the_catalog(fake):
                 "route_version": 1,
             }
         )
+
+
+def _with_fields(fake, **extra):
+    """Add fields the real /admin/state carries (group, needs_key…) to the fake's channels."""
+    plain = fake.state
+
+    def state():
+        s = plain()
+        for ch in s["channels"]:
+            ch.update(extra.get(ch["name"], {}))
+        return s
+
+    fake.state = state
+
+
+def test_key_mode_shows_group_and_leaves_out_keyless_channels(fake):
+    fake.aliases.clear()
+    fake.config.clear()
+    _with_fields(fake, main={"group": "CPA"}, backup={"group": "Linux", "needs_key": True})
+    snap = versions.handle({"action": "list"})
+    lines = snap["rows"][0]["providers"]
+    assert [(p["name"], p["key_name"]) for p in lines] == [("CPA", "main（2 个密钥）")]
+    keyless = gw._route_info(fake.state(), "gpt-chat", fake.state()["channels"][1])
+    assert keyless["provider"] == "Linux" and "密钥" in keyless["reason"]
+
+
+def test_gateway_refusal_is_reported_not_read_back(fake):
+    calls = []
+
+    def refuse(method, path, body=None, timeout=25):
+        if method == "PATCH":
+            calls.append(path)
+            raise TeamError(400, "网关拒绝了请求：unknown channel field x")
+        return fake(method, path, body, timeout)
+
+    gw._admin = refuse  # the fixture's monkeypatch restores the real one
+    r = _route("gpt-chat", "backup")
+    with pytest.raises(TeamError) as err:
+        versions.handle(
+            {
+                "action": "route_priority",
+                "alias": "gpt-chat",
+                "version": 0,
+                "route": r["route"],
+                "route_version": 0,
+                "priority": 3,
+                "expected_priority": 1,
+            }
+        )
+    assert err.value.status == 400 and "unknown channel field" in str(err.value)
+    assert calls == ["channels/backup"] and fake.version == 0
+
+
+def test_admin_turns_a_400_into_its_reason(monkeypatch):
+    import io
+    import urllib.error
+
+    def answer(body):
+        def urlopen(request, timeout=25):
+            raise urllib.error.HTTPError(request.full_url, 400, "Bad Request", {}, io.BytesIO(body))
+
+        return urlopen
+
+    monkeypatch.setenv("HALO_GATEWAY_ADMIN_KEY", "test-admin")
+    monkeypatch.setattr(gw.urllib.request, "urlopen", answer(b'{"error":{"message":"unknown channel field colour"}}'))
+    with pytest.raises(TeamError) as err:
+        gw._admin("PATCH", "channels/x", {"colour": 1})
+    assert err.value.status == 400 and str(err.value).endswith("unknown channel field colour")
+    leaky = b'{"error":{"message":"bad key sk-abcdefghijklmnopqrstuvwxyz0123456789"}}'
+    monkeypatch.setattr(gw.urllib.request, "urlopen", answer(leaky))
+    with pytest.raises(TeamError) as err:
+        gw._admin("PATCH", "channels/x", {})
+    assert "sk-" not in str(err.value)
+
+
+def test_key_mode_history_does_not_guess_the_config_mapping(fake):
+    fake.aliases.clear()
+    fake.config.clear()
+    fake.channels["main"]["model_map"]["gpt-chat"] = "gpt-6"  # as if from the config file
+    fake.bump()  # version 1: mapping present
+    fake.channels["main"]["model_map"]["gpt-chat"] = "gpt-6.1"
+    fake.bump()  # version 2: the page changed it
+    fake.revisions[0]["channels"]["main"] = {}  # version 1 had no override: config value
+    r = _route("gpt-chat", "main", version=2)
+    form = {"action": "route_history", "alias": "gpt-chat", "version": 2, "route": r["route"], "route_version": 2}
+    with pytest.raises(TeamError) as err:
+        versions.handle({**form, "revision": 1})
+    assert err.value.status == 409

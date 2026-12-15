@@ -277,6 +277,13 @@ answers the same actions in the same shapes from llm-gateway's `/admin` API:
   aliases the page is in key mode, as with CCHP.
 * A line is one gateway channel (all its keys). Its own version is the channel's
   `model_map` entry for the alias; 跟随分组 removes that entry. Priority is the channel's.
+  The supplier shown is the channel's `group` (falls back to its type). Channels marked
+  `needs_key` (no usable upstream key yet) take no requests and are not offered as lines.
+* Writes send only `priority`, `model_map` and `version` (the gateway answers 400 to
+  unknown channel fields; no `note`, which is becoming a channel field). A 400 is shown
+  with the gateway's reason and is not read back. In key mode, a history entry that used
+  the config file's own mapping is refused (the gateway does not show that value while
+  an override hides it); pick the model from the list instead.
 * Every write carries the gateway's state version, so a stale page gets 409, and a write
   whose answer is lost is confirmed by reading back, never sent twice.
 * Tests go through `POST /admin/test` with the alias's own protocol (Responses for

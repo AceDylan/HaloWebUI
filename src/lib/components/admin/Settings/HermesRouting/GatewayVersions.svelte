@@ -46,7 +46,7 @@
 
 	function updatePriority(keyRef: string, priority: number) {
 		if (!snap) return;
-		// CCHP schedules keys. The same key can serve several aliases.
+		// The gateway schedules keys. The same key can serve several aliases.
 		snap.rows = snap.rows.map((row) => ({
 			...row,
 			providers: row.providers
@@ -132,7 +132,7 @@
 					{#if snap.strategy === 'manual'}
 						按配置的优先级从小到大尝试，同级按权重分配。限流、会话保持或故障可能改变实际命中。
 					{:else}
-						当前分组由 CCHP 动态调度，密钥优先级不生效。
+						当前分组由网关动态调度，密钥优先级不生效。
 					{/if}
 				{:else}
 					查看各供应商的上游型号和近期回报。

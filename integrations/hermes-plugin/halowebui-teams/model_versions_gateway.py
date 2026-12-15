@@ -70,9 +70,25 @@ def _admin(method, path, body=None, timeout=25):
             raise TeamError(409, "网关配置已变化，请刷新后核对") from None
         if exc.code in (401, 403):
             raise TeamError(503, "网关拒绝了管理密钥") from None
+        if exc.code == 400:
+            # A 400 means the gateway refused the call outright (unknown field, failed
+            # validation): nothing was written, so say why instead of reading back.
+            raise TeamError(400, "网关拒绝了请求：" + _gateway_error(exc)) from None
         raise TeamError(502, f"网关返回 HTTP {exc.code}") from None
     except (OSError, ValueError):
         raise TeamError(502, "网关未返回结果，请刷新核对当前版本") from None
+
+
+def _gateway_error(exc):
+    try:
+        message = json.loads(exc.read(64 * 1024) or b"{}")["error"]["message"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return "参数不被接受"
+    message = " ".join(str(message).split())[:160]
+    # Validation messages name fields and values, never keys; still drop anything key-like.
+    if not message or re.search(r"(?i)sk-|bearer|[a-z0-9_-]{32,}", message):
+        return "参数不被接受"
+    return message
 
 
 def _state():
@@ -134,7 +150,13 @@ def _candidates(state, alias, upstream):
     for name, ch in sorted(
         channels.items(), key=lambda kv: (kv[1].get("priority", 0), kv[0])
     ):
-        if name not in order and not ch.get("disabled") and family:
+        # needs_key: the channel has no usable upstream key yet and takes no requests.
+        if (
+            name not in order
+            and not ch.get("disabled")
+            and not ch.get("needs_key")
+            and family
+        ):
             if _catalog(ch, upstream, family):
                 order.append(name)
     return [channels[n] for n in order if n in channels]
@@ -153,7 +175,8 @@ def _route_info(state, alias, channel):
         **identity,
         "key_name": channel["name"] + (f"（{keys} 个密钥）" if keys > 1 else ""),
         "source": alias,
-        "provider": channel.get("type") or channel["name"],
+        # group carries the supplier name (AIHub, CPA…), like CCHP's provider name.
+        "provider": channel.get("group") or channel.get("type") or channel["name"],
         "endpoint": channel.get("endpoint") or "",
         "priority": channel.get("priority", 0),
         "weight": channel.get("weight", 1),
@@ -167,6 +190,8 @@ def _route_info(state, alias, channel):
     family = _route_family(alias, override)
     if channel.get("disabled"):
         item["reason"] = "这条线路已停用，请在网关核对"
+    elif channel.get("needs_key"):
+        item["reason"] = "这条线路还没有可用的密钥，请先在网关填写"
     elif target != alias and not _route_target(family, target):
         item["reason"] = "由上游自动选择或不属于可调整的同系列型号"
     return item
@@ -329,7 +354,8 @@ def _alias_action(form, action, alias):
             )
         except TeamError as exc:
             # Never replay a write that may have landed. Only a read-back confirms it.
-            if exc.status == 409:
+            # 400 and 409 are refusals: nothing landed.
+            if exc.status in (400, 409):
                 raise
         fresh = _state()
         if _targets(fresh).get(alias) != target or fresh["version"] <= state["version"]:
@@ -340,11 +366,13 @@ def _alias_action(form, action, alias):
 
 
 def _patch_channel(state, channel, body):
+    # Only priority / model_map / version: the gateway answers 400 to fields it does not
+    # know. No "note" either: the gateway is gaining a channel field of that name.
     body = {**body, "version": state["version"]}
     try:
         _admin("PATCH", "channels/" + urllib.parse.quote(channel, safe=""), body)
     except TeamError as exc:
-        if exc.status == 409:
+        if exc.status in (400, 409):
             raise
     return _state()
 
@@ -405,6 +433,13 @@ def _route_action(form):
         doc = _revision(version)
         patch = ((doc.get("channels") or {}).get(name) or {}).get("model_map") or {}
         overrides = (channel.get("overrides") or {}).get("model_map") or {}
+        if key_only and alias in overrides and alias not in patch:
+            # That version used the config file's own mapping, which the gateway does
+            # not show while an override hides it; with no group rule to fall back to,
+            # "follow the group" would be wrong.
+            raise TeamError(
+                409, "该版本用的是网关配置文件里的映射，请在型号列表里选择，或在网关撤销这条线路的修改"
+            )
         config_value = None if alias in overrides else info["override"]
         value = patch.get(alias, config_value) or None
         if value is not None and not _route_target(family, value):

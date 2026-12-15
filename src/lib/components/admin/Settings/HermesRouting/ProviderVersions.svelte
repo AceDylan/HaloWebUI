@@ -225,7 +225,7 @@
 			{/each}
 		</div>
 	{:else if !loading && !error}
-		<p>没有已启用且匹配此别名的供应商，请检查 CCHP 的分组、白名单和端点。</p>
+		<p>没有已启用且匹配此别名的供应商，请检查网关的分组、模型白名单和端点。</p>
 	{/if}
 	{#if selected}
 		{#if selected.reason}

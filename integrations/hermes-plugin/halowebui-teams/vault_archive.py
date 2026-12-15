@@ -804,6 +804,10 @@ def _launch(slug: str, timeout: float, *, force: bool = False) -> threading.Thre
             return _jobs[slug]
         if not _should_start(read_team(slug) or {}, force=force):
             return None
+        from . import capacity
+
+        if not force and not capacity.controller.read().light:
+            return None  # memory critical: stays pending, the bridge starts it once there is room
         thread = threading.Thread(target=_run_job, args=(slug, timeout, force),
                                   name=f"halo-vault-{slug[-8:]}", daemon=True)
         _jobs[slug] = thread

@@ -155,13 +155,19 @@ def plan(slug: str, step: str, message: str) -> None:
     state = team.get("release_recovery") if isinstance(team.get("release_recovery"), dict) else {}
     key = f"{str(dep.get('sha') or '')[:12]}:{step}"
     kind = _decide(step, message, key in (state.get("retried") or []))
+    # A retry / repair belongs to the round the failed release was started for, never a newer one
+    # (whose own completion and acceptance decide its release): tick() drops it once they differ.
+    release_round = int(dep.get("round") if dep.get("round") is not None else team.get("round") or 0)
+    if kind == "requeue" and release_round != int(team.get("round") or 0):
+        deploy._update_deploy(slug, lambda d: d.update(note="排队等资源超时；团队已开始新一轮，这次发布不再重排，新一轮完成后照常发布"))
+        return
     if kind == "requeue":
         waits = int(state.get("requeues") or 0)
         if waits >= MAX_REQUEUES:
             deploy._update_deploy(slug, lambda d: d.update(note=f"已排队等资源 {waits} 次仍没轮到，不再自动重新排队，需要你看一下"))
             return
         recover = {"action": "retry", "status": "pending", "step": step, "due": now() + RETRY_DELAY,
-                   "round": int(team.get("round") or 0), "requeue": True}
+                   "round": release_round, "requeue": True}
         update_team(slug, lambda rec: rec.update(release_recovery={**state, "requeues": waits + 1}))
         deploy._update_deploy(slug, lambda d: d.update(
             auto_recover=recover, note=f"自动处理：全机重任务一直满载，排队等资源超时（不是代码问题），{RETRY_DELAY} 秒后重新排队"
@@ -179,7 +185,7 @@ def plan(slug: str, step: str, message: str) -> None:
     stamp = now()
     if kind == "retry":
         recover = {"action": "retry", "status": "pending", "step": step, "due": stamp + RETRY_DELAY,
-                   "round": int(team.get("round") or 0)}
+                   "round": release_round}
         note = f"自动处理：这类失败与代码无关，{RETRY_DELAY} 秒后自动重试一次"
         update_team(slug, lambda rec: rec.update(release_recovery={
             **state, "retried": [*(state.get("retried") or []), key][-20:]}))
@@ -189,7 +195,7 @@ def plan(slug: str, step: str, message: str) -> None:
             log = deploy._clean_output(dep.get("log") or "", LOG_CHARS).strip()
         title, text = _task(step, message, dep, team, log, repairs + 1)
         recover = {"action": "repair", "status": "pending", "step": step, "title": title, "text": text,
-                   "member": fixer["name"], "attempt": repairs + 1, "round": int(team.get("round") or 0)}
+                   "member": fixer["name"], "attempt": repairs + 1, "round": release_round}
         note = (f"自动处理：失败日志已交给 {fixer['name']} 修复（第 {repairs + 1}/{MAX_REPAIRS} 次），"
                 "修好后自动重新推送部署")
     deploy._update_deploy(slug, lambda d: d.update(auto_recover=recover, note=note))

@@ -41,6 +41,10 @@ UNKNOWN_BOARD = 1  # unreadable boards together hold one slot for the round, nev
 _warned: dict[str, float] = {}
 
 
+class Cancelled(Exception):
+    """A queued release_slot() whose caller gave up (cancelled())."""
+
+
 @dataclass(frozen=True)
 class Budget:
     heavy: int
@@ -169,8 +173,30 @@ def live_scopes() -> set[str]:
     return found
 
 
+NATIVE = re.compile(r"hermes-worker-kanban-.*\.scope$")
+
+
+def native_scopes() -> int:
+    """Hermes' own Kanban workers alive now (their scope names say no board)."""
+    count = 0
+    for entry in _group().parent.iterdir():
+        if NATIVE.fullmatch(entry.name):
+            try:
+                count += bool((entry / "cgroup.procs").read_text().strip())
+            except FileNotFoundError:
+                continue
+    return count
+
+
 def boards():
-    return [item["slug"] for item in kb().list_boards(include_archived=True)]
+    """Every board, archived ones too (a paused team's work still runs). When Hermes cannot list
+    them (one bad board.json), fall back to the board directories instead of zeroing the host."""
+    try:
+        return [item["slug"] for item in kb().list_boards(include_archived=True)]
+    except Exception as exc:  # noqa: BLE001
+        _warn("boards", "halowebui-teams: cannot list boards (%s); reading the board directories", type(exc).__name__)
+        root = kb().boards_root()
+        return ["default", *sorted(p.name for p in root.iterdir() if p.is_dir())] if root.is_dir() else ["default"]
 
 
 def _warn(key: str, message: str, *args) -> None:
@@ -235,27 +261,57 @@ def _held(suffix: str) -> list[Path]:
     return live
 
 
-def usage():
-    """Read each DB once. A claim counts before systemd starts; its live scope counts only once.
-    Every board and row is read on its own: one bad board never zeroes the host's budget."""
+def _run_ids(meta: dict) -> list:
+    """The runner runs of a claim: the launch and every answer / resume after it (each its own scope)."""
+    ids = [meta.get("runner_run_id")]
+    for entry in meta.get("runner_runs") or []:
+        if isinstance(entry, dict):
+            ids.append(entry.get("run_id"))
+    return [run for run in ids if isinstance(run, str) and run]
+
+
+def _executing(reclaude, name: str, runs: list, live: set) -> bool:
+    """A runner claim with nothing running under it (its run ended with a question or an interruption,
+    waiting to be continued) is idle: it holds its claim, not a process."""
+    if not runs or any(_scope_of(reclaude, name, run) in live for run in runs):
+        return True
+    try:
+        meta = reclaude._read_meta(reclaude.RUNNERS[name], runs[-1])
+    except (KeyError, TypeError, ValueError, AttributeError, RecursionError):
+        return True
+    return meta.get("status") in ("running", "starting", "", None) and (
+        not meta.get("runner_pid") or reclaude._pid_alive(meta.get("runner_pid")))
+
+
+def inventory():
+    """``(counts, other, idle)``: running claims per assignee (release leases and reservations too),
+    live runner scopes no claim accounts for (plus a floor for unreadable boards), and runner claims
+    with no process under them. Read inside gate(). One bad board or row never zeroes the budget."""
     from . import reclaude
 
     counts = Counter()
-    scopes = live_scopes()
-    unknown = 0
+    live = live_scopes()
+    scopes = set(live)
+    unknown = idle = 0
     for slug in boards():
         rows = _board_rows(slug)
         if rows is None:
-            unknown = UNKNOWN_BOARD  # not per board: two broken files must not zero the host
+            # not per board: two broken files must not zero the host; Hermes' own workers on it
+            # cannot be told apart from other boards', so all of them are the floor
+            unknown = max(UNKNOWN_BOARD, native_scopes())
             continue
         for name, metadata in rows:
             counts[name] += 1
-            if name in reclaude.RUNNERS and metadata:
-                try:
-                    run = json.loads(metadata).get("runner_run_id")
-                except (ValueError, TypeError, AttributeError, RecursionError):
-                    continue  # counted; only its scope cannot be matched (it may count once more)
+            if name not in reclaude.RUNNERS:
+                continue
+            try:
+                meta = json.loads(metadata) if metadata else {}
+            except (ValueError, TypeError, RecursionError):
+                continue  # counted; only its scope cannot be matched (it may count once more)
+            runs = _run_ids(meta) if isinstance(meta, dict) else []
+            for run in runs:
                 scopes.discard(_scope_of(reclaude, name, run))
+            idle += not _executing(reclaude, name, runs, live)
     # Reviews and fixes in the deploy pipeline don't have a Kanban claim. Their process
     # holds a lease through launch and execution. After a crash, the kernel releases it.
     for lease in _held("lease"):
@@ -264,7 +320,12 @@ def usage():
             continue
         counts[parts[1]] += 1
         scopes.discard(_scope_of(reclaude, parts[1], parts[2]))
-    return counts, len(scopes) + unknown
+    return counts, len(scopes) + unknown, idle
+
+
+def usage():
+    counts, other, _idle = inventory()
+    return counts, other
 
 
 def waiting() -> list[str]:
@@ -311,12 +372,65 @@ def fair_order(slugs):
     return ordered
 
 
+RESTART_GRACE = 120  # a granted continuation counts until its own scope is surely visible
+_restarts: dict[str, float] = {}
+
+
+def restart_room(key: str) -> bool:
+    """May a claimed runner task continue now (an answer, notes, a resume)? Only processes count:
+    claims idle between runs never block each other, so with one slot one continues and the next
+    waits for it. A grant counts for RESTART_GRACE seconds. Call inside gate()."""
+    from . import reclaude
+
+    cap = controller.read().heavy
+    if not cap:
+        return False
+    try:
+        configured = reclaude._host_cap()
+        counts, other, idle = inventory()
+    except Exception as exc:  # noqa: BLE001 — unknown occupancy: keep the claim, try next round
+        _warn("restart", "halowebui-teams: cannot establish occupancy for a continuation (%s)", type(exc).__name__)
+        return False
+    stamp = time.monotonic()
+    for old, at in list(_restarts.items()):
+        if stamp - at > RESTART_GRACE:
+            del _restarts[old]
+    cap = min(cap, configured if configured is not None else cap) - other
+    if sum(counts.values()) - idle + len(_restarts) < cap:
+        _restarts[key] = stamp
+        return True
+    return False
+
+
 @contextmanager
-def release_slot(name, run_id, wait=None, on_wait=None):
+def reserve(tag: str):
+    """Take the free slots for work that claims them itself outside gate() (Kanban's dispatch_once):
+    flocked lease files every other admission path counts. Yields how many were taken."""
+    held = []
+    try:
+        with gate():
+            free, _counts = room()
+            for index in range(max(0, free)):
+                path = _home() / f"halo-admission.reserved.{tag}~{index}.lease"
+                handle = path.open("x")
+                fcntl.flock(handle, fcntl.LOCK_EX)
+                held.append((path, handle))
+        yield len(held)
+    finally:
+        if held:
+            with gate():
+                for path, handle in held:
+                    path.unlink(missing_ok=True)
+                    handle.close()
+
+
+@contextmanager
+def release_slot(name, run_id, wait=None, on_wait=None, cancelled=None):
     """A release review or fix: queues ahead of new board work (a flocked ``.wait`` file, gone with
     a crash) and only under the host-wide cap. The wait has its own limit (``WAIT_SECONDS``), apart
     from the run's; at that limit the error starts with ``WAIT_TIMEOUT`` and the release re-queues.
-    ``on_wait(True)`` when it starts to queue, ``on_wait(False)`` once it got the slot."""
+    ``on_wait(True)`` when it starts to queue, ``on_wait(False)`` once it got the slot.
+    ``cancelled()`` true while queued: leave the queue with ``Cancelled``."""
     from . import projects
 
     limit = WAIT_SECONDS if wait is None else wait
@@ -341,6 +455,8 @@ def release_slot(name, run_id, wait=None, on_wait=None):
                     queued.close()
                     queued = None
                     break
+            if cancelled and cancelled():
+                raise Cancelled()
             if time.monotonic() >= deadline:
                 raise projects.ProjectError(503, f"{WAIT_TIMEOUT}（排队超过 {max(1, limit // 60)} 分钟），已暂停合并，将自动重新排队")
             if on_wait and not notified:

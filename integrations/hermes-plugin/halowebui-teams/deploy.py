@@ -1093,6 +1093,9 @@ def _mark_attempt(slug: str) -> None:
     team = read_team(slug) or {}
     if (team.get("project") or {}).get("discarded_at") or not os.path.isdir(team.get("workspace") or ""):
         return
+    started = ((team.get("project") or {}).get("deploy") or {}).get("round")
+    if started is not None and int(started) != int(team.get("round") or 0):
+        return  # a newer round's head was never through this release: it ships when that round is done
     try:
         key = _attempt_key(team)
     except (OSError, subprocess.SubprocessError):
@@ -1177,6 +1180,7 @@ def start(slug: str, *, by: str = "user", cleanup: Optional[bool] = None, auto_k
         "base_branch": base_branch,
         "cleanup": do_cleanup,
         "codex_review": do_review,
+        "round": int(team.get("round") or 0),  # the round this release reviews and ships
         "ci_url": "",
         "ci_run_id": None,
         "error": "",

@@ -9,6 +9,7 @@ from halowebui_teams import api, capacity, plan, projects, runners
 from test_reclaude import _runner_team, setup  # noqa: F401
 
 real_sample = capacity.sample
+real_boards = capacity.boards
 
 
 @pytest.mark.parametrize("memory, room, pressure, expected", [
@@ -301,18 +302,39 @@ def test_a_locked_board_holds_one_slot_for_the_round_then_recovers(pkg, setup):
 # --- review S1 / S3 ------------------------------------------------------------------------------
 
 def test_nudge_hands_kanban_exactly_the_free_slots(pkg, setup, monkeypatch):
+    """Codex audit P0-2: a per-board max_spawn (this board's running + the reservation), not the
+    host count Kanban takes again later (an archive meanwhile would shrink it and overshoot)."""
     from hermes_cli import kanban_db_dispatch as kbd
 
-    seen = []
+    seen, held = [], []
     monkeypatch.delenv("HERMES_HALO_TEAMS_NO_NUDGE", raising=False)
     monkeypatch.setattr(kbd, "count_running_tasks", lambda conn: 1)
-    monkeypatch.setattr(kbd, "count_running_tasks_other_boards", lambda slug: 2)
-    monkeypatch.setattr(kbd, "dispatch_once", lambda conn, **kw: seen.append(kw["max_in_progress"])
-                        or type("R", (), {"spawned": []})())
-    for free, expected in ((1, 4), (0, 0), (-1, 0)):
+
+    def dispatch(conn, **kw):
+        seen.append((kw["max_spawn"], kw.get("max_in_progress")))
+        held.append(sorted(p.name for p in capacity._home().glob("halo-admission.reserved.*.lease")))
+        return type("R", (), {"spawned": []})()
+
+    monkeypatch.setattr(kbd, "dispatch_once", dispatch)
+    for free, expected in ((2, 3), (1, 2), (0, 1), (-1, 1)):
         monkeypatch.setattr(capacity, "room", lambda free=free: (free, {}))
         pkg.teams.nudge_dispatch(setup.slug)
-        assert seen[-1] == expected
+        assert seen[-1][0] == expected and len(held[-1]) == max(0, free)
+    assert not list(capacity._home().glob("halo-admission.reserved.*"))  # given back after the tick
+    pkg.common.update_team(setup.slug, lambda rec: rec.update(state="paused"))
+    pkg.teams.nudge_dispatch(setup.slug)
+    assert len(seen) == 4
+
+
+def test_reserved_slots_count_for_every_other_admission_path(pkg, setup, monkeypatch):
+    with capacity.reserve("halo-x-1") as taken:
+        assert taken == 2
+        with capacity.gate():
+            assert capacity.room()[0] == 0
+        setup.tick()
+        assert setup.task("T1").status == "ready"
+    setup.tick()
+    assert setup.task("T1").status == "running"
 
 
 def test_heavy_work_is_sized_by_the_runner_slice_not_the_gateway(monkeypatch):
@@ -392,3 +414,100 @@ def test_odd_scope_or_deep_metadata_still_counts(pkg, setup):
         run_row = conn.execute("SELECT current_run_id FROM tasks WHERE id=?", (setup.tasks["T1"],)).fetchone()[0]
         conn.execute("UPDATE task_runs SET metadata=? WHERE id=?", ("[" * 100000 + "]" * 100000, run_row))
     assert capacity.usage() == ({"reclaude": 1}, 0)
+
+
+
+# --- Codex audit 20261216-010027-9365e986 -----------------------------------------------------------
+
+def test_idle_claims_do_not_block_each_others_continuation(monkeypatch):
+    """P1-1: two claims between runs at a one-slot budget: one continues, the other after it."""
+    from collections import Counter
+
+    monkeypatch.setattr(capacity, "sample", lambda: capacity.Budget(1, 1, "test"))
+    inv = [(Counter(reclaude=2), 0, 2)]
+    monkeypatch.setattr(capacity, "inventory", lambda: inv[0])
+    with capacity.gate():
+        assert capacity.restart_room("a:T1") is True
+        assert capacity.restart_room("b:T1") is False
+    inv[0] = (Counter(reclaude=2), 0, 1)  # a's continuation now runs
+    with capacity.gate():
+        assert capacity.restart_room("b:T1") is False
+    capacity._restarts.clear()  # a finished long ago, its claim closed
+    inv[0] = (Counter(reclaude=1), 0, 1)
+    with capacity.gate():
+        assert capacity.restart_room("b:T1") is True
+
+
+def test_a_continued_runs_scope_is_its_claims_own(pkg, setup, monkeypatch):
+    import json
+
+    setup.tick()
+    first = setup.run_meta("T1")["runner_run_id"]
+    answer = first[:-8] + "aaaaaaaa"
+    setup.fake.write(first, status="question")
+    setup.fake.write(answer, status="running", scope_unit="answer.scope")
+    with pkg.common.board_conn(setup.slug) as conn:
+        row = conn.execute("SELECT current_run_id FROM tasks WHERE id=?", (setup.tasks["T1"],)).fetchone()[0]
+        meta = json.loads(conn.execute("SELECT metadata FROM task_runs WHERE id=?", (row,)).fetchone()[0])
+        meta["runner_runs"] = [{"run_id": first, "kind": "launch"}, {"run_id": answer, "kind": "answer"}]
+        conn.execute("UPDATE task_runs SET metadata=? WHERE id=?", (json.dumps(meta), row))
+    monkeypatch.setattr(capacity, "live_scopes", lambda: {"answer.scope"})
+    assert capacity.inventory() == ({"reclaude": 1}, 0, 0)  # counted once, and it is running
+
+
+def test_boards_fall_back_to_directories_when_hermes_cannot_list(tmp_path, monkeypatch):
+    """P1-2: one bad board.json makes list_boards raise; the host keeps its budget."""
+    (tmp_path / "halo-a").mkdir()
+    (tmp_path / "halo-b").mkdir()
+
+    class Broken:
+        def list_boards(self, **kw):
+            raise UnicodeDecodeError("utf-8", b"\xff", 0, 1, "bad board.json")
+
+        def boards_root(self):
+            return tmp_path
+
+    monkeypatch.setattr(capacity, "kb", lambda: Broken())
+    assert real_boards() == ["default", "halo-a", "halo-b"]
+
+
+def test_unreadable_board_floor_counts_hermes_own_workers(pkg, setup, monkeypatch):
+    """P0-3: Hermes' workers on an unreadable board cannot be attributed: all of them are the floor."""
+    setup.mine.append("halo-broken")
+    real = capacity._board_rows
+    monkeypatch.setattr(capacity, "_board_rows", lambda slug: None if slug == "halo-broken" else real(slug))
+    monkeypatch.setattr(capacity, "native_scopes", lambda: 2)
+    assert capacity.usage() == ({}, 2)
+    setup.tick()
+    assert setup.task("T1").status == "ready"
+
+
+def test_studio_runner_queues_for_a_slot_and_can_be_cancelled(pkg, monkeypatch, tmp_path):
+    """P0-3: the video studio's runner is a heavy agent like any other."""
+    from halowebui_teams import studio_ask
+
+    monkeypatch.setattr(studio_ask, "SCRATCH_ROOT", tmp_path)
+
+    monkeypatch.setattr(capacity, "WAIT_POLL", 0.02)
+    monkeypatch.setattr(capacity, "live_scopes", lambda: {"one", "two"})
+    monkeypatch.setattr(capacity, "boards", lambda: [])
+    started = []
+    monkeypatch.setattr(studio_ask.subprocess, "Popen", lambda *a, **kw: started.append(a))
+    job = {"id": "job-cancel", "name": "reclaude", "status": "running", "studio": "video"}
+    out = []
+    thread = threading.Thread(target=lambda: out.append(studio_ask._run_runner(job, [], 60)), daemon=True)
+    thread.start()
+    _until(lambda: capacity.waiting())
+    job["status"] = "cancelled"
+    thread.join(5)
+    assert out == [("", {})] and not started and not capacity.waiting()
+
+
+def test_archive_waits_for_light_room_unless_a_person_asked(monkeypatch):
+    """P1-5: below the light budget the automatic archive stays pending (the bridge retries)."""
+    from halowebui_teams import vault_archive
+
+    monkeypatch.setattr(vault_archive, "_should_start", lambda team, force=False: True)
+    monkeypatch.setattr(vault_archive, "read_team", lambda slug: {})
+    monkeypatch.setattr(capacity, "sample", lambda: capacity.Budget(0, 0, "critical"))
+    assert vault_archive._launch("halo-light", 1) is None

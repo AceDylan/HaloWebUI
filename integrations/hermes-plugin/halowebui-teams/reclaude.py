@@ -630,11 +630,10 @@ def follow(rn: Runner, slug: str, conn: Any, team: dict, task: Any) -> None:
     delivered = list(rmeta.get("delivered_comment_ids") or [])
 
     def defer_restart():
-        # This attempt already owns a claim. Keep it and its notes when an outside runner
-        # has since taken the slot, or when the resource budget has fallen.
+        # This attempt already owns a claim. Keep it and its notes when running processes fill
+        # the budget; claims idle like this one don't count against each other (no deadlock).
         with capacity.gate():
-            cap, counts = capacity.limits()
-            if cap and sum(counts.values()) <= cap:
+            if capacity.restart_room(f"{slug}:{task.id}"):
                 return False
         kb().heartbeat_claim(conn, task.id, ttl_seconds=CLAIM_TTL, claimer=CLAIMER)
         return True

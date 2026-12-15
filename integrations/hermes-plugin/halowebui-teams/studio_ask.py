@@ -183,17 +183,27 @@ def _run_runner(job: dict, messages: list[dict], timeout: int) -> tuple[str, dic
                 *(["--max-turns", str(RUNNER_MAX_TURNS)] if spec.max_turns else []),
                 "--timeout", str(timeout), "--no-vault-archive"]
         env = {**os.environ, "RUNNER_SUPPRESS_NOTIFY": "1", "RECLAUDE_AUTO_CONTINUE": "0"}
-        with _lock:  # see cancel(): cancelled before this point, no runner is started
-            if job["status"] != "running":
-                return "", {}
-            proc = subprocess.Popen(argv, cwd=str(scratch), env=env, stdin=subprocess.DEVNULL,
-                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
-            _procs[job["id"]] = proc
+        from . import capacity, projects
+
+        # A heavy runner like any other: it queues for a host slot (ahead of new board work, like a
+        # release) and holds it while it runs; cancel() while queued leaves the queue.
         try:
-            proc.wait(timeout=timeout + 120)
-        except subprocess.TimeoutExpired:
-            os.killpg(proc.pid, signal.SIGTERM)
-            raise RuntimeError(f"{spec.label} 超过 {timeout // 60} 分钟没写完") from None
+            with capacity.release_slot(job["name"], run_id, cancelled=lambda: job["status"] != "running"):
+                with _lock:  # see cancel(): cancelled before this point, no runner is started
+                    if job["status"] != "running":
+                        return "", {}
+                    proc = subprocess.Popen(argv, cwd=str(scratch), env=env, stdin=subprocess.DEVNULL,
+                                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+                    _procs[job["id"]] = proc
+                try:
+                    proc.wait(timeout=timeout + 120)
+                except subprocess.TimeoutExpired:
+                    os.killpg(proc.pid, signal.SIGTERM)
+                    raise RuntimeError(f"{spec.label} 超过 {timeout // 60} 分钟没写完") from None
+        except capacity.Cancelled:
+            return "", {}
+        except projects.ProjectError as exc:  # queued past the wait limit: the host stayed full
+            raise RuntimeError(f"{spec.label} 没能开始：{exc.message}") from None
         if job["status"] != "running":
             return "", {}
         answer = scratch / ANSWER_FILE

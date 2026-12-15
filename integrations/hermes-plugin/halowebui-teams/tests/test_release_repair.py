@@ -213,3 +213,23 @@ def test_a_release_that_only_queued_too_long_requeues_even_when_a_person_started
     rr.plan(b.slug, "review", error)
     dep = _team(pkg, b)["project"]["deploy"]
     assert "auto_recover" not in dep and "需要你看一下" in dep["note"]
+
+
+
+def test_a_release_queued_out_after_a_new_round_never_ships_that_round(pkg, board, tmp_path, monkeypatch):
+    """Codex audit P0-1: the requeue belongs to the round the release was started for; the newer
+    round ships through its own completion and acceptance, and is not marked as attempted."""
+    from halowebui_teams import capacity
+
+    error = f"{capacity.WAIT_TIMEOUT}（排队超过 180 分钟），已暂停合并，将自动重新排队"
+    b = _failed_team(pkg, board, tmp_path, monkeypatch, step="review", error=error)
+    pkg.common.update_team(b.slug, lambda rec: (rec["project"]["deploy"].update(round=0), rec.update(round=1)))
+    rr.plan(b.slug, "review", error)
+    dep = _team(pkg, b)["project"]["deploy"]
+    assert "auto_recover" not in dep and "新一轮" in dep["note"]
+    monkeypatch.setattr(deploy, "_attempt_key", lambda team: "1:head")
+    deploy._mark_attempt(b.slug)
+    assert "auto_key" not in _team(pkg, b)["project"]["deploy"]
+    pkg.common.update_team(b.slug, lambda rec: rec["project"]["deploy"].update(round=1))
+    deploy._mark_attempt(b.slug)
+    assert _team(pkg, b)["project"]["deploy"]["auto_key"] == "1:head"

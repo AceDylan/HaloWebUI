@@ -599,6 +599,16 @@ def _dispatch_kwargs() -> dict:
     return kwargs
 
 
+_nudge_locks: dict[str, threading.Lock] = {}
+_nudge_locks_guard = threading.Lock()
+
+
+def _nudge_lock(slug: str) -> threading.Lock:
+    """Per board, a leaf lock: nothing else is taken while it is held (nudge_dispatch, pause)."""
+    with _nudge_locks_guard:
+        return _nudge_locks.setdefault(slug, threading.Lock())
+
+
 def nudge_dispatch(slug: str) -> None:
     """Run one dispatcher tick for *slug* now instead of waiting for the gateway's next one
     (60 s). Same settings and the same per-board lock as the gateway's tick. Best effort;
@@ -615,16 +625,20 @@ def nudge_dispatch(slug: str) -> None:
         reroute_native_work(slug, team)
         from . import capacity
 
-        with capacity.gate(), board_conn(slug) as conn:
-            free, _counts = capacity.room()
+        # The host-wide gate only for the inventory: the free slots are reserved (lease files every
+        # admission path counts) while Kanban claims and spawns on its own, outside the gate. Its
+        # per-board max_spawn = what runs on this board + the reservation: that count cannot drop
+        # under us when another board is archived meanwhile (max_in_progress's other-board count
+        # can). A pause takes this board's nudge lock, so none starts after it returned.
+        with capacity.reserve(f"{slug}-{os.getpid()}-{threading.get_ident()}") as free, \
+                _nudge_lock(slug), board_conn(slug) as conn:
+            fresh = read_team(slug)
+            if not fresh or fresh.get("archived") or fresh.get("state") in ("stopped", "paused"):
+                return
             kwargs = dict(_dispatch_kwargs())
-            # Kanban spends max_in_progress minus what *it* sees running (this board and the other
-            # unarchived ones): hand it exactly our free slots on top of that, which also covers a
-            # paused team's in-flight work, release leases and queued releases. Zero still lets
-            # Kanban reclaim claims and promote dependency-ready rows. (Hermes' own dispatcher
-            # loop does not take this gate.)
-            seen = kbd.count_running_tasks(conn) + kbd.count_running_tasks_other_boards(slug)
-            kwargs["max_in_progress"] = seen + free if free > 0 else 0
+            # Zero still lets Kanban reclaim claims and promote dependency-ready rows.
+            own = kbd.count_running_tasks(conn) + free
+            kwargs["max_spawn"] = own if kwargs.get("max_spawn") is None else min(own, kwargs["max_spawn"])
             result = kbd.dispatch_once(conn, board=slug, **kwargs)
             if result.spawned:
                 capacity.last_launched = slug
@@ -1661,8 +1675,9 @@ def _control(slug: str, team: dict, action: str, actor: str) -> dict:
     if action == "pause":
         if state == "paused":
             return {"state": "paused", "changed": False}
-        set_board_archived(slug, True)
-        update_team(slug, lambda rec: rec.update({"state": "paused", "paused_at": now()}))
+        with _nudge_lock(slug):  # an in-flight nudge finishes first; none starts after this
+            set_board_archived(slug, True)
+            update_team(slug, lambda rec: rec.update({"state": "paused", "paused_at": now()}))
         with board_conn(slug) as conn:
             append_event(conn, TEAM_EVENT_TASK, "halo_team", {"action": "paused", "by": actor})
         return {"state": "paused", "changed": True}

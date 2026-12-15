@@ -138,7 +138,8 @@ def tick() -> None:
                 logger.warning("halowebui-teams: conclusion hand-over failed for %s", slug, exc_info=True)
             if (team.get("project") or {}).get("branch") and slug not in _project_jobs:
                 _project_jobs[slug] = _project_pool.submit(_check_project, slug)
-            elif team.get("fresh_from") and slug not in _project_jobs and fresh_cleanup_due(read_team(slug) or team):
+            elif (background and team.get("fresh_from") and slug not in _project_jobs
+                  and fresh_cleanup_due(read_team(slug) or team)):
                 # a /work goal done in a fresh directory: its temporary files, off the loop (big folders)
                 _project_jobs[slug] = _project_pool.submit(clean_fresh_workspace, slug)
             if background:

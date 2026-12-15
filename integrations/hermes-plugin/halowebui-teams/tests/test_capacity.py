@@ -467,8 +467,23 @@ def test_boards_fall_back_to_directories_when_hermes_cannot_list(tmp_path, monke
         def boards_root(self):
             return tmp_path
 
+    (tmp_path / "halo-a" / "board.json").write_text("{}")
+    (tmp_path / "halo-b" / "kanban.db").write_bytes(b"")
+    for odd in ("_archived", "halo-x.bak", "halo-empty-dir"):
+        (tmp_path / odd).mkdir()
+    (tmp_path / "_archived" / "board.json").write_text("{}")
+    (tmp_path / "halo-x.bak" / "board.json").write_text("{}")
     monkeypatch.setattr(capacity, "kb", lambda: Broken())
-    assert real_boards() == ["default", "halo-a", "halo-b"]
+    assert real_boards() == ["default", "halo-a", "halo-b"]  # Hermes' slug rule, real boards only
+
+
+def test_a_name_hermes_rejects_is_not_a_board(monkeypatch):
+    class Strict:
+        def kanban_db_path(self, board=None):
+            raise ValueError("invalid board slug")
+
+    monkeypatch.setattr(capacity, "kb", lambda: Strict())
+    assert capacity._board_rows("_archived") == []
 
 
 def test_unreadable_board_floor_counts_hermes_own_workers(pkg, setup, monkeypatch):
@@ -511,3 +526,32 @@ def test_archive_waits_for_light_room_unless_a_person_asked(monkeypatch):
     monkeypatch.setattr(vault_archive, "read_team", lambda slug: {})
     monkeypatch.setattr(capacity, "sample", lambda: capacity.Budget(0, 0, "critical"))
     assert vault_archive._launch("halo-light", 1) is None
+
+
+
+def test_claims_waiting_for_a_person_do_not_starve_a_release(pkg, setup, monkeypatch):
+    """Review 20261216-051250-ebcf7300 M1: two claims idle on a question; the release gets a slot, and
+    an answer after that waits for it instead of overshooting."""
+    from collections import Counter
+
+    monkeypatch.setattr(capacity, "WAIT_POLL", 0.02)
+    inv = [(Counter(reclaude=2), 0, 2)]
+    monkeypatch.setattr(capacity, "inventory", lambda: inv[0])
+    with capacity.release_slot("codex", "20261216-060000-eeeeeeee", 1):
+        inv[0] = (Counter(reclaude=2, codex=1), 0, 2)  # the release's lease is counted now
+        with capacity.gate():
+            assert capacity.restart_room("a:T1") is True   # one process + this continuation = 2
+            assert capacity.restart_room("b:T1") is False  # a third would overshoot
+        with capacity.gate():
+            assert capacity.room()[0] <= 0  # new board work still counts every claim
+
+
+def test_a_runner_that_restarts_itself_is_not_idle(pkg, setup):
+    setup.tick()
+    run = setup.run_meta("T1")["runner_run_id"]
+    import os
+
+    setup.fake.write(run, status="question", auto_resume="scheduled", auto_resume_pid=os.getpid())
+    assert capacity.inventory()[2] == 0
+    setup.fake.write(run, status="question", auto_resume="", auto_resume_pid=None)
+    assert capacity.inventory()[2] == 1

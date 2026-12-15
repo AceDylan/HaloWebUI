@@ -188,7 +188,9 @@ def _run_runner(job: dict, messages: list[dict], timeout: int) -> tuple[str, dic
         # A heavy runner like any other: it queues for a host slot (ahead of new board work, like a
         # release) and holds it while it runs; cancel() while queued leaves the queue.
         try:
-            with capacity.release_slot(job["name"], run_id, cancelled=lambda: job["status"] != "running"):
+            # the backend gives up (and cancels) after timeout + 180 s: never queue longer than that
+            with capacity.release_slot(job["name"], run_id, wait=timeout + 180, timeout_note="全机重任务一直满载",
+                                       cancelled=lambda: job["status"] != "running"):
                 with _lock:  # see cancel(): cancelled before this point, no runner is started
                     if job["status"] != "running":
                         return "", {}

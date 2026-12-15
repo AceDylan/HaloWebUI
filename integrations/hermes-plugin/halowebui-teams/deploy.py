@@ -783,7 +783,9 @@ def _run_codex_review(slug: str, team: dict, workspace: str, base_branch: str, p
 
     goal = user_goal(team.get("goal") or "")
     sides = audit["split"] == "separate"
-    _releasing.slug, _releasing.round, _releasing.detail = slug, int(team.get("round") or 0), ""
+    started = ((read_team(slug) or team).get("project") or {}).get("deploy") or {}
+    _releasing.slug, _releasing.detail = slug, ""
+    _releasing.round = int(started["round"]) if started.get("round") is not None else int(team.get("round") or 0)
     try:
         return _review_rounds(slug, team, audit, workspace, base_branch, reviewer, settings, label, goal, sides)
     finally:
@@ -1163,9 +1165,12 @@ def start(slug: str, *, by: str = "user", cleanup: Optional[bool] = None, auto_k
         if slug in _inflight:
             return dict(current)
         resume = current.get("status") in ("running", "interrupted")
+        release_round = int(team.get("round") or 0)
         if resume:
             do_cleanup = bool(current.get("cleanup"))
             do_review = bool(current.get("codex_review"))
+            if current.get("round") is not None:
+                release_round = int(current["round"])
         _inflight.add(slug)
 
     entry = {
@@ -1180,7 +1185,7 @@ def start(slug: str, *, by: str = "user", cleanup: Optional[bool] = None, auto_k
         "base_branch": base_branch,
         "cleanup": do_cleanup,
         "codex_review": do_review,
-        "round": int(team.get("round") or 0),  # the round this release reviews and ships
+        "round": release_round,  # the round this release reviews and ships (a resume keeps it)
         "ci_url": "",
         "ci_run_id": None,
         "error": "",
@@ -1316,7 +1321,9 @@ def tick_board(slug: str, team: dict) -> bool:
                         d.update(status="interrupted", error="发布执行进程已中断，请恢复以核对远端提交和线上状态")
                 orphan = _update_deploy(slug, mark)
         if (orphan and orphan.get("status") == "interrupted" and orphan.get("by") == "auto"
-                and orphan.get("sha") and team.get("auto_deploy") and team.get("state") == "completed"):
+                and orphan.get("sha") and team.get("auto_deploy") and team.get("state") == "completed"
+                and int(orphan.get("round") if orphan.get("round") is not None else team.get("round") or 0)
+                == int(team.get("round") or 0)):  # a newer round ships through its own acceptance
             try:
                 start(slug, by="auto")
                 return True

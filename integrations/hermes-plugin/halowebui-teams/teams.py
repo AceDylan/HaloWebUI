@@ -616,10 +616,15 @@ def nudge_dispatch(slug: str) -> None:
         from . import capacity
 
         with capacity.gate(), board_conn(slug) as conn:
-            cap, counts = capacity.limits()
+            free, _counts = capacity.room()
             kwargs = dict(_dispatch_kwargs())
-            # A zero budget still lets Kanban reclaim claims and promote dependency-ready rows.
-            kwargs["max_in_progress"] = 0 if sum(counts.values()) >= cap else cap
+            # Kanban spends max_in_progress minus what *it* sees running (this board and the other
+            # unarchived ones): hand it exactly our free slots on top of that, which also covers a
+            # paused team's in-flight work, release leases and queued releases. Zero still lets
+            # Kanban reclaim claims and promote dependency-ready rows. (Hermes' own dispatcher
+            # loop does not take this gate.)
+            seen = kbd.count_running_tasks(conn) + kbd.count_running_tasks_other_boards(slug)
+            kwargs["max_in_progress"] = seen + free if free > 0 else 0
             result = kbd.dispatch_once(conn, board=slug, **kwargs)
             if result.spawned:
                 capacity.last_launched = slug

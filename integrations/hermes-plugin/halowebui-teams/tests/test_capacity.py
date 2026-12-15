@@ -1,4 +1,5 @@
 import asyncio
+import time
 import threading
 from concurrent.futures import ThreadPoolExecutor
 
@@ -128,3 +129,202 @@ def test_restart_waits_for_outside_occupancy_without_losing_answer(pkg, setup, m
     setup.tick()
     setup.tick()
     assert len(setup.fake.calls) == 2 and setup.fake.calls[-1][1] == "answer"
+
+
+# --- 2026-12-16 review M1: a release queues ahead of new work, apart from its run time ----------
+
+def _queued(name):
+    return [p.name for p in capacity._home().glob(f"halo-admission.*.{name}")]
+
+
+def _until(check, seconds=5):
+    deadline = time.monotonic() + seconds
+    while not check():
+        assert time.monotonic() < deadline, "timed out"
+        time.sleep(0.01)
+
+
+def test_queued_release_goes_before_ready_work_on_another_board(pkg, setup, monkeypatch):
+    monkeypatch.setattr(capacity, "WAIT_POLL", 0.05)
+    busy = {"one", "two"}  # two heavy runners outside the teams fill the host
+    monkeypatch.setattr(capacity, "live_scopes", lambda: set(busy))
+    notes, got, done = [], threading.Event(), threading.Event()
+
+    def review():
+        with capacity.release_slot("codex", "20261216-010000-aaaaaaaa", 30, on_wait=notes.append):
+            got.set()
+            done.wait(10)
+
+    thread = threading.Thread(target=review, daemon=True)
+    thread.start()
+    try:
+        _queued_release_first(setup, busy, notes, got)
+    finally:
+        done.set()
+        thread.join(5)
+    setup.tick()
+    assert setup.task("T1").status == "running" and not _queued("lease")
+
+
+def _queued_release_first(setup, busy, notes, got):
+    _until(lambda: notes)
+    assert notes == [True] and capacity.waiting()  # the step says 「排队等待资源」 while it waits
+    setup.tick()
+    assert setup.task("T1").status == "ready"
+    with capacity.gate():
+        busy.discard("one")  # a slot frees; the board tick comes before the release's next poll
+    setup.tick()
+    assert setup.task("T1").status == "ready" and not setup.fake.calls
+    assert got.wait(5) and notes == [True, False] and not capacity.waiting()
+    setup.tick()  # the release holds the freed slot, the outside runner the other one
+    assert setup.task("T1").status == "ready"
+
+
+def test_releases_queue_in_order_and_ignore_the_per_kind_cap(pkg, setup, monkeypatch):
+    monkeypatch.setattr(capacity, "WAIT_POLL", 0.02)
+    busy = {"one", "two"}
+    monkeypatch.setattr(capacity, "live_scopes", lambda: set(busy))
+    order, hold = [], threading.Event()
+
+    def review(run_id):
+        with capacity.release_slot("codex", run_id, 30):
+            order.append(run_id)
+            hold.wait(10)
+
+    first = threading.Thread(target=review, args=("20261216-010000-00000001",), daemon=True)
+    second = threading.Thread(target=review, args=("20261216-010000-00000002",), daemon=True)
+    try:
+        first.start()
+        _until(lambda: len(capacity.waiting()) == 1)
+        time.sleep(0.01)  # distinct queue stamps
+        second.start()
+        _until(lambda: len(capacity.waiting()) == 2)
+        with capacity.gate():
+            busy.discard("one")  # one slot: the older release takes it, the newer keeps waiting
+        _until(lambda: order)
+        time.sleep(0.1)
+        assert order == ["20261216-010000-00000001"] and len(capacity.waiting()) == 1
+        with capacity.gate():
+            busy.clear()  # both codex reviews run although codex's own per-kind cap is 1
+        _until(lambda: len(order) == 2)
+    finally:
+        hold.set()
+        first.join(5)
+        second.join(5)
+    assert order == ["20261216-010000-00000001", "20261216-010000-00000002"]
+
+
+def test_queue_timeout_is_recognised_and_leaves_nothing_behind(pkg, setup, monkeypatch):
+    from halowebui_teams import release_repair
+
+    monkeypatch.setattr(capacity, "WAIT_POLL", 0.01)
+    monkeypatch.setattr(capacity, "live_scopes", lambda: {"one", "two"})
+    with pytest.raises(projects.ProjectError) as err:
+        with capacity.release_slot("codex", "20261216-010000-bbbbbbbb", 0.05):
+            pytest.fail("over budget")
+    assert err.value.message.startswith(capacity.WAIT_TIMEOUT)
+    # requeued (counted apart), never a person's job nor a spent retry / repair
+    assert release_repair._decide("review", err.value.message, True) == "requeue"
+    assert not _queued("wait") and not _queued("lease")
+
+
+def test_cancelled_or_crashed_waiters_release_the_queue(pkg, setup, monkeypatch):
+    monkeypatch.setattr(capacity, "WAIT_POLL", 0.01)
+    monkeypatch.setattr(capacity, "live_scopes", lambda: {"one", "two"})
+
+    def cancel(_waiting):
+        raise KeyboardInterrupt
+
+    with pytest.raises(KeyboardInterrupt):
+        with capacity.release_slot("codex", "20261216-010000-cccccccc", 30, on_wait=cancel):
+            pytest.fail("over budget")
+    assert not _queued("wait")
+    stale = capacity._home() / "halo-admission.codex.20261216-010000-dddddddd.wait"
+    stale.write_text("")  # its process died: nobody holds the flock
+    with capacity.gate():
+        assert capacity.waiting() == []
+    assert not stale.exists()
+
+
+# --- review M2: one bad board or row never zeroes the host's budget ------------------------------
+
+def _board_file(pkg, slug):
+    path = pkg.common.kb().kanban_db_path(board=slug)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def test_empty_and_tableless_boards_do_not_stop_healthy_ones(pkg, setup):
+    import sqlite3
+
+    _board_file(pkg, "halo-empty-board").write_bytes(b"")
+    with sqlite3.connect(_board_file(pkg, "halo-no-tasks")) as conn:
+        conn.execute("CREATE TABLE other (x)")
+    setup.mine += ["halo-empty-board", "halo-no-tasks"]
+    assert capacity.usage() == ({}, 0)
+    setup.tick()
+    assert setup.task("T1").status == "running"
+
+
+def test_malformed_run_metadata_still_counts_the_task(pkg, setup):
+    setup.tick()
+    for bad in ("not json", "[1, 2]", '"text"'):
+        with pkg.common.board_conn(setup.slug) as conn:
+            run_row = conn.execute("SELECT current_run_id FROM tasks WHERE id=?", (setup.tasks["T1"],)).fetchone()[0]
+            conn.execute("UPDATE task_runs SET metadata=? WHERE id=?", (bad, run_row))
+        counts, other = capacity.usage()
+        assert counts == {"reclaude": 1} and other == 0
+
+
+def test_a_locked_board_holds_one_slot_for_the_round_then_recovers(pkg, setup):
+    import sqlite3
+
+    path = _board_file(pkg, "halo-locked")
+    with sqlite3.connect(path) as conn:
+        conn.execute("CREATE TABLE tasks (id, assignee, status, current_run_id)")
+        conn.execute("CREATE TABLE task_runs (id, metadata)")
+    setup.mine.append("halo-locked")
+    writer = sqlite3.connect(path, isolation_level=None)
+    writer.execute("BEGIN EXCLUSIVE")
+    try:
+        assert capacity.usage() == ({}, capacity.UNKNOWN_BOARD)
+        with capacity.gate():
+            assert capacity.room()[0] == 2 - capacity.UNKNOWN_BOARD
+        setup.tick()  # the healthy board still gets the remaining slot
+        assert setup.task("T1").status == "running"
+    finally:
+        writer.execute("ROLLBACK")
+        writer.close()
+    assert capacity.usage() == ({"reclaude": 1}, 0)
+
+
+# --- review S1 / S3 ------------------------------------------------------------------------------
+
+def test_nudge_hands_kanban_exactly_the_free_slots(pkg, setup, monkeypatch):
+    from hermes_cli import kanban_db_dispatch as kbd
+
+    seen = []
+    monkeypatch.delenv("HERMES_HALO_TEAMS_NO_NUDGE", raising=False)
+    monkeypatch.setattr(kbd, "count_running_tasks", lambda conn: 1)
+    monkeypatch.setattr(kbd, "count_running_tasks_other_boards", lambda slug: 2)
+    monkeypatch.setattr(kbd, "dispatch_once", lambda conn, **kw: seen.append(kw["max_in_progress"])
+                        or type("R", (), {"spawned": []})())
+    for free, expected in ((1, 4), (0, 0), (-1, 0)):
+        monkeypatch.setattr(capacity, "room", lambda free=free: (free, {}))
+        pkg.teams.nudge_dispatch(setup.slug)
+        assert seen[-1] == expected
+
+
+def test_heavy_work_is_sized_by_the_runner_slice_not_the_gateway(monkeypatch):
+    group = capacity.CGROUP / "app.slice" / "hermes-gateway.service"
+    rooms = {group: 300, group.parent: 1 << 20}
+    monkeypatch.setattr(capacity, "available_mib", lambda: 3400)
+    monkeypatch.setattr(capacity, "_group", lambda: group)
+    monkeypatch.setattr(capacity, "_headroom", lambda g: rooms[g])
+    monkeypatch.setattr(capacity, "_pressure", lambda path: 0)
+    monkeypatch.setattr(capacity.os, "getloadavg", lambda: (0, 0, 0))
+    assert (real_sample().heavy, real_sample().light) == (2, 2)
+    rooms[group] = 100  # the gateway itself is tight: only its own light work stops
+    assert (real_sample().heavy, real_sample().light) == (2, 0)
+    rooms[group], rooms[group.parent] = 2000, 700  # the runners' slice is tight
+    assert real_sample().heavy == 0

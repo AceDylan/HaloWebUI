@@ -223,7 +223,8 @@ def quota_board(tmp_path, monkeypatch):
           heartbeat_claim=Mock(), block_task=Mock(side_effect=block), complete_task=Mock(side_effect=complete),
           assign_task=lambda c,t,a: c.execute("UPDATE tasks SET assignee=? WHERE id=?", (a,t)),
           unblock_task=lambda c,t: c.execute("UPDATE tasks SET status='ready' WHERE id=?", (t,)),
-          list_runs=lambda c,t: [latest(c,t)], _append_event=event)
+          list_runs=lambda c,t: [latest(c,t)], _append_event=event,
+          claim_task=lambda c,t,**_kw: t)  # the fake launch() below writes the claimed row
     monkeypatch.setattr(common, "kb", lambda: api)
     for mod in (reclaude, fallback):
         monkeypatch.setattr(mod, "kb", lambda: api)

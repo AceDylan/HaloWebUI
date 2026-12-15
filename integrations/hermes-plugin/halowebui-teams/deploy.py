@@ -446,6 +446,22 @@ def _host_release(slug: str, repo: str, sha: str, base: str, branch: str, *, ver
     return "HALO_RELEASE_ALREADY_CONTAINED" in out.splitlines()
 
 
+_releasing = threading.local()  # the slug whose review / fix runs on this release thread
+
+
+def _queue_note(waiting: bool) -> None:
+    """While a review or fix queues for a host slot the step says so; then its own text comes back."""
+    slug = getattr(_releasing, "slug", "")
+    if not slug:
+        return
+    if waiting:
+        dep = ((read_team(slug) or {}).get("project") or {}).get("deploy") or {}
+        _releasing.detail = next((s.get("detail") or "" for s in dep.get("steps") or [] if s.get("key") == "review"), "")
+        _set_step(slug, "review", "running", "排队等待资源（全机重任务已满，空出后优先给发布）")
+    elif getattr(_releasing, "detail", ""):
+        _set_step(slug, "review", "running", _releasing.detail)
+
+
 def _run_runner(spec: Any, argv: list[str], workspace: str, timeout: int,
                 extra_env: Optional[dict] = None) -> subprocess.CompletedProcess:
     """One foreground runner run inside the pipeline: bounded by its own ``--timeout`` (so it never
@@ -457,8 +473,9 @@ def _run_runner(spec: Any, argv: list[str], workspace: str, timeout: int,
     from . import capacity
 
     name = getattr(spec, "name", None) or Path(spec.script_path).name.removesuffix("-run.sh")
+    # Waiting for a slot has its own limit: `timeout` is only the run's.
     try:
-        with capacity.release_slot(name, argv[argv.index("--run-id") + 1], timeout):
+        with capacity.release_slot(name, argv[argv.index("--run-id") + 1], on_wait=_queue_note):
             return subprocess.run(full, cwd=workspace, capture_output=True, text=True, timeout=timeout + 120, env=env)
     except subprocess.TimeoutExpired:
         raise projects.ProjectError(504, f"{spec.label} 超时（超过 {timeout // 60} 分钟）") from None
@@ -759,6 +776,16 @@ def _run_codex_review(slug: str, team: dict, workspace: str, base_branch: str, p
 
     goal = user_goal(team.get("goal") or "")
     sides = audit["split"] == "separate"
+    _releasing.slug = slug
+    try:
+        return _review_rounds(slug, team, audit, workspace, base_branch, reviewer, settings, label, goal, sides)
+    finally:
+        _releasing.slug = ""
+
+
+def _review_rounds(slug: str, team: dict, audit: dict, workspace: str, base_branch: str, reviewer: str,
+                   settings: dict, label: str, goal: str, sides: bool) -> str:
+    max_rounds = audit["rounds"]
     text = ""
     for round_num in range(1, max_rounds + 1):
         _set_step(slug, "review", "running", f"第 {round_num}/{max_rounds} 轮 {label} 审查中")

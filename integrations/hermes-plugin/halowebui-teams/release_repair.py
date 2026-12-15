@@ -29,6 +29,7 @@ from typing import Optional
 from .common import TEAM_EVENT_TASK, append_event, board_conn, logger, now, read_team, redact, set_board_archived, update_team
 
 MAX_REPAIRS = 3
+MAX_REQUEUES = 8  # with capacity.WAIT_SECONDS (3 h) about a day of queueing before a person looks
 RETRY_DELAY = 60
 STEP = "release_fix"  # the step of a repair task on the board
 LOG_CHARS = 6000
@@ -37,8 +38,17 @@ STEP_LABELS = {"merge": "合并到主分支", "push": "推送 origin", "ci": "CI
 _GH_LOG_PREFIX = re.compile(r"^[^\t\n]*\t[^\t\n]*\t\d{4}-\d\d-\d\dT[\d:.]+Z ", re.M)
 
 
+def _queued_out(message: str) -> bool:
+    """A review / fix queued past its wait limit for a host slot (capacity.release_slot)."""
+    from .capacity import WAIT_TIMEOUT
+
+    return message.startswith(WAIT_TIMEOUT)
+
+
 def _decide(step: str, message: str, retried: bool) -> str:
-    """"repair" | "retry" | "" (a person decides)."""
+    """"repair" | "retry" | "requeue" | "" (a person decides)."""
+    if _queued_out(message):
+        return "requeue"  # nothing failed: the release queues again, counted apart (MAX_REQUEUES)
     if step == "ci":
         return "repair" if message.startswith("GitHub CI 未通过") else ("" if retried else "retry")
     if step == "merge":
@@ -134,12 +144,27 @@ def plan(slug: str, step: str, message: str) -> None:
     team = read_team(slug) or {}
     project = team.get("project") or {}
     dep = project.get("deploy") or {}
-    # (a completed team's board is archived: team["archived"] says nothing here)
-    if (not team.get("auto_deploy") or team.get("state") != "completed" or project.get("discarded_at") or not os.path.isdir(team.get("workspace") or "")):
+    # (a completed team's board is archived: team["archived"] says nothing here). A release a person
+    # started that only queued too long goes on queueing too: they asked for it, nothing failed.
+    requeue = _queued_out(message)
+    if (not (team.get("auto_deploy") or requeue) or team.get("state") != "completed" or project.get("discarded_at")
+            or not os.path.isdir(team.get("workspace") or "")):
         return
     state = team.get("release_recovery") if isinstance(team.get("release_recovery"), dict) else {}
     key = f"{str(dep.get('sha') or '')[:12]}:{step}"
     kind = _decide(step, message, key in (state.get("retried") or []))
+    if kind == "requeue":
+        waits = int(state.get("requeues") or 0)
+        if waits >= MAX_REQUEUES:
+            deploy._update_deploy(slug, lambda d: d.update(note=f"已排队等资源 {waits} 次仍没轮到，需要你看一下"))
+            return
+        recover = {"action": "retry", "status": "pending", "step": step, "due": now() + RETRY_DELAY,
+                   "round": int(team.get("round") or 0), "requeue": True}
+        update_team(slug, lambda rec: rec.update(release_recovery={**state, "requeues": waits + 1}))
+        deploy._update_deploy(slug, lambda d: d.update(
+            auto_recover=recover, note=f"自动处理：全机重任务一直满载，排队等资源超时（不是代码问题），{RETRY_DELAY} 秒后重新排队"
+                                       f"（第 {waits + 1}/{MAX_REQUEUES} 次，不占自动重试和修复次数）"))
+        return
     repairs = int(state.get("repairs") or 0)
     fixer = _fixer(team) if kind == "repair" else None
     if kind == "repair" and (repairs >= MAX_REPAIRS or fixer is None):
@@ -187,7 +212,7 @@ def tick(slug: str, team: dict) -> bool:
 
     if dep.get("status") != "failed" or recover.get("status") != "pending" or slug in deploy._inflight:
         return False  # (the release thread may still be sending its failure notice)
-    if (not team.get("auto_deploy") or team.get("state") != "completed"
+    if (not (team.get("auto_deploy") or recover.get("requeue")) or team.get("state") != "completed"
             or int(team.get("round") or 0) != int(recover.get("round") or 0)
             or (team.get("project") or {}).get("discarded_at")):
         _drop(slug, "团队状态已变（新一轮、被停止或分支已清理），这次失败不再自动处理")
@@ -204,8 +229,12 @@ def _retry(slug: str, team: dict, recover: dict) -> bool:
 
     with board_conn(slug) as conn:
         append_event(conn, TEAM_EVENT_TASK, "halo_team", {"action": "deploy_auto_retry", "step": recover.get("step")})
+    dep = (team.get("project") or {}).get("deploy") or {}
+    # a re-queued release keeps what it was started with (a person may have chosen them)
+    same = ({"cleanup": bool(dep.get("cleanup")), "codex_review": bool(dep.get("codex_review"))}
+            if recover.get("requeue") else {})
     try:
-        deploy.start(slug, by="auto")
+        deploy.start(slug, by="auto", **same)
         return True
     except projects.ProjectError as exc:
         _drop(slug, "自动重试没能开始：" + redact(exc.message, 200))

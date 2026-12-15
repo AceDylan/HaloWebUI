@@ -186,3 +186,30 @@ def test_a_merge_repair_says_which_way_to_merge():
 def test_the_snapshot_carries_the_automatic_handling():
     team = {"project": {"deploy": {"status": "failed", "auto_recover": {"status": "pending", "kind": "retry"}}}}
     assert deploy.public_state(team)["auto_recover"] == {"status": "pending", "kind": "retry"}
+
+
+def test_a_release_that_only_queued_too_long_requeues_even_when_a_person_started_it(pkg, board, tmp_path, monkeypatch):
+    """2026-12-16: the wait for a host slot has its own limit; at it the release queues again with the
+    choices it was started with, apart from the retry / repair counts, then a person after MAX_REQUEUES."""
+    from halowebui_teams import capacity
+
+    error = f"{capacity.WAIT_TIMEOUT}（排队超过 180 分钟），已暂停合并，稍后自动重新排队"
+    b = _failed_team(pkg, board, tmp_path, monkeypatch, step="review", error=error)
+    pkg.common.update_team(b.slug, lambda rec: rec.update(auto_deploy=False))
+    pkg.common.update_team(b.slug, lambda rec: rec["project"]["deploy"].update(cleanup=False, codex_review=True))
+    started = []
+    monkeypatch.setattr(deploy, "start", lambda slug, **kw: started.append(kw) or {})
+    for attempt in range(1, rr.MAX_REQUEUES + 1):
+        pkg.common.update_team(b.slug, lambda rec: rec["project"]["deploy"].pop("auto_recover", None))
+        rr.plan(b.slug, "review", error)
+        recover = _team(pkg, b)["project"]["deploy"]["auto_recover"]
+        assert recover["requeue"] and f"第 {attempt}/{rr.MAX_REQUEUES} 次" in _team(pkg, b)["project"]["deploy"]["note"]
+        monkeypatch.setattr(rr, "now", lambda: recover["due"] + 1)
+        assert rr.tick(b.slug, _team(pkg, b)) is True
+    assert started[-1] == {"by": "auto", "cleanup": False, "codex_review": True}
+    team = _team(pkg, b)
+    assert team["release_recovery"].get("retried") is None and not team["release_recovery"].get("repairs")
+    pkg.common.update_team(b.slug, lambda rec: rec["project"]["deploy"].pop("auto_recover", None))
+    rr.plan(b.slug, "review", error)
+    dep = _team(pkg, b)["project"]["deploy"]
+    assert "auto_recover" not in dep and "需要你看一下" in dep["note"]

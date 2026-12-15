@@ -252,9 +252,9 @@ def _run_args(rn: Runner, settings: dict, tag: str) -> runner_registry.RunArgs:
 
 
 def launch(rn: Runner, slug: str, conn: Any, team: dict, task_id: str, *, previous_run: str = "",
-           cwd: str = "") -> Optional[str]:
-    claimed = kb().claim_task(conn, task_id, ttl_seconds=CLAIM_TTL, claimer=CLAIMER)
-    if claimed is None:
+           cwd: str = "", claimed: bool = False) -> Optional[str]:
+    """``claimed``: the caller already claimed the task (under the admission gate)."""
+    if not claimed and kb().claim_task(conn, task_id, ttl_seconds=CLAIM_TTL, claimer=CLAIMER) is None:
         return None
     run_row = conn.execute("SELECT current_run_id FROM tasks WHERE id = ?", (task_id,)).fetchone()[0]
     run_id = new_run_id()
@@ -800,34 +800,48 @@ def _tick_board(slug: str, team: dict) -> None:
                 fallback.reroute(slug, conn, task_id, assignee, info.get("reason") or f"{assignee} 不可用",
                                  phase="launch")
             continue
-        with capacity.gate():
-            cap, counts = capacity.limits()
-            if sum(counts.values()) >= cap:
+        with board_conn(slug) as conn:
+            if not _still_ready(conn, task_id, assignee):
+                continue
+            with capacity.gate():  # cheap look first: no worktree for work that cannot start now
+                free, counts = capacity.room()
+            if free <= 0:
                 return
             if counts.get(assignee, 0) >= MAX_CONCURRENT:
                 continue
-            fresh = read_team(slug)
-            if not fresh or fresh.get("archived") or fresh.get("state") != "running":
-                return
-            if (fresh.get("tasks") or {}).get(task_id, {}).get("pending_fallback"):
+            # Slow steps stay outside the host-wide gate: the worktree (under the board's git lock)
+            # and, after the claim, systemd-run. This board's dispatch_gate still holds off a stop.
+            cwd = lanes.workdir(slug, conn, fresh, task_id)
+            if cwd is None:
                 continue
-            with board_conn(slug) as conn:
-                row = conn.execute("SELECT assignee FROM tasks WHERE id=? AND status='ready' "
-                                   "AND claim_lock IS NULL", (task_id,)).fetchone()
-                if not row or row[0] != assignee:
+            previous = ""
+            runs = kb().list_runs(conn, task_id)
+            if runs:
+                previous = str(_run_meta(conn, runs[-1].id).get("runner_run_id") or "")
+            with capacity.gate():  # final inventory + claim only; the running row counts from here
+                free, counts = capacity.room()
+                if free <= 0:
+                    return
+                if counts.get(assignee, 0) >= MAX_CONCURRENT:
                     continue
-                cwd = lanes.workdir(slug, conn, fresh, task_id)
-                if cwd is None:
+                current = read_team(slug)
+                if not current or current.get("archived") or current.get("state") != "running":
+                    return
+                if (current.get("tasks") or {}).get(task_id, {}).get("pending_fallback"):
                     continue
-                if task_id in lanes.lanes_of(fresh):
-                    fresh = read_team(slug) or fresh
-                previous = ""
-                runs = kb().list_runs(conn, task_id)
-                if runs:
-                    previous = str(_run_meta(conn, runs[-1].id).get("runner_run_id") or "")
-                # `fresh`: the team as read before this tick does not know a round added in it
-                if launch(RUNNERS[assignee], slug, conn, fresh, task_id, previous_run=previous, cwd=cwd):
-                    capacity.last_launched = slug
+                if not _still_ready(conn, task_id, assignee):
+                    continue
+                if kb().claim_task(conn, task_id, ttl_seconds=CLAIM_TTL, claimer=CLAIMER) is None:
+                    continue
+            # `current`: the team as read before this tick does not know a round (or lane) added in it
+            if launch(RUNNERS[assignee], slug, conn, current, task_id, previous_run=previous, cwd=cwd, claimed=True):
+                capacity.last_launched = slug
+
+
+def _still_ready(conn: Any, task_id: str, assignee: str) -> bool:
+    row = conn.execute("SELECT assignee FROM tasks WHERE id=? AND status='ready' AND claim_lock IS NULL",
+                       (task_id,)).fetchone()
+    return bool(row) and row[0] == assignee
 
 
 def stop_task(slug: str, conn: Any, task_id: str, *, expected_run: str = "") -> dict:

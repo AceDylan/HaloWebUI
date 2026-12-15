@@ -110,6 +110,7 @@ class Controller:
         self.lock = threading.Lock()
         self.current = None
         self.since = [None, None]
+        self.low = [0, 0]  # the lowest raw limit seen since the recovery started
 
     def read(self) -> Budget:
         with self.lock:
@@ -120,9 +121,15 @@ class Controller:
             for i, (before, after) in enumerate(((old.heavy, raw.heavy), (old.light, raw.light))):
                 if after > before:
                     if self.since[i] is None:
-                        self.since[i] = now
+                        self.since[i], self.low[i] = now, after
+                    self.low[i] = min(self.low[i], after)
                     if now - self.since[i] < RECOVERY_SECONDS:
                         limits.append(before)
+                        continue
+                    # only the level held through the whole window; a higher one starts its own now
+                    if after > self.low[i]:
+                        self.since[i], after, self.low[i] = now, self.low[i], after
+                        limits.append(after)
                         continue
                 self.since[i] = None
                 limits.append(after)
@@ -204,9 +211,10 @@ def _board_rows(slug: str):
 
 def _scope_of(reclaude, name: str, run_id) -> str:
     try:
-        return reclaude._read_meta(reclaude.RUNNERS[name], run_id).get("scope_unit") or ""
-    except (KeyError, TypeError, ValueError, AttributeError):
+        scope = reclaude._read_meta(reclaude.RUNNERS[name], run_id).get("scope_unit")
+    except (KeyError, TypeError, ValueError, AttributeError, RecursionError):
         return ""
+    return scope if isinstance(scope, str) else ""  # a list / object in meta.json must not raise
 
 
 def _held(suffix: str) -> list[Path]:
@@ -245,7 +253,7 @@ def usage():
             if name in reclaude.RUNNERS and metadata:
                 try:
                     run = json.loads(metadata).get("runner_run_id")
-                except (ValueError, TypeError, AttributeError):
+                except (ValueError, TypeError, AttributeError, RecursionError):
                     continue  # counted; only its scope cannot be matched (it may count once more)
                 scopes.discard(_scope_of(reclaude, name, run))
     # Reviews and fixes in the deploy pipeline don't have a Kanban claim. Their process

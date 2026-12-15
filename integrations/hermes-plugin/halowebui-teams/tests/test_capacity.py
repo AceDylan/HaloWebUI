@@ -367,3 +367,28 @@ def test_a_team_reopened_while_its_release_queued_is_not_merged(pkg, setup, monk
         assert not err.value.message.startswith(capacity.WAIT_TIMEOUT)  # a person's call, not a requeue
     finally:
         deploy._releasing.slug = ""
+
+
+def test_recovery_holds_each_level_for_the_whole_window(monkeypatch):
+    """Codex audit P1-4: 0 → 1 at 1 s → 2 at 16 s must not open the second slot at 16 s."""
+    raw = [capacity.Budget(0, 0, "low")]
+    now = [0]
+    monkeypatch.setattr(capacity, "sample", lambda: raw[0])
+    monkeypatch.setattr(capacity, "time", type("Clock", (), {"monotonic": staticmethod(lambda: now[0])}))
+    ctl = capacity.Controller()
+    seen = []
+    for at, heavy in ((0, 0), (1, 1), (15, 1), (16, 2), (30, 2), (31, 2)):
+        now[0], raw[0] = at, capacity.Budget(heavy, heavy, "x")
+        seen.append(ctl.read().heavy)
+    assert seen == [0, 0, 0, 1, 1, 2]
+
+
+def test_odd_scope_or_deep_metadata_still_counts(pkg, setup):
+    setup.tick()
+    run = setup.run_meta("T1")["runner_run_id"]
+    setup.fake.write(run, scope_unit=["not", "a", "string"])
+    assert capacity.usage() == ({"reclaude": 1}, 0)
+    with pkg.common.board_conn(setup.slug) as conn:
+        run_row = conn.execute("SELECT current_run_id FROM tasks WHERE id=?", (setup.tasks["T1"],)).fetchone()[0]
+        conn.execute("UPDATE task_runs SET metadata=? WHERE id=?", ("[" * 100000 + "]" * 100000, run_row))
+    assert capacity.usage() == ({"reclaude": 1}, 0)

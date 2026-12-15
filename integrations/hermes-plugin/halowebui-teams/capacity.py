@@ -210,12 +210,12 @@ def _warn(key: str, message: str, *args) -> None:
         logger.warning(message, *args)
 
 
-_RUNNING = ("SELECT t.assignee, r.metadata FROM tasks t LEFT JOIN task_runs r ON t.current_run_id=r.id "
+_RUNNING = ("SELECT t.id, t.assignee, r.metadata FROM tasks t LEFT JOIN task_runs r ON t.current_run_id=r.id "
             "WHERE t.status='running'")
 
 
 def _board_rows(slug: str):
-    """``(assignee, run metadata)`` of the board's running tasks; None when unknown this round.
+    """``(task id, assignee, run metadata)`` of the board's running tasks; None when unknown this round.
 
     An empty file (Hermes recreates one on a racing connect) or a DB without a tasks table runs
     nothing. A lock timeout or an unreadable file is unknown, not zero and not the whole host."""
@@ -234,7 +234,8 @@ def _board_rows(slug: str):
                     raise
                 if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='tasks'").fetchone():
                     return []
-                return [(row[0], None) for row in conn.execute("SELECT assignee FROM tasks WHERE status='running'")]
+                return [(row[0], row[1], None)
+                        for row in conn.execute("SELECT id, assignee FROM tasks WHERE status='running'")]
     except (OSError, sqlite3.Error) as exc:
         _warn("board:" + slug, "halowebui-teams: cannot read running work on board %s (%s); holding %d slot this round",
               slug, type(exc).__name__, UNKNOWN_BOARD)
@@ -270,7 +271,8 @@ def _held(suffix: str) -> list[Path]:
 def _run_ids(meta: dict) -> list:
     """The runner runs of a claim: the launch and every answer / resume after it (each its own scope)."""
     ids = [meta.get("runner_run_id")]
-    for entry in meta.get("runner_runs") or []:
+    chain = meta.get("runner_runs")
+    for entry in chain if isinstance(chain, list) else []:
         if isinstance(entry, dict):
             ids.append(entry.get("run_id"))
     return [run for run in ids if isinstance(run, str) and run]
@@ -301,6 +303,7 @@ def inventory():
     live = live_scopes()
     scopes = set(live)
     unknown = idle = 0
+    active = set()
     for slug in boards():
         rows = _board_rows(slug)
         if rows is None:
@@ -308,18 +311,21 @@ def inventory():
             # cannot be told apart from other boards', so all of them are the floor
             unknown = max(UNKNOWN_BOARD, native_scopes())
             continue
-        for name, metadata in rows:
+        for task_id, name, metadata in rows:
             counts[name] += 1
             if name not in reclaude.RUNNERS:
                 continue
-            try:
+            try:  # a row is counted before anything about it can fail
                 meta = json.loads(metadata) if metadata else {}
-            except (ValueError, TypeError, RecursionError):
-                continue  # counted; only its scope cannot be matched (it may count once more)
-            runs = _run_ids(meta) if isinstance(meta, dict) else []
-            for run in runs:
-                scopes.discard(_scope_of(reclaude, name, run))
-            idle += not _executing(reclaude, name, runs, live)
+                runs = _run_ids(meta) if isinstance(meta, dict) else []
+                for run in runs:
+                    scopes.discard(_scope_of(reclaude, name, run))
+                if _executing(reclaude, name, runs, live):
+                    active.add(f"{slug}:{task_id}")
+                else:
+                    idle += 1
+            except Exception:  # noqa: BLE001 — counted and treated as running (conservative)
+                continue
     # Reviews and fixes in the deploy pipeline don't have a Kanban claim. Their process
     # holds a lease through launch and execution. After a crash, the kernel releases it.
     for lease in _held("lease"):
@@ -328,6 +334,8 @@ def inventory():
             continue
         counts[parts[1]] += 1
         scopes.discard(_scope_of(reclaude, parts[1], parts[2]))
+    for key in active:  # a granted continuation that now runs counts once, as its claim
+        _restarts.pop(key, None)
     return counts, len(scopes) + unknown, idle
 
 
@@ -364,9 +372,17 @@ def limits():
 
 
 def room():
-    """Slots new board work may take now: queued releases go first. Call inside gate()."""
-    cap, counts = limits()
-    return cap - sum(counts.values()) - len(waiting()), counts
+    """Slots new board work may take now, by running processes (a claim idle between runs does not
+    block other projects), after queued releases and continuations waiting for a slot. Call inside
+    gate(); a failure to read occupancy gives no room this round."""
+    try:
+        cap, busy = _process_room()
+        counts = _last_counts
+    except Exception as exc:  # noqa: BLE001
+        _warn("room", "halowebui-teams: cannot establish occupancy (%s), deferring dispatch this round", type(exc).__name__)
+        return 0, {}
+    _prune(_pending, PENDING_SECONDS)
+    return cap - busy - len(waiting()) - len(_pending), counts
 
 
 last_launched = ""
@@ -384,37 +400,75 @@ RESTART_GRACE = 120  # a granted continuation counts until its own scope is sure
 _restarts: dict[str, float] = {}
 
 
+PENDING_SECONDS = 60  # a deferred continuation re-asserts itself every bridge tick
+_pending: dict[str, float] = {}
+_last_counts: Counter = Counter()
+
+
+def _prune(table: dict, seconds: float) -> None:
+    stamp = time.monotonic()
+    for key, at in list(table.items()):
+        if stamp - at > seconds:
+            del table[key]
+
+
 def _process_room():
-    """``(cap, busy)`` for work that starts a process and holds no Kanban claim of its own (a
-    continuation, a release review / fix, the video studio): claims idle between runs (waiting for a
-    person) hold no process, so they don't count; granted continuations do for RESTART_GRACE
-    seconds. New board work still counts every claim (room()). Call inside gate()."""
+    """``(cap, busy)``: busy = running processes = claims − claims idle between runs (waiting for a
+    person) + leases and reservations + continuations granted but not yet visible. Call inside gate()."""
+    global _last_counts
     from . import reclaude
 
     cap = controller.read().heavy
     if not cap:
+        _last_counts = Counter()
         return 0, 0
     configured = reclaude._host_cap()
     counts, other, idle = inventory()
-    stamp = time.monotonic()
-    for old, at in list(_restarts.items()):
-        if stamp - at > RESTART_GRACE:
-            del _restarts[old]
+    _last_counts = counts
+    _prune(_restarts, RESTART_GRACE)
     return min(cap, configured if configured is not None else cap) - other, sum(counts.values()) - idle + len(_restarts)
 
 
 def restart_room(key: str) -> bool:
-    """May a claimed runner task continue now (an answer, notes, a resume)? With one slot and two
-    idle claims one continues and the other waits for it. Call inside gate()."""
+    """May a claimed runner task continue now (an answer, notes, a resume)? Queued releases go first;
+    a continuation that has to wait holds back new board work until it got its turn. Call inside gate()."""
     try:
         cap, busy = _process_room()
     except Exception as exc:  # noqa: BLE001 — unknown occupancy: keep the claim, try next round
         _warn("restart", "halowebui-teams: cannot establish occupancy for a continuation (%s)", type(exc).__name__)
         return False
-    if busy < cap:
+    if busy + len(waiting()) < cap:
+        _pending.pop(key, None)
         _restarts[key] = time.monotonic()
         return True
+    _pending[key] = time.monotonic()
     return False
+
+
+def forget_restart(key: str) -> None:
+    """A granted continuation that did not start gives its slot back."""
+    with gate():
+        _restarts.pop(key, None)
+
+
+@contextmanager
+def admit(name: str, tag: str, per_kind: int):
+    """One slot for new board work of runner *name*: a flocked lease (counted under *name*) taken in
+    gate(), so the claim itself (SQLite may wait) runs outside it. Yields whether it got one."""
+    path = handle = None
+    try:
+        with gate():
+            free, counts = room()
+            if free > 0 and counts.get(name, 0) < per_kind:
+                path = _home() / f"halo-admission.{name}.{tag}.lease"
+                handle = path.open("x")
+                fcntl.flock(handle, fcntl.LOCK_EX)
+        yield handle is not None
+    finally:
+        if handle is not None:
+            with gate():
+                path.unlink(missing_ok=True)
+                handle.close()
 
 
 @contextmanager

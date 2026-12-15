@@ -160,6 +160,7 @@ def isolated_capacity(monkeypatch):
     monkeypatch.setattr(capacity, "live_scopes", set)
     monkeypatch.setattr(capacity, "last_launched", "")
     monkeypatch.setattr(capacity, "_restarts", {})
+    monkeypatch.setattr(capacity, "_pending", {})
     root = Path(_TMP) / "kanban" / "boards"
     previous = {p.name for p in root.glob("halo-*")}
     monkeypatch.setattr(capacity, "boards", lambda: [p.name for p in root.glob("halo-*") if p.name not in previous])

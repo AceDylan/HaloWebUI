@@ -249,6 +249,10 @@ def auto(slug: str) -> Optional[dict]:
     at the start (the owner's 「手绘万能图」), else Hermes' hand-drawn infographic."""
     if os.environ.get("HALO_TEAMS_AUTO_ILLUSTRATE", "0") != "1":
         return None  # pictures are drawn on request
+    from . import capacity
+
+    if not capacity.controller.read().light:
+        return None  # memory critical: an automatic picture is not worth it (one can be asked for later)
     team = read_team(slug) or {}
     current = public((team.get("conclusion") or {}).get("illustration")) or {}
     if current.get("status") == "generating":

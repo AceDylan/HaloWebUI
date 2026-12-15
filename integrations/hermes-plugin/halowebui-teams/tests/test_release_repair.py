@@ -119,7 +119,7 @@ def test_a_failure_outside_the_code_is_retried_once(pkg, board, tmp_path, monkey
     monkeypatch.setattr(deploy, "start", lambda slug, **kw: started.append(kw) or {})
     assert rr.tick(b.slug, _team(pkg, b)) is False  # not before RETRY_DELAY
     monkeypatch.setattr(rr, "now", lambda: dep["auto_recover"]["due"] + 1)
-    assert rr.tick(b.slug, _team(pkg, b)) is True and started == [{"by": "auto"}]
+    assert rr.tick(b.slug, _team(pkg, b)) is True and started == [{"by": "auto", "expect_round": 0}]
     # the same failure again (start() clears the record): a person decides
     pkg.common.update_team(b.slug, lambda rec: rec["project"]["deploy"].pop("auto_recover"))
     rr.plan(b.slug, "ci", error)
@@ -196,7 +196,7 @@ def test_a_release_that_only_queued_too_long_requeues_even_when_a_person_started
     error = f"{capacity.WAIT_TIMEOUT}（排队超过 180 分钟），已暂停合并，稍后自动重新排队"
     b = _failed_team(pkg, board, tmp_path, monkeypatch, step="review", error=error)
     pkg.common.update_team(b.slug, lambda rec: rec.update(auto_deploy=False))
-    pkg.common.update_team(b.slug, lambda rec: rec["project"]["deploy"].update(cleanup=False, codex_review=True))
+    pkg.common.update_team(b.slug, lambda rec: rec["project"]["deploy"].update(cleanup=False, codex_review=True, by="user"))
     started = []
     monkeypatch.setattr(deploy, "start", lambda slug, **kw: started.append(kw) or {})
     for attempt in range(1, rr.MAX_REQUEUES + 1):
@@ -206,7 +206,8 @@ def test_a_release_that_only_queued_too_long_requeues_even_when_a_person_started
         assert recover["requeue"] and f"第 {attempt}/{rr.MAX_REQUEUES} 次" in _team(pkg, b)["project"]["deploy"]["note"]
         monkeypatch.setattr(rr, "now", lambda: recover["due"] + 1)
         assert rr.tick(b.slug, _team(pkg, b)) is True
-    assert started[-1] == {"by": "auto", "cleanup": False, "codex_review": True}
+    assert started[-1] == {"by": "auto", "cleanup": False, "codex_review": True, "requested_by": "user",
+                           "expect_round": 0}
     team = _team(pkg, b)
     assert team["release_recovery"].get("retried") is None and not team["release_recovery"].get("repairs")
     pkg.common.update_team(b.slug, lambda rec: rec["project"]["deploy"].pop("auto_recover", None))
@@ -233,3 +234,39 @@ def test_a_release_queued_out_after_a_new_round_never_ships_that_round(pkg, boar
     pkg.common.update_team(b.slug, lambda rec: rec["project"]["deploy"].update(round=1))
     deploy._mark_attempt(b.slug)
     assert _team(pkg, b)["project"]["deploy"]["auto_key"] == "1:head"
+
+
+
+def test_an_automatic_release_stops_requeueing_once_auto_deploy_is_off(pkg, board, tmp_path, monkeypatch):
+    """Codex audit P0-C: only a release a person asked for keeps queueing with auto_deploy off."""
+    from halowebui_teams import capacity
+
+    error = f"{capacity.WAIT_TIMEOUT}（排队超过 180 分钟），已暂停合并，将自动重新排队"
+    b = _failed_team(pkg, board, tmp_path, monkeypatch, step="review", error=error)
+    rr.plan(b.slug, "review", error)
+    recover = _team(pkg, b)["project"]["deploy"]["auto_recover"]
+    assert recover["requested_by"] == "auto"
+    pkg.common.update_team(b.slug, lambda rec: rec.update(auto_deploy=False))
+    started = []
+    monkeypatch.setattr(deploy, "start", lambda slug, **kw: started.append(kw) or {})
+    monkeypatch.setattr(rr, "now", lambda: recover["due"] + 1)
+    assert rr.tick(b.slug, _team(pkg, b)) is False and not started
+
+
+def test_a_retry_after_the_team_reopened_does_not_start(pkg, board, tmp_path, monkeypatch):
+    """Codex audit P0-B: start() re-checks the round the retry was planned for."""
+    b = _failed_team(pkg, board, tmp_path, monkeypatch)
+    pkg.common.update_team(b.slug, lambda rec: rec.update(round=2))
+    with pytest.raises(deploy.projects.ProjectError) as err:
+        deploy.start(b.slug, by="auto", expect_round=1)
+    assert "新一轮" in err.value.message
+
+
+def test_an_interrupted_release_of_an_older_round_is_closed_not_stuck(pkg, board, tmp_path, monkeypatch):
+    b = _failed_team(pkg, board, tmp_path, monkeypatch)
+    pkg.common.update_team(b.slug, lambda rec: (rec["project"]["deploy"].update(status="running", round=0),
+                                                rec.update(round=1)))
+    started = []
+    monkeypatch.setattr(deploy, "start", lambda slug, **kw: started.append(kw) or {})
+    assert deploy.tick_board(b.slug, _team(pkg, b)) is False and not started
+    assert _team(pkg, b)["project"]["deploy"]["status"] == "failed"

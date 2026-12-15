@@ -636,9 +636,11 @@ def nudge_dispatch(slug: str) -> None:
             if not fresh or fresh.get("archived") or fresh.get("state") in ("stopped", "paused"):
                 return
             kwargs = dict(_dispatch_kwargs())
-            # Zero still lets Kanban reclaim claims and promote dependency-ready rows.
-            own = kbd.count_running_tasks(conn) + free
-            kwargs["max_spawn"] = own if kwargs.get("max_spawn") is None else min(own, kwargs["max_spawn"])
+            # Kanban spends max_spawn minus this board's running count taken *after* its reclaim
+            # step, which may have dropped: only max_spawn = the reservation bounds the new workers
+            # by it whatever the count (fewer on a board already running some). Zero spawns none
+            # and still lets Kanban reclaim claims and promote dependency-ready rows.
+            kwargs["max_spawn"] = free if kwargs.get("max_spawn") is None else min(free, kwargs["max_spawn"])
             result = kbd.dispatch_once(conn, board=slug, **kwargs)
             if result.spawned:
                 capacity.last_launched = slug

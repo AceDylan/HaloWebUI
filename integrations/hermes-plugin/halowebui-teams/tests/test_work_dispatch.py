@@ -81,7 +81,7 @@ def _call(fake, script_end):
 
 def test_each_runner_gets_the_steps_model_and_effort_its_own_way(pkg, board, monkeypatch):
     # Exercise four fake scripts in one tick, independent of host admission.
-    monkeypatch.setattr(pkg.reclaude.capacity, "limits", lambda: (4, {}))
+    monkeypatch.setattr(pkg.reclaude.capacity, "sample", lambda: pkg.reclaude.capacity.Budget(4, 2, "test"))
     b = board(PLAN)
     assert b.checked["members"][3].get("runner_settings") is None  # agy has no per-run model
     b.tick()
@@ -105,7 +105,9 @@ def test_each_runner_gets_the_steps_model_and_effort_its_own_way(pkg, board, mon
     assert "offiagy_model" not in pkg.runners.overrides()
 
 
-def test_an_answer_continues_with_the_same_model(pkg, board):
+def test_an_answer_continues_with_the_same_model(pkg, board, monkeypatch):
+    # room for the continuation: a claim waiting for an answer no longer holds back new board work
+    monkeypatch.setattr(pkg.reclaude.capacity, "sample", lambda: pkg.reclaude.capacity.Budget(4, 2, "test"))
     b = board(PLAN)
     b.tick()
     fake = board.fake

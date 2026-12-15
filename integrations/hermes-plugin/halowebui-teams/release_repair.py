@@ -147,7 +147,10 @@ def plan(slug: str, step: str, message: str) -> None:
     # (a completed team's board is archived: team["archived"] says nothing here). A release a person
     # started that only queued too long goes on queueing too: they asked for it, nothing failed.
     requeue = _queued_out(message)
-    if (not (team.get("auto_deploy") or requeue) or team.get("state") != "completed" or project.get("discarded_at")
+    # only a release a person asked for keeps queueing with auto_deploy off; an automatic one stops
+    # when the switch is turned off
+    asked = (dep.get("requested_by") or dep.get("by") or "auto") != "auto"
+    if (not (team.get("auto_deploy") or (requeue and asked)) or team.get("state") != "completed" or project.get("discarded_at")
             or not os.path.isdir(team.get("workspace") or "")):
         if requeue:
             deploy._update_deploy(slug, lambda d: d.update(note="排队等资源超时；团队状态已变，没有自动重新排队，需要时请手动推送部署"))
@@ -167,7 +170,8 @@ def plan(slug: str, step: str, message: str) -> None:
             deploy._update_deploy(slug, lambda d: d.update(note=f"已排队等资源 {waits} 次仍没轮到，不再自动重新排队，需要你看一下"))
             return
         recover = {"action": "retry", "status": "pending", "step": step, "due": now() + RETRY_DELAY,
-                   "round": release_round, "requeue": True}
+                   "round": release_round, "requeue": True,
+                   "requested_by": dep.get("requested_by") or dep.get("by") or "auto"}
         update_team(slug, lambda rec: rec.update(release_recovery={**state, "requeues": waits + 1}))
         deploy._update_deploy(slug, lambda d: d.update(
             auto_recover=recover, note=f"自动处理：全机重任务一直满载，排队等资源超时（不是代码问题），{RETRY_DELAY} 秒后重新排队"
@@ -220,7 +224,8 @@ def tick(slug: str, team: dict) -> bool:
 
     if dep.get("status") != "failed" or recover.get("status") != "pending" or slug in deploy._inflight:
         return False  # (the release thread may still be sending its failure notice)
-    if (not (team.get("auto_deploy") or recover.get("requeue")) or team.get("state") != "completed"
+    if (not (team.get("auto_deploy") or (recover.get("requeue") and recover.get("requested_by", "auto") != "auto"))
+            or team.get("state") != "completed"
             or int(team.get("round") or 0) != int(recover.get("round") or 0)
             or (team.get("project") or {}).get("discarded_at")):
         _drop(slug, "团队状态已变（新一轮、被停止或分支已清理），这次失败不再自动处理")
@@ -238,11 +243,12 @@ def _retry(slug: str, team: dict, recover: dict) -> bool:
     with board_conn(slug) as conn:
         append_event(conn, TEAM_EVENT_TASK, "halo_team", {"action": "deploy_auto_retry", "step": recover.get("step")})
     dep = (team.get("project") or {}).get("deploy") or {}
-    # a re-queued release keeps what it was started with (a person may have chosen them)
-    same = ({"cleanup": bool(dep.get("cleanup")), "codex_review": bool(dep.get("codex_review"))}
-            if recover.get("requeue") else {})
+    # a re-queued release keeps what it was started with (a person may have chosen them) and who
+    # asked; every retry is for the round the failed release was started for (start() re-checks)
+    same = ({"cleanup": bool(dep.get("cleanup")), "codex_review": bool(dep.get("codex_review")),
+             "requested_by": recover.get("requested_by") or ""} if recover.get("requeue") else {})
     try:
-        deploy.start(slug, by="auto", **same)
+        deploy.start(slug, by="auto", expect_round=int(recover.get("round") or 0), **same)
         return True
     except projects.ProjectError as exc:
         _drop(slug, "自动重试没能开始：" + redact(exc.message, 200))

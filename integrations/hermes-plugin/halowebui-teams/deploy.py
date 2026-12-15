@@ -890,6 +890,18 @@ _GATEWAY_NOTES = {
 }
 
 
+def _same_release(slug: str, team: dict, workspace: str, reviewed: str) -> None:
+    """Right before the merge: still the round this release was started for, and exactly the head the
+    review passed (no newer commit, no uncommitted change for the merge to sweep in)."""
+    started = ((team.get("project") or {}).get("deploy") or {}).get("round")
+    if started is not None and int(started) != int(team.get("round") or 0):
+        raise projects.ProjectError(409, "审查期间团队已开始新一轮，这次发布不再合并；新一轮完成后照常发布")
+    head = projects.git(workspace, "rev-parse", "HEAD", timeout=10).stdout.strip()
+    dirty = projects.git(workspace, "status", "--porcelain", "--untracked-files=no", timeout=20).stdout.strip()
+    if head != reviewed or dirty:
+        raise projects.ProjectError(409, "审查通过后团队分支又有改动，这次发布不再合并；请重新推送部署让新改动经过审查")
+
+
 def _merge_and_push(slug: str, team: dict, profile: dict, codex_review: bool) -> tuple[str, list]:
     project = team["project"]
     repo, branch, base_branch = (project[k] for k in ("path", "branch", "base_branch"))
@@ -904,7 +916,9 @@ def _merge_and_push(slug: str, team: dict, profile: dict, codex_review: bool) ->
         else:
             review_detail = _run_codex_review(slug, team, workspace, base_branch, profile)
             _set_step(slug, "review", "done", review_detail)
+            reviewed = projects.git(workspace, "rev-parse", "HEAD", timeout=10).stdout.strip()
             team = read_team(slug) or team
+            _same_release(slug, team, workspace, reviewed)
 
     # Record touched paths before merge/cleanup so we know if plugin files changed.
     touched = projects.changed_paths(team) or []
@@ -1134,7 +1148,8 @@ def _fail_ship(slug: str, started: int, message: str, by: str, *, defer_archive:
 
 
 def start(slug: str, *, by: str = "user", cleanup: Optional[bool] = None, auto_key: str = "",
-          codex_review: Optional[bool] = None) -> dict:
+          codex_review: Optional[bool] = None, expect_round: Optional[int] = None,
+          requested_by: str = "") -> dict:
     """Start the [Codex review] → merge → push → CI → deploy → cleanup → [verify] pipeline."""
     team = read_team(slug)
     if not team:
@@ -1166,6 +1181,9 @@ def start(slug: str, *, by: str = "user", cleanup: Optional[bool] = None, auto_k
             return dict(current)
         resume = current.get("status") in ("running", "interrupted")
         release_round = int(team.get("round") or 0)
+        if expect_round is not None and not resume and release_round != int(expect_round):
+            raise projects.ProjectError(409, "团队已开始新一轮，这次自动重试不再发布")
+        requested_by = (current.get("requested_by") if resume else "") or requested_by or by
         if resume:
             do_cleanup = bool(current.get("cleanup"))
             do_review = bool(current.get("codex_review"))
@@ -1176,6 +1194,7 @@ def start(slug: str, *, by: str = "user", cleanup: Optional[bool] = None, auto_k
     entry = {
         "status": "running",
         "by": by,
+        "requested_by": requested_by,  # who asked for this release in the first place (kept on retries)
         "step": "review" if do_review else "merge",
         "steps": _initial_steps(profile, do_cleanup, codex_review=do_review, audit=audit_config(team, profile)),
         "started_at": now(),
@@ -1309,6 +1328,17 @@ def final_review_block(slug: str, team: dict) -> str:
     return f"{prefix}没有写出「结论：通过」，按未通过处理，已跳过自动推送部署；核对审阅结果后{suffix}"
 
 
+def _superseded(slug: str, record: dict, team: dict) -> bool:
+    """An interrupted release of an older round is closed as failed (kept as history) so the newer
+    round's own release can follow its completion and acceptance."""
+    started = record.get("round")
+    if started is None or int(started) == int(team.get("round") or 0):
+        return False
+    _update_deploy(slug, lambda d: d.update(status="failed", error="发布中断期间团队已开始新一轮，这次发布作废",
+                                            note="新一轮完成并通过验收后照常发布"))
+    return True
+
+
 def tick_board(slug: str, team: dict) -> bool:
     """Bridge loop hook: automatically ship a completed project team when ``auto_deploy`` is on."""
     existing = (team.get("project") or {}).get("deploy") or {}
@@ -1322,8 +1352,7 @@ def tick_board(slug: str, team: dict) -> bool:
                 orphan = _update_deploy(slug, mark)
         if (orphan and orphan.get("status") == "interrupted" and orphan.get("by") == "auto"
                 and orphan.get("sha") and team.get("auto_deploy") and team.get("state") == "completed"
-                and int(orphan.get("round") if orphan.get("round") is not None else team.get("round") or 0)
-                == int(team.get("round") or 0)):  # a newer round ships through its own acceptance
+                and _superseded(slug, orphan, team) is False):  # a newer round ships through its own acceptance
             try:
                 start(slug, by="auto")
                 return True

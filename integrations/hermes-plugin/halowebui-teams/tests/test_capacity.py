@@ -302,8 +302,8 @@ def test_a_locked_board_holds_one_slot_for_the_round_then_recovers(pkg, setup):
 # --- review S1 / S3 ------------------------------------------------------------------------------
 
 def test_nudge_hands_kanban_exactly_the_free_slots(pkg, setup, monkeypatch):
-    """Codex audit P0-2: a per-board max_spawn (this board's running + the reservation), not the
-    host count Kanban takes again later (an archive meanwhile would shrink it and overshoot)."""
+    """Codex audits P0-2 / P0-A: Kanban spends max_spawn minus this board's running count taken
+    after its reclaim step; only max_spawn = the reservation keeps new workers within it."""
     from hermes_cli import kanban_db_dispatch as kbd
 
     seen, held = [], []
@@ -316,9 +316,10 @@ def test_nudge_hands_kanban_exactly_the_free_slots(pkg, setup, monkeypatch):
         return type("R", (), {"spawned": []})()
 
     monkeypatch.setattr(kbd, "dispatch_once", dispatch)
-    for free, expected in ((2, 3), (1, 2), (0, 1), (-1, 1)):
+    for free, expected in ((2, 2), (1, 1), (0, 0), (-1, 0)):
         monkeypatch.setattr(capacity, "room", lambda free=free: (free, {}))
         pkg.teams.nudge_dispatch(setup.slug)
+        # P0-A: max_spawn is the reservation itself, whatever Kanban counts after its reclaim step
         assert seen[-1][0] == expected and len(held[-1]) == max(0, free)
     assert not list(capacity._home().glob("halo-admission.reserved.*"))  # given back after the tick
     pkg.common.update_team(setup.slug, lambda rec: rec.update(state="paused"))
@@ -555,3 +556,107 @@ def test_a_runner_that_restarts_itself_is_not_idle(pkg, setup):
     assert capacity.inventory()[2] == 0
     setup.fake.write(run, status="question", auto_resume="", auto_resume_pid=None)
     assert capacity.inventory()[2] == 1
+
+
+
+# --- Codex audit 20261216-053537-6e57b20f -----------------------------------------------------------
+
+def test_a_wrong_runner_runs_field_is_counted_not_fatal(pkg, setup):
+    """P1-A: {"runner_runs": 1} is valid JSON of the wrong shape."""
+    import json
+
+    setup.tick()
+    with pkg.common.board_conn(setup.slug) as conn:
+        row = conn.execute("SELECT current_run_id FROM tasks WHERE id=?", (setup.tasks["T1"],)).fetchone()[0]
+        meta = json.loads(conn.execute("SELECT metadata FROM task_runs WHERE id=?", (row,)).fetchone()[0])
+        meta["runner_runs"] = 1
+        conn.execute("UPDATE task_runs SET metadata=? WHERE id=?", (json.dumps(meta), row))
+    counts, other, idle = capacity.inventory()
+    assert counts == {"reclaude": 1} and other == 0
+    with capacity.gate():
+        assert capacity.room()[0] == 1
+
+
+def test_continuations_yield_to_queued_releases_and_hold_back_new_work(monkeypatch):
+    """P1-B: a queued release goes before a continuation; a continuation that waits keeps new board
+    work out; a granted continuation counts once its process shows."""
+    from collections import Counter
+
+    monkeypatch.setattr(capacity, "sample", lambda: capacity.Budget(1, 1, "test"))
+    inv = [(Counter(reclaude=1), 0, 1)]
+    monkeypatch.setattr(capacity, "inventory", lambda: inv[0])
+    monkeypatch.setattr(capacity, "waiting", lambda: ["halo-admission.codex.r.wait"])
+    with capacity.gate():
+        assert capacity.restart_room("a:T1") is False  # the release first
+        assert capacity.room()[0] < 0  # and the deferred continuation before new work
+    monkeypatch.setattr(capacity, "waiting", lambda: [])
+    with capacity.gate():
+        assert capacity.restart_room("a:T1") is True and not capacity._pending
+
+
+def test_a_granted_continuation_is_not_counted_twice(pkg, setup, monkeypatch):
+    setup.tick()
+    with capacity.gate():
+        capacity._restarts[f"{setup.slug}:{setup.tasks['T1']}"] = time.monotonic()
+        cap, busy = capacity._process_room()  # its claim runs: the grant goes
+    assert (cap, busy) == (2, 1) and not capacity._restarts
+
+
+def test_the_claim_runs_outside_the_host_gate(pkg, setup, monkeypatch):
+    """P1-C: SQLite may wait in claim_task; the host-wide gate is not held then, a lease is."""
+    import fcntl
+
+    real = pkg.common.kb().claim_task
+    seen = []
+
+    def claim(conn, task_id, **kw):
+        with (capacity._home() / "halo-admission.lock").open("a") as handle:
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                seen.append("gate free")
+                fcntl.flock(handle, fcntl.LOCK_UN)
+            except BlockingIOError:
+                seen.append("gate held")
+        seen.append(sorted(p.name.split(".")[1] for p in capacity._home().glob("halo-admission.*.lease")))
+        return real(conn, task_id, **kw)
+
+    monkeypatch.setattr(pkg.common.kb(), "claim_task", claim, raising=False)
+    import halowebui_teams.reclaude as reclaude
+    monkeypatch.setattr(reclaude, "kb", lambda: type("K", (), {"__getattr__": lambda self, n: claim if n == "claim_task" else getattr(pkg.common.kb(), n)})())
+    setup.tick()
+    assert seen[:2] == ["gate free", ["reclaude"]] and setup.task("T1").status == "running"
+    assert not list(capacity._home().glob("halo-admission.*.lease"))
+
+
+def test_notes_that_could_not_be_handed_over_are_kept(pkg, setup, monkeypatch):
+    """P1-D: a continuation that did not start never completes the task on the old answer."""
+    from halowebui_teams import reclaude
+
+    setup.tick()
+    run = setup.run_meta("T1")["runner_run_id"]
+    setup.fake.write(run, status="success")
+    setup.fake.result(run, "旧答案")
+    pkg.teams.post_message(setup.team_id, setup.tasks["T1"], "再加一个接口", author_name="Ace", owner="u1")
+    monkeypatch.setattr(reclaude, "_answer", lambda *a, **kw: None)
+    setup.tick()
+    assert setup.task("T1").status == "running" and setup.run_meta("T1")["notes_start_failures"] == 1
+    assert not setup.run_meta("T1").get("delivered_comment_ids") and not capacity._restarts
+    setup.tick()
+    setup.tick()
+    assert setup.task("T1").status != "done"  # the third failed start ends it with the reason
+
+
+def test_the_merge_needs_the_reviewed_head_of_the_same_round(monkeypatch):
+    """Codex audit P0-B: a newer round or a change after the passing review is not merged."""
+    from halowebui_teams import deploy
+
+    out = {"rev-parse": "abc", "status": ""}
+    monkeypatch.setattr(deploy.projects, "git", lambda repo, *args, **kw: type("R", (), {"stdout": out[args[0]]})())
+    team = {"round": 1, "project": {"deploy": {"round": 1}}}
+    deploy._same_release("halo-x", team, "/ws", "abc")
+    for change in ({"round": 2}, {"rev-parse": "def"}, {"status": " M app.py"}):
+        out = {"rev-parse": "abc", "status": ""}
+        current = {**team, **{k: v for k, v in change.items() if k == "round"}}
+        out.update({k: v for k, v in change.items() if k != "round"})
+        with pytest.raises(projects.ProjectError):
+            deploy._same_release("halo-x", current, "/ws", "abc")

@@ -200,7 +200,7 @@ def _run_meta(conn: Any, run_row_id: Optional[int]) -> dict:
         return {}
     try:
         value = json.loads(row[0])
-    except ValueError:
+    except (ValueError, TypeError, RecursionError):
         return {}
     return value if isinstance(value, dict) else {}
 
@@ -646,6 +646,17 @@ def follow(rn: Runner, slug: str, conn: Any, team: dict, task: Any) -> None:
             text = "用户在协作台给你补充了说明，请按说明继续，完成后同样在最终回答里写交接摘要：\n" + "\n".join(
                 f"- {redact(r[2], 2000, one_line=False)}" for r in notes)
             next_id = _answer(rn, conn, task.id, run_row, rmeta, runner_run, text, "notes")
+            if not next_id:
+                # Not started: the notes stay undelivered and the claim stays, never complete on the
+                # old answer. Three failed starts in a row end the task with the reason.
+                capacity.forget_restart(f"{slug}:{task.id}")
+                tries = int(rmeta.get("notes_start_failures") or 0) + 1
+                if tries >= 3:
+                    _fail(rn, conn, task.id, run_row, f"{rn.fail_prefix}：补充说明连续 {tries} 次没能交给它继续")
+                    return
+                _set_run_meta(conn, run_row, {"notes_start_failures": tries})
+                kb().heartbeat_claim(conn, task.id, ttl_seconds=CLAIM_TTL, claimer=CLAIMER)
+                return
             if next_id:
                 ids = [int(r[0]) for r in notes]
                 _set_run_meta(conn, run_row, {"delivered_comment_ids": delivered + ids})
@@ -760,9 +771,12 @@ def _tick_board(slug: str, team: dict) -> None:
             "SELECT id, assignee FROM tasks WHERE status = 'running' AND assignee IN " + _ASSIGNEES_SQL
         ).fetchall()
         for task_id, assignee in running:
-            task = kb().get_task(conn, task_id)
-            if task is not None and task.claim_lock == CLAIMER:
-                follow(RUNNERS[assignee], slug, conn, team, task)
+            try:  # one task's broken record must not stop the others' follow-up and claim renewal
+                task = kb().get_task(conn, task_id)
+                if task is not None and task.claim_lock == CLAIMER:
+                    follow(RUNNERS[assignee], slug, conn, team, task)
+            except Exception:  # noqa: BLE001
+                logger.warning("halowebui-teams: follow-up of %s on %s failed", task_id, slug, exc_info=True)
     if team.get("archived") or team.get("state") != "running":
         return
     from . import lanes, review_loop
@@ -817,12 +831,11 @@ def _tick_board(slug: str, team: dict) -> None:
             runs = kb().list_runs(conn, task_id)
             if runs:
                 previous = str(_run_meta(conn, runs[-1].id).get("runner_run_id") or "")
-            with capacity.gate():  # final inventory + claim only; the running row counts from here
-                free, counts = capacity.room()
-                if free <= 0:
+            # A lease for one slot (counted under the assignee) taken in the gate; the claim, where
+            # SQLite may wait, runs outside it. The lease goes once the running row counts.
+            with capacity.admit(assignee, f"{slug}-{task_id}", MAX_CONCURRENT) as admitted:
+                if not admitted:
                     return
-                if counts.get(assignee, 0) >= MAX_CONCURRENT:
-                    continue
                 current = read_team(slug)
                 if not current or current.get("archived") or current.get("state") != "running":
                     return

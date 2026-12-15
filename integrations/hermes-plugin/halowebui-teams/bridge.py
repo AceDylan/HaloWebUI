@@ -61,13 +61,17 @@ def _check_project(slug: str) -> None:
         _commit_finished(slug, team)
         from . import lanes
 
+        from . import capacity
+
+        background = capacity.controller.read().light > 0  # worktree removal can wait for memory
         if team.get("lanes"):
             team = read_team(slug) or team
             if team.get("state") == "completed":
                 lanes.land_leftovers(slug, team)
-            lanes.clean(slug, read_team(slug) or team)
+            if background:
+                lanes.clean(slug, read_team(slug) or team)
         team = read_team(slug) or team
-        if (team["project"].get("deploy") or {}).get("status") not in ("running", "interrupted"):
+        if background and (team["project"].get("deploy") or {}).get("status") not in ("running", "interrupted"):
             projects.clean_if_empty(slug, team)
         deploy.tick_board(slug, read_team(slug) or team)
     except Exception:

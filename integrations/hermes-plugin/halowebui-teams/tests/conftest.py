@@ -148,3 +148,17 @@ def team_id():
     import uuid
 
     return str(uuid.uuid4())
+
+
+@pytest.fixture(autouse=True)
+def isolated_capacity(monkeypatch):
+    """The host's pressure, real runner scopes and claims left by other tests are not fixtures."""
+    from halowebui_teams import capacity
+
+    monkeypatch.setattr(capacity, "sample", lambda: capacity.Budget(2, 2, "test"))
+    monkeypatch.setattr(capacity, "controller", capacity.Controller())
+    monkeypatch.setattr(capacity, "live_scopes", set)
+    monkeypatch.setattr(capacity, "last_launched", "")
+    root = Path(_TMP) / "kanban" / "boards"
+    previous = {p.name for p in root.glob("halo-*")}
+    monkeypatch.setattr(capacity, "boards", lambda: [p.name for p in root.glob("halo-*") if p.name not in previous])

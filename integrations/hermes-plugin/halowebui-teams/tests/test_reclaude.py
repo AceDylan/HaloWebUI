@@ -87,7 +87,7 @@ def setup(pkg, monkeypatch):
     slug = pkg.common.board_slug(team_id)
     mine = [slug]
     # Earlier tests leave running reclaude tasks on their boards; each test sees only its own.
-    monkeypatch.setattr(pkg.reclaude, "team_boards", lambda: list(mine))
+    monkeypatch.setattr(pkg.reclaude.capacity, "boards", lambda: list(mine))
 
     def tick():
         pkg.reclaude.tick_board(slug, pkg.common.read_team(slug))

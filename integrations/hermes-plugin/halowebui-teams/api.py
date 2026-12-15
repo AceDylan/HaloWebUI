@@ -359,17 +359,20 @@ async def _diagnosis_post(request):
 
 
 async def _meta(request):
-    from . import assistants, runners
-    from .plan import hermes_models, lead_model_info
+    from . import assistants, capacity, plan, projects, runners
 
-    def build() -> dict:
-        from . import projects
-
-        return {"lead_model": lead_model_info(), "hermes_models": hermes_models(), "registry": runners.public_registry(),
+    def catalog() -> dict:
+        cfg = plan._config()
+        return {"lead_model": plan.lead_model_info(cfg), "hermes_models": plan.hermes_models(cfg),
                 "assistants": [assistants.public(a) for a in assistants.catalog()],
                 "projects": projects.picker()}
 
-    return _json_response(await asyncio.to_thread(build))
+    if capacity.controller.read().light >= 2:
+        result, registry = await asyncio.gather(asyncio.to_thread(catalog), asyncio.to_thread(runners.public_registry))
+    else:
+        result = await asyncio.to_thread(catalog)
+        registry = await asyncio.to_thread(runners.public_registry)
+    return _json_response({**result, "registry": registry})
 
 
 async def _runners_check(request):

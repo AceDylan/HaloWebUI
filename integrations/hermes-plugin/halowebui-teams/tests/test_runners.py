@@ -386,7 +386,7 @@ def bridge(pkg, monkeypatch):
     stopped = []
     monkeypatch.setattr(pkg.reclaude, "_stop_runner_run", lambda rn, run_id: stopped.append(run_id) is None)
     mine = []
-    monkeypatch.setattr(pkg.reclaude, "team_boards", lambda: list(mine))
+    monkeypatch.setattr(pkg.reclaude.capacity, "boards", lambda: list(mine))
 
     def team(members, *, availability_before=None):
         plan, errors = pkg.plan.validate_plan(_members_plan(members))

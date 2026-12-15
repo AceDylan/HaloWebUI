@@ -206,7 +206,7 @@ def test_one_runner_for_both_sides_or_one_slot_stays_in_order(pkg, team, monkeyp
     b = _planned(team, plan=plan)
     assert b.status("T2", "T3") == ["running", "todo"] and "执行器" in b.events("parallel_declined")[0]["reason"]
     monkeypatch.setattr(pkg.reclaude, "_host_cap", lambda: 1)
-    monkeypatch.setattr(pkg.reclaude, "_host_running_count", lambda: 0)  # other tests' boards
+    monkeypatch.setattr(pkg.reclaude.capacity, "usage", lambda: ({}, 0))  # other tests' boards
     b = _planned(team)
     assert b.status("T3") == ["todo"] and "一个成员" in b.events("parallel_declined")[0]["reason"]
 
@@ -261,7 +261,7 @@ def test_a_merge_left_with_conflicts_is_not_committed(team):
 
 def test_the_frontend_takes_the_teams_worktree_when_the_backend_was_faster(pkg, team, monkeypatch):
     monkeypatch.setattr(pkg.reclaude, "_host_cap", lambda: 2)
-    monkeypatch.setattr(pkg.reclaude, "_host_running_count", lambda: 1 if not full else 2)
+    monkeypatch.setattr(pkg.reclaude.capacity, "usage", lambda: ({}, 1 if not full else 2))
     full = []
     b = team()
     b.tick()

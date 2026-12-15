@@ -346,7 +346,7 @@ def test_auto_deploy_reads_final_review_from_runner_result(pkg, team_id, repo, t
         return True, ""
 
     monkeypatch.setitem(reclaude._launcher, "fn", finish_runner)
-    monkeypatch.setattr(reclaude, "team_boards", lambda: [slug])
+    monkeypatch.setattr(reclaude.capacity, "boards", lambda: [slug])
     reclaude.tick_board(slug, team)  # Launch the final review through the real runner bridge.
     reclaude.tick_board(slug, team)  # Read result.json and complete the task in SQLite.
     with pkg.common.board_conn(slug) as conn:

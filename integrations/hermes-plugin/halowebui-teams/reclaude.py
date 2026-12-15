@@ -43,7 +43,7 @@ import time
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
-from . import fallback
+from . import capacity, fallback
 from . import runners as runner_registry
 from .common import (
     append_event,
@@ -60,7 +60,6 @@ from .common import (
     RUNNER_EXECUTORS,
     redact,
     task_key,
-    team_boards,
     update_team,
 )
 
@@ -204,39 +203,6 @@ def _run_meta(conn: Any, run_row_id: Optional[int]) -> dict:
     except ValueError:
         return {}
     return value if isinstance(value, dict) else {}
-
-
-def _running_count(name: str) -> int:
-    count = 0
-    for slug in team_boards():
-        try:
-            with board_conn(slug) as conn:
-                count += conn.execute(
-                    "SELECT COUNT(*) FROM tasks WHERE status = 'running' AND assignee = ?", (name,)
-                ).fetchone()[0]
-        except Exception:
-            continue
-    return count
-
-
-def _host_running_count() -> int:
-    """Running tasks on every board (Hermes members included): the host-wide budget."""
-    total = 0
-    try:
-        slugs = [s for s in [None] + [b["slug"] for b in kb().list_boards(include_archived=True)]]
-    except Exception:
-        slugs = team_boards()
-    seen = set()
-    for slug in slugs:
-        if slug in seen:
-            continue
-        seen.add(slug)
-        try:
-            with board_conn(slug or "default") as conn:
-                total += conn.execute("SELECT COUNT(*) FROM tasks WHERE status = 'running'").fetchone()[0]
-        except Exception:
-            continue
-    return total
 
 
 def _host_cap() -> Optional[int]:
@@ -662,9 +628,22 @@ def follow(rn: Runner, slug: str, conn: Any, team: dict, task: Any) -> None:
         _fail(rn, conn, task.id, run_row, f"{rn.fail_prefix}：额度不足，没有启动（{reason}）", fail_kind="quota", slug=slug)
         return
     delivered = list(rmeta.get("delivered_comment_ids") or [])
+
+    def defer_restart():
+        # This attempt already owns a claim. Keep it and its notes when an outside runner
+        # has since taken the slot, or when the resource budget has fallen.
+        with capacity.gate():
+            cap, counts = capacity.limits()
+            if cap and sum(counts.values()) <= cap:
+                return False
+        kb().heartbeat_claim(conn, task.id, ttl_seconds=CLAIM_TTL, claimer=CLAIMER)
+        return True
+
     if status == "success":
         notes = _undelivered_notes(conn, task.id, int(rmeta.get("launched_at") or 0), delivered)
         if notes:
+            if defer_restart():
+                return
             text = "用户在协作台给你补充了说明，请按说明继续，完成后同样在最终回答里写交接摘要：\n" + "\n".join(
                 f"- {redact(r[2], 2000, one_line=False)}" for r in notes)
             next_id = _answer(rn, conn, task.id, run_row, rmeta, runner_run, text, "notes")
@@ -697,6 +676,8 @@ def follow(rn: Runner, slug: str, conn: Any, team: dict, task: Any) -> None:
             return
         notes = _undelivered_notes(conn, task.id, int(rmeta.get("question_at") or 0), delivered)
         if notes:
+            if defer_restart():
+                return
             text = "\n\n".join(redact(r[2], 4000, one_line=False) for r in notes)
             if _answer(rn, conn, task.id, run_row, rmeta, runner_run, text, "answer"):
                 ids = [int(r[0]) for r in notes]
@@ -715,6 +696,8 @@ def follow(rn: Runner, slug: str, conn: Any, team: dict, task: Any) -> None:
                   fail_kind=kind, slug=slug)
             return
     if status == "interrupted" and int(rmeta.get("interrupt_resumes") or 0) < INTERRUPT_RESUMES and meta.get("session_id"):
+        if defer_restart():
+            return
         if _answer(rn, conn, task.id, run_row, rmeta, runner_run,
                    "你上一轮被打断了（runner 进程意外退出或本机重启）。请检查已完成的部分，接着把任务做完。", "resume"):
             _set_run_meta(conn, run_row, {"interrupt_resumes": int(rmeta.get("interrupt_resumes") or 0) + 1})
@@ -803,6 +786,8 @@ def _tick_board(slug: str, team: dict) -> None:
     # A failure in follow() above may have created a new pending handoff in this tick.
     fresh = read_team(slug) or team
     held.update(tid for tid, entry in (fresh.get("tasks") or {}).items() if entry.get("pending_fallback"))
+    if not capacity.controller.read().heavy:
+        return
     for task_id, assignee in ready:
         if task_id in held:
             continue
@@ -815,23 +800,34 @@ def _tick_board(slug: str, team: dict) -> None:
                 fallback.reroute(slug, conn, task_id, assignee, info.get("reason") or f"{assignee} 不可用",
                                  phase="launch")
             continue
-        if _running_count(assignee) >= MAX_CONCURRENT:
-            continue
-        cap = _host_cap()
-        if cap is not None and _host_running_count() >= cap:
-            return
-        with board_conn(slug) as conn:
-            cwd = lanes.workdir(slug, conn, fresh, task_id)
-            if cwd is None:
+        with capacity.gate():
+            cap, counts = capacity.limits()
+            if sum(counts.values()) >= cap:
+                return
+            if counts.get(assignee, 0) >= MAX_CONCURRENT:
                 continue
-            if task_id in lanes.lanes_of(fresh):
-                fresh = read_team(slug) or fresh
-            previous = ""
-            runs = kb().list_runs(conn, task_id)
-            if runs:
-                previous = str(_run_meta(conn, runs[-1].id).get("runner_run_id") or "")
-            # `fresh`: the team as read before this tick does not know a round added in it
-            launch(RUNNERS[assignee], slug, conn, fresh, task_id, previous_run=previous, cwd=cwd)
+            fresh = read_team(slug)
+            if not fresh or fresh.get("archived") or fresh.get("state") != "running":
+                return
+            if (fresh.get("tasks") or {}).get(task_id, {}).get("pending_fallback"):
+                continue
+            with board_conn(slug) as conn:
+                row = conn.execute("SELECT assignee FROM tasks WHERE id=? AND status='ready' "
+                                   "AND claim_lock IS NULL", (task_id,)).fetchone()
+                if not row or row[0] != assignee:
+                    continue
+                cwd = lanes.workdir(slug, conn, fresh, task_id)
+                if cwd is None:
+                    continue
+                if task_id in lanes.lanes_of(fresh):
+                    fresh = read_team(slug) or fresh
+                previous = ""
+                runs = kb().list_runs(conn, task_id)
+                if runs:
+                    previous = str(_run_meta(conn, runs[-1].id).get("runner_run_id") or "")
+                # `fresh`: the team as read before this tick does not know a round added in it
+                if launch(RUNNERS[assignee], slug, conn, fresh, task_id, previous_run=previous, cwd=cwd):
+                    capacity.last_launched = slug
 
 
 def stop_task(slug: str, conn: Any, task_id: str, *, expected_run: str = "") -> dict:

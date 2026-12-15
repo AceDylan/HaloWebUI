@@ -312,24 +312,46 @@ async def _tell_origin(team: AgentTeamModel, target: HermesTarget) -> None:
         log.info("teams: could not hand the plan of %s to Hermes for its chat (%s)", team.id, exc.detail)
 
 
+async def _deliver_pending_plans(app, batch):
+    """Keep each owner's notifications ordered and credentials scoped to this sweep."""
+    from open_webui.utils.team_repeat import _background_request
+
+    grouped = {}
+    for team in batch:
+        grouped.setdefault(team.user_id, []).append(team)
+    owners = iter(grouped.items())
+
+    async def deliver():
+        for owner, teams in owners:
+            try:
+                user = Users.get_user_by_id(owner)
+                if not user:
+                    continue
+                target = await hermes_target(_background_request(app), user)
+            except TeamsError:
+                continue
+            except Exception:
+                log.exception("teams: cannot resolve plan notification target")
+                continue
+            for team in teams:
+                try:
+                    await _tell_origin(team, target)
+                except Exception:
+                    log.exception("teams: pending plan notification failed for %s", team.id)
+
+    await asyncio.gather(*(deliver() for _ in range(min(2, len(grouped)))))
+
+
 async def periodic_telegram_plans(app):
     if not ENABLE_AGENT_TEAMS:
         return
-    from open_webui.utils.team_repeat import _background_request
-
     cursor = ""
     while True:
         await asyncio.sleep(45)
         try:
             batch = AgentTeams.pending_telegram_plans(cursor)
             cursor = batch[-1].id if len(batch) == 32 else ""
-            for team in batch:
-                try:
-                    user = Users.get_user_by_id(team.user_id)
-                    if user:
-                        await _tell_origin(team, await hermes_target(_background_request(app), user))
-                except TeamsError:
-                    continue
+            await _deliver_pending_plans(app, batch)
         except Exception:
             log.exception("teams: pending Telegram plan check failed")
 

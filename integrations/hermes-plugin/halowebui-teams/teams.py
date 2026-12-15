@@ -613,8 +613,16 @@ def nudge_dispatch(slug: str) -> None:
         from .fallback import reroute_native_work
 
         reroute_native_work(slug, team)
-        with board_conn(slug) as conn:
-            kbd.dispatch_once(conn, board=slug, **_dispatch_kwargs())
+        from . import capacity
+
+        with capacity.gate(), board_conn(slug) as conn:
+            cap, counts = capacity.limits()
+            kwargs = dict(_dispatch_kwargs())
+            # A zero budget still lets Kanban reclaim claims and promote dependency-ready rows.
+            kwargs["max_in_progress"] = 0 if sum(counts.values()) >= cap else cap
+            result = kbd.dispatch_once(conn, board=slug, **kwargs)
+            if result.spawned:
+                capacity.last_launched = slug
     except Exception:
         logger.warning("halowebui-teams: dispatch nudge failed for %s", slug, exc_info=True)
 

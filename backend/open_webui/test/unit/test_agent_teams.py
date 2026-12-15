@@ -2056,3 +2056,37 @@ def test_attachment_protocol_no_fallback_to_old_or_malformed_start(hermes):
     fail = a.post(f"/api/v1/teams/{t}/approve")
     assert AgentTeams.get(t, user).status == "starting"
     assert not any(call[1:3] == ("POST", "") for call in hermes.calls)
+
+
+def test_pending_plans_bound_parallel_owners_keep_order_and_isolate_failures(monkeypatch):
+    from types import SimpleNamespace
+    from open_webui.utils import team_repeat
+
+    targets, seen = [], []
+    active = peak = 0
+
+    async def target(request, user):
+        targets.append(user.id)
+        return user.id
+
+    async def notify(team, owner):
+        nonlocal active, peak
+        assert owner == team.user_id
+        active += 1
+        peak = max(peak, active)
+        await asyncio.sleep(0)
+        active -= 1
+        seen.append(team.id)
+        if team.id == 1:
+            raise RuntimeError("failed delivery")
+
+    monkeypatch.setattr(team_repeat, "_background_request", lambda app: None)
+    monkeypatch.setattr(teams_utils.Users, "get_user_by_id", lambda owner: _User(owner))
+    monkeypatch.setattr(teams_utils, "hermes_target", target)
+    monkeypatch.setattr(teams_utils, "_tell_origin", notify)
+    batch = [SimpleNamespace(id=i, user_id=owner) for i, owner in enumerate("abbaca")]
+    asyncio.run(teams_utils._deliver_pending_plans(None, batch))
+    assert peak == 2 and sorted(targets) == ["a", "b", "c"]
+    assert sorted(seen) == list(range(6))
+    assert seen.index(0) < seen.index(3) < seen.index(5)
+    assert seen.index(1) < seen.index(2)

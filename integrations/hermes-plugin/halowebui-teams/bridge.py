@@ -88,10 +88,12 @@ def _cold(team: dict) -> bool:
 
 def tick() -> None:
     from .teams import clean_fresh_workspace, fresh_cleanup_due, nudge_dispatch
-    from . import gallery, vault_archive
+    from . import capacity, gallery, vault_archive
 
+    background = capacity.controller.read().light > 0
     try:
-        gallery.flush()
+        if background:
+            gallery.flush()
     except Exception as exc:
         logger.warning("image gallery queue flush failed (%s)", type(exc).__name__)
 
@@ -100,7 +102,7 @@ def tick() -> None:
         del _cold_boards[removed]
     for done in [slug for slug, job in _project_jobs.items() if job.done()]:
         del _project_jobs[done]
-    for slug in sorted(slugs):
+    for slug in capacity.fair_order(slugs):
         try:
             stamp = kb().board_metadata_path(slug).stat().st_mtime_ns
             previous, until = _cold_boards.get(slug, (None, 0))
@@ -139,7 +141,8 @@ def tick() -> None:
             elif team.get("fresh_from") and slug not in _project_jobs and fresh_cleanup_due(read_team(slug) or team):
                 # a /work goal done in a fresh directory: its temporary files, off the loop (big folders)
                 _project_jobs[slug] = _project_pool.submit(clean_fresh_workspace, slug)
-            vault_archive.tick_board(slug, read_team(slug) or team)
+            if background:
+                vault_archive.tick_board(slug, read_team(slug) or team)
             if _cold(team):
                 _cold_boards[slug] = (stamp, time.monotonic() + 300)
             else:

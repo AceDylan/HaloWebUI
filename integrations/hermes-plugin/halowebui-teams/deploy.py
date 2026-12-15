@@ -454,8 +454,12 @@ def _run_runner(spec: Any, argv: list[str], workspace: str, timeout: int,
     env = {**os.environ, "RUNNER_SUPPRESS_NOTIFY": "1", "RECLAUDE_AUTO_CONTINUE": "0", **(extra_env or {})}
     cut = argv.index("--") if "--" in argv else len(argv)
     full = [*argv[:cut], "--timeout", str(timeout), "--no-vault-archive", *argv[cut:]]
+    from . import capacity
+
+    name = getattr(spec, "name", None) or Path(spec.script_path).name.removesuffix("-run.sh")
     try:
-        return subprocess.run(full, cwd=workspace, capture_output=True, text=True, timeout=timeout + 120, env=env)
+        with capacity.release_slot(name, argv[argv.index("--run-id") + 1], timeout):
+            return subprocess.run(full, cwd=workspace, capture_output=True, text=True, timeout=timeout + 120, env=env)
     except subprocess.TimeoutExpired:
         raise projects.ProjectError(504, f"{spec.label} 超时（超过 {timeout // 60} 分钟）") from None
 

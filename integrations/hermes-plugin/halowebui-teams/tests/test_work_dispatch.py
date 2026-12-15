@@ -55,7 +55,7 @@ def board(pkg, monkeypatch):
         team_id = str(uuid.uuid4())
         created = pkg.teams.create_team(team_id, checked, owner="u1", goal="按次模型")
         slug = pkg.common.board_slug(team_id)
-        monkeypatch.setattr(pkg.reclaude, "team_boards", lambda: [slug])
+        monkeypatch.setattr(pkg.reclaude.capacity, "boards", lambda: [slug])
 
         def tick():
             pkg.reclaude.tick_board(slug, pkg.common.read_team(slug))
@@ -79,7 +79,9 @@ def _call(fake, script_end):
     return fake.calls[index], fake.envs[index]
 
 
-def test_each_runner_gets_the_steps_model_and_effort_its_own_way(pkg, board):
+def test_each_runner_gets_the_steps_model_and_effort_its_own_way(pkg, board, monkeypatch):
+    # Exercise four fake scripts in one tick, independent of host admission.
+    monkeypatch.setattr(pkg.reclaude.capacity, "limits", lambda: (4, {}))
     b = board(PLAN)
     assert b.checked["members"][3].get("runner_settings") is None  # agy has no per-run model
     b.tick()

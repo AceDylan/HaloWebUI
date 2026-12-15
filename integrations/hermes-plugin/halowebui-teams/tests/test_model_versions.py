@@ -3,420 +3,419 @@ import copy
 import pytest
 
 from halowebui_teams import model_versions as versions
+from halowebui_teams.teams import TeamError
+
+
+class FakeGateway:
+    """In-memory stand-in for llm-gateway's /admin API, shaped like its real answers."""
+
+    def __init__(self, aliases):
+        self.version = 0
+        self.config = dict(aliases)
+        self.aliases = dict(aliases)
+        self.channels = {
+            "main": {"priority": 0, "models": ["*"], "model_map": {}, "keys": 2},
+            "backup": {"priority": 1, "models": ["gpt-6"], "model_map": {}, "keys": 1},
+        }
+        self.upstream = {
+            "main": ["gpt-6", "gpt-6.1", "gpt-image-2", "claude-opus-5"],
+            "backup": ["gpt-6", "gpt-6.1"],
+        }
+        self.revisions = []
+        self.tests = []
+        self.reply_model = None
+        self.reply_channel = None
+        self.fail_write = False
+        self.writes = []
+
+    def state(self):
+        return {
+            "version": self.version,
+            "aliases": [
+                {"alias": a, "target": t, "config_target": self.config.get(a)}
+                for a, t in sorted(self.aliases.items())
+            ],
+            "channels": [
+                {
+                    "name": n,
+                    "type": "openai",
+                    "endpoint": "openai.conversation.chat_completions.create",
+                    "models": c["models"],
+                    "model_map": dict(c["model_map"]),
+                    "priority": c["priority"],
+                    "weight": 1,
+                    "disabled": False,
+                    "keys": [{"index": i} for i in range(c["keys"])],
+                    "overrides": {"model_map": dict(c["model_map"])},
+                }
+                for n, c in self.channels.items()
+            ],
+        }
+
+    def bump(self):
+        self.version += 1
+        self.revisions.append(
+            {
+                "version": self.version,
+                "created_at": f"2026-12-14T00:00:0{self.version}Z",
+                "aliases": dict(self.aliases),
+                "channels": {
+                    n: {"model_map": dict(c["model_map"])}
+                    for n, c in self.channels.items()
+                },
+            }
+        )
+
+    def __call__(self, method, path, body=None, timeout=25):
+        path, _, query = path.partition("?")
+        if method == "GET" and path == "state":
+            return self.state()
+        if method == "GET" and path == "models":
+            return {
+                "models": [{"id": a, "owner": "alias"} for a in self.aliases],
+                "upstream": copy.deepcopy(self.upstream),
+            }
+        if method == "GET" and path == "usage":
+            return {
+                "records": [
+                    {
+                        "requested_model": "gpt-chat",
+                        "final_model": "gpt-6",
+                        "outcome": "succeeded",
+                    },
+                    {
+                        "requested_model": "gpt-chat",
+                        "final_model": "x y",
+                        "outcome": "succeeded",
+                    },
+                ]
+            }
+        if method == "GET" and path == "routes":
+            model = dict(p.split("=") for p in query.split("&"))["model"]
+            resolved = self.aliases.get(model, model)
+            slots = [
+                {"channel": n}
+                for n, c in sorted(
+                    self.channels.items(), key=lambda kv: kv[1]["priority"]
+                )
+                if "*" in c["models"]
+                or resolved in c["models"]
+                or model in c["model_map"]
+            ]
+            return {"plans": [{"model": resolved, "slots": slots}] if slots else []}
+        if method == "GET" and path == "revisions":
+            return {"revisions": list(reversed(self.revisions))}
+        if method == "GET" and path.startswith("revisions/"):
+            return next(r for r in self.revisions if r["version"] == int(path[10:]))
+        if method == "POST" and path == "test":
+            self.tests.append(body)
+            channel = self.reply_channel or body.get("channel") or "main"
+            model = self.reply_model or body["model"]
+            return {
+                "ok": True,
+                "text": "OK",
+                "final_model": model,
+                "channel": channel,
+                "ms": 12,
+                "attempts": [{"channel": channel, "upstream_model": model}],
+            }
+        if body.get("version") != self.version:
+            raise TeamError(409, "conflict")
+        self.writes.append((method, path, body))
+        if method == "PUT" and path.startswith("aliases/"):
+            self.aliases[path[8:]] = body["target"]
+        elif method == "PATCH" and path.startswith("channels/"):
+            ch = self.channels[path[9:]]
+            if "priority" in body:
+                ch["priority"] = body["priority"]
+            for k, v in (body.get("model_map") or {}).items():
+                if v:
+                    ch["model_map"][k] = v
+                else:
+                    ch["model_map"].pop(k, None)
+        else:
+            raise AssertionError((method, path))
+        self.bump()
+        if self.fail_write:
+            raise TeamError(502, "timeout after write")
+        return {}
 
 
 @pytest.fixture()
-def managed(monkeypatch):
-    monkeypatch.setenv("HALO_CCHP_GROUP_ID", "01234567-1234-1234-1234-0123456789ab")
-    rule = {
-        "enabled": True,
-        "name": "GPT",
-        "when": {"field": "model.resolved", "op": "eq", "value": "gpt-chat"},
-        "actions": [{"target": "model", "op": "set", "value": "gpt-6"}],
-        "preset": {
-            "id": "model_redirect",
-            "params": {"source": "gpt-chat", "match": "exact", "upstream": "gpt-6"},
-        },
-    }
-    doc = {
-        "version": 5,
-        "rules": [rule, {"enabled": True, "name": "unrelated"}],
-        "patches": [],
-        "lock_all": False,
-    }
-    monkeypatch.setattr(versions, "_read", lambda scope: copy.deepcopy(doc))
-    return doc
+def fake(monkeypatch):
+    g = FakeGateway({"gpt-chat": "gpt-6"})
+    monkeypatch.setattr(versions, "_admin", g)
+    return g
 
 
-def test_switch_changes_only_one_alias_and_preserves_history(managed, monkeypatch):
-    calls = []
-
-    def save(operation, *args, body, dry=False):
-        calls.append((operation, dry))
-        if not dry:
-            managed.update(body)
-            managed["version"] += 1
-
-    monkeypatch.setattr(versions, "_call", save)
-    monkeypatch.setattr(versions, "_probe", lambda a, t: {"tested": t})
-    form = {
-        "action": "switch",
-        "version": 5,
-        "alias": "gpt-chat",
-        "target": "gpt-6.2-sol",
-    }
-    assert versions.handle(form) == {"version": 6, "target": "gpt-6.2-sol"}
-    assert managed["rules"][1] == {"enabled": True, "name": "unrelated"}
-    assert calls == [
-        ("saveRequestOverrideRuleSet", True),
-        ("saveRequestOverrideRuleSet", False),
+def test_handle_uses_the_gateway_without_any_router_setting(fake, monkeypatch):
+    monkeypatch.delenv("HALO_ROUTER", raising=False)
+    snap = versions.handle({"action": "list"})
+    assert snap["version"] == 0 and not snap["key_only"]
+    assert snap["rows"] == [
+        {
+            "alias": "gpt-chat",
+            "target": "gpt-6",
+            "providers": [],
+            "image": False,
+            "seen": ["gpt-6"],
+            "mismatch": False,
+        }
     ]
-    with pytest.raises(versions.TeamError):
+
+
+def test_switch_tests_then_writes_once_and_reads_back(fake):
+    form = {"action": "switch", "alias": "gpt-chat", "target": "gpt-6.1", "version": 0}
+    assert versions.handle(form) == {"version": 1, "target": "gpt-6.1"}
+    assert fake.tests == [{"model": "gpt-6.1", "endpoint": "responses"}]
+    assert [w[:2] for w in fake.writes] == [("PUT", "aliases/gpt-chat")]
+    with pytest.raises(TeamError) as err:
         versions.handle(form)
-    assert len(calls) == 2
+    assert err.value.status == 409
+    assert versions.handle(
+        {"action": "history", "alias": "gpt-chat", "revision": 1}
+    ) == {"target": "gpt-6.1"}
+
+
+def test_switch_refuses_when_upstream_reports_another_model(fake):
+    fake.reply_model = "gpt-6"
+    with pytest.raises(TeamError) as err:
+        versions.handle(
+            {"action": "switch", "alias": "gpt-chat", "target": "gpt-6.1", "version": 0}
+        )
+    assert err.value.status == 409 and not fake.writes
+
+
+def test_lost_write_answer_is_confirmed_by_read_back_not_replayed(fake):
+    fake.fail_write = True
+    form = {"action": "switch", "alias": "gpt-chat", "target": "gpt-6.1", "version": 0}
+    assert versions.handle(form) == {"version": 1, "target": "gpt-6.1"}
+    assert len(fake.writes) == 1
 
 
 @pytest.mark.parametrize(
-    "target", ["claude-opus-5", "gpt-image-2", "gpt-chat", "gpt-6/../admin", "gpt-*"]
+    "target", ["claude-opus-5", "gpt-image-2", "gpt-chat", "gpt-6/../x"]
 )
-def test_no_cross_family_or_patterns(managed, target):
-    with pytest.raises(versions.TeamError, match="同系列"):
+def test_switch_rejects_targets_outside_the_family(fake, target):
+    with pytest.raises(TeamError):
         versions.handle(
-            {"action": "switch", "alias": "gpt-chat", "target": target, "version": 5}
+            {"action": "switch", "alias": "gpt-chat", "target": target, "version": 0}
         )
+    assert not fake.tests
 
 
-def test_failure_does_not_write(managed, monkeypatch):
-    def failed(*args):
-        raise versions.TeamError(502, "failed")
-
-    monkeypatch.setattr(versions, "_probe", failed)
-    monkeypatch.setattr(
-        versions, "_call", lambda *a, **kw: pytest.fail("unexpected write")
-    )
-    with pytest.raises(versions.TeamError, match="failed"):
-        versions.handle(
-            {"action": "switch", "alias": "gpt-chat", "target": "gpt-7", "version": 5}
-        )
+def _route(alias, name, version=0):
+    routes = versions.handle(
+        {"action": "route_list", "alias": alias, "version": version}
+    )["routes"]
+    return next(r for r in routes if r["key_name"].startswith(name))
 
 
-def test_block_modified_or_duplicate_rules(managed):
-    managed["rules"].append(managed["rules"][0])
-    with pytest.raises(versions.TeamError, match="重复"):
-        versions.handle(
-            {"action": "switch", "alias": "gpt-chat", "target": "gpt-7", "version": 5}
-        )
-
-
-def test_gateway_must_opt_in(monkeypatch):
-    monkeypatch.delenv("HALO_CCHP_GROUP_ID", raising=False)
-    with pytest.raises(versions.TeamError, match="未配置"):
-        versions.handle({"action": "list"})
-
-
-def test_unknown_save_outcome_is_read_back_once_without_replaying(managed, monkeypatch):
-    writes = []
-
-    def save(operation, *args, body, dry=False):
-        if not dry:
-            writes.append(operation)
-            managed.update(body)
-            managed["version"] += 1
-            raise versions.TeamError(502, "timeout")
-
-    monkeypatch.setattr(versions, "_call", save)
-    monkeypatch.setattr(versions, "_probe", lambda a, t: {"tested": t})
-    assert (
-        versions.handle(
-            {"action": "switch", "alias": "gpt-chat", "target": "gpt-7", "version": 5}
-        )["version"]
-        == 6
-    )
-    assert writes == ["saveRequestOverrideRuleSet"]
-
-
-def test_auto_cannot_be_remapped_and_unrelated_wildcards_are_untouched(
-    managed, monkeypatch
-):
-    managed["rules"].append(
-        {"enabled": True, "when": {"op": "glob", "value": "other*"}}
-    )
-    assert versions._targets(managed) == {"gpt-chat": "gpt-6"}
-    with pytest.raises(versions.TeamError):
-        versions.handle(
-            {"action": "switch", "alias": "auto-free", "target": "gpt-7", "version": 5}
-        )
-
-
-@pytest.fixture()
-def routes(managed, monkeypatch):
-    scope = versions._scope()
-    entries = {
-        key: {
-            "providerName": name,
-            "keyId": key,
-            "providerId": name,
-            "providerGroupIds": [scope.split(":")[1]],
-            "selectedEndpointId": "endpoint",
-            "selectedEndpointName": "Responses",
-        }
-        for key, name in (("1", "Primary"), ("2", "Backup"))
-    }
-    other = {
-        "enabled": True,
-        "when": {"field": "model.resolved", "op": "eq", "value": "codex"},
-        "actions": [{"target": "model", "op": "set", "value": "gpt-5"}],
-    }
-    docs = {
-        key: {
-            "version": 3,
-            "rules": [copy.deepcopy(other)],
-            "lock_all": False,
-            "patches": [],
-        }
-        for key in entries
-    }
-
-    def read(s):
-        return copy.deepcopy(managed if s == scope else docs[s.split(":")[1]])
-
-    def call(op, *args, body=None, dry=False):
-        assert op == "saveRequestOverrideRuleSet"
-        key = args[1].split(":")[1]
-        assert docs[key]["version"] == body["version"]
-        if not dry:
-            docs[key].update(body)
-            docs[key]["version"] += 1
-
-    monkeypatch.setattr(versions, "_read", read)
-    monkeypatch.setattr(versions, "_call", call)
-    monkeypatch.setattr(versions, "_routes", lambda *args: entries)
-    monkeypatch.setattr(
-        versions, "_test_route", lambda entry, alias, target: {"tested": target}
-    )
-    return docs
-
-
-def test_switch_one_supplier_and_restore_inheritance(routes, managed):
-    base = dict(alias="gpt-chat", version=5)
-    before = copy.deepcopy(routes)
-    update = versions.handle(
-        dict(
-            base,
-            action="route_switch",
-            route="2",
-            route_version=3,
-            target="gpt-6-astra",
-        )
-    )
-    assert update["override"] == "gpt-6-astra"
-    assert (
-        routes["1"] == before["1"]
-        and routes["2"]["rules"][0] == before["2"]["rules"][0]
-    )
-    assert routes["2"]["rules"][1]["when"] == {
-        "field": "model.resolved",
-        "op": "glob",
-        "value": "gpt-chat",
-    }
-    assert routes["2"]["rules"][1]["preset"]["params"] == {
-        "match": "glob",
-        "source": "gpt-chat",
-        "upstream": "gpt-6-astra",
-    }
-    assert versions._targets(managed) == {"gpt-chat": "gpt-6"}
-    rows = versions.handle(dict(base, action="route_list"))["routes"]
-    assert [(row["provider"], row["target"]) for row in rows] == [
-        ("Primary", "gpt-6"),
-        ("Backup", "gpt-6-astra"),
-    ]
-    with pytest.raises(versions.TeamError, match="已变更"):
-        versions.handle(
-            dict(
-                base, action="route_switch", route="2", route_version=3, target="gpt-7"
-            )
-        )
-    reset = versions.handle(
-        dict(base, action="route_inherit", route="2", route_version=4)
-    )
-    assert reset["target"] == "gpt-6" and reset["override"] is None
-    assert routes["2"]["rules"] == before["2"]["rules"]
-
-
-def test_route_limits_scope_and_protects_custom_rules(routes):
-    base = dict(
-        alias="gpt-chat",
-        version=5,
-        action="route_switch",
-        route_version=3,
-        target="gpt-7",
-    )
-    with pytest.raises(versions.TeamError, match="不在当前分组"):
-        versions.handle(dict(base, route="wrong"))
-    routes["1"]["rules"][0]["when"] = {
-        "field": "model.resolved",
-        "op": "glob",
-        "value": "gpt-*",
-    }
-    with pytest.raises(versions.TeamError, match="自定义规则"):
-        versions.handle(dict(base, route="1"))
-    assert routes["1"]["version"] == 3
-
-
-def test_pin_rejects_different_key_or_model(monkeypatch):
-    row = {"keyId": "k", "selectedEndpointId": "ep"}
-    result = {
-        "id": "id",
-        "status": "passed",
-        "providerKeyId": "k",
-        "endpointId": "ep",
-        "modelName": "gpt-6",
-        "responseExcerpt": "OK",
-        "totalMs": 120,
-    }
-
-    def post(op, body):
-        assert (
-            op == "createProviderTestRun"
-            and body["keyId"] == "k"
-            and body["endpointId"] == "ep"
-        )
-        return {"finishedAt": "now", "executions": [result]}
-
-    monkeypatch.setattr(versions, "_post", post)
-    attempt = {"providerKeyId": "k", "endpointId": "ep", "upstreamModel": "gpt-6"}
-
-    def read(op, *args):
-        return (
-            {"turns": [{"requestId": "req"}]}
-            if op == "getProviderTestExecution"
-            else {"items": [attempt]}
-        )
-
-    monkeypatch.setattr(versions, "_call", read)
-    assert versions._test_route(row, "gpt-chat", "gpt-6")["ms"] == 120
-    attempt["providerKeyId"] = "other"
-    with pytest.raises(versions.TeamError, match="转到其他"):
-        versions._test_route(row, "gpt-chat", "gpt-6")
-    attempt.update(providerKeyId="k", upstreamModel="gpt-5")
-    with pytest.raises(versions.TeamError, match="转到其他"):
-        versions._test_route(row, "gpt-chat", "gpt-6")
-
-
-def test_auto_routes_only_allow_same_family_and_cannot_inherit(routes):
-    routes["1"]["rules"] = [
+def test_route_switch_sets_only_that_channels_version(fake):
+    r = _route("gpt-chat", "backup")
+    assert r["target"] == "gpt-6" and r["override"] is None and r["manual"]
+    assert versions.handle(
         {
-            "enabled": True,
-            "when": {"field": "model.resolved", "op": "eq", "value": "auto-free"},
-            "actions": [{"target": "model", "op": "set", "value": "deepseek-flash"}],
+            **{
+                "alias": "gpt-chat",
+                "version": 0,
+                "route": r["route"],
+                "route_version": 0,
+            },
+            "action": "route_models",
         }
-    ]
-    base = dict(alias="auto-free", version=5, route_version=3, route="1")
-    for action in ("route_switch", "route_inherit"):
-        with pytest.raises(versions.TeamError, match="同系列"):
-            versions.handle(dict(base, action=action, target="gpt-6"))
-    assert (
-        versions.handle(dict(base, action="route_switch", target="deepseek-v4"))[
-            "target"
-        ]
-        == "deepseek-v4"
+    ) == {"models": ["gpt-6", "gpt-6.1"]}
+    out = versions.handle(
+        {
+            "action": "route_switch",
+            "alias": "gpt-chat",
+            "version": 0,
+            "route": r["route"],
+            "route_version": 0,
+            "target": "gpt-6.1",
+        }
     )
+    assert out["override"] == "gpt-6.1" and out["version"] == 1
+    assert fake.tests[-1] == {
+        "model": "gpt-6.1",
+        "endpoint": "responses",
+        "channel": "backup",
+    }
+    assert fake.channels["main"]["model_map"] == {}
+    back = versions.handle(
+        {
+            "action": "route_inherit",
+            "alias": "gpt-chat",
+            "version": 1,
+            "route": r["route"],
+            "route_version": 1,
+        }
+    )
+    assert back["override"] is None and fake.channels["backup"]["model_map"] == {}
+    assert versions.handle(
+        {
+            "action": "route_history",
+            "alias": "gpt-chat",
+            "version": 2,
+            "route": r["route"],
+            "route_version": 2,
+            "revision": 1,
+        }
+    ) == {"target": "gpt-6.1"}
 
 
-def test_key_mode_edits_one_of_two_keys_on_same_provider(monkeypatch):
-    monkeypatch.setenv("HALO_CCHP_GROUP_ID", "01234567-1234-1234-1234-0123456789ab")
-    scope = versions._scope()
-    group_id = scope.split(":")[1]
-    empty = {"version": 2, "rules": [], "patches": [], "lock_all": False}
-    docs = {scope: empty}
-    keys = []
-    routes = {}
-    for ref, label, target in [
-        ("one", "Flash A", "gemini-3.5-flash-lite"),
-        ("two", "Flash B", "gemini-3.5-flash"),
-    ]:
-        doc = copy.deepcopy(empty)
-        doc["rules"] = [
+def test_route_test_refuses_a_reply_from_another_channel(fake):
+    r = _route("gpt-chat", "backup")
+    fake.reply_channel = "main"
+    with pytest.raises(TeamError) as err:
+        versions.handle(
             {
-                "enabled": True,
-                "when": {
-                    "field": "model.resolved",
-                    "op": "glob",
-                    "value": "gemini-flash",
-                },
-                "actions": [{"target": "model", "op": "set", "value": target}],
-                "preset": {
-                    "id": "model_redirect",
-                    "part": "redirect",
-                    "version": 1,
-                    "params": {
-                        "match": "glob",
-                        "source": "gemini-flash",
-                        "upstream": target,
-                    },
-                },
-            }
-        ]
-        docs["provider_key:" + ref] = doc
-        keys.append(
-            {
-                "provider_id": "google",
-                "id": ref,
-                "provider_group_ids": [group_id],
-                "status": "active",
-                "name": label,
-                "priority": 2 if ref == "one" else 7,
-                "weight": 100,
-                "secret_last_four": "MASK",
+                "action": "route_switch",
+                "alias": "gpt-chat",
+                "version": 0,
+                "route": r["route"],
+                "route_version": 0,
+                "target": "gpt-6.1",
             }
         )
-        routes[ref] = {
-            "providerName": "Google",
-            "providerId": "google",
-            "providerGroupIds": [group_id],
-            "selectedEndpointId": "ep",
-            "keyId": ref,
-            "keyName": label,
-        }
-    keys.append(dict(keys[0], id="archived", status="disabled"))
-    keys.append(dict(keys[0], id="elsewhere", provider_group_ids=["other"]))
-    untouched = copy.deepcopy(docs["provider_key:two"])
+    assert err.value.status == 409 and not fake.writes
 
-    def call(op, *args, body=None, dry=False):
-        if op == "getProviderGroup":
-            return {"routingStrategy": "manual"}
-        if op == "listProviderKeyPage":
-            return {
-                "providers": [{"id": "google", "name": "Google", "enabled": True}],
-                "keys": keys,
-            }
-        if op == "listUsageLogs":
-            return {"page": {"items": []}}
-        assert op == "saveRequestOverrideRuleSet" and args[1] == "provider_key:one"
-        if not dry:
-            doc = docs[args[1]]
-            doc.update(body)
-            doc["version"] += 1
 
-    monkeypatch.setattr(versions, "_call", call)
-    monkeypatch.setattr(versions, "_read", lambda s: copy.deepcopy(docs[s]))
-    monkeypatch.setattr(
-        versions,
-        "_routes",
-        lambda scope, alias: routes if alias == "gemini-flash" else {},
-    )
-    monkeypatch.setattr(
-        versions, "_test_route", lambda *args: {"tested": "gemini-4-flash"}
-    )
+def test_priority_needs_the_expected_value(fake):
+    r = _route("gpt-chat", "backup")
+    base = {
+        "action": "route_priority",
+        "alias": "gpt-chat",
+        "version": 0,
+        "route": r["route"],
+        "route_version": 0,
+        "priority": -3,
+    }
+    with pytest.raises(TeamError):
+        versions.handle({**base, "expected_priority": 0})
+    out = versions.handle({**base, "expected_priority": 1})
+    assert out["priority"] == -3 and fake.channels["backup"]["priority"] == -3
+
+
+def test_key_only_mode_and_image_lines_use_the_catalog(fake):
+    fake.aliases.clear()
+    fake.config.clear()
     snap = versions.handle({"action": "list"})
-    assert snap["key_only"] and [r["alias"] for r in snap["rows"]] == [
-        "gpt-chat",
-        "claude-chat",
-        "gemini-chat",
-        "auto-chat",
-        "gpt-image",
-        "gemini-image",
-        "gemini-flash",
+    assert snap["key_only"] and snap["strategy"] == "manual"
+    assert [p["key_name"] for p in snap["rows"][0]["providers"]] == [
+        "main（2 个密钥）",
+        "backup",
     ]
-    items = snap["rows"][-1]["providers"]
-    assert [i["key_name"] for i in items] == ["Flash A", "Flash B"]
-    assert items[0]["key_ref"] != items[1]["key_ref"] and "MASK" not in str(snap)
-    base = dict(alias="gemini-flash", version=2, route="one", route_version=2)
-    view = versions.handle(dict(base, action="route_list"))["routes"]
-    assert [x["key_ref"] for x in view] == [x["key_ref"] for x in items]
-    with pytest.raises(versions.TeamError):
-        versions.handle(dict(base, action="route_inherit"))
-    saved = versions.handle(dict(base, action="route_switch", target="gemini-4-flash"))
-    assert (
-        saved["target"] == "gemini-4-flash" and saved["key_ref"] == items[0]["key_ref"]
+    r = _route("gpt-image", "main")
+    out = versions.handle(
+        {
+            "action": "route_switch",
+            "alias": "gpt-image",
+            "version": 0,
+            "route": r["route"],
+            "route_version": 0,
+            "target": "gpt-image-2",
+        }
     )
-    assert (
-        docs["provider_key:one"]["rules"][0]["preset"]["params"]["upstream"]
-        == "gemini-4-flash"
-    )
-    assert docs["provider_key:two"] == untouched and docs[scope] == empty
-    with pytest.raises(versions.TeamError):
-        versions.handle(dict(base, action="route_list", alias="auto-free"))
+    assert out["target"] == "gpt-image-2" and not fake.tests
+    with pytest.raises(TeamError):
+        versions.handle(
+            {
+                "action": "route_inherit",
+                "alias": "gpt-image",
+                "version": 1,
+                "route": r["route"],
+                "route_version": 1,
+            }
+        )
+
+
+def _with_fields(fake, **extra):
+    """Add fields the real /admin/state carries (group, needs_key…) to the fake's channels."""
+    plain = fake.state
+
+    def state():
+        s = plain()
+        for ch in s["channels"]:
+            ch.update(extra.get(ch["name"], {}))
+        return s
+
+    fake.state = state
+
+
+def test_key_mode_shows_group_and_leaves_out_keyless_channels(fake):
+    fake.aliases.clear()
+    fake.config.clear()
+    _with_fields(fake, main={"group": "CPA"}, backup={"group": "Linux", "needs_key": True})
+    snap = versions.handle({"action": "list"})
+    lines = snap["rows"][0]["providers"]
+    assert [(p["name"], p["key_name"]) for p in lines] == [("CPA", "main（2 个密钥）")]
+    keyless = versions._route_info(fake.state(), "gpt-chat", fake.state()["channels"][1])
+    assert keyless["provider"] == "Linux" and "密钥" in keyless["reason"]
+
+
+def test_gateway_refusal_is_reported_not_read_back(fake):
+    calls = []
+
+    def refuse(method, path, body=None, timeout=25):
+        if method == "PATCH":
+            calls.append(path)
+            raise TeamError(400, "网关拒绝了请求：unknown channel field x")
+        return fake(method, path, body, timeout)
+
+    versions._admin = refuse  # the fixture's monkeypatch restores the real one
+    r = _route("gpt-chat", "backup")
+    with pytest.raises(TeamError) as err:
+        versions.handle(
+            {
+                "action": "route_priority",
+                "alias": "gpt-chat",
+                "version": 0,
+                "route": r["route"],
+                "route_version": 0,
+                "priority": 3,
+                "expected_priority": 1,
+            }
+        )
+    assert err.value.status == 400 and "unknown channel field" in str(err.value)
+    assert calls == ["channels/backup"] and fake.version == 0
+
+
+def test_admin_turns_a_400_into_its_reason(monkeypatch):
+    import io
+    import urllib.error
+
+    def answer(body):
+        def urlopen(request, timeout=25):
+            raise urllib.error.HTTPError(request.full_url, 400, "Bad Request", {}, io.BytesIO(body))
+
+        return urlopen
+
+    monkeypatch.setenv("HALO_GATEWAY_ADMIN_KEY", "test-admin")
+    monkeypatch.setattr(versions.urllib.request, "urlopen", answer(b'{"error":{"message":"unknown channel field colour"}}'))
+    with pytest.raises(TeamError) as err:
+        versions._admin("PATCH", "channels/x", {"colour": 1})
+    assert err.value.status == 400 and str(err.value).endswith("unknown channel field colour")
+    leaky = b'{"error":{"message":"bad key sk-abcdefghijklmnopqrstuvwxyz0123456789"}}'
+    monkeypatch.setattr(versions.urllib.request, "urlopen", answer(leaky))
+    with pytest.raises(TeamError) as err:
+        versions._admin("PATCH", "channels/x", {})
+    assert "sk-" not in str(err.value)
+
+
+def test_key_mode_history_does_not_guess_the_config_mapping(fake):
+    fake.aliases.clear()
+    fake.config.clear()
+    fake.channels["main"]["model_map"]["gpt-chat"] = "gpt-6"  # as if from the config file
+    fake.bump()  # version 1: mapping present
+    fake.channels["main"]["model_map"]["gpt-chat"] = "gpt-6.1"
+    fake.bump()  # version 2: the page changed it
+    fake.revisions[0]["channels"]["main"] = {}  # version 1 had no override: config value
+    r = _route("gpt-chat", "main", version=2)
+    form = {"action": "route_history", "alias": "gpt-chat", "version": 2, "route": r["route"], "route_version": 2}
+    with pytest.raises(TeamError) as err:
+        versions.handle({**form, "revision": 1})
+    assert err.value.status == 409
 
 
 def test_key_display_does_not_return_secrets_or_identifiers():
@@ -427,227 +426,6 @@ def test_key_display_does_not_return_secrets_or_identifiers():
         assert not bad or bad not in str(display)
 
 
-def test_literal_glob_redirects_for_other_aliases_do_not_block_a_shared_key():
-    def redirect(source, model):
-        return {
-            "enabled": True,
-            "when": {"field": "model.resolved", "op": "glob", "value": source},
-            "actions": [{"target": "model", "op": "set", "value": model}],
-            "preset": {
-                "id": "model_redirect",
-                "params": {"source": source, "match": "glob", "upstream": model},
-            },
-        }
-
-    doc = {
-        "rules": [
-            redirect("gpt-chat", "gpt-6.2-sol"),
-            redirect("gpt-image", "gpt-image-2.6"),
-        ]
-    }
-    assert versions._override(doc, "gpt-chat") == "gpt-6.2-sol"
-    assert versions._override(doc, "gpt-image") == "gpt-image-2.6"
-    doc["rules"].append(redirect("gpt-*", "gpt-5"))
-    with pytest.raises(versions.TeamError, match="自定义规则"):
-        versions._override(doc, "gpt-chat")
-
-
-@pytest.fixture
-def ordered(managed, monkeypatch):
-    scope = versions._scope()
-    managed["rules"] = []
-    group = scope.split(":")[1]
-    strategy = {"routingStrategy": "manual"}
-    keys = [
-        {
-            "id": key,
-            "provider_id": key,
-            "name": "chat",
-            "provider_group_ids": [group],
-            "priority": priority,
-            "weight": weight,
-            "status": "active",
-        }
-        for key, priority, weight in [
-            ("second", 4, 60),
-            ("first", 0, 100),
-            ("tie", 4, 40),
-        ]
-    ]
-    docs = {
-        "provider_key:" + item["id"]: {
-            "version": 2,
-            "rules": [
-                {
-                    "enabled": True,
-                    "when": {"field": "model.resolved", "op": "glob", "value": a},
-                    "actions": [{"target": "model", "op": "set", "value": name}],
-                }
-                for a, name in [("gpt-chat", "gpt-6"), ("gpt-image", "gpt-image-2")]
-            ],
-        }
-        for item in keys
-    }
-    entries = {
-        item["id"]: {
-            "providerName": item["id"],
-            "keyName": item["name"],
-            "providerId": item["provider_id"],
-            "providerGroupIds": item["provider_group_ids"],
-            "keyId": item["id"],
-            "selectedEndpointId": "endpoint",
-        }
-        for item in keys
-    }
-    calls = []
-
-    def call(op, *args, body=None, dry=False):
-        if op == "getProviderGroup":
-            return strategy
-        if op == "listUsageLogs":
-            return {"page": {"items": []}}
-        if op == "listProviderKeyPage":
-            return {
-                "providers": [
-                    {"id": k["id"], "name": k["name"], "enabled": True} for k in keys
-                ],
-                "keys": keys,
-            }
-        if op == "getProviderKey":
-            return {"key": next(k for k in keys if k["id"] == args[-1])}
-        assert op == "batchUpdateProviderKeyPriorities"
-        calls.append((dry, body))
-        if not dry:
-            (item,) = body["items"]
-            k = next(k for k in keys if k["id"] == item["providerKeyId"])
-            assert k["priority"] == item["expectedPriority"]
-            k["priority"] = item["priority"]
-
-    monkeypatch.setattr(versions, "_call", call)
-    monkeypatch.setattr(
-        versions,
-        "_routes",
-        lambda scope, alias: entries if alias in ("gpt-chat", "gpt-image") else {},
-    )
-    monkeypatch.setattr(
-        versions, "_read", lambda ref: managed if ref == scope else docs[ref]
-    )
-    return calls, strategy
-
-
-def test_priority_order_and_shared_key_changes_with_cas(ordered):
-    calls, _ = ordered
-    base = dict(alias="gpt-chat", version=5)
-    rows = versions.handle(dict(base, action="route_list"))["routes"]
-    assert [(r["priority"], r["weight"]) for r in rows] == [(0, 100), (4, 60), (4, 40)]
-    assert rows[0]["shared"] == ["gpt-image"]
-    change = dict(
-        base,
-        action="route_priority",
-        route="second",
-        route_version=2,
-        priority=-1,
-        expected_priority=4,
-    )
-    result = versions.handle(change)
-    assert result["priority"] == -1
-    assert calls == [
-        (
-            dry,
-            {
-                "items": [
-                    {"providerKeyId": "second", "expectedPriority": 4, "priority": -1}
-                ]
-            },
-        )
-        for dry in (True, False)
-    ]
-    with pytest.raises(versions.TeamError, match="变化"):
-        versions.handle(change)
-    assert len(calls) == 2
-    snap = versions.handle({"action": "list"})
-    for row in snap["rows"]:
-        if row["alias"] in ("gpt-chat", "gpt-image"):
-            assert [r["priority"] for r in row["providers"]] == [-1, 0, 4]
-            assert row["providers"][0]["key_ref"] == result["key_ref"]
-
-
-def test_nonmanual_out_of_range_or_wrong_key_cannot_write(ordered):
-    calls, strategy = ordered
-    form = dict(
-        alias="gpt-image",
-        version=5,
-        action="route_priority",
-        route="first",
-        route_version=2,
-        expected_priority=0,
-    )
-    for number in [True, 1.5, -1000, 1000, None]:
-        with pytest.raises(versions.TeamError):
-            versions.handle(dict(form, priority=number))
-    with pytest.raises(versions.TeamError):
-        versions.handle(dict(form, route="missing", priority=1))
-    strategy["routingStrategy"] = "cost"
-    with pytest.raises(versions.TeamError, match="手动"):
-        versions.handle(dict(form, priority=1))
-    assert not calls
-
-
-def test_image_redirect_checks_only_the_selected_key_catalog(ordered, monkeypatch):
-    def catalog(op, body, *args):
-        assert op == "previewProviderModels"
-        assert body == dict(keyId="first", endpointId="endpoint")
-        return {"models": [{"id": "gpt-image-2"}, {"id": "gpt-6"}]}
-
-    monkeypatch.setattr(versions, "_post", catalog)
-    form = dict(alias="gpt-image", version=5, route="first", route_version=2)
-    assert versions.handle(dict(form, action="route_models"))["models"] == [
-        "gpt-image-2"
-    ]
-    assert versions.handle(dict(form, action="route_test", target="gpt-image-2"))[
-        "catalog"
-    ]
-    for name in ("gpt-6", "gpt-image-unlisted", "gemini-nano-banana-3"):
-        with pytest.raises(versions.TeamError):
-            versions.handle(dict(form, action="route_switch", target=name))
-
-
-def test_user_prefix_redirects_are_visible_and_keep_their_scope(routes):
-    def make(source, upstream):
-        return {
-            "enabled": True,
-            "name": source,
-            "when": {"field": "model.resolved", "op": "glob", "value": source},
-            "actions": [{"op": "set", "target": "model", "value": upstream}],
-            "preset": {
-                "id": "model_redirect",
-                "version": 1,
-                "part": "redirect",
-                "params": {"match": "glob", "source": source, "upstream": upstream},
-            },
-        }
-
-    old = make("deepseek*", "deepseek-v4.1-flash")
-    routes["1"]["rules"] = [copy.deepcopy(old), make("auto*", "deepseek-v4.1-flash")]
-    data = dict(alias="auto-chat", version=5, route="1", route_version=3)
-    row = versions.handle(dict(data, action="route_list"))["routes"][0]
-    assert (row["source"], row["target"], row["reason"]) == (
-        "auto*",
-        "deepseek-v4.1-flash",
-        "",
-    )
-    updated = versions.handle(dict(data, action="route_switch", target="deepseek-v5"))
-    assert updated["source"] == "auto*"
-    assert routes["1"]["rules"][0] == old
-    assert routes["1"]["rules"][1]["preset"]["params"] == {
-        "match": "glob",
-        "source": "auto*",
-        "upstream": "deepseek-v5",
-    }
-    assert routes["1"]["rules"][1]["when"]["value"] == "auto*"
-    assert versions._override(routes["1"], "auto-chat") == "deepseek-v5"
-
-
 def test_existing_compatible_claude_route_can_be_changed_back_to_native():
     family = versions._route_family("claude-chat", "gemini-4-neon-cc-format")
     assert versions._route_target(family, "gemini-4-neon-cc-format")
@@ -655,15 +433,8 @@ def test_existing_compatible_claude_route_can_be_changed_back_to_native():
     assert not versions._route_target(family, "gemini-4-neon")
 
 
-def test_auto_pool_and_new_passthrough_keys_are_editable_without_allowing_paid_gpt(
-    routes,
-):
-    base = dict(alias="auto-chat", version=5, route="1", route_version=3)
-    initial = versions.handle(dict(base, action="route_list"))["routes"][0]
-    assert initial["target"] == "auto-chat" and not initial["reason"]
-    saved = versions.handle(dict(base, action="route_switch", target="ark-auto-free"))
-    assert saved["target"] == "ark-auto-free" and not saved["reason"]
-    with pytest.raises(versions.TeamError):
-        versions.handle(
-            dict(base, route_version=4, action="route_switch", target="gpt-6")
-        )
+def test_missing_admin_key_says_what_to_configure(monkeypatch):
+    monkeypatch.delenv("HALO_GATEWAY_ADMIN_KEY", raising=False)
+    with pytest.raises(TeamError) as err:
+        versions.handle({"action": "list"})
+    assert err.value.status == 503 and "HALO_GATEWAY_ADMIN_KEY" in str(err.value)

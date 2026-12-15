@@ -369,7 +369,7 @@ _DISCUSS_TRADEOFF_RE = re.compile(
 _LOCAL_SYSTEM_RE = re.compile(
     r"(?:/(?:root|etc|var|opt|usr|home)/)|"
     r"\b[\w-]+\.(?:py|ts|js|svelte|yaml|yml|json|sh|conf|toml|sql|go|rs)\b|"
-    r"\b(?:halowebui|hermes|nginx|docker(?:-compose)?|systemd|cchp|offiagy|officlaude|reclaude|codex|agy)\b|"
+    r"\b(?:halowebui|hermes|nginx|docker(?:-compose)?|systemd|llm-gateway|offiagy|officlaude|reclaude|codex|agy)\b|"
     r"(?:本机|服务器|容器|线上|仓库|代码库|当前项目|配置文件|数据库表)", re.I,
 )
 _PURE_KNOWLEDGE_RE = re.compile(

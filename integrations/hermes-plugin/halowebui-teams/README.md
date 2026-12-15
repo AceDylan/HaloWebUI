@@ -264,17 +264,17 @@ Environment knobs: `HALO_TEAMS_BRIDGE=0` (no bridge loop), `HALO_TEAMS_BRIDGE_IN
 drawn on request), `HALO_TEAMS_PROJECT_ROOTS` (where repositories that live here are looked for,
 `:`/`,`/`;` separated; default `~` and `~/work`, empty: nowhere).
 
-## Model versions: CCHP or llm-gateway
+## Model versions (llm-gateway)
 
 `model_versions.py` (POST `/v1/halo-teams/model-sync/versions`, the 模型版本 pages under
-Hermes routing) drives CCHP through `/usr/local/bin/cchp api` by default. With
-`HALO_ROUTER=llm-gateway` it hands every action to `model_versions_gateway.py`, which
-answers the same actions in the same shapes from llm-gateway's `/admin` API:
+Hermes routing) answers every action from llm-gateway's `/admin` API:
 
 * `HALO_GATEWAY_URL` (default `http://127.0.0.1:8081`) and `HALO_GATEWAY_ADMIN_KEY` (the
-  gateway's `admin_key`). `HALO_CCHP_GROUP_ID` is not needed.
+  gateway's `admin_key`), from Hermes' `.env`; without the key the page says which
+  variable to set. `HALO_ROUTER` is no longer read (an old `HALO_ROUTER=llm-gateway`
+  line is harmless).
 * A global gateway alias (`gpt-chat → gpt-6.1`) is the group rule. Without managed
-  aliases the page is in key mode, as with CCHP.
+  aliases the page is in key mode.
 * A line is one gateway channel (all its keys). Its own version is the channel's
   `model_map` entry for the alias; 跟随分组 removes that entry. Priority is the channel's.
   The supplier shown is the channel's `group` (falls back to its type). Channels marked

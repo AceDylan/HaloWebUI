@@ -229,7 +229,7 @@ def test_apply_cc_format_preserves_display_mode():
 def test_apply_cc_format_sets_claude_code_session_header():
     """anyrouter answers 429 "Service Unavailable" for premium models unless the
     request carries a non-empty X-Claude-Code-Session-Id (verified 2026-10-29
-    against the live gateway through CCHP)."""
+    against the live upstream through the host's model gateway)."""
 
     def run():
         headers = {}

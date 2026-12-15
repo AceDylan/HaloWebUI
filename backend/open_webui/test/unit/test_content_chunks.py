@@ -30,7 +30,7 @@ def _dumps(value) -> str:
 
 
 # Frames as CPA relayed mistral-large-latest through the gemini-chat route
-# (CCHP request 01a1f18c, 2026-11-19), one Gemini text part per SSE event.
+# (captured 2026-11-19), one Gemini text part per SSE event.
 _MISTRAL_FRAMES = [
     _dumps([_thinking("用户用中文")]),
     _dumps([_thinking("打", closed=False)]),

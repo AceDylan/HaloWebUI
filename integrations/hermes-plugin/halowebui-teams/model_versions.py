@@ -1,17 +1,22 @@
-"""Manage only the host's explicitly configured CCHP chat redirects.
+"""Model version management (模型版本) on top of llm-gateway's /admin API.
 
-Use the CLI's private login and optimistic rule-set revisions. Neither credentials,
-request contents nor the full CCHP rule documents leave this process.
+Talks to the gateway at HALO_GATEWAY_URL (default http://127.0.0.1:8081) with its
+admin key HALO_GATEWAY_ADMIN_KEY, both read from Hermes' environment (.env).
+
+Mapping:
+- a global gateway alias (gpt-chat -> gpt-5.2) is the group rule;
+- a channel's model_map entry keyed by the alias is that line's own version;
+- the gateway's single state version guards every write, so a stale page gets 409.
+No upstream key, base URL or request content leaves this module.
 """
 
-import copy
 import hashlib
-import http.client
 import json
 import os
 import re
-import subprocess
-import time
+import urllib.error
+import urllib.parse
+import urllib.request
 from threading import Lock
 
 from .teams import TeamError
@@ -31,41 +36,74 @@ KEY_ALIASES = (
 IMAGE_ALIASES = {"gpt-image", "gemini-image"}
 _LOCK = Lock()
 _MODEL = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,126}")
+_SEEN = re.compile(r"[\w.:/-]{1,150}")
+# Which client protocol each alias is exercised with, as HaloWebUI calls it.
+_ENDPOINTS = {
+    "gpt-chat": "responses",
+    "claude-chat": "anthropic",
+    "gemini-chat": "gemini",
+    "gemini-flash": "gemini",
+    "gemini-image": "gemini",
+}
 
 
-def _scope():
-    group = os.environ.get("HALO_CCHP_GROUP_ID", "")
-    if not re.fullmatch(r"[a-f0-9-]{36}", group):
-        raise TeamError(503, "Hermes 未配置 CCHP 管理分组")
-    return "provider_group:" + group
-
-
-def _call(operation, *args, body=None, dry=False):
-    command = ["/usr/local/bin/cchp", "api", operation, *args, "--json"]
-    if body is not None:
-        command.extend(["--body-file", "-", "--allow-write", "--confirm", operation])
-        if dry:
-            command.append("--dry-run")
-    try:
-        result = subprocess.run(
-            command,
-            input=json.dumps(body).encode() if body is not None else None,
-            capture_output=True,
-            timeout=25,
-            check=False,
+def _base():
+    url = os.environ.get("HALO_GATEWAY_URL", "http://127.0.0.1:8081").rstrip("/")
+    parts = urllib.parse.urlsplit(url)
+    if parts.scheme not in ("http", "https") or not parts.netloc:
+        raise TeamError(
+            503,
+            "HALO_GATEWAY_URL 无效：请在 Hermes 的 .env 里填网关地址（如 http://127.0.0.1:8081），"
+            "或删掉这一行用默认地址，然后重启 Hermes",
         )
-        envelope = json.loads(result.stdout)
-    except (OSError, subprocess.TimeoutExpired, ValueError):
-        raise TeamError(502, "CCHP 未返回结果，请刷新核对当前版本") from None
-    if result.returncode or not envelope.get("ok"):
-        raise TeamError(502, "CCHP 操作失败，请刷新后检查分组、权限和版本")
-    return envelope.get("data") or {}
+    return url
 
 
-def _read(scope):
-    return _call("getRequestOverrideRuleSets", "--scope", scope)["phases"]["attempt"][
-        "ruleSet"
-    ]
+def _admin(method, path, body=None, timeout=25):
+    key = os.environ.get("HALO_GATEWAY_ADMIN_KEY", "")
+    if not key:
+        raise TeamError(
+            503,
+            "Hermes 未配置网关管理密钥：请在 Hermes 的 .env 里设置 HALO_GATEWAY_ADMIN_KEY"
+            "（llm-gateway 的 admin_key），然后重启 Hermes",
+        )
+    request = urllib.request.Request(
+        _base() + "/admin/" + path,
+        method=method,
+        data=json.dumps(body).encode() if body is not None else None,
+        headers={"Authorization": "Bearer " + key, "Content-Type": "application/json"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as res:
+            return json.loads(res.read(4 * 1024 * 1024) or b"{}")
+    except urllib.error.HTTPError as exc:
+        if exc.code == 409:
+            raise TeamError(409, "网关配置已变化，请刷新后核对") from None
+        if exc.code in (401, 403):
+            raise TeamError(
+                503, "网关拒绝了管理密钥，请核对 Hermes 的 .env 里的 HALO_GATEWAY_ADMIN_KEY"
+            ) from None
+        if exc.code == 400:
+            # A 400 means the gateway refused the call outright (unknown field, failed
+            # validation): nothing was written, so say why instead of reading back.
+            raise TeamError(400, "网关拒绝了请求：" + _gateway_error(exc)) from None
+        raise TeamError(502, f"网关返回 HTTP {exc.code}") from None
+    except (OSError, ValueError):
+        raise TeamError(
+            502, "网关未返回结果（核对 HALO_GATEWAY_URL 和网关是否在运行），请刷新核对当前版本"
+        ) from None
+
+
+def _gateway_error(exc):
+    try:
+        message = json.loads(exc.read(64 * 1024) or b"{}")["error"]["message"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return "参数不被接受"
+    message = " ".join(str(message).split())[:160]
+    # Validation messages name fields and values, never keys; still drop anything key-like.
+    if not message or re.search(r"(?i)sk-|bearer|[a-z0-9_-]{32,}", message):
+        return "参数不被接受"
+    return message
 
 
 def _eligible(alias, name):
@@ -83,42 +121,6 @@ def _eligible(alias, name):
     )
 
 
-def _managed(document):
-    found = {}
-    for rule in document.get("rules") or []:
-        preset = rule.get("preset") or {}
-        params = preset.get("params") or {}
-        alias, target = params.get("source"), params.get("upstream")
-        if not rule.get("enabled") or alias not in ALIASES:
-            continue
-        if (
-            alias in found
-            or preset.get("id") != "model_redirect"
-            or params.get("match") != "exact"
-            or rule.get("lock")
-            or not _eligible(alias, target)
-            or rule.get("when")
-            != {"field": "model.resolved", "op": "eq", "value": alias}
-            or rule.get("actions")
-            != [{"target": "model", "op": "set", "value": target}]
-        ):
-            raise TeamError(409, "存在重复、锁定或自定义的模型规则，请先在 CCHP 核对")
-        found[alias] = rule
-    return found
-
-
-def _targets(document):
-    return {
-        alias: rule["actions"][0]["value"] for alias, rule in _managed(document).items()
-    }
-
-
-def _history(scope):
-    return _call(
-        "listRequestOverrideRevisions", "--scope", scope, "--phase", "attempt"
-    )["revisions"]
-
-
 def _key_identity(key_id, label):
     # Only expose a local reference and the display name, never a provider key,
     # its prefix, or last four characters. Discard labels resembling credentials.
@@ -129,433 +131,6 @@ def _key_identity(key_id, label):
     ):
         label = "密钥 " + ref[:6]
     return {"key_ref": ref, "key_name": label}
-
-
-def _inventory(scope):
-    group = scope.split(":", 1)[1]
-    strategy = _call("getProviderGroup", "--group-id", group)["routingStrategy"]
-    page = _call("listProviderKeyPage", "--status", "active", "--limit", "100")
-    if page.get("partial") or page.get("nextCursor"):
-        raise TeamError(409, "密钥列表不完整，请在 CCHP 核对")
-    enabled = {p["id"] for p in page["providers"] if p["enabled"]}
-    keys = {
-        k["id"]: k
-        for k in page["keys"]
-        if k["provider_id"] in enabled
-        and k.get("status") == "active"
-        and group in k["provider_group_ids"]
-    }
-    return strategy, keys
-
-
-def _scheduled(scope, alias, inventory):
-    """Use CCHP's own whitelist/endpoint selection. Equal priorities share a tier."""
-    strategy, keys = inventory
-    ordered = []
-    for route, entry in _routes(scope, alias).items():
-        key = keys.get(entry["keyId"])
-        if not key or key["provider_id"] != entry["providerId"]:
-            continue
-        ordered.append(
-            (
-                route,
-                {
-                    **entry,
-                    "priority": key["priority"],
-                    "weight": key["weight"],
-                    "strategy": strategy,
-                },
-            )
-        )
-    if strategy == "manual":
-        ordered.sort(
-            key=lambda item: (item[1]["priority"], item[1]["providerName"], item[0])
-        )
-    return dict(ordered)
-
-
-def _key_targets(scope):
-    inventory = _inventory(scope)
-    docs = {}
-    aliases = {}
-    for alias in KEY_ALIASES:
-        items = []
-        for entry in _scheduled(scope, alias, inventory).values():
-            kid = entry["keyId"]
-            if kid not in docs:
-                docs[kid] = _read("provider_key:" + kid)
-            try:
-                rule = _key_rule(docs[kid], alias)
-                source = rule["when"]["value"] if rule else alias
-                target = rule["actions"][0]["value"] if rule else alias
-            except TeamError:
-                target = source = None
-            items.append(
-                {
-                    "name": entry["providerName"],
-                    "source": source,
-                    "target": target
-                    if target and _MODEL.fullmatch(target)
-                    else "自定义规则",
-                    "priority": entry["priority"],
-                    "weight": entry["weight"],
-                    **_key_identity(kid, entry.get("keyName")),
-                }
-            )
-        aliases[alias] = items
-    return inventory[0], aliases
-
-
-def _snapshot(scope):
-    current = _read(scope)
-    targets = _targets(current)
-    strategy, providers = (None, {}) if targets else _key_targets(scope)
-    logs = _call("listUsageLogs", "--limit", "100")["page"]["items"]
-    rows = []
-    for alias in [*targets, *AUTO] if targets else KEY_ALIASES:
-        hits = [
-            r
-            for r in logs
-            if r.get("requestedModel") == alias and r.get("status") == "succeeded"
-        ]
-        seen = list(
-            dict.fromkeys(
-                r["finalModel"]
-                for r in hits
-                if isinstance(r.get("finalModel"), str)
-                and re.fullmatch(r"[\w.:/-]{1,150}", r["finalModel"])
-            )
-        )
-        rows.append(
-            {
-                "alias": alias,
-                "target": targets.get(alias),
-                "providers": providers.get(alias, []),
-                "image": alias in IMAGE_ALIASES,
-                "seen": seen[:6],
-                "mismatch": alias in targets
-                and any(n.split("/")[-1] != targets[alias] for n in seen),
-            }
-        )
-    return {
-        "version": current["version"],
-        "rows": rows,
-        "key_only": not targets,
-        "strategy": strategy,
-        "history": []
-        if not targets
-        else [
-            {"version": item["version"], "at": item["createdAt"]}
-            for item in _history(scope)
-            if 0 < item["version"] < current["version"]
-        ][:15],
-    }
-
-
-def _options(alias):
-    data = _call("listModels", "--q", ALIASES[alias] + "-", "--page-size", "100")
-    return [
-        {
-            "name": m["canonicalName"],
-            "context": m.get("contextWindow"),
-            "vision": m.get("supportsImage"),
-            "tools": m.get("supportsTools"),
-        }
-        for m in data["models"]
-        if m.get("enabled")
-        and _eligible(alias, m.get("canonicalName"))
-        and (
-            not m.get("operations")
-            or any(op.startswith("conversation.") for op in m["operations"])
-        )
-    ]
-
-
-def _probe(alias, model):
-    # The caller cannot supply an endpoint, credentials, prompt or arbitrary request options.
-    key = os.environ.get("OPENAI_API_KEY")
-    if not key:
-        raise TeamError(503, "Hermes 缺少本机网关凭据")
-    prompt = "Answer only OK."
-    path = "/v1/chat/completions"
-    headers = {"Content-Type": "application/json", "Authorization": "Bearer " + key}
-    body = {
-        "model": model,
-        "messages": [{"role": "user", "content": prompt}],
-        "max_tokens": 512,
-    }
-    if alias == "gpt-chat":
-        path = "/v1/responses"
-        body = {
-            "model": model,
-            "input": body["messages"],
-            "instructions": prompt,
-            "store": False,
-            "stream": True,
-        }
-    elif alias == "claude-chat":
-        path = "/v1/messages"
-        headers.update({"x-api-key": key, "anthropic-version": "2023-06-01"})
-    elif alias == "gemini-chat":
-        path = f"/v1beta/models/{model}:generateContent"
-        headers = {"Content-Type": "application/json", "x-goog-api-key": key}
-        body = {"contents": [{"role": "user", "parts": [{"text": prompt}]}]}
-    start = time.monotonic()
-    conn = http.client.HTTPConnection("127.0.0.1", 8081, timeout=60)
-    try:
-        conn.request("POST", path, json.dumps(body), headers)
-        res = conn.getresponse()
-        if res.status != 200:
-            raise TeamError(502, f"测试失败，网关返回 HTTP {res.status}，未切换")
-        raw = res.read(256 * 1024)
-        if raw.lstrip().startswith((b"event:", b"data:")):
-            events = [
-                json.loads(line[5:])
-                for line in raw.splitlines()
-                if line.startswith(b"data:") and line[5:].strip().startswith(b"{")
-            ]
-            data = next(
-                (
-                    e["response"]
-                    for e in events
-                    if e.get("type") == "response.completed"
-                ),
-                {},
-            )
-        else:
-            data = json.loads(raw)
-        actual = data.get("modelVersion") or data.get("model") or ""
-        parts = data.get("content") or []
-        if data.get("candidates"):
-            parts = data["candidates"][0].get("content", {}).get("parts", [])
-        if data.get("output"):
-            parts = [p for item in data["output"] for p in item.get("content", [])]
-        text = (data.get("choices") or [{}])[0].get("message", {}).get("content")
-        if not (
-            isinstance(text, str) and text.strip() or any(p.get("text") for p in parts)
-        ):
-            raise TeamError(502, "上游没有返回正文，未切换")
-        if not isinstance(actual, str) or actual.split("/")[-1] != model:
-            raise TeamError(409, "上游未回报目标版本或回报不一致，未切换")
-    except (
-        OSError,
-        ValueError,
-        TypeError,
-        KeyError,
-        AttributeError,
-        IndexError,
-        http.client.HTTPException,
-    ):
-        raise TeamError(502, "测试超时或上游响应异常，未切换") from None
-    finally:
-        conn.close()
-    return {"tested": model, "ms": round((time.monotonic() - start) * 1000)}
-
-
-def _switch(scope, current, alias, target):
-    changed = copy.deepcopy(current)
-    rule = _managed(changed)[alias]
-    rule["actions"][0]["value"] = target
-    rule["preset"]["params"]["upstream"] = target
-    rule["name"] = f"模型重定向:{alias} → {target}"
-    body = {k: changed[k] for k in ("version", "lock_all", "rules", "patches")}
-    args = ("saveRequestOverrideRuleSet", "--scope", scope, "--phase", "attempt")
-    _call(*args, body=body, dry=True)
-    try:
-        _call(*args, body=body)
-    except TeamError:
-        # Never replay a possibly completed save. Read back even after a timeout.
-        fresh = _read(scope)
-        if _targets(fresh).get(alias) != target:
-            raise
-    else:
-        fresh = _read(scope)
-    if _targets(fresh) != _targets(changed) or fresh["version"] <= current["version"]:
-        raise TeamError(409, "读回结果不一致，请刷新核对")
-    return {"version": fresh["version"], "target": target}
-
-
-def handle(form):
-    if os.environ.get("HALO_ROUTER") == "llm-gateway":
-        from . import model_versions_gateway
-
-        return model_versions_gateway.handle(form)
-    scope = _scope()
-    action, alias = form.get("action"), form.get("alias")
-    if action == "list":
-        return _snapshot(scope)
-    if isinstance(action, str) and action.startswith("route_"):
-        return _route_action(scope, form)
-    if not isinstance(alias, str) or alias not in ALIASES:
-        raise TeamError(400, "仅支持已托管的聊天别名")
-    if action == "options":
-        return {"options": _options(alias)}
-    if action == "history":
-        version = form.get("revision")
-        if type(version) is not int or version <= 0:
-            raise TeamError(400, "历史版本无效")
-        doc = _call(
-            "getRequestOverrideRevision",
-            "--scope",
-            scope,
-            "--phase",
-            "attempt",
-            "--version",
-            str(version),
-        )["document"]
-        return {"target": _targets(doc).get(alias)}
-    target = form.get("target")
-    if action not in ("test", "switch") or not _eligible(alias, target):
-        raise TeamError(400, "请选择同系列的具体聊天型号")
-    if not _LOCK.acquire(blocking=False):
-        raise TeamError(409, "已有测试或切换正在执行")
-    try:
-        current = _read(scope)
-        if (
-            current["version"] != form.get("version")
-            or alias not in _managed(current)
-            or current.get("lock_all")
-            or current.get("patches")
-        ):
-            raise TeamError(409, "规则已变化或被锁定，请刷新后核对")
-        test = _probe(alias, target)
-        if action == "test" or target == _targets(current)[alias]:
-            return test
-        return _switch(scope, current, alias, target)
-    finally:
-        _LOCK.release()
-
-
-# The candidate API understands whitelist patterns, endpoint bindings and conversion
-# policy. Matching them again in Python would disagree with the gateway.
-_PROTOCOLS = {
-    "gpt-chat": ("openai.conversation.responses.create", "builtin:cl_codex:responses"),
-    "claude-chat": (
-        "anthropic.conversation.anthropic_messages.create",
-        "builtin:cl_claude_code:anthropic_messages",
-    ),
-    "gemini-chat": (
-        "google.conversation.gemini_generate_content.create",
-        "builtin:cl_oh_my_pi:gemini_generate_content",
-    ),
-}
-_PROTOCOLS["gemini-flash"] = _PROTOCOLS["gemini-chat"]
-_PROTOCOLS["gemini-image"] = _PROTOCOLS["gemini-chat"]
-_PROTOCOLS["gpt-image"] = ("openai.image.generate", None)
-_CHAT = (
-    "openai.conversation.chat_completions.create",
-    "builtin:cl_hermes_agents:chat_completions",
-)
-
-
-def _post(operation, body, *args):
-    _call(operation, *args, body=body, dry=True)
-    return _call(operation, *args, body=body)
-
-
-def _routes(scope, alias):
-    group = scope.split(":", 1)[1]
-    endpoint, _ = _PROTOCOLS.get(alias, _CHAT)
-    data = _post(
-        "listProviderTestTargetCandidates",
-        {
-            "modelName": alias,
-            "catalogEndpointId": endpoint,
-            "groupIds": [group],
-        },
-    )
-    result = {}
-    for entry in data.get("candidates") or []:
-        groups = entry.get("providerGroupIds") or []
-        if (
-            not entry.get("supported")
-            or not entry.get("providerEnabled")
-            or entry.get("keyStatus") != "active"
-            or group not in groups
-            or not entry.get("selectedEndpointId")
-        ):
-            continue
-        identity = "|".join(
-            [
-                scope,
-                alias,
-                entry["providerId"],
-                entry["keyId"],
-                entry["selectedEndpointId"],
-            ]
-        )
-        result[hashlib.sha256(identity.encode()).hexdigest()[:24]] = entry
-    return result
-
-
-def _key_rule(doc, alias):
-    """Recognize a literal alias or one native trailing-star prefix. Reject overlaps."""
-    match = None
-    for rule in doc.get("rules") or []:
-        when = rule.get("when") or {}
-        actions = rule.get("actions") or []
-        if not rule.get("enabled") or not any(
-            a.get("target") == "model" for a in actions
-        ):
-            continue
-        # CCHP's model-name preset supports both a literal glob and "auto*".
-        # Preserve the whole source when editing. Multiple matching rules are ambiguous.
-        value = when.get("value")
-        glob = when.get("op") == "glob"
-        prefix = (
-            glob
-            and isinstance(value, str)
-            and value.endswith("*")
-            and _MODEL.fullmatch(value[:-1])
-        )
-        if when.get("field") in ("model.requested", "model.resolved"):
-            if prefix and not alias.startswith(value[:-1]):
-                continue
-            if (
-                when.get("op") == "eq"
-                or (glob and isinstance(value, str) and _MODEL.fullmatch(value))
-            ) and value != alias:
-                continue
-        params = (rule.get("preset") or {}).get("params") or {}
-        if (
-            match
-            or rule.get("lock")
-            or rule.get("managedBy")
-            or (prefix and not rule.get("preset"))
-            or when
-            not in (
-                {
-                    "field": "model.resolved",
-                    "op": "glob",
-                    "value": value if prefix else alias,
-                },
-                {"field": "model.resolved", "op": "eq", "value": alias},
-                {"field": "model.requested", "op": "eq", "value": alias},
-            )
-            or actions
-            != [{"target": "model", "op": "set", "value": actions[0].get("value")}]
-            or not isinstance(actions[0].get("value"), str)
-            or (
-                rule.get("preset")
-                and (
-                    rule["preset"].get("id") != "model_redirect"
-                    or params
-                    != {
-                        "match": "glob" if glob else "exact",
-                        "source": value,
-                        "upstream": actions[0]["value"],
-                    }
-                )
-            )
-        ):
-            raise TeamError(409, "线路有冲突或自定义规则，请在 CCHP 核对")
-        match = rule
-    return match
-
-
-def _override(doc, alias):
-    rule = _key_rule(doc, alias)
-    return rule["actions"][0]["value"] if rule else None
 
 
 def _route_family(alias, override):
@@ -615,343 +190,401 @@ def _route_target(family, name):
     )
 
 
-def _route_info(alias, default, route, entry, doc):
+def _state():
+    return _admin("GET", "state")
+
+
+def _targets(state):
+    return {
+        a["alias"]: a["target"]
+        for a in state.get("aliases") or []
+        if a.get("alias") in ALIASES and _eligible(a["alias"], a.get("target"))
+    }
+
+
+def _all_aliases(state):
+    return {a["alias"]: a["target"] for a in state.get("aliases") or []}
+
+
+def _channels(state):
+    return {c["name"]: c for c in state.get("channels") or []}
+
+
+def _endpoint(alias):
+    return _ENDPOINTS.get(alias, "chat")
+
+
+def _route_id(alias, channel):
+    return hashlib.sha256(f"gw|{alias}|{channel}".encode()).hexdigest()[:24]
+
+
+def _upstream():
+    data = _admin("GET", "models")
+    return data.get("models") or [], data.get("upstream") or {}
+
+
+def _catalog(channel, upstream, family):
+    names = upstream.get(channel["name"]) or [
+        m for m in channel.get("models") or [] if "*" not in m
+    ]
+    return sorted({n for n in names if _route_target(family, n)})
+
+
+def _candidates(state, alias, upstream):
+    """Channels the gateway would use for alias, then any other channel that offers
+    a model of the alias's family, so a line can be pointed at a version before
+    it serves the alias at all."""
+    order = []
+    data = _admin(
+        "GET",
+        "routes?"
+        + urllib.parse.urlencode({"model": alias, "endpoint": _endpoint(alias)}),
+    )
+    plans = data.get("plans") or []
+    for slot in plans[0]["slots"] if plans else []:
+        if slot["channel"] not in order:
+            order.append(slot["channel"])
+    channels = _channels(state)
+    family = _route_family(alias, _all_aliases(state).get(alias))
+    for name, ch in sorted(
+        channels.items(), key=lambda kv: (kv[1].get("priority", 0), kv[0])
+    ):
+        # needs_key: the channel has no usable upstream key yet and takes no requests.
+        if (
+            name not in order
+            and not ch.get("disabled")
+            and not ch.get("needs_key")
+            and family
+        ):
+            if _catalog(ch, upstream, family):
+                order.append(name)
+    return [channels[n] for n in order if n in channels]
+
+
+def _route_info(state, alias, channel):
+    aliases = _all_aliases(state)
+    default = aliases.get(alias)
+    mapping = channel.get("model_map") or {}
+    override = mapping.get(alias) or None
+    keys = len(channel.get("keys") or [])
+    identity = _key_identity("channel:" + channel["name"], channel["name"])
+    target = override or default or alias
     item = {
-        "route": route,
-        **_key_identity(entry["keyId"], entry.get("keyName")),
-        "provider": entry["providerName"],
-        "endpoint": entry.get("selectedEndpointName") or "",
-        "priority": entry.get("priority"),
-        "weight": entry.get("weight"),
-        "manual": entry.get("strategy") == "manual",
-        "shared": sorted(
-            {
-                value
-                for rule in doc.get("rules") or []
-                if rule.get("enabled")
-                and any(a.get("target") == "model" for a in rule.get("actions") or [])
-                and isinstance((value := (rule.get("when") or {}).get("value")), str)
-                and value != alias
-                and (
-                    _MODEL.fullmatch(value)
-                    or (value.endswith("*") and _MODEL.fullmatch(value[:-1]))
-                )
-            }
-        ),
-        "version": doc["version"],
-        "override": None,
-        "target": None,
+        "route": _route_id(alias, channel["name"]),
+        **identity,
+        "key_name": channel["name"] + (f"（{keys} 个密钥）" if keys > 1 else ""),
+        "source": alias,
+        # group carries the supplier name (AIHub, CPA…).
+        "provider": channel.get("group") or channel.get("type") or channel["name"],
+        "endpoint": channel.get("endpoint") or "",
+        "priority": channel.get("priority", 0),
+        "weight": channel.get("weight", 1),
+        "manual": True,
+        "shared": sorted(k for k in mapping if k != alias and k in KEY_ALIASES + AUTO),
+        "version": state["version"],
+        "override": override,
+        "target": target,
         "reason": "",
     }
-    try:
-        rule = _key_rule(doc, alias)
-        override = rule["actions"][0]["value"] if rule else None
-        item["source"] = rule["when"]["value"] if rule else alias
-        item["shared"] = [name for name in item["shared"] if name != item["source"]]
-    except TeamError as exc:
-        return {**item, "reason": exc.message}
-    target = override or default
-    item.update(override=override, target=target or alias)
-    if len(entry["providerGroupIds"]) != 1:
-        item["reason"] = "跨分组共享的线路，请在 CCHP 核对"
-    elif doc.get("lock_all") or doc.get("patches"):
-        item["reason"] = "线路含锁定或补丁规则，请在 CCHP 核对"
-    elif target and not _route_target(_route_family(alias, override), target):
+    family = _route_family(alias, override)
+    if channel.get("disabled"):
+        item["reason"] = "这条线路已停用，请在网关核对"
+    elif channel.get("needs_key"):
+        item["reason"] = "这条线路还没有可用的密钥，请先在网关填写"
+    elif target != alias and not _route_target(family, target):
         item["reason"] = "由上游自动选择或不属于可调整的同系列型号"
     return item
 
 
-def _catalog(entry, family):
-    data = _post(
-        "previewProviderModels",
-        {"keyId": entry["keyId"], "endpointId": entry["selectedEndpointId"]},
-        "--provider-id",
-        entry["providerId"],
-    )
-    return sorted(
-        {
-            m["id"]
-            for m in data.get("models") or []
-            if _route_target(family, m.get("id"))
-        }
-    )
+def _history(state):
+    data = _admin("GET", "revisions")
+    return [
+        {"version": r["version"], "at": r["created_at"]}
+        for r in data.get("revisions") or []
+        if 0 < r["version"] < state["version"]
+    ][:15]
 
 
-def _test_route(entry, alias, target):
-    if alias in IMAGE_ALIASES:
-        # A chat test would be meaningless here; verify the key's model list without a paid draw.
-        if target not in _catalog(entry, alias):
-            raise TeamError(409, "该密钥的上游目录未列出此生图型号，未修改映射")
-        return {"tested": target, "catalog": True}
-    _, template = _PROTOCOLS.get(alias, _CHAT)
-    spec = {
-        "keyId": entry["keyId"],
-        "endpointId": entry["selectedEndpointId"],
-        "templateRef": template,
-        "modelName": target,
-        "turnTimeoutMs": 60000,
-        "prompts": [{"kind": "text", "text": "Answer only OK."}],
+def _snapshot():
+    state = _state()
+    targets = _targets(state)
+    aliases = _all_aliases(state)
+    records = _admin("GET", "usage?limit=100").get("records") or []
+    providers = {}
+    if not targets:
+        _, upstream = _upstream()
+        for alias in KEY_ALIASES:
+            providers[alias] = [
+                {
+                    "name": r["provider"],
+                    "source": alias,
+                    "target": r["target"],
+                    "priority": r["priority"],
+                    "weight": r["weight"],
+                    "key_name": r["key_name"],
+                    "key_ref": r["key_ref"],
+                }
+                for r in (
+                    _route_info(state, alias, ch)
+                    for ch in _candidates(state, alias, upstream)
+                )
+            ]
+    rows = []
+    names = [*targets, *(a for a in AUTO if a in aliases)] if targets else KEY_ALIASES
+    for alias in names:
+        seen = list(
+            dict.fromkeys(
+                r["final_model"]
+                for r in records
+                if r.get("requested_model") == alias
+                and r.get("outcome") == "succeeded"
+                and isinstance(r.get("final_model"), str)
+                and _SEEN.fullmatch(r["final_model"])
+            )
+        )
+        target = targets.get(alias)
+        rows.append(
+            {
+                "alias": alias,
+                "target": target,
+                "providers": providers.get(alias, []),
+                "image": alias in IMAGE_ALIASES,
+                "seen": seen[:6],
+                "mismatch": bool(target)
+                and any(n.split("/")[-1] != target for n in seen),
+            }
+        )
+    return {
+        "version": state["version"],
+        "rows": rows,
+        "key_only": not targets,
+        "strategy": None if targets else "manual",
+        "history": _history(state) if targets else [],
     }
-    run = _post("createProviderTestRun", spec)
-    deadline = time.monotonic() + 75
-    while not run.get("finishedAt"):
-        if time.monotonic() >= deadline:
-            raise TeamError(504, "指定线路测试超时，未修改映射")
-        time.sleep(1.5)
-        run = _call("getProviderTestRun", "--run-id", run["id"])
-    results = run.get("executions") or []
-    if len(results) != 1:
-        raise TeamError(502, "没有唯一的线路测试结果，未修改映射")
-    result = results[0]
-    if (
-        result.get("status") != "passed"
-        or not str(result.get("responseExcerpt") or "").strip()
-        or result.get("providerKeyId") != entry["keyId"]
-        or result.get("endpointId") != entry["selectedEndpointId"]
-        or result.get("modelName") != target
-    ):
+
+
+def _options(alias):
+    models, upstream = _upstream()
+    names = {m["id"] for m in models if m.get("owner") != "alias"}
+    for listed in upstream.values():
+        names.update(listed)
+    return [
+        {"name": n, "context": None, "vision": None, "tools": None}
+        for n in sorted(names)
+        if _eligible(alias, n)
+    ]
+
+
+def _revision(version):
+    if type(version) is not int or version < 0:
+        raise TeamError(400, "历史版本无效")
+    return _admin("GET", f"revisions/{version}")
+
+
+def _test(alias, target, channel=None):
+    body = {"model": target, "endpoint": _endpoint(alias)}
+    if channel:
+        body["channel"] = channel
+    result = _admin("POST", "test", body, timeout=90)
+    if not result.get("ok"):
         raise TeamError(
-            502, "指定供应商未通过测试，请检查支持的型号、额度和端点。映射未修改"
+            502, f"测试失败，网关返回 HTTP {result.get('status') or 502}，未切换"
         )
-    turns = (
-        _call("getProviderTestExecution", "--execution-id", result["id"]).get("turns")
-        or []
-    )
-    if len(turns) != 1 or not turns[0].get("requestId"):
-        raise TeamError(502, "缺少线路测试明细，未修改映射")
-    attempts = (
-        _call("listUsageLogAttempts", "--request-id", turns[0]["requestId"]).get(
-            "items"
+    if not str(result.get("text") or "").strip():
+        raise TeamError(502, "上游没有返回正文，未切换")
+    actual = result.get("final_model") or ""
+    if actual.split("/")[-1] != target:
+        raise TeamError(409, "上游未回报目标版本或回报不一致，未切换")
+    attempts = result.get("attempts") or []
+    if channel and (
+        result.get("channel") != channel
+        or not attempts
+        or any(
+            a.get("channel") != channel or a.get("upstream_model") != target
+            for a in attempts
         )
-        or []
-    )
-    if not attempts or not all(
-        a.get("providerKeyId") == entry["keyId"]
-        and a.get("endpointId") == entry["selectedEndpointId"]
-        and a.get("upstreamModel") == target
-        for a in attempts
     ):
         raise TeamError(409, "请求被转到其他线路或型号，未修改映射")
-    return {"tested": target, "ms": result.get("totalMs")}
+    return {"tested": target, "ms": result.get("ms")}
 
 
-def _save_route(scope, doc, alias, target):
-    changed = copy.deepcopy(doc)
-    rule = _key_rule(changed, alias)
-    if target is None:
-        if rule and rule["when"]["value"] != alias:
-            raise TeamError(409, "前缀规则不能按单个别名删除，请在 CCHP 核对")
-        if not rule:
-            raise TeamError(409, "此线路已跟随分组")
-        changed["rules"].remove(rule)
-    else:
-        if not rule:
-            rule = {
-                "enabled": True,
-                "lock": False,
-                "when": {"field": "model.resolved", "op": "glob", "value": alias},
-                "preset": {
-                    "id": "model_redirect",
-                    "version": 1,
-                    "part": "redirect",
-                    "params": {"match": "glob", "source": alias, "upstream": target},
-                },
-            }
-            changed["rules"].append(rule)
-        rule.update(
-            name=f"模型重定向:{rule['when']['value']} → {target}",
-            actions=[{"target": "model", "op": "set", "value": target}],
+def _alias_action(form, action, alias):
+    if not isinstance(alias, str) or alias not in ALIASES:
+        raise TeamError(400, "仅支持已托管的聊天别名")
+    if action == "options":
+        return {"options": _options(alias)}
+    if action == "history":
+        version = form.get("revision")
+        if type(version) is not int or version <= 0:
+            raise TeamError(400, "历史版本无效")
+        doc = _revision(version)
+        state = _state()
+        config = next(
+            (
+                a.get("config_target")
+                for a in state.get("aliases") or []
+                if a["alias"] == alias
+            ),
+            None,
         )
-        if rule.get("preset"):
-            rule["preset"]["params"]["upstream"] = target
-    body = {k: changed[k] for k in ("version", "lock_all", "rules", "patches")}
-    args = ("saveRequestOverrideRuleSet", "--scope", scope, "--phase", "attempt")
-    _call(*args, body=body, dry=True)
-    try:
-        _call(*args, body=body)
-    except TeamError:
-        fresh = _read(scope)
-        if _override(fresh, alias) != target:
-            raise
-    else:
-        fresh = _read(scope)
-    if fresh["version"] <= doc["version"] or _override(fresh, alias) != target:
-        raise TeamError(409, "线路映射读回不一致，请刷新后核对")
-    return fresh
-
-
-def _change_priority(scope, alias, route, entry, form):
-    priority, expected = form.get("priority"), form.get("expected_priority")
-    if any(type(p) is not int or not -999 <= p <= 999 for p in (priority, expected)):
-        raise TeamError(400, "优先级必须是 -999 到 999 的整数")
+        value = (doc.get("aliases") or {}).get(alias, config) or None
+        return {"target": value if _eligible(alias, value) else None}
+    target = form.get("target")
+    if action not in ("test", "switch") or not _eligible(alias, target):
+        raise TeamError(400, "请选择同系列的具体聊天型号")
     if not _LOCK.acquire(blocking=False):
-        raise TeamError(409, "已有操作正在执行")
+        raise TeamError(409, "已有测试或切换正在执行")
     try:
-        strategy, keys = _inventory(scope)
-        key = keys.get(entry["keyId"])
-        if strategy != "manual":
-            raise TeamError(409, "该分组不使用手动优先级")
-        if (
-            not key
-            or key["provider_id"] != entry["providerId"]
-            or len(key["provider_group_ids"]) != 1
-            or key["priority"] != expected
-            or _read("provider_key:" + entry["keyId"])["version"]
-            != form.get("route_version")
-        ):
-            raise TeamError(409, "密钥优先级或映射已变化，请刷新后重试")
-        if priority != expected:
-            op = "batchUpdateProviderKeyPriorities"
-            body = {
-                "items": [
-                    {
-                        "providerKeyId": entry["keyId"],
-                        "expectedPriority": expected,
-                        "priority": priority,
-                    }
-                ]
-            }
-            _call(op, body=body, dry=True)
-            if (
-                _routes(scope, alias).get(route) != entry
-                or _read(scope)["version"] != form.get("version")
-                or _read("provider_key:" + entry["keyId"])["version"]
-                != form.get("route_version")
-            ):
-                raise TeamError(409, "线路已变化，请刷新后重试")
-            try:
-                _call(op, body=body)
-            except TeamError:
-                # Never replay a write after a timeout. Only a read-back can confirm it.
-                pass
-            current = _call(
-                "getProviderKey",
-                "--provider-id",
-                entry["providerId"],
-                "--key-id",
-                entry["keyId"],
-            )["key"]
-            if (
-                current.get("id") != entry["keyId"]
-                or current.get("priority") != priority
-            ):
-                raise TeamError(409, "优先级未确认，请刷新核对，其他密钥未调整")
-        return {
-            "priority": priority,
-            **_key_identity(entry["keyId"], entry.get("keyName")),
-        }
+        state = _state()
+        if state["version"] != form.get("version") or alias not in _targets(state):
+            raise TeamError(409, "规则已变化或被锁定，请刷新后核对")
+        test = _test(alias, target)
+        if action == "test" or target == _targets(state)[alias]:
+            return test
+        try:
+            _admin(
+                "PUT",
+                "aliases/" + urllib.parse.quote(alias, safe=""),
+                {
+                    "target": target,
+                    "version": state["version"],
+                    "note": f"halo: {alias} -> {target}",
+                },
+            )
+        except TeamError as exc:
+            # Never replay a write that may have landed. Only a read-back confirms it.
+            # 400 and 409 are refusals: nothing landed.
+            if exc.status in (400, 409):
+                raise
+        fresh = _state()
+        if _targets(fresh).get(alias) != target or fresh["version"] <= state["version"]:
+            raise TeamError(409, "读回结果不一致，请刷新核对")
+        return {"version": fresh["version"], "target": target}
     finally:
         _LOCK.release()
 
 
-def _route_action(scope, form):
+def _patch_channel(state, channel, body):
+    # Only priority / model_map / version: the gateway answers 400 to fields it does not
+    # know. No "note" either: the gateway is gaining a channel field of that name.
+    body = {**body, "version": state["version"]}
+    try:
+        _admin("PATCH", "channels/" + urllib.parse.quote(channel, safe=""), body)
+    except TeamError as exc:
+        if exc.status in (400, 409):
+            raise
+    return _state()
+
+
+def _route_action(form):
     action, alias = form["action"], form.get("alias")
-    group = _read(scope)
-    targets = _targets(group)
+    state = _state()
+    targets = _targets(state)
     key_only = not targets
     allowed = KEY_ALIASES if key_only else (*targets, *AUTO)
     if alias not in allowed:
         raise TeamError(400, "请选择可管理的模型别名")
-    default = targets.get(alias)
-    if form.get("version") != group["version"]:
+    if form.get("version") != state["version"]:
         raise TeamError(409, "分组映射已变更，请刷新")
-    routes = (
-        _scheduled(scope, alias, _inventory(scope))
-        if key_only and action == "route_list"
-        else _routes(scope, alias)
-    )
-
+    _, upstream = _upstream()
+    routes = {
+        _route_id(alias, ch["name"]): ch for ch in _candidates(state, alias, upstream)
+    }
     if action == "route_list":
-        return {
-            "routes": [
-                _route_info(
-                    alias,
-                    default,
-                    route,
-                    entry,
-                    _read("provider_key:" + entry["keyId"]),
-                )
-                for route, entry in routes.items()
-            ]
-        }
+        return {"routes": [_route_info(state, alias, ch) for ch in routes.values()]}
     route = form.get("route")
-    entry = routes.get(route) if isinstance(route, str) else None
-    if not entry:
-        raise TeamError(409, "该线路不在当前分组的可用候选中，请刷新")
-    edit_scope = "provider_key:" + entry["keyId"]
-    doc = _read(edit_scope)
-    info = _route_info(alias, default, route, entry, doc)
-    if info["reason"] or doc["version"] != form.get("route_version"):
+    channel = routes.get(route) if isinstance(route, str) else None
+    if not channel:
+        raise TeamError(409, "该线路不在当前可用候选中，请刷新")
+    info = _route_info(state, alias, channel)
+    if info["reason"] or state["version"] != form.get("route_version"):
         raise TeamError(409, info["reason"] or "线路映射已变更，请刷新")
+    name = channel["name"]
     if action == "route_priority":
-        if not key_only:
-            raise TeamError(409, "分组模式请到 CCHP 调整")
-        return _change_priority(scope, alias, route, entry, form)
+        priority, expected = form.get("priority"), form.get("expected_priority")
+        if any(
+            type(p) is not int or not -999 <= p <= 999 for p in (priority, expected)
+        ):
+            raise TeamError(400, "优先级必须是 -999 到 999 的整数")
+        if channel.get("priority", 0) != expected:
+            raise TeamError(409, "线路优先级已变化，请刷新后重试")
+        if not _LOCK.acquire(blocking=False):
+            raise TeamError(409, "已有操作正在执行")
+        try:
+            if priority != expected:
+                fresh = _channels(_patch_channel(state, name, {"priority": priority}))
+                if (fresh.get(name) or {}).get("priority") != priority:
+                    raise TeamError(409, "优先级未确认，请刷新核对，其他线路未调整")
+        finally:
+            _LOCK.release()
+        return {
+            "priority": priority,
+            "key_name": info["key_name"],
+            "key_ref": info["key_ref"],
+        }
     family = _route_family(alias, info["override"])
     if action == "route_history":
         version = form.get("revision")
         if version is None:
-            return {
-                "items": [
-                    {"version": item["version"], "at": item["createdAt"]}
-                    for item in _history(edit_scope)
-                    if 0 < item["version"] < doc["version"]
-                ][:15]
-            }
-        if type(version) is not int or not 0 < version < doc["version"]:
+            return {"items": _history(state)}
+        if type(version) is not int or not 0 < version < state["version"]:
             raise TeamError(400, "无效的线路历史版本")
-        previous = _call(
-            "getRequestOverrideRevision",
-            "--scope",
-            edit_scope,
-            "--phase",
-            "attempt",
-            "--version",
-            str(version),
-        )["document"]
-        value = _override(previous, alias)
+        doc = _revision(version)
+        patch = ((doc.get("channels") or {}).get(name) or {}).get("model_map") or {}
+        overrides = (channel.get("overrides") or {}).get("model_map") or {}
+        if key_only and alias in overrides and alias not in patch:
+            # That version used the config file's own mapping, which the gateway does
+            # not show while an override hides it; with no group rule to fall back to,
+            # "follow the group" would be wrong.
+            raise TeamError(
+                409, "该版本用的是网关配置文件里的映射，请在型号列表里选择，或在网关撤销这条线路的修改"
+            )
+        config_value = None if alias in overrides else info["override"]
+        value = patch.get(alias, config_value) or None
         if value is not None and not _route_target(family, value):
             raise TeamError(409, "历史型号不属于当前线路的模型系列")
         return {"target": value}
     if action == "route_models":
-        return {"models": _catalog(entry, family)}
+        return {"models": _catalog(channel, upstream, family)}
     inherit = action == "route_inherit"
+    default = _all_aliases(state).get(alias)
     target = default if inherit else form.get("target")
     if (
         (inherit and key_only)
         or target == alias
-        or action
-        not in (
-            "route_test",
-            "route_switch",
-            "route_inherit",
-        )
+        or action not in ("route_test", "route_switch", "route_inherit")
         or not _route_target(family, target)
     ):
         raise TeamError(400, "请选择此线路同系列、同用途的型号")
     if not _LOCK.acquire(blocking=False):
         raise TeamError(409, "已有测试或切换正在执行")
     try:
-        test = _test_route(entry, alias, target)
+        if alias in IMAGE_ALIASES:
+            # A chat test would be meaningless and a real draw costs money.
+            if target not in _catalog(channel, upstream, family):
+                raise TeamError(409, "该线路的上游目录未列出此生图型号，未修改映射")
+            test = {"tested": target, "catalog": True}
+        else:
+            test = _test(alias, target, name)
         if action == "route_test":
             return test
-        if (
-            _read(scope)["version"] != group["version"]
-            or _routes(scope, alias).get(route) != entry
+        fresh = _patch_channel(
+            state, name, {"model_map": {alias: "" if inherit else target}}
+        )
+        mapped = (_channels(fresh).get(name) or {}).get("model_map") or {}
+        if fresh["version"] <= state["version"] or mapped.get(alias) != (
+            None if inherit else target
         ):
-            raise TeamError(409, "测试期间分组或线路已变更，请刷新")
-        fresh = _save_route(edit_scope, doc, alias, None if inherit else target)
-        if key_only:
-            strategy, keys = _inventory(scope)
-            key = keys.get(entry["keyId"])
-            if not key:
-                raise TeamError(409, "已写入映射，密钥状态已变化，请刷新核对")
-            entry = {
-                **entry,
-                "priority": key["priority"],
-                "weight": key["weight"],
-                "strategy": strategy,
-            }
-        return _route_info(alias, default, route, entry, fresh)
+            raise TeamError(409, "线路映射读回不一致，请刷新后核对")
+        return _route_info(fresh, alias, _channels(fresh)[name])
     finally:
         _LOCK.release()
+
+
+def handle(form):
+    action = form.get("action")
+    if action == "list":
+        return _snapshot()
+    if isinstance(action, str) and action.startswith("route_"):
+        return _route_action(form)
+    return _alias_action(form, action, form.get("alias"))

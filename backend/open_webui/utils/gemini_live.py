@@ -1,7 +1,8 @@
 """Gemini Live 实时语音：浏览器 ⇄ HaloWebUI ⇄ Gemini Live，要动手时交给 Hermes。
 
 浏览器只连本站的 /api/v1/live/ws，Google 的密钥只在服务器上（GEMINI_LIVE_API_KEY），
-不经过 CCHP：CCHP 只转发 HTTP 的 generateContent，Live 是 WebSocket。
+默认直连 Google；也可以把 GEMINI_LIVE_URL 指向 llm-gateway 的 Gemini Live WebSocket 隧道，
+GEMINI_LIVE_API_KEY 换成网关的客户端 Key（见网关 README）。
 
 这里只放和连接无关、可单测的部分：环境配置、setup 消息、系统指令、把 Google 的服务端
 消息拆成给浏览器的事件，以及 Hermes 任务的请求体和结果文字。连接与转发在 routers/live.py。

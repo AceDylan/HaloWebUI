@@ -7,8 +7,8 @@ Mistral's reasoning models (``mistral-large-latest``, Magistral, ...) stream
     [{"type": "thinking", ...}, {"type": "text", "text": "Hello"}]
     "plain text from here on"
 
-Relays that only expect strings (CPA's OpenAI -> Gemini translator, and CCHP
-converting that back to OpenAI) ``json.dumps`` the list and pass it on as
+Relays that only expect strings (CPA's OpenAI -> Gemini translator, and the
+gateway converting that back to OpenAI) ``json.dumps`` the list and pass it on as
 ordinary text, so the chat showed raw JSON with the model's thinking mixed in.
 
 ``StringifiedChunkDecoder`` peels those leading arrays off a text fragment and

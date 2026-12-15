@@ -129,11 +129,7 @@
 			<h3 class="hr-card-title">网关模型版本与路由顺序</h3>
 			<p class="hr-card-hint">
 				{#if snap?.key_only}
-					{#if snap.strategy === 'manual'}
-						按配置的优先级从小到大尝试，同级按权重分配。限流、会话保持或故障可能改变实际命中。
-					{:else}
-						当前分组由网关动态调度，密钥优先级不生效。
-					{/if}
+					按配置的优先级从小到大尝试，同级按权重分配。限流、会话保持或故障可能改变实际命中。
 				{:else}
 					查看各供应商的上游型号和近期回报。
 				{/if}
@@ -172,15 +168,13 @@
 								)}
 								<div class="mapping">
 									<dt>
-										{#if snap.strategy === 'manual'}
-											<span
-												class="hr-tag"
-												class:hr-tag-on={provider.priority === row.providers?.[0]?.priority}
-												>优先级 {provider.priority}</span
-											>
-											{#if tied}<span class="tie">同级 · 权重 {provider.weight}</span
-												>{:else if index === 0}<span class="tie">首选</span>{/if}
-										{/if}
+										<span
+											class="hr-tag"
+											class:hr-tag-on={provider.priority === row.providers?.[0]?.priority}
+											>优先级 {provider.priority}</span
+										>
+										{#if tied}<span class="tie">同级 · 权重 {provider.weight}</span
+											>{:else if index === 0}<span class="tie">首选</span>{/if}
 										<strong>{provider.name}</strong>
 										<small>{provider.key_name}</small>
 									</dt>

@@ -1,6 +1,6 @@
 """A reply the upstream cut off at its output limit (finish_reason=length) says so.
 
-glm-5.3 through CCHP's Claude Messages conversion got max_tokens=4096 and spent
+glm-5.3 through the gateway's Claude Messages conversion got max_tokens=4096 and spent
 all of it thinking: the reply was a thinking block and nothing else.
 """
 

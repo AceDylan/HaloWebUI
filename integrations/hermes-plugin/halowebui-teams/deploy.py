@@ -458,8 +458,15 @@ def _queue_note(waiting: bool) -> None:
         dep = ((read_team(slug) or {}).get("project") or {}).get("deploy") or {}
         _releasing.detail = next((s.get("detail") or "" for s in dep.get("steps") or [] if s.get("key") == "review"), "")
         _set_step(slug, "review", "running", "排队等待资源（全机重任务已满，空出后优先给发布）")
-    elif getattr(_releasing, "detail", ""):
-        _set_step(slug, "review", "running", _releasing.detail)
+    else:
+        # The wait may have lasted hours: a team reopened for a new round or discarded meanwhile
+        # is not what this release reviewed and would merge. Not a WAIT_TIMEOUT: no requeue.
+        team = read_team(slug) or {}
+        if (int(team.get("round") or 0) != getattr(_releasing, "round", 0)
+                or (team.get("project") or {}).get("discarded_at")):
+            raise projects.ProjectError(409, "排队等资源期间团队已开始新一轮或已放弃，这次发布不再继续")
+        if getattr(_releasing, "detail", ""):
+            _set_step(slug, "review", "running", _releasing.detail)
 
 
 def _run_runner(spec: Any, argv: list[str], workspace: str, timeout: int,
@@ -776,7 +783,7 @@ def _run_codex_review(slug: str, team: dict, workspace: str, base_branch: str, p
 
     goal = user_goal(team.get("goal") or "")
     sides = audit["split"] == "separate"
-    _releasing.slug = slug
+    _releasing.slug, _releasing.round, _releasing.detail = slug, int(team.get("round") or 0), ""
     try:
         return _review_rounds(slug, team, audit, workspace, base_branch, reviewer, settings, label, goal, sides)
     finally:

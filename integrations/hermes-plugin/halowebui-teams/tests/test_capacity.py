@@ -328,3 +328,42 @@ def test_heavy_work_is_sized_by_the_runner_slice_not_the_gateway(monkeypatch):
     assert (real_sample().heavy, real_sample().light) == (2, 0)
     rooms[group], rooms[group.parent] = 2000, 700  # the runners' slice is tight
     assert real_sample().heavy == 0
+
+
+def test_unreadable_boards_together_hold_one_slot(pkg, setup, monkeypatch):
+    setup.mine += ["halo-broken-1", "halo-broken-2"]
+    real = capacity._board_rows
+    monkeypatch.setattr(capacity, "_board_rows", lambda slug: None if "broken" in slug else real(slug))
+    assert capacity.usage() == ({}, capacity.UNKNOWN_BOARD)
+    setup.tick()
+    assert setup.task("T1").status == "running"
+
+
+def test_a_bad_wait_setting_falls_back(monkeypatch):
+    monkeypatch.setenv("HALO_RELEASE_WAIT_SECONDS", "3h")
+    assert capacity._env_seconds("HALO_RELEASE_WAIT_SECONDS", 10800) == 10800
+    monkeypatch.setenv("HALO_RELEASE_WAIT_SECONDS", "600")
+    assert capacity._env_seconds("HALO_RELEASE_WAIT_SECONDS", 10800) == 600
+
+
+def test_a_team_reopened_while_its_release_queued_is_not_merged(pkg, setup, monkeypatch):
+    from halowebui_teams import deploy
+
+    def review_step():
+        return pkg.common.read_team(setup.slug)["project"]["deploy"]["steps"][0]["detail"]
+
+    pkg.common.update_team(setup.slug, lambda rec: rec.update(project={"deploy": {"status": "running", "steps": [
+        {"key": "review", "status": "running", "detail": "第 1/2 轮 Codex 审查中"}]}}))
+    deploy._releasing.slug, deploy._releasing.round, deploy._releasing.detail = setup.slug, 0, ""
+    try:
+        deploy._queue_note(True)
+        assert review_step().startswith("排队等待资源")
+        deploy._queue_note(False)
+        assert review_step() == "第 1/2 轮 Codex 审查中"
+        deploy._queue_note(True)
+        pkg.common.update_team(setup.slug, lambda rec: rec.update(round=1))
+        with pytest.raises(projects.ProjectError) as err:
+            deploy._queue_note(False)
+        assert not err.value.message.startswith(capacity.WAIT_TIMEOUT)  # a person's call, not a requeue
+    finally:
+        deploy._releasing.slug = ""

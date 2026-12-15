@@ -149,6 +149,8 @@ def plan(slug: str, step: str, message: str) -> None:
     requeue = _queued_out(message)
     if (not (team.get("auto_deploy") or requeue) or team.get("state") != "completed" or project.get("discarded_at")
             or not os.path.isdir(team.get("workspace") or "")):
+        if requeue:
+            deploy._update_deploy(slug, lambda d: d.update(note="排队等资源超时；团队状态已变，没有自动重新排队，需要时请手动推送部署"))
         return
     state = team.get("release_recovery") if isinstance(team.get("release_recovery"), dict) else {}
     key = f"{str(dep.get('sha') or '')[:12]}:{step}"
@@ -156,7 +158,7 @@ def plan(slug: str, step: str, message: str) -> None:
     if kind == "requeue":
         waits = int(state.get("requeues") or 0)
         if waits >= MAX_REQUEUES:
-            deploy._update_deploy(slug, lambda d: d.update(note=f"已排队等资源 {waits} 次仍没轮到，需要你看一下"))
+            deploy._update_deploy(slug, lambda d: d.update(note=f"已排队等资源 {waits} 次仍没轮到，不再自动重新排队，需要你看一下"))
             return
         recover = {"action": "retry", "status": "pending", "step": step, "due": now() + RETRY_DELAY,
                    "round": int(team.get("round") or 0), "requeue": True}

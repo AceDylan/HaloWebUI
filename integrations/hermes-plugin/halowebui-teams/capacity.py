@@ -24,10 +24,20 @@ RESERVE = 512
 RECOVERY_SECONDS = 15
 # A release review / fix queues for a slot apart from its own run time limit (2026-12-16: a 900 s
 # review limit spent on waiting failed the release into a person's hands).
-WAIT_SECONDS = int(os.environ.get("HALO_RELEASE_WAIT_SECONDS") or 3 * 3600)
+
+
+def _env_seconds(key: str, default: int) -> int:
+    """A bad value falls back: capacity is imported by reclaude, a typo must not stop the plugin."""
+    try:
+        return max(0, int(os.environ.get(key) or default))
+    except ValueError:
+        return default
+
+
+WAIT_SECONDS = _env_seconds("HALO_RELEASE_WAIT_SECONDS", 3 * 3600)
 WAIT_POLL = 5
 WAIT_TIMEOUT = "排队等待资源超时"  # release_repair: re-queue the release, not a code problem
-UNKNOWN_BOARD = 1  # an unreadable board holds one slot for the round, never the whole host
+UNKNOWN_BOARD = 1  # unreadable boards together hold one slot for the round, never the whole host
 _warned: dict[str, float] = {}
 
 
@@ -228,7 +238,7 @@ def usage():
     for slug in boards():
         rows = _board_rows(slug)
         if rows is None:
-            unknown += UNKNOWN_BOARD
+            unknown = UNKNOWN_BOARD  # not per board: two broken files must not zero the host
             continue
         for name, metadata in rows:
             counts[name] += 1
@@ -324,7 +334,7 @@ def release_slot(name, run_id, wait=None, on_wait=None):
                     queued = None
                     break
             if time.monotonic() >= deadline:
-                raise projects.ProjectError(503, f"{WAIT_TIMEOUT}（排队超过 {max(1, limit // 60)} 分钟），已暂停合并，稍后自动重新排队")
+                raise projects.ProjectError(503, f"{WAIT_TIMEOUT}（排队超过 {max(1, limit // 60)} 分钟），已暂停合并，将自动重新排队")
             if on_wait and not notified:
                 notified = True
                 on_wait(True)

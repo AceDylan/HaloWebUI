@@ -428,15 +428,15 @@ def test_idle_claims_do_not_block_each_others_continuation(monkeypatch):
     inv = [(Counter(reclaude=2), 0, 2)]
     monkeypatch.setattr(capacity, "inventory", lambda: inv[0])
     with capacity.gate():
-        assert capacity.restart_room("a:T1") is True
-        assert capacity.restart_room("b:T1") is False
+        assert capacity.restart_room("a:T1", "reclaude", 9) is True
+        assert capacity.restart_room("b:T1", "reclaude", 9) is False
     inv[0] = (Counter(reclaude=2), 0, 1)  # a's continuation now runs
     with capacity.gate():
-        assert capacity.restart_room("b:T1") is False
+        assert capacity.restart_room("b:T1", "reclaude", 9) is False
     capacity._restarts.clear()  # a finished long ago, its claim closed
     inv[0] = (Counter(reclaude=1), 0, 1)
     with capacity.gate():
-        assert capacity.restart_room("b:T1") is True
+        assert capacity.restart_room("b:T1", "reclaude", 9) is True
 
 
 def test_a_continued_runs_scope_is_its_claims_own(pkg, setup, monkeypatch):
@@ -541,8 +541,8 @@ def test_claims_waiting_for_a_person_do_not_starve_a_release(pkg, setup, monkeyp
     with capacity.release_slot("codex", "20261216-060000-eeeeeeee", 1):
         inv[0] = (Counter(reclaude=2, codex=1), 0, 2)  # the release's lease is counted now
         with capacity.gate():
-            assert capacity.restart_room("a:T1") is True   # one process + this continuation = 2
-            assert capacity.restart_room("b:T1") is False  # a third would overshoot
+            assert capacity.restart_room("a:T1", "reclaude", 9) is True   # one process + this continuation = 2
+            assert capacity.restart_room("b:T1", "reclaude", 9) is False  # a third would overshoot
         with capacity.gate():
             assert capacity.room()[0] <= 0  # new board work still counts every claim
 
@@ -587,17 +587,17 @@ def test_continuations_yield_to_queued_releases_and_hold_back_new_work(monkeypat
     monkeypatch.setattr(capacity, "inventory", lambda: inv[0])
     monkeypatch.setattr(capacity, "waiting", lambda: ["halo-admission.codex.r.wait"])
     with capacity.gate():
-        assert capacity.restart_room("a:T1") is False  # the release first
+        assert capacity.restart_room("a:T1", "reclaude", 9) is False  # the release first
         assert capacity.room()[0] < 0  # and the deferred continuation before new work
     monkeypatch.setattr(capacity, "waiting", lambda: [])
     with capacity.gate():
-        assert capacity.restart_room("a:T1") is True and not capacity._pending
+        assert capacity.restart_room("a:T1", "reclaude", 9) is True and not capacity._pending
 
 
 def test_a_granted_continuation_is_not_counted_twice(pkg, setup, monkeypatch):
     setup.tick()
     with capacity.gate():
-        capacity._restarts[f"{setup.slug}:{setup.tasks['T1']}"] = time.monotonic()
+        capacity._restarts[f"{setup.slug}:{setup.tasks['T1']}"] = (time.monotonic(), "reclaude")
         cap, busy = capacity._process_room()  # its claim runs: the grant goes
     assert (cap, busy) == (2, 1) and not capacity._restarts
 
@@ -1020,3 +1020,399 @@ def test_the_studio_queues_two_minutes_at_most(monkeypatch, tmp_path):
         studio_ask._run_runner(job, [], 900)
     assert seen["wait"] == studio_ask.QUEUE_WAIT_SECONDS == 120
     assert "全机重任务已满，暂时没排上" in str(err.value)
+
+
+# --- Codex audit 20261216-093000-reaudit8 -------------------------------------------------------------
+
+def _question(pkg, setup):
+    setup.tick()
+    run = setup.run_meta("T1")["runner_run_id"]
+    setup.fake.write(run, status="question")
+    setup.fake.result(run, "QUESTION: 选哪种？")
+    setup.tick()
+    return run
+
+
+def test_an_answer_waits_while_its_kind_runs_and_goes_first_after(pkg, setup, monkeypatch):
+    """P1-1: A (reclaude) waits for an answer and B (reclaude, another project) took the kind's slot.
+    A's answer waits — without taking a host slot, so another kind / project starts meanwhile — and A
+    continues once B is done, before new reclaude work."""
+    from halowebui_teams import reclaude
+    from test_reclaude import _runner_team
+
+    monkeypatch.setattr(reclaude, "MAX_CONCURRENT", 1)
+    _question(pkg, setup)
+    _, _, tick_b, meta_b, task_b = _runner_team(pkg, setup, [("other", "reclaude")])
+    tick_b()
+    assert task_b("T1").status == "running"
+    pkg.teams.post_message(setup.team_id, setup.tasks["T1"], "第二种", author_name="Ace", owner="u1")
+    setup.tick()
+    assert len(setup.fake.calls) == 2 and setup.fake.calls[-1][1] == "run"  # A did not continue
+    key = f"{setup.slug}:{setup.tasks['T1']}"
+    assert capacity._pending[key][1:] == ("reclaude", False) and not capacity._restarts
+    with capacity.gate():
+        free, counts = capacity.room()
+    assert free == 1 and counts["reclaude"] == 2  # B runs, A waits for the kind: one host slot left
+    _, _, tick_c, _, task_c = _runner_team(pkg, setup, [("third", "codex")])
+    tick_c()
+    assert task_c("T1").status == "running"  # another kind, another project
+    _, _, tick_d, _, task_d = _runner_team(pkg, setup, [("fourth", "reclaude")])
+    setup.fake.write(meta_b("T1")["runner_run_id"], status="success")
+    setup.fake.result(meta_b("T1")["runner_run_id"], "B 完成")
+    tick_b()
+    assert task_b("T1").status == "done"
+    tick_d()
+    assert task_d("T1").status == "ready"  # A's continuation goes first
+    setup.tick()
+    assert setup.fake.calls[-1][1] == "answer" and setup.run_meta("T1")["runner_run_id"].endswith("-a1")
+    tick_d()
+    assert task_d("T1").status == "ready"  # A runs now: the kind is full again
+
+
+def test_a_kind_wait_holds_no_host_slot_and_a_host_wait_holds_one(monkeypatch):
+    """P1-1: what a deferred continuation holds back depends on why it waits."""
+    from collections import Counter
+
+    monkeypatch.setattr(capacity, "sample", lambda: capacity.Budget(2, 2, "test"))
+    inv = [(Counter(codex=2), 0, 1)]  # one codex process runs, one codex claim waits for an answer
+    monkeypatch.setattr(capacity, "inventory", lambda: inv[0])
+    monkeypatch.setattr(capacity, "_idle_kinds", Counter(codex=1))
+
+    def run(idle):
+        def fake():
+            capacity._idle_kinds = Counter(codex=idle)
+            return inv[0]
+        monkeypatch.setattr(capacity, "inventory", fake)
+
+    run(1)
+    with capacity.gate():
+        assert capacity.restart_room("a:T1", "codex", 1) is False
+        free, counts = capacity.room()
+    assert free == 1 and counts["codex"] == 2 and counts["reclaude"] == 0
+    inv[0] = (Counter(codex=2, reclaude=1), 0, 1)  # the host is full too now
+    with capacity.gate():
+        assert capacity.restart_room("a:T1", "codex", 1) is False
+        assert capacity.room()[0] == -1  # it holds the next host slot
+    inv[0] = (Counter(codex=1, reclaude=1), 0, 1)  # the other codex task ended
+    with capacity.gate():
+        assert capacity.restart_room("a:T1", "codex", 1) is True
+        free, counts = capacity.room()
+    assert free == 0 and counts["codex"] == 1  # granted, not visible yet: counted under its kind
+
+
+def test_a_continuation_whose_preparation_raises_is_a_failed_start(pkg, setup, monkeypatch, tmp_path):
+    """P1-2: writing the answer file fails before anything started: the slot goes back at once, the
+    next try waits RESTART_RETRY and the third failure ends the task with the reason."""
+    from halowebui_teams import reclaude
+
+    _question(pkg, setup)
+    pkg.teams.post_message(setup.team_id, setup.tasks["T1"], "第二种", author_name="Ace", owner="u1")
+    blocker = tmp_path / "not-a-dir"
+    blocker.write_text("x")
+    monkeypatch.setattr(reclaude, "TASK_DIR", blocker)  # mkdir fails: FileExistsError
+    setup.tick()
+    meta = setup.run_meta("T1")
+    assert meta["restart_failures"] == 1 and meta["restart_retry_at"] and len(setup.fake.calls) == 1
+    assert not capacity._restarts and not meta.get("delivered_comment_ids")
+    with capacity.gate():
+        assert capacity.room()[0] == 2  # nothing held for it
+    clock = [reclaude.now()]
+    monkeypatch.setattr(reclaude, "now", lambda: clock[0])
+    for _ in range(2):
+        clock[0] += reclaude.RESTART_RETRY + 1
+        setup.tick()
+    assert setup.task("T1").status != "running" and len(setup.fake.calls) == 1 and not capacity._restarts
+
+
+def test_a_start_whose_record_fails_is_taken_over_not_started_again(pkg, setup, monkeypatch):
+    """P1-2: the answer started but writing its record failed: the journal written before the start
+    (restart_pending) lets the next poll wait for it and take it over — never a second start."""
+    from halowebui_teams import reclaude
+
+    first = _question(pkg, setup)
+    pkg.teams.post_message(setup.team_id, setup.tasks["T1"], "第二种", author_name="Ace", owner="u1")
+    real_record, real_fake = reclaude._record_answer, setup.fake
+    started = []
+
+    def quiet(unit, argv, *_e):  # the unit is up, its run directory not yet
+        started.append(argv)
+        return True, ""
+
+    monkeypatch.setitem(reclaude._launcher, "fn", quiet)
+    monkeypatch.setattr(reclaude, "_record_answer", lambda *a, **k: (_ for _ in ()).throw(OSError("disk")))
+    setup.tick()
+    meta = setup.run_meta("T1")
+    pending = meta["restart_pending"]
+    assert pending == f"{first}-a1" and len(started) == 1 and meta["runner_run_id"] == first
+    monkeypatch.setattr(reclaude, "_record_answer", real_record)
+    setup.tick()  # within LAUNCH_GRACE, no directory yet: wait, do not start it again
+    assert len(started) == 1 and setup.run_meta("T1")["runner_run_id"] == first
+    real_fake.write(pending, status="running", runner_pid=__import__("os").getpid())
+    setup.tick()
+    meta = setup.run_meta("T1")
+    assert meta["runner_run_id"] == pending and len(started) == 1 and len(meta["delivered_comment_ids"]) == 1
+    assert not meta.get("restart_pending")
+
+
+def test_notes_written_while_a_resume_waits_go_with_it(pkg, setup, monkeypatch):
+    """P1-3: the run was interrupted, its resume waited for a slot, the user wrote meanwhile: the
+    resume carries the note and only that note counts as delivered."""
+    from halowebui_teams import reclaude
+
+    setup.tick()
+    run = setup.run_meta("T1")["runner_run_id"]
+    setup.fake.write(run, runner_pid=999999999)  # died mid-run
+    monkeypatch.setattr(capacity, "live_scopes", lambda: {"one", "two"})
+    setup.tick()
+    assert len(setup.fake.calls) == 1
+    pkg.teams.post_message(setup.team_id, setup.tasks["T1"], "顺便把日志改成中文", author_name="Ace", owner="u1")
+    monkeypatch.setattr(capacity, "live_scopes", set)
+    setup.tick()
+    assert setup.fake.calls[-1][1] == "answer"
+    argv = setup.fake.calls[-1]
+    text = open(argv[argv.index("--task-file") + 1], encoding="utf-8").read()
+    assert "被打断" in text and "顺便把日志改成中文" in text
+    meta = setup.run_meta("T1")
+    assert len(meta["delivered_comment_ids"]) == 1 and meta["interrupt_resumes"] == 1
+    # the resumed run succeeds: nothing left over, the task completes on its answer
+    setup.fake.write(meta["runner_run_id"], status="success")
+    setup.fake.result(meta["runner_run_id"], "改好了")
+    setup.tick()
+    assert setup.task("T1").status == "done" and len(setup.fake.calls) == 2
+
+
+def test_a_late_takeover_delivers_only_the_batch_it_carried(pkg, setup, monkeypatch):
+    """P1-3: the resume's start looked failed and showed up later; a note written in between is not
+    marked delivered by the takeover, it goes with the next continuation."""
+    from halowebui_teams import reclaude
+
+    setup.tick()
+    run = setup.run_meta("T1")["runner_run_id"]
+    setup.fake.write(run, runner_pid=999999999)
+    pkg.teams.post_message(setup.team_id, setup.tasks["T1"], "第一条", author_name="Ace", owner="u1")
+    lost = []
+    monkeypatch.setitem(reclaude._launcher, "fn", lambda unit, argv, *_e: lost.append(argv) or (False, "boom"))
+    setup.tick()
+    meta = setup.run_meta("T1")
+    pending, batch = meta["restart_pending"], meta["restart_batch"]
+    assert pending == f"{run}-a1" and len(batch) == 1 and meta["restart_failures"] == 1
+    pkg.teams.post_message(setup.team_id, setup.tasks["T1"], "第二条", author_name="Ace", owner="u1")
+    setup.fake.write(pending, status="running", runner_pid=__import__("os").getpid())  # it came up late
+    monkeypatch.setitem(reclaude._launcher, "fn", setup.fake)
+    clock = [reclaude.now() + reclaude.RESTART_RETRY + 1]
+    monkeypatch.setattr(reclaude, "now", lambda: clock[0])
+    setup.tick()
+    meta = setup.run_meta("T1")
+    assert meta["runner_run_id"] == pending and meta["delivered_comment_ids"] == batch and len(lost) == 1
+    setup.fake.write(pending, status="success")
+    setup.fake.result(pending, "做完了")
+    setup.tick()
+    argv = setup.fake.calls[-1]
+    assert argv[1] == "answer" and "第二条" in open(argv[argv.index("--task-file") + 1], encoding="utf-8").read()
+    assert setup.task("T1").status == "running" and len(setup.run_meta("T1")["delivered_comment_ids"]) == 2
+
+
+def test_a_board_whose_write_lock_is_held_reserves_nothing(pkg, setup, monkeypatch):
+    """P1-4: Kanban's dispatch would wait for this board's write lock while holding every free slot:
+    the nudge tries the lock briefly first and skips the round; a board with nothing Hermes could
+    start reserves nothing."""
+    import sqlite3
+
+    from hermes_cli import kanban_db_dispatch as kbd
+    from test_reclaude import _runner_team
+
+    seen = []
+    monkeypatch.delenv("HERMES_HALO_TEAMS_NO_NUDGE", raising=False)
+    monkeypatch.setattr(pkg.teams, "LOCK_PROBE_SECONDS", 0.05, raising=False)
+    monkeypatch.setattr(kbd, "dispatch_once", lambda conn, **kw: seen.append(
+        (kw["max_spawn"], len(list(capacity._home().glob("halo-admission.reserved.*.lease"))))) or
+        type("R", (), {"spawned": []})())
+    path = pkg.common.kb().kanban_db_path(board=setup.slug)
+    holder = sqlite3.connect(str(path), isolation_level=None)
+    holder.execute("BEGIN IMMEDIATE")
+    try:
+        pkg.teams.nudge_dispatch(setup.slug)
+        assert seen == [] and not list(capacity._home().glob("halo-admission.reserved.*"))
+    finally:
+        holder.execute("ROLLBACK")
+        holder.close()
+    pkg.teams.nudge_dispatch(setup.slug)
+    assert seen == [(2, 2)]  # T2 ready and T3 waiting for it: Hermes work to start
+    _, _, _, _, _ = _runner_team(pkg, setup, [("solo", "codex")])
+    other = setup.mine[-1]
+    pkg.teams.nudge_dispatch(other)
+    assert seen[-1] == (0, 0)  # runner work only: nothing reserved, Kanban still ticks
+
+
+def _fix_release(pkg, setup, tmp_path, **deploy_fields):
+    git = _git_workspace(tmp_path)
+    _release_team(pkg, setup.slug, **deploy_fields)
+    pkg.common.update_team(setup.slug, lambda rec: rec.update(workspace=str(tmp_path), change={
+        "id": "c1", "status": "ready", "proposal": {"add_tasks": [], "add_members": [], "edit_tasks": [],
+                                                     "cancel_tasks": []}}))
+    return git
+
+
+def _during_fix(monkeypatch, script, action):
+    import subprocess
+
+    from halowebui_teams import deploy
+
+    real = subprocess.run
+
+    def run(argv, *a, **kw):
+        if argv and argv[0] == script:
+            action()
+            return subprocess.CompletedProcess(argv, 0, "", "")
+        return real(argv, *a, **kw)
+
+    monkeypatch.setattr(deploy.subprocess, "run", run)
+
+
+def test_a_plan_change_waits_while_a_release_fix_changes_the_project(pkg, setup, monkeypatch, tmp_path, real_fix):
+    """P0-1: while the fixer works in the team's worktree a plan change is refused before it touches
+    anything (no reopen, the proposal stays ready); the fix commits; afterwards the change applies."""
+    from halowebui_teams import deploy, lead, runners
+
+    git = _fix_release(pkg, setup, tmp_path, by="user", requested_by="user")
+    monkeypatch.setattr(projects, "prepare_followup_locked", lambda slug, team: None)
+    fixer = deploy._pick_claude_fixer({})[0]
+    refused = []
+
+    def fix():
+        (tmp_path / "app.py").write_text("print(2)\n")
+        with pytest.raises(pkg.teams.TeamError) as err:
+            lead.apply_change(setup.team_id, "c1", owner="u1")
+        refused.append(err.value)
+        team = pkg.common.read_team(setup.slug)
+        assert team["state"] == "completed" and team["round"] == 0 and team["change"]["status"] == "ready"
+
+    _during_fix(monkeypatch, runners.BY_NAME[fixer].script_path, fix)
+    before = git("rev-parse", "HEAD")
+    deploy._releasing.slug, deploy._releasing.detail = setup.slug, ""
+    try:
+        real_fix(fixer, str(tmp_path), "接口少了一个字段", 1)
+    finally:
+        deploy._releasing.slug = ""
+    assert refused and refused[0].status == 409 and "发布审查的自动修复正在改这个项目" in refused[0].message
+    assert git("rev-parse", "HEAD") != before and not git("status", "--porcelain")
+    assert not pkg.teams._release_fixing
+    assert lead.apply_change(setup.team_id, "c1", owner="u1")["reopened"]
+
+
+def test_a_fix_is_checked_again_before_its_commit(pkg, setup, monkeypatch, tmp_path, real_fix):
+    """P0-1: the automatic release lost its eligibility while the fixer ran: nothing is committed."""
+    from halowebui_teams import deploy, runners
+
+    git = _fix_release(pkg, setup, tmp_path)
+    fixer = deploy._pick_claude_fixer({})[0]
+
+    def fix():
+        (tmp_path / "app.py").write_text("print(2)\n")
+        pkg.common.update_team(setup.slug, lambda rec: rec.update(auto_deploy=False))
+
+    _during_fix(monkeypatch, runners.BY_NAME[fixer].script_path, fix)
+    before = git("rev-parse", "HEAD")
+    deploy._releasing.slug, deploy._releasing.detail = setup.slug, ""
+    try:
+        with pytest.raises(projects.ProjectError) as err:
+            real_fix(fixer, str(tmp_path), "接口少了一个字段", 1)
+    finally:
+        deploy._releasing.slug = ""
+    assert err.value.status == 409 and git("rev-parse", "HEAD") == before and not pkg.teams._release_fixing
+
+
+def test_the_review_reads_the_branch_with_its_leftover_lanes_landed(pkg, setup, monkeypatch, tmp_path):
+    """P0-2: a step left on its own branch comes in (and the rest is committed) before the review
+    starts, so the commit the review passes is the one the merge takes."""
+    from halowebui_teams import deploy
+
+    git = _git_workspace(tmp_path)
+    _release_team(pkg, setup.slug, by="user", requested_by="user")
+    pkg.common.update_team(setup.slug, lambda rec: rec.update(workspace=str(tmp_path)))
+    order = []
+
+    def land(slug, team):
+        (tmp_path / "lane.py").write_text("y = 1\n")
+        git("add", ".")
+        git("commit", "-qm", "lane")
+        order.append(("land", git("rev-parse", "HEAD")))
+
+    def review(*_a, **_k):
+        order.append(("review", git("rev-parse", "HEAD")))
+        return "PASS", "ok"
+
+    (tmp_path / "loose.py").write_text("z = 1\n")  # uncommitted: committed before the review too
+    monkeypatch.setattr(projects, "_land_lanes", land)
+    monkeypatch.setattr(deploy, "_run_codex_once", review)
+    _detail, reviewed = deploy._run_codex_review(setup.slug, pkg.common.read_team(setup.slug), str(tmp_path),
+                                                 "main", {})
+    assert order[0][0] == "land" and order[1][0] == "review" and order[1][1] == reviewed
+    assert reviewed == git("rev-parse", "HEAD") and not git("status", "--porcelain")
+
+
+def _merge_repo(tmp_path):
+    import subprocess
+
+    repo, ws = tmp_path / "repo", tmp_path / "ws"
+    repo.mkdir()
+    git_repo = _git_workspace(repo)
+    git_repo("branch", "-M", "main")
+    git_repo("worktree", "add", "-q", "-b", "halo/x", str(ws), "main")
+
+    def git_ws(*args):
+        return subprocess.run(["git", "-C", str(ws), *args], check=True, capture_output=True, text=True).stdout.strip()
+
+    git_ws("config", "user.email", "t@example.invalid")
+    git_ws("config", "user.name", "t")
+    (ws / "feature.py").write_text("f = 1\n")
+    git_ws("add", ".")
+    git_ws("commit", "-qm", "feature")
+    return repo, ws, git_repo, git_ws
+
+
+@pytest.mark.parametrize("how", ["checked-out", "checked-out-moved", "elsewhere"])
+def test_the_merge_takes_the_reviewed_commit_or_nothing(pkg, setup, tmp_path, how):
+    """P0-2: projects.merge(expect=SHA): the branch moved after the review (a lane landed, a closing
+    commit) → 409 and the base untouched; else exactly that commit is merged (fast-forward, a merge
+    commit, or update-ref when the base is not checked out), and changes() sees it merged."""
+    repo, ws, git_repo, git_ws = _merge_repo(tmp_path)
+    reviewed = git_ws("rev-parse", "HEAD")
+    if how == "checked-out-moved":
+        (repo / "other.py").write_text("o = 1\n")
+        git_repo("add", ".")
+        git_repo("commit", "-qm", "main moved")
+    if how == "elsewhere":
+        git_repo("checkout", "-q", "-b", "side")
+    base_before = git_repo("rev-parse", "main")
+    team = {"title": "t", "workspace": str(ws), "project": {
+        "path": str(repo), "branch": "halo/x", "base_branch": "main", "base_sha": base_before}}
+    pkg.common.update_team(setup.slug, lambda rec: rec.update(workspace=str(ws), project=dict(team["project"])))
+    (ws / "late.py").write_text("late = 1\n")  # the merge's closing commit would sweep this in
+    with pytest.raises(projects.ProjectError) as err:
+        projects.merge(setup.slug, team, expect=reviewed)
+    assert err.value.status == 409 and "重新推送部署" in err.value.message
+    assert git_repo("rev-parse", "main") == base_before
+    git_ws("reset", "-q", "--hard", reviewed)
+    git_ws("clean", "-qfd")
+    merged = projects.merge(setup.slug, team, expect=reviewed)
+    head = git_repo("rev-parse", "main")
+    assert merged["sha"] == head
+    if how == "checked-out-moved":
+        assert merged["how"] == "merge" and reviewed in git_repo("rev-list", "--parents", "-n", "1", head).split()
+    else:
+        assert head == reviewed
+    assert projects.changes(pkg.common.read_team(setup.slug))["merged"]
+
+
+def test_an_automatic_release_given_up_says_it_will_not_retry_the_same_commit(pkg, setup):
+    """Fix 7: tick_board never ships the same commit automatically again (auto_key): the note says so."""
+    from halowebui_teams import deploy
+
+    _release_team(pkg, setup.slug)
+    pkg.common.update_team(setup.slug, lambda rec: rec.update(state="paused"))
+    why = deploy.release_block(setup.slug, pkg.common.read_team(setup.slug), 0, "auto")
+    assert "同一提交不会再自动发布" in why and "手动一键推送部署" in why and "完成并通过验收后照常发布" not in why
+    pkg.common.update_team(setup.slug, lambda rec: rec.update(state="completed", conclusion={"status": "outdated"}))
+    why = deploy.release_block(setup.slug, pkg.common.read_team(setup.slug), 0, "auto")
+    assert "同一提交不会再自动发布" in why and "写好并通过验收后照常发布" not in why

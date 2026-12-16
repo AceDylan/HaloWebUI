@@ -407,16 +407,22 @@ def limits():
 def room():
     """``(free, counts)``: slots new board work may take now, by running processes (a claim idle
     between runs does not block other projects), after queued releases and continuations waiting for
-    a slot; ``counts`` per assignee without idle runner claims. Call inside gate(); a failure to read
-    occupancy gives no room this round."""
+    a host slot; ``counts`` per assignee for the per-kind limit: running processes, granted
+    continuations not visible yet and continuations waiting for a slot (a continuation goes before
+    new work of its kind). A continuation that waits only for its kind takes no host slot. Call
+    inside gate(); a failure to read occupancy gives no room this round."""
     try:
         cap, busy = _process_room()
-        counts = _last_counts
+        counts = Counter(_last_counts)
     except Exception as exc:  # noqa: BLE001
         _warn("room", "halowebui-teams: cannot establish occupancy (%s), deferring dispatch this round", type(exc).__name__)
         return 0, {}
     _prune(_pending, PENDING_SECONDS)
-    return cap - busy - len(waiting()) - len(_pending), counts
+    host = 0
+    for _at, kind, for_host in _pending.values():
+        counts[kind] += 1
+        host += bool(for_host)
+    return cap - busy - len(waiting()) - host, counts
 
 
 last_launched = ""
@@ -431,25 +437,28 @@ def fair_order(slugs):
 
 
 RESTART_GRACE = 120  # a granted continuation counts until its own scope is surely visible
-_restarts: dict[str, float] = {}
+_restarts: dict[str, tuple] = {}  # key -> (granted at, runner kind)
 
 
 PENDING_SECONDS = 60  # a deferred continuation re-asserts itself every bridge tick
-_pending: dict[str, float] = {}
+# key -> (deferred at, runner kind, waits for a host slot): one that waits only for its kind (another
+# task of that kind runs) holds back new work of that kind, not the host slot other kinds could use
+_pending: dict[str, tuple] = {}
 _last_counts: Counter = Counter()
 _idle_kinds: Counter = Counter()  # runner claims per kind with no process under them (inventory)
 
 
 def _prune(table: dict, seconds: float) -> None:
     stamp = time.monotonic()
-    for key, at in list(table.items()):
-        if stamp - at > seconds:
+    for key, entry in list(table.items()):
+        if stamp - entry[0] > seconds:
             del table[key]
 
 
 def _process_room():
     """``(cap, busy)``: busy = running processes = claims − claims idle between runs (waiting for a
-    person) + leases and reservations + continuations granted but not yet visible. Call inside gate()."""
+    person) + leases and reservations + continuations granted but not yet visible (``_last_counts``:
+    the same per kind). Call inside gate()."""
     global _last_counts, _idle_kinds
     from . import reclaude
 
@@ -461,25 +470,33 @@ def _process_room():
     _idle_kinds = Counter()
     counts, other, idle = inventory()
     # the per-kind limit (reclaude.MAX_CONCURRENT) counts processes too: a Codex task waiting for a
-    # person's answer does not keep another project's Codex task from starting
-    _last_counts = Counter(counts) - _idle_kinds
+    # person's answer does not keep another project's Codex task from starting; a granted
+    # continuation counts under its kind until its process shows (then as its claim)
     _prune(_restarts, RESTART_GRACE)
+    _last_counts = Counter(counts) - _idle_kinds + Counter(entry[1] for entry in _restarts.values())
     return min(cap, configured if configured is not None else cap) - other, sum(counts.values()) - idle + len(_restarts)
 
 
-def restart_room(key: str) -> bool:
-    """May a claimed runner task continue now (an answer, notes, a resume)? Queued releases go first;
-    a continuation that has to wait holds back new board work until it got its turn. Call inside gate()."""
+def restart_room(key: str, name: str, per_kind: int) -> bool:
+    """May a claimed runner task of kind *name* continue now (an answer, notes, a resume)? Under the
+    host cap and under its kind's cap (*per_kind* processes, granted continuations included). Queued
+    releases go first. A continuation that has to wait holds back new work: of every kind (one host
+    slot) when the host is full, else of its own kind only, so it gets its turn once that kind frees.
+    Call inside gate()."""
+    # the claim asks again only once its last continuation ran (or did not start): an old grant of
+    # its own is not another process of its kind
+    _restarts.pop(key, None)
     try:
         cap, busy = _process_room()
     except Exception as exc:  # noqa: BLE001 — unknown occupancy: keep the claim, try next round
         _warn("restart", "halowebui-teams: cannot establish occupancy for a continuation (%s)", type(exc).__name__)
         return False
-    if busy + len(waiting()) < cap:
+    host = busy + len(waiting()) < cap
+    if host and _last_counts.get(name, 0) < per_kind:
         _pending.pop(key, None)
-        _restarts[key] = time.monotonic()
+        _restarts[key] = (time.monotonic(), name)
         return True
-    _pending[key] = time.monotonic()
+    _pending[key] = (time.monotonic(), name, not host)
     return False
 
 
@@ -510,14 +527,14 @@ def admit(name: str, tag: str, per_kind: int):
 
 
 @contextmanager
-def reserve(tag: str):
-    """Take the free slots for work that claims them itself outside gate() (Kanban's dispatch_once):
-    flocked lease files every other admission path counts. Yields how many were taken."""
+def reserve(tag: str, limit: int | None = None):
+    """Take the free slots (at most *limit*) for work that claims them itself outside gate() (Kanban's
+    dispatch_once): flocked lease files every other admission path counts. Yields how many were taken."""
     held = []
     try:
         with gate():
             free, _counts = room()
-            for index in range(max(0, free)):
+            for index in range(max(0, free if limit is None else min(free, limit))):
                 path = _home() / f"halo-admission.reserved.{tag}~{index}.lease"
                 handle = path.open("x")
                 fcntl.flock(handle, fcntl.LOCK_EX)

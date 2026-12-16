@@ -622,6 +622,8 @@ def apply_change(team_id: str, change_id: str, *, owner: Optional[str] = None, a
         if entry.get("status") != "ready":
             raise TeamError(409, "这个提案已经处理过了" if entry.get("status") in ("applied", "discarded") else "还没有可应用的变更")
         _check_open(team)
+        # before anything is touched: the proposal stays ready, to be applied once the fix is over
+        teams.refuse_during_release_fix(slug)
         proposal = entry.get("proposal") or {}
         snap = snapshot(team_id)
         current = {t["id"]: t for t in snap.get("tasks") or []}

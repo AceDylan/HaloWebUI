@@ -21,6 +21,7 @@ import shlex
 import subprocess
 import threading
 import time
+from contextlib import ExitStack
 from functools import partial
 from pathlib import Path
 from typing import Any, Callable, Optional
@@ -462,6 +463,12 @@ def _queue_note(waiting: bool) -> None:
         _set_step(slug, "review", "running", _releasing.detail)
 
 
+# An automatic release given up for this commit is not started again for it (tick_board's auto_key):
+# only new work (or a person) ships it.
+AUTO_GIVEN_UP = ("这次自动推送部署已放弃；同一提交不会再自动发布，需要时在「变更」里手动一键推送部署"
+                 "（之后有新改动并通过验收会照常自动发布）")
+
+
 def release_block(slug: str, team: dict, release_round: Any, requested_by: str) -> str:
     """Why a release may not go on now ('' when it may), against *team* as just read from disk.
     Every release: still the round it was started for, the branch not discarded. One started
@@ -478,7 +485,7 @@ def release_block(slug: str, team: dict, release_round: Any, requested_by: str) 
     if not team.get("auto_deploy"):
         return "自动推送部署已关闭，需要时可在「变更」里手动一键推送部署"
     if team.get("state") != "completed":
-        return "团队已不在完成状态，完成并通过验收后照常发布"
+        return "团队已不在完成状态，" + AUTO_GIVEN_UP
     return acceptance_block(slug, team)
 
 
@@ -494,10 +501,12 @@ def _go_on(slug: str) -> dict:
 
 
 def _run_runner(spec: Any, argv: list[str], workspace: str, timeout: int,
-                extra_env: Optional[dict] = None) -> subprocess.CompletedProcess:
+                extra_env: Optional[dict] = None, on_slot: Optional[Callable[[], None]] = None
+                ) -> subprocess.CompletedProcess:
     """One foreground runner run inside the pipeline: bounded by its own ``--timeout`` (so it never
     goes on editing after we gave up), no automatic continuation, no notice of its own. Options the
-    Claude CLI gets after ``--`` (a step's own model / effort) stay last."""
+    Claude CLI gets after ``--`` (a step's own model / effort) stay last. ``on_slot()``: once the slot
+    is there, instead of the plain _go_on (a fix registers itself with it)."""
     env = {**os.environ, "RUNNER_SUPPRESS_NOTIFY": "1", "RECLAUDE_AUTO_CONTINUE": "0", **(extra_env or {})}
     cut = argv.index("--") if "--" in argv else len(argv)
     full = [*argv[:cut], "--timeout", str(timeout), "--no-vault-archive", *argv[cut:]]
@@ -507,7 +516,9 @@ def _run_runner(spec: Any, argv: list[str], workspace: str, timeout: int,
     # Waiting for a slot has its own limit: `timeout` is only the run's.
     try:
         with capacity.release_slot(name, argv[argv.index("--run-id") + 1], on_wait=_queue_note):
-            if getattr(_releasing, "slug", ""):  # queued or not: the team may have moved on meanwhile
+            if on_slot:
+                on_slot()
+            elif getattr(_releasing, "slug", ""):  # queued or not: the team may have moved on meanwhile
                 _go_on(_releasing.slug)
             return subprocess.run(full, cwd=workspace, capture_output=True, text=True, timeout=timeout + 120, env=env)
     except subprocess.TimeoutExpired:
@@ -748,14 +759,25 @@ def _run_claude_fix(runner_name: str, workspace: str, review_text: str, round_nu
                             scratch=reclaude.TASK_DIR, tag=run_id)
     base = [spec.script_path, "run", "--cwd", workspace, "--task-file", str(task_file), "--run-id", run_id,
             *(["--max-turns", str(FIX_MAX_TURNS)] if spec.max_turns else [])]
-    proc = _run_runner(spec, args.command(base), workspace, FIX_TIMEOUT, args.env)
-    _data, text = _runner_files(spec, run_id)
-    if proc.returncode != 0:
-        why = "它有问题要你回答" if proc.returncode == 2 else f"exit {proc.returncode}"
-        raise projects.ProjectError(502, f"{runner_name} 没能修完审查问题（{why}），已暂停合并")
-    # On the team branch, so the next round reviews it.
-    projects.commit_all(workspace, f"[交付前独立审查修复 · 第 {round_num} 轮] {runner_name}"
-                                   + ({"backend": "（后端）", "frontend": "（前端）"}.get(side, "")))
+    from . import teams
+
+    slug = getattr(_releasing, "slug", "")
+    with ExitStack() as fixing:
+        # From the slot on (not while queued) until its commit, the fixer owns the team's worktree:
+        # the release still eligible and the team marked under teams._lock, so no plan change reopens
+        # it meanwhile (a reopen before this point stops the fix here instead).
+        on_slot = (lambda: fixing.enter_context(teams.release_fix(slug, lambda: _go_on(slug)))) if slug else None
+        proc = _run_runner(spec, args.command(base), workspace, FIX_TIMEOUT, args.env, on_slot=on_slot)
+        _data, text = _runner_files(spec, run_id)
+        if proc.returncode != 0:
+            why = "它有问题要你回答" if proc.returncode == 2 else f"exit {proc.returncode}"
+            raise projects.ProjectError(502, f"{runner_name} 没能修完审查问题（{why}），已暂停合并")
+        # On the team branch, so the next round reviews it; the release checked once more first.
+        with teams._lock:
+            if slug:
+                _go_on(slug)
+            projects.commit_all(workspace, f"[交付前独立审查修复 · 第 {round_num} 轮] {runner_name}"
+                                           + ({"backend": "（后端）", "frontend": "（前端）"}.get(side, "")))
     return _clean_output(text or proc.stdout or "", 1600)
 
 
@@ -806,8 +828,15 @@ def _run_codex_review(slug: str, team: dict, workspace: str, base_branch: str, p
     _update_deploy(slug, lambda d: d.update(audit={"reviewer": reviewer, "label": label, "rounds": max_rounds,
                                                    "split": audit["split"],
                                                    **({"settings": settings} if settings else {})}))
-    _go_on(slug)  # never commit a newer round's work in progress
-    projects.commit_all(workspace, f"[收尾] {team.get('title') or ''}")  # the review reads the committed diff
+    from . import teams
+
+    # The review reads the committed diff, and what it passes is what gets merged: steps still on a
+    # branch of their own come in and the rest is committed now (projects.merge then lands nothing
+    # new, or the release stops for a new review). Never a newer round's work in progress.
+    with teams._lock:
+        _go_on(slug)
+        projects._land_lanes(slug, read_team(slug) or team)
+        projects.commit_all(workspace, f"[收尾] {team.get('title') or ''}")
 
     goal = user_goal(team.get("goal") or "")
     sides = audit["split"] == "separate"
@@ -971,7 +1000,8 @@ def _merge_and_push(slug: str, team: dict, profile: dict, codex_review: bool) ->
             team = _go_on(slug) or team
             if reviewed:
                 _same_release(slug, team, workspace, reviewed)
-            merged = projects.merge(slug, team)
+            # a reviewed release merges exactly the commit the review passed (or stops for a new one)
+            merged = projects.merge(slug, team, **({"expect": reviewed} if reviewed else {}))
         sha = merged.get("sha") or ""
         _set_step(slug, "merge", "done", f"{merged.get('how') or 'merged'} · {sha[:8]}")
     _update_deploy(slug, lambda d: d.update({"sha": sha}))
@@ -1378,7 +1408,7 @@ def acceptance_block(slug: str, team: dict) -> str:
     tick_board starts an automatic release only through it; release_block checks it again later."""
     entry = team.get("conclusion") or {}
     if entry.get("status") not in ("ready", "failed"):
-        return "结论还没写好或已过期，已跳过自动推送部署；写好并通过验收后照常发布，也可在「变更」里手动一键推送部署"
+        return "结论还没写好或已过期，" + AUTO_GIVEN_UP
     acceptance = entry.get("acceptance") or {}
     if acceptance.get("status") == "checking":
         return "负责人正在重新验收，已跳过自动推送部署；验收后可在「变更」里手动一键推送部署"

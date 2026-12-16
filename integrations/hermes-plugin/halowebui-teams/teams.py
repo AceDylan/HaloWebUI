@@ -9,6 +9,7 @@ import os
 import re
 import threading
 import time
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Optional
 
@@ -167,6 +168,38 @@ def add_board_task(conn: Any, slug: str, team: dict, task: dict, member: dict, *
     if member.get("on_fail") == "pause":
         entry["on_fail"] = "pause"
     return task_id, entry
+
+
+# Teams whose release review findings a fixer is changing in the team's worktree right now
+# (deploy._run_claude_fix, from its _go_on until its commit). A plan change may not reopen such a
+# team meanwhile (lead.apply_change refuses before it touches anything). Guarded by _lock; process
+# memory only: the fix's release thread, which commits, ends with this process.
+_release_fixing: dict[str, int] = {}
+RELEASE_FIXING = "发布审查的自动修复正在改这个项目，等它结束（通常几分钟）再追加"
+
+
+@contextmanager
+def release_fix(slug: str, check):
+    """Register a release fix of *slug* for the block: *check()* (deploy._go_on) and the registration
+    under _lock, so no reopen comes between them; withdrawn when the block ends, however."""
+    with _lock:
+        check()
+        _release_fixing[slug] = _release_fixing.get(slug, 0) + 1
+    try:
+        yield
+    finally:
+        with _lock:
+            left = _release_fixing.get(slug, 1) - 1
+            if left > 0:
+                _release_fixing[slug] = left
+            else:
+                _release_fixing.pop(slug, None)
+
+
+def refuse_during_release_fix(slug: str) -> None:
+    """Call under _lock before reopening a team for more work."""
+    if _release_fixing.get(slug):
+        raise TeamError(409, RELEASE_FIXING)
 
 
 def reopen(rec: dict, stamp: int) -> None:
@@ -609,6 +642,39 @@ def _nudge_lock(slug: str) -> threading.Lock:
         return _nudge_locks.setdefault(slug, threading.Lock())
 
 
+LOCK_PROBE_SECONDS = 1.0  # how long a nudge waits for the board's write lock before skipping the round
+
+
+def _dispatchable(slug: str) -> Optional[int]:
+    """Before slots are reserved for Kanban's dispatch_once: try the board's write lock for about a
+    second on a short connection of its own (BEGIN IMMEDIATE, then ROLLBACK; dispatch_once keeps
+    Hermes' long wait so its write-back after a start does not fail), and count the Hermes work it
+    could start (rows ready, or waiting for their parents). None: the lock is taken (or the file
+    unreadable) — skip this round, the next one tries again."""
+    import sqlite3
+    from contextlib import closing
+
+    try:
+        path = kb().kanban_db_path(board=slug)
+        if not path.exists() or path.stat().st_size == 0:
+            return 0
+        with closing(sqlite3.connect(str(path), timeout=LOCK_PROBE_SECONDS, isolation_level=None)) as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                marks = ",".join("?" * len(RUNNER_EXECUTORS))
+                return int(conn.execute(
+                    "SELECT COUNT(*) FROM tasks WHERE status IN ('ready', 'todo') AND claim_lock IS NULL "
+                    f"AND (assignee IS NULL OR assignee NOT IN ({marks}))", RUNNER_EXECUTORS).fetchone()[0])
+            finally:
+                conn.execute("ROLLBACK")
+    except (OSError, ValueError, sqlite3.Error) as exc:
+        if "no such table" in str(exc):
+            return 0
+        logger.info("halowebui-teams: board %s busy or unreadable (%s), dispatch nudge skipped this round",
+                    slug, type(exc).__name__)
+        return None
+
+
 def nudge_dispatch(slug: str) -> None:
     """Run one dispatcher tick for *slug* now instead of waiting for the gateway's next one
     (60 s). Same settings and the same per-board lock as the gateway's tick. Best effort;
@@ -625,11 +691,17 @@ def nudge_dispatch(slug: str) -> None:
         reroute_native_work(slug, team)
         from . import capacity
 
+        # A board whose write lock is held would keep its reservation for as long as SQLite waits
+        # (other projects, releases and the studio would see no room): skip it this round. A board
+        # with nothing to start reserves nothing (dispatch_once still reclaims and promotes).
+        startable = _dispatchable(slug)
+        if startable is None:
+            return
         # The host-wide gate only for the inventory: the free slots are reserved (lease files every
         # admission path counts) while Kanban claims and spawns on its own outside the gate, at most
         # max_spawn (= the reservation) new workers. A pause takes this board's nudge lock, so none
         # starts after it returned.
-        with capacity.reserve(f"{slug}-{os.getpid()}-{threading.get_ident()}") as free, \
+        with capacity.reserve(f"{slug}-{os.getpid()}-{threading.get_ident()}", startable) as free, \
                 _nudge_lock(slug), board_conn(slug) as conn:
             fresh = read_team(slug)
             if not fresh or fresh.get("archived") or fresh.get("state") in ("stopped", "paused"):

@@ -453,8 +453,10 @@ def _land_lanes(slug: str, team: dict) -> None:
         lanes.land_leftovers(slug, team, strict=True)
 
 
-def merge(slug: str, team: dict) -> dict:
-    """Merge the team's branch into the base branch of the user's checkout (explicit action)."""
+def merge(slug: str, team: dict, expect: Optional[str] = None) -> dict:
+    """Merge the team's branch into the base branch of the user's checkout (explicit action).
+    *expect*: the full SHA a review passed — after the leftovers landed and the rest was committed
+    the branch must still be exactly that commit (409: review again), and that commit is merged."""
     project = team.get("project") or {}
     repo, branch, base_branch = project.get("path"), project.get("branch"), project.get("base_branch")
     if not repo or not branch:
@@ -465,19 +467,26 @@ def merge(slug: str, team: dict) -> dict:
     _land_lanes(slug, team)
     if os.path.isdir(workspace):
         commit_all(workspace, f"[收尾] {team.get('title') or ''}")
+    target = branch
+    if expect:
+        tip = git(repo, "rev-parse", "-q", "--verify", f"refs/heads/{branch}^{{commit}}", timeout=10).stdout.strip()
+        if tip != expect:
+            raise ProjectError(409, "审查之后团队分支又有了新内容（并行分支合入或收尾提交），这次发布不再合并；"
+                                    "请重新推送部署让新改动经过审查")
+        target = expect  # the reviewed commit itself, not whatever the branch name points at by then
     current = git(repo, "rev-parse", "--abbrev-ref", "HEAD", timeout=10).stdout.strip()
     if current == base_branch:
         if git(repo, "status", "--porcelain", "--untracked-files=no", timeout=20).stdout.strip():
             raise ProjectError(409, f"{repo} 里有未提交的改动，先提交或暂存再合并")
-        in_the_way = _untracked_in_the_way(repo, base_branch, branch)
+        in_the_way = _untracked_in_the_way(repo, base_branch, target)
         if in_the_way:
             raise ProjectError(409, f"{repo} 里有 {len(in_the_way)} 个没被 git 跟踪的文件和团队新增的文件同名，合并会覆盖它们："
                                + "、".join(in_the_way[:8]) + ("…" if len(in_the_way) > 8 else "") + "。先移走或删掉再合并")
-        result = git(repo, "merge", "--ff-only", branch)
+        result = git(repo, "merge", "--ff-only", target)
         how = "fast-forward"
         if result.returncode != 0:
             result = git(repo, "-c", f"user.name={AUTHOR[0]}", "-c", f"user.email={AUTHOR[1]}", "merge", "--no-ff",
-                         "--no-edit", "-m", f"Merge {branch}: {team.get('title') or ''}", branch)
+                         "--no-edit", "-m", f"Merge {branch}: {team.get('title') or ''}", target)
             how = "merge"
             if result.returncode != 0:
                 detail = (result.stdout or result.stderr).strip()[-300:]
@@ -489,9 +498,9 @@ def merge(slug: str, team: dict) -> dict:
         checked_out = git(repo, "worktree", "list", "--porcelain", timeout=10).stdout
         if f"branch refs/heads/{base_branch}\n" in checked_out + "\n":
             raise ProjectError(409, f"{base_branch} 正在别的工作区里检出，请在那里合并 {branch}")
-        if git(repo, "merge-base", "--is-ancestor", base_branch, branch, timeout=20).returncode != 0:
+        if git(repo, "merge-base", "--is-ancestor", base_branch, target, timeout=20).returncode != 0:
             raise ProjectError(409, f"{base_branch} 之后有了新提交，不能直接快进；请在你的工作区合并 {branch}")
-        new = git(repo, "rev-parse", branch, timeout=10).stdout.strip()
+        new = git(repo, "rev-parse", f"{target}^{{commit}}", timeout=10).stdout.strip()
         old = git(repo, "rev-parse", base_branch, timeout=10).stdout.strip()
         git(repo, "update-ref", f"refs/heads/{base_branch}", new, old, check=True)
         how = "fast-forward"

@@ -55,7 +55,7 @@ import time
 import urllib.error
 import urllib.request
 
-SCRIPT_VERSION = "2026-12-09.1"
+SCRIPT_VERSION = "2026-12-16.1"
 CONFIG_FILE = "/root/.hermes/reclaude-runner.env"
 REQUIRED_CONFIG_KEYS = ("HALOWEBUI_NOTIFY_URL", "HALOWEBUI_NOTIFY_TOKEN")
 STATE_DB = "/root/.hermes/state.db"
@@ -940,11 +940,12 @@ def wait_for_cron_delivery(job_id, db_path, timeout=None):
         time.sleep(LAUNCH_REPLY_POLL_SECONDS)
 
 
-def deliver_to_chat(platform, chat_id, session_id, run_dir, digest, notice):
+def deliver_to_chat(platform, chat_id, session_id, run_dir, digest, notice, run=()):
     """Send *digest* to the chat through runner-deliver.py; record *notice* in its session.
 
     Returns the helper's JSON result (``success`` True/False). A send is never repeated
-    once the helper exited 0, even if its output cannot be parsed.
+    once the helper exited 0, even if its output cannot be parsed. *run* (agent, run id,
+    status): the helper puts the report's buttons under it.
     """
     message_file = os.path.join(run_dir, "delivery.md")
     notice_file = os.path.join(run_dir, "delivery-notice.md")
@@ -959,6 +960,8 @@ def deliver_to_chat(platform, chat_id, session_id, run_dir, digest, notice):
         "--thread-id", os.environ.get("HERMES_SESSION_THREAD_ID", ""),
         "--message-file", message_file, "--mirror-file", notice_file,
     ]
+    if run:
+        command += ["--run-dir", run_dir, "--run-agent", run[0], "--run-id", run[1], "--run-status", run[2]]
     try:
         proc = subprocess.run(command, capture_output=True, text=True, timeout=DELIVER_TIMEOUT_SECONDS)
     except (OSError, subprocess.SubprocessError) as exc:
@@ -1168,7 +1171,8 @@ def deliver_direct(args, record, save, platform, chat_id, session_id, agent_sess
     attempt = 0
     while True:
         attempt += 1
-        result = deliver_to_chat(platform, chat_id, session_id, args.run_dir, digest, notice)
+        result = deliver_to_chat(platform, chat_id, session_id, args.run_dir, digest, notice,
+                                 run=(args.agent, args.run_id, args.status))
         if result.get("success"):
             record["delivered_at"] = datetime.datetime.now().isoformat(timespec="seconds")
             for key in ("message_id", "mirrored", "mirror_target"):

@@ -13,6 +13,7 @@ from typing import Any, Dict, Optional
 from starlette.responses import JSONResponse, StreamingResponse
 
 from open_webui.env import SRC_LOG_LEVELS
+from open_webui.utils.upstream_stream import release_upstream_stream
 
 log = logging.getLogger(__name__)
 log.setLevel(SRC_LOG_LEVELS["MODELS"])
@@ -247,11 +248,17 @@ async def _extract_message(response: Any) -> Optional[dict]:
 
     if isinstance(response, StreamingResponse):
         # Collect streaming chunks and rebuild the message
+        # Read here, the response is never served, so its BackgroundTask (closing the
+        # aiohttp response and session) is run by hand however the reading ends.
         chunks = []
-        async for chunk in response.body_iterator:
-            if isinstance(chunk, bytes):
-                chunk = chunk.decode("utf-8")
-            chunks.append(chunk)
+        body = response.body_iterator
+        try:
+            async for chunk in body:
+                if isinstance(chunk, bytes):
+                    chunk = chunk.decode("utf-8")
+                chunks.append(chunk)
+        finally:
+            await release_upstream_stream(response, body)
 
         full = "".join(chunks)
         text_parts = []

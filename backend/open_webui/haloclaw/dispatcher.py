@@ -25,6 +25,7 @@ from open_webui.haloclaw.tool_executor import DispatcherResult
 from open_webui.haloclaw.thinking import resolve_default_thinking
 from open_webui.env import SRC_LOG_LEVELS
 from open_webui.models.users import UserModel, Users
+from open_webui.utils.upstream_stream import release_upstream_stream
 
 log = logging.getLogger(__name__)
 log.setLevel(SRC_LOG_LEVELS["MODELS"])
@@ -383,12 +384,17 @@ async def _extract_response_text(response) -> Optional[str]:
             return None
 
     if isinstance(response, StreamingResponse):
-        # Collect streaming chunks
+        # Collect streaming chunks. Read here, the response is never served, so its
+        # BackgroundTask (closing the aiohttp response and session) is run by hand.
         chunks = []
-        async for chunk in response.body_iterator:
-            if isinstance(chunk, bytes):
-                chunk = chunk.decode("utf-8")
-            chunks.append(chunk)
+        body = response.body_iterator
+        try:
+            async for chunk in body:
+                if isinstance(chunk, bytes):
+                    chunk = chunk.decode("utf-8")
+                chunks.append(chunk)
+        finally:
+            await release_upstream_stream(response, body)
 
         full = "".join(chunks)
         # SSE format: each line starts with "data: "

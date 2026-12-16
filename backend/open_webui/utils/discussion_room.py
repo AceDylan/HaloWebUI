@@ -39,6 +39,7 @@ from open_webui.utils.local_inspect import inspect_block, inspect_tail, may_insp
 from open_webui.utils.mode_chats import native_search_failed, sources_from_docs
 from open_webui.utils.mode_illustrate import picture_summary
 from open_webui.utils.model_identity import resolve_model_from_lookup
+from open_webui.utils.upstream_stream import release_upstream_stream
 
 log = logging.getLogger(__name__)
 log.setLevel(SRC_LOG_LEVELS.get("MAIN", GLOBAL_LOG_LEVEL))
@@ -1222,28 +1223,6 @@ def _error_text(payload: Any) -> Optional[str]:
     if isinstance(detail, str) and detail.strip() and not payload.get("choices"):
         return detail.strip()
     return None
-
-
-async def release_upstream_stream(response: Any, body: Any = None) -> None:
-    """Close what a streamed completion read outside of a served response still holds:
-    the body iterator (its own generators stop now) and the response's BackgroundTask
-    (the provider route's aiohttp response and session), run once. Failures are only
-    logged; a cancellation is not swallowed, but the BackgroundTask still runs first."""
-    try:
-        aclose = getattr(body, "aclose", None)
-        if aclose is not None:
-            try:
-                await aclose()
-            except Exception as e:  # best effort, never mask the cause
-                log.debug("upstream stream close failed: %s", e)
-    finally:
-        background = getattr(response, "background", None)
-        if background is not None:
-            response.background = None
-            try:
-                await background()
-            except Exception as e:
-                log.debug("upstream stream release failed: %s", e)
 
 
 async def iterate_completion(response: Any, status_code: Optional[int] = None):

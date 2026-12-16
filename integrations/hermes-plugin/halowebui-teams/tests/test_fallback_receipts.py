@@ -234,6 +234,7 @@ def quota_board(tmp_path, monkeypatch):
     monkeypatch.setattr(review_loop, "tick_board", lambda *_: None)
     monkeypatch.setattr(reclaude, "_host_cap", lambda: None)
     monkeypatch.setattr(reclaude.capacity, "limits", lambda: (2, {}))
+    monkeypatch.setattr(reclaude.capacity, "write_probe", lambda *_a, **_kw: True)  # no hermes_cli in CI
     monkeypatch.setattr(reclaude, "_wait_too_long", lambda _: True)
     monkeypatch.setattr(fallback.runners, "mark_down", Mock())
     def launch(rn, slug, c, team, tid, **kw):

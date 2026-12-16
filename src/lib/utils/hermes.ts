@@ -301,8 +301,29 @@ export const findHermesContinuation = (history: ChatHistoryLike): HermesContinua
  */
 export type HermesQuickReply = { label: string; text: string; release?: boolean };
 
-// The report leaves something for the person to pick up: a recommendation or work not done.
-const REPORT_NEXT_STEP_RE = /推荐|建议|可以考虑|下一步|剩余|还没做|未部署|未推送|要做的话/;
+// Does the report leave something for the person to pick up (a recommendation, work not done, a
+// choice for them)? Same rule as Hermes gateway/runner_buttons.py (has_next_step) — keep the
+// three patterns and the steps below identical on both sides:
+// 1. drop everything from "**Obsidian 归档" on (the receipt the runner appends);
+// 2. line by line, skip lines matching FOOT (quota / usage / links footers);
+// 3. remove PAST matches (advice already followed, "剩余：无", quoted or `code` text), then any
+//    PEND match left in the line means a next step.
+const REPORT_FOOT_RE = /额度|quota|用量|🌐|https?:\/\//i;
+const REPORT_PEND_RE =
+	/可以考虑|下一步|还没做|还没有做|未部署|未推送|没部署|没推送|待部署|待推送|要做的话|想做的话|回一句|回「|如果同意|待你决定|需要你(?:决定|拍板|来做)|尚未修改|(?:这次|本次)没(?:有)?改(?:代码|任何)|(?:剩余|剩下|遗留)(?:的)?(?:工作|事项|任务|问题|步骤|\s*[:：*])|推荐|建议/;
+const REPORT_PAST_RE =
+	/(?:上次|上一轮|上轮|之前|此前|原先|原来)[^，。；]{0,12}(?:建议|推荐)|(?:建议|推荐)(?:已|都已|均已)|按(?:你|我|上次)?(?:的)?(?:推荐|建议)|(?:剩余|剩下|遗留|风险)[^，。；]{0,6}[:：]?\**\s*(?:无|没有)|(?:没有|无|不再|没)[^，。；]{0,8}(?:建议|推荐|剩余|遗留|下一步)|「[^」]*(?:推荐|建议|下一步)[^」]*」|`[^`]*`/g;
+// The line breaks Python's str.splitlines() splits on, so both sides see the same lines.
+const LINE_BREAK_RE = /\r\n|[\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029]/;
+
+export const reportHasNextStep = (text: string): boolean =>
+	text
+		.split('**Obsidian 归档')[0]
+		.split(LINE_BREAK_RE)
+		.some(
+			(line) => !REPORT_FOOT_RE.test(line) && REPORT_PEND_RE.test(line.replace(REPORT_PAST_RE, ''))
+		);
+
 // A codex review's report line ("✅ codex 运行 <id> · 审计通过"): a verdict, nothing to carry out.
 const CODEX_AUDIT_RE = /·\s*审计(?:通过|发现问题|受阻|结果待核验)/;
 // "⏳ … 额度用完，暂停中，约 21:00 自动接着跑（不用管）": the run goes on by itself.
@@ -339,7 +360,7 @@ export const hermesQuickReplies = (
 		) {
 			return [];
 		}
-		if (status === 'success' && !REPORT_NEXT_STEP_RE.test(`${reportText}\n${noticeDigest}`)) {
+		if (status === 'success' && !reportHasNextStep(reportText) && !reportHasNextStep(noticeDigest)) {
 			return [];
 		}
 		return [

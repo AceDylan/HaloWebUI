@@ -22,6 +22,7 @@ import {
 	modeOptionsForRequest,
 	findHermesContinuation,
 	hermesQuickReplies,
+	reportHasNextStep,
 	hermesDispatchToRestore,
 	hermesOptionsForMessage,
 	hermesOptionsForReply,
@@ -770,6 +771,43 @@ describe('接着上次: a follow-up goes back to the run whose report ends the c
 		stored.messages.report.content = '建议部署';
 		expect(replies(stored)).toEqual([]);
 		expect(replies({ ...withReport('建议部署'), currentId: 'launch' })).toEqual([]);
+	});
+
+	// Same cases as Hermes gateway/runner_buttons.py (has_next_step): both sides keep one rule, so a
+	// change here goes there too.
+	it('offers 按推荐做 only when the report leaves something to pick up', () => {
+		for (const text of [
+			'建议先修侧栏搜索',
+			'这次没有改任何配置。要我改第 1 条的话，回一句就行',
+			'- **剩余**：QQ 端还没适配',
+			'已提交，未推送',
+			'如果同意就回「做」，我按这个顺序改',
+			'- **待你决定**：听完告诉我选哪个'
+		]) {
+			expect(reportHasNextStep(text), text).toBe(true);
+		}
+		for (const text of [
+			'都做完并上线了',
+			'按上次的推荐，`conclusion.py` 没有改。',
+			'已经按建议改好并上线',
+			'**ark 渠道不用再调**：上次我建议把它排到最后',
+			'- **剩余风险**：真机没看过',
+			'- **剩余**：无',
+			'没有遗留问题，也没有其他建议',
+			'**官方 Claude 额度**：5 小时 剩余 **84%**',
+			'全部完成。\n\n**Obsidian 归档（项目/HaloWebUI）**\n建议以后定期复查'
+		]) {
+			expect(reportHasNextStep(text), text).toBe(false);
+		}
+	});
+
+	it('judges the report and the notice digest each on its own', () => {
+		const history = chat();
+		history.messages.report.content = '都做完并上线了';
+		const replies = () => hermesQuickReplies(findHermesContinuation(history), history).length;
+		expect(replies()).toBe(0);
+		history.messages.notice.content += '\n（下面的报告已由 runner 直接发给用户）\n\n✅ 已完成\n\n已提交，未推送';
+		expect(replies()).toBe(2);
 	});
 
 	it('keeps the resolved choice on the message, never in the chat', () => {

@@ -11,7 +11,7 @@ type SeatModel = {
 };
 
 /** Text models only: not Hermes (an agent: minutes per turn, writes its own memory), not image
- * models, not Jev (it judges, it does not write), not hidden or arena entries. */
+ * models, not judgment models (Jev / Gemini Decision judge, they do not write), not hidden or arena entries. */
 export const canJoinDiscussion = (
 	model: SeatModel | null | undefined,
 	hermesModelIds?: readonly string[] | null

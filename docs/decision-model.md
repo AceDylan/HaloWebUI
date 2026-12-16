@@ -5,7 +5,7 @@
 ## 设置
 
 - 存在服务器上的用户设置 `settings.decision_model = {model, updated_at}`（`model` 是带连接归属的选择 ID，同名模型在不同连接下互不混淆）；按用户隔离，换设备、刷新、重新登录都保留。`POST /api/v1/decision-model/ {model: null}` 清空 = 恢复默认。
-- 候选：用户能用的文字基础模型（与工作台的 bases 相同）和 Jev 类判断模型（`is_system_one_entry` 的基础模型）；保存时校验在候选里。设置的模型后来被删、停用或失去权限时，设置页提示「已不可用」，各模块按原逻辑决定。
+- 候选：用户能用的文字基础模型（与工作台的 bases 相同）和判断模型 Jev、Gemini Decision（`is_system_one_entry` 的基础模型）；保存时校验在候选里。设置的模型后来被删、停用或失去权限时，设置页提示「已不可用」，各模块按原逻辑决定。
 - 每次决策都从数据库读当前设置（`decision_model.current`），改了或清空后，下一次新发起的决策就用新配置。
 
 ## 协议
@@ -13,6 +13,7 @@
 所有模块用同一种请求：Jev（TypeSafe System One）的 `{state, questions}`，题型 choice / score / noul，选项由各模块从自己的候选集合构造（键都是短 ID，映射回模型/助手/执行器）。
 
 - Jev 模型：经 OpenAI 路由的 Jev 钩子，用该连接自己的 URL 和密钥直接 `POST …/systemone`，返回原始 `answers`（`metadata.systemone_request`）。在 `metadata.task` 分支和 gpt-chat 拟题之前处理，不渲染 Markdown 表格，也不改用其他模型。
+- Gemini Decision（`gemini-decision`、`-1`、`-2`）：经 Gemini 路由的同一钩子 `POST {连接}/v1beta/decisions`（头 `x-goog-api-key`，鉴权方式与密钥轮换同聊天请求），`state` 转成 `input`，noul 的 `{true, false}` 转成 `{true_description, false_description}`，用量 `total_input_tokens` / `total_output_tokens` 记为输入 / 输出。它只能放在 Gemini 类型连接里，放在 OpenAI 类型连接时请求直接报 400 提示改连接。聊天里选它与 Jev 同一流程（`utils/system_one.py` 的 `Adapter`），标题写「Gemini Decision 的判断」；Google 安全拦截（400，`error.code` 为 safety 等）直接告诉用户，不再重新拟题。判断模型不同步为 Hermes 聊天模型（`hermes_model_sync`）。
 - 其他文字模型：同一请求加一段协议说明，按 Jev 的答案格式回 JSON（可附一句中文理由）。
 - 结果先过 `check_answers`（选项之外、缺题、越界一律不用），再映射成该模块原有规划器的 JSON，走原有校验（权限、能力、候选范围、数量上限、只分析、联网开关、协作审批）。
 - 超过 8 题拆成多个请求并发；决策过程中再请求决策会被拒绝（防递归）。

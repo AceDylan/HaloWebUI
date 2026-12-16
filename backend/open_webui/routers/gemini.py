@@ -49,6 +49,7 @@ from open_webui.utils.payload import (
     merge_additive_payload_fields,
 )
 from open_webui.utils.chat_image_refs import resolve_chat_image_url_to_bytes
+from open_webui.utils import system_one
 from open_webui.utils.error_handling import build_error_detail
 from open_webui.utils.native_web_search import (
     build_native_web_search_support,
@@ -1743,6 +1744,53 @@ async def health_check_connection(
     )
 
 
+def _decisions_poster(request: Request, url: str, key: str, api_config: dict, idx: Optional[int], model: str):
+    """POST to the connection's Decisions endpoint the way chat requests go: each pooled key in
+    turn (when the pool's retry rules allow), each auth form of a key (header, then ?key=) on
+    401/403."""
+    endpoint = system_one.GEMINI_DECISION.endpoint(url)
+    ua_config = get_user_agent_config(request)
+    key_attempts = get_api_key_attempts(
+        provider="gemini",
+        connection_key=_get_gemini_connection_key(api_config, idx),
+        api_config=api_config,
+        fallback_key=key or "",
+    )
+
+    async def post(body: dict) -> dict:
+        error: Optional[system_one.SystemOneError] = None
+        for key_attempt_idx, key_attempt in enumerate(key_attempts):
+            attempts = _auth_attempts(endpoint, key_attempt.key, api_config, model_id=model, ua_config=ua_config)
+            for attempt_idx, (attempt_url, headers) in enumerate(attempts):
+                try:
+                    return await system_one.post_system_one(
+                        attempt_url, headers, body, adapter=system_one.GEMINI_DECISION
+                    )
+                except system_one.SystemOneError as exc:
+                    error = exc
+                    if exc.status in (401, 403) and attempt_idx + 1 < len(attempts):
+                        continue
+                    break
+            if (
+                error is not None
+                and not error.blocked
+                and key_attempt_idx + 1 < len(key_attempts)
+                and should_retry_api_key(api_config, status_code=error.status, body=error.body)
+            ):
+                log.warning(
+                    "[GEMINI KEY RETRY] decisions status=%s key_label=%s next=%s/%s",
+                    error.status,
+                    key_attempt.safe_label,
+                    key_attempt_idx + 2,
+                    len(key_attempts),
+                )
+                continue
+            break
+        raise error or system_one.SystemOneError("Gemini Decision 没有可用的 API Key")
+
+    return post
+
+
 @router.post("/chat/completions")
 async def generate_chat_completion(
     request: Request,
@@ -1841,6 +1889,20 @@ async def generate_chat_completion(
     if api_config.get("_resolved_model_id"):
         form_data["model"] = api_config["_resolved_model_id"]
         model_id = form_data["model"]
+
+    # Gemini Decision has no generateContent, only the Decisions API: it runs Jev's flow
+    # (utils/system_one.py) — gpt-chat drafts typed questions, /v1beta/decisions answers them.
+    decision_model = _strip_gemini_model_prefix(model_id, api_config)
+    if system_one.is_gemini_decision_model(decision_model):
+        return await system_one.chat_completion(
+            request,
+            user,
+            form_data=form_data,
+            model=decision_model,
+            url=url,
+            metadata=metadata,
+            post=_decisions_poster(request, url, key, api_config, idx, decision_model),
+        )
 
     # Convert OpenAI format to Gemini format
     messages = form_data.get("messages", [])

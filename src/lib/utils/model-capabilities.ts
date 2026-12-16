@@ -239,10 +239,12 @@ function inferImageGen(id: string): boolean {
 	return imageGenPatterns.some((p) => id.includes(p));
 }
 
-/** Jev (TypeSafe System One): answers typed judgment questions, never writes text. Matches
- * jev-latest, 94dae559.jev-latest, modelref::…::jev-latest, typesafe/jev-1.14 — not jevons-*. */
+/** Judgment models — Jev (TypeSafe System One) and Gemini Decision (Google's Decisions API):
+ * they answer typed judgment questions, never write text. Matches jev-latest, 94dae559.jev-latest,
+ * modelref::…::jev-latest, typesafe/jev-1.14, gemini-decision(-1/-2), models/gemini-decision-2 —
+ * not jevons-* or gemini-decisionx. Same rule as backend utils/system_one.py. */
 export const isJudgeOnlyModel = (modelId: unknown): boolean =>
-	/(?:^|[/.:])jev(?:$|[-_.:@])/i.test(`${modelId ?? ''}`);
+	/(?:^|[/.:])(?:jev|gemini-decision)(?:$|[-_.:@])/i.test(`${modelId ?? ''}`);
 
 export function isDedicatedImageGenerationModel(modelId: string): boolean {
 	const id = modelId.toLowerCase().split('/').pop() ?? modelId.toLowerCase();

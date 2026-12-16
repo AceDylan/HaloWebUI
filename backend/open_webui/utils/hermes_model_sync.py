@@ -13,7 +13,9 @@ Triggers (admin-only, non-blocking, never fail the save):
   - Saving the admin's 默认生图模型 (``routers/image_default_model.py``)
 
 Image models are not chat models: they point Hermes' image engines (``image_gen.openai`` for
-gpt-image, ``image_gen.google``) at the same connection, model and key instead.
+gpt-image, ``image_gen.google``) at the same connection, model and key instead. Judgment models
+(Jev, Gemini Decision) only answer typed questions and are not synced at all; one synced before
+is removed from Hermes on the next sync like any model that left HaloWebUI.
 
 If Hermes is unreachable during an auto-sync, the state is recorded as
 ``pending: true`` in ``HERMES_MODEL_SYNC_STATE``.  Recovery runs automatically
@@ -41,6 +43,7 @@ from open_webui.utils.headers import (
 from open_webui.utils.hermes_agent import HERMES_AGENT_BASE_URL, is_hermes_agent_model
 from open_webui.utils.hermes_sessions import _MODEL_OPTIONS_CACHE, HermesSessionsError
 from open_webui.utils.model_identity import build_selection_id, parse_selection_id
+from open_webui.utils.system_one import is_system_one_model
 from open_webui.utils.task import is_dedicated_image_generation_model
 from open_webui.utils.user_connections import (
     CONNECTION_PROVIDER_SPECS,
@@ -458,7 +461,7 @@ def build_sync_payload(
 
             api_key = _connection_api_key(cfg, keys, idx)
             for model_id in model_ids:
-                if is_hermes_agent_model(model_id):
+                if is_hermes_agent_model(model_id) or is_system_one_model(model_id, url):
                     continue
                 is_image = is_dedicated_image_generation_model(
                     {"id": model_id, "model_id": model_id, "original_id": model_id, "name": model_id}

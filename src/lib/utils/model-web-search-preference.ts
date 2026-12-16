@@ -19,13 +19,14 @@ export const getModelBuiltinWebSearchPreference = (
 	return typeof value === 'boolean' ? value : null;
 };
 
-// Jev judges the message itself: search results would only bury the material it judges.
+// Judgment models (Jev, Gemini Decision) judge the message itself: search results would only
+// bury the material they judge.
 const isJevChatModel = (model: unknown): boolean =>
 	chatModelIdCandidates(model as any).some(isJudgeOnlyModel);
 
 /**
  * The model's explicit ENABLE_WEB_SEARCH_TOOL takes precedence. gpt-image only
- * draws and Jev only judges, so neither searches. Hermes uses its own tools
+ * draws and judgment models (Jev, Gemini Decision) only judge, so neither searches. Hermes uses its own tools
  * unless Smart Search is selected for Halo's shared search path.
  */
 export const getModelWebSearchPreference = (

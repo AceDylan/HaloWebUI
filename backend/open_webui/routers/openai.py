@@ -2985,8 +2985,11 @@ async def generate_chat_completion(
     current_key_attempt = key_attempts[key_attempt_idx]
 
     # Jev (TypeSafe System One) judges typed questions instead of writing text: gpt-chat drafts
-    # the questions, /systemone answers them, the answers come back as a table.
-    if system_one.is_system_one_model(payload.get("model"), url):
+    # the questions, /systemone answers them, the answers come back as a table. Gemini Decision
+    # runs the same way but only on a Gemini connection (routers/gemini.py): it has no chat API.
+    if system_one.is_gemini_decision_model(payload.get("model")):
+        raise HTTPException(status_code=400, detail=system_one.OPENAI_CONNECTION_HINT)
+    if system_one.is_jev_model(payload.get("model"), url):
         return await system_one.chat_completion(
             request,
             user,

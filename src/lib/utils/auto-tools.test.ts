@@ -165,7 +165,7 @@ describe('resolveAutoToolIds', () => {
 		expect(resolveAutoToolIds({ ...defaults, model })).toEqual([canonicalVault.id, 'calculator']);
 	});
 
-	it.each(['hermes-agent', 'gpt-image', 'sora-2', 'jev-latest'])(
+	it.each(['hermes-agent', 'gpt-image', 'sora-2', 'jev-latest', 'gemini-decision-2'])(
 		'removes the automatic Vault selection when switching to %j',
 		(id) => {
 			const model = { id, info: { meta: { toolIds: ['calculator'] } } };

@@ -336,3 +336,23 @@ def test_google_aliases_are_synced_to_the_right_engines(monkeypatch):
     assert "gemini-flash" in [m["model_id"] for m in payload["models"]]
     assert "gemini-image" not in [m["model_id"] for m in payload["models"]]
     assert "gemini-image" in [m["model_id"] for m in payload["image_models"]]
+
+
+def test_judgment_models_are_not_synced_as_hermes_chat_models(monkeypatch):
+    connections = _sample_connections()
+    connections["gemini"]["GEMINI_API_CONFIGS"]["1"]["model_ids"] = [
+        "gemini-flash",
+        "gemini-decision",
+        "gemini-decision-2",
+        "gemini-image",
+    ]
+    connections["openai"]["OPENAI_API_CONFIGS"]["1"]["model_ids"] = ["deepseek-chat", "jev-latest"]
+    admin = _admin_user(connections)
+    monkeypatch.setattr(hms, "_fresh_admin_user", lambda _req, u: u)
+    monkeypatch.setattr(hms, "_load_base_model_overrides", lambda: ({}, {}))
+    payload = hms.build_sync_payload(_fake_request(), admin)
+    chat = [m["model_id"] for m in payload["models"]]
+    image = [m["model_id"] for m in payload["image_models"]]
+    assert "gemini-flash" in chat and "deepseek-chat" in chat
+    for judge in ("gemini-decision", "gemini-decision-2", "jev-latest"):
+        assert judge not in chat and judge not in image

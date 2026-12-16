@@ -3,8 +3,31 @@ import { describe, expect, it } from 'vitest';
 import {
 	inferModelCapabilities,
 	isDedicatedImageGenerationModel,
+	isJudgeOnlyModel,
 	isVideoGenerationModel
 } from './model-capabilities';
+
+describe('judgment models', () => {
+	it.each([
+		'jev-latest',
+		'94dae559.jev-latest',
+		'modelref::openai::personal::id:94dae559::jev-latest',
+		'gemini-decision',
+		'gemini-decision-1',
+		'17d19850.gemini-decision-2',
+		'models/gemini-decision-2',
+		'modelref::gemini::personal::id:17d19850::gemini-decision'
+	])('recognizes %j', (id) => {
+		expect(isJudgeOnlyModel(id)).toBe(true);
+	});
+
+	it.each(['jevons-7b', 'gemini-decisionx', 'gemini-chat', 'gemini-flash', '', null])(
+		'leaves %j alone',
+		(id) => {
+			expect(isJudgeOnlyModel(id)).toBe(false);
+		}
+	);
+});
 
 describe('image generation model capability inference', () => {
 	it('separates the Gemini image alias from the Flash chat alias', () => {

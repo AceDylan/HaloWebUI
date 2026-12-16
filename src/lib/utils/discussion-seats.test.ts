@@ -12,11 +12,13 @@ const models = [
 	{ id: 'arena-model', owned_by: 'arena' },
 	{ id: 'c.qwen-vl-vision', name: 'vision reader' },
 	{ id: '94dae559.jev-latest', name: 'jev-latest' },
-	{ id: 'judge', name: '判断助手', info: { base_model_id: '94dae559.jev-latest' } }
+	{ id: 'judge', name: '判断助手', info: { base_model_id: '94dae559.jev-latest' } },
+	{ id: '17d19850.gemini-decision-2', name: 'gemini-decision-2' },
+	{ id: 'gjudge', name: 'Google 判断', info: { base_model_id: '17d19850.gemini-decision' } }
 ];
 
 describe('canJoinDiscussion', () => {
-	it('keeps text models and leaves out Hermes, image, Jev, hidden and arena models', () => {
+	it('keeps text models and leaves out Hermes, image, judgment (Jev / Gemini Decision), hidden and arena models', () => {
 		expect(discussionSeatModels(models, hermesIds).map((m) => m.id)).toEqual([
 			'a.gpt-chat',
 			'b.deepseek-chat',

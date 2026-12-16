@@ -103,8 +103,8 @@ def test_jev_hook_posts_the_request_without_drafting(monkeypatch):
 
     posted = []
 
-    async def post(url, headers, body):
-        posted.append((url, body))
+    async def post(url, headers, body, adapter=None):
+        posted.append((url, body, adapter))
         return {"answers": {"x": {"type": "noul", "noul": 0.4}}, "usage": {"input_tokens": 3}}
 
     async def no_planner(*a):
@@ -118,6 +118,32 @@ def test_jev_hook_posts_the_request_without_drafting(monkeypatch):
     ))
     assert out["answers"] == {"x": {"type": "noul", "noul": 0.4}}
     assert posted[0][0] == "https://relay.example/v1/systemone" and posted[0][1]["model"] == "jev-latest"
+    assert posted[0][2] is s1.JEV
+
+
+def test_gemini_decision_counts_as_a_judgment_model(monkeypatch):
+    from open_webui.utils import assistant_library as lib
+
+    models = {
+        "a.gpt-chat": {"id": "a.gpt-chat", "name": "gpt-chat", "connection_name": "A"},
+        "g.gemini-decision-2": {"id": "g.gemini-decision-2", "name": "gemini-decision-2", "connection_name": "G"},
+        "g-preset": {"id": "g-preset", "name": "判断助手", "info": {"base_model_id": "g.gemini-decision-2"}},
+    }
+    monkeypatch.setattr(lib, "_offered_to", lambda *a: True)
+    out = {c["id"]: c for c in dm.candidates(models, USER)}
+    assert set(out) == {"a.gpt-chat", "g.gemini-decision-2"}
+    assert out["g.gemini-decision-2"]["kind"] == "system_one" and dm._kind(models["g-preset"]) == "system_one"
+
+
+def test_a_native_decision_without_answers_names_the_model(monkeypatch):
+    async def call(self, payload):
+        return {"detail": "nothing"}
+
+    monkeypatch.setattr(dm.Decider, "_call", call)
+    with pytest.raises(dm.DecisionError, match="^Gemini Decision 没有返回判断结果$"):
+        run(_decider("system_one", "gemini-decision-2")._native({}, {"x": dm.noul("x")}))
+    with pytest.raises(dm.DecisionError, match="^Jev 没有返回判断结果$"):
+        run(_decider("system_one", "jev-latest")._native({}, {"x": dm.noul("x")}))
 
 
 # --- decide: not set, fallback, used ------------------------------------------------------------

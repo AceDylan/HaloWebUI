@@ -166,10 +166,12 @@ describe('model builtin web search preference', () => {
 		).toBe(true);
 	});
 
-	it('keeps Jev judging models off web search, prefixed or not', () => {
+	it('keeps judging models (Jev, Gemini Decision) off web search, prefixed or not', () => {
 		const jev = { id: 'modelref::openai::personal::id:94dae559::jev-latest', model_id: 'jev-latest' };
 		expect(getModelWebSearchPreference(jev)).toBe(false);
 		expect(getModelWebSearchPreference({ id: '94dae559.jev-latest' })).toBe(false);
 		expect(getModelWebSearchPreference({ id: 'jevons-7b' })).toBe(null);
+		expect(getModelWebSearchPreference({ id: '17d19850.gemini-decision-2' })).toBe(false);
+		expect(getModelWebSearchPreference({ id: 'gemini-decisionx' })).toBe(null);
 	});
 });

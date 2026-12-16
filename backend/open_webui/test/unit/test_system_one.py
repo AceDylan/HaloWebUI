@@ -65,6 +65,45 @@ def test_direct_request_json_goes_as_is_and_defaults_state_to_the_chat():
     assert s1.direct_request('{"state": "x"}', "", "jev-latest") is None
 
 
+def test_direct_request_takes_the_decisions_input_when_there_is_no_state():
+    q = {"q": {"type": "noul", "instructions": "Is it urgent?"}}
+
+    def state(request):
+        return s1.direct_request(json.dumps({**request, "questions": q}, ensure_ascii=False), "前文", "gemini-decision").body["state"]
+
+    assert state({"input": "我被扣了两次款"}) == "我被扣了两次款"
+    assert state({"input": {"type": "text", "text": "工单 1"}}) == "工单 1"
+    assert state({"input": [{"type": "text", "text": "工单 1"}, {"type": "text", "text": "工单 2"}]}) == "工单 1\n\n工单 2"
+    assert state({"state": {"ticket": 1}, "input": "ignored"}) == {"ticket": 1}  # state wins
+    assert state({"input": ""}) == "前文" and state({"input": []}) == "前文"
+
+
+@pytest.mark.parametrize(
+    "block",
+    [
+        {"type": "image", "data": "iVBORw0KGgo=", "mime_type": "image/png"},
+        {"inline_data": {"mime_type": "image/png", "data": "iVBORw0KGgo="}},
+        {"type": "text", "text": 1},
+        42,
+    ],
+)
+def test_direct_request_refuses_non_text_input_instead_of_sending_it_as_text(block):
+    msg = json.dumps({"input": [{"type": "text", "text": "看图"}, block], "questions": {"q": {"type": "noul", "instructions": "Is it a cat?"}}})
+    with pytest.raises(s1.SystemOneError) as err:
+        s1.direct_request(msg, "前文", "gemini-decision")
+    assert err.value.status == 400 and "暂不支持" in str(err.value) and "iVBOR" not in str(err.value)
+
+
+def test_judge_reports_non_text_input_without_posting():
+    async def never(_):
+        raise AssertionError("an image input is neither planned nor posted")
+
+    msg = json.dumps({"input": [{"type": "image", "uri": "https://example.com/a.png"}], "questions": {"q": {"type": "noul", "instructions": "Is it a cat?"}}})
+    chunks = run(_collect(s1.stream_body("gemini-decision", lambda: s1.judge([{"role": "user", "content": msg}], "gemini-decision", ask_planner=never, post=never, status=_quiet(), planner_name="gpt-chat"))))
+    error = _events(chunks)[0]["error"]
+    assert error["code"] == "http_400" and error["message"] == s1.INPUT_NOT_TEXT
+
+
 PLANNER_REPLY = """```json
 {"state": "I was charged twice, refund today.",
  "questions": {
@@ -305,3 +344,379 @@ def test_completion_body_maps_usage():
     body = s1.completion_body("jev-latest", "x", {"input_tokens": 3, "output_tokens": 1})
     assert body["choices"][0]["message"]["content"] == "x"
     assert body["usage"]["total_tokens"] == 4
+
+
+# --- Gemini Decision (Google's Decisions API) ----------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "model_id",
+    [
+        "gemini-decision",
+        "gemini-decision-1",
+        "GEMINI-DECISION-2",
+        "17d19850.gemini-decision-2",
+        "models/gemini-decision-2",
+        "modelref::gemini::personal::id:17d19850::gemini-decision",
+    ],
+)
+def test_detects_gemini_decision_models(model_id):
+    assert s1.is_system_one_model(model_id) and s1.is_gemini_decision_model(model_id)
+    assert not s1.is_jev_model(model_id) and s1.adapter_of(model_id) is s1.GEMINI_DECISION
+
+
+@pytest.mark.parametrize("model_id", ["gemini-decisionx", "gemini-decisions", "gemini-chat", "gemini-flash", "my-gemini-decision"])
+def test_gemini_decision_detection_leaves_other_models_alone(model_id):
+    assert not s1.is_gemini_decision_model(model_id) and not s1.is_system_one_model(model_id)
+
+
+def test_only_jev_takes_the_openai_systemone_hook():
+    assert s1.is_jev_model("jev-latest") and s1.is_jev_model("gpt-chat", "https://api.example.com/v1/systemone")
+    assert not s1.is_jev_model("gemini-decision-2") and not s1.is_jev_model("gpt-chat")
+
+
+def test_gemini_decision_entries_are_kept_out_of_workbenches_and_discussions():
+    from open_webui.utils.assistant_library import _is_agent_or_image
+    from open_webui.utils.discussion_room import _default_is_excluded
+
+    model = {"id": "17d19850.gemini-decision-2", "name": "gemini-decision-2"}
+    preset = {"id": "gjudge", "name": "Google 判断", "info": {"base_model_id": "17d19850.gemini-decision"}}
+    assert s1.is_system_one_entry(model) and s1.is_system_one_entry(preset)
+    assert s1.entry_adapter(preset) is s1.GEMINI_DECISION
+    assert _is_agent_or_image(model) and _is_agent_or_image(preset)
+    reason = _default_is_excluded(model) or ""
+    assert reason.startswith("Gemini Decision 是判断模型") and "Jev" not in reason
+
+
+@pytest.mark.parametrize(
+    "url,expected",
+    [
+        ("http://host.docker.internal:8081/v1beta", "http://host.docker.internal:8081/v1beta/decisions"),
+        ("https://generativelanguage.googleapis.com/v1beta/", "https://generativelanguage.googleapis.com/v1beta/decisions"),
+        ("https://relay.example/v1", "https://relay.example/v1/decisions"),
+        ("https://relay.example", "https://relay.example/v1beta/decisions"),
+        ("https://relay.example/google", "https://relay.example/google/v1beta/decisions"),
+        ("https://relay.example/v1beta/decisions", "https://relay.example/v1beta/decisions"),
+    ],
+)
+def test_decisions_url(url, expected):
+    assert s1.decisions_url(url) == expected
+
+
+def test_decisions_request_uses_the_documented_fields():
+    plan = s1.plan_from(PLANNER_REPLY, "models/gemini-decision-2", "", "ask")
+    body = s1.GEMINI_DECISION.request(plan.body)
+    assert set(body) == {"model", "input", "questions"} and body["model"] == "gemini-decision-2"
+    assert body["input"] == "I was charged twice, refund today."
+    assert body["questions"]["spam"]["criteria"] == {
+        "true_description": "Unsolicited promotion",
+        "false_description": "A real customer message",
+    }
+    assert body["questions"]["refund"] == {"type": "noul", "instructions": "Does the customer ask for a refund?"}
+    assert body["questions"]["queue"]["criteria"] == {"billing": "Payments", "account": "Login"}
+    # the plan itself is untouched (the table still reads it)
+    assert plan.body["questions"]["spam"]["criteria"] == {"true": "Unsolicited promotion", "false": "A real customer message"}
+    structured = s1.GEMINI_DECISION.request({"model": "gemini-decision", "state": {"question": "1+1是2吗"}, "questions": {}})
+    assert structured["input"] == '{"question": "1+1是2吗"}'
+    assert s1.GEMINI_DECISION.request({"model": "gemini-decision", "state": "", "questions": {}})["input"].strip()
+    assert s1.JEV.request(plan.body) is plan.body
+
+
+def test_planner_prompt_names_the_model_it_plans_for():
+    jev = s1.planner_system(s1.JEV)
+    assert jev.startswith("你把用户这次的消息变成 Jev 判断模型（TypeSafe System One）的请求，由 Jev 来回答。")
+    assert "关于 Jev：TypeSafe 的 System One 判断模型" in jev and "{name}" not in jev and "{who}" not in jev
+    gemini = s1.planner_system(s1.GEMINI_DECISION)
+    assert "Jev" not in gemini and "TypeSafe" not in gemini
+    assert "关于 Gemini Decision：Google 的判断模型" in gemini and "由 Gemini Decision 来回答" in gemini
+    assert '{"state": {"question": "…"}, "questions"' in gemini  # the JSON example survives
+    assert s1.planner_messages("你是谁", "", s1.GEMINI_DECISION)[0]["content"] == gemini
+
+
+def test_gemini_decision_judge_names_itself():
+    statuses = []
+
+    async def planner(messages):
+        assert "Gemini Decision" in messages[0]["content"]
+        return PLANNER_REPLY
+
+    async def post(body):
+        return {"answers": JEV_RESPONSE["answers"], "usage": {"input_tokens": 100, "output_tokens": 0}}
+
+    async def status(text, done):
+        statuses.append((text, done))
+
+    content, usage = run(s1.judge([{"role": "user", "content": "工单"}], "gemini-decision-2", ask_planner=planner, post=post,
+                                  status=status, planner_name="gpt-chat", adapter=s1.GEMINI_DECISION))
+    assert content.startswith("### Gemini Decision 的判断\n") and "Jev" not in content
+    assert statuses[1] == ("Gemini Decision 正在判断 4 道题", False) and statuses[-1] == ("Gemini Decision 已判断 3 道题", True)
+    help_text = s1.help_text(s1.GEMINI_DECISION)
+    assert help_text.startswith("### Gemini Decision 能做什么") and "Jev" not in help_text
+
+
+def test_a_safety_block_is_not_replanned():
+    plans = []
+
+    async def planner(messages):
+        plans.append(messages)
+        return '{"state": "x", "questions": {"q": {"type": "noul", "instructions": "Is it?"}}}'
+
+    async def post(body):
+        raise s1.SystemOneError("Gemini Decision 拒绝判断这段内容", 400, blocked=True)
+
+    with pytest.raises(s1.SystemOneError) as exc:
+        run(s1.judge([{"role": "user", "content": "x"}], "gemini-decision", ask_planner=planner, post=post, status=_quiet(),
+                     planner_name="gpt-chat", adapter=s1.GEMINI_DECISION))
+    assert exc.value.blocked and len(plans) == 1
+
+
+# --- post_system_one / the Gemini router hook against a local fake upstream ---------------------
+
+GEMINI_ANSWERS = {
+    "answer": {"type": "noul", "noul": 0.99, "confidence": 0.99},
+}
+
+
+def _fake_upstream(handler):
+    """A local aiohttp server whose POST /v1beta/decisions is ``handler``; yields its base URL."""
+    from aiohttp import web
+    from aiohttp.test_utils import TestServer
+
+    app = web.Application()
+    app.router.add_post("/v1beta/decisions", handler)
+    app.router.add_post("/v1/systemone", handler)
+    return TestServer(app)
+
+
+def test_post_system_one_sends_the_decisions_body_and_reads_its_usage():
+    from aiohttp import web
+
+    seen = {}
+
+    async def handler(req):
+        seen["path"], seen["headers"], seen["body"] = req.path, dict(req.headers), await req.json()
+        return web.json_response({"answers": GEMINI_ANSWERS, "usage": {"total_input_tokens": 100, "total_output_tokens": 0, "total_tokens": 100}})
+
+    async def go():
+        async with _fake_upstream(handler) as server:
+            url = s1.decisions_url(str(server.make_url("/v1beta")))
+            body = {"model": "gemini-decision-2", "state": {"question": "q"}, "questions": {"answer": {"type": "noul", "instructions": "Yes?"}}}
+            return await s1.post_system_one(url, {"x-goog-api-key": "test-key"}, body, adapter=s1.GEMINI_DECISION)
+
+    out = run(go())
+    assert seen["path"] == "/v1beta/decisions" and seen["headers"]["x-goog-api-key"] == "test-key"
+    assert seen["body"] == {"model": "gemini-decision-2", "input": '{"question": "q"}', "questions": {"answer": {"type": "noul", "instructions": "Yes?"}}}
+    assert out["answers"] == GEMINI_ANSWERS and out["usage"] == {"input_tokens": 100, "output_tokens": 0}
+    assert s1.completion_body("gemini-decision-2", "x", out["usage"])["usage"] == {"prompt_tokens": 100, "completion_tokens": 0, "total_tokens": 100}
+
+
+@pytest.mark.parametrize("code", ["safety", "prohibited_content", "blocklist", "image_safety", "content_blocked"])
+def test_post_system_one_explains_a_safety_block(code):
+    from aiohttp import web
+
+    async def handler(req):
+        return web.json_response({"error": {"code": code, "message": "blocked by policy"}}, status=400)
+
+    async def go():
+        async with _fake_upstream(handler) as server:
+            await s1.post_system_one(str(server.make_url("/v1beta/decisions")), {}, {"model": "gemini-decision", "state": "x", "questions": {}},
+                                     adapter=s1.GEMINI_DECISION)
+
+    with pytest.raises(s1.SystemOneError) as exc:
+        run(go())
+    assert exc.value.blocked and exc.value.status == 400
+    assert str(exc.value).startswith("Gemini Decision 拒绝判断这段内容：触发了 Google 的安全拦截") and code in str(exc.value)
+
+
+def test_post_system_one_keeps_other_400s_replannable():
+    from aiohttp import web
+
+    async def handler(req):
+        return web.json_response({"error": {"code": 400, "message": "questions.q.criteria: need 2 options", "status": "INVALID_ARGUMENT"}}, status=400)
+
+    async def go():
+        async with _fake_upstream(handler) as server:
+            await s1.post_system_one(str(server.make_url("/v1beta/decisions")), {}, {"model": "gemini-decision", "state": "x", "questions": {}},
+                                     adapter=s1.GEMINI_DECISION)
+
+    with pytest.raises(s1.SystemOneError) as exc:
+        run(go())
+    assert not exc.value.blocked and exc.value.status == 400
+    assert str(exc.value) == "Gemini Decision 返回 HTTP 400：questions.q.criteria: need 2 options"
+
+
+def _gemini_request():
+    from types import SimpleNamespace
+
+    config = SimpleNamespace(USER_AGENT_CLAUDE="", USER_AGENT_GPT="", USER_AGENT_GEMINI="halo-test-ua")
+    return SimpleNamespace(state=SimpleNamespace(MODELS={}), app=SimpleNamespace(state=SimpleNamespace(config=config, MODELS={})))
+
+
+def _admin():
+    from types import SimpleNamespace
+
+    return SimpleNamespace(id="admin-1", role="admin", email="a@example.com", name="admin", settings=None)
+
+
+def _patch_gemini_connection(monkeypatch, base_url):
+    from open_webui.routers import gemini as gemini_router
+
+    cfg = {"prefix_id": "17d19850", "model_ids": ["gemini-decision-2"]}
+    monkeypatch.setattr(gemini_router.Models, "get_model_by_id", lambda _id: None)
+    monkeypatch.setattr(gemini_router, "_get_gemini_user_config", lambda _user: ([base_url], ["test-key"], {"0": cfg}))
+    monkeypatch.setattr(
+        gemini_router,
+        "_resolve_gemini_connection_by_model_id",
+        lambda *a, **k: (0, base_url, "test-key", {**cfg, "_resolved_prefix_id": "17d19850"}),
+    )
+    return gemini_router
+
+
+def _patch_planner(monkeypatch, reply=PLANNER_REPLY, calls=None):
+    from open_webui.routers import studio_prep
+    from open_webui.utils import chat
+
+    async def prep_model(request, user):
+        return "gpt-chat", "gpt-chat"
+
+    async def generate(request, payload, user):
+        if calls is not None:
+            calls.append(payload)
+        return {"choices": [{"message": {"content": reply}}]}
+
+    monkeypatch.setattr(studio_prep, "prep_model", prep_model)
+    monkeypatch.setattr(chat, "generate_chat_completion", generate)
+
+
+def test_gemini_router_hook_streams_the_judgment(monkeypatch):
+    from aiohttp import web
+
+    seen = []
+    calls = []
+
+    async def handler(req):
+        seen.append({"query": dict(req.query), "headers": dict(req.headers), "body": await req.json()})
+        if "x-goog-api-key" in req.headers:  # this relay only takes ?key=
+            return web.json_response({"error": {"code": 401, "message": "API key not valid"}}, status=401)
+        return web.json_response({"answers": JEV_RESPONSE["answers"], "usage": {"total_input_tokens": 357, "total_output_tokens": 0, "total_tokens": 357}})
+
+    async def go():
+        async with _fake_upstream(handler) as server:
+            router = _patch_gemini_connection(monkeypatch, str(server.make_url("/v1beta")))
+            _patch_planner(monkeypatch, calls=calls)
+            response = await router.generate_chat_completion(
+                _gemini_request(),
+                {"model": "17d19850.gemini-decision-2", "stream": True, "messages": [{"role": "user", "content": "工单：扣了两次款"}],
+                 "metadata": {}},
+                user=_admin(),
+            )
+            return await _collect(response.body_iterator)
+
+    events = _events(run(go()))
+    assert len(seen) == 2  # header form refused with 401, then the ?key= form
+    assert seen[0]["headers"]["x-goog-api-key"] == "test-key" and "key" not in seen[0]["query"]
+    assert seen[1]["query"] == {"key": "test-key"} and "x-goog-api-key" not in seen[1]["headers"]
+    assert seen[1]["headers"]["User-Agent"] == "halo-test-ua"
+    body = seen[1]["body"]
+    assert body["model"] == "gemini-decision-2" and body["input"] == "I was charged twice, refund today."
+    assert body["questions"]["spam"]["criteria"] == {"true_description": "Unsolicited promotion", "false_description": "A real customer message"}
+    assert calls[0]["model"] == "gpt-chat" and calls[0]["metadata"] == {"task": "jev_plan"}
+    assert "Gemini Decision" in calls[0]["messages"][0]["content"]
+    content = events[0]["choices"][0]["delta"]["content"]
+    assert content.startswith("### Gemini Decision 的判断\n") and "| 交给哪个组 | 账单 · 把握 100% |" in content
+    assert events[-1]["usage"] == {"prompt_tokens": 357, "completion_tokens": 0, "total_tokens": 357}
+
+
+def test_gemini_router_hook_non_stream_and_a_safety_block(monkeypatch):
+    from aiohttp import web
+    from fastapi import HTTPException
+
+    posts = []
+
+    async def handler(req):
+        posts.append(await req.json())
+        return web.json_response({"error": {"code": "safety", "message": "blocked"}}, status=400)
+
+    async def go():
+        async with _fake_upstream(handler) as server:
+            router = _patch_gemini_connection(monkeypatch, str(server.make_url("/v1beta")))
+            _patch_planner(monkeypatch)
+            await router.generate_chat_completion(
+                _gemini_request(),
+                {"model": "17d19850.gemini-decision-2", "stream": False, "messages": [{"role": "user", "content": "x"}]},
+                user=_admin(),
+            )
+
+    with pytest.raises(HTTPException) as exc:
+        run(go())
+    assert exc.value.status_code == 400 and "安全拦截（safety）" in exc.value.detail
+    assert len(posts) == 1  # neither re-planned nor retried with ?key=
+
+
+def test_gemini_router_hook_gives_chat_tasks_to_the_text_model(monkeypatch):
+    calls = []
+
+    async def go():
+        router = _patch_gemini_connection(monkeypatch, "http://127.0.0.1:9/v1beta")  # never contacted
+        _patch_planner(monkeypatch, reply="标题", calls=calls)
+        return await router.generate_chat_completion(
+            _gemini_request(),
+            {"model": "17d19850.gemini-decision-2", "stream": False, "messages": [{"role": "user", "content": "x"}],
+             "metadata": {"task": "title_generation"}},
+            user=_admin(),
+        )
+
+    out = run(go())
+    assert out["choices"][0]["message"]["content"] == "标题"
+    assert calls[0]["model"] == "gpt-chat" and calls[0]["metadata"] == {"task": "title_generation"}
+
+
+def test_gemini_router_hook_answers_a_decision_request_natively(monkeypatch):
+    from aiohttp import web
+
+    seen = []
+
+    async def handler(req):
+        seen.append(await req.json())
+        return web.json_response({"answers": GEMINI_ANSWERS, "usage": {"total_input_tokens": 9, "total_output_tokens": 0, "total_tokens": 9}})
+
+    async def go():
+        async with _fake_upstream(handler) as server:
+            router = _patch_gemini_connection(monkeypatch, str(server.make_url("/v1beta")))
+            _patch_planner(monkeypatch, calls=[])
+
+            async def no_planner(*a):
+                raise AssertionError("a decision must not draft questions")
+
+            from open_webui.routers import studio_prep
+
+            monkeypatch.setattr(studio_prep, "prep_model", no_planner)
+            native = {"state": {"mode": "x"}, "questions": {"answer": {"type": "noul", "instructions": "?"}}}
+            return await router.generate_chat_completion(
+                _gemini_request(),
+                {"model": "17d19850.gemini-decision-2", "stream": False, "messages": [{"role": "user", "content": "decision"}],
+                 "metadata": {"task": "decision", s1.DECISION_REQUEST_KEY: native}},
+                user=_admin(),
+            )
+
+    out = run(go())
+    assert seen == [{"model": "gemini-decision-2", "input": '{"mode": "x"}', "questions": {"answer": {"type": "noul", "instructions": "?"}}}]
+    assert out == {"object": "systemone.response", "model": "gemini-decision-2", "answers": GEMINI_ANSWERS,
+                   "usage": {"input_tokens": 9, "output_tokens": 0}}
+
+
+def test_gemini_decision_on_an_openai_connection_says_to_move_it(monkeypatch):
+    from fastapi import HTTPException
+
+    from open_webui.routers import openai as openai_router
+
+    monkeypatch.setattr(openai_router.Models, "get_model_by_id", lambda _id: None)
+    monkeypatch.setattr(openai_router, "_get_openai_user_config", lambda _user: (["https://relay.example/v1"], ["k"], {}))
+    monkeypatch.setattr(openai_router, "_resolve_openai_connection_by_model_id", lambda *a, **k: (0, "https://relay.example/v1", "k", {}))
+
+    with pytest.raises(HTTPException) as exc:
+        run(openai_router.generate_chat_completion(
+            _gemini_request(), {"model": "gemini-decision-2", "messages": [{"role": "user", "content": "你是谁"}]}, user=_admin()
+        ))
+    assert exc.value.status_code == 400 and exc.value.detail == s1.OPENAI_CONNECTION_HINT
+    assert "Gemini 类型" in exc.value.detail

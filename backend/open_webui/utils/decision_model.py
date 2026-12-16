@@ -9,8 +9,9 @@ formats the user may use), so an answer can only be one of them, and map the ans
 the shape their own planner writes; from there the module's existing checks (permissions,
 capabilities, counts, 只分析, web switch, approval) apply as before.
 
-- A Jev model gets the request natively: through the user's own connection (its URL and key,
-  the OpenAI router's Jev hook) at ``/systemone`` — never through the chat adapter that drafts
+- A judgment model gets the request natively, through the user's own connection (its URL and
+  key): Jev at ``/systemone`` (the OpenAI router's hook), Gemini Decision at
+  ``/v1beta/decisions`` (the Gemini router's hook) — never through the chat adapter that drafts
   questions and renders a Markdown table.
 - Any other text model gets the same request with instructions to answer it the way Jev does,
   as JSON.
@@ -118,8 +119,9 @@ def _allowed(model: dict, user: Any) -> bool:
 
 
 def candidates(models_map: dict, user: Any) -> list[dict]:
-    """Models the user may pick: the text models the workbenches plan with, and Jev models (base
-    models only — an assistant built on Jev is still Jev, and agents/image models cannot judge)."""
+    """Models the user may pick: the text models the workbenches plan with, and judgment models
+    (Jev, Gemini Decision; base models only — an assistant built on one is still that model, and
+    agents/image models cannot judge)."""
     from open_webui.utils import assistant_library as lib
     from open_webui.utils.system_one import is_system_one_entry
 
@@ -271,7 +273,9 @@ class Decider:
             "metadata": {"task": TASK, REQUEST_KEY: {"state": state, "questions": questions}},
         })
         if not isinstance(response, dict) or not isinstance(response.get("answers"), dict):
-            raise DecisionError("Jev 没有返回判断结果")
+            from open_webui.utils.system_one import JEV, adapter_of
+
+            raise DecisionError(f"{(adapter_of(self.model) or JEV).name} 没有返回判断结果")
         return response["answers"], ""
 
     async def _text(self, state: Any, questions: dict) -> tuple[dict, str]:

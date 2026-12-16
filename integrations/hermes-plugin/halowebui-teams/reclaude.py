@@ -512,10 +512,11 @@ def _record_answer(rn: Runner, conn: Any, task_id: str, run_row: int, rmeta: dic
     delivered = [i for i in raw if isinstance(i, int)] if isinstance(raw, list) else []
     runs = _runs(rmeta) + [{"run_id": next_id, "kind": kind, "parent": runner_run}]
     # notes are looked up from launched_at on: from just before this batch was read, so a note written
-    # meanwhile (or while the start was pending) is still delivered later (delivered ids skip the rest)
+    # meanwhile (or while the start was pending) is still delivered later (delivered ids skip the rest);
+    # its run dir's grace (runner_meta_wait_since) runs from now: the journal may have waited on the lock
     updates = {**_RESTART_CLEAR, "runner_run_id": next_id, "runner_runs": runs, "runner_phase": "starting",
                "launched_at": _int(rmeta.get("restart_pending_at")) or now(), "question": None,
-               "restart_failures": 0, "restart_retry_at": None}
+               "restart_failures": 0, "restart_retry_at": None, "runner_meta_wait_since": now()}
     if ids:
         updates["delivered_comment_ids"] = delivered + [i for i in ids if i not in delivered]
     if kind == "resume":

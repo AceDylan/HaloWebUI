@@ -1459,6 +1459,39 @@ def test_a_continuation_preparing_past_the_grace_keeps_its_slot(pkg, setup, monk
     assert not capacity._restarts  # the inventory saw it run: counted as its claim from now on
 
 
+def test_a_continuation_journaled_past_the_launch_grace_gets_its_own_grace(pkg, setup, monkeypatch):
+    """The journal waits on the board's write lock for more than LAUNCH_GRACE and the new run's
+    meta.json is not there yet: the next follow waits (its grace runs from the record, not from the
+    note lookup) instead of failing a running continuation; only a whole grace later does it end."""
+    import os
+
+    from halowebui_teams import reclaude
+
+    _question(pkg, setup)
+    pkg.teams.post_message(setup.team_id, setup.tasks["T1"], "第二种", author_name="Ace", owner="u1")
+    clock = [reclaude.now()]
+    monkeypatch.setattr(reclaude, "now", lambda: clock[0])
+    real = reclaude._set_run_meta
+
+    def slow_journal(conn, run_row, updates):
+        if updates.get("restart_pending"):
+            clock[0] += reclaude.LAUNCH_GRACE + 30  # SQLite's busy wait, longer than the launch grace
+        return real(conn, run_row, updates)
+
+    monkeypatch.setattr(reclaude, "_set_run_meta", slow_journal)
+    setup.tick()
+    answer = setup.run_meta("T1")["runner_run_id"]
+    assert answer.endswith("-a1") and setup.fake.calls[-1][1] == "answer"
+    os.remove(f"{setup.fake.root}/{answer}/meta.json")  # started, its runner has not written it yet
+    setup.tick()
+    assert setup.task("T1").status == "running" and len(setup.fake.calls) == 2
+    clock[0] += reclaude.LAUNCH_GRACE + 30
+    setup.tick()
+    assert setup.task("T1").status == "blocked" and len(setup.fake.calls) == 2
+    events = pkg.teams.timeline(setup.team_id, "u1")["events"]
+    assert any(f"run {answer} 没有生成运行目录" in str(e.get("text") or "") for e in events)
+
+
 @pytest.mark.parametrize("end", ["success", "question"])
 def test_a_continuation_that_ends_between_two_inventories_frees_its_slot_at_once(pkg, setup, end):
     """P1-2: the answer started and ended before any inventory saw it run: its grant goes when follow()

@@ -19,13 +19,13 @@ jobs:
     timeout-minutes: 40
     steps:
       # Use the event's SHA: the PR test merge commit or the ref selected at dispatch.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
           persist-credentials: false
       - name: Record tested commit
         run: printf 'Frontend tested commit %s\n' "$(git rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -49,12 +49,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: Record tested commit
         run: printf 'Backend tested commit %s\n' "$(git rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.11"
           cache: pip

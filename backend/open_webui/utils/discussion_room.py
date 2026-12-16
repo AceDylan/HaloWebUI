@@ -1224,6 +1224,28 @@ def _error_text(payload: Any) -> Optional[str]:
     return None
 
 
+async def release_upstream_stream(response: Any, body: Any = None) -> None:
+    """Close what a streamed completion read outside of a served response still holds:
+    the body iterator (its own generators stop now) and the response's BackgroundTask
+    (the provider route's aiohttp response and session), run once. Failures are only
+    logged; a cancellation is not swallowed, but the BackgroundTask still runs first."""
+    try:
+        aclose = getattr(body, "aclose", None)
+        if aclose is not None:
+            try:
+                await aclose()
+            except Exception as e:  # best effort, never mask the cause
+                log.debug("upstream stream close failed: %s", e)
+    finally:
+        background = getattr(response, "background", None)
+        if background is not None:
+            response.background = None
+            try:
+                await background()
+            except Exception as e:
+                log.debug("upstream stream release failed: %s", e)
+
+
 async def iterate_completion(response: Any, status_code: Optional[int] = None):
     """Yield ("content" | "reasoning", text) and ("usage", dict) from a chat completion
     response: an OpenAI-style SSE StreamingResponse, a JSONResponse or a plain dict."""
@@ -1259,43 +1281,51 @@ async def iterate_completion(response: Any, status_code: Optional[int] = None):
             return
         raise ValueError("模型没有返回内容")
 
-    buffer = ""
-    async for chunk in body:
-        if isinstance(chunk, (bytes, bytearray)):
-            chunk = chunk.decode("utf-8", errors="replace")
-        buffer += str(chunk)
-        while "\n" in buffer:
-            line, buffer = buffer.split("\n", 1)
-            line = line.strip()
-            if not line.startswith("data:"):
-                continue
-            data = line[5:].strip()
-            if not data or data == "[DONE]":
-                continue
-            try:
-                payload = json.loads(data)
-            except Exception:
-                continue
-            if not isinstance(payload, dict):
-                continue
-            error = _error_text(payload)
-            if error:
-                raise UpstreamError(error)
-            usage = _usage_from(payload)
-            if usage:
-                yield ("usage", usage)
-            for choice in payload.get("choices") or []:
-                if not isinstance(choice, dict):
+    # The provider routes leave closing the aiohttp response and session to the
+    # StreamingResponse's BackgroundTask, which only runs when the response is served;
+    # read here, it never ran and the session was left to the garbage collector
+    # ("Unclosed client session" right after the last event). Released however the
+    # reading ends: the last line, a caller that stops early, or an error.
+    try:
+        buffer = ""
+        async for chunk in body:
+            if isinstance(chunk, (bytes, bytearray)):
+                chunk = chunk.decode("utf-8", errors="replace")
+            buffer += str(chunk)
+            while "\n" in buffer:
+                line, buffer = buffer.split("\n", 1)
+                line = line.strip()
+                if not line.startswith("data:"):
                     continue
-                delta = choice.get("delta") or choice.get("message") or {}
-                if not isinstance(delta, dict):
+                data = line[5:].strip()
+                if not data or data == "[DONE]":
                     continue
-                reasoning = delta.get("reasoning_content") or delta.get("reasoning")
-                if isinstance(reasoning, str) and reasoning:
-                    yield ("reasoning", reasoning)
-                content = delta.get("content")
-                if isinstance(content, str) and content:
-                    yield ("content", content)
+                try:
+                    payload = json.loads(data)
+                except Exception:
+                    continue
+                if not isinstance(payload, dict):
+                    continue
+                error = _error_text(payload)
+                if error:
+                    raise UpstreamError(error)
+                usage = _usage_from(payload)
+                if usage:
+                    yield ("usage", usage)
+                for choice in payload.get("choices") or []:
+                    if not isinstance(choice, dict):
+                        continue
+                    delta = choice.get("delta") or choice.get("message") or {}
+                    if not isinstance(delta, dict):
+                        continue
+                    reasoning = delta.get("reasoning_content") or delta.get("reasoning")
+                    if isinstance(reasoning, str) and reasoning:
+                        yield ("reasoning", reasoning)
+                    content = delta.get("content")
+                    if isinstance(content, str) and content:
+                        yield ("content", content)
+    finally:
+        await release_upstream_stream(response, body)
 
 
 # ---------------------------------------------------------------------------------------------

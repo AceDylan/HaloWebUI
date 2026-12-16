@@ -281,6 +281,139 @@ def test_iterate_completion_raises_on_an_error_chunk_and_reads_plain_dicts():
         _collect({"detail": "Model not found"})
 
 
+def _served_responses_stream(events, consume):
+    """A real aiohttp session streaming Responses events from a local server, wrapped the
+    way routers/openai.py hands it on: converted to Chat Completions SSE in a
+    StreamingResponse whose BackgroundTask closes the aiohttp response and session
+    (cleanup_response). Returns what ``consume`` returned, then whether the session and the
+    response ended up closed."""
+    import aiohttp
+    from aiohttp import web
+    from aiohttp.test_utils import TestServer
+    from starlette.background import BackgroundTask
+    from starlette.responses import StreamingResponse
+
+    from open_webui.utils.openai_responses import (
+        iter_responses_events,
+        responses_events_to_chat_completions_sse,
+    )
+
+    async def upstream(request):
+        reply = web.StreamResponse(headers={"Content-Type": "text/event-stream"})
+        await reply.prepare(request)
+        for event in events:
+            await reply.write(f"data: {json.dumps(event, ensure_ascii=False)}\n\n".encode())
+        await reply.write_eof()
+        return reply
+
+    async def run():
+        app = web.Application()
+        app.router.add_post("/v1/responses", upstream)
+        server = TestServer(app)
+        await server.start_server()
+        session = aiohttp.ClientSession()
+        try:
+            r = await session.post(server.make_url("/v1/responses"))
+
+            async def cleanup_response():  # routers/openai.py
+                r.close()
+                await session.close()
+
+            response = StreamingResponse(
+                responses_events_to_chat_completions_sse(
+                    iter_responses_events(r.content.iter_any(), content_type=r.headers["Content-Type"]),
+                    model_id="gpt-chat",
+                ),
+                media_type="text/event-stream",
+                background=BackgroundTask(cleanup_response),
+            )
+            outcome = await consume(response)
+            del response
+            for _ in range(5):  # a generator left by a caller is closed by the loop's finalizer
+                await asyncio.sleep(0)
+            return outcome, session.closed, r.closed
+        finally:
+            if not session.closed:
+                await session.close()
+            await server.close()
+
+    return asyncio.run(run())
+
+
+_RESPONSES_EVENTS = [
+    {"type": "response.created", "response": {"id": "r1"}},
+    {"type": "response.output_text.delta", "delta": "你好"},
+    {"type": "response.output_text.delta", "delta": "世界"},
+    {"type": "response.completed", "response": {"id": "r1", "usage": {"input_tokens": 3, "output_tokens": 2, "total_tokens": 5}}},
+]
+
+
+def test_iterate_completion_closes_the_upstream_session_when_the_stream_ends():
+    async def read_all(response):
+        return [item async for item in room.iterate_completion(response)]
+
+    items, session_closed, response_closed = _served_responses_stream(_RESPONSES_EVENTS, read_all)
+    # Same output as before: the text and the usage.
+    assert [part for kind, part in items if kind == "content"] == ["你好", "世界"]
+    assert any(kind == "usage" for kind, _ in items)
+    assert session_closed and response_closed
+
+
+def test_iterate_completion_closes_the_upstream_session_when_the_caller_stops_early():
+    async def first_part(response):
+        async for kind, part in room.iterate_completion(response):
+            if kind == "content":
+                return part
+
+    first, session_closed, response_closed = _served_responses_stream(_RESPONSES_EVENTS, first_part)
+    assert first == "你好"
+    assert session_closed and response_closed
+
+
+def test_iterate_completion_closes_the_upstream_session_on_an_error():
+    async def read_all(response):
+        with pytest.raises(room.UpstreamError, match="quota"):
+            async for _ in room.iterate_completion(response):
+                pass
+        return True
+
+    events = [_RESPONSES_EVENTS[0], {"error": {"message": "quota exceeded"}}]
+    done, session_closed, response_closed = _served_responses_stream(events, read_all)
+    assert done and session_closed and response_closed
+
+
+def test_release_upstream_stream_runs_the_background_task_but_keeps_a_cancellation():
+    class Body:
+        def __init__(self, error):
+            self.error = error
+
+        async def aclose(self):
+            raise self.error
+
+    async def run(body_error, background_error=None):
+        ran = []
+
+        async def background():
+            ran.append(True)
+            if background_error is not None:
+                raise background_error
+
+        response = SimpleNamespace(background=background)
+        try:
+            await room.release_upstream_stream(response, Body(body_error))
+            outcome = "returned"
+        except asyncio.CancelledError:
+            outcome = "cancelled"
+        return outcome, ran, response.background
+
+    # A failed close or release is only logged; the BackgroundTask still ran once.
+    assert asyncio.run(run(RuntimeError("boom"), RuntimeError("late"))) == ("returned", [True], None)
+    # Cancelled while closing the body: the session is still released, and the
+    # cancellation reaches the caller.
+    assert asyncio.run(run(asyncio.CancelledError())) == ("cancelled", [True], None)
+    assert asyncio.run(run(RuntimeError("boom"), asyncio.CancelledError())) == ("cancelled", [True], None)
+
+
 def test_strip_think():
     assert room.strip_think("<think>先想想</think>答案") == "答案"
     assert room.strip_think("<think>还在想") == ""

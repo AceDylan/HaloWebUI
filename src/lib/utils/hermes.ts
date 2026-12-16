@@ -314,6 +314,7 @@ const REPORT_PEND_RE =
 const REPORT_PAST_RE =
 	/(?:上次|上一轮|上轮|之前|此前|原先|原来)[^，。；]{0,12}(?:建议|推荐)|(?:建议|推荐)(?:已|都已|均已)|按(?:你|我|上次)?(?:的)?(?:推荐|建议)|(?:剩余|剩下|遗留|风险)[^，。；]{0,6}[:：]?\**\s*(?:无|没有)|(?:没有|无|不再|没)[^，。；]{0,8}(?:建议|推荐|剩余|遗留|下一步)|「[^」]*(?:推荐|建议|下一步)[^」]*」|`[^`]*`/g;
 // The line breaks Python's str.splitlines() splits on, so both sides see the same lines.
+// eslint-disable-next-line no-control-regex -- \x1c-\x1e are separators to splitlines() too
 const LINE_BREAK_RE = /\r\n|[\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029]/;
 
 export const reportHasNextStep = (text: string): boolean =>

@@ -1,10 +1,12 @@
 <script lang="ts">
 	import HermesRunOptions from './MessageInput/HermesRunOptions.svelte';
+	import HermesQuickReplies from './MessageInput/HermesQuickReplies.svelte';
 	import { parseWorkCommand } from '$lib/utils/work-command';
 	import ModePicker from './MessageInput/ModePicker.svelte';
 	import {
 		EMPTY_HERMES_RUN_OPTIONS,
 		dispatchLabel,
+		hermesQuickReplies,
 		isModeDispatch,
 		type HermesContinuation,
 		type HermesRunOptions as HermesRunOptionsValue
@@ -286,6 +288,18 @@
 	// Attachments cannot go into a running task: with files the button queues
 	// the message for after the reply, and says so.
 	$: steerNow = steerable && files.length === 0 && !hasActiveImageGenerationReference;
+	// One-tap replies under a runner's report (按推荐做 / 继续): only for an empty composer left on
+	// "直接", so what is sent is the button's text and it goes back to that run.
+	$: quickReplies =
+		showHermesOptions &&
+		hermesContinuation &&
+		!hasSubmittableContent &&
+		!isResponding &&
+		!awaitingApproval &&
+		!atSelectedModel &&
+		!hermesOptions?.dispatch
+			? hermesQuickReplies(hermesContinuation, history)
+			: [];
 	// The input says how the next message will be answered when a 方式 is picked.
 	const MODE_PLACEHOLDERS: Record<string, string> = {
 		answer: '用精答回答：挑最合适的助手…',
@@ -1508,6 +1522,13 @@
 										{:else if hermesOptions.dispatch}本次 · {dispatchLabel(hermesOptions.dispatch)}
 										{:else if hermesContinuation}接着上次 · {hermesContinuation.runner}{/if}
 									</div>
+								{:else if quickReplies.length > 0 && hermesContinuation}
+									<HermesQuickReplies
+										replies={quickReplies}
+										runner={hermesContinuation.runner}
+										runId={hermesContinuation.runId}
+										onSend={(text) => dispatch('submit', text)}
+									/>
 								{/if}
 								<!-- The box stops growing at 40% of the viewport (the frame's own height when
 								     embedded in the Bookmark Hub) and scrolls inside, so the toolbar and send

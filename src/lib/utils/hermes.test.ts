@@ -21,6 +21,7 @@ import {
 	modeOptionsForMessage,
 	modeOptionsForRequest,
 	findHermesContinuation,
+	hermesQuickReplies,
 	hermesDispatchToRestore,
 	hermesOptionsForMessage,
 	hermesOptionsForReply,
@@ -708,6 +709,67 @@ describe('接着上次: a follow-up goes back to the run whose report ends the c
 			hermesOptionsForMessage(panel, continuation, '/codex 新任务').continue_run
 		).toBeUndefined();
 		expect(hermesOptionsForMessage(panel, null, 'x')).toEqual(panel);
+	});
+
+	it('offers one-tap replies under the report: 按推荐做 (and 发布) or 继续', () => {
+		const replies = (history: Parameters<typeof findHermesContinuation>[0]) =>
+			hermesQuickReplies(findHermesContinuation(history), history).map((r) => r.text);
+		const withReport = (content: string, status = 'success', runner = 'reclaude') => {
+			const history = chat({}, status);
+			history.messages.notice.content = `[后台任务完成通知] ${runner} 运行 ${runId} 已结束，状态：${status}，Claude 会话：s-1。`;
+			history.messages.notice.hermes_notice = { source: `${runner}-runner`, run_id: runId };
+			history.messages.report.content = content;
+			return history;
+		};
+		const recommend = ['按你推荐的做', '按你推荐的做，按发布流程做'];
+		// Done, and the report leaves a next step: both; the publishing one says so on its label.
+		expect(replies(withReport('✅ reclaude 运行 x · 已完成\n\n改好了。还没部署，建议按发布流程上线。'))).toEqual(
+			recommend
+		);
+		const offered = hermesQuickReplies(
+			findHermesContinuation(withReport('剩余：未推送')),
+			withReport('剩余：未推送')
+		);
+		expect(offered.map((r) => r.label)).toEqual(['按推荐做', '按推荐做并发布']);
+		expect(offered[1].release).toBe(true);
+		expect(offered[1].label).toContain('发布');
+		// Done with nothing left: none.
+		expect(replies(withReport('✅ reclaude 运行 x · 已完成\n\n全部完成，已上线。'))).toEqual([]);
+		// It asked: both, whatever the wording.
+		expect(replies(withReport('❓ 等你决定\n\nQUESTION: 用 A 还是 B？', 'question'))).toEqual(recommend);
+		// Ran out of turns, stopped, failed, timed out: 继续.
+		for (const status of ['max_turns', 'stopped', 'error', 'timeout']) {
+			expect(replies(withReport('⏸ 没跑完，建议继续', status))).toEqual(['继续']);
+		}
+		// Parked until the quota resets: it goes on by itself.
+		expect(
+			replies(withReport('⏳ reclaude 运行 x · 额度用完，暂停中，约 21:00 自动接着跑（不用管）', 'error'))
+		).toEqual([]);
+		// A codex review: a verdict, not a plan to carry out — even with 建议 in it.
+		for (const verdict of ['审计通过', '审计发现问题', '审计受阻（环境阻断）']) {
+			expect(
+				replies(withReport(`✅ codex 运行 ${runId} · ${verdict}\ngpt-5\n\n建议：补测试`, 'success', 'codex'))
+			).toEqual([]);
+		}
+		// codex doing work (not a review) recommends like any runner.
+		expect(replies(withReport('✅ codex 运行 x · 已完成\n\n下一步：部署', 'success', 'codex'))).toEqual(
+			recommend
+		);
+		// The session copy: the digest rides on the notice after its own lines.
+		const session = withReport('', 'success', 'codex');
+		session.messages.notice.content += `\n（下面的报告已由 runner 直接发给用户）\n\n✅ codex 运行 ${runId} · 审计发现问题\n\n建议修复`;
+		expect(replies(session)).toEqual([]);
+		const sessionWork = withReport('');
+		sessionWork.messages.notice.content += '\n（下面的报告已由 runner 直接发给用户）\n\n✅ 已完成\n\n未部署';
+		expect(replies(sessionWork)).toEqual(recommend);
+		// No run to go back to, or the status unknown (a notice stored without its text): none.
+		expect(hermesQuickReplies(null, chat())).toEqual([]);
+		const stored = chat();
+		stored.messages.notice.content = '通知';
+		stored.messages.notice.hermes_notice = { source: 'codex-runner', run_id: runId };
+		stored.messages.report.content = '建议部署';
+		expect(replies(stored)).toEqual([]);
+		expect(replies({ ...withReport('建议部署'), currentId: 'launch' })).toEqual([]);
 	});
 
 	it('keeps the resolved choice on the message, never in the chat', () => {

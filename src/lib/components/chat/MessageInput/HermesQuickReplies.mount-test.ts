@@ -1,0 +1,85 @@
+import type { SvelteComponent } from 'svelte';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { installDominoDom } from '$lib/test-support/domino-dom';
+
+installDominoDom('http://localhost/c/1');
+
+const tick = () => new Promise((r) => setTimeout(r, 0));
+let app: SvelteComponent | null = null;
+afterEach(() => {
+	app?.$destroy();
+	app = null;
+	document.body.innerHTML = '';
+});
+
+const recommend = [
+	{ label: '按推荐做', text: '按你推荐的做' },
+	{ label: '按推荐做并发布', text: '按你推荐的做，按发布流程做', release: true }
+];
+
+describe('HermesQuickReplies', () => {
+	it('sends the reply in one tap, once, and is ready again for the next run', async () => {
+		const { default: QuickReplies } = await import('./HermesQuickReplies.svelte');
+		const target = document.createElement('div');
+		document.body.appendChild(target);
+		const onSend = vi.fn();
+		app = new QuickReplies({
+			target,
+			props: { replies: recommend, runner: 'reclaude', runId: 'run-1', onSend }
+		});
+		await tick();
+		const group = target.querySelector('[data-halo-quick-replies]')!;
+		expect(group.getAttribute('role')).toBe('group');
+		const buttons = () => Array.from(target.querySelectorAll('button')) as HTMLButtonElement[];
+		expect(buttons().map((b) => b.getAttribute('type'))).toEqual(['button', 'button']);
+		expect(buttons().map((b) => b.textContent?.trim())).toEqual(['按推荐做', '按推荐做并发布']);
+		// The publishing one says so to a screen reader too.
+		expect(buttons()[1].getAttribute('aria-label')).toContain('发布');
+		expect(buttons()[1].hasAttribute('data-release')).toBe(true);
+		expect(buttons()[0].hasAttribute('data-release')).toBe(false);
+
+		buttons()[1].click();
+		buttons()[1].click();
+		buttons()[0].click();
+		await tick();
+		expect(onSend).toHaveBeenCalledTimes(1);
+		expect(onSend).toHaveBeenCalledWith('按你推荐的做，按发布流程做');
+		expect(buttons().every((b) => b.disabled)).toBe(true);
+
+		// The next report (another run): tappable again.
+		app.$set({ replies: [{ label: '继续', text: '继续' }], runId: 'run-2' });
+		await tick();
+		expect(buttons().map((b) => b.disabled)).toEqual([false]);
+		buttons()[0].click();
+		expect(onSend).toHaveBeenLastCalledWith('继续');
+
+		// Nothing to offer: no row at all.
+		app.$set({ replies: [] });
+		await tick();
+		expect(target.querySelector('[data-halo-quick-replies]')).toBeFalsy();
+	});
+
+	it('lets a send that stopped short be tried again after a while', async () => {
+		vi.useFakeTimers();
+		try {
+			const { default: QuickReplies } = await import('./HermesQuickReplies.svelte');
+			const target = document.createElement('div');
+			document.body.appendChild(target);
+			const onSend = vi.fn();
+			app = new QuickReplies({
+				target,
+				props: { replies: [{ label: '继续', text: '继续' }], runner: 'codex', runId: 'r', onSend }
+			});
+			const button = () => target.querySelector('button') as HTMLButtonElement;
+			button().click();
+			await vi.advanceTimersByTimeAsync(10);
+			expect(button().disabled).toBe(true);
+			await vi.advanceTimersByTimeAsync(5000);
+			expect(button().disabled).toBe(false);
+			button().click();
+			expect(onSend).toHaveBeenCalledTimes(2);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+});

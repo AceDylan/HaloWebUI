@@ -295,6 +295,67 @@ export const findHermesContinuation = (history: ChatHistoryLike): HermesContinua
 };
 
 /**
+ * A one-tap reply under a runner's report ("按推荐做", "继续"): `text` is sent as typed, so it goes
+ * back to the run like any message left on "直接". `release`: the text also says 按发布流程做,
+ * which is the go-ahead to publish, so the button's own label says 发布 too.
+ */
+export type HermesQuickReply = { label: string; text: string; release?: boolean };
+
+// The report leaves something for the person to pick up: a recommendation or work not done.
+const REPORT_NEXT_STEP_RE = /推荐|建议|可以考虑|下一步|剩余|还没做|未部署|未推送|要做的话/;
+// A codex review's report line ("✅ codex 运行 <id> · 审计通过"): a verdict, nothing to carry out.
+const CODEX_AUDIT_RE = /·\s*审计(?:通过|发现问题|受阻|结果待核验)/;
+// "⏳ … 额度用完，暂停中，约 21:00 自动接着跑（不用管）": the run goes on by itself.
+const SCHEDULED_RESUME_RE = /自动接着跑/;
+
+/**
+ * The quick replies for the run whose report ends the chat (`continuation` from
+ * findHermesContinuation on the same history). The report is the reply's text; a notice that
+ * carries the digest itself (the session copy: notice line, a note, then the digest) counts too.
+ *
+ * - question, or success whose report recommends or leaves something: 按推荐做 / 按推荐做并发布;
+ * - max_turns, stopped and failures (error, timeout, …): 继续 — unless the report says it
+ *   resumes by itself once the quota resets;
+ * - a codex review (审计通过 / 发现问题 …) and anything else: none.
+ */
+export const hermesQuickReplies = (
+	continuation: HermesContinuation | null,
+	history: ChatHistoryLike
+): HermesQuickReply[] => {
+	if (!continuation) return [];
+	const report = history?.currentId ? history.messages?.[history.currentId] : null;
+	const notice = report?.parentId ? history?.messages?.[report.parentId] : null;
+	const reportText = typeof report?.content === 'string' ? report.content : '';
+	const noticeText = typeof notice?.content === 'string' ? notice.content : '';
+	// The notice's own first lines name the run and tell hermes what to do; only a digest after
+	// them is the report.
+	const noticeDigest = noticeText.includes('\n\n') ? noticeText.slice(noticeText.indexOf('\n\n') + 2) : '';
+	const head = (text: string) => text.trimStart().split('\n', 2).join('\n');
+	const status = continuation.status;
+	if (status === 'success' || status === 'question') {
+		if (
+			continuation.runner === 'codex' &&
+			(CODEX_AUDIT_RE.test(head(reportText)) || CODEX_AUDIT_RE.test(head(noticeDigest)))
+		) {
+			return [];
+		}
+		if (status === 'success' && !REPORT_NEXT_STEP_RE.test(`${reportText}\n${noticeDigest}`)) {
+			return [];
+		}
+		return [
+			{ label: '按推荐做', text: '按你推荐的做' },
+			{ label: '按推荐做并发布', text: '按你推荐的做，按发布流程做', release: true }
+		];
+	}
+	if (!status || status === 'quota_blocked') return [];
+	if (SCHEDULED_RESUME_RE.test(head(reportText)) || SCHEDULED_RESUME_RE.test(head(noticeDigest))) {
+		return [];
+	}
+	// max_turns / stopped, and any other ending (error, timeout, …): taken up again with 继续.
+	return [{ label: '继续', text: '继续' }];
+};
+
+/**
  * The choices a message was sent with, kept on the user message: 派发方式 is
  * for that one message (the panel falls back to "直接" once it is sent), the
  * model stays for the chat. Regenerating a reply reuses what its message was

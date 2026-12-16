@@ -46,7 +46,7 @@
 		{#each replies as reply (reply.text)}
 			<button
 				type="button"
-				class="workspace-chip max-w-full [@media(hover:none)_and_(pointer:coarse)]:min-h-10"
+				class="workspace-chip quick-reply max-w-full"
 				title="发送「{reply.text}」{reply.release ? '：等于同意按发布流程发布' : ''}"
 				aria-label="发送「{reply.text}」{reply.release ? '（同意发布）' : ''}"
 				data-release={reply.release ? '' : undefined}
@@ -59,3 +59,13 @@
 		{/each}
 	</div>
 {/if}
+
+<style>
+	/* 40px to tap on touch screens. Scoped, so it outranks .workspace-chip's own min-h-9 (an
+	   unlayered class in app.css that a Tailwind min-h-10 utility cannot override). */
+	@media (hover: none) and (pointer: coarse) {
+		.quick-reply {
+			min-height: 2.5rem;
+		}
+	}
+</style>

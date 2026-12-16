@@ -174,19 +174,44 @@ def live_scopes() -> set[str]:
 
 
 NATIVE = re.compile(r"hermes-worker-kanban-.*\.scope$")
+# Hermes names a worker's scope hermes-worker-kanban-<task id>-run-<run id | missing> (kanban_db_dispatch)
+_NATIVE_TASK = re.compile(r"hermes-worker-kanban-(.+)-run-(?:\d+|missing)\.scope")
 _SLUG = re.compile(r"[a-z0-9][a-z0-9\-_]{0,63}")  # Hermes' own board slug rule (kanban_db)
 
 
-def native_scopes() -> int:
-    """Hermes' own Kanban workers alive now (their scope names say no board)."""
-    count = 0
+def native_workers() -> list:
+    """Hermes' own Kanban workers alive now: the task id their scope name carries (None when it
+    carries none). The name says no board."""
+    found = []
     for entry in _group().parent.iterdir():
         if NATIVE.fullmatch(entry.name):
             try:
-                count += bool((entry / "cgroup.procs").read_text().strip())
+                if (entry / "cgroup.procs").read_text().strip():
+                    match = _NATIVE_TASK.fullmatch(entry.name)
+                    found.append(match[1] if match else None)
             except FileNotFoundError:
                 continue
-    return count
+    return found
+
+
+def native_scopes() -> int:
+    return len(native_workers())
+
+
+def _unclaimed_native(claimed: Counter) -> int:
+    """Live Hermes workers no running claim on a readable board accounts for: a task archived while
+    its worker runs (Hermes clears the claim, not the process), a worker of an unreadable board.
+    By task id where the scope name has one, else by count."""
+    extra = unnamed = 0
+    matched = Counter()
+    for task_id in native_workers():
+        if task_id is None:
+            unnamed += 1
+        elif matched[task_id] < claimed[task_id]:
+            matched[task_id] += 1
+        else:
+            extra += 1
+    return extra + max(0, unnamed - (sum(claimed.values()) - sum(matched.values())))
 
 
 def boards():
@@ -295,25 +320,28 @@ def _executing(reclaude, name: str, runs: list, live: set) -> bool:
 
 def inventory():
     """``(counts, other, idle)``: running claims per assignee (release leases and reservations too),
-    live runner scopes no claim accounts for (plus a floor for unreadable boards), and runner claims
-    with no process under them. Read inside gate(). One bad board or row never zeroes the budget."""
+    live runner scopes and Hermes workers no claim accounts for (or a floor for unreadable boards),
+    and runner claims with no process under them. Read inside gate(). One bad board or row never
+    zeroes the budget."""
     from . import reclaude
 
+    global _idle_kinds
     counts = Counter()
     live = live_scopes()
     scopes = set(live)
     unknown = idle = 0
     active = set()
+    native = Counter()  # task ids of Hermes' own running claims on readable boards
+    idle_kinds = Counter()
     for slug in boards():
         rows = _board_rows(slug)
         if rows is None:
-            # not per board: two broken files must not zero the host; Hermes' own workers on it
-            # cannot be told apart from other boards', so all of them are the floor
-            unknown = max(UNKNOWN_BOARD, native_scopes())
+            unknown = UNKNOWN_BOARD  # not per board: two broken files must not zero the host
             continue
         for task_id, name, metadata in rows:
             counts[name] += 1
             if name not in reclaude.RUNNERS:
+                native[task_id] += 1
                 continue
             try:  # a row is counted before anything about it can fail
                 meta = json.loads(metadata) if metadata else {}
@@ -324,6 +352,7 @@ def inventory():
                     active.add(f"{slug}:{task_id}")
                 else:
                     idle += 1
+                    idle_kinds[name] += 1
             except Exception:  # noqa: BLE001 — counted and treated as running (conservative)
                 continue
     # Reviews and fixes in the deploy pipeline don't have a Kanban claim. Their process
@@ -336,7 +365,11 @@ def inventory():
         scopes.discard(_scope_of(reclaude, parts[1], parts[2]))
     for key in active:  # a granted continuation that now runs counts once, as its claim
         _restarts.pop(key, None)
-    return counts, len(scopes) + unknown, idle
+    _idle_kinds = idle_kinds
+    # Hermes' live workers outside every readable claim, merged with the unreadable-board floor (a
+    # worker of that board is one of them): the larger, never both. A worker whose claim row and
+    # nudge reservation both still count in the instant after its start is counted twice, briefly.
+    return counts, len(scopes) + max(unknown, _unclaimed_native(native)), idle
 
 
 def usage():
@@ -372,9 +405,10 @@ def limits():
 
 
 def room():
-    """Slots new board work may take now, by running processes (a claim idle between runs does not
-    block other projects), after queued releases and continuations waiting for a slot. Call inside
-    gate(); a failure to read occupancy gives no room this round."""
+    """``(free, counts)``: slots new board work may take now, by running processes (a claim idle
+    between runs does not block other projects), after queued releases and continuations waiting for
+    a slot; ``counts`` per assignee without idle runner claims. Call inside gate(); a failure to read
+    occupancy gives no room this round."""
     try:
         cap, busy = _process_room()
         counts = _last_counts
@@ -403,6 +437,7 @@ _restarts: dict[str, float] = {}
 PENDING_SECONDS = 60  # a deferred continuation re-asserts itself every bridge tick
 _pending: dict[str, float] = {}
 _last_counts: Counter = Counter()
+_idle_kinds: Counter = Counter()  # runner claims per kind with no process under them (inventory)
 
 
 def _prune(table: dict, seconds: float) -> None:
@@ -415,7 +450,7 @@ def _prune(table: dict, seconds: float) -> None:
 def _process_room():
     """``(cap, busy)``: busy = running processes = claims − claims idle between runs (waiting for a
     person) + leases and reservations + continuations granted but not yet visible. Call inside gate()."""
-    global _last_counts
+    global _last_counts, _idle_kinds
     from . import reclaude
 
     cap = controller.read().heavy
@@ -423,8 +458,11 @@ def _process_room():
         _last_counts = Counter()
         return 0, 0
     configured = reclaude._host_cap()
+    _idle_kinds = Counter()
     counts, other, idle = inventory()
-    _last_counts = counts
+    # the per-kind limit (reclaude.MAX_CONCURRENT) counts processes too: a Codex task waiting for a
+    # person's answer does not keep another project's Codex task from starting
+    _last_counts = Counter(counts) - _idle_kinds
     _prune(_restarts, RESTART_GRACE)
     return min(cap, configured if configured is not None else cap) - other, sum(counts.values()) - idle + len(_restarts)
 

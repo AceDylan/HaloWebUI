@@ -42,6 +42,9 @@ STUDIO_INTROS = {
     "image": "这是 HaloWebUI 生图工作台的提示词增强：只读写文字，不生成图片、不改任何项目、不调用其他代理。",
 }
 MAX_RUNNING_PER_OWNER = 2
+# HaloWebUI gives a runner job timeout + 180 s from the submission, queueing included (studio_prep /
+# video_script_flow): queue at most 120 s so the run keeps its whole timeout with 60 s to spare.
+QUEUE_WAIT_SECONDS = 120
 JOB_TTL_SECONDS = 3600
 
 JOBS: dict[str, dict] = {}
@@ -188,8 +191,7 @@ def _run_runner(job: dict, messages: list[dict], timeout: int) -> tuple[str, dic
         # A heavy runner like any other: it queues for a host slot (ahead of new board work, like a
         # release) and holds it while it runs; cancel() while queued leaves the queue.
         try:
-            # the backend gives up (and cancels) after timeout + 180 s: never queue longer than that
-            with capacity.release_slot(job["name"], run_id, wait=timeout + 180, timeout_note="全机重任务一直满载",
+            with capacity.release_slot(job["name"], run_id, wait=QUEUE_WAIT_SECONDS, timeout_note="全机重任务已满，暂时没排上",
                                        cancelled=lambda: job["status"] != "running"):
                 with _lock:  # see cancel(): cancelled before this point, no runner is started
                     if job["status"] != "running":

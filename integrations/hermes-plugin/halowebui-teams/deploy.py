@@ -458,15 +458,39 @@ def _queue_note(waiting: bool) -> None:
         dep = ((read_team(slug) or {}).get("project") or {}).get("deploy") or {}
         _releasing.detail = next((s.get("detail") or "" for s in dep.get("steps") or [] if s.get("key") == "review"), "")
         _set_step(slug, "review", "running", "排队等待资源（全机重任务已满，空出后优先给发布）")
-    else:
-        # The wait may have lasted hours: a team reopened for a new round or discarded meanwhile
-        # is not what this release reviewed and would merge. Not a WAIT_TIMEOUT: no requeue.
-        team = read_team(slug) or {}
-        if (int(team.get("round") or 0) != getattr(_releasing, "round", 0)
-                or (team.get("project") or {}).get("discarded_at")):
-            raise projects.ProjectError(409, "排队等资源期间团队已开始新一轮或已放弃，这次发布不再继续")
-        if getattr(_releasing, "detail", ""):
-            _set_step(slug, "review", "running", _releasing.detail)
+    elif getattr(_releasing, "detail", ""):
+        _set_step(slug, "review", "running", _releasing.detail)
+
+
+def release_block(slug: str, team: dict, release_round: Any, requested_by: str) -> str:
+    """Why a release may not go on now ('' when it may), against *team* as just read from disk.
+    Every release: still the round it was started for, the branch not discarded. One started
+    automatically (``requested_by`` auto) also needs what tick_board starts it through: auto_deploy
+    still on, the team completed, its acceptance met (``acceptance_block``). A person's release keeps
+    their call. Checked before a retry starts, before each review / fix run and right before the merge."""
+    project = team.get("project") or {}
+    if project.get("discarded_at"):
+        return "团队分支已放弃"
+    if release_round is not None and int(release_round) != int(team.get("round") or 0):
+        return "团队已开始新一轮，新一轮完成并通过验收后照常发布"
+    if (requested_by or "auto") != "auto":
+        return ""
+    if not team.get("auto_deploy"):
+        return "自动推送部署已关闭，需要时可在「变更」里手动一键推送部署"
+    if team.get("state") != "completed":
+        return "团队已不在完成状态，完成并通过验收后照常发布"
+    return acceptance_block(slug, team)
+
+
+def _go_on(slug: str) -> dict:
+    """This release thread's own record against the team on disk now; 409 (no requeue, no repair)
+    when it may not go on. Returns the team it read."""
+    team = read_team(slug) or {}
+    dep = (team.get("project") or {}).get("deploy") or {}
+    why = release_block(slug, team, dep.get("round"), dep.get("requested_by") or dep.get("by") or "auto")
+    if why:
+        raise projects.ProjectError(409, f"这次发布不再继续：{why}")
+    return team
 
 
 def _run_runner(spec: Any, argv: list[str], workspace: str, timeout: int,
@@ -483,6 +507,8 @@ def _run_runner(spec: Any, argv: list[str], workspace: str, timeout: int,
     # Waiting for a slot has its own limit: `timeout` is only the run's.
     try:
         with capacity.release_slot(name, argv[argv.index("--run-id") + 1], on_wait=_queue_note):
+            if getattr(_releasing, "slug", ""):  # queued or not: the team may have moved on meanwhile
+                _go_on(_releasing.slug)
             return subprocess.run(full, cwd=workspace, capture_output=True, text=True, timeout=timeout + 120, env=env)
     except subprocess.TimeoutExpired:
         raise projects.ProjectError(504, f"{spec.label} 超时（超过 {timeout // 60} 分钟）") from None
@@ -764,9 +790,10 @@ def _fix_round(slug: str, team: dict, audit: dict, workspace: str, text: str, ro
         _append_log(slug, f"=== {fixer} 自动修复{('（' + side + '）') if side else ''}（第 {round_num} 轮）===\n{fix_out}")
 
 
-def _run_codex_review(slug: str, team: dict, workspace: str, base_branch: str, profile: dict) -> str:
+def _run_codex_review(slug: str, team: dict, workspace: str, base_branch: str, profile: dict) -> tuple[str, str]:
     """The review before release (交付前独立审查): up to N rounds of review + fix, with the reviewer,
-    rounds and fixers the team was planned with (``audit_config``)."""
+    rounds and fixers the team was planned with (``audit_config``). Returns ``(detail, the full SHA
+    the passing round reviewed)``."""
     from .workflow import user_goal
 
     audit = audit_config(team, profile)
@@ -779,26 +806,30 @@ def _run_codex_review(slug: str, team: dict, workspace: str, base_branch: str, p
     _update_deploy(slug, lambda d: d.update(audit={"reviewer": reviewer, "label": label, "rounds": max_rounds,
                                                    "split": audit["split"],
                                                    **({"settings": settings} if settings else {})}))
+    _go_on(slug)  # never commit a newer round's work in progress
     projects.commit_all(workspace, f"[收尾] {team.get('title') or ''}")  # the review reads the committed diff
 
     goal = user_goal(team.get("goal") or "")
     sides = audit["split"] == "separate"
-    started = ((read_team(slug) or team).get("project") or {}).get("deploy") or {}
     _releasing.slug, _releasing.detail = slug, ""
-    _releasing.round = int(started["round"]) if started.get("round") is not None else int(team.get("round") or 0)
     try:
         return _review_rounds(slug, team, audit, workspace, base_branch, reviewer, settings, label, goal, sides)
     finally:
         _releasing.slug = ""
 
 
+def _head(workspace: str) -> str:
+    return projects.git(workspace, "rev-parse", "HEAD", timeout=10).stdout.strip()
+
+
 def _review_rounds(slug: str, team: dict, audit: dict, workspace: str, base_branch: str, reviewer: str,
-                   settings: dict, label: str, goal: str, sides: bool) -> str:
+                   settings: dict, label: str, goal: str, sides: bool) -> tuple[str, str]:
     max_rounds = audit["rounds"]
     text = ""
     for round_num in range(1, max_rounds + 1):
         _set_step(slug, "review", "running", f"第 {round_num}/{max_rounds} 轮 {label} 审查中")
         kwargs = {k: v for k, v in (("settings", settings), ("sides", sides)) if v}
+        reviewed = _head(workspace)  # what this round reviews; a pass vouches for this commit only
         if reviewer == "codex":
             verdict, text = _run_codex_once(workspace, base_branch, round_num, max_rounds, goal=goal, previous=text,
                                             **kwargs)
@@ -806,8 +837,11 @@ def _review_rounds(slug: str, team: dict, audit: dict, workspace: str, base_bran
             verdict, text = _run_review_once(reviewer, workspace, base_branch, round_num, max_rounds, goal=goal,
                                              previous=text, **kwargs)
         _append_log(slug, f"=== {label} 审查第 {round_num} 轮（{verdict}）===\n{text}")
+        if _head(workspace) != reviewed:
+            raise projects.ProjectError(
+                409, "审查期间团队分支有了新提交，这次发布不再继续；请重新推送部署让新改动经过审查")
         if verdict == "PASS":
-            return f"第 {round_num} 轮审查通过（{label}）"
+            return f"第 {round_num} 轮审查通过（{label}）", reviewed
         if verdict == "FAIL" and round_num < max_rounds:
             _fix_round(slug, team, audit, workspace, text, round_num, max_rounds)
             continue
@@ -907,6 +941,7 @@ def _merge_and_push(slug: str, team: dict, profile: dict, codex_review: bool) ->
     repo, branch, base_branch = (project[k] for k in ("path", "branch", "base_branch"))
     workspace = team.get("workspace") or ""
     # 0. The review before release (交付前独立审查: up to N rounds + fixes, optional)
+    reviewed = ""
     if codex_review:
         before_review = projects.changed_paths(team) or []
         _record_touched(slug, profile, before_review)
@@ -914,11 +949,8 @@ def _merge_and_push(slug: str, team: dict, profile: dict, codex_review: bool) ->
         if info_pre.get("merged"):
             _set_step(slug, "review", "done", "分支已合并，跳过审查")
         else:
-            review_detail = _run_codex_review(slug, team, workspace, base_branch, profile)
+            review_detail, reviewed = _run_codex_review(slug, team, workspace, base_branch, profile)
             _set_step(slug, "review", "done", review_detail)
-            reviewed = projects.git(workspace, "rev-parse", "HEAD", timeout=10).stdout.strip()
-            team = read_team(slug) or team
-            _same_release(slug, team, workspace, reviewed)
 
     # Record touched paths before merge/cleanup so we know if plugin files changed.
     touched = projects.changed_paths(team) or []
@@ -931,7 +963,15 @@ def _merge_and_push(slug: str, team: dict, profile: dict, codex_review: bool) ->
         sha = project.get("merged_sha") or projects.git(repo, "rev-parse", base_branch, timeout=10).stdout.strip()
         _set_step(slug, "merge", "done", f"已合并（{sha[:8]}）")
     else:
-        merged = projects.merge(slug, team)
+        from . import teams
+
+        # The last check and the merge under the lock every reopen takes (a plan change, a release
+        # repair): a new round starts before the check or after the merge, never in between.
+        with teams._lock:
+            team = _go_on(slug) or team
+            if reviewed:
+                _same_release(slug, team, workspace, reviewed)
+            merged = projects.merge(slug, team)
         sha = merged.get("sha") or ""
         _set_step(slug, "merge", "done", f"{merged.get('how') or 'merged'} · {sha[:8]}")
     _update_deploy(slug, lambda d: d.update({"sha": sha}))
@@ -1180,6 +1220,10 @@ def start(slug: str, *, by: str = "user", cleanup: Optional[bool] = None, auto_k
         if slug in _inflight:
             return dict(current)
         resume = current.get("status") in ("running", "interrupted")
+        fresh_round = int((read_team(slug) or team).get("round") or 0)
+        if resume and current.get("round") is not None and int(current["round"]) != fresh_round:
+            # an orphan recovered automatically (tick_board) may have been read before a reopen
+            raise projects.ProjectError(409, "团队已开始新一轮，这次中断的发布不再恢复；新一轮完成并通过验收后照常发布")
         release_round = int(team.get("round") or 0)
         if expect_round is not None and not resume and release_round != int(expect_round):
             raise projects.ProjectError(409, "团队已开始新一轮，这次自动重试不再发布")
@@ -1328,6 +1372,21 @@ def final_review_block(slug: str, team: dict) -> str:
     return f"{prefix}没有写出「结论：通过」，按未通过处理，已跳过自动推送部署；核对审阅结果后{suffix}"
 
 
+def acceptance_block(slug: str, team: dict) -> str:
+    """Why the team's acceptance does not let an automatic release through ('' when it does): the
+    conclusion written, the lead's acceptance done and not unmet, the frozen final review passed.
+    tick_board starts an automatic release only through it; release_block checks it again later."""
+    entry = team.get("conclusion") or {}
+    if entry.get("status") not in ("ready", "failed"):
+        return "结论还没写好或已过期，已跳过自动推送部署；写好并通过验收后照常发布，也可在「变更」里手动一键推送部署"
+    acceptance = entry.get("acceptance") or {}
+    if acceptance.get("status") == "checking":
+        return "负责人正在重新验收，已跳过自动推送部署；验收后可在「变更」里手动一键推送部署"
+    if acceptance.get("status") == "ready" and acceptance.get("verdict") == "unmet":
+        return "负责人验收未通过（目标未达成），已跳过自动推送部署；检查后可在「变更」里手动一键推送部署"
+    return final_review_block(slug, team)
+
+
 def _superseded(slug: str, record: dict, team: dict) -> bool:
     """An interrupted release of an older round is closed as failed (kept as history) so the newer
     round's own release can follow its completion and acceptance."""
@@ -1401,15 +1460,11 @@ def tick_board(slug: str, team: dict) -> bool:
     if not info.get("commits") and not info.get("pending"):
         return False
 
-    # Acceptance gate: if the lead explicitly judged the goal unmet, pause auto-deploy safely.
+    # Acceptance gate: the lead judged the goal unmet, or the final review did not pass.
     profile = profile_for(project.get("path"))
-    if acceptance.get("status") == "ready" and acceptance.get("verdict") == "unmet":
-        _skip_auto(slug, team, profile, auto_key,
-                   "负责人验收未通过（目标未达成），已跳过自动推送部署；检查后可在「变更」里手动一键推送部署")
-        return False
-    blocked_by_review = final_review_block(slug, team)
-    if blocked_by_review:
-        _skip_auto(slug, team, profile, auto_key, blocked_by_review)
+    blocked = acceptance_block(slug, team)
+    if blocked:
+        _skip_auto(slug, team, profile, auto_key, blocked)
         return False
     # Deploy entry point missing: stop instead of merging/pushing without the real deploy step.
     if profile.get("blocked"):

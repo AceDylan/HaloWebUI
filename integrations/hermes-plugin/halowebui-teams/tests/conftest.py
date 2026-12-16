@@ -158,6 +158,7 @@ def isolated_capacity(monkeypatch):
     monkeypatch.setattr(capacity, "sample", lambda: capacity.Budget(2, 2, "test"))
     monkeypatch.setattr(capacity, "controller", capacity.Controller())
     monkeypatch.setattr(capacity, "live_scopes", set)
+    monkeypatch.setattr(capacity, "native_workers", list)
     monkeypatch.setattr(capacity, "last_launched", "")
     monkeypatch.setattr(capacity, "_restarts", {})
     monkeypatch.setattr(capacity, "_pending", {})

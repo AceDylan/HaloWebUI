@@ -50,6 +50,7 @@ def _failed_team(pkg, board, tmp_path, monkeypatch, *, step="ci", error=CI_ERROR
              "steps": [{"key": step, "label": step, "status": "failed"}]}
     pkg.common.update_team(b.slug, lambda rec: rec.update({
         "state": "completed", "completed_at": 90, "auto_deploy": True, "workspace": str(workspace),
+        "conclusion": {"status": "ready", "acceptance": {"status": "ready", "verdict": "met"}},
         "project": {"name": "app", "path": str(tmp_path), "branch": "halo/x", "base_branch": "main", "deploy": entry}}))
     monkeypatch.setattr(deploy, "_github_repo", lambda repo: "o/r")
     calls = []
@@ -284,3 +285,65 @@ def test_an_interrupted_older_release_is_closed_whoever_started_it(pkg, board, t
     pkg.common.update_team(b.slug, lambda rec: rec["project"]["deploy"].update(status="running", round=1))
     assert deploy._superseded(b.slug, {"round": 0}, _team(pkg, b)) is False  # the new release stays
     assert _team(pkg, b)["project"]["deploy"]["status"] == "running"
+
+
+# --- Codex audit 20261216-085500-reaudit7 -------------------------------------------------------------
+
+def test_a_requeued_automatic_release_needs_its_acceptance_again(pkg, board, tmp_path, monkeypatch):
+    """P0-2 path A: the conclusion was written again and the lead judged the same round unmet while
+    the release waited to re-queue: it does not start."""
+    from halowebui_teams import capacity
+
+    error = f"{capacity.WAIT_TIMEOUT}（排队超过 180 分钟），已暂停合并，将自动重新排队"
+    b = _failed_team(pkg, board, tmp_path, monkeypatch, step="review", error=error)
+    rr.plan(b.slug, "review", error)
+    recover = _team(pkg, b)["project"]["deploy"]["auto_recover"]
+    pkg.common.update_team(b.slug, lambda rec: rec["conclusion"]["acceptance"].update(verdict="unmet"))
+    started = []
+    monkeypatch.setattr(deploy, "start", lambda slug, **kw: started.append(kw) or {})
+    monkeypatch.setattr(rr, "now", lambda: recover["due"] + 1)
+    assert rr.tick(b.slug, _team(pkg, b)) is False and not started
+    dep = _team(pkg, b)["project"]["deploy"]
+    assert dep["auto_recover"]["status"] == "dropped" and "验收未通过" in dep["note"]
+
+
+def test_a_person_requeued_release_keeps_their_call(pkg, board, tmp_path, monkeypatch):
+    from halowebui_teams import capacity
+
+    error = f"{capacity.WAIT_TIMEOUT}（排队超过 180 分钟），已暂停合并，将自动重新排队"
+    b = _failed_team(pkg, board, tmp_path, monkeypatch, step="review", error=error)
+    pkg.common.update_team(b.slug, lambda rec: rec["project"]["deploy"].update(by="user"))
+    rr.plan(b.slug, "review", error)
+    recover = _team(pkg, b)["project"]["deploy"]["auto_recover"]
+    pkg.common.update_team(b.slug, lambda rec: rec["conclusion"]["acceptance"].update(verdict="unmet"))
+    started = []
+    monkeypatch.setattr(deploy, "start", lambda slug, **kw: started.append(kw) or {})
+    monkeypatch.setattr(rr, "now", lambda: recover["due"] + 1)
+    assert rr.tick(b.slug, _team(pkg, b)) is True and started[0]["requested_by"] == "user"
+
+
+def test_requeues_count_again_in_a_new_round(pkg, board, tmp_path, monkeypatch):
+    """The re-queue count belongs to the round: a newer round's release starts its own."""
+    from halowebui_teams import capacity
+
+    error = f"{capacity.WAIT_TIMEOUT}（排队超过 180 分钟），已暂停合并，将自动重新排队"
+    b = _failed_team(pkg, board, tmp_path, monkeypatch, step="review", error=error)
+    pkg.common.update_team(b.slug, lambda rec: (
+        rec.update(round=1, release_recovery={"requeues": rr.MAX_REQUEUES, "requeues_round": 0}),
+        rec["project"]["deploy"].update(round=1)))
+    rr.plan(b.slug, "review", error)
+    team = _team(pkg, b)
+    assert team["project"]["deploy"]["auto_recover"]["requeue"]
+    assert f"第 1/{rr.MAX_REQUEUES} 次" in team["project"]["deploy"]["note"]
+    assert team["release_recovery"]["requeues"] == 1 and team["release_recovery"]["requeues_round"] == 1
+
+
+def test_an_orphaned_release_is_not_resumed_into_a_newer_round(pkg, board, tmp_path, monkeypatch):
+    """The automatic recovery of an orphaned release checks the round again under the release lock."""
+    b = _failed_team(pkg, board, tmp_path, monkeypatch)
+    pkg.common.update_team(b.slug, lambda rec: (rec["project"]["deploy"].update(status="interrupted", round=0),
+                                                rec.update(round=1)))
+    with pytest.raises(deploy.projects.ProjectError) as err:
+        deploy.start(b.slug, by="auto")
+    assert err.value.status == 409 and "新一轮" in err.value.message and b.slug not in deploy._inflight
+    assert _team(pkg, b)["project"]["deploy"]["status"] == "interrupted"

@@ -375,18 +375,18 @@ def test_a_team_reopened_while_its_release_queued_is_not_merged(pkg, setup, monk
     def review_step():
         return pkg.common.read_team(setup.slug)["project"]["deploy"]["steps"][0]["detail"]
 
-    pkg.common.update_team(setup.slug, lambda rec: rec.update(project={"deploy": {"status": "running", "steps": [
-        {"key": "review", "status": "running", "detail": "第 1/2 轮 Codex 审查中"}]}}))
-    deploy._releasing.slug, deploy._releasing.round, deploy._releasing.detail = setup.slug, 0, ""
+    pkg.common.update_team(setup.slug, lambda rec: rec.update(project={"deploy": {"status": "running", "round": 0,
+        "by": "user", "steps": [{"key": "review", "status": "running", "detail": "第 1/2 轮 Codex 审查中"}]}}))
+    deploy._releasing.slug, deploy._releasing.detail = setup.slug, ""
     try:
         deploy._queue_note(True)
         assert review_step().startswith("排队等待资源")
         deploy._queue_note(False)
         assert review_step() == "第 1/2 轮 Codex 审查中"
-        deploy._queue_note(True)
+        deploy._go_on(setup.slug)
         pkg.common.update_team(setup.slug, lambda rec: rec.update(round=1))
         with pytest.raises(projects.ProjectError) as err:
-            deploy._queue_note(False)
+            deploy._go_on(setup.slug)
         assert not err.value.message.startswith(capacity.WAIT_TIMEOUT)  # a person's call, not a requeue
     finally:
         deploy._releasing.slug = ""
@@ -492,7 +492,7 @@ def test_unreadable_board_floor_counts_hermes_own_workers(pkg, setup, monkeypatc
     setup.mine.append("halo-broken")
     real = capacity._board_rows
     monkeypatch.setattr(capacity, "_board_rows", lambda slug: None if slug == "halo-broken" else real(slug))
-    monkeypatch.setattr(capacity, "native_scopes", lambda: 2)
+    monkeypatch.setattr(capacity, "native_workers", lambda: ["t_elsewhere", None])
     assert capacity.usage() == ({}, 2)
     setup.tick()
     assert setup.task("T1").status == "ready"
@@ -637,9 +637,10 @@ def test_notes_that_could_not_be_handed_over_are_kept(pkg, setup, monkeypatch):
     setup.fake.write(run, status="success")
     setup.fake.result(run, "旧答案")
     pkg.teams.post_message(setup.team_id, setup.tasks["T1"], "再加一个接口", author_name="Ace", owner="u1")
-    monkeypatch.setattr(reclaude, "_answer", lambda *a, **kw: None)
+    monkeypatch.setattr(reclaude, "_answer", lambda *a, **kw: (None, "boom"))
+    monkeypatch.setattr(reclaude, "RESTART_RETRY", 0)
     setup.tick()
-    assert setup.task("T1").status == "running" and setup.run_meta("T1")["notes_start_failures"] == 1
+    assert setup.task("T1").status == "running" and setup.run_meta("T1")["restart_failures"] == 1
     assert not setup.run_meta("T1").get("delivered_comment_ids") and not capacity._restarts
     setup.tick()
     setup.tick()
@@ -687,3 +688,335 @@ def test_the_merge_check_ignores_what_commit_all_never_commits(tmp_path):
     (tmp_path / "new.py").write_text("x = 1\n")
     with pytest.raises(projects.ProjectError):
         deploy._same_release("halo-x", team, str(tmp_path), head)
+
+
+# --- Codex audit 20261216-085500-reaudit7 -------------------------------------------------------------
+
+def test_a_hermes_worker_archived_while_it_runs_still_holds_its_slot(pkg, setup, monkeypatch):
+    """P0-1: Hermes' archive_task clears the claim of a running task, not its worker; a readable board
+    no longer accounts for it, the live scope does."""
+    from test_reclaude import _kb
+
+    t2 = setup.tasks["T2"]  # a Hermes member's task
+    with pkg.common.board_conn(setup.slug) as conn:
+        assert _kb().claim_task(conn, t2, ttl_seconds=600, claimer="hermes-worker") is not None
+    monkeypatch.setattr(capacity, "native_workers", lambda: [t2])
+    counts, other, _idle = capacity.inventory()
+    assert sum(counts.values()) == 1 and other == 0  # its claim, counted once
+    with pkg.common.board_conn(setup.slug) as conn:
+        assert _kb().archive_task(conn, t2)
+    counts, other, _idle = capacity.inventory()
+    assert sum(counts.values()) == 0 and other == 1  # the worker still runs
+    with capacity.gate():
+        assert capacity.room()[0] == 1
+    monkeypatch.setattr(capacity, "native_workers", lambda: [None])  # a name without a task id: by count
+    assert capacity.inventory()[1] == 1
+
+
+def test_an_unreadable_boards_floor_and_unclaimed_workers_are_not_added_up(pkg, setup, monkeypatch):
+    from test_reclaude import _kb
+
+    t2 = setup.tasks["T2"]
+    with pkg.common.board_conn(setup.slug) as conn:
+        _kb().claim_task(conn, t2, ttl_seconds=600, claimer="hermes-worker")
+    setup.mine.append("halo-broken")
+    real = capacity._board_rows
+    monkeypatch.setattr(capacity, "_board_rows", lambda slug: None if slug == "halo-broken" else real(slug))
+    for workers, other in (([t2], 1), ([t2, "t_elsewhere"], 1), ([t2, "t_a", "t_b"], 2), ([t2, None], 1)):
+        monkeypatch.setattr(capacity, "native_workers", lambda workers=workers: workers)
+        assert capacity.inventory()[1] == other, workers
+
+
+def test_a_claim_waiting_for_an_answer_does_not_hold_the_kind_limit(pkg, setup, monkeypatch):
+    """A Codex task waiting for a person keeps its claim, not the per-kind slot: another project's
+    task of the same kind starts. The host-wide cap still counts processes."""
+    from halowebui_teams import reclaude
+    from test_reclaude import _runner_team
+
+    monkeypatch.setattr(reclaude, "MAX_CONCURRENT", 1)
+    setup.tick()
+    run = setup.run_meta("T1")["runner_run_id"]
+    setup.fake.write(run, status="question")
+    setup.fake.result(run, "QUESTION: 选哪种？")
+    setup.tick()
+    _, _, tick, _, task = _runner_team(pkg, setup, [("other", "reclaude")])
+    tick()
+    assert task("T1").status == "running"
+    _, _, tick3, _, task3 = _runner_team(pkg, setup, [("third", "reclaude")])
+    tick3()
+    assert task3("T1").status == "ready"  # the other one runs: the kind is at its limit
+
+
+def _release_team(pkg, slug, **deploy):
+    pkg.common.update_team(slug, lambda rec: rec.update({
+        "state": "completed", "auto_deploy": True, "round": 0,
+        "conclusion": {"status": "ready", "acceptance": {"status": "ready", "verdict": "met"}},
+        "project": {"path": "/r", "branch": "halo/x", "base_branch": "main", "deploy": {
+            "status": "running", "round": 0, "by": "auto", "requested_by": "auto",
+            "steps": [{"key": "review", "status": "running", "detail": "第 1/2 轮 Codex 审查中"},
+                      {"key": "merge", "status": "pending"}], **deploy}}}))
+
+
+def _runner_calls(monkeypatch, script):
+    import subprocess
+
+    from halowebui_teams import deploy
+
+    ran, real = [], subprocess.run
+
+    def run(argv, *a, **kw):
+        if argv and argv[0] == script:
+            ran.append(argv)
+            return subprocess.CompletedProcess(argv, 0, "", "")
+        return real(argv, *a, **kw)
+
+    monkeypatch.setattr(deploy.subprocess, "run", run)
+    return ran
+
+
+def test_an_automatic_release_queued_while_auto_deploy_was_turned_off_does_not_go_on(pkg, setup, monkeypatch):
+    """P0-2 path B: the switch is read again once the slot is there, before the review runs."""
+    from halowebui_teams import deploy
+
+    _release_team(pkg, setup.slug)
+    monkeypatch.setattr(capacity, "WAIT_POLL", 0.02)
+    busy = {"one", "two"}
+    monkeypatch.setattr(capacity, "live_scopes", lambda: set(busy))
+    ran = _runner_calls(monkeypatch, "/x/codex-run.sh")
+    spec = type("Spec", (), {"name": "codex", "label": "Codex", "script_path": "/x/codex-run.sh"})()
+    errors = []
+
+    def release():
+        deploy._releasing.slug, deploy._releasing.detail = setup.slug, ""
+        try:
+            deploy._run_runner(spec, ["/x/codex-run.sh", "run", "--run-id", "20261216-090000-aaaaaaaa"], "/tmp", 60)
+        except projects.ProjectError as exc:
+            errors.append(exc)
+        finally:
+            deploy._releasing.slug = ""
+
+    thread = threading.Thread(target=release, daemon=True)
+    thread.start()
+    _until(capacity.waiting)
+    pkg.common.update_team(setup.slug, lambda rec: rec.update(auto_deploy=False))
+    busy.clear()
+    thread.join(5)
+    assert not ran and len(errors) == 1 and errors[0].status == 409
+    assert "自动推送部署已关闭" in errors[0].message and not errors[0].message.startswith(capacity.WAIT_TIMEOUT)
+    assert not capacity.waiting() and not _queued("lease")
+
+
+def test_the_last_check_before_the_merge_covers_releases_without_a_review(pkg, setup, monkeypatch):
+    """P0-2: an automatic release without the review is checked right before the merge too; a person's
+    release keeps their call."""
+    from halowebui_teams import deploy
+
+    merged = []
+    monkeypatch.setattr(deploy.projects, "changed_paths", lambda team: [])
+    monkeypatch.setattr(deploy.projects, "changes", lambda team: {})
+    monkeypatch.setattr(deploy.projects, "merge", lambda slug, team: merged.append(slug) or {"sha": "a" * 40})
+    monkeypatch.setattr(deploy.projects, "push", lambda *a: None)
+    _release_team(pkg, setup.slug)
+    pkg.common.update_team(setup.slug, lambda rec: rec["conclusion"]["acceptance"].update(verdict="unmet"))
+    team = pkg.common.read_team(setup.slug)
+    with pytest.raises(projects.ProjectError) as err:
+        deploy._merge_and_push(setup.slug, team, {}, False)
+    assert err.value.status == 409 and "验收未通过" in err.value.message and not merged
+    pkg.common.update_team(setup.slug, lambda rec: rec["project"]["deploy"].update(by="user", requested_by="user"))
+    deploy._merge_and_push(setup.slug, pkg.common.read_team(setup.slug), {}, False)
+    assert merged == [setup.slug]
+
+
+def _git_workspace(path):
+    import subprocess
+
+    def git(*args):
+        return subprocess.run(["git", "-C", str(path), *args], check=True, capture_output=True, text=True).stdout.strip()
+
+    git("init", "-q")
+    git("config", "user.email", "t@example.invalid")
+    git("config", "user.name", "t")
+    (path / "app.py").write_text("print(1)\n")
+    git("add", ".")
+    git("commit", "-qm", "init")
+    return git
+
+
+AUDIT = {"rounds": 2, "split": "together", "fixer": None, "label": "Codex"}
+
+
+def test_a_review_that_fails_after_a_reopen_starts_no_fix(pkg, setup, monkeypatch, tmp_path, real_fix):
+    """P0-3: the team reopened for a new round while the review ran; its FAIL must not let a fixer
+    loose on the new round's worktree (the slot it frees is taken at once, without a queue)."""
+    from halowebui_teams import deploy, runners
+
+    _git_workspace(tmp_path)
+    _release_team(pkg, setup.slug, by="user", requested_by="user")
+    monkeypatch.setattr(deploy, "_run_claude_fix", real_fix)
+    fixer = deploy._pick_claude_fixer({})[0]
+    ran = _runner_calls(monkeypatch, runners.BY_NAME[fixer].script_path)
+
+    def review(*_a, **_k):
+        pkg.common.update_team(setup.slug, lambda rec: rec.update(round=1, state="running"))
+        return "FAIL", "需要修复：接口少了一个字段"
+
+    monkeypatch.setattr(deploy, "_run_codex_once", review)
+    deploy._releasing.slug, deploy._releasing.detail = setup.slug, ""
+    try:
+        with pytest.raises(projects.ProjectError) as err:
+            deploy._review_rounds(setup.slug, pkg.common.read_team(setup.slug), AUDIT, str(tmp_path), "main",
+                                  "codex", {}, "Codex", "", False)
+    finally:
+        deploy._releasing.slug = ""
+    assert err.value.status == 409 and "新一轮" in err.value.message and not ran
+
+
+def test_a_pass_vouches_for_the_reviewed_commit_only(pkg, setup, monkeypatch, tmp_path):
+    """P0-3: a commit that lands while the review runs is not merged on that review's pass; the pass
+    hands over the SHA it reviewed."""
+    from halowebui_teams import deploy
+
+    git = _git_workspace(tmp_path)
+    head = git("rev-parse", "HEAD")
+    _release_team(pkg, setup.slug, by="user", requested_by="user")
+    monkeypatch.setattr(deploy, "_run_codex_once", lambda *_a, **_k: ("PASS", "ok"))
+    detail, reviewed = deploy._review_rounds(setup.slug, {}, AUDIT, str(tmp_path), "main", "codex", {}, "Codex", "", False)
+    assert reviewed == head and len(reviewed) == 40
+
+    def review(*_a, **_k):
+        (tmp_path / "late.py").write_text("x = 1\n")
+        git("add", ".")
+        git("commit", "-qm", "late")
+        return "PASS", "ok"
+
+    monkeypatch.setattr(deploy, "_run_codex_once", review)
+    with pytest.raises(projects.ProjectError) as err:
+        deploy._review_rounds(setup.slug, {}, AUDIT, str(tmp_path), "main", "codex", {}, "Codex", "", False)
+    assert err.value.status == 409 and "新提交" in err.value.message
+
+
+@pytest.mark.parametrize("kind", ["notes", "answer", "resume"])
+def test_a_continuation_that_cannot_start_gives_its_slot_back_and_waits(pkg, setup, monkeypatch, kind):
+    """P1-1: every continuation (notes after a success, an answer, a resume) that failed to start gives
+    its reservation back at once, tries again only after RESTART_RETRY, and ends the task after
+    RESTART_TRIES failures in a row."""
+    from halowebui_teams import reclaude
+
+    setup.tick()
+    run = setup.run_meta("T1")["runner_run_id"]
+    if kind == "notes":
+        setup.fake.write(run, status="success")
+        setup.fake.result(run, "旧答案")
+        pkg.teams.post_message(setup.team_id, setup.tasks["T1"], "再加一个接口", author_name="Ace", owner="u1")
+    elif kind == "answer":
+        setup.fake.write(run, status="question")
+        setup.fake.result(run, "QUESTION: 选哪种？")
+        setup.tick()
+        pkg.teams.post_message(setup.team_id, setup.tasks["T1"], "第二种", author_name="Ace", owner="u1")
+    else:
+        setup.fake.write(run, runner_pid=999999999)  # died mid-run
+    tries = []
+
+    def launcher(unit, argv, *_extra):
+        if argv[1] == "answer":
+            tries.append(unit)
+            return False, "boom"
+        return setup.fake(unit, argv)
+
+    monkeypatch.setitem(reclaude._launcher, "fn", launcher)
+    setup.tick()
+    assert len(tries) == 1 and not capacity._restarts  # the slot went back at once
+    assert setup.run_meta("T1")["restart_failures"] == 1 and setup.task("T1").status == "running"
+    setup.tick()
+    assert len(tries) == 1 and not capacity._restarts and not capacity._pending  # waits, holding nothing
+    clock = [reclaude.now()]
+    monkeypatch.setattr(reclaude, "now", lambda: clock[0])
+    for _ in range(2):
+        clock[0] += reclaude.RESTART_RETRY + 1
+        setup.tick()
+    assert len(tries) == 3 and setup.task("T1").status != "running" and not capacity._restarts
+
+
+def test_a_broken_run_chain_field_never_starts_the_same_answer_twice(pkg, setup):
+    """P1-1: {"runner_runs": 1} is read before the start; the started answer is recorded."""
+    import json
+
+    setup.tick()
+    first = setup.run_meta("T1")["runner_run_id"]
+    setup.fake.write(first, status="question")
+    setup.fake.result(first, "QUESTION: 选哪种？")
+    setup.tick()
+    with pkg.common.board_conn(setup.slug) as conn:
+        row = conn.execute("SELECT current_run_id FROM tasks WHERE id=?", (setup.tasks["T1"],)).fetchone()[0]
+        meta = json.loads(conn.execute("SELECT metadata FROM task_runs WHERE id=?", (row,)).fetchone()[0])
+        meta["runner_runs"] = 1
+        conn.execute("UPDATE task_runs SET metadata=? WHERE id=?", (json.dumps(meta), row))
+    pkg.teams.post_message(setup.team_id, setup.tasks["T1"], "第二种", author_name="Ace", owner="u1")
+    setup.tick()
+    assert len(setup.fake.calls) == 2 and setup.run_meta("T1")["runner_run_id"] == f"{first}-a1"
+    setup.fake.write(f"{first}-a1", status="question")  # it ended before the next poll
+    setup.tick()
+    setup.tick()
+    assert len(setup.fake.calls) == 2
+
+
+def test_a_start_that_timed_out_but_came_up_is_not_started_again(pkg, setup, monkeypatch):
+    """P1-1: systemd-run timed out, yet the run is there (now, or by the next try): one session run."""
+    from halowebui_teams import reclaude
+
+    setup.tick()
+    first = setup.run_meta("T1")["runner_run_id"]
+    setup.fake.write(first, status="question")
+    setup.fake.result(first, "QUESTION: 选哪种？")
+    setup.tick()
+    pkg.teams.post_message(setup.team_id, setup.tasks["T1"], "第二种", author_name="Ace", owner="u1")
+
+    def slow(unit, argv, *_extra):
+        setup.fake(unit, argv)
+        return False, "TimeoutExpired"
+
+    monkeypatch.setitem(reclaude._launcher, "fn", slow)
+    setup.tick()
+    meta = setup.run_meta("T1")
+    assert meta["runner_run_id"] == f"{first}-a1" and not meta.get("restart_failures")
+    setup.tick()
+    assert len(setup.fake.calls) == 2
+
+    # a start that shows up only after the failure is taken over at the next try, not started again
+    setup.fake.write(f"{first}-a1", status="question")
+    setup.tick()
+    pkg.teams.post_message(setup.team_id, setup.tasks["T1"], "还是第一种", author_name="Ace", owner="u1")
+    lost = []
+    monkeypatch.setitem(reclaude._launcher, "fn", lambda unit, argv, *_e: lost.append(argv) or (False, "TimeoutExpired"))
+    setup.tick()
+    pending = setup.run_meta("T1")["restart_pending"]
+    assert pending == f"{first}-a1-a1" and len(lost) == 1
+    setup.fake.write(pending, status="running", runner_pid=__import__("os").getpid())
+    clock = [reclaude.now() + reclaude.RESTART_RETRY + 1]
+    monkeypatch.setattr(reclaude, "now", lambda: clock[0])
+    setup.tick()
+    assert setup.run_meta("T1")["runner_run_id"] == pending and len(lost) == 1
+
+
+def test_the_studio_queues_two_minutes_at_most(monkeypatch, tmp_path):
+    """P1-2: HaloWebUI gives the job timeout + 180 s from the submission; the queue takes at most
+    120 s of it, then the job fails the usual way (the backend goes on without the runner)."""
+    from contextlib import contextmanager
+
+    from halowebui_teams import studio_ask
+
+    monkeypatch.setattr(studio_ask, "SCRATCH_ROOT", tmp_path)
+    seen = {}
+
+    @contextmanager
+    def slot(name, run_id, wait=None, **kw):
+        seen["wait"] = wait
+        raise projects.ProjectError(503, f"{capacity.WAIT_TIMEOUT}（排队超过 2 分钟），{kw['timeout_note']}")
+        yield
+
+    monkeypatch.setattr(capacity, "release_slot", slot)
+    job = {"id": "job-queue", "name": "reclaude", "status": "running", "studio": "video"}
+    with pytest.raises(RuntimeError) as err:
+        studio_ask._run_runner(job, [], 900)
+    assert seen["wait"] == studio_ask.QUEUE_WAIT_SECONDS == 120
+    assert "全机重任务已满，暂时没排上" in str(err.value)

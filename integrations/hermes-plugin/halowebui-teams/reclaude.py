@@ -74,6 +74,8 @@ PROGRESS_POLL_BYTES = 256 * 1024
 PROGRESS_LINE_BYTES = 16 * 1024
 LAUNCH_GRACE = 90          # seconds for the run dir to appear after systemd-run
 INTERRUPT_RESUMES = 1      # a runner that died mid-run is resumed this many times per attempt
+RESTART_TRIES = 3          # failed starts in a row of a continuation before the task ends with the reason
+RESTART_RETRY = 60         # seconds before a failed continuation start tries again (its slot went back)
 _HOME = os.environ.get("HALO_TEAMS_RUNS_HOME", "/root/.hermes")
 _SCRIPTS = os.environ.get("HALO_TEAMS_RUNNER_SCRIPTS", "/root/.hermes/scripts")
 
@@ -408,8 +410,42 @@ def _undelivered_notes(conn: Any, task_id: str, since_ts: int, delivered: list) 
     return [r for r in rows if str(r[1] or "").startswith("user:") and int(r[0]) not in set(delivered)]
 
 
+def _runs(rmeta: dict) -> list:
+    """The claim's run chain; a field of the wrong shape counts as empty (never raise after a start)."""
+    chain = rmeta.get("runner_runs")
+    return [r for r in chain if isinstance(r, dict)] if isinstance(chain, list) else []
+
+
+def _int(value: Any) -> int:
+    try:
+        return int(value or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _came_up(rn: Runner, unit: str, run_id: str, why: str) -> bool:
+    """A start reported as failed that ran after all: its run directory is there, or (systemd-run
+    timed out) its unit is up. Never start the same session twice."""
+    if (rn.runs_root / run_id).exists():
+        return True
+    if why != "TimeoutExpired" or _launcher["fn"] is not None:
+        return False
+    env = dict(os.environ)
+    env.setdefault("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
+    env.setdefault("DBUS_SESSION_BUS_ADDRESS", f"unix:path={env['XDG_RUNTIME_DIR']}/bus")
+    try:
+        proc = subprocess.run(["systemctl", "--user", "show", "-p", "ActiveState", "--value", f"{unit}.service"],
+                              env=env, capture_output=True, text=True, timeout=15)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return proc.stdout.strip() in ("active", "activating", "reloading")
+
+
 def _answer(rn: Runner, conn: Any, task_id: str, run_row: int, rmeta: dict, runner_run: str, text: str,
-            kind: str) -> Optional[str]:
+            kind: str) -> tuple[Optional[str], str]:
+    """Go on with the same session as the next ``<id>-aN``: ``(run id, "")`` once started, else
+    ``(None, why)``. Use through _restart (its slot, retries and backoff)."""
+    runs = _runs(rmeta)  # checked before the start: a started run is always recorded
     next_id = _next_answer_id(rn, runner_run)
     TASK_DIR.mkdir(parents=True, exist_ok=True)
     task_file = TASK_DIR / f"answer-{next_id}.md"
@@ -418,21 +454,68 @@ def _answer(rn: Runner, conn: Any, task_id: str, run_row: int, rmeta: dict, runn
     if rn.answer_sets_id:
         argv += ["--run-id", next_id]
     # the same session goes on with the model / effort it started with
-    args = _run_args(rn, rmeta.get("runner_args") or {}, next_id)
-    ok, why = _launch(f"halo-team-{next_id}", args.command(argv), args.env)
-    if not ok:
+    settings = rmeta.get("runner_args")
+    args = _run_args(rn, settings if isinstance(settings, dict) else {}, next_id)
+    unit = f"halo-team-{next_id}"
+    ok, why = _launch(unit, args.command(argv), args.env)
+    if not ok and not _came_up(rn, unit, next_id, why):
         logger.warning("halowebui-teams: answer launch failed for %s: %s", runner_run, why)
-        return None
-    runs = list(rmeta.get("runner_runs") or []) + [{"run_id": next_id, "kind": kind, "parent": runner_run}]
+        _set_run_meta(conn, run_row, {"restart_pending": next_id})
+        return None, why or "未知原因"
+    _record_answer(rn, conn, task_id, run_row, runs, runner_run, next_id, kind)
+    return next_id, ""
+
+
+def _record_answer(rn: Runner, conn: Any, task_id: str, run_row: int, runs: list, runner_run: str, next_id: str,
+                   kind: str) -> None:
+    runs = runs + [{"run_id": next_id, "kind": kind, "parent": runner_run}]
     _set_run_meta(conn, run_row, {"runner_run_id": next_id, "runner_runs": runs, "runner_phase": "starting",
-                                  "launched_at": now(), "question": None})
+                                  "launched_at": now(), "question": None, "restart_failures": 0,
+                                  "restart_retry_at": None, "restart_pending": None})
     append_event(conn, task_id, "halo_runner", {
         "phase": "answered" if kind == "answer" else "continued", "runner": rn.name, "runner_run_id": next_id,
         "text": {"answer": f"已把你的说明交给 {rn.name}，同一会话续跑（run {next_id}）",
                  "notes": f"{rn.name} 这一轮结束，带着你的补充说明续跑同一会话（run {next_id}）",
                  "resume": f"runner 被打断，已在同一会话里接着跑（run {next_id}）"}.get(kind, f"续跑 run {next_id}")},
         run_id=run_row)
-    return next_id
+
+
+_RESTART_WHAT = {"notes": "补充说明", "answer": "回答", "resume": "中断后续跑"}
+
+
+def _restart(rn: Runner, slug: str, conn: Any, task: Any, run_row: int, rmeta: dict, runner_run: str, text: str,
+             kind: str) -> Optional[str]:
+    """Continue a claimed task's session (notes after a success, an answer, a resume after an
+    interruption): the run id once started; None while it waits for a slot or its retry time, after
+    a failed start (claim and notes kept, the slot given back) and once RESTART_TRIES starts in a row
+    failed (the task then fails with the reason)."""
+    key = f"{slug}:{task.id}"
+    pending = str(rmeta.get("restart_pending") or "")
+    if pending.startswith(runner_run + "-a") and _RUN_ID_RE.fullmatch(pending) and (rn.runs_root / pending).exists():
+        _record_answer(rn, conn, task.id, run_row, _runs(rmeta), runner_run, pending, kind)  # it came up late
+        return pending
+    if now() < _int(rmeta.get("restart_retry_at")):
+        kb().heartbeat_claim(conn, task.id, ttl_seconds=CLAIM_TTL, claimer=CLAIMER)
+        return None
+    # This attempt already owns a claim. Keep it and its notes when running processes fill the
+    # budget; claims idle like this one don't count against each other (no deadlock).
+    with capacity.gate():
+        granted = capacity.restart_room(key)
+    if not granted:
+        kb().heartbeat_claim(conn, task.id, ttl_seconds=CLAIM_TTL, claimer=CLAIMER)
+        return None
+    next_id, why = _answer(rn, conn, task.id, run_row, rmeta, runner_run, text, kind)
+    if next_id:
+        return next_id
+    capacity.forget_restart(key)
+    tries = _int(rmeta.get("restart_failures")) + 1
+    if tries >= RESTART_TRIES:
+        _fail(rn, conn, task.id, run_row,
+              f"{rn.fail_prefix}：{_RESTART_WHAT.get(kind, '续跑')}连续 {tries} 次没能交给它继续（{redact(why, 200)}）")
+        return None
+    _set_run_meta(conn, run_row, {"restart_failures": tries, "restart_retry_at": now() + RESTART_RETRY})
+    kb().heartbeat_claim(conn, task.id, ttl_seconds=CLAIM_TTL, claimer=CLAIMER)
+    return None
 
 
 def _quota_intent(slug: str, tid: str, previous: Optional[dict], new: Optional[dict]) -> bool:
@@ -548,7 +631,7 @@ def follow(rn: Runner, slug: str, conn: Any, team: dict, task: Any) -> None:
         # The previous poll may have left a budget-limited backlog. No later tick will visit this
         # parent after promotion, so finish its snapshot before moving on to the next segment.
         drained = _copy_progress(rn, conn, task.id, run_row, rmeta, runner_run, final=True)
-        runs = list(rmeta.get("runner_runs") or [])
+        runs = _runs(rmeta)
         if not any(r.get("run_id") == child for r in runs):
             runs.append({"run_id": child, "kind": "auto_continue", "parent": runner_run})
         rmeta = _set_run_meta(conn, run_row, {
@@ -627,42 +710,22 @@ def follow(rn: Runner, slug: str, conn: Any, team: dict, task: Any) -> None:
         reason = redact(_final_answer(rn, runner_run) or "额度预检没有通过", 200)
         _fail(rn, conn, task.id, run_row, f"{rn.fail_prefix}：额度不足，没有启动（{reason}）", fail_kind="quota", slug=slug)
         return
-    delivered = list(rmeta.get("delivered_comment_ids") or [])
-
-    def defer_restart():
-        # This attempt already owns a claim. Keep it and its notes when running processes fill
-        # the budget; claims idle like this one don't count against each other (no deadlock).
-        with capacity.gate():
-            if capacity.restart_room(f"{slug}:{task.id}"):
-                return False
-        kb().heartbeat_claim(conn, task.id, ttl_seconds=CLAIM_TTL, claimer=CLAIMER)
-        return True
+    raw = rmeta.get("delivered_comment_ids")
+    delivered = [i for i in raw if isinstance(i, int)] if isinstance(raw, list) else []
 
     if status == "success":
-        notes = _undelivered_notes(conn, task.id, int(rmeta.get("launched_at") or 0), delivered)
+        notes = _undelivered_notes(conn, task.id, _int(rmeta.get("launched_at")), delivered)
         if notes:
-            if defer_restart():
-                return
+            # Not started yet: the notes stay undelivered and the claim stays, never complete on
+            # the old answer (_restart ends the task after RESTART_TRIES failed starts).
             text = "用户在协作台给你补充了说明，请按说明继续，完成后同样在最终回答里写交接摘要：\n" + "\n".join(
                 f"- {redact(r[2], 2000, one_line=False)}" for r in notes)
-            next_id = _answer(rn, conn, task.id, run_row, rmeta, runner_run, text, "notes")
-            if not next_id:
-                # Not started: the notes stay undelivered and the claim stays, never complete on the
-                # old answer. Three failed starts in a row end the task with the reason.
-                capacity.forget_restart(f"{slug}:{task.id}")
-                tries = int(rmeta.get("notes_start_failures") or 0) + 1
-                if tries >= 3:
-                    _fail(rn, conn, task.id, run_row, f"{rn.fail_prefix}：补充说明连续 {tries} 次没能交给它继续")
-                    return
-                _set_run_meta(conn, run_row, {"notes_start_failures": tries})
-                kb().heartbeat_claim(conn, task.id, ttl_seconds=CLAIM_TTL, claimer=CLAIMER)
-                return
-            if next_id:
+            if _restart(rn, slug, conn, task, run_row, rmeta, runner_run, text, "notes"):
                 ids = [int(r[0]) for r in notes]
-                _set_run_meta(conn, run_row, {"delivered_comment_ids": delivered + ids, "notes_start_failures": 0})
+                _set_run_meta(conn, run_row, {"delivered_comment_ids": delivered + ids})
                 append_event(conn, task.id, "halo_comment_delivered", {"comment_ids": ids, "via": "runner_answer"},
                              run_id=run_row)
-                return
+            return
         answer = _final_answer(rn, runner_run)
         from . import lanes
 
@@ -684,12 +747,10 @@ def follow(rn: Runner, slug: str, conn: Any, team: dict, task: Any) -> None:
                                                          "runner_run_id": runner_run,
                                                          "text": redact(question, 1500, one_line=False)}, run_id=run_row)
             return
-        notes = _undelivered_notes(conn, task.id, int(rmeta.get("question_at") or 0), delivered)
+        notes = _undelivered_notes(conn, task.id, _int(rmeta.get("question_at")), delivered)
         if notes:
-            if defer_restart():
-                return
             text = "\n\n".join(redact(r[2], 4000, one_line=False) for r in notes)
-            if _answer(rn, conn, task.id, run_row, rmeta, runner_run, text, "answer"):
+            if _restart(rn, slug, conn, task, run_row, rmeta, runner_run, text, "answer"):
                 ids = [int(r[0]) for r in notes]
                 _set_run_meta(conn, run_row, {"delivered_comment_ids": delivered + ids})
                 append_event(conn, task.id, "halo_comment_delivered", {"comment_ids": ids, "via": "runner_answer"},
@@ -705,13 +766,11 @@ def follow(rn: Runner, slug: str, conn: Any, team: dict, task: Any) -> None:
             _fail(rn, conn, task.id, run_row, f"{rn.fail_prefix}：{runner_registry.failure_line(text) or status}",
                   fail_kind=kind, slug=slug)
             return
-    if status == "interrupted" and int(rmeta.get("interrupt_resumes") or 0) < INTERRUPT_RESUMES and meta.get("session_id"):
-        if defer_restart():
-            return
-        if _answer(rn, conn, task.id, run_row, rmeta, runner_run,
-                   "你上一轮被打断了（runner 进程意外退出或本机重启）。请检查已完成的部分，接着把任务做完。", "resume"):
-            _set_run_meta(conn, run_row, {"interrupt_resumes": int(rmeta.get("interrupt_resumes") or 0) + 1})
-            return
+    if status == "interrupted" and _int(rmeta.get("interrupt_resumes")) < INTERRUPT_RESUMES and meta.get("session_id"):
+        if _restart(rn, slug, conn, task, run_row, rmeta, runner_run,
+                    "你上一轮被打断了（runner 进程意外退出或本机重启）。请检查已完成的部分，接着把任务做完。", "resume"):
+            _set_run_meta(conn, run_row, {"interrupt_resumes": _int(rmeta.get("interrupt_resumes")) + 1})
+        return
     _fail(rn, conn, task.id, run_row, f"{rn.fail_prefix}：run {runner_run} 状态 {status or '未知'}")
 
 

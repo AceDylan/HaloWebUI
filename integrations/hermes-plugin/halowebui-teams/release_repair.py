@@ -165,14 +165,16 @@ def plan(slug: str, step: str, message: str) -> None:
         deploy._update_deploy(slug, lambda d: d.update(note="排队等资源超时；团队已开始新一轮，这次发布不再重排，新一轮完成后照常发布"))
         return
     if kind == "requeue":
-        waits = int(state.get("requeues") or 0)
+        # counted per round: a newer round's release starts its own count
+        waits = int(state.get("requeues") or 0) if state.get("requeues_round", release_round) == release_round else 0
         if waits >= MAX_REQUEUES:
             deploy._update_deploy(slug, lambda d: d.update(note=f"已排队等资源 {waits} 次仍没轮到，不再自动重新排队，需要你看一下"))
             return
         recover = {"action": "retry", "status": "pending", "step": step, "due": now() + RETRY_DELAY,
                    "round": release_round, "requeue": True,
                    "requested_by": dep.get("requested_by") or dep.get("by") or "auto"}
-        update_team(slug, lambda rec: rec.update(release_recovery={**state, "requeues": waits + 1}))
+        update_team(slug, lambda rec: rec.update(release_recovery={**state, "requeues": waits + 1,
+                                                                   "requeues_round": release_round}))
         deploy._update_deploy(slug, lambda d: d.update(
             auto_recover=recover, note=f"自动处理：全机重任务一直满载，排队等资源超时（不是代码问题），{RETRY_DELAY} 秒后重新排队"
                                        f"（第 {waits + 1}/{MAX_REQUEUES} 次，不占自动重试和修复次数）"))
@@ -248,6 +250,12 @@ def _retry(slug: str, team: dict, recover: dict) -> bool:
     same = ({"cleanup": bool(dep.get("cleanup")), "codex_review": bool(dep.get("codex_review"))}
             if recover.get("requeue") else {})
     same["requested_by"] = recover.get("requested_by") or dep.get("requested_by") or dep.get("by") or ""
+    # the team as it is now: an automatic release also needs auto_deploy, completion and its acceptance
+    check = getattr(deploy, "release_block", None)  # (an older deploy module still loaded: start() checks the round)
+    why = check(slug, read_team(slug) or {}, recover.get("round"), same["requested_by"] or "auto") if check else ""
+    if why:
+        _drop(slug, "自动重试没有开始：" + why)
+        return False
     try:
         deploy.start(slug, by="auto", expect_round=int(recover.get("round") or 0), **same)
         return True

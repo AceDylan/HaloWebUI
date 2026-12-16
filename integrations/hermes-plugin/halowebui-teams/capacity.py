@@ -13,7 +13,7 @@ from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
-from .common import RUNNER_EXECUTORS, kb, logger
+from .common import RUNNER_EXECUTORS, kb, logger, now
 
 MIB = 1024 ** 2
 CGROUP = Path("/sys/fs/cgroup")
@@ -38,6 +38,9 @@ WAIT_SECONDS = _env_seconds("HALO_RELEASE_WAIT_SECONDS", 3 * 3600)
 WAIT_POLL = 5
 WAIT_TIMEOUT = "排队等待资源超时"  # release_repair: re-queue the release, not a code problem
 UNKNOWN_BOARD = 1  # unreadable boards together hold one slot for the round, never the whole host
+LOCK_PROBE_SECONDS = 1.0  # how long a step waits for a board's write lock before it takes a slot
+# Unclaimed Hermes rows Kanban's dispatcher starts (its ready and review loops; the bridge nudges for them)
+NATIVE_DISPATCH = ("ready", "review")
 _warned: dict[str, float] = {}
 
 
@@ -303,19 +306,52 @@ def _run_ids(meta: dict) -> list:
     return [run for run in ids if isinstance(run, str) and run]
 
 
-def _executing(reclaude, name: str, runs: list, live: set) -> bool:
+def run_alive(reclaude, rn, run_id: str, meta: dict, claim: dict, live: set, at: int, unit_up=None) -> bool:
+    """Does a process run under runner run *run_id* (meta.json *meta*)? One rule for the inventory and
+    follow(). A run that ended (any other status) does not. One with ``runner_pid``: that process is
+    alive. One without (its runner has not written it yet, or a broken record): its scope is live,
+    ``unit_up()`` says its unit is up (follow only: the inventory runs in gate(), no systemctl there),
+    or it is within LAUNCH_GRACE of its start — the latest of the claim's ``launched_at`` /
+    ``runner_meta_wait_since`` and meta.json's own time; a stamp that is missing, not a number or in
+    the future is no start. Nothing to measure from (no meta.json yet, no stamp): alive until follow()
+    notes when it first saw that (``runner_meta_wait_since``), so never for long."""
+    if meta.get("status") not in ("running", "starting", "", None):
+        return False
+    if meta.get("runner_pid"):
+        return reclaude._pid_alive(meta.get("runner_pid"))
+    scope = meta.get("scope_unit")
+    if isinstance(scope, str) and scope and scope in live:
+        return True
+    stamps = []
+    for value in (claim.get("launched_at"), claim.get("runner_meta_wait_since")):
+        try:
+            stamps.append(int(value or 0))
+        except (TypeError, ValueError, OverflowError):
+            continue
+    if meta:  # read through _read_meta: the run id is a valid one
+        try:
+            stamps.append(int((rn.runs_root / run_id / "meta.json").stat().st_mtime))
+        except (OSError, ValueError, OverflowError):
+            pass
+    stamps = [stamp for stamp in stamps if 0 < stamp <= at]
+    if not stamps or at - max(stamps) <= reclaude.LAUNCH_GRACE:
+        return True
+    return bool(unit_up and unit_up())
+
+
+def _executing(reclaude, name: str, runs: list, live: set, claim: dict) -> bool:
     """A runner claim with nothing running under it (its run ended with a question or an interruption,
     waiting to be continued) is idle: it holds its claim, not a process."""
     if not runs or any(_scope_of(reclaude, name, run) in live for run in runs):
         return True
     try:
-        meta = reclaude._read_meta(reclaude.RUNNERS[name], runs[-1])
+        rn = reclaude.RUNNERS[name]
+        meta = reclaude._read_meta(rn, runs[-1])
     except (KeyError, TypeError, ValueError, AttributeError, RecursionError):
         return True
     if meta.get("auto_resume") in ("scheduled", "started") and reclaude._pid_alive(meta.get("auto_resume_pid")):
         return True  # the runner restarts itself at its time, past every admission check
-    return meta.get("status") in ("running", "starting", "", None) and (
-        not meta.get("runner_pid") or reclaude._pid_alive(meta.get("runner_pid")))
+    return run_alive(reclaude, rn, runs[-1], meta, claim, live, now())
 
 
 def inventory():
@@ -333,22 +369,25 @@ def inventory():
     active = set()
     native = Counter()  # task ids of Hermes' own running claims on readable boards
     idle_kinds = Counter()
+    read, claimed = set(), set()  # boards read this round; runner claims running on them
     for slug in boards():
         rows = _board_rows(slug)
         if rows is None:
             unknown = UNKNOWN_BOARD  # not per board: two broken files must not zero the host
             continue
+        read.add(slug)
         for task_id, name, metadata in rows:
             counts[name] += 1
             if name not in reclaude.RUNNERS:
                 native[task_id] += 1
                 continue
+            claimed.add(f"{slug}:{task_id}")
             try:  # a row is counted before anything about it can fail
                 meta = json.loads(metadata) if metadata else {}
                 runs = _run_ids(meta) if isinstance(meta, dict) else []
                 for run in runs:
                     scopes.discard(_scope_of(reclaude, name, run))
-                if _executing(reclaude, name, runs, live):
+                if _executing(reclaude, name, runs, live, meta if isinstance(meta, dict) else {}):
                     active.add(f"{slug}:{task_id}")
                 else:
                     idle += 1
@@ -363,8 +402,12 @@ def inventory():
             continue
         counts[parts[1]] += 1
         scopes.discard(_scope_of(reclaude, parts[1], parts[2]))
-    for key in active:  # a granted continuation that now runs counts once, as its claim
-        _restarts.pop(key, None)
+    # A started continuation that now runs counts once, as its claim; one whose task no longer runs
+    # (done, failed, stopped — seen on its board) counts no more. A board not read this round keeps
+    # its entries; a grant still preparing its start is its own caller's (restart_started / forget).
+    for key, (started, _kind) in list(_restarts.items()):
+        if started is not None and (key in active or (key.split(":", 1)[0] in read and key not in claimed)):
+            _restarts.pop(key, None)
     _idle_kinds = idle_kinds
     # Hermes' live workers outside every readable claim, merged with the unreadable-board floor (a
     # worker of that board is one of them): the larger, never both. A worker whose claim row and
@@ -436,8 +479,11 @@ def fair_order(slugs):
     return ordered
 
 
-RESTART_GRACE = 120  # a granted continuation counts until its own scope is surely visible
-_restarts: dict[str, tuple] = {}  # key -> (granted at, runner kind)
+RESTART_GRACE = 120  # a started continuation counts until its own scope is surely visible
+# key -> (started at | None while its start is prepared, runner kind): a grant counts from restart_room
+# until its start has an outcome (never expires meanwhile); then RESTART_GRACE more, unless the
+# inventory sees it run (or its task end) or follow() sees its run end first
+_restarts: dict[str, tuple] = {}
 
 
 PENDING_SECONDS = 60  # a deferred continuation re-asserts itself every bridge tick
@@ -449,9 +495,10 @@ _idle_kinds: Counter = Counter()  # runner claims per kind with no process under
 
 
 def _prune(table: dict, seconds: float) -> None:
+    """Drop entries older than *seconds*; one without a time (a continuation still starting) stays."""
     stamp = time.monotonic()
     for key, entry in list(table.items()):
-        if stamp - entry[0] > seconds:
+        if entry[0] is not None and stamp - entry[0] > seconds:
             del table[key]
 
 
@@ -494,16 +541,60 @@ def restart_room(key: str, name: str, per_kind: int) -> bool:
     host = busy + len(waiting()) < cap
     if host and _last_counts.get(name, 0) < per_kind:
         _pending.pop(key, None)
-        _restarts[key] = (time.monotonic(), name)
+        _restarts[key] = (None, name)  # held until the caller reports the start's outcome
         return True
     _pending[key] = (time.monotonic(), name, not host)
     return False
 
 
+# The two outcomes of a grant are one dict update each, outside gate(): a count in gate() sees it
+# before or after, and nothing (not a failing lock file) can leave a grant held without a clock.
+
+def restart_started(key: str) -> None:
+    """The granted continuation started (or may have): it counts RESTART_GRACE more at most."""
+    entry = _restarts.get(key)
+    if entry is not None:
+        _restarts[key] = (time.monotonic(), entry[1])
+
+
 def forget_restart(key: str) -> None:
-    """A granted continuation that did not start gives its slot back."""
-    with gate():
-        _restarts.pop(key, None)
+    """A granted continuation that surely did not start, or whose run has ended, gives its slot back."""
+    _restarts.pop(key, None)
+
+
+def write_probe(slug: str, read=None):
+    """Try *slug*'s write lock for about LOCK_PROBE_SECONDS on a short connection of its own (BEGIN
+    IMMEDIATE, then ROLLBACK), before a step takes a slot and then waits on that lock with Hermes'
+    long busy timeout (a claim, a journal, Kanban's dispatch). ``read(conn)`` inside it, else True;
+    None when the lock is taken or the file unreadable (skip this round, the next one tries again).
+    No database (yet), or no tasks table: *read* gets None. Another writer may still come between
+    this probe and the step's own write (a small window, accepted)."""
+    try:
+        path = kb().kanban_db_path(board=slug)
+        if not path.exists() or path.stat().st_size == 0:
+            return read(None) if read else True
+        with closing(sqlite3.connect(str(path), timeout=LOCK_PROBE_SECONDS, isolation_level=None)) as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                return read(conn) if read else True
+            finally:
+                conn.execute("ROLLBACK")
+    except (OSError, ValueError, sqlite3.Error) as exc:
+        if "no such table" in str(exc):
+            return read(None) if read else True
+        logger.info("halowebui-teams: board %s busy or unreadable (%s), skipped this round", slug, type(exc).__name__)
+        return None
+
+
+def other_board_unreadable(slug: str) -> bool:
+    """Would Kanban's cross-board running count (every board not archived, but *slug*) meet a board
+    this cannot read now (_board_rows None)? It reads them on long-wait connections, while a nudge
+    holds its reservation. Hermes counts 0 when it cannot list the boards: no wait then."""
+    try:
+        others = [item.get("slug") or "default" for item in kb().list_boards(include_archived=False)]
+    except Exception:  # noqa: BLE001
+        return False
+    return any(_board_rows(other) is None for other in others if other != slug)
 
 
 @contextmanager

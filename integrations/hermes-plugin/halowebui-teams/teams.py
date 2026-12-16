@@ -637,42 +637,31 @@ _nudge_locks_guard = threading.Lock()
 
 
 def _nudge_lock(slug: str) -> threading.Lock:
-    """Per board, a leaf lock: nothing else is taken while it is held (nudge_dispatch, pause)."""
+    """Per board (nudge_dispatch, pause). Taken before the host-wide admission gate and never while it
+    or a board's SQLite write lock is held."""
     with _nudge_locks_guard:
         return _nudge_locks.setdefault(slug, threading.Lock())
 
 
-LOCK_PROBE_SECONDS = 1.0  # how long a nudge waits for the board's write lock before skipping the round
-
-
 def _dispatchable(slug: str) -> Optional[int]:
-    """Before slots are reserved for Kanban's dispatch_once: try the board's write lock for about a
-    second on a short connection of its own (BEGIN IMMEDIATE, then ROLLBACK; dispatch_once keeps
-    Hermes' long wait so its write-back after a start does not fail), and count the Hermes work it
-    could start (rows ready, or waiting for their parents). None: the lock is taken (or the file
-    unreadable) — skip this round, the next one tries again."""
-    import sqlite3
-    from contextlib import closing
+    """Before slots are reserved for Kanban's dispatch_once: the board's write lock, tried briefly
+    (capacity.write_probe; dispatch_once keeps Hermes' long wait so its write-back after a start does
+    not fail), and the Hermes work it could start: the rows its ready and review loops take
+    (capacity.NATIVE_DISPATCH, the ones the bridge nudges for) and rows waiting for their parents.
+    None: the lock is taken (or the file unreadable) — skip this round, the next one tries again."""
+    from . import capacity
 
-    try:
-        path = kb().kanban_db_path(board=slug)
-        if not path.exists() or path.stat().st_size == 0:
+    statuses = (*capacity.NATIVE_DISPATCH, "todo")
+
+    def count(conn) -> int:
+        if conn is None:
             return 0
-        with closing(sqlite3.connect(str(path), timeout=LOCK_PROBE_SECONDS, isolation_level=None)) as conn:
-            conn.execute("BEGIN IMMEDIATE")
-            try:
-                marks = ",".join("?" * len(RUNNER_EXECUTORS))
-                return int(conn.execute(
-                    "SELECT COUNT(*) FROM tasks WHERE status IN ('ready', 'todo') AND claim_lock IS NULL "
-                    f"AND (assignee IS NULL OR assignee NOT IN ({marks}))", RUNNER_EXECUTORS).fetchone()[0])
-            finally:
-                conn.execute("ROLLBACK")
-    except (OSError, ValueError, sqlite3.Error) as exc:
-        if "no such table" in str(exc):
-            return 0
-        logger.info("halowebui-teams: board %s busy or unreadable (%s), dispatch nudge skipped this round",
-                    slug, type(exc).__name__)
-        return None
+        return int(conn.execute(
+            f"SELECT COUNT(*) FROM tasks WHERE status IN ({','.join('?' * len(statuses))}) AND claim_lock IS NULL "
+            f"AND (assignee IS NULL OR assignee NOT IN ({','.join('?' * len(RUNNER_EXECUTORS))}))",
+            (*statuses, *RUNNER_EXECUTORS)).fetchone()[0])
+
+    return capacity.write_probe(slug, count)
 
 
 def nudge_dispatch(slug: str) -> None:
@@ -691,32 +680,45 @@ def nudge_dispatch(slug: str) -> None:
         reroute_native_work(slug, team)
         from . import capacity
 
-        # A board whose write lock is held would keep its reservation for as long as SQLite waits
-        # (other projects, releases and the studio would see no room): skip it this round. A board
-        # with nothing to start reserves nothing (dispatch_once still reclaims and promotes).
-        startable = _dispatchable(slug)
-        if startable is None:
-            return
-        # The host-wide gate only for the inventory: the free slots are reserved (lease files every
-        # admission path counts) while Kanban claims and spawns on its own outside the gate, at most
-        # max_spawn (= the reservation) new workers. A pause takes this board's nudge lock, so none
-        # starts after it returned.
-        with capacity.reserve(f"{slug}-{os.getpid()}-{threading.get_ident()}", startable) as free, \
-                _nudge_lock(slug), board_conn(slug) as conn:
-            fresh = read_team(slug)
-            if not fresh or fresh.get("archived") or fresh.get("state") in ("stopped", "paused"):
+        # One nudge of a board at a time, the next one waits holding nothing. A pause takes this lock
+        # too, so none starts after it returned.
+        with _nudge_lock(slug):
+            # A board whose write lock is held would keep its reservation for as long as SQLite waits
+            # (other projects, releases and the studio would see no room): skip it this round. A board
+            # with nothing to start reserves nothing (dispatch_once still reclaims and promotes).
+            startable = _dispatchable(slug)
+            if startable is None:
                 return
-            kwargs = dict(_dispatch_kwargs())
-            # Kanban spends max_spawn minus this board's running count taken *after* its reclaim
-            # step, which may have dropped: only max_spawn = the reservation bounds the new workers
-            # by it whatever the count (fewer on a board already running some). Zero spawns none
-            # and still lets Kanban reclaim claims and promote dependency-ready rows.
-            kwargs["max_spawn"] = free if kwargs.get("max_spawn") is None else min(free, kwargs["max_spawn"])
-            result = kbd.dispatch_once(conn, board=slug, **kwargs)
-            if result.spawned:
-                capacity.last_launched = slug
+            # Kanban's cross-board count would wait on a board that cannot be read now while this one
+            # holds its reservation: no nudge this round. The gateway's own dispatcher (every 60 s,
+            # without this plugin) still ticks this board.
+            if capacity.other_board_unreadable(slug):
+                capacity._warn("nudge-unreadable", "halowebui-teams: a board cannot be read; dispatch nudges wait "
+                               "for it (the gateway's own dispatcher still runs)")
+                return
+            _nudge_reserved(slug, startable, kbd, capacity)
     except Exception:
         logger.warning("halowebui-teams: dispatch nudge failed for %s", slug, exc_info=True)
+
+
+def _nudge_reserved(slug: str, startable: int, kbd: Any, capacity: Any) -> None:
+    """The host-wide gate only for the inventory: the free slots are reserved (lease files every
+    admission path counts) while Kanban claims and spawns on its own outside the gate, at most
+    max_spawn (= the reservation) new workers. Under this board's nudge lock."""
+    with capacity.reserve(f"{slug}-{os.getpid()}-{threading.get_ident()}", startable) as free, \
+            board_conn(slug) as conn:
+        fresh = read_team(slug)
+        if not fresh or fresh.get("archived") or fresh.get("state") in ("stopped", "paused"):
+            return
+        kwargs = dict(_dispatch_kwargs())
+        # Kanban spends max_spawn minus this board's running count taken *after* its reclaim
+        # step, which may have dropped: only max_spawn = the reservation bounds the new workers
+        # by it whatever the count (fewer on a board already running some). Zero spawns none
+        # and still lets Kanban reclaim claims and promote dependency-ready rows.
+        kwargs["max_spawn"] = free if kwargs.get("max_spawn") is None else min(free, kwargs["max_spawn"])
+        result = kbd.dispatch_once(conn, board=slug, **kwargs)
+        if result.spawned:
+            capacity.last_launched = slug
 
 
 # --- snapshot ------------------------------------------------------------------------------------

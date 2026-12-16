@@ -1223,7 +1223,7 @@ def test_a_board_whose_write_lock_is_held_reserves_nothing(pkg, setup, monkeypat
 
     seen = []
     monkeypatch.delenv("HERMES_HALO_TEAMS_NO_NUDGE", raising=False)
-    monkeypatch.setattr(pkg.teams, "LOCK_PROBE_SECONDS", 0.05, raising=False)
+    monkeypatch.setattr(capacity, "LOCK_PROBE_SECONDS", 0.05)
     monkeypatch.setattr(kbd, "dispatch_once", lambda conn, **kw: seen.append(
         (kw["max_spawn"], len(list(capacity._home().glob("halo-admission.reserved.*.lease"))))) or
         type("R", (), {"spawned": []})())
@@ -1416,3 +1416,292 @@ def test_an_automatic_release_given_up_says_it_will_not_retry_the_same_commit(pk
     pkg.common.update_team(setup.slug, lambda rec: rec.update(state="completed", conclusion={"status": "outdated"}))
     why = deploy.release_block(setup.slug, pkg.common.read_team(setup.slug), 0, "auto")
     assert "同一提交不会再自动发布" in why and "写好并通过验收后照常发布" not in why
+
+
+# --- Codex audit 20261216-101500-reaudit9 -------------------------------------------------------------
+
+def _fake_clock(monkeypatch, start=1000.0):
+    clock = [start]
+    monkeypatch.setattr(capacity, "time", type("T", (), {
+        "monotonic": staticmethod(lambda: clock[0]), "sleep": staticmethod(lambda _s: None),
+        "time": staticmethod(time.time)}))
+    return clock
+
+
+def test_a_continuation_preparing_past_the_grace_keeps_its_slot(pkg, setup, monkeypatch):
+    """P0-1: the grant's journal waits on the board's write lock for more than RESTART_GRACE; a release
+    review asking meanwhile for the last slot does not get it (no third heavy process), and the slot
+    counts once after the start."""
+    from halowebui_teams import reclaude
+
+    monkeypatch.setattr(capacity, "live_scopes", lambda: {"outside.scope"})  # one heavy runner elsewhere
+    _question(pkg, setup)
+    pkg.teams.post_message(setup.team_id, setup.tasks["T1"], "第二种", author_name="Ace", owner="u1")
+    clock = _fake_clock(monkeypatch)
+    real = reclaude._set_run_meta
+    review = []
+
+    def slow_journal(conn, run_row, updates):
+        if updates.get("restart_pending") and not review:
+            clock[0] += capacity.RESTART_GRACE + 80  # SQLite's busy wait, longer than the grace
+            try:
+                with capacity.release_slot("codex", "20261216-120000-aaaaaaaa", 0):
+                    review.append("got the slot")
+            except projects.ProjectError as exc:
+                review.append(exc.status)
+        return real(conn, run_row, updates)
+
+    monkeypatch.setattr(reclaude, "_set_run_meta", slow_journal)
+    setup.tick()
+    assert review == [503] and setup.fake.calls[-1][1] == "answer"
+    with capacity.gate():
+        assert capacity.room()[0] == 0  # outside runner + the answer: full, counted once
+    assert not capacity._restarts  # the inventory saw it run: counted as its claim from now on
+
+
+@pytest.mark.parametrize("end", ["success", "question"])
+def test_a_continuation_that_ends_between_two_inventories_frees_its_slot_at_once(pkg, setup, end):
+    """P1-2: the answer started and ended before any inventory saw it run: its grant goes when follow()
+    sees the run end (still claimed on a new question, or done), not RESTART_GRACE later."""
+    _question(pkg, setup)
+    pkg.teams.post_message(setup.team_id, setup.tasks["T1"], "第二种", author_name="Ace", owner="u1")
+    setup.tick()
+    answer = setup.run_meta("T1")["runner_run_id"]
+    assert answer.endswith("-a1") and capacity._restarts
+    setup.fake.write(answer, status=end)
+    setup.fake.result(answer, "QUESTION: 还要别的吗？" if end == "question" else "做完了")
+    setup.tick()
+    assert setup.task("T1").status == ("done" if end == "success" else "running")
+    assert not capacity._restarts
+    with capacity.gate():
+        assert capacity.room()[0] == 2
+
+
+def test_the_inventory_drops_grants_of_tasks_that_no_longer_run(pkg, setup, monkeypatch):
+    """P1-2: a started grant whose task is not running on its (readable) board goes; one of a board that
+    cannot be read this round stays, and so does a grant still preparing its start."""
+    setup.mine.append("halo-broken")
+    real = capacity._board_rows
+    monkeypatch.setattr(capacity, "_board_rows", lambda slug: None if slug == "halo-broken" else real(slug))
+    stamp = capacity.time.monotonic()
+    capacity._restarts.update({f"{setup.slug}:t_gone": (stamp, "reclaude"), "halo-broken:t_1": (stamp, "codex"),
+                               f"{setup.slug}:t_prep": (None, "reclaude")})
+    capacity.inventory()
+    assert set(capacity._restarts) == {"halo-broken:t_1", f"{setup.slug}:t_prep"}
+
+
+def test_a_grant_still_starting_never_expires_and_goes_with_its_outcome(monkeypatch):
+    from collections import Counter
+
+    clock = _fake_clock(monkeypatch)
+    monkeypatch.setattr(capacity, "inventory", lambda: (Counter(reclaude=1), 0, 1))
+    with capacity.gate():
+        assert capacity.restart_room("a:T1", "reclaude", 9) is True
+    clock[0] += 10 * capacity.RESTART_GRACE
+    with capacity.gate():
+        assert capacity._process_room() == (2, 1)  # still preparing: still counted
+    capacity.restart_started("a:T1")
+    clock[0] += capacity.RESTART_GRACE + 1
+    with capacity.gate():
+        assert capacity._process_room() == (2, 0)  # started, never seen: the grace ran out
+    with capacity.gate():
+        assert capacity.restart_room("a:T1", "reclaude", 9) is True
+    capacity.forget_restart("a:T1")  # surely not started: back at once
+    with capacity.gate():
+        assert capacity._process_room() == (2, 0)
+
+
+def test_a_runner_claim_does_not_take_a_slot_while_its_board_is_locked(pkg, setup, monkeypatch):
+    """P1-1: the claim would wait for the board's write lock (Hermes' long busy timeout) holding its
+    lease: the lock is tried briefly first and the board waits for its next round."""
+    import sqlite3
+
+    from halowebui_teams import lanes, reclaude
+
+    monkeypatch.setattr(capacity, "LOCK_PROBE_SECONDS", 0.05, raising=False)
+    holder = sqlite3.connect(str(pkg.common.kb().kanban_db_path(board=setup.slug)), isolation_level=None)
+    real_workdir, seen = lanes.workdir, []
+
+    def workdir(*a, **kw):  # another writer takes the board right before the claim
+        out = real_workdir(*a, **kw)
+        holder.execute("BEGIN IMMEDIATE")
+        return out
+
+    def claim(conn, task_id, **kw):
+        seen.append(sorted(p.name for p in capacity._home().glob("halo-admission.*.lease")))
+        return None
+
+    real_kb = pkg.common.kb()
+    monkeypatch.setattr(lanes, "workdir", workdir)
+    monkeypatch.setattr(reclaude, "kb", lambda: type("K", (), {
+        "__getattr__": lambda self, n: claim if n == "claim_task" else getattr(real_kb, n)})())
+    try:
+        setup.tick()
+    finally:
+        holder.execute("ROLLBACK")
+    assert seen == [] and setup.task("T1").status == "ready"
+    assert not list(capacity._home().glob("halo-admission.*.lease"))
+    monkeypatch.setattr(lanes, "workdir", real_workdir)
+    monkeypatch.setattr(reclaude, "kb", lambda: real_kb)
+    setup.tick()
+    assert setup.task("T1").status == "running"
+    holder.close()
+
+
+def _nudges(pkg, monkeypatch):
+    from hermes_cli import kanban_db_dispatch as kbd
+
+    seen = []
+    monkeypatch.delenv("HERMES_HALO_TEAMS_NO_NUDGE", raising=False)
+    monkeypatch.setattr(kbd, "dispatch_once", lambda conn, **kw: seen.append(
+        (kw["max_spawn"], len(list(capacity._home().glob("halo-admission.reserved.*.lease"))))) or
+        type("R", (), {"spawned": []})())
+    return seen
+
+
+def test_a_nudge_waits_while_another_board_cannot_be_read(pkg, setup, monkeypatch):
+    """P1-1: Kanban's cross-board count would wait on the unreadable board holding this nudge's
+    reservation: no reservation and no dispatch_once this round. An archived board is not counted by
+    Kanban, so it does not hold the nudge back."""
+    from test_reclaude import _runner_team
+
+    _runner_team(pkg, setup, [("other", "codex")])
+    other = setup.mine[-1]
+    seen = _nudges(pkg, monkeypatch)
+    real = capacity._board_rows
+    monkeypatch.setattr(capacity, "_board_rows", lambda slug: None if slug == other else real(slug))
+    pkg.teams.nudge_dispatch(setup.slug)
+    assert seen == [] and not list(capacity._home().glob("halo-admission.reserved.*"))
+    pkg.common.set_board_archived(other, True)
+    pkg.teams.nudge_dispatch(setup.slug)
+    assert seen == [(1, 1)]  # the unreadable (archived) board still holds one slot in the inventory
+
+
+def test_a_second_nudge_waits_for_the_first_holding_nothing(pkg, setup, monkeypatch):
+    """P1-1: the reservation is taken under the board's nudge lock, not before it."""
+    seen = _nudges(pkg, monkeypatch)
+    lock = pkg.teams._nudge_lock(setup.slug)
+    lock.acquire()
+    thread = threading.Thread(target=pkg.teams.nudge_dispatch, args=(setup.slug,), daemon=True)
+    try:
+        thread.start()
+        time.sleep(0.3)
+        assert thread.is_alive() and not list(capacity._home().glob("halo-admission.reserved.*"))
+    finally:
+        lock.release()
+    thread.join(10)
+    assert seen == [(2, 2)]
+
+
+def test_a_board_with_only_a_native_review_gets_its_nudge_slot(pkg, setup, monkeypatch):
+    """P1-4: Kanban's review loop starts review rows; the bridge nudges for them; the reservation
+    counts them too (capacity.NATIVE_DISPATCH)."""
+    from halowebui_teams import bridge
+
+    seen = _nudges(pkg, monkeypatch)
+    with pkg.common.board_conn(setup.slug) as conn:
+        conn.execute("UPDATE tasks SET status='done' WHERE id IN (?, ?)", (setup.tasks["T1"], setup.tasks["T3"]))
+        conn.execute("UPDATE tasks SET status='review' WHERE id=?", (setup.tasks["T2"],))
+    assert bridge._has_ready_native(setup.slug) is True
+    assert pkg.teams._dispatchable(setup.slug) == 1
+    pkg.teams.nudge_dispatch(setup.slug)
+    assert seen == [(1, 1)]
+
+
+def _drop_pid(pkg, setup, **claim):
+    import json
+
+    setup.tick()
+    run = setup.run_meta("T1")["runner_run_id"]
+    path = f"{setup.fake.root}/{run}/meta.json"
+    meta = json.load(open(path))
+    meta.pop("runner_pid")
+    json.dump(meta, open(path, "w"))  # status running, a session, no pid: a broken record
+    if claim:
+        with pkg.common.board_conn(setup.slug) as conn:
+            row = conn.execute("SELECT current_run_id FROM tasks WHERE id=?", (setup.tasks["T1"],)).fetchone()[0]
+            current = json.loads(conn.execute("SELECT metadata FROM task_runs WHERE id=?", (row,)).fetchone()[0])
+            current.update(claim)
+            conn.execute("UPDATE task_runs SET metadata=? WHERE id=?", (json.dumps(current), row))
+    return run
+
+
+def _later(monkeypatch, seconds):
+    from halowebui_teams import reclaude
+
+    at = reclaude.now() + seconds
+    monkeypatch.setattr(reclaude, "now", lambda: at)
+    monkeypatch.setattr(capacity, "now", lambda: at, raising=False)
+
+
+@pytest.mark.parametrize("launched_at", ["fine", "bad", "future"])
+def test_a_run_without_a_pid_runs_for_the_launch_grace_then_is_resumed(pkg, setup, monkeypatch, launched_at):
+    """P1-3: one rule for the inventory and follow(): a running record without runner_pid counts as
+    running while it is within LAUNCH_GRACE of its start (the first seconds of a normal start), then as
+    idle — and follow resumes it, even when its kind allows one process only (it does not wait for
+    itself). A missing / bad / future launched_at does not hold it for ever."""
+    from halowebui_teams import reclaude
+
+    monkeypatch.setattr(reclaude, "MAX_CONCURRENT", 1)
+    claim = {"fine": {}, "bad": {"launched_at": "坏值"}, "future": {"launched_at": reclaude.now() + 10 ** 6}}
+    _drop_pid(pkg, setup, **claim[launched_at])
+    assert capacity.inventory()[2] == 0  # counted: still starting
+    setup.tick()
+    assert len(setup.fake.calls) == 1 and setup.task("T1").status == "running"
+    _later(monkeypatch, reclaude.LAUNCH_GRACE + 30)
+    assert capacity.inventory()[2] == 1  # nothing runs under it any more
+    setup.tick()
+    assert setup.fake.calls[-1][1] == "answer" and setup.run_meta("T1")["interrupt_resumes"] == 1
+
+
+def test_a_run_with_no_directory_and_no_start_stamp_fails_after_the_grace(pkg, setup, monkeypatch):
+    """P1-3: no meta.json and no usable launched_at: the grace starts when follow first sees it, so the
+    claim ends with the reason instead of waiting for ever."""
+    import shutil
+
+    from halowebui_teams import reclaude
+
+    run = _drop_pid(pkg, setup, launched_at="坏值")
+    shutil.rmtree(f"{setup.fake.root}/{run}")
+    setup.tick()
+    assert setup.task("T1").status == "running" and setup.run_meta("T1")["runner_meta_wait_since"]
+    assert capacity.inventory()[2] == 0
+    _later(monkeypatch, reclaude.LAUNCH_GRACE + 30)
+    assert capacity.inventory()[2] == 1
+    setup.tick()
+    assert setup.task("T1").status == "blocked"
+
+
+def test_a_note_written_while_the_batch_is_taken_is_delivered_next(pkg, setup, monkeypatch):
+    """Advice: the next lookup starts from before the batch was read, so a note that lands after the
+    read and before the start is journaled (a second later) goes with the next continuation."""
+    from halowebui_teams import reclaude
+
+    setup.tick()
+    run = setup.run_meta("T1")["runner_run_id"]
+    setup.fake.write(run, status="success")
+    setup.fake.result(run, "旧答案")
+    pkg.teams.post_message(setup.team_id, setup.tasks["T1"], "第一条", author_name="Ace", owner="u1")
+    clock = [reclaude.now()]
+    monkeypatch.setattr(reclaude, "now", lambda: clock[0])
+    real = reclaude._undelivered_notes
+
+    def notes(conn, task_id, since, delivered):
+        rows = real(conn, task_id, since, delivered)
+        if not getattr(notes, "done", False):
+            notes.done = True
+            cid = pkg.common.kb().add_comment(conn, task_id, "user:Ace", "第二条")
+            conn.execute("UPDATE task_comments SET created_at=? WHERE id=?", (clock[0], cid))
+            clock[0] += 2
+        return rows
+
+    monkeypatch.setattr(reclaude, "_undelivered_notes", notes)
+    setup.tick()
+    answer = setup.run_meta("T1")["runner_run_id"]
+    assert answer.endswith("-a1") and len(setup.run_meta("T1")["delivered_comment_ids"]) == 1
+    setup.fake.write(answer, status="success")
+    setup.fake.result(answer, "第一条做完了")
+    setup.tick()
+    argv = setup.fake.calls[-1]
+    assert argv[1] == "answer" and "第二条" in open(argv[argv.index("--task-file") + 1], encoding="utf-8").read()
+    assert setup.task("T1").status == "running"

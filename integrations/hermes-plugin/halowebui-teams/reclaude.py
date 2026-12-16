@@ -39,6 +39,7 @@ import os
 import re
 import secrets
 import subprocess
+import sys
 import time
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
@@ -451,12 +452,13 @@ _RESTART_CLEAR = {"restart_pending": None, "restart_pending_at": None, "restart_
 
 
 def _answer(rn: Runner, conn: Any, task_id: str, run_row: int, rmeta: dict, runner_run: str, text: str,
-            kind: str, ids: list) -> tuple[Optional[str], str]:
+            kind: str, ids: list, since: int = 0) -> tuple[Optional[str], str]:
     """Go on with the same session as the next ``<id>-aN``: ``(run id, "")`` once started, else
     ``(None, why)`` when it surely did not start (its preparation or its launch failed). The start is
     journaled first (``restart_pending`` with the note batch *ids*): when recording it fails after the
-    start, the next try takes that run over instead of starting the session again. Use through
-    _restart (its slot, retries and backoff)."""
+    start, the next try takes that run over instead of starting the session again. *since*: when the
+    batch was looked up (before it was read), the next lookup's start. Use through _restart (its
+    slot, retries and backoff)."""
     try:  # nothing has started yet: any error here is a failed start (slot back, backoff, tries)
         next_id = _next_answer_id(rn, runner_run)
         TASK_DIR.mkdir(parents=True, exist_ok=True)
@@ -471,8 +473,8 @@ def _answer(rn: Runner, conn: Any, task_id: str, run_row: int, rmeta: dict, runn
         unit = f"halo-team-{next_id}"
         command = args.command(argv)
         rmeta = _set_run_meta(conn, run_row, {**_RESTART_CLEAR, "restart_pending": next_id,
-                                              "restart_pending_at": now(), "restart_batch": list(ids),
-                                              "restart_kind": kind})
+                                              "restart_pending_at": min(since or now(), now()),
+                                              "restart_batch": list(ids), "restart_kind": kind})
     except Exception as exc:  # noqa: BLE001
         logger.warning("halowebui-teams: preparing the %s of %s failed", kind, runner_run, exc_info=True)
         return None, f"续跑准备失败（{type(exc).__name__}）"
@@ -509,8 +511,8 @@ def _record_answer(rn: Runner, conn: Any, task_id: str, run_row: int, rmeta: dic
     raw = rmeta.get("delivered_comment_ids")
     delivered = [i for i in raw if isinstance(i, int)] if isinstance(raw, list) else []
     runs = _runs(rmeta) + [{"run_id": next_id, "kind": kind, "parent": runner_run}]
-    # notes are looked up from launched_at on: from when this batch was taken, so a note written
-    # while the start was pending is still delivered later
+    # notes are looked up from launched_at on: from just before this batch was read, so a note written
+    # meanwhile (or while the start was pending) is still delivered later (delivered ids skip the rest)
     updates = {**_RESTART_CLEAR, "runner_run_id": next_id, "runner_runs": runs, "runner_phase": "starting",
                "launched_at": _int(rmeta.get("restart_pending_at")) or now(), "question": None,
                "restart_failures": 0, "restart_retry_at": None}
@@ -534,12 +536,14 @@ _RESTART_WHAT = {"notes": "补充说明", "answer": "回答", "resume": "中断�
 
 
 def _restart(rn: Runner, slug: str, conn: Any, task: Any, run_row: int, rmeta: dict, runner_run: str, text: str,
-             kind: str, ids: list = ()) -> Optional[str]:
+             kind: str, ids: list = (), since: int = 0) -> Optional[str]:
     """Continue a claimed task's session (notes after a success, an answer, a resume after an
-    interruption) carrying the user notes *ids*: the run id once started (the notes then count as
-    delivered); None while it waits for a slot or its retry time, after a failed start (claim and
-    notes kept, the slot given back) and once RESTART_TRIES starts in a row failed (the task then
-    fails with the reason)."""
+    interruption) carrying the user notes *ids* (looked up at *since*): the run id once started (the
+    notes then count as delivered); None while it waits for a slot, the board's write lock or its
+    retry time, after a failed start (claim and notes kept, the slot given back) and once
+    RESTART_TRIES starts in a row failed (the task then fails with the reason). The slot it is
+    granted is held until the start has an outcome, however long that takes; then given back at
+    once if it surely did not start, else counted until its run shows (capacity._restarts)."""
     key = f"{slug}:{task.id}"
     pending = str(rmeta.get("restart_pending") or "")
     if pending.startswith(runner_run + "-a") and _RUN_ID_RE.fullmatch(pending):
@@ -554,6 +558,10 @@ def _restart(rn: Runner, slug: str, conn: Any, task: Any, run_row: int, rmeta: d
     if now() < _int(rmeta.get("restart_retry_at")):
         kb().heartbeat_claim(conn, task.id, ttl_seconds=CLAIM_TTL, claimer=CLAIMER)
         return None
+    # Its journal (restart_pending) is written before the start: when another writer holds the board
+    # it would wait there holding the slot. Try the lock briefly first; taken: next round, asking nothing.
+    if capacity.write_probe(slug) is None:
+        return None
     # This attempt already owns a claim. Keep it and its notes when running processes (of all kinds,
     # or of its own kind) fill the budget; claims idle like this one don't count against each other.
     with capacity.gate():
@@ -561,10 +569,17 @@ def _restart(rn: Runner, slug: str, conn: Any, task: Any, run_row: int, rmeta: d
     if not granted:
         kb().heartbeat_claim(conn, task.id, ttl_seconds=CLAIM_TTL, claimer=CLAIMER)
         return None
-    next_id, why = _answer(rn, conn, task.id, run_row, rmeta, runner_run, text, kind, list(ids))
+    started = None  # unknown until _answer returns (it does not raise; if it ever did: counted on)
+    try:
+        next_id, why = _answer(rn, conn, task.id, run_row, rmeta, runner_run, text, kind, list(ids), since)
+        started = bool(next_id)
+    finally:  # surely not started: the slot back now; started or unknown: RESTART_GRACE from now
+        if started is False:
+            capacity.forget_restart(key)
+        else:
+            capacity.restart_started(key)
     if next_id:
         return next_id
-    capacity.forget_restart(key)
     tries = _int(rmeta.get("restart_failures")) + 1
     if tries >= RESTART_TRIES:
         _fail(rn, conn, task.id, run_row,
@@ -711,15 +726,21 @@ def follow(rn: Runner, slug: str, conn: Any, team: dict, task: Any) -> None:
             return  # Missing or partially written metadata is not a stop receipt.
         # A continuation's metadata can appear after the parent's "started" marker. Its grace
         # starts at discovery, not the original claim; keep launched_at for pending user notes.
-        wait_since = rmeta.get("runner_meta_wait_since") or rmeta.get("launched_at") or now()
-        if now() - int(wait_since) > LAUNCH_GRACE:
+        # No valid start (missing, not a number, in the future): the grace starts now, once.
+        wait_since = _int(rmeta.get("runner_meta_wait_since")) or _int(rmeta.get("launched_at"))
+        if not 0 < wait_since <= now():
+            _set_run_meta(conn, run_row, {"runner_meta_wait_since": now()})
+            kb().heartbeat_claim(conn, task.id, ttl_seconds=CLAIM_TTL, claimer=CLAIMER)
+            return
+        if now() - wait_since > LAUNCH_GRACE:
             _fail(rn, conn, task.id, run_row, f"{rn.fail_prefix}：run {runner_run} 没有生成运行目录", fail_kind="missing",
                   slug=slug)
         else:
             kb().heartbeat_claim(conn, task.id, ttl_seconds=CLAIM_TTL, claimer=CLAIMER)
         return
     status = str(meta.get("status") or "")
-    alive = status == "running" and _pid_alive(meta.get("runner_pid"))
+    alive = capacity.run_alive(sys.modules[__name__], rn, runner_run, meta, rmeta, _live_scopes(meta), now(),
+                               lambda: _unit_up(f"halo-team-{runner_run}"))
     updates = _copy_progress(rn, conn, task.id, run_row, rmeta, runner_run, final=not alive)
     if rmeta.get("runner_meta_wait_since") is not None:
         updates["runner_meta_wait_since"] = None
@@ -736,10 +757,10 @@ def follow(rn: Runner, slug: str, conn: Any, team: dict, task: Any) -> None:
         return
     if intent and _reconcile_quota_stop(rn, slug, conn, intent, meta):
         return
-    if status == "running":
+    if status in ("running", "starting", ""):  # the inventory's rule (capacity.run_alive)
         if alive:
             kb().heartbeat_claim(conn, task.id, ttl_seconds=CLAIM_TTL, claimer=CLAIMER)
-            if rmeta.get("runner_phase") != "running":
+            if status == "running" and rmeta.get("runner_phase") != "running":
                 _set_run_meta(conn, run_row, {"runner_phase": "running", "question": None})
             return
         status = "interrupted"
@@ -763,6 +784,10 @@ def follow(rn: Runner, slug: str, conn: Any, team: dict, task: Any) -> None:
                     run_id=run_row)
             return
         status = "interrupted"  # the waiting runner died (reboot): resume it ourselves below
+    if not rmeta.get("restart_pending"):
+        # the recorded run has ended and no start of ours is pending: a continuation granted for this
+        # claim is over (it may have started and ended between two inventories), its slot is free
+        capacity.forget_restart(f"{slug}:{task.id}")
     if status == "quota_blocked":
         reason = redact(_final_answer(rn, runner_run) or "额度预检没有通过", 200)
         _fail(rn, conn, task.id, run_row, f"{rn.fail_prefix}：额度不足，没有启动（{reason}）", fail_kind="quota", slug=slug)
@@ -770,6 +795,7 @@ def follow(rn: Runner, slug: str, conn: Any, team: dict, task: Any) -> None:
     raw = rmeta.get("delivered_comment_ids")
     delivered = [i for i in raw if isinstance(i, int)] if isinstance(raw, list) else []
 
+    taken = now()  # before the notes are read: the next lookup starts here (see _record_answer)
     if status == "success":
         notes = _undelivered_notes(conn, task.id, _int(rmeta.get("launched_at")), delivered)
         if notes:
@@ -777,7 +803,7 @@ def follow(rn: Runner, slug: str, conn: Any, team: dict, task: Any) -> None:
             # the old answer (_restart ends the task after RESTART_TRIES failed starts).
             text = "用户在协作台给你补充了说明，请按说明继续，完成后同样在最终回答里写交接摘要：\n" + "\n".join(
                 f"- {redact(r[2], 2000, one_line=False)}" for r in notes)
-            _restart(rn, slug, conn, task, run_row, rmeta, runner_run, text, "notes", [int(r[0]) for r in notes])
+            _restart(rn, slug, conn, task, run_row, rmeta, runner_run, text, "notes", [int(r[0]) for r in notes], taken)
             return
         answer = _final_answer(rn, runner_run)
         from . import lanes
@@ -803,7 +829,7 @@ def follow(rn: Runner, slug: str, conn: Any, team: dict, task: Any) -> None:
         notes = _undelivered_notes(conn, task.id, _int(rmeta.get("question_at")), delivered)
         if notes:
             text = "\n\n".join(redact(r[2], 4000, one_line=False) for r in notes)
-            _restart(rn, slug, conn, task, run_row, rmeta, runner_run, text, "answer", [int(r[0]) for r in notes])
+            _restart(rn, slug, conn, task, run_row, rmeta, runner_run, text, "answer", [int(r[0]) for r in notes], taken)
         return
     if status == "stopped":
         _fail(rn, conn, task.id, run_row, f"{rn.fail_prefix}：{rn.name} 运行 {runner_run} 被停止")
@@ -822,9 +848,19 @@ def follow(rn: Runner, slug: str, conn: Any, team: dict, task: Any) -> None:
         if notes:
             text += "\n\n用户在这期间给你补充了说明，请一并按说明处理，完成后同样在最终回答里写交接摘要：\n" + "\n".join(
                 f"- {redact(r[2], 2000, one_line=False)}" for r in notes)
-        _restart(rn, slug, conn, task, run_row, rmeta, runner_run, text, "resume", [int(r[0]) for r in notes])
+        _restart(rn, slug, conn, task, run_row, rmeta, runner_run, text, "resume", [int(r[0]) for r in notes], taken)
         return
     _fail(rn, conn, task.id, run_row, f"{rn.fail_prefix}：run {runner_run} 状态 {status or '未知'}")
+
+
+def _live_scopes(meta: dict) -> set:
+    """Live runner scopes, read only for a run that names a scope and has no pid to go by."""
+    if meta.get("runner_pid") or not meta.get("scope_unit"):
+        return set()
+    try:
+        return capacity.live_scopes()
+    except (OSError, ValueError, StopIteration):
+        return set()
 
 
 def _wait_too_long(meta: dict) -> bool:
@@ -943,6 +979,10 @@ def _tick_board(slug: str, team: dict) -> None:
             runs = kb().list_runs(conn, task_id)
             if runs:
                 previous = str(_run_meta(conn, runs[-1].id).get("runner_run_id") or "")
+            # The claim waits for the board's write lock (Hermes' long busy timeout) holding its lease:
+            # try the lock briefly first, taken → this board waits for its next round.
+            if capacity.write_probe(slug) is None:
+                return
             # A lease for one slot (counted under the assignee) taken in the gate; the claim, where
             # SQLite may wait, runs outside it. The lease goes once the running row counts.
             with capacity.admit(assignee, f"{slug}-{task_id}", MAX_CONCURRENT) as admitted:

@@ -38,10 +38,12 @@ def _active(slug: str) -> bool:
 
 
 def _has_ready_native(slug: str) -> bool:
+    from .capacity import NATIVE_DISPATCH  # the same rows the nudge reserves slots for
+
     with board_conn(slug) as conn:
         row = conn.execute(
-            "SELECT 1 FROM tasks WHERE status IN ('ready','review') AND assignee = 'default' AND claim_lock IS NULL LIMIT 1"
-        ).fetchone()
+            f"SELECT 1 FROM tasks WHERE status IN ({','.join('?' * len(NATIVE_DISPATCH))}) AND assignee = 'default' "
+            "AND claim_lock IS NULL LIMIT 1", NATIVE_DISPATCH).fetchone()
     return row is not None
 
 

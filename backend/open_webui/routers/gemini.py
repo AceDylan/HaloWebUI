@@ -78,6 +78,24 @@ log.setLevel(SRC_LOG_LEVELS["OPENAI"])
 _CUSTOM_PARAM_FORBIDDEN_KEYS = {"contents"}
 
 
+def merge_system_instruction(current: Optional[str], content) -> Optional[str]:
+    """Gemini takes one systemInstruction, but the middleware may send several
+    system messages (e.g. the attached files' context, then the HTML visual
+    rules). Keep them all, in order; the last one used to replace the rest,
+    so a reply never saw its attachments."""
+    if isinstance(content, list):
+        text = "\n".join(
+            part.get("text", "")
+            for part in content
+            if isinstance(part, dict) and part.get("type", "text") == "text"
+        )
+    else:
+        text = "" if content is None else str(content)
+    if not text.strip():
+        return current
+    return f"{current}\n\n{text}" if current else text
+
+
 def _stringify_gemini_error_body(body) -> str:
     if body is None:
         return ""
@@ -2081,7 +2099,7 @@ async def generate_chat_completion(
         content = msg.get("content", "")
 
         if role == "system":
-            system_instruction = content
+            system_instruction = merge_system_instruction(system_instruction, content)
             continue
 
         # Handle tool/function response messages

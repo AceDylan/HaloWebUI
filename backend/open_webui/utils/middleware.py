@@ -1,5 +1,6 @@
 from open_webui.utils.upstream_model import with_upstream_model
 from open_webui.utils.upstream_events import upstream_stream_event
+from open_webui.utils.upstream_stream import release_upstream_stream
 import time
 import logging
 import sys
@@ -1248,31 +1249,6 @@ STREAM_SNAPSHOT_INTERVAL_SECONDS = 0.15
 SHUTDOWN_INTERRUPTED_NOTICE = (
     "服务重启（发布新版本）中断了这次回复，上面是已经生成的部分。可以发一句“继续”让模型接着写。"
 )
-
-
-async def _release_upstream_stream(response) -> None:
-    """Close what a streamed upstream reply holds when it is not read to the end.
-
-    The provider routes hand the aiohttp response and session to the
-    StreamingResponse's BackgroundTask, which the stream loop runs only after the
-    last line. A stop or an error skipped it and left the session open until it
-    was garbage collected ("Unclosed client session" / "Unclosed connector").
-    Generator-backed streams (Anthropic, Gemini) are closed so their own
-    ``async with`` sessions exit now."""
-    background = getattr(response, "background", None)
-    if background is not None:
-        response.background = None
-        try:
-            await background()
-        except BaseException as e:  # noqa: BLE001 -- best effort, never mask the cause
-            log.debug("upstream stream release failed: %s", e)
-    iterator = getattr(response, "body_iterator", None)
-    aclose = getattr(iterator, "aclose", None)
-    if aclose is not None:
-        try:
-            await aclose()
-        except BaseException as e:  # noqa: BLE001
-            log.debug("upstream stream close failed: %s", e)
 
 
 class StreamSnapshotThrottle:
@@ -3110,23 +3086,25 @@ def get_citation_sources_from_tool_result(
     return []
 
 
+async def _function_calling_response_content(response) -> Optional[str]:
+    """The answer of the function-calling task model. A streamed reply is read here, so its
+    upstream session is released here too (once), also when parsing fails or it is cancelled."""
+    if not hasattr(response, "body_iterator"):
+        return response["choices"][0]["message"]["content"]
+    content = None
+    body = response.body_iterator
+    try:
+        async for chunk in body:
+            data = json.loads(chunk.decode("utf-8"))
+            content = data["choices"][0]["message"]["content"]
+    finally:
+        await release_upstream_stream(response, body)
+    return content
+
+
 async def chat_completion_tools_handler(
     request: Request, body: dict, extra_params: dict, user: UserModel, models, tools
 ) -> tuple[dict, dict]:
-    async def get_content_from_response(response) -> Optional[str]:
-        content = None
-        if hasattr(response, "body_iterator"):
-            async for chunk in response.body_iterator:
-                data = json.loads(chunk.decode("utf-8"))
-                content = data["choices"][0]["message"]["content"]
-
-            # Cleanup any remaining background tasks if necessary
-            if response.background is not None:
-                await response.background()
-        else:
-            content = response["choices"][0]["message"]["content"]
-        return content
-
     def get_tools_function_calling_payload(messages, task_model_id, content):
         user_message = get_last_user_message(messages)
         history = "\n".join(
@@ -3212,7 +3190,7 @@ async def chat_completion_tools_handler(
                 "structured_output_generation response_type=%s",
                 type(response).__name__,
             )
-        content = await get_content_from_response(response)
+        content = await _function_calling_response_content(response)
         if log.isEnabledFor(logging.DEBUG):
             log.debug(
                 "structured_output_generation content_len=%s",
@@ -7258,7 +7236,9 @@ async def process_chat_response(
                     except asyncio.CancelledError:
                         # Stopped: the stop handler writes the reply; nothing more is sent.
                         snapshot_throttle.cancel()
-                        await _release_upstream_stream(response)
+                        await release_upstream_stream(
+                            response, getattr(response, "body_iterator", None)
+                        )
                         raise
                     except BaseException:
                         # An error: what arrived before it is shown first.
@@ -7266,7 +7246,11 @@ async def process_chat_response(
                             await snapshot_throttle.close()
                         except Exception:
                             snapshot_throttle.cancel()
-                        await _release_upstream_stream(response)
+                        # Close failures are only logged, so the error itself is raised; only
+                        # a cancellation while closing takes its place.
+                        await release_upstream_stream(
+                            response, getattr(response, "body_iterator", None)
+                        )
                         raise
 
                 await stream_body_handler(response)

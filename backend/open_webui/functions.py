@@ -29,6 +29,7 @@ from open_webui.models.functions import Functions
 from open_webui.models.models import Models
 
 from open_webui.utils.plugin import load_function_module_by_id
+from open_webui.utils.upstream_stream import release_upstream_stream
 from open_webui.utils.tools import (
     get_tools,
     get_tool_servers_data,
@@ -463,8 +464,15 @@ async def generate_function_chat_completion(
 
                 # Directly return if the response is a StreamingResponse
                 if isinstance(res, StreamingResponse):
-                    async for data in res.body_iterator:
-                        yield data
+                    # Forwarded body: its BackgroundTask (the upstream session) never runs
+                    # as part of a served response, so it is released here, also when the
+                    # stream is closed early (GeneratorExit) or cancelled.
+                    body = res.body_iterator
+                    try:
+                        async for data in body:
+                            yield data
+                    finally:
+                        await release_upstream_stream(res, body)
                     return
                 if isinstance(res, dict):
                     yield f"data: {json.dumps(res)}\n\n"

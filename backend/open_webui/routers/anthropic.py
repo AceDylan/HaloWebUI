@@ -115,6 +115,33 @@ def _format_anthropic_upstream_error(
     return "\n".join([part for part in parts if part])
 
 
+async def _read_anthropic_upstream_body(response) -> Any:
+    """The upstream reply parsed as JSON, or its text when it is not JSON (an HTML
+    error page, a proxy's plain-text error). A failed request then still reaches
+    key retry and a readable upstream error instead of a JSONDecodeError."""
+    try:
+        return await response.json(content_type=None)
+    except ValueError:
+        return await response.text(errors="replace")
+
+
+def _anthropic_non_json_reply_error(*, request_url: str, status: int, body: Any) -> HTTPException:
+    """A 200 reply that is not a JSON message is no answer: report it as a bad gateway."""
+    try:
+        host = urlparse(request_url).hostname or ""
+    except Exception:
+        host = ""
+    body_text = _stringify_upstream_error_body(body).strip()[:500]
+    return HTTPException(
+        status_code=502,
+        detail=(
+            f"Anthropic upstream returned a non-JSON reply (status {status})"
+            f"{f' from {host}' if host else ''}.\n"
+            + (f"Upstream response: {body_text}" if body_text else "Upstream response was empty.")
+        ),
+    )
+
+
 def _get_anthropic_user_config(connection_user: Optional[UserModel]) -> tuple[list[str], list[str], dict]:
     """
     Resolve Anthropic connection config for a given user.
@@ -2109,7 +2136,7 @@ async def _upload_file_to_anthropic(
             )
 
             async with session.post(url, data=form, headers=headers) as response:
-                data = await response.json(content_type=None)
+                data = await _read_anthropic_upstream_body(response)
                 if response.status >= 400:
                     msg = None
                     if isinstance(data, dict):
@@ -2991,7 +3018,7 @@ async def generate_chat_completion(
             )
 
             async with _post_preserve_method(session, actual_url_ns, json_data=attempt_payload, headers=headers) as response:
-                data = await response.json(content_type=None)
+                data = await _read_anthropic_upstream_body(response)
                 if response.status >= 400:
                     if key_attempt_idx + 1 < len(key_attempts) and should_retry_api_key(
                         api_config,
@@ -3013,6 +3040,12 @@ async def generate_chat_completion(
                             status=response.status,
                             body=data,
                         ),
+                    )
+                if not isinstance(data, dict):
+                    raise _anthropic_non_json_reply_error(
+                        request_url=actual_url_ns,
+                        status=response.status,
+                        body=data,
                     )
 
                 return _anthropic_message_to_openai(

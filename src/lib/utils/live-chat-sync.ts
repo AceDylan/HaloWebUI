@@ -182,6 +182,7 @@ export const subscribeChatSync = ({
 	isQuiet?: () => boolean;
 }) => {
 	let socket: any;
+	let subscribed = false;
 	const resume = () => {
 		if (document.visibilityState === 'visible') refresh();
 	};
@@ -192,8 +193,13 @@ export const subscribeChatSync = ({
 		socket = next;
 		socket?.on('chat-events', onEvent);
 		socket?.on('connect', resume);
-		resume();
+		// The socket already there when the page mounts arrives synchronously, while
+		// the page's own load of the chat is in flight: refreshing then was recorded as
+		// a missed update and read the whole chat a second time. Only a socket set later
+		// (a new connection) means updates may have been missed.
+		if (subscribed) resume();
 	});
+	subscribed = true;
 	const events = ['focus', 'online', 'pageshow'];
 	for (const event of events) window.addEventListener(event, resume);
 	document.addEventListener('visibilitychange', resume);

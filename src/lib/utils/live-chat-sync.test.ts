@@ -350,6 +350,39 @@ describe('background sync lifecycle', () => {
 		expect(refresh).toHaveBeenCalledTimes(3);
 		cleanup();
 	});
+
+	it('reads an opened chat once when the page mounts with the socket already up', async () => {
+		// Chat mounts while its own load is in flight (no key yet) and subscribes to
+		// a socket the layout created earlier. That current socket is not a missed
+		// update; only a trigger during the load is.
+		vi.useFakeTimers();
+		let key: string | null = null;
+		const read = vi.fn().mockResolvedValue('snapshot');
+		const sync = createChatSync({ getKey: () => key, read, apply: vi.fn() });
+		const socket = new EventEmitter();
+		const cleanup = subscribeChatSync({
+			socketStore: writable(socket),
+			onEvent: vi.fn(),
+			refresh: sync.request,
+			window: new EventTarget(),
+			document: Object.assign(new EventTarget(), { visibilityState: 'visible' })
+		});
+
+		key = 'chat-A';
+		sync.requestMissed();
+		await vi.advanceTimersByTimeAsync(100);
+		expect(read).not.toHaveBeenCalled();
+
+		// A reconnect during the next load is still read once it finishes.
+		key = null;
+		socket.emit('connect');
+		key = 'chat-B';
+		sync.requestMissed();
+		await vi.advanceTimersByTimeAsync(100);
+		expect(read).toHaveBeenCalledTimes(1);
+		cleanup();
+		sync.dispose();
+	});
 });
 
 it('deduplicates fan-out events without sharing state between devices', () => {

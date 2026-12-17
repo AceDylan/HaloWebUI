@@ -139,7 +139,10 @@ def normalize_hermes_base_url(base_url: str, provider: str = "") -> str:
     path = (parsed.path or "").rstrip("/")
 
     if host == "host.docker.internal":
-        host = "172.17.0.1"
+        # 127.0.0.1 is in standard NO_PROXY (unlike 172.17.0.1), so host scripts
+        # invoked under proxy-wrapped runners (e.g. reclaude) connect directly to
+        # local gateways instead of detouring through a short-timeout HTTP proxy.
+        host = "127.0.0.1"
     elif host == "host.acedylan.us" and port == 3002:
         # 3002 is magpie's page (replaced CPA + CPAMP on 2026-12-17); Hermes on this host
         # calls magpie's gateway port directly.

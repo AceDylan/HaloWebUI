@@ -25,7 +25,7 @@ BASE_CONFIG = {
     "custom_providers": [
         {
             "api_mode": "codex_responses",
-            "base_url": "http://172.17.0.1:8081/v1",
+            "base_url": "http://127.0.0.1:8081/v1",
             "discover_models": False,
             "key_env": "OPENAI_API_KEY",
             "model": "gpt-chat",
@@ -40,7 +40,7 @@ BASE_CONFIG = {
         },
         {
             "api_mode": "chat_completions",
-            "base_url": "http://172.17.0.1:8081/v1",
+            "base_url": "http://127.0.0.1:8081/v1",
             "discover_models": False,
             "key_env": "OPENAI_API_KEY",
             "model": "deepseek-chat",
@@ -49,7 +49,7 @@ BASE_CONFIG = {
         },
         {
             "api_mode": "chat_completions",
-            "base_url": "http://172.17.0.1:8081/v1beta",
+            "base_url": "http://127.0.0.1:8081/v1beta",
             "discover_models": False,
             "extra_headers": {"User-Agent": "AntigravityCLI-tui/1.1.7"},
             "key_env": "OPENAI_API_KEY",
@@ -59,7 +59,7 @@ BASE_CONFIG = {
         },
         {
             "api_mode": "anthropic_messages",
-            "base_url": "http://172.17.0.1:8081/v1",
+            "base_url": "http://127.0.0.1:8081/v1",
             "discover_models": False,
             "extra_headers": {"User-Agent": "claude-cli/2.1.198 (external, cli)"},
             "key_env": "OPENAI_API_KEY",
@@ -98,15 +98,15 @@ BASE_CONFIG = {
         }
     },
     "fallback_providers": [
-        {"provider": "custom", "model": "gpt-chat", "base_url": "http://172.17.0.1:8081/v1", "api_mode": "codex_responses"},
-        {"provider": "custom", "model": "gemini-chat", "base_url": "http://172.17.0.1:8081/v1beta", "api_mode": "chat_completions"},
-        {"provider": "custom", "model": "deepseek-chat", "base_url": "http://172.17.0.1:8081/v1", "api_mode": "chat_completions"},
+        {"provider": "custom", "model": "gpt-chat", "base_url": "http://127.0.0.1:8081/v1", "api_mode": "codex_responses"},
+        {"provider": "custom", "model": "gemini-chat", "base_url": "http://127.0.0.1:8081/v1beta", "api_mode": "chat_completions"},
+        {"provider": "custom", "model": "deepseek-chat", "base_url": "http://127.0.0.1:8081/v1", "api_mode": "chat_completions"},
     ],
     "delegation": {
         "model": "deepseek-chat",
         "provider": "custom:deepseek-chat",
         "fallback_providers": [
-            {"provider": "custom", "model": "gemini-chat", "base_url": "http://172.17.0.1:8081/v1beta", "api_mode": "chat_completions"},
+            {"provider": "custom", "model": "gemini-chat", "base_url": "http://127.0.0.1:8081/v1beta", "api_mode": "chat_completions"},
         ],
     },
     "auxiliary": {
@@ -119,10 +119,10 @@ BASE_CONFIG = {
     },
     "media_understanding": {"provider": "main", "timeout": 300},
     "model_aliases": {
-        "claude-chat": {"base_url": "http://172.17.0.1:8081/v1", "model": "claude-chat", "provider": "custom:claude-chat"},
-        "deepseek-chat": {"base_url": "http://172.17.0.1:8081/v1", "model": "deepseek-chat", "provider": "custom:deepseek-chat"},
-        "gemini-chat": {"base_url": "http://172.17.0.1:8081/v1beta", "model": "gemini-chat", "provider": "custom:gemini-chat"},
-        "gpt-chat": {"base_url": "http://172.17.0.1:8081/v1", "model": "gpt-chat", "provider": "custom:gpt-chat"},
+        "claude-chat": {"base_url": "http://127.0.0.1:8081/v1", "model": "claude-chat", "provider": "custom:claude-chat"},
+        "deepseek-chat": {"base_url": "http://127.0.0.1:8081/v1", "model": "deepseek-chat", "provider": "custom:deepseek-chat"},
+        "gemini-chat": {"base_url": "http://127.0.0.1:8081/v1beta", "model": "gemini-chat", "provider": "custom:gemini-chat"},
+        "gpt-chat": {"base_url": "http://127.0.0.1:8081/v1", "model": "gpt-chat", "provider": "custom:gpt-chat"},
         "hand-alias": {"base_url": "http://127.0.0.1:9999/v1", "model": "local-unmanaged", "provider": "custom:local-unmanaged"},
     },
     "halowebui_user_agent": {
@@ -200,9 +200,9 @@ def _read_cfg(home: Path) -> dict:
 
 
 def test_url_and_api_mode_normalization():
-    assert model_sync.normalize_hermes_base_url("http://host.docker.internal:8081/v1", "openai") == "http://172.17.0.1:8081/v1"
+    assert model_sync.normalize_hermes_base_url("http://host.docker.internal:8081/v1", "openai") == "http://127.0.0.1:8081/v1"
     assert model_sync.normalize_hermes_base_url("https://host.acedylan.us:3002/v1beta", "gemini") == "http://127.0.0.1:3425/v1beta"
-    assert model_sync.normalize_hermes_base_url("http://host.docker.internal:8081/v1", "gemini") == "http://172.17.0.1:8081/v1beta"
+    assert model_sync.normalize_hermes_base_url("http://host.docker.internal:8081/v1", "gemini") == "http://127.0.0.1:8081/v1beta"
     assert model_sync.resolve_api_mode("openai", True) == "codex_responses"
     assert model_sync.resolve_api_mode("openai", False) == "chat_completions"
     assert model_sync.resolve_api_mode("anthropic", False) == "anthropic_messages"
@@ -344,7 +344,7 @@ def test_cross_connection_collision_and_new_key_written_to_env(hermes_home):
 IMAGE_GEN = {
     "model": "gpt-image-2-auto",
     "default_engine": "gpt-image",
-    "openai": {"api_key": "${OPENAI_API_KEY}", "api_model": "gpt-image", "base_url": "http://172.17.0.1:8081/v1"},
+    "openai": {"api_key": "${OPENAI_API_KEY}", "api_model": "gpt-image", "base_url": "http://127.0.0.1:8081/v1"},
     "google": {"api_key": "${TTS_GEMINI_API_KEY}", "base_url": "http://127.0.0.1:3425/v1beta", "model": "gemini-nano-banana-3"},
 }
 
@@ -415,7 +415,7 @@ def test_inline_fallback_copies_follow_a_moved_connection(hermes_home):
     out = model_sync.apply(_moved_payload(responses=False))
     cfg = _read_cfg(hermes_home)
     for entry in cfg["fallback_providers"] + cfg["delegation"]["fallback_providers"]:
-        assert entry["base_url"].startswith("http://172.17.0.1:9091/"), entry
+        assert entry["base_url"].startswith("http://127.0.0.1:9091/"), entry
         assert "key_env" not in entry  # still OPENAI_API_KEY, the default for inline copies
     gpt = next(e for e in cfg["fallback_providers"] if e["model"] == "gpt-chat")
     assert gpt["api_mode"] == "chat_completions"
@@ -440,7 +440,7 @@ def test_inline_fallback_copies_follow_a_rotated_key(hermes_home):
     assert by_name["deepseek-chat"]["key_env"] == "HALO_MODEL_KEY_13C104EB"  # same secret, one variable
     for entry in cfg["fallback_providers"] + cfg["delegation"]["fallback_providers"]:
         assert entry["key_env"] == "HALO_MODEL_KEY_13C104EB", entry
-        assert entry["base_url"].startswith("http://172.17.0.1:8081/")
+        assert entry["base_url"].startswith("http://127.0.0.1:8081/")
     assert all(c["changes"] == ["密钥变量"] for c in out["routes_retargeted"])
     assert "sk-rotated" not in (hermes_home / "config.yaml").read_text(encoding="utf-8")
 
@@ -500,3 +500,47 @@ def test_gpt_image_engine_only_takes_openai_image_models(hermes_home):
     assert model_sync.preview(payload)["image_changes"] == []
     only_flux = {**_full_payload(), "image_models": [flux]}
     assert model_sync.preview(only_flux)["image_changes"] == []
+
+
+def test_legacy_docker_bridge_urls_migrate_to_loopback(hermes_home):
+    # Pre-existing configs written with 172.17.0.1 migrate cleanly to 127.0.0.1
+    # across custom_providers, inline fallback slots, model_aliases and image_gen.
+    cfg = _read_cfg(hermes_home)
+    cfg["image_gen"] = {
+        "model": "gpt-image-2-auto",
+        "default_engine": "gpt-image",
+        "openai": {"api_key": "${OPENAI_API_KEY}", "api_model": "gpt-image", "base_url": "http://172.17.0.1:8081/v1"},
+        "google": {"api_key": "${OPENAI_API_KEY}", "base_url": "http://172.17.0.1:8081/v1beta", "model": "gemini-image"},
+    }
+    for entry in cfg["custom_providers"]:
+        if "127.0.0.1:8081" in entry["base_url"]:
+            entry["base_url"] = entry["base_url"].replace("127.0.0.1:8081", "172.17.0.1:8081")
+    for entry in cfg["fallback_providers"] + cfg["delegation"]["fallback_providers"]:
+        entry["base_url"] = entry["base_url"].replace("127.0.0.1:8081", "172.17.0.1:8081")
+    for alias in cfg["model_aliases"].values():
+        alias["base_url"] = alias["base_url"].replace("127.0.0.1:8081", "172.17.0.1:8081")
+    (hermes_home / "config.yaml").write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
+
+    cch_gemini_image = {
+        "provider": "gemini",
+        "connection_id": "09b78e68",
+        "connection_name": "cch",
+        "base_url": "http://host.docker.internal:8081/v1beta",
+        "api_key": "sk-cch-secret",
+        "model_id": "gemini-image",
+    }
+    payload = {**_full_payload(), "image_models": [dict(CCH_IMAGE), cch_gemini_image]}
+    out = model_sync.apply(payload)
+    assert out["applied"] is True and out["has_changes"] is True
+    assert {c["engine"] for c in out["image_changes"]} == {"gpt-image", "google"}
+    assert all(c["changes"] == ["地址"] for c in out["image_changes"])
+    assert any(c["where"] == "主模型兜底链" and c["changes"] == ["接口地址"] for c in out["routes_retargeted"])
+
+    migrated = _read_cfg(hermes_home)
+    dumped = yaml.safe_dump(migrated, sort_keys=False)
+    assert "172.17.0.1" not in dumped
+    assert migrated["image_gen"]["openai"]["base_url"] == "http://127.0.0.1:8081/v1"
+    assert migrated["image_gen"]["google"]["base_url"] == "http://127.0.0.1:8081/v1beta"
+    for entry in migrated["fallback_providers"] + migrated["delegation"]["fallback_providers"]:
+        assert entry["base_url"].startswith("http://127.0.0.1:8081/")
+    assert model_sync.apply(payload)["has_changes"] is False

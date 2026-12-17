@@ -50,7 +50,7 @@
 
 <div class="ic-wrap" data-image-compare>
 	<div class="ic-grid" data-count={cells.length} data-image-compare-grid>
-		{#each cells as cell, index (cell.run.group?.slot ?? index)}
+		{#each cells as cell, index (`${cell.run.group?.id ?? ''}:${cell.run.group?.slot ?? index}`)}
 			{@const seconds = compareCellSeconds(cell, now)}
 			<article class="ic-cell" data-image-compare-cell={cell.value} data-state={cell.state}>
 				<header class="ic-head">

@@ -133,6 +133,7 @@
 		clearPendingImageRun,
 		CONNECTION_LOST,
 		RECEIPT_UNKNOWN,
+		isImageRunHandedOver,
 		isImageRunInFlight,
 		newImageRunId,
 		readPendingImageRun,
@@ -147,6 +148,7 @@
 		buildCompareRequest,
 		buildImageRequest,
 		clearPendingCompareRun,
+		compareFrameFromSettings,
 		imageModelTraits,
 		initialCompareModels,
 		readPendingCompareRuns,
@@ -323,8 +325,11 @@
 	// the 色卡 of the enhanced prompt, read from the box so it follows the user's edits
 	$: palette = prepared ? promptPalette(prompt) : [];
 	$: confirmFirst = promptFlow?.approval === 'user';
-	// 生成 would enhance first: nothing enhanced is in the box yet
-	$: promptPending = confirmFirst && !prepared;
+	// a prompt put back by 再画 / 复用 is the one really sent then: drawn again as it is, unless changed
+	let restoredPrompt = '';
+	$: promptRestored = confirmFirst && !prepared && !!restoredPrompt && prompt.trim() === restoredPrompt;
+	// 生成 would enhance first: nothing enhanced (or put back) is in the box yet
+	$: promptPending = confirmFirst && !prepared && !promptRestored;
 	$: prepWriter = flowName(promptFlow?.writer) || prepared?.result.by || 'gpt-chat';
 	let workspaceNoModels = false;
 	let learnedConstraints: Record<string, LearnedImageConstraint> = {};
@@ -943,6 +948,11 @@
 				'正在出图：可以离开这页，回来接着看；出好自动进图库。',
 				'Drawing: you can leave this page and come back; the pictures go to the gallery.'
 			)
+		: promptRestored
+			? trText(
+					`${compareMode ? `${compareNames} 同时` : `${selectedModelLabel || '模型'} `}按放回来的提示词出图，这是当时发出的定稿，不再增强；改了字会先增强。`,
+					`${compareMode ? compareNames : selectedModelLabel || 'The model'} draws the prompt put back as it was sent; changed words are enhanced first.`
+				)
 		: compareMode
 			? promptPending
 				? trText(
@@ -1373,6 +1383,8 @@
 			frameFromTemplate = true;
 		}
 		if (config.aspectRatio) selectedAspectRatioOption = config.aspectRatio;
+		// a template adds to the form: 对比 stays on, with the template's frame as a named one
+		compareFrame = compareFrameFromSettings(config.size, config.aspectRatio) ?? compareFrame;
 		if (config.resolution) selectedResolution = config.resolution;
 		if (config.steps !== undefined) steps = config.steps;
 		if (config.numberOfImages) numberOfImages = config.numberOfImages;
@@ -1574,10 +1586,11 @@
 
 	// Puts a past run's prompt and settings back on the workbench for another go.
 	const reuseHistoryEntry = (item: GenerationHistory) => {
-		if (preparing || loading) return;
+		if (preparing || loading || compareBusy) return;
 		const params = item.parameters ?? {};
 		// This is a replacement, not a template overlay. Never keep a reference,
-		// enhanced draft, template association or hidden extra from the previous form.
+		// enhanced draft, template association or hidden extra from the previous form (nor 对比).
+		setCompareMode(false);
 		prepEpoch++;
 		prepared = null;
 		prepJob = null;
@@ -1587,6 +1600,7 @@
 		templateTags = '';
 		frameFromTemplate = false;
 		prompt = item.prompt ?? '';
+		restoredPrompt = prompt.trim();
 		negativePrompt = item.negativePrompt ?? '';
 		const model = findUniqueImageModelByIdentity(selectableImageModels, params.modelId || item.model).model;
 		selectedModel = model ? getModelOptionValue(model) : '';
@@ -1629,11 +1643,12 @@
 	};
 	const redrawGalleryImage = async (image: GalleryImage | null) => {
 		if (!image) return;
-		if (preparing || loading) {
+		if (preparing || loading || compareBusy) {
 			toast.info(trText('这张还在画，画完再试。', 'Still drawing. Try again when it is done.'));
 			return;
 		}
-		// a replacement like 复用 in the history: no reference, draft or template of the form before
+		// a replacement like 复用 in the history: no reference, draft, template or 对比 of the form before
+		setCompareMode(false);
 		prepEpoch++;
 		prepared = null;
 		prepJob = null;
@@ -1643,6 +1658,7 @@
 		templateTags = '';
 		frameFromTemplate = false;
 		prompt = image.prompt ?? '';
+		restoredPrompt = prompt.trim();
 		negativePrompt = image.negativePrompt ?? '';
 		for (const ref of referenceImages) if (ref.preview) URL.revokeObjectURL(ref.preview);
 		referenceImages = [];
@@ -1670,7 +1686,11 @@
 			customSizeInput = '';
 		}
 		activeTab = 'workbench';
-		toast.success(trText('提示词已放回工作台，点「生成」再画。', 'The prompt is back on the workbench. Press Generate to draw it again.'));
+		toast.success(
+			confirmFirst
+				? trText('提示词已放回工作台，点「确认生成」照原样再画；改了字会先增强。', 'The prompt is back on the workbench. Confirm to draw it again as it was; changed words are enhanced first.')
+				: trText('提示词已放回工作台，点「生成」再画。', 'The prompt is back on the workbench. Press Generate to draw it again.')
+		);
 		await tick();
 		if (promptTextarea) {
 			promptTextarea.focus({ preventScroll: true });
@@ -1696,7 +1716,7 @@
 		];
 		const entry: ImageArchive = { ownerId: session.ownerId, runId: run.id, forms };
 		if (status === 'success') {
-			if (!rememberArchive(localStorage, entry))
+			if (!rememberArchive(localStorage, entry) && !quietRun(session.ownerId, run.id))
 				toast.warning(trText('浏览器未能保存补存记录，请先留在本页。', 'Browser storage is unavailable. Stay on this page to retry filing.'));
 			// Once the output exists, a refresh must never take the generation/rejoin path.
 			clearPendingImageRun(localStorage, run.ownerId, run.id);
@@ -1750,7 +1770,7 @@
 		} catch (error) {
 			if (sameSession(session)) {
 				if (status === 'success') archiveQueue = [...archiveQueue.filter(a => a.runId !== runId), entry];
-				toast.error($i18n.t('Failed to sync to the server'));
+				if (!quietRun(entry.ownerId, runId)) toast.error($i18n.t('Failed to sync to the server'));
 			}
 			return 'failed';
 		}
@@ -2271,6 +2291,8 @@
 	const sameSession = (s: RunSession) => Boolean(s.ownerId && s.token && s.ownerId === pageOwner &&
 		s.ownerId === get(user)?.id && s.token === localStorage.token);
 	const authChanged = Symbol('image-run-auth-changed');
+	// this page is gone and the run was taken up by the page opened again: that one says it
+	const quietRun = (ownerId: string, id: string) => prepDestroyed && isImageRunHandedOver(ownerId, id);
 
 	const verifyRunSession = async (session: RunSession) => {
 		if (!verifiedSession || verifiedSession.token !== session.token || verifiedSession.ownerId !== session.ownerId) {
@@ -2312,7 +2334,8 @@
 				await renderVerified(run, session, resume);
 			});
 		} catch {
-			if (sameSession(session)) toast.error(trText('未能确认生成任务所属账号，请刷新后重试。', 'Could not confirm the account for this run. Reload to try again.'));
+			if (sameSession(session) && !quietRun(run.ownerId, run.id))
+				toast.error(trText('未能确认生成任务所属账号，请刷新后重试。', 'Could not confirm the account for this run. Reload to try again.'));
 		} finally {
 			loading = false;
 		}
@@ -2363,7 +2386,7 @@
 				freshResults = true;
 				// some of a batch failed: the server sends the pictures that were drawn
 				const asked = Math.max(1, Number(run.payload.n) || 1);
-				if (response.length < asked)
+				if (response.length < asked && !quietRun(run.ownerId, run.id))
 					toast.warning(
 						trText(
 							`画好 ${response.length} 张，另外 ${asked - response.length} 张没画成。`,
@@ -2382,12 +2405,14 @@
 					};
 				const save = await recordGeneration(session, run, 'success', response);
 				if (sameSession(session) && runView?.id === run.id) runView = { ...runView, save };
+				if (prepDestroyed) return;
 				await tick();
 				resultsSectionElement?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 			} else {
-				toast.error(
-					$i18n.t('Model returned an empty response. Try resending or switching models.')
-				);
+				if (!quietRun(run.ownerId, run.id))
+					toast.error(
+						$i18n.t('Model returned an empty response. Try resending or switching models.')
+					);
 				failRun(run, $i18n.t('Model returned an empty response. Try resending or switching models.'));
 				await recordGeneration(session, run, 'failed', undefined, 'Empty response');
 			}
@@ -2403,7 +2428,7 @@
 			}
 			const resolutionDetail = getModelResolutionDetail(error);
 			if (resolutionDetail) {
-				requireImageModelReselection(
+				if (!quietRun(run.ownerId, run.id)) requireImageModelReselection(
 					resolutionDetail.code === MODEL_CONNECTION_AMBIGUOUS_CODE
 						? 'This image workspace was saved in an older version with only the model name. Multiple connections now share that model. Please reselect the correct image model with its connection suffix.'
 						: 'The saved image model connection is no longer available. Please reselect the correct image model with its connection suffix.'
@@ -2421,7 +2446,9 @@
 			const learnedConstraint = extractImageConstraintFromError(error);
 			setLearnedConstraint(learnedConstraint);
 
-			if (learnedConstraint) {
+			if (quietRun(run.ownerId, run.id)) {
+				// said by the page that took the run up
+			} else if (learnedConstraint) {
 				toast.error($i18n.t("Current size does not meet this model's requirement."), {
 					description: buildToastDescription(learnedConstraint) || formatError(error),
 					duration: 6000
@@ -2640,9 +2667,10 @@
 			)
 		});
 
-	const runCompareCell = async (run: StudioRun, resume: boolean) => {
+	// rejoin: picked up on mount even while the previous mount still waits for it (see onMount)
+	const runCompareCell = async (run: StudioRun, resume: boolean, rejoin = false) => {
 		const session: RunSession = { ownerId: run.ownerId, token: localStorage.token };
-		if (!sameSession(session) || isImageRunInFlight(run.ownerId, run.id)) return;
+		if (!sameSession(session) || (!rejoin && isImageRunInFlight(run.ownerId, run.id))) return;
 		let keep = false;
 		try {
 			await trackImageRun(run.ownerId, run.id, async () => {
@@ -2695,7 +2723,8 @@
 			});
 		} catch {
 			if (!sameSession(session)) return;
-			toast.error(trText('未能确认生成任务所属账号，请刷新后重试。', 'Could not confirm the account for this run. Reload to try again.'));
+			if (!quietRun(run.ownerId, run.id))
+				toast.error(trText('未能确认生成任务所属账号，请刷新后重试。', 'Could not confirm the account for this run. Reload to try again.'));
 			// a picked-up run keeps its receipt; a fresh one was never sent
 			if (resume) patchCompareCell(run.id, { state: 'unknown', endedAt: null });
 			else failCompareCell(run, trText('未能确认账号，没有发出。', 'Not sent: the account could not be confirmed.'));
@@ -2735,7 +2764,7 @@
 	};
 
 	// picked up after a reload (or from 生成 while their receipts wait): each asks its own receipt
-	const resumeCompareRuns = (runs: StudioRun[]) => {
+	const resumeCompareRuns = (runs: StudioRun[], rejoin = false) => {
 		activeTab = 'workbench';
 		if (!loading) {
 			runView = null;
@@ -2745,7 +2774,7 @@
 		compareFresh = false;
 		compareCells = runs.map(compareCellOf);
 		toast.info($i18n.t('Picking up the image you started generating'));
-		for (const run of runs) void runCompareCell(run, true);
+		for (const run of runs) void runCompareCell(run, true, rejoin);
 	};
 
 	// 重试: only this model again, a new id
@@ -3104,11 +3133,13 @@
 		viewState = 'ready';
 
 		// Left mid-run (the phone reloaded the page, or it was closed): finish
-		// that run instead of losing the image the server is making for it.
+		// that run instead of losing the image the server is making for it. A run the previous
+		// mount still waits for (left for a chat and come back) is joined too, as a second tab
+		// would: the server answers both from the same run and files it once (by run id).
 		const pendingRun = readPendingImageRun<ImageGenerationRequest, RunRecord>(localStorage, pageOwner);
 		if (pendingRun && archiveQueue.some(a => a.runId === pendingRun.id)) {
 			clearPendingImageRun(localStorage, pageOwner, pendingRun.id);
-		} else if (pendingRun && !loading && !isImageRunInFlight(pendingRun.ownerId, pendingRun.id)) {
+		} else if (pendingRun && !loading) {
 			await studioDataLoading.catch(() => undefined);
 			if (!pageOwner || pageOwner !== get(user)?.id || prepDestroyed) return;
 			void runGeneration(pendingRun, true);
@@ -3121,11 +3152,10 @@
 				return false;
 			}
 		);
-		const freeCompare = pendingCompare.filter((run) => !isImageRunInFlight(run.ownerId, run.id));
-		if (freeCompare.length) {
+		if (pendingCompare.length) {
 			await studioDataLoading.catch(() => undefined);
 			if (!pageOwner || pageOwner !== get(user)?.id || prepDestroyed) return;
-			resumeCompareRuns(freeCompare);
+			resumeCompareRuns(pendingCompare, true);
 		}
 
 		// Drawn but not known to be filed (the phone reloaded the page in between): file it on
@@ -3150,18 +3180,25 @@
 		// a revision keeps the words the user started from (撤回 goes back to them)
 		const original = revision && prepared ? prepared.original : current;
 		const settings = [
-			selectedModelMeta?.name || selectedModelRawId ? `- 模型：${selectedModelMeta?.name || selectedModelRawId}` : '',
-			usesNativeAspectRatioControls
-				? selectedAspectRatioOption !== 'auto'
-					? `- 画幅：${nativeAspectRatioLabel(selectedAspectRatioOption)}`
-					: ''
-				: usingCustomSize
-					? activeSize
-						? `- 尺寸：${activeSize}`
-						: ''
-					: frame !== 'auto'
-						? `- 画幅：${frameLabel}`
-						: '',
+			...(compareMode
+				? [
+						compareNames ? `- 模型：${compareNames}（同一提示词同时出图对比）` : '',
+						compareFrame !== 'auto' ? `- 画幅：${imageFrameLabel(compareFrame, '', $i18n)}` : ''
+					]
+				: [
+						selectedModelMeta?.name || selectedModelRawId ? `- 模型：${selectedModelMeta?.name || selectedModelRawId}` : '',
+						usesNativeAspectRatioControls
+							? selectedAspectRatioOption !== 'auto'
+								? `- 画幅：${nativeAspectRatioLabel(selectedAspectRatioOption)}`
+								: ''
+							: usingCustomSize
+								? activeSize
+									? `- 尺寸：${activeSize}`
+									: ''
+								: frame !== 'auto'
+									? `- 画幅：${frameLabel}`
+									: ''
+					]),
 			referenceImages.length ? `- 参考图：${referenceImages.length} 张（在参考图上修改）` : '',
 			loadedTemplate ? `- 用了模板：${loadedTemplate.name}` : ''
 		]
@@ -4018,9 +4055,13 @@
 									? `出图中 ${compareCells.filter((cell) => cell.state === 'done').length}/${compareCells.length}`
 									: compareUnknown
 										? '待确认'
-										: compareTone === 'attention'
-											? '部分没出'
-											: '已完成'}
+										: compareCells.every((cell) => cell.state === 'failed')
+											? '没画成'
+											: compareCells.some((cell) => cell.state !== 'done')
+												? '部分没出'
+												: compareCells.some((cell) => cell.save === 'failed')
+													? '没存进图库'
+													: '已完成'}
 								size="sm"
 							/>
 						</svelte:fragment>

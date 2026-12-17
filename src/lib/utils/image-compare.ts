@@ -10,7 +10,12 @@
 import type { ImageGenerationModel, ImageGenerationRequest } from '$lib/apis/images';
 import { getBuiltinImageEngine, getNativeAspectRatioOptions, isOffiagyImageModel } from './image-generation';
 import { isResumableImageRun, type PendingImageRun } from './image-studio-run';
-import { getImageFramePreset, type ImageFrameId } from './workspace-image-generation';
+import {
+	IMAGE_FRAME_CUSTOM,
+	getImageFramePreset,
+	imageFrameFromSettings,
+	type ImageFrameId
+} from './workspace-image-generation';
 
 /** At most this many models in one 对比. */
 export const COMPARE_MAX_MODELS = 3;
@@ -128,6 +133,16 @@ export const compareFrameFor = (
 	// a ratio without a standard size is only said in a prompt-shape route's prompt
 	if (t.promptShape) return { frame: { aspect_ratio: preset.ratio }, aspectRatio: 'auto', label, note: '' };
 	return unsupported;
+};
+
+/**
+ * The 对比 frame a template's size or ratio stands for: a named frame (by size, or by ratio for a
+ * model's own ratios), 自动 for a custom size or a ratio no frame has; null when it brings none.
+ */
+export const compareFrameFromSettings = (size: unknown, aspectRatio: unknown): ImageFrameId | null => {
+	if (!`${size ?? ''}`.trim() && !`${aspectRatio ?? ''}`.trim()) return null;
+	const found = imageFrameFromSettings(size, aspectRatio);
+	return found && found.frame !== IMAGE_FRAME_CUSTOM ? found.frame : 'auto';
 };
 
 export type CompareSettings = {
@@ -254,8 +269,15 @@ export const readPendingCompareRuns = <P, R>(
 			// Left for the next read.
 		}
 	}
-	return runs.sort((a, b) =>
-		a.group!.id === b.group!.id ? a.group!.slot - b.group!.slot : a.startedAt - b.startedAt
+	// a group goes where its first run started (then by id), its runs by place in the row
+	const firstStarted = new Map<string, number>();
+	for (const run of runs)
+		firstStarted.set(run.group!.id, Math.min(firstStarted.get(run.group!.id) ?? Infinity, run.startedAt));
+	return runs.sort(
+		(a, b) =>
+			firstStarted.get(a.group!.id)! - firstStarted.get(b.group!.id)! ||
+			(a.group!.id < b.group!.id ? -1 : a.group!.id > b.group!.id ? 1 : 0) ||
+			a.group!.slot - b.group!.slot
 	);
 };
 

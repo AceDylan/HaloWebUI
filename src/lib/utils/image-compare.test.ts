@@ -5,6 +5,7 @@ import {
 	buildImageRequest,
 	clearPendingCompareRun,
 	compareFrameFor,
+	compareFrameFromSettings,
 	initialCompareModels,
 	pendingCompareRunKey,
 	readPendingCompareRuns,
@@ -99,6 +100,15 @@ describe('对比 frames', () => {
 		expect(compareFrameFor(sizeOnly, 'story')).toMatchObject({ frame: {}, label: '自动', note: '没有故事版，用自动' });
 	});
 
+	it('a template’s size or ratio as a named frame; a custom size or unknown ratio is 自动; none is null', () => {
+		expect(compareFrameFromSettings('1024x1536', undefined)).toBe('portrait');
+		expect(compareFrameFromSettings(undefined, '16:9')).toBe('wide');
+		expect(compareFrameFromSettings('1000x700', undefined)).toBe('auto');
+		expect(compareFrameFromSettings(undefined, '21:9')).toBe('auto');
+		expect(compareFrameFromSettings(undefined, undefined)).toBeNull();
+		expect(compareFrameFromSettings('', ' ')).toBeNull();
+	});
+
 	it('one picture per model; a transparent background only where it is drawn', () => {
 		const s = { prompt: '贴纸', references: ['/ref'], frame: 'wide' as const, transparent: true };
 		const gpt = buildCompareRequest('a', 'm-img', gptImage, s);
@@ -121,13 +131,31 @@ describe('对比 frames', () => {
 });
 
 describe('对比 receipts', () => {
-	const run = (id: string, slot: number, startedAt = 1_000, ownerId = 'A') => ({
+	const run = (id: string, slot: number, startedAt = 1_000, ownerId = 'A', group = 'g1') => ({
 		ownerId,
 		id,
 		startedAt,
 		payload: { prompt: 'a cat', client_request_id: id },
 		record: { prompt: 'a cat', model: 'm', size: '自动', parameters: {} },
-		group: { id: 'g1', slot }
+		group: { id: group, slot }
+	});
+
+	it('orders two groups each together, by when the group started, then by place in the row', () => {
+		const storage = memoryStorage();
+		// g2 started first; a retried run of g1 started later than all of g2
+		savePendingCompareRun(storage, run('g1-1', 1, 1_500, 'A', 'g1'));
+		savePendingCompareRun(storage, run('g2-0', 0, 1_200, 'A', 'g2'));
+		savePendingCompareRun(storage, run('g1-0', 0, 1_300, 'A', 'g1'));
+		savePendingCompareRun(storage, run('g2-1', 1, 1_200, 'A', 'g2'));
+		savePendingCompareRun(storage, run('g1-2', 2, 1_900, 'A', 'g1'));
+		expect(readPendingCompareRuns(storage, 'A', 2_000).map((r) => r.id)).toEqual(['g2-0', 'g2-1', 'g1-0', 'g1-1', 'g1-2']);
+		// same start: by group id
+		const tied = memoryStorage();
+		savePendingCompareRun(tied, run('b0', 0, 1_000, 'A', 'gb'));
+		savePendingCompareRun(tied, run('a1', 1, 1_000, 'A', 'ga'));
+		savePendingCompareRun(tied, run('b1', 1, 1_000, 'A', 'gb'));
+		savePendingCompareRun(tied, run('a0', 0, 1_000, 'A', 'ga'));
+		expect(readPendingCompareRuns(tied, 'A', 2_000).map((r) => r.id)).toEqual(['a0', 'a1', 'b0', 'b1']);
 	});
 
 	it('keeps one receipt per run, beside the single run’s own slot, which is still read as before', () => {

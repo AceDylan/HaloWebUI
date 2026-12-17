@@ -351,25 +351,62 @@ describe('Image studio run that outlives the page', () => {
 		vi.unstubAllGlobals();
 	});
 
-	it('opened again while this page still waits for the run: sent and recorded once', async () => {
+	it('opened again while this page still waits for the run: the new page shows it, nothing sent again, filed once', async () => {
 		localStorage.setItem(PENDING_KEY, JSON.stringify(pendingRun(Date.now())));
-		let finish: (value: unknown) => void = () => {};
-		images.joinImageGeneration.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)));
+		// the server answers every listener of a run from that one run, and files it once by run id
+		const answers: ((value: unknown) => void)[] = [];
+		images.joinImageGeneration.mockImplementation(() => new Promise((resolve) => answers.push(resolve)));
+		const claimed = new Set<string>();
+		studio.fileImageGeneration.mockImplementation(async (_token: string, runId: string, items: unknown[]) => {
+			const created = !claimed.has(runId);
+			claimed.add(runId);
+			return { created, items };
+		});
 
 		await mount();
 		await until(() => images.joinImageGeneration.mock.calls.length === 1);
 		// Leave for a chat and come back while the image is still being made.
 		app.$destroy();
 		document.body.innerHTML = '';
-		await mount();
-		await until(() => images.getImageGenerationModels.mock.calls.length === 2);
-		await sleep(200);
-		expect(images.joinImageGeneration).toHaveBeenCalledTimes(1);
+		const target = await mount();
+		await until(() => images.joinImageGeneration.mock.calls.length === 2);
+		expect(target.querySelector('[data-image-studio-run]')?.getAttribute('data-image-studio-run')).toBe('rendering');
 
-		finish([{ url: '/api/v1/files/once/content' }]);
-		await until(() => filed().length > 0);
-		await sleep(200);
-		expect(filed().filter((item: any) => item.kind === 'history')).toHaveLength(1);
+		// the page left behind finishes first: it files the run and clears the receipt
+		answers[0]([{ url: '/api/v1/files/once/content' }]);
+		await until(() => studio.fileImageGeneration.mock.calls.length === 1);
+		await sleep(50);
+		expect(localStorage.getItem(PENDING_KEY)).toBeNull();
+		// …and the page open now still shows the picture
+		answers[1]([{ url: '/api/v1/files/once/content' }]);
+		await until(() => target.querySelector('[data-image-studio-run]')?.getAttribute('data-image-studio-run') === 'done');
+		await until(() => studio.fileImageGeneration.mock.calls.length === 2);
+		await sleep(100);
+		expect(images.imageGenerations).not.toHaveBeenCalled();
+		expect(studio.fileImageGeneration.mock.calls.map((call: any[]) => call[1])).toEqual(['run-1', 'run-1']);
+		expect(target.querySelector('[data-image-studio-now]')?.textContent).toContain('之前已入过图库');
+		expect(localStorage.getItem(PENDING_KEY)).toBeNull();
+		expect(toasts.error).not.toHaveBeenCalled();
+	});
+
+	it('a run that fails after the page was opened again is said once, by the page open now', async () => {
+		localStorage.setItem(PENDING_KEY, JSON.stringify(pendingRun(Date.now())));
+		const answers: ((reason: unknown) => void)[] = [];
+		images.joinImageGeneration.mockImplementation(() => new Promise((_resolve, reject) => answers.push(reject)));
+		await mount();
+		await until(() => images.joinImageGeneration.mock.calls.length === 1);
+		app.$destroy();
+		document.body.innerHTML = '';
+		const target = await mount();
+		await until(() => images.joinImageGeneration.mock.calls.length === 2);
+		answers[0]('500 upstream');
+		await sleep(100);
+		expect(toasts.error).not.toHaveBeenCalled();
+		answers[1]('500 upstream');
+		await until(() => target.querySelector('[data-image-studio-run]')?.getAttribute('data-image-studio-run') === 'failed');
+		await sleep(50);
+		expect(toasts.error).toHaveBeenCalledTimes(1);
+		expect(images.imageGenerations).not.toHaveBeenCalled();
 	});
 
 	it('the render chamber: one slot per picture asked for, the real stages, then the pictures', async () => {
@@ -1186,6 +1223,51 @@ describe('Image studio gallery and history tiles', () => {
 		await until(() => (target.querySelector('textarea') as HTMLTextAreaElement | null)?.value === '一只橘猫');
 		await sleep(30);
 		expect(await submit()).toMatchObject({ prompt: '一只橘猫', model: 'm-img', size: '1024x1024' });
+	});
+
+	it('我来确认: a prompt put back by 再画 or 复用 is drawn as it was; changed, it is enhanced first', async () => {
+		const proto = Object.getPrototypeOf(document.createElement('textarea'));
+		if (typeof proto.setSelectionRange !== 'function') proto.setSelectionRange = () => {};
+		prepApi.getStudioFlow.mockResolvedValue({ flow: { writer: '', reviewer: '', approval: 'user' } });
+		const picture = galleryRow('cat', 2000), past = historyRow('rain', 1000);
+		Object.assign(picture.data, { prompt: '橘猫趴在窗台，午后侧光', size: '1024x1024' });
+		Object.assign(past.data, { prompt: '雨夜的霓虹街道', parameters: { modelId: 'm-img' } });
+		withRows([picture, past]);
+		images.imageGenerations.mockResolvedValue([{ url: '/api/v1/files/new/content' }]);
+		const target = await mount();
+		const button = () => target.querySelector('[data-halo-image-generate]')!.textContent!.trim();
+		const box = () => (target.querySelector('textarea') as HTMLTextAreaElement | null)?.value;
+
+		await openTab(target, 'Gallery');
+		await until(() => !!target.querySelector('[data-image-gallery-redraw="cat"]'));
+		(target.querySelector('[data-image-gallery-redraw="cat"]') as HTMLButtonElement).click();
+		await until(() => box() === '橘猫趴在窗台，午后侧光');
+		await sleep(30);
+		expect(toasts.success).toHaveBeenCalledWith('提示词已放回工作台，点「确认生成」照原样再画；改了字会先增强。');
+		expect(button()).toBe('确认生成');
+		expect(target.querySelector('[data-image-studio-status]')?.textContent).toContain('不再增强');
+		target.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+		await until(() => images.imageGenerations.mock.calls.length === 1);
+		expect(images.imageGenerations.mock.calls[0][1].prompt).toBe('橘猫趴在窗台，午后侧光');
+		expect(prepApi.startStudioPrep).not.toHaveBeenCalled();
+		await until(() => target.querySelector('[data-image-studio-run]')?.getAttribute('data-image-studio-run') === 'done');
+
+		await openTab(target, 'History');
+		await until(() => !!target.querySelector('[data-image-history-reuse="rain"]'));
+		(target.querySelector('[data-image-history-reuse="rain"]') as HTMLButtonElement).click();
+		await until(() => box() === '雨夜的霓虹街道');
+		await sleep(30);
+		expect(button()).toBe('确认生成');
+		// one word changed: enhanced first, as any new prompt
+		const area = target.querySelector('textarea') as HTMLTextAreaElement;
+		area.value = '雨夜的霓虹街道，行人';
+		area.dispatchEvent(new Event('input'));
+		await sleep(30);
+		expect(button()).toBe('先增强');
+		area.value = '雨夜的霓虹街道 ';
+		area.dispatchEvent(new Event('input'));
+		await sleep(30);
+		expect(button()).toBe('确认生成');
 	});
 
 	it('a delayed search cannot undo a confirmed star or bring back a deleted tile', async () => {

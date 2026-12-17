@@ -364,6 +364,223 @@ describe('Image studio 对比', () => {
 			'雪山日出，金色晨光，广角'
 		]);
 	});
+
+	it('再画 and 复用 replace the form, 对比 too, and wait while it draws; a template keeps 对比 with its frame', async () => {
+		const proto = Object.getPrototypeOf(document.createElement('textarea'));
+		if (typeof proto.setSelectionRange !== 'function') proto.setSelectionRange = () => {};
+		const row = (kind: string, id: string, data: Record<string, unknown>) => ({
+			id,
+			user_id: 'u1',
+			kind,
+			data: { id, createdAt: 1000, ...data },
+			created_at: 1,
+			updated_at: 1
+		});
+		const rows = [
+			row('gallery', 'g1', { url: '/api/v1/files/g1/content', prompt: '一只橘猫', model: 'gpt-image', size: '1254x1254' }),
+			row('history', 'h1', { prompt: '雨夜', model: 'gemini-image', parameters: { modelId: 'm-gem' }, status: 'success', images: [] })
+		];
+		studio.getImageStudioItemPage.mockImplementation(async (_t: string, kind: string) => ({
+			items: rows.filter((item) => item.kind === kind),
+			next: null
+		}));
+		const template = (id: string, config: Record<string, unknown>) => ({
+			id,
+			kind: 'template',
+			data: { id, name: id, tags: [], createdAt: 1, updatedAt: 1, config }
+		});
+		studio.getImageStudioItems.mockResolvedValue([
+			template('tpl-portrait', { prompt: '海报：', size: '1024x1536' }),
+			template('tpl-wide', { prompt: '封面：', aspectRatio: '16:9' }),
+			template('tpl-plain', { prompt: '贴纸：' })
+		]);
+		const target = await ready();
+		const frameOn = () => q(target, '[data-image-compare-frame][aria-checked="true"]')?.getAttribute('data-image-compare-frame');
+		const compareOn = () => q(target, '[data-image-compare-toggle]').getAttribute('aria-pressed');
+		const box = () => (target.querySelector('textarea') as HTMLTextAreaElement | null)?.value;
+		const openTab = async (label: string) => {
+			await until(() => studio.getImageStudioItemPage.mock.calls.length >= 2);
+			([...target.querySelectorAll('[role="tab"]')].find((el) => el.textContent?.trim() === label) as HTMLElement).click();
+			await sleep(30);
+		};
+		await click(target, '[data-image-compare-toggle]');
+		await click(target, '[data-image-compare-model="m-gem"]');
+
+		// a template adds to the form: 对比 stays, its frame follows; one without a frame leaves it
+		await until(() => !!target.querySelector('[data-image-studio-template="tpl-portrait"]'));
+		await click(target, '[data-image-studio-template="tpl-portrait"]');
+		expect(compareOn()).toBe('true');
+		expect(frameOn()).toBe('portrait');
+		await click(target, '[data-image-studio-template="tpl-wide"]');
+		expect(frameOn()).toBe('wide');
+		await click(target, '[data-image-studio-template="tpl-plain"]');
+		expect(frameOn()).toBe('wide');
+
+		// while 对比 draws, 再画 and 复用 change nothing
+		const gpt = deferred<{ url: string }[]>();
+		images.imageGenerations.mockImplementation(() => gpt.promise);
+		submit(target);
+		await until(() => images.imageGenerations.mock.calls.length === 2);
+		const drawing = box();
+		await openTab('Gallery');
+		await until(() => !!target.querySelector('[data-image-gallery-redraw="g1"]'));
+		await click(target, '[data-image-gallery-redraw="g1"]');
+		expect(toasts.info).toHaveBeenCalledWith('这张还在画，画完再试。');
+		await openTab('History');
+		await until(() => !!target.querySelector('[data-image-history-reuse="h1"]'));
+		await click(target, '[data-image-history-reuse="h1"]');
+		await openTab('Workbench');
+		expect(box()).toBe(drawing);
+		expect(compareOn()).toBe('true');
+		gpt.resolve([{ url: '/api/v1/files/x/content' }]);
+		await until(() => q(target, '[data-image-compare-run]')?.getAttribute('data-image-compare-run') === 'done');
+
+		// 再画: one model, the picture's own, drawn alone
+		await openTab('Gallery');
+		await click(target, '[data-image-gallery-redraw="g1"]');
+		await until(() => box() === '一只橘猫');
+		expect(compareOn()).toBe('false');
+		images.imageGenerations.mockResolvedValue([{ url: '/api/v1/files/y/content' }]);
+		submit(target);
+		await until(() => images.imageGenerations.mock.calls.length === 3);
+		expect(images.imageGenerations.mock.calls[2][1]).toMatchObject({ prompt: '一只橘猫', model: 'm-img', size: '1024x1024' });
+		await until(() => target.querySelector('[data-image-studio-run]')?.getAttribute('data-image-studio-run') === 'done');
+
+		// 复用: the same
+		await click(target, '[data-image-compare-toggle]');
+		expect(compareOn()).toBe('true');
+		await openTab('History');
+		await click(target, '[data-image-history-reuse="h1"]');
+		await until(() => box() === '雨夜');
+		expect(compareOn()).toBe('false');
+	});
+
+	it('增强 in 对比 tells the writer every model and the 对比 frame', async () => {
+		prepApi.startStudioPrep.mockResolvedValue({
+			id: 'job-1',
+			kind: 'image',
+			status: 'done',
+			idea: '雪山',
+			steps: [],
+			run: null,
+			result: { idea: '雪山日出，金色晨光', notes: '', sources: [], by: 'gpt-chat' },
+			error: '',
+			model: 'gpt-chat',
+			createdAt: 1
+		});
+		const target = await ready();
+		await click(target, '[data-image-compare-toggle]');
+		await click(target, '[data-image-compare-model="m-gem"]');
+		await type(target, '雪山');
+		await click(target, '[data-image-studio-enhance]');
+		await until(() => prepApi.startStudioPrep.mock.calls.length === 1);
+		expect(prepApi.startStudioPrep.mock.calls[0][1].settings).toBe('- 模型：gpt-image、gemini-image（同一提示词同时出图对比）');
+		await until(() => (target.querySelector('textarea') as HTMLTextAreaElement).value.includes('金色晨光'));
+		await click(target, '[data-image-compare-frame="wide"]');
+		await click(target, '[data-image-studio-enhance]');
+		await until(() => prepApi.startStudioPrep.mock.calls.length === 2);
+		expect(prepApi.startStudioPrep.mock.calls[1][1].settings).toBe(
+			'- 模型：gpt-image、gemini-image（同一提示词同时出图对比）\n- 画幅：宽屏 16:9'
+		);
+	});
+
+	it('says 没画成 when every model failed, 部分没出 when some did, 没存进图库 when filing failed', async () => {
+		const target = await ready();
+		const status = () => q(target, '[data-image-compare-run] [data-status]')?.textContent?.trim();
+		await click(target, '[data-image-compare-toggle]');
+		await click(target, '[data-image-compare-model="m-gem"]');
+		await type(target, '雪山日出');
+		images.imageGenerations.mockRejectedValue('500 upstream');
+		submit(target);
+		await until(() => cellState(target, 'm-gem') === 'failed' && cellState(target, 'm-img') === 'failed');
+		await until(() => status() === '没画成');
+
+		images.imageGenerations.mockImplementation(async (_token: string, payload: { model: string }) => {
+			if (payload.model === 'm-gem') throw '500 upstream';
+			return [{ url: '/api/v1/files/gpt/content' }];
+		});
+		submit(target);
+		await until(() => cellState(target, 'm-img') === 'done' && cellState(target, 'm-gem') === 'failed');
+		await until(() => status() === '部分没出');
+
+		images.imageGenerations.mockImplementation(async () => [{ url: '/api/v1/files/both/content' }]);
+		studio.fileImageGeneration.mockRejectedValue(new Error('offline'));
+		submit(target);
+		await until(() => cellState(target, 'm-img') === 'done' && cellState(target, 'm-gem') === 'done');
+		await until(() => status() === '没存进图库');
+	});
+
+	it('two groups picked up together each keep their own row places', async () => {
+		const now = Date.now();
+		const run = (id: string, model: string, label: string, group: string, slot: number, startedAt: number) => ({
+			ownerId: 'u1',
+			id,
+			startedAt,
+			payload: { client_request_id: id, prompt: '雪山日出', model, n: 1 },
+			record: { prompt: '雪山日出', model: label, size: '自动', parameters: { modelId: model, numberOfImages: '1' } },
+			group: { id: group, slot }
+		});
+		for (const r of [
+			run('a0', 'm-img', 'gpt-image', 'ga', 0, now - 9000),
+			run('a1', 'm-gem', 'gemini-image', 'ga', 1, now - 9000),
+			run('b0', 'm-img', 'gpt-image', 'gb', 0, now - 4000),
+			run('b1', 'm-gem', 'gemini-image', 'gb', 1, now - 4000)
+		])
+			localStorage.setItem(compareKey(r.id), JSON.stringify(r));
+		images.joinImageGeneration.mockImplementation(async (_token: string, id: string) => [{ url: `/api/v1/files/${id}/content` }]);
+		const target = await mount();
+		await until(() => target.querySelectorAll('[data-image-compare-cell][data-state="done"]').length === 4);
+		expect(images.imageGenerations).not.toHaveBeenCalled();
+		expect([...target.querySelectorAll('[data-image-compare-cell] img')].map((img) => img.getAttribute('src'))).toEqual([
+			'/api/v1/files/a0/content',
+			'/api/v1/files/a1/content',
+			'/api/v1/files/b0/content',
+			'/api/v1/files/b1/content'
+		]);
+	});
+
+	it('opened again while the previous page still waits: the new page shows the row, nothing is sent again', async () => {
+		const now = Date.now();
+		const run = (id: string, model: string, label: string, slot: number) => ({
+			ownerId: 'u1',
+			id,
+			startedAt: now - 3000,
+			payload: { client_request_id: id, prompt: '雪山日出', model, n: 1 },
+			record: { prompt: '雪山日出', model: label, size: '自动', parameters: { modelId: model, numberOfImages: '1' } },
+			group: { id: 'g1', slot }
+		});
+		localStorage.setItem(compareKey('c-gpt'), JSON.stringify(run('c-gpt', 'm-img', 'gpt-image', 0)));
+		localStorage.setItem(compareKey('c-gem'), JSON.stringify(run('c-gem', 'm-gem', 'gemini-image', 1)));
+		// the server answers every listener of a run from that one run
+		const answers: Record<string, ReturnType<typeof deferred<{ url: string }[]>>> = {
+			'c-gpt': deferred(),
+			'c-gem': deferred()
+		};
+		images.joinImageGeneration.mockImplementation((_token: string, id: string) => answers[id].promise);
+		const claimed = new Set<string>();
+		studio.fileImageGeneration.mockImplementation(async (_token: string, runId: string, items: unknown[]) => {
+			const created = !claimed.has(runId);
+			claimed.add(runId);
+			return { created, items };
+		});
+		let target = await mount();
+		await until(() => images.joinImageGeneration.mock.calls.length === 2);
+		app?.$destroy();
+		document.body.innerHTML = '';
+		target = await mount();
+		await until(() => images.joinImageGeneration.mock.calls.length === 4);
+		expect(cellState(target, 'm-img')).toBe('active');
+		expect(cellState(target, 'm-gem')).toBe('active');
+		answers['c-gpt'].resolve([{ url: '/api/v1/files/c-gpt/content' }]);
+		answers['c-gem'].reject('500 upstream');
+		await until(() => cellState(target, 'm-img') === 'done' && cellState(target, 'm-gem') === 'failed');
+		await until(() => studio.fileImageGeneration.mock.calls.length === 4);
+		await sleep(100);
+		expect(images.imageGenerations).not.toHaveBeenCalled();
+		expect([...claimed].sort()).toEqual(['c-gem', 'c-gpt']);
+		expect(localStorage.getItem(compareKey('c-gpt'))).toBeNull();
+		expect(localStorage.getItem(compareKey('c-gem'))).toBeNull();
+	});
 });
 
 describe('Image studio 增强设置弹窗', () => {

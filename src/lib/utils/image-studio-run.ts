@@ -106,21 +106,32 @@ export const clearPendingImageRun = (storage: KeyValueStorage, ownerId: string, 
 	}
 };
 
-// Runs this page is still waiting for. The workbench opened again mid-run
-// (left for a chat and come back) must not send and record that run a second
-// time: the first workbench still records it when it ends.
-const runsInFlight = new Set<string>();
+// Runs this page is still waiting for, and by how many mounts. The workbench opened again mid-run
+// (left for a chat and come back) joins the run the first workbench still waits for, as a second
+// tab would: the server answers both from the one run (client_request_id) and files it once (by
+// run id). Only that second mount speaks: the first, gone, stays quiet (isImageRunHandedOver).
+const runsInFlight = new Map<string, number>();
+const handedOver = new Set<string>();
 
 const flightKey = (ownerId: string, id: string) => JSON.stringify([ownerId, id]);
 export const isImageRunInFlight = (ownerId: string, id: string) => runsInFlight.has(flightKey(ownerId, id));
+/** Another mount took this run up while it was in flight. */
+export const isImageRunHandedOver = (ownerId: string, id: string) => handedOver.has(flightKey(ownerId, id));
 
 export const trackImageRun = async <T>(ownerId: string, id: string, work: () => Promise<T>): Promise<T> => {
 	const key = flightKey(ownerId, id);
-	runsInFlight.add(key);
+	const waiting = runsInFlight.get(key) ?? 0;
+	if (waiting) handedOver.add(key);
+	runsInFlight.set(key, waiting + 1);
 	try {
 		return await work();
 	} finally {
-		runsInFlight.delete(key);
+		const left = (runsInFlight.get(key) ?? 1) - 1;
+		if (left > 0) runsInFlight.set(key, left);
+		else {
+			runsInFlight.delete(key);
+			handedOver.delete(key);
+		}
 	}
 };
 

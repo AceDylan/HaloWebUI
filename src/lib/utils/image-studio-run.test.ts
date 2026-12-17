@@ -5,6 +5,7 @@ import {
 	pendingImageRunKey,
 	PENDING_RUN_MAX_AGE_MS,
 	clearPendingImageRun,
+	isImageRunHandedOver,
 	isImageRunInFlight,
 	newImageRunId,
 	readPendingImageRun,
@@ -121,5 +122,23 @@ describe('trackImageRun', () => {
 
 		await expect(trackImageRun('A', 'r3', () => Promise.reject('boom'))).rejects.toBe('boom');
 		expect(isImageRunInFlight('A', 'r3')).toBe(false);
+	});
+
+	it('a second mount joining the run hands it over; still in flight until both end', async () => {
+		let first: () => void = () => {};
+		let second: () => void = () => {};
+		const a = trackImageRun('A', 'r4', () => new Promise<void>((resolve) => (first = resolve)));
+		expect(isImageRunHandedOver('A', 'r4')).toBe(false);
+		const b = trackImageRun('A', 'r4', () => new Promise<void>((resolve) => (second = resolve)));
+		expect(isImageRunHandedOver('A', 'r4')).toBe(true);
+		// the later one ends first: the earlier still waits, still handed over
+		second();
+		await b;
+		expect(isImageRunInFlight('A', 'r4')).toBe(true);
+		expect(isImageRunHandedOver('A', 'r4')).toBe(true);
+		first();
+		await a;
+		expect(isImageRunInFlight('A', 'r4')).toBe(false);
+		expect(isImageRunHandedOver('A', 'r4')).toBe(false);
 	});
 });

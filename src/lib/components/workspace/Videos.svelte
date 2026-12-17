@@ -111,6 +111,7 @@
 	import HandoffBack from '$lib/components/common/HandoffBack.svelte';
 	import LoadMore from '$lib/components/common/LoadMore.svelte';
 	import Modal from '$lib/components/common/Modal.svelte';
+	import StudioFlowSetting from '$lib/components/settings/StudioFlowSetting.svelte';
 	import UploadProgress from '$lib/components/common/UploadProgress.svelte';
 	import { createStudioCancel } from '$lib/utils/studio-cancel';
 	import MusicLibraryPicker from './MusicLibraryPicker.svelte';
@@ -227,6 +228,40 @@
 		scriptMode = 'flow'; reviewedOriginal = ''; originalEdit = enhancedEdit = null;
 	}
 	const SCRIPT_FEEDBACK_MAX = 2000;
+	const usableFlow = (flow: StudioFlow | null | undefined): flow is StudioFlow =>
+		flow?.approval === 'user' || flow?.approval === 'auto';
+	// read on open, and again when the flow dialog closes (the one in effect until then stays)
+	const loadScriptFlow = () =>
+		getStudioFlow(localStorage.token, 'video', false)
+			.then(({ flow }) => {
+				if (!usableFlow(flow)) throw new Error('unknown video approval');
+				if (destroyed) return;
+				scriptFlow = flow;
+				flowReadFailed = false;
+			})
+			.catch((error) => {
+				console.warn('video script flow unavailable', error);
+				if (!destroyed && !scriptFlow) flowReadFailed = true;
+			});
+	// 剧本 settings changed on the workbench itself (the card of 设置 → 界面 → 对话): used as soon as
+	// one is saved; not while a script is being written
+	let showFlowSetting = false;
+	let flowSettingOpened = false;
+	const openFlowSetting = () => {
+		if (preparing) return;
+		showFlowSetting = true;
+		flowSettingOpened = true;
+	};
+	const useSavedFlow = (flow: StudioFlow) => {
+		if (!destroyed && usableFlow(flow)) {
+			scriptFlow = flow;
+			flowReadFailed = false;
+		}
+	};
+	$: if (flowSettingOpened && !showFlowSetting) {
+		flowSettingOpened = false;
+		void loadScriptFlow();
+	}
 	// A slow or unavailable settings response is not permission to skip script approval.
 	$: waitingForFlow = !isMv && !scriptFlow && !flowReadFailed;
 	$: approveFirst = !isMv && scriptFlow?.approval !== 'auto';
@@ -1308,15 +1343,7 @@
 		if (launch?.phase === 'submit') void recoverLaunch();
 
 		void loadFirst();
-		getStudioFlow(localStorage.token, 'video', false)
-			.then(({ flow }) => {
-				if (flow?.approval !== 'user' && flow?.approval !== 'auto') throw new Error('unknown video approval');
-				scriptFlow = flow;
-			})
-			.catch((error) => {
-				console.warn('video script flow unavailable', error);
-				flowReadFailed = true;
-			});
+		void loadScriptFlow();
 		void loadRecentMusic();
 		if (($models ?? []).length === 0) await ensureModels(localStorage.token, { reason: 'video-studio' }).catch(() => {});
 		modelsChecked = true;
@@ -1463,11 +1490,14 @@
 				<div class="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1">
 					<span class="dk-code">流程</span>
 					{#if !isMv && scriptFlow}
-						<a
-							href="/settings/interface?tab=chat"
-							class="text-2xs text-gray-500 underline-offset-2 hover:text-gray-900 hover:underline dark:text-gray-400 dark:hover:text-white"
-							title="在 设置 → 界面 → 对话 里改谁写剧本、谁复核、谁拍板"
-							data-video-script-flow>{useOriginal ? '本次使用原稿 · 不调用增强' : flowSummary(scriptFlow)}</a
+						<button
+							type="button"
+							class="text-2xs text-gray-500 underline-offset-2 hover:text-gray-900 hover:underline disabled:cursor-not-allowed disabled:opacity-60 dark:text-gray-400 dark:hover:text-white"
+							title={preparing ? '正在写剧本，完成后再改' : '改谁写剧本、谁复核、谁拍板'}
+							aria-haspopup="dialog"
+							disabled={preparing}
+							data-video-script-flow
+							on:click={openFlowSetting}>{useOriginal ? '本次使用原稿 · 不调用增强' : flowSummary(scriptFlow)}</button
 						>
 					{:else}
 						<span class="text-2xs text-gray-500 dark:text-gray-400">{isMv ? '歌就是成片：先识别并对齐歌词，再按节拍做动画' : flowReadFailed ? '未能读取剧本设置，本次先由你确认剧本，再开始制作。' : '正在读取剧本流程…'}</span>
@@ -2089,6 +2119,26 @@
 {/if}
 
 </div>
+
+<Modal bind:show={showFlowSetting} size="md">
+	<div class="flex flex-col gap-3 px-5 pb-5 pt-4 text-gray-800 dark:text-gray-100" data-video-flow-dialog>
+		<div class="flex items-center justify-between gap-3">
+			<div class="text-lg font-semibold">剧本流程</div>
+			<button
+				type="button"
+				class="rounded-full p-1 text-gray-400 transition hover:text-gray-600 dark:hover:text-gray-200"
+				aria-label="关闭"
+				data-video-flow-close
+				on:click={() => (showFlowSetting = false)}
+			>
+				<XMark className="size-4" />
+			</button>
+		</div>
+		{#if showFlowSetting}
+			<StudioFlowSetting kind="video" on:saved={(event) => useSavedFlow(event.detail)} />
+		{/if}
+	</div>
+</Modal>
 
 {#if playing}
 	<Modal bind:show={playerOpen} size="3xl">

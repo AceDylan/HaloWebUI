@@ -37,6 +37,9 @@ export type PendingImageRun<P, R> = {
 	payload: P;
 	// What the gallery and history entries are written from.
 	record: R;
+	// One model's run of a 对比 (utils/image-compare.ts): its group, its place in the row, and
+	// what the row says about how its frame was asked (Gemini without that ratio …).
+	group?: { id: string; slot: number; note?: string };
 };
 
 type KeyValueStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
@@ -53,6 +56,28 @@ export const savePendingImageRun = <P, R>(storage: KeyValueStorage, run: Pending
 	}
 };
 
+/** A stored receipt this account may still pick up: its own, well formed, not expired. */
+export const isResumableImageRun = (
+	run: unknown,
+	ownerId: string,
+	now: number = Date.now()
+): run is PendingImageRun<{ client_request_id?: string }, unknown> => {
+	const r = run as Partial<PendingImageRun<{ client_request_id?: string }, unknown>> | null;
+	return Boolean(
+		r &&
+			ownerId &&
+			r.ownerId === ownerId &&
+			typeof r.id === 'string' &&
+			r.id &&
+			typeof r.startedAt === 'number' &&
+			r.payload &&
+			r.record &&
+			r.payload.client_request_id === r.id &&
+			0 <= now - r.startedAt &&
+			(r.unconfirmed === true || now - r.startedAt < PENDING_RUN_MAX_AGE_MS)
+	);
+};
+
 export const readPendingImageRun = <P, R>(
 	storage: KeyValueStorage,
 	ownerId: string,
@@ -62,19 +87,7 @@ export const readPendingImageRun = <P, R>(
 		if (!ownerId) return null;
 		const key = pendingImageRunKey(ownerId);
 		const run = JSON.parse(storage.getItem(key) || 'null');
-		if (
-			run &&
-			run.ownerId === ownerId &&
-			typeof run.id === 'string' &&
-			run.id &&
-			typeof run.startedAt === 'number' &&
-			run.payload &&
-			run.record &&
-			run.payload.client_request_id === run.id &&
-			0 <= now - run.startedAt && (run.unconfirmed === true || now - run.startedAt < PENDING_RUN_MAX_AGE_MS)
-		) {
-			return run;
-		}
+		if (isResumableImageRun(run, ownerId, now)) return run as PendingImageRun<P, R>;
 		if (run) storage.removeItem(key);
 	} catch {
 		// Unreadable: nothing to resume.
@@ -146,3 +159,37 @@ export const sendSurvivingDisconnects = async <T>(
 		}
 	}
 };
+
+/**
+ * One run's answer: a fresh run POSTs once; a resumed one (and every reconnect) reads its receipt
+ * first, and POSTs again (same id) only when the server proves the request never arrived.
+ * `check` throws when the page's account changed meanwhile.
+ */
+export const requestImageRun = <T>({
+	resume,
+	join,
+	send,
+	check,
+	waitBeforeRetry
+}: {
+	resume: boolean;
+	join: () => Promise<T>;
+	send: () => Promise<T>;
+	check: () => void;
+	waitBeforeRetry?: (attempt: number) => Promise<void>;
+}): Promise<T> =>
+	sendSurvivingDisconnects(
+		async (attempt) => {
+			check();
+			if (resume || attempt > 1) {
+				try {
+					return await join();
+				} catch (error) {
+					if (error !== RECEIPT_ABSENT) throw error;
+					check();
+				}
+			}
+			return send();
+		},
+		waitBeforeRetry ? { waitBeforeRetry } : {}
+	);

@@ -18,6 +18,8 @@
 	// null where there is none in that direction.
 	export let onPrev: (() => void) | null = null;
 	export let onNext: (() => void) | null = null;
+	// What this picture is, in the top bar (对比: the model that drew it).
+	export let caption = '';
 
 	let previewElement = null;
 	let isAttached = false;
@@ -156,6 +158,14 @@
 				</button>
 			</div>
 
+			{#if caption}
+				<p
+					class="min-w-0 flex-1 self-center truncate px-1 text-sm font-medium text-white/90"
+					data-image-preview-caption
+				>
+					{caption}
+				</p>
+			{/if}
 			<div class="flex min-w-0 items-center">
 				{#each actions as action (action.id)}
 					<button

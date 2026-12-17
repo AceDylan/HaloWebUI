@@ -29,6 +29,7 @@
 	import HaloSelect from '$lib/components/common/HaloSelect.svelte';
 	import ImagePreview from '$lib/components/common/ImagePreview.svelte';
 	import Modal from '$lib/components/common/Modal.svelte';
+	import StudioFlowSetting from '$lib/components/settings/StudioFlowSetting.svelte';
 	import ArrowDownTray from '$lib/components/icons/ArrowDownTray.svelte';
 	import ArrowsPointingOut from '$lib/components/icons/ArrowsPointingOut.svelte';
 	import ChatBubble from '$lib/components/icons/ChatBubble.svelte';
@@ -78,6 +79,7 @@
 		isImageFrameChoice,
 		parseImageSize,
 		type ImageFrameChoice,
+		type ImageFrameId,
 		type LearnedImageConstraint
 	} from '$lib/utils/workspace-image-generation';
 	import {
@@ -130,16 +132,30 @@
 	import {
 		clearPendingImageRun,
 		CONNECTION_LOST,
-		RECEIPT_ABSENT,
 		RECEIPT_UNKNOWN,
 		isImageRunInFlight,
 		newImageRunId,
 		readPendingImageRun,
+		requestImageRun,
 		savePendingImageRun,
-		sendSurvivingDisconnects,
 		trackImageRun,
 		type PendingImageRun
 	} from '$lib/utils/image-studio-run';
+	import {
+		COMPARE_MAX_MODELS,
+		COMPARE_MIN_MODELS,
+		buildCompareRequest,
+		buildImageRequest,
+		clearPendingCompareRun,
+		imageModelTraits,
+		initialCompareModels,
+		readPendingCompareRuns,
+		requestRatio,
+		savePendingCompareRun,
+		toggleCompareModel,
+		type CompareCell
+	} from '$lib/utils/image-compare';
+	import ImageCompareResults from './ImageCompareResults.svelte';
 	import {
 		CHAT_IMAGE_HANDOFF_KEY,
 		imageFileIdFromUrl,
@@ -204,6 +220,8 @@
 		// Older builds also kept resolution, steps, negativePrompt, background and quality: the page
 		// no longer asks for them (the model and the route decide), so they are not read back.
 		learnedConstraints?: Record<string, LearnedImageConstraint>;
+		// the models last picked for 对比 (the switch itself starts off every visit)
+		compareModels?: string[];
 	};
 
 	const WORKSPACE_IMAGE_PREFS_KEY = 'workspace:image-studio:prefs:v1';
@@ -264,17 +282,36 @@
 	let prepDestroyed = false;
 	let promptFlow: StudioFlow | null = null;
 	let flowLoadFailed = false;
+	// a failed read again (the dialog closing) keeps the flow already in effect
 	const loadPromptFlow = async () => {
-		promptFlow = null;
 		flowLoadFailed = false;
 		try {
 			const { flow } = await getStudioFlow(localStorage.token, 'image', false);
 			if (!flow || !['manual', 'user'].includes(flow.approval)) throw new Error('Unknown image approval mode');
 			if (!prepDestroyed) promptFlow = flow;
 		} catch {
-			if (!prepDestroyed) flowLoadFailed = true;
+			if (!prepDestroyed && !promptFlow) flowLoadFailed = true;
 		}
 	};
+	// 增强 settings changed on the workbench itself (the same card as 设置 → 界面 → 对话): used as
+	// soon as one is saved, read again when the dialog closes; not while an enhancement runs
+	let showFlowSetting = false;
+	let flowSettingOpened = false;
+	const openFlowSetting = () => {
+		if (preparing) return;
+		showFlowSetting = true;
+		flowSettingOpened = true;
+	};
+	const useSavedFlow = (flow: StudioFlow) => {
+		if (!prepDestroyed && ['manual', 'user'].includes(flow?.approval)) {
+			promptFlow = flow;
+			flowLoadFailed = false;
+		}
+	};
+	$: if (flowSettingOpened && !showFlowSetting) {
+		flowSettingOpened = false;
+		void loadPromptFlow();
+	}
 	let promptFeedback = '';
 	let prepEpoch = 0;
 	let prepStarting = false;
@@ -521,13 +558,19 @@
 	let previewAlt = '';
 	// the gallery picture in the preview: 上一张 / 下一张 step through the gallery as listed
 	let previewGalleryId = '';
+	// a 对比 picture in the preview: 上一张 / 下一张 step through the models, its name on top
+	let previewCompareId = '';
 	const openGalleryPreview = (image: GalleryImage) => {
+		previewCompareId = '';
 		previewGalleryId = image.id;
 		previewSrc = image.url;
 		previewAlt = galleryCaption(image);
 		previewOpen = true;
 	};
-	$: if (!previewOpen) previewGalleryId = '';
+	$: if (!previewOpen) {
+		previewGalleryId = '';
+		previewCompareId = '';
+	}
 	$: previewGalleryIndex = previewGalleryId
 		? sortedGalleryImages.findIndex((image) => image.id === previewGalleryId)
 		: -1;
@@ -536,11 +579,18 @@
 		const image = sortedGalleryImages[previewGalleryIndex + step];
 		if (image) openGalleryPreview(image);
 	};
-	$: previewPrev = previewGalleryIndex > 0 ? () => stepGalleryPreview(-1) : null;
+	$: previewPrev =
+		previewGalleryIndex > 0
+			? () => stepGalleryPreview(-1)
+			: previewCompareIndex > 0
+				? () => showCompareShot(compareShots[previewCompareIndex - 1].id)
+				: null;
 	$: previewNext =
 		previewGalleryIndex >= 0 && previewGalleryIndex < sortedGalleryImages.length - 1
 			? () => stepGalleryPreview(1)
-			: null;
+			: previewCompareIndex >= 0 && previewCompareIndex < compareShots.length - 1
+				? () => showCompareShot(compareShots[previewCompareIndex + 1].id)
+				: null;
 	let selectedModelNeedsReselection = false;
 	let imageModelReselectionPrompted = false;
 	const WORKSPACE_IMAGE_MODEL_SELECTOR_ID = 'workspace-image-model-selector';
@@ -685,6 +735,11 @@
 			customSizeInput = preferredCustomSize;
 			selectedAspectRatioOption = `${prefs?.aspect_ratio ?? 'auto'}`.trim() || 'auto';
 			numberOfImages = `${prefs?.numberOfImages ?? '1'}`.trim() || '1';
+			rememberedCompareModels = Array.isArray(prefs?.compareModels)
+				? prefs.compareModels
+						.filter((value): value is string => typeof value === 'string' && Boolean(value))
+						.slice(0, COMPARE_MAX_MODELS)
+				: [];
 
 			learnedConstraints =
 				prefs?.learnedConstraints && typeof prefs.learnedConstraints === 'object'
@@ -863,22 +918,41 @@
 					: loadError || $i18n.t('Failed to load image generation settings.')
 			: unconfirmed
 				? trText('上一张图的结果尚未确认。', 'The previous image result is not confirmed.')
+			: compareUnknown
+				? trText('对比里还有结果尚未确认。', 'A comparison result is not confirmed yet.')
 			: !promptFlow
 				? (flowLoadFailed
 					? trText('未读到提示词确认设置，暂不能生成。', 'Approval settings unavailable. Generation is paused.')
 					: trText('正在读取提示词确认设置…', 'Loading prompt approval settings…'))
 			: workspaceNoModels
 				? $i18n.t('Image models are unavailable right now. Check your image settings.')
+			: compareMode && compareChosen.length < COMPARE_MIN_MODELS
+				? trText(
+						`对比至少选 ${COMPARE_MIN_MODELS} 个模型，现在选了 ${compareChosen.length} 个。`,
+						`Pick at least ${COMPARE_MIN_MODELS} models to compare.`
+					)
 				: selectedModelNeedsReselection || !selectedModel
 					? $i18n.t('Model not selected')
-				: sizeValidation?.description ?? null;
+				: compareMode
+					? null
+					: sizeValidation?.description ?? null;
 
 	// the composer's last line: what happens when 生成 is pressed (or is happening)
-	$: nextLine = loading
+	$: nextLine = loading || compareBusy
 		? trText(
 				'正在出图：可以离开这页，回来接着看；出好自动进图库。',
 				'Drawing: you can leave this page and come back; the pictures go to the gallery.'
 			)
+		: compareMode
+			? promptPending
+				? trText(
+						`先用 ${prepWriter} 增强提示词给你确认，确认后 ${compareNames} 同时出图，各 1 张；出好各自进图库。`,
+						`${prepWriter} enhances the prompt for you to confirm first, then ${compareNames} draw it at once, one each.`
+					)
+				: trText(
+						`${compareNames} 同时出图，各 1 张${referenceImages.length ? '，按参考图改' : ''}；先出好的先显示，各自进图库。`,
+						`${compareNames} draw it at once, one each; each shows as it arrives and goes to the gallery.`
+					)
 		: promptPending
 			? trText(
 					`先用 ${prepWriter} 增强提示词给你确认，确认后 ${selectedModelLabel || '模型'} 出图${referenceImages.length ? '（按参考图改）' : ''}；出好自动进图库。`,
@@ -891,6 +965,9 @@
 
 	$: canSubmit =
 		!loading &&
+		!compareBusy &&
+		!compareUnknown &&
+		(!compareMode || compareChosen.length >= COMPARE_MIN_MODELS) &&
 		!preparing &&
 		!!promptFlow &&
 		!unconfirmed &&
@@ -900,7 +977,7 @@
 		!selectedModelNeedsReselection &&
 		Boolean(prompt.trim()) &&
 		!referenceUploading &&
-		!sizeValidation?.blocking;
+		(compareMode || !sizeValidation?.blocking);
 
 	// offiagy is picked for this visit only: the studio keeps remembering the model before it
 	$: if (selectedModel && selectedModelMeta && !usesOffiagyImage) {
@@ -919,7 +996,8 @@
 				customSize: preferredCustomSize,
 				aspect_ratio: selectedAspectRatioOption,
 				numberOfImages,
-				learnedConstraints
+				learnedConstraints,
+				...(rememberedCompareModels.length ? { compareModels: rememberedCompareModels } : {})
 			})
 		: '';
 
@@ -1622,6 +1700,7 @@
 				toast.warning(trText('浏览器未能保存补存记录，请先留在本页。', 'Browser storage is unavailable. Stay on this page to retry filing.'));
 			// Once the output exists, a refresh must never take the generation/rejoin path.
 			clearPendingImageRun(localStorage, run.ownerId, run.id);
+			clearPendingCompareRun(localStorage, run.ownerId, run.id);
 		}
 		return fileArchive(session, entry, status);
 	};
@@ -2005,6 +2084,7 @@
 
 	const openPreview = (image: GeneratedImage, index: number) => {
 		previewGalleryId = '';
+		previewCompareId = '';
 		previewSrc = image.url;
 		previewAlt = `${$i18n.t('Generated image')} ${index + 1}`;
 		previewOpen = true;
@@ -2099,7 +2179,7 @@
 			return;
 		}
 
-		if (sizeValidation?.blocking) {
+		if (!compareMode && sizeValidation?.blocking) {
 			showSizeValidationToast();
 			return;
 		}
@@ -2126,54 +2206,49 @@
 			else toast.info(trText('上一张图还在等待结果。', 'The previous image is still pending.'));
 			return;
 		}
+		// …or the receipts of a 对比
+		const waiting = readPendingCompareRuns<ImageGenerationRequest, RunRecord>(localStorage, pageOwner);
+		if (waiting.length) {
+			const free = waiting.filter((run) => !isImageRunInFlight(run.ownerId, run.id));
+			if (free.length) resumeCompareRuns(free);
+			else toast.info(trText('上一组对比还在等待结果。', 'The previous comparison is still pending.'));
+			return;
+		}
 		lastPrompt = trimmedPrompt;
+		if (compareMode) {
+			startCompare(trimmedPrompt);
+			return;
+		}
 		const runId = newImageRunId();
 		const run: StudioRun = {
 			ownerId: pageOwner,
 			id: runId,
 			startedAt: Date.now(),
-			payload: {
-				client_request_id: runId,
+			payload: buildImageRequest(runId, selectedModel, selectedModelMeta, selectedModelRawId, {
 				prompt: trimmedPrompt,
-				...(referenceUrls.length
-					? { image_url: referenceUrls[0], image_urls: [...referenceUrls] }
-					: {}),
-				model: selectedModel || selectedModelMeta?.id || selectedModelRawId || undefined,
-				model_ref: selectedModelMeta?.model_ref ?? undefined,
-				size: usesNativeAspectRatioControls ? undefined : frameRequest.size,
-				aspect_ratio: usesNativeAspectRatioControls
-					? selectedAspectRatioOption
-					: frameRequest.aspect_ratio,
-				resolution: showsResolutionControl ? selectedResolution : undefined,
-				steps: showsStepsControl && steps > 0 ? steps : undefined,
+				references: referenceUrls,
 				n: parseInt(numberOfImages) || 1,
-				negative_prompt: usesPromptShapeRoute ? undefined : negativePrompt.trim() || undefined,
-				background:
-					usesOffiagyImage || background === 'auto' || background === 'custom' ? undefined : background,
-				quality: showsQualityControl && quality !== 'auto' ? quality : undefined,
-				output_format: showsQualityControl && outputFormat === 'gif' ? 'gif' : undefined,
-				credential_source:
-					selectedModelMeta?.source === 'personal' || selectedModelMeta?.source === 'shared'
-						? selectedModelMeta.source
-						: undefined,
-				connection_index: selectedModelMeta?.connection_index ?? undefined
-			},
+				frame: frameRequest,
+				aspectRatio: selectedAspectRatioOption,
+				resolution: selectedResolution,
+				steps,
+				negativePrompt,
+				background,
+				quality,
+				gif: outputFormat === 'gif'
+			}),
 			record: snapshotRunRecord()
 		};
+		// a single run takes the results area: a finished 对比 leaves it
+		compareCells = [];
 		await runGeneration(run);
 	};
 
 	// A fresh run POSTs once. Reconnects and page reloads read its receipt, and POST again (same id)
 	// only when the server proves the request never arrived; unverifiable results are not failures.
-	const ratioOf = (payload: ImageGenerationRequest): number => {
-		const size = String(payload.size ?? '').match(/^(\d+)\s*[x×*]\s*(\d+)$/i);
-		if (size && +size[2]) return +size[1] / +size[2];
-		const aspect = String(payload.aspect_ratio ?? '').match(/^(\d+(?:\.\d+)?)\s*[:：/]\s*(\d+(?:\.\d+)?)$/);
-		if (aspect && +aspect[2]) return +aspect[1] / +aspect[2];
-		// 自动: the shape is not known until the picture is there. A square place sits halfway
-		// between a portrait and a landscape answer; the pictures then take their real shape.
-		return 1;
-	};
+	// 自动: the shape is not known until the picture is there. A square place sits halfway
+	// between a portrait and a landscape answer; the pictures then take their real shape.
+	const ratioOf = requestRatio;
 	const trText = (zh: string, en: string) => translateWithDefault($i18n, zh, en);
 	const failRun = (run: StudioRun, text: string) => {
 		if (runView?.id !== run.id) return;
@@ -2273,17 +2348,13 @@
 		}, 1000);
 
 		try {
-			const response = await sendSurvivingDisconnects(async (attempt) => {
-				if (!sameSession(session)) throw authChanged;
-				if (resume || attempt > 1) {
-					try {
-						return await joinImageGeneration(session.token, run.id, run.startedAt);
-					} catch (error) {
-						if (error !== RECEIPT_ABSENT) throw error;
-						if (!sameSession(session)) throw authChanged;
-					}
+			const response = await requestImageRun({
+				resume,
+				join: () => joinImageGeneration(session.token, run.id, run.startedAt),
+				send: () => imageGenerations(session.token, run.payload),
+				check: () => {
+					if (!sameSession(session)) throw authChanged;
 				}
-				return imageGenerations(session.token, run.payload);
 			});
 			if (!sameSession(session)) return;
 
@@ -2445,6 +2516,355 @@
 		const run: StudioRun = { ownerId: lastRun.ownerId, id, startedAt: Date.now(), payload, record };
 		await runGeneration(run);
 	};
+
+	// --- 对比 (utils/image-compare.ts): several models, one picture each, sent together ---------
+	// Each model is its own run — own id, receipt, clock, failure and filing — under the same rules
+	// as a single run (a lost connection reads the receipt; an unconfirmed answer is no failure).
+	type StudioCompareCell = CompareCell<StudioRun>;
+	let compareMode = false;
+	let compareModels: string[] = [];
+	// remembered for the next 对比 (offiagy never is, as for the single model)
+	let rememberedCompareModels: string[] = [];
+	let compareFrame: ImageFrameId = 'auto';
+	let compareCells: StudioCompareCell[] = [];
+	let compareFresh = false;
+	let compareNow = Date.now();
+	let compareTimer: ReturnType<typeof setInterval> | null = null;
+
+	$: compareOffered = modelOptions.map((option) => option.value);
+	$: canCompare = modelOptions.length >= COMPARE_MIN_MODELS;
+	$: if (compareMode && !canCompare) compareMode = false;
+	$: compareChosen = compareModels.filter((value) => compareOffered.includes(value));
+	$: compareMetas = compareChosen.map((value) => ({
+		value,
+		meta: selectableImageModels.find((model) => getModelOptionValue(model) === value) ?? null,
+		label: modelOptions.find((option) => option.value === value)?.label ?? value
+	}));
+	$: if (compareMode)
+		rememberedCompareModels = compareMetas.filter((item) => !isOffiagyImageModel(item.meta)).map((item) => item.value);
+	$: compareNames = compareMetas.map((item) => item.label).join('、');
+	$: compareOffersTransparent = compareMetas.some((item) => imageModelTraits(item.meta).transparent);
+	// how each model takes the frame (and the transparent background), when not as asked
+	$: compareNotes = compareMetas
+		.map((item) => ({
+			label: item.label,
+			note: buildCompareRequest('', item.value, item.meta, {
+				prompt: '',
+				references: [],
+				frame: compareFrame,
+				transparent: compareOffersTransparent && background === 'transparent'
+			}, trText).note
+		}))
+		.filter((item) => item.note);
+	$: compareBusy = compareCells.some((cell) => cell.state === 'active');
+	$: compareUnknown = compareCells.some((cell) => cell.state === 'unknown');
+	$: if (compareBusy && !compareTimer) {
+		compareNow = Date.now();
+		compareTimer = setInterval(() => (compareNow = Date.now()), 1000);
+	} else if (!compareBusy && compareTimer) {
+		clearInterval(compareTimer);
+		compareTimer = null;
+		compareNow = Date.now();
+	}
+
+	const setCompareMode = (on: boolean) => {
+		if (on === compareMode || (on && !canCompare)) return;
+		if (on) {
+			compareModels = initialCompareModels(selectedModel, rememberedCompareModels, compareOffered);
+			// the frame in use, as one of the named frames (a custom size has none: 自动)
+			compareFrame = usesNativeAspectRatioControls
+				? (IMAGE_FRAME_PRESETS.find((preset) => preset.ratio === selectedAspectRatioOption)?.id ?? 'auto')
+				: frame === IMAGE_FRAME_CUSTOM
+					? 'auto'
+					: frame;
+		}
+		compareMode = on;
+	};
+
+	const pickCompareModel = (value: string) => {
+		if (!compareChosen.includes(value) && compareChosen.length >= COMPARE_MAX_MODELS) {
+			toast.info(trText(`对比最多 ${COMPARE_MAX_MODELS} 个模型。`, `At most ${COMPARE_MAX_MODELS} models.`));
+			return;
+		}
+		compareModels = toggleCompareModel(compareChosen, value);
+	};
+
+	const compareRecord = (payload: ImageGenerationRequest, model: string, size: string): RunRecord => ({
+		prompt: payload.prompt,
+		negativePrompt: payload.negative_prompt,
+		model,
+		size,
+		parameters: {
+			modelId: String(payload.model ?? '') || undefined,
+			size: payload.size,
+			aspectRatio: payload.aspect_ratio,
+			resolution: payload.resolution,
+			quality: payload.quality,
+			steps: payload.steps,
+			numberOfImages: '1',
+			background: payload.background ?? 'auto',
+			outputFormat: 'still',
+			references: payload.image_urls?.length ? [...payload.image_urls] : undefined
+		}
+	});
+
+	const compareCellOf = (run: StudioRun): StudioCompareCell => ({
+		run,
+		value: String(run.record.parameters?.modelId ?? run.payload.model ?? ''),
+		label: run.record.model || String(run.payload.model ?? ''),
+		note: run.group?.note ?? '',
+		sizeLabel: run.record.size,
+		ratio: requestRatio(run.payload),
+		state: 'active',
+		images: [],
+		error: '',
+		hint: '',
+		save: 'pending',
+		startedAt: run.startedAt,
+		endedAt: null
+	});
+
+	const patchCompareCell = (id: string, patch: Partial<StudioCompareCell>) => {
+		compareCells = compareCells.map((cell) => (cell.run.id === id ? { ...cell, ...patch } : cell));
+	};
+
+	const failCompareCell = (run: StudioRun, text: string) =>
+		patchCompareCell(run.id, {
+			state: 'failed',
+			endedAt: Date.now(),
+			error: text,
+			hint: imageGenerationErrorHint(
+				classifyImageGenerationError(text),
+				Boolean(run.payload.image_url || run.payload.image_urls?.length),
+				trText
+			)
+		});
+
+	const runCompareCell = async (run: StudioRun, resume: boolean) => {
+		const session: RunSession = { ownerId: run.ownerId, token: localStorage.token };
+		if (!sameSession(session) || isImageRunInFlight(run.ownerId, run.id)) return;
+		let keep = false;
+		try {
+			await trackImageRun(run.ownerId, run.id, async () => {
+				await verifyRunSession(session);
+				if (!sameSession(session)) return;
+				savePendingCompareRun(localStorage, resume ? run : { ...run, unconfirmed: true });
+				patchCompareCell(run.id, { state: 'active', startedAt: run.startedAt, endedAt: null, error: '', hint: '' });
+				try {
+					const response = await requestImageRun({
+						resume,
+						join: () => joinImageGeneration(session.token, run.id, run.startedAt),
+						send: () => imageGenerations(session.token, run.payload),
+						check: () => {
+							if (!sameSession(session)) throw authChanged;
+						}
+					});
+					if (!sameSession(session)) return;
+					if (response?.length) {
+						const drawn = parseImageSize(response[0]?.size);
+						compareFresh = true;
+						patchCompareCell(run.id, {
+							state: 'done',
+							images: response,
+							endedAt: Date.now(),
+							save: 'active',
+							...(drawn ? { ratio: drawn.aspectValue } : {})
+						});
+						const save = await recordGeneration(session, run, 'success', response);
+						if (sameSession(session)) patchCompareCell(run.id, { save });
+					} else {
+						failCompareCell(run, $i18n.t('Model returned an empty response. Try resending or switching models.'));
+						await recordGeneration(session, run, 'failed', undefined, 'Empty response');
+					}
+				} catch (error) {
+					if (!sameSession(session) || error === authChanged) return;
+					if (error === CONNECTION_LOST || error === RECEIPT_UNKNOWN) {
+						// not a failure: kept to be asked again, never drawn again by itself
+						keep = true;
+						const waiting = { ...run, unconfirmed: true };
+						savePendingCompareRun(localStorage, waiting);
+						patchCompareCell(run.id, { state: 'unknown', run: waiting, endedAt: null });
+						return;
+					}
+					const text = getModelResolutionDetail(error)?.message || formatError(error);
+					failCompareCell(run, text);
+					await recordGeneration(session, run, 'failed', undefined, text);
+				} finally {
+					if (!keep && sameSession(session)) clearPendingCompareRun(localStorage, run.ownerId, run.id);
+				}
+			});
+		} catch {
+			if (!sameSession(session)) return;
+			toast.error(trText('未能确认生成任务所属账号，请刷新后重试。', 'Could not confirm the account for this run. Reload to try again.'));
+			// a picked-up run keeps its receipt; a fresh one was never sent
+			if (resume) patchCompareCell(run.id, { state: 'unknown', endedAt: null });
+			else failCompareCell(run, trText('未能确认账号，没有发出。', 'Not sent: the account could not be confirmed.'));
+		}
+	};
+
+	const startCompare = (text: string) => {
+		const groupId = newImageRunId();
+		const startedAt = Date.now();
+		const settings = {
+			prompt: text,
+			references: referenceUrls,
+			frame: compareFrame,
+			transparent: compareOffersTransparent && background === 'transparent',
+			negativePrompt,
+			quality,
+			steps,
+			resolution: selectedResolution
+		};
+		const runs = compareMetas.map(({ value, meta, label }, slot): StudioRun => {
+			const id = newImageRunId();
+			const { payload, sizeLabel, note } = buildCompareRequest(id, value, meta, settings, trText);
+			return {
+				ownerId: pageOwner,
+				id,
+				startedAt,
+				payload,
+				record: compareRecord(payload, label, sizeLabel),
+				group: { id: groupId, slot, ...(note ? { note } : {}) }
+			};
+		});
+		runView = null;
+		generatedImages = [];
+		compareFresh = false;
+		compareCells = runs.map(compareCellOf);
+		for (const run of runs) void runCompareCell(run, false);
+	};
+
+	// picked up after a reload (or from 生成 while their receipts wait): each asks its own receipt
+	const resumeCompareRuns = (runs: StudioRun[]) => {
+		activeTab = 'workbench';
+		if (!loading) {
+			runView = null;
+			generatedImages = [];
+		}
+		lastPrompt = runs[0]?.record.prompt ?? lastPrompt;
+		compareFresh = false;
+		compareCells = runs.map(compareCellOf);
+		toast.info($i18n.t('Picking up the image you started generating'));
+		for (const run of runs) void runCompareCell(run, true);
+	};
+
+	// 重试: only this model again, a new id
+	const retryCompareCell = (index: number) => {
+		const cell = compareCells[index];
+		if (!cell || cell.state !== 'failed' || !promptFlow) return;
+		const id = newImageRunId();
+		const run: StudioRun = {
+			...cell.run,
+			id,
+			startedAt: Date.now(),
+			unconfirmed: undefined,
+			payload: { ...cell.run.payload, client_request_id: id }
+		};
+		compareCells = compareCells.map((item, i) => (i === index ? compareCellOf(run) : item));
+		void runCompareCell(run, false);
+	};
+
+	const checkCompareCell = (index: number) => {
+		const cell = compareCells[index];
+		if (!cell || cell.state !== 'unknown') return;
+		patchCompareCell(cell.run.id, { state: 'active' });
+		void runCompareCell(cell.run, true);
+	};
+
+	const forgetCompareCell = (index: number) => {
+		const cell = compareCells[index];
+		if (
+			!cell ||
+			cell.state !== 'unknown' ||
+			!confirm(
+				trText(
+					'不再等这张图？这不会取消生成；重新出图可能会多计一次费用。',
+					'Stop waiting for this image? This does not cancel it. Drawing again may cost you a second time.'
+				)
+			)
+		)
+			return;
+		clearPendingCompareRun(localStorage, cell.run.ownerId, cell.run.id);
+		patchCompareCell(cell.run.id, {
+			state: 'failed',
+			endedAt: null,
+			error: trText('已不再等这张图。', 'No longer waiting for this image.'),
+			hint: ''
+		});
+	};
+
+	// 以后用它: 对比 off, this model picked (remembered as any pick is; offiagy for this visit only)
+	const adoptCompareModel = (index: number) => {
+		const cell = compareCells[index];
+		const model = cell ? selectableImageModels.find((item) => getModelOptionValue(item) === cell.value) : null;
+		if (!cell || !model) {
+			toast.error(trText('这个模型现在不可用。', 'This model is unavailable now.'));
+			return;
+		}
+		selectedModel = cell.value;
+		selectedModelRawId = model.id ?? '';
+		selectedModelNeedsReselection = false;
+		setCompareMode(false);
+		toast.success(trText(`以后用 ${cell.label} 出图`, `${cell.label} from now on`));
+	};
+
+	$: compareShots = compareCells.flatMap((cell) =>
+		cell.state === 'done'
+			? cell.images.map((image, i) => ({ id: `${cell.run.id}:${i}`, url: image.url, label: cell.label }))
+			: []
+	);
+	const showCompareShot = (id: string) => {
+		const shot = compareShots.find((item) => item.id === id);
+		if (!shot) return;
+		previewGalleryId = '';
+		previewCompareId = id;
+		previewSrc = shot.url;
+		previewAlt = shot.label;
+		previewOpen = true;
+	};
+	$: previewCompareIndex = previewCompareId ? compareShots.findIndex((shot) => shot.id === previewCompareId) : -1;
+	$: previewCaption = previewCompareIndex >= 0 ? compareShots[previewCompareIndex].label : '';
+
+	$: compareSteps = (
+		compareCells.length
+			? [
+					...(compareEnhanced ? [{ key: 'enhance', label: '增强提示词', state: 'done' }] : []),
+					{ key: 'submit', label: '提交', state: 'done' },
+					{
+						key: 'render',
+						label: '渲染',
+						state: compareBusy
+							? 'active'
+							: compareCells.every((cell) => cell.state === 'failed')
+								? 'failed'
+								: 'done',
+						meter: {
+							done: compareCells.filter((cell) => cell.state === 'done').length,
+							total: compareCells.length
+						}
+					},
+					{
+						key: 'save',
+						label: '入图库',
+						state: compareCells.some((cell) => cell.save === 'active')
+							? 'active'
+							: compareCells.some((cell) => cell.save === 'failed')
+								? 'failed'
+								: compareCells.some((cell) => cell.save === 'done' || cell.save === 'handled')
+									? 'done'
+									: 'pending'
+					}
+				]
+			: []
+	) as RunStep[];
+	$: compareEnhanced = !!prepared && prepared.result.idea.trim() === lastPrompt.trim();
+	$: compareTone = (
+		compareBusy || compareCells.some((cell) => cell.save === 'active')
+			? 'moving'
+			: compareCells.some((cell) => cell.state !== 'done' || cell.save === 'failed')
+				? 'attention'
+				: 'done'
+	) as RunTone;
 
 	// the chamber's rail and read-outs: only the stages this run really has
 	$: chamberSteps = (
@@ -2693,6 +3113,20 @@
 			if (!pageOwner || pageOwner !== get(user)?.id || prepDestroyed) return;
 			void runGeneration(pendingRun, true);
 		}
+		// …and the models of a 对比, each from its own receipt
+		const pendingCompare = readPendingCompareRuns<ImageGenerationRequest, RunRecord>(localStorage, pageOwner).filter(
+			(run) => {
+				if (!archiveQueue.some((a) => a.runId === run.id)) return true;
+				clearPendingCompareRun(localStorage, pageOwner, run.id);
+				return false;
+			}
+		);
+		const freeCompare = pendingCompare.filter((run) => !isImageRunInFlight(run.ownerId, run.id));
+		if (freeCompare.length) {
+			await studioDataLoading.catch(() => undefined);
+			if (!pageOwner || pageOwner !== get(user)?.id || prepDestroyed) return;
+			resumeCompareRuns(freeCompare);
+		}
 
 		// Drawn but not known to be filed (the phone reloaded the page in between): file it on
 		// its own. The server keeps one filing per run; the notice stays only if this fails too.
@@ -2803,6 +3237,7 @@
 		}
 		if (gallerySearchTimer) clearTimeout(gallerySearchTimer);
 		stopElapsedTimer();
+		if (compareTimer) clearInterval(compareTimer);
 		clearModeDraft('studio');
 	});
 </script>
@@ -3207,7 +3642,7 @@
 								title={blockedReason ?? ''}
 								data-halo-image-generate
 							>
-								{#if loading}
+								{#if loading || compareBusy}
 									<svg class="size-3.5 animate-spin" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" aria-hidden="true">
 										<circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" />
 										<path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
@@ -3218,13 +3653,15 @@
 										? elapsedSeconds > 0
 											? $i18n.t('Generating... {{seconds}}s', { seconds: elapsedSeconds })
 											: $i18n.t('Generating...')
+										: compareBusy
+											? trText('对比出图中…', 'Comparing…')
 										: promptPending
 											? trText('先增强', 'Enhance first')
 											: confirmFirst
 												? trText('确认生成', 'Confirm & generate')
 												: $i18n.t('Generate')}</span
 								>
-								{#if !loading}
+								{#if !loading && !compareBusy}
 									<svg class="size-3.5" viewBox="0 0 16 16" fill="none" aria-hidden="true"
 										><path d="M3 8h9.5M8.5 4l4 4-4 4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" /></svg
 									>
@@ -3238,16 +3675,26 @@
 						<div class="flex flex-wrap items-center gap-1.5">
 							<span
 								class="dk-chip"
-								class:vs-num={usesNativeAspectRatioControls || usingCustomSize}
+								class:vs-num={!compareMode && (usesNativeAspectRatioControls || usingCustomSize)}
 								data-image-studio-frame-summary
 							>
-								{usesNativeAspectRatioControls ? nativeRatioLabel : frameLabel}
+								{compareMode
+									? imageFrameLabel(compareFrame, '', $i18n)
+									: usesNativeAspectRatioControls
+										? nativeRatioLabel
+										: frameLabel}
 							</span>
-							<span class="dk-chip">{numberOfImages} 张</span>
-							{#if offersGif && outputFormat === 'gif'}
+							{#if compareMode}
+								<span class="dk-chip" data-tone="hue" data-image-compare-summary
+									>对比 {compareChosen.length} 个模型 · 各 1 张</span
+								>
+							{:else}
+								<span class="dk-chip">{numberOfImages} 张</span>
+							{/if}
+							{#if !compareMode && offersGif && outputFormat === 'gif'}
 								<span class="dk-chip" data-tone="hue">GIF</span>
 							{/if}
-							{#if offersTransparent && background === 'transparent'}
+							{#if (compareMode ? compareOffersTransparent : offersTransparent) && background === 'transparent'}
 								<span class="dk-chip" data-tone="hue">{trText('透明底', 'Transparent')}</span>
 							{/if}
 							{#if referenceImages.length > 0}
@@ -3256,13 +3703,16 @@
 							{#each extras as extra}
 								<span class="dk-chip">{extra}</span>
 							{/each}
-							<span class="dk-chip">{selectedModelLabel || $i18n.t('Model not selected')}</span>
+							<span class="dk-chip">{compareMode ? compareNames || '未选模型' : selectedModelLabel || $i18n.t('Model not selected')}</span>
 							{#if promptFlow}
-								<a
-									href="/settings/interface?tab=chat"
-									class="dk-chip hover:underline"
-									title="在 设置 → 界面 → 对话 →「生图提示词增强」里改谁来增强、生成前要不要先确认"
-									data-image-prompt-flow>{imageFlowSummary(promptFlow)}</a
+								<button
+									type="button"
+									class="dk-chip hover:underline disabled:cursor-not-allowed disabled:opacity-60"
+									title={preparing ? '正在增强，完成后再改' : '改谁来增强、生成前要不要先确认'}
+									aria-haspopup="dialog"
+									disabled={preparing}
+									data-image-prompt-flow
+									on:click={openFlowSetting}>{imageFlowSummary(promptFlow)}</button
 								>
 							{/if}
 						</div>
@@ -3291,21 +3741,58 @@
 							<div class="vp-row">
 								<span class="vp-label">模型</span>
 								<div class="vp-opts">
-									<HaloSelect
-										bind:value={selectedModel}
-										triggerId={WORKSPACE_IMAGE_MODEL_SELECTOR_ID}
-										options={modelOptions}
-										placeholder={$i18n.t('Select a model')}
-										searchEnabled={true}
-										searchPlaceholder={$i18n.t('Search a model')}
-										noResultsText={$i18n.t('No results found')}
-										className="w-full sm:w-72 text-xs"
-										on:search={handleModelSearch}
-										on:change={handleModelChange}
-									/>
+									{#if compareMode}
+										<!-- 对比: several models, each draws one -->
+										<span class="contents" role="group" aria-label="对比的模型" data-image-compare-models>
+											{#each modelOptions as option (option.value)}
+												{@const picked = compareChosen.includes(option.value)}
+												<button
+													type="button"
+													class="sc-opt {picked ? 'is-on' : ''}"
+													aria-pressed={picked}
+													disabled={!picked && compareChosen.length >= COMPARE_MAX_MODELS}
+													title={option.badge ? `${option.label} · ${option.badge}` : option.label}
+													data-image-compare-model={option.value}
+													on:click={() => pickCompareModel(option.value)}
+												>
+													<span class="max-w-[10rem] truncate">{option.label}</span>
+													{#if option.badge}<span class="text-2xs opacity-70">{option.badge}</span>{/if}
+												</button>
+											{/each}
+										</span>
+									{:else}
+										<HaloSelect
+											bind:value={selectedModel}
+											triggerId={WORKSPACE_IMAGE_MODEL_SELECTOR_ID}
+											options={modelOptions}
+											placeholder={$i18n.t('Select a model')}
+											searchEnabled={true}
+											searchPlaceholder={$i18n.t('Search a model')}
+											noResultsText={$i18n.t('No results found')}
+											className="w-full sm:w-72 text-xs"
+											on:search={handleModelSearch}
+											on:change={handleModelChange}
+										/>
+									{/if}
+									{#if canCompare}
+										<span class="vp-sep" aria-hidden="true" />
+										<button
+											type="button"
+											class="sc-opt {compareMode ? 'is-on' : ''}"
+											aria-pressed={compareMode}
+											title={trText('一次选 2–3 个模型同时出图，并排对比', 'Draw with 2–3 models at once, side by side')}
+											data-image-compare-toggle
+											on:click={() => setCompareMode(!compareMode)}>对比</button
+										>
+									{/if}
 								</div>
 							</div>
-							{#if usesOffiagyImage}
+							{#if compareMode}
+								<p class="vp-note" data-image-compare-hint>
+									选 {COMPARE_MIN_MODELS}–{COMPARE_MAX_MODELS} 个模型（已选 {compareChosen.length} 个），每个出 1 张，同时发出，并排看。
+								</p>
+							{/if}
+							{#if !compareMode && usesOffiagyImage}
 								<p class="vp-note" data-image-studio-offiagy-note>
 									{trText(
 										'offiagy：Google 账号出图，约半分钟一张，占 offiagy 的额度，不出动图；下次打开仍默认 gpt-image。',
@@ -3318,7 +3805,24 @@
 							<div class="vp-row" data-image-studio-frame>
 								<span class="vp-label">画幅</span>
 								<div class="vp-opts" role="radiogroup" aria-label={trText('画幅', 'Frame')}>
-									{#if usesNativeAspectRatioControls}
+									{#if compareMode}
+										<!-- 对比: the named frames; each model takes it its own way (compareNotes) -->
+										{#each IMAGE_FRAME_PRESETS as option (option.id)}
+											<button
+												type="button"
+												role="radio"
+												aria-checked={compareFrame === option.id}
+												class="sc-opt {compareFrame === option.id ? 'is-on' : ''}"
+												data-image-compare-frame={option.id}
+												on:click={() => (compareFrame = option.id)}
+											>
+												<span>{trText(option.labelZh, option.labelEn)}</span>
+												{#if option.ratio}
+													<span class="vp-num text-2xs opacity-75">{option.ratio}</span>
+												{/if}
+											</button>
+										{/each}
+									{:else if usesNativeAspectRatioControls}
 										{#each nativeAspectRatioOptions as option (option.value)}
 											<button
 												type="button"
@@ -3374,7 +3878,13 @@
 									{/if}
 								</div>
 							</div>
-							{#if !usesNativeAspectRatioControls && usesPromptShapeRoute && (frame === 'auto' || frameRatio)}
+							{#if compareMode}
+								{#if compareNotes.length}
+									<p class="vp-note" data-image-compare-frame-note>
+										{compareNotes.map((item) => `${item.label}：${item.note}`).join('；')}
+									</p>
+								{/if}
+							{:else if !usesNativeAspectRatioControls && usesPromptShapeRoute && (frame === 'auto' || frameRatio)}
 								<p class="vp-note" data-image-studio-frame-note>
 									{frame === 'auto'
 										? trText(
@@ -3387,7 +3897,7 @@
 											)}
 								</p>
 							{/if}
-							{#if sizeValidation}
+							{#if !compareMode && sizeValidation}
 								<div class="vp-note" data-tone="warn" data-image-studio-size-warning>
 									<div class="font-semibold">{sizeValidation.title}</div>
 									<div>{sizeValidation.description}</div>
@@ -3405,6 +3915,8 @@
 								</div>
 							{/if}
 
+							<!-- 对比: one picture per model, no count to ask -->
+							{#if !compareMode}
 							<div class="vp-row">
 								<span class="vp-label">张数</span>
 								<div class="vp-opts" role="radiogroup" aria-label={$i18n.t('Number of Images')}>
@@ -3422,12 +3934,13 @@
 									{/each}
 								</div>
 							</div>
+							{/if}
 
-							{#if offersGif || offersTransparent}
+							{#if compareMode ? compareOffersTransparent : offersGif || offersTransparent}
 								<div class="vp-row">
 									<span class="vp-label">输出</span>
 									<div class="vp-opts">
-										{#if offersGif}
+										{#if offersGif && !compareMode}
 											<span class="contents" role="radiogroup" aria-label={$i18n.t('Image format')}>
 												{#each [{ value: 'still', label: trText('静图', 'Still') }, { value: 'gif', label: trText('动图 GIF', 'GIF') }] as opt (opt.value)}
 													<button
@@ -3443,13 +3956,15 @@
 												{/each}
 											</span>
 										{/if}
-										{#if offersGif && offersTransparent}<span class="vp-sep" aria-hidden="true" />{/if}
-										{#if offersTransparent}
+										{#if offersGif && offersTransparent && !compareMode}<span class="vp-sep" aria-hidden="true" />{/if}
+										{#if compareMode ? compareOffersTransparent : offersTransparent}
 											<button
 												type="button"
 												class="sc-opt {background === 'transparent' ? 'is-on' : ''}"
 												aria-pressed={background === 'transparent'}
-												title={trText('贴纸、图标、抠图素材用：背景透明（PNG）', 'For stickers, icons and cut-outs: a transparent background (PNG)')}
+												title={compareMode
+													? trText('只发给能出透明底的模型', 'Sent only to the models that draw one')
+													: trText('贴纸、图标、抠图素材用：背景透明（PNG）', 'For stickers, icons and cut-outs: a transparent background (PNG)')}
 												data-image-studio-transparent
 												on:click={() => (background = background === 'transparent' ? 'auto' : 'transparent')}
 											>
@@ -3458,7 +3973,7 @@
 										{/if}
 									</div>
 								</div>
-								{#if offersGif && outputFormat === 'gif'}
+								{#if !compareMode && offersGif && outputFormat === 'gif'}
 									<p class="vp-note">{$i18n.t('GIF size and background are set by the model')}</p>
 								{/if}
 							{/if}
@@ -3481,7 +3996,67 @@
 				class="order-2 min-w-0 fold:sticky fold:top-4"
 				data-image-studio-results
 				data-image-studio-run={unconfirmed ? 'unknown' : runView ? (chamberLive ? 'rendering' : runView.render === 'failed' ? 'failed' : 'done') : 'idle'}
+				data-image-compare-run={compareCells.length ? (compareBusy ? 'rendering' : compareUnknown ? 'unknown' : 'done') : undefined}
 			>
+				{#if compareCells.length}
+					<!-- 对比: one cell per model, side by side -->
+					<RunConsole
+						kind="image"
+						variant="card"
+						eyebrow={['对比', `${compareCells.length} 个模型`]}
+						title={lastPrompt || '对比'}
+						steps={compareSteps}
+						tone={compareTone}
+						live={compareBusy}
+						railLabel="对比的进度"
+						class="mb-4"
+					>
+						<svelte:fragment slot="status">
+							<StatusChip
+								status={compareBusy ? 'running' : compareTone === 'attention' ? 'failed' : 'done'}
+								label={compareBusy
+									? `出图中 ${compareCells.filter((cell) => cell.state === 'done').length}/${compareCells.length}`
+									: compareUnknown
+										? '待确认'
+										: compareTone === 'attention'
+											? '部分没出'
+											: '已完成'}
+								size="sm"
+							/>
+						</svelte:fragment>
+						<svelte:fragment slot="aside">
+							{#if lastPrompt}
+								<button type="button" class="tm-btn-ghost shrink-0 !text-xs" on:click={copyPromptHandler}>
+									<Clipboard className="size-3.5" />
+									<span>{$i18n.t('Copy prompt')}</span>
+								</button>
+							{/if}
+						</svelte:fragment>
+						<ImageCompareResults
+							cells={compareCells}
+							now={compareNow}
+							develop={compareFresh}
+							{sendingToVideo}
+							retryDisabled={!promptFlow}
+							onPreview={(index) => {
+								const cell = compareCells[index];
+								if (cell?.images[0]) showCompareShot(`${cell.run.id}:0`);
+							}}
+							onReference={(url) => {
+								addReferenceUrl(url);
+								toast.success($i18n.t('Use as reference'));
+							}}
+							onChat={(url) => void sendImageToChat(url)}
+							onVideo={(url) => void sendImageToVideo(url)}
+							onDownload={downloadImage}
+							onRetry={retryCompareCell}
+							onAdopt={adoptCompareModel}
+							onCheck={checkCompareCell}
+							onForget={forgetCompareCell}
+						/>
+					</RunConsole>
+				{/if}
+				{#if !compareCells.length || runView || unconfirmed}
 				<!-- 渲染舱: the last run as its console — the same render slots as an image reply in a chat -->
 				<RunConsole
 					kind="image"
@@ -3666,6 +4241,7 @@
 						</div>
 					{/if}
 				</RunConsole>
+				{/if}
 			</section>
 		</form>
 	{:else if activeTab === 'prompts'}
@@ -4259,7 +4835,28 @@
 	actions={previewActions}
 	onPrev={previewPrev}
 	onNext={previewNext}
+	caption={previewCaption}
 />
+
+<Modal bind:show={showFlowSetting} size="md">
+	<div class="flex flex-col gap-3 px-5 pb-5 pt-4 text-gray-800 dark:text-gray-100" data-image-flow-dialog>
+		<div class="flex items-center justify-between gap-3">
+			<div class="text-lg font-semibold">提示词增强</div>
+			<button
+				type="button"
+				class="rounded-full p-1 text-gray-400 transition hover:text-gray-600 dark:hover:text-gray-200"
+				aria-label="关闭"
+				data-image-flow-close
+				on:click={() => (showFlowSetting = false)}
+			>
+				<XMark className="size-4" />
+			</button>
+		</div>
+		{#if showFlowSetting}
+			<StudioFlowSetting kind="image" on:saved={(event) => useSavedFlow(event.detail)} />
+		{/if}
+	</div>
+</Modal>
 
 <Modal bind:show={showTemplateEditor} size="md">
 	{#if editingTemplate}

@@ -42,9 +42,14 @@ const prepApi = vi.hoisted(() => ({
 	startStudioPrep: vi.fn(),
 	getStudioPrep: vi.fn(),
 	cancelStudioPrep: vi.fn(async () => ({})),
-	getStudioFlow: vi.fn()
+	getStudioFlow: vi.fn(),
+	setStudioFlow: vi.fn()
 }));
 vi.mock('$lib/apis/studio-prep', () => prepApi);
+// bits-ui's Select needs pointer events the test DOM lacks (剧本流程 dialog): a native <select>.
+vi.mock('$lib/components/common/HaloSelect.svelte', async () => ({
+	default: (await import('./test-stubs/SelectStub.svelte')).default
+}));
 const toasts = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() }));
 vi.mock('$lib/services/models', () => ({ ensureModels: vi.fn(async () => {}) }));
 vi.mock('svelte-sonner', () => ({ toast: toasts }));
@@ -442,6 +447,41 @@ describe('Videos 视频剧本流程', () => {
 		expect(prepApi.startStudioPrep).toHaveBeenCalledTimes(1);
 		expect(api.startVideoTask).toHaveBeenCalledTimes(1);
 		expect(sent().text).toContain(`制作前准备：HaloWebUI 正在增强需求，编号 ${'b'.repeat(32)}`);
+	});
+
+	it('剧本流程 opens on the workbench; a saved choice is used at once, not while a script is written', async () => {
+		api.getVideoPage.mockResolvedValue({ items: [], next: null });
+		// the server's copy: what a save stored is what the next read returns
+		let stored = { writer: 'hermes:gpt-chat', reviewer: '', approval: 'auto' };
+		prepApi.getStudioFlow.mockImplementation(async () => ({ flow: { ...stored }, options: [] }));
+		prepApi.setStudioFlow.mockReset();
+		prepApi.setStudioFlow.mockImplementation(async (_token: string, _kind: string, next: typeof stored) => {
+			stored = { ...next };
+			return { flow: { ...stored }, options: [] };
+		});
+		const target = await mount();
+		await typeIdea(target, '用 30 秒讲讲番茄工作法');
+		await vi.waitFor(() => expect(target.querySelector('[data-video-script-flow]').textContent).toContain('自动交给制作'));
+		target.querySelector('[data-video-script-flow]').click();
+		const approval = () => document.querySelector<HTMLSelectElement>('[data-video-flow-dialog] select[data-select-stub="auto,user"]');
+		await vi.waitFor(() => expect(approval()?.disabled).toBe(false));
+		Array.from(approval()!.querySelectorAll('option')).forEach((option) => (option.selected = option.value === 'user'));
+		approval()!.dispatchEvent(new Event('change'));
+		await vi.waitFor(() => expect(prepApi.setStudioFlow).toHaveBeenCalledTimes(1));
+		expect(prepApi.setStudioFlow.mock.calls[0].slice(1)).toEqual(['video', { writer: 'hermes:gpt-chat', reviewer: '', approval: 'user' }]);
+		await vi.waitFor(() => expect(target.querySelector('[data-video-script-flow]').textContent).toContain('你拍板'));
+		expect(target.querySelector('[data-video-start]').textContent).toContain('先写剧本');
+		(document.querySelector('[data-video-flow-close]') as HTMLElement).click();
+		await vi.waitFor(() => expect(document.querySelector('[data-video-flow-dialog]')).toBeFalsy());
+
+		// while the script is being written the flow cannot change
+		prepApi.startStudioPrep.mockImplementation(async () => prepJob({ status: 'running', result: null }));
+		prepApi.getStudioPrep.mockImplementation(() => new Promise(() => {}));
+		target.querySelector('[data-video-workbench]').dispatchEvent(new Event('submit'));
+		await vi.waitFor(() => expect(target.querySelector('[data-video-script-flow]').disabled).toBe(true));
+		target.querySelector('[data-video-script-flow]').click();
+		await sleep(30);
+		expect(document.querySelector('[data-video-flow-dialog]')).toBeFalsy();
 	});
 
 	it.each(['unreachable', 'unrecognized'])('requires a second click on the visible script when the flow is %s', async (failure) => {

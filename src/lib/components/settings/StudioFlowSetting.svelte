@@ -3,7 +3,7 @@
 	//   video (视频剧本流程): who writes the script, who reviews it, whether the user approves it
 	//   image (生图提示词增强): who enhances the prompt, and whether 生成 enhances first for the user
 	//     to confirm (确认生成) or only the 增强 button does (as before)
-	import { onMount } from 'svelte';
+	import { createEventDispatcher, onMount } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import HaloSelect from '$lib/components/common/HaloSelect.svelte';
 	import {
@@ -17,6 +17,9 @@
 	import { flowName } from '$lib/utils/studio-prep';
 
 	export let kind: StudioPrepKind = 'video';
+
+	// `saved` (the flow now in effect): a studio showing this card in a dialog uses it at once
+	const dispatch = createEventDispatcher<{ saved: StudioFlow }>();
 
 	const GROUP_LABELS: Record<StudioFlowOption['group'], string> = {
 		hermes: 'Hermes 模型',
@@ -113,6 +116,7 @@
 		try {
 			state = await setStudioFlow(localStorage.token, kind, next);
 			toast.success(text.saved);
+			dispatch('saved', state.flow);
 		} catch (error) {
 			toast.error(errorText(error));
 		} finally {

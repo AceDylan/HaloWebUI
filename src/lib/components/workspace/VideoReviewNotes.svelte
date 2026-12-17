@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { createEventDispatcher, onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { toast } from 'svelte-sonner';
 	import { v4 as uuid } from 'uuid';
@@ -11,11 +11,15 @@
 		revisionLines,
 		type VideoReviewNote as Note
 	} from '$lib/utils/video-review-notes';
-	import type { LibraryVideo } from '$lib/apis/video-studio';
+	import { replyVideoTask, type LibraryVideo, type VideoTask } from '$lib/apis/video-studio';
 
 	export let owner: string;
 	export let video: LibraryVideo;
 	export let player: HTMLVideoElement;
+	/** The 视频工作台 task the video's chat stands for, when the workbench knows it: a finished one
+	 * takes the notes as 再改一版 (nothing is looked up just for opening a video). */
+	export let task: VideoTask | null = null;
+	const dispatch = createEventDispatcher<{ updated: VideoTask }>();
 	let notes: Note[] = [];
 	let selected: string[] = [];
 	let editing: Note | 'new' | null = null;
@@ -25,6 +29,7 @@
 	let manual = '';
 	let busy = false;
 	let active = false;
+	$: taskDone = !!task && !!video.chatId && task.chatId === video.chatId && task.state === 'done';
 	const key = () =>
 		`halo.videoStudio.notes.v1::${encodeURIComponent(owner)}::${encodeURIComponent(video.id)}::${encodeURIComponent(video.fileId)}`;
 	const read = () => readReviewNotes(localStorage.getItem(key()));
@@ -148,6 +153,31 @@
 				toast.error(
 					saved ? '清单已存入草稿，但未能打开原对话' : '没能写入原对话草稿，批注仍保存在这里'
 				);
+		} finally {
+			busy = false;
+		}
+	};
+	// 按批注再改一版: the selected notes as the task's 成片修改意见 (a new round; nothing is drafted)
+	const revise = async () => {
+		if (busy || !task || !taskDone || !chosen.length) return;
+		const text = revisionLines(chosen, video).join('\n');
+		if (text.length > 4000) {
+			toast.error('选中的批注太长，请少选几条再发');
+			return;
+		}
+		busy = true;
+		try {
+			const next = await replyVideoTask(localStorage.token, task.chatId, {
+				action: 'again',
+				text,
+				expectedRef: task.messageId,
+				clientKey: uuid().replace(/-/g, '')
+			});
+			dispatch('updated', next);
+			if (active) toast.success('已把批注交给制作者，再改一版；进度在制作任务里');
+		} catch (error) {
+			const detail = error && typeof error === 'object' && 'detail' in error ? (error as { detail: unknown }).detail : '';
+			if (active) toast.error(typeof detail === 'string' && detail ? detail : '没能发出去，批注仍保存在这里');
 		} finally {
 			busy = false;
 		}
@@ -314,6 +344,16 @@
 						disabled={!chosen.length || !!editing || busy}
 						on:click={toChat}
 						data-video-note-chat>带入原对话草稿</button
+					>
+				{/if}
+				{#if taskDone}
+					<button
+						type="button"
+						class="workspace-secondary-button text-xs"
+						disabled={!chosen.length || !!editing || busy}
+						title="把选中的批注作为修改意见交给制作者，在原工程上改出新的一版"
+						on:click={revise}
+						data-video-note-revise>按批注再改一版</button
 					>
 				{/if}
 			</span>

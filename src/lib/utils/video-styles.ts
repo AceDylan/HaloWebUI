@@ -52,7 +52,7 @@ export const artLines = (compact = false): string[] => [
  * and its lyrics); 提示词增强 only learns that it is left open, so the script describes what is seen
  * and felt instead of locking a rendering style. */
 export const artDirectionLines = (
-	opts: { forMaker: boolean; mv?: boolean; subtitles?: boolean }
+	opts: { forMaker: boolean; mv?: boolean; subtitles?: boolean; sample?: boolean }
 ): string[] => {
 	if (!opts.forMaker)
 		return [
@@ -62,7 +62,7 @@ export const artDirectionLines = (
 		? '按歌词意象、歌曲情绪和画幅'
 		: '剧本定稿后（有「增强后的需求」以它为定稿，否则以「想要的视频」为准；只有一句想法时先写好 board.json 分镜再选）按题材、核心视觉隐喻、情绪起伏、人物与数据、画幅和长度';
 	const lines = [
-		`- 美术方向：自动——${from}，照技能 video-studio「美术方向」一节选：从 references/art-styles.md 选、融合或另创一个方向（不按固定风格套），写进 STYLE.md，先出角色设定图和一张关键分镜（图形路线出一张关键静帧）做风格小样，合适再批量制作；交付说明写选了什么、为什么`,
+		`- 美术方向：自动——${from}，照技能 video-studio「美术方向」一节选：从 references/art-styles.md 选、融合或另创一个方向（不按固定风格套），写进 STYLE.md，先出角色设定图和一张关键分镜（图形路线出一张关键静帧）做风格小样，合适再批量制作${opts.sample === false ? '（用户选了直接做完：自己把关，不停下等确认）' : ''}；交付说明写选了什么、为什么`,
 		`- 制作路线：按场景二选一并写进 STYLE.md（细则见技能「制作路线」，剧本标注的路线可按美术方向调整）。人物、故事、情感走${VIDEO_MEDIUMS.illustrated.label}：${VIDEO_MEDIUMS.illustrated.short}。科普、数据、产品、流程走${VIDEO_MEDIUMS.graphic.label}：${VIDEO_MEDIUMS.graphic.short}；同一镜头不混贴位图与矢量`
 	];
 	if (!opts.mv)

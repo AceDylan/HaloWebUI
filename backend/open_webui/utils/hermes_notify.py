@@ -22,7 +22,7 @@ import os
 import re
 import time
 import uuid
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 from open_webui.env import SRC_LOG_LEVELS
 from open_webui.models.chats import Chats
@@ -284,11 +284,20 @@ async def start_follow_up_turn(
     prompt: str,
     source: str = "",
     answered_elsewhere: bool = False,
+    hermes_options: Optional[dict[str, Any]] = None,
+    reply_fields: Optional[dict[str, Any]] = None,
+    on_persisted: Optional[Callable[[str, str], None]] = None,
 ) -> dict[str, Any]:
     """Append the notification as a user turn and run hermes for it.
 
     ``answered_elsewhere``: the caller delivers the reply where the turn was asked (a
     Telegram reply to a push), so the away push stays quiet for it.
+
+    ``hermes_options``: what the chat page would send with the message (``{"dispatch":
+    <runner>, "continue_run": <run id>}`` goes back to that run's own session); it is kept on
+    the user message as the page keeps it. ``reply_fields`` are set on the new reply (the video
+    studio's ``video_task``); ``on_persisted(user_message_id, assistant_message_id)`` runs once
+    the turn is saved, before hermes starts.
 
     Raises :class:`HermesNotifyError` with an HTTP status when the chat is
     unknown, has no model to answer with, or is still busy with another run.
@@ -322,8 +331,15 @@ async def start_follow_up_turn(
     user_message_id, assistant_message_id = append_follow_up_turn(
         chat_dict, prompt, model_info
     )
+    turn = _history(chat_dict)["messages"]
+    if hermes_options:
+        turn[user_message_id]["hermesOptions"] = {"model": "", "provider": "", **hermes_options}
+    if reply_fields:
+        turn[assistant_message_id].update(reply_fields)
     if Chats.update_chat_by_id(chat_id, chat_dict, update_title=False) is None:
         raise HermesNotifyError(500, "failed to persist the follow-up turn")
+    if on_persisted is not None:
+        on_persisted(user_message_id, assistant_message_id)
     if answered_elsewhere:
         from open_webui.utils.presence import answered_elsewhere as quiet_push
 
@@ -359,6 +375,8 @@ async def start_follow_up_turn(
         chat_id=chat_id,
         assistant_message_id=assistant_message_id,
     )
+    if hermes_options:
+        form_data["hermes_options"] = dict(hermes_options)
 
     # Imported lazily: open_webui.main imports the routers at import time.
     from open_webui.main import chat_completion

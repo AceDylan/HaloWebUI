@@ -27,6 +27,7 @@ const api = vi.hoisted(() => ({
 	getVideoTaskPage: vi.fn(),
 	getVideoTask: vi.fn(),
 	stopVideoTask: vi.fn(),
+	replyVideoTask: vi.fn(),
 	redrawVideoCover: vi.fn(),
 	getPcStatus: vi.fn(async () => ({ state: 'ready', checkedAt: Date.now() - 12_000 })),
 	videoPoster: (v: any) => v.cover || (v.fileId ? `/api/v1/video-studio/thumb/${v.fileId}` : ''),
@@ -1859,3 +1860,100 @@ describe('video studio read-only recovery and soundtrack picker', () => {
 		expect(upload.uploadFileReliably).not.toHaveBeenCalled();
 	});
 });
+
+describe('画面小样 and answers from the task card (2026-12-17)', () => {
+	const samples = {
+		paths: ['D:\\HermesWork\\视频\\小样\\20261217-番茄\\01-角色.png'],
+		images: [{ url: '/api/v1/files/s1/content', name: '02-开场' }]
+	};
+
+	it('shows the samples, takes the go-ahead and follows the task to its next round', async () => {
+		api.getVideoPage.mockResolvedValue({ items: [], next: null });
+		const waiting = videoTask({
+			maker: 'officlaude', state: 'replied', now: '画面小样做好了', waiting: 'sample', samples,
+			question: '这个方向可以吗？', samplePhase: 'sample', endedAt: Math.floor(Date.now() / 1000)
+		});
+		api.getVideoTasks.mockResolvedValue([waiting]);
+		api.replyVideoTask.mockReset().mockResolvedValue(
+			videoTask({ maker: 'officlaude', state: 'background', now: 'officlaude 在后台制作', samplePhase: 'batch',
+				runner: { runId: 'r2', agent: 'officlaude' }, messageId: 'm3', round: 1 })
+		);
+		const page = await mount();
+		const card = page.querySelector('[data-video-task="chat-v1"]')!;
+		expect(card.textContent).toContain('等你看小样');
+		expect(card.querySelector('[data-video-task-sample-copy]')?.getAttribute('data-video-task-sample-copy')).toBe(samples.paths[0]);
+		expect(card.textContent).toContain('在家里电脑上打开看');
+		expect(card.querySelector('[data-video-task-sample="/api/v1/files/s1/content"] img')).toBeTruthy();
+		expect(card.querySelector('[data-video-task-question]')!.textContent).toContain('这个方向可以吗');
+		// 看小样 is a step of its own, the one at work
+		expect(card.textContent).toContain('看小样');
+		expect((card.querySelector('[data-video-task-revise]') as HTMLButtonElement).disabled).toBe(true);
+		(card.querySelector('[data-video-task-sample]') as HTMLElement).click();
+		await sleep(5);
+		expect(document.querySelector('[data-video-task-sample-preview] img')?.getAttribute('src')).toBe('/api/v1/files/s1/content');
+		(document.querySelector('[data-video-task-sample-preview]') as HTMLElement).click();
+		await sleep(5);
+		expect(document.querySelector('[data-video-task-sample-preview]')).toBeFalsy();
+		(card.querySelector('[data-video-task-approve]') as HTMLButtonElement).click();
+		await vi.waitFor(() => expect(api.replyVideoTask).toHaveBeenCalledTimes(1));
+		const [, chatId, form] = api.replyVideoTask.mock.calls[0];
+		expect([chatId, form.action, form.text, form.expectedRef]).toEqual(['chat-v1', 'approve', '', 'm2']);
+		await sleep(10);
+		const after = page.querySelector('[data-video-task="chat-v1"]')!;
+		expect(after.getAttribute('data-video-task-state')).toBe('background');
+		expect(after.querySelector('[data-video-task-reply]')).toBeFalsy();
+		expect(after.textContent).toContain('第 2 轮');
+	});
+
+	it('keeps what was written when an answer fails, and a finished task takes 再改一版', async () => {
+		api.getVideoPage.mockResolvedValue({ items: [], next: null });
+		api.getVideoTasks.mockResolvedValue([
+			videoTask({ state: 'replied', waiting: 'question', question: '第二句是什么？', endedAt: Math.floor(Date.now() / 1000) }),
+			videoTask({ chatId: 'done-1', id: 'done-1', state: 'done', pcVideos: ['D:\\HermesWork\\视频\\a.mp4'],
+				endedAt: Math.floor(Date.now() / 1000) })
+		]);
+		api.replyVideoTask.mockReset().mockRejectedValueOnce({ status: 503, detail: 'Hermes 暂时不可用' });
+		const page = await mount();
+		const card = page.querySelector('[data-video-task="chat-v1"]')!;
+		expect(card.textContent).toContain('等你回复');
+		const box = card.querySelector('[data-video-task-reply-text]') as HTMLTextAreaElement;
+		box.value = '是晚风';
+		box.dispatchEvent(new Event('input'));
+		await sleep(5);
+		(card.querySelector('[data-video-task-answer]') as HTMLButtonElement).click();
+		await vi.waitFor(() => expect(card.querySelector('[data-video-task-reply-error]')?.textContent).toContain('Hermes 暂时不可用'));
+		expect((card.querySelector('[data-video-task-reply-text]') as HTMLTextAreaElement).value).toBe('是晚风');
+		expect(api.replyVideoTask.mock.calls[0][2]).toMatchObject({ action: 'answer', text: '是晚风' });
+		// the finished one, among the ended tasks
+		page.querySelector<HTMLButtonElement>('[data-video-task-history-toggle]')!.click();
+		await sleep(10);
+		const done = page.querySelector('[data-video-task="done-1"]')!;
+		(done.querySelector('[data-video-task-revise-open]') as HTMLButtonElement).click();
+		await sleep(5);
+		const field = done.querySelector('[data-video-task-reply-text]') as HTMLTextAreaElement;
+		field.value = '结尾慢一点';
+		field.dispatchEvent(new Event('input'));
+		await sleep(5);
+		api.replyVideoTask.mockResolvedValueOnce(videoTask({ chatId: 'done-1', id: 'done-1', state: 'running', round: 1 }));
+		(done.querySelector('[data-video-task-again-send]') as HTMLButtonElement).click();
+		await vi.waitFor(() => expect(api.replyVideoTask).toHaveBeenCalledTimes(2));
+		expect(api.replyVideoTask.mock.calls[1][2]).toMatchObject({ action: 'again', text: '结尾慢一点', expectedRef: 'm2' });
+	});
+
+	it('the 小样 setting is on by default, in the brief, and off leaves it out', async () => {
+		api.getVideoPage.mockResolvedValue({ items: [], next: null });
+		prepApi.startStudioPrep.mockRejectedValue({ status: 422, detail: '没有可用来增强的文本模型' });
+		const target = await mount();
+		expect(target.querySelector('[data-video-sample="on"]').getAttribute('aria-pressed')).toBe('true');
+		expect(target.textContent).toContain('看小样');
+		expect(target.textContent).toContain('留在家里电脑');
+		await typeIdea(target, '做个片头');
+		target.querySelector('[data-video-workbench]').dispatchEvent(new Event('submit'));
+		await sleep(30);
+		expect(sent().text).toContain('- 画面小样：先给我看');
+		target.querySelector('[data-video-sample="off"]').click();
+		await sleep(5);
+		expect(target.querySelector('[data-video-sample="off"]').getAttribute('aria-pressed')).toBe('true');
+	});
+});
+

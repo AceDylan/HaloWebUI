@@ -1887,7 +1887,7 @@
 											<DiscussionPanel discussion={message.discussion} />
 										{/if}
 										{#if videoTask}
-											<VideoTaskChatCard {chatId} />
+											<VideoTaskChatCard {chatId} messageId={message.id} />
 										{/if}
 										{#if autoRouteId && autoRouteAbove}
 											<AutoDispatchCard id={autoRouteId} {history} />

@@ -14,6 +14,8 @@ const action = vi.hoisted(() => ({
 vi.mock('$app/navigation', () => ({ goto: action.goto }));
 vi.mock('$lib/utils/clipboard', () => ({ copyToClipboard: action.copy }));
 vi.mock('svelte-sonner', () => ({ toast: action }));
+const studio = vi.hoisted(() => ({ replyVideoTask: vi.fn() }));
+vi.mock('$lib/apis/video-studio', () => studio);
 
 const base: LibraryVideo = {
 	id: 'result',
@@ -35,9 +37,9 @@ const old = [
 ];
 const player = { currentTime: 10, duration: 60, pause: vi.fn() } as unknown as HTMLVideoElement;
 let app: { $destroy(): void } | undefined;
-const mount = async (owner = 'alice', video: LibraryVideo = base) => {
+const mount = async (owner = 'alice', video: LibraryVideo = base, task: unknown = null) => {
 	const Notes = (await import('./VideoReviewNotes.svelte')).default;
-	app = new Notes({ target: document.body, props: { owner, video, player } });
+	app = new Notes({ target: document.body, props: { owner, video, player, task } });
 	await tick();
 };
 const end = () => {
@@ -164,3 +166,28 @@ it('never overwrites an unscoped old draft or a malformed scoped draft, or disca
 	expect(localStorage.getItem(key)).toContain('另一窗口的改动');
 	expect((rows('editor')[0] as HTMLTextAreaElement).value).toBe('我的改动');
 });
+
+it('sends the selected notes to a finished task as 再改一版, and only for that task', async () => {
+	const done = { chatId: 'chat-A', messageId: 'round-1', state: 'done' };
+	await mount('alice', base, { ...done, state: 'replied' });
+	expect(rows('revise')).toHaveLength(0); // still waiting on something else: not a new version
+	end();
+	await mount('alice', base, { ...done, chatId: 'chat-B' });
+	expect(rows('revise')).toHaveLength(0);
+	end();
+	studio.replyVideoTask.mockResolvedValue({ ...done, state: 'running', messageId: 'round-2' });
+	await mount('alice', base, done);
+	expect((rows('revise')[0] as HTMLButtonElement).disabled).toBe(true);
+	await select(1, true);
+	await click('revise');
+	await new Promise((resolve) => setTimeout(resolve, 0));
+	const [, chatId, form] = studio.replyVideoTask.mock.calls[0];
+	expect([chatId, form.action, form.expectedRef]).toEqual(['chat-A', 'again', 'round-1']);
+	expect(form.text).toContain('0:14.8');
+	expect(form.text).toContain('最后的转场');
+	expect(form.text).not.toContain('先补标题');
+	expect(form.clientKey).toMatch(/^[A-Za-z0-9]+$/);
+	expect(action.success).toHaveBeenCalled();
+	expect(action.goto).not.toHaveBeenCalled();
+});
+

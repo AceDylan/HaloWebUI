@@ -478,3 +478,26 @@ async def stop_video_task(request: Request, chat_id: str, form: VideoStopForm, u
         return await video_tasks.stop(request, user, chat_id, expected_ref=form.expected_ref)
     except video_tasks.VideoTaskError as exc:
         raise _task_error(exc)
+
+
+class VideoReplyForm(BaseModel):
+    # approve: 就按这个做 · revise: 按意见改小样 · answer: 回复问题 · again: 再改一版
+    action: str = Field(pattern=r"^(approve|revise|answer|again)$")
+    text: str = Field(default="", max_length=video_tasks.REPLY_TEXT_MAX)
+    # the round the card showed (its messageId): a task that moved on is not answered blindly
+    expected_ref: str = Field(min_length=1, max_length=128)
+    # one per click: the same key again is the same answer resent
+    client_key: str = Field(default="", max_length=64, pattern=r"^[A-Za-z0-9_-]*$")
+
+
+@router.post("/tasks/{chat_id}/reply")
+async def reply_video_task(request: Request, chat_id: str, form: VideoReplyForm, user=Depends(get_verified_user)):
+    """An answer from the task's card (画面小样 go-ahead or changes, a question's answer, another
+    version of the finished video): the chat's next message, the task follows it. Returns the task."""
+    if len(chat_id) > 128:
+        raise HTTPException(404, "这个视频任务不存在")
+    try:
+        return await video_tasks.reply(request, user, chat_id, action=form.action, text=form.text,
+                                       expected_ref=form.expected_ref, client_key=form.client_key)
+    except video_tasks.VideoTaskError as exc:
+        raise _task_error(exc)

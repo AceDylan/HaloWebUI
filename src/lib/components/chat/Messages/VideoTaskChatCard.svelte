@@ -2,6 +2,8 @@
 	/**
 	 * 视频工作台 task on its chat's reply (``video_task``): the workbench's card for this chat,
 	 * read again while the video is being made. The reply under it streams Hermes' own work.
+	 * Answers from the card (画面小样, a question, 再改一版) are taken on the card that stands for
+	 * the task's current round (`cardMessageId`); earlier rounds' cards only show it.
 	 */
 	import { onDestroy, onMount } from 'svelte';
 	import { toast } from 'svelte-sonner';
@@ -10,6 +12,8 @@
 	import VideoTaskCard from '$lib/components/workspace/VideoTaskCard.svelte';
 
 	export let chatId: string;
+	/** The reply this card is on ('' when not known: the card takes answers). */
+	export let messageId = '';
 
 	const POLL_MS = { running: 3000, background: 10000 };
 	const POLL_HIDDEN_MS = 30000;
@@ -52,6 +56,14 @@
 		schedule();
 	};
 
+	const updated = (event: CustomEvent<VideoTask>) => {
+		if (event.detail.chatId !== chatId) return;
+		task = event.detail;
+		schedule();
+	};
+
+	$: interactive = !messageId || !task?.cardMessageId || task.cardMessageId === messageId;
+
 	const onVisibility = () => {
 		if (document.visibilityState === 'visible' && videoTaskLive(task)) load();
 	};
@@ -69,6 +81,6 @@
 
 {#if task}
 	<div class="my-2">
-		<VideoTaskCard {task} where="chat" {stopping} on:stop={stop} />
+		<VideoTaskCard {task} where="chat" {stopping} {interactive} on:stop={stop} on:updated={updated} />
 	</div>
 {/if}

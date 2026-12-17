@@ -288,7 +288,7 @@
 	$: maker = VIDEO_MAKERS.find((m) => m.key === settings.maker) ?? VIDEO_MAKERS[0];
 	$: place = VIDEO_PLACES.find((p) => p.key === settings.place) ?? VIDEO_PLACES[0];
 	$: activeVoiceLabel = settings.voice ? `配音 · ${VIDEO_VOICES.find((v) => v.key === settings.voice)?.label ?? '自动'}` : '不配音';
-	$: launchNodes = videoLaunchNodes({ mv: isMv, original: useOriginal, flow: scriptFlow ?? (flowReadFailed ? { approval: 'user' } : null), maker, place });
+	$: launchNodes = videoLaunchNodes({ mv: isMv, original: useOriginal, flow: scriptFlow ?? (flowReadFailed ? { approval: 'user' } : null), maker, place, sample: settings.sample !== false });
 	// what 开始制作 will do (the read-outs beside it say with what)
 	$: nextStep = isMv
 		? '动画 MV（画风随歌、形式自动）· 跟歌一样长 · 同时记成一个对话'
@@ -956,6 +956,12 @@
 		} finally {
 			stoppingTask = '';
 		}
+		watchTasks();
+	};
+
+	// an answer from a card (画面小样, a question, another version) started the task's next round
+	const taskUpdated = (task: VideoTask) => {
+		tasks = tasks.map((t) => (t.chatId === task.chatId ? task : t));
 		watchTasks();
 	};
 
@@ -1903,7 +1909,7 @@
 
 		{#if tasks.length || taskNotice || focusMissing || (readingTasks && !tasksIndexed)}
 			<DeckPanel kind="video" code="RUN" title="制作任务" tone={liveTasks ? 'run' : null} data-video-tasks>
-				<span slot="meta" class="truncate text-2xs text-gray-500 dark:text-gray-400 max-sm:hidden">可以离开这页，做好后自动进视频库</span>
+				<span slot="meta" class="truncate text-2xs text-gray-500 dark:text-gray-400 max-sm:hidden">可以离开这页；服务器渲染的成片自动进视频库，家里电脑渲染的留在电脑上</span>
 				<div class="dk-panel-body space-y-3">
 					{#if taskNotice}
 						<p role="status" class="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-amber-500/20 bg-amber-500/[0.07] px-3 py-2 text-xs text-amber-900 dark:text-amber-100" data-video-task-read-error>{taskNotice}
@@ -1923,6 +1929,7 @@
 							deleting={deletingTask === task.chatId}
 							on:delete={(event) => removeTask(event.detail)}
 							on:again={(event) => startAgain(event.detail)}
+							on:updated={(event) => taskUpdated(event.detail)}
 						/>
 					{/each}
 					{#if historyTasks.length}
@@ -1943,7 +1950,7 @@
 						<div id="video-task-history" class="space-y-3" hidden={!showTaskHistory}>
 							{#if showTaskHistory}
 								{#each historyTasks.slice(0, historyShown) as task (task.chatId)}
-									<VideoTaskCard {task} where="studio" deleting={deletingTask === task.chatId} on:delete={(event) => removeTask(event.detail)} on:again={(event) => startAgain(event.detail)} />
+									<VideoTaskCard {task} where="studio" deleting={deletingTask === task.chatId} on:delete={(event) => removeTask(event.detail)} on:again={(event) => startAgain(event.detail)} on:updated={(event) => taskUpdated(event.detail)} />
 								{/each}
 								{#if historyTasks.length > historyShown}
 									<button type="button" class="sc-opt" data-video-task-more on:click={() => (historyShown += TASKS_SHOWN)}>查看更多已结束任务（{historyShown}/{historyTasks.length}）</button>
@@ -1998,7 +2005,7 @@
 	<div class="workspace-section space-y-4" data-video-library>
 		<div class="flex flex-wrap items-center justify-between gap-2">
 			<div class="text-lg font-semibold text-gray-900 dark:text-gray-100">视频库</div>
-			<div class="text-xs text-gray-500 dark:text-gray-400">Hermes 对话和 runner 报告交付的视频都会自动收进来</div>
+			<div class="text-xs text-gray-500 dark:text-gray-400">Hermes 对话和 runner 报告交付到服务器的视频会自动收进来；家里电脑渲染的成片留在电脑上（D:\HermesWork\视频），不在这里</div>
 		</div>
 		<div class="workspace-search">
 			<svg class="size-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"
@@ -2095,7 +2102,13 @@
 			<!-- svelte-ignore a11y-media-has-caption -->
 			<video bind:this={player} src={playing.url} poster={videoPoster(playing) || undefined} controls autoplay playsinline class="max-h-[70vh] w-full rounded-xl bg-black" />
 			{#key JSON.stringify([draftOwner, playing.id, playing.fileId])}
-				<VideoReviewNotes owner={draftOwner} video={playing} {player} />
+				<VideoReviewNotes
+					owner={draftOwner}
+					video={playing}
+					{player}
+					task={tasks.find((t) => t.chatId === playing?.chatId) ?? null}
+					on:updated={(event) => taskUpdated(event.detail)}
+				/>
 				{#if $user?.role === 'admin' && playing.chatId}
 					<VideoIdeaPlayback video={playing} />
 				{/if}

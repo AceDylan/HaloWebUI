@@ -2,7 +2,9 @@
  * 视频发射台的流程链: the steps a video started from the workbench really goes through, drawn
  * before it starts (every stop pending) with the same strip as the 协作台 launch pad
  * (teams/deck PipelineStrip). Only what the settings decide is drawn: an MV has no script (it is
- * made from the song and its lyrics), 「你拍板」 is a stop only when the script flow asks the user.
+ * made from the song and its lyrics), 「你拍板」 is a stop only when the script flow asks the user,
+ * 「看小样」 only when the maker is to show its 画面小样 first. The last stop says where the video
+ * ends up: the library for one rendered on the server, the home PC for one rendered there.
  */
 import type { PipeNode } from '$lib/components/teams/deck/deck';
 import { flowName } from '$lib/utils/studio-prep';
@@ -17,9 +19,11 @@ export type VideoLaunchInput = {
 	/** the maker's command key ('' = Hermes itself) and its label */
 	maker: { key: string; label: string };
 	place: { key: string; label: string };
+	/** 画面小样 (default on): the maker stops at its samples for the user's go-ahead */
+	sample?: boolean;
 };
 
-export const videoLaunchNodes = ({ mv, original, flow, maker, place }: VideoLaunchInput): PipeNode[] => {
+export const videoLaunchNodes = ({ mv, original, flow, maker, place, sample = true }: VideoLaunchInput): PipeNode[] => {
 	const nodes: PipeNode[] = [];
 	if (mv) nodes.push({ key: 'brief', label: '歌和歌词', sub: '识别并对齐人声', state: 'pending' });
 	else {
@@ -33,6 +37,7 @@ export const videoLaunchNodes = ({ mv, original, flow, maker, place }: VideoLaun
 		});
 		if (flow?.approval === 'user') nodes.push({ key: 'approve', label: '你拍板', icon: 'approve', state: 'pending' });
 	}
+	if (sample) nodes.push({ key: 'sample', label: '看小样', sub: '你确认画面', icon: 'approve', state: 'pending' });
 	nodes.push({
 		key: 'make',
 		label: '制作',
@@ -41,6 +46,10 @@ export const videoLaunchNodes = ({ mv, original, flow, maker, place }: VideoLaun
 		state: 'pending'
 	});
 	nodes.push({ key: 'render', label: '渲染', sub: place.label, state: 'pending' });
-	nodes.push({ key: 'library', label: '进视频库', icon: 'check', state: 'pending' });
+	nodes.push(
+		place.key === 'pc'
+			? { key: 'library', label: '留在家里电脑', sub: 'D:\\HermesWork\\视频', icon: 'check', state: 'pending' }
+			: { key: 'library', label: '进视频库', icon: 'check', state: 'pending' }
+	);
 	return nodes;
 };

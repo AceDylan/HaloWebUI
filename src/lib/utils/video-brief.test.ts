@@ -229,8 +229,12 @@ describe('normalizeVideoSettings', () => {
 			maker: 'agy',
 			musicFit: 'full',
 			place: 'pc',
-			kind: 'normal'
+			kind: 'normal',
+			// remembered before 画面小样 existed: shown first
+			sample: true
 		});
+		expect(normalizeVideoSettings({ sample: false }).sample).toBe(false);
+		expect(normalizeVideoSettings({ sample: 'no' }).sample).toBe(true);
 		expect(VIDEO_SETTINGS_VERSION).toBe(4);
 		expect(JSON.parse(serializeVideoSettings(DEFAULT_VIDEO_SETTINGS)).v).toBe(4);
 		expect(normalizeVideoSettings({ musicFit: 'trim' }).musicFit).toBe('trim');
@@ -715,6 +719,45 @@ describe('美术规范 and production routes (2026-12-05)', () => {
 			expect(brief).toContain(SPLIT_UNITY);
 			expect(brief).toContain('静态细线');
 			expect(brief).not.toContain('声波条');
+		}
+	});
+});
+
+describe('画面小样 (2026-12-17)', () => {
+	const base = { ...DEFAULT_VIDEO_SETTINGS, idea: '讲讲番茄工作法' };
+	const LINE = '- 画面小样：先给我看——';
+
+	it('is on by default and asks the maker to stop at the samples, right after where to render', () => {
+		expect(DEFAULT_VIDEO_SETTINGS.sample).toBe(true);
+		const brief = buildVideoBrief(base);
+		const lines = brief.split('\n');
+		const at = lines.findIndex((l) => l.startsWith(LINE));
+		expect(lines[at - 1]).toMatch(/^- 生成位置：/);
+		expect(lines[at]).toContain('2–3 张成片关键画面');
+		expect(lines[at]).toContain('技能 video-studio「画面小样」');
+		expect(lines[at]).toContain('我确认后再批量制作');
+		expect(brief.indexOf(LINE)).toBeLessThan(brief.indexOf('## 美术规范'));
+		// the enhancer sizes content, it does not act on the samples
+		expect(videoSettingsText(base)).not.toContain('画面小样');
+	});
+
+	it('an MV shows key frames with its lyrics; off leaves the line out and lets the maker go on', () => {
+		const mv = buildVideoBrief({ ...base, kind: 'mv', music: { name: 'a.mp3', seconds: 90 } });
+		expect(mv).toContain(`${LINE}美术方向定好后先出角色图（图形路线不用）和 2–3 张带歌词的副歌关键画面`);
+		expect(mv).toContain('我确认后再做整首');
+		for (const kind of ['normal', 'mv'] as const) {
+			const off = buildVideoBrief({ ...base, kind, sample: false, music: { name: 'a.mp3', seconds: 90 } });
+			expect(off).not.toContain('画面小样');
+			expect(off).toContain('不停下等确认');
+		}
+	});
+
+	it('still fits a long script, music and many attachments under 8000 characters', () => {
+		const attachments = Array.from({ length: 8 }, (_, i) => ({ name: `参考图-${i}-${'名'.repeat(60)}.png`, kind: 'image' as const }));
+		for (const place of ['pc', 'server'] as const) {
+			const brief = fitVideoBrief({ ...base, place, idea: '幕'.repeat(3600), attachments, music: { name: 'a.mp3', seconds: 200 }, musicFit: 'full' }, 8000);
+			expect(brief.length).toBeLessThanOrEqual(8000);
+			expect(brief).toContain(LINE);
 		}
 	});
 });

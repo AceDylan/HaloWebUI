@@ -170,7 +170,25 @@ export type VideoTask = {
 	endedIn: 'prep' | 'make' | 'runner' | null;
 	/** 「用同样需求再做」: what was asked and its files, for the workbench to start from again. */
 	again?: { idea: string; files: { id: string; name: string; type: string }[] };
+	/** The rounds after the first (an answer, a sample changed, another version): 0 for the first.
+	 * The task reads as its current round (`messageId`); `startedAt` is the task's own start. */
+	round?: number;
+	roundStartedAt?: number;
+	/** The reply in the chat whose card stands for the current round (older ones show it too). */
+	cardMessageId?: string;
+	/** replied: what it waits for — sample (画面小样 to look at), question (a QUESTION), or null. */
+	waiting?: 'sample' | 'question' | null;
+	/** The QUESTION the round ended with (shortened). */
+	question?: string;
+	/** The 画面小样 shown: Windows paths on the home PC (opened there), or pictures here. */
+	samples?: { paths: string[]; images: { url: string; name: string }[] };
+	/** The task shows 画面小样 first: sample (before the go-ahead) or batch (after it); null: no samples. */
+	samplePhase?: 'sample' | 'batch' | null;
 };
+
+/** An answer from a task's card: approve (就按这个做), revise (按意见改小样), answer (回复问题),
+ * again (再改一版, a finished task). */
+export type VideoReplyAction = 'approve' | 'revise' | 'answer' | 'again';
 
 const jsonHeaders = (token: string) => ({ ...headers(token), 'Content-Type': 'application/json' });
 
@@ -241,6 +259,33 @@ export const stopVideoTask = async (token: string, chatId: string, expectedRef: 
 		headers: jsonHeaders(token),
 		body: JSON.stringify({ expected_ref: expectedRef })
 	}).then(parseJsonResponse<VideoTask>);
+
+/** An answer from the task's card: the chat's next message (back to the runner's session when a
+ * runner made the round); the task, now at its next round. 409 when the task moved on or is still
+ * being made. The same `clientKey` again (a resend) gives the task back without a second round. */
+export const replyVideoTask = async (
+	token: string,
+	chatId: string,
+	form: { action: VideoReplyAction; text: string; expectedRef: string; clientKey: string }
+): Promise<VideoTask> => {
+	const send = () =>
+		fetch(`${VIDEO_STUDIO_API_BASE_URL}/tasks/${encodeURIComponent(chatId)}/reply`, {
+			method: 'POST',
+			headers: jsonHeaders(token),
+			body: JSON.stringify({
+				action: form.action,
+				text: form.text,
+				expected_ref: form.expectedRef,
+				client_key: form.clientKey
+			})
+		});
+	// a phone may lose the response while the server goes on: the same key again is the same answer
+	const res = await send().catch(async () => {
+		await new Promise((resolve) => setTimeout(resolve, 1500));
+		return send();
+	});
+	return parseJsonResponse<VideoTask>(res);
+};
 
 /** Still moving: worth reading again. */
 export const videoTaskLive = (task: VideoTask | null | undefined) =>

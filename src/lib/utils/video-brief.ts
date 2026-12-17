@@ -235,6 +235,9 @@ export type VideoBriefOptions = {
 	kind?: VideoKind;
 	/** MP3 做 MV: the lyrics the user pasted ('' = none: they are transcribed). */
 	lyrics?: string;
+	/** 画面小样 (default on): the maker shows its character art and key frames and waits for the
+	 * user's go-ahead before the batch (skill video-studio「画面小样」); off: it makes the whole video. */
+	sample?: boolean;
 };
 
 export type VideoSettings = Omit<
@@ -255,7 +258,8 @@ export const DEFAULT_VIDEO_SETTINGS: VideoSettings = {
 	maker: '',
 	musicFit: 'full',
 	place: 'pc',
-	kind: 'normal'
+	kind: 'normal',
+	sample: true
 };
 
 const pick = <T extends string>(value: unknown, allowed: readonly T[], fallback: T): T =>
@@ -313,7 +317,9 @@ export const normalizeVideoSettings = (value: unknown): VideoSettings => {
 			raw.kind,
 			VIDEO_KINDS.map((k) => k.key),
 			'normal'
-		)
+		),
+		// added 2026-12-17 without a new version: choices remembered before it show the samples
+		sample: typeof raw.sample === 'boolean' ? raw.sample : true
 	};
 };
 
@@ -429,6 +435,17 @@ export const placeLine = (place: VideoPlace) =>
 		? '- 生成位置：服务器（直接在服务器渲染，不用家里电脑）'
 		: '- 生成位置：家里电脑（按技能 video-studio「生成位置」一节，渲染都用 pc-video；成片用 pc-video deliver 留在家里电脑 D:\\HermesWork\\视频\\，回复只写 Windows 路径；家里电脑不在线或 WSL 无响应时自动改在服务器渲染并照常交付，交付时说明实际在哪渲染）';
 
+/** The brief's 画面小样 line (the skill's 「画面小样」 section acts on it); none when the user wants
+ * the whole video straight away. */
+export const sampleLines = (sample: boolean | undefined, mv = false): string[] =>
+	sample === false
+		? []
+		: [
+				mv
+					? '- 画面小样：先给我看——美术方向定好后先出角色图（图形路线不用）和 2–3 张带歌词的副歌关键画面，按技能 video-studio「画面小样」一节交给我并停下等我回复，我确认后再做整首'
+					: '- 画面小样：先给我看——美术方向定好后先出角色图（图形路线不用）和 2–3 张成片关键画面，按技能 video-studio「画面小样」一节交给我并停下等我回复，我确认后再批量制作'
+			];
+
 /** The settings for 提示词增强 to size the content to (it never changes them). */
 export const videoSettingsText = (opts: Omit<VideoBriefOptions, 'idea'>): string => {
 	const lines = requirementLines(opts, false);
@@ -527,7 +544,7 @@ export const buildMvBrief = (opts: VideoBriefOptions, compact = false): string =
 		'',
 		'## 要求',
 		...mvLines(opts.place, frame.key),
-		...artDirectionLines({ forMaker: true, mv: true }),
+		...artDirectionLines({ forMaker: true, mv: true, sample: opts.sample }),
 		music
 			? `- 歌曲：${plainName(music.name)}${music.seconds ? `（${clockLabel(music.seconds)}）` : ''}，随消息附上，原文件路径见消息末尾的附件原文件；成片和这首歌一样长，音乐从 0 秒开始，不换、不加别的配乐`
 			: '- 歌曲：（还没选）',
@@ -538,7 +555,8 @@ export const buildMvBrief = (opts: VideoBriefOptions, compact = false): string =
 		lyrics
 			? `- 歌词：用户已提供（见下面「## 歌词」）${timed ? '，带时间轴，直接用' : `，没有时间轴：先与人声对齐成 LRC 再做，对不上的地方以人声为准（${asrTool(opts.place)}）`}`
 			: `- 歌词：用户没给。先识别歌词并与人声对齐成 LRC（${asrTool(opts.place)}）；听不清、拿不准的词不要猜，列出来交给用户确认后再做整首`,
-		placeLine(opts.place)
+		placeLine(opts.place),
+		...sampleLines(opts.sample, true)
 	];
 	if (attachments.length) {
 		lines.push(
@@ -573,8 +591,9 @@ export const buildVideoBrief = (opts: VideoBriefOptions, compact = false): strin
 		'',
 		'## 要求',
 		...requirementLines(opts, true),
-		...artDirectionLines({ forMaker: true, subtitles: opts.subtitles }),
-		placeLine(opts.place)
+		...artDirectionLines({ forMaker: true, subtitles: opts.subtitles, sample: opts.sample }),
+		placeLine(opts.place),
+		...sampleLines(opts.sample)
 	];
 	if (attachments.length) {
 		const counts = attachmentCounts(attachments);

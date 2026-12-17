@@ -329,9 +329,26 @@ def _status_line(reply: dict) -> tuple[str, Optional[str]]:
 
 
 # A video made on the home PC stays there (pc-video deliver): the reply names it by its Windows
-# path instead of handing a file over, and that counts as the finished video.
-_PC_VIDEO_RE = re.compile(r"[A-Za-z]:\\HermesWork\\视频\\[^\s`'\"<>|*?]+?\.(?:mp4|mov|webm|mkv|m4v)", re.IGNORECASE)
+# path instead of handing a file over, and that counts as the finished video. The 画面小样 the
+# maker shows before the batch (skill video-studio「画面小样」) sit under 视频\小样\ and are not.
+_PC_VIDEO_RE = re.compile(r"[A-Za-z]:\\HermesWork\\视频\\(?!小样\\)[^\s`'\"<>|*?]+?\.(?:mp4|mov|webm|mkv|m4v)",
+                          re.IGNORECASE)
 PC_VIDEOS_MAX = 6
+# 画面小样 left on the home PC: the user opens them there (they are not sent back), so the card
+# lists where they are. Files first; a report that names only the folder gives the folder.
+_PC_SAMPLE_RE = re.compile(r"[A-Za-z]:\\HermesWork\\视频\\小样\\[^\s`'\"<>|*?]+?\.(?:png|jpe?g|webp|gif|mp4|mov|webm|m4v)",
+                           re.IGNORECASE)
+_PC_SAMPLE_DIR_RE = re.compile(r"[A-Za-z]:\\HermesWork\\视频\\小样\\[^\s`'\"<>|*?\\]+")
+# 画面小样 made on the server come back as MEDIA images, which reach the chat as our own files
+_IMAGE_RE = re.compile(r"!\[([^\]\n]*)\]\((/api/v1/files/([A-Za-z0-9_-]{1,128})/content)\)")
+_FILE_REF_RE = re.compile(r"/api/v1/files/([A-Za-z0-9_-]{1,128})/content")
+SAMPLES_MAX = 12
+SAMPLE_WORD = "画面小样"
+QUESTION_MAX_CHARS = 1500
+# A runner's report that only says it paused for its quota: it goes on by itself
+_QUOTA_PAUSE_RE = re.compile(r"状态[:：]\s*quota_blocked")
+_AUTO_ROUND_RE = re.compile(r"(?:-a\d+)+")
+ROUNDS_MAX = 60
 
 
 def _pc_videos(*texts) -> list[str]:
@@ -343,26 +360,168 @@ def _pc_videos(*texts) -> list[str]:
     return found[:PC_VIDEOS_MAX]
 
 
+def _samples(text: str) -> dict:
+    """The 画面小样 a round shows: Windows paths on the home PC, or our own pictures."""
+    text = str(text or "")
+    paths: list[str] = []
+    for path in _PC_SAMPLE_RE.findall(text) or _PC_SAMPLE_DIR_RE.findall(text):
+        path = path.rstrip("。，,.;；:：)）」』")
+        if path not in paths:
+            paths.append(path)
+    images, seen = [], set()
+    for name, url, _file_id in _IMAGE_RE.findall(text):
+        if url not in seen:
+            seen.add(url)
+            images.append({"url": url, "name": _clip(name, 80) or "小样"})
+    return {"paths": paths[:SAMPLES_MAX], "images": images[:SAMPLES_MAX]}
+
+
+def _question(text: str) -> str:
+    """The QUESTION block a report ends with (the runners' way of waiting for an answer)."""
+    from open_webui.utils.hermes_notify import _QUESTION_END_RE, _QUESTION_START_RE
+
+    text = str(text or "")
+    found = list(_QUESTION_START_RE.finditer(text))
+    if not found:
+        return ""
+    question = text[found[-1].end():]
+    end = _QUESTION_END_RE.search(question)
+    question = (question[: end.start()] if end else question).strip()
+    return question[:QUESTION_MAX_CHARS] + ("…" if len(question) > QUESTION_MAX_CHARS else "")
+
+
+def _same_run(run_id: str, other) -> bool:
+    """*other* is the run *run_id*, or the run going on by itself after it (``<id>-a1``: a quota
+    pause resumed, or a claude-type runner's answer round)."""
+    other = str(other or "").strip()
+    if not run_id or not other:
+        return False
+    return other == run_id or (other.startswith(run_id) and bool(_AUTO_ROUND_RE.fullmatch(other[len(run_id):])))
+
+
+def _stamp(message: dict) -> int:
+    try:
+        return int(message.get("timestamp") or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
 def _report_after(messages: dict, reply: dict, run_id: str) -> Optional[dict]:
-    """The runner's report that came back into the chat after the reply that launched it."""
-    since = int(reply.get("timestamp") or 0)
+    """The runner's report that came back into the chat after the reply that launched it: the
+    newest of its run (its own automatic continuations ``-aN`` included), never one of a run
+    another reply launched (the user's answer round, which may be named ``<id>-a1`` too)."""
+    since = _stamp(reply)
+    claimed = {
+        str((m.get("hermes_run") or {}).get("runner_run_id") or "").strip()
+        for m in messages.values()
+        if isinstance(m, dict) and m.get("id") != reply.get("id") and isinstance(m.get("hermes_run"), dict)
+    } - {""}
+    found = None
     for message in messages.values():
         notice = message.get("hermes_notice") if isinstance(message, dict) else None
         if not isinstance(notice, dict) or message.get("role") != "user":
             continue
-        if run_id and notice.get("run_id") != run_id:
+        rid = str(notice.get("run_id") or "").strip()
+        if run_id and (not _same_run(run_id, rid) or (rid != run_id and rid in claimed)):
             continue
-        if int(message.get("timestamp") or 0) < since:
+        if _stamp(message) < since:
             continue
-        child = next((messages.get(c) for c in message.get("childrenIds") or [] if messages.get(c)), None)
-        return {"messageId": (child or message).get("id"), "at": int(message.get("timestamp") or 0),
-                "content": str((child or {}).get("content") or "")}
-    return None
+        if found is not None and _stamp(message) < _stamp(found):
+            continue
+        found = message
+    if found is None:
+        return None
+    child = next((messages.get(c) for c in found.get("childrenIds") or [] if messages.get(c)), None)
+    return {"messageId": (child or found).get("id"), "at": _stamp(found),
+            "content": str((child or {}).get("content") or ""), "runId": str(found["hermes_notice"].get("run_id") or ""),
+            "paused": bool(_QUOTA_PAUSE_RE.search(str(found.get("content") or "")))}
+
+
+def _branch(history: dict, messages: dict) -> set:
+    """The ids on the chat's current branch (what the chat page shows)."""
+    ids, current = set(), history.get("currentId")
+    while current and current not in ids and isinstance(messages.get(current), dict):
+        ids.add(current)
+        current = messages[current].get("parentId")
+    return ids
+
+
+def _continued(messages: dict, reply: dict, run_id: str) -> Optional[dict]:
+    """The reply that went back to this round's runner session: the user's answer (``continued_from``)."""
+    since = _stamp(reply)
+    found = [m for m in messages.values()
+             if isinstance(m, dict) and m.get("role") == "assistant" and m.get("id") != reply.get("id")
+             and _stamp(m) >= since and isinstance(m.get("hermes_run"), dict)
+             and _same_run(run_id, m["hermes_run"].get("continued_from"))]
+    return min(found, key=_stamp) if found else None
+
+
+def _next_turn(messages: dict, reply: dict, branch: set) -> Optional[dict]:
+    """Hermes' reply to what the user said next under this reply."""
+    def pick(ids, role):
+        found = [messages.get(i) for i in ids or []]
+        found = [m for m in found if isinstance(m, dict) and m.get("role") == role
+                 and not (role == "user" and m.get("hermes_notice"))]
+        return next((m for m in found if m.get("id") in branch), found[-1] if found else None)
+
+    said = pick(reply.get("childrenIds"), "user")
+    return pick(said.get("childrenIds"), "assistant") if said else None
+
+
+def _round(meta: dict, messages: dict, reply: dict, made: list[dict], first: bool) -> dict:
+    """One round of the task: Hermes' reply, the runner it launched and that runner's report,
+    the videos it delivered."""
+    run = reply.get("hermes_run") if isinstance(reply.get("hermes_run"), dict) else {}
+    runner = str(run.get("dispatch") or (meta.get("maker") if first else "") or "").strip()
+    run_id = str(run.get("runner_run_id") or "").strip()
+    since = _stamp(reply) * 1000
+    # a later round delivers what came after it (a version filed again keeps its old date, but
+    # the round's own text links the new copy)
+    fresh = made if first else [v for v in made if int(v.get("createdAt") or 0) >= since]
+    replied = reply.get("done") is True
+    launched = replied and bool(run_id or run.get("fast_dispatch") or (runner and runner != "hermes" and not fresh))
+    report = _report_after(messages, reply, run_id) if launched else None
+    text = "\n".join(filter(None, [(report or {}).get("content"), str(reply.get("content") or "")]))
+    if not first:
+        linked = set(_FILE_REF_RE.findall(text))
+        fresh = [v for v in made if v in fresh or v.get("fileId") in linked]
+    return {"reply": reply, "run": run, "runner": runner, "runId": run_id, "launched": launched,
+            "report": report, "text": text, "made": fresh, "pc": _pc_videos((report or {}).get("content"),
+                                                                             reply.get("content"))}
+
+
+def _current_round(meta: dict, history: dict, messages: dict, made: list[dict]) -> tuple[dict, int]:
+    """The round the task is at: from the reply it started with, along the answers the user gave
+    — a runner's session continued (``continued_from``), or for Hermes' own turn the next thing
+    said under a reply that stopped without a video."""
+    origin = meta.get("firstMessageId") or meta.get("messageId")
+    reply = messages.get(meta.get("messageId")) or {}
+    stopped_on = meta.get("stoppedOn") or meta.get("messageId")
+    branch = _branch(history, messages)
+    count, seen = 0, set()
+    while True:
+        current = _round(meta, messages, reply, made, reply.get("id") == origin)
+        seen.add(reply.get("id"))
+        if not reply or count >= ROUNDS_MAX:
+            return current, count
+        later = None
+        if current["launched"]:
+            run_id = current["runId"] or (current["report"] or {}).get("runId") or ""
+            later = _continued(messages, reply, run_id) if run_id else None
+        elif reply.get("done") is True and (
+            (meta.get("stoppedAt") and stopped_on == reply.get("id"))
+            or not (current["made"] or current["pc"])
+        ):
+            later = _next_turn(messages, reply, branch)
+        if not later or later.get("id") in seen:
+            return current, count
+        reply, count = later, count + 1
 
 
 def task_of(chat, user_id: str, videos: Optional[dict[str, list[dict]]] = None) -> Optional[dict]:
     """The task a chat stands for, as the workbench and the chat's card show it; None when the
-    chat is not one."""
+    chat is not one. A task goes on over rounds (a sample shown, the user's answer, another
+    version): it reads as its current round, with every video it made."""
     from open_webui.tasks import list_task_ids_by_chat_id
     from open_webui.utils.hermes_runner_progress import get_runner_progress
     from open_webui.utils.studio_prep import prep_job_in
@@ -372,33 +531,44 @@ def task_of(chat, user_id: str, videos: Optional[dict[str, list[dict]]] = None) 
         return None
     history = (chat.chat or {}).get("history") or {}
     messages = history.get("messages") if isinstance(history.get("messages"), dict) else {}
-    reply = messages.get(meta.get("messageId")) or {}
-    asked = messages.get(reply.get("parentId") or "") or {}
-    run = reply.get("hermes_run") if isinstance(reply.get("hermes_run"), dict) else {}
-    runner = str(run.get("dispatch") or meta.get("maker") or "").strip()
-    runner_run_id = str(run.get("runner_run_id") or "").strip()
     if videos is None:
         videos = _videos_by_chat(user_id, [chat.id])
     made = videos.get(chat.id, [])
+    start = messages.get(meta.get("firstMessageId") or meta.get("messageId")) or {}
+    # 「用同样需求再做」 always takes the first round: what was asked and its files
+    first_asked = messages.get(start.get("parentId") or "") or {}
+    current, rounds = _current_round(meta, history, messages, made)
+    if meta.get("firstMessageId") and meta.get("firstMessageId") != meta.get("messageId"):
+        rounds += 1  # rounds before the one a reply from the workbench started (at least one)
+    reply = current["reply"]
+    asked = messages.get(reply.get("parentId") or "") or {}
+    run, runner, runner_run_id = current["run"], current["runner"], current["runId"]
+    launched, report = current["launched"], current["report"]
+    if report and report["paused"]:
+        report = None  # paused for its quota: it goes on by itself
     working = bool(list_task_ids_by_chat_id(chat.id, blocks_completion_only=True))
     replied = reply.get("done") is True
     now_line, prep = _status_line(reply)
     steps, last_tool = _last_tool(reply.get("content"))
-    launched = replied and bool(runner_run_id or run.get("fast_dispatch")
-                                or (runner and runner != "hermes" and not made))
-    report = _report_after(messages, reply, runner_run_id) if launched else None
     progress = get_runner_progress(runner_run_id) if launched and not report else None
     error = reply.get("error")
     error = str(error.get("content") or "") if isinstance(error, dict) else ("出错了" if error else "")
+    marked = [m for m in messages.values() if isinstance(m, dict) and m.get("video_task") is True
+              and _stamp(m) <= max(_stamp(reply), _stamp(start))]
+    round_started = _stamp(reply) or None
 
     task: dict[str, Any] = {
         "id": chat.id,
         "chatId": chat.id,
         "messageId": reply.get("id") or meta.get("messageId"),
+        # the reply whose card in the chat stands for this round (the newest one marked)
+        "cardMessageId": (max(marked, key=_stamp).get("id") if marked else start.get("id")),
         "title": chat.title or "视频任务",
         "maker": runner if runner and runner != "hermes" else "Hermes",
         "ideaNote": meta.get("ideaNote"),
         "startedAt": int(meta.get("startedAt") or chat.created_at or 0),
+        "round": rounds,
+        "roundStartedAt": round_started if rounds else int(meta.get("startedAt") or chat.created_at or 0),
         "endedAt": None,
         # before the turn's first status the brief still carries the enhancement's number
         "prep": prep or ("running" if not replied and prep_job_in(asked.get("content")) else None),
@@ -410,22 +580,30 @@ def task_of(chat, user_id: str, videos: Optional[dict[str, list[dict]]] = None) 
         "error": "",
         # where a stopped or failed task ended: prep (增强需求), make (Hermes' turn), runner
         "endedIn": None,
+        # replied: what it waits for — sample (画面小样 to look at), question (a QUESTION), or None
+        "waiting": None,
+        "question": "",
+        "samples": {"paths": [], "images": []},
+        # the task shows 画面小样 before the batch: sample (before the go-ahead), batch (after it)
+        "samplePhase": None,
     }
-    # 「用同样需求再做」: what was asked and the files it came with, put back in the workbench.
-    # Tasks from before the idea was kept fall back to the title (the idea's first line).
     task["again"] = {
         "idea": str(meta.get("idea") or "").strip() or ((chat.title or "").rstrip("…")),
         "files": [
             {"id": f["id"], "name": str(f.get("name") or "")[:200], "type": f.get("type") or "file"}
-            for f in (asked.get("files") or [])
+            for f in (first_asked.get("files") or [])
             if isinstance(f, dict) and isinstance(f.get("id"), str)
             and re.fullmatch(r"[A-Za-z0-9_-]{1,128}", f["id"])
         ],
     }
+    sampled = (SAMPLE_WORD + "：先给我看") in str(first_asked.get("content") or "") or meta.get("phase") in ("sample", "batch")
+    if sampled or SAMPLE_WORD in current["text"]:
+        task["samplePhase"] = meta.get("phase") or "sample"
     where = "prep" if task["prep"] == "running" else "make"
     # A successful stop also posts a normal-looking runner receipt. A receipt or
-    # already-filed version is not evidence that the stopped job finished.
-    if meta.get("stoppedAt"):
+    # already-filed version is not evidence that the stopped job finished. A stop holds for
+    # the round it stopped (tasks from before rounds: the first).
+    if meta.get("stoppedAt") and (meta.get("stoppedOn") or meta.get("messageId")) == reply.get("id"):
         task.update(state="stopped", now="已停止", endedAt=int(meta["stoppedAt"]),
                     endedIn="runner" if launched else where)
         return task
@@ -460,14 +638,27 @@ def task_of(chat, user_id: str, videos: Optional[dict[str, list[dict]]] = None) 
         task["stopRef"] = inbox_stop_ref(task, user_id)
         return task
     task["endedAt"] = (report or {}).get("at") or int(reply.get("completedAt") or 0) or None
-    pc = [] if made else _pc_videos((report or {}).get("content"), reply.get("content"))
-    if made:
-        task.update(state="done", now=f"成片 {len(made)} 个，已进视频库")
+    fresh = current["made"]
+    pc = [] if fresh else current["pc"]
+    if fresh:
+        task.update(state="done", now=f"成片 {len(fresh)} 个，已进视频库")
     elif pc:
         task.update(state="done", pcVideos=pc,
                     now=f"成片在家里电脑：{pc[0]}" + (f" 等 {len(pc)} 个" if len(pc) > 1 else ""))
     else:
-        task.update(state="replied", now="已回复，但还没有成片：打开对话看看（可能在等你确认）")
+        said = (report or {}).get("content") if launched else str(reply.get("content") or "")
+        question = _question(said)
+        samples = _samples(said)
+        task.update(state="replied", question=question)
+        if samples["paths"] or (SAMPLE_WORD in str(said or "") and (question or samples["images"])):
+            task.update(waiting="sample", samples=samples, samplePhase="sample",
+                        now="画面小样做好了：看看画面，满意就按这个做，或写下修改意见")
+        elif question:
+            task.update(waiting="question", now=_clip(f"在等你回复：{question}"))
+        else:
+            task["now"] = "已回复，但还没有成片：打开对话看看（可能在等你确认）"
+    if task["state"] == "done" and task["samplePhase"]:
+        task["samplePhase"] = "batch"
     return task
 
 
@@ -564,8 +755,146 @@ async def stop(request, user, chat_id: str, *, expected_ref: Optional[str] = Non
             raise VideoTaskError(409, "视频任务已进入新的执行阶段，请刷新")
     chat = Chats.get_chat_by_id_and_user_id(chat_id, user.id)
     meta = dict(((chat.meta or {}) if chat else {}).get(TASK_META_KEY) or {})
-    if expected_ref is not None and meta.get("messageId") != task.get("messageId"):
-        raise VideoTaskError(409, "任务已变化，请刷新后查看")
+    if expected_ref is not None:
+        # the round may have moved on (an answer, another version) while the stop waited
+        latest = get_task(user.id, chat_id) if chat else None
+        if (latest or {}).get("messageId") != task.get("messageId"):
+            raise VideoTaskError(409, "任务已变化，请刷新后查看")
     if meta:
-        Chats.set_chat_meta_value_by_id(chat_id, TASK_META_KEY, {**meta, "stoppedAt": int(time.time())})
+        # the stop holds for this round only: a later answer goes on as a new round
+        Chats.set_chat_meta_value_by_id(chat_id, TASK_META_KEY, {**meta, "stoppedAt": int(time.time()),
+                                                                  "stoppedOn": task.get("messageId")})
     return get_task(user.id, chat_id) or task
+
+
+# ---- answering a task ---------------------------------------------------------------------------
+
+REPLY_ACTIONS = ("approve", "revise", "answer", "again")
+REPLY_TEXT_MAX = 4000
+REPLY_KEYS_KEPT = 8
+# what each answer is for: the state (and for a sample, what it waits for) it answers
+_REPLY_STATES = {"approve": ("replied",), "revise": ("replied",), "answer": ("replied",), "again": ("done",)}
+# the stage the task is in after the answer (the card's 看小样 step)
+_REPLY_PHASE = {"approve": "batch", "revise": "sample", "again": "batch"}
+# one answer at a time per chat in this process (the chat's own busy check covers the rest)
+_REPLYING: dict[tuple[asyncio.AbstractEventLoop, str], asyncio.Lock] = {}
+
+
+def reply_prompt(action: str, text: str) -> str:
+    """What the maker is told for an answer from the task's card."""
+    text = str(text or "").strip()
+    if action not in REPLY_ACTIONS:
+        raise VideoTaskError(422, "不认识的回复方式")
+    if len(text) > REPLY_TEXT_MAX:
+        raise VideoTaskError(422, f"回复太长了，请控制在 {REPLY_TEXT_MAX} 字以内")
+    if action == "approve":
+        return "画面小样可以，就按这个方向批量制作，做完整片并交付。" + (f"\n补充要求：{text}" if text else "")
+    if not text:
+        raise VideoTaskError(422, {"revise": "写下小样要怎么改", "again": "写下这一版要怎么改"}.get(action, "回复不能为空"))
+    if action == "revise":
+        return f"小样修改意见：{text}\n按意见改小样，改好再给我看一次，先不要批量制作。"
+    if action == "again":
+        return f"成片修改意见：{text}\n在原来的工程上改，改好重新交付一版，不用再出小样。"
+    return text
+
+
+def _continue_options(chat, task: dict) -> Optional[dict]:
+    """``hermes_options`` that take the answer back to the round's runner session (as the chat
+    page's 「接着上次」 does); None for a round Hermes made itself."""
+    from open_webui.utils.hermes_agent import HERMES_DISPATCH_COMMANDS, HERMES_RUNNER_RUN_ID_RE
+
+    meta = (chat.meta or {}).get(TASK_META_KEY) or {}
+    messages = ((chat.chat or {}).get("history") or {}).get("messages") or {}
+    current, _count = _current_round(meta, (chat.chat or {}).get("history") or {}, messages, task.get("videos") or [])
+    runner = current["runner"].lower()
+    if runner not in HERMES_DISPATCH_COMMANDS or not current["launched"]:
+        return None
+    for run_id in ((current["report"] or {}).get("runId"), current["runId"]):
+        if run_id and HERMES_RUNNER_RUN_ID_RE.match(run_id):
+            return {"dispatch": runner, "continue_run": run_id}
+    return None
+
+
+def continue_options_for_chat(chat) -> Optional[dict]:
+    """For a reply from elsewhere (Telegram) to a video task's chat: the runner session the task's
+    current round is waiting in, else None (not a task, or nothing to go back to)."""
+    if chat is None or not isinstance((getattr(chat, "meta", None) or {}).get(TASK_META_KEY), dict):
+        return None
+    task = task_of(chat, chat.user_id)
+    if not task or task["state"] not in ("replied", "done"):
+        return None
+    # only right after the round's report, as the chat page goes back to a run
+    history = (chat.chat or {}).get("history") or {}
+    meta = (chat.meta or {}).get(TASK_META_KEY) or {}
+    current, _count = _current_round(meta, history, history.get("messages") or {}, task.get("videos") or [])
+    if not current["report"] or current["report"]["messageId"] != history.get("currentId"):
+        return None
+    return _continue_options(chat, task)
+
+
+async def reply(request, user, chat_id: str, *, action: str, text: str = "", expected_ref: str,
+                client_key: str = "") -> dict:
+    """An answer from the task's card: the go-ahead for the 画面小样 (approve), what to change in
+    them (revise), an answer to the maker's question (answer), or what to change in the finished
+    video (again). The answer goes into the chat as the user's next message — back to the
+    runner's own session when a runner made the round — and the task follows it."""
+    from open_webui.utils.hermes_notify import HermesNotifyError, start_follow_up_turn
+
+    prompt = reply_prompt(action, text)
+    loop = asyncio.get_running_loop()
+    lock = _REPLYING.setdefault((loop, chat_id), asyncio.Lock())
+    async with lock:
+        chat = Chats.get_chat_by_id_and_user_id(chat_id, user.id)
+        task = task_of(chat, user.id) if chat is not None else None
+        if task is None:
+            raise VideoTaskError(404, "这个视频任务不存在")
+        meta = dict((chat.meta or {}).get(TASK_META_KEY) or {})
+        key = _digest([user.id, chat_id, client_key]) if client_key else ""
+        if key and key in (meta.get("replyKeys") or []):
+            return task  # the same answer resent (a phone lost the response): already on its way
+        if task["state"] in ("running", "background"):
+            raise VideoTaskError(409, "还在制作，等这一轮做完再回复")
+        if expected_ref != task["messageId"]:
+            raise VideoTaskError(409, "任务已变化，请刷新")
+        if task["state"] not in _REPLY_STATES[action]:
+            raise VideoTaskError(409, "成片还没做好，不能再改一版" if action == "again"
+                                 else "任务现在没有在等你回复，请刷新")
+        options = _continue_options(chat, task)
+
+        def persisted(_user_message_id: str, reply_id: str) -> None:
+            fresh = Chats.get_chat_by_id_and_user_id(chat_id, user.id)
+            latest = dict(((fresh.meta or {}) if fresh else {}).get(TASK_META_KEY) or meta)
+            latest.pop("stoppedAt", None)
+            latest.pop("stoppedOn", None)
+            latest.update({
+                "firstMessageId": latest.get("firstMessageId") or latest.get("messageId"),
+                "messageId": reply_id,
+                "replyKeys": ([*(latest.get("replyKeys") or []), key] if key
+                              else list(latest.get("replyKeys") or []))[-REPLY_KEYS_KEPT:],
+            })
+            phase = _REPLY_PHASE.get(action)
+            if phase and (action != "again" or task.get("samplePhase")):
+                latest["phase"] = phase
+            Chats.set_chat_meta_value_by_id(chat_id, TASK_META_KEY, latest)
+            started.append(reply_id)
+
+        started: list[str] = []
+        try:
+            await start_follow_up_turn(request, chat_id=chat_id, prompt=prompt, source="video-studio",
+                                       hermes_options=options, reply_fields={"video_task": True},
+                                       on_persisted=persisted)
+        except HermesNotifyError as exc:
+            detail = {409: "这个对话还在回答上一条，等它答完再回复",
+                      422: "这个对话没有可以接着回答的模型，请到对话里发"}.get(exc.status_code, exc.detail)
+            raise VideoTaskError(exc.status_code, detail) from exc
+        except Exception as exc:  # noqa: BLE001 — the answer stays in the chat, with what went wrong
+            if not started:
+                raise
+            detail = getattr(exc, "detail", None) or "Hermes 没能开始，请稍后再试"
+            log.warning("video studio: the answer turn of chat %s did not start: %s", chat_id, exc)
+            Chats.upsert_message_to_chat_by_id_and_message_id(
+                chat_id, started[0], {"done": True, "completedAt": int(time.time()), "error": {"content": str(detail)}},
+                set_current=False,
+            )
+        return get_task(user.id, chat_id) or task
+

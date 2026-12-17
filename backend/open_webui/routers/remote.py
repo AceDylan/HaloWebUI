@@ -113,9 +113,16 @@ async def chat_reply(request: Request, chat_id: str, form: ChatReplyForm,
             return out
         if form.approval and choice is not None:
             raise HTTPException(status_code=409, detail="这次命令审批已经结束了（已处理或超时自动拒绝）。要接着做，直接回复说要做什么。")
+        # a video task waiting in a runner's session (its 画面小样 or a QUESTION): the answer goes
+        # back to that session, as the page's 「接着上次」 does (Hermes' gateway does not do it for
+        # turns from HaloWebUI), and the task follows it
+        from open_webui.utils.video_tasks import continue_options_for_chat
+
+        options = continue_options_for_chat(chat)
+        video = {"hermes_options": options, "reply_fields": {"video_task": True}} if options else {}
         try:
             started = await start_follow_up_turn(request, chat_id=chat_id, prompt=text,
-                                                 source=form.platform[:32], answered_elsewhere=True)
+                                                 source=form.platform[:32], answered_elsewhere=True, **video)
         except HermesNotifyError as exc:
             if exc.status_code == 409:
                 # still answering: the reply joins that run, as the page's 「补充」 does

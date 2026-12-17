@@ -23,6 +23,14 @@ export const VIDEO_CHIP: Record<VideoTask['state'], string> = {
 	stopped: 'stopped'
 };
 
+/** The state as the card names it: a reply that waits for the user says what for. */
+export const videoStateLabel = (task: Pick<VideoTask, 'state' | 'waiting'>): string =>
+	task.state === 'replied' && task.waiting === 'sample'
+		? '等你看小样'
+		: task.state === 'replied' && task.waiting === 'question'
+			? '等你回复'
+			: VIDEO_STATE_LABEL[task.state];
+
 export const videoLive = (task: Pick<VideoTask, 'state'>) => task.state === 'running' || task.state === 'background';
 
 /** Made by a runner (codex, reclaude …) rather than by Hermes itself. */
@@ -50,6 +58,7 @@ const stageKey = (task: VideoTask): string => {
  * ended; a reply without a video has not reached the video.
  */
 export const videoSteps = (task: VideoTask): RunStep[] => {
+	if (task.samplePhase || task.waiting === 'sample') return sampleSteps(task);
 	const runner = viaRunner(task);
 	const list: Omit<RunStep, 'state'>[] = [
 		...(task.prep || task.endedIn === 'prep' ? [{ key: 'prep', label: '增强需求' }] : []),
@@ -78,3 +87,36 @@ export const videoTone = (task: Pick<VideoTask, 'state'>): RunTone =>
 				: task.state === 'failed'
 					? 'attention'
 					: 'paused';
+
+/**
+ * A task that shows its 画面小样 first: 增强需求 → 交给 X → X 出小样 → 看小样 (you) → X 制作 → 成片.
+ * Before the go-ahead it is at 出小样 (or 看小样 while the samples wait for you); after it, at 制作.
+ */
+const sampleSteps = (task: VideoTask): RunStep[] => {
+	const runner = viaRunner(task);
+	const list: Omit<RunStep, 'state'>[] = [
+		...(task.prep || task.endedIn === 'prep' ? [{ key: 'prep', label: '增强需求' }] : []),
+		...(runner ? [{ key: 'hand', label: `交给 ${task.maker}` }] : []),
+		{ key: 'sample', label: `${task.maker} 出小样` },
+		{ key: 'look', label: '看小样' },
+		{ key: 'make', label: `${task.maker} 制作` },
+		{ key: 'video', label: task.pcVideos?.length ? '成片在家里电脑' : '成片入库' }
+	];
+	if (task.state === 'done') return list.map((step) => ({ ...step, state: 'done' }));
+	const batch = task.samplePhase === 'batch' && task.waiting !== 'sample';
+	const making = batch ? 'make' : 'sample';
+	let stage: string;
+	let here: RunStep['state'] = 'active';
+	if (task.state === 'running' && task.prep === 'running') stage = 'prep';
+	else if (task.state === 'running' && runner && !batch && !task.round) stage = 'hand';
+	else if (task.state === 'running' || task.state === 'background') stage = making;
+	else if (task.state === 'replied') {
+		stage = task.waiting === 'sample' ? 'look' : task.waiting === 'question' ? making : 'video';
+		if (!task.waiting) here = 'pending';
+	} else {
+		stage = task.endedIn === 'prep' ? 'prep' : making;
+		here = task.state === 'failed' ? 'failed' : 'stopped';
+	}
+	const at = Math.max(0, list.findIndex((step) => step.key === stage));
+	return list.map((step, i) => ({ ...step, state: i < at ? 'done' : i > at ? 'pending' : here }));
+};

@@ -491,7 +491,8 @@ def _collect_history(user_id, since, now, history, claim, attention, ended):
                     "source": "web",
                     "title": task.get("title") or "视频任务",
                     "status": "waiting",
-                    "status_label": "已回复 · 待确认",
+                    "status_label": {"sample": "等你看小样", "question": "等你回复"}.get(
+                        task.get("waiting") or "", "已回复 · 待确认"),
                     "summary": _clip(task.get("now") or "已回复但尚未出成片，可能需要确认"),
                     "href": f"/c/{cid}",
                     "chat_id": cid,

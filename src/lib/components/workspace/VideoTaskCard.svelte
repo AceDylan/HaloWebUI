@@ -5,9 +5,12 @@
 	 * and for how long, the way to stop it, and the video once it is made. The same card stands in
 	 * the workbench's list (`where="studio"`: it leads to the chat, and plays the video) and on the
 	 * chat's reply (`where="chat"`: it leads back to the workbench; the reply below shows the video).
+	 * A task that waits for the user (its 画面小样, a question) or is finished takes the answer here
+	 * (VideoTaskReply); `interactive` is off on a chat's older cards of the same task.
 	 */
 	import { user } from '$lib/stores';
 	import VideoIdeaResult from './VideoIdeaResult.svelte';
+	import VideoTaskReply from './VideoTaskReply.svelte';
 	import { createEventDispatcher } from 'svelte';
 
 	import '$lib/components/teams/teams.css';
@@ -18,7 +21,7 @@
 	import { elapsed, now } from '$lib/components/teams/clock';
 	import RunConsole from '$lib/components/starcore/RunConsole.svelte';
 	import { currentStep, shortId, type TelemetryItem } from '$lib/components/starcore/run-model';
-	import { VIDEO_CHIP, VIDEO_STATE_LABEL, videoLive, videoSteps, videoTone } from './video-task';
+	import { VIDEO_CHIP, videoLive, videoStateLabel, videoSteps, videoTone } from './video-task';
 
 	export let task: VideoTask;
 	export let where: 'studio' | 'chat' = 'studio';
@@ -26,8 +29,10 @@
 	export let deleting = false;
 	/** Opened from the chat's card: shown with a ring until the next look elsewhere. */
 	export let highlight = false;
+	/** Takes answers (画面小样, a question, 再改一版); off on a chat's older cards of the same task. */
+	export let interactive = true;
 
-	const dispatch = createEventDispatcher<{ stop: VideoTask; delete: VideoTask; again: VideoTask }>();
+	const dispatch = createEventDispatcher<{ stop: VideoTask; delete: VideoTask; again: VideoTask; updated: VideoTask }>();
 
 	// a failed or stopped task can start over from what was asked (no resume: a fresh task)
 	$: canAgain = (task.state === 'failed' || task.state === 'stopped') && !!task.again?.idea?.trim();
@@ -36,12 +41,15 @@
 	$: steps = videoSteps(task);
 	$: tone = videoTone(task);
 	$: runnerSince = task.runner?.startedAt ?? null;
-	// a task is not picked up again later (no retry or resume): its own start and end are its time
-	$: spent = live && task.startedAt ? $now - task.startedAt : null;
-	$: took = !live && task.startedAt && task.endedAt && task.endedAt > task.startedAt ? task.endedAt - task.startedAt : null;
+	$: stateLabel = videoStateLabel(task);
+	// the current round's own start and end are its time (an answer starts a round of its own)
+	$: since = task.roundStartedAt || task.startedAt;
+	$: spent = live && since ? $now - since : null;
+	$: took = !live && since && task.endedAt && task.endedAt > since ? task.endedAt - since : null;
 	$: facts = [
 		'视频',
 		task.maker,
+		task.round ? `第 ${task.round + 1} 轮` : '',
 		task.steps ? `${task.steps} 步` : '',
 		task.state === 'background' && task.runner?.step ? `${task.maker} 第 ${task.runner.step} 步` : '',
 		task.state === 'background' && runnerSince ? `后台已 ${elapsed($now - runnerSince)}` : ''
@@ -50,7 +58,7 @@
 		{
 			key: 'stage',
 			label: '阶段',
-			value: live ? (currentStep(steps)?.label ?? VIDEO_STATE_LABEL[task.state]) : VIDEO_STATE_LABEL[task.state],
+			value: live ? (currentStep(steps)?.label ?? stateLabel) : stateLabel,
 			lamp: tone,
 			tone: tone === 'attention' ? 'attention' : tone === 'paused' ? 'paused' : 'hue'
 		},
@@ -98,7 +106,7 @@
 		railLabel="视频任务的进度"
 		stageAttrs={{ 'aria-label': '视频任务的进度' }}
 	>
-		<span slot="status"><StatusChip status={VIDEO_CHIP[task.state]} label={VIDEO_STATE_LABEL[task.state]} size="sm" /></span>
+		<span slot="status"><StatusChip status={VIDEO_CHIP[task.state]} label={stateLabel} size="sm" /></span>
 		<div slot="facts" class="mt-0.5 truncate text-2xs text-gray-500 dark:text-gray-400" data-video-task-facts>
 			{facts.join(' · ')}
 		</div>
@@ -222,6 +230,9 @@
 						</div>
 					{/each}
 				</div>
+			{/if}
+			{#if interactive}
+				<VideoTaskReply {task} on:updated={(event) => dispatch('updated', event.detail)} />
 			{/if}
 		</svelte:fragment>
 	</RunConsole>

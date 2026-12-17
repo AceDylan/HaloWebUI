@@ -136,6 +136,30 @@
 	{/if}
 
 	<div class="vp-row">
+		<span class="vp-label">小样</span>
+		<div class="vp-opts" role="group" aria-label="画面小样">
+			<button
+				type="button"
+				class={settings.sample !== false ? chipOn : chip}
+				aria-pressed={settings.sample !== false}
+				title={mv
+					? '先出角色图和几张带歌词的关键画面给你看，你说可以再做整首'
+					: '先出角色图和几张关键画面给你看，你说可以再批量制作'}
+				on:click={() => set({ sample: true })}
+				data-video-sample="on">先给我看</button
+			>
+			<button
+				type="button"
+				class={settings.sample === false ? chipOn : chip}
+				aria-pressed={settings.sample === false}
+				title="不停下等你确认，直接做完整片"
+				on:click={() => set({ sample: false })}
+				data-video-sample="off">直接做完</button
+			>
+		</div>
+	</div>
+
+	<div class="vp-row">
 		<span class="vp-label">制作</span>
 		<div class="vp-opts">
 			<select

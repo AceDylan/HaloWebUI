@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { VideoTask } from '$lib/apis/video-studio';
-import { videoLive, videoSteps, videoTone } from './video-task';
+import { videoLive, videoStateLabel, videoSteps, videoTone } from './video-task';
 
 const task = (over: Partial<VideoTask> = {}): VideoTask => ({
 	id: 'v1',
@@ -67,5 +67,52 @@ describe('videoTone / videoLive', () => {
 		expect(
 			(['running', 'done', 'replied', 'failed', 'stopped'] as const).map((state) => videoTone(task({ state })))
 		).toEqual(['moving', 'done', 'waiting', 'attention', 'paused']);
+	});
+});
+
+describe('画面小样 steps and labels', () => {
+	it('a runner shows its samples, waits for you, then makes the whole video', () => {
+		const at = (over: Partial<VideoTask>) =>
+			states(task({ maker: 'codex', samplePhase: 'sample', ...over }));
+		expect(at({ state: 'running' })).toEqual([
+			'hand:active',
+			'sample:pending',
+			'look:pending',
+			'make:pending',
+			'video:pending'
+		]);
+		expect(at({ state: 'background' })).toEqual(['hand:done', 'sample:active', 'look:pending', 'make:pending', 'video:pending']);
+		expect(at({ state: 'replied', waiting: 'sample' })).toEqual([
+			'hand:done',
+			'sample:done',
+			'look:active',
+			'make:pending',
+			'video:pending'
+		]);
+		expect(at({ state: 'background', samplePhase: 'batch', round: 1 })).toEqual([
+			'hand:done',
+			'sample:done',
+			'look:done',
+			'make:active',
+			'video:pending'
+		]);
+		// changes asked for: the samples again
+		expect(at({ state: 'background', round: 1 })[1]).toBe('sample:active');
+		expect(at({ state: 'done', samplePhase: 'batch' }).every((s) => s.endsWith(':done'))).toBe(true);
+		expect(at({ state: 'stopped', samplePhase: 'batch', endedIn: 'runner' })[3]).toBe('make:stopped');
+	});
+
+	it('Hermes making it itself has no hand-over step; the label says what the reply waits for', () => {
+		expect(videoSteps(task({ samplePhase: 'sample' })).map((s) => s.label)).toEqual([
+			'Hermes 出小样',
+			'看小样',
+			'Hermes 制作',
+			'成片入库'
+		]);
+		expect(videoStateLabel(task({ state: 'replied', waiting: 'sample' }))).toBe('等你看小样');
+		expect(videoStateLabel(task({ state: 'replied', waiting: 'question' }))).toBe('等你回复');
+		expect(videoStateLabel(task({ state: 'replied' }))).toBe('已回复');
+		// a task without samples keeps its old steps
+		expect(states(task({ state: 'replied' }))).toEqual(['make:done', 'video:pending']);
 	});
 });

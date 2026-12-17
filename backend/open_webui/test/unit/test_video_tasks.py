@@ -771,3 +771,307 @@ def test_paginated_task_archive_owner_and_stable_ties():
         cursor = data["next"]
     assert cursor is None and ids == sorted((chat.id for chat in made), reverse=True)
     assert client.get(url, params={"before": "not-a-cursor"}).status_code == 400
+
+
+# ---- rounds: 画面小样, answers, another version -------------------------------------------------
+
+SAMPLE_REPORT = (
+    "✅ officlaude 运行完成\n\n画面小样做好了，美术方向：暖色水彩。\n"
+    "- 角色图：`D:\\HermesWork\\视频\\小样\\20261217-1200-番茄\\01-角色.png`\n"
+    "- 关键画面：D:\\HermesWork\\视频\\小样\\20261217-1200-番茄\\02-开场.png\n"
+    "- 预览：D:\\HermesWork\\视频\\小样\\20261217-1200-番茄\\03-预览.mp4\n\n"
+    "QUESTION: 这个方向可以吗？可以就回「就按这个做」，不行说说要怎么改。\n\n---\n**Obsidian 归档** 略"
+)
+PC_DONE = "成片在家里电脑：`D:\\HermesWork\\视频\\20261217-1300-番茄.mp4`"
+
+
+def _add(chat_id: str, message: dict, *, current: bool = True):
+    """A message added the way the chat page adds one: under its parent, the branch's new tip."""
+    message = {"childrenIds": [], "content": "", "timestamp": int(time.time()), **message}
+    parent = message.get("parentId")
+    if parent:
+        kids = Chats.get_chat_by_id(chat_id).chat["history"]["messages"][parent].get("childrenIds") or []
+        Chats.upsert_message_to_chat_by_id_and_message_id(
+            chat_id, parent, {"childrenIds": [*kids, message["id"]]}, set_current=False)
+    Chats.upsert_message_to_chat_by_id_and_message_id(chat_id, message["id"], message, set_current=current)
+
+
+def _report(chat_id: str, run_id: str, content: str, *, parent: str, at: int, key: str, status: str = "success"):
+    _add(chat_id, {"id": f"{key}-n", "parentId": parent, "role": "user", "timestamp": at,
+                   "content": f"[后台任务完成通知] officlaude 运行 {run_id} 已结束，状态：{status}",
+                   "hermes_notice": {"source": "officlaude-runner", "run_id": run_id}})
+    _add(chat_id, {"id": f"{key}-r", "parentId": f"{key}-n", "role": "assistant", "timestamp": at,
+                   "content": content, "done": True})
+
+
+def _answer_round(chat_id: str, key: str, *, parent: str, at: int, run: dict | None = None, done: bool = True, **extra):
+    _add(chat_id, {"id": f"{key}-u", "parentId": parent, "role": "user", "timestamp": at, "content": "回答"})
+    _add(chat_id, {"id": key, "parentId": f"{key}-u", "role": "assistant", "timestamp": at, "done": done,
+                   "model": "hermes.hermes-agent", **({"hermes_run": run} if run else {}), **extra})
+
+
+def _runner_task(user_id: str, run_id: str = "20261217-120000-aaaaaaaa", *, at: int | None = None, **kw):
+    at = at or int(time.time()) - 600
+    chat = _task_chat(user_id, {"done": True, "completedAt": at, "timestamp": at, "model": "hermes.hermes-agent",
+                                "hermes_run": {"dispatch": "officlaude", "runner_run_id": run_id, "fast_dispatch": True}},
+                      meta={"maker": "officlaude", "startedAt": at}, **kw)
+    return chat, at
+
+
+def test_a_sample_report_waits_for_the_user_and_its_pc_paths_are_not_a_video():
+    run = "20261217-120000-aaaaaaaa"
+    chat, at = _runner_task("vt-sample", run)
+    _report(chat.id, run, SAMPLE_REPORT, parent="r1", at=at + 60, key="s1")
+    task = video_tasks.get_task("vt-sample", chat.id)
+    assert task["state"] == "replied" and task["waiting"] == "sample" and task["pcVideos"] == []
+    assert task["samples"]["paths"] == [
+        "D:\\HermesWork\\视频\\小样\\20261217-1200-番茄\\01-角色.png",
+        "D:\\HermesWork\\视频\\小样\\20261217-1200-番茄\\02-开场.png",
+        "D:\\HermesWork\\视频\\小样\\20261217-1200-番茄\\03-预览.mp4",
+    ]
+    assert task["question"].startswith("这个方向可以吗") and "Obsidian" not in task["question"]
+    assert task["samplePhase"] == "sample" and task["messageId"] == "r1"
+
+
+def test_server_samples_are_pictures_and_a_plain_question_waits_for_an_answer():
+    run = "20261217-120100-bbbbbbbb"
+    chat, at = _runner_task("vt-sample-img", run)
+    _report(chat.id, run, "画面小样（服务器）：\n![01-角色](/api/v1/files/smp-1/content)\n![02-开场](/api/v1/files/smp-2/content)\n"
+            "QUESTION: 可以吗？", parent="r1", at=at + 60, key="s1")
+    task = video_tasks.get_task("vt-sample-img", chat.id)
+    assert task["waiting"] == "sample"
+    assert task["samples"]["images"] == [{"url": "/api/v1/files/smp-1/content", "name": "01-角色"},
+                                         {"url": "/api/v1/files/smp-2/content", "name": "02-开场"}]
+    other, at2 = _runner_task("vt-sample-img", "20261217-120200-cccccccc")
+    _report(other.id, "20261217-120200-cccccccc", "歌词第 3 行听不清。\n\nQUESTION: 是「晚风」还是「完封」？",
+            parent="r1", at=at2 + 60, key="q1")
+    asked = video_tasks.get_task("vt-sample-img", other.id)
+    assert (asked["state"], asked["waiting"], asked["question"]) == ("replied", "question", "是「晚风」还是「完封」？")
+    assert asked["now"].startswith("在等你回复：") and asked["samplePhase"] is None
+
+
+@pytest.mark.parametrize("runner_id", ["20261217-120000-aaaaaaaa-a1", "20261217-130000-dddddddd"])
+def test_the_task_follows_an_answer_typed_in_the_chat_to_the_runner(runner_id):
+    """claude-type runners name the answer round <id>-a1, agy / offiagy give it a new id."""
+    run, user = "20261217-120000-aaaaaaaa", "vt-follow"
+    chat, at = _runner_task(user, run)
+    _report(chat.id, run, SAMPLE_REPORT, parent="r1", at=at + 60, key="s1")
+    _answer_round(chat.id, "r2", parent="s1-r", at=at + 120,
+                  run={"dispatch": "officlaude", "runner_run_id": runner_id, "continued_from": run, "fast_dispatch": True})
+    task = video_tasks.get_task(user, chat.id)
+    assert (task["state"], task["messageId"], task["round"]) == ("background", "r2", 1)
+    assert task["runner"]["runId"] == runner_id and task["waiting"] is None
+    assert task["roundStartedAt"] == at + 120 and task["startedAt"] == at
+    _report(chat.id, runner_id, f"做好了。{PC_DONE}", parent="r2", at=at + 900, key="d1")
+    done = video_tasks.get_task(user, chat.id)
+    assert done["state"] == "done" and done["pcVideos"] == ["D:\\HermesWork\\视频\\20261217-1300-番茄.mp4"]
+    assert done["endedAt"] == at + 900
+    # 「用同样需求再做」 still takes the first round
+    assert done["again"]["idea"] == "番茄工作法"
+
+
+def test_an_automatic_continuation_reports_for_its_round_but_an_answer_round_does_not():
+    run, user = "20261217-140000-eeeeeeee", "vt-auto"
+    chat, at = _runner_task(user, run)
+    # paused for the quota: still going by itself
+    _report(chat.id, run, "⏳ 额度用完，暂停中，约 21:00 自动接着跑（不用管）", parent="r1", at=at + 30, key="p1",
+            status="quota_blocked")
+    assert video_tasks.get_task(user, chat.id)["state"] == "background"
+    _report(chat.id, f"{run}-a1", f"做完了 {PC_DONE}", parent="p1-r", at=at + 90, key="a1")
+    assert video_tasks.get_task(user, chat.id)["state"] == "done"
+
+    other, at2 = _runner_task(user, run.replace("eeeeeeee", "ffffffff"))
+    rid = run.replace("eeeeeeee", "ffffffff")
+    _report(other.id, rid, "QUESTION: 用哪首歌？", parent="r1", at=at2 + 30, key="q")
+    # a reply that went back to the run but did not record where from: its report is not this round's
+    _answer_round(other.id, "r2", parent="q-r", at=at2 + 60,
+                  run={"dispatch": "officlaude", "runner_run_id": f"{rid}-a1"})
+    _report(other.id, f"{rid}-a1", f"好了 {PC_DONE}", parent="r2", at=at2 + 90, key="x")
+    task = video_tasks.get_task(user, other.id)
+    assert (task["messageId"], task["state"], task["question"]) == ("r1", "replied", "用哪首歌？")
+
+
+def test_hermes_rounds_follow_the_next_message_and_a_stop_only_holds_its_round():
+    user = "vt-hermes-rounds"
+    chat = _task_chat(user, {"done": True, "completedAt": int(time.time()), "model": "hermes.hermes-agent",
+                             "content": "歌词有一句听不清。\n\nQUESTION: 第二句是什么？"})
+    assert video_tasks.get_task(user, chat.id)["waiting"] == "question"
+
+    async def run():
+        _answer_round(chat.id, "r2", parent="r1", at=int(time.time()), done=False)
+        task_id = _hold(chat.id)
+        live = video_tasks.get_task(user, chat.id)
+        await stop_task(task_id)
+        return live
+
+    live = asyncio.run(run())
+    assert (live["state"], live["messageId"]) == ("running", "r2")
+    # stopped in round 2, then answered again in the chat: the new round is not 「已停止」
+    stopped = _task_chat(user, {"done": True, "model": "hermes.hermes-agent"}, meta={"stoppedAt": int(time.time())})
+    assert video_tasks.get_task(user, stopped.id)["state"] == "stopped"  # legacy data: the first round
+    _answer_round(stopped.id, "r2", parent="r1", at=int(time.time()), content="好的，这就做", )
+    after = video_tasks.get_task(user, stopped.id)
+    assert (after["state"], after["messageId"]) == ("replied", "r2")
+    Chats.set_chat_meta_value_by_id(stopped.id, video_tasks.TASK_META_KEY, {
+        **Chats.get_chat_by_id(stopped.id).meta[video_tasks.TASK_META_KEY], "stoppedOn": "r2"})
+    assert video_tasks.get_task(user, stopped.id)["state"] == "stopped"
+    # a round with its video is finished: what is said afterwards is a chat, not the task
+    made = _task_chat(user, {"done": True, "model": "hermes.hermes-agent"})
+    record_video(user, file_id="vt-hr-v1", name="a.mp4", size=1, content_type="video/mp4", chat_id=made.id)
+    _answer_round(made.id, "r2", parent="r1", at=int(time.time()), content="谢谢")
+    assert video_tasks.get_task(user, made.id)["messageId"] == "r1"
+
+
+@pytest.fixture
+def answering(hermes, monkeypatch):
+    """The chat's owner exists (a follow-up turn runs as them) and no settle pause."""
+    from open_webui.models.users import Users
+    from open_webui.utils import hermes_notify
+
+    monkeypatch.setattr(hermes_notify, "RELOAD_SETTLE_SECONDS", 0)
+    monkeypatch.setattr(video_tasks, "_REPLYING", {})
+
+    def owner(user_id):
+        if Users.get_user_by_id(user_id) is None:
+            Users.insert_new_user(user_id, user_id, f"{user_id}@example.com", role="user")
+        return user_id
+
+    async def drain(chat_id):
+        for task_id in list_task_ids_by_chat_id(chat_id):
+            await stop_task(task_id)
+
+    return types.SimpleNamespace(started=hermes, owner=owner, drain=drain)
+
+
+def test_reply_texts_and_their_checks():
+    say = video_tasks.reply_prompt
+    assert say("approve", "") == "画面小样可以，就按这个方向批量制作，做完整片并交付。"
+    assert say("approve", "片尾加 logo") == "画面小样可以，就按这个方向批量制作，做完整片并交付。\n补充要求：片尾加 logo"
+    assert say("revise", "主角换成短发") == "小样修改意见：主角换成短发\n按意见改小样，改好再给我看一次，先不要批量制作。"
+    assert say("answer", " 是晚风 ") == "是晚风"
+    assert say("again", "结尾慢一点") == "成片修改意见：结尾慢一点\n在原来的工程上改，改好重新交付一版，不用再出小样。"
+    for action in ("revise", "answer", "again"):
+        with pytest.raises(video_tasks.VideoTaskError) as empty:
+            say(action, "  ")
+        assert empty.value.status_code == 422
+    with pytest.raises(video_tasks.VideoTaskError):
+        say("delete", "x")
+
+
+def test_approving_the_samples_goes_back_to_the_runner_session_and_the_task_follows(answering):
+    user = answering.owner("vt-approve")
+    run = "20261217-150000-abcdef12"
+    chat, at = _runner_task(user, run)
+    _report(chat.id, run, SAMPLE_REPORT, parent="r1", at=at + 60, key="s1")
+    client = _client(user)
+    url = f"/api/v1/video-studio/tasks/{chat.id}/reply"
+    assert client.post(url, json={"action": "approve", "expected_ref": "nope"}).status_code == 409
+    assert client.post(url, json={"action": "revise", "expected_ref": "r1"}).status_code == 422
+    assert client.post(url, json={"action": "again", "text": "x", "expected_ref": "r1"}).status_code == 409
+    assert _client("vt-approve-other").post(url, json={"action": "approve", "expected_ref": "r1"}).status_code == 404
+    assert answering.started == []
+    res = client.post(url, json={"action": "approve", "text": "片尾加 logo", "expected_ref": "r1", "client_key": "k1"})
+    assert res.status_code == 200, res.text
+    task = res.json()
+    [form] = answering.started
+    assert form["hermes_options"] == {"dispatch": "officlaude", "continue_run": run}
+    assert form["messages"][-1]["content"].startswith("画面小样可以，就按这个方向批量制作")
+    assert task["state"] == "running" and task["messageId"] == form["id"] and task["samplePhase"] == "batch"
+    stored = Chats.get_chat_by_id(chat.id)
+    meta = stored.meta[video_tasks.TASK_META_KEY]
+    assert meta["messageId"] == form["id"] and meta["firstMessageId"] == "r1" and meta["phase"] == "batch"
+    messages = stored.chat["history"]["messages"]
+    assert messages[form["id"]]["video_task"] is True
+    assert messages[messages[form["id"]]["parentId"]]["hermesOptions"]["continue_run"] == run
+    # the phone resends the same click: the same round, nothing started again
+    again = client.post(url, json={"action": "approve", "text": "片尾加 logo", "expected_ref": "r1", "client_key": "k1"})
+    assert again.status_code == 200 and again.json()["messageId"] == form["id"] and len(answering.started) == 1
+    # another click while it runs
+    assert client.post(url, json={"action": "approve", "expected_ref": form["id"], "client_key": "k2"}).status_code == 409
+    asyncio.run(answering.drain(chat.id))
+    # the round ends in the runner, which reports the finished video
+    Chats.upsert_message_to_chat_by_id_and_message_id(chat.id, form["id"], {
+        "done": True, "hermes_run": {"dispatch": "officlaude", "runner_run_id": f"{run}-a1", "continued_from": run}},
+        set_current=False)
+    _report(chat.id, f"{run}-a1", f"整片好了 {PC_DONE}", parent=form["id"], at=int(time.time()) + 5, key="f1")
+    done = video_tasks.get_task(user, chat.id)
+    assert done["state"] == "done" and done["pcVideos"] and done["again"]["idea"] == "番茄工作法"
+    assert done["cardMessageId"] == form["id"]
+
+
+def test_another_version_of_a_hermes_video_keeps_the_old_one_and_reads_the_new_round(answering):
+    user = answering.owner("vt-again")
+    at = int(time.time()) - 300
+    chat = _task_chat(user, {"done": True, "completedAt": at, "timestamp": at, "model": "hermes.hermes-agent"},
+                      meta={"startedAt": at})
+    record_video(user, file_id="vt-again-v1", name="番茄.mp4", size=10, content_type="video/mp4", chat_id=chat.id,
+                 created_at_ms=(at + 10) * 1000)
+    assert video_tasks.get_task(user, chat.id)["state"] == "done"
+    client = _client(user)
+    url = f"/api/v1/video-studio/tasks/{chat.id}/reply"
+    assert client.post(url, json={"action": "approve", "expected_ref": "r1"}).status_code == 409
+    res = client.post(url, json={"action": "again", "text": "结尾慢一点", "expected_ref": "r1"})
+    assert res.status_code == 200, res.text
+    [form] = answering.started
+    assert "hermes_options" not in form  # Hermes made it: the chat simply goes on
+    assert form["messages"][-1]["content"].startswith("成片修改意见：结尾慢一点")
+    new_id = form["id"]
+    asyncio.run(answering.drain(chat.id))
+    Chats.upsert_message_to_chat_by_id_and_message_id(chat.id, new_id, {"done": True, "content": "改好了"},
+                                                      set_current=False)
+    # the old video is still listed, but this round has none yet
+    task = video_tasks.get_task(user, chat.id)
+    assert task["state"] == "replied" and [v["fileId"] for v in task["videos"]] == ["vt-again-v1"]
+    # the same file delivered again (same library row, its old date): the round's text links it
+    Chats.upsert_message_to_chat_by_id_and_message_id(
+        chat.id, new_id, {"content": "改好了 [番茄.mp4](/api/v1/files/vt-again-v1/content)"}, set_current=False)
+    assert video_tasks.get_task(user, chat.id)["state"] == "done"
+
+
+def test_two_answers_at_once_start_one_round(answering, monkeypatch):
+    user = answering.owner("vt-race")
+    run = "20261217-160000-abcdef34"
+    chat, at = _runner_task(user, run)
+    _report(chat.id, run, SAMPLE_REPORT, parent="r1", at=at + 60, key="s1")
+
+    async def both():
+        send = lambda key, action, text="": video_tasks.reply(None, _User(user), chat.id, action=action, text=text,
+                                                              expected_ref="r1", client_key=key)
+        results = await asyncio.gather(send("a", "approve"), send("b", "revise", "换个色调"), return_exceptions=True)
+        await answering.drain(chat.id)
+        return results
+
+    results = asyncio.run(both())
+    assert len(answering.started) == 1
+    assert sum(isinstance(r, dict) for r in results) == 1
+    [error] = [r for r in results if isinstance(r, Exception)]
+    assert isinstance(error, video_tasks.VideoTaskError) and error.status_code == 409
+
+
+def test_a_telegram_answer_goes_back_to_the_runner_only_right_after_its_report():
+    run = "20261217-170000-abcdef56"
+    chat, at = _runner_task("vt-tg", run)
+    assert video_tasks.continue_options_for_chat(Chats.get_chat_by_id(chat.id)) is None  # still in the background
+    _report(chat.id, run, SAMPLE_REPORT, parent="r1", at=at + 60, key="s1")
+    options = video_tasks.continue_options_for_chat(Chats.get_chat_by_id(chat.id))
+    assert options == {"dispatch": "officlaude", "continue_run": run}
+    _add(chat.id, {"id": "chat-u", "parentId": "s1-r", "role": "user", "content": "顺便问个别的"})
+    assert video_tasks.continue_options_for_chat(Chats.get_chat_by_id(chat.id)) is None
+    plain = Chats.insert_new_chat("vt-tg", ChatForm(chat={"title": "闲聊", "history": {"messages": {}}}))
+    assert video_tasks.continue_options_for_chat(plain) is None
+
+
+def test_a_chain_like_the_live_ones_reads_its_last_answer_round():
+    """Shape of a live task (2026-11): anyclaude asked, was answered twice in the chat (<id>-a1),
+    then the user sent the chat to another runner, which is not the task's round."""
+    run, user = "20261108-214651-df4a6c41", "vt-live"
+    chat, at = _runner_task(user, run)
+    _report(chat.id, run, "需要确认\n\nQUESTION: 继续吗？", parent="r1", at=at + 10, key="a")
+    _answer_round(chat.id, "r2", parent="a-r", at=at + 20,
+                  run={"dispatch": "anyclaude", "runner_run_id": f"{run}-a1", "continued_from": run, "fast_dispatch": True})
+    _report(chat.id, f"{run}-a1", "做了一半，还没有成片", parent="r2", at=at + 30, key="b")
+    _answer_round(chat.id, "r3", parent="b-r", at=at + 40,
+                  run={"dispatch": "officlaude", "runner_run_id": "20261108-231805-b8dca6f8", "fast_dispatch": True})
+    _report(chat.id, "20261108-231805-b8dca6f8", "另一件事的报告", parent="r3", at=at + 50, key="c")
+    task = video_tasks.get_task(user, chat.id)
+    assert (task["messageId"], task["state"], task["waiting"]) == ("r2", "replied", None)

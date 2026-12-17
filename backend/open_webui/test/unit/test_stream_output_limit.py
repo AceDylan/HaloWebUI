@@ -33,7 +33,7 @@ def _stream(*frames):
     return body()
 
 
-def _final_reply(monkeypatch, body):
+def _final_reply(monkeypatch, body, **metadata_overrides):
     events, created = [], {}
 
     async def fake_event_emitter(event):
@@ -68,6 +68,7 @@ def _final_reply(monkeypatch, body):
     )
     user = SimpleNamespace(id="user-1", email="u@example.com", name="User", role="user")
     metadata = {"session_id": "s-1", "chat_id": "chat-1", "message_id": "a-1", "features": {}}
+    metadata.update(metadata_overrides)
     ref = "modelref::openai::personal::id:c153e2d2::glm-chat"
 
     asyncio.run(
@@ -134,3 +135,15 @@ def test_reply_that_stops_normally_has_no_notice(monkeypatch):
 
     assert "天空是蓝色的。" in final["content"]
     assert 'type="warning"' not in final["content"]
+
+
+def test_request_without_features_still_finishes(monkeypatch):
+    """main.py sets metadata["features"] to None when the request sends none; the
+    reply task read it with .get("features", {}).get(...) and died on None."""
+    final = _final_reply(
+        monkeypatch,
+        _stream(_frame({"content": "好的。"}), _frame({}, finish_reason="stop")),
+        features=None,
+    )
+
+    assert "好的。" in final["content"]

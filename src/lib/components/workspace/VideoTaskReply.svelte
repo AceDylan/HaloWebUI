@@ -17,6 +17,7 @@
 		type VideoTask
 	} from '$lib/apis/video-studio';
 	import { copyToClipboard } from '$lib/utils';
+	import ImagePreview from '$lib/components/common/ImagePreview.svelte';
 
 	export let task: VideoTask;
 
@@ -26,11 +27,16 @@
 	let sending: VideoReplyAction | null = null;
 	let error = '';
 	let revising = false;
-	let preview: { url: string; name: string } | null = null;
+	// 看大图: the preview on the page's body (a chat message's content-visibility clips anything fixed
+	// inside it), stepping through the samples
+	let previewOpen = false;
+	let previewIndex = 0;
 
 	$: waiting = task.state === 'replied' ? (task.waiting ?? null) : null;
 	$: samples = task.samples ?? { paths: [], images: [] };
 	$: canAgain = task.state === 'done';
+	$: shown = samples.images[previewIndex] ?? null;
+	$: if (previewOpen && !shown) previewOpen = false;
 	// a new round (or a new task shown in this card) starts with an empty box
 	let round = '';
 	$: if (task.messageId !== round) {
@@ -80,13 +86,7 @@
 		if (await copyToClipboard(path)) toast.success('已复制路径');
 		else toast.error('没能复制，请手动选中路径');
 	};
-
-	const onKey = (event: KeyboardEvent) => {
-		if (event.key === 'Escape' && preview) preview = null;
-	};
 </script>
-
-<svelte:window on:keydown={onKey} />
 
 {#if waiting || canAgain}
 	<div class="wb-shell-foot space-y-2 text-xs text-gray-600 dark:text-gray-300" data-video-task-reply={waiting ?? 'again'}>
@@ -94,12 +94,15 @@
 			<div class="font-medium text-gray-900 dark:text-gray-100">画面小样</div>
 			{#if samples.images.length}
 				<div class="vtr-thumbs" data-video-task-samples>
-					{#each samples.images as image (image.url)}
+					{#each samples.images as image, index (image.url)}
 						<button
 							type="button"
 							class="vtr-thumb"
 							title="看大图：{image.name}"
-							on:click={() => (preview = image)}
+							on:click={() => {
+								previewIndex = index;
+								previewOpen = true;
+							}}
 							data-video-task-sample={image.url}
 						>
 							<img src={image.url} alt={image.name} loading="lazy" />
@@ -208,20 +211,14 @@
 	</div>
 {/if}
 
-{#if preview}
-	<!-- svelte-ignore a11y-click-events-have-key-events a11y-no-noninteractive-element-interactions -->
-	<div
-		class="vtr-preview"
-		role="dialog"
-		aria-modal="true"
-		aria-label="小样大图：{preview.name}"
-		on:click={() => (preview = null)}
-		data-video-task-sample-preview
-	>
-		<img src={preview.url} alt={preview.name} />
-		<button type="button" class="vtr-close" aria-label="关闭" on:click|stopPropagation={() => (preview = null)}>×</button>
-	</div>
-{/if}
+<ImagePreview
+	bind:show={previewOpen}
+	src={shown?.url ?? ''}
+	alt={shown?.name ?? ''}
+	caption={shown?.name ?? ''}
+	onPrev={previewIndex > 0 ? () => (previewIndex -= 1) : null}
+	onNext={previewIndex < samples.images.length - 1 ? () => (previewIndex += 1) : null}
+/>
 
 <style>
 	.vtr-thumbs {
@@ -249,33 +246,5 @@
 	.vtr-thumb:focus-visible {
 		outline: 2px solid hsl(var(--tm-accent, 210 90% 55%));
 		outline-offset: 2px;
-	}
-	.vtr-preview {
-		position: fixed;
-		inset: 0;
-		z-index: 9999;
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		padding: 1rem;
-		background: rgb(0 0 0 / 0.82);
-	}
-	.vtr-preview img {
-		max-width: 100%;
-		max-height: calc(100dvh - 2rem);
-		object-fit: contain;
-		border-radius: 0.5rem;
-	}
-	.vtr-close {
-		position: absolute;
-		top: 0.75rem;
-		right: 0.75rem;
-		width: 2.5rem;
-		height: 2.5rem;
-		border-radius: 9999px;
-		font-size: 1.5rem;
-		line-height: 1;
-		color: white;
-		background: rgb(255 255 255 / 0.15);
 	}
 </style>

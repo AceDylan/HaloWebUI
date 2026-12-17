@@ -14,14 +14,22 @@
 	export let chatId: string;
 	/** The reply this card is on ('' when not known: the card takes answers). */
 	export let messageId = '';
+	/**
+	 * Changes when the chat moves on (a new message, this reply done): the task may have been
+	 * answered in the chat or on Telegram, so it is read again once, shortly after. No polling.
+	 */
+	export let refreshKey = '';
 
 	const POLL_MS = { running: 3000, background: 10000 };
 	const POLL_HIDDEN_MS = 30000;
+	const REFRESH_DELAY_MS = 1000;
 
 	let task: VideoTask | null = null;
 	let stopping = false;
 	let timer: ReturnType<typeof setTimeout> | null = null;
 	let destroyed = false;
+	let refreshTimer: ReturnType<typeof setTimeout> | null = null;
+	let seenKey: string | null = null;
 
 	const schedule = () => {
 		if (timer) clearTimeout(timer);
@@ -64,8 +72,24 @@
 
 	$: interactive = !messageId || !task?.cardMessageId || task.cardMessageId === messageId;
 
+	// the first key is the one the card opened with; changes close together are read once
+	const refreshSoon = (key: string) => {
+		if (seenKey === null || key === seenKey) {
+			seenKey = key;
+			return;
+		}
+		seenKey = key;
+		if (refreshTimer) clearTimeout(refreshTimer);
+		refreshTimer = setTimeout(() => {
+			refreshTimer = null;
+			if (!destroyed) void load();
+		}, REFRESH_DELAY_MS);
+	};
+	$: refreshSoon(refreshKey);
+
+	// back in the foreground: a task being made, or one waiting for an answer given elsewhere
 	const onVisibility = () => {
-		if (document.visibilityState === 'visible' && videoTaskLive(task)) load();
+		if (document.visibilityState === 'visible' && (videoTaskLive(task) || task?.state === 'replied')) load();
 	};
 
 	onMount(() => {
@@ -75,6 +99,7 @@
 	onDestroy(() => {
 		destroyed = true;
 		if (timer) clearTimeout(timer);
+		if (refreshTimer) clearTimeout(refreshTimer);
 		if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisibility);
 	});
 </script>

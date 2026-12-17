@@ -1904,7 +1904,10 @@ describe('video studio read-only recovery and soundtrack picker', () => {
 describe('画面小样 and answers from the task card (2026-12-17)', () => {
 	const samples = {
 		paths: ['D:\\HermesWork\\视频\\小样\\20261217-番茄\\01-角色.png'],
-		images: [{ url: '/api/v1/files/s1/content', name: '02-开场' }]
+		images: [
+			{ url: '/api/v1/files/s1/content', name: '02-开场' },
+			{ url: '/api/v1/files/s2/content', name: '03-转场' }
+		]
 	};
 
 	it('shows the samples, takes the go-ahead and follows the task to its next round', async () => {
@@ -1928,12 +1931,22 @@ describe('画面小样 and answers from the task card (2026-12-17)', () => {
 		// 看小样 is a step of its own, the one at work
 		expect(card.textContent).toContain('看小样');
 		expect((card.querySelector('[data-video-task-revise]') as HTMLButtonElement).disabled).toBe(true);
+		// 看大图 opens on the page's body (a chat message clips what is fixed inside it), steps through them
 		(card.querySelector('[data-video-task-sample]') as HTMLElement).click();
 		await sleep(5);
-		expect(document.querySelector('[data-video-task-sample-preview] img')?.getAttribute('src')).toBe('/api/v1/files/s1/content');
-		(document.querySelector('[data-video-task-sample-preview]') as HTMLElement).click();
+		const preview = () => document.querySelector('[data-image-preview]');
+		expect(preview()?.parentElement).toBe(document.body);
+		expect(preview()?.querySelector('img')?.getAttribute('src')).toBe('/api/v1/files/s1/content');
+		expect(preview()?.querySelector('[data-image-preview-caption]')?.textContent?.trim()).toBe('02-开场');
+		expect(preview()?.querySelector('[data-image-preview-nav="prev"]')).toBeFalsy();
+		(preview()?.querySelector('[data-image-preview-nav="next"]') as HTMLElement).click();
 		await sleep(5);
-		expect(document.querySelector('[data-video-task-sample-preview]')).toBeFalsy();
+		expect(preview()?.querySelector('img')?.getAttribute('src')).toBe('/api/v1/files/s2/content');
+		expect(preview()?.querySelector('[data-image-preview-caption]')?.textContent?.trim()).toBe('03-转场');
+		expect(preview()?.querySelector('[data-image-preview-nav="next"]')).toBeFalsy();
+		(preview()?.querySelector('[data-image-preview-bar] button[aria-label="Close"]') as HTMLElement).click();
+		await sleep(5);
+		expect(preview()).toBeFalsy();
 		(card.querySelector('[data-video-task-approve]') as HTMLButtonElement).click();
 		await vi.waitFor(() => expect(api.replyVideoTask).toHaveBeenCalledTimes(1));
 		const [, chatId, form] = api.replyVideoTask.mock.calls[0];

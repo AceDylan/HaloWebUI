@@ -33,14 +33,16 @@ const task = {
 	error: '',
 	endedIn: null
 };
-let app: { $destroy(): void } | undefined;
-const mount = async (messageId: string) => {
+let app: { $destroy(): void; $set(props: Record<string, unknown>): void } | undefined;
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+const mount = async (messageId: string, refreshKey = '') => {
 	const Card = (await import('./VideoTaskChatCard.svelte')).default;
-	app = new Card({ target: document.body, props: { chatId: 'chat-v', messageId } });
+	app = new Card({ target: document.body, props: { chatId: 'chat-v', messageId, refreshKey } });
 	await vi.waitFor(() => expect(document.querySelector('[data-video-task="chat-v"]')).toBeTruthy());
 	await tick();
 };
 afterEach(() => {
+	api.getVideoTask.mockReset();
 	app?.$destroy();
 	app = undefined;
 	document.body.innerHTML = '';
@@ -56,4 +58,49 @@ it('takes answers only on the card of the round the task is at; older cards just
 	await mount('reply-2');
 	expect(document.querySelector('[data-video-task-reply="question"]')).toBeTruthy();
 	expect(document.querySelector('[data-video-task-question]')?.textContent).toContain('第二句是什么');
+});
+
+it('the chat moving on (answered in the chat or on Telegram) reads a waiting card again once, then no polling', async () => {
+	api.getVideoTask.mockResolvedValue(task);
+	await mount('reply-2', 'reply-2:1');
+	await sleep(1200);
+	expect(api.getVideoTask).toHaveBeenCalledTimes(1);
+	// the user's message, then the reply streaming and done: read once, about a second later
+	api.getVideoTask.mockResolvedValue({ ...task, state: 'running', waiting: null, question: '', now: '在做' });
+	app!.$set({ refreshKey: 'user-3:0' });
+	app!.$set({ refreshKey: 'reply-3:0' });
+	await sleep(300);
+	expect(api.getVideoTask).toHaveBeenCalledTimes(1);
+	await vi.waitFor(() => expect(api.getVideoTask).toHaveBeenCalledTimes(2), { timeout: 3000 });
+	await vi.waitFor(() => expect(document.querySelector('[data-video-task-reply]')).toBeFalsy());
+
+	// gone before the second: nothing read
+	api.getVideoTask.mockResolvedValue(task);
+	app?.$destroy();
+	app = undefined;
+	document.body.innerHTML = '';
+	await mount('reply-2', 'a');
+	const calls = api.getVideoTask.mock.calls.length;
+	app!.$set({ refreshKey: 'b' });
+	app?.$destroy();
+	app = undefined;
+	await sleep(1300);
+	expect(api.getVideoTask).toHaveBeenCalledTimes(calls);
+});
+
+it('back in the foreground, a card waiting for an answer is read again', async () => {
+	api.getVideoTask.mockResolvedValue(task);
+	await mount('reply-2');
+	expect(api.getVideoTask).toHaveBeenCalledTimes(1);
+	Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+	document.dispatchEvent(new Event('visibilitychange'));
+	await vi.waitFor(() => expect(api.getVideoTask).toHaveBeenCalledTimes(2));
+	// a finished one is not
+	api.getVideoTask.mockResolvedValue({ ...task, state: 'done', waiting: null });
+	app!.$set({ refreshKey: 'x' });
+	app!.$set({ refreshKey: 'y' });
+	await vi.waitFor(() => expect(api.getVideoTask).toHaveBeenCalledTimes(3), { timeout: 3000 });
+	document.dispatchEvent(new Event('visibilitychange'));
+	await sleep(50);
+	expect(api.getVideoTask).toHaveBeenCalledTimes(3);
 });

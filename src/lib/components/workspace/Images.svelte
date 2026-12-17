@@ -51,10 +51,20 @@
 	import { getModelChatDisplayName, getModelDisplayParts } from '$lib/utils/model-display';
 	import {
 		getBuiltinImageEngine,
+		getNativeAspectRatioOptions,
+		isKnownNativeAspectRatio,
 		isOffiagyImageModel,
+		nativeAspectRatioLabel,
 		OFFIAGY_IMAGE_MODEL_ID,
-		GROK_IMAGE_ASPECT_RATIO_OPTIONS
+		pickDefaultImageModel
 	} from '$lib/utils/image-generation';
+	import {
+		GALLERY_ORIGIN_FILTERS,
+		closestRatio,
+		galleryCaption,
+		galleryOrigin,
+		type GalleryOrigin
+	} from '$lib/utils/image-gallery';
 	import {
 		IMAGE_FRAME_CUSTOM,
 		IMAGE_FRAME_PRESETS,
@@ -237,7 +247,8 @@
 	let frameFromTemplate = false;
 	let customSizeInput = '';
 	let preferredCustomSize = '';
-	let selectedAspectRatioOption = '1:1';
+	// a native-ratio model's 画幅 (Gemini, Grok); 自动 sends none
+	let selectedAspectRatioOption = 'auto';
 	let selectedResolution = '1k';
 	let steps = 0;
 	let canSubmit = false;
@@ -348,7 +359,13 @@
 	let favoritesSaving = new Set<string>();
 	const galleryDeleting = new Set<string>();
 	let galleryWriteRevision = 0;
-	let galleryAsked = { q: '', favorites: false };
+	// 来源: the studio, a chat, Hermes or a team ('' = 全部); filtered by the server like the search
+	let galleryOriginFilter: '' | GalleryOrigin = '';
+	let galleryAsked: { q: string; favorites: boolean; origin: '' | GalleryOrigin } = {
+		q: '',
+		favorites: false,
+		origin: ''
+	};
 	let gallerySearchTimer: ReturnType<typeof setTimeout> | null = null;
 
 	// 历史记录相关 (a page at a time too)
@@ -495,15 +512,35 @@
 	function revealLinkedImage(id:string, rows:GalleryImage[]) {
 		const found = rows.find(image => image.id === id);
 		if (!found) return;
-		previewSrc = found.url;
-		previewAlt = found.prompt;
-		previewOpen = true;
+		openGalleryPreview(found);
 		linkedImage = '';
 	}
 	$: if (linkedImage && activeTab === 'gallery') revealLinkedImage(linkedImage, galleryImages);
 	let previewOpen = false;
 	let previewSrc = '';
 	let previewAlt = '';
+	// the gallery picture in the preview: 上一张 / 下一张 step through the gallery as listed
+	let previewGalleryId = '';
+	const openGalleryPreview = (image: GalleryImage) => {
+		previewGalleryId = image.id;
+		previewSrc = image.url;
+		previewAlt = galleryCaption(image);
+		previewOpen = true;
+	};
+	$: if (!previewOpen) previewGalleryId = '';
+	$: previewGalleryIndex = previewGalleryId
+		? sortedGalleryImages.findIndex((image) => image.id === previewGalleryId)
+		: -1;
+	$: previewGalleryImage = previewGalleryIndex >= 0 ? sortedGalleryImages[previewGalleryIndex] : null;
+	const stepGalleryPreview = (step: number) => {
+		const image = sortedGalleryImages[previewGalleryIndex + step];
+		if (image) openGalleryPreview(image);
+	};
+	$: previewPrev = previewGalleryIndex > 0 ? () => stepGalleryPreview(-1) : null;
+	$: previewNext =
+		previewGalleryIndex >= 0 && previewGalleryIndex < sortedGalleryImages.length - 1
+			? () => stepGalleryPreview(1)
+			: null;
 	let selectedModelNeedsReselection = false;
 	let imageModelReselectionPrompted = false;
 	const WORKSPACE_IMAGE_MODEL_SELECTOR_ID = 'workspace-image-model-selector';
@@ -646,7 +683,7 @@
 					: 'auto';
 			frame = preferredFrame;
 			customSizeInput = preferredCustomSize;
-			selectedAspectRatioOption = `${prefs?.aspect_ratio ?? '1:1'}`.trim() || '1:1';
+			selectedAspectRatioOption = `${prefs?.aspect_ratio ?? 'auto'}`.trim() || 'auto';
 			numberOfImages = `${prefs?.numberOfImages ?? '1'}`.trim() || '1';
 
 			learnedConstraints =
@@ -685,10 +722,8 @@
 			badge: [parts.connection, getModelSourceBadge(model)].filter(Boolean).join(' · ')
 		};
 	});
-	$: nativeAspectRatioOptions = GROK_IMAGE_ASPECT_RATIO_OPTIONS.map((option) => ({
-		value: option.value,
-		label: option.label
-	}));
+	// the ratios this model really draws (Gemini drops the rest without a word)
+	$: nativeAspectRatioOptions = getNativeAspectRatioOptions(selectedModelMeta);
 
 	$: selectedModelLabel =
 		modelOptions.find((option) => option.value === selectedModel)?.label ?? selectedModel;
@@ -702,6 +737,16 @@
 			(selectedModelMeta?.size_mode === 'aspect_ratio' || selectedModelMeta?.supports_resolution)
 	);
 	$: showsResolutionControl = Boolean(selectedModelMeta?.supports_resolution);
+	// a ratio the model does not draw (another model's, a remembered or a template's): 自动
+	$: if (
+		usesNativeAspectRatioControls &&
+		!nativeAspectRatioOptions.some((option) => option.value === selectedAspectRatioOption)
+	) {
+		selectedAspectRatioOption = 'auto';
+	}
+	$: nativeRatioLabel = nativeAspectRatioLabel(selectedAspectRatioOption, (zh, en) =>
+		translateWithDefault($i18n, zh, en)
+	);
 	// gpt-image and the other OpenAI-route models take neither steps nor a negative prompt, and
 	// only tell transparent from opaque backgrounds (routers/images.py drops the rest).
 	$: usesOpenAIImageRoute = getBuiltinImageEngine(selectedModelMeta) === 'openai';
@@ -897,6 +942,7 @@
 
 	$: filteredGalleryImages = galleryImages.filter((img) => {
 		if (gallerySortBy === 'favorites' && !img.favorite) return false;
+		if (galleryOriginFilter && galleryOrigin(img) !== galleryOriginFilter) return false;
 		if (!gallerySearchQuery.trim()) return true;
 		const query = gallerySearchQuery.toLowerCase();
 		return (
@@ -1041,17 +1087,20 @@
 		}
 	};
 
-	const queueGallerySearch = (q: string, favorites: boolean) => {
-		if (q === galleryAsked.q && favorites === galleryAsked.favorites) return;
-		const delay = favorites !== galleryAsked.favorites ? 0 : 300;
-		const asked = { q, favorites };
+	const queueGallerySearch = (q: string, favorites: boolean, origin: '' | GalleryOrigin) => {
+		if (q === galleryAsked.q && favorites === galleryAsked.favorites && origin === galleryAsked.origin)
+			return;
+		// typing waits for a pause; a pick (收藏, 来源) asks at once
+		const delay = favorites !== galleryAsked.favorites || origin !== galleryAsked.origin ? 0 : 300;
+		const asked = { q, favorites, origin };
 		galleryAsked = asked;
 		galleryNext = null;
 		galleryLoadingMore = false;
 		if (gallerySearchTimer) clearTimeout(gallerySearchTimer);
 		gallerySearchTimer = setTimeout(() => readGalleryPage(asked), delay);
 	};
-	$: if (studioDataLoaded) queueGallerySearch(gallerySearchQuery.trim(), gallerySortBy === 'favorites');
+	$: if (studioDataLoaded)
+		queueGallerySearch(gallerySearchQuery.trim(), gallerySortBy === 'favorites', galleryOriginFilter);
 
 	const loadMoreGallery = async () => {
 		if (galleryLoadingMore || !galleryNext) return;
@@ -1391,7 +1440,7 @@
 		negativePrompt: negativePrompt.trim() || undefined,
 		model: selectedModelLabel,
 		// what the chamber shows as asked (「自动」「竖版 2:3」); the pictures carry their real pixels
-		size: usesNativeAspectRatioControls ? selectedAspectRatioOption : frameLabel,
+		size: usesNativeAspectRatioControls ? nativeRatioLabel : frameLabel,
 		parameters: {
 			modelId: selectedModel || undefined,
 			size: usesNativeAspectRatioControls ? undefined : frameRequest.size,
@@ -1468,8 +1517,9 @@
 		const pastFrame = imageFrameFromSettings(params.size, params.aspectRatio);
 		frame = pastFrame?.frame ?? 'auto';
 		customSizeInput = pastFrame?.customSize ?? '';
-		const nativeRatio = GROK_IMAGE_ASPECT_RATIO_OPTIONS.find((option) => option.value === params.aspectRatio);
-		selectedAspectRatioOption = nativeRatio?.value ?? '1:1';
+		const nativeRatio = isKnownNativeAspectRatio(params.aspectRatio);
+		// one the model does not draw goes back to 自动 (see nativeAspectRatioOptions)
+		selectedAspectRatioOption = nativeRatio ? `${params.aspectRatio}`.trim() : 'auto';
 		selectedResolution = params.resolution || '1k';
 		quality = params.quality || 'auto';
 		steps = typeof params.steps === 'number' ? params.steps : 0;
@@ -1486,6 +1536,68 @@
 		else if ((params.size || params.aspectRatio) && !pastFrame && !nativeRatio)
 			toast.info(trText('历史画幅不可用，已恢复为自动。', 'The original frame is unavailable; using Auto.'));
 		else toast.success($i18n.t('Settings restored from history'));
+	};
+
+	// 再画 from the gallery: the picture's prompt goes back in the box, with its model and frame
+	// when they can be told (else the current model, 自动); nothing is drawn until 生成.
+	const findModelByName = (name: string) => {
+		const byIdentity = findUniqueImageModelByIdentity(selectableImageModels, name).model;
+		if (byIdentity) return byIdentity;
+		const wanted = name.toLowerCase();
+		const labelled = modelOptions.filter((option) => option.label.toLowerCase() === wanted);
+		return labelled.length === 1
+			? (selectableImageModels.find((model) => getModelOptionValue(model) === labelled[0].value) ?? null)
+			: null;
+	};
+	const redrawGalleryImage = async (image: GalleryImage | null) => {
+		if (!image) return;
+		if (preparing || loading) {
+			toast.info(trText('这张还在画，画完再试。', 'Still drawing. Try again when it is done.'));
+			return;
+		}
+		// a replacement like 复用 in the history: no reference, draft or template of the form before
+		prepEpoch++;
+		prepared = null;
+		prepJob = null;
+		promptFeedback = '';
+		loadedTemplateId = null;
+		templateName = '';
+		templateTags = '';
+		frameFromTemplate = false;
+		prompt = image.prompt ?? '';
+		negativePrompt = image.negativePrompt ?? '';
+		for (const ref of referenceImages) if (ref.preview) URL.revokeObjectURL(ref.preview);
+		referenceImages = [];
+		const name = `${image.model ?? ''}`.trim();
+		const model = name ? findModelByName(name) : null;
+		if (model) {
+			selectedModel = getModelOptionValue(model);
+			selectedModelRawId = model.id ?? '';
+			selectedModelNeedsReselection = false;
+		}
+		const target = model ?? selectedModelMeta;
+		if (target && (target.size_mode === 'aspect_ratio' || target.supports_resolution)) {
+			const ratios = getNativeAspectRatioOptions(target)
+				.map((option) => option.value)
+				.filter((value) => value !== 'auto');
+			selectedAspectRatioOption = closestRatio(image.size, ratios) ?? 'auto';
+		} else {
+			const promptShape = getBuiltinImageEngine(target) === 'openai' || isOffiagyImageModel(target);
+			const usable = IMAGE_FRAME_PRESETS.filter((preset) => preset.ratio && (preset.size || promptShape));
+			const ratio = closestRatio(
+				image.size,
+				usable.map((preset) => preset.ratio ?? '')
+			);
+			frame = usable.find((preset) => preset.ratio === ratio)?.id ?? 'auto';
+			customSizeInput = '';
+		}
+		activeTab = 'workbench';
+		toast.success(trText('提示词已放回工作台，点「生成」再画。', 'The prompt is back on the workbench. Press Generate to draw it again.'));
+		await tick();
+		if (promptTextarea) {
+			promptTextarea.focus({ preventScroll: true });
+			promptTextarea.setSelectionRange(prompt.length, prompt.length);
+		}
 	};
 
 	// Only the tab that wins the server's durable run claim requests a title.
@@ -1708,7 +1820,7 @@
 		}
 
 		if (!nextModel && !preferredSelectionValue && !preferredModelId) {
-			nextModel = normalizedModels[0] ?? null;
+			nextModel = pickDefaultImageModel(normalizedModels);
 		}
 
 		if (!nextModel) {
@@ -1866,6 +1978,15 @@
 
 	$: previewActions = previewSrc
 		? [
+				...(previewGalleryImage
+					? [
+							{
+								id: 'redraw',
+								label: trText('再画', 'Draw again'),
+								run: () => redrawGalleryImage(previewGalleryImage)
+							}
+						]
+					: []),
 				{
 					id: 'chat',
 					label: $i18n.t('Send to chat'),
@@ -1883,6 +2004,7 @@
 		: [];
 
 	const openPreview = (image: GeneratedImage, index: number) => {
+		previewGalleryId = '';
 		previewSrc = image.url;
 		previewAlt = `${$i18n.t('Generated image')} ${index + 1}`;
 		previewOpen = true;
@@ -2168,6 +2290,15 @@
 			if (response?.length) {
 				generatedImages = response;
 				freshResults = true;
+				// some of a batch failed: the server sends the pictures that were drawn
+				const asked = Math.max(1, Number(run.payload.n) || 1);
+				if (response.length < asked)
+					toast.warning(
+						trText(
+							`画好 ${response.length} 张，另外 ${asked - response.length} 张没画成。`,
+							`${response.length} of ${asked} images were drawn; the rest failed.`
+						)
+					);
 				// the slots of a batch keep one shape: the one really drawn
 				const drawn = parseImageSize(response[0]?.size);
 				if (runView?.id === run.id)
@@ -2587,7 +2718,9 @@
 		const settings = [
 			selectedModelMeta?.name || selectedModelRawId ? `- 模型：${selectedModelMeta?.name || selectedModelRawId}` : '',
 			usesNativeAspectRatioControls
-				? `- 画幅：${selectedAspectRatioOption}`
+				? selectedAspectRatioOption !== 'auto'
+					? `- 画幅：${nativeAspectRatioLabel(selectedAspectRatioOption)}`
+					: ''
 				: usingCustomSize
 					? activeSize
 						? `- 尺寸：${activeSize}`
@@ -3108,7 +3241,7 @@
 								class:vs-num={usesNativeAspectRatioControls || usingCustomSize}
 								data-image-studio-frame-summary
 							>
-								{usesNativeAspectRatioControls ? selectedAspectRatioOption : frameLabel}
+								{usesNativeAspectRatioControls ? nativeRatioLabel : frameLabel}
 							</span>
 							<span class="dk-chip">{numberOfImages} 张</span>
 							{#if offersGif && outputFormat === 'gif'}
@@ -3192,9 +3325,17 @@
 												role="radio"
 												aria-checked={selectedAspectRatioOption === option.value}
 												class="sc-opt {selectedAspectRatioOption === option.value ? 'is-on' : ''}"
+												data-image-native-ratio={option.value}
 												on:click={() => (selectedAspectRatioOption = option.value)}
 											>
-												{option.label}
+												{#if option.name}
+													<span>{trText(option.name.zh, option.name.en)}</span>
+													{#if option.value !== 'auto'}
+														<span class="vp-num text-2xs opacity-75">{option.value}</span>
+													{/if}
+												{:else}
+													<span class="vp-num">{option.label}</span>
+												{/if}
 											</button>
 										{/each}
 									{:else}
@@ -3768,7 +3909,7 @@
 					/>
 				</div>
 
-				<div class="workspace-search mb-4">
+				<div class="workspace-search mb-3">
 					<svg class="size-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
 						<path
 							stroke-linecap="round"
@@ -3784,35 +3925,54 @@
 					/>
 				</div>
 
+				<!-- 来源: where the picture was made; the server filters, so the pages stay right -->
+				<div
+					class="mb-4 flex flex-wrap items-center gap-1.5"
+					role="radiogroup"
+					aria-label={trText('来源', 'Source')}
+					data-image-gallery-origins
+				>
+					{#each GALLERY_ORIGIN_FILTERS as option (option.value)}
+						<button
+							type="button"
+							role="radio"
+							aria-checked={galleryOriginFilter === option.value}
+							class="sc-opt min-h-8 {galleryOriginFilter === option.value ? 'is-on' : ''}"
+							data-image-gallery-origin={option.value || 'all'}
+							on:click={() => (galleryOriginFilter = option.value)}
+						>
+							{trText(option.zh, option.en)}
+						</button>
+					{/each}
+				</div>
+
 				{#if sortedGalleryImages.length > 0 || galleryNext}
-					<div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+					<div class="ig-grid">
 						{#each sortedGalleryImages as image (image.id)}
-							<div class="glass-item p-1.5 group">
-								<div class="relative overflow-hidden rounded-lg bg-gray-100 dark:bg-gray-950">
+							{@const caption = galleryCaption(image)}
+							<div class="glass-item flex min-w-0 flex-col p-1.5">
+								<!-- the whole picture in a square, on a plain ground (no blur: cheap on a phone) -->
+								<div class="relative aspect-square overflow-hidden rounded-lg bg-gray-100 dark:bg-gray-900">
 									<!-- a button: the preview opens from a keyboard and a touch screen too -->
 									<button
 										type="button"
-										class="block w-full cursor-zoom-in"
+										class="block size-full cursor-zoom-in"
 										aria-label={$i18n.t('Open preview')}
 										data-image-gallery-preview={image.id}
-										on:click={() => {
-											previewSrc = image.url;
-											previewAlt = image.prompt;
-											previewOpen = true;
-										}}
+										on:click={() => openGalleryPreview(image)}
 										><img
 											src={imageThumbUrl(image.url)}
-											alt={image.title || image.prompt}
-											class="w-full h-48 object-cover transition duration-500 group-hover:scale-[1.02]"
+											alt={caption}
+											class="size-full object-contain"
 											loading="lazy"
 											decoding="async"
 											on:error={(event) => fallbackToOriginal(event, image.url)}
 										/></button
 									>
-									<div class="absolute top-2 right-2 flex gap-1.5">
+									<div class="absolute right-1.5 top-1.5 flex gap-1">
 										<button
 											type="button"
-											class="rounded-lg bg-white/90 dark:bg-gray-900/90 p-1.5 text-gray-500 backdrop-blur transition hover:bg-white hover:text-red-600 dark:text-gray-400 dark:hover:bg-gray-900 dark:hover:text-red-400"
+											class="rounded-lg bg-white/85 p-1.5 text-gray-500 shadow-sm transition hover:bg-white hover:text-red-600 dark:bg-gray-900/85 dark:text-gray-400 dark:hover:bg-gray-900 dark:hover:text-red-400"
 											aria-label={$i18n.t('Delete')}
 											title={$i18n.t('Delete')}
 											data-image-gallery-delete={image.id}
@@ -3822,7 +3982,7 @@
 										</button>
 										<button
 											type="button"
-											class="rounded-lg bg-white/90 dark:bg-gray-900/90 p-1.5 backdrop-blur transition hover:bg-white dark:hover:bg-gray-900"
+											class="rounded-lg bg-white/85 p-1.5 shadow-sm transition hover:bg-white dark:bg-gray-900/85 dark:hover:bg-gray-900"
 											aria-label={$i18n.t('Favorite')}
 											aria-pressed={Boolean(image.favorite)}
 											disabled={favoritesSaving.has(image.id)}
@@ -3846,54 +4006,62 @@
 										</button>
 									</div>
 								</div>
-								<div class="p-2">
-									<div class="text-xs text-gray-600 dark:text-gray-400 line-clamp-2">
-										{image.title || image.prompt}
+								<div class="flex min-w-0 flex-1 flex-col gap-1.5 px-1 pb-0.5 pt-2">
+									<div
+										class="text-xs leading-snug text-gray-700 line-clamp-2 dark:text-gray-300"
+										title={caption}
+										data-image-gallery-caption={image.id}
+									>
+										{caption}
 									</div>
-									<div class="mt-1 flex flex-wrap items-center justify-between gap-2 text-xs text-gray-500 dark:text-gray-500">
-										<span class="flex min-w-0 items-center gap-1.5">
-											<span>{new Date(image.createdAt).toLocaleDateString()}</span>
-											{#if image.chatId}
-												<a
-													href={`/c/${encodeURIComponent(image.chatId)}`}
-													class="truncate rounded-full px-1.5 py-0.5 text-gray-500 underline-offset-2 hover:text-gray-800 hover:underline dark:hover:text-gray-200"
-													title={$i18n.t('Made in a chat')}
-													data-image-gallery-chat
-												>
-													{$i18n.t('Open the chat')}
-												</a>
-											{:else if image.teamId}
-												<a
-													href={`/teams/${encodeURIComponent(image.teamId)}/conclusion`}
-													class="truncate rounded-full px-1.5 py-0.5 text-gray-500 underline-offset-2 hover:text-gray-800 hover:underline dark:hover:text-gray-200"
-													title={$i18n.t('Picture of a team result')}
-													data-image-gallery-team
-												>
-													{$i18n.t('Open the team')}
-												</a>
-											{/if}
-										</span>
-										<div class="flex flex-wrap items-center gap-1">
-											<button
-												type="button"
-												class="rounded-full px-2 py-0.5 font-medium text-gray-700 transition hover:bg-gray-100 disabled:opacity-50 dark:text-gray-200 dark:hover:bg-gray-800"
-												data-image-gallery-video={image.id}
-												disabled={sendingToVideo}
-												title={trText('用这张图做视频', 'Make a video with this image')}
-												on:click={() => void sendImageToVideo(image.url)}
-											>{trText('做视频', 'Make a video')}</button>
-											<button
-												type="button"
-												class="rounded-full px-2 py-0.5 font-medium text-gray-700 transition hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-gray-800"
-												data-image-gallery-reference
-												on:click={() => {
-													addReferenceUrl(image.url);
-													activeTab = 'workbench';
-												}}
+									<div class="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-2xs text-gray-500 dark:text-gray-500">
+										<span class="shrink-0">{new Date(image.createdAt).toLocaleDateString()}</span>
+										{#if image.chatId}
+											<a
+												href={`/c/${encodeURIComponent(image.chatId)}`}
+												class="min-w-0 truncate underline-offset-2 hover:text-gray-800 hover:underline dark:hover:text-gray-200"
+												title={$i18n.t('Made in a chat')}
+												data-image-gallery-chat
 											>
-												{$i18n.t('Use as reference')}
-											</button>
-										</div>
+												{$i18n.t('Open the chat')}
+											</a>
+										{:else if image.teamId}
+											<a
+												href={`/teams/${encodeURIComponent(image.teamId)}/conclusion`}
+												class="min-w-0 truncate underline-offset-2 hover:text-gray-800 hover:underline dark:hover:text-gray-200"
+												title={$i18n.t('Picture of a team result')}
+												data-image-gallery-team
+											>
+												{$i18n.t('Open the team')}
+											</a>
+										{/if}
+									</div>
+									<div class="ig-actions mt-auto">
+										<button
+											type="button"
+											class="ig-action"
+											data-image-gallery-redraw={image.id}
+											title={trText('把提示词放回工作台再画一张', 'Put the prompt back on the workbench to draw again')}
+											on:click={() => void redrawGalleryImage(image)}
+										>{trText('再画', 'Redraw')}</button>
+										<button
+											type="button"
+											class="ig-action"
+											data-image-gallery-video={image.id}
+											disabled={sendingToVideo}
+											title={trText('用这张图做视频', 'Make a video with this image')}
+											on:click={() => void sendImageToVideo(image.url)}
+										>{trText('做视频', 'Video')}</button>
+										<button
+											type="button"
+											class="ig-action"
+											data-image-gallery-reference
+											title={$i18n.t('Use as reference')}
+											on:click={() => {
+												addReferenceUrl(image.url);
+												activeTab = 'workbench';
+											}}
+										>{trText('参考图', 'Reference')}</button>
 									</div>
 								</div>
 							</div>
@@ -4028,6 +4196,7 @@
 														class="shrink-0 rounded-lg cursor-zoom-in"
 														aria-label={$i18n.t('Open preview')}
 														on:click={() => {
+															previewGalleryId = '';
 															previewSrc = imageUrl;
 															previewAlt = item.prompt;
 															previewOpen = true;
@@ -4088,6 +4257,8 @@
 	src={previewSrc}
 	alt={previewAlt}
 	actions={previewActions}
+	onPrev={previewPrev}
+	onNext={previewNext}
 />
 
 <Modal bind:show={showTemplateEditor} size="md">
@@ -4189,3 +4360,55 @@
 		</form>
 	{/if}
 </Modal>
+
+<style>
+	/* the gallery: as many square cells as fit the width (two on a phone, more on a fold or a
+	   desktop), whatever the page around it takes */
+	.ig-grid {
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(min(100%, 10.5rem), 1fr));
+		gap: 0.75rem;
+	}
+	@media (min-width: 900px) {
+		.ig-grid {
+			grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr));
+		}
+	}
+	/* a card's actions: short words that wrap to a second line before they squeeze */
+	.ig-actions {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.25rem;
+	}
+	.ig-action {
+		display: inline-flex;
+		min-height: 2rem;
+		align-items: center;
+		justify-content: center;
+		border-radius: 9999px;
+		padding: 0 0.6rem;
+		font-size: 12px;
+		font-weight: 500;
+		white-space: nowrap;
+		color: rgb(55 65 81);
+		background: rgb(15 23 42 / 0.05);
+		transition: background-color 0.15s ease;
+	}
+	.ig-action:hover:not(:disabled) {
+		background: rgb(15 23 42 / 0.1);
+	}
+	.ig-action:disabled {
+		opacity: 0.5;
+	}
+	.ig-action:focus-visible {
+		outline: 2px solid hsl(var(--sc-hue, 212 96% 50%));
+		outline-offset: 2px;
+	}
+	:global(.dark) .ig-action {
+		color: rgb(229 231 235);
+		background: rgb(255 255 255 / 0.06);
+	}
+	:global(.dark) .ig-action:hover:not(:disabled) {
+		background: rgb(255 255 255 / 0.12);
+	}
+</style>

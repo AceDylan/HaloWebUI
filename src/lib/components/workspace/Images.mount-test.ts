@@ -1076,6 +1076,118 @@ describe('Image studio gallery and history tiles', () => {
 		input.dispatchEvent(new Event('input', { bubbles: true }));
 	};
 
+	// 2026-12-17: 160 of 178 pictures had no title, and some prompts were built-in instructions.
+	it('captions with the title, an edit request or the chat title; the preview steps through the gallery', async () => {
+		const titled = galleryRow('g1', 3000), edit = galleryRow('g2', 2000), team = galleryRow('g3', 1000);
+		Object.assign(titled.data, { title: '海边小屋' });
+		Object.assign(edit.data, { prompt: '这是图片编辑任务，不是从零生成。保留构图。\n\n本轮修改：天空换成晚霞' });
+		Object.assign(team.data, {
+			prompt: 'Create a new image from scratch.\n\n[System / Prompt]\n\nYou are an illustration assistant…\n标题：季度要点',
+			chatId: 'c1',
+			chatTitle: '十二月周报'
+		});
+		withRows([titled, edit, team]);
+		const target = await mount();
+		await openTab(target, 'Gallery');
+		await until(() => !!target.querySelector('[data-image-gallery-caption="g3"]'));
+		const caption = (id: string) => target.querySelector(`[data-image-gallery-caption="${id}"]`)!.textContent!.trim();
+		expect([caption('g1'), caption('g2'), caption('g3')]).toEqual(['海边小屋', '天空换成晚霞', '十二月周报']);
+		expect(target.querySelector('[data-image-gallery-preview="g2"] img')!.getAttribute('alt')).toBe('天空换成晚霞');
+
+		const pressKey = (key: string) => {
+			// domino's window only takes its own events
+			const DominoEvent = (window as unknown as { Event: typeof Event }).Event;
+			window.dispatchEvent(Object.assign(new DominoEvent('keydown', { bubbles: true }), { key }));
+		};
+		(target.querySelector('[data-image-gallery-preview="g1"]') as HTMLButtonElement).click();
+		const shown = () => document.querySelector('[data-image-preview] img') as HTMLImageElement | null;
+		await until(() => !!shown());
+		expect(shown()!.getAttribute('src')).toBe('/api/v1/files/g1-file/content');
+		expect(shown()!.getAttribute('alt')).toBe('海边小屋');
+		expect(document.querySelector('[data-image-preview-nav="prev"]')).toBeFalsy();
+		(document.querySelector('[data-image-preview-nav="next"]') as HTMLButtonElement).click();
+		await until(() => shown()?.getAttribute('src') === '/api/v1/files/g2-file/content');
+		expect(shown()!.getAttribute('alt')).toBe('天空换成晚霞');
+		pressKey('ArrowRight');
+		await until(() => shown()?.getAttribute('src') === '/api/v1/files/g3-file/content');
+		expect(document.querySelector('[data-image-preview-nav="next"]')).toBeFalsy();
+		pressKey('ArrowLeft');
+		await until(() => shown()?.getAttribute('src') === '/api/v1/files/g2-file/content');
+		expect(document.querySelector('[data-image-preview-action="redraw"]')).toBeTruthy();
+	});
+
+	it('来源 is filtered by the server, stacks with the search, and a late answer cannot replace a newer pick', async () => {
+		const studioPic = galleryRow('w', 3000), chatPic = galleryRow('c', 2000), hermesPic = galleryRow('h', 1000);
+		Object.assign(chatPic.data, { chatId: 'chat-1' });
+		Object.assign(hermesPic.data, { source: 'hermes' });
+		let lateHermes!: (page: { items: Row[]; next: null }) => void;
+		studio.getImageStudioItemPage.mockImplementation((_t: string, kind: string, opts: { origin?: string } = {}) => {
+			if (kind !== 'gallery') return { items: [], next: null };
+			if (opts.origin === 'hermes') return new Promise((resolve) => { lateHermes = resolve; });
+			if (opts.origin === 'chat') return { items: [chatPic], next: null };
+			return { items: [studioPic, chatPic, hermesPic], next: null };
+		});
+		const target = await mount();
+		await openTab(target, 'Gallery');
+		await until(() => !!target.querySelector('[data-image-gallery-preview="h"]'));
+		const origin = (value: string) => target.querySelector(`[data-image-gallery-origin="${value}"]`) as HTMLButtonElement;
+		expect([...target.querySelectorAll('[data-image-gallery-origin]')].map((el) => el.textContent!.trim()))
+			.toEqual(['全部', '工作台', '对话', 'Hermes', '协作']);
+
+		origin('hermes').click();
+		await until(() => !!lateHermes);
+		origin('chat').click();
+		await until(() => !target.querySelector('[data-image-gallery-preview="w"]'));
+		expect(origin('chat').getAttribute('aria-checked')).toBe('true');
+		lateHermes({ items: [hermesPic], next: null });
+		await sleep(50);
+		expect([...target.querySelectorAll('[data-image-gallery-preview]')].map((el) => el.getAttribute('data-image-gallery-preview')))
+			.toEqual(['c']);
+
+		searchGallery(target, '画');
+		await until(() => studio.getImageStudioItemPage.mock.calls.some((call: unknown[]) => (call[2] as { q?: string } | undefined)?.q === '画'));
+		expect(studio.getImageStudioItemPage).toHaveBeenCalledWith('t', 'gallery', expect.objectContaining({ q: '画', origin: 'chat' }));
+	});
+
+	it('再画 puts the prompt, its model and its frame back on the workbench and draws nothing until 生成', async () => {
+		const proto = Object.getPrototypeOf(document.createElement('textarea'));
+		if (typeof proto.setSelectionRange !== 'function') proto.setSelectionRange = () => {};
+		images.getImageGenerationModels.mockResolvedValue([
+			{ id: 'gpt-image', name: 'gpt-image', selection_id: 'm-img', provider: 'openai', size_mode: 'exact' },
+			{ id: 'gemini-image', name: 'gemini-image', selection_id: 'm-gem', provider: 'gemini',
+				generation_mode: 'gemini_generate_content_image', size_mode: 'aspect_ratio' }
+		]);
+		const tall = galleryRow('tall', 2000), square = galleryRow('square', 1000);
+		Object.assign(tall.data, { prompt: '雨夜的霓虹街道', model: 'gemini-image', size: '768x1365' });
+		Object.assign(square.data, { prompt: '一只橘猫', model: 'gpt-image', size: '1254x1254' });
+		withRows([tall, square]);
+		images.imageGenerations.mockResolvedValue([{ url: '/api/v1/files/new/content' }]);
+		const target = await mount();
+		const submit = async () => {
+			const calls = images.imageGenerations.mock.calls.length;
+			target.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+			await until(() => images.imageGenerations.mock.calls.length === calls + 1);
+			return images.imageGenerations.mock.calls[calls][1];
+		};
+
+		await openTab(target, 'Gallery');
+		await until(() => !!target.querySelector('[data-image-gallery-redraw="tall"]'));
+		(target.querySelector('[data-image-gallery-redraw="tall"]') as HTMLButtonElement).click();
+		await until(() => (target.querySelector('textarea') as HTMLTextAreaElement | null)?.value === '雨夜的霓虹街道');
+		await sleep(30);
+		expect(images.imageGenerations).not.toHaveBeenCalled();
+		expect(target.querySelector('[data-image-native-ratio="9:16"]')!.getAttribute('aria-checked')).toBe('true');
+		expect(await submit()).toMatchObject({ prompt: '雨夜的霓虹街道', model: 'm-gem', aspect_ratio: '9:16' });
+		await until(() => target.querySelector('[data-image-studio-run]')?.getAttribute('data-image-studio-run') === 'done');
+
+		await openTab(target, 'Gallery');
+		await until(() => !!target.querySelector('[data-image-gallery-redraw="square"]'));
+		(target.querySelector('[data-image-gallery-redraw="square"]') as HTMLButtonElement).click();
+		await until(() => (target.querySelector('textarea') as HTMLTextAreaElement | null)?.value === '一只橘猫');
+		await sleep(30);
+		expect(await submit()).toMatchObject({ prompt: '一只橘猫', model: 'm-img', size: '1024x1024' });
+	});
+
 	it('a delayed search cannot undo a confirmed star or bring back a deleted tile', async () => {
 		const a = galleryRow('a', 3000), b = galleryRow('b', 2000), c = galleryRow('c', 1000);
 		let respond!: (page: { items: Row[]; next: null }) => void;
@@ -1344,6 +1456,15 @@ describe('默认生图模型', () => {
 		return images.imageGenerations.mock.calls[0][1];
 	};
 
+	it('unset and nothing remembered: gpt-image, though the list starts with gemini', async () => {
+		images.getImageGenerationModels.mockResolvedValue([
+			{ id: 'gemini-image', name: 'gemini-image', selection_id: 'm-gem', provider: 'gemini' },
+			{ id: 'gpt-image-2', name: 'gpt-image-2', selection_id: 'm-img', provider: 'openai', size_mode: 'exact' }
+		]);
+		images.imageGenerations.mockResolvedValue([{ url: '/api/v1/files/cat/content' }]);
+		expect((await drawOnce(await mount())).model).toBe('m-img');
+	});
+
 	it('the studio opens with the default model, over the one this browser remembered', async () => {
 		twoModels();
 		localStorage.setItem(
@@ -1393,5 +1514,65 @@ describe('image enhancement cancellation', () => {
 		expect(prepApi.startStudioPrep).toHaveBeenCalledTimes(1);
 		expect(prepApi.cancelStudioPrep).toHaveBeenCalledTimes(1);
 		expect(images.imageGenerations).not.toHaveBeenCalled();
+	});
+});
+
+describe('Gemini in the image studio', () => {
+	const PREFS_KEY = 'workspace:image-studio:prefs:v1';
+	const gemini = {
+		id: 'gemini-image',
+		name: 'gemini-image',
+		selection_id: 'm-gem',
+		provider: 'gemini',
+		generation_mode: 'gemini_generate_content_image',
+		size_mode: 'aspect_ratio',
+		supports_batch: false
+	};
+	const ready = async (prefs: Record<string, unknown>) => {
+		images.getImageGenerationModels.mockResolvedValue([gemini]);
+		localStorage.setItem(PREFS_KEY, JSON.stringify({ selectionKey: 'm-gem', model: 'gemini-image', ...prefs }));
+		const target = await mount();
+		await until(() => !!target.querySelector('[data-image-native-ratio]'));
+		await sleep(30);
+		return target;
+	};
+	const draw = async (target: HTMLElement) => {
+		const box = target.querySelector('textarea') as HTMLTextAreaElement;
+		box.value = '雪山日出';
+		box.dispatchEvent(new Event('input'));
+		await sleep(20);
+		target.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+		await until(() => images.imageGenerations.mock.calls.length === 1);
+		return images.imageGenerations.mock.calls[0][1];
+	};
+	const ratios = (target: HTMLElement) =>
+		[...target.querySelectorAll('[data-image-native-ratio]')].map((el) => el.getAttribute('data-image-native-ratio'));
+	const on = (target: HTMLElement) =>
+		ratios(target).filter(
+			(value) => target.querySelector(`[data-image-native-ratio="${value}"]`)?.getAttribute('aria-checked') === 'true'
+		);
+
+	it('offers only the ratios Gemini draws, 自动 first; a remembered one it lacks goes back to 自动', async () => {
+		images.imageGenerations.mockResolvedValue([{ url: '/api/v1/files/a/content' }]);
+		const target = await ready({ aspect_ratio: '2:1' });
+		expect(ratios(target)).toEqual(['auto', '1:1', '2:3', '3:2', '3:4', '4:3', '4:5', '5:4', '9:16', '16:9', '21:9']);
+		expect(on(target)).toEqual(['auto']);
+		expect(target.querySelector('[data-image-native-ratio="9:16"]')?.textContent).toContain('故事版');
+		expect(target.querySelector('[data-image-studio-frame-summary]')?.textContent?.trim()).toBe('自动');
+		expect((await draw(target)).aspect_ratio).toBe('auto');
+	});
+
+	it('a picked ratio is sent; 3 pictures are asked for, and 2 drawn are shown with a word about the third', async () => {
+		images.imageGenerations.mockResolvedValue([
+			{ url: '/api/v1/files/a/content' },
+			{ url: '/api/v1/files/b/content' }
+		]);
+		const target = await ready({ numberOfImages: '3' });
+		(target.querySelector('[data-image-native-ratio="9:16"]') as HTMLButtonElement).click();
+		await sleep(20);
+		const payload = await draw(target);
+		expect(payload).toMatchObject({ model: 'm-gem', aspect_ratio: '9:16', n: 3 });
+		await until(() => target.querySelector('[data-image-studio-run]')?.getAttribute('data-image-studio-run') === 'done');
+		expect(toasts.warning).toHaveBeenCalledWith('画好 2 张，另外 1 张没画成。');
 	});
 });

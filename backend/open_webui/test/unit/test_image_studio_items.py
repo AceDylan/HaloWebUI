@@ -277,6 +277,74 @@ def test_the_gallery_comes_a_page_at_a_time_with_search_and_favorites():
     assert client.get("/api/v1/image-studio/items/page?kind=template").status_code == 422
 
 
+def test_the_gallery_filters_by_origin_server_side_and_pages_within_it():
+    ImageStudioItems.delete_items_by_user_id("origin-user")
+    client = _client("origin-user")
+    kinds = {
+        "w0": {}, "c1": {"chatId": "chat-x"}, "h2": {"source": "hermes", "chatId": "chat-x"},
+        "t3": {"teamId": "team-1", "chatId": "chat-x"}, "w4": {}, "c5": {"chatId": "chat-y"},
+        "h6": {"source": "hermes"}, "w7": {},
+    }
+    items = [
+        {"id": key, "kind": "gallery",
+         "data": {"id": key, "url": f"/f/{key}.png", "prompt": "猫" if key in ("c1", "w4") else "狗",
+                  "model": "gpt-image", "favorite": key in ("w0", "c5"),
+                  "createdAt": 1_800_000_000_000 + n * 1000, **extra}}
+        for n, (key, extra) in enumerate(kinds.items())
+    ]
+    assert client.post("/api/v1/image-studio/items/upsert", json={"items": items}).status_code == 200
+
+    def ids(**params):
+        page = client.get("/api/v1/image-studio/items/page", params={"kind": "gallery", **params}).json()
+        return [i["id"] for i in page["items"]], page["next"]
+
+    assert ids(origin="workbench") == (["w7", "w4", "w0"], None)
+    assert ids(origin="chat") == (["c5", "c1"], None)
+    assert ids(origin="hermes") == (["h6", "h2"], None)
+    assert ids(origin="team") == (["t3"], None)
+    # a page of one inside the filter: the cursor goes on within it, not past other origins
+    first, cursor = ids(origin="workbench", limit=1)
+    assert first == ["w7"] and cursor
+    assert ids(origin="workbench", limit=1, before=cursor)[0] == ["w4"]
+    # with the search and the stars
+    assert ids(origin="workbench", q="猫")[0] == ["w4"]
+    assert ids(origin="chat", favorites="true")[0] == ["c5"]
+    assert ids()[0] == ["w7", "h6", "c5", "w4", "t3", "h2", "c1", "w0"]
+    assert client.get("/api/v1/image-studio/items/page", params={"kind": "gallery", "origin": "x"}).status_code == 422
+
+
+def test_gallery_pictures_from_the_users_own_chats_carry_the_chat_title():
+    from open_webui.models.chats import ChatForm, Chats
+
+    for user_id in ("title-user", "title-other"):
+        ImageStudioItems.delete_items_by_user_id(user_id)
+    mine = Chats.insert_new_chat("title-user", ChatForm(chat={"title": "海边小屋"}))
+    theirs = Chats.insert_new_chat("title-other", ChatForm(chat={"title": "别人的对话"}))
+    client = _client("title-user")
+    items = [
+        {"id": key, "kind": "gallery",
+         "data": {"id": key, "url": f"/f/{key}.png", "prompt": "p", "model": "m",
+                  "createdAt": 1_800_000_000_000 + n, **extra}}
+        for n, (key, extra) in enumerate({
+            "own": {"chatId": mine.id}, "foreign": {"chatId": theirs.id},
+            "gone": {"chatId": "no-such-chat"}, "studio": {},
+        }.items())
+    ]
+    assert client.post("/api/v1/image-studio/items/upsert", json={"items": items}).status_code == 200
+
+    rows = {i["id"]: i["data"] for i in client.get(
+        "/api/v1/image-studio/items/page", params={"kind": "gallery"}).json()["items"]}
+    assert rows["own"]["chatTitle"] == "海边小屋"
+    assert "chatTitle" not in rows["foreign"]
+    assert "chatTitle" not in rows["gone"] and "chatTitle" not in rows["studio"]
+    # read at listing time, never stored
+    stored = ImageStudioItems.page_items("title-user", "gallery")[0]
+    assert all("chatTitle" not in item.data for item in stored)
+    Chats.update_chat_title_by_id(mine.id, "改过的标题")
+    renamed = client.get("/api/v1/image-studio/items/page", params={"kind": "gallery"}).json()["items"]
+    assert next(i for i in renamed if i["id"] == "own")["data"]["chatTitle"] == "改过的标题"
+
+
 def test_favorite_is_a_field_patch_on_an_existing_owned_gallery_row():
     alice, bob = _client("favorite-alice"), _client("favorite-bob")
     base = "/api/v1/image-studio/items"

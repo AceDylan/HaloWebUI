@@ -148,7 +148,10 @@ OPENAI_DEDICATED_IMAGE_MODEL_RE = re.compile(
 )
 
 
-class OpenAIImagePartialBatchError(RuntimeError):
+class ImagePartialBatchError(RuntimeError):
+    """Some pictures of a split batch were drawn and some failed (any engine that asks
+    once per picture: OpenAI images/edits/chat routes, Gemini generateContent)."""
+
     def __init__(
         self,
         *,
@@ -166,6 +169,10 @@ class OpenAIImagePartialBatchError(RuntimeError):
         super().__init__(
             f"Generated {len(images)} of {requested_n} images; {len(failures)} image requests failed."
         )
+
+
+# The name callers imported before Gemini split its batches too.
+OpenAIImagePartialBatchError = ImagePartialBatchError
 
 
 OPENAI_IMAGE_EDIT_COMPAT_MODEL_RE = re.compile(
@@ -6149,6 +6156,7 @@ async def _run_openai_image_split_batch(
     n: int,
     run_single: Callable[[int], Awaitable[list[dict[str, str]]]],
     on_image: Optional[Callable[[int, dict[str, Any]], Awaitable[None]]] = None,
+    engine: str = "openai",
 ) -> list[dict[str, Any]]:
     requested_n = max(1, int(n or 1))
     if requested_n <= 1:
@@ -6157,7 +6165,7 @@ async def _run_openai_image_split_batch(
     concurrency = min(requested_n, OPENAI_IMAGE_BATCH_SPLIT_CONCURRENCY)
     try:
         log.info(
-            "openai_image_batch_split route=%s model=%s requested_n=%s concurrency=%s",
+            f"{engine}_image_batch_split route=%s model=%s requested_n=%s concurrency=%s",
             route_label,
             model_id,
             requested_n,
@@ -6204,7 +6212,7 @@ async def _run_openai_image_split_batch(
     if images and failures:
         try:
             log.warning(
-                "openai_image_batch_split_partial route=%s model=%s requested_n=%s returned_n=%s failed_n=%s failed_indices=%s first_error=%s",
+                f"{engine}_image_batch_split_partial route=%s model=%s requested_n=%s returned_n=%s failed_n=%s failed_indices=%s first_error=%s",
                 route_label,
                 model_id,
                 requested_n,
@@ -6215,7 +6223,7 @@ async def _run_openai_image_split_batch(
             )
         except Exception:
             pass
-        raise OpenAIImagePartialBatchError(
+        raise ImagePartialBatchError(
             route_label=route_label,
             model_id=model_id,
             requested_n=requested_n,
@@ -7275,7 +7283,7 @@ async def _generate_via_openai_chat_image(
                     except Exception:
                         pass
                     break
-    except (HTTPException, OpenAIImagePartialBatchError):
+    except (HTTPException, ImagePartialBatchError):
         raise
     except Exception as error:
         raise RuntimeError(
@@ -7759,9 +7767,18 @@ async def image_generations(
     key = _image_run_key(user, form_data.client_request_id)
     if key is None:
         return await _image_generations(request, form_data, user)
+
+    async def start_studio_run() -> list[dict[str, Any]]:
+        # The studio (the only caller with a run id) takes a list: the pictures that were
+        # drawn when only some of a batch failed, as the chat shows them.
+        try:
+            return await _image_generations(request, form_data, user)
+        except ImagePartialBatchError as exc:
+            return exc.images
+
     return await _run_image_generation_once(
         key,
-        lambda: _image_generations(request, form_data, user),
+        start_studio_run,
         {"prompt": " ".join(str(form_data.prompt or "").split())[:80]},
     )
 
@@ -8278,6 +8295,13 @@ async def _image_generations(request: Request, form_data: GenerateImageForm, use
             requested_n = (
                 max(1, min(int(form_data.n or 1), 4))
                 if (selected_model_meta or {}).get("supports_batch", True)
+                # generateContent draws one picture per call (supports_batch=False), so 张数
+                # asks it that many times at once. The chat's image panel hides 张数 for
+                # these models and keeps its single picture.
+                or (
+                    generation_mode == "gemini_generate_content_image"
+                    and not form_data.chat_generation
+                )
                 else 1
             )
 
@@ -8289,23 +8313,35 @@ async def _image_generations(request: Request, form_data: GenerateImageForm, use
                 pass
 
             if generation_mode == "gemini_generate_content_image":
-                return await _generate_gemini_image_with_size_fallback(
-                    request,
-                    user,
+                gemini_image_size = _resolve_gemini_image_size_to_send(
+                    selected_model_meta, requested_image_size
+                )
+                gemini_aspect_ratio = (
+                    requested_aspect_ratio
+                    if (selected_model_meta or {}).get("size_mode") == "aspect_ratio"
+                    else None
+                )
+
+                async def run_gemini_single(_index: int) -> list[dict[str, str]]:
+                    return await _generate_gemini_image_with_size_fallback(
+                        request,
+                        user,
+                        model_id=selected_model,
+                        prompt=form_data.prompt,
+                        image_size=gemini_image_size,
+                        aspect_ratio=gemini_aspect_ratio,
+                        image_url=reference_image_url,
+                        image_urls=reference_image_urls,
+                        source=source,
+                        engine="gemini",
+                    )
+
+                return await _run_openai_image_split_batch(
+                    route_label="generate_content",
                     model_id=selected_model,
-                    prompt=form_data.prompt,
-                    image_size=_resolve_gemini_image_size_to_send(
-                        selected_model_meta, requested_image_size
-                    ),
-                    aspect_ratio=(
-                        requested_aspect_ratio
-                        if (selected_model_meta or {}).get("size_mode")
-                        == "aspect_ratio"
-                        else None
-                    ),
-                    image_url=reference_image_url,
-                    image_urls=reference_image_urls,
-                    source=source,
+                    n=requested_n,
+                    run_single=run_gemini_single,
+                    on_image=partial_image_callback,
                     engine="gemini",
                 )
 
@@ -8571,7 +8607,7 @@ async def _image_generations(request: Request, form_data: GenerateImageForm, use
                 )
                 images.append({"url": url})
             return images
-    except (HTTPException, OpenAIImagePartialBatchError):
+    except (HTTPException, ImagePartialBatchError):
         raise
     except Exception as e:
         error = (

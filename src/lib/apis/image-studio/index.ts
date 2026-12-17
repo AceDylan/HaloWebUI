@@ -33,13 +33,21 @@ export const getImageStudioItems = async (
 export const getImageStudioItemPage = async (
 	token: string,
 	kind: 'gallery' | 'history',
-	opts: { limit?: number; before?: string | null; q?: string; favorites?: boolean } = {}
+	opts: {
+		limit?: number;
+		before?: string | null;
+		q?: string;
+		favorites?: boolean;
+		/** the gallery's 来源: workbench / chat / hermes / team (utils/image-gallery.ts) */
+		origin?: string;
+	} = {}
 ): Promise<{ items: ImageStudioServerItem[]; next: string | null }> => {
 	const params = new URLSearchParams({ kind });
 	if (opts.limit) params.set('limit', String(opts.limit));
 	if (opts.before) params.set('before', opts.before);
 	if (opts.q?.trim()) params.set('q', opts.q.trim());
 	if (opts.favorites) params.set('favorites', 'true');
+	if (opts.origin) params.set('origin', opts.origin);
 	const res = await fetch(`${IMAGE_STUDIO_API_BASE_URL}/items/page?${params}`, {
 		method: 'GET',
 		headers: headers(token)

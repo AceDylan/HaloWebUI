@@ -1,4 +1,5 @@
 import { parseModelSelectionId } from '$lib/utils/model-identity';
+import { IMAGE_FRAME_PRESETS } from '$lib/utils/workspace-image-generation';
 
 export type GeminiImageSizeOption = {
 	value: string;
@@ -281,4 +282,79 @@ export const getBuiltinImageEngine = (
 		return 'grok';
 	}
 	return '';
+};
+
+// 默认生图模型 unset (and nothing remembered): gpt-image, as everywhere else. The list the
+// server returns is not in that order (gemini-image came first and became the default).
+type DefaultableImageModel = { id?: unknown; provider?: unknown; generation_mode?: unknown };
+const isGptImageId = (model: DefaultableImageModel) =>
+	/^gpt-image/i.test(`${model.id ?? ''}`.trim().split('/').pop() ?? '');
+export const pickDefaultImageModel = <T extends DefaultableImageModel>(models: T[]): T | null => {
+	const usable = (models ?? []).filter((model) => !isOffiagyImageModel(model));
+	const openaiRoute = usable.filter((model) => getBuiltinImageEngine(model) === 'openai');
+	return (
+		openaiRoute.find(isGptImageId) ??
+		usable.find(isGptImageId) ??
+		openaiRoute[0] ??
+		usable[0] ??
+		models?.[0] ??
+		null
+	);
+};
+
+export type NativeAspectRatioOption = AspectRatioOption & {
+	/** The frame's name (方形, 竖版 …) when the ratio is one of the frames, as gpt-image shows them. */
+	name?: { zh: string; en: string };
+};
+
+const AUTO_ASPECT_RATIO = 'auto';
+const nameOfRatio = (value: string): NativeAspectRatioOption['name'] => {
+	if (value === AUTO_ASPECT_RATIO) return { zh: '自动', en: 'Auto' };
+	const preset = IMAGE_FRAME_PRESETS.find((item) => item.ratio === value);
+	return preset ? { zh: preset.labelZh, en: preset.labelEn } : undefined;
+};
+const withNames = (options: AspectRatioOption[]): NativeAspectRatioOption[] =>
+	options.map((option) => {
+		const name = nameOfRatio(option.value);
+		return name ? { ...option, name } : { ...option };
+	});
+
+/** Gemini's own ratios (routers/images.py GEMINI_IMAGE_ASPECT_RATIOS), 自动 first: it sends none. */
+export const GEMINI_NATIVE_ASPECT_RATIO_OPTIONS: NativeAspectRatioOption[] = withNames([
+	{ value: AUTO_ASPECT_RATIO, label: AUTO_ASPECT_RATIO },
+	...IMAGE_ASPECT_RATIO_OPTIONS
+]);
+const GROK_NATIVE_ASPECT_RATIO_OPTIONS: NativeAspectRatioOption[] = withNames(
+	GROK_IMAGE_ASPECT_RATIO_OPTIONS
+);
+
+/**
+ * The ratios a model that takes `aspect_ratio` really draws: Grok's own table, else Gemini's
+ * (the server drops any other ratio without a word).
+ */
+export const getNativeAspectRatioOptions = (
+	model: { provider?: unknown; generation_mode?: unknown; supports_resolution?: unknown } | null | undefined
+): NativeAspectRatioOption[] =>
+	model?.supports_resolution || getBuiltinImageEngine(model) === 'grok'
+		? GROK_NATIVE_ASPECT_RATIO_OPTIONS
+		: GEMINI_NATIVE_ASPECT_RATIO_OPTIONS;
+
+/** Every ratio some native table has (a past run's or a template's, before its model is known). */
+export const isKnownNativeAspectRatio = (value: unknown): boolean => {
+	const ratio = `${value ?? ''}`.trim();
+	return [...GEMINI_NATIVE_ASPECT_RATIO_OPTIONS, ...GROK_NATIVE_ASPECT_RATIO_OPTIONS].some(
+		(option) => option.value === ratio
+	);
+};
+
+/** 「方形 1:1」, 「自动」, or the bare ratio; `tr` picks the language (Chinese by default). */
+export const nativeAspectRatioLabel = (
+	value: unknown,
+	tr: (zh: string, en: string) => string = (zh) => zh
+): string => {
+	const ratio = `${value ?? ''}`.trim();
+	const name = nameOfRatio(ratio);
+	if (!name) return ratio;
+	const word = tr(name.zh, name.en);
+	return ratio === AUTO_ASPECT_RATIO ? word : `${word} ${ratio}`;
 };

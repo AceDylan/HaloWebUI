@@ -133,6 +133,22 @@ def _matches(data: dict, needle: str) -> bool:
     return any(needle in str(value or "").lower() for value in fields)
 
 
+# Where a gallery picture was made, for the gallery's 来源 filter (Images.svelte galleryOrigin).
+GALLERY_ORIGINS = ("workbench", "chat", "hermes", "team")
+
+
+def gallery_origin(data: dict) -> str:
+    """Hermes's pictures say so (utils/hermes_image_gallery.py); a team result's picture has
+    ``teamId``, a chat's ``chatId`` (utils/image_studio_record.py); the rest are the studio's."""
+    if str(data.get("source") or "").strip().lower() == "hermes":
+        return "hermes"
+    if str(data.get("teamId") or "").strip():
+        return "team"
+    if str(data.get("chatId") or "").strip():
+        return "chat"
+    return "workbench"
+
+
 def image_studio_item_size(data: dict) -> int:
     return len(json.dumps(data, ensure_ascii=False).encode("utf-8"))
 
@@ -252,11 +268,14 @@ class ImageStudioItemsTable:
         before: Optional[tuple[int, str]] = None,
         query: Optional[str] = None,
         favorites: bool = False,
+        origin: Optional[str] = None,
     ) -> tuple[list[ImageStudioItemModel], bool]:
         """One page of the user's gallery / history, newest first (``created_at``, then id),
         after ``before`` (the last item of the page before); ``query`` matches the prompt, the
-        model or a tag, ``favorites`` keeps the starred pictures only. Returns (items, whether
-        more follow). The database narrows by text first; the exact match is checked here."""
+        model or a tag, ``favorites`` keeps the starred pictures only, ``origin`` the pictures
+        made there (see gallery_origin). Returns (items, whether more follow). The database
+        narrows by text first; the exact match is checked here."""
+        origin = origin if origin in GALLERY_ORIGINS else None
         limit = max(1, min(int(limit), IMAGE_STUDIO_MAX_ITEMS_PER_REQUEST))
         needle = (query or "").strip().lower()[:200]
         batch = max(limit + 1, 100)
@@ -290,6 +309,8 @@ class ImageStudioItemsTable:
                 if favorites and item.data.get("favorite") is not True:
                     continue
                 if needle and not _matches(item.data, needle):
+                    continue
+                if origin and gallery_origin(item.data) != origin:
                     continue
                 out.append(item)
                 if len(out) > limit:

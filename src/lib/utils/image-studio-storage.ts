@@ -51,6 +51,10 @@ export type GalleryImage = {
 	// utils/image_studio_record.py).
 	chatId?: string;
 	teamId?: string;
+	/** 'hermes' for a picture Hermes made (utils/hermes_image_gallery.py). */
+	source?: string;
+	/** The title of the chat it was made in, as listed now (routers/image_studio.py); never stored. */
+	chatTitle?: string;
 };
 
 export type GenerationHistory = {
@@ -157,6 +161,10 @@ export const normalizeGalleryImages = (raw: unknown, now: number = Date.now()): 
 		if (chatId) image.chatId = chatId;
 		const teamId = asText(item.teamId);
 		if (teamId) image.teamId = teamId;
+		const source = asText(item.source);
+		if (source) image.source = source;
+		const chatTitle = asText(item.chatTitle);
+		if (chatTitle) image.chatTitle = chatTitle;
 		images.push(image);
 	}
 	return images;

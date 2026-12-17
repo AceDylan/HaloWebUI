@@ -7,6 +7,8 @@ from typing import Literal, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from open_webui.constants import ERROR_MESSAGES
 from open_webui.env import SRC_LOG_LEVELS
+from open_webui.internal.db import get_db
+from open_webui.models.chats import Chat
 from open_webui.models.image_studio import (
     IMAGE_STUDIO_HISTORY_LIMIT,
     IMAGE_STUDIO_MAX_ITEM_BYTES,
@@ -101,19 +103,24 @@ async def get_image_studio_item_page(
     before: Optional[str] = None,
     q: Optional[str] = None,
     favorites: bool = False,
+    origin: Optional[Literal["workbench", "chat", "hermes", "team"]] = None,
     user=Depends(get_verified_user),
 ):
     """One page of the gallery or the history, newest first: the studio shows the first pages and
     reads on as you scroll, however many pictures have piled up. ``q`` searches the prompt, model
-    and tags; ``favorites`` keeps the starred pictures."""
+    and tags; ``favorites`` keeps the starred pictures; ``origin`` the pictures made in the studio,
+    a chat, Hermes or a team. A picture made in one of the user's chats carries that chat's
+    current title (``chatTitle``) for its caption."""
     at, _, last_id = str(before or "").partition(":")
     try:
         cursor = (int(at), last_id) if last_id else None
     except ValueError:
         cursor = None
     items, more = ImageStudioItems.page_items(
-        user.id, kind, limit=limit, before=cursor, query=q, favorites=favorites
+        user.id, kind, limit=limit, before=cursor, query=q, favorites=favorites, origin=origin
     )
+    if kind == "gallery":
+        items = _with_chat_titles(user.id, items)
     try:
         ImageStudioMigrations.close_if_account_has_data(user.id)
     except Exception as exc:
@@ -122,6 +129,35 @@ async def get_image_studio_item_page(
         "items": items,
         "next": f"{items[-1].created_at}:{items[-1].id}" if more and items else None,
     }
+
+
+def _with_chat_titles(
+    user_id: str, items: list[ImageStudioItemModel]
+) -> list[ImageStudioItemModel]:
+    """One query for the page: the titles of the user's own chats its pictures were made in.
+    Read now, never stored, so a renamed chat shows its new name."""
+    chat_ids = {
+        str(item.data.get("chatId") or "").strip() for item in items
+    } - {""}
+    if not chat_ids:
+        return items
+    try:
+        with get_db() as db:
+            titles = dict(
+                db.query(Chat.id, Chat.title)
+                .filter(Chat.user_id == user_id, Chat.id.in_(chat_ids))
+                .all()
+            )
+    except Exception as exc:
+        log.warning("Failed to read chat titles for the gallery: %s", exc)
+        return items
+    out = []
+    for item in items:
+        title = titles.get(str(item.data.get("chatId") or "").strip())
+        if title:
+            item = item.model_copy(update={"data": {**item.data, "chatTitle": title}})
+        out.append(item)
+    return out
 
 
 @router.post("/items/upsert", response_model=list[ImageStudioItemModel])

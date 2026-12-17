@@ -5,6 +5,7 @@
 	import panzoom, { type PanZoom } from 'panzoom';
 	import { lockBodyScroll, unlockBodyScroll } from '$lib/utils/body-scroll-lock';
 	import { downloadImageFile, imageDownloadErrorKey } from '$lib/utils/image-download';
+	import { translateWithDefault } from '$lib/i18n';
 
 	const i18n: Writable<any> = getContext('i18n');
 
@@ -13,6 +14,10 @@
 	export let alt = '';
 	// Extra buttons in the top bar (e.g. "send to chat"); each closes the preview first.
 	export let actions: { id: string; label: string; run: () => void }[] = [];
+	// 上一张 / 下一张 (buttons and the arrow keys) when the caller has a list to step through;
+	// null where there is none in that direction.
+	export let onPrev: (() => void) | null = null;
+	export let onNext: (() => void) | null = null;
 
 	let previewElement = null;
 	let isAttached = false;
@@ -49,6 +54,17 @@
 		instance.smoothZoom(window.innerWidth / 2, window.innerHeight / 2, 2);
 	};
 
+	// The next picture starts unzoomed.
+	const step = (go: (() => void) | null) => {
+		if (!go) return;
+		if (instance) {
+			instance.moveTo(0, 0);
+			instance.zoomAbs(0, 0, 1);
+		}
+		zoomed = false;
+		go();
+	};
+
 	const downloadImage = () => {
 		downloadImageFile(src, alt).catch((error) => toast.error($i18n.t(imageDownloadErrorKey(error))));
 	};
@@ -56,6 +72,12 @@
 	const handleKeyDown = (event: KeyboardEvent) => {
 		if (event.key === 'Escape') {
 			show = false;
+		} else if (event.key === 'ArrowLeft' && onPrev) {
+			event.preventDefault();
+			step(onPrev);
+		} else if (event.key === 'ArrowRight' && onNext) {
+			event.preventDefault();
+			step(onNext);
 		}
 	};
 
@@ -206,6 +228,41 @@
 				</button>
 			</div>
 		</div>
+		{#if onPrev || onNext}
+			<!-- kept off the pan/zoom layer like the bar, so a tap on a phone is a click -->
+			{#each [{ go: onPrev, dir: 'prev' }, { go: onNext, dir: 'next' }] as nav (nav.dir)}
+				{#if nav.go}
+					<div
+						class="absolute top-1/2 z-10 -translate-y-1/2 {nav.dir === 'prev'
+							? 'left-[max(0.25rem,env(safe-area-inset-left))]'
+							: 'right-[max(0.25rem,env(safe-area-inset-right))]'}"
+						on:touchstart|stopPropagation
+					>
+						<button
+							type="button"
+							class="flex size-11 items-center justify-center rounded-full bg-black/45 text-white backdrop-blur-sm transition hover:bg-black/65 sm:size-12"
+							aria-label={nav.dir === 'prev'
+								? translateWithDefault($i18n, '上一张', 'Previous')
+								: translateWithDefault($i18n, '下一张', 'Next')}
+							data-image-preview-nav={nav.dir}
+							on:pointerdown={(e) => {
+								e.stopImmediatePropagation();
+								e.preventDefault();
+							}}
+							on:click={() => step(nav.go)}
+						>
+							<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="size-6" aria-hidden="true">
+								<path
+									stroke-linecap="round"
+									stroke-linejoin="round"
+									d={nav.dir === 'prev' ? 'M15.75 19.5 8.25 12l7.5-7.5' : 'm8.25 4.5 7.5 7.5-7.5 7.5'}
+								/>
+							</svg>
+						</button>
+					</div>
+				{/if}
+			{/each}
+		{/if}
 		<div bind:this={sceneElement} class="flex h-full max-h-full justify-center items-center">
 			<img {src} {alt} class=" mx-auto h-full object-scale-down select-none" draggable="false" />
 		</div>

@@ -503,7 +503,9 @@ def _collect_history(user_id, since, now, history, claim, attention, ended):
                 is_done = state == "done"
                 status = "done" if is_done else ("stopped" if state == "stopped" else "failed")
                 label = "成片已就绪" if is_done else ("已停止" if state == "stopped" else "制作失败")
-                recovery = None if is_done else ("continue" if state == "stopped" else "restart")
+                # a failed one that can go on (继续, or another runner takes it over) is not lost
+                recovery = None if is_done else (
+                    "continue" if state == "stopped" or task.get("takeover") else "restart")
                 ended.append({
                     "id": f"video:{cid}",
                     "bucket": "ended",

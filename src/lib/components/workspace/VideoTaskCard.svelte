@@ -21,7 +21,7 @@
 	import { elapsed, now } from '$lib/components/teams/clock';
 	import RunConsole from '$lib/components/starcore/RunConsole.svelte';
 	import { currentStep, shortId, type TelemetryItem } from '$lib/components/starcore/run-model';
-	import { VIDEO_CHIP, videoLive, videoStateLabel, videoSteps, videoTone } from './video-task';
+	import { videoChip, videoLive, videoPaused, videoStateLabel, videoSteps, videoTone } from './video-task';
 
 	export let task: VideoTask;
 	export let where: 'studio' | 'chat' = 'studio';
@@ -29,7 +29,7 @@
 	export let deleting = false;
 	/** Opened from the chat's card: shown with a ring until the next look elsewhere. */
 	export let highlight = false;
-	/** Takes answers (画面小样, a question, 再改一版); off on a chat's older cards of the same task. */
+	/** Takes answers (画面小样, a question, 再改一版, 继续 / 换 X 接手); off on a chat's older cards of the same task. */
 	export let interactive = true;
 
 	const dispatch = createEventDispatcher<{ stop: VideoTask; delete: VideoTask; again: VideoTask; updated: VideoTask }>();
@@ -38,6 +38,9 @@
 	$: canAgain = (task.state === 'failed' || task.state === 'stopped') && !!task.again?.idea?.trim();
 
 	$: live = videoLive(task);
+	// waiting for the quota: still followed and stoppable, but nothing moves on the card
+	$: paused = videoPaused(task);
+	$: moving = live && !paused;
 	$: steps = videoSteps(task);
 	$: tone = videoTone(task);
 	$: runnerSince = task.runner?.startedAt ?? null;
@@ -50,6 +53,7 @@
 		'视频',
 		task.maker,
 		task.round ? `第 ${task.round + 1} 轮` : '',
+		task.tookOverFrom ? `接手自 ${task.tookOverFrom}` : '',
 		task.steps ? `${task.steps} 步` : '',
 		task.state === 'background' && task.runner?.step ? `${task.maker} 第 ${task.runner.step} 步` : '',
 		task.state === 'background' && runnerSince ? `后台已 ${elapsed($now - runnerSince)}` : ''
@@ -64,10 +68,10 @@
 		},
 		{
 			key: 'now',
-			label: live ? '当前动作' : task.state === 'done' ? '完成' : task.state === 'failed' ? '原因' : '状态',
+			label: moving ? '当前动作' : task.state === 'done' ? '完成' : task.state === 'failed' ? '原因' : '状态',
 			value: task.now,
 			wide: true,
-			live,
+			live: moving,
 			...(tone === 'attention' || tone === 'paused' ? { tone } : {}),
 			valueAttrs: { 'data-video-task-now': true }
 		},
@@ -102,11 +106,11 @@
 		{steps}
 		{tone}
 		{telemetry}
-		{live}
+		live={moving}
 		railLabel="视频任务的进度"
 		stageAttrs={{ 'aria-label': '视频任务的进度' }}
 	>
-		<span slot="status"><StatusChip status={VIDEO_CHIP[task.state]} label={stateLabel} size="sm" /></span>
+		<span slot="status"><StatusChip status={videoChip(task)} label={stateLabel} size="sm" /></span>
 		<div slot="facts" class="mt-0.5 truncate text-2xs text-gray-500 dark:text-gray-400" data-video-task-facts>
 			{facts.join(' · ')}
 		</div>

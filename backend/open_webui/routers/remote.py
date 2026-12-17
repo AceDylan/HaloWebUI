@@ -113,12 +113,29 @@ async def chat_reply(request: Request, chat_id: str, form: ChatReplyForm,
             return out
         if form.approval and choice is not None:
             raise HTTPException(status_code=409, detail="这次命令审批已经结束了（已处理或超时自动拒绝）。要接着做，直接回复说要做什么。")
+        # 「换 codex 接手」 to a video task that ended short of its video or waits for its quota:
+        # the card's 换人接手, the task follows it
+        from open_webui.utils import video_tasks
+
+        handoff = video_tasks.handoff_request(text)
+        task = (video_tasks.task_of(chat, user.id)
+                if handoff and isinstance((getattr(chat, "meta", None) or {}).get(video_tasks.TASK_META_KEY), dict)
+                else None)
+        if task and handoff[0] in {t["key"] for t in (task.get("takeover") or {}).get("targets") or []}:
+            try:
+                handed = await video_tasks.reply(
+                    request, user, chat_id, action="handoff", target=handoff[0], text=handoff[1],
+                    expected_ref=task["messageId"], client_key=f"remote:{form.key}", answered_elsewhere=True)
+            except video_tasks.VideoTaskError as exc:
+                raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+            out = {"kind": "chat", "chat_id": chat_id, "title": title, "message_id": handed["messageId"]}
+            _remember(user.id, form.key, out)
+            log.info("remote reply from %s handed video task %s to %s", form.platform, chat_id, handoff[0])
+            return out
         # a video task waiting in a runner's session (its 画面小样 or a QUESTION): the answer goes
         # back to that session, as the page's 「接着上次」 does (Hermes' gateway does not do it for
         # turns from HaloWebUI), and the task follows it
-        from open_webui.utils.video_tasks import continue_options_for_chat
-
-        options = continue_options_for_chat(chat)
+        options = video_tasks.continue_options_for_chat(chat)
         video = {"hermes_options": options, "reply_fields": {"video_task": True}} if options else {}
         try:
             started = await start_follow_up_turn(request, chat_id=chat_id, prompt=text,

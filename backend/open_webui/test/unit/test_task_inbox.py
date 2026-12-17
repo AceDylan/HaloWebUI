@@ -146,7 +146,13 @@ def test_task_inbox_aggregates_buckets_recovery_and_cross_channel(monkeypatch):
                 "now": "已回复，待确认",
                 "startedAt": int(now - 200),
                 "endedAt": int(now - 150),
-            }
+            },
+            # a runner ran out partway: another runner can take it over
+            {"chatId": "c-vid-takeover", "title": "做到一半", "state": "failed", "now": "额度不够，没有启动",
+             "startedAt": int(now - 300), "endedAt": int(now - 250),
+             "takeover": {"reason": "failed", "resume": False, "targets": [{"key": "codex", "label": "codex"}]}},
+            {"chatId": "c-vid-prep", "title": "增强失败", "state": "failed", "now": "增强需求失败",
+             "startedAt": int(now - 320), "endedAt": int(now - 260), "takeover": None},
         ]},
     )
     monkeypatch.setattr(Chats, "page_chats_with_meta_key", lambda *a, **k: ([], False))
@@ -226,6 +232,8 @@ def test_task_inbox_aggregates_buckets_recovery_and_cross_channel(monkeypatch):
     # Explicit recovery distinction: stopped team -> continue, plan_failed -> restart
     assert ended_by_id["team:t-stopped"]["recovery"] == "continue"
     assert ended_by_id["team:t-plan-fail"]["recovery"] == "restart"
+    assert ended_by_id["video:c-vid-takeover"]["recovery"] == "continue"
+    assert ended_by_id["video:c-vid-prep"]["recovery"] == "restart"
     # Cross-channel Telegram session & runner run both appear
     assert ended_by_id["session:tg-yesterday"]["source"] == "telegram"
     assert ended_by_id["session:tg-yesterday"]["imported"] is False

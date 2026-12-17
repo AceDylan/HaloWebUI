@@ -16,6 +16,7 @@ chat (utils/video_library.py). Deleting the chat deletes the task.
 """
 
 import asyncio
+import datetime
 import hashlib
 import html
 import json
@@ -359,9 +360,39 @@ SAMPLES_MAX = 12
 SAMPLE_WORD = "画面小样"
 QUESTION_MAX_CHARS = 1500
 # A runner's report that only says it paused for its quota: it goes on by itself
-_QUOTA_PAUSE_RE = re.compile(r"状态[:：]\s*quota_blocked")
+# (「⏳ reclaude 运行 … · 额度用完，暂停中，约 22:41 自动接着跑（不用管）」, its status error). A
+# quota_blocked run (「⛔ … · 没有启动」) never started and does not go on.
+_QUOTA_PAUSE_RE = re.compile(r"额度用完[，,]\s*暂停中[^\n]*?自动接着跑")
+_RESUME_AT_RE = re.compile(r"约\s*((?:\d{1,2}-\d{1,2}\s+)?\d{1,2}:\d{2})\s*自动接着跑")
+# the runner note's exact time: 「runner 会在北京时间 **2026-12-17 22:41** 左右自动续跑」
+_RESUME_FULL_RE = re.compile(r"北京时间\s*\**\s*(\d{4}-\d{1,2}-\d{1,2}\s+\d{1,2}:\d{2})\s*\**\s*左右自动续跑")
+# a run that has not started yet, waiting for the quota (runner-progress.py build_payload)
+_QUEUED_RE = re.compile(r"额度不足[，,]\s*排队中(?:[，,]\s*((?:\d{1,2}-\d{1,2}\s+)?\d{1,2}:\d{2}))?")
+_NOTICE_STATUS_RE = re.compile(r"状态[:：]\s*([A-Za-z_]+)")
+# 「<icon> <runner> 运行 <id> · <label>」, the report's first line (reclaude-notify.py build_digest)
+_HEADLINE_RE = re.compile(r"^\s*(\S+)\s+(?:官方\s+Claude|\S+)\s+运行\s+\S+\s+·\s+(.+?)\s*$")
+_FAILED_ICONS = ("❌", "⛔", "⏱", "⏸")
+_OK_STATUSES = {"success", "question"}
+_STOPPED_STATUSES = {"stopped", "cancelled", "canceled"}
+RUNNER_NOTE = "**runner 提示**"
+# runners say so when the session cannot be continued (reclaude-run.sh: 「原会话已续不上」)
+_NO_SESSION_RE = re.compile(r"续不上")
+BEIJING = datetime.timezone(datetime.timedelta(hours=8))
+# the reset time passed this long ago and no continuation reported yet
+PAUSE_OVERDUE_SECONDS = 15 * 60
+# this long after the reset time with neither progress (reported every 180 s) nor a new report,
+# the runner did not go on: the task shows as failed, to continue or hand over
+PAUSE_LOST_SECONDS = 30 * 60
+# a pause whose reset time cannot be read: taken to reset this long after its report
+PAUSE_UNKNOWN_RESET_SECONDS = 6 * 3600
+# a launch through Hermes' model never names its run: without progress or a report by then, it did not start
+UNCONFIRMED_SECONDS = 10 * 60
 _AUTO_ROUND_RE = re.compile(r"(?:-a\d+)+")
 ROUNDS_MAX = 60
+# 「换人接手」: who can take a task over (the user's choice: reclaude is not offered), in this order
+TAKEOVER_TARGETS = (("officlaude", "官方 Claude"), ("offiagy", "offiagy"), ("codex", "codex"))
+_RUNNER_LABELS = {"officlaude": "官方 Claude", "hermes": "Hermes"}
+_DETAILS_RE = re.compile(r"<details\b[^>]*>.*?</details\s*>", re.IGNORECASE | re.DOTALL)
 
 
 def _pc_videos(*texts) -> list[str]:
@@ -446,6 +477,86 @@ def _same_run(run_id: str, other) -> bool:
     return other == run_id or (other.startswith(run_id) and bool(_AUTO_ROUND_RE.fullmatch(other[len(run_id):])))
 
 
+def _runner_label(runner: str) -> str:
+    runner = str(runner or "").strip()
+    return _RUNNER_LABELS.get(runner, runner or "Hermes")
+
+
+def _resume_by(body: str, shown: str, at: int) -> Optional[float]:
+    """When a run paused for its quota goes on, as a timestamp: the runner note's date and time,
+    else the headline's 「22:41」 / 「12-18 04:31」 after the report. Both are Beijing time."""
+    found = _RESUME_FULL_RE.search(body)
+    try:
+        if found:
+            moment = datetime.datetime.strptime(" ".join(found.group(1).split()), "%Y-%m-%d %H:%M")
+            return moment.replace(tzinfo=BEIJING).timestamp()
+        if not shown:
+            return None
+        reported = datetime.datetime.fromtimestamp(at or time.time(), BEIJING)
+        if "-" in shown:
+            day, clock = shown.split()
+            moment = datetime.datetime.strptime(f"{reported.year}-{day} {clock}", "%Y-%m-%d %H:%M")
+            moment = moment.replace(tzinfo=BEIJING)
+            if moment < reported - datetime.timedelta(days=1):
+                moment = moment.replace(year=moment.year + 1)
+        else:
+            clock = datetime.datetime.strptime(shown, "%H:%M")
+            moment = reported.replace(hour=clock.hour, minute=clock.minute, second=0, microsecond=0)
+            if moment < reported - datetime.timedelta(minutes=1):
+                moment += datetime.timedelta(days=1)
+        return moment.timestamp()
+    except ValueError:
+        return None
+
+
+def _reason(body: str, label: str) -> str:
+    """Why a run ended without finishing: the runner note's first paragraph, else the report's
+    first paragraph after its headline, else the headline's label."""
+    from open_webui.utils.hermes_notify import _QUOTA_FOOTER_LINE_RE, _REPLY_HINT_LINE_RE
+
+    text = _QUOTA_FOOTER_LINE_RE.sub("", _REPLY_HINT_LINE_RE.sub("", str(body or "")))
+    head, note, after = text.partition(RUNNER_NOTE)
+    paragraphs = re.split(r"\n\s*\n", (after if note else head).strip())
+    if not note and paragraphs and _HEADLINE_RE.match(paragraphs[0].split("\n", 1)[0]):
+        paragraphs = paragraphs[1:]  # the headline and the line under it
+    for paragraph in paragraphs:
+        paragraph = paragraph.replace("**", "").strip()
+        if paragraph and not re.fullmatch(r"(?:-{3,}|\*{3,}|_{3,})", paragraph):
+            return paragraph
+    return label
+
+
+def _report_info(notice: str, body: str, at: int) -> dict:
+    """How the report says its run ended: ``end`` failed / stopped (None: finished, asked, or an
+    older report that does not say), or ``paused`` for its quota, going on by itself."""
+    body = str(body or "")
+    first = next((line for line in body.splitlines() if line.strip()), "")
+    head = _HEADLINE_RE.match(first)
+    icon, label = (head.group(1), head.group(2)) if head else ("", "")
+    found = _NOTICE_STATUS_RE.search(str(notice or ""))
+    status = found.group(1).lower() if found else ""
+    paused = bool(_QUOTA_PAUSE_RE.search(first))
+    end = None
+    if not paused and status not in _OK_STATUSES:
+        if status in _STOPPED_STATUSES or icon.startswith("⏹") or label.startswith("已停止"):
+            end = "stopped"
+        elif status or icon.startswith(_FAILED_ICONS):
+            end = "failed"
+    shown = ""
+    if paused:
+        when = _RESUME_AT_RE.search(first)
+        shown = " ".join(when.group(1).split()) if when else ""
+    return {
+        "status": status,
+        "end": end,
+        "paused": paused,
+        "resumeAt": shown,
+        "resumeBy": _resume_by(body, shown, at) if paused else None,
+        "reason": _reason(body, label) if end else "",
+        "resumable": status != "quota_blocked" and not _NO_SESSION_RE.search(body),
+    }
+
+
 def _stamp(message: dict) -> int:
     try:
         return int(message.get("timestamp") or 0)
@@ -458,11 +569,7 @@ def _report_after(messages: dict, reply: dict, run_id: str) -> Optional[dict]:
     newest of its run (its own automatic continuations ``-aN`` included), never one of a run
     another reply launched (the user's answer round, which may be named ``<id>-a1`` too)."""
     since = _stamp(reply)
-    claimed = {
-        str((m.get("hermes_run") or {}).get("runner_run_id") or "").strip()
-        for m in messages.values()
-        if isinstance(m, dict) and m.get("id") != reply.get("id") and isinstance(m.get("hermes_run"), dict)
-    } - {""}
+    claimed = _claimed(messages, reply)
     found = None
     for message in messages.values():
         notice = message.get("hermes_notice") if isinstance(message, dict) else None
@@ -479,9 +586,19 @@ def _report_after(messages: dict, reply: dict, run_id: str) -> Optional[dict]:
     if found is None:
         return None
     child = next((messages.get(c) for c in found.get("childrenIds") or [] if messages.get(c)), None)
-    return {"messageId": (child or found).get("id"), "at": _stamp(found),
-            "content": str((child or {}).get("content") or ""), "runId": str(found["hermes_notice"].get("run_id") or ""),
-            "paused": bool(_QUOTA_PAUSE_RE.search(str(found.get("content") or "")))}
+    content = str((child or {}).get("content") or "")
+    return {"messageId": (child or found).get("id"), "at": _stamp(found), "content": content,
+            "runId": str(found["hermes_notice"].get("run_id") or ""),
+            **_report_info(str(found.get("content") or ""), content, _stamp(found))}
+
+
+def _claimed(messages: dict, reply: dict) -> set:
+    """The runs other replies of the chat launched."""
+    return {
+        str((m.get("hermes_run") or {}).get("runner_run_id") or "").strip()
+        for m in messages.values()
+        if isinstance(m, dict) and m.get("id") != reply.get("id") and isinstance(m.get("hermes_run"), dict)
+    } - {""}
 
 
 def _branch(history: dict, messages: dict) -> set:
@@ -493,13 +610,23 @@ def _branch(history: dict, messages: dict) -> set:
     return ids
 
 
+def _not_started(message: dict) -> bool:
+    """A reply whose turn started no run (「/reclaude 进度」, an addition kept for the run's next
+    round, a 「接手」 that did not go)."""
+    run = message.get("hermes_run") if isinstance(message.get("hermes_run"), dict) else {}
+    return bool(run.get("progress_check")) and not str(run.get("runner_run_id") or "").strip()
+
+
 def _continued(messages: dict, reply: dict, run_id: str) -> Optional[dict]:
-    """The reply that went back to this round's runner session: the user's answer (``continued_from``)."""
+    """The reply that went back to this round's runner session (the user's answer,
+    ``continued_from``) or had another runner take the run over (``took_over``: 「/codex 接手」)."""
     since = _stamp(reply)
     found = [m for m in messages.values()
              if isinstance(m, dict) and m.get("role") == "assistant" and m.get("id") != reply.get("id")
              and _stamp(m) >= since and isinstance(m.get("hermes_run"), dict)
-             and _same_run(run_id, m["hermes_run"].get("continued_from"))]
+             and (_same_run(run_id, m["hermes_run"].get("continued_from"))
+                  or _same_run(run_id, m["hermes_run"].get("took_over")))
+             and not (_not_started(m) and m.get("video_task") is not True)]
     return min(found, key=_stamp) if found else None
 
 
@@ -526,7 +653,10 @@ def _round(meta: dict, messages: dict, reply: dict, made: list[dict], first: boo
     # the round's own text links the new copy)
     fresh = made if first else [v for v in made if int(v.get("createdAt") or 0) >= since]
     replied = reply.get("done") is True
-    launched = replied and bool(run_id or run.get("fast_dispatch") or (runner and runner != "hermes" and not fresh))
+    # a round from the task's card whose turn started nothing (a 「接手」 that did not go): it ended
+    not_started = replied and _not_started(reply) and reply.get("video_task") is True
+    launched = replied and not _not_started(reply) and bool(
+        run_id or run.get("fast_dispatch") or (runner and runner != "hermes" and not fresh))
     report = _report_after(messages, reply, run_id) if launched else None
     text = "\n".join(filter(None, [(report or {}).get("content"), str(reply.get("content") or "")]))
     if not first:
@@ -538,8 +668,8 @@ def _round(meta: dict, messages: dict, reply: dict, made: list[dict], first: boo
         shown = set(_FILE_REF_RE.findall(text))
         fresh = [v for v in fresh if v.get("fileId") not in shown]
     return {"reply": reply, "run": run, "runner": runner, "runId": run_id, "launched": launched,
-            "report": report, "text": text, "made": fresh, "pc": _pc_videos((report or {}).get("content"),
-                                                                             reply.get("content"))}
+            "notStarted": not_started, "report": report, "text": text, "made": fresh,
+            "pc": _pc_videos((report or {}).get("content"), reply.get("content")), "prev": None}
 
 
 def _current_round(meta: dict, history: dict, messages: dict, made: list[dict]) -> tuple[dict, int]:
@@ -550,9 +680,10 @@ def _current_round(meta: dict, history: dict, messages: dict, made: list[dict]) 
     reply = messages.get(meta.get("messageId")) or {}
     stopped_on = meta.get("stoppedOn") or meta.get("messageId")
     branch = _branch(history, messages)
-    count, seen = 0, set()
+    count, seen, prev = 0, set(), None
     while True:
         current = _round(meta, messages, reply, made, reply.get("id") == origin)
+        current["prev"] = prev
         seen.add(reply.get("id"))
         if not reply or count >= ROUNDS_MAX:
             return current, count
@@ -565,9 +696,103 @@ def _current_round(meta: dict, history: dict, messages: dict, made: list[dict]) 
             or not (current["made"] or current["pc"])
         ):
             later = _next_turn(messages, reply, branch)
+            if later and _not_started(later) and later.get("video_task") is not True:
+                later = None  # 「/reclaude 进度」 typed in the chat is not the task's next round
         if not later or later.get("id") in seen:
             return current, count
+        prev = {key: current[key] for key in ("reply", "run", "runner", "runId", "launched", "report")}
         reply, count = later, count + 1
+
+
+def _live_run(chat_id: str, user_id: str, messages: dict, current: dict) -> Optional[dict]:
+    """The progress entry of the run the round launched, or of the run going on after its report
+    (``<id>-aN``: resumed after its quota pause); for a launch whose id the reply never learnt,
+    any run of the chat reporting since the reply. None when nothing reports."""
+    from open_webui.utils.hermes_runner_progress import chat_runner_progress
+
+    reply, report = current["reply"], current["report"]
+    claimed = _claimed(messages, reply)
+    base = current["runId"] or (report or {}).get("runId") or ""
+    if base:
+        entry = chat_runner_progress(chat_id, base, user_id=user_id, exclude=claimed)
+    else:
+        entry = chat_runner_progress(chat_id, user_id=user_id, since=_stamp(reply), exclude=claimed)
+    if entry and report and (str(entry.get("run_id") or "") == report["runId"]
+                             or float(entry.get("updated_at") or 0) < report["at"]):
+        return None  # the reported run's own entry, or one from before the report
+    return entry
+
+
+def _valid_run(run_id) -> str:
+    from open_webui.utils.hermes_agent import HERMES_RUNNER_RUN_ID_RE
+
+    run_id = str(run_id or "").strip()
+    return run_id if HERMES_RUNNER_RUN_ID_RE.match(run_id) else ""
+
+
+def _round_runs(current: dict) -> list[str]:
+    """The run ids of a launched round, the one going on now first: its continuation reporting
+    progress, the reported run (``-aN`` when that is the one that reported), the launched run."""
+    return [rid for rid in (current.get("liveRunId"), (current["report"] or {}).get("runId"), current["runId"])
+            if _valid_run(rid)]
+
+
+def _resume_target(current: dict, asked: dict) -> Optional[tuple[str, str]]:
+    """Where 「继续」 goes back to: (runner, run id) to continue that run's own session, ("hermes", "")
+    for Hermes' next turn in the chat, None when there is nothing to continue."""
+    from open_webui.utils.hermes_agent import HERMES_DISPATCH_COMMANDS
+
+    reply, report = current["reply"], current["report"]
+    if current["launched"]:
+        if report and not report["resumable"]:
+            return None
+        runs = _round_runs(current)
+        return (current["runner"], runs[0]) if runs and current["runner"] in HERMES_DISPATCH_COMMANDS else None
+    handed = reply.get("video_handoff")
+    if isinstance(handed, dict):
+        # a 「接手」 that did not go: the run it was to take over, if that one can go on
+        source, rid = str(handed.get("from") or ""), _valid_run(handed.get("run"))
+        if not handed.get("resume"):
+            return None
+        if source in HERMES_DISPATCH_COMMANDS and rid:
+            return source, rid
+        return ("hermes", "") if source == "hermes" else None
+    options = asked.get("hermesOptions") if isinstance(asked.get("hermesOptions"), dict) else {}
+    source, rid = str(options.get("dispatch") or ""), _valid_run(options.get("continue_run"))
+    if source in HERMES_DISPATCH_COMMANDS and rid:
+        return source, rid  # an answer to a run that did not get through
+    return "hermes", ""
+
+
+def _handoff_source(current: dict, asked: dict) -> tuple[str, str]:
+    """(run id, its runner) of the newest run the task really started, which 「接手」 takes over;
+    ("", "") when there is none (Hermes made it, or its launch was never confirmed)."""
+    reply = current["reply"]
+    if current["launched"]:
+        runs = _round_runs(current)
+        return (runs[0], current["runner"]) if runs else ("", "")
+    handed = reply.get("video_handoff")
+    if isinstance(handed, dict):
+        rid = _valid_run(handed.get("run"))
+        return (rid, str(handed.get("from") or "")) if rid else ("", "")
+    options = asked.get("hermesOptions") if isinstance(asked.get("hermesOptions"), dict) else {}
+    # an answer to a run that did not get through: that run is the dispatched runner's own (a
+    # 「handoff_run」's runner is not the dispatched one, and a 「接手」 is handled above)
+    rid = _valid_run(options.get("continue_run"))
+    return (rid, str(options.get("dispatch") or "")) if rid else ("", "")
+
+
+def _takeover(reason: str, resume: bool, runner: str) -> dict:
+    return {"reason": reason, "resume": bool(resume),
+            "targets": [{"key": key, "label": label} for key, label in TAKEOVER_TARGETS if key != runner]}
+
+
+def _pause_line(maker: str, shown: str, by: Optional[float], queued: bool = False) -> str:
+    if by and time.time() > by + PAUSE_OVERDUE_SECONDS:
+        return f"{maker} 额度应已重置，等它自动接着做"
+    if queued:
+        return f"{maker} 额度不足，排队中，约 {shown} 自动开始" if shown else f"{maker} 额度不足，排队中，额度重置后自动开始"
+    return f"{maker} 额度用完，约 {shown} 自动接着做" if shown else f"{maker} 额度用完，额度重置后自动接着做"
 
 
 def task_of(chat, user_id: str, videos: Optional[dict[str, list[dict]]] = None) -> Optional[dict]:
@@ -575,7 +800,6 @@ def task_of(chat, user_id: str, videos: Optional[dict[str, list[dict]]] = None) 
     chat is not one. A task goes on over rounds (a sample shown, the user's answer, another
     version): it reads as its current round, with every video it made."""
     from open_webui.tasks import list_task_ids_by_chat_id
-    from open_webui.utils.hermes_runner_progress import get_runner_progress
     from open_webui.utils.studio_prep import prep_job_in
 
     meta = (chat.meta or {}).get(TASK_META_KEY) if chat is not None else None
@@ -596,18 +820,26 @@ def task_of(chat, user_id: str, videos: Optional[dict[str, list[dict]]] = None) 
     asked = messages.get(reply.get("parentId") or "") or {}
     run, runner, runner_run_id = current["run"], current["runner"], current["runId"]
     launched, report = current["launched"], current["report"]
-    if report and report["paused"]:
-        report = None  # paused for its quota: it goes on by itself
     working = bool(list_task_ids_by_chat_id(chat.id, blocks_completion_only=True))
     replied = reply.get("done") is True
     now_line, prep = _status_line(reply)
     steps, last_tool = _last_tool(reply.get("content"))
-    progress = get_runner_progress(runner_run_id) if launched and not report else None
+    # the run at work now: the launched one, or the one going on by itself after its report
+    progress = _live_run(chat.id, user_id, messages, current) if launched else None
+    current["liveRunId"] = str((progress or {}).get("run_id") or "")
+    paused = bool(report and report["paused"] and not progress)
+    if report and (report["paused"] or progress):
+        report = None  # it goes on by itself
     error = reply.get("error")
     error = str(error.get("content") or "") if isinstance(error, dict) else ("出错了" if error else "")
     marked = [m for m in messages.values() if isinstance(m, dict) and m.get("video_task") is True
               and _stamp(m) <= max(_stamp(reply), _stamp(start))]
     round_started = _stamp(reply) or None
+    handed = reply.get("video_handoff") if isinstance(reply.get("video_handoff"), dict) else None
+    took_from = str((handed or {}).get("from") or "")
+    if not took_from and run.get("took_over") and current["prev"]:
+        took_from = current["prev"]["runner"] or "hermes"
+    resume_to = _resume_target(current, asked)
 
     task: dict[str, Any] = {
         "id": chat.id,
@@ -638,6 +870,12 @@ def task_of(chat, user_id: str, videos: Optional[dict[str, list[dict]]] = None) 
         "samples": {"paths": [], "images": [], "videos": [], "table": ""},
         # the task shows 画面小样 before the batch: sample (before the go-ahead), batch (after it)
         "samplePhase": None,
+        # background, waiting for the runner's quota to reset: {"resumeAt": "22:41"} ("" unknown)
+        "pause": None,
+        # who can take over (quota / failed / stopped), and whether 「继续」 can go on as it was
+        "takeover": None,
+        # this round took the task over from that maker
+        "tookOverFrom": _runner_label(took_from) if took_from else None,
     }
     task["again"] = {
         "idea": str(meta.get("idea") or "").strip() or ((chat.title or "").rstrip("…")),
@@ -652,12 +890,19 @@ def task_of(chat, user_id: str, videos: Optional[dict[str, list[dict]]] = None) 
     if sampled or SAMPLE_WORD in current["text"]:
         task["samplePhase"] = meta.get("phase") or "sample"
     where = "prep" if task["prep"] == "running" else "make"
+    label = _runner_label(runner if runner and runner != "hermes" else "")
+
+    def ended(state: str, ended_in: str) -> None:
+        if ended_in != "prep":
+            task["takeover"] = _takeover(state if state == "stopped" else "failed", resume_to is not None, runner)
+
     # A successful stop also posts a normal-looking runner receipt. A receipt or
     # already-filed version is not evidence that the stopped job finished. A stop holds for
     # the round it stopped (tasks from before rounds: the first).
     if meta.get("stoppedAt") and (meta.get("stoppedOn") or meta.get("messageId")) == reply.get("id"):
         task.update(state="stopped", now="已停止", endedAt=int(meta["stoppedAt"]),
                     endedIn="runner" if launched else where)
+        ended("stopped", task["endedIn"])
         return task
     if not replied and (working or run.get("active")):
         task["state"] = "running"
@@ -673,17 +918,61 @@ def task_of(chat, user_id: str, videos: Optional[dict[str, list[dict]]] = None) 
     if error:
         task.update(state="failed", now=_clip(error), error=_clip(error, 400),
                     endedAt=int(reply.get("completedAt") or 0) or None, endedIn=where)
+        ended("failed", where)
         return task
     if not replied:
         task.update(state="failed", now="制作中断了，打开对话看看停在哪里", error="制作中断了", endedIn=where)
+        ended("failed", where)
+        return task
+    if current["notStarted"] and not (current["made"] or current["pc"]):
+        # the turn started nothing (a 「接手」 that did not go): its reply says why
+        said = _DETAILS_RE.sub("", str(reply.get("content") or ""))
+        task.update(state="failed", now=_clip(said) or f"{label} 没有启动",
+                    error=_clip(said, 400) or f"{label} 没有启动",
+                    endedAt=int(reply.get("completedAt") or 0) or None, endedIn="runner")
+        ended("failed", "runner")
+        return task
+    if paused:
+        # parked until the quota resets: the runner goes on by itself (until then no progress)
+        paused_report = current["report"]
+        reset_by = paused_report["resumeBy"] or (
+            (paused_report["at"] + PAUSE_UNKNOWN_RESET_SECONDS) if paused_report["at"] else None)
+        if reset_by and time.time() > reset_by + PAUSE_LOST_SECONDS:
+            # long past the reset and nothing heard: it did not go on (progress or a report
+            # that comes after all puts the task back where it is)
+            lost = f"额度重置后没看到 {label} 接着做"
+            task.update(state="failed", now=lost, error=lost, endedIn="runner",
+                        endedAt=paused_report["at"] or None)
+            ended("failed", "runner")
+            return task
+        task.update(state="background", pause={"resumeAt": paused_report["resumeAt"]},
+                    runner={"runId": paused_report["runId"] or runner_run_id, "agent": runner},
+                    now=_pause_line(label, paused_report["resumeAt"], reset_by))
+        task["stopRef"] = inbox_stop_ref(task, user_id)
+        task["takeover"] = _takeover("quota", False, runner)
         return task
     if launched and not report:
         task["state"] = "background"
         if progress:
-            task["runner"] = {"runId": runner_run_id, "agent": progress.get("agent") or runner,
+            rid = str(progress.get("run_id") or runner_run_id)
+            task["runner"] = {"runId": rid, "agent": progress.get("agent") or runner,
                               "step": progress.get("step"), "startedAt": progress.get("started_at"),
                               "activity": _clip(progress.get("last_activity") or "")}
             task["now"] = task["runner"]["activity"] or f"{task['maker']} 在后台制作"
+            queued = _QUEUED_RE.search(str(progress.get("last_activity") or ""))
+            if queued:
+                # the launch waits for the quota before it starts
+                shown = " ".join((queued.group(1) or "").split())
+                task["pause"] = {"resumeAt": shown}
+                task["now"] = _pause_line(label, shown, None, queued=True)
+                task["takeover"] = _takeover("quota", False, runner)
+        elif not runner_run_id and time.time() - (
+                int(reply.get("completedAt") or 0) or _stamp(reply)) > UNCONFIRMED_SECONDS:
+            # launched through Hermes' model, which never named the run: nothing heard since
+            task.update(state="failed", now=f"没确认到 {label} 已经启动", error=f"没确认到 {label} 已经启动",
+                        endedAt=int(reply.get("completedAt") or 0) or None, endedIn="runner")
+            ended("failed", "runner")
+            return task
         else:
             task["runner"] = {"runId": runner_run_id, "agent": runner}
             task["now"] = f"{task['maker']} 在后台制作，做好后报告会发回对话"
@@ -697,6 +986,14 @@ def task_of(chat, user_id: str, videos: Optional[dict[str, list[dict]]] = None) 
     elif pc:
         task.update(state="done", pcVideos=pc,
                     now=f"成片在家里电脑：{pc[0]}" + (f" 等 {len(pc)} 个" if len(pc) > 1 else ""))
+    elif launched and report and report["end"] == "stopped":
+        # stopped elsewhere (Telegram, the runs page)
+        task.update(state="stopped", now="已停止", endedIn="runner")
+        ended("stopped", "runner")
+    elif launched and report and report["end"] == "failed":
+        reason = report["reason"] or "没有正常完成"
+        task.update(state="failed", now=_clip(reason), error=_clip(reason, 400), endedIn="runner")
+        ended("failed", "runner")
     else:
         said = (report or {}).get("content") if launched else str(reply.get("content") or "")
         question = _question(said)
@@ -788,8 +1085,11 @@ async def stop(request, user, chat_id: str, *, expected_ref: Optional[str] = Non
             raise VideoTaskError(409, "未能确认已停止，请刷新任务或打开对话查看")
         await asyncio.sleep(0)  # the stopped turn's cleanup (tasks.cleanup_task) runs first
     elif task["state"] == "background" and (task.get("runner") or {}).get("runId"):
+        # a run parked for its quota reports no progress: its runner and chat are the task's own
+        verified = ({"agent": str(task["runner"].get("agent") or ""), "chat_id": chat_id}
+                    if task.get("pause") is not None else {})
         try:
-            receipt = await stop_background_runner(request, user, task["runner"]["runId"])
+            receipt = await stop_background_runner(request, user, task["runner"]["runId"], **verified)
             if expected_ref is not None and receipt.get("stopped") is not True:
                 raise VideoTaskError(409, "后台停止尚未确认")
         except HermesSessionsError as exc:
@@ -821,26 +1121,58 @@ async def stop(request, user, chat_id: str, *, expected_ref: Optional[str] = Non
 
 # ---- answering a task ---------------------------------------------------------------------------
 
-REPLY_ACTIONS = ("approve", "revise", "answer", "again")
+REPLY_ACTIONS = ("approve", "revise", "answer", "again", "resume", "handoff")
 REPLY_TEXT_MAX = 4000
 REPLY_KEYS_KEPT = 8
 # what each answer is for: the state (and for a sample, what it waits for) it answers
-_REPLY_STATES = {"approve": ("replied",), "revise": ("replied",), "answer": ("replied",), "again": ("done",)}
+_REPLY_STATES = {"approve": ("replied",), "revise": ("replied",), "answer": ("replied",), "again": ("done",),
+                 # 继续 / 换人接手: a round that ended short of the video (接手: or is parked for its quota)
+                 "resume": ("failed", "stopped"), "handoff": ("failed", "stopped", "background")}
+# a 「接手」 that starts the task anew carries the whole brief
+HANDOFF_PROMPT_MAX = BRIEF_MAX_CHARS + REPLY_TEXT_MAX + 1000
+_RUNNER_PREFIX_RE = re.compile(r"^\s*/(?:reclaude|cchclaude|anyclaude|officlaude|codex|agy|offiagy)(?=\s|$)[ \t]*",
+                               re.IGNORECASE)
+# 「换 codex 接手」「codex 接手」「换官方 Claude 来接手，补充…」 replied from Telegram / QQ: the whole
+# message starts so (a sentence that only mentions it is not one)
+_HANDOFF_TEXT_RE = re.compile(
+    r"^\s*(?:换\s*(?:成|给)?\s*)?(官方\s*claude|officlaude|offiagy|codex)\s*(?:来\s*)?接手"
+    r"(?=$|[\s，,：:。.!！;；])[\s，,：:。.!！;；]*(.*)$",
+    re.IGNORECASE | re.DOTALL)
+_ADDED_RE = re.compile(r"^补充(?:要求)?\s*[:：，,]?\s*")
+
+
+def handoff_request(text: str) -> Optional[tuple[str, str]]:
+    """(target, what the user added) for a reply that asks another runner to take over the
+    task; None for anything else."""
+    found = _HANDOFF_TEXT_RE.match(str(text or ""))
+    if not found:
+        return None
+    name = "".join(found.group(1).split()).lower()
+    target = "officlaude" if name == "官方claude" else name
+    return target, _ADDED_RE.sub("", found.group(2).strip()).strip()
 # the stage the task is in after the answer (the card's 看小样 step)
 _REPLY_PHASE = {"approve": "batch", "revise": "sample", "again": "batch"}
 # one answer at a time per chat in this process (the chat's own busy check covers the rest)
 _REPLYING: dict[tuple[asyncio.AbstractEventLoop, str], asyncio.Lock] = {}
 
 
-def reply_prompt(action: str, text: str) -> str:
+def reply_prompt(action: str, text: str, *, sample_phase: Optional[str] = None) -> str:
     """What the maker is told for an answer from the task's card."""
     text = str(text or "").strip()
     if action not in REPLY_ACTIONS:
         raise VideoTaskError(422, "不认识的回复方式")
     if len(text) > REPLY_TEXT_MAX:
         raise VideoTaskError(422, f"回复太长了，请控制在 {REPLY_TEXT_MAX} 字以内")
+    added = f"\n补充要求：{text}" if text else ""
     if action == "approve":
-        return "画面小样可以，就按这个方向批量制作，做完整片并交付。" + (f"\n补充要求：{text}" if text else "")
+        return "画面小样可以，就按这个方向批量制作，做完整片并交付。" + added
+    if action == "resume":
+        return "继续把视频做完：先核对已经做好的部分，从中断的地方接着做，不要重做。" + added
+    if action == "handoff":
+        phase = {"batch": "\n小样已确认，直接批量做，不用再出小样。",
+                 "sample": "\n小样先给我看，等我确认再批量。"}.get(sample_phase or "", "")
+        return ("接手这个视频任务，接着做完并按原需求交付。先看上一个执行器已有的剧本、素材、工程和小样，"
+                "能用的直接沿用，不要从头重做。" + phase + added)
     if not text:
         raise VideoTaskError(422, {"revise": "写下小样要怎么改", "again": "写下这一版要怎么改"}.get(action, "回复不能为空"))
     if action == "revise":
@@ -873,7 +1205,13 @@ def continue_options_for_chat(chat) -> Optional[dict]:
     if chat is None or not isinstance((getattr(chat, "meta", None) or {}).get(TASK_META_KEY), dict):
         return None
     task = task_of(chat, chat.user_id)
-    if not task or task["state"] not in ("replied", "done"):
+    if not task:
+        return None
+    # parked for its quota (Hermes keeps the reply for the run's next round), or ended short
+    # of the video in a session that can go on
+    parked = task["state"] == "background" and task.get("pause") is not None
+    resumable = task["state"] in ("failed", "stopped") and bool((task.get("takeover") or {}).get("resume"))
+    if task["state"] not in ("replied", "done") and not parked and not resumable:
         return None
     # only right after the round's report, as the chat page goes back to a run
     history = (chat.chat or {}).get("history") or {}
@@ -884,15 +1222,35 @@ def continue_options_for_chat(chat) -> Optional[dict]:
     return _continue_options(chat, task)
 
 
+def _attachments_left(files, user) -> list[dict]:
+    """The first round's attachments that are still there (the brief goes to a new maker)."""
+    from open_webui.models.files import Files
+
+    out = []
+    for item in files or []:
+        file_id = str((item or {}).get("id") or "") if isinstance(item, dict) else ""
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", file_id):
+            continue
+        record = Files.get_file_by_id(file_id)
+        if record is not None and (record.user_id == user.id or getattr(user, "role", "") == "admin"):
+            out.append(item)
+    return out[:FILES_MAX]
+
+
 async def reply(request, user, chat_id: str, *, action: str, text: str = "", expected_ref: str,
-                client_key: str = "") -> dict:
+                client_key: str = "", target: str = "", answered_elsewhere: bool = False) -> dict:
     """An answer from the task's card: the go-ahead for the 画面小样 (approve), what to change in
-    them (revise), an answer to the maker's question (answer), or what to change in the finished
-    video (again). The answer goes into the chat as the user's next message — back to the
-    runner's own session when a runner made the round — and the task follows it."""
+    them (revise), an answer to the maker's question (answer), what to change in the finished
+    video (again), go on where it stopped (resume), or have another runner take it over
+    (handoff, to *target*). The answer goes into the chat as the user's next message — back to
+    the runner's own session when a runner made the round — and the task follows it.
+    ``answered_elsewhere``: the caller delivers the reply where it was asked (Telegram)."""
     from open_webui.utils.hermes_notify import HermesNotifyError, start_follow_up_turn
 
     prompt = reply_prompt(action, text)
+    target = str(target or "").strip().lower()
+    if action == "handoff" and target not in {key for key, _label in TAKEOVER_TARGETS}:
+        raise VideoTaskError(422, "选一个接手的执行器")
     loop = asyncio.get_running_loop()
     lock = _REPLYING.setdefault((loop, chat_id), asyncio.Lock())
     async with lock:
@@ -904,14 +1262,65 @@ async def reply(request, user, chat_id: str, *, action: str, text: str = "", exp
         key = _digest([user.id, chat_id, client_key]) if client_key else ""
         if key and key in (meta.get("replyKeys") or []):
             return task  # the same answer resent (a phone lost the response): already on its way
-        if task["state"] in ("running", "background"):
+        parked = task["state"] == "background" and task.get("pause") is not None
+        if task["state"] == "background" and action == "handoff" and not parked:
+            raise VideoTaskError(409, "额度已重置，已经自动接着做了；要换人先点停止" if _went_on(chat, task)
+                                 else "还在制作，要换人先点停止")
+        if task["state"] in ("running", "background") and not parked:
             raise VideoTaskError(409, "还在制作，等这一轮做完再回复")
         if expected_ref != task["messageId"]:
             raise VideoTaskError(409, "任务已变化，请刷新")
         if task["state"] not in _REPLY_STATES[action]:
             raise VideoTaskError(409, "成片还没做好，不能再改一版" if action == "again"
+                                 else "在等额度重置，现在只能换人接手" if parked
                                  else "任务现在没有在等你回复，请刷新")
-        options = _continue_options(chat, task)
+        takeover = task.get("takeover")
+        history = (chat.chat or {}).get("history") or {}
+        messages = history.get("messages") or {}
+        current, _count = _current_round(meta, history, messages, task.get("videos") or [])
+        live = _live_run(chat_id, user.id, messages, current) if current["launched"] else None
+        current["liveRunId"] = str((live or {}).get("run_id") or "")
+        asked = messages.get(current["reply"].get("parentId") or "") or {}
+        fields: dict[str, Any] = {"video_task": True}
+        extra: dict[str, Any] = {}
+        if action == "resume":
+            if not takeover or not takeover.get("resume"):
+                raise VideoTaskError(409, "这一轮没法接着原来的会话做，换个执行器接手吧")
+            prompt = reply_prompt(action, text)
+            to = _resume_target(current, asked)
+            options = {"dispatch": to[0], "continue_run": to[1]} if to and to[0] != "hermes" else None
+        elif action == "handoff":
+            if not takeover or target not in {t["key"] for t in takeover.get("targets") or []}:
+                raise VideoTaskError(409, "现在不能换这个执行器接手，请刷新")
+            prompt = reply_prompt(action, text, sample_phase=task.get("samplePhase"))
+            source_run, source_runner = _handoff_source(current, asked)
+            if source_run and source_runner == target:
+                options = {"dispatch": target, "continue_run": source_run}
+            elif source_run:
+                options = {"dispatch": target, "handoff_run": source_run}
+            else:
+                # nothing to take over (Hermes made it, or the launch was never confirmed): the
+                # brief starts anew with this runner, with its files
+                options = {"dispatch": target}
+                first = messages.get(meta.get("firstMessageId") or meta.get("messageId") or "") or {}
+                first_asked = messages.get(first.get("parentId") or "") or {}
+                brief = _RUNNER_PREFIX_RE.sub("", str(first_asked.get("content") or "")).strip()
+                if brief:
+                    prompt += f"\n\n原始需求：\n{brief}"
+                files = _attachments_left(first_asked.get("files"), user)
+                if files:
+                    extra["files"] = files
+                extra["max_chars"] = HANDOFF_PROMPT_MAX
+            runner = current["runner"] if current["runner"] and current["runner"] != "hermes" else ""
+            handed_from = source_runner if source_run else (runner or "hermes")
+            fields["video_handoff"] = {
+                "from": handed_from, "run": source_run,
+                # what 「继续」 goes back to if this handoff does not go
+                "resume": (bool(source_run) and (takeover.get("resume") or takeover.get("reason") == "quota"))
+                          or (not source_run and handed_from == "hermes"),
+            }
+        else:
+            options = _continue_options(chat, task)
 
         def persisted(_user_message_id: str, reply_id: str) -> None:
             fresh = Chats.get_chat_by_id_and_user_id(chat_id, user.id)
@@ -933,8 +1342,8 @@ async def reply(request, user, chat_id: str, *, action: str, text: str = "", exp
         started: list[str] = []
         try:
             await start_follow_up_turn(request, chat_id=chat_id, prompt=prompt, source="video-studio",
-                                       hermes_options=options, reply_fields={"video_task": True},
-                                       on_persisted=persisted)
+                                       hermes_options=options, reply_fields=fields,
+                                       on_persisted=persisted, answered_elsewhere=answered_elsewhere, **extra)
         except HermesNotifyError as exc:
             detail = {409: "这个对话还在回答上一条，等它答完再回复",
                       422: "这个对话没有可以接着回答的模型，请到对话里发"}.get(exc.status_code, exc.detail)
@@ -950,3 +1359,10 @@ async def reply(request, user, chat_id: str, *, action: str, text: str = "", exp
             )
         return get_task(user.id, chat_id) or task
 
+
+def _went_on(chat, task: dict) -> bool:
+    """The round was parked for its quota and its runner has gone on by itself since."""
+    meta = (chat.meta or {}).get(TASK_META_KEY) or {}
+    history = (chat.chat or {}).get("history") or {}
+    current, _count = _current_round(meta, history, history.get("messages") or {}, task.get("videos") or [])
+    return bool(current["report"] and current["report"]["paused"])

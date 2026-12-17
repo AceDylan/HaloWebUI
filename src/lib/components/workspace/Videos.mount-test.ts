@@ -2103,6 +2103,46 @@ describe('画面小样 and answers from the task card (2026-12-17)', () => {
 		expect(api.replyVideoTask.mock.calls[1][2]).toMatchObject({ action: 'again', text: '结尾慢一点', expectedRef: 'm2' });
 	});
 
+	it('a failed task offers 继续 in the main list; a stopped one handed over leaves 已结束 and is followed again', async () => {
+		api.getVideoPage.mockResolvedValue({ items: [], next: null });
+		const targets = [{ key: 'codex', label: 'codex' }];
+		const failed = videoTask({ chatId: 'f1', id: 'f1', maker: 'officlaude', state: 'failed', endedIn: 'runner', now: 'officlaude 出错退出',
+			endedAt: Math.floor(Date.now() / 1000), takeover: { reason: 'failed', resume: true, targets } });
+		const stopped = videoTask({ chatId: 's1', id: 's1', maker: 'officlaude', state: 'stopped', endedIn: 'runner', now: '已停止',
+			endedAt: Math.floor(Date.now() / 1000), takeover: { reason: 'stopped', resume: false, targets } });
+		api.getVideoTasks.mockResolvedValue([failed, stopped]);
+		const page = await mount();
+		const main = page.querySelector('[data-video-task="f1"]')!;
+		expect(main.querySelector('[data-video-task-resume]')).toBeTruthy();
+		expect(page.querySelector('[data-video-task="s1"]')).toBeFalsy();
+		page.querySelector<HTMLButtonElement>('[data-video-task-history-toggle]')!.click();
+		await sleep(10);
+		const card = page.querySelector('[data-video-task="s1"]')!;
+		expect(card.querySelector('[data-video-task-resume]')).toBeFalsy();
+		(card.querySelector('[data-video-task-handoff="codex"]') as HTMLButtonElement).click();
+		await sleep(5);
+		const taken = videoTask({ chatId: 's1', id: 's1', maker: 'codex', state: 'background', now: 'codex 接手制作', messageId: 'm3',
+			tookOverFrom: 'officlaude', runner: { runId: 'r9', agent: 'codex' } });
+		api.replyVideoTask.mockReset().mockResolvedValue(taken);
+		vi.useFakeTimers();
+		try {
+			(card.querySelector('[data-video-task-handoff-send]') as HTMLButtonElement).click();
+			await vi.advanceTimersByTimeAsync(20);
+			expect(api.replyVideoTask.mock.calls[0][2]).toMatchObject({ action: 'handoff', target: 'codex', text: '', expectedRef: 'm2' });
+			// 已结束 is empty now (its toggle goes with it)
+			expect(page.querySelector('[data-video-task-history-toggle]')?.textContent ?? '').not.toContain('（1）');
+			// back in the main list, at work again: the list is read again until it ends
+			api.getVideoTasks.mockResolvedValue([failed, taken]);
+			const reads = api.getVideoTaskPage.mock.calls.length;
+			await vi.advanceTimersByTimeAsync(10001);
+			expect(api.getVideoTaskPage.mock.calls.length).toBeGreaterThan(reads);
+			const back = page.querySelector('[data-video-task="s1"]')!;
+			expect(back.getAttribute('data-video-task-state')).toBe('background');
+			expect(back.querySelector('[data-video-task-facts]')!.textContent).toContain('接手自 officlaude');
+			expect(back.querySelector('[data-video-task-takeover]')).toBeFalsy();
+		} finally { vi.useRealTimers(); }
+	});
+
 	it('the 小样 setting is on by default, in the brief, and off leaves it out', async () => {
 		api.getVideoPage.mockResolvedValue({ items: [], next: null });
 		prepApi.startStudioPrep.mockRejectedValue({ status: 422, detail: '没有可用来增强的文本模型' });

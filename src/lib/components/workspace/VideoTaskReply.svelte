@@ -5,8 +5,10 @@
 	 * question it asked with 回复, or 再改一版 for a finished one. The answer becomes the chat's next
 	 * message — back to the runner's own session when a runner made the round — and the card
 	 * follows the task to that round (`updated`).
+	 * A runner that halted (out of quota, failed, stopped elsewhere) offers 继续 and 换 X 接手
+	 * (`task.takeover`, the runners given by the server); left alone, a quota wait goes on by itself.
 	 */
-	import { createEventDispatcher } from 'svelte';
+	import { createEventDispatcher, tick } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import { v4 as uuid } from 'uuid';
 
@@ -41,6 +43,50 @@
 	$: tableLines = (samples.table ?? '').split('\n').filter((line) => line.trim());
 	let tableAll = false;
 	$: canAgain = task.state === 'done';
+	// 继续 / 换 X 接手: only for a halted task, never next to the answers above
+	$: takeover =
+		!waiting && !canAgain && ['background', 'failed', 'stopped'].includes(task.state) ? (task.takeover ?? null) : null;
+	$: targets = takeover?.targets ?? [];
+	$: offer = !!takeover && (takeover.resume || targets.length > 0);
+	$: takeoverNote = !takeover
+		? ''
+		: takeover.reason === 'quota'
+			? `${task.pause?.resumeAt ? `约 ${task.pause.resumeAt} 额度重置后` : '额度重置后'}会自动接着做，不用管。${targets.length ? '等不及可以换人接手，已经做好的部分会带过去。' : ''}`
+			: `已经做好的部分还在，${
+					takeover.resume && targets.length ? '可以接着做，也可以换人接手' : takeover.resume ? '可以接着做' : '可以换人接手'
+				}。`;
+	/** The runner picked in 换 X 接手, waiting for 确认 (in place, no dialog). */
+	let handoffTo: { key: string; label: string } | null = null;
+	let handoffBox: HTMLTextAreaElement | null = null;
+	// a new round or another state closes the confirmation; so does a runner no longer offered
+	let halt = '';
+	$: if (`${task.messageId}|${task.state}|${task.pause ? 1 : 0}` !== halt) {
+		halt = `${task.messageId}|${task.state}|${task.pause ? 1 : 0}`;
+		// what was written stays (as after a failed send); only the confirmation folds
+		handoffTo = null;
+	}
+	$: if (handoffTo && !targets.some((t) => t.key === handoffTo?.key)) handoffTo = null;
+
+	const openHandoff = async (target: { key: string; label: string }) => {
+		if (sending) return;
+		handoffTo = target;
+		error = '';
+		await tick();
+		handoffBox?.focus();
+	};
+	let takeoverEl: HTMLElement | null = null;
+	const closeHandoff = async () => {
+		if (sending || !handoffTo) return;
+		const key = handoffTo.key;
+		handoffTo = null;
+		text = '';
+		error = '';
+		// back to the button that opened it (keyboard users keep their place)
+		await tick();
+		Array.from(takeoverEl?.querySelectorAll<HTMLButtonElement>('[data-video-task-handoff]') ?? [])
+			.find((button) => button.getAttribute('data-video-task-handoff') === key)
+			?.focus();
+	};
 	$: shown = samples.images[previewIndex] ?? null;
 	$: if (previewOpen && !shown) previewOpen = false;
 	// a new round (or a new task shown in this card) starts with an empty box
@@ -52,10 +98,11 @@
 		tableAll = false;
 	}
 
-	const send = async (action: VideoReplyAction) => {
+	const send = async (action: VideoReplyAction, target?: { key: string; label: string }) => {
 		if (sending) return;
-		const said = text.trim();
-		if (action !== 'approve' && !said) {
+		// 继续 goes as it is; 换 X 接手 takes what was written in its confirmation (optional)
+		const said = action === 'resume' ? '' : text.trim();
+		if (!['approve', 'resume', 'handoff'].includes(action) && !said) {
 			error = action === 'revise' ? '写下小样要怎么改' : action === 'again' ? '写下这一版要怎么改' : '写下你的回复';
 			return;
 		}
@@ -66,11 +113,21 @@
 				action,
 				text: said,
 				expectedRef: task.messageId,
-				clientKey: uuid().replace(/-/g, '')
+				clientKey: uuid().replace(/-/g, ''),
+				...(action === 'handoff' && target ? { target: target.key } : {})
 			});
-			text = '';
+			if (action !== 'resume') text = '';
 			revising = false;
-			toast.success(action === 'approve' ? '已确认小样，开始批量制作' : '已发给制作者');
+			handoffTo = null;
+			toast.success(
+				action === 'approve'
+					? '已确认小样，开始批量制作'
+					: action === 'handoff'
+						? `已换 ${target?.label ?? ''} 接手`
+						: action === 'resume'
+							? '已让它接着做'
+							: '已发给制作者'
+			);
 			dispatch('updated', next);
 		} catch (err) {
 			const detail = err && typeof err === 'object' && 'detail' in err ? (err as { detail: unknown }).detail : err;
@@ -244,6 +301,92 @@
 				>
 			{/if}
 		</div>
+	</div>
+{/if}
+
+{#if offer && takeover}
+	<div
+		bind:this={takeoverEl}
+		class="wb-shell-foot space-y-2 text-xs text-gray-600 dark:text-gray-300"
+		data-video-task-takeover={takeover.reason}
+	>
+		<p class="leading-5" data-video-task-takeover-note>{takeoverNote}</p>
+		{#if handoffTo}
+			<!-- 换 X 接手, confirmed in place: what it means, and what to add (optional); Esc cancels -->
+			<!-- svelte-ignore a11y-no-noninteractive-element-interactions -->
+			<div
+				role="group"
+				aria-labelledby="vtt-title-{task.chatId}"
+				class="space-y-2"
+				on:keydown={(event) => {
+					if (event.key === 'Escape') {
+						event.stopPropagation();
+						closeHandoff();
+					}
+				}}
+				data-video-task-handoff-confirm={handoffTo.key}
+			>
+				<p id="vtt-title-{task.chatId}" class="font-medium text-gray-900 dark:text-gray-100">换 {handoffTo.label} 接手</p>
+				{#if takeover.reason === 'quota'}
+					<p class="leading-5" data-video-task-handoff-hint>原来的执行器会停止等待，不再自动接着做。</p>
+				{/if}
+				<label class="sr-only" for="vtt-{task.chatId}">给 {handoffTo.label} 的补充要求（可不写）</label>
+				<textarea
+					id="vtt-{task.chatId}"
+					bind:this={handoffBox}
+					bind:value={text}
+					rows="2"
+					maxlength="4000"
+					disabled={!!sending}
+					placeholder="补充要求（可不写）"
+					class="sc-well block w-full resize-y !rounded-lg px-2.5 py-2 text-sm leading-5 text-gray-900 outline-none placeholder:text-gray-400 disabled:opacity-60 dark:text-gray-100"
+					data-video-task-handoff-text
+				/>
+				{#if error}
+					<p role="alert" class="text-2xs text-red-600 dark:text-red-400" data-video-task-reply-error>{error}</p>
+				{/if}
+				<div class="flex flex-wrap items-center gap-2">
+					<button
+						type="button"
+						class="tm-btn-primary !px-3 !py-1.5 !text-xs"
+						disabled={!!sending}
+						on:click={() => handoffTo && send('handoff', handoffTo)}
+						data-video-task-handoff-send>{sending === 'handoff' ? '发送中…' : `确认换 ${handoffTo.label} 接手`}</button
+					>
+					<button
+						type="button"
+						class="tm-btn-ghost !px-3 !py-1.5 !text-xs"
+						disabled={!!sending}
+						on:click={closeHandoff}
+						data-video-task-handoff-cancel>取消</button
+					>
+				</div>
+			</div>
+		{:else}
+			{#if error}
+				<p role="alert" class="text-2xs text-red-600 dark:text-red-400" data-video-task-reply-error>{error}</p>
+			{/if}
+			<div class="flex flex-wrap items-center gap-2">
+				{#if takeover.resume}
+					<button
+						type="button"
+						class="tm-btn-primary !px-3 !py-1.5 !text-xs"
+						disabled={!!sending}
+						on:click={() => send('resume')}
+						data-video-task-resume>{sending === 'resume' ? '发送中…' : '继续'}</button
+					>
+				{/if}
+				{#each targets as target (target.key)}
+					<button
+						type="button"
+						class="tm-btn-ghost !px-3 !py-1.5 !text-xs"
+						disabled={!!sending}
+						on:click={() => openHandoff(target)}
+						data-video-task-handoff={target.key}>换 {target.label} 接手</button
+					>
+				{/each}
+			</div>
+		{/if}
 	</div>
 {/if}
 

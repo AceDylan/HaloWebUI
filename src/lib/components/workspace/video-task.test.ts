@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { VideoTask } from '$lib/apis/video-studio';
-import { videoLive, videoStateLabel, videoSteps, videoTone } from './video-task';
+import { videoChip, videoLive, videoPaused, videoStateLabel, videoSteps, videoTone } from './video-task';
 
 const task = (over: Partial<VideoTask> = {}): VideoTask => ({
 	id: 'v1',
@@ -114,5 +114,49 @@ describe('画面小样 steps and labels', () => {
 		expect(videoStateLabel(task({ state: 'replied' }))).toBe('已回复');
 		// a task without samples keeps its old steps
 		expect(states(task({ state: 'replied' }))).toEqual(['make:done', 'video:pending']);
+	});
+});
+
+describe('waiting for the quota (pause)', () => {
+	const paused = (over: Partial<VideoTask> = {}) =>
+		task({
+			maker: 'codex',
+			state: 'background',
+			runner: { runId: 'r', agent: 'codex' },
+			pause: { resumeAt: '22:41' },
+			...over
+		});
+
+	it('halts at the making step: not at work, not failed, still followed', () => {
+		expect(states(paused())).toEqual(['hand:done', 'make:pending', 'video:pending']);
+		expect(videoSteps(paused())[1].note).toBe('等额度重置');
+		expect(videoStateLabel(paused())).toBe('等额度重置');
+		expect(videoTone(paused())).toBe('paused');
+		expect(videoChip(paused())).toBe('quota_wait');
+		expect(videoLive(paused())).toBe(true);
+		expect(videoPaused(paused({ pause: { resumeAt: '' } }))).toBe(true);
+		// with samples, after the go-ahead: at 制作 too
+		expect(states(paused({ samplePhase: 'batch', round: 1 }))[3]).toBe('make:pending');
+		expect(states(paused({ samplePhase: 'sample' }))[1]).toBe('sample:pending');
+	});
+
+	it('an older backend (no pause) reads as before', () => {
+		const bg = task({ maker: 'codex', state: 'background', runner: { runId: 'r', agent: 'codex' } });
+		expect(videoPaused(bg)).toBe(false);
+		expect(videoChip(bg)).toBe('running');
+		expect(videoStateLabel(bg)).toBe('后台制作');
+		expect(videoTone(bg)).toBe('moving');
+		expect(states(bg)).toEqual(['hand:done', 'make:active', 'video:pending']);
+		expect(videoSteps(bg).every((s) => !s.note)).toBe(true);
+		// a pause left on a task that ended does not count
+		expect(videoPaused(task({ state: 'failed', pause: { resumeAt: '22:41' } }))).toBe(false);
+	});
+
+	it('a runner that failed is marked where it failed', () => {
+		expect(states(task({ maker: 'codex', state: 'failed', endedIn: 'runner' }))).toEqual([
+			'hand:done',
+			'make:failed',
+			'video:pending'
+		]);
 	});
 });

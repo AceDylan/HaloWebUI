@@ -1075,8 +1075,12 @@ def _hermes_run_options(form_data) -> dict:
     if dispatch in HERMES_DISPATCH_COMMANDS:
         options["dispatch"] = dispatch
         continue_run = str(raw.get("continue_run") or "").strip()
+        handoff_run = str(raw.get("handoff_run") or "").strip()
         if HERMES_RUNNER_RUN_ID_RE.match(continue_run):
             options["continue_run"] = continue_run
+        elif HERMES_RUNNER_RUN_ID_RE.match(handoff_run):
+            # "换人接手": this runner takes over that run of the chat (the 视频工作台's card)
+            options["handoff_run"] = handoff_run
     model = str(raw.get("model") or "").strip()
     if model and len(model) <= 200:
         options["model"] = model
@@ -1461,6 +1465,13 @@ def _build_run_payload(form_data, metadata, upstream_model_id, user=None):
         if not continuing and not _starts_with_command(_run_input_text(run_input))
         else None
     )
+    # "换人接手": "/<runner> 接手 <run id> …", which hermes settles at launch (the run taken over is
+    # stopped when it works, its task started again with this runner). A typed command wins.
+    handoff_run = (
+        options.get("handoff_run")
+        if not continuing and not continue_run and not _starts_with_command(_run_input_text(run_input))
+        else None
+    )
     if not continuing:
         if (options.get("dispatch") in HERMES_DISPATCH_COMMANDS or continue_run) or _dispatch_runner(
             run_input
@@ -1477,9 +1488,10 @@ def _build_run_payload(form_data, metadata, upstream_model_id, user=None):
             _attachment_note(_attachment_host_paths(metadata, user), _vault_note_host_paths(metadata)),
         )
         if options.get("dispatch") and not continue_run:
-            run_input = _prefix_run_input(
-                run_input, HERMES_DISPATCH_COMMANDS[options["dispatch"]]
-            )
+            prefix = HERMES_DISPATCH_COMMANDS[options["dispatch"]]
+            if handoff_run:
+                prefix = f"{prefix} 接手 {handoff_run}"
+            run_input = _prefix_run_input(run_input, prefix)
 
     payload = {
         "input": run_input,
@@ -2332,6 +2344,10 @@ def _runtime_from_event(event) -> dict:
         continued_from = str(dispatch.get("continued_from") or "").strip()
         if continued_from:
             runtime["continued_from"] = continued_from[:128]
+        # "/<runner> 接手": the run this one took over (an automatic continuation "<id>-aN" too)
+        took_over = str(dispatch.get("took_over") or "").strip()
+        if took_over and len(took_over) <= 128:
+            runtime["took_over"] = took_over
     return runtime
 
 
@@ -2776,6 +2792,7 @@ async def run_hermes_agent(request, form_data, user, metadata, model, events, ta
                 "progress_check": runtime.get("progress_check"),
                 "health_check": runtime.get("health_check"),
                 "continued_from": runtime.get("continued_from"),
+                "took_over": runtime.get("took_over"),
             }
             state.update({key: value for key, value in details.items() if value})
             return state
@@ -3535,6 +3552,7 @@ async def _recover_inflight_run(app, chat_id: str, record: dict, stop_control=No
         "progress_check",
         "health_check",
         "continued_from",
+        "took_over",
     ):
         if runtime.get(key):
             run_state[key] = runtime[key]

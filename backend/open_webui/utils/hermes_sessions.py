@@ -1695,13 +1695,18 @@ def _hermes_error_message(body: Any) -> str:
     return str(error or "")
 
 
-async def stop_background_runner(request, user, run_id: str) -> dict:
+async def stop_background_runner(request, user, run_id: str, *, agent: str = "", chat_id: str = "") -> dict:
     """Stop a reclaude / cchclaude / anyclaude / officlaude / codex / agy / offiagy run one of the user's chats launched.
 
     The runner is detached (its own scope on the hermes host), so stopping the reply
     that launched it never reached it. Hermes stops it and answers with the notice
     and the short report the chat then shows, like a finished run's; "接着上次" can
-    resume its session from there."""
+    resume its session from there.
+
+    *agent* and *chat_id*: the run's runner and chat as the caller has already checked them
+    against the user's own chat (a run waiting for its quota reset reports no progress, so
+    there is no entry to read them from); only used without a live entry. Hermes checks the
+    run belongs to that chat's session."""
     from open_webui.utils.hermes_notify import HermesNotifyError, show_notification_report
     from open_webui.utils.hermes_runner_progress import (
         clear_runner_progress,
@@ -1709,6 +1714,8 @@ async def stop_background_runner(request, user, run_id: str) -> dict:
     )
 
     entry = get_runner_progress(run_id) if RUNNER_RUN_ID_RE.match(run_id or "") else None
+    if entry is None and RUNNER_RUN_ID_RE.match(run_id or "") and agent and chat_id:
+        entry = {"user_id": user.id, "agent": agent, "chat_id": chat_id}
     if not entry or entry.get("user_id") != user.id:
         raise HermesSessionsError(404, "这个后台任务已经结束，或者不是你的对话启动的")
     agent = str(entry.get("agent") or "")

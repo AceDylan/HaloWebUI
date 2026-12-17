@@ -528,6 +528,28 @@ def test_a_runner_that_already_ended_leaves_the_banner(monkeypatch):
     assert progress.get_runner_progress(rid) is None and shown == []
 
 
+def test_a_run_parked_for_its_quota_is_stopped_with_the_callers_checked_chat(monkeypatch):
+    """No progress while it waits for the reset: the video task names its runner and chat."""
+    sessions, progress, rid, posts, shown = _stop_world(
+        monkeypatch, (200, {"stopped": True, "report": "⏹️ 已停止"}))
+    progress._PROGRESS.clear()
+    with pytest.raises(sessions.HermesSessionsError) as error:
+        asyncio.run(sessions.stop_background_runner(None, SimpleNamespace(id="u1"), rid))
+    assert error.value.status_code == 404 and posts == []
+    with pytest.raises(sessions.HermesSessionsError):
+        asyncio.run(sessions.stop_background_runner(None, SimpleNamespace(id="u1"), "../etc",
+                                                    agent="reclaude", chat_id="chat-9"))
+    with pytest.raises(sessions.HermesSessionsError) as unknown:
+        asyncio.run(sessions.stop_background_runner(None, SimpleNamespace(id="u1"), rid,
+                                                    agent="sh", chat_id="chat-9"))
+    assert unknown.value.status_code == 400 and posts == []
+    result = asyncio.run(sessions.stop_background_runner(None, SimpleNamespace(id="u1"), rid,
+                                                         agent="reclaude", chat_id="chat-9"))
+    assert result["stopped"] is True and result["chat_id"] == "chat-9"
+    assert posts == [(f"http://hermes.test/v1/runners/reclaude/{rid}/stop", {"session_id": "chat-9"})]
+    assert shown[0]["chat_id"] == "chat-9"
+
+
 def test_an_older_hermes_says_it_cannot_stop_runners(monkeypatch):
     sessions, progress, rid, _posts, _shown = _stop_world(monkeypatch, (404, {}))
     with pytest.raises(sessions.HermesSessionsError) as error:

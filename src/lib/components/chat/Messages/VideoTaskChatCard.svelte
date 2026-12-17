@@ -2,7 +2,7 @@
 	/**
 	 * 视频工作台 task on its chat's reply (``video_task``): the workbench's card for this chat,
 	 * read again while the video is being made. The reply under it streams Hermes' own work.
-	 * Answers from the card (画面小样, a question, 再改一版) are taken on the card that stands for
+	 * Answers from the card (画面小样, a question, 再改一版, 继续 / 换 X 接手) are taken on the card that stands for
 	 * the task's current round (`cardMessageId`); earlier rounds' cards only show it.
 	 */
 	import { onDestroy, onMount } from 'svelte';
@@ -87,9 +87,14 @@
 	};
 	$: refreshSoon(refreshKey);
 
-	// back in the foreground: a task being made, or one waiting for an answer given elsewhere
+	// back in the foreground: a task being made, one waiting for an answer given elsewhere, or one
+	// that halted (it may have been taken over or resumed on Telegram meanwhile)
 	const onVisibility = () => {
-		if (document.visibilityState === 'visible' && (videoTaskLive(task) || task?.state === 'replied')) load();
+		if (
+			document.visibilityState === 'visible' &&
+			(videoTaskLive(task) || task?.state === 'replied' || task?.state === 'failed' || task?.state === 'stopped')
+		)
+			load();
 	};
 
 	onMount(() => {

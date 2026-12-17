@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('$lib/constants', () => ({ WEBUI_API_BASE_URL: '/api/v1' }));
 
-import { getVideoReceipt, startVideoTask } from './index';
+import { getVideoReceipt, replyVideoTask, startVideoTask } from './index';
 
 const form = { brief: '请制作一个视频', idea: '番茄', files: [], maker: '', client_key: 'click-1' };
 const task = { id: 'c1', chatId: 'c1', state: 'running' };
@@ -61,5 +61,20 @@ describe('getVideoReceipt', () => {
 		vi.stubGlobal('fetch',fetchMock);
 		await expect(getVideoReceipt('t','click-1')).rejects.toMatchObject({status:404});
 		expect(fetchMock).toHaveBeenCalledTimes(1);
+	});
+});
+
+describe('replyVideoTask', () => {
+	const ok = () => new Response(JSON.stringify(task), { headers: { 'Content-Type': 'application/json' } });
+
+	it('sends the runner to hand over to only with 换 X 接手', async () => {
+		const fetchMock = vi.fn(async () => ok());
+		vi.stubGlobal('fetch', fetchMock);
+		await replyVideoTask('t', 'c1', { action: 'handoff', text: '保留字幕', expectedRef: 'm1', clientKey: 'k1', target: 'codex' });
+		await replyVideoTask('t', 'c1', { action: 'resume', text: '', expectedRef: 'm1', clientKey: 'k2' });
+		const bodies = fetchMock.mock.calls.map((call) => JSON.parse((call as unknown as [string, RequestInit])[1].body as string));
+		expect(bodies[0]).toEqual({ action: 'handoff', text: '保留字幕', expected_ref: 'm1', client_key: 'k1', target: 'codex' });
+		expect(bodies[1]).toEqual({ action: 'resume', text: '', expected_ref: 'm1', client_key: 'k2' });
+		expect('target' in bodies[1]).toBe(false);
 	});
 });

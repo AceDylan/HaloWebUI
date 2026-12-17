@@ -105,6 +105,40 @@ def get_runner_progress(run_id: Optional[str]) -> Optional[dict]:
     return _PROGRESS.get(str(run_id or ""))
 
 
+# a run going on by itself after another one: "<id>-a1" (a quota pause resumed, an answer round)
+_AUTO_ROUND_RE = re.compile(r"(?:-a\d+)+")
+
+
+def chat_runner_progress(
+    chat_id: str,
+    run_id: str = "",
+    *,
+    user_id: Optional[str] = None,
+    since: Optional[float] = None,
+    exclude=(),
+) -> Optional[dict]:
+    """The newest live entry of the chat: of the run *run_id* or one going on after it
+    (``<id>-aN``, a run resumed after its quota pause); without *run_id*, any run of the chat
+    that reported at or after *since* (a run Hermes launched through its model, whose id the
+    reply never learnt). Run ids in *exclude* (runs another reply launched) are skipped."""
+    _prune(time.time())
+    run_id = str(run_id or "").strip()
+    found = []
+    for entry in _PROGRESS.values():
+        rid = str(entry.get("run_id") or "")
+        if entry.get("chat_id") != chat_id or rid in exclude:
+            continue
+        if user_id is not None and entry.get("user_id") != user_id:
+            continue
+        if run_id:
+            if rid != run_id and not (rid.startswith(run_id) and _AUTO_ROUND_RE.fullmatch(rid[len(run_id):])):
+                continue
+        elif since is not None and float(entry.get("updated_at") or 0) < since:
+            continue
+        found.append(entry)
+    return max(found, key=lambda e: float(e.get("updated_at") or 0)) if found else None
+
+
 def clear_runner_progress(run_id: Optional[str]) -> None:
     """The run's report arrived: it is no longer running."""
     if run_id:

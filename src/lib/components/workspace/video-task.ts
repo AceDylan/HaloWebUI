@@ -1,6 +1,6 @@
 // 视频工作台 task (backend utils/video_tasks.py) in the starcore vocabulary: its steps, how it reads
 // as a whole, its labels. Only the task's own fields (state / prep / endedIn / maker / runner /
-// pcVideos) decide anything; the workbench list and the chat reply show the same card.
+// pcVideos / pause) decide anything; the workbench list and the chat reply show the same card.
 import type { VideoTask } from '$lib/apis/video-studio';
 import type { RunStep, RunTone } from '$lib/components/starcore/run-model';
 
@@ -23,9 +23,20 @@ export const VIDEO_CHIP: Record<VideoTask['state'], string> = {
 	stopped: 'stopped'
 };
 
+/** A runner out of quota: still background (polled, can be stopped), going on by itself once
+ * the quota resets. */
+export const videoPaused = (task: Pick<VideoTask, 'state' | 'pause'>): boolean =>
+	task.state === 'background' && !!task.pause;
+
+/** The status chip the task wears: waiting for the quota reads as 额度等待, not at work. */
+export const videoChip = (task: Pick<VideoTask, 'state' | 'pause'>): string =>
+	videoPaused(task) ? 'quota_wait' : VIDEO_CHIP[task.state];
+
 /** The state as the card names it: a reply that waits for the user says what for. */
-export const videoStateLabel = (task: Pick<VideoTask, 'state' | 'waiting'>): string =>
-	task.state === 'replied' && task.waiting === 'sample'
+export const videoStateLabel = (task: Pick<VideoTask, 'state' | 'waiting' | 'pause'>): string =>
+	videoPaused(task)
+		? '等额度重置'
+		: task.state === 'replied' && task.waiting === 'sample'
 		? '等你看小样'
 		: task.state === 'replied' && task.waiting === 'question'
 			? '等你回复'
@@ -73,12 +84,24 @@ export const videoSteps = (task: VideoTask): RunStep[] => {
 	if (task.state === 'done') return list.map((step) => ({ ...step, state: 'done' }));
 	const at = Math.max(0, list.findIndex((step) => step.key === stageKey(task)));
 	const here: RunStep['state'] =
-		task.state === 'failed' ? 'failed' : task.state === 'stopped' ? 'stopped' : task.state === 'replied' ? 'pending' : 'active';
-	return list.map((step, i) => ({ ...step, state: i < at ? 'done' : i > at ? 'pending' : here }));
+		task.state === 'failed'
+			? 'failed'
+			: task.state === 'stopped'
+				? 'stopped'
+				: task.state === 'replied' || videoPaused(task)
+					? 'pending'
+					: 'active';
+	return pauseNote(task, list.map((step, i) => ({ ...step, state: i < at ? 'done' : i > at ? 'pending' : here })), at);
 };
 
-export const videoTone = (task: Pick<VideoTask, 'state'>): RunTone =>
-	videoLive(task)
+/** Waiting for the quota: the step it halted at says so (not at work, not failed). */
+const pauseNote = (task: VideoTask, steps: RunStep[], at: number): RunStep[] =>
+	videoPaused(task) ? steps.map((step, i) => (i === at ? { ...step, note: '等额度重置' } : step)) : steps;
+
+export const videoTone = (task: Pick<VideoTask, 'state' | 'pause'>): RunTone =>
+	videoPaused(task)
+		? 'paused'
+		: videoLive(task)
 		? 'moving'
 		: task.state === 'done'
 			? 'done'
@@ -109,8 +132,10 @@ const sampleSteps = (task: VideoTask): RunStep[] => {
 	let here: RunStep['state'] = 'active';
 	if (task.state === 'running' && task.prep === 'running') stage = 'prep';
 	else if (task.state === 'running' && runner && !batch && !task.round) stage = 'hand';
-	else if (task.state === 'running' || task.state === 'background') stage = making;
-	else if (task.state === 'replied') {
+	else if (task.state === 'running' || task.state === 'background') {
+		stage = making;
+		if (videoPaused(task)) here = 'pending';
+	} else if (task.state === 'replied') {
 		stage = task.waiting === 'sample' ? 'look' : task.waiting === 'question' ? making : 'video';
 		if (!task.waiting) here = 'pending';
 	} else {
@@ -118,5 +143,5 @@ const sampleSteps = (task: VideoTask): RunStep[] => {
 		here = task.state === 'failed' ? 'failed' : 'stopped';
 	}
 	const at = Math.max(0, list.findIndex((step) => step.key === stage));
-	return list.map((step, i) => ({ ...step, state: i < at ? 'done' : i > at ? 'pending' : here }));
+	return pauseNote(task, list.map((step, i) => ({ ...step, state: i < at ? 'done' : i > at ? 'pending' : here })), at);
 };

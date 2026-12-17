@@ -145,6 +145,16 @@ def _studio(user_id: str) -> list[dict]:
             for run in active_image_runs(user_id)]
 
 
+def _video_note(task: dict) -> str:
+    pause = task.get("pause")
+    if task["state"] == "background" and isinstance(pause, dict):
+        shown = str(pause.get("resumeAt") or "")
+        return f"等额度重置，约 {shown} 自动接着做" if shown else "等额度重置后自动接着做"
+    if task["state"] == "background":
+        return "后台制作中"
+    return "增强需求中" if task["prep"] == "running" else "制作中"
+
+
 def _video_studio(user_id: str) -> list[dict]:
     """Video tasks as the workbench reads them: the brief waiting for its 提示词增强, and a runner
     between progress reports (a restart forgets the reports until the next one comes)."""
@@ -154,8 +164,7 @@ def _video_studio(user_id: str) -> list[dict]:
              "href": f"/c/{task['chatId']}", "title": task["title"],
              "stop_ref": inbox_stop_ref(task, user_id),
              "started_at": task["startedAt"], "state": "running",
-             "note": "后台制作中" if task["state"] == "background" else
-                     ("增强需求中" if task["prep"] == "running" else "制作中")}
+             "note": _video_note(task)}
             for task in list_tasks(user_id, limit=VIDEO_LIMIT, since=int(time.time()) - VIDEO_WINDOW_SECONDS)
             if task["state"] in ("running", "background")]
 

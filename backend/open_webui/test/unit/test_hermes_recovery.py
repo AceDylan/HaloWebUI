@@ -1077,6 +1077,55 @@ def test_a_continued_run_is_recorded(monkeypatch):
     }
 
 
+def test_a_handoff_names_the_run_it_takes_over(monkeypatch):
+    run_id = "20261217-204512-d5a34c73"
+    options = {"dispatch": "codex", "handoff_run": f"{run_id}-a1"}
+    assert hermes_agent._hermes_run_options({"hermes_options": options}) == options
+    # continue_run wins; a bad id is dropped
+    assert hermes_agent._hermes_run_options(
+        {"hermes_options": {**options, "continue_run": run_id}}) == {"dispatch": "codex", "continue_run": run_id}
+    assert hermes_agent._hermes_run_options(
+        {"hermes_options": {"dispatch": "codex", "handoff_run": "x; rm -rf /"}}) == {"dispatch": "codex"}
+    assert hermes_agent._hermes_run_options({"hermes_options": {"handoff_run": run_id}}) == {}
+    payload = hermes_agent._build_run_payload(
+        {"messages": [{"role": "user", "content": "接手这个视频任务，接着做完。"}], "hermes_options": options},
+        {"chat_id": "chat-1"},
+        "hermes-agent",
+    )
+    assert payload["input"] == f"/codex 接手 {run_id}-a1 接手这个视频任务，接着做完。"
+    assert payload["dispatch"] == {"runner": "codex"}
+    typed = hermes_agent._build_run_payload(
+        {"messages": [{"role": "user", "content": "/agy 新任务"}], "hermes_options": options},
+        {"chat_id": "chat-1"},
+        "hermes-agent",
+    )
+    assert typed["input"] == "/agy 新任务" and typed["dispatch"] == {"runner": "agy"}
+
+
+def test_a_run_that_took_over_is_recorded(monkeypatch):
+    hermes = _Hermes(
+        events=[
+            {"event": "message.delta", "delta": "已换 codex 接手"},
+            {"event": "run.completed", "output": "已换 codex 接手",
+             "dispatch": {"runner": "codex", "run_id": "20261218-010101-abcdef12", "fast": True,
+                          "took_over": "20261217-204512-d5a34c73-a1"}},
+        ]
+    )
+    final, _emitted, _ = _run(
+        monkeypatch, hermes, "接手这个视频任务",
+        {"hermes_options": {"dispatch": "codex", "handoff_run": "20261217-204512-d5a34c73"}},
+    )
+    run = final["hermes_run"]
+    assert run["took_over"] == "20261217-204512-d5a34c73-a1" and run["runner_run_id"] == "20261218-010101-abcdef12"
+    started = json.loads(json.dumps(hermes.posts[0][1]["json"]))
+    assert started["input"] == "/codex 接手 20261217-204512-d5a34c73 接手这个视频任务"
+    assert hermes_agent._runtime_from_event({"dispatch": {"took_over": "x" * 129}}) == {}
+    # a handoff that did not go: nothing launched, the reply says why
+    assert hermes_agent._runtime_from_event(
+        {"dispatch": {"runner": "codex", "fast": True, "progress": True}}
+    ) == {"dispatch": "codex", "fast_dispatch": True, "progress_check": True}
+
+
 def test_parallel_calls_of_one_tool_close_by_their_call_id(monkeypatch):
     hermes = _Hermes(
         events=[

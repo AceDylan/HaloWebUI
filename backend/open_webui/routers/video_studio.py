@@ -491,8 +491,11 @@ async def stop_video_task(request: Request, chat_id: str, form: VideoStopForm, u
 
 class VideoReplyForm(BaseModel):
     # approve: 就按这个做 · revise: 按意见改小样 · answer: 回复问题 · again: 再改一版
-    action: str = Field(pattern=r"^(approve|revise|answer|again)$")
+    # resume: 继续（原执行器接着做） · handoff: 换 target 接手
+    action: str = Field(pattern=r"^(approve|revise|answer|again|resume|handoff)$")
     text: str = Field(default="", max_length=video_tasks.REPLY_TEXT_MAX)
+    # handoff: who takes over (officlaude / offiagy / codex)
+    target: str = Field(default="", max_length=32, pattern=r"^[a-z]*$")
     # the round the card showed (its messageId): a task that moved on is not answered blindly
     expected_ref: str = Field(min_length=1, max_length=128)
     # one per click: the same key again is the same answer resent
@@ -506,7 +509,7 @@ async def reply_video_task(request: Request, chat_id: str, form: VideoReplyForm,
     if len(chat_id) > 128:
         raise HTTPException(404, "这个视频任务不存在")
     try:
-        return await video_tasks.reply(request, user, chat_id, action=form.action, text=form.text,
+        return await video_tasks.reply(request, user, chat_id, action=form.action, text=form.text, target=form.target,
                                        expected_ref=form.expected_ref, client_key=form.client_key)
     except video_tasks.VideoTaskError as exc:
         raise _task_error(exc)

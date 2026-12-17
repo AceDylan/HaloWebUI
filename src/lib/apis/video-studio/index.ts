@@ -191,11 +191,24 @@ export type VideoTask = {
 	};
 	/** The task shows 画面小样 first: sample (before the go-ahead) or batch (after it); null: no samples. */
 	samplePhase?: 'sample' | 'batch' | null;
+	/** background, but its runner is out of quota and goes on by itself once it resets
+	 * (`resumeAt` such as "22:41" or "12-18 04:31"; '' when not known). */
+	pause?: { resumeAt: string } | null;
+	/** Present when the work can go on or be handed over: why it halted, whether the same runner
+	 * can go on (`resume`), and the runners that can take it over (given by the server). */
+	takeover?: {
+		reason: 'quota' | 'failed' | 'stopped';
+		resume: boolean;
+		targets: { key: string; label: string }[];
+	} | null;
+	/** The runner this round took the work over from. */
+	tookOverFrom?: string | null;
 };
 
 /** An answer from a task's card: approve (就按这个做), revise (按意见改小样), answer (回复问题),
- * again (再改一版, a finished task). */
-export type VideoReplyAction = 'approve' | 'revise' | 'answer' | 'again';
+ * again (再改一版, a finished task), resume (继续: the same runner goes on), handoff (换 X 接手,
+ * with `target`). */
+export type VideoReplyAction = 'approve' | 'revise' | 'answer' | 'again' | 'resume' | 'handoff';
 
 const jsonHeaders = (token: string) => ({ ...headers(token), 'Content-Type': 'application/json' });
 
@@ -273,7 +286,7 @@ export const stopVideoTask = async (token: string, chatId: string, expectedRef: 
 export const replyVideoTask = async (
 	token: string,
 	chatId: string,
-	form: { action: VideoReplyAction; text: string; expectedRef: string; clientKey: string }
+	form: { action: VideoReplyAction; text: string; expectedRef: string; clientKey: string; target?: string }
 ): Promise<VideoTask> => {
 	const send = () =>
 		fetch(`${VIDEO_STUDIO_API_BASE_URL}/tasks/${encodeURIComponent(chatId)}/reply`, {
@@ -283,7 +296,8 @@ export const replyVideoTask = async (
 				action: form.action,
 				text: form.text,
 				expected_ref: form.expectedRef,
-				client_key: form.clientKey
+				client_key: form.clientKey,
+				...(form.target ? { target: form.target } : {})
 			})
 		});
 	// a phone may lose the response while the server goes on: the same key again is the same answer

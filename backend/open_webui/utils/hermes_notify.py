@@ -287,6 +287,8 @@ async def start_follow_up_turn(
     hermes_options: Optional[dict[str, Any]] = None,
     reply_fields: Optional[dict[str, Any]] = None,
     on_persisted: Optional[Callable[[str, str], None]] = None,
+    files: Optional[list[dict[str, Any]]] = None,
+    max_chars: Optional[int] = None,
 ) -> dict[str, Any]:
     """Append the notification as a user turn and run hermes for it.
 
@@ -297,7 +299,9 @@ async def start_follow_up_turn(
     <runner>, "continue_run": <run id>}`` goes back to that run's own session); it is kept on
     the user message as the page keeps it. ``reply_fields`` are set on the new reply (the video
     studio's ``video_task``); ``on_persisted(user_message_id, assistant_message_id)`` runs once
-    the turn is saved, before hermes starts.
+    the turn is saved, before hermes starts. ``files``: attachments of the turn, as the chat
+    page sends them (checked by the caller; pictures go along as the message's images);
+    ``max_chars``: a longer limit for the prompt than a notification's.
 
     Raises :class:`HermesNotifyError` with an HTTP status when the chat is
     unknown, has no model to answer with, or is still busy with another run.
@@ -305,7 +309,7 @@ async def start_follow_up_turn(
     prompt = (prompt or "").strip()
     if not prompt:
         raise HermesNotifyError(422, "prompt is empty")
-    if len(prompt) > NOTIFICATION_PROMPT_MAX_CHARS:
+    if len(prompt) > (max_chars or NOTIFICATION_PROMPT_MAX_CHARS):
         raise HermesNotifyError(422, "prompt is too long")
 
     chat = Chats.get_chat_by_id(chat_id)
@@ -336,6 +340,8 @@ async def start_follow_up_turn(
         turn[user_message_id]["hermesOptions"] = {"model": "", "provider": "", **hermes_options}
     if reply_fields:
         turn[assistant_message_id].update(reply_fields)
+    if files:
+        turn[user_message_id]["files"] = list(files)
     if Chats.update_chat_by_id(chat_id, chat_dict, update_title=False) is None:
         raise HermesNotifyError(500, "failed to persist the follow-up turn")
     if on_persisted is not None:
@@ -377,6 +383,15 @@ async def start_follow_up_turn(
     )
     if hermes_options:
         form_data["hermes_options"] = dict(hermes_options)
+    if files:
+        form_data["files"] = list(files)
+        images = [f for f in files if isinstance(f, dict) and f.get("type") == "image" and f.get("url")]
+        if images and form_data["messages"] and form_data["messages"][-1].get("role") == "user":
+            form_data["messages"][-1] = {
+                "role": "user",
+                "content": [{"type": "text", "text": form_data["messages"][-1]["content"]},
+                            *({"type": "image_url", "image_url": {"url": f["url"]}} for f in images)],
+            }
 
     # Imported lazily: open_webui.main imports the routers at import time.
     from open_webui.main import chat_completion

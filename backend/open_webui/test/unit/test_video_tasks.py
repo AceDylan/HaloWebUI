@@ -1139,3 +1139,529 @@ def test_a_sample_without_a_table_or_clip_reads_as_before():
     long = "\n".join(f"| 第{i}句 | 意 | 画 | 动 |" for i in range(200))
     table = video_tasks._poem_table(f"## 诗画对照\n{long}\n## 下一步\n不算")
     assert table.count("\n") == video_tasks.POEM_TABLE_MAX_LINES - 1 and "不算" not in table
+
+
+# ---- quota pauses, failures, 继续 and 换人接手 ---------------------------------------------------
+
+PAUSED_RUN = "20261217-204512-d5a34c73"
+# the real report of a run parked for its quota (2026-12-17): its status is error, not quota_blocked
+PAUSED_REPORT = (
+    f"⏳ reclaude 运行 {PAUSED_RUN} · 额度用完，暂停中，约 22:41 自动接着跑（不用管）\n"
+    "claude-fable-5-2 · Claude 会话 0fe743fa · $12.64 · 24 轮 · 44m32s\n\n"
+    "You've hit your 5-hour limit · resets 11:40pm (Asia/Seoul)\n\n---\n\n**runner 提示**\n\n"
+    "reclaude 5 小时额度已用完（…），任务中途被掐断；预计北京时间 2026-12-17 22:40 重置（约 1 小时 10 分钟后）。\n\n"
+    "会话完整保留，额度重置后可以原地续跑。\n\n"
+    f"⏳ runner 会在北京时间 **2026-12-17 22:41** 左右自动续跑同一会话（新 run：`{PAUSED_RUN}-a1`），无需任何操作；…"
+)
+TARGETS = [{"key": "officlaude", "label": "官方 Claude"}, {"key": "offiagy", "label": "offiagy"},
+           {"key": "codex", "label": "codex"}]
+
+
+def _beijing(text: str) -> float:
+    import datetime
+
+    return datetime.datetime.strptime(text, "%Y-%m-%d %H:%M").replace(
+        tzinfo=datetime.timezone(datetime.timedelta(hours=8))).timestamp()
+
+
+def _runner_report(chat_id: str, run_id: str, body: str, *, parent: str, at: int, key: str, status: str,
+                   agent: str = "reclaude"):
+    _add(chat_id, {"id": f"{key}-n", "parentId": parent, "role": "user", "timestamp": at,
+                   "content": f"[后台任务完成通知] {agent} 运行 {run_id} 已结束，状态：{status}，Claude 会话：0fe743fa。",
+                   "hermes_notice": {"source": f"{agent}-runner", "run_id": run_id}})
+    _add(chat_id, {"id": f"{key}-r", "parentId": f"{key}-n", "role": "assistant", "timestamp": at,
+                   "content": body, "done": True})
+
+
+def _made_by(user_id: str, run_id: str, runner: str = "reclaude", *, at: int | None = None):
+    at = at or int(time.time()) - 3600
+    chat = _task_chat(user_id, {"done": True, "completedAt": at, "timestamp": at, "model": "hermes.hermes-agent",
+                                "hermes_run": {"dispatch": runner, "runner_run_id": run_id, "fast_dispatch": True}},
+                      meta={"maker": runner, "startedAt": at})
+    return chat, at
+
+
+def _clock(moment: float) -> tuple[str, str]:
+    """(「2026-12-17 22:41」, 「22:41」) of a moment, Beijing time."""
+    import datetime
+
+    when = datetime.datetime.fromtimestamp(moment, datetime.timezone(datetime.timedelta(hours=8)))
+    return when.strftime("%Y-%m-%d %H:%M"), when.strftime("%H:%M")
+
+
+def _paused(user_id: str, run_id: str = PAUSED_RUN, *, reset: float | None = None, at: int | None = None):
+    """A task whose run is parked for its quota, resetting at *reset* (an hour from now)."""
+    reset = reset or (int(time.time()) // 60 + 60) * 60
+    full, short = _clock(reset)
+    chat, at = _made_by(user_id, run_id, at=at)
+    body = (PAUSED_REPORT.replace(PAUSED_RUN, run_id).replace("2026-12-17 22:41", full)
+            .replace("约 22:41", f"约 {short}"))
+    _runner_report(chat.id, run_id, body, parent="r1", at=at + 60, key="p", status="error")
+    return chat, at
+
+
+def test_a_run_parked_for_its_quota_waits_then_goes_on_by_itself(monkeypatch):
+    from open_webui.utils import work_activity
+
+    user = "vt-pause"
+    reset = (int(time.time()) // 60 + 60) * 60
+    _full, shown = _clock(reset)
+    chat, at = _paused(user, reset=reset)
+    clock = types.SimpleNamespace(time=lambda: reset - 41 * 60)
+    monkeypatch.setattr(video_tasks, "time", clock)
+    task = video_tasks.get_task(user, chat.id)
+    assert (task["state"], task["pause"]) == ("background", {"resumeAt": shown})  # not 「已回复」
+    assert task["now"] == f"reclaude 额度用完，约 {shown} 自动接着做"
+    assert task["runner"]["runId"] == PAUSED_RUN and task["stopRef"] == f"runner:{PAUSED_RUN}"
+    assert task["takeover"] == {"reason": "quota", "resume": False, "targets": TARGETS}
+    assert task["tookOverFrom"] is None
+    # a while after the reset and still nothing heard: not a failure yet, but not the time either
+    monkeypatch.setattr(clock, "time", lambda: reset + 20 * 60)
+    assert video_tasks.get_task(user, chat.id)["now"] == "reclaude 额度应已重置，等它自动接着做"
+    monkeypatch.undo()
+    assert [row["note"] for row in work_activity._video_studio(user)] == [f"等额度重置，约 {shown} 自动接着做"]
+    # a Telegram reply goes back to the run (Hermes keeps it for the next round)
+    options = video_tasks.continue_options_for_chat(Chats.get_chat_by_id(chat.id))
+    assert options == {"dispatch": "reclaude", "continue_run": PAUSED_RUN}
+    # the runner went on by itself
+    record_runner_progress(chat_id=chat.id, run_id=f"{PAUSED_RUN}-a1", agent="reclaude", step=3,
+                           started_at=time.time(), last_activity="接着渲染第 4 幕")
+    going = video_tasks.get_task(user, chat.id)
+    assert (going["state"], going["pause"], going["takeover"]) == ("background", None, None)
+    assert going["runner"]["runId"] == f"{PAUSED_RUN}-a1" and going["now"] == "接着渲染第 4 幕"
+    assert going["stopRef"] == f"runner:{PAUSED_RUN}-a1"
+    assert [row["note"] for row in work_activity._video_studio(user)] == ["后台制作中"]
+    _runner_report(chat.id, f"{PAUSED_RUN}-a1", f"✅ reclaude 运行 {PAUSED_RUN}-a1 · 已完成\n\n{PC_DONE}",
+                   parent="p-r", at=int(time.time()) + 1, key="d", status="success")
+    assert video_tasks.get_task(user, chat.id)["state"] == "done"
+
+
+def test_resume_times_are_beijing_time():
+    assert video_tasks._resume_by("", "12-18 04:31", int(_beijing("2026-12-17 23:00"))) == _beijing("2026-12-18 04:31")
+    assert video_tasks._resume_by("", "00:10", int(_beijing("2026-12-17 23:50"))) == _beijing("2026-12-18 00:10")
+    assert video_tasks._resume_by(PAUSED_REPORT, "22:41", 0) == _beijing("2026-12-17 22:41")
+    assert video_tasks._resume_by("", "", 0) is None
+    info = video_tasks._report_info("状态：error", "⏳ codex 运行 x · 额度用完，暂停中，约 12-18 04:31 自动接着跑（不用管）", 0)
+    assert info["paused"] and info["resumeAt"] == "12-18 04:31" and info["end"] is None
+
+
+def test_a_pause_long_past_its_reset_with_nothing_heard_can_go_on_or_be_handed_over(answering):
+    user = answering.owner("vt-pause-lost")
+    run, run2 = "20261217-204512-abcd0001", "20261217-204512-abcd0002"
+    reset = (int(time.time()) // 60 - 31) * 60  # more than half an hour ago
+    chat, at = _paused(user, run, reset=reset)
+    task = video_tasks.get_task(user, chat.id)
+    lost = "额度重置后没看到 reclaude 接着做"
+    assert (task["state"], task["now"], task["error"], task["endedIn"], task["endedAt"]) == (
+        "failed", lost, lost, "runner", at + 60)
+    assert task["pause"] is None and "stopRef" not in task
+    assert task["takeover"] == {"reason": "failed", "resume": True, "targets": TARGETS}
+    assert video_tasks.continue_options_for_chat(Chats.get_chat_by_id(chat.id)) == {
+        "dispatch": "reclaude", "continue_run": run}
+    # still within the half hour: it waits
+    soon, _ = _paused(user, "20261217-204512-abcd0009", reset=(int(time.time()) // 60 - 20) * 60)
+    waiting = video_tasks.get_task(user, soon.id)
+    assert (waiting["state"], waiting["now"]) == ("background", "reclaude 额度应已重置，等它自动接着做")
+    client = _client(user)
+    res = client.post(f"/api/v1/video-studio/tasks/{chat.id}/reply",
+                      json={"action": "resume", "expected_ref": "r1", "client_key": "l1"})
+    assert res.status_code == 200, res.text
+    assert answering.started[-1]["hermes_options"] == {"dispatch": "reclaude", "continue_run": run}
+    asyncio.run(answering.drain(chat.id))
+    other, _ = _paused(user, run2, reset=reset)
+    res = client.post(f"/api/v1/video-studio/tasks/{other.id}/reply",
+                      json={"action": "handoff", "target": "codex", "expected_ref": "r1", "client_key": "l2"})
+    assert res.status_code == 200, res.text
+    form = answering.started[-1]
+    assert form["hermes_options"] == {"dispatch": "codex", "handoff_run": run2}
+    stored = Chats.get_chat_by_id(other.id).chat["history"]["messages"][form["id"]]
+    assert stored["video_handoff"] == {"from": "reclaude", "run": run2, "resume": True}
+    asyncio.run(answering.drain(other.id))
+
+
+def test_a_pause_given_up_on_comes_back_when_the_run_reports():
+    user = "vt-pause-back"
+    reset = (int(time.time()) // 60 - 31) * 60
+    run = "20261217-204512-abcd0003"
+    chat, _ = _paused(user, run, reset=reset)
+    assert video_tasks.get_task(user, chat.id)["state"] == "failed"
+    record_runner_progress(chat_id=chat.id, run_id=f"{run}-a1", agent="reclaude", step=2,
+                           started_at=time.time(), last_activity="接着剪辑")
+    going = video_tasks.get_task(user, chat.id)
+    assert (going["state"], going["now"], going["takeover"]) == ("background", "接着剪辑", None)
+    assert going["runner"]["runId"] == f"{run}-a1"
+    run2 = "20261217-204512-abcd0004"
+    other, _ = _paused(user, run2, reset=reset)
+    assert video_tasks.get_task(user, other.id)["state"] == "failed"
+    _runner_report(other.id, f"{run2}-a1", f"✅ reclaude 运行 {run2}-a1 · 已完成\n\n{PC_DONE}",
+                   parent="p-r", at=int(time.time()), key="d", status="success")
+    assert video_tasks.get_task(user, other.id)["state"] == "done"
+
+
+def test_a_pause_without_its_reset_time_is_taken_to_reset_six_hours_after_its_report():
+    user = "vt-pause-unknown"
+    body = "⏳ reclaude 运行 {run} · 额度用完，暂停中，额度重置后自动接着跑（不用管）"
+    now = int(time.time())
+    for run, ago, state in (("20261217-010000-abcd0005", 5 * 3600, "background"),
+                            ("20261217-010000-abcd0006", 6 * 3600 + 32 * 60, "failed")):
+        chat, at = _made_by(user, run, at=now - ago - 60)
+        _runner_report(chat.id, run, body.format(run=run), parent="r1", at=at + 60, key="p", status="error")
+        task = video_tasks.get_task(user, chat.id)
+        assert task["state"] == state, run
+        if state == "background":
+            assert task["now"] == "reclaude 额度用完，额度重置后自动接着做"
+        else:
+            assert task["takeover"]["resume"] is True
+
+
+def test_a_handoff_answer_that_did_not_get_through_is_not_taken_for_the_new_runners_run():
+    current = {"reply": {}, "launched": False}
+    rid = "20261217-190000-abcd0007"
+    assert video_tasks._handoff_source(current, {"hermesOptions": {"dispatch": "codex", "handoff_run": rid}}) == ("", "")
+    assert video_tasks._handoff_source(current, {"hermesOptions": {"dispatch": "codex", "continue_run": rid}}) == (
+        rid, "codex")
+
+
+@pytest.mark.parametrize("status, body, state, now, resume", [
+    ("quota_blocked", f"⛔ reclaude 运行 RID · 没有启动\n\n---\n\n**runner 提示**\n\nreclaude 额度不够，这次没有启动。\n\n下次再试。",
+     "failed", "reclaude 额度不够，这次没有启动。", False),
+    ("error", "❌ reclaude 运行 RID · 没有正常完成（error）\nclaude · Claude 会话 0fe743fa · $1.00\n\n渲染时 ffmpeg 报错：找不到字体。\n\n别的",
+     "failed", "渲染时 ffmpeg 报错：找不到字体。", True),
+    ("error", "❌ reclaude 运行 RID · 没有正常完成（error）\n\n---\n\n**runner 提示**\n\n"
+     "拼车换了上游账号。新会话接着做（原会话已续不上，不要再 answer）", "failed", "拼车换了上游账号。新会话接着做（原会话已续不上，不要再 answer）", False),
+    ("no_result", "❌ reclaude 运行 RID · 没有正常完成（no_result）", "failed", "没有正常完成（no_result）", True),
+    ("timeout", "⏱ reclaude 运行 RID · 超时\n\n跑了 4 小时没跑完。", "failed", "跑了 4 小时没跑完。", True),
+    ("stopped", "⏹️ reclaude 运行 RID · 已停止（Telegram）", "stopped", "已停止", True),
+])
+def test_a_run_that_ended_short_of_the_video_says_why_and_offers_a_takeover(status, body, state, now, resume):
+    user = "vt-ended"
+    run = f"20261217-1{len(body) % 100000:05d}-{abs(hash(body)) % 16**8:08x}"
+    chat, at = _made_by(user, run)
+    _runner_report(chat.id, run, body.replace("RID", run), parent="r1", at=at + 60, key="e", status=status)
+    task = video_tasks.get_task(user, chat.id)
+    assert (task["state"], task["now"], task["endedIn"], task["endedAt"]) == (state, now, "runner", at + 60)
+    assert task["error"] == ("" if state == "stopped" else now)
+    assert task["takeover"] == {"reason": state, "resume": resume, "targets": TARGETS}
+    options = video_tasks.continue_options_for_chat(Chats.get_chat_by_id(chat.id))
+    assert options == ({"dispatch": "reclaude", "continue_run": run} if resume else None)
+
+
+def test_a_failed_report_with_its_video_is_done_and_max_turns_going_on_is_at_work():
+    user = "vt-ended-done"
+    run = "20261217-110000-aaaa0001"
+    chat, at = _made_by(user, run)
+    _runner_report(chat.id, run, f"❌ reclaude 运行 {run} · 没有正常完成（error）\n\n{PC_DONE}", parent="r1",
+                   at=at + 60, key="e", status="error")
+    assert video_tasks.get_task(user, chat.id)["state"] == "done"
+    run2 = "20261217-110000-aaaa0002"
+    other, at2 = _made_by(user, run2)
+    _runner_report(other.id, run2, f"⏸ reclaude 运行 {run2} · 达到轮数上限", parent="r1", at=at2 + 60, key="m",
+                   status="max_turns")
+    assert video_tasks.get_task(user, other.id)["state"] == "failed"
+    record_runner_progress(chat_id=other.id, run_id=f"{run2}-a1", agent="reclaude", last_activity="接着做")
+    going = video_tasks.get_task(user, other.id)
+    assert going["state"] == "background" and going["runner"]["runId"] == f"{run2}-a1" and going["takeover"] is None
+
+
+def test_a_launch_through_the_model_is_found_by_its_chat_or_ends_unconfirmed():
+    user = "vt-model-path"
+    now = int(time.time())
+    chat = _task_chat(user, {"done": True, "completedAt": now - 30, "hermes_run": {"dispatch": "codex"}},
+                      meta={"maker": "codex"})
+    assert video_tasks.get_task(user, chat.id)["state"] == "background"
+    record_runner_progress(chat_id=chat.id, run_id="20261218-090000-bbbb0001", agent="codex", step=4,
+                           last_activity="写剧本")
+    task = video_tasks.get_task(user, chat.id)
+    assert task["runner"]["runId"] == "20261218-090000-bbbb0001" and task["now"] == "写剧本"
+    assert task["stopRef"] == "runner:20261218-090000-bbbb0001"
+    old = _task_chat(user, {"done": True, "completedAt": now - 700, "timestamp": now - 700,
+                            "hermes_run": {"dispatch": "codex"}}, meta={"maker": "codex"})
+    lost = video_tasks.get_task(user, old.id)
+    assert (lost["state"], lost["now"], lost["endedIn"]) == ("failed", "没确认到 codex 已经启动", "runner")
+    assert lost["takeover"] == {"reason": "failed", "resume": False, "targets": TARGETS[:2]}
+    # its report came after all
+    _runner_report(old.id, "20261218-090000-bbbb0002", f"✅ codex 运行 x · 已完成\n\n{PC_DONE}", parent="r1",
+                   at=now - 10, key="late", status="success", agent="codex")
+    assert video_tasks.get_task(user, old.id)["state"] == "done"
+
+
+def test_a_launch_queued_for_its_quota_is_parked():
+    user = "vt-queued"
+    run = "20261218-010000-cccc0001"
+    chat, _at = _made_by(user, run, "officlaude")
+    record_runner_progress(chat_id=chat.id, run_id=run, agent="officlaude",
+                           last_activity="额度不足，排队中，04:31 额度重置后自动开始")
+    task = video_tasks.get_task(user, chat.id)
+    assert (task["state"], task["pause"]) == ("background", {"resumeAt": "04:31"})
+    assert task["now"] == "官方 Claude 额度不足，排队中，约 04:31 自动开始"
+    assert task["takeover"] == {"reason": "quota", "resume": False, "targets": TARGETS[1:]}
+    assert task["stopRef"] == f"runner:{run}"
+
+
+def test_a_progress_check_typed_in_the_chat_is_not_the_tasks_round():
+    user = "vt-progress-typed"
+    chat = _task_chat(user, {"done": True, "model": "hermes.hermes-agent",
+                             "content": "歌词有一句听不清。\n\nQUESTION: 第二句是什么？"})
+    _answer_round(chat.id, "r2", parent="r1", at=int(time.time()), content="reclaude 没有在跑的任务。",
+                  run={"dispatch": "reclaude", "fast_dispatch": True, "progress_check": True})
+    task = video_tasks.get_task(user, chat.id)
+    assert (task["messageId"], task["state"], task["waiting"]) == ("r1", "replied", "question")
+
+
+def test_stopping_a_parked_run_names_its_runner_and_chat_and_it_can_go_on(monkeypatch, answering):
+    from open_webui.utils import hermes_sessions
+
+    user = answering.owner("vt-pause-stop")
+    chat, _at = _paused(user, "20261217-204512-dddd0001")
+    calls = []
+
+    async def stop_runner(request, user_, run_id, **verified):
+        calls.append((run_id, verified))
+        return {"stopped": True}
+
+    monkeypatch.setattr(hermes_sessions, "stop_background_runner", stop_runner)
+    stopped = asyncio.run(video_tasks.stop(None, _User(user), chat.id,
+                                           expected_ref="runner:20261217-204512-dddd0001"))
+    assert calls == [("20261217-204512-dddd0001", {"agent": "reclaude", "chat_id": chat.id})]
+    assert (stopped["state"], stopped["endedIn"]) == ("stopped", "runner")
+    assert stopped["takeover"] == {"reason": "stopped", "resume": True, "targets": TARGETS}
+    client = _client(user)
+    url = f"/api/v1/video-studio/tasks/{chat.id}/reply"
+    res = client.post(url, json={"action": "resume", "text": "片尾加字幕", "expected_ref": "r1", "client_key": "c1"})
+    assert res.status_code == 200, res.text
+    [form] = answering.started
+    assert form["hermes_options"] == {"dispatch": "reclaude", "continue_run": "20261217-204512-dddd0001"}
+    assert form["messages"][-1]["content"] == ("继续把视频做完：先核对已经做好的部分，从中断的地方接着做，不要重做。"
+                                               "\n补充要求：片尾加字幕")
+    meta = Chats.get_chat_by_id(chat.id).meta[video_tasks.TASK_META_KEY]
+    assert meta["messageId"] == form["id"] and "stoppedAt" not in meta and "phase" not in meta
+    assert client.post(url, json={"action": "resume", "expected_ref": "r1", "client_key": "c1"}).json()["messageId"] == form["id"]
+    assert len(answering.started) == 1
+    asyncio.run(answering.drain(chat.id))
+    # an auto-resumed run is stopped by its own id, with its progress entry
+    other, _ = _paused(user, "20261217-204512-dddd0002")
+    record_runner_progress(chat_id=other.id, run_id="20261217-204512-dddd0002-a1", agent="reclaude")
+    asyncio.run(video_tasks.stop(None, _User(user), other.id, expected_ref="runner:20261217-204512-dddd0002-a1"))
+    assert calls[-1] == ("20261217-204512-dddd0002-a1", {})
+
+
+def test_a_parked_task_can_only_be_handed_over_until_it_goes_on_by_itself(answering):
+    user = answering.owner("vt-pause-hand")
+    run = "20261217-204512-eeee0001"
+    chat, _at = _paused(user, run)
+    client = _client(user)
+    url = f"/api/v1/video-studio/tasks/{chat.id}/reply"
+    res = client.post(url, json={"action": "resume", "expected_ref": "r1"})
+    assert res.status_code == 409 and "换人" in res.json()["detail"]
+    assert client.post(url, json={"action": "handoff", "target": "reclaude", "expected_ref": "r1"}).status_code == 422
+    assert client.post(url, json={"action": "handoff", "expected_ref": "r1"}).status_code == 422
+    record_runner_progress(chat_id=chat.id, run_id=f"{run}-a1", agent="reclaude")
+    late = client.post(url, json={"action": "handoff", "target": "codex", "expected_ref": "r1"})
+    assert late.status_code == 409 and late.json()["detail"] == "额度已重置，已经自动接着做了；要换人先点停止"
+    assert answering.started == []
+    # a parked one: codex takes the parked run over
+    other, _ = _paused(user, "20261217-204512-eeee0002")
+    url = f"/api/v1/video-studio/tasks/{other.id}/reply"
+    res = client.post(url, json={"action": "handoff", "target": "codex", "expected_ref": "r1", "client_key": "h1"})
+    assert res.status_code == 200, res.text
+    [form] = answering.started
+    assert form["hermes_options"] == {"dispatch": "codex", "handoff_run": "20261217-204512-eeee0002"}
+    assert form["messages"][-1]["content"] == (
+        "接手这个视频任务，接着做完并按原需求交付。先看上一个执行器已有的剧本、素材、工程和小样，能用的直接沿用，不要从头重做。")
+    assert res.json()["tookOverFrom"] == "reclaude" and res.json()["state"] == "running"
+    stored = Chats.get_chat_by_id(other.id).chat["history"]["messages"][form["id"]]
+    assert stored["video_handoff"] == {"from": "reclaude", "run": "20261217-204512-eeee0002", "resume": True}
+    again = client.post(url, json={"action": "handoff", "target": "codex", "expected_ref": "r1", "client_key": "h1"})
+    assert again.status_code == 200 and len(answering.started) == 1
+    asyncio.run(answering.drain(other.id))
+    # the handoff did not go (Hermes says why): failed, and it can still go on or go to someone else
+    Chats.upsert_message_to_chat_by_id_and_message_id(other.id, form["id"], {
+        "done": True, "content": "codex 现在不能接手：启动时出错（退出码 1）。",
+        "hermes_run": {"dispatch": "codex", "fast_dispatch": True, "progress_check": True}}, set_current=False)
+    failed = video_tasks.get_task(user, other.id)
+    assert (failed["state"], failed["endedIn"], failed["messageId"]) == ("failed", "runner", form["id"])
+    assert failed["now"] == "codex 现在不能接手：启动时出错（退出码 1）。"
+    assert failed["takeover"] == {"reason": "failed", "resume": True, "targets": TARGETS[:2]}
+    assert failed["tookOverFrom"] == "reclaude"
+    # someone else: the run before it is what is taken over
+    res = client.post(url, json={"action": "handoff", "target": "offiagy", "text": "节奏快一点",
+                                 "expected_ref": form["id"], "client_key": "h2"})
+    assert res.status_code == 200, res.text
+    second = answering.started[-1]
+    assert second["hermes_options"] == {"dispatch": "offiagy", "handoff_run": "20261217-204512-eeee0002"}
+    assert second["messages"][-1]["content"].endswith("\n补充要求：节奏快一点")
+
+
+def test_a_handoff_that_did_not_go_back_to_the_runner_continues_its_run(answering):
+    user = answering.owner("vt-hand-back")
+    run = "20261217-130000-ffff0001"
+    chat, at = _runner_task(user, run, at=int(time.time()) - 3600)
+    _report(chat.id, run, f"❌ 官方 Claude 运行 {run} · 没有正常完成（error）\n\n中途断了。", parent="r1",
+            at=at + 60, key="e", status="error")
+    meta = Chats.get_chat_by_id(chat.id).meta[video_tasks.TASK_META_KEY]
+    Chats.set_chat_meta_value_by_id(chat.id, video_tasks.TASK_META_KEY, {**meta, "phase": "batch"})
+    task = video_tasks.get_task(user, chat.id)
+    assert task["takeover"] == {"reason": "failed", "resume": True, "targets": TARGETS[1:]}
+    client = _client(user)
+    url = f"/api/v1/video-studio/tasks/{chat.id}/reply"
+    assert client.post(url, json={"action": "handoff", "target": "officlaude", "expected_ref": "r1"}).status_code == 409
+    res = client.post(url, json={"action": "handoff", "target": "codex", "expected_ref": "r1"})
+    assert res.status_code == 200, res.text
+    [form] = answering.started
+    assert form["hermes_options"] == {"dispatch": "codex", "handoff_run": run}
+    assert "\n小样已确认，直接批量做，不用再出小样。" in form["messages"][-1]["content"]
+    asyncio.run(answering.drain(chat.id))
+    Chats.upsert_message_to_chat_by_id_and_message_id(chat.id, form["id"], {
+        "done": True, "content": "这个对话里没有能接手的别的执行器的任务。",
+        "hermes_run": {"dispatch": "codex", "fast_dispatch": True, "progress_check": True}}, set_current=False)
+    res = client.post(url, json={"action": "handoff", "target": "officlaude", "expected_ref": form["id"]})
+    assert res.status_code == 200, res.text
+    assert answering.started[-1]["hermes_options"] == {"dispatch": "officlaude", "continue_run": run}
+
+
+def test_a_second_handoff_takes_over_the_runner_that_took_over(answering):
+    user = answering.owner("vt-hand-twice")
+    run, took = "20261217-140000-abab0001", "20261217-150000-abab0002"
+    chat, at = _made_by(user, run)
+    _runner_report(chat.id, run, f"❌ reclaude 运行 {run} · 没有正常完成（error）", parent="r1", at=at + 60,
+                   key="e", status="error")
+    client = _client(user)
+    url = f"/api/v1/video-studio/tasks/{chat.id}/reply"
+    assert client.post(url, json={"action": "handoff", "target": "codex", "expected_ref": "r1"}).status_code == 200
+    form = answering.started[-1]
+    asyncio.run(answering.drain(chat.id))
+    Chats.upsert_message_to_chat_by_id_and_message_id(chat.id, form["id"], {
+        "done": True, "content": "已换 codex 接手", "timestamp": at + 120,
+        "hermes_run": {"dispatch": "codex", "fast_dispatch": True, "runner_run_id": took, "took_over": run}},
+        set_current=False)
+    working = video_tasks.get_task(user, chat.id)
+    assert (working["state"], working["maker"], working["tookOverFrom"], working["takeover"]) == (
+        "background", "codex", "reclaude", None)
+    assert client.post(url, json={"action": "handoff", "target": "offiagy",
+                                  "expected_ref": form["id"]}).status_code == 409  # stop first
+    _runner_report(chat.id, took, f"❌ codex 运行 {took} · 没有正常完成（error）\n\n素材下载失败。", parent=form["id"],
+                   at=int(time.time()) + 1, key="c", status="error", agent="codex")
+    failed = video_tasks.get_task(user, chat.id)
+    assert (failed["state"], failed["now"]) == ("failed", "素材下载失败。")
+    assert failed["takeover"]["targets"] == TARGETS[:2] and failed["tookOverFrom"] == "reclaude"
+    assert client.post(url, json={"action": "handoff", "target": "offiagy", "expected_ref": form["id"]}).status_code == 200
+    assert answering.started[-1]["hermes_options"] == {"dispatch": "offiagy", "handoff_run": took}
+
+
+def test_a_typed_handoff_in_the_chat_is_followed():
+    user = "vt-hand-typed"
+    run, took = "20261217-160000-cdcd0001", "20261217-170000-cdcd0002"
+    chat, at = _paused(user, run)
+    _answer_round(chat.id, "r2", parent="p-r", at=at + 120,
+                  run={"dispatch": "codex", "fast_dispatch": True, "runner_run_id": took, "took_over": run})
+    task = video_tasks.get_task(user, chat.id)
+    assert (task["messageId"], task["state"], task["tookOverFrom"]) == ("r2", "background", "reclaude")
+    assert task["runner"]["runId"] == took and task["pause"] is None
+
+
+def test_a_hermes_task_that_failed_goes_to_a_runner_with_the_brief_and_its_files(answering):
+    user = answering.owner("vt-hand-hermes")
+    _file(user, "vt-hh-img", "角色.png")
+    _file(user, "vt-hh-doc", "歌词.txt")
+    chat = _task_chat(user, {"done": True, "model": "hermes.hermes-agent", "error": {"content": "Hermes 连接失败"}},
+                      asked=f"/reclaude {BRIEF}")
+    files = [{"type": "image", "id": "vt-hh-img", "url": "/api/v1/files/vt-hh-img/content", "name": "角色.png",
+              "status": "uploaded"},
+             {"type": "file", "id": "vt-hh-doc", "url": "/api/v1/files/vt-hh-doc", "name": "歌词.txt",
+              "status": "uploaded"},
+             {"type": "file", "id": "vt-hh-gone", "url": "/api/v1/files/vt-hh-gone", "name": "删了.txt"}]
+    Chats.upsert_message_to_chat_by_id_and_message_id(chat.id, "u1", {"files": files}, set_current=False)
+    task = video_tasks.get_task(user, chat.id)
+    assert (task["state"], task["endedIn"]) == ("failed", "make")
+    assert task["takeover"] == {"reason": "failed", "resume": True, "targets": TARGETS}
+    client = _client(user)
+    url = f"/api/v1/video-studio/tasks/{chat.id}/reply"
+    res = client.post(url, json={"action": "handoff", "target": "codex", "expected_ref": "r1"})
+    assert res.status_code == 200, res.text
+    [form] = answering.started
+    assert form["hermes_options"] == {"dispatch": "codex"}
+    assert [f["id"] for f in form["files"]] == ["vt-hh-img", "vt-hh-doc"]
+    text, image = form["messages"][-1]["content"]
+    assert text["text"].startswith("接手这个视频任务") and text["text"].endswith(f"\n\n原始需求：\n{BRIEF}")
+    assert "/reclaude" not in text["text"]
+    assert image == {"type": "image_url", "image_url": {"url": "/api/v1/files/vt-hh-img/content"}}
+    stored = Chats.get_chat_by_id(chat.id).chat["history"]["messages"]
+    assert [f["id"] for f in stored[stored[form["id"]]["parentId"]]["files"]] == ["vt-hh-img", "vt-hh-doc"]
+    assert stored[form["id"]]["video_handoff"] == {"from": "hermes", "run": "", "resume": True}
+    assert res.json()["tookOverFrom"] == "Hermes"
+    asyncio.run(answering.drain(chat.id))
+    # Hermes' own failure goes on as the chat's next turn
+    other = _task_chat(user, {"done": True, "model": "hermes.hermes-agent", "error": {"content": "超时"}})
+    res = client.post(f"/api/v1/video-studio/tasks/{other.id}/reply", json={"action": "resume", "expected_ref": "r1"})
+    assert res.status_code == 200, res.text
+    assert "hermes_options" not in answering.started[-1]
+    asyncio.run(answering.drain(other.id))
+
+
+def test_handoff_words_from_telegram():
+    say = video_tasks.handoff_request
+    assert say("换 codex 接手") == ("codex", "")
+    assert say("codex接手") == ("codex", "")
+    assert say("  Codex 接手，片头短一点") == ("codex", "片头短一点")
+    assert say("换官方 Claude 来接手，补充：结尾加字幕") == ("officlaude", "结尾加字幕")
+    assert say("换成 OFFIAGY 接手") == ("offiagy", "")
+    for text in ("我觉得 codex 接手比较好", "codex 接手了吗？", "换 reclaude 接手", "接手", "/codex 接手"):
+        assert say(text) is None, text
+
+
+def test_a_telegram_handoff_hands_the_task_over_and_other_replies_go_back_to_the_run(answering, monkeypatch):
+    from open_webui.routers import remote
+    from open_webui.utils import presence
+
+    user = answering.owner("vt-hand-tg")
+    run = "20261217-180000-efef0001"
+    chat, at = _made_by(user, run)
+    _runner_report(chat.id, run, f"❌ reclaude 运行 {run} · 没有正常完成（error）", parent="r1", at=at + 60,
+                   key="e", status="error")
+    quiet = []
+    monkeypatch.setattr(presence, "answered_elsewhere", quiet.append)
+    monkeypatch.setattr(remote, "_keys", {})
+
+    def send(text, key):
+        form = remote.ChatReplyForm(text=text, key=key)
+        return asyncio.run(remote.chat_reply(None, chat.id, form, caller=(_User(user), None)))
+
+    # an ordinary reply to the failed run goes back to its session
+    out = send("我觉得 codex 接手比较好，你先接着做", "telegram:1:1")
+    assert out["kind"] == "chat"
+    assert answering.started[-1]["hermes_options"] == {"dispatch": "reclaude", "continue_run": run}
+    asyncio.run(answering.drain(chat.id))
+    Chats.upsert_message_to_chat_by_id_and_message_id(chat.id, out["message_id"], {"done": True}, set_current=False)
+    other, at2 = _made_by(user, "20261217-180000-efef0002")
+    _runner_report(other.id, "20261217-180000-efef0002", "❌ reclaude 运行 x · 没有正常完成（error）",
+                   parent="r1", at=at2 + 60, key="e", status="error")
+
+    def send_other(text, key):
+        form = remote.ChatReplyForm(text=text, key=key)
+        return asyncio.run(remote.chat_reply(None, other.id, form, caller=(_User(user), None)))
+
+    out = send_other("换 codex 接手，片头短一点", "telegram:1:2")
+    form = answering.started[-1]
+    assert out == {"kind": "chat", "chat_id": other.id, "title": "番茄工作法", "message_id": form["id"]}
+    assert form["hermes_options"] == {"dispatch": "codex", "handoff_run": "20261217-180000-efef0002"}
+    assert form["messages"][-1]["content"].endswith("\n补充要求：片头短一点")
+    assert quiet[-1] == form["id"]
+    assert send_other("换 codex 接手，片头短一点", "telegram:1:2")["deduplicated"] is True
+    assert answering.started[-1] is form
+    asyncio.run(answering.drain(other.id))
+
+
+def test_chat_runner_progress_finds_the_run_or_its_continuation_in_its_own_chat():
+    from open_webui.utils.hermes_runner_progress import chat_runner_progress
+
+    chat = _task_chat("vt-chat-progress", {"done": True})
+    other = _task_chat("vt-chat-progress", {"done": True})
+    base = "20261218-020000-acac0001"
+    record_runner_progress(chat_id=chat.id, run_id=f"{base}-a2", agent="reclaude", now=time.time() - 5)
+    record_runner_progress(chat_id=other.id, run_id=f"{base}-a3", agent="reclaude")
+    record_runner_progress(chat_id=chat.id, run_id=f"{base}0", agent="reclaude")  # not a continuation
+    assert chat_runner_progress(chat.id, base)["run_id"] == f"{base}-a2"
+    assert chat_runner_progress(chat.id, base, user_id="someone-else") is None
+    assert chat_runner_progress(chat.id, base, exclude={f"{base}-a2"}) is None
+    assert chat_runner_progress(chat.id, since=time.time() - 1)["run_id"] == f"{base}0"
+    assert chat_runner_progress(chat.id, since=time.time() + 60) is None

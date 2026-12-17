@@ -141,9 +141,11 @@ def normalize_hermes_base_url(base_url: str, provider: str = "") -> str:
     if host == "host.docker.internal":
         host = "172.17.0.1"
     elif host == "host.acedylan.us" and port == 3002:
+        # 3002 is magpie's page (replaced CPA + CPAMP on 2026-12-17); Hermes on this host
+        # calls magpie's gateway port directly.
         scheme = "http"
         host = "127.0.0.1"
-        port = 8317
+        port = 3425
 
     prov = str(provider or "").strip().lower()
     if prov == "gemini":

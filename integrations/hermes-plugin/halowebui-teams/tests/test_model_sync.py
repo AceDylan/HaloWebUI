@@ -69,7 +69,7 @@ BASE_CONFIG = {
         },
         {
             "api_mode": "chat_completions",
-            "base_url": "http://127.0.0.1:8317/v1beta",
+            "base_url": "http://127.0.0.1:3425/v1beta",
             "discover_models": False,
             "key_env": "STT_GEMINI_API_KEY",
             "model": "gemini-3.5-flash-lite",
@@ -201,7 +201,7 @@ def _read_cfg(home: Path) -> dict:
 
 def test_url_and_api_mode_normalization():
     assert model_sync.normalize_hermes_base_url("http://host.docker.internal:8081/v1", "openai") == "http://172.17.0.1:8081/v1"
-    assert model_sync.normalize_hermes_base_url("https://host.acedylan.us:3002/v1beta", "gemini") == "http://127.0.0.1:8317/v1beta"
+    assert model_sync.normalize_hermes_base_url("https://host.acedylan.us:3002/v1beta", "gemini") == "http://127.0.0.1:3425/v1beta"
     assert model_sync.normalize_hermes_base_url("http://host.docker.internal:8081/v1", "gemini") == "http://172.17.0.1:8081/v1beta"
     assert model_sync.resolve_api_mode("openai", True) == "codex_responses"
     assert model_sync.resolve_api_mode("openai", False) == "chat_completions"
@@ -260,7 +260,7 @@ def test_apply_syncs_models_overlays_aliases_ua_and_records_history(hermes_home)
     assert by_name["claude-chat"]["extra_headers"] == {"User-Agent": LIVE_UAS["claude"]}
     assert by_name["gemini-chat"]["extra_headers"] == {"User-Agent": LIVE_UAS["gemini"]}
     assert by_name["gemini-media"]["model"] == "gemini-3.5-flash-lite"
-    assert by_name["gemini-media"]["base_url"] == "http://127.0.0.1:8317/v1beta"
+    assert by_name["gemini-media"]["base_url"] == "http://127.0.0.1:3425/v1beta"
     assert by_name["gemini-media"]["key_env"] == "STT_GEMINI_API_KEY"
     assert by_name["gemini-media"]["extra_headers"] == {"User-Agent": LIVE_UAS["gemini"]}
     # Non-claude/gpt/gemini models have no User-Agent extra_headers
@@ -345,7 +345,7 @@ IMAGE_GEN = {
     "model": "gpt-image-2-auto",
     "default_engine": "gpt-image",
     "openai": {"api_key": "${OPENAI_API_KEY}", "api_model": "gpt-image", "base_url": "http://172.17.0.1:8081/v1"},
-    "google": {"api_key": "${TTS_GEMINI_API_KEY}", "base_url": "http://127.0.0.1:8317/v1beta", "model": "gemini-nano-banana-3"},
+    "google": {"api_key": "${TTS_GEMINI_API_KEY}", "base_url": "http://127.0.0.1:3425/v1beta", "model": "gemini-nano-banana-3"},
 }
 
 CCH_IMAGE = {"provider": "openai", "connection_id": "c153e2d2", "connection_name": "cch", "base_url": "http://host.docker.internal:8081/v1", "api_key": "sk-cch-secret", "model_id": "gpt-image"}

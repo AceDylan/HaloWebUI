@@ -377,10 +377,16 @@ def _samples(text: str) -> dict:
 
 
 def _question(text: str) -> str:
-    """The QUESTION block a report ends with (the runners' way of waiting for an answer)."""
-    from open_webui.utils.hermes_notify import _QUESTION_END_RE, _QUESTION_START_RE
+    """The QUESTION block a report ends with (the runners' way of waiting for an answer),
+    without the report's own footer (「↩️ 直接回复…」, the runner's quota line)."""
+    from open_webui.utils.hermes_notify import (
+        _QUESTION_END_RE,
+        _QUESTION_START_RE,
+        _QUOTA_FOOTER_LINE_RE,
+        _REPLY_HINT_LINE_RE,
+    )
 
-    text = str(text or "")
+    text = _QUOTA_FOOTER_LINE_RE.sub("", _REPLY_HINT_LINE_RE.sub("", str(text or "")))
     found = list(_QUESTION_START_RE.finditer(text))
     if not found:
         return ""

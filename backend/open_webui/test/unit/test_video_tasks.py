@@ -850,6 +850,19 @@ def test_server_samples_are_pictures_and_a_plain_question_waits_for_an_answer():
     assert asked["now"].startswith("在等你回复：") and asked["samplePhase"] is None
 
 
+def test_the_question_on_the_card_leaves_out_the_report_footer():
+    """offiagy's real report (2026-12-17): the reply hint and the quota line came after QUESTION."""
+    run = "20261217-170824-9e5eef1e"
+    chat, at = _runner_task("vt-footer", run)
+    _report(chat.id, run, "画面小样（第 1 版）\n![01-角色](/api/v1/files/smp-9/content)\n\n"
+            "QUESTION: 小样可以吗？回「继续」就批量制作；要改的话直接写改哪里。\n\n"
+            "↩️ 直接回复你的决定，Hermes 会在同一个会话里续跑。\n\n"
+            "**offiagy 额度**：Gemini 5 小时 剩余 **95%**（21:41 重置）", parent="r1", at=at + 60, key="s1")
+    task = video_tasks.get_task("vt-footer", chat.id)
+    assert task["waiting"] == "sample"
+    assert task["question"] == "小样可以吗？回「继续」就批量制作；要改的话直接写改哪里。"
+
+
 @pytest.mark.parametrize("runner_id", ["20261217-120000-aaaaaaaa-a1", "20261217-130000-dddddddd"])
 def test_the_task_follows_an_answer_typed_in_the_chat_to_the_runner(runner_id):
     """claude-type runners name the answer round <id>-a1, agy / offiagy give it a new id."""

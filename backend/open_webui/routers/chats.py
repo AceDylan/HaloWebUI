@@ -563,6 +563,12 @@ async def search_user_chats(
     limit = 60
     skip = (page - 1) * limit
 
+    # The query, the index refresh it starts and the snippets all block: run them
+    # in a worker thread so a search does not hold up every other request.
+    return await run_in_threadpool(_search_user_chats, user.id, text, skip, limit)
+
+
+def _search_user_chats(user_id: str, text: str, skip: int, limit: int) -> list:
     # Archived chats are searched too: auto-archive moves most of the history
     # there, and a search that skips it cannot find last month's conversation.
     # A search with no results never deletes the tag it was filtering on.
@@ -570,7 +576,7 @@ async def search_user_chats(
     # context and open the chat at that message.
     results = []
     for chat in Chats.get_chats_by_user_id_and_search_text(
-        user.id, text, include_archived=True, skip=skip, limit=limit
+        user_id, text, include_archived=True, skip=skip, limit=limit
     ):
         row = ChatSearchResultResponse(**chat.model_dump())
         match = find_search_match(chat.chat, text)
@@ -578,7 +584,7 @@ async def search_user_chats(
             row.message_id = match["message_id"]
             row.snippet = match["snippet"]
         results.append(row)
-    return with_kinds(user.id, results)
+    return with_kinds(user_id, results)
 
 
 ############################

@@ -78,6 +78,9 @@
 	import {
 		VIDEO_MAKERS,
 		VIDEO_KINDS,
+		MV_CONTENTS,
+		MUSIC_ACCEPT,
+		MUSIC_HEAD_BYTES,
 		usesShortFormPacing,
 		MV_LYRICS_MAX,
 		VIDEO_PLACES,
@@ -88,6 +91,7 @@
 		clockLabel,
 		fitVideoBrief,
 		musicFileProblem,
+		musicFormat,
 		musicSetsLength,
 		normalizeVideoSettings,
 		serializeVideoSettings,
@@ -280,6 +284,8 @@
 	$: musicReady = music && !music.uploading && music.id ? music : null;
 	// MP3 做 MV: the song is the video (JIZURA / Remotion on the home PC); its lyrics, when the user has them
 	$: isMv = settings.kind === 'mv';
+	// 诗词: the MV is a poem read aloud (its text pasted in the lyrics box); kept while away on 普通视频
+	$: isPoem = isMv && settings.mvContent === 'poem';
 	let lyrics = '';
 	// an MV is always as long as its song
 	const setKind = (kind: VideoSettings['kind']) =>
@@ -323,9 +329,11 @@
 	$: maker = VIDEO_MAKERS.find((m) => m.key === settings.maker) ?? VIDEO_MAKERS[0];
 	$: place = VIDEO_PLACES.find((p) => p.key === settings.place) ?? VIDEO_PLACES[0];
 	$: activeVoiceLabel = settings.voice ? `配音 · ${VIDEO_VOICES.find((v) => v.key === settings.voice)?.label ?? '自动'}` : '不配音';
-	$: launchNodes = videoLaunchNodes({ mv: isMv, original: useOriginal, flow: scriptFlow ?? (flowReadFailed ? { approval: 'user' } : null), maker, place, sample: settings.sample !== false });
+	$: launchNodes = videoLaunchNodes({ mv: isMv, poem: isPoem, original: useOriginal, flow: scriptFlow ?? (flowReadFailed ? { approval: 'user' } : null), maker, place, sample: settings.sample !== false });
 	// what 开始制作 will do (the read-outs beside it say with what)
-	$: nextStep = isMv
+	$: nextStep = isPoem
+		? '诗词动画短片（画风随诗、全屏）· 跟朗诵一样长 · 同时记成一个对话'
+		: isMv
 		? '动画 MV（画风随歌、形式自动）· 跟歌一样长 · 同时记成一个对话'
 		: `${useOriginal ? (approveFirst ? '确认原稿后制作，不再增强' : '按原脚本制作，不再增强') : scriptPending ? '先写剧本给你确认，确定后再制作' : !prepared || prepStale ? '开始后先增强需求再制作' : '按框里的需求制作'} · ${settings.rhythm && settings.rhythm !== 'auto' ? '使用所选剪辑节奏，画风按剧本自动选' : '做法、节奏与画风按剧本自动选'} · 同时记成一个对话`;
 	$: liveTasks = tasks.filter((t) => videoTaskLive(t)).length;
@@ -364,11 +372,11 @@
 		: uploading
 			? '附件还在上传'
 			: validatingMusic
-				? '正在检查 MP3，请稍候'
+				? '正在检查音频，请稍候'
 			: music?.uploading
-				? (isMv ? '歌曲还在上传' : '背景音乐还在上传')
+				? (isPoem ? '朗诵音频还在上传' : isMv ? '歌曲还在上传' : '背景音乐还在上传')
 				: isMv && !musicReady
-				? '先选一首 MP3'
+				? (isPoem ? '先选朗诵音频（MP3、M4A、WAV）' : '先选一首歌（MP3、M4A、WAV）')
 				: !isMv && !idea.trim()
 				? '先写下想要的视频'
 				: brief.length > HANDOFF_TEXT_MAX ? '需求较长，请精简后再制作' : '';
@@ -618,10 +626,10 @@
 		if (music?.uploading) clearMusic();
 		const controller = (musicRequest = new AbortController());
 		const current = () => pick === musicPick && !destroyed && sameOwner();
-		validatingMusic = file.name || 'MP3';
+		validatingMusic = file.name || '音频';
 		let probeUrl = '';
 		try {
-			const head = new Uint8Array(await file.slice(0, 4).arrayBuffer().catch(() => new ArrayBuffer(0)));
+			const head = new Uint8Array(await file.slice(0, MUSIC_HEAD_BYTES).arrayBuffer().catch(() => new ArrayBuffer(0)));
 			if (!current()) return;
 			const problem = musicFileProblem(file, head);
 			if (problem) { toast.error(problem); return; }
@@ -629,7 +637,7 @@
 			probeUrl = URL.createObjectURL(file);
 			const { playable, seconds } = await readAudio(probeUrl, controller.signal);
 			if (!current()) return;
-			if (!playable) { toast.error(`「${file.name}」放不出来，换一个 MP3 试试`); return; }
+			if (!playable) { toast.error(`「${file.name}」放不出来，换一个 MP3、M4A 或 WAV 试试`); return; }
 
 			clearMusic();
 			const item: Music = { key: pick, id: '', name: file.name, size: file.size, seconds, url: probeUrl, uploading: true, progress: 0 };
@@ -1486,6 +1494,21 @@
 					</button>
 				{/each}
 			</div>
+			{#if isMv}
+				<div class="halo-seg flex w-fit max-w-full items-center overflow-x-auto scrollbar-hidden" role="radiogroup" aria-label="做什么的 MV" data-video-mv-contents>
+					{#each MV_CONTENTS as c (c.key)}
+						{@const active = (settings.mvContent ?? 'song') === c.key}
+						<button
+							type="button"
+							role="radio"
+							aria-checked={active}
+							class="tab-button {active ? 'active' : ''}"
+							on:click={() => (settings = { ...settings, mvContent: c.key })}
+							data-video-mv-content={c.key}><span>{c.label}</span></button
+						>
+					{/each}
+				</div>
+			{/if}
 			<div class="dk-row vs-flow" data-video-flow>
 				<div class="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1">
 					<span class="dk-code">流程</span>
@@ -1500,7 +1523,7 @@
 							on:click={openFlowSetting}>{useOriginal ? '本次使用原稿 · 不调用增强' : flowSummary(scriptFlow)}</button
 						>
 					{:else}
-						<span class="text-2xs text-gray-500 dark:text-gray-400">{isMv ? '歌就是成片：先识别并对齐歌词，再按节拍做动画' : flowReadFailed ? '未能读取剧本设置，本次先由你确认剧本，再开始制作。' : '正在读取剧本流程…'}</span>
+						<span class="text-2xs text-gray-500 dark:text-gray-400">{isPoem ? '朗诵就是成片：先读懂诗意、对齐人声，再逐句做动画' : isMv ? '歌就是成片：先识别并对齐歌词，再按节拍做动画' : flowReadFailed ? '未能读取剧本设置，本次先由你确认剧本，再开始制作。' : '正在读取剧本流程…'}</span>
 					{/if}
 				</div>
 				{#if isMv || scriptFlow}
@@ -1530,7 +1553,7 @@
 					if (!idea.trim() && detail.path) idea = detail.title;
 				}} />
 			{/if}
-			<label for="video-idea" class="sr-only">{isMv ? '歌名和想要的感觉' : '想要什么样的视频'}</label>
+			<label for="video-idea" class="sr-only">{isPoem ? '想要的感觉和画风' : isMv ? '歌名和想要的感觉' : '想要什么样的视频'}</label>
 			<textarea
 				id="video-idea"
 				bind:this={ideaBox}
@@ -1544,7 +1567,9 @@
 					event.preventDefault();
 					void addFiles(files);
 				}}
-				placeholder={isMv
+				placeholder={isPoem
+					? '想要的感觉或画风（可不填）……例如：水墨，月夜清冷，思乡'
+					: isMv
 					? '歌名和想要的感觉（可选）……例如：《夏日回响》，晴空海风少年感'
 					: '想要什么样的视频……例如：45 秒动画讲“改掉拖延症的一天”，演活心理变化（画风会按剧本自动选，有偏好也可以直接写）'}
 				class="tm-scroll min-h-[7.5rem] max-h-[60vh] w-full resize-y bg-transparent px-5 pt-4 pb-2 text-base leading-relaxed text-gray-900 outline-none placeholder:text-gray-400 sm:text-[15px] dark:text-gray-100 dark:placeholder:text-gray-500"
@@ -1588,14 +1613,16 @@
 			{#if isMv}
 				<div class="vs-sub space-y-1.5" data-video-lyrics-box>
 					<div class="flex items-center justify-between gap-2">
-						<span class="dk-code">歌词 · 可选</span>
+						<span class="dk-code">{isPoem ? '诗文 · 建议填' : '歌词 · 可选'}</span>
 						<span class="vs-num text-2xs text-gray-500 dark:text-gray-400">{lyrics.length}/{MV_LYRICS_MAX}</span>
 					</div>
 					<textarea
 						bind:value={lyrics}
 						rows="4"
 						maxlength={MV_LYRICS_MAX}
-						placeholder="一行一句；带 [00:12.30] 时间的 LRC 最准。不贴也行：会先识别歌词并和人声对齐，拿不准的词会先问你"
+						placeholder={isPoem
+							? '一行一句，可写题目和作者；不贴也行，会先识别再请你确认拿不准的字'
+							: '一行一句；带 [00:12.30] 时间的 LRC 最准。不贴也行：会先识别歌词并和人声对齐，拿不准的词会先问你'}
 						class="vs-well max-h-[50vh] w-full resize-y p-3 text-sm leading-6"
 						data-video-lyrics
 					/>
@@ -1717,13 +1744,13 @@
 					<button
 						type="button"
 						class="sc-opt"
-						title={isMv ? '可选 · LRC / SRT 歌词文件（歌曲在「歌曲」里单独选）' : '可选 · 参考爆款视频、图片素材或脚本，也可以粘贴或拖进来'}
+						title={isPoem ? '可选 · 画风参考图，或带时间的 LRC / SRT 诗文（朗诵在「朗诵音频」里单独选）' : isMv ? '可选 · LRC / SRT 歌词文件（歌曲在「歌曲」里单独选）' : '可选 · 参考爆款视频、图片素材或脚本，也可以粘贴或拖进来'}
 						on:click={() => fileInput?.click()}
 						data-video-add-file
 					>
 						<svg class="size-3.5" viewBox="0 0 16 16" fill="none" aria-hidden="true"
 							><path d="M10.5 4.5 5.4 9.6a1.6 1.6 0 0 0 2.3 2.3l5.2-5.2a3 3 0 0 0-4.3-4.3L3.4 7.6a4.4 4.4 0 0 0 6.2 6.2l4-4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" /></svg
-						>{isMv ? '歌词文件' : '参考附件'}{attachments.length ? ` ${attachments.length}` : ''}
+						>{isMv && !isPoem ? '歌词文件' : '参考附件'}{attachments.length ? ` ${attachments.length}` : ''}
 					</button>
 				{/if}
 				{#if idea.trim() && !isMv && !useOriginal}
@@ -1786,6 +1813,8 @@
 						<span class="dk-chip" data-tone="hue" data-video-art-auto title="剧本定稿后由制作者按剧本选画风">画风随剧本</span>
 						{#if usesShortFormPacing(settings)}<span class="dk-chip" data-tone="hue">抖音优化</span>{:else if settings.rhythm === 'calm'}<span class="dk-chip">舒缓节奏</span>{/if}
 						<span class="dk-chip">{activeVoiceLabel}</span>
+					{:else if isPoem}
+						<span class="dk-chip" data-tone="hue" data-video-art-auto title="由制作者按诗的时代、情绪和意象选画风">诗词动画 · 画风随诗</span>
 					{:else}
 						<span class="dk-chip" data-tone="hue" data-video-art-auto title="由制作者按歌词与歌曲情绪选画风">动画 MV · 画风随歌</span>
 					{/if}
@@ -1805,6 +1834,7 @@
 					<VideoParams
 						bind:settings
 						mv={isMv}
+						poem={isPoem}
 						musicSeconds={music?.seconds ?? null}
 						hasMusic={!!music}
 						{followsMusic}
@@ -1832,7 +1862,7 @@
 					void uploadMusic(event.dataTransfer.files[0]);
 				}}
 			>
-				<DeckPanel kind="video" code="02" title={isMv ? '歌曲' : '背景音乐'} class="h-full">
+				<DeckPanel kind="video" code="02" title={isPoem ? '朗诵音频' : isMv ? '歌曲' : '背景音乐'} class="h-full">
 					<span slot="meta" class="text-2xs {isMv && !music ? 'text-amber-700 dark:text-amber-300' : 'text-gray-500 dark:text-gray-400'}">{isMv ? '必选' : '可选'}</span>
 					<svelte:fragment slot="actions">
 						{#if music}
@@ -1854,7 +1884,7 @@
 								<div class="min-w-0 flex-1">
 									<div class="truncate text-sm font-medium text-gray-800 dark:text-gray-100" title={music.name}>{music.name}</div>
 									<div class="vs-num text-xs text-gray-500 dark:text-gray-400">
-										{music.seconds ? clockLabel(music.seconds) : music.reading ? '读取时长…' : 'MP3'}{music.size ? ` · ${formatFileSize(music.size)}` : ''}{music.uploading ? ' · 上传中' : ''}
+										{music.seconds ? clockLabel(music.seconds) : music.reading ? '读取时长…' : (musicFormat(music.name) ?? 'mp3').toUpperCase()}{music.size ? ` · ${formatFileSize(music.size)}` : ''}{music.uploading ? ' · 上传中' : ''}
 									</div>
 								</div>
 							</div>
@@ -1889,15 +1919,15 @@
 											: `音乐从开头截取、结尾淡出${music.seconds && music.seconds < settings.seconds ? '；音乐比视频短，会循环' : ''}`}
 								</p>
 							{:else}
-								<p class="text-2xs text-gray-500 dark:text-gray-400">成片和这首歌一样长，画面跟着节拍和歌词走。</p>
+								<p class="text-2xs text-gray-500 dark:text-gray-400">{isPoem ? '成片和这段朗诵一样长，画面跟着诗句和停顿走。' : '成片和这首歌一样长，画面跟着节拍和歌词走。'}</p>
 							{/if}
 						{:else}
 							<button type="button" class="vs-drop" on:click={() => musicInput?.click()} data-video-music-upload>
 								<span class="vs-drop-icon" aria-hidden="true">＋</span>
 								<span class="min-w-0 text-left">
-									<span class="block text-xs font-medium text-gray-800 dark:text-gray-100">上传 MP3</span>
+									<span class="block text-xs font-medium text-gray-800 dark:text-gray-100">{isPoem ? '上传朗诵音频' : '上传音频'}</span>
 									<span class="block text-2xs text-gray-500 dark:text-gray-400">
-										最大 {MUSIC_MAX_BYTES / 1024 / 1024} MB，可拖进来 · {isMv ? '成片和这首歌一样长' : '转场卡在鼓点与高潮上'}
+										MP3 / M4A / WAV，最大 {MUSIC_MAX_BYTES / 1024 / 1024} MB，可拖进来 · {isPoem ? '成片和这段朗诵一样长' : isMv ? '成片和这首歌一样长' : '转场卡在鼓点与高潮上'}
 									</span>
 								</span>
 							</button>
@@ -1923,7 +1953,7 @@
 						<input
 							bind:this={musicInput}
 							type="file"
-							accept=".mp3,audio/mpeg"
+							accept={MUSIC_ACCEPT}
 							hidden
 							on:change={(event) => {
 								const input = event.currentTarget;

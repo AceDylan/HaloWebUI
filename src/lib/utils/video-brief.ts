@@ -89,7 +89,13 @@ export const VIDEO_MAKERS: { key: VideoMaker; label: string; sub: string }[] = [
 export type VideoKind = 'normal' | 'mv';
 export const VIDEO_KINDS: { key: VideoKind; label: string; sub: string }[] = [
 	{ key: 'normal', label: '普通视频', sub: '动画短片、科普、剧情、素材精剪…' },
-	{ key: 'mv', label: 'MP3 做 MV', sub: '给一首歌做动画 MV' }
+	{ key: 'mv', label: 'MP3 做 MV', sub: '给一首歌或一段诗词朗诵做动画' }
+];
+/** What an MV is made from (2026-12-17): a song, or a poem read (or chanted) aloud. */
+export type MvContent = 'song' | 'poem';
+export const MV_CONTENTS: { key: MvContent; label: string }[] = [
+	{ key: 'song', label: '歌曲' },
+	{ key: 'poem', label: '诗词' }
 ];
 
 /** Lyrics pasted for an MV (a whole song's lines, LRC times included). */
@@ -195,7 +201,22 @@ export const MUSIC_MAX_BYTES = 100 * 1024 * 1024;
 export const LONG_VIDEO_SECONDS = 10 * 60;
 /** HaloWebUI fetches a delivered file of at most 500 MB (utils/hermes_media.py MEDIA_FETCH_MAX_BYTES). */
 const DELIVERY_MAX_MB = 500;
-const MP3_TYPES = ['', 'audio/mpeg', 'audio/mp3', 'audio/mpeg3', 'audio/x-mpeg-3', 'audio/x-mp3'];
+/** The audio the workbench takes (music, a song, a poem read aloud), by extension and the MIME
+ * types browsers give it ('' when they give none). */
+export type MusicFormat = 'mp3' | 'm4a' | 'wav';
+const MUSIC_TYPES: Record<MusicFormat, string[]> = {
+	mp3: ['', 'audio/mpeg', 'audio/mp3', 'audio/mpeg3', 'audio/x-mpeg-3', 'audio/x-mp3'],
+	m4a: ['', 'audio/mp4', 'audio/x-m4a', 'audio/m4a', 'audio/aac', 'audio/mp4a-latm'],
+	wav: ['', 'audio/wav', 'audio/x-wav', 'audio/vnd.wave', 'audio/wave']
+};
+/** The file picker's accept list. */
+export const MUSIC_ACCEPT = '.mp3,.m4a,.wav,audio/mpeg,audio/mp4,audio/x-m4a,audio/m4a,audio/wav,audio/x-wav,audio/vnd.wave';
+/** How many first bytes musicFileProblem needs to tell the formats apart (RIFF…WAVE). */
+export const MUSIC_HEAD_BYTES = 12;
+export const musicFormat = (name: string): MusicFormat | null => {
+	const ext = /\.(mp3|m4a|wav)$/i.exec(name || '')?.[1]?.toLowerCase();
+	return (ext as MusicFormat | undefined) ?? null;
+};
 
 /** The background music the brief names: its file name and length (null: not known yet). */
 export type VideoMusic = { name: string; seconds: number | null };
@@ -233,8 +254,10 @@ export type VideoBriefOptions = {
 	prepJob?: string | null;
 	/** 普通视频 (default) or MP3 做 MV. */
 	kind?: VideoKind;
-	/** MP3 做 MV: the lyrics the user pasted ('' = none: they are transcribed). */
+	/** MP3 做 MV: the lyrics (or the poem) the user pasted ('' = none: they are transcribed). */
 	lyrics?: string;
+	/** MP3 做 MV: a song (default) or a poem read aloud. */
+	mvContent?: MvContent;
 	/** 画面小样 (default on): the maker shows its character art and key frames and waits for the
 	 * user's go-ahead before the batch (skill video-studio「画面小样」); off: it makes the whole video. */
 	sample?: boolean;
@@ -259,6 +282,7 @@ export const DEFAULT_VIDEO_SETTINGS: VideoSettings = {
 	musicFit: 'full',
 	place: 'pc',
 	kind: 'normal',
+	mvContent: 'song',
 	sample: true
 };
 
@@ -318,24 +342,49 @@ export const normalizeVideoSettings = (value: unknown): VideoSettings => {
 			VIDEO_KINDS.map((k) => k.key),
 			'normal'
 		),
-		// added 2026-12-17 without a new version: choices remembered before it show the samples
+		// added 2026-12-17 without a new version: choices remembered before them show the samples
+		// and make an MV of a song
+		mvContent: pick(raw.mvContent, MV_CONTENTS.map((c) => c.key), 'song'),
 		sample: typeof raw.sample === 'boolean' ? raw.sample : true
 	};
 };
 
-/** Why *file* cannot be the background music ('' when it can): an MP3 by name and type, not
- * empty, not over 100 MB. Its first bytes (*head*, when read) must look like MP3 too. */
+/** Why *file* cannot be the music (or the song, the poem read aloud; '' when it can): an MP3,
+ * M4A or WAV by name and type, not empty, not over 100 MB. Its first bytes (*head*, when read)
+ * must look like that format too. */
 export const musicFileProblem = (
 	file: { name: string; type: string; size: number },
 	head?: Uint8Array
 ): string => {
-	if (!/\.mp3$/i.test(file.name || '') || !MP3_TYPES.includes((file.type || '').toLowerCase())) {
-		return '背景音乐只支持 MP3 文件';
+	const format = musicFormat(file.name);
+	if (!format || !MUSIC_TYPES[format].includes((file.type || '').toLowerCase())) {
+		return '音频只支持 MP3、M4A、WAV 文件';
 	}
-	if (!file.size) return '这个 MP3 是空的';
-	if (file.size > MUSIC_MAX_BYTES) return `背景音乐不能超过 ${MUSIC_MAX_BYTES / 1024 / 1024} MB`;
-	if (head && head.length >= 3 && !isMp3Head(head)) return '文件内容不是 MP3';
+	const label = format.toUpperCase();
+	if (!file.size) return `这个 ${label} 是空的`;
+	if (file.size > MUSIC_MAX_BYTES) return `音频不能超过 ${MUSIC_MAX_BYTES / 1024 / 1024} MB`;
+	if (head && !audioHeadFits(format, head)) return `文件内容不是 ${label}`;
 	return '';
+};
+
+const ascii = (head: Uint8Array, from: number, text: string) =>
+	head.length >= from + text.length && [...text].every((c, i) => head[from + i] === c.charCodeAt(0));
+
+/** The first bytes fit the format: MP3 an ID3 tag or a frame sync (checked from 3 bytes on, as
+ * before), M4A an ISO box `ftyp`, WAV `RIFF`…`WAVE`. An empty head (not read) passes. */
+export const audioHeadFits = (format: MusicFormat, head: Uint8Array): boolean => {
+	if (format === 'mp3') return head.length < 3 || isMp3Head(head);
+	if (!head.length) return true;
+	return format === 'm4a' ? ascii(head, 4, 'ftyp') : ascii(head, 0, 'RIFF') && ascii(head, 8, 'WAVE');
+};
+
+/** The brief's line for audio that is not an MP3: the tools that read only MP3 (JIZURA and the
+ * like) get a converted copy, the video keeps the original sound. */
+const audioCopyLines = (name: string | undefined, jizura = true): string[] => {
+	const format = musicFormat(name ?? '');
+	return format && format !== 'mp3'
+		? [`- 音频格式：原文件是 ${format.toUpperCase()}，先用 ffmpeg 转一份 mp3 副本给${jizura ? ' JIZURA 等' : ''}只认 mp3 的工具用；成片的声音仍取原文件`]
+		: [];
 };
 
 /** An ID3 tag or an MPEG audio frame (11 sync bits) at the start. */
@@ -499,10 +548,10 @@ const prepLines = (prep: VideoPrep, idea: string): string[] => {
 
 /** The delivery paragraph's last instruction: where the finished video goes. */
 const MEDIA_DELIVERY = '最后单独一行写「MEDIA:」紧跟成片 mp4 的绝对路径（这一行不要放进代码块）';
-const deliveryLine = (place: VideoPlace, rhythm: VideoRhythm = 'auto') =>
+const deliveryLine = (place: VideoPlace, rhythm: VideoRhythm = 'auto', what?: string) =>
 	place === 'server'
-		? `完成后用一小段话说明${rhythm === 'auto' ? '自动选定的做法与节奏' : '做法与所选节奏'}、美术方向（选了什么、为什么）、时长、分镜和审美自检结果；先用 scripts/cover.py all 放好封面，${MEDIA_DELIVERY}。`
-		: `完成后用一小段话说明${rhythm === 'auto' ? '自动选定的做法与节奏' : '做法与所选节奏'}、美术方向（选了什么、为什么）、是否联动 JIZURA、时长、分镜和审美自检结果。在家里电脑做的：按技能用 pc-video deliver 交付（自动放封面、存到 D:\\HermesWork\\视频\\），回复里只写 Windows 路径，不写 MEDIA；家里电脑不在线、改在服务器做的：先用 scripts/cover.py all 放好封面，${MEDIA_DELIVERY}。`;
+		? `完成后用一小段话说明${what ?? (rhythm === 'auto' ? '自动选定的做法与节奏' : '做法与所选节奏')}、美术方向（选了什么、为什么）、时长、分镜和审美自检结果；先用 scripts/cover.py all 放好封面，${MEDIA_DELIVERY}。`
+		: `完成后用一小段话说明${what ?? (rhythm === 'auto' ? '自动选定的做法与节奏' : '做法与所选节奏')}、美术方向（选了什么、为什么）、${what ? '' : '是否联动 JIZURA、'}时长、分镜和审美自检结果。在家里电脑做的：按技能用 pc-video deliver 交付（自动放封面、存到 D:\\HermesWork\\视频\\），回复里只写 Windows 路径，不写 MEDIA；家里电脑不在线、改在服务器做的：先用 scripts/cover.py all 放好封面，${MEDIA_DELIVERY}。`;
 
 const REFERENCE_VIDEO_LINE =
 	'- 附件里的视频：描述说要剪进成片时按素材精剪；否则只当风格参考——抽帧看构图、配色、字体、节奏和转场，用自己做的动画重现这种风格（技能「A reference video」），不要直接使用原片画面、水印或角色形象';
@@ -529,8 +578,43 @@ const asrTool = (place: VideoPlace) =>
 		? '识别与对齐在服务器 CPU 上跑，见技能「歌词识别与对齐」'
 		: '识别与对齐用 pc-video asr，在家里电脑显卡上跑，不在线自动回服务器，见技能「歌词识别与对齐」';
 
-/** MP3 做 MV: an animated MV (split screen with JIZURA, or full-frame animation) to the user's song. */
+/** The skill's section a poem is made by (skill video-studio, references/poetry.md and
+ * references/poem-motion.md), and the heading of the table the maker writes first (the chat's
+ * card shows it above the samples: backend utils/video_tasks.py POEM_TABLE). */
+export const POEM_SECTION = '诗词朗诵片';
+export const POEM_TABLE = '诗画对照';
+
+/** 诗词: the recitation is the film; read the poem first, then one or two moving shots a line. */
+const poemLines = (opts: VideoBriefOptions, frame: (typeof VIDEO_FRAMES)[number], poem: string): string[] => {
+	const music = opts.music ?? null;
+	return [
+		music
+			? `- 声音：朗诵音频 ${plainName(music.name)}${music.seconds ? `（${clockLabel(music.seconds)}）` : ''}，随消息附上，原文件路径见消息末尾的附件原文件；它是成片唯一的声音，从 0 秒开始，成片和它一样长；不加旁白、不换声、不加配乐`
+			: '- 声音：朗诵音频（还没选）',
+		...audioCopyLines(music?.name, false),
+		poem
+			? `- 诗文：以用户贴的为准（见下面「## 诗文」）；先和人声对齐出每句的起止时间（${asrTool(opts.place)}）`
+			: `- 诗文：用户没贴。先识别朗诵并和人声对齐出每句的起止时间（${asrTool(opts.place)}）；听不清、拿不准的字不要猜，列出来交给用户确认`,
+		`- 先读懂再画：逐句弄清诗意、典故、情绪和全诗起伏，写「## ${POEM_TABLE}」（每句一条：诗句｜意思｜画面｜动作）；画面表达意境，不只画字面；拿不准的典故查可靠来源，查不到就标明`,
+		'- 分镜：按诗句和朗诵停顿切镜，每句 1–2 个镜头，情绪重的句子可以多停留；不按副歌、鼓点切，不套短视频快剪、开场钩子和评论引导',
+		'- 画面：全屏动画，不分屏、不用 JIZURA；画风按这首诗的时代、情绪和意象选一种（照技能「美术方向」，写进 STYLE.md），全片统一；用户原话或附件里的画风要求优先，参考作品的水印和角色不直接复用',
+		`- 动作：每个镜头至少一个真实动作（水流、风雪、衣袂旗帜、人马行走、光影变化），不能只缩放或平移整张图；人和马用生成图切成部件、按关节活动，用技能「${POEM_SECTION}」的动作模板`,
+		'- 诗句文字：诗句小字随人声逐句出现（细描边加轻阴影，不用黑底条）；全片最重的 1–2 句用书法大字逐笔写出，这时不再重复小字；生图里不让模型写字，文字一律后期叠加',
+		`- 画幅：${frame.label} ${frame.key}（${frame.size}）`,
+		...(frame.key === '9:16'
+			? ['- 抖音 9:16 安全区：画面焦点与诗句避开顶部 12%、右侧 14% 互动按钮列与底部 22% 文案栏']
+			: []),
+		placeLine(opts.place),
+		opts.sample === false
+			? `- ${POEM_TABLE}：不停下等确认，写好后放进交付说明`
+			: `- 画面小样：先给我看——先给「## ${POEM_TABLE}」、2–3 张关键画面和动作最难的一个镜头约 3 秒的动画短片，按技能 video-studio「画面小样」一节交给我并停下等我回复，我确认后再做全片`
+	];
+};
+
+/** MP3 做 MV: an animated MV (split screen with JIZURA, or full-frame animation) to the user's
+ * song, or (诗词) an animated film of a poem read aloud. */
 export const buildMvBrief = (opts: VideoBriefOptions, compact = false): string => {
+	if (opts.mvContent === 'poem') return buildPoemBrief(opts, compact);
 	const music = opts.music ?? null;
 	const frame = VIDEO_FRAMES.find((f) => f.key === opts.frame) ?? VIDEO_FRAMES[0];
 	const lyrics = (opts.lyrics ?? '').trim().slice(0, MV_LYRICS_MAX);
@@ -548,6 +632,7 @@ export const buildMvBrief = (opts: VideoBriefOptions, compact = false): string =
 		music
 			? `- 歌曲：${plainName(music.name)}${music.seconds ? `（${clockLabel(music.seconds)}）` : ''}，随消息附上，原文件路径见消息末尾的附件原文件；成片和这首歌一样长，音乐从 0 秒开始，不换、不加别的配乐`
 			: '- 歌曲：（还没选）',
+		...audioCopyLines(music?.name),
 		`- 画幅：${frame.label} ${frame.key}（${frame.size}）`,
 		...(frame.key === '9:16'
 			? ['- 抖音 9:16 安全区：主角或画面焦点与动态歌词避开顶部 12%、右侧 14% 互动按钮列与底部 22% 文案栏']
@@ -566,6 +651,38 @@ export const buildMvBrief = (opts: VideoBriefOptions, compact = false): string =
 	}
 	if (lyrics) lines.push('', '## 歌词', lyrics);
 	lines.push(...artLines(compact), ...publishLines(opts.place, compact), '', '## 怎么做', `先读技能 video-studio（${VIDEO_SKILL_PATH}）。`, deliveryLine(opts.place));
+	const brief = lines.join('\n');
+	return opts.maker ? `/${opts.maker} ${brief}` : brief;
+};
+
+const buildPoemBrief = (opts: VideoBriefOptions, compact: boolean): string => {
+	const frame = VIDEO_FRAMES.find((f) => f.key === opts.frame) ?? VIDEO_FRAMES[0];
+	const poem = (opts.lyrics ?? '').trim().slice(0, MV_LYRICS_MAX);
+	const attachments = opts.attachments ?? [];
+	const lines = [
+		'请制作一个视频（来自 HaloWebUI 视频工作台）。',
+		'',
+		'## 想要的视频',
+		`把这段诗词朗诵做成动画短片（MP4）。${opts.idea.trim() ? `\n${opts.idea.trim()}` : ''}`,
+		'',
+		'## 要求',
+		...poemLines(opts, frame, poem)
+	];
+	if (attachments.length) {
+		lines.push(
+			`- 参考附件：${attachmentCounts(attachments)}（${attachments.map((a) => plainName(a.name)).join('、')}），先看完；带时间的 LRC/SRT 诗文文件优先于下面贴的诗文；图片当画风、人物或场景参考`
+		);
+		if (attachments.some((a) => a.kind === 'video')) lines.push(REFERENCE_VIDEO_LINE);
+	}
+	if (poem) lines.push('', '## 诗文', poem);
+	lines.push(
+		...artLines(compact),
+		...publishLines(opts.place, compact, true),
+		'',
+		'## 怎么做',
+		`先读技能 video-studio（${VIDEO_SKILL_PATH}），按「${POEM_SECTION}」一节制作。`,
+		deliveryLine(opts.place, 'calm', '对诗意的理解（附上「## 诗画对照」）')
+	);
 	const brief = lines.join('\n');
 	return opts.maker ? `/${opts.maker} ${brief}` : brief;
 };
@@ -612,6 +729,7 @@ export const buildVideoBrief = (opts: VideoBriefOptions, compact = false): strin
 			'',
 			'## 背景音乐（用户指定：先定音乐，再按音乐做视频）',
 			`- 音乐文件：${plainName(music.name)}${musicClock ? `（${musicClock}）` : ''}，随消息附上，原文件路径见消息末尾的附件原文件；这是成片唯一的背景音乐，不要换、不要另加配乐或合成音`,
+			...audioCopyLines(music.name),
 			fullLength
 				? opts.rhythm === 'calm'
 					? '- 长度：视频和这首音乐一样长（film.py 用 "music_fit": "full"），让音乐和画面自然呼吸，不要求用旁白填满每秒。'

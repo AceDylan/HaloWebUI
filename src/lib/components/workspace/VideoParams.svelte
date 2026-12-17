@@ -20,6 +20,8 @@
 
 	export let settings: VideoSettings;
 	export let mv = false;
+	/** 诗词: the MV is a poem read aloud */
+	export let poem = false;
 	export let musicSeconds: number | null = null;
 	export let hasMusic = false;
 	export let followsMusic = false;
@@ -54,7 +56,7 @@
 			: pc.state === 'on-wsl-hung'
 				? '家里电脑已开机但 WSL 无响应：将自动改在服务器渲染（需在电脑上运行 wsl --shutdown 或重启恢复 WSL）。'
 				: pc.state !== 'ready' && pc.state !== 'unknown'
-					? '家里电脑现在不在线：会自动改在服务器渲染，成片回到这里（歌词 MV 要等电脑开机）。'
+					? `家里电脑现在不在线：会自动改在服务器渲染，成片回到这里${poem ? '' : '（歌词 MV 要等电脑开机）'}。`
 					: '';
 </script>
 
@@ -142,7 +144,9 @@
 				type="button"
 				class={settings.sample !== false ? chipOn : chip}
 				aria-pressed={settings.sample !== false}
-				title={mv
+				title={mv && poem
+					? '先出诗画对照、几张关键画面和一个约 3 秒的动作镜头给你看，你说可以再做全片'
+					: mv
 					? '先出角色图和几张带歌词的关键画面给你看，你说可以再做整首'
 					: '先出角色图和几张关键画面给你看，你说可以再批量制作'}
 				on:click={() => set({ sample: true })}
@@ -213,7 +217,9 @@
 	{/if}
 
 	<p class="vp-note" data-video-auto-note>
-		{mv
+		{mv && poem
+			? '画风由制作者按诗的时代、情绪和意象自动选；全屏动画，不分屏。'
+			: mv
 			? '画风、分屏还是全屏动画、JIZURA 动效基调由制作者按歌词和歌曲情绪自动选。'
 			: settings.rhythm === 'calm' || settings.rhythm === 'brisk'
 				? VIDEO_RHYTHMS.find((r) => r.key === settings.rhythm)?.hint

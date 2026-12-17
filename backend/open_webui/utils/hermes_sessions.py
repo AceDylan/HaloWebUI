@@ -1057,6 +1057,7 @@ async def _show_imported_media(
     import of this chat) is not stored twice. A file Hermes cannot hand out stays named."""
     from open_webui.utils.hermes_agent import _store_generated_file
     from open_webui.utils.hermes_media import has_media, hermes_media_url, localize_media_tags
+    from open_webui.utils.video_library import sample_aware
 
     media_url = hermes_media_url(root)
     for turn in turns:
@@ -1069,12 +1070,17 @@ async def _show_imported_media(
             "video_run": {"run_id": run_id, "runner": turn["notice"]["source"]} if run_id else None,
         }
 
-        def _store(name, handle, content_type, metadata=metadata):
-            return _store_generated_file(request, user, metadata, name, handle, content_type)
+        def _storer(part, metadata=metadata):
+            metadata = sample_aware(metadata, part)  # 画面小样 stay out of the library
+
+            def _store(name, handle, content_type):
+                return _store_generated_file(request, user, metadata, name, handle, content_type)
+
+            return _store
 
         try:
             turn["assistant"] = [
-                await localize_media_tags(part, media_url, headers, _store, stored=stored)
+                await localize_media_tags(part, media_url, headers, _storer(part), stored=stored)
                 if has_media(part) else part
                 for part in turn["assistant"]
             ]

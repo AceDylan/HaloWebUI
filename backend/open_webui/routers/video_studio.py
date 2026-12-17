@@ -154,10 +154,19 @@ class MusicPage(BaseModel):
     next: Optional[str] = None
 
 
+# The audio the workbench takes as music, a song or a poem read aloud (src/lib/utils/video-brief.ts
+# musicFileProblem). Earlier M4A / WAV uploads (a voice memo sent to a chat) are listed too.
+MUSIC_EXTENSIONS = ("mp3", "m4a", "wav")
+
+
+def _is_music():
+    return or_(*(File.filename.ilike(f"%.{ext}") for ext in MUSIC_EXTENSIONS))
+
+
 def _music_page(user_id, limit, before=None, q=None):
     with get_db() as db:
         rows = db.query(File.id, File.filename, File.meta, File.created_at).filter(
-            File.user_id == user_id, File.path.isnot(None), File.filename.ilike("%.mp3")
+            File.user_id == user_id, File.path.isnot(None), _is_music()
         )
         needle = (q or "").strip()
         if needle:
@@ -182,7 +191,7 @@ def _music_page(user_id, limit, before=None, q=None):
 
 @router.get("/music", response_model=list[MusicFile])
 async def get_music(limit: int = Query(default=12, ge=1, le=50), user=Depends(get_verified_user)):
-    """Recent own MP3 uploads, kept for older clients."""
+    """Recent own MP3 / M4A / WAV uploads, kept for older clients."""
     return _music_page(user.id, limit).items
 
 
@@ -224,7 +233,7 @@ async def delete_music(file_id: str, user=Depends(get_verified_user)):
     from open_webui.utils.video_library import delete_owned_file
 
     with get_db() as db:
-        row = db.query(File.id).filter(File.id == file_id, File.user_id == user.id, File.filename.ilike("%.mp3")).first()
+        row = db.query(File.id).filter(File.id == file_id, File.user_id == user.id, _is_music()).first()
         if row is None:
             raise HTTPException(404, "音乐不存在")
     try:

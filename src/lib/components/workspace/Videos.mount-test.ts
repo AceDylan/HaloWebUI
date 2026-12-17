@@ -578,12 +578,15 @@ describe('Videos', () => {
 		api.getVideoPage.mockResolvedValue({ items: [], next: null });
 		const target = await mount();
 		const area = target.querySelector('[data-video-music]');
-		await dropOn(area, new File([new Uint8Array([1, 2, 3])], 'song.wav', { type: 'audio/wav' }));
+		await dropOn(area, new File([new Uint8Array([1, 2, 3])], 'song.ogg', { type: 'audio/ogg' }));
 		await dropOn(area, mp3('fake.mp3', [0x3c, 0x68, 0x74, 0x6d]));
-		expect(toasts.error.mock.calls.map((c) => c[0])).toEqual(['背景音乐只支持 MP3 文件', '文件内容不是 MP3']);
+		// a WAV that is really an MP3, an M4A that is really a web page
+		await dropOn(area, new File([new Uint8Array([0x49, 0x44, 0x33, 4, 0, 0, 0, 0, 0, 0, 0, 0])], 'song.wav', { type: 'audio/wav' }));
+		await dropOn(area, new File([new TextEncoder().encode('<html><body>hi</body>')], 'song.m4a', { type: 'audio/mp4' }));
+		expect(toasts.error.mock.calls.map((c) => c[0])).toEqual(['音频只支持 MP3、M4A、WAV 文件', '文件内容不是 MP3', '文件内容不是 WAV', '文件内容不是 M4A']);
 		(globalThis as any).URL.createObjectURL = () => 'blob:broken';
 		await dropOn(area, mp3('坏的.mp3'));
-		expect(toasts.error).toHaveBeenLastCalledWith('「坏的.mp3」放不出来，换一个 MP3 试试');
+		expect(toasts.error).toHaveBeenLastCalledWith('「坏的.mp3」放不出来，换一个 MP3、M4A 或 WAV 试试');
 		expect(upload.uploadFileReliably).not.toHaveBeenCalled();
 		expect(target.querySelector('[data-video-music-picked]')).toBeFalsy();
 		(globalThis as any).URL.createObjectURL = () => 'blob:local';
@@ -1210,7 +1213,12 @@ describe('Videos 制作任务', () => {
 		for (const gone of ['[data-video-voice]', '[data-video-length]', '[data-video-prep-options]', '[data-video-music-fit]', '[data-video-mv-theme]', '[data-video-mv-visual]', '[data-video-jizura-style]'])
 			expect([gone, !!target.querySelector(gone)]).toEqual([gone, false]);
 		expect(target.querySelector('[data-video-auto-note]').textContent).toContain('分屏还是全屏动画');
-		expect(target.querySelector('[data-video-status]').textContent).toContain('先选一首 MP3');
+		expect(target.querySelector('[data-video-status]').textContent).toContain('先选一首歌（MP3、M4A、WAV）');
+		// a song by default: the song / poem choice sits under the kinds, the song's words unchanged
+		expect(target.querySelector('[data-video-kind="mv"]').textContent).toContain('给一首歌或一段诗词朗诵做动画');
+		expect(target.querySelector('[data-video-mv-content="song"]').getAttribute('aria-checked')).toBe('true');
+		expect(target.querySelector('[data-video-lyrics-box]').textContent).toContain('歌词 · 可选');
+		expect(target.querySelector('[data-video-flow]').textContent).toContain('歌和歌词');
 		await dropOn(target.querySelector('[data-video-music]'), mp3('夏日回响.mp3'));
 		const box = target.querySelector('[data-video-lyrics]');
 		box.value = '[00:07.74]海风吹过夏天的屋檐\n[00:11.90]夕阳洒在操场边';
@@ -1237,6 +1245,56 @@ describe('Videos 制作任务', () => {
 			kind: 'mv',
 			frame: '16:9'
 		});
+	});
+
+	it('诗词: a poem read aloud (M4A) becomes a poem film; the choice stays across kinds', async () => {
+		prepApi.getStudioFlow.mockReturnValue(new Promise(() => {}));
+		api.getVideoPage.mockResolvedValue({ items: [], next: null });
+		upload.uploadFileReliably.mockResolvedValue({ file: { id: 'p9' } });
+		const target = await mount();
+		expect(target.querySelector('[data-video-mv-contents]')).toBeFalsy(); // only for an MV
+		target.querySelector('[data-video-kind="mv"]').click();
+		await sleep(10);
+		target.querySelector('[data-video-mv-content="poem"]').click();
+		await sleep(10);
+		expect(target.querySelector('[data-video-mv-content="poem"]').getAttribute('aria-checked')).toBe('true');
+		const box = target.querySelector('[data-video-lyrics]');
+		expect(target.querySelector('[data-video-lyrics-box]').textContent).toContain('诗文 · 建议填');
+		expect(box.getAttribute('placeholder')).toBe('一行一句，可写题目和作者；不贴也行，会先识别再请你确认拿不准的字');
+		expect(target.querySelector('[data-video-idea]').getAttribute('placeholder')).toContain('想要的感觉或画风（可不填）');
+		expect(target.querySelector('[data-video-music]').textContent).toContain('朗诵音频');
+		const flow = target.querySelector('[data-video-flow]').textContent;
+		for (const part of ['诗和音频', '读懂诗意，对齐人声', '你确认诗画对照和画面']) expect(flow).toContain(part);
+		expect(flow).not.toContain('歌');
+		expect(target.querySelector('[data-video-status]').textContent).toContain('先选朗诵音频');
+		expect(target.querySelector('[data-video-auto-note]').textContent).toContain('按诗的时代、情绪和意象');
+		expect(target.querySelector('[data-video-music] input[type="file"]').getAttribute('accept')).toContain('.m4a');
+		const m4a = new File([new Uint8Array([0, 0, 0, 0x20, 0x66, 0x74, 0x79, 0x70, 0x4d, 0x34, 0x41, 0x20])], '静夜思.m4a', { type: 'audio/x-m4a' });
+		await dropOn(target.querySelector('[data-video-music]'), m4a);
+		expect(toasts.error).not.toHaveBeenCalled();
+		box.value = '静夜思 · 李白\n床前明月光，疑是地上霜。';
+		box.dispatchEvent(new Event('input'));
+		await sleep(10);
+		expect(target.querySelector('[data-video-status]').textContent).toContain('诗词动画短片');
+		expect(target.querySelector('[data-video-art-auto]').textContent).toContain('画风随诗');
+		// away on an ordinary video and back: still a poem
+		target.querySelector('[data-video-kind="normal"]').click();
+		await sleep(10);
+		expect(target.querySelector('[data-video-mv-contents]')).toBeFalsy();
+		target.querySelector('[data-video-kind="mv"]').click();
+		await sleep(10);
+		expect(target.querySelector('[data-video-mv-content="poem"]').getAttribute('aria-checked')).toBe('true');
+		target.querySelector('[data-video-workbench]').dispatchEvent(new Event('submit'));
+		await sleep(20);
+		expect(prepApi.startStudioPrep).not.toHaveBeenCalled();
+		const entry = sent();
+		expect(entry.files).toEqual([{ id: 'p9', name: '静夜思.m4a', type: 'file' }]);
+		expect(entry.text).toContain('把这段诗词朗诵做成动画短片（MP4）');
+		expect(entry.text).toContain('## 诗文\n静夜思 · 李白');
+		expect(entry.text).toContain('原文件是 M4A，先用 ffmpeg 转一份 mp3 副本');
+		expect(entry.text).toContain('按「诗词朗诵片」一节制作');
+		expect(entry.text).not.toContain('把这首歌做成');
+		expect(JSON.parse(localStorage.getItem('halo.videoStudio.settings')!)).toMatchObject({ kind: 'mv', mvContent: 'poem' });
 	});
 
 	it('deletes an uploaded MP3 and a finished task for good, after asking', async () => {
@@ -1909,6 +1967,58 @@ describe('画面小样 and answers from the task card (2026-12-17)', () => {
 			{ url: '/api/v1/files/s2/content', name: '03-转场' }
 		]
 	};
+
+	it('shows a poem\'s 诗画对照 above the samples as plain text, and plays a sample clip on demand', async () => {
+		api.getVideoPage.mockResolvedValue({ items: [], next: null });
+		const table = [
+			'诗句｜意思｜画面｜动作',
+			'床前明月光｜月光照在床前｜冷白月光铺满窗前地面｜窗纱随风轻摆',
+			'疑是地上霜｜以为是一层霜｜地面泛霜色微光｜光斑缓缓移动',
+			'举头望明月｜抬头看月亮｜仰视一轮明月｜云影掠过月面',
+			'低头思故乡｜低头想起家乡｜远山与老屋叠影｜炊烟升起',
+			'<img src=x onerror="window.__pwned=1">｜注入｜无｜无'
+		].join('\n');
+		const waiting = videoTask({
+			maker: 'officlaude', state: 'replied', now: '画面小样做好了', waiting: 'sample', question: '小样可以吗？',
+			samplePhase: 'sample', endedAt: Math.floor(Date.now() / 1000),
+			samples: { paths: [], images: [{ url: '/api/v1/files/s1/content', name: '01-月夜' }],
+				videos: [{ url: '/api/v1/files/c1/content', name: '03-动作' }], table }
+		});
+		api.getVideoTasks.mockResolvedValue([waiting]);
+		const page = await mount();
+		const card = page.querySelector('[data-video-task="chat-v1"]')!;
+		const block = card.querySelector('[data-video-task-poem-table]') as HTMLDetailsElement;
+		expect(block.open).toBe(true);
+		expect(block.textContent).toContain('诗画对照 · 6 条');
+		// the table comes before the pictures
+		expect(block.compareDocumentPosition(card.querySelector('[data-video-task-samples]')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		const lines = () => Array.from(card.querySelectorAll('[data-video-task-poem-line]')).map((li) => li.textContent);
+		expect(lines()).toHaveLength(4);
+		expect(lines()[1]).toBe('床前明月光｜月光照在床前｜冷白月光铺满窗前地面｜窗纱随风轻摆');
+		(card.querySelector('[data-video-task-poem-more]') as HTMLElement).click();
+		await sleep(5);
+		expect(lines()).toHaveLength(6);
+		expect(lines()[5]).toContain('<img src=x');
+		expect(block.querySelector('img')).toBeFalsy();
+		expect((window as unknown as { __pwned?: number }).__pwned).toBeUndefined();
+		const clip = card.querySelector('[data-video-task-sample-clip="/api/v1/files/c1/content"]') as HTMLVideoElement;
+		expect(clip.getAttribute('preload')).toBe('none');
+		expect(clip.hasAttribute('controls')).toBe(true);
+		expect(card.textContent).toContain('03-动作');
+		expect(card.textContent).not.toContain('小样在对话里');
+	});
+
+	it('a card without a table looks as before', async () => {
+		api.getVideoPage.mockResolvedValue({ items: [], next: null });
+		api.getVideoTasks.mockResolvedValue([videoTask({
+			maker: 'officlaude', state: 'replied', now: '画面小样做好了', waiting: 'sample', samples,
+			question: '这个方向可以吗？', samplePhase: 'sample', endedAt: Math.floor(Date.now() / 1000)
+		})]);
+		const page = await mount();
+		const card = page.querySelector('[data-video-task="chat-v1"]')!;
+		expect(card.querySelector('[data-video-task-poem-table]')).toBeFalsy();
+		expect(card.querySelector('[data-video-task-sample-clips]')).toBeFalsy();
+	});
 
 	it('shows the samples, takes the go-ahead and follows the task to its next round', async () => {
 		api.getVideoPage.mockResolvedValue({ items: [], next: null });

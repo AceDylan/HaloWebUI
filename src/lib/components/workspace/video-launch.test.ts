@@ -50,4 +50,14 @@ describe('videoLaunchNodes', () => {
 		expect(server.at(-1)).toMatchObject({ label: '进视频库' });
 		expect(server.at(-1)?.sub).toBeUndefined();
 	});
+
+	it('a poem starts from the poem and its reading, and its samples come with the table', () => {
+		const poem = videoLaunchNodes({ mv: true, poem: true, flow: null, maker: hermes, place: pc });
+		expect(poem.map((n) => n.key)).toEqual(['brief', 'sample', 'make', 'render', 'library']);
+		expect(poem[0]).toMatchObject({ label: '诗和音频', sub: '读懂诗意，对齐人声' });
+		expect(poem[1]).toMatchObject({ label: '看小样', sub: '你确认诗画对照和画面' });
+		// a song (or a poem flag left over from an ordinary video) keeps its own steps
+		expect(videoLaunchNodes({ mv: true, poem: false, flow: null, maker: hermes, place: pc })[0]).toMatchObject({ label: '歌和歌词' });
+		expect(videoLaunchNodes({ mv: false, poem: true, flow: null, maker: hermes, place: pc })[0]).toMatchObject({ label: '写需求' });
+	});
 });

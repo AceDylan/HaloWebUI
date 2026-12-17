@@ -1005,6 +1005,21 @@ VIDEO_FILING_TIMEOUT_SECONDS = 300
 VIDEO_FILING_BATCH = 12  # runner-videos request limit
 
 
+# A 画面小样 round (video-studio: the first non-empty lines say 「画面小样（第 N 版）」 and the
+# report stops on a QUESTION) shows sample clips, not the finished video: they still go to
+# the person, but stay out of the 视频库. Same rule as HaloWebUI's video_library.is_sample_round.
+SAMPLE_HEAD_RE = re.compile(r"^[\s#>*_`-]*画面小样")
+SAMPLE_QUESTION_RE = re.compile(r"^\s*(?:\*\*)?QUESTION(?:\*\*)?\s*[:：]", re.MULTILINE)
+SAMPLE_HEAD_LINES = 6
+
+
+def is_sample_round(text):
+    """*text* (a runner's report) shows 画面小样 and waits for the person's answer."""
+    text = str(text or "")
+    head = [line for line in text.splitlines() if line.strip()][:SAMPLE_HEAD_LINES]
+    return any(SAMPLE_HEAD_RE.match(line) for line in head) and bool(SAMPLE_QUESTION_RE.search(text))
+
+
 def run_videos(run_dir):
     """The videos this run handed over: its report's MEDIA tags and the video files it made
     that the report names (the same rule as the MEDIA lines added under a report)."""
@@ -1037,6 +1052,10 @@ def file_run_videos(args, record, save, platform):
     try:
         paths = run_videos(args.run_dir)
         if not paths:
+            return
+        if is_sample_round(_read_text(os.path.join(args.run_dir, "result.md"))):
+            record["videos"] = {"paths": paths, "skipped": "画面小样"}
+            log(f"video library filing skipped: {len(paths)} 画面小样 clip(s)")
             return
         config, _ = load_config(args.config_file)
         url = video_filing_url(config)

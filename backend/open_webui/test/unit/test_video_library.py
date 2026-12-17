@@ -536,3 +536,66 @@ def test_music_pages_search_before_limit_order_ties_and_keep_each_owner_isolated
     assert [x["id"] for x in client.get(url, params={"q": "_100%"}).json()["items"]] == ["pick-old"]
     assert not client.get(url, params={"q": "unshared"}).json()["items"]
     assert client.get(url, params={"before": "bad"}).status_code == 400
+
+
+def test_m4a_and_wav_uploads_are_listed_and_deletable_like_mp3():
+    _add_file("fmt-1", "fmt-ann", "朗诵.m4a", 100, 10)
+    _add_file("fmt-2", "fmt-ann", "录音.WAV", 200, 20)
+    _add_file("fmt-3", "fmt-ann", "歌.mp3", 300, 30)
+    _add_file("fmt-4", "fmt-ann", "别的.ogg", 400, 40)
+    _add_file("fmt-5", "fmt-ann", "m4a.txt", 500, 50)
+    client = _client("fmt-ann")
+    assert [m["id"] for m in client.get("/api/v1/video-studio/music").json()] == ["fmt-3", "fmt-2", "fmt-1"]
+    assert [m["id"] for m in client.get("/api/v1/video-studio/music/page?q=朗诵").json()["items"]] == ["fmt-1"]
+    assert client.delete("/api/v1/video-studio/music/fmt-4").status_code == 404
+    path = Path(_stored("fmt-bob", "fmt-wav", "读诗.wav", 64))
+    assert _client("fmt-ann").delete("/api/v1/video-studio/music/fmt-wav").status_code == 404
+    assert _client("fmt-bob").delete("/api/v1/video-studio/music/fmt-wav").json() == {"deleted": 1, "freed": 64}
+    assert not path.exists()
+
+
+POEM_SAMPLE_REPLY = (
+    "画面小样（第 1 版）\n\n## 诗画对照\n| 诗句 | 意思 | 画面 | 动作 |\n|---|---|---|---|\n"
+    "| 床前明月光 | 月光照在床前 | 冷白月光铺地 | 窗纱轻摆 |\n\n"
+    "动作最难的镜头：\nMEDIA:/tmp/poem/03-动作.mp4\n\nQUESTION: 小样可以吗？回「继续」就批量制作；要改的话直接写改哪里。"
+)
+
+
+def test_a_sample_clip_stays_in_the_chat_and_out_of_the_library(monkeypatch):
+    import base64
+
+    from open_webui.storage.provider import Storage
+    from open_webui.utils import hermes_agent, video_cover
+    from open_webui.utils.video_library import is_sample_round, sample_aware
+
+    covers = []
+    monkeypatch.setattr(video_cover, "start", lambda request, user, item_id: covers.append(item_id))
+    monkeypatch.setattr(Storage, "upload_file", lambda stream, name: (len(stream.read()), f"/tmp/{name}"))
+    user = _User("vid-sample")
+    assert is_sample_round(POEM_SAMPLE_REPLY)
+    # a runner's report: its headline comes first
+    assert is_sample_round("✅ officlaude 运行 20261217-1 · 已完成\nclaude-opus · 3 轮\n\n" + POEM_SAMPLE_REPLY)
+    assert not is_sample_round("画面小样（第 1 版）\n还在做，稍后发")  # no question: not waiting
+    assert not is_sample_round("成片做好了。\n\nMEDIA:/tmp/a.mp4")
+    assert not is_sample_round("成片做好了。\n\n" * 5 + "上一版的画面小样已删除\nQUESTION: 要再改吗？")
+
+    url = hermes_agent._store_generated_file(None, user, sample_aware({"chat_id": "chat-s"}, POEM_SAMPLE_REPLY),
+                                             "03-动作.mp4", b"x" * 10, "video/mp4")
+    assert url.startswith("/api/v1/files/")
+    from open_webui.models.files import Files
+
+    stored = Files.get_file_by_id(url.split("/")[4])
+    assert stored.meta["data"]["sample"] is True
+    # small clips come inlined as data URLs: the same rule holds on that path
+    clip = base64.b64encode(b"y" * 12).decode()
+    text = POEM_SAMPLE_REPLY.replace("MEDIA:/tmp/poem/03-动作.mp4", f"[03-动作.mp4](data:video/mp4;base64,{clip})")
+    shown = hermes_agent._store_data_url_files(None, user, {"chat_id": "chat-s"}, text)
+    assert "<video" in shown and "data:video" not in shown
+    assert ImageStudioItems.get_items_by_user_id("vid-sample", kind="video") == [] and covers == []
+
+    # the finished video after the go-ahead is filed (and gets its cover) as before
+    done = hermes_agent._store_data_url_files(None, user, {"chat_id": "chat-s"},
+                                              f"成片：\n[静夜思.mp4](data:video/mp4;base64,{clip})")
+    rows = ImageStudioItems.get_items_by_user_id("vid-sample", kind="video")
+    assert len(rows) == 1 and rows[0].data["name"] == "静夜思.mp4" and rows[0].data["url"] in done
+    assert covers == [rows[0].id]

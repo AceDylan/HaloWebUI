@@ -115,6 +115,27 @@ def video_form(
 COVER_FIELDS = ("cover", "coverFileId", "coverStatus", "coverStartedAt", "coverAt", "coverModel", "coverError")
 
 
+# 画面小样 (skill video-studio「画面小样」): a reply or report whose first lines say 画面小样 and
+# that stops on a QUESTION. A short mp4 it hands over (a poem's hardest motion, say) is a sample to
+# look at, not a finished video: it is stored for the chat but kept out of the library (no cover,
+# the task is not done). utils/video_tasks.py shows it on the task's card.
+_SAMPLE_HEAD_RE = re.compile(r"^[\s#>*_`-]*画面小样")
+_SAMPLE_QUESTION_RE = re.compile(r"^\s*(?:\*\*)?QUESTION(?:\*\*)?\s*[:：]", re.MULTILINE)
+SAMPLE_HEAD_LINES = 6
+
+
+def is_sample_round(text) -> bool:
+    """*text* (a reply, or a runner's report with its headline) shows 画面小样 and waits."""
+    text = str(text or "")
+    head = [line for line in text.splitlines() if line.strip()][:SAMPLE_HEAD_LINES]
+    return any(_SAMPLE_HEAD_RE.match(line) for line in head) and bool(_SAMPLE_QUESTION_RE.search(text))
+
+
+def sample_aware(metadata: dict, text) -> dict:
+    """*metadata* for storing the files *text* hands over: marked when they are 画面小样."""
+    return {**metadata, "media_sample": True} if is_sample_round(text) else metadata
+
+
 def _get_video(user_id: str, item_id: str):
     return ImageStudioItems.get_item(user_id, item_id, kind=VIDEO_KIND)
 

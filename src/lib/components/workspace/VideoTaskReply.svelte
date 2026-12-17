@@ -34,6 +34,12 @@
 
 	$: waiting = task.state === 'replied' ? (task.waiting ?? null) : null;
 	$: samples = task.samples ?? { paths: [], images: [] };
+	$: clips = samples.videos ?? [];
+	// a poem's 诗画对照 above the samples: the first lines, the rest on request (a long poem must
+	// not stretch the card); plain text, never HTML
+	const TABLE_SHOWN = 4;
+	$: tableLines = (samples.table ?? '').split('\n').filter((line) => line.trim());
+	let tableAll = false;
 	$: canAgain = task.state === 'done';
 	$: shown = samples.images[previewIndex] ?? null;
 	$: if (previewOpen && !shown) previewOpen = false;
@@ -43,6 +49,7 @@
 		round = task.messageId;
 		error = '';
 		revising = false;
+		tableAll = false;
 	}
 
 	const send = async (action: VideoReplyAction) => {
@@ -92,6 +99,24 @@
 	<div class="wb-shell-foot space-y-2 text-xs text-gray-600 dark:text-gray-300" data-video-task-reply={waiting ?? 'again'}>
 		{#if waiting === 'sample'}
 			<div class="font-medium text-gray-900 dark:text-gray-100">画面小样</div>
+			{#if tableLines.length}
+				<details open class="vtr-table sc-well !rounded-lg px-2.5 py-2" data-video-task-poem-table>
+					<summary class="cursor-pointer select-none font-medium text-gray-800 dark:text-gray-100">诗画对照 · {tableLines.length} 条</summary>
+					<ol class="mt-1.5 space-y-1 {tableAll ? 'vtr-table-all' : ''}">
+						{#each tableAll ? tableLines : tableLines.slice(0, TABLE_SHOWN) as line, index (index)}
+							<li class="whitespace-pre-wrap break-words leading-5 text-gray-700 dark:text-gray-200" data-video-task-poem-line>{line}</li>
+						{/each}
+					</ol>
+					{#if tableLines.length > TABLE_SHOWN}
+						<button
+							type="button"
+							class="tm-btn-ghost mt-1 !px-2 !py-0.5 !text-2xs"
+							on:click={() => (tableAll = !tableAll)}
+							data-video-task-poem-more>{tableAll ? '收起' : `展开全部 ${tableLines.length} 条`}</button
+						>
+					{/if}
+				</details>
+			{/if}
 			{#if samples.images.length}
 				<div class="vtr-thumbs" data-video-task-samples>
 					{#each samples.images as image, index (image.url)}
@@ -124,7 +149,18 @@
 					</div>
 				{/each}
 			{/if}
-			{#if !samples.images.length && !samples.paths.length}
+			{#if clips.length}
+				<div class="vtr-clips" data-video-task-sample-clips>
+					{#each clips as clip (clip.url)}
+						<figure class="min-w-0">
+							<!-- svelte-ignore a11y-media-has-caption -->
+							<video src={clip.url} controls preload="none" playsinline class="vtr-clip" title={clip.name} data-video-task-sample-clip={clip.url} />
+							<figcaption class="truncate text-2xs text-gray-500 dark:text-gray-400" title={clip.name}>{clip.name}</figcaption>
+						</figure>
+					{/each}
+				</div>
+			{/if}
+			{#if !samples.images.length && !samples.paths.length && !clips.length}
 				<p class="text-2xs text-gray-500 dark:text-gray-400">小样在对话里，打开对话看。</p>
 			{/if}
 		{/if}
@@ -242,6 +278,26 @@
 		width: 100%;
 		height: 100%;
 		object-fit: cover;
+	}
+	.vtr-table {
+		min-width: 0;
+		overflow-wrap: anywhere;
+	}
+	.vtr-table-all {
+		max-height: 16rem;
+		overflow-y: auto;
+	}
+	.vtr-clips {
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(min(100%, 10rem), 1fr));
+		gap: 0.5rem;
+	}
+	.vtr-clip {
+		display: block;
+		width: 100%;
+		max-height: 16rem;
+		border-radius: 0.6rem;
+		background: #000;
 	}
 	.vtr-thumb:focus-visible {
 		outline: 2px solid hsl(var(--tm-accent, 210 90% 55%));

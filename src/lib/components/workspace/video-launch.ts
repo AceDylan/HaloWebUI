@@ -13,6 +13,8 @@ type Flow = { writer?: string | null; reviewer?: string | null; approval?: strin
 
 export type VideoLaunchInput = {
 	mv: boolean;
+	/** 诗词: the MV is a poem read aloud (understood and aligned first, the table shown with the samples) */
+	poem?: boolean;
 	original?: boolean;
 	/** 视频剧本流程 (设置 → 界面 → 对话); null while unread: the default (gpt-chat writes) */
 	flow: Flow;
@@ -23,9 +25,11 @@ export type VideoLaunchInput = {
 	sample?: boolean;
 };
 
-export const videoLaunchNodes = ({ mv, original, flow, maker, place, sample = true }: VideoLaunchInput): PipeNode[] => {
+export const videoLaunchNodes = ({ mv, poem = false, original, flow, maker, place, sample = true }: VideoLaunchInput): PipeNode[] => {
 	const nodes: PipeNode[] = [];
-	if (mv) nodes.push({ key: 'brief', label: '歌和歌词', sub: '识别并对齐人声', state: 'pending' });
+	const reading = mv && poem;
+	if (reading) nodes.push({ key: 'brief', label: '诗和音频', sub: '读懂诗意，对齐人声', state: 'pending' });
+	else if (mv) nodes.push({ key: 'brief', label: '歌和歌词', sub: '识别并对齐人声', state: 'pending' });
 	else {
 		nodes.push({ key: 'brief', label: original ? '使用原稿' : '写需求', sub: '你写', state: 'pending' });
 		const reviewer = flowName(flow?.reviewer);
@@ -37,7 +41,7 @@ export const videoLaunchNodes = ({ mv, original, flow, maker, place, sample = tr
 		});
 		if (flow?.approval === 'user') nodes.push({ key: 'approve', label: '你拍板', icon: 'approve', state: 'pending' });
 	}
-	if (sample) nodes.push({ key: 'sample', label: '看小样', sub: '你确认画面', icon: 'approve', state: 'pending' });
+	if (sample) nodes.push({ key: 'sample', label: '看小样', sub: reading ? '你确认诗画对照和画面' : '你确认画面', icon: 'approve', state: 'pending' });
 	nodes.push({
 		key: 'make',
 		label: '制作',

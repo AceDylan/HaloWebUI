@@ -1088,3 +1088,54 @@ def test_a_chain_like_the_live_ones_reads_its_last_answer_round():
     _report(chat.id, "20261108-231805-b8dca6f8", "另一件事的报告", parent="r3", at=at + 50, key="c")
     task = video_tasks.get_task(user, chat.id)
     assert (task["messageId"], task["state"], task["waiting"]) == ("r2", "replied", None)
+
+
+POEM_SAMPLE = (
+    "✅ officlaude 运行完成\n\n画面小样（第 1 版）\n美术方向：水墨。\n\n"
+    "## 诗画对照\n\n| 诗句 | 意思 | 画面 | 动作 |\n|---|---|---|---|\n"
+    "| 床前明月光 | 月光照在床前 | 冷白月光铺地 | 窗纱轻摆 |\n| 疑是地上霜 | 以为是霜 | 地面泛霜色 | 光斑移动 |\n\n"
+    "## 关键画面\n![01-月夜](/api/v1/files/pm-1/content)\n\n"
+    "[03-动作.mp4](/api/v1/files/pm-clip/content)\n\n"
+    '<div><video src="/api/v1/files/pm-clip/content" controls preload="metadata" playsinline style="x"></video></div>\n\n'
+    "QUESTION: 小样可以吗？回「继续」就批量制作；要改的话直接写改哪里。"
+)
+
+
+def test_a_poem_sample_clip_is_a_sample_not_the_video_and_its_table_comes_with_it():
+    run, user = "20261217-150000-abababab", "vt-poem"
+    chat, at = _runner_task(user, run)
+    # a clip filed into the library before samples were kept out of it still does not finish the task
+    record_video(user, file_id="pm-clip", name="03-动作.mp4", size=10, content_type="video/mp4", chat_id=chat.id)
+    _report(chat.id, run, POEM_SAMPLE, parent="r1", at=at + 60, key="s1")
+    task = video_tasks.get_task(user, chat.id)
+    assert (task["state"], task["waiting"], task["samplePhase"]) == ("replied", "sample", "sample")
+    assert task["samples"]["videos"] == [{"url": "/api/v1/files/pm-clip/content", "name": "03-动作.mp4"}]
+    assert task["samples"]["images"] == [{"url": "/api/v1/files/pm-1/content", "name": "01-月夜"}]
+    assert task["samples"]["table"] == ("诗句｜意思｜画面｜动作\n床前明月光｜月光照在床前｜冷白月光铺地｜窗纱轻摆\n"
+                                        "疑是地上霜｜以为是霜｜地面泛霜色｜光斑移动")
+    assert task["question"].startswith("小样可以吗")
+    # confirmed: the next round's finished video is filed and finishes the task
+    rid = f"{run}-a1"
+    _answer_round(chat.id, "r2", parent="s1-r", at=at + 120,
+                  run={"dispatch": "officlaude", "runner_run_id": rid, "continued_from": run, "fast_dispatch": True})
+    assert video_tasks.get_task(user, chat.id)["state"] == "background"
+    record_video(user, file_id="pm-final", name="静夜思.mp4", size=99, content_type="video/mp4", chat_id=chat.id,
+                 created_at_ms=(at + 900) * 1000)
+    _report(chat.id, rid, "做好了。\n[静夜思.mp4](/api/v1/files/pm-final/content)", parent="r2", at=at + 900, key="d1")
+    done = video_tasks.get_task(user, chat.id)
+    assert done["state"] == "done" and done["now"].startswith("成片")
+    assert "pm-final" in [v["fileId"] for v in done["videos"]]
+
+
+def test_a_sample_without_a_table_or_clip_reads_as_before():
+    run = "20261217-150100-cdcdcdcd"
+    chat, at = _runner_task("vt-poem-none", run)
+    _report(chat.id, run, "画面小样（第 1 版）\n![01-角色](/api/v1/files/smp-x/content)\n\nQUESTION: 可以吗？",
+            parent="r1", at=at + 60, key="s1")
+    samples = video_tasks.get_task("vt-poem-none", chat.id)["samples"]
+    assert samples == {"paths": [], "images": [{"url": "/api/v1/files/smp-x/content", "name": "01-角色"}],
+                       "videos": [], "table": ""}
+    # a long table is bounded; Markdown headings after it are not part of it
+    long = "\n".join(f"| 第{i}句 | 意 | 画 | 动 |" for i in range(200))
+    table = video_tasks._poem_table(f"## 诗画对照\n{long}\n## 下一步\n不算")
+    assert table.count("\n") == video_tasks.POEM_TABLE_MAX_LINES - 1 and "不算" not in table

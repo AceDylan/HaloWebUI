@@ -12,6 +12,7 @@ import {
 	clockLabel,
 	fitVideoBrief,
 	isMp3Head,
+	MV_LYRICS_MAX,
 	musicFileProblem,
 	normalizeVideoSettings,
 	serializeVideoSettings,
@@ -180,14 +181,29 @@ describe('musicFileProblem', () => {
 		).toBe('');
 	});
 	it('refuses anything else', () => {
-		expect(musicFileProblem({ ...mp3, name: 'bgm.wav', type: 'audio/wav' })).toContain(
-			'只支持 MP3'
+		expect(musicFileProblem({ ...mp3, name: 'bgm.ogg', type: 'audio/ogg' })).toBe(
+			'音频只支持 MP3、M4A、WAV 文件'
 		);
-		expect(musicFileProblem({ ...mp3, type: 'video/mp4' })).toContain('只支持 MP3');
+		expect(musicFileProblem({ ...mp3, type: 'video/mp4' })).toContain('只支持 MP3、M4A、WAV');
+		expect(musicFileProblem({ ...mp3, name: 'bgm.m4a', type: 'audio/mpeg' })).toContain('只支持');
 		expect(musicFileProblem({ ...mp3, size: 0 })).toContain('空的');
 		expect(musicFileProblem({ ...mp3, size: 101 * 1024 * 1024 })).toContain('100 MB');
 		expect(musicFileProblem(mp3, new TextEncoder().encode('<html>'))).toContain('不是 MP3');
 		expect(isMp3Head(new Uint8Array([0x4d, 0x5a, 0x90]))).toBe(false);
+	});
+	it('takes M4A and WAV by their own types and first bytes, and refuses one in disguise', () => {
+		const m4aHead = new Uint8Array([0, 0, 0, 0x20, 0x66, 0x74, 0x79, 0x70, 0x4d, 0x34, 0x41, 0x20]);
+		const wavHead = new TextEncoder().encode('RIFF\u0024\u0000\u0000\u0000WAVE');
+		for (const type of ['audio/mp4', 'audio/x-m4a', 'audio/m4a', ''])
+			expect(musicFileProblem({ name: '朗诵.M4A', type, size: 9000 }, m4aHead)).toBe('');
+		for (const type of ['audio/wav', 'audio/x-wav', 'audio/vnd.wave', ''])
+			expect(musicFileProblem({ name: '朗诵.wav', type, size: 9000 }, wavHead)).toBe('');
+		// a renamed file: the name says one format, the bytes another
+		expect(musicFileProblem({ name: '假.m4a', type: 'audio/mp4', size: 9000 }, wavHead)).toBe('文件内容不是 M4A');
+		expect(musicFileProblem({ name: '假.wav', type: 'audio/wav', size: 9000 }, new Uint8Array([0x49, 0x44, 0x33, 4]))).toBe('文件内容不是 WAV');
+		expect(musicFileProblem({ name: '假.mp3', type: 'audio/mpeg', size: 9000 }, m4aHead)).toBe('文件内容不是 MP3');
+		expect(musicFileProblem({ name: '短.wav', type: 'audio/wav', size: 9000 }, new TextEncoder().encode('RIFF'))).toBe('文件内容不是 WAV');
+		expect(musicFileProblem({ name: '空.m4a', type: 'audio/mp4', size: 0 })).toBe('这个 M4A 是空的');
 	});
 	it('writes lengths as m:ss', () => {
 		expect(clockLabel(163.66)).toBe('2:43');
@@ -230,6 +246,8 @@ describe('normalizeVideoSettings', () => {
 			musicFit: 'full',
 			place: 'pc',
 			kind: 'normal',
+			// remembered before the song / poem choice existed: a song
+			mvContent: 'song',
 			// remembered before 画面小样 existed: shown first
 			sample: true
 		});
@@ -758,6 +776,84 @@ describe('画面小样 (2026-12-17)', () => {
 			const brief = fitVideoBrief({ ...base, place, idea: '幕'.repeat(3600), attachments, music: { name: 'a.mp3', seconds: 200 }, musicFit: 'full' }, 8000);
 			expect(brief.length).toBeLessThanOrEqual(8000);
 			expect(brief).toContain(LINE);
+		}
+	});
+});
+
+describe('诗词朗诵片 (MP3 做 MV → 诗词)', () => {
+	const base = { ...DEFAULT_VIDEO_SETTINGS, kind: 'mv' as const, idea: '' };
+	const reading = { name: '静夜思朗诵.mp3', seconds: 42 };
+	const poem = '静夜思 · 李白\n床前明月光，疑是地上霜。\n举头望明月，低头思故乡。';
+
+	it('remembers the choice; settings from before it make a song', () => {
+		expect(DEFAULT_VIDEO_SETTINGS.mvContent).toBe('song');
+		expect(normalizeVideoSettings({ kind: 'mv' }).mvContent).toBe('song');
+		expect(normalizeVideoSettings({ kind: 'mv', mvContent: 'opera' }).mvContent).toBe('song');
+		const saved = JSON.parse(serializeVideoSettings({ ...DEFAULT_VIDEO_SETTINGS, kind: 'normal', mvContent: 'poem' }));
+		expect(normalizeVideoSettings(saved)).toMatchObject({ kind: 'normal', mvContent: 'poem' });
+	});
+
+	it('leaves the song brief as it was', () => {
+		const song = { ...base, music: { name: '夏日回响.mp3', seconds: 160 }, lyrics: '海风吹过夏天的屋檐' };
+		const before = buildVideoBrief(song);
+		expect(buildVideoBrief({ ...song, mvContent: 'song' })).toBe(before);
+		expect(before).toContain('把这首歌做成动画 MV');
+		expect(before).not.toContain('诗');
+		expect(before).not.toContain('音频格式');
+		// only audio that is not an MP3 adds the copy for the tools that read MP3 only
+		const m4a = buildVideoBrief({ ...song, music: { name: '夏日回响.m4a', seconds: 160 } });
+		expect(m4a).toContain('- 音频格式：原文件是 M4A，先用 ffmpeg 转一份 mp3 副本给 JIZURA 等只认 mp3 的工具用；成片的声音仍取原文件');
+		expect(m4a.replace(/\n- 音频格式：[^\n]*/, '').replace(/夏日回响\.m4a/g, '夏日回响.mp3')).toBe(before);
+		const bgm = buildVideoBrief({ ...DEFAULT_VIDEO_SETTINGS, idea: '旅行回顾', music: { name: 'bgm.wav', seconds: 30 } });
+		expect(bgm).toContain('原文件是 WAV');
+	});
+
+	it('reads the poem first, moves every shot and shows the table with the samples', () => {
+		const brief = buildVideoBrief({ ...base, mvContent: 'poem', music: reading, lyrics: poem, idea: '水墨，清冷' });
+		expect(brief.startsWith('请制作一个视频（来自 HaloWebUI 视频工作台）。')).toBe(true);
+		for (const part of [
+			'把这段诗词朗诵做成动画短片（MP4）。\n水墨，清冷',
+			'它是成片唯一的声音，从 0 秒开始，成片和它一样长；不加旁白、不换声、不加配乐',
+			'以用户贴的为准（见下面「## 诗文」）；先和人声对齐出每句的起止时间',
+			'写「## 诗画对照」（每句一条：诗句｜意思｜画面｜动作）',
+			'不只画字面',
+			'每句 1–2 个镜头',
+			'不按副歌、鼓点切',
+			'不分屏、不用 JIZURA',
+			'每个镜头至少一个真实动作',
+			'技能「诗词朗诵片」的动作模板',
+			'书法大字逐笔写出',
+			'不用黑底条',
+			'2–3 张关键画面和动作最难的一个镜头约 3 秒的动画短片',
+			'画面小样：先给我看',
+			'## 诗文\n静夜思 · 李白',
+			'## 发布标准（舒缓）',
+			'按「诗词朗诵片」一节制作',
+			'抖音 9:16 安全区'
+		])
+			expect(brief).toContain(part);
+		// the only 歌词 left is the skill section that aligns any voice: 「歌词识别与对齐」
+		expect(brief.replace(/「歌词识别与对齐」/g, '')).not.toContain('歌词');
+		for (const part of ['鼓点切镜', '分屏统一', '0.5 秒钩人', '评论/收藏', '旁白写足', '快节奏饱满', 'vstack', '音频格式'])
+			expect(brief).not.toContain(part);
+		const unread = buildVideoBrief({ ...base, mvContent: 'poem', music: { name: '将进酒.wav', seconds: 90 }, lyrics: '', sample: false, place: 'server' });
+		expect(unread).toContain('拿不准的字不要猜，列出来交给用户确认');
+		expect(unread).toContain('原文件是 WAV，先用 ffmpeg 转一份 mp3 副本给只认 mp3 的工具用；成片的声音仍取原文件');
+		expect(unread).toContain('诗画对照：不停下等确认，写好后放进交付说明');
+		expect(unread).not.toContain('画面小样');
+		expect(unread).not.toContain('pc-video');
+		expect(unread).toContain('MEDIA:');
+	});
+
+	it('fits a whole poem and many attachments in a handoff, as a song does', () => {
+		const attachments = Array.from({ length: 12 }, (_, i) => ({ name: `参考画-${i}-${'很长的名字'.repeat(10)}.png`, kind: 'image' as const }));
+		for (const place of ['pc', 'server'] as const) {
+			const opts = { ...base, place, music: { name: `${'朗'.repeat(80)}.m4a`, seconds: 3000 }, lyrics: '诗'.repeat(MV_LYRICS_MAX + 500), attachments, idea: '意'.repeat(400) };
+			const poemBrief = fitVideoBrief({ ...opts, mvContent: 'poem' }, 8000);
+			expect(poemBrief.length).toBeLessThanOrEqual(8000);
+			expect(poemBrief).toContain('诗'.repeat(MV_LYRICS_MAX));
+			expect(poemBrief).toContain('按「诗词朗诵片」一节制作');
+			expect(poemBrief.length).toBeLessThanOrEqual(fitVideoBrief({ ...opts, mvContent: 'song' }, 8000).length);
 		}
 	});
 });

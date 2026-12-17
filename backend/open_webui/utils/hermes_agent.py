@@ -2167,7 +2167,8 @@ def _store_generated_file(request, user, metadata, name: str, data, content_type
     """Save what hermes produced (bytes, or a file object at offset 0) as one of the
     user's files; returns its URL. A video also goes into the user's video library
     (``metadata["media_origin"]``: "runner" for a runner's report, ``metadata["video_run"]``:
-    which run made it)."""
+    which run made it) — unless it is one of the 画面小样 a reply shows before the batch
+    (``metadata["media_sample"]``, video_library.sample_aware): that stays in the chat only."""
     import io
     import uuid
 
@@ -2178,10 +2179,11 @@ def _store_generated_file(request, user, metadata, name: str, data, content_type
     file_id = str(uuid.uuid4())
     stream = data if hasattr(data, "read") else io.BytesIO(data)
     is_video = media_kind(content_type, name) == "video"
+    sample = bool(metadata.get("media_sample"))
     origin = metadata.get("media_origin") or "hermes"
     run = metadata.get("video_run") or {}
     digesting = None
-    if is_video and not (origin == "runner" and run.get("_artifact_key")):
+    if is_video and not sample and not (origin == "runner" and run.get("_artifact_key")):
         from open_webui.utils.video_library import DigestingUpload
 
         digesting = DigestingUpload(stream)
@@ -2200,11 +2202,12 @@ def _store_generated_file(request, user, metadata, name: str, data, content_type
                     "source": "hermes-agent",
                     "chat_id": metadata.get("chat_id"),
                     "origin": origin,
+                    **({"sample": True} if sample else {}),
                 },
             },
         ),
     )
-    if is_video:
+    if is_video and not sample:
         from open_webui.utils import video_cover
         from open_webui.utils.video_library import record_video
 
@@ -2234,6 +2237,10 @@ def _store_data_url_files(request, user, metadata, text: str) -> str:
     import base64
     import binascii
 
+    from open_webui.utils.video_library import sample_aware
+
+    metadata = sample_aware(metadata, text)
+
     def _repl(match):
         label = match.group(1).strip()
         header, _, payload = match.group(2).partition(",")
@@ -2258,6 +2265,9 @@ async def _store_media_tags(request, user, metadata, text: str, base_url, header
     them in place; see hermes_media."""
     if not has_media(text) or not base_url:
         return text
+    from open_webui.utils.video_library import sample_aware
+
+    metadata = sample_aware(metadata, text)
 
     def _store(name, handle, content_type):
         return _store_generated_file(request, user, metadata, name, handle, content_type)

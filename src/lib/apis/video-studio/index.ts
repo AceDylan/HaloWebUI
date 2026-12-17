@@ -181,7 +181,14 @@ export type VideoTask = {
 	/** The QUESTION the round ended with (shortened). */
 	question?: string;
 	/** The 画面小样 shown: Windows paths on the home PC (opened there), or pictures here. */
-	samples?: { paths: string[]; images: { url: string; name: string }[] };
+	samples?: {
+		paths: string[];
+		images: { url: string; name: string }[];
+		/** short sample clips (a poem's hardest motion) made on the server */
+		videos?: { url: string; name: string }[];
+		/** a poem's 「## 诗画对照」, plain lines ('' / absent: none) */
+		table?: string;
+	};
 	/** The task shows 画面小样 first: sample (before the go-ahead) or batch (after it); null: no samples. */
 	samplePhase?: 'sample' | 'batch' | null;
 };

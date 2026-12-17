@@ -29,6 +29,7 @@ from sqlalchemy.exc import IntegrityError
 
 from open_webui.models.chats import ChatForm, Chats
 from open_webui.models.video_task_receipts import VideoTaskReceipt, mark_ready, read_receipt
+from open_webui.utils.video_library import is_sample_round
 
 log = logging.getLogger(__name__)
 
@@ -342,6 +343,18 @@ _PC_SAMPLE_DIR_RE = re.compile(r"[A-Za-z]:\\HermesWork\\视频\\小样\\[^\s`'\"
 # 画面小样 made on the server come back as MEDIA images, which reach the chat as our own files
 _IMAGE_RE = re.compile(r"!\[([^\]\n]*)\]\((/api/v1/files/([A-Za-z0-9_-]{1,128})/content)\)")
 _FILE_REF_RE = re.compile(r"/api/v1/files/([A-Za-z0-9_-]{1,128})/content")
+# … and a short sample clip (a poem's hardest motion) as a video player (hermes_media.media_markdown)
+_VIDEO_TAG_RE = re.compile(r"<video\b[^>]*?\ssrc=\"(/api/v1/files/[A-Za-z0-9_-]{1,128}/content)\"")
+_LINK_RE = re.compile(r"(?<!!)\[([^\]\n]*)\]\((/api/v1/files/[A-Za-z0-9_-]{1,128}/content)\)")
+SAMPLE_VIDEOS_MAX = 3
+# A poem's 「## 诗画对照」 (src/lib/utils/video-brief.ts POEM_TABLE): one line per verse, shown as
+# plain text above the samples; up to the next heading, rule or QUESTION.
+POEM_TABLE = "诗画对照"
+_POEM_TABLE_RE = re.compile(r"^[ \t]{0,3}#{1,6}[ \t]*" + POEM_TABLE + r"[ \t#]*$", re.MULTILINE)
+_TABLE_END_RE = re.compile(r"^[ \t]{0,3}(?:#{1,6}[ \t]|-{3,}[ \t]*$|(?:\*\*)?QUESTION(?:\*\*)?[ \t]*[:：])", re.MULTILINE)
+_TABLE_RULE_RE = re.compile(r"^\|?[\s:|-]*-[\s:|-]*\|?$")
+POEM_TABLE_MAX_LINES = 80
+POEM_TABLE_MAX_CHARS = 6000
 SAMPLES_MAX = 12
 SAMPLE_WORD = "画面小样"
 QUESTION_MAX_CHARS = 1500
@@ -360,8 +373,29 @@ def _pc_videos(*texts) -> list[str]:
     return found[:PC_VIDEOS_MAX]
 
 
+def _poem_table(text: str) -> str:
+    """The round's 「## 诗画对照」 as plain lines (a Markdown table's pipes become 「｜」, its rule
+    row dropped); '' when it has none."""
+    found = _POEM_TABLE_RE.search(text)
+    if not found:
+        return ""
+    body = text[found.end():]
+    end = _TABLE_END_RE.search(body)
+    lines = []
+    for line in (body[: end.start()] if end else body).splitlines():
+        line = line.strip()
+        if not line or _TABLE_RULE_RE.fullmatch(line):
+            continue
+        if line.startswith("|"):
+            line = "｜".join(cell.strip() for cell in line.strip("|").split("|"))
+        lines.append(line[:300])
+    table = "\n".join(lines[:POEM_TABLE_MAX_LINES])
+    return table[:POEM_TABLE_MAX_CHARS]
+
+
 def _samples(text: str) -> dict:
-    """The 画面小样 a round shows: Windows paths on the home PC, or our own pictures."""
+    """The 画面小样 a round shows: Windows paths on the home PC, or our own pictures and short
+    clips, and a poem's 诗画对照."""
     text = str(text or "")
     paths: list[str] = []
     for path in _PC_SAMPLE_RE.findall(text) or _PC_SAMPLE_DIR_RE.findall(text):
@@ -373,7 +407,14 @@ def _samples(text: str) -> dict:
         if url not in seen:
             seen.add(url)
             images.append({"url": url, "name": _clip(name, 80) or "小样"})
-    return {"paths": paths[:SAMPLES_MAX], "images": images[:SAMPLES_MAX]}
+    names = {url: name for name, url in _LINK_RE.findall(text)}
+    videos = []
+    for url in _VIDEO_TAG_RE.findall(text):
+        if url not in seen:
+            seen.add(url)
+            videos.append({"url": url, "name": _clip(names.get(url, ""), 80) or "小样短片"})
+    return {"paths": paths[:SAMPLES_MAX], "images": images[:SAMPLES_MAX], "videos": videos[:SAMPLE_VIDEOS_MAX],
+            "table": _poem_table(text)}
 
 
 def _question(text: str) -> str:
@@ -491,6 +532,11 @@ def _round(meta: dict, messages: dict, reply: dict, made: list[dict], first: boo
     if not first:
         linked = set(_FILE_REF_RE.findall(text))
         fresh = [v for v in made if v in fresh or v.get("fileId") in linked]
+    if is_sample_round(text):
+        # a clip the 画面小样 showed is not the finished video (one filed before samples were
+        # kept out of the library, utils/video_library.sample_aware)
+        shown = set(_FILE_REF_RE.findall(text))
+        fresh = [v for v in fresh if v.get("fileId") not in shown]
     return {"reply": reply, "run": run, "runner": runner, "runId": run_id, "launched": launched,
             "report": report, "text": text, "made": fresh, "pc": _pc_videos((report or {}).get("content"),
                                                                              reply.get("content"))}
@@ -589,7 +635,7 @@ def task_of(chat, user_id: str, videos: Optional[dict[str, list[dict]]] = None) 
         # replied: what it waits for — sample (画面小样 to look at), question (a QUESTION), or None
         "waiting": None,
         "question": "",
-        "samples": {"paths": [], "images": []},
+        "samples": {"paths": [], "images": [], "videos": [], "table": ""},
         # the task shows 画面小样 before the batch: sample (before the go-ahead), batch (after it)
         "samplePhase": None,
     }
@@ -656,7 +702,7 @@ def task_of(chat, user_id: str, videos: Optional[dict[str, list[dict]]] = None) 
         question = _question(said)
         samples = _samples(said)
         task.update(state="replied", question=question)
-        if samples["paths"] or (SAMPLE_WORD in str(said or "") and (question or samples["images"])):
+        if samples["paths"] or (SAMPLE_WORD in str(said or "") and (question or samples["images"] or samples["videos"])):
             task.update(waiting="sample", samples=samples, samplePhase="sample",
                         now="画面小样做好了：看看画面，满意就按这个做，或写下修改意见")
         elif question:

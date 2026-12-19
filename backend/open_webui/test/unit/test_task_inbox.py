@@ -387,6 +387,57 @@ def test_task_inbox_excludes_superseded_question_chains_stale_running_and_format
     assert ended_by_id["answer:ans-1"]["summary"] == "🔍 AI模型专家"
 
 
+def test_web_question_follows_its_chat_not_the_stale_runner_status(monkeypatch):
+    """A question asked in a HaloWebUI chat is the chat's: once the chat is deleted, or its own
+    item (a finished video task) already speaks for it, the runner's last "question" is not 等我处理."""
+    now = time.time()
+
+    monkeypatch.setattr(hermes_agent, "list_active_runs", lambda uid: [])
+    monkeypatch.setattr(hermes_runner_progress, "list_runner_progress", lambda uid, now=None: [])
+    monkeypatch.setattr(work_activity, "list_work", lambda uid, skip: [])
+    monkeypatch.setattr(hermes_unread, "list_unread_chat_ids", lambda uid, limit=30: [])
+    monkeypatch.setattr(agent_teams.AgentTeams, "list_for_user", lambda uid, limit=25: [])
+    monkeypatch.setattr(video_tasks, "task_page", lambda *a, **kw: {"next": None, "items": [
+        {"chatId": "c-video-done", "title": "成片", "state": "done", "now": "成片已就绪",
+         "startedAt": int(now - 900), "endedAt": int(now - 800)},
+    ]})
+    monkeypatch.setattr(Chats, "page_chats_with_meta_key", lambda *a, **k: ([], False))
+    monkeypatch.setattr(auto_routes.AutoRoutes, "page", lambda *a, **k: [])
+    monkeypatch.setattr(task_inbox, "_load_dismissed", lambda uid, now: {})
+    asked: list = []
+
+    def existing(ids, uid):
+        asked.append(sorted(ids))
+        return {i for i in ids if i in {"c-live", "c-video-done"}}
+
+    monkeypatch.setattr(Chats, "get_existing_chat_ids_by_user_id", existing)
+
+    async def fake_list_sessions(req, user, *, source, limit=12, offset=0):
+        return {"sessions": []}
+
+    def question(rid, origin, chat):
+        return {"run_id": rid, "agent": "offiagy", "status": "question", "origin": origin,
+                "origin_session_id": chat, "title": rid, "started_at": now - 700, "ended_at": now - 600}
+
+    async def fake_runner_stats(req, user, days=7):
+        return {"days": days, "runs": [
+            question("deleted", "api_server", "c-deleted"),
+            question("video", "api_server", "c-video-done"),
+            question("live", "api_server", "c-live"),
+            question("tg", "telegram", "tg-session"),
+        ]}
+
+    monkeypatch.setattr(hermes_sessions, "list_sessions", fake_list_sessions)
+    monkeypatch.setattr(hermes_jobs, "runner_stats", fake_runner_stats)
+
+    result = asyncio.run(task_inbox.get_task_inbox(SimpleNamespace(), SimpleNamespace(id="u1", role="admin"), days=7))
+
+    assert sorted(i["id"] for i in result["attention"]) == ["runner-stat:live", "runner-stat:tg"]
+    assert [i["id"] for i in result["ended"]] == ["video:c-video-done"]
+    # the chat the video item already shows is not looked up again
+    assert asked == [["c-deleted", "c-live"]]
+
+
 def test_remove_inbox_item_stops_local_work_and_persists_dismissal(monkeypatch):
     now = time.time()
     stored_info: dict = {}

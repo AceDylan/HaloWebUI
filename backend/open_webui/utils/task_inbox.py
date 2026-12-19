@@ -807,6 +807,21 @@ async def _collect_upstream_hermes(
         if parent:
             superseded_ids.add(parent)
 
+    # A question from a HaloWebUI chat (origin_session_id is that chat's id) belongs to the chat:
+    # the chat's own item (video task …) already says whether it still waits, and a deleted chat
+    # means the task was dropped. Only a live chat nobody else shows keeps the question here.
+    asked_chats = {
+        str(r.get("origin_session_id") or "").strip()
+        for r in runner_runs
+        if str(r.get("origin") or "").strip().lower() == "api_server"
+        and str(r.get("status") or "").lower() == "question"
+    } - {""} - seen_chat_ids
+    live_chats = set()
+    if asked_chats:
+        from open_webui.models.chats import Chats
+
+        live_chats = await asyncio.to_thread(Chats.get_existing_chat_ids_by_user_id, list(asked_chats), user.id)
+
     # Cross-channel runner runs (Telegram / QQ / CLI / web questions)
     for r in runner_runs:
         rid = str(r.get("run_id") or "").strip()
@@ -829,6 +844,9 @@ async def _collect_upstream_hermes(
         reports_liveness = "progress" in r
 
         if status == "question":
+            asked_in = str(r.get("origin_session_id") or "").strip()
+            if str(r.get("origin") or "").strip().lower() == "api_server" and asked_in and asked_in not in live_chats:
+                continue
             attention.append({
                 "id": f"runner-stat:{rid}",
                 "bucket": "attention",

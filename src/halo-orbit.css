@@ -21,9 +21,9 @@
 .halo-orbit {
 	/* glass, plates and ink (dark); the light theme swaps these below */
 	--orbit-glass: radial-gradient(circle at 50% 32%, color-mix(in oklab, var(--a1) 26%, #0b1226) 0%, #060a18 72%);
-	--orbit-plate: rgb(6 10 24 / 0.62);
+	--orbit-plate: rgb(6 10 24 / 0.78);
 	--orbit-ink: #e9f6ff;
-	--orbit-sub: rgb(203 213 245 / 0.72);
+	--orbit-sub: rgb(203 213 245 / 0.9);
 	position: relative;
 	width: 100%;
 	max-width: 64rem;
@@ -42,9 +42,14 @@
 }
 html:not(.dark) .halo-orbit {
 	--orbit-glass: radial-gradient(circle at 50% 30%, #ffffff 0%, color-mix(in oklab, var(--a1) 14%, #eef3ff) 78%);
-	--orbit-plate: rgb(255 255 255 / 0.78);
+	--orbit-plate: rgb(255 255 255 / 0.9);
 	--orbit-ink: #0b1226;
-	--orbit-sub: rgb(51 65 85 / 0.8);
+	--orbit-sub: rgb(51 65 85);
+}
+
+html.halo-hc .halo-orbit {
+	--orbit-plate: var(--surface-overlay);
+	--orbit-sub: var(--orbit-ink);
 }
 
 /* ---------------------------------------------------------------- colour families
@@ -967,11 +972,11 @@ html:not(.dark) .halo-orbit__badge {
 	flex-direction: column;
 	align-items: center;
 	justify-content: center;
-	gap: calc(2px * var(--unit));
+	gap: 1px;
 	width: var(--label-width);
 	height: var(--label-height);
 	box-sizing: border-box;
-	padding: calc(2px * var(--unit)) calc(5px * var(--unit));
+	padding: 0 calc(4px * var(--unit));
 	border-radius: 0.4375rem;
 	border: 1px solid color-mix(in oklab, var(--a1) 28%, transparent);
 	background: var(--orbit-plate);
@@ -981,7 +986,6 @@ html:not(.dark) .halo-orbit__badge {
 	transform: translateX(-50%);
 	text-align: center;
 	white-space: nowrap;
-	opacity: 0.88;
 	transition:
 		border-color 240ms ease,
 		box-shadow 240ms ease,
@@ -1007,7 +1011,6 @@ html:not(.dark) .halo-orbit__badge {
 	box-shadow:
 		0 0 0 1px color-mix(in oklab, var(--a1) 22%, transparent),
 		0 0 22px -6px var(--a1);
-	opacity: 1;
 }
 .halo-orbit__name {
 	display: block;
@@ -1051,11 +1054,14 @@ html:not(.dark) .halo-orbit__badge {
 	background: color-mix(in oklab, var(--scifi-cyan) 10%, transparent);
 	box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--scifi-cyan) 30%, transparent);
 }
-.halo-orbit.is-compact .halo-orbit__tag {
-	padding-block: calc(1px * var(--unit));
+/* Size the two rows from the actual plate height, which already accounts for
+   the available space. Keep the core caption independent of the ring density. */
+.halo-orbit__tag .halo-orbit__name {
+	font-size: min(12px, calc(var(--label-height) * 0.43));
+	line-height: 1.1;
 }
-.halo-orbit.is-compact .halo-orbit__name {
-	font-size: calc(10px * var(--unit));
+.halo-orbit__tag .halo-orbit__meta {
+	font-size: min(10px, calc(var(--label-height) * 0.36));
 }
 .halo-orbit.is-compact .halo-orbit__core-tag .halo-orbit__name {
 	font-size: calc(12px * var(--unit));
@@ -1063,7 +1069,7 @@ html:not(.dark) .halo-orbit__badge {
 .halo-orbit.is-compact .halo-orbit__seat .halo-orbit__conn {
 	display: none;
 }
-.halo-orbit.is-compact .halo-orbit__meta {
+.halo-orbit.is-compact .halo-orbit__core-tag .halo-orbit__meta {
 	font-size: calc(9px * var(--unit));
 }
 .halo-orbit.is-compact .halo-orbit__float::before {
@@ -1075,10 +1081,7 @@ html:not(.dark) .halo-orbit__badge {
 	display: none;
 }
 .halo-orbit.is-dense .halo-orbit__seat .halo-orbit__name {
-	font-size: max(8.5px, calc(12px * var(--unit)));
-}
-.halo-orbit.is-dense.is-compact .halo-orbit__seat .halo-orbit__name {
-	font-size: max(8.5px, calc(10px * var(--unit)));
+	font-size: clamp(8.5px, calc(var(--label-height) * 0.68), 11px);
 }
 /* ---------------------------------------------------------------- phones
    On touch screens, in narrow windows and with reduced motion the orbit holds still: the

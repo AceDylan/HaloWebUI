@@ -243,6 +243,12 @@ html.halo-scifi.dark
 html.halo-scifi.dark :is(.halo-page-title, .halo-settings-title, .halo-subpage-title) {
 	filter: drop-shadow(0 0 14px rgb(var(--halo-cyan-neon-rgb) / 0.22));
 }
+/* Keep the entrance running if a title mounts at rest. Only the second
+   animation, the continuous colour sweep, should wait for input. */
+html.halo-scifi.dark.halo-motion-rest
+	:is(.halo-greeting, .halo-mode-title, .halo-page-title, .halo-settings-title, .halo-subpage-title) {
+	animation-play-state: running, paused;
+}
 @keyframes cine-holo-flow {
 	to {
 		background-position: 100% 0;

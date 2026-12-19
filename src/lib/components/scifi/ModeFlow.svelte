@@ -98,6 +98,9 @@
 		animation: halo-flow-signal calc(var(--n) * 0.9s) ease-in-out infinite;
 		animation-delay: calc(var(--i) * 0.9s);
 	}
+	:global(html.halo-motion-rest) .halo-flow__step::before {
+		animation-play-state: paused;
+	}
 	@keyframes halo-flow-signal {
 		0%,
 		40%,

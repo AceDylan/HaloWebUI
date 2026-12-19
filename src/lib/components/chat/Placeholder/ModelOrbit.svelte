@@ -138,6 +138,7 @@
 	let flying = false;
 	let swapVersion = 0;
 	const flights = new Set<Animation>();
+	let updateRotation: ((active: boolean) => void) | undefined;
 
 	onMount(() => {
 		const media = window.matchMedia?.('(prefers-reduced-motion: reduce)');
@@ -146,27 +147,25 @@
 		let raf = 0;
 		let last: number | null = null;
 		const advance = (now: number) => {
-			if (hovered || hot || flying || $motionRest || !w || !h) {
-				last = null;
-			} else if (last === null) {
+			if (last === null) {
 				last = now;
 			} else if (now - last >= TURN_STEP_MS) {
-				// Discard hidden-tab time rather than catching up on a suspended orbit.
-				spin = (spin + Math.min(50, Math.max(0, now - last)) * 360 / 90000) % 360;
+				spin = (spin + Math.min(50, now - last) * 360 / 90000) % 360;
 				last = now;
 			}
 			raf = requestAnimationFrame(advance);
 		};
-		// No frame loop at all while the ring stands.
-		const loop = () => {
-			if (still) {
-				cancelAnimationFrame(raf);
+		// A stationary orbit doesn't need a frame callback to check if it can move.
+		updateRotation = (active) => {
+			if (!active || still || document.hidden) {
+				if (raf) cancelAnimationFrame(raf);
 				raf = 0;
 				last = null;
 			} else if (!raf) {
 				raf = requestAnimationFrame(advance);
 			}
 		};
+		const sync = () => updateRotation?.(canTurn);
 		const motionChanged = () => {
 			reduce = !!media?.matches;
 			still = reduce || !!stillMedia?.matches;
@@ -174,13 +173,15 @@
 				spin = 0;
 				flights.forEach((run) => run.cancel());
 			}
-			loop();
+			sync();
 		};
 		motionChanged();
+		document.addEventListener('visibilitychange', sync);
 		media?.addEventListener('change', motionChanged);
 		if (stillMedia !== media) stillMedia?.addEventListener('change', motionChanged);
 		return () => {
 			cancelAnimationFrame(raf);
+			document.removeEventListener('visibilitychange', sync);
 			media?.removeEventListener('change', motionChanged);
 			if (stillMedia !== media) stillMedia?.removeEventListener('change', motionChanged);
 			swapVersion += 1;
@@ -261,7 +262,9 @@
 	// Only ring nodes light up: the core has no link.
 	let hovered = '';
 	let focused = '';
-	$: hot = [hovered, focused].find((id) => id && id !== seating.core) ?? '';
+	$: hot = [hovered, focused].find((id) => id && id !== seating.core && byId.has(id)) ?? '';
+	$: canTurn = !!(w && h && seating.ring.length) && !byId.has(hovered) && !hot && !flying && !$motionRest;
+	$: updateRotation?.(canTurn);
 
 	const pick = (id: string) => {
 		if (id !== selectedId) onSelect(id);

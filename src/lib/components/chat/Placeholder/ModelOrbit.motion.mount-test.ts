@@ -140,10 +140,12 @@ describe('ModelOrbit motion', () => {
 		await advance();
 		const paused = position();
 		await event('hermes-agent', 'pointerenter');
+		expect(frames.size).toBe(0);
 		await advance(5000);
 		expect(position()).toBe(paused);
 		await event('gpt-chat', 'focus');
 		await event('hermes-agent', 'pointerleave');
+		expect(frames.size).toBe(0);
 		await advance(5000);
 		expect(position()).toBe(paused);
 		await event('gpt-chat', 'blur');
@@ -157,6 +159,38 @@ describe('ModelOrbit motion', () => {
 		await advance();
 		await advance();
 		expect(position()).not.toBe(moving);
+	});
+
+	it('leaves no pending frame during idle or while hidden, then resumes in place', async () => {
+		vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+		const visibility = (hidden: boolean) => {
+			Object.defineProperty(document, 'hidden', { configurable: true, value: hidden });
+			document.dispatchEvent(new Event('visibilitychange'));
+		};
+		try {
+			await mount();
+			await advance();
+			await advance();
+			const paused = position();
+			vi.advanceTimersByTime(65_000);
+			await flush();
+			expect(frames.size).toBe(0);
+			visibility(true);
+			window.dispatchEvent(new Event('pointerdown'));
+			await flush();
+			expect(frames.size).toBe(0);
+			visibility(false);
+			expect(frames.size).toBe(1);
+			await advance(90_000);
+			expect(position()).toBe(paused);
+			await advance();
+			expect(position()).not.toBe(paused);
+		} finally {
+			Reflect.deleteProperty(document, 'hidden');
+			app.$destroy();
+			app = null;
+			vi.useRealTimers();
+		}
 	});
 
 	it('freezes the rotated seats until both exchange flights finish', async () => {
@@ -292,6 +326,7 @@ describe('ModelOrbit motion', () => {
 		await advance(5000);
 		expect(position()).toBe(initial);
 		expect(target.querySelector('.is-measured')).toBeFalsy();
+		expect(frames.size).toBe(0);
 		expect(mediaListeners.size).toBe(1);
 		app.$destroy();
 		app = null;

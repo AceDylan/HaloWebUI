@@ -24,12 +24,12 @@
 		if (!ctx) return;
 		const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
 		const fine = window.matchMedia('(pointer: fine) and (min-width: 768px)');
-		const phone = !fine.matches;
+		let phone = !fine.matches;
 		const TINTS = ['#ffffff', '#bfe9ff', '#9fd8ff', '#d7c8ff', '#ffe6c4'];
 
 		type Star = { x: number; y: number; z: number; pz: number; tint: string; ph: number; flare: boolean };
 		type Meteor = { x: number; y: number; vx: number; vy: number; age: number; life: number };
-		let stars: Star[] = [];
+		const stars: Star[] = [];
 		let meteors: Meteor[] = [];
 		let nextMeteor = 0;
 		let w = 0,
@@ -39,22 +39,41 @@
 			last = 0,
 			warpFrom = 0,
 			warpUntil = 0,
-			skip = false,
 			resting = false;
 		let px = 0,
 			py = 0,
 			tx = 0,
 			ty = 0;
 
-		const spawn = (far = false): Star => ({
-			x: (Math.random() * 2 - 1) * 1.2,
-			y: (Math.random() * 2 - 1) * 1.2,
-			z: far ? 1 : 0.15 + Math.random() * 0.85,
-			pz: 1,
-			tint: TINTS[(Math.random() * TINTS.length) | 0],
-			ph: Math.random() * Math.PI * 2,
-			flare: Math.random() < 0.035
-		});
+		// Seed inside the visible frustum at each depth. A still first frame never gets
+		// a second chance to replace off-screen stars. Bias the sky towards distant lights.
+		const spawn = (far = false): Star => {
+			const z = far ? 1 : 1 - 0.85 * Math.random() ** 2;
+			return {
+				x: (Math.random() - 0.5) * z,
+				y: (Math.random() - 0.5) * z,
+				z,
+				pz: z,
+				tint: TINTS[(Math.random() * TINTS.length) | 0],
+				ph: Math.random() * Math.PI * 2,
+				flare: Math.random() < 0.035
+			};
+		};
+
+		const root = document.documentElement;
+		let isDark = tone === 'dark' || root.classList.contains('dark');
+		let accent: string | null = null;
+		let glow = '94 231 255';
+		let core = '224 251 255';
+		let ink = '#3b4a7a';
+		const readPalette = () => {
+			accent = root.getAttribute('data-halo-accent');
+			const style = getComputedStyle(root);
+			glow = style.getPropertyValue('--halo-cyan-neon-rgb').trim() || '94 231 255';
+			core = style.getPropertyValue('--halo-cyan-50-rgb').trim() || '224 251 255';
+			const deep = style.getPropertyValue('--halo-cyan-800-rgb').trim();
+			ink = accent && deep ? `rgb(${deep})` : '#3b4a7a';
+		};
 
 		// a meteor enters from the top or a side and crosses about a third of the view
 		const launch = (): Meteor => {
@@ -71,24 +90,32 @@
 			};
 		};
 
-		// Giving a canvas a new size wipes it. On a phone the address bar sliding in and out
-		// changes the height all the time, and every wipe showed as the stars blinking off for a
-		// frame or two (the loop only draws every other frame there). So on a phone the canvas
-		// only grows — a shorter view leaves its bottom rows under the clip of the layer it sits
-		// in — and whenever it is resized it is drawn again at once.
-		const host = (canvas.parentElement ?? canvas) as HTMLElement;
+		// Retain extra height while mobile browser chrome slides. A width change
+		// (folding, rotating, resizing a pane) starts a fresh buffer at the new size.
+		const host = canvas.parentElement ?? canvas;
 		let bw = 0,
 			bh = 0;
 		const resize = () => {
-			w = host.clientWidth;
-			h = host.clientHeight;
-			const nextW = phone ? Math.max(bw, w) : w;
-			const nextH = phone ? Math.max(bh, h) : h;
-			const changed = nextW !== bw || nextH !== bh;
+			const wasPhone = phone;
+			phone = !fine.matches;
+			if (!wasPhone && phone) px = py = tx = ty = 0;
+			const width = host.clientWidth;
+			const height = host.clientHeight;
+			const nextRatio = Math.min(window.devicePixelRatio || 1, phone ? 1.5 : 2);
+			if (wasPhone === phone && width === w && height === h && ratio === nextRatio) return;
+			w = width;
+			h = height;
+			if (!w || !h) {
+				stop();
+				return;
+			}
+			const keepHeight = phone && w === bw && h >= bh * 0.7;
+			const nextH = keepHeight ? Math.max(bh, h) : h;
+			const changed = w !== bw || nextH !== bh || nextRatio !== ratio;
 			if (changed) {
-				bw = nextW;
+				bw = w;
 				bh = nextH;
-				ratio = Math.min(window.devicePixelRatio || 1, phone ? 1.5 : 2);
+				ratio = nextRatio;
 				canvas.style.width = `${bw}px`;
 				canvas.style.height = `${bh}px`;
 				canvas.width = Math.max(1, Math.round(bw * ratio));
@@ -98,21 +125,19 @@
 			const n = Math.round(Math.min(phone ? 130 : 320, Math.max(70, (w * h) / 4300)));
 			while (stars.length < n) stars.push(spawn());
 			stars.length = n;
-			// draw now: the loop's next frame may be one it skips
-			if (changed || !frame) draw(performance.now(), 0);
+			// Canvas allocation clears every pixel. Paint immediately, even in still mode.
+			// When just the browser chrome moves the regular loop can handle the resize.
+			if (!frame || changed) draw(performance.now(), 0);
+			start();
 		};
 
-		const dark = () => tone === 'dark' || document.documentElement.classList.contains('dark');
-
 		const draw = (now: number, dt: number) => {
-			const warp = now < warpUntil;
+			const warp = now >= warpFrom && now < warpUntil && dt > 0;
 			// the jump eases in and out instead of switching on and off
 			const k = warp ? Math.sin(Math.PI * Math.min(1, (now - warpFrom) / (warpUntil - warpFrom))) : 0;
 			const speed = 0.035 + 1.6 * k;
 			const cx = w / 2 + px,
 				cy = h / 2 + py;
-			const scale = Math.max(w, h) * 0.55;
-			const isDark = dark();
 			ctx.clearRect(0, 0, bw, bh);
 			ctx.lineCap = 'round';
 			for (const s of stars) {
@@ -123,8 +148,8 @@
 					s.pz = s.z;
 					continue;
 				}
-				const x = cx + (s.x / s.z) * scale,
-					y = cy + (s.y / s.z) * scale;
+				const x = cx + (s.x / s.z) * w,
+					y = cy + (s.y / s.z) * h;
 				if (x < -20 || x > w + 20 || y < -20 || y > h + 20) {
 					Object.assign(s, spawn(true));
 					s.pz = s.z;
@@ -148,10 +173,10 @@
 				const alpha = Math.min(1, (0.15 + near * 0.95) * twinkle) * intensity;
 				const size = 0.35 + near * near * (phone ? 1.6 : 2.1);
 				ctx.globalAlpha = isDark ? alpha : alpha * 0.32;
-				const color = isDark ? s.tint : '#3b4a7a';
+				const color = isDark ? s.tint : ink;
 				if (warp) {
-					const ox = cx + (s.x / s.pz) * scale,
-						oy = cy + (s.y / s.pz) * scale;
+					const ox = cx + (s.x / s.pz) * w,
+						oy = cy + (s.y / s.pz) * h;
 					ctx.strokeStyle = color;
 					ctx.lineWidth = size;
 					ctx.beginPath();
@@ -169,9 +194,9 @@
 				// the jump flashes at the vanishing point
 				const r = Math.max(w, h) * (0.12 + 0.25 * k);
 				const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, r);
-				g.addColorStop(0, `rgba(224, 251, 255, ${0.28 * k * intensity})`);
-				g.addColorStop(0.4, `rgba(94, 231, 255, ${0.1 * k * intensity})`);
-				g.addColorStop(1, 'rgba(94, 231, 255, 0)');
+				g.addColorStop(0, `rgb(${core} / ${0.28 * k * intensity})`);
+				g.addColorStop(0.4, `rgb(${glow} / ${0.1 * k * intensity})`);
+				g.addColorStop(1, `rgb(${glow} / 0)`);
 				ctx.globalAlpha = 1;
 				ctx.fillStyle = g;
 				ctx.fillRect(cx - r, cy - r, r * 2, r * 2);
@@ -190,8 +215,8 @@
 					const a = Math.sin(Math.PI * Math.min(1, t)) * intensity;
 					const tail = 0.16;
 					const g = ctx.createLinearGradient(m.x, m.y, m.x - m.vx * tail, m.y - m.vy * tail);
-					g.addColorStop(0, `rgba(224, 251, 255, ${0.95 * a})`);
-					g.addColorStop(0.25, `rgba(94, 231, 255, ${0.45 * a})`);
+					g.addColorStop(0, `rgb(${core} / ${0.95 * a})`);
+					g.addColorStop(0.25, `rgb(${glow} / ${0.45 * a})`);
 					g.addColorStop(1, 'rgba(167, 139, 250, 0)');
 					ctx.globalAlpha = 1;
 					ctx.strokeStyle = g;
@@ -201,32 +226,30 @@
 					ctx.lineTo(m.x - m.vx * tail, m.y - m.vy * tail);
 					ctx.stroke();
 				}
-				meteors = meteors.filter((m) => m.age < m.life);
+				if (meteors.length) meteors = meteors.filter((m) => m.age < m.life);
 			}
 			ctx.globalAlpha = 1;
 		};
 
+		// Drift at 30 fps on both 60 and 120 Hz panels. Desktop jumps, meteors and
+		// pointer movement get 60 fps. Integrate actual time since the last *draw*.
 		const loop = (now: number) => {
-			frame = 0;
-			if (document.hidden || reduced.matches || resting) return;
-			const dt = last ? Math.min(0.05, (now - last) / 1000) : 0;
-			// phones draw every other frame: same motion, half the battery
-			skip = phone && !skip;
-			if (!skip) {
-				px += (tx - px) * 0.06;
-				py += (ty - py) * 0.06;
-				draw(now, phone ? dt * 2 : dt);
+			const moving = Math.abs(tx - px) + Math.abs(ty - py) > 0.1;
+			const fast = !phone && (now < warpUntil || meteors.length > 0 || moving);
+			const elapsed = now - last;
+			if (elapsed >= 1000 / (fast ? 60 : 30) - 0.5) {
+				last = now;
+				const dt = Math.min(0.05, elapsed / 1000);
+				const follow = 1 - Math.pow(0.94, dt * 60);
+				px += (tx - px) * follow;
+				py += (ty - py) * follow;
+				draw(now, dt);
 			}
-			last = now;
 			frame = requestAnimationFrame(loop);
 		};
 		const start = () => {
-			if (frame || document.hidden || resting) return;
-			if (reduced.matches) {
-				draw(performance.now(), 0);
-				return;
-			}
-			last = 0;
+			if (frame || !w || !h || document.hidden || resting || reduced.matches) return;
+			last = performance.now();
 			frame = requestAnimationFrame(loop);
 		};
 		const stop = () => {
@@ -235,12 +258,12 @@
 		};
 
 		const onPointer = (e: PointerEvent) => {
-			if (!fine.matches || e.pointerType !== 'mouse') return;
+			if (phone || reduced.matches || e.pointerType !== 'mouse') return;
 			tx = (e.clientX / window.innerWidth - 0.5) * -24;
 			ty = (e.clientY / window.innerHeight - 0.5) * -24;
 		};
 		const onWarp = (e: Event) => {
-			if (reduced.matches) return;
+			if (reduced.matches || document.hidden || !w || !h) return;
 			const now = performance.now();
 			const ms = (e as CustomEvent).detail?.ms ?? 900;
 			// a jump that arrives during another one extends it instead of restarting the ramp
@@ -249,7 +272,26 @@
 			start();
 		};
 		const onVisibility = () => (document.hidden ? stop() : start());
-
+		const onReduced = () => {
+			if (!reduced.matches) return start();
+			stop();
+			warpUntil = 0;
+			meteors = [];
+			px = py = tx = ty = 0;
+			if (w && h) draw(performance.now(), 0);
+		};
+		// Read CSS only for a palette change, never in the frame loop. A paused or
+		// reduced-motion canvas also needs to switch from starlight to ink and back.
+		const palette = new MutationObserver(() => {
+			const dark = tone === 'dark' || root.classList.contains('dark');
+			if (dark === isDark && accent === root.getAttribute('data-halo-accent')) return;
+			isDark = dark;
+			if (!dark) meteors = [];
+			readPalette();
+			if (!frame && w && h) draw(performance.now(), 0);
+		});
+		palette.observe(root, { attributes: true, attributeFilter: ['class', 'data-halo-accent'] });
+		readPalette();
 		const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(resize) : null;
 		ro?.observe(host);
 		const stopResting = motionRest.subscribe((on) => {
@@ -258,16 +300,17 @@
 			else start();
 		});
 		resize();
-		start();
+		fine.addEventListener?.('change', resize);
 		window.addEventListener('pointermove', onPointer, { passive: true });
 		window.addEventListener(WARP_EVENT, onWarp);
 		document.addEventListener('visibilitychange', onVisibility);
-		const onReduced = () => (stop(), start());
 		reduced.addEventListener?.('change', onReduced);
 		return () => {
 			stopResting();
 			stop();
 			ro?.disconnect();
+			palette.disconnect();
+			fine.removeEventListener?.('change', resize);
 			window.removeEventListener('pointermove', onPointer);
 			window.removeEventListener(WARP_EVENT, onWarp);
 			document.removeEventListener('visibilitychange', onVisibility);

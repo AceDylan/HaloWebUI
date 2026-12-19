@@ -425,7 +425,7 @@ html.halo-scifi.dark .hr-page .hr-gw-core {
 	box-shadow: inset 0 -1.5px 0 var(--hr-live);
 }
 html.halo-scifi.dark .hr-page .hr-core[data-live] {
-	color: #e0fbff;
+	color: rgb(var(--halo-cyan-50-rgb));
 	background: radial-gradient(
 		120% 140% at 0% 50%,
 		rgb(var(--halo-cyan-neon-rgb) / 0.18),
@@ -774,11 +774,11 @@ html.halo-scifi.dark .hr-page {
 	flex: none;
 }
 .hr-page .hr-tag-on {
-	color: #0e7490;
+	color: rgb(var(--halo-cyan-700-rgb));
 	background: rgb(var(--halo-cyan-deep-rgb) / 0.12);
 }
 .dark .hr-page .hr-tag-on {
-	color: #67e8f9;
+	color: rgb(var(--halo-cyan-300-rgb));
 }
 .hr-page .hr-tag-warn {
 	color: var(--hr-amber);
@@ -1459,7 +1459,7 @@ html.halo-scifi.dark .hr-page .hr-bar-pop {
 		width: 5px;
 		height: 3px;
 		border-radius: 3px;
-		background: #e0fbff;
+		background: rgb(var(--halo-cyan-50-rgb));
 		animation: hr-pulse 2.2s ease-in-out infinite;
 	}
 	.hr-page .hr-probe[data-state='run'] {

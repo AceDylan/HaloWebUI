@@ -265,7 +265,7 @@ html.halo-scifi.dark .halo-wb-opt {
 }
 html.halo-scifi.dark .halo-wb-opt:hover:not(:disabled) {
 	border-color: rgb(var(--halo-cyan-neon-rgb) / 0.36);
-	color: #e0fbff;
+	color: rgb(var(--halo-cyan-50-rgb));
 }
 html.halo-scifi.dark .halo-wb-opt[aria-pressed='true'],
 html.halo-scifi.dark .halo-wb-opt[aria-checked='true'] {

@@ -145,7 +145,7 @@
 		animation: halo-relay-tag 1500ms cubic-bezier(0.16, 1, 0.3, 1) both;
 	}
 	:global(.dark) .halo-relay__tag {
-		color: #e0fbff;
+		color: rgb(var(--halo-cyan-50-rgb));
 		background: rgb(6 9 20 / 0.9);
 		box-shadow:
 			0 0 0 1px rgb(var(--halo-cyan-neon-rgb) / 0.3),

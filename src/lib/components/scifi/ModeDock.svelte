@@ -266,7 +266,7 @@
 		color: rgb(var(--halo-cyan-deep-rgb));
 	}
 	:global(.dark) [data-carrying] .halo-dock__station:not(.is-current) {
-		color: rgb(165 243 252);
+		color: rgb(var(--halo-cyan-200-rgb));
 	}
 	.halo-dock__live {
 		display: inline-grid;
@@ -292,7 +292,7 @@
 		white-space: nowrap;
 	}
 	:global(.dark) .halo-dock__cargo {
-		color: rgb(103 232 249 / 0.85);
+		color: rgb(var(--halo-cyan-300-rgb) / 0.85);
 	}
 	@media (min-width: 900px) {
 		.halo-dock__cargo {
@@ -326,7 +326,7 @@
 			inset 0 -1.5px 0 var(--scifi-cyan);
 	}
 	:global(html.halo-scifi.dark) .halo-dock__station.is-current {
-		color: #e0fbff;
+		color: rgb(var(--halo-cyan-50-rgb));
 		background: linear-gradient(to top, rgb(var(--halo-cyan-neon-rgb) / 0.2), rgb(var(--halo-cyan-neon-rgb) / 0.03) 80%);
 		box-shadow:
 			inset 0 0 0 1px rgb(var(--halo-cyan-neon-rgb) / 0.32),

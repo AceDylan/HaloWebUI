@@ -91,6 +91,6 @@
 		stroke: rgb(167 139 250 / 0.1);
 	}
 	:global(.dark) .sf-stage__stars {
-		fill: #e0fbff;
+		fill: rgb(var(--halo-cyan-50-rgb));
 	}
 </style>

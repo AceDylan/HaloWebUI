@@ -96,6 +96,22 @@ describe('appearance accent', () => {
 		}
 	});
 
+	it('carries every preset into the sci-fi cyan ramp and the mode pages', () => {
+		const scifiCss = readFileSync(new URL('../../scifi.css', import.meta.url), 'utf8');
+		const ramp = [...scifiCss.matchAll(/(--halo-cyan-[\w-]+-rgb):/g)].map((m) => m[1]);
+		expect(ramp.length).toBeGreaterThanOrEqual(10);
+		for (const id of ACCENT_IDS) {
+			if (id === DEFAULT_ACCENT) continue;
+			const block = haloCss.match(
+				new RegExp(`html\\[data-halo-accent='${id}'\\] \\{([^}]*--halo-cyan[^}]*)\\}`)
+			);
+			expect(block, id).not.toBeNull();
+			for (const name of ramp) expect(block![1], `${id} ${name}`).toContain(`${name}:`);
+			expect(haloCss).toContain(`html.halo-scifi[data-halo-accent='${id}'] [data-teams-ui]`);
+			expect(haloCss).toContain(`html.halo-scifi.dark[data-halo-accent='${id}'] [data-teams-ui]`);
+		}
+	});
+
 	it("app.html's boot script knows every preset and the storage keys", () => {
 		for (const id of ACCENT_IDS) {
 			if (id !== DEFAULT_ACCENT) expect(appHtml).toContain(`'${id}'`);

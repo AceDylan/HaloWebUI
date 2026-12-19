@@ -127,6 +127,6 @@
 		fill: rgb(var(--halo-cyan-neon-rgb) / 0.12);
 	}
 	:global(.dark) .sf-empty__core {
-		fill: #a5f3fc;
+		fill: rgb(var(--halo-cyan-200-rgb));
 	}
 </style>

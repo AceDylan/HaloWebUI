@@ -203,6 +203,93 @@ html[data-halo-accent='rose'] {
 	--color-primary-950: oklch(0.24 0.08 355);
 }
 
+/* The accent reaches the sci-fi layer and the 讨论台 / 协作台 pages too. The sci-fi layer draws
+   with the cyan ramp (scifi.css --halo-cyan-*-rgb): a preset swaps it for its own scale (deep =
+   600, neon = 300, each step for the same step), so neon, conduits, energy buttons and switches
+   take the accent; violet and indigo, the layer's second colour, stay. The mode pages' --tm-accent
+   (HSL channels, teams.css) is primary 600 in light and 400 in dark, as the ion default already
+   is. With the default accent nothing here applies: the layer stays cyan, as designed. */
+html[data-halo-accent='cyan'] {
+	--halo-cyan-deep-rgb: 9 120 147;
+	--halo-cyan-neon-rgb: 84 207 245;
+	--halo-cyan-50-rgb: 231 249 255;
+	--halo-cyan-100-rgb: 206 240 253;
+	--halo-cyan-200-rgb: 160 227 251;
+	--halo-cyan-300-rgb: 84 207 245;
+	--halo-cyan-400-rgb: 17 175 215;
+	--halo-cyan-500-rgb: 11 142 175;
+	--halo-cyan-700-rgb: 7 98 121;
+	--halo-cyan-800-rgb: 3 77 96;
+}
+html[data-halo-accent='cyan'] [data-teams-ui],
+html.halo-scifi[data-halo-accent='cyan'] [data-teams-ui] {
+	--tm-accent: 192 88% 31%;
+}
+html.dark[data-halo-accent='cyan'] [data-teams-ui],
+html.halo-scifi.dark[data-halo-accent='cyan'] [data-teams-ui] {
+	--tm-accent: 192 85% 45%;
+}
+html[data-halo-accent='violet'] {
+	--halo-cyan-deep-rgb: 132 52 219;
+	--halo-cyan-neon-rgb: 201 173 254;
+	--halo-cyan-50-rgb: 246 243 255;
+	--halo-cyan-100-rgb: 237 229 255;
+	--halo-cyan-200-rgb: 222 206 254;
+	--halo-cyan-300-rgb: 201 173 254;
+	--halo-cyan-400-rgb: 176 130 247;
+	--halo-cyan-500-rgb: 151 86 234;
+	--halo-cyan-700-rgb: 109 38 184;
+	--halo-cyan-800-rgb: 85 33 144;
+}
+html[data-halo-accent='violet'] [data-teams-ui],
+html.halo-scifi[data-halo-accent='violet'] [data-teams-ui] {
+	--tm-accent: 269 70% 53%;
+}
+html.dark[data-halo-accent='violet'] [data-teams-ui],
+html.halo-scifi.dark[data-halo-accent='violet'] [data-teams-ui] {
+	--tm-accent: 264 88% 74%;
+}
+html[data-halo-accent='teal'] {
+	--halo-cyan-deep-rgb: 7 126 108;
+	--halo-cyan-neon-rgb: 85 215 190;
+	--halo-cyan-50-rgb: 232 250 245;
+	--halo-cyan-100-rgb: 206 243 233;
+	--halo-cyan-200-rgb: 161 232 215;
+	--halo-cyan-300-rgb: 85 215 190;
+	--halo-cyan-400-rgb: 20 183 158;
+	--halo-cyan-500-rgb: 14 149 128;
+	--halo-cyan-700-rgb: 6 103 88;
+	--halo-cyan-800-rgb: 5 81 69;
+}
+html[data-halo-accent='teal'] [data-teams-ui],
+html.halo-scifi[data-halo-accent='teal'] [data-teams-ui] {
+	--tm-accent: 171 89% 26%;
+}
+html.dark[data-halo-accent='teal'] [data-teams-ui],
+html.halo-scifi.dark[data-halo-accent='teal'] [data-teams-ui] {
+	--tm-accent: 171 80% 40%;
+}
+html[data-halo-accent='rose'] {
+	--halo-cyan-deep-rgb: 192 11 114;
+	--halo-cyan-neon-rgb: 251 157 194;
+	--halo-cyan-50-rgb: 255 241 246;
+	--halo-cyan-100-rgb: 255 224 235;
+	--halo-cyan-200-rgb: 254 197 218;
+	--halo-cyan-300-rgb: 251 157 194;
+	--halo-cyan-400-rgb: 237 107 164;
+	--halo-cyan-500-rgb: 217 48 135;
+	--halo-cyan-700-rgb: 158 7 93;
+	--halo-cyan-800-rgb: 126 4 73;
+}
+html[data-halo-accent='rose'] [data-teams-ui],
+html.halo-scifi[data-halo-accent='rose'] [data-teams-ui] {
+	--tm-accent: 326 89% 40%;
+}
+html.dark[data-halo-accent='rose'] [data-teams-ui],
+html.halo-scifi.dark[data-halo-accent='rose'] [data-teams-ui] {
+	--tm-accent: 334 78% 67%;
+}
+
 /* Light theme only: the 600 step is what status text uses (500 text was moved to 600). Amber,
    emerald and orange 600 were 3.2 to 3.7:1 on white; they take the 700 values (5.0 to 5.4:1).
    Red 600 is already 4.8:1. */
@@ -2255,7 +2342,7 @@ body:has(#chat-input:focus) .halo-orb__arc {
 	box-shadow: inset 0 0 0 1px oklch(1 0 0 / 0.08);
 }
 html.halo-scifi.dark .halo-seg-tabs > :is(button, a)[data-active] {
-	color: #e0fbff;
+	color: rgb(var(--halo-cyan-50-rgb));
 	background-color: rgb(var(--halo-cyan-neon-rgb) / 0.1);
 	box-shadow:
 		inset 0 0 0 1px rgb(var(--halo-cyan-neon-rgb) / 0.35),
@@ -3819,7 +3906,7 @@ html.halo-scifi.dark .halo-page-notice {
 	--quota-accent: linear-gradient(180deg, #f59e0b, #fb923c);
 }
 .halo-quota-card--cyan {
-	--quota-accent: linear-gradient(180deg, #06b6d4, #38bdf8);
+	--quota-accent: linear-gradient(180deg, rgb(var(--halo-cyan-500-rgb)), #38bdf8);
 }
 .halo-quota-card--emerald {
 	--quota-accent: linear-gradient(180deg, #10b981, #2dd4bf);

@@ -549,15 +549,32 @@ export type HermesGatewayPlatform = {
 	/** an error code, never the message (it may carry tokens or paths) */
 	error: string | null;
 };
+/** Hermes' emergency stop (``hermes pause``): cron, Kanban dispatch and new Telegram/QQ turns
+ * wait; running work and the web's own Hermes chats go on. */
+export type HermesEstop = { engaged: boolean; reason: string | null; engaged_at: string | null };
 export type HermesGateway = {
 	gateway: { state: 'running' | 'restarting' | 'unknown'; active: number };
 	platforms: HermesGatewayPlatform[];
+	/** null: the Hermes plugin predates the emergency stop */
+	estop?: HermesEstop | null;
+};
+/** One ERROR/CRITICAL entry of Hermes' errors.log, redacted on the Hermes side. */
+export type HermesErrorEntry = {
+	at: string;
+	level: string;
+	logger: string;
+	message: string;
+	/** a traceback's last line (the exception) */
+	detail: string | null;
+	/** the same logger + message back to back */
+	count: number;
 };
 
-const gatewayPost = async <T>(token: string, path: string): Promise<T> => {
+const gatewayPost = async <T>(token: string, path: string, body?: unknown): Promise<T> => {
 	const res = await fetch(`${WEBUI_API_BASE_URL}/hermes/gateway${path}`, {
 		method: 'POST',
-		headers: jsonHeaders(token)
+		headers: jsonHeaders(token),
+		...(body === undefined ? {} : { body: JSON.stringify(body) })
 	});
 	if (!res.ok) throw await detailOf(res);
 	return res.json();
@@ -570,6 +587,15 @@ export const switchHermesGatewayPlatform = (token: string, id: string, enabled: 
 	);
 export const restartHermesGateway = (token: string) =>
 	gatewayPost<{ restarting: boolean; active: number }>(token, '/restart');
+export const setHermesEstop = async (token: string, engaged: boolean, reason?: string) =>
+	(
+		await gatewayPost<{ estop: HermesEstop | null }>(token, '/estop', {
+			engaged,
+			reason: reason?.trim() || null
+		})
+	).estop;
+export const getHermesRecentErrors = async (token: string) =>
+	(await adminCall<{ entries: HermesErrorEntry[] }>(token, 'gateway/errors')).entries;
 
 // ---- 定时任务 (hermes cron jobs; admin only) ----
 
@@ -615,6 +641,22 @@ export type HermesJob = {
 		error: string | null;
 		delivery_outcome: string | null;
 	} | null;
+};
+
+/** One run of a cron job (Hermes cron/executions.db), newest first. */
+export type HermesJobExecution = {
+	/** claimed | running | completed | failed | unknown */
+	status: string;
+	/** builtin (the schedule) | direct (立即运行) … */
+	source: string | null;
+	claimed_at: string | null;
+	started_at: string | null;
+	finished_at: string | null;
+	/** the slot the schedule meant (UTC) */
+	scheduled_at: string | null;
+	/** delivered | suppressed | failed … */
+	delivery: string | null;
+	error: string | null;
 };
 
 export type HermesJobOutput = { name: string; size: number; content: string; truncated: boolean };
@@ -670,6 +712,15 @@ export const hermesJobAction = async (
 export const resendJobOutput = (token:string, job:HermesJob, output:HermesJobOutput) =>
 	jobsCall<{sent:boolean;existing?:boolean}>(token,'POST','/'+encodeURIComponent(job.id)+'/outputs/resend',
 		{name:output.name,deliver:job.deliver,last_run_at:job.last_run_at});
+
+export const getHermesJobExecutions = async (token: string, id: string) =>
+	(
+		await jobsCall<{ executions: HermesJobExecution[] }>(
+			token,
+			'GET',
+			`/${encodeURIComponent(id)}/executions`
+		)
+	).executions;
 
 export const getHermesJobOutputs = async (token: string, id: string, limit = 3) =>
 	(

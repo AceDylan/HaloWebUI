@@ -1,6 +1,7 @@
 // Mounts the Hermes part of the 消息网关 page: each platform with a switch (api_server has none),
 // turning one off asks first and goes to hermes only after the confirm, a refused switch springs
-// back, and a restart is asked for once.
+// back, and a restart is asked for once. The emergency stop asks first (with a reason) and lifts
+// in one click; the recent errors are read only when opened.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { installDominoDom } from '$lib/test-support/domino-dom';
 
@@ -9,7 +10,9 @@ installDominoDom('http://localhost/');
 const api = vi.hoisted(() => ({
 	getHermesGateway: vi.fn(),
 	switchHermesGatewayPlatform: vi.fn(),
-	restartHermesGateway: vi.fn()
+	restartHermesGateway: vi.fn(),
+	setHermesEstop: vi.fn(),
+	getHermesRecentErrors: vi.fn()
 }));
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
 vi.mock('$lib/apis/hermes', () => api);
@@ -58,7 +61,10 @@ const buttonByText = (text: string, dialogOnly = false) =>
 	Array.from(document.querySelectorAll<HTMLButtonElement>('button')).find(
 		(b) =>
 			b.textContent?.trim() === text &&
-			!(dialogOnly && b.hasAttribute('data-hermes-gateway-restart'))
+			!(
+				dialogOnly &&
+				(b.hasAttribute('data-hermes-gateway-restart') || b.hasAttribute('data-hermes-estop'))
+			)
 	);
 
 const mount = async () => {
@@ -149,5 +155,86 @@ describe('Hermes message gateway section', () => {
 		expect(target.textContent).toContain('还不支持在网页管理消息网关');
 		retry.click();
 		await waitFor(() => row('telegram'), 'the rows after retry');
+	});
+
+	it('pauses new work after a confirm with a reason, and resumes in one click', async () => {
+		api.getHermesGateway.mockResolvedValue({
+			...SNAP(),
+			estop: { engaged: false, reason: null, engaged_at: null }
+		});
+		api.setHermesEstop.mockResolvedValueOnce({
+			engaged: true,
+			reason: '维护',
+			engaged_at: new Date().toISOString()
+		});
+		api.setHermesEstop.mockResolvedValueOnce({ engaged: false, reason: null, engaged_at: null });
+		await mount();
+		const pause = target.querySelector<HTMLButtonElement>('[data-hermes-estop]')!;
+		expect(pause.textContent?.trim()).toBe('暂停');
+		pause.click();
+		const confirm = await waitFor(() => buttonByText('暂停', true), 'the pause confirm');
+		expect(document.body.textContent).toContain('暂停 Hermes 新任务？');
+		const field = document.querySelector<HTMLInputElement | HTMLTextAreaElement>(
+			'textarea, input[type="text"], input:not([type])'
+		)!;
+		field.value = '维护';
+		field.dispatchEvent(new Event('input'));
+		expect(api.setHermesEstop).not.toHaveBeenCalled();
+		confirm.click();
+		await waitFor(() => api.setHermesEstop.mock.calls.length === 1, 'the pause call');
+		expect(api.setHermesEstop).toHaveBeenCalledWith('tok', true, '维护');
+		const banner = await waitFor(
+			() => target.querySelector('[data-hermes-estop-banner]'),
+			'the paused banner'
+		);
+		expect(banner.textContent).toContain('已暂停新任务 · 维护');
+		expect(target.querySelector('[data-hermes-gateway-state]')?.textContent).toContain('已暂停新任务');
+
+		const resume = target.querySelector<HTMLButtonElement>('[data-hermes-estop]')!;
+		expect(resume.textContent?.trim()).toBe('恢复');
+		resume.click();
+		await waitFor(() => api.setHermesEstop.mock.calls.length === 2, 'the resume call');
+		expect(api.setHermesEstop.mock.calls[1]).toEqual(['tok', false, '']);
+		await waitFor(() => !target.querySelector('[data-hermes-estop-banner]'), 'the banner gone');
+	});
+
+	it('hides the stop when the hermes plugin predates it', async () => {
+		api.getHermesGateway.mockResolvedValue({ ...SNAP(), estop: null });
+		await mount();
+		expect(target.querySelector('[data-hermes-estop]')).toBeFalsy();
+	});
+
+	it('reads the recent errors only when opened', async () => {
+		api.getHermesGateway.mockResolvedValue(SNAP());
+		api.getHermesRecentErrors.mockResolvedValue([
+			{
+				at: '2026-12-19 09:11:14',
+				level: 'ERROR',
+				logger: 'gateway.run',
+				message: 'Fatal telegram adapter error',
+				detail: 'RuntimeError: boom',
+				count: 2
+			}
+		]);
+		await mount();
+		expect(api.getHermesRecentErrors).not.toHaveBeenCalled();
+		target.querySelector<HTMLButtonElement>('[data-hermes-errors-toggle]')!.click();
+		const list = await waitFor(
+			() => target.querySelector('[data-hermes-errors-list]'),
+			'the error list'
+		);
+		expect(list.textContent).toContain('Fatal telegram adapter error');
+		expect(list.textContent).toContain('× 2');
+		expect(list.textContent).toContain('RuntimeError: boom');
+		expect(api.getHermesRecentErrors).toHaveBeenCalledWith('tok');
+	});
+
+	it('points to the server when the log cannot be read', async () => {
+		api.getHermesGateway.mockResolvedValue(SNAP());
+		api.getHermesRecentErrors.mockRejectedValue('连不上 Hermes：连接失败');
+		await mount();
+		target.querySelector<HTMLButtonElement>('[data-hermes-errors-toggle]')!.click();
+		await waitFor(() => target.textContent?.includes('journalctl --user -u hermes-gateway'), 'the hint');
+		expect(target.textContent).toContain('连不上 Hermes');
 	});
 });

@@ -731,6 +731,7 @@ describe('Hermes 网关状态（页头）', () => {
 		// the web's own gateway is not a chip; the only tabs are the four settings groups (no
 		// read-only status or capability panels), and no shortcut links
 		expect(row.querySelector('[data-platform="api_server"]')).toBeFalsy();
+		expect(row.querySelector('[data-hermes-errors-link]')).toBeFalsy();
 		expect(root.querySelectorAll('[role="tablist"]')).toHaveLength(1);
 		expect(
 			Array.from(root.querySelectorAll('[role="tab"]')).map((tab) => text(tab))
@@ -752,6 +753,10 @@ describe('Hermes 网关状态（页头）', () => {
 		const row = gatewayRow(root);
 		await waitFor(() => text(row).includes('网关降级'), 'degraded state');
 		expect(text(row)).toContain('未就绪 · 配置文件、磁盘空间');
+		// a way to the newest errors on 「消息网关」
+		expect(row.querySelector('[data-hermes-errors-link]')!.getAttribute('href')).toBe(
+			'/settings/haloclaw#hermes-errors'
+		);
 	});
 
 	it('reads 网关连不上 with a retry that works without touching the routing draft', async () => {
@@ -759,6 +764,7 @@ describe('Hermes 网关状态（页头）', () => {
 		const root = await mount();
 		const row = gatewayRow(root);
 		await waitFor(() => text(row).includes('网关连不上'), 'down state');
+		expect(row.querySelector('[data-hermes-errors-link]')).toBeTruthy();
 		// the routing loaded and stays editable
 		pill(root, 'main', 'gpt-chat').click();
 		await waitFor(() => !root.querySelector('.hr-save').disabled, 'dirty draft');

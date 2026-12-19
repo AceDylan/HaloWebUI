@@ -1,6 +1,7 @@
 <script lang="ts">
 	// Hermes' own message gateway (Telegram, QQ…) on the 「消息网关」 page: each platform's
-	// connection with a switch, and a restart. A switch acts at once (no save bar): hermes keeps it
+	// connection with a switch, a restart, the emergency stop (hermes pause / resume) and the
+	// newest errors from Hermes' log. A switch acts at once (no save bar): hermes keeps it
 	// in config.yaml and applies it to the running gateway (plugin gateway_ctl.py). api_server has
 	// no switch — this page reaches Hermes through it.
 	import { onDestroy, onMount } from 'svelte';
@@ -10,11 +11,14 @@
 	import {
 		getHermesGateway,
 		restartHermesGateway,
+		setHermesEstop,
 		switchHermesGatewayPlatform,
 		type HermesGateway,
 		type HermesGatewayPlatform
 	} from '$lib/apis/hermes';
 	import {
+		ESTOP_SCOPE,
+		describeEstop,
 		formatPlatformLabel,
 		formatPlatformState,
 		gatewayPlatformTone,
@@ -25,6 +29,7 @@
 	import Switch from '$lib/components/common/Switch.svelte';
 	import ConfirmDialog from '$lib/components/common/ConfirmDialog.svelte';
 	import ChevronDown from '$lib/components/icons/ChevronDown.svelte';
+	import HermesRecentErrors from './HermesRecentErrors.svelte';
 
 	const POLL_MS = 3000;
 	// A restart or a reconnect that takes longer than this is no longer watched.
@@ -47,6 +52,7 @@
 	let confirmOff: HermesGatewayPlatform | null = null;
 	let showConfirmOff = false;
 	let showConfirmRestart = false;
+	let showConfirmPause = false;
 
 	const toneDot: Record<string, string> = {
 		ok: 'bg-green-500',
@@ -61,10 +67,14 @@
 		? { tone: 'down', label: '连不上' }
 		: restarting
 			? { tone: 'warn', label: '重启中…' }
-			: snapshot
+			: paused
+				? { tone: 'warn', label: '已暂停新任务' }
+				: snapshot
 				? { tone: 'ok', label: '运行中' }
 				: { tone: 'off', label: '读取中…' };
 	$: offLabel = confirmOff ? formatPlatformLabel(confirmOff.id) : '';
+	$: estop = loadError ? null : (snapshot?.estop ?? null);
+	$: paused = !!estop?.engaged;
 
 	const message = (e: unknown) => {
 		if (typeof e === 'string') return e || '请求失败';
@@ -163,6 +173,19 @@
 		}
 	}
 
+	async function switchEstop(engaged: boolean, reason = '') {
+		busy = 'estop';
+		try {
+			const next = await setHermesEstop(localStorage.token, engaged, reason);
+			if (snapshot) snapshot = { ...snapshot, estop: next };
+			toast.success(engaged ? 'Hermes 已暂停新任务' : 'Hermes 已恢复，下一轮就接着派发');
+		} catch (e) {
+			toast.error(message(e));
+		} finally {
+			busy = null;
+		}
+	}
+
 	async function toggle() {
 		expanded = !expanded;
 		if (expanded) await revealExpandedSection(sectionEl);
@@ -196,6 +219,16 @@
 	message={`${active ? `进行中的 ${active} 个 Hermes 任务会先收尾或被打断（对话可以接着继续）。` : ''}网关一般半分钟左右回来，期间 Telegram、QQ 和网页里的 Hermes 都暂时用不了。`}
 	confirmLabel="重启"
 	on:confirm={restart}
+/>
+
+<ConfirmDialog
+	bind:show={showConfirmPause}
+	title="暂停 Hermes 新任务？"
+	message={`和 hermes pause 一样：${ESTOP_SCOPE}Telegram / QQ 里发消息会收到“已暂停”的提示。随时可以在这里恢复，不用重启。`}
+	input
+	inputPlaceholder="原因（可不填，会显示在提示里）"
+	confirmLabel="暂停"
+	on:confirm={(e) => switchEstop(true, e.detail ?? '')}
 />
 
 <section
@@ -244,6 +277,20 @@
 				</div>
 			</div>
 		</button>
+		{#if estop}
+			<button
+				type="button"
+				class="shrink-0 px-3 py-1 text-xs font-medium rounded-full border transition disabled:cursor-not-allowed disabled:opacity-50 {paused
+					? 'border-amber-400 bg-amber-50 text-amber-800 hover:bg-amber-100 dark:border-amber-500/60 dark:bg-amber-500/10 dark:text-amber-200'
+					: 'border-[var(--surface-border-strong)] text-gray-700 hover:bg-gray-50 dark:text-gray-200 dark:hover:bg-white/5'}"
+				disabled={restarting || busy !== null}
+				title={paused ? '恢复派发新任务' : ESTOP_SCOPE}
+				on:click={() => (paused ? switchEstop(false) : (showConfirmPause = true))}
+				data-hermes-estop
+			>
+				{busy === 'estop' ? '请求中…' : paused ? '恢复' : '暂停'}
+			</button>
+		{/if}
 		<button
 			type="button"
 			class="shrink-0 px-3 py-1 text-xs font-medium rounded-full border border-[var(--surface-border-strong)] text-gray-700 hover:bg-gray-50 dark:text-gray-200 dark:hover:bg-white/5 transition disabled:cursor-not-allowed disabled:opacity-50"
@@ -265,6 +312,18 @@
 
 	{#if expanded}
 		<div transition:slide={{ duration: 200, easing: quintOut }} class="space-y-3">
+			{#if paused && estop}
+				<div
+					class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300/70 bg-amber-50/80 px-4 py-3 text-sm text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-100"
+					role="status"
+					data-hermes-estop-banner
+				>
+					<div class="min-w-0">
+						<div class="font-medium break-words">{describeEstop(estop)}</div>
+						<div class="mt-0.5 text-xs opacity-80">{ESTOP_SCOPE}</div>
+					</div>
+				</div>
+			{/if}
 			{#if loadError}
 				<div
 					class="glass-item flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-sm"
@@ -324,6 +383,7 @@
 				</div>
 				<p class="text-xs text-gray-400">关掉的平台在网关重启后仍保持关闭。</p>
 			{/if}
+			<HermesRecentErrors />
 		</div>
 	{/if}
 </section>

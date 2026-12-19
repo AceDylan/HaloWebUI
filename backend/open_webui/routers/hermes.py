@@ -32,6 +32,9 @@ GET /api/v1/hermes/gateway, POST /api/v1/hermes/gateway/platforms/{id}/enable|di
 POST /api/v1/hermes/gateway/restart — Hermes' own message gateway (Telegram, QQ…) on the
 「消息网关」 page (admin): each platform's state, a switch kept in hermes' config.yaml and
 applied at once, and a restart like /restart (halowebui-teams plugin ``gateway_ctl.py``).
+POST /api/v1/hermes/gateway/estop (like ``hermes pause``/``resume``) and GET …/gateway/errors (the
+newest redacted ERROR entries of errors.log) sit on the same section (plugin ``ops.py``); GET
+/api/v1/hermes/jobs/{id}/executions is a job's recent runs for the schedules page (admin).
 
 GET /api/v1/hermes/sessions — hermes sessions from another surface (Telegram,
 QQ, CLI); POST /api/v1/hermes/sessions/{id}/import turns one into a chat whose
@@ -573,6 +576,29 @@ async def restart_hermes_gateway(request: Request, user=Depends(get_admin_user))
         raise _job_error(e)
 
 
+class HermesEstopForm(BaseModel):
+    engaged: StrictBool
+    reason: Optional[str] = Field(default=None, max_length=hermes_admin.ESTOP_REASON_MAX)
+
+
+@router.post("/gateway/estop")
+async def set_hermes_estop(request: Request, form_data: HermesEstopForm, user=Depends(get_admin_user)):
+    """Like ``hermes pause`` / ``resume``: cron, Kanban dispatch and new Telegram/QQ turns wait
+    while it is on; running work and the web's own Hermes chats go on."""
+    try:
+        return await hermes_admin.set_estop(request, user, form_data.engaged, form_data.reason)
+    except HermesSessionsError as e:
+        raise _job_error(e)
+
+
+@router.get("/gateway/errors")
+async def hermes_recent_errors(request: Request, user=Depends(get_admin_user)):
+    try:
+        return await hermes_admin.recent_errors(request, user)
+    except HermesSessionsError as e:
+        raise _job_error(e)
+
+
 @router.get("/skills")
 async def hermes_skills(request: Request, user=Depends(get_admin_user)):
     try:
@@ -673,6 +699,14 @@ async def hermes_job_outputs(
 ):
     try:
         return {"outputs": await hermes_jobs.job_outputs(request, user, job_id, limit)}
+    except HermesSessionsError as e:
+        raise _job_error(e)
+
+
+@router.get("/jobs/{job_id}/executions")
+async def hermes_job_executions(request: Request, job_id: str, user=Depends(get_admin_user)):
+    try:
+        return {"executions": await hermes_jobs.list_executions(request, user, job_id)}
     except HermesSessionsError as e:
         raise _job_error(e)
 

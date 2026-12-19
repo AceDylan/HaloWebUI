@@ -19,6 +19,7 @@
 	import {
 		createHermesJob,
 		deleteHermesJob,
+		getHermesGateway,
 		getHermesJobOutputs, resendJobOutput,
 		getHermesSkills,
 		type HermesInstalledSkill,
@@ -27,8 +28,10 @@
 		updateHermesJob,
 		type HermesJob,
 		type HermesJobFields,
+		type HermesEstop,
 		type HermesJobOutput
 	} from '$lib/apis/hermes';
+	import { describeEstop } from '$lib/utils/hermes-admin';
 	import {
 		deleteTeamSchedule,
 		listTeamSchedules,
@@ -50,6 +53,7 @@
 	import HaloSelect from '$lib/components/common/HaloSelect.svelte';
 	import Spinner from '$lib/components/common/Spinner.svelte';
 	import ReportMarkdown from '$lib/components/teams/ReportMarkdown.svelte';
+	import ScheduleRuns from './ScheduleRuns.svelte';
 	import {
 		buildSchedule,
 		countdownParts,
@@ -227,6 +231,17 @@
 		const owner = checkedOwner();
 		return owner && rowOwners.get(job) === owner ? owner : null;
 	}
+	// Hermes' emergency stop (「消息网关」 → 暂停): scheduled runs wait while it is on.
+	let estop: HermesEstop | null = null;
+	const loadEstop = async (owner: NonNullable<typeof pageOwner>) => {
+		try {
+			const gateway = await getHermesGateway(owner.token);
+			if (current(owner)) estop = gateway.estop ?? null;
+		} catch {
+			// the list below says when Hermes is unreachable
+		}
+	};
+
 	const load = async () => {
 		if (destroyed) return;
 		alignOwner();
@@ -240,6 +255,7 @@
 			loadError = '';
 			return;
 		}
+		void loadEstop(owner);
 		try {
 			const next = await listHermesJobs(owner.token);
 			if (request !== listRequest || !current(owner)) return;
@@ -1061,6 +1077,18 @@
 	{:else if jobs === null}
 		<div class="flex justify-center py-10"><Spinner className="size-5" /></div>
 	{:else}
+		{#if estop?.engaged}
+			<div
+				class="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-amber-500/20 bg-amber-500/[0.07] px-4 py-3 text-sm text-amber-800 dark:text-amber-200"
+				role="status"
+				data-schedule-estop
+			>
+				<span class="min-w-0 flex-1 basis-56">
+					<span class="font-medium">{describeEstop(estop)}</span>：到点的任务和「立即运行」都先等着，恢复后错过的场次合并补跑一次；正在跑的不受影响。
+				</span>
+				<a class="sch-action" href="/settings/haloclaw">去恢复</a>
+			</div>
+		{/if}
 		{#if loadError}
 			<div
 				class="rounded-xl bg-red-50 px-4 py-3 text-sm text-red-700 dark:bg-red-950/30 dark:text-red-300"
@@ -1352,6 +1380,11 @@
 							{:else}
 								<div class="py-2 text-xs text-gray-400">还没有保存的产出</div>
 							{/if}
+							<ScheduleRuns
+								jobId={job.id}
+								token={jobOwner(job)?.token ?? null}
+								stamp={`${job.last_run_at ?? ''}|${job.latest_execution?.finished_at ?? ''}|${job.latest_execution?.status ?? ''}`}
+							/>
 						</div>
 					{/if}
 				</article>
@@ -2102,7 +2135,7 @@
 		background: var(--sch-accent);
 	}
 
-	/* ---- the outputs under a card ---- */
+	/* ---- the outputs under a card (global inside .sch-outputs: ScheduleRuns shares them) ---- */
 	.sch-outputs {
 		display: flex;
 		flex-direction: column;
@@ -2127,7 +2160,7 @@
 		width: 1.875rem;
 		padding: 0;
 	}
-	.sch-output-sum {
+	.sch-outputs :global(.sch-output-sum) {
 		display: flex;
 		align-items: center;
 		gap: 0.375rem;
@@ -2142,24 +2175,24 @@
 			background-color 0.15s,
 			color 0.15s;
 	}
-	.sch-output-sum::-webkit-details-marker {
+	.sch-outputs :global(.sch-output-sum::-webkit-details-marker) {
 		display: none;
 	}
-	.sch-output-sum:hover {
+	.sch-outputs :global(.sch-output-sum:hover) {
 		background: oklch(0.3 0.02 268 / 0.05);
 		color: var(--sch-ink);
 	}
-	:global(.dark) .sch-output-sum:hover {
+	:global(.dark) .sch-outputs :global(.sch-output-sum:hover) {
 		background: oklch(1 0 0 / 0.05);
 	}
-	.sch-output-sum :global(.sch-output-chevron) {
+	.sch-outputs :global(.sch-output-sum .sch-output-chevron) {
 		flex: none;
 		transition: transform 0.15s;
 	}
-	.sch-output[open] > .sch-output-sum {
+	.sch-outputs :global(.sch-output[open] > .sch-output-sum) {
 		color: var(--sch-ink);
 	}
-	.sch-output[open] > .sch-output-sum :global(.sch-output-chevron) {
+	.sch-outputs :global(.sch-output[open] > .sch-output-sum .sch-output-chevron) {
 		transform: rotate(90deg);
 		color: var(--sch-accent);
 	}
@@ -2168,7 +2201,7 @@
 		justify-content: flex-end;
 		margin: 0 0 0.5rem 0.75rem;
 	}
-	.sch-output-body {
+	.sch-outputs :global(.sch-output-body) {
 		max-height: 24rem;
 		overflow-y: auto;
 		margin: 0.125rem 0 0.375rem 0.75rem;
@@ -2239,7 +2272,7 @@
 		.sch-action:not(.is-danger):not(.is-icon) :global(svg) {
 			display: none;
 		}
-		.sch-output-body {
+		.sch-outputs :global(.sch-output-body) {
 			margin-left: 0.25rem;
 			padding-left: 0.5rem;
 		}

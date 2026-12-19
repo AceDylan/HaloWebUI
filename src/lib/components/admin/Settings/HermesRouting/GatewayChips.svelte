@@ -5,7 +5,7 @@
 	import { createEventDispatcher } from 'svelte';
 	import RefreshCw from 'lucide-svelte/icons/refresh-cw';
 	import type { HermesStatusSnapshot } from '$lib/apis/hermes';
-	import { summarizeGateway } from '$lib/utils/hermes-admin';
+	import { HERMES_ERRORS_HREF, summarizeGateway } from '$lib/utils/hermes-admin';
 	import { foldPlatforms } from '$lib/utils/hermes-routing-nav';
 
 	export let status: HermesStatusSnapshot | null = null;
@@ -33,6 +33,7 @@
 			<RefreshCw class="size-3" strokeWidth={2.25} aria-hidden="true" />
 			<span>{loading ? '重试中…' : '重试'}</span>
 		</button>
+		<a class="hr-gw-chip" data-tone="down" href={HERMES_ERRORS_HREF} data-hermes-errors-link>看报错</a>
 	{:else if gateway}
 		<span class="hr-gw-core" data-tone={gateway.tone}>
 			<span class="hr-gw-pulse" aria-hidden="true"></span>{gateway.label}
@@ -49,6 +50,11 @@
 			<span class="hr-gw-chip hr-gw-wrap" data-tone="warn" title="就绪检查没通过的项">
 				未就绪 · {gateway.notReady.join('、')}
 			</span>
+		{/if}
+		{#if gateway.tone !== 'ok'}
+			<a class="hr-gw-chip" data-tone="warn" href={HERMES_ERRORS_HREF} data-hermes-errors-link
+				>看报错</a
+			>
 		{/if}
 		{#if platforms.folded.length}
 			<span

@@ -4,6 +4,8 @@
   POST /v1/halo-teams/gateway/platforms/{name}/{enable|disable} switch one platform on or off
   POST /v1/halo-teams/gateway/restart                           drain and restart (same as /restart)
 
+``GET`` also carries the emergency stop (``estop``); switching it lives in ops.py.
+
 A switch is kept in config.yaml as ``platforms.<name>.enabled: false`` (it beats the .env
 credentials, so a restart and ``hermes status`` see the same thing) and applied to the running
 gateway at once, through the gateway's own reconnect queue:
@@ -273,9 +275,11 @@ def snapshot(runner, raw: dict, errors: Optional[dict] = None) -> dict:
 
 
 async def get() -> dict:
+    from . import ops
+
     runner = _runner()
-    raw, errors = await asyncio.to_thread(lambda: (_read_raw(), _runtime_errors()))
-    return snapshot(runner, raw, errors)
+    raw, errors, estop = await asyncio.to_thread(lambda: (_read_raw(), _runtime_errors(), ops.estop_state()))
+    return {**snapshot(runner, raw, errors), "estop": estop}
 
 
 # --- switch ----------------------------------------------------------------------------------------

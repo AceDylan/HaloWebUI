@@ -1,4 +1,5 @@
 import type {
+	HermesEstop,
 	HermesGateway,
 	HermesGatewayPlatform,
 	HermesStatusCheck,
@@ -149,3 +150,27 @@ export const gatewaySettling = (snapshot: HermesGateway | null) =>
 	!!snapshot &&
 	(snapshot.gateway.state === 'restarting' ||
 		snapshot.platforms.some((platform) => platform.state === 'connecting'));
+
+// ---- emergency stop (hermes pause) and recent errors, on the 消息网关 section ----
+
+/** The recent-errors block on 「消息网关」; the 「Hermes 模型」 head links to it when degraded. */
+export const HERMES_ERRORS_ANCHOR = 'hermes-errors';
+export const HERMES_ERRORS_HREF = `/settings/haloclaw#${HERMES_ERRORS_ANCHOR}`;
+
+export const ESTOP_SCOPE =
+	'定时任务、协作台派发和 Telegram / QQ 新消息会等着；正在跑的任务和网页里的 Hermes 对话不受影响。';
+
+/** "已暂停新任务 · 维护 · 12-19 16:20 起" (local time); '' when not engaged. */
+export const describeEstop = (estop: HermesEstop | null | undefined, now = new Date()) => {
+	if (!estop?.engaged) return '';
+	const parts = ['已暂停新任务'];
+	if (estop.reason) parts.push(estop.reason);
+	const at = estop.engaged_at ? new Date(estop.engaged_at) : null;
+	if (at && !Number.isNaN(at.getTime())) {
+		const pad = (n: number) => String(n).padStart(2, '0');
+		const day =
+			at.toDateString() === now.toDateString() ? '' : `${pad(at.getMonth() + 1)}-${pad(at.getDate())} `;
+		parts.push(`${day}${pad(at.getHours())}:${pad(at.getMinutes())} 起`);
+	}
+	return parts.join(' · ');
+};

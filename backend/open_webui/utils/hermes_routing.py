@@ -39,11 +39,13 @@ TEAMS_AGY_PREFS_PATH = "/v1/halo-teams/agy-prefs"
 TEAMS_WORK_CONFIG_PATH = "/v1/halo-teams/work-config"
 TEAMS_GATEWAY_PATH = "/v1/halo-teams/gateway"
 TEAMS_MODEL_SYNC_PATH = "/v1/halo-teams/model-sync"
+TEAMS_CRON_PATH = "/v1/halo-teams/cron"
 # What an older Hermes (no such route yet) says it cannot do, by route.
 _FEATURES = {
     TEAMS_WORK_CONFIG_PATH: "网页配置 /work",
     TEAMS_GATEWAY_PATH: "在网页管理消息网关",
     TEAMS_MODEL_SYNC_PATH: "从 HaloWebUI 同步模型",
+    TEAMS_CRON_PATH: "查看定时任务执行记录",
 }
 
 

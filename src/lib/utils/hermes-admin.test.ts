@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import type { HermesStatusSnapshot } from '$lib/apis/hermes';
 import {
 	checkLabels,
+	describeEstop,
 	failedChecks,
 	formatCheckLabel,
 	formatPlatformLabel,
@@ -123,5 +124,25 @@ describe('Hermes message gateway switches', () => {
 		expect(gatewaySettling(snap('running', 'retrying'))).toBe(false);
 		expect(gatewaySettling(snap('running', 'connecting'))).toBe(true);
 		expect(gatewaySettling(snap('restarting', 'connected'))).toBe(true);
+	});
+});
+
+describe('describeEstop', () => {
+	const now = new Date(2026, 11, 19, 18, 0);
+	it('is empty unless engaged', () => {
+		expect(describeEstop(null, now)).toBe('');
+		expect(describeEstop(undefined, now)).toBe('');
+		expect(describeEstop({ engaged: false, reason: null, engaged_at: null }, now)).toBe('');
+	});
+	it('names the reason and the local start time, with the day only when not today', () => {
+		const today = new Date(2026, 11, 19, 16, 5).toISOString();
+		expect(describeEstop({ engaged: true, reason: '维护', engaged_at: today }, now)).toBe(
+			'已暂停新任务 · 维护 · 16:05 起'
+		);
+		const earlier = new Date(2026, 11, 18, 9, 30).toISOString();
+		expect(describeEstop({ engaged: true, reason: null, engaged_at: earlier }, now)).toBe(
+			'已暂停新任务 · 12-18 09:30 起'
+		);
+		expect(describeEstop({ engaged: true, reason: null, engaged_at: 'junk' }, now)).toBe('已暂停新任务');
 	});
 });

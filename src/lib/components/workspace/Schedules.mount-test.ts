@@ -12,7 +12,9 @@ const api = vi.hoisted(() => ({
 	updateHermesJob: vi.fn(),
 	deleteHermesJob: vi.fn(),
 	hermesJobAction: vi.fn(),
-	getHermesJobOutputs: vi.fn()
+	getHermesJobOutputs: vi.fn(),
+	getHermesJobExecutions: vi.fn(),
+	getHermesGateway: vi.fn()
 }));
 vi.mock('$lib/apis/hermes', () => api);
 const teams = vi.hoisted(() => ({
@@ -109,6 +111,8 @@ beforeEach(async () => {
 	toast.error.mockReset();
 	api.getHermesSkills.mockResolvedValue([{ name: 'notes', category: 'office', description: '' }]);
 	api.listHermesJobs.mockResolvedValue(JOBS.map((job) => ({ ...job })));
+	api.getHermesJobExecutions.mockResolvedValue([]);
+	api.getHermesGateway.mockResolvedValue({ gateway: { state: 'running', active: 0 }, platforms: [], estop: null });
 	(globalThis as any).localStorage.token = 'tok';
 });
 
@@ -658,3 +662,52 @@ it('a family member sees only their own 协作定时: no Hermes jobs are read an
 		user.set({ id: 'admin1', role: 'admin' } as never);
 	}
 });
+
+it('says when Hermes is paused: scheduled runs wait', async () => {
+	api.getHermesGateway.mockResolvedValue({
+		gateway: { state: 'running', active: 0 },
+		platforms: [],
+		estop: { engaged: true, reason: '维护', engaged_at: null }
+	});
+	await mount();
+	await until(() => Boolean(document.querySelector('[data-schedule-estop]')));
+	const banner = document.querySelector('[data-schedule-estop]')!;
+	expect(banner.textContent).toContain('已暂停新任务 · 维护');
+	expect(banner.textContent).toContain('恢复后错过的场次合并补跑一次');
+	expect(banner.querySelector('a')?.getAttribute('href')).toBe('/settings/haloclaw');
+});
+
+it('shows no pause notice while Hermes runs normally', async () => {
+	await mount();
+	await until(() => api.getHermesGateway.mock.calls.length > 0);
+	expect(document.querySelector('[data-schedule-estop]')).toBeFalsy();
+});
+
+it('lists the recent runs under the outputs, opened when one failed', async () => {
+	api.getHermesJobOutputs.mockResolvedValue([]);
+	api.getHermesJobExecutions.mockResolvedValue([
+		{
+			status: 'failed', source: 'builtin', claimed_at: '2026-12-19T05:00:37+08:00',
+			started_at: '2026-12-19T05:00:38+08:00', finished_at: '2026-12-19T05:00:40+08:00',
+			scheduled_at: null, delivery: 'delivered', error: 'Script exited with code 1'
+		},
+		{
+			status: 'completed', source: 'direct', claimed_at: '2026-12-18T05:00:00+08:00',
+			started_at: '2026-12-18T05:00:00+08:00', finished_at: '2026-12-18T05:02:05+08:00',
+			scheduled_at: null, delivery: 'suppressed', error: null
+		}
+	]);
+	await mount();
+	const row = card(JOBS[0].id);
+	row.querySelector('[data-schedule-outputs]').click();
+	await until(() => Boolean(row.querySelector('[data-schedule-runs-list]')));
+	expect(api.getHermesJobExecutions).toHaveBeenCalledWith('tok', JOBS[0].id);
+	const runs = row.querySelector('[data-schedule-runs]');
+	expect(runs.hasAttribute('open')).toBe(true);
+	expect(runs.querySelector('[data-schedule-runs-tally]').textContent).toContain('最近 2 次：成功 1 · 失败 1');
+	expect(runs.textContent).toContain('Script exited with code 1');
+	expect(runs.textContent).toContain('2 分 5 秒');
+	expect(runs.textContent).toContain('手动运行');
+	expect(runs.textContent).toContain('未发送（无新内容）');
+});
+

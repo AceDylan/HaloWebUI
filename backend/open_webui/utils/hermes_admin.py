@@ -6,6 +6,7 @@ import logging
 import re
 import time
 from datetime import datetime
+from typing import Optional
 
 import aiohttp
 
@@ -239,13 +240,63 @@ def normalize_gateway(body):
             "active": _count(gateway.get("active")) or 0,
         },
         "platforms": platforms,
+        "estop": normalize_estop(body.get("estop")),
     }
 
 
-async def _gateway_call(request, user, method, path=""):
+# ---- the emergency stop (hermes pause / resume) and recent errors, on the same section ----
+
+ESTOP_REASON_MAX = 200
+
+
+def normalize_estop(body):
+    """``None`` when the plugin is older than the stop (the page hides its button)."""
+    if not isinstance(body, dict) or body.get("supported") is not True:
+        return None
+    engaged = body.get("engaged") is True
+    return {
+        "engaged": engaged,
+        "reason": _text(body.get("reason"))[:ESTOP_REASON_MAX] or None if engaged else None,
+        "engaged_at": _text(body.get("engaged_at"))[:40] or None if engaged else None,
+    }
+
+
+async def set_estop(request, user, engaged: bool, reason: Optional[str]):
+    body = await _gateway_call(
+        request, user, "POST", "/estop", json={"engaged": engaged, "reason": reason or None}
+    )
+    return {"estop": normalize_estop(body)}
+
+
+ERROR_LEVELS = ("ERROR", "CRITICAL")
+
+
+def normalize_errors(body):
+    entries = []
+    for row in body.get("entries") if isinstance(body.get("entries"), list) else ():
+        if not isinstance(row, dict):
+            continue
+        entries.append(
+            {
+                "at": _text(row.get("at"))[:32],
+                "level": _state(row.get("level"), ERROR_LEVELS),
+                "logger": _text(row.get("logger"))[:80],
+                "message": _text(row.get("message"))[:600],
+                "detail": _text(row.get("detail"))[:600] or None,
+                "count": _count(row.get("count")) or 1,
+            }
+        )
+    return {"entries": entries[:50]}
+
+
+async def recent_errors(request, user):
+    return normalize_errors(await _gateway_call(request, user, "GET", "/errors"))
+
+
+async def _gateway_call(request, user, method, path="", json=None):
     from open_webui.utils.hermes_routing import TEAMS_GATEWAY_PATH, _routing_call
 
-    return await _routing_call(request, user, method, path, base=TEAMS_GATEWAY_PATH)
+    return await _routing_call(request, user, method, path, json=json, base=TEAMS_GATEWAY_PATH)
 
 
 async def get_gateway(request, user):

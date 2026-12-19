@@ -48,6 +48,9 @@ or drive another user's team through this API either.
   GET  /v1/halo-teams/gateway                       Hermes' own message gateway: state, active work, each platform
   POST /v1/halo-teams/gateway/platforms/{name}/enable|disable   switch a platform (kept in config.yaml)
   POST /v1/halo-teams/gateway/restart               drain and restart the gateway, like /restart (see gateway_ctl.py)
+  POST /v1/halo-teams/gateway/estop                 emergency stop on/off, like hermes pause|resume (see ops.py)
+  GET  /v1/halo-teams/gateway/errors                newest ERROR entries of logs/errors.log, redacted
+  GET  /v1/halo-teams/cron/{job_id}/executions      one cron job's recent runs
   GET|PUT /v1/halo-teams/image-default              the engine image_generate uses when a call names none
                                                     (HaloWebUI 「默认生图模型」, see image_default.py)
   GET|PUT /v1/halo-teams/voice/config               read or patch the shared Hermes voice settings
@@ -450,6 +453,25 @@ async def _gateway_restart(request):
     from . import gateway_ctl
 
     return _json_response(gateway_ctl.restart(), status=202)
+
+
+async def _estop_post(request):
+    from . import ops
+
+    data = await _body(request)
+    return _json_response(await asyncio.to_thread(ops.set_estop, data.get("engaged"), data.get("reason")))
+
+
+async def _errors_get(request):
+    from . import ops
+
+    return _json_response(await asyncio.to_thread(ops.recent_errors))
+
+
+async def _job_executions(request):
+    from . import ops
+
+    return _json_response(await asyncio.to_thread(ops.job_executions, request.match_info["job_id"]))
 
 
 async def _memory_profile(request):
@@ -858,6 +880,9 @@ def install(app: Any, adapter: Any) -> None:
     router.add_post(base + "/gateway/platforms/{name:[a-z][a-z0-9_]{0,31}}/{action:enable|disable}",
                     _wrap(adapter, _gateway_switch))
     router.add_post(base + "/gateway/restart", _wrap(adapter, _gateway_restart))
+    router.add_post(base + "/gateway/estop", _wrap(adapter, _estop_post))
+    router.add_get(base + "/gateway/errors", _wrap(adapter, _errors_get))
+    router.add_get(base + "/cron/{job_id:[A-Za-z0-9_-]{1,64}}/executions", _wrap(adapter, _job_executions))
     router.add_get(base + "/memory/profile", _wrap(adapter, _memory_profile))
     router.add_post(base + "/memory/recall", _wrap(adapter, _memory_recall))
     router.add_put(base + "/memory/halowebui", _wrap(adapter, _memory_halowebui))

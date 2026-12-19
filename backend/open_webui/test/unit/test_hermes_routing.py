@@ -430,6 +430,8 @@ def test_gateway_snapshot_keeps_known_states_and_error_codes_only(monkeypatch):
              "error": "telegram_conflict"},
             {"id": "qqbot", "state": "unknown", "enabled": False, "switchable": True, "error": None},
         ],
+        # an older plugin without the emergency stop: the page hides its button
+        "estop": None,
     }
 
 
@@ -461,6 +463,108 @@ def test_gateway_errors_carry_the_plugin_message(monkeypatch):
     with pytest.raises(HermesSessionsError) as err:
         asyncio.run(hermes_admin.get_gateway(None, USER))
     assert err.value.status_code == 501 and "在网页管理消息网关" in err.value.detail
+
+
+def test_estop_state_and_switch_reach_the_plugin(monkeypatch):
+    from open_webui.utils import hermes_admin
+
+    calls = _world(monkeypatch, (200, {
+        "gateway": {"state": "running"}, "platforms": [],
+        "estop": {"supported": True, "engaged": True, "reason": "维护", "engaged_at": "2026-12-19T08:00:00+00:00"},
+    }))
+    assert asyncio.run(hermes_admin.get_gateway(None, USER))["estop"] == {
+        "engaged": True, "reason": "维护", "engaged_at": "2026-12-19T08:00:00+00:00"}
+
+    calls = _world(monkeypatch, (200, {"supported": True, "engaged": False, "reason": "stale"}))
+    assert asyncio.run(hermes_admin.set_estop(None, USER, False, None)) == {
+        "estop": {"engaged": False, "reason": None, "engaged_at": None}}
+    calls2 = _world(monkeypatch, (200, {"supported": True, "engaged": True, "reason": "夜里"}))
+    asyncio.run(hermes_admin.set_estop(None, USER, True, "夜里"))
+    assert calls == [("POST", "http://hermes.test/v1/halo-teams/gateway/estop", {"engaged": False, "reason": None})]
+    assert calls2 == [("POST", "http://hermes.test/v1/halo-teams/gateway/estop", {"engaged": True, "reason": "夜里"})]
+
+
+def test_recent_errors_keep_known_fields_only(monkeypatch):
+    from open_webui.utils import hermes_admin
+
+    calls = _world(monkeypatch, (200, {"log": "logs/errors.log", "entries": [
+        {"at": "2026-12-19 09:11:14", "level": "ERROR", "logger": "gateway.run",
+         "message": "Fatal telegram adapter error", "detail": None, "count": 2, "path": "/root/x"},
+        {"at": "2026-12-19 09:00:00", "level": "SECRET", "logger": "x", "message": "m" * 900, "count": -1},
+        "junk",
+    ]}))
+    out = asyncio.run(hermes_admin.recent_errors(None, USER))
+    assert calls == [("GET", "http://hermes.test/v1/halo-teams/gateway/errors", None)]
+    assert out["entries"][0] == {"at": "2026-12-19 09:11:14", "level": "ERROR", "logger": "gateway.run",
+                                 "message": "Fatal telegram adapter error", "detail": None, "count": 2}
+    second = out["entries"][1]
+    assert second["level"] == "unknown" and second["count"] == 1 and len(second["message"]) == 600
+    assert len(out["entries"]) == 2
+
+
+def test_job_executions_through_the_plugin(monkeypatch):
+    from open_webui.utils import hermes_jobs
+
+    calls = _world(monkeypatch, (200, {"executions": [
+        {"status": "failed", "source": "builtin", "claimed_at": "2026-12-19T05:00:37+08:00",
+         "finished_at": "2026-12-19T05:00:40+08:00", "delivery": "delivered", "error": "exit 1", "pid": 3},
+        {"status": "odd", "error": 5},
+        None,
+    ]}))
+    rows = asyncio.run(hermes_jobs.list_executions(None, USER, "6a79519d2955"))
+    assert calls == [("GET", "http://hermes.test/v1/halo-teams/cron/6a79519d2955/executions", None)]
+    assert rows[0] == {"status": "failed", "source": "builtin", "claimed_at": "2026-12-19T05:00:37+08:00",
+                       "started_at": None, "finished_at": "2026-12-19T05:00:40+08:00", "scheduled_at": None,
+                       "delivery": "delivered", "error": "exit 1"}
+    assert rows[1]["status"] == "unknown" and rows[1]["error"] is None
+    assert len(rows) == 2
+    _world(monkeypatch, (404, {}))
+    with pytest.raises(HermesSessionsError) as err:
+        asyncio.run(hermes_jobs.list_executions(None, USER, "6a79519d2955"))
+    assert err.value.status_code == 501 and "执行记录" in err.value.detail
+    with pytest.raises(HermesSessionsError):
+        asyncio.run(hermes_jobs.list_executions(None, USER, "../x"))
+
+
+def test_estop_errors_and_executions_routes_are_admin_only(monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from open_webui.routers.hermes import router
+    from open_webui.utils import hermes_admin, hermes_jobs
+    from open_webui.utils.auth import get_current_user
+
+    app = FastAPI()
+    app.include_router(router)
+    client = TestClient(app)
+    calls = []
+
+    async def set_estop(_request, _user, engaged, reason):
+        calls.append(("ESTOP", engaged, reason))
+        return {"estop": {"engaged": engaged, "reason": reason, "engaged_at": None}}
+
+    async def recent_errors(_request, _user):
+        calls.append(("ERRORS",))
+        return {"entries": []}
+
+    async def list_executions(_request, _user, job_id):
+        calls.append(("RUNS", job_id))
+        return []
+
+    monkeypatch.setattr(hermes_admin, "set_estop", set_estop)
+    monkeypatch.setattr(hermes_admin, "recent_errors", recent_errors)
+    monkeypatch.setattr(hermes_jobs, "list_executions", list_executions)
+    app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(role="user")
+    assert client.post("/gateway/estop", json={"engaged": True}).status_code in (401, 403)
+    assert client.get("/gateway/errors").status_code in (401, 403)
+    assert client.get("/jobs/abc/executions").status_code in (401, 403)
+    assert not calls
+    app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(role="admin")
+    assert client.post("/gateway/estop", json={"engaged": "yes"}).status_code == 422
+    assert client.post("/gateway/estop", json={"engaged": True, "reason": "x" * 201}).status_code == 422
+    assert client.post("/gateway/estop", json={"engaged": True, "reason": "维护"}).json()["estop"]["engaged"] is True
+    assert client.get("/gateway/errors").json() == {"entries": []}
+    assert client.get("/jobs/abc/executions").json() == {"executions": []}
+    assert calls == [("ESTOP", True, "维护"), ("ERRORS",), ("RUNS", "abc")]
 
 
 def test_gateway_routes_are_admin_only_and_check_the_platform(monkeypatch):

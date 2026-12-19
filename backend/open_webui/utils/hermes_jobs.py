@@ -319,3 +319,38 @@ async def official_quotas(request, user) -> dict:
         "fetched_at": fetched_at,
         "cache_ttl_seconds": QUOTA_CACHE_TTL_SECONDS,
     }
+
+
+# ---- one job's recent runs (cron/executions.db through the halowebui-teams plugin) ----
+
+EXECUTION_STATUSES = ("claimed", "running", "completed", "failed", "unknown")
+
+
+def trim_execution(row: Any) -> Optional[dict]:
+    if not isinstance(row, dict):
+        return None
+
+    def text(key: str, limit: int) -> Optional[str]:
+        value = row.get(key)
+        return value.strip()[:limit] or None if isinstance(value, str) else None
+
+    status = row.get("status")
+    return {
+        "status": status if status in EXECUTION_STATUSES else "unknown",
+        "source": text("source", 24),
+        "claimed_at": text("claimed_at", 40),
+        "started_at": text("started_at", 40),
+        "finished_at": text("finished_at", 40),
+        "scheduled_at": text("scheduled_at", 40),
+        "delivery": text("delivery", 32),
+        "error": text("error", 400),
+    }
+
+
+async def list_executions(request, user, job_id: str) -> list[dict]:
+    from open_webui.utils.hermes_routing import TEAMS_CRON_PATH, _routing_call
+
+    validate_job_id(job_id)
+    body = await _routing_call(request, user, "GET", f"/{job_id}/executions", base=TEAMS_CRON_PATH)
+    rows = body.get("executions") if isinstance(body.get("executions"), list) else []
+    return [row for row in map(trim_execution, rows) if row][:50]

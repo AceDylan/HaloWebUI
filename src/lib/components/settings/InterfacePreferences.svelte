@@ -295,9 +295,6 @@
 		chat: false
 	};
 	let initialSectionSnapshot: SectionSnapshot | null = null;
-	let autoSyncSectionBaseline = false;
-	let sectionBaselineSyncTimeout: ReturnType<typeof setTimeout> | null = null;
-	const SECTION_BASELINE_SYNC_WINDOW_MS = 400;
 
 	// Admin-only user preferences (still stored per-user)
 
@@ -438,13 +435,11 @@
 
 	const commitThemeSelection = (rawTheme: string) => {
 		const nextTheme = normalizeTheme(rawTheme);
-		selectedTheme = nextTheme;
 		theme.set(nextTheme);
 		applyTheme(nextTheme, true);
 	};
 
 	const commitLanguageSelection = async (nextLang: string) => {
-		lang = nextLang;
 		await changeLanguage(nextLang);
 	};
 
@@ -461,8 +456,7 @@
 		id === 'lobe-theme' ? tr('默认主题', 'Default Theme') : displayName;
 
 	const commitTextScaleSelection = (scale: number | null) => {
-		textScale = scale;
-		setTextScale(textScale ?? TEXT_SCALE_DEFAULT);
+		setTextScale(scale ?? TEXT_SCALE_DEFAULT);
 	};
 
 	// Avoid TS type assertions in Svelte markup expressions (can break parsing depending on tooling).
@@ -824,13 +818,6 @@
 		userLocation;
 		sectionSnapshot = buildSectionSnapshot();
 	}
-	$: if (
-		autoSyncSectionBaseline &&
-		(initialSectionSnapshot === null ||
-			!isSettingsSnapshotEqual(sectionSnapshot, initialSectionSnapshot))
-	) {
-		initialSectionSnapshot = cloneSettingsSnapshot(sectionSnapshot);
-	}
 	$: dirtySections = initialSectionSnapshot
 		? {
 				appearance: !isSettingsSnapshotEqual(
@@ -905,7 +892,12 @@
 		initialSectionSnapshot = cloneSettingsSnapshot(buildSectionSnapshot());
 	};
 
-	const updateSectionBaseline = (section: PreferenceSectionKey) => {
+	// Only the submitted section becomes clean. A timed resync of the whole form
+	// also absorbed fast edits and drafts on other tabs.
+	const updateSectionBaseline = <K extends PreferenceSectionKey>(
+		section: K,
+		saved: SectionSnapshot[K] = buildSectionSnapshot()[section]
+	) => {
 		if (!initialSectionSnapshot) {
 			syncSectionBaseline();
 			return;
@@ -913,19 +905,8 @@
 
 		initialSectionSnapshot = {
 			...initialSectionSnapshot,
-			[section]: cloneSettingsSnapshot(buildSectionSnapshot()[section])
+			[section]: cloneSettingsSnapshot(saved)
 		};
-	};
-
-	const startSectionBaselineSync = () => {
-		autoSyncSectionBaseline = true;
-		if (sectionBaselineSyncTimeout) {
-			clearTimeout(sectionBaselineSyncTimeout);
-		}
-		sectionBaselineSyncTimeout = setTimeout(() => {
-			autoSyncSectionBaseline = false;
-			sectionBaselineSyncTimeout = null;
-		}, SECTION_BASELINE_SYNC_WINDOW_MS);
 	};
 
 	const syncUserLocationPreference = async () => {
@@ -951,23 +932,15 @@
 
 		appearanceSaving = true;
 		try {
-			await saveSettings({
-				backgroundImageUrl,
-				accentColor: normalizeAccent(accentColor),
-				highContrastMode,
-				highlighterTheme: normalizeHighlighterTheme(highlighterTheme),
-				mermaidTheme: normalizeMermaidTheme(mermaidTheme),
-				textScale,
-				transitionMode,
-				enableAutoScrollOnStreaming
-			});
-			localStorage.setItem('theme', normalizeTheme(selectedTheme));
-			commitThemeSelection(selectedTheme);
-			await commitLanguageSelection(lang);
-			commitTextScaleSelection(textScale);
+			const saved = buildSectionSnapshot().appearance;
+			const { selectedTheme: savedTheme, lang: savedLang, ...patch } = saved;
+			await saveSettings(patch);
+			localStorage.setItem('theme', savedTheme);
+			commitThemeSelection(savedTheme);
+			await commitLanguageSelection(savedLang);
+			commitTextScaleSelection(saved.textScale);
 			await tick();
-			startSectionBaselineSync();
-			updateSectionBaseline('appearance');
+			updateSectionBaseline('appearance', saved);
 			dispatch('save');
 		} finally {
 			appearanceSaving = false;
@@ -998,7 +971,6 @@
 
 			await saveSettings(payload);
 			await tick();
-			startSectionBaselineSync();
 			updateSectionBaseline('layout');
 			dispatch('save');
 		} finally {
@@ -1020,7 +992,6 @@
 				system: globalSystemPrompt.trim() ? globalSystemPrompt : ''
 			});
 			await tick();
-			startSectionBaselineSync();
 			updateSectionBaseline('input');
 			dispatch('save');
 		} finally {
@@ -1077,7 +1048,6 @@
 				imageCompressionSize: normalizeImageCompressionSize(imageCompressionSize)
 			});
 			await tick();
-			startSectionBaselineSync();
 			updateSectionBaseline('chat');
 			dispatch('save');
 		} finally {
@@ -1108,6 +1078,10 @@
 	$: if (($models?.length ?? 0) > 0 && defaultModelId) {
 		const resolved = resolveDefaultModelId(defaultModelId);
 		if (resolved && resolved !== defaultModelId) {
+			// Model metadata can arrive after the form. Resolving a stored alias is not an edit.
+			if (initialSectionSnapshot?.chat.defaultModelId === defaultModelId) {
+				initialSectionSnapshot.chat.defaultModelId = resolved;
+			}
 			defaultModelId = resolved;
 		}
 	}
@@ -1224,7 +1198,6 @@
 		backgroundImageUrl = $settings?.backgroundImageUrl ?? null;
 
 		await tick();
-		startSectionBaselineSync();
 		syncSectionBaseline();
 		loading = false;
 
@@ -1236,9 +1209,6 @@
 	});
 
 	onDestroy(() => {
-		if (sectionBaselineSyncTimeout) {
-			clearTimeout(sectionBaselineSyncTimeout);
-		}
 		if (typeof document !== 'undefined') {
 			document.removeEventListener('pointerdown', rememberPointer, true);
 		}
@@ -1281,8 +1251,8 @@
 						<ThemeSelector bind:value={selectedTheme} />
 					</div>
 					<div class="glass-item p-4">
-						<div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-							<div class="min-w-0">
+						<div class="flex flex-wrap items-center justify-between gap-3">
+							<div class="min-w-0 flex-[1_1_14rem]">
 								<div class="text-sm font-medium">{tr('主题色', 'Accent color')}</div>
 								<p class="mt-1 text-xs leading-5 text-gray-500 dark:text-gray-400">
 									{tr(
@@ -1291,20 +1261,19 @@
 									)}
 								</p>
 							</div>
-							<div class="flex shrink-0 gap-2" role="radiogroup" aria-label={tr('主题色', 'Accent color')}>
+							<div class="halo-accent-picker" role="radiogroup" aria-label={tr('主题色', 'Accent color')}>
 								{#each ACCENT_IDS as id}
-									<button
-										type="button"
-										role="radio"
-										aria-checked={accentColor === id}
-										aria-label={accentLabel(id)}
-										title={accentLabel(id)}
-										class="halo-tap-target relative size-7 rounded-full transition {accentColor === id
-											? 'ring-2 ring-offset-2 ring-gray-900 ring-offset-white dark:ring-gray-100 dark:ring-offset-gray-900'
-											: 'ring-1 ring-black/10 hover:scale-110 dark:ring-white/15'}"
-										style="background: {ACCENT_SWATCHES[id]}"
-										on:click={() => (accentColor = id)}
-									></button>
+									<label title={accentLabel(id)}>
+										<input
+											type="radio"
+											name="halo-accent"
+											value={id}
+											bind:group={accentColor}
+											aria-label={accentLabel(id)}
+											style="--swatch: {ACCENT_SWATCHES[id]}"
+										/>
+										<span>{accentLabel(id)}</span>
+									</label>
 								{/each}
 							</div>
 						</div>
@@ -1320,7 +1289,7 @@
 									)}
 								</p>
 							</div>
-							<Switch bind:state={highContrastMode} />
+							<Switch bind:state={highContrastMode} ariaLabel={tr('高对比度', 'High contrast')} />
 						</div>
 					</div>
 					<div class="glass-item p-4 space-y-4">
@@ -2379,3 +2348,48 @@
 		{/if}
 	</div>
 {/if}
+
+<style>
+	.halo-accent-picker {
+		display: flex;
+		flex-wrap: wrap;
+	}
+
+	.halo-accent-picker label {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		min-width: 40px;
+		min-height: 40px;
+		cursor: pointer;
+	}
+
+	.halo-accent-picker input {
+		cursor: pointer;
+		width: 1.75rem;
+		height: 1.75rem;
+		margin: 0;
+	}
+
+	.halo-accent-picker input:focus-visible {
+		outline: 3px solid currentColor;
+		outline-offset: 4px;
+	}
+
+	/* Keep native radio indicators and visible colour names in a forced palette. */
+	@media not all and (forced-colors: active) {
+		.halo-accent-picker span {
+			display: none;
+		}
+
+		.halo-accent-picker input {
+			appearance: none;
+			border-radius: 50%;
+			background: var(--swatch);
+		}
+
+		.halo-accent-picker input:checked {
+			box-shadow: 0 0 0 2px var(--surface-overlay), 0 0 0 4px currentColor;
+		}
+	}
+</style>

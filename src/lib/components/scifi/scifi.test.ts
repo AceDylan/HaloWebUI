@@ -77,9 +77,12 @@ describe("app.html's boot script for the layer", () => {
 	const start = html.indexOf('// The sci-fi layer before anything paints');
 	const source = html.slice(start, html.indexOf('</script>', start));
 
-	const boot = ({ stored = null as string | null, framed = false, denied = false } = {}) => {
+	const boot = ({ stored = null as string | null, framed = false, denied = false, moreContrast = false } = {}) => {
 		const classes = new Set<string>();
-		const win: { parent?: unknown } = {};
+		const win = {
+			parent: undefined as unknown,
+			matchMedia: (query: string) => ({ matches: moreContrast && query === '(prefers-contrast: more)' })
+		};
 		win.parent = framed ? {} : win;
 		const env = {
 			window: win,
@@ -104,6 +107,10 @@ describe("app.html's boot script for the layer", () => {
 		expect(boot({ stored: '1' })).toEqual(['halo-scifi']);
 		expect(boot({ stored: '0' })).toEqual([]);
 		expect(boot({ denied: true })).toEqual(['halo-scifi']);
+	});
+
+	it('applies system contrast on first paint even when storage is blocked', () => {
+		expect(boot({ denied: true, moreContrast: true })).toContain('halo-hc');
 	});
 
 	it("keeps the splash to the mark in the Hub's frame", () => {

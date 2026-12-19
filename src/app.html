@@ -194,17 +194,18 @@
 				if (window.parent !== window) root.classList.add('halo-framed');
 				// Accent colour and high contrast, as utils/appearance-accent.ts remembers them
 				// ('halo.accent', 'halo.contrast' = '1'); the system's "more contrast" counts too.
+				let contrast = false;
 				try {
 					const accent = localStorage.getItem('halo.accent');
 					if (['cyan', 'violet', 'teal', 'rose'].includes(accent)) {
 						root.setAttribute('data-halo-accent', accent);
 					}
-					const contrast =
-						localStorage.getItem('halo.contrast') === '1' ||
-						window.matchMedia('(prefers-contrast: more)').matches;
-					if (contrast) root.classList.add('halo-hc');
+					contrast = localStorage.getItem('halo.contrast') === '1';
 				} catch {
-					// no storage: the defaults
+					// The system preference still applies when storage is blocked.
+				}
+				if (contrast || window.matchMedia?.('(prefers-contrast: more)').matches) {
+					root.classList.add('halo-hc');
 				}
 			})();
 		</script>

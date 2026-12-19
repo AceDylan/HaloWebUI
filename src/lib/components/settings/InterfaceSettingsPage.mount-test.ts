@@ -2,7 +2,7 @@
 // InterfacePreferences) in a domino DOM and drives the per-user "auto-archive inactive
 // chats" and "expand collapsed sidebar on hover" controls through the visible UI and the
 // page's Save button. Regression guard for the settings living in an unmounted component.
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { installDominoDom } from '$lib/test-support/domino-dom';
 
 installDominoDom('http://localhost/settings/interface?tab=chat');
@@ -34,6 +34,10 @@ vi.mock('$app/navigation', () => ({
 vi.mock('dompurify', () => ({ default: { sanitize: (html: unknown) => String(html ?? '') } }));
 vi.mock('svelte-sonner', () => ({
 	toast: { success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() }
+}));
+vi.mock('$lib/i18n', async (importOriginal) => ({
+	...(await importOriginal<typeof import('$lib/i18n')>()),
+	changeLanguage: vi.fn(async () => {})
 }));
 vi.mock('$lib/apis/chats', async (importOriginal) => ({
 	...(await importOriginal<any>()),
@@ -83,11 +87,11 @@ let saveSettings: ReturnType<typeof vi.fn>;
 let stores: any;
 let goto: (href: string) => Promise<void>;
 
-const mountPage = async (initialSettings: Record<string, any>) => {
+const mountPage = async (initialSettings: Record<string, any>, tab = 'chat') => {
 	const { writable } = await import('svelte/store');
 	stores = await import('$lib/stores');
 	({ goto } = await import('$app/navigation'));
-	await goto('/settings/interface?tab=chat'); // the mocked page store outlives a mount
+	await goto(`/settings/interface?tab=${tab}`); // the mocked page store outlives a mount
 	stores.user.set({ id: 'u-test', role: 'user', permissions: { chat: { temporary: true } } });
 	stores.settings.set(initialSettings);
 	stores.models.set([]);
@@ -116,10 +120,11 @@ const mountPage = async (initialSettings: Record<string, any>) => {
 			['user-settings', { saveSettings, getModels: async () => [] }]
 		])
 	});
+	if (tab === 'appearance') {
+		await waitFor(() => rowOf(target, 'High contrast'), 'appearance section to load');
+		return;
+	}
 	await waitFor(() => target.querySelector('#chat-auto-archive-days'), 'chat section to load');
-	// InterfacePreferences absorbs changes into its baseline for SECTION_BASELINE_SYNC_WINDOW_MS
-	// (400 ms) after loading; interact only once that window has closed, like a user would.
-	await sleep(500);
 };
 
 const unmount = () => {
@@ -135,10 +140,10 @@ const pressSave = async () => {
 	expect(
 		Array.from(target.querySelectorAll('button')).filter((b) => b.textContent.trim() === 'Save')
 	).toHaveLength(1);
+	const savedCount = saveSettings.mock.calls.length;
 	click(button);
-	await waitFor(() => saveSettings.mock.calls.length > 0, 'saveSettings call');
-	// A save re-opens the 400 ms baseline-sync window; let it close before the next interaction.
-	await sleep(500);
+	await waitFor(() => saveSettings.mock.calls.length > savedCount, 'saveSettings call');
+	await waitFor(() => !byText(target, 'button', 'Reset'), 'saved section is clean');
 };
 
 describe('/settings/interface: auto-archive and sidebar hover controls are mounted and saveable', () => {
@@ -263,7 +268,6 @@ describe('/settings/interface: auto-archive and sidebar hover controls are mount
 			() => rowOf(target, 'Expand collapsed sidebar on hover'),
 			'layout tab'
 		);
-		await sleep(500); // see mountPage: baseline-sync window
 		const toggle = row.querySelector('button[role="switch"]');
 		expect(toggle.getAttribute('aria-checked')).toBe('true');
 		saveSettings.mockClear();
@@ -285,7 +289,6 @@ describe('/settings/interface: auto-archive and sidebar hover controls are mount
 			'haptic switch on the layout tab'
 		);
 		expect(rowOf(target, 'Expand collapsed sidebar on hover')).not.toBeNull();
-		await sleep(500); // see mountPage: baseline-sync window
 		saveSettings.mockClear();
 		const toggle = row.querySelector('button[role="switch"]');
 		click(toggle);
@@ -314,5 +317,51 @@ describe('/settings/interface: stored preferences are loaded back into the contr
 			'layout tab'
 		);
 		expect(row.querySelector('button[role="switch"]').getAttribute('aria-checked')).toBe('false');
+	});
+});
+
+describe('/settings/interface: appearance preferences', () => {
+	beforeEach(async () => {
+		await mountPage({ accentColor: 'teal', highContrastMode: true }, 'appearance');
+	});
+	afterEach(unmount);
+
+	it('tracks edits immediately after loading, resets them and saves the chosen preferences', async () => {
+		const toggle = rowOf(target, 'High contrast').querySelector('button[role="switch"]');
+		expect(toggle.getAttribute('aria-checked')).toBe('true');
+		click(toggle);
+		await waitFor(() => toggle.getAttribute('aria-checked') === 'false', 'contrast off');
+		expect(saveButton()).not.toBeNull();
+		click(byText(target, 'button', 'Reset'));
+		await waitFor(() => toggle.getAttribute('aria-checked') === 'true', 'contrast reset');
+		expect(saveButton()).toBeNull();
+		expect(toggle.getAttribute('aria-label')).toBe('High contrast');
+		expect(target.querySelector('input[value="teal"]').checked).toBe(true);
+		const violet = target.querySelector('input[value="violet"]');
+		violet.checked = true;
+		violet.dispatchEvent(new Event('change', { bubbles: true }));
+		await pressSave();
+		expect(saveSettings.mock.calls.at(-1)?.[0]).toMatchObject({
+			accentColor: 'violet',
+			highContrastMode: true
+		});
+	});
+
+	it('keeps an unsaved appearance change when saving the layout tab', async () => {
+		click(rowOf(target, 'High contrast').querySelector('button[role="switch"]'));
+		await waitFor(() => saveButton(), 'unsaved contrast change');
+		await goto('/settings/interface?tab=layout');
+		const row = await waitFor(() => rowOf(target, 'Expand collapsed sidebar on hover'), 'layout');
+		click(row.querySelector('button[role="switch"]'));
+		await pressSave();
+		expect(saveSettings.mock.calls.at(-1)?.[0]).not.toHaveProperty('highContrastMode');
+		await goto('/settings/interface?tab=appearance');
+		await waitFor(() => rowOf(target, 'High contrast'), 'appearance');
+		expect(saveButton()).not.toBeNull();
+		await pressSave();
+		expect(saveSettings.mock.calls.at(-1)?.[0]).toMatchObject({
+			accentColor: 'teal',
+			highContrastMode: false
+		});
 	});
 });

@@ -56,7 +56,7 @@
 			>
 				<span>{$i18n.t('Send')}</span>
 				<kbd
-					class="halo-touch-hide text-2xs text-gray-500 bg-gray-100 dark:bg-gray-700 px-1.5 py-0.5 rounded font-mono"
+					class="halo-touch-hide text-2xs text-gray-500 dark:text-gray-200 bg-gray-100 dark:bg-gray-700 px-1.5 py-0.5 rounded font-mono"
 					>Enter</kbd
 				>
 			</DropdownMenu.Item>
@@ -89,7 +89,7 @@
 			>
 				<span>{$i18n.t('New Chat')}</span>
 				<kbd
-					class="halo-touch-hide text-2xs text-gray-500 bg-gray-100 dark:bg-gray-700 px-1.5 py-0.5 rounded font-mono"
+					class="halo-touch-hide text-2xs text-gray-500 dark:text-gray-200 bg-gray-100 dark:bg-gray-700 px-1.5 py-0.5 rounded font-mono"
 					>⌘⇧↵</kbd
 				>
 			</DropdownMenu.Item>

@@ -253,7 +253,7 @@
 						</div>
 						{#if slide.imageCount > 0}
 							<span
-								class="inline-block mt-1 text-2xs text-gray-500 bg-gray-100 dark:bg-gray-700 px-1.5 py-0.5 rounded"
+								class="inline-block mt-1 text-2xs text-gray-500 dark:text-gray-200 bg-gray-100 dark:bg-gray-700 px-1.5 py-0.5 rounded"
 							>
 								{slide.imageCount}
 								{$i18n.t('image(s)')}
@@ -276,13 +276,13 @@
 				<!-- Slide number badge -->
 				<div class="flex items-center gap-2 mb-4">
 					<span
-						class="text-xs font-mono text-gray-500 bg-gray-100 dark:bg-gray-700 px-2 py-0.5 rounded"
+						class="text-xs font-mono text-gray-500 dark:text-gray-200 bg-gray-100 dark:bg-gray-700 px-2 py-0.5 rounded"
 					>
 						{$i18n.t('Slide')}
 						{slide.number} / {slides.length}
 					</span>
 					{#if slide.imageCount > 0}
-						<span class="text-xs text-gray-500 bg-gray-100 dark:bg-gray-700 px-2 py-0.5 rounded">
+						<span class="text-xs text-gray-500 dark:text-gray-200 bg-gray-100 dark:bg-gray-700 px-2 py-0.5 rounded">
 							{slide.imageCount}
 							{$i18n.t('image(s)')}
 						</span>

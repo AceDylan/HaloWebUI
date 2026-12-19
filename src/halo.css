@@ -372,8 +372,13 @@ html.halo-hc
 	:where(a, button, summary, [role='button'], [role='tab'], [role='menuitem'], [role='option'], [role='switch'], [role='checkbox'], [role='radio']):focus-visible {
 		outline-color: Highlight;
 	}
+	[data-switch-root]:not(.halo-switch-field),
 	.halo-switch-track {
 		border: 1px solid CanvasText;
+	}
+	[data-switch-thumb] {
+		forced-color-adjust: none;
+		background: CanvasText;
 	}
 }
 

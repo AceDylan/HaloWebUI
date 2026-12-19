@@ -152,7 +152,9 @@
 	// titles (at most every 6 hours) once the app is loaded. Until the user's settings arrive
 	// it stays as app.html's boot script put it (the switch remembered from last time), so a
 	// layer turned off does not flash on; once they arrive they decide, and are remembered.
-	let settingsKnown = false;
+	let initialSettingsLoaded = false;
+	// A successful save or conflict refresh can recover from a failed initial GET.
+	$: settingsKnown = initialSettingsLoaded || (loaded && $settingsRevision > 0);
 	$: scifiOn = settingsKnown ? scifiEnabled($settings) : rememberedScifi();
 	$: applyScifi(scifiOn, settingsKnown);
 	// mode-page panels: a light that follows the mouse (scifi-modes.css)
@@ -200,7 +202,7 @@
 
 			if (userSettings) {
 				applyUserSettingsSnapshot(userSettings, {});
-				settingsKnown = true;
+				initialSettingsLoaded = true;
 			} else {
 				settings.set({});
 				settingsRevision.set(0);

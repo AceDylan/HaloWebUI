@@ -476,6 +476,19 @@ describe('runner completion notices', () => {
 		).toBe('claude-opus-5-5 · $4.18 · 52 轮 · 用时 20 分 47 秒');
 		expect(
 			describeReportFigures(
+				'claude-opus-5-5 · 思考强度 高 · Claude 会话 c6fe25fb · $4.18 · 52 轮 · 20m47s'
+			)
+		).toBe('claude-opus-5-5 · 思考强度 高 · $4.18 · 52 轮 · 用时 20 分 47 秒');
+		expect(describeReportFigures('gpt-6.3-astra · 思考强度 高 · 1 轮 · 15 分 49 秒')).toBe(
+			'gpt-6.3-astra · 思考强度 高 · 1 轮 · 15 分 49 秒'
+		);
+		expect(
+			reportDurationSeconds(
+				'✅ officlaude 运行 r · 已完成\nclaude-opus-5-5 · 思考强度 高 · Claude 会话 s · 12 轮 · 2m05s\n\n正文'
+			)
+		).toBe(125);
+		expect(
+			describeReportFigures(
 				'claude-opus-5-5 · Claude 会话 b0f4 · 自动续跑 1 次 · 共 $48.92 · 388 轮 · 2h00m00s'
 			)
 		).toBe('claude-opus-5-5 · 自动续跑 1 次 · 共 $48.92 · 388 轮 · 用时 2 小时');

@@ -55,7 +55,7 @@ import time
 import urllib.error
 import urllib.request
 
-SCRIPT_VERSION = "2026-12-19.1"
+SCRIPT_VERSION = "2026-12-19.2"
 CONFIG_FILE = "/root/.hermes/reclaude-runner.env"
 REQUIRED_CONFIG_KEYS = ("HALOWEBUI_NOTIFY_URL", "HALOWEBUI_NOTIFY_TOKEN")
 STATE_DB = "/root/.hermes/state.db"
@@ -741,6 +741,50 @@ def media_lines(body, shown, run_dir, *, library_videos=False):
     return [f"MEDIA:{path}" for path in paths + produced]
 
 
+_RUNNER_PROGRESS_MOD = None
+_RUNNER_PROGRESS_LOADED = False
+
+
+def _runner_progress_module():
+    """Load sibling runner-progress.py once for RunModel + format_model_label; None if absent."""
+    global _RUNNER_PROGRESS_MOD, _RUNNER_PROGRESS_LOADED
+    if _RUNNER_PROGRESS_LOADED:
+        return _RUNNER_PROGRESS_MOD
+    _RUNNER_PROGRESS_LOADED = True
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "runner-progress.py")
+    if not os.path.isfile(path):
+        return None
+    try:
+        spec = importlib.util.spec_from_file_location("_reclaude_notify_runner_progress", path)
+        if spec and spec.loader:
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            _RUNNER_PROGRESS_MOD = mod
+    except Exception:
+        _RUNNER_PROGRESS_MOD = None
+    return _RUNNER_PROGRESS_MOD
+
+
+def _format_run_model(agent, run_dir, summary):
+    """'<model> · 思考强度 <档位>' for a finished run's header line (runtime/run-local facts only)."""
+    rp = _runner_progress_module()
+    meta = read_meta(run_dir)
+    fields = {}
+    if rp is not None and hasattr(rp, "read_run_model"):
+        try:
+            fields = rp.read_run_model(agent, meta, run_dir, allow_config=False) or {}
+        except Exception:
+            fields = {}
+    model = fields.get("model") or str(summary.get("model") or "").strip()
+    effort = fields.get("reasoning_effort") or str(
+        summary.get("reasoning_effort") or summary.get("effort") or ""
+    ).strip().lower()
+    source = fields.get("model_source") or "runtime"
+    if rp is not None and hasattr(rp, "_model_fields") and hasattr(rp, "format_model_label"):
+        return rp.format_model_label(rp._model_fields(model, effort, source=source))
+    return re.sub(r"\[[^\]]*\]$", "", model) if model else ""
+
+
 def build_digest(run_id, status, run_dir, session_id, agent="reclaude", chat=False,
                  max_chars=DIGEST_MAX_CHARS, followups="", web_link=""):
     """The report as the user reads it: a status line, result.md, and what to do next.
@@ -775,9 +819,9 @@ def build_digest(run_id, status, run_dir, session_id, agent="reclaude", chat=Fal
             label += f"（{reason}）"
     figures = report_figures(run_dir)
     details = []
-    if summary.get("model"):
-        # "claude-opus-5-5[1m]": the context-window tag is not something to read.
-        details.append(re.sub(r"\[[^\]]*\]$", "", str(summary["model"])))
+    model_label = _format_run_model(agent, run_dir, summary)
+    if model_label:
+        details.append(model_label)
     if session_id and not chat:
         # Telegram: the session id helps nobody reading on a phone (the run id in the first
         # line is what "继续" and a quoted reply go by); HaloWebUI keeps it in 详情.

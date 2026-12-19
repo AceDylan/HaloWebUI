@@ -191,3 +191,80 @@ def test_agy_labels_configuration_until_live_model_and_drops_invalid_fields(tmp_
         "model": "gemini-example-low", "reasoning_effort": "low", "model_source": "runtime"}
     assert not reader.read("offiagy", {"model": "https://bad.example/key", "effort": "unknown"}, tmp_path)
     assert not reader.read("offiagy", {"phase": "waiting_quota"}, tmp_path)
+    assert not reader.read("offiagy", {"status": "quota_blocked"}, tmp_path)
+    assert not progress.read_run_model("offiagy", {}, tmp_path, allow_config=False)
+
+
+def test_codex_config_fallback_ended_at_bound_and_format_label(tmp_path, monkeypatch):
+    import datetime
+
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path))
+    (tmp_path / "config.toml").write_text(
+        'model = "gpt-cfg"\n'
+        'model_reasoning_effort = "high"\n'
+        '[profiles.other]\n'
+        'model = "gpt-wrong"\n'
+        'model_reasoning_effort = "low"\n',
+        encoding="utf-8",
+    )
+    sid = "018bcfe5-6800-7000-8888-000000000222"
+    day = datetime.datetime.fromtimestamp(1700000000).strftime("%Y/%m/%d")
+    parent = tmp_path / "sessions" / day
+    parent.mkdir(parents=True)
+    log = parent / f"rollout-test-{sid}.jsonl"
+    meta = {
+        "thread_id": sid,
+        "started_at": "2026-12-12T09:00:00+08:00",
+        "ended_at": "2026-12-12T09:10:00+08:00",
+    }
+    cfg = progress.read_run_model("codex", meta, tmp_path, allow_config=True)
+    assert cfg == {"model": "gpt-cfg", "reasoning_effort": "high", "model_source": "config"}
+    assert progress.format_model_label(cfg) == "gpt-cfg · 思考强度 高（配置）"
+    assert progress.read_run_model("codex", meta, tmp_path, allow_config=False) == {}
+
+    def event(timestamp, model, effort):
+        return json.dumps({
+            "type": "turn_context",
+            "timestamp": timestamp,
+            "payload": {"model": model, "effort": effort},
+        }) + "\n"
+
+    log.write_text(
+        event("2026-12-12T01:02:00Z", "gpt-this-run", "high")
+        + event("2026-12-12T01:20:00Z", "gpt-later-resume", "low"),
+        encoding="utf-8",
+    )
+    live = progress.read_run_model("codex", meta, tmp_path, allow_config=False)
+    assert live == {"model": "gpt-this-run", "reasoning_effort": "high", "model_source": "runtime"}
+    assert progress.format_model_label(live) == "gpt-this-run · 思考强度 高"
+
+
+def test_claude_config_fallback_and_extra_model_arg(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    official = tmp_path / ".claude-official"
+    official.mkdir(parents=True)
+    (official / "settings.json").write_text(
+        json.dumps({
+            "model": "opus",
+            "effortLevel": "medium",
+            "modelSettings": {"claude-opus-5-5": {"effortLevel": "high"}},
+        }),
+        encoding="utf-8",
+    )
+    assert progress.read_run_model("officlaude", {}, tmp_path, allow_config=True) == {
+        "model": "opus", "reasoning_effort": "medium", "model_source": "config"
+    }
+    assert progress.read_run_model("officlaude", {}, tmp_path, allow_config=False) == {}
+    (tmp_path / "events.jsonl").write_text(
+        json.dumps({"type": "system", "subtype": "init", "model": "claude-opus-5-5"}),
+        encoding="utf-8",
+    )
+    assert progress.read_run_model("officlaude", {}, tmp_path, allow_config=True) == {
+        "model": "claude-opus-5-5", "reasoning_effort": "high", "model_source": "config"
+    }
+    assert progress.read_run_model(
+        "reclaude",
+        {"provider_extra_args": ["--model", "claude-opus-5-5", "--effort", "xhigh"]},
+        tmp_path / "no-events",
+        allow_config=True,
+    ) == {"model": "claude-opus-5-5", "reasoning_effort": "xhigh", "model_source": "runtime"}

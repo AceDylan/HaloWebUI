@@ -1073,3 +1073,100 @@ def test_a_failed_route_is_not_crowded_out_by_the_ones_that_went_through():
         assert AutoRoutes.update(row["id"], owner, status="error" if i == 0 else "dispatched")
     found = AutoRoutes.page(owner, limit=11, statuses=("error", "interrupted", "cancelled"))
     assert [row["data"]["input"]["question"] for row in found] == ["q0"]
+
+
+def test_cross_channel_running_runner_carries_model_and_effort_and_seeds_progress(monkeypatch):
+    from open_webui.utils import hermes_jobs, hermes_runner_progress, hermes_sessions
+
+    now = time.time()
+    seeded = []
+
+    async def fake_list_sessions(request, user, *, source, limit, offset):
+        return {"sessions": [], "has_more": False, "next_offset": limit}
+
+    async def fake_runner_stats(request, user, days=7):
+        return {
+            "runs": [
+                {
+                    "run_id": "20261219-181000-tgcodex1",
+                    "agent": "codex",
+                    "status": "running",
+                    "origin": "telegram",
+                    "origin_session_id": "20261219_181000_tgsess1",
+                    "project": "HaloWebUI",
+                    "title": "TG 发起的 Codex 任务",
+                    "started_at": now - 90,
+                    "progress": {
+                        "state": "running",
+                        "step": 5,
+                        "activity": "正在跑测试",
+                        "quiet_s": 4,
+                        "model": "gpt-6.3-astra",
+                        "reasoning_effort": "high",
+                        "model_source": "runtime",
+                    },
+                },
+                {
+                    "run_id": "20261219-181100-qqagy111",
+                    "agent": "offiagy",
+                    "status": "running",
+                    "origin": "qqbot",
+                    "origin_session_id": "20261219_181100_qqsess1",
+                    "project": "HaloWebUI",
+                    "title": "QQ 发起的 offiagy 任务",
+                    "started_at": now - 40,
+                    "progress": {
+                        "state": "running",
+                        "step": 2,
+                        "activity": "查配置",
+                        "quiet_s": 2,
+                        "model": "gemini-4-neon",
+                        "reasoning_effort": "xhigh",
+                        "model_source": "config",
+                    },
+                },
+                {
+                    "run_id": "20261219-181200-tgqueue1",
+                    "agent": "reclaude",
+                    "status": "running",
+                    "origin": "telegram",
+                    "origin_session_id": "20261219_181200_tgsess2",
+                    "project": "HaloWebUI",
+                    "title": "排队等额度",
+                    "started_at": now - 20,
+                    "progress": {"state": "queued", "until": "20:00"},
+                },
+            ]
+        }
+
+    def fake_record(**kwargs):
+        seeded.append(kwargs)
+        return None
+
+    monkeypatch.setattr(hermes_sessions, "list_sessions", fake_list_sessions)
+    monkeypatch.setattr(hermes_jobs, "runner_stats", fake_runner_stats)
+    monkeypatch.setattr(hermes_runner_progress, "record_runner_progress", fake_record)
+
+    user = SimpleNamespace(id="admin-cross-model", role="admin")
+    result = asyncio.run(task_inbox.get_task_inbox(SimpleNamespace(), user, days=7))
+    by_id = {row["id"]: row for row in result["running"]}
+
+    tg = by_id["runner-stat:20261219-181000-tgcodex1"]
+    assert tg["source"] == "telegram"
+    assert tg["model"] == "gpt-6.3-astra"
+    assert tg["reasoning_effort"] == "high"
+    assert tg["model_source"] == "runtime"
+
+    qq = by_id["runner-stat:20261219-181100-qqagy111"]
+    assert qq["source"] == "qqbot"
+    assert qq["model"] == "gemini-4-neon"
+    assert qq["reasoning_effort"] == "xhigh"
+    assert qq["model_source"] == "config"
+
+    queued = by_id["runner-stat:20261219-181200-tgqueue1"]
+    assert "model" not in queued
+
+    seeded_by_run = {row["run_id"]: row for row in seeded}
+    assert seeded_by_run["20261219-181000-tgcodex1"]["model"] == "gpt-6.3-astra"
+    assert seeded_by_run["20261219-181000-tgcodex1"]["reasoning_effort"] == "high"
+    assert seeded_by_run["20261219-181100-qqagy111"]["model_source"] == "config"

@@ -16,6 +16,7 @@ blocks local results.
 
 import asyncio
 import logging
+import re
 import time
 from datetime import datetime
 from typing import Any, Optional
@@ -126,6 +127,20 @@ def _span(seconds: float) -> str:
     return f"{hours} 小时 {minutes} 分" if minutes else f"{hours} 小时"
 
 
+_RUNNER_MODEL_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_./+()\[\] -]{0,127}")
+_RUNNER_EFFORT_VALUES = {"none", "minimal", "low", "medium", "high", "xhigh", "max", "auto"}
+
+
+def _runner_model_fields(progress: dict) -> dict[str, Optional[str]]:
+    raw_model = str(progress.get("model") or "").strip()
+    model = raw_model if _RUNNER_MODEL_RE.fullmatch(raw_model) else None
+    raw_effort = str(progress.get("reasoning_effort") or "").strip().lower()
+    effort = raw_effort if raw_effort in _RUNNER_EFFORT_VALUES else None
+    raw_source = str(progress.get("model_source") or "").strip().lower()
+    source = raw_source if raw_source in ("runtime", "config") and (model or effort) else None
+    return {"model": model, "reasoning_effort": effort, "model_source": source}
+
+
 def _live_runner(progress: dict, agent: str, project: str, started: float, now: float) -> dict:
     """status_label / summary / activity of a runner run Hermes reports as still going
     (run_stats' ``progress``: running, or parked / queued until the quota resets)."""
@@ -156,6 +171,7 @@ def _live_runner(progress: dict, agent: str, project: str, started: float, now: 
         "status_label": f"{agent}运行中",
         "summary": " · ".join(p for p in parts if p),
         "activity": _clip(progress.get("activity"), 160),
+        **_runner_model_fields(progress),
     }
 
 
@@ -175,6 +191,9 @@ def _seed_runner_progress(session_id: str, run_id: str, agent: str, started: flo
             started_at=started or None,
             step=int(step) if isinstance(step, (int, float)) and step > 0 else None,
             last_activity=live.get("activity") or live.get("summary") or "",
+            model=live.get("model"),
+            reasoning_effort=live.get("reasoning_effort"),
+            model_source=live.get("model_source"),
         )
     except Exception:
         log.debug("task_inbox: seeding runner progress failed", exc_info=True)

@@ -677,3 +677,41 @@ def test_implicit_video_deliveries_beyond_six_are_filed_in_api_sized_batches(tmp
     notify.file_run_videos(args, record, lambda: None, "telegram")
     assert posted == [paths[:12], paths[12:]]
     assert record["videos"]["batches"][1]["result"]["stored"] == paths[12:]
+
+
+def test_build_digest_includes_codex_and_offiagy_model_and_thinking_effort(tmp_path, monkeypatch):
+    import datetime
+
+    codex_home = tmp_path / "codex-home"
+    sid = "018bcfe5-6800-7000-8888-000000000333"
+    day = datetime.datetime.fromtimestamp(1700000000).strftime("%Y/%m/%d")
+    rollout_dir = codex_home / "sessions" / day
+    rollout_dir.mkdir(parents=True)
+    (codex_home / "config.toml").write_text('model = "gpt-cfg"\nmodel_reasoning_effort = "low"\n', encoding="utf-8")
+    (rollout_dir / f"rollout-test-{sid}.jsonl").write_text(
+        json.dumps({
+            "type": "turn_context",
+            "timestamp": "2026-12-19T07:35:00Z",
+            "payload": {"model": "gpt-6.3-astra", "effort": "high"},
+        }) + "\n",
+        encoding="utf-8",
+    )
+    codex_dir = tmp_path / "codex-run"
+    codex_dir.mkdir()
+    (codex_dir / "result.md").write_text("修好了。\n", encoding="utf-8")
+    (codex_dir / "result.json").write_text(json.dumps({"model": "", "num_turns": 1, "duration_ms": 949000}), encoding="utf-8")
+    (codex_dir / "meta.json").write_text(json.dumps({
+        "thread_id": sid, "started_at": "2026-12-19 15:34:00 +0800",
+        "ended_at": "2026-12-19 15:49:49 +0800", "status": "success",
+    }), encoding="utf-8")
+    monkeypatch.setenv("CODEX_HOME", str(codex_home))
+    digest = notify.build_digest("c1", "success", str(codex_dir), sid, agent="codex", chat=True)
+    assert digest.splitlines()[1] == "gpt-6.3-astra · 思考强度 高 · 1 轮 · 15 分 49 秒"
+
+    agy_dir = tmp_path / "agy-run"
+    agy_dir.mkdir()
+    (agy_dir / "result.md").write_text("完成。\n", encoding="utf-8")
+    (agy_dir / "result.json").write_text(json.dumps({"model": "gemini-4-neon", "num_turns": 8}), encoding="utf-8")
+    (agy_dir / "meta.json").write_text(json.dumps({"model": "gemini-4-neon", "reasoning_effort": "xhigh", "status": "success"}), encoding="utf-8")
+    agy_digest = notify.build_digest("a1", "success", str(agy_dir), "s", agent="offiagy", chat=True)
+    assert agy_digest.splitlines()[1] == "gemini-4-neon · 思考强度 超高 · 8 轮"

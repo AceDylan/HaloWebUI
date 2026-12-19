@@ -27,9 +27,9 @@
 	$: filled = Math.min(1, Math.max(0.02, usage.ratio));
 	$: tone =
 		usage.ratio >= CONTEXT_FULL_RATIO
-			? 'text-red-500 dark:text-red-400'
+			? 'text-red-600 dark:text-red-400'
 			: usage.ratio >= CONTEXT_WARN_RATIO
-				? 'text-amber-500 dark:text-amber-400'
+				? 'text-amber-600 dark:text-amber-400'
 				: 'text-gray-400 dark:text-gray-500';
 	$: windowNote =
 		usage.windowSource === 'model' ? '上限取自模型设置' : '上限按默认 300k 计算';

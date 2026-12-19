@@ -70,7 +70,7 @@
 		<div class="flex items-center justify-between mb-5">
 			<div class="flex items-center gap-3">
 				<div class="glass-icon-badge bg-amber-50 dark:bg-amber-950/30">
-					<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="size-[18px] text-amber-500 dark:text-amber-400">
+					<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="size-[18px] text-amber-600 dark:text-amber-400">
 						<path stroke-linecap="round" stroke-linejoin="round" d="M8.625 12a.375.375 0 1 1-.75 0 .375.375 0 0 1 .75 0Zm0 0H8.25m4.125 0a.375.375 0 1 1-.75 0 .375.375 0 0 1 .75 0Zm0 0H12m4.125 0a.375.375 0 1 1-.75 0 .375.375 0 0 1 .75 0Zm0 0h-.375M21 12c0 4.556-4.03 8.25-9 8.25a9.764 9.764 0 0 1-2.555-.337A5.972 5.972 0 0 1 5.41 20.97a5.969 5.969 0 0 1-.474-.065 4.48 4.48 0 0 0 .978-2.025c.09-.457-.133-.901-.467-1.226C3.93 16.178 3 14.189 3 12c0-4.556 4.03-8.25 9-8.25s9 3.694 9 8.25Z" />
 					</svg>
 				</div>
@@ -137,7 +137,7 @@
 											</a>
 										</td>
 										<td class="px-4 py-3 hidden md:table-cell text-right">
-											<span class="text-xs text-gray-400 dark:text-gray-500 shrink-0">
+											<span class="text-xs text-gray-500 dark:text-gray-500 shrink-0">
 												{dayjs(chat.updated_at * 1000).format('LLL')}
 											</span>
 										</td>
@@ -163,7 +163,7 @@
 					</div>
 				</div>
 			{:else}
-				<div class="glass-item p-8 text-center text-sm text-gray-400 dark:text-gray-500">
+				<div class="glass-item p-8 text-center text-sm text-gray-500 dark:text-gray-500">
 					{user.name} {$i18n.t('has no conversations.')}
 				</div>
 			{/if}

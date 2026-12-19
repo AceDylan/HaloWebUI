@@ -16,7 +16,7 @@ const FOLDER_COLORS = [
 	{ dot: 'bg-yellow-500', text: 'text-yellow-600 dark:text-yellow-400' },
 	{ dot: 'bg-rose-600', text: 'text-rose-600 dark:text-rose-400' },
 	{ dot: 'bg-violet-500', text: 'text-violet-500 dark:text-violet-400' },
-	{ dot: 'bg-orange-500', text: 'text-orange-500 dark:text-orange-400' },
+	{ dot: 'bg-orange-500', text: 'text-orange-600 dark:text-orange-400' },
 	{ dot: 'bg-fuchsia-400', text: 'text-fuchsia-500 dark:text-fuchsia-400' },
 	{ dot: 'bg-stone-400', text: 'text-stone-500 dark:text-stone-400' }
 ] as const;

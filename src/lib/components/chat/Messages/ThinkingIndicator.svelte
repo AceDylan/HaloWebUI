@@ -178,10 +178,10 @@
 
 	function getCompletedCircleClass(step: Step): string {
 		if (step.tone === 'error') {
-			return 'from-red-100 to-red-200 text-red-500 dark:from-red-500/30 dark:to-red-600/20 dark:text-red-400';
+			return 'from-red-100 to-red-200 text-red-600 dark:from-red-500/30 dark:to-red-600/20 dark:text-red-400';
 		}
 		if (step.tone === 'warning') {
-			return 'from-amber-100 to-amber-200 text-amber-500 dark:from-amber-500/30 dark:to-amber-600/20 dark:text-amber-400';
+			return 'from-amber-100 to-amber-200 text-amber-600 dark:from-amber-500/30 dark:to-amber-600/20 dark:text-amber-400';
 		}
 		return 'from-blue-100 to-blue-200 text-blue-500 dark:from-blue-500/30 dark:to-blue-600/20 dark:text-blue-400';
 	}

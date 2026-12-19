@@ -1378,7 +1378,7 @@
 									</details>
 								{/each}
 							{:else}
-								<div class="py-2 text-xs text-gray-400">还没有保存的产出</div>
+								<div class="py-2 text-xs text-gray-500">还没有保存的产出</div>
 							{/if}
 							<ScheduleRuns
 								jobId={job.id}
@@ -1557,7 +1557,7 @@
 			</div>
 		</section>
 	{:else if $config?.features?.enable_agent_teams && jobs !== null}
-		<p class="{isAdmin ? 'text-xs text-gray-400' : 'sch-panel px-5 py-10 text-center text-sm text-gray-500 dark:text-gray-400'}" data-team-schedules-hint>
+		<p class="{isAdmin ? 'text-xs text-gray-500' : 'sch-panel px-5 py-10 text-center text-sm text-gray-500 dark:text-gray-400'}" data-team-schedules-hint>
 			{isAdmin ? '' : '你还没有定时任务。'}协作台的协作也能定时：打开一个协作，点右上角「再来一次」→ 定时。
 		</p>
 	{:else if !isAdmin && jobs !== null}

@@ -65,7 +65,7 @@
 				xmlns="http://www.w3.org/2000/svg"
 				viewBox="0 0 20 20"
 				fill="currentColor"
-				class="size-4 flex-shrink-0 mt-0.5 text-red-500 dark:text-red-400"
+				class="size-4 flex-shrink-0 mt-0.5 text-red-600 dark:text-red-400"
 			>
 				<path
 					fill-rule="evenodd"
@@ -107,7 +107,7 @@
 					{$i18n.t('Common causes')}
 				</span>
 				<div class="transition-transform duration-200" class:rotate-180={reasonsExpanded}>
-					<ChevronDown className="size-3 text-red-500 dark:text-red-400/70" strokeWidth="2.5" />
+					<ChevronDown className="size-3 text-red-600 dark:text-red-400/70" strokeWidth="2.5" />
 				</div>
 			</div>
 
@@ -142,7 +142,7 @@
 					{$i18n.t('Raw error')}
 				</span>
 				<div class="transition-transform duration-200" class:rotate-180={rawExpanded}>
-					<ChevronDown className="size-3 text-red-500 dark:text-red-400/70" strokeWidth="2.5" />
+					<ChevronDown className="size-3 text-red-600 dark:text-red-400/70" strokeWidth="2.5" />
 				</div>
 			</div>
 

@@ -171,7 +171,7 @@
 				<span class="text-xs text-gray-500">{$i18n.t('Built-in Avatars')}</span>
 				<button
 					type="button"
-					class="text-xs text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 px-1.5 py-0.5 rounded hover:bg-gray-100 dark:hover:bg-gray-800"
+					class="text-xs text-gray-500 hover:text-gray-600 dark:hover:text-gray-300 px-1.5 py-0.5 rounded hover:bg-gray-100 dark:hover:bg-gray-800"
 					on:click|stopPropagation={() => {
 						showGallery = false;
 					}}

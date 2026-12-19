@@ -391,7 +391,7 @@
 					data-command-palette-input
 				/>
 				<button type="button" aria-label="关闭搜索" class="px-2 py-1 text-sm text-gray-500 dark:text-gray-300" on:click={close}>关闭</button>
-				<kbd class="hidden rounded border border-gray-200 px-1.5 text-2xs text-gray-400 sm:inline dark:border-gray-700">Esc</kbd>
+				<kbd class="hidden rounded border border-gray-200 px-1.5 text-2xs text-gray-500 sm:inline dark:border-gray-700">Esc</kbd>
 			</div>
 			<div class="flex gap-1 overflow-x-auto shrink-0 px-3 py-1.5" aria-label="搜索范围" bind:this={scopeBar}>
 				{#each ['', ...available.map(s => sourceLabel[s])] as section}
@@ -409,7 +409,7 @@
 				{#each items as item, i (item.id)}
 					{#if i === 0 || items[i - 1].section !== item.section}
 						<li
-							class="px-2 pt-2 pb-1 text-2xs font-medium text-gray-400"
+							class="px-2 pt-2 pb-1 text-2xs font-medium text-gray-500"
 							role="presentation"
 							data-command-palette-section
 						>
@@ -452,7 +452,7 @@
 							>
 								{REMOTE_SOURCE_LABEL[item.source] ?? item.source}
 							</span>
-							<span class="shrink-0 text-2xs text-gray-400">
+							<span class="shrink-0 text-2xs text-gray-500">
 								{importingSessionId === item.sessionId ? '导入中…' : '点开导入'}
 							</span>
 						{/if}
@@ -467,7 +467,7 @@
 							</span>
 						{/if}
 						{#if item.archived}
-							<span class="shrink-0 text-2xs text-gray-400">已归档</span>
+							<span class="shrink-0 text-2xs text-gray-500">已归档</span>
 						{/if}
 					</li>
 				{:else}
@@ -498,7 +498,7 @@
 				</div>
 			{/if}
 			<div
-				class="hidden items-center gap-3 border-t border-gray-100 px-4 py-2 text-2xs text-gray-400 sm:flex dark:border-gray-800"
+				class="hidden items-center gap-3 border-t border-gray-100 px-4 py-2 text-2xs text-gray-500 sm:flex dark:border-gray-800"
 				data-command-palette-keys
 			>
 				<span>↑↓ 选择</span><span>Enter 打开</span><span>Esc 关闭</span>

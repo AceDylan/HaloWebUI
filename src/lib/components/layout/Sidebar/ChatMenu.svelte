@@ -281,7 +281,7 @@
 						{/each}
 					{:else}
 						<DropdownMenu.Item
-							class="flex gap-2 items-center px-3 py-2 text-sm text-gray-400 dark:text-gray-500 cursor-default rounded-md"
+							class="flex gap-2 items-center px-3 py-2 text-sm text-gray-500 dark:text-gray-500 cursor-default rounded-md"
 							disabled
 						>
 							<div class="size-4 shrink-0"></div>
@@ -334,7 +334,7 @@
 			</DropdownMenu.Sub>
 			<hr class="border-gray-100 dark:border-gray-800 my-1" />
 			<DropdownMenu.Item
-				class="flex gap-2 items-center px-3 py-2 text-sm cursor-pointer text-red-500 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/50 rounded-md"
+				class="flex gap-2 items-center px-3 py-2 text-sm cursor-pointer text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/50 rounded-md"
 				on:click={() => {
 					deleteHandler();
 				}}

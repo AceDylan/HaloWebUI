@@ -515,7 +515,7 @@
 							<hr class="flex-1 h-px my-5 border-0 bg-[var(--surface-border)]" />
 							{#if $config?.features.enable_login_form || $config?.features.enable_ldap}
 								<span
-									class="px-3 text-xs font-medium uppercase tracking-wider text-gray-400 dark:text-gray-500 bg-transparent"
+									class="px-3 text-xs font-medium uppercase tracking-wider text-gray-500 dark:text-gray-500 bg-transparent"
 									>{$i18n.t('or')}</span
 								>
 							{/if}

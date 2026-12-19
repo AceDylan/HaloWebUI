@@ -571,7 +571,7 @@
 						on:click={copyCode}
 					>
 						{#if copied}
-							<Check class="size-3.5 text-green-500" size={14} strokeWidth={2.2} />
+							<Check class="size-3.5 text-green-600 dark:text-green-500" size={14} strokeWidth={2.2} />
 							{$i18n.t('Copied')}
 						{:else}
 							<Copy class="size-3.5" size={14} strokeWidth={2} />
@@ -674,7 +674,7 @@
 							title={$i18n.t('Save')}
 						>
 							{#if saved}
-								<Check class="size-[17.5px] text-green-500" size={17.5} strokeWidth={2.15} />
+								<Check class="size-[17.5px] text-green-600 dark:text-green-500" size={17.5} strokeWidth={2.15} />
 							{:else}
 								<Save class="size-[17.5px]" size={17.5} strokeWidth={1.95} />
 							{/if}
@@ -780,7 +780,7 @@
 			{#if needsCollapse}
 				<button
 					type="button"
-					class="w-full flex items-center justify-center gap-1.5 py-1.5 text-xs text-gray-400 dark:text-gray-500 hover:text-gray-600 dark:hover:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-900 border-t border-gray-200 dark:border-gray-800 transition-colors"
+					class="w-full flex items-center justify-center gap-1.5 py-1.5 text-xs text-gray-500 dark:text-gray-500 hover:text-gray-600 dark:hover:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-900 border-t border-gray-200 dark:border-gray-800 transition-colors"
 					on:click={collapseCodeBlock}
 				>
 					{#if collapsed}

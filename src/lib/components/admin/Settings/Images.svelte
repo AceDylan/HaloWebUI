@@ -245,7 +245,7 @@
 							<div class="halo-settings-title text-base font-semibold text-gray-800 dark:text-gray-100">
 								{$i18n.t('Image Generation')}
 							</div>
-							<p class="halo-settings-desc mt-1 text-xs text-gray-400 dark:text-gray-500">
+							<p class="halo-settings-desc mt-1 text-xs text-gray-500 dark:text-gray-500">
 								{$i18n.t('Which models can make images, whether users may fall back to the shared workspace key, and per-model capability overrides.')}
 							</p>
 						</div>
@@ -267,7 +267,7 @@
 						<div class="flex items-center justify-between glass-item px-4 py-3">
 							<div>
 								<div class="text-sm font-medium">{$i18n.t('Image Generation')}</div>
-								<div class="mt-1 text-xs text-gray-400 dark:text-gray-500">
+								<div class="mt-1 text-xs text-gray-500 dark:text-gray-500">
 									{$i18n.t('Users can generate images by selecting an image model in chat or in the image workspace.')}
 								</div>
 							</div>
@@ -277,7 +277,7 @@
 						<div class="flex items-center justify-between glass-item px-4 py-3">
 							<div>
 								<div class="text-sm font-medium">{$i18n.t('Allow users to use the workspace shared key')}</div>
-								<div class="mt-1 text-xs text-gray-400 dark:text-gray-500">
+								<div class="mt-1 text-xs text-gray-500 dark:text-gray-500">
 									{$i18n.t('When enabled, users without personal connections can fall back to the workspace shared key.')}
 								</div>
 							</div>
@@ -317,7 +317,7 @@
 						{/if}
 					</div>
 					<div class="glass-item p-4 space-y-2">
-						<div class="text-xs text-gray-400 dark:text-gray-500">
+						<div class="text-xs text-gray-500 dark:text-gray-500">
 							{$i18n.t(
 								'Optional. Leave empty unless a new model is not detected correctly (e.g. its 2K/4K size tiers are greyed out). You usually do not need this — unsupported tiers are learned and hidden automatically.'
 							)}
@@ -331,7 +331,7 @@
 							bind:value={imageGenerationConfig.IMAGES_MODEL_CAPABILITY_OVERRIDES_TEXT}
 						/>
 						{#if capabilityOverridesInvalid}
-							<div class="text-xs text-red-500">
+							<div class="text-xs text-red-600 dark:text-red-500">
 								{$i18n.t('Invalid JSON — changes cannot be saved until this is fixed.')}
 							</div>
 						{/if}

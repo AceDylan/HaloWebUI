@@ -67,7 +67,7 @@
 			</div>
 
 			{#if subtitle}
-				<div class="line-clamp-1 text-2xs leading-4 text-gray-400 dark:text-gray-500">
+				<div class="line-clamp-1 text-2xs leading-4 text-gray-500 dark:text-gray-500">
 					{subtitle}
 				</div>
 			{/if}

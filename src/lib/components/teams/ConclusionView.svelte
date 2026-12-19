@@ -339,7 +339,7 @@
 								style="width:{Math.round((progress.done / progress.total) * 100)}%"
 							/>
 						</div>
-						<div class="mt-1 text-2xs tabular-nums text-gray-400">
+						<div class="mt-1 text-2xs tabular-nums text-gray-500">
 							已完成 {progress.done}/{progress.total} 个任务
 						</div>
 					</div>
@@ -544,7 +544,7 @@
 				{#if tocVisible}
 					<nav class="hidden lg:block" aria-label="结论目录">
 						<div class="sticky top-4 max-h-[calc(100dvh-6rem)] overflow-y-auto pr-2">
-							<div class="mb-2 text-2xs font-medium uppercase tracking-wider text-gray-400">
+							<div class="mb-2 text-2xs font-medium uppercase tracking-wider text-gray-500">
 								目录
 							</div>
 							<ol class="tm-hairline flex flex-col gap-0.5 border-l">
@@ -813,7 +813,7 @@
 												/>
 											</div>
 										{:else}
-											<div class="text-xs text-gray-400">{t.error || '这个任务没有结果'}</div>
+											<div class="text-xs text-gray-500">{t.error || '这个任务没有结果'}</div>
 										{/if}
 									</div>
 								{/if}

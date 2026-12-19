@@ -70,11 +70,11 @@
 
 	/* ---- sci-fi: HUD stages, a signal passing through them in turn ------------------------- */
 	:global(html.halo-scifi) .halo-flow__step {
-		box-shadow: inset 0 0 0 1px rgb(8 145 178 / 0.2);
+		box-shadow: inset 0 0 0 1px rgb(var(--halo-cyan-deep-rgb) / 0.2);
 	}
 	:global(html.halo-scifi.dark) .halo-flow__step {
-		background: rgb(94 231 255 / 0.04);
-		box-shadow: inset 0 0 0 1px rgb(94 231 255 / 0.16);
+		background: rgb(var(--halo-cyan-neon-rgb) / 0.04);
+		box-shadow: inset 0 0 0 1px rgb(var(--halo-cyan-neon-rgb) / 0.16);
 	}
 	:global(html.halo-scifi) .halo-flow__n {
 		color: var(--scifi-cyan);
@@ -94,7 +94,7 @@
 		box-shadow:
 			inset 0 0 0 1px var(--scifi-cyan),
 			0 0 16px -3px var(--scifi-glow);
-		background: linear-gradient(to top, rgb(94 231 255 / 0.16), transparent 80%);
+		background: linear-gradient(to top, rgb(var(--halo-cyan-neon-rgb) / 0.16), transparent 80%);
 		animation: halo-flow-signal calc(var(--n) * 0.9s) ease-in-out infinite;
 		animation-delay: calc(var(--i) * 0.9s);
 	}

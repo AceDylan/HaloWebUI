@@ -246,7 +246,7 @@
 
 	const turnStatusClass = (turn: any) => {
 		if (turn?.status === 'error') {
-			return 'text-red-500 dark:text-red-400';
+			return 'text-red-600 dark:text-red-400';
 		}
 		if (turn?.status === 'running') {
 			return 'text-primary-500 dark:text-primary-300';
@@ -487,7 +487,7 @@
 											{$i18n.t('该模型正在思考当前轮次...')}
 										</div>
 									{:else}
-										<div class="mt-1.5 text-xs text-gray-400 dark:text-gray-500">
+										<div class="mt-1.5 text-xs text-gray-500 dark:text-gray-500">
 											{$i18n.t('该模型本轮还没有产生发言。')}
 										</div>
 									{/if}

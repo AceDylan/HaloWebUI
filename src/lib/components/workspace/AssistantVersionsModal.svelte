@@ -187,7 +187,7 @@
 								{tr('两版设定都为空。', 'Both prompts are empty.')}
 							</div>
 						{:else}
-							<div class="text-2xs text-gray-400 dark:text-gray-500">
+							<div class="text-2xs text-gray-500 dark:text-gray-500">
 								<span class="text-red-600 dark:text-red-400">− {tr('只在这一版', 'only in this version')}</span>
 								<span class="ml-3 text-emerald-600 dark:text-emerald-400">+ {tr('只在当前版本', 'only in the current one')}</span>
 							</div>

@@ -111,7 +111,7 @@
 			</span>
 		{:else}
 			{#if run.steers > 0}
-				<span class="shrink-0 text-xs text-gray-400">🧭{run.steers}</span>
+				<span class="shrink-0 text-xs text-gray-500">🧭{run.steers}</span>
 			{/if}
 			<span class="shrink-0 font-mono text-xs tabular-nums text-gray-500">
 				{elapsed(run.started_at)}

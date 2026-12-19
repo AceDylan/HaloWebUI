@@ -203,8 +203,8 @@
 			color 0.15s ease;
 	}
 	.hr-add-btn:hover {
-		border-color: var(--scifi-cyan, rgb(8 145 178));
-		color: var(--scifi-cyan, rgb(8 145 178));
+		border-color: var(--scifi-cyan, rgb(var(--halo-cyan-deep-rgb)));
+		color: var(--scifi-cyan, rgb(var(--halo-cyan-deep-rgb)));
 	}
 	.hr-add-select {
 		background: transparent;
@@ -229,11 +229,15 @@
 		}
 	}
 	:global(html.halo-scifi.dark) .hr-link {
-		background: linear-gradient(90deg, rgb(94 231 255 / 0.15), rgb(94 231 255 / 0.7));
-		box-shadow: 0 0 6px rgb(94 231 255 / 0.5);
+		background: linear-gradient(
+			90deg,
+			rgb(var(--halo-cyan-neon-rgb) / 0.15),
+			rgb(var(--halo-cyan-neon-rgb) / 0.7)
+		);
+		box-shadow: 0 0 6px rgb(var(--halo-cyan-neon-rgb) / 0.5);
 	}
 	:global(html.halo-scifi.dark) .hr-chip {
-		border-color: rgb(94 231 255 / 0.18);
+		border-color: rgb(var(--halo-cyan-neon-rgb) / 0.18);
 		background: rgb(9 13 28 / 0.6);
 	}
 </style>

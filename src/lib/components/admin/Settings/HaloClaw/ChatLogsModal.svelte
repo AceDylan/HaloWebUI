@@ -66,7 +66,7 @@
 		<HaloDialogHeader onClose={() => (show = false)}>
 			{$i18n.t('Chat Logs')}
 				{#if user}
-					<span class="text-sm text-gray-400 ml-1">
+					<span class="text-sm text-gray-500 ml-1">
 						— {user.platform_display_name || user.platform_username || user.platform_user_id}
 					</span>
 				{/if}
@@ -81,7 +81,7 @@
 						<!-- Date separator -->
 						<div class="flex items-center gap-3 py-1">
 							<div class="flex-1 h-px bg-gray-200 dark:bg-gray-700" />
-							<span class="text-xs text-gray-400">{group.date}</span>
+							<span class="text-xs text-gray-500">{group.date}</span>
 							<div class="flex-1 h-px bg-gray-200 dark:bg-gray-700" />
 						</div>
 
@@ -91,7 +91,7 @@
 							>
 								<div
 									class="max-w-[75%] rounded-2xl px-4 py-2.5 text-sm {msg.role === 'user'
-										? 'bg-blue-500 text-white rounded-br-md'
+										? 'bg-blue-600 text-white rounded-br-md'
 										: 'bg-gray-100 dark:bg-gray-800 text-gray-900 dark:text-gray-100 rounded-bl-md'}"
 								>
 									<div class="whitespace-pre-wrap break-words">{msg.content}</div>

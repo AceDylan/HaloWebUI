@@ -151,7 +151,7 @@
 			{filePath}
 		</span>
 		{#if totalRows > MAX_DISPLAY_ROWS}
-			<span class="text-xs text-amber-500 ml-1">
+			<span class="text-xs text-amber-600 dark:text-amber-500 ml-1">
 				({$i18n.t('Showing {{count}} of {{total}} rows', {
 					count: MAX_DISPLAY_ROWS,
 					total: totalRows
@@ -200,7 +200,7 @@
 		{$i18n.t('Parsing spreadsheet...')}
 	</div>
 {:else if error}
-	<div class="flex items-center justify-center py-12 text-red-500 text-sm flex-1">
+	<div class="flex items-center justify-center py-12 text-red-600 dark:text-red-500 text-sm flex-1">
 		{error}
 	</div>
 {:else}

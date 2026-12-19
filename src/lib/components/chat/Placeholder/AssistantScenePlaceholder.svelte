@@ -72,7 +72,7 @@
 				<Spinner />
 			</div>
 		{:else if chats.length === 0}
-			<div class="rounded-2xl border border-dashed border-gray-200/80 px-4 py-8 text-center text-sm text-gray-400 dark:border-gray-700/70 dark:text-gray-500">
+			<div class="rounded-2xl border border-dashed border-gray-200/80 px-4 py-8 text-center text-sm text-gray-500 dark:border-gray-700/70 dark:text-gray-500">
 				{$i18n.t('No chats found')}
 			</div>
 		{:else}

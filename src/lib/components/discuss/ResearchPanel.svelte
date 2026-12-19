@@ -57,7 +57,7 @@
 			{/each}
 		</div>
 		{#if research.note}
-			<p class="text-xs text-gray-400 dark:text-gray-500 break-words" data-discuss-research-note>{research.note}</p>
+			<p class="text-xs text-gray-500 dark:text-gray-500 break-words" data-discuss-research-note>{research.note}</p>
 		{/if}
 		{#if open}
 			<ol class="flex flex-col gap-2 rounded-xl bg-gray-500/5 p-3" transition:slide={{ duration: 180 }} data-discuss-sources>
@@ -75,7 +75,7 @@
 			</ol>
 		{/if}
 	{:else}
-		<p class="text-xs text-gray-400 dark:text-gray-500">
+		<p class="text-xs text-gray-500 dark:text-gray-500">
 			{research.status === 'skipped'
 				? '判断这个问题不需要联网查资料。'
 				: research.status === 'empty'
@@ -86,7 +86,7 @@
 		</p>
 	{/if}
 	{#each research.lookups ?? [] as lookup (lookup.round)}
-		<p class="flex min-w-0 flex-wrap items-center gap-1.5 text-2xs text-gray-400 dark:text-gray-500" data-discuss-lookup={lookup.status}>
+		<p class="flex min-w-0 flex-wrap items-center gap-1.5 text-2xs text-gray-500 dark:text-gray-500" data-discuss-lookup={lookup.status}>
 			{#if lookup.status === 'running'}
 				<span class="size-2.5 shrink-0 animate-spin rounded-full border-2 border-current border-r-transparent" aria-hidden="true" />
 			{/if}

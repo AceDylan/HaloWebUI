@@ -215,7 +215,7 @@
 						<span class="font-display text-base font-semibold text-gray-900 dark:text-gray-100">
 							{selectedGroup === FAVORITES_GROUP ? tr('已收藏', 'Favourites') : selectedGroup || $i18n.t('All')}
 						</span>
-						<span class="text-sm text-gray-400">{filteredAgents.length}</span>
+						<span class="text-sm text-gray-500">{filteredAgents.length}</span>
 					</div>
 				</div>
 
@@ -252,7 +252,7 @@
 							<div class="absolute top-2 right-2 flex items-center gap-1">
 								<button
 									class="p-1.5 rounded-lg transition {favoriteRefs.includes(builtinRef(agent.id))
-										? 'text-amber-500 dark:text-amber-400'
+										? 'text-amber-600 dark:text-amber-400'
 										: 'opacity-0 group-hover:opacity-100 halo-touch-reveal focus-visible:opacity-100 bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700'}"
 									on:click|stopPropagation={() => toggleFavoriteHandler(agent)}
 									aria-pressed={favoriteRefs.includes(builtinRef(agent.id))}

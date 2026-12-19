@@ -42,7 +42,7 @@
 						<button
 							type="button"
 							class="shrink-0 rounded-lg p-1.5 transition hover:bg-gray-100 dark:hover:bg-gray-800 {favorite
-								? 'text-amber-500 dark:text-amber-400'
+								? 'text-amber-600 dark:text-amber-400'
 								: 'text-gray-400 hover:text-gray-700 dark:hover:text-gray-200'}"
 							aria-pressed={favorite}
 							aria-label={favorite ? tr('取消收藏', 'Unfavourite') : tr('收藏', 'Favourite')}

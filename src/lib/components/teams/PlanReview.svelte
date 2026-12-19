@@ -504,7 +504,7 @@
 										>
 									{/each}
 								</select>
-								<span class="min-w-0 truncate text-2xs text-gray-400"
+								<span class="min-w-0 truncate text-2xs text-gray-500"
 									>{member.kind === 'image' ? '用 gpt-image 生图，只能由 Hermes 执行' : sourceText(member)}</span
 								>
 								{#if member.executor_source === 'user' && editable}
@@ -591,7 +591,7 @@
 											>{member.model}</span
 										>
 									{/if}
-									<span class="min-w-0 truncate text-2xs text-gray-400"
+									<span class="min-w-0 truncate text-2xs text-gray-500"
 										>{modelSourceText(member)}</span
 									>
 									{#if member.model_source === 'user' && editable && member.model_recommended && member.model_recommended !== member.model}
@@ -607,7 +607,7 @@
 									{/if}
 								</div>
 								{#if modelHint(member.model)}
-									<div class="mt-1 text-2xs leading-relaxed text-gray-400">
+									<div class="mt-1 text-2xs leading-relaxed text-gray-500">
 										{modelHint(member.model)}
 									</div>
 								{/if}
@@ -616,7 +616,7 @@
 					</li>
 				{/each}
 			</ul>
-			<p class="mt-3 text-2xs leading-relaxed text-gray-400">
+			<p class="mt-3 text-2xs leading-relaxed text-gray-500">
 				自动模式按引擎家族顺序选择（Claude：官方 Claude → cchclaude → anyclaude → reclaude；Codex：codex；AGY：offiagy → agy），不跨家族乱滑；你手动指定的执行来源不可用时不会自动顺延，会停下来等你选择。
 			</p>
 			</div>

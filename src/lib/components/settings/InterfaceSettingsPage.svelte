@@ -106,7 +106,7 @@
 								<h2 class="halo-settings-title text-sm font-semibold text-gray-800 dark:text-gray-100">
 									{activeTab.title}
 								</h2>
-								<p class="halo-settings-desc mt-1 text-xs text-gray-400 dark:text-gray-500">
+								<p class="halo-settings-desc mt-1 text-xs text-gray-500 dark:text-gray-500">
 									{activeTab.description}
 								</p>
 							</div>

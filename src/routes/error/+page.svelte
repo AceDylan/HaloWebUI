@@ -112,7 +112,7 @@
 						class="absolute -bottom-1.5 -right-1.5 w-7 h-7 rounded-full bg-white dark:bg-gray-800 flex items-center justify-center shadow-md border-2 border-white dark:border-gray-800"
 					>
 						<svg
-							class="w-4 h-4 text-red-500"
+							class="w-4 h-4 text-red-600 dark:text-red-500"
 							viewBox="0 0 24 24"
 							fill="none"
 							stroke="currentColor"
@@ -138,7 +138,7 @@
 			</p>
 
 			<!-- 提示 -->
-			<div class="flex items-center gap-2 text-xs text-gray-400 dark:text-gray-500 mb-6">
+			<div class="flex items-center gap-2 text-xs text-gray-500 dark:text-gray-500 mb-6">
 				<svg
 					class="w-4 h-4"
 					viewBox="0 0 24 24"

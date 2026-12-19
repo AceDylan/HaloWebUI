@@ -67,7 +67,7 @@
 			label: tr('用户', 'Users'),
 			description: tr('按用户查看活跃度和 Token 消耗。', 'Inspect activity and token consumption by user.'),
 			badgeColor: 'bg-emerald-50 dark:bg-emerald-950/30',
-			iconColor: 'text-emerald-500 dark:text-emerald-400'
+			iconColor: 'text-emerald-600 dark:text-emerald-400'
 		}
 	};
 
@@ -455,7 +455,7 @@
 										on:change={handleDaysChange}
 									/>
 								</div>
-								<p class="halo-settings-desc mt-1 text-xs text-gray-400 dark:text-gray-500">
+								<p class="halo-settings-desc mt-1 text-xs text-gray-500 dark:text-gray-500">
 									{$i18n.t(activeTabMeta.description)}
 								</p>
 							</div>
@@ -505,7 +505,7 @@
 							<svelte:component this={card.icon} className="size-[18px]" />
 						</div>
 						<div class="font-display text-2xl font-semibold tracking-tight tabular-nums text-gray-900 dark:text-gray-100">{card.value}</div>
-						<div class="text-xsm text-gray-400 dark:text-gray-500 mt-0.5">{card.label}</div>
+						<div class="text-xsm text-gray-500 dark:text-gray-500 mt-0.5">{card.label}</div>
 					</div>
 				{/each}
 			</div>
@@ -519,10 +519,10 @@
 							<!-- Scale: the tallest bar and half of it, so heights read as numbers. -->
 							<div class="pointer-events-none absolute inset-x-3 top-3 bottom-1 z-[1]" aria-hidden="true">
 								<div class="absolute inset-x-0 top-0 border-t border-dashed border-gray-200 dark:border-gray-700/80">
-									<span class="absolute right-0 -top-[7px] bg-white/90 dark:bg-gray-900/90 pl-1 text-2xs leading-none text-gray-400 dark:text-gray-500 tabular-nums">{maxDailyCount}</span>
+									<span class="absolute right-0 -top-[7px] bg-white/90 dark:bg-gray-900/90 pl-1 text-2xs leading-none text-gray-500 dark:text-gray-500 tabular-nums">{maxDailyCount}</span>
 								</div>
 								<div class="absolute inset-x-0 top-1/2 border-t border-dashed border-gray-100 dark:border-gray-800">
-									<span class="absolute right-0 -top-[7px] bg-white/90 dark:bg-gray-900/90 pl-1 text-2xs leading-none text-gray-400 dark:text-gray-500 tabular-nums">{Math.round(maxDailyCount / 2)}</span>
+									<span class="absolute right-0 -top-[7px] bg-white/90 dark:bg-gray-900/90 pl-1 text-2xs leading-none text-gray-500 dark:text-gray-500 tabular-nums">{Math.round(maxDailyCount / 2)}</span>
 								</div>
 							</div>
 							{#each dailyStats as day, idx}
@@ -565,7 +565,7 @@
 							</div>
 						{/if}
 					</div>
-					<div class="flex justify-between text-xs text-gray-400 mt-1 px-3">
+					<div class="flex justify-between text-xs text-gray-500 mt-1 px-3">
 						<span>{dailyStats[0]?.date ?? ''}</span>
 						<span>{dailyStats[dailyStats.length - 1]?.date ?? ''}</span>
 					</div>
@@ -595,7 +595,7 @@
 							<div class="w-2.5 h-2.5 rounded-full bg-gray-800 dark:bg-gray-200 shrink-0" data-halo-token="prompt"></div>
 							<div>
 								<div class="text-base font-semibold tracking-tight text-gray-900 dark:text-gray-100">{formatNumber(totalPromptTokens)}</div>
-								<div class="text-xsm text-gray-400 dark:text-gray-500">
+								<div class="text-xsm text-gray-500 dark:text-gray-500">
 									{$i18n.t('Prompt Tokens')}
 									{totalTokens > 0
 										? `(${Math.round((totalPromptTokens / totalTokens) * 100)}%)`
@@ -607,7 +607,7 @@
 							<div class="w-2.5 h-2.5 rounded-full bg-amber-400 dark:bg-amber-500 shrink-0" data-halo-token="completion"></div>
 							<div>
 								<div class="text-base font-semibold tracking-tight text-gray-900 dark:text-gray-100">{formatNumber(totalCompletionTokens)}</div>
-								<div class="text-xsm text-gray-400 dark:text-gray-500">
+								<div class="text-xsm text-gray-500 dark:text-gray-500">
 									{$i18n.t('Completion Tokens')}
 									{totalTokens > 0
 										? `(${Math.round((totalCompletionTokens / totalTokens) * 100)}%)`
@@ -653,7 +653,7 @@
 								type="button"
 								on:click={enterSelectionMode}
 							>
-								<GarbageBin className="size-4 text-red-500" />
+								<GarbageBin className="size-4 text-red-600 dark:text-red-500" />
 								<span class="hidden sm:inline">{$i18n.t('Clean up')}</span>
 							</button>
 						</Tooltip>
@@ -709,7 +709,7 @@
 							<tr class="border-b border-gray-100 dark:border-white/[0.06] bg-gray-50/80 dark:bg-gray-850/50">
 								{#if selectionMode}
 									<th
-										class="text-left px-4 py-2.5 text-2xs font-medium uppercase tracking-wider text-gray-400 dark:text-gray-500 w-10"
+										class="text-left px-4 py-2.5 text-2xs font-medium uppercase tracking-wider text-gray-500 dark:text-gray-500 w-10"
 									>
 										<div on:click|stopPropagation>
 											<Checkbox
@@ -731,23 +731,23 @@
 									</th>
 								{/if}
 								<th
-									class="text-left px-4 py-2.5 text-2xs font-medium uppercase tracking-wider text-gray-400 dark:text-gray-500"
+									class="text-left px-4 py-2.5 text-2xs font-medium uppercase tracking-wider text-gray-500 dark:text-gray-500"
 									>{$i18n.t('Model')}</th
 								>
 								<th
-									class="text-right px-4 py-2.5 text-2xs font-medium uppercase tracking-wider text-gray-400 dark:text-gray-500"
+									class="text-right px-4 py-2.5 text-2xs font-medium uppercase tracking-wider text-gray-500 dark:text-gray-500"
 									>{$i18n.t('Messages')}</th
 								>
 								<th
-									class="text-right px-4 py-2.5 text-2xs font-medium uppercase tracking-wider text-gray-400 dark:text-gray-500"
+									class="text-right px-4 py-2.5 text-2xs font-medium uppercase tracking-wider text-gray-500 dark:text-gray-500"
 									>{$i18n.t('Prompt Tokens')}</th
 								>
 								<th
-									class="text-right px-4 py-2.5 text-2xs font-medium uppercase tracking-wider text-gray-400 dark:text-gray-500"
+									class="text-right px-4 py-2.5 text-2xs font-medium uppercase tracking-wider text-gray-500 dark:text-gray-500"
 									>{$i18n.t('Completion Tokens')}</th
 								>
 								<th
-									class="text-right px-4 py-2.5 text-2xs font-medium uppercase tracking-wider text-gray-400 dark:text-gray-500"
+									class="text-right px-4 py-2.5 text-2xs font-medium uppercase tracking-wider text-gray-500 dark:text-gray-500"
 									>{$i18n.t('Total')}</th
 								>
 							</tr>
@@ -829,7 +829,7 @@
 								{#if expandedModel === stat.model}
 									<tr class="border-t border-gray-100 dark:border-white/[0.04] bg-gray-50/60 dark:bg-gray-850/30">
 										<td colspan={selectionMode ? 6 : 5} class="px-4 py-3">
-											<div class="text-xs text-gray-400 dark:text-gray-500 mb-2">
+											<div class="text-xs text-gray-500 dark:text-gray-500 mb-2">
 												{$i18n.t('Daily trend for')}
 												<span
 													class="font-medium {isModelActive(stat.model)
@@ -874,12 +874,12 @@
 														</div>
 													{/if}
 												</div>
-												<div class="flex justify-between text-2xs text-gray-400 mt-0.5 px-2">
+												<div class="flex justify-between text-2xs text-gray-500 mt-0.5 px-2">
 													<span>{modelDailyStats[0]?.date ?? ''}</span>
 													<span>{modelDailyStats[modelDailyStats.length - 1]?.date ?? ''}</span>
 												</div>
 											{:else}
-												<div class="text-xs text-gray-400 py-4 text-center">
+												<div class="text-xs text-gray-500 py-4 text-center">
 													{$i18n.t('No data')}
 												</div>
 											{/if}
@@ -931,23 +931,23 @@
 						<thead>
 							<tr class="border-b border-gray-100 dark:border-white/[0.06] bg-gray-50/80 dark:bg-gray-850/50">
 								<th
-									class="text-left px-4 py-2.5 text-2xs font-medium uppercase tracking-wider text-gray-400 dark:text-gray-500"
+									class="text-left px-4 py-2.5 text-2xs font-medium uppercase tracking-wider text-gray-500 dark:text-gray-500"
 									>{$i18n.t('User')}</th
 								>
 								<th
-									class="text-right px-4 py-2.5 text-2xs font-medium uppercase tracking-wider text-gray-400 dark:text-gray-500"
+									class="text-right px-4 py-2.5 text-2xs font-medium uppercase tracking-wider text-gray-500 dark:text-gray-500"
 									>{$i18n.t('Messages')}</th
 								>
 								<th
-									class="text-right px-4 py-2.5 text-2xs font-medium uppercase tracking-wider text-gray-400 dark:text-gray-500"
+									class="text-right px-4 py-2.5 text-2xs font-medium uppercase tracking-wider text-gray-500 dark:text-gray-500"
 									>{$i18n.t('Prompt Tokens')}</th
 								>
 								<th
-									class="text-right px-4 py-2.5 text-2xs font-medium uppercase tracking-wider text-gray-400 dark:text-gray-500"
+									class="text-right px-4 py-2.5 text-2xs font-medium uppercase tracking-wider text-gray-500 dark:text-gray-500"
 									>{$i18n.t('Completion Tokens')}</th
 								>
 								<th
-									class="text-right px-4 py-2.5 text-2xs font-medium uppercase tracking-wider text-gray-400 dark:text-gray-500"
+									class="text-right px-4 py-2.5 text-2xs font-medium uppercase tracking-wider text-gray-500 dark:text-gray-500"
 									>{$i18n.t('Total Tokens')}</th
 								>
 							</tr>
@@ -1130,7 +1130,7 @@
 							{/if}
 						</div>
 					{:else}
-						<div class="p-4 rounded-xl bg-gray-50 dark:bg-gray-900/40 border border-gray-200/70 dark:border-gray-800 text-xs text-gray-400 text-center">
+						<div class="p-4 rounded-xl bg-gray-50 dark:bg-gray-900/40 border border-gray-200/70 dark:border-gray-800 text-xs text-gray-500 text-center">
 							{$i18n.t('No data')}
 						</div>
 					{/if}
@@ -1177,7 +1177,7 @@
 					</div>
 				{/if}
 
-				<div class="mt-4 text-xs text-gray-400 leading-relaxed">
+				<div class="mt-4 text-xs text-gray-500 leading-relaxed">
 					{$i18n.t('This will permanently delete analytics records.')}
 					<br />
 					{$i18n.t('This will affect Overview, Models, Users and Daily charts.')}

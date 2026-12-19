@@ -78,19 +78,19 @@
 	const effortColorMap: Record<string, { text: string; dot: string }> = {
 		low: { text: 'text-sky-500 dark:text-sky-400', dot: 'bg-sky-500' },
 		medium: { text: 'text-blue-500 dark:text-blue-400', dot: 'bg-blue-500' },
-		high: { text: 'text-amber-500 dark:text-amber-400', dot: 'bg-amber-500' },
-		xhigh: { text: 'text-orange-500 dark:text-orange-400', dot: 'bg-orange-500' },
-		max: { text: 'text-red-500 dark:text-red-400', dot: 'bg-red-500' }
+		high: { text: 'text-amber-600 dark:text-amber-400', dot: 'bg-amber-500' },
+		xhigh: { text: 'text-orange-600 dark:text-orange-400', dot: 'bg-orange-500' },
+		max: { text: 'text-red-600 dark:text-red-400', dot: 'bg-red-500' }
 	};
 
 	// 预算分色：和强度模式对齐，同一套冷→暖渐变
 	const budgetColorMap: Record<number, { text: string; dot: string }> = {
 		2048: { text: 'text-sky-500 dark:text-sky-400', dot: 'bg-sky-500' },
 		8192: { text: 'text-blue-500 dark:text-blue-400', dot: 'bg-blue-500' },
-		16384: { text: 'text-amber-500 dark:text-amber-400', dot: 'bg-amber-500' },
-		32768: { text: 'text-orange-500 dark:text-orange-400', dot: 'bg-orange-500' },
-		64000: { text: 'text-red-500 dark:text-red-400', dot: 'bg-red-500' },
-		65536: { text: 'text-red-500 dark:text-red-400', dot: 'bg-red-500' }
+		16384: { text: 'text-amber-600 dark:text-amber-400', dot: 'bg-amber-500' },
+		32768: { text: 'text-orange-600 dark:text-orange-400', dot: 'bg-orange-500' },
+		64000: { text: 'text-red-600 dark:text-red-400', dot: 'bg-red-500' },
+		65536: { text: 'text-red-600 dark:text-red-400', dot: 'bg-red-500' }
 	};
 	const budgetThresholds = Object.keys(budgetColorMap)
 		.map((value) => Number(value))

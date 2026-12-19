@@ -126,7 +126,7 @@
 						>· {seat.assistantName || '指定助手'}</span
 					>
 				{:else if assistOf(seat) === 'auto'}
-					<span class="text-2xs text-gray-400 dark:text-gray-500" data-discuss-seat-assistant>· 自动匹配</span>
+					<span class="text-2xs text-gray-500 dark:text-gray-500" data-discuss-seat-assistant>· 自动匹配</span>
 				{/if}
 			</button>
 		{/each}
@@ -147,7 +147,7 @@
 				添加席位
 			</button>
 		{/if}
-		<span class="text-2xs text-gray-400 dark:text-gray-500">{seats.length}/{MAX_SEATS} 位</span>
+		<span class="text-2xs text-gray-500 dark:text-gray-500">{seats.length}/{MAX_SEATS} 位</span>
 	</div>
 
 	{#if adding}

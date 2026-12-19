@@ -479,8 +479,8 @@
 		background: transparent;
 	}
 	.supplier[aria-pressed='true'] {
-		background: rgb(8 145 178 / 0.08);
-		border-color: var(--scifi-cyan, #0891b2);
+		background: rgb(var(--halo-cyan-deep-rgb) / 0.08);
+		border-color: var(--scifi-cyan, rgb(var(--halo-cyan-deep-rgb)));
 	}
 	.model {
 		display: block;

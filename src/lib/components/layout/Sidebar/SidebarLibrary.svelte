@@ -218,7 +218,7 @@
 				class="halo-rail-popover fixed z-[70] w-[216px] rounded-2xl p-1.5"
 				style="left: {popoverLeft}px; top: {popoverTop}px;"
 			>
-				<div class="px-2.5 pt-1 pb-1 text-2xs font-medium text-gray-400 dark:text-gray-500">
+				<div class="px-2.5 pt-1 pb-1 text-2xs font-medium text-gray-500 dark:text-gray-500">
 					资料库
 				</div>
 				<div class="flex flex-col gap-0.5">

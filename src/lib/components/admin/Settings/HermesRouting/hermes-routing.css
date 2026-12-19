@@ -33,7 +33,7 @@
 	--hr-line: rgb(15 23 42 / 0.09);
 	--hr-line-2: rgb(15 23 42 / 0.16);
 	--hr-well: rgb(255 255 255 / 0.7);
-	--hr-live: #0891b2;
+	--hr-live: rgb(var(--halo-cyan-deep-rgb));
 	--hr-amber: #d97706;
 	--hr-rose: #e11d48;
 	--hr-ok: #059669;
@@ -46,14 +46,14 @@
 	--hr-line: rgb(255 255 255 / 0.07);
 	--hr-line-2: rgb(255 255 255 / 0.14);
 	--hr-well: rgb(255 255 255 / 0.03);
-	--hr-live: #5ee7ff;
+	--hr-live: rgb(var(--halo-cyan-neon-rgb));
 	--hr-amber: #fbbf24;
 	--hr-rose: #fb7185;
 	--hr-ok: #34d399;
 }
 html.halo-scifi.dark .hr-page {
-	--hr-line: rgb(94 231 255 / 0.1);
-	--hr-line-2: rgb(94 231 255 / 0.2);
+	--hr-line: rgb(var(--halo-cyan-neon-rgb) / 0.1);
+	--hr-line-2: rgb(var(--halo-cyan-neon-rgb) / 0.2);
 	--hr-well: rgb(9 13 28 / 0.6);
 }
 
@@ -344,10 +344,10 @@ html.halo-scifi.dark .hr-page .hr-gw-core {
 	transition: background-color 0.15s ease;
 }
 .hr-page .hr-lane:hover {
-	background: rgb(8 145 178 / 0.05);
+	background: rgb(var(--halo-cyan-deep-rgb) / 0.05);
 }
 .dark .hr-page .hr-lane:hover {
-	background: rgb(94 231 255 / 0.05);
+	background: rgb(var(--halo-cyan-neon-rgb) / 0.05);
 }
 .hr-page .hr-lane:focus-visible {
 	outline: 2px solid var(--hr-live);
@@ -426,10 +426,14 @@ html.halo-scifi.dark .hr-page .hr-gw-core {
 }
 html.halo-scifi.dark .hr-page .hr-core[data-live] {
 	color: #e0fbff;
-	background: radial-gradient(120% 140% at 0% 50%, rgb(94 231 255 / 0.18), rgb(9 13 28 / 0.75) 70%);
+	background: radial-gradient(
+		120% 140% at 0% 50%,
+		rgb(var(--halo-cyan-neon-rgb) / 0.18),
+		rgb(9 13 28 / 0.75) 70%
+	);
 	box-shadow:
 		inset 0 -1.5px 0 var(--hr-live),
-		0 0 18px -6px var(--scifi-glow, rgb(94 231 255 / 0.35));
+		0 0 18px -6px var(--scifi-glow, rgb(var(--halo-cyan-neon-rgb) / 0.35));
 }
 .hr-page .hr-orbit {
 	display: none;
@@ -452,10 +456,14 @@ html.halo-scifi.dark .hr-page .hr-core[data-live] {
 	border-bottom: 3px solid transparent;
 }
 html.halo-scifi.dark .hr-page [data-lane='chat'] .hr-beam {
-	background: linear-gradient(90deg, rgb(94 231 255 / 0.08), rgb(94 231 255 / 0.6));
+	background: linear-gradient(
+		90deg,
+		rgb(var(--halo-cyan-neon-rgb) / 0.08),
+		rgb(var(--halo-cyan-neon-rgb) / 0.6)
+	);
 }
 html.halo-scifi.dark .hr-page [data-lane='chat'] .hr-beam::after {
-	border-left-color: rgb(94 231 255 / 0.7);
+	border-left-color: rgb(var(--halo-cyan-neon-rgb) / 0.7);
 }
 
 /* a /work step: the step over its runner */
@@ -662,7 +670,7 @@ html.halo-scifi.dark .hr-page {
 	gap: 0.5rem;
 }
 .hr-page .hr-link-text {
-	color: var(--scifi-cyan, #0891b2);
+	color: var(--scifi-cyan, rgb(var(--halo-cyan-deep-rgb)));
 	text-decoration: underline;
 	text-underline-offset: 2px;
 	margin: 0 0.15rem;
@@ -767,7 +775,7 @@ html.halo-scifi.dark .hr-page {
 }
 .hr-page .hr-tag-on {
 	color: #0e7490;
-	background: rgb(8 145 178 / 0.12);
+	background: rgb(var(--halo-cyan-deep-rgb) / 0.12);
 }
 .dark .hr-page .hr-tag-on {
 	color: #67e8f9;
@@ -818,8 +826,8 @@ html.halo-scifi.dark .hr-page {
 		color 0.15s ease;
 }
 .hr-page .hr-mini-btn:hover:not(:disabled) {
-	border-color: var(--scifi-cyan, #0891b2);
-	color: var(--scifi-cyan, #0891b2);
+	border-color: var(--scifi-cyan, rgb(var(--halo-cyan-deep-rgb)));
+	color: var(--scifi-cyan, rgb(var(--halo-cyan-deep-rgb)));
 }
 .hr-page .hr-mini-btn:disabled {
 	opacity: 0.4;
@@ -920,10 +928,10 @@ html.halo-scifi.dark .hr-page {
 	transition: background-color 0.15s ease;
 }
 .hr-page .hr-aux-sum:hover {
-	background: rgb(8 145 178 / 0.05);
+	background: rgb(var(--halo-cyan-deep-rgb) / 0.05);
 }
 .dark .hr-page .hr-aux-sum:hover {
-	background: rgb(94 231 255 / 0.04);
+	background: rgb(var(--halo-cyan-neon-rgb) / 0.04);
 }
 .hr-page .hr-aux-row[data-dirty]::before {
 	content: '';
@@ -1165,7 +1173,7 @@ html.halo-scifi.dark .hr-page {
 	color: var(--hr-rose);
 }
 .hr-page .hr-probe[data-state='run'] {
-	color: var(--scifi-cyan, #0891b2);
+	color: var(--scifi-cyan, rgb(var(--halo-cyan-deep-rgb)));
 }
 .hr-page .hr-probe-error {
 	margin-top: 0.4rem;
@@ -1324,7 +1332,7 @@ html.halo-scifi.dark .hr-page .hr-bar-pop {
 		linear-gradient(
 				90deg,
 				transparent 6%,
-				rgb(94 231 255 / 0.5) 32%,
+				rgb(var(--halo-cyan-neon-rgb) / 0.5) 32%,
 				rgb(167 139 250 / 0.36) 64%,
 				transparent 94%
 			)
@@ -1375,7 +1383,7 @@ html.halo-scifi.dark .hr-page .hr-bar-pop {
 }
 .hr-page .hr-pop-item:hover,
 .hr-page .hr-pop-item:focus-visible {
-	background: rgb(8 145 178 / 0.07);
+	background: rgb(var(--halo-cyan-deep-rgb) / 0.07);
 	color: var(--hr-ink);
 	outline: none;
 	box-shadow: inset 2px 0 0 var(--hr-live);
@@ -1769,10 +1777,10 @@ html.halo-scifi.dark .hr-page .hr-bar-pop {
 	transition: background-color 0.15s ease;
 }
 .hr-page .ws-row-sum:hover {
-	background: rgb(8 145 178 / 0.05);
+	background: rgb(var(--halo-cyan-deep-rgb) / 0.05);
 }
 .dark .hr-page .ws-row-sum:hover {
-	background: rgb(94 231 255 / 0.04);
+	background: rgb(var(--halo-cyan-neon-rgb) / 0.04);
 }
 .hr-page .ws-row-sum .hr-chev {
 	color: var(--hr-ink-3);
@@ -1964,8 +1972,8 @@ html.halo-scifi.dark .hr-page .hr-bar-pop {
 	color: var(--hr-ink-2);
 }
 .hr-page .ws-use:hover {
-	border-color: var(--scifi-cyan, #0891b2);
-	color: var(--scifi-cyan, #0891b2);
+	border-color: var(--scifi-cyan, rgb(var(--halo-cyan-deep-rgb)));
+	color: var(--scifi-cyan, rgb(var(--halo-cyan-deep-rgb)));
 }
 @media (pointer: coarse) {
 	.hr-page .ws-use {
@@ -2082,10 +2090,10 @@ html.halo-scifi.dark .hr-page .hr-bar-pop {
 	transition: background-color 0.15s ease;
 }
 .hr-page .ws-pv-step:hover {
-	background: rgb(8 145 178 / 0.05);
+	background: rgb(var(--halo-cyan-deep-rgb) / 0.05);
 }
 .dark .hr-page .ws-pv-step:hover {
-	background: rgb(94 231 255 / 0.04);
+	background: rgb(var(--halo-cyan-neon-rgb) / 0.04);
 }
 .hr-page .ws-pv-no {
 	display: grid;

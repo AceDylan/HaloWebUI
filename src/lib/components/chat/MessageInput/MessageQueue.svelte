@@ -22,7 +22,7 @@
 				{$i18n.t('{{count}} message(s) queued', { count: queue.length })}
 			</span>
 			<button
-				class="text-xs text-gray-400 hover:text-red-500 dark:hover:text-red-400 transition-colors max-sm:px-2 max-sm:py-1.5"
+				class="text-xs text-gray-500 hover:text-red-500 dark:hover:text-red-400 transition-colors max-sm:px-2 max-sm:py-1.5"
 				on:click={onClearAll}
 			>
 				{$i18n.t('Clear All')}
@@ -56,7 +56,7 @@
 
 					<!-- 附件计数 -->
 					{#if item.files?.length > 0}
-						<span class="text-xs text-gray-400 shrink-0">
+						<span class="text-xs text-gray-500 shrink-0">
 							{item.files.length}
 							{$i18n.t('file(s)')}
 						</span>

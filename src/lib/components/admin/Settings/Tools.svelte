@@ -74,7 +74,7 @@
 			descriptionDefault:
 				'Manage tool calling mode, built-in search, image generation, and other native tool toggles.',
 			badgeColor: 'bg-emerald-50 dark:bg-emerald-950/30',
-			iconColor: 'text-emerald-500 dark:text-emerald-400'
+			iconColor: 'text-emerald-600 dark:text-emerald-400'
 		},
 		mcp: {
 			labelKey: 'MCP 服务器',
@@ -93,7 +93,7 @@
 			descriptionDefault:
 				'Connect tool servers compatible with the OpenAPI specification for enterprise integrations.',
 			badgeColor: 'bg-orange-50 dark:bg-orange-950/30',
-			iconColor: 'text-orange-500 dark:text-orange-400'
+			iconColor: 'text-orange-600 dark:text-orange-400'
 		}
 	};
 
@@ -745,7 +745,7 @@
 												on:reset={resetCurrentTab}
 											/>
 										</div>
-										<p class="halo-settings-desc mt-1 text-xs text-gray-400 dark:text-gray-500">
+										<p class="halo-settings-desc mt-1 text-xs text-gray-500 dark:text-gray-500">
 											{tr(activeTabMeta.descriptionKey, activeTabMeta.descriptionDefault)}
 										</p>
 									</div>
@@ -923,7 +923,7 @@
 									</div>
 									<Switch bind:state={nativeToolsConfig.ENABLE_IMAGE_EDIT} />
 								</div>
-								<div class="text-xs text-gray-400 dark:text-gray-500 pt-1">
+								<div class="text-xs text-gray-500 dark:text-gray-500 pt-1">
 									{$i18n.t('提示：图像工具仅在对话中启用「图像生成」功能且用户具备权限时注入。')}
 								</div>
 							</div>
@@ -1089,11 +1089,11 @@
 														</span>
 													{/if}
 												</div>
-												<div class="text-xs text-gray-400 dark:text-gray-500 mt-0.5 truncate ml-4">
+												<div class="text-xs text-gray-500 dark:text-gray-500 mt-0.5 truncate ml-4">
 													{getMCPPrimaryValue(server)}
 												</div>
 												{#if server.verified_at}
-													<div class="text-xs text-gray-400 dark:text-gray-500 mt-0.5 ml-4">
+													<div class="text-xs text-gray-500 dark:text-gray-500 mt-0.5 ml-4">
 														{$i18n.t('上次验证于')} {formatVerifiedAt(server.verified_at)}
 													</div>
 												{:else}
@@ -1266,7 +1266,7 @@
 									viewBox="0 0 24 24"
 									stroke-width="1.5"
 									stroke="currentColor"
-									class="size-4 text-green-500 dark:text-green-400 shrink-0 mt-0.5"
+									class="size-4 text-green-600 dark:text-green-400 shrink-0 mt-0.5"
 								>
 									<path
 										stroke-linecap="round"

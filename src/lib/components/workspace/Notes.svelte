@@ -797,12 +797,12 @@
 						{/if}
 						<div class="flex flex-wrap items-center gap-2 mt-1">
 							<span class="text-xs text-gray-500 dark:text-gray-400">{visibility(note.access_control)}</span>
-							<span class="text-xs text-gray-400 dark:text-gray-500">
+							<span class="text-xs text-gray-500 dark:text-gray-500">
 								{formatDate(note.updated_at)}
 							</span>
 							{#if countChecklist(note.content || '')}
 								{@const checks = countChecklist(note.content || '')}
-								<span class="text-xs text-gray-400 dark:text-gray-500 flex items-center gap-0.5">
+								<span class="text-xs text-gray-500 dark:text-gray-500 flex items-center gap-0.5">
 									<svg
 										xmlns="http://www.w3.org/2000/svg"
 										viewBox="0 0 20 20"
@@ -845,7 +845,7 @@
 						</Tooltip>
 						<Tooltip content={$i18n.t('Delete')}>
 							<button
-								class="p-1.5 rounded-lg hover:bg-red-100 dark:hover:bg-red-900/30 text-red-500 transition"
+								class="p-1.5 rounded-lg hover:bg-red-100 dark:hover:bg-red-900/30 text-red-600 dark:text-red-500 transition"
 								aria-label={$i18n.t('Delete')}
 								on:click|stopPropagation={() => confirmDelete(note.id)}
 							>
@@ -1218,14 +1218,14 @@
 			</div>
 
 			<div class="flex flex-wrap gap-2 justify-between items-center px-4 sm:px-6 py-3 border-t dark:border-gray-800">
-				<div class="text-xs text-gray-400 flex items-center gap-2">
+				<div class="text-xs text-gray-500 flex items-center gap-2">
 					<span>{noteForm.content.length} {$i18n.t('characters')}</span>
 					{#if countChecklist(noteForm.content)}
 						{@const checks = countChecklist(noteForm.content)}
 						<span>{checks.done}/{checks.all} {$i18n.t('tasks')}</span>
 					{/if}
 					{#if activeEditors.length > 0}
-						<span class="text-green-500">
+						<span class="text-green-600 dark:text-green-500">
 							{activeEditors.length}
 							{$i18n.t(activeEditors.length === 1 ? 'editor' : 'editors')}
 						</span>

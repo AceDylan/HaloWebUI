@@ -84,13 +84,13 @@
 		background: linear-gradient(
 			90deg,
 			transparent,
-			#0891b2 18%,
+			rgb(var(--halo-cyan-deep-rgb)) 18%,
 			#fff 50%,
 			#7c3aed 82%,
 			transparent
 		);
 		box-shadow:
-			0 0 18px 2px rgb(8 145 178 / 0.45),
+			0 0 18px 2px rgb(var(--halo-cyan-deep-rgb) / 0.45),
 			0 0 60px 8px rgb(124 58 237 / 0.18);
 		animation: halo-relay-beam 900ms cubic-bezier(0.16, 1, 0.3, 1) both;
 	}
@@ -98,13 +98,13 @@
 		background: linear-gradient(
 			90deg,
 			transparent,
-			#5ee7ff 18%,
+			rgb(var(--halo-cyan-neon-rgb)) 18%,
 			#fff 50%,
 			#a78bfa 82%,
 			transparent
 		);
 		box-shadow:
-			0 0 22px 3px rgb(94 231 255 / 0.55),
+			0 0 22px 3px rgb(var(--halo-cyan-neon-rgb) / 0.55),
 			0 0 80px 10px rgb(167 139 250 / 0.22);
 	}
 	:global(html:not(.halo-scifi)) .halo-relay__beam {
@@ -139,8 +139,8 @@
 		color: rgb(15 23 42);
 		background: rgb(255 255 255 / 0.92);
 		box-shadow:
-			0 0 0 1px rgb(8 145 178 / 0.25),
-			0 12px 32px -12px rgb(8 145 178 / 0.45);
+			0 0 0 1px rgb(var(--halo-cyan-deep-rgb) / 0.25),
+			0 12px 32px -12px rgb(var(--halo-cyan-deep-rgb) / 0.45);
 		transform: translateX(-50%);
 		animation: halo-relay-tag 1500ms cubic-bezier(0.16, 1, 0.3, 1) both;
 	}
@@ -148,8 +148,8 @@
 		color: #e0fbff;
 		background: rgb(6 9 20 / 0.9);
 		box-shadow:
-			0 0 0 1px rgb(94 231 255 / 0.3),
-			0 0 30px -6px rgb(94 231 255 / 0.5);
+			0 0 0 1px rgb(var(--halo-cyan-neon-rgb) / 0.3),
+			0 0 30px -6px rgb(var(--halo-cyan-neon-rgb) / 0.5);
 	}
 	@keyframes halo-relay-tag {
 		0% {
@@ -171,11 +171,11 @@
 		font-size: 0.625rem;
 		font-weight: 700;
 		letter-spacing: 0.3em;
-		color: #0891b2;
+		color: rgb(var(--halo-cyan-deep-rgb));
 	}
 	:global(.dark) .halo-relay__k {
-		color: #5ee7ff;
-		text-shadow: 0 0 8px rgb(94 231 255 / 0.6);
+		color: rgb(var(--halo-cyan-neon-rgb));
+		text-shadow: 0 0 8px rgb(var(--halo-cyan-neon-rgb) / 0.6);
 	}
 	.halo-relay__from {
 		opacity: 0.65;

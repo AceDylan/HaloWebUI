@@ -6,31 +6,36 @@
    ===================================================================================== */
 
 :root {
-	--scifi-cyan: #0891b2;
+	/* The sci-fi cyan as RGB channels, so every tint is rgb(var(--…-rgb) / alpha) and the hue
+	   lives here only. deep = the light theme's cyan (cyan-600), neon = the dark theme's. Both
+	   are theme-independent: a rule that wants the other one (an always-night stage) names it. */
+	--halo-cyan-deep-rgb: 8 145 178;
+	--halo-cyan-neon-rgb: 94 231 255;
+	--scifi-cyan: rgb(var(--halo-cyan-deep-rgb));
 	--scifi-violet: #7c3aed;
 	--scifi-magenta: #db2777;
-	--scifi-line: rgb(8 145 178 / 0.16);
-	--scifi-glow: rgb(8 145 178 / 0.22);
+	--scifi-line: rgb(var(--halo-cyan-deep-rgb) / 0.16);
+	--scifi-glow: rgb(var(--halo-cyan-deep-rgb) / 0.22);
 }
 .dark {
-	--scifi-cyan: #5ee7ff;
+	--scifi-cyan: rgb(var(--halo-cyan-neon-rgb));
 	--scifi-violet: #a78bfa;
 	--scifi-magenta: #f472d0;
-	--scifi-line: rgb(94 231 255 / 0.16);
-	--scifi-glow: rgb(94 231 255 / 0.35);
+	--scifi-line: rgb(var(--halo-cyan-neon-rgb) / 0.16);
+	--scifi-glow: rgb(var(--halo-cyan-neon-rgb) / 0.35);
 }
 
 /* ------------------------------------------------------------------ the stage behind it all */
 
 html.halo-scifi [data-halo-frame] {
 	background:
-		radial-gradient(1200px 600px at 0% 0%, rgb(8 145 178 / 0.06), transparent 60%),
+		radial-gradient(1200px 600px at 0% 0%, rgb(var(--halo-cyan-deep-rgb) / 0.06), transparent 60%),
 		linear-gradient(var(--frame-bg), var(--frame-bg));
 }
 html.halo-scifi.dark [data-halo-frame] {
 	--frame-bg: #03050b;
 	background:
-		radial-gradient(900px 500px at 0% 0%, rgb(94 231 255 / 0.07), transparent 60%),
+		radial-gradient(900px 500px at 0% 0%, rgb(var(--halo-cyan-neon-rgb) / 0.07), transparent 60%),
 		radial-gradient(700px 500px at 0% 100%, rgb(167 139 250 / 0.07), transparent 60%),
 		#03050b;
 }
@@ -39,7 +44,7 @@ html.halo-scifi [data-halo-main] {
 	isolation: isolate;
 	background:
 		radial-gradient(70% 55% at 78% 0%, rgb(124 58 237 / 0.07), transparent 70%),
-		radial-gradient(60% 50% at 10% 100%, rgb(8 145 178 / 0.08), transparent 70%),
+		radial-gradient(60% 50% at 10% 100%, rgb(var(--halo-cyan-deep-rgb) / 0.08), transparent 70%),
 		#f8fafe;
 }
 html.halo-scifi.dark [data-halo-main] {
@@ -142,7 +147,7 @@ html.halo-scifi .halo-orb {
 html.halo-scifi .halo-orb img {
 	box-shadow:
 		0 0 0 1px var(--scifi-line),
-		0 0 0 6px rgb(94 231 255 / 0.06),
+		0 0 0 6px rgb(var(--halo-cyan-neon-rgb) / 0.06),
 		0 0 36px var(--scifi-glow) !important;
 }
 
@@ -232,13 +237,13 @@ html.halo-scifi .halo-orb img {
 	position: absolute;
 	inset: 8%;
 	border-radius: 9999px;
-	background: conic-gradient(from 0deg, transparent 0 80%, rgb(94 231 255 / 0.22) 98%, transparent 100%);
+	background: conic-gradient(from 0deg, transparent 0 80%, rgb(var(--halo-cyan-neon-rgb) / 0.22) 98%, transparent 100%);
 	-webkit-mask-image: radial-gradient(circle, transparent 30%, #000 31%, #000 70%, transparent 71%);
 	mask-image: radial-gradient(circle, transparent 30%, #000 31%, #000 70%, transparent 71%);
 	animation: scifi-rot 4.8s linear infinite;
 }
 html:not(.dark) .halo-reactor__sweep {
-	background: conic-gradient(from 0deg, transparent 0 84%, rgb(8 145 178 / 0.1) 98%, transparent 100%);
+	background: conic-gradient(from 0deg, transparent 0 84%, rgb(var(--halo-cyan-deep-rgb) / 0.1) 98%, transparent 100%);
 }
 .halo-reactor__hud {
 	position: absolute;
@@ -357,10 +362,10 @@ html.halo-scifi :is(.halo-greeting, .halo-mode-title) {
 	animation: scifi-holo-in 900ms 120ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
 }
 html.halo-scifi.dark :is(.halo-greeting, .halo-mode-title) {
-	background: linear-gradient(100deg, #e0fbff 0%, #5ee7ff 32%, #a78bfa 66%, #f472d0 100%);
+	background: linear-gradient(100deg, #e0fbff 0%, rgb(var(--halo-cyan-neon-rgb)) 32%, #a78bfa 66%, #f472d0 100%);
 	-webkit-background-clip: text;
 	background-clip: text;
-	filter: drop-shadow(0 0 22px rgb(94 231 255 / 0.28));
+	filter: drop-shadow(0 0 22px rgb(var(--halo-cyan-neon-rgb) / 0.28));
 }
 /* wide negative insets: the end state clips nothing (not even the glow), so dropping the
    clip when the animation ends changes nothing on screen */
@@ -452,7 +457,7 @@ html.halo-scifi :is(.halo-composer, [data-scifi-conduit]):not([data-halo-live]):
 html.halo-scifi :is(.halo-composer, [data-scifi-conduit]):focus-within {
 	box-shadow:
 		0 0 0 1px var(--scifi-line),
-		0 0 0 5px rgb(94 231 255 / 0.08),
+		0 0 0 5px rgb(var(--halo-cyan-neon-rgb) / 0.08),
 		0 0 70px -10px var(--scifi-glow);
 }
 html.halo-scifi :is(.halo-composer, [data-scifi-conduit]):focus-within::after {
@@ -463,13 +468,13 @@ html.halo-scifi :is(.halo-composer, [data-scifi-conduit]):focus-within::after {
 /* ------------------------------------------------------------------ chrome: sidebar, chips, buttons */
 
 html.halo-scifi.dark #sidebar {
-	--sb-row-hover: rgb(94 231 255 / 0.07);
+	--sb-row-hover: rgb(var(--halo-cyan-neon-rgb) / 0.07);
 }
 html.halo-scifi #sidebar a[aria-current='page'],
 html.halo-scifi #sidebar .selected,
 html.halo-scifi #sidebar [data-active='true'] {
 	box-shadow: inset 2px 0 0 var(--scifi-cyan);
-	background-image: linear-gradient(90deg, rgb(94 231 255 / 0.1), transparent 80%);
+	background-image: linear-gradient(90deg, rgb(var(--halo-cyan-neon-rgb) / 0.1), transparent 80%);
 }
 html.halo-scifi.dark #sidebar img[alt='logo'],
 html.halo-scifi.dark #sidebar .halo-mark {
@@ -477,7 +482,7 @@ html.halo-scifi.dark #sidebar .halo-mark {
 }
 html.halo-scifi .halo-chip {
 	color: var(--scifi-cyan);
-	background-color: rgb(94 231 255 / 0.06);
+	background-color: rgb(var(--halo-cyan-neon-rgb) / 0.06);
 	box-shadow: inset 0 0 0 1px var(--scifi-line);
 	letter-spacing: 0.08em;
 }
@@ -492,11 +497,11 @@ html.halo-scifi [data-halo-main] a.rounded-full.border:hover {
 }
 
 html.halo-scifi ::selection {
-	background: rgb(94 231 255 / 0.3);
+	background: rgb(var(--halo-cyan-neon-rgb) / 0.3);
 }
 /* a scrolled box's bar glows faint cyan; idle it stays out of sight like everywhere (app.css) */
 html.halo-scifi.dark [data-scrollbars='visible'] {
-	scrollbar-color: rgb(94 231 255 / 0.32) transparent;
+	scrollbar-color: rgb(var(--halo-cyan-neon-rgb) / 0.32) transparent;
 }
 
 /* dialogs: a hairline of light and HUD corners */
@@ -579,8 +584,8 @@ html.halo-scifi .halo-modal {
 	transform-origin: 50% 100%;
 	transform: perspective(380px) rotateX(66deg);
 	background-image:
-		linear-gradient(to right, rgb(94 231 255 / 0.45) 1px, transparent 1px),
-		linear-gradient(to bottom, rgb(94 231 255 / 0.45) 1px, transparent 1px);
+		linear-gradient(to right, rgb(var(--halo-cyan-neon-rgb) / 0.45) 1px, transparent 1px),
+		linear-gradient(to bottom, rgb(var(--halo-cyan-neon-rgb) / 0.45) 1px, transparent 1px);
 	background-size: 64px 64px;
 	-webkit-mask-image: linear-gradient(to top, #000, transparent 90%);
 	mask-image: linear-gradient(to top, #000, transparent 90%);
@@ -593,8 +598,8 @@ html.halo-scifi .halo-modal {
 	right: 0;
 	height: 2px;
 	top: 0;
-	background: linear-gradient(90deg, transparent, #5ee7ff, transparent);
-	box-shadow: 0 0 24px 6px rgb(94 231 255 / 0.4);
+	background: linear-gradient(90deg, transparent, rgb(var(--halo-cyan-neon-rgb)), transparent);
+	box-shadow: 0 0 24px 6px rgb(var(--halo-cyan-neon-rgb) / 0.4);
 	animation: scifi-scan 1.6s cubic-bezier(0.6, 0, 0.4, 1) both;
 }
 @keyframes scifi-scan {
@@ -631,9 +636,9 @@ html.halo-scifi .halo-modal {
 		scifi-rot 6s linear infinite;
 }
 .halo-boot__ring-a {
-	stroke: #5ee7ff;
+	stroke: rgb(var(--halo-cyan-neon-rgb));
 	stroke-width: 1.4;
-	filter: drop-shadow(0 0 6px #5ee7ff);
+	filter: drop-shadow(0 0 6px rgb(var(--halo-cyan-neon-rgb)));
 }
 .halo-boot__ring-b {
 	stroke: #a78bfa;
@@ -652,7 +657,7 @@ html.halo-scifi .halo-modal {
 	fill: #e0fbff;
 	stroke: none;
 	stroke-dashoffset: 0 !important;
-	filter: drop-shadow(0 0 10px #5ee7ff) drop-shadow(0 0 22px #a78bfa);
+	filter: drop-shadow(0 0 10px rgb(var(--halo-cyan-neon-rgb))) drop-shadow(0 0 22px #a78bfa);
 	animation: scifi-core 1.4s ease-in-out infinite !important;
 }
 @keyframes scifi-draw {
@@ -674,7 +679,7 @@ html.halo-scifi .halo-modal {
 	padding-left: 0.6em;
 	color: #e0fbff;
 	text-shadow:
-		0 0 18px rgb(94 231 255 / 0.7),
+		0 0 18px rgb(var(--halo-cyan-neon-rgb) / 0.7),
 		0 0 46px rgb(167 139 250 / 0.5);
 	animation: scifi-glitch-in 900ms 450ms steps(1) both;
 }
@@ -693,7 +698,7 @@ html.halo-scifi .halo-modal {
 	animation: scifi-rgb 1.2s steps(2) infinite;
 }
 .halo-boot__title::after {
-	color: #5ee7ff;
+	color: rgb(var(--halo-cyan-neon-rgb));
 	transform: translate(3px, 0);
 	clip-path: inset(55% 0 0 0);
 	animation: scifi-rgb 1.2s steps(2) infinite reverse;
@@ -718,8 +723,8 @@ html.halo-scifi .halo-modal {
 	animation-delay: var(--d);
 }
 .halo-boot__lines b {
-	color: #5ee7ff;
-	text-shadow: 0 0 8px #5ee7ff;
+	color: rgb(var(--halo-cyan-neon-rgb));
+	text-shadow: 0 0 8px rgb(var(--halo-cyan-neon-rgb));
 }
 @keyframes scifi-type {
 	to {
@@ -759,7 +764,7 @@ html.halo-scifi .halo-modal {
 	position: absolute;
 	inset: -6%;
 	border-radius: 9999px;
-	border: 1px dashed rgb(94 231 255 / 0.28);
+	border: 1px dashed rgb(var(--halo-cyan-neon-rgb) / 0.28);
 	animation: scifi-rot 60s linear infinite;
 	pointer-events: none;
 }
@@ -767,8 +772,8 @@ html.halo-scifi .halo-modal {
 	inset: 6%;
 	border: 2px solid transparent;
 	border-top-color: rgb(167 139 250 / 0.7);
-	border-right-color: rgb(94 231 255 / 0.5);
-	filter: drop-shadow(0 0 8px rgb(94 231 255 / 0.6));
+	border-right-color: rgb(var(--halo-cyan-neon-rgb) / 0.5);
+	filter: drop-shadow(0 0 8px rgb(var(--halo-cyan-neon-rgb) / 0.6));
 	animation-duration: 9s;
 	animation-direction: reverse;
 }

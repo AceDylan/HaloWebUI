@@ -159,13 +159,13 @@
 			label: $i18n.t('Database'),
 			description: `${$i18n.t('Configuration')} · ${$i18n.t('Backup / Restore')}`,
 			badgeColor: 'bg-emerald-50 dark:bg-emerald-950/30',
-			iconColor: 'text-emerald-500 dark:text-emerald-400'
+			iconColor: 'text-emerald-600 dark:text-emerald-400'
 		},
 		dangerZone: {
 			label: $i18n.t('Danger Zone'),
 			description: $i18n.t('Delete All Chats'),
 			badgeColor: 'bg-red-50 dark:bg-red-950/30',
-			iconColor: 'text-red-500 dark:text-red-400'
+			iconColor: 'text-red-600 dark:text-red-400'
 		}
 	} satisfies Record<
 		DataManagementTab,
@@ -1432,7 +1432,7 @@
 								<div class="halo-settings-title text-base font-semibold text-gray-800 dark:text-gray-100">
 									{activeTabMeta.label}
 								</div>
-								<p class="halo-settings-desc mt-1 text-xs text-gray-400 dark:text-gray-500">
+								<p class="halo-settings-desc mt-1 text-xs text-gray-500 dark:text-gray-500">
 									{activeTabMeta.description}
 								</p>
 							</div>
@@ -1516,7 +1516,7 @@
 							<div class="flex items-center justify-between gap-3">
 								<div class="min-w-0">
 									<div class="text-sm font-medium">{$i18n.t('Import Chats')}</div>
-									<div class="text-xs text-gray-400 dark:text-gray-500 mt-0.5">
+									<div class="text-xs text-gray-500 dark:text-gray-500 mt-0.5">
 										{$i18n.t('Import chat history from a JSON file')}
 									</div>
 								</div>
@@ -1661,7 +1661,7 @@
 							<div class="flex items-center justify-between gap-3">
 								<div class="min-w-0">
 									<div class="text-sm font-medium">{$i18n.t('Export Chats')}</div>
-									<div class="text-xs text-gray-400 dark:text-gray-500 mt-0.5">
+									<div class="text-xs text-gray-500 dark:text-gray-500 mt-0.5">
 										{$i18n.t('Export your chat history to a JSON file')}
 									</div>
 								</div>
@@ -1699,7 +1699,7 @@
 						<div class="flex items-center justify-between glass-item px-4 py-3">
 							<div class="min-w-0 mr-3">
 								<div class="text-sm font-medium">{$i18n.t('Archived Chats')}</div>
-								<div class="text-xs text-gray-400 dark:text-gray-500 mt-0.5">
+								<div class="text-xs text-gray-500 dark:text-gray-500 mt-0.5">
 									{$i18n.t('View and manage your archived conversations')}
 								</div>
 							</div>
@@ -1716,7 +1716,7 @@
 							<div class="flex items-center justify-between gap-3">
 								<div class="min-w-0">
 									<div class="text-sm font-medium">{$i18n.t('Archive All Chats')}</div>
-									<div class="text-xs text-gray-400 dark:text-gray-500 mt-0.5">
+									<div class="text-xs text-gray-500 dark:text-gray-500 mt-0.5">
 										{$i18n.t('Move all current conversations to the archive')}
 									</div>
 								</div>
@@ -1784,7 +1784,7 @@
 							<div class="flex items-center justify-between gap-3">
 								<div class="min-w-0">
 									<div class="text-sm font-medium">{$i18n.t('Import Config from JSON File')}</div>
-									<div class="text-xs text-gray-400 dark:text-gray-500 mt-0.5">
+									<div class="text-xs text-gray-500 dark:text-gray-500 mt-0.5">
 										{$i18n.t('Import your application configuration from a JSON file')}
 									</div>
 								</div>
@@ -1912,7 +1912,7 @@
 							<div class="flex items-center justify-between gap-3">
 								<div class="min-w-0">
 									<div class="text-sm font-medium">{$i18n.t('Export Config to JSON File')}</div>
-									<div class="text-xs text-gray-400 dark:text-gray-500 mt-0.5">
+									<div class="text-xs text-gray-500 dark:text-gray-500 mt-0.5">
 										{$i18n.t('Export your current application configuration to a JSON file')}
 									</div>
 								</div>
@@ -1952,7 +1952,7 @@
 								<div class="flex items-center justify-between gap-3">
 									<div class="min-w-0">
 										<div class="text-sm font-medium">{$i18n.t('Export Database')}</div>
-										<div class="text-xs text-gray-400 dark:text-gray-500 mt-0.5">
+										<div class="text-xs text-gray-500 dark:text-gray-500 mt-0.5">
 											{$i18n.t('Export a database-only file or a full backup package.')}
 										</div>
 									</div>
@@ -1979,7 +1979,7 @@
 								<div class="flex items-center justify-between gap-3">
 									<div class="min-w-0">
 										<div class="text-sm font-medium">{$i18n.t('Import Database Backup')}</div>
-										<div class="text-xs text-gray-400 dark:text-gray-500 mt-0.5">
+										<div class="text-xs text-gray-500 dark:text-gray-500 mt-0.5">
 											{$i18n.t(
 												'Merge old backup data safely, or fully restore the database when needed.'
 											)}
@@ -2164,7 +2164,7 @@
 								<div class="flex items-center justify-between gap-3">
 									<div class="min-w-0">
 										<div class="text-sm font-medium">{$i18n.t('Export All Chats (All Users)')}</div>
-										<div class="text-xs text-gray-400 dark:text-gray-500 mt-0.5">
+										<div class="text-xs text-gray-500 dark:text-gray-500 mt-0.5">
 											{$i18n.t('Export all users chat records in JSON format')}
 										</div>
 									</div>
@@ -2204,7 +2204,7 @@
 							viewBox="0 0 24 24"
 							stroke-width="1.5"
 							stroke="currentColor"
-							class="size-[18px] text-red-500 dark:text-red-400"
+							class="size-[18px] text-red-600 dark:text-red-400"
 						>
 							<path
 								stroke-linecap="round"

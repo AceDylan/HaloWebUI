@@ -105,7 +105,7 @@
 				<div class="line-clamp-1">
 					{source.startsWith('grok://search/') ? 'Grok 搜索摘要' : source}
 				</div>
-				<div class="ml-2 shrink-0 text-xs text-gray-400 dark:text-gray-500">
+				<div class="ml-2 shrink-0 text-xs text-gray-500 dark:text-gray-500">
 					内部摘要
 				</div>
 			</div>

@@ -272,7 +272,7 @@
 								{prompt.name}
 							</div>
 							{#if prompt.is_active === false}
-								<span class="text-xs text-gray-400 dark:text-gray-500 shrink-0"
+								<span class="text-xs text-gray-500 dark:text-gray-500 shrink-0"
 									>{$i18n.t('Disabled')}</span
 								>
 							{/if}

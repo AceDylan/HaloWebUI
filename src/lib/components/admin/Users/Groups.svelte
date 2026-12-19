@@ -231,7 +231,7 @@
 					<div class="mt-3 text-sm font-medium text-gray-500 dark:text-gray-400">
 						{search.trim() ? $i18n.t('No groups found') : $i18n.t('Organize your users')}
 					</div>
-					<div class="mx-auto mt-1.5 max-w-md text-xs text-gray-400 dark:text-gray-500">
+					<div class="mx-auto mt-1.5 max-w-md text-xs text-gray-500 dark:text-gray-500">
 						{#if search.trim()}
 							{$i18n.t('Try adjusting your search or create a new group.')}
 						{:else}
@@ -253,13 +253,13 @@
 			<div class="flex flex-col gap-5 lg:flex-row lg:items-start lg:justify-between">
 				<div class="flex items-start gap-3">
 					<div class="glass-icon-badge bg-amber-50 dark:bg-amber-950/30">
-						<WrenchSolid className="size-[18px] text-amber-500 dark:text-amber-400" />
+						<WrenchSolid className="size-[18px] text-amber-600 dark:text-amber-400" />
 					</div>
 					<div>
 						<div class="text-base font-semibold text-gray-800 dark:text-gray-100">
 							{$i18n.t('Default permissions')}
 						</div>
-						<div class="mt-1 text-xs text-gray-400 dark:text-gray-500">
+						<div class="mt-1 text-xs text-gray-500 dark:text-gray-500">
 							{$i18n.t('applies to all users with the "user" role')}
 						</div>
 					</div>

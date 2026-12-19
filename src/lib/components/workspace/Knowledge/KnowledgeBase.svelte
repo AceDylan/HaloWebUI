@@ -702,7 +702,7 @@
 						</div>
 					{:else}
 						<div class="h-full flex w-full">
-							<div class="m-auto text-xs text-center text-gray-400 dark:text-gray-500">
+							<div class="m-auto text-xs text-center text-gray-500 dark:text-gray-500">
 								{$i18n.t('Drag and drop a file to upload or select a file to view')}
 							</div>
 						</div>

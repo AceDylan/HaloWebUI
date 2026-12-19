@@ -45,7 +45,7 @@
 	const card =
 		'rounded-2xl border border-gray-100/90 bg-white/70 shadow-sm shadow-gray-900/[0.04] dark:border-gray-800/70 dark:bg-gray-900/60 dark:shadow-black/30';
 	const th =
-		'whitespace-nowrap px-4 py-2.5 text-2xs font-medium uppercase tracking-wider text-gray-400 dark:text-gray-500';
+		'whitespace-nowrap px-4 py-2.5 text-2xs font-medium uppercase tracking-wider text-gray-500 dark:text-gray-500';
 	const pagerButton =
 		'flex items-center gap-1 rounded-lg border border-gray-200/50 px-2.5 py-1.5 text-gray-600 transition-colors hover:bg-gray-50 disabled:pointer-events-none disabled:opacity-40 dark:border-white/[0.06] dark:text-gray-300 dark:hover:bg-white/[0.03]';
 
@@ -151,7 +151,7 @@
 	</div>
 
 	{#if loading && runs.length === 0}
-		<p class="py-10 text-center text-sm text-gray-400" role="status">正在读取后台任务…</p>
+		<p class="py-10 text-center text-sm text-gray-500" role="status">正在读取后台任务…</p>
 	{:else if error}
 		<div
 			class="rounded-xl bg-red-50 px-4 py-3 text-sm text-red-700 dark:bg-red-950/30 dark:text-red-300"
@@ -160,7 +160,7 @@
 			读取失败：{error}。点右上角刷新重试。
 		</div>
 	{:else if filtered.length === 0}
-		<div class="{card} py-10 text-center text-sm text-gray-400 dark:text-gray-500">
+		<div class="{card} py-10 text-center text-sm text-gray-500 dark:text-gray-500">
 			这段时间没有符合条件的后台任务。
 		</div>
 	{:else}
@@ -177,11 +177,11 @@
 					>
 						{item.value}
 					</div>
-					<div class="mt-0.5 text-xsm text-gray-400 dark:text-gray-500">{item.label}</div>
+					<div class="mt-0.5 text-xsm text-gray-500 dark:text-gray-500">{item.label}</div>
 				</div>
 			{/each}
 		</div>
-		<p class="text-xs leading-relaxed text-gray-400 dark:text-gray-500">
+		<p class="text-xs leading-relaxed text-gray-500 dark:text-gray-500">
 			最近 {loadedDays} 天 · 完成 {summary.total.ok} · 失败
 			<span class={summary.total.failed ? 'text-red-600 dark:text-red-400' : ''}
 				>{summary.total.failed}</span
@@ -200,7 +200,7 @@
 				<h3 class="text-xsm font-medium text-gray-500 dark:text-gray-400">每日 API 折算费用</h3>
 				<button
 					type="button"
-					class="text-xs text-gray-400 transition-colors hover:text-gray-700 dark:text-gray-500 dark:hover:text-gray-200"
+					class="text-xs text-gray-500 transition-colors hover:text-gray-700 dark:text-gray-500 dark:hover:text-gray-200"
 					on:click={() => (showDailyTable = !showDailyTable)}
 					>{showDailyTable ? '隐藏每日明细' : '查看每日明细'}</button
 				>
@@ -220,7 +220,7 @@
 							class="absolute inset-x-0 top-0 border-t border-dashed border-gray-200 dark:border-gray-700/80"
 						>
 							<span
-								class="absolute -top-[7px] right-0 bg-white/90 pl-1 text-2xs leading-none tabular-nums text-gray-400 dark:bg-gray-900/90 dark:text-gray-500"
+								class="absolute -top-[7px] right-0 bg-white/90 pl-1 text-2xs leading-none tabular-nums text-gray-500 dark:bg-gray-900/90 dark:text-gray-500"
 								>{formatUsd(maxCost)}</span
 							>
 						</div>
@@ -228,7 +228,7 @@
 							class="absolute inset-x-0 top-1/2 border-t border-dashed border-gray-100 dark:border-gray-800"
 						>
 							<span
-								class="absolute -top-[7px] right-0 bg-white/90 pl-1 text-2xs leading-none tabular-nums text-gray-400 dark:bg-gray-900/90 dark:text-gray-500"
+								class="absolute -top-[7px] right-0 bg-white/90 pl-1 text-2xs leading-none tabular-nums text-gray-500 dark:bg-gray-900/90 dark:text-gray-500"
 								>{formatUsd(maxCost / 2)}</span
 							>
 						</div>
@@ -263,7 +263,7 @@
 					</div>
 				{/if}
 			</div>
-			<div class="mt-1 flex justify-between px-3 text-xs text-gray-400">
+			<div class="mt-1 flex justify-between px-3 text-xs text-gray-500">
 				<span>{summary.daily[0]?.day}</span><span>{summary.daily.at(-1)?.day}</span>
 			</div>
 			{#if showDailyTable}
@@ -391,7 +391,7 @@
 									<div class="truncate text-gray-800 dark:text-gray-200" title={run.title}>
 										{run.title || run.run_id}
 									</div>
-									<div class="mt-0.5 truncate text-xs text-gray-400 dark:text-gray-500">
+									<div class="mt-0.5 truncate text-xs text-gray-500 dark:text-gray-500">
 										{projectName(projectKey(run))} · {runTime(run.started_at)} · {run.model ||
 											'模型未知'}
 									</div>
@@ -415,7 +415,7 @@
 									{run.cost_usd === null
 										? '—'
 										: `${run.cost_estimated ? '≈' : ''}${formatUsd(run.cost_usd)}`}
-									{#if run.cost_usd === null}<span class="block text-2xs text-gray-400"
+									{#if run.cost_usd === null}<span class="block text-2xs text-gray-500"
 											>费用缺失</span
 										>{:else if run.cost_partial}<span class="block text-2xs text-amber-600"
 											>部分费用</span

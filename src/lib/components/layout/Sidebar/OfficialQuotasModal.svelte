@@ -274,7 +274,7 @@
 							</div>
 						</div>
 					{/each}
-					<p class="pt-0.5 text-center text-2xs text-gray-400 dark:text-gray-500">
+					<p class="pt-0.5 text-center text-2xs text-gray-500 dark:text-gray-500">
 						正在并行查询 3 个官方账号，offiagy 可能需要 10–15 秒…
 					</p>
 				</div>
@@ -374,13 +374,13 @@
 										</span>
 									{/if}
 								</div>
-								<div class="mt-0.5 pl-3.5 font-mono text-2xs text-gray-400 dark:text-gray-500">
+								<div class="mt-0.5 pl-3.5 font-mono text-2xs text-gray-500 dark:text-gray-500">
 									{meta.subtitle}
 								</div>
 							</div>
 
 							<span
-								class="shrink-0 pt-0.5 text-2xs tabular-nums text-gray-400 dark:text-gray-500"
+								class="shrink-0 pt-0.5 text-2xs tabular-nums text-gray-500 dark:text-gray-500"
 							>
 								查询于 {formatQuotaShortTime(quota.checked_at, { withSeconds: true })}
 							</span>
@@ -445,7 +445,7 @@
 										</div>
 
 										<div
-											class="mt-1.5 flex items-center justify-between gap-2 text-2xs tabular-nums text-gray-400 dark:text-gray-500"
+											class="mt-1.5 flex items-center justify-between gap-2 text-2xs tabular-nums text-gray-500 dark:text-gray-500"
 										>
 											<span class="truncate">
 												{#if quotaWindow.resets_at}
@@ -492,7 +492,7 @@
 		<div
 			class="flex items-center justify-between gap-3 border-t border-gray-100 bg-gray-50/60 px-4 py-2.5 dark:border-white/[0.07] dark:bg-white/[0.02]"
 		>
-			<div class="min-w-0 text-2xs leading-snug text-gray-400 dark:text-gray-500">
+			<div class="min-w-0 text-2xs leading-snug text-gray-500 dark:text-gray-500">
 				<div>只读查询 · 不消耗额度</div>
 				<div class="truncate text-2xs opacity-85">1 分钟内重复刷新会返回同一份结果</div>
 			</div>

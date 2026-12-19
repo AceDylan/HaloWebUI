@@ -832,7 +832,7 @@
 									{skill.description}
 								</div>
 							{:else}
-								<div class="text-xs leading-5 text-gray-400 dark:text-gray-500">
+								<div class="text-xs leading-5 text-gray-500 dark:text-gray-500">
 									{getSkillMetaLine(skill)}
 								</div>
 							{/if}
@@ -1068,14 +1068,14 @@
 													>
 														{$i18n.t(entry.title)}
 													</div>
-													<span class="text-xs text-gray-400 dark:text-gray-500">·</span>
+													<span class="text-xs text-gray-500 dark:text-gray-500">·</span>
 													<span class="text-xs text-gray-500 dark:text-gray-400">LobeHub</span>
-													<span class="text-xs text-gray-400 dark:text-gray-500">·</span>
+													<span class="text-xs text-gray-500 dark:text-gray-500">·</span>
 													<span class="text-xs text-gray-500 dark:text-gray-400">
 														{getCatalogCategoryLabel(entry)}
 													</span>
 													{#if installedSkill}
-														<span class="text-xs text-gray-400 dark:text-gray-500">·</span>
+														<span class="text-xs text-gray-500 dark:text-gray-500">·</span>
 														<span class="text-xs text-emerald-600 dark:text-emerald-300">
 															{$i18n.t('Installed')}
 														</span>
@@ -1178,16 +1178,16 @@
 													>
 														{skill.name}
 													</div>
-													<span class="text-xs text-gray-400 dark:text-gray-500">·</span>
+													<span class="text-xs text-gray-500 dark:text-gray-500">·</span>
 													<span class="text-xs text-gray-500 dark:text-gray-400">
 														{getSkillSourceBadge(skill)}
 													</span>
-													<span class="text-xs text-gray-400 dark:text-gray-500">·</span>
+													<span class="text-xs text-gray-500 dark:text-gray-500">·</span>
 													<span class="text-xs text-emerald-600 dark:text-emerald-300">
 														{$i18n.t('Installed')}
 													</span>
 													{#if getSkillPackageFileCount(skill) > 0}
-														<span class="text-xs text-gray-400 dark:text-gray-500">·</span>
+														<span class="text-xs text-gray-500 dark:text-gray-500">·</span>
 														<span class="text-xs text-gray-500 dark:text-gray-400">
 															{getSkillPackageFileCount(skill)}
 															{$i18n.t('files')}
@@ -1303,11 +1303,11 @@
 												<div class="truncate text-sm font-medium text-gray-900 dark:text-gray-100">
 													{skill.name}
 												</div>
-												<span class="text-xs text-gray-400 dark:text-gray-500">·</span>
+												<span class="text-xs text-gray-500 dark:text-gray-500">·</span>
 												<span class="text-xs text-gray-500 dark:text-gray-400">
 													{getSkillSourceBadge(skill)}
 												</span>
-												<span class="text-xs text-gray-400 dark:text-gray-500">·</span>
+												<span class="text-xs text-gray-500 dark:text-gray-500">·</span>
 												<span class="text-xs text-emerald-600 dark:text-emerald-300">
 													{$i18n.t('Installed')}
 												</span>

@@ -263,7 +263,7 @@
 	}
 	/* while you write, the other stations show they will take it along */
 	[data-carrying] .halo-dock__station:not(.is-current) {
-		color: rgb(8 145 178);
+		color: rgb(var(--halo-cyan-deep-rgb));
 	}
 	:global(.dark) [data-carrying] .halo-dock__station:not(.is-current) {
 		color: rgb(165 243 252);
@@ -288,7 +288,7 @@
 		font-family: var(--font-mono);
 		font-size: 0.65625rem;
 		letter-spacing: 0.04em;
-		color: rgb(8 145 178);
+		color: rgb(var(--halo-cyan-deep-rgb));
 		white-space: nowrap;
 	}
 	:global(.dark) .halo-dock__cargo {
@@ -308,31 +308,31 @@
 	/* ---- the sci-fi layer: a lit instrument rail --------------------------------------------- */
 	:global(html.halo-scifi) .halo-dock__rail {
 		box-shadow:
-			inset 0 0 0 1px rgb(8 145 178 / 0.18),
-			0 6px 22px -14px rgb(8 145 178 / 0.5);
+			inset 0 0 0 1px rgb(var(--halo-cyan-deep-rgb) / 0.18),
+			0 6px 22px -14px rgb(var(--halo-cyan-deep-rgb) / 0.5);
 	}
 	:global(html.halo-scifi.dark) .halo-dock__rail {
 		background: rgb(6 9 20 / 0.66);
 		box-shadow:
-			inset 0 0 0 1px rgb(94 231 255 / 0.16),
+			inset 0 0 0 1px rgb(var(--halo-cyan-neon-rgb) / 0.16),
 			inset 0 1px 0 rgb(255 255 255 / 0.05),
-			0 8px 30px -16px rgb(94 231 255 / 0.55);
+			0 8px 30px -16px rgb(var(--halo-cyan-neon-rgb) / 0.55);
 	}
 	:global(html.halo-scifi) .halo-dock__station.is-current {
 		color: var(--scifi-cyan);
-		background: linear-gradient(to top, rgb(8 145 178 / 0.14), rgb(255 255 255 / 0.9) 75%);
+		background: linear-gradient(to top, rgb(var(--halo-cyan-deep-rgb) / 0.14), rgb(255 255 255 / 0.9) 75%);
 		box-shadow:
-			inset 0 0 0 1px rgb(8 145 178 / 0.3),
+			inset 0 0 0 1px rgb(var(--halo-cyan-deep-rgb) / 0.3),
 			inset 0 -1.5px 0 var(--scifi-cyan);
 	}
 	:global(html.halo-scifi.dark) .halo-dock__station.is-current {
 		color: #e0fbff;
-		background: linear-gradient(to top, rgb(94 231 255 / 0.2), rgb(94 231 255 / 0.03) 80%);
+		background: linear-gradient(to top, rgb(var(--halo-cyan-neon-rgb) / 0.2), rgb(var(--halo-cyan-neon-rgb) / 0.03) 80%);
 		box-shadow:
-			inset 0 0 0 1px rgb(94 231 255 / 0.32),
+			inset 0 0 0 1px rgb(var(--halo-cyan-neon-rgb) / 0.32),
 			inset 0 -1.5px 0 var(--scifi-cyan),
-			0 0 18px -4px rgb(94 231 255 / 0.55);
-		text-shadow: 0 0 10px rgb(94 231 255 / 0.5);
+			0 0 18px -4px rgb(var(--halo-cyan-neon-rgb) / 0.55);
+		text-shadow: 0 0 10px rgb(var(--halo-cyan-neon-rgb) / 0.5);
 	}
 	:global(html.halo-scifi) .halo-dock__station.is-current :global(svg) {
 		color: var(--scifi-cyan);
@@ -341,12 +341,12 @@
 		filter: drop-shadow(0 0 5px var(--scifi-cyan));
 	}
 	:global(html.halo-scifi) .halo-dock__live {
-		background: linear-gradient(120deg, #0891b2, #7c3aed);
+		background: linear-gradient(120deg, rgb(var(--halo-cyan-deep-rgb)), #7c3aed);
 	}
 	:global(html.halo-scifi.dark) .halo-dock__live {
 		color: #03111a;
-		background: linear-gradient(120deg, #5ee7ff, #a78bfa);
-		box-shadow: 0 0 10px rgb(94 231 255 / 0.6);
+		background: linear-gradient(120deg, rgb(var(--halo-cyan-neon-rgb)), #a78bfa);
+		box-shadow: 0 0 10px rgb(var(--halo-cyan-neon-rgb) / 0.6);
 	}
 	/* the live count breathes (opacity only: the compositor's job) */
 	:global(html.halo-scifi) .halo-dock__live {

@@ -557,7 +557,7 @@
 									<!-- the whole reason is a tap away on a touch screen (no hover title there) -->
 									<button
 										type="button"
-										class="absolute inset-x-0 -bottom-4 truncate text-left text-2xs text-red-500"
+										class="absolute inset-x-0 -bottom-4 truncate text-left text-2xs text-red-600 dark:text-red-500"
 										title={a.error}
 										on:click={() => toast.error(a.error)}>{a.error}</button
 									>
@@ -741,7 +741,7 @@
 					blocked={creating || uploading || attachments.some(a => !!a.error)} />
 			{/if}
 			<p
-				class="mt-2 px-1 text-2xs leading-relaxed text-gray-400 dark:text-gray-500"
+				class="mt-2 px-1 text-2xs leading-relaxed text-gray-500 dark:text-gray-500"
 				title={mayCreate
 					? '新建和升级的助手会保存到侧栏「助手」里（标签「精答」）；新建的默认不出现在模型菜单，讨论台、协作台也能自动选到它。每次升级都留版本，可以撤销。'
 					: ''}
@@ -754,12 +754,12 @@
 			<section class="tm-rise mt-5" style="--i:2" aria-label="助手库" data-answer-library>
 				<div class="mb-2 flex items-center gap-2">
 					<span class="tm-eyebrow">助手库</span>
-					<span class="tm-num text-2xs text-gray-400">{library.length}</span>
+					<span class="tm-num text-2xs text-gray-500">{library.length}</span>
 					{#if library.length && !chosen}
-						<span class="hidden text-2xs text-gray-400 sm:inline">· 点选可指定作答助手</span>
+						<span class="hidden text-2xs text-gray-500 sm:inline">· 点选可指定作答助手</span>
 					{/if}
 					{#if mayManageAssistants}
-						<a href="/workspace/models" class="ml-auto text-2xs text-gray-400 hover:text-gray-700 dark:hover:text-gray-200">管理助手 →</a>
+						<a href="/workspace/models" class="ml-auto text-2xs text-gray-500 hover:text-gray-700 dark:hover:text-gray-200">管理助手 →</a>
 					{/if}
 				</div>
 				{#if library.length}
@@ -775,7 +775,7 @@
 							>
 								<AssistantAvatar id={a.id} name={a.name} emoji={a.emoji} size={20} />
 								<span class="truncate text-gray-800 dark:text-gray-100">{a.name}</span>
-								{#if a.source && a.source !== 'manual'}<span class="shrink-0 text-2xs text-gray-400">{sourceLabel(a.source)}</span>{/if}
+								{#if a.source && a.source !== 'manual'}<span class="shrink-0 text-2xs text-gray-500">{sourceLabel(a.source)}</span>{/if}
 							</button>
 						{/each}
 						{#if library.length > 10}
@@ -785,7 +785,7 @@
 						{/if}
 					</div>
 				{:else}
-					<p class="text-xs leading-relaxed text-gray-400 dark:text-gray-500">
+					<p class="text-xs leading-relaxed text-gray-500 dark:text-gray-500">
 						{mayCreate
 							? '还没有助手。第一次提问时，会按问题的类型新建一位专家助手，以后同类问题都交给它。'
 							: '还没有助手。提问时会临时组合专家来回答，不会保存成助手。'}
@@ -815,7 +815,7 @@
 			<section class="tm-rise mt-8" style="--i:4" aria-label="我的精答">
 				<div class="mb-2 flex flex-wrap items-center gap-x-3 gap-y-2">
 					<h3 class="tm-display text-base font-semibold text-gray-900 dark:text-gray-50">我的精答</h3>
-					<span class="tm-num text-xs text-gray-400">{total ?? items.length}</span>
+					<span class="tm-num text-xs text-gray-500">{total ?? items.length}</span>
 					<label class="halo-wb-search ml-auto w-full sm:w-56">
 						<svg class="size-3.5 shrink-0 text-gray-400" viewBox="0 0 16 16" fill="none" aria-hidden="true"
 							><circle cx="7" cy="7" r="4.5" stroke="currentColor" stroke-width="1.5" /><path
@@ -858,7 +858,7 @@
 				{:else if loadError}
 					<p class="text-sm text-red-600 dark:text-red-300">{loadError}</p>
 				{:else if !shown.length}
-					<div class="flex flex-col items-center gap-2 py-12 text-center text-sm text-gray-400 dark:text-gray-500">
+					<div class="flex flex-col items-center gap-2 py-12 text-center text-sm text-gray-500 dark:text-gray-500">
 						{searched || filtered !== 'all' ? '没有符合条件的精答' : '还没有精答。写下一个问题试试。'}
 					</div>
 				{:else}

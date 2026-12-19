@@ -499,7 +499,7 @@
 			{#if picking && !drawingNow}
 				<div class="flex flex-wrap items-center gap-2 pl-11" data-illustrate-picker>
 					{#if templates === null}
-						<span class="text-xs text-gray-400">正在读你的生图模板…</span>
+						<span class="text-xs text-gray-500">正在读你的生图模板…</span>
 					{:else}
 						<label class="sr-only" for="illustrate-template-{teamId}">生图模板</label>
 						<select

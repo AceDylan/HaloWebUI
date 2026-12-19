@@ -129,7 +129,7 @@
 								>{row.degraded === 'auto' ? '规则研判' : '临时改用'}</span
 							>{/if}
 						{#if row?.routing_model}<span
-								class="truncate text-2xs text-gray-400 dark:text-gray-500"
+								class="truncate text-2xs text-gray-500 dark:text-gray-500"
 								title={routingModelName}
 								data-auto-routing-model
 								>· 由 {routingModelName} 判断{row?.decision?.used ? '（辅助决策）' : ''}</span
@@ -179,7 +179,7 @@
 					role="alert"
 					class="mt-1.5 pl-8 text-xs {row?.blocked && !error
 						? 'text-amber-700 dark:text-amber-400'
-						: 'text-red-500'}"
+						: 'text-red-600 dark:text-red-500'}"
 					data-auto-blocked={row?.blocked ? 'true' : undefined}
 				>
 					{error || row?.error}
@@ -216,7 +216,7 @@
 								>{row.degraded === 'auto' ? '规则研判' : '临时改用'}</span
 							>{/if}
 						{#if routingElapsed !== null}
-							<span class="tm-num text-2xs text-gray-400 dark:text-gray-500"
+							<span class="tm-num text-2xs text-gray-500 dark:text-gray-500"
 								>已用 {elapsed(routingElapsed)}</span
 							>
 						{/if}
@@ -255,7 +255,7 @@
 						role="alert"
 						class="text-xs {row?.blocked && !error
 							? 'text-amber-700 dark:text-amber-400'
-							: 'text-red-500'}"
+							: 'text-red-600 dark:text-red-500'}"
 						data-auto-blocked={row?.blocked ? 'true' : undefined}
 					>
 						{error || row?.error}

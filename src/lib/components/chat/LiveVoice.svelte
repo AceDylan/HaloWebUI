@@ -794,7 +794,7 @@
 									data-live-approval-choice={choice}
 									class="min-h-10 rounded-xl px-4 text-sm font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500/50 disabled:cursor-not-allowed disabled:opacity-60 {choice ===
 									'once'
-										? 'bg-primary-600 text-white hover:bg-primary-700 dark:bg-primary-500 dark:hover:bg-primary-400'
+										? 'bg-primary-600 text-white hover:bg-primary-700'
 										: choice === 'deny'
 											? 'bg-gray-100 text-gray-800 hover:bg-gray-200 dark:bg-gray-850 dark:text-white dark:hover:bg-gray-800'
 											: 'border border-gray-200 bg-white text-gray-700 hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-200 dark:hover:bg-gray-800'}"
@@ -806,7 +806,7 @@
 						</div>
 					</div>
 				{/each}
-				<div class="text-right text-2xs text-gray-400 dark:text-gray-500">
+				<div class="text-right text-2xs text-gray-500 dark:text-gray-500">
 					点按钮作答 · Esc = 拒绝{approvals.length > 1 ? '最早的一条' : ''}
 				</div>
 			</div>
@@ -852,7 +852,7 @@
 						type="button"
 						disabled={status === 'connecting'}
 						class="flex size-12 items-center justify-center rounded-full transition active:scale-95 focus-visible:ring-2 focus-visible:ring-primary-500/50 disabled:cursor-not-allowed disabled:opacity-50 {cameraOn
-							? 'bg-primary-600 text-white hover:bg-primary-700 dark:bg-primary-500 dark:hover:bg-primary-400'
+							? 'bg-primary-600 text-white hover:bg-primary-700'
 							: 'bg-gray-100 text-gray-700 hover:bg-gray-200 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700'}"
 						aria-label={cameraOn ? '关闭摄像头' : '打开摄像头'}
 						aria-pressed={cameraOn}
@@ -895,7 +895,7 @@
 				</button>
 				<button
 					type="button"
-					class="min-h-11 rounded-full bg-primary-600 px-5 text-sm font-medium text-white transition hover:bg-primary-700 active:scale-95 focus-visible:ring-2 focus-visible:ring-primary-500/50 dark:bg-primary-500 dark:hover:bg-primary-400"
+					class="min-h-11 rounded-full bg-primary-600 px-5 text-sm font-medium text-white transition hover:bg-primary-700 active:scale-95 focus-visible:ring-2 focus-visible:ring-primary-500/50"
 					on:click={start}
 				>
 					重新连接

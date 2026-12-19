@@ -86,7 +86,7 @@
 			descKey: '头像、名称、基础模型、描述、标签、访问控制',
 			descDefault: 'Avatar, name, base model, description, tags, and access control',
 			badgeColor: 'bg-amber-50 dark:bg-amber-950/30',
-			iconColor: 'text-amber-500 dark:text-amber-400',
+			iconColor: 'text-amber-600 dark:text-amber-400',
 			iconPaths: [
 				'M18.685 19.097A9.723 9.723 0 0 0 21.75 12c0-5.385-4.365-9.75-9.75-9.75S2.25 6.615 2.25 12a9.723 9.723 0 0 0 3.065 7.097A9.716 9.716 0 0 0 12 21.75a9.716 9.716 0 0 0 6.685-2.653Zm-12.54-1.285A7.486 7.486 0 0 1 12 15a7.486 7.486 0 0 1 5.855 2.812A8.224 8.224 0 0 1 12 20.25a8.224 8.224 0 0 1-5.855-2.438ZM15.75 9a3.75 3.75 0 1 1-7.5 0 3.75 3.75 0 0 1 7.5 0Z'
 			]
@@ -123,7 +123,7 @@
 			descKey: '模型能力开关、JSON 配置预览',
 			descDefault: 'Model capability toggles and JSON config preview',
 			badgeColor: 'bg-emerald-50 dark:bg-emerald-950/30',
-			iconColor: 'text-emerald-500 dark:text-emerald-400',
+			iconColor: 'text-emerald-600 dark:text-emerald-400',
 			iconPaths: [
 				'M11.48 3.499a.562.562 0 0 1 1.04 0l2.125 5.111a.563.563 0 0 0 .475.345l5.518.442c.499.04.701.663.321.988l-4.204 3.602a.563.563 0 0 0-.182.557l1.285 5.385a.562.562 0 0 1-.84.61l-4.725-2.885a.562.562 0 0 0-.586 0L6.982 20.54a.562.562 0 0 1-.84-.61l1.285-5.386a.562.562 0 0 0-.182-.557l-4.204-3.602a.562.562 0 0 1 .321-.988l5.518-.442a.563.563 0 0 0 .475-.345L11.48 3.5Z'
 			]
@@ -724,7 +724,7 @@
 							<div class="flex flex-col gap-4">
 								<div class="min-w-0 @[64rem]:flex-1">
 									{#if onBack}
-										<button type="button" class="mb-3 inline-flex items-center gap-1.5 text-xs font-medium text-gray-400 transition-colors hover:text-gray-600 dark:text-gray-500 dark:hover:text-gray-300" on:click={() => onBack()}>
+										<button type="button" class="mb-3 inline-flex items-center gap-1.5 text-xs font-medium text-gray-500 transition-colors hover:text-gray-600 dark:text-gray-500 dark:hover:text-gray-300" on:click={() => onBack()}>
 											<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="size-3.5">
 												<path fill-rule="evenodd" d="M17 10a.75.75 0 01-.75.75H5.612l4.158 3.96a.75.75 0 11-1.04 1.08l-5.5-5.25a.75.75 0 010-1.08l5.5-5.25a.75.75 0 111.04 1.08L5.612 9.25H16.25A.75.75 0 0117 10z" clip-rule="evenodd" />
 											</svg>
@@ -749,7 +749,7 @@
 													</div>
 													<InlineDirtyActions dirty={dirty} {saving} saveAsSubmit={true} on:reset={handleReset} />
 												</div>
-												<p class="halo-settings-desc mt-1 text-xs text-gray-400 dark:text-gray-500">{activeTab.description}</p>
+												<p class="halo-settings-desc mt-1 text-xs text-gray-500 dark:text-gray-500">{activeTab.description}</p>
 											</div>
 										</div>
 									{/if}
@@ -820,12 +820,12 @@
 										<div class="text-sm font-medium text-gray-700 dark:text-gray-300">
 											{$i18n.t('Profile Image')}
 										</div>
-										<div class="text-xs text-gray-400 dark:text-gray-500">
+										<div class="text-xs text-gray-500 dark:text-gray-500">
 											{$i18n.t('Click to upload a custom image')}
 										</div>
 										<button
 											type="button"
-											class="text-xs text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 transition-colors w-fit"
+											class="text-xs text-gray-500 hover:text-gray-600 dark:hover:text-gray-300 transition-colors w-fit"
 											on:click={() => {
 												resetProfileImageToMatchedIcon();
 											}}
@@ -902,7 +902,7 @@
 								<div class="flex items-center justify-between mb-2.5">
 									<div class="text-sm font-medium">{$i18n.t('Description')}</div>
 									<div class="flex items-center gap-2">
-										<span class="text-xs text-gray-400 dark:text-gray-500">
+										<span class="text-xs text-gray-500 dark:text-gray-500">
 											{enableDescription ? $i18n.t('Custom') : $i18n.t('Default')}
 										</span>
 										<Switch bind:state={enableDescription} />
@@ -1055,7 +1055,7 @@
 								<div class="flex items-center justify-between mb-2.5">
 									<div class="text-sm font-medium">{$i18n.t('Prompt suggestions')}</div>
 									<div class="flex items-center gap-2">
-										<span class="text-xs text-gray-400 dark:text-gray-500">
+										<span class="text-xs text-gray-500 dark:text-gray-500">
 											{(info?.meta?.suggestion_prompts ?? null) !== null ? $i18n.t('Custom') : $i18n.t('Default')}
 										</span>
 										<Switch
@@ -1096,7 +1096,7 @@
 												</div>
 											{/each}
 										{:else}
-											<div class="text-xs text-center text-gray-400 dark:text-gray-500 py-2">
+											<div class="text-xs text-center text-gray-500 dark:text-gray-500 py-2">
 												{$i18n.t('No suggestion prompts')}
 											</div>
 										{/if}

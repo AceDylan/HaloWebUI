@@ -1074,7 +1074,7 @@
 												on:reset={() => resetSectionChanges(selectedTab === 'webSearch' ? 'webSearch' : 'loader')}
 											/>
 											</div>
-											<p class="halo-settings-desc mt-1 text-xs text-gray-400 dark:text-gray-500">
+											<p class="halo-settings-desc mt-1 text-xs text-gray-500 dark:text-gray-500">
 												{tr(activeTabMeta.descriptionKey, activeTabMeta.descriptionDefault)}
 											</p>
 										</div>
@@ -1195,7 +1195,7 @@
 							<div class="glass-item h-full px-4 py-3 flex items-start justify-between gap-4">
 								<div class="min-w-0">
 									<div class="text-sm font-medium">{$i18n.t('Enable Native Web Search')}</div>
-									<div class="text-xs text-gray-400 dark:text-gray-500 mt-0.5">
+									<div class="text-xs text-gray-500 dark:text-gray-500 mt-0.5">
 										{$i18n.t('Allow supported provider connections to use model-built-in web search tools.')}
 									</div>
 								</div>
@@ -1207,7 +1207,7 @@
 							<div class="glass-item h-full px-4 py-3 flex items-start justify-between gap-4">
 								<div class="min-w-0">
 									<div class="text-sm font-medium">{$i18n.t('Enable HaloWebUI Search')}</div>
-									<div class="text-xs text-gray-400 dark:text-gray-500 mt-0.5">
+									<div class="text-xs text-gray-500 dark:text-gray-500 mt-0.5">
 										{$i18n.t('HaloWebUI mode only')}
 									</div>
 								</div>
@@ -1219,7 +1219,7 @@
 							<div class="glass-item h-full px-4 py-3 space-y-2">
 								<div class="min-w-0">
 									<div class="text-sm font-medium">{$i18n.t('Default Web Search Mode')}</div>
-									<div class="text-xs text-gray-400 dark:text-gray-500 mt-0.5">
+									<div class="text-xs text-gray-500 dark:text-gray-500 mt-0.5">
 										{$i18n.t('Choose the web search mode used by new chats. Users can still change it per chat.')}
 									</div>
 								</div>
@@ -1316,14 +1316,14 @@
 													bind:value={tavilySearchBaseUrlInput}
 													autocomplete="off"
 												/>
-												<div class="text-xs text-gray-400 dark:text-gray-500">
+												<div class="text-xs text-gray-500 dark:text-gray-500">
 													<span class="text-gray-500 dark:text-gray-400">{$i18n.t('Preview')}:</span>
 													<span class="ml-1 break-all text-gray-600 dark:text-gray-300">
 														{tavilySearchUrlState.previewUrl}
 													</span>
 												</div>
 												{#if tavilySearchUrlState.error}
-													<div class="text-xs text-red-500 dark:text-red-400">
+													<div class="text-xs text-red-600 dark:text-red-400">
 														{tavilySearchUrlState.error}
 													</div>
 												{:else if tavilySearchUrlState.forceMode}
@@ -1447,7 +1447,7 @@
 											)}
 											bind:value={webConfig.WEB_SEARCH_DOMAIN_FILTER_LIST}
 										/>
-										<div class="mt-1.5 text-xs text-gray-400 dark:text-gray-500">
+										<div class="mt-1.5 text-xs text-gray-500 dark:text-gray-500">
 											{$i18n.t('Comma-separated list of domains to filter search results')}
 										</div>
 									</div>
@@ -1768,14 +1768,14 @@
 											bind:value={tavilyExtractBaseUrlInput}
 											autocomplete="off"
 										/>
-										<div class="text-xs text-gray-400 dark:text-gray-500">
+										<div class="text-xs text-gray-500 dark:text-gray-500">
 											<span class="text-gray-500 dark:text-gray-400">{$i18n.t('Preview')}:</span>
 											<span class="ml-1 break-all text-gray-600 dark:text-gray-300">
 												{tavilyExtractUrlState.previewUrl}
 											</span>
 										</div>
 										{#if tavilyExtractUrlState.error}
-											<div class="text-xs text-red-500 dark:text-red-400">
+											<div class="text-xs text-red-600 dark:text-red-400">
 												{tavilyExtractUrlState.error}
 											</div>
 										{:else if tavilyExtractUrlState.forceMode}

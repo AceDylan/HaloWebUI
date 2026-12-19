@@ -1866,7 +1866,7 @@
 										</button>
 									</Tooltip>
 								</div>
-								<div class="text-xs text-gray-400 mt-1">
+								<div class="text-xs text-gray-500 mt-1">
 									<span class="text-gray-500">{$i18n.t('Preview')}:</span>
 									{#if url && previewEndpoint}
 										<span class="text-gray-600 dark:text-gray-300 break-all">{previewEndpoint}</span
@@ -2041,7 +2041,7 @@
 									{/each}
 								</div>
 								{#if !direct}
-									<div class="text-xs text-gray-400">
+									<div class="text-xs text-gray-500">
 										{$i18n.t('Single model tests use the chip action. Batch tests run sequentially to reduce rate-limit risk.')}
 									</div>
 								{/if}
@@ -2076,7 +2076,7 @@
 											]}
 											className="w-full"
 										/>
-										<div class="text-xs text-gray-400 mt-1">
+										<div class="text-xs text-gray-500 mt-1">
 											{$i18n.t(
 												'Custom headers override this mode. For most Gemini endpoints, x-goog-api-key is recommended.'
 											)}
@@ -2089,7 +2089,7 @@
 											class="bg-gray-50 dark:bg-gray-850 rounded-xl p-3 space-y-3 border border-gray-200 dark:border-gray-700"
 										>
 											<div
-												class="text-xs font-medium text-gray-400 dark:text-gray-500 uppercase tracking-wide"
+												class="text-xs font-medium text-gray-500 dark:text-gray-500 uppercase tracking-wide"
 											>
 												{$i18n.t('Authentication')}
 											</div>
@@ -2110,7 +2110,7 @@
 													]}
 													className="w-full"
 												/>
-												<div class="text-xs text-gray-400 mt-1">
+												<div class="text-xs text-gray-500 mt-1">
 													{$i18n.t(
 														'For proxies that expect Bearer auth, select "Authorization: Bearer". Default x-api-key works for official Anthropic API.'
 													)}
@@ -2142,7 +2142,7 @@
 														autocomplete="off"
 													/>
 												{/if}
-												<div class="text-xs text-gray-400 mt-1">
+												<div class="text-xs text-gray-500 mt-1">
 													{$i18n.t(
 														'Sets the required anthropic-version request header. 2023-06-01 is the only active version; use Custom only if Anthropic releases a newer one.'
 													)}
@@ -2154,7 +2154,7 @@
 											class="bg-gray-50 dark:bg-gray-850 rounded-xl p-3 space-y-3 border border-gray-200 dark:border-gray-700"
 										>
 											<div
-												class="text-xs font-medium text-gray-400 dark:text-gray-500 uppercase tracking-wide"
+												class="text-xs font-medium text-gray-500 dark:text-gray-500 uppercase tracking-wide"
 											>
 												{$i18n.t('Beta Headers')}
 											</div>
@@ -2204,7 +2204,7 @@
 														/>
 														<button
 															type="button"
-															class="px-3 py-2 text-sm bg-blue-500 text-white rounded-lg hover:bg-blue-600 transition"
+															class="px-3 py-2 text-sm bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition"
 															on:click={() => {
 																if (customBetaValue.trim()) {
 																	ensureAnthropicBeta(customBetaValue.trim());
@@ -2235,7 +2235,7 @@
 														{/each}
 													</div>
 												{/if}
-												<div class="text-xs text-gray-400 mt-1">
+												<div class="text-xs text-gray-500 mt-1">
 													{$i18n.t('Required for some official features (e.g. Files API).')}
 												</div>
 											</div>
@@ -2245,14 +2245,14 @@
 											class="bg-gray-50 dark:bg-gray-850 rounded-xl p-3 space-y-3 border border-gray-200 dark:border-gray-700"
 										>
 											<div
-												class="text-xs font-medium text-gray-400 dark:text-gray-500 uppercase tracking-wide"
+												class="text-xs font-medium text-gray-500 dark:text-gray-500 uppercase tracking-wide"
 											>
 												{$i18n.t('File Handling')}
 											</div>
 											<div class="flex items-center justify-between">
 												<div>
 													<span class="text-sm">{$i18n.t('Use Files API')}</span>
-													<div class="text-xs text-gray-400 mt-0.5">
+													<div class="text-xs text-gray-500 mt-0.5">
 														{$i18n.t('Upload & reuse file_id for user uploaded files')}
 													</div>
 												</div>
@@ -2262,7 +2262,7 @@
 											<div class="flex items-center justify-between">
 												<div>
 													<span class="text-sm">{$i18n.t('Auto Attach Uploaded Files')}</span>
-													<div class="text-xs text-gray-400 mt-0.5">
+													<div class="text-xs text-gray-500 mt-0.5">
 														{$i18n.t('Send uploaded files to Claude as document blocks')}
 													</div>
 												</div>
@@ -2286,7 +2286,7 @@
 													className="w-full"
 													on:change={onAnthropicCacheTtlChange}
 												/>
-												<div class="text-xs text-gray-400 mt-1">
+												<div class="text-xs text-gray-500 mt-1">
 													{$i18n.t(
 														'Applies cache_control to attached file blocks (model must support prompt caching).'
 													)}
@@ -2296,7 +2296,7 @@
 											<div class="flex items-center justify-between">
 												<div>
 													<span class="text-sm">{$i18n.t('Enable Citations')}</span>
-													<div class="text-xs text-gray-400 mt-0.5">
+													<div class="text-xs text-gray-500 mt-0.5">
 														{$i18n.t('Enable Claude citations for attached documents')}
 													</div>
 												</div>
@@ -2308,7 +2308,7 @@
 											class="bg-gray-50 dark:bg-gray-850 rounded-xl p-3 space-y-3 border border-gray-200 dark:border-gray-700"
 										>
 											<div
-												class="text-xs font-medium text-gray-400 dark:text-gray-500 uppercase tracking-wide"
+												class="text-xs font-medium text-gray-500 dark:text-gray-500 uppercase tracking-wide"
 											>
 												{$i18n.t('Advanced Parameters')}
 											</div>
@@ -2325,7 +2325,7 @@
 													bind:value={anthropicExtraBody}
 													placeholder={'{"thinking": {"type": "enabled"}}'}
 												/>
-												<div class="text-xs text-gray-400 mt-1">
+												<div class="text-xs text-gray-500 mt-1">
 													{$i18n.t(
 														'Merged into the Anthropic /messages request body. Existing keys generated by Open WebUI are not overridden.'
 													)}
@@ -2393,7 +2393,7 @@
 												autocomplete="off"
 											/>
 										{/if}
-										<div class="text-xs text-gray-400 mt-1">
+										<div class="text-xs text-gray-500 mt-1">
 											{$i18n.t(
 												'Usually not required. HaloWebUI only uses api-version when it needs to fall back to legacy Azure deployment paths.'
 											)}
@@ -2450,7 +2450,7 @@
 												<div class="flex items-center justify-between mt-2">
 													<div>
 														<span class="text-sm">{$i18n.t('Enable Native File Inputs')}</span>
-														<div class="text-xs text-gray-400 mt-0.5">
+														<div class="text-xs text-gray-500 mt-0.5">
 															{#if isOfficialOpenAIConnection}
 																{$i18n.t(
 																	'Official OpenAI connections default to enabled. Compatible gateways usually need manual opt-in.'

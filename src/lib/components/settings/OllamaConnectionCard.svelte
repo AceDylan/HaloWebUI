@@ -78,7 +78,7 @@
 				{/each}
 			</div>
 			{#if config?.remark && url}
-				<div class="text-xs text-gray-400 dark:text-gray-500 truncate mt-0.5">
+				<div class="text-xs text-gray-500 dark:text-gray-500 truncate mt-0.5">
 					{url}
 				</div>
 			{/if}

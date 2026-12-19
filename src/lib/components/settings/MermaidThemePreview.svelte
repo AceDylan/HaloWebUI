@@ -69,7 +69,7 @@
 		</div>
 	</div>
 {:else}
-	<div class="flex h-[280px] items-center justify-center rounded-xl border border-gray-100 dark:border-gray-800 text-sm text-gray-400">
+	<div class="flex h-[280px] items-center justify-center rounded-xl border border-gray-100 dark:border-gray-800 text-sm text-gray-500">
 		加载中...
 	</div>
 {/if}

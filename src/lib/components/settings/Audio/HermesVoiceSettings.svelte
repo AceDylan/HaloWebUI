@@ -421,7 +421,7 @@
 			<div class="glass-item flex items-center justify-between px-4 py-3">
 				<div>
 					<div class="text-sm font-medium">启用语音识别</div>
-					<div class="text-xs text-gray-400 dark:text-gray-500">
+					<div class="text-xs text-gray-500 dark:text-gray-500">
 						关闭后网页语音输入与音频附件转写将暂停使用 Hermes 识别
 					</div>
 				</div>
@@ -565,7 +565,7 @@
 								<div class="min-[600px]:col-span-2">
 									<div class="flex items-center justify-between gap-2 mb-1">
 										<span class="text-xs font-medium text-gray-500 dark:text-gray-400">API 密钥</span>
-										<span class="text-[11px] text-gray-400 dark:text-gray-500">
+										<span class="text-[11px] text-gray-500 dark:text-gray-500">
 											{info.api_key_configured
 												? `已配置（${info.api_key_source}）`
 												: '未配置'}
@@ -580,7 +580,7 @@
 									/>
 								</div>
 							{:else if info.kind === 'builtin' && info.api_key_source !== undefined}
-								<div class="min-[600px]:col-span-2 text-xs text-gray-400 dark:text-gray-500">
+								<div class="min-[600px]:col-span-2 text-xs text-gray-500 dark:text-gray-500">
 									密钥状态：{info.api_key_configured
 										? `已配置（${info.api_key_source}，请在 Hermes 中修改）`
 										: '未配置（请在 Hermes 中修改）'}
@@ -779,7 +779,7 @@
 								<div class="min-[600px]:col-span-2">
 									<div class="flex items-center justify-between gap-2 mb-1">
 										<span class="text-xs font-medium text-gray-500 dark:text-gray-400">API 密钥</span>
-										<span class="text-[11px] text-gray-400 dark:text-gray-500">
+										<span class="text-[11px] text-gray-500 dark:text-gray-500">
 											{info.api_key_configured
 												? `已配置（${info.api_key_source}）`
 												: '未配置'}
@@ -794,7 +794,7 @@
 									/>
 								</div>
 							{:else if info.kind === 'builtin' && info.api_key_source !== undefined}
-								<div class="min-[600px]:col-span-2 text-xs text-gray-400 dark:text-gray-500">
+								<div class="min-[600px]:col-span-2 text-xs text-gray-500 dark:text-gray-500">
 									密钥状态：{info.api_key_configured
 										? `已配置（${info.api_key_source}，请在 Hermes 中修改）`
 										: '未配置（请在 Hermes 中修改）'}

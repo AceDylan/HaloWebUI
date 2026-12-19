@@ -69,7 +69,7 @@
 					</div>
 
 					{#if renderableMessageErrorContent}
-						<div class="text-red-500 line-clamp-2 text-xs mt-0.5">{renderableMessageErrorContent}</div>
+						<div class="text-red-600 dark:text-red-500 line-clamp-2 text-xs mt-0.5">{renderableMessageErrorContent}</div>
 					{:else}
 						<div class="text-gray-500 dark:text-gray-400 line-clamp-2 text-xs leading-4 mt-0.5 break-words">
 							{preview.text}
@@ -112,7 +112,7 @@
 					</div>
 
 					{#if renderableMessageErrorContent}
-						<div class="text-red-500 line-clamp-2 text-xs mt-0.5">
+						<div class="text-red-600 dark:text-red-500 line-clamp-2 text-xs mt-0.5">
 							{renderableMessageErrorContent}
 						</div>
 					{:else}

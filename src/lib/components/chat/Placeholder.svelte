@@ -456,7 +456,7 @@
 							</Tooltip>
 
 							{#if models[selectedModelIdx]?.info?.meta?.user}
-								<div class="mt-0.5 text-sm font-normal text-gray-400 dark:text-gray-500">
+								<div class="mt-0.5 text-sm font-normal text-gray-500 dark:text-gray-500">
 									作者
 									{#if models[selectedModelIdx]?.info?.meta?.user.community}
 										<a
@@ -675,7 +675,7 @@
 				</div>
 
 				{#if !editMode && featuredItems.length === 0 && !templatesPending}
-					<div class="mt-2 rounded-2xl border border-dashed border-gray-200/80 px-4 py-8 text-center text-sm text-gray-400 dark:border-gray-700/70 dark:text-gray-500">
+					<div class="mt-2 rounded-2xl border border-dashed border-gray-200/80 px-4 py-8 text-center text-sm text-gray-500 dark:border-gray-700/70 dark:text-gray-500">
 						{tr(
 							'暂无精选助手，点击右上角“管理”即可添加',
 							'No featured assistants yet. Click "Manage" in the top-right corner to add one.'
@@ -685,7 +685,7 @@
 
 				{#if editMode}
 					<div class="mt-3 flex items-center justify-between px-1">
-						<div class="text-xs text-gray-400 dark:text-gray-500">
+						<div class="text-xs text-gray-500 dark:text-gray-500">
 							{tr('最多 {{count}} 个精选助手', 'Up to {{count}} featured assistants', {
 								count: MAX_FEATURED_ASSISTANTS
 							})}

@@ -39,10 +39,10 @@
 		stroke-width: 1;
 	}
 	.sf-stage__r1 {
-		stroke: rgb(8 145 178 / 0.32);
+		stroke: rgb(var(--halo-cyan-deep-rgb) / 0.32);
 	}
 	.sf-stage__r2 {
-		stroke: rgb(8 145 178 / 0.14);
+		stroke: rgb(var(--halo-cyan-deep-rgb) / 0.14);
 	}
 	.sf-stage__arc {
 		stroke: rgb(124 58 237 / 0.45);
@@ -50,42 +50,42 @@
 		stroke-linecap: round;
 	}
 	.sf-stage__r3 {
-		stroke: rgb(8 145 178 / 0.2);
+		stroke: rgb(var(--halo-cyan-deep-rgb) / 0.2);
 		stroke-dasharray: 2 6;
 	}
 	.sf-stage__compass {
-		stroke: rgb(8 145 178 / 0.2);
+		stroke: rgb(var(--halo-cyan-deep-rgb) / 0.2);
 		stroke-width: 5;
 		stroke-dasharray: 1 10.52;
 	}
 	.sf-stage__cross {
-		stroke: rgb(8 145 178 / 0.5);
+		stroke: rgb(var(--halo-cyan-deep-rgb) / 0.5);
 		stroke-width: 1.5;
 	}
 	.sf-stage__r4 {
 		stroke: rgb(124 58 237 / 0.1);
 	}
 	.sf-stage__stars {
-		fill: rgb(8 145 178 / 0.5);
+		fill: rgb(var(--halo-cyan-deep-rgb) / 0.5);
 		stroke: none;
 	}
 	:global(.dark) .sf-stage__r1 {
-		stroke: rgb(94 231 255 / 0.34);
+		stroke: rgb(var(--halo-cyan-neon-rgb) / 0.34);
 	}
 	:global(.dark) .sf-stage__r2 {
-		stroke: rgb(94 231 255 / 0.13);
+		stroke: rgb(var(--halo-cyan-neon-rgb) / 0.13);
 	}
 	:global(.dark) .sf-stage__arc {
 		stroke: rgb(167 139 250 / 0.55);
 	}
 	:global(.dark) .sf-stage__r3 {
-		stroke: rgb(94 231 255 / 0.2);
+		stroke: rgb(var(--halo-cyan-neon-rgb) / 0.2);
 	}
 	:global(.dark) .sf-stage__compass {
-		stroke: rgb(94 231 255 / 0.22);
+		stroke: rgb(var(--halo-cyan-neon-rgb) / 0.22);
 	}
 	:global(.dark) .sf-stage__cross {
-		stroke: rgb(94 231 255 / 0.55);
+		stroke: rgb(var(--halo-cyan-neon-rgb) / 0.55);
 	}
 	:global(.dark) .sf-stage__r4 {
 		stroke: rgb(167 139 250 / 0.1);

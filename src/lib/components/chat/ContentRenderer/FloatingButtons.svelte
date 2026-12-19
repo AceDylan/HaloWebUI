@@ -758,7 +758,7 @@
 										{#if turn.content.trim() === '' && turn.state === 'streaming'}
 											<Skeleton size="sm" />
 										{:else if turn.content.trim() === '' && turn.state === 'error'}
-											<div class="text-red-500 dark:text-red-400">
+											<div class="text-red-600 dark:text-red-400">
 												{$i18n.t('An error occurred while fetching the explanation')}
 											</div>
 										{:else}
@@ -868,7 +868,7 @@
 		font-size: 0.6875rem;
 		line-height: 1;
 		font-weight: 600;
-		color: rgb(8, 145, 178);
+		color: rgb(var(--halo-cyan-deep-rgb));
 		border: 1px solid rgba(125, 211, 252, 0.45);
 	}
 

@@ -413,17 +413,17 @@
 		background: rgb(15 23 42 / 0.35);
 	}
 	.work-preset-card:hover {
-		border-color: rgb(8 145 178 / 0.5);
+		border-color: rgb(var(--halo-cyan-deep-rgb) / 0.5);
 	}
 	.work-preset-card.active {
-		border-color: rgb(8 145 178 / 0.75);
-		background: rgb(8 145 178 / 0.07);
-		box-shadow: inset 0 -1.5px 0 rgb(8 145 178);
+		border-color: rgb(var(--halo-cyan-deep-rgb) / 0.75);
+		background: rgb(var(--halo-cyan-deep-rgb) / 0.07);
+		box-shadow: inset 0 -1.5px 0 rgb(var(--halo-cyan-deep-rgb));
 	}
 	:global(.dark) .work-preset-card.active {
-		border-color: rgb(94 231 255 / 0.55);
-		background: rgb(94 231 255 / 0.07);
-		box-shadow: inset 0 -1.5px 0 rgb(94 231 255 / 0.8);
+		border-color: rgb(var(--halo-cyan-neon-rgb) / 0.55);
+		background: rgb(var(--halo-cyan-neon-rgb) / 0.07);
+		box-shadow: inset 0 -1.5px 0 rgb(var(--halo-cyan-neon-rgb) / 0.8);
 	}
 	.work-preset-head {
 		display: flex;
@@ -450,7 +450,7 @@
 		color: #64748b;
 	}
 	.work-preset-state.selected {
-		color: var(--scifi-cyan, #0891b2);
+		color: var(--scifi-cyan, rgb(var(--halo-cyan-deep-rgb)));
 		font-weight: 600;
 	}
 	.work-editor-head {

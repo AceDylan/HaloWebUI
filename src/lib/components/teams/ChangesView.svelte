@@ -268,7 +268,7 @@
 			<div class="flex flex-wrap items-center gap-x-2 gap-y-1 text-xsm">
 				<span class="font-semibold text-gray-900 dark:text-gray-50">{project.name}</span>
 				<span class="font-mono text-xs text-gray-500">{project.branch}</span>
-				<span class="text-xs text-gray-400"
+				<span class="text-xs text-gray-500"
 					>基于 {project.base_branch || '分离 HEAD'} · {project.base_sha?.slice(0, 8)}</span
 				>
 				{#if merged}
@@ -448,7 +448,7 @@
 										? '重试推送部署'
 										: '一键推送部署'}</button
 							>
-							<span class="text-2xs text-gray-400"
+							<span class="text-2xs text-gray-500"
 								>{deploy?.status === 'failed' || deploy?.status === 'interrupted'
 									? '重试会重新走一遍推送部署流程'
 									: '按上面的步骤依次执行'}</span
@@ -562,8 +562,8 @@
 								title={c.subject}>{c.subject.replace(/^\[[^\]]+\]\s*/, '')}</span
 							>
 							{#if c.member}<span class="shrink-0 text-xs text-gray-500">{c.member}</span>{/if}
-							<span class="shrink-0 font-mono text-2xs text-gray-400">{c.sha.slice(0, 7)}</span>
-							<span class="shrink-0 text-2xs text-gray-400">{timeAgo(c.at, $now)}</span>
+							<span class="shrink-0 font-mono text-2xs text-gray-500">{c.sha.slice(0, 7)}</span>
+							<span class="shrink-0 text-2xs text-gray-500">{timeAgo(c.at, $now)}</span>
 						</li>
 					{/each}
 				</ol>
@@ -592,7 +592,7 @@
 										>{f.path}</span
 									>
 									{#if f.binary}
-										<span class="shrink-0 text-2xs text-gray-400">二进制</span>
+										<span class="shrink-0 text-2xs text-gray-500">二进制</span>
 									{:else}
 										<span class="tm-num shrink-0 text-xs text-emerald-700 dark:text-emerald-300"
 											>+{f.added}</span

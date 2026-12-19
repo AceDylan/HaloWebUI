@@ -142,11 +142,11 @@
 			</ul>
 		{/if}
 		{#if moving && stage.eta?.basis}
-			<p class="text-2xs text-gray-400 dark:text-gray-500" data-stage-basis>
+			<p class="text-2xs text-gray-500 dark:text-gray-500" data-stage-basis>
 				{stage.eta.basis}{stage.key === 'running' ? '（含整理结果和验收）' : ''}
 			</p>
 		{:else if after?.basis}
-			<p class="text-2xs text-gray-400 dark:text-gray-500" data-stage-basis>
+			<p class="text-2xs text-gray-500 dark:text-gray-500" data-stage-basis>
 				{after.basis}（含整理结果和验收）
 			</p>
 		{/if}

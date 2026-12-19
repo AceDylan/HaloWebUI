@@ -93,7 +93,7 @@
 	</div>
 
 	{#if error}
-		<div class="text-xs text-red-500">{error}</div>
+		<div class="text-xs text-red-600 dark:text-red-500">{error}</div>
 	{:else if usage && !usage.available}
 		<div class="text-xs text-gray-500">{tr('用量账本不可写，暂时没有记录。', 'The usage ledger is not writable yet.')}</div>
 	{:else if usage && rows.length === 0}
@@ -116,9 +116,9 @@
 							<td class="py-0.5 pr-2">
 								<div class="whitespace-nowrap">{PROVIDER_NAMES[provider] ?? provider}</div>
 								{#if FREE_PROVIDERS.has(provider)}
-									<div class="text-2xs leading-tight text-gray-400">{tr('免费', 'free')}</div>
+									<div class="text-2xs leading-tight text-gray-500">{tr('免费', 'free')}</div>
 								{:else if entry.paid_unit}
-									<div class="text-2xs leading-tight text-gray-400">{entry.paid_unit}</div>
+									<div class="text-2xs leading-tight text-gray-500">{entry.paid_unit}</div>
 								{/if}
 							</td>
 							<td class="whitespace-nowrap px-1.5 py-0.5 text-right">{entry.today?.calls ?? 0}</td>
@@ -163,7 +163,7 @@
 	{/if}
 
 	{#if freePages > 0 || origins.length > 0}
-		<div class="text-xs text-gray-400">
+		<div class="text-xs text-gray-500">
 			{#if freePages > 0}
 				{tr('近 7 天免费读到网页', 'Pages read for free (7d)')}
 				{freePages}

@@ -90,11 +90,11 @@
 		margin-top: 1.1rem;
 	}
 	.sf-empty__orbit {
-		stroke: rgb(8 145 178 / 0.28);
+		stroke: rgb(var(--halo-cyan-deep-rgb) / 0.28);
 		stroke-dasharray: 2 4;
 	}
 	.sf-empty__ring {
-		stroke: rgb(8 145 178 / 0.45);
+		stroke: rgb(var(--halo-cyan-deep-rgb) / 0.45);
 	}
 	.sf-empty__arc {
 		stroke: #7c3aed;
@@ -102,29 +102,29 @@
 		stroke-linecap: round;
 	}
 	.sf-empty__ticks {
-		stroke: rgb(8 145 178 / 0.6);
+		stroke: rgb(var(--halo-cyan-deep-rgb) / 0.6);
 		stroke-width: 1.25;
 	}
 	.sf-empty__glow {
-		fill: rgb(8 145 178 / 0.1);
+		fill: rgb(var(--halo-cyan-deep-rgb) / 0.1);
 	}
 	.sf-empty__core {
-		fill: #0891b2;
+		fill: rgb(var(--halo-cyan-deep-rgb));
 	}
 	:global(.dark) .sf-empty__orbit {
-		stroke: rgb(94 231 255 / 0.25);
+		stroke: rgb(var(--halo-cyan-neon-rgb) / 0.25);
 	}
 	:global(.dark) .sf-empty__ring {
-		stroke: rgb(94 231 255 / 0.42);
+		stroke: rgb(var(--halo-cyan-neon-rgb) / 0.42);
 	}
 	:global(.dark) .sf-empty__arc {
 		stroke: #a78bfa;
 	}
 	:global(.dark) .sf-empty__ticks {
-		stroke: rgb(94 231 255 / 0.65);
+		stroke: rgb(var(--halo-cyan-neon-rgb) / 0.65);
 	}
 	:global(.dark) .sf-empty__glow {
-		fill: rgb(94 231 255 / 0.12);
+		fill: rgb(var(--halo-cyan-neon-rgb) / 0.12);
 	}
 	:global(.dark) .sf-empty__core {
 		fill: #a5f3fc;

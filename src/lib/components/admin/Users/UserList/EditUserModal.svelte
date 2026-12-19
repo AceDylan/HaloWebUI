@@ -136,8 +136,8 @@
 							{$i18n.t(selectedUser?.role)}
 						</span>
 					</div>
-					<div class="mt-1 truncate text-xs text-gray-400 dark:text-gray-500">{selectedUser?.email}</div>
-					<div class="mt-0.5 text-2xs text-gray-400 dark:text-gray-500">
+					<div class="mt-1 truncate text-xs text-gray-500 dark:text-gray-500">{selectedUser?.email}</div>
+					<div class="mt-0.5 text-2xs text-gray-500 dark:text-gray-500">
 						{$i18n.t('Created at')} {dayjs(selectedUser?.created_at * 1000).format('LL')}
 					</div>
 				</div>
@@ -185,7 +185,7 @@
 					<div class="glass-item flex items-center justify-between gap-3 p-4" data-member-totp>
 						<div class="min-w-0">
 							<div class="text-xs font-medium text-gray-500 dark:text-gray-400">两步验证已开启</div>
-							<div class="mt-0.5 text-2xs leading-5 text-gray-400 dark:text-gray-500">
+							<div class="mt-0.5 text-2xs leading-5 text-gray-500 dark:text-gray-500">
 								对方手机和恢复码都找不到时，可以在这里关掉，让 TA 先用密码登录。
 							</div>
 						</div>

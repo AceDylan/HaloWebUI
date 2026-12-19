@@ -195,7 +195,7 @@
 								data-halo-hermes-approval-choice={choice}
 								class="rounded-xl px-4 py-2 text-sm font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500/50 {choice ===
 								'once'
-									? 'bg-primary-600 text-white hover:bg-primary-700 dark:bg-primary-500 dark:hover:bg-primary-400'
+									? 'bg-primary-600 text-white hover:bg-primary-700'
 									: choice === 'deny'
 										? 'bg-gray-100 text-gray-800 hover:bg-gray-200 dark:bg-gray-850 dark:text-white dark:hover:bg-gray-800'
 										: 'border border-gray-200 bg-white text-gray-700 hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-200 dark:hover:bg-gray-800'}"
@@ -205,7 +205,7 @@
 							</button>
 						{/each}
 					</div>
-					<div class="text-2xs text-gray-400 dark:text-gray-500 sm:col-span-2 sm:text-right">
+					<div class="text-2xs text-gray-500 dark:text-gray-500 sm:col-span-2 sm:text-right">
 						{$i18n.t('Click a button to answer · Esc = deny')}
 					</div>
 				</div>

@@ -68,7 +68,7 @@
 				</div>
 			{/if}
 		{:else if inspect.status !== 'skipped'}
-			<p class="text-xs text-gray-400 dark:text-gray-500">
+			<p class="text-xs text-gray-500 dark:text-gray-500">
 				{inspect.status === 'empty'
 					? '本机只读取证没有发现补充材料，已照常继续。'
 					: inspect.status === 'stopped'

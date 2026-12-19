@@ -91,7 +91,7 @@
 
 {#if waiting}
 	<div
-		class="flex items-center gap-3 rounded-2xl border border-dashed border-gray-300/70 px-4 py-3 text-xs text-gray-400 dark:border-gray-700/70 dark:text-gray-500"
+		class="flex items-center gap-3 rounded-2xl border border-dashed border-gray-300/70 px-4 py-3 text-xs text-gray-500 dark:border-gray-700/70 dark:text-gray-500"
 		data-discuss-conclusion="waiting"
 	>
 		<SeatAvatar model={ask.moderator.model} name={ask.moderator.name} hue={268} state="waiting" size={20} />
@@ -228,7 +228,7 @@
 			{/if}
 
 			{#if sources.length && state === 'done'}
-				<div class="mt-4 flex flex-wrap items-center gap-1.5 text-2xs text-gray-400" data-discuss-conclusion-sources>
+				<div class="mt-4 flex flex-wrap items-center gap-1.5 text-2xs text-gray-500" data-discuss-conclusion-sources>
 					<span>来源</span>
 					{#each sources as source (source.n)}
 						<a href={source.url} target="_blank" rel="noopener noreferrer" class="dc-chip !py-0.5 max-w-[14rem] truncate" title={source.title}
@@ -240,7 +240,7 @@
 
 			{#if next && state === 'done'}
 				<div class="mt-4 flex flex-wrap items-center gap-1.5 border-t border-gray-100 pt-3 dark:border-gray-800/70" data-discuss-next>
-					<span class="mr-0.5 text-2xs text-gray-400">接下来</span>
+					<span class="mr-0.5 text-2xs text-gray-500">接下来</span>
 					{#if next.chat}
 						<button type="button" class="dc-chip" on:click={next.chat} data-discuss-to-chat title="跳到新对话，只把结论放进输入框，不会自动发送">带去新对话</button>
 					{/if}

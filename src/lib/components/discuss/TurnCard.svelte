@@ -124,7 +124,7 @@
 				{/if}
 			</div>
 		</div>
-		<span class="shrink-0 text-2xs text-gray-400 tabular-nums dark:text-gray-500">
+		<span class="shrink-0 text-2xs text-gray-500 tabular-nums dark:text-gray-500">
 			{#if statusText}
 				{statusText}
 			{:else}
@@ -167,7 +167,7 @@
 		{:else}
 			<ReportMarkdown id="dc-{turn.id}" content={rendered} />
 			{#if turn.lookup?.query}
-				<p class="mt-1.5 text-2xs text-gray-400 dark:text-gray-500" data-discuss-turn-lookup={turn.lookup.status ?? 'waiting'}>
+				<p class="mt-1.5 text-2xs text-gray-500 dark:text-gray-500" data-discuss-turn-lookup={turn.lookup.status ?? 'waiting'}>
 					申请补查：{turn.lookup.query}{turn.lookup.status === 'done'
 						? ` · 新增 ${turn.lookup.added ?? 0} 个来源`
 						: turn.lookup.status === 'running'
@@ -180,7 +180,7 @@
 				</p>
 			{/if}
 			{#if turn.status === 'stopped'}
-				<p class="mt-1 text-2xs text-gray-400">（被停止，发言不完整）</p>
+				<p class="mt-1 text-2xs text-gray-500">（被停止，发言不完整）</p>
 			{:else if turn.status === 'error'}
 				<p class="mt-1 text-2xs text-red-600 dark:text-red-300">（中途出错：{turn.error}）</p>
 			{/if}

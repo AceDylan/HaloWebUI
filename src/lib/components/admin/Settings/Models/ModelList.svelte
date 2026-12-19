@@ -75,7 +75,7 @@
 		{/each}
 	</div>
 {:else}
-	<div class="text-gray-400 dark:text-gray-500 text-xs text-center py-8">
+	<div class="text-gray-500 dark:text-gray-500 text-xs text-center py-8">
 		{$i18n.t('No models found')}
 	</div>
 {/if}

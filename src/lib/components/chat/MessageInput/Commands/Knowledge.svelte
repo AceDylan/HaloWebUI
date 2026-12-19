@@ -289,7 +289,7 @@
 						<div class="line-clamp-1 flex-1">{decodeString(item?.name)}</div>
 					</Tooltip>
 					{#if item?.type === 'vault_note' && item.description}
-						<span class="line-clamp-1 min-w-0 text-xs text-gray-400" data-vault-note-hint>{item.description}</span>
+						<span class="line-clamp-1 min-w-0 text-xs text-gray-500" data-vault-note-hint>{item.description}</span>
 					{/if}
 				</div>
 			</button>

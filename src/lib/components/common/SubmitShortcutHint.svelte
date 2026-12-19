@@ -28,7 +28,7 @@
 
 {#if show}
 	<kbd
-		class="rounded-md px-1.5 py-0.5 font-mono text-2xs text-gray-400"
+		class="rounded-md px-1.5 py-0.5 font-mono text-2xs text-gray-500"
 		{title}
 		data-submit-shortcut>{submitShortcutLabel(mac)}</kbd
 	>

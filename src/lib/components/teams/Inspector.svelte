@@ -389,7 +389,7 @@
 						label={waitingRunner ? '等你换执行来源' : null}
 						size="sm"
 					/>
-					{#if task.attempts > 0}<span class="text-xs text-gray-400">{task.attempts} 次执行</span
+					{#if task.attempts > 0}<span class="text-xs text-gray-500">{task.attempts} 次执行</span
 						>{/if}
 				</div>
 				<h3
@@ -464,13 +464,13 @@
 						{#if step}<span class="text-gray-500" data-task-step={step.key}>{step.full}</span>{/if}
 						{#if stepRunText}
 							<span
-								class="font-mono text-2xs {stepRun?.planned ? 'italic text-gray-400' : 'text-gray-700 dark:text-gray-200'}"
+								class="font-mono text-2xs {stepRun?.planned ? 'italic text-gray-500' : 'text-gray-700 dark:text-gray-200'}"
 								data-task-run={stepRun?.planned ? 'planned' : 'actual'}
 								>{stepRun?.planned ? '设定 ' : ''}{runnerLabel(stepRun?.runner)} · {stepRunText}</span
 							>
 						{/if}
 						{#if pauses}
-							<span class="text-2xs text-gray-400" data-task-pause>不可用时暂停问你</span>
+							<span class="text-2xs text-gray-500" data-task-pause>不可用时暂停问你</span>
 						{/if}
 					</div>
 				{/if}
@@ -546,7 +546,7 @@
 						status={diagnosis.status === 'thinking' ? 'running' : null}
 					/>
 					<span class="font-semibold text-gray-900 dark:text-gray-50">负责人诊断</span>
-					{#if diagnosis.model}<span class="ml-auto font-mono text-2xs text-gray-400"
+					{#if diagnosis.model}<span class="ml-auto font-mono text-2xs text-gray-500"
 							>{diagnosis.model}</span
 						>{/if}
 				</div>
@@ -665,7 +665,7 @@
 
 		{#if !replay}
 			{#if loading && !detail}
-				<div class="text-xs text-gray-400">正在读取详情…</div>
+				<div class="text-xs text-gray-500">正在读取详情…</div>
 			{:else if loadError}
 				<div class="text-xs text-red-600">读取详情失败：{loadError}</div>
 			{/if}
@@ -717,7 +717,7 @@
 													: elapsed($now - attempt.started_at)}</span
 											>
 										{/if}
-										<span class="tm-num ml-auto text-2xs text-gray-400"
+										<span class="tm-num ml-auto text-2xs text-gray-500"
 											>{formatClock(attempt.started_at)}{attempt.ended_at
 												? ` – ${formatClock(attempt.ended_at)}`
 												: ''}</span
@@ -770,7 +770,7 @@
 								>
 							</span>
 						</div>
-						{#if logText.note}<div class="text-xs text-gray-400">{logText.note}</div>{/if}
+						{#if logText.note}<div class="text-xs text-gray-500">{logText.note}</div>{/if}
 						<pre
 							bind:this={logEl}
 							class="tm-scroll mt-1 max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-xl bg-[#0b0d13] p-3 text-2xs leading-snug text-gray-100 ring-1 ring-white/10">{logText.text ||
@@ -803,7 +803,7 @@
 								{#if ev.sub_status && (ev.type === 'status' || ev.type === 'attempt')}
 									<StatusChip status={ev.sub_status} />
 								{/if}
-								<time class="tm-num ml-auto shrink-0 text-2xs text-gray-400"
+								<time class="tm-num ml-auto shrink-0 text-2xs text-gray-500"
 									>{formatClock(ev.ts)}</time
 								>
 							</div>
@@ -842,7 +842,7 @@
 						class="tm-btn-primary !py-1.5 !text-xs"
 						disabled={sending || !note.trim()}>{sending ? '发送中…' : '发送'}</button
 					>
-					<span class="text-2xs text-gray-400">Ctrl+Enter 发送 · 只发给这个任务的成员</span>
+					<span class="text-2xs text-gray-500">Ctrl+Enter 发送 · 只发给这个任务的成员</span>
 				</div>
 				{#if lastExpect}<div class="text-xs text-violet-700 dark:text-violet-300">
 						已排队：{lastExpect}
@@ -863,11 +863,11 @@
 							>{member.assistant.emoji ?? ''} {member.assistant.name}</span
 						>
 						{#if member.assistant.version && member.assistant.action !== 'template'}
-							<span class="tm-num text-2xs text-gray-400">第 {member.assistant.version} 版</span>
+							<span class="tm-num text-2xs text-gray-500">第 {member.assistant.version} 版</span>
 						{/if}
 						<AssistantChoiceTag action={choice?.action ?? member.assistant.action} />
 						{#if choice?.reverted}
-							<span class="text-2xs text-gray-400">已撤销升级</span>
+							<span class="text-2xs text-gray-500">已撤销升级</span>
 						{/if}
 					</span>
 				{:else if choice?.action === 'generic' || member.assistant_note}
@@ -987,7 +987,7 @@
 		<div>
 			<div class="tm-eyebrow">最近的工具记录</div>
 			{#if memberTools.length === 0}
-				<div class="mt-1 text-xs text-gray-400">还没有工具记录</div>
+				<div class="mt-1 text-xs text-gray-500">还没有工具记录</div>
 			{:else}
 				<ol class="trail relative mt-2 text-2xs">
 					{#each memberTools as ev (ev.id)}

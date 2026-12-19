@@ -35,11 +35,11 @@
 	let selectedTab: ConnectionTab = 'openai';
 	const tabOrder: ConnectionTab[] = ['openai', 'gemini', 'grok', 'anthropic', 'ollama'];
 	const tabMeta: Record<ConnectionTab, { label: string; tabName: string; descKey: string; badgeColor: string; iconColor: string }> = {
-		openai:    { label: 'OpenAI API',    tabName: 'OpenAI',    descKey: '管理 OpenAI 兼容 API 接口',    badgeColor: 'bg-emerald-50 dark:bg-emerald-950/30', iconColor: 'text-emerald-500 dark:text-emerald-400' },
+		openai:    { label: 'OpenAI API',    tabName: 'OpenAI',    descKey: '管理 OpenAI 兼容 API 接口',    badgeColor: 'bg-emerald-50 dark:bg-emerald-950/30', iconColor: 'text-emerald-600 dark:text-emerald-400' },
 		gemini:    { label: 'Gemini API',    tabName: 'Gemini',    descKey: '管理 Google Gemini API 接口',   badgeColor: 'bg-blue-50 dark:bg-blue-950/30',       iconColor: 'text-blue-500 dark:text-blue-400' },
 		grok:      { label: 'Grok API',      tabName: 'Grok',      descKey: '管理 xAI 官方 Grok API 接口',     badgeColor: 'bg-slate-50 dark:bg-slate-900/30',     iconColor: 'text-slate-500 dark:text-slate-400' },
 		anthropic: { label: 'Anthropic API', tabName: 'Anthropic', descKey: '管理 Anthropic Claude API 接口', badgeColor: 'bg-violet-50 dark:bg-violet-950/30',   iconColor: 'text-violet-500 dark:text-violet-400' },
-		ollama:    { label: 'Ollama API',    tabName: 'Ollama',    descKey: '管理本地 Ollama API 接口',       badgeColor: 'bg-orange-50 dark:bg-orange-950/30',   iconColor: 'text-orange-500 dark:text-orange-400' }
+		ollama:    { label: 'Ollama API',    tabName: 'Ollama',    descKey: '管理本地 Ollama API 接口',       badgeColor: 'bg-orange-50 dark:bg-orange-950/30',   iconColor: 'text-orange-600 dark:text-orange-400' }
 	};
 	const providerBadgeIcons: Partial<Record<ConnectionTab, string>> = {
 		grok: '/static/connection-avatars/xai.svg',
@@ -242,7 +242,7 @@
 								</div>
 								<div class="min-w-0">
 									<div class="halo-settings-title text-base font-semibold text-gray-800 dark:text-gray-100">{$i18n.t(tabMeta[selectedTab].label)}</div>
-									<p class="halo-settings-desc mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-gray-400 dark:text-gray-500">
+									<p class="halo-settings-desc mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-gray-500 dark:text-gray-500">
 										<span>{$i18n.t(tabMeta[selectedTab].descKey)}</span>
 										<span class="hidden h-3 w-px bg-gray-200 dark:bg-gray-700 sm:inline-block" aria-hidden="true"></span>
 										<span>{$i18n.t('接口按账户独立保存，其他用户无法查看或使用你的密钥')}</span>

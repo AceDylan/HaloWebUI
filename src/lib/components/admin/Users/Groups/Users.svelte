@@ -99,7 +99,7 @@
 				</div>
 			{/each}
 		{:else}
-			<div class="text-xs text-gray-400 dark:text-gray-500 text-center py-6">
+			<div class="text-xs text-gray-500 dark:text-gray-500 text-center py-6">
 				{$i18n.t('No users were found.')}
 			</div>
 		{/if}

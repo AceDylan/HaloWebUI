@@ -202,7 +202,7 @@
 							>
 								Halo WebUI
 							</span>
-							<span class="text-sm font-medium text-gray-400 dark:text-gray-500 whitespace-nowrap"
+							<span class="text-sm font-medium text-gray-500 dark:text-gray-500 whitespace-nowrap"
 								>v{currentVersion}</span
 							>
 							{#if buildCommitUrl}
@@ -388,7 +388,7 @@
 									placeholder={`e.g.) "30m","1h", "10d".`}
 									bind:value={adminConfig.JWT_EXPIRES_IN}
 								/>
-								<div class="mt-1.5 text-xs text-gray-400 dark:text-gray-500">
+								<div class="mt-1.5 text-xs text-gray-500 dark:text-gray-500">
 									{$i18n.t('单位 s、m、h、d、w，例如 30d')}
 								</div>
 							</div>
@@ -409,7 +409,7 @@
 									xmlns="http://www.w3.org/2000/svg"
 									viewBox="0 0 24 24"
 									fill="currentColor"
-									class="size-[18px] text-emerald-500 dark:text-emerald-400"
+									class="size-[18px] text-emerald-600 dark:text-emerald-400"
 								>
 									<path
 										fill-rule="evenodd"
@@ -488,7 +488,7 @@
 								placeholder={`e.g.) "http://localhost:3000"`}
 								bind:value={adminConfig.WEBUI_URL}
 							/>
-							<div class="mt-1.5 text-xs text-gray-400 dark:text-gray-500">
+							<div class="mt-1.5 text-xs text-gray-500 dark:text-gray-500">
 								{$i18n.t(
 									'Enter the public URL of your WebUI. This URL will be used to generate links in the notifications.'
 								)}

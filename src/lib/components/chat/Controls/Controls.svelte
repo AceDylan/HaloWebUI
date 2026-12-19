@@ -671,7 +671,7 @@
 									/>
 								{/if}
 
-								<div class="flex items-center justify-between gap-2 text-2xs text-gray-400 dark:text-gray-500">
+								<div class="flex items-center justify-between gap-2 text-2xs text-gray-500 dark:text-gray-500">
 									<div>
 										{hasCurrentChatSystemPromptOverride
 											? $i18n.t('Only applies to this chat')

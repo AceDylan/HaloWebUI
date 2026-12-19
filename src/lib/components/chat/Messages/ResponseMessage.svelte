@@ -1407,7 +1407,7 @@
 							{tr('多模型讨论', 'Multi-model discussion')}
 						</span>
 						{#if discussionParticipants.length > 0}
-							<span class="text-xs font-medium text-gray-400 dark:text-gray-500">
+							<span class="text-xs font-medium text-gray-500 dark:text-gray-500">
 								{tr('共 {{count}} 个模型', '{{count}} models', {
 									count: discussionParticipants.length
 								})}
@@ -1477,7 +1477,7 @@
 
 				{#if message.editCount}
 					<div
-						class="self-center text-xs invisible group-hover/message:visible text-gray-400 dark:text-gray-500 ml-1 translate-y-[1px]"
+						class="self-center text-xs invisible group-hover/message:visible text-gray-500 dark:text-gray-500 ml-1 translate-y-[1px]"
 					>
 						<Tooltip
 							content={message.lastEditAt
@@ -1553,7 +1553,7 @@
 
 			{#if message.instruction}
 				<div
-					class="flex items-baseline gap-1.5 mt-1 ml-0.5 text-xs text-gray-400 dark:text-gray-500 italic"
+					class="flex items-baseline gap-1.5 mt-1 ml-0.5 text-xs text-gray-500 dark:text-gray-500 italic"
 				>
 					<RefreshCw class="w-3.5 h-3.5 shrink-0 translate-y-[1px]" strokeWidth={1.5} />
 					<span class="line-clamp-1">{message.instruction.replace(/^请/, '').replace(/^Please\s+/i, '')}</span>
@@ -1644,7 +1644,7 @@
 													xmlns="http://www.w3.org/2000/svg"
 													viewBox="0 0 20 20"
 													fill="currentColor"
-													class="size-4 text-amber-500 dark:text-amber-400 flex-shrink-0"
+													class="size-4 text-amber-600 dark:text-amber-400 flex-shrink-0"
 												>
 													<path
 														fill-rule="evenodd"
@@ -2121,7 +2121,7 @@
 										</div>
 										{#if siblingModelLabel}
 											<div
-												class="self-center max-w-[6rem] truncate text-2xs font-medium text-gray-400 dark:text-gray-500"
+												class="self-center max-w-[6rem] truncate text-2xs font-medium text-gray-500 dark:text-gray-500"
 												data-halo-sibling-model
 											>
 												{siblingModelLabel}
@@ -2185,7 +2185,7 @@
 								{#if bookmarked}
 									<button
 										type="button"
-										class="{mobileActionButtonClass} text-amber-500 dark:text-amber-400"
+										class="{mobileActionButtonClass} text-amber-600 dark:text-amber-400"
 										aria-label="取消收藏"
 										data-halo-bookmarked
 										on:click={toggleBookmark}
@@ -2353,7 +2353,7 @@
 												{#if regenerateModelOptions.length > 0}
 													<hr class="border-black/5 dark:border-white/5 my-0.5" />
 													<div
-														class="px-3 pt-1.5 pb-0.5 text-2xs font-medium text-gray-400 dark:text-gray-500"
+														class="px-3 pt-1.5 pb-0.5 text-2xs font-medium text-gray-500 dark:text-gray-500"
 													>
 														{tr('换个模型重答', 'Answer with another model')}
 													</div>
@@ -2461,7 +2461,7 @@
 										{/if}
 										{#if siblingModelLabel}
 											<div
-												class="self-center ml-1 max-w-[9rem] truncate text-xs font-medium text-gray-400 dark:text-gray-500"
+												class="self-center ml-1 max-w-[9rem] truncate text-xs font-medium text-gray-500 dark:text-gray-500"
 												title={siblingModelLabel}
 												data-halo-sibling-model
 											>
@@ -2549,7 +2549,7 @@
 											<button
 												type="button"
 												aria-label="取消收藏"
-												class="p-1.5 text-amber-500 hover:bg-black/5 dark:text-amber-400 dark:hover:bg-white/5 rounded-xl transition-all duration-200 hover:scale-110 active:scale-95"
+												class="p-1.5 text-amber-600 hover:bg-black/5 dark:text-amber-400 dark:hover:bg-white/5 rounded-xl transition-all duration-200 hover:scale-110 active:scale-95"
 												data-halo-bookmarked
 												on:click={toggleBookmark}
 											>
@@ -2693,7 +2693,7 @@
 														{#if regenerateModelOptions.length > 0}
 															<hr class="border-black/5 dark:border-white/5 my-0.5" />
 															<div
-																class="px-3 pt-1.5 pb-0.5 text-2xs font-medium text-gray-400 dark:text-gray-500"
+																class="px-3 pt-1.5 pb-0.5 text-2xs font-medium text-gray-500 dark:text-gray-500"
 															>
 																{tr('换个模型重答', 'Answer with another model')}
 															</div>

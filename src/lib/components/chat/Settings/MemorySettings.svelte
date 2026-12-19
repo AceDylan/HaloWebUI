@@ -175,14 +175,14 @@
 	</form>
 
 	{#if memories === null}
-		<div class="text-xs text-gray-400">正在读取…</div>
+		<div class="text-xs text-gray-500">正在读取…</div>
 	{:else if loadFailed}
 		<div class="flex items-center gap-2 text-xs text-gray-500 dark:text-gray-400">
 			没读到记忆。
 			<button type="button" class="underline underline-offset-2" on:click={load}>重试</button>
 		</div>
 	{:else if memories.length === 0}
-		<div class="text-xs text-gray-400 dark:text-gray-500" data-memory-empty>
+		<div class="text-xs text-gray-500 dark:text-gray-500" data-memory-empty>
 			{enabled ? '还没有记下任何东西。' : '还没有记下任何东西。打开上面的开关后，AI 才会在对话里记。'}
 		</div>
 	{:else}
@@ -191,7 +191,7 @@
 				<li class="glass-item flex items-start gap-2 px-3 py-2" data-memory-pinned={memory.pinned ? '' : undefined}>
 					<div class="min-w-0 flex-1">
 						<div class="text-sm leading-6 text-gray-700 dark:text-gray-200 break-words" data-memory-content>{memory.content}</div>
-						<div class="text-2xs text-gray-400">
+						<div class="text-2xs text-gray-500">
 							{#if memory.pinned}<span class="text-amber-600 dark:text-amber-400">已置顶</span>{when(memory) ? ' · ' : ''}{/if}{when(memory)}
 						</div>
 					</div>
@@ -222,7 +222,7 @@
 	{#if profile?.entries?.length}
 		<details class="glass-item px-3 py-2" data-hermes-profile>
 			<summary class="cursor-pointer select-none text-sm text-gray-700 dark:text-gray-200">
-				Hermes 画像 · {profile.entries.length} 条<span class="ml-1.5 text-2xs text-gray-400">只读</span>
+				Hermes 画像 · {profile.entries.length} 条<span class="ml-1.5 text-2xs text-gray-500">只读</span>
 			</summary>
 			<p class="mt-1 text-xs leading-5 text-gray-500 dark:text-gray-400">
 				Hermes 每周根据你在 Telegram、QQ 和这里说过的话自动整理。打开记忆后，跟其他模型聊天时也会带上（Hermes 自己本来就带）。想改哪条直接跟 Hermes 说。

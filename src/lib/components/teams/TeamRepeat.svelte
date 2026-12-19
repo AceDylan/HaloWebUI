@@ -187,7 +187,7 @@
 			<div class="flex items-center gap-2">
 				<div class="tm-display text-base font-semibold text-gray-900 dark:text-gray-50">定时</div>
 				{#if schedule}
-					<span class="text-xs {active ? 'text-[hsl(var(--tm-accent))]' : 'text-gray-400'}" data-team-schedule-state
+					<span class="text-xs {active ? 'text-[hsl(var(--tm-accent))]' : 'text-gray-500'}" data-team-schedule-state
 						>{active ? `已开启 · ${schedule.label}` : '已暂停'}</span
 					>
 				{/if}

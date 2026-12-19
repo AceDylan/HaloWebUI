@@ -144,13 +144,13 @@
 		background: rgb(255 255 255 / 0.04);
 	}
 	.hr-oauth-wrap.is-active {
-		border-color: var(--scifi-cyan, #0891b2);
-		background: rgb(8 145 178 / 0.1);
-		box-shadow: 0 0 0 1px rgb(8 145 178 / 0.18);
+		border-color: var(--scifi-cyan, rgb(var(--halo-cyan-deep-rgb)));
+		background: rgb(var(--halo-cyan-deep-rgb) / 0.1);
+		box-shadow: 0 0 0 1px rgb(var(--halo-cyan-deep-rgb) / 0.18);
 	}
 	:global(.dark) .hr-oauth-wrap.is-active {
-		border-color: var(--scifi-cyan, #5ee7ff);
-		background: rgb(94 231 255 / 0.12);
+		border-color: var(--scifi-cyan, rgb(var(--halo-cyan-neon-rgb)));
+		background: rgb(var(--halo-cyan-neon-rgb) / 0.12);
 	}
 	/* inline in the pill row: none of the app-wide select box (padding, fill, border) */
 	.hr-oauth-select {

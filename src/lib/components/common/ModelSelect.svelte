@@ -133,7 +133,7 @@
 					<OverflowTooltip
 						content={selectedItem.model.id}
 						className="min-w-0"
-						textClassName="block text-xs text-gray-400 truncate whitespace-nowrap"
+						textClassName="block text-xs text-gray-500 truncate whitespace-nowrap"
 					>
 						{selectedItem.model.id}
 					</OverflowTooltip>
@@ -205,7 +205,7 @@
 										</div>
 										{#if showIdInList && item.model}
 											<div
-												class="block text-xs text-gray-400 truncate whitespace-nowrap"
+												class="block text-xs text-gray-500 truncate whitespace-nowrap"
 												title={item.model.id}
 											>
 												{item.model.id}
@@ -249,7 +249,7 @@
 										</div>
 										{#if showIdInList && item.model}
 											<div
-												class="block text-xs text-gray-400 truncate whitespace-nowrap"
+												class="block text-xs text-gray-500 truncate whitespace-nowrap"
 												title={item.model.id}
 											>
 												{item.model.id}

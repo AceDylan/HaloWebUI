@@ -251,7 +251,7 @@
 						viewBox="0 0 24 24"
 						stroke-width="1.75"
 						stroke="currentColor"
-						class="size-[18px] text-emerald-500 dark:text-emerald-400"
+						class="size-[18px] text-emerald-600 dark:text-emerald-400"
 						aria-hidden="true"
 					>
 						<path
@@ -265,7 +265,7 @@
 					<div class="text-base font-semibold text-gray-800 dark:text-gray-100">
 						Hermes 消息网关
 					</div>
-					<div class="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-gray-400">
+					<div class="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-gray-500">
 						<span class="inline-flex items-center gap-1.5" data-hermes-gateway-state>
 							<span class="size-1.5 rounded-full {toneDot[stateChip.tone]}" aria-hidden="true"
 							></span>{stateChip.label}
@@ -361,7 +361,7 @@
 								></span>
 								<div class="min-w-0">
 									<div class="truncate font-medium">{label}</div>
-									<div class="truncate text-xs text-gray-400" data-hermes-platform-state>
+									<div class="truncate text-xs text-gray-500" data-hermes-platform-state>
 										{formatPlatformState(platform.state)}{platform.error
 											? ` · ${platform.error}`
 											: ''}{platform.switchable ? '' : ' · HaloWebUI 经它连接 Hermes'}
@@ -376,12 +376,12 @@
 									on:change={(e) => onSwitch(platform, e.detail)}
 								/>
 							{:else}
-								<span class="shrink-0 text-xs text-gray-400">常开</span>
+								<span class="shrink-0 text-xs text-gray-500">常开</span>
 							{/if}
 						</div>
 					{/each}
 				</div>
-				<p class="text-xs text-gray-400">关掉的平台在网关重启后仍保持关闭。</p>
+				<p class="text-xs text-gray-500">关掉的平台在网关重启后仍保持关闭。</p>
 			{/if}
 			<HermesRecentErrors />
 		</div>

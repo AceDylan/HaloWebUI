@@ -211,7 +211,7 @@
 
 <div class="@container min-w-0 space-y-6">
 	{#if seatExceeded}
-		<div class="text-xs text-red-500">
+		<div class="text-xs text-red-600 dark:text-red-500">
 			<Banner
 				className="mx-0"
 				banner={{
@@ -403,7 +403,7 @@
 									<div class="text-sm font-medium text-gray-500 dark:text-gray-400">
 										{$i18n.t('No users were found.')}
 									</div>
-									<div class="text-xs text-gray-400 dark:text-gray-500">
+									<div class="text-xs text-gray-500 dark:text-gray-500">
 										{$i18n.t('Try a different name or email search.')}
 									</div>
 								</div>
@@ -436,7 +436,7 @@
 													</span>
 												{/if}
 											</div>
-											<div class="mt-1 truncate text-xs text-gray-400 dark:text-gray-500">
+											<div class="mt-1 truncate text-xs text-gray-500 dark:text-gray-500">
 												{user.email}
 											</div>
 										</div>
@@ -456,7 +456,7 @@
 											</div>
 										</Tooltip>
 									{:else}
-										<span class="text-sm text-gray-400 dark:text-gray-500">—</span>
+										<span class="text-sm text-gray-500 dark:text-gray-500">—</span>
 									{/if}
 								</td>
 
@@ -540,7 +540,7 @@
 				</tbody>
 			</table>
 		</div>
-		<div class="px-5 py-3 text-xs text-gray-400 dark:text-gray-500">
+		<div class="px-5 py-3 text-xs text-gray-500 dark:text-gray-500">
 			ⓘ {$i18n.t("Click the button on the left side of the avatar to change a user's permission group.")}
 		</div>
 	</section>
@@ -611,7 +611,7 @@
 									<div class="text-sm font-medium text-gray-500 dark:text-gray-400">
 										{$i18n.t('No users were found.')}
 									</div>
-									<div class="text-xs text-gray-400 dark:text-gray-500">
+									<div class="text-xs text-gray-500 dark:text-gray-500">
 										{$i18n.t('Try a different name or email search.')}
 									</div>
 								</div>
@@ -633,7 +633,7 @@
 													</span>
 												{/if}
 											</div>
-											<div class="mt-1 truncate text-xs text-gray-400 dark:text-gray-500">
+											<div class="mt-1 truncate text-xs text-gray-500 dark:text-gray-500">
 												{user.email}
 											</div>
 										</div>
@@ -656,7 +656,7 @@
 										<div class="whitespace-nowrap text-sm font-medium text-gray-700 dark:text-gray-200">
 											{formatLastActive(user.last_active_at)}
 										</div>
-										<div class="whitespace-nowrap text-xs text-gray-400 dark:text-gray-500">
+										<div class="whitespace-nowrap text-xs text-gray-500 dark:text-gray-500">
 											{$i18n.t('Created at')} {formatCreatedAtCompact(user.created_at)}
 										</div>
 									</div>
@@ -742,7 +742,7 @@
 				</tbody>
 			</table>
 		</div>
-		<div class="px-5 py-3 text-xs text-gray-400 dark:text-gray-500">
+		<div class="px-5 py-3 text-xs text-gray-500 dark:text-gray-500">
 			ⓘ {$i18n.t("Click the button on the left side of the avatar to change a user's permission group.")}
 		</div>
 	</section>
@@ -754,7 +754,7 @@
 				<div class="text-sm font-medium text-gray-500 dark:text-gray-400">
 					{$i18n.t('No users were found.')}
 				</div>
-				<div class="mt-2 text-xs text-gray-400 dark:text-gray-500">
+				<div class="mt-2 text-xs text-gray-500 dark:text-gray-500">
 					{$i18n.t('Try a different name or email search.')}
 				</div>
 			</div>

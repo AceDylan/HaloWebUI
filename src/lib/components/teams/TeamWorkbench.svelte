@@ -948,7 +948,7 @@
 									>负责人正在制定计划</span
 								>
 								{#if !stage}
-									<span class="tm-num ml-auto text-xs text-gray-400"
+									<span class="tm-num ml-auto text-xs text-gray-500"
 										>{elapsed($now - (team.updated_at || team.created_at))}</span
 									>
 								{/if}

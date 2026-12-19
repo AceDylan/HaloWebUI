@@ -261,7 +261,7 @@
 												</div>
 											{/if}
 											{#if assistant.note}
-												<div class="mt-1 text-2xs text-gray-400 dark:text-gray-500">{assistant.note}</div>
+												<div class="mt-1 text-2xs text-gray-500 dark:text-gray-500">{assistant.note}</div>
 											{/if}
 										</div>
 									</div>

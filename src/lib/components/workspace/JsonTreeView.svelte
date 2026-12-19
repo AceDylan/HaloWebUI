@@ -67,13 +67,13 @@
 
 		{#if isExpandable}
 			<button
-				class="text-gray-400 dark:text-gray-500 text-xs hover:text-gray-600 dark:hover:text-gray-300 cursor-pointer"
+				class="text-gray-500 dark:text-gray-500 text-xs hover:text-gray-600 dark:hover:text-gray-300 cursor-pointer"
 				on:click={toggle}
 			>
 				{#if type === 'object'}
 					<span class="text-gray-500 dark:text-gray-400"
 						>{'{'}
-						<span class="text-gray-400 dark:text-gray-500 text-2xs ml-0.5">
+						<span class="text-gray-500 dark:text-gray-500 text-2xs ml-0.5">
 							{Object.keys(data).length}
 							{Object.keys(data).length === 1 ? 'key' : 'keys'}
 						</span>
@@ -82,7 +82,7 @@
 				{:else}
 					<span class="text-gray-500 dark:text-gray-400"
 						>{'['}
-						<span class="text-gray-400 dark:text-gray-500 text-2xs ml-0.5">
+						<span class="text-gray-500 dark:text-gray-500 text-2xs ml-0.5">
 							{data.length}
 							{data.length === 1 ? 'item' : 'items'}
 						</span>
@@ -95,7 +95,7 @@
 		{:else if type === 'number'}
 			<span class="json-number text-blue-600 dark:text-blue-400">{data}</span>
 		{:else if type === 'boolean'}
-			<span class="json-boolean text-orange-500 dark:text-orange-400">{data}</span>
+			<span class="json-boolean text-orange-600 dark:text-orange-400">{data}</span>
 		{:else if type === 'null'}
 			<span class="json-null text-gray-400 dark:text-gray-500 italic">null</span>
 		{:else}

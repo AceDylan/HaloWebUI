@@ -591,7 +591,7 @@
 						<Tooltip content={favorite ? tr('取消收藏', 'Unfavourite') : tr('收藏（显示在首页精选助手）', 'Favourite (shown on the home page)')}>
 							<button
 								class="self-center w-fit text-sm p-2 rounded-xl hover:bg-black/5 dark:hover:bg-white/5 {favorite
-									? 'text-amber-500 dark:text-amber-400'
+									? 'text-amber-600 dark:text-amber-400'
 									: 'text-gray-400 dark:text-gray-500 hover:text-gray-700 dark:hover:text-gray-200'}"
 								type="button"
 								aria-pressed={favorite}

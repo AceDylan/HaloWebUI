@@ -335,7 +335,7 @@
 							<div class="flex min-w-0 items-center gap-1.5 text-xs">
 								<TeamAvatar kind={avatarKind(m)} size={14} />
 								<span class="truncate font-medium text-gray-800 dark:text-gray-100">{m.name}</span>
-								<span class="truncate text-2xs text-gray-400">{m.role}</span>
+								<span class="truncate text-2xs text-gray-500">{m.role}</span>
 							</div>
 							<div class="flex min-w-0 flex-wrap items-center gap-1.5 pl-5">
 								<select
@@ -408,7 +408,7 @@
 					{/each}
 					</ul>
 				{/key}
-				<p class="text-2xs text-gray-400">
+				<p class="text-2xs text-gray-500">
 					改完立即生效，批准时按这里的选择开始；手动指定后不可用不会自动顺延，会停下让你选择。
 				</p>
 			</div>
@@ -453,7 +453,7 @@
 {:else if team.status === 'planning'}
 	<button
 		type="button"
-		class="self-start rounded-lg px-1 text-2xs text-gray-400 transition hover:text-red-600 disabled:opacity-60 dark:hover:text-red-400"
+		class="self-start rounded-lg px-1 text-2xs text-gray-500 transition hover:text-red-600 disabled:opacity-60 dark:hover:text-red-400"
 		disabled={!!busy}
 		on:click={cancel}
 		data-team-chat-cancel>{busy === 'cancel' ? '取消中…' : '不用了，取消这个协作'}</button

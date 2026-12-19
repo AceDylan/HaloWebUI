@@ -296,7 +296,7 @@
 				return 'size-3.5 text-blue-500';
 			}
 			if (support.status === 'unknown') {
-				return support.can_attempt === false ? 'size-3.5 text-amber-500' : 'size-3.5 text-blue-300';
+				return support.can_attempt === false ? 'size-3.5 text-amber-600 dark:text-amber-500' : 'size-3.5 text-blue-300';
 			}
 			return 'size-3.5 text-gray-400';
 		};
@@ -522,7 +522,7 @@
 										>{selectedCount}/{models.length}</span
 									>
 								{:else}
-									<span class="text-xs text-gray-400">{models.length}</span>
+									<span class="text-xs text-gray-500">{models.length}</span>
 								{/if}
 							</button>
 							<Tooltip content={$i18n.t('Add entire group')}>
@@ -561,7 +561,7 @@
 									<div class="flex items-center gap-1 shrink-0">
 										{#if caps.free}
 											<Tooltip content={$i18n.t('Free')}>
-												<Gift className="size-3.5 text-green-500" />
+												<Gift className="size-3.5 text-green-600 dark:text-green-500" />
 											</Tooltip>
 										{/if}
 										{#if caps.imageGen}
@@ -576,12 +576,12 @@
 										{/if}
 										{#if caps.reasoning}
 											<Tooltip content={$i18n.t('Reasoning')}>
-												<LightBulb className="size-3.5 text-yellow-500" />
+												<LightBulb className="size-3.5 text-yellow-600 dark:text-yellow-500" />
 											</Tooltip>
 										{/if}
 										{#if caps.tools}
 											<Tooltip content={$i18n.t('Tools')}>
-												<Wrench className="size-3.5 text-orange-500" />
+												<Wrench className="size-3.5 text-orange-600 dark:text-orange-500" />
 											</Tooltip>
 										{/if}
 											{#if Object.prototype.hasOwnProperty.call(model ?? {}, 'native_web_search_support') || Object.prototype.hasOwnProperty.call(model ?? {}, 'native_web_search_supported')}
@@ -598,7 +598,7 @@
 									</div>
 									{#if model.name && model.name !== model.id}
 										<Tooltip content={model.id}>
-											<span class="text-xs text-gray-400 truncate max-w-32">{model.id}</span>
+											<span class="text-xs text-gray-500 truncate max-w-32">{model.id}</span>
 										</Tooltip>
 									{/if}
 								</button>
@@ -647,7 +647,7 @@
 							<div class="flex items-center gap-1 shrink-0">
 								{#if caps.free}
 									<Tooltip content={$i18n.t('Free')}>
-										<Gift className="size-3.5 text-green-500" />
+										<Gift className="size-3.5 text-green-600 dark:text-green-500" />
 									</Tooltip>
 								{/if}
 								{#if caps.imageGen}
@@ -662,12 +662,12 @@
 								{/if}
 								{#if caps.reasoning}
 									<Tooltip content={$i18n.t('Reasoning')}>
-										<LightBulb className="size-3.5 text-yellow-500" />
+										<LightBulb className="size-3.5 text-yellow-600 dark:text-yellow-500" />
 									</Tooltip>
 								{/if}
 								{#if caps.tools}
 									<Tooltip content={$i18n.t('Tools')}>
-										<Wrench className="size-3.5 text-orange-500" />
+										<Wrench className="size-3.5 text-orange-600 dark:text-orange-500" />
 									</Tooltip>
 								{/if}
 								{#if customModelProvider}

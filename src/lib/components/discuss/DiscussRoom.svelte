@@ -873,7 +873,7 @@
 								<div class="dc-round-head">
 									<span class="tm-eyebrow">第 {round} 轮</span>
 									<span class="text-xs text-gray-600 dark:text-gray-300">{spec.roundName(round, ask.rounds)}</span>
-									<span class="tm-num text-2xs text-gray-400">{doneCount}/{turns.length}</span>
+									<span class="tm-num text-2xs text-gray-500">{doneCount}/{turns.length}</span>
 								</div>
 								<div class="dc-round-grid" style="--dc-cols: {cols(turns.length, width)}">
 									{#each turns as turn (turn.id)}

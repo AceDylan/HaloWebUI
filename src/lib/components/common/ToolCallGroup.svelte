@@ -218,7 +218,7 @@
 			</div>
 			{#if someExecuting && runningToken}
 				<div
-					class="line-clamp-1 text-2xs leading-4 text-gray-400 dark:text-gray-500"
+					class="line-clamp-1 text-2xs leading-4 text-gray-500 dark:text-gray-500"
 					data-halo-tool-running
 				>
 					<span
@@ -232,7 +232,7 @@
 				</div>
 			{:else if nameSummary}
 				<div
-					class="line-clamp-1 text-2xs leading-4 text-gray-400 dark:text-gray-500"
+					class="line-clamp-1 text-2xs leading-4 text-gray-500 dark:text-gray-500"
 					data-halo-tool-names
 				>
 					{nameSummary}
@@ -345,7 +345,7 @@
 							</span>
 						{/if}
 						{#if outcome && outcome.duration !== null}
-							<span class="shrink-0 tabular-nums text-2xs text-gray-400 dark:text-gray-500">
+							<span class="shrink-0 tabular-nums text-2xs text-gray-500 dark:text-gray-500">
 								{formatToolDuration(outcome.duration)}
 							</span>
 						{/if}
@@ -364,7 +364,7 @@
 					class="mt-2 pl-3 border-l-2 border-primary-300/60 dark:border-primary-600/40"
 					transition:slide={{ duration: 200, easing: quintOut }}
 				>
-					<div class="text-2xs text-gray-400 dark:text-gray-500 mb-1.5 font-medium">
+					<div class="text-2xs text-gray-500 dark:text-gray-500 mb-1.5 font-medium">
 						{toolName}
 					</div>
 
@@ -459,7 +459,7 @@
 										</div>
 										{#if item.snippet}
 											<span
-												class="text-2xs text-gray-400 dark:text-gray-500 line-clamp-2 ml-[22px]"
+												class="text-2xs text-gray-500 dark:text-gray-500 line-clamp-2 ml-[22px]"
 											>
 												{item.snippet}
 											</span>
@@ -493,7 +493,7 @@
 									<span class="text-xs font-medium text-gray-700 dark:text-gray-200 line-clamp-1">
 										{fetchResult.title || fetchResult.domain}
 									</span>
-									<span class="text-2xs text-gray-400 dark:text-gray-500 line-clamp-1">
+									<span class="text-2xs text-gray-500 dark:text-gray-500 line-clamp-1">
 										{fetchResult.url}
 									</span>
 								</div>

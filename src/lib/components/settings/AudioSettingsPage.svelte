@@ -42,7 +42,7 @@
 			label: '语音与朗读 · 全局配置',
 			description: '语音输入、音频附件转写与回答朗读；默认复用 Hermes 配置并双向生效',
 			badgeColor: 'bg-amber-50 dark:bg-amber-950/30',
-			iconColor: 'text-amber-500 dark:text-amber-400'
+			iconColor: 'text-amber-600 dark:text-amber-400'
 		}
 	};
 
@@ -125,7 +125,7 @@
 										on:save={selectedTab === 'personal' ? savePersonal : saveGlobal}
 									/>
 								</div>
-								<p class="halo-settings-desc mt-1 text-xs text-gray-400 dark:text-gray-500">
+								<p class="halo-settings-desc mt-1 text-xs text-gray-500 dark:text-gray-500">
 									{$i18n.t(activeTabMeta.description)}
 								</p>
 							</div>

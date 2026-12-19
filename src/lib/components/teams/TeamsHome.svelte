@@ -1186,7 +1186,7 @@
 							{/each}
 						</select>
 					</label>
-					<span class="text-2xs text-gray-400">所有 runner 使用默认模型配置 · 手动指定不可用不自动顺延</span>
+					<span class="text-2xs text-gray-500">所有 runner 使用默认模型配置 · 手动指定不可用不自动顺延</span>
 				</div>
 			{/if}
 
@@ -1291,7 +1291,7 @@
 						我的协作
 					</h3>
 					{#if counts.all}
-						<span class="tm-num text-xs text-gray-400">{counts.all}</span>
+						<span class="tm-num text-xs text-gray-500">{counts.all}</span>
 					{/if}
 					<label class="halo-wb-search ml-auto w-full sm:w-52">
 						<svg
@@ -1356,7 +1356,7 @@
 						</StarcoreEmpty>
 					</div>
 				{:else if shown.length === 0}
-					<div class="py-10 text-center text-sm text-gray-400">没有符合条件的协作任务</div>
+					<div class="py-10 text-center text-sm text-gray-500">没有符合条件的协作任务</div>
 				{:else}
 					<div class="mx-list" data-team-list>
 						{#each dayGroups(shown, (t) => t.updated_at, $now) as group, gi (group.key)}

@@ -555,7 +555,7 @@
 				<div class="glass-item p-4">
 					<div class="text-xs font-medium text-gray-500 dark:text-gray-400 mb-1.5">{$i18n.t('STT Model')}</div>
 					<input class="w-full py-2 px-3 text-sm dark:text-gray-300 glass-input" bind:value={STT_MODEL} placeholder="Select a model (optional)" />
-					<div class="mt-1.5 text-xs text-gray-400 dark:text-gray-500">
+					<div class="mt-1.5 text-xs text-gray-500 dark:text-gray-500">
 						{$i18n.t('Leave model field empty to use the default model.')}
 						<a class="hover:underline dark:text-gray-200 text-gray-800" href="https://developers.deepgram.com/docs/models" target="_blank">{$i18n.t('Click here to see available models.')}</a>
 					</div>
@@ -672,7 +672,7 @@
 					<div class="text-xs font-medium text-gray-500 dark:text-gray-400 mb-1.5">{$i18n.t('TTS Model')}</div>
 					<input list="model-list" class="w-full py-2 px-3 text-sm dark:text-gray-300 glass-input" bind:value={TTS_MODEL} placeholder="CMU ARCTIC speaker embedding name" />
 					<datalist id="model-list"><option value="tts-1" /></datalist>
-					<div class="mt-1.5 text-xs text-gray-400 dark:text-gray-500">
+					<div class="mt-1.5 text-xs text-gray-500 dark:text-gray-500">
 						{$i18n.t(`Open WebUI uses SpeechT5 and CMU Arctic speaker embeddings.`)}
 						To learn more about SpeechT5, <a class="hover:underline dark:text-gray-200 text-gray-800" href="https://github.com/microsoft/SpeechT5" target="_blank">{$i18n.t(`click here`, { name: 'SpeechT5' })}.</a>
 						To see the available CMU Arctic speaker embeddings, <a class="hover:underline dark:text-gray-200 text-gray-800" href="https://huggingface.co/datasets/Matthijs/cmu-arctic-xvectors" target="_blank">{$i18n.t(`click here`)}.</a>
@@ -752,7 +752,7 @@
 				<HaloSelect bind:value={TTS_SPLIT_ON} options={Object.values(TTS_RESPONSE_SPLIT).map((split) => ({ value: split, label: $i18n.t(split.charAt(0).toUpperCase() + split.slice(1)) }))} className="w-fit" />
 			</div>
 		</div>
-		<div class="text-xs text-gray-400 dark:text-gray-500 pl-1">
+		<div class="text-xs text-gray-500 dark:text-gray-500 pl-1">
 			{$i18n.t("Control how message text is split for TTS requests. 'Punctuation' splits into sentences, 'paragraphs' splits into paragraphs, and 'none' keeps the message as a single string.")}
 		</div>
 			</div>

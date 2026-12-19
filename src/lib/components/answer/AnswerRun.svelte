@@ -641,7 +641,7 @@
 									<span class="ad-badge">{ACTION_LABEL[assistant.action] ?? assistant.action}</span>
 									{#if assistant.reverted}<span class="ad-badge !text-gray-500" style="--ad-tone: var(--tm-muted)">已撤销升级</span>{/if}
 									{#if assistant.baseName && assistant.action !== 'direct'}
-										<span class="text-2xs text-gray-400 dark:text-gray-500">底座 {assistant.baseName}</span>
+										<span class="text-2xs text-gray-500 dark:text-gray-500">底座 {assistant.baseName}</span>
 									{/if}
 								</div>
 								{#if assistant.description}
@@ -773,7 +773,7 @@
 									<div class="dc-skeleton w-2/3" />
 								</div>
 							{:else}
-								<p class="pt-1 text-sm text-gray-400 dark:text-gray-500">没有回答</p>
+								<p class="pt-1 text-sm text-gray-500 dark:text-gray-500">没有回答</p>
 							{/if}
 						</div>
 					</section>

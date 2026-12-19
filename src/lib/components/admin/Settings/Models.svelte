@@ -132,7 +132,7 @@
 			label: 'OpenAI 接口',
 			description: '管理通过 OpenAI 兼容接口连接的模型。',
 			badgeColor: 'bg-emerald-50 dark:bg-emerald-950/30',
-			iconColor: 'text-emerald-500 dark:text-emerald-400'
+			iconColor: 'text-emerald-600 dark:text-emerald-400'
 		},
 		gemini: {
 			label: 'Gemini 接口',
@@ -150,7 +150,7 @@
 			label: 'Anthropic 接口',
 			description: '管理通过 Anthropic 接口连接的模型。',
 			badgeColor: 'bg-orange-50 dark:bg-orange-950/30',
-			iconColor: 'text-orange-500 dark:text-orange-400'
+			iconColor: 'text-orange-600 dark:text-orange-400'
 		},
 		ollama: {
 			label: 'Ollama 接口',
@@ -162,7 +162,7 @@
 			label: '其他接口',
 			description: '管理未归类到上述接口的模型。',
 			badgeColor: 'bg-rose-50 dark:bg-rose-950/30',
-			iconColor: 'text-rose-500 dark:text-rose-400'
+			iconColor: 'text-rose-600 dark:text-rose-400'
 		}
 	};
 
@@ -1094,11 +1094,11 @@
 											<div class="halo-settings-title text-base font-semibold text-gray-800 dark:text-gray-100">
 												{$i18n.t(activeTabMeta.label)}
 											</div>
-											<span class="text-sm font-medium text-gray-400 dark:text-gray-500"
+											<span class="text-sm font-medium text-gray-500 dark:text-gray-500"
 												>{filteredModels.length}</span
 											>
 										</div>
-										<p class="halo-settings-desc mt-1 text-xs text-gray-400 dark:text-gray-500">
+										<p class="halo-settings-desc mt-1 text-xs text-gray-500 dark:text-gray-500">
 											{$i18n.t(activeTabMeta.description)}
 										</p>
 									</div>
@@ -1319,7 +1319,7 @@
 						>
 							<!-- Status -->
 							<div class="flex items-center gap-2.5">
-								<span class="text-2xs font-medium text-gray-400 dark:text-gray-500 w-14 shrink-0"
+								<span class="text-2xs font-medium text-gray-500 dark:text-gray-500 w-14 shrink-0"
 									>{$i18n.t('Status')}</span
 								>
 								<div class="flex flex-wrap gap-1">
@@ -1338,7 +1338,7 @@
 							</div>
 							<!-- Hidden -->
 							<div class="flex items-center gap-2.5">
-								<span class="text-2xs font-medium text-gray-400 dark:text-gray-500 w-14 shrink-0"
+								<span class="text-2xs font-medium text-gray-500 dark:text-gray-500 w-14 shrink-0"
 									>{$i18n.t('Hidden')}</span
 								>
 								<div class="flex flex-wrap gap-1">
@@ -1357,7 +1357,7 @@
 							</div>
 							<!-- Visibility -->
 							<div class="flex items-center gap-2.5">
-								<span class="text-2xs font-medium text-gray-400 dark:text-gray-500 w-14 shrink-0"
+								<span class="text-2xs font-medium text-gray-500 dark:text-gray-500 w-14 shrink-0"
 									>{$i18n.t('Visibility')}</span
 								>
 								<div class="flex flex-wrap gap-1">
@@ -1381,7 +1381,7 @@
 								<div
 									class="flex items-center justify-between pt-1.5 border-t border-gray-200/60 dark:border-gray-700/50"
 								>
-									<span class="text-2xs text-gray-400 dark:text-gray-500">
+									<span class="text-2xs text-gray-500 dark:text-gray-500">
 										{$i18n.t('Showing {{count}} of {{total}} models', {
 											count: filteredModels.length,
 											total: tabFilteredModels.length
@@ -1471,7 +1471,7 @@
 										>
 											<!-- Visibility section -->
 											<div
-												class="px-3 py-1 text-2xs font-semibold uppercase tracking-wider text-gray-400 dark:text-gray-500"
+												class="px-3 py-1 text-2xs font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-500"
 											>
 												{$i18n.t('Visibility')}
 											</div>
@@ -1500,7 +1500,7 @@
 
 											<!-- Access section -->
 											<div
-												class="px-3 py-1 text-2xs font-semibold uppercase tracking-wider text-gray-400 dark:text-gray-500"
+												class="px-3 py-1 text-2xs font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-500"
 											>
 												{$i18n.t('Access')}
 											</div>

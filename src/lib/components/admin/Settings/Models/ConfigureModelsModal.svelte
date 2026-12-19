@@ -126,7 +126,7 @@
 					<div class="text-sm font-semibold text-gray-800 dark:text-gray-100">
 						{$i18n.t('Model Order Settings')}
 					</div>
-					<div class="text-xs text-gray-400 dark:text-gray-500">
+					<div class="text-xs text-gray-500 dark:text-gray-500">
 						{$i18n.t('Model order controls how models are listed across the app.')}
 					</div>
 				</div>
@@ -175,7 +175,7 @@
 							</span>
 						{/if}
 					</button>
-					<span class="text-xs text-gray-400 dark:text-gray-500 tabular-nums">
+					<span class="text-xs text-gray-500 dark:text-gray-500 tabular-nums">
 						{modelIds.length} {$i18n.t('models')}
 					</span>
 				</div>

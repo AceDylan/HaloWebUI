@@ -92,7 +92,7 @@
 							<div class="halo-settings-title text-base font-semibold text-gray-800 dark:text-gray-100">
 								{$i18n.t('User-Agent (Outbound LLM Requests)')}
 							</div>
-							<p class="halo-settings-desc mt-1 text-xs text-gray-400 dark:text-gray-500">
+							<p class="halo-settings-desc mt-1 text-xs text-gray-500 dark:text-gray-500">
 								{$i18n.t(
 									'Override the User-Agent header sent to upstream providers, matched by model prefix. Leave a field empty to use the built-in default.'
 								)}
@@ -106,7 +106,7 @@
 						<div class="glass-item px-4 py-3">
 							<div class="mb-1 flex items-center gap-2">
 								<span class="text-sm font-medium">{field.label}</span>
-								<span class="text-xs text-gray-400 dark:text-gray-500">{field.hint}</span>
+								<span class="text-xs text-gray-500 dark:text-gray-500">{field.hint}</span>
 							</div>
 							<input
 								class="w-full px-3 py-1.5 text-sm dark:text-gray-300 glass-input"

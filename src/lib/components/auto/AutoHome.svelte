@@ -660,7 +660,7 @@
 					/>
 				</div>
 			</details>
-			{#if error}<p role="alert" class="mt-4 text-sm text-red-500">{error}</p>{/if}
+			{#if error}<p role="alert" class="mt-4 text-sm text-red-600 dark:text-red-500">{error}</p>{/if}
 			{#if active}<section
 					class="tm-card relative mt-5 p-5 {routePending(active) ? 'sc-row-live' : ''}"
 					aria-live="polite"
@@ -693,7 +693,7 @@
 					>
 						{active.reason || '正在理解你的目标，选择合适的处理方式…'}
 					</p>
-					{#if active.error}<p class="mt-2 text-sm text-red-500">{active.error}</p>{/if}
+					{#if active.error}<p class="mt-2 text-sm text-red-600 dark:text-red-500">{active.error}</p>{/if}
 					<div class="mt-4 flex flex-wrap items-center gap-2">
 						{#if active.href && active.target_status !== 'deleted'}<a
 								href={active.href}
@@ -809,8 +809,8 @@
 						>
 					</form>
 				</div>
-				{#if historyError}<p role="alert" class="mt-3 text-sm text-red-500">{historyError}</p>{/if}
-				{#if !items.length && !loading}<p class="mt-6 text-center text-sm text-gray-400">
+				{#if historyError}<p role="alert" class="mt-3 text-sm text-red-600 dark:text-red-500">{historyError}</p>{/if}
+				{#if !items.length && !loading}<p class="mt-6 text-center text-sm text-gray-500">
 						{historyQuery.q || historyQuery.mode
 							? '没有匹配的处理记录。'
 							: '提交第一个问题，处理记录会保存在这里。'}
@@ -854,7 +854,7 @@
 								>
 								<span
 									class="min-w-[3.75rem] shrink-0 text-right text-xs {isErr
-										? 'text-red-500'
+										? 'text-red-600 dark:text-red-500'
 										: live
 											? 'text-cyan-600 dark:text-cyan-300'
 											: 'text-gray-400'}">{routeStatus(row)}</span

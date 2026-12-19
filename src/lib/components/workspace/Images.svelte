@@ -3491,7 +3491,7 @@
 											style="background-color: {color.hex}"
 										/>
 										{#if color.role}<span class="truncate">{color.role}</span>{/if}
-										<span class="font-mono text-2xs text-gray-400 dark:text-gray-500">{color.hex}</span>
+										<span class="font-mono text-2xs text-gray-500 dark:text-gray-500">{color.hex}</span>
 									</li>
 								{/each}
 							</ul>
@@ -4423,7 +4423,7 @@
 											{template.config.prompt}
 										</div>
 									{:else}
-										<div class="mt-3 flex-1 text-xs italic text-gray-400">
+										<div class="mt-3 flex-1 text-xs italic text-gray-500">
 											{$i18n.t('No prompt')}
 										</div>
 									{/if}
@@ -4607,7 +4607,7 @@
 										>
 											<svg
 												class="size-4 {image.favorite
-													? 'text-yellow-500 fill-yellow-500'
+													? 'text-yellow-600 dark:text-yellow-500 fill-yellow-500'
 													: 'text-gray-400'}"
 												fill={image.favorite ? 'currentColor' : 'none'}
 												stroke="currentColor"

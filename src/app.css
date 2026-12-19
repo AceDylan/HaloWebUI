@@ -1248,18 +1248,19 @@ input[type='range']::-moz-range-thumb {
 }
 
 .tiptap p code {
-	color: #eb5757;
 	border-width: 0px;
 	padding: 3px 8px;
 	font-size: 0.8em;
 	font-weight: 600;
-	@apply rounded-md dark:bg-gray-800 bg-gray-100 mx-0.5;
+	/* red-700 / red-300: #eb5757 was 3.1:1 on gray-100 and 3.6:1 on gray-800. */
+	@apply rounded-md dark:bg-gray-800 bg-gray-100 mx-0.5 text-red-700 dark:text-red-300;
 }
 
-/* Code styling */
+/* Code styling (dark; the light palette below is scoped to html:not(.dark)) */
 .hljs-comment,
 .hljs-quote {
-	color: #616161;
+	/* #616161 was 2.0:1 on the gray-800 code background */
+	color: var(--color-gray-400);
 }
 
 .hljs-variable,
@@ -1311,69 +1312,69 @@ input[type='range']::-moz-range-thumb {
 /* =========================================
    HIGHLIGHT.JS LIGHT MODE OVERRIDE (VS Code Light Style)
    ========================================= */
-:not(.dark) .hljs {
+html:not(.dark) .hljs {
 	background: #f6f8fa;
 	color: #24292e;
 	line-height: 1.6;
 }
 
-:not(.dark) .hljs-comment,
-:not(.dark) .hljs-quote {
+html:not(.dark) .hljs-comment,
+html:not(.dark) .hljs-quote {
 	color: #6a737d;
 	font-style: italic;
 }
 
-:not(.dark) .hljs-keyword,
-:not(.dark) .hljs-selector-tag,
-:not(.dark) .hljs-deletion {
+html:not(.dark) .hljs-keyword,
+html:not(.dark) .hljs-selector-tag,
+html:not(.dark) .hljs-deletion {
 	color: #0070c1;
 }
 
-:not(.dark) .hljs-string,
-:not(.dark) .hljs-doctag,
-:not(.dark) .hljs-regexp,
-:not(.dark) .hljs-addition {
+html:not(.dark) .hljs-string,
+html:not(.dark) .hljs-doctag,
+html:not(.dark) .hljs-regexp,
+html:not(.dark) .hljs-addition {
 	color: #a31515;
 }
 
-:not(.dark) .hljs-number,
-:not(.dark) .hljs-literal,
-:not(.dark) .hljs-built_in,
-:not(.dark) .hljs-type {
+html:not(.dark) .hljs-number,
+html:not(.dark) .hljs-literal,
+html:not(.dark) .hljs-built_in,
+html:not(.dark) .hljs-type {
 	color: #098658;
 }
 
-:not(.dark) .hljs-function .hljs-title,
-:not(.dark) .hljs-title.function_,
-:not(.dark) .hljs-attr,
-:not(.dark) .hljs-attribute {
+html:not(.dark) .hljs-function .hljs-title,
+html:not(.dark) .hljs-title.function_,
+html:not(.dark) .hljs-attr,
+html:not(.dark) .hljs-attribute {
 	color: #795e26;
 }
 
-:not(.dark) .hljs-variable,
-:not(.dark) .hljs-template-variable,
-:not(.dark) .hljs-property {
+html:not(.dark) .hljs-variable,
+html:not(.dark) .hljs-template-variable,
+html:not(.dark) .hljs-property {
 	color: #001080;
 }
 
-:not(.dark) .hljs-class .hljs-title,
-:not(.dark) .hljs-title.class_ {
+html:not(.dark) .hljs-class .hljs-title,
+html:not(.dark) .hljs-title.class_ {
 	color: #267f99;
 }
 
-:not(.dark) .hljs-tag,
-:not(.dark) .hljs-name {
+html:not(.dark) .hljs-tag,
+html:not(.dark) .hljs-name {
 	color: #800000;
 }
 
-:not(.dark) .hljs-meta,
-:not(.dark) .hljs-symbol {
+html:not(.dark) .hljs-meta,
+html:not(.dark) .hljs-symbol {
 	color: #af00db;
 }
 
-:not(.dark) .hljs-section,
-:not(.dark) .hljs-selector-id,
-:not(.dark) .hljs-selector-class {
+html:not(.dark) .hljs-section,
+html:not(.dark) .hljs-selector-id,
+html:not(.dark) .hljs-selector-class {
 	color: #800000;
 	font-weight: bold;
 }

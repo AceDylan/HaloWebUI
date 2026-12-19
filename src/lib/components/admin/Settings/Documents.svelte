@@ -70,7 +70,7 @@
 			label: tr('危险区域', 'Danger Zone'),
 			description: tr('清空向量存储、重建知识库索引。', 'Reset vector storage and rebuild knowledge indexes.'),
 			badgeColor: 'bg-red-50 dark:bg-red-950/30',
-			iconColor: 'text-red-500 dark:text-red-400'
+			iconColor: 'text-red-600 dark:text-red-400'
 		}
 	};
 
@@ -1263,7 +1263,7 @@
 											/>
 										{/if}
 									</div>
-									<p class="halo-settings-desc mt-1 text-xs text-gray-400 dark:text-gray-500">
+									<p class="halo-settings-desc mt-1 text-xs text-gray-500 dark:text-gray-500">
 										{$i18n.t(activeTabMeta.description)}
 									</p>
 								</div>
@@ -1361,7 +1361,7 @@
 								{/if}
 							</div>
 							{#if RAGConfig.FILE_PROCESSING_DEFAULT_MODE !== 'retrieval'}
-								<div class="mt-1 text-xs text-gray-400 dark:text-gray-500" data-retrieval-tabs-hint>
+								<div class="mt-1 text-xs text-gray-500 dark:text-gray-500" data-retrieval-tabs-hint>
 									{tr(
 										'选「检索模式」后会出现「嵌入模型」和「检索设置」两个标签。',
 										'Choose Retrieval Mode to show the Embedding Models and Retrieval Settings tabs.'
@@ -1388,7 +1388,7 @@
 							</div>
 							<div class="mt-3 grid grid-cols-1 gap-3 md:grid-cols-2">
 								<div class="rounded-2xl border border-gray-200/70 bg-white/60 px-4 py-3 dark:border-gray-700/70 dark:bg-gray-900/40">
-									<div class="text-2xs font-medium uppercase tracking-wide text-gray-400 dark:text-gray-500">
+									<div class="text-2xs font-medium uppercase tracking-wide text-gray-500 dark:text-gray-500">
 										{tr('接入要求', 'Requirements')}
 									</div>
 									<div class="mt-1 text-sm text-gray-700 dark:text-gray-200">
@@ -1396,7 +1396,7 @@
 									</div>
 								</div>
 								<div class="rounded-2xl border border-gray-200/70 bg-white/60 px-4 py-3 dark:border-gray-700/70 dark:bg-gray-900/40">
-									<div class="text-2xs font-medium uppercase tracking-wide text-gray-400 dark:text-gray-500">
+									<div class="text-2xs font-medium uppercase tracking-wide text-gray-500 dark:text-gray-500">
 										{tr('能力与限制', 'Capabilities and Limits')}
 									</div>
 									<div class="mt-1 text-sm text-gray-700 dark:text-gray-200">
@@ -1450,7 +1450,7 @@
 												bind:value={RAGConfig.EXTERNAL_DOCUMENT_LOADER_URL}
 												placeholder={tr('填写外部文档解析接口完整 URL', 'Enter the full external document parsing URL')}
 											/>
-											<div class="mt-1 text-xs text-gray-400 dark:text-gray-500">
+											<div class="mt-1 text-xs text-gray-500 dark:text-gray-500">
 												{tr(
 													'这里填写完整请求 URL。该接口需兼容外部文档解析协议：接收 `PUT` 文件二进制并返回 `Document JSON`，不适用于 `/v1/chat/completions` 这类聊天补全接口。',
 													'Enter the full request URL here. The endpoint must follow the external document parsing protocol: accept file binaries via PUT and return Document JSON. It is not a /v1/chat/completions endpoint.'
@@ -1722,7 +1722,7 @@
 													{tr('OCR 接口地址', 'OCR Endpoint URL')}
 												</div>
 												<input class="glass-input w-full px-3 py-2 text-sm dark:text-gray-300" placeholder="https://your-service.aistudio-hub.baidu.com/ocr" bind:value={RAGConfig.DOCUMENT_PROVIDER_CONFIGS.paddleocr.server_url} />
-												<div class="mt-1 text-xs text-gray-400 dark:text-gray-500">
+												<div class="mt-1 text-xs text-gray-500 dark:text-gray-500">
 													{tr(
 														'优先填写第三方 PaddleOCR OCR 完整接口地址。按官方文档，常见云端地址形态为 `https://你的服务名.aistudio-hub.baidu.com/ocr`；自建服务常见为 `http://127.0.0.1:8080/ocr`。',
 														'Prefer a full third-party PaddleOCR endpoint URL. Typical cloud URLs follow https://your-service.aistudio-hub.baidu.com/ocr, while self-hosted services often look like http://127.0.0.1:8080/ocr.'
@@ -1737,7 +1737,7 @@
 													placeholder={tr('第三方服务通常需要；留空表示不使用鉴权', 'Usually required by third-party services; leave empty to disable authentication')}
 													bind:value={RAGConfig.DOCUMENT_PROVIDER_CONFIGS.paddleocr.api_key}
 												/>
-												<div class="mt-1 text-xs text-gray-400 dark:text-gray-500">
+												<div class="mt-1 text-xs text-gray-500 dark:text-gray-500">
 													{tr(
 														'若填写裸令牌，系统默认按官方常见格式发送 `Authorization: token &lt;TOKEN&gt;`；如服务商要求其他前缀，可直接填写完整值，例如 `Bearer xxx`。',
 														'If you provide a raw token, the system sends it as Authorization: token <TOKEN> by default. If your provider requires another prefix, enter the full value directly, for example Bearer xxx.'
@@ -1903,7 +1903,7 @@
 							<div class="mb-1 text-xs font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400">
 								{tr('RAG 提示词', 'RAG Prompt')}
 							</div>
-							<div class="mb-3 text-xs text-gray-400 dark:text-gray-500">
+							<div class="mb-3 text-xs text-gray-500 dark:text-gray-500">
 								{tr(
 									'文件内容或搜索结果交给模型时套用，三种文件处理模式都会用到。',
 									'Wraps file content and search results for the model in every file processing mode.'
@@ -2161,7 +2161,7 @@
 								</div>
 							{/if}
 
-							<div class="mt-2 text-xs text-gray-400 dark:text-gray-500">
+							<div class="mt-2 text-xs text-gray-500 dark:text-gray-500">
 								{tr(
 									'更换嵌入模型后，通常需要重新导入或重建全部文档索引。',
 									'After changing the embedding model, you typically need to re-import documents or rebuild the full index.'
@@ -2183,7 +2183,7 @@
 												step="1"
 											/>
 										</div>
-										<div class="text-xs text-gray-400 dark:text-gray-500">
+										<div class="text-xs text-gray-500 dark:text-gray-500">
 											{tr(
 												'不同嵌入服务商对单次请求可打包的文本条数有不同上限。若上传文件时收到 "Request Entity Too Large" 或 "batch size exceeds maximum" 类错误，请将此值改小后重试。常见安全起点为 16–32。',
 												'Different embedding providers have different per-request limits on the number of texts. If uploads fail with "Request Entity Too Large" or "batch size exceeds maximum", lower this value and retry. A common safe starting point is 16–32.'
@@ -2194,7 +2194,7 @@
 												<div class="text-xs font-medium text-gray-500 dark:text-gray-400">
 													{tr('异步嵌入处理', 'Asynchronous Embedding Processing')}
 												</div>
-												<div class="mt-1 text-xs text-gray-400 dark:text-gray-500">
+												<div class="mt-1 text-xs text-gray-500 dark:text-gray-500">
 													{tr(
 														'并发执行嵌入批处理以加速文档处理，如遇速率限制可关闭。',
 														'Run embedding batches concurrently to speed up document processing; disable it if you hit rate limits.'
@@ -2208,7 +2208,7 @@
 												<div class="text-xs font-medium text-gray-500 dark:text-gray-400">
 													{tr('嵌入并发请求数', 'Concurrent Embedding Requests')}
 												</div>
-												<div class="mt-1 text-xs text-gray-400 dark:text-gray-500">
+												<div class="mt-1 text-xs text-gray-500 dark:text-gray-500">
 													{tr(
 														'限制并发嵌入请求数，`0` 表示不限制。',
 														'Limit concurrent embedding requests; `0` means no limit.'
@@ -2420,7 +2420,7 @@
 													</div>
 													{#if isBm25WeightCustom}
 														<div class="space-y-2">
-															<div class="flex items-center justify-between text-xs text-gray-400">
+															<div class="flex items-center justify-between text-xs text-gray-500">
 																<span>{tr('语义', 'Semantic')}</span>
 																<span>{RAGConfig.RAG_HYBRID_SEARCH_BM25_WEIGHT ?? 0.5}</span>
 																<span>{tr('词法', 'Lexical')}</span>
@@ -2443,7 +2443,7 @@
 															/>
 														</div>
 													{/if}
-													<div class="mt-1 text-xs text-gray-400 dark:text-gray-500">
+													<div class="mt-1 text-xs text-gray-500 dark:text-gray-500">
 														{$i18n.t(
 															'Balance between keyword (BM25) and semantic (vector) search. 0 = pure vector, 1 = pure keyword.'
 													)}
@@ -2464,7 +2464,7 @@
 													min="0.0"
 													title={tr('分数范围为 0.0 到 1.0。', 'Score ranges from 0.0 to 1.0.')}
 												/>
-												<div class="mt-1 text-xs text-gray-400 dark:text-gray-500">
+												<div class="mt-1 text-xs text-gray-500 dark:text-gray-500">
 													{tr(
 														'设置后，仅返回分数大于或等于该阈值的结果。',
 														'When set, only results with a score greater than or equal to this threshold are returned.'

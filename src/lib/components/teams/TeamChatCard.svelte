@@ -531,7 +531,7 @@
 							{/if}
 						</span>
 						{#if deploy.sha}
-							<span class="font-mono text-2xs text-gray-400">{deploy.sha.slice(0, 8)}</span>
+							<span class="font-mono text-2xs text-gray-500">{deploy.sha.slice(0, 8)}</span>
 						{/if}
 						{#if deploy.ci_url}
 							<a

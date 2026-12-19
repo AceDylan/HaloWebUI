@@ -23,7 +23,7 @@
 		},
 		TIP: {
 			border: 'border-emerald-500',
-			text: 'text-emerald-500',
+			text: 'text-emerald-600 dark:text-emerald-500',
 			icon: LightBlub
 		},
 		IMPORTANT: {
@@ -33,12 +33,12 @@
 		},
 		WARNING: {
 			border: 'border-yellow-500',
-			text: 'text-yellow-500',
+			text: 'text-yellow-600 dark:text-yellow-500',
 			icon: ArrowRightCircle
 		},
 		CAUTION: {
 			border: 'border-rose-500',
-			text: 'text-rose-500',
+			text: 'text-rose-600 dark:text-rose-500',
 			icon: Bolt
 		}
 	};

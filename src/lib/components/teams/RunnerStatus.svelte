@@ -90,7 +90,7 @@
 		<div class="flex flex-col gap-2 px-4 pb-3.5 pt-3" aria-label="引擎家族顺序">
 			{#each familyGroups as group (group.key)}
 				<div class="flex flex-wrap items-center gap-y-1.5">
-					<span class="mr-2 w-14 shrink-0 text-2xs font-medium text-gray-400">{group.label}</span>
+					<span class="mr-2 w-14 shrink-0 text-2xs font-medium text-gray-500">{group.label}</span>
 					<ol class="flex flex-wrap items-center gap-y-1.5">
 						{#each group.items as r, index (r.name)}
 							<li class="flex items-center">
@@ -108,7 +108,7 @@
 								>
 									<span
 										class="size-1.5 shrink-0 rounded-full {dot(r)} {r.available
-											? 'tm-pulse-dot text-emerald-500'
+											? 'tm-pulse-dot text-emerald-600 dark:text-emerald-500'
 											: ''}"
 										aria-hidden="true"
 									/>
@@ -132,7 +132,7 @@
 				{@const r = runners.find((x) => x.name === name)}
 				{#if r}
 					{#if index === chain.length}
-						<li class="ml-3 mr-1.5 text-2xs text-gray-400" aria-hidden="true">官方账号 · 不进兜底链</li>
+						<li class="ml-3 mr-1.5 text-2xs text-gray-500" aria-hidden="true">官方账号 · 不进兜底链</li>
 					{/if}
 					<li class="flex items-center">
 						<button
@@ -149,7 +149,7 @@
 						>
 							<span
 								class="size-1.5 shrink-0 rounded-full {dot(r)} {r.available
-									? 'tm-pulse-dot text-emerald-500'
+									? 'tm-pulse-dot text-emerald-600 dark:text-emerald-500'
 									: ''}"
 								aria-hidden="true"
 							/>

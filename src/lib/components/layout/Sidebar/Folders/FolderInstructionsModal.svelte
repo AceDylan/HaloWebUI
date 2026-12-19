@@ -165,7 +165,7 @@
 							'e.g. This is HaloWebUI development. Frontend Svelte 4 + Tailwind, backend FastAPI. Name file paths and match the existing code style.'
 						)}
 					></textarea>
-					<div class="mt-1 flex items-center justify-between text-2xs text-gray-400 tabular-nums">
+					<div class="mt-1 flex items-center justify-between text-2xs text-gray-500 tabular-nums">
 						<span>{tr('留空保存即清除', 'Save empty to clear')}</span>
 						<span>{text.length.toLocaleString()} / {MAX_CHARS.toLocaleString()}</span>
 					</div>

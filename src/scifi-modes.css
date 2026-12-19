@@ -29,13 +29,13 @@
 
 html.halo-scifi {
 	--sf-ease: cubic-bezier(0.22, 1, 0.36, 1);
-	--sf-corner: rgb(8 145 178 / 0.5);
-	--sf-spot-on: rgb(8 145 178 / 0.07);
+	--sf-corner: rgb(var(--halo-cyan-deep-rgb) / 0.5);
+	--sf-spot-on: rgb(var(--halo-cyan-deep-rgb) / 0.07);
 	--sf-fill: #f8fafe;
 }
 html.halo-scifi.dark {
-	--sf-corner: rgb(94 231 255 / 0.6);
-	--sf-spot-on: rgb(94 231 255 / 0.085);
+	--sf-corner: rgb(var(--halo-cyan-neon-rgb) / 0.6);
+	--sf-spot-on: rgb(var(--halo-cyan-neon-rgb) / 0.085);
 	--sf-fill: #060812;
 }
 
@@ -116,7 +116,7 @@ html.halo-scifi .halo-mode-hero::after {
 	background: linear-gradient(
 			to bottom,
 			transparent,
-			rgb(94 231 255 / 0.07) 92%,
+			rgb(var(--halo-cyan-neon-rgb) / 0.07) 92%,
 			var(--scifi-cyan) 98.5%,
 			transparent
 		)
@@ -156,11 +156,11 @@ html.halo-scifi .halo-mode-hero::after {
 }
 html.halo-scifi .halo-mode-nav {
 	background: linear-gradient(to bottom, rgb(248 250 254 / 0.86), rgb(248 250 254 / 0.56));
-	border-bottom: 1px solid rgb(8 145 178 / 0.08);
+	border-bottom: 1px solid rgb(var(--halo-cyan-deep-rgb) / 0.08);
 }
 html.halo-scifi.dark .halo-mode-nav {
 	background: linear-gradient(to bottom, rgb(6 8 18 / 0.84), rgb(6 8 18 / 0.52));
-	border-bottom: 1px solid rgb(94 231 255 / 0.08);
+	border-bottom: 1px solid rgb(var(--halo-cyan-neon-rgb) / 0.08);
 }
 
 /* unified workbench search pill */
@@ -182,13 +182,13 @@ html.halo-scifi.dark .halo-mode-nav {
 	box-shadow: 0 0 0 3px hsl(var(--tm-accent, 227 92% 57%) / 0.12);
 }
 html.halo-scifi.dark .halo-wb-search {
-	border-color: rgb(94 231 255 / 0.14);
+	border-color: rgb(var(--halo-cyan-neon-rgb) / 0.14);
 	background: rgb(9 13 28 / 0.68);
 }
 html.halo-scifi.dark .halo-wb-search:focus-within {
-	border-color: rgb(94 231 255 / 0.52);
+	border-color: rgb(var(--halo-cyan-neon-rgb) / 0.52);
 	box-shadow:
-		0 0 0 3px rgb(94 231 255 / 0.12),
+		0 0 0 3px rgb(var(--halo-cyan-neon-rgb) / 0.12),
 		0 0 20px -6px var(--scifi-glow);
 }
 
@@ -247,10 +247,10 @@ html.halo-scifi.dark .halo-wb-search:focus-within {
 	color: #fff;
 }
 html.halo-scifi .halo-wb-opt {
-	border-color: rgb(8 145 178 / 0.16);
+	border-color: rgb(var(--halo-cyan-deep-rgb) / 0.16);
 }
 html.halo-scifi .halo-wb-opt:hover:not(:disabled) {
-	border-color: rgb(8 145 178 / 0.42);
+	border-color: rgb(var(--halo-cyan-deep-rgb) / 0.42);
 }
 html.halo-scifi .halo-wb-opt[aria-pressed='true'],
 html.halo-scifi .halo-wb-opt[aria-checked='true'] {
@@ -260,11 +260,11 @@ html.halo-scifi .halo-wb-opt[aria-checked='true'] {
 		0 0 14px -5px hsl(var(--sc-hue, 189 100% 42%) / 0.6);
 }
 html.halo-scifi.dark .halo-wb-opt {
-	border-color: rgb(94 231 255 / 0.13);
+	border-color: rgb(var(--halo-cyan-neon-rgb) / 0.13);
 	background: rgb(9 13 28 / 0.62);
 }
 html.halo-scifi.dark .halo-wb-opt:hover:not(:disabled) {
-	border-color: rgb(94 231 255 / 0.36);
+	border-color: rgb(var(--halo-cyan-neon-rgb) / 0.36);
 	color: #e0fbff;
 }
 html.halo-scifi.dark .halo-wb-opt[aria-pressed='true'],
@@ -425,7 +425,7 @@ html.halo-scifi.dark .halo-wb-opt[aria-checked='true'] {
 }
 @keyframes sf-node {
 	40% {
-		fill: rgb(94 231 255 / 0.28);
+		fill: rgb(var(--halo-cyan-neon-rgb) / 0.28);
 		stroke-width: 1.8;
 		filter: drop-shadow(0 0 6px var(--scifi-cyan));
 	}
@@ -594,11 +594,11 @@ html.halo-scifi :is([data-auto-row], [data-discuss-row], [data-answer-row], [dat
 		0 14px 40px -18px hsl(var(--tm-accent) / 0.45);
 }
 html.halo-scifi.dark [data-halo-mode] .glass-item {
-	border-color: rgb(94 231 255 / 0.1);
+	border-color: rgb(var(--halo-cyan-neon-rgb) / 0.1);
 	background-color: rgb(9 13 28 / 0.62);
 }
 html.halo-scifi:not(.dark) [data-halo-mode] .glass-item {
-	border-color: rgb(8 145 178 / 0.14);
+	border-color: rgb(var(--halo-cyan-deep-rgb) / 0.14);
 	background-color: rgb(255 255 255 / 0.72);
 }
 
@@ -632,14 +632,14 @@ html.halo-scifi [data-teams-ui] .pill-on {
 }
 html.halo-scifi.dark [data-answer-ui] .ad-lib-chip {
 	background: rgb(9 13 28 / 0.65);
-	border-color: rgb(94 231 255 / 0.12);
+	border-color: rgb(var(--halo-cyan-neon-rgb) / 0.12);
 }
 html.halo-scifi.dark [data-answer-ui] .ad-lib-chip:hover {
-	border-color: rgb(94 231 255 / 0.36);
+	border-color: rgb(var(--halo-cyan-neon-rgb) / 0.36);
 }
 html.halo-scifi.dark [data-answer-ui] .ad-lib-chip[aria-pressed='true'] {
-	background: linear-gradient(to top, rgb(94 231 255 / 0.18), rgb(94 231 255 / 0.04));
-	border-color: rgb(94 231 255 / 0.6);
+	background: linear-gradient(to top, rgb(var(--halo-cyan-neon-rgb) / 0.18), rgb(var(--halo-cyan-neon-rgb) / 0.04));
+	border-color: rgb(var(--halo-cyan-neon-rgb) / 0.6);
 }
 
 /* ------------------------------------------------------------------ the energy button
@@ -650,20 +650,20 @@ html.halo-scifi :is([data-teams-ui] .tm-btn-primary, .workspace-primary-button, 
 	overflow: hidden;
 	isolation: isolate;
 	color: #fff;
-	background: linear-gradient(100deg, #0891b2, #4f46e5 55%, #7c3aed);
+	background: linear-gradient(100deg, rgb(var(--halo-cyan-deep-rgb)), #4f46e5 55%, #7c3aed);
 	box-shadow:
 		inset 0 1px 0 rgb(255 255 255 / 0.25),
-		0 0 0 1px rgb(8 145 178 / 0.35),
+		0 0 0 1px rgb(var(--halo-cyan-deep-rgb) / 0.35),
 		0 8px 26px -10px rgb(79 70 229 / 0.65);
 	text-shadow: 0 1px 0 rgb(0 0 0 / 0.15);
 }
 html.halo-scifi.dark :is([data-teams-ui] .tm-btn-primary, .workspace-primary-button, .halo-button--primary, .halo-auth .halo-btn-primary) {
 	color: #03111a;
-	background: linear-gradient(100deg, #5ee7ff, #8ea2ff 55%, #c18bff);
+	background: linear-gradient(100deg, rgb(var(--halo-cyan-neon-rgb)), #8ea2ff 55%, #c18bff);
 	box-shadow:
 		inset 0 1px 0 rgb(255 255 255 / 0.55),
-		0 0 0 1px rgb(94 231 255 / 0.45),
-		0 0 28px -6px rgb(94 231 255 / 0.55);
+		0 0 0 1px rgb(var(--halo-cyan-neon-rgb) / 0.45),
+		0 0 28px -6px rgb(var(--halo-cyan-neon-rgb) / 0.55);
 	text-shadow: none;
 }
 html.halo-scifi :is([data-teams-ui] .tm-btn-primary, .workspace-primary-button, .halo-button--primary, .halo-auth .halo-btn-primary)::after {
@@ -809,25 +809,25 @@ html.halo-scifi [data-completed-banner] {
 /* 生图: the render chamber, its slots and their develop-once are the starcore console's
    (src/lib/components/starcore: RenderSlot / RenderBay, starcore.css), shared with image replies */
 html.halo-scifi [data-halo-mode] .glass-item.group:hover {
-	border-color: rgb(94 231 255 / 0.45);
+	border-color: rgb(var(--halo-cyan-neon-rgb) / 0.45);
 	box-shadow:
-		0 0 0 1px rgb(94 231 255 / 0.18),
+		0 0 0 1px rgb(var(--halo-cyan-neon-rgb) / 0.18),
 		0 16px 44px -18px var(--scifi-glow);
 }
 
 /* nothing yet: an empty viewfinder with the lens waiting */
 html.halo-scifi [data-image-studio-results] .workspace-empty-state {
 	border-color: var(--scifi-line);
-	background: radial-gradient(60% 70% at 50% 30%, rgb(94 231 255 / 0.06), transparent 70%);
+	background: radial-gradient(60% 70% at 50% 30%, rgb(var(--halo-cyan-neon-rgb) / 0.06), transparent 70%);
 }
 html.halo-scifi [data-image-studio-results] .workspace-empty-state > div:first-child {
 	position: relative;
 	border-radius: 9999px;
 	color: var(--scifi-cyan);
-	background: rgb(94 231 255 / 0.06);
+	background: rgb(var(--halo-cyan-neon-rgb) / 0.06);
 	box-shadow:
 		0 0 0 1px var(--scifi-line),
-		0 0 0 10px rgb(94 231 255 / 0.03),
+		0 0 0 10px rgb(var(--halo-cyan-neon-rgb) / 0.03),
 		0 0 0 11px var(--scifi-line),
 		0 0 40px -6px var(--scifi-glow);
 }
@@ -867,7 +867,7 @@ html.halo-scifi [data-teams-ui] {
 	--tm-workbench-canvas: #eff8fc;
 	--tm-workbench-card: rgb(251 254 255 / 0.94);
 	--tm-workbench-pill: #f9fdff;
-	--tm-workbench-grid: rgb(8 145 178 / 0.26);
+	--tm-workbench-grid: rgb(var(--halo-cyan-deep-rgb) / 0.26);
 	--tm-workbench-glow: rgb(65 184 212 / 0.15);
 	--tm-workbench-glass: rgb(244 251 255 / 0.82);
 }

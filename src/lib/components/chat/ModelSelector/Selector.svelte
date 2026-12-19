@@ -1173,7 +1173,7 @@
 										? $i18n.t('Clear Default Model')
 										: $i18n.t('Set as default')}
 									class="p-1.5 rounded-lg {defaultModelId === item.value
-										? 'text-amber-500 dark:text-amber-400 bg-amber-50/90 dark:bg-amber-900/20'
+										? 'text-amber-600 dark:text-amber-400 bg-amber-50/90 dark:bg-amber-900/20'
 										: 'opacity-0 group-hover/item:opacity-100 halo-touch-reveal text-gray-400 hover:text-amber-500 dark:hover:text-amber-300 hover:bg-amber-50/80 dark:hover:bg-amber-900/15'} cursor-pointer transition-colors duration-150"
 									on:click|stopPropagation={async () => {
 										selectedModelIdx = index;
@@ -1223,7 +1223,7 @@
 									aria-label="勾选 {item.label}，和其他模型一起讨论"
 									title={ticked ? '已勾选：再勾一个模型就去讨论台' : '勾选多个模型，到讨论台一起讨论'}
 									class="ml-0.5 grid size-[18px] place-items-center rounded-md border transition-colors duration-150 {ticked
-										? 'border-blue-500 bg-blue-500 text-white dark:border-blue-400 dark:bg-blue-500'
+										? 'border-blue-600 bg-blue-600 text-white dark:border-blue-400 dark:bg-blue-600'
 										: 'border-gray-300 text-transparent hover:border-blue-400 dark:border-gray-600 dark:hover:border-blue-400'}"
 									data-halo-model-pick={item.value}
 									on:click|stopPropagation={() => togglePick(item)}

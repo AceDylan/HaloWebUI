@@ -225,7 +225,7 @@
 						<div class="font-semibold text-sm truncate">{item.name}</div>
 						<div class="text-xs text-gray-500 truncate">{item.description}</div>
 					</div>
-					<div class="text-xs text-gray-400 shrink-0">
+					<div class="text-xs text-gray-500 shrink-0">
 						{dayjs(item.updated_at * 1000).fromNow()}
 					</div>
 					<div class="shrink-0">

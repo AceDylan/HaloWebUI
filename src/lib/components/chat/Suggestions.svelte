@@ -63,7 +63,7 @@
 </script>
 
 <div
-	class="mb-1 flex min-h-4 gap-1 text-xs font-medium items-center text-gray-400 dark:text-gray-500"
+	class="mb-1 flex min-h-4 gap-1 text-xs font-medium items-center text-gray-500 dark:text-gray-500"
 >
 	{#if filteredPrompts.length > 0}
 		<Bolt />

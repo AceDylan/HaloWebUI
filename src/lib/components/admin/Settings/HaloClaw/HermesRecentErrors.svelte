@@ -50,7 +50,7 @@
 		>
 			<span>最近报错</span>
 			{#if entries?.length}
-				<span class="text-xs font-normal text-gray-400">{entries.length} 条</span>
+				<span class="text-xs font-normal text-gray-500">{entries.length} 条</span>
 			{/if}
 			<ChevronDown
 				className="size-4 text-gray-400 transition-transform {open ? 'rotate-180' : ''}"

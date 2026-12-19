@@ -845,7 +845,7 @@
 			<div class="flex items-center justify-center py-10"><Spinner /></div>
 		{:else if loadError || !snap || !draft}
 			<section class="glass-section p-5" data-hermes-routing-error>
-				<p class="text-xs text-rose-500">读取失败：{loadError}</p>
+				<p class="text-xs text-rose-600 dark:text-rose-500">读取失败：{loadError}</p>
 				<button type="button" class="halo-wb-opt mt-3" on:click={() => load()}>重试</button>
 			</section>
 		{:else}

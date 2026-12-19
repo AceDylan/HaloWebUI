@@ -367,7 +367,7 @@
 							<div class="halo-settings-title text-base font-semibold text-gray-800 dark:text-gray-100">
 								{$i18n.t('HaloClaw')}
 							</div>
-							<p class="halo-settings-desc mt-1 text-xs text-gray-400 dark:text-gray-500">
+							<p class="halo-settings-desc mt-1 text-xs text-gray-500 dark:text-gray-500">
 								{$i18n.t(
 									'Chat-platform gateways (Telegram and others) and their defaults. The default reasoning effort here is also the one Hermes uses everywhere: the web, Telegram and the API.'
 								)}
@@ -400,7 +400,7 @@
 										xmlns="http://www.w3.org/2000/svg"
 										viewBox="0 0 24 24"
 										fill="currentColor"
-										class="size-[18px] text-amber-500 dark:text-amber-400"
+										class="size-[18px] text-amber-600 dark:text-amber-400"
 									>
 										<path
 											fill-rule="evenodd"
@@ -575,7 +575,7 @@
 								<div class="text-base font-semibold text-gray-800 dark:text-gray-100">
 									{$i18n.t('Gateways')}
 									{#if gateways.length > 0}
-										<span class="text-sm text-gray-400 ml-1">({gateways.length})</span>
+										<span class="text-sm text-gray-500 ml-1">({gateways.length})</span>
 									{/if}
 								</div>
 							</div>
@@ -633,7 +633,7 @@
 													<span>{platformIcons[gw.platform] || ''}</span>
 													{gw.name}
 												</div>
-												<div class="text-xs text-gray-400">
+												<div class="text-xs text-gray-500">
 													{platformLabels[gw.platform] || gw.platform}
 													{#if gw.default_model_id}
 														&middot; {formatModelLabel(gw.default_model_id)}

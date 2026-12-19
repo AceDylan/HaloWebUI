@@ -1596,7 +1596,7 @@
 						</div>
 						{#if hasCustomParams}
 							<button
-								class="shrink-0 text-2xs text-gray-400 hover:text-gray-600 dark:text-gray-500 dark:hover:text-gray-300 transition-colors duration-200"
+								class="shrink-0 text-2xs text-gray-500 hover:text-gray-600 dark:text-gray-500 dark:hover:text-gray-300 transition-colors duration-200"
 								type="button"
 								on:click={clearCustomParams}
 							>

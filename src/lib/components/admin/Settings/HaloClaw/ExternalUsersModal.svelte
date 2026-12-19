@@ -117,7 +117,7 @@
 		<HaloDialogHeader onClose={() => (show = false)}>
 			{$i18n.t('External Users')}
 				{#if gateway}
-					<span class="text-sm text-gray-400 ml-1">— {gateway.name}</span>
+					<span class="text-sm text-gray-500 ml-1">— {gateway.name}</span>
 				{/if}
 		</HaloDialogHeader>
 
@@ -144,7 +144,7 @@
 								<div class="text-sm font-medium truncate">
 									{user.platform_display_name || user.platform_username || user.platform_user_id}
 								</div>
-								<div class="text-xs text-gray-400 flex items-center gap-2">
+								<div class="text-xs text-gray-500 flex items-center gap-2">
 									<span>ID: {user.platform_user_id}</span>
 									{#if user.is_blocked}
 										<span class="text-red-400">{$i18n.t('Blocked')}</span>

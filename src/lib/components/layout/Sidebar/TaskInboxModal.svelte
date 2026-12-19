@@ -469,7 +469,7 @@
 			>
 				<span>进行中</span>
 				{#if runningItems.length > 0}
-					<span class="rounded-full bg-blue-500 px-1.5 py-0.2 text-2xs font-semibold text-white"
+					<span class="rounded-full bg-blue-600 px-1.5 py-0.2 text-2xs font-semibold text-white"
 						>{runningItems.length}</span
 					>
 				{/if}
@@ -656,7 +656,7 @@
 									{/if}
 								</div>
 
-								<span class="mt-0.5 shrink-0 text-xs text-gray-400 dark:text-gray-500">
+								<span class="mt-0.5 shrink-0 text-xs text-gray-500 dark:text-gray-500">
 									{#if importingId === item.id}
 										<Spinner className="size-3.5" />
 									{:else if item.session_id && !item.imported && item.kind === 'session'}
@@ -684,7 +684,7 @@
 											{pendingAction === 'stop' && removingId === item.id ? '停止中…' : armedAction === actionKey(item, 'stop') ? '确认停止' : uncertainIds.has(actionKey(item, 'stop')) ? '重试停止' : '停止'}
 										</button>
 									{:else if item.bucket === 'running' && !item.stop_ref && ['chat', 'hermes', 'answer', 'discuss', 'video'].includes(item.kind)}
-										<span class="px-2 py-1 text-2xs text-gray-400">打开任务后再停止</span>
+										<span class="px-2 py-1 text-2xs text-gray-500">打开任务后再停止</span>
 									{/if}
 									<button type="button" data-halo-task-inbox-hide={item.id}
 										aria-label={`仅隐藏 ${item.title}`}
@@ -712,7 +712,7 @@
 					>
 				</div>
 			{:else if showHistory && inbox?.ended_window_full}
-				<p class="py-3 text-center text-2xs text-gray-400 dark:text-gray-500">已达本次查询上限，更早记录可到对应工作台或会话查看。</p>
+				<p class="py-3 text-center text-2xs text-gray-500 dark:text-gray-500">已达本次查询上限，更早记录可到对应工作台或会话查看。</p>
 			{/if}
 		</div>
 	</div>

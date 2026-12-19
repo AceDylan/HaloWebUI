@@ -164,7 +164,7 @@
 									: ''}"
 								data-halo-compare-prompt
 							>
-								<div class="mb-0.5 text-2xs font-medium text-gray-400 dark:text-gray-500">
+								<div class="mb-0.5 text-2xs font-medium text-gray-500 dark:text-gray-500">
 									{promptsDiffer ? '问题 · 两边不同' : '问题'}
 								</div>
 								<div class="line-clamp-6 whitespace-pre-wrap">
@@ -172,7 +172,7 @@
 								</div>
 							</div>
 							{#if answer.message.done === false}
-								<p class="mb-2 text-xs text-gray-400">这个回答还在生成</p>
+								<p class="mb-2 text-xs text-gray-500">这个回答还在生成</p>
 							{/if}
 							<ContentRenderer
 								id={`compare-${side}-${answer.message.id}`}
@@ -187,7 +187,7 @@
 					</div>
 					{#if answer}
 						<div
-							class="flex items-center gap-2 border-t border-gray-100 px-3 py-2 text-2xs text-gray-400 dark:border-white/[0.06] dark:text-gray-500"
+							class="flex items-center gap-2 border-t border-gray-100 px-3 py-2 text-2xs text-gray-500 dark:border-white/[0.06] dark:text-gray-500"
 						>
 							<span class="halo-chip max-w-[60%] truncate">{modelName(answer.message)}</span>
 							<span class="tabular-nums">{(answer.message.content ?? '').length} 字</span>

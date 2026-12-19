@@ -749,7 +749,7 @@
 									</div>
 									<div class="space-y-2">
 										{#if argsItems.length === 0}
-											<div class="text-xs text-gray-400">{$i18n.t('暂无参数')}</div>
+											<div class="text-xs text-gray-500">{$i18n.t('暂无参数')}</div>
 										{/if}
 										{#each argsItems as arg, idx}
 											<div class="flex gap-2 items-center">
@@ -764,7 +764,7 @@
 												/>
 												<button
 													type="button"
-													class="text-xs text-red-500 hover:underline shrink-0"
+													class="text-xs text-red-600 dark:text-red-500 hover:underline shrink-0"
 													on:click={() => removeArgRow(idx)}
 												>
 													{$i18n.t('移除')}
@@ -787,7 +787,7 @@
 									</div>
 									<div class="space-y-2">
 										{#if envItems.length === 0}
-											<div class="text-xs text-gray-400">{$i18n.t('暂无环境变量')}</div>
+											<div class="text-xs text-gray-500">{$i18n.t('暂无环境变量')}</div>
 										{/if}
 										{#each envItems as item, idx}
 											<div class="grid grid-cols-[1fr_1fr_auto] gap-2 items-center">
@@ -811,7 +811,7 @@
 												/>
 												<button
 													type="button"
-													class="text-xs text-red-500 hover:underline shrink-0"
+													class="text-xs text-red-600 dark:text-red-500 hover:underline shrink-0"
 													on:click={() => removeEnvRow(idx)}
 												>
 													{$i18n.t('移除')}
@@ -907,7 +907,7 @@
 
 										<div class="space-y-2">
 											{#if headerItems.length === 0}
-												<div class="rounded-lg border border-dashed border-gray-200 dark:border-gray-800 px-3 py-4 text-xs text-gray-400 dark:text-gray-500">
+												<div class="rounded-lg border border-dashed border-gray-200 dark:border-gray-800 px-3 py-4 text-xs text-gray-500 dark:text-gray-500">
 													{$i18n.t('暂无自定义请求头')}
 												</div>
 											{/if}
@@ -938,7 +938,7 @@
 														/>
 														<button
 															type="button"
-															class="text-xs text-red-500 hover:underline shrink-0 pt-2"
+															class="text-xs text-red-600 dark:text-red-500 hover:underline shrink-0 pt-2"
 															on:click={() => removeHeaderRow(idx)}
 														>
 															{$i18n.t('移除')}
@@ -1022,7 +1022,7 @@
 							</div>
 							{:else if verifyStatus === 'error'}
 								<div class="flex items-start gap-2 p-3 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800/50 rounded-lg">
-									<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="w-4 h-4 text-red-500 shrink-0">
+									<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="w-4 h-4 text-red-600 dark:text-red-500 shrink-0">
 										<path
 											fill-rule="evenodd"
 											d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-8-5a.75.75 0 01.75.75v4.5a.75.75 0 01-1.5 0v-4.5A.75.75 0 0110 5zm0 10a1 1 0 100-2 1 1 0 000 2z"
@@ -1056,7 +1056,7 @@
 						{/if}
 
 						<div>
-							<div class="text-xs font-medium text-gray-400 dark:text-gray-500 uppercase tracking-wider mb-2">
+							<div class="text-xs font-medium text-gray-500 dark:text-gray-500 uppercase tracking-wider mb-2">
 								{$i18n.t('HTTP 托管服务')}
 						</div>
 						<div class="space-y-2">
@@ -1074,7 +1074,7 @@
 												<span class="px-1.5 py-0.5 text-2xs rounded bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300">HTTP</span>
 											</div>
 											<div class="text-xs text-gray-500 mt-0.5">{preset.description}</div>
-											<div class="text-xs text-gray-400 mt-1">{preset.setup_hint}</div>
+											<div class="text-xs text-gray-500 mt-1">{preset.setup_hint}</div>
 										</div>
 									</div>
 								</button>
@@ -1084,7 +1084,7 @@
 
 						{#if isAdmin && stdioPresets.length > 0}
 							<div>
-								<div class="text-xs font-medium text-gray-400 dark:text-gray-500 uppercase tracking-wider mb-2">
+								<div class="text-xs font-medium text-gray-500 dark:text-gray-500 uppercase tracking-wider mb-2">
 									{$i18n.t('stdio 本地服务')}
 								</div>
 								<div class="space-y-2">
@@ -1114,7 +1114,7 @@
 															{preset.command} {(preset.args ?? []).join(' ')}
 														</div>
 													{/if}
-													<div class="text-xs mt-1 {isPresetRuntimeUnavailable(preset) ? 'text-amber-700 dark:text-amber-300' : 'text-gray-400'}">
+													<div class="text-xs mt-1 {isPresetRuntimeUnavailable(preset) ? 'text-amber-700 dark:text-amber-300' : 'text-gray-500'}">
 														{getPresetSetupHint(preset)}
 													</div>
 													{#if getPresetRuntimeHint(preset)}

@@ -373,7 +373,7 @@
 		justify-content: center;
 	}
 	.chosen {
-		border-color: var(--scifi-cyan, #0891b2);
+		border-color: var(--scifi-cyan, rgb(var(--halo-cyan-deep-rgb)));
 	}
 	.line,
 	.actions {

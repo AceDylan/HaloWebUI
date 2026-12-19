@@ -61,7 +61,7 @@
 			{filePath}
 		</span>
 		{#if messages.length > 0}
-			<span class="text-xs text-amber-500" title={messages.join('\n')}>
+			<span class="text-xs text-amber-600 dark:text-amber-500" title={messages.join('\n')}>
 				({messages.length}
 				{$i18n.t('warnings')})
 			</span>
@@ -89,7 +89,7 @@
 		{$i18n.t('Parsing document...')}
 	</div>
 {:else if error}
-	<div class="flex items-center justify-center py-12 text-red-500 text-sm flex-1">
+	<div class="flex items-center justify-center py-12 text-red-600 dark:text-red-500 text-sm flex-1">
 		{error}
 	</div>
 {:else}

@@ -665,7 +665,7 @@
 									<!-- the whole reason is a tap away on a touch screen (no hover title there) -->
 									<button
 										type="button"
-										class="absolute inset-x-0 -bottom-4 truncate text-left text-2xs text-red-500"
+										class="absolute inset-x-0 -bottom-4 truncate text-left text-2xs text-red-600 dark:text-red-500"
 										title={a.error}
 										on:click={() => { if (a.source) upload(a, a.source); }}>重试：{a.error}</button
 									>
@@ -731,7 +731,7 @@
 									data-discuss-mode={m.value}>{m.label}</button
 								>
 							{/each}
-							<span class="hidden shrink-0 pl-1 text-2xs text-gray-400 sm:inline dark:text-gray-500">{spec.hint}</span>
+							<span class="hidden shrink-0 pl-1 text-2xs text-gray-500 sm:inline dark:text-gray-500">{spec.hint}</span>
 						</div>
 
 						<SeatPicker bind:seats {choices} mode={spec} {autoMatch} {library} />
@@ -894,7 +894,7 @@
 					hasContent={!!(question || background || attachments.length)}
 					blocked={creating || uploading || attachments.some(a => !!a.error)} />
 			{/if}
-			<p class="mt-2 px-1 text-2xs leading-relaxed text-gray-400 dark:text-gray-500">
+			<p class="mt-2 px-1 text-2xs leading-relaxed text-gray-500 dark:text-gray-500">
 				{#if smart}
 					主持人按问题复杂度动态定 2–5 席与轮数；结论完成后可一键「交给 Hermes」核查或执行。
 				{:else}
@@ -924,7 +924,7 @@
 			<section class="tm-rise mt-8" style="--i:3" aria-label="我的讨论">
 				<div class="mb-2 flex flex-wrap items-center gap-x-3 gap-y-2">
 					<h3 class="tm-display text-base font-semibold text-gray-900 dark:text-gray-50">我的讨论</h3>
-					<span class="tm-num text-xs text-gray-400">{total ?? items.length}</span>
+					<span class="tm-num text-xs text-gray-500">{total ?? items.length}</span>
 					<label class="halo-wb-search ml-auto w-full sm:w-56">
 						<svg class="size-3.5 shrink-0 text-gray-400" viewBox="0 0 16 16" fill="none" aria-hidden="true"
 							><circle cx="7" cy="7" r="4.5" stroke="currentColor" stroke-width="1.5" /><path
@@ -967,7 +967,7 @@
 				{:else if loadError}
 					<p class="text-sm text-red-600 dark:text-red-300">{loadError}</p>
 				{:else if !shown.length}
-					<div class="flex flex-col items-center gap-2 py-12 text-center text-sm text-gray-400 dark:text-gray-500">
+					<div class="flex flex-col items-center gap-2 py-12 text-center text-sm text-gray-500 dark:text-gray-500">
 						{searched || filtered !== 'all' ? '没有符合条件的讨论' : '还没有讨论。写下一个问题，让几个模型一起想。'}
 					</div>
 				{:else}

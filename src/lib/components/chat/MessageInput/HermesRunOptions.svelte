@@ -455,7 +455,7 @@
 					{/each}
 				</select>
 			</label>
-			<div class="mt-1 text-2xs text-gray-400 dark:text-gray-500" data-halo-hermes-model-note>
+			<div class="mt-1 text-2xs text-gray-500 dark:text-gray-500" data-halo-hermes-model-note>
 				{#if current.dispatch === 'auto'}
 					「自动」交给 Hermes 自己回答时用它
 				{:else if modeActive}
@@ -465,7 +465,7 @@
 				{/if}
 			</div>
 			{#if loadingModels && !modelOptions}
-				<div class="mt-1 text-2xs text-gray-400">正在读取 Hermes 的模型列表…</div>
+				<div class="mt-1 text-2xs text-gray-500">正在读取 Hermes 的模型列表…</div>
 			{:else if modelOptionsError}
 				<div class="mt-1 text-2xs text-amber-600 dark:text-amber-400">{modelOptionsError}</div>
 			{/if}
@@ -484,7 +484,7 @@
 					{/each}
 				</select>
 			</label>
-			<div class="mt-1 text-2xs text-gray-400 dark:text-gray-500" data-halo-hermes-effort-note>
+			<div class="mt-1 text-2xs text-gray-500 dark:text-gray-500" data-halo-hermes-effort-note>
 				{#if hermesAnswers || current.dispatch === 'auto'}
 					调低回复更快，调高想得更深；只改这个对话{#if $user?.role === 'admin'}{' · '}<a
 							class="text-primary-600 hover:underline dark:text-primary-400"
@@ -501,7 +501,7 @@
 			</div>
 
 			<div
-				class="mt-3 flex items-start justify-between gap-2 text-2xs text-gray-400 dark:text-gray-500"
+				class="mt-3 flex items-start justify-between gap-2 text-2xs text-gray-500 dark:text-gray-500"
 			>
 				<span class="min-w-0"
 					>两项对这个对话一直生效{#if $user?.role === 'admin'}{' · '}<a

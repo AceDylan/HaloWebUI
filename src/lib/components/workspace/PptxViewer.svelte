@@ -174,7 +174,7 @@
 			{filePath}
 		</span>
 		{#if slides.length > 0}
-			<span class="text-xs text-gray-400">
+			<span class="text-xs text-gray-500">
 				({slides.length}
 				{$i18n.t('slides')})
 			</span>
@@ -213,7 +213,7 @@
 		{$i18n.t('Parsing presentation...')}
 	</div>
 {:else if error}
-	<div class="flex items-center justify-center py-12 text-red-500 text-sm flex-1">
+	<div class="flex items-center justify-center py-12 text-red-600 dark:text-red-500 text-sm flex-1">
 		{error}
 	</div>
 {:else if viewAll}
@@ -245,7 +245,7 @@
 								<p class="text-xs text-gray-500 dark:text-gray-400 truncate">{text}</p>
 							{/each}
 							{#if slide.texts.length > 6}
-								<p class="text-xs text-gray-400 italic">
+								<p class="text-xs text-gray-500 italic">
 									+{slide.texts.length - 6}
 									{$i18n.t('more lines')}
 								</p>
@@ -253,7 +253,7 @@
 						</div>
 						{#if slide.imageCount > 0}
 							<span
-								class="inline-block mt-1 text-2xs text-gray-400 bg-gray-100 dark:bg-gray-700 px-1.5 py-0.5 rounded"
+								class="inline-block mt-1 text-2xs text-gray-500 bg-gray-100 dark:bg-gray-700 px-1.5 py-0.5 rounded"
 							>
 								{slide.imageCount}
 								{$i18n.t('image(s)')}
@@ -276,13 +276,13 @@
 				<!-- Slide number badge -->
 				<div class="flex items-center gap-2 mb-4">
 					<span
-						class="text-xs font-mono text-gray-400 bg-gray-100 dark:bg-gray-700 px-2 py-0.5 rounded"
+						class="text-xs font-mono text-gray-500 bg-gray-100 dark:bg-gray-700 px-2 py-0.5 rounded"
 					>
 						{$i18n.t('Slide')}
 						{slide.number} / {slides.length}
 					</span>
 					{#if slide.imageCount > 0}
-						<span class="text-xs text-gray-400 bg-gray-100 dark:bg-gray-700 px-2 py-0.5 rounded">
+						<span class="text-xs text-gray-500 bg-gray-100 dark:bg-gray-700 px-2 py-0.5 rounded">
 							{slide.imageCount}
 							{$i18n.t('image(s)')}
 						</span>
@@ -306,7 +306,7 @@
 				</div>
 
 				{#if slide.texts.length === 0}
-					<p class="text-sm text-gray-400 italic text-center mt-8">
+					<p class="text-sm text-gray-500 italic text-center mt-8">
 						({$i18n.t('No text content on this slide')})
 					</p>
 				{/if}
@@ -314,7 +314,7 @@
 				<!-- Notes -->
 				{#if slide.notes}
 					<div class="mt-6 pt-4 border-t border-gray-200 dark:border-gray-700">
-						<p class="text-xs font-medium text-gray-400 mb-1">{$i18n.t('Speaker Notes')}</p>
+						<p class="text-xs font-medium text-gray-500 mb-1">{$i18n.t('Speaker Notes')}</p>
 						<p class="text-xs text-gray-500 dark:text-gray-400 whitespace-pre-wrap leading-relaxed">
 							{slide.notes}
 						</p>

@@ -79,11 +79,11 @@
 					{group.name}
 				</div>
 				{#if group.description}
-					<div class="mt-1 text-xs text-gray-400 dark:text-gray-500">
+					<div class="mt-1 text-xs text-gray-500 dark:text-gray-500">
 						{group.description}
 					</div>
 				{:else}
-					<div class="mt-1 text-xs text-gray-400 dark:text-gray-500">
+					<div class="mt-1 text-xs text-gray-500 dark:text-gray-500">
 						{$i18n.t('Use groups to group your users and assign permissions.')}
 					</div>
 				{/if}

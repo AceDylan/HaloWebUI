@@ -200,7 +200,7 @@
 					}}
 				/>
 
-				<div class="text-xs text-gray-400 font-medium">
+				<div class="text-xs text-gray-500 font-medium">
 					{#if accessControl !== null}
 						{$i18n.t('Only select users and groups with permission can access')}
 					{:else}

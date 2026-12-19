@@ -144,7 +144,7 @@
 				{/if}
 				<button
 					type="button"
-					class="rounded-lg px-1 text-2xs text-gray-400 transition hover:text-red-600 disabled:opacity-60 dark:hover:text-red-400"
+					class="rounded-lg px-1 text-2xs text-gray-500 transition hover:text-red-600 disabled:opacity-60 dark:hover:text-red-400"
 					disabled={deleting}
 					title="删除这个任务的对话和它做出的视频文件，释放空间"
 					on:click={() => dispatch('delete', task)}

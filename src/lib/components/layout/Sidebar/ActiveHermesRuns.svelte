@@ -186,7 +186,7 @@
 					data-halo-task-inbox-unread>{unreadCount} 未读</span
 				>
 			{:else}
-				<span class="shrink-0 text-2xs text-gray-400 dark:text-gray-500">最近任务</span>
+				<span class="shrink-0 text-2xs text-gray-500 dark:text-gray-500">最近任务</span>
 			{/if}
 		</button>
 	</div>

@@ -1541,7 +1541,7 @@
 	:global(::highlight(selection-thread)) {
 		background: transparent;
 		text-decoration: underline dashed 1.5px;
-		text-decoration-color: rgba(59, 130, 246, 0.42);
+		text-decoration-color: color-mix(in oklab, var(--color-primary-500) 42%, transparent);
 		text-underline-offset: 3px;
 	}
 
@@ -1553,7 +1553,7 @@
 	}
 
 	:global(.message-selection-surface ::selection) {
-		background: rgba(59, 130, 246, 0.24);
+		background: color-mix(in oklab, var(--color-primary-500) 24%, transparent);
 	}
 
 	:global(.dark .message-selection-surface ::selection) {

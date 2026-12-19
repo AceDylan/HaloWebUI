@@ -445,11 +445,11 @@
 										<pre
 											class="px-4 py-2 text-xs font-mono whitespace-pre-wrap {output.name ===
 											'stderr'
-												? 'text-red-400 bg-red-950/20'
-												: 'text-gray-300 bg-gray-900/50'}">{joinTextOutput(output.text)}</pre>
+												? 'text-red-700 bg-red-50 dark:text-red-400 dark:bg-red-950/20'
+												: 'text-gray-800 bg-gray-50 dark:text-gray-300 dark:bg-gray-900/50'}">{joinTextOutput(output.text)}</pre>
 									{:else if output.output_type === 'error'}
 										<pre
-											class="px-4 py-2 text-xs font-mono text-red-400 bg-red-950/20 whitespace-pre-wrap">{output.traceback
+											class="px-4 py-2 text-xs font-mono text-red-700 bg-red-50 dark:text-red-400 dark:bg-red-950/20 whitespace-pre-wrap">{output.traceback
 												? output.traceback.join('\n').replace(/\x1b\[[0-9;]*m/g, '')
 												: `${output.ename}: ${output.evalue}`}</pre>
 									{:else if imageData}
@@ -464,12 +464,12 @@
 										{@const textData = output.data?.['text/plain']}
 										{@const htmlData = output.data?.['text/html']}
 										{#if htmlData}
-											<div class="px-4 py-2 bg-gray-900/50 text-xs overflow-x-auto">
+											<div class="px-4 py-2 bg-gray-50 dark:bg-gray-900/50 text-xs overflow-x-auto">
 												{@html joinTextOutput(htmlData)}
 											</div>
 										{:else if textData}
 											<pre
-												class="px-4 py-2 text-xs font-mono text-gray-300 bg-gray-900/50 whitespace-pre-wrap">{joinTextOutput(
+												class="px-4 py-2 text-xs font-mono text-gray-800 bg-gray-50 dark:text-gray-300 dark:bg-gray-900/50 whitespace-pre-wrap">{joinTextOutput(
 													textData
 												)}</pre>
 										{/if}
@@ -485,15 +485,15 @@
 								<div class="border-t border-gray-200 dark:border-gray-700">
 									{#if out.stdout}
 										<pre
-											class="px-4 py-2 text-xs font-mono text-gray-300 bg-gray-900/50 whitespace-pre-wrap">{out.stdout}</pre>
+											class="px-4 py-2 text-xs font-mono text-gray-800 bg-gray-50 dark:text-gray-300 dark:bg-gray-900/50 whitespace-pre-wrap">{out.stdout}</pre>
 									{/if}
 									{#if out.stderr}
 										<pre
-											class="px-4 py-2 text-xs font-mono text-red-400 bg-red-950/20 whitespace-pre-wrap">{out.stderr}</pre>
+											class="px-4 py-2 text-xs font-mono text-red-700 bg-red-50 dark:text-red-400 dark:bg-red-950/20 whitespace-pre-wrap">{out.stderr}</pre>
 									{/if}
 									{#if out.result != null && out.result !== undefined && String(out.result) !== 'undefined'}
 										<pre
-											class="px-4 py-2 text-xs font-mono text-blue-300 bg-gray-900/50 whitespace-pre-wrap">{String(
+											class="px-4 py-2 text-xs font-mono text-blue-700 bg-gray-50 dark:text-blue-300 dark:bg-gray-900/50 whitespace-pre-wrap">{String(
 												out.result
 											)}</pre>
 									{/if}

@@ -192,6 +192,20 @@
 				}
 				if (on) root.classList.add('halo-scifi');
 				if (window.parent !== window) root.classList.add('halo-framed');
+				// Accent colour and high contrast, as utils/appearance-accent.ts remembers them
+				// ('halo.accent', 'halo.contrast' = '1'); the system's "more contrast" counts too.
+				try {
+					const accent = localStorage.getItem('halo.accent');
+					if (['cyan', 'violet', 'teal', 'rose'].includes(accent)) {
+						root.setAttribute('data-halo-accent', accent);
+					}
+					const contrast =
+						localStorage.getItem('halo.contrast') === '1' ||
+						window.matchMedia('(prefers-contrast: more)').matches;
+					if (contrast) root.classList.add('halo-hc');
+				} catch {
+					// no storage: the defaults
+				}
 			})();
 		</script>
 

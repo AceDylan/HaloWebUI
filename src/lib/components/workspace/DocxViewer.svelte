@@ -195,11 +195,18 @@
 	}
 
 	/* Links */
+	/* 700 / 300 like chat links (app.css .markdown a): 500 was 4.1:1 on white. */
 	.docx-viewer :global(a) {
-		color: #3b82f6;
+		color: var(--color-primary-700);
 		text-decoration: underline;
 	}
 	.docx-viewer :global(a:hover) {
-		color: #2563eb;
+		color: var(--color-primary-800);
+	}
+	:global(.dark) .docx-viewer :global(a) {
+		color: var(--color-primary-300);
+	}
+	:global(.dark) .docx-viewer :global(a:hover) {
+		color: var(--color-primary-200);
 	}
 </style>

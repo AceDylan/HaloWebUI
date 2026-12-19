@@ -147,7 +147,7 @@
 	}
 
 	.katex-copy-button:focus-visible {
-		outline: 2px solid rgb(59 130 246 / 0.65);
+		outline: 2px solid color-mix(in oklab, var(--color-primary-500) 65%, transparent);
 		outline-offset: 2px;
 	}
 

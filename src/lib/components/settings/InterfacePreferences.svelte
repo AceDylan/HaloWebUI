@@ -30,6 +30,13 @@
 	import QuestionMarkCircle from '$lib/components/icons/QuestionMarkCircle.svelte';
 	import HaloSelect from '$lib/components/common/HaloSelect.svelte';
 	import ThemeSelector from '$lib/components/common/ThemeSelector.svelte';
+	import {
+		ACCENT_IDS,
+		ACCENT_SWATCHES,
+		DEFAULT_ACCENT,
+		normalizeAccent,
+		type AccentId
+	} from '$lib/utils/appearance-accent';
 	import Textarea from '$lib/components/common/Textarea.svelte';
 	import Tooltip from '$lib/components/common/Tooltip.svelte';
 	import CodeHighlightThemePreview from '$lib/components/settings/CodeHighlightThemePreview.svelte';
@@ -90,6 +97,8 @@
 	};
 	let themes = ['dark', 'light', 'her', 'rose-pine dark', 'rose-pine-dawn light', 'oled-dark'];
 	let selectedTheme: ThemePreference = 'system';
+	let accentColor: AccentId = DEFAULT_ACCENT;
+	let highContrastMode = false;
 	let highlighterTheme = DEFAULT_HIGHLIGHTER_THEME;
 	let languages: Awaited<ReturnType<typeof getLanguages>> = [];
 	let lang = '';
@@ -195,6 +204,8 @@
 	type SectionSnapshot = {
 		appearance: {
 			selectedTheme: string;
+			accentColor: AccentId;
+			highContrastMode: boolean;
 			highlighterTheme: string;
 			lang: string;
 			backgroundImageUrl: string | null;
@@ -437,6 +448,15 @@
 		await changeLanguage(nextLang);
 	};
 
+	const accentLabel = (id: AccentId) =>
+		({
+			ion: tr('离子蓝', 'Ion blue'),
+			cyan: tr('青', 'Cyan'),
+			violet: tr('紫', 'Violet'),
+			teal: tr('松绿', 'Teal'),
+			rose: tr('玫红', 'Rose')
+		})[id];
+
 	const getThemeOptionLabel = (displayName: string, id: string) =>
 		id === 'lobe-theme' ? tr('默认主题', 'Default Theme') : displayName;
 
@@ -595,6 +615,8 @@
 	const buildSectionSnapshot = (): SectionSnapshot => ({
 		appearance: {
 			selectedTheme: normalizeTheme(selectedTheme),
+			accentColor: normalizeAccent(accentColor),
+			highContrastMode,
 			highlighterTheme: normalizeHighlighterTheme(highlighterTheme),
 			lang,
 			backgroundImageUrl,
@@ -665,6 +687,8 @@
 
 	const applyAppearanceSnapshot = (snapshot: SectionSnapshot['appearance']) => {
 		selectedTheme = normalizeTheme(snapshot.selectedTheme);
+		accentColor = normalizeAccent(snapshot.accentColor);
+		highContrastMode = snapshot.highContrastMode === true;
 		highlighterTheme = normalizeHighlighterTheme(snapshot.highlighterTheme);
 		lang = snapshot.lang;
 		backgroundImageUrl = snapshot.backgroundImageUrl;
@@ -737,6 +761,8 @@
 
 	$: {
 		selectedTheme;
+		accentColor;
+		highContrastMode;
 		highlighterTheme;
 		lang;
 		backgroundImageUrl;
@@ -927,6 +953,8 @@
 		try {
 			await saveSettings({
 				backgroundImageUrl,
+				accentColor: normalizeAccent(accentColor),
+				highContrastMode,
 				highlighterTheme: normalizeHighlighterTheme(highlighterTheme),
 				mermaidTheme: normalizeMermaidTheme(mermaidTheme),
 				textScale,
@@ -1112,6 +1140,8 @@
 			localStorage.theme = selectedTheme;
 			applyTheme(selectedTheme);
 		}
+		accentColor = normalizeAccent($settings?.accentColor);
+		highContrastMode = $settings?.highContrastMode === true;
 		languages = await languagesPromise;
 		highlighterTheme = normalizeHighlighterTheme(
 			$settings?.highlighterTheme ?? DEFAULT_HIGHLIGHTER_THEME
@@ -1249,6 +1279,49 @@
 					<div class="glass-item p-4">
 						<div class="text-sm font-medium mb-2">{$i18n.t('Theme')}</div>
 						<ThemeSelector bind:value={selectedTheme} />
+					</div>
+					<div class="glass-item p-4">
+						<div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+							<div class="min-w-0">
+								<div class="text-sm font-medium">{tr('主题色', 'Accent color')}</div>
+								<p class="mt-1 text-xs leading-5 text-gray-500 dark:text-gray-400">
+									{tr(
+										'按钮、链接、选中和焦点的颜色；光环和标志保持原样。',
+										'Buttons, links, selection and focus; the halo and the mark stay as they are.'
+									)}
+								</p>
+							</div>
+							<div class="flex shrink-0 gap-2" role="radiogroup" aria-label={tr('主题色', 'Accent color')}>
+								{#each ACCENT_IDS as id}
+									<button
+										type="button"
+										role="radio"
+										aria-checked={accentColor === id}
+										aria-label={accentLabel(id)}
+										title={accentLabel(id)}
+										class="halo-tap-target relative size-7 rounded-full transition {accentColor === id
+											? 'ring-2 ring-offset-2 ring-gray-900 ring-offset-white dark:ring-gray-100 dark:ring-offset-gray-900'
+											: 'ring-1 ring-black/10 hover:scale-110 dark:ring-white/15'}"
+										style="background: {ACCENT_SWATCHES[id]}"
+										on:click={() => (accentColor = id)}
+									></button>
+								{/each}
+							</div>
+						</div>
+					</div>
+					<div class="glass-item px-4 py-3">
+						<div class="flex items-start justify-between gap-4">
+							<div class="min-w-0">
+								<div class="text-sm font-medium">{tr('高对比度', 'High contrast')}</div>
+								<p class="mt-1 text-xs leading-5 text-gray-500 dark:text-gray-400">
+									{tr(
+										'加深次要文字和分隔线，焦点框加粗。系统开了「增强对比度」时会自动打开。',
+										'Darker secondary text and dividers, a thicker focus ring. Turns on by itself when the system asks for more contrast.'
+									)}
+								</p>
+							</div>
+							<Switch bind:state={highContrastMode} />
+						</div>
 					</div>
 					<div class="glass-item p-4 space-y-4">
 						<div

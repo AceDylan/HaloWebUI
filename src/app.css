@@ -557,8 +557,8 @@ body {
 	--warning-text: #fbbf24;
 
 	--info-bg: rgba(23, 37, 84, 0.35);
-	--info-border: rgba(59, 130, 246, 0.35);
-	--info-text: #60a5fa;
+	--info-border: color-mix(in oklab, var(--color-primary-500) 35%, transparent);
+	--info-text: var(--color-primary-400);
 }
 
 /* Backdrop-blur on all rich-color typed toasts */
@@ -1219,15 +1219,15 @@ input[type='range']::-moz-range-thumb {
 	align-items: center;
 	border-radius: 0.55rem;
 	padding: 0.02rem 0.28rem;
-	background: rgba(59, 130, 246, 0.12);
-	color: rgb(37, 99, 235);
+	background: color-mix(in oklab, var(--color-primary-500) 12%, transparent);
+	color: var(--color-primary-600);
 	box-decoration-break: clone;
 	-webkit-box-decoration-break: clone;
 }
 
 .dark .ProseMirror .suggestion {
-	background: rgba(96, 165, 250, 0.18);
-	color: rgb(191, 219, 254);
+	background: color-mix(in oklab, var(--color-primary-400) 18%, transparent);
+	color: var(--color-primary-200);
 }
 
 .tiptap > pre > code {

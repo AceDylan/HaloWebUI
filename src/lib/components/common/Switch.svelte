@@ -86,16 +86,18 @@
 </Tooltip>
 
 <style>
+	/* Colours are Halo tokens (ink grays, the primary accent): "on" is the accent for both
+	   variants, as halo.css also sets for the track. */
 	:global(.halo-switch-field) {
 		display: inline-flex;
 		align-items: center;
 		width: fit-content;
 		max-width: 100%;
 		gap: 0.55rem;
-		border: 1px solid #e5e5e5;
+		border: 1px solid var(--color-gray-200);
 		border-radius: 0.8125rem;
 		background: rgba(255, 255, 255, 0.95);
-		color: #737373;
+		color: var(--color-gray-500);
 		box-shadow:
 			0 1px 3px rgba(0, 0, 0, 0.06),
 			0 4px 12px -10px rgba(0, 0, 0, 0.1);
@@ -133,29 +135,29 @@
 	}
 
 	:global(.halo-switch-field[data-state='checked'][data-variant='primary']) {
-		border-color: #e5e5e5;
+		border-color: var(--color-gray-200);
 		background: rgba(255, 255, 255, 0.97);
-		color: #525252;
+		color: var(--color-gray-700);
 		box-shadow:
 			0 1px 3px rgba(0, 0, 0, 0.06),
-			0 4px 12px -8px rgba(59, 130, 246, 0.3);
+			0 4px 12px -8px color-mix(in oklab, var(--color-primary-500) 30%, transparent);
 	}
 
 	:global(.halo-switch-field[data-state='checked'][data-variant='success']) {
-		border-color: #e5e5e5;
+		border-color: var(--color-gray-200);
 		background: rgba(255, 255, 255, 0.97);
-		color: #525252;
+		color: var(--color-gray-700);
 		box-shadow:
 			0 1px 3px rgba(0, 0, 0, 0.06),
-			0 4px 12px -8px rgba(16, 185, 129, 0.3);
+			0 4px 12px -8px color-mix(in oklab, var(--color-primary-500) 30%, transparent);
 	}
 
 	:global(.halo-switch-field.halo-switch-secondary) {
 		gap: 0.42rem;
-		border-color: #e7e7e7;
+		border-color: var(--color-gray-200);
 		border-radius: 0.625rem;
 		background: rgba(255, 255, 255, 0.94);
-		color: #737373;
+		color: var(--color-gray-500);
 		box-shadow: 0 1px 2px rgba(0, 0, 0, 0.045);
 		padding: 0.36rem 0.58rem;
 		font-size: 0.75rem;
@@ -163,14 +165,14 @@
 	}
 
 	:global(.halo-switch-field.halo-switch-secondary:hover:not(:disabled)) {
-		border-color: #dadada;
+		border-color: var(--color-gray-300);
 		box-shadow: 0 1px 3px rgba(0, 0, 0, 0.055);
 	}
 
 	:global(.halo-switch-field.halo-switch-secondary[data-state='checked']) {
-		border-color: #e5e5e5;
+		border-color: var(--color-gray-200);
 		background: rgba(255, 255, 255, 0.96);
-		color: #525252;
+		color: var(--color-gray-700);
 		box-shadow: 0 1px 2px rgba(0, 0, 0, 0.045);
 	}
 
@@ -188,7 +190,7 @@
 		height: var(--halo-switch-track-height);
 		padding: var(--halo-switch-track-padding);
 		border-radius: 999px;
-		background: #d4d4d4;
+		background: var(--color-gray-300);
 		box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.1);
 		transition:
 			background 160ms ease,
@@ -206,42 +208,42 @@
 		--halo-switch-thumb-size: 0.875rem;
 		order: 2;
 
-		background: #d1d1d1;
+		background: var(--color-gray-300);
 		box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.09);
 	}
 
 	:global(.halo-switch-field[data-state='checked'][data-variant='primary'] .halo-switch-track) {
-		background: #3b82f6;
+		background: var(--color-primary-500);
 		box-shadow:
 			inset 0 0 0 1px rgba(255, 255, 255, 0.2),
-			0 2px 8px -4px rgba(59, 130, 246, 0.6);
+			0 2px 8px -4px color-mix(in oklab, var(--color-primary-500) 60%, transparent);
 	}
 
 	:global(.halo-switch-field[data-state='checked'][data-variant='success'] .halo-switch-track) {
-		background: #10b981;
+		background: var(--color-primary-500);
 		box-shadow:
 			inset 0 0 0 1px rgba(255, 255, 255, 0.2),
-			0 2px 8px -4px rgba(16, 185, 129, 0.6);
+			0 2px 8px -4px color-mix(in oklab, var(--color-primary-500) 60%, transparent);
 	}
 
 	:global(
 			.halo-switch-field.halo-switch-secondary[data-state='checked'][data-variant='success']
 				.halo-switch-track
 		) {
-		background: #10a37f;
+		background: var(--color-primary-500);
 		box-shadow:
 			inset 0 0 0 1px rgba(255, 255, 255, 0.18),
-			0 1px 5px -3px rgba(16, 163, 127, 0.55);
+			0 1px 5px -3px color-mix(in oklab, var(--color-primary-500) 55%, transparent);
 	}
 
 	:global(
 			.halo-switch-field.halo-switch-secondary[data-state='checked'][data-variant='primary']
 				.halo-switch-track
 		) {
-		background: #3b82f6;
+		background: var(--color-primary-500);
 		box-shadow:
 			inset 0 0 0 1px rgba(255, 255, 255, 0.18),
-			0 1px 5px -3px rgba(59, 130, 246, 0.55);
+			0 1px 5px -3px color-mix(in oklab, var(--color-primary-500) 55%, transparent);
 	}
 
 	:global(.halo-switch-thumb) {
@@ -301,14 +303,14 @@
 
 	:global(.dark) .halo-switch-field {
 		border-color: var(--color-gray-700, #4e4e4e);
-		background: rgba(23, 23, 23, 0.72);
+		background: color-mix(in oklab, var(--color-gray-900) 72%, transparent);
 		color: var(--color-gray-300, #cdcdcd);
 	}
 
 	:global(.dark .halo-switch-field[data-state='checked'][data-variant='primary']) {
-		border-color: rgba(96, 165, 250, 0.45);
-		background: rgba(30, 64, 175, 0.14);
-		color: #bfdbfe;
+		border-color: color-mix(in oklab, var(--color-primary-400) 45%, transparent);
+		background: color-mix(in oklab, var(--color-primary-800) 14%, transparent);
+		color: var(--color-primary-200);
 	}
 
 	:global(.dark .halo-switch-track) {

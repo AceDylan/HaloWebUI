@@ -335,6 +335,8 @@ type Settings = {
 	audio?: AudioSettings;
 	showUsername?: boolean;
 	highContrastMode?: boolean;
+	// Accent preset (utils/appearance-accent.ts): ion (default), cyan, violet, teal, rose.
+	accentColor?: string;
 	showChatTitleInTab?: boolean;
 	showFeaturedAssistantsOnHome?: boolean;
 	/** Models on the new-chat orbit, core included (utils/model-deck modelDeckSize). */

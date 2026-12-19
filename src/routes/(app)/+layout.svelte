@@ -1,6 +1,14 @@
 <script lang="ts">
 	import { toast } from 'svelte-sonner';
 	import { onMount, onDestroy, tick, getContext } from 'svelte';
+	import {
+		applyAccent,
+		applyContrast,
+		normalizeAccent,
+		rememberedAccent,
+		rememberedContrast,
+		watchSystemContrast
+	} from '$lib/utils/appearance-accent';
 	import { goto, afterNavigate, onNavigate } from '$app/navigation';
 	import { page } from '$app/stores';
 	import { fade } from 'svelte/transition';
@@ -154,6 +162,12 @@
 		stopSpotlight = on && typeof document !== 'undefined' ? trackSpotlight() : null;
 	};
 	$: setSpotlight(scifiOn);
+	// Accent colour and high contrast (halo.css): same pattern, remembered for the boot script.
+	$: accentId = settingsKnown ? normalizeAccent($settings?.accentColor) : rememberedAccent();
+	$: applyAccent(accentId, settingsKnown);
+	$: contrastOn = settingsKnown ? $settings?.highContrastMode === true : rememberedContrast();
+	$: applyContrast(contrastOn, settingsKnown);
+	const stopContrastWatch = watchSystemContrast(() => contrastOn);
 	let booting = false;
 	let bootChecked = false;
 	$: if (loaded && scifiOn && !bootChecked) {
@@ -395,6 +409,7 @@
 	});
 
 	onDestroy(() => {
+		stopContrastWatch();
 		stopHermesActivityPolling();
 		setSpotlight(false);
 	});

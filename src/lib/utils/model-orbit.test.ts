@@ -22,6 +22,9 @@ describe('orbitAccent', () => {
 		expect(orbitAccent('deepseek-chat', 'chat')).toBe('deepseek');
 		expect(orbitAccent('gemini-chat', 'chat')).toBe('gemini');
 		expect(orbitAccent('claude-chat', 'chat')).toBe('claude');
+		expect(orbitAccent('auto-chat', 'chat')).toBe('auto');
+		expect(orbitAccent('auto-fast c153e2d2.auto-fast', 'chat')).toBe('auto');
+		expect(orbitAccent('codex-auto-review', 'chat')).toBe('plain');
 		expect(orbitAccent('qwen-max', 'chat')).toBe('plain');
 	});
 });

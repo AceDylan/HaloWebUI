@@ -78,6 +78,10 @@ html:not(.dark) .halo-orbit {
 	--a1: #ff9c63;
 	--a2: #c084fc;
 }
+.halo-orbit [data-accent='auto'] {
+	--a1: #38bdf8;
+	--a2: #818cf8;
+}
 html:not(.dark) .halo-orbit [data-accent='agent'] {
 	--a1: #0891b2;
 	--a2: #7c3aed;
@@ -101,6 +105,10 @@ html:not(.dark) .halo-orbit [data-accent='gemini'] {
 html:not(.dark) .halo-orbit [data-accent='claude'] {
 	--a1: #ea580c;
 	--a2: #c026d3;
+}
+html:not(.dark) .halo-orbit [data-accent='auto'] {
+	--a1: #0284c7;
+	--a2: #6366f1;
 }
 
 

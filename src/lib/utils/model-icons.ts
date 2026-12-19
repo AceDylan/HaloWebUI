@@ -221,8 +221,17 @@ function extractCandidates(input: string): string[] {
 	const processPiece = (piece: string, withVariants: boolean) => {
 		if (!piece) return;
 
+		// HaloWebUI modelref selection IDs: "modelref::openai::personal::id:c153e2d2::auto-chat"
+		if (piece.includes('::')) {
+			const tail = piece.split('::').at(-1)?.trim();
+			if (tail) {
+				if (withVariants) pushModelVariants(normalizeKey(tail));
+				else push(tail);
+			}
+		}
+
 		// "vendor: model" in display names
-		if (piece.includes(':') && !piece.includes('://')) {
+		if (piece.includes(':') && !piece.includes('://') && !piece.includes('::')) {
 			const [left, ...rest] = piece.split(':');
 			push(left);
 			const right = rest.join(':').trim();
@@ -270,6 +279,11 @@ function extractCandidates(input: string): string[] {
 // ============================================================================
 
 const PROVIDER_PATTERNS: Array<[RegExp, string]> = [
+	[/^auto-fast(?:$|[-_.:@])/i, 'auto-fast'],
+	[/^auto-memory(?:$|[-_.:@])/i, 'auto-memory'],
+	[/^auto-reason(?:$|[-_.:@])/i, 'auto-reason'],
+	[/^auto(?:$|[-_.:@])/i, 'auto-chat'],
+	[/^gpt-image(?:$|[-_.:@])/i, 'gpt-image'],
 	[/^(gpt-|o1-|o3-|o4-|chatgpt-|dall-e|text-embedding|text-moderation|tts-|whisper)/i, 'openai'],
 	[/^claude/i, 'claude'],
 	[/^gemma/i, 'gemma'],
@@ -287,6 +301,7 @@ const PROVIDER_PATTERNS: Array<[RegExp, string]> = [
 	[/^grok/i, 'grok'],
 	[/^(cogito|deepcogito)/i, 'deepcogito'],
 	[/^liquid/i, 'liquid'],
+	[/^hermes-agent(?:$|[-_.:@])/i, 'hermes-agent'],
 	[/^(nous|nousresearch|deephermes|hermes)/i, 'noushermes'],
 	[/^(writer|palmyra)/i, 'aws'],
 	[/^(xiaomi|xiaomimimo|mimo)/i, 'xiaomimimo'],
@@ -341,26 +356,30 @@ function resolveProviderIcon(providerKey: string): string | null {
 // ============================================================================
 
 function resolveGeminiIcon(candidates: string[]): string | null {
+	let hasGemini = false;
 	for (const c of candidates) {
-		if (!c.includes('gemini')) continue;
+		if (!c.includes('gemini') && !/nano-?banana/.test(c)) continue;
+		hasGemini = true;
 
-		// nano-banana 或 image 类型
+		// nano-banana 或 image 类型 → 纯图形彩色香蕉 SVG（无底部模糊小字）
 		if (/nano-?banana/.test(c) || c.includes('image')) {
-			return MODEL_ICONS.get('nano-banana') ?? null;
+			return PROVIDER_ICONS.get('gemini-image') ?? MODEL_ICONS.get('nano-banana') ?? null;
 		}
 
-		// 根据版本号选择图标
-		const match = c.match(/gemini-?(\d+)/);
-		if (match) {
-			const version = parseInt(match[1], 10);
-			return version >= 3
-				? (PROVIDER_ICONS.get('google-gemini-icon') ?? PROVIDER_ICONS.get('gemini') ?? null)
-				: (PROVIDER_ICONS.get('gemini') ?? null);
+		// decision 判断模型（如 gemini-decision / gemini-decision-2）
+		if (c.includes('decision')) {
+			return PROVIDER_ICONS.get('gemini-decision') ?? PROVIDER_ICONS.get('gemini') ?? null;
 		}
 
-		return PROVIDER_ICONS.get('gemini') ?? null;
+		// gemini-flash 角色别名（带版本号的历史模型如 gemini-2.0-flash 保持标准 Gemini 图标）
+		if (/(?:^|[./:])gemini-flash(?:$|[-_.:@](?:lite|latest)$)/i.test(c)) {
+			return PROVIDER_ICONS.get('gemini-flash') ?? PROVIDER_ICONS.get('gemini') ?? null;
+		}
 	}
-	return null;
+	if (!hasGemini) return null;
+
+	// 统一使用新版四色 Gemini 图标（gemini-color.svg；旧版蓝紫星仅作兜底）
+	return PROVIDER_ICONS.get('gemini') ?? PROVIDER_ICONS.get('google-gemini-icon') ?? null;
 }
 
 // ============================================================================

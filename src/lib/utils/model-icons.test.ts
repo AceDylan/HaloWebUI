@@ -131,9 +131,82 @@ describe('resolveModelIcon', () => {
 		);
 	});
 
-	it('gemini rules: >=3 uses gemini3 icon', () => {
+	it('gemini rules: >=3 uses modern 4-color gemini icon', () => {
 		const result = resolveModelIcon({ id: 'google/gemini-3.0-pro' } as any);
-		expect(result).toMatch(/gemini/i);
+		expect(result).toBe('/static/model-icons/gemini-color.svg');
+	});
+
+	it('gemini role aliases resolve distinct icons (chat / flash / decision / image)', () => {
+		expect(resolveModelIcon({ id: '09b78e68.gemini-chat', owned_by: 'google' } as any)).toBe(
+			'/static/model-icons/gemini-color.svg'
+		);
+		expect(resolveModelIcon({ id: '17d19850.gemini-flash', owned_by: 'google' } as any)).toBe(
+			'/static/model-icons/gemini-flash-color.svg'
+		);
+		expect(
+			resolveModelIcon({ id: 'modelref::gemini::personal::id:17d19850::gemini-flash' } as any)
+		).toBe('/static/model-icons/gemini-flash-color.svg');
+		expect(resolveModelIcon({ id: '17d19850.gemini-decision', owned_by: 'google' } as any)).toBe(
+			'/static/model-icons/gemini-decision-color.svg'
+		);
+		expect(resolveModelIcon({ id: 'gemini-decision-2', owned_by: 'google' } as any)).toBe(
+			'/static/model-icons/gemini-decision-color.svg'
+		);
+		expect(resolveModelIcon({ id: '17d19850.gemini-image', owned_by: 'google' } as any)).toBe(
+			'/static/model-icons/gemini-image-color.svg'
+		);
+		expect(resolveModelIcon({ id: 'gemini-nano-banana-3', owned_by: 'google' } as any)).toBe(
+			'/static/model-icons/gemini-image-color.svg'
+		);
+	});
+
+	it('auto-* aliases use dedicated auto icons instead of falling back to OpenAI', () => {
+		expect(
+			resolveModelIcon({ id: 'c153e2d2.auto-chat', name: 'auto-chat', owned_by: 'openai' } as any)
+		).toBe('/static/model-icons/auto-chat-color.svg');
+		expect(
+			resolveModelIcon({ id: 'c153e2d2.auto-fast', name: 'auto-fast', owned_by: 'openai' } as any)
+		).toBe('/static/model-icons/auto-fast-color.svg');
+		expect(
+			resolveModelIcon({
+				id: 'modelref::openai::personal::id:c153e2d2::auto-memory',
+				owned_by: 'openai'
+			} as any)
+		).toBe('/static/model-icons/auto-memory-color.svg');
+		expect(
+			resolveModelIcon({ id: 'c153e2d2.auto-reason', name: 'auto-reason', owned_by: 'openai' } as any)
+		).toBe('/static/model-icons/auto-reason-color.svg');
+		expect(resolveModelIcon({ id: 'auto-free', owned_by: 'openai' } as any)).toBe(
+			'/static/model-icons/auto-chat-color.svg'
+		);
+	});
+
+	it('gpt-image alias gets studio image icon while gpt-chat keeps OpenAI icon', () => {
+		expect(
+			resolveModelIcon({ id: 'c153e2d2.gpt-image', name: 'gpt-image', owned_by: 'openai' } as any)
+		).toBe('/static/model-icons/gpt-image-color.svg');
+		expect(resolveModelIcon({ id: 'gpt-image-2.6-sunburst', owned_by: 'openai' } as any)).toBe(
+			'/static/model-icons/gpt-image-color.svg'
+		);
+		expect(resolveModelIcon({ id: 'gpt-image-2', owned_by: 'openai' } as any)).toBe(
+			'/static/model-icons/gpt-image-2.png'
+		);
+		expect(
+			resolveModelIcon({ id: '13c104eb.gpt-chat', name: 'gpt-chat', owned_by: 'openai' } as any)
+		).toBe('/static/model-icons/openai.svg');
+	});
+
+	it('hermes-agent uses the Hermes winged crest while NousResearch keeps noushermes', () => {
+		expect(
+			resolveModelIcon({
+				id: 'ee5e02db.hermes-agent',
+				name: 'hermes-agent',
+				owned_by: 'openai'
+			} as any)
+		).toBe('/static/model-icons/hermes-agent-color.svg');
+		expect(
+			resolveModelIcon({ id: 'modelref::openai::personal::id:ee5e02db::hermes-agent' } as any)
+		).toBe('/static/model-icons/hermes-agent-color.svg');
 	});
 
 	// 其他厂商
@@ -290,5 +363,16 @@ describe('applyModelIcon', () => {
 		};
 		const result = applyModelIcon(model as any);
 		expect(result.meta?.profile_image_url).toBe('data:image/png;base64,abc123');
+	});
+
+	it('should upgrade legacy local noushermes icon on hermes-agent', () => {
+		const model = {
+			id: 'ee5e02db.hermes-agent',
+			name: 'hermes-agent',
+			owned_by: 'openai',
+			meta: { profile_image_url: '/static/model-icons/noushermes.svg' }
+		};
+		const result = applyModelIcon(model as any);
+		expect(result.meta?.profile_image_url).toBe('/static/model-icons/hermes-agent-color.svg');
 	});
 });

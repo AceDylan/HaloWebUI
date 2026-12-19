@@ -7,7 +7,7 @@ import { DARK_MODE_INVERT_ICONS } from './model-icons.manifest';
 import type { DeckKind } from './model-deck';
 
 /** Each node's colour family (halo-orbit.css, [data-accent]). */
-export type OrbitAccent = 'agent' | 'image' | 'gpt' | 'deepseek' | 'gemini' | 'claude' | 'plain';
+export type OrbitAccent = 'agent' | 'image' | 'gpt' | 'deepseek' | 'gemini' | 'claude' | 'auto' | 'plain';
 
 export const orbitAccent = (name: string, kind: DeckKind): OrbitAccent => {
 	if (kind === 'agent') return 'agent';
@@ -17,6 +17,7 @@ export const orbitAccent = (name: string, kind: DeckKind): OrbitAccent => {
 	if (key.includes('gemini')) return 'gemini';
 	if (key.includes('claude')) return 'claude';
 	if (key.includes('gpt') || key.includes('openai')) return 'gpt';
+	if (/(?:^|[\s.:/])auto(?:$|[-_.:/\s])/.test(key)) return 'auto';
 	return 'plain';
 };
 

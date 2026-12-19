@@ -62,14 +62,16 @@
 	--tm-page: var(--surface-base, #0e0f14);
 }
 
-/* Light theme: the app's gray-400 / gray-500 (#b4b4b4 / #9b9b9b) are too faint for the small
-   labels, timestamps and counts the 协作台 is full of — on its pages they take the muted ink
-   (≈ 5:1 on white) and a softer step of it (≈ 3.5:1). Dark theme is untouched. */
-html:not(.dark) [data-teams-ui] .text-gray-500:not(:hover) {
-	color: hsl(var(--tm-muted));
+/* Timestamps and counts also use gray-400. Give them the same readable ink as
+   secondary text and let high contrast strengthen both steps together. */
+html:not(.dark) [data-teams-ui] :is(.text-gray-400, .text-gray-500):not(:hover) {
+	color: var(--color-gray-500);
 }
-html:not(.dark) [data-teams-ui] .text-gray-400:not(:hover) {
-	color: hsl(224 6% 52%);
+html.halo-hc [data-teams-ui] {
+	--tm-muted: 224 7% 36%;
+}
+html.halo-hc.dark [data-teams-ui] {
+	--tm-muted: 226 8% 76%;
 }
 
 /* --- type ------------------------------------------------------------------------------------ */

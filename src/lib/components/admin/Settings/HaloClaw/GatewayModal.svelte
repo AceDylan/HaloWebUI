@@ -245,7 +245,7 @@
 									href="https://t.me/BotFather"
 									target="_blank"
 									rel="noopener"
-									class="text-blue-500 hover:underline">@BotFather</a
+									class="text-primary-700 dark:text-primary-300 hover:underline">@BotFather</a
 								>
 							</p>
 						</div>

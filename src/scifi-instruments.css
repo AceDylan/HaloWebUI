@@ -626,8 +626,8 @@ html.halo-scifi.dark
 html.halo-scifi
 	:is([data-menu-content], [data-menu-sub-content], [data-command-palette-panel])
 	:focus-visible:not(input, textarea) {
-	outline: 1.5px solid var(--scifi-cyan);
-	outline-offset: -1.5px;
+	outline: 2px solid var(--scifi-text);
+	outline-offset: -2px;
 }
 
 /* the model picker: the list's "more below" fade in the panel's own colour, tag tabs underlined
@@ -692,11 +692,11 @@ html.halo-scifi [data-halo-state]::before {
 	opacity: 0.85;
 }
 html.halo-scifi [data-halo-state='off'] {
-	color: rgb(100 116 139 / 0.95);
+	color: var(--color-gray-600);
 	box-shadow: inset 0 0 0 1px rgb(100 116 139 / 0.35);
 }
 html.halo-scifi.dark [data-halo-state='off'] {
-	color: rgb(148 163 184 / 0.85);
+	color: var(--color-gray-400);
 	box-shadow: inset 0 0 0 1px rgb(148 163 184 / 0.28);
 }
 html.halo-scifi [data-halo-state='on'] {
@@ -754,27 +754,7 @@ html.halo-scifi
 
 html.halo-scifi {
 	accent-color: var(--scifi-cyan);
-}
-html.halo-scifi
-	:where(
-		a,
-		button,
-		summary,
-		[role='button'],
-		[role='tab'],
-		[role='menuitem'],
-		[role='option'],
-		[role='switch'],
-		[role='checkbox'],
-		[role='radio']
-	):focus-visible {
-	outline-color: var(--scifi-cyan);
-}
-html.halo-scifi[data-keyboard-nav]
-	:is(input, textarea, select, [contenteditable='true']):focus:not([class*='focus:']):not(
-		[class*='focus-visible:']
-	):not([class*='focus-within:']) {
-	outline-color: rgb(var(--halo-cyan-neon-rgb) / 0.75);
+	--halo-focus: var(--scifi-text);
 }
 
 /* switches: on is the cyan → violet beam with a little light; off is a dim instrument slot */
@@ -859,11 +839,15 @@ html.halo-scifi.dark
 }
 html.halo-scifi :is(.glass-input, .halo-input):focus,
 html.halo-scifi [data-select-trigger]:is(:focus-visible, [data-state='open']) {
-	border-color: var(--scifi-cyan);
+	border-color: var(--halo-focus);
 	box-shadow:
 		0 0 0 3px rgb(var(--halo-cyan-deep-rgb) / 0.14),
 		0 0 18px -6px rgb(var(--halo-cyan-deep-rgb) / 0.5);
 	outline: none;
+}
+html.halo-scifi[data-keyboard-nav] [data-select-trigger]:focus-visible {
+	outline: 2px solid var(--halo-focus);
+	outline-offset: 2px;
 }
 html.halo-scifi.dark :is(.glass-input, .halo-input):focus,
 html.halo-scifi.dark [data-select-trigger]:is(:focus-visible, [data-state='open']) {
@@ -1310,7 +1294,7 @@ html.halo-scifi [data-halo-table] thead th > button {
 	font-weight: inherit;
 }
 html.halo-scifi [data-halo-table] thead th > button:hover {
-	color: var(--scifi-cyan);
+	color: var(--scifi-text);
 }
 html.halo-scifi [data-halo-table] thead :is(th, tr) {
 	border-color: rgb(var(--halo-cyan-deep-rgb) / 0.18);

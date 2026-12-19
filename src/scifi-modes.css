@@ -90,7 +90,7 @@ html.halo-scifi .halo-mode-eyebrow {
 	font-weight: 600;
 	letter-spacing: 0.24em;
 	text-transform: uppercase;
-	color: var(--scifi-cyan);
+	color: var(--scifi-text);
 	text-shadow: 0 0 10px var(--scifi-glow);
 }
 html.halo-scifi .halo-mode-eyebrow::before {
@@ -104,7 +104,7 @@ html.halo-scifi .halo-mode-eyebrow::before {
 html.halo-scifi [data-teams-ui] .tm-eyebrow {
 	font-family: var(--font-mono);
 	letter-spacing: 0.18em;
-	color: hsl(var(--tm-accent) / 0.9);
+	color: var(--scifi-text);
 }
 
 /* the header is drawn once by a passing scan line (one layer: a faint trail ending in the line) */
@@ -499,8 +499,7 @@ html.halo-scifi.dark .halo-wb-opt[aria-checked='true'] {
 	font-size: 0.625rem;
 	letter-spacing: 0.14em;
 	white-space: nowrap;
-	color: var(--scifi-cyan);
-	opacity: 0.75;
+	color: var(--scifi-text);
 	text-shadow: 0 0 8px var(--scifi-glow);
 	animation: scifi-hud-in 900ms 600ms steps(6) both;
 }
@@ -651,7 +650,7 @@ html.halo-scifi :is([data-teams-ui] .tm-btn-primary, .workspace-primary-button, 
 	overflow: hidden;
 	isolation: isolate;
 	color: #fff;
-	background: linear-gradient(100deg, rgb(var(--halo-cyan-deep-rgb)), #4f46e5 55%, #7c3aed);
+	background: linear-gradient(100deg, var(--scifi-text), #4f46e5 55%, #7c3aed);
 	box-shadow:
 		inset 0 1px 0 rgb(255 255 255 / 0.25),
 		0 0 0 1px rgb(var(--halo-cyan-deep-rgb) / 0.35),
@@ -660,6 +659,7 @@ html.halo-scifi :is([data-teams-ui] .tm-btn-primary, .workspace-primary-button, 
 }
 html.halo-scifi.dark :is([data-teams-ui] .tm-btn-primary, .workspace-primary-button, .halo-button--primary, .halo-auth .halo-btn-primary) {
 	color: #03111a;
+	--sf-sheen: 0.6;
 	background: linear-gradient(100deg, rgb(var(--halo-cyan-neon-rgb)), #8ea2ff 55%, #c18bff);
 	box-shadow:
 		inset 0 1px 0 rgb(255 255 255 / 0.55),
@@ -672,7 +672,8 @@ html.halo-scifi :is([data-teams-ui] .tm-btn-primary, .workspace-primary-button, 
 	position: absolute;
 	inset: 0;
 	z-index: -1;
-	background: linear-gradient(100deg, transparent 30%, rgb(255 255 255 / 0.6) 50%, transparent 70%);
+	/* Keep white button labels readable as the highlight crosses them. */
+	background: linear-gradient(100deg, transparent 30%, rgb(255 255 255 / var(--sf-sheen, 0.07)) 50%, transparent 70%);
 	transform: translateX(-120%);
 	transition: transform 0.7s var(--sf-ease);
 }

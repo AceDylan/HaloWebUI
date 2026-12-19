@@ -125,7 +125,7 @@
 	}
 
 	:global(.halo-switch-field:focus-visible) {
-		outline: 2px solid color-mix(in srgb, var(--color-primary-500, #3b82f6) 45%, transparent);
+		outline: 2px solid var(--halo-focus);
 		outline-offset: 2px;
 	}
 

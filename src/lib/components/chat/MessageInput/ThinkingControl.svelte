@@ -76,8 +76,8 @@
 
 	// 强度分色：根据级别映射不同颜色（冷→暖渐变，由浅到深）
 	const effortColorMap: Record<string, { text: string; dot: string }> = {
-		low: { text: 'text-sky-500 dark:text-sky-400', dot: 'bg-sky-500' },
-		medium: { text: 'text-blue-500 dark:text-blue-400', dot: 'bg-blue-500' },
+		low: { text: 'text-sky-700 dark:text-sky-400', dot: 'bg-sky-500' },
+		medium: { text: 'text-blue-700 dark:text-blue-400', dot: 'bg-blue-500' },
 		high: { text: 'text-amber-600 dark:text-amber-400', dot: 'bg-amber-500' },
 		xhigh: { text: 'text-orange-600 dark:text-orange-400', dot: 'bg-orange-500' },
 		max: { text: 'text-red-600 dark:text-red-400', dot: 'bg-red-500' }
@@ -85,8 +85,8 @@
 
 	// 预算分色：和强度模式对齐，同一套冷→暖渐变
 	const budgetColorMap: Record<number, { text: string; dot: string }> = {
-		2048: { text: 'text-sky-500 dark:text-sky-400', dot: 'bg-sky-500' },
-		8192: { text: 'text-blue-500 dark:text-blue-400', dot: 'bg-blue-500' },
+		2048: { text: 'text-sky-700 dark:text-sky-400', dot: 'bg-sky-500' },
+		8192: { text: 'text-blue-700 dark:text-blue-400', dot: 'bg-blue-500' },
 		16384: { text: 'text-amber-600 dark:text-amber-400', dot: 'bg-amber-500' },
 		32768: { text: 'text-orange-600 dark:text-orange-400', dot: 'bg-orange-500' },
 		64000: { text: 'text-red-600 dark:text-red-400', dot: 'bg-red-500' },
@@ -304,7 +304,7 @@
 					type="button"
 					class="text-2xs transition-colors duration-150 cursor-pointer
 						{customMode
-						? 'text-blue-500 dark:text-blue-400'
+						? 'text-blue-700 dark:text-blue-400'
 							: 'text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200'}"
 					on:click={toggleCustom}
 				>

@@ -451,7 +451,7 @@
 				<span>等我处理</span>
 				{#if attentionItems.length > 0}
 					<span
-						class="rounded-full bg-amber-500 px-1.5 py-0.2 text-2xs font-semibold text-white"
+						class="rounded-full bg-amber-500 px-1.5 py-0.2 text-2xs font-semibold text-gray-950"
 						>{attentionItems.length}</span
 					>
 				{/if}

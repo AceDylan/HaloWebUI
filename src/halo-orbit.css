@@ -291,8 +291,7 @@ html:not(.dark) .halo-orbit [data-accent='auto'] {
 	font-size: 0.625rem;
 	line-height: 1.55;
 	letter-spacing: 0.16em;
-	color: var(--scifi-cyan);
-	opacity: 0.72;
+	color: var(--scifi-text);
 	width: max-content;
 	white-space: nowrap;
 	text-shadow: 0 0 8px var(--scifi-glow);
@@ -307,7 +306,6 @@ html:not(.dark) .halo-orbit [data-accent='auto'] {
 	display: inline-block;
 	vertical-align: bottom;
 	font-style: normal;
-	opacity: 0.8;
 }
 /* a HUD corner mark beside each read-out */
 .halo-orbit__hud::before {
@@ -574,7 +572,7 @@ html:not(.dark) .halo-orbit__flash {
 	letter-spacing: 0.02em;
 }
 .halo-orbit__core-tag .halo-orbit__kind {
-	color: var(--scifi-cyan);
+	color: var(--scifi-text);
 }
 .halo-orbit__greeting {
 	display: flex;
@@ -1049,7 +1047,7 @@ html:not(.dark) .halo-orbit__badge {
 	white-space: nowrap;
 	font-size: calc(9px * var(--unit));
 	line-height: 1;
-	color: var(--scifi-cyan);
+	color: var(--scifi-text);
 	background: color-mix(in oklab, var(--scifi-cyan) 10%, transparent);
 	box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--scifi-cyan) 30%, transparent);
 }

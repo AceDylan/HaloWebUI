@@ -868,8 +868,8 @@
 		font-size: 0.6875rem;
 		line-height: 1;
 		font-weight: 600;
-		color: rgb(var(--halo-cyan-deep-rgb));
-		border: 1px solid rgba(125, 211, 252, 0.45);
+		color: var(--scifi-text);
+		border: 1px solid var(--scifi-line);
 	}
 
 	.selection-thread-card {
@@ -950,8 +950,6 @@
 
 	:global(.dark) .selection-thread-status-chip {
 		background: rgba(15, 23, 42, 0.55);
-		color: rgb(125, 211, 252);
-		border-color: rgba(56, 189, 248, 0.35);
 	}
 
 	:global(.dark) .selection-thread-icon-button:hover {

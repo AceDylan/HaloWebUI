@@ -204,7 +204,7 @@
 			// Links
 			.replace(
 				/\[([^\]]+)\]\(([^)]+)\)/g,
-				'<a href="$2" target="_blank" class="text-blue-500 hover:underline">$1</a>'
+				'<a href="$2" target="_blank" class="text-primary-700 dark:text-primary-300 hover:underline">$1</a>'
 			)
 			// Unordered lists
 			.replace(/^[*-] (.+)$/gm, '<li class="ml-4 list-disc">$1</li>')

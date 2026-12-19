@@ -684,7 +684,7 @@
 									{#if hasCurrentChatSystemPromptOverride && hasGlobalSystemPrompt}
 										<button
 											type="button"
-											class="shrink-0 text-blue-500 hover:text-blue-600 dark:text-blue-400 dark:hover:text-blue-300"
+											class="shrink-0 text-blue-700 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300"
 											on:click={restoreSystemInheritance}
 										>
 											{$i18n.t('Use global')}
@@ -692,7 +692,7 @@
 									{:else if !hasCurrentChatSystemPromptOverride && hasGlobalSystemPrompt}
 										<button
 											type="button"
-											class="shrink-0 text-blue-500 hover:text-blue-600 dark:text-blue-400 dark:hover:text-blue-300"
+											class="shrink-0 text-blue-700 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300"
 											on:click={customizeSystemPromptForChat}
 										>
 											{$i18n.t('Edit for this chat')}
@@ -791,8 +791,8 @@
 									<button
 										type="button"
 										class="text-2xs transition-colors duration-150 cursor-pointer {customEffortMode
-											? 'text-blue-500 dark:text-blue-400'
-											: 'text-gray-400 dark:text-gray-500 hover:text-gray-600 dark:hover:text-gray-300'}"
+											? 'text-blue-700 dark:text-blue-400'
+											: 'text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-300'}"
 										on:click={() => {
 											markInteraction('thinking');
 											if (customEffortMode) {
@@ -846,8 +846,8 @@
 									<button
 										type="button"
 										class="text-2xs transition-colors duration-150 cursor-pointer {customTokenMode
-											? 'text-blue-500 dark:text-blue-400'
-											: 'text-gray-400 dark:text-gray-500 hover:text-gray-600 dark:hover:text-gray-300'}"
+											? 'text-blue-700 dark:text-blue-400'
+											: 'text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-300'}"
 										on:click={() => {
 											markInteraction('thinking');
 											if (customTokenMode) {

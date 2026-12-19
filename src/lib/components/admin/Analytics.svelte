@@ -1001,7 +1001,7 @@
 			closeOnConfirm={false}
 			cancelDisabled={cleanupBusy}
 			confirmDisabled={cleanupConfirmDisabled}
-			confirmButtonClass="text-sm bg-red-600 hover:bg-red-700 text-white dark:bg-red-500 dark:hover:bg-red-400 font-medium w-full py-2 rounded-xl transition"
+			confirmButtonClass="text-sm bg-red-600 hover:bg-red-700 text-white font-medium w-full py-2 rounded-xl transition"
 			onConfirm={confirmCleanup}
 		>
 			<div class="text-sm text-gray-500">

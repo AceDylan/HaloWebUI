@@ -65,7 +65,7 @@
 		font-size: 0.625rem;
 		font-weight: 600;
 		letter-spacing: 0.06em;
-		color: rgb(148 163 184);
+		color: var(--color-gray-500);
 	}
 
 	/* ---- sci-fi: HUD stages, a signal passing through them in turn ------------------------- */
@@ -77,7 +77,7 @@
 		box-shadow: inset 0 0 0 1px rgb(var(--halo-cyan-neon-rgb) / 0.16);
 	}
 	:global(html.halo-scifi) .halo-flow__n {
-		color: var(--scifi-cyan);
+		color: var(--scifi-text);
 	}
 	:global(html.halo-scifi) .halo-flow__step:not(:last-child)::after {
 		background: linear-gradient(90deg, var(--scifi-cyan), var(--scifi-violet));

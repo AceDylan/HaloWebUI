@@ -171,7 +171,7 @@
 		font-size: 0.625rem;
 		font-weight: 700;
 		letter-spacing: 0.3em;
-		color: rgb(var(--halo-cyan-deep-rgb));
+		color: var(--scifi-text);
 	}
 	:global(.dark) .halo-relay__k {
 		color: rgb(var(--halo-cyan-neon-rgb));

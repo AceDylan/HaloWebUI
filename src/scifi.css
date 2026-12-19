@@ -21,6 +21,8 @@
 	--halo-cyan-700-rgb: 14 116 144;
 	--halo-cyan-800-rgb: 21 94 117;
 	--scifi-cyan: rgb(var(--halo-cyan-deep-rgb));
+	/* The glow colour is too light for small labels on the lab background. */
+	--scifi-text: rgb(var(--halo-cyan-700-rgb));
 	--scifi-violet: #7c3aed;
 	--scifi-magenta: #db2777;
 	--scifi-line: rgb(var(--halo-cyan-deep-rgb) / 0.16);
@@ -28,10 +30,18 @@
 }
 .dark {
 	--scifi-cyan: rgb(var(--halo-cyan-neon-rgb));
+	--scifi-text: var(--scifi-cyan);
 	--scifi-violet: #a78bfa;
 	--scifi-magenta: #f472d0;
 	--scifi-line: rgb(var(--halo-cyan-neon-rgb) / 0.16);
 	--scifi-glow: rgb(var(--halo-cyan-neon-rgb) / 0.35);
+}
+
+html.halo-hc:not(.dark) {
+	--scifi-text: rgb(var(--halo-cyan-800-rgb));
+}
+html.halo-hc.dark {
+	--scifi-text: rgb(var(--halo-cyan-100-rgb));
 }
 
 /* ------------------------------------------------------------------ the stage behind it all */
@@ -260,8 +270,7 @@ html:not(.dark) .halo-reactor__sweep {
 	font-size: 0.625rem;
 	line-height: 1.5;
 	letter-spacing: 0.16em;
-	color: var(--scifi-cyan);
-	opacity: 0.75;
+	color: var(--scifi-text);
 	white-space: nowrap;
 	text-shadow: 0 0 8px var(--scifi-glow);
 	animation: scifi-hud-in 900ms 500ms steps(6) both;
@@ -272,7 +281,6 @@ html:not(.dark) .halo-reactor__sweep {
 }
 .halo-reactor__hud i {
 	font-style: normal;
-	opacity: 0.75;
 }
 .halo-reactor__hud::before {
 	content: '';
@@ -490,7 +498,7 @@ html.halo-scifi.dark #sidebar .halo-mark {
 	filter: drop-shadow(0 0 6px var(--scifi-glow));
 }
 html.halo-scifi .halo-chip {
-	color: var(--scifi-cyan);
+	color: var(--scifi-text);
 	background-color: rgb(var(--halo-cyan-neon-rgb) / 0.06);
 	box-shadow: inset 0 0 0 1px var(--scifi-line);
 	letter-spacing: 0.08em;

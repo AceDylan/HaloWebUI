@@ -172,7 +172,7 @@
 								{/if}
 								<button
 									type="button"
-									class="px-3 py-1 text-xs font-medium text-blue-500 hover:text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-900/20 rounded-lg transition"
+									class="px-3 py-1 text-xs font-medium text-primary-700 hover:text-primary-800 dark:text-primary-300 dark:hover:text-primary-200 hover:bg-blue-50 dark:hover:bg-blue-900/20 rounded-lg transition"
 									on:click={() => viewLogs(user)}
 								>
 									{$i18n.t('Chat Logs')}

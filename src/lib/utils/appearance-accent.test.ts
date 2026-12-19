@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import postcss from 'postcss';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -120,5 +121,44 @@ describe('appearance accent', () => {
 		expect(appHtml).toContain(`'${CONTRAST_KEY}'`);
 		expect(appHtml).toContain('data-halo-accent');
 		expect(appHtml).toContain('halo-hc');
+	});
+});
+
+// Use the actual channel values, including the default cyan which has no preset selector.
+const luminance = (rgb: string) => {
+	const [r, g, b] = rgb.split(/\s+/).map((channel) => {
+		const x = Number(channel) / 255;
+		return x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4;
+	});
+	return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+};
+
+describe('sci-fi accent contrast', () => {
+	const css = postcss.parse(haloCss + readFileSync(new URL('../../scifi.css', import.meta.url), 'utf8'));
+	const variables = (selector: string) => {
+		const result: Record<string, string> = {};
+		css.walkRules(selector, (rule) => {
+			rule.walkDecls(/^--(halo-cyan-|scifi-)/, ({ prop, value }) => {
+				result[prop] = value;
+			});
+		});
+		return result;
+	};
+	const base = variables(':root');
+	const dark = variables('.dark');
+
+	it.each(ACCENT_IDS)('keeps small labels readable with %s', (id) => {
+		const ramp = { ...base, ...variables(`html[data-halo-accent='${id}']`) };
+		for (const night of [false, true]) {
+			const theme = night ? { ...ramp, ...dark } : ramp;
+			const foreground = theme['--scifi-text'].replace('var(--scifi-cyan)', theme['--scifi-cyan']);
+			const channel = foreground.match(/^rgb\(var\((--halo-cyan-[\w-]+-rgb)\)\)$/)?.[1];
+			expect(channel).toBeDefined();
+			const ink = luminance(theme[channel!]);
+			// The light lab and the dark glass panel.
+			const page = luminance(night ? '16 18 27' : '248 250 254');
+			const contrast = (Math.max(ink, page) + 0.05) / (Math.min(ink, page) + 0.05);
+			expect(contrast).toBeGreaterThanOrEqual(4.5);
+		}
 	});
 });

@@ -231,7 +231,7 @@
 		font-size: 12px;
 		font-weight: 500;
 		line-height: 1.2;
-		color: rgb(100 116 139);
+		color: var(--color-gray-600);
 		white-space: nowrap;
 		transition:
 			color 0.2s ease,
@@ -243,7 +243,7 @@
 		background: rgb(15 23 42 / 0.05);
 	}
 	:global(.dark) .halo-dock__station {
-		color: rgb(148 163 184);
+		color: var(--color-gray-400);
 	}
 	:global(.dark) .halo-dock__station:hover {
 		color: #fff;
@@ -263,7 +263,7 @@
 	}
 	/* while you write, the other stations show they will take it along */
 	[data-carrying] .halo-dock__station:not(.is-current) {
-		color: rgb(var(--halo-cyan-deep-rgb));
+		color: var(--scifi-text);
 	}
 	:global(.dark) [data-carrying] .halo-dock__station:not(.is-current) {
 		color: rgb(var(--halo-cyan-200-rgb));
@@ -279,8 +279,8 @@
 		font-size: 0.625rem;
 		font-weight: 600;
 		color: #fff;
-		background: rgb(14 165 233);
-		box-shadow: 0 0 0 2px rgb(14 165 233 / 0.18);
+		background: var(--color-primary-600);
+		box-shadow: 0 0 0 2px color-mix(in oklab, var(--color-primary-600) 18%, transparent);
 	}
 	.halo-dock__cargo {
 		display: none;
@@ -288,7 +288,7 @@
 		font-family: var(--font-mono);
 		font-size: 0.65625rem;
 		letter-spacing: 0.04em;
-		color: rgb(var(--halo-cyan-deep-rgb));
+		color: var(--scifi-text);
 		white-space: nowrap;
 	}
 	:global(.dark) .halo-dock__cargo {
@@ -319,7 +319,7 @@
 			0 8px 30px -16px rgb(var(--halo-cyan-neon-rgb) / 0.55);
 	}
 	:global(html.halo-scifi) .halo-dock__station.is-current {
-		color: var(--scifi-cyan);
+		color: rgb(var(--halo-cyan-800-rgb));
 		background: linear-gradient(to top, rgb(var(--halo-cyan-deep-rgb) / 0.14), rgb(255 255 255 / 0.9) 75%);
 		box-shadow:
 			inset 0 0 0 1px rgb(var(--halo-cyan-deep-rgb) / 0.3),
@@ -341,25 +341,30 @@
 		filter: drop-shadow(0 0 5px var(--scifi-cyan));
 	}
 	:global(html.halo-scifi) .halo-dock__live {
-		background: linear-gradient(120deg, rgb(var(--halo-cyan-deep-rgb)), #7c3aed);
+		background: linear-gradient(120deg, var(--scifi-text), #7c3aed);
 	}
 	:global(html.halo-scifi.dark) .halo-dock__live {
 		color: #03111a;
 		background: linear-gradient(120deg, rgb(var(--halo-cyan-neon-rgb)), #a78bfa);
 		box-shadow: 0 0 10px rgb(var(--halo-cyan-neon-rgb) / 0.6);
 	}
-	/* the live count breathes (opacity only: the compositor's job) */
-	:global(html.halo-scifi) .halo-dock__live {
-		animation: halo-dock-live 1.8s ease-in-out infinite;
+	/* Pulse just the outline so the count never dims. */
+	@media (prefers-reduced-motion: no-preference) and (min-width: 768px) and (pointer: fine) {
+		:global(html.halo-scifi:not(.halo-hc)) .halo-dock__live {
+			position: relative;
+		}
+		:global(html.halo-scifi:not(.halo-hc)) .halo-dock__live::after {
+			content: '';
+			position: absolute;
+			inset: -2px;
+			border: 1px solid var(--scifi-cyan);
+			border-radius: inherit;
+			animation: halo-dock-live 1.8s ease-in-out infinite;
+		}
 	}
 	@keyframes halo-dock-live {
 		50% {
-			opacity: 0.6;
-		}
-	}
-	@media (prefers-reduced-motion: reduce) {
-		.halo-dock__live {
-			animation: none !important;
+			opacity: 0;
 		}
 	}
 </style>

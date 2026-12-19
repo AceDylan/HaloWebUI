@@ -46,6 +46,7 @@
 	--halo-warn: oklch(0.7 0.16 70);
 	--halo-danger: oklch(0.58 0.21 25);
 	--halo-info: var(--color-primary-500);
+	--halo-focus: var(--color-primary-600);
 
 	/* Tailwind's own blue is used all over the app for "active / info" — make it the same ion
 	   blue so there is one blue, not two. */
@@ -317,6 +318,7 @@ html:not(.dark) {
 	--halo-warn: oklch(0.8 0.15 75);
 	--halo-danger: oklch(0.7 0.18 25);
 	--halo-info: var(--color-primary-400);
+	--halo-focus: var(--color-primary-400);
 
 	--surface-base: oklch(0.155 0.011 268);
 	--surface-raised: oklch(0.178 0.012 268);
@@ -361,16 +363,20 @@ html.halo-hc.dark {
 	--surface-border: oklch(1 0 0 / 0.18);
 	--surface-border-strong: oklch(1 0 0 / 0.28);
 }
-html.halo-hc
-	:where(a, button, summary, [role='button'], [role='tab'], [role='menuitem'], [role='option'], [role='switch'], [role='checkbox'], [role='radio']):focus-visible {
-	outline-width: 3px;
+/* Some controls remove their native outline in favour of a glow. Restore a solid
+   ring for keyboard users, including on fields, without changing pointer focus. */
+html.halo-hc :focus-visible:not(input, textarea, [contenteditable='true']),
+html.halo-hc[data-keyboard-nav] :focus-visible {
+	outline: 3px solid var(--halo-focus) !important;
 }
 
-/* Windows high contrast and other forced colours: the system palette replaces ours; keep the
-   focus ring and the switch track visible in it. */
+/* Forced colours suppress box shadows and gradients, including focus rings. */
 @media (forced-colors: active) {
-	:where(a, button, summary, [role='button'], [role='tab'], [role='menuitem'], [role='option'], [role='switch'], [role='checkbox'], [role='radio']):focus-visible {
-		outline-color: Highlight;
+	html :focus-visible {
+		outline: 2px solid Highlight !important;
+	}
+	html {
+		--halo-focus: Highlight !important;
 	}
 	[data-switch-root]:not(.halo-switch-field),
 	.halo-switch-track {
@@ -401,7 +407,7 @@ body {
 }
 
 :where(a, button, summary, [role='button'], [role='tab'], [role='menuitem'], [role='option'], [role='switch'], [role='checkbox'], [role='radio']):focus-visible {
-	outline: 2px solid var(--color-primary-500);
+	outline: 2px solid var(--halo-focus);
 	outline-offset: 2px;
 }
 
@@ -441,7 +447,7 @@ html[data-keyboard-nav]
 	:is(input, textarea, select, [contenteditable='true']):focus:not([class*='focus:']):not(
 		[class*='focus-visible:']
 	):not([class*='focus-within:']) {
-	outline: 2px solid color-mix(in oklab, var(--color-primary-500) 70%, transparent);
+	outline: 2px solid var(--halo-focus);
 	outline-offset: 1px;
 }
 
@@ -1703,7 +1709,7 @@ body:has(#chat-input:focus) .halo-orb__arc {
 	background-color: oklch(1 0 0 / 0.07);
 }
 .halo-dispatch__choice:focus-visible {
-	outline: 2px solid var(--color-primary-500);
+	outline: 2px solid var(--halo-focus);
 	outline-offset: 2px;
 }
 .halo-dispatch__choice.is-on,
@@ -1966,7 +1972,7 @@ body:has(#chat-input:focus) .halo-orb__arc {
 	background-color: oklch(1 0 0 / 0.035);
 }
 [data-halo-response-html-format] details > summary:focus-visible {
-	outline: 2px solid var(--color-primary-500);
+	outline: 2px solid var(--halo-focus);
 	outline-offset: -2px;
 	border-radius: inherit;
 }
@@ -2430,10 +2436,10 @@ html.halo-scifi.dark .halo-seg-tabs > :is(button, a)[data-active] {
 }
 .halo-button--danger {
 	color: #fff;
-	background-color: var(--halo-danger);
+	background-color: var(--color-red-600);
 }
 .halo-button--danger:hover:not(:disabled) {
-	background-color: color-mix(in oklab, var(--halo-danger) 88%, black);
+	background-color: var(--color-red-700);
 }
 .halo-button--ghost {
 	font-weight: 500;

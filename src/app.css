@@ -149,7 +149,7 @@ body {
 
 /* Brand focus ring wherever the browser default outline is still in use */
 :focus-visible {
-	outline-color: var(--color-primary-500, #2563eb);
+	outline-color: var(--halo-focus, #2563eb);
 }
 
 /* Horizontal scroll rows: dissolve the clipped right edge instead of cutting text.
@@ -532,10 +532,6 @@ body {
 	--warning-bg: rgba(255, 251, 235, 0.88);
 	--warning-border: rgba(252, 211, 77, 0.45);
 	--warning-text: #b45309;
-
-	--info-bg: rgba(239, 246, 255, 0.88);
-	--info-border: rgba(147, 197, 253, 0.45);
-	--info-text: #1d4ed8;
 }
 
 /* Dark theme color variables */
@@ -555,10 +551,22 @@ body {
 	--warning-bg: rgba(69, 26, 3, 0.35);
 	--warning-border: rgba(245, 158, 11, 0.35);
 	--warning-text: #fbbf24;
+}
 
-	--info-bg: rgba(23, 37, 84, 0.35);
-	--info-border: color-mix(in oklab, var(--color-primary-500) 35%, transparent);
-	--info-text: var(--color-primary-400);
+/* Match the rich toast itself. Sonner's default palette can load after app.css,
+   and the dark glass rule above otherwise covers the info tint. */
+[data-sonner-toaster][data-rich-colors='true'] [data-sonner-toast][data-type='info'][data-styled='true'] {
+	--info-bg: var(--color-primary-50);
+	--info-border: var(--color-primary-200);
+	--info-text: var(--color-primary-800);
+	background: var(--info-bg);
+	border-color: var(--info-border);
+	color: var(--info-text);
+}
+[data-sonner-toaster][data-rich-colors='true'][data-theme='dark'] [data-sonner-toast][data-type='info'] {
+	--info-bg: var(--color-primary-950);
+	--info-border: var(--color-primary-700);
+	--info-text: var(--color-primary-200);
 }
 
 /* Backdrop-blur on all rich-color typed toasts */
@@ -772,13 +780,13 @@ textarea::placeholder {
 	padding: 0.5rem 0.75rem;
 	margin: 0.25rem 0;
 	font-size: 0.9em;
-	color: rgba(107, 114, 128, 1);
+	color: var(--color-gray-700);
 }
 
 .dark .chat-user blockquote {
-	border-left-color: hsl(215 100% 70% / 0.4);
-	background: hsl(215 100% 60% / 0.06);
-	color: rgba(156, 163, 175, 1);
+	border-left-color: color-mix(in oklab, var(--color-primary-400) 40%, transparent);
+	background: color-mix(in oklab, var(--color-primary-400) 6%, transparent);
+	color: var(--color-gray-300);
 }
 
 .markdown a,

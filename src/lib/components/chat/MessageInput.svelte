@@ -2326,7 +2326,7 @@
 												>
 													<button
 														class="{stopArmed
-															? 'bg-red-600 text-white hover:bg-red-700 dark:bg-red-500 dark:hover:bg-red-400 ring-2 ring-red-300 dark:ring-red-800'
+															? 'bg-red-600 text-white hover:bg-red-700 ring-2 ring-red-300 dark:ring-red-800'
 															: 'bg-white hover:bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-white dark:hover:bg-gray-800'} transition rounded-full p-[7px] max-sm:p-2.5"
 														aria-label={stopArmed
 															? $i18n.t('Press again to stop the task')

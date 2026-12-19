@@ -301,13 +301,15 @@ html:not(.dark) {
 	--color-orange-600: oklch(0.553 0.195 38.402);
 }
 
-/* Light theme only: gray-500 (secondary text, ~1200 uses) was 3.1:1 on the page; L 0.555 makes
-   it 4.7:1 on the page, 4.4:1 on the sidebar. gray-400 (tertiary text, icons, placeholders,
-   ~700 uses) was 2.0:1; L 0.6 makes it 3.9:1, enough for icons and large text (3:1). Small
-   text that used gray-400 now uses gray-500. The dark theme keeps the steps above. */
+/* Light theme only: gray-500 (secondary text, ~1200 uses) was 3.1:1 on the page; L 0.53 makes
+   it 5.2:1 on the page and 4.7:1 on the frame the sidebar sits on (0.555 was 4.2:1 there), and
+   gray-600 moves to 0.49 (6.2:1) to stay a step darker. gray-400 (tertiary text, icons,
+   placeholders, ~700 uses) was 2.0:1; L 0.6 makes it 3.9:1, enough for icons and large text
+   (3:1). Small text that used gray-400 now uses gray-500. The dark theme keeps the steps above. */
 html:not(.dark) {
 	--color-gray-400: oklch(0.6 0.016 268);
-	--color-gray-500: oklch(0.555 0.017 268);
+	--color-gray-500: oklch(0.53 0.017 268);
+	--color-gray-600: oklch(0.49 0.019 268);
 }
 
 .dark {

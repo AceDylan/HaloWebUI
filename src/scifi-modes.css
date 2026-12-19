@@ -42,7 +42,8 @@ html.halo-scifi.dark {
 /* ------------------------------------------------------------------ tokens: tm- retinted */
 
 html.halo-scifi [data-teams-ui] {
-	--tm-accent: 192 88% 36%;
+	/* L 30%: 36% was 3.7:1 as text on the light page (#f8fafe); 30% is 5.1:1 */
+	--tm-accent: 192 88% 30%;
 	--tm-accent-2: 262 72% 56%;
 	--tm-line: 195 60% 30% / 0.12;
 	--tm-line-strong: 195 60% 30% / 0.2;

@@ -55,7 +55,7 @@ import time
 import urllib.error
 import urllib.request
 
-SCRIPT_VERSION = "2026-12-16.1"
+SCRIPT_VERSION = "2026-12-19.1"
 CONFIG_FILE = "/root/.hermes/reclaude-runner.env"
 REQUIRED_CONFIG_KEYS = ("HALOWEBUI_NOTIFY_URL", "HALOWEBUI_NOTIFY_TOKEN")
 STATE_DB = "/root/.hermes/state.db"
@@ -406,7 +406,7 @@ def recorded_origin(meta, session_id="", platform="", db_path=STATE_DB):
 
 
 QUOTA_FOOTER_MARKER = "reclaude 额度"
-QUOTA_FOOTER_MARKERS = (QUOTA_FOOTER_MARKER, "官方 Claude 额度", "offiagy 额度")
+QUOTA_FOOTER_MARKERS = (QUOTA_FOOTER_MARKER, "官方 Claude 额度", "offiagy 额度", "Hermes Codex 额度")
 
 
 def has_quota_footer(result_path, marker=None):

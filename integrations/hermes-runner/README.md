@@ -73,11 +73,11 @@ AGY、Codex、reclaude、cchclaude、anyclaude、officlaude 使用同一套附�
 - **其他情况**（非 `--detach` 的 Telegram、QQ、CLI）：主动跳过，交给 gateway 的后台进程通知。
 - `RUNNER_DIRECT_DELIVERY=0`：两条新路径都关掉，回到旧行为。
 
-官方 Claude（`officlaude`）也使用同一通知链路。每次任务和同会话续跑结束后，
-Hermes runner 的 `officlaude-quota.py` 会把实时 5 小时/每周已用百分比和北京时间重置时间
-写入 `result.md`。通知器识别「官方 Claude 额度」页脚，Telegram 与 HaloWebUI 都将它保留在
-报告最后一行，长报告截断、需要用户回答或运行失败时也保留；查询失败明确显示「无法获取」。
-额度查询使用只读接口，不调用模型，也不自行刷新登录凭据。查询脚本和 runner 接入由
+官方 Claude（`officlaude`）、`offiagy` 与 `codex` 也使用同一通知链路。每次任务和同会话续跑结束后，
+Hermes runner 分别通过 `officlaude-quota.py` / `offiagy-quota.py` / `codex-quota.py` 把剩余额度与
+北京时间重置时间写入 `result.md`。通知器识别「官方 Claude 额度」「offiagy 额度」「Hermes Codex 额度」
+页脚，Telegram、QQ 与 HaloWebUI 都将它保留在报告最后一行，长报告截断、需要用户回答或运行失败时也保留；
+查询失败明确显示「暂不可查」或「无法获取」。查询脚本和 runner 接入由
 Hermes 的 `local/hermes-home/MANIFEST.tsv` 管理，本目录维护通知器副本。
 
 ## 配置文件是**分层**的

@@ -715,6 +715,26 @@ def test_a_cut_report_is_completed_from_result_md_when_hermes_has_it():
     assert expand_truncated_report(cut, "something else", "reclaude", RUN_ID) is None
     assert expand_truncated_report(REPORT, result_md, "reclaude", RUN_ID) is None
 
+    # codex reports carry **Hermes Codex 额度**; expansion strips result.md's footer so it does not duplicate
+    codex_path = f"/root/.hermes/codex-runs/{RUN_ID}/result.md"
+    codex_footer = "**Hermes Codex 额度**：5 小时 剩余 **90%**（17:29 重置） · 每周 剩余 **62%**（12-23 05:35 重置）"
+    codex_cut = (
+        f"✅ codex 运行 {RUN_ID} · 已完成\n2 轮 · 18 秒\n\n"
+        + full_body[:40].rstrip()
+        + f"\n\n…（后面还有约 {len(full_body) - 40} 字，完整结果在 {codex_path}，需要时让 Hermes 读取）"
+        + f"\n\n↩️ 要接着做：引用回复这条报告写新要求。\n\n{codex_footer}"
+    )
+    codex_result = (
+        f"# codex run {RUN_ID}\n- status: success\n- turns: 2\n---\n"
+        + full_body
+        + f"\n\n---\n\n{codex_footer}\n"
+    )
+    codex_expanded = expand_truncated_report(codex_cut, codex_result, "codex", RUN_ID)
+    assert codex_expanded is not None
+    assert full_body in codex_expanded and "后面还有约" not in codex_expanded
+    assert codex_expanded.count("Hermes Codex 额度") == 1
+    assert codex_expanded.endswith(f"↩️ 要接着做：引用回复这条报告写新要求。\n\n{codex_footer}")
+
 
 def test_import_completes_a_cut_report_through_hermes_media(monkeypatch):
     import open_webui.utils.hermes_sessions as hs

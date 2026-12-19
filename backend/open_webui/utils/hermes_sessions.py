@@ -76,7 +76,7 @@ TRUNCATED_REPORT_RE = re.compile(
 )
 FULL_REPORT_MAX_BYTES = 1024 * 1024
 FULL_REPORT_TIMEOUT_SECONDS = 15
-QUOTA_FOOTER_MARKERS = ("reclaude 额度", "官方 Claude 额度", "offiagy 额度")
+QUOTA_FOOTER_MARKERS = ("reclaude 额度", "官方 Claude 额度", "offiagy 额度", "Hermes Codex 额度")
 
 
 class HermesSessionsError(Exception):

@@ -3,7 +3,7 @@
  * 设计原则：简单、轻量、易维护
  */
 
-import { MODEL_ICON_FILES } from './model-icons.manifest';
+import { MODEL_ICON_FILES, MODEL_ICON_VERSIONS } from './model-icons.manifest';
 
 export const DEFAULT_MODEL_ICON = '/static/favicon.png';
 const ICON_BASE = '/static/model-icons';
@@ -34,13 +34,23 @@ function normalizeKey(input: string): string {
 // 1. 构建图标映射表（启动时执行一次）
 // ============================================================================
 
+/**
+ * 内置图标的 URL，带内容哈希 ?v=（manifest 由 scripts/sync-static.js 生成）。
+ * 静态文件按固定文件名缓存一天，重画后的图标靠换 URL 才能让浏览器和 PWA 缓存失效。
+ */
+export function modelIconUrl(filename: string): string {
+	const url = `${ICON_BASE}/${encodeURIComponent(filename)}`;
+	const version = MODEL_ICON_VERSIONS[filename];
+	return version ? `${url}?v=${version}` : url;
+}
+
 const MODEL_ICONS = new Map<string, string>();
 const PROVIDER_ICONS = new Map<string, string>();
 
 for (const filename of MODEL_ICON_FILES) {
 	const baseName = filename.replace(/\.[^.]+$/, '').trim();
 	const key = normalizeKey(baseName);
-	const url = `${ICON_BASE}/${encodeURIComponent(filename)}`;
+	const url = modelIconUrl(filename);
 
 	const isSvg = filename.toLowerCase().endsWith('.svg');
 	const isProviderLike = isSvg || /-color$/i.test(key);

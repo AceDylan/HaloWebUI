@@ -1,4 +1,5 @@
 import { cp, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import { resolve } from 'node:path';
 
 const sourceRoot = resolve('static');
@@ -175,6 +176,15 @@ try {
 
 		const invertCandidates = await findInvertCandidates(modelIconsDir, files);
 
+		// Content hash per icon, appended as ?v= to its URL: the files are served with a one-day
+		// max-age under a fixed name, so a redrawn icon would otherwise stay cached (and the PWA
+		// worker re-caches it through the same HTTP cache). Unchanged icons keep their URL.
+		const versions = {};
+		for (const filename of files) {
+			const content = await readFile(resolve(modelIconsDir, filename));
+			versions[filename] = createHash('sha256').update(content).digest('hex').slice(0, 10);
+		}
+
 		const next =
 			`export const MODEL_ICON_FILES = ${JSON.stringify(files, null, '\t')} as const;\n` +
 			`\n` +
@@ -182,7 +192,13 @@ try {
 				invertCandidates,
 				null,
 				'\t'
-			)}) as ReadonlySet<string>;\n`;
+			)}) as ReadonlySet<string>;\n` +
+			`\n` +
+			`export const MODEL_ICON_VERSIONS: Readonly<Record<string, string>> = ${JSON.stringify(
+				versions,
+				null,
+				'\t'
+			)};\n`;
 		const prev = await readFile(manifestPath, 'utf8').catch(() => null);
 
 		if (prev !== next) {

@@ -80,7 +80,7 @@ def test_rejects_non_gpt_or_invalid_images(client, changes):
 
 
 def test_chat_owner_resolved_and_cross_gateway_denied(client, monkeypatch):
-    monkeypatch.setattr(teams.Chats, "get_chat_by_id", lambda id: SimpleNamespace(id=id, user_id="bob"))
+    monkeypatch.setattr(teams.Chats, "get_chat_by_id", lambda id: SimpleNamespace(id=id, user_id="bob", meta={}))
     body = payload("c", platform="api_server", chat_id="chat-bob")
     result = client.post(ENDPOINT, headers=HEADERS, json=body)
     assert result.status_code == 200, result.text
@@ -92,6 +92,22 @@ def test_chat_owner_resolved_and_cross_gateway_denied(client, monkeypatch):
 
     monkeypatch.setattr(teams, "hermes_target", other_target)
     assert client.post(ENDPOINT, headers=HEADERS, json=payload("d", platform="api_server", chat_id="chat-bob")).status_code == 403
+
+
+def test_video_studio_chat_pictures_are_acknowledged_but_not_kept(client, monkeypatch):
+    chats = {"chat-video": {"video_studio": True}, "chat-plain": {}}
+    monkeypatch.setattr(teams.Chats, "get_chat_by_id",
+                        lambda id: SimpleNamespace(id=id, user_id="alice", meta=chats[id]) if id in chats else None)
+    before = len(ImageStudioItems.get_items_by_user_id("alice", "gallery"))
+    body = payload("9", platform="api_server", chat_id="chat-video")
+    skipped = client.post(ENDPOINT, headers=HEADERS, json=body)
+    assert skipped.status_code == 200, skipped.text
+    assert skipped.json() == {"stored": True, "skipped": "video_studio"}
+    assert Files.get_file_by_id(str(gallery.uuid.uuid5(gallery.uuid.NAMESPACE_URL, f"hermes-image:alice:{'9' * 64}"))) is None
+    assert len(ImageStudioItems.get_items_by_user_id("alice", "gallery")) == before
+    kept = client.post(ENDPOINT, headers=HEADERS, json=payload("8", platform="api_server", chat_id="chat-plain"))
+    assert kept.status_code == 200 and kept.json()["stored"] and "skipped" not in kept.json()
+    assert len(ImageStudioItems.get_items_by_user_id("alice", "gallery")) == before + 1
 
 
 def test_db_retry_reuses_file_and_queued_illustration_skips_legacy_import(client, monkeypatch):

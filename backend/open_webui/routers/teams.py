@@ -61,6 +61,7 @@ from open_webui.models.agent_team_schedules import AgentTeamSchedules
 from open_webui.utils import team_repeat
 from open_webui.utils.auth import get_verified_user
 from open_webui.utils.hermes_image_gallery import HermesImageForm, store_image
+from open_webui.utils.video_library import CHAT_META_KEY as VIDEO_CHAT_META_KEY
 
 log = logging.getLogger(__name__)
 router = APIRouter()
@@ -1148,6 +1149,10 @@ async def import_hermes_image(request: Request, form: HermesImageForm, caller=De
                                        target.headers.get("Authorization", "").encode()):
                 raise HTTPException(403, "Image belongs to another Hermes connection")
             user = owner
+        # A video studio chat's keyframes and drafts are working material for the video,
+        # not pictures to keep: acknowledge them so Hermes' outbox lets go, store nothing.
+        if (chat.meta or {}).get(VIDEO_CHAT_META_KEY):
+            return {"stored": True, "skipped": "video_studio"}
         chat_id = chat.id
     if form.team_id:
         team = AgentTeams.get(form.team_id, user.id)

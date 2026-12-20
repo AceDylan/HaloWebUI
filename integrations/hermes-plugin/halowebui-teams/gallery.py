@@ -21,6 +21,9 @@ from . import link
 from .common import logger, read_team
 
 MAX_BYTES = 32 * 1024 * 1024
+# Set by callers whose pictures are working material, not results to keep (the video studio's
+# keyframes from skills/creative/video-studio/scripts/gen_image.py).
+SKIP_ENV = "HALO_IMAGE_GALLERY_SKIP"
 _owner = ContextVar("halo_image_owner", default=None)
 
 
@@ -72,7 +75,7 @@ def context() -> dict:
 
 
 def on_image_generated(result=None, **_kwargs) -> None:
-    if not settings().get("enabled") or not isinstance(result, dict):
+    if not settings().get("enabled") or not isinstance(result, dict) or os.environ.get(SKIP_ENV) == "1":
         return
     model = str(result.get("model") or "").lower().split("/")[-1]
     if not result.get("success") or not (

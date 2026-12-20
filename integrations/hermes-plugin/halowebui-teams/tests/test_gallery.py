@@ -86,3 +86,16 @@ def test_google_results_are_captured_too(configured):
               "aspect_ratio": "square", "provider": "google"}
     gallery.on_image_generated(result=result)
     assert gallery.is_queued(result)
+
+
+def test_video_keyframes_marked_by_their_caller_are_not_captured(configured, monkeypatch):
+    source = configured / "keyframe.png"
+    source.write_bytes(b"png bytes")
+    result = {"success": True, "image": str(source), "model": "gpt-image-2", "prompt": "第 3 镜",
+              "aspect_ratio": "landscape", "provider": "openai"}
+    monkeypatch.setenv(gallery.SKIP_ENV, "1")
+    gallery.on_image_generated(result=result)
+    assert not gallery.is_queued(result)
+    monkeypatch.delenv(gallery.SKIP_ENV)
+    gallery.on_image_generated(result=result)
+    assert gallery.is_queued(result)

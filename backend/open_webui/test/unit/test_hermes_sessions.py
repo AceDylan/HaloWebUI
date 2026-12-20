@@ -924,8 +924,125 @@ def test_reimport_leaves_a_chat_continued_here_alone(monkeypatch, chat_db):
 
     assert result == {"chat_id": sid, "title": "/reclaude 梳理", "created": False,
                       "updated": False, "imported_turns": 0, "continued_here": True}
-    assert fetched == []
+    # what was asked here is not in hermes' transcript: the branch cannot be placed, nothing added
+    assert fetched
     assert chat_db.get(sid, "u1").chat["history"] == chat["history"]
+
+
+def _continued_here(sid, web_question="网页里接着问", *, reply_done=True):
+    """A legacy import continued on the page with one exchange (which went to hermes too)."""
+    chat, meta = _legacy_import(sid)
+    messages = chat["history"]["messages"]
+    leaf = chat["history"]["currentId"]
+    messages["web-u"] = {"id": "web-u", "parentId": leaf, "childrenIds": ["web-a"], "role": "user",
+                         "content": web_question, "timestamp": 300}
+    messages["web-a"] = {"id": "web-a", "parentId": "web-u", "childrenIds": [], "role": "assistant",
+                         "content": "网页里的回答", "timestamp": 300, "done": reply_done}
+    messages[leaf]["childrenIds"] = ["web-u"]
+    chat["history"]["currentId"] = "web-a"
+    return chat, meta
+
+
+def _continued_transcript(*later):
+    return _runner_transcript() + [
+        {"role": "user", "content": "网页里接着问", "timestamp": 300.0},
+        {"role": "assistant", "content": "网页里的回答", "timestamp": 300.0},
+        *later,
+    ]
+
+
+def test_a_chat_continued_here_gets_what_was_said_on_telegram_since(monkeypatch, chat_db):
+    sid = "20261214_230604_f05e486b"
+    chat, meta = _continued_here(sid)
+    chat_db.seed(sid, chat, meta)
+    hs = _hermes_world(monkeypatch, _continued_transcript(
+        {"id": 41, "role": "user", "content": "TG 上又问了一句", "timestamp": 400.0},
+        {"id": 42, "role": "assistant", "content": "TG 上的回答", "timestamp": 401.0},
+        {"id": 43, "role": "user", "content": "还没回答的问题", "timestamp": 500.0},
+    ))
+
+    result = asyncio.run(hs.import_session(None, SimpleNamespace(id="u1"), session_id=sid))
+
+    assert result["continued_here"] is True and result["updated"] is True
+    assert result["appended_turns"] == 1
+    stored = chat_db.get(sid, "u1")
+    chain = _walk({"history": stored.chat["history"]})
+    assert [m["content"] for m in chain][-4:] == ["网页里接着问", "网页里的回答", "TG 上又问了一句", "TG 上的回答"]
+    assert chain[-2]["hermes_turn_id"] == "user:41" and chain[-2]["parentId"] == "web-a"
+    assert stored.chat["history"]["messages"]["web-a"]["childrenIds"] == [chain[-2]["id"]]
+    # the page's own messages are untouched, and the chat stays the person's own
+    for key in ("web-u", "web-a"):
+        assert stored.chat["history"]["messages"][key]["content"] == chat["history"]["messages"][key]["content"]
+    assert not hs.imported_chat_untouched(stored.chat, stored.meta)
+
+    # the unanswered question comes with its answer; what was added is not added twice
+    hs = _hermes_world(monkeypatch, _continued_transcript(
+        {"id": 41, "role": "user", "content": "TG 上又问了一句", "timestamp": 400.0},
+        {"id": 42, "role": "assistant", "content": "TG 上的回答", "timestamp": 401.0},
+        {"id": 43, "role": "user", "content": "还没回答的问题", "timestamp": 500.0},
+        {"id": 44, "role": "assistant", "content": "现在回答了", "timestamp": 501.0},
+    ))
+    again = asyncio.run(hs.import_session(None, SimpleNamespace(id="u1"), session_id=sid))
+    assert again["appended_turns"] == 1
+    chain = _walk({"history": chat_db.get(sid, "u1").chat["history"]})
+    assert [m["content"] for m in chain][-2:] == ["还没回答的问题", "现在回答了"]
+    assert sum(1 for m in chain if m["content"] == "TG 上又问了一句") == 1
+
+    # nothing new: left as it is
+    third = asyncio.run(hs.import_session(None, SimpleNamespace(id="u1"), session_id=sid))
+    assert third["updated"] is False and third["continued_here"] is True
+
+
+def test_a_report_this_page_already_shows_is_not_added_again(monkeypatch, chat_db):
+    sid = "20261214_230604_aaaaaaaa"
+    chat, meta = _continued_here(sid)
+    chat_db.seed(sid, chat, meta)
+    hs = _hermes_world(monkeypatch, _continued_transcript(
+        {"role": "user", "content": _session_notice(), "timestamp": 600.0},  # the same run, again
+        {"role": "user", "content": "TG 上追问", "timestamp": 700.0},
+        {"role": "assistant", "content": "追问的回答", "timestamp": 701.0},
+    ))
+
+    result = asyncio.run(hs.import_session(None, SimpleNamespace(id="u1"), session_id=sid))
+
+    assert result["appended_turns"] == 1
+    chain = _walk({"history": chat_db.get(sid, "u1").chat["history"]})
+    assert [m["content"] for m in chain][-2:] == ["TG 上追问", "追问的回答"]
+    assert sum(1 for m in chain if m.get("content") == NOTICE_LINE or m.get("hermes_notice")) <= 1
+
+
+def test_a_reply_still_being_written_here_is_not_followed_by_imported_turns(monkeypatch, chat_db):
+    sid = "20261214_230604_bbbbbbbb"
+    chat, meta = _continued_here(sid, reply_done=False)
+    chat_db.seed(sid, chat, meta)
+    hs = _hermes_world(monkeypatch, _continued_transcript(
+        {"role": "user", "content": "TG 上又问了一句", "timestamp": 400.0},
+        {"role": "assistant", "content": "TG 上的回答", "timestamp": 401.0},
+    ))
+
+    result = asyncio.run(hs.import_session(None, SimpleNamespace(id="u1"), session_id=sid))
+
+    assert result["updated"] is False and result["continued_here"] is True
+    assert chat_db.get(sid, "u1").chat["history"] == chat["history"]
+
+
+def test_session_tail_needs_the_latest_question_here_in_the_transcript():
+    import open_webui.utils.hermes_sessions as hs
+
+    turns = hs.fold_transcript(_continued_transcript(
+        {"role": "user", "content": "TG 上又问了一句", "timestamp": 400.0},
+        {"role": "assistant", "content": "TG 上的回答", "timestamp": 401.0},
+    ))
+    branch = [{"role": "user", "content": "/reclaude 梳理 halowebui"}, {"role": "assistant", "content": "x"},
+              {"role": "user", "content": "网页里接着问"}]
+    assert [t["user"] for t in hs.session_tail(branch, turns)] == ["TG 上又问了一句"]
+    # asked here of another model (not in hermes): cannot tell where the page left off
+    assert hs.session_tail(branch + [{"role": "user", "content": "问了别的模型"}], turns) == []
+    # a report delivered only to this page is passed over
+    page_report = {"role": "user", "content": "[后台任务完成通知] codex 运行 r-9 已结束",
+                   "hermes_notice": {"source": "codex-runner", "run_id": "r-9"}}
+    assert [t["user"] for t in hs.session_tail(branch + [page_report], turns)] == ["TG 上又问了一句"]
+    assert hs.session_tail([], turns) == [] and hs.session_tail(branch, []) == []
 
 
 def test_a_chat_imported_now_and_continued_later_is_left_alone(monkeypatch, chat_db):

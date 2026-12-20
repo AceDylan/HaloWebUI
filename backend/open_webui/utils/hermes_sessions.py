@@ -1181,8 +1181,9 @@ async def _import_session(
         "imported_turns": 0,
     }
     if existing is not None and not imported_chat_untouched(existing.chat, existing.meta):
-        # Continued here: never overwritten; the page says so (TaskInboxModal).
-        return {**unchanged, "continued_here": True}
+        # Continued here: never overwritten. What was said on Telegram / QQ since is added
+        # after the page's own messages (_append_session_tail); the page says so (TaskInboxModal).
+        return await _append_session_tail(request, user, existing, unchanged, model_id)
     if existing is None and Chats.get_chat_by_id(session_id) is not None:
         raise HermesSessionsError(409, "this hermes session is already another user's chat")
 
@@ -1251,6 +1252,172 @@ async def _import_session(
         "updated": False,
         "imported_turns": len(turns),
     }
+
+
+# ------------------------------------------------- continued here: add the new turns
+
+_WS_RE = re.compile(r"\s+")
+
+
+def _turn_text_key(text: Any) -> str:
+    return _WS_RE.sub(" ", str(text or "")).strip()[:500]
+
+
+def _local_turn_keys(node: dict) -> dict:
+    """What identifies a user message of this chat in hermes' transcript: the row an import
+    took it from, the runner run its notice reports, else what the person said."""
+    content = _text(node.get("content"))
+    notice = node.get("hermes_notice") if isinstance(node.get("hermes_notice"), dict) else None
+    run_id = (notice or {}).get("run_id") or ((split_run_notice(content) or {}).get("run_id"))
+    return {
+        "source": node.get("hermes_turn_id") or None,
+        "run": run_id or None,
+        "text": _turn_text_key(unwrap_user_text(content)),
+        "notice": bool(notice or run_id),
+    }
+
+
+def _turn_matches(local: dict, turn: dict) -> bool:
+    if local["source"]:
+        return local["source"] == turn.get("source_turn_id")
+    if local["run"]:
+        return local["run"] == (turn.get("notice") or {}).get("run_id")
+    return bool(local["text"]) and local["text"] == _turn_text_key(turn["user"])
+
+
+def session_tail(branch: list[dict], turns: list[dict]) -> list[dict]:
+    """The turns of hermes' transcript said after this chat's current branch: on Telegram /
+    QQ after the person continued the chat here (a turn sent from here is in the transcript
+    too, the chat continues the same session).
+
+    The branch's user messages are matched to the transcript in order; a report delivered
+    only to this page, or a turn sent to another model, has no row there and is passed
+    over. Nothing when the last thing the person said here is not in the transcript (the
+    branch cannot be placed), or when nothing of it is. A report this page already shows is
+    not added again, nor a question at the end hermes has not answered yet (it comes with
+    the next refresh, with its answer)."""
+    local = [_local_turn_keys(node) for node in branch if node.get("role") == "user"]
+    if not local or not turns:
+        return []
+    position, last_matched = 0, -1
+    said_matched = None  # whether the latest non-notice message here was found
+    for keys in local:
+        found = next((k for k in range(position, len(turns)) if _turn_matches(keys, turns[k])), None)
+        if found is not None:
+            position, last_matched = found + 1, found
+        if not keys["notice"]:
+            said_matched = found is not None
+    if last_matched < 0 or said_matched is False:
+        return []
+    shown_runs = {keys["run"] for keys in local if keys["run"]}
+    tail = [
+        turn for turn in turns[last_matched + 1:]
+        if (turn.get("notice") or {}).get("run_id") not in shown_runs
+    ]
+    while tail and not tail[-1]["assistant"] and not tail[-1].get("notice"):
+        tail.pop()
+    return tail
+
+
+def _append_imported_turns(
+    user_id: str, chat_id: str, payload: dict, expected_history: str, leaf: str, entry: dict
+) -> Optional[ChatModel]:
+    """Hang *payload*'s messages under the chat's current leaf. None when the chat changed
+    since it was read (a message sent here wins; the next refresh tries again)."""
+    with chat_write_lock(chat_id), get_db() as db:
+        if db.get_bind().dialect.name == "sqlite":
+            db.execute(sql_text("BEGIN IMMEDIATE"))
+        row = (
+            db.query(Chat)
+            .filter(Chat.id == chat_id, Chat.user_id == user_id)
+            .with_for_update()
+            .first()
+        )
+        if row is None or history_fingerprint(row.chat) != expected_history:
+            return None
+        chat = dict(row.chat or {})
+        history = dict(chat.get("history") or {})
+        messages = dict(history.get("messages") or {})
+        if history.get("currentId") != leaf or leaf not in messages:
+            return None
+        added = payload["history"]["messages"]
+        first = next(m for m in added.values() if m.get("parentId") is None)
+        first["parentId"] = leaf
+        parent = dict(messages[leaf])
+        parent["childrenIds"] = [*(parent.get("childrenIds") or []), first["id"]]
+        messages[leaf] = parent
+        messages.update(added)
+        history["messages"] = messages
+        history["currentId"] = payload["history"]["currentId"]
+        chat["history"] = history
+        chat.pop("messages", None)
+        row.chat = chat
+        flag_modified(row, "chat")
+        meta = dict(row.meta) if isinstance(row.meta, dict) else {}
+        meta[HERMES_SESSION_META_KEY] = entry
+        row.meta = meta
+        flag_modified(row, "meta")
+        row.updated_at = Chats._next_user_chat_timestamp(db, user_id)
+        db.commit()
+        db.refresh(row)
+        return ChatModel.model_validate(row)
+
+
+def _settled_leaf(branch: list[dict]) -> bool:
+    """No reply of this page is still being written at the end of the branch."""
+    last = branch[-1] if branch else None
+    return isinstance(last, dict) and (last.get("role") == "user" or last.get("done") is not False)
+
+
+async def _append_session_tail(request, user, existing: ChatModel, unchanged: dict,
+                               model_id: Optional[str]) -> dict:
+    continued = {**unchanged, "continued_here": True}
+    branch, leaf = _branch(existing.chat)
+    previous = (existing.meta or {}).get(HERMES_SESSION_META_KEY)
+    if not branch or not leaf or not isinstance(previous, dict) or not _settled_leaf(branch):
+        return continued
+    model = await resolve_hermes_model(request, user, model_id)
+    root, headers = _connection(request, user, model)
+    session_id = existing.id
+    session = unwrap_session(await _get_json(f"{root}/api/sessions/{session_id}", headers))
+    if session.get("source") not in SOURCES:
+        return continued
+    turns = fold_transcript(await _read_import_rows(root, headers, session_id, session))
+    fingerprint = _transcript_fingerprint(turns)
+    if previous.get("tail_fingerprint") == fingerprint:
+        return continued  # nothing new in hermes since the last look
+    tail = session_tail(branch, turns)
+    entry = {**previous, "tail_fingerprint": fingerprint}
+    if tail:
+        await complete_truncated_reports(tail, root, headers)
+        if _turns_have_media(tail):
+            media = dict(previous["media"]) if isinstance(previous.get("media"), dict) else {}
+            await _show_imported_media(request, user, session_id, tail, root, headers, media)
+            entry["media"] = media
+        entry["appended_at"] = int(time.time())
+    payload = build_chat_payload({**session, "id": session_id}, tail, model) if tail else None
+    if payload is None:
+        _store_tail_fingerprint(user.id, session_id, history_fingerprint(existing.chat), entry)
+        return continued
+    chat = _append_imported_turns(user.id, session_id, payload, history_fingerprint(existing.chat), leaf, entry)
+    if chat is None:
+        return continued
+    await _announce_reimport(user.id, session_id)
+    log.info(f"hermes {session.get('source')} session {session_id}: added {len(tail)} turns after the page's own")
+    return {**continued, "title": chat.title, "updated": True, "imported_turns": len(tail), "appended_turns": len(tail)}
+
+
+def _store_tail_fingerprint(user_id: str, chat_id: str, expected_history: str, entry: dict) -> None:
+    """Remember a transcript with nothing to add, so the next look skips it."""
+    with chat_write_lock(chat_id), get_db() as db:
+        row = db.query(Chat).filter(Chat.id == chat_id, Chat.user_id == user_id).first()
+        if row is None or history_fingerprint(row.chat) != expected_history:
+            return
+        meta = dict(row.meta) if isinstance(row.meta, dict) else {}
+        meta[HERMES_SESSION_META_KEY] = entry
+        row.meta = meta
+        flag_modified(row, "meta")
+        db.commit()
 
 
 # ------------------------------------------------------------ folder (对话分组)

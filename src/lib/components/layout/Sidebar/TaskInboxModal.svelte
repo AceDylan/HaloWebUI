@@ -26,6 +26,7 @@
 	} from '$lib/apis/hermes';
 	import { refreshHermesActivitySoon } from '$lib/utils/hermes-activity';
 	import Modal from '$lib/components/common/Modal.svelte';
+	import { importResultNotice } from '$lib/utils/hermes-session-link';
 	import Spinner from '$lib/components/common/Spinner.svelte';
 	import XMark from '$lib/components/icons/XMark.svelte';
 
@@ -285,9 +286,8 @@
 			// abandons only the intent to switch pages, not the server-side import.
 			if (result.created || result.updated) dispatch('change');
 			if (!stillOpen()) return;
-			if (result.continued_here) {
-				toast.info('这条对话已在网页里续聊过，没有用 Telegram / QQ 的新内容覆盖');
-			}
+			const notice = importResultNotice(result, 'Telegram / QQ');
+			if (notice) toast.info(notice);
 			show = false;
 			if ($mobile) showSidebar.set(false);
 			try {

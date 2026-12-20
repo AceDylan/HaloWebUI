@@ -15,6 +15,7 @@
 		type HermesSession
 	} from '$lib/apis/hermes';
 	import Modal from '$lib/components/common/Modal.svelte';
+	import { importResultNotice } from '$lib/utils/hermes-session-link';
 	import Spinner from '$lib/components/common/Spinner.svelte';
 
 	dayjs.extend(relativeTime);
@@ -214,10 +215,9 @@
 			return;
 		}
 		importing = null;
-		if (result.continued_here) {
-			const label = SOURCES.find((item) => item.id === selected)?.label ?? 'Hermes';
-			toast.info(`打开的是网页里续聊过的版本，未用 ${label} 的会话记录覆盖。`);
-		}
+		const label = SOURCES.find((item) => item.id === selected)?.label ?? 'Hermes';
+		const notice = importResultNotice(result, label);
+		if (notice) toast.info(notice);
 		show = false;
 		if ($mobile) showSidebar.set(false);
 		try {

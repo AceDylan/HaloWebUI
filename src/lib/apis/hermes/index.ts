@@ -328,8 +328,10 @@ export const importHermesSession = async (
 	created: boolean;
 	updated?: boolean;
 	imported_turns: number;
-	/** Continued in HaloWebUI since the import: left as it is, Hermes' newer turns not brought in. */
+	/** Continued in HaloWebUI since the import: its messages are kept as they are. */
 	continued_here?: boolean;
+	/** Of a chat continued here: the turns said on Telegram / QQ since, added after its messages. */
+	appended_turns?: number;
 }> => {
 	const res = await fetch(
 		`${WEBUI_API_BASE_URL}/hermes/sessions/${encodeURIComponent(sessionId)}/import`,

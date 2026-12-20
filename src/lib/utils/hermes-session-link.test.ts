@@ -6,7 +6,13 @@ const getChatById = vi.fn();
 vi.mock('$lib/apis/hermes', () => ({ importHermesSession: (...args: unknown[]) => importHermesSession(...args) }));
 vi.mock('$lib/apis/chats', () => ({ getChatById: (...args: unknown[]) => getChatById(...args) }));
 
-import { isHermesSessionId, resolveHermesSessionChat } from './hermes-session-link';
+import {
+	importResultNotice,
+	isHermesSessionId,
+	refreshHermesSessionOnReturn,
+	resolveHermesSessionChat,
+	RETURN_REFRESH_INTERVAL_MS
+} from './hermes-session-link';
 
 const SID = '20261206_203339_a2435e94';
 
@@ -49,5 +55,23 @@ describe('hermes session links (/c/<hermes session id>)', () => {
 		expect(await resolveHermesSessionChat('t', 'x', chat)).toEqual({ chat, imported: false });
 		expect(await resolveHermesSessionChat('t', 'missing-uuid', null)).toEqual({ chat: null, imported: false });
 		expect(importHermesSession).not.toHaveBeenCalled();
+	});
+
+	it('refreshes an imported conversation when its tab is shown again, at most every 15 s', () => {
+		importHermesSession.mockResolvedValue({});
+		const chat = { id: SID, meta: { hermes_session: { source: 'qqbot' } } };
+		expect(refreshHermesSessionOnReturn('t', SID, chat, 1_000_000)).toBe(true);
+		expect(refreshHermesSessionOnReturn('t', SID, chat, 1_000_000 + RETURN_REFRESH_INTERVAL_MS - 1)).toBe(false);
+		expect(refreshHermesSessionOnReturn('t', SID, chat, 1_000_000 + RETURN_REFRESH_INTERVAL_MS)).toBe(true);
+		expect(importHermesSession).toHaveBeenCalledTimes(2);
+		expect(refreshHermesSessionOnReturn('t', SID, { id: SID, meta: {} })).toBe(false);
+		expect(refreshHermesSessionOnReturn('t', 'x', { meta: { hermes_session: {} } })).toBe(false);
+		expect(refreshHermesSessionOnReturn('t', null, chat)).toBe(false);
+	});
+
+	it('says what an import of a conversation continued here did', () => {
+		expect(importResultNotice({ created: true } as never, 'Telegram')).toBeNull();
+		expect(importResultNotice({ continued_here: true, appended_turns: 2 }, 'Telegram')).toContain('2 轮补到后面');
+		expect(importResultNotice({ continued_here: true }, 'QQ')).toContain('QQ 上没有能接到后面的新消息');
 	});
 });

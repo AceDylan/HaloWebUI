@@ -35,3 +35,36 @@ export const resolveHermesSessionChat = async (
 	const chat = await getChatById(token, chatId).catch(() => null);
 	return { chat, imported: Boolean(chat) };
 };
+
+// Coming back to a tab left open on an imported conversation (after going on in Telegram /
+// QQ): look for what was said there since, at most this often per conversation.
+export const RETURN_REFRESH_INTERVAL_MS = 15_000;
+const lastReturnRefresh = new Map<string, number>();
+
+/**
+ * The page became visible again on *chatId*: refresh it from Hermes in the background when it
+ * is an imported conversation (the server adds the new turns, and tells open tabs to reload).
+ * True when a refresh was asked for.
+ */
+export const refreshHermesSessionOnReturn = (
+	token: string,
+	chatId: string | null | undefined,
+	loaded: LoadedChat | null,
+	now: number = Date.now()
+): boolean => {
+	if (!chatId || !isHermesSessionId(chatId) || !loaded?.meta?.hermes_session) return false;
+	if (now - (lastReturnRefresh.get(chatId) ?? -Infinity) < RETURN_REFRESH_INTERVAL_MS) return false;
+	lastReturnRefresh.set(chatId, now);
+	void importHermesSession(token, chatId).catch(() => {});
+	return true;
+};
+
+/** What to tell the person after opening an imported conversation (null: nothing to say). */
+export const importResultNotice = (
+	result: { continued_here?: boolean; appended_turns?: number },
+	label: string
+): string | null => {
+	if (!result.continued_here) return null;
+	if (result.appended_turns) return `这条对话在网页里续聊过，已把 ${label} 上之后的 ${result.appended_turns} 轮补到后面`;
+	return `这条对话在网页里续聊过，保留网页版本；${label} 上没有能接到后面的新消息`;
+};

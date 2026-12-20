@@ -90,7 +90,11 @@
 		type PersistedSelectionThreads
 	} from '$lib/utils/selection-threads';
 	import { refreshHermesActivitySoon } from '$lib/utils/hermes-activity';
-	import { isHermesSessionId, resolveHermesSessionChat } from '$lib/utils/hermes-session-link';
+	import {
+		isHermesSessionId,
+		refreshHermesSessionOnReturn,
+		resolveHermesSessionChat
+	} from '$lib/utils/hermes-session-link';
 	import { sourcesHistoryNote } from '$lib/utils/citations';
 	import { getModelChatDisplayName } from '$lib/utils/model-display';
 	import { createComposerStatePersister } from '$lib/utils/composer-state-persist';
@@ -2117,6 +2121,9 @@
 	};
 	const flushStoredComposerWhenHidden = () => {
 		if (document.visibilityState === 'hidden') flushStoredComposer();
+		// Back from Telegram / QQ: bring in what was said there (chat:reload shows it).
+		else if (document.visibilityState === 'visible')
+			refreshHermesSessionOnReturn(localStorage.token, $chatId, chat);
 	};
 
 	const readChatInputState = (id: string | null | undefined = $chatId || chatIdProp) => {

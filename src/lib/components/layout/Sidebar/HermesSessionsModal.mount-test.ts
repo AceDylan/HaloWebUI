@@ -13,7 +13,9 @@ vi.mock('svelte-sonner', () => ({
 vi.mock('$app/navigation', () => ({ goto: vi.fn(async () => {}), beforeNavigate: vi.fn() }));
 vi.mock('$lib/apis/hermes', () => ({
 	getHermesSessions: vi.fn(),
-	importHermesSession: vi.fn()
+	importHermesSession: vi.fn(),
+	renameHermesSession: vi.fn(),
+	deleteHermesSession: vi.fn()
 }));
 
 const PAGE_SIZE = 20; // what the modal asks for
@@ -528,6 +530,59 @@ describe('HermesSessionsModal: import belongs to the click, not the next page', 
 		expect(goto).toHaveBeenCalledWith('/c/existing');
 		expect(changes).not.toHaveBeenCalled();
 		expect(toast.info).toHaveBeenCalledTimes(diverged ? 1 : 0);
-		if (diverged) expect(toast.info).toHaveBeenCalledWith(expect.stringContaining('未用 CLI 的会话记录覆盖'));
+		if (diverged) expect(toast.info).toHaveBeenCalledWith(expect.stringContaining('CLI 上没有能接到后面的新消息'));
 	});
 });
+
+describe('HermesSessionsModal: an administrator renames or deletes a session in Hermes', () => {
+	const tick = async () => { await Promise.resolve(); await (await import('svelte')).tick(); };
+
+	it('shows no rename or delete to anyone else', async () => {
+		await openModal();
+		await waitFor(() => rowTitles()[0] === 'telegram 0', 'rows');
+		expect(document.body.querySelector('[aria-label="在 Hermes 里改名"]')).toBeFalsy();
+		expect(document.body.querySelector('[aria-label="从 Hermes 删除"]')).toBeFalsy();
+	});
+
+	it('renames in place and deletes after confirming', async () => {
+		const { user } = await import('$lib/stores');
+		const { get } = await import('svelte/store');
+		const api = await import('$lib/apis/hermes');
+		const prior = get(user);
+		user.set({ id: 'admin', role: 'admin' } as typeof prior);
+		try {
+			vi.mocked(api.renameHermesSession).mockResolvedValue({ id: 'telegram-0', title: '改过的名字' });
+			vi.mocked(api.deleteHermesSession).mockResolvedValue({ id: 'telegram-1', deleted: true });
+			await openModal();
+			await waitFor(() => document.body.querySelector('[aria-label="在 Hermes 里改名"]'), 'rename button');
+			(document.body.querySelectorAll('[aria-label="在 Hermes 里改名"]')[0] as any).click();
+			await tick();
+			const input = await waitFor(() => document.body.querySelector('input[aria-label="会话名称"]') as any, 'name field');
+			expect(input.value).toBe('telegram 0');
+			input.value = '改过的名字';
+			input.dispatchEvent(new Event('input'));
+			await tick();
+			input.closest('form').dispatchEvent(new Event('submit', { cancelable: true }));
+			await waitFor(() => vi.mocked(api.renameHermesSession).mock.calls.length > 0, 'rename call');
+			expect(api.renameHermesSession).toHaveBeenCalledWith('tok', 'telegram-0', '改过的名字');
+			await waitFor(() => document.body.textContent?.includes('改过的名字') && !document.body.querySelector('input[aria-label="会话名称"]'), 'renamed row');
+
+			(document.body.querySelectorAll('[aria-label="从 Hermes 删除"]')[1] as any).click();
+			await tick();
+			const confirm = await waitFor(() => byText('button', '删除'), 'confirm button');
+			expect(api.deleteHermesSession).not.toHaveBeenCalled();
+			confirm.click();
+			await waitFor(() => vi.mocked(api.deleteHermesSession).mock.calls.length > 0, 'delete call');
+			expect(api.deleteHermesSession).toHaveBeenCalledWith('tok', 'telegram-1');
+			const titles = () =>
+				Array.from(document.body.querySelectorAll('[data-halo-hermes-session-row]')).map((row: any) =>
+					row.querySelector('.truncate')?.textContent.trim()
+				);
+			await waitFor(() => !titles().includes('telegram 1'), 'row gone');
+			expect(titles()[0]).toBe('改过的名字');
+		} finally {
+			user.set(prior);
+		}
+	});
+});
+

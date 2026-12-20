@@ -9,14 +9,19 @@
 
 	import { mobile, showSidebar, user } from '$lib/stores';
 	import {
+		deleteHermesSession,
 		getHermesSessions,
 		importHermesSession,
+		renameHermesSession,
 		searchHermesSessions,
 		type HermesSession
 	} from '$lib/apis/hermes';
 	import Modal from '$lib/components/common/Modal.svelte';
 	import { importResultNotice } from '$lib/utils/hermes-session-link';
 	import Spinner from '$lib/components/common/Spinner.svelte';
+	import ConfirmDialog from '$lib/components/common/ConfirmDialog.svelte';
+	import Pencil from '$lib/components/icons/Pencil.svelte';
+	import GarbageBin from '$lib/components/icons/GarbageBin.svelte';
 
 	dayjs.extend(relativeTime);
 
@@ -55,6 +60,44 @@
 	// Only the newest request may write to the list: switching tabs mid-flight
 	// must not let the previous surface's rows land on the new one.
 	let requestId = 0;
+	// Renaming and deleting change Hermes itself: administrators only (the server checks too).
+	$: isAdmin = $user?.role === 'admin';
+	let renaming: { id: string; title: string } | null = null;
+	let deleting: HermesSession | null = null;
+	let showDeleteConfirm = false;
+	let changingId: string | null = null;
+
+	const saveRename = async () => {
+		const target = renaming;
+		const title = target?.title.trim() ?? '';
+		if (!target || !title || changingId) return;
+		changingId = target.id;
+		try {
+			const result = await renameHermesSession(localStorage.token, target.id, title);
+			sessions = sessions.map((item) => (item.id === target.id ? { ...item, title: result.title || title } : item));
+			if (renaming?.id === target.id) renaming = null;
+		} catch (e) {
+			toast.error(formatError(e));
+		} finally {
+			changingId = null;
+		}
+	};
+
+	const confirmDelete = async () => {
+		const target = deleting;
+		if (!target || changingId) return;
+		changingId = target.id;
+		try {
+			await deleteHermesSession(localStorage.token, target.id);
+			sessions = sessions.filter((item) => item.id !== target.id);
+			toast.success(target.imported ? '已从 Hermes 删除，网页里导入的对话保留' : '已从 Hermes 删除');
+		} catch (e) {
+			toast.error(formatError(e));
+		} finally {
+			changingId = null;
+			deleting = null;
+		}
+	};
 	beforeNavigate(() => { importing = null; });
 	onDestroy(() => {
 		destroyed = true;
@@ -296,11 +339,37 @@
 						</div>
 					{/if}
 					{#each sessions as session (session.id)}
+						<div class="flex items-center gap-1" data-halo-hermes-session-row>
+						{#if renaming?.id === session.id}
+							<form
+								class="flex min-w-0 flex-1 items-center gap-2 px-3 py-2"
+								on:submit|preventDefault={saveRename}
+							>
+								<!-- svelte-ignore a11y-autofocus -->
+								<input
+									class="workspace-field min-w-0 flex-1 text-sm"
+									bind:value={renaming.title}
+									maxlength="100"
+									aria-label="会话名称"
+									autofocus
+									on:keydown={(e) => {
+										if (e.key === 'Escape') {
+											e.stopPropagation();
+											renaming = null;
+										}
+									}}
+								/>
+								<button type="submit" class="hr-mini-btn" disabled={!renaming.title.trim() || changingId !== null}>
+									{#if changingId === session.id}<Spinner className="size-3" />{:else}保存{/if}
+								</button>
+								<button type="button" class="hr-mini-btn" on:click={() => (renaming = null)}>取消</button>
+							</form>
+						{:else}
 						<!-- The whole row opens the session; the pill on the right only states what
 						     will happen, so the touch target is the full width. -->
 						<button
 							type="button"
-							class="flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left transition hover:bg-gray-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500/50 disabled:cursor-wait dark:hover:bg-gray-850"
+							class="flex w-full min-w-0 flex-1 items-center gap-3 rounded-xl px-3 py-2 text-left transition hover:bg-gray-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500/50 disabled:cursor-wait dark:hover:bg-gray-850"
 							disabled={importing !== null}
 							aria-busy={importing?.id === session.id}
 							on:click={() => openSession(session)}
@@ -339,6 +408,37 @@
 								{/if}
 							</span>
 						</button>
+						{#if isAdmin}
+							<button
+								type="button"
+								class="flex size-10 shrink-0 items-center justify-center rounded-xl text-gray-500 transition hover:bg-gray-100 hover:text-gray-800 disabled:opacity-50 dark:hover:bg-gray-850 dark:hover:text-gray-100"
+								title="在 Hermes 里改名"
+								aria-label="在 Hermes 里改名"
+								disabled={changingId !== null || importing !== null}
+								on:click={() => (renaming = { id: session.id, title: session.title || session.preview || '' })}
+							>
+								<Pencil className="size-4" strokeWidth="2" />
+							</button>
+							<button
+								type="button"
+								class="flex size-10 shrink-0 items-center justify-center rounded-xl text-gray-500 transition hover:bg-red-50 hover:text-red-600 disabled:opacity-50 dark:hover:bg-red-950/40 dark:hover:text-red-400"
+								title="从 Hermes 删除"
+								aria-label="从 Hermes 删除"
+								disabled={changingId !== null || importing !== null}
+								on:click={() => {
+									deleting = session;
+									showDeleteConfirm = true;
+								}}
+							>
+								{#if changingId === session.id && deleting?.id === session.id}
+									<Spinner className="size-4" />
+								{:else}
+									<GarbageBin className="size-4" strokeWidth="2" />
+								{/if}
+							</button>
+						{/if}
+						{/if}
+						</div>
 					{/each}
 
 					{#if hasMore}
@@ -360,3 +460,14 @@
 		</div>
 	</div>
 </Modal>
+
+<ConfirmDialog
+	bind:show={showDeleteConfirm}
+	title="从 Hermes 删除这条会话？"
+	message={`「${deleting?.title || deleting?.preview || deleting?.id || ''}」和它的全部消息会从 Hermes 删除，不能恢复。${deleting?.imported ? '网页里导入的那条对话会保留。' : ''}`}
+	confirmLabel="删除"
+	onConfirm={confirmDelete}
+	on:cancel={() => {
+		deleting = null;
+	}}
+/>

@@ -50,6 +50,8 @@ or drive another user's team through this API either.
   POST /v1/halo-teams/gateway/restart               drain and restart the gateway, like /restart (see gateway_ctl.py)
   POST /v1/halo-teams/gateway/estop                 emergency stop on/off, like hermes pause|resume (see ops.py)
   GET  /v1/halo-teams/gateway/errors                newest ERROR entries of logs/errors.log, redacted
+  GET  /v1/halo-teams/gateway/extensions            Hermes skills and plugins with their on/off state
+  POST /v1/halo-teams/gateway/extensions            {kind: skills|plugins, name, enabled} switch one (see extensions.py)
   GET  /v1/halo-teams/cron/{job_id}/executions      one cron job's recent runs
   GET|PUT /v1/halo-teams/image-default              the engine image_generate uses when a call names none
                                                     (HaloWebUI 「默认生图模型」, see image_default.py)
@@ -468,6 +470,22 @@ async def _errors_get(request):
     return _json_response(await asyncio.to_thread(ops.recent_errors))
 
 
+async def _extensions_get(request):
+    from . import extensions
+
+    return _json_response(await asyncio.to_thread(extensions.snapshot))
+
+
+async def _extensions_post(request):
+    from . import extensions
+
+    data = await _body(request)
+    if not isinstance(data.get("enabled"), bool):
+        raise TeamError(400, "enabled 必须是 true 或 false")
+    return _json_response(await asyncio.to_thread(
+        extensions.switch, str(data.get("kind") or ""), str(data.get("name") or ""), data["enabled"]))
+
+
 async def _job_executions(request):
     from . import ops
 
@@ -882,6 +900,8 @@ def install(app: Any, adapter: Any) -> None:
     router.add_post(base + "/gateway/restart", _wrap(adapter, _gateway_restart))
     router.add_post(base + "/gateway/estop", _wrap(adapter, _estop_post))
     router.add_get(base + "/gateway/errors", _wrap(adapter, _errors_get))
+    router.add_get(base + "/gateway/extensions", _wrap(adapter, _extensions_get))
+    router.add_post(base + "/gateway/extensions", _wrap(adapter, _extensions_post))
     router.add_get(base + "/cron/{job_id:[A-Za-z0-9_-]{1,64}}/executions", _wrap(adapter, _job_executions))
     router.add_get(base + "/memory/profile", _wrap(adapter, _memory_profile))
     router.add_post(base + "/memory/recall", _wrap(adapter, _memory_recall))

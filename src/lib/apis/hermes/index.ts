@@ -347,6 +347,27 @@ export const importHermesSession = async (
 	return await res.json();
 };
 
+/** Rename a Telegram / QQ / CLI session in Hermes (admin). An imported chat keeps its own title. */
+export const renameHermesSession = async (token: string, sessionId: string, title: string) => {
+	const res = await fetch(`${WEBUI_API_BASE_URL}/hermes/sessions/${encodeURIComponent(sessionId)}`, {
+		method: 'PATCH',
+		headers: jsonHeaders(token),
+		body: JSON.stringify({ title })
+	});
+	if (!res.ok) throw await detailOf(res);
+	return (await res.json()) as { id: string; title: string };
+};
+
+/** Delete a session and its messages from Hermes (admin). An imported chat stays in HaloWebUI. */
+export const deleteHermesSession = async (token: string, sessionId: string) => {
+	const res = await fetch(`${WEBUI_API_BASE_URL}/hermes/sessions/${encodeURIComponent(sessionId)}`, {
+		method: 'DELETE',
+		headers: jsonHeaders(token)
+	});
+	if (!res.ok) throw await detailOf(res);
+	return (await res.json()) as { id: string; deleted: boolean };
+};
+
 /**
  * Push one test message through the notification webhook: the URL given here
  * (the unsaved form value) first, the saved one otherwise.
@@ -598,6 +619,30 @@ export const setHermesEstop = async (token: string, engaged: boolean, reason?: s
 	).estop;
 export const getHermesRecentErrors = async (token: string) =>
 	(await adminCall<{ entries: HermesErrorEntry[] }>(token, 'gateway/errors')).entries;
+
+/** A Hermes skill (``skills.disabled`` in its config.yaml): a switch applies on the next turn. */
+export type HermesSkillSwitch = { name: string; category: string; description: string; enabled: boolean };
+/** A Hermes plugin (``hermes plugins enable|disable``): a switch applies when the gateway restarts. */
+export type HermesPluginSwitch = {
+	name: string;
+	description: string;
+	source: string;
+	enabled: boolean;
+	/** false for the plugins carrying HaloWebUI and the run / vault guards */
+	switchable: boolean;
+};
+export type HermesExtensions = {
+	skills: HermesSkillSwitch[];
+	plugins: HermesPluginSwitch[];
+	plugins_apply_on_restart: boolean;
+};
+export const getHermesExtensions = (token: string) => adminCall<HermesExtensions>(token, 'gateway/extensions');
+export const switchHermesExtension = (
+	token: string,
+	kind: 'skills' | 'plugins',
+	name: string,
+	enabled: boolean
+) => gatewayPost<HermesExtensions>(token, '/extensions', { kind, name, enabled });
 
 // ---- 定时任务 (hermes cron jobs; admin only) ----
 

@@ -186,3 +186,52 @@ def test_health_probe_is_short_and_cached_per_user(gateway, fresh_health, monkey
     fresh_health["now"] += 2
     assert asyncio.run(admin.health_state(None, alice)) == "degraded"  # expired
     assert request.call_count == 3
+
+
+def test_session_rename_and_delete_go_to_hermes_own_session_api(gateway):
+    resp, request = gateway
+    resp.json.return_value = {"object": "hermes.session", "session": {"id": "20261214_230604_f05e486b",
+                                                                       "title": "新名字", "secret": "x"}}
+    out = asyncio.run(admin.rename_session(None, None, "20261214_230604_f05e486b", "  新名字  "))
+    assert out == {"id": "20261214_230604_f05e486b", "title": "新名字"}
+    method, url = request.call_args.args[:2]
+    assert method == "PATCH" and url == "http://hermes.test/api/sessions/20261214_230604_f05e486b"
+    assert request.call_args.kwargs["json"] == {"title": "新名字"}
+
+    resp.json.return_value = {"object": "hermes.session.deleted", "id": "20261214_230604_f05e486b", "deleted": True}
+    out = asyncio.run(admin.delete_session(None, None, "20261214_230604_f05e486b"))
+    assert out == {"id": "20261214_230604_f05e486b", "deleted": True}
+    assert request.call_args.args[0] == "DELETE"
+
+    with pytest.raises(HermesSessionsError) as bad:
+        asyncio.run(admin.delete_session(None, None, "../config"))
+    assert bad.value.status_code == 400
+
+
+def test_extensions_keep_known_fields_only():
+    out = admin.normalize_extensions({
+        "skills": [{"name": "codex", "category": "runners", "description": "d", "enabled": True, "path": "/root/x"},
+                   {"name": "../bad", "enabled": True}, "junk"],
+        "plugins": [{"name": "web/exa", "source": "bundled", "enabled": False, "switchable": True, "dir": "/x"},
+                    {"name": "halowebui-teams", "source": "user", "enabled": True, "switchable": "yes"}],
+        "plugins_apply_on_restart": True,
+    })
+    assert out["skills"] == [{"name": "codex", "description": "d", "enabled": True, "category": "runners"}]
+    assert out["plugins"] == [
+        {"name": "web/exa", "description": "", "enabled": False, "source": "bundled", "switchable": True},
+        {"name": "halowebui-teams", "description": "", "enabled": True, "source": "user", "switchable": False},
+    ]
+    assert out["plugins_apply_on_restart"] is True
+
+
+def test_an_extension_switch_waits_for_the_plugin_cli(monkeypatch):
+    calls = []
+
+    async def fake_call(request, user, method, path="", json=None, timeout=None):
+        calls.append((method, path, json, timeout))
+        return {"skills": [], "plugins": []}
+
+    monkeypatch.setattr(admin, "_gateway_call", fake_call)
+    asyncio.run(admin.switch_extension(None, None, "plugins", "web/exa", True))
+    assert calls == [("POST", "/extensions", {"kind": "plugins", "name": "web/exa", "enabled": True},
+                      admin.EXTENSION_SWITCH_TIMEOUT)]

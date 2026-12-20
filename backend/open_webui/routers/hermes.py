@@ -38,7 +38,8 @@ newest redacted ERROR entries of errors.log) sit on the same section (plugin ``o
 
 GET /api/v1/hermes/sessions — hermes sessions from another surface (Telegram,
 QQ, CLI); POST /api/v1/hermes/sessions/{id}/import turns one into a chat whose
-id is the hermes session id, so the chat continues that session.
+id is the hermes session id, so the chat continues that session. PATCH / DELETE
+/api/v1/hermes/sessions/{id} rename or delete one in Hermes (admin).
 
 POST /api/v1/hermes/notifications — a background process started by hermes
 (for example a ``reclaude-run.sh`` run) reports its completion. With
@@ -451,6 +452,32 @@ async def import_hermes_session(
         raise HTTPException(status_code=500, detail="failed to import the hermes session")
 
 
+class HermesSessionRenameForm(BaseModel):
+    title: str = Field(min_length=1, max_length=hermes_admin.SESSION_TITLE_MAX)
+
+
+@router.patch("/sessions/{session_id}")
+async def rename_hermes_session(
+    request: Request, session_id: str, form_data: HermesSessionRenameForm, user=Depends(get_admin_user)
+):
+    """Rename a Telegram / QQ / CLI session in Hermes (an imported chat keeps its own title)."""
+    if not form_data.title.strip():
+        raise HTTPException(status_code=400, detail="名称不能为空")
+    try:
+        return await hermes_admin.rename_session(request, user, session_id, form_data.title)
+    except HermesSessionsError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.detail)
+
+
+@router.delete("/sessions/{session_id}")
+async def delete_hermes_session(request: Request, session_id: str, user=Depends(get_admin_user)):
+    """Delete a session from Hermes (its messages too). A chat imported from it stays here."""
+    try:
+        return await hermes_admin.delete_session(request, user, session_id)
+    except HermesSessionsError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.detail)
+
+
 WEBHOOK_TEST_URL_MAX_CHARS = 2048
 
 
@@ -595,6 +622,34 @@ async def set_hermes_estop(request: Request, form_data: HermesEstopForm, user=De
 async def hermes_recent_errors(request: Request, user=Depends(get_admin_user)):
     try:
         return await hermes_admin.recent_errors(request, user)
+    except HermesSessionsError as e:
+        raise _job_error(e)
+
+
+@router.get("/gateway/extensions")
+async def get_hermes_extensions(request: Request, user=Depends(get_admin_user)):
+    """Hermes skills and plugins with their on/off state (「消息网关」 settings section)."""
+    try:
+        return await hermes_admin.get_extensions(request, user)
+    except HermesSessionsError as e:
+        raise _job_error(e)
+
+
+class HermesExtensionForm(BaseModel):
+    kind: Literal["skills", "plugins"]
+    name: str = Field(min_length=1, max_length=100, pattern=r"^[A-Za-z0-9][A-Za-z0-9_.:/-]*$")
+    enabled: StrictBool
+
+
+@router.post("/gateway/extensions")
+async def switch_hermes_extension(
+    request: Request, form_data: HermesExtensionForm, user=Depends(get_admin_user)
+):
+    """A skill takes effect on the next turn; a plugin when the gateway restarts."""
+    try:
+        return await hermes_admin.switch_extension(
+            request, user, form_data.kind, form_data.name, form_data.enabled
+        )
     except HermesSessionsError as e:
         raise _job_error(e)
 

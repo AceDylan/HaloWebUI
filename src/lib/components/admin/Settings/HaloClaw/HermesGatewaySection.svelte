@@ -30,6 +30,7 @@
 	import ConfirmDialog from '$lib/components/common/ConfirmDialog.svelte';
 	import ChevronDown from '$lib/components/icons/ChevronDown.svelte';
 	import HermesRecentErrors from './HermesRecentErrors.svelte';
+	import HermesExtensions from './HermesExtensions.svelte';
 
 	const POLL_MS = 3000;
 	// A restart or a reconnect that takes longer than this is no longer watched.
@@ -384,6 +385,7 @@
 				<p class="text-xs text-gray-500">关掉的平台在网关重启后仍保持关闭。</p>
 			{/if}
 			<HermesRecentErrors />
+			<HermesExtensions />
 		</div>
 	{/if}
 </section>

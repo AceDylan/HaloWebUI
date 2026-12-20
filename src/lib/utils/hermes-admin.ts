@@ -174,3 +174,16 @@ export const describeEstop = (estop: HermesEstop | null | undefined, now = new D
 	}
 	return parts.join(' · ');
 };
+
+/** The skills or plugins whose name or description holds every word of *query* (any case). */
+export const filterExtensions = <T extends { name: string; description: string; category?: string }>(
+	rows: T[],
+	query: string
+): T[] => {
+	const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+	if (!words.length) return rows;
+	return rows.filter((row) => {
+		const text = `${row.name} ${row.description} ${row.category ?? ''}`.toLowerCase();
+		return words.every((word) => text.includes(word));
+	});
+};

@@ -146,3 +146,17 @@ describe('describeEstop', () => {
 		expect(describeEstop({ engaged: true, reason: null, engaged_at: 'junk' }, now)).toBe('已暂停新任务');
 	});
 });
+
+describe('filterExtensions', () => {
+	const rows = [
+		{ name: 'video-studio', description: '用 Hermes 做视频', category: 'creative' },
+		{ name: 'codex', description: 'Hand work to Codex', category: 'runners' }
+	];
+	it('keeps every row for an empty query and matches all words in any case', async () => {
+		const { filterExtensions } = await import('./hermes-admin');
+		expect(filterExtensions(rows, '  ')).toEqual(rows);
+		expect(filterExtensions(rows, 'CODEX').map((r) => r.name)).toEqual(['codex']);
+		expect(filterExtensions(rows, '视频 creative').map((r) => r.name)).toEqual(['video-studio']);
+		expect(filterExtensions(rows, 'video runners')).toEqual([]);
+	});
+});

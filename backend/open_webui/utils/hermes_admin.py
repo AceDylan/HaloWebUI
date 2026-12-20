@@ -293,10 +293,82 @@ async def recent_errors(request, user):
     return normalize_errors(await _gateway_call(request, user, "GET", "/errors"))
 
 
-async def _gateway_call(request, user, method, path="", json=None):
+# ---- Hermes sessions (Telegram / QQ / CLI) renamed or deleted from 「Hermes 会话」 ----
+# Hermes' own PATCH / DELETE /api/sessions/{id}. A chat imported from the session is the
+# person's own and stays as it is.
+
+SESSION_TITLE_MAX = 100
+
+
+async def rename_session(request, user, session_id: str, title: str):
+    from urllib.parse import quote
+
+    from open_webui.utils.hermes_sessions import unwrap_session, validate_session_id
+
+    validate_session_id(session_id)
+    body = await _admin_call(
+        request, user, "PATCH", f"/api/sessions/{quote(session_id, safe='')}",
+        json={"title": title.strip()[:SESSION_TITLE_MAX]},
+    )
+    session = unwrap_session(body)
+    return {"id": session_id, "title": _text(session.get("title"))}
+
+
+async def delete_session(request, user, session_id: str):
+    from urllib.parse import quote
+
+    from open_webui.utils.hermes_sessions import validate_session_id
+
+    validate_session_id(session_id)
+    body = await _admin_call(request, user, "DELETE", f"/api/sessions/{quote(session_id, safe='')}")
+    return {"id": session_id, "deleted": body.get("deleted") is True}
+
+
+# ---- Hermes skills and plugins on the same section (plugin extensions.py) ----
+
+# A plugin switch runs ``hermes plugins enable|disable`` (the plugin waits up to 60 s for it).
+EXTENSION_SWITCH_TIMEOUT = 75
+_EXTENSION_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:/-]{0,99}")
+
+
+def normalize_extensions(body):
+    def rows(key, fields):
+        out = []
+        for row in body.get(key) if isinstance(body.get(key), list) else ():
+            name = _text(row.get("name")) if isinstance(row, dict) else ""
+            if not _EXTENSION_NAME.fullmatch(name):
+                continue
+            item = {"name": name, "description": _text(row.get("description"))[:300],
+                    "enabled": row.get("enabled") is True}
+            for field in fields:
+                item[field] = row.get(field) is True if field == "switchable" else _text(row.get(field))[:40]
+            out.append(item)
+        return out
+
+    return {
+        "skills": rows("skills", ("category",)),
+        "plugins": rows("plugins", ("source", "switchable")),
+        "plugins_apply_on_restart": body.get("plugins_apply_on_restart") is not False,
+    }
+
+
+async def get_extensions(request, user):
+    return normalize_extensions(await _gateway_call(request, user, "GET", "/extensions"))
+
+
+async def switch_extension(request, user, kind: str, name: str, enabled: bool):
+    body = await _gateway_call(
+        request, user, "POST", "/extensions", json={"kind": kind, "name": name, "enabled": enabled},
+        timeout=EXTENSION_SWITCH_TIMEOUT,
+    )
+    return normalize_extensions(body)
+
+
+async def _gateway_call(request, user, method, path="", json=None, timeout=None):
     from open_webui.utils.hermes_routing import TEAMS_GATEWAY_PATH, _routing_call
 
-    return await _routing_call(request, user, method, path, json=json, base=TEAMS_GATEWAY_PATH)
+    extra = {"timeout": timeout} if timeout else {}
+    return await _routing_call(request, user, method, path, json=json, base=TEAMS_GATEWAY_PATH, **extra)
 
 
 async def get_gateway(request, user):

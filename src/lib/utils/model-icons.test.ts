@@ -196,7 +196,7 @@ describe('resolveModelIcon', () => {
 		).toBe('/static/model-icons/openai.svg');
 	});
 
-	it('hermes-agent uses the Halo star-core reactor icon while NousResearch keeps noushermes', () => {
+	it('hermes-agent uses the Halo winged star-core icon while NousResearch keeps noushermes', () => {
 		expect(
 			resolveModelIcon({
 				id: 'ee5e02db.hermes-agent',

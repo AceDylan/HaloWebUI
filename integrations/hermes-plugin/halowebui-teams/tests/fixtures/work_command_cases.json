@@ -17,5 +17,10 @@
   {"name": "unrecognized preset word", "args": "精简 设置页代码", "goal": "精简 设置页代码", "prefs": {}, "preset": ""},
   {"name": "trailing punctuation after preset", "args": "快速 修一下登录，", "goal": "修一下登录，", "prefs": {}, "preset": "fast"},
   {"name": "trailing punctuation after runner", "args": "cchclaude 修一下登录：", "goal": "修一下登录：", "prefs": {"claude": "cchclaude"}, "preset": ""},
-  {"name": "read-only prefix stays in goal", "args": "快速 只读 评估接口", "goal": "只读 评估接口", "prefs": {}, "preset": "fast"}
+  {"name": "read-only prefix stays in goal", "args": "快速 只读 评估接口", "goal": "只读 评估接口", "prefs": {}, "preset": "fast"},
+  {"name": "read-only before preset", "args": "只读 快速 评估接口", "goal": "只读 评估接口", "prefs": {}, "preset": "fast"},
+  {"name": "read-only between preset and runner", "args": "深度\n只读\ncodex 评估接口", "goal": "只读 评估接口", "prefs": {"codex": "codex"}, "preset": "deep"},
+  {"name": "read-only after runner", "args": "cchclaude 只读：评估接口", "goal": "只读 评估接口", "prefs": {"claude": "cchclaude"}, "preset": ""},
+  {"name": "read-only word inside a goal", "args": "只读模式坏了", "goal": "只读模式坏了", "prefs": {}, "preset": ""},
+  {"name": "bare read-only has no goal", "args": "快速 只读", "goal": "", "prefs": {}, "preset": "fast"}
 ]

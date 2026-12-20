@@ -91,6 +91,8 @@ CHANGE_REQUEST_WITH_QUOTED_ANALYSIS = (
     "只评估\t登录", "只分析", "看下登录有没有问题，只给结论", "评估下缓存，不要改代码",
     "分析登录，不要修改业务代码", "评估接口，无需改代码", "看下登录，别改仓库文件",
     "调研缓存策略，不要改代码", "给建议，不要改代码",
+    "分析写入性能，不要改代码", "检查调用链，不要改代码", "排查首页加载慢，不要改代码",
+    "看下调度器为什么卡住，别改代码",
     "评估 HaloWebUI" + NOTES + "\n\n用户约束：只读任务。只查看和分析",
 ])
 def test_read_only_goal_recognizes_explicit_constraints(goal):
@@ -110,6 +112,7 @@ def test_read_only_goal_recognizes_explicit_constraints(goal):
     "新建一个测试文件，不要改业务代码", "创建 CI 配置，不要改代码",
     "重命名配置项，不要改业务代码", "替换图标，不要改代码",
     "清理 .halo 目录，不要改代码", "整理 README，不要改代码", "翻译 README，不要改代码",
+    "把日志写到文件，不要改代码", "加个调用日志，不要改业务代码",
 ])
 def test_read_only_goal_leaves_change_requests_editable(goal):
     from halowebui_teams.workflow import read_only_goal
@@ -890,3 +893,15 @@ def test_effective_work_config_missing_preset_uses_default_switches_and_top_leve
         assert {k: v for k, v in eff.items() if k != "steps"} == {k: v for k, v in expected.items() if k != "steps"}
         assert eff["steps"] is steps
     assert wf.effective_work_config(cfg, "")["split_dev"] is False
+
+
+@pytest.mark.parametrize("goal,expected", [
+    ("分析写入性能，不要改代码", False),  # a natural read-only goal is never promoted, whatever the lead said
+    ("只读 看下登录", False),
+    ("修一下登录", True),
+])
+def test_wants_repo_change_honors_natural_read_only_goals(goal, expected):
+    from halowebui_teams.workflow import wants_repo_change
+
+    assert wants_repo_change({"repo_change": True}, goal) is expected
+

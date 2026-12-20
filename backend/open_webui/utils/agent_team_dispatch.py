@@ -85,10 +85,12 @@ def goal_from(messages: Any, ask: Optional[str] = None) -> tuple[str, str]:
 
 # "/work [深度|快速] <需求>" typed in a Hermes chat: Telegram's /work (halowebui-teams
 # tg.parse_work_args), a team on the /work workflow. Hermes' /v1/runs has no /work — sent on, the
-# command was only words to a model — so the page starts the team itself. "只读 …" stays in the
-# goal: the workflow reads it there (workflow.read_only_goal).
+# command was only words to a model — so the page starts the team itself. "只读", in any order with
+# the preset and runner names, comes back as the goal's leading word: the workflow reads it there
+# (workflow.read_only_goal), as Telegram's tg.parse_work_args hands it on.
 _WORK_COMMAND_RE = re.compile(r"^\s*/work(?:@[A-Za-z0-9_]+)?(?=[\s:：]|$)", re.IGNORECASE)
 _WORK_SEPARATORS = " \t\r\n\u3000：:，,"
+_WORK_READ_ONLY_WORD = "只读"
 _WORK_PRESET_WORDS = (
     ("深度多模型", "deep"), ("多模型研发", "deep"), ("多模型", "deep"), ("深度", "deep"), ("deep", "deep"),
     ("快速精简", "fast"), ("快速", "fast"), ("fast", "fast"),
@@ -114,8 +116,13 @@ def work_command(text: Any) -> Optional[tuple[str, str, dict]]:
         return None
     rest = text[match.end():].lstrip(_WORK_SEPARATORS)
     preset = ""
+    read_only = False
     prefs: dict[str, str] = {}
     while rest:
+        if not read_only and rest.startswith(_WORK_READ_ONLY_WORD) and (
+                len(rest) == len(_WORK_READ_ONLY_WORD) or rest[len(_WORK_READ_ONLY_WORD)] in _WORK_SEPARATORS):
+            read_only, rest = True, rest[len(_WORK_READ_ONLY_WORD):].lstrip(_WORK_SEPARATORS)
+            continue
         if not preset:
             low = rest.lower()
             word_key = next(((word, key) for word, key in _WORK_PRESET_WORDS if low.startswith(word) and (
@@ -131,7 +138,10 @@ def work_command(text: Any) -> Optional[tuple[str, str, dict]]:
         rest = rest[found.end():].lstrip(_WORK_SEPARATORS)
     if _WORK_NOT_A_GOAL_RE.match(rest):
         return None
-    return preset, rest.strip(), prefs
+    goal = rest.strip()
+    if read_only and goal:
+        goal = f"{_WORK_READ_ONLY_WORD} {goal}"
+    return preset, goal, prefs
 
 
 def work_dispatch(form_data: Any) -> Optional[tuple[str, str, dict]]:

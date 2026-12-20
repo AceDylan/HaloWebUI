@@ -477,7 +477,7 @@ def test_an_old_config_gets_the_same_help_as_before(pkg, ws):
                          f"{pr} 出设计稿 → offiagy（不行换 agy） 审交互 → {pr} 定稿 → Codex 写后端 → "
                          f"offiagy（不行换 agy） 写前端 → {pr} 审阅修复 → Codex 2 轮审查 → 提交推送部署清理")
     text = ws.legacy_wording(tg.work_usage())
-    read_only_line = "/work 只读 需求 —— 只要结论：分析（开了规划审阅就再核查定稿）后直接交付，不改代码、不提交、不部署。\n"
+    read_only_line = "/work 只读 需求 —— 只要结论：分析（开了规划审阅就再核查定稿）后直接交付，不改代码、不提交、不部署（「只读」与档位、执行器名可任意顺序，如 /work 只读 快速 需求）。\n"
     assert text.count(read_only_line) == 1
     assert text.replace(read_only_line, "", 1) == _old_help(old_flows[""], old_flows["deep"], old_flows["fast"])
 

@@ -539,13 +539,23 @@ _WORK_PRESET_WORDS = (
 )
 
 
+WORK_READ_ONLY_WORD = "只读"
+
+
 def parse_work_args(args: str) -> tuple[str, dict[str, str], str]:
-    """``/work [深度|快速] [runner …] <需求>`` → (goal, runner_prefs, preset).
-    Preset words and runner names may appear in any order before the goal; each requires a
-    separator so a goal like ``深度优化接口`` is never mistaken for a preset."""
-    text, prefs, preset = (args or "").strip(), {}, ""
+    """``/work [深度|快速] [只读] [runner …] <需求>`` → (goal, runner_prefs, preset).
+    Preset words, 「只读」 and runner names may appear in any order before the goal; each requires a
+    separator so a goal like ``深度优化接口`` is never mistaken for a preset. 「只读」 comes back as the
+    goal's leading word, the one explicit form the workflow reads (workflow.read_only_goal)."""
+    text, prefs, preset, read_only = (args or "").strip(), {}, "", False
     while text:
         matched = False
+        if not read_only and text.startswith(WORK_READ_ONLY_WORD):
+            after = text[len(WORK_READ_ONLY_WORD):len(WORK_READ_ONLY_WORD) + 1]
+            if not after or after in AUTO_START_SEPARATORS:
+                read_only = True
+                text = text[len(WORK_READ_ONLY_WORD):].lstrip(AUTO_START_SEPARATORS)
+                continue
         if not preset:
             low = text.lower()
             for word, key in _WORK_PRESET_WORDS:
@@ -564,6 +574,8 @@ def parse_work_args(args: str) -> tuple[str, dict[str, str], str]:
             break
         prefs[spec.family] = spec.name
         text = text[found.end():].lstrip(AUTO_START_SEPARATORS)
+    if read_only and text:  # a bare 「/work 只读」 has no goal: usage, as for 「/work」
+        text = f"{WORK_READ_ONLY_WORD} {text}"
     return text, prefs, preset
 
 

@@ -284,6 +284,11 @@ def test_chat_completion_leaves_hermes_to_its_own_path(handed, monkeypatch):
         ("/work 深度：重构存储层", ("deep", "重构存储层", {})),
         ("/work deep 重构存储层", ("deep", "重构存储层", {})),
         ("/work 快速 只读 看看接口慢在哪", ("fast", "只读 看看接口慢在哪", {})),
+        # 「只读」 in any order with the preset and runner names, handed on as the goal's leading word
+        ("/work 只读 快速 看看接口慢在哪", ("fast", "只读 看看接口慢在哪", {})),
+        ("/work codex 只读：看看接口慢在哪", ("", "只读 看看接口慢在哪", {"codex": "codex"})),
+        ("/work 只读模式坏了", ("", "只读模式坏了", {})),
+        ("/work 快速 只读", ("fast", "", {})),
         ("/work 深度优化接口", ("", "深度优化接口", {})),  # a preset word needs a separator
         ("/work 快速", ("fast", "", {})),
         ("/work", ("", "", {})),

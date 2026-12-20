@@ -94,8 +94,10 @@ _NO_EDIT_RE = re.compile(
     r"(?:不(?:要|用|需要|必)?|无需|无须|别)\s*(?:修改|改动|改)\s*"
     r"(?:任何|仓库|业务)?\s*(?:代码|文件)(?![\u4e00-\u9fff])"
 )
+# Single-character verbs also appear in nouns that only name what to look at: 写入性能, 调用链,
+# 加载慢 are analysis subjects, not change requests.
 _EDIT_REQUEST_RE = re.compile(
-    r"改|修|加|删|补|写|更新|调(?!查|研)|优化|重构|实现|迁移|升级|"
+    r"改|修|加(?!载)|删|补|写(?!入|法)|更新|调(?!查|研|用|度|试)|优化|重构|实现|迁移|升级|"
     r"新增|新建|创建|重命名|替换|清理|整理|翻译"
 )
 
@@ -126,9 +128,9 @@ def read_only_goal(goal: str) -> bool:
 
 def wants_repo_change(parsed: dict, goal: str) -> bool:
     """Whether the team is to change the repository: the lead's own judgement of the goal
-    (``repo_change``), except that an explicit read-only goal never does. A lead that did not say
+    (``repo_change``), except that an explicit read-only goal (read_only_goal) never does. A lead that did not say
     is read from the kinds of work it planned."""
-    if READONLY_MARK in goal:
+    if read_only_goal(goal):
         return False
     said = parsed.get("repo_change")
     if isinstance(said, bool):

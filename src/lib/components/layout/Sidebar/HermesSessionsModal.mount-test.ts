@@ -555,19 +555,19 @@ describe('HermesSessionsModal: an administrator renames or deletes a session in 
 			vi.mocked(api.deleteHermesSession).mockResolvedValue({ id: 'telegram-1', deleted: true });
 			await openModal();
 			await waitFor(() => document.body.querySelector('[aria-label="在 Hermes 里改名"]'), 'rename button');
-			(document.body.querySelectorAll('[aria-label="在 Hermes 里改名"]')[0] as any).click();
+			document.body.querySelectorAll<HTMLButtonElement>('[aria-label="在 Hermes 里改名"]')[0].click();
 			await tick();
-			const input = await waitFor(() => document.body.querySelector('input[aria-label="会话名称"]') as any, 'name field');
+			const input = await waitFor(() => document.body.querySelector<HTMLInputElement>('input[aria-label="会话名称"]'), 'name field');
 			expect(input.value).toBe('telegram 0');
 			input.value = '改过的名字';
 			input.dispatchEvent(new Event('input'));
 			await tick();
-			input.closest('form').dispatchEvent(new Event('submit', { cancelable: true }));
+			input.closest('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
 			await waitFor(() => vi.mocked(api.renameHermesSession).mock.calls.length > 0, 'rename call');
 			expect(api.renameHermesSession).toHaveBeenCalledWith('tok', 'telegram-0', '改过的名字');
 			await waitFor(() => document.body.textContent?.includes('改过的名字') && !document.body.querySelector('input[aria-label="会话名称"]'), 'renamed row');
 
-			(document.body.querySelectorAll('[aria-label="从 Hermes 删除"]')[1] as any).click();
+			document.body.querySelectorAll<HTMLButtonElement>('[aria-label="从 Hermes 删除"]')[1].click();
 			await tick();
 			const confirm = await waitFor(() => byText('button', '删除'), 'confirm button');
 			expect(api.deleteHermesSession).not.toHaveBeenCalled();
@@ -575,8 +575,8 @@ describe('HermesSessionsModal: an administrator renames or deletes a session in 
 			await waitFor(() => vi.mocked(api.deleteHermesSession).mock.calls.length > 0, 'delete call');
 			expect(api.deleteHermesSession).toHaveBeenCalledWith('tok', 'telegram-1');
 			const titles = () =>
-				Array.from(document.body.querySelectorAll('[data-halo-hermes-session-row]')).map((row: any) =>
-					row.querySelector('.truncate')?.textContent.trim()
+				Array.from(document.body.querySelectorAll<HTMLElement>('[data-halo-hermes-session-row]')).map((row) =>
+					row.querySelector('.truncate')?.textContent?.trim()
 				);
 			await waitFor(() => !titles().includes('telegram 1'), 'row gone');
 			expect(titles()[0]).toBe('改过的名字');

@@ -224,6 +224,16 @@ describe('getOfficialQuotas API contract', () => {
 		expect(data.quotas[0].runner).toBe('officlaude');
 		expect(data.fetched_at).toBe(1764315720.89);
 		expect(data.cache_ttl_seconds).toBe(60);
+
+		await getOfficialQuotas('secret-tok', { fresh: true });
+		expect(fetchMock).toHaveBeenLastCalledWith('/api/v1/hermes/quotas?fresh=true', {
+			method: 'GET',
+			headers: {
+				Accept: 'application/json',
+				'Content-Type': 'application/json',
+				authorization: 'Bearer secret-tok'
+			}
+		});
 	});
 
 	it('falls back to legacy single quota payload and maps 401/501 errors properly', async () => {

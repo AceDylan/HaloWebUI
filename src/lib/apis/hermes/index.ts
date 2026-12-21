@@ -839,9 +839,14 @@ export type OfficialQuotasResponse = {
 	cache_ttl_seconds?: number;
 };
 
-/** Read the admin's three official subscription quotas via the lightweight dedicated endpoint. */
-export const getOfficialQuotas = async (token: string): Promise<OfficialQuotasResponse> => {
-	const res = await fetch(`${WEBUI_API_BASE_URL}/hermes/quotas`, {
+/** Read the admin's three official subscription quotas via the lightweight dedicated endpoint.
+ * `fresh` (manual refresh) asks Hermes to re-query instead of answering from its 60 s cache. */
+export const getOfficialQuotas = async (
+	token: string,
+	options: { fresh?: boolean } = {}
+): Promise<OfficialQuotasResponse> => {
+	const query = options.fresh ? '?fresh=true' : '';
+	const res = await fetch(`${WEBUI_API_BASE_URL}/hermes/quotas${query}`, {
 		method: 'GET',
 		headers: jsonHeaders(token)
 	});

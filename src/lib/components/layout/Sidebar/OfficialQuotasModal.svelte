@@ -44,14 +44,17 @@
 		return typeof err === 'string' && err.trim() ? err.trim() : '获取官方额度失败，请稍后重试';
 	};
 
-	const load = async () => {
+	// Opening reads Hermes's 60 s cache; refresh / retry (`fresh`) asks it to query again.
+	const load = async (fresh = false) => {
 		if ($user?.role !== 'admin') return;
 		const seq = ++requestSeq;
 		loading = true;
 		error = '';
 		try {
 			const token = typeof localStorage !== 'undefined' ? (localStorage.token ?? '') : '';
-			const data = await getOfficialQuotas(token);
+			const data = fresh
+				? await getOfficialQuotas(token, { fresh: true })
+				: await getOfficialQuotas(token);
 			if (seq !== requestSeq) return;
 			quotas = data.quotas;
 			fetchedAt = data.fetched_at;
@@ -206,7 +209,7 @@
 					title="刷新额度"
 					disabled={loading}
 					data-halo-official-quotas-refresh
-					on:click={() => void load()}
+					on:click={() => void load(true)}
 				>
 					<ArrowPath className="size-4 {loading ? 'animate-spin' : ''}" strokeWidth="1.9" />
 				</button>
@@ -236,7 +239,7 @@
 						type="button"
 						class="shrink-0 rounded-lg bg-red-600/10 px-2.5 py-1 font-medium text-red-700 transition hover:bg-red-600/20 disabled:opacity-50 dark:bg-red-400/15 dark:text-red-200 dark:hover:bg-red-400/25"
 						disabled={loading}
-						on:click={() => void load()}
+						on:click={() => void load(true)}
 					>
 						重试
 					</button>
@@ -312,7 +315,7 @@
 						type="button"
 						class="halo-button halo-button--primary halo-button--sm inline-flex items-center gap-1.5"
 						disabled={loading}
-						on:click={() => void load()}
+						on:click={() => void load(true)}
 					>
 						<ArrowPath className="size-3.5" strokeWidth="2" />
 						<span>重试</span>
@@ -332,7 +335,7 @@
 						type="button"
 						class="mt-1 inline-flex items-center gap-1.5 rounded-xl border border-gray-200 px-3 py-1.5 text-xs font-medium text-gray-700 transition hover:bg-gray-50 dark:border-white/10 dark:text-gray-200 dark:hover:bg-white/[0.05]"
 						disabled={loading}
-						on:click={() => void load()}
+						on:click={() => void load(true)}
 					>
 						<ArrowPath className="size-3.5" strokeWidth="2" />
 						<span>重新查询</span>

@@ -423,6 +423,7 @@ describe('OfficialQuotasButton & OfficialQuotasModal', () => {
 		refreshBtn.click();
 		await sleep(20);
 		expect(api.getOfficialQuotas).toHaveBeenCalledTimes(2);
+		expect(api.getOfficialQuotas).toHaveBeenLastCalledWith('admin-token', { fresh: true });
 		expect(refreshBtn.disabled).toBe(true);
 		expect(getModal()!.querySelector('[data-halo-official-quotas-skeleton]')).toBeFalsy();
 		expect(getModal()!.textContent).toContain('剩余 80%');
@@ -450,6 +451,7 @@ describe('OfficialQuotasButton & OfficialQuotasModal', () => {
 		trigger.click();
 		await sleep(30);
 		expect(api.getOfficialQuotas).toHaveBeenCalledTimes(3);
+		expect(api.getOfficialQuotas).toHaveBeenLastCalledWith('admin-token'); // re-open uses the cache
 		expect(getModal()!.textContent).toContain('剩余 50%');
 	});
 

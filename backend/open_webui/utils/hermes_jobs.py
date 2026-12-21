@@ -278,8 +278,9 @@ def _extract_quotas(body: dict, fetched_at: float) -> list[dict]:
     return result
 
 
-async def official_quotas(request, user) -> dict:
-    """Read the three official accounts from the Hermes gateway's quota cache."""
+async def official_quotas(request, user, fresh: bool = False) -> dict:
+    """Read the three official accounts from the Hermes gateway's quota cache; `fresh` (the
+    modal's manual refresh) asks the gateway to re-query instead of reading its 60 s cache."""
     try:
         model = await resolve_hermes_model(request, user, None)
         root, headers = _connection(request, user, model)
@@ -291,7 +292,7 @@ async def official_quotas(request, user) -> dict:
         async with aiohttp.ClientSession(trust_env=True, timeout=timeout) as session:
             async with session.get(
                 f"{root}/v1/runners/stats",
-                params={"days": "1"},
+                params={"days": "1", "fresh": "1"} if fresh else {"days": "1"},
                 headers=headers,
                 ssl=AIOHTTP_CLIENT_SESSION_SSL,
             ) as resp:

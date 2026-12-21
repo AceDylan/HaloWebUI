@@ -256,6 +256,13 @@ def test_official_quotas_returns_only_the_three_accounts_and_public_fields(monke
     }
     assert calls == [("GET", "http://hermes.test/v1/runners/stats", None, {"days": "1"})]
 
+    # Manual refresh asks the gateway to skip its 60 s cache.
+    calls.clear()
+    assert asyncio.run(hermes_jobs.official_quotas(None, USER, fresh=True))["quotas"] == [claude, agy, codex]
+    assert calls == [
+        ("GET", "http://hermes.test/v1/runners/stats", None, {"days": "1", "fresh": "1"})
+    ]
+
 
 @pytest.mark.parametrize("legacy_envelope", [{}, {"quotas": "bad"}])
 def test_official_quotas_supports_legacy_quota(monkeypatch, legacy_envelope):

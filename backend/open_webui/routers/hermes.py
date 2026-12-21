@@ -22,7 +22,8 @@ team UI tasks start and offiagy's model (admin only).
 GET /api/v1/hermes/runner-stats?days= — background runner runs with cost / time / turns
 (admin only), for the usage page's 后台任务 tab.
 
-GET /api/v1/hermes/quotas — official subscription quotas for the sidebar (admin only).
+GET /api/v1/hermes/quotas[?fresh=true] — official subscription quotas for the sidebar (admin only;
+fresh skips the gateway's 60 s cache, used by the manual refresh).
 
 GET /api/v1/hermes/health — the gateway in one word (ok / degraded / down) for the
 composer's Hermes chip; any signed-in user, cached ~10 s. GET /api/v1/hermes/status
@@ -788,9 +789,9 @@ def _require_quota_credentials(
 
 
 @router.get("/quotas", dependencies=[Depends(_require_quota_credentials)])
-async def hermes_official_quotas(request: Request, user=Depends(get_admin_user)):
+async def hermes_official_quotas(request: Request, fresh: bool = False, user=Depends(get_admin_user)):
     try:
-        return await hermes_jobs.official_quotas(request, user)
+        return await hermes_jobs.official_quotas(request, user, fresh=fresh)
     except HermesSessionsError as e:
         raise _job_error(e)
 

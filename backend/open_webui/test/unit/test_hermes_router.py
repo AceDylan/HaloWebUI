@@ -70,8 +70,8 @@ def test_official_quotas_requires_admin_and_maps_errors(monkeypatch):
     payload = {"quotas": [], "fetched_at": 101.0, "cache_ttl_seconds": 60}
     error = None
 
-    async def quotas(request, user):
-        calls.append(user.role)
+    async def quotas(request, user, fresh=False):
+        calls.append((user.role, fresh))
         if error is not None:
             raise error
         return payload
@@ -87,7 +87,9 @@ def test_official_quotas_requires_admin_and_maps_errors(monkeypatch):
         response = client.get(path, headers=headers)
         assert response.status_code == 200
         assert response.json() == payload
-        assert calls == ["admin"]
+        assert calls == [("admin", False)]
+        assert client.get(f"{path}?fresh=true", headers=headers).status_code == 200
+        assert calls[-1] == ("admin", True)
 
         for status, detail in [(501, "额度查询暂不支持"), (502, "连不上 Hermes：请求超时")]:
             error = HermesSessionsError(status, detail)

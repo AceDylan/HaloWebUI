@@ -20,6 +20,7 @@ from open_webui.utils.team_groups import (
     kick,
     load,
     lock_of,
+    mark_seen,
     new_title,
     plan_job,
     projects_of,
@@ -191,6 +192,7 @@ async def create_group(request: Request, form: CreateGroupForm, user=Depends(get
 @router.get("/{group_id}")
 async def get_group(request: Request, group_id: str, user=Depends(get_verified_user)):
     group = _own(group_id, user)
+    mark_seen(group_id)
     if group.status in ("planning", "plan_ready", "plan_failed", "cancelled"):
         return public_group(group)
     return public_group(group, await load(group, await _target(request, user)))

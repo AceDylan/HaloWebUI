@@ -325,7 +325,7 @@ def test_codex_review_passes_the_steps_model_to_the_real_runner(pkg, tmp_path, m
     monkeypatch.setattr(runners, "settings_error", lambda *_a: "")  # the stand-in Spec has no capability fields
     monkeypatch.setattr(runners, "BY_NAME", {**runners.BY_NAME, "codex": type("S", (), {
         "label": "codex", "script_path": Spec.script_path, "runs_root": runs, "native": False, "name": "codex",
-        "model_via": "flag", "effort_via": "flag"})})
+        "family": "codex", "model_via": "flag", "effort_via": "flag"})})
     got, _text = real_review(str(tmp_path), "main", 1, 2, settings={"model": "gpt-6.2-astra", "effort": "high"})
     argv = json.loads((tmp_path / "args.json").read_text())
     assert got == "PASS" and argv[argv.index("-m") + 1] == "gpt-6.2-astra"

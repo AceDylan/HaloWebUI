@@ -502,6 +502,6 @@ def runner_table(availability: Optional[dict] = None) -> list[dict]:
             light, text = "green", "可用，额度未知" if spec.family != "hermes" else "可用"
         rows.append({"name": spec.name, "label": spec.label, "family": spec.family, "engine": spec.engine,
                      "light": light, "text": text, "available": bool(available) and not limited, "remaining": remaining,
-                     "takes_model": bool(spec.model_via),
+                     "takes_model": bool(spec.model_via), "models": runners.runner_models(spec.name),
                      "reset_at": reset, "windows": known.get("windows") or [], "checked_at": known.get("checked_at") or info.get("checked_at") or 0})
     return rows

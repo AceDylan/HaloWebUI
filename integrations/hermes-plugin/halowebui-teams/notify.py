@@ -965,3 +965,58 @@ def plan_notice(owner: str, event: str, team: dict, origin: dict) -> dict:
     telegram.remember_message(chat, message_id, {"team": team["id"], "kind": kind, "owner": owner,
                                                  "plan_revision": revision})
     return {"sent": True, "message_id": message_id, "revision": revision}
+
+
+GROUP_NEWS = {  # status: (lamp, what the title says, what to do about it)
+    "plan_ready": (card_text.YOURS, "计划好了", "看过各仓库的分工、约定和验收标准，批准后才开始。"),
+    "plan_failed": (card_text.TROUBLE, "计划没做出来", "可以打开重新生成。"),
+    "accepted": (card_text.YOURS, "联合验收通过，等你发布", "还没有发布任何仓库。"),
+    "rejected": (card_text.YOURS, "联合验收没通过，等你决定", "还没有发布任何仓库：可以交回去返工、重新验收，或者看过后当作通过。"),
+    "release_failed": (card_text.TROUBLE, "发布停住了，等你决定", "后面的仓库还没发布；已发布的可以保留，也可以回滚。"),
+    "done": (card_text.DONE, "全部完成", ""),
+}
+
+
+def group_message(group: dict) -> Optional[tuple[str, list]]:
+    """A 跨项目协作 that waits for the user, or is done; decided on its page. None: nothing to tell."""
+    news = GROUP_NEWS.get(str(group.get("status") or ""))
+    if news is None:
+        return None
+    lamp, tail, hint = news
+    lines = card_text.head(group["id"], "跨项目协作", clip(group.get("title"), 60), tail, lamp=lamp)
+    if group.get("status") == "plan_failed" and group.get("error"):
+        lines.append(esc(clip(group["error"], 300)))
+    parts = [p for p in group.get("projects") or [] if isinstance(p, dict) and p.get("state") != "skipped"]
+    issues = (group.get("acceptance") or {}).get("issues") if group.get("status") == "rejected" else None
+    issues = issues if isinstance(issues, dict) else {}
+    left_out = {p.get("key") for p in group.get("projects") or [] if isinstance(p, dict) and p.get("state") == "skipped"}
+    rows = []
+    for part in parts[:8]:
+        waits = [str(d) for d in part.get("depends_on") or [] if d not in left_out]
+        note = {"plan_ready": f"等 {'、'.join(waits)}" if waits else "先做", "rejected": clip(issues.get(part.get("key")), 160),
+                "release_failed": {"released": "已发布", "release_failed": "没成功"}.get(part.get("state"), "还没发布")
+                }.get(group["status"]) or ""
+        rows.append(f"<b>{esc(clip(part.get('name'), 40))}</b>" + (f" · {esc(note)}" if note else ""))
+    if rows and group.get("status") != "plan_failed":
+        lines += ["", "<blockquote>" + "\n".join(rows) + "</blockquote>"]
+    if hint:
+        lines.append(hint)
+    url = link.public_url(f"/teams/group/{group['id']}")
+    return "\n".join(lines), [[("🌐 打开看看", "url:" + url)]] if url else []
+
+
+def group_notice(owner: str, group: dict) -> dict:
+    """HaloWebUI says a 跨项目协作 waits for its owner: told in the owner's private Telegram chat, like
+    the teams started on the web (its repositories' own quota pauses are told by quota_notice)."""
+    from . import tg as telegram
+
+    chat = link.telegram_chat_for(owner) if link.notify_web_teams() else None
+    if not chat:
+        return {"sent": False, "reason": "no Telegram chat to tell"}
+    if not telegram.ready():
+        return {"sent": False, "reason": "Telegram is not connected"}
+    message = group_message(group) if group.get("id") else None
+    if message is None:
+        return {"sent": False, "reason": "nothing to tell"}
+    message_id = telegram.send(chat, *message)
+    return {"sent": True, "message_id": message_id} if message_id is not None else {"sent": False, "reason": "send failed"}

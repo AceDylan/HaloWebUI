@@ -14,6 +14,7 @@ import {
 	groupHolds,
 	groupLabel,
 	isMoving,
+	namedBatches,
 	nowLine,
 	partActions,
 	planProblem,
@@ -127,6 +128,20 @@ describe('order', () => {
 	const parts = [part('web', 'waiting', { depends_on: ['api'] }), part('api', 'running'), part('app', 'waiting', { depends_on: ['web', 'api'] })];
 	it('groups the repositories by when they can start', () => {
 		expect(batches(parts).map((b) => b.map((p) => p.key))).toEqual([['api'], ['web'], ['app']]);
+	});
+	it('puts what is left out last, and counts the rest without it', () => {
+		const names = (rows: GroupPart[]) =>
+			namedBatches(rows, (p) => p.state === 'skipped').map((b) => [b.name, b.parts.map((p) => p.key)]);
+		expect(names([part('wiki', 'skipped'), ...parts])).toEqual([
+			['先做', ['api']],
+			['第 2 批', ['web']],
+			['第 3 批', ['app']],
+			['这次不做', ['wiki']]
+		]);
+		expect(names([part('web', 'waiting', { depends_on: ['api'] }), part('api', 'skipped')])).toEqual([
+			['同时做', ['web']],
+			['这次不做', ['api']]
+		]);
 	});
 	it('names what a repository still waits for', () => {
 		expect(waitsFor(parts[0], parts)).toEqual(['api']);

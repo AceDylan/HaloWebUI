@@ -20,7 +20,7 @@ import re
 import time
 from typing import Any, Optional
 
-from open_webui.models.agent_team_groups import WORKING, AgentTeamGroupModel, AgentTeamGroups
+from open_webui.models.agent_team_groups import WORKING, AgentTeamGroupModel, AgentTeamGroups, asks_user
 from open_webui.models.agent_teams import AgentTeamModel, AgentTeams
 from open_webui.models.users import Users
 from open_webui.utils.agent_teams import (
@@ -46,11 +46,13 @@ MAX_PARALLEL = 5
 DEFAULT_PARALLEL = 3
 RELEASE_GRACE = 90          # after a release was asked for: Hermes may not show it yet
 REWORK_TIMEOUT = 15 * 60    # the lead of a repository answers a rework within this
+SEEN_WINDOW = 25            # its page was read this recently: the user is looking at it
 ACCEPTANCE = "acceptance"   # the part name of the joint acceptance's team
 FINISHED = ("ready", "released", "skipped")          # a repository the next one can build on
 BUSY = ("planning", "running", "rework")             # takes room (a quota pause or a question does not)
 _locks: dict[str, asyncio.Lock] = {}
 _background: set = set()
+_seen: dict[str, float] = {}
 
 
 def lock_of(group_id: str) -> asyncio.Lock:
@@ -59,6 +61,25 @@ def lock_of(group_id: str) -> asyncio.Lock:
         for key in [k for k, lock in _locks.items() if not lock.locked()]:
             _locks.pop(key, None)
     return _locks.setdefault(group_id, asyncio.Lock())
+
+
+def mark_seen(group_id: str) -> None:
+    if len(_seen) > 500:
+        _seen.clear()
+    _seen[group_id] = time.time()
+
+
+async def tell(before: str, group: AgentTeamGroupModel, target) -> None:
+    """The owner hears (Telegram, through Hermes) that the group now waits for them, or is done; not while
+    its page is open in front of them. Only news: it never holds the group up."""
+    if group.status == before or not (asks_user(group) or group.status == "done"):
+        return
+    if time.time() - _seen.get(group.id, 0) < SEEN_WINDOW:
+        return
+    try:
+        await hermes_call(target, "POST", "/notify", json_body={"event": f"group_{group.status}", "group": public_group(group)})
+    except TeamsError as exc:
+        log.info("team groups: could not tell about %s (%s)", group.id, exc.detail)
 
 
 # --- reading ------------------------------------------------------------------------------------------------
@@ -480,7 +501,9 @@ async def plan_job(group: AgentTeamGroupModel, target, feedback: str = "", previ
     except Exception as exc:  # noqa: BLE001
         log.exception("team groups: planning failed")
         fields = {"status": "plan_failed", "error": f"规划出错：{type(exc).__name__}"}
-    AgentTeamGroups.update(group, **fields)
+    updated = AgentTeamGroups.update(group, **fields)
+    if updated is not None:
+        await tell(group.status, updated, target)
 
 
 def keep(coro) -> None:
@@ -497,7 +520,7 @@ def kick(request, user, target, group_id: str) -> None:
             if group is None:
                 return
             try:
-                await advance(request, user, target, group)
+                await tell(group.status, await advance(request, user, target, group), target)
             except TeamsError as exc:
                 log.info("team groups: %s did not move on (%s)", group_id, exc.detail)
             except Exception:  # noqa: BLE001 — the next sweep tries again
@@ -528,7 +551,7 @@ async def sweep(app) -> int:
             if current is None:
                 continue
             try:
-                await advance(*targets[group.user_id], current)
+                await tell(current.status, await advance(*targets[group.user_id], current), targets[group.user_id][2])
                 moved += 1
             except TeamsError as exc:
                 log.info("team groups: %s did not move on (%s)", group.id, exc.detail)

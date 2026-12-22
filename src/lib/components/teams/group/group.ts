@@ -115,6 +115,20 @@ export const batches = <T extends { key: string; depends_on: string[] }>(parts: 
 	return out.filter((b) => b?.length);
 };
 
+/** The same with a name for each batch; what is left out comes last, under its own name. */
+export const namedBatches = <T extends { key: string; depends_on: string[] }>(
+	parts: T[],
+	leftOut: (part: T) => boolean
+): { name: string; parts: T[] }[] => {
+	const rows = batches(parts.filter((p) => !leftOut(p)));
+	const out = rows.map((b, i) => ({
+		name: rows.length === 1 ? '同时做' : i === 0 ? '先做' : `第 ${i + 1} 批`,
+		parts: b
+	}));
+	const rest = parts.filter(leftOut);
+	return rest.length ? [...out, { name: '这次不做', parts: rest }] : out;
+};
+
 /** What a repository still waits for: the ones it depends on that are not done. */
 export const waitsFor = (part: GroupPart, parts: GroupPart[]): string[] =>
 	part.state === 'waiting'

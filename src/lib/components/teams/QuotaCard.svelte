@@ -48,6 +48,7 @@
 
 	const dispatch = createEventDispatcher<{ changed: void }>();
 
+	const modelsId = `quota-models-${Math.random().toString(36).slice(2, 9)}`;
 	let busy: QuotaAction | '' = '';
 	let picking = false;
 	let runners: QuotaRunner[] = [];
@@ -73,7 +74,9 @@
 	$: chosen = rows.find((r) => r.name === target);
 	$: needsModel = !!chosen?.current;
 	$: progress = first && !several ? progressText(first) : { done: '', open: '' };
-	$: saved = holds.reduce((n, h) => n + (h.saved?.length ?? 0), 0);
+	$: saved = holds.some((h) => h.saved);
+	// 「你在 Telegram 选了」, 「你在网页选了」
+	$: via = viaLabel(first?.decided_via).replace(/^[A-Za-z]+$/, ' $& ');
 	$: title =
 		state === 'waiting'
 			? '额度受限，等待恢复'
@@ -213,15 +216,18 @@
 			{#if project || first.project}
 				<div><dt>项目</dt><dd>{several ? [...new Set(holds.map((h) => h.project || project).filter(Boolean))].join('、') : first.project || project}</dd></div>
 			{/if}
+			<div class:qc-wide={!(project || first.project)}>
+				<dt>执行器</dt>
+				<dd class="qc-runner"><EngineMark runner={first.runner} /> {holdRunner(first)}</dd>
+			</div>
 			{#if !several}
 				<div class="qc-wide">
 					<dt>{release ? '环节' : '任务'}</dt>
 					<dd>{holdName(first)}{first.member && !release ? `（${first.member}）` : ''}{first.team_title ? ` · ${first.team_title}` : ''}</dd>
 				</div>
 			{/if}
-			<div><dt>执行器</dt><dd class="qc-runner"><EngineMark runner={first.runner} /> {holdRunner(first)}</dd></div>
 			<div><dt>原因</dt><dd>{causeOf(first)}</dd></div>
-			<div class="qc-wide">
+			<div>
 				<dt>预计恢复</dt>
 				<dd data-quota-reset>
 					{#if reset && left}
@@ -252,9 +258,9 @@
 			</p>
 		{/if}
 		<p class="qc-line qc-dim">
-			工作区和已有改动都保留着{saved ? `（${saved} 个文件还没提交）` : ''}。
+			工作区和已有改动都保留着{saved ? '，没提交的部分已存成一次提交' : ''}。
 			{#if state === 'waiting'}
-				{viaLabel(first.decided_via) ? `你在${viaLabel(first.decided_via)}选了等待，` : ''}到时先重新检查额度，确认恢复才继续{next && !left
+				{via ? `你在${via}选了等待，` : ''}到时先重新检查额度，确认恢复才继续{next && !left
 					? `；下次检查 ${beijing(next, $now)}`
 					: ''}。
 			{:else if state === 'paused'}
@@ -282,13 +288,14 @@
 			</div>
 		{/if}
 
-		<div class="qc-choices" role="group" aria-label="选择下一步">
+		<div class="qc-choices" data-count={choices.length} role="group" aria-label="选择下一步">
 			{#each choices as action (action)}
 				<button
 					type="button"
 					class="qc-choice"
 					data-quota-action={action}
 					data-lead={action === 'wait' || undefined}
+					data-end={action === 'terminate' || undefined}
 					data-danger={(action === 'terminate' && ending) || undefined}
 					aria-expanded={action === 'switch' ? picking : undefined}
 					disabled={!!busy}
@@ -345,8 +352,14 @@
 								autocomplete="off"
 								spellcheck="false"
 								placeholder="模型 ID"
+								list={chosen?.models?.length ? modelsId : undefined}
 								data-quota-model
 							/>
+							{#if chosen?.models?.length}
+								<datalist id={modelsId}>
+									{#each chosen.models as m (m.id)}<option value={m.id}>{m.name || m.id}</option>{/each}
+								</datalist>
+							{/if}
 						</label>
 					{/if}
 					<div class="qc-scope" role="radiogroup" aria-label="换人范围">
@@ -472,8 +485,9 @@
 		margin: 0;
 		padding: 0.5rem 0.7rem;
 		list-style: none;
+		border: 1px solid hsl(var(--tm-line));
 		border-radius: 0.7rem;
-		background: hsl(var(--tm-line));
+		background: hsl(var(--tm-surface-2));
 	}
 	.qc-tasks li {
 		display: flex;
@@ -518,15 +532,35 @@
 		background: hsl(var(--qc-hue) / 0.12);
 		font-weight: 600;
 	}
+	/* one column on a phone, two on a foldable (five choices: the first one over both), one row on a
+	   desktop: never a choice left alone in the last row */
 	.qc-choices {
 		display: grid;
-		grid-template-columns: repeat(auto-fit, minmax(min(100%, 14.5rem), 1fr));
+		grid-template-columns: minmax(0, 1fr);
 		gap: 0.45rem;
+	}
+	@container (min-width: 25rem) {
+		.qc-choices {
+			grid-template-columns: repeat(2, minmax(0, 1fr));
+		}
+		.qc-choices[data-count='5'] > :first-child {
+			grid-column: 1 / -1;
+		}
+	}
+	@container (min-width: 60rem) {
+		.qc-choices {
+			grid-template-columns: repeat(4, minmax(0, 1fr));
+		}
+		.qc-choices[data-count='5'] {
+			grid-template-columns: 1.35fr repeat(4, minmax(0, 1fr));
+		}
+		.qc-choices[data-count='5'] > :first-child {
+			grid-column: auto;
+		}
 	}
 	.qc-choice {
 		display: flex;
 		flex-direction: column;
-		justify-content: center;
 		gap: 0.1rem;
 		min-width: 0;
 		min-height: 2.75rem;
@@ -538,9 +572,6 @@
 		transition:
 			border-color 0.15s ease,
 			background 0.15s ease;
-	}
-	.qc[data-compact] .qc-choices {
-		grid-template-columns: repeat(auto-fit, minmax(min(100%, 11.5rem), 1fr));
 	}
 	.qc-choice:hover:not(:disabled),
 	.qc-choice[aria-expanded='true'] {
@@ -559,10 +590,25 @@
 		border-color: hsl(var(--qc-hue) / 0.55);
 		background: hsl(var(--qc-hue) / 0.1);
 	}
+	.qc[data-state='paused'] .qc-choice[data-lead] {
+		border-color: hsl(var(--tm-violet) / 0.4);
+		background: hsl(var(--tm-violet) / 0.06);
+	}
+	.qc-choice[data-end]:not([data-danger]) {
+		border-color: hsl(var(--tm-line));
+		background: transparent;
+	}
+	.qc-choice[data-end]:not([data-danger]) .qc-choice-t {
+		font-weight: 550;
+		color: hsl(var(--tm-muted));
+	}
 	.qc-choice[data-danger] {
 		border-color: hsl(var(--tm-bad) / 0.6);
 		background: hsl(var(--tm-bad) / 0.08);
 		color: hsl(var(--tm-bad));
+	}
+	.qc[data-compact] .qc-choice {
+		justify-content: center;
 	}
 	.qc-choice-t {
 		font-weight: 600;

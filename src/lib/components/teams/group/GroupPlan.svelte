@@ -4,10 +4,10 @@
 	import type { GroupPlanProject, TeamGroup } from '$lib/apis/team-groups';
 	import {
 		acceptanceLines,
-		batches,
 		blockedReleases,
 		draftOf,
 		MAX_PARALLEL,
+		namedBatches,
 		planProblem,
 		releaseText,
 		wouldLoop,
@@ -51,10 +51,10 @@
 		feedback = '';
 	}
 	$: plan = group.plan;
-	$: rows = batches(plan?.projects ?? []);
+	$: rows = namedBatches(plan?.projects ?? [], (p) => !!p.skip);
+	$: left = new Set((plan?.projects ?? []).filter((p) => p.skip).map((p) => p.key));
 	$: blocked = blockedReleases(plan?.projects ?? []);
 	$: problem = editing ? planProblem(draft) : '';
-	$: skipped = (plan?.projects ?? []).filter((p) => p.skip).length;
 
 	const edit = () => {
 		draft = draftOf(group);
@@ -149,16 +149,16 @@
 		{:else}
 			{#if !locked}
 				<ol class="pl-batches">
-					{#each rows as batch, i}
+					{#each rows as batch (batch.name)}
 						<li class="pl-batch">
-							<span class="pl-batch-name">{rows.length === 1 ? '同时做' : i === 0 ? '先做' : `第 ${i + 1} 批`}</span>
+							<span class="pl-batch-name">{batch.name}</span>
 							<ul class="pl-cards">
-								{#each batch as p (p.key)}
+								{#each batch.parts as p (p.key)}
 									<li class="pl-card" data-skip={p.skip || undefined} data-plan-project={p.key}>
 										<div class="pl-row">
 											<span class="pl-name" title={p.path}>{p.name || p.key}</span>
 											{#if p.skip}<span class="pl-tag">这次不改</span>{/if}
-											{#each p.depends_on as dep}<span class="pl-tag">等 {dep}</span>{/each}
+											{#each p.skip ? [] : p.depends_on.filter((d) => !left.has(d)) as dep}<span class="pl-tag">等 {dep}</span>{/each}
 										</div>
 										<p class="pl-goal">{p.skip ? p.reason || '不用改' : p.goal}</p>
 										{#if !p.skip}
@@ -188,8 +188,8 @@
 			{/if}
 			{#if !locked}
 				<p class="pl-dim" data-group-plan-settings>
-					最多同时进行 {group.settings.max_parallel} 个仓库 · 联合验收通过后{group.settings.auto_release ? '自动发布' : '等你决定发布'}{skipped
-						? ` · ${skipped} 个仓库这次不改`
+					最多同时进行 {group.settings.max_parallel} 个仓库 · 联合验收通过后{group.settings.auto_release ? '自动发布' : '等你决定发布'}{left.size
+						? ` · ${left.size} 个仓库这次不改`
 						: ''}
 				</p>
 				{#if blocked.length}

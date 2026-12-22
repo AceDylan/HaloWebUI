@@ -6,7 +6,7 @@
 	import PipelineStrip from '../deck/PipelineStrip.svelte';
 	import { deployPipeline, uniqueEngines } from '../deck/deck';
 	import { TONE_CHIP, TONE_DOT } from '../tones';
-	import { batches, partActions, PART_LABEL, PART_TONE, waitsFor } from './group';
+	import { namedBatches, partActions, PART_LABEL, PART_TONE, waitsFor } from './group';
 
 	/**
 	 * Every repository of the group: where it stands, what it waits for, its own team to open, and
@@ -26,7 +26,7 @@
 
 	const ACTION_LABEL = { retry: '重新做一次', skip: '不做它了', rework: '让它再改' };
 
-	$: rows = batches(group.projects);
+	$: rows = namedBatches(group.projects, (p) => p.state === 'skipped');
 	const act = (part: GroupPart, action: 'retry' | 'skip' | 'rework') => {
 		if (action === 'rework') {
 			reworking = reworking === part.key ? '' : part.key;
@@ -52,11 +52,11 @@
 </script>
 
 <ol class="gs" data-group-parts>
-	{#each rows as batch, i}
+	{#each rows as batch (batch.name)}
 		<li class="gs-batch">
-			{#if rows.length > 1}<span class="gs-batch-name">{i === 0 ? '先做' : `第 ${i + 1} 批`}</span>{/if}
+			{#if rows.length > 1}<span class="gs-batch-name">{batch.name}</span>{/if}
 			<ul class="gs-cards">
-				{#each batch as part (part.key)}
+				{#each batch.parts as part (part.key)}
 					{@const tone = PART_TONE[part.state]}
 					{@const waits = waitsFor(part, group.projects)}
 					{@const steps = stepsOf(part)}

@@ -502,8 +502,8 @@ export type QuotaHold = {
 	/** the original conversation can go on (else the task starts over in the kept workspace) */
 	session?: boolean;
 	progress?: { done?: string[]; open?: string[] };
-	/** files with unfinished changes, kept in the workspace */
-	saved?: string[];
+	/** the commit its unfinished changes were kept in ('' = there was nothing to commit) */
+	saved?: string;
 	decided_by?: string;
 	decided_via?: 'web' | 'telegram' | 'qq' | 'auto' | string;
 	decided_at?: number;
@@ -528,6 +528,8 @@ export type QuotaRunner = {
 	available: boolean;
 	/** one run of it can be given another model */
 	takes_model?: boolean;
+	/** what it can be switched to, when its list is known (else the model is typed) */
+	models?: { id: string; name?: string }[];
 	remaining?: number | null;
 	reset_at?: number | null;
 	windows?: Record<string, unknown>[];

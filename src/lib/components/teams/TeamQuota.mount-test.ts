@@ -56,7 +56,7 @@ const hold = (over: Partial<QuotaHold> = {}): QuotaHold => ({
 	reset_at: nowTs() + 72 * 60,
 	session: true,
 	progress: { done: ['接口定义', '数据库调整'], open: ['单元测试'] },
-	saved: ['api.py'],
+	saved: 'a1b2c3d4e5',
 	backup: ['reclaude'],
 	check_minutes: 30,
 	...over
@@ -115,7 +115,7 @@ describe('QuotaDecision', () => {
 	it('says the project, the task, the runner, why, when it is back, and what is kept', async () => {
 		await mount('./QuotaDecision.svelte', { holds: [hold()], teamId: 'team-1', project: 'Hub', teamState: 'running', waiting: 2 });
 		const card = text(q('[data-quota-card]'));
-		for (const part of ['额度受限，等待你的决定', 'Hub', 'T3 · 后端接口开发（后端）', 'Codex', '5 小时额度已耗尽', '已完成：接口定义、数据库调整。', '还没做完：单元测试。', '工作区和已有改动都保留着（1 个文件还没提交）'])
+		for (const part of ['额度受限，等待你的决定', 'Hub', 'T3 · 后端接口开发（后端）', 'Codex', '5 小时额度已耗尽', '已完成：接口定义、数据库调整。', '还没做完：单元测试。', '工作区和已有改动都保留着，没提交的部分已存成一次提交'])
 			expect(card).toContain(part);
 		expect(text(q('[data-quota-reset]'))).toMatch(/^北京时间 (明天 )?\d\d:\d\d，剩余 1 小时 1[12] 分钟$/);
 		expect(all('[data-quota-action]').map((b) => b.getAttribute('data-quota-action'))).toEqual(['wait', 'retry', 'switch', 'keep', 'terminate']);
@@ -209,7 +209,7 @@ describe('QuotaDecision', () => {
 		await mount('./QuotaDecision.svelte', { holds: [hold({ state: 'waiting', decided_via: 'telegram' })], teamId: 'team-1' });
 		const card = text(q('[data-quota-card]'));
 		expect(card).toContain('额度受限，等待恢复');
-		expect(card).toContain('你在Telegram选了等待');
+		expect(card).toContain('你在 Telegram 选了等待');
 		expect(all('[data-quota-action]').map((b) => b.getAttribute('data-quota-action'))).toEqual(['retry', 'switch', 'keep', 'terminate']);
 		expect(text(q('[data-quota-action="keep"]'))).toContain('取消等待');
 		expect(q('[data-quota-pause-team]')).toBeFalsy();

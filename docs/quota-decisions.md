@@ -8,7 +8,7 @@
 
 - 启动前发现没额度、执行中用完、周额度用完、某个模型的专属额度用完，处理都一样，不再自动等待、换 Runner 或换模型。
 - 任务在看板上是受阻状态，不占执行名额；依赖它的任务等着，不依赖它的照常做。
-- 工作区和改动原样保留，没提交的改动会先存一份。
+- 工作区和改动原样保留，没提交的改动会在团队自己的分支上存成一次提交。
 - 没有你的选择，它一直停着，额度恢复了也不会自己继续。
 - 断线、上游报错、登录失效不算额度问题，仍按这一步的「自动切备用 / 暂停问我」处理。
 
@@ -70,6 +70,8 @@
 
 一个仓库的发布也可以在它自己的「变更」里回滚。
 
+跨项目协作停下来等你时（计划待批准或没做出来、联合验收有结果、发布停住），侧栏的「运行中」和任务收件箱会列出它；页面没开着时，绑定的 Telegram 私聊也会收到一条带打开按钮的提醒，全部完成时同样。不想收就把 `~/.hermes/halo-teams.json` 的 `telegram.notify_web_teams` 设为 `false`，和网页发起的团队共用这个开关。
+
 ## 上线
 
 1. 更新 Hermes 主机上的插件（和仓库同一份代码），重启网关。没有新依赖，也不改 `config.yaml`。
@@ -82,7 +84,7 @@
 
 ## 接口
 
-插件（`/v1/halo-teams`）：`GET /quota/holds`、`GET /quota/runners`、`POST /{team}/quota/decide`、`GET|PUT /quota-policy`、`POST /groups/plan`、`POST /groups/check`、`POST /groups/acceptance`、`POST /{team}/changes/rollback`。
+插件（`/v1/halo-teams`）：`GET /quota/holds`、`GET /quota/runners`、`POST /{team}/quota/decide`、`GET|PUT /quota-policy`、`POST /groups/plan`、`POST /groups/check`、`POST /groups/acceptance`、`POST /notify`（带 `group`：跨项目协作的提醒）、`POST /{team}/changes/rollback`。
 
 HaloWebUI：`/api/v1/teams` 下对应的额度接口和 `/{team}/changes/rollback`，`/api/v1/team-groups` 管跨项目协作和项目组，`/api/v1/hermes/quota-policy` 管设置（仅管理员）。
 

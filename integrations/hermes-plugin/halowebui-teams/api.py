@@ -55,7 +55,8 @@ or drive another user's team through this API either.
   POST /v1/halo-teams/studio-ask                    {via: hermes|runner, name, messages, timeout?, studio?: video|image}
                                                     → one text answer for a studio flow (studio_ask.py), polled
   GET  /v1/halo-teams/studio-ask/{job_id}           its status and text;  POST …/{job_id}/cancel stops it
-  POST /v1/halo-teams/notify                        {event: plan_ready|plan_failed, team, origin} → the plan card
+  POST /v1/halo-teams/notify                        {event: plan_ready|plan_failed, team, origin} → the plan card;
+                                                     {group}: a 跨项目协作 that waits for the user or is done
                                                     for a team started from Telegram (see notify.py)
   GET|PUT /v1/halo-teams/runner-settings            every runner's default model and thinking effort, and what
                                                     can be picked (see runner_settings.py)
@@ -276,12 +277,14 @@ async def _create_with_inputs(request):
 
 
 async def _notify(request):
-    from .notify import plan_notice
+    from .notify import group_notice, plan_notice
 
     data = await _body(request)
     owner = _owner(request)
     if not owner:
         return _error(400, "X-Halo-Owner is required")
+    if isinstance(data.get("group"), dict):
+        return _json_response(await asyncio.to_thread(group_notice, owner, data["group"]))
     result = await asyncio.to_thread(plan_notice, owner, str(data.get("event") or ""), data.get("team") or {},
                                      data.get("origin") or {})
     return _json_response(result)

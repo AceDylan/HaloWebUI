@@ -21,6 +21,8 @@ from sqlalchemy import JSON, BigInteger, Column, Index, Integer, String, Text
 # release_failed; rolling_back → rolled_back; stopped; cancelled
 WORKING = ("planning", "running", "accepting", "accepted", "releasing", "rolling_back")
 OVER = ("done", "rolled_back", "stopped", "cancelled")
+# it stands still until the user says what next; ``accepted`` too, unless it releases on its own
+ASKING = ("plan_ready", "plan_failed", "accepted", "rejected", "release_failed")
 
 
 class AgentTeamGroup(Base):
@@ -81,6 +83,11 @@ class AgentTeamGroupModel(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+def asks_user(group: AgentTeamGroupModel) -> bool:
+    return (group.status in ASKING and not (group.state or {}).get("paused")
+            and not (group.status == "accepted" and (group.settings or {}).get("auto_release")))
+
+
 class AgentProjectSetModel(BaseModel):
     id: str
     user_id: str
@@ -111,6 +118,12 @@ class AgentTeamGroupsTable:
     def list_for_user(self, user_id: str, limit: int = 30) -> list[AgentTeamGroupModel]:
         with get_db() as db:
             rows = (db.query(AgentTeamGroup).filter_by(user_id=user_id)
+                    .order_by(AgentTeamGroup.updated_at.desc()).limit(limit).all())
+            return [AgentTeamGroupModel.model_validate(row) for row in rows]
+
+    def open_for_user(self, user_id: str, limit: int = 10) -> list[AgentTeamGroupModel]:
+        with get_db() as db:
+            rows = (db.query(AgentTeamGroup).filter_by(user_id=user_id).filter(AgentTeamGroup.status.notin_(OVER))
                     .order_by(AgentTeamGroup.updated_at.desc()).limit(limit).all())
             return [AgentTeamGroupModel.model_validate(row) for row in rows]
 

@@ -129,6 +129,23 @@ def _teams(user_id: str) -> list[dict]:
     return rows
 
 
+def _groups(user_id: str) -> list[dict]:
+    """跨项目协作 that waits for the user, or works without a team of its own to show for it (their
+    repositories are teams: ``_teams`` lists those)."""
+    from open_webui.models.agent_team_groups import AgentTeamGroups, asks_user
+    from open_webui.utils.team_groups import STATUS_LABEL
+
+    rows = []
+    for group in AgentTeamGroups.open_for_user(user_id, TEAM_LIMIT):
+        waiting = asks_user(group)
+        if not waiting and (group.status not in ("planning", "releasing", "rolling_back") or (group.state or {}).get("paused")):
+            continue
+        rows.append({"kind": "team", "id": f"group:{group.id}", "chat_id": None, "href": f"/teams/group/{group.id}",
+                     "title": group.title or None, "started_at": group.approved_at or group.created_at,
+                     "state": "waiting" if waiting else "running", "note": STATUS_LABEL[group.status]})
+    return rows
+
+
 def _routes(user_id: str) -> list[dict]:
     from open_webui.models.auto_routes import AutoRoutes
 
@@ -180,7 +197,7 @@ def _video_studio(user_id: str) -> list[dict]:
 def list_work(user_id: str, hermes_chat_ids: set[str]) -> list[dict]:
     """Everything above, oldest first. ``hermes_chat_ids``: chats the Hermes rows already show."""
     rows: list[dict] = []
-    for part in (_desks, _teams, _routes, _studio, _video_studio):
+    for part in (_desks, _teams, _groups, _routes, _studio, _video_studio):
         try:
             rows.extend(part(user_id))
         except Exception:

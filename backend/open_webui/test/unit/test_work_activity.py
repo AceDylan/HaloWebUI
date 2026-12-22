@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from open_webui import tasks
-from open_webui.models import agent_teams, auto_routes
+from open_webui.models import agent_team_groups, agent_teams, auto_routes
 from open_webui.routers import images
 from open_webui.utils import answer_desk, discussion_room, work_activity
 
@@ -13,6 +13,7 @@ from open_webui.utils import answer_desk, discussion_room, work_activity
 @pytest.fixture(autouse=True)
 def no_video_tasks(monkeypatch):
     monkeypatch.setattr(work_activity, "_video_studio", lambda user_id: [])
+    monkeypatch.setattr(agent_team_groups.AgentTeamGroups, "open_for_user", lambda user_id, limit: [])
 
 
 def test_every_mode_at_work_is_listed_once(monkeypatch):

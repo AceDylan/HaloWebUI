@@ -342,6 +342,27 @@ def test_plan_notice_only_for_telegram_teams(linked):
     assert linked.telegram.latest_open_plan(TG_USER) is None
 
 
+
+def test_a_group_that_waits_for_its_owner_is_told_in_their_chat(linked, monkeypatch):
+    monkeypatch.setattr(linked.link, "public_url", lambda path="": "https://halo.test" + path)
+    group = {"id": "11111111-2222-3333-4444-555555555555", "title": "统一 <登录>", "status": "plan_ready", "projects": [
+        {"key": "hub", "name": "Hub", "state": "waiting", "depends_on": []},
+        {"key": "web", "name": "Web", "state": "waiting", "depends_on": ["hub", "wiki"]},
+        {"key": "wiki", "name": "Wiki", "state": "skipped", "depends_on": []}]}
+    text, buttons = linked.notify.group_message(group)
+    assert_telegram_html(text)
+    assert "统一 &lt;登录&gt;" in text and "计划好了" in text
+    assert "<b>Hub</b> · 先做\n<b>Web</b> · 等 hub</blockquote>" in text and "Wiki" not in text
+    assert buttons == [[("🌐 打开看看", "url:https://halo.test/teams/group/" + group["id"])]]
+    refused = {**group, "status": "rejected", "acceptance": {"issues": {"web": "字段名 <对不上>"}}}
+    assert "<b>Web</b> · 字段名 &lt;对不上&gt;" in linked.notify.group_message(refused)[0]
+    assert linked.notify.group_notice(OWNER, group)["sent"] is True
+    assert linked.notify.group_notice("u-other", group)["sent"] is False
+    assert linked.notify.group_notice(OWNER, {**group, "status": "running"})["sent"] is False
+    monkeypatch.setattr(linked.link, "notify_web_teams", lambda: False)
+    assert linked.notify.group_notice(OWNER, group)["sent"] is False
+
+
 def test_markdown_to_plain_text(linked):
     md = "# 结论\n\n**要点**：`a` 和 [链接](http://x)\n\n| 列 | 值 |\n|---|---|\n| a | 1 |\n- 一\n- 二"
     out = linked.notify.plain(md)

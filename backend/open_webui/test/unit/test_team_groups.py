@@ -72,6 +72,8 @@ class Hermes:
             return {"ok": True, "plan": json_body["plan"]}
         if path == "/groups/acceptance":
             return {"ok": True, "plan": {**MEMBER_PLAN, "title": "联合验收"}}
+        if path == "/notify":
+            return {"sent": True}
         if path == "/plan":
             return {"ok": True, "plan": dict(MEMBER_PLAN)}
         if method == "POST" and path == "":
@@ -448,3 +450,59 @@ def test_an_old_release_does_not_count_for_newer_work(live, item, state):
     team = SimpleNamespace(status="running", phase="completed", error=None)
     snap = {"team": {"phase": "completed", "conclusion": {"status": "ready"}, **live}}
     assert groups.view_of({"key": "a"}, {"team_id": "t", **item}, team, snap, None)["state"] == state
+
+
+def told(world):
+    return [body["group"]["status"] for _m, path, body in world.hermes.calls if path == "/notify"]
+
+
+def test_the_owner_is_told_once_when_it_waits_for_them(world):
+    from open_webui.utils import work_activity
+
+    group_id = approved(world)
+    assert told(world) == ["plan_ready"]
+    assert work_activity._groups("u1") == []  # its repositories are teams of their own there
+    world.hermes.finish("hub")
+    tick()
+    groups._seen.clear()
+    world.hermes.finish("web")
+    world.hermes.finish("monitor")
+    tick()
+    world.hermes.finish(groups.ACCEPTANCE)
+    tick(4)
+    assert AgentTeamGroups.get(group_id, "u1").status == "accepted" and told(world) == ["plan_ready", "accepted"]
+    [row] = work_activity._groups("u1")
+    assert (row["kind"], row["state"], row["note"], row["href"]) == ("team", "waiting", "验收通过，等你发布", f"/teams/group/{group_id}")
+    assert work_activity._groups("u2") == []
+
+
+def test_nobody_is_told_what_they_are_looking_at(world):
+    group = AgentTeamGroups.insert("u1", "目标", "目标", {"projects": ["/p/hub", "/p/web"]})
+    groups.mark_seen(group.id)
+    asyncio.run(groups.plan_job(group, None))
+    assert AgentTeamGroups.get(group.id, "u1").status == "plan_ready" and told(world) == []
+
+
+def test_a_hermes_that_cannot_tell_does_not_hold_the_group_up(world):
+    group = AgentTeamGroups.insert("u1", "目标", "目标", {"projects": ["/p/hub", "/p/web"]})
+    call = world.hermes.call
+
+    async def old_plugin(target, method, path, **kwargs):
+        if path == "/notify":
+            raise teams_utils.TeamsError(502, "连不上 Hermes")
+        return await call(target, method, path, **kwargs)
+
+    groups.hermes_call = old_plugin  # put back by the fixture's monkeypatch
+    asyncio.run(groups.plan_job(group, None))
+    assert AgentTeamGroups.get(group.id, "u1").status == "plan_ready"
+
+
+def test_what_waits_for_the_user():
+    from open_webui.models.agent_team_groups import asks_user
+
+    def at(status, paused=False, **settings):
+        return asks_user(SimpleNamespace(status=status, state={"paused": paused}, settings=settings))
+
+    assert at("plan_ready") and at("rejected") and at("release_failed") and at("accepted")
+    assert not at("accepted", auto_release=True) and not at("rejected", paused=True)
+    assert not at("running") and not at("done")

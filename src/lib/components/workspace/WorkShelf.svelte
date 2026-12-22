@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
-	import { selectedAssistantScene } from '$lib/stores';
+	import { chatId, selectedAssistantScene } from '$lib/stores';
 	import { toast } from 'svelte-sonner';
 	import { formatError } from '$lib/utils/format-error';
 	import { saved, saveWork, removeWork, type SavedWork } from '$lib/apis/personal';
@@ -101,6 +101,9 @@
 			return toast.error('附件已失效，可在「文件」里编辑，保留正文与可用附件');
 		if (standalone) {
 			selectedAssistantScene.set(null);
+			if (category !== 'chat' || !row.origin) {
+				await chatId.set('');
+			}
 			await goto(
 				(category === 'chat' && row.origin ? '/c/' + encodeURIComponent(row.origin) : '/') +
 					'?resume=' +

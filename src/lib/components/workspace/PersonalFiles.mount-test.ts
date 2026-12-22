@@ -34,6 +34,21 @@ vi.mock('$lib/apis/personal', async (read) => ({
 						directory: '',
 						delivery: '',
 						device: '电脑'
+					},
+					{
+						id: 'draft-home',
+						revision: 'r2',
+						title: '首页草稿',
+						text: '首页未发完',
+						files: [],
+						attachments: [],
+						origin: '',
+						at: 11,
+						models: ['model'],
+						dispatch: '',
+						directory: '',
+						delivery: '',
+						device: '电脑'
 					}
 				]
 			: [],
@@ -302,6 +317,34 @@ it('adds files from different searches to a chat draft, prevents duplicates and 
 		await vi.waitFor(() => expect(close).toHaveBeenCalledWith(true));
 		expect(work.save.mock.calls[0][0]).toBe('chat');
 		expect(work.save.mock.calls[0][2].files).toEqual(['f1', 'f2']);
+	} finally {
+		app.$destroy();
+	}
+});
+
+it('clears chatId before navigating home when resuming a draft without origin', async () => {
+	const { chatId } = await import('$lib/stores');
+	const { get } = await import('svelte/store');
+	const Shelf = (await import('./WorkShelf.svelte')).default;
+	chatId.set('A');
+	nav.goto.mockClear();
+	let chatIdAtGoto: string | null = null;
+	nav.goto.mockImplementationOnce(async () => {
+		chatIdAtGoto = get(chatId);
+	});
+	const target = document.createElement('div');
+	const app = new Shelf({
+		target,
+		props: { standalone: true, category: 'chat', entry: 'draft-home' }
+	});
+	try {
+		await vi.waitFor(() => expect(button(target, '带入')).toBeTruthy());
+		button(target, '带入').click();
+		await vi.waitFor(() =>
+			expect(nav.goto).toHaveBeenCalledWith('/?resume=chat&entry=draft-home')
+		);
+		expect(chatIdAtGoto).toBe('');
+		expect(get(chatId)).toBe('');
 	} finally {
 		app.$destroy();
 	}

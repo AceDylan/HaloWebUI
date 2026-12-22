@@ -31,13 +31,18 @@ export interface CloudDraftSnapshot {
 	device: string;
 }
 
+export interface CloudDraftSaveOptions {
+	keepalive?: boolean;
+}
+
 export interface CloudDraftControllerDeps {
 	deviceId: string;
 	load: (key: string) => Promise<SavedWork | null>;
 	save: (
 		key: string,
 		value: Partial<SavedWork>,
-		expected: string | null
+		expected: string | null,
+		options?: CloudDraftSaveOptions
 	) => Promise<{ revision: string }>;
 	remove: (row: Pick<SavedWork, 'id' | 'revision'>) => Promise<boolean>;
 	isDismissed: (key: string, revision: string) => boolean;
@@ -213,6 +218,11 @@ export const canSync = ({
 	return trimmedLen >= CLOUD_DRAFT_MIN_TEXT_LENGTH || ids.length >= 1;
 };
 
+const normalizeModelsForSignature = (
+	models: readonly string[] | null | undefined
+): string[] =>
+	(models ?? []).filter((model): model is string => typeof model === 'string' && model.trim() !== '');
+
 export const draftSignature = (
 	text: string | null | undefined,
 	fileIds: readonly string[] | null | undefined
@@ -222,26 +232,44 @@ export const draftSignature = (
 	return JSON.stringify([normalizedText, normalizedFiles]);
 };
 
-const remoteSignature = (remote: SavedWork): string => {
-	const ids =
-		Array.isArray(remote.attachments) && remote.attachments.length > 0
-			? remote.attachments.map((a) => a.id)
-			: Array.isArray(remote.files) && !Array.isArray(remote.attachments)
-				? remote.files
-				: [];
-	return draftSignature(remote.text, ids);
+export const draftSyncSignature = (
+	text: string | null | undefined,
+	fileIds: readonly string[] | null | undefined,
+	models: readonly string[] | null | undefined,
+	dispatch: string | null | undefined
+): string => {
+	const normalizedText = (text ?? '').replace(/\r\n/g, '\n').trim();
+	const normalizedFiles = (fileIds ?? []).filter(Boolean);
+	const normalizedModels = normalizeModelsForSignature(models);
+	const normalizedDispatch = (dispatch ?? '').trim();
+	return JSON.stringify([normalizedText, normalizedFiles, normalizedModels, normalizedDispatch]);
 };
+
+const remoteFileIds = (remote: SavedWork): string[] =>
+	Array.isArray(remote.attachments) && remote.attachments.length > 0
+		? remote.attachments.map((a) => a.id)
+		: Array.isArray(remote.files) && !Array.isArray(remote.attachments)
+			? remote.files
+			: [];
+
+const remoteSignature = (remote: SavedWork): string =>
+	draftSignature(remote.text, remoteFileIds(remote));
+
+const remoteSyncSignature = (remote: SavedWork): string =>
+	draftSyncSignature(remote.text, remoteFileIds(remote), remote.models, remote.dispatch);
 
 export const shouldOfferRemoteDraft = ({
 	remote,
 	localText,
 	localFiles,
+	initialLocalHasContent,
 	deviceId,
 	isDismissed
 }: {
 	remote: SavedWork | null | undefined;
 	localText: string;
 	localFiles: unknown[];
+	initialLocalHasContent?: boolean;
 	deviceId: string;
 	isDismissed: (revision: string) => boolean;
 }): boolean => {
@@ -253,7 +281,8 @@ export const shouldOfferRemoteDraft = ({
 	if (isDismissed(remote.revision)) return false;
 
 	const localIds = extractSyncableFiles(localFiles).ids;
-	const localHasContent = Boolean((localText ?? '').trim()) || localIds.length > 0;
+	const localHasContent =
+		initialLocalHasContent ?? (Boolean((localText ?? '').trim()) || localIds.length > 0);
 	if (remoteSignature(remote) === draftSignature(localText, localIds)) return false;
 
 	if (!localHasContent) return true;
@@ -296,6 +325,9 @@ interface SessionContext {
 	id: number;
 	key: string;
 	loadToken: number;
+	openCompleted: boolean;
+	openReady: Promise<void>;
+	finishOpen: () => void;
 	linkedRow: { id: string; revision: string } | null;
 	hadContent: boolean;
 	clearRequested: boolean;
@@ -308,11 +340,11 @@ export interface CloudDraftController {
 	open: (key: string, local: CloudDraftSnapshot) => Promise<void>;
 	edit: (snapshot: CloudDraftSnapshot) => void;
 	clear: () => Promise<void>;
-	apply: (row: SavedWork) => void;
+	apply: (row: SavedWork, appliedSnapshot?: CloudDraftSnapshot) => void;
 	dismiss: (row: SavedWork) => void;
 	presentOffer: (row: SavedWork) => void;
-	flush: () => Promise<void>;
-	close: (options?: { flush?: boolean }) => Promise<void>;
+	flush: (options?: CloudDraftSaveOptions) => Promise<void>;
+	close: (options?: { flush?: boolean; keepalive?: boolean }) => Promise<void>;
 	getOffer: () => SavedWork | null;
 	getLinkedRow: () => { id: string; revision: string } | null;
 }
@@ -328,7 +360,7 @@ export const createCloudDraftController = (deps: CloudDraftControllerDeps): Clou
 	let offer: SavedWork | null = null;
 	let saveTimer: unknown = null;
 	let pendingSave: { session: SessionContext; snapshot: CloudDraftSnapshot } | null = null;
-	let writeChain: Promise<void> = Promise.resolve();
+	const keyWrites = new Map<string, { chain: Promise<void>; pending: number }>();
 
 	const setOffer = (next: SavedWork | null) => {
 		if (offer === next) return;
@@ -344,17 +376,34 @@ export const createCloudDraftController = (deps: CloudDraftControllerDeps): Clou
 		pendingSave = null;
 	};
 
-	const enqueueWrite = (task: () => Promise<void>): Promise<void> => {
-		const next = writeChain.then(task, task);
-		writeChain = next.catch(() => undefined);
+	const enqueueWrite = (writeKey: string, task: () => Promise<void>): Promise<void> => {
+		const entry = keyWrites.get(writeKey) ?? { chain: Promise.resolve(), pending: 0 };
+		entry.pending++;
+		const wrapped = async () => {
+			try {
+				await task();
+			} finally {
+				entry.pending--;
+				if (entry.pending === 0 && keyWrites.get(writeKey) === entry) {
+					keyWrites.delete(writeKey);
+				}
+			}
+		};
+		const next = entry.chain.then(wrapped, wrapped);
+		entry.chain = next.catch(() => undefined);
+		keyWrites.set(writeKey, entry);
 		return next;
 	};
 
 	const runSaveTask = (
 		session: SessionContext,
-		snapshot: CloudDraftSnapshot
+		snapshot: CloudDraftSnapshot,
+		options?: CloudDraftSaveOptions
 	): Promise<void> =>
-		enqueueWrite(async () => {
+		enqueueWrite(session.linkedRow?.id ?? session.key, async () => {
+			if (activeSession === session && !session.openCompleted) {
+				await session.openReady;
+			}
 			if (session.clearRequested) return;
 			const isActive = activeSession === session;
 			if (isActive && offer !== null) return;
@@ -370,7 +419,7 @@ export const createCloudDraftController = (deps: CloudDraftControllerDeps): Clou
 			}
 
 			const { ids } = extractSyncableFiles(snapshot.files);
-			const sig = draftSignature(snapshot.text, ids);
+			const sig = draftSyncSignature(snapshot.text, ids, snapshot.models, snapshot.dispatch);
 			if (sig === session.blockedSignature || sig === session.lastSavedSignature) {
 				return;
 			}
@@ -383,7 +432,9 @@ export const createCloudDraftController = (deps: CloudDraftControllerDeps): Clou
 				allowRetry: boolean
 			): Promise<void> => {
 				try {
-					const res = await deps.save(targetId, value, expectedRevision);
+					const res = options?.keepalive
+						? await deps.save(targetId, value, expectedRevision, { keepalive: true })
+						: await deps.save(targetId, value, expectedRevision);
 					if (res?.revision) {
 						session.linkedRow = { id: targetId, revision: res.revision };
 						session.lastSavedSignature = sig;
@@ -434,7 +485,7 @@ export const createCloudDraftController = (deps: CloudDraftControllerDeps): Clou
 		});
 
 	const runDeleteTask = (session: SessionContext): Promise<void> =>
-		enqueueWrite(async () => {
+		enqueueWrite(session.linkedRow?.id ?? session.key, async () => {
 			if (!session.clearRequested) return;
 			const row = session.linkedRow;
 			if (!row) return;
@@ -450,13 +501,28 @@ export const createCloudDraftController = (deps: CloudDraftControllerDeps): Clou
 	const open = async (key: string, local: CloudDraftSnapshot): Promise<void> => {
 		clearPendingTimer();
 		setOffer(null);
+		activeSession?.finishOpen();
+
+		let resolveOpenReady!: () => void;
+		const openReady = new Promise<void>((resolve) => {
+			resolveOpenReady = resolve;
+		});
+		const initialLocalHasContent = hasSyncableDraftContent(local.text, local.files);
 
 		const session: SessionContext = {
 			id: ++nextSessionId,
 			key,
 			loadToken: 1,
+			openCompleted: false,
+			openReady,
+			finishOpen: () => {
+				if (!session.openCompleted) {
+					session.openCompleted = true;
+					resolveOpenReady();
+				}
+			},
 			linkedRow: null,
-			hadContent: hasSyncableDraftContent(local.text, local.files),
+			hadContent: initialLocalHasContent,
 			clearRequested: false,
 			lastSavedSignature: null,
 			blockedSignature: null,
@@ -465,35 +531,49 @@ export const createCloudDraftController = (deps: CloudDraftControllerDeps): Clou
 		activeSession = session;
 		const myLoadToken = session.loadToken;
 
-		let remote: SavedWork | null = null;
 		try {
-			remote = await deps.load(key);
-		} catch {
-			return;
-		}
-
-		if (activeSession !== session || session.loadToken !== myLoadToken || session.clearRequested) {
-			return;
-		}
-		if (!remote) return;
-
-		const shouldOffer = shouldOfferRemoteDraft({
-			remote,
-			localText: session.latestSnapshot.text,
-			localFiles: session.latestSnapshot.files,
-			deviceId: deps.deviceId,
-			isDismissed: (rev) => deps.isDismissed(key, rev)
-		});
-
-		if (shouldOffer) {
-			clearPendingTimer();
-			setOffer(remote);
-		} else {
-			session.linkedRow = { id: remote.id, revision: remote.revision };
-			const localIds = extractSyncableFiles(session.latestSnapshot.files).ids;
-			if (remoteSignature(remote) === draftSignature(session.latestSnapshot.text, localIds)) {
-				session.lastSavedSignature = remoteSignature(remote);
+			const inFlight = keyWrites.get(key);
+			if (inFlight && inFlight.pending > 0) {
+				await inFlight.chain;
+				if (
+					activeSession !== session ||
+					session.loadToken !== myLoadToken ||
+					session.clearRequested
+				) {
+					return;
+				}
 			}
+
+			let remote: SavedWork | null = null;
+			try {
+				remote = await deps.load(key);
+			} catch {
+				return;
+			}
+
+			if (activeSession !== session || session.loadToken !== myLoadToken || session.clearRequested) {
+				return;
+			}
+			if (!remote) return;
+
+			const shouldOffer = shouldOfferRemoteDraft({
+				remote,
+				localText: session.latestSnapshot.text,
+				localFiles: session.latestSnapshot.files,
+				initialLocalHasContent,
+				deviceId: deps.deviceId,
+				isDismissed: (rev) => deps.isDismissed(key, rev)
+			});
+
+			if (shouldOffer) {
+				clearPendingTimer();
+				setOffer(remote);
+			} else {
+				session.linkedRow = { id: remote.id, revision: remote.revision };
+				session.lastSavedSignature = remoteSyncSignature(remote);
+			}
+		} finally {
+			session.finishOpen();
 		}
 	};
 
@@ -543,7 +623,7 @@ export const createCloudDraftController = (deps: CloudDraftControllerDeps): Clou
 				return;
 			}
 
-			const sig = draftSignature(snapshot.text, ids);
+			const sig = draftSyncSignature(snapshot.text, ids, snapshot.models, snapshot.dispatch);
 			if (sig === session.blockedSignature || sig === session.lastSavedSignature) {
 				clearPendingTimer();
 				return;
@@ -567,21 +647,34 @@ export const createCloudDraftController = (deps: CloudDraftControllerDeps): Clou
 		}
 	};
 
-	const apply = (row: SavedWork): void => {
+	const apply = (row: SavedWork, appliedSnapshot?: CloudDraftSnapshot): void => {
 		const session = activeSession;
 		setOffer(null);
 		clearPendingTimer();
 		if (!session) return;
 
 		session.loadToken++;
+		session.finishOpen();
 		session.linkedRow = { id: row.id, revision: row.revision };
 		session.clearRequested = false;
 		session.blockedSignature = null;
-		session.hadContent =
-			Boolean((row.text ?? '').trim()) ||
-			(row.attachments?.length ?? 0) > 0 ||
-			(row.files?.length ?? 0) > 0;
-		session.lastSavedSignature = remoteSignature(row);
+		if (appliedSnapshot) {
+			session.latestSnapshot = appliedSnapshot;
+			const { ids } = extractSyncableFiles(appliedSnapshot.files);
+			session.hadContent = Boolean((appliedSnapshot.text ?? '').trim()) || ids.length > 0;
+			session.lastSavedSignature = draftSyncSignature(
+				appliedSnapshot.text,
+				ids,
+				appliedSnapshot.models,
+				appliedSnapshot.dispatch
+			);
+		} else {
+			session.hadContent =
+				Boolean((row.text ?? '').trim()) ||
+				(row.attachments?.length ?? 0) > 0 ||
+				(row.files?.length ?? 0) > 0;
+			session.lastSavedSignature = remoteSyncSignature(row);
+		}
 	};
 
 	const dismiss = (row: SavedWork): void => {
@@ -591,9 +684,11 @@ export const createCloudDraftController = (deps: CloudDraftControllerDeps): Clou
 		if (!session) return;
 
 		session.loadToken++;
+		session.finishOpen();
 		deps.markDismissed(row.id === session.key ? session.key : row.id, row.revision);
-		if (row.id === session.key) {
+		if (row.id === session.key || row.id === session.linkedRow?.id) {
 			session.linkedRow = { id: row.id, revision: row.revision };
+			session.lastSavedSignature = null;
 		}
 		session.blockedSignature = null;
 	};
@@ -602,20 +697,21 @@ export const createCloudDraftController = (deps: CloudDraftControllerDeps): Clou
 		const session = activeSession;
 		if (!session) return;
 		session.loadToken++;
+		session.finishOpen();
 		clearPendingTimer();
 		setOffer(row);
 	};
 
-	const flush = (): Promise<void> => {
+	const flush = (options?: CloudDraftSaveOptions): Promise<void> => {
 		const task = pendingSave;
 		if (!task || activeSession !== task.session || offer !== null || task.session.clearRequested) {
 			return Promise.resolve();
 		}
 		clearPendingTimer();
-		return runSaveTask(task.session, task.snapshot);
+		return runSaveTask(task.session, task.snapshot, options);
 	};
 
-	const close = (options: { flush?: boolean } = {}): Promise<void> => {
+	const close = (options: { flush?: boolean; keepalive?: boolean } = {}): Promise<void> => {
 		const session = activeSession;
 		if (!session) return Promise.resolve();
 
@@ -629,12 +725,17 @@ export const createCloudDraftController = (deps: CloudDraftControllerDeps): Clou
 		) {
 			const snapshot = pendingSave.snapshot;
 			clearPendingTimer();
-			pendingPromise = runSaveTask(session, snapshot);
+			pendingPromise = runSaveTask(
+				session,
+				snapshot,
+				options.keepalive ? { keepalive: true } : undefined
+			);
 		} else {
 			clearPendingTimer();
 		}
 
 		activeSession = null;
+		session.finishOpen();
 		setOffer(null);
 		return pendingPromise;
 	};

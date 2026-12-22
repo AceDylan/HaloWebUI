@@ -83,7 +83,7 @@
 								existing.id,
 								payload
 							).catch(() => null);
-							created = updated?.id ? updated : existing;
+							created = updated?.id ? updated : null;
 						} else {
 							created = existing;
 						}

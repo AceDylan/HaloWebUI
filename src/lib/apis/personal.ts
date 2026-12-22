@@ -12,12 +12,15 @@ export const saveWork = (
 	kind: WorkKind,
 	key: string,
 	value: Partial<SavedWork>,
-	expected: string | null
-) =>
-	personal<{ revision: string }>('saved/' + kind + '/' + encodeURIComponent(key), 'PUT', {
-		value,
-		expected
-	});
+	expected: string | null,
+	options?: { keepalive?: boolean }
+) => {
+	const path = 'saved/' + kind + '/' + encodeURIComponent(key);
+	const payload = { value, expected };
+	return options
+		? personal<{ revision: string }>(path, 'PUT', payload, options)
+		: personal<{ revision: string }>(path, 'PUT', payload);
+};
 export const removeWork = (kind: WorkKind, row: SavedWork) =>
 	personal<boolean>(
 		'saved/' +
@@ -68,13 +71,27 @@ export const asAttachment = (f: PersonalFile): HandoffFile => ({
 	name: f.original,
 	type: f.mime.startsWith('image/') ? 'image' : 'file'
 });
-export const personal = async <T>(path: string, method = 'GET', body?: unknown) => {
+const KEEPALIVE_MAX_BYTES = 60000;
+const utf8ByteLength = (text: string): number =>
+	typeof TextEncoder !== 'undefined' ? new TextEncoder().encode(text).length : text.length * 3;
+
+export const personal = async <T>(
+	path: string,
+	method = 'GET',
+	body?: unknown,
+	options?: { keepalive?: boolean }
+) => {
 	const token = localStorage.token;
+	const serialized = body ? JSON.stringify(body) : undefined;
+	const useKeepalive =
+		Boolean(options?.keepalive) &&
+		(!serialized || utf8ByteLength(serialized) <= KEEPALIVE_MAX_BYTES);
 	const response = await fetch(WEBUI_API_BASE_URL + '/personal/' + path, {
 		method,
 		headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
 		cache: 'no-store',
-		body: body ? JSON.stringify(body) : undefined
+		body: serialized,
+		...(useKeepalive ? { keepalive: true } : {})
 	});
 	const result = await parseJsonResponse<T>(response);
 	if (token !== localStorage.token) throw new Error('账号已变更，请刷新');

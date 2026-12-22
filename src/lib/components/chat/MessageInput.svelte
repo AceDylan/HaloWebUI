@@ -700,8 +700,11 @@
 		if (rawDispatch) {
 			const normalized = normalizeHermesRunOptions({ dispatch: rawDispatch }).dispatch;
 			const usable = normalized ? dispatchForModel(normalized, showHermesOptions) : '';
-			if (usable) {
+			if (usable && !(modeBlockedReason && isModeDispatch(usable))) {
 				hermesOptions = { ...hermesOptions, dispatch: usable };
+			} else if (usable && modeBlockedReason && isModeDispatch(usable)) {
+				const label = dispatchLabel(usable);
+				toast.info(`当前对话不支持预设执行方式「${label}」（${modeBlockedReason}），已保留当前方式`);
 			} else {
 				const label = rawDispatch === 'hermes' ? 'Hermes 自己' : dispatchLabel(rawDispatch);
 				toast.info(`当前模型不支持预设执行方式「${label}」，已保留当前方式`);

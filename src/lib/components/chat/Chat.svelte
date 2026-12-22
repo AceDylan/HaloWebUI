@@ -469,11 +469,17 @@
 
 	let cloudDraftOffer: SavedWork | null = null;
 	let cloudDraftOpenKey = '';
+	let cloudDraftOpenToken = -1;
+	let cloudDraftOpenChatId = '';
+	let cloudDraftOpenUserId = '';
+	let cloudDraftBlockedToken = -1;
+	let initializedChatToken = -1;
+	let initializedChatId = '';
 	const cloudDraftDeviceId = getDeviceId();
 	const cloudDraft = createCloudDraftController({
 		deviceId: cloudDraftDeviceId,
 		load: (key) => savedEntry('chat', key),
-		save: (key, value, expected) => saveWork('chat', key, value, expected),
+		save: (key, value, expected, options) => saveWork('chat', key, value, expected, options),
 		remove: (row) => removeWork('chat', row as SavedWork),
 		isDismissed: (key, rev) => isCloudDraftDismissed(key, rev),
 		markDismissed: (key, rev) => markCloudDraftDismissed(key, rev),
@@ -533,7 +539,7 @@
 		if (missingCount > 0) {
 			toast.warning(`有 ${missingCount} 个附件已失效，已跳过并恢复其余内容`);
 		}
-		cloudDraft.apply(row);
+		cloudDraft.apply(row, getCloudDraftSnapshot());
 	};
 
 	const loadPromptToInsert = async (promptId: string) => {
@@ -569,16 +575,20 @@
 		url.searchParams.delete('entry');
 		replaceState(url.pathname + url.search + url.hash, $page.state);
 		if (category === 'template') {
+			const id = $chatId;
+			const token = activeChatLoadToken;
 			try {
 				const resolved = await resolveLegacyTemplate(key);
-				if (chatDestroyed) return;
+				if (chatDestroyed || id !== $chatId || token !== activeChatLoadToken) return;
 				if (resolved?.prompt_id) {
 					await loadPromptToInsert(resolved.prompt_id);
 				} else {
 					toast.error('原模板已不存在或无权访问');
 				}
 			} catch {
-				if (!chatDestroyed) toast.error('原模板加载失败，请到提示词列表查看');
+				if (!chatDestroyed && token === activeChatLoadToken) {
+					toast.error('原模板加载失败，请到提示词列表查看');
+				}
 			}
 			return;
 		}
@@ -603,33 +613,105 @@
 		}
 	}
 
-	$: if (
+	$: if (initializedChatToken === activeChatLoadToken && initializedChatId && !$chatId) {
+		initializedChatToken = -1;
+		initializedChatId = '';
+		cloudDraftBlockedToken = activeChatLoadToken;
+		if (cloudDraftOpenKey) {
+			const shouldFlush =
+				cloudDraftOpenToken === activeChatLoadToken &&
+				cloudDraftOpenUserId === ($user?.id ?? '') &&
+				Boolean(cloudDraftOpenChatId) &&
+				!$temporaryChatEnabled;
+			cloudDraftOpenKey = '';
+			cloudDraftOpenToken = -1;
+			cloudDraftOpenChatId = '';
+			cloudDraftOpenUserId = '';
+			void cloudDraft.close({ flush: shouldFlush });
+		}
+	}
+
+	$: chatLandingReady =
 		composerStateSyncReady &&
 		!loading &&
 		$modelsStatus === 'ready' &&
-		!$temporaryChatEnabled &&
-		$chatId !== 'local' &&
-		Boolean($user?.id)
-	) {
-		const nextOpenKey = `${activeChatLoadToken}:${$chatId || 'new'}:${$user?.id ?? ''}`;
-		if (nextOpenKey !== cloudDraftOpenKey) {
-			if (cloudDraftOpenKey) {
-				void cloudDraft.close({ flush: false });
+		initializedChatToken === activeChatLoadToken;
+
+	$: {
+		const currentUserId = $user?.id ?? '';
+		const currentChatId = $chatId || '';
+		const canUseCloudDraft =
+			chatLandingReady &&
+			!$temporaryChatEnabled &&
+			currentChatId !== 'local' &&
+			Boolean(currentUserId) &&
+			cloudDraftBlockedToken !== activeChatLoadToken;
+
+		if (canUseCloudDraft) {
+			const nextOpenKey = `${activeChatLoadToken}:${currentChatId || 'new'}:${currentUserId}`;
+			if (nextOpenKey !== cloudDraftOpenKey) {
+				const sameToken = cloudDraftOpenToken === activeChatLoadToken;
+				const sameUser = cloudDraftOpenUserId === currentUserId;
+				const promotingNewChatToId =
+					Boolean(cloudDraftOpenKey) &&
+					sameToken &&
+					sameUser &&
+					!cloudDraftOpenChatId &&
+					Boolean(currentChatId);
+
+				if (Boolean(cloudDraftOpenKey) && sameToken && !promotingNewChatToId) {
+					const shouldFlush = sameUser && Boolean(cloudDraftOpenChatId);
+					cloudDraftOpenKey = '';
+					cloudDraftOpenToken = -1;
+					cloudDraftOpenChatId = '';
+					cloudDraftOpenUserId = '';
+					cloudDraftBlockedToken = activeChatLoadToken;
+					void cloudDraft.close({ flush: shouldFlush });
+				} else {
+					if (promotingNewChatToId) {
+						initializedChatId = currentChatId;
+						void cloudDraft.clear();
+						void cloudDraft.close({ flush: false });
+					} else if (cloudDraftOpenKey) {
+						void cloudDraft.close({ flush: false });
+					}
+					cloudDraftOpenKey = nextOpenKey;
+					cloudDraftOpenToken = activeChatLoadToken;
+					cloudDraftOpenChatId = currentChatId;
+					cloudDraftOpenUserId = currentUserId;
+					void cloudDraft.open(currentChatId || 'new', getCloudDraftSnapshot());
+				}
 			}
-			cloudDraftOpenKey = nextOpenKey;
-			void cloudDraft.open($chatId || 'new', getCloudDraftSnapshot());
+		} else if (cloudDraftOpenKey) {
+			const leavingChatToEmpty =
+				cloudDraftOpenToken === activeChatLoadToken &&
+				cloudDraftOpenUserId === currentUserId &&
+				Boolean(cloudDraftOpenChatId) &&
+				!currentChatId &&
+				!$temporaryChatEnabled;
+			if (leavingChatToEmpty) {
+				cloudDraftBlockedToken = activeChatLoadToken;
+			}
+			cloudDraftOpenKey = '';
+			cloudDraftOpenToken = -1;
+			cloudDraftOpenChatId = '';
+			cloudDraftOpenUserId = '';
+			void cloudDraft.close({ flush: leavingChatToEmpty });
 		}
-	} else if (cloudDraftOpenKey) {
-		cloudDraftOpenKey = '';
-		void cloudDraft.close({ flush: false });
 	}
 
-	$: if (composerStateSyncReady && cloudDraftOpenKey && !$temporaryChatEnabled) {
+	$: if (
+		composerStateSyncReady &&
+		cloudDraftOpenKey &&
+		cloudDraftOpenToken === activeChatLoadToken &&
+		cloudDraftOpenChatId === ($chatId || '') &&
+		!$temporaryChatEnabled
+	) {
 		void [prompt, files, selectedModels, hermesOptions.dispatch];
 		cloudDraft.edit(getCloudDraftSnapshot());
 	}
 
-	$: if (composerStateSyncReady && !loading && $modelsStatus === 'ready') {
+	$: if (chatLandingReady) {
 		void checkLandingDraftAndPrompt();
 	}
 	let selectedModels = [''];
@@ -2259,13 +2341,14 @@
 	// typing; it is flushed before it is read and whenever the page is hidden or Chat goes.
 	const chatInputStore = createDebouncedStore({ delayMs: 400 });
 	const chatSessionStore = createDebouncedStore({ delayMs: 0 });
-	const flushStoredComposer = () => {
+	const flushStoredComposer = (options?: { keepalive?: boolean }) => {
 		chatInputStore.flush();
 		chatSessionStore.flush();
-		void cloudDraft?.flush?.();
+		void cloudDraft?.flush?.(options?.keepalive ? { keepalive: true } : undefined);
 	};
+	const flushStoredComposerOnPageHide = () => flushStoredComposer({ keepalive: true });
 	const flushStoredComposerWhenHidden = () => {
-		if (document.visibilityState === 'hidden') flushStoredComposer();
+		if (document.visibilityState === 'hidden') flushStoredComposer({ keepalive: true });
 		// Back from Telegram / QQ: bring in what was said there (chat:reload shows it).
 		else if (document.visibilityState === 'visible')
 			refreshHermesSessionOnReturn(localStorage.token, $chatId, chat);
@@ -2811,6 +2894,11 @@
 	// 保证 token 去重、失败回退、loading 复位等保障逻辑只有一份。
 	const requestChatLoad = (targetChatId: string) => {
 		cloudDraftOpenKey = '';
+		cloudDraftOpenToken = -1;
+		cloudDraftOpenChatId = '';
+		cloudDraftOpenUserId = '';
+		initializedChatToken = -1;
+		initializedChatId = '';
 		void cloudDraft?.close?.({ flush: true });
 		lastRequestedChatIdProp = targetChatId;
 		const loadToken = ++activeChatLoadToken;
@@ -2818,6 +2906,8 @@
 			if (loadToken !== activeChatLoadToken || targetChatId !== chatIdProp) return;
 			// The home page initializes only when the shared ID is empty. Keeping a
 			// failed ID here leaves an empty composer saving to a missing chat (401).
+			initializedChatToken = -1;
+			initializedChatId = '';
 			composerStateSyncReady = false;
 			webSearchSelectionSyncReady = false;
 			composerStatePersister.cancel(targetChatId);
@@ -2896,6 +2986,8 @@
 				scrollToBottomImmediately();
 				const chatInput = document.getElementById('chat-input');
 				chatInput?.focus();
+				initializedChatToken = loadToken;
+				initializedChatId = targetChatId;
 				composerStateSyncReady = true;
 				webSearchSelectionSyncReady = true;
 				initializeReasoningSelectionTracking();
@@ -2930,7 +3022,7 @@
 		// !loading 避免与响应式块/进行中的加载重复触发。
 		if (chatIdProp && lastRequestedChatIdProp === chatIdProp && $chatId !== chatIdProp && !loading) {
 			requestChatLoad(chatIdProp);
-		} else if (composerStateSyncReady && !loading && $modelsStatus === 'ready') {
+		} else if (chatLandingReady) {
 			void checkLandingDraftAndPrompt();
 		}
 	});
@@ -3670,7 +3762,7 @@
 
 	onMount(async () => {
 		cleanUpPerChatOnce();
-		window.addEventListener('pagehide', flushStoredComposer);
+		window.addEventListener('pagehide', flushStoredComposerOnPageHide);
 		document.addEventListener('visibilitychange', flushStoredComposerWhenHidden);
 		window.addEventListener('message', onMessageHandler);
 		window.addEventListener('chat:set-input', onSetInputHandler as EventListener);
@@ -3794,6 +3886,11 @@
 	onDestroy(() => {
 		chatDestroyed = true;
 		cloudDraftOpenKey = '';
+		cloudDraftOpenToken = -1;
+		cloudDraftOpenChatId = '';
+		cloudDraftOpenUserId = '';
+		initializedChatToken = -1;
+		initializedChatId = '';
 		void cloudDraft?.close?.({ flush: true });
 		flushHistoryCommits();
 		activeChatLoadToken++;
@@ -3817,7 +3914,7 @@
 		overviewNavigationInFlight = false;
 		overviewFocusedMessageId.set(null);
 		flushStoredComposer();
-		window.removeEventListener('pagehide', flushStoredComposer);
+		window.removeEventListener('pagehide', flushStoredComposerOnPageHide);
 		document.removeEventListener('visibilitychange', flushStoredComposerWhenHidden);
 		window.removeEventListener('message', onMessageHandler);
 		window.removeEventListener('chat:set-input', onSetInputHandler as EventListener);
@@ -4085,6 +4182,11 @@
 
 	const initNewChat = async (options: { fresh?: boolean; folderId?: string | null } = {}) => {
 		cloudDraftOpenKey = '';
+		cloudDraftOpenToken = -1;
+		cloudDraftOpenChatId = '';
+		cloudDraftOpenUserId = '';
+		initializedChatToken = -1;
+		initializedChatId = '';
 		void cloudDraft?.close?.({ flush: true });
 		flushHistoryCommits();
 		const fresh = options.fresh ?? false;
@@ -4483,6 +4585,8 @@
 		}
 		const chatInput = document.getElementById('chat-input');
 		setTimeout(() => chatInput?.focus(), 0);
+		initializedChatToken = initializationToken;
+		initializedChatId = '';
 		composerStateSyncReady = true;
 		webSearchSelectionSyncReady = true;
 		initializeReasoningSelectionTracking();
@@ -7456,6 +7560,7 @@
 			persistedChatSnapshot = structuredClone(chat.chat);
 			// Created with the current composer state; no separate save needed.
 			composerStatePersister.markPersisted(_chatId, buildComposerStatePayload());
+			initializedChatId = _chatId;
 			await chatId.set(_chatId);
 			migrateChatSessionState('', _chatId);
 
@@ -7468,6 +7573,7 @@
 			replaceState(`/c/${_chatId}`, $page.state);
 		} else {
 			_chatId = 'local';
+			initializedChatId = 'local';
 			await chatId.set('local');
 			migrateChatSessionState('', _chatId);
 		}

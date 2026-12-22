@@ -378,13 +378,21 @@ it('opens the matching project, prompt or draft with permission-aware prompt des
 	}
 
 	stores.user.set({ id: 'u2', role: 'user', permissions: {} });
+	stores.chatId.set('A');
+	const { get } = await import('svelte/store');
+	let chatIdAtGoto: string | null = null;
+	nav.goto.mockImplementationOnce(async () => {
+		chatIdAtGoto = get(stores.chatId);
+	});
 	stores.showCommandPalette.set(true);
 	await until(() => !!input());
 	await type('日程');
 	const promptRow = () => target.querySelector('[data-command-palette-item="work:prompt:a b"]');
 	await until(() => !!promptRow());
 	promptRow().click();
-	expect(nav.goto).toHaveBeenCalledWith('/?usePrompt=a%20b');
+	await until(() => nav.goto.mock.calls.some((call: unknown[]) => call[0] === '/?usePrompt=a%20b'));
+	expect(chatIdAtGoto).toBe('');
+	expect(get(stores.chatId)).toBe('');
 });
 
 it('shows an empty selected scope even if an unrelated source failed', async () => {

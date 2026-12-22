@@ -14,6 +14,7 @@
 	import { importHermesSession, searchHermesSessionPage } from '$lib/apis/hermes';
 	import {
 		bookmarksState,
+		chatId,
 		chats,
 		config,
 		currentChatPage,
@@ -335,7 +336,12 @@
 		if (item.messageId && item.chatId) {
 			pendingMessageReveal.set({ chatId: item.chatId, messageId: item.messageId });
 		}
-		if (item.href) await goto(item.href);
+		if (item.href) {
+			if (item.href.startsWith('/?usePrompt=')) {
+				await chatId.set('');
+			}
+			await goto(item.href);
+		}
 	};
 
 	const onKeydown = async (event: KeyboardEvent) => {

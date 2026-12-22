@@ -7,6 +7,7 @@ import {
 	canSync,
 	createCloudDraftController,
 	draftSignature,
+	draftSyncSignature,
 	extractSyncableFiles,
 	getDeviceId,
 	isCloudDraftDismissed,
@@ -253,9 +254,22 @@ describe('createCloudDraftController', () => {
 	const setup = () => {
 		vi.useFakeTimers();
 		const dismissed = new Map<string, string>();
-		const load = vi.fn(async (): Promise<SavedWork | null> => null);
-		const save = vi.fn(async () => ({ revision: 'rev-1' }));
-		const remove = vi.fn(async () => true);
+		const load = vi.fn(async (...args: [string]): Promise<SavedWork | null> => {
+			void args;
+			return null;
+		});
+		const save = vi.fn(
+			async (
+				...args: [string, Partial<SavedWork>, string | null, { keepalive?: boolean }?]
+			) => {
+				void args;
+				return { revision: 'rev-1' };
+			}
+		);
+		const remove = vi.fn(async (...args: [Pick<SavedWork, 'id' | 'revision'>]) => {
+			void args;
+			return true;
+		});
 		const onOfferChange = vi.fn();
 		const controller = createCloudDraftController({
 			deviceId: 'dev-local',
@@ -500,6 +514,253 @@ describe('createCloudDraftController', () => {
 			expect(save.mock.calls[0][1].files).toEqual(['real-1']);
 		} finally {
 			vi.useRealTimers();
+		}
+	});
+
+	it('waits for an in-flight close-flush PUT before reopening the same key and preserves the first draft', async () => {
+		vi.useFakeTimers();
+		try {
+			const remoteStore = new Map<string, SavedWork>();
+			let revSeq = 0;
+			let resolveFirstPut!: () => void;
+			const firstPutGate = new Promise<void>((resolve) => {
+				resolveFirstPut = resolve;
+			});
+			const dismissed = new Map<string, string>();
+			const load = vi.fn(async (key: string): Promise<SavedWork | null> => remoteStore.get(key) ?? null);
+			const save = vi.fn(
+				async (key: string, value: Partial<SavedWork>, expected: string | null) => {
+					const callIndex = save.mock.calls.length;
+					if (callIndex === 1) {
+						await firstPutGate;
+					}
+					const current = remoteStore.get(key);
+					if (current && expected !== current.revision) {
+						throw { status: 409 };
+					}
+					const nextRev = `rev-${++revSeq}`;
+					remoteStore.set(
+						key,
+						makeSavedWork({
+							id: key,
+							revision: nextRev,
+							text: value.text ?? '',
+							models: value.models ?? [],
+							dispatch: value.dispatch ?? '',
+							device_id: value.device_id ?? 'dev-local',
+							origin: value.origin ?? ''
+						})
+					);
+					return { revision: nextRev };
+				}
+			);
+			const controller = createCloudDraftController({
+				deviceId: 'dev-local',
+				load,
+				save,
+				remove: vi.fn(async () => true),
+				isDismissed: (key, rev) => dismissed.get(key) === rev,
+				markDismissed: (key, rev) => {
+					dismissed.set(key, rev);
+				}
+			});
+
+			await controller.open('new', makeSnapshot({ origin: '' }));
+			controller.edit(makeSnapshot({ text: LONG_TEXT + '第一份内容', origin: '' }));
+			// Close and flush (starts a slow PUT); reopen the same key before the PUT finishes.
+			const closePromise = controller.close({ flush: true });
+			const reopenPromise = controller.open('new', makeSnapshot({ origin: '' }));
+			// Even if the user starts typing while the slow PUT is still in flight, do not overwrite.
+			controller.edit(makeSnapshot({ text: LONG_TEXT + '第二份输入', origin: '' }));
+
+			expect(load).toHaveBeenCalledTimes(1); // Only the initial open; reopen waits for writeChain.
+			resolveFirstPut();
+			await closePromise;
+			await reopenPromise;
+
+			expect(controller.getOffer()?.text).toBe(LONG_TEXT + '第一份内容');
+			await vi.advanceTimersByTimeAsync(CLOUD_DRAFT_DEBOUNCE_MS * 2);
+			expect(save).toHaveBeenCalledTimes(1);
+			expect(remoteStore.get('new')?.text).toBe(LONG_TEXT + '第一份内容');
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it('updates linked revision when dismissing an edited saved copy so later edits overwrite cleanly', async () => {
+		const { controller, load, save } = setup();
+		try {
+			await controller.open('chat-1', makeSnapshot());
+			const copyV1 = makeSavedWork({
+				id: 'copy-uuid',
+				revision: 'rev-1',
+				origin: 'chat-1',
+				text: LONG_TEXT
+			});
+			controller.apply(copyV1);
+
+			// Another device edits the same saved copy to rev-2.
+			const copyV2 = makeSavedWork({
+				id: 'copy-uuid',
+				revision: 'rev-2',
+				origin: 'chat-1',
+				device_id: 'dev-phone',
+				text: LONG_TEXT + '手机端修改'
+			});
+			save.mockRejectedValueOnce({ status: 409 }).mockResolvedValueOnce({ revision: 'rev-3' });
+			load.mockResolvedValueOnce(copyV2);
+
+			controller.edit(makeSnapshot({ text: LONG_TEXT + '本地继续编辑' }));
+			await vi.advanceTimersByTimeAsync(CLOUD_DRAFT_DEBOUNCE_MS);
+			expect(save).toHaveBeenCalledTimes(1);
+			expect(save.mock.calls[0][0]).toBe('copy-uuid');
+			expect(save.mock.calls[0][2]).toBe('rev-1');
+			expect(controller.getOffer()).toEqual(copyV2);
+
+			// Dismiss the remote conflict on the copy and keep editing.
+			controller.dismiss(copyV2);
+			expect(controller.getOffer()).toBeNull();
+			expect(controller.getLinkedRow()).toEqual({ id: 'copy-uuid', revision: 'rev-2' });
+
+			controller.edit(makeSnapshot({ text: LONG_TEXT + '本地最终定稿' }));
+			await vi.advanceTimersByTimeAsync(CLOUD_DRAFT_DEBOUNCE_MS);
+			expect(save).toHaveBeenCalledTimes(2);
+			expect(save.mock.calls[1][0]).toBe('copy-uuid');
+			expect(save.mock.calls[1][2]).toBe('rev-2');
+			expect(controller.getLinkedRow()).toEqual({ id: 'copy-uuid', revision: 'rev-3' });
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it('syncs model or dispatch changes even when text is unchanged, without extra writes on silent open or apply', async () => {
+		const { controller, load, save } = setup();
+		try {
+			save
+				.mockResolvedValueOnce({ revision: 'rev-1' })
+				.mockResolvedValueOnce({ revision: 'rev-2' })
+				.mockResolvedValueOnce({ revision: 'rev-3' });
+
+			// 1. After initial save, changing dispatch or models alone triggers a new PUT.
+			await controller.open('chat-1', makeSnapshot());
+			controller.edit(makeSnapshot({ text: LONG_TEXT, models: ['model-a'], dispatch: '' }));
+			await vi.advanceTimersByTimeAsync(CLOUD_DRAFT_DEBOUNCE_MS);
+			expect(save).toHaveBeenCalledTimes(1);
+
+			controller.edit(makeSnapshot({ text: LONG_TEXT, models: ['model-a'], dispatch: 'codex' }));
+			await vi.advanceTimersByTimeAsync(CLOUD_DRAFT_DEBOUNCE_MS);
+			expect(save).toHaveBeenCalledTimes(2);
+			expect(save.mock.calls[1][1]).toMatchObject({ dispatch: 'codex', models: ['model-a'] });
+
+			controller.edit(makeSnapshot({ text: LONG_TEXT, models: ['model-b'], dispatch: 'codex' }));
+			await vi.advanceTimersByTimeAsync(CLOUD_DRAFT_DEBOUNCE_MS);
+			expect(save).toHaveBeenCalledTimes(3);
+			expect(save.mock.calls[2][1]).toMatchObject({ dispatch: 'codex', models: ['model-b'] });
+
+			// 2. Silent link on open and apply() both record the full sync signature (no immediate extra PUT).
+			save.mockClear();
+			save.mockResolvedValue({ revision: 'rev-next' });
+			const remoteSame = makeSavedWork({
+				id: 'chat-2',
+				revision: 'rev-10',
+				text: LONG_TEXT,
+				models: ['model-a'],
+				dispatch: 'codex',
+				device_id: 'dev-local'
+			});
+			load.mockResolvedValueOnce(remoteSame);
+			await controller.open(
+				'chat-2',
+				makeSnapshot({ origin: 'chat-2', text: LONG_TEXT, models: ['model-a'], dispatch: 'codex' })
+			);
+			expect(controller.getOffer()).toBeNull();
+			controller.edit(
+				makeSnapshot({ origin: 'chat-2', text: LONG_TEXT, models: ['model-a'], dispatch: 'codex' })
+			);
+			await vi.advanceTimersByTimeAsync(CLOUD_DRAFT_DEBOUNCE_MS);
+			expect(save).not.toHaveBeenCalled();
+
+			// Banner offer still compares text + files only (different dispatch does not trigger banner).
+			expect(
+				shouldOfferRemoteDraft({
+					remote: makeSavedWork({ text: LONG_TEXT, dispatch: 'codex', device_id: 'dev-phone' }),
+					localText: LONG_TEXT,
+					localFiles: [],
+					deviceId: 'dev-local',
+					isDismissed: () => false
+				})
+			).toBe(false);
+			expect(draftSyncSignature(LONG_TEXT, [], ['model-a'], '')).not.toBe(
+				draftSyncSignature(LONG_TEXT, [], ['model-a'], 'codex')
+			);
+
+			// apply() avoids immediate rewrite when snapshot matches, but syncs once dispatch changes.
+			const appliedRow = makeSavedWork({
+				id: 'chat-2',
+				revision: 'rev-11',
+				text: LONG_TEXT,
+				models: ['model-a'],
+				dispatch: 'answer',
+				device_id: 'dev-phone'
+			});
+			controller.apply(appliedRow);
+			controller.edit(
+				makeSnapshot({ origin: 'chat-2', text: LONG_TEXT, models: ['model-a'], dispatch: 'answer' })
+			);
+			await vi.advanceTimersByTimeAsync(CLOUD_DRAFT_DEBOUNCE_MS);
+			expect(save).not.toHaveBeenCalled();
+
+			controller.edit(
+				makeSnapshot({ origin: 'chat-2', text: LONG_TEXT, models: ['model-a'], dispatch: 'discuss' })
+			);
+			await vi.advanceTimersByTimeAsync(CLOUD_DRAFT_DEBOUNCE_MS);
+			expect(save).toHaveBeenCalledTimes(1);
+			expect(save.mock.calls[0][1]).toMatchObject({ dispatch: 'discuss' });
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it('forwards keepalive option when flushing on page hide', async () => {
+		const { controller, save } = setup();
+		try {
+			await controller.open('chat-1', makeSnapshot());
+			controller.edit(makeSnapshot({ text: LONG_TEXT }));
+			await controller.flush({ keepalive: true });
+			expect(save).toHaveBeenCalledTimes(1);
+			expect(save.mock.calls[0][3]).toEqual({ keepalive: true });
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it('applies keepalive to small saveWork payloads and falls back for >60KB payloads', async () => {
+		const { saveWork } = await import('$lib/apis/personal');
+		const origFetch = globalThis.fetch;
+		const globalRecord = globalThis as unknown as { localStorage?: unknown };
+		const origStorage = globalRecord.localStorage;
+		const mockFetch = vi.fn(async (...args: [RequestInfo | URL, RequestInit?]): Promise<Response> => {
+			void args;
+			return {
+				ok: true,
+				status: 200,
+				headers: { get: () => 'application/json' },
+				text: async () => JSON.stringify({ revision: 'rev-k' })
+			} as unknown as Response;
+		});
+		globalThis.fetch = mockFetch as unknown as typeof fetch;
+		globalRecord.localStorage = { token: 'tok-1' };
+		try {
+			await saveWork('chat', 'new', { text: '短草稿' }, null, { keepalive: true });
+			expect(mockFetch).toHaveBeenCalledTimes(1);
+			expect(mockFetch.mock.calls[0][1]?.keepalive).toBe(true);
+
+			await saveWork('chat', 'new', { text: '中'.repeat(25000) }, null, { keepalive: true });
+			expect(mockFetch).toHaveBeenCalledTimes(2);
+			expect(mockFetch.mock.calls[1][1]?.keepalive).toBeUndefined();
+		} finally {
+			globalThis.fetch = origFetch;
+			globalRecord.localStorage = origStorage;
 		}
 	});
 });

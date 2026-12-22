@@ -570,6 +570,10 @@ def test_auto_deploy_and_deploy_routes(hermes):
     dep = client.post(f"/api/v1/teams/{team_id}/changes/deploy", json={"cleanup": False})
     assert dep.status_code == 200 and dep.json()["deploy"]["status"] == "running"
     assert hermes.calls[-1][2].endswith("/changes/deploy") and hermes.calls[-1][3] == {"cleanup": False}
+    hermes.responses[("POST", "/changes/rollback")] = {"rollback": {"status": "running", "step": "revert"}}
+    back = client.post(f"/api/v1/teams/{team_id}/changes/rollback")
+    assert back.status_code == 200 and back.json()["rollback"]["step"] == "revert" and hermes.calls[-1][2].endswith("/changes/rollback")
+    assert _client("u2").post(f"/api/v1/teams/{team_id}/changes/rollback").status_code == 404
     assert _client("u2").post(f"/api/v1/teams/{team_id}/changes/deploy", json={}).status_code == 404
 
     assert teams_utils.result_settled({"conclusion": {"status": "ready"}, "deploy": {"status": "running"}}) is False

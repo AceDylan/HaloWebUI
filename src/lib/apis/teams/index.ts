@@ -364,6 +364,8 @@ export type Team = {
 	repeat_of?: string | null;
 	/** Started by a 定时 of the team it repeats. */
 	scheduled?: boolean;
+	/** One repository's part of a 跨项目协作 (key "acceptance": its joint acceptance). */
+	group?: { id: string; key: string; name?: string; title?: string } | null;
 };
 
 /** 协作台定时: the team runs again (直接开始) every day / week / month at a time. */
@@ -1030,6 +1032,9 @@ export type TeamChanges = {
 	deploy?: TeamDeployState | null;
 	deploy_profile?: DeployProfile | null;
 	auto_deploy?: boolean;
+	/** Taking what was released back out: a revert on the base branch, pushed and deployed again. */
+	rollback?: TeamDeployState | null;
+	can_rollback?: boolean;
 };
 
 export const getTeamChanges = (token: string, teamId: string) =>
@@ -1065,6 +1070,9 @@ export const deployTeamChanges = (
 		cleanup,
 		...(codexReview === undefined ? {} : { codex_review: codexReview })
 	});
+
+export const rollbackTeamChanges = (token: string, teamId: string) =>
+	request<{ rollback: TeamDeployState }>(token, 'POST', `/${id(teamId)}/changes/rollback`);
 
 export const setTeamAutoDeploy = (token: string, teamId: string, enabled: boolean) =>
 	request<{ auto_deploy: boolean }>(token, 'POST', `/${id(teamId)}/changes/auto-deploy`, {

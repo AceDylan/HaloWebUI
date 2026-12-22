@@ -42,10 +42,17 @@ def public_state(team: dict) -> Optional[dict]:
     return {k: entry[k] for k in keep if entry.get(k) not in (None, "")}
 
 
+def _unfinished(entry: dict) -> bool:
+    """The revert is made, but it did not get all the way (CI, deploy or check failed, or a restart)."""
+    return entry.get("status") in ("interrupted", "failed") and bool(entry.get("sha"))
+
+
 def can(team: Optional[dict]) -> bool:
-    """Whether there is something to take back out."""
+    """Whether there is something to take back out, or a rollback to finish."""
     project = (team or {}).get("project") or {}
-    return bool(outstanding(team)) and (project.get("deploy") or {}).get("status") != "running"
+    entry = project.get("rollback") or {}
+    return ((bool(outstanding(team)) or _unfinished(entry)) and entry.get("status") != "running"
+            and (project.get("deploy") or {}).get("status") != "running")
 
 
 def _steps(profile: dict) -> list[dict]:
@@ -76,7 +83,7 @@ def start(slug: str, *, by: str = "user") -> dict:
             if current.get("status") == "running":
                 return dict(current)
             raise projects.ProjectError(409, "这个项目正在发布，等它结束再回滚")
-        resume = current.get("status") in ("running", "interrupted", "failed") and bool(current.get("sha"))
+        resume = _unfinished(current) or (current.get("status") == "running" and bool(current.get("sha")))
         if not resume and not outstanding(team):
             raise projects.ProjectError(409, "这个团队没有可以回滚的发布")
         deploy._inflight.add(slug)

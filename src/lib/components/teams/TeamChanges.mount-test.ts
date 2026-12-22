@@ -12,7 +12,8 @@ const api = vi.hoisted(() => ({
 	pushTeamChanges: vi.fn(),
 	discardTeamChanges: vi.fn(),
 	deployTeamChanges: vi.fn(),
-	setTeamAutoDeploy: vi.fn()
+	setTeamAutoDeploy: vi.fn(),
+	rollbackTeamChanges: vi.fn()
 }));
 vi.mock('$lib/apis/teams', () => api);
 vi.mock('svelte-sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
@@ -241,6 +242,49 @@ describe('ChangesView', () => {
 		expect(target.textContent).toContain('重新开一个分支');
 		expect(target.querySelector('[data-changes-merge]')).toBeFalsy();
 		expect(target.querySelector('[data-changes-discard]')).toBeFalsy();
+	});
+
+	it('takes a release back out after confirming, follows the steps, and lets a cut-off one go on', async () => {
+		const shipped = {
+			...CHANGES,
+			available: false,
+			project: { ...CHANGES.project, merged_at: 1, shipped_cleaned: true, discarded_at: 1 },
+			deploy: { status: 'succeeded', sha: 'c'.repeat(40), finished_at: 1 },
+			deploy_profile: { configured: true, label: '', has_ci: true, has_command: true, cleanup: true },
+			can_rollback: true
+		};
+		api.getTeamChanges.mockResolvedValue(shipped);
+		api.rollbackTeamChanges.mockResolvedValue({ rollback: { status: 'running' } });
+		await mount({ teamId: 'team-1', phase: 'completed' });
+		const start = () => target.querySelector('[data-changes-rollback-start]');
+		expect(start().textContent).toBe('回滚这次发布');
+		start().click();
+		await sleep(20);
+		expect(api.rollbackTeamChanges).not.toHaveBeenCalled();
+		api.getTeamChanges.mockResolvedValue({
+			...shipped,
+			can_rollback: false,
+			rollback: {
+				status: 'running',
+				steps: [
+					{ key: 'revert', label: '撤回改动', status: 'done' },
+					{ key: 'ci', label: '等待 CI', status: 'running' }
+				]
+			}
+		});
+		const confirm = Array.from(document.querySelectorAll('button')).find((b: any) => b.textContent.trim() === '开始回滚') as any;
+		confirm.click();
+		await sleep(30);
+		expect(api.rollbackTeamChanges).toHaveBeenCalledWith('tok', 'team-1');
+		expect(target.querySelector('[data-changes-rollback]').dataset.changesRollback).toBe('running');
+		expect(target.textContent).toContain('正在回滚');
+		expect(start()).toBeFalsy();
+		app.$destroy();
+
+		api.getTeamChanges.mockResolvedValue({ ...shipped, rollback: { status: 'failed', error: 'CI 没通过', sha: 'd'.repeat(40) } });
+		await mount({ teamId: 'team-1', phase: 'completed' });
+		expect(target.querySelector('[data-rollback-error]').textContent.trim()).toBe('CI 没通过');
+		expect(start().textContent).toBe('继续回滚');
 	});
 
 	it('says so when the team did not work on a project', async () => {

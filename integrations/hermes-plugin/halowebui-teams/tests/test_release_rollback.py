@@ -115,11 +115,13 @@ def test_a_failed_deploy_goes_on_from_there_without_a_second_revert(pkg, shipped
     sha, commits = _git(repo, "rev-parse", "main"), _git(repo, "rev-list", "--count", "main")
     # the base branch has it already: that is said even though the deploy failed
     assert not rb.outstanding(pkg.common.read_team(slug))
+    assert rb.can(pkg.common.read_team(slug))  # and it can be finished
     cfg.write_text(good)
     rb.start(slug)
     entry = _wait(pkg, slug)
     assert entry["status"] == "succeeded" and entry["sha"] == sha
     assert _git(repo, "rev-list", "--count", "main") == commits and live.read_text().split()[-1] == sha
+    assert not rb.can(pkg.common.read_team(slug))
 
 
 def test_cut_off_half_way_says_so_and_a_release_does_not_start_over_it(pkg, shipped):

@@ -12,6 +12,7 @@
 		getTeamChanges,
 		mergeTeamChanges,
 		pushTeamChanges,
+		rollbackTeamChanges,
 		type TeamChanges
 	} from '$lib/apis/teams';
 	import { elapsed, now, timeAgo } from './clock';
@@ -39,6 +40,7 @@
 	let confirmPushBase = false;
 	let confirmDiscard = false;
 	let confirmDeploy = false;
+	let confirmRollback = false;
 	let deployCleanup = true;
 	let deployReview = true;
 	let deployReviewDefault = true;
@@ -54,7 +56,10 @@
 	$: pushedBase = !!project?.pushed?.base;
 	$: deploy = data?.deploy ?? null;
 	$: deployProfile = data?.deploy_profile ?? null;
-	$: deployRunning = deploy?.status === 'running';
+	// taking the release back out moves the same branch: nothing else ships meanwhile
+	$: rollback = data?.rollback ?? null;
+	$: undoing = rollback?.status === 'running';
+	$: deployRunning = deploy?.status === 'running' || undoing;
 	$: hasChanges = commits.length > 0 || (data?.pending?.length ?? 0) > 0;
 	$: canShip =
 		finished &&
@@ -128,7 +133,7 @@
 		} finally {
 			if (current()) {
 				loading = false;
-				const delay = data?.deploy?.status === 'running' ? 3000 : finished ? 0 : 20000;
+				const delay = data?.deploy?.status === 'running' || data?.rollback?.status === 'running' ? 3000 : finished ? 0 : 20000;
 				if (delay && !hidden()) timer = setTimeout(() => load(), delay);
 			}
 		}
@@ -210,6 +215,8 @@
 				),
 			'已启动推送部署流水线'
 		);
+	const startRollback = () =>
+		act('rollback', () => rollbackTeamChanges(localStorage.token, teamId), '开始回滚');
 
 	// 发布流水线: the steps as the server reports them once it ran; before that, the steps this
 	// project's deploy profile will take (nothing it does not have)
@@ -422,6 +429,53 @@
 								{/if}
 							</div>
 						{/if}
+					{/if}
+
+					{#if rollback || data?.can_rollback}
+						<div class="undo flex flex-col gap-2 pt-2.5" data-changes-rollback={rollback?.status ?? 'idle'}>
+							{#if rollback}
+								<div class="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+									{#if undoing}
+										<i class="sc-lamp" data-tone="moving" aria-hidden="true" />
+										<span class="tm-shimmer font-medium text-sky-700 dark:text-sky-300">正在回滚…</span>
+										{#if rollback.started_at}<span class="tm-num text-gray-400">{elapsed($now - rollback.started_at)}</span>{/if}
+									{:else if rollback.status === 'succeeded'}
+										<span class="font-medium text-gray-700 dark:text-gray-200">这次发布已回滚</span>
+										{#if rollback.finished_at}<span class="text-gray-400">{timeAgo(rollback.finished_at, $now)}</span>{/if}
+									{:else}
+										<span class="font-medium text-red-700 dark:text-red-300"
+											>{rollback.status === 'interrupted' ? '回滚被中断' : '回滚没有完成'}</span
+										>
+									{/if}
+								</div>
+								{#if rollback.steps?.length}
+									<div class="ship-pipe"><PipelineStrip nodes={deployPipeline(rollback, null)} size="sm" label="回滚步骤" /></div>
+								{/if}
+								{#if rollback.error}
+									<div
+										class="rounded-lg border border-red-500/20 bg-red-500/[0.06] px-2.5 py-1.5 text-[11.5px] leading-relaxed text-red-700 dark:text-red-300"
+										role="alert"
+										data-rollback-error
+									>
+										{rollback.error}
+									</div>
+								{/if}
+								{#if rollback.note}<p class="text-2xs text-sky-700 dark:text-sky-300">{rollback.note}</p>{/if}
+							{/if}
+							{#if data?.can_rollback && !undoing}
+								<div class="flex flex-wrap items-center gap-2">
+									<button
+										type="button"
+										class="tm-btn-ghost !py-1.5 !text-xs"
+										disabled={!!busy || deployRunning}
+										on:click={() => (confirmRollback = true)}
+										data-changes-rollback-start
+										>{busy === 'rollback' ? '启动中…' : rollback && rollback.status !== 'succeeded' ? '继续回滚' : '回滚这次发布'}</button
+									>
+									<span class="text-2xs text-gray-500">用新提交撤回改动，不改写历史</span>
+								</div>
+							{/if}
+						</div>
 					{/if}
 
 					{#if !deploy && shipNodes.length && canShip}
@@ -680,6 +734,17 @@
 	</div>
 </ConfirmDialog>
 <ConfirmDialog
+	bind:show={confirmRollback}
+	title="回滚这次发布？"
+	message="在 {project?.base_branch} 上加一个撤回提交，把这个团队发布的改动去掉，然后推送{deployProfile?.has_ci
+		? '、等 CI'
+		: ''}{deployProfile?.has_command
+		? '并重新部署'
+		: ''}。发布之后别的提交会保留；如果它们改了同一处，会停下来告诉你，不会推送。"
+	confirmLabel="开始回滚"
+	on:confirm={startRollback}
+/>
+<ConfirmDialog
 	bind:show={confirmMerge}
 	title="合并到 {project?.base_branch}？"
 	message="把团队分支 {project?.branch} 合并进 {project?.path} 的 {project?.base_branch}（能快进就快进，否则生成一个合并提交；有冲突会撤回并告诉你）。你的工作区必须没有未提交的改动。不会推送。"
@@ -713,6 +778,9 @@
 	}
 	.ship-panel[data-tone='failed'] {
 		border-color: hsl(var(--tm-bad) / 0.4);
+	}
+	.undo {
+		border-top: 1px dashed hsl(var(--tm-line-strong));
 	}
 	.ship-pipe {
 		padding: 0.2rem 0.1rem 0;

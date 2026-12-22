@@ -35,7 +35,7 @@ import time
 from pathlib import Path
 from typing import Any, Optional
 
-from . import card_text, chat_progress, chat_reply, link, notice_receipts, notify, runners, workflow
+from . import card_text, chat_progress, chat_reply, link, notice_receipts, notify, quota_notice, runners, workflow
 from .common import COMMAND_SEPARATORS, logger, read_team
 from .notify import clip, esc
 
@@ -962,6 +962,9 @@ async def _handle_callback(query: Any) -> None:
         await query.answer("按钮已失效")
         return
     action, team_id = parts[1], parts[2]
+    if action in quota_notice.CALLBACKS:  # 额度受限: the message's own choices, for every task on it
+        await quota_notice.on_callback(query, owner, parts)
+        return
     task_id = parts[3] if len(parts) > 3 else ""
     saved: Any = None
     try:

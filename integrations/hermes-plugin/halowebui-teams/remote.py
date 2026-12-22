@@ -28,7 +28,7 @@ import time
 from pathlib import Path
 from typing import Any, Optional
 
-from . import card_text, chat_progress, link
+from . import card_text, chat_progress, link, quota_notice
 from .common import logger, valid_team_id
 from .notify import clip, plain
 from . import notice_receipts
@@ -300,6 +300,13 @@ def _dispatch(event: Any) -> Optional[dict]:
         _spawn(_work_command(source, owner, event.get_command_args().strip(), event))
         return {"action": "skip", "reason": "halo work command (QQ)"}
     if not command:
+        quota_reply = quota_notice.parse_reply(getattr(event, "text", "") or "")
+        if quota_reply:
+            others = quota_reply["action"] == "retry" and bool(_prompt_matches(platform, source.chat_id, "retry", None))
+            how, notice = quota_notice.pick(source.chat_id, owner, quota_reply, others=others)
+            if how:
+                _spawn(_answer_quota(source, quota_reply, notice, event))
+                return {"action": "skip", "reason": "decide about a quota pause (QQ)"}
         said = prompt_reply(getattr(event, "text", "") or "")
         if said:
             matches = _prompt_matches(platform, source.chat_id, said[0], said[1])
@@ -990,8 +997,18 @@ def _tick_prompts(key: str, job: dict, snap: Optional[dict] = None) -> bool:
     if changed:
         update_job(key, prompts=prompts)
     # a failure the lead is still looking at comes once it has: no 「请到网页看」 meanwhile
-    held = any(t.get("sub_status") in ("waiting_user", "failed", "blocked") for t in snap.get("tasks") or [])
+    # (a quota pause has a notice of its own: quota_notice)
+    held = any(t.get("sub_status") in ("waiting_user", "failed", "blocked", "quota_ask", "quota_paused") for t in snap.get("tasks") or [])
     return bool(prompts) or held
+
+
+async def _answer_quota(source: Any, reply: dict, notice: Optional[tuple[str, dict]], event: Any) -> None:
+    if notice is None:
+        await _say(source, "有几条额度提醒在等你，请带上编号，例如「等待#1002」。", event)
+        return
+    _refresh_chat_reply_to(_platform(source), source.chat_id, getattr(event, "message_id", None))
+    author = str(getattr(source, "user_name", None) or "你")[:40]
+    await _say(source, await asyncio.to_thread(quota_notice.answer, notice[0], notice[1], reply, actor=author), event)
 
 
 async def _answer_prompt(source: Any, owner: str, verb: str, number: Optional[int], text: str, event: Any,

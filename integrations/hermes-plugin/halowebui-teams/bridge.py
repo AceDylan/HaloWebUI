@@ -109,6 +109,7 @@ def tick() -> None:
         del _cold_boards[removed]
     for done in [slug for slug, job in _project_jobs.items() if job.done()]:
         del _project_jobs[done]
+    paused: list[str] = []
     for slug in capacity.fair_order(slugs):
         try:
             stamp = kb().board_metadata_path(slug).stat().st_mtime_ns
@@ -130,6 +131,8 @@ def tick() -> None:
                 quota_holds.tick(slug, read_team(slug) or team)  # resets that are due
             except Exception:
                 logger.warning("halowebui-teams: quota tick failed for %s", slug, exc_info=True)
+            if (read_team(slug) or {}).get("quota_holds"):
+                paused.append(slug)
             if _active(slug) and _has_ready_native(slug):
                 nudge_dispatch(slug)
             _catch_up_conclusion(slug, team)
@@ -163,6 +166,12 @@ def tick() -> None:
                 _cold_boards.pop(slug, None)
         except Exception:
             logger.warning("halowebui-teams: bridge tick failed for %s", slug, exc_info=True)
+    try:
+        from . import quota_notice
+
+        quota_notice.tick(paused)  # one message per account, over all teams
+    except Exception:
+        logger.warning("halowebui-teams: quota notices failed", exc_info=True)
 
 
 def _commit_finished(slug: str, team: dict) -> None:

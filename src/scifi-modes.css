@@ -42,15 +42,15 @@ html.halo-scifi.dark {
 /* ------------------------------------------------------------------ tokens: tm- retinted */
 
 html.halo-scifi [data-teams-ui] {
-	/* L 30%: 36% was 3.7:1 as text on the light page (#f8fafe); 30% is 5.1:1 */
-	--tm-accent: 192 88% 30%;
-	--tm-accent-2: 262 72% 56%;
-	--tm-line: 195 60% 30% / 0.12;
-	--tm-line-strong: 195 60% 30% / 0.2;
-	--tm-surface-2: 200 40% 98%;
+	/* Ion blue, like the rest of the light theme; as text on the light page (#f8fafe) it is 5.9:1. */
+	--tm-accent: 225 74% 50%;
+	--tm-accent-2: 247 72% 60%;
+	--tm-line: 224 50% 17% / 0.09;
+	--tm-line-strong: 224 50% 17% / 0.16;
+	--tm-surface-2: 224 40% 98%;
 	--tm-shadow-lift:
-		0 2px 6px hsl(200 40% 20% / 0.06), 0 0 0 1px hsl(192 88% 36% / 0.12),
-		0 18px 44px -20px hsl(192 80% 35% / 0.3);
+		0 1px 2px hsl(226 54% 15% / 0.05), 0 0 0 1px hsl(224 50% 17% / 0.08),
+		0 16px 34px -14px hsl(226 54% 15% / 0.18);
 	--tm-page: #f8fafe;
 }
 html.halo-scifi.dark [data-teams-ui] {
@@ -621,7 +621,7 @@ html.halo-scifi:not(.dark)
 		[data-teams-ui] .tm-segment > button[aria-checked='true'],
 		[data-halo-mode] .halo-seg > .tab-button.active
 	) {
-	background: linear-gradient(to top, hsl(var(--sc-hue, 192 88% 36%) / 0.12), rgb(255 255 255 / 0.9) 70%);
+	background: linear-gradient(to top, hsl(var(--sc-hue, 225 74% 53%) / 0.1), rgb(255 255 255 / 0.9) 70%);
 }
 html.halo-scifi [data-discuss-ui] .dc-chip:is([aria-pressed='true'], [data-on='true']),
 html.halo-scifi [data-answer-ui] .ad-lib-chip[aria-pressed='true'],

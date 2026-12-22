@@ -37,6 +37,24 @@
 	--scifi-glow: rgb(var(--halo-cyan-neon-rgb) / 0.35);
 }
 
+/* The light theme's layer speaks the app's own accent. The default accent is ion blue, but the ramp
+   above is cyan, so white pages carried two blues and a teal; by day the default ramp is ion blue too
+   (the same value the Hub, notes, monitor and gateway use). A chosen accent (data-halo-accent) and
+   the dark theme keep their ramps. Violet stays, magenta softens: on white it read as an alert. */
+html:not(.dark):not([data-halo-accent]) {
+	--halo-cyan-deep-rgb: 47 91 224;
+	--halo-cyan-700-rgb: 42 80 200;
+	--halo-cyan-800-rgb: 36 66 164;
+	--halo-cyan-500-rgb: 79 123 240;
+	--halo-cyan-400-rgb: 110 147 245;
+}
+html:not(.dark) {
+	--scifi-violet: #6a5be8;
+	--scifi-magenta: #9a8cf5;
+	--scifi-line: oklch(0.3 0.04 268 / 0.1);
+	--scifi-glow: rgb(var(--halo-cyan-deep-rgb) / 0.14);
+}
+
 html.halo-hc:not(.dark) {
 	--scifi-text: rgb(var(--halo-cyan-800-rgb));
 }
@@ -48,7 +66,7 @@ html.halo-hc.dark {
 
 html.halo-scifi [data-halo-frame] {
 	background:
-		radial-gradient(1200px 600px at 0% 0%, rgb(var(--halo-cyan-deep-rgb) / 0.06), transparent 60%),
+		radial-gradient(1200px 600px at 0% 0%, rgb(var(--halo-cyan-deep-rgb) / 0.03), transparent 60%),
 		linear-gradient(var(--frame-bg), var(--frame-bg));
 }
 html.halo-scifi.dark [data-halo-frame] {
@@ -62,9 +80,8 @@ html.halo-scifi.dark [data-halo-frame] {
 html.halo-scifi [data-halo-main] {
 	isolation: isolate;
 	background:
-		radial-gradient(70% 55% at 78% 0%, rgb(124 58 237 / 0.07), transparent 70%),
-		radial-gradient(60% 50% at 10% 100%, rgb(var(--halo-cyan-deep-rgb) / 0.08), transparent 70%),
-		#f8fafe;
+		radial-gradient(70% 50% at 60% 0%, rgb(var(--halo-cyan-deep-rgb) / 0.05), transparent 70%),
+		#fdfdff;
 }
 html.halo-scifi.dark [data-halo-main] {
 	background:
@@ -371,7 +388,7 @@ body:has(#chat-input:focus) .halo-reactor__sweep {
 /* greeting (and the mode pages' titles): holographic gradient that sweeps in, left to right.
    No glitch steps here: chopped slices jumping about read as the page flickering. */
 html.halo-scifi :is(.halo-greeting, .halo-mode-title) {
-	background: linear-gradient(100deg, rgb(var(--halo-cyan-700-rgb)) 0%, #1d4ed8 38%, #7c3aed 70%, #be185d 100%);
+	background: linear-gradient(100deg, #1b2f7a 0%, rgb(var(--halo-cyan-deep-rgb)) 48%, #6a5be8 100%);
 	-webkit-background-clip: text;
 	background-clip: text;
 	color: transparent;

@@ -76,8 +76,8 @@
 	);
 
 	/* Surfaces (light). page = main column, raised = sidebar, overlay = menus/cards. */
-	--surface-base: oklch(0.995 0.0015 268);
-	--surface-raised: oklch(0.976 0.004 268);
+	--surface-base: oklch(0.998 0.001 268);
+	--surface-raised: oklch(0.98 0.004 268);
 	--surface-overlay: #ffffff;
 	--surface-border: oklch(0.3 0.02 268 / 0.09);
 	--surface-border-strong: oklch(0.3 0.02 268 / 0.16);
@@ -503,7 +503,7 @@ html[data-keyboard-nav]
    max-h-[100dvh]); inside the panel those mean "the panel's height". Phones: no frame. */
 
 :root {
-	--frame-bg: oklch(0.958 0.006 268);
+	--frame-bg: oklch(0.974 0.006 268);
 	--frame-gap: 8px;
 	--panel-radius: 14px;
 }

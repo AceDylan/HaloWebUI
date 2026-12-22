@@ -222,7 +222,7 @@ html.halo-scifi.dark .halo-reactor__orbit {
    colour keeps flowing slowly through them. The plain pages' titles join them. */
 
 html.halo-scifi :is(.halo-page-title, .halo-settings-title, .halo-subpage-title) {
-	background: linear-gradient(100deg, rgb(var(--halo-cyan-700-rgb)) 0%, #1d4ed8 38%, #7c3aed 70%, #be185d 100%);
+	background: linear-gradient(100deg, #1b2f7a 0%, rgb(var(--halo-cyan-deep-rgb)) 48%, #6a5be8 100%);
 	-webkit-background-clip: text;
 	background-clip: text;
 	color: transparent;

@@ -272,7 +272,7 @@ describe('ChangesView', () => {
 				]
 			}
 		});
-		const confirm = Array.from(document.querySelectorAll('button')).find((b: any) => b.textContent.trim() === '开始回滚') as any;
+		const confirm = Array.from(document.querySelectorAll('button')).find((b) => b.textContent?.trim() === '开始回滚') as HTMLButtonElement;
 		confirm.click();
 		await sleep(30);
 		expect(api.rollbackTeamChanges).toHaveBeenCalledWith('tok', 'team-1');

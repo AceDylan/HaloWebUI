@@ -40,6 +40,7 @@ RETRY_SEND = 60             # a message that could not be sent is tried again af
 
 _lock = threading.Lock()
 _failed: dict[tuple, float] = {}
+_shown: dict[str, tuple] = {}
 
 
 # --- the store ---------------------------------------------------------------------------------------------
@@ -248,8 +249,33 @@ def _target(team: dict) -> Optional[dict]:
     return {"platform": "telegram", "chat_id": str(target["chat_id"]), "thread_id": str(target.get("thread_id") or "")} if target else None
 
 
+def _tell_halowebui(slugs: list[str]) -> None:
+    """The list and 任务中心 read a team only when someone looks: tell them when its pauses change."""
+    if not link.configured():
+        return
+    states = {}
+    for slug in slugs:
+        team = read_team(slug) or {}
+        if team.get("team_id") and team.get("owner"):
+            states[slug] = (str(team["owner"]), team["team_id"], sorted((h["id"], h["state"]) for h in quota_holds.public_holds(team)))
+    changed = [_shown.get(slug) or states[slug] for slug in {*_shown, *states} if _shown.get(slug) != states.get(slug)]
+    _shown.clear()
+    _shown.update(states)
+
+    def sync() -> None:
+        for owner, team_id, _holds in changed:
+            try:
+                link.sync(owner, team_id)
+            except link.HaloError as exc:
+                logger.info("halowebui-teams: HaloWebUI sync of %s: %s", team_id, exc.message)
+
+    if changed:
+        threading.Thread(target=sync, name="halo-quota-sync", daemon=True).start()
+
+
 def tick(slugs: list[str]) -> None:
     """Once per bridge loop, with the boards that have holds now."""
+    _tell_halowebui(slugs)
     known = entries()
     still = {gid: e for gid, e in known.items() if not e.get("closed")}
     if not slugs and not still:

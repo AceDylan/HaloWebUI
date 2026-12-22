@@ -83,6 +83,10 @@ def _own(team_id: str, user):
     return team
 
 
+# Hermes members, or one of the runners the Hermes teams plugin can drive (see its runners.py).
+RunnerName = Literal["hermes", "reclaude", "cchclaude", "anyclaude", "officlaude", "codex", "agy", "offiagy"]
+
+
 class CreateTeamForm(BaseModel):
     vault_mode: TeamVaultMode = "legacy"
     goal: str = Field(min_length=1, max_length=GOAL_MAX_CHARS)
@@ -125,7 +129,7 @@ class MemberExecutor(BaseModel):
     name: str = Field(max_length=40)
     # Hermes members, or one of the runners the Hermes teams plugin can drive (see its runners.py).
     # None: the runner stays as it is (only the model changes).
-    executor: Optional[Literal["hermes", "reclaude", "cchclaude", "anyclaude", "officlaude", "codex", "agy", "offiagy"]] = None
+    executor: Optional[RunnerName] = None
     # "user": the user picked this runner (the automatic choice never overrides it; it still falls
     # back when the runner is down). "auto": back to the runner the member's task kind defaults to.
     source: Literal["user", "auto"] = "user"
@@ -145,6 +149,25 @@ class MessageForm(BaseModel):
 
 class ControlForm(BaseModel):
     action: Literal["pause", "resume", "stop"]
+
+
+class QuotaHoldRef(BaseModel):
+    # A task of the team, or "release": its push-and-deploy run. hold_id: the pause the choice was made for.
+    task_id: str = Field(min_length=1, max_length=64)
+    hold_id: str = Field(min_length=1, max_length=32)
+
+
+class QuotaDecisionForm(BaseModel):
+    """What to do with work paused because an account ran out of quota (额度受限)."""
+
+    action: Literal["wait", "retry", "switch", "keep", "terminate"]
+    # None = every pause of the team that waits for a decision.
+    holds: Optional[list[QuotaHoldRef]] = Field(default=None, min_length=1, max_length=50)
+    runner: Optional[RunnerName] = None
+    # "task": only these tasks; "round": the runner's other tasks of this round as well.
+    scope: Literal["task", "round"] = "task"
+    model: Optional[str] = Field(default=None, max_length=80)
+    check_minutes: Optional[Literal[10, 30, 60, 180]] = None
 
 
 class AdjustForm(BaseModel):
@@ -205,6 +228,31 @@ async def check_runners(request: Request, form: RunnerCheckForm, user=Depends(ge
         return await hermes_call(target, "POST", "/runners/check", json_body={"names": form.names}, timeout=40)
     except TeamsError as exc:
         _raise(exc)
+
+
+@router.get("/quota/runners", dependencies=[Depends(_enabled)])
+async def quota_runners(request: Request, refresh: bool = False, user=Depends(get_verified_user)):
+    """Every runner with what is left on its account: who can take over from one out of quota."""
+    try:
+        target = await hermes_target(request, user)
+        return await hermes_call(target, "GET", "/quota/runners", params={"refresh": "1"} if refresh else None, timeout=60)
+    except TeamsError as exc:
+        _raise(exc)
+
+
+@router.get("/quota/holds", dependencies=[Depends(_enabled)])
+async def quota_holds(request: Request, user=Depends(get_verified_user)):
+    """The user's work paused for quota, over all their teams (one account often stops several)."""
+    try:
+        target = await hermes_target(request, user)
+        body = await hermes_call(target, "GET", "/quota/holds")
+    except TeamsError as exc:
+        if exc.status_code in (404, 503):  # a plugin from before this
+            return {"holds": []}
+        _raise(exc)
+    rows = [row for row in (body or {}).get("holds") or [] if isinstance(row, dict)]
+    mine = {tid for tid in {str(row.get("team_id") or "") for row in rows} if AgentTeams.get(tid, user.id)}
+    return {"holds": [row for row in rows if row.get("team_id") in mine]}
 
 
 @router.get("/schedules", dependencies=[Depends(_enabled)])
@@ -744,7 +792,7 @@ async def send_message(request: Request, team_id: str, task_id: str, form: Messa
 
 
 class RetryForm(BaseModel):
-    executor: Optional[Literal["hermes", "reclaude", "cchclaude", "anyclaude", "officlaude", "codex", "agy", "offiagy"]] = None
+    executor: Optional[RunnerName] = None
 
 
 @router.post("/{team_id}/tasks/{task_id}/retry", dependencies=[Depends(_enabled)])
@@ -776,6 +824,24 @@ async def control(request: Request, team_id: str, form: ControlForm, user=Depend
                           meta_patch={"stop_verification_pending": not verified})
     elif form.action in ("pause", "resume"):
         AgentTeams.update(team.id, user.id, phase="paused" if form.action == "pause" else "running")
+    return result
+
+
+@router.post("/{team_id}/quota/decide", dependencies=[Depends(_enabled)])
+async def decide_quota(request: Request, team_id: str, form: QuotaDecisionForm, user=Depends(get_verified_user)):
+    team, target = await _running_target(request, team_id, user)
+    if form.action == "switch" and not form.runner:
+        raise HTTPException(status_code=400, detail="请选择要接手的 Runner")
+    try:
+        # (a check of the runner that takes over can take a while)
+        result = await hermes_call(target, "POST", f"/{team.id}/quota/decide", timeout=60,
+                                   json_body={**form.model_dump(exclude_none=True), "actor": user.name or ""})
+    except TeamsError as exc:
+        _raise(exc)
+    try:
+        await reconcile(team, target)  # the list and 任务中心 say at once what is still waiting
+    except Exception:  # noqa: BLE001 — the choice is made; the list catches up on its next read
+        log.debug("quota decision: refresh of %s failed", team.id, exc_info=True)
     return result
 
 

@@ -2090,3 +2090,68 @@ def test_pending_plans_bound_parallel_owners_keep_order_and_isolate_failures(mon
     assert sorted(seen) == list(range(6))
     assert seen.index(0) < seen.index(3) < seen.index(5)
     assert seen.index(1) < seen.index(2)
+
+
+# --- 额度受限 (the plugin's quota_holds) -----------------------------------------------------------------
+
+def _paused_team(client, hermes, user_id):
+    team_id = _ready_team(client, hermes, user_id)
+    hermes.responses[("POST", "")] = {"board": "halo-abc"}
+    client.post(f"/api/v1/teams/{team_id}/approve")
+    hermes.responses[("GET", team_id)] = {
+        "team": {"phase": "attention", "quota_holds": [{"task_id": "t_2", "id": "h1", "state": "ask"}]},
+        "tasks": [{"id": "t_1", "status": "done", "sub_status": "done"},
+                  {"id": "t_2", "status": "blocked", "sub_status": "quota_ask"},
+                  {"id": "t_3", "status": "todo", "sub_status": "waiting_deps"}],
+    }
+    return team_id
+
+
+def test_a_quota_decision_goes_to_hermes_and_the_list_follows(hermes):
+    client = _client("u-quota")
+    team_id = _paused_team(client, hermes, "u-quota")
+    listed = {t["id"]: t for t in client.get("/api/v1/teams/").json()["teams"]}[team_id]
+    assert listed["progress"] == {"done": 1, "running": 0, "attention": 1, "total": 3, "quota": {"ask": 1, "waiting": 0}}
+
+    hermes.responses[("POST", "/quota/decide")] = {"results": [{"task_id": "t_2", "ok": True, "message": "等额度恢复"}], "holds": []}
+    hermes.responses[("GET", team_id)]["tasks"][1]["sub_status"] = "quota_wait"
+    hermes.responses[("GET", team_id)]["team"]["phase"] = "running"
+    body = {"action": "wait", "holds": [{"task_id": "t_2", "hold_id": "h1"}], "check_minutes": 30}
+    done = client.post(f"/api/v1/teams/{team_id}/quota/decide", json=body)
+    assert done.status_code == 200 and done.json()["results"][0]["ok"]
+    sent = next(c for c in hermes.calls if c[2].endswith("/quota/decide"))
+    assert sent[0] == "u-quota" and sent[3] == {**body, "scope": "task", "actor": "Ace"}
+    assert AgentTeams.get(team_id, "u-quota").meta["progress"]["quota"] == {"ask": 0, "waiting": 1}  # at once
+
+    # somebody else's team, an unknown choice, and a change of runner without a runner
+    assert _client("u2").post(f"/api/v1/teams/{team_id}/quota/decide", json=body).status_code == 404
+    assert client.post(f"/api/v1/teams/{team_id}/quota/decide", json={"action": "dance"}).status_code == 422
+    assert client.post(f"/api/v1/teams/{team_id}/quota/decide", json={"action": "switch"}).status_code == 400
+    assert client.post(f"/api/v1/teams/{team_id}/quota/decide", json={"action": "switch", "runner": "rm -rf"}).status_code == 422
+
+    # decided elsewhere meanwhile: Hermes' own words come through
+    hermes.fail[("POST", "/quota/decide")] = teams_utils.TeamsError(409, "已经处理过了：在Telegram选了「立即重试」", uncertain=False)
+    late = client.post(f"/api/v1/teams/{team_id}/quota/decide", json=body)
+    assert late.status_code == 409 and "Telegram" in late.json()["detail"]
+
+
+def test_what_one_account_stopped_is_listed_over_the_users_teams_only(hermes):
+    client = _client("u-holds")
+    mine = _paused_team(client, hermes, "u-holds")
+    hermes.responses[("GET", "/quota/holds")] = {"holds": [{"team_id": mine, "id": "h1", "group": "codex"},
+                                                          {"team_id": "somebody-elses", "id": "h2", "group": "codex"}]}
+    assert [h["id"] for h in client.get("/api/v1/teams/quota/holds").json()["holds"]] == ["h1"]
+    hermes.fail[("GET", "/quota/holds")] = teams_utils.TeamsError(404, "not found", uncertain=False)
+    assert client.get("/api/v1/teams/quota/holds").json() == {"holds": []}  # a plugin from before this
+    hermes.responses[("GET", "/quota/runners")] = {"runners": [{"name": "codex", "light": "red"}]}
+    assert client.get("/api/v1/teams/quota/runners?refresh=true").json()["runners"][0]["light"] == "red"
+    assert hermes.calls[-1][4] == {"refresh": "1"}
+
+
+def test_a_release_paused_for_quota_keeps_the_team_in_the_list():
+    live = {"conclusion": {"status": "ready", "acceptance": {"status": "ready", "verdict": "met"}}, "deploy": {"status": "interrupted"}}
+    assert teams_utils.result_settled(live)
+    live["deploy"]["quota_hold"] = "h9"
+    assert not teams_utils.result_settled(live)
+    snap = {"team": {"quota_holds": [{"task_id": "release", "state": "ask"}]}, "tasks": [{"id": "t", "status": "done"}]}
+    assert teams_utils.snapshot_progress(snap)["quota"] == {"ask": 1, "waiting": 0}

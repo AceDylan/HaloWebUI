@@ -874,7 +874,7 @@ def result_settled(live: Optional[dict]) -> bool:
     archive = conclusion.get("vault_archive") if isinstance(conclusion.get("vault_archive"), dict) else {}
     deploy = (live or {}).get("deploy") if isinstance(live, dict) else None
     deploying = isinstance(deploy, dict) and (
-        deploy.get("status") == "running"
+        deploy.get("status") == "running" or bool(deploy.get("quota_hold"))
         # a failed release Hermes retries or repairs on its own (release_repair.py) is not over yet
         or (deploy.get("status") == "failed"
             and str((deploy.get("auto_recover") or {}).get("status") or "") in ("pending", "started")))
@@ -898,6 +898,11 @@ def snapshot_progress(snap: Any) -> Optional[dict]:
     if not isinstance(tasks, list):
         return None
     out = {"done": 0, "running": 0, "attention": 0, "total": len(tasks)}
+    quota = {"ask": 0, "waiting": 0}  # paused because an account ran out of quota (the plugin's quota_holds)
+    live = snap.get("team") if isinstance(snap.get("team"), dict) else {}
+    for hold in live.get("quota_holds") or []:
+        if isinstance(hold, dict) and hold.get("task_id") == "release":  # the release waits, no task does
+            quota["waiting" if hold.get("state") == "waiting" else "ask"] += 1
     for task in tasks:
         if not isinstance(task, dict):
             continue
@@ -906,9 +911,13 @@ def snapshot_progress(snap: Any) -> Optional[dict]:
             out["done"] += 1
         elif sub in ("running", "review"):
             out["running"] += 1
-        elif sub in ("failed", "blocked", "waiting_user", "stopped", "triage") or task.get("status") == "triage":
+        elif sub in ("failed", "blocked", "waiting_user", "stopped", "triage", "quota_ask", "quota_paused") or task.get("status") == "triage":
             out["attention"] += 1
-    return out
+        if sub in ("quota_ask", "quota_paused"):
+            quota["ask"] += 1
+        elif sub == "quota_wait":
+            quota["waiting"] += 1
+    return {**out, "quota": quota} if any(quota.values()) else out
 
 
 # --- stage (阶段 + 现在在做什么 + 预计时间) ----------------------------------------------------------

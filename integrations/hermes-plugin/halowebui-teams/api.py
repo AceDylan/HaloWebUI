@@ -19,6 +19,7 @@ or drive another user's team through this API either.
                                                     runner?, scope?: task|round, model?, check_minutes?, actor}
                                                     what to do with tasks paused because an account ran out of quota
                                                     (quota_holds.py); 409 when a hold was decided elsewhere
+  GET  /v1/halo-teams/quota/holds                   everything paused for quota over the owner's teams
   GET  /v1/halo-teams/quota/runners?refresh=1       every runner with what is left on its account (「换 Runner」)
   GET|PUT /v1/halo-teams/quota-policy               额度受限时怎么做 (quota.py); PUT {policy, revision}
   POST /v1/halo-teams/{team_id}/adjust            {text, actor} → the lead proposes a plan change (202, async)
@@ -346,6 +347,15 @@ async def _quota_runners(request):
     refresh = request.query.get("refresh") in ("1", "true")
     avail = await asyncio.to_thread(runners.check, None, force=True) if refresh else None
     return _json_response({"runners": await asyncio.to_thread(quota.runner_table, avail)})
+
+
+async def _quota_owned(request):
+    from .quota_holds import owned
+
+    owner = _owner(request)
+    if not owner:
+        return _error(400, "X-Halo-Owner is required")
+    return _json_response({"holds": await asyncio.to_thread(owned, owner)})
 
 
 async def _quota_policy_get(request):
@@ -980,6 +990,7 @@ def install(app: Any, adapter: Any) -> None:
     router.add_get(base + "/quota-policy", _wrap(adapter, _quota_policy_get))
     router.add_put(base + "/quota-policy", _wrap(adapter, _quota_policy_put))
     router.add_get(base + "/quota/runners", _wrap(adapter, _quota_runners))
+    router.add_get(base + "/quota/holds", _wrap(adapter, _quota_owned))
     router.add_post(base + "/plan/resolve", _wrap(adapter, _plan_resolve))
     router.add_post(base + "/plan/decide", _wrap(adapter, _plan_decide))
     router.add_get(base + "/plan/progress", _wrap(adapter, _plan_progress))

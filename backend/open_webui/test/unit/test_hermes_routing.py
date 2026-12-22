@@ -648,3 +648,27 @@ def test_runner_settings_conflict_and_old_hermes_are_told_apart(monkeypatch):
     with pytest.raises(HermesSessionsError) as e:
         asyncio.run(hermes_routing.get_runner_settings(None, USER))
     assert e.value.status_code == 501 and "runner" in e.value.detail
+
+
+def test_quota_policy_is_forwarded_and_admin_only(monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from open_webui.routers.hermes import router
+    from open_webui.utils.auth import get_current_user
+
+    shown = {"policy": {"exhausted": "pause"}, "revision": "abc"}
+    calls = _world(monkeypatch, (200, shown))
+    app = FastAPI()
+    app.include_router(router)
+    client = TestClient(app)
+    change = {"policy": {"exhausted": "auto", "switch_model": False}, "revision": "abc"}
+    app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(id="u1", role="user", name="u", email="u@x")
+    assert client.get("/quota-policy").status_code in (401, 403)
+    assert client.put("/quota-policy", json=change).status_code in (401, 403) and not calls
+    app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(**vars(USER), role="admin")
+    assert client.get("/quota-policy").json() == shown
+    assert client.put("/quota-policy", json=change).json() == shown
+    path = "http://hermes.test/v1/halo-teams/quota-policy"
+    assert calls == [("GET", path, None), ("PUT", path, change)]
+    assert client.put("/quota-policy", json={"policy": {"exhausted": "maybe"}}).status_code == 422
+    assert client.put("/quota-policy", json={"policy": {"surprise": 1}}).status_code == 422

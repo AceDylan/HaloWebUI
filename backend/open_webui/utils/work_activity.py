@@ -99,6 +99,14 @@ def _origin_platform(origin):
     return origin.get("platform") if isinstance(origin, dict) else None
 
 
+def _quota_note(team) -> Optional[str]:
+    """What a team paused for quota waits for (its last read of Hermes: ``meta.progress.quota``)."""
+    quota = ((getattr(team, "meta", None) or {}).get("progress") or {}).get("quota") or {}
+    if quota.get("ask"):
+        return "额度受限，等你决定"
+    return "等待额度恢复" if quota.get("waiting") else None
+
+
 def _teams(user_id: str) -> list[dict]:
     from open_webui.models.agent_teams import AgentTeams
 
@@ -110,14 +118,14 @@ def _teams(user_id: str) -> list[dict]:
                      "title": team.title or None,
                      "started_at": team.approved_at or team.created_at,
                      "state": "waiting" if waiting else "running",
-                     "note": "等你批准" if team.status == "plan_ready" else ("需要处理" if waiting else None)})
+                     "note": "等你批准" if team.status == "plan_ready" else _quota_note(team) or ("需要处理" if waiting else None)})
     # a team whose members are done is not done until its result is written, checked and drawn
     # (``settled``, kept by the team list's reads of Hermes; bounded like the list's own window)
     for team in AgentTeams.list_finishing_for_user(user_id, int(time.time()) - TEAM_FINISHING_SECONDS, TEAM_LIMIT):
         rows.append({"kind": "team", "id": team.id, "chat_id": team.chat_id, "href": f"/teams/{team.id}",
                      "source": _origin_platform((getattr(team, "meta", None) or {}).get("origin")),
                      "title": team.title or None, "started_at": team.approved_at or team.created_at,
-                     "state": "running", "note": "收尾中"})
+                     **({"state": "waiting", "note": f"发布{note}"} if (note := _quota_note(team)) else {"state": "running", "note": "收尾中"})})
     return rows
 
 

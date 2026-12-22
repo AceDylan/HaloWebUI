@@ -65,7 +65,7 @@ from typing import Literal, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi import Path as FastAPIPath
 from fastapi.security import HTTPAuthorizationCredentials
-from pydantic import BaseModel, Field, StrictBool, StrictInt, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, field_validator, model_validator
 
 from open_webui.env import SRC_LOG_LEVELS
 from open_webui.models.users import Users
@@ -1102,6 +1102,41 @@ class HermesWorkHistoryForm(BaseModel):
 async def hermes_work_config_history(request: Request, form_data: HermesWorkHistoryForm, user=Depends(get_admin_user)):
     try:
         return await hermes_routing.work_config_history(request, user, form_data.model_dump())
+    except HermesSessionsError as e:
+        raise _job_error(e)
+
+
+class HermesQuotaPolicy(BaseModel):
+    """额度受限时怎么处理 (the plugin's quota.py checks the values); absent keys stay as saved."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    exhausted: Optional[Literal["pause", "auto"]] = None
+    model_exhausted: Optional[Literal["pause", "auto"]] = None
+    switch_model: Optional[bool] = None
+    switch_runner: Optional[bool] = None
+    resume: Optional[Literal["choice", "auto"]] = None
+    handoff: Optional[bool] = None
+    recheck_minutes: Optional[Literal[10, 30, 60, 180]] = None
+
+
+class HermesQuotaPolicyForm(BaseModel):
+    policy: HermesQuotaPolicy
+    revision: Optional[str] = Field(default=None, max_length=64)
+
+
+@router.get("/quota-policy")
+async def get_hermes_quota_policy(request: Request, user=Depends(get_admin_user)):
+    try:
+        return await hermes_routing.get_quota_policy(request, user)
+    except HermesSessionsError as e:
+        raise _job_error(e)
+
+
+@router.put("/quota-policy")
+async def save_hermes_quota_policy(request: Request, form: HermesQuotaPolicyForm, user=Depends(get_admin_user)):
+    try:
+        return await hermes_routing.save_quota_policy(request, user, form.model_dump(exclude_none=True))
     except HermesSessionsError as e:
         raise _job_error(e)
 

@@ -18,6 +18,11 @@ def clean(monkeypatch, tmp_path):
     monkeypatch.setenv("HALO_TEAMS_QUOTA_STORE", str(tmp_path / "quota-notices.json"))
     monkeypatch.setattr(quota_notice, "_failed", {})
     monkeypatch.setattr(quota_notice, "SETTLE", 0)
+    monkeypatch.setattr(quota_notice, "_shown", {})
+    synced = []
+    monkeypatch.setattr(quota_notice.link, "configured", lambda: True)
+    monkeypatch.setattr(quota_notice.link, "sync", lambda owner, team_id: synced.append((owner, team_id)))
+    return synced
 
 
 @pytest.fixture
@@ -237,3 +242,19 @@ def test_a_bare_number_counts_only_soon_after_the_message(pkg, team, remote):  #
     quota_notice._put(gid, sent_at=time.time())
     _dispatch(remote.remote, _event("qqbot", QQ_USER, "1"))
     assert t.hold()["state"] == "waiting" and quota_holds.held(t.read(), t.tasks["T1"])["decided_via"] == "qq"
+
+
+def test_the_page_is_told_when_a_pause_changes(pkg, team, linked, told, clean):  # noqa: F811
+    t = team()
+    _limited(t)
+
+    def tick(slugs):
+        quota_notice.tick(slugs)
+        time.sleep(0.05)
+        return len(clean)
+
+    assert tick([t.slug]) == 1 and tick([t.slug]) == 1
+    t.decide("wait")
+    assert tick([t.slug]) == 2
+    t.decide("retry")
+    assert tick([]) == 3 and tick([]) == 3 and clean[-1] == ("u1", t.team_id)

@@ -38,6 +38,7 @@ from .common import (
     redact,
     task_executor,
     task_key,
+    team_boards,
     update_team,
 )
 
@@ -118,10 +119,17 @@ def public_holds(team: dict) -> list[dict]:
     return [public(team, hold) for _seq, hold in sorted(rows, key=lambda r: r[0])]
 
 
-def counts(team: dict) -> dict:
-    """{ask, waiting} of a team, for the lists."""
-    rows = public_holds(team)
-    return {"ask": sum(h["state"] != WAITING for h in rows), "waiting": sum(h["state"] == WAITING for h in rows)}
+def owned(owner: str) -> list[dict]:
+    """Every hold of the user's teams, with where it is: what one account stopped in all of them."""
+    rows = []
+    for slug in team_boards():
+        team = read_team(slug) or {}
+        if not holds_of(team) or str(team.get("owner") or "") != owner:
+            continue
+        project = (team.get("project") or {}).get("name") or ""
+        rows += [{**row, "team_id": team.get("team_id"), "team_title": team.get("title") or "", "project": project}
+                 for row in public_holds(team)]
+    return sorted(rows, key=lambda r: (r["group"], r.get("created_at") or 0))
 
 
 def _backup(team: dict, task_id: str, role: str = "") -> list[str]:

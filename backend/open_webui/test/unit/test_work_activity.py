@@ -227,3 +227,19 @@ def test_finishing_teams_are_those_not_settled_yet():
         AgentTeams.update(team.id, "u-finishing", status="running", phase="completed", finished_at=finished, meta=meta)
     found = AgentTeams.list_finishing_for_user("u-finishing", now - 600)
     assert [team.title for team in found] == ["fresh"]
+
+
+def test_a_team_paused_for_quota_says_so(monkeypatch):
+    now = 1_797_000_000
+
+    def team(id, phase, **quota):
+        return SimpleNamespace(id=id, chat_id=None, title=id, status="running", phase=phase, approved_at=now, created_at=now,
+                               meta={"progress": {"done": 1, "quota": quota}})
+
+    monkeypatch.setattr(agent_teams.AgentTeams, "list_working_for_user", lambda user_id, limit: [
+        team("ask", "attention", ask=1, waiting=0), team("wait", "running", ask=0, waiting=2)])
+    monkeypatch.setattr(agent_teams.AgentTeams, "list_finishing_for_user", lambda user_id, since, limit: [
+        team("release", "completed", ask=1, waiting=0)])
+    rows = {row["id"]: (row["state"], row["note"]) for row in work_activity._teams("u")}
+    assert rows == {"ask": ("waiting", "额度受限，等你决定"), "wait": ("running", "等待额度恢复"),
+                    "release": ("waiting", "发布额度受限，等你决定")}

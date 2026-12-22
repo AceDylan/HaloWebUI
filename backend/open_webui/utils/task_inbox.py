@@ -455,6 +455,15 @@ def _collect_history(user_id, since, now, history, claim, attention, ended):
             if b == "done":
                 status, label, recovery = "done", "已完成", None
                 summary = "完整结果已整理好"
+                if ((team.meta or {}).get("progress") or {}).get("quota"):  # done, but its release waits for a decision
+                    attention.append({
+                        "id": f"team:{team.id}", "bucket": "attention", "kind": "team",
+                        "source": _remote_source((team.meta or {}).get("origin")),
+                        "title": team.title or _clip(team.goal, 48) or "协作任务", "status": "waiting",
+                        "status_label": "发布因额度受限暂停", "summary": "选择等待恢复、重试、换 Runner 或终止",
+                        "href": f"/teams/{team.id}", "chat_id": team.chat_id, "timestamp": ts,
+                    })
+                    continue
             elif state == "stopped":
                 status, label, recovery = "stopped", "已停止", "continue"
                 summary = _clip(team.error or "可在协作台继续原任务或重新发起")

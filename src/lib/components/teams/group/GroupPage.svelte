@@ -379,12 +379,12 @@
 							{#if blocked.length}<p class="gg-warn">{blocked.map((b) => b.key).join('、')} 现在发布不了，发到它会停下。</p>{/if}
 							<div class="gg-row">
 								{#if group.status === 'accepted'}
-									<button type="button" class="tm-btn-primary !py-1.5 !text-xs" disabled={!!busy} on:click={() => confirm('release')} data-release-start
+									<button type="button" class="tm-btn-primary !py-1.5 !text-xs" disabled={!!busy || group.paused} title={group.paused ? '先按「继续整个协作」' : undefined} on:click={() => confirm('release')} data-release-start
 										>{busy === 'release' ? '处理中…' : '按顺序发布'}</button
 									>
 								{:else if group.status === 'release_failed'}
 									{#if toRelease.length}
-										<button type="button" class="tm-btn-primary !py-1.5 !text-xs" disabled={!!busy} on:click={() => confirm('retry')} data-release-retry
+										<button type="button" class="tm-btn-primary !py-1.5 !text-xs" disabled={!!busy || group.paused} title={group.paused ? '先按「继续整个协作」' : undefined} on:click={() => confirm('retry')} data-release-retry
 											>{busy === 'retry' ? '处理中…' : '从没成功的继续发布'}</button
 										>
 									{/if}

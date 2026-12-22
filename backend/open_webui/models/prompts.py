@@ -6,7 +6,7 @@ import logging
 from open_webui.internal.db import Base, get_db
 from open_webui.models.users import Users, UserResponse
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import BigInteger, Boolean, Column, String, Text, JSON, inspect, text
 
 from open_webui.utils.access_control import has_access
@@ -44,6 +44,14 @@ class Prompt(Base):
     timestamp = Column(BigInteger, nullable=True)
 
 
+class PromptAttachment(BaseModel):
+    id: str
+    name: str
+    original: str
+    size: Optional[int] = None
+    mime: str = ""
+
+
 class PromptModel(BaseModel):
     id: str
     command: str
@@ -51,6 +59,8 @@ class PromptModel(BaseModel):
     name: str
     content: str
 
+    attachments: list[PromptAttachment] = Field(default_factory=list)
+    missing_file_count: int = 0
     data: Optional[dict] = None
     meta: Optional[dict] = None
     tags: Optional[list] = None
@@ -104,7 +114,7 @@ class PromptListResponse(BaseModel):
 
 
 class PromptForm(BaseModel):
-    command: str
+    command: str = ""
     name: str
     content: str
     data: Optional[dict] = None
@@ -196,6 +206,33 @@ class PromptsTable:
         result = db.execute(text('SELECT COALESCE(MAX(id), 0) + 1 FROM "prompt"'))
         return int(result.scalar() or 1)
 
+    def build_prompt(self, db, user_id: str, form_data: PromptForm, now: int) -> Prompt:
+        """Build a new row without committing the caller's transaction."""
+        prompt_id = (
+            self._next_legacy_prompt_id(db)
+            if self._uses_legacy_integer_id(db)
+            else str(uuid.uuid4())
+        )
+
+        result = Prompt(
+            id=prompt_id,
+            user_id=user_id,
+            command=self._normalize_command(form_data.command),
+            name=form_data.name,
+            content=form_data.content,
+            data=form_data.data,
+            meta=form_data.meta,
+            tags=form_data.tags,
+            is_active=form_data.is_active if form_data.is_active is not None else True,
+            access_control=form_data.access_control,
+            created_at=now,
+            updated_at=now,
+        )
+        # Legacy compat fields
+        result.title = form_data.name
+        result.timestamp = now
+        return result
+
     def insert_new_prompt(
         self, user_id: str, form_data: PromptForm
     ) -> Optional[PromptModel]:
@@ -203,29 +240,7 @@ class PromptsTable:
 
         try:
             with get_db() as db:
-                prompt_id = (
-                    self._next_legacy_prompt_id(db)
-                    if self._uses_legacy_integer_id(db)
-                    else str(uuid.uuid4())
-                )
-
-                result = Prompt(
-                    id=prompt_id,
-                    user_id=user_id,
-                    command=self._normalize_command(form_data.command),
-                    name=form_data.name,
-                    content=form_data.content,
-                    data=form_data.data,
-                    meta=form_data.meta,
-                    tags=form_data.tags,
-                    is_active=form_data.is_active if form_data.is_active is not None else True,
-                    access_control=form_data.access_control,
-                    created_at=now,
-                    updated_at=now,
-                )
-                # Legacy compat fields
-                result.title = form_data.name
-                result.timestamp = now
+                result = self.build_prompt(db, user_id, form_data, now)
                 db.add(result)
                 db.commit()
                 db.refresh(result)
@@ -338,7 +353,7 @@ class PromptsTable:
                     return None
 
                 prompt.name = form_data.name
-                prompt.command = self._normalize_command(form_data.command)
+                prompt.command = self._normalize_command(form_data.command) or prompt.command
                 prompt.content = form_data.content
                 prompt.access_control = form_data.access_control
 
@@ -376,7 +391,7 @@ class PromptsTable:
                     return None
 
                 prompt.name = form_data.name
-                prompt.command = self._normalize_command(form_data.command)
+                prompt.command = self._normalize_command(form_data.command) or prompt.command
                 prompt.content = form_data.content
                 prompt.access_control = form_data.access_control
 

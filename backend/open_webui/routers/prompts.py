@@ -1,9 +1,10 @@
+import re
+import uuid
 from typing import Optional
 
 from open_webui.models.prompts import (
     PromptForm,
     PromptMetaForm,
-    PromptUserResponse,
     PromptListResponse,
     PromptModel,
     Prompts,
@@ -12,14 +13,48 @@ from open_webui.constants import ERROR_MESSAGES
 from fastapi import APIRouter, Depends, HTTPException, Query, status, Request
 from open_webui.utils.auth import get_verified_user
 from open_webui.utils.access_control import (
+    access_control_changed,
     can_read_resource,
     can_write_resource,
     ensure_requested_access_control_allowed,
     ensure_resource_acl_change_allowed,
     has_permission,
+    normalize_access_control,
+)
+from open_webui.utils.prompt_migration import (
+    hydrate_prompts_for_user,
+    migrate_user_legacy_templates,
+    validate_and_normalize_prompt_data,
 )
 
 router = APIRouter()
+
+
+def _prompt_response(prompt, user):
+    if not prompt:
+        raise HTTPException(400, ERROR_MESSAGES.DEFAULT())
+    return hydrate_prompts_for_user([prompt], user)[0]
+
+
+def _check_workspace_permission(request, user, acl):
+    if user.role == "admin" or acl == normalize_access_control({}) or acl == {}:
+        return
+    if not has_permission(user.id, "workspace.prompts", request.app.state.config.USER_PERMISSIONS):
+        raise HTTPException(401, ERROR_MESSAGES.UNAUTHORIZED)
+
+
+def _check_command(command):
+    if not re.fullmatch(r"[a-zA-Z0-9-]+", command):
+        raise HTTPException(400, "命令只能包含英文字母、数字和连字符")
+    if Prompts.get_prompt_by_command(command):
+        raise HTTPException(400, ERROR_MESSAGES.COMMAND_TAKEN)
+
+
+def _new_command():
+    while True:
+        command = "tpl-" + uuid.uuid4().hex[:8]
+        if not Prompts.get_prompt_by_command(command):
+            return command
 
 
 ############################
@@ -29,11 +64,12 @@ router = APIRouter()
 
 @router.get("/", response_model=list[PromptModel])
 async def get_prompts(user=Depends(get_verified_user)):
+    migrate_user_legacy_templates(user.id)
     if user.role == "admin":
         prompts = Prompts.get_prompts()
     else:
         prompts = Prompts.get_prompts_by_user_id(user.id, "read")
-    return prompts
+    return hydrate_prompts_for_user(prompts, user)
 
 
 ############################
@@ -48,6 +84,7 @@ async def get_prompt_list(
     order_by: str = Query("updated_at"),
     user=Depends(get_verified_user),
 ):
+    migrate_user_legacy_templates(user.id)
     if user.role == "admin":
         result = Prompts.get_prompts_paginated(
             page=page, limit=limit, order_by=order_by
@@ -59,6 +96,7 @@ async def get_prompt_list(
         start = (page - 1) * limit
         items = all_prompts[start : start + limit]
         result = PromptListResponse(items=items, total=total)
+    result.items = hydrate_prompts_for_user(result.items, user)
     return result
 
 
@@ -71,14 +109,10 @@ async def get_prompt_list(
 async def create_new_prompt(
     request: Request, form_data: PromptForm, user=Depends(get_verified_user)
 ):
-    if user.role != "admin" and not has_permission(
-        user.id, "workspace.prompts", request.app.state.config.USER_PERMISSIONS
-    ):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail=ERROR_MESSAGES.UNAUTHORIZED,
-        )
-
+    # Persist what we checked: malformed ID lists must not become wildcard grants.
+    if form_data.access_control:
+        form_data.access_control = normalize_access_control(form_data.access_control)
+    _check_workspace_permission(request, user, form_data.access_control)
     ensure_requested_access_control_allowed(
         request,
         user,
@@ -86,20 +120,12 @@ async def create_new_prompt(
         public_permission_key="sharing.public_prompts",
     )
 
-    prompt = Prompts.get_prompt_by_command(form_data.command)
-    if prompt is None:
-        prompt = Prompts.insert_new_prompt(user.id, form_data)
-
-        if prompt:
-            return prompt
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=ERROR_MESSAGES.DEFAULT(),
-        )
-    raise HTTPException(
-        status_code=status.HTTP_400_BAD_REQUEST,
-        detail=ERROR_MESSAGES.COMMAND_TAKEN,
-    )
+    if form_data.command:
+        _check_command(form_data.command)
+    else:
+        form_data.command = _new_command()
+    form_data.data = validate_and_normalize_prompt_data(user, form_data.data)
+    return _prompt_response(Prompts.insert_new_prompt(user.id, form_data), user)
 
 
 ############################
@@ -117,7 +143,7 @@ async def get_prompt_by_id(prompt_id: str, user=Depends(get_verified_user)):
         )
 
     if can_read_resource(user, prompt):
-        return prompt
+        return _prompt_response(prompt, user)
 
     raise HTTPException(
         status_code=status.HTTP_403_FORBIDDEN,
@@ -137,7 +163,10 @@ async def update_prompt_by_id(
     form_data: PromptForm,
     user=Depends(get_verified_user),
 ):
-    prompt = Prompts.get_prompt_by_id(prompt_id)
+    return _update_prompt(request, user, Prompts.get_prompt_by_id(prompt_id), form_data)
+
+
+def _update_prompt(request, user, prompt, form_data):
     if not prompt:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -150,9 +179,13 @@ async def update_prompt_by_id(
             detail=ERROR_MESSAGES.ACCESS_PROHIBITED,
         )
 
-    if "access_control" not in getattr(form_data, "model_fields_set", set()):
+    if "access_control" not in form_data.model_fields_set:
         form_data.access_control = prompt.access_control
+    elif form_data.access_control:
+        form_data.access_control = normalize_access_control(form_data.access_control)
 
+    if access_control_changed(prompt.access_control, form_data.access_control):
+        _check_workspace_permission(request, user, form_data.access_control)
     ensure_resource_acl_change_allowed(
         request,
         user,
@@ -161,13 +194,10 @@ async def update_prompt_by_id(
         public_permission_key="sharing.public_prompts",
     )
 
-    result = Prompts.update_prompt_by_id(prompt_id, form_data)
-    if result:
-        return result
-    raise HTTPException(
-        status_code=status.HTTP_400_BAD_REQUEST,
-        detail=ERROR_MESSAGES.DEFAULT(),
-    )
+    if form_data.command and form_data.command != prompt.command:
+        _check_command(form_data.command)
+    form_data.data = validate_and_normalize_prompt_data(user, form_data.data, prompt)
+    return _prompt_response(Prompts.update_prompt_by_id(prompt.id, form_data), user)
 
 
 ############################
@@ -195,12 +225,7 @@ async def update_prompt_meta_by_id(
         )
 
     result = Prompts.update_prompt_meta_by_id(prompt_id, form_data)
-    if result:
-        return result
-    raise HTTPException(
-        status_code=status.HTTP_400_BAD_REQUEST,
-        detail=ERROR_MESSAGES.DEFAULT(),
-    )
+    return _prompt_response(result, user)
 
 
 ############################
@@ -227,12 +252,7 @@ async def toggle_prompt_by_id(
         )
 
     result = Prompts.toggle_prompt_by_id(prompt_id, not prompt.is_active)
-    if result:
-        return result
-    raise HTTPException(
-        status_code=status.HTTP_400_BAD_REQUEST,
-        detail=ERROR_MESSAGES.DEFAULT(),
-    )
+    return _prompt_response(result, user)
 
 
 ############################
@@ -269,7 +289,7 @@ async def get_prompt_by_command(command: str, user=Depends(get_verified_user)):
 
     if prompt:
         if can_read_resource(user, prompt):
-            return prompt
+            return _prompt_response(prompt, user)
     raise HTTPException(
         status_code=status.HTTP_404_NOT_FOUND,
         detail=ERROR_MESSAGES.NOT_FOUND,
@@ -283,37 +303,7 @@ async def update_prompt_by_command(
     form_data: PromptForm,
     user=Depends(get_verified_user),
 ):
-    prompt = Prompts.get_prompt_by_command(command)
-    if not prompt:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=ERROR_MESSAGES.NOT_FOUND,
-        )
-
-    if not can_write_resource(user, prompt):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail=ERROR_MESSAGES.ACCESS_PROHIBITED,
-        )
-
-    if "access_control" not in getattr(form_data, "model_fields_set", set()):
-        form_data.access_control = prompt.access_control
-
-    ensure_resource_acl_change_allowed(
-        request,
-        user,
-        prompt,
-        form_data.access_control,
-        public_permission_key="sharing.public_prompts",
-    )
-
-    result = Prompts.update_prompt_by_command(command, form_data)
-    if result:
-        return result
-    raise HTTPException(
-        status_code=status.HTTP_400_BAD_REQUEST,
-        detail=ERROR_MESSAGES.DEFAULT(),
-    )
+    return _update_prompt(request, user, Prompts.get_prompt_by_command(command), form_data)
 
 
 @router.post("/command/{command}/toggle", response_model=Optional[PromptModel])
@@ -334,13 +324,8 @@ async def toggle_prompt_by_command(
             detail=ERROR_MESSAGES.ACCESS_PROHIBITED,
         )
 
-    result = Prompts.toggle_prompt_by_command(command, not prompt.is_active)
-    if result:
-        return result
-    raise HTTPException(
-        status_code=status.HTTP_400_BAD_REQUEST,
-        detail=ERROR_MESSAGES.DEFAULT(),
-    )
+    result = Prompts.toggle_prompt_by_id(prompt.id, not prompt.is_active)
+    return _prompt_response(result, user)
 
 
 @router.delete("/command/{command}/delete", response_model=bool)

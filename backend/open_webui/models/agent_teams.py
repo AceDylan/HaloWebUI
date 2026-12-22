@@ -149,6 +149,22 @@ class AgentTeamsTable:
         payload = json.dumps([user_id, source_id, key], ensure_ascii=True, separators=(",", ":"))
         return str(uuid.uuid5(uuid.NAMESPACE_URL, "halowebui/manual-repeat/v1/" + payload))
 
+    @staticmethod
+    def group_part_id(group_id: str, part: str, attempt: int) -> str:
+        # One team per repository (or joint acceptance) and try of a 跨项目协作, whoever starts it.
+        payload = json.dumps([group_id, part, attempt], ensure_ascii=True, separators=(",", ":"))
+        return str(uuid.uuid5(uuid.NAMESPACE_URL, "halowebui/team-group/v1/" + payload))
+
+    def claim_group_part(self, team_id, user_id, goal, title, meta):
+        """(team, True) for the caller that made it; (the team that is there, False) for a second one."""
+        try:
+            return self._insert(team_id, user_id, goal, None, title, meta), True
+        except IntegrityError:
+            existing = self.get(team_id, user_id)
+            if existing is None or ((existing.meta or {}).get("group") or {}).get("id") != (meta.get("group") or {}).get("id"):
+                raise
+            return existing, False
+
     def claim_repeat(self, team_id, source, meta):
         try:
             return self._insert(team_id, source.user_id, source.goal, None, source.title, meta), True

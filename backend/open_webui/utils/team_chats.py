@@ -307,6 +307,8 @@ async def attach(request, user, team: AgentTeamModel) -> AgentTeamModel:
 async def backfill(request, user, teams: list[AgentTeamModel]) -> list[AgentTeamModel]:
     """Teams from before teams had chats get one, in their place in the history. Returns the list
     with their chat ids filled in."""
+    # (a part of a 跨项目协作 has no chat of its own: five repositories are not five conversations)
+    _backfill_tried.update(t.id for t in teams if (t.meta or {}).get("group"))
     missing = [t for t in teams if not t.chat_id and t.id not in _backfill_tried][:BACKFILL_LIMIT]
     if not missing:
         return teams

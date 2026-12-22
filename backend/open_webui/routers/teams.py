@@ -1069,6 +1069,17 @@ async def deploy_changes(request: Request, team_id: str, form: DeployForm, user=
         _raise(exc)
 
 
+@router.post("/{team_id}/changes/rollback", dependencies=[Depends(_enabled)])
+async def rollback_changes(request: Request, team_id: str, user=Depends(get_verified_user)):
+    """Take what the team released back out of the base branch and redeploy (async, 202)."""
+    team, target = await _running_target(request, team_id, user)
+    _allow_release(team)
+    try:
+        return await hermes_call(target, "POST", f"/{team.id}/changes/rollback", json_body={}, timeout=60)
+    except TeamsError as exc:
+        _raise(exc)
+
+
 @router.post("/{team_id}/changes/auto-deploy", dependencies=[Depends(_enabled)])
 async def set_auto_deploy(request: Request, team_id: str, form: AutoDeployForm, user=Depends(get_verified_user)):
     """Toggle auto-deploy before approval or while the team runs."""

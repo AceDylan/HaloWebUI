@@ -95,6 +95,7 @@ from open_webui.routers import (
     skills,
     hermes,
     hub,
+    team_groups,
     teams,
     discussions,
     answers,
@@ -706,6 +707,10 @@ async def lifespan(app: FastAPI):
     from open_webui.utils.agent_teams import periodic_telegram_plans
 
     asyncio.create_task(periodic_telegram_plans(app))
+    # 跨项目协作: starts the next repository, the joint acceptance and the releases as they come due.
+    from open_webui.utils.team_groups import periodic_team_groups
+
+    asyncio.create_task(periodic_team_groups(app))
 
     # HaloClaw: start messaging gateway adapters
     from open_webui.haloclaw.lifecycle import startup_haloclaw, shutdown_haloclaw
@@ -1567,6 +1572,7 @@ app.include_router(hermes.router, prefix="/api/v1/hermes", tags=["hermes"])
 app.include_router(hub.router, prefix="/api/v1/hub", tags=["hub"])
 app.include_router(vault.router, prefix="/api/v1/vault", tags=["vault"])
 app.include_router(teams.router, prefix="/api/v1/teams", tags=["teams"])
+app.include_router(team_groups.router, prefix="/api/v1/team-groups", tags=["teams"])
 app.include_router(discussions.router, prefix="/api/v1/discussions", tags=["discussions"])
 app.include_router(personal.router, prefix="/api/v1/personal", tags=["personal"])
 app.include_router(mode_drafts.router, prefix="/api/v1/mode-drafts", tags=["drafts"])

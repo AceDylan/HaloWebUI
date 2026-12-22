@@ -1059,6 +1059,8 @@ def public_team(team: AgentTeamModel, *, with_plan: bool = True) -> dict:
     data["task_count"] = len(plan.get("tasks") or [])
     data["executors"] = plan.get("executors") or []
     data["progress"] = meta.get("progress")
+    # 跨项目协作: the group this team does one repository of
+    data["group"] = meta.get("group") if isinstance(meta.get("group"), dict) else None
     data["origin"] = (meta.get("origin") or {}).get("platform") if isinstance(meta.get("origin"), dict) else None
     data["project"] = {"name": project.get("name"), "path": project.get("path")} if project else None
     data["deletable"] = deletable(team)

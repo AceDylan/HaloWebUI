@@ -290,6 +290,7 @@ const buildChatHarness = (href: string, initialChatId = '', chatIdProp = '') => 
 		markCloudDraftDismissed: (key: string, rev: string) => {
 			dismissed.set(key, rev);
 		},
+		resetCloudDraftSession: null as unknown,
 		getCloudDraftSnapshot: null as unknown,
 		applyCloudDraftRow: null as unknown,
 		loadPromptToInsert: null as unknown,
@@ -300,6 +301,10 @@ const buildChatHarness = (href: string, initialChatId = '', chatIdProp = '') => 
 	const storeRecord = store as unknown as Record<string, unknown>;
 	Object.defineProperty(store, '$chatId', { get: () => chatId.value });
 
+	store.resetCloudDraftSession = runInContext(
+		findDeclaration(chatInstance, chatCode, 'resetCloudDraftSession'),
+		storeRecord
+	);
 	store.getCloudDraftSnapshot = runInContext(
 		findDeclaration(chatInstance, chatCode, 'getCloudDraftSnapshot'),
 		storeRecord

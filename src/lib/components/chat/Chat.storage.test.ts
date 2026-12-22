@@ -17,7 +17,10 @@ describe('Chat storage', () => {
 	});
 
 	it('flushes the pending draft when the page is hidden or closes, and when Chat goes', () => {
-		expect(script).toContain("window.addEventListener('pagehide', flushStoredComposer)");
+		expect(script).toContain("window.addEventListener('pagehide', flushStoredComposerOnPageHide)");
+		expect(script).toMatch(
+			/const flushStoredComposerOnPageHide = \(\) => flushStoredComposer\(\{\s*keepalive:\s*true\s*\}\);/
+		);
 		expect(script).toContain("document.addEventListener('visibilitychange', flushStoredComposerWhenHidden)");
 		const destroy = script.slice(script.indexOf('onDestroy(() => {'));
 		expect(destroy.slice(0, 1500)).toContain('flushStoredComposer();');

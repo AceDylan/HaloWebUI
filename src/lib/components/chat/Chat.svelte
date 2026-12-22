@@ -475,6 +475,14 @@
 	let cloudDraftBlockedToken = -1;
 	let initializedChatToken = -1;
 	let initializedChatId = '';
+	const resetCloudDraftSession = () => {
+		cloudDraftOpenKey = '';
+		cloudDraftOpenToken = -1;
+		cloudDraftOpenChatId = '';
+		cloudDraftOpenUserId = '';
+		initializedChatToken = -1;
+		initializedChatId = '';
+	};
 	const cloudDraftDeviceId = getDeviceId();
 	const cloudDraft = createCloudDraftController({
 		deviceId: cloudDraftDeviceId,
@@ -2893,12 +2901,7 @@
 	// (chatIdProp 值未变但发生了真实导航,如新对话后点回同一对话)共用此函数,
 	// 保证 token 去重、失败回退、loading 复位等保障逻辑只有一份。
 	const requestChatLoad = (targetChatId: string) => {
-		cloudDraftOpenKey = '';
-		cloudDraftOpenToken = -1;
-		cloudDraftOpenChatId = '';
-		cloudDraftOpenUserId = '';
-		initializedChatToken = -1;
-		initializedChatId = '';
+		resetCloudDraftSession();
 		void cloudDraft?.close?.({ flush: true });
 		lastRequestedChatIdProp = targetChatId;
 		const loadToken = ++activeChatLoadToken;
@@ -3885,12 +3888,7 @@
 
 	onDestroy(() => {
 		chatDestroyed = true;
-		cloudDraftOpenKey = '';
-		cloudDraftOpenToken = -1;
-		cloudDraftOpenChatId = '';
-		cloudDraftOpenUserId = '';
-		initializedChatToken = -1;
-		initializedChatId = '';
+		resetCloudDraftSession();
 		void cloudDraft?.close?.({ flush: true });
 		flushHistoryCommits();
 		activeChatLoadToken++;
@@ -4181,14 +4179,9 @@
 	//////////////////////////
 
 	const initNewChat = async (options: { fresh?: boolean; folderId?: string | null } = {}) => {
-		cloudDraftOpenKey = '';
-		cloudDraftOpenToken = -1;
-		cloudDraftOpenChatId = '';
-		cloudDraftOpenUserId = '';
-		initializedChatToken = -1;
-		initializedChatId = '';
-		void cloudDraft?.close?.({ flush: true });
 		flushHistoryCommits();
+		resetCloudDraftSession();
+		void cloudDraft?.close?.({ flush: true });
 		const fresh = options.fresh ?? false;
 		const inheritNewChatState = !fresh && getNewChatStateInheritanceEnabled();
 		// 作废所有在途的对话加载:在 /c/X 上开新对话时,浅路由不改 chatIdProp(仍为 X),

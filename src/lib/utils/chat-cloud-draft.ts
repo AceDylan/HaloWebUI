@@ -320,12 +320,14 @@ const getErrorStatus = (error: unknown): number | null => {
 };
 
 const NON_RETRYABLE_STATUSES = new Set([400, 401, 403, 413]);
+const sharedKeyWrites = new Map<string, { chain: Promise<void>; pending: number }>();
 
 interface SessionContext {
 	id: number;
 	key: string;
 	loadToken: number;
 	openCompleted: boolean;
+	initialLoadSucceeded: boolean;
 	openReady: Promise<void>;
 	finishOpen: () => void;
 	linkedRow: { id: string; revision: string } | null;
@@ -360,7 +362,6 @@ export const createCloudDraftController = (deps: CloudDraftControllerDeps): Clou
 	let offer: SavedWork | null = null;
 	let saveTimer: unknown = null;
 	let pendingSave: { session: SessionContext; snapshot: CloudDraftSnapshot } | null = null;
-	const keyWrites = new Map<string, { chain: Promise<void>; pending: number }>();
 
 	const setOffer = (next: SavedWork | null) => {
 		if (offer === next) return;
@@ -377,21 +378,21 @@ export const createCloudDraftController = (deps: CloudDraftControllerDeps): Clou
 	};
 
 	const enqueueWrite = (writeKey: string, task: () => Promise<void>): Promise<void> => {
-		const entry = keyWrites.get(writeKey) ?? { chain: Promise.resolve(), pending: 0 };
+		const entry = sharedKeyWrites.get(writeKey) ?? { chain: Promise.resolve(), pending: 0 };
 		entry.pending++;
 		const wrapped = async () => {
 			try {
 				await task();
 			} finally {
 				entry.pending--;
-				if (entry.pending === 0 && keyWrites.get(writeKey) === entry) {
-					keyWrites.delete(writeKey);
+				if (entry.pending === 0 && sharedKeyWrites.get(writeKey) === entry) {
+					sharedKeyWrites.delete(writeKey);
 				}
 			}
 		};
 		const next = entry.chain.then(wrapped, wrapped);
 		entry.chain = next.catch(() => undefined);
-		keyWrites.set(writeKey, entry);
+		sharedKeyWrites.set(writeKey, entry);
 		return next;
 	};
 
@@ -436,6 +437,7 @@ export const createCloudDraftController = (deps: CloudDraftControllerDeps): Clou
 						? await deps.save(targetId, value, expectedRevision, { keepalive: true })
 						: await deps.save(targetId, value, expectedRevision);
 					if (res?.revision) {
+						session.initialLoadSucceeded = true;
 						session.linkedRow = { id: targetId, revision: res.revision };
 						session.lastSavedSignature = sig;
 						session.blockedSignature = null;
@@ -456,6 +458,7 @@ export const createCloudDraftController = (deps: CloudDraftControllerDeps): Clou
 						}
 						if (session.clearRequested) return;
 						if (!remote) {
+							session.initialLoadSucceeded = true;
 							session.linkedRow = null;
 							if (allowRetry) {
 								await attemptSave(null, false);
@@ -465,13 +468,21 @@ export const createCloudDraftController = (deps: CloudDraftControllerDeps): Clou
 						const sameDevice =
 							Boolean(remote.device_id) && remote.device_id === deps.deviceId;
 						if (sameDevice) {
-							session.linkedRow = { id: remote.id, revision: remote.revision };
-							if (allowRetry) {
-								await attemptSave(remote.revision, false);
+							const remoteHasUnseenContent =
+								!session.initialLoadSucceeded &&
+								!deps.isDismissed(targetId, remote.revision) &&
+								(Boolean((remote.text ?? '').trim()) || remoteFileIds(remote).length > 0) &&
+								remoteSignature(remote) !== draftSignature(snapshot.text, ids);
+							if (!remoteHasUnseenContent) {
+								session.linkedRow = { id: remote.id, revision: remote.revision };
+								if (allowRetry) {
+									await attemptSave(remote.revision, false);
+								}
+								return;
 							}
-							return;
 						}
-						// Another device wrote a newer version: keep local text untouched and show banner.
+						// Another device wrote a newer version, or this session never loaded an
+						// existing draft: keep local text untouched and show banner if still active.
 						if (activeSession === session) {
 							clearPendingTimer();
 							setOffer(remote);
@@ -514,6 +525,7 @@ export const createCloudDraftController = (deps: CloudDraftControllerDeps): Clou
 			key,
 			loadToken: 1,
 			openCompleted: false,
+			initialLoadSucceeded: false,
 			openReady,
 			finishOpen: () => {
 				if (!session.openCompleted) {
@@ -532,7 +544,7 @@ export const createCloudDraftController = (deps: CloudDraftControllerDeps): Clou
 		const myLoadToken = session.loadToken;
 
 		try {
-			const inFlight = keyWrites.get(key);
+			const inFlight = sharedKeyWrites.get(key);
 			if (inFlight && inFlight.pending > 0) {
 				await inFlight.chain;
 				if (
@@ -554,6 +566,7 @@ export const createCloudDraftController = (deps: CloudDraftControllerDeps): Clou
 			if (activeSession !== session || session.loadToken !== myLoadToken || session.clearRequested) {
 				return;
 			}
+			session.initialLoadSucceeded = true;
 			if (!remote) return;
 
 			const shouldOffer = shouldOfferRemoteDraft({
@@ -654,6 +667,7 @@ export const createCloudDraftController = (deps: CloudDraftControllerDeps): Clou
 		if (!session) return;
 
 		session.loadToken++;
+		session.initialLoadSucceeded = true;
 		session.finishOpen();
 		session.linkedRow = { id: row.id, revision: row.revision };
 		session.clearRequested = false;
@@ -684,6 +698,7 @@ export const createCloudDraftController = (deps: CloudDraftControllerDeps): Clou
 		if (!session) return;
 
 		session.loadToken++;
+		session.initialLoadSucceeded = true;
 		session.finishOpen();
 		deps.markDismissed(row.id === session.key ? session.key : row.id, row.revision);
 		if (row.id === session.key || row.id === session.linkedRow?.id) {

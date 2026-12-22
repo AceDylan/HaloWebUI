@@ -763,4 +763,140 @@ describe('createCloudDraftController', () => {
 			globalRecord.localStorage = origStorage;
 		}
 	});
+
+	it('offers unseen same-device remote draft instead of overwriting when initial load failed', async () => {
+		const { controller, load, save } = setup();
+		try {
+			const existing = makeSavedWork({
+				id: 'new',
+				revision: 'rev-old',
+				device_id: 'dev-local',
+				origin: '',
+				text: LONG_TEXT + '上次没看完的旧草稿'
+			});
+			load.mockRejectedValueOnce(new Error('network blip')).mockResolvedValueOnce(existing);
+			save.mockRejectedValueOnce({ status: 409 }).mockResolvedValueOnce({ revision: 'rev-new' });
+
+			await controller.open('new', makeSnapshot({ origin: '' }));
+			controller.edit(makeSnapshot({ text: LONG_TEXT + '新输入的内容', origin: '' }));
+			await vi.advanceTimersByTimeAsync(CLOUD_DRAFT_DEBOUNCE_MS);
+
+			expect(save).toHaveBeenCalledTimes(1);
+			expect(controller.getOffer()).toEqual(existing);
+
+			// Once dismissed, subsequent edits overwrite cleanly with remote revision.
+			controller.dismiss(existing);
+			controller.edit(makeSnapshot({ text: LONG_TEXT + '确认覆盖的新内容', origin: '' }));
+			await vi.advanceTimersByTimeAsync(CLOUD_DRAFT_DEBOUNCE_MS);
+			expect(save).toHaveBeenCalledTimes(2);
+			expect(save.mock.calls[1][2]).toBe('rev-old');
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it('does not overwrite an unseen same-device draft when leaving before initial load completes', async () => {
+		const { controller, load, save } = setup();
+		try {
+			const existing = makeSavedWork({
+				id: 'new',
+				revision: 'rev-old',
+				device_id: 'dev-local',
+				origin: '',
+				text: LONG_TEXT + '云端已有草稿'
+			});
+			let resolveInitialLoad!: (row: SavedWork | null) => void;
+			load
+				.mockImplementationOnce(
+					() =>
+						new Promise((resolve) => {
+							resolveInitialLoad = resolve;
+						})
+				)
+				.mockResolvedValueOnce(existing);
+			save.mockRejectedValueOnce({ status: 409 });
+
+			const openPromise = controller.open('new', makeSnapshot({ origin: '' }));
+			controller.edit(makeSnapshot({ text: LONG_TEXT + '加载未完就离开', origin: '' }));
+			await controller.close({ flush: true });
+
+			resolveInitialLoad(existing);
+			await openPromise;
+
+			// Only the single optimistic PUT ran and stopped on 409; no overwrite retry.
+			expect(save).toHaveBeenCalledTimes(1);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it('shares the per-key write queue across separate controller instances', async () => {
+		vi.useFakeTimers();
+		try {
+			const remoteStore = new Map<string, SavedWork>();
+			let revSeq = 0;
+			let resolveFirstPut!: () => void;
+			const firstPutGate = new Promise<void>((resolve) => {
+				resolveFirstPut = resolve;
+			});
+			const dismissed = new Map<string, string>();
+			const load = vi.fn(async (key: string): Promise<SavedWork | null> => remoteStore.get(key) ?? null);
+			const save = vi.fn(
+				async (key: string, value: Partial<SavedWork>, expected: string | null) => {
+					if (save.mock.calls.length === 1) {
+						await firstPutGate;
+					}
+					const current = remoteStore.get(key);
+					if (current && expected !== current.revision) {
+						throw { status: 409 };
+					}
+					const nextRev = `rev-${++revSeq}`;
+					remoteStore.set(
+						key,
+						makeSavedWork({
+							id: key,
+							revision: nextRev,
+							text: value.text ?? '',
+							models: value.models ?? [],
+							dispatch: value.dispatch ?? '',
+							device_id: value.device_id ?? 'dev-local',
+							origin: value.origin ?? ''
+						})
+					);
+					return { revision: nextRev };
+				}
+			);
+			const makeController = () =>
+				createCloudDraftController({
+					deviceId: 'dev-local',
+					load,
+					save,
+					remove: vi.fn(async () => true),
+					isDismissed: (key, rev) => dismissed.get(key) === rev,
+					markDismissed: (key, rev) => {
+						dismissed.set(key, rev);
+					}
+				});
+
+			const controllerA = makeController();
+			const controllerB = makeController();
+
+			await controllerA.open('new', makeSnapshot({ origin: '' }));
+			controllerA.edit(makeSnapshot({ text: LONG_TEXT + '旧页面草稿', origin: '' }));
+			const closeA = controllerA.close({ flush: true });
+
+			// New Chat component instance opens 'new' before old instance's PUT finishes.
+			const openB = controllerB.open('new', makeSnapshot({ origin: '' }));
+			expect(load).toHaveBeenCalledTimes(1);
+
+			resolveFirstPut();
+			await closeA;
+			await openB;
+
+			expect(controllerB.getOffer()?.text).toBe(LONG_TEXT + '旧页面草稿');
+			expect(remoteStore.get('new')?.text).toBe(LONG_TEXT + '旧页面草稿');
+		} finally {
+			vi.useRealTimers();
+		}
+	});
 });

@@ -63,7 +63,7 @@
 	let hits: PaletteChat[] | null = null;
 	const sources = ['chats', 'files', 'work', 'teams', 'hermes', 'bookmarks', 'notes', 'images', 'videos'] as const;
 	const sourceLabel = {
-		files: '文件', work: '项目、模板与草稿', images: '图片', teams: '协作任务',
+		files: '文件', work: '项目、提示词与草稿', images: '图片', teams: '协作任务',
 		chats: '对话', hermes: '其他端会话', videos: '成片', notes: '工作区笔记', bookmarks: '收藏的回复'
 	};
 	type Source = typeof sources[number];
@@ -137,14 +137,29 @@
 			} else if (source === 'work') {
 				const entries = await searchWork(q);
 				if (seq !== searchSeq) return;
-				const labels = { projects: '项目空间', template: '任务模板', chat: '对话草稿' };
+				const canManagePrompts =
+					$user?.role === 'admin' ||
+					Boolean(($user?.permissions?.workspace as { prompts?: boolean } | undefined)?.prompts);
+				const labels: Record<string, string> = {
+					projects: '项目空间',
+					prompt: '提示词',
+					template: '提示词',
+					chat: '未发送草稿'
+				};
 				workspaceHits.work = entries.map(({ kind, id, title }) => ({
 					id: 'work:' + kind + ':' + id,
-					section: '项目、模板与草稿',
+					section: '项目、提示词与草稿',
 					label: title,
-					hint: labels[kind],
-					href: '/workspace/files?tab=' + kind +
-						(kind === 'projects' ? '&folder=' : '&entry=') + encodeURIComponent(id)
+					hint: labels[kind] ?? kind,
+					href:
+						kind === 'prompt'
+							? canManagePrompts
+								? '/workspace/prompts/edit?id=' + encodeURIComponent(id)
+								: '/?usePrompt=' + encodeURIComponent(id)
+							: '/workspace/files?tab=' +
+								kind +
+								(kind === 'projects' ? '&folder=' : '&entry=') +
+								encodeURIComponent(id)
 				}));
 			} else if (source === 'files') {
 				const { items } = await library(q,{limit:'6'});
@@ -341,7 +356,8 @@
 
 	const iconOf = (item: PaletteItem) => {
 		if(item.section==='图片') return 'studio';
-		if(item.section==='项目、模板与草稿' || item.section==='文件') return 'files';
+		if(item.section==='项目、提示词与草稿') return item.id.startsWith('work:prompt:') ? 'prompts' : 'files';
+		if(item.section==='文件') return 'files';
 		if(item.section==='协作任务') return 'teams';
 		if (item.section === '对话') return item.kind === 'discuss' || item.kind === 'discuss_dispatch' ? 'discuss' : 'chat';
 		if (item.section === '成片') return 'video';
@@ -381,7 +397,7 @@
 						if (!event.currentTarget.value.trim()) scope = '';
 					}}
 					class="min-w-0 flex-1 bg-transparent text-[15px] text-gray-900 outline-hidden placeholder:text-gray-400 dark:text-gray-100"
-					placeholder="搜对话、文件、项目、模板、草稿、任务…"
+					placeholder="搜对话、文件、项目、提示词、草稿、任务…"
 					role="combobox"
 					aria-expanded="true"
 					aria-controls="command-palette-list"

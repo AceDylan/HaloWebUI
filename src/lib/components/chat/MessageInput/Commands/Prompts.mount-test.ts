@@ -4,7 +4,16 @@ import { installDominoDom } from '$lib/test-support/domino-dom';
 installDominoDom();
 vi.mock('$app/environment', () => ({ browser: true }));
 vi.mock('$lib/apis/prompts', () => ({
-	getPrompts: vi.fn(async () => [{ command: '/report', name: 'Weekly report', content: '周报' }])
+	getPrompts: vi.fn(async () => [
+		{
+			command: '/report',
+			name: 'Weekly report',
+			content: '周报',
+			data: { dispatch: 'codex', files: ['f1'] },
+			attachments: [{ id: 'f1', name: 'template.md', original: 'template.md', mime: 'text/markdown' }],
+			missing_file_count: 0
+		}
+	])
 }));
 
 const { tick } = await import('svelte');
@@ -55,7 +64,11 @@ describe('"/" menu with Hermes commands', () => {
 		app.select();
 		expect(onSelect).toHaveBeenLastCalledWith({
 			type: 'prompt',
-			data: expect.objectContaining({ command: '/report' })
+			data: expect.objectContaining({
+				command: '/report',
+				data: { dispatch: 'codex', files: ['f1'] },
+				attachments: [expect.objectContaining({ id: 'f1' })]
+			})
 		});
 	});
 

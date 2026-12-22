@@ -50,13 +50,11 @@ it('searches reply text on this branch and reveals the message without including
 const services = vi.hoisted(() => ({
 	kept: vi.fn(async () => [] as string[]),
 	save: vi.fn(),
-	template: vi.fn(),
 	download: vi.fn()
 }));
 vi.mock('$app/navigation', () => ({ beforeNavigate: vi.fn() }));
 vi.mock('$lib/apis/bookmarks', () => ({ getChatBookmarkIds: services.kept }));
 vi.mock('$lib/apis/notes', () => ({ createNewNote: services.save }));
-vi.mock('$lib/apis/personal', () => ({ saveWork: services.template }));
 vi.mock('file-saver', () => ({ default: { saveAs: services.download } }));
 
 it('selects across filters, keeps edits after failure, then saves only reviewed text and a message pointer', async () => {

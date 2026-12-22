@@ -4,27 +4,36 @@ installDominoDom('http://localhost/workspace/files');
 
 const nav = vi.hoisted(() => ({ goto: vi.fn(), beforeNavigate: vi.fn() }));
 vi.mock('$app/navigation', () => nav);
+const pageStore = vi.hoisted(() => ({
+	current: null as { set: (value: { url: URL }) => void } | null
+}));
 vi.mock('$app/stores', async () => {
 	const { writable } = await import('svelte/store');
-	return { page: writable({ url: new URL('http://localhost/workspace/files?item=f1&q=photo') }) };
+	pageStore.current = writable({ url: new URL('http://localhost/workspace/files?item=f1&q=photo') });
+	return { page: pageStore.current };
 });
 vi.mock('$lib/apis/personal', async (read) => ({
 	...(await read<typeof import('$lib/apis/personal')>()),
 	saveWork: work.save,
 	personal: work.patch,
+	resolveLegacyTemplate: work.resolveLegacy,
 	saved: async (kind: string) =>
-		kind === 'template'
+		kind === 'chat'
 			? [
 					{
-						id: 'tpl',
+						id: 'draft-1',
 						revision: 'r1',
-						title: '模板',
+						title: '周报草稿',
 						text: '周报',
 						files: [],
 						attachments: [],
 						origin: 'old-chat',
 						at: 10,
-						models: ['model']
+						models: ['model'],
+						dispatch: '',
+						directory: '',
+						delivery: '',
+						device: '电脑'
 					}
 				]
 			: [],
@@ -89,7 +98,8 @@ it('opens a search hit and hands an attachment to the same account without sendi
 const work = vi.hoisted(() => ({
 	save: vi.fn(),
 	patch: vi.fn(),
-	upload: vi.fn()
+	upload: vi.fn(),
+	resolveLegacy: vi.fn(async () => ({ prompt_id: 'prompt-migrated' }))
 }));
 vi.mock('$lib/utils/reliable-upload', () => ({
 	uploadFileReliably: work.upload,
@@ -169,7 +179,7 @@ it('retains edited text and the base revision on conflict, and can save an indep
 	const target = document.createElement('div');
 	const app = new Shelf({
 		target,
-		props: { standalone: true, category: 'template', entry: 'tpl' }
+		props: { standalone: true, category: 'chat', entry: 'draft-1' }
 	});
 	work.save
 		.mockRejectedValueOnce({ status: 409, detail: '另一台设备已更改' })
@@ -185,36 +195,44 @@ it('retains edited text and the base revision on conflict, and can save an indep
 		await vi.waitFor(() => expect(target.textContent).toContain('另一台设备已更改'));
 		expect(input.value).toBe('新版周报');
 		expect(work.save).toHaveBeenCalledWith(
-			'template',
-			'tpl',
+			'chat',
+			'draft-1',
 			expect.objectContaining({ text: '新版周报', models: ['model'] }),
 			'r1'
 		);
 		button(target, '另存一份').click();
 		await vi.waitFor(() => expect(work.save).toHaveBeenCalledTimes(2));
-		expect(work.save.mock.calls[1][1]).not.toBe('tpl');
+		expect(work.save.mock.calls[1][1]).not.toBe('draft-1');
 		expect(work.save.mock.calls[1][3]).toBeNull();
 	} finally {
 		app.$destroy();
 	}
 });
 
-it('uses a template in the current conversation without navigating or sending', async () => {
-	const Shelf = (await import('./WorkShelf.svelte')).default;
-	const target = document.createElement('div');
-	const restore = vi.fn();
+it('redirects legacy ?tab=template links to prompts for managers and back to files for members', async () => {
+	const { user } = await import('$lib/stores');
+	const Files = (await import('../../../routes/(app)/workspace/files/+page.svelte')).default;
 	nav.goto.mockClear();
-	const app = new Shelf({ target, props: { origin: 'other-chat', restore } });
+	pageStore.current.set({ url: new URL('http://localhost/workspace/files?tab=template&entry=old-1') });
+	user.set({ id: 'owner', role: 'admin' } as Parameters<typeof user.set>[0]);
+	const target = document.createElement('div');
+	document.body.appendChild(target);
+	const app = new Files({ target });
 	try {
-		button(target, '草稿与模板').click();
-		await vi.waitFor(() => expect(button(target, '使用模板')?.disabled).toBe(false));
-		button(target, '使用模板').click();
-		await vi.waitFor(() => expect(button(target, '带入')).toBeTruthy());
-		button(target, '带入').click();
-		expect(restore).toHaveBeenCalledWith(expect.objectContaining({ id: 'tpl' }));
-		expect(nav.goto).not.toHaveBeenCalled();
+		await vi.waitFor(() =>
+			expect(nav.goto).toHaveBeenCalledWith('/workspace/prompts/edit?id=prompt-migrated', {
+				replaceState: true
+			})
+		);
+		nav.goto.mockClear();
+		user.set({ id: 'member', role: 'user', permissions: {} } as Parameters<typeof user.set>[0]);
+		await vi.waitFor(() =>
+			expect(nav.goto).toHaveBeenCalledWith('/workspace/files?tab=files', { replaceState: true })
+		);
 	} finally {
 		app.$destroy();
+		target.remove();
+		pageStore.current.set({ url: new URL('http://localhost/workspace/files?item=f1&q=photo') });
 	}
 });
 
@@ -256,11 +274,11 @@ it('collects files across queries, removes individual picks and clears them when
 	}
 });
 
-it('adds files from different searches to a new template, prevents duplicates and saves ids only', async () => {
+it('adds files from different searches to a chat draft, prevents duplicates and saves ids only', async () => {
 	const Editor = (await import('./WorkEditor.svelte')).default;
 	const target = document.createElement('div');
 	const close = vi.fn();
-	const app = new Editor({ target, props: { category: 'template', row: null, close } });
+	const app = new Editor({ target, props: { row: null, close } });
 	work.save.mockClear();
 	try {
 		const title = target.querySelector('input')!;
@@ -282,6 +300,7 @@ it('adds files from different searches to a new template, prevents duplicates an
 		await vi.waitFor(() => expect(target.textContent).toContain('2 / 8 个附件'));
 		button(target, '保存').click();
 		await vi.waitFor(() => expect(close).toHaveBeenCalledWith(true));
+		expect(work.save.mock.calls[0][0]).toBe('chat');
 		expect(work.save.mock.calls[0][2].files).toEqual(['f1', 'f2']);
 	} finally {
 		app.$destroy();

@@ -67,6 +67,8 @@ const fixture = (overrides: Record<string, any> = {}) => {
 		settings: { set: vi.fn() },
 		applyUserSettingsSnapshot: vi.fn(),
 		takeChatImageHandoff: vi.fn(),
+		cloudDraftOpenKey: '',
+		cloudDraft: { close: vi.fn(), clear: vi.fn(), flush: vi.fn() },
 		...overrides
 	};
 	state.chatId = {
@@ -298,5 +300,27 @@ describe('opening a chat from another mode', () => {
 		const { state, build } = fixture({ chatIdProp: '', $page: { url } });
 		await build('initializeFreshChat')(url.toString());
 		expect(state.initNewChat).toHaveBeenCalledWith({ fresh: true });
+	});
+
+	it('closes and flushes cloud draft without clearing it when switching chats or opening a new chat', async () => {
+		const { state, build } = fixture({
+			prompt: '未发送的长草稿',
+			cloudDraftOpenKey: '0:old:u1',
+			sessionStorage: { getItem: () => null, removeItem: vi.fn(), setItem: vi.fn() }
+		});
+		state.getChatById.mockResolvedValue({
+			id: 'target',
+			chat: { title: 'Existing', models: ['model'], history }
+		});
+		state.loadChat = build('loadChat');
+		build('requestChatLoad')('target');
+		expect(state.cloudDraft.close).toHaveBeenCalledWith({ flush: true });
+		expect(state.cloudDraft.clear).not.toHaveBeenCalled();
+
+		state.cloudDraft.close.mockClear();
+		state.cloudDraft.clear.mockClear();
+		await build('initNewChat')({ fresh: true });
+		expect(state.cloudDraft.close).toHaveBeenCalledWith({ flush: true });
+		expect(state.cloudDraft.clear).not.toHaveBeenCalled();
 	});
 });

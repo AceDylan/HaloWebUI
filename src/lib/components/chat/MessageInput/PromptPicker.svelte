@@ -11,7 +11,8 @@
 		sortImageTemplates,
 		type ImageTemplate
 	} from '$lib/utils/image-templates';
-	import { getPrompts } from '$lib/apis/prompts';
+	import { getPrompts, type PromptAttachment } from '$lib/apis/prompts';
+	import { dispatchLabel } from '$lib/utils/hermes';
 	import { saveUserSettingsPatch } from '$lib/utils/user-settings';
 	import { chatPromptKey, orderPrompts, movePrompt } from '$lib/utils/prompt-order';
 	import {
@@ -25,8 +26,22 @@
 	import XMark from '$lib/components/icons/XMark.svelte';
 
 	const i18n = getContext<Readable<I18n>>('i18n');
+	type PromptExtras = {
+		attachments?: PromptAttachment[];
+		missingFileCount?: number;
+		dispatch?: string;
+	};
+
 	const dispatch = createEventDispatcher<{
-		select: { id?: string; name: string; content: string; config?: ImageTemplate['config'] };
+		select: {
+			id?: string;
+			name: string;
+			content: string;
+			config?: ImageTemplate['config'];
+			attachments?: PromptAttachment[];
+			missingFileCount?: number;
+			dispatch?: string;
+		};
 	}>();
 	export let imageMode = false;
 	// The image studio hides the "manage" link: it is already on that page.
@@ -75,6 +90,25 @@
 
 	$: title = imageMode ? 'Image prompts' : 'Prompts';
 	$: orderKey = imageMode ? 'imagePromptOrder' : 'chatPromptOrder';
+	$: chatPromptExtras = new Map<string, PromptExtras>(
+		imageMode
+			? []
+			: ($prompts ?? [])
+					.filter((prompt) => prompt.is_active !== false)
+					.map((prompt) => {
+						const extraDispatch =
+							typeof prompt.data?.dispatch === 'string' ? prompt.data.dispatch.trim() : '';
+						return [
+							chatPromptKey(prompt),
+							{
+								attachments: Array.isArray(prompt.attachments) ? prompt.attachments : [],
+								missingFileCount: Number(prompt.missing_file_count ?? 0) || 0,
+								dispatch: extraDispatch
+							}
+						];
+					})
+	);
+
 	// Adapt workspace prompts to the existing template search/display contract.
 	// Preserve original content and legacy title/command fields for insertion.
 	$: sourceTemplates = imageMode
@@ -155,12 +189,33 @@
 		open = false;
 		// Release the dialog's focus trap before MessageInput focuses the editor.
 		await tick();
-		// An image template also carries its generation settings (size, quality …) for the panel.
+		if (imageMode) {
+			// An image template also carries its generation settings (size, quality …) for the panel.
+			dispatch('select', {
+				id: template.id,
+				name: template.name,
+				content: template.config.prompt ?? '',
+				config: template.config
+			});
+			return;
+		}
+		const extras = chatPromptExtras.get(template.id);
+		const hasAttachments = Boolean(extras?.attachments?.length);
+		const hasMissing = Boolean(extras?.missingFileCount && extras.missingFileCount > 0);
+		const hasDispatch = Boolean(extras?.dispatch);
+		if (!hasAttachments && !hasMissing && !hasDispatch) {
+			dispatch('select', {
+				name: template.name,
+				content: template.config.prompt ?? ''
+			});
+			return;
+		}
 		dispatch('select', {
-			id: imageMode ? template.id : undefined,
 			name: template.name,
 			content: template.config.prompt ?? '',
-			config: imageMode ? template.config : undefined
+			...(hasAttachments ? { attachments: extras!.attachments } : {}),
+			...(hasMissing ? { missingFileCount: extras!.missingFileCount } : {}),
+			...(hasDispatch ? { dispatch: extras!.dispatch } : {})
 		});
 	};
 </script>
@@ -322,6 +377,7 @@
 					</p>
 				{:else}
 					{#each matches as template, index (template.id)}
+						{@const extras = imageMode ? null : (chatPromptExtras.get(template.id) ?? null)}
 						<div class="rounded-xl" data-prompt-id={template.id}>
 							<button
 								type="button"
@@ -337,6 +393,25 @@
 								{#if template.tags?.length}
 									<span class="mt-1 block text-xs text-primary-600 dark:text-primary-300">
 										{template.tags.join(' · ')}
+									</span>
+								{/if}
+								{#if extras && ((extras.attachments?.length ?? 0) > 0 || (extras.missingFileCount ?? 0) > 0 || extras.dispatch)}
+									<span class="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-gray-500 dark:text-gray-400">
+										{#if (extras.attachments?.length ?? 0) > 0}
+											<span class="rounded-full bg-gray-100 px-1.5 py-0.5 dark:bg-gray-800">
+												📎 {extras.attachments?.length} 个附件
+											</span>
+										{/if}
+										{#if (extras.missingFileCount ?? 0) > 0}
+											<span class="rounded-full bg-amber-100/80 px-1.5 py-0.5 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300">
+												{extras.missingFileCount} 个附件失效
+											</span>
+										{/if}
+										{#if extras.dispatch}
+											<span class="rounded-full bg-sky-100/80 px-1.5 py-0.5 text-sky-700 dark:bg-sky-950/60 dark:text-sky-300">
+												执行器：{extras.dispatch === 'hermes' ? 'Hermes 自己' : dispatchLabel(extras.dispatch)}
+											</span>
+										{/if}
 									</span>
 								{/if}
 								<span

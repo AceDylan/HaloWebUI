@@ -65,6 +65,7 @@ function fixture() {
 		history: { messages: {} as Record<string, unknown>, currentId: null },
 		document: { getElementById: () => null },
 		sendPrompt: vi.fn(),
+		cloudDraft: { clear: vi.fn(), close: vi.fn(), flush: vi.fn() },
 		toast: { info: vi.fn(), warning: vi.fn(), error: vi.fn() },
 		$i18n: { t: (msg: string) => msg }
 	};
@@ -153,5 +154,23 @@ describe('composer submission owns the draft it observed', () => {
 		expect(s.sendPrompt).toHaveBeenCalledTimes(1);
 		expect(s.prompt).toBe('first');
 		expect(s.files).toEqual([b]);
+	});
+
+	it('clears the cloud draft after consuming an emptied composer, but not when user typed a replacement draft', async () => {
+		const { s: clean } = fixture();
+		clean.files = [];
+		await clean.submitPrompt('first');
+		expect(clean.prompt).toBe('');
+		expect(clean.cloudDraft.clear).toHaveBeenCalledTimes(1);
+
+		const { s, a, poll } = fixture();
+		const sent = s.submitPrompt('first');
+		s.prompt = 'new draft while uploading';
+		s.composerTextRevision++;
+		a.status = 'uploaded';
+		poll();
+		await sent;
+		expect(s.prompt).toBe('new draft while uploading');
+		expect(s.cloudDraft.clear).not.toHaveBeenCalled();
 	});
 });

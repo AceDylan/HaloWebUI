@@ -72,6 +72,7 @@
 							onSelect={async (event) => {
 								const { type, data } = event;
 								if (type === 'prompt') {
+									dispatch('select', { type: 'prompt', data });
 									await insertTextHandler(data.content);
 								}
 							}}

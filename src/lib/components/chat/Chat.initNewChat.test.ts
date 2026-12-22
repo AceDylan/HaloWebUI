@@ -133,6 +133,8 @@ const page = (href: string, overrides: Record<string, any> = {}) => {
 		params: {},
 		selectedToolIds: [],
 		selectedSkillIds: [],
+		cloudDraftOpenKey: '',
+		cloudDraft: { close: vi.fn(), clear: vi.fn(), flush: vi.fn() },
 		...overrides
 	};
 	Object.defineProperty(store, '$chatId', { get: () => chatId.value });

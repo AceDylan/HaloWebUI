@@ -5,12 +5,18 @@
 	import ModePicker from './MessageInput/ModePicker.svelte';
 	import {
 		EMPTY_HERMES_RUN_OPTIONS,
+		dispatchForModel,
 		dispatchLabel,
 		hermesQuickReplies,
 		isModeDispatch,
+		normalizeHermesRunOptions,
 		type HermesContinuation,
 		type HermesRunOptions as HermesRunOptionsValue
 	} from '$lib/utils/hermes';
+	import type { SavedWork } from '$lib/apis/personal';
+	import type { PromptAttachment, PromptRecord } from '$lib/apis/prompts';
+	import { restoreFilesFromSaved } from '$lib/utils/chat-cloud-draft';
+	import CloudDraftBanner from './CloudDraftBanner.svelte';
 	import type { Writable } from 'svelte/store';
 	import { toast } from 'svelte-sonner';
 	import { v4 as uuidv4 } from 'uuid';
@@ -131,6 +137,13 @@
 	export let hermesOptions: HermesRunOptionsValue = { ...EMPTY_HERMES_RUN_OPTIONS };
 	/** Why no 方式 can be picked now (Chat.svelte: temporary chat, models side by side). */
 	export let modeBlockedReason = '';
+	export let cloudDraft: SavedWork | null = null;
+	export let cloudDraftDeviceId = '';
+	export let cloudDraftHasLocal = false;
+	export let onApplyCloudDraft: ((row: SavedWork) => void) | null = null;
+	export let onDismissCloudDraft: ((row: SavedWork) => void) | null = null;
+	export let promptToInsert: { nonce: number; prompt: PromptRecord } | null = null;
+	export let onPromptInserted: (() => void) | null = null;
 	// The run whose report ends the chat: "直接" goes back to it ("接着上次").
 	export let hermesContinuation: HermesContinuation | null = null;
 	// A hermes run that has been going for a while is expensive to lose: the
@@ -665,6 +678,91 @@
 		chatInputElement?.replaceCommandWithText?.(text);
 	};
 
+	const applyPromptExtras = (meta?: {
+		attachments?: PromptAttachment[];
+		missingFileCount?: number;
+		dispatch?: string;
+	}) => {
+		if (!meta) return;
+		if (Array.isArray(meta.attachments) && meta.attachments.length > 0) {
+			const existingIds = new Set(files.map((f) => f?.id).filter(Boolean));
+			const restored = restoreFilesFromSaved(meta.attachments).filter(
+				(item) => !existingIds.has(item.id)
+			);
+			if (restored.length > 0) {
+				files = [...files, ...restored];
+			}
+		}
+		if ((meta.missingFileCount ?? 0) > 0) {
+			toast.warning(`有 ${meta.missingFileCount} 个预设附件已失效，已跳过并保留其余内容`);
+		}
+		const rawDispatch = String(meta.dispatch ?? '').trim();
+		if (rawDispatch) {
+			const normalized = normalizeHermesRunOptions({ dispatch: rawDispatch }).dispatch;
+			const usable = normalized ? dispatchForModel(normalized, showHermesOptions) : '';
+			if (usable) {
+				hermesOptions = { ...hermesOptions, dispatch: usable };
+			} else {
+				const label = rawDispatch === 'hermes' ? 'Hermes 自己' : dispatchLabel(rawDispatch);
+				toast.info(`当前模型不支持预设执行方式「${label}」，已保留当前方式`);
+			}
+		}
+	};
+
+	const focusAfterPromptInsert = async () => {
+		await tick();
+		const chatInput = document.getElementById('chat-input');
+		if (chatInput instanceof HTMLTextAreaElement) {
+			// bind:value fires no input event, so size the box and park the
+			// caret after the inserted command here.
+			chatInput.style.height = '';
+			chatInput.style.height = Math.min(chatInput.scrollHeight, 320) + 'px';
+			const end = chatInput.value.length;
+			chatInput.setSelectionRange(end, end);
+			chatInput.scrollTop = chatInput.scrollHeight;
+		}
+		chatInput?.focus();
+	};
+
+	const insertChatPromptItem = async (item: {
+		content?: string;
+		attachments?: PromptAttachment[];
+		missingFileCount?: number;
+		dispatch?: string;
+	}) => {
+		let body = item?.content ?? '';
+		if (body.includes('{{')) {
+			body = await textVariableHandler(body);
+		}
+		prompt = insertPromptBody(prompt, body);
+		applyPromptExtras({
+			attachments: item?.attachments,
+			missingFileCount: item?.missingFileCount,
+			dispatch: item?.dispatch
+		});
+		await focusAfterPromptInsert();
+		if (body.includes('{{')) {
+			await inputVariableHandler(body);
+		}
+	};
+
+	let lastPromptInsertNonce = 0;
+	$: if (promptToInsert && promptToInsert.nonce !== lastPromptInsertNonce) {
+		lastPromptInsertNonce = promptToInsert.nonce;
+		const item = promptToInsert.prompt;
+		onPromptInserted?.();
+		if (item) {
+			const extraDispatch =
+				typeof item.data?.dispatch === 'string' ? item.data.dispatch : undefined;
+			void insertChatPromptItem({
+				content: item.content ?? '',
+				attachments: item.attachments,
+				missingFileCount: item.missing_file_count,
+				dispatch: extraDispatch
+			});
+		}
+	}
+
 	const insertTextAtCursor = async (text: string) => {
 		const chatInput = document.getElementById('chat-input');
 		if (!chatInput) {
@@ -1130,6 +1228,17 @@
 
 					if (type === 'model') {
 						atSelectedModel = data;
+					} else if (
+						type === 'prompt' &&
+						data &&
+						!data.isHermesCommand &&
+						!data.isDefaultSuggestion
+					) {
+						applyPromptExtras({
+							attachments: data.attachments,
+							missingFileCount: data.missing_file_count,
+							dispatch: data.data?.dispatch
+						});
 					}
 
 					document.getElementById('chat-input')?.focus();
@@ -1309,6 +1418,17 @@
 
 								if (data?.type === 'model') {
 									atSelectedModel = data.data;
+								} else if (
+									data?.type === 'prompt' &&
+									data.data &&
+									!data.data.isHermesCommand &&
+									!data.data.isDefaultSuggestion
+								) {
+									applyPromptExtras({
+										attachments: data.data.attachments,
+										missingFileCount: data.data.missing_file_count,
+										dispatch: data.data.data?.dispatch
+									});
 								}
 
 								document.getElementById('chat-input')?.focus();
@@ -1325,6 +1445,17 @@
 					? 'max-w-full'
 					: 'max-w-5xl'} px-2.5 sm:pl-[calc(2rem+54px)] sm:pr-9 mx-auto inset-x-0"
 			>
+				{#if cloudDraft}
+					<div class="mb-2">
+						<CloudDraftBanner
+							draft={cloudDraft}
+							deviceId={cloudDraftDeviceId}
+							hasLocalContent={cloudDraftHasLocal}
+							onApply={(row) => onApplyCloudDraft?.(row)}
+							onDismiss={(row) => onDismissCloudDraft?.(row)}
+						/>
+					</div>
+				{/if}
 				<div class="">
 					<input
 						bind:this={filesInputElement}
@@ -2081,20 +2212,18 @@
 												hermes={showHermesOptions}
 												on:select={async (e) => {
 													const chip = e.detail;
-													prompt = insertPromptBody(prompt, chip?.content ?? '');
-													if (chip?.config) pendingImageTemplateConfig = chip.config;
-													await tick();
-													const chatInput = document.getElementById('chat-input');
-													if (chatInput instanceof HTMLTextAreaElement) {
-														// bind:value fires no input event, so size the box and park the
-														// caret after the inserted command here.
-														chatInput.style.height = '';
-														chatInput.style.height = Math.min(chatInput.scrollHeight, 320) + 'px';
-														const end = chatInput.value.length;
-														chatInput.setSelectionRange(end, end);
-														chatInput.scrollTop = chatInput.scrollHeight;
+													if (chip?.config) {
+														prompt = insertPromptBody(prompt, chip?.content ?? '');
+														pendingImageTemplateConfig = chip.config;
+														await focusAfterPromptInsert();
+													} else {
+														await insertChatPromptItem({
+															content: chip?.content ?? '',
+															attachments: chip?.attachments,
+															missingFileCount: chip?.missingFileCount,
+															dispatch: chip?.dispatch
+														});
 													}
-													chatInput?.focus();
 												}}
 											/>
 

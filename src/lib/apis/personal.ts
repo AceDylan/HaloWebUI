@@ -4,6 +4,10 @@ import type { HandoffFile } from '$lib/utils/handoff';
 
 export type WorkKind = 'chat' | 'template' | 'project' | 'video' | 'studio' | 'teams';
 export const saved = (kind: WorkKind) => personal<SavedWork[]>('saved/' + kind);
+export const savedEntry = (kind: WorkKind, key: string) =>
+	personal<SavedWork | null>('saved/' + kind + '/' + encodeURIComponent(key));
+export const resolveLegacyTemplate = (legacyId: string) =>
+	personal<{ prompt_id: string | null }>('legacy-template/' + encodeURIComponent(legacyId));
 export const saveWork = (
 	kind: WorkKind,
 	key: string,
@@ -55,6 +59,8 @@ export type SavedWork = {
 	directory: string;
 	delivery: string;
 	device: string;
+	device_id?: string;
+	auto?: boolean;
 	at: number;
 };
 export const asAttachment = (f: PersonalFile): HandoffFile => ({
@@ -77,6 +83,6 @@ export const personal = async <T>(path: string, method = 'GET', body?: unknown) 
 export const library = (q: string, params: Record<string, string> = {}) =>
 	personal<Library>('files?' + new URLSearchParams({ q, ...params }));
 
-export type WorkHit = { kind: 'projects' | 'template' | 'chat'; id: string; title: string };
+export type WorkHit = { kind: 'projects' | 'prompt' | 'template' | 'chat'; id: string; title: string };
 export const searchWork = (q: string) =>
 	personal<WorkHit[]>('search?' + new URLSearchParams({ q }));

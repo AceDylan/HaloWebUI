@@ -42,6 +42,8 @@
 	import { listLibrary } from '$lib/apis/assistant-library';
 	import { translateWithDefault } from '$lib/i18n';
 	import { EMPTY_HERMES_RUN_OPTIONS, type HermesRunOptions } from '$lib/utils/hermes';
+	import type { SavedWork } from '$lib/apis/personal';
+	import type { PromptRecord } from '$lib/apis/prompts';
 
 	import Suggestions from './Suggestions.svelte';
 	import ModelIcon from '$lib/components/common/ModelIcon.svelte';
@@ -120,6 +122,13 @@
 	export let showHermesOptions = false;
 	export let hermesOptions: HermesRunOptions = { ...EMPTY_HERMES_RUN_OPTIONS };
 	export let modeBlockedReason = '';
+	export let cloudDraft: SavedWork | null = null;
+	export let cloudDraftDeviceId = '';
+	export let cloudDraftHasLocal = false;
+	export let onApplyCloudDraft: ((row: SavedWork) => void) | null = null;
+	export let onDismissCloudDraft: ((row: SavedWork) => void) | null = null;
+	export let promptToInsert: { nonce: number; prompt: PromptRecord } | null = null;
+	export let onPromptInserted: (() => void) | null = null;
 
 	export let toolServers = [];
 
@@ -505,6 +514,13 @@
 					{showHermesOptions}
 					bind:hermesOptions
 					{modeBlockedReason}
+					{cloudDraft}
+					{cloudDraftDeviceId}
+					{cloudDraftHasLocal}
+					{onApplyCloudDraft}
+					{onDismissCloudDraft}
+					{promptToInsert}
+					{onPromptInserted}
 					{onChange}
 					{onDeactivateAssistant}
 					{onActivateAssistant}

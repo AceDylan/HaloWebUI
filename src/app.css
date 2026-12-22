@@ -461,7 +461,7 @@ body {
 	opacity: 0.5;
 }
 
-/* Dense panels (我的文件、项目空间、草稿与模板、对话目录、摘录): the secondary button's surface at a
+/* Dense panels (我的文件、项目空间、未发送草稿、对话目录、摘录): the secondary button's surface at a
    36px touch height; aria-pressed / aria-current marks the choice in the accent colour. */
 .workspace-chip {
 	@apply inline-flex min-h-9 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-[var(--surface-border-strong)] bg-[var(--surface-overlay)] px-3 py-1.5 text-xs font-medium text-gray-700 transition

@@ -119,7 +119,7 @@ export const libraryDestinations = (
 			key: 'prompts',
 			href: '/workspace/prompts',
 			label: '提示词',
-			title: '提示词：输入框里用 / 调出的常用提示词',
+			title: '提示词：常用提示词、可带预设附件和执行方式，用 / 或底部按钮调出',
 			match: ['/workspace/prompts'],
 			show: admin || perms.prompts
 		},
@@ -132,7 +132,7 @@ export const libraryDestinations = (
 			// members: their own 协作定时, so only where 协作 itself is open to them
 			show: admin || (!!config?.features?.enable_agent_teams && canUseHermes(config, user, models))
 		},
-		{ key:'files', href:'/workspace/files', label:'文件', title:'文件：我的文件、项目与常用模板', match:['/workspace/files'], show:true }
+		{ key:'files', href:'/workspace/files', label:'文件', title:'文件：我的文件、项目与未发送草稿', match:['/workspace/files'], show:true }
 	]);
 };
 

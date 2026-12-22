@@ -12,6 +12,7 @@
 		personal,
 		library,
 		asAttachment,
+		resolveLegacyTemplate,
 		type PersonalFile,
 		type Library
 	} from '$lib/apis/personal';
@@ -50,9 +51,44 @@
 		sequence = 0;
 	let timer: ReturnType<typeof setTimeout>;
 	$: section = $page.url.searchParams.get('tab') || '';
-	$: tab = ['projects', 'chat', 'template'].includes(section) ? section : 'files';
+	$: tab = ['projects', 'chat'].includes(section) ? section : 'files';
 	$: entry = $page.url.searchParams.get('entry') || '';
 	$: folder = $page.url.searchParams.get('folder') || '';
+	$: canManagePrompts =
+		$user?.role === 'admin' ||
+		Boolean(($user?.permissions?.workspace as { prompts?: boolean } | undefined)?.prompts);
+	let lastLegacyRedirectKey = '';
+	let legacyRedirectSeq = 0;
+	async function redirectLegacyTemplate(ownerId: string, legacyEntry: string, allowManage: boolean) {
+		const seq = ++legacyRedirectSeq;
+		if (!allowManage) {
+			toast.info('任务模板已并入「提示词」，可在聊天输入框点「提示词」使用');
+			await goto('/workspace/files?tab=files', { replaceState: true });
+			return;
+		}
+		if (legacyEntry) {
+			const resolved = await resolveLegacyTemplate(legacyEntry).catch(() => null);
+			if (seq !== legacyRedirectSeq || $user?.id !== ownerId) return;
+			if (resolved?.prompt_id) {
+				await goto('/workspace/prompts/edit?id=' + encodeURIComponent(resolved.prompt_id), {
+					replaceState: true
+				});
+				return;
+			}
+		}
+		if (seq === legacyRedirectSeq && $user?.id === ownerId) {
+			await goto('/workspace/prompts', { replaceState: true });
+		}
+	}
+	$: if (section === 'template' && $user?.id) {
+		const key = `${$user.id}:${entry}`;
+		if (key !== lastLegacyRedirectKey) {
+			lastLegacyRedirectKey = key;
+			void redirectLegacyTemplate($user.id, entry, canManagePrompts);
+		}
+	} else {
+		lastLegacyRedirectKey = '';
+	}
 	$: picked = selected.map((f) => f.id);
 	$: outside = selected.length - result.items.filter((f) => picked.includes(f.id)).length;
 	$: remaining = result.items.filter((f) => !picked.includes(f.id)).length;
@@ -120,14 +156,15 @@
 		lastRoute = owner ? route : '';
 		missing = false;
 		error = '';
-		pending = !!owner && tab === 'files';
+		pending = !!owner && tab === 'files' && section !== 'template';
 		sequence++;
 		clearTimeout(timer);
 		preview = null;
 		if (owner !== selectionOwner || tab !== 'files') selected = [];
 		selectionOwner = owner;
 		result = { items: [], bytes: 0, total: 0 };
-		if (tab === 'files' && owner) timer = setTimeout(() => load(false, focus), 200);
+		if (tab === 'files' && section !== 'template' && owner)
+			timer = setTimeout(() => load(false, focus), 200);
 	}
 	$: {
 		// Changing any of these invalidates pagination and the pending preview.
@@ -136,6 +173,7 @@
 	}
 	onDestroy(() => {
 		sequence++;
+		legacyRedirectSeq++;
 		clearTimeout(timer);
 	});
 	async function label(ids: string[], patch: { name?: string; favorite?: boolean }) {
@@ -200,7 +238,7 @@
 			<div class="min-w-0 max-w-3xl">
 				<h1 class="halo-page-title">我的文件与项目</h1>
 				<p class="halo-page-desc">
-					上传的资料、AI 生成的作品、项目设置、任务模板和对话草稿都在这里。
+					上传的资料、AI 生成的作品、项目设置和未发送草稿都在这里。
 				</p>
 			</div>
 		</header>
@@ -208,7 +246,7 @@
 			class="halo-seg halo-seg-tabs inline-flex max-w-full flex-wrap items-center"
 			aria-label="文件与项目"
 		>
-			{#each [['files', '我的文件'], ['projects', '项目空间'], ['template', '任务模板'], ['chat', '对话草稿']] as t}
+			{#each [['files', '我的文件'], ['projects', '项目空间'], ['chat', '未发送草稿']] as t}
 				<a
 					class="flex min-w-0 items-center"
 					data-active={tab === t[0] ? '' : undefined}
@@ -217,14 +255,12 @@
 				>
 			{/each}
 		</nav>
-		{#if tab === 'projects'}
+		{#if section === 'template'}
+			<p role="status">正在前往提示词…</p>
+		{:else if tab === 'projects'}
 			{#key folder}<ProjectSpace />{/key}
-		{:else if tab === 'template' || tab === 'chat'}
-			{#key tab + ':' + entry}<WorkShelf
-					{entry}
-					category={tab === 'template' ? 'template' : 'chat'}
-					standalone
-				/>{/key}
+		{:else if tab === 'chat'}
+			{#key 'chat:' + entry}<WorkShelf {entry} category="chat" standalone />{/key}
 		{:else}
 			<div class="flex flex-wrap gap-2 items-center">
 				<input

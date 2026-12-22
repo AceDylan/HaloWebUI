@@ -73,6 +73,7 @@ function fixture() {
 		HermesSteerError,
 		steerHermesRun: vi.fn(() => receipt),
 		commitHistoryMessage: vi.fn(),
+		cloudDraft: { clear: vi.fn(), close: vi.fn(), flush: vi.fn() },
 		history: { messages, currentId: 'a' },
 		prompt: 'guide',
 		files: [] as Attachment[],
@@ -112,6 +113,7 @@ describe('running Hermes guidance receipts', () => {
 		expect(s.prompt).toBe('');
 		expect(s.files).toBe(failed);
 		expect(s.toast.success).toHaveBeenCalledTimes(1);
+		expect(s.cloudDraft.clear).toHaveBeenCalledTimes(1);
 	});
 
 	it.each([

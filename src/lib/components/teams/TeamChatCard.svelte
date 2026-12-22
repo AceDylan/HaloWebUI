@@ -23,9 +23,11 @@
 	import StatusChip from './StatusChip.svelte';
 	import TeamChatActions from './TeamChatActions.svelte';
 	import TeamAvatar from './TeamAvatar.svelte';
+	import QuotaDecision from './QuotaDecision.svelte';
 	import TeamResultBar from './TeamResultBar.svelte';
 	import { liveStates, PHASE_LABEL, workflowBadgeClass, workflowLabel } from './model';
 	import { tookText } from './deck/listing';
+	import { waitingOn } from './quota';
 	import CrewStack from './deck/CrewStack.svelte';
 	import PipelineStrip from './deck/PipelineStrip.svelte';
 	import EngineMark from './deck/EngineMark.svelte';
@@ -135,10 +137,13 @@
 		acceptance?.status === 'ready' &&
 		acceptance?.verdict !== 'unmet' &&
 		Date.now() / 1000 - Number(acceptance?.at ?? 0) < 45;
+	// 额度受限: tasks (or the release) that stopped on a spent quota and wait for your choice
+	$: quotaHolds = live?.team?.quota_holds ?? [];
 	$: settled =
 		gone ||
 		(!deployRunning &&
 			!autoDeployPending &&
+			!quotaHolds.length &&
 			(SETTLED.has(key) || (team?.status === 'running' && team.phase === 'stopped')));
 	$: shellMoving = (!settled || deployRunning) && key !== 'approval' && key !== 'paused';
 	$: hasActions =
@@ -191,7 +196,10 @@
 		: [];
 	// who is at work now, on what (the run's model (effort), or what the step is set to) — and how
 	// it got there when its runner changed; a step stopped for a runner is on the actions below
-	$: working = liveTasks.filter((t) => ['running', 'review', 'quota_wait'].includes(t.sub_status) && !needsRunner(t));
+	$: working = liveTasks.filter(
+		(t) => (['running', 'review'].includes(t.sub_status) || (t.sub_status === 'quota_wait' && !t.quota)) && !needsRunner(t)
+	);
+	$: quotaWaiting = waitingOn(liveTasks, quotaHolds.map((h) => h.task_id)).length;
 	$: atWork = working
 		.slice(0, 3)
 		.map((t) => {
@@ -369,7 +377,8 @@
 				stage?.task,
 				leadChange?.status,
 				data.live?.team?.deploy?.status,
-				data.live?.team?.deploy?.step
+				data.live?.team?.deploy?.step,
+				(data.live?.team?.quota_holds ?? []).map((h) => [h.id, h.state])
 			]);
 			unchanged = seen === lastSeen ? unchanged + 1 : 0;
 			lastSeen = seen;
@@ -522,8 +531,12 @@
 								>
 							{:else if deploy.status === 'succeeded'}
 								<span class="text-emerald-700 dark:text-emerald-300">已自动合并推送并上线</span>
+							{:else if deploy.quota_hold}
+								<span class="text-amber-700 dark:text-amber-300">额度受限，发布已暂停</span>
 							{:else if deploy.status === 'interrupted'}
-								<span class="text-amber-700 dark:text-amber-300">发布已中断</span>
+								<span class="text-amber-700 dark:text-amber-300"
+									>{deploy.ended_by_user ? '你终止了这次发布' : '发布已中断'}</span
+								>
 							{:else if deploy.status === 'skipped'}
 								<span class="text-amber-700 dark:text-amber-300">已暂停自动部署</span>
 							{:else}
@@ -542,7 +555,7 @@
 								data-team-chat-ci>CI ↗</a
 							>
 						{/if}
-						{#if deploy.status === 'interrupted' || deploy.status === 'failed' || deploy.status === 'skipped'}
+						{#if !deploy.quota_hold && ['interrupted', 'failed', 'skipped'].includes(deploy.status)}
 							<button
 								type="button"
 								class="tm-btn-ghost {deploy.ci_url ? '' : 'ml-auto'} !px-2 !py-0.5 !text-2xs"
@@ -567,13 +580,26 @@
 							{/if}
 						</div>
 					{/if}
-					{#if deploy.error}
+					{#if deploy.error && !deploy.quota_hold}
 						<p class="text-2xs leading-relaxed text-red-700 dark:text-red-300">{deploy.error}</p>
 					{/if}
 				</div>
 			{/if}
 
 			<svelte:fragment slot="foot">
+				{#if quotaHolds.length}
+					<div class="wb-shell-section" data-team-chat-quota>
+						<QuotaDecision
+							holds={quotaHolds}
+							{teamId}
+							project={team?.project?.name ?? ''}
+							teamState={live?.team?.state ?? ''}
+							waiting={quotaWaiting}
+							compact
+							on:changed={leadChanged}
+						/>
+					</div>
+				{/if}
 				{#if key === 'done'}
 					<div class="wb-shell-foot flex flex-col gap-2.5" data-team-chat-done>
 						<div class="tm-chat-result">

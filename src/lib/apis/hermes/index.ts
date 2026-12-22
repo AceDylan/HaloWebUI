@@ -1465,6 +1465,42 @@ export const getHermesWorkConfig = (token: string) => workConfigCall(token, 'GET
 export const saveHermesWorkConfig = (token: string, config: WorkWorkflowConfig) =>
 	workConfigCall(token, 'PUT', config);
 
+// --- 额度处理策略 (what 协作台 does when an account runs out of quota) --------------------------------
+
+export type HermesQuotaPolicy = {
+	exhausted: 'pause' | 'auto';
+	model_exhausted: 'pause' | 'auto';
+	switch_model: boolean;
+	switch_runner: boolean;
+	resume: 'choice' | 'auto';
+	handoff: boolean;
+	recheck_minutes: number;
+};
+export type HermesQuotaPolicyResponse = {
+	policy: HermesQuotaPolicy;
+	defaults: HermesQuotaPolicy;
+	revision: string;
+	options: Partial<Record<keyof HermesQuotaPolicy, { value: string | number; label: string }[]>>;
+	/** rules that cannot be changed, shown with the others */
+	fixed: { key: string; label: string; value: string; hint?: string }[];
+};
+
+const quotaPolicyCall = async (token: string, init: RequestInit) => {
+	const res = await fetch(`${WEBUI_API_BASE_URL}/hermes/quota-policy`, {
+		headers: jsonHeaders(token),
+		...init
+	});
+	if (!res.ok) throw Object.assign(new Error(await workDetail(res)), { status: res.status });
+	return (await res.json()) as HermesQuotaPolicyResponse;
+};
+export const getHermesQuotaPolicy = (token: string) => quotaPolicyCall(token, { method: 'GET' });
+/** Save some of the policy; it applies at once, to teams at work too. */
+export const saveHermesQuotaPolicy = (
+	token: string,
+	policy: Partial<HermesQuotaPolicy>,
+	revision: string
+) => quotaPolicyCall(token, { method: 'PUT', body: JSON.stringify({ policy, revision }) });
+
 /** The /work editor's error line: Hermes' Chinese message (400), or a shape error (422) in short. */
 const workDetail = async (res: Response) => {
 	const detail = await detailOf(res);

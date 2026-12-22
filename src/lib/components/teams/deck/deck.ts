@@ -5,7 +5,7 @@
  * the deploy pipeline), never made up. Unit-tested in deck.test.ts.
  */
 import type { LiveTask, TeamDeployState, TeamPlan } from '$lib/apis/teams';
-import { runnerFamily, runnerLabel, taskDepths, type RunnerFamily, type TaskState } from '../model';
+import { quotaHeld, runnerFamily, runnerLabel, taskDepths, type RunnerFamily, type TaskState } from '../model';
 
 // --- engines -------------------------------------------------------------------------------------
 
@@ -262,6 +262,8 @@ export const needsRunner = (task: unknown, state?: { status?: string; sub_status
 	const t = rec(task);
 	const sub = state?.sub_status ?? str(t?.sub_status);
 	const status = state?.status ?? str(t?.status);
+	// paused on a spent quota: that has its own choices (QuotaDecision)
+	if (quotaHeld(sub)) return false;
 	return STUCK.has(sub) || status === 'blocked';
 };
 
@@ -407,6 +409,7 @@ export const crewTone = (status: string | null | undefined): CrewTone => {
 			return 'run';
 		case 'waiting_user':
 		case 'triage':
+		case 'quota_ask':
 			return 'user';
 		case 'failed':
 		case 'blocked':
@@ -420,6 +423,7 @@ export const crewTone = (status: string | null | undefined): CrewTone => {
 			return 'done';
 		case 'stopped':
 		case 'paused':
+		case 'quota_paused':
 		case 'archived':
 			return 'stop';
 		default:
@@ -556,7 +560,11 @@ export const stepLabelOf = (title: string) => (title ?? '').replace(RUNNER_PREFI
 const layerState = (states: (TaskState | undefined)[]): PipeState => {
 	const subs = states.map((s) => s?.sub_status ?? 'pending');
 	const statuses = states.map((s) => s?.status ?? 'pending');
-	if (subs.some((s) => s === 'waiting_user' || s === 'triage') || statuses.includes('triage')) return 'waiting';
+	if (
+		subs.some((s) => s === 'waiting_user' || s === 'triage' || s === 'quota_ask' || s === 'quota_paused') ||
+		statuses.includes('triage')
+	)
+		return 'waiting';
 	if (subs.some((s) => s === 'failed' || s === 'blocked')) return 'failed';
 	if (subs.some((s) => s === 'running' || s === 'review' || s === 'quota_wait')) return 'active';
 	if (statuses.length && statuses.every((s) => s === 'done' || s === 'archived')) return 'done';

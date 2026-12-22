@@ -294,6 +294,10 @@ export type TeamDeployState = {
 	note?: string;
 	log?: string;
 	profile_label?: string;
+	/** The id of the quota pause the release stands in (its review or repair ran out of quota). */
+	quota_hold?: string;
+	/** The user ended the release at a quota pause. */
+	ended_by_user?: boolean;
 };
 
 export type TeamVaultMode = 'legacy' | 'reference' | 'off';
@@ -325,7 +329,14 @@ export type Team = {
 	/** The model this team asked the lead to use (null = Hermes' default). */
 	lead_model?: string | null;
 	/** Tasks done / running / needing you / total, as last read from Hermes (running teams). */
-	progress?: { done: number; running: number; attention: number; total: number } | null;
+	progress?: {
+		done: number;
+		running: number;
+		attention: number;
+		total: number;
+		/** tasks paused on a spent quota: waiting for your choice / for the reset */
+		quota?: { ask: number; waiting: number };
+	} | null;
 	/** Nothing runs in it (never approved, cancelled, failed or finished): it can be removed. */
 	deletable?: boolean;
 	/** Who is on the team (list view: names and roles only). */
@@ -406,7 +417,10 @@ export type SubStatus =
 	| 'queued'
 	| 'waiting_deps'
 	| 'running'
+	/** paused on a spent quota: waiting for your choice / for the reset you picked / kept paused by you */
+	| 'quota_ask'
 	| 'quota_wait'
+	| 'quota_paused'
 	| 'waiting_user'
 	| 'failed'
 	| 'blocked'
@@ -445,6 +459,94 @@ export type LiveTask = {
 	pending_fallback?: RunnerStep | null;
 	/** The lead's reading of a failed / blocked task's current attempt, with one suggested action. */
 	diagnosis?: TaskDiagnosis;
+	/** 额度受限: the pause this task is in, until the user decides. */
+	quota?: QuotaHold;
+	/** The last 换人: who took over from whom, and the summary written for the new runner. */
+	handoff?: { path?: string; from?: string; to?: string; at?: number } | null;
+	/** The user ended this task at a quota pause (what it had done is kept). */
+	terminated?: boolean;
+};
+
+// --- 额度决策 ---------------------------------------------------------------------------------
+
+export type QuotaAction = 'wait' | 'retry' | 'switch' | 'keep' | 'terminate';
+
+/** One pause on a spent quota: a task of a team, or its release pipeline (task_id "release"). */
+export type QuotaHold = {
+	id: string;
+	task_id: string;
+	key?: string;
+	member?: string;
+	title?: string;
+	/** ask: waiting for you · waiting: goes on after the reset · paused: you keep it paused */
+	state: 'ask' | 'waiting' | 'paused';
+	phase?: string;
+	step?: string;
+	runner: string;
+	runner_label?: string;
+	/** the account (and model) that is spent: holds that share it are one notice */
+	group: string;
+	window?: string;
+	window_label?: string;
+	model?: string;
+	reason?: string;
+	status?: string;
+	/** seconds; missing when the runner did not say */
+	reset_at?: number | null;
+	next_check?: number | null;
+	check_minutes?: number;
+	rounds?: number;
+	created_at?: number;
+	/** the original conversation can go on (else the task starts over in the kept workspace) */
+	session?: boolean;
+	progress?: { done?: string[]; open?: string[] };
+	/** files with unfinished changes, kept in the workspace */
+	saved?: string[];
+	decided_by?: string;
+	decided_via?: 'web' | 'telegram' | 'qq' | 'auto' | string;
+	decided_at?: number;
+	note?: string;
+	/** the step's configured backups, in order: suggested first when you pick another runner */
+	backup?: string[];
+	text?: string;
+	/** only in the list over all teams */
+	team_id?: string;
+	team_title?: string;
+	project?: string;
+};
+
+export type QuotaRunner = {
+	name: string;
+	label: string;
+	family?: string;
+	engine?: string;
+	/** green: can take over · red: spent · grey: cannot work now · white: not known */
+	light: 'green' | 'red' | 'grey' | 'white';
+	text: string;
+	available: boolean;
+	/** one run of it can be given another model */
+	takes_model?: boolean;
+	remaining?: number | null;
+	reset_at?: number | null;
+	windows?: Record<string, unknown>[];
+	checked_at?: number;
+};
+
+export type QuotaDecision = {
+	action: QuotaAction;
+	/** missing: every pause of the team that waits for a decision */
+	holds?: { task_id: string; hold_id: string }[];
+	runner?: string;
+	model?: string;
+	/** switch: this task only, or every later task of the round that would use the runner */
+	scope?: 'task' | 'round';
+	/** wait without a known reset: how often to look */
+	check_minutes?: number;
+};
+
+export type QuotaDecisionResult = {
+	results: { task_id: string; key: string; ok: boolean; changed: boolean; message: string }[];
+	holds: QuotaHold[];
 };
 
 export type DiagnosisAction = 'retry' | 'retry_with_note' | 'switch_runner' | 'skip' | 'ask_user';
@@ -683,6 +785,8 @@ export type LiveSnapshot = {
 		changes_log?: TeamChangeRequest[];
 		/** 阶段 + what is happening now + estimate (Hermes' view of a started team) */
 		stage?: TeamStage | null;
+		/** 额度受限: every pause of the team (its tasks, and its release). */
+		quota_holds?: QuotaHold[];
 	};
 	members: LiveMember[];
 	tasks: LiveTask[];
@@ -1167,3 +1271,15 @@ export type TeamControlResult = {
 
 export const controlTeam = (token: string, teamId: string, action: 'pause' | 'resume' | 'stop') =>
 	request<TeamControlResult>(token, 'POST', `/${id(teamId)}/control`, { action });
+
+/** Carry out one decision for paused tasks. A 409 says they were decided elsewhere already. */
+export const decideQuota = (token: string, teamId: string, decision: QuotaDecision) =>
+	request<QuotaDecisionResult>(token, 'POST', `/${id(teamId)}/quota/decide`, decision);
+
+/** Every quota pause of the user's teams: what one spent account stopped in all of them. */
+export const getQuotaHolds = (token: string) =>
+	request<{ holds: QuotaHold[] }>(token, 'GET', '/quota/holds');
+
+/** Who can take over: each runner and what is left on its account (`refresh` asks again). */
+export const getQuotaRunners = (token: string, refresh = false) =>
+	request<{ runners: QuotaRunner[] }>(token, 'GET', `/quota/runners${refresh ? '?refresh=true' : ''}`);

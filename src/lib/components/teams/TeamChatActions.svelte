@@ -78,7 +78,8 @@
 	$: needs = (live?.tasks ?? [])
 		.filter(
 			(t) =>
-				['waiting_user', 'failed', 'blocked'].includes(t.sub_status) || t.status === 'triage'
+				// (paused on a spent quota: the card's own decision above)
+				!t.quota && (['waiting_user', 'failed', 'blocked'].includes(t.sub_status) || t.status === 'triage')
 		)
 		// a member's question, then a step waiting for you to pick a runner, then failures
 		.sort(
@@ -90,7 +91,8 @@
 	$: moreNeeds = Math.max(
 		0,
 		(live?.tasks ?? []).filter(
-			(t) => ['waiting_user', 'failed', 'blocked'].includes(t.sub_status) || t.status === 'triage'
+			(t) =>
+				!t.quota && (['waiting_user', 'failed', 'blocked'].includes(t.sub_status) || t.status === 'triage')
 		).length - needs.length
 	);
 	$: working =

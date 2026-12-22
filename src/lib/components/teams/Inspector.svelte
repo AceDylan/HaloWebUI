@@ -509,7 +509,34 @@
 				等待前置任务：{waitingFor.map((k) => `#${k}`).join('、')} 完成后才会开始（由派发器检查依赖，不会提前执行）。
 			</div>
 		{/if}
-		{#if task.block_reason && !replay && !waitingRunner}
+		{#if task.quota && !replay}
+			<div
+				class="rounded-xl border border-orange-500/25 bg-orange-500/[0.07] px-3 py-2 text-xs text-orange-900 dark:text-orange-100"
+				data-task-quota={task.quota.state}
+			>
+				<b>{task.quota.status || '额度受限，等你决定'}</b>{task.quota.reason ? `：${task.quota.reason}` : ''}。
+				{task.quota.state === 'waiting' ? '等待期间不占执行名额，随时可以改。' : '已有改动都保留着，选好之前不会自己继续。'}
+				<button type="button" class="ml-1 font-medium underline underline-offset-2" on:click={() => dispatch('quota')} data-task-quota-go
+					>去选择下一步</button
+				>
+			</div>
+		{/if}
+		{#if task.handoff?.to}
+			<div
+				class="rounded-xl border tm-hairline px-3 py-2 text-xs text-gray-600 dark:text-gray-300"
+				data-task-handoff
+			>
+				{task.handoff.from ? `${runnerLabel(task.handoff.from)} 已交接给 ` : '已交接给 '}{runnerLabel(task.handoff.to)}{task.handoff.at
+					? `（${formatClock(task.handoff.at)}）`
+					: ''}。交接摘要已写进这个任务：需求和已批准的方案、已完成和没做完的、改动、测试结果，以及你中途补充的要求。
+			</div>
+		{/if}
+		{#if task.terminated}
+			<div class="rounded-xl border tm-hairline px-3 py-2 text-xs text-gray-600 dark:text-gray-300" data-task-terminated>
+				你在额度暂停时终止了这个任务，做完的部分和改动都还在工作区。
+			</div>
+		{/if}
+		{#if task.block_reason && !replay && !waitingRunner && !task.quota}
 			<div
 				class="rounded-xl border border-red-500/20 bg-red-500/[0.07] px-3 py-2 text-xs text-red-800 dark:text-red-200 whitespace-pre-wrap break-words"
 			>
@@ -528,7 +555,7 @@
 			<div
 				class="rounded-xl border border-orange-500/20 bg-orange-500/[0.07] px-3 py-2 text-xs text-orange-900 dark:text-orange-100"
 			>
-				额度等待中（不是失败）：{task.current_run.resume_at
+				等待额度恢复（不是失败）：{task.current_run.resume_at
 					? `约 ${task.current_run.resume_at} 自动续跑同一会话`
 					: '额度恢复后自动继续'}
 			</div>

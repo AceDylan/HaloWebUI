@@ -15,7 +15,9 @@ export const SUB_STATUS_LABEL: Record<string, string> = {
 	queued: '等待派发',
 	waiting_deps: '等待前置任务',
 	running: '执行中',
-	quota_wait: '额度等待',
+	quota_ask: '额度受限，等你决定',
+	quota_wait: '等待额度恢复',
+	quota_paused: '额度受限，保持暂停',
 	waiting_user: '等你回复',
 	failed: '失败',
 	blocked: '受阻',
@@ -37,7 +39,9 @@ export const SUB_STATUS_TONE: Record<string, Tone> = {
 	queued: 'wait',
 	waiting_deps: 'deps',
 	running: 'run',
+	quota_ask: 'user',
 	quota_wait: 'quota',
+	quota_paused: 'quota',
 	waiting_user: 'user',
 	failed: 'fail',
 	blocked: 'fail',
@@ -51,6 +55,11 @@ export const SUB_STATUS_TONE: Record<string, Tone> = {
 	coordinating: 'run',
 	paused: 'stop'
 };
+
+/** A task paused on a spent quota (额度受限): it waits for the user's choice, for the reset the user
+ *  picked, or stays paused. It neither failed nor lost its runner. */
+export const quotaHeld = (sub: string | null | undefined): boolean =>
+	sub === 'quota_ask' || sub === 'quota_wait' || sub === 'quota_paused';
 
 export const PHASE_LABEL: Record<string, string> = {
 	planning: '负责人正在制定计划',
@@ -128,6 +137,8 @@ export const liveStates = (tasks: LiveTask[]): Map<string, TaskState> =>
 
 const MEMBER_PRIORITY = [
 	'running',
+	'quota_ask',
+	'quota_paused',
 	'quota_wait',
 	'waiting_user',
 	'failed',
@@ -169,7 +180,9 @@ export const phaseAt = (
 	if (paused) return 'paused';
 	if (
 		list.some(
-			(s) => ['failed', 'blocked', 'waiting_user'].includes(s.sub_status) || s.status === 'triage'
+			(s) =>
+				['failed', 'blocked', 'waiting_user', 'quota_ask', 'quota_paused'].includes(s.sub_status) ||
+				s.status === 'triage'
 		)
 	)
 		return 'attention';
@@ -185,7 +198,9 @@ export const countStates = (states: Map<string, TaskState>) => {
 	for (const s of states.values()) {
 		if (s.status === 'done' || s.status === 'archived') counts.done++;
 		else if (s.sub_status === 'running' || s.sub_status === 'review') counts.running++;
-		else if (['failed', 'blocked', 'waiting_user', 'stopped', 'triage'].includes(s.sub_status))
+		else if (
+			['failed', 'blocked', 'waiting_user', 'stopped', 'triage', 'quota_ask', 'quota_paused'].includes(s.sub_status)
+		)
 			counts.attention++;
 		else counts.waiting++;
 	}
@@ -256,7 +271,10 @@ export const RUNNER_EVENT_LABEL: Record<string, string> = {
 	launched: '已启动',
 	continued: '续跑',
 	answered: '已回答',
-	quota_wait: '额度等待',
+	quota_wait: '等待额度恢复',
+	quota_hold: '额度受限，已暂停',
+	quota_decided: '额度决定',
+	session_lost: '原会话不可用',
 	question: '等你回答',
 	failed: '失败',
 	stopped: '已停止',

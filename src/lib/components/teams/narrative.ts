@@ -127,7 +127,9 @@ export const buildStages = (
 			const s = states.get(t.id);
 			if (s?.status === 'done' || s?.status === 'archived') done++;
 			else if (s?.sub_status === 'running' || s?.sub_status === 'review') running++;
-			else if (['failed', 'blocked', 'waiting_user', 'stopped', 'triage'].includes(s?.sub_status ?? ''))
+			else if (
+				['failed', 'blocked', 'waiting_user', 'stopped', 'triage', 'quota_ask', 'quota_paused'].includes(s?.sub_status ?? '')
+			)
 				attention++;
 		}
 		const status: StageSegment['status'] =
@@ -620,7 +622,7 @@ export const groupNarrative = (
 				taskKey,
 				stageId,
 				kind: isRetry ? 'retry' : 'runner',
-				badge: phase === 'fallback' ? '改派' : phase === 'quota_wait' ? '额度等待' : phaseLabel,
+				badge: phaseLabel,
 				title: `${runner} · ${phaseLabel}`,
 				body: plain || rawText,
 				files,

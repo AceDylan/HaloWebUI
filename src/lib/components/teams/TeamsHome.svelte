@@ -10,8 +10,10 @@
 		checkRunners,
 		createTeam,
 		deleteTeam,
+		getQuotaHolds,
 		getTeamsMeta,
 		listTeams,
+		type QuotaHold,
 		type Team,
 		type TeamPage,
 		type TeamVaultMode,
@@ -27,6 +29,7 @@
 	import { clearModeDraft, setModeDraft } from '$lib/components/scifi/mode-relay';
 	import { warp } from '$lib/components/scifi/scifi';
 	import RunnerStatus from './RunnerStatus.svelte';
+	import QuotaDecision from './QuotaDecision.svelte';
 	import StatusChip from './StatusChip.svelte';
 	import TeamAvatar from './TeamAvatar.svelte';
 	import { uploadErrorText, uploadFileReliably } from '$lib/utils/reliable-upload';
@@ -243,6 +246,11 @@
 			stopped: 'stopped',
 			completed: 'done'
 		})[s] ?? 'queued';
+	/** A team stopped on a spent quota says that instead of its phase (等你决定 before 等待恢复). */
+	const quotaChip = (t: Team): 'quota_ask' | 'quota_wait' | null => {
+		const q = t.status === 'running' && t.phase !== 'stopped' ? t.progress?.quota : null;
+		return q?.ask ? 'quota_ask' : q?.waiting ? 'quota_wait' : null;
+	};
 	const bucketOf = (t: Team): typeof filter => {
 		const s = statusOf(t);
 		if (s === 'plan_ready') return 'review';
@@ -356,6 +364,19 @@
 	}
 
 	// the first page: afresh (a new filter or search), or folded into the pages already read
+	// 额度受限: read only while a team in the list says it stopped on one
+	let quotaHolds: QuotaHold[] = [];
+	const loadHolds = async () => {
+		if (!teams.some((t) => quotaChip(t))) {
+			quotaHolds = [];
+			return;
+		}
+		try {
+			quotaHolds = (await getQuotaHolds(localStorage.token)).holds;
+		} catch {
+			// each team's own page has them too
+		}
+	};
 	const load = async (afresh = false) => {
 		const q = searched;
 		const f = filtered;
@@ -371,6 +392,7 @@
 			}
 			if (page.counts) serverCounts = page.counts;
 			error = '';
+			void loadHolds();
 		} catch (e) {
 			error = `${e?.message ?? e}`;
 		} finally {
@@ -1284,6 +1306,14 @@
 				</section>
 			{/if}
 
+			<!-- what one spent account stopped, in every team: decided together or one by one -->
+			{#if quotaHolds.length}
+				<section class="mt-8" aria-label="额度受限的任务" data-teams-quota>
+					<h3 class="tm-display mb-3 text-base font-semibold text-gray-900 dark:text-gray-100">额度受限</h3>
+					<QuotaDecision holds={quotaHolds} on:changed={() => load()} />
+				</section>
+			{/if}
+
 			<!-- the list -->
 			<section class="mt-8" aria-label="我的协作任务">
 				<div class="mb-3 flex flex-wrap items-center gap-x-3 gap-y-2">
@@ -1444,7 +1474,9 @@
 														{#if f.origin}<span class="mx-origin" data-team-origin={team.origin}>{f.origin}</span>{/if}
 													</span>
 											{/if}
-											{#if s !== 'completed'}
+											{#if quotaChip(team)}
+												<span class="mx-status" data-team-quota={quotaChip(team)}><StatusChip status={quotaChip(team)} /></span>
+											{:else if s !== 'completed'}
 												<span class="mx-status"><StatusChip status={chipOf(s)} label={PHASE_LABEL[s] ?? s} /></span>
 											{/if}
 											<!-- who flies it: the lead and the members, and the engines they run on -->

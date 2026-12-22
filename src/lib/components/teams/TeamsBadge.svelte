@@ -34,8 +34,11 @@
 	let stopped = false;
 	let destroyed = false;
 
+	// a task or a release that stopped on a spent quota and waits for your choice
+	const QUOTA = ':quota';
 	const stateOf = (t: Team) =>
-		t.status === 'running' ? `running:${t.phase ?? 'running'}` : t.status;
+		(t.status === 'running' ? `running:${t.phase ?? 'running'}` : t.status) +
+		(t.status === 'running' && t.progress?.quota?.ask ? QUOTA : '');
 	const isActive = (t: Team) =>
 		['planning', 'starting'].includes(t.status) ||
 		(t.status === 'running' && !['completed', 'stopped'].includes(t.phase ?? ''));
@@ -50,8 +53,11 @@
 	// the mode dock on the other pages shows the same count
 	$: setModeLive('teams', active);
 
-	const announce = (team: Team, state: string) => {
-		const text = NEWS[state];
+	const announce = (team: Team, state: string, before: string) => {
+		const quota = state.endsWith(QUOTA) && !before.endsWith(QUOTA);
+		// deciding the quota changes nothing else: what was already said is not said again
+		if (!quota && state.replace(QUOTA, '') === before.replace(QUOTA, '')) return;
+		const text = quota ? '额度受限，已暂停，等你决定下一步' : NEWS[state.replace(QUOTA, '')];
 		if (!text) return;
 		if (location.pathname.startsWith(`/teams/${team.id}`)) return;
 		const title = `协作 · ${team.title}`;
@@ -85,7 +91,7 @@
 			for (const t of teams) {
 				const state = stateOf(t);
 				const before = seen.get(t.id);
-				if (primed && before !== undefined && before !== state) announce(t, state);
+				if (primed && before !== undefined && before !== state) announce(t, state, before);
 				seen.set(t.id, state);
 			}
 			primed = true;

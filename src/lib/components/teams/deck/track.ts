@@ -57,7 +57,10 @@ const order = (a: TrackTask, b: TrackTask) =>
 export const groupState = (tasks: TrackTask[], states: Map<string, TaskState>): PipeState => {
 	const st = tasks.map((t) => states.get(t.id));
 	const subs = st.map((s) => s?.sub_status ?? 'pending');
-	if (tasks.some((t, i) => needsRunner(t, st[i])) || subs.some((s) => s === 'waiting_user' || s === 'triage'))
+	if (
+		tasks.some((t, i) => needsRunner(t, st[i])) ||
+		subs.some((s) => s === 'waiting_user' || s === 'triage' || s === 'quota_ask' || s === 'quota_paused')
+	)
 		return 'waiting';
 	if (st.some((s) => s?.status === 'triage')) return 'waiting';
 	if (subs.some((s) => s === 'failed' || s === 'blocked')) return 'failed';
@@ -233,12 +236,14 @@ export const POD_WORD: Record<PodTone, string> = {
 	idle: '未开始'
 };
 
-/** A pod's state word: the tone's, finer where the status says more (受阻, 额度等待, 审阅中, 等前置). */
+/** A pod's state word: the tone's, finer where the status says more (受阻, 额度受限, 审阅中, 等前置). */
 export const podWord = (task: TrackTask, state?: TaskState | null): string => {
 	if (needsRunner(task, state)) return '等你换执行器';
 	const sub = state?.sub_status ?? '';
 	if (sub === 'blocked') return '受阻';
-	if (sub === 'quota_wait') return '额度等待';
+	if (sub === 'quota_ask') return '额度受限，等你';
+	if (sub === 'quota_wait') return '等额度恢复';
+	if (sub === 'quota_paused') return '保持暂停';
 	if (sub === 'review') return '审阅中';
 	if (sub === 'waiting_user' || state?.status === 'triage') return '等你回复';
 	if (sub === 'waiting_deps') return '等前置';

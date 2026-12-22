@@ -359,8 +359,12 @@
 								{#if deploy.seconds}
 									<span class="tm-num text-gray-400">用时 {elapsed(deploy.seconds)}</span>
 								{/if}
+							{:else if deploy.quota_hold}
+								<span class="font-medium text-amber-700 dark:text-amber-300" data-changes-quota>额度受限，发布已暂停</span>
 							{:else if deploy.status === 'interrupted'}
-								<span class="text-amber-700 dark:text-amber-300">发布已中断</span>
+								<span class="text-amber-700 dark:text-amber-300"
+									>{deploy.ended_by_user ? '你终止了这次发布' : '发布已中断'}</span
+								>
 							{:else if deploy.status === 'skipped'}
 								<span class="font-medium text-amber-700 dark:text-amber-300">已跳过自动部署</span>
 							{:else if deploy.status === 'failed'}
@@ -444,12 +448,14 @@
 								data-changes-deploy
 								>{busy === 'deploy'
 									? '启动中…'
-									: deploy?.status === 'interrupted' ? '核对并恢复发布' : deploy?.status === 'failed'
+									: deploy?.quota_hold ? '用原 Runner 立即重试' : deploy?.status === 'interrupted' ? '核对并恢复发布' : deploy?.status === 'failed'
 										? '重试推送部署'
 										: '一键推送部署'}</button
 							>
 							<span class="text-2xs text-gray-500"
-								>{deploy?.status === 'failed' || deploy?.status === 'interrupted'
+								>{deploy?.quota_hold
+									? '等恢复、换 Runner 或终止，在页面上方的额度卡片里选'
+									: deploy?.status === 'failed' || deploy?.status === 'interrupted'
 									? '重试会重新走一遍推送部署流程'
 									: '按上面的步骤依次执行'}</span
 							>

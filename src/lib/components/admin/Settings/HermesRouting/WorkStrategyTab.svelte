@@ -14,6 +14,7 @@
 	import { hasStrategy, type StrategyChangeItem } from '$lib/utils/work-strategy';
 	import WorkWorkflowCard from './WorkWorkflowCard.svelte';
 	import WorkStrategyEditor from './WorkStrategyEditor.svelte';
+	import QuotaPolicyPanel from './QuotaPolicyPanel.svelte';
 
 	export let response: HermesWorkConfigResponse | null = null;
 	export let draft: WorkWorkflowConfig | null = null;
@@ -35,6 +36,7 @@
 	const dispatch = createEventDispatcher<{ jump: { preset?: WorkPresetKey; jump: string } }>();
 </script>
 
+<div class="ws-quota"><QuotaPolicyPanel {disabled} /></div>
 {#if response && strategy && hasStrategy(response)}
 	<div data-jump="work-strategy">
 		<WorkStrategyEditor
@@ -55,3 +57,9 @@
 		<WorkWorkflowCard {response} bind:draft {error} {disabled} {retry} bind:activePreset />
 	</div>
 {/if}
+
+<style>
+	.ws-quota {
+		margin-bottom: 1rem;
+	}
+</style>

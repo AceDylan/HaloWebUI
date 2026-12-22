@@ -38,6 +38,8 @@
 	import LeadDesk from './LeadDesk.svelte';
 	import NarrativeFeed from './NarrativeFeed.svelte';
 	import PlanReview from './PlanReview.svelte';
+	import QuotaDecision from './QuotaDecision.svelte';
+	import { waitingOn } from './quota';
 	import ReplayBar from './ReplayBar.svelte';
 	import StageRail from './StageRail.svelte';
 	import TeamAvatar from './TeamAvatar.svelte';
@@ -183,7 +185,7 @@
 			(t) => states.get(t.id) ?? { status: 'pending', sub_status: 'pending' }
 		);
 		const running = mine.find((t) =>
-			['running', 'review', 'quota_wait', 'waiting_user'].includes(
+			['running', 'review', 'quota_ask', 'quota_wait', 'quota_paused', 'waiting_user'].includes(
 				states.get(t.id)?.sub_status ?? ''
 			)
 		);
@@ -310,6 +312,14 @@
 		: (tasks.find((t) => states.get(t.id)?.sub_status === 'waiting_user' || states.get(t.id)?.status === 'triage') ?? null);
 	// a /work step that stopped with no runner it may use: it waits for you to pick one (「去换执行来源」)
 	$: runnerTask = replay || askingTask ? null : (tasks.find((t) => needsRunner(t, states.get(t.id))) ?? null);
+	// 额度受限: what stopped on a spent quota (tasks, or the release) and waits for your choice
+	$: quotaHolds = replay ? [] : (live?.team.quota_holds ?? []);
+	$: quotaAsks = quotaHolds.filter((h) => h.state === 'ask').length;
+	$: quotaWaiting = waitingOn(tasks, quotaHolds.map((h) => h.task_id)).length;
+	let quotaEl: HTMLElement | null = null;
+	const showQuota = () => {
+		quotaEl?.scrollIntoView?.({ behavior: liteMotion ? 'auto' : 'smooth', block: 'center' });
+	};
 	$: stageMoving = showStage && !!stage && !['approval', 'attention', 'paused'].includes(stage.key);
 	$: spentFrom = stageMoving ? (stage?.started_at ?? team?.approved_at ?? null) : null;
 	$: etaText = stageMoving ? etaSentence(stage?.eta, stage?.at, $now).replace(/^预计(还要)?/, '') : '';
@@ -495,6 +505,8 @@
 			acc?.status === 'checking' ||
 			vaultArchivePending(live?.team.conclusion?.vault_archive) ||
 			live?.team.deploy?.status === 'running' ||
+			// a release paused on a spent quota: decided here or elsewhere, or back by itself
+			!!live?.team.quota_holds?.length ||
 			autoDeployPending;
 		if (settled || (finished && finishedFetches > 2 && !conclusionPending && !leadPending)) return;
 		schedule();
@@ -778,7 +790,11 @@
 					<span class="min-w-0 truncate" data-mission-now={stage.key}
 						><b class="font-semibold">{stage.label ?? ''}</b>{#if stage.now}<span class="opacity-50"> · </span>{stage.now}{/if}</span
 					>
-					{#if askingTask}
+					{#if quotaAsks}
+						<button type="button" class="deck-ask shrink-0" on:click={showQuota} data-mission-quota
+							>去决定额度{quotaAsks > 1 ? `（${quotaAsks}）` : ''}</button
+						>
+					{:else if askingTask}
 						<button
 							type="button"
 							class="deck-ask shrink-0"
@@ -1064,6 +1080,19 @@
 					</div>
 				{/if}
 
+				{#if quotaHolds.length}
+					<div bind:this={quotaEl} data-workbench-quota>
+						<QuotaDecision
+							holds={quotaHolds}
+							{teamId}
+							project={live?.team.quota_holds?.[0]?.project ?? team.project?.name ?? team.plan?.project?.name ?? ''}
+							teamState={live?.team.state ?? ''}
+							waiting={quotaWaiting}
+							on:changed={restart}
+						/>
+					</div>
+				{/if}
+
 				{#if phase === 'completed' && !replay}
 					<!-- how it ended: one line and its read-outs; the check against the goal and the archive one line each -->
 					<section class="done-banner dk-panel" aria-label="完成情况" data-completed-banner>
@@ -1106,9 +1135,11 @@
 												? '已推送部署'
 												: deployBrief?.status === 'failed'
 													? '部署失败 · 查看'
-													: deployBrief?.status === 'interrupted'
-														? '部署中断 · 恢复'
-														: '变更与部署'}</button
+													: deployBrief?.quota_hold
+														? '发布因额度暂停'
+														: deployBrief?.status === 'interrupted'
+															? '部署中断 · 恢复'
+															: '变更与部署'}</button
 									>
 								{/if}
 								<button type="button" class="tm-btn-primary !py-1.5 !text-xs" on:click={showConclusion} data-banner-conclusion
@@ -1158,9 +1189,11 @@
 											? '失败'
 											: deployBrief.status === 'running'
 												? '进行中…'
-												: deployBrief.status === 'interrupted'
-													? '已中断'
-													: '未开始'}</span
+												: deployBrief.quota_hold
+													? '额度受限'
+													: deployBrief.status === 'interrupted'
+														? '已中断'
+														: '未开始'}</span
 								>
 							{/if}
 							{#if archive}
@@ -1406,6 +1439,10 @@
 								on:close={closeDetails}
 								on:task={(e) => selectTask(e.detail)}
 								on:changed={restart}
+								on:quota={() => {
+									closeDetails();
+									showQuota();
+								}}
 							/>
 						</div>
 					</div>

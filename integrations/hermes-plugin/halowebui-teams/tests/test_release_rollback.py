@@ -19,9 +19,19 @@ def _wait(pkg, slug, timeout=10.0):
     while time.time() < deadline:
         entry = (pkg.common.read_team(slug).get("project") or {}).get("rollback") or {}
         if entry.get("status") in ("succeeded", "failed"):
+            _idle(slug, deadline)
             return entry
         time.sleep(0.05)
     raise AssertionError("rollback did not finish in time")
+
+
+def _idle(slug, deadline):
+    """The last word is written a moment before the pipeline's thread lets go of the team."""
+    import halowebui_teams.deploy as deploy
+
+    while slug in deploy._inflight:
+        assert time.time() < deadline, "the pipeline did not let go"
+        time.sleep(0.01)
 
 
 @pytest.fixture
@@ -52,6 +62,7 @@ def shipped(pkg, team_id, plan_dict, repo, tmp_path, monkeypatch):  # noqa: F811
     deploy.start(slug)
     _team, dep = _wait_done(pkg, slug)
     assert dep["status"] == "succeeded", dep
+    _idle(slug, time.time() + 10)
     return slug, live
 
 
